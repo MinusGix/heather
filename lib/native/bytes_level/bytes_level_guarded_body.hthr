@@ -49,7 +49,7 @@ fn GuardTable::checked(self t: GuardTable, loops: GuardLoops(), s: GuardEnv, bod
 fn reject_loops() → GuardLoops() { λ s _ _ _ _ => s.reject() }
 
 theorem GuardEnv::instructions_done(self s: GuardEnv, blocks: Blocks, ins: List<Instr>, calls: Calls(), fuel: Nat, now: GuardSpace, cap: u64, io: Io):
-    (l: Locals) → (before: Buffers()) → s.Holds(now, cap, l) → GuardHeap(blocks, now.file, before) → s.instructions(blocks, ins).ok = True →
+    (l: Locals) → (before: Buffers()) → s.Holds(now, cap, l) → now.Memory(blocks, before) → s.instructions(blocks, ins).ok = True →
     GuardDone(s, s.instructions(blocks, ins).post, blocks, calls, fuel, Leaf(ins), now, cap, l, before, io) {
     match ins {
         Nil => λ l before h sizes _ => GuardDone(l, before, refl, h, s.keeps_refl(), sizes),
@@ -67,7 +67,7 @@ theorem GuardEnv::instructions_done(self s: GuardEnv, blocks: Blocks, ins: List<
 
 theorem GuardTable::checked_done(self t: GuardTable, loops: GuardLoops(), calls: Calls(), fuel: Nat, now: GuardSpace, io: Io,
     ready: t.Ready(calls, io), turns: GuardLoopsRun(loops, t.blocks, calls, fuel, now, io), s: GuardEnv, body: Body):
-    (cap: u64) → (l: Locals) → (before: Buffers()) → s.Holds(now, cap, l) → GuardHeap(t.blocks, now.file, before) → t.checked(loops, s, body).ok = True →
+    (cap: u64) → (l: Locals) → (before: Buffers()) → s.Holds(now, cap, l) → now.Memory(t.blocks, before) → t.checked(loops, s, body).ok = True →
     GuardDone(s, t.checked(loops, s, body).post, t.blocks, calls, fuel, body, now, cap, l, before, io) {
     match body {
         Leaf(ins) => λ cap => s.instructions_done(t.blocks, ins, calls, fuel, now, cap, io),
@@ -101,7 +101,7 @@ theorem GuardTable::checked_done(self t: GuardTable, loops: GuardLoops(), calls:
                 },
             }
         },
-        Body::Call(f, args, results) => λ cap l before h sizes => t.call_done(calls, fuel, now, io, ready, s, s, f, args, results, cap, l, before, h, sizes, now, refl, h),
+        Body::Call(f, args, results) => λ cap l before h sizes => t.call_done(calls, fuel, now, io, ready, s, s, f, args, results, cap, l, before, h, sizes, now, refl, sizes.right, h),
         Body::Loop(inputs, params, inner, outputs) => turns(s, inputs, params, inner, outputs),
         _ => λ _ _ _ _ _ no => absurd(no),
     }

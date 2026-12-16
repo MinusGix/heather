@@ -51,7 +51,7 @@ fn CountedPass::end(self p: CountedPass, l: Locals, outputs: List<Typed>, r: Ran
 theorem checked_pass_run(check: GuardBody(), blocks: Blocks, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io,
     steps: Nat::pow(2, 64) <= fuel, body: GuardBodyRuns(check, blocks, calls, now, io),
     p: CountedPass, s: GuardEnv, inputs, outputs: List<Typed>, cap: u64, l: Locals, before: Buffers(),
-    h: s.Holds(now, cap, l), heap: GuardHeap(blocks, now.file, before), checked: check_pass(check, p, s, inputs, outputs).ok = True):
+    h: s.Holds(now, cap, l), heap: now.Memory(blocks, before), checked: check_pass(check, p, s, inputs, outputs).ok = True):
     GuardDone(s, check_pass(check, p, s, inputs, outputs).post, blocks, calls, fuel, Body::Loop(inputs, p.params, p.pass(), outputs),
         now, cap, l, before, io)
 {

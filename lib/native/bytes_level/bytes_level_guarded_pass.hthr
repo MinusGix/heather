@@ -101,7 +101,7 @@ theorem cap_at(now: GuardSpace, cap: u64, id: Nat, l: Locals, h: CountWord.At(id
 record GuardedFields(blocks: Blocks, rs: List<GuardRole>, now: GuardSpace, vs: List<Value>, heap: Heap) {
     buffers: Buffers(),
     same: heap = Heap::of(buffers),
-    held: GuardHeap(blocks, now.file, buffers),
+    held: now.Memory(blocks, buffers),
     good: GuardValues(rs, now, 0, vs),
 }
 
@@ -121,7 +121,7 @@ fn CountedPass::accepts(self p: CountedPass, check: GuardBody(), rs: List<GuardR
 
 theorem CountedPass::guard_pass(self p: CountedPass, check: GuardBody(), blocks: Blocks, calls: Calls(), now: GuardSpace, io: Io,
     body: GuardBodyRuns(check, blocks, calls, now, io), rs: List<GuardRole>, accepts: p.accepts(check, rs) = True,
-    fuel: Nat, vs: List<Value>, cap: u64, before: Buffers(), before_ok: GuardHeap(blocks, now.file, before), good: GuardValues(rs, now, 0, vs)):
+    fuel: Nat, vs: List<Value>, cap: u64, before: Buffers(), before_ok: now.Memory(blocks, before), good: GuardValues(rs, now, 0, vs)):
     PassDone(p, blocks, calls, io, pass_fields(blocks, rs, now), fuel, vs, cap, Heap::of(before))
 {
     let parts = Bool::and_true_split(accepts);

@@ -80,3 +80,30 @@ theorem reversed_bases(): pair_ok(pair_slice(1, 0, 2, 4, 5, pair_args(11, 9))) =
 theorem reversed_range(): pair_ok(pair_slice(1, 0, 2, 5, 4, pair_args(9, 11))) = False { refl }
 theorem unchecked_max_offset(): pair_ok(pair_slice(1, 0, 2, 14, 5, pair_args(9, 11))) = False { refl }
 theorem truncated_pair(): pair_ok(pair_slice(1, 0, 2, 4, 5, [ref_id(9), word_id(10), ref_id(11)])) = False { refl }
+
+// The outer caller swaps the two views. The next call keeps this
+// order, so the callee's guarded write to parameter zero reaches the
+// outer caller's second block. Both physical blocks are writable.
+fn swapped() → Program {
+    Program([write_first(), pair_slice(0, 0, 2, 4, 5, pair_args(9, 11)), pair_slice(1, 2, 0, 4, 5, pair_args(9, 11))])
+}
+
+theorem swapped_nested(now: Buffers(), a, n, b, m, lo, hi: u64, io: Io):
+    WriteComplete(swapped(), 2, 2, [True, True], now, [a, n, b, m, lo, hi], io) {
+    guarded_write(counted_policy(), counted_policy_sound(), swapped(), 2, 2, [True, True], now, [a, n, b, m, lo, hi], io, refl, refl)
+}
+
+// Passing the entire second block requires no explicit comparisons.
+// Its length must still be paired with the correct physical base and
+// an unchecked nonzero offset may not be used in place of zero.
+fn whole_second(from, end: Nat) → Bool {
+    let prep = Leaf([Offset(9, 2, 8), Compute(Sub(64, 10, end, 8))]);
+    let pass = Body::Call(0, [ref_id(9), word_id(10), word_id(4), word_id(5)], [word_id(11)]);
+    let body = Seq(Leaf([Compute(Const(64, 8, from))]), Seq(prep, pass));
+    let r = Routine(pair_parameters(), body, [word_id(11)]);
+    guarded_program(counted_policy(), Program([put(), r]), Blocks(λ _ => True), 2)
+}
+
+theorem whole_second_allowed(): whole_second(0, 3) = True { refl }
+theorem whole_second_wrong_length(): whole_second(0, 1) = False { refl }
+theorem whole_second_skips_first(): whole_second(1, 3) = False { refl }

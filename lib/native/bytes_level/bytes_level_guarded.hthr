@@ -16,19 +16,20 @@ import logic;
 import nat;
 import option;
 
-// A routine can borrow whole blocks or windows within the same
-// numbered blocks. The physical file and its write permissions do
-// not change when entering a subview.
+// Roles name a routine's parameters. A subview may pass the caller's
+// second block as its first, so track the physical block separately
+// from the local number. Offsets and lengths are physical byte bounds.
 record GuardSpace {
     file: Buffers(),
+    physical: Nat → Nat,
     offset: Nat → Nat,
     width: Nat → Nat,
-    fits: (b: Nat) → offset(b) + width(b) <= Heap::of(file).bytes(b).len(),
+    fits: (b: Nat) → offset(b) + width(b) <= Heap::of(file).bytes(physical(b)).len(),
 }
 
 fn GuardSpace::whole(file: Buffers()) → GuardSpace {
     let width = λ (b: Nat) => Heap::of(file).bytes(b).len();
-    GuardSpace(file, λ _ => 0, width, λ b => j(sym(width(b).add_left_zero()), λ k _ => k <= width(b), width(b).le_refl()))
+    GuardSpace(file, λ b => b, λ _ => 0, width, λ b => j(sym(width(b).add_left_zero()), λ k _ => k <= width(b), width(b).le_refl()))
 }
 
 // CountWord remembers the synthetic pass counter while checking its body.
@@ -44,9 +45,9 @@ fn GuardRole::Accepts(self r: GuardRole, now: GuardSpace, cap: u64, x: Value) �
     match r {
         AnyWord => match x { Word(_) => True, Ref(_) => False },
         CountWord => match x { Word(w) => w = cap, Ref(_) => False },
-        LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(b, now.offset(b)) },
+        LoanBase(b) => match x { Word(_) => False, Ref(a) => a = Loc(now.physical(b), now.offset(b)) },
         LoanLength(b) => match x { Word(w) => (w.toNat() = now.width(b)) ∧ (w.toNat() <= Nat::pow(2, 47)), Ref(_) => False },
-        ByteAddress(b, bytes) => match x { Word(_) => False, Ref(a) => a.block = b ∧ a.offset + bytes <= Heap::of(now.file).bytes(b).len() },
+        ByteAddress(b, bytes) => match x { Word(_) => False, Ref(a) => a.block = now.physical(b) ∧ a.offset + bytes <= Heap::of(now.file).bytes(now.physical(b)).len() },
     }
 }
 

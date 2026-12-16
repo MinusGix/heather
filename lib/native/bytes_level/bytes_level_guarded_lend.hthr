@@ -25,21 +25,21 @@ fn GuardLend::body(self v: GuardLend) → Body {
 }
 
 fn GuardTable::lend(self t: GuardTable, s: GuardEnv, v: GuardLend) → CheckedGuards {
-    let ready = s.windows(GuardEnv::empty(), 0, v.views);
+    let ready = s.windows(t.blocks, GuardEnv::empty(), 0, v.views);
     ready.then(t.call(s, ready.post, v.f, v.args, v.results))
 }
 
 theorem GuardTable::lend_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io, ready: t.Ready(calls, io),
     s: GuardEnv, v: GuardLend, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
-    sizes: GuardHeap(t.blocks, now.file, before), ok: t.lend(s, v).ok = True):
+    sizes: now.Memory(t.blocks, before), ok: t.lend(s, v).ok = True):
     GuardDone(s, t.lend(s, v).post, t.blocks, calls, fuel, v.body(), now, cap, l, before, io) {
     let empty = GuardEnv::empty();
-    let start = s.windows(empty, 0, v.views);
+    let start = s.windows(t.blocks, empty, 0, v.views);
     let parts = Bool::and_true_parts(start.ok, t.call(s, start.post, v.f, v.args, v.results).ok, ok);
-    let given = s.windows_ready(empty, 0, v.views, now, cap, l, t.blocks, io, before, now, refl, h, λ final _ =>
+    let given = s.windows_ready(empty, 0, v.views, now, cap, l, t.blocks, io, before, now, refl, h, sizes.right, sizes.right, λ final _ =>
         ⟨λ id => any_word_at(id, final, cap, l), trivial⟩, parts.left);
     let call = t.call_done(calls, fuel, now, io, ready, s, start.post, v.f, v.args, v.results, cap, given.m, before,
-        given.outer, sizes, given.space, given.same, given.ready, parts.right);
+        given.outer, sizes, given.space, given.same, given.permitted, given.ready, parts.right);
     let step = λ (o: Option<Config>) => Ran::of(o, io).then(λ c => Body::Call(v.f, v.args, v.results).run(t.blocks, calls, fuel, c));
     GuardDone(call.m, call.after, trans(cong_fn(step, given.bound), call.done), call.holds, call.kept, call.heap)
 }
@@ -78,7 +78,7 @@ fn GuardTable::prefer(self t: GuardTable, s: GuardEnv, candidate: Option<GuardLe
 
 theorem GuardTable::prefer_done(self t: GuardTable, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io, ready: t.Ready(calls, io),
     s: GuardEnv, a, b: Body, cap: u64, l: Locals, before: Buffers(), h: s.Holds(now, cap, l),
-    sizes: GuardHeap(t.blocks, now.file, before), ordinary: CheckedGuards,
+    sizes: now.Memory(t.blocks, before), ordinary: CheckedGuards,
     normal: ordinary.ok = True → GuardDone(s, ordinary.post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io)):
     t.prefer(s, lend_at(a, b), ordinary).ok = True →
     GuardDone(s, t.prefer(s, lend_at(a, b), ordinary).post, t.blocks, calls, fuel, Seq(a, b), now, cap, l, before, io) {

@@ -100,7 +100,7 @@ theorem guarded_results(policy: GuardPolicy(), sound: GuardSound(policy), p: Pro
             let call = guarded_calls(policy, sound, p, blocks, io, entry + 1, rows);
             let cnt = guarded_result_count(p, entry, count, r, found, form.right);
             let done = call(entry, Nat::le_refl(entry + 1), r, found, GuardSpace::whole(now), borrowed_values(n, 0, ws), 0,
-                rewrite(same, guarded_inputs(now, n, 0, ws, λ i lt => room(i, omega(lt)), agree)), now, sizes);
+                rewrite(same, guarded_inputs(now, n, 0, ws, λ i lt => room(i, omega(lt)), agree)), now, ⟨sizes, λ _ write => write⟩);
             j(cnt, λ k _ => GuardResults(blocks, now, io, k, run(p, blocks, guard_fuel(entry + 1), entry, borrowed_values(n, 0, ws), Heap::of(now), io)), done)
         },
     }

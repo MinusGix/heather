@@ -19,14 +19,14 @@ record GuardDone(s, t: GuardEnv, blocks: Blocks, calls: Calls(), fuel: Nat, body
     done: body.run(blocks, calls, fuel, Config(l, Heap::of(before), io)) = Done(Config(m, Heap::of(after), io)),
     holds: t.Holds(now, cap, m),
     kept: t.Keeps(s),
-    heap: GuardHeap(blocks, now.file, after),
+    heap: now.Memory(blocks, after),
 }
 
 fn GuardBody() → Type { GuardEnv → Body → CheckedGuards }
 
 fn GuardBodyRuns(check: GuardBody(), blocks: Blocks, calls: Calls(), now: GuardSpace, io: Io) → Type {
     (s: GuardEnv) → (body: Body) → (fuel: Nat) → (cap: u64) → (l: Locals) → (before: Buffers()) →
-    s.Holds(now, cap, l) → GuardHeap(blocks, now.file, before) → check(s, body).ok = True →
+    s.Holds(now, cap, l) → now.Memory(blocks, before) → check(s, body).ok = True →
     GuardDone(s, check(s, body).post, blocks, calls, fuel, body, now, cap, l, before, io)
 }
 
@@ -35,6 +35,6 @@ fn GuardLoops() → Type { GuardEnv → List<Typed> → List<Typed> → Body →
 fn GuardLoopsRun(check: GuardLoops(), blocks: Blocks, calls: Calls(), fuel: Nat, now: GuardSpace, io: Io) → Type {
     (s: GuardEnv) → (inputs, params: List<Typed>) → (inner: Body) → (outputs: List<Typed>) →
     (cap: u64) → (l: Locals) → (before: Buffers()) →
-    s.Holds(now, cap, l) → GuardHeap(blocks, now.file, before) → check(s, inputs, params, inner, outputs).ok = True →
+    s.Holds(now, cap, l) → now.Memory(blocks, before) → check(s, inputs, params, inner, outputs).ok = True →
     GuardDone(s, check(s, inputs, params, inner, outputs).post, blocks, calls, fuel, Body::Loop(inputs, params, inner, outputs), now, cap, l, before, io)
 }
