@@ -35,12 +35,12 @@ theorem through_checked(): through_turn().explicit_widths() = True { refl }
 
 theorem loop_call_same(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     WordProgram(through_turn(), refl).run_words(blocks, fuel, f, args, heap, io) = run(through_turn(), blocks, fuel, f, args, heap, io) {
-    refl
+    WordProgram(through_turn(), refl).run_eq(blocks, fuel, f, args, heap, io)
 }
 
 theorem loop_call_peak(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     WordProgram(through_turn(), refl).run_word_peak(blocks, fuel, f, args, heap, io) = run_peak(through_turn(), blocks, fuel, f, args, heap, io) {
-    refl
+    WordProgram(through_turn(), refl).peak_eq(blocks, fuel, f, args, heap, io)
 }
 
 theorem loop_and_call(io: Io): WordProgram(through_turn(), refl).run_words(Blocks(λ _ => False), 3, 0, [Word(256)], Heap::of([]), io) =
@@ -77,7 +77,7 @@ theorem input_conversion(x: BitVec(64), blocks: Blocks, heap: Heap, io: Io):
     WordProgram(narrow_first(), refl).run_words(blocks, 1, 0, [Word(x)], heap, io) = run(stale(), blocks, 1, 0, [Word(x)], heap, io) {
     let f = λ (v: BitVec(8)) => Ran::Done(Answer([Word(v.shift_right(4).resize(64))], heap, io));
     trans(WordProgram(narrow_first(), refl).runs_same(blocks, 1, 0, [Word(x)], heap, io),
-        cong_fn(f, sym(word_value_resize(x, 8))))
+        trans(cong_fn(f, sym(word_value_resize(x, 8))), sym(run_eq_views(stale(), blocks, 1, 0, [Word(x)], heap, io))))
 }
 
 theorem before(io: Io): WordProgram(narrow_first(), refl).run_words(Blocks(λ _ => False), 1, 0, [Word(256)], Heap::of([]), io) =

@@ -1,0 +1,181 @@
+// The finite width plan covers every operand, including those reached
+// through a sequence of operations that propagate the requested width.
+import bytes_level_views;
+import bytes_level_agree::{View};
+import bytes_level_packed;
+import bytes_level_slots;
+import function_ir;
+import list;
+import nat;
+import bool;
+import logic;
+
+fn slot_check(ws: List<Nat>) → LayoutCheck {
+    LayoutCheck(λ xs => instrs_closed(xs, Uniform(ws)), λ _ => True, λ _ => True)
+}
+
+theorem width_later(ws: List<Nat>, x, w: Nat, later: widths_have(ws, w) = True): widths_have(Cons(x, ws), w) = True {
+    match x.same(w) { True => refl, False => later }
+}
+
+theorem width_present(xs: List<Nat>, w: Nat): Mem(w, xs) → widths_have(distinct_widths(xs), w) = True {
+    match xs {
+        Nil => λ no => false_elim(no),
+        Cons(x, more) => λ m => {
+            let ws = distinct_widths(more);
+            match eq: widths_have(ws, x) {
+                True => match m {
+                    Inl(e) => j(sym(e), λ u _ => widths_have(ws, u) = True, eq),
+                    Inr(tail) => width_present(more, w, tail),
+                },
+                False => match m {
+                    Inl(e) => j(sym(e), λ u _ => widths_have(Cons(x, ws), u) = True, rewrite(x.same_self(), refl)),
+                    Inr(tail) => width_later(ws, x, w, width_present(more, w, tail)),
+                },
+            }
+        },
+    }
+}
+
+theorem one_width(ws: List<Nat>, w: Nat, has: widths_have(ws, w) = True): widths_have(ws, w) && True = True {
+    rewrite(has, refl)
+}
+
+theorem two_widths(ws: List<Nat>, w: Nat, has: widths_have(ws, w) = True): widths_have(ws, w) && (widths_have(ws, w) && True) = True {
+    rewrite(has, refl)
+}
+
+theorem uniform_demands(ws: List<Nat>, n: Node, w: Nat, has: widths_have(ws, w) = True):
+    widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).covers(node_demands(n, w)) = True {
+    match n {
+        UnsignedLessThan(bits, _, _, _) => two_widths(ws, bits),
+        SignedLessThan(bits, _, _, _) => two_widths(ws, bits),
+        Equal(bits, _, _, _) => two_widths(ws, bits),
+        Resize(bits, _, _, _) => one_width(ws, bits),
+        SignResize(bits, _, _, _) => one_width(ws, bits),
+        TableRead(_, _, bits, _, _) => one_width(ws, bits),
+        Const(_, _, _) => λ _ => refl,
+        ConstWord(_, _, _) => λ _ => refl,
+        BufferLoad(_, _, _) => λ _ => refl,
+        BufferStore(_, _, _, _) => λ _ => refl,
+        WideLoad(_, _, _, _) => λ _ => refl,
+        WideStore(_, _, _, _, _) => λ _ => refl,
+        Move(_, _, _) => λ _ => one_width(ws, w, has),
+        ByteSwap(_, _, _) => λ _ => one_width(ws, w, has),
+        ShiftLeft(_, _, _, _) => λ _ => one_width(ws, w, has),
+        LogicalShiftRight(_, _, _, _) => λ _ => one_width(ws, w, has),
+        ArithmeticShiftRight(_, _, _, _) => λ _ => one_width(ws, w, has),
+        RotateRight(_, _, _, _) => λ _ => one_width(ws, w, has),
+        _ => λ _ => two_widths(ws, w, has),
+    }
+}
+
+theorem uniform_closed(ws: List<Nat>, n: Node, fixed: widths_have(ws, n.fixed_width()) = True, xs: List<Nat>):
+    ((w: Nat) → Mem(w, xs) → widths_have(ws, w) = True) → Live::Uniform(ws).closed_widths(xs, n) = True {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(w, more) => λ all => Bool::and_true_of(Live::Uniform(ws).covers(node_demands(n, w)), Live::Uniform(ws).closed_widths(more, n),
+            uniform_demands(ws, n, w, all(w, Inl(refl)), fixed), uniform_closed(ws, n, fixed, more, λ u m => all(u, Inr(m)))),
+    }
+}
+
+theorem width_mem(ws: List<Nat>, w: Nat): Mem(w, ws) → widths_have(ws, w) = True {
+    match ws {
+        Nil => λ no => false_elim(no),
+        Cons(x, rest) => λ m => match m {
+            Inl(e) => j(sym(e), λ u _ => widths_have(Cons(x, rest), u) = True, rewrite(x.same_self(), refl)),
+            Inr(tail) => width_later(rest, x, w, width_mem(rest, w, tail)),
+        },
+    }
+}
+
+theorem fixed_closed(ws: List<Nat>, n: Node): widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).closed_node(n) = True {
+    let always: (widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).covers(node_always(n)) = True) = match n {
+        Apply(_, bits, _, _, _) => two_widths(ws, bits),
+        _ => λ _ => refl,
+    };
+    λ fixed => Bool::and_true_of(Live::Uniform(ws).covers(node_always(n)), Live::Uniform(ws).closed_widths(ws, n),
+        always(fixed), uniform_closed(ws, n, fixed, ws, width_mem(ws)))
+}
+
+fn Included(xs, ws: List<Nat>) → Type { (w: Nat) → Mem(w, xs) → widths_have(ws, w) = True }
+
+theorem leaf_closed(ws: List<Nat>, word: widths_have(ws, 64) = True, xs: List<Instr>):
+    Included(leaf_widths(xs), ws) → instrs_closed(xs, Uniform(ws)) = True {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(i, more) => {
+            let live = Live::Uniform(ws);
+            let here: (Included(leaf_widths(Cons(i, more)), ws) → (i.closed(live) = True) ∧ Included(leaf_widths(more), ws)) =
+                match i {
+                    Compute(n) => λ all => ⟨fixed_closed(ws, n, all(n.fixed_width(), Inl(refl))), λ w m => all(w, Inr(m))⟩,
+                    Store(_, _, _) => λ all => ⟨word, all⟩,
+                    Offset(_, _, _) => λ all => ⟨word, all⟩,
+                    Copy(_, _, _) => λ all => ⟨word, all⟩,
+                    Alloc(_, _, _) => λ all => ⟨Bool::and_true_of(widths_have(ws, 64), widths_have(ws, 64), word, word), all⟩,
+                    _ => λ all => ⟨refl, all⟩,
+                };
+            λ all => Bool::and_true_of(i.closed(live), instrs_closed(more, live), here(all).left, leaf_closed(ws, word, more, here(all).right))
+        },
+    }
+}
+
+theorem covers_both(live: Live, xs, ys: List<View>): live.covers(xs) = True → live.covers(ys) = True → live.covers(xs ++ ys) = True {
+    match xs {
+        Nil => λ _ h => h,
+        Cons(v, more) => λ ok h => Bool::and_true_of(live.has(v.width, v.id), live.covers(more ++ ys),
+            live.first(ok), covers_both(live, more, ys, live.rest(ok), h)),
+    }
+}
+
+theorem uniform_words(ws: List<Nat>, word: widths_have(ws, 64) = True, ids: List<Typed>):
+    Live::Uniform(ws).covers(word_views(ids)) = True {
+    match ids {
+        Nil => refl,
+        Cons(x, more) => covers_both(Uniform(ws), typed_views(x), word_views(more),
+            match x.kind { WordKind => one_width(ws, 64, word), RefKind => refl }, uniform_words(ws, word, more)),
+    }
+}
+
+theorem uniform_turn(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_have(ws, 64) = True, b: Body):
+    Live::Uniform(ws).covers(b.turn_views()) = True {
+    match b {
+        Seq(_, rest) => uniform_turn(ws, bit, word, rest),
+        Branch(_, a, z) => Bool::and_true_of(widths_have(ws, 1), Live::Uniform(ws).covers(a.turn_views() ++ z.turn_views()), bit,
+            covers_both(Uniform(ws), a.turn_views(), z.turn_views(), uniform_turn(ws, bit, word, a), uniform_turn(ws, bit, word, z))),
+        Again(ids) => uniform_words(ws, word, ids),
+        Leave(ids) => uniform_words(ws, word, ids),
+        _ => refl,
+    }
+}
+
+theorem slots_fit(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_have(ws, 64) = True, b: Body):
+    Included(b.fixed_widths(), ws) → b.fits_layout(Uniform(ws), slot_check(ws)) = True {
+    let live = Live::Uniform(ws);
+    let fit = λ (body: Body) => body.fits_layout(live, slot_check(ws));
+    match b {
+        Leaf(xs) => leaf_closed(ws, word, xs),
+        Seq(a, z) => λ inc => Bool::and_true_of(fit(a), fit(z),
+            slots_fit(ws, bit, word, a, λ w h => inc(w, a.fixed_widths().mem_append_l(z.fixed_widths(), w, h))),
+            slots_fit(ws, bit, word, z, λ w h => inc(w, a.fixed_widths().mem_append_r(z.fixed_widths(), w, h)))),
+        Branch(_, a, z) => λ inc => Bool::and_true_of(widths_have(ws, 1), fit(a) && fit(z), bit, Bool::and_true_of(fit(a), fit(z),
+            slots_fit(ws, bit, word, a, λ w h => inc(w, a.fixed_widths().mem_append_l(z.fixed_widths(), w, h))),
+            slots_fit(ws, bit, word, z, λ w h => inc(w, a.fixed_widths().mem_append_r(z.fixed_widths(), w, h))))),
+        Call(_, args, _) => λ _ => Bool::and_true_of(live.covers(word_views(args)), True, uniform_words(ws, word, args), refl),
+        Loop(inputs, _, inner, _) => λ inc => Bool::and_true_of(live.covers(word_views(inputs)), live.covers(inner.turn_views()) && (fit(inner) && True),
+            uniform_words(ws, word, inputs), Bool::and_true_of(live.covers(inner.turn_views()), fit(inner) && True, uniform_turn(ws, bit, word, inner),
+                Bool::and_true_of(fit(inner), True, slots_fit(ws, bit, word, inner, inc), refl))),
+        Sys(call) => λ _ => Bool::and_true_of(live.covers(call.demands()), True, match call { _ => two_widths(ws, 64, word) }, refl),
+        Exit(_) => λ _ => word,
+        _ => λ _ => refl,
+    }
+}
+
+theorem Routine::slots_checked(self r: Routine):
+    (Live::Uniform(r.slot_widths()).covers(word_views(r.results)) = True) ∧
+        (r.body.fits_layout(Uniform(r.slot_widths()), slot_check(r.slot_widths())) = True) {
+    let all = width_present(Cons(64, Cons(1, r.body.fixed_widths())));
+    let word = all(64, Inl(refl));
+    ⟨uniform_words(r.slot_widths(), word, r.results),
+        slots_fit(r.slot_widths(), all(1, Inr(Inl(refl))), word, r.body, λ w h => all(w, Inr(Inr(h))))⟩
+}

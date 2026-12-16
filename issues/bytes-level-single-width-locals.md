@@ -1,6 +1,6 @@
 ---
 title: bytes_level: simplify Locals from FunctionIR's width-indexed Valuation to single-width word values
-status: open
+status: closed
 labels: [native,bytes-level,ownership,cleanup]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -8,10 +8,9 @@ created: 2026-12-05
 updated: 2026-12-16
 ---
 
-[Scalar locals](../lib/native/bytes_level/bytes_level_words.hthr) store one
-64-bit word per id. The [reference evaluator](../lib/native/bytes_level/bytes_level_views.hthr)
-still uses FunctionIR's independent width observations for arbitrary
-programs. Checked programs have the same outcomes in both evaluators.
+**Resolved.** [Default execution and call depth](../lib/native/bytes_level/bytes_level.hthr)
+use scalar locals on every program. The [reference evaluator](../lib/native/bytes_level/bytes_level_views.hthr)
+specifies the independent observations inherited from FunctionIR.
 
 ## Memory accesses
 
@@ -35,22 +34,42 @@ followed by extension reconstructs exactly what the reload would return.
 
 ## Default execution and explicit reads
 
-[The public entry points](../lib/native/bytes_level/bytes_level.hthr) use
-the same width check for answers and peak depth. `run_eq_views` and
-`peak_eq_views` cover arbitrary input programs, including unresolved
-reads, stuck calls and missing entries.
+[`Program::resolve`](../lib/native/bytes_level/bytes_level_resolve.hthr)
+prepares each routine independently. A caller and its callee can use
+different layouts because arguments and results cross the boundary as
+words or references. Both layouts share the execution and depth proofs.
 
 ```text
-                 p.explicit_widths()
-                    /           \
-                 true           false
-                  |               |
-        word_calls, word_peaks    run_views, peak_views
-                  |               |
-                  +-------+-------+
-                          |
-             same answer and peak as the reference
+                       routine
+                          │
+             can one word per id suffice?
+                  yes ┌───┴───┐ no
+                      ▼       ▼
+            WordLocals       SlotLocals
+              id → word       id → slots for each width
+                      │       │
+                      ▼       ▼
+              scalar execution and peak
 ```
+
+The [slot plan](../lib/native/bytes_level/bytes_level_slots.hthr) takes
+the union of fixed operand widths across the routine, plus 1 for decisions
+and 64 for word boundaries. A move or shift propagates the requested
+result width back to its inputs. This [covers every read](../lib/native/bytes_level/bytes_level_slots_check.hthr)
+through any number of producers, including across a branch or loop.
+Using the same widths for every id is conservative. It can compute more
+results than a per-id plan would require.
+
+Each definition reads all its operands from the frame before the write.
+The [mixed loop test](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
+overwrites 272 with a right shift by four. The word result is 17, the
+byte result is 1 and the branch bit is 0. Taking the low bit of 17 would
+wrongly repeat the loop. Division checks use the declared width once.
+Widths above 64 use consecutive words and have a round-trip proof.
+
+[`resolved_calls` and `resolved_peaks`](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+prove equality to the specification for every entry and fuel, including
+short calls, missing routines, stuck runs and exits.
 
 The [FunctionIR preparation pass](../lib/native/bytes_level/bytes_level_casts.hthr)
 uses fresh ids for narrow reads. It tracks whole words across calls and
@@ -68,8 +87,11 @@ id 0 = 256
                 └─ extend to 64 bits ──────────── id 2 = 0
 ```
 
-`translate_words` returns a checked program only if the actual translated
-rows pass. `both_same` proves the translated example for every input.
+[`translate_words_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+shows that whenever the rewritten functions translate, `translate_words`
+returns a `ScalarProgram` with the same answers and call depths.
+`translate_direct` still requires the compact layout used by the native
+lowering certificate. `both_same` proves the example for every input.
 
 ## Whole-pass equivalence
 
@@ -197,3 +219,4 @@ same room for any entry, fuel, arguments, heap and I/O world.
 - 2026-12-16: The default run and peak use scalar locals on checked widths. The reference semantics still covers unresolved programs. FunctionIR producers can use `explicit_reads` and `translate_words` to make word-boundary reads and adjacent logical right shifts explicit. The memory access fields and full traversal proof remain open.
 - 2026-12-16: [`explicit_program_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr) proves the entire FunctionIR conversion preserves execution and definedness. Short returns and zero-trip loops now preserve prior width views.
 - 2026-12-16: Removed memory view fields from both evaluators, the planner, staged certificates and lowering. The [four-byte swap](../lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr) passes width inference with a live store result. [Forwarding tests](../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr) cover high bits, scalar eligibility and rejection of a live temporary. Programs with unresolved operand widths still use the reference evaluator. All 17 runtime exports produced byte-identical assembly with 198 checked routine widths.
+- 2026-12-16: Removed the reference fallback. Both public entry points resolve each routine to scalar locals, with unconditional proofs of equal answers and depth. The direct lowering certificate still checks for one word per source id.

@@ -111,11 +111,11 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   and spills share 256 slots after the six register arguments. Only live
   stack words need private copies. [Returning word 262](../crates/cli/tests/native_owned.rs)
   takes one slot and 30 code bytes. [Mixed-width copies](../lib/_tests/native/bytes_level/bytes_level_zero_trip_tests.hthr)
-  preserve loop state on zero trips. [Scalar execution](../lib/native/bytes_level/bytes_level_words.hthr)
-  stores one word per local. [Width inference and explicit casts](../lib/native/bytes_level/bytes_level_widths.hthr)
-  support [whole-program equivalence](../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  for checked programs. [Default runs and call depths](../lib/native/bytes_level/bytes_level.hthr)
-  use scalar locals when the check passes. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
+  preserve loop state on zero trips. [Default execution and depth](../lib/native/bytes_level/bytes_level.hthr)
+  now use scalar locals for every program. [Routine resolution](../lib/native/bytes_level/bytes_level_resolve.hthr)
+  keeps one word per id where possible and assigns [separate slots](../lib/native/bytes_level/bytes_level_slots.hthr)
+  for conflicting widths. [Equivalence](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+  covers both layouts and calls between them. [Explicit conversions](../lib/native/bytes_level/bytes_level_casts.hthr)
   preserve narrow reads of whole words and can retain both views of a
   right shift. [Whole-program conversion](../lib/native/bytes_level/bytes_level_casts_sound.hthr)
   preserves FunctionIR results, buffer writes and definedness across
@@ -167,7 +167,7 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   - [Staged optimizer replay](../issues/owned-placed-replay-certificate-fuel.md) checks placement separately for large routines, sharing a replay proof between specification and executable schemas. The 68-routine CutSat solver certifies at the ordinary kernel budget.
   - [Proved instruction selection](native/optimizer-design.md#folding-an-address-without-losing-its-proof) uses scaled LEA, indexed 64-bit loads, NOT, logical immediates and narrowing moves. A standard mask rule removes redundant narrowing. [Assembly comparisons](native/native-benchmarking.md#reading-the-generated-assembly) track Levenshtein and CRC32 against GCC.
   - [Native kernel benchmarks](native/native-benchmarking.md#levenshtein-and-crc32) compare both owned optimizer modes with C Myers, row distance, table CRC32 and zlib. Empty and prepared cases separate setup from the hot loops.
-  - Clean up `bytes_level`'s inherited multi-width `Valuation()` wart (`issues/bytes-level-single-width-locals.md`) after cutover.
+  - ✓ [Scalar locals](../issues/bytes-level-single-width-locals.md) replace the width-indexed valuation in default execution. The valuation remains in the reference specification.
 - **Next unlocks:**
   - Turn the arena growth demos into reusable operations. Prove that rehash preserves every binding across arbitrary supported operation sequences.
   - ✓ Small stack arrays (`List::on_stack`, `issues/owned-div-rem-and-stack-arrays.md` Part 2) and a zero-axiom CRC-32 drop-in `.o` (`examples/owned-native/crc.hthr`); next: packed-record follow-ups (`issues/owned-packed-records-followups.md`).

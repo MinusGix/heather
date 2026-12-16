@@ -63,52 +63,88 @@ fn word_instrs(blocks: Blocks, xs: List<Instr>, c: WordConfig) → Option<WordCo
     match xs { Nil => Some(c), Cons(i, more) => i.word_step(blocks, c).and_then(λ after => word_instrs(blocks, more, after)) }
 }
 
-fn word_pass(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat,
+// Control flow is independent of the assignment of scalar slots. Only
+// bindings, leaf instructions and system calls write a frame. The read
+// adapter is transient and never stored in the frame.
+record ScalarOps<L, C> {
+    empty: L,
+    bind: L → List<Typed> → List<Value> → Option<L>,
+    make: L → Heap → Io → C,
+    get: C → L,
+    observe: C → Config,
+    leaf: Blocks → List<Instr> → C → Option<C>,
+    system: SysCall → Blocks → C → Ran<C>,
+}
+
+fn direct_words() → ScalarOps<WordLocals, WordConfig> {
+    ScalarOps(WordLocals::empty(), λ l ids xs => l.bind_many(ids, xs), λ l m io => WordConfig(l, m, io),
+        λ c => c.locals, λ c => c.views(), word_instrs, λ call blocks c => call.run(blocks, c.views()).then(λ after => Done(after.scalars())))
+}
+
+fn scalar_pass<L, C>(ops: ScalarOps<L, C>, step: Nat → C → Ran<C>, params: List<Typed>, inner: Body, fuel: Nat,
     later: List<Value> → Heap → Io → Ran<Ended>) → List<Value> → Heap → Io → Ran<Ended> {
-    λ state m io => Ran::of(WordLocals::empty().bind_many(params, state), io).then(λ l =>
-        step(fuel, WordConfig(l, m, io)).then(λ after => Ran::of(inner.turn(after.locals.views().words), after.io).then(λ t =>
-            Ran::of(read_values(t.ids, after.locals.views()), after.io).then(λ more =>
+    λ state m io => Ran::of(ops.bind(ops.empty, params, state), io).then(λ l =>
+        step(fuel, ops.make(l, m, io)).then(λ after => Ran::of(inner.turn(ops.observe(after).locals.words), ops.observe(after).io).then(λ t =>
+            Ran::of(read_values(t.ids, ops.observe(after).locals), ops.observe(after).io).then(λ more =>
                 match t.again {
-                    True => later(more, after.memory, after.io),
-                    False => Done(Ended(more, after.memory, after.io)),
+                    True => later(more, ops.observe(after).memory, ops.observe(after).io),
+                    False => Done(Ended(more, ops.observe(after).memory, ops.observe(after).io)),
                 }))))
 }
 
-fn word_later(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat) →
+fn scalar_later<L, C>(ops: ScalarOps<L, C>, step: Nat → C → Ran<C>, params: List<Typed>, inner: Body, fuel: Nat) →
     List<Value> → Heap → Io → Ran<Ended> {
     match fuel {
         Zero => λ _ _ io => Going(io),
-        Succ(rest) => word_pass(step, params, inner, rest, word_later(step, params, inner, rest)),
+        Succ(rest) => scalar_pass(ops, step, params, inner, rest, scalar_later(ops, step, params, inner, rest)),
     }
 }
 
-fn Body::word_run(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: WordConfig) → Ran<WordConfig> {
+fn scalar_run<L, C>(ops: ScalarOps<L, C>, body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: C) → Ran<C> {
     match body {
-        Leaf(xs) => Ran::of(word_instrs(blocks, xs, c), c.io),
-        Seq(a, b) => a.word_run(blocks, calls, fuel, c).then(λ mid => b.word_run(blocks, calls, fuel, mid)),
-        Branch(k, a, b) => match c.locals.views().words(1, k).head_bit() {
-            True => a.word_run(blocks, calls, fuel, c),
-            False => b.word_run(blocks, calls, fuel, c),
+        Leaf(xs) => Ran::of(ops.leaf(blocks, xs, c), ops.observe(c).io),
+        Seq(a, b) => scalar_run(ops, a, blocks, calls, fuel, c).then(λ mid => scalar_run(ops, b, blocks, calls, fuel, mid)),
+        Branch(k, a, b) => match ops.observe(c).locals.words(1, k).head_bit() {
+            True => scalar_run(ops, a, blocks, calls, fuel, c),
+            False => scalar_run(ops, b, blocks, calls, fuel, c),
         },
-        Call(f, args, results) => Ran::of(read_values(args, c.locals.views()), c.io).then(λ xs =>
-            calls(f, xs, c.memory, c.io).then(λ ans =>
-                Ran::of(c.locals.bind_many(results, ans.words), ans.io).then(λ l => Done(WordConfig(l, ans.heap, ans.io))))),
-        Loop(inputs, params, inner, outputs) => Ran::of(read_values(inputs, c.locals.views()), c.io).then(λ state => {
-            let step = λ (n: Nat) (pass: WordConfig) => inner.word_run(blocks, calls, n, pass);
-            word_pass(step, params, inner, fuel, word_later(step, params, inner, fuel), state, c.memory, c.io)
-                .then(λ end => Ran::of(c.locals.bind_many(outputs, end.state), end.io).then(λ l => Done(WordConfig(l, end.memory, end.io))))
+        Call(f, args, results) => Ran::of(read_values(args, ops.observe(c).locals), ops.observe(c).io).then(λ xs =>
+            calls(f, xs, ops.observe(c).memory, ops.observe(c).io).then(λ ans =>
+                Ran::of(ops.bind(ops.get(c), results, ans.words), ans.io).then(λ l => Done(ops.make(l, ans.heap, ans.io))))),
+        Loop(inputs, params, inner, outputs) => Ran::of(read_values(inputs, ops.observe(c).locals), ops.observe(c).io).then(λ state => {
+            let step = λ (n: Nat) (pass: C) => scalar_run(ops, inner, blocks, calls, n, pass);
+            scalar_pass(ops, step, params, inner, fuel, scalar_later(ops, step, params, inner, fuel), state, ops.observe(c).memory, ops.observe(c).io)
+                .then(λ end => Ran::of(ops.bind(ops.get(c), outputs, end.state), end.io).then(λ l => Done(ops.make(l, end.memory, end.io))))
         }),
-        Sys(call) => call.run(blocks, c.views()).then(λ after => Done(after.scalars())),
-        Exit(status) => Exited(c.locals.words(status), c.io),
+        Sys(call) => ops.system(call, blocks, c),
+        Exit(status) => Exited(ops.observe(c).locals.word(status), ops.observe(c).io),
         Again(_) => Done(c),
         Leave(_) => Done(c),
     }
 }
 
+fn scalar_call<L, C>(ops: ScalarOps<L, C>, r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<Value>, heap: Heap, io: Io) → Ran<Answer> {
+    Ran::of(ops.bind(ops.empty, r.parameters, args), io).then(λ l =>
+        scalar_run(ops, r.body, blocks, calls, fuel, ops.make(l, heap, io)).then(λ after =>
+            Ran::of(read_values(r.results, ops.observe(after).locals), ops.observe(after).io).then(λ words => Done(Answer(words, ops.observe(after).memory, ops.observe(after).io)))))
+}
+
+fn word_pass(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat,
+    later: List<Value> → Heap → Io → Ran<Ended>) → List<Value> → Heap → Io → Ran<Ended> {
+    scalar_pass(direct_words(), step, params, inner, fuel, later)
+}
+
+fn word_later(step: Nat → WordConfig → Ran<WordConfig>, params: List<Typed>, inner: Body, fuel: Nat) →
+    List<Value> → Heap → Io → Ran<Ended> {
+    scalar_later(direct_words(), step, params, inner, fuel)
+}
+
+fn Body::word_run(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: WordConfig) → Ran<WordConfig> {
+    scalar_run(direct_words(), body, blocks, calls, fuel, c)
+}
+
 fn Routine::word_call(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<Value>, heap: Heap, io: Io) → Ran<Answer> {
-    Ran::of(WordLocals::empty().bind_many(r.parameters, args), io).then(λ l =>
-        r.body.word_run(blocks, calls, fuel, WordConfig(l, heap, io)).then(λ after =>
-            Ran::of(read_values(r.results, after.locals.views()), after.io).then(λ words => Done(Answer(words, after.memory, after.io)))))
+    scalar_call(direct_words(), r, blocks, calls, fuel, args, heap, io)
 }
 
 fn word_calls(rs: List<Routine>, blocks: Blocks, fuel: Nat) → Calls() {

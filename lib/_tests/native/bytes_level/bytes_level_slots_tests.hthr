@@ -1,0 +1,74 @@
+// Concrete scalar reductions. The caller uses one word per id. Its callee
+// overwrites a loop parameter, then reads that result at three widths.
+import bytes_level::{run};
+import bytes_level_slots;
+import bytes_level_widths;
+import bytes_memory;
+import function_ir;
+import function_ir_operation;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import list;
+import logic;
+
+fn mixed_turn() → Routine {
+    let shift = Leaf([Compute(LogicalShiftRight(64, 3, 3, 4)), Compute(Move(64, 4, 3)), Compute(Resize(8, 64, 5, 4))]);
+    let turn = Branch(3, Again([word_id(3)]), Leave([word_id(3), word_id(5)]));
+    let results: List<Typed> = [word_id(1), word_id(2)];
+    Routine([word_id(0)], Loop([word_id(0)], [word_id(3)], Seq(shift, turn), results), results)
+}
+
+fn mixed_call() → Program {
+    let results: List<Typed> = [word_id(1), word_id(2)];
+    Program([Routine([word_id(0)], Call(1, [word_id(0)], results), results), mixed_turn()])
+}
+
+theorem distinct_reads(): mixed_turn().slot_widths() = [1, 64, 8] { refl }
+theorem needs_slots(): mixed_call().explicit_widths() = False { refl }
+
+// The 64-bit shift gives 17, the byte shift gives 1 and the one-bit
+// shift gives 0. Branching on the low bit of 17 would repeat the loop.
+theorem split_results(io: Io):
+    run(mixed_call(), Blocks(λ _ => False), 2, 0, [Word(272)], Heap([], [], []), io) =
+        Done(Answer([Word(17), Word(1)], Heap([], [], []), io)) { refl }
+
+theorem split_peak(io: Io):
+    run_peak(mixed_call(), Blocks(λ _ => False), 2, 0, [Word(272)], Heap([], [], []), io) = 1 { refl }
+
+theorem split_short(io: Io):
+    run(mixed_call(), Blocks(λ _ => False), 1, 0, [Word(272)], Heap([], [], []), io) = Going(io) { refl }
+
+// Partiality uses the declared divisor width, even if the result is read
+// at a different width.
+fn quotient(w: Nat) → Program {
+    Program([Routine([word_id(0), word_id(1)], Leaf([Compute(Apply(UDiv, w, 2, 0, 1))]), [word_id(2)])])
+}
+
+theorem narrow_zero(io: Io): run(quotient(8), Blocks(λ _ => False), 1, 0, [Word(512), Word(256)], Heap([], [], []), io) = Stuck(io) { refl }
+
+// An unchecked source width can exceed a machine word. Bit 64 must
+// survive both the slot write and the subsequent read.
+fn two_words() → Program {
+    Program([Routine([word_id(0)], Leaf([Compute(ShiftLeft(65, 1, 0, 64)), Compute(LogicalShiftRight(65, 2, 1, 64)),
+        Compute(Resize(65, 64, 3, 2))]), [word_id(3)])])
+}
+
+theorem high_bit(io: Io):
+    run(two_words(), Blocks(λ _ => False), 1, 0, [Word(1)], Heap([], [], []), io) = Done(Answer([Word(1)], Heap([], [], []), io)) { refl }
+
+// A load and a call both bind whole words. Neither may overwrite the
+// other slots of a previous definition that remains live across them.
+fn across_bindings() → Program {
+    let before = Leaf([Compute(LogicalShiftRight(64, 0, 0, 4)), Load(1, 2, 1)]);
+    let after = Leaf([Compute(Resize(8, 64, 4, 0))]);
+    let body = Seq(before, Seq(Call(1, [word_id(2)], [word_id(3)]), after));
+    Program([Routine([word_id(0), ref_id(1)], body, [word_id(0), word_id(4), word_id(3)]),
+        Routine([word_id(0)], Leaf([]), [word_id(0)])])
+}
+
+fn one_byte() → Heap { Heap([[7]], [], []) }
+
+theorem kept_slots(io: Io):
+    run(across_bindings(), Blocks(λ _ => False), 2, 0, [Word(256), Ref(Loc(0, 0))], one_byte(), io) =
+        Done(Answer([Word(16), Word(0), Word(7)], one_byte(), io)) { refl }

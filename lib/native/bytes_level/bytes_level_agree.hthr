@@ -114,9 +114,9 @@ fn ViewTable::views_at(self t: ViewTable, scale, base: Nat) → List<View> {
 
 fn ViewTable::views(self t: ViewTable) → List<View> { t.views_at(1, 0) }
 
-// The views a routine's run reads: every one, those listed, or those a
-// table holds.
-inductive Live { All, Only(views: List<View>), Table(table: ViewTable) }
+// Uniform assigns the same finite list of widths to every id. A list or
+// table can instead specify widths separately for each id.
+inductive Live { All, Only(views: List<View>), Table(table: ViewTable), Uniform(widths: List<Nat>) }
 
 fn Live::indexed(views: List<View>) → Live { Table(view_table_of(views)) }
 
@@ -177,7 +177,7 @@ theorem views_have_here(v: View, rest: List<View>, w, id: Nat, ws: v.width.same(
 }
 
 fn Live::has(self live: Live, w, id: Nat) → Bool {
-    match live { All => True, Only(views) => views_have(views, w, id), Table(t) => widths_have(t.at(id), w) }
+    match live { All => True, Only(views) => views_have(views, w, id), Table(t) => widths_have(t.at(id), w), Uniform(ws) => widths_have(ws, w) }
 }
 
 fn Live::covers(self live: Live, vs: List<View>) → Bool {
@@ -197,12 +197,12 @@ fn views_only_at(views: List<View>, id, w: Nat) → Bool {
 
 // No view of `id` is read.
 fn Live::dead(self live: Live, id: Nat) → Bool {
-    match live { All => False, Only(views) => views_dead(views, id), Table(t) => widths_none(t.at(id)) }
+    match live { All => False, Only(views) => views_dead(views, id), Table(t) => widths_none(t.at(id)), Uniform(ws) => widths_none(ws) }
 }
 
 // `id` is read at width `w` and at no other.
 fn Live::only_at(self live: Live, id, w: Nat) → Bool {
-    match live { All => False, Only(views) => views_only_at(views, id, w), Table(t) => widths_only(t.at(id), w) }
+    match live { All => False, Only(views) => views_only_at(views, id, w), Table(t) => widths_only(t.at(id), w), Uniform(ws) => widths_only(ws, w) }
 }
 
 theorem Live::first(self live: Live, {v: View}, {rest: List<View>}, c: live.covers(Cons(v, rest)) = True): live.has(v.width, v.id) = True {
@@ -248,6 +248,7 @@ theorem Live::dead_has(self live: Live, id, w: Nat, dead: live.dead(id) = True):
         All => λ never => absurd(never),
         Only(views) => λ d => views_have_dead(views, w, id, d),
         Table(t) => λ d => widths_have_none(t.at(id), w, d),
+        Uniform(ws) => λ d => widths_have_none(ws, w, d),
     })(dead)
 }
 
@@ -277,6 +278,7 @@ theorem Live::only_at_has(self live: Live, id, w, u: Nat, only: live.only_at(id,
         All => λ never _ => absurd(never),
         Only(views) => λ o h => views_only_at_has(views, id, w, u, o, h),
         Table(t) => λ o h => widths_only_has(t.at(id), w, u, o, h),
+        Uniform(ws) => λ o h => widths_only_has(ws, w, u, o, h),
     })(only, has)
 }
 
@@ -411,6 +413,7 @@ fn Live::closed_node(self live: Live, node: Node) → Bool {
         All => True,
         Only(views) => live.covers(node_always(node)) && live.closed_views(views, node_output(node).id, node),
         Table(t) => live.covers(node_always(node)) && live.closed_widths(t.at(node_output(node).id), node),
+        Uniform(ws) => live.covers(node_always(node)) && live.closed_widths(ws, node),
     }
 }
 
@@ -458,6 +461,8 @@ theorem Live::closed_node_at(self live: Live, node: Node, closed: live.closed_no
             (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).right, h),
         Table(t) => λ c h => closed_widths_at(Live::Table(t), node, w, t.at(node_output(node).id),
             (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).right, h),
+        Uniform(ws) => λ c h => closed_widths_at(Live::Uniform(ws), node, w, ws,
+            (Bool::and_true_parts(Live::Uniform(ws).covers(node_always(node)), Live::Uniform(ws).closed_widths(ws, node), c)).right, h),
     })(closed, has)
 }
 
@@ -466,6 +471,7 @@ theorem Live::closed_node_always(self live: Live, node: Node, closed: live.close
         All => λ _ => all_covers(node_always(node)),
         Only(views) => λ c => (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).left,
         Table(t) => λ c => (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).left,
+        Uniform(ws) => λ c => (Bool::and_true_parts(Live::Uniform(ws).covers(node_always(node)), Live::Uniform(ws).closed_widths(ws, node), c)).left,
     })(closed)
 }
 
