@@ -38,6 +38,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+workers=${HEATHER_COMPARE_JOBS:-3}
+if [[ ! "$workers" =~ ^[1-9][0-9]*$ ]]; then
+  echo "scripts/bytes-level-compare: HEATHER_COMPARE_JOBS must be a positive integer" >&2
+  exit 2
+fi
+
 cargo build -q --release -p heather-cli
 heather=target/release/heather
 out="${HEATHER_COMPARE_DIR:-target/bytes-level-compare}"
@@ -103,24 +109,27 @@ want() {
 compile() {
   local module=$1 function=$2 symbol=$3 key=$4
   shift 4
-  local dir="$out/$symbol" entries=()
+  local cached="$out/$symbol" dir="$work/$symbol" entries=()
   for entry in "$@"; do entries+=(--entry "$entry"); done
-  if [[ -f "$dir/key" && $(cat "$dir/key") == "$key" &&
-        -f "$dir/$symbol.s" && -f "$dir/$symbol.certificate.hthr" ]]; then
+  # Old key files could have been issued for a failed or skipped job.
+  if [[ -f "$cached/checked-key" && $(cat "$cached/checked-key") == "$key" &&
+        -f "$cached/$symbol.s" && -f "$cached/$symbol.certificate.hthr" ]]; then
     echo "$symbol: certificate reused"
     return 0
   fi
-  rm -rf "$dir" && mkdir -p "$dir"
+  mkdir "$dir" || return 1
   if [[ -f "$memo/$key.s" && -f "$memo/$key.certificate.hthr" ]]; then
     cp "$memo/$key.s" "$dir/$symbol.s" &&
       cp "$memo/$key.certificate.hthr" "$dir/$symbol.certificate.hthr" || return 1
     echo "$symbol: certificate from scripts/linked"
-    return 0
+  else
+    "$heather" compile-x86 "$module" "$function" --limits dev,cpu=1500 --symbol "$symbol" "${entries[@]}" -o "$dir/$symbol.s" \
+      --cache-dir "$store" > "$dir/compile.log" 2>&1 ||
+      { tail -5 "$dir/compile.log" >&2; echo "$symbol: compile-x86 failed" >&2; return 1; }
+    echo "$symbol: compiled"
   fi
-  "$heather" compile-x86 "$module" "$function" --limits dev,cpu=1500 --symbol "$symbol" "${entries[@]}" -o "$dir/$symbol.s" \
-    --cache-dir "$store" > "$dir/compile.log" 2>&1 ||
-    { tail -5 "$dir/compile.log" >&2; echo "$symbol: compile-x86 failed" >&2; return 1; }
-  echo "$symbol: compiled"
+  [[ -s "$dir/$symbol.s" && -s "$dir/$symbol.certificate.hthr" ]] || return 1
+  echo "$key" > "$dir/checked-key"
 }
 export -f compile
 export heather store out memo
@@ -155,6 +164,7 @@ jobs() {
   done <<< "$rows"
 }
 work=$(mktemp -d "$out/jobs.XXXXXX")
+export work
 trap 'rm -rf "$work"' EXIT
 jobs > "$work/before"
 if [[ ! -s "$work/before" ]]; then
@@ -162,7 +172,7 @@ if [[ ! -s "$work/before" ]]; then
   exit 2
 fi
 rc=0
-xargs -P "${HEATHER_COMPARE_JOBS:-3}" -L 1 bash -c 'compile "$@"' compile < "$work/before" || rc=$?
+xargs -P "$workers" -L 1 bash -c 'compile "$@"' compile < "$work/before" || rc=$?
 jobs > "$work/after"
 if ! cmp -s "$work/before" "$work/after" ||
    { ! $gates && [[ "$("$heather" native exports "$generated" --rows)" != "$rows" ]]; }; then
@@ -170,10 +180,13 @@ if ! cmp -s "$work/before" "$work/after" ||
   exit 1
 fi
 while read -r module function symbol key entries; do
-  dir="$out/$symbol"
-  if [[ -f "$dir/$symbol.s" && -f "$dir/$symbol.certificate.hthr" ]]; then
-    echo "$key" > "$dir/key"
+  # Only a successful worker in this invocation can stage a key.
+  # Publish the pair and its key together after rechecking the inputs.
+  [[ -f "$work/$symbol/checked-key" ]] || continue
+  if [[ -d "$out/$symbol" ]]; then
+    mv -T "$out/$symbol" "$work/$symbol.previous"
   fi
+  mv -T "$work/$symbol" "$out/$symbol"
 done < "$work/before"
 (( rc == 0 )) || exit "$rc"
 $compile_only && exit 0
