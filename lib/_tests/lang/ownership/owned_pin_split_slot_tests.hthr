@@ -17,12 +17,29 @@ fn ValidInput(f: Func, args: PinData(read_schema())) → Type {
     Inv(read_tys(), spec_strs(read_schema()), funcs_at(owned::program_fns([f])), 0, args)
 }
 
+theorem read_unsigned_slot(sm: PolySlotMap<u64>, h, d: u64,
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(poly_slotmap_get_u64::schema, owned::program_fns([poly_slotmap_get_u64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(h), read_word(d)]) =
+      [read_word(poly_slotmap_get_u64(sm, h, d))] {
+    poly_slotmap_get_u64::pin(poly_slotmap_get_u64_PinInput(sm, h, d, small, fits))
+}
+
 theorem read_slot(sm: PolySlotMap<SInt(64)>, h: u64, d: SInt(64),
     small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
     leaf_world(read_schema(), owned::program_fns([poly_slotmap_get_i64::ir]), 0,
       [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h), read_word(d.bits)]) =
       [read_word(poly_slotmap_get_i64(sm, h, d).bits)] {
     poly_slotmap_get_i64::pin(poly_slotmap_get_i64_PinInput(sm, h, d, small, fits))
+}
+
+theorem alloc_unsigned_slot(sm: PolySlotMap<u64>, v: u64,
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(poly_slotmap_insert_u64::schema, owned::program_fns([poly_slotmap_insert_u64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals), read_word(v)]) =
+      { let r = poly_slotmap_insert_u64(sm, v);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] } {
+    poly_slotmap_insert_u64::pin(poly_slotmap_insert_u64_PinInput(sm, v, small, fits))
 }
 
 theorem alloc_slot(sm: PolySlotMap<SInt(64)>, v: SInt(64),
@@ -41,6 +58,15 @@ theorem release_slot(sm: PolySlotMap<u64>, h: u64,
       { let r = poly_slotmap_remove_u64(sm, h);
         [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals)] } {
     poly_slotmap_remove_u64::pin(poly_slotmap_remove_u64_PinInput(sm, h, small, fits))
+}
+
+theorem release_signed_slot(sm: PolySlotMap<SInt(64)>, h: u64,
+    small: sm.ctrl.len() < Nat::pow(2, 64), fits: sm.vals.len() < Nat::pow(2, 64)):
+    leaf_world(poly_slotmap_remove_i64::schema, owned::program_fns([poly_slotmap_remove_i64::ir]), 0,
+      [read_word(sm.cursor), read_word(sm.len), write_result(sm.ctrl), write_result(sm.vals.map(λ x => x.bits)), read_word(h)]) =
+      { let r = poly_slotmap_remove_i64(sm, h);
+        [read_word(r.value), read_word(r.after.cursor), read_word(r.after.len), write_result(r.after.ctrl), write_result(r.after.vals.map(λ x => x.bits))] } {
+    poly_slotmap_remove_i64::pin(poly_slotmap_remove_i64_PinInput(sm, h, small, fits))
 }
 
 theorem valid_generation():
