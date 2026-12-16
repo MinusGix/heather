@@ -1,0 +1,187 @@
+// A stack array is a write-only hidden parameter. The incoming cells
+// may have arbitrary values. Reflect the fill loop once at any width
+// and reuse the resulting replicated list at the caller.
+import logic;
+import bool;
+import bitvec;
+import bitvec_nat;
+import list;
+import list_words;
+import list_window;
+import nat;
+import option;
+import shape;
+import body;
+import owned;
+import owned_spec;
+import placement_seam;
+import spec_closed;
+import owned_pin;
+import owned_pin_loop;
+import owned_pin_range;
+import owned_pin_inputs;
+import spec_auto;
+import string;
+import tactic;
+
+fn fill_schema(n: Nat) → List<TypeDesc> { [DList(SWord(WBits(n)))] }
+fn fill_args(n: Nat, xs: List<BitVec(n)>, x: BitVec(n)) → PinData(fill_schema(n)) {
+    [Dyn(SNamed(0), xs), Dyn(SWord(WBits(n)), x)]
+}
+fn fill_result(n: Nat, xs: List<BitVec(n)>) → PinData(fill_schema(n)) { [Dyn(SNamed(0), xs)] }
+fn fill_loop(n: Nat, x: BitVec(n), count: u64, xs: List<BitVec(n)>, i: u64) → PinData(fill_schema(n)) {
+    [Dyn(SWord(WBits(n)), x), Dyn(SWord(WBits(64)), count), Dyn(SNamed(0), xs), Dyn(SWord(WBits(64)), i)]
+}
+fn fill_one(n: Nat, xs: List<BitVec(n)>, i: u64, x: BitVec(n)) → List<BitVec(n)> {
+    convoy(i.unsigned_lt_bit(xs.len_u64()), xs.update(i.toNat(), λ _ => x), xs)
+}
+
+record FillBuffer(n: Nat, count: u64) { xs: List<BitVec(n)>, size: xs.len() = count.toNat() }
+fn PrefixFilled(n: Nat, x: BitVec(n), xs: List<BitVec(n)>, i: u64) → Type {
+    (k: Nat) → k < i.toNat() → xs.nth(k) = Some(x)
+}
+theorem fill_advance(n: Nat, x: BitVec(n), xs: List<BitVec(n)>, i: u64, fits: xs.len() < Nat::pow(2, 64), inside: i.toNat() < xs.len(),
+    before: PrefixFilled(n, x, xs, i)): PrefixFilled(n, x, xs.update(i.toNat(), λ _ => x), i + 1) {
+    let inc: ((i + 1).toNat() = i.toNat() + 1) = toNat_add(64, i, 1, omega(inside, fits));
+    λ k below => match k.eq_dec(i.toNat()) {
+        Inl(eq) => rewrite(eq, xs.nth_update_set(i.toNat(), x, inside)),
+        Inr(ne) => trans(xs.nth_update_other(i.toNat(), λ _ => x, k, ne), before(k, k.lt_of_le_of_ne(i.toNat(), omega(below, inc), ne))),
+    }
+}
+theorem fill_finished(n: Nat, x: BitVec(n), xs: List<BitVec(n)>, count, i: u64, size: xs.len() = count.toNat(),
+    done: ¬(i.toNat() < count.toNat()), full: PrefixFilled(n, x, xs, i)): xs = List::replicate(x, count.toNat()) {
+    xs.ext_nth(List::replicate(x, count.toNat()), trans(size, sym(List::len_replicate(x, count.toNat()))),
+        λ k bound => trans(full(k, omega(bound, done, size)), sym(List::nth_replicate(x, count.toNat(), k, omega(bound, size)))))
+}
+
+fn FillStep(n: Nat, fs: List<Func>, g: Nat) → Type {
+    (w: Callees(spec_tys(fill_schema(n)))) → (x: BitVec(n)) → (count: u64) → (xs: List<BitVec(n)>) → (i: u64) →
+        (funcs_at(fs, g)).denote(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), w, g, fill_loop(n, x, count, xs, i)) =
+        convoy(i.unsigned_lt_bit(count), w(g, fill_loop(n, x, count, fill_one(n, xs, i, x), i + 1)), fill_result(n, xs))
+}
+
+fn FillCoded(n: Nat, fs: List<Func>, g: Nat) → Type {
+    (x: BitVec(n)) → (count: u64) → (xs: List<BitVec(n)>) → (i: u64) →
+        Dyn::Coded(spec_tys(fill_schema(n)), fill_loop(n, x, count, xs, i), (funcs_at(fs, g)).sig.params)
+}
+
+theorem fill_loop_agrees(n: Nat, fs: List<Func>, g: Nat, total: SpecTotal(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), fs,
+    spec_dflt(fill_schema(n))), coded: FillCoded(n, fs, g), step: FillStep(n, fs, g),
+    x: BitVec(n), count: u64, xs: List<BitVec(n)>, size: xs.len() = count.toNat()):
+    leaf_world(fill_schema(n), fs, g, fill_loop(n, x, count, xs, 0)) = fill_result(n, List::replicate(x, count.toNat())) {
+    let ds = fill_schema(n);
+    let w = leaf_world(ds, fs);
+    let result = fill_result(n, List::replicate(x, count.toNat()));
+    let args = λ (s: FillBuffer(n, count)) (i: u64) => fill_loop(n, x, count, s.xs, i);
+    let holds = λ (s: FillBuffer(n, count)) (i: u64) (a: PinData(ds)) => PrefixFilled(n, x, s.xs, i) → a = result;
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let cap = BitVec::toNat_lt_pow(64, count);
+    let all = range_rule<FillBuffer(n, count)>(ds, fs, total, g, count, args, holds,
+        λ s i => {
+            let fits: (s.xs.len() < Nat::pow(2, 64)) = rewrite(s.size, cap);
+            ⟨coded(x, count, s.xs, i), ⟨pos, ⟨pos, ⟨fits, ⟨pos, trivial⟩⟩⟩⟩⟩
+        },
+        λ s i next full => {
+            let bound = s.size;
+            rewrite step(w, x, count, s.xs, i);
+            match less: i.unsigned_lt_bit(count) {
+                True => {
+                    let inside: (i.toNat() < count.toNat()) = decide_bit_true<i.unsigned_lt(count)>(less);
+                    let fits: (s.xs.len() < Nat::pow(2, 64)) = rewrite(bound, cap);
+                    let len = s.xs.len_u64_toNat(fits);
+                    let yes: (i.unsigned_lt_bit(s.xs.len_u64()) = True) = decide_bit_of<i.unsigned_lt(s.xs.len_u64())>(omega(inside, len, bound));
+                    let same: (fill_one(n, s.xs, i, x) = s.xs.update(i.toNat(), λ _ => x)) = rewrite(yes, refl);
+                    let t: FillBuffer(n, count) = FillBuffer(s.xs.update(i.toNat(), λ _ => x), trans(s.xs.len_update(i.toNat(), λ _ => x), bound));
+                    let more = fill_advance(n, x, s.xs, i, fits, omega(inside, bound), full);
+                    rewrite(same, next(t, less, more))
+                },
+                False => {
+                    let done: ¬(i.toNat() < count.toNat()) = decide_bit_false<i.unsigned_lt(count)>(less);
+                    cong(fill_finished(n, x, s.xs, count, i, bound, done, full))
+                },
+            }
+        }, count.toNat());
+    all(FillBuffer(xs, size), 0, { omega }, λ k below => false_elim(omega(below)))
+}
+
+// Bind the single written result of the lifted loop at its caller.
+fn fill_return(n: Nat, fs: List<Func>, f: Nat, xs: List<BitVec(n)>, x: BitVec(n), rs: PinData(fill_schema(n))) → PinData(fill_schema(n)) {
+    let ds = fill_schema(n);
+    (funcs_at(fs, f)).denote(spec_tys(ds), spec_strs(ds), λ _ _ => rs, f, fill_args(n, xs, x))
+}
+
+record FillShape(n: Nat, fs: List<Func>, f, g: Nat) {
+    entry: (xs: List<BitVec(n)>) → (x: BitVec(n)) → Dyn::Coded(spec_tys(fill_schema(n)), fill_args(n, xs, x), (funcs_at(fs, f)).sig.params),
+    call: (w: Callees(spec_tys(fill_schema(n)))) → (xs: List<BitVec(n)>) → (x: BitVec(n)) →
+        (funcs_at(fs, f)).denote(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), w, f, fill_args(n, xs, x)) =
+            fill_return(n, fs, f, xs, x, w(g, fill_loop(n, x, xs.len_u64(), xs, 0))),
+    ret: (xs: List<BitVec(n)>) → (x: BitVec(n)) → (ys: List<BitVec(n)>) →
+        fill_return(n, fs, f, xs, x, fill_result(n, ys)) = fill_result(n, ys),
+    coded: FillCoded(n, fs, g),
+    loop: FillStep(n, fs, g)
+}
+
+theorem fill_agrees(n: Nat, fs: List<Func>, f, g: Nat, total: SpecTotal(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), fs,
+    spec_dflt(fill_schema(n))), shape: FillShape(n, fs, f, g), xs: List<BitVec(n)>, x: BitVec(n), fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(fill_schema(n), fs, f, fill_args(n, xs, x)) = fill_result(n, List::replicate(x, xs.len())) {
+    let ds = fill_schema(n);
+    let w = leaf_world(ds, fs);
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let len = xs.len_u64_toNat(fits);
+    let enter = total_denotes(ds, fs, total, f, fill_args(n, xs, x), ⟨shape.entry(xs, x), ⟨fits, ⟨pos, trivial⟩⟩⟩);
+    let run = fill_loop_agrees(n, fs, g, total, shape.coded, shape.loop, x, xs.len_u64(), xs, sym(len));
+    let result = cong_fn(λ rs => fill_return(n, fs, f, xs, x, rs), run);
+    let back = shape.ret(xs, x, List::replicate(x, xs.len_u64().toNat()));
+    let lengths = cong_fn(λ k => fill_result(n, List::replicate(x, k)), len);
+    trans(enter, trans(shape.call(w, xs, x), trans(result, trans(back, lengths))))
+}
+
+// An entry taking one word and a scratch array. Its single call fills
+// the array. Substitute the filled result before reducing the remaining
+// body, so its source proof need only describe post-fill operations.
+fn scratch_args(n: Nat, x: BitVec(n), xs: List<BitVec(n)>) → PinData(fill_schema(n)) {
+    [Dyn(SWord(WBits(n)), x), Dyn(SNamed(0), xs)]
+}
+fn scratch_result(n: Nat, x: u64, xs: List<BitVec(n)>) → PinData(fill_schema(n)) {
+    [Dyn(SWord(WBits(64)), x), Dyn(SNamed(0), xs)]
+}
+fn scratch_after(n: Nat, fs: List<Func>, x: BitVec(n), xs: List<BitVec(n)>, rs: PinData(fill_schema(n))) → PinData(fill_schema(n)) {
+    let ds = fill_schema(n);
+    (funcs_at(fs, 0)).denote(spec_tys(ds), spec_strs(ds), λ _ _ => rs, 0, scratch_args(n, x, xs))
+}
+
+theorem scratch_agrees(n: Nat, fs: List<Func>, f, g: Nat, total: SpecTotal(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), fs,
+    spec_dflt(fill_schema(n))), shape: FillShape(n, fs, f, g), xs: List<BitVec(n)>, x: BitVec(n), count: Nat,
+    size: xs.len() = count, small: count < Nat::pow(2, 64), result: PinData(fill_schema(n)),
+    coded: Dyn::Coded(spec_tys(fill_schema(n)), scratch_args(n, x, xs), (funcs_at(fs, 0)).sig.params),
+    body: (w: Callees(spec_tys(fill_schema(n)))) →
+        (funcs_at(fs, 0)).denote(spec_tys(fill_schema(n)), spec_strs(fill_schema(n)), w, 0, scratch_args(n, x, xs)) =
+            scratch_after(n, fs, x, xs, w(f, fill_args(n, xs, x))),
+    post: scratch_after(n, fs, x, xs, fill_result(n, List::replicate(x, count))) = result):
+    leaf_world(fill_schema(n), fs, 0, scratch_args(n, x, xs)) = result {
+    let ds = fill_schema(n);
+    let w = leaf_world(ds, fs);
+    let fits: (xs.len() < Nat::pow(2, 64)) = rewrite(size, small);
+    let pos: (0 < Nat::pow(2, 64)) = Nat::pow_pos(a := 2, n := 64);
+    let enter = total_denotes(ds, fs, total, 0, scratch_args(n, x, xs), ⟨coded, ⟨pos, ⟨fits, trivial⟩⟩⟩);
+    let done = fill_agrees(n, fs, f, g, total, shape, xs, x, fits);
+    let after = trans(done, cong_fn(λ k => fill_result(n, List::replicate(x, k)), size));
+    trans(enter, trans(body(w), trans(cong_fn(λ rs => scratch_after(n, fs, x, xs, rs), after), post)))
+}
+
+// For a scalar entry followed by its fill helper and lifted loop. The
+// caller supplies the final scratch contents and an equation for the
+// body after the fill, each in terms of the actual source function.
+fn pin_scratch_fill(name: String, bits, count: Nat, after, post: String) → Tac<List<Decl>> {
+    let n = sa_nat_str(bits);
+    let k = sa_nat_str(count);
+    let fs = "owned::program_fns(" ++ name ++ "::program)";
+    let fields = "x: BitVec(" ++ n ++ "), old: List<BitVec(" ++ n ++ ")>, size: old.len() = " ++ k;
+    let args = "owned_pin_fill::scratch_args(" ++ n ++ ", a.x, a.old)";
+    let outputs = "owned_pin_fill::scratch_result(" ++ n ++ ", r, " ++ after ++ "(a.x))";
+    let shape = "owned_pin_fill::FillShape(λ _ _ => refl, λ _ _ _ => refl, λ _ _ _ => refl, λ _ _ _ _ => refl, λ _ _ _ _ _ => refl)";
+    let proof = "let _size: (" ++ name ++ "::stack = [" ++ k ++ "]) = refl; " ++
+        "owned_pin_fill::scratch_agrees(" ++ n ++ ", " ++ fs ++ ", 1, 2, " ++ name ++ "_pres_total(), " ++ shape ++
+        ", a.old, a.x, " ++ k ++ ", a.size, { omega }, " ++ name ++ "::pin_result(a), refl, λ _ => refl, " ++ post ++ "(a.x, a.old))";
+    pin_decls(name, fs, fields, args, name ++ "(a.x)", outputs, proof)
+}

@@ -1,0 +1,81 @@
+// The sequence replacement generator is independent of the element
+// width. It checks both the old scalar and the written sequence.
+import logic;
+import bitvec;
+import bitvec_resize;
+import nat;
+import list;
+import option;
+import body;
+import owned;
+import owned_spec;
+import owned_pin;
+import owned_pin_replace;
+import owned_pin_fill;
+import owned_stack;
+import spec_closed;
+import spec_auto;
+
+owned fn byte_replace(xs: &mut List<u8>, i: u64, x: u8) → u64 {
+    let old = xs.nth(i.toNat()).unwrap_or(0);
+    xs := xs.update(i.toNat(), λ _ => x);
+    old.as_u64()
+}
+
+generate pin_replace("byte_replace", 8);
+
+theorem byte_replaced(xs: List<u8>, i: u64, x: u8, fits: xs.len() < Nat::pow(2, 64)):
+    leaf_world(byte_replace::schema, [byte_replace::ir], 0, replace_args(8, xs, i, x)) =
+        replace_out(8, byte_replace(xs, i, x).after, byte_replace(xs, i, x).value) {
+    byte_replace::pin(byte_replace_PinInput(xs, i, x, fits))
+}
+
+// A matching signature cannot hide using a different value on a miss.
+owned fn wrong_old(xs: &mut List<u8>, i: u64, x: u8) → u64 {
+    let old = xs.nth(i.toNat()).unwrap_or(1);
+    xs := xs.update(i.toNat(), λ _ => x);
+    old.as_u64()
+}
+// expect-error: wrong_old::pin
+generate pin_replace("wrong_old", 8);
+
+// Nor can the routine leave the returned scalar alone and write the
+// old value back instead of the caller's new element.
+owned fn wrong_write(xs: &mut List<u8>, i: u64, x: u8) → u64 {
+    let old = xs.nth(i.toNat()).unwrap_or(0);
+    xs := xs.update(i.toNat(), λ _ => old);
+    old.as_u64()
+}
+// expect-error: wrong_write::pin
+generate pin_replace("wrong_write", 8);
+
+// A fill-only byte array has no subsequent writes.
+owned fn first_byte(x: u8) → u64 {
+    let mut t = List::on_stack(x, 3);
+    t.nth(0).unwrap_or(0).as_u64()
+}
+generate prove_spec_total("first_byte", first_byte::program);
+
+fn byte_after(x: u8) → List<u8> { List::replicate(x, 3) }
+theorem first_post(x: u8, old: List<u8>):
+    scratch_after(8, owned::program_fns(first_byte::program), x, old, fill_result(8, byte_after(x))) =
+        scratch_result(8, first_byte(x), byte_after(x)) {
+    cong_fn(λ v => scratch_result(8, v, byte_after(x)), sym(BitVec::resize_eq_ofNat_toNat(8, 64, x)))
+}
+generate pin_scratch_fill("first_byte", 8, 3, "byte_after", "first_post");
+
+// Even if the chosen element would be present for a shorter array,
+// the encoded length must agree with the declared scratch extent.
+fn short_array(x: u8) → u64 { first_byte(x) }
+def short_array::schema: List<TypeDesc> = first_byte::schema;
+def short_array::program: List<Func> = first_byte::program;
+def short_array::stack: List<Nat> = first_byte::stack;
+generate prove_spec_total("short_array", short_array::program);
+fn short_after(x: u8) → List<u8> { List::replicate(x, 2) }
+theorem short_post(x: u8, old: List<u8>):
+    scratch_after(8, owned::program_fns(short_array::program), x, old, fill_result(8, short_after(x))) =
+        scratch_result(8, short_array(x), short_after(x)) {
+    cong_fn(λ v => scratch_result(8, v, short_after(x)), sym(BitVec::resize_eq_ofNat_toNat(8, 64, x)))
+}
+// expect-error: short_array::pin
+generate pin_scratch_fill("short_array", 8, 2, "short_after", "short_post");

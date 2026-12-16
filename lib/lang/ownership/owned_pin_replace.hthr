@@ -1,0 +1,74 @@
+// Pin an indexed replacement that returns the previous element as u64.
+// The source uses total nth and update. The two reflected bounds checks
+// must agree with the list operations, including a miss on an empty list.
+import owned_pin;
+import owned_spec;
+import placement_seam;
+import owned_pin_inputs;
+import shape;
+import body;
+import logic;
+import bool;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import list;
+import nat;
+import option;
+import owned;
+import tactic;
+import string;
+import spec_auto;
+
+fn replace_schema(n: Nat) → List<TypeDesc> { [DList(SWord(WBits(n)))] }
+fn replace_args(n: Nat, xs: List<BitVec(n)>, i: u64, x: BitVec(n)) → PinData(replace_schema(n)) {
+    [Dyn(SNamed(0), xs), Dyn(SWord(WBits(64)), i), Dyn(SWord(WBits(n)), x)]
+}
+fn replace_out(n: Nat, xs: List<BitVec(n)>, x: u64) → PinData(replace_schema(n)) {
+    [Dyn(SWord(WBits(64)), x), Dyn(SNamed(0), xs)]
+}
+fn raw_replace(n: Nat, xs: List<BitVec(n)>, i: u64, x: BitVec(n)) → PinData(replace_schema(n)) {
+    let less = i.unsigned_lt_bit(xs.len_u64());
+    replace_out(n, convoy(less, xs.update(i.toNat(), λ _ => x), xs),
+        BitVec::ofNat(convoy(less, xs.nth(i.toNat()).unwrap_or(0), 0).toNat()))
+}
+
+theorem replace_result(n: Nat, xs: List<BitVec(n)>, i: u64, x: BitVec(n), fits: xs.len() < Nat::pow(2, 64)):
+    raw_replace(n, xs, i, x) = replace_out(n, xs.update(i.toNat(), λ _ => x), BitVec::ofNat(xs.nth(i.toNat()).unwrap_or(0).toNat())) {
+    let len = xs.len_u64_toNat(fits);
+    let after = xs.update(i.toNat(), λ _ => x);
+    let old = xs.nth(i.toNat()).unwrap_or(0);
+    decide_bit_split<i.unsigned_lt(xs.len_u64())>(
+        λ b => replace_out(n, convoy(b, after, xs), BitVec::ofNat(convoy(b, old, 0).toNat())) =
+            replace_out(n, after, BitVec::ofNat(old.toNat())),
+        λ _ => refl,
+        λ outside => {
+            let ge: ¬(i.toNat() < xs.len_u64().toNat()) = outside;
+            let past: (xs.len() <= i.toNat()) = omega(ge, len);
+            let kept: (after = xs) = xs.update_past(i.toNat(), λ _ => x, past);
+            let miss: (old = 0) = rewrite(xs.nth_past_end(i.toNat(), past), refl);
+            rewrite(kept, miss, refl)
+        })
+}
+
+theorem replace_agrees(n: Nat, fs: List<Func>, xs: List<BitVec(n)>, i: u64, x: BitVec(n), fits: xs.len() < Nat::pow(2, 64),
+    ends: leaf_ends(replace_schema(n), fs, replace_args(n, xs, i, x)) = True,
+    body_eq: (funcs_at(fs, 0)).denote(spec_tys(replace_schema(n)), spec_strs(replace_schema(n)), leaf_world(replace_schema(n), fs), 0,
+        replace_args(n, xs, i, x)) = raw_replace(n, xs, i, x)):
+    leaf_world(replace_schema(n), fs, 0, replace_args(n, xs, i, x)) =
+        replace_out(n, xs.update(i.toNat(), λ _ => x), xs.nth(i.toNat()).unwrap_or(0).as_u64()) {
+    let cast = BitVec::resize_eq_ofNat_toNat(n, 64, xs.nth(i.toNat()).unwrap_or(0));
+    let same = cong_fn(λ v => replace_out(n, xs.update(i.toNat(), λ _ => x), v), sym(cast));
+    trans(leaf_denotes(replace_schema(n), fs, replace_args(n, xs, i, x), ends),
+        trans(body_eq, trans(replace_result(n, xs, i, x, fits), same)))
+}
+
+fn pin_replace(name: String, bits: Nat) → Tac<List<Decl>> {
+    let n = sa_nat_str(bits);
+    let fs = "owned::program_fns([" ++ name ++ "::ir])";
+    let fields = "xs: List<BitVec(" ++ n ++ ")>, i: u64, x: BitVec(" ++ n ++ "), fits: xs.len() < Nat::pow(2, 64)";
+    let args = "owned_pin_replace::replace_args(" ++ n ++ ", a.xs, a.i, a.x)";
+    let result = "owned_pin_replace::replace_out(" ++ n ++ ", r.after, r.value)";
+    let proof = "owned_pin_replace::replace_agrees(" ++ n ++ ", " ++ fs ++ ", a.xs, a.i, a.x, a.fits, refl, refl)";
+    pin_decls(name, fs, fields, args, name ++ "(a.xs, a.i, a.x)", result, proof)
+}
