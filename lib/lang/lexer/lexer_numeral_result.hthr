@@ -1,0 +1,196 @@
+// Interpret the result of the loop, including the overflow diagnostic.
+// A scale is computed in Int, then represented in the signed header word.
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import bitvec_nat;
+import bitvec_ring;
+import bitvec_signed;
+import bitvec_omega;
+import omega;
+import owned;
+import lexer_number;
+import lexer_numeral;
+import lexer_numeral_values;
+import lexer_scanned_radix;
+import lexer_mantissa;
+import lexer_numeral_loop;
+
+fn write_result(out: List<u64>, end, suffix, r, exp: u64) → Mutated<List<u64>, u64> {
+    Mutated(out.put(0, suffix).put(1, r).put(2, exp), end)
+}
+
+fn sign_byte(text: List<u8>, mark: u64) → u64 {
+    text.nth((mark + 1).toNat()).unwrap_or(0).as_u64()
+}
+
+fn digit_start(mark, sign: u64) → u64 {
+    if sign.eq_bit(43) || sign.eq_bit(45) { mark + 2 } else { mark + 1 }
+}
+
+fn finish(text: List<u8>, r: u64, s: lex_numeral::State, marked: Bool) → Mutated<List<u64>, u64> {
+    let mut suffix = s.suffix;
+    let mut exp: u64 = 0;
+    let mut result = s.end;
+    if marked {
+        let sign = sign_byte(text, s.mark);
+        let digits = digit_start(s.mark, sign);
+        let magnitude = numeral_exponent(text, digits);
+        if magnitude.unsigned_lt_bit(0x80000000) {
+            exp := if sign.eq_bit(45) { 0 - magnitude } else { magnitude };
+        } else {
+            suffix := digits;
+            result := 0;
+        }
+    }
+    write_result(s.out, result, suffix, r, exp - s.shift)
+}
+
+fn complete(text: List<u8>, r: u64, s: lex_numeral::State) → Mutated<List<u64>, u64> {
+    finish(text, r, s, s.mark.unsigned_lt_bit(text.len_u64()))
+}
+
+theorem buffer_loop(text: List<u8>):
+    numeral_buffer(text) = complete(text, span_radix(text), begin(text, span_radix(text))) { refl }
+
+record Fields(buf: Mutated<List<u64>, u64>, m, suffix: Nat, r: u64, exp: Int) {
+    success: buf.value.eq_bit(0) = False,
+    mantissa: pushed_value(buf) = m,
+    offset: buf.after.nth(0).unwrap_or(0).toNat() = suffix,
+    radix: buf.after.nth(1).unwrap_or(0) = r,
+    scale: buf.after.nth(2).unwrap_or(0) = BitVec::ofInt(exp),
+}
+
+theorem write_fields(cap: Nat, out: List<u64>, end, suffix, r: u64, m: Nat, exp: Int,
+    store: Stored(cap, out, end, m)):
+    Fields(write_result(out, end, suffix, r, BitVec::ofInt(exp)), m, suffix.toNat(), r, exp) {
+    let ⟨xs, tail, layout, _, used, _, exact⟩ = store;
+    let yes = BitVec::eq_bit_of_ne(64, end, 0, bv_omega);
+    let read = read_limbs(suffix, r, BitVec::ofInt(exp), xs, tail, end, used);
+    rewrite layout;
+    Fields(yes, trans(read, exact), refl, refl, refl)
+}
+
+theorem no_marker(text: List<u8>, r: u64, out: List<u64>, end, scale, suffix: u64, shift, m: Nat,
+    store: Stored(capacity(text), out, end, m),
+    loop: begin(text, r) = lex_numeral::State(out, end, scale, BitVec::ofNat(shift), suffix, text.len_u64()),
+    probe: span_radix(text) = r):
+    Fields(numeral_buffer(text), m, suffix.toNat(), r, OfNat(0) - OfNat(shift)) {
+    let size = text.len_u64();
+    let s = lex_numeral::State(out, end, scale, BitVec::ofNat(shift), suffix, size);
+    let stop: (complete(text, r, s) = finish(text, r, s, False)) =
+        cong_fn(λ b => finish(text, r, s, b), size.unsigned_lt_bit_false(size, Nat::le_refl(size.toNat())));
+    let word = BitVec::ofInt_sub(64, OfNat(0), OfNat(shift));
+    let write = write_fields(capacity(text), out, end, suffix, r, m, OfNat(0) - OfNat(shift), store);
+    rewrite buffer_loop(text), probe, loop, stop;
+    rewrite(word, in := write)
+}
+
+theorem at_end(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat,
+    fits: text.len() < Nat::pow(2, 64), reach: Reach(text, r, pre, m, scale, shift),
+    shape: text = pre.rev(), probe: span_radix(text) = r):
+    Fields(numeral_buffer(text), m, text.len(), r, OfNat(0) - OfNat(shift)) {
+    let cur = reach([], trans(shape, sym(pre.rev().append_nil())));
+    let size = text.len_u64();
+    let len = text.len_u64_toNat(fits);
+    let pos = trans(cur.pos, sym(cong_fn(λ (xs: List<u8>) => xs.len(), shape)));
+    let stop: (lex_numeral::run(text, r, size, cur.out, cur.end, scale, BitVec::ofNat(shift), size, size, cur.i) =
+        lex_numeral::State(cur.out, cur.end, scale, BitVec::ofNat(shift), size, size)) = {
+        rewrite lex_numeral::run_unfold(text, r, size, cur.out, cur.end, scale, BitVec::ofNat(shift), size, size, cur.i),
+            cur.i.unsigned_lt_bit_false(size, omega);
+        refl
+    };
+    rewrite(len, in := no_marker(text, r, cur.out, cur.end, scale, size, shift, m, cur.stored, trans(cur.same, stop), probe))
+}
+
+fn checked_exp(out: List<u64>, end, size, r, shift, digits, magnitude: u64, negative, ok: Bool) → Mutated<List<u64>, u64> {
+    let mut suffix = size;
+    let mut exp: u64 = 0;
+    let mut result = end;
+    if ok {
+        exp := if negative { 0 - magnitude } else { magnitude };
+    } else {
+        suffix := digits;
+        result := 0;
+    }
+    write_result(out, result, suffix, r, exp - shift)
+}
+
+fn with_exp(text: List<u8>, out: List<u64>, end, r, shift, digits: u64, negative: Bool) → Mutated<List<u64>, u64> {
+    let n = numeral_exponent(text, digits);
+    checked_exp(out, end, text.len_u64(), r, shift, digits, n, negative, n.unsigned_lt_bit(0x80000000))
+}
+
+theorem marked_finish(text: List<u8>, out: List<u64>, end, r, scale, shift, mark: u64, inside: mark < text.len_u64()):
+    complete(text, r, lex_numeral::State(out, end, scale, shift, text.len_u64(), mark)) =
+    with_exp(text, out, end, r, shift, digit_start(mark, sign_byte(text, mark)), sign_byte(text, mark).eq_bit(45)) {
+    let s = lex_numeral::State(out, end, scale, shift, text.len_u64(), mark);
+    let step: (complete(text, r, s) = finish(text, r, s, True)) =
+        cong_fn(λ b => finish(text, r, s, b), mark.unsigned_lt_bit_true(text.len_u64(), inside));
+    rewrite step; refl
+}
+
+theorem signed_word(n: u64, negative: Bool, shift: Nat):
+    (if negative { 0 - n } else { n }) - BitVec::ofNat(shift) =
+    BitVec::ofInt(Int::of_sign(negative, n.toNat()) - OfNat(shift)) {
+    let word = BitVec::ofInt_sub(64, Int::of_sign(negative, n.toNat()), OfNat(shift));
+    rewrite word;
+    let self_word: (BitVec::ofInt(OfNat(n.toNat()), n := 64) = n) = BitVec::ofNat_toNat(64, n);
+    match negative {
+        False => cong_fn(λ (x: u64) => x - BitVec::ofNat(shift), sym(self_word)),
+        True => {
+            let neg: (BitVec::ofInt(-OfNat(n.toNat()), n := 64) = 0 - n) = {
+                let sub = BitVec::ofInt_sub(64, OfNat(0), OfNat(n.toNat()));
+                let step = cong_fn(λ z => BitVec::ofInt(z, n := 64), sym(Int::zero_add(-OfNat(n.toNat()))));
+                trans(step, rewrite(self_word, in := sub))
+            };
+            cong_fn(λ (x: u64) => x - BitVec::ofNat(shift), sym(neg))
+        },
+    }
+}
+
+fn ScaleResult(buf: Mutated<List<u64>, u64>, m, size: Nat, r: u64, exp: Int, magnitude, digits: Nat) → Type {
+    if magnitude.leb(0x7fffffff) { Fields(buf, m, size, r, exp) }
+    else { buf.value = 0 ∧ buf.after.nth(0).unwrap_or(0).toNat() = digits }
+}
+
+theorem exponent_fields(text: List<u8>, out: List<u64>, end, r, digits: u64, m, shift, magnitude: Nat, negative: Bool,
+    fits: text.len() < Nat::pow(2, 64), store: Stored(capacity(text), out, end, m),
+    agree: ExponentAt(numeral_exponent(text, digits), magnitude)):
+    ScaleResult(with_exp(text, out, end, r, BitVec::ofNat(shift), digits, negative), m, text.len(), r,
+        Int::of_sign(negative, magnitude) - OfNat(shift), magnitude, digits.toNat()) {
+    let n = numeral_exponent(text, digits);
+    let size = text.len_u64();
+    let w = BitVec::ofNat(shift, n := 64);
+    let buf = checked_exp(out, end, size, r, w, digits, n, negative, n.unsigned_lt_bit(0x80000000));
+    let exp = Int::of_sign(negative, magnitude) - OfNat(shift);
+    let goal: (if magnitude.leb(0x7fffffff) { Fields(buf, m, text.len(), r, exp) }
+            else { buf.value = 0 ∧ buf.after.nth(0).unwrap_or(0).toNat() = digits.toNat() }) =
+        match agree {
+            Inl(ok) => {
+                let ⟨small, exact⟩ = ok;
+                let yes: (buf = write_result(out, end, size, r, BitVec::ofInt(exp))) = {
+                    let run: (buf = checked_exp(out, end, size, r, w, digits, n, negative, True)) =
+                        cong_fn(λ b => checked_exp(out, end, size, r, w, digits, n, negative, b), n.unsigned_lt_bit_true(0x80000000, small));
+                    trans(run, cong_fn(λ v => write_result(out, end, size, r, v), rewrite(exact, in := signed_word(n, negative, shift))))
+                };
+                rewrite magnitude.leb_true(0x7fffffff, omega), yes;
+                rewrite(text.len_u64_toNat(fits), in := write_fields(capacity(text), out, end, size, r, m, exp, store))
+            },
+            Inr(bad) => {
+                let ⟨full, over⟩ = bad;
+                let no: (buf = checked_exp(out, end, size, r, w, digits, n, negative, False)) =
+                    cong_fn(λ b => checked_exp(out, end, size, r, w, digits, n, negative, b),
+                        n.unsigned_lt_bit_false(0x80000000, bv_omega));
+                rewrite magnitude.leb_false(0x7fffffff, over), no, store.layout;
+                And(refl, refl)
+            },
+        };
+    goal
+}

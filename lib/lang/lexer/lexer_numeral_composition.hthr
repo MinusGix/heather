@@ -9,6 +9,14 @@ import list;
 import pair;
 import lexer_scan;
 import lexer_tokens;
+import lexer_inversion;
+import lexer_numeral_agreement;
+import int;
+import bitvec_signed;
+import lexer_scale_bound;
+import lexer_spelled_scale;
+import bitvec_omega;
+import omega;
 import lexer_number;
 import lexer_numeral_spelling;
 import lexer_numeral_inversion;
@@ -44,4 +52,113 @@ theorem lex_scaled_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at,
     let ⟨n, shape, exp⟩ = scaled_inverse(source, ys.map(λ p => p.fst), at, stop, fits, scan, inside);
     let value = number_value(numeral_value(True, source.take(stop).drop(at)), v, all(t, Payload::Number(v), member));
     Exists(n, And(shape, And(scaled_radix(n), And(exponent_on_spelling(n, source.take(stop).drop(at), shape, exp), rewrite(shape, in := value)))))
+}
+
+// A successful scan suffices. In particular the equation holds even
+// when the token prevents the source from having a value stream.
+theorem numeral_size(source: List<u8>, ts: List<Token>, k: u64, at, stop: Nat, text: List<u8>,
+    fits: source.len() < Nat::pow(2, 64), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(k, at, stop), ts), real: k ≠ KIND_EOF, shape: source.take(stop).drop(at) = text):
+    0 < text.len() ∧ text.len() < Nat::pow(2, 64) {
+    let ⟨lo, hi, _⟩ = token_cut(source, ts, Token(k, at, stop), scan, member, real);
+    let start: (at < stop) = lo;
+    let end: (stop <= source.len()) = hi;
+    let take = source.len_take(stop, end);
+    let len = rewrite(shape, in := source.take(stop).len_drop(at));
+    And(omega, omega)
+}
+
+theorem scanned_integer_agrees(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    fits: source.len() < Nat::pow(2, 64), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(KIND_NUM, at, stop), ts)):
+    ∃ n: IntegerSpelling, source.take(stop).drop(at) = n.bytes() ∧
+        Token(KIND_NUM, at, stop).numeral(source) = n.value() {
+    let ⟨n, shape⟩ = integer_spelling(source, ts, at, stop, scan, member);
+    let ⟨pos, small⟩ = numeral_size(source, ts, KIND_NUM, at, stop, n.bytes(), fits, scan, member, bv_omega, shape);
+    let read = cong_fn(λ bytes => numeral_value(False, bytes), shape);
+    Exists(n, And(shape, trans(read, integer_agrees(n, pos, small))))
+}
+
+theorem scanned_scaled_agrees(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    fits: source.len() < Nat::pow(2, 64), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(KIND_SCALED, at, stop), ts)):
+    ∃ n: ScaledSpelling, source.take(stop).drop(at) = n.bytes() ∧
+        Token(KIND_SCALED, at, stop).numeral(source) = n.value() {
+    let ⟨n, shape⟩ = scaled_spelling(source, ts, at, stop, scan, member);
+    let ⟨pos, small⟩ = numeral_size(source, ts, KIND_SCALED, at, stop, n.bytes(), fits, scan, member, bv_omega, shape);
+    let read = cong_fn(λ bytes => numeral_value(True, bytes), shape);
+    Exists(n, And(shape, trans(read, scaled_agrees(n, pos, small))))
+}
+
+// In a bounded source the scale can be stated entirely in Int, including
+// the adjustment for fractional hexadecimal digits. Oversized decimal
+// exponents still fail even when the mantissa is zero.
+fn ScaledSpelling::exact_value(self n: ScaledSpelling) → Option<NumberLiteral> {
+    if n.magnitude().leb(0x7fffffff) {
+        Some(NumberLiteral::Scaled(n.mantissa(), n.exponent(), n.radix().eq_bit(16)))
+    } else { None }
+}
+
+theorem ScaledSpelling::value_exact(self n: ScaledSpelling, bound: 4 * n.bytes().len() + 0x7fffffff <= Nat::pow(2, 63)):
+    n.value() = n.exact_value() {
+    let result = λ (exp: Int) => Some(NumberLiteral::Scaled(n.mantissa(), exp, n.radix().eq_bit(16)));
+    let word = BitVec::ofInt(n.exponent(), n := 64).toInt();
+    let eq: (n.magnitude().leb(0x7fffffff).then(result(word)) = n.magnitude().leb(0x7fffffff).then(result(n.exponent()))) =
+        match ok: n.magnitude().leb(0x7fffffff) {
+            True => {
+                let range = n.scale_bound(bound, n.magnitude().le_of_leb(0x7fffffff, ok));
+                cong_fn(result, BitVec::toInt_ofInt_of_fits(63, n.exponent(), range))
+            },
+            False => refl,
+        };
+    eq
+}
+
+theorem scanned_scaled_exact(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    bound: 4 * source.len() + 0x7fffffff <= Nat::pow(2, 63), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(KIND_SCALED, at, stop), ts)):
+    ∃ n: ScaledSpelling, source.take(stop).drop(at) = n.bytes() ∧
+        Token(KIND_SCALED, at, stop).numeral(source) = n.exact_value() {
+    let ⟨n, shape, read⟩ = scanned_scaled_agrees(source, ts, at, stop, omega, scan, member);
+    let ⟨_, hi, _⟩ = token_cut(source, ts, Token(KIND_SCALED, at, stop), scan, member, bv_omega);
+    let end: (stop <= source.len()) = hi;
+    let take = source.len_take(stop, end);
+    let len = rewrite(shape, in := source.take(stop).len_drop(at));
+    Exists(n, And(shape, trans(read, n.value_exact(omega))))
+}
+
+theorem lex_scaled_refused(source: List<u8>, ts: List<Token>, at, stop: Nat, n: ScaledSpelling,
+    fits: source.len() < Nat::pow(2, 64), scan: Scanned::of(source) = Scanned::Tokens(ts),
+    member: Mem(Token(KIND_SCALED, at, stop), ts), shape: source.take(stop).drop(at) = n.bytes(),
+    over: 0x7fffffff < n.magnitude()): lex_values(source) = None {
+    let ⟨pos, small⟩ = numeral_size(source, ts, KIND_SCALED, at, stop, n.bytes(), fits, scan, member, bv_omega, shape);
+    let bad: (numeral_value(True, source.take(stop).drop(at)) = None) = { rewrite shape; scaled_overflow(n, pos, small, over).left };
+    let fail = cong_fn(λ (o: Option<NumberLiteral>) => o.map(λ v => Payload::Number(v)), bad);
+    lex_values_refused(source, ts, Token(KIND_SCALED, at, stop), scan, member, fail)
+}
+
+// At the consumer boundary the only evidence is membership of the
+// decoded token. The conclusions no longer mention the owned reader.
+theorem lex_integer_agrees(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, v: NumberLiteral,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_NUM, at, stop), Payload::Number(v)), ys)):
+    ∃ n: IntegerSpelling, source.take(stop).drop(at) = n.bytes() ∧ n.value() = Some(v) {
+    let t = Token(KIND_NUM, at, stop);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(t, Payload::Number(v)), λ p => p.fst, member);
+    let ⟨n, shape, same⟩ = scanned_integer_agrees(source, ys.map(λ p => p.fst), at, stop, fits, scan, inside);
+    let value = number_value(t.numeral(source), v, all(t, Payload::Number(v), member));
+    Exists(n, And(shape, trans(sym(same), value)))
+}
+
+theorem lex_scaled_exact(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, v: NumberLiteral,
+    bound: 4 * source.len() + 0x7fffffff <= Nat::pow(2, 63), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_SCALED, at, stop), Payload::Number(v)), ys)):
+    ∃ n: ScaledSpelling, source.take(stop).drop(at) = n.bytes() ∧ n.exact_value() = Some(v) {
+    let t = Token(KIND_SCALED, at, stop);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(t, Payload::Number(v)), λ p => p.fst, member);
+    let ⟨n, shape, same⟩ = scanned_scaled_exact(source, ys.map(λ p => p.fst), at, stop, bound, scan, inside);
+    let value = number_value(t.numeral(source), v, all(t, Payload::Number(v), member));
+    Exists(n, And(shape, trans(sym(same), value)))
 }

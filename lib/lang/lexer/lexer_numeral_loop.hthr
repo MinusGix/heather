@@ -1,0 +1,284 @@
+// Simulation of the mantissa loop at an arbitrary reversed prefix.
+// The mathematical state uses a Nat accumulator and a count of places
+// to subtract. Only digits after the point contribute to that count.
+import logic;
+import nat;
+import bool;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import bitvec_nat;
+import bitvec_omega;
+import bv_decide;
+import omega;
+import solver_auto_path;
+import owned;
+import loop;
+import lexer_escape;
+import lexer_number;
+import lexer_numeral;
+import lexer_numeral_spelling;
+import lexer_values;
+import lexer_mantissa;
+
+fn width_byte(b: u64) → Bool { b.eq_bit(105) || b.eq_bit(117) }
+fn marker_byte(r, b: u64) → Bool {
+    (r.eq_bit(10) && b.bor(32).eq_bit(101)) || b.bor(32).eq_bit(112)
+}
+fn places(r: u64) → u64 { if r.eq_bit(16) { 4 } else { 1 } }
+
+theorem digit_guards(r, x: u64, ok: (x - 48).unsigned_lt_bit(10) || (r.eq_bit(16) && (x.bor(32) - 97).unsigned_lt_bit(6)) = True):
+    width_byte(x) = False ∧ x.eq_bit(46) = False ∧ marker_byte(r, x) = False ∧ x.eq_bit(95) = False {
+    by bv_decide()
+}
+theorem digit_letter(x: u64, ok: (x.bor(32) - 97).unsigned_lt_bit(6) = True):
+    (65 <= x ∧ x < 71) ∨ (97 <= x ∧ x < 103) {
+    by bv_decide()
+}
+
+theorem digit_alphabet(r, x: u64, radix: r <= 10 ∨ r = 16,
+    ok: (if r.eq_bit(16) { (x - 48).unsigned_lt_bit(10) || (x.bor(32) - 97).unsigned_lt_bit(6) }
+        else { (x - 48).unsigned_lt_bit(r) }) = True):
+    (x - 48).unsigned_lt_bit(10) || (r.eq_bit(16) && (x.bor(32) - 97).unsigned_lt_bit(6)) = True {
+    match radix {
+        Inl(small) => {
+            let no = BitVec::eq_bit_of_ne(64, r, 16, bv_omega);
+            let lt = (x - 48).lt_of_unsigned_lt_bit(r, rewrite(no, in := ok));
+            rewrite BitVec::unsigned_lt_bit_true(x - 48, 10, bv_omega); refl
+        },
+        Inr(hex) => { rewrite hex; rewrite(hex, in := ok) },
+    }
+}
+
+theorem digit_small(r, x: u64, ok: (x - 48).unsigned_lt_bit(10) || (r.eq_bit(16) && (x.bor(32) - 97).unsigned_lt_bit(6)) = True):
+    escape_digit(x) < 16 {
+    match Bool::or_true_split(ok) {
+        Inl(h) => {
+            let lt = (x - 48).lt_of_unsigned_lt_bit(10, h);
+            let hi: (x < 58) = bv_omega;
+            let eq = escape_decimal(x, bv_omega, hi);
+            omega
+        },
+        Inr(h) => match digit_letter(x, Bool::and_true_split(h).right) {
+            Inl(range) => { let ⟨lo, hi⟩ = range; let eq = escape_upper(x, lo, hi); omega },
+            Inr(range) => { let ⟨lo, hi⟩ = range; let eq = escape_lower(x, lo, hi); omega },
+        },
+    }
+}
+
+fn capacity(text: List<u8>) → Nat { (text.len() + 7).div(8) }
+fn initial(text: List<u8>) → List<u64> { List::replicate(0u64, 3 + capacity(text)).put(3, 0) }
+
+theorem initial_stored(n: Nat): 0 < n → Stored(n, List::replicate(0u64, 3 + n).put(3, 0), 4, 0) {
+    match n {
+        Zero => λ h => false_elim(h),
+        Succ(k) => λ _ => {
+            let tail = List::replicate(0u64, k);
+            let len = List::len_replicate(0u64, k);
+            let eq: (3 + Succ(k) = k + 4) = omega;
+            rewrite eq;
+            Stored([0], tail, refl, omega, refl, And(trivial, trivial), refl)
+        },
+    }
+}
+
+fn resume(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i: u64) → lex_numeral::State {
+    let size = text.len_u64();
+    lex_numeral::run(text, r, size, out, end, scale, shift, size, size, i)
+}
+
+fn begin(text: List<u8>, r: u64) → lex_numeral::State {
+    resume(text, r, initial(text), 4, 0, 0, if r.eq_bit(10) { 0 } else { 2 })
+}
+
+fn dispatch(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i, b: u64, sep: Bool) → lex_numeral::State {
+    let size = text.len_u64();
+    if width_byte(b) { lex_numeral::State(out, end, scale, shift, i, size) }
+    else if b.eq_bit(46) { resume(text, r, out, end, places(r), shift, i + 1) }
+    else if marker_byte(r, b) { lex_numeral::State(out, end, scale, shift, size, i) }
+    else if !sep {
+        let p = numeral_push(out, end, r, escape_digit(b));
+        resume(text, r, p.after, p.value, scale, shift + scale, i + 1)
+    } else { resume(text, r, out, end, scale, shift, i + 1) }
+}
+
+fn on_byte(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i, b: u64) → lex_numeral::State {
+    dispatch(text, r, out, end, scale, shift, i, b, b.eq_bit(95))
+}
+
+theorem loop_byte(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i: u64, h: i < text.len_u64()):
+    resume(text, r, out, end, scale, shift, i) =
+    on_byte(text, r, out, end, scale, shift, i, text.nth(i.toNat()).unwrap_or(0).as_u64()) {
+    let size = text.len_u64();
+    let b = text.nth(i.toNat()).unwrap_or(0).as_u64();
+    let eq: (lex_numeral::run(text, r, size, out, end, scale, shift, size, size, i) =
+        dispatch(text, r, out, end, scale, shift, i, b, b.eq_bit(95))) = {
+        rewrite lex_numeral::run_unfold(text, r, size, out, end, scale, shift, size, size, i), i.unsigned_lt_bit_true(size, h);
+        match sep: b.eq_bit(95) { True => refl, False => refl }
+    };
+    eq
+}
+
+record Cursor(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat) {
+    out: List<u64>,
+    end: u64,
+    i: u64,
+    pos: i.toNat() = pre.rev().len(),
+    stored: Stored(capacity(text), out, end, m),
+    bound: m < Nat::pow(16, pre.rev().len()),
+    same: begin(text, r) = resume(text, r, out, end, scale, BitVec::ofNat(shift), i),
+}
+
+fn Reach(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat) → Type {
+    (rest: List<u8>) → text = pre.rev() ++ rest → Cursor(text, r, pre, m, scale, shift)
+}
+
+theorem capacity_bounds(text: List<u8>, fits: text.len() < Nat::pow(2, 64)):
+    text.len() <= 8 * capacity(text) ∧ capacity(text) + 3 < Nat::pow(2, 64) {
+    let parts = (text.len() + 7).div_mul_add_mod(8);
+    let rem = (text.len() + 7).mod_lt(8);
+    let n = (text.len() + 7).div(8);
+    let ok: (text.len() <= 8 * n ∧ n + 3 < Nat::pow(2, 64)) = And(omega, omega);
+    ok
+}
+
+theorem reach_start(text: List<u8>, r: u64, pre: List<u8>, pos: 0 < text.len(), fits: text.len() < Nat::pow(2, 64),
+    offset: (if r.eq_bit(10) { 0u64 } else { 2u64 }).toNat() = pre.rev().len()):
+    Reach(text, r, pre, 0, 0, 0) {
+    let ⟨enough, _⟩ = capacity_bounds(text, fits);
+    let store = initial_stored(capacity(text), omega);
+    λ _ _ => Cursor(initial(text), 4, if r.eq_bit(10) { 0 } else { 2 }, offset, store,
+        Nat::one_le_pow(16, pre.rev().len(), trivial), refl)
+}
+
+theorem before_byte(text, pre, rest: List<u8>, b: u8, shape: text = Cons(b, pre).rev() ++ rest):
+    text = pre.rev() ++ Cons(b, rest) {
+    trans(shape, pre.rev().append_assoc([b], rest))
+}
+
+theorem cursor_byte(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat,
+    cur: Cursor(text, r, pre, m, scale, shift), b: u8, rest: List<u8>, shape: text = pre.rev() ++ Cons(b, rest),
+    fits: text.len() < Nat::pow(2, 64)):
+    cur.i < text.len_u64() ∧ begin(text, r) = on_byte(text, r, cur.out, cur.end, scale, BitVec::ofNat(shift), cur.i, b.as_u64()) {
+    let pos = cur.pos;
+    let size = text.len_u64_toNat(fits);
+    let len = rewrite(sym(shape), in := pre.rev().len_append(Cons(b, rest)));
+    let inside: (cur.i < text.len_u64()) = omega;
+    let at: (text.nth(cur.i.toNat()) = Some(b)) = {
+        rewrite pos, shape, pre.rev().nth_append_ge(Cons(b, rest), pre.rev().len(), Nat::le_refl(pre.rev().len())), Nat::sub_self(pre.rev().len()); refl
+    };
+    let step = loop_byte(text, r, cur.out, cur.end, scale, BitVec::ofNat(shift), cur.i, inside);
+    And(inside, trans(cur.same, rewrite(at, in := step)))
+}
+
+theorem next_pos(pre: List<u8>, b: u8, i, size: u64, pos: i.toNat() = pre.rev().len(), inside: i < size):
+    (i + 1).toNat() = Cons(b, pre).rev().len() {
+    let len = pre.rev().len_append([b]);
+    let next: ((i + 1).toNat() = (pre.rev() ++ [b]).len()) = bv_omega;
+    next
+}
+
+theorem on_digit(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i, b: u64,
+    width: width_byte(b) = False, dot: b.eq_bit(46) = False, marker: marker_byte(r, b) = False,
+    sep: b.eq_bit(95) = False):
+    on_byte(text, r, out, end, scale, shift, i, b) =
+        resume(text, r, numeral_push(out, end, r, escape_digit(b)).after,
+            numeral_push(out, end, r, escape_digit(b)).value, scale, shift + scale, i + 1) {
+    by auto_path(dispatch(text, r, out, end, scale, shift, i, b, b.eq_bit(95)))
+}
+
+theorem reach_digit(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat,
+    fits: text.len() < Nat::pow(2, 64), radix: r <= 10 ∨ r = 16,
+    reach: Reach(text, r, pre, m, scale, shift), b: u8, ok: radix_digit(r, b) = True):
+    Reach(text, r, Cons(b, pre), m * r.toNat() + escape_digit(b.as_u64()).toNat(), scale, shift + scale.toNat()) {
+    λ rest bytes => {
+        let shape = before_byte(text, pre, rest, b, bytes);
+        let cur = reach(Cons(b, rest), shape);
+        let ⟨inside, step⟩ = cursor_byte(text, r, pre, m, scale, shift, cur, b, rest, shape, fits);
+        let valid = digit_alphabet(r, b.as_u64(), radix, ok);
+        let ⟨width, dot, mark, sep⟩ = digit_guards(r, b.as_u64(), valid);
+        let small = digit_small(r, b.as_u64(), valid);
+        let max: (r <= 16) = match radix { Inl(h) => omega, Inr(h) => bv_omega };
+        let d = escape_digit(b.as_u64());
+        let next = numeral_push(cur.out, cur.end, r, d);
+        let pos = next_pos(pre, b, cur.i, text.len_u64(), cur.pos, inside);
+        let len: (Cons(b, pre).rev().len() = pre.rev().len() + 1) = pre.rev().len_append([b]);
+        let bound = next_bound(m, pre.rev().len(), r, d, cur.bound, max, small);
+        let ⟨enough, room⟩ = capacity_bounds(text, fits);
+        let size = text.len_u64_toNat(fits);
+        let at = cur.pos;
+        let limit = limb_bound(m * r.toNat() + d.toNat(), pre.rev().len() + 1, capacity(text), bound, omega);
+        let store = stored_push(capacity(text), cur.out, cur.end, r, d, m, cur.stored, max, small, limit, room);
+        let run = trans(step, on_digit(text, r, cur.out, cur.end, scale, BitVec::ofNat(shift), cur.i, b.as_u64(), width, dot, mark, sep));
+        let add: (BitVec::ofNat(shift, n := 64) + scale = BitVec::ofNat(shift + scale.toNat())) =
+            rewrite(BitVec::ofNat_toNat(64, scale), in := BitVec::ofNat_add(64, shift, scale.toNat()));
+        Cursor(next.after, next.value, cur.i + 1, pos, store, rewrite(sym(len), in := bound), rewrite(add, in := run))
+    }
+}
+
+theorem reach_punctuation(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat,
+    fits: text.len() < Nat::pow(2, 64), reach: Reach(text, r, pre, m, scale, shift),
+    b: u8, next: u64, step: (out: List<u64>) → (end, i: u64) →
+        on_byte(text, r, out, end, scale, BitVec::ofNat(shift), i, b.as_u64()) =
+        resume(text, r, out, end, next, BitVec::ofNat(shift), i + 1)):
+    Reach(text, r, Cons(b, pre), m, next, shift) {
+    λ rest bytes => {
+        let shape = before_byte(text, pre, rest, b, bytes);
+        let cur = reach(Cons(b, rest), shape);
+        let ⟨inside, run⟩ = cursor_byte(text, r, pre, m, scale, shift, cur, b, rest, shape, fits);
+        let len: (Cons(b, pre).rev().len() = pre.rev().len() + 1) = pre.rev().len_append([b]);
+        let larger = Nat::pow_le_pow_r(16, pre.rev().len(), Cons(b, pre).rev().len(), trivial, omega);
+        let bound = cur.bound;
+        Cursor(cur.out, cur.end, cur.i + 1, next_pos(pre, b, cur.i, text.len_u64(), cur.pos, inside),
+            cur.stored, omega, trans(run, step(cur.out, cur.end, cur.i)))
+    }
+}
+
+theorem skip_sep(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i: u64):
+    on_byte(text, r, out, end, scale, shift, i, 95) = resume(text, r, out, end, scale, shift, i + 1) {
+    let no: (marker_byte(r, 95) = False) = by bv_decide();
+    let eq: ((if marker_byte(r, 95) { lex_numeral::State(out, end, scale, shift, text.len_u64(), i) }
+        else { resume(text, r, out, end, scale, shift, i + 1) }) = resume(text, r, out, end, scale, shift, i + 1)) = {
+        rewrite no; refl
+    };
+    eq
+}
+
+theorem reach_sep(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64, shift: Nat,
+    fits: text.len() < Nat::pow(2, 64), reach: Reach(text, r, pre, m, scale, shift), u: Glyph(95)):
+    Reach(text, r, Cons(u.byte, pre), m, scale, shift) {
+    reach_punctuation(text, r, pre, m, scale, shift, fits, reach, u.byte, scale, λ out end i => {
+        rewrite BitVec::eq_of_eq_bit(64, u.byte.as_u64(), 95, u.ok);
+        skip_sep(text, r, out, end, scale, BitVec::ofNat(shift), i)
+    })
+}
+
+fn Digits::fold({r: u64}, self ds: Digits(r), a: Nat) → Nat {
+    match ds {
+        First(b, _) => a * r.toNat() + escape_digit(b.as_u64()).toNat(),
+        More(t, b, _) => t.fold(a) * r.toNat() + escape_digit(b.as_u64()).toNat(),
+        Separated(t, _, b, _) => t.fold(a) * r.toNat() + escape_digit(b.as_u64()).toNat(),
+    }
+}
+
+fn Digits::count({r: u64}, self ds: Digits(r)) → Nat {
+    match ds { First(_, _) => 1, More(t, _, _) => t.count() + 1, Separated(t, _, _, _) => t.count() + 1 }
+}
+
+theorem reach_digits(text: List<u8>, r: u64, pre: List<u8>, m: Nat, scale: u64,
+    fits: text.len() < Nat::pow(2, 64), radix: r <= 10 ∨ r = 16,
+    reach: Reach(text, r, pre, m, scale, 0), ds: Digits(r)):
+    Reach(text, r, ds.put(pre), ds.fold(m), scale, scale.toNat() * ds.count()) {
+    match ds {
+        First(b, ok) => reach_digit(text, r, pre, m, scale, 0, fits, radix, reach, b, ok),
+        More(t, b, ok) => reach_digit(text, r, t.put(pre), t.fold(m), scale, scale.toNat() * t.count(), fits, radix,
+            reach_digits(text, r, pre, m, scale, fits, radix, reach, t), b, ok),
+        Separated(t, u, b, ok) => {
+            let before = reach_digits(text, r, pre, m, scale, fits, radix, reach, t);
+            let after = reach_sep(text, r, t.put(pre), t.fold(m), scale, scale.toNat() * t.count(), fits, before, u);
+            reach_digit(text, r, Cons(u.byte, t.put(pre)), t.fold(m), scale, scale.toNat() * t.count(), fits, radix, after, b, ok)
+        },
+    }
+}

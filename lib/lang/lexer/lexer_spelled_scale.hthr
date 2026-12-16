@@ -1,0 +1,208 @@
+// Join the mantissa and exponent loops at the marker actually seen by
+// the reader. The offset for a refusal includes an optional sign.
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import bitvec_nat;
+import bitvec_omega;
+import bv_decide;
+import omega;
+import solver_auto_path;
+import lexer_number;
+import lexer_numeral;
+import lexer_numeral_values;
+import lexer_numeral_spelling;
+import lexer_scanned_radix;
+import lexer_scanned_exponent;
+import lexer_numeral_loop;
+import lexer_numeral_result;
+import lexer_spelled_mantissa;
+
+fn Marked::mantissa(self stem: Marked) → Nat {
+    match stem {
+        WithE(ds, t, _) => t.mantissa(ds.fold(0)),
+        WithP(_, ds, t, _) => t.mantissa(ds.fold(0)),
+    }
+}
+fn Marked::shift(self stem: Marked) → Nat {
+    match stem { WithE(_, t, _) => t.shift(), WithP(_, _, t, _) => t.shift() }
+}
+fn negative(sign: Option<ExpSign>) → Bool {
+    match sign { None => False, Some(s) => s.byte.as_u64().eq_bit(45) }
+}
+fn signed_suffix(sign: Option<ExpSign>, ds: Digits(10)) → List<u8> {
+    match sign { None => ds.bytes(), Some(s) => Cons(s.byte, ds.bytes()) }
+}
+
+theorem unsigned_head(xs: List<u8>): exponent_digits(xs) →
+    (xs.nth(0).unwrap_or(0).as_u64().eq_bit(43) || xs.nth(0).unwrap_or(0).as_u64().eq_bit(45)) = False ∧
+    xs.nth(0).unwrap_or(0).as_u64().eq_bit(45) = False {
+    match xs {
+        Nil => λ _ => And(refl, refl),
+        Cons(b, _) => λ h => {
+            let lo: (48 <= b.as_u64()) = match h.left { Inl(u) => bv_omega, Inr(d) => d.left };
+            let minus = BitVec::eq_bit_of_ne(64, b.as_u64(), 45, bv_omega);
+            let plus = BitVec::eq_bit_of_ne(64, b.as_u64(), 43, bv_omega);
+            let no: ((b.as_u64().eq_bit(43) || b.as_u64().eq_bit(45)) = False) = { rewrite plus, minus; refl };
+            And(no, minus)
+        },
+    }
+}
+
+theorem signed_start(mark, sign: u64, test: sign.eq_bit(43) || sign.eq_bit(45) = True):
+    digit_start(mark, sign) = mark + 2 { by auto_path(digit_start(mark, sign)) }
+theorem unsigned_start(mark, sign: u64, test: (sign.eq_bit(43) || sign.eq_bit(45)) = False):
+    digit_start(mark, sign) = mark + 1 { by auto_path(digit_start(mark, sign)) }
+
+theorem sign_at(text, stem, rest: List<u8>, mark: u64, at: (mark + 1).toNat() = stem.len(), shape: text = stem ++ rest):
+    sign_byte(text, mark) = rest.nth(0).unwrap_or(0).as_u64() {
+    let hit: (text.nth((mark + 1).toNat()) = rest.nth(0)) = {
+        rewrite shape, at, stem.nth_append_ge(rest, stem.len(), Nat::le_refl(stem.len())), Nat::sub_self(stem.len()); refl
+    };
+    cong_fn(λ (b: Option<u8>) => b.unwrap_or(0).as_u64(), hit)
+}
+
+theorem sign_agrees(text: List<u8>, stem: Marked, sign: Option<ExpSign>, ds: Digits(10), mark: u64,
+    at: (mark + 1).toNat() = stem.rev().rev().len(), shape: text = stem.rev().rev() ++ signed_suffix(sign, ds),
+    valid: exponent_digits(ds.bytes())):
+    digit_start(mark, sign_byte(text, mark)) = ExponentPrefix(stem, sign).bytes().len_u64() ∧
+    sign_byte(text, mark).eq_bit(45) = negative(sign) {
+    let head = sign_at(text, stem.rev().rev(), signed_suffix(sign, ds), mark, at, shape);
+    let base: (mark + 1 = stem.rev().rev().len_u64()) =
+        trans(sym(BitVec::ofNat_toNat(64, mark + 1)), cong_fn(λ n => BitVec::ofNat(n, n := 64), at));
+    rewrite head;
+    match sign {
+        None => {
+            let ⟨no, pos⟩ = unsigned_head(ds.bytes(), valid);
+            And(trans(unsigned_start(mark, ds.bytes().nth(0).unwrap_or(0).as_u64(), no), base), pos)
+        },
+        Some(s) => {
+            let len: (ExponentPrefix(stem, Some(s)).bytes().len() = stem.rev().rev().len() + 1) =
+                stem.rev().rev().len_append([s.byte]);
+            let next: (mark + 2 = ExponentPrefix(stem, Some(s)).bytes().len_u64()) = {
+                let add: (mark + 2 = mark + 1 + 1) = bv_omega;
+                let word: (BitVec::ofNat(stem.rev().rev().len(), n := 64) + 1 =
+                    BitVec::ofNat(ExponentPrefix(stem, Some(s)).bytes().len())) =
+                    rewrite(sym(len), in := BitVec::ofNat_add(64, stem.rev().rev().len(), 1));
+                rewrite add, base; word
+            };
+            And(trans(signed_start(mark, s.byte.as_u64(), s.ok), next), refl)
+        },
+    }
+}
+
+theorem on_marker(text: List<u8>, r: u64, out: List<u64>, end, scale, shift, i, b: u64,
+    marker: (r = 10 ∧ b.bor(32).eq_bit(101) = True) ∨ (r = 16 ∧ b.bor(32).eq_bit(112) = True)):
+    on_byte(text, r, out, end, scale, shift, i, b) = lex_numeral::State(out, end, scale, shift, text.len_u64(), i) {
+    let tests: (width_byte(b) = False ∧ b.eq_bit(46) = False ∧ marker_byte(r, b) = True) = by bv_decide();
+    let ⟨width, dot, yes⟩ = tests;
+    by auto_path(dispatch(text, r, out, end, scale, shift, i, b, b.eq_bit(95)))
+}
+
+theorem signed_join(stem: Marked, sign: Option<ExpSign>, ds: Digits(10)):
+    ExponentPrefix(stem, sign).bytes() ++ ds.bytes() = stem.rev().rev() ++ signed_suffix(sign, ds) {
+    match sign { None => refl, Some(s) => stem.rev().rev().append_assoc([s.byte], ds.bytes()) }
+}
+
+fn MarkedResult(text: List<u8>, pre: ExponentPrefix, ds: Digits(10)) → Type {
+    let magnitude = exponent_value(ds.bytes(), 0);
+    let exp = Int::of_sign(negative(pre.sign), magnitude) - OfNat(pre.stem.shift());
+    ScaleResult(numeral_buffer(text), pre.stem.mantissa(), text.len(), pre.stem.radix(), exp, magnitude, pre.bytes().len())
+}
+
+theorem marker_fields(text: List<u8>, pre: ExponentPrefix, ds: Digits(10), rev: List<u8>, b: u8, scale: u64,
+    stem: pre.stem.rev() = Cons(b, rev),
+    marker: (pre.stem.radix() = 10 ∧ b.as_u64().bor(32).eq_bit(101) = True) ∨
+            (pre.stem.radix() = 16 ∧ b.as_u64().bor(32).eq_bit(112) = True),
+    fits: text.len() < Nat::pow(2, 64), probe: span_radix(text) = pre.stem.radix(),
+    spec: exponent_spec(Exponent(pre, ds), text),
+    reach: Reach(text, pre.stem.radix(), rev, pre.stem.mantissa(), scale, pre.stem.shift())):
+    MarkedResult(text, pre, ds) {
+    let r = pre.stem.radix();
+    let rest = signed_suffix(pre.sign, ds);
+    let ⟨shape, valid, agree⟩ = spec;
+    let joined: (pre.bytes() ++ ds.bytes() = pre.stem.rev().rev() ++ rest) = signed_join(pre.stem, pre.sign, ds);
+    let cut = trans(shape, joined);
+    let bytes = trans(cut, cong_fn(λ (xs: List<u8>) => xs.rev() ++ rest, stem));
+    let before = before_byte(text, rev, rest, b, bytes);
+    let cur = reach(Cons(b, rest), before);
+    let shift = pre.stem.shift();
+    let ⟨inside, run⟩ = cursor_byte(text, r, rev, pre.stem.mantissa(), scale, shift, cur, b, rest, before, fits);
+    let at = next_pos(rev, b, cur.i, text.len_u64(), cur.pos, inside);
+    let pos = trans(at, cong_fn(λ (xs: List<u8>) => xs.rev().len(), sym(stem)));
+    let ⟨digits, neg⟩ = sign_agrees(text, pre.stem, pre.sign, ds, cur.i, pos, cut, valid);
+    let loop = trans(run, on_marker(text, r, cur.out, cur.end, scale, BitVec::ofNat(shift), cur.i, b.as_u64(), marker));
+    let done: (numeral_buffer(text) = with_exp(text, cur.out, cur.end, r, BitVec::ofNat(shift), pre.bytes().len_u64(), negative(pre.sign))) = {
+        rewrite buffer_loop(text), probe, loop, marked_finish(text, cur.out, cur.end, r, scale, BitVec::ofNat(shift), cur.i, inside), digits, neg;
+        refl
+    };
+    let len = rewrite(sym(shape), in := pre.bytes().len_append(ds.bytes()));
+    let result = exponent_fields(text, cur.out, cur.end, r, pre.bytes().len_u64(), pre.stem.mantissa(), shift,
+        exponent_value(ds.bytes(), 0), negative(pre.sign), fits, cur.stored, agree);
+    rewrite(sym(done), pre.bytes().len_u64_toNat(omega), in := result)
+}
+
+theorem marked_fields(text: List<u8>, stem: Marked, sign: Option<ExpSign>, ds: Digits(10),
+    pos: 0 < text.len(), fits: text.len() < Nat::pow(2, 64)):
+    span_radix(text) = stem.radix() → exponent_spec(Exponent(ExponentPrefix(stem, sign), ds), text) →
+    MarkedResult(text, ExponentPrefix(stem, sign), ds) {
+    match stem {
+        WithE(d, t, e) => λ probe spec => {
+            let pre = ExponentPrefix(WithE(d, t, e), sign);
+            let n = Decimal(d);
+            let reach = reach_integral(text, n, pos, fits);
+            let tail = reach_tail(text, 10, n.rev(), d.fold(0), t, fits, Inl(trivial), reach);
+            marker_fields(text, pre, ds, t.put(n.rev()), e.byte, t.scale(), refl, Inl(And(refl, e.ok)), fits, probe, spec, tail)
+        },
+        WithP(p, d, t, e) => λ probe spec => {
+            let pre = ExponentPrefix(WithP(p, d, t, e), sign);
+            let n = Hex(p, d);
+            let reach = reach_integral(text, n, pos, fits);
+            let tail = reach_tail(text, 16, n.rev(), d.fold(0), t, fits, Inr(refl), reach);
+            marker_fields(text, pre, ds, t.put(n.rev()), e.byte, t.scale(), refl, Inr(And(refl, e.ok)), fits, probe, spec, tail)
+        },
+    }
+}
+
+fn ScaledSpelling::mantissa(self f: ScaledSpelling) → Nat {
+    match f { Unmarked(d, _, frac) => frac.fold(d.fold(0)), Exponent(pre, _) => pre.stem.mantissa() }
+}
+fn ScaledSpelling::magnitude(self f: ScaledSpelling) → Nat {
+    match f { Unmarked(_, _, _) => 0, Exponent(_, ds) => exponent_value(ds.bytes(), 0) }
+}
+fn ScaledSpelling::exponent(self f: ScaledSpelling) → Int {
+    match f {
+        Unmarked(_, _, frac) => OfNat(0) - OfNat(frac.count()),
+        Exponent(pre, ds) => Int::of_sign(negative(pre.sign), exponent_value(ds.bytes(), 0)) - OfNat(pre.stem.shift()),
+    }
+}
+fn ScaledSpelling::digits_at(self f: ScaledSpelling) → Nat {
+    match f { Unmarked(_, _, _) => f.bytes().len(), Exponent(pre, _) => pre.bytes().len() }
+}
+
+theorem scaled_fields(f: ScaledSpelling):
+    0 < f.bytes().len() → f.bytes().len() < Nat::pow(2, 64) →
+    ScaleResult(numeral_buffer(f.bytes()), f.mantissa(), f.bytes().len(), f.radix(), f.exponent(), f.magnitude(), f.digits_at()) {
+    match f {
+        Unmarked(d, dot, frac) => λ pos fits => {
+            let form = Unmarked(d, dot, frac);
+            let text = form.bytes();
+            let n = Decimal(d);
+            let t = Fraction(dot, frac);
+            let reach = reach_integral(text, n, pos, fits);
+            let tail = reach_tail(text, 10, n.rev(), d.fold(0), t, fits, Inl(trivial), reach);
+            let fields = at_end(text, 10, form.rev(), form.mantissa(), 1, 1 * frac.count(), fits, tail, refl, scaled_radix(form));
+            rewrite(Nat::mul_left_one(frac.count()), in := fields)
+        },
+        Exponent(pre, ds) => λ pos fits => {
+            let form = Exponent(pre, ds);
+            marked_fields(form.bytes(), pre.stem, pre.sign, ds, pos, fits, scaled_radix(form), spelled_exponent(form, fits))
+        },
+    }
+}

@@ -1,0 +1,128 @@
+// Evaluate the scanner's grammar directly. Separators and radix tags
+// contribute no digits. A width begins immediately after the integral.
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import bitvec_nat;
+import bitvec_omega;
+import omega;
+import solver_auto_path;
+import lexer_number;
+import lexer_numeral;
+import lexer_numeral_spelling;
+import lexer_numeral_loop;
+import lexer_numeral_result;
+import lexer_scanned_radix;
+
+fn Integral::mantissa(self n: Integral) → Nat {
+    match n {
+        Decimal(ds) => ds.fold(0),
+        Binary(_, ds) => ds.fold(0),
+        Octal(_, ds) => ds.fold(0),
+        Hex(_, ds) => ds.fold(0),
+    }
+}
+
+theorem reach_whole(text: List<u8>, r: u64, pre: List<u8>, ds: Digits(r),
+    pos: 0 < text.len(), fits: text.len() < Nat::pow(2, 64), radix: r <= 10 ∨ r = 16,
+    offset: (if r.eq_bit(10) { 0u64 } else { 2u64 }).toNat() = pre.rev().len()):
+    Reach(text, r, ds.put(pre), ds.fold(0), 0, 0) {
+    let reach = reach_start(text, r, pre, pos, fits, offset);
+    let run: (Reach(text, r, ds.put(pre), ds.fold(0), 0, 0 * ds.count())) =
+        reach_digits(text, r, pre, 0, 0, fits, radix, reach, ds);
+    rewrite(Nat::mul_left_zero(ds.count()), in := run)
+}
+
+theorem reach_integral(text: List<u8>, n: Integral, pos: 0 < text.len(), fits: text.len() < Nat::pow(2, 64)):
+    Reach(text, n.radix(), n.rev(), n.mantissa(), 0, 0) {
+    match n {
+        Decimal(ds) => reach_whole(text, 10, [], ds, pos, fits, Inl(trivial), refl),
+        Binary(p, ds) => reach_whole(text, 2, p.rev(), ds, pos, fits, Inl(trivial), refl),
+        Octal(p, ds) => reach_whole(text, 8, p.rev(), ds, pos, fits, Inl(trivial), refl),
+        Hex(p, ds) => reach_whole(text, 16, p.rev(), ds, pos, fits, Inr(refl), refl),
+    }
+}
+
+fn IntegerSpelling::body(self f: IntegerSpelling) → Integral {
+    match f { Plain(n) => n, ZeroWidth(n, _, _) => n, Sized(n, _, _) => n }
+}
+
+theorem on_width(text: List<u8>, r: u64, out: List<u64>, end, i, b: u64, width: width_byte(b) = True):
+    on_byte(text, r, out, end, 0, 0, i, b) = lex_numeral::State(out, end, 0, 0, i, text.len_u64()) {
+    by auto_path(dispatch(text, r, out, end, 0, 0, i, b, b.eq_bit(95)))
+}
+
+theorem width_stop(text: List<u8>, n: Integral, l: WidthLetter, rest: List<u8>,
+    pos: 0 < text.len(), fits: text.len() < Nat::pow(2, 64),
+    shape: text = n.rev().rev() ++ Cons(l.byte, rest), probe: span_radix(text) = n.radix()):
+    Fields(numeral_buffer(text), n.mantissa(), n.rev().rev().len(), n.radix(), OfNat(0)) {
+    let r = n.radix();
+    let cur = reach_integral(text, n, pos, fits, Cons(l.byte, rest), shape);
+    let ⟨_, step⟩ = cursor_byte(text, r, n.rev(), n.mantissa(), 0, 0, cur, l.byte, rest, shape, fits);
+    let b = l.byte.as_u64();
+    let width: (width_byte(b) = True) = match Bool::or_true_split(l.ok) {
+        Inl(u) => { let eq = BitVec::eq_of_eq_bit(64, b, 117, u); rewrite eq; refl },
+        Inr(i) => { let eq = BitVec::eq_of_eq_bit(64, b, 105, i); rewrite eq; refl },
+    };
+    let stop = on_width(text, r, cur.out, cur.end, cur.i, b, width);
+    let fields = no_marker(text, r, cur.out, cur.end, 0, cur.i, 0, n.mantissa(), cur.stored, trans(step, stop), probe);
+    rewrite(cur.pos, in := fields)
+}
+
+theorem integer_fields(f: IntegerSpelling):
+    0 < f.bytes().len() → f.bytes().len() < Nat::pow(2, 64) →
+    Fields(numeral_buffer(f.bytes()), f.body().mantissa(), f.body().rev().rev().len(), f.radix(), OfNat(0)) {
+    match f {
+        Plain(n) => λ pos fits => {
+            let text = Plain(n).bytes();
+            at_end(text, n.radix(), n.rev(), n.mantissa(), 0, 0, fits,
+                reach_integral(text, n, pos, fits), refl, integer_radix(Plain(n)))
+        },
+        ZeroWidth(n, l, z) => λ pos fits =>
+            width_stop(ZeroWidth(n, l, z).bytes(), n, l, [z.byte], pos, fits,
+                n.rev().rev().append_assoc([l.byte], [z.byte]), integer_radix(ZeroWidth(n, l, z))),
+        Sized(n, l, w) => λ pos fits => {
+            let text = Sized(n, l, w).bytes();
+            let acc = Cons(l.byte, n.rev());
+            let rest = w.put([]).rev();
+            let eq: (w.put(acc).rev() = acc.rev() ++ rest) = {
+                rewrite(width_append(w, acc), w.put([]).rev_append(acc))
+            };
+            width_stop(text, n, l, rest, pos, fits, trans(eq, n.rev().rev().append_assoc([l.byte], rest)), integer_radix(Sized(n, l, w)))
+        },
+    }
+}
+
+fn ScaleTail::mantissa({r: u64}, self t: ScaleTail(r), a: Nat) → Nat {
+    match t { Whole => a, Under(_) => a, Fraction(_, ds) => ds.fold(a) }
+}
+
+fn ScaleTail::shift({r: u64}, self t: ScaleTail(r)) → Nat {
+    match t { Whole => 0, Under(_) => 0, Fraction(_, ds) => places(r).toNat() * ds.count() }
+}
+
+fn ScaleTail::scale({r: u64}, self t: ScaleTail(r)) → u64 {
+    match t { Whole => 0, Under(_) => 0, Fraction(_, _) => places(r) }
+}
+
+theorem reach_tail(text: List<u8>, r: u64, pre: List<u8>, a: Nat, t: ScaleTail(r),
+    fits: text.len() < Nat::pow(2, 64), radix: r <= 10 ∨ r = 16,
+    reach: Reach(text, r, pre, a, 0, 0)):
+    Reach(text, r, t.put(pre), t.mantissa(a), t.scale(), t.shift()) {
+    match t {
+        Whole => reach,
+        Under(u) => reach_sep(text, r, pre, a, 0, 0, fits, reach, u),
+        Fraction(dot, ds) => {
+            let after = reach_punctuation(text, r, pre, a, 0, 0, fits, reach, dot.byte, places(r), λ out end i => {
+                rewrite BitVec::eq_of_eq_bit(64, dot.byte.as_u64(), 46, dot.ok); refl
+            });
+            reach_digits(text, r, Cons(dot.byte, pre), a, places(r), fits, radix, after, ds)
+        },
+    }
+}

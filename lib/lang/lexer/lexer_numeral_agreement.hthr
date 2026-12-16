@@ -1,0 +1,92 @@
+// Read the mathematical result off the three header words and the
+// little-endian limbs. The signed field represents the exponent modulo
+// 2^64. For a representable exponent its signed reading is exact.
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import string;
+import utf8;
+import bitvec;
+import bitvec_signed;
+import lexer_number;
+import lexer_numeral_values;
+import lexer_numeral_spelling;
+import lexer_scanned_radix;
+import lexer_numeral_result;
+import lexer_spelled_mantissa;
+import lexer_spelled_scale;
+
+fn integer_at(text: List<u8>, m, suffix: Nat) → Option<NumberLiteral> {
+    if suffix.leb(text.len() - 1) {
+        utf8::decode(text.drop(suffix)).map(λ name => NumberLiteral::Suffixed(m, name))
+    } else { Some(NumberLiteral::Whole(m)) }
+}
+
+fn IntegerSpelling::value(self f: IntegerSpelling) → Option<NumberLiteral> {
+    integer_at(f.bytes(), f.body().mantissa(), f.body().rev().rev().len())
+}
+
+theorem integer_agrees(f: IntegerSpelling, pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64)):
+    numeral_value(False, f.bytes()) = f.value() {
+    let fields = integer_fields(f, pos, fits);
+    let buf = numeral_buffer(f.bytes());
+    let read: ((if buf.value.eq_bit(0) { None }
+        else { integer_at(f.bytes(), pushed_value(buf), buf.after.nth(0).unwrap_or(0).toNat()) }) = f.value()) = {
+        rewrite fields.success, fields.mantissa, fields.offset; refl
+    };
+    read
+}
+
+fn ScaledSpelling::value(self f: ScaledSpelling) → Option<NumberLiteral> {
+    if f.magnitude().leb(0x7fffffff) {
+        Some(NumberLiteral::Scaled(f.mantissa(), BitVec::ofInt(f.exponent(), n := 64).toInt(), f.radix().eq_bit(16)))
+    } else { None }
+}
+
+theorem scaled_read(text: List<u8>, m: Nat, r: u64, exp: Int, digits: Nat, ok: Bool):
+    (if ok { Fields(numeral_buffer(text), m, text.len(), r, exp) }
+     else { numeral_buffer(text).value = 0 ∧ numeral_buffer(text).after.nth(0).unwrap_or(0).toNat() = digits }) →
+    numeral_value(True, text) =
+        if ok { Some(NumberLiteral::Scaled(m, BitVec::ofInt(exp, n := 64).toInt(), r.eq_bit(16))) } else { None } {
+    let buf = numeral_buffer(text);
+    let out = buf.after;
+    let read: (numeral_value(True, text) = if buf.value.eq_bit(0) { None }
+        else { Some(NumberLiteral::Scaled(pushed_value(buf), out.nth(2).unwrap_or(0).toInt(), out.nth(1).unwrap_or(0).eq_bit(16))) }) = refl;
+    match ok {
+        True => λ fields => {
+            rewrite read, fields.success, fields.mantissa, fields.scale, fields.radix; refl
+        },
+        False => λ bad => { rewrite read, bad.left; refl },
+    }
+}
+
+theorem scaled_agrees(f: ScaledSpelling, pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64)):
+    numeral_value(True, f.bytes()) = f.value() {
+    scaled_read(f.bytes(), f.mantissa(), f.radix(), f.exponent(), f.digits_at(), f.magnitude().leb(0x7fffffff),
+        scaled_fields(f, pos, fits))
+}
+
+theorem scaled_exact(f: ScaledSpelling, pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64),
+    small: f.magnitude() <= 0x7fffffff,
+    range: -OfNat(Nat::pow(2, 63)) <= f.exponent() ∧ f.exponent() < OfNat(Nat::pow(2, 63))):
+    numeral_value(True, f.bytes()) = Some(NumberLiteral::Scaled(f.mantissa(), f.exponent(), f.radix().eq_bit(16))) {
+    let read = scaled_read(f.bytes(), f.mantissa(), f.radix(), f.exponent(), f.digits_at(), f.magnitude().leb(0x7fffffff),
+        scaled_fields(f, pos, fits));
+    rewrite read, f.magnitude().leb_true(0x7fffffff, small), BitVec::toInt_ofInt_of_fits(63, f.exponent(), range);
+    refl
+}
+
+theorem scaled_overflow(f: ScaledSpelling, pos: 0 < f.bytes().len(), fits: f.bytes().len() < Nat::pow(2, 64),
+    large: 0x7fffffff < f.magnitude()):
+    numeral_value(True, f.bytes()) = None ∧ numeral_buffer(f.bytes()).value = 0 ∧
+        numeral_buffer(f.bytes()).after.nth(0).unwrap_or(0).toNat() = f.digits_at() {
+    let fields: (if f.magnitude().leb(0x7fffffff) { Fields(numeral_buffer(f.bytes()), f.mantissa(), f.bytes().len(), f.radix(), f.exponent()) }
+        else { numeral_buffer(f.bytes()).value = 0 ∧ numeral_buffer(f.bytes()).after.nth(0).unwrap_or(0).toNat() = f.digits_at() }) =
+        scaled_fields(f, pos, fits);
+    let read = scaled_read(f.bytes(), f.mantissa(), f.radix(), f.exponent(), f.digits_at(), f.magnitude().leb(0x7fffffff), fields);
+    let no = f.magnitude().leb_false(0x7fffffff, large);
+    And(rewrite(no, in := read), rewrite(no, in := fields))
+}

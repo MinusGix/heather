@@ -1,0 +1,139 @@
+// The owned reader has room for ceil(bytes / 8) limbs. Even when the
+// last slot is already in use, a digit can still be pushed: a nonzero
+// carry would put the value beyond the bound for the whole input.
+import logic;
+import nat;
+import bool;
+import option;
+import list;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import omega;
+import owned;
+import lexer_number;
+import lexer_numeral;
+import lexer_numeral_values;
+
+theorem carry_valid(xs: List<u64>, r: u64, radix: r <= 16, valid: limb_digits(xs)):
+    (c: u64) → c < 16 → limb_digits(carry_digits(xs, r, c).out) ∧ carry_digits(xs, r, c).carry < 16 {
+    match xs {
+        Nil => λ c small => And(trivial, small),
+        Cons(x, t) => λ c small => {
+            let ⟨_, hi, lo⟩ = numeral_carry(x, r, c, valid.left, radix, small);
+            let ⟨rest, last⟩ = carry_valid(t, r, radix, valid.right, numeral_wide(x, r, c) >> 32, hi);
+            And(And(lo, rest), last)
+        },
+    }
+}
+
+theorem limb_extra(xs: List<u64>, c: u64, valid: limb_digits(xs), small: c < 16):
+    limb_digits(xs ++ [c]) {
+    match xs {
+        Nil => And(omega, trivial),
+        Cons(_, t) => And(valid.left, limb_extra(t, c, valid.right, small)),
+    }
+}
+
+theorem carry_lower(xs: List<u64>, c: u64, live: 0 < c):
+    Nat::pow(0x100000000, xs.len()) <= carried_value(xs, c) {
+    match xs {
+        Nil => live,
+        Cons(x, t) => {
+            let p = Nat::pow(0x100000000, t.len());
+            let h = Nat::mul_le_mono_l(0x100000000, p, carried_value(t, c), carry_lower(t, c, live));
+            let eq = p.mul_comm(0x100000000);
+            let bound: (p * 0x100000000 <= x.toNat() + 0x100000000 * carried_value(t, c)) = omega;
+            bound
+        },
+    }
+}
+
+record Stored(cap: Nat, out: List<u64>, end: u64, m: Nat) {
+    limbs: List<u64>,
+    tail: List<u64>,
+    layout: out = [0u64, 0, 0] ++ (limbs ++ tail),
+    space: limbs.len() + tail.len() = cap,
+    used: end.toNat() = limbs.len() + 3,
+    valid: limb_digits(limbs),
+    exact: limb_value(limbs) = m,
+}
+
+theorem put_spare(pre, tail: List<u64>, c: u64): 0 < tail.len() → (pre ++ tail).put(pre.len(), c) = pre ++ Cons(c, tail.drop(1)) {
+    match tail {
+        Nil => λ h => false_elim(h),
+        Cons(x, t) => λ _ => { rewrite t.drop_zero(); limb_write(pre, t, x, c) },
+    }
+}
+
+theorem spill_stored(cap: Nat, xs, tail: List<u64>, end, c: u64, m: Nat,
+    space: xs.len() + tail.len() = cap, used: end.toNat() = xs.len() + 3,
+    valid: limb_digits(xs), small: c < 16, exact: carried_value(xs, c) = m,
+    fits: m < Nat::pow(0x100000000, cap), room: cap + 3 < Nat::pow(2, 64)):
+    Stored(cap, spill(buffered([0, 0, 0], tail, numeral_push::State(xs, c)), end).after,
+        spill(buffered([0, 0, 0], tail, numeral_push::State(xs, c)), end).value, m) {
+    match c.toNat().le_dec(0) {
+        Inl(zero) => {
+            let eq: (c = 0) = bv_omega;
+            rewrite eq;
+            Stored(xs, tail, refl, space, used, valid, trans(sym(carried_zero(xs)), rewrite(eq, in := exact)))
+        },
+        Inr(more) => {
+            let live: (0 < c) = omega;
+            let lower = carry_lower(xs, c, live);
+            let spare: (0 < tail.len()) = {
+                match tail.len().le_dec(0) {
+                    Inl(no) => {
+                        let full: (xs.len() = cap) = omega;
+                        let high = rewrite(full, in := lower);
+                        omega
+                    },
+                    Inr(yes) => omega,
+                }
+            };
+            let bytes = [0u64, 0, 0] ++ (xs ++ tail);
+            let eq: (spill(buffered([0, 0, 0], tail, numeral_push::State(xs, c)), end) =
+                Mutated(bytes.put(end.toNat(), c), end + 1)) = spill_nonzero(bytes, c, end, live);
+            rewrite eq;
+            let pre = [0u64, 0, 0] ++ xs;
+            let size: (end.toNat() = pre.len()) = used;
+            let put: (bytes.put(end.toNat(), c) = [0u64, 0, 0] ++ ((xs ++ [c]) ++ tail.drop(1))) = {
+                let at: (bytes = pre ++ tail) = sym([0u64, 0, 0].append_assoc(xs, tail));
+                rewrite at, size, put_spare(pre, tail, c, spare), [0u64, 0, 0].append_assoc(xs, Cons(c, tail.drop(1))), xs.append_assoc([c], tail.drop(1));
+                refl
+            };
+            let len = xs.len_append([c]);
+            let rest = tail.len_drop(1);
+            let next: ((end + 1).toNat() = (xs ++ [c]).len() + 3) = bv_omega;
+            Stored(xs ++ [c], tail.drop(1), put, omega, next, limb_extra(xs, c, valid, small), trans(sym(carried_extra(xs, c)), exact))
+        },
+    }
+}
+
+theorem stored_push(cap: Nat, out: List<u64>, end, r, c: u64, m: Nat,
+    inv: Stored(cap, out, end, m), radix: r <= 16, digit: c < 16,
+    fits: m * r.toNat() + c.toNat() < Nat::pow(0x100000000, cap), room: cap + 3 < Nat::pow(2, 64)):
+    Stored(cap, numeral_push(out, end, r, c).after, numeral_push(out, end, r, c).value, m * r.toNat() + c.toNat()) {
+    let ⟨xs, tail, layout, space, used, valid, exact⟩ = inv;
+    let loop = push_loop(xs, tail, end, r, [0, 0, 0], 3, c, refl, omega);
+    let s = carry_digits(xs, r, c);
+    let len = carry_length(xs, r, c);
+    let ⟨digits, small⟩ = carry_valid(xs, r, radix, valid, c, digit);
+    let val = rewrite(exact, in := carry_exact(xs, r, radix, valid, c, digit));
+    rewrite layout, push_by_run([0, 0, 0] ++ (xs ++ tail), end, r, c), loop;
+    spill_stored(cap, s.out, tail, end, s.carry, m * r.toNat() + c.toNat(), omega, omega, digits, small, val, fits, room)
+}
+
+theorem next_bound(m, i: Nat, r, c: u64, prev: m < Nat::pow(16, i), radix: r <= 16, digit: c < 16):
+    m * r.toNat() + c.toNat() < Nat::pow(16, i + 1) {
+    let hi = Nat::mul_le_mono_l(m, r.toNat(), 16, radix);
+    let bound: (m * r.toNat() + c.toNat() < Nat::pow(16, i) * 16) = omega;
+    bound
+}
+
+theorem limb_bound(m, i, cap: Nat, bound: m < Nat::pow(16, i), space: i <= 8 * cap):
+    m < Nat::pow(0x100000000, cap) {
+    let upper = Nat::pow_le_pow_r(16, i, 8 * cap, trivial, space);
+    let large: (Nat::pow(16, i) <= Nat::pow(0x100000000, cap)) = rewrite(Nat::pow_mul(16, 8, cap), in := upper);
+    omega
+}

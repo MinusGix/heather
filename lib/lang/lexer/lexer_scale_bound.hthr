@@ -1,0 +1,85 @@
+// A decimal digit shifts by one place and a hexadecimal digit by four.
+// Bound the shift from the source size, independently of the limb count.
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import bitvec;
+import omega;
+import lexer_numeral_spelling;
+import lexer_numeral_loop;
+import lexer_spelled_mantissa;
+import lexer_spelled_scale;
+import lexer_numeral_values;
+
+theorem Digits::count_bound({r: u64}, self ds: Digits(r), pre: List<u8>):
+    ds.count() + pre.len() <= ds.put(pre).len() {
+    match ds {
+        First(_, _) => omega,
+        More(t, _, _) => { let ih = t.count_bound(pre); omega },
+        Separated(t, _, _, _) => { let ih = t.count_bound(pre); omega },
+    }
+}
+
+theorem ScaleTail::tail_bound({r: u64}, self t: ScaleTail(r), pre: List<u8>, rate: places(r).toNat() <= 4):
+    t.shift() <= 4 * t.put(pre).len() {
+    match t {
+        Whole => omega,
+        Under(_) => omega,
+        Fraction(dot, ds) => {
+            let acc = Cons(dot.byte, pre);
+            let count = ds.count_bound(acc);
+            Nat::mul_le_mono(places(r).toNat(), 4, ds.count(), ds.put(acc).len(), rate, omega)
+        },
+    }
+}
+
+theorem add_marker({r: u64}, t: ScaleTail(r), pre: List<u8>, rate: places(r).toNat() <= 4, b: u8):
+    t.shift() <= 4 * Cons(b, t.put(pre)).len() {
+    let bound = t.tail_bound(pre, rate);
+    omega
+}
+
+theorem Marked::marked_bound(self m: Marked): m.shift() <= 4 * m.rev().len() {
+    match m {
+        WithE(ds, t, e) => add_marker(t, ds.put([]), trivial, e.byte),
+        WithP(p, ds, t, pmark) => add_marker(t, ds.put(p.rev()), trivial, pmark.byte),
+    }
+}
+
+theorem ExponentPrefix::shift_bound(self p: ExponentPrefix): p.stem.shift() <= 4 * p.rev().len() {
+    let bound = p.stem.marked_bound();
+    let step: (p.stem.shift() <= 4 * (match p.sign { None => p.stem.rev(), Some(s) => Cons(s.byte, p.stem.rev()) }).len()) =
+        match p.sign { None => bound, Some(_) => { let more: (p.stem.shift() <= 4 * (p.stem.rev().len() + 1)) = omega; more } };
+    step
+}
+
+fn fits_scale(e: Int) → Type { -OfNat(Nat::pow(2, 63)) <= e ∧ e < OfNat(Nat::pow(2, 63)) }
+
+theorem signed_fits(neg: Bool, m, shift: Nat, small: m <= 0x7fffffff, bound: shift + 0x7fffffff <= Nat::pow(2, 63)):
+    fits_scale(Int::of_sign(neg, m) - OfNat(shift)) {
+    match neg {
+        True => { let ok: (fits_scale(-OfNat(m) - OfNat(shift))) = And(omega, omega); ok },
+        False => { let ok: (fits_scale(OfNat(m) - OfNat(shift))) = And(omega, omega); ok },
+    }
+}
+
+theorem ScaledSpelling::scale_bound(self f: ScaledSpelling):
+    4 * f.bytes().len() + 0x7fffffff <= Nat::pow(2, 63) → f.magnitude() <= 0x7fffffff → fits_scale(f.exponent()) {
+    match f {
+        Unmarked(ds, dot, frac) => λ size small => {
+            let acc = Cons(dot.byte, ds.put([]));
+            let count = frac.count_bound(acc);
+            let len = frac.put(acc).rev_len();
+            signed_fits(False, 0, frac.count(), small, omega)
+        },
+        Exponent(pre, ds) => λ size small => {
+            let shift = pre.shift_bound();
+            let count = ds.count_bound(pre.rev());
+            let len = ds.put(pre.rev()).rev_len();
+            signed_fits(negative(pre.sign), exponent_value(ds.bytes(), 0), pre.stem.shift(), small, omega)
+        },
+    }
+}
