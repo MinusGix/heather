@@ -1,0 +1,25 @@
+// Head inference must step through a guard without restarting unification
+// on each partially computed case. See issues/split-path-contract-stack.md.
+import logic;
+import bool;
+import nat;
+import list;
+
+fn AllZero(xs: List<Nat>) → Type {
+    match xs { Nil => True, Cons(n, t) => n = 0 ∧ AllZero(t) }
+}
+
+theorem zeros_append({xs, ys: List<Nat>}, hx: AllZero(xs), hy: AllZero(ys)): AllZero(xs ++ ys) {
+    match xs {
+        Nil => hy,
+        Cons(_, rest) => ⟨hx.left, @zeros_append(rest, ys, hx.right, hy)⟩,
+    }
+}
+
+fn guarded_tail(n: Nat, xs: List<Nat>) → List<Nat> {
+    match n.same(64) { False => [], True => xs ++ [0, 0] }
+}
+
+theorem infer_guarded_tail(xs: List<Nat>, hx: AllZero(xs)): AllZero(guarded_tail(64, xs)) {
+    zeros_append(hx, ⟨refl, ⟨refl, trivial⟩⟩)
+}

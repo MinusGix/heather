@@ -1019,6 +1019,10 @@ pub(crate) enum Unfold {
     /// headed by (issues/unifier-lazy-delta.md). A bound on one hop, not on
     /// the chain: each hop is taken only at a mismatch.
     NextHead,
+    /// One rigid-head comparison may have to compute a case guard
+    /// (`64.same(64)` in bytes_level_rels.hthr) before it can see the
+    /// next call. Bound the entire walk, including every such case.
+    CaseHead,
     /// A call `omega` would otherwise take as an atom, followed until its
     /// head is arithmetic (`+`, `*`, `div`, `mod`, a successor): a
     /// definition whose body is arithmetic, or a fold over a list of known
@@ -1047,7 +1051,7 @@ impl Unfold {
             Unfold::InstanceBit | Unfold::LiteralEmbedding => 32,
             Unfold::Proposition | Unfold::RuleGoal | Unfold::StuckScrutinee | Unfold::NextHead | Unfold::RecursiveArm => 64,
             Unfold::ArithmeticBody => 256,
-            Unfold::FamilyEncoding | Unfold::Spelling => 1024,
+            Unfold::FamilyEncoding | Unfold::Spelling | Unfold::CaseHead => 1024,
         }
     }
 }

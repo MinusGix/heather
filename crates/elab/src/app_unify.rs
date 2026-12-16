@@ -548,12 +548,12 @@ impl AppUnify<'_> {
     /// stepped through, as a whnf would: a definition whose body is a
     /// `match` on a constructor argument reaches the arm it selects. One
     /// stuck on a neutral exposes the case for arm matching. A walk past
-    /// [`Unfold::NextHead`] head reducts or the oracle's fuel returns `None`.
+    /// [`Unfold::CaseHead`] head reducts or the oracle's fuel returns `None`.
     pub(crate) fn next_head(&self, cx: &Cx, t: &Term) -> Option<Term> {
         let head = spelling::app_spine(t).0.clone();
         let mut last = None;
         let oracle = self.semantic_oracle();
-        let mut walk = oracle.unfold(&cx.gamma, t, Unfold::NextHead);
+        let mut walk = oracle.unfold(&cx.gamma, t, Unfold::CaseHead);
         // A still-reducing case at the limit is not a new head. Returning
         // it would restart the walk at each mismatch, one recursive call
         // per chunk of scrutinee evaluation (issues/split-path-contract-stack.md).
@@ -1487,5 +1487,9 @@ fn next_head_exposes_a_stuck_case_but_not_an_unfinished_one() {
         panic!("expected to reach the case on x");
     };
     assert!(unify.next_head(&cx, &stuck).is_none());
-    assert!(unify.next_head(&cx, &case(Unfold::NextHead.steps())).is_none());
+    // A guard may still be computing at the ordinary head-walk limit.
+    // A neutral reached after this point must still expose its arms.
+    assert!(matches!(unify.next_head(&cx, &case(Unfold::NextHead.steps())),
+        Some(Term::Case { .. })));
+    assert!(unify.next_head(&cx, &case(Unfold::CaseHead.steps())).is_none());
 }

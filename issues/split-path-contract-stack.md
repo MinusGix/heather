@@ -57,7 +57,7 @@ Two controls passed with the same checker and budget.
 ## Resolution
 
 The failing stack repeated `unify_unfolded` and `unify_tm_in` over
-12,000 times. At a head mismatch, the unifier takes up to 64 reduction
+12,000 times. At a head mismatch, the unifier took up to 64 reduction
 steps to find a head that the pattern can match. A case stuck on a
 neutral scrutinee can expose its arms to inference
 ([unify-through-match-arms](unify-through-match-arms.md)). The walk
@@ -68,7 +68,15 @@ case, keeping another pair of frames on the stack.
 `TermReducts::try_step` lets `AppUnify::next_head` distinguish a stuck
 head from an exhausted walk. Only the former exposes the case. The
 unit test in [app_unify.rs](../crates/elab/src/app_unify.rs) checks a
-short countdown to a local variable, an already stuck case, and a
-countdown that exceeds the step limit. The original `apply` now reports
-the conclusion mismatch and `escape_range` uses both general contracts
-with the default path budget.
+short countdown to a local variable, an already stuck case, a guard
+that takes more than 64 steps and a countdown beyond the limit.
+
+The old 64-step window was too short on its own. In
+[`when_rels_new_holds`](../lib/native/bytes_level/bytes_level_rels.hthr),
+inferring the second list of `rels_hold_append` requires reducing
+`64.same(64)` before the append becomes visible. The
+[small regression](../lib/_tests/std/core/unify_case_guard_tests.hthr)
+exercises that inference. The unifier now uses a single bounded
+`CaseHead` walk of up to 1,024 steps, subject to the oracle's fuel.
+The original `apply` reports the conclusion mismatch and `escape_range`
+uses both general contracts with the default path budget.
