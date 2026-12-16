@@ -65,11 +65,12 @@ theorem ESession::search_exact<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op 
     s.advance_exact(ok, s.batch(eq, rules, guards, root, fuel).best, s.batch_paired(eq, rules, guards, root, fuel), step)
 }
 
-theorem ESession::winner_gain<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+theorem ESession::winner_preview<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
     guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
     hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick)):
-    Mem(pick.winner.rule, rules) ∧ pick.winner.branch = s.graph.rebuild_with(eq, pick.winner.rule, fuel) ∧
-        EGain<Op, J, D>(s.graph, pick.winner.branch, guards, s.weight, root, pick.winner.before, pick.winner.after, s.prices()) {
+    Mem(pick.winner.rule, rules) ∧
+    s.graph.preview(eq, pick.winner.rule, guards, s.weight, root, fuel, prices := s.prices()) =
+        Improved(pick.winner.branch, pick.winner.before, pick.winner.after) {
     let round = s.search(eq, rules, guards, root, fuel);
     let report = round.report();
     let x = pick.winner;
@@ -84,9 +85,18 @@ theorem ESession::winner_gain<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op �
     let p = entry_offer(r, make(r).decision, x, rewrite(sym(at), in := offer));
     let seen: (s.graph.preview(eq, r, guards, s.weight, root, fuel, prices := s.prices()) =
         Improved(x.branch, x.before, x.after)) = p.right;
-    let spec = s.graph.preview_spec(eq, r, guards, s.weight, root, fuel, s.prices());
     rewrite p.left;
-    And(input, rewrite(seen, in := spec))
+    And(input, seen)
+}
+
+theorem ESession::winner_gain<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
+    hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick)):
+    Mem(pick.winner.rule, rules) ∧ pick.winner.branch = s.graph.rebuild_with(eq, pick.winner.rule, fuel) ∧
+        EGain<Op, J, D>(s.graph, pick.winner.branch, guards, s.weight, root, pick.winner.before, pick.winner.after, s.prices()) {
+    let p = s.winner_preview(eq, rules, guards, root, fuel, pick, hit);
+    let spec = s.graph.preview_spec(eq, pick.winner.rule, guards, s.weight, root, fuel, s.prices());
+    And(p.left, rewrite(p.right, in := spec))
 }
 
 // Even if the session keeps a different tree on a tie, both terms in

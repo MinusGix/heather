@@ -3,12 +3,16 @@ import bool;
 import nat;
 import list;
 import option;
-import nat_map;
 import egraph;
 import egraph_extract;
 import egraph_optimal;
 import egraph_extract_witness;
-import egraph_extract_wave;
+import egraph_index;
+import egraph_rebuild;
+import egraph_session_verified;
+import egraph_history;
+import egraph_search;
+import backtrack_union_find;
 import egraph_extract_equiv;
 import egraph_rewrite;
 import egraph_session;
@@ -24,115 +28,37 @@ fn rule() → ERewrite<Nat, Nat> { ERewrite(1, Reuse(0), 7) }
 fn next() → EGraph<Nat, Nat> { start().rebuild_with(Nat::same, rule(), 3) }
 fn weight(op: Nat) → Nat { if op.same(0) { 8 } else { 1 } }
 
-theorem outside<A>(a, b, c: A, i: Nat, x: 0 ≠ i, y: 1 ≠ i, z: 2 ≠ i):
-    Array::empty<A>().snoc(a).snoc(b).snoc(c).nth(i) = None {
-    let t = Array::empty<A>();
-    trans(Array::nth_snoc_other(t.snoc(a).snoc(b), c, i, z),
-        trans(Array::nth_snoc_other(t.snoc(a), b, i, y),
-            trans(Array::nth_snoc_other(t, a, i, x), Array::nth_empty<A>(i))))
-}
-
-theorem ids(i: Nat): i = 0 ∨ i = 1 ∨ i = 2 ∨
-    (start().find(i) = i ∧ next().find(i) = i ∧ next().node(i) = None) {
-    match Nat::eq_dec(0, i) {
-        Inl(e) => Inl(sym(e)),
-        Inr(x) => match Nat::eq_dec(1, i) {
-            Inl(e) => Inr(Inl(sym(e))),
-            Inr(y) => match Nat::eq_dec(2, i) {
-                Inl(e) => Inr(Inr(Inl(sym(e)))),
-                Inr(z) => {
-                    let at = outside(0, 1, 2, i, x, y, z);
-                    let f = λ (n: Nat) => relabel(1, 0, n);
-                    let mapped = trans(Array::nth_map(start().cls, f, i),
-                        cong_fn(λ (o: Option<Nat>) => o.map(f), at));
-                    let read = λ (o: Option<Nat>) => find_in(o, i);
-                    Inr(Inr(Inr(And(cong_fn(read, at), And(cong_fn(read, mapped),
-                        outside<ENode<Nat>>(ENode(0, []), ENode(1, []), ENode(2, [0]), i, x, y, z))))))
-                },
-            },
-        },
-    }
-}
-
-theorem identity(i: Nat): start().find(i) = i {
-    match ids(i) {
-        Inl(e) => { rewrite e; refl },
-        Inr(Inl(e)) => { rewrite e; refl },
-        Inr(Inr(Inl(e))) => { rewrite e; refl },
-        Inr(Inr(Inr(out))) => out.left,
-    }
-}
-
-theorem canonical(): next().Canonical() {
-    λ i => match ids(i) {
-        Inl(e) => { rewrite e; refl },
-        Inr(Inl(e)) => { rewrite e; refl },
-        Inr(Inr(Inl(e))) => { rewrite e; refl },
-        Inr(Inr(Inr(out))) => cong(out.right.left),
-    }
-}
-
-theorem live(): next().LiveNodes() {
-    λ i n at => match ids(i) {
-        Inl(e) => Inl(e),
-        Inr(Inl(e)) => Inr(Inl(e)),
-        Inr(Inr(Inl(e))) => Inr(Inr(Inl(e))),
-        Inr(Inr(Inr(out))) => absurd(trans(sym(out.right.right), at)),
-    }
-}
-
-theorem parents(): next().HasParents() {
-    λ i n at k m => match ids(i) {
-        Inl(e) => {
-            let same = Option::some_inj(n, ENode<Nat>(0, []), sym(rewrite(e, in := at)));
-            false_elim(rewrite(same, in := m))
-        },
-        Inr(Inl(e)) => {
-            let same = Option::some_inj(n, ENode<Nat>(1, []), sym(rewrite(e, in := at)));
-            false_elim(rewrite(same, in := m))
-        },
-        Inr(Inr(Inl(e))) => {
-            let same = Option::some_inj(n, ENode<Nat>(2, [0]), sym(rewrite(e, in := at)));
-            let only: Mem(k, [0]) = rewrite(same, in := m);
-            match only {
-                Inl(h) => { rewrite h; Inl(e) },
-                Inr(no) => false_elim(no),
-            }
-        },
-        Inr(Inr(Inr(out))) => absurd(trans(sym(out.right.right), at)),
-    }
+theorem start_index(): EIndex<Nat, Nat>(start()) {
+    let g = EGraph::empty<Nat, Nat>();
+    let a = g.fresh(0, []).g;
+    let b = a.fresh(1, []).g;
+    let ia = g.fresh_index(EGraph::empty_index(), 0, [], below_of_live([], 0, refl));
+    let ib = a.fresh_index(ia, 1, [], below_of_live([], 1, refl));
+    let ic = b.fresh_index(ib, 2, [0], below_of_live([0], 2, refl));
+    b.fresh(2, [0]).g.close_index(ic, Nat::same, 3)
 }
 
 theorem step(): EExtractionStep<Nat, Nat>(start(), next()) {
-    EExtractionStep(λ i => identity(start().find(i)),
-        EExtension(canonical(), live(), λ _ m => And(m, refl), λ i => cong(identity(i))),
-        parents(),
-        λ e m => match m { Inl(h) => { rewrite h; refl }, Inr(no) => false_elim(no) },
-        λ i ne => match ids(i) {
-            Inl(e) => { rewrite e; Exists(Edge(1, 0, Given(7)), And(Inl(refl), Inr(refl))) },
-            Inr(Inl(e)) => false_elim(ne({ rewrite e; refl })),
-            Inr(Inr(Inl(e))) => false_elim(ne({ rewrite e; refl })),
-            Inr(Inr(Inr(out))) => false_elim(ne(trans(out.left, sym(out.right.left)))),
-        })
+    start().rebuild_step(start_index(), Nat::same, rule(), 3, And(trivial, refl))
 }
 
 fn run() → ESessionRound<Nat, Nat, Nat> { start().start_search(weight).search(Nat::same, [rule()], [], 2, 3) }
 
-theorem carried(): run().finish().Exact() {
-    ESession::search_exact<Nat, Nat, Nat>(start().start_search(weight), Nat::same, [rule()], [], 2, 3,
-        start().start_exact(weight, step().base), step())
+theorem carried(): run().finish().Verified() {
+    ESession::search_verified<Nat, Nat, Nat>(start().start_search(weight), Nat::same, [rule()], [], 2, 3,
+        start().start_verified(weight, start_index()))
 }
 
 theorem all_classes(i: Nat):
     run().finish().extract(i).map(λ x => x.cost) = next().extract(weight, i).map(λ x => x.cost) {
-    run().finish().extract_equivalent(carried(), i)
+    run().finish().extract_equivalent(carried().right, i)
 }
 
 theorem parent_cost(): run().finish().extract(2).map(λ x => x.cost) = Some(2) { refl }
 
 theorem minimum(y: EChoice<Nat>, p: y.Tree(next(), weight, 2)): 2 <= y.cost {
     let x = EChoice<Nat>(2, MoreTerms(1, NoTerms, NoTerms), 2);
-    next().extract_minimum(weight, canonical(), 2, x, refl).right(y, p)
+    next().extract_minimum(weight, step().extension.canonical, 2, x, refl).right(y, p)
 }
 
 // One node with no finite way out.
@@ -162,4 +88,35 @@ theorem fits(n: Nat): nested(n).Fits(cyclic(), [0]) {
 theorem tall(n: Nat): Affordable(extract_table(2, cyclic(), zero), 0, zero(1) + nested(n).weight(zero)) {
     let x = EChoice<Nat>(1, nested(n), zero(1) + nested(n).weight(zero));
     cyclic().extract_optimal(zero, 0, x, And(refl, fits(n + 1)))
+}
+
+// Both one-shot APIs preserve the starting invariant, even with a
+// rejected rule and a hash-cons hit on the existing f(a).
+theorem one_shot(bad: ERewrite<Nat, Nat>, fuel: Nat):
+    EIndex<Nat, Nat>(EGraph::search<Nat, Nat, Nat>(start(), Nat::same, [bad, ERewrite(1, MakeNode(2, [0]), 8), rule()],
+        [UfEdge<Nat>(1, 2, 4)], weight, 2, fuel).finish()) {
+    let rules: List<ERewrite<Nat, Nat>> = [bad, ERewrite(1, MakeNode(2, [0]), 8), rule()];
+    let guards: List<UfEdge<Nat>> = [UfEdge<Nat>(1, 2, 4)];
+    let s = EGraph::search<Nat, Nat, Nat>(start(), Nat::same, rules, guards, weight, 2, fuel);
+    progress_index(start(), s.finish(), start().search_progress(start_index(), Nat::same, rules, guards, weight, 2, fuel))
+}
+
+theorem single(r: ERewrite<Nat, Nat>, fuel: Nat):
+    EExtractionStep<Nat, Nat>(start(), EGraph::try_rewrite<Nat, Nat, Nat>(start(), Nat::same, r, [UfEdge<Nat>(1, 2, 4)], weight, 2, fuel).finish()) {
+    let guards: List<UfEdge<Nat>> = [UfEdge<Nat>(1, 2, 4)];
+    let t = EGraph::try_rewrite<Nat, Nat, Nat>(start(), Nat::same, r, guards, weight, 2, fuel);
+    progress_step(start(), t.finish(), start_index(), start().trial_progress(start_index(), Nat::same, r, guards, weight, 2, fuel))
+}
+
+theorem winner(pick: ESelected<Nat, Nat>, hit: run().batch.best = Some(pick)):
+    pick.winner.after.Minimum(next(), weight, 2) ∧ pick.winner.after.cost < pick.winner.before.cost {
+    let s = start().start_search(weight);
+    let ok = start().start_verified(weight, start_index());
+    let gain = ESession::verified_minimum<Nat, Nat, Nat>(s, Nat::same, [rule()], [], 2, 3, pick, hit, ok);
+    let seen = ESession::winner_gain<Nat, Nat, Nat>(s, Nat::same, [rule()], [], 2, 3, pick, hit);
+    let branch: (pick.winner.branch = next()) = match seen.left {
+        Inl(eq) => rewrite(eq, in := seen.right.left),
+        Inr(no) => false_elim(no),
+    };
+    rewrite(branch, in := gain.right)
 }

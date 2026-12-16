@@ -518,12 +518,50 @@ The [successive search example](../../lib/_tests/std/data/egraph_session_tests.h
 retains `f(b)` through a rejected round and a winning allocation where
 fresh extraction would select the equally cheap leaf `c`.
 
+## Milestone 9 · Deriving extraction invariants from graph operations
+
+Start with [`EGraph::empty_index`](../../lib/std/data/egraph_index.hthr)
+and carry `EIndex` through `fresh_index`, `add_index`, `union_index` and
+`close_index`. Direct construction requires existing child ids and live
+union endpoints. For concrete child lists, `below_of_live(ids, size, refl)`
+turns the executable bounds check into the required proof. A raw graph
+with a dangling child can omit its parent entry, so the construction
+premise matters.
+
+The [merge proof](../../lib/std/data/egraph_index_merge.hthr) shows that
+the representative array and parent rows move together. The
+[history proof](../../lib/std/data/egraph_history.hthr) tracks an
+additional fact about the snapshot. Each original class either occurs
+in the new edges or still has its original representative and contains
+no members from other original classes. This covers merges through
+nonrepresentatives even when the same class participates several times.
+
+[`rebuild_step`](../../lib/std/data/egraph_rebuild.hthr) derives
+`EExtractionStep` from the base index and the rule's bounds. The result
+holds for every fuel budget. A congruence merge requires two successful
+node reads, so the proof needs no assumptions about the dirty queue or
+signature buckets. The one-shot `trial_progress` and `search_progress`
+proofs cover both commitment and rejection.
+
+For [verified sessions](../../lib/std/data/egraph_session_verified.hthr),
+`start_verified` pairs the graph index with an exact table.
+`search_verified` and `search_matches_verified` preserve both across any
+round. The winning preview supplies the bounds proof. Callers need no
+per-candidate evidence, and the search performs no additional scans.
+`verified_minimum` proves strict improvement of the global minimum for
+the winner. The [four-round proof](../../lib/_tests/std/data/egraph_session_tests.hthr)
+starts from an empty graph and proves agreement with full extraction
+at every query after the final e-match.
+
+These results concern graph structure and prices. Preserving the
+interpretation of a rewrite still requires justification of the equation
+and sound operator comparison.
+
 ## Next milestones
 
-### 9 · Structural invariants and learned conflicts
+### 10 · Learned conflicts
 
-Derive `EExtractionStep` generically from the graph constructors, merge and
-rebuild invariants. A later SAT client can push a decision
+Use a SAT client to push a decision
 level, learn a clause from a disequality conflict and backjump using the
 same evidence.
 
