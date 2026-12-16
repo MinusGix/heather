@@ -187,6 +187,14 @@ impl Declarations<'_> {
 }
 
 impl DeclarationsMut<'_> {
+    /// A lifted runner `f#run` and its measure companions also cite `f#State`.
+    /// Keep the outer family in scope through nested lowering, including when
+    /// the induction principle is built later on demand.
+    fn with_family_access<T>(&mut self, name: &str, body: impl FnOnce(&mut DeclarationsMut<'_>) -> T) -> T {
+        let root = name.split_once('#').filter(|(root, _)| !root.is_empty()).map_or(name, |(root, _)| root);
+        self.scoped(|s| &mut s.family_prefix, Some(format!("{root}#")), |me| body(&mut DeclarationsMut(me)))
+    }
+
     fn record_unfold_refusal(&mut self, name: &str, why: String) {
         self.pass.unfold_refusals.borrow_mut().insert(qkey(self.names.module(), name), why);
     }
@@ -515,8 +523,8 @@ impl DeclarationsMut<'_> {
             self.demand_equation_helpers(None, decl.span)?;
             let owner = function.name.rsplit_once("::").map(|(owner, _)| owner.to_string());
             self.scoped(|s| &mut s.member_owner, owner, |me| {
-                me.with_family_access(&function.name, |me| {
-                    DeclarationsMut(me).elab_recursion_equations(&function, recursion)
+                DeclarationsMut(me).with_family_access(&function.name, |decls| {
+                    decls.elab_recursion_equations(&function, recursion)
                 })
             });
             // Asked for under a designed name (a loop's `f::step`), the
@@ -916,8 +924,8 @@ impl DeclarationsMut<'_> {
             if let Some(nu) = &decl.depth {
                 return err("a `depth` bound on a declaration with loops is not built yet: its loops lift into steps of their own", nu.span);
             }
-            return self.session_transaction(|me| me.with_family_access(&decl.name, |me| {
-                DeclarationsMut(me).elab_loop_decl(decl)
+            return self.session_transaction(|me| DeclarationsMut(me).with_family_access(&decl.name, |decls| {
+                decls.elab_loop_decl(decl)
             }));
         }
         if decl.decreases.is_some() {
@@ -1559,9 +1567,7 @@ impl DeclarationsMut<'_> {
     /// `f` — elaborated in order. Each member is an ordinary declaration
     /// checked the ordinary way, so nothing the generator writes is trusted.
     fn elab_measure_decl(&mut self, decl: &Decl) -> R<()> {
-        self.with_family_access(&decl.name, |me| {
-            DeclarationsMut(me).elab_measure_decl_as(decl, true)
-        })
+        self.with_family_access(&decl.name, |decls| decls.elab_measure_decl_as(decl, true))
     }
 
     /// Equation generation runs with demand paused. Request the reachable

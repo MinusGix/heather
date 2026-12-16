@@ -152,14 +152,6 @@ impl Elaborator {
         found
     }
 
-    /// A lifted runner `f#run` and its measure companions also cite `f#State`.
-    /// Keep the outer family in scope through nested lowering, including when
-    /// the induction principle is built later on demand.
-    pub(crate) fn with_family_access<T>(&mut self, name: &str, body: impl FnOnce(&mut Self) -> T) -> T {
-        let root = name.split_once('#').filter(|(root, _)| !root.is_empty()).map_or(name, |(root, _)| root);
-        self.scoped(|s| &mut s.family_prefix, Some(format!("{root}#")), body)
-    }
-
     /// The refusal for a name written in user source, if it is one. `None` in
     /// generated mode, where the minted names are what the text says.
     pub(crate) fn access_refusal(&self, name: &str) -> Option<String> {

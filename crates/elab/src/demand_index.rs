@@ -274,9 +274,11 @@ impl DemandIndex {
                 heads.insert(f.name.clone());
             }
             // A lifted runner has no declaration until the loop is lowered.
-            // Use the path in the statement, including numbered/nested runs.
+            // Keep f::run and f::loop1_run (also nested), but not other
+            // family members such as f::State in the same statement.
             let prefix = format!("{}::", f.name);
-            let mut paths = names.range(prefix.clone()..).take_while(|n| n.starts_with(&prefix)).peekable();
+            let mut paths = names.range(prefix.clone()..).take_while(|n| n.starts_with(&prefix))
+                .filter(|n| n.ends_with("::run") || n.ends_with("_run")).peekable();
             if paths.peek().is_some() && crate::loops::has_loop(f) {
                 heads.extend(paths.cloned());
             }
@@ -1962,11 +1964,12 @@ fn drain(n: Nat) -> Nat decreases n {
 }
 owned fn scan(n: Nat) -> Nat {
     let mut i = n;
-    while 1 <= i decreases i { i := i - 1; }
-    i
+    let mut acc: Nat = 0;
+    while 1 <= i decreases i { i := i - 1; acc := acc + 1; }
+    acc
 }
 theorem bound(n: Nat): drain(n) <= n { by verify_loop() }
-theorem step(): (i: Nat) -> scan::run(i) <= i { by solver_loop::verify_loop() }
+theorem step(): (i, acc: Nat) -> scan::run(i, acc) = scan::State(0, acc + i) { by solver_loop::verify_loop() }
 theorem unrelated(n: Nat): other(n) = n { refl }
 "#).unwrap();
         assert_eq!(DemandIndex::induction_heads(&file), BTreeSet::from(["drain".into(), "scan::run".into()]));
