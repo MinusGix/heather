@@ -134,7 +134,7 @@ pub struct ModuleIndex {
     /// Only the injected prelude opens bare names. Other implicit edges come
     /// from qualified paths and must stay qualified.
     pub implicit_common: Option<usize>,
-    /// Explicit requests for generated induction principles in this file.
+    /// Explicit induction requests and measured calls selected by tactics.
     pub(crate) induction_heads: BTreeSet<String>,
     /// Standing disambiguations (`import M::{x}`) in this file:
     /// `name -> (target_module_idx, span)`.
@@ -239,13 +239,47 @@ impl DemandIndex {
     pub(crate) fn induction_heads(file: &File) -> BTreeSet<String> {
         use crate::declarations::Declarations;
         let mut heads = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut methods = BTreeSet::new();
         for item in &file.items {
             let Item::Decl(decl) = item else { continue };
+            let mut automatic = false;
             Declarations::walk_body(decl, |expr| {
                 if let Some(head) = Declarations::explicit_induction(expr) {
                     heads.insert(head.to_string());
                 }
+                automatic |= Declarations::automatic_induction(expr);
             });
+            if automatic {
+                let (vars, dots, _) = Declarations::induction_statement(decl);
+                names.extend(vars);
+                methods.extend(dots);
+            }
+        }
+        if names.is_empty() && methods.is_empty() {
+            return heads;
+        }
+        // Only local measured functions need advance notice. Do not add
+        // every name in a proof's statement to the module fingerprint.
+        for item in &file.items {
+            let f = match item {
+                Item::Decl(d) => d,
+                Item::Prefixed(p) => &p.decl,
+                _ => continue,
+            };
+            if f.kind != DeclKind::Fn {
+                continue;
+            }
+            if f.decreases.is_some() && (names.contains(&f.name) || methods.contains(crate::base_name(&f.name))) {
+                heads.insert(f.name.clone());
+            }
+            // A lifted runner has no declaration until the loop is lowered.
+            // Use the path in the statement, including numbered/nested runs.
+            let prefix = format!("{}::", f.name);
+            let mut paths = names.range(prefix.clone()..).take_while(|n| n.starts_with(&prefix)).peekable();
+            if paths.peek().is_some() && crate::loops::has_loop(f) {
+                heads.extend(paths.cloned());
+            }
         }
         heads
     }
@@ -1917,6 +1951,25 @@ mod tests {
             .collect();
         let refs: Vec<(&str, &File)> = parsed.iter().map(|(n, f)| (*n, f)).collect();
         DemandIndex::build(&refs, &[])
+    }
+
+    #[test]
+    fn automatic_induction_indexes_only_measured_calls_in_the_statement() {
+        let file = parse_file(r#"
+fn other(n: Nat) -> Nat decreases n { n }
+fn drain(n: Nat) -> Nat decreases n {
+    match n { Zero => 0, Succ(k) => drain(k) }
+}
+owned fn scan(n: Nat) -> Nat {
+    let mut i = n;
+    while 1 <= i decreases i { i := i - 1; }
+    i
+}
+theorem bound(n: Nat): drain(n) <= n { by verify_loop() }
+theorem step(): (i: Nat) -> scan::run(i) <= i { by solver_loop::verify_loop() }
+theorem unrelated(n: Nat): other(n) = n { refl }
+"#).unwrap();
+        assert_eq!(DemandIndex::induction_heads(&file), BTreeSet::from(["drain".into(), "scan::run".into()]));
     }
 
     #[test]

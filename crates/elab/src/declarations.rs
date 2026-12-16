@@ -74,6 +74,101 @@ impl Declarations<'_> {
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
     }
 
+    /// These tactics choose the recursive call from the statement.
+    pub(crate) fn automatic_induction(e: &Expr) -> bool {
+        let ExprKind::App { head, args, .. } = &e.kind else { return false };
+        if !matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::BY_TACTIC) {
+            return false;
+        }
+        let Some(tac) = args.first() else { return false };
+        let mut auto = false;
+        crate::surface::walk_expr(tac, &mut |sub| {
+            if let ExprKind::Var(v) = &sub.kind {
+                auto |= matches!(base_name(v), "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with"
+                    | "induct_call" | "verify_loop");
+            }
+        });
+        auto
+    }
+
+    /// Potential function names, dot methods and their possible owners.
+    /// The file index needs these before lowering a measured function.
+    /// Structural principles use the same candidates when checking a proof.
+    pub(crate) fn induction_statement(decl: &Decl) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut stmt_vars: Vec<String> = Vec::new();
+        let mut dot_methods: Vec<String> = Vec::new();
+        let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+        fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
+            crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
+                ExprKind::Var(n) => {
+                    if !stmt_vars.contains(n) {
+                        stmt_vars.push(n.clone());
+                    }
+                }
+                ExprKind::Dot { name, .. } => {
+                    if !dot_methods.contains(name) {
+                        dot_methods.push(name.clone());
+                    }
+                }
+                ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
+                    let s = "List::append".to_string();
+                    if !stmt_vars.contains(&s) {
+                        stmt_vars.push(s);
+                    }
+                }
+                _ => {}
+            });
+        }
+        fn walk_stmt_ty(
+            t: &heather_syntax::ast::Ty,
+            stmt_vars: &mut Vec<String>,
+            dot_methods: &mut Vec<String>,
+            owners: &mut Vec<String>,
+        ) {
+            match &t.kind {
+                heather_syntax::ast::TyKind::OfExpr(e)
+                | heather_syntax::ast::TyKind::TypeOf(e)
+                | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
+                heather_syntax::ast::TyKind::Eq(a, b) => {
+                    walk_stmt_expr(a, stmt_vars, dot_methods);
+                    walk_stmt_expr(b, stmt_vars, dot_methods);
+                }
+                heather_syntax::ast::TyKind::Named { name, args } => {
+                    if !stmt_vars.contains(name) {
+                        stmt_vars.push(name.clone());
+                    }
+                    let owner = name.rsplit("::").next().unwrap_or(name).to_string();
+                    if !owners.contains(&owner) {
+                        owners.push(owner);
+                    }
+                    for a in args {
+                        walk_stmt_ty(a, stmt_vars, dot_methods, owners);
+                    }
+                }
+                heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
+                    walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
+                    walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
+                }
+                heather_syntax::ast::TyKind::Vec { elem, len } => {
+                    walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
+                    walk_stmt_expr(len, stmt_vars, dot_methods);
+                }
+                heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
+                heather_syntax::ast::TyKind::Tuple { fields, .. } => {
+                    for f in fields {
+                        walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for p in &decl.params {
+            walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
+        }
+        walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
+        (stmt_vars, dot_methods, owners)
+    }
+
     /// The function named by `induct f(…)` or `f::induct`.
     pub(crate) fn explicit_induction(e: &Expr) -> Option<&str> {
         match &e.kind {
@@ -106,7 +201,7 @@ impl DeclarationsMut<'_> {
     pub(crate) fn elab_decl_as(&mut self, decl: &Decl, owner: Option<String>) -> R<()> {
         // The induction principles the declaration's `induct` steps and
         // `f::induct` references name, built first (`demand_principles`).
-        self.demand_principles(decl);
+        self.demand_principles(decl)?;
         self.scoped(|s| &mut s.member_owner, owner, |me| {
             DeclarationsMut(me).elab_decl_owned(decl)?;
             // A definition's own equations, one per branch of the test its
@@ -295,19 +390,13 @@ impl DeclarationsMut<'_> {
         }
     }
 
-    /// A recursive `fn`'s branch equations and its induction principle
-    /// `f::induct` (`function_induction`), both from the tests its body is.
-    /// Never an error: what the checker refuses is recorded under the
-    /// designed spelling for a reference to report.
-    /// `f::induct` and the equations it is proved from, for every `f` the
-    /// declaration does induction along (`induct f(…)`, or `f::induct`
-    /// named), built before it the first time one is asked for
-    /// (docs/tactics/functional-induction-design.md §6). Built in the
-    /// module that asks, where `f` is declared or imported; a later
-    /// declaration, or an importer, finds it by its designed name. A
-    /// function that has none gets the reason recorded once, for the step
-    /// to report.
-    pub(crate) fn demand_principles(&mut self, decl: &Decl) {
+    /// Build `f::induct` and its branch equations in the module that first
+    /// uses them, whether it defines or imports `f` (see
+    /// docs/tactics/functional-induction-design.md §6). Explicit steps name
+    /// `f` directly. Automatic tactics select a call from the statement.
+    /// Record a refusal under the designed name for a reference to report.
+    /// A pending dependency suspends the current item so it can retry.
+    pub(crate) fn demand_principles(&mut self, decl: &Decl) -> R<()> {
         let mut heads: Vec<String> = Vec::new();
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
@@ -323,25 +412,8 @@ impl DeclarationsMut<'_> {
                 }
                 return;
             }
+            uses_auto_induct |= Declarations::automatic_induction(e);
             let head = match &e.kind {
-                ExprKind::App { head, args, .. } => match &head.kind {
-                    ExprKind::Var(n) if n == heather_syntax::BY_TACTIC => {
-                        if let Some(tac) = args.first() {
-                            crate::surface::walk_expr(tac, &mut |sub: &Expr| {
-                                if let ExprKind::Var(v) = &sub.kind {
-                                    let base = v.rsplit("::").next().unwrap_or(v);
-                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with"
-                                        | "induct_call" | "verify_loop")
-                                    {
-                                        uses_auto_induct = true;
-                                    }
-                                }
-                            });
-                        }
-                        None
-                    }
-                    _ => None,
-                },
                 // A branch equation `f::True`, `f::Cons`, `f::Seq::Some`.
                 ExprKind::Var(n) => n.rsplit_once("::")
                     .filter(|(_, last)| last.starts_with(char::is_uppercase))
@@ -367,82 +439,12 @@ impl DeclarationsMut<'_> {
         // functions appearing in its statement (goal or hypotheses), including
         // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.
         if uses_auto_induct {
-            let mut stmt_vars: Vec<String> = Vec::new();
-            let mut dot_methods: Vec<String> = Vec::new();
-            let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+            let (stmt_vars, dot_methods, owners) = Declarations::induction_statement(decl);
             let push_uniq = |v: &mut Vec<String>, s: String| {
                 if !v.contains(&s) {
                     v.push(s);
                 }
             };
-            fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
-                crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
-                    ExprKind::Var(n) => {
-                        if !stmt_vars.contains(n) {
-                            stmt_vars.push(n.clone());
-                        }
-                    }
-                    ExprKind::Dot { name, .. } => {
-                        if !dot_methods.contains(name) {
-                            dot_methods.push(name.clone());
-                        }
-                    }
-                    ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
-                        let s = "List::append".to_string();
-                        if !stmt_vars.contains(&s) {
-                            stmt_vars.push(s);
-                        }
-                    }
-                    _ => {}
-                });
-            }
-            fn walk_stmt_ty(
-                t: &heather_syntax::ast::Ty,
-                stmt_vars: &mut Vec<String>,
-                dot_methods: &mut Vec<String>,
-                owners: &mut Vec<String>,
-            ) {
-                match &t.kind {
-                    heather_syntax::ast::TyKind::OfExpr(e)
-                    | heather_syntax::ast::TyKind::TypeOf(e)
-                    | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
-                    heather_syntax::ast::TyKind::Eq(a, b) => {
-                        walk_stmt_expr(a, stmt_vars, dot_methods);
-                        walk_stmt_expr(b, stmt_vars, dot_methods);
-                    }
-                    heather_syntax::ast::TyKind::Named { name, args } => {
-                        if !stmt_vars.contains(name) {
-                            stmt_vars.push(name.clone());
-                        }
-                        let owner = name.rsplit("::").next().unwrap_or(name).to_string();
-                        if !owners.contains(&owner) {
-                            owners.push(owner);
-                        }
-                        for a in args {
-                            walk_stmt_ty(a, stmt_vars, dot_methods, owners);
-                        }
-                    }
-                    heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
-                        walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
-                        walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
-                    }
-                    heather_syntax::ast::TyKind::Vec { elem, len } => {
-                        walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
-                        walk_stmt_expr(len, stmt_vars, dot_methods);
-                    }
-                    heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
-                    heather_syntax::ast::TyKind::Tuple { fields, .. } => {
-                        for f in fields {
-                            walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for p in &decl.params {
-                walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
-            }
-            walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
             for v in stmt_vars {
                 push_uniq(&mut heads, v);
             }
@@ -508,6 +510,9 @@ impl DeclarationsMut<'_> {
                 self.record_unfold_refusal(&designed, format!("`{head}` is not a recursive function whose body is a tree of tests"));
                 continue;
             };
+            // On a partial import the Boolean helpers can still be pending
+            // when this proof first asks for a structural principle.
+            self.demand_equation_helpers(None, decl.span)?;
             let owner = function.name.rsplit_once("::").map(|(owner, _)| owner.to_string());
             self.scoped(|s| &mut s.member_owner, owner, |me| {
                 me.with_family_access(&function.name, |me| {
@@ -525,6 +530,7 @@ impl DeclarationsMut<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// A function that does not recur and whose body is a tree of tests:
@@ -1558,27 +1564,38 @@ impl DeclarationsMut<'_> {
         })
     }
 
-    /// `companions: false` builds the recursion alone, with no unfolding
-    /// equations and nothing generated from them: a generated principle's
-    /// own recursion (`function_induction`) is cited, never unfolded.
-    fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
-        // A measured function builds its induction principle with its body.
-        // Branch generation suspends demand after commit, so request the
-        // reachable helpers here, while the enclosing item can still retry.
-        // Only prefetch for a named principle. Loading these for every
-        // measured function also generates equations for unrelated tactics.
-        if companions && decl.kind == DeclKind::Fn && self.demand_with(|d, active, _| {
-            let Some(&idx) = d.index.by_name.get(active) else { return false };
-            let heads = &d.index.modules[idx].induction_heads;
-            if active == "bool" || heads.is_empty() || !heads.contains(&decl.name.replace('#', "::")) {
+    /// Equation generation runs with demand paused. Request the reachable
+    /// helpers while the calling item can still retry. A measured function
+    /// builds its principle with its own body, before a proof asks for it,
+    /// so restrict that early request to heads indexed in this file.
+    fn demand_equation_helpers(&self, measured: Option<&str>, span: Span) -> R<()> {
+        if self.demand_with(|d, active, _| {
+            if active == "bool" {
                 return false;
+            }
+            if let Some(name) = measured {
+                let Some(&idx) = d.index.by_name.get(active) else { return false };
+                let heads = &d.index.modules[idx].induction_heads;
+                if heads.is_empty() || !heads.contains(&name.replace('#', "::")) {
+                    return false;
+                }
             }
             d.check_closure_items(active, "bool", &[
                 "Bool::convoy_true", "Bool::convoy_false", "Bool::picked_true", "Bool::picked_false",
                 "decide_bit_of", "decide_bit_of_not", "decide_true", "decide_false",
             ], false)
         }) {
-            return err("deferred measured function equations", decl.span);
+            return err("deferred function equations", span);
+        }
+        Ok(())
+    }
+
+    /// `companions: false` builds the recursion alone, with no unfolding
+    /// equations and nothing generated from them: a generated principle's
+    /// own recursion (`function_induction`) is cited, never unfolded.
+    fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
+        if companions && decl.kind == DeclKind::Fn {
+            self.demand_equation_helpers(Some(&decl.name), decl.span)?;
         }
         // The lowering reads names by their last binding, so a `let m = m - 1`
         // would shadow the measure's `m` (issues/decreases-shadowed-let.md).

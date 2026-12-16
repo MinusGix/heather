@@ -413,7 +413,13 @@ impl ParallelTheoremsMut<'_> {
         // Run `demand_principles` before recording `abs`, matching
         // `DeclarationsMut::elab_decl_as` so any on-demand `f::induct` lands at
         // its exact serial Ψ position before this theorem.
-        DeclarationsMut(self.0).demand_principles(decl);
+        if let Err(e) = DeclarationsMut(self.0).demand_principles(decl) {
+            self.pass.decl_visibility.set(prev_vis);
+            if demand_ctx.has_pending() || demand_ctx.has_pending_generators() {
+                return StmtDeferOutcome::PendingDemand;
+            }
+            return StmtDeferOutcome::Failed(e);
+        }
 
         let scope = self.names.scope().clone();
         let demand_statuses = demand_ctx.statuses_snapshot();
@@ -2089,7 +2095,7 @@ impl RetryPlan {
         // Materialize any on-demand induction principles (`f::induct`) that
         // landed before `job.abs` in Phase A, and map them into `old_to_new`.
         let psi_before_principles = elab.psi.bindings.len();
-        DeclarationsMut(elab).demand_principles(decl);
+        DeclarationsMut(elab).demand_principles(decl).ok()?;
         let psi_after_principles = elab.psi.bindings.len();
         if psi_after_principles > psi_before_principles
             && let Some(&(old_start, _)) = self.old_item_psi.get(&(mod_idx, rep))
