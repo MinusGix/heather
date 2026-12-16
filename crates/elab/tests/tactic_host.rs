@@ -792,6 +792,30 @@ fn globals_by_identity() {
     assert!(msg.contains("is a kernel former or a type with no code, not a term"), "{msg}");
 }
 
+/// The host resolves a designed name once. Re-interpreting the returned
+/// key as source would reject `pick#True`, just as it would reject the
+/// induction principles looked up by `induct_grind`.
+#[test]
+fn tactics_can_cite_generated_equations_by_their_designed_path() {
+    check(r#"
+import logic; import bool; import list; import string; import char;
+fn pick(b: Bool) → Nat { if b { 1 } else { 2 } }
+theorem explicit(b: Bool, h: b = True): pick(b) = 1 { pick::True(b, h) }
+theorem by_lookup(): (b: Bool) → b = True → pick(b) = 1 {
+    by lookup("pick::True").bind(λ c => match c {
+        Accepted(g) => Pure(Global(g)),
+        Refused(why) => fail(why, Nil),
+    })
+}
+theorem by_resolve(): (b: Bool) → b = True → pick(b) = 1 {
+    by resolve("pick::True").bind(λ c => match c {
+        Accepted(h) => Pure(Hd(h)),
+        Refused(why) => fail(why, Nil),
+    })
+}
+"#);
+}
+
 /// An `At` note is about a term, which the host spells as its diagnostics
 /// do, with the note it carries one level deeper.
 #[test]

@@ -4173,7 +4173,7 @@ impl Host<'_> {
             return Ok(());
         }
         let abs = self.names.global(owner).map(|info| info.abs as usize)
-            .or_else(|| self.key_of(owner).and_then(|key| self.global_abs(&key)));
+            .or_else(|| self.global_abs(owner));
         match abs.and_then(|abs| self.names.spec_at(abs as u32)) {
             Some(qname) => Err(crate::names::spec_refusal(qname)),
             None => Ok(()),
@@ -5407,7 +5407,10 @@ impl Host<'_> {
             "False" => GlobalKey::Builtin("False"),
             _ => match self.lookup_inductive(name) {
                 Some(ind) => GlobalKey::Type(ind.tag),
-                None => match self.key_of(name).and_then(|key| self.global_abs(&key)) {
+                // Resolve the written path exactly once. In particular,
+                // `f::induct` names a global whose key `m::f#induct` is
+                // itself forbidden as a surface spelling.
+                None => match self.global_abs(name) {
                     Some(abs) => GlobalKey::At(abs),
                     None => return Err(format!("`{name}` names no global here")),
                 },
@@ -5622,8 +5625,7 @@ impl Host<'_> {
     /// universe-polymorphic or context-dependent declaration). The term and
     /// type are closed.
     pub(crate) fn raw_global(&self, name: &str) -> Option<(Term, Type, Level)> {
-        let key = self.key_of(name)?;
-        self.raw_global_at(self.global_abs(&key)?)
+        self.raw_global_at(self.global_abs(name)?)
     }
 
     /// [`Self::raw_global`] by absolute Ψ index.

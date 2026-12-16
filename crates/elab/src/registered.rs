@@ -186,8 +186,6 @@ impl Registered<'_> {
         if let Some(key) = NameLookup(self).key_of_kinds(written, &[crate::names::NameKind::Inductive]) {
             return Some(crate::names::display_key(&key));
         }
-        let key = self.key_of(written)?;
-        self.global_abs(&key)?;
-        Some(crate::names::display_key(&key))
+        self.qualified_global(written)
     }
 }

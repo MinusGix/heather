@@ -82,3 +82,4 @@ the problem.
   module orders, including loading one module from an encoded image and
   elaborating the other from source. [Access controls](../crates/elab/tests/repr_access.rs)
   cover the representation, ordinary names, imports and re-exports.
+- 2026-12-16: The tactic host must resolve a public path once. Looking up its qualified internal key again as user input hid induction principles from `induct_grind`. The separate `name_of` string round trip is tracked in [[generated-name-of-roundtrip]].
