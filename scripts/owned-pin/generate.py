@@ -1,8 +1,8 @@
 """Emit untrusted Heather proof terms for linked solver routines.
 
-The frontend supplies routine names and loop state labels. The builder
-recognizes short-circuit flags in the reflected branches. Clients supply
-hints for tests whose source spelling was erased. The kernel checks the
+The frontend supplies routine names, loop state labels and source tests.
+The builder recognizes short-circuit flags in the reflected branches. Clients supply
+hints only where source and IR guard layouts differ. The kernel checks the
 complete source call and actual IR against the same constructed trace.
 Run a client with --check to compare without updating the source.
 """
@@ -99,7 +99,8 @@ class Routine:
     argv is in IR order. The word buffer is named buf. For a loop,
     fields are in State constructor order, index names the counter and
     end names the bound for an increasing counter. A descending fuel
-    loop has no end. neg lists one-based inverted joins, excluding the
+    loop has no end. guards is the source comparison order from the
+    declaration. neg lists one-based inverted joins, excluding the
     access guards, in preorder. flags overrides the inferred test tree
     at ambiguous joins (None keeps a word test). For a missing unfolding
     equation, measured asks for a proof via the measured recursor.
@@ -112,6 +113,7 @@ class Routine:
     neg: tuple = ()
     measured: bool = False
     flags: dict | None = None
+    guards: str | None = None
 
     def setup(self, idx, info, prefix):
         self.idx = idx
@@ -193,11 +195,11 @@ def call(fn, xs):
     return fn + '(' + ','.join(xs) + ')'
 
 
-def joined_flag(k, y, n):
+def joined_flag(k, y, n, tests):
     """Invert the frontend's flag_yield_arm for a short-circuit tree.
 
     Leaves are literal bits. An integer denotes a previous comparison,
-    possibly negated. Two nonconstant arms need an explicit hint. Build
+    possibly negated. Match repeated fallbacks by resolved operands. Build
     runs of one connective in the source parser's left-associative order.
     """
     def combine(op, first, rest):
@@ -213,6 +215,18 @@ def joined_flag(k, y, n):
         return combine('|', k, n) if y else combine('&', -k, n)
     if isinstance(n, bool):
         return combine('&', k, y) if not n else combine('|', -k, y)
+
+    def same(a, b):
+        return (type(a) is int and type(b) is int and (a < 0) == (b < 0)
+                and abs(a) in tests and tests[abs(a)] == tests.get(abs(b)))
+
+    # (a && b) || c tests c on both failures. (a || b) && c is
+    # dual. Keep the first occurrence for the source proof.
+    match y, n:
+        case ('|', b, c), d if same(c, d):
+            return '|', ('&', k, b), c
+        case c, ('&', b, d) if same(c, d):
+            return '&', ('|', k, b), c
     return None
 
 
@@ -319,10 +333,12 @@ def lifted_layout(name, variables, sig):
     return ' '.join(fields), counter, end
 
 
-def infer(rows, ir, rules):
+def infer(rows, ir, rules, guards):
     """Recover unambiguous runtime-word signatures. Unsupported layouts are rejected."""
     if len(rows) != len(ir):
         raise ValueError(f"expected {len(ir)} reflected labels, found {len(rows)}")
+    if len(guards) != len(rows):
+        raise ValueError("wrong number of source guard layouts")
     known = set()
     routines = {}
     for i, (row, sig) in enumerate(zip(rows, ir)):
@@ -342,7 +358,13 @@ def infer(rows, ir, rules):
             shape = ()
         else:
             shape = lifted_layout(name, names, sig)
-        routines[i] = Routine(name, ' '.join(names), *shape, measured=(kind == 'rec'), **rules.get(name, {}))
+        profile = guards[i]
+        if name in rules:
+            expected, replacement = rules[name]
+            if profile != expected:
+                raise ValueError(f"{name}: expected source guards {expected!r}, found {profile!r}")
+            profile = replacement
+        routines[i] = Routine(name, ' '.join(names), *shape, measured=(kind == 'rec'), guards=profile)
     if rules.keys() - known:
         raise ValueError(f"rules reference unknown routines: {sorted(rules.keys() - known)}")
     return routines
@@ -354,13 +376,50 @@ def discover(run, dest, source, entry, rules):
     dest.write_text(
         'import owned_pin_layout;\n' + source +
         f'\ngenerate pin_discover("{entry}", solver := True);\n')
-    raw = run('eval', '--type', 'PinLayout', dest,
-              f'PinLayout({entry}::pin_layout,owned::program_fns({entry}::program))', capture=True)
-    match = re.search(r'^PinLayout\(names := (\[.*?\]), program := ', raw, re.MULTILINE)
+    raw = run('eval', '--type', 'SolverLayout', dest,
+              f'SolverLayout({entry}::pin_layout,{entry}::pin_guards,owned::program_fns({entry}::program))', capture=True)
+    match = re.search(r'^SolverLayout\(names := (\[.*?\]), guards := (\[.*?\]), program := ', raw, re.MULTILINE)
     if not match:
         raise ValueError(f"missing pin layout for {entry}")
     ir = read(raw)
-    return ir, infer(json.loads(match[1]), ir, rules)
+    return ir, infer(json.loads(match[1]), ir, rules, json.loads(match[2]))
+
+
+def align_guards(name, source, tests, groups):
+    """Match the whole source preorder against the reflected joins.
+
+    A numeric if followed by an equality can look exactly like a
+    materialized short-circuit condition. Consume a group only at a
+    compound source test. Each other source test consumes one join.
+    """
+    start = 1
+    inverted, numeric = [], {}
+    by_start = {}
+    for end, first in groups.items():
+        if not 1 <= first < end <= len(tests) or first in by_start:
+            raise ValueError(f"{name}: ambiguous compound test at join {first}")
+        if any(a < first < b < end or first < a < end < b for a, b in by_start.items()):
+            raise ValueError(f"{name}: crossing compound tests at join {first}")
+        by_start[first] = end
+    for token in source:
+        if token == 'c':
+            if start not in by_start:
+                raise ValueError(f"{name}: no compound test at join {start}")
+            # A nested flag can itself be the first test of a larger tree.
+            while start in by_start:
+                start = by_start[start]
+            start += 1
+            continue
+        if token not in 'elEL' or tests[start - 1:start] != token.lower():
+            raise ValueError(f"{name}: source guard {token!r} does not match IR join {start} in {tests!r}")
+        if token.isupper():
+            inverted.append(start)
+        if start in groups:
+            numeric[start] = None
+        start += 1
+    if start != len(tests) + 1:
+        raise ValueError(f"{name}: unmatched IR guards at join {start} in {tests!r}")
+    return tuple(inverted), numeric
 
 
 class Builder:
@@ -466,6 +525,9 @@ class Builder:
         _, test, yes, no, rest = t
         self.joins += 1
         k = self.joins
+        if test[0] not in ('TEq', 'TLt'):
+            raise ValueError(f"{self.f.name}: unsupported comparison {test[0]} at join {k}")
+        self.comparisons += 'e' if test[0] == 'TEq' else 'l'
         # The frontend tests a materialized flag by comparing it with 1.
         # A single literal choice may also be a user-written numeric if.
         flag = loc[1].flag if test == ['TEq', 'L1', 'L0'] and loc[0].flag is True else None
@@ -473,9 +535,16 @@ class Builder:
         if flag is not None:
             self.uses_flags = True
             tree = short_test(flag, self.references)
+            first = flag
+            while isinstance(first, tuple):
+                first = first[1]
+            self.groups[k] = abs(first)
             c = self.let(f'flag_test({tree})', 'test')
         else:
-            c = self.let(emitop(get(test[1]).n, get(test[2]).n, test[0]), 'test')
+            atom = (get(test[1]).n, get(test[2]).n, test[0])
+            if k not in self.special:
+                self.tests[k] = atom
+            c = self.let(emitop(*atom), 'test')
         reverse = k in self.f.neg
         if k in self.special:
             c = self.let(self.special[k](c, ag, loc), 'condition')
@@ -506,7 +575,7 @@ class Builder:
                 x = self.let(f'chosen_not({c.n},{a.n},{b.n})')
             else:
                 x = self.let(f'chosen({c.n},{a.n},{b.n})')
-                x.flag = joined_flag(k, a.flag, b.flag)
+                x.flag = joined_flag(k, a.flag, b.flag, self.tests)
             vals.append(x)
         return vals
 
@@ -565,6 +634,25 @@ class Builder:
         self.lines.append('let facts=' + facts + ';')
         return 'facts'
 
+    def derive(self, i, special=None):
+        """Collect joins using the ordinary emitter before choosing polarity."""
+        f = self.fs[i]
+        previous = self.uses_flags
+        code = self.code(i, special)
+        if f.guards is None:
+            return code
+        src = f.guards
+        if f.loop:
+            if not src.startswith('l'):
+                raise ValueError(f"{f.name}: no source loop guard")
+            src = src[1:]
+        neg, flags = align_guards(f.name, src, self.comparisons, self.groups)
+        if not neg and not flags:
+            return code
+        f.neg, f.flags = neg, flags
+        self.uses_flags = previous
+        return self.code(i, special)
+
     def code(self, i, special=None):
         f = self.f = self.fs[i]
         self.lines = []
@@ -573,6 +661,9 @@ class Builder:
         self.num = 0
         self.joins = 0
         self.references = {}
+        self.tests = {}
+        self.groups = {}
+        self.comparisons = ""
         self.special = special or {}
         ty = f.type
         enc = f.encode
@@ -826,7 +917,7 @@ def generate(source_path, entry, prefix, routines=None, special=None, patch=None
                    if row and row not in start and row != f"import {source_path.stem};"]
         chunks = [banner, before, "fn " + defs]
         for i in order(routines):
-            code = emitter.code(i, (special or {}).get(i, {}))
+            code = emitter.derive(i, (special or {}).get(i, {}))
             chunks.append(emitter.compact(patch(i, code) if patch else code))
         chunks += [after, entry_pin(routines[0], prefix), "// End source agreement"]
         helpers = []

@@ -147,6 +147,92 @@ fn quoted_rows(q: QRefs, str, decode: GlobalRef, rows: List<List<String>>) → T
     }
 }
 
+// A solver needs the polarity before reflection swaps the arms of a
+// negated comparison. Read source matches in IR preorder. 'e' is
+// equality, 'l' is unsigned less-than, uppercase indicates negation,
+// 'c' a compound test, and 'x' an unsupported expression.
+record SolverLayout { names: List<List<String>>, guards: List<String>, program: List<Func> }
+
+fn guard_token(h: Handle) → Tac<String> {
+    match <- view(h) {
+        HGlobal(_, n, _) => {
+            let cmp = base_name(n);
+            pure(if str_same(cmp, "eq_bit") { "e" } else if str_same(cmp, "unsigned_lt_bit") { "l" } else { "x" })
+        },
+        _ => pure("x"),
+    }
+}
+
+fn guard_polarity(h: Handle) → Tac<String> {
+    match <- conn_of(4, CBit(h)) {
+        KLeaf => guard_token(h),
+        KNot(CBit(c)) => {
+            let t <- guard_token(c);
+            pure(if str_same(t, "e") { "E" } else if str_same(t, "l") { "L" } else { "x" })
+        },
+        KAnd(_, _) => pure("c"),
+        KOr(_, _) => pure("c"),
+        _ => pure("x"),
+    }
+}
+
+// Follow let-bound expressions and branch bodies. A call has its own
+// row. The emitter checks this order against the actual reflected joins.
+fn source_tests(fuel: Nat, h: Handle) → Tac<String> {
+    match fuel {
+        Zero => pure("x"),
+        Succ(k) => {
+            let sub: Handle → Tac<String> = λ x => source_tests(k, x);
+            match <- redex(h) {
+                Accepted(ri) => {
+                    let v <- sub(ri.value);
+                    let op <- open(ri.body, "x").or_fail("solver guard binding ");
+                    let r <- sub(op.body);
+                    pure(v ++ r)
+                },
+                Refused(_) => match <- view(h) {
+                    HLam(_) => {
+                        let op <- open(h, "y").or_fail("solver guard binder ");
+                        sub(op.body)
+                    },
+                    HMatch(s) => {
+                        let ar <- arms(h).or_fail("solver guard arms ");
+                        let t <- guard_polarity(s);
+                        match ar.arms {
+                            Cons(n, Cons(y, Nil)) => match str_same(base_name(n.ctor), "False") && str_same(base_name(y.ctor), "True") {
+                                False => pure("x"),
+                                True => {
+                                    let no <- sub(n.body);
+                                    let yes <- sub(y.body);
+                                    let swap = str_same(t, "E") || str_same(t, "L");
+                                    pure(t ++ if swap { no ++ yes } else { yes ++ no })
+                                },
+                            },
+                            _ => pure("x"),
+                        }
+                    },
+                    _ => pure(""),
+                },
+            }
+        },
+    }
+}
+
+fn guard_codes(q: QRefs, decode: GlobalRef, us: List<owned::Unit>) → Tac<List<Expr>> {
+    match us {
+        Nil => pure([]),
+        Cons(u, rest) => {
+            let suffix = if u.is_owned { "" } else { "::body" };
+            let g <- need_ref(u.name ++ suffix);
+            let h <- tactic::body(g).or_fail("solver pin: missing body for " ++ u.name);
+            let s <- source_tests(64, h);
+            let code <- expr_to_handle(ap1(Global(decode), q_nat_list(q, str_to_codes(s)))).or_fail("solver guards ");
+            let more <- guard_codes(q, decode, rest);
+            pure(Cons(Hd(code), more))
+        },
+    }
+}
+
 fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry, solver: Bool) → Tac<List<Decl>> {
     let ref <- splice_entry(128, OwnedCache(entries, root.reprs), name, root, [], []);
     match ref {
@@ -160,7 +246,15 @@ fn layout_decl(name: String, entries: List<OwnedEntry>, root: OwnedEntry, solver
             let ty <- need_ref("owned_pin_layout::rows_type");
             let held <- quoted_rows(q, str, decode, rows);
             let code = q_list(q, Global(row), λ e => e, held);
-            pure([Decl(AsValue, name ++ "::pin_layout", Nil, Global(ty), code)])
+            let labels = Decl(AsValue, name ++ "::pin_layout", Nil, Global(ty), code);
+            match solver {
+                False => pure([labels]),
+                True => {
+                    let gs <- guard_codes(q, decode, info.units);
+                    let guards = q_list(q, Global(str), λ e => e, gs);
+                    pure([labels, Decl(AsValue, name ++ "::pin_guards", Nil, Global(row), guards)])
+                },
+            }
         },
     }
 }

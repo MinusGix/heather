@@ -6,28 +6,16 @@ sys.dont_write_bytecode = True
 from generate import Builder, Var, conj, generate
 
 
-# Join numbers are one-based in preorder, excluding loop and access
-# guards. neg records inverted branches that IR alone cannot recover.
+# Only these source preorders differ from the IR. Check both sides of
+# each correction. Inlined sign tests add less-than guards, while the
+# result constructors can hide an equality or expose a product match.
 rules = {
-    'cutsat_solve::run': dict(neg=(1, 2, 3, 4)),
-    'cs_norm_pass::run': dict(neg=(1,)),
-    # is_unit is a source variable explicitly compared to 1.
-    'cs_find_unit_var::run': dict(flags={3: None}),
-    'cs_vars_rel': dict(neg=(1, 2)),
-    'cs_row_gcd::run': dict(neg=(2,)),
-    'cs_mod::loop2_run': dict(neg=(2,)),
-    # Both failing arms repeat the final comparison cn = 3.
-    'cs_norm_zero_row': dict(neg=(17, 18), flags={6: ('|', ('&', 2, 3), 4)}),
-    'cs_norm_div_row': dict(neg=(5, 6)),
-    'cs_div::loop2_run': dict(neg=(2,)),
-    'cs_dvd_cut_step::run': dict(neg=(2,)),
-    'cs_dvd_cut_step::run::run': dict(neg=(1,)),
-    'cs_try_dvd_pair': dict(neg=(1, 15, 16)),
-    'cs_eq_step::loop2_run': dict(neg=(1,)),
-    'cs_try_antisym::run': dict(neg=(2,)),
-    'cs_fm_step': dict(neg=(1,)),
-    'cs_pick_fm_var::run::run': dict(neg=(2,)),
-    'cs_fm_combine': dict(neg=(1,)),
+    'cs_row_gcd::run': ('lEee', 'llEee'),
+    'cs_subst_one_row': ('ceecee', 'cellecee'),
+    'cs_subst_one_row::loop1_run': ('lc', 'llc'),
+    'cs_fm_combine': ('Lllleeeeex', 'Lllllleeeee'),
+    'cs_fm_combine::loop1_run': ('lc', 'llc'),
+    'cutsat_solve': ('', 'e'),
 }
 
 # Most tests are ordinary conditionals. These lifted loops retain a
@@ -51,6 +39,9 @@ class CutBuilder(Builder):
         return super().call_evidence()
 
     def route(self, ty, tests):
+        if len(tests) > 1:
+            self.groups[abs(tests[-1])] = abs(tests[0])
+
         def atom(i):
             ref = self.references[abs(i)]
             return f'atom_test<{ty}>({ref})' + ('.neg()' if i < 0 else '')
