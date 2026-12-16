@@ -97,25 +97,25 @@ claims about their source.
   [offset and memory contracts](../../lib/native/function_ir/function_ir_sysv_spans.hthr).
   Assembly, linking and loading remain assumptions.
 - [The default evaluator](../../lib/native/bytes_level/bytes_level.hthr)
-  checks the program's operand widths before choosing how to execute it.
-  Both `run` and `run_peak` select [scalar execution](../../lib/native/bytes_level/bytes_level_words.hthr)
-  on success. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
-  covers programs with unresolved widths. `run_eq_views` and `peak_eq_views`
-  prove this choice preserves every answer and call depth. The scalar
-  file stores one 64-bit word per local and keeps references separate. It
-  truncates operands before an operation and zero-extends its result for
-  storage. [Program::as_words](../../lib/native/bytes_level/bytes_level_widths.hthr)
-  collects the widths each routine reads and checks them against the
-  producers. A successful check gives a reusable `WordProgram`.
-  [Program::words_same](../../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  proves equal outcomes for every fuel, entry, argument list, heap and
-  world, including stuck and unfinished runs.
+  [resolves each routine](../../lib/native/bytes_level/bytes_level_resolve.hthr)
+  before execution. Both `run` and `run_peak` use the same scalar layout.
+  When the [width check](../../lib/native/bytes_level/bytes_level_widths.hthr)
+  passes, the frame stores one word per source id. Otherwise the routine
+  assigns [separate scalar slots](../../lib/native/bytes_level/bytes_level_slots.hthr)
+  for its distinct operand widths. Each assignment reads the old frame
+  before replacing any slots. References stay separate in both layouts.
+  - [Width coverage](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
+    includes branch bits, loop turns, division checks and word boundaries.
+    [Execution and depth equivalence](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+    holds for every program, fuel, entry, argument list, heap and world,
+    including stuck and unfinished runs. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
+    supplies the specification for `run_eq_views` and `peak_eq_views`.
   - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
     prove each translated routine's widths separately. `width_cons` joins
     a checked head to the proof for its exact suffix. The kernel checks
     the actual translation even when the compiler predicts success.
-    A conflicting width keeps the original evaluator. The separate
-    recursion-by-levels path also keeps its existing proof.
+    `Program::as_words` still requires the compact layout for the direct
+    `WordProgram` machine proof. Recursion by levels has its own proof.
   - [Scalar leaf lowering](../../lib/native/bytes_level/bytes_level_words_leaf.hthr)
     derives the register assignment from the final scalar locals. Fresh
     ids let it walk that assignment back through the leaf. An arithmetic
@@ -166,9 +166,11 @@ claims about their source.
     shares its temporary. Store indices stay at 64 bits. Branch conditions
     and loop exit tests read one bit. A join keeps only facts common to
     both arms.
-    `translate_words` checks the resulting translation. Its certificate
-    covers the rewritten program. The original translation used by the
-    native compiler stays independent of this optional preparation step.
+    [`translate_words_same`](../../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+    proves that `translate_words` resolves every successful rewritten
+    translation to a `ScalarProgram` with equal answers and call depths.
+    `translate_direct` requests a compact `WordProgram` and can still fail
+    its width check. The native compiler keeps its original translation.
   - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_casts_tests.hthr),
     the old 8-bit view shifts the low byte of the **input**. The pass
     retains the wide shift and computes the narrow shift separately when

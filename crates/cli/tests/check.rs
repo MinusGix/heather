@@ -732,7 +732,7 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
     let cache = cache_dir("slice-generator-sibling");
     let sources = cache_dir("slice-generator-sibling-sources");
     let module = |v: u32| {
-        format!(
+        let mut src = format!(
             "import logic;\nimport nat;\nimport list;\nimport option;\nimport string;\nimport tactic;\n\n\
              fn reads_base(name: String) → Tac<List<Decl>> {{\n\
              \x20   lookup(\"base\").bind(λ c => match c {{\n\
@@ -756,7 +756,14 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
              reads_base fn user(n: Nat) → Nat {{ n }}\n\n\
              fn user_base_value() → Nat {{ user::base }}\n\n\
              theorem user_base(): user_base_value() = {v} {{}}\n"
-        )
+        );
+        // A generator after the edit must still run. The following
+        // theorems exercise span shifts and replay beyond that generator.
+        src.push_str("reads_base fn following(n: Nat) → Nat { n }\n");
+        for n in 0..16 {
+            src.push_str(&format!("theorem later_{n}(): user_base_value() = {v} {{ user_base() }}\n"));
+        }
+        src
     };
     // The first build verifies the cyclic std closure. The second
     // populates the demand cache used by the subsequent edit.
@@ -764,6 +771,48 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
     assert!(cold.status.success(), "{}", String::from_utf8_lossy(&cold.stderr));
     let first = check_cached(&sources, &cache, "generator_sibling", &module(1));
     assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
+    // A change confined to the proof after the generator preserves its
+    // verified prefix. Both edits refer directly to the same full base.
+    let proof_check = |body: &str| {
+        let file = sources.join("generator_sibling.hthr");
+        let src = module(1).replace("= 1 {}", &format!("= 1 {{ {body} }}"));
+        std::fs::write(&file, src).unwrap();
+        let out = heather(&[
+            "check", "--no-daemon", "--kernel-workers", "1", "--timings", "-",
+            "-L", concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std"),
+            "--cache-dir", cache.to_str().unwrap(), file.to_str().unwrap(),
+        ]);
+        let log = String::from_utf8_lossy(&out.stderr);
+        let fresh: Vec<_> = log.lines().filter_map(|row|
+            row.strip_prefix("item\tgenerator_sibling\t")?.split('\t').next()
+        ).map(str::to_owned).collect();
+        (out, fresh)
+    };
+    for body in ["refl", "sym(sym(refl))"] {
+        let (out, fresh) = proof_check(body);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(fresh, ["user_base", "following"]);
+    }
+    let (broken, fresh) = proof_check("missing_edit_proof");
+    assert_eq!(broken.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("missing_edit_proof"));
+    assert_eq!(fresh, ["user_base"]);
+    for body in ["sym(sym(refl))", "refl"] {
+        let (out, fresh) = proof_check(body);
+        assert!(out.status.success() && fresh.is_empty(), "{fresh:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 semantic module"));
+    }
+    // A damaged hint only loses the optimization. It cannot authorize
+    // replay of this generator, even with an intact exact bundle.
+    let hint = std::fs::read_dir(cache.join("decl-records")).unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "proof")).unwrap();
+    let mut bytes = std::fs::read(&hint).unwrap();
+    bytes[32] ^= 1;
+    std::fs::write(&hint, bytes).unwrap();
+    let (fallback, fresh) = proof_check("sym(sym(sym(sym(refl))))");
+    assert!(fallback.status.success(), "{}", String::from_utf8_lossy(&fallback.stderr));
+    assert!(fresh.iter().any(|s| s == "user"), "{fresh:?}");
     // A generator's output can be a literal with no kernel reference to
     // the value it read. Keeping the old theorem must now be rejected.
     let stale = module(2).replace("user_base_value() = 2", "user_base_value() = 1");

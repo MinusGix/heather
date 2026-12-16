@@ -56,11 +56,28 @@ theorem separate_temps(): Function([0], block([Resize(8, 64, 1, 0), SignResize(3
     Function([0], block([Resize(64, 8, 8, 0), Resize(8, 64, 1, 8), Resize(64, 32, 9, 0), SignResize(32, 64, 2, 9)]),
         2, also := [7]) { refl }
 
-// A destructive shift loses access to its input. An arbitrary Compute
-// at another width is likewise insufficient evidence for conversion.
-theorem overwritten(): translate_words([Function([0], block([LogicalShiftRight(64, 0, 0, 4), Resize(8, 64, 2, 0)]), 2)]) = None { refl }
+// The input is overwritten before the narrow read. Both widths are
+// computed from the original parameter.
+fn destructive() → Function { Function([0], block([LogicalShiftRight(64, 0, 0, 4), Resize(8, 64, 2, 0)]), 2, also := [0]) }
+fn swapped_read() → Function { Function([0], block([ByteSwap(64, 1, 0), Resize(8, 64, 2, 1)]), 2, also := [1]) }
 
-theorem unresolved(): translate_words([Function([0], block([ByteSwap(64, 1, 0), Resize(8, 64, 2, 1)]), 2)]) = None { refl }
+theorem needs_slots(): translate_direct([destructive()]) = None { refl }
+
+theorem overwritten(): translate_words([destructive()]).is_some() = True { refl }
+theorem swapped_resolved(): translate_words([swapped_read()]).is_some() = True { refl }
+
+fn translated_result(f: Function, x: BitVec(64), io: Io) → Ran<Answer> {
+    match translate_words([f]) {
+        None => Stuck(io),
+        Some(p) => p.run_words(Blocks(λ _ => False), 1, 0, [Word(x)], Heap::of([]), io),
+    }
+}
+
+theorem destructive_result(io: Io): translated_result(destructive(), 256, io) =
+    Done(Answer([Word(0), Word(16)], Heap::of([]), io)) { refl }
+
+theorem swap_result(io: Io): translated_result(swapped_read(), 1, io) =
+    Done(Answer([Word(1), Word(72057594037927936)], Heap::of([]), io)) { refl }
 
 // A comparison reads the operand width before writing its one-bit
 // result. Both operands here use the same local.

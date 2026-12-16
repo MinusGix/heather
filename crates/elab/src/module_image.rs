@@ -3537,6 +3537,7 @@ fn decode_decl_records_here(
         let static_fingerprint = r.take(fp_len)?.to_vec();
         Ok(crate::decl_record::DeclRecord {
             replayed: false,
+            replay_ordinal: None,
             module,
             item_name,
             source,

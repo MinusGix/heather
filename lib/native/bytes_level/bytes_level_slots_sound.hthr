@@ -1,0 +1,130 @@
+// Simulation of the scalar slots selected by Routine::slot_widths.
+// Binding a parameter or a memory result starts from a word. A Compute
+// writes the independently evaluated results to their respective slots.
+import bytes_level_views;
+import bytes_level_agree;
+import bytes_level_words_sound;
+import bytes_level_slots;
+import bytes_memory;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import list;
+import nat;
+import option;
+import bool;
+import logic;
+import bytes_level_slots_check;
+import bytes_level_renames;
+
+fn slot_locals_match(ws: List<Nat>) → Locals → SlotLocals → Type {
+    λ a b => LocalsAgree(Uniform(ws), a, b.observe(ws))
+}
+
+theorem save_agrees(ws: List<Nat>, a, b: Locals, h: LocalsAgree(Uniform(ws), a, b)):
+    LocalsAgree(Uniform(ws), a, b.save(ws).observe(ws)) {
+    LocalsAgree(λ w id has => trans(read_saved(ws, λ u => b.words(u, id), w, has), h.words(w, id, has)), h.refs)
+}
+
+theorem mapped<A, B>(r: A → A → Type, s: A → B → Type, f: A → B, {a, b: Option<A>}, h: Related(r, a, b),
+    each: (x, y: A) → r(x, y) → s(x, f(y))): Both(s, a, b.map(f)) {
+    (match a as λ o => Related(r, o, b) → Both(s, o, b.map(f)) {
+        None => match b { None => λ _ => refl, Some(_) => λ no => false_elim(no) },
+        Some(x) => match b { None => λ no => false_elim(no), Some(y) => λ rel => each(x, y, rel) },
+    })(h)
+}
+
+theorem slot_bind_same(ws: List<Nat>, a: Locals, b: SlotLocals, h: LocalsAgree(Uniform(ws), a, b.observe(ws)), ids: List<Typed>, xs: List<Value>):
+    Both(slot_locals_match(ws), bind_values(ids, xs, a), slot_bind(ws, b, ids, xs)) {
+    mapped(locals_agree(Uniform(ws)), slot_locals_match(ws), λ l => l.save(ws),
+        bind_values_agree(Uniform(ws), ids, xs, a, b.observe(ws), h), save_agrees(ws))
+}
+
+theorem slot_output(ws: List<Nat>, n: Node, b: SlotLocals, w, id: Nat, has: widths_have(ws, w) = True):
+    b.compute(ws, n).observe(ws).words(w, id) = n.step(b.observe(ws).words)(w, id) {
+    let values = b.observe(ws).words;
+    let value = n.value(values);
+    match id.eq_dec(node_output(n).id) as λ e =>
+        read_slot(ws, match e { Inl(_) => save_slots(ws, value), Inr(_) => b.slots(id) }, w) =
+        (match e { Inl(_) => value(w), Inr(_) => values(w, id) }) {
+        Inl(_) => read_saved(ws, value, w, has),
+        Inr(_) => refl,
+    }
+}
+
+theorem slot_step_same(ws: List<Nat>, i: Instr, blocks: Blocks, a: Config, b: SlotConfig, agree: ConfigAgree(Uniform(ws), a, b.observe(ws)),
+    closed: i.closed(Uniform(ws)) = True):
+    Both(frame_match(slot_ops(ws), Uniform(ws)), i.step(blocks, a), slot_step(ws, blocks, i, b)) {
+    let live = Live::Uniform(ws);
+    let c = b.observe(ws);
+    let r = frame_match(slot_ops(ws), live);
+    let memory = λ (j: Instr) (cl: j.closed(live) = True) =>
+        mapped(config_agree(live), r, λ d => d.save(ws), j.step_agrees(live, blocks, a, c, agree, cl),
+            λ x y rel => ConfigAgree(save_agrees(ws, x.locals, y.locals, rel.locals), rel.memory, rel.io));
+    match i {
+        Compute(n) => {
+            let same = n.defined_agrees(live, a.locals.words, c.locals.words, agree.locals.words, live.closed_node_always(n, closed));
+            let result: Both(r,
+                    match n.pure() && n.defined(a.locals.words) {
+                        False => None, True => Some(Config(Locals(n.step(a.locals.words), a.locals.refs), a.memory, a.io)),
+                    },
+                    match n.pure() && n.defined(c.locals.words) {
+                        False => None, True => Some(SlotConfig(b.locals.compute(ws, n), b.memory, b.io)),
+                    }) =
+                rewrite(same, match ok: n.pure() && n.defined(a.locals.words) {
+                    False => refl,
+                    True => {
+                        let steps = n.step_agree(live, a.locals.words, c.locals.words, Bool::and_true_split(ok).left, closed, agree.locals.words);
+                        ConfigAgree(LocalsAgree(λ w id has => trans(slot_output(ws, n, b.locals, w, id, has), steps(w, id, has)), agree.locals.refs), agree.memory, agree.io)
+                    },
+                });
+            result
+        },
+        _ => memory(i, closed),
+    }
+}
+
+theorem slot_instrs_same(ws: List<Nat>, xs: List<Instr>): instrs_closed(xs, Uniform(ws)) = True → (blocks: Blocks) → (a: Config) → (b: SlotConfig) →
+    ConfigAgree(Uniform(ws), a, b.observe(ws)) →
+    Both(frame_match(slot_ops(ws), Uniform(ws)), run_instrs(blocks, xs, a), slot_instrs(ws, blocks, xs, b)) {
+    match xs {
+        Nil => λ _ _ _ _ h => h,
+        Cons(i, rest) => λ closed blocks a b h => {
+            let parts = Bool::and_true_split(closed);
+            let r = frame_match(slot_ops(ws), Uniform(ws));
+            both_then(r, r, slot_step_same(ws, i, blocks, a, b, h, parts.left), slot_instrs_same(ws, rest, parts.right, blocks))
+        },
+    }
+}
+
+theorem slot_system_same(ws: List<Nat>, a, b: Ran<Config>, h: RanRelated(config_agree(Uniform(ws)), a, b)):
+    Together(frame_match(slot_ops(ws), Uniform(ws)), a, b.then(λ c => Done(c.save(ws)))) {
+    (match a as λ o => RanRelated(config_agree(Uniform(ws)), o, b) →
+            Together(frame_match(slot_ops(ws), Uniform(ws)), o, b.then(λ c => Done(c.save(ws)))) {
+        Done(x) => match b {
+            Done(y) => λ rel => ConfigAgree(save_agrees(ws, x.locals, y.locals, rel.locals), rel.memory, rel.io),
+            _ => λ no => false_elim(no),
+        },
+        Exited(_, _) => match b { Exited(_, _) => λ rel => rewrite(rel.left, rel.right, refl), _ => λ no => false_elim(no) },
+        Going(_) => match b { Going(_) => λ eq => cong(eq), _ => λ no => false_elim(no) },
+        Stuck(_) => match b { Stuck(_) => λ eq => cong(eq), _ => λ no => false_elim(no) },
+    })(h)
+}
+
+theorem slot_law(ws: List<Nat>): FrameLaw<SlotLocals, SlotConfig>(slot_ops(ws), Uniform(ws), slot_check(ws)) {
+    let live = Live::Uniform(ws);
+    let r = slot_locals_match(ws);
+    FrameLaw(r,
+        λ ids xs => slot_bind_same(ws, Locals::empty(), Locals::empty().save(ws),
+            save_agrees(ws, Locals::empty(), Locals::empty(), LocalsAgree::same(live, Locals::empty())), ids, xs),
+        λ x y m io h => ConfigAgree(h, refl, refl),
+        λ a b h ids xs m io => together_then(r, frame_match(slot_ops(ws), live),
+            together_of(r, slot_bind_same(ws, a, b.locals, h, ids, xs), refl), λ x y rel => ConfigAgree(rel, refl, refl)),
+        slot_instrs_same(ws),
+        λ call covered blocks a b h => {
+            let same = ConfigAgree::at(λ c => RanRelated(config_agree(live), call.run(blocks, a), call.run(blocks, c)), h,
+                call.run_agrees_at(live, blocks, a, b.observe(ws).locals, h.locals, covered));
+            slot_system_same(ws, call.run(blocks, a), call.run(blocks, b.observe(ws)), same)
+        })
+}

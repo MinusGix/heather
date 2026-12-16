@@ -7212,16 +7212,83 @@ pub fn run_demand_only(
     }
 }
 
+/// Compare both parses so an edit cannot move a closing delimiter and
+/// introduce another declaration, change a signature or alter visibility.
+fn single_proof_edit(old: &str, new: &str) -> Option<(usize, isize)> {
+    use heather_syntax::{DeclKind, Item, parse_file};
+    if old == new || heather_syntax::written_paths(old) != heather_syntax::written_paths(new) {
+        return None;
+    }
+    let before = parse_file(old).ok()?;
+    let after = parse_file(new).ok()?;
+    if before.items.len() != after.items.len() { return None; }
+    for (a, b) in before.items.iter().zip(&after.items) {
+        let (Item::Decl(a), Item::Decl(b)) = (a, b) else { continue };
+        if a.kind != DeclKind::Theorem || b.kind != DeclKind::Theorem
+            || a.name != b.name || a.span.start != b.span.start
+        {
+            continue;
+        }
+        let (x, y) = (a.body.span, b.body.span);
+        if old.get(x.start..x.end)? == new.get(y.start..y.end)? { continue; }
+        if old.get(..x.start)? == new.get(..y.start)? && old.get(x.end..)? == new.get(y.end..)? {
+            return Some((a.span.start, new.len() as isize - old.len() as isize));
+        }
+        return None;
+    }
+    None
+}
+
 /// Verified plan for unified demand-first `DeclRecord` replay over a cyclic
 /// module graph (`docs/language/modules-and-demand-roadmap.md` Waves B1 + F5).
+#[derive(Clone)]
 pub struct CyclicDemandReplayPlan {
     pub exact_key: heather_cache::decl_cache::SccCacheKey,
     pub ordered_indices: Vec<usize>,
     pub ordered_targets: Vec<usize>,
+    upstream_digest: Hash,
     review: bool,
     meaning_check: bool,
     tactic_only_upstream: Vec<usize>,
     target_scc_keys: Vec<(Vec<usize>, ModuleCacheKey)>,
+    single_target_deps: Option<ModuleDependencyIdentity>,
+}
+
+impl CyclicDemandReplayPlan {
+    /// A validated daemon graph can keep its upstream identities across
+    /// edits to one leaf. Recompute both source-dependent keys. The caller
+    /// has matched every lint profile and the canonical store.
+    pub fn for_leaf_edit(
+        &self,
+        previous: &crate::loader::CyclicGraph,
+        current: &crate::loader::CyclicGraph,
+        target: usize,
+        profile: LintProfile,
+    ) -> Option<Self> {
+        let deps = self.single_target_deps.as_ref()?;
+        let before = &previous.graph.modules;
+        let after = &current.graph.modules;
+        if self.ordered_targets.len() != 1 || self.ordered_indices[self.ordered_targets[0]] != target
+            || before.len() != after.len() || previous.sccs != current.sccs
+            || previous.graph.imports != current.graph.imports
+            || !before.iter().zip(after).enumerate().all(|(i, (a, b))|
+                a.name == b.name && a.path == b.path && (i == target || a.src == b.src))
+        {
+            return None;
+        }
+        let m = &after[target];
+        if before[target].src == m.src { return Some(self.clone()); }
+        if !supports_cyclic_demand(&m.src)
+            || tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src)
+        {
+            return None;
+        }
+        let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+            &[(&m.name, &m.src, profile)], &self.upstream_digest, self.review, self.meaning_check,
+        );
+        let key = ModuleCacheKey::for_source(&m.name, &m.src, deps, profile);
+        Some(Self { exact_key, target_scc_keys: vec![(vec![target], key)], ..self.clone() })
+    }
 }
 
 /// Partition `cyclic` into its maximal acyclic prefix (singleton SCCs whose
@@ -7244,14 +7311,11 @@ pub fn cyclic_acyclic_prefix(cyclic: &crate::loader::CyclicGraph) -> (Vec<bool>,
     (is_acyclic, acyclic_order)
 }
 
-/// Canonical `ModuleCacheKey` for an SCC in a cyclic module graph, given the
-/// verified clean hashes of all earlier SCCs' modules.
-pub fn cyclic_scc_clean_key(
+fn cyclic_scc_deps(
     cyclic: &crate::loader::CyclicGraph,
-    lint_profiles: &[LintProfile],
     scc: &[usize],
     identities: &[Option<[u8; 32]>],
-) -> Option<ModuleCacheKey> {
+) -> Option<ModuleDependencyIdentity> {
     let mut ext: Vec<usize> = Vec::new();
     for &i in scc {
         for &d in &cyclic.graph.imports[i] {
@@ -7273,7 +7337,18 @@ pub fn cyclic_scc_clean_key(
         hasher.update(&h);
         dep_ids.push(hasher.finish());
     }
-    let deps = ModuleDependencyIdentity::new(dep_ids);
+    Some(ModuleDependencyIdentity::new(dep_ids))
+}
+
+/// Canonical `ModuleCacheKey` for an SCC in a cyclic module graph, given the
+/// verified clean hashes of all earlier SCCs' modules.
+pub fn cyclic_scc_clean_key(
+    cyclic: &crate::loader::CyclicGraph,
+    lint_profiles: &[LintProfile],
+    scc: &[usize],
+    identities: &[Option<[u8; 32]>],
+) -> Option<ModuleCacheKey> {
+    let deps = cyclic_scc_deps(cyclic, scc, identities)?;
     let mut members: Vec<usize> = scc.to_vec();
     members.sort_by(|&a, &b| cyclic.graph.modules[a].name.cmp(&cyclic.graph.modules[b].name));
     if members.len() == 1 {
@@ -7366,6 +7441,15 @@ pub fn probe_cyclic_clean_closure(
     identities
 }
 
+fn supports_cyclic_demand(src: &str) -> bool {
+    // `generate` items rely on the `tactic` protocol being registered via
+    // topological module loading (even when reached transitively through a
+    // helper like `derive`), so targets containing `generate` stay on the
+    // topological SCC replay path.
+    heather_syntax::parse_file(src).is_ok_and(|file|
+        !file.items.iter().any(|it| matches!(it, heather_syntax::Item::Generate(_))))
+}
+
 /// Probe whether unified demand-first `DeclRecord` replay applies to a cyclic
 /// module graph (for example, any client over a cyclic `common` closure or
 /// cyclic facade like `std`, `data`, `analysis`, `locale`): every upstream
@@ -7384,21 +7468,8 @@ pub fn plan_cyclic_demand_replay(
     if target_indices.is_empty() {
         return None;
     }
-    // `generate` items rely on the `tactic` protocol being registered via
-    // topological module loading (even when reached transitively through a
-    // helper like `derive`), so targets containing `generate` stay on the
-    // topological SCC replay path.
-    for &i in target_indices {
-        let Ok(file) = heather_syntax::parse_file(&cyclic.graph.modules[i].src) else {
-            return None;
-        };
-        if file
-            .items
-            .iter()
-            .any(|it| matches!(it, heather_syntax::Item::Generate(_)))
-        {
-            return None;
-        }
+    if target_indices.iter().any(|&i| !supports_cyclic_demand(&cyclic.graph.modules[i].src)) {
+        return None;
     }
     // Every SCC touching a target must consist solely of targets so we never
     // skip elaborating a cyclic partner of an edited target.
@@ -7479,6 +7550,10 @@ pub fn plan_cyclic_demand_replay(
 
     // Precompute clean-stamp keys for target SCCs whose dependencies are all
     // already known (chained through earlier target SCCs in topological order).
+    let single_target_deps = match target_indices {
+        [_] => cyclic_scc_deps(cyclic, target_indices, &identities),
+        _ => None,
+    };
     let mut stamp_identities = identities;
     let mut target_scc_keys = Vec::new();
     for scc in &cyclic.sccs {
@@ -7497,10 +7572,12 @@ pub fn plan_cyclic_demand_replay(
         exact_key,
         ordered_indices,
         ordered_targets,
+        upstream_digest,
         review,
         meaning_check,
         tactic_only_upstream,
         target_scc_keys,
+        single_target_deps,
     })
 }
 
@@ -7516,6 +7593,19 @@ pub fn run_cyclic_demand_replay(
     cyclic: &crate::loader::CyclicGraph,
     lint_profiles: &[LintProfile],
     plan: &CyclicDemandReplayPlan,
+) -> DemandCheckOutcome {
+    run_resident_cyclic_demand_replay(elab, cache_dir, freshness, cyclic, lint_profiles, plan, None)
+}
+
+/// As above, optionally retaining one verified prefix across daemon requests.
+pub fn run_resident_cyclic_demand_replay(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    cyclic: &crate::loader::CyclicGraph,
+    lint_profiles: &[LintProfile],
+    plan: &CyclicDemandReplayPlan,
+    resident: Option<&mut heather_cache::decl_cache::ResidentProof>,
 ) -> DemandCheckOutcome {
     let n = cyclic.graph.modules.len();
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
@@ -7576,6 +7666,19 @@ pub fn run_cyclic_demand_replay(
         if skip_target_records { &target_names } else { &[] },
         None,
     );
+    // Prefixed declarations can inspect siblings. Preserve their original
+    // prefix only for a verified change inside a single theorem body.
+    if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
+        let (module, src, profile) = all_specs[*ord];
+        if let Some(slot) = resident { provider.retain_prefix(slot); }
+        provider.prepare_proof_edit(module, src, |old, expected| {
+            let key = heather_cache::decl_cache::SccCacheKey::compute(
+                &[(module, old, profile)], &plan.upstream_digest, false, false,
+            );
+            if key != expected { return None; }
+            single_proof_edit(old, src)
+        });
+    }
     let res = elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut provider), true);
     match res {
         Ok(outcome) => {
@@ -8351,6 +8454,25 @@ pub fn run_cyclic_sccs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proof_edits_require_one_unchanged_statement_and_identical_surroundings() {
+        let old = "theorem a(): 1 = 1 { refl }\ntheorem b(): 2 = 2 { refl }";
+        let new = old.replacen("refl", "sym(sym(refl))", 1);
+        assert_eq!(single_proof_edit(old, &new), Some((0, 10)));
+        assert_eq!(single_proof_edit(&new, old), Some((0, -10)));
+        for other in [
+            old.to_owned(),
+            old.replace("refl", "sym(sym(refl))"),
+            new.replace("1 = 1", "2 = 2"),
+            new.replace("theorem b", "private theorem b"),
+            new.replace("theorem a", "fn a"),
+            new.replace("refl", "refl } fn added() -> Nat { 1"),
+            new.replace("refl", "{"),
+        ] {
+            assert_eq!(single_proof_edit(old, &other), None, "{other}");
+        }
+    }
 
     fn dummy_hot_module(state: Option<Arc<SemanticImage>>, tick: u64) -> HotModule {
         HotModule {

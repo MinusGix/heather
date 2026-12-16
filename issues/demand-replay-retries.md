@@ -92,3 +92,48 @@ substantial elaboration before the first demand snapshot exists.
   previously verified prerequisites while still running the generator
   fresh. Check changed sibling reads, inaccessible names and diagnostics.
   The edited proof itself suspended 73 times, separately from those loops.
+- 2026-12-16: Single-proof edits over cyclic imports can now reuse the previous
+  successful declaration order. For the two width-one SwissTable edits,
+  retries fell from 431 and 436 to zero and one. The remaining retry
+  requests `push_inv` and makes no conversion queries. Both edits replay
+  5,654 records and decode 5,668. The 14 and 15 fresh rows include
+  registrations after the edited proof. The kernel checks zero and one
+  declarations. Publication fell from about 158 MB and 88 MB to 393,391
+  and 4,684,830 bytes. The broken proof reaches the diagnostic with one
+  fresh row, no retries and no declaration writes. Exact, repair and
+  undo each replay the module. Four-worker runs agree on the verdicts.
+
+  Two details mattered after restoring the generator prefix. Run required
+  registrations after the edit and continue the schedule. When a demand
+  inserts a binding, prefer the producer's relocated position among
+  anonymous bindings with the same hash. Without that preference the
+  second edit repeated `swiss_commit_insert_spec` 11 times. The comparison
+  of opened proofs remains exact.
+
+  A width-one induction edit now decodes 1,771 records instead of 1,620
+  and checks one theorem with no retries. Each edit writes about 33 KB.
+  The second staged edit still requests new solver code, with 137 retries
+  and 76 kernel checks. Keep this issue open for the remaining work.
+  Priming SwissTable still suspends 5,390 attempts. Even without retries
+  the CLI parses the closure and validates thousands of records. The next
+  experiment is retaining the verified world before the edited theorem
+  in the daemon. Preserve the demand index, active registries, visibility
+  and checks on opened proofs. Benchmark an actual changed body separately
+  from an identical repeat.
+- 2026-12-16: b3a05ad48 retains a verified prefix in the daemon for a second edit
+  to the same theorem. Reproduce with scripts/bench-modules --real swiss
+  --resident --check --json or use --real induct. The first edit sets up
+  the checkpoint. Lookups on the second SwissTable edit fell from 5,655
+  to 542, with zero declaration records decoded. The one suspension still
+  has zero conversion queries. The induction edit made 412 lookups instead
+  of 1,770 and decoded zero records. Both bad proofs failed with no record
+  lookups or writes. The CLI tests include a cycle through an erased proof
+  that reusing a later sibling out of order could previously hide.
+
+  An instrumented SwissTable tactic change took 1.00 s including 647 ms
+  in the changed proof. End-to-end samples also exceeded a second. The
+  induction proof itself takes under 1 ms but the resident edit still
+  takes around 150 ms. Investigate cutting off suffix replay for unchanged
+  opaque interfaces while tracking actual proof openings, registrations,
+  source positions and import usage. A first edit still builds the prefix
+  and priming SwissTable still incurs 5,390 suspensions.

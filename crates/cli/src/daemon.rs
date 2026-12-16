@@ -506,6 +506,22 @@ struct HotDemandEntry {
     deferred_tactic_modules: usize,
     exact_path: PathBuf,
     exact_stamp: FileStamp,
+    cyclic: Option<Arc<ResidentCyclicPlan>>,
+}
+
+struct ResidentCyclicPlan {
+    graph: std::sync::Weak<loader::CyclicGraph>,
+    profiles: Vec<heather_elab::LintProfile>,
+    targets: Vec<usize>,
+    plan: Arc<heather_cli::semantic::CyclicDemandReplayPlan>,
+}
+
+struct ResidentProof {
+    store: PathBuf,
+    graph: Arc<loader::CyclicGraph>,
+    profiles: Vec<heather_elab::LintProfile>,
+    plan: Arc<heather_cli::semantic::CyclicDemandReplayPlan>,
+    checkpoint: heather_cache::decl_cache::ResidentProof,
 }
 
 /// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
@@ -525,6 +541,9 @@ pub struct ResidentState {
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
     hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    /// One resident proof prefix. Concurrent checks can replay independently
+    /// while another client owns the checkpoint.
+    proof: Mutex<Option<ResidentProof>>,
     /// Per `(canonical_cache_dir, exact_key)`: in-RAM exact demand-replay hits
     /// so unchanged demand-checked targets serve with zero elaborator setup.
     hot_demand: Mutex<HashMap<(PathBuf, [u8; 32]), HotDemandEntry>>,
@@ -572,6 +591,7 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
+            proof: Mutex::new(None),
             hot_demand: Mutex::new(HashMap::new()),
             shared_deltas,
             native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
@@ -645,6 +665,8 @@ impl ResidentState {
             }
             let scope = Some(key.clone());
             self.hot_by_scope.lock().unwrap().remove(&scope);
+            let stale = self.proof.lock().unwrap().take_if(|saved| saved.store == key);
+            drop(stale);
             self.native_worlds.lock().unwrap().invalidate_scope(&scope);
             let fresh = Arc::new(Cache::over(loaded));
             let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
@@ -716,6 +738,8 @@ impl ResidentState {
             *last = Some(Instant::now());
             rss >= soft_rss_bytes.saturating_mul(3) / 2
         };
+        let saved = self.proof.lock().unwrap().take();
+        drop(saved);
         self.native_worlds.lock().unwrap().trim_for_memory_pressure(aggressive);
         self.shared_deltas.trim_to(if aggressive { 0 } else { 8 });
         {
@@ -877,6 +901,47 @@ impl ResidentState {
         (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned(), watched)
     }
 
+    /// Exact entries hold weak graph references. Only the most recent
+    /// single target retains a graph for bytewise upstream comparison.
+    fn cyclic_plan(
+        &self,
+        dir: &Path,
+        scope: Option<&Path>,
+        opts: &Opts,
+        graph: &Arc<loader::CyclicGraph>,
+        profiles: &[heather_elab::LintProfile],
+        targets: &[usize],
+    ) -> Option<Arc<heather_cli::semantic::CyclicDemandReplayPlan>> {
+        if !opts.review && !opts.meaning_check && opts.images == ImageFreshness::Exact {
+            let snapshot = Arc::downgrade(graph);
+            let guard = self.hot_demand.lock().unwrap();
+            for ((store, _), entry) in guard.iter() {
+                if let Some(hit) = &entry.cyclic
+                    && store == scope.unwrap_or(dir)
+                    && hit.graph.ptr_eq(&snapshot)
+                    && hit.profiles == profiles && hit.targets == targets
+                    && entry.exact_stamp.is_some() && file_stamp(&entry.exact_path) == entry.exact_stamp
+                {
+                    return Some(Arc::clone(&hit.plan));
+                }
+            }
+            drop(guard);
+            if let [target] = targets {
+                let previous = self.proof.lock().unwrap().as_ref()
+                    .filter(|p| p.store == scope.unwrap_or(dir) && p.profiles == profiles)
+                    .map(|p| (p.graph.clone(), p.plan.clone()));
+                if let Some((before, plan)) = previous
+                    && let Some(updated) = plan.for_leaf_edit(&before, graph, *target, profiles[*target])
+                {
+                    return Some(Arc::new(updated));
+                }
+            }
+        }
+        heather_cli::semantic::plan_cyclic_demand_replay(
+            dir, opts.images, graph, profiles, targets, opts.review, opts.meaning_check,
+        ).map(Arc::new)
+    }
+
     /// The body of [`Self::run_check`]: every target, reported to `report`.
     /// Returns the exit code.
     fn check_files(
@@ -959,17 +1024,10 @@ impl ResidentState {
                 roots.iter().map(|r| r.canonicalize().unwrap_or_else(|_| r.clone())).collect();
             let graph = {
                 let mut scan = self.scan_cache.lock().unwrap();
-                match loader::load_graph_cached(&root_refs, &search, &mut scan) {
-                    Ok(g) => g,
-                    Err(e) if e.code() == "load/import-cycle" => {
+                match loader::load_check_graph_cached(&root_refs, &search, &mut scan) {
+                    Ok(loader::CheckGraph::Acyclic(g)) => g,
+                    Ok(loader::CheckGraph::Cyclic(cyclic)) => {
                         drop(scan);
-                        let cyclic = match loader::load_cyclic_graph(&root_refs, &search) {
-                            Ok(cg) => cg,
-                            Err(e2) => {
-                                report.error(e2.code(), &e2.msg);
-                                return 2;
-                            }
-                        };
                         for m in &cyclic.graph.modules {
                             watched.push(m.path.clone());
                         }
@@ -1000,14 +1058,9 @@ impl ResidentState {
                             && !opts.build_only
                             && opts.build_jobs.is_none()
                             && !opts.all_warnings
-                            && let Some(plan) = heather_cli::semantic::plan_cyclic_demand_replay(
-                                &cache_dir,
-                                opts.images,
-                                &cyclic,
-                                &lint_profiles,
-                                &target_indices,
-                                opts.review,
-                                opts.meaning_check,
+                            && let Some(plan) = self.cyclic_plan(
+                                &cache_dir, cache_scope.as_deref(), opts, &cyclic,
+                                &lint_profiles, &target_indices,
                             )
                         {
                             let mut root_ok = true;
@@ -1025,15 +1078,30 @@ impl ResidentState {
                             };
                             let demand_scope =
                                 cache_scope.clone().unwrap_or_else(|| cache_dir.clone());
+                            let resident_plan = || {
+                                (!opts.review && !opts.meaning_check && opts.images == ImageFreshness::Exact)
+                                    .then(|| Arc::new(ResidentCyclicPlan {
+                                        graph: Arc::downgrade(&cyclic),
+                                        profiles: lint_profiles.clone(),
+                                        targets: target_indices.clone(),
+                                        plan: Arc::clone(&plan),
+                                    }))
+                            };
                             let resident_demand = {
-                                let guard = self.hot_demand.lock().unwrap();
+                                let mut guard = self.hot_demand.lock().unwrap();
                                 guard
-                                    .get(&(demand_scope.clone(), plan.exact_key.0))
+                                    .get_mut(&(demand_scope.clone(), plan.exact_key.0))
                                     .filter(|e| {
                                         e.exact_stamp.is_some()
                                             && file_stamp(&e.exact_path) == e.exact_stamp
                                     })
-                                    .cloned()
+                                    .map(|entry| {
+                                        // Undo can restore an old key in a new graph allocation.
+                                        if entry.cyclic.as_ref().is_some_and(|hit| !Arc::ptr_eq(&hit.plan, &plan)) {
+                                            entry.cyclic = resident_plan();
+                                        }
+                                        entry.clone()
+                                    })
                             };
                             if let Some(entry) = resident_demand {
                                 for &i in &target_indices {
@@ -1091,15 +1159,29 @@ impl ResidentState {
                                 );
                             }
                             let mut upstream_fallback = false;
+                            let mut loan = (!opts.review && !opts.meaning_check
+                                && opts.images == ImageFreshness::Exact && target_indices.len() == 1)
+                                .then(|| {
+                                    let previous = self.proof.lock().unwrap().take();
+                                    previous.filter(|saved| saved.store == demand_scope)
+                                        .map(|saved| saved.checkpoint).unwrap_or_default()
+                                });
+                            let result = heather_cli::semantic::run_resident_cyclic_demand_replay(
+                                &mut elab, &cache_dir, opts.images, &cyclic, &lint_profiles,
+                                &plan, loan.as_mut(),
+                            );
+                            if let Some(checkpoint) = loan {
+                                let old = self.proof.lock().unwrap().replace(ResidentProof {
+                                    store: demand_scope.clone(),
+                                    graph: cyclic.clone(),
+                                    profiles: lint_profiles.clone(),
+                                    plan: plan.clone(),
+                                    checkpoint,
+                                });
+                                drop(old);
+                            }
                             let (modules_replayed, replayed_items, deferred_tactic_modules) =
-                                match heather_cli::semantic::run_cyclic_demand_replay(
-                                    &mut elab,
-                                    &cache_dir,
-                                    opts.images,
-                                    &cyclic,
-                                    &lint_profiles,
-                                    &plan,
-                                ) {
+                                match result {
                                     heather_cli::semantic::DemandCheckOutcome::Ok {
                                         warnings,
                                         modules_replayed,
@@ -1121,6 +1203,7 @@ impl ResidentState {
                                                     deferred_tactic_modules,
                                                     exact_path,
                                                     exact_stamp,
+                                                    cyclic: resident_plan(),
                                                 },
                                             );
                                         }
@@ -1749,6 +1832,7 @@ impl ResidentState {
                                         deferred_tactic_modules,
                                         exact_path,
                                         exact_stamp,
+                                        cyclic: None,
                                     },
                                 );
                             }

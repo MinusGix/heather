@@ -1342,6 +1342,7 @@ fn try_hoist_loop(ins, ps: List<Typed>, inner1: Body, outs: List<Typed>, in_id: 
     match inner_live(inner1) {
         All => try_hoist_with_live(ins, ps, inner1, outs, in_id, target, Live::All),
         Only(vs) => try_hoist_with_live(ins, ps, inner1, outs, in_id, target, Live::Only(vs)),
+        Uniform(ws) => try_hoist_with_live(ins, ps, inner1, outs, in_id, target, Live::Uniform(ws)),
         Table(t) => try_hoist_with_live(ins, ps, inner1, outs, in_id, target, Live::Table(t)),
     }
 }

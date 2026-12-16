@@ -159,15 +159,27 @@ outside fresh kernel checks, such as decoding and relocating records.
 scripts/bench-modules --real induct --check --phases --timings-dir target/replay
 scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
 scripts/bench-modules --real all --check --json > target/library-edits.jsonl
+scripts/bench-modules --real swiss --resident --check --json > target/resident-edits.jsonl
 scripts/perf ab --mode modules --only induct --base REV --samples 1
 ```
 
 Each sample starts a fresh cache in a temporary directory and edits a
-copy of the named file. Imports come from the checkout. The CLI runs
+copy of the named file. Imports come from the checkout. By default the CLI runs
 without a daemon, with one worker each for modules, theorems and kernel
 checks. These runs default to one sample because the cold closures take
 minutes. Use `--samples` for independent repetitions. The optional
 `--timings-dir` saves the raw tables for one sample.
+
+With `--resident`, cold and prime still populate the disk cache locally.
+A private daemon handles the remaining stages. The first changed body
+builds the checkpoint. The second changes the proof again and exercises
+the checkpoint. The benchmark verifies which process served the check.
+`replayed` includes records inherited from the prefix. Use `lookups` and
+`decoded` in JSON to see the work the daemon actually did. For induction
+and SwissTable, the second edit has a suffix lookup budget and the broken
+edit must reach the diagnostic with zero lookups. Timings cover the
+daemon's run row, including file-based instrumentation. They exclude
+client startup and transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves
@@ -203,11 +215,14 @@ declaration uses `Pair` through the implicit `common` import, a bit-vector
 proof needs LRAT certificate helpers, and induction on a loop needs
 Boolean lemmas before the loop's branch equations are generated.
 The benchmark rejects a restart of the import graph on either edit.
-Priming and proof edits still do substantial work. The first edit can
-republish upstream records, so its write budget is larger than the
-second edit's. The broken SwissTable edit still reaches generated code
-before rejecting the proof. It allows up to six kernel checks and
-requires zero declaration writes.
+All three cases use the commit order of a verified snapshot. The
+benchmark counts its entire decode, including replaced records, and
+includes the source hint in module bytes. A smaller edit can therefore
+read more records while writing far fewer bytes. The first SwissTable
+edit must finish without retries. Switching to `push_inv` allows one
+retry with zero conversion queries. Broken proofs must reach the edited
+item with zero retries, kernel checks or declaration writes. Priming
+still builds the initial demand snapshot and is measured separately.
 
 The extra columns under `--phases` are alternative views of the same
 run. `items` sums final item rows outside the prelude, including the
