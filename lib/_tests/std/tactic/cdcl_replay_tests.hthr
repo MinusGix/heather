@@ -5,6 +5,7 @@ import list;
 import option;
 import tactic;
 import cc_dag;
+import forest_cc;
 import cdcl_grind;
 import cdcl_replay_sound;
 
@@ -22,13 +23,22 @@ fn replay_binders(e: Expr, bindings: Bool) → Nat {
     }
 }
 
-fn replay_shape(splits, bindings: Nat) → Tac<Expr> {
-    let pf <- cdcl_cc();
+fn check_shape(pf: Expr, splits, bindings: Nat) → Tac<Expr> {
     if !replay_binders(pf, True).same(bindings) { fail("unexpected number of shared proofs", []) } else {
         if replay_binders(pf, False).same(splits + splits + bindings) { pure(pf) } else {
             fail("unexpected number of case branches", [])
         }
     }
+}
+
+// These examples are small enough to use the scan by default. Force
+// the index too, and send its proof through the kernel.
+fn replay_shape(splits, bindings: Nat) → Tac<Expr> {
+    let scan <- cdcl_cc();
+    let _ <- check_shape(scan, splits, bindings);
+    let pf <- forest_snapshot("cdcl_cc: ", cg_goal(λ rs todo => CGIndexed(CGIndex::build(rs, todo)), 4096));
+    let same <- defeq(scan, pf);
+    if same { check_shape(pf, splits, bindings) } else { fail("replay schedulers returned different proofs", []) }
 }
 
 // Four independent orientations used to generate fifteen case eliminations.

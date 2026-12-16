@@ -1515,6 +1515,19 @@ branch immediately. Only the `a = c` branch needs the first disjunction
 to prove `f(a) = f(x) ∨ f(a) = f(y)`. The choice is made again after
 each new fact. This is a replay heuristic and leaves SAT decisions alone.
 
+With at least eight relevant input disjunctions and twelve theory rules,
+replay builds a persistent occurrence index. Smaller problems scan the
+rules directly. This [cutoff is empirical](../../perf/bench/cdcl-replay.md#pending-premise-index).
+The proof DAG builder records each given at most once, so a rule appears
+once in each bucket for its missing premises. Each leaf occurrence
+records its ancestor forks. A fork is identified
+by the first occurrence in its right subtree, so repeated snapshot
+nodes remain distinct. A rule contributes one hit per fork even when
+several missing premises lie below it. Supplying a proof updates only
+its producers and waiters. Removing a premise may lose hits along its
+path and promote the last remaining premise along a different path.
+Ready rules keep certificate order within each priority.
+
 Before expanding a case, replay tries to prove its first equality in
 every alternative. For example, given `b = c`, both sides of
 `a = b ∨ a = c` yield `a = b`. The tactic uses symmetry and at most
@@ -1523,7 +1536,9 @@ once and continues with that occurrence's SAT variable. Nested cases
 can join even if the outer case must keep both branches.
 
 When the alternatives differ, replay discards lemmas that require
-an unselected occurrence unless another lemma can derive it. If a leaf
+an unselected occurrence unless another lemma can derive it. Both
+schedulers test for producers in the parent state, so pruning a producer
+does not cause further pruning during the same split. If a leaf
 immediately closes its branch, only the closing certificate is needed.
 Replay looks for derived equalities present in the remaining DAGs
 on **both** sides. It tries to reconstruct each one from the

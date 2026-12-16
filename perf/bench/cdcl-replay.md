@@ -68,12 +68,71 @@ second sample. The reductions in conversion queries are reproducible
 counters. This run cannot establish a wall-time improvement or isolate
 the cost of scanning and scoring the remaining rules.
 
-## Reproducing the comparisons
+## Pending premise index
 
-For case selection, use a release binary and a clean checkout with
-the expanded [fixture](fixtures/cdcl_replay.hthr). For the first
+The index saves a small amount of work on the eight-guard stress test.
+It costs more on the existing XOR proof and the examples using library
+types. The default builds it only for at least eight relevant case trees
+**and** twelve theory rules. This is a heuristic based on these workloads.
+The size of a proof term alone is a poor guide to how many rules compete
+at each split.
+
+These counts come from `--trace tactic/profile`. They include the whole
+tactic on the evaluator machine, from reading the snapshot through CDCL
+search, scheduler setup and proof construction. They exclude the host's
+work answering requests and the kernel's work checking the result. The
+earlier tables measure kernel counters, so their steps have a different
+meaning.
+
+| Proof | Forced scan | Forced index | Index change | Default vs `ec3a4d57c` |
+| --- | ---: | ---: | ---: | ---: |
+| `XorEntry::picked_slot` | 5,517,478 | 5,520,836 | +0.06% | −1.11% |
+| `merged_row` | 2,716,316 | 2,725,606 | +0.34% | −2.63% |
+| `duplicate_slot` | 16,218,191 | 16,248,993 | +0.19% | −0.68% |
+| `guarded_row` | 2,236,894 | 2,243,990 | +0.32% | −3.86% |
+| `guarded_slot` | 7,107,310 | 7,121,534 | +0.20% | −1.62% |
+| `dispatch` | 4,815,843 | 4,839,703 | +0.50% | −2.92% |
+| `guarded_path` | 22,332,379 | 22,255,488 | −0.34% | −3.94% |
+
+The forced comparison changes only the scheduler. The last column
+compares the public tactic before and after the entire change. Both
+new paths share the input, initial rule list and branch computations.
+They also skip the search for common derived equalities when one side
+uses only givens. Only `guarded_path` uses the index by default here.
+It has eight disjunctions and fifteen rules. Each failed guard closes
+one side while the surviving path needs all eight equalities.
+
+The [probe](cdcl-size) repeats the library's `picked_slot` statement
+as a free theorem. The EGraph and other XOR examples are fixture
+theorems over library types. The two dispatch cases and guarded path
+are synthetic. All eleven pre-existing proofs retained their expression
+node counts. The new guarded path has 509 nodes.
+
+In the cold comparison with `ec3a4d57c`, all twelve proofs had identical
+kernel conversion queries and evaluation steps, including the library
+theorem in place. For example, `guarded_path` had 3,615 queries and
+148 steps on each side. One pair with one kernel worker measured
+165.12 → 183.47 seconds for the entire fixture including imports and
+checking the tactic. Other validation ran during the second sample.
+This run establishes no wall-time improvement.
+
+Run each comparison with a release CLI that reports machine steps.
+Each invocation checks both versions of every theorem in one module.
+
+```sh
+perf/bench/cdcl-size --schedule
+git show ec3a4d57c:lib/std/tactic/cdcl_grind.hthr > target/cg-previous.hthr
+perf/bench/cdcl-size --baseline target/cg-previous.hthr
+perf/bench/cdcl-size
+```
+
+## Reproducing the kernel comparisons
+
+For case selection, use a release binary and a clean checkout at
+`ec3a4d57c` with the expanded [fixture](fixtures/cdcl_replay.hthr). For the first
 experiment, use the checkout at `c2d9c3e62` and substitute `6f38a704e`
-for the baseline in the diff. Reverse only the tactic.
+for the baseline in the diff. For indexing, use the current fixture
+and substitute `ec3a4d57c` for the baseline. Reverse only the tactic.
 The fixture imports the XOR library, so its cold run also measures the
 original theorem in place. One sample suffices for counters. Use several
 interleaved pairs to investigate timing.
@@ -86,7 +145,7 @@ scripts/perf ab --source-patch target/cg-replay.patch --heather target/release/h
 for side in before after; do
   scripts/timings "target/perf-ab/raw/cdcl_replay-${side}-1.tsv" \
     --columns 'total ms,gate ms,queries,steps' \
-    picked_slot merged_row duplicate_slot path2 path3 path4 shared_prefix guarded_row guarded_slot dispatch
+    picked_slot merged_row duplicate_slot path2 path3 path4 shared_prefix guarded_row guarded_slot dispatch guarded_path
 done
 perf/bench/cdcl-size
 ```

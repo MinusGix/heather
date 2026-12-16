@@ -76,3 +76,11 @@ theorem guarded_slot(e: XorEntry, block_len, seed, k, k2: u64, s: Nat,
     s = xor8_s0(block_len, seed, k) ∨ s = xor8_s1(block_len, seed, k) ∨ s = xor8_s2(block_len, seed, k) {
     by cdcl_cc()
 }
+
+// Independent guards on successive aliases. Each failed guard closes
+// its own branch. The surviving path needs all eight links.
+theorem guarded_path<A>(f: A → A, a, b, c, d, e, g, h, i, j, x: A,
+    ab: a = b ∨ a = x, bc: b = c ∨ b = x, cd: c = d ∨ c = x, de: d = e ∨ d = x,
+    eg: e = g ∨ e = x, gh: g = h ∨ g = x, hi: h = i ∨ h = x, ij: i = j ∨ i = x,
+    na: a ≠ x, nb: b ≠ x, nc: c ≠ x, nd: d ≠ x, ne: e ≠ x, ng: g ≠ x, nh: h ≠ x, ni: i ≠ x):
+    f(a) = f(j) { by cdcl_cc() }

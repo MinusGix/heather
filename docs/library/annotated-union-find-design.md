@@ -718,14 +718,35 @@ include two orders of a three-way dependency. Each now requires three
 eliminations. The existing XOR filter proof still has one disjunction
 and stays at 159 nodes.
 
+## Milestone 15 · Index pending replay premises
+
+[Replay](../../lib/std/tactic/cdcl_grind.hthr) numbers the theory rules
+in certificate order. Each occurrence has a bucket of rules waiting on
+it and a bucket of rules that could produce it. Supplying a proof retires
+its producers and wakes its waiters. Children inherit a persistent copy
+of the parent state. A retired row stays absent even if another bucket
+still names it.
+
+The [registration proof](../../lib/std/tactic/cdcl_replay_sound.hthr)
+shows that every missing premise of a rule at any position in the log
+indexes that rule when construction finishes. [Differential tests](../../lib/_tests/std/tactic/cdcl_index_tests.hthr)
+compare subsequent updates, ordering, pruning and ready rules with
+the list implementation. The [proof shape tests](../../lib/_tests/std/tactic/cdcl_replay_tests.hthr)
+also check definitional equality of the two returned proofs.
+
+The [measurements](../../perf/bench/cdcl-replay.md#pending-premise-index)
+favor scanning small problems. Both paths share the input and the
+initial support calculation. That accounts for most of the improvement
+on the current examples.
+
 ## Next milestones
 
-### 15 · Index pending replay premises
+### 16 · Prove replay index updates agree with the list model
 
-Measure the cost of scanning all remaining rules for every split.
-Index rules by missing occurrence and update only affected counts when
-a proof arrives. Compare the chosen cases and returned proofs with
-the current list implementation, including ties and nested splits.
+Relate the live rows in certificate order to the remaining list.
+Show that supply and sibling exclusion preserve the relation, then
+prove the incremental scores and tie breaks select the same cases.
+This would carry the Horn preservation theorems through indexed replay.
 
 ## Specialization and cost
 

@@ -6,6 +6,7 @@ import bool;
 import nat;
 import list;
 import option;
+import nat_map;
 import dec_set;
 import cc_dag;
 import cdcl_grind;
@@ -153,4 +154,91 @@ theorem cg_leaf_branch(rules: List<CGLemma>, i: Nat, sibling: CGTree):
                 And(cg_last_premise(e.missing, i, parts.right), cong_fn(branch, found))))))
         },
     }
+}
+
+// Registering another rule never loses a waiter. Registering a rule
+// with several premises puts its id in every corresponding bucket.
+fn cg_register(ids: List<Nat>, m: NatMap<List<Nat>>, id: Nat) → NatMap<List<Nat>> {
+    ids.foldl(λ w i => cg_attach(w, i, id), m)
+}
+
+theorem cg_register_keeps(ids: List<Nat>, m: NatMap<List<Nat>>, id, i, old: Nat):
+    Mem(old, m.get(i).unwrap_or([])) → Mem(old, cg_register(ids, m, id).get(i).unwrap_or([])) {
+    match ids {
+        Nil => λ h => h,
+        Cons(j, rest) => λ h => {
+            let keep = cg_register_keeps(rest, cg_attach(m, j, id), id, i, old);
+            let push = Cons(id, m.get(j).unwrap_or([]));
+            match eq: j.same(i) {
+                True => {
+                    let same = j.same_sound(i, eq);
+                    let prev = m.get(i).unwrap_or([]);
+                    let step: (cg_attach(m, j, id).get(i) = Some(Cons(id, prev))) = {
+                        rewrite same; nat_map_get_set_same(m, i, Cons(id, prev))
+                    };
+                    keep({ rewrite step; Inr(h) })
+                },
+                False => {
+                    let step: (cg_attach(m, j, id).get(i) = m.get(i)) =
+                        nat_map_get_set_other(m, j, push, i, j.same_reflects(i).right(eq));
+                    keep({ rewrite step; h })
+                },
+            }
+        },
+    }
+}
+
+theorem cg_register_covers(ids: List<Nat>, m: NatMap<List<Nat>>, id, i: Nat):
+    Mem(i, ids) → Mem(id, cg_register(ids, m, id).get(i).unwrap_or([])) {
+    match ids {
+        Nil => λ h => false_elim(h),
+        Cons(j, rest) => λ h => match h {
+            Inl(eq) => {
+                let step: (cg_attach(m, j, id).get(j) = Some(Cons(id, m.get(j).unwrap_or([])))) =
+                    nat_map_get_set_same(m, j, Cons(id, m.get(j).unwrap_or([])));
+                rewrite eq;
+                cg_register_keeps(rest, cg_attach(m, j, id), id, j, id, { rewrite step; Inl(refl) })
+            },
+            Inr(mem) => cg_register_covers(rest, cg_attach(m, j, id), id, i, mem),
+        },
+    }
+}
+
+theorem cg_index_add_waiting(q: CGIndex, e: CGLemma):
+    q.add(e).waiting = cg_register(e.missing, q.waiting, q.rows.len()) {
+    match e {
+        CGLemma(_, _, ids, _) => match ids { Nil => refl, Cons(_, _) => refl },
+    }
+}
+
+theorem cg_index_waiter(q: CGIndex, e: CGLemma, i: Nat, h: Mem(i, e.missing)):
+    Mem(q.rows.len(), q.add(e).waiting.get(i).unwrap_or([])) {
+    rewrite cg_index_add_waiting(q, e);
+    cg_register_covers(e.missing, q.waiting, q.rows.len(), i, h)
+}
+
+theorem cg_index_fold_keeps(rest: List<CGLemma>, q: CGIndex, i, id: Nat,
+    h: Mem(id, q.waiting.get(i).unwrap_or([]))):
+    Mem(id, rest.foldl(CGIndex::add, q).waiting.get(i).unwrap_or([])) {
+    match rest {
+        Nil => h,
+        Cons(e, tail) => cg_index_fold_keeps(tail, q.add(e), i, id, {
+            rewrite cg_index_add_waiting(q, e);
+            cg_register_keeps(e.missing, q.waiting, q.rows.len(), i, id, h)
+        }),
+    }
+}
+
+// A rule at any position in the original log is registered for every
+// one of its premises when construction finishes.
+theorem cg_index_build_waiter(before, after: List<CGLemma>, e: CGLemma, todo: List<CGCase>,
+    i: Nat, h: Mem(i, e.missing)):
+    Mem(CGIndex::build(before, todo).rows.len(),
+        CGIndex::build(before ++ Cons(e, after), todo).waiting.get(i).unwrap_or([])) {
+    let init = CGIndex::build([], todo);
+    let q = CGIndex::build(before, todo);
+    let joined: (CGIndex::build(before ++ Cons(e, after), todo) = after.foldl(CGIndex::add, q.add(e))) =
+        before.foldl_append(Cons(e, after), CGIndex::add, init);
+    rewrite joined;
+    cg_index_fold_keeps(after, q.add(e), i, q.rows.len(), cg_index_waiter(q, e, i, h))
 }

@@ -9,6 +9,7 @@ import nat;
 import list;
 import option;
 import pair;
+import nat_map;
 import tactic;
 import reflect_kit;
 import hgrind_core;
@@ -171,15 +172,15 @@ fn CGScore::better(self s, old: CGScore) → Bool {
 // A leaf carries the assumption introduced by the last split. Install
 // it immediately. Reconsider the order of forks after each new fact.
 // Distinct occurrences have disjoint leaf ids, even for identical Ors.
-fn cg_schedule(todo: List<CGCase>, rules: List<CGLemma>) → List<CGCase> {
+fn cg_schedule_by(todo: List<CGCase>, rank: CGTree → CGScore) → List<CGCase> {
     match todo {
         Cons(c, Cons(d, more)) => match c.tree {
             CGLeaf(_) => todo,
             CGFork(_, _, _) => {
                 let best = Cons(d, more).foldl(λ (b: Pair<CGCase, CGScore>) x => {
-                    let score = x.tree.score(rules);
+                    let score = rank(x.tree);
                     if score.better(b.snd) { Pair(x, score) } else { b }
-                }, Pair(c, c.tree.score(rules)));
+                }, Pair(c, rank(c.tree)));
                 let id = best.fst.tree.first();
                 if id.same(c.tree.first()) { todo } else {
                     Cons(best.fst, todo.filter(λ x => !x.tree.first().same(id)))
@@ -187,6 +188,250 @@ fn cg_schedule(todo: List<CGCase>, rules: List<CGLemma>) → List<CGCase> {
             },
         },
         _ => todo,
+    }
+}
+
+fn cg_schedule(todo: List<CGCase>, rules: List<CGLemma>) → List<CGCase> {
+    cg_schedule_by(todo, λ t => t.score(rules))
+}
+
+// Rule ids are positions in the original log order. A supplied head or
+// an excluded premise retires its row. Other buckets may still contain
+// that id, so every visit goes through row(). Siblings share the old
+// array and maps, never each other's edits.
+record CGIndex {
+    rows: Array<Option<CGLemma>>,
+    waiting: NatMap<List<Nat>>,
+    producers: NatMap<List<Nat>>,
+    ready_ids: List<Nat>,
+    paths: NatMap<List<CGTree>>,
+    scores: NatMap<CGScore>,
+}
+
+fn CGIndex::row(self q: CGIndex, id: Nat) → Option<CGLemma> {
+    q.rows.nth(id).unwrap_or(None)
+}
+
+fn cg_attach(m: NatMap<List<Nat>>, i, id: Nat) → NatMap<List<Nat>> {
+    m.set(i, Cons(id, m.get(i).unwrap_or([])))
+}
+
+// Each fork is uniquely identified by the boundary between its two
+// subtrees. Snapshot nodes can repeat, but leaf occurrences cannot.
+fn CGTree::paths(self t: CGTree, ancestors: List<CGTree>, m: NatMap<List<CGTree>>) → NatMap<List<CGTree>> {
+    match t {
+        CGLeaf(i) => m.set(i, ancestors),
+        CGFork(_, l, r) => {
+            let path = Cons(t, ancestors);
+            r.paths(path, l.paths(path, m))
+        },
+    }
+}
+
+// A lemma contributes one hit per containing fork, even if it is
+// waiting on several leaves of the same disjunction.
+fn CGIndex::keys(self q: CGIndex, ids: List<Nat>) → List<Nat> {
+    ids.foldl(λ (acc: List<Nat>) i => q.paths.get(i).unwrap_or([]).foldl(λ (ks: List<Nat>) t => match t {
+        CGLeaf(_) => ks,
+        CGFork(_, _, r) => {
+            let k = r.first();
+            if ks.member(k, Nat::same) { ks } else { Cons(k, ks) }
+        },
+    }, acc), [])
+}
+
+fn CGIndex::charge(self q: CGIndex, e: CGLemma, add: Bool) → CGIndex {
+    let single = match e.missing { Cons(_, Nil) => True, _ => False };
+    let unit = Nat::of_bit(single);
+    let last = Nat::of_bit(single && e.closes);
+    let scores = q.keys(e.missing).foldl(λ (m: NatMap<CGScore>) k => {
+        let s = m.get(k).unwrap_or(CGScore(0, 0, 0));
+        m.set(k, if add { CGScore(s.closes + last, s.enables + unit, s.hits + 1) } else {
+            CGScore(s.closes - last, s.enables - unit, s.hits - 1)
+        })
+    }, q.scores);
+    q with { scores = scores }
+}
+
+fn CGIndex::add(self q: CGIndex, e: CGLemma) → CGIndex {
+    let id = q.rows.len();
+    let w = e.missing.foldl(λ m i => cg_attach(m, i, id), q.waiting);
+    let next = q with {
+        rows = q.rows.snoc(Some(e)),
+        waiting = w,
+        producers = cg_attach(q.producers, e.head, id),
+    };
+    match e.missing {
+        Nil => next with { ready_ids = Cons(id, q.ready_ids) },
+        _ => next.charge(e, True),
+    }
+}
+
+fn CGIndex::build(rules: List<CGLemma>, todo: List<CGCase>) → CGIndex {
+    let paths = todo.foldl(λ m c => c.tree.paths([], m), NatMap::empty<List<CGTree>>());
+    let init = CGIndex(Array::empty(), MEmpty, MEmpty, [], paths, MEmpty);
+    rules.foldl(λ (q: CGIndex) e => q.add(e), init)
+}
+
+fn CGIndex::retire(self q: CGIndex, id: Nat) → CGIndex {
+    match q.row(id) {
+        None => q,
+        Some(e) => (q with { rows = q.rows.update(id, λ _ => None) }).charge(e, False),
+    }
+}
+
+// Removing i can lose a hit only on the path of i. If one premise
+// remains, promote it on its own path without counting a second hit.
+fn CGIndex::reduce(self q: CGIndex, i: Nat, e: CGLemma) → CGIndex {
+    let scores = q.paths.get(i).unwrap_or([]).foldl(λ (m: NatMap<CGScore>) t => match t {
+        CGLeaf(_) => m,
+        CGFork(_, _, r) => if e.missing.any_bit(λ j => t.contains(j)) { m } else {
+            let k = r.first();
+            let s = m.get(k).unwrap_or(CGScore(0, 0, 0));
+            m.set(k, s with { hits = s.hits - 1 })
+        },
+    }, q.scores);
+    match e.missing {
+        Cons(j, Nil) => {
+            let promoted = q.paths.get(j).unwrap_or([]).foldl(λ (m: NatMap<CGScore>) t => match t {
+                CGLeaf(_) => m,
+                CGFork(_, _, r) => {
+                    let k = r.first();
+                    let s = m.get(k).unwrap_or(CGScore(0, 0, 0));
+                    m.set(k, CGScore(s.closes + Nat::of_bit(e.closes), s.enables + 1, s.hits))
+                },
+            }, scores);
+            q with { scores = promoted }
+        },
+        _ => q with { scores = scores },
+    }
+}
+
+fn CGIndex::wake(self q: CGIndex, i, id: Nat) → CGIndex {
+    match q.row(id) {
+        None => q,
+        Some(e) => {
+            let reduced = e with { missing = dag_without(e.missing, i) };
+            let next = q with { rows = q.rows.update(id, λ _ => Some(reduced)) };
+            match reduced.missing {
+                Nil => (next with { ready_ids = Cons(id, q.ready_ids) }).charge(e, False),
+                _ => next.reduce(i, reduced),
+            }
+        },
+    }
+}
+
+fn CGIndex::supply(self q: CGIndex, i: Nat) → CGIndex {
+    let heads = q.producers.get(i).unwrap_or([]);
+    let wait = q.waiting.get(i).unwrap_or([]);
+    let drained = q with { waiting = q.waiting.set(i, []), producers = q.producers.set(i, []) };
+    let next = heads.foldl(λ (t: CGIndex) id => t.retire(id), drained);
+    wait.foldl(λ (t: CGIndex) id => t.wake(i, id), next)
+}
+
+// Inspect producers in the snapshot from before this whole exclusion,
+// just as cg_exclude does. Dropping one rule must not cascade to another.
+fn CGIndex::exclude(self q: CGIndex, t: CGTree, acc: CGIndex) → CGIndex {
+    match t {
+        CGFork(_, l, r) => q.exclude(r, q.exclude(l, acc)),
+        CGLeaf(i) => if q.producers.get(i).unwrap_or([]).any_bit(λ id => q.row(id).is_some()) { acc } else {
+            q.waiting.get(i).unwrap_or([]).foldl(λ (a: CGIndex) id => a.retire(id), acc)
+        },
+    }
+}
+
+// Activation order is independent of certificate order. Prefer a
+// closing rule, then the lowest live id, even after several updates.
+fn CGIndex::ready(self q: CGIndex) → Option<CGLemma> {
+    let best = q.ready_ids.foldl(λ (b: Option<Pair<Nat, CGLemma>>) id => match q.row(id) {
+        None => b,
+        Some(e) => match b {
+            None => Some(Pair(id, e)),
+            Some(Pair(j, old)) => {
+                let take = if e.closes { !old.closes || id.leb(j) } else { !old.closes && id.leb(j) };
+                if take { Some(Pair(id, e)) } else { b }
+            },
+        },
+    }, None);
+    best.map(λ p => p.snd)
+}
+
+fn CGIndex::finish(self q: CGIndex, t: CGTree) → Option<CGLemma> {
+    match t {
+        CGFork(_, _, _) => None,
+        CGLeaf(i) => q.waiting.get(i).unwrap_or([]).foldl(λ (found: Option<CGLemma>) id =>
+            match q.row(id) {
+                None => found,
+                Some(e) => match e.missing {
+                    Cons(_, Nil) => if e.closes { Some(e) } else { found },
+                    _ => found,
+                },
+            }, None),
+    }
+}
+
+fn CGIndex::score(self q: CGIndex, t: CGTree) → CGScore {
+    match t {
+        CGLeaf(_) => CGScore(0, 0, 0),
+        CGFork(_, _, r) => q.scores.get(r.first()).unwrap_or(CGScore(0, 0, 0)),
+    }
+}
+
+// Cross-branch DAG sharing still needs the live certificates in order.
+fn CGIndex::live(self q: CGIndex) → List<CGLemma> {
+    q.rows.to_list().foldr(λ o (rest: List<CGLemma>) => match o {
+        None => rest,
+        Some(e) => Cons(e, rest),
+    }, [])
+}
+
+inductive CGAgenda {
+    CGScan(rules: List<CGLemma>),
+    CGIndexed(index: CGIndex),
+}
+
+fn CGAgenda::live(self a: CGAgenda) → List<CGLemma> {
+    match a { CGScan(rs) => rs, CGIndexed(q) => q.live() }
+}
+
+fn CGAgenda::ready(self a: CGAgenda) → Option<CGLemma> {
+    match a { CGScan(rs) => cg_ready(rs), CGIndexed(q) => q.ready() }
+}
+
+fn CGAgenda::supply(self a: CGAgenda, i: Nat) → CGAgenda {
+    match a { CGScan(rs) => CGScan(cg_supply(rs, i)), CGIndexed(q) => CGIndexed(q.supply(i)) }
+}
+
+fn CGAgenda::exclude(self a: CGAgenda, t: CGTree) → CGAgenda {
+    match a {
+        CGScan(rs) => CGScan(cg_exclude(rs, λ i => t.contains(i))),
+        CGIndexed(q) => CGIndexed(q.exclude(t, q)),
+    }
+}
+
+fn CGAgenda::branch(self a: CGAgenda, chosen, sibling: CGTree) → CGAgenda {
+    match a {
+        CGScan(rs) => CGScan(cg_branch(rs, chosen, sibling)),
+        CGIndexed(q) => match q.finish(chosen) {
+            Some(e) => CGScan([e]),
+            None => a.exclude(sibling),
+        },
+    }
+}
+
+fn CGAgenda::schedule(self a: CGAgenda, todo: List<CGCase>) → List<CGCase> {
+    match a {
+        CGScan(rs) => cg_schedule(todo, rs),
+        CGIndexed(q) => cg_schedule_by(todo, λ t => q.score(t)),
+    }
+}
+
+// A closing leaf backed entirely by givens has no derived equality
+// to share. Avoid materializing the other branch's certificate list.
+fn CGAgenda::given_only(self a: CGAgenda) → Bool {
+    match a {
+        CGScan(Cons(e, Nil)) => e.dag.lines.all_bit(λ p => match p.rule { DagGiven(_) => True, _ => False }),
+        _ => False,
     }
 }
 
@@ -213,7 +458,7 @@ record CGReplay {
     snap: SnapInfo,
     goal: Handle,
     target: Option<CGRead>,
-    rules: List<CGLemma>,
+    agenda: CGAgenda,
     elim: Handle,
     shared: DagTable<Expr>,
 }
@@ -239,6 +484,10 @@ fn cg_across(left, right: List<CGLemma>) → List<DagLine> {
     let seen = cg_derived(left, λ _ => True).seen;
     let common = cg_derived(right, λ p => seen.known(p.a, p.b));
     hg_rev(common.rev)
+}
+
+fn cg_both(left, right: CGAgenda) → List<DagLine> {
+    if left.given_only() || right.given_only() { [] } else { cg_across(left.live(), right.live()) }
 }
 
 fn cg_available(g: CCGraph, shared: DagTable<Expr>) → DagTable<Expr> {
@@ -350,7 +599,7 @@ fn cg_common(c: CGCase, r: HGRefs, g: CCGraph, available: DagTable<Expr>) → Op
 fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>) → Tac<Expr> {
     match fuel {
         Zero => fail("cdcl_cc: replay bound exhausted", []),
-        Succ(k) => match cg_ready(ctx.rules) {
+        Succ(k) => match ctx.agenda.ready() {
             Some(CGLemma(i, d, _, _)) => match g.eqs.nth(i) {
                 None => fail("cdcl_cc: invalid theory head", []),
                 Some(h) => dag_replay(d.lines.filter(λ p => !ctx.shared.known(p.a, p.b)), r, ctx.snap, g,
@@ -358,7 +607,7 @@ fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>
                     match g.neqs.nth(i) {
                         Some(ne) => pure(mk_hg_false_elim(r, Hd(ctx.goal), App(ne.proof, pf))),
                         None => {
-                            let resume = λ (_: True) => cg_replay(k, ctx with { rules = cg_supply(ctx.rules, i) }, r,
+                            let resume = λ (_: True) => cg_replay(k, ctx with { agenda = ctx.agenda.supply(i) }, r,
                                 g with { eqs = cg_set(g.eqs, i, pf) }, todo);
                             match ctx.target {
                                 Some(c) => if c.tree.contains(i) { cg_inject(c.tree, ctx.snap, i, pf) } else { resume(trivial) },
@@ -367,30 +616,28 @@ fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>
                         },
                     }),
             },
-            None => match cg_schedule(todo, ctx.rules) {
+            None => match ctx.agenda.schedule(todo) {
                 Nil => fail("cdcl_cc: no applicable theory lemma", []),
                 Cons(c, rest) => match c.tree {
-                    CGLeaf(i) => cg_replay(k, ctx with { rules = cg_supply(ctx.rules, i) }, r,
+                    CGLeaf(i) => cg_replay(k, ctx with { agenda = ctx.agenda.supply(i) }, r,
                         g with { eqs = cg_set(g.eqs, i, c.proof) }, rest),
                     CGFork(n, l, t) => {
                         let available = cg_available(g, ctx.shared);
                         match cg_common(c, r, g, available) {
-                            None => {
-                                let left = cg_branch(ctx.rules, l, t);
-                                let right = cg_branch(ctx.rules, t, l);
-                                cg_hoist(cg_across(left, right), ctx, r, g, available, λ parent refs =>
-                                    parent.split(refs, n, c.proof, Hd(parent.goal),
-                                        λ u x => cg_replay(k, parent with { rules = left }, u, g, Cons(CGCase(l, x), rest)),
-                                        λ u x => cg_replay(k, parent with { rules = right }, u, g, Cons(CGCase(t, x), rest))))
-                            },
+                            None => shared(ctx.agenda.branch(l, t), λ left =>
+                                shared(ctx.agenda.branch(t, l), λ right =>
+                                    cg_hoist(cg_both(left, right), ctx, r, g, available, λ parent refs =>
+                                        parent.split(refs, n, c.proof, Hd(parent.goal),
+                                            λ u x => cg_replay(k, parent with { agenda = left }, u, g, Cons(CGCase(l, x), rest)),
+                                            λ u x => cg_replay(k, parent with { agenda = right }, u, g, Cons(CGCase(t, x), rest)))))),
                             Some(Pair(join, ty)) => {
                                 let result <- as_type(ty).or_fail("cdcl_cc: ");
                                 let pf <- join.emit(ctx, r, c.proof, Hd(result));
                                 let x <- hg_assume(r, ty, "_joined").or_fail("cdcl_cc: ");
                                 let i = c.tree.first();
                                 let next = g with { eqs = cg_set(g.eqs, i, Local(x.ref)) };
-                                let rules = cg_exclude(cg_supply(ctx.rules, i), λ j => c.tree.contains(j));
-                                let body <- cg_replay(k, ctx with { rules = rules }, r.with_under(Some(x.ref)), next, rest);
+                                let agenda = ctx.agenda.supply(i).exclude(c.tree);
+                                let body <- cg_replay(k, ctx with { agenda = agenda }, r.with_under(Some(x.ref)), next, rest);
                                 pure(App(Lam(x.ref, body), pf))
                             },
                         }
@@ -401,39 +648,60 @@ fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>
     }
 }
 
-fn cg_run(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>) → Tac<Expr> {
+// Keep these arguments shared. Inlining the input and the initial
+// support calculation into every case comparison dominates small runs.
+fn cg_begin(build: List<CGLemma> → List<CGCase> → CGAgenda, s: SnapInfo, goal: Handle,
+    target: Option<CGRead>, elim: Handle, r: HGRefs, g: CCGraph, rules: List<CGLemma>,
+    relevant: List<CGCase>) → Tac<Expr> {
+    let ctx = CGReplay(s, goal, target, build(rules, relevant), elim, DagTable::empty());
+    // Per path, at most one firing per atom and fewer than
+    // two tree visits per disjunct (forks plus leaves).
+    cg_replay(3 * g.eqs.len() + 1, ctx, r, g, relevant)
+}
+
+fn cg_run(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat, r: HGRefs, s: SnapInfo,
+    g: CCGraph, goal: Handle, target: Option<CGRead>) → Tac<Expr> {
     let denied = g.neqs.map(λ h => HGEq(h.lhs, h.rhs, Blank)) ++
         (match target { Some(c) => c.atoms, None => [] });
     let negatives: List<List<Nat>> = List::count_from(0, denied.len()).map(λ i => [i + i + 1]);
     let units: List<List<Nat>> = List::count_from(denied.len(), g.eqs.len()).map(λ i => [i + i]);
-    let input = cg_inputs(s.locals, r, s, g, CGInput(denied ++ g.eqs, negatives ++ units, []));
-    let p = CCProblem(g.nodes, input.atoms, input.clauses);
-    match p.solve(fuel) {
-        CCUnsat(log) => {
-            let elim <- resolve("logic::or_elim").or_fail("cdcl_cc: ");
-            let rules = cg_rules(log, input.atoms, denied.len());
-            let relevant = input.splits.filter(λ c => rules.any_bit(λ e => e.missing.any_bit(λ i => c.tree.contains(i))));
-            let ctx = CGReplay(s, goal, target, rules, elim, DagTable::empty());
-            // Per path, at most one firing per atom and fewer than
-            // two tree visits per disjunct (forks plus leaves).
-            cg_replay(3 * input.atoms.len() + 1, ctx, r, g with { eqs = input.atoms }, relevant)
-        },
-        CCCandidate(_) => fail("cdcl_cc: equality clauses admit a model", []),
-        CCLimit(_) => fail("cdcl_cc: search fuel exhausted", []),
-        CCError => fail("cdcl_cc: invalid graph or certificate", []),
-    }
+    let initial = CGInput(denied ++ g.eqs, negatives ++ units, []);
+    shared(cg_inputs(s.locals, r, s, g, initial), λ input => {
+        let p = CCProblem(g.nodes, input.atoms, input.clauses);
+        match p.solve(fuel) {
+            CCUnsat(log) => {
+                let elim <- resolve("logic::or_elim").or_fail("cdcl_cc: ");
+                shared(cg_rules(log, input.atoms, denied.len()), λ rules => {
+                    let relevant = input.splits.filter(λ c => rules.any_bit(λ e =>
+                        e.missing.any_bit(λ i => c.tree.contains(i))));
+                    cg_begin(build, s, goal, target, elim, r, g with { eqs = input.atoms }, rules, relevant)
+                })
+            },
+            CCCandidate(_) => fail("cdcl_cc: equality clauses admit a model", []),
+            CCLimit(_) => fail("cdcl_cc: search fuel exhausted", []),
+            CCError => fail("cdcl_cc: invalid graph or certificate", []),
+        }
+    })
 }
 
-fn cg_goal(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph) → Tac<Expr> {
+fn cg_goal(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat, r: HGRefs,
+    s: SnapInfo, g: CCGraph) → Tac<Expr> {
     let goal = s.handle_of(s.target);
     match match_neq_node(r, s, s.target) {
         Some(Pair(a, b)) => open(goal, "_cc_eq").or_fail("cdcl_cc: ").bind(λ op => {
             let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
-            cg_run(fuel, r.with_under(Some(op.local.ref)), s, g with { eqs = Cons(h, g.eqs) }, op.body, None)
+            cg_run(build, fuel, r.with_under(Some(op.local.ref)), s, g with { eqs = Cons(h, g.eqs) }, op.body, None)
                 .bind(λ pf => pure(Lam(op.local.ref, pf)))
         }),
-        None => cg_run(fuel, r, s, g, goal, cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len())),
+        None => cg_run(build, fuel, r, s, g, goal, cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len())),
     }
 }
 
-fn cdcl_cc(fuel: Nat := 4096) → Tac<Expr> { forest_snapshot("cdcl_cc: ", cg_goal(fuel)) }
+fn cg_agenda(rules: List<CGLemma>, todo: List<CGCase>) → CGAgenda {
+    // Small case trees do less work scanning than building the index.
+    if (8: Nat).leb(todo.len()) && (12: Nat).leb(rules.len()) {
+        CGIndexed(CGIndex::build(rules, todo))
+    } else { CGScan(rules) }
+}
+
+fn cdcl_cc(fuel: Nat := 4096) → Tac<Expr> { forest_snapshot("cdcl_cc: ", cg_goal(cg_agenda, fuel)) }

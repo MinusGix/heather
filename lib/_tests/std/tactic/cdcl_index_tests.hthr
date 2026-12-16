@@ -1,0 +1,81 @@
+// Differential checks against list replay. The scheduling layer reads
+// only ids and missing premises, so these rows need no certificate data.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import tactic;
+import cc_dag;
+import cdcl_grind;
+
+fn rule(i: Nat, missing: List<Nat>, closes: Bool) → CGLemma {
+    CGLemma(i, CCDag([]), missing, closes)
+}
+
+// The same snapshot node can occur twice, with different leaf ids.
+// The first rule mentions both leaves under the inner fork.
+fn inner() → CGTree { CGFork(0, CGLeaf(2), CGLeaf(3)) }
+fn outer() → CGTree { CGFork(1, CGLeaf(1), inner()) }
+fn other() → CGTree { CGFork(0, CGLeaf(4), CGLeaf(5)) }
+fn todo() → List<CGCase> { [CGCase(other(), Blank), CGCase(outer(), Blank)] }
+fn rules() → List<CGLemma> {
+    [rule(0, [2, 3, 4], True), rule(3, [4], False), rule(6, [1], True), rule(7, [5], False)]
+}
+fn start() → CGIndex { CGIndex::build(rules(), todo()) }
+fn after() → CGIndex { start().supply(4) }
+
+theorem initial(): start().live() = rules() { refl }
+theorem distinct_hits(): start().score(outer()) = outer().score(rules()) { refl }
+theorem nested_hits(): start().score(inner()) = CGScore(0, 0, 1) { refl }
+theorem separate(): start().score(other()) = CGScore(0, 2, 3) { refl }
+theorem priority(): CGIndexed(start()).schedule(todo()) = cg_schedule(todo(), rules()) { refl }
+theorem supplied(): after().live() = cg_supply(rules(), 4) { refl }
+theorem ready_rule(): after().ready() = cg_ready(cg_supply(rules(), 4)) { refl }
+theorem again(): after().supply(4).live() = after().live() { refl }
+theorem drained(): after().waiting.get(4) = Some([]) { refl }
+theorem untouched(): after().row(2) = start().row(2) { refl }
+theorem retired(): after().supply(3).live() = cg_supply(cg_supply(rules(), 4), 3) { refl }
+theorem promoted(): after().supply(3).score(inner()) = CGScore(1, 1, 1) { refl }
+theorem unready(): after().supply(3).ready() = None { refl }
+
+// Removing 4 loses a hit on other(), then promotes 2 on both inner()
+// and outer(). The next split changes even though neither tree changed.
+fn cross() → List<CGLemma> { [rule(0, [2, 4], True), rule(7, [5], False)] }
+fn changed() → CGIndex { CGIndex::build(cross(), todo()).supply(4) }
+theorem before_supply(): CGIndexed(CGIndex::build(cross(), todo())).schedule(todo()) = todo() { refl }
+theorem after_supply(): CGIndexed(changed()).schedule(todo()) =
+    [CGCase(outer(), Blank), CGCase(other(), Blank)] { refl }
+theorem lost_hit(): changed().score(other()) = other().score(cg_supply(cross(), 4)) { refl }
+theorem new_hit(): changed().score(inner()) = inner().score(cg_supply(cross(), 4)) { refl }
+
+// Id 3 still has a producer at the split. The other child drops
+// that producer. Its stale bucket entries cannot revive the row.
+theorem sibling(): CGIndexed(start()).branch(inner(), other()).live() =
+    cg_branch(rules(), inner(), other()) { refl }
+theorem pruned(): start().exclude(other(), start()).supply(4).ready() = None { refl }
+fn cascade() → CGIndex {
+    CGIndex::build([rule(0, [3], True), rule(3, [4], False)], todo())
+}
+theorem one_step(): cascade().exclude(CGFork(1, CGLeaf(4), CGLeaf(3)), cascade()).live() =
+    [rule(0, [3], True)] { refl }
+theorem immediate(): CGIndexed(start()).branch(CGLeaf(1), inner()).live() =
+    cg_branch(rules(), CGLeaf(1), inner()) { refl }
+
+fn tie() → List<CGLemma> { [rule(8, [4], True), rule(9, [1], True), rule(0, [], False)] }
+theorem stable(): CGIndexed(CGIndex::build(tie(), todo())).schedule(todo()) = todo() { refl }
+theorem stable_ready(): CGIndex::build(tie(), todo()).supply(4).supply(1).ready() =
+    Some(rule(8, [], True)) { refl }
+theorem stable_finish(): CGIndex::build([rule(7, [1], True), rule(6, [1], True)], todo()).finish(CGLeaf(1)) =
+    Some(rule(7, [1], True)) { refl }
+
+// Exercise the actual selection policy as well as the forced strategies.
+fn use_index(cases, count: Nat) → Bool {
+    let splits = List::count_from(0, cases).map(λ i => CGCase(CGFork(i, CGLeaf(i + i), CGLeaf(i + i + 1)), Blank));
+    let rows = List::count_from(0, count).map(λ i => rule(32 + i, [i + i], True));
+    match cg_agenda(rows, splits) { CGScan(_) => False, CGIndexed(_) => True }
+}
+theorem narrow(): use_index(7, 12) = False { refl }
+theorem sparse(): use_index(8, 11) = False { refl }
+theorem wide(): use_index(8, 12) = True { refl }
