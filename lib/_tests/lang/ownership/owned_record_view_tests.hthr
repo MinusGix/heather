@@ -11,7 +11,7 @@ import owned_spec;
 import owned_pin;
 import spec_auto;
 import spec_closed;
-import owned_pin_words;
+import owned_pin_auto;
 import owned_pin_view;
 
 record Two { left: u64, right: u64 }
@@ -22,26 +22,9 @@ theorem get_both_placed(): owned::place_prog_ok(get_both::schema, [get_both::ir]
 def get_both::program: List<body::Func> = [get_both::ir];
 generate prove_spec_total("get_both", get_both::program);
 
-record RecordInput { p: Two, n: u64 }
-def get_both::PinInput: Type = RecordInput;
+generate pin_auto("get_both", [get_both::ir]);
 
-fn get_both::pin_args(t: RecordInput) → PinData(get_both::schema) {
-    let tys = spec_tys(get_both::schema);
-    [Dyn(SNamed(0), ⟨t.p.left, ⟨t.p.right, trivial⟩⟩), pin_word(tys, t.n)]
-}
-
-fn get_both::pin_result(t: RecordInput) → PinData(get_both::schema) {
-    let tys = spec_tys(get_both::schema);
-    let r = get_both(t.p, t.n);
-    [pin_word(tys, r.a), pin_word(tys, r.b), Dyn(SNamed(0), ⟨r.same.left, ⟨r.same.right, trivial⟩⟩)]
-}
-
-theorem get_both::pin(t: RecordInput):
-    leaf_world(get_both::schema, owned::program_fns([get_both::ir]), 0, get_both::pin_args(t)) = get_both::pin_result(t) {
-    leaf_denotes(get_both::schema, owned::program_fns([get_both::ir]), get_both::pin_args(t), refl)
-}
-
-theorem exact_mask(t: RecordInput): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
+theorem exact_mask(t: get_both::PinInput): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
     get_both::ir.sig, get_both::pin_result(t), [False, False, True]) = True { refl }
-theorem fake_length_refused(t: RecordInput): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
+theorem fake_length_refused(t: get_both::PinInput): pin_view_ready(spec_tys(get_both::schema), spec_strs(get_both::schema),
     get_both::ir.sig, get_both::pin_result(t), [False, False, True, False]) = False { refl }

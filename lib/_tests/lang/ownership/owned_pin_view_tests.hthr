@@ -88,7 +88,7 @@ theorem get_both_fields(p: owned_record_view_tests::Two, n: u64):
             let tys = spec_tys(get_both::schema);
             [pin_word(tys, r.a), pin_word(tys, r.b), Dyn(SNamed(0), ⟨r.same.left, ⟨r.same.right, trivial⟩⟩)]
         } {
-    get_both::pin(RecordInput(p, n))
+    get_both::pin(get_both_PinInput(p, n))
 }
 
 // A window contributes an implicit length to the IR before the view.

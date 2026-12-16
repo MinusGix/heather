@@ -22,6 +22,7 @@ import owned_pin_stats;
 import owned_pin_access;
 import owned_pin_sparse;
 import owned_pin_tree;
+import owned_pin_record;
 
 // Project the accumulator passed to the loop. A missing or ill-coded
 // candidate must still satisfy the same universal equations.
@@ -120,7 +121,9 @@ fn pin_auto(name: String, prog: List<Func>) → Tac<List<Decl>> {
     let fs = owned::program_fns(prog);
     let args = "owned::program_fns(" ++ name ++ "::program)";
     let sig = (funcs_at(fs, 0)).sig;
-    if fs.len().same(2) && sig.params.len().same(1) && sig.results.len().same(1) {
+    if fs.len().same(1) && sig.results.any_bit(whole_record_result) {
+        pin_record_view(name, sig)
+    } else if fs.len().same(2) && sig.params.len().same(1) && sig.results.len().same(1) {
         pin_foldl(name, "owned_pin_auto::infer_step(" ++ args ++ ")", infer_seed(fs).toNat())
     } else if fs.len().same(2) && sig.params.len().same(1) && sig.results.len().same(3) {
         pin_stats(name)
