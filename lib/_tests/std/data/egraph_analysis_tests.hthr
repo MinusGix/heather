@@ -9,6 +9,8 @@ import egraph;
 import backtrack_union_find;
 import annotated_union_find;
 import egraph_analysis;
+import diseq_union_find;
+import egraph_diseq;
 
 fn open_graph() → EGraph<Nat, Nat> {
     let a = EGraph::empty<Nat, Nat>().fresh(0, []);
@@ -81,3 +83,34 @@ fn rejected_branch() → Option<AnnotatedUnionFind<Why<Nat>, ClassTag>> {
 theorem rollback_suffix(): rejected_branch() = (match open_graph().check_tags(ctor_tag) {
     Ok(u) => Some(u), Err(_) => None,
 }) { refl }
+
+// The same graph, this time with an explicit, retractable C ≠ D. Its
+// original orientation is opposite to the congruence edge in the log.
+fn forbidden() → DiseqUnionFind<Why<Nat>, Nat> {
+    let u = DiseqUnionFind::new<Why<Nat>, Nat>(6);
+    u.try_apart(4, 5, 77).state
+}
+
+fn explicit_conflict(g: EGraph<Nat, Nat>) → Option<UfConflict<Why<Nat>, Nat>> {
+    match g.check_diseqs(forbidden()) {
+        Err(_) => None,
+        Ok(out) => out.conflict,
+    }
+}
+
+theorem open_diseq(): explicit_conflict(open_graph()) = None { refl }
+
+theorem closed_diseq(): explicit_conflict(closed_graph()) =
+    Some(UfConflict(UfEdge(4, 5, 77), [
+        UfStep(UfEdge(2, 4, Given(10)), False),
+        UfStep(UfEdge(3, 2, Cong), False),
+        UfStep(UfEdge(3, 5, Given(20)), True),
+    ])) { refl }
+
+theorem replay_bad_endpoint():
+    replay_diseqs([Edge(0, 6, Given(8))], forbidden()) = Err(Edge(0, 6, Given(8))) { refl }
+
+theorem replay_rollback(): (match closed_graph().check_diseqs(forbidden().checkpoint()) {
+    Err(_) => None,
+    Ok(out) => Some(out.state.rollback()),
+}) = Some(forbidden()) { refl }

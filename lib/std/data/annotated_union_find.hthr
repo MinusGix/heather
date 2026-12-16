@@ -167,6 +167,46 @@ fn AnnotatedUnionFind::commit<J, V>(self u: AnnotatedUnionFind<J, V>) → Annota
     )))
 }
 
+// Mutate a single class annotation without inventing a reason for a
+// self-union. The representative lookup and one write are the only changes.
+fn AnnotatedUnionFind::set_value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥ := known) → AnnotatedUnionFind<J, V> {
+    let vs = u.values;
+    let _ = hx;
+    let i = u.forest.current().root(x);
+    AnnotatedUnionFind(u.forest, vs.set(i, v), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_set(i, v), h.depth),
+        live := trans(vs.len_set(i, v), h.live),
+        saved := λ k le => {
+            rewrite vs.snapshot_at_set(i, v, k + 1, { rewrite h.depth; omega }, { omega });
+            h.saved(k, le)
+        },
+    )))
+}
+
+theorem AnnotatedUnionFind::set_value_same<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥): u.set_value(x, v, hx := hx).value(x, hx := hx) = v {
+    let w = u.set_value(x, v, hx := hx);
+    Option::some_inj(w.value(x, hx := hx), v, trans(w.read(x, hx),
+        u.values.get_set_same(u.forest.current().root(x), v, u.root_lt(x, hx))))
+}
+
+theorem AnnotatedUnionFind::set_value_other<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥, y: Nat, hy: ∥y < u.len()∥, ne: ¬u.forest.Equiv(y, x)):
+    u.set_value(x, v, hx := hx).value(y, hx := hy) = u.value(y, hx := hy) {
+    let w = u.set_value(x, v, hx := hx);
+    Option::some_inj(w.value(y, hx := hy), u.value(y, hx := hy), trans(w.read(y, hy),
+        trans(u.values.get_set_other(u.forest.current().root(x), u.forest.current().root(y), v,
+            λ eq => ne(And(hy.recover(), And(hx.recover(), eq)))), sym(u.read(y, hy)))))
+}
+
+theorem AnnotatedUnionFind::rollback_set_value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥, pos: 0 < u.depth()):
+    u.set_value(x, v, hx := hx).rollback() = u.rollback() {
+    AnnotatedUnionFind::ext(u.set_value(x, v, hx := hx).rollback(), u.rollback(), refl,
+        u.values.rollback_set(u.forest.current().root(x), v, { rewrite u.aligned().depth; pos }))
+}
+
 // Low-level update for a policy that has already approved the merge.
 // The winner is read from the resulting forest, independent of tie breaking.
 fn AnnotatedUnionFind::link_value<J, V>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J, v: V,

@@ -102,9 +102,75 @@ Build the index once for repeated queries. The ordinary Kruskal algorithm
 pays no proof-tree allocation cost. This client also exercises the paths
 needed for offline dynamic connectivity.
 
-## Next milestones
+## Milestone 2 · Explicit disequalities and conflict extraction implemented
 
-### 2 · Checked conflict certificates and rollback
+[DiseqUnionFind](../../lib/std/data/diseq_union_find.hthr) uses equality
+reasons of type `J` and disequality reasons of type `D`. Neither needs a
+comparison operation. A client starts with `DiseqUnionFind::new<J, D>(n)`,
+uses `push()` for branch-local terms, and threads each update's `state`
+through the next assertion. Both `try_apart(a, b, reason)` and
+`try_union(a, b, reason)` require in-bounds ids.
+
+| Operation | Success | Conflict |
+| --- | --- | --- |
+| `try_apart` | Prepend the assertion to both incident class rows using `set_value`. | Return the new disequality and the existing path. For `x ≠ x` the path is empty. |
+| `try_union` | Join rows at the rank winner. A redundant equality leaves the state unchanged. | Return a stored disequality and two existing subpaths joined by the proposed edge. |
+
+For example, watch `0 ≠ 3`, accept `0 = 1` and `3 = 2`, then propose
+`2 = 1`. The conflict path runs `0 → 1 → 2 → 3`. It uses the proposed
+equality backwards and reverses the final stored equality too. The
+[tests](../../lib/_tests/std/data/diseq_union_find_tests.hthr) check the
+exact labels and directions, unchanged state on rejection, nested commit,
+rollback, and reuse of an id after its watch disappears. The symbolic
+`learn_apart` example derives `den(a) ≠ den(b)` from a rejected equality
+under any interpretation satisfying the previous assertions.
+
+### What the kernel checks
+
+* `DiseqTracks` ties the state to the client's active equality and
+  disequality predicates. It requires that all accepted equalities hold,
+  all stored proof edges have an allowed reason, all indexed constraints
+  are active, and each active disequality is separated and indexed at
+  both ends. The predicates are proof parameters.
+* `new_tracks`, `try_apart_spec`, `try_union_spec`, `push_tracks`,
+  `checkpoint_tracks` and `commit_tracks` establish or preserve this
+  interpretation. Use `DiseqUpdate.accepted` to continue a successful
+  branch or `DiseqUpdate.rejected` to obtain exact state equality and
+  `UfConflict.Valid`. The latter checks the cited disequality and the
+  entire oriented equality chain against the old facts plus the proposal.
+  `UfConflict.refutes` rules out any denotation satisfying these facts.
+* `rollback_apart`, `rollback_union` and `rollback_push` cancel the
+  corresponding edits under rollback. Compose these with
+  `rollback_checkpoint` and `rollback_commit` to recover the saved
+  state including both rows, proof trees and allocation history.
+
+The index is a list per class. A proposed merge checks the first class's
+row in both directions and stops at the first clash. A successful link
+copies the left list spine and writes one combined row. Reasserting a
+disequality adds another labeled watch. No minimality claim is made for
+the chosen conflict. These costs exclude list-backed array access and
+representative lookup.
+
+### EGraph integration
+
+[The adapter](../../lib/std/data/egraph_diseq.hthr) replays `g.edges`
+against a state seeded with arbitrary disequalities. Use
+`g.check_diseqs(u)` for a whole log or `replay_diseqs(suffix, u)` with a
+matching prefix state. `Err(edge)` signals an out-of-bounds log entry.
+`Ok(out)` contains either the completed state or the state just before
+the rejected edge and its conflict. A caller that wants the whole batch
+undone can checkpoint before replay and roll back the returned state.
+
+`replay_diseqs_spec` proves that success tracks the accumulated facts
+and a returned certificate uses only the initial assumptions and log.
+`EGraph.diseq_refutes` shows that a denotation satisfying the initial
+constraints cannot satisfy every logged edge if replay reports a conflict.
+The caller still justifies each `Cong` from child equalities. The
+[regression](../../lib/_tests/std/data/egraph_analysis_tests.hthr)
+watches `C ≠ D` in the graph above and checks the congruence step and
+both original givens.
+
+### Remaining work for milestone 2
 
 1. Prove that folding well-formed merge logs preserves the partition of
    `EGraph` and that every stored witness belongs to its class and comes
@@ -115,10 +181,8 @@ needed for offline dynamic connectivity.
    commutativity and associativity including agreement on failure for
    order-independent analyses. Prove invariance under changes of merge
    order for those clients. Keep ordered policies usable.
-3. Add a trailed disequality table keyed by incident class. On a proposed
-   link, inspect affected constraints and return a violated disequality
-   plus paths to both endpoints and the proposed bridge. Test rejection
-   without a write, commit inside a branch, then rollback and id reuse.
+
+## Next milestones
 
 ### 3 · Grind proof replay
 

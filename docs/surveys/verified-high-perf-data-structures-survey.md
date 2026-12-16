@@ -310,6 +310,13 @@ preserves the full state. The [design and milestones](../library/annotated-union
 follow an actual `EGraph` constructor clash through congruence closure
 and explanation, with Grind proof replay as the next integration target.
 
+[`DiseqUnionFind<J, D>`](../../lib/std/data/diseq_union_find.hthr)
+stores incident disequalities at both endpoint classes. Before merging it
+scans one row, checking both orientations. A rejected equality leaves
+the state intact and returns the violated disequality plus an oriented
+proof path through the proposed edge. The [EGraph adapter](../../lib/std/data/egraph_diseq.hthr)
+checks a full merge log or a speculative suffix against these constraints.
+
 The optional [Kruskal path index](../../lib/std/algo/kruskal_paths.hthr)
 uses the unannotated proof forest with edge weights as reasons. It agrees
 with `UnionFind.connected_total` on all ids and returns oriented paths
