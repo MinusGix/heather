@@ -13,6 +13,8 @@
 //!   Merkle dependency hashes and static name/registry fingerprint still match.
 //! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
 //!   for [`DemandDeclProvider`], which decodes only requested source slices.
+//! - Proof edit hint (`mod-<hash>.proof`): one bounded source version and
+//!   checksum of a full exact base for ordered single-proof replay.
 
 mod edit_runs;
 mod exact_edit;
@@ -188,6 +190,10 @@ impl PsiHashIndex {
     /// with the old body can otherwise stand in for an edited (or still
     /// undemanded) function, silently changing the theorem being checked.
     pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
+        self.find_at(slot, slot.old_abs)
+    }
+
+    fn find_at(&self, slot: &DepSlot, preferred: usize) -> Option<usize> {
         let (named, anonymous) = if slot.observe_body {
             (&self.by_key_and_hash, &self.by_hash)
         } else {
@@ -199,12 +205,12 @@ impl PsiHashIndex {
                 // Identical anonymous bindings can occur several times.
                 // Collapsing their positions changes references inside an
                 // opened proof, even during an exact replay. Prefer the
-                // original position only when it is still a valid match.
-                if let Some(id) = self.replay_hashes.get(slot.old_abs)
+                // producer's position only when it is still a valid match.
+                if let Some(id) = self.replay_hashes.get(preferred)
                     && id.anonymous
                     && (if slot.observe_body { id.full } else { id.opaque }) == Some(slot.hash)
                 {
-                    return Some(slot.old_abs);
+                    return Some(preferred);
                 }
                 anonymous.get(&slot.hash)
             }
@@ -560,6 +566,7 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
         self.publish_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
+            .map(|_| ())
     }
 
     fn publish_records(
@@ -570,7 +577,7 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
         loaded: &BTreeMap<String, Option<ModuleRecords>>,
         exact: Option<SccCacheKey>,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<Option<exact_edit::Base>> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
 
@@ -638,7 +645,7 @@ impl DeclRecordCache {
                 .push((rec, slots));
         }
         if by_mod.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         std::fs::create_dir_all(&self.dir)?;
         for (mod_name, incoming) in by_mod {
@@ -668,7 +675,7 @@ impl DeclRecordCache {
                 let _ = std::fs::remove_file(patch);
             }
         }
-        Ok(())
+        Ok(full)
     }
 
     fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
@@ -789,9 +796,18 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         let &(b_idx, rec_idx) = self.index.get(&(module, source_slice))?;
         let bundle = self.bundles[b_idx];
         let rec = &bundle.records[rec_idx];
-        let dep_map = validate_record(elab, self.psi_index, rec, &bundle.dep_slots[rec_idx])?;
+        let dep_map = validate_record(elab, self.psi_index, rec, &bundle.dep_slots[rec_idx], None)?;
         Some((rec, dep_map))
     }
+}
+
+struct ProofEdit {
+    base: exact_edit::Base,
+    bundle: LoadedSccBundle,
+    changed: usize,
+    shift: isize,
+    // Positions of successfully replayed producers displaced by new demands.
+    moved: BTreeMap<usize, usize>,
 }
 
 /// Demand checks can see the whole import graph but usually touch few
@@ -799,6 +815,8 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
 /// for the duration of this check only.
 pub struct DemandDeclProvider<'a> {
     cache: &'a DeclRecordCache,
+    proof_edit: Option<ProofEdit>,
+    proof_source: Option<(&'a str, &'a str)>,
     freshness: ImageFreshness,
     psi_index: PsiHashIndex,
     loaded: BTreeMap<String, Option<ModuleRecords>>,
@@ -815,12 +833,45 @@ impl<'a> DemandDeclProvider<'a> {
     ) -> Self {
         Self {
             cache,
+            proof_edit: None,
+            proof_source: None,
             freshness,
             psi_index: PsiHashIndex::new(),
             loaded: BTreeMap::new(),
             skip_modules,
             skip_names,
         }
+    }
+
+    /// Keep one bounded source hint per target. It has no authority: the
+    /// caller parses both versions and derives the old exact key over the
+    /// *current* upstream world. Only a full exact snapshot can be a base.
+    pub fn prepare_proof_edit(
+        &mut self,
+        module: &'a str,
+        src: &'a str,
+        identify: impl FnOnce(&str, SccCacheKey) -> Option<(usize, isize)>,
+    ) -> Option<()> {
+        const LIMIT: usize = 4 << 20;
+        if src.len() > LIMIT || self.freshness != ImageFreshness::Exact
+            || !self.skip_modules.is_empty() || self.skip_names.is_some()
+        {
+            return None;
+        }
+        self.proof_source = Some((module, src));
+        let _load = stats::guard(Timer::DeclLoad);
+        let path = self.cache.module_path(module).with_extension("proof");
+        let hint = read_bounded(&path, LIMIT + 64)?;
+        let mut reader = Reader(&hint);
+        let base = exact_edit::Base::read(&mut reader)?;
+        let (start, shift) = identify(std::str::from_utf8(reader.0).ok()?, base.key)?;
+        let bytes = read_bounded(&self.cache.exact_path(base.key), self.cache.limits.max_bytes)?;
+        if !bytes.ends_with(&base.checksum) { return None; }
+        let bundle = decode_bundle(&bytes, self.cache.limits)?;
+        if bundle.semantics != SemanticsIdentity::current() { return None; }
+        let changed = bundle.records.iter().position(|r| r.module == module && r.span_start == start)?;
+        self.proof_edit = Some(ProofEdit { base, bundle, changed, shift, moved: BTreeMap::new() });
+        Some(())
     }
 
     /// Reuse the decoded files for a second pass over the same sources.
@@ -837,13 +888,66 @@ impl<'a> DemandDeclProvider<'a> {
         replace_modules: &[&str],
         exact: Option<SccCacheKey>,
     ) {
-        let _ = self.cache.publish_records(
+        // A compact edit already refers to the original full snapshot.
+        // Leave its independent module stores in place for other clients.
+        if let (Some(edit), Some(key)) = (&self.proof_edit, exact) {
+            let _store = stats::guard(Timer::DeclStore);
+            self.psi_index.sync(elab);
+            if let Some(slots) = compute_dep_slots(&outcome.records, elab, &self.psi_index)
+                && let Some(bytes) = exact_edit::encode_proof(self.cache, key, edit, outcome, &slots)
+                && write_atomic(&self.cache.exact_path(key), &bytes).is_ok()
+            {
+                return;
+            }
+        }
+        let Ok(Some(base)) = self.cache.publish_records(
             outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, exact,
-        );
+        ) else { return };
+        if let Some((module, src)) = self.proof_source {
+            let n = outcome.records.iter().filter(|r| r.module == module).count();
+            // Tiny clients stay lazy. Target-dominated snapshots already
+            // have a compact base in their per-module directory.
+            if n >= exact_edit::MIN_RECORDS && outcome.records.len() - n > n / 4 {
+                let path = self.cache.module_path(module).with_extension("proof");
+                let mut bytes = Vec::with_capacity(src.len() + 64);
+                base.write(&mut bytes);
+                bytes.extend_from_slice(src.as_bytes());
+                let _ = write_atomic(&path, &bytes);
+            }
+        }
     }
 }
 
 impl DeclReplayProvider for DemandDeclProvider<'_> {
+    fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> {
+        let edit = self.proof_edit.as_ref()?;
+        Some((&edit.bundle.records, edit.changed, edit.shift))
+    }
+
+    fn lookup_ordered(
+        &mut self,
+        elab: &Elaborator,
+        ordinal: usize,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        let _validate = stats::guard(Timer::DeclValidate);
+        let edit = self.proof_edit.as_mut()?;
+        let rec = edit.bundle.records.get(ordinal)?;
+        let deps = edit.bundle.dep_slots.get(ordinal)?;
+        if ordinal == 0 { edit.moved.clear(); }
+        let map = validate_record(elab, &mut self.psi_index, rec, deps, Some(&edit.moved))?;
+        // The driver only advances to a later ordinal if replay commits.
+        // A new prerequisite can shift the remaining anonymous bindings
+        // without changing any of their hashes.
+        let base = elab.psi().bindings.len();
+        if base != rec.base_psi_len {
+            for i in 0..rec.extension.len() {
+                edit.moved.insert(rec.base_psi_len.checked_add(i)?, base + i);
+            }
+        }
+        Some((rec, map))
+    }
+
     fn lookup(
         &mut self,
         elab: &Elaborator,
@@ -917,6 +1021,7 @@ fn validate_record(
     psi_index: &mut PsiHashIndex,
     rec: &DeclRecord,
     deps: &[DepSlot],
+    moved: Option<&BTreeMap<usize, usize>>,
 ) -> Option<BTreeMap<usize, usize>> {
     // Shadowing declarations and ambient registry additions invalidate replay.
     if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
@@ -925,7 +1030,8 @@ fn validate_record(
     psi_index.sync(elab);
     let mut dep_map = BTreeMap::new();
     for slot in deps {
-        dep_map.insert(slot.old_abs, psi_index.find_counterpart(slot)?);
+        let preferred = moved.and_then(|positions| positions.get(&slot.old_abs)).copied().unwrap_or(slot.old_abs);
+        dep_map.insert(slot.old_abs, psi_index.find_at(slot, preferred)?);
     }
     Some(dep_map)
 }
@@ -1234,6 +1340,10 @@ mod tests {
                 old_abs: 1, global_key: None, owner_hint: None, hash, observe_body,
             };
             assert_eq!(index.find_counterpart(&slot), Some(1));
+            slot.old_abs = 0;
+            assert_eq!(index.find_at(&slot, 1), Some(1));
+            assert_eq!(index.find_at(&slot, 2), Some(0)); // named
+            assert_eq!(index.find_at(&slot, 3), Some(0)); // absent
             slot.old_abs = 2; // now named
             assert_eq!(index.find_counterpart(&slot), Some(0));
             slot.old_abs = 3; // gone
