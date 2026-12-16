@@ -1,0 +1,96 @@
+// The encoder at the end of an escape has a byte or a scalar in hand.
+// The word-level emission then agrees with the literal grammar.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import bitvec;
+import bitvec_omega;
+import bv_decide;
+import solver_auto_path;
+import utf8;
+import utf8_words;
+import lexer_escape_state;
+import lexer_escape_range;
+import lexer_literal;
+import lexer_quoted_emit;
+
+theorem utf8_emission(x: u64, bound: x < ESCAPE_ERROR):
+    byte_words(utf8::encode_width(utf8::width_of(x.toNat()), x.toNat())) = emission(x, 0) {
+    let n = x.toNat();
+    match one: x.unsigned_lt_bit(128) {
+        True => {
+            let hi: (x < 128) = x.lt_of_unsigned_lt_bit(128, one);
+            let w = utf8::width_of_bounds(W1, n, (n + 1).leb_complete(128, hi));
+            let raw: (0u64.eq_bit(1) || x.unsigned_lt_bit(128) = True) = one;
+            rewrite w, by auto_path(emission(x, 0)); ascii_word(x, hi)
+        },
+        False => {
+            let raw: (0u64.eq_bit(1) || x.unsigned_lt_bit(128) = False) = one;
+            match two: x.unsigned_lt_bit(2048) {
+                True => {
+                    let lo: (128 <= n) = x.ge_of_unsigned_lt_bit_false(128, one);
+                    let hi: (x < 2048) = x.lt_of_unsigned_lt_bit(2048, two);
+                    let w = utf8::width_of_bounds(W2, n, And(Nat::leb_complete(128, n, lo), (n + 1).leb_complete(2048, hi)));
+                    rewrite w, by auto_path(emission(x, 0)); two_words(x, hi)
+                },
+                False => match three: x.unsigned_lt_bit(65536) {
+                    True => {
+                        let lo: (2048 <= n) = x.ge_of_unsigned_lt_bit_false(2048, two);
+                        let hi: (x < 65536) = x.lt_of_unsigned_lt_bit(65536, three);
+                        let w = utf8::width_of_bounds(W3, n, And(Nat::leb_complete(2048, n, lo), (n + 1).leb_complete(65536, hi)));
+                        rewrite w, by auto_path(emission(x, 0)); three_words(x, hi)
+                    },
+                    False => {
+                        let lo: (65536 <= n) = x.ge_of_unsigned_lt_bit_false(65536, three);
+                        let w = utf8::width_of_bounds(W4, n, Nat::leb_complete(65536, n, lo));
+                        rewrite w, by auto_path(emission(x, 0)); four_words(x, bv_omega)
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem text_scalar(x: u64, low: x < ESCAPE_ERROR, valid: valid_result(False, x) = True): scalar(x.toNat()) {
+    let n = x.toNat();
+    let upper: (n + 1 <= 0x110000) = low;
+    let gap: (x < 0xd800 ∨ 0xe000 <= x) = by bv_decide();
+    let ok: ((n + 1).leb(0x110000) && !(Nat::leb(0xd800, n) && (n + 1).leb(0xe000)) = True) = {
+        rewrite Nat::leb_true(n + 1, 0x110000, upper);
+        match gap {
+            Inl(h) => { rewrite Nat::leb_false(0xd800, n, h); refl },
+            Inr(h) => {
+                rewrite Nat::leb_true(0xd800, n, bv_omega), Nat::leb_false(n + 1, 0xe000, omega); refl
+            },
+        }
+    };
+    Bool::is_true_of_eq(ok)
+}
+
+theorem escape_emits(bytes: Bool, x: u64, low: x < ESCAPE_ERROR, valid: valid_result(bytes, x) = True):
+    ∃ part: List<u8>, escaped_bytes(bytes, x.toNat()) = Some(part) ∧
+        byte_words(part) = emission(x, escape_mode(bytes)) {
+    match bytes {
+        True => {
+            let small: (x < 256) = by bv_decide();
+            let ok = x.toNat().leb_true(255, omega);
+            let eq: ((if x.toNat().leb(255) { Some<List<u8>>([BitVec::ofNat(x.toNat())]) } else { None }) =
+                Some([BitVec::ofNat(x.toNat())])) = { rewrite ok; refl };
+            Exists([BitVec::ofNat(x.toNat())], And(eq, cong_fn(λ (y: u64) => [y], byte_from_word(x, small))))
+        },
+        False => {
+            let n = x.toNat();
+            let good = text_scalar(x, low, valid);
+            let eq: ((match is_scalar(n).is_true_dec() {
+                Inl(h) => Some(utf8::encode_char(Char(n, h))),
+                Inr(_) => None,
+            }) = Some(utf8::encode_width(utf8::width_of(n), n))) = {
+                rewrite is_true_dec_yes(is_scalar(n), good); refl
+            };
+            Exists(utf8::encode_width(utf8::width_of(n), n), And(eq, utf8_emission(x, low)))
+        },
+    }
+}

@@ -1,0 +1,76 @@
+// What the escape machine may return. Byte escapes never enter the
+// Unicode states. In text mode only completed values need be scalars.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_omega;
+import lexer_escape_state;
+
+fn byte_state(s: u64) → Bool {
+    s.eq_bit(1) || s.eq_bit(HEX_HIGH) || (s - HEX_LOW_BASE).unsigned_lt_bit(16)
+}
+
+fn active_escape(bytes: Bool, s: u64) → Bool {
+    !s.eq_bit(QUOTED_PLAIN) && !s.eq_bit(QUOTED_SLASH) && (!bytes || byte_state(s))
+}
+
+fn valid_result(bytes: Bool, x: u64) → Bool {
+    (!bytes || x.unsigned_lt_bit(256)) &&
+        (x.unsigned_lt_bit(0xd800) || !x.unsigned_lt_bit(0xe000))
+}
+
+record SafeStep(bytes: Bool, x: u64) {
+    value: x < ESCAPE_ERROR → valid_result(bytes, x) = True,
+    pending: ESCAPE_ERROR < x → active_escape(bytes, x) = True,
+}
+
+theorem outside_quotes(bytes: Bool, x: u64, active: active_escape(bytes, x) = True):
+    x.eq_bit(QUOTED_PLAIN) = False ∧ x.eq_bit(QUOTED_SLASH) = False {
+    let tests: (!x.eq_bit(QUOTED_PLAIN) && !x.eq_bit(QUOTED_SLASH) && (!bytes || byte_state(x)) = True) = active;
+    let both = Bool::and_true_split(Bool::and_true_split(tests).left);
+    And(Bool::not_true_split(both.left), Bool::not_true_split(both.right))
+}
+
+theorem text_only(bytes: Bool, x: u64, active: active_escape(bytes, x) = True,
+    no: x.eq_bit(1) || x.eq_bit(HEX_HIGH) || (x - HEX_LOW_BASE).unsigned_lt_bit(16) = False): bytes = False {
+    let tests: (!x.eq_bit(QUOTED_PLAIN) && !x.eq_bit(QUOTED_SLASH) && (!bytes || byte_state(x)) = True) = active;
+    match Bool::or_true_split(Bool::and_true_split(tests).right) {
+        Inl(h) => Bool::not_true_split(h),
+        Inr(h) => absurd(trans(sym(h), no)),
+    }
+}
+
+theorem safe_small(bytes: Bool, x: u64, low: x < 256): SafeStep(bytes, x) {
+    let h: (x.unsigned_lt_bit(256) = True) = x.unsigned_lt_bit_true(256, low);
+    let ok: (x.unsigned_lt_bit(0xd800) = True) = bv_omega;
+    let valid: ((!bytes || x.unsigned_lt_bit(256)) && (x.unsigned_lt_bit(0xd800) || !x.unsigned_lt_bit(0xe000)) = True) =
+        { rewrite h, ok; match bytes { True => refl, False => refl } };
+    SafeStep(λ _ => valid, λ high => false_elim(omega))
+}
+
+theorem safe_error(bytes: Bool): SafeStep(bytes, ESCAPE_ERROR) {
+    SafeStep(λ low => false_elim(omega), λ high => false_elim(omega))
+}
+
+theorem safe_scalar(x: u64, gap: x.unsigned_lt_bit(0xd800) || !x.unsigned_lt_bit(0xe000) = True, low: x < ESCAPE_ERROR):
+    SafeStep(False, x) {
+    SafeStep(λ _ => gap, λ high => false_elim(omega))
+}
+
+theorem safe_wait(bytes: Bool, x: u64, high: ESCAPE_ERROR < x, live: active_escape(bytes, x) = True):
+    SafeStep(bytes, x) {
+    SafeStep(λ low => false_elim(omega), λ _ => live)
+}
+
+theorem wait_hex(bytes: Bool, d: u64, ok: d.unsigned_lt_bit(16) = True): SafeStep(bytes, HEX_LOW_BASE + d) {
+    let x = HEX_LOW_BASE + d;
+    let far: (!x.eq_bit(QUOTED_PLAIN) && !x.eq_bit(QUOTED_SLASH) = True) = bv_omega;
+    let yes: ((x - HEX_LOW_BASE).unsigned_lt_bit(16) = True) = bv_omega;
+    let is_byte: (x.eq_bit(1) || x.eq_bit(HEX_HIGH) || (x - HEX_LOW_BASE).unsigned_lt_bit(16) = True) = bv_omega;
+    let live: (!x.eq_bit(QUOTED_PLAIN) && !x.eq_bit(QUOTED_SLASH) && (!bytes || byte_state(x)) = True) = {
+        let valid: (byte_state(x) = True) = is_byte;
+        rewrite far, valid; match bytes { True => refl, False => refl }
+    };
+    safe_wait(bytes, x, bv_omega, live)
+}

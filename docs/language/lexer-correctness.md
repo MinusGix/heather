@@ -63,6 +63,20 @@ because the next byte may introduce a radix prefix. The [path tactic](../../lib/
 computes closed dispatch guards and uses local evidence for the symbolic
 digit tests. Its proof terms pass through the ordinary kernel.
 
+[The radix library](../../lib/std/num/radix_read.hthr) separates the
+positional value from the spelling rules. `radix_fold` evaluates a
+validated sequence from a starting value, with a caller-supplied digit
+function and separator predicate. Hexadecimal escapes and decimal
+exponents use this same fold. `radix_append` lets a proof split at any
+boundary. `radix_grows` explains why a Unicode escape can stop once
+its value exceeds the scalar limit, even with more digits to come.
+
+For raw digit sequences, `read_radix` checks the base, nonemptiness and
+every digit. Its caller maps invalid symbols to a value at least as large
+as the base. `read_radix_bound` proves that the value of a successful
+read of `k` digits fits below `base^k`. This reader has no separator
+syntax. Each language that accepts separators must supply its own grammar.
+
 ### Two distinct exponent limits
 
 The [reader](../../lib/lang/lexer/lexer_numeral.hthr) checks the magnitude
@@ -237,17 +251,96 @@ The owned routines still use words at the machine boundary.
 Distinguishing the first digit from an accumulated zero explains why
 `\u{}` fails and `\u{0}` succeeds.
 
-### Target for the linked reader
+### From a grammar derivation to a mutable buffer
 
-The next theorem should quantify over every byte interior in a correctly
-sized buffer, either mode and either delimiter. Success with length
-`k + 1` should be equivalent to a derivation emitting the first `k`
-output words, interpreted as bytes. Zero should be equivalent to the
-absence of a derivation. At each unit boundary the buffer prefix should
-contain the bytes emitted so far and the unread suffix should equal the
-original suffix. Bytes between the write and read cursors can be ignored.
-The prefix bound supplies cursor order. Proving what the writes do still
-requires a simulation of `quoted_step`, `quoted_emit` and the loop.
+[The entry theorem](../../lib/lang/lexer/lexer_quoted_pin.hthr) starts
+with the reflected call on one word per interior byte. It gives one
+result containing both the return word and the mutated buffer. For any
+interior with `input.len() + 1 < 2^64`, either mode and any delimiter,
+the [agreement theorems](../../lib/lang/lexer/lexer_quoted_agreement.hthr)
+give three views of the same result.
+
+| Theorem | Guarantee |
+| --- | --- |
+| `quoted_iff` | Returning `out.len() + 1` and writing the exact zero-extended bytes of `out` into the prefix is equivalent to a derivation of `out`. |
+| `quoted_zero_iff` | The return word is zero exactly when no output can be derived. |
+| `quoted_agrees` | Reading the result back as optional bytes gives `literal_bytes` on the original input. |
+
+The extra position matters. If a buffer had exactly 2⁶⁴ − 1 ordinary
+bytes, adding one to the output count would wrap to zero. The loop
+invariant itself needs only a representable input length. The stronger
+bound enters when interpreting the success tag. No theorem constrains
+the scratch contents on failure.
+
+For example, start with the interior `a\u{3bb}z`. After copying `a`,
+both cursors are at 1. The escape consumes seven bytes and emits two.
+At the next unit boundary the write cursor is at 3, the read cursor is
+at 8 and the unread byte is still `z`. The five intervening words can
+contain anything. After copying `z` the function returns 5.
+
+The proof has four reusable parts.
+
+1. [Compact](../../lib/std/data/list_compact.hthr) records the emitted
+   prefix, the unread suffix and the order of the cursors. Its write
+   lemma reduces adjacent updates to one list-window replacement.
+2. [UTF-8 word lemmas](../../lib/std/text/utf8_words.hthr) connect
+   arithmetic on words to the payload slices of the UTF-8 encoder.
+   [Emitter agreement](../../lib/lang/lexer/lexer_quoted_emit.hthr)
+   handles the actual stores at an arbitrary offset.
+3. [Escape preservation](../../lib/lang/lexer/lexer_escape_preservation.hthr)
+   shows that a completed value is legal for its mode and that a pending
+   result can continue. [The escape simulation](../../lib/lang/lexer/lexer_quoted_escape.hthr)
+   advances without writing until the last transition. At that point
+   [unit agreement](../../lib/lang/lexer/lexer_quoted_unit.hthr) uses
+   `escaped_fits` to justify the entire write.
+4. [ChunkSimulation](../../lib/std/parser/chunk_simulation.hthr) lifts
+   the single-unit and EOF cases to the whole parser. Its induction
+   handles both rejection and success, including a refusal after an
+   arbitrary successful prefix.
+
+### Which proofs can disappear?
+
+The arithmetic of a cursor, the effect of consecutive stores and the
+recursion over earlier units are common to many decoders. The library
+lemmas above let a client supply a local rule and reuse those arguments.
+The lexer still chooses the meaning of a backslash, a delimiter and an
+invalid scalar.
+
+One place to push this further is choice between units. For example,
+[the literal reader](../../lib/lang/lexer/lexer_literal.hthr) dispatches
+on whether the first byte is a backslash. A reusable guarded choice
+could take a predicate on the first input and two readers with their
+`Implements` proofs. Define the combined rule by the same two disjoint
+cases. One split on the predicate then transfers progress, exactness and,
+when both branches have it, `Nonexpanding`. This preserves a useful
+distinction from backtracking choice. Once a backslash selects the
+escape branch, an incomplete escape must fail. It cannot be retried as
+ordinary text. A client could use the combined proofs directly and
+keep its own inductive rule for describing the language.
+
+The path tactic now accepts several matching facts when they give the
+same Boolean verdict. This occurs after matching a word comparison and
+deriving a numeric bound from it. Conflicting witnesses still produce a
+diagnostic. The [tests](../../lib/_tests/std/tactic/solver_path_tests.hthr)
+include two agreeing witnesses followed by a contradiction.
+
+Two improvements would remove much of the remaining case analysis.
+
+- Have an opt-in variant of [auto_path](../../lib/std/tactic/solver_auto_path.hthr)
+  expose one undecided guard as a pair of subgoals
+  and resume with the corresponding equations. Stop at a helper with an
+  applicable contract. This would shorten the escape-state proof without
+  asking a bit-vector solver to check the entire machine in one term.
+- Teach the [frame automation](../../lib/std/tactic/solver_frame.hthr) to recognize consecutive stores at
+  `w`, `w + 1`, … and apply the list-window and compaction laws. Emit
+  explicit obligations for non-wrapping offsets and cursor order. The
+  client should only need to identify the emitted bytes and prove that
+  they fit.
+
+Both changes can produce ordinary terms for the kernel to check. Neither
+requires a lexer-specific generator.
+
+### Whole-stream target
 
 For the full lexer, the analogous target is one relation for a source
 and its outcome. Its success case should derive a maximal token and
@@ -278,9 +371,9 @@ refuses. This target remains open.
 
 ## Remaining checks
 
-1. Prove that in-place writes preserve the unread suffix and that every
-   successful output prefix agrees with `literal_bytes`. The source pin
-   alone relates native code to the owned loop.
+1. Compose the token, payload and first-failure theorems into the
+   whole-stream relation above. Include trivia, EOF and the delimiter
+   checks around quoted interiors.
 2. Relate each scanner refusal code and offset to the rendered span
    and message, including malformed and incomplete escapes.
 3. Before changing the default, measure linked and Rust lexing on the

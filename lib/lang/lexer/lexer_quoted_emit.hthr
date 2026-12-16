@@ -1,0 +1,62 @@
+// Specification of the in-place emitter at an arbitrary write cursor.
+import logic;
+import bool;
+import nat;
+import list;
+import list_window;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import solver_auto_path;
+import owned;
+import lexer_quoted;
+
+fn emission(x, mode: u64) → List<u64> {
+    if mode.eq_bit(1) || x.unsigned_lt_bit(128) { [x] }
+    else if x.unsigned_lt_bit(2048) { [192 + (x >> 6), 128 + (x & 63)] }
+    else if x.unsigned_lt_bit(65536) { [224 + (x >> 12), 128 + ((x >> 6) & 63), 128 + (x & 63)] }
+    else { [240 + (x >> 18), 128 + ((x >> 12) & 63), 128 + ((x >> 6) & 63), 128 + (x & 63)] }
+}
+
+theorem emit_words(buf: List<u64>, w, x, mode: u64):
+    (w.toNat() + emission(x, mode).len() < Nat::pow(2, 64)) →
+    quoted_emit(buf, w, x, mode) = Mutated(buf.update_from(w.toNat(), emission(x, mode)),
+        w + BitVec::ofNat(emission(x, mode).len())) {
+    match raw: mode.eq_bit(1) || x.unsigned_lt_bit(128) {
+        True => {
+            rewrite by auto_path(emission(x, mode));
+            λ _ => refl
+        },
+        False => match two: x.unsigned_lt_bit(2048) {
+            True => {
+                rewrite by auto_path(emission(x, mode));
+                λ h => {
+                    let fits: (w.toNat() + 2 < Nat::pow(2, 64)) = h;
+                    let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
+                    rewrite p; refl
+                }
+            },
+            False => match three: x.unsigned_lt_bit(65536) {
+                True => {
+                    rewrite by auto_path(emission(x, mode));
+                    λ h => {
+                        let fits: (w.toNat() + 3 < Nat::pow(2, 64)) = h;
+                        let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
+                        let q: ((w + 2).toNat() = w.toNat() + 2) = bv_omega;
+                        rewrite p, q; refl
+                    }
+                },
+                False => {
+                    rewrite by auto_path(emission(x, mode));
+                    λ h => {
+                        let fits: (w.toNat() + 4 < Nat::pow(2, 64)) = h;
+                        let p: ((w + 1).toNat() = w.toNat() + 1) = bv_omega;
+                        let q: ((w + 2).toNat() = w.toNat() + 2) = bv_omega;
+                        let r: ((w + 3).toNat() = w.toNat() + 3) = bv_omega;
+                        rewrite p, q, r; refl
+                    }
+                },
+            },
+        },
+    }
+}

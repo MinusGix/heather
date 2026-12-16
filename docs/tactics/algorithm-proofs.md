@@ -285,7 +285,11 @@ tests. Across both theorems, four lists containing 14 entries disappear.
    either word comparison also accepts equality in the opposite direction.
    The [slot reader](../../lib/lang/lexer/lexer_slot_values.hthr) uses
    `n = limit` to decide both `limit < n` and `n == limit` at the final
-   decimal digit. Reject competing matches at the chosen priority.
+   decimal digit. When several matches have the chosen priority, compare
+   their Boolean answers by conversion. Keep the first proof if every
+   answer agrees and report the first conflicting pair otherwise. The
+   [UTF-8 emission proof](../../lib/lang/lexer/lexer_quoted_encoding.hthr)
+   uses a branch equation alongside the bound derived from it.
    If the entire guard lacks a fact, descend up to eight levels into
    `!`, `&&` and `||` in evaluation order. A false left conjunct or a
    true left disjunct finishes the guard immediately. An unknown left
@@ -300,7 +304,10 @@ tests. Across both theorems, four lists containing 14 entries disappear.
 3. Check each rewrite with the same `path_advance` as `follow_path`.
    Resume guard selection. Only try definitional equality for aliases
    once the coordinates are in place, to avoid unfolding the packed
-   byte test prematurely. An unresolved guard still fails.
+   byte test prematurely. If evidence and coordinates leave a guard
+   undecided, try computing its Boolean value directly. This handles
+   constant scanner-state dispatch before a symbolic digit test. An
+   unresolved guard still fails.
 
 The default budget is 256 requests, 16 driver iterations and one batch
 of up to eight coordinates. There is no search over orders or branches.

@@ -1,4 +1,11 @@
 import lexer_quoted;
+import logic;
+import bool;
+import list_words;
+import utf8_words;
+import lexer_escape_state;
+import lexer_literal_derivation;
+import lexer_quoted_pin;
 import list;
 import nat;
 import bitvec;
@@ -14,4 +21,15 @@ theorem quoted_exact(buf: List<u64>, n, mode, quote: u64, fits: buf.len() < Nat:
         { let y = lex_quoted(buf, n, mode, quote); [read_word(y.value), write_result(y.after)] }) {
     PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
         lex_quoted::pin(lex_quoted_PinInput(buf, n, mode, quote, fits)))
+}
+
+// Even after output has been written, absence of a derivation fixes
+// the reflected return value. Scratch contents on failure are private.
+theorem reflected_refusal(bytes: Bool, quote: u64, input: List<u8>, room: input.len() + 1 < Nat::pow(2, 64),
+    no: (out: List<u8>) → DecodesLiteral(bytes, quote, input, out) → False):
+    ∃ buf: List<u64>, leaf_world(lex_quoted::schema, owned::program_fns(lex_quoted::program), 0,
+        [write_result(byte_words(input)), read_word(byte_words(input).len_u64()), read_word(escape_mode(bytes)), read_word(quote)]) =
+        [read_word(0), write_result(buf)] {
+    let ⟨r, call, _, refused⟩ = quoted_entry(bytes, quote, input, room);
+    Exists(r.after, rewrite(refused.mpr(no), in := call))
 }

@@ -1,0 +1,89 @@
+// One grammar unit corresponds to one ordinary iteration or the full
+// sequence of transitions from a slash through its escape.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_omega;
+import utf8_words;
+import lexer_escape_state;
+import lexer_escape_range;
+import lexer_values;
+import lexer_literal;
+import lexer_literal_derivation;
+import lexer_quoted;
+import lexer_quoted_emit;
+import lexer_quoted_loop;
+import lexer_quoted_plain;
+import lexer_quoted_escape;
+
+fn UnitRun(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u64>,
+    ans: Option<Pair<List<u8>, List<u64>>>) → Type {
+    match ans {
+        None => Refused(end),
+        Some(r) => Continue(n, bytes, q, end, pre, r.fst, r.snd),
+    }
+}
+
+theorem slash_run(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre, t: List<u64>, b: u64,
+    a: At(n, escape_mode(bytes), q, end, pre, Cons(b, t), QUOTED_PLAIN), small: Octets(t), slash: b.eq_bit(92) = True):
+    UnitRun(n, bytes, q, end, pre, read_escape(escape_mode(bytes), t).and_then(λ r =>
+        escaped_bytes(bytes, r.fst).map(λ part => Pair(part, r.snd)))) {
+    let mode = escape_mode(bytes);
+    let enter: (quoted_step(QUOTED_PLAIN, b, mode, q) = QUOTED_SLASH) = {
+        rewrite BitVec::eq_of_eq_bit(64, b, 92, slash); refl
+    };
+    let live: (active_escape(bytes, escape_mode(bytes)) = True) = match bytes { True => refl, False => refl };
+    let run = escape_run(n, bytes, q, end, pre, t, QUOTED_SLASH, mode, refl, refl, live, small,
+        a.pending(QUOTED_SLASH, enter, trivial));
+    match read: read_escape(escape_mode(bytes), t) {
+        None => rewrite(read, in := run),
+        Some(r) => match r {
+            Pair(value, rest) => {
+                let step: EscapeRun(n, bytes, q, end, pre, Some(Pair(value, rest))) = rewrite(read, in := run);
+                let ⟨part, emit, more⟩ = step;
+                let ok: (escaped_bytes(bytes, value) = Some(part)) = emit;
+                let fits = escaped_fits(bytes, value, t, rest, part, read, ok);
+                let left = a.frame.left;
+                let used = a.frame.used;
+                let order = a.frame.order;
+                let room: (pre.len() + part.len() + rest.len() <= n.toNat()) = omega;
+                let out: UnitRun(n, bytes, q, end, pre, escaped_bytes(bytes, value).map(λ p => Pair(p, rest))) =
+                    { rewrite ok; more(room) };
+                out
+            },
+        },
+    }
+}
+
+theorem unit_run(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre, t: List<u64>, b: u64,
+    a: At(n, escape_mode(bytes), q, end, pre, Cons(b, t), QUOTED_PLAIN), small: Octets(Cons(b, t))):
+    UnitRun(n, bytes, q, end, pre, literal_unit(bytes, q, b, t)) {
+    let mode = escape_mode(bytes);
+    let h: (b < 256) = small.left;
+    let tail: Octets(t) = small.right;
+    let step: UnitRun(n, bytes, q, end, pre, literal_case(bytes, b, t, b.eq_bit(92), forbidden_byte(bytes, q, b))) =
+        match slash: b.eq_bit(92) {
+            True => slash_run(n, bytes, q, end, pre, t, b, a, tail, slash),
+            False => {
+                let same = plain_step(bytes, b, q, h, slash);
+                match bad: forbidden_byte(bytes, q, b) {
+                    True => a.reject(rewrite(bad, in := same)),
+                    False => {
+                        let left = a.frame.left;
+                        let used = a.frame.used;
+                        let order = a.frame.order;
+                        let copy: (emission(b, 1) = byte_words([BitVec::ofNat(b.toNat())])) =
+                            cong_fn(λ (x: u64) => [x], sym(byte_from_word(b, h)));
+                        let room: (pre.len() + 1 + t.len() <= n.toNat()) = omega;
+                        And(tail, a.emit(b, 1, rewrite(bad, in := same), bv_omega, refl,
+                            byte_words([BitVec::ofNat(b.toNat())]), copy, room))
+                    },
+                }
+            },
+        };
+    step
+}

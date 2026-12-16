@@ -1,0 +1,181 @@
+// Connect the owned loop to the grammar. The answer keeps the exact
+// count word and the complete emitted prefix. Scratch words after that
+// prefix, and the buffer on failure, are deliberately unconstrained.
+import logic;
+import bool;
+import nat;
+import list;
+import list_words;
+import list_compact;
+import pair;
+import option;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import bitvec_resize;
+import utf8_words;
+import parser::chunk_simulation;
+import lexer_literal;
+import lexer_literal_derivation;
+import lexer_escape_state;
+import lexer_quoted;
+import lexer_quoted_loop;
+import lexer_quoted_escape;
+import lexer_quoted_unit;
+
+fn Ready(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u8>, src: List<u64>) → Type {
+    Octets(src) ∧ At(n, escape_mode(bytes), q, end, byte_words(pre), src, QUOTED_PLAIN)
+}
+
+fn Observed(end: lex_quoted::State, ans: Option<List<u8>>) → Type {
+    match ans {
+        None => Refused(end),
+        Some(out) => end.state.eq_bit(QUOTED_PLAIN) = True ∧ end.used.toNat() = out.len() ∧
+            end.buf.take(out.len()) = byte_words(out),
+    }
+}
+
+theorem ready_done(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u8>, ready: Ready(n, bytes, q, end, pre, [])):
+    Observed(end, Some(pre)) {
+    let a = ready.right;
+    let len: (byte_words(pre).len() = pre.len()) = pre.len_map(λ b => b.as_u64());
+    let used = trans(sym(a.frame.used), len);
+    let prefix: (a.buf.take(pre.len()) = byte_words(pre)) = { rewrite sym(used); a.frame.prefix };
+    let done: Observed(lex_quoted::State(a.buf, QUOTED_PLAIN, a.w), Some(pre)) = And(refl, And(used, prefix));
+    rewrite(sym(a.done()), in := done)
+}
+
+theorem ready_next(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u8>,
+    ans: Option<Pair<List<u8>, List<u64>>>, run: UnitRun(n, bytes, q, end, byte_words(pre), ans)):
+    ChunkNext<u64, u8>(λ ys xs => Ready(n, bytes, q, end, ys, xs), λ o => Observed(end, o), pre, ans) {
+    match ans {
+        None => run,
+        Some(r) => {
+            let eq: (byte_words(pre ++ r.fst) = byte_words(pre) ++ byte_words(r.fst)) =
+                pre.map_append(r.fst, λ b => b.as_u64());
+            let step: Continue(n, bytes, q, end, byte_words(pre), r.fst, r.snd) = run;
+            let same: At(n, escape_mode(bytes), q, end, byte_words(pre ++ r.fst), r.snd, QUOTED_PLAIN) =
+                { rewrite eq; step.right };
+            And(step.left, same)
+        },
+    }
+}
+
+theorem quoted_simulation(n: u64, bytes: Bool, q: u64, end: lex_quoted::State):
+    ChunkSimulation<u64, u8>(literal_reader(bytes, q), λ ys xs => Ready(n, bytes, q, end, ys, xs), λ o => Observed(end, o)) {
+    ChunkSimulation(λ pre ready => ready_done(n, bytes, q, end, pre, ready),
+        λ pre b tail ready => ready_next(n, bytes, q, end, pre, literal_unit(bytes, q, b, tail),
+            unit_run(n, bytes, q, end, byte_words(pre), tail, b, ready.right, ready.left)))
+}
+
+fn quoted_end(bytes: Bool, q: u64, input: List<u8>) → lex_quoted::State {
+    let buf = byte_words(input);
+    lex_quoted::run(buf.len_u64(), escape_mode(bytes), q, buf, QUOTED_PLAIN, 0, 0)
+}
+
+theorem quoted_loop_agrees(bytes: Bool, q: u64, input: List<u8>, fits: input.len() < Nat::pow(2, 64)):
+    Observed(quoted_end(bytes, q, input), literal_bytes(bytes, q, input)) {
+    let buf = byte_words(input);
+    let end = quoted_end(bytes, q, input);
+    let len: (buf.len() = input.len()) = input.len_map(λ b => b.as_u64());
+    let size = buf.len_u64_toNat(omega);
+    let frame: Compact<u64>(buf.len_u64().toNat(), buf, 0, 0, [], buf) = { rewrite size; Compact::start(buf) };
+    let start: Ready(buf.len_u64(), bytes, q, end, [], buf) = And(all_octets(input), At(buf, 0, 0, frame, refl));
+    simulate_chunks(literal_reader(bytes, q), λ ys xs => Ready(buf.len_u64(), bytes, q, end, ys, xs),
+        λ o => Observed(end, o), quoted_simulation(buf.len_u64(), bytes, q, end), buf, start)
+}
+
+fn quoted_call(bytes: Bool, q: u64, input: List<u8>) → Mutated<List<u64>, u64> {
+    let buf = byte_words(input);
+    lex_quoted(buf, buf.len_u64(), escape_mode(bytes), q)
+}
+
+fn Written(r: Mutated<List<u64>, u64>, out: List<u8>) → Type {
+    r.value.toNat() = out.len() + 1 ∧ r.after.take(out.len()) = byte_words(out)
+}
+
+// The extra position is the success tag. At exactly 2^64 - 1 ordinary
+// bytes, a word-sized count plus one would wrap to the refusal sentinel.
+theorem quoted_writes(bytes: Bool, q: u64, input, out: List<u8>, room: input.len() + 1 < Nat::pow(2, 64),
+    run: DecodesLiteral(bytes, q, input, out)): Written(quoted_call(bytes, q, input), out) {
+    let end = quoted_end(bytes, q, input);
+    let hit = literal_iff(bytes, q, input, out).mpr(run);
+    let bound = literal_fits(bytes, q, input, out, run);
+    let observed = rewrite(hit, in := quoted_loop_agrees(bytes, q, input, omega));
+    let ⟨ok, size, prefix⟩ = observed;
+    let final: (end.state.eq_bit(QUOTED_PLAIN) = True) = ok;
+    let count: (end.used.toNat() = out.len()) = size;
+    let tag: ((if end.state.eq_bit(QUOTED_PLAIN) { end.used + 1 } else { 0 }).toNat() = out.len() + 1) = {
+        let no_wrap: (end.used.toNat() + 1 < Nat::pow(2, 64)) = omega;
+        let inc: ((end.used + 1).toNat() = end.used.toNat() + 1) = BitVec::toNat_add_of_lt(64, end.used, 1, no_wrap);
+        rewrite final, inc, count; refl
+    };
+    And(tag, prefix)
+}
+
+theorem quoted_refusal(bytes: Bool, q: u64, input: List<u8>, fits: input.len() < Nat::pow(2, 64),
+    bad: literal_bytes(bytes, q, input) = None): quoted_call(bytes, q, input).value = 0 {
+    let end = quoted_end(bytes, q, input);
+    let failed: (end.state.eq_bit(QUOTED_PLAIN) = False) = rewrite(bad, in := quoted_loop_agrees(bytes, q, input, fits));
+    let tag: ((if end.state.eq_bit(QUOTED_PLAIN) { end.used + 1 } else { 0 }) = 0) = { rewrite failed; refl };
+    tag
+}
+
+fn unpack(r: Mutated<List<u64>, u64>) → Option<List<u8>> {
+    if r.value.eq_bit(0) { None }
+    else { Some(r.after.take(r.value.toNat() - 1).map(λ w => BitVec::ofNat(w.toNat()))) }
+}
+
+theorem unpack_words(out: List<u8>): byte_words(out).map(λ w => BitVec::ofNat(w.toNat(), n := 8)) = out {
+    match out {
+        Nil => refl,
+        Cons(b, tail) => {
+            let same: (b.as_u64().toNat() = b.toNat()) = BitVec::resize_toNat(8, 64, trivial, b);
+            let one: (BitVec::ofNat(b.as_u64().toNat(), n := 8) = b) = { rewrite same; BitVec::ofNat_toNat(8, b) };
+            List::cons_eq(byte_words(tail).map(λ w => BitVec::ofNat(w.toNat(), n := 8)), tail,
+                BitVec::ofNat(b.as_u64().toNat()), b, one, unpack_words(tail))
+        },
+    }
+}
+
+theorem unpack_written(r: Mutated<List<u64>, u64>, out: List<u8>, wrote: Written(r, out)): unpack(r) = Some(out) {
+    let ⟨count, prefix⟩ = wrote;
+    let yes: (r.value.eq_bit(0) = False) = bv_omega;
+    let size: (r.value.toNat() - 1 = out.len()) = omega;
+    let eq: ((if r.value.eq_bit(0) { None } else { Some(r.after.take(r.value.toNat() - 1).map(λ w =>
+        BitVec::ofNat(w.toNat(), n := 8))) }) = Some(out)) = {
+        rewrite yes, size, prefix, unpack_words(out); refl
+    };
+    eq
+}
+
+theorem quoted_agrees(bytes: Bool, q: u64, input: List<u8>, room: input.len() + 1 < Nat::pow(2, 64)):
+    unpack(quoted_call(bytes, q, input)) = literal_bytes(bytes, q, input) {
+    match ans: literal_bytes(bytes, q, input) {
+        Some(out) => unpack_written(quoted_call(bytes, q, input), out,
+            quoted_writes(bytes, q, input, out, room, literal_iff(bytes, q, input, out).mp(ans))),
+        None => {
+            let r = quoted_call(bytes, q, input);
+            let bad = quoted_refusal(bytes, q, input, omega, ans);
+            let eq: ((if r.value.eq_bit(0) { None } else { Some(r.after.take(r.value.toNat() - 1).map(λ w =>
+                BitVec::ofNat(w.toNat(), n := 8))) }) = None) = { rewrite bad; refl };
+            eq
+        },
+    }
+}
+
+theorem quoted_iff(bytes: Bool, q: u64, input, out: List<u8>, room: input.len() + 1 < Nat::pow(2, 64)):
+    Written(quoted_call(bytes, q, input), out) ↔ DecodesLiteral(bytes, q, input, out) {
+    Iff(mp := λ wrote => literal_iff(bytes, q, input, out).mp(trans(sym(quoted_agrees(bytes, q, input, room)),
+        unpack_written(quoted_call(bytes, q, input), out, wrote))),
+        mpr := λ run => quoted_writes(bytes, q, input, out, room, run))
+}
+
+theorem quoted_zero_iff(bytes: Bool, q: u64, input: List<u8>, room: input.len() + 1 < Nat::pow(2, 64)):
+    quoted_call(bytes, q, input).value = 0 ↔ ((out: List<u8>) → DecodesLiteral(bytes, q, input, out) → False) {
+    Iff(mp := λ zero out run => {
+        let count = quoted_writes(bytes, q, input, out, room, run).left;
+        let bad: (0 = out.len() + 1) = rewrite(zero, in := count);
+        absurd(bad)
+    }, mpr := λ none => quoted_refusal(bytes, q, input, omega, literal_refused(bytes, q, input).mpr(none)))
+}

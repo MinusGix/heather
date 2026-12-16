@@ -1,0 +1,125 @@
+// Simulation from the byte after a slash to the end of one escape.
+// No output is written until the terminal transition. On success the
+// caller discharges the room premise using the grammar of the whole unit.
+import logic;
+import bool;
+import nat;
+import list;
+import pair;
+import option;
+import bitvec;
+import bitvec_omega;
+import bitvec_resize;
+import solver_auto_path;
+import utf8_words;
+import lexer_quoted;
+import lexer_quoted_loop;
+import lexer_quoted_encoding;
+import lexer_escape;
+import lexer_escape_state;
+import lexer_escape_range;
+import lexer_escape_preservation;
+import lexer_values;
+import lexer_literal;
+
+fn Octets(src: List<u64>) → Type {
+    match src { Nil => True, Cons(b, t) => b < 256 ∧ Octets(t) }
+}
+
+theorem all_octets(xs: List<u8>): Octets(byte_words(xs)) {
+    match xs {
+        Nil => trivial,
+        Cons(b, t) => {
+            let same: (b.as_u64().toNat() = b.toNat()) = BitVec::resize_toNat(8, 64, trivial, b);
+            let h: (b.as_u64() < 256) = bv_omega;
+            And(h, all_octets(t))
+        },
+    }
+}
+
+fn Refused(end: lex_quoted::State) → Type { end.state.eq_bit(QUOTED_PLAIN) = False }
+
+theorem At::reject({n, mode, q: u64}, {end: lex_quoted::State}, {pre, t: List<u64>}, {s, b: u64},
+    self a: At(n, mode, q, end, pre, Cons(b, t), s), bad: quoted_step(s, b, mode, q) = ESCAPE_ERROR):
+    Refused(end) {
+    let eq: (end = lex_quoted::State(a.buf, ESCAPE_ERROR, a.w)) = a.step(ESCAPE_ERROR, bad);
+    let failed: (end.state.eq_bit(QUOTED_PLAIN) = False) = { rewrite eq; refl };
+    failed
+}
+
+fn Continue(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u64>, part: List<u8>, rest: List<u64>) → Type {
+    Octets(rest) ∧ At(n, escape_mode(bytes), q, end, pre ++ byte_words(part), rest, QUOTED_PLAIN)
+}
+
+fn EscapeRun(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre: List<u64>, ans: Option<Pair<Nat, List<u64>>>) → Type {
+    match ans {
+        None => Refused(end),
+        Some(r) => ∃ part: List<u8>, escaped_bytes(bytes, r.fst) = Some(part) ∧
+            (pre.len() + part.len() + r.snd.len() <= n.toNat() → Continue(n, bytes, q, end, pre, part, r.snd)),
+    }
+}
+
+fn escape_key(s, mode: u64) → u64 { if s.eq_bit(QUOTED_SLASH) { mode } else { s } }
+
+theorem next_escape(s, b, mode, q: u64, not_plain: s.eq_bit(QUOTED_PLAIN) = False):
+    quoted_step(s, b, mode, q) = lex_escape_step(escape_key(s, mode), b) {
+    let eq: ((if s.eq_bit(QUOTED_PLAIN) {
+        if b.eq_bit(92) { QUOTED_SLASH }
+        else if b.eq_bit(q) { ESCAPE_ERROR }
+        else if b.eq_bit(10) { ESCAPE_ERROR }
+        else if mode.eq_bit(1) && 127u64.unsigned_lt_bit(b) { ESCAPE_ERROR }
+        else { b }
+    } else if s.eq_bit(QUOTED_SLASH) { lex_escape_step(mode, b) } else { lex_escape_step(s, b) }) =
+        lex_escape_step(if s.eq_bit(QUOTED_SLASH) { mode } else { s }, b)) = {
+        rewrite not_plain;
+        match s.eq_bit(QUOTED_SLASH) { True => refl, False => refl }
+    };
+    eq
+}
+
+theorem escape_run(n: u64, bytes: Bool, q: u64, end: lex_quoted::State, pre, src: List<u64>):
+    (s, key: u64) → s.eq_bit(QUOTED_PLAIN) = False → escape_key(s, escape_mode(bytes)) = key →
+    active_escape(bytes, key) = True → Octets(src) → At(n, escape_mode(bytes), q, end, pre, src, s) →
+    EscapeRun(n, bytes, q, end, pre, read_escape(key, src)) {
+    let mode = escape_mode(bytes);
+    match src {
+        Nil => λ s key not_plain _ _ _ a => {
+            let eq: (end.state.eq_bit(QUOTED_PLAIN) = False) = { rewrite a.done(); not_plain };
+            eq
+        },
+        Cons(b, t) => λ s key not_plain same active small a => {
+            let x = lex_escape_step(key, b);
+            let next: (quoted_step(s, b, mode, q) = x) = rewrite(same, in := next_escape(s, b, mode, q, not_plain));
+            let safe = escape_range(bytes, key, b, active);
+            match x.toNat().le_dec(ESCAPE_ERROR.toNat()) {
+                Inl(le) => match stop: x.eq_bit(ESCAPE_ERROR) {
+                    True => {
+                        let bad = BitVec::eq_of_eq_bit(64, x, ESCAPE_ERROR, stop);
+                        rewrite read_bad(key, b, t, bad);
+                        a.reject(trans(next, bad))
+                    },
+                    False => {
+                        let low: (x < ESCAPE_ERROR) = bv_omega;
+                        let ⟨part, emits, eq⟩ = escape_emits(bytes, x, low, safe.value(low));
+                        let how: ((if s.eq_bit(QUOTED_PLAIN) { 1u64 } else { mode }) = mode) = { rewrite not_plain; refl };
+                        let tail: Octets(t) = small.right;
+                        rewrite read_done(key, b, x, t, refl, low);
+                        Exists(part, And(emits, λ room => {
+                            let len: (byte_words(part).len() = part.len()) = part.len_map(λ c => c.as_u64());
+                            let enough: (pre.len() + byte_words(part).len() + t.len() <= n.toNat()) = { rewrite len; room };
+                            And(tail, a.emit(x, mode, next, low, how, byte_words(part), sym(eq), enough))
+                        }))
+                    },
+                },
+                Inr(gt) => {
+                    let high: (ESCAPE_ERROR < x) = omega;
+                    let live = safe.pending(high);
+                    let ⟨plain, slash⟩ = outside_quotes(bytes, x, live);
+                    let keep: (escape_key(x, mode) = x) = by auto_path(escape_key(x, mode));
+                    rewrite read_more(key, b, x, t, refl, high);
+                    escape_run(n, bytes, q, end, pre, t, x, x, plain, keep, live, small.right, a.pending(x, next, high))
+                },
+            }
+        },
+    }
+}

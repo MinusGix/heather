@@ -1,0 +1,37 @@
+// Ordinary bytes are stored verbatim, including UTF-8 continuation bytes.
+// Only byte literals require an unescaped byte to be ASCII.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bv_decide;
+import lexer_quoted;
+import lexer_literal;
+import lexer_escape_state;
+
+theorem plain_step(bytes: Bool, b, q: u64, small: b < 256, plain: b.eq_bit(92) = False):
+    quoted_step(QUOTED_PLAIN, b, escape_mode(bytes), q) =
+        if forbidden_byte(bytes, q, b) { ESCAPE_ERROR } else { b } {
+    let step: ((if b.eq_bit(92) { QUOTED_SLASH }
+        else if b.eq_bit(q) { ESCAPE_ERROR }
+        else if b.eq_bit(10) { ESCAPE_ERROR }
+        else if escape_mode(bytes).eq_bit(1) && 127u64.unsigned_lt_bit(b) { ESCAPE_ERROR }
+        else { b }) =
+        if b.eq_bit(q) || b.eq_bit(10) || !b.unsigned_lt_bit(if bytes { 128 } else { 256 }) { ESCAPE_ERROR } else { b }) = {
+        rewrite plain;
+        match b.eq_bit(q) {
+            True => refl,
+            False => match b.eq_bit(10) {
+                True => refl,
+                False => match bytes {
+                    False => { rewrite b.unsigned_lt_bit_true(256, small); refl },
+                    True => {
+                        let eq: (127u64.unsigned_lt_bit(b) = !b.unsigned_lt_bit(128)) = by bv_decide();
+                        rewrite eq; refl
+                    },
+                },
+            },
+        }
+    };
+    step
+}

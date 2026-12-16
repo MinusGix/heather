@@ -1,0 +1,123 @@
+// The escape machine preserves its mode. Its only non-final answers
+// are pending states, distinct from the two quote-loop sentinels.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_omega;
+import solver_auto_path;
+import lexer_escape_state;
+import lexer_escape;
+import lexer_escape_range;
+
+theorem start_range(bytes: Bool, s, b: u64, active: active_escape(bytes, s) = True):
+    SafeStep(bytes, escape_start(s, b)) {
+    match nl: b.eq_bit(110) {
+        True => { safe_small(bytes, 10, trivial) },
+        False => match tab: b.eq_bit(116) {
+            True => { safe_small(bytes, 9, trivial) },
+            False => match cr: b.eq_bit(114) {
+                True => { safe_small(bytes, 13, trivial) },
+                False => match nul: b.eq_bit(48) {
+                    True => { safe_small(bytes, 0, trivial) },
+                    False => match raw: b.eq_bit(92) || b.eq_bit(39) || b.eq_bit(34) {
+                        True => { safe_small(bytes, b, bv_omega) },
+                        False => match hex: s.eq_bit(1) && b.eq_bit(120) {
+                            True => { safe_wait(bytes, HEX_HIGH, trivial, match bytes { True => refl, False => refl }) },
+                            False => match uni: s.eq_bit(0) && b.eq_bit(117) {
+                                True => {
+                                    let text = text_only(bytes, s, active, bv_omega);
+                                    rewrite text; safe_wait(False, UNICODE_BRACE, trivial, refl)
+                                },
+                                False => { safe_error(bytes) },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem wait_unicode(x: u64, above: QUOTED_SLASH < x): SafeStep(False, x) {
+    let a: (x.eq_bit(QUOTED_PLAIN) = False) = bv_omega;
+    let b: (x.eq_bit(QUOTED_SLASH) = False) = bv_omega;
+    let valid: (!x.eq_bit(QUOTED_PLAIN) && !x.eq_bit(QUOTED_SLASH) && (!False || byte_state(x)) = True) =
+        { rewrite a, b; refl };
+    safe_wait(False, x, bv_omega, valid)
+}
+
+theorem extend_range(n, b: u64): SafeStep(False, escape_extend(n, b)) {
+    let d = escape_digit(b);
+    match ok: n.unsigned_lt_bit(0x11000) && d.unsigned_lt_bit(16) {
+        False => { rewrite by auto_path(escape_extend(n, b)); safe_error(False) },
+        True => {
+            let x = UNICODE_BASE + n * 16 + d;
+            rewrite by auto_path(escape_extend(n, b)); wait_unicode(x, bv_omega)
+        },
+    }
+}
+
+theorem finish_range(n: u64): SafeStep(False, escape_finish(n)) {
+    match small: n.unsigned_lt_bit(0xd800) {
+        True => { rewrite by auto_path(escape_finish(n)); safe_scalar(n, { rewrite small; refl }, bv_omega) },
+        False => match gap: n.unsigned_lt_bit(0xe000) {
+            True => { rewrite by auto_path(escape_finish(n)); safe_error(False) },
+            False => match high: n.unsigned_lt_bit(0x110000) {
+                True => { rewrite by auto_path(escape_finish(n)); safe_scalar(n, { rewrite small, gap; refl }, bv_omega) },
+                False => { rewrite by auto_path(escape_finish(n)); safe_error(False) },
+            },
+        },
+    }
+}
+
+theorem escape_range(bytes: Bool, s, b: u64, active: active_escape(bytes, s) = True):
+    SafeStep(bytes, lex_escape_step(s, b)) {
+    let d = escape_digit(b);
+    match initial: s.unsigned_lt_bit(2) {
+        True => { rewrite by auto_path(lex_escape_step(s, b)); start_range(bytes, s, b, active) },
+        False => match high: s.eq_bit(HEX_HIGH) {
+            True => match digit: d.unsigned_lt_bit(16) {
+                True => {
+                    let fits = wait_hex(bytes, d, digit);
+                    rewrite by auto_path(lex_escape_step(s, b)); fits
+                },
+                False => { rewrite by auto_path(lex_escape_step(s, b)); safe_error(bytes) },
+            },
+            False => match brace: s.eq_bit(UNICODE_BRACE) {
+                True => {
+                    let text = text_only(bytes, s, active, bv_omega);
+                    match open: b.eq_bit(123) {
+                        True => { rewrite by auto_path(lex_escape_step(s, b)); rewrite text; safe_wait(False, UNICODE_FIRST, trivial, refl) },
+                        False => { rewrite by auto_path(lex_escape_step(s, b)); safe_error(bytes) },
+                    }
+                },
+                False => match first: s.eq_bit(UNICODE_FIRST) {
+                    True => {
+                        let text = text_only(bytes, s, active, bv_omega);
+                        rewrite by auto_path(lex_escape_step(s, b)); rewrite text; extend_range(0, b)
+                    },
+                    False => match low: (s - HEX_LOW_BASE).unsigned_lt_bit(16) {
+                        True => match digit: d.unsigned_lt_bit(16) {
+                            True => {
+                                let small: ((s - HEX_LOW_BASE) * 16 + d < 256) = bv_omega;
+                                rewrite by auto_path(lex_escape_step(s, b)); safe_small(bytes, (s - HEX_LOW_BASE) * 16 + d, small)
+                            },
+                            False => { rewrite by auto_path(lex_escape_step(s, b)); safe_error(bytes) },
+                        },
+                        False => {
+                            let text = text_only(bytes, s, active, bv_omega);
+                            match gap: s.unsigned_lt_bit(UNICODE_BASE) {
+                                True => { rewrite by auto_path(lex_escape_step(s, b)); safe_error(bytes) },
+                                False => match close: b.eq_bit(125) {
+                                    True => { rewrite by auto_path(lex_escape_step(s, b)); rewrite text; finish_range(s - UNICODE_BASE) },
+                                    False => { rewrite by auto_path(lex_escape_step(s, b)); rewrite text; extend_range(s - UNICODE_BASE, b) },
+                                },
+                            }
+                        },
+                    },
+                },
+            },
+        },
+    }
+}

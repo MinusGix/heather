@@ -1,0 +1,108 @@
+// A position in the actual owned loop, witnessed by a compaction frame.
+// The result is fixed while both cursors and the buffer evolve.
+import logic;
+import bool;
+import nat;
+import list;
+import list_compact;
+import list_window;
+import option;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import owned;
+import solver_auto_path;
+import lexer_escape_state;
+import lexer_quoted;
+import lexer_quoted_emit;
+
+record At(n, mode, q: u64, end: lex_quoted::State, pre, src: List<u64>, s: u64) {
+    buf: List<u64>,
+    w: u64,
+    i: u64,
+    frame: Compact<u64>(n.toNat(), buf, w.toNat(), i.toNat(), pre, src),
+    run: end = lex_quoted::run(n, mode, q, buf, s, w, i),
+}
+
+fn respond(n, mode, q: u64, buf: List<u64>, s, w, i, x: u64) → lex_quoted::State {
+    if x.eq_bit(ESCAPE_ERROR) { lex_quoted::State(buf, ESCAPE_ERROR, w) }
+    else {
+        let emitted = quoted_write(buf, w, x, s, mode);
+        lex_quoted::run(n, mode, q, emitted.after,
+            if x.unsigned_lt_bit(ESCAPE_ERROR) { QUOTED_PLAIN } else { x }, emitted.value, i + 1)
+    }
+}
+
+theorem At::step({n, mode, q: u64}, {end: lex_quoted::State}, {pre, t: List<u64>}, {s, b: u64},
+    self a: At(n, mode, q, end, pre, Cons(b, t), s), x: u64, next: quoted_step(s, b, mode, q) = x):
+    end = respond(n, mode, q, a.buf, s, a.w, a.i, x) {
+    let left = a.frame.left;
+    let inside: (a.i < n) = omega;
+    let byte: (a.buf.nth(a.i.toNat()).unwrap_or(0) = b) = { rewrite a.frame.head(); refl };
+    trans(a.run, {
+        rewrite lex_quoted::run_unfold(n, mode, q, a.buf, s, a.w, a.i), a.i.unsigned_lt_bit_true(n, inside), byte, next;
+        refl
+    })
+}
+
+theorem At::done({n, mode, q: u64}, {end: lex_quoted::State}, {pre: List<u64>}, {s: u64},
+    self a: At(n, mode, q, end, pre, [], s)):
+    end = lex_quoted::State(a.buf, s, a.w) {
+    let left = a.frame.left;
+    let past: (n <= a.i) = omega;
+    trans(a.run, { rewrite lex_quoted::run_unfold(n, mode, q, a.buf, s, a.w, a.i), a.i.unsigned_lt_bit_false(n, past); refl })
+}
+
+theorem At::moved({n, mode, q: u64}, {end: lex_quoted::State}, {pre, t: List<u64>}, {s, b: u64},
+    self a: At(n, mode, q, end, pre, Cons(b, t), s)):
+    Compact<u64>(n.toNat(), a.buf, a.w.toNat(), (a.i + 1).toNat(), pre, t) {
+    let left = a.frame.left;
+    let inside: (a.i < n) = omega;
+    let idx: ((a.i + 1).toNat() = a.i.toNat() + 1) = bv_omega;
+    rewrite idx; a.frame.advance()
+}
+
+theorem At::pending({n, mode, q: u64}, {end: lex_quoted::State}, {pre, t: List<u64>}, {s, b: u64},
+    self a: At(n, mode, q, end, pre, Cons(b, t), s), x: u64, next: quoted_step(s, b, mode, q) = x,
+    high: ESCAPE_ERROR < x): At(n, mode, q, end, pre, t, x) {
+    let no = BitVec::eq_bit_of_ne(64, x, ESCAPE_ERROR, bv_omega);
+    let wait = x.unsigned_lt_bit_false(ESCAPE_ERROR, bv_omega);
+    let same: (respond(n, mode, q, a.buf, s, a.w, a.i, x) =
+        lex_quoted::run(n, mode, q, a.buf, x, a.w, a.i + 1)) = {
+        let write: (quoted_write(a.buf, a.w, x, s, mode) = Mutated(a.buf, a.w)) = by auto_path(quoted_write(a.buf, a.w, x, s, mode));
+        rewrite by auto_path(respond(n, mode, q, a.buf, s, a.w, a.i, x)), wait; refl
+    };
+    At(a.buf, a.w, a.i + 1, a.moved(), trans(a.step(x, next), same))
+}
+
+theorem At::emit({n, mode, q: u64}, {end: lex_quoted::State}, {pre, t: List<u64>}, {s, b: u64},
+    self a: At(n, mode, q, end, pre, Cons(b, t), s), x, raw: u64, next: quoted_step(s, b, mode, q) = x,
+    low: x < ESCAPE_ERROR, how: (if s.eq_bit(QUOTED_PLAIN) { 1u64 } else { mode }) = raw,
+    part: List<u64>, emits: emission(x, raw) = part, room: pre.len() + part.len() + t.len() <= n.toNat()):
+    At(n, mode, q, end, pre ++ part, t, QUOTED_PLAIN) {
+    let moved = a.moved();
+    let left = moved.left;
+    let used = moved.used;
+    let fits: (a.w.toNat() + part.len() <= (a.i + 1).toNat()) = omega;
+    let bound: (a.w.toNat() + part.len() < Nat::pow(2, 64)) = bv_omega;
+    let inc: u64 = BitVec::ofNat(part.len());
+    let by_len: (inc.toNat() = part.len()) = BitVec::toNat_ofNat(64, part.len(), omega);
+    let pos: ((a.w + inc).toNat() = a.w.toNat() + part.len()) =
+        trans(BitVec::toNat_add_of_lt(64, a.w, inc, omega), cong(by_len));
+    let frame = rewrite(sym(pos), in := moved.write(part, fits));
+    let no = BitVec::eq_bit_of_ne(64, x, ESCAPE_ERROR, bv_omega);
+    let done = x.unsigned_lt_bit_true(ESCAPE_ERROR, low);
+    let write: (quoted_write(a.buf, a.w, x, s, mode) =
+        Mutated(a.buf.update_from(a.w.toNat(), part), a.w + inc)) = {
+        let push = emit_words(a.buf, a.w, x, raw, rewrite(sym(emits), in := bound));
+        let change = cong_fn(λ (m: u64) => quoted_emit(a.buf, a.w, x, m), how);
+        let packed = trans(change, rewrite(emits, in := push));
+        rewrite by auto_path(quoted_write(a.buf, a.w, x, s, mode));
+        cong(packed)
+    };
+    let same: (respond(n, mode, q, a.buf, s, a.w, a.i, x) =
+        lex_quoted::run(n, mode, q, a.buf.update_from(a.w.toNat(), part), QUOTED_PLAIN, a.w + inc, a.i + 1)) = {
+        rewrite by auto_path(respond(n, mode, q, a.buf, s, a.w, a.i, x)), done; refl
+    };
+    At(a.buf.update_from(a.w.toNat(), part), a.w + inc, a.i + 1, frame, trans(a.step(x, next), same))
+}

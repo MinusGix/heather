@@ -107,3 +107,4 @@ checked-in artifact to `lib/lang/lexer.hthr`.
   return count and write-back. Rust marshals one word per input byte and retains
   character-count checks and diagnostics. General equivalence to the recursive literal
   reader is still open.
+- 2026-12-16: The [reflected entry](../lib/lang/lexer/lexer_quoted_pin.hthr) now agrees with the literal grammar on arbitrary interiors with room for the count tag. The same result covers the returned word and mutated prefix. The [proof guide](../docs/language/lexer-correctness.md) records the remaining whole-stream and diagnostic work.

@@ -1,0 +1,31 @@
+// Compose the source pin with the grammar at the reflected entry point.
+// The same witness accounts for both the return word and the write-back.
+import logic;
+import bool;
+import nat;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import utf8_words;
+import owned;
+import owned_pin;
+import body;
+import lexer_escape_state;
+import lexer_literal_derivation;
+import lexer_quoted;
+import lexer_quoted_agreement;
+
+theorem quoted_entry(bytes: Bool, q: u64, input: List<u8>, room: input.len() + 1 < Nat::pow(2, 64)):
+    ∃ r: Mutated<List<u64>, u64>,
+        leaf_world(lex_quoted::schema, owned::program_fns(lex_quoted::program), 0,
+            [write_result(byte_words(input)), read_word(byte_words(input).len_u64()), read_word(escape_mode(bytes)), read_word(q)]) =
+            [read_word(r.value), write_result(r.after)] ∧
+        ((out: List<u8>) → (Written(r, out) ↔ DecodesLiteral(bytes, q, input, out))) ∧
+        (r.value = 0 ↔ ((out: List<u8>) → DecodesLiteral(bytes, q, input, out) → False)) {
+    let buf = byte_words(input);
+    let len: (buf.len() = input.len()) = input.len_map(λ b => b.as_u64());
+    let pin = lex_quoted::pin(lex_quoted_PinInput(buf, buf.len_u64(), escape_mode(bytes), q, omega));
+    Exists(quoted_call(bytes, q, input), And(pin, And(λ out => quoted_iff(bytes, q, input, out, room),
+        quoted_zero_iff(bytes, q, input, room))))
+}

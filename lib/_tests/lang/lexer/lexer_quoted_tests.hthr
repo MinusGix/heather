@@ -8,6 +8,8 @@ import option;
 import utf8;
 import lexer_literal;
 import lexer_quoted;
+import lexer_quoted_agreement;
+import lexer_literal_derivation;
 
 fn via_words(bytes: Bool, quote: u64, input: List<u8>) → Option<List<u8>> {
     let words = input.map(λ b => b.as_u64());
@@ -27,3 +29,23 @@ theorem mixed_bytes():
 theorem missing_brace(): via_words(False, 39, utf8::encode("\\u{123")) = None { refl }
 theorem bad_scalar(): via_words(False, 39, utf8::encode("\\u{d800}")) = None { refl }
 theorem empty_body(): via_words(False, 34, []) = Some([]) { refl }
+
+// The independent caller above works on every spelling with room for
+// the count tag. This includes refusals and incomplete escapes.
+theorem all_interiors(bytes: Bool, quote: u64, input: List<u8>, room: input.len() + 1 < Nat::pow(2, 64)):
+    via_words(bytes, quote, input) = literal_bytes(bytes, quote, input) {
+    quoted_agrees(bytes, quote, input, room)
+}
+
+theorem maximum_scalar():
+    Written(quoted_call(False, 34, utf8::encode("\\u{10ffff}x")), [244, 143, 191, 191, 120]) {
+    let input = utf8::encode("\\u{10ffff}x");
+    let out: List<u8> = [244, 143, 191, 191, 120];
+    quoted_iff(False, 34, input, out, trivial).mpr(literal_iff(False, 34, input, out).mp(refl))
+}
+
+theorem stopped_after_output():
+    quoted_call(True, 39, utf8::encode("ab\\x0")).value = 0 {
+    let input = utf8::encode("ab\\x0");
+    quoted_zero_iff(True, 39, input, trivial).mpr(literal_refused(True, 39, input).mp(refl))
+}
