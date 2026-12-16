@@ -6,7 +6,7 @@ area: heather-in-heather
 milestone: [self-lexer,nh-library]
 blocked-by: [heather-lexer-evaluated, native-library-exports-design]
 created: 2026-11-10
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 Stage L3 of `docs/native/native-lexer-crypto-roadmap.md` §3: Heather's scanner,
@@ -96,3 +96,8 @@ checked-in artifact to `lib/lang/lexer.hthr`.
   digits, multibyte prefixes and recovery. See [[heather-lexer-evaluated]]
   for composition and [[spec-total-constant-stride]] for the byte loop.
   Identifiers and holes still use the Rust value reader on this path.
+- 2026-12-16: [lex_name](../lib/lang/lexer/lexer_name.hthr) now supplies the byte offset
+  and anonymous-hole flag for both evaluated and linked payloads. Qualified
+  names retain their joins. The Rust adapter copies the selected string and
+  checks the reply against the scanner kind. [Tests](../crates/linked/tests/scanner.rs)
+  exercise early stops and fallback as well as complete streams.

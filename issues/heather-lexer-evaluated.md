@@ -5,7 +5,7 @@ labels: [self-hosting,lexer]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-07
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 The first slice of [[self-hosted-lexer]] that can start on master today:
@@ -144,3 +144,17 @@ refused).
   including overflow. [Value-stream inversion](../lib/lang/lexer/lexer_numeral_composition.hthr)
   now works without a spelling premise. Relating all mantissa pushes, shift
   and output fields to one mathematical fold is still open.
+- 2026-12-16: [Scanner agreement](../lib/lang/lexer/lexer_numeral_composition.hthr) now
+  connects any integer or scaled token in a successful scan to the value
+  of its spelling, given a source length below 2⁶⁴. The [buffer proof](../lib/lang/lexer/lexer_mantissa.hthr)
+  handles the last limb. [The reader equations](../lib/lang/lexer/lexer_numeral_agreement.hthr)
+  cover suffixes, arbitrary-width mantissas, the signed scale word, exact
+  representable exponents and the first exponent digit on overflow.
+  [Kernel examples](../lib/_tests/lang/lexer/lexer_scanned_values_tests.hthr)
+  include a carry, a negative hexadecimal scale and a rejected magnitude.
+- 2026-12-16: [Name inversion](../lib/lang/lexer/lexer_name_inversion.hthr) recovers joins
+  and single-segment holes from scanner membership. The [scale bound](../lib/lang/lexer/lexer_scale_bound.hthr)
+  derives exact signed interpretation from source length for accepted magnitudes.
+  An oversized exponent anywhere rules out a successful stream. The
+  [proof guide](../docs/language/lexer-correctness.md) traces the assumptions
+  through the linked adapter and distinguishes first-error work still to do.

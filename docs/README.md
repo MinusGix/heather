@@ -18,6 +18,7 @@ CLAUDE.md says when each one applies.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
 - `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).
+- [Lexer correctness](language/lexer-correctness.md) follows scanned bytes through numeral, identifier and hole decoding and explains the linked proof boundary.
 - `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`, `language/modules.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching/termination, and the module system.
 - `compilation-vision.md`: the settled principles of native compilation.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
