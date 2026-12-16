@@ -4,6 +4,10 @@ import bytes_level::{run};
 import bytes_level_widths;
 import bytes_level_words;
 import bytes_level_words_leaf;
+import bytes_level_words_body;
+import bytes_level_words_return;
+import bytes_level_routines;
+import bytes_level_scope;
 import bytes_level_lower;
 import bytes_level_agree::{View};
 import bytes_level_packed_tests::{swapped};
@@ -153,4 +157,64 @@ theorem load_leaf(spans: Spans, io: Io):
             Zero => λ _ _ => Inl(refl),
             Succ(_) => λ _ e => absurd(e),
         }⟩, λ e => absurd(e))
+}
+
+// Start at zero, take Again with one, then Leave and call a routine
+// that reverses the reference and word. The first pass and the second
+// must be allowed to assign different values to ids 2 and 4.
+fn retry_then_call() → Routine {
+    let pass = Seq(Leaf([Compute(Const(64, 3, 1)), Compute(Equal(64, 4, 2, 3))]),
+        Branch(4, Leave([word_id(2)]), Again([word_id(3)])));
+    let body = Seq(Loop([word_id(0)], [word_id(2)], pass, [word_id(5)]),
+        Call(1, [word_id(5), ref_id(1)], [ref_id(6), word_id(7)]));
+    Routine([word_id(0), ref_id(1)], body, [ref_id(6), word_id(7)])
+}
+
+fn retry_program() → WordProgram {
+    WordProgram(Program([retry_then_call(), Routine([word_id(0), ref_id(1)], Leaf([]), [ref_id(1), word_id(0)])]), refl)
+}
+
+fn retry_args() → List<Value> { [Word(0), Ref(Loc(1, 0))] }
+
+theorem retry_return(spans: Spans, io: Io):
+    RoutineFacts(retry_then_call(), blocks(), peak_answers(spans, False, word_calls(retry_program().program.routines, blocks(), 1),
+        word_depth(1), 2), spans, 8, retry_args(), memory(), io, Answer([Ref(Loc(1, 0)), Word(1)], memory(), io)) {
+    let q = retry_program();
+    let rs = q.program.routines;
+    let effects = q.word_effects(blocks(), spans, refl, ⟨Exists([7, 6, 5, 4, 3, 2, 1, 0], refl), ⟨Exists([1, 0], refl), trivial⟩⟩, 1);
+    retry_then_call().word_return(blocks(), word_calls(rs, blocks(), 1), 1, program_signatures(rs), spans, retry_args(), memory(), io,
+        Answer([Ref(Loc(1, 0)), Word(1)], memory(), io), [7, 6, 5, 4, 3, 2, 1, 0], refl, refl, retry_then_call().widths(),
+        refl, effects, False, λ e => absurd(e), refl).right(λ e => absurd(e))
+}
+
+// With no fuel for another pass, the exact same loop stops on Again.
+theorem retry_exhausted(spans: Spans, io: Io):
+    RoutineStopFacts(retry_then_call(), blocks(), spans, retry_args(), memory(), io, StopGoing(io), 8, 0,
+        peak_answers(spans, False, word_calls(retry_program().program.routines, blocks(), 0), word_depth(0), 1),
+        peak_stops(StopGoing(io), word_calls(retry_program().program.routines, blocks(), 0), word_depth(0), 1)) {
+    let rs = retry_program().program.routines;
+    retry_then_call().word_stopped(blocks(), word_calls(rs, blocks(), 0), 0, program_signatures(rs), spans, retry_args(), memory(), io,
+        StopGoing(io), [7, 6, 5, 4, 3, 2, 1, 0], refl, refl, retry_then_call().widths(), refl, λ _ _ _ _ _ e => absurd(e), λ e => e, refl)
+}
+
+// One bit chooses the arm, but the callee exits with the entire word.
+// The other arm would exit with zero.
+fn calling_branch() → Routine {
+    Routine([word_id(0)], Seq(Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 2, 0, 1))]),
+        Branch(2, Exit(1), Call(1, [word_id(0)], []))), [])
+}
+
+fn exiting_program() → WordProgram {
+    WordProgram(Program([calling_branch(), Routine([word_id(0)], Exit(0), [])]), refl)
+}
+
+theorem callee_exits(spans: Spans, io: Io):
+    RoutineStopFacts(calling_branch(), blocks(), spans, [Word(257)], memory(), io, StopExited(257, io), 3, 1,
+        peak_answers(spans, False, word_calls(exiting_program().program.routines, blocks(), 1), word_depth(1), 2),
+        peak_stops(StopExited(257, io), word_calls(exiting_program().program.routines, blocks(), 1), word_depth(1), 2)) {
+    let q = exiting_program();
+    let rs = q.program.routines;
+    let effects = q.word_effects(blocks(), spans, refl, ⟨Exists([2, 1, 0], refl), ⟨Exists([0], refl), trivial⟩⟩, 1);
+    calling_branch().word_stopped(blocks(), word_calls(rs, blocks(), 1), 1, program_signatures(rs), spans, [Word(257)], memory(), io,
+        StopExited(257, io), [2, 1, 0], refl, refl, calling_branch().widths(), refl, effects, λ e => e, refl)
 }

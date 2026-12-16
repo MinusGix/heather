@@ -1,6 +1,6 @@
-// Lowering with scalar locals. Placement and the stack bound are properties
-// of the same emitted code. Change the meaning at each entry and fuel,
-// retaining the existing call-depth bound for guarded programs.
+// Fixed placements use the direct scalar proofs for every outcome.
+// Guarded stacks still use the original depth calculation and equivalence.
+import bytes_level_words_return;
 import bytes_level::{run, run_peak};
 import bytes_level_widths;
 import bytes_level_placed;
@@ -56,17 +56,13 @@ theorem WordProgram::lower_tracks_at<M>(self q: WordProgram, ps: List<Place>, co
 fn WordProgram::PlacedTracks<M>(self q: WordProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
     (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
     (stack: Stack<M>(fetch, data)) → (top: Nat) → (spans: Spans) → (blocks: Blocks) →
-    q.TracksAt(Site<M>(fetch, data, code, last, origin), stack, top, spans, blocks, False, constant_rooms(rooms))
+    q.PlacedAt(Site<M>(fetch, data, code, last, origin), rooms, stack, top, spans, blocks)
 }
 
 theorem WordProgram::placed_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
     placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
     λ fetch data last origin stack top spans blocks => {
         let site = Site<M>(fetch, data, code, last, origin);
-        let tracks = bytes_level_placed::placed_tracks<M>(q.program, ps, site, rooms, placed, stack, top, spans, blocks);
-        q.tracks_of(site, stack, top, spans, blocks, False, constant_rooms(rooms),
-            site.tracks_at(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
-                λ n f args heap io => run_peak(q.program, blocks, n, f, args, heap, io), q.program.routines.len(),
-                λ n f args heap io => run(q.program, blocks, n, f, args, heap, io), λ f _ => rooms(f).le_refl(), tracks))
+        q.placed_word_tracks<M>(ps, site, rooms, placed, stack, top, spans, blocks)
     }
 }

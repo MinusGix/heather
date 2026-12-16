@@ -117,11 +117,19 @@ claims about their source.
     node needs its result equation only at its declared width. A reference
     contributes its address. This supplies the existing x86 emitter with
     its facts, including for fused operations.
-  - [Whole-program lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
-    transfers the machine contract to `run_words` by equivalence. For a
-    placed export this uses the same code and per-entry stack table. The
-    guarded theorem keeps the original call-depth calculation. The
-    structured body and call proofs still reason about `run` internally.
+  - [Structured lowering](../../lib/native/bytes_level/bytes_level_words_body.hthr)
+    uses the same register assignment across a sequence and the selected
+    branch arm. Fresh ids keep the condition's low bit stable. Every loop
+    pass gets a fresh assignment. Only the words selected by `Again` or
+    `Leave` cross its boundary. Calls bind returned words and references
+    in the caller's scalar locals.
+  - [Stops](../../lib/native/bytes_level/bytes_level_words_stop.hthr)
+    cover exits and fuel exhaustion, including a completed prefix followed
+    by a stopped call or pass. The [placed machine proof](../../lib/native/bytes_level/bytes_level_words_return.hthr)
+    uses these facts and the completed runs directly. A fixed room table
+    works at every depth, so induction on call fuel suffices. The
+    [guarded theorem](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    still uses equivalence and the original call-depth calculation.
   - For a word arriving from a call or loop, `cast_from_word` splits a
     narrow read into an explicit `Resize` to a fresh id followed by the
     original zero or sign extension. Its proof requires the old narrow
