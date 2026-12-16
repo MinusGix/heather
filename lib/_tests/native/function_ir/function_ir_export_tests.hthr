@@ -1,6 +1,7 @@
 // Probes of a record returned through memory (function_ir_export,
 // docs/native/runtime-fn-setups-design.md §16.20). Tests, not library:
 // nothing imports this module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

@@ -11,6 +11,7 @@
 // about any of the three. The link is written by hand, as the generator
 // will write it (step 4c-3c). Tests, not library: nothing imports this
 // module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

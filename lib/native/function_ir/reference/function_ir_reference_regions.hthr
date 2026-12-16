@@ -1,0 +1,1138 @@
+// FunctionIR's structured regions lowered to x86 by a Heather function proved
+// correct once (issues/function-ir-verified-lowering.md, round 2:
+// conditionals).
+//
+// The lowering emits a label program (x86_64_asm) and threads round 1's
+// abstract register file through it. A dataflow leaf is one instruction
+// block (`lower_nodes`); a conditional finds its one-bit condition in a
+// register, TESTs it, JEs to its second arm, and lowers both arms from the
+// same file. At the join only what both arms' files agree on survives
+// (`File::meet`), so a placement that leaves an arm's outputs in different
+// registers makes a later lookup fail and `lower` refuses, as a clobber does
+// in round 1. The finished program is checked once by evaluation
+// (`Prog::laid_out`), and the theorem reads its jump landings off that check.
+// Like round 1 it is over every placement: whenever `lower` returns a
+// program, the program, resident at any origin, runs fetched from its start
+// to its end and leaves the outputs in their registers.
+
+import function_ir;
+import function_ir_lower;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import nat_map;
+import function_ir_lower_structured;
+import function_ir_reference_flat;
+
+// A dataflow leaf: its nodes as one block (one run under `NoFaults` where
+// it divides, `Asm::of_code`).
+fn emit_nodes(prog: Prog, file: File, nodes: List<Node>, placement: List<Place>, names: Nat) → Option<Emitted> {
+    match lower_nodes(nodes, placement, file) {
+        None => None,
+        Some(lowered) => Some(Emitted(At(prog, 0, Asm::of_code(lowered.code)), lowered.file, skip_nodes(nodes, placement), names)),
+    }
+}
+
+// The region after `prog`. A conditional's labels are named `names + 1`
+// (its second arm) and `names + 2` (the join).
+fn StructuredRegion::emit(self region: StructuredRegion, prog: Prog, file: File, placement: List<Place>, names: Nat) → Option<Emitted> {
+    match region {
+        Dataflow(body) => emit_nodes(prog, file, body.nodes, placement, names),
+        Sequence(prefix, continuation) => match emit_nodes(prog, file, prefix.nodes, placement, names) {
+            None => None,
+            Some(first) => continuation.emit(first.prog, first.file, first.placement, first.names),
+        },
+        Compose(prefix, continuation) => match prefix.emit(prog, file, placement, names) {
+            None => None,
+            Some(first) => continuation.emit(first.prog, first.file, first.placement, first.names),
+        },
+        Conditional(_, condition, _, _, when_true, when_false) => match file.find(Held(condition, Bit)) {
+            None => None,
+            Some(found) => match when_true.emit(prog.branch_label(found.register, names + 1), file, placement, names + 2) {
+                None => None,
+                Some(yes) => match when_false.emit(yes.prog.else_label(names + 1, names + 2), file, yes.placement, yes.names) {
+                    None => None,
+                    Some(no) => Some(Emitted(no.prog.join_label(names + 2), yes.file.meet(no.file, file.known), no.placement, no.names)),
+                },
+            },
+        },
+        // So does a call over views.
+        Lend(_, _, _, _) => None,
+        // A call needs the stack and its callees: function_ir_lower_calls.
+        Call(_, _, _, _) => None,
+        // So does a loop, emitted with them: function_ir_lower_calls.
+        Loop(_, _, _, _, _, _, _, _, _) => None,
+        // And an unbounded loop (docs/language/loop-combinator-design.md §6.9).
+        Until(_, _, _, _, _, _) => None,
+    }
+}
+
+// What emitting proves: the program grew from `prog`, and in a laid-out
+// program it is part of, running from where `prog` ends to where the
+// emitted code ends takes registers `file` describes, where `facts` hold,
+// to registers the new file describes.
+fn Emits<M>(site: Site<M>, values: Valuation(), prog: Prog, file: File, facts: Type, out: Emitted) → Type {
+    prog.Within(out.prog) ∧ (out.prog.Within(site.program) →
+        site.Runs(prog_len(prog), prog_len(out.prog),
+            λ (g: Gprs) => file.Represents(values, g) ∧ facts,
+            λ (g: Gprs) => out.file.Represents(values, g)))
+}
+
+fn MayEmit<M>(site: Site<M>, values: Valuation(), prog: Prog, file: File, facts: Type, out: Option<Emitted>) → Type {
+    out.All(λ (emitted: Emitted) => Emits<M>(site, values, prog, file, facts, emitted))
+}
+
+theorem emits_seq<M>(site: Site<M>, values: Valuation(), prog: Prog, file: File, first_facts, second_facts: Type,
+    first, out: Emitted, first_emits: Emits<M>(site, values, prog, file, first_facts, first),
+    second_emits: Emits<M>(site, values, first.prog, first.file, second_facts, out)):
+    Emits<M>(site, values, prog, file, first_facts ∧ second_facts, out) {
+    ⟨Prog::within_trans(first_emits.left, second_emits.left),
+     λ within => {
+        let first_runs = first_emits.right(Prog::within_trans(second_emits.left, within));
+        site.runs_trans(prog_len(prog), prog_len(first.prog), prog_len(out.prog),
+            λ (g: Gprs) => file.Represents(values, g) ∧ (first_facts ∧ second_facts),
+            λ (g: Gprs) => first.file.Represents(values, g) ∧ second_facts,
+            λ (g: Gprs) => out.file.Represents(values, g),
+            site.runs_weaken(prog_len(prog), prog_len(first.prog),
+                λ (g: Gprs) => (file.Represents(values, g) ∧ first_facts) ∧ second_facts,
+                λ (g: Gprs) => first.file.Represents(values, g) ∧ second_facts,
+                λ (g: Gprs) => file.Represents(values, g) ∧ (first_facts ∧ second_facts),
+                λ (g: Gprs) => first.file.Represents(values, g) ∧ second_facts,
+                site.runs_frame(prog_len(prog), prog_len(first.prog),
+                    λ (g: Gprs) => file.Represents(values, g) ∧ first_facts,
+                    λ (g: Gprs) => first.file.Represents(values, g), second_facts, first_runs),
+                λ g held => ⟨⟨held.left, held.right.left⟩, held.right.right⟩, λ g held => held),
+            second_emits.right(within))
+     }⟩
+}
+
+theorem may_emit_seq<M>(site: Site<M>, values: Valuation(), prog: Prog, file: File, first_facts, second_facts: Type,
+    first: Emitted, first_emits: Emits<M>(site, values, prog, file, first_facts, first), second: Option<Emitted>):
+    MayEmit<M>(site, values, first.prog, first.file, second_facts, second) →
+    MayEmit<M>(site, values, prog, file, first_facts ∧ second_facts, second) {
+    match second {
+        None => λ _ => trivial,
+        Some(out) => λ second_emits => emits_seq<M>(site, values, prog, file, first_facts, second_facts, first, out,
+            first_emits, second_emits),
+    }
+}
+
+theorem emit_nodes_emits<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), values: Valuation(), prog: Prog,
+    file: File, nodes: List<Node>, placement: List<Place>, names: Nat):
+    MayEmit<M>(site, values, prog, file, NodesHold(values, nodes), emit_nodes(prog, file, nodes, placement, names)) {
+    (match lower_nodes(nodes, placement, file) as λ lowered =>
+        MayKeep<M>(values, file, NodesHold(values, nodes), lowered) →
+        MayGuard<M>(values, file, NodesHold(values, nodes), lowered) →
+        MayEmit<M>(site, values, prog, file, NodesHold(values, nodes), match lowered {
+            None => None,
+            Some(l) => Some(Emitted(At(prog, 0, Asm::of_code(l.code)), l.file, skip_nodes(nodes, placement), names)),
+        }) {
+        None => λ _ _ => trivial,
+        Some(lowered) => λ keeps guards => ⟨prog.within_then(0, Asm::of_code(lowered.code)),
+            λ within => site.runs_code(laid, within.witness, prog, 0, lowered.code, within.proof,
+                λ (g: Gprs) => file.Represents(values, g) ∧ NodesHold(values, nodes),
+                λ (g: Gprs) => lowered.file.Represents(values, g),
+                λ s held => ⟨guards(s, held.left, held.right), keeps(s, held.left, held.right)⟩)⟩,
+    })(lower_nodes_keeps<M>(values, nodes, placement, file), lower_nodes_guards<M>(values, nodes, placement, file))
+}
+
+// Where the condition's register is nonzero, the condition holds and its
+// first arm's equations do; where it is zero, the second's.
+theorem when_nonzero(values: Valuation(), inputs: Ports, condition: Nat, arguments, outputs: Ports,
+    when_true, when_false: StructuredRegion, clear: !values(1, condition).head_bit() = False,
+    holds: StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false))):
+    StructuredRegionHolds(values, when_true) {
+    (match values(1, condition).head_bit() as λ h => !h = False →
+        (match h { False => StructuredRegionHolds(values, when_false), True => StructuredRegionHolds(values, when_true) }) →
+        StructuredRegionHolds(values, when_true) {
+        False => λ no _ => absurd(no),
+        True => λ _ held => held,
+    })(clear, holds)
+}
+
+theorem when_zero(values: Valuation(), inputs: Ports, condition: Nat, arguments, outputs: Ports,
+    when_true, when_false: StructuredRegion, set: !values(1, condition).head_bit() = True,
+    holds: StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false))):
+    StructuredRegionHolds(values, when_false) {
+    (match values(1, condition).head_bit() as λ h => !h = True →
+        (match h { False => StructuredRegionHolds(values, when_false), True => StructuredRegionHolds(values, when_true) }) →
+        StructuredRegionHolds(values, when_false) {
+        False => λ _ held => held,
+        True => λ no _ => absurd(no),
+    })(set, holds)
+}
+
+// The conditional, its arms emitted: TEST, JE, the first arm, JMP, the
+// second arm, the join.
+theorem branch_emits<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), values: Valuation(), prog: Prog, file: File,
+    inputs: Ports, condition: Nat, arguments, outputs: Ports, when_true, when_false: StructuredRegion,
+    found: Found(file, Held(condition, Bit)), names: Nat, yes, no: Emitted,
+    yes_emits: Emits<M>(site, values, prog.branch_label(found.register, names + 1), file, StructuredRegionHolds(values, when_true), yes),
+    no_emits: Emits<M>(site, values, yes.prog.else_label(names + 1, names + 2), file, StructuredRegionHolds(values, when_false), no)):
+    Emits<M>(site, values, prog, file,
+        StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false)),
+        Emitted(no.prog.join_label(names + 2), yes.file.meet(no.file, file.known), no.placement, no.names)) {
+    let register = found.register;
+    let else_name = names + 1;
+    let join_name = names + 2;
+    let branched = prog.branch_label(register, else_name);
+    let jumped = At(yes.prog, 0, Jmp(join_name));
+    let second = yes.prog.else_label(else_name, join_name);
+    let to_branch = prog.within_step(prog.test_label(register), 0, Jcc(E, else_name),
+        prog.within_then(0, Block([TestRR(register, register)])));
+    let to_second = prog.within_step(jumped, else_name, Block([]),
+        prog.within_step(yes.prog, 0, Jmp(join_name), Prog::within_trans(to_branch, yes_emits.left)));
+    let holds = StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false));
+    let pre = λ (g: Gprs) => file.Represents(values, g) ∧ holds;
+    let post = λ (g: Gprs) => yes.file.meet(no.file, file.known).Represents(values, g);
+    let known = KnownHold(values, file.known);
+    ⟨prog.within_step(no.prog, join_name, Block([]), Prog::within_trans(to_second, no_emits.left)),
+     λ within => {
+        let program = site.program;
+        let labels = asm_labels(program);
+        let unique = program.laid_out_unique(laid);
+        let lands = program.laid_out_lands(laid);
+        let no_in = no.prog.within_before(join_name, Block([]), program, within);
+        let second_in = Prog::within_trans(no_emits.left, no_in);
+        let jumped_in = jumped.within_before(else_name, Block([]), program, second_in);
+        let yes_in = yes.prog.within_before(0, Jmp(join_name), program, jumped_in);
+        let branched_in = Prog::within_trans(yes_emits.left, yes_in);
+        let tested_in = prog.test_label(register).within_before(0, Jcc(E, else_name), program, branched_in);
+        let else_lands = j(label_target(second_in.witness, program, jumped, names, Block([]), unique, second_in.proof),
+            λ to _ => RelativeLands(prog_len(prog.test_label(register)), 6,
+                asm_jump_of(labels, prog_len(prog.test_label(register)), Jcc(E, else_name)), to),
+            jcc_lands(labels, branched_in.witness, program, prog.test_label(register), 0, E, else_name, lands, branched_in.proof));
+        let join_lands = j(label_target(within.witness, program, no.prog, names + 1, Block([]), unique, within.proof),
+            λ to _ => NearLands(prog_len(yes.prog), asm_jump_of(labels, prog_len(yes.prog), Jmp(join_name)), to),
+            jmp_lands(labels, jumped_in.witness, program, yes.prog, 0, join_name, lands, jumped_in.proof));
+        let selects = λ (g: Gprs) (represents: file.Represents(values, g)) =>
+            register.tests_zero_bit(g, values(1, condition), found.at.rep(values, g, represents));
+        site.runs_branch(program.laid_out_fits(laid), prog, register, else_name, join_name, yes.prog, no.prog,
+            tested_in.witness, tested_in.proof, branched_in.witness, branched_in.proof, jumped_in.witness, jumped_in.proof,
+            else_lands, join_lands, pre, post,
+            site.runs_weaken(prog_len(branched), prog_len(yes.prog),
+                λ (g: Gprs) => (file.Represents(values, g) ∧ StructuredRegionHolds(values, when_true)) ∧ known,
+                λ (g: Gprs) => yes.file.Represents(values, g) ∧ known,
+                λ (g: Gprs) => pre(g) ∧ register.tests_zero(g) = False, post,
+                site.runs_frame(prog_len(branched), prog_len(yes.prog),
+                    λ (g: Gprs) => file.Represents(values, g) ∧ StructuredRegionHolds(values, when_true),
+                    λ (g: Gprs) => yes.file.Represents(values, g), known, yes_emits.right(yes_in)),
+                λ g held => ⟨⟨held.left.left, when_nonzero(values, inputs, condition, arguments, outputs, when_true, when_false,
+                    trans(sym(selects(g, held.left.left)), held.right), held.left.right)⟩, held.left.left.right⟩,
+                λ g held => yes.file.meet_left(values, g, no.file, file.known, held.left, held.right)),
+            site.runs_weaken(prog_len(second), prog_len(no.prog),
+                λ (g: Gprs) => (file.Represents(values, g) ∧ StructuredRegionHolds(values, when_false)) ∧ known,
+                λ (g: Gprs) => no.file.Represents(values, g) ∧ known,
+                λ (g: Gprs) => pre(g) ∧ register.tests_zero(g) = True, post,
+                site.runs_frame(prog_len(second), prog_len(no.prog),
+                    λ (g: Gprs) => file.Represents(values, g) ∧ StructuredRegionHolds(values, when_false),
+                    λ (g: Gprs) => no.file.Represents(values, g), known, no_emits.right(no_in)),
+                λ g held => ⟨⟨held.left.left, when_zero(values, inputs, condition, arguments, outputs, when_true, when_false,
+                    trans(sym(selects(g, held.left.left)), held.right), held.left.right)⟩, held.left.left.right⟩,
+                λ g held => yes.file.meet_right(values, g, no.file, file.known, held.left, held.right)))
+     }⟩
+}
+
+theorem StructuredRegion::emit_emits<M>(self region: StructuredRegion, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    values: Valuation()): (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
+    MayEmit<M>(site, values, prog, file, StructuredRegionHolds(values, region), region.emit(prog, file, placement, names)) {
+    match region {
+        Dataflow(body) => λ prog file placement names => emit_nodes_emits<M>(site, laid, values, prog, file, body.nodes, placement, names),
+        Sequence(prefix, continuation) => λ prog file placement names =>
+            (match emit_nodes(prog, file, prefix.nodes, placement, names) as λ e =>
+                MayEmit<M>(site, values, prog, file, NodesHold(values, prefix.nodes), e) →
+                MayEmit<M>(site, values, prog, file, RegionHolds(prefix, values) ∧ StructuredRegionHolds(values, continuation), match e {
+                    None => None,
+                    Some(first) => continuation.emit(first.prog, first.file, first.placement, first.names),
+                }) {
+                None => λ _ => trivial,
+                Some(first) => λ first_emits => may_emit_seq<M>(site, values, prog, file, NodesHold(values, prefix.nodes),
+                    StructuredRegionHolds(values, continuation), first, first_emits,
+                    continuation.emit(first.prog, first.file, first.placement, first.names),
+                    continuation.emit_emits<M>(site, laid, values, first.prog, first.file, first.placement, first.names)),
+            })(emit_nodes_emits<M>(site, laid, values, prog, file, prefix.nodes, placement, names)),
+        Compose(prefix, continuation) => λ prog file placement names =>
+            (match prefix.emit(prog, file, placement, names) as λ e =>
+                MayEmit<M>(site, values, prog, file, StructuredRegionHolds(values, prefix), e) →
+                MayEmit<M>(site, values, prog, file, StructuredRegionHolds(values, prefix) ∧ StructuredRegionHolds(values, continuation), match e {
+                    None => None,
+                    Some(first) => continuation.emit(first.prog, first.file, first.placement, first.names),
+                }) {
+                None => λ _ => trivial,
+                Some(first) => λ first_emits => may_emit_seq<M>(site, values, prog, file, StructuredRegionHolds(values, prefix),
+                    StructuredRegionHolds(values, continuation), first, first_emits,
+                    continuation.emit(first.prog, first.file, first.placement, first.names),
+                    continuation.emit_emits<M>(site, laid, values, first.prog, first.file, first.placement, first.names)),
+            })(prefix.emit_emits<M>(site, laid, values, prog, file, placement, names)),
+        Conditional(inputs, condition, arguments, outputs, when_true, when_false) => λ prog file placement names =>
+            match file.find(Held(condition, Bit)) {
+                None => trivial,
+                Some(found) =>
+                    (match when_true.emit(prog.branch_label(found.register, names + 1), file, placement, names + 2) as λ y =>
+                        MayEmit<M>(site, values, prog.branch_label(found.register, names + 1), file, StructuredRegionHolds(values, when_true), y) →
+                        MayEmit<M>(site, values, prog, file,
+                            StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false)),
+                            match y {
+                                None => None,
+                                Some(yes) => match when_false.emit(yes.prog.else_label(names + 1, names + 2), file, yes.placement, yes.names) {
+                                    None => None,
+                                    Some(no) => Some(Emitted(no.prog.join_label(names + 2), yes.file.meet(no.file, file.known), no.placement, no.names)),
+                                },
+                            }) {
+                        None => λ _ => trivial,
+                        Some(yes) => λ yes_emits =>
+                            (match when_false.emit(yes.prog.else_label(names + 1, names + 2), file, yes.placement, yes.names) as λ n =>
+                                MayEmit<M>(site, values, yes.prog.else_label(names + 1, names + 2), file,
+                                    StructuredRegionHolds(values, when_false), n) →
+                                MayEmit<M>(site, values, prog, file,
+                                    StructuredRegionHolds(values, Conditional(inputs, condition, arguments, outputs, when_true, when_false)),
+                                    match n {
+                                        None => None,
+                                        Some(no) => Some(Emitted(no.prog.join_label(names + 2), yes.file.meet(no.file, file.known), no.placement, no.names)),
+                                    }) {
+                                None => λ _ => trivial,
+                                Some(no) => λ no_emits => branch_emits<M>(site, laid, values, prog, file, inputs, condition, arguments, outputs,
+                                    when_true, when_false, found, names, yes, no, yes_emits, no_emits),
+                            })(when_false.emit_emits<M>(site, laid, values, yes.prog.else_label(names + 1, names + 2), file,
+                                yes.placement, yes.names)),
+                    })(when_true.emit_emits<M>(site, laid, values, prog.branch_label(found.register, names + 1), file, placement,
+                        names + 2)),
+            },
+        Lend(_, _, _, _) => λ prog file placement names => trivial,
+        Call(_, _, _, _) => λ prog file placement names => trivial,
+        Loop(_, _, _, _, _, _, _, _, _) => λ prog file placement names => trivial,
+        Until(_, _, _, _, _, _) => λ prog file placement names => trivial,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A structured region: inputs in registers, outputs moved to theirs
+
+fn finish_prog(program: Prog, checked: Bool) → Option<Prog> {
+    match checked { False => None, True => Some(program) }
+}
+
+// The region's program: its inputs in `inputs`, one placement register per
+// node in the order `emit` visits them, its outputs left in `outputs`.
+// `None` is a refusal: an unsupported node, a placement that overwrote a
+// value still needed or left the arms' values apart, or a program that is
+// not laid out.
+fn StructuredRegion::lower(self region: StructuredRegion, inputs, outputs: List<Gpr>, placement: List<Place>) → Option<Prog> {
+    match input_file(structured_inputs(region).entries, inputs) {
+        None => None,
+        Some(file) => match region.emit(Start, file, placement, 0) {
+            None => None,
+            Some(body) => match body.file.move_outputs(structured_outputs(region).entries, outputs) {
+                None => None,
+                Some(moves) => finish_prog(At(body.prog, 0, Block(moves.code)),
+                    moves.file.outputs_check(structured_outputs(region).entries, outputs) &&
+                        At(body.prog, 0, Block(moves.code)).laid_out()),
+            },
+        },
+    }
+}
+
+// What the program does: resident anywhere, from its start with the inputs
+// in their registers and the region's equations, it runs fetched to its
+// end with the outputs in theirs.
+fn Lowers<M>(region: StructuredRegion, inputs, outputs: List<Gpr>, values: Valuation(), program: Prog) → Type {
+    (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
+        Site<M>(fetch, data, program, last, origin).Runs(0, prog_len(program),
+            λ (g: Gprs) => PortsAt(values, structured_inputs(region).entries, inputs, g) ∧ StructuredRegionHolds(values, region),
+            λ (g: Gprs) => PortsAt(values, structured_outputs(region).entries, outputs, g))
+}
+
+fn MayLower<M>(region: StructuredRegion, inputs, outputs: List<Gpr>, values: Valuation(), program: Option<Prog>) → Type {
+    program.All(λ (p: Prog) => Lowers<M>(region, inputs, outputs, values, p))
+}
+
+theorem finish_lowers<M>(region: StructuredRegion, inputs, outputs: List<Gpr>, values: Valuation(), file: File,
+    body: Emitted, moves: Lowered,
+    entered: (g: Gprs) → PortsAt(values, structured_inputs(region).entries, inputs, g) → file.Represents(values, g),
+    body_emits: (site: Site<M>) → site.program.laid_out().IsTrue() →
+        Emits<M>(site, values, Start, file, StructuredRegionHolds(values, region), body),
+    moves_keeps: Keeps<M>(values, body.file, True, moves), checked: Bool):
+    (checked.IsTrue() → moves.file.outputs_check(structured_outputs(region).entries, outputs).IsTrue() ∧
+        At(body.prog, 0, Block(moves.code)).laid_out().IsTrue()) →
+    MayLower<M>(region, inputs, outputs, values, finish_prog(At(body.prog, 0, Block(moves.code)), checked)) {
+    match checked {
+        False => λ _ => trivial,
+        True => λ parts fetch data last origin => {
+            let program = At(body.prog, 0, Block(moves.code));
+            let ok = parts(trivial);
+            let site = Site<M>(fetch, data, program, last, origin);
+            let outs = structured_outputs(region).entries;
+            site.runs_trans(0, prog_len(body.prog), prog_len(program),
+                λ (g: Gprs) => PortsAt(values, structured_inputs(region).entries, inputs, g) ∧ StructuredRegionHolds(values, region),
+                λ (g: Gprs) => body.file.Represents(values, g),
+                λ (g: Gprs) => PortsAt(values, outs, outputs, g),
+                site.runs_weaken(0, prog_len(body.prog),
+                    λ (g: Gprs) => file.Represents(values, g) ∧ StructuredRegionHolds(values, region),
+                    λ (g: Gprs) => body.file.Represents(values, g),
+                    λ (g: Gprs) => PortsAt(values, structured_inputs(region).entries, inputs, g) ∧ StructuredRegionHolds(values, region),
+                    λ (g: Gprs) => body.file.Represents(values, g),
+                    body_emits(site, ok.right).right(body.prog.within_then(0, Block(moves.code))),
+                    λ g held => ⟨entered(g, held.left), held.right⟩, λ g represents => represents),
+                site.runs_block(program.laid_out_fits(ok.right), 0, body.prog, 0, moves.code, refl,
+                    program.block_reads_at(ok.right, 0, body.prog, 0, moves.code, refl),
+                    λ (g: Gprs) => body.file.Represents(values, g),
+                    λ (g: Gprs) => PortsAt(values, outs, outputs, g),
+                    λ s represents => outputs_check_sound(values, moves.file, execute_block_normal(moves.code, s).gprs,
+                        moves_keeps(s, represents, trivial), outs, outputs, ok.left)))
+        },
+    }
+}
+
+theorem StructuredRegion::lower_lowers<M>(self region: StructuredRegion, values: Valuation(), inputs, outputs: List<Gpr>, placement: List<Place>):
+    MayLower<M>(region, inputs, outputs, values, region.lower(inputs, outputs, placement)) {
+    let ins = structured_inputs(region).entries;
+    let outs = structured_outputs(region).entries;
+    (match input_file(ins, inputs) as λ entry =>
+        ((g: Gprs) → PortsAt(values, ins, inputs, g) → entry.All(λ (file: File) => file.Represents(values, g))) →
+        MayLower<M>(region, inputs, outputs, values, match entry {
+            None => None,
+            Some(file) => match region.emit(Start, file, placement, 0) {
+                None => None,
+                Some(body) => match body.file.move_outputs(outs, outputs) {
+                    None => None,
+                    Some(moves) => finish_prog(At(body.prog, 0, Block(moves.code)),
+                        moves.file.outputs_check(outs, outputs) && At(body.prog, 0, Block(moves.code)).laid_out()),
+                },
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(file) => λ entered =>
+            (match region.emit(Start, file, placement, 0) as λ e =>
+                ((site: Site<M>) → site.program.laid_out().IsTrue() →
+                    MayEmit<M>(site, values, Start, file, StructuredRegionHolds(values, region), e)) →
+                MayLower<M>(region, inputs, outputs, values, match e {
+                    None => None,
+                    Some(body) => match body.file.move_outputs(outs, outputs) {
+                        None => None,
+                        Some(moves) => finish_prog(At(body.prog, 0, Block(moves.code)),
+                            moves.file.outputs_check(outs, outputs) && At(body.prog, 0, Block(moves.code)).laid_out()),
+                    },
+                }) {
+                None => λ _ => trivial,
+                Some(body) => λ body_emits =>
+                    (match body.file.move_outputs(outs, outputs) as λ moved =>
+                        MayKeep<M>(values, body.file, True, moved) →
+                        MayLower<M>(region, inputs, outputs, values, match moved {
+                            None => None,
+                            Some(moves) => finish_prog(At(body.prog, 0, Block(moves.code)),
+                                moves.file.outputs_check(outs, outputs) && At(body.prog, 0, Block(moves.code)).laid_out()),
+                        }) {
+                        None => λ _ => trivial,
+                        Some(moves) => λ moves_keeps =>
+                            finish_lowers<M>(region, inputs, outputs, values, file, body, moves,
+                                λ g placed => entered(g, placed), body_emits, moves_keeps,
+                                moves.file.outputs_check(outs, outputs) && At(body.prog, 0, Block(moves.code)).laid_out(),
+                                λ checked => Bool::is_true_and(moves.file.outputs_check(outs, outputs),
+                                    At(body.prog, 0, Block(moves.code)).laid_out(), checked)),
+                    })(move_outputs_keeps<M>(values, outs, body.file, outputs)),
+            })(λ site laid => region.emit_emits<M>(site, laid, values, Start, file, placement, 0)),
+    })(λ g placed => input_file_represents(values, g, ins, inputs, placed))
+}
+
+// The theorem, proved once: whatever the placement, a program `lower`
+// returns, resident at any origin, runs fetched from its start to its end
+// and computes the region.
+theorem StructuredRegion::lower_correct<M>(self region: StructuredRegion, inputs, outputs: List<Gpr>, placement: List<Place>,
+    program: Prog, values: Valuation(), lowered: region.lower(inputs, outputs, placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), s: MachineState<M>,
+    at: s.rip = next_rip(origin, 0),
+    resident: CodeResident(fetch, s.memory, assemble(no_fills(), program, last), next_rip(origin, 0)),
+    placed: PortsAt(values, structured_inputs(region).entries, inputs, s.gprs),
+    holds: StructuredRegionHolds(values, region)):
+    Site<M>(fetch, data, program, last, origin).Reaches(s, prog_len(program),
+        λ (g: Gprs) => PortsAt(values, structured_outputs(region).entries, outputs, g)) {
+    region.lower(inputs, outputs, placement).all_some(λ (p: Prog) => Lowers<M>(region, inputs, outputs, values, p), program, lowered,
+        region.lower_lowers<M>(values, inputs, outputs, placement), fetch, data, last, origin, s, at, resident, ⟨placed, holds⟩)
+}
+
+// The registers some row of the region writes besides its destination.
+fn StructuredRegion::rows_write(self region: StructuredRegion) → List<Gpr> {
+    match region {
+        Dataflow(body) => rows_write_in(body.nodes),
+        Sequence(prefix, continuation) => rows_write_in(prefix.nodes) ++ continuation.rows_write(),
+        Compose(prefix, continuation) => prefix.rows_write() ++ continuation.rows_write(),
+        Conditional(_, _, _, _, when_true, when_false) => when_true.rows_write() ++ when_false.rows_write(),
+        Lend(views, _, _, _) => rows_write_in(views_nodes(views)),
+        Call(_, _, _, _) => [],
+        Loop(_, _, _, _, body, _, _, _, _) => body.rows_write(),
+        Until(_, _, body, _, _, _) => body.rows_write(),
+    }
+}
+
+// Ids the region reads after a call in it, on some path: a call's
+// arguments are read before it, and a loop's body reads only its own ids.
+fn StructuredRegion::read_past_call(self region: StructuredRegion) → List<Nat> {
+    match region {
+        Dataflow(_) => [],
+        Sequence(_, continuation) => continuation.read_past_call(),
+        Compose(prefix, continuation) => match prefix.calls() {
+            True => prefix.read_past_call() ++ continuation.reads(),
+            False => continuation.read_past_call(),
+        },
+        Conditional(_, _, _, _, when_true, when_false) => when_true.read_past_call() ++ when_false.read_past_call(),
+        Lend(_, _, _, _) => [],
+        Call(_, _, _, _) => [],
+        Loop(_, _, _, _, _, _, _, _, _) => [],
+        Until(_, _, _, _, _, _) => [],
+    }
+}
+
+// What the planner folds (`Folded` placements): a constant every read of
+// which is an ADD's operand or the right operand of a folded comparison,
+// when an immediate holds it, and a comparison read once on any path, as a
+// branch's condition, and last in its block (its operands are still in
+// their registers at the branch). Both at 64 bits only: a narrow ADD has no
+// immediate form and a narrow comparison no folded branch yet
+// (`Node::fold`). Ids are a function's own, so one list over the whole body
+// serves; the lowering refuses where it is wrong, never computes wrongly.
+
+// Ids the nodes read where a register must hold them: an ADD's operands may
+// be immediates instead, and so may the right operand of a comparison in
+// `folds` (its branch CMPs with an immediate, `File::cmp_right`).
+fn compared_reads(folds: Reads(), output, left, right: Nat) → List<Nat> {
+    match reads_has(folds, output) { True => [left], False => [left, right] }
+}
+
+// A loop's exit as a register read: none when its comparison folds, the
+// loop then branching on the CMP (`File::loop_exit`).
+fn compared_exit(folds: Reads(), exit: Nat) → List<Nat> { match reads_has(folds, exit) { True => [], False => [exit] } }
+
+// Whether the region's last node is the comparison `id`: the file after
+// the region then still knows it, for a loop's exit to be tested by it.
+fn Node::compares_into(self node: Node, id: Nat) → Bool {
+    match node {
+        UnsignedLessThan(_, output, _, _) => output.same(id),
+        SignedLessThan(_, output, _, _) => output.same(id),
+        Equal(_, output, _, _) => output.same(id),
+        _ => False,
+    }
+}
+
+fn List::ends_comparing(self nodes: List<Node>, id: Nat) → Bool {
+    match nodes { Nil => False, Cons(node, rest) => match rest { Nil => node.compares_into(id), Cons(_, _) => rest.ends_comparing(id) } }
+}
+
+fn StructuredRegion::ends_comparing(self region: StructuredRegion, id: Nat) → Bool {
+    match region {
+        Dataflow(body) => body.nodes.ends_comparing(id),
+        Sequence(_, continuation) => continuation.ends_comparing(id),
+        Compose(_, continuation) => continuation.ends_comparing(id),
+        Conditional(_, _, _, _, _, _) => False,
+        Lend(_, _, _, _) => False,
+        Call(_, _, _, _) => False,
+        Loop(_, _, _, _, _, _, _, _, _) => False,
+        Until(_, _, _, _, _, _) => False,
+    }
+}
+
+// A loop's exit among the register reads: none when its body ends with
+// the comparison, which `conditions` then counts as a conditional's
+// condition is counted, so that it may fold.
+fn tested_exit(body: StructuredRegion, exit: Nat) → List<Nat> { match body.ends_comparing(exit) { True => [], False => [exit] } }
+
+fn Node::register_reads(self node: Node, folds: Reads()) → List<Nat> {
+    match node {
+        Add(_, _, _, _) => [],
+        UnsignedLessThan(_, output, left, right) => compared_reads(folds, output, left, right),
+        SignedLessThan(_, output, left, right) => compared_reads(folds, output, left, right),
+        Equal(_, output, left, right) => compared_reads(folds, output, left, right),
+        _ => node.reads(),
+    }
+}
+
+fn register_reads_of(nodes: List<Node>, folds: Reads(), after: List<Nat>) → List<Nat> {
+    match nodes { Nil => after, Cons(node, rest) => node.register_reads(folds) ++ register_reads_of(rest, folds, after) }
+}
+
+fn StructuredRegion::register_reads(self region: StructuredRegion, folds: Reads()) → List<Nat> {
+    match region {
+        Dataflow(body) => register_reads_of(body.nodes, folds, []),
+        Sequence(prefix, continuation) => register_reads_of(prefix.nodes, folds, continuation.register_reads(folds)),
+        Compose(prefix, continuation) => prefix.register_reads(folds) ++ continuation.register_reads(folds),
+        Conditional(_, _, _, _, when_true, when_false) => when_true.register_reads(folds) ++ when_false.register_reads(folds),
+        Lend(views, _, arguments, _) => register_reads_of(views_nodes(views), folds, views_homes(views) ++ arguments),
+        Call(_, arguments, _, _) => arguments,
+        Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) =>
+            Cons(bound, inputs ++ (tested_exit(body, exit) ++ (next ++ body.register_reads(folds)))),
+        Until(inputs, _, body, exit, next, _) => inputs ++ (tested_exit(body, exit) ++ (next ++ body.register_reads(folds))),
+    }
+}
+
+// The conditions the region's branches test, each as many times as one
+// path through it tests it: a conditional's arms are two paths, so an id
+// both test (the optimizer's guard copies a body into both arms with its
+// ids) counts as often as the arm that tests it more.
+fn StructuredRegion::conditions(self region: StructuredRegion) → List<Nat> {
+    match region {
+        Dataflow(_) => [],
+        Sequence(_, continuation) => continuation.conditions(),
+        Compose(prefix, continuation) => prefix.conditions() ++ continuation.conditions(),
+        Conditional(_, condition, _, _, when_true, when_false) =>
+            shared(when_true.conditions(), λ (yes: List<Nat>) => Cons(condition, yes ++ when_false.conditions().beyond(yes))),
+        Lend(_, _, _, _) => [],
+        Call(_, _, _, _) => [],
+        Loop(_, _, _, _, body, exit, _, _, _) => match body.ends_comparing(exit) {
+            True => Cons(exit, body.conditions()),
+            False => body.conditions(),
+        },
+        Until(_, _, body, exit, _, _) => match body.ends_comparing(exit) {
+            True => Cons(exit, body.conditions()),
+            False => body.conditions(),
+        },
+    }
+}
+
+// The nodes of a block the lowering is to know and have no code for. A
+// word's constant nothing reads as a register (an add's immediate). A
+// comparison no register reads: one a single branch tests, where it is the
+// last of its block, and one no branch tests, which is there for what it
+// says (the bound of a load whose test was decided,
+// docs/native/optimizer-design.md §5.1). A bit's constant nothing reads, which
+// says that of a comparison before it.
+// Whether a comparison folds: no register reads it, and a single branch
+// tests it where it is the last of its block, or no branch does.
+fn compare_folds(output: Nat, rest: List<Node>, reads, conditions: Reads()) → Bool {
+    !reads_has(reads, output) && ((reads_count(conditions, output).same(1) && rest.is_empty()) || !reads_has(conditions, output))
+}
+
+fn node_folds(nodes: List<Node>, reads, conditions: Reads()) → List<Nat> {
+    match nodes {
+        Nil => [],
+        Cons(node, rest) => {
+            let later = node_folds(rest, reads, conditions);
+            let compared = λ (output: Nat) => match compare_folds(output, rest, reads, conditions) {
+                False => later,
+                True => Cons(output, later),
+            };
+            let unread = λ (output: Nat) => !(reads_has(reads, output) || reads_has(conditions, output));
+            match node {
+                Const(width, output, value) => match (width.same(64) && unread(output) && add_immediate(Rax, value).is_some())
+                    || (width.same(1) && unread(output) && value.leb(1)) {
+                    False => later,
+                    True => Cons(output, later),
+                },
+                UnsignedLessThan(width, output, _, _) => match width.same(64) { False => later, True => compared(output) },
+                SignedLessThan(width, output, _, _) => match width.same(64) { False => later, True => compared(output) },
+                Equal(width, output, _, _) => match width.same(64) { False => later, True => compared(output) },
+                _ => later,
+            }
+        },
+    }
+}
+
+// The right operands of the comparisons that fold: their branches CMP with
+// the operand where it is a constant, so no register need read it.
+fn folded_right(width, output, right: Nat, rest: List<Node>, reads, conditions: Reads()) → List<Nat> {
+    match width.same(64) && compare_folds(output, rest, reads, conditions) { True => [right], False => [] }
+}
+
+fn node_folded_rights(nodes: List<Node>, reads, conditions: Reads()) → List<Nat> {
+    match nodes {
+        Nil => [],
+        Cons(node, rest) => {
+            let later = node_folded_rights(rest, reads, conditions);
+            match node {
+                UnsignedLessThan(width, output, _, right) => folded_right(width, output, right, rest, reads, conditions) ++ later,
+                SignedLessThan(width, output, _, right) => folded_right(width, output, right, rest, reads, conditions) ++ later,
+                Equal(width, output, _, right) => folded_right(width, output, right, rest, reads, conditions) ++ later,
+                _ => later,
+            }
+        },
+    }
+}
+
+// The candidates in the region's blocks, given what reads what in the whole
+// function (`reads`, `conditions`).
+fn StructuredRegion::folds_in(self region: StructuredRegion, reads, conditions: Reads()) → List<Nat> {
+    match region {
+        Dataflow(body) => node_folds(body.nodes, reads, conditions),
+        Sequence(prefix, continuation) => node_folds(prefix.nodes, reads, conditions) ++ continuation.folds_in(reads, conditions),
+        Compose(prefix, continuation) => prefix.folds_in(reads, conditions) ++ continuation.folds_in(reads, conditions),
+        Conditional(_, _, _, _, when_true, when_false) => when_true.folds_in(reads, conditions) ++ when_false.folds_in(reads, conditions),
+        Lend(_, _, _, _) => [],
+        Call(_, _, _, _) => [],
+        Loop(_, _, _, _, body, _, _, _, _) => body.folds_in(reads, conditions),
+        Until(_, _, body, _, _, _) => body.folds_in(reads, conditions),
+    }
+}
+
+fn StructuredRegion::folded_rights(self region: StructuredRegion, reads, conditions: Reads()) → List<Nat> {
+    match region {
+        Dataflow(body) => node_folded_rights(body.nodes, reads, conditions),
+        Sequence(prefix, continuation) => node_folded_rights(prefix.nodes, reads, conditions) ++ continuation.folded_rights(reads, conditions),
+        Compose(prefix, continuation) => prefix.folded_rights(reads, conditions) ++ continuation.folded_rights(reads, conditions),
+        Conditional(_, _, _, _, when_true, when_false) => when_true.folded_rights(reads, conditions) ++ when_false.folded_rights(reads, conditions),
+        Lend(_, _, _, _) => [],
+        Call(_, _, _, _) => [],
+        Loop(_, _, _, _, body, _, _, _, _) => body.folded_rights(reads, conditions),
+        Until(_, _, body, _, _, _) => body.folded_rights(reads, conditions),
+    }
+}
+
+// What to fold in `region`, `outputs` read after it.
+//
+// The comparisons that fold say which constants are only their right
+// operands, so the constants are chosen over the reads less those. Which
+// comparisons fold does not depend on it: a comparison's output is a bit,
+// and no 64-bit comparison reads a bit.
+fn StructuredRegion::folds(self region: StructuredRegion, outputs: List<Nat>) → List<Nat> {
+    shared(reads_from(region.conditions()), λ (conditions: Reads()) =>
+        shared(reads_from(region.register_reads(MEmpty) ++ outputs), λ (reads: Reads()) =>
+            region.folds_in(reads_drop(reads, region.folded_rights(reads, conditions)), conditions)))
+}
+
+// A node's placement entry: folded where the planner chose to, else the
+// register `choose_by` gives.
+fn Node::folded(self node: Node, folds: Reads()) → Bool {
+    match node {
+        Const(_, output, _) => reads_has(folds, output),
+        UnsignedLessThan(_, output, _, _) => reads_has(folds, output),
+        SignedLessThan(_, output, _, _) => reads_has(folds, output),
+        Equal(_, output, _, _) => reads_has(folds, output),
+        _ => False,
+    }
+}
+
+record Planned { placement: List<Place>, file: File }
+
+// The planner binds what it reads more than once with `shared`: a `let`
+// is inlined where it is read, so a plan read for its placement and again
+// for its file was computed twice at every block, and a node's place three
+// times (issues/elaborated-let-sharing-lost.md).
+
+// `place`, then the places of what follows.
+fn Planned::put(self tail: Planned, place: Place) → Planned { Planned(Cons(place, tail.placement), tail.file) }
+
+// The places of `first`, then of `rest`, which was planned from its file.
+fn Planned::joined(self first: Planned, rest: Planned) → Planned { Planned(first.placement ++ rest.placement, rest.file) }
+
+// A conditional's arms' places, and the file where they meet.
+fn Planned::met(self yes: Planned, no: Planned, known: List<Known>) → Planned {
+    Planned(yes.placement ++ no.placement, yes.file.meet(no.file, known))
+}
+
+// The file after a node the leaf lowering has no code for: a load leaves
+// its byte in the register chosen, and so does a store, which names the
+// byte then there (`function_ir_lower_reads` emits each, a leaf of its
+// own), a table read leaves its word there (the last node of its leaf),
+// and nothing else is known to follow.
+fn Node::planned_file(self node: Node, place: Place, file: File) → File {
+    match node {
+        BufferLoad(output, _, _) => match place { Into(destination) => file.write(destination, Some(Held(output, Word))), Folded => file, Saving(_) => file, CallSlots(_) => file, Short(_) => file, Slot(_, _, _) => file, Spilling(_) => file },
+        BufferStore(output, _, _, _) => match place { Into(destination) => file.write(destination, Some(Held(output, Word))), Folded => file, Saving(_) => file, CallSlots(_) => file, Short(_) => file, Slot(_, _, _) => file, Spilling(_) => file },
+        TableRead(_, output, _, _, _) => match place { Into(destination) => file.write(destination, Some(Held(output, Word))), Folded => file, Saving(_) => file, CallSlots(_) => file, Short(_) => file, Slot(_, _, _) => file, Spilling(_) => file },
+        _ => file,
+    }
+}
+
+// A word of four bytes (`WideLoad(4, …)`) is the first node of its leaf
+// and the nodes after it lower from the file it leaves: the word in the
+// register chosen, at width 32 (`function_ir_lower_calls`,
+// `File::emit_wide`).
+fn Node::planned_wide(self node: Node, place: Place, file: File) → Option<File> {
+    match node {
+        WideLoad(bytes, output, _, _) => match bytes.same(4) {
+            False => None,
+            True => match place { Into(destination) => Some(file.write(destination, Some(Held(output, Narrow(32))))), Folded => None, Saving(_) => None, CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None, Spilling(_) => None },
+        },
+        _ => None,
+    }
+}
+
+// The registers a plan made `apart` keeps clear: the ones something is
+// wanted in.
+fn kept_clear(apart: Bool, registers: List<Gpr>) → List<Gpr> { match apart { True => registers, False => [] } }
+
+// Some register of `registers` holds `id`.
+fn File::holds_in(self file: File, id: Nat, registers: List<Gpr>) → Bool {
+    match registers {
+        Nil => False,
+        Cons(register, rest) => (match file.at(register) { None => False, Some(held) => held.id.same(id) }) || file.holds_in(id, rest),
+    }
+}
+
+// Every one of `outputs` that is read after (`after`) is in a register.
+fn File::holds_read(self file: File, outputs: List<Port>, after: Reads()) → Bool {
+    match outputs {
+        Nil => True,
+        Cons(port, rest) => (!reads_has(after, port.id) || file.holds_in(port.id, search_order())) && file.holds_read(rest, after),
+    }
+}
+
+// `choose_keeping` clear of `writes`, the registers some row writes
+// besides its destination, while another is free: a value placed in one
+// would be lost across that row.
+fn Node::choose_clear_of(self node: Node, file: File, live, later: Nat → Bool, entries: List<Port>,
+    registers, pool: List<Gpr>, crossed, keeps: Nat → Bool, kept, writes: List<Gpr>) → Gpr
+{
+    let chosen = node.choose_keeping(file, live, later, entries, registers, pool, crossed, keeps, kept ++ writes);
+    match target_of(node.output_id(), entries, registers) {
+        Some(_) => chosen,
+        None => match chosen.listed(writes) {
+            False => chosen,
+            True => {
+                let other = node.fresh(file, live, later, crossed, keeps, pool, kept ++ writes);
+                match other.listed(writes) { True => chosen, False => other }
+            },
+        },
+    }
+}
+
+// The nodes' places: folded as `folds` says, else registers from `pool`.
+// `live` is what the nodes and everything after them read, and `entries`
+// are wanted in `registers`, which a fresh place keeps clear of where the
+// plan is made `apart`.
+fn plan_block(nodes: List<Node>, file: File, live: Reads(), entries: List<Port>, registers, pool: List<Gpr>,
+    folds, crossed: Reads(), apart, sure: Bool, writes: List<Gpr>) → Planned {
+    match nodes {
+        Nil => Planned([], file),
+        Cons(node, rest) => shared(reads_drop(live, node.reads()), λ (later: Reads()) => {
+            let chosen = match node.folded(folds) {
+                True => Folded,
+                False => Into(node.choose_clear_of(file, λ (id: Nat) => reads_has(live, id), λ (id: Nat) => reads_has(later, id),
+                    entries, registers, pool, λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id),
+                    kept_clear(apart, registers), writes)),
+            };
+            shared(chosen, λ (place: Place) => match node.lower_at(place, file) {
+                None => match node.planned_wide(place, file) {
+                    None => Planned([place], node.planned_file(place, file)),
+                    Some(loaded) => plan_block(rest, loaded, later, entries, registers, pool, folds, crossed, apart, sure, writes).put(place),
+                },
+                Some(step) => plan_block(rest, step.file, later, entries, registers, pool, folds, crossed, apart, sure, writes).put(place),
+            })
+        }),
+    }
+}
+
+// Where a conditional's outputs meet: the register the region wants an
+// output in; else, for an output `keeps` names, a free callee-saved
+// register of `pool` (as `Node::fresh`); else a register of `pool` that needs no save and holds
+// nothing live, none of `kept` when one is free apart from them; else RAX
+// where nothing live is there and the output is not read after a later
+// call (`crossed`); else a callee-saved register of `pool`, which costs
+// the function a save; else RAX.
+fn outputs_read(outputs: List<Port>, after: Reads()) → List<Port> {
+    match outputs {
+        Nil => [],
+        Cons(port, rest) => match reads_has(after, port.id) {
+            True => Cons(port, outputs_read(rest, after)),
+            False => outputs_read(rest, after),
+        },
+    }
+}
+
+fn pick_targets(entries: List<Port>, file: File, live: Nat → Bool, wanted: List<Port>, registers, pool, kept: List<Gpr>,
+    crossed, keeps: Nat → Bool, apart: Bool) → List<Gpr> {
+    match entries {
+        Nil => [],
+        Cons(port, rest) => {
+            let unsaved_first: Gpr = match kept {
+                Nil => match file.first_free(live, pool_unsaved(pool)) {
+                    Some(free) => free,
+                    None => match slot_free(file.at(Rax), live) && !crossed(port.id) {
+                        True => Rax,
+                        False => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(free) => free },
+                    },
+                },
+                Cons(_, _) => match file.first_unkept(live, pool_unsaved(pool), kept) {
+                    Some(free) => free,
+                    None => match slot_free(file.at(Rax), live) && !crossed(port.id) && !Rax.listed(kept) {
+                        True => Rax,
+                        False => match file.first_unkept(live, pool_saved(pool), kept) {
+                            Some(free) => free,
+                            None => match file.first_free(live, pool_unsaved(pool)) {
+                                Some(free) => free,
+                                None => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(free) => free },
+                            },
+                        },
+                    },
+                },
+            };
+            let fallback: Gpr = match keeps(port.id) {
+                False => unsaved_first,
+                True => match file.first_unkept(live, pool_saved(pool), kept) { None => unsaved_first, Some(free) => free },
+            };
+            let register: Gpr = match target_of(port.id, wanted, registers) {
+                Some(target) => match !apart || slot_free(file.at(target), live) { True => target, False => fallback },
+                None => fallback,
+            };
+            Cons(register, pick_targets(rest, file.write(register, Some(Held(port.id, Word))), live, wanted, registers, pool, kept, crossed, keeps, apart))
+        },
+    }
+}
+
+// A register of `pool`, none of `taken`, that holds nothing `live`.
+fn File::free_apart(self file: File, live: List<Nat>, pool, taken: List<Gpr>) → Option<Gpr> {
+    match pool {
+        Nil => None,
+        Cons(register, rest) => match !register.listed(taken) && slot_free(file.at(register), λ (id: Nat) => function_ir_lower::mentions(live, id)) {
+            True => Some(register),
+            False => file.free_apart(live, rest, taken),
+        },
+    }
+}
+
+fn File::free_or_rax(self file: File, live: List<Nat>, pool, taken: List<Gpr>) → Gpr {
+    match file.free_apart(live, pool, taken) { None => Rax, Some(register) => register }
+}
+
+// A loop's state registers (issues/function-ir-verified-loop-planning.md):
+// each where its input already is, when that is a register of `stay` not
+// taken yet, so the move into the loop is none; else a free one of `pool`.
+fn File::loop_state(self file: File, inputs, live: List<Nat>, pool, stay, taken: List<Gpr>) → List<Gpr> {
+    match inputs {
+        Nil => [],
+        Cons(input, rest) => {
+            let register: Gpr = match file.find(Held(input, Word)) {
+                None => file.free_or_rax(live, pool, taken),
+                Some(found) => match found.register.listed(stay) && !found.register.listed(taken) {
+                    True => found.register,
+                    False => file.free_or_rax(live, pool, taken),
+                },
+            };
+            Cons(register, file.loop_state(rest, live, pool, stay, Cons(register, taken)))
+        },
+    }
+}
+
+// A loop's registers: its state's, then its counter and its flag, taken
+// from `pool` and with the inputs' own registers of `stay` kept.
+fn File::loop_choice(self file: File, inputs, live: List<Nat>, pool, stay: List<Gpr>) → List<Gpr> {
+    shared(file.loop_state(inputs, live, pool, stay, []), λ (state: List<Gpr>) =>
+        shared(file.free_or_rax(live, pool, state), λ (counter: Gpr) =>
+            state ++ [counter, file.free_or_rax(live, pool, Cons(counter, state))]))
+}
+
+// Registers none of which is RAX nor another of them.
+fn apart_of_rax(registers: List<Gpr>) → Bool {
+    match registers {
+        Nil => True,
+        Cons(register, rest) => !register.same(Rax) && !register.listed(rest) && apart_of_rax(rest),
+    }
+}
+
+// A loop whose body calls has its state, counter and flag live across each
+// call of every pass, so it takes the callee-saved registers first: one
+// save for the function where a caller-saved register costs a store and a
+// load at each call of each pass
+// (issues/function-ir-values-in-kept-registers.md). An input already in a
+// caller-saved register is moved once, at the loop's entry. Where that
+// choice runs out of registers (the inputs still to move hold the rest),
+// the loop takes them as a loop that does not call does.
+fn File::loop_places(self file: File, inputs, live: List<Nat>, pool: List<Gpr>, calls: Bool) → List<Gpr> {
+    shared(file.loop_choice(inputs, live, pool, pool), λ (plain: List<Gpr>) => match calls {
+        False => plain,
+        True => shared(file.loop_choice(inputs, live, pool_saved(pool) ++ pool_unsaved(pool), pool_saved(pool)), λ (kept: List<Gpr>) =>
+            match apart_of_rax(kept) { True => kept, False => plain }),
+    })
+}
+
+// An unbounded loop's registers: its state's alone, chosen as a counted
+// loop's are.
+fn File::until_places(self file: File, inputs: List<Nat>, pool: List<Gpr>, calls: Bool) → List<Gpr> {
+    shared(file.loop_state(inputs, inputs, pool, pool, []), λ (plain: List<Gpr>) => match calls {
+        False => plain,
+        True => shared(file.loop_state(inputs, inputs, pool_saved(pool) ++ pool_unsaved(pool), pool_saved(pool), []), λ (kept: List<Gpr>) =>
+            match apart_of_rax(kept) { True => kept, False => plain }),
+    })
+}
+
+fn pool_without(pool, bad: List<Gpr>) → List<Gpr> {
+    match pool {
+        Nil => [],
+        Cons(register, rest) => match register.listed(bad) {
+            True => pool_without(rest, bad),
+            False => Cons(register, pool_without(rest, bad)),
+        },
+    }
+}
+
+fn File::loop_places_clear(self file: File, inputs, live: List<Nat>, pool, writes: List<Gpr>, calls: Bool) → List<Gpr> {
+    match writes {
+        Nil => file.loop_places(inputs, live, pool, calls),
+        Cons(_, _) => {
+            let safe = pool_without(pool, writes);
+            let ordered = match calls { True => pool_saved(safe) ++ pool_unsaved(safe), False => safe };
+            let stay = match calls { True => pool_saved(safe), False => safe };
+            shared(file.loop_choice(inputs, live, ordered, stay), λ (kept: List<Gpr>) =>
+                match apart_of_rax(kept) { True => kept, False => file.loop_places(inputs, live, pool, calls) })
+        },
+    }
+}
+
+fn File::until_places_clear(self file: File, inputs: List<Nat>, pool, writes: List<Gpr>, calls: Bool) → List<Gpr> {
+    match writes {
+        Nil => file.until_places(inputs, pool, calls),
+        Cons(_, _) => {
+            let safe = pool_without(pool, writes);
+            let ordered = match calls { True => pool_saved(safe) ++ pool_unsaved(safe), False => safe };
+            let stay = match calls { True => pool_saved(safe), False => safe };
+            shared(file.loop_state(inputs, inputs, ordered, stay, []), λ (kept: List<Gpr>) =>
+                match apart_of_rax(kept) { True => kept, False => file.until_places(inputs, pool, calls) })
+        },
+    }
+}
+
+// A call planned: it saves the registers whose words are read after it but
+// the ones its words land in, and its result is in RAX.
+fn File::plan_call(self file: File, result: Nat, also: List<Nat>, after: Reads()) → Planned {
+    shared(call_mask(saved_registers(), file, after, answer_registers().take(also.len())), λ (mask: Nat) =>
+        Planned([Spilling(mask)], file.called(masked(saved_registers(), mask), result, also)))
+}
+
+// What is read after a call that comes in or after `region`: `after` is
+// read after it, `crossed` after a call that follows it.
+fn StructuredRegion::crossed_in(self region: StructuredRegion, after, crossed: Reads()) → Reads() {
+    match region.calls() { True => reads_add(after, region.read_past_call()), False => crossed }
+}
+
+// Places from `pool` and `folds`; `after` is read after the region and
+// `crossed` after a call that follows it. A call's result is in RAX after it
+// (`function_ir_lower_calls`). A loop's state, counter and flag are
+// registers of `pool`, pairwise apart and none holding the bound or an
+// input still to move (`LoopRegisters::Apart`); its body is planned from
+// the head's file, the count, the exit bit and the next state live after
+// it and the next state wanted in the state's registers. The loop is a
+// barrier: the file after it is the outputs' and the exhausted bit's, and
+// nothing of a pass is read after a call that follows the pass (what the
+// close reads, it moves before the next pass begins), so the body is
+// planned with nothing `crossed` but what its own calls cross. An
+// unbounded loop is planned the same way with its state's registers alone:
+// it has no counter and no flag (`until_registers`).
+//
+// A branch's arms are planned one after the other from the same file, and
+// the code keeps of them only the registers they agree on (`File::meet`).
+// A value an arm puts where an output is wanted, and that outlives the
+// output's making, sends the output elsewhere in that arm, and the branch
+// loses it. So a branch whose first plan loses an output read after it is
+// planned again `apart`: fresh places in it keep clear of every register
+// something is wanted in while another is free. A plan that loses nothing
+// is the first one, as it was before there was a second.
+//
+// `sure` says the region runs on every run of the function that gets this
+// far: outside every conditional's arms, or inside a loop's body that is
+// itself `sure` (`looped`), where an arm is taken pass after pass. Only
+// there does a value read after a call prefer a callee-saved register,
+// and a loop that calls keep its registers in them (`Node::fresh`,
+// `File::loop_places`): the function saves one at its entry on every path,
+// and a call on a path that seldom runs does not pay for that.
+fn StructuredRegion::plan_in(self region: StructuredRegion, file: File, after: Reads(), entries: List<Port>,
+    registers, pool: List<Gpr>, folds, crossed: Reads(), apart, sure, looped: Bool, writes: List<Gpr>) → Planned {
+    match region {
+        Dataflow(body) => plan_block(body.nodes, file, reads_add(after, reads_of(body.nodes, [])), entries, registers, pool, folds, crossed, apart, sure, writes),
+        Sequence(prefix, continuation) => shared(reads_add(after, continuation.reads()), λ (rest: Reads()) => {
+            let block = plan_block(prefix.nodes, file, reads_add(rest, reads_of(prefix.nodes, [])), entries, registers, pool, folds,
+                continuation.crossed_in(after, crossed), apart, sure, writes);
+            shared(block, λ (first: Planned) =>
+                first.joined(continuation.plan_in(first.file, after, entries, registers, pool, folds, crossed, apart, sure, looped, writes)))
+        }),
+        Compose(prefix, continuation) => {
+            let before = prefix.plan_in(file, reads_add(after, continuation.reads()), entries, registers, pool, folds,
+                continuation.crossed_in(after, crossed), apart, sure, looped, writes);
+            shared(before, λ (first: Planned) =>
+                first.joined(continuation.plan_in(first.file, after, entries, registers, pool, folds, crossed, apart, sure, looped, writes)))
+        },
+        Conditional(_, _, _, outputs, when_true, when_false) =>
+            shared(reads_add(reads_add(reads_add(after, port_ids(outputs.entries)), when_false.reads()), when_true.reads()), λ (live: Reads()) => {
+                let arms = λ (mode: Bool) (fresh_targets: Bool) => {
+                    let outs = match mode { False => outputs.entries, True => outputs_read(outputs.entries, after) };
+                    shared(pick_targets(outs, file, λ (id: Nat) => reads_has(live, id), entries, registers, pool,
+                        kept_clear(mode, registers) ++ writes, λ (id: Nat) => reads_has(crossed, id), λ (id: Nat) => sure && reads_has(crossed, id), fresh_targets),
+                        λ (targets: List<Gpr>) =>
+                        Planned::met(when_true.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
+                            when_false.plan_in(file, after, outs ++ entries, targets ++ registers, pool, folds, crossed, mode, sure && looped, looped, writes),
+                            file.known))
+                };
+                match apart {
+                    True => shared(arms(True, False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
+                        True => first,
+                        False => arms(True, True),
+                    }),
+                    False => shared(arms(False, False), λ (first: Planned) => match first.file.holds_read(outputs.entries, after) {
+                        True => first,
+                        False => arms(True, True),
+                    }),
+                }
+            }),
+        // The views' nodes as a block the call's words are read after, everything
+        // read after the lend crossing its call; then the call (`File::plan_call`).
+        Lend(views, _, arguments, result) => shared(reads_add(after, views_homes(views) ++ arguments), λ (rest: Reads()) =>
+            shared(plan_block(views_nodes(views), file, reads_add(rest, reads_of(views_nodes(views), [])), entries, registers, pool, folds, after, apart, sure, writes),
+                λ (first: Planned) => first.joined(first.file.plan_call(result, [], after)))),
+        Call(_, _, result, also) => file.plan_call(result, also, after),
+        Loop(inputs, limit, parameters, count, body, exit, next, outputs, exhausted) => {
+            let live = Cons(limit, inputs);
+            let read = reads_from(Cons(count, compared_exit(folds, exit) ++ next));
+            shared(file.loop_places_clear(inputs, live, pool, body.rows_write(), sure && body.calls()), λ (chosen: List<Gpr>) =>
+            shared(chosen.take(inputs.len()), λ (state: List<Gpr>) =>
+                shared(chosen.drop(inputs.len()).head_or(Rax), λ (counter: Gpr) =>
+                    shared(chosen.drop(inputs.len() + 1).head_or(Rax), λ (flag: Gpr) => {
+                        let head = match input_file(word_ports(Cons(count, parameters)), Cons(counter, state)) {
+                            None => File::empty(),
+                            Some(h) => h,
+                        };
+                        let pass = body.plan_in(head, read, word_ports(next), state, pool, folds, MEmpty, apart, sure, True, writes);
+                        let out = match input_file(Cons(Port(id := exhausted, width := 1), word_ports(outputs)), Cons(flag, state)) {
+                            None => File::empty(),
+                            Some(o) => o,
+                        };
+                        Planned(into_all(state) ++ Cons(Into(counter), Cons(Into(flag), pass.placement)), out)
+                    }))))
+        },
+        Until(inputs, parameters, body, exit, next, outputs) => {
+            let read = reads_from(compared_exit(folds, exit) ++ next);
+            shared(file.until_places_clear(inputs, pool, body.rows_write(), sure && body.calls()), λ (state: List<Gpr>) => {
+                let head = match input_file(word_ports(parameters), state) {
+                    None => File::empty(),
+                    Some(h) => h,
+                };
+                let pass = body.plan_in(head, read, word_ports(next), state, pool, folds, MEmpty, apart, sure, True, writes);
+                let out = match input_file(word_ports(outputs), state) {
+                    None => File::empty(),
+                    Some(o) => o,
+                };
+                Planned(into_all(state) ++ pass.placement, out)
+            })
+        },
+    }
+}
+
+// `plan_in` with what is read after the region, what is folded, and what
+// is read after a later call, as lists; a fresh place keeps clear of the
+// registers some row of the region writes besides its destination
+// (`writes`) while another is free.
+fn StructuredRegion::plan_from(self region: StructuredRegion, file: File, after: List<Nat>, entries: List<Port>,
+    registers, pool: List<Gpr>, folds, crossed: List<Nat>) → Planned {
+    region.plan_in(file, reads_from(after), entries, registers, pool, reads_from(folds), reads_from(crossed), False, True, False, region.rows_write())
+}
+
+// Round 2's branch tests a bit in a register, so only constants fold here.
+fn StructuredRegion::plan(self region: StructuredRegion, inputs, outputs: List<Gpr>) → List<Place> {
+    let outs = port_ids(structured_outputs(region).entries);
+    match input_file(structured_inputs(region).entries, inputs) {
+        None => [],
+        Some(file) => region.plan_from(file, outs, structured_outputs(region).entries, outputs, scratch_pool(),
+            region.folds_in(reads_from(region.register_reads(MEmpty) ++ (outs ++ region.conditions())), MEmpty), []).placement,
+    }
+}
+
+// The region lowered with the heuristic's placement.
+fn StructuredRegion::lower_planned(self region: StructuredRegion, inputs, outputs: List<Gpr>) → Option<Prog> {
+    region.lower(inputs, outputs, region.plan(inputs, outputs))
+}

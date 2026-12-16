@@ -6,6 +6,7 @@
 // trusted. Each program is lowered by evaluation. The controls: a jump
 // hinted short past a signed byte, and a short JCC that would land behind.
 // Tests, not library: nothing imports this module.
+import function_ir_reference;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;

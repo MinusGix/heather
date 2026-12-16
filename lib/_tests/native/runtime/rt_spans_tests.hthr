@@ -8,6 +8,7 @@
 // the lowered code is what the function compiler accepts. Tests, not
 // library: nothing imports this module.
 
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

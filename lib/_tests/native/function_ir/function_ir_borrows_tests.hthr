@@ -4,6 +4,7 @@
 // certificate's two shapes follow from `Prog::ComputesOver` as
 // `compile-x86` derives them, and a `runtime fn` of a span is stated by its
 // signature.
+import function_ir_reference_compile;
 import function_ir;
 import function_ir_eval;
 import function_ir_writes;

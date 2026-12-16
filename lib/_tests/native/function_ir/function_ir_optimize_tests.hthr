@@ -8,6 +8,7 @@
 // the functions a root reaches before and after; and what the compiler
 // reads.
 // Tests, not library: nothing imports this module.
+import function_ir_reference;
 import function_ir;
 import function_ir_eval;
 import function_ir_writes;

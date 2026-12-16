@@ -6,6 +6,7 @@
 // as the comparison it folds to, and as a bit in a register. The control:
 // an exit no pass computes is refused, and the report says so.
 // Tests, not library: nothing imports this module.
+import function_ir_reference_refusal;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

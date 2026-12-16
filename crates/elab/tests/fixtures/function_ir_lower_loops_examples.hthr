@@ -10,6 +10,7 @@ import function_ir_eval;
 import function_ir_lower;
 import function_ir_lower_structured;
 import function_ir_lower_calls;
+import function_ir_reference;
 import x86_64;
 import x86_64_block;
 import x86_64_fetch;

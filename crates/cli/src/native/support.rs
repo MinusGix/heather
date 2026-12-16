@@ -21,8 +21,8 @@ const CWD_SENTINELS: &[&str] = &[
 ];
 
 // The proof library loaded by `compile-x86`, `reflect`, and `warm-native`:
-// the verified lowering's theorem, `function_ir_compile`, and everything it
-// imports, in import order (issues/function-ir-verified-lowering.md, round 4).
+// source agreement, translation, machine contracts, and the shared lowering.
+// The direct FunctionIR compiler is an optional reference for comparisons.
 // Generated from the imports: edit the roots on the marker, then run
 // `scripts/lib-closures --fix` (issues/grind-closure-cost.md).
 // lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending bytes_level_translation_staged bytes_level_unlent bytes_level_indexed_valid function_ir_determinate_program bytes_level_shared_candidate bytes_level_scope_staged bytes_level_guarded_complete bytes_level_indirect bytes_level_levels_plan bytes_level_levels_entry
@@ -391,6 +391,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("heather-support-test-{tag}-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn production_support_excludes_the_reference_compiler() {
+        for &(name, path) in SUPPORT {
+            assert!(!name.starts_with("function_ir_reference")
+                && !matches!(name, "bytes_level_compare" | "rt_file_returns"),
+                "production proof support includes {path}");
+        }
     }
 
     #[test]

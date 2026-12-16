@@ -9,6 +9,7 @@
 // register past the count, the count where a node's place is read; and
 // what the planner asks to be saved. Tests, not library: nothing imports
 // this module.
+import function_ir_reference_refusal;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_structured;

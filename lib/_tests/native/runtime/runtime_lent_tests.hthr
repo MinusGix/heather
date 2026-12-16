@@ -6,6 +6,7 @@
 // functions are built by hand in runtime_spans_tests.hthr. Tests, not
 // library: nothing imports this module.
 
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

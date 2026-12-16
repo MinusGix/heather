@@ -1,5 +1,6 @@
 // Probes of an export's return theorem at a span function's ending
 // (`lib/native/runtime/rt_file_returns.hthr`).
+import function_ir_reference;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

@@ -12,6 +12,7 @@
 //
 // The comparison of each export's assembly is scripts/bytes-level-compare,
 // which evaluates `bytes_level_compare` against each compile's certificate.
+import function_ir_reference;
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_from_function_ir;

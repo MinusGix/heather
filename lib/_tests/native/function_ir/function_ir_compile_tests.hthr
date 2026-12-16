@@ -7,6 +7,7 @@
 // refused or is provably not what the statement allows. The controls that
 // need a running process are `crates/linked/tests/spans.rs`, and the
 // compiler's own refusals `crates/cli/tests/native_linked.rs`.
+import function_ir_reference_compile;
 import function_ir;
 import function_ir_eval;
 import function_ir_writes;

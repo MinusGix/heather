@@ -1,4 +1,5 @@
 // Two- and three-word returns from runtime functions.
+import function_ir_reference_results;
 import bitvec;
 import bool;
 import list;

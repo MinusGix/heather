@@ -5,6 +5,7 @@
 // for loops (with a callee that only reads, with one that writes, with a
 // store as a statement, an exit inside, two calls of their own, a plain
 // `if` test), each stated at every file, and what it refuses. Tests, not library: nothing imports this module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

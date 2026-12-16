@@ -9,6 +9,8 @@
 // lowering refuses, and controls; and a loop that lends, whose values past
 // the ninth the function compiler keeps in callee-saved registers. Tests,
 // not library: nothing imports this module.
+import function_ir_reference_compile;
+import function_ir_reference_refusal;
 import logic;
 import bool;
 import nat;

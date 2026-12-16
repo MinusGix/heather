@@ -2,6 +2,7 @@
 // the words numbered as their binders are met, temporaries past them, and
 // leaves cut where S4 would stop taking them whole (`List::takes`). When the
 // compiler's leaves change, these are the sources that change.
+import function_ir_reference;
 import native_build;
 import native_source_spelled;
 import native_source;

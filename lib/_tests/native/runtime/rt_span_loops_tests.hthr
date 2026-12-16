@@ -9,6 +9,7 @@
 // reflections are written by hand here (the reflector's round is step 3).
 // Tests, not library: nothing imports this module.
 
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

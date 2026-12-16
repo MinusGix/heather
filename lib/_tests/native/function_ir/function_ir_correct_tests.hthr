@@ -4,6 +4,7 @@
 // `runtime fn`'s own agreement the way a certificate composes them. The
 // controls that the contract's clauses have teeth are
 // function_ir_compile_tests.hthr.
+import function_ir_reference_results;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

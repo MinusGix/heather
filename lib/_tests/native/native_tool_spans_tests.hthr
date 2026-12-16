@@ -11,6 +11,7 @@
 // (`raise_span_called`, from `raise_span::runs_over`). And `copy_span`,
 // which stores into one span what it reads of the next: what its program
 // leaves on bytes, and which of the two it stores into.
+import function_ir_reference;
 import native_tool_spans;
 import rt;
 import runtime;

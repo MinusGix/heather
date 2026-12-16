@@ -5,6 +5,7 @@
 // read, and the generated statements are at every file, the read spans
 // being the file's after the first. Tests, not library: nothing imports
 // this module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

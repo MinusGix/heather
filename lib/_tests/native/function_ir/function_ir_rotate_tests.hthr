@@ -5,6 +5,7 @@
 // settle at width 32 (one instruction each), whole functions run and
 // lowered, and the refusals. Tests, not library: nothing imports this
 // module.
+import function_ir_reference;
 import function_ir;
 import function_ir_eval;
 import function_ir_run;

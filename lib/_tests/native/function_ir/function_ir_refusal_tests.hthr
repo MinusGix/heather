@@ -4,6 +4,7 @@
 // its place and the registers, and says nothing is wrong where nothing is.
 // `crates/cli/tests/native_program.rs` holds the compiler's message to it.
 // Tests, not library (docs/test-value-audit.md §4.5).
+import function_ir_reference_refusal;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

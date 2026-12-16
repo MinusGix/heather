@@ -6,6 +6,7 @@
 // its source as deep as they reach, is defined exactly so deep, and lowers
 // to one copy of its code, its row of the room table holding every level's
 // frame. Tests, not library (docs/test-value-audit.md §4.5).
+import function_ir_reference;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

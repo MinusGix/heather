@@ -22,6 +22,7 @@
 //
 // None of this is trusted: `Program::lower` checks what it is given, and
 // a placement it cannot use is a refusal the report names.
+import function_ir_reference;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_frame;

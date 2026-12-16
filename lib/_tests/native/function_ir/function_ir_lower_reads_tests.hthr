@@ -8,6 +8,7 @@
 // buffers hold and wherever the lending laws let them lie (`Loan`,
 // x86_64_lending): the file is threaded, so a function is called over the
 // file as it is then (docs/native/native-one-compiler-design.md §2.6).
+import function_ir_reference_compile;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;

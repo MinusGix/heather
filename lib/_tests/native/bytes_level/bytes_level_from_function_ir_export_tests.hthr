@@ -4,6 +4,7 @@
 // the source function, independently of the translation and optimizer.
 // The two placements below give the optimizer pilot and the production
 // bound for the same source and entry contract.
+import function_ir_reference;
 import bytes_level_from_function_ir_export;
 import bytes_level_from_function_ir_entry;
 import bytes_level_placed;

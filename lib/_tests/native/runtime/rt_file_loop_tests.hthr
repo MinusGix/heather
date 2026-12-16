@@ -7,6 +7,7 @@
 // `ext` and `irrel` as the generator will. The reflection is written by
 // hand here (the reflector is step 4c-3). Tests, not library: nothing
 // imports this module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

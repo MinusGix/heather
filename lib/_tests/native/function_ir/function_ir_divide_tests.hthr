@@ -3,6 +3,7 @@
 // lowering emits `XOR EDX, EDX; DIV r` under it, and the compiler's
 // theorem holds where the program is defined, which here is where the
 // divisor is not zero.
+import function_ir_reference_results;
 import function_ir;
 import function_ir_operation;
 import function_ir_eval;

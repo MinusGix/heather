@@ -3,6 +3,7 @@
 // count, apart from selection, and the code each count selects.
 import function_ir;
 import function_ir_lower;
+import function_ir_reference_flat;
 import x86_64;
 import x86_64_block;
 import bitvec;

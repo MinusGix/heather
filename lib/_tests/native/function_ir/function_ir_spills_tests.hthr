@@ -7,6 +7,7 @@
 // evaluation and pinned to its instructions. The controls: a mask that
 // leaves out a word read after the call, and what the planner asks saved.
 // Tests, not library: nothing imports this module.
+import function_ir_reference;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_structured;

@@ -5,6 +5,7 @@
 
 import function_ir;
 import function_ir_lower;
+import function_ir_reference_flat;
 import x86_64;
 import x86_64_block;
 import x86_64_kept;

@@ -6,6 +6,8 @@
 // call of nine words is refused with its count named. And the generic
 // frame and call theorems cited at the bytes level's memory clause (the
 // last section). Tests, not library (docs/test-value-audit.md §4.5).
+import function_ir_reference_compile;
+import function_ir_reference_refusal;
 import function_ir;
 import function_ir_eval;
 import function_ir_lower;

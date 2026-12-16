@@ -4,6 +4,7 @@
 // are windows of the caller's, the written window is put back, and the
 // generated statements are at every file. Tests, not library: nothing
 // imports this module.
+import function_ir_reference;
 import logic;
 import bool;
 import nat;

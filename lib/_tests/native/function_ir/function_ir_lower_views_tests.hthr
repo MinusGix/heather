@@ -6,6 +6,8 @@
 // contract each meets at every lending of its counts, and what is
 // refused: two views of one buffer, one to write, the path does not know
 // apart. Tests, not library: nothing imports this module.
+import function_ir_reference_compile;
+import function_ir_reference_refusal;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;

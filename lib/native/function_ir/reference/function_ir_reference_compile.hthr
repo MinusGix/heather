@@ -1,0 +1,446 @@
+// Return proofs for the direct FunctionIR reference lowering.
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_writes;
+import function_ir_run;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import function_ir_stage;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_memory_contract;
+import x86_64_memory_tiers;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import function_ir_compile;
+export import function_ir_reference;
+
+// Called at function `f`'s label with its arguments in their registers and
+// its frame's room on the stack, the code returns `answer` in RAX, keeps
+// the callee-saved registers, and leaves memory as it was but for stores
+// into its own room below its return address (`Stack::Wrote`), whenever
+// the program evaluates `f` at those arguments to `answer`.
+theorem compiled_returns<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, program: Prog,
+    lowered: lower_program_roomed(functions, placement, [], rooms) = Some(program), evaluable: program_evaluable(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(), defined: program_defined(functions, f, arguments).IsTrue(),
+    answer: BitVec(64), evaluates: program_eval(functions, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(answer)) {
+    let site = Site<M>(fetch, data, program, last, origin);
+    let calls = lower_program_roomed_quiet_correct<M>(functions, placement, rooms, program, lowered, fetch, data, last, origin, stack);
+    let computed = program_eval_computes(functions, evaluable, f, arguments, fits, defined);
+    let returns = site.returns_weaken(stack, asm_labels(program, f + 1),
+        stack.CalleePre(program_callees(functions), rooms, f, arguments, program_eval(functions, f, arguments)),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(program_eval(functions, f, arguments)),
+        calls(f, below, arguments, program_eval(functions, f, arguments)),
+        λ i s held => ⟨held.left, ⟨Exists(program_answers(functions, f, arguments).tail(), computed), held.right⟩⟩);
+    j(evaluates, λ x _ => site.Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(x)), returns)
+}
+
+// The same of a program whose functions take buffers
+// (docs/native/native-one-compiler-design.md §2.3, §2.6): called over a file
+// `before` of the lending's lengths (`Stack::LentOver`: the homes of the
+// buffers `f` takes are its first arguments, and the file is in memory,
+// each buffer at its address), under the lending laws (`loan`) with every
+// buffer the program stores into lent to be written (`allowed`), the code
+// returns a result and leaves a file the program's meaning says it may
+// (`ran`). Whoever lends discharges the premises: a program from its data
+// region, Rust from a slice.
+theorem compiled_returns_over<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, lending: Lending, program: Prog,
+    lowered: lower_program_roomed(functions, placement, lending.counts, rooms) = Some(program), lendless: program_lendless(functions).IsTrue(),
+    allowed: (b: Nat) → program_stores(functions, b).IsTrue() → lending.written(b) = True,
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    loan: Loan<M>(fetch, data, stack, top, lending.spans()),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>, result: BitVec(64), rest: List<BitVec(64)>, before, after: Buffers(),
+    ran: program_effects(functions, before, f, arguments, result, rest, after)):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(lending, result, rest, after)) {
+    let site = Site<M>(fetch, data, program, last, origin);
+    let calls = lower_program_roomed_correct<M>(functions, placement, rooms, lending, program, lowered, fetch, data, last, origin, stack, top, loan,
+        lendless, allowed);
+    site.returns_weaken(stack, asm_labels(program, f + 1),
+        stack.CalledOver(program_effects(functions), rooms, lending, top, f, arguments, result, rest, before, after),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(lending, result, rest, after), calls(f, below, arguments, result, rest, before, after),
+        λ i s held => ⟨⟨held.left.left, ⟨ran, held.left.right⟩⟩, held.right⟩)
+}
+
+// What it returns and leaves, by evaluation: an evaluable program's run
+// over the file (`program_run`, function_ir_run) is a word and a file its
+// meaning allows, so the code returns the one and leaves the other.
+theorem compiled_returns_run<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, lending: Lending, program: Prog,
+    lowered: lower_program_roomed(functions, placement, lending.counts, rooms) = Some(program), evaluable: program_evaluable(functions).IsTrue(),
+    lendless: program_lendless(functions).IsTrue(),
+    allowed: (b: Nat) → program_stores(functions, b).IsTrue() → lending.written(b) = True,
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    loan: Loan<M>(fetch, data, stack, top, lending.spans()),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(), before: Buffers(),
+    defined: program_run_defined(functions, before, f, arguments).IsTrue(), answer: Ending,
+    runs: program_run(functions, before, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(lending, answer.word, answer.rest, answer.buffers)) {
+    compiled_returns_over<M>(functions, placement, rooms, lending, program, lowered, lendless, allowed, fetch, data, last, origin, stack, top, loan, f, below,
+        arguments, answer.word, answer.rest, before, answer.buffers,
+        j(runs, λ x _ => program_effects(functions, before, f, arguments, x.word, x.rest, x.buffers),
+            program_run_effects(functions, evaluable, before, f, arguments, fits, defined)))
+}
+
+// Through an optimizer: the code is lowered from `functions`, and the run
+// is the `source`'s, where `functions` may do at `f` whatever `source` may
+// (`keeps`, from `Stage::run_rewrites` and `prune_sound`). What the
+// lowering checks (`lowered`, `within`) is of the functions it lowers; what
+// says the run is a meaning (`evaluable`, `fits`) is of the source.
+theorem compiled_returns_written_through<M>(source, functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>,
+    addresses: List<BitVec(64)>, marks: List<Bool>, program: Prog, lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program),
+    evaluable: program_evaluable(source).IsTrue(), within: program_stores_within(functions, marks).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    before: Buffers(), loan: Loan<M>(fetch, data, stack, top, Lending::writing(counts, addresses, before, marks).spans()),
+    f: Nat, below: f + 1 <= functions.len(), keeps: ProgramRewrites(source, functions, f), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(source, f), arguments.len()).IsTrue(),
+    defined: program_run_defined(source, before, f, arguments).IsTrue(), answer: Ending,
+    runs: program_run(source, before, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(Lending::writing(counts, addresses, before, marks), top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(Lending::writing(counts, addresses, before, marks), answer.word, answer.rest, answer.buffers)) {
+    compiled_returns_over<M>(functions, placement, rooms, Lending::writing(counts, addresses, before, marks), program, lowered,
+        program_stores_within_lendless(functions, marks, within), λ b stores => program_stores_marked(functions, marks, b, within, stores),
+        fetch, data, last, origin, stack, top, loan, f, below, arguments, answer.word, answer.rest, before, answer.buffers,
+        keeps(before, arguments, answer.word, answer.rest, answer.buffers,
+            j(runs, λ x _ => program_effects(source, before, f, arguments, x.word, x.rest, x.buffers),
+                program_run_effects(source, evaluable, before, f, arguments, fits, defined))))
+}
+
+// A program whose every store is into a buffer `marks` marks
+// (`program_stores_within`, by evaluation): lent its buffers with those to
+// write, the code returns the word its run over the file ends in and
+// leaves the file the run leaves. This is what an export that writes into
+// a span its caller lends is stated with
+// (docs/native/native-library-exports-design.md §7).
+theorem compiled_returns_written<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>, addresses: List<BitVec(64)>,
+    marks: List<Bool>, program: Prog, lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program),
+    evaluable: program_evaluable(functions).IsTrue(), within: program_stores_within(functions, marks).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    before: Buffers(), loan: Loan<M>(fetch, data, stack, top, Lending::writing(counts, addresses, before, marks).spans()),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(),
+    defined: program_run_defined(functions, before, f, arguments).IsTrue(), answer: Ending,
+    runs: program_run(functions, before, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(Lending::writing(counts, addresses, before, marks), top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(Lending::writing(counts, addresses, before, marks), answer.word, answer.rest, answer.buffers)) {
+    compiled_returns_written_through<M>(functions, functions, placement, rooms, counts, addresses, marks, program, lowered, evaluable, within, fetch, data,
+        last, origin, stack, top, before, loan, f, below, λ _ _ _ _ _ ran => ran, arguments, fits, defined, answer, runs)
+}
+
+// A program some of whose calls are over views
+// (docs/native/native-library-exports-design.md §3.1): what each function needs
+// to write is said a function at a time (`needs`, right for the program
+// by `ProgramNeeds`), since a callee over views writes the views and not
+// its caller's buffers. Function `f`, lent its buffers with the ones it
+// needs to be written, returns a result and leaves a file the program's
+// meaning says it may.
+theorem compiled_returns_needs<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, lending: Lending, program: Prog,
+    lowered: lower_program_roomed(functions, placement, lending.counts, rooms) = Some(program), needs: Nat → Nat → Bool,
+    needed: ProgramNeeds(functions, needs),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    loan: Loan<M>(fetch, data, stack, top, lending.spans()),
+    f: Nat, below: f + 1 <= functions.len(), allowed: (b: Nat) → needs(f, b).IsTrue() → lending.written(b) = True,
+    arguments: List<BitVec(64)>, result: BitVec(64), rest: List<BitVec(64)>, before, after: Buffers(),
+    ran: program_effects(functions, before, f, arguments, result, rest, after)):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(lending, result, rest, after)) {
+    let site = Site<M>(fetch, data, program, last, origin);
+    let calls = lower_program_roomed_needs<M>(functions, placement, lending.counts, rooms, program, lowered, needs, needed, fetch, data, last, origin,
+        stack, top);
+    site.returns_weaken(stack, asm_labels(program, f + 1),
+        stack.CalledOver(program_effects(functions), rooms, lending, top, f, arguments, result, rest, before, after),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(lending, result, rest, after), calls(lending, refl, loan, f, below, allowed, arguments, result, rest, before, after),
+        λ i s held => ⟨⟨held.left.left, ⟨ran, held.left.right⟩⟩, held.right⟩)
+}
+
+// The same through an optimizer (`compiled_returns_written_through`).
+theorem compiled_returns_marked_through<M>(source, functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>,
+    addresses: List<BitVec(64)>, tables: List<List<Bool>>, program: Prog, lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program),
+    evaluable: program_evaluable(source).IsTrue(), marks: program_marked(functions, tables).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    before: Buffers(), f: Nat, below: f + 1 <= functions.len(), keeps: ProgramRewrites(source, functions, f),
+    loan: Loan<M>(fetch, data, stack, top, Lending::writing(counts, addresses, before, marks_row(tables, f)).spans()),
+    arguments: List<BitVec(64)>, fits: arity_fits(program_arity(source, f), arguments.len()).IsTrue(),
+    defined: program_run_defined(source, before, f, arguments).IsTrue(), answer: Ending,
+    runs: program_run(source, before, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(Lending::writing(counts, addresses, before, marks_row(tables, f)), top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(Lending::writing(counts, addresses, before, marks_row(tables, f)), answer.word, answer.rest, answer.buffers)) {
+    compiled_returns_needs<M>(functions, placement, rooms, Lending::writing(counts, addresses, before, marks_row(tables, f)), program, lowered,
+        λ (g: Nat) (b: Nat) => marked(marks_row(tables, g), b), program_marked_needs(functions, tables, marks), fetch, data, last, origin,
+        stack, top, loan, f, below, λ b need => eq_true_of_is_true(marked(marks_row(tables, f), b), need), arguments, answer.word, answer.rest,
+        before, answer.buffers,
+        keeps(before, arguments, answer.word, answer.rest, answer.buffers,
+            j(runs, λ x _ => program_effects(source, before, f, arguments, x.word, x.rest, x.buffers),
+                program_run_effects(source, evaluable, before, f, arguments, fits, defined))))
+}
+
+// The same by evaluation, the needs as rows of marks (`program_marked`):
+// function `f`, lent its buffers with those its row marks to write,
+// returns the word its run over the file ends in and leaves the file the
+// run leaves. This is what an export that lends views of a span is stated
+// with.
+theorem compiled_returns_marked<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>, addresses: List<BitVec(64)>,
+    tables: List<List<Bool>>, program: Prog, lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program),
+    evaluable: program_evaluable(functions).IsTrue(), marks: program_marked(functions, tables).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    before: Buffers(), f: Nat, below: f + 1 <= functions.len(),
+    loan: Loan<M>(fetch, data, stack, top, Lending::writing(counts, addresses, before, marks_row(tables, f)).spans()),
+    arguments: List<BitVec(64)>, fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(),
+    defined: program_run_defined(functions, before, f, arguments).IsTrue(), answer: Ending,
+    runs: program_run(functions, before, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(Lending::writing(counts, addresses, before, marks_row(tables, f)), top, f, arguments, before)(i, s),
+        stack.AnsweredBoth(Lending::writing(counts, addresses, before, marks_row(tables, f)), answer.word, answer.rest, answer.buffers)) {
+    compiled_returns_marked_through<M>(functions, functions, placement, rooms, counts, addresses, tables, program, lowered, evaluable, marks, fetch, data,
+        last, origin, stack, top, before, f, below, λ _ _ _ _ _ ran => ran, loan, arguments, fits, defined, answer, runs)
+}
+
+// The same through an optimizer: both programs store into no buffer, the
+// source's so that its evaluation is what it does over the file (`reads`),
+// the lowered one's so that nothing need be lent to write (`quiet`).
+theorem compiled_returns_lent_through<M>(source, functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, lending: Lending, program: Prog,
+    lowered: lower_program_roomed(functions, placement, lending.counts, rooms) = Some(program), evaluable: program_evaluable(source).IsTrue(),
+    reads: program_quiet(source).IsTrue(), quiet: program_quiet(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    loan: Loan<M>(fetch, data, stack, top, lending.spans()),
+    f: Nat, below: f + 1 <= functions.len(), keeps: ProgramRewrites(source, functions, f), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(source, f), arguments.len()).IsTrue(), now: Buffers(),
+    defined: program_defined_over(now, source, f, arguments).IsTrue(), answer: BitVec(64),
+    evaluates: program_eval_over(now, source, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, now)(i, s),
+        stack.AnsweredBoth(lending, answer, program_answers_over(now, source)(f, arguments).tail(), now)) {
+    let value = program_eval_over(now, source, f, arguments);
+    let rest = program_answers_over(now, source)(f, arguments).tail();
+    let computed = program_effects_quiet(source, reads, now, f, arguments, value, rest,
+        program_eval_reads(source, now, evaluable, f, arguments, fits, defined));
+    compiled_returns_over<M>(functions, placement, rooms, lending, program, lowered, program_quiet_lendless(functions, quiet),
+        λ b stores => false_elim(program_quiet_stores(functions, b, quiet, stores)), fetch, data, last, origin, stack, top, loan, f, below,
+        arguments, answer, rest, now, now,
+        keeps(now, arguments, answer, rest, now, j(evaluates, λ x _ => program_effects(source, now, f, arguments, x, rest, now), computed)))
+}
+
+// A program that stores into no buffer (`quiet`) does what it evaluates to
+// over the file: the code returns what the program evaluates `f` to over
+// `now` and leaves `now` in memory, lent to read or to write.
+theorem compiled_returns_lent<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, lending: Lending, program: Prog,
+    lowered: lower_program_roomed(functions, placement, lending.counts, rooms) = Some(program), evaluable: program_evaluable(functions).IsTrue(),
+    quiet: program_quiet(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat,
+    loan: Loan<M>(fetch, data, stack, top, lending.spans()),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(), now: Buffers(),
+    defined: program_defined_over(now, functions, f, arguments).IsTrue(), answer: BitVec(64),
+    evaluates: program_eval_over(now, functions, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => (stack.Passed(arguments, i, s) ∧ rooms(f) <= i) ∧
+            stack.LentOver(lending, top, f, arguments, now)(i, s),
+        stack.AnsweredBoth(lending, answer, program_answers_over(now, functions)(f, arguments).tail(), now)) {
+    compiled_returns_lent_through<M>(functions, functions, placement, rooms, lending, program, lowered, evaluable, quiet, quiet, fetch, data, last, origin,
+        stack, top, loan, f, below, λ _ _ _ _ _ ran => ran, arguments, fits, now, defined, answer, evaluates)
+}
+
+// The same through an optimizer (`compiled_returns_lent_through`).
+theorem compiled_returns_unlent_through<M>(source, functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>, program: Prog,
+    lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program), evaluable: program_evaluable(source).IsTrue(),
+    reads: program_quiet(source).IsTrue(), quiet: program_quiet(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    f: Nat, below: f + 1 <= functions.len(), keeps: ProgramRewrites(source, functions, f), unlent: lent_count(counts, f) = 0,
+    arguments: List<BitVec(64)>, fits: arity_fits(program_arity(source, f), arguments.len()).IsTrue(),
+    defined: program_defined_over([], source, f, arguments).IsTrue(), answer: BitVec(64),
+    evaluates: program_eval_over([], source, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(answer)) {
+    let lending = Lending::reading(counts, [], []);
+    let returns = compiled_returns_lent_through<M>(source, functions, placement, rooms, lending, program, lowered, evaluable, reads, quiet, fetch, data,
+        last, origin, stack, stack.size, stack.loan_nothing(), f, below, keeps, arguments, fits, [], defined, answer, evaluates);
+    let lent: ArgsLent(lent_count(counts, f), 0, arguments, [], []) = j(sym(unlent), λ n _ => ArgsLent(n, 0, arguments, [], []), trivial);
+    λ s at resident i rsp room held ret saved => {
+        let ran = returns(s, at, resident, i, rsp, room, ⟨held, ⟨lent, ⟨room, stack.in_memory_none(s.memory)⟩⟩⟩, ret, saved);
+        let post = ran.proof.right.right.right.right.left;
+        Exists(ran.witness, ⟨ran.proof.left, ⟨ran.proof.right.left, ⟨ran.proof.right.right.left, ⟨ran.proof.right.right.right.left,
+            ⟨post.left, ⟨post.right.left,
+                stack.wrote_in_none(i, lending.spans(), λ b => refl, s.memory, ran.witness.memory, post.right.right.left)⟩⟩⟩⟩⟩⟩)
+    }
+}
+
+// A function lent nothing, in a program that reads the buffers its other
+// functions are lent: it takes no buffer, so it asks for no file, and its
+// contract is the one a program without buffers has (`compiled_returns`):
+// its arguments, its room, and stores of its own only. An export that is
+// one function of a larger program, beside functions over spans, is stated
+// with this (docs/native/native-library-exports-design.md §8.1).
+theorem compiled_returns_unlent<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, counts: List<Nat>, program: Prog,
+    lowered: lower_program_roomed(functions, placement, counts, rooms) = Some(program), evaluable: program_evaluable(functions).IsTrue(),
+    quiet: program_quiet(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    f: Nat, below: f + 1 <= functions.len(), unlent: lent_count(counts, f) = 0, arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(),
+    defined: program_defined_over([], functions, f, arguments).IsTrue(), answer: BitVec(64),
+    evaluates: program_eval_over([], functions, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(answer)) {
+    compiled_returns_unlent_through<M>(functions, functions, placement, rooms, counts, program, lowered, evaluable, quiet, quiet, fetch, data, last, origin,
+        stack, f, below, λ _ _ _ _ _ ran => ran, unlent, arguments, fits, defined, answer, evaluates)
+}
+
+// What the stores leave of the stack: the words from the return address
+// up are as they were. A caller with nothing but stack words to keep cites
+// this; one with data of its own cites `compiled_returns` and what its
+// data is under such stores.
+theorem compiled_returns_keeps<M>(functions: List<Function>, placement: List<Place>, rooms: Nat → Nat, program: Prog,
+    lowered: lower_program_roomed(functions, placement, [], rooms) = Some(program), evaluable: program_evaluable(functions).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    f: Nat, below: f + 1 <= functions.len(), arguments: List<BitVec(64)>,
+    fits: arity_fits(program_arity(functions, f), arguments.len()).IsTrue(), defined: program_defined(functions, f, arguments).IsTrue(),
+    answer: BitVec(64), evaluates: program_eval(functions, f, arguments) = answer):
+    Site<M>(fetch, data, program, last, origin).Returns(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleeKeeps(answer)) {
+    Site<M>(fetch, data, program, last, origin).returns_implies(stack, asm_labels(program, f + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(f) <= i,
+        stack.CalleePost(answer), stack.CalleeKeeps(answer),
+        compiled_returns<M>(functions, placement, rooms, program, lowered, evaluable, fetch, data, last, origin, stack, f, below, arguments, fits,
+            defined, answer, evaluates),
+        λ i s t room post => stack.callee_keeps(answer, i, s, t, room, post))
+}
+
+// A program that lends buffers is emitted under the count each function
+// takes (`counts`, docs/native/native-one-compiler-design.md §2.3); one that lends
+// none is the same statements at no counts.
+theorem emit_functions_lent_start(placement: List<Place>, names: Nat, counts: List<Nat>, rooms: Nat → Nat):
+    EmitsAs(emit_functions_after_lent(Start, [], placement, names, counts, rooms), Start, placement, names) {
+    refl
+}
+
+theorem emit_functions_lent_next(last: Function, earlier: List<Function>, placement: List<Place>, names: Nat, counts: List<Nat>,
+    rooms: Nat → Nat, prog: Prog, rest: List<Place>, labels: Nat,
+    before: EmitsAs(emit_functions_after_lent(Start, earlier, placement, names, counts, rooms), prog, rest, labels),
+    next_prog: Prog, next_rest: List<Place>, next_labels: Nat,
+    emitted: EmitsAs(last.emit_lent(prog, earlier.len(), rest, labels, counts, rooms), next_prog, next_rest, next_labels)):
+    EmitsAs(emit_functions_after_lent(Start, Cons(last, earlier), placement, names, counts, rooms), next_prog, next_rest, next_labels) {
+    (match emit_functions_after_lent(Start, earlier, placement, names, counts, rooms) as λ out =>
+        EmitsAs(out, prog, rest, labels) →
+        EmitsAs(match out { None => None, Some(b) => last.emit_lent(b.prog, earlier.len(), b.placement, b.names, counts, rooms) },
+            next_prog, next_rest, next_labels) {
+        None => λ held => Option::none_ne_some(Emission(prog := prog, placement := rest, names := labels), held,
+            EmitsAs(None, next_prog, next_rest, next_labels)),
+        Some(b) => λ held => j(sym(b.emits_as(prog, rest, labels, held).left),
+            λ x _ => EmitsAs(last.emit_lent(x, earlier.len(), b.placement, b.names, counts, rooms), next_prog, next_rest, next_labels),
+            j(sym(b.emits_as(prog, rest, labels, held).right.left),
+                λ y _ => EmitsAs(last.emit_lent(prog, earlier.len(), y, b.names, counts, rooms), next_prog, next_rest, next_labels),
+                j(sym(b.emits_as(prog, rest, labels, held).right.right),
+                    λ z _ => EmitsAs(last.emit_lent(prog, earlier.len(), rest, z, counts, rooms), next_prog, next_rest, next_labels),
+                    emitted))),
+    })(before)
+}
+
+// The program under the room table `rooms`: every function's frame and
+// calls fit their rows, which each emission checked
+// (`Function::roomy`), and the code is laid out.
+theorem lower_program_roomed_emitted(functions: List<Function>, placement: List<Place>, counts: List<Nat>, rooms: Nat → Nat, prog: Prog,
+    rest: List<Place>, labels: Nat,
+    emitted: EmitsAs(emit_functions_after_lent(Start, functions, placement, functions.len(), counts, rooms), prog, rest, labels),
+    laid: prog.laid_out().IsTrue()): lower_program_roomed(functions, placement, counts, rooms) = Some(prog) {
+    let decided: ((match prog.laid_out() as λ _ => Option<Prog> { False => None, True => Some(prog) }) = Some(prog)) =
+        j(sym(eq_true_of_is_true(prog.laid_out(), laid)), λ b _ => (match b as λ _ => Option<Prog> { False => None, True => Some(prog) }) = Some(prog),
+            refl);
+    (match emit_functions_after_lent(Start, functions, placement, functions.len(), counts, rooms) as λ out =>
+        EmitsAs(out, prog, rest, labels) →
+        (match out as λ _ => Option<Prog> {
+            None => None,
+            Some(o) => match o.prog.laid_out() { False => None, True => Some(o.prog) },
+        }) = Some(prog) {
+        None => λ held => Option::none_ne_some(Emission(prog := prog, placement := rest, names := labels), held, None<Prog>() = Some(prog)),
+        Some(o) => λ held => j(sym(o.emits_as(prog, rest, labels, held).left),
+            λ x _ => (match x.laid_out() as λ _ => Option<Prog> { False => None, True => Some(x) }) = Some(prog), decided),
+    })(emitted)
+}
+
+theorem emit_functions_start(placement: List<Place>, names: Nat, rooms: Nat → Nat):
+    EmitsAs(emit_functions([], placement, names, rooms), Start, placement, names) {
+    emit_functions_lent_start(placement, names, [], rooms)
+}
+
+theorem emit_functions_next(last: Function, earlier: List<Function>, placement: List<Place>, names: Nat, rooms: Nat → Nat, prog: Prog,
+    rest: List<Place>, labels: Nat, before: EmitsAs(emit_functions(earlier, placement, names, rooms), prog, rest, labels), next_prog: Prog,
+    next_rest: List<Place>, next_labels: Nat, emitted: EmitsAs(last.emit(prog, earlier.len(), rest, labels, rooms), next_prog, next_rest, next_labels)):
+    EmitsAs(emit_functions(Cons(last, earlier), placement, names, rooms), next_prog, next_rest, next_labels) {
+    emit_functions_lent_next(last, earlier, placement, names, [], rooms, prog, rest, labels, before, next_prog, next_rest, next_labels, emitted)
+}
+
+// A program that stores nothing, its last function returning several
+// words: the code returns the first in RAX and the ones past it in the
+// answer registers (RDX, RCX, RSI, …), at its arguments, with the stack its
+// row of `rooms` says. What a caller outside the program reads of a
+// function that returns a record of two words or an enum with slots.
+theorem compiled_returns_both<M>(last: Function, earlier: List<Function>, placement: List<Place>, rooms: Nat → Nat, program: Prog,
+    lowered: lower_program_roomed(Cons(last, earlier), placement, [], rooms) = Some(program),
+    evaluable: program_evaluable(Cons(last, earlier)).IsTrue(), quiet: program_quiet(Cons(last, earlier)).IsTrue(),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, bytes: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    arguments: List<BitVec(64)>, count: last.parameters.len() = arguments.len(), answer: BitVec(64), rest: List<BitVec(64)>,
+    evaluates: last.eval(program_last_answers(Nil, last, earlier), arguments) = answer, evaluates_rest: last.eval_also(program_last_answers(Nil, last, earlier), arguments) = rest,
+    defined: program_defined(Cons(last, earlier), earlier.len(), arguments).IsTrue()):
+    Site<M>(fetch, data, program, bytes, origin).Returns(stack, asm_labels(program, earlier.len() + 1),
+        λ (i: Nat) (s: MachineState<M>) => stack.Passed(arguments, i, s) ∧ rooms(earlier.len()) <= i,
+        λ (i: Nat) (s: MachineState<M>) (t: MachineState<M>) => stack.CalleePost(answer)(i, s, t) ∧ ArgsIn(rest, answer_registers(), t.gprs)) {
+    let functions = Cons(last, earlier);
+    let lending = Lending::none();
+    let parts = Bool::is_true_and(last.evaluable(program_last_arity(last, earlier)), program_evaluable(earlier), evaluable);
+    let quiets = Bool::is_true_and(last.body.quiet(), program_quiet(earlier), quiet);
+    let ran = j(evaluates_rest, λ r _ => last.RunsBoth(last.effects_at(program_effects(earlier), earlier.len(), last.levels), arguments, answer, r, Nil, Nil),
+        j(evaluates, λ x _ => last.RunsBoth(last.effects_at(program_effects(earlier), earlier.len(), last.levels), arguments, x, last.eval_also(program_last_answers(Nil, last, earlier), arguments), Nil, Nil),
+            last.eval_runs_both(earlier, parts.left, parts.right, quiets.left, quiets.right, arguments, count,
+                program_defined_last(Nil, last, earlier, arguments, defined))));
+    let returns = compiled_returns_over<M>(functions, placement, rooms, lending, program, lowered, program_quiet_lendless(functions, quiet),
+        λ b stores => false_elim(program_quiet_stores(functions, b, quiet, stores)), fetch, data, bytes, origin, stack, stack.size,
+        stack.loan_nothing(), earlier.len(), (earlier.len() + 1).le_refl(), arguments, answer, rest, Nil, Nil,
+        program_effects_at_last(last, earlier, arguments, answer, rest, Nil, Nil, ran));
+    λ s at resident i rsp room held ret saved => {
+        let r = returns(s, at, resident, i, rsp, room, ⟨held, ⟨trivial, ⟨room, stack.in_memory_none(s.memory)⟩⟩⟩, ret, saved);
+        let post = r.proof.right.right.right.right;
+        Exists(r.witness, ⟨r.proof.left, ⟨r.proof.right.left, ⟨r.proof.right.right.left, ⟨r.proof.right.right.right.left,
+            ⟨⟨post.left.left, ⟨post.left.right.left,
+                stack.wrote_in_none(i, lending.spans(), λ b => refl, s.memory, r.witness.memory, post.left.right.right.left)⟩⟩, post.right⟩⟩⟩⟩⟩)
+    }
+}
