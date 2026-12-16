@@ -17,6 +17,7 @@ import incremental_grind;
 import cc_dag;
 import cc_clause;
 import cc_backjump;
+import cdcl;
 
 record CCSat { problem: CCProblem, stack: CCStack, log: List<CCLearned> }
 
@@ -235,6 +236,49 @@ fn CCProblem::validate(self p: CCProblem, r: CCResult) → CCResult {
     }
 }
 
-fn CCProblem::solve(self p: CCProblem, fuel: Nat) → CCResult {
+fn CCProblem::solve_scan(self p: CCProblem, fuel: Nat) → CCResult {
     match p.start() { None => CCError, Some(s) => p.validate(cc_run(fuel, s)) }
+}
+
+// Adapt the same persistent CCFrame used by the reference search.
+// No Boolean-only client has to construct a term graph.
+fn CCProblem::theory(self p: CCProblem) → CDTheory<CCFrame, CCLearned> {
+    CDTheory(λ f l => f.assign(p, l), λ f => match cc_clash(p, f, f.negative) {
+        CCClear => CDConsistent,
+        CCInvalid => CDReject,
+        CCCore(e) => CDLemma(e.lits(), e),
+    })
+}
+
+// The independent CC checker numbers the newest learned clause first,
+// then the other additions, then the original input. Translate stable
+// LRAT ids at this boundary only, never on the propagation path.
+fn cc_reindex(inputs, next, hint: Nat) → Nat {
+    if hint.leb(inputs) { hint + (next - (inputs + 1)) } else { next - hint }
+}
+
+fn cc_entries(inputs: Nat, log: List<CDEntry<CCLearned>>) → List<CCLearned> {
+    log.map(λ e => match e {
+        CDTheoryEntry(lemma) => lemma,
+        CDAddition(id, c, hints) => CCRup(c, hints.map(λ i => cc_reindex(inputs, id, i))),
+    })
+}
+
+fn CCProblem::snapshot(self p: CCProblem, s: CDState<CCFrame, CCLearned>) → CCSat {
+    let ms = s.saved.map(λ m => CCMark(m.before.data, m.decision));
+    CCSat(p, CCStack(s.now.data, ms), cc_entries(p.cnf.len(), s.log))
+}
+
+fn CCProblem::watched(self p: CCProblem, fuel: Nat, f: CCFrame) → CCResult {
+    let initial = cd_start<CCFrame, CCLearned>(p.cnf, f);
+    match cd_run(fuel, initial, p.theory(), List::count_from(0, p.atoms.len())) {
+        CDModel(s) => CCCandidate(p.snapshot(s)),
+        CDUnsat(log) => CCUnsat(cc_entries(p.cnf.len(), log)),
+        CDLimit(s) => CCLimit(p.snapshot(s)),
+        _ => CCError,
+    }
+}
+
+fn CCProblem::solve(self p: CCProblem, fuel: Nat) → CCResult {
+    match p.start() { None => CCError, Some(s) => p.validate(p.watched(fuel, s.stack.now)) }
 }

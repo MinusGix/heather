@@ -77,5 +77,5 @@ theorem CCProblem::validate_sound(self p: CCProblem, r: CCResult): p.validate(r)
 }
 
 theorem CCProblem::solve_sound(self p: CCProblem, fuel: Nat): p.solve(fuel).Sound(p) {
-    match p.start() { None => trivial, Some(s) => p.validate_sound(cc_run(fuel, s)) }
+    match p.start() { None => trivial, Some(s) => p.validate_sound(p.watched(fuel, s.stack.now)) }
 }

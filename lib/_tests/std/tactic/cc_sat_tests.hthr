@@ -125,3 +125,37 @@ theorem empty_support(): reflex_jump().next.log = [CCTheory(0, CCDag([]))] { ref
 theorem no_stale_check(): problem([]).check_log(reflex_jump().next.log) = False { refl }
 theorem bad_term(): CCProblem([call(0)], [], []).start() = None { refl }
 theorem bad_endpoint(): CCProblem([atom()], [HGEq(0, 1, Blank)], []).start() = None { refl }
+
+// Four independent equalities isolate Boolean learning on the same
+// CC backend. The scan solver blocks the decision. The watched solver
+// blocks the implied equality that dominates both sides of the clash.
+fn diamond() → CCProblem {
+    CCProblem([atom(), atom(), atom(), atom(), atom(), atom(), atom(), atom()],
+        [HGEq(0, 1, Blank), HGEq(2, 3, Blank), HGEq(4, 5, Blank), HGEq(6, 7, Blank)],
+        [[1, 2], [3, 4], [3, 6], [5, 7]])
+}
+
+fn learned_at_limit(r: CCResult) → List<List<Nat>> {
+    match r { CCLimit(s) => s.log.map(λ e => e.lits()), _ => [] }
+}
+theorem decision_cut(): learned_at_limit(diamond().solve_scan(5)) = [[1]] { refl }
+theorem first_cut(): learned_at_limit(diamond().solve(5)) = [[3]] { refl }
+theorem after_jump(): match diamond().solve(16) { CCCandidate(_) => True, _ => False } = True { refl }
+
+// Root f(a) != f(c), x -> y, y -> a=b, y -> b=c. The proof DAG
+// supplies the conflict. Both branches of the derivation meet at y.
+fn theory_diamond() → CCProblem {
+    CCProblem(problem([]).nodes,
+        [HGEq(6, 7, Blank), HGEq(6, 0, Blank), HGEq(0, 1, Blank), HGEq(1, 2, Blank), HGEq(4, 5, Blank)],
+        [[9], [1, 2], [3, 4], [3, 6]])
+}
+fn theory_jump() → CCSat {
+    match theory_diamond().solve(6) { CCLimit(s) => s, _ => start([]) }
+}
+theorem theory_uip(): match theory_jump().log as λ _ => List<Nat> {
+    Cons(CCRup(c, _), Cons(CCTheory(_, _), Nil)) => c, _ => [],
+} = [3] { refl }
+theorem theory_replay(): theory_diamond().check_log(theory_jump().log) = True { refl }
+theorem theory_root(): theory_jump().stack.saved = [] { refl }
+theorem theory_rollback(): theory_jump().stack.now.cc.forest.explain(4, 5) = None { refl }
+theorem theory_resume(): match theory_diamond().solve(20) { CCCandidate(_) => True, _ => False } = True { refl }

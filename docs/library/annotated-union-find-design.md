@@ -569,9 +569,12 @@ a premise only when assigned. The indices stay fixed across branches.
 
 Use `p.solve(fuel)` for a bounded run. A `CCCandidate` carries a checked
 quotient model. A `CCUnsat` carries a replayable log ending in the empty
-clause. `CCLimit` returns the suspended state and `CCError` reports invalid
-input or failed search or evidence checks. Neither gives a verdict.
-For custom branching, `p.start()` loads the term index and
+clause. `CCLimit` returns a snapshot of the CC stack and log. `CCError`
+reports invalid input or failed search or evidence checks. Neither gives
+a verdict. The watched search in milestone 11 is the default.
+
+The reference solver, `p.solve_scan(fuel)`, also supports manual branching.
+`p.start()` loads the term index and
 `s.push_decision(l)` saves the current level before assigning a fresh
 literal. Call `s.step()` until ready to branch again, following the state
 returned by each propagation or jump.
@@ -602,18 +605,54 @@ verdicts independently of the search heuristic. The
 jump from level 4 to 2, propagation of both polarities, reuse on a
 sibling and a refutation that needs both a congruence proof and RUP.
 
-This is a reference solver for binary application over natural-number
-models. It scans clauses and active disequalities, and the fallback
-can rerun propagation once per decision. The default Grind tactic and
-the host SAT solver are unchanged.
+## Milestone 11 · Watched literals and first-UIP learning
+
+[`CCProblem::solve`](../../lib/std/tactic/cc_sat.hthr) runs a
+[shared CDCL engine](../../lib/std/tactic/cdcl.hthr). A theory supplies
+assignment and conflict callbacks. The CC instance keeps one persistent
+forest per decision level and emits proof DAGs on disequality clashes.
+The [Boolean instance](../../lib/std/tactic/cdcl_bool.hthr) drives
+[`by bv_cdcl()`](../tactics/bv-decide-design.md#the-heather-sat-backend),
+including two [SwissTable control-byte proofs](../../lib/std/data/swiss_swar.hthr).
+
+* Each clause with at least two distinct literals has [two watches](../../lib/std/tactic/cdcl_watch.hthr).
+  Assigning a literal wakes only the bucket of its complement. If the
+  other watch is not true, move the false watch to a nonfalse alternative
+  or queue the remaining literal. Recheck queued literals before use.
+  Empty clauses and units have their own initial notices. Repeated
+  literals are removed with a RUP step citing the original clause.
+* Trail entries record a stable reason id, with zero for decisions.
+  [First-UIP analysis](../../lib/std/tactic/cdcl_uip.hthr) resolves
+  backwards while several literals are at the conflict level, then
+  discharges root reasons. Reversing the sequence of pivots gives
+  forward RUP hints. For `x → y`, `y → a`, `y → b` and `¬(a ∧ b)`,
+  the [two searches](../../lib/_tests/std/tactic/cc_sat_tests.hthr)
+  learn `¬y` (first UIP) and `¬x` (decision deletion). The same cut
+  occurs when `y` forces `a = b` and `b = c` under `f(a) ≠ f(c)`.
+  Replay checks both the congruence DAG and the RUP step deriving `¬y`.
+* Watch the asserting literal and a highest-level remaining literal.
+  Restore that second level, or level zero for a unit, clear pending
+  work and assert the literal. Buckets and clause ids survive the jump.
+  Translate stable ids to the newest-first CC log only at the boundary.
+* [Kernel proofs](../../lib/std/tactic/cdcl_sound.hthr) cover watch
+  replacement and exhaustion, the unique conflict-level literal and
+  exact jump target of an asserting result, and strict descent and
+  forced assignment on successful jumps with nonzero reason ids.
+  The [trace tests](../../lib/_tests/std/tactic/cdcl_tests.hthr) exercise
+  skipped levels, watch traffic, reason order and replay.
+
+Search is fuel-bounded. The verdict checks remain independent of search.
+There is no global proof of watch completeness or nearest domination.
+The CC callback still scans active disequalities. The default Grind
+tactic and the host SAT backend of `bv_decide` are unchanged.
 
 ## Next milestones
 
-### 11 · Faster propagation and conflict analysis
+### 12 · Index disequality checks
 
-Index clauses by watched literals and record reasons for propagated
-assignments. Compare first-UIP analysis with decision deletion on the
-same conflicts, retaining independent replay of the learned clauses.
+Index active disequalities by class, revisit pairs affected by each
+merge and compare the resulting conflict DAGs against the scan on
+nested rollbacks. Measure affected pairs, clause visits and replay cost.
 
 ## Specialization and cost
 
