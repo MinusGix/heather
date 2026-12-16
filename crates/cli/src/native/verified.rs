@@ -1368,6 +1368,29 @@ pub(crate) fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
     Ok(places)
 }
 
+// Each routine can consume one Saving, one CallSlots and every
+// consecutive Short. An empty body immediately before a headerless
+// row would steal that row's short labels. Leave its jumps near.
+fn short_position(placement: &[String], starts: &[usize], k: usize) -> Option<usize> {
+    let row = |i: usize| &placement[starts[i]..starts.get(i + 1).copied().unwrap_or(placement.len())];
+    let header = |place: &str| place.starts_with("Saving(") || place.starts_with("CallSlots(");
+    let places = row(k);
+    let mut head = usize::from(places.first().is_some_and(|p| p.starts_with("Saving(")));
+    head += usize::from(places.get(head).is_some_and(|p| p.starts_with("CallSlots(")));
+    if head == 0 && k > 0 && row(k - 1).iter().all(|p| header(p) || p.starts_with("Short(")) { return None; }
+    Some(starts[k] + head)
+}
+
+#[test]
+fn short_labels_cannot_cross_an_empty_row() {
+    let position = |ps: &[&str], split| short_position(&ps.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[0, split], 1);
+    assert_eq!(position(&["Into(Rax)"], 0), None);
+    assert_eq!(position(&["CallSlots(0)", "Short(3)", "Into(Rax)"], 2), None);
+    assert_eq!(position(&["CallSlots(0)", "Saving(0)", "CallSlots(1)", "Into(Rax)"], 1), Some(3));
+    assert_eq!(position(&["Into(Rax)", "Into(Rcx)"], 1), Some(1));
+    assert_eq!(position(&["Into(Rax)", "CallSlots(0)", "Into(Rcx)"], 1), Some(2));
+}
+
 fn planner<'a>(elab: &Elaborator, answers: &'a Answers, prefix: &str, probe: &str, definitions: &str) -> Reading<'a> {
     // The eager reader extends the previous literal with just the next
     // routine, so no read has to emit every routine again.
@@ -1598,14 +1621,11 @@ fn {prefix}_shown() → List<Nat> {{ {stem}_fn{k}().shown_bytes() }}
                 // code is stated with them, which the certificate's
                 // emission of that placement checks.
                 let short = super::labels::relax(&read, lens);
-                if !short.is_empty() {
+                if !short.is_empty() && let Some(at) = short_position(&placement, &starts_at, k) {
                     for (_, item) in read.iter_mut() {
                         let near = item.starts_with("Jcc(") || item.starts_with("Jmp(");
                         if near && super::labels::jump(item).is_some_and(|(to, _)| short.contains(&to)) { *item = super::labels::shortened(item); }
                     }
-                    let start = starts_at[k];
-                    let head = placement[start..].iter().take(2).take_while(|place| place.starts_with("Saving(") || place.starts_with("CallSlots(")).count();
-                    let at = start + head;
                     for (i, to) in short.iter().enumerate() { placement.insert(at + i, format!("Short({to})")); }
                     for later in starts_at.iter_mut().skip(k + 1) { *later += short.len(); }
                     // The places left after each earlier function grew by them.

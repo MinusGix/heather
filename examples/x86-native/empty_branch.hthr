@@ -1,0 +1,13 @@
+import runtime;
+
+// The identity needs no places for its body. Its caller needs a
+// frame and two short labels. Export them together to exercise the
+// boundary between those placement rows.
+runtime fn identity_word(x: BitVec(64)) → BitVec(64) { x }
+
+runtime fn min_add(a, b: BitVec(64)) → BitVec(64) {
+    match a.unsigned_lt_bit(b) {
+        True => identity_word(a).add(b),
+        False => identity_word(a).add(a),
+    }
+}

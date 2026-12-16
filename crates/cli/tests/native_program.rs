@@ -191,6 +191,15 @@ fn programs_with_calls_execute_composed() { execute("composed", &COMPOSED, CALLS
 #[test]
 fn programs_with_calls_execute_saved() { execute("saved", &SAVED, CALLS); }
 
+// The first row has no body places. It must leave the caller's slots
+// and short labels for the second row when the placements are joined.
+#[test]
+fn an_empty_worker_does_not_take_the_callers_header() {
+    execute("headers", &[("empty_branch", "min_add", r#"
+static uint64_t reference(uint64_t a, uint64_t b) { return a + (a < b ? b : a); }
+"#)], &["identity_word_native_sysv_entry<M>(", "CallTo(", "CallSlots(0)", "Short("]);
+}
+
 #[test]
 fn programs_with_shifts_execute() { execute("shifts", &SHIFTS, &[]); }
 
@@ -214,8 +223,13 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
             let dir = &dir;
             scope.spawn(move || {
                 let assembly = dir.join(format!("{file}.s"));
-                // Export the measured loop itself beside its caller.
-                let extra = if file == "loop_measure" { &["--entry", "loop_measure::count_down"][..] } else { &[] };
+                let (extra, check): (&[&str], _) = match file {
+                    "loop_measure" => (&["--entry", "loop_measure::count_down"],
+                        "extern uint64_t count_down(uint64_t, uint64_t); if (count_down(1024, 1) != 524801) return 3;"),
+                    "empty_branch" => (&["--entry", "empty_branch::identity_word"],
+                        "extern uint64_t identity_word(uint64_t); if (identity_word(UINT64_MAX) != UINT64_MAX) return 3;"),
+                    _ => (&[], ""),
+                };
                 let result = {
                     let _slot = heather_cli::showcase::bounded_compile_slot();
                     Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
@@ -235,11 +249,10 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
                     "_sysv_entry<M>(", "placed_word_computes<M>("].iter().chain(claims) {
                     assert!(certificate.contains(claim), "{file}: missing {claim}");
                 }
-                let check = if extra.is_empty() { "" } else {
+                if file == "loop_measure" {
                     assert!(certificate.contains("count_down_native_sysv_entry<M>("));
                     assert_eq!(certificate.matches("guarded_word(").count(), 2);
-                    "extern uint64_t count_down(uint64_t, uint64_t); if (count_down(1024, 1) != 524801) return 3;"
-                };
+                }
                 let driver = dir.join(format!("{file}.c"));
                 std::fs::write(&driver, format!(r#"
 #include <stdint.h>

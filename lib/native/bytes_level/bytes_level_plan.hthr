@@ -3181,6 +3181,27 @@ inductive Planning {
     PlansFound(parts: List<RoutinePlan>),
 }
 
+// Flattening rows must not turn the next worker's header into the
+// current worker's frame request. Only an empty row needs a delimiter,
+// and only just before a header. CallSlots(0) encodes the same frame.
+fn separated_header(row, next: List<Place>) → List<Place> {
+    match next {
+        Cons(Saving(_), _) => match row { Nil => [CallSlots(0)], _ => row },
+        Cons(CallSlots(_), _) => match row { Nil => [CallSlots(0)], _ => row },
+        _ => row,
+    }
+}
+
+fn RoutinePlan::before(self row: RoutinePlan, more: List<RoutinePlan>) → List<RoutinePlan> {
+    match more {
+        Nil => [row],
+        Cons(next, _) => match row.body {
+            Nil => Cons(RoutinePlan(separated_header(row.header, next.header), []), more),
+            Cons(_, _) => Cons(row, more),
+        },
+    }
+}
+
 fn plan_from(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: List<List<Nat>>, k: Nat) → Planning {
     match rs {
         Nil => PlansFound([]),
@@ -3188,7 +3209,7 @@ fn plan_from(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: L
             None => PlanFailed(k),
             Some(rp) => match plan_from(rest, bound, most, policy, guards, k + 1) {
                 PlanFailed(i) => PlanFailed(i),
-                PlansFound(parts) => PlansFound(Cons(rp, parts)),
+                PlansFound(parts) => PlansFound(rp.before(parts)),
             },
         },
     }
@@ -3300,8 +3321,28 @@ fn shorts_of(pairs: List<Pair<Nat, Nat>>, k: Nat) → List<Nat> {
     pairs.filter(λ (q: Pair<Nat, Nat>) => q.snd.same(k)).map(λ (q: Pair<Nat, Nat>) => q.fst)
 }
 
+// Short labels are selected after the near-jump plan. An empty body
+// cannot delimit two runs of Short, so give the next such row its own
+// zero-save header. Protect that header from an empty row as above.
+fn joined_short(row: RoutinePlan, here, tail: List<Place>) → List<Place> {
+    match row.body {
+        Cons(_, _) => here ++ tail,
+        Nil => {
+            let after: List<Place> = match tail { Cons(Short(_), _) => Cons(Saving(0), tail), _ => tail };
+            separated_header(here, after) ++ after
+        },
+    }
+}
+
 fn placed_parts(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat) → List<Place> {
-    match parts { Nil => Nil, Cons(rp, rest) => rp.placed(shorts_of(pairs, k)) ++ placed_parts(rest, pairs, k + 1) }
+    match parts {
+        Nil => Nil,
+        Cons(rp, rest) => {
+            let here = rp.placed(shorts_of(pairs, k));
+            let tail = placed_parts(rest, pairs, k + 1);
+            match pairs { Nil => here ++ tail, Cons(_, _) => joined_short(rp, here, tail) }
+        },
+    }
 }
 
 fn Program::floor(self p: Program) → Nat { match p.guards() { True => p.routines.len() + 1, False => p.routines.len() } }
