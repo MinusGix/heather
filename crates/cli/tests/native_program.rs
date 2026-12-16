@@ -1070,9 +1070,10 @@ runtime fn narrow(a, b, c, d, e, f, g, h: BitVec(64), i: BitVec(8)) → BitVec(6
     a.add(i.zero_extend(56))
 }
 record Triple { first: BitVec(64), middle: BitVec(64), last: BitVec(64) }
-runtime fn triple(a, b, c, d, e, f, g, h, i: BitVec(64)) → Triple { Triple(a, e, i) }
+// The result pointer is the ninth word, so all eight visible inputs must be wide.
+runtime fn triple(a, b, c, d, e, f, g: BitVec(64), h: BitVec(8)) → Triple { Triple(a, e, h.zero_extend(56)) }
 "#).unwrap();
-    for (symbol, reason) in [("narrow", "full-width words"), ("triple", "full-width words")] {
+    for symbol in ["narrow", "triple"] {
         let assembly = dir.join(format!("{symbol}.s"));
         let _slot = heather_cli::showcase::bounded_compile_slot();
         let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
@@ -1080,7 +1081,7 @@ runtime fn triple(a, b, c, d, e, f, g, h, i: BitVec(64)) → Triple { Triple(a, 
             .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
             .output().unwrap();
         let error = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success() && error.contains(reason), "{symbol}: {error}");
+        assert!(!result.status.success() && error.contains("9 incoming words") && error.contains("full-width words"), "{symbol}: {error}");
         assert!(!assembly.exists());
     }
     std::fs::remove_dir_all(dir).unwrap();
