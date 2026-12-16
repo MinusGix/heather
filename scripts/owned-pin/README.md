@@ -37,9 +37,18 @@ and follows inlined leaf functions that have no separate program label.
 The leading operand of a short-circuit condition can contain an inlined
 test of its own. Later operands belong to the short-circuit group.
 
-Both solvers use the same pass. Neither has a table of comparison order
-overrides. CutSat still supplies proof terms for paired updates, dependent
-loop branches and some nested short-circuit returns.
+A compound source test can also lower directly to nested returns or
+a pair of assignments. The emitter follows adjacent comparisons that
+share an identical failure value. It records which arm continues at
+each test. Paired assignments must forward both projections in order
+and agree on both failure values, including a mutated buffer. Ordinary
+nested conditionals retain their separate tests even when the same
+values appear in their arms.
+
+The emitter accepts a single conjunction per such chain. It rejects
+ambiguous destinations or unmatched source tests. Both solvers use
+this pass. CutSat still supplies two dependent loop branches and one
+call-evidence override for a large proof.
 
 These choices guide proof construction. The evaluator and Python are
 untrusted. The kernel checks the resulting Heather proof against the

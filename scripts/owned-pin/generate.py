@@ -1,8 +1,8 @@
 """Emit untrusted Heather proof terms for linked solver routines.
 
 The frontend supplies routine names, loop state labels and source tests.
-The builder recognizes short-circuit flags in the reflected branches. Clients supply
-hints only where source and IR guard layouts differ. The kernel checks the
+The builder recognizes materialized flags and direct short-circuit
+branches in the reflected program. The kernel checks the
 complete source call and actual IR against the same constructed trace.
 Run a client with --check to compare without updating the source.
 """
@@ -230,16 +230,16 @@ def joined_flag(k, y, n, tests):
     return None
 
 
-def short_test(test, refs):
+def short_test(test, refs, ty='u64'):
     """Rebuild a short-circuit tree from one-based join indices."""
     if isinstance(test, int) and test != 0:
         if abs(test) not in refs:
             raise ValueError(f"flag refers to unavailable join {abs(test)}")
         name = refs[abs(test)]
-        return f'atom_test<u64>({name})' + ('.neg()' if test < 0 else '')
+        return f'atom_test<{ty}>({name})' + ('.neg()' if test < 0 else '')
     op, lhs, rhs = test
     method = {'&': 'both', '|': 'either'}[op]
-    return f'{short_test(lhs, refs)}.{method}({short_test(rhs, refs)})'
+    return f'{short_test(lhs, refs, ty)}.{method}({short_test(rhs, refs, ty)})'
 
 
 def measured(f):
@@ -377,7 +377,7 @@ def discover(run, dest, source, entry):
     return ir, infer(json.loads(match[1]), ir, json.loads(match[2]))
 
 
-def align_guards(name, source, tests, groups):
+def align_guards(name, source, tests, groups, links=None):
     """Match the whole source preorder against the reflected joins.
 
     A numeric if followed by an equality can look exactly like a
@@ -385,7 +385,7 @@ def align_guards(name, source, tests, groups):
     compound source test. Each other source test consumes one join.
     """
     start = 1
-    inverted, numeric = [], {}
+    inverted, numeric, routes = [], {}, {}
     by_start = {}
     for end, first in groups.items():
         if not 1 <= first < end <= len(tests) or first in by_start:
@@ -395,11 +395,26 @@ def align_guards(name, source, tests, groups):
         by_start[first] = end
     for token in source:
         if token == 'c':
-            if start not in by_start:
-                raise ValueError(f"{name}: no compound test at join {start}")
-            # A nested flag can itself be the first test of a larger tree.
-            while start in by_start:
-                start = by_start[start]
+            if links and start in links:
+                # Direct branches may share a failure destination, as in
+                # p && !q && !r. Each shared comparison has one polarity.
+                path = routes[start] = []
+                while start in links:
+                    if links[start] is None:
+                        raise ValueError(f"{name}: ambiguous destinations at join {start + 1}")
+                    first, second = links[start]
+                    if not path:
+                        path.append(first)
+                    if first != path[-1]:
+                        raise ValueError(f"{name}: conflicting destinations at join {start}")
+                    path.append(second)
+                    start += 1
+            else:
+                if start not in by_start:
+                    raise ValueError(f"{name}: no compound test at join {start}")
+                # A nested flag can itself be the first test of a larger tree.
+                while start in by_start:
+                    start = by_start[start]
             start += 1
             continue
         if token not in 'elEL' or tests[start - 1:start] != token.lower():
@@ -411,7 +426,7 @@ def align_guards(name, source, tests, groups):
         start += 1
     if start != len(tests) + 1:
         raise ValueError(f"{name}: unmatched IR guards at join {start} in {tests!r}")
-    return tuple(inverted), numeric
+    return tuple(inverted), numeric, routes
 
 
 class Builder:
@@ -427,6 +442,9 @@ class Builder:
         self.fs = funcs
         self.entry = entry
         self.uses_flags = False
+        self.uses_join = False
+        self.paths = {}
+        self.folded = {}
         self.pfx = prefix
         self.total = prefix + 'total()'
         self.fn = prefix + 'program()'
@@ -547,7 +565,7 @@ class Builder:
             n = self.walk(no, (ag, loc), follow)
             if reverse and self.f.loop:
                 y, n = (n, y)
-            return self.branch(c, y, n, reverse)
+            return self.branch(k, c, y, n, reverse)
         y = self.walk(yes, (ag, loc))
         n = self.walk(no, (ag, loc))
         if reverse:
@@ -555,10 +573,62 @@ class Builder:
         vals = self.merge(k, c, y, n, reverse)
         return self.walk(rest, (ag, vals[::-1] + loc), yk)
 
+    def joined(self, k, result, y, n):
+        """Record a possible conjunction of two adjacent comparisons.
+
+        Both failure arms must return the same resolved values. For a
+        pair, the outer success arm must yield both projections in order.
+        The source distinguishes ordinary nested ifs from conjunctions.
+        """
+        self.arms[result] = (k, y, n)
+        if self.paths:  # Replaying a choice made during guard alignment.
+            return
+        for test, cont, fallback in ((k, y, n), (-k, n, y)):
+            inner = self.arms.get(cont)
+            if not inner or inner[0] != k + 1:
+                continue
+            j, a, b = inner
+            # Never absorb a materialized flag or a custom comparison.
+            if k not in self.tests or j not in self.tests:
+                continue
+            for index, other in ((j, b), (-j, a)):
+                if self.answers.get(fallback, fallback) != self.answers.get(other, other):
+                    continue
+                # Ambiguous polarity matters only if the source asks
+                # for a compound guard. Ordinary nested ifs remain valid.
+                self.links[k] = None if k in self.links else (test, index)
+
+    def route(self, ty, tests):
+        first, *rest = tests
+        for i in rest:
+            first = ('&', first, i)
+        return short_test(first, self.references, ty)
+
+    def pair(self, k, y, n, reverse):
+        """Select a packed pair before projecting its update values."""
+        buffered = y[1].buf
+        if y[0].buf or n[0].buf or n[1].buf != buffered:
+            raise ValueError(f"unexpected pair in {self.f.name} at join {k}")
+        self.uses_join = True
+        if k in self.folded:
+            return y if self.folded[k] > 0 else n
+        tests = self.paths.get(k, [-k if reverse else k])
+        if k in self.paths and tests[0] < 0:
+            y, n = n, y
+        ty = 'Mutated<u64,List<u64>>' if buffered else 'Mutated<u64,u64>'
+        helper = 'short_update' if buffered else 'short_pair'
+        args = ','.join(v.n for v in y + n)
+        pair = self.let(f'{helper}({self.route(ty, tests)},{args})', 'pair')
+        a, b = pair.n + '.after', pair.n + '.value'
+        self.joined(k, (a, b), (y[0].n, y[1].n), (n[0].n, n[1].n))
+        return [Var(a), Var(b, buffered)]
+
     def merge(self, k, c, y, n, reverse):
         """Pair source-order yields and return bindings in result order."""
         if len(y) != len(n):
             raise ValueError((k, y, n))
+        if len(y) == 2:
+            return self.pair(k, y, n, reverse)
         vals = []
         for a, b in zip(y, n):
             if a.buf:
@@ -571,14 +641,25 @@ class Builder:
             vals.append(x)
         return vals
 
-    def branch(self, c, y, n, neg):
+    def branch(self, k, c, y, n, neg):
         if self.f.loop:
             return self.let(f'branch_at(next,{self.f.encode},{self.f.valid},{c.n},{y.n},{n.n},negated:={neg})', 'edge')
         if self.f.mut and (not self.f.nr):
             return self.let(f'select_buffer({c.n},{y.n},{n.n},negated:={neg})', 'merged', True)
         if self.f.mut:
             return self.let(f'result_branch({c.n},{y.n},{n.n},negated:={neg})', 'branch')
-        return self.let(f'branching(word_return,{c.n},{y.n},{n.n},negated:={neg})', 'branch')
+        if k in self.paths:
+            tests = self.paths[k]
+            value, other = (y.n, n.n) if tests[0] > 0 else (n.n, y.n)
+            for index in tests[1:]:
+                _, a, b = self.arms[value]
+                value = a if index > 0 else b
+            self.uses_flags = True
+            route = self.route('BudgetData()', tests)
+            return self.let(f'short_result(word_return,{route},{value},{other})', 'branch')
+        v = self.let(f'branching(word_return,{c.n},{y.n},{n.n},negated:={neg})', 'branch')
+        self.joined(k, v.n, y.n, n.n)
+        return v
 
     def ret(self, vs):
         f = self.f
@@ -587,7 +668,9 @@ class Builder:
                 return vs[-1]
             if f.mut:
                 return self.let(f'{vs[-1].n}.end_call({vs[0].n})', 'result')
-            return self.let('returned(word_return,' + vs[0].n + ')', 'result')
+            v = self.let('returned(word_return,' + vs[0].n + ')', 'result')
+            self.answers[v.n] = vs[0].n
+            return v
         d = dict(zip([j for j in f.flds if j != 'buf'] + (['buf'] if f.mut else []), vs))
         st = [d[j] for j in f.flds]
         data = st[0].term
@@ -629,6 +712,8 @@ class Builder:
     def derive(self, i, special=None):
         """Collect joins using the ordinary emitter before choosing polarity."""
         f = self.fs[i]
+        self.paths = {}
+        self.folded = {}
         previous = self.uses_flags
         code = self.code(i, special)
         if f.guards is None:
@@ -638,8 +723,9 @@ class Builder:
             if not src.startswith('l'):
                 raise ValueError(f"{f.name}: no source loop guard")
             src = src[1:]
-        neg, flags = align_guards(f.name, src, self.comparisons, self.groups)
-        if not neg and not flags:
+        neg, flags, self.paths = align_guards(f.name, src, self.comparisons, self.groups, self.links)
+        self.folded = {abs(j): j for path in self.paths.values() for j in path[1:]}
+        if not neg and not flags and not self.folded:
             return code
         f.neg, f.flags = neg, flags
         self.uses_flags = previous
@@ -655,6 +741,9 @@ class Builder:
         self.references = {}
         self.tests = {}
         self.groups = {}
+        self.arms = {}
+        self.answers = {}
+        self.links = {}
         self.comparisons = ""
         self.special = special or {}
         ty = f.type
@@ -911,6 +1000,8 @@ def generate(source_path, entry, prefix, routines=None, special=None, patch=None
             chunks.append(emitter.compact(patch(i, code) if patch else code))
         chunks += [after, entry_pin(routines[0], prefix), "// End source agreement"]
         helpers = []
+        if emitter.uses_join:
+            helpers.append("owned_pin_join")
         if any(f.measured for f in routines.values()):
             helpers.append("tactic")
         if emitter.uses_flags:
