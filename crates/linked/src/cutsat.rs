@@ -1,13 +1,11 @@
-//! Native x86-64 CutSat linear-integer + divisibility solver, compiled from
-//! `lib/native/solver/cutsat_native.hthr` (`owned fn`) by `heather compile-owned`.
+//! Native CutSat linear arithmetic and divisibility over a caller-owned word buffer.
 //!
-//! Every step of the flat-array solver runs inside the zero-axiom certified
-//! x86-64 program (`crate::owned::cutsat_solve`), directly over a caller-owned
-//! `&mut [u64]` word slice (zero byte-packing overhead). Nothing here is
-//! `unsafe`: the certificate's `_end_to_end` and `_pres_total` (`SpecTotal`)
-//! theorems guarantee memory safety, totality, and semantic agreement with the
-//! Heather source, and the returned proof steps are independently checked in
-//! the kernel by `cutsat_cert::check_proof`.
+//! `heather native owned` compiles `lib/native/solver/cutsat_native.hthr`.
+//! Its `_source_sysv_entry` theorem relates the public call to
+//! `cutsat_solve`, including both the status and the resulting buffer.
+//! `_pres_total` discharges the program precondition for well-coded
+//! arguments. Checking a returned proof is a separate step. The Heather
+//! checker for CutSat witnesses is `cutsat_cert::check_proof`.
 
 use crate::owned;
 

@@ -1,11 +1,10 @@
-//! Native x86-64 proof-producing Congruence Closure (`cc_solve`), compiled from
-//! `lib/native/solver/cc_native.hthr` (`owned fn`) by `heather compile-owned`.
+//! Native congruence closure over a caller-owned word buffer.
 //!
-//! Every step of union-find, signature-table congruence propagation, constructor
-//! injectivity/disjointness, proof-forest re-rooting, and Nieuwenhuis–Oliveras
-//! LCA proof extraction runs inside the zero-axiom certified x86-64 program
-//! (`crate::owned::cc_solve`) directly over a caller-owned `&mut [u64]` word
-//! slice (zero byte-packing overhead). Nothing here is `unsafe`.
+//! `heather native owned` compiles `lib/native/solver/cc_native.hthr`.
+//! Its `_source_sysv_entry` theorem relates the public call to
+//! `cc_solve`, including both the status and the resulting buffer.
+//! `_pres_total` discharges the program precondition for well-coded
+//! arguments. Checking a returned proof is a separate step.
 
 use crate::owned;
 
