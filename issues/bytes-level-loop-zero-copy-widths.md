@@ -1,10 +1,10 @@
 ---
 title: bytes_level_from_function_ir: a loop's bound-zero copies keep every width, FunctionIR's outputs only the word
-status: open
+status: closed
 labels: [native,bytes-level]
 area: heather-in-heather
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-15
 ---
 
 Found while stating the loop case of `translated_runs_as_old`
@@ -47,3 +47,7 @@ Ways out, not decided here:
 
 A loop whose bound the path knows is a nonzero constant has no such branch
 (`runs_once`), so the loop case can be proved for those first.
+
+## Log
+
+- 2026-12-15: Resolved with Resize(64, 64, output, input) on the zero-trip path when all widths must be reset. The proof in bytes_level_from_function_ir_copies.hthr preserves mixed carry and copy cases and refuses a destination that would destroy an unread input. The regression in lib/_tests/native/bytes_level/bytes_level_zero_trip_tests.hthr returns 16 on both runs for a shifted input of 256 and zero iterations.

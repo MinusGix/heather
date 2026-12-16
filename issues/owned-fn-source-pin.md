@@ -5,7 +5,7 @@ labels: [ownership,native,soundness,metaprogramming]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-12
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 `compile-owned` proves `EndToEnd` about the reflected program. The
@@ -108,3 +108,6 @@ call graphs remain open.
 - 2026-12-15: Eytzinger lower bound and membership reuse the budget induction. The shared call lemma plugs a constant callee into the actual entry and checks that it agrees with every callee world on the exact arguments. This also replaces the three hand-modeled Fenwick caller continuations. Tests distinguish the two result projections and reject a changed child and changed query.
 - 2026-12-15: The budget proof now works over each program schema and checks the recursive edge for arbitrary callee worlds. Three polymorphic Eytzinger wrappers instantiate the comparison and default dictionaries at u32, u64 and SInt(64). The tests expand each encoder, check concrete inputs and outputs, and reject unsigned order on a negative root and widening a narrow query.
 - 2026-12-15: The reusable WordElements and Combine laws carry list encoding, reads, writes, lengths and operand order through all ten segment-tree exports. The tests state each theorem at the direct source call, supply a concrete input satisfying Inv and its expected result, and catch a missing root update, a dropped right accumulator and a swapped combine operation. The direct queries use the bounded recursor argument above.
+- 2026-12-16: All 83 linked owned exports have checked public System V source equations and closed SpecTotal preconditions. CC and CutSat account for 110 reflected routines, with six checked source-order corrections in CutSat. Independent source clients include full-buffer checks and intentionally stale answers. get_both now returns a whole borrowed record address through the same pin path as windows, including a mixed window/record projection and a wrong-root refusal. The general encoder-coverage problem remains open.
+- 2026-12-16: A source function can ignore y. In the adversarial example keep(x, y, z) = x, an encoder passing [x, z, z] still proves the same leaf_world equation at [x, y, z], even with Inv. Require direct equality of each declared encoding and an independent input and output list, plus admission, before using that equation as a coverage witness.
+- 2026-12-16: The generator derives paired updates and short-circuit returns from their shared failure values. All 42 CC and 68 CutSat routines regenerate without comparison-order overrides. Two dependent loop branches and one large call proof still need hints. The linked coverage check requires one exact 64-bit length bound per encoded sequence and rejects unrelated or impossible premises.

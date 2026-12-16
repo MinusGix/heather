@@ -5,7 +5,7 @@ labels: [native,bytes-level,ownership,cleanup]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-16
 ---
 
 In `lib/native/bytes_level/bytes_level.hthr`, `Locals` stores word variables in
@@ -39,3 +39,8 @@ complete.
 - [[bytes-level-access-view]]
 - [[bytes-level-translation]]
 - [[bytes-level-passes]]
+
+## Log
+
+- 2026-12-15: The immediate zero-trip disagreement is resolved in [[bytes-level-loop-zero-copy-widths]]. The broader simplification remains. Move still copies all widths and the initialized-widths certificate for FunctionIR optimization checks reads at the chosen widths.
+- 2026-12-16: Program::packed_runs in bytes_level_packed proves run equality for all fuel, entries, arguments, memory and I/O when the live-width check passes. The proof projects each Compute result to one word and emits no extra code. Replacing the interpreter valuation itself remains open.

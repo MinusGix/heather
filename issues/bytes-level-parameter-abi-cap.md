@@ -1,11 +1,11 @@
 ---
 title: Lift the 8-word parameter_registers() entry cap in bytes_level
-status: open
+status: closed
 labels: [native,ownership,bytes-level,abi]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-09
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 In `lib/native/function_ir/function_ir_lower_calls.hthr`, `parameter_registers()`
@@ -70,3 +70,6 @@ The public System V adapter handles full-width words seven and eight in
 place, plus a narrow seventh on its own private copy. The linked indexed
 heap insertions use the eight-word case. See [[owned-soa-insert-staging]].
 - 2026-12-15: Routine::lower_incoming can now reserve call saves and writable spill slots below RET. The nine-word test makes two calls, returns 90 at 56 bytes and faults at 55. reload_after_both proves the emitted reload under the prior-write bound. General lowering still needs to establish this bound across calls and lift the eight-word cap.
+- 2026-12-15: Production planning and Program::lower now seed private incoming slots after the six registers. Incoming stack words and spills share 256 slots. EndToEnd checks wide_fold in examples/owned-native/stack_calls.hthr with a list, seven captured scalars and an accumulator. The optimized ELF returns 26 on [1,2,3,4] and 1 through 7. Internal nine- and 21-word calls, public narrow 23-word calls and 262/263 boundary checks cover the wider ABI. Some guarded or spilling layouts still require more room than the available frame.
+- 2026-12-16: Checked the unused suffix rule at the public limit. Reading through argument 9 of 262 uses three private slots and 47 bytes of routine code, compared with 4,071 before. Reading argument 262 preserves all 256 slots. Both versions passed 2,048 C comparisons each. The incoming pressure tests also check 48 vs 47 bytes with a spill and a call save, and 160 vs 159 when forwarding 19 arguments.
+- 2026-12-16: Private copies now follow live stack arguments. Returning word 9 or 262 of 262 uses one slot and 27 or 30 code bytes respectively. The spill and save case returns 50 with 48 bytes and faults at 47. Its placement proof charges 40 plus 24 bytes. Public bounds include the checked callee paths. Nine-word span readers and writers also pass the C caller with distinct last arguments and canaries.

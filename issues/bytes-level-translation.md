@@ -5,7 +5,7 @@ labels: [native,function-ir,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5, its last part: every FunctionIR program translated into the bytes level, and the evidence that the new layer can replace the old in one move (stage 3): every row of `crates/linked`'s exports compiled both ways gives the same assembly, or a reviewed difference.
@@ -25,6 +25,8 @@ The translation and its theorem pass the library gate; the comparison runs over 
 
 - **[[bytes-level-language]]** owns the target language and `run`.
 - **[[bytes-level-lowering]]** owns the new lowering the comparison compiles through.
+- The owned path joins this backend after reflection. [[owned-fn-source-pin]]
+  tracks the proof from each source call to that shared input.
 
 ## Log
 
@@ -308,3 +310,6 @@ The translation and its theorem pass the library gate; the comparison runs over 
     - **All 5 remaining large multi-function exports (27–47 routines each)** — `Sha256::compress`, `Sha256::update`, `Sha256::finish`, `scan_token` (covering `scan_step`, `scan_accept`, `scan_begin`), and `List::scan_tokens` — evaluate `program_fits(prog, program_counts(prog)) = True` (`heather eval`); e.g. on `Sha256::compress` 26/27 routines pass at 1× kernel fuel and the 63-branch round-constant table (routine 14) checks within 8× fuel.
   - **Probes & negative controls** (`lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr`, zero axioms): all 12 fast export programs + single-form `RunsAsOld` probes (`reads_at`, `stores_at`, `wide_at`, `summing_const`, `calls_also`, `calls_under_branch`) + three `program_fits(...) = False` controls (`loop_unfit` for parameter-bound loops, `lend_readonly_write_unfit` for a translating `Lend` whose callee writes an unwritten view, and `until_unfit` for `Until`).
 - 2026-12-15: All 17 distinct legacy export programs now have kernel-checked program_fits proofs. bytes_level_from_function_ir_staged splits Compose and Conditional checks, joins ranges, and reconstructs loan and write tables in chunks. The five new proofs cover SHA-256 compression, update and finish and both scanners. The 20 linked rows still need migration, including equivalent entry labels, completion, stack and performance checks.
+- 2026-12-15: Eleven runtime programs now use the same checked Program::lower and planner as owned code. Six SHA word helpers use descending calls, count_newlines uses checked evaluation and a completion proof, and four writers have executable equivalence over mutable buffers. All five span exports passed 122,910 protected-page calls in total. scripts/bytes-level-compare now reconstructs an independent legacy plan after a program migrates. The two scanners and four SHA context operations remain.
+- 2026-12-16: All 17 linked runtime programs and 20 symbols, including the scanners and SHA-256 context operations, now use the shared planner and lowering. Hand-placed ELF workers go through Prog::links. The execution cross-check compares every entry with revision 0673e89e8 and independently checks SHA-256 streams. Reconstructing a legacy plan for the optimized cut still fails on sha256_init, sha256_update and scan_tokens. The disassembly tool labels comparisons using original source separately.
+- 2026-12-16: The direct FunctionIR compiler is isolated in six reference modules for tests and comparisons. Production support excludes them. The 17 runtime images total 47,451 bytes against 54,984 at 0673e89e8. The cross-check covers all 20 labels. Runtime measurement and direct comparisons for the three refused optimized plans remain separate.
