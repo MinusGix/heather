@@ -19,6 +19,7 @@ lib/lang/lexer/lexer_escape.hthr	lex_escape_step
 lib/lang/lexer/lexer_numeral.hthr	lex_numeral
 lib/lang/lexer/lexer_slot.hthr	lex_slot
 lib/lang/lexer/lexer_name.hthr	lex_name
+lib/lang/lexer/lexer_quoted.hthr	lex_quoted
 lib/native/data/eytzinger_native.hthr	eytzinger_lower_bound
 lib/native/data/eytzinger_native.hthr	eytzinger_has
 lib/native/data/sparse_native.hthr	sparse_has

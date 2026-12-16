@@ -1,7 +1,6 @@
-// Values of already scanned quoted tokens. The linked reader in
-// crates/linked/src/scanner.rs uses this same lex_escape_step with
-// Rust slices and UTF-8 construction. These definitions let the kernel
-// evaluate the complete operation on the scanner's own Token values.
+// Recursive specification for already scanned quoted tokens. The
+// linked in-place loop in lexer_quoted shares lex_escape_step with
+// this reader and writes the resulting UTF-8 or byte sequence itself.
 import logic;
 import bool;
 import nat;

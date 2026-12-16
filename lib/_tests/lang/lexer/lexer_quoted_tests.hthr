@@ -1,0 +1,29 @@
+import bool;
+import nat;
+import bitvec;
+import bitvec_resize;
+import list;
+import list_words;
+import option;
+import utf8;
+import lexer_literal;
+import lexer_quoted;
+
+fn via_words(bytes: Bool, quote: u64, input: List<u8>) → Option<List<u8>> {
+    let words = input.map(λ b => b.as_u64());
+    let result = lex_quoted(words, words.len_u64(), if bytes { 1 } else { 0 }, quote);
+    if result.value.eq_bit(0) { None }
+    else { Some(result.after.take(result.value.toNat() - 1).map(λ w => BitVec::ofNat(w.toNat()))) }
+}
+
+theorem mixed_text():
+    via_words(False, 34, utf8::encode("λ\\u{1F600}a\\n")) =
+        literal_bytes(False, 34, utf8::encode("λ\\u{1F600}a\\n")) { refl }
+
+theorem mixed_bytes():
+    via_words(True, 34, utf8::encode("\\xffa\\0")) =
+        literal_bytes(True, 34, utf8::encode("\\xffa\\0")) { refl }
+
+theorem missing_brace(): via_words(False, 39, utf8::encode("\\u{123")) = None { refl }
+theorem bad_scalar(): via_words(False, 39, utf8::encode("\\u{d800}")) = None { refl }
+theorem empty_body(): via_words(False, 34, []) = Some([]) { refl }

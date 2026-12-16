@@ -1514,7 +1514,7 @@ fn the_records_stop_where_the_span_does() {
 }
 
 #[test]
-fn quoted_values_use_the_linked_escape_machine() {
+fn quoted_values_use_the_linked_loop() {
     for byte in 0..=255u8 {
         let token = format!("b'\\x{byte:02x}'");
         assert_eq!(scanner::literal(&token, Kind::ByteChar.code()), Some(vec![byte]));
@@ -1534,5 +1534,51 @@ fn quoted_values_use_the_linked_escape_machine() {
         let kind = if token.starts_with('b') { Kind::ByteStr } else { Kind::Str };
         assert_eq!(scanner::literal(token, kind.code()), None);
         assert!(!assert_run_by_the_scanner(token, "invalid escape"));
+    }
+}
+
+#[test]
+fn quoted_loop_compacts_plain_bytes_and_escapes() {
+    for (token, kind, expected) in [
+        (r#""""#, Kind::Str, &b""[..]),
+        (r#"b"""#, Kind::ByteStr, &b""[..]),
+        (r#""λ\u{1F600}λ\u{80}\u{800}\n""#, Kind::Str, "λ😀λ\u{80}\u{800}\n".as_bytes()),
+        (r#"b"\x00\xffa\0\x22""#, Kind::ByteStr, &b"\0\xffa\0\""[..]),
+    ] {
+        assert_eq!(scanner::literal(token, kind.code()).as_deref(), Some(expected));
+        assert!(assert_run_by_the_scanner(token, token));
+    }
+    for token in ["\"a\nb\"", "\"a\"b\"", "\"a\\\"", "\"a\\u{41\"", "\"a\\qz\""] {
+        assert_eq!(scanner::literal(token, Kind::Str.code()), None);
+    }
+    assert_eq!(scanner::literal(r#"b"λ""#, Kind::ByteStr.code()), None);
+}
+
+#[test]
+fn first_diagnostic_respects_earlier_values_and_early_stops() {
+    for src in [
+        "a 0e-2147483648 `",
+        "a ` 0e-2147483648",
+        "x ·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀ `",
+        r#"x "λ\u{d800}" 0e2147483648"#,
+        r#"x 0e2147483648 "\u{110000}""#,
+    ] {
+        assert!(!assert_run_by_the_scanner(src, src));
+        assert_eq!(plain(&LINKED.lex_while(src, |_| false)), plain(&lex_while(src, |_| false)), "{src}");
+    }
+}
+
+#[test]
+fn earlier_value_error_within_a_refused_token() {
+    for (src, start, end) in [
+        ("x 0e2147483648_a", 4, 14),
+        ("x 0e2147483648a", 4, 14),
+        (r#"x "λ\u{d800}"#, 5, 13),
+        (r#"x "λ\u{110000}""#, 5, 15),
+        (r#"x "λ\u{110000}\q""#, 5, 15),
+    ] {
+        assert!(!assert_run_by_the_scanner(src, src));
+        let error = LINKED.lex(src).0.unwrap_err();
+        assert_eq!((error.span.start, error.span.end), (start, end), "{src}");
     }
 }

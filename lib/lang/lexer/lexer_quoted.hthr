@@ -1,0 +1,474 @@
+// Compact the interior of a delimited literal in place. Each input word
+// holds one byte. A scalar escape consumes more bytes than it emits, so
+// the output cursor never overtakes the next unread byte. A successful
+// result counts the output plus one, leaving zero for a refusal.
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import lexer_escape;
+// Proof imports for lex_quoted
+import logic;
+import owned_pin_solver;
+import owned_pin_loop;
+import body;
+import owned_pin;
+import owned_pin_access;
+import owned_pin_buffer_calls;
+import owned_pin_budget;
+import owned_pin_trace;
+import owned_pin_model;
+import owned_pin_short;
+// End proof imports
+
+owned fn quoted_emit(buf: &mut List<u64>, at, x, mode: u64) → u64 {
+    if mode == 1 || x < 128 {
+        buf[at.toNat()] := x;
+        at + 1
+    } else if x < 2048 {
+        buf[at.toNat()] := 192 + (x >> 6);
+        buf[(at + 1).toNat()] := 128 + (x & 63);
+        at + 2
+    } else if x < 65536 {
+        buf[at.toNat()] := 224 + (x >> 12);
+        buf[(at + 1).toNat()] := 128 + ((x >> 6) & 63);
+        buf[(at + 2).toNat()] := 128 + (x & 63);
+        at + 3
+    } else {
+        buf[at.toNat()] := 240 + (x >> 18);
+        buf[(at + 1).toNat()] := 128 + ((x >> 12) & 63);
+        buf[(at + 2).toNat()] := 128 + ((x >> 6) & 63);
+        buf[(at + 3).toNat()] := 128 + (x & 63);
+        at + 4
+    }
+}
+
+// 0x110004 means plain input and 0x110005 starts an escape. Both
+// are outside the continuation codes returned by lex_escape_step.
+// A completed escape and an ordinary byte both return a value below
+// 0x110000. Only an escaped scalar in text mode needs UTF-8 encoding.
+owned fn quoted_step(state, b, mode, quote: u64) → u64 {
+    if state == 0x110004 {
+        if b == 92 { 0x110005 }
+        else if b == quote { 0x110000 }
+        else if b == 10 { 0x110000 }
+        else if mode == 1 && 127 < b { 0x110000 }
+        else { b }
+    } else if state == 0x110005 { lex_escape_step(mode, b) }
+    else { lex_escape_step(state, b) }
+}
+
+owned fn quoted_write(buf: &mut List<u64>, used, next, state, mode: u64) → u64 {
+    if next < 0x110000 {
+        let raw = if state == 0x110004 { 1u64 } else { mode };
+        quoted_emit(&mut buf, used, next, raw)
+    } else { used }
+}
+
+owned fn lex_quoted(buf: &mut List<u64>, n, mode, quote: u64) → u64 {
+    let mut state: u64 = 0x110004;
+    let mut used: u64 = 0;
+    for i in 0..n {
+        let b = buf.nth(i.toNat()).unwrap_or(0);
+        let next = quoted_step(state, b, mode, quote);
+        if next == 0x110000 {
+            state := 0x110000;
+            break;
+        }
+        used := quoted_write(&mut buf, used, next, state, mode);
+        state := if next < 0x110000 { 0x110004u64 } else { next };
+    }
+    if state == 0x110004 { used + 1 } else { 0 }
+}
+
+generate prove_spec_total("lex_quoted", lex_quoted::program);
+
+// Source agreement. Regenerate with python3 scripts/owned-pin/quoted.py
+
+fn quoted_pin_program() → List<Func> { lex_quoted::program }
+theorem quoted_pin_total(): FoldTotal(quoted_pin_program()) { lex_quoted_pres_total() }
+fn quoted_pin_world() → Callees(read_tys()) { leaf_world(read_schema(), quoted_pin_program()) }
+
+fn pin_escape_start_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_escape_start_sized(s: u64) → Type { True }
+theorem pin_escape_start(mode: u64, b: u64):
+    Relates<u64>(pin_escape_start_out, pin_escape_start_sized, quoted_pin_world()(4, [read_word(mode), read_word(b)]),
+        escape_start(mode, b)) {
+    let test1 = together(fixed(b), fixed(110u64), λ a b => a.eq_bit(b));
+    let result2 = returned(word_return, fixed(10u64));
+    let test3 = together(fixed(b), fixed(116u64), λ a b => a.eq_bit(b));
+    let result4 = returned(word_return, fixed(9u64));
+    let test5 = together(fixed(b), fixed(114u64), λ a b => a.eq_bit(b));
+    let result6 = returned(word_return, fixed(13u64));
+    let test7 = together(fixed(b), fixed(48u64), λ a b => a.eq_bit(b));
+    let result8 = returned(word_return, fixed(0u64));
+    let test9 = together(fixed(b), fixed(92u64), λ a b => a.eq_bit(b));
+    let test10 = together(fixed(b), fixed(39u64), λ a b => a.eq_bit(b));
+    let test11 = together(fixed(b), fixed(34u64), λ a b => a.eq_bit(b));
+    let test15 = flag_test(atom_test<u64>(test9).either(atom_test<u64>(test10)).either(atom_test<u64>(test11)));
+    let result16 = returned(word_return, fixed(b));
+    let test17 = together(fixed(mode), fixed(1u64), λ a b => a.eq_bit(b));
+    let test18 = together(fixed(b), fixed(120u64), λ a b => a.eq_bit(b));
+    let test21 = flag_test(atom_test<u64>(test17).both(atom_test<u64>(test18)));
+    let result22 = returned(word_return, fixed(1114113u64));
+    let test23 = together(fixed(mode), fixed(0u64), λ a b => a.eq_bit(b));
+    let test24 = together(fixed(b), fixed(117u64), λ a b => a.eq_bit(b));
+    let test27 = flag_test(atom_test<u64>(test23).both(atom_test<u64>(test24)));
+    let result28 = returned(word_return, fixed(1114114u64));
+    let result29 = returned(word_return, fixed(1114112u64));
+    let branch30 = branching(word_return, test27, result28, result29, negated := False);
+    let branch31 = branching(word_return, test21, result22, branch30, negated := False);
+    let branch32 = branching(word_return, test15, result16, branch31, negated := False);
+    let branch33 = branching(word_return, test7, result8, branch32, negated := False);
+    let branch34 = branching(word_return, test5, result6, branch33, negated := False);
+    let branch35 = branching(word_return, test3, result4, branch34, negated := False);
+    let branch36 = branching(word_return, test1, result2, branch35, negated := False);
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 4, [read_word(mode),
+        read_word(b)], ⟨refl, ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩, quoted_pin_world(), trivial);
+    ⟨trans(actual_call, branch36.same), trivial⟩
+}
+
+fn pin_escape_digit_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_escape_digit_sized(s: u64) → Type { True }
+theorem pin_escape_digit(b: u64):
+    Relates<u64>(pin_escape_digit_out, pin_escape_digit_sized, quoted_pin_world()(5, [read_word(b)]), escape_digit(b)) {
+    let v1 = together(fixed(b), fixed(48u64), λ a b => a - b);
+    let test2 = together(v1, fixed(10u64), λ a b => a.unsigned_lt_bit(b));
+    let result4 = returned(word_return, v1);
+    let v5 = together(fixed(b), fixed(65u64), λ a b => a - b);
+    let test6 = together(v5, fixed(6u64), λ a b => a.unsigned_lt_bit(b));
+    let v7 = together(fixed(b), fixed(55u64), λ a b => a - b);
+    let result8 = returned(word_return, v7);
+    let v9 = together(fixed(b), fixed(97u64), λ a b => a - b);
+    let test10 = together(v9, fixed(6u64), λ a b => a.unsigned_lt_bit(b));
+    let v11 = together(fixed(b), fixed(87u64), λ a b => a - b);
+    let result12 = returned(word_return, v11);
+    let result13 = returned(word_return, fixed(16u64));
+    let branch14 = branching(word_return, test10, result12, result13, negated := False);
+    let branch15 = branching(word_return, test6, result8, branch14, negated := False);
+    let branch16 = branching(word_return, test2, result4, branch15, negated := False);
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 5, [read_word(b)], ⟨refl,
+        ⟨word_positive(), trivial⟩⟩, quoted_pin_world(), trivial);
+    ⟨trans(actual_call, branch16.same), trivial⟩
+}
+
+fn pin_escape_extend_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_escape_extend_sized(s: u64) → Type { True }
+theorem pin_escape_extend(n: u64, b: u64):
+    Relates<u64>(pin_escape_extend_out, pin_escape_extend_sized, quoted_pin_world()(6, [read_word(n), read_word(b)]),
+        escape_extend(n, b)) {
+    let proof1 = pin_escape_digit(fixed(b).ir);
+    let answer2 = through(fixed(b), escape_digit);
+    let test3 = together(fixed(n), fixed(69632u64), λ a b => a.unsigned_lt_bit(b));
+    let test4 = together(answer2, fixed(16u64), λ a b => a.unsigned_lt_bit(b));
+    let test7 = flag_test(atom_test<u64>(test3).both(atom_test<u64>(test4)));
+    let v8 = together(fixed(n), fixed(16u64), λ a b => a * b);
+    let v9 = together(fixed(2097152u64), v8, λ a b => a + b);
+    let v10 = together(v9, answer2, λ a b => a + b);
+    let result11 = returned(word_return, v10);
+    let result12 = returned(word_return, fixed(1114112u64));
+    let branch13 = branching(word_return, test7, result11, result12, negated := False);
+    let model: Callees(read_tys()) = λ g data => if g.same(5) { pin_escape_digit_out(escape_digit(word_arg(data,
+        0))) } else { quoted_pin_world()(g, data) };
+    let facts = call_facts(sym(proof1.left), no_calls());
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 6, [read_word(n),
+        read_word(b)], ⟨refl, ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩, model, facts);
+    ⟨trans(actual_call, branch13.same), trivial⟩
+}
+
+fn pin_escape_finish_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_escape_finish_sized(s: u64) → Type { True }
+theorem pin_escape_finish(n: u64):
+    Relates<u64>(pin_escape_finish_out, pin_escape_finish_sized, quoted_pin_world()(7, [read_word(n)]), escape_finish(n)) {
+    let test1 = together(fixed(n), fixed(55296u64), λ a b => a.unsigned_lt_bit(b));
+    let result2 = returned(word_return, fixed(n));
+    let test3 = together(fixed(n), fixed(57344u64), λ a b => a.unsigned_lt_bit(b));
+    let result4 = returned(word_return, fixed(1114112u64));
+    let test5 = together(fixed(n), fixed(1114112u64), λ a b => a.unsigned_lt_bit(b));
+    let branch8 = branching(word_return, test5, result2, result4, negated := False);
+    let branch9 = branching(word_return, test3, result4, branch8, negated := False);
+    let branch10 = branching(word_return, test1, result2, branch9, negated := False);
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 7, [read_word(n)], ⟨refl,
+        ⟨word_positive(), trivial⟩⟩, quoted_pin_world(), trivial);
+    ⟨trans(actual_call, branch10.same), trivial⟩
+}
+
+fn pin_lex_escape_step_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_lex_escape_step_sized(s: u64) → Type { True }
+theorem pin_lex_escape_step(state: u64, b: u64):
+    Relates<u64>(pin_lex_escape_step_out, pin_lex_escape_step_sized, quoted_pin_world()(3, [read_word(state),
+        read_word(b)]), lex_escape_step(state, b)) {
+    let test1 = together(fixed(state), fixed(2u64), λ a b => a.unsigned_lt_bit(b));
+    let proof2 = pin_escape_start(fixed(state).ir, fixed(b).ir);
+    let answer3 = paired_apply(through(fixed(state), escape_start), fixed(b));
+    let result4 = returned(word_return, answer3);
+    let test5 = together(fixed(state), fixed(1114113u64), λ a b => a.eq_bit(b));
+    let proof6 = pin_escape_digit(fixed(b).ir);
+    let answer7 = through(fixed(b), escape_digit);
+    let test8 = together(answer7, fixed(16u64), λ a b => a.unsigned_lt_bit(b));
+    let v9 = together(fixed(1114128u64), answer7, λ a b => a + b);
+    let result10 = returned(word_return, v9);
+    let result11 = returned(word_return, fixed(1114112u64));
+    let branch12 = branching(word_return, test8, result10, result11, negated := False);
+    let test13 = together(fixed(state), fixed(1114114u64), λ a b => a.eq_bit(b));
+    let test14 = together(fixed(b), fixed(123u64), λ a b => a.eq_bit(b));
+    let result15 = returned(word_return, fixed(1114115u64));
+    let branch17 = branching(word_return, test14, result15, result11, negated := False);
+    let test18 = together(fixed(state), fixed(1114115u64), λ a b => a.eq_bit(b));
+    let proof19 = pin_escape_extend(fixed(0u64).ir, fixed(b).ir);
+    let answer20 = paired_apply(through(fixed(0u64), escape_extend), fixed(b));
+    let result21 = returned(word_return, answer20);
+    let v22 = together(fixed(state), fixed(1114128u64), λ a b => a - b);
+    let test23 = together(v22, fixed(16u64), λ a b => a.unsigned_lt_bit(b));
+    let v28 = together(v22, fixed(16u64), λ a b => a * b);
+    let v29 = together(v28, answer7, λ a b => a + b);
+    let result30 = returned(word_return, v29);
+    let branch32 = branching(word_return, test8, result30, result11, negated := False);
+    let test33 = together(fixed(state), fixed(2097152u64), λ a b => a.unsigned_lt_bit(b));
+    let test35 = together(fixed(b), fixed(125u64), λ a b => a.eq_bit(b));
+    let v36 = together(fixed(state), fixed(2097152u64), λ a b => a - b);
+    let proof37 = pin_escape_finish(v36.ir);
+    let answer38 = through(v36, escape_finish);
+    let result39 = returned(word_return, answer38);
+    let proof41 = pin_escape_extend(v36.ir, fixed(b).ir);
+    let answer42 = paired_apply(through(v36, escape_extend), fixed(b));
+    let result43 = returned(word_return, answer42);
+    let branch44 = branching(word_return, test35, result39, result43, negated := False);
+    let branch45 = branching(word_return, test33, result11, branch44, negated := False);
+    let branch46 = branching(word_return, test23, branch32, branch45, negated := False);
+    let branch47 = branching(word_return, test18, result21, branch46, negated := False);
+    let branch48 = branching(word_return, test13, branch17, branch47, negated := False);
+    let branch49 = branching(word_return, test5, branch12, branch48, negated := False);
+    let branch50 = branching(word_return, test1, result4, branch49, negated := False);
+    let model: Callees(read_tys()) = λ g data => if g.same(7) { pin_escape_finish_out(escape_finish(word_arg(data,
+        0))) } else { if g.same(6) { pin_escape_extend_out(escape_extend(word_arg(data, 0), word_arg(data, 1))) }
+        else { if g.same(5) { pin_escape_digit_out(escape_digit(word_arg(data, 0))) }
+        else { if g.same(4) { pin_escape_start_out(escape_start(word_arg(data, 0), word_arg(data, 1))) }
+        else { quoted_pin_world()(g, data) } } } };
+    let facts = call_facts(sym(proof2.left), call_facts(sym(proof6.left), call_facts(sym(proof19.left),
+        call_facts(sym(proof6.left), call_facts(sym(proof37.left), call_facts(sym(proof41.left), no_calls()))))));
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 3, [read_word(state),
+        read_word(b)], ⟨refl, ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩, model, facts);
+    ⟨trans(actual_call, branch50.same), trivial⟩
+}
+
+fn pin_quoted_step_out(s: u64) → BudgetData() { [read_word(s)] }
+fn pin_quoted_step_sized(s: u64) → Type { True }
+theorem pin_quoted_step(state: u64, b: u64, mode: u64, quote: u64):
+    Relates<u64>(pin_quoted_step_out, pin_quoted_step_sized, quoted_pin_world()(2, [read_word(state), read_word(b),
+        read_word(mode), read_word(quote)]), quoted_step(state, b, mode, quote)) {
+    let test1 = together(fixed(state), fixed(1114116u64), λ a b => a.eq_bit(b));
+    let test2 = together(fixed(b), fixed(92u64), λ a b => a.eq_bit(b));
+    let result3 = returned(word_return, fixed(1114117u64));
+    let test4 = together(fixed(b), fixed(quote), λ a b => a.eq_bit(b));
+    let result5 = returned(word_return, fixed(1114112u64));
+    let test6 = together(fixed(b), fixed(10u64), λ a b => a.eq_bit(b));
+    let test8 = together(fixed(mode), fixed(1u64), λ a b => a.eq_bit(b));
+    let test9 = together(fixed(127u64), fixed(b), λ a b => a.unsigned_lt_bit(b));
+    let result11 = returned(word_return, fixed(b));
+    let branch14 = short_result(word_return, atom_test<BudgetData()>(test8).both(atom_test<BudgetData()>(test9)), result5,
+        result11);
+    let branch15 = branching(word_return, test6, result5, branch14, negated := False);
+    let branch16 = branching(word_return, test4, result5, branch15, negated := False);
+    let branch17 = branching(word_return, test2, result3, branch16, negated := False);
+    let test18 = together(fixed(state), fixed(1114117u64), λ a b => a.eq_bit(b));
+    let proof19 = pin_lex_escape_step(fixed(mode).ir, fixed(b).ir);
+    let answer20 = paired_apply(through(fixed(mode), lex_escape_step), fixed(b));
+    let result21 = returned(word_return, answer20);
+    let proof22 = pin_lex_escape_step(fixed(state).ir, fixed(b).ir);
+    let answer23 = paired_apply(through(fixed(state), lex_escape_step), fixed(b));
+    let result24 = returned(word_return, answer23);
+    let branch25 = branching(word_return, test18, result21, result24, negated := False);
+    let branch26 = branching(word_return, test1, branch17, branch25, negated := False);
+    let model: Callees(read_tys()) = λ g data => if g.same(3) { pin_lex_escape_step_out(lex_escape_step(word_arg(data, 0),
+        word_arg(data, 1))) } else { quoted_pin_world()(g, data) };
+    let facts = call_facts(sym(proof19.left), call_facts(sym(proof22.left), no_calls()));
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 2, [read_word(state),
+        read_word(b), read_word(mode), read_word(quote)], ⟨refl, ⟨word_positive(), ⟨word_positive(), ⟨word_positive(),
+        ⟨word_positive(), trivial⟩⟩⟩⟩⟩, model, facts);
+    ⟨trans(actual_call, branch26.same), trivial⟩
+}
+
+fn pin_quoted_emit_out(s: Mutated<List<u64>, u64>) → BudgetData() { [read_word(s.value), write_result(s.after)] }
+fn pin_quoted_emit_sized(s: Mutated<List<u64>, u64>) → Type { Sized(s.after) }
+theorem pin_quoted_emit(buf: List<u64>, at: u64, x: u64, mode: u64, fits: Sized(buf)):
+    Relates<Mutated<List<u64>, u64>>(pin_quoted_emit_out, pin_quoted_emit_sized, quoted_pin_world()(9, [write_result(buf),
+        read_word(at), read_word(x), read_word(mode)]), quoted_emit(buf, at, x, mode)) {
+    let b0 = initial(buf, fits);
+    let test1 = together(fixed(mode), fixed(1u64), λ a b => a.eq_bit(b));
+    let test2 = together(fixed(x), fixed(128u64), λ a b => a.unsigned_lt_bit(b));
+    let test5 = flag_test(atom_test<u64>(test1).either(atom_test<u64>(test2)));
+    let out6 = b0.store(fixed(at), fixed(x));
+    let v7 = together(fixed(at), fixed(1u64), λ a b => a + b);
+    let result8 = out6.end_call(v7);
+    let test9 = together(fixed(x), fixed(2048u64), λ a b => a.unsigned_lt_bit(b));
+    let v10 = through(fixed(x), λ a => a >> 6);
+    let v11 = together(fixed(192u64), v10, λ a b => a + b);
+    let out12 = b0.store(fixed(at), v11);
+    let v14 = together(fixed(x), fixed(63u64), λ a b => a & b);
+    let v15 = together(fixed(128u64), v14, λ a b => a + b);
+    let out16 = out12.store(v7, v15);
+    let v17 = together(fixed(at), fixed(2u64), λ a b => a + b);
+    let result18 = out16.end_call(v17);
+    let test19 = together(fixed(x), fixed(65536u64), λ a b => a.unsigned_lt_bit(b));
+    let v20 = through(fixed(x), λ a => a >> 12);
+    let v21 = together(fixed(224u64), v20, λ a b => a + b);
+    let out22 = b0.store(fixed(at), v21);
+    let v25 = together(v10, fixed(63u64), λ a b => a & b);
+    let v26 = together(fixed(128u64), v25, λ a b => a + b);
+    let out27 = out22.store(v7, v26);
+    let out31 = out27.store(v17, v15);
+    let v32 = together(fixed(at), fixed(3u64), λ a b => a + b);
+    let result33 = out31.end_call(v32);
+    let v34 = through(fixed(x), λ a => a >> 18);
+    let v35 = together(fixed(240u64), v34, λ a b => a + b);
+    let out36 = b0.store(fixed(at), v35);
+    let v39 = together(v20, fixed(63u64), λ a b => a & b);
+    let v40 = together(fixed(128u64), v39, λ a b => a + b);
+    let out41 = out36.store(v7, v40);
+    let out46 = out41.store(v17, v26);
+    let out50 = out46.store(v32, v15);
+    let v51 = together(fixed(at), fixed(4u64), λ a b => a + b);
+    let result52 = out50.end_call(v51);
+    let branch53 = result_branch(test19, result33, result52, negated := False);
+    let branch54 = result_branch(test9, result18, branch53, negated := False);
+    let branch55 = result_branch(test5, result8, branch54, negated := False);
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 9, [write_result(buf),
+        read_word(at), read_word(x), read_word(mode)], ⟨refl, ⟨fits, ⟨word_positive(), ⟨word_positive(), ⟨word_positive(),
+        trivial⟩⟩⟩⟩⟩, quoted_pin_world(), trivial);
+    ⟨trans(actual_call, branch55.ans.same), branch55.fits⟩
+}
+
+fn pin_quoted_write_out(s: Mutated<List<u64>, u64>) → BudgetData() { [read_word(s.value), write_result(s.after)] }
+fn pin_quoted_write_sized(s: Mutated<List<u64>, u64>) → Type { Sized(s.after) }
+theorem pin_quoted_write(buf: List<u64>, used: u64, next: u64, state: u64, mode: u64, fits: Sized(buf)):
+    Relates<Mutated<List<u64>, u64>>(pin_quoted_write_out, pin_quoted_write_sized, quoted_pin_world()(8,
+        [write_result(buf), read_word(used), read_word(next), read_word(state), read_word(mode)]), quoted_write(buf, used,
+        next, state, mode)) {
+    let b0 = initial(buf, fits);
+    let test1 = together(fixed(next), fixed(1114112u64), λ a b => a.unsigned_lt_bit(b));
+    let test2 = together(fixed(state), fixed(1114116u64), λ a b => a.eq_bit(b));
+    let v3 = chosen(test2, fixed(1u64), fixed(mode));
+    let proof4 = pin_quoted_emit(b0.value.ir, fixed(used).ir, fixed(next).ir, v3.ir, b0.ir_fits());
+    let answer5 = paired_apply(paired_apply(paired_apply(through(b0.value, quoted_emit), fixed(used)), fixed(next)), v3);
+    let out6 = paired_buffer(through(answer5, λ y => y.after), proof4.right);
+    let v7 = through(answer5, λ y => y.value);
+    let result8 = out6.end_call(v7);
+    let result9 = b0.end_call(fixed(used));
+    let branch10 = result_branch(test1, result8, result9, negated := False);
+    let model: Callees(read_tys()) = λ g data => if g.same(9) { pin_quoted_emit_out(quoted_emit(buffer_arg(data, 0),
+        word_arg(data, 1), word_arg(data, 2), word_arg(data, 3))) } else { quoted_pin_world()(g, data) };
+    let facts = call_facts(sym(proof4.left), no_calls());
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 8, [write_result(buf),
+        read_word(used), read_word(next), read_word(state), read_word(mode)], ⟨refl, ⟨fits, ⟨word_positive(),
+        ⟨word_positive(), ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩⟩⟩⟩, model, facts);
+    ⟨trans(actual_call, branch10.ans.same), branch10.fits⟩
+}
+
+fn pin_lex_quoted_run_out(s: lex_quoted::State) → BudgetData() { [read_word(s.state), read_word(s.used),
+    write_result(s.buf)] }
+fn pin_lex_quoted_run_sized(s: lex_quoted::State) → Type { Sized(s.buf) }
+fn pin_lex_quoted_run_pack(n: u64, mode: u64, quote: u64, buf: List<u64>, state: u64, used: u64,
+    i: u64) → BudgetData() { [read_word(n), read_word(mode), read_word(quote), write_result(buf), read_word(state),
+    read_word(used), read_word(i)] }
+record pin_lex_quoted_run_state { mode: u64, quote: u64, buf: List<u64>, state: u64, used: u64, fits: Sized(buf) }
+theorem pin_lex_quoted_run(n: u64, mode: u64, quote: u64, buf: List<u64>, state: u64, used: u64, i: u64, fits: Sized(buf)):
+    Relates<lex_quoted::State>(pin_lex_quoted_run_out, pin_lex_quoted_run_sized, quoted_pin_world()(1, [read_word(n),
+        read_word(mode), read_word(quote), write_result(buf), read_word(state), read_word(used), read_word(i)]),
+        lex_quoted::run(n, mode, quote, buf, state, used, i)) {
+    let inputs: pin_lex_quoted_run_state → u64 → BudgetData() = λ s i0 => pin_lex_quoted_run_pack(n, s.mode, s.quote,
+        s.buf, s.state, s.used, i0);
+    let run: pin_lex_quoted_run_state → u64 → lex_quoted::State = λ s i0 => lex_quoted::run(n, s.mode, s.quote, s.buf,
+        s.state, s.used, i0);
+    let stop: pin_lex_quoted_run_state → u64 → lex_quoted::State = λ s i0 => lex_quoted::State(s.buf, s.state, s.used);
+    let step: ((s: pin_lex_quoted_run_state) → (i0: u64) → VerifiedStep<pin_lex_quoted_run_state, lex_quoted::State>(
+        quoted_pin_program(), 1, False, n, inputs, run, stop, pin_lex_quoted_run_out, pin_lex_quoted_run_sized, s,
+            i0)) = λ s i0 => {
+        let next: pin_lex_quoted_run_state → BudgetData() = λ t => inputs(t, i0 + 1);
+        let b0 = initial(s.buf, s.fits);
+        let read1 = b0.load(fixed(i0), 0);
+        let proof2 = pin_quoted_step(fixed(s.state).ir, read1.ir, fixed(s.mode).ir, fixed(s.quote).ir);
+        let answer3 = paired_apply(paired_apply(paired_apply(through(fixed(s.state), quoted_step), read1), fixed(s.mode)),
+            fixed(s.quote));
+        let test4 = together(answer3, fixed(1114112u64), λ a b => a.eq_bit(b));
+        let exit5 = stop_at(next, pin_lex_quoted_run_out, pin_lex_quoted_run_sized, returned(pin_lex_quoted_run_out,
+            paired_apply(paired_apply(through(b0.value, lex_quoted::State), fixed(1114112u64)), fixed(s.used))), b0.fits);
+        let proof6 = pin_quoted_write(b0.value.ir, fixed(s.used).ir, answer3.ir, fixed(s.state).ir, fixed(s.mode).ir,
+            b0.ir_fits());
+        let answer7 = paired_apply(paired_apply(paired_apply(paired_apply(through(b0.value, quoted_write), fixed(s.used)),
+            answer3), fixed(s.state)), fixed(s.mode));
+        let out8 = paired_buffer(through(answer7, λ y => y.after), proof6.right);
+        let v9 = through(answer7, λ y => y.value);
+        let test10 = together(answer3, fixed(1114112u64), λ a b => a.unsigned_lt_bit(b));
+        let v11 = chosen(test10, fixed(1114116u64), answer3);
+        let v12 = together(fixed(i0), fixed(1u64), λ a b => a + b);
+        let edge13 = again_at(next, pin_lex_quoted_run_out, pin_lex_quoted_run_sized, [read_word(fixed(n).ir),
+            read_word(fixed(s.mode).ir), read_word(fixed(s.quote).ir), write_result(out8.value.ir), read_word(v11.ir),
+            read_word(v9.ir), read_word(v12.ir)], pin_lex_quoted_run_state(fixed(s.mode).src, fixed(s.quote).src,
+            out8.value.src, v11.src, v9.src, out8.fits),
+            paired_apply(paired_apply(paired_apply(paired_apply(paired_apply(paired_apply(through(fixed(n),
+            pin_lex_quoted_run_pack), fixed(s.mode)), fixed(s.quote)), out8.value), v11), v9), v12).same);
+        let edge14 = branch_at(next, pin_lex_quoted_run_out, pin_lex_quoted_run_sized, test4, exit5, edge13,
+            negated := False);
+        let model: Callees(read_tys()) = λ g data => if g.same(8) { pin_quoted_write_out(quoted_write(buffer_arg(data, 0),
+            word_arg(data, 1), word_arg(data, 2), word_arg(data, 3), word_arg(data, 4))) }
+            else { if g.same(2) { pin_quoted_step_out(quoted_step(word_arg(data, 0), word_arg(data, 1), word_arg(data, 2),
+            word_arg(data, 3))) } else { quoted_pin_world()(g, data) } };
+        let facts = call_facts(sym(proof2.left), call_facts(sym(proof6.left), call_facts(jump_fact(quoted_pin_world(), 1,
+            [read_word(fixed(n).ir), read_word(fixed(s.mode).ir), read_word(fixed(s.quote).ir),
+            write_result(out8.value.ir), read_word(v11.ir), read_word(v9.ir), read_word(v12.ir)]), no_calls())));
+        VerifiedStep(edge14, lex_quoted::run_unfold(n, s.mode, s.quote, s.buf, s.state, s.used, i0),
+            model_denotes(read_schema(), quoted_pin_program(), 1, inputs(s, i0), model, facts))
+    };
+    checked_loop<pin_lex_quoted_run_state, lex_quoted::State>(quoted_pin_program(), quoted_pin_total(), 1, False, n,
+        inputs, run, stop, pin_lex_quoted_run_out, pin_lex_quoted_run_sized, λ s _ => ⟨refl, ⟨word_positive(),
+        ⟨word_positive(), ⟨word_positive(), ⟨s.fits, ⟨word_positive(), ⟨word_positive(), ⟨word_positive(), trivial⟩⟩⟩⟩⟩⟩⟩⟩,
+        λ s _ => s.fits, step, pin_lex_quoted_run_state(mode, quote, buf, state, used, fits), i)
+}
+
+fn pin_lex_quoted_out(s: Mutated<List<u64>, u64>) → BudgetData() { [read_word(s.value), write_result(s.after)] }
+fn pin_lex_quoted_sized(s: Mutated<List<u64>, u64>) → Type { Sized(s.after) }
+theorem pin_lex_quoted(buf: List<u64>, n: u64, mode: u64, quote: u64, fits: Sized(buf)):
+    Relates<Mutated<List<u64>, u64>>(pin_lex_quoted_out, pin_lex_quoted_sized, quoted_pin_world()(0, [write_result(buf),
+        read_word(n), read_word(mode), read_word(quote)]), lex_quoted(buf, n, mode, quote)) {
+    let b0 = initial(buf, fits);
+    let proof1 = pin_lex_quoted_run(fixed(n).ir, fixed(mode).ir, fixed(quote).ir, b0.value.ir, fixed(1114116u64).ir,
+        fixed(0u64).ir, fixed(0u64).ir, b0.ir_fits());
+    let answer2 = paired_apply(paired_apply(paired_apply(paired_apply(paired_apply(paired_apply(through(fixed(n),
+        lex_quoted::run), fixed(mode)), fixed(quote)), b0.value), fixed(1114116u64)), fixed(0u64)), fixed(0u64));
+    let v3 = through(answer2, λ y => y.state);
+    let v4 = through(answer2, λ y => y.used);
+    let out5 = paired_buffer(through(answer2, λ y => y.buf), proof1.right);
+    let test6 = together(v3, fixed(1114116u64), λ a b => a.eq_bit(b));
+    let v7 = together(v4, fixed(1u64), λ a b => a + b);
+    let v8 = chosen(test6, v7, fixed(0u64));
+    let result9 = out5.end_call(v8);
+    let model: Callees(read_tys()) = λ g data => if g.same(1) { pin_lex_quoted_run_out(lex_quoted::run(word_arg(data, 0),
+        word_arg(data, 1), word_arg(data, 2), buffer_arg(data, 3), word_arg(data, 4), word_arg(data, 5), word_arg(data,
+        6))) } else { quoted_pin_world()(g, data) };
+    let facts = call_facts(sym(proof1.left), no_calls());
+    let actual_call = checked_calls(read_schema(), quoted_pin_program(), quoted_pin_total(), 0, [write_result(buf),
+        read_word(n), read_word(mode), read_word(quote)], ⟨refl, ⟨fits, ⟨word_positive(), ⟨word_positive(),
+        ⟨word_positive(), trivial⟩⟩⟩⟩⟩, model, facts);
+    ⟨trans(actual_call, result9.ans.same), result9.fits⟩
+}
+
+record lex_quoted_PinInput { buf: List<u64>, n: u64, mode: u64, quote: u64, fits: buf.len() < Nat::pow(2, 64) }
+def lex_quoted::PinInput: Type = lex_quoted_PinInput;
+fn lex_quoted::pin_args(a: lex_quoted::PinInput) → PinData(lex_quoted::schema) { [write_result(a.buf), read_word(a.n),
+    read_word(a.mode), read_word(a.quote)] }
+fn lex_quoted::pin_result(a: lex_quoted::PinInput) → PinData(lex_quoted::schema) { mut_result(lex_quoted(a.buf, a.n,
+    a.mode, a.quote)) }
+theorem lex_quoted::pin(a: lex_quoted::PinInput):
+    leaf_world(lex_quoted::schema, owned::program_fns(lex_quoted::program), 0,
+        lex_quoted::pin_args(a)) = lex_quoted::pin_result(a) {
+    pin_lex_quoted(a.buf, a.n, a.mode, a.quote, a.fits).left
+}
+
+// End source agreement

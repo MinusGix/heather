@@ -1,0 +1,17 @@
+import lexer_quoted;
+import list;
+import nat;
+import bitvec;
+import owned;
+import owned_pin;
+import owned_pin_client;
+import body;
+
+theorem quoted_exact(buf: List<u64>, n, mode, quote: u64, fits: buf.len() < Nat::pow(2, 64)):
+    PinClient(lex_quoted::schema, owned::program_fns(lex_quoted::program),
+        lex_quoted::pin_args, lex_quoted::pin_result, lex_quoted_PinInput(buf, n, mode, quote, fits),
+        [write_result(buf), read_word(n), read_word(mode), read_word(quote)],
+        { let y = lex_quoted(buf, n, mode, quote); [read_word(y.value), write_result(y.after)] }) {
+    PinClient(refl, refl, ⟨refl, ⟨fits, ⟨trivial, ⟨trivial, ⟨trivial, trivial⟩⟩⟩⟩⟩,
+        lex_quoted::pin(lex_quoted_PinInput(buf, n, mode, quote, fits)))
+}
