@@ -9,9 +9,10 @@ pending work created in the failed branch all disappear. The sibling
 branch can reuse the same numeric ids safely.
 
 The first executable slice is the [EGraph test](../../lib/_tests/std/data/egraph_analysis_tests.hthr).
-It uses the real graph, closure algorithm and explanation fold. Grind has a
-separate native solver and proof replay path. Connecting those paths is a
-later milestone.
+It uses the real graph, closure algorithm and explanation fold. Grind's
+native solver now has a separate [proof forest client](../../lib/std/tactic/forest_cc.hthr).
+Both clients share the forest and conflict certificate. Each has its own
+format for recording the reasons behind a merge.
 
 ## Milestone 1 · Implemented
 
@@ -182,27 +183,45 @@ both original givens.
    order-independent analyses. Prove invariance under changes of merge
    order for those clients. Keep ordered policies usable.
 
+## Milestone 3 · Opt-in Grind proof replay
+
+Use `import forest_cc for tactics;` and `by forest_cc()` for equality
+and disequality goals over local facts. For example, the
+[incompatible constructor test](../../lib/_tests/std/tactic/forest_cc_tests.hthr)
+proves `¬(a = b)` from `f(a) = None` and `f(b) = Some(x)`. Opening the
+goal adds a temporary equality to Grind's native CC input, as in
+[`try_cc_contra_neq`](../../lib/std/tactic/hgrind_ematch.hthr).
+The resulting congruence forces two distinct constructors together.
+
+The [adapter](../../lib/std/tactic/forest_cc.hthr) checks complete six-word
+records, bounds and orientation. The solver can emit a parent before its
+premises. A pass links givens, applications whose children are connected,
+and matching constructor fields whose parents are connected. It defers
+unresolved edges and rejects cycles, redundant links and stalled passes.
+Each link joins distinct components, preserving the unique paths already
+used to justify earlier links. A local disequality clash retains the
+original hypothesis and its path in `UfConflict`. Oriented steps go through
+[Grind's replay_path](../../lib/std/tactic/hgrind_core.hthr), which
+recursively requests child explanations from the forest.
+
+[The soundness proof](../../lib/std/tactic/forest_cc_sound.hthr) assumes
+a denotation respecting the input equalities, application congruence and
+constructor projection. `forest_index_sound` proves that each stored link
+preserves that denotation. `forest_explain_sound` and
+`forest_conflict_refutes` lift the result to a query and a contradiction.
+These theorems cover the index. The kernel separately checks the proof
+terms built by the tactic. [Index tests](../../lib/_tests/std/tactic/forest_index_tests.hthr)
+compare a path with `find_path`, reject circular congruence and injection,
+and roll back a conflicting branch before checking a satisfiable sibling.
+
+The public `grind` tactic is unchanged. The adapter builds a fresh index
+per native answer and may scan a chain of deferred edges quadratically.
+Before enabling it by default, compare replay costs on larger Grind
+workloads and test sharing the index across repeated queries. The
+constructor search in [`hg_find_missing_bridge`](../../lib/std/tactic/hgrind_split.hthr)
+is another client for typed witnesses.
+
 ## Next milestones
-
-### 3 · Grind proof replay
-
-Start with [`try_cc_contra_neq`](../../lib/std/tactic/hgrind_ematch.hthr).
-It calls `cc_solve_native`, parses the conflict edges and asks
-[`replay_eq`](../../lib/std/tactic/hgrind_core.hthr) for a proof. Build a
-test-only adapter from `CCGraph` ids and `ProofEdge` to forest reasons.
-Preserve `dir`, given indices, child obligations and constructor injection.
-Check that premises precede derived edges or explicitly topologically order
-their dependencies. Reject malformed or cyclic evidence.
-
-Feed oriented steps into `replay_path` and keep `replay_edge_forward` as
-the proof constructor. Compare against `find_path` on existing Grind tests.
-Require kernel acceptance for the same goals, including reversed givens,
-nested applications, and constructor injection. Run an incompatible
-branch and a satisfiable sibling in one test. Measure replay cost before
-enabling the adapter in the public tactic. The constructor search in
-[`hg_find_missing_bridge`](../../lib/std/tactic/hgrind_split.hthr) is
-another client for typed witnesses. It currently inspects up to twelve
-members per side for diagnostics.
 
 ### 4 · Incremental congruence and speculative rewriting
 
