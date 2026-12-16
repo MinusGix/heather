@@ -1,0 +1,191 @@
+# Class analyses and speculative equality reasoning
+
+## Goal
+
+A Grind branch learns `a = b`, discovers that `f(a)` and `f(b)` have
+incompatible constructors, produces a kernel-checked contradiction, and
+returns to the previous branch. Terms, equality proofs, class facts and
+pending work created in the failed branch all disappear. The sibling
+branch can reuse the same numeric ids safely.
+
+The first executable slice is the [EGraph test](../../lib/_tests/std/data/egraph_analysis_tests.hthr).
+It uses the real graph, closure algorithm and explanation fold. Grind has a
+separate native solver and proof replay path. Connecting those paths is a
+later milestone.
+
+## Milestone 1 · Implemented
+
+[AnnotatedUnionFind](../../lib/std/data/annotated_union_find.hthr) pairs a
+[BacktrackUnionFind](../../lib/std/data/backtrack_union_find.hthr) with one
+[TrailArray](../../lib/std/data/trail_array.hthr) of values. The forest owns
+identity, rank, and reasons of type `J`. Clients supply a value type `V` and
+a policy with signature `ClassMerge<V, out E>.combine : V → V → Result<V, E>`.
+Use an instance for the default policy, a wrapper for distinct interpretations
+of the same representation, or an explicit `policy := ...` for a local choice.
+The base forest remains available on its own.
+
+| Operation | Contract | Checked by |
+| --- | --- | --- |
+| `from_list`, `push(v)` | One value per singleton. Old reads survive growth. | `read_from_list`, `push_fresh`, `push_old` |
+| `value(i)`, `seq_get` | Read the representative's slot given an erased bound. A losing root's stale slot is invisible through this API. | `root_lt`, `value_equiv` |
+| `get(i)` | Return `Some(value)` for live ids and `None` for out-of-range ids. | `get_value`, `get_oob` |
+| Duplicate assertion | Skip the policy and return the same state with `Ok(False)`. | `duplicate` |
+| Rejected merge | Return the same state and `Err(c)`, including both original trails and all reasons. | `conflict` |
+| Accepted merge | Return `Ok(True)`. Write the combined value once at the rank winner. With an open checkpoint this logs one value. Other classes keep their values. | `success`, `success_trail_len`, `link_joined`, `link_other`, `UfEffect.root_untouched` |
+| Nested speculation | Every restorable frame has matched lengths. Undo includes new ids, proof trees and values. Inner commits remain reversible by an outer rollback. | `ClassAligned`, `rollback_checkpoint`, `rollback_push`, `rollback_union`, `rollback_commit` |
+
+The arguments to `combine` follow assertion order. In the
+[ordered members example](../../lib/_tests/std/data/annotated_union_find_tests.hthr),
+merging 0 with 1, then 2 with 0, gives `[2, 0, 1]` at representative 1.
+This permits directional analyses and non-idempotent summaries such as
+cardinality. `try_union` enforces the policy. `link_value` is the lower-level
+operation for installing an already computed result.
+
+Use `get` when a caller supplies a numeric id without a bounds proof.
+It follows the standardized `TrailArray.get` laws at the current root.
+After rollback a discarded id reads as `None` until the next allocation
+reuses that number. Clients retaining handles across branches still need
+generations. Generic algorithms can read through `SeqRead`. Arbitrary
+indexed writes would bypass the merge policy, so there is no `SeqPut`
+instance.
+
+### First client · EGraph
+
+[The adapter](../../lib/std/data/egraph_analysis.hthr) seeds every node,
+then folds the oldest-first `EGraph.edges` from
+[`relabelled`](../../lib/std/data/egraph.hthr). It consumes both `Given`
+and `Cong` edges. Full replay runs on demand. `replay_classes` also works
+on a suffix given the matching prefix state and any new nodes. The
+`rollback_suffix` regression exercises this path inside a checkpoint. Compare
+partitions and witnesses across engines, since the graph relabels to the
+left and the forest uses rank.
+
+`check_tags` accepts a classifier for **one family of disjoint tags**.
+Leave all other heads untagged. Distinct uninterpreted symbols may have the
+same denotation. The payload keeps a source node, so a conflict can point
+to an actual constructor even when the attempted link involves two
+applications.
+
+| Event in the regression | Result |
+| --- | --- |
+| Give `f(a) = C`, `f(b) = D`, `a = b` | Three accepted assertions, with witnesses for C and D in separate classes. |
+| Call `close` | The graph derives a congruence edge between the two applications. |
+| Replay that edge | Return the accepted prefix, rejected edge and witnesses with a proof of distinct tags. |
+| Call `TagClash.explain` | The graph's `PathAlg` expands the congruence to `a = b` and includes both constructor assumptions. |
+
+`TagClash.refutes` is an independent semantic check. Given equality in the
+graph and correct observations of the two tags under a denotation, it
+refutes `ClassesAgree` for that denotation. Replay does not yet prove
+that every reported pair satisfies those premises. A trace alone grants
+no logical authority.
+
+### Graph client · Minimum spanning forest paths
+
+[kruskal_paths](../../lib/std/algo/kruskal_paths.hthr) builds an optional
+path index over the edges selected by [Kruskal](../../lib/std/algo/kruskal.hthr).
+It uses the existing scan proof of endpoint validity, then replays only
+selected edges in selection order. Each justification stores the original
+weight. The proof forest already records both endpoints and direction.
+
+* `kruskal_paths_connected` proves agreement with the algorithm's
+  `UnionFind.connected_total` on every pair, including invalid ids.
+* `kruskal_paths_chain` proves that every step uses a selected edge with
+  its exact weight. `kruskal_paths_complete` supplies such a path for
+  any reachable pair of valid vertices in a valid input graph.
+* The [regression](../../lib/_tests/std/algo/kruskal_paths_tests.hthr)
+  takes a cheaper parallel edge, traverses another edge backwards, then
+  tentatively joins an isolated vertex and rolls back. The selected-edge
+  guarantee applies to the initial index and the restored state. Additional
+  speculative links do not recompute a minimum spanning forest.
+
+Build the index once for repeated queries. The ordinary Kruskal algorithm
+pays no proof-tree allocation cost. This client also exercises the paths
+needed for offline dynamic connectivity.
+
+## Next milestones
+
+### 2 · Checked conflict certificates and rollback
+
+1. Prove that folding well-formed merge logs preserves the partition of
+   `EGraph` and that every stored witness belongs to its class and comes
+   from the seed. Use these facts to discharge the graph and origin
+   premises of `refutes`. Test reversed edges and different rank winners.
+2. Define optional laws over **observations** of values. For example, two
+   equal tags with different witness nodes convey the same tag. Prove
+   commutativity and associativity including agreement on failure for
+   order-independent analyses. Prove invariance under changes of merge
+   order for those clients. Keep ordered policies usable.
+3. Add a trailed disequality table keyed by incident class. On a proposed
+   link, inspect affected constraints and return a violated disequality
+   plus paths to both endpoints and the proposed bridge. Test rejection
+   without a write, commit inside a branch, then rollback and id reuse.
+
+### 3 · Grind proof replay
+
+Start with [`try_cc_contra_neq`](../../lib/std/tactic/hgrind_ematch.hthr).
+It calls `cc_solve_native`, parses the conflict edges and asks
+[`replay_eq`](../../lib/std/tactic/hgrind_core.hthr) for a proof. Build a
+test-only adapter from `CCGraph` ids and `ProofEdge` to forest reasons.
+Preserve `dir`, given indices, child obligations and constructor injection.
+Check that premises precede derived edges or explicitly topologically order
+their dependencies. Reject malformed or cyclic evidence.
+
+Feed oriented steps into `replay_path` and keep `replay_edge_forward` as
+the proof constructor. Compare against `find_path` on existing Grind tests.
+Require kernel acceptance for the same goals, including reversed givens,
+nested applications, and constructor injection. Run an incompatible
+branch and a satisfiable sibling in one test. Measure replay cost before
+enabling the adapter in the public tactic. The constructor search in
+[`hg_find_missing_bridge`](../../lib/std/tactic/hgrind_split.hthr) is
+another client for typed witnesses. It currently inspects up to twelve
+members per side for diagnostics.
+
+### 4 · Incremental congruence and speculative rewriting
+
+Start with binary applications. Trail the term table, parent use lists,
+signature index and work queue alongside the forest. Revisit only parents
+of a changed class. Give congruence reasons explicit references to child
+equalities. Share repeated subproofs in a DAG, then minimize the set of
+input assumptions while retaining a replayable derivation.
+
+Use the current `EGraph.close` as a differential oracle on small saturated
+graphs. Compare all node pairs after each edit and rollback. Try a rewrite,
+rebuild, inspect an analysis such as extraction cost, then commit or discard
+the branch. Include a case where a stale signature would incorrectly merge
+a reused id. A later SAT client can push a decision level, learn a clause
+from a disequality conflict, and backjump using the same evidence.
+
+## Specialization and cost
+
+The current implementation is a pure, list-backed reference. One annotation
+write describes the logical update. Wall time also includes indexed list
+reads and copies, rank planning, the winner lookup, policy work, and any
+retention of old payloads. Full graph replay adds another pass. No native
+speedup is claimed.
+
+* Benchmark base, annotated and specialized implementations on duplicate
+  unions, accepted links, early conflicts, deep checkpoints, rollback after
+  growth and repeated explanations. Track allocations, peak retained bytes,
+  trail entries, proof size and kernel replay time alongside elapsed time.
+* Share root lookups and a verified link plan between the forest and value
+  update. Inspect generated code for erased bounds, specialized policies
+  and absent unused columns. Refine each hot column to owned storage and
+  compare the native trace with the pure model.
+* Prove rank-height, trail growth and explanation traversal bounds
+  separately from storage costs. Measure large payload retention before
+  choosing an arena, indirection or clearing losing slots.
+
+## Other clients and boundaries
+
+| Client | Additional structure | First acceptance test |
+| --- | --- | --- |
+| First-order unification | Variable or constructor descriptor, child worklist and occurs check | Reject `x = f(x)`, undo, then solve `x = f(y)` with a checked substitution. |
+| Weighted equality and parity | Group-valued **parent edge** offsets with direction-aware composition | Reverse a rank link, detect an inconsistent cycle, then undo it. |
+| Enumeration | Optional trailed member lists with constant-size splice updates | Enumerate each live id exactly once after nested rollback. |
+| Long-lived handles | Typed ids with generations allocated outside rolled-back state | Reject an old handle after reusing its numeric slot. |
+| Offline dynamic connectivity | Segment tree of edge lifetimes and checkpointed DFS | Compare connectivity and returned paths with a fresh graph at every leaf. |
+
+Keep parent-relative offsets and indexes in dedicated wrappers. A per-class
+value alone cannot express a relative distance or maintain a queue of
+affected parents. Introduce shared interfaces when two clients can state
+and use the same laws.
