@@ -123,40 +123,30 @@ fn routine_reads(b: Body) → List<Nat> {
     }
 }
 
-// The last stacked argument read by the routine determines how
-// much of the incoming area needs a private home. Keep intervening
-// words so the prologue can still copy a single contiguous prefix.
-fn seed_prefix(ids, reads: List<Nat>) → Nat {
-    match ids {
-        Nil => 0,
-        Cons(x, rest) => match seed_prefix(rest, reads) {
-            Zero => match listed(reads, x) { False => 0, True => 1 },
-            Succ(n) => n + 2,
-        },
-    }
-}
-
-// Keep the arity check on the full signature, even with a dead
-// suffix. A nonempty body can need the wide result reload protocol
-// for spills, so keep its first home even when all inputs are dead.
-fn Routine::seed_count(self r: Routine) → Nat {
-    let ids = seed_ids(typed_ids(r.parameters));
-    match ids {
-        Nil => 0,
-        Cons(_, _) => match ids.len().leb(frame_slots_most()) {
-            False => ids.len(),
-            True => {
-                let needed = seed_prefix(ids, typed_ids(r.results) ++ routine_reads(r.body));
-                match r.body { Leaf(Nil) => needed, _ => (1).max(needed) }
-            },
-        },
-    }
-}
-
-// The prologue loads at most two words. Wider routines enter with
-// just the six register arguments and seed the needed stacked prefix.
+// The first six words arrive in registers. For more than eight
+// parameters the remaining words stay on the caller stack until the
+// prologue copies just the ones needed by the body or the answer.
 fn Routine::wide(self r: Routine) → Bool { (9).leb(r.parameters.len()) }
-fn Routine::seeds(self r: Routine) → List<Nat> { seed_ids(typed_ids(r.parameters)).take(r.seed_count()) }
+fn Routine::seeds(self r: Routine) → SeedPlan {
+    let params = typed_ids(r.parameters);
+    let ids = seed_ids(params);
+    let keep: Nat → Bool = match ids {
+        Nil => λ _ => False,
+        Cons(_, _) => {
+            let body = routine_reads(r.body);
+            // A forwarding call reads all the parameters in order.
+            // Avoid a quadratic search through its argument list.
+            match same_ids(params, body) {
+                True => λ _ => True,
+                False => {
+                    let reads = typed_ids(r.results) ++ body;
+                    λ id => listed(reads, id)
+                },
+            }
+        },
+    };
+    SeedPlan(ids, keep)
+}
 fn Routine::loads(self r: Routine) → Nat { entry_ids(typed_ids(r.parameters)).drop(6).len() }
 
 // How many values a body may bind: its nodes, a call's results, a loop's
@@ -845,8 +835,8 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     let frame = seeded_frame(slots, ids);
     let start = seeded_prog(opened, slots, saves, ids);
     function_runs_claim_kept<M, Option<Now>, Io>(slots, saves, r.slots_few(asked), site, laid, stack, base, spans,
-        stack.entry_mem(spans, values, ids, base, before), entry_world(before),
-        site.ceiling(stack, c), c.count(), 0, sub, sub.entry_stable(values, ids, before), k, prog, file, entry_ids(typed_ids(r.parameters)),
+        stack.entry_mem(spans, values, ids.incoming, base, before), entry_world(before),
+        site.ceiling(stack, c), c.count(), 0, sub, sub.entry_stable(values, ids.incoming, before), k, prog, file, entry_ids(typed_ids(r.parameters)),
         call_result(r.results, spare), call_also(r.results), body, facts ∧ c.Under(after), values, d, None, Some(after), s0,
         λ x1 rsp_x1 kept1 => {
             let p = EntryRun<M>(site, laid, stack, top, spans, loan, values, d, slots, saves, x1, rsp_x1, { omega }, opened, file, ids,
@@ -866,8 +856,7 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
                         guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, start, file, frame, placement, names, before, after),
                     λ e h => h.left, λ e h => p.returned(after, e, h.right)))
         },
-        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, base.le_refl(), ⟨in_memory,
-            stack.passes_seed_prefix(values, s0.memory, seed_ids(typed_ids(r.parameters)), r.seed_count(), base, args.right)⟩, args.left, ⟨holds, reach⟩)
+        moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, base.le_refl(), ⟨in_memory, args.right⟩, args.left, ⟨holds, reach⟩)
 }
 
 // What the code's close leaves, after the RET: the stack pointer at the
@@ -1195,11 +1184,10 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
                     λ e h => h.left, λ e h m moved within2 => h.right(Prog::within_trans(moved.left, within2)))).right(body_in)
         };
         function_enters_claim_kept<M, Option<Now>, Io>(slots, saves, r.slots_few(asked), site, laid, stack, base, spans,
-            stack.entry_mem(spans, values, ids, base, before), entry_world(before), site.ceiling(stack, c), c.count(), x.least(fuel),
-            sub.entry_stable(values, ids, before), k, prog, file, entry_ids(typed_ids(r.parameters)), facts, values, d, None,
+            stack.entry_mem(spans, values, ids.incoming, base, before), entry_world(before), site.ceiling(stack, c), c.count(), x.least(fuel),
+            sub.entry_stable(values, ids.incoming, before), k, prog, file, entry_ids(typed_ids(r.parameters)), facts, values, d, None,
             x.Reached(site, stack), s.state, body_claims, Prog::within_trans(grew, body_in),
-            entered(values), few, trans(rsp, sym(at_back)), fits, { have near: (d + size <= base) = omega; near }, ⟨pre.right.right,
-                stack.passes_seed_prefix(values, s.state.memory, seed_ids(typed_ids(r.parameters)), r.seed_count(), base, words.right)⟩, words.left, goes_on)
+            entered(values), few, trans(rsp, sym(at_back)), fits, { have near: (d + size <= base) = omega; near }, ⟨pre.right.right, words.right⟩, words.left, goes_on)
             (s, here, resident, ⟨⟨refl, refl⟩, world⟩)
     }
 }
@@ -2596,20 +2584,20 @@ theorem Body::emit_grows(self body: Body, saves, slots: Nat, short: List<Nat>, b
 }
 
 // ---------------------------------------------------------------------------
-theorem Body::emit_entry_grows(self body: Body, ids: List<Nat>, g: CallGuards, saves, n: Nat, short: List<Nat>, bound, spare: Nat,
+theorem Body::emit_entry_grows(self body: Body, ids: SeedPlan, g: CallGuards, saves, n: Nat, short: List<Nat>, bound, spare: Nat,
     prog: Prog, file: File, placement: List<Place>, names: Nat):
     Grows(prog, body.emit_entry(ids, g, saves, n, short, bound, spare, prog, file, placement, names))
 {
     let start = seeded_prog(prog, n, saves, ids);
     let frame = seeded_frame(n, ids);
-    let first = seed_grows(ids, prog, seed_src(n, saves), seed_dst(n, ids));
+    let first = seed_grows(ids.incoming, ids.keep, prog, seed_src(n, saves), seed_dst(n, ids));
     seed_lower_all(body, spare, file, prog, n, saves, ids, body.emit_by(g, saves, n, short, bound, spare, start, file, frame, placement, names),
         λ (e: Emitted) => prog.Within(e.prog), λ (e: FEmitted) => start.Within(e.emitted.prog),
         body.emit_by_grows(g, saves, n, short, bound, spare, start, file, frame, placement, names),
         λ ok m e => Prog::within_trans(first, fill_within(start, m.width)),
         λ ok e grew => {
             let b = e.emitted;
-            let last: MovedGrows(b.prog, seed_tail(saves, n, ids, e)) = match ids {
+            let last: MovedGrows(b.prog, seed_tail(saves, n, ids, e)) = match ids.incoming {
                 Nil => b.prog.within_self(),
                 Cons(_, _) => frame_moves_grows(saves, n, result_slots(b.placement), b.prog, b.file, e.frame),
             };
@@ -2970,7 +2958,7 @@ theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], 
         body.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, prog, file, [], placement, names))
 }
 
-theorem Body::emit_entry_plain(self body: Body, ids: List<Nat>, g: CallGuards, plain: g.at = [], quiet: g.arena = None, saves, n: Nat,
+theorem Body::emit_entry_plain(self body: Body, ids: SeedPlan, g: CallGuards, plain: g.at = [], quiet: g.arena = None, saves, n: Nat,
     short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat):
     body.emit_entry(ids, g, saves, n, short, bound, spare, prog, file, placement, names) =
         body.emit_entry(ids, CallGuards::none(), saves, n, short, bound, spare, prog, file, placement, names)

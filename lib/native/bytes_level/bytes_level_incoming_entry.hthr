@@ -1,6 +1,6 @@
 // Entry to a routine with stack arguments. The ordinary prologue loads
 // up to two extra words. Larger signatures instead use the six register
-// parameters and seed a private frame for all the remaining words.
+// parameters and seed a private frame for the live remaining words.
 import bytes_level_incoming_copy;
 import bytes_level_lower;
 import bytes_level_frame;
@@ -58,22 +58,6 @@ theorem Stack::passes_entry<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>
     }
 }
 
-// A callee may leave an unused suffix of the caller's arguments
-// untouched. It still has to receive the entire public signature.
-theorem Stack::passes_seed_prefix<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    values: Valuation(), m: M, ids: List<Nat>): (keep, base: Nat) →
-    stack.Passes(words_of(values, ids), Nil, base, zero_gprs(), m) →
-    stack.Passes(words_of(values, ids.take(keep)), Nil, base, zero_gprs(), m)
-{
-    match ids {
-        Nil => λ _ _ _ => trivial,
-        Cons(_, rest) => λ keep base => match keep {
-            Zero => λ _ => trivial,
-            Succ(n) => λ h => ⟨h.left, stack.passes_seed_prefix(values, m, rest, n, base + 8, h.right)⟩,
-        },
-    }
-}
-
 // Only the entry clause (None) needs the caller's stack arguments.
 // Restrict the loan to the end of the saved return address for the
 // prologue, so stability does not assume any more room from the caller.
@@ -114,18 +98,25 @@ theorem Loan::entry_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     }
 }
 
+// Keep the full caller area separate from the dense list of private
+// homes. A mistaken omission cannot invent a value. The body must
+// still lower using the register file and the homes actually filled.
+record SeedPlan { incoming: List<Nat>, keep: Nat → Bool }
+fn SeedPlan::homes(self ids: SeedPlan) → List<Nat> { ids.incoming.filter(ids.keep) }
+fn SeedPlan::within_limit(self ids: SeedPlan) → Bool { ids.incoming.len().leb(frame_slots_most()) }
+
 // Both the prologue and planner count slots from the lowered stack
 // pointer. The private copies occupy the high end of the local slots.
 fn seed_src(n, saves: Nat) → Nat { n + function_saves(saves).len() + 1 }
-fn seed_dst(n: Nat, ids: List<Nat>) → Nat { n - ids.len() }
-fn seeded_prog(prog: Prog, n, saves: Nat, ids: List<Nat>) → Prog {
-    seed_code(prog, seed_src(n, saves), seed_dst(n, ids), ids)
+fn seed_dst(n: Nat, ids: SeedPlan) → Nat { n - ids.homes().len() }
+fn seeded_prog(prog: Prog, n, saves: Nat, ids: SeedPlan) → Prog {
+    seed_code(prog, seed_src(n, saves), seed_dst(n, ids), ids.incoming, ids.keep)
 }
-fn seeded_frame(n: Nat, ids: List<Nat>) → List<Option<Nat>> { seed_frame([], seed_dst(n, ids), ids) }
+fn seeded_frame(n: Nat, ids: SeedPlan) → List<Option<Nat>> { seed_frame([], seed_dst(n, ids), ids.homes()) }
 
-fn seed_fits(n, saves: Nat, file: File, ids: List<Nat>) → Bool {
-    ids.len().leb(n) && ((seed_src(n, saves) + ids.len()).leb(1024) &&
-        (Rax.apart(body_kept(saves)) && match file.at(Rax) { None => True, Some(_) => False }))
+fn seed_fits(n, saves: Nat, file: File, ids: SeedPlan) → Bool {
+    ids.within_limit() && (ids.homes().len().leb(n) && ((seed_src(n, saves) + ids.incoming.len()).leb(1024) &&
+        (Rax.apart(body_kept(saves)) && match file.at(Rax) { None => True, Some(_) => False })))
 }
 
 theorem seed_free(file: File, ok: (match file.at(Rax) { None => True, Some(_) => False }).IsTrue()):
@@ -135,15 +126,15 @@ theorem seed_free(file: File, ok: (match file.at(Rax) { None => True, Some(_) =>
 }
 
 fn Stack::entry_pre<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data),
-    spans: Spans, values: Valuation(), d, n, saves: Nat, s0: MachineState<M>, file: File, facts: Type, before: Now, ids: List<Nat>) →
+    spans: Spans, values: Valuation(), d, n, saves: Nat, s0: MachineState<M>, file: File, facts: Type, before: Now, ids: SeedPlan) →
     MachineState<M> → Type {
-    let mem = stack.entry_mem(spans, values, ids, d + frame_size(n, saves) + 8, before);
+    let mem = stack.entry_mem(spans, values, ids.incoming, d + frame_size(n, saves) + 8, before);
     λ (s: MachineState<M>) => (file.Represents(values, s.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, mem, d + 8 * n, s0, None, s)
 }
 
 theorem Site::seed_moves<M>(self site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n, saves: Nat, s0: MachineState<M>,
-    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, facts: Type, before: Now, ids: List<Nat>,
+    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, facts: Type, before: Now, ids: SeedPlan,
     ok: seed_fits(n, saves, file, ids).IsTrue(), within: seeded_prog(prog, n, saves, ids).Within(site.program)):
     site.Moves(stack.writes, prog_len(prog), prog_len(seeded_prog(prog, n, saves, ids)),
         stack.entry_pre(spans, values, d, n, saves, s0, file, facts, before, ids),
@@ -153,22 +144,23 @@ theorem Site::seed_moves<M>(self site: Site<M>, laid: site.program.laid_out().Is
     let dst = seed_dst(n, ids);
     let free = match file.at(Rax) { None => True, Some(_) => False };
     let scratch = Rax.apart(body_kept(saves));
-    let small = (src + ids.len()).leb(1024);
-    let a = Bool::is_true_and(ids.len().leb(n), small && (scratch && free), ok);
+    let small = (src + ids.incoming.len()).leb(1024);
+    let fit = Bool::is_true_and(ids.within_limit(), ids.homes().len().leb(n) && (small && (scratch && free)), ok);
+    let a = Bool::is_true_and(ids.homes().len().leb(n), small && (scratch && free), fit.right);
     let b = Bool::is_true_and(small, scratch && free, a.right);
     let c = Bool::is_true_and(scratch, free, b.right);
-    let clipped = ids.len().leb_sound(n, a.left);
-    let narrow = (src + ids.len()).leb_sound(1024, b.left);
+    let clipped = ids.homes().len().leb_sound(n, a.left);
+    let narrow = (src + ids.incoming.len()).leb_sound(1024, b.left);
     let at_src: (src = n + function_saves(saves).len() + 1) = refl;
-    let at_dst: (dst = n - ids.len()) = refl;
+    let at_dst: (dst = n - ids.homes().len()) = refl;
     let size: (frame_size(n, saves) = 8 * (n + function_saves(saves).len())) = refl;
     let shifted: (d + 8 * src = d + frame_size(n, saves) + 8) = omega;
     let p = Seed<M>(site, laid, stack, top, spans, loan, values, d, n, saves, s0, rsp, fits, c.left, file, seed_free(file, c.right), facts, before);
     site.moves_weaken(stack.writes, prog_len(prog), prog_len(seeded_prog(prog, n, saves, ids)),
-        Seed::held(p, [], src, ids), Seed::held(p, seeded_frame(n, ids), src + ids.len(), Nil),
+        Seed::held(p, [], src, ids.incoming), Seed::held(p, seeded_frame(n, ids), src + ids.incoming.len(), Nil),
         stack.entry_pre(spans, values, d, n, saves, s0, file, facts, before, ids),
         FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, seeded_frame(n, ids))),
-        p.moves(ids, prog, [], src, dst, { omega }, { omega }, far_slots_of_le_pow10(src + ids.len(), narrow), within),
+        p.moves(ids.incoming, ids.keep, prog, [], src, dst, { omega }, { omega }, far_slots_of_le_pow10(src + ids.incoming.len(), narrow), within),
         λ s h => ⟨⟨h.left, ⟨h.right.left, ⟨h.right.right.left,
             ⟨h.right.right.right.left, stack.frame_holds_nil(values, d, n, s.memory)⟩⟩⟩⟩,
             rewrite(shifted, h.right.right.right.right)⟩, λ t h => h.left)

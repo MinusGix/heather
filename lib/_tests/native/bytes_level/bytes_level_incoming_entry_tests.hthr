@@ -40,15 +40,15 @@ fn nine_words() → List<Nat> { [1, 2, 3, 4, 5, 6, 13, 17, 29] }
 
 theorem projection_lowers(): ninth().lower_planned().is_some() = True { refl }
 theorem two_calls_lower(): two_calls().lower_planned().is_some() = True { refl }
-theorem direct(): wide_run(ninth(), 24, nine_words()) = Returned(29, [], 4096) { refl }
+theorem direct(): wide_run(ninth(), 8, nine_words()) = Returned(29, [], 4096) { refl }
 theorem survives_calls(): wide_run(two_calls(), 48, nine_words()) = Returned(90, [], 4096) { refl }
 
-theorem short_copy(): ninth().lower([Saving(0), CallSlots(2), Slot(1, Rax, True)]) = None { refl }
+theorem short_copy(): ninth().lower([Saving(0), CallSlots(0), Slot(0, Rax, True)]) = None { refl }
 theorem wrong_value(): ninth().lower([Saving(0), CallSlots(3), Slot(1, Rax, True)]) = None { refl }
 theorem read_ret(): ninth().lower([Saving(0), CallSlots(3), Slot(3, Rax, True)]) = None { refl }
 
 theorem one_byte_short(): below_floor(wide_run(two_calls(), 47, nine_words())) = True { refl }
-theorem missing_ninth(): wide_run(ninth(), 24, nine_words().take(8)) = Fault(6, 4) { refl }
+theorem missing_ninth(): wide_run(ninth(), 8, nine_words().take(8)) = Fault(2, 4) { refl }
 
 // The next routine starts with a call-slot header. The preceding
 // projection must consume its final Slot without stealing that header.
@@ -58,9 +58,9 @@ fn next_calls() → Program {
 
 theorem next_header(): next_calls().lower_planned().is_some() = True { refl }
 
-// Thirteen stacked words require both near and far displacements.
-fn nineteenth() → Program {
-    Program([Routine(List::range(19).map(λ (n: Nat) => word_id(n)), Leaf([]), [word_id(18)])])
+// Word 21 is the first far displacement with a single private slot.
+fn twenty_first() → Program {
+    Program([Routine(List::range(21).map(λ (n: Nat) => word_id(n)), Leaf([]), [word_id(20)])])
 }
 
-theorem far_projection(): wide_run(nineteenth(), 104, List::range_from(1, 19)) = Returned(19, [], 4096) { refl }
+theorem far_projection(): wide_run(twenty_first(), 8, List::range_from(1, 21)) = Returned(21, [], 4096) { refl }

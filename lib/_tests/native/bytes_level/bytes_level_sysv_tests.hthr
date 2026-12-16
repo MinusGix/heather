@@ -126,13 +126,13 @@ theorem offset_refused():
     sysv_entry_ready(echo_word(), At(At(Start, 0, Code([0x90])), 1, Ret), []) = False { refl }
 
 // Only the ninth word is used. The caller still supplies and protects
-// all 13 stack arguments. The actual callee copies three words.
+// all 13 stack arguments. The actual callee copies one word.
 fn tail_row() → Routine { Routine(List::count_from(0, 19).map(λ i => word_id(i)), Leaf([]), [word_id(8)]) }
 fn dead_tail() → Program { Program([tail_row()]) }
 
-fn tail_places() → List<Place> { [Saving(0), CallSlots(3), Slot(2, Rcx, True), Into(Rax)] }
+fn tail_places() → List<Place> { [Saving(0), CallSlots(1), Slot(0, Rcx, True), Into(Rax)] }
 fn tail_code() → Prog { dead_tail().lower(tail_places()).unwrap_or(Start) }
-fn tail_rooms(f: Nat) → Nat { 24 }
+fn tail_rooms(f: Nat) → Nat { 8 }
 
 theorem tail_above(): sysv_stack_bytes(dead_tail()) = 104 { refl }
 
@@ -140,7 +140,7 @@ theorem tail_placed(): dead_tail().Placed(tail_places(), tail_code(), tail_rooms
     ⟨refl, ⟨refl, ⟨refl, ⟨trivial, refl⟩⟩⟩⟩
 }
 
-theorem tail_too_short(): ¬dead_tail().Placed(tail_places(), tail_code(), λ _ => 23) {
+theorem tail_too_short(): ¬dead_tail().Placed(tail_places(), tail_code(), λ _ => 7) {
     λ short => short.right.right.right.left
 }
 

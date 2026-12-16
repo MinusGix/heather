@@ -366,6 +366,10 @@ fn Body::refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat
     b.refusal_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None)
 }
 
+fn SeedPlan::limit_refusal(self ids: SeedPlan) → String {
+    "it has " ++ refusal_number(ids.incoming.len()) ++ " incoming stack arguments but the limit is " ++ refusal_number(frame_slots_most())
+}
+
 // Routine `r`'s refusal at its placement: its scope, its parameters, its
 // saves, its body, its closing.
 fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → String {
@@ -384,8 +388,11 @@ fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k
                     match r.whole(spare).emit_entry(ids, g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file,
                         placement_body(placement), names) {
                         None => match seed_fits(r.slots(asked), saves, file, ids) {
-                            False => "its incoming stack arguments need " ++ refusal_number(ids.len()) ++ " private slots but the frame has "
-                                ++ refusal_number(r.slots(asked)),
+                            False => match ids.within_limit() {
+                                False => ids.limit_refusal(),
+                                True => "its live incoming stack arguments need " ++ refusal_number(ids.homes().len()) ++ " private slots but the frame has "
+                                    ++ refusal_number(r.slots(asked)),
+                            },
                             True => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare,
                                 seeded_prog(opened, r.slots(asked), saves, ids), file, seeded_frame(r.slots(asked), ids),
                                 placement_body(placement), names),
@@ -693,9 +700,8 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                 let ids = r.seeds();
                 let start = Top(Nil, file, seeded_frame(r.slot_cap(), ids));
                 let live = plan_after(NatMap::empty(), outs);
-                match ids.len().leb(r.slot_cap()) {
-                    False => "its incoming stack arguments need " ++ refusal_number(ids.len()) ++ " private slots but the frame limit is "
-                        ++ refusal_number(r.slot_cap()),
+                match ids.within_limit() {
+                    False => ids.limit_refusal(),
                     True => match plan_top(cx, start, whole, live) {
                         None => plan_top_refusal(cx, start, whole, live),
                         Some(walked) => match (match r.wide() { True => walked.reload_all(cx, outs, outs, live, []), False => Some(walked) }) {
@@ -708,7 +714,7 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                                 None => {
                                     let need = match r.wide() {
                                         False => frame_need(shift_slots(p.places, places_spills_used(p.places))),
-                                        True => compact_slots(p.places, r.slot_cap() - ids.len()).fst + ids.len(),
+                                        True => compact_slots(p.places, r.slot_cap() - ids.homes().len()).fst + ids.homes().len(),
                                     };
                                     match need.leb(r.slot_cap()) {
                                         False => match r.wide() {

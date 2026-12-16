@@ -1,9 +1,11 @@
 // The caller uses words seven and eight in different calls. Both its
 // first register argument and the first call's answer survive a second
-// call. Word nine is read after both, but nothing reads words 10..19.
+// call. The final word is read after both, skipping all words in between.
 import bytes_level;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_incoming_copy;
+import bytes_level_incoming_entry;
 import bytes_level_placed;
 import logic;
 import bytes_level_incoming_entry_tests;
@@ -23,16 +25,16 @@ fn across_wide(n, next: Nat) → Routine {
     Routine(ports(n),
         Seq(Call(next, [word_id(6)], [word_id(n)]),
             Seq(Call(next, [word_id(7)], [word_id(n + 1)]),
-                Leaf([Compute(Add(64, n + 2, n, n + 1)), Compute(Add(64, n + 3, n + 2, 8)), Compute(Add(64, n + 4, n + 3, 0))]))),
+                Leaf([Compute(Add(64, n + 2, n, n + 1)), Compute(Add(64, n + 3, n + 2, n - 1)), Compute(Add(64, n + 4, n + 3, 0))]))),
         [word_id(n + 4)])
 }
 fn pressure(n: Nat) → Program { Program([across_wide(n, 1), helper()]) }
 
 fn plan(n: Nat) → List<Place> { pressure(n).plan().unwrap_or([]) }
 
-theorem live_homes(): across_wide(19, 1).seeds() = [6, 7, 8] { refl }
+theorem live_homes(): across_wide(19, 1).seeds().homes() = [6, 7, 18] { refl }
 theorem two_extra_slots(): plan(19).take(2) = [Saving(0), CallSlots(5)] { refl }
-theorem pressure_value(): wide_run(pressure(19), 48, List::range_from(1, 19)) = Returned(40, [], 4096) { refl }
+theorem pressure_value(): wide_run(pressure(19), 48, List::range_from(1, 19)) = Returned(50, [], 4096) { refl }
 theorem pressure_short(): below_floor(wide_run(pressure(19), 47, List::range_from(1, 19))) = True { refl }
 theorem no_space_for_save(): pressure(19).lower(plan(19).update(1, λ _ => CallSlots(4))) = None { refl }
 
@@ -66,7 +68,7 @@ fn nested_pressure() → Program {
     Program([caller, across_wide(19, 2), helper()])
 }
 
-theorem nested_value(): wide_run(nested_pressure(), 160, List::range_from(1, 19)) = Returned(40, [], 4096) { refl }
+theorem nested_value(): wide_run(nested_pressure(), 160, List::range_from(1, 19)) = Returned(50, [], 4096) { refl }
 theorem nested_short(): below_floor(wide_run(nested_pressure(), 159, List::range_from(1, 19))) = True { refl }
 
 fn select(k: Nat) → Program { Program([Routine(ports(19), Leaf([]), [word_id(k)])]) }
@@ -76,13 +78,13 @@ fn sometimes() → Program {
 }
 
 fn truncate(p: Program) → Bool {
-    p.lower(p.plan().unwrap_or([]).update(1, λ _ => CallSlots(12))).is_some()
+    p.lower(p.plan().unwrap_or([]).update(1, λ _ => CallSlots(0))).is_some()
 }
 
 theorem no_stack_reads(): wide_run(select(0), 0, List::range_from(1, 19)) = Returned(1, [], 4096) { refl }
-theorem answer_kept(): wide_run(select(18), 104, List::range_from(1, 19)) = Returned(19, [], 4096) { refl }
+theorem answer_kept(): wide_run(select(18), 8, List::range_from(1, 19)) = Returned(19, [], 4096) { refl }
 theorem short_answer_refused(): truncate(select(18)) = False { refl }
-theorem occasional_read(): wide_run(sometimes(), 104, List::range(19)) = Returned(18, [], 4096) { refl }
+theorem occasional_read(): wide_run(sometimes(), 8, List::range(19)) = Returned(18, [], 4096) { refl }
 theorem short_arm_refused(): truncate(sometimes()) = False { refl }
 
 // A slot marked by a nested loop must still be placed below both
@@ -103,3 +105,27 @@ theorem pressure_placed(): pressure(19).Placed(plan(19), pressure_code(), pressu
 theorem inconsistent_table(): ¬pressure(19).Placed(plan(19), pressure_code(), pressure_rooms(1)) {
     λ short => short.right.right.right.left
 }
+
+// At the full arity limit the single load must retain its original
+// source index. Reading word nine must not touch word 262 at all.
+fn edge(result: Nat) → Routine { Routine(ports(262), Leaf([]), [word_id(result)]) }
+theorem one_far_slot(): seeded_prog(Start, 1, 0, edge(261).seeds()) = seed_pair(Start, 257, 0) { refl }
+theorem one_near_slot(): seeded_prog(Start, 1, 0, edge(8).seeds()) = seed_pair(Start, 4, 0) { refl }
+theorem no_stack_copy(): seeded_prog(Start, 0, 0, edge(0).seeds()) = Start { refl }
+
+fn not_stacked() → Program {
+    Program([Routine(ports(19), Leaf([Compute(Add(64, 19, 0, 1))]), [word_id(19)])])
+}
+theorem no_dummy_slot(): wide_run(not_stacked(), 0, List::range_from(1, 19)) = Returned(3, [], 4096) { refl }
+
+// A dead tail cannot disguise an oversize signature from either the
+// planner or the emitter. The identical placement works at the limit.
+fn early_answer(n: Nat) → Routine { Routine(ports(n), Leaf([]), [word_id(8)]) }
+fn early_replay(n: Nat) → Bool {
+    early_answer(n).emit_in(List::count_from(0, n), Start, 0, 1,
+        [Saving(0), CallSlots(1), Slot(0, Rcx, True), Into(Rax)], 1).is_some()
+}
+
+theorem early_limit(): early_replay(262) = True { refl }
+theorem early_excess(): early_replay(263) = False { refl }
+theorem early_plan_refused(): early_answer(263).plan_seeded([]) = None { refl }

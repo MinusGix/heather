@@ -42,11 +42,11 @@ fn repeated(n: Nat) → Program {
 
 theorem nine_forwarded(): forward_program().lower_planned().is_some() = True { refl }
 theorem forward_value(): halt_returned(wide_run(forward_program(), 256, nine_words())) = Some(29) { refl }
-theorem repeated_value(): wide_run(repeated(9), 56, [42]) = Returned(42, [], 4096) { refl }
-theorem repeated_short(): below_floor(wide_run(repeated(9), 55, [42])) = True { refl }
-theorem largest_short_cleanup(): wide_run(repeated(21), 248, [42]) = Returned(42, [], 4096) { refl }
-theorem first_long_cleanup(): wide_run(repeated(22), 264, [42]) = Returned(42, [], 4096) { refl }
-theorem first_long_short(): below_floor(wide_run(repeated(22), 263, [42])) = True { refl }
+theorem repeated_value(): wide_run(repeated(9), 40, [42]) = Returned(42, [], 4096) { refl }
+theorem repeated_short(): below_floor(wide_run(repeated(9), 39, [42])) = True { refl }
+theorem largest_short_cleanup(): wide_run(repeated(21), 136, [42]) = Returned(42, [], 4096) { refl }
+theorem first_long_cleanup(): wide_run(repeated(22), 144, [42]) = Returned(42, [], 4096) { refl }
+theorem first_long_short(): below_floor(wide_run(repeated(22), 143, [42])) = True { refl }
 theorem short_add(): stack_raise(15) = [AddRI8(Rsp, BitVec::ofNat(120))] { refl }
 theorem long_add(): stack_raise(16) = [AddRI32(Rsp, BitVec::ofNat(128))] { refl }
 theorem full_add(): stack_raise(256) = [AddRI32(Rsp, BitVec::ofNat(2048))] { refl }
@@ -65,12 +65,12 @@ theorem arena_costs_nine():
     guard_needs_from(prog_items(recursive_program().lower_arena(ArenaCode::planning(), recursive_program().plan().unwrap_or([])).unwrap_or(Start), []),
         0, 1) = recursive_needs() { refl }
 
-// A 24-byte callee frame and a 32-byte call. The concrete placement
-// therefore needs 56 bytes even though the caller itself has no frame.
+// An 8-byte callee frame and a 32-byte call. The concrete placement
+// therefore needs 40 bytes even though the caller itself has no frame.
 theorem placed_room_nine():
-    repeated(9).Placed(repeated(9).plan().unwrap_or([]), repeated(9).lower_planned().unwrap_or(Start), room_table([56, 24]))
+    repeated(9).Placed(repeated(9).plan().unwrap_or([]), repeated(9).lower_planned().unwrap_or(Start), room_table([40, 8]))
 {
-    ⟨refl, ⟨refl, ⟨refl, ⟨(56).le_refl(), ⟨(24).le_refl(), refl⟩⟩⟩⟩⟩
+    ⟨refl, ⟨refl, ⟨refl, ⟨(40).le_refl(), ⟨(8).le_refl(), refl⟩⟩⟩⟩⟩
 }
 
 // Exercise ordered stack arguments and a caller value live across a
@@ -106,9 +106,9 @@ fn relay(n: Nat) → Program {
     Program([caller, callee])
 }
 
-theorem relay_21(): wide_run(relay(21), 248, List::range(21)) = Returned(20, [], 4096) { refl }
-theorem relay_21_short(): below_floor(wide_run(relay(21), 247, List::range(21))) = True { refl }
-theorem relay_22(): wide_run(relay(22), 264, List::range(22)) = Returned(21, [], 4096) { refl }
+theorem relay_21(): wide_run(relay(21), 136, List::range(21)) = Returned(20, [], 4096) { refl }
+theorem relay_21_short(): below_floor(wide_run(relay(21), 135, List::range(21))) = True { refl }
+theorem relay_22(): wide_run(relay(22), 144, List::range(22)) = Returned(21, [], 4096) { refl }
 
 fn relay_plan() → List<Place> { relay(21).plan().unwrap_or([]) }
 
@@ -166,7 +166,7 @@ theorem compacted_forward_refused(): shifted().plan() = None { refl }
 fn separate_cycle() → Program { Program(relay(21).routines ++ [forward_to(2)]) }
 
 theorem other_cycle_lowers(): separate_cycle().lower_planned().is_some() = True { refl }
-theorem other_cycle_value(): wide_run(separate_cycle(), 248, List::range(21)) = Returned(20, [], 4096) { refl }
+theorem other_cycle_value(): wide_run(separate_cycle(), 136, List::range(21)) = Returned(20, [], 4096) { refl }
 
 // Register staging remains available on a guarded call when several
 // stack words can share the same source.

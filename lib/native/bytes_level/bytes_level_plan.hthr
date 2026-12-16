@@ -2991,10 +2991,11 @@ fn compact_slots(ps: List<Place>, cap: Nat) → Pair<Nat, List<Place>> {
 
 fn Routine::plan_seeded(self r: Routine, ps: List<Place>) → Option<RoutinePlan> {
     let cap = r.slot_cap();
-    let count = r.seeds().len();
+    let ids = r.seeds();
+    let count = ids.homes().len();
     let plan = compact_slots(ps, cap - count);
     let slots = plan.fst + count;
-    match slots.leb(cap) && frame_need(plan.snd).leb(slots) {
+    match ids.within_limit() && slots.leb(cap) && frame_need(plan.snd).leb(slots) {
         False => None,
         True => Some(RoutinePlan([Saving(places_saves_used(plan.snd)), CallSlots(slots)], plan.snd)),
     }
@@ -3064,7 +3065,7 @@ fn Routine::plan_with_policy(self r: Routine, bound, saves: Nat, fold, spill: Bo
                     True => {
                         let ids = r.seeds();
                         let cap = r.slot_cap();
-                        match ids.len().leb(cap) {
+                        match ids.within_limit() && ids.homes().len().leb(cap) {
                             False => None,
                             True => {
                                 let p <- plan_top(cx, Top(Nil, file, seeded_frame(cap, ids)), whole, live);

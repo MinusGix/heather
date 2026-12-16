@@ -43,39 +43,39 @@ fn after_result_slots(ps: List<Place>) → List<Place> {
     }
 }
 
-fn seed_tail(saves, n: Nat, ids: List<Nat>, e: FEmitted) → Option<Moved> {
+fn seed_tail(saves, n: Nat, ids: SeedPlan, e: FEmitted) → Option<Moved> {
     let b = e.emitted;
-    match ids {
+    match ids.incoming {
         Nil => Some(Moved(b.prog, b.file, e.frame, b.placement)),
         Cons(_, _) => frame_moves(saves, n, b.prog, b.file, e.frame, result_slots(b.placement)),
     }
 }
 
-fn seed_output(ids: List<Nat>, e: FEmitted, m: Moved) → Emitted {
-    let rest = match ids { Nil => m.placement, Cons(_, _) => after_result_slots(e.emitted.placement) };
+fn seed_output(ids: SeedPlan, e: FEmitted, m: Moved) → Emitted {
+    let rest = match ids.incoming { Nil => m.placement, Cons(_, _) => after_result_slots(e.emitted.placement) };
     Emitted(m.prog, m.file, rest, e.emitted.names)
 }
 
-fn seed_result(saves, n: Nat, ids: List<Nat>, out: Option<FEmitted>) → Option<Emitted> {
+fn seed_result(saves, n: Nat, ids: SeedPlan, out: Option<FEmitted>) → Option<Emitted> {
     let e <- out;
     let m <- seed_tail(saves, n, ids, e);
     Some(seed_output(ids, e, m))
 }
 
-fn seed_lower(body: Body, spare: Nat, file: File, prog: Prog, n, saves: Nat, ids: List<Nat>, out: Option<FEmitted>) → Option<Emitted> {
+fn seed_lower(body: Body, spare: Nat, file: File, prog: Prog, n, saves: Nat, ids: SeedPlan, out: Option<FEmitted>) → Option<Emitted> {
     match seed_fits(n, saves, file, ids) {
         False => None,
         True => lower_fill(body, spare, file, seeded_prog(prog, n, saves, ids), seed_result(saves, n, ids, out)),
     }
 }
 
-fn Body::emit_entry(self body: Body, ids: List<Nat>, g: CallGuards, saves, n: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+fn Body::emit_entry(self body: Body, ids: SeedPlan, g: CallGuards, saves, n: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
     placement: List<Place>, names: Nat) → Option<Emitted> {
     seed_lower(body, spare, file, prog, n, saves, ids, body.emit_by(g, saves, n, short, bound, spare,
         seeded_prog(prog, n, saves, ids), file, seeded_frame(n, ids), placement, names))
 }
 
-theorem seed_lower_all(body: Body, spare: Nat, file: File, prog: Prog, n, saves: Nat, ids: List<Nat>, out: Option<FEmitted>,
+theorem seed_lower_all(body: Body, spare: Nat, file: File, prog: Prog, n, saves: Nat, ids: SeedPlan, out: Option<FEmitted>,
     p: Emitted → Type, q: FEmitted → Type, held: out.All(q),
     fast: seed_fits(n, saves, file, ids).IsTrue() → (m: FillMatch(body, spare, file)) → (e: Emitted) →
         p(fill_out(seeded_prog(prog, n, saves, ids), m.width, spare, e)),
@@ -106,7 +106,7 @@ record EntryRun<M> {
     top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans),
     values: Valuation(), d: Nat, n: Nat, saves: Nat, s0: MachineState<M>,
     rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top,
-    prog: Prog, file: File, ids: List<Nat>, facts: Type, before: Now, c: Ceiling<M>, least: Nat,
+    prog: Prog, file: File, ids: SeedPlan, facts: Type, before: Now, c: Ceiling<M>, least: Nat,
 }
 
 fn EntryRun::start<M>(self p: EntryRun<M>) → Prog { seeded_prog(p.prog, p.n, p.saves, p.ids) }
@@ -129,7 +129,7 @@ theorem EntryRun::prefix<M>(self p: EntryRun<M>, goal: Emitted → Running<M, Io
             λ (r: Running<M, Io>) => p.pre(r.state) ∧ NowWorld()(p.before, r.io), goal(e))):
     p.Claims(goal, e)
 {
-    ⟨Prog::within_trans(seed_grows(p.ids, p.prog, seed_src(p.n, p.saves), seed_dst(p.n, p.ids)), grows), λ within =>
+    ⟨Prog::within_trans(seed_grows(p.ids.incoming, p.ids.keep, p.prog, seed_src(p.n, p.saves), seed_dst(p.n, p.ids)), grows), λ within =>
         p.site.claims_after_moves(p.stack.writes, p.site.ceiling(p.stack, p.c), p.c.count(), p.least, prog_len(p.prog), prog_len(p.start()),
             p.stack.entry_pre(p.spans, p.values, p.d, p.n, p.saves, p.s0, p.file, p.facts, p.before, p.ids), p.pre(),
             λ (w: Io) => NowWorld()(p.before, w), goal(e),
@@ -142,7 +142,7 @@ theorem EntryRun::tail<M>(self p: EntryRun<M>, e: FEmitted):
         seed_tail(p.saves, p.n, p.ids, e))
 {
     let b = e.emitted;
-    match p.ids {
+    match p.ids.incoming {
         Nil => frame_moves_none<M>(p.saves, p.site, p.stack, p.spans, p.values, p.d, p.n, p.s0, True, b.prog, b.file, e.frame, b.placement),
         Cons(_, _) => frame_moves_moves<M>(p.saves, p.site, p.laid, p.stack, p.top, p.spans, p.loan, p.values, p.d, p.n, p.s0, p.rsp, p.fits,
             True, result_slots(b.placement), b.prog, b.file, e.frame),
