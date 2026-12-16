@@ -1,0 +1,23 @@
+// A non-byte alphabet. 9 is a separator even though good accepts it.
+import nat;
+import list;
+import option;
+import radix_parser;
+
+fn decimal_run() → RadixReader<Nat>(10) {
+    RadixReader(λ n => n.same(9), λ n => (n + 1).leb(10), λ n => n, λ n ok => (n + 1).le_of_leb(10, ok))
+}
+
+theorem zero_places_count(): read_run(decimal_run(), [0, 9, 0, 2]) = Some(RadixValue(2, 3)) { refl }
+theorem plain_run(): read_run(decimal_run(), [1, 2, 3]) = Some(RadixValue(123, 3)) { refl }
+theorem two_gaps(): read_run(decimal_run(), [1, 9, 2, 9, 3]) = Some(RadixValue(123, 3)) { refl }
+theorem no_empty(): read_run(decimal_run(), []) = None { refl }
+theorem no_leading(): read_run(decimal_run(), [9, 1]) = None { refl }
+theorem no_trailing(): read_run(decimal_run(), [1, 9]) = None { refl }
+theorem no_double(): read_run(decimal_run(), [1, 9, 9, 2]) = None { refl }
+theorem bad_item(): read_run(decimal_run(), [1, 10]) = None { refl }
+theorem bad_after_gap(): read_run(decimal_run(), [1, 9, 10]) = None { refl }
+
+theorem tight_place_bound(): 123 < Nat::pow(10, 3) {
+    run_bound(decimal_run(), [1, 9, 2, 9, 3], RadixValue(123, 3), two_gaps()).right.right
+}

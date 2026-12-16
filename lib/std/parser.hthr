@@ -46,11 +46,16 @@ export self::repetition::{
 export self::chunk_simulation::{ChunkNext, ChunkSimulation, simulate_chunks};
 export self::chunks::{
     ChunkReader, ChunkRule, ChunkPath, Implements, Decodes, Nonexpanding,
-    decodes_nil, decodes_cons, decodes_uncons, decode_chunks, chunks_iff, chunks_refused, chunks_unique, chunks_prefix_fit, chunks_fit, chunks, chunks_at
+    decodes_nil, decodes_cons, decodes_uncons, SuffixStable, decodes_append,
+    decode_chunks, chunks_iff, chunks_refused, chunks_unique, chunks_prefix_fit, chunks_fit, chunks, chunks_at
 };
 export self::chunk_choice::{
     ChunkParser, ChunkParser::choose, ChunkParser::copy, ChunkParser::read_then,
     choose_or_copy, choose_chunk, BranchRule, choose_chunk_exact, choose_chunk_fits,
     copy_unless, CopyRule, copy_unless_exact, copy_unless_fits,
     read_emit, TailBound, EmitRoom, EmitRule, read_emit_exact, read_emit_fits
+};
+export self::separated::{
+    run_item, separated_tail, read_separated, SeparatedRun,
+    separated_iff, separated_first, separated_more, separated_gap, separated_induct
 };

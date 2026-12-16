@@ -53,6 +53,27 @@ theorem decodes_uncons<T, A>(unit: ChunkRule<T, A>(), b: T, tail: List<T>, ys: L
     }
 }
 
+// A chunk whose rule inspects the end of the input need not have this
+// property. Stability lets us concatenate independent decodings.
+fn SuffixStable<T, A>(unit: ChunkRule<T, A>()) → Type {
+    (b: T) → (t: List<T>) → (part: List<A>) → (rest, suffix: List<T>) →
+        unit(b, t, part, rest) → unit(b, t ++ suffix, part, rest ++ suffix)
+}
+
+theorem decodes_append<T, A>(unit: ChunkRule<T, A>(), stable: SuffixStable<T, A>(unit),
+    xs, suffix: List<T>, ys, out: List<A>, first: Decodes(unit, xs, ys), more: Decodes(unit, suffix, out)):
+    Decodes(unit, xs ++ suffix, ys ++ out) {
+    let step: Pair<List<T>, List<A>> → Pair<List<T>, List<A>> → Type = λ s t => chunk_step(unit, s, t);
+    let extend = λ (s: Pair<List<T>, List<A>>) => Pair(s.fst ++ suffix, s.snd ++ out);
+    let path = Star::map(step, step, extend, λ s t edge => {
+        let ⟨b, tail, part, src, dst, one⟩ = edge;
+        let input: (s.fst ++ suffix = Cons(b, tail ++ suffix)) = { rewrite src; refl };
+        let output: (s.snd ++ out = part ++ (t.snd ++ out)) = { rewrite dst; part.append_assoc(t.snd, out) };
+        Exists(b, Exists(tail ++ suffix, Exists(part, And(input, And(output, stable(b, tail, part, t.fst, suffix, one))))))
+    }, Pair(xs, ys), Pair([], []), first);
+    Star::trans(step, Pair(xs ++ suffix, ys ++ out), Pair(suffix, out), Pair([], []), path, more)
+}
+
 // Reading the head already pays for one token. An escape or other
 // longer unit can consume additional tokens from the tail.
 record ChunkReader<T, A> {

@@ -119,3 +119,11 @@ theorem refuse_bad_emission(out: List<Nat>, run: Decodes<Nat, Nat>(instruction()
     let p = instruction();
     chunks_refused(p.reader, p.rule, p.exact, [0, 0]).mp(refl, out, run)
 }
+
+// The separator may also satisfy the item predicate. It still cannot
+// begin a run or follow another separator. Conversion changes the type.
+theorem separated_flags():
+    read_separated(marker, λ n => n.leb(2), λ n => n.same(1), [2, 0, 1, 2]) = Some([False, True, False]) { refl }
+
+theorem no_empty_item():
+    read_separated(marker, λ n => n.leb(2), λ n => n.same(1), [2, 0, 0, 1]) = None { refl }

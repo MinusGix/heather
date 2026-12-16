@@ -1,0 +1,175 @@
+// A digit contributes one place regardless of the width of its spelling.
+// The alphabet supplies the only arithmetic premise needed for the bound.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import parser::separated;
+import radix_read;
+import radix_accumulator;
+
+record RadixReader<T>(base: Nat) {
+    sep: T → Bool,
+    good: T → Bool,
+    digit: T → Nat,
+    small: (b: T) → good(b) = True → digit(b) < base,
+}
+
+record RadixValue {
+    value: Nat,
+    places: Nat,
+}
+
+fn RadixValue::extend(self r: RadixValue, base, d: Nat) → RadixValue {
+    RadixValue(r.value * base + d, r.places + 1)
+}
+
+fn measure_digits(base: Nat, ds: List<Nat>) → RadixValue {
+    RadixValue(radix_fold(base, λ n => n, λ _ => False, ds, 0), ds.len())
+}
+
+theorem measure_first(base, d: Nat): measure_digits(base, [d]) = RadixValue(d, 1) {
+    let eq: (0 * base + d = d) = omega;
+    cong_fn(λ n => RadixValue(n, 1), eq)
+}
+
+theorem measure_more(base: Nat, ds: List<Nat>, d: Nat):
+    measure_digits(base, ds ++ [d]) = measure_digits(base, ds).extend(base, d) {
+    let eq: (RadixValue(radix_fold(base, λ n => n, λ _ => False, ds ++ [d], 0), (ds ++ [d]).len()) =
+        measure_digits(base, ds).extend(base, d)) = {
+        rewrite radix_append(base, λ n => n, λ _ => False, ds, [d], 0), ds.len_append([d]); refl
+    };
+    eq
+}
+
+section<T>({base: Nat}, p: RadixReader<T>(base)) {
+    fn read_run(xs: List<T>) → Option<RadixValue> {
+        read_separated(p.sep, p.good, p.digit, xs).map(λ ds => measure_digits(base, ds))
+    }
+
+    theorem read_run_iff(xs: List<T>, r: RadixValue):
+        read_run(p, xs) = Some(r) ↔
+            ∃ ds: List<Nat>, SeparatedRun(p.sep, p.good, p.digit, xs, ds) ∧ measure_digits(base, ds) = r {
+        Iff(mp := λ hit => {
+            let run: (read_separated(p.sep, p.good, p.digit, xs).map(λ ds => measure_digits(base, ds)) = Some(r)) = hit;
+            let ⟨ds, read, eq⟩ = Option::map_split(run);
+            Exists(ds, And(separated_iff(p.sep, p.good, p.digit, xs, ds).mp(read), eq))
+        }, mpr := λ h => {
+            let ⟨ds, path, eq⟩ = h;
+            let read = separated_iff(p.sep, p.good, p.digit, xs, ds).mpr(path);
+            let run: (read_separated(p.sep, p.good, p.digit, xs).map(λ zs => measure_digits(base, zs)) = Some(r)) =
+                { rewrite read; cong(eq) };
+            run
+        })
+    }
+
+    theorem run_first(d: T, ok: run_item(p.sep, p.good, d) = True):
+        read_run(p, [d]) = Some(RadixValue(p.digit(d), 1)) {
+        read_run_iff(p, [d], RadixValue(p.digit(d), 1)).mpr(Exists([p.digit(d)],
+            And(separated_first(p.sep, p.good, p.digit, d, ok), measure_first(base, p.digit(d)))))
+    }
+
+    theorem run_more(xs: List<T>, r: RadixValue, hit: read_run(p, xs) = Some(r),
+        d: T, ok: run_item(p.sep, p.good, d) = True):
+        read_run(p, xs ++ [d]) = Some(r.extend(base, p.digit(d))) {
+        let ⟨ds, path, eq⟩ = read_run_iff(p, xs, r).mp(hit);
+        let next = separated_more(p.sep, p.good, p.digit, xs, ds, path, d, ok);
+        let value = trans(measure_more(base, ds, p.digit(d)), cong_fn(λ v => v.extend(base, p.digit(d)), eq));
+        read_run_iff(p, xs ++ [d], r.extend(base, p.digit(d))).mpr(Exists(ds ++ [p.digit(d)], And(next, value)))
+    }
+
+    theorem run_gap(xs: List<T>, r: RadixValue, hit: read_run(p, xs) = Some(r),
+        b, d: T, mark: p.sep(b) = True, ok: run_item(p.sep, p.good, d) = True):
+        read_run(p, xs ++ [b, d]) = Some(r.extend(base, p.digit(d))) {
+        let ⟨ds, path, eq⟩ = read_run_iff(p, xs, r).mp(hit);
+        let next = separated_gap(p.sep, p.good, p.digit, xs, ds, path, b, d, mark, ok);
+        let value = trans(measure_more(base, ds, p.digit(d)), cong_fn(λ v => v.extend(base, p.digit(d)), eq));
+        read_run_iff(p, xs ++ [b, d], r.extend(base, p.digit(d))).mpr(Exists(ds ++ [p.digit(d)], And(next, value)))
+    }
+
+    theorem run_valid(d: T, ok: run_item(p.sep, p.good, d) = True): p.good(d) = True {
+        let both: (!p.sep(d) && p.good(d) = True) = ok;
+        Bool::and_true_split(both).right
+    }
+
+    theorem run_plain(d: T, ok: run_item(p.sep, p.good, d) = True): p.sep(d) = False {
+        let both: (!p.sep(d) && p.good(d) = True) = ok;
+        Bool::not_true_split(Bool::and_true_split(both).left)
+    }
+
+    theorem run_induct(P: List<T> → RadixValue → Type,
+        first: (d: T) → p.sep(d) = False → p.good(d) = True → P([d], RadixValue(p.digit(d), 1)),
+        more: (xs: List<T>) → (v: RadixValue) → P(xs, v) → (d: T) → p.sep(d) = False → p.good(d) = True →
+            P(xs ++ [d], v.extend(base, p.digit(d))),
+        gap: (xs: List<T>) → (v: RadixValue) → P(xs, v) → (b, d: T) → p.sep(b) = True → p.sep(d) = False → p.good(d) = True →
+            P(xs ++ [b, d], v.extend(base, p.digit(d))),
+        xs: List<T>, r: RadixValue, hit: read_run(p, xs) = Some(r)): P(xs, r) {
+        let ⟨ds, path, eq⟩ = read_run_iff(p, xs, r).mp(hit);
+        let proof = separated_induct(p.sep, p.good, p.digit, λ pre ns => P(pre, measure_digits(base, ns)),
+            λ d ok => { rewrite measure_first(base, p.digit(d)); first(d, run_plain(p, d, ok), run_valid(p, d, ok)) },
+            λ pre ns prev d ok => {
+                rewrite measure_more(base, ns, p.digit(d));
+                more(pre, measure_digits(base, ns), prev, d, run_plain(p, d, ok), run_valid(p, d, ok))
+            },
+            λ pre ns prev b d mark ok => {
+                rewrite measure_more(base, ns, p.digit(d));
+                gap(pre, measure_digits(base, ns), prev, b, d, mark, run_plain(p, d, ok), run_valid(p, d, ok))
+            }, xs, ds, path);
+        rewrite(eq, in := proof)
+    }
+
+    theorem run_bound(xs: List<T>, r: RadixValue, hit: read_run(p, xs) = Some(r)):
+        0 < r.places ∧ r.places <= xs.len() ∧ r.value < base.pow(r.places) {
+        let fits = λ (v: RadixValue) => v.value < base.pow(v.places);
+        let push = λ (v: RadixValue) (prev: fits(v)) (d: T) (ok: p.good(d) = True) => {
+            let acc: RadixAccumulator(base, v.places) = RadixAccumulator(v.value, prev);
+            acc.push(base, p.digit(d), Nat::le_refl(base), p.small(d, ok)).bound
+        };
+        run_induct(p, λ pre v => 0 < v.places ∧ v.places <= pre.len() ∧ fits(v),
+            λ d _ ok => {
+                let bound: (p.digit(d) < base.pow(1)) = { rewrite base.pow_one(); p.small(d, ok) };
+                And(trivial, And(Nat::le_refl(1), bound))
+            },
+            λ pre v prev d _ ok => {
+                let len = pre.len_append([d]);
+                let hi: (v.places <= pre.len()) = prev.right.left;
+                let room: (v.places + 1 <= (pre ++ [d]).len()) = omega;
+                And(omega, And(room, push(v, prev.right.right, d, ok)))
+            },
+            λ pre v prev b d _ _ ok => {
+                let len = pre.len_append([b, d]);
+                let hi: (v.places <= pre.len()) = prev.right.left;
+                let room: (v.places + 1 <= (pre ++ [b, d]).len()) = omega;
+                And(omega, And(room, push(v, prev.right.right, d, ok)))
+            }, xs, r, hit)
+    }
+
+    // A validated run can be folded directly over the source. The fast
+    // digit operation need only agree on accepted, non-separator tokens.
+    theorem run_fold(get: T → Nat, agree: (d: T) → p.sep(d) = False → p.good(d) = True → get(d) = p.digit(d),
+        xs: List<T>, r: RadixValue, hit: read_run(p, xs) = Some(r)):
+        radix_fold(base, get, p.sep, xs, 0) = r.value {
+        let digit = λ (a: Nat) (d: T) (no: p.sep(d) = False) (ok: p.good(d) = True) => {
+            let eq: ((if p.sep(d) { a } else { a * base + get(d) }) = a * base + p.digit(d)) =
+                { rewrite no, agree(d, no, ok); refl };
+            let step: (radix_step(base, get, p.sep, a, d) = a * base + p.digit(d)) = eq;
+            step
+        };
+        run_induct(p, λ pre v => radix_fold(base, get, p.sep, pre, 0) = v.value,
+            λ d no ok => {
+                let zero: (0 * base + p.digit(d) = p.digit(d)) = omega;
+                trans(digit(0, d, no, ok), zero)
+            },
+            λ pre v prev d no ok => {
+                rewrite radix_append(base, get, p.sep, pre, [d], 0), prev;
+                digit(v.value, d, no, ok)
+            },
+            λ pre v prev b d mark no ok => {
+                let skip: ((if p.sep(b) { v.value } else { v.value * base + get(b) }) = v.value) = { rewrite mark; refl };
+                let same: (radix_step(base, get, p.sep, v.value, b) = v.value) = skip;
+                rewrite radix_append(base, get, p.sep, pre, [b, d], 0), prev;
+                trans(cong_fn(λ a => radix_step(base, get, p.sep, a, d), same), digit(v.value, d, no, ok))
+            }, xs, r, hit)
+    }
+}

@@ -1,0 +1,212 @@
+// Nonempty runs with an optional single separator between items.
+// A separator commits to consuming one item, even at end of input.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import transition;
+import super::chunks;
+import super::chunk_choice;
+
+fn take_next<T>(_: T, t: List<T>) → Option<Pair<T, List<T>>> {
+    match t { Nil => None, Cons(b, rest) => Some(Pair(b, rest)) }
+}
+
+theorem next_bound<T>(): TailBound<T, T>(take_next<T>) {
+    λ b t r hit => match t {
+        Nil => absurd(hit),
+        Cons(_, rest) => { invert hit; omega },
+    }
+}
+
+theorem next_shape<T>(b: T, t: List<T>, d: T, rest: List<T>, read: take_next(b, t) = Some(Pair(d, rest))):
+    t = Cons(d, rest) {
+    match t {
+        Nil => absurd(read),
+        Cons(c, cs) => {
+            let eq: (Pair(c, cs) = Pair(d, rest)) = inj(read);
+            cong_fn(λ (p: Pair<T, List<T>>) => Cons(p.fst, p.snd), eq)
+        },
+    }
+}
+
+fn run_item<T>(sep, good: T → Bool, b: T) → Bool { !sep(b) && good(b) }
+
+section<T, A>(sep, good: T → Bool, convert: T → A) {
+    fn emit_item(b: T) → Option<List<A>> {
+        if run_item(sep, good, b) { Some([convert(b)]) } else { None }
+    }
+
+    fn separated_tail() → ChunkParser<T, A> {
+        ChunkParser::choose(sep, ChunkParser::read_then(take_next<T>, emit_item(sep, good, convert), next_bound<T>()),
+            ChunkParser::copy(λ b => !run_item(sep, good, b), convert))
+    }
+
+    fn read_separated(xs: List<T>) → Option<List<A>> {
+        match xs {
+            Nil => None,
+            Cons(b, t) => if run_item(sep, good, b) {
+                decode_chunks(separated_tail(sep, good, convert).reader, t).map(λ out => Cons(convert(b), out))
+            } else { None },
+        }
+    }
+
+    fn SeparatedRun(xs: List<T>, ys: List<A>) → Type {
+        ∃ b: T, ∃ t: List<T>, ∃ out: List<A>, xs = Cons(b, t) ∧ ys = Cons(convert(b), out) ∧
+            run_item(sep, good, b) = True ∧ Decodes(separated_tail(sep, good, convert).rule, t, out)
+    }
+
+    theorem separated_iff(xs: List<T>, ys: List<A>):
+        read_separated(sep, good, convert, xs) = Some(ys) ↔ SeparatedRun(sep, good, convert, xs, ys) {
+        let p = separated_tail(sep, good, convert);
+        Iff(mp := λ hit => match xs {
+            Nil => absurd(hit),
+            Cons(b, t) => {
+                let run: ((if run_item(sep, good, b) { decode_chunks(p.reader, t).map(λ out => Cons(convert(b), out)) }
+                    else { None }) = Some(ys)) = hit;
+                match ok: run_item(sep, good, b) {
+                    False => absurd(rewrite(ok, in := run)),
+                    True => {
+                        let read: (decode_chunks(p.reader, t).map(λ out => Cons(convert(b), out)) = Some(ys)) = rewrite(ok, in := run);
+                        let ⟨out, rest, same⟩ = Option::map_split(read);
+                        let path = chunks_iff(p.reader, p.rule, p.exact, t, out).mp(rest);
+                        Exists(b, Exists(t, Exists(out, And(refl, And(sym(same), And(ok, path))))))
+                    },
+                }
+            },
+        }, mpr := λ run => {
+            let ⟨b, t, out, src, dst, ok, path⟩ = run;
+            let rest = chunks_iff(p.reader, p.rule, p.exact, t, out).mpr(path);
+            rewrite src, dst;
+            let hit: ((if run_item(sep, good, b) { decode_chunks(p.reader, t).map(λ zs => Cons(convert(b), zs)) }
+                else { None }) = Some(Cons(convert(b), out))) = { rewrite ok, rest; refl };
+            hit
+        })
+    }
+
+    theorem emitted(b: T, part: List<A>, hit: emit_item(sep, good, convert, b) = Some(part)):
+        run_item(sep, good, b) = True ∧ part = [convert(b)] {
+        let run: ((if run_item(sep, good, b) { Some([convert(b)]) } else { None }) = Some(part)) = hit;
+        match run_item(sep, good, b) {
+            False => absurd(run),
+            True => And(refl, sym(inj(run))),
+        }
+    }
+
+    theorem separated_step(b: T, t: List<T>, part: List<A>, rest: List<T>,
+        step: separated_tail(sep, good, convert).rule(b, t, part, rest)):
+        (run_item(sep, good, b) = True ∧ t = rest ∧ part = [convert(b)]) ∨
+        (∃ d: T, sep(b) = True ∧ run_item(sep, good, d) = True ∧ t = Cons(d, rest) ∧ part = [convert(d)]) {
+        match step {
+            Inr(one) => {
+                let ⟨ok, same, tail⟩ = one.right;
+                Inl(And(Bool::not_false_split(ok), And(sym(tail), same)))
+            },
+            Inl(two) => {
+                let ⟨d, read, wrote⟩ = two.right;
+                let ⟨ok, same⟩ = emitted(sep, good, convert, d, part, wrote);
+                let tail = next_shape(b, t, d, rest, read);
+                Inr(Exists(d, And(two.left, And(ok, And(tail, same)))))
+            },
+        }
+    }
+
+    theorem plain_step(d: T, rest: List<T>, ok: run_item(sep, good, d) = True):
+        separated_tail(sep, good, convert).rule(d, rest, [convert(d)], rest) {
+        let valid: (!sep(d) && good(d) = True) = ok;
+        Inr(And(Bool::not_true_split(Bool::and_true_split(valid).left),
+            And(Bool::not_false_iff(run_item(sep, good, d)).mpr(ok), And(refl, refl))))
+    }
+
+    theorem gap_step(b, d: T, rest: List<T>, gap: sep(b) = True, ok: run_item(sep, good, d) = True):
+        separated_tail(sep, good, convert).rule(b, Cons(d, rest), [convert(d)], rest) {
+        let wrote: ((if run_item(sep, good, d) { Some<List<A>>([convert(d)]) } else { None<List<A>> }) = Some<List<A>>([convert(d)])) = { rewrite ok; refl };
+        Inl(And(gap, Exists(d, And(refl, wrote))))
+    }
+
+    theorem separated_stable(): SuffixStable<T, A>(separated_tail(sep, good, convert).rule) {
+        λ b t part rest suffix step => match separated_step(sep, good, convert, b, t, part, rest, step) {
+            Inl(one) => {
+                let ⟨ok, tail, same⟩ = one;
+                rewrite tail, same; plain_step(sep, good, convert, b, rest ++ suffix, ok)
+            },
+            Inr(two) => {
+                let ⟨d, gap, ok, tail, same⟩ = two;
+                let edge = gap_step(sep, good, convert, b, d, rest ++ suffix, gap, ok);
+                rewrite tail; rewrite(sym(same), in := edge)
+            },
+        }
+    }
+
+    theorem separated_first(b: T, ok: run_item(sep, good, b) = True): SeparatedRun(sep, good, convert, [b], [convert(b)]) {
+        Exists(b, Exists([], Exists([], And(refl, And(refl, And(ok,
+            decodes_nil<T, A>(separated_tail(sep, good, convert).rule)))))))
+    }
+
+    theorem separated_extend(xs: List<T>, ys: List<A>, run: SeparatedRun(sep, good, convert, xs, ys),
+        b: T, t: List<T>, d: T, step: separated_tail(sep, good, convert).rule(b, t, [convert(d)], [])):
+        SeparatedRun(sep, good, convert, xs ++ Cons(b, t), ys ++ [convert(d)]) {
+        let ⟨head, tail, out, src, dst, ok, path⟩ = run;
+        let p = separated_tail(sep, good, convert);
+        let last = decodes_cons(p.rule, b, t, [convert(d)], [], [], step, decodes_nil<T, A>(p.rule));
+        let next = decodes_append(p.rule, separated_stable(sep, good, convert), tail, Cons(b, t), out, [convert(d)], path, last);
+        rewrite src, dst;
+        Exists(head, Exists(tail ++ Cons(b, t), Exists(out ++ [convert(d)], And(refl, And(refl, And(ok, next))))))
+    }
+
+    theorem separated_more(xs: List<T>, ys: List<A>, run: SeparatedRun(sep, good, convert, xs, ys),
+        d: T, ok: run_item(sep, good, d) = True): SeparatedRun(sep, good, convert, xs ++ [d], ys ++ [convert(d)]) {
+        separated_extend(sep, good, convert, xs, ys, run, d, [], d, plain_step(sep, good, convert, d, [], ok))
+    }
+
+    theorem separated_gap(xs: List<T>, ys: List<A>, run: SeparatedRun(sep, good, convert, xs, ys),
+        b, d: T, gap: sep(b) = True, ok: run_item(sep, good, d) = True):
+        SeparatedRun(sep, good, convert, xs ++ [b, d], ys ++ [convert(d)]) {
+        separated_extend(sep, good, convert, xs, ys, run, b, [d], d, gap_step(sep, good, convert, b, d, [], gap, ok))
+    }
+
+    // Recover a client grammar in source order. The invariant records
+    // exactly the input and output prefixes already justified by P.
+    theorem separated_induct(P: List<T> → List<A> → Type,
+        first: (d: T) → run_item(sep, good, d) = True → P([d], [convert(d)]),
+        more: (xs: List<T>) → (ys: List<A>) → P(xs, ys) → (d: T) → run_item(sep, good, d) = True →
+            P(xs ++ [d], ys ++ [convert(d)]),
+        gap: (xs: List<T>) → (ys: List<A>) → P(xs, ys) → (b, d: T) → sep(b) = True → run_item(sep, good, d) = True →
+            P(xs ++ [b, d], ys ++ [convert(d)]),
+        xs: List<T>, ys: List<A>, run: SeparatedRun(sep, good, convert, xs, ys)): P(xs, ys) {
+        let p = separated_tail(sep, good, convert);
+        let step: Pair<List<T>, List<A>> → Pair<List<T>, List<A>> → Type = λ s t => chunk_step(p.rule, s, t);
+        let prefix: Pair<List<T>, List<A>> → Type = λ io => ∃ pre: List<T>, ∃ acc: List<A>,
+            xs = pre ++ io.fst ∧ ys = acc ++ io.snd ∧ P(pre, acc);
+        let keep: Invariant(step, prefix) = λ s t before edge => {
+            let ⟨pre, acc, src, dst, prev⟩ = before;
+            let ⟨b, tail, part, input, output, one⟩ = edge;
+            match separated_step(sep, good, convert, b, tail, part, t.fst, one) {
+                Inl(single) => {
+                    let ⟨ok, rest, value⟩ = single;
+                    let x: (xs = (pre ++ [b]) ++ t.fst) = { rewrite pre.append_assoc([b], t.fst); rewrite(input, rest, in := src) };
+                    let y: (ys = (acc ++ [convert(b)]) ++ t.snd) =
+                        { rewrite acc.append_assoc([convert(b)], t.snd); rewrite(output, value, in := dst) };
+                    Exists(pre ++ [b], Exists(acc ++ [convert(b)], And(x, And(y, more(pre, acc, prev, b, ok)))))
+                },
+                Inr(double) => {
+                    let ⟨d, mark, ok, rest, value⟩ = double;
+                    let x: (xs = (pre ++ [b, d]) ++ t.fst) =
+                        { rewrite pre.append_assoc([b, d], t.fst); rewrite(input, rest, in := src) };
+                    let y: (ys = (acc ++ [convert(d)]) ++ t.snd) =
+                        { rewrite acc.append_assoc([convert(d)], t.snd); rewrite(output, value, in := dst) };
+                    Exists(pre ++ [b, d], Exists(acc ++ [convert(d)], And(x, And(y, gap(pre, acc, prev, b, d, mark, ok)))))
+                },
+            }
+        };
+        let ⟨head, tail, out, src, dst, ok, path⟩ = run;
+        let start: prefix(Pair(tail, out)) = Exists([head], Exists([convert(head)], And(src, And(dst, first(head, ok)))));
+        let ⟨pre, acc, input, output, done⟩ =
+            Star::invariant(step, prefix, keep, Pair(tail, out), Pair([], []), start, path);
+        let x: (xs = pre) = trans(input, pre.append_nil());
+        let y: (ys = acc) = trans(output, acc.append_nil());
+        rewrite(sym(x), sym(y), in := done)
+    }
+}

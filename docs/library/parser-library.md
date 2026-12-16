@@ -234,6 +234,45 @@ fallback, `choose_or_copy` exposes both guards in a single step theorem.
 The in-place simulation uses this equation to avoid reducing an entire
 parser record during kernel conversion.
 
+## Nonempty runs with optional separators
+
+[`read_separated(sep, good, convert, xs)`](../../lib/std/parser/separated.hthr)
+recognizes `item (item | separator item)*` over a whole list. An item must
+satisfy `good` and fail `sep`. Each item emits one converted value.
+A separator commits to the two-token branch, so a leading, trailing or
+doubled separator fails even when `good` accepts the separator itself.
+For example, with zero as the separator, the following returns
+`Some([False, True, False])`.
+
+```heather
+read_separated(marker, λ n => n.leb(2), λ n => n.same(1), [2, 0, 1, 2])
+```
+
+[`separated_iff`](../../lib/std/parser/separated.hthr) connects a successful
+read to `SeparatedRun`. Its proof uses the tail parser's exactness. To
+connect a new grammar, work in the direction that suits the goal.
+
+* Build a run with `separated_first`, then append items with
+  `separated_more` or `separated_gap`. The underlying
+  [`decodes_append`](../../lib/std/parser/chunks.hthr) requires `SuffixStable`.
+  A unit must still work when the same suffix is appended to its input and
+  remainder. For example, a rule requiring EOF after a token would fail
+  this test.
+* Recover a property of every run with `separated_induct`. Its three
+  premises correspond to those same operations on the consumed input
+  and emitted output. The library tracks both prefixes through the chunk
+  path, so the client never reasons about fuel.
+
+The [radix reader](../../lib/std/num/radix_parser.hthr) uses this interface
+with natural numbers as outputs. `RadixReader<T>(base)` takes the two
+predicates, a digit function and a proof that every good digit is below
+the base. `read_run` returns a value and place count. `run_induct` exposes
+the arithmetic update directly, `run_bound` bounds both fields and
+`run_fold` transfers the result to a fold over the original tokens.
+[Tests](../../lib/_tests/std/num/radix_parser_tests.hthr) use natural-number
+tokens, and the [lexer](../../lib/lang/lexer/lexer_digit_reader.hthr) uses
+bytes.
+
 ## Recursive grammars and the calculator
 
 `guarded` provides a recursive capability callable only at a strictly later
