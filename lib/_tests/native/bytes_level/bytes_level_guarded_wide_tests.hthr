@@ -15,7 +15,7 @@ import logic;
 fn transfer(bytes, read, last, first_check, last_check: Nat) → Program {
     let nodes = Leaf([Compute(Const(64, 4, last)), Compute(Add(64, 5, 2, 4)), Compute(UnsignedLessThan(64, 6, first_check, 1)),
         Compute(UnsignedLessThan(64, 7, last_check, 1))]);
-    let put = Leaf([Offset(8, 0, 2), Store(bytes, 64, 8, 3), Load(read, 64, 9, 8)]);
+    let put = Leaf([Offset(8, 0, 2), Store(bytes, 8, 3), Load(read, 9, 8)]);
     let body = Seq(nodes, Branch(6, Branch(7, put, Leaf([])), Leaf([])));
     Program([Routine([ref_id(0), word_id(1), word_id(2), word_id(3)], body, [word_id(3)])])
 }

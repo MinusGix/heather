@@ -341,7 +341,7 @@ theorem bs_read_place(tys: Nat → Type, strs: Strs(tys), e: PEnv, p: body::Plac
                 Some(size) => {
                     let w = bs_locate(tys, strs, e, p, next, at, hl);
                     let g0 = w.grows;
-                    j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, g),
+                    j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, g),
                         λ x _ => PlaceOk(e, next, x),
                         PlaceOk(grows := omega(g0), from := bs_from_push(e, next, e, bs_from_self(e, next), PSlot(at.code, [word_id(at.next)]), bs_one_ok(e, next, at.next, g0))))
                 },
@@ -375,7 +375,7 @@ theorem bs_write_word(tys: Nat → Type, strs: Strs(tys), e: PEnv, p: body::Plac
                         False => absurd(g),
                         True => {
                             let w = bs_locate(tys, strs, e, p, next, at, hl);
-                            j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next), o, g), λ x _ => PlaceOk(e, next, x),
+                            j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next), o, g), λ x _ => PlaceOk(e, next, x),
                                 PlaceOk(grows := w.grows, from := bs_from_self(e, next)))
                         },
                     },
@@ -2283,7 +2283,7 @@ theorem bs_shape_write(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, a:
                     None => absurd(g),
                     Some(size) => match hc: sv.code.same(at.code) {
                         False => absurd(g),
-                        True => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next), o, g), λ x _ => ArgShape(tys, strs, sig, x.env), a),
+                        True => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next), o, g), λ x _ => ArgShape(tys, strs, sig, x.env), a),
                     },
                 },
             },
@@ -2307,7 +2307,7 @@ theorem bs_shape_read(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, a: 
             None => absurd(g),
             Some(at) => match hz: at.code.word_size() {
                 None => absurd(g),
-                Some(size) => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, g),
+                Some(size) => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, g),
                     λ x _ => ArgShape(tys, strs, sig, x.env), bs_shape_push(tys, strs, sig, e, a, PSlot(at.code, [word_id(at.next)]))),
             },
         },

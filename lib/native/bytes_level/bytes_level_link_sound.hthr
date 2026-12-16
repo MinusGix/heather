@@ -167,8 +167,8 @@ theorem linked_function<M>(base: Prog, fs: List<Function>, ps: List<Place>, room
                 rewrite(sym(selected.proof.right), guarded_inputs(now, n, 0, ws, λ i lt => room(i, omega(lt)), agree)), now, ⟨sizes, λ _ write => write⟩);
             let values = done.witness;
             let final = done.proof.witness;
-            let exact = done.proof.proof.left;
             let fuel = guard_fuel(fs.len());
+            let exact = trans(run_eq_views(p, blocks, fuel, k, args, Heap::of(now), io), done.proof.proof.left);
             let old = translated_runs_with_sizes(fs, p, q.translated, program_fits_sound(program_counts(fs), fs, q.fits), blocks, fuel, k,
                 below, args, ws, Heap::of(now), now, io, Answer(values, Heap::of(final), io), agree, λ _ => refl, exact);
             let eq = cong_fn(λ (vs: List<Value>) => Done(Answer(vs, Heap::of(final), io)), old.left);

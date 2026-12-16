@@ -17,13 +17,20 @@ fn guarded() → Scope { Scope([Lent(0, 0, 1)], [0], [Truth(4), Compared(4, Belo
 fn put() → Node { BufferStore(5, 0, 2, 3) }
 
 theorem no_reload(): guarded().node_form(put(), [], 6, []) =
-    Plain([bytes_level::Offset(6, 0, 2), bytes_level::Store(1, 64, 6, 3)]) { refl }
+    Plain([bytes_level::Offset(6, 0, 2), bytes_level::Store(1, 6, 3)]) { refl }
 
 theorem byte_result_word(): guarded().node_form(put(), [], 6, [5]) =
-    Plain([bytes_level::Offset(6, 0, 2), bytes_level::Store(1, 64, 6, 3), bytes_level::Load(1, 64, 5, 6)]) { refl }
+    Plain([bytes_level::Offset(6, 0, 2), bytes_level::Store(1, 6, 3), bytes_level::Load(1, 5, 6)]) { refl }
 
 theorem wide_byte_result(): guarded().node_form(WideStore(1, 5, 0, 2, 3), [], 6, [5]) =
-    Plain([bytes_level::Offset(6, 0, 2), bytes_level::Store(1, 8, 6, 3), bytes_level::Load(1, 8, 5, 6)]) { refl }
+    Plain([bytes_level::Offset(6, 0, 2), Compute(Resize(8, 64, 7, 3)), bytes_level::Store(1, 6, 7),
+        bytes_level::Load(1, 7, 6), Compute(Resize(64, 8, 5, 7))]) { refl }
+
+theorem dead_half(): write_wide(2, 5, 6, 3, []) = [Compute(Resize(16, 64, 7, 3)), bytes_level::Store(2, 6, 7)] { refl }
+
+theorem read_four(): read_wide(4, 5, 6) = [bytes_level::Load(4, 7, 6), Compute(Resize(64, 32, 5, 7))] { refl }
+
+theorem full_word(): write_wide(8, 5, 6, 3, [5]) = [bytes_level::Store(8, 6, 3), bytes_level::Load(8, 5, 6)] { refl }
 
 theorem shifted_skip(): nodes_skip([put(), WideStore(4, 6, 0, 2, 3)], 7, []) = [12, 13] { refl }
 theorem shifted_live(): nodes_skip([put(), WideStore(4, 6, 0, 2, 3)], 7, [12]) = [13] { refl }
@@ -40,7 +47,7 @@ fn store_only() → Function {
 }
 
 fn lowered() → Routine {
-    let write = Leaf([bytes_level::Offset(8, 0, 2), bytes_level::Store(1, 64, 8, 3)]);
+    let write = Leaf([bytes_level::Offset(8, 0, 2), bytes_level::Store(1, 8, 3)]);
     let body = Seq(Leaf([Compute(UnsignedLessThan(64, 4, 2, 1))]), Branch(4, write, Leaf([])));
     Routine([ref_id(0), word_id(1), word_id(2), word_id(3)], body, [word_id(3)])
 }

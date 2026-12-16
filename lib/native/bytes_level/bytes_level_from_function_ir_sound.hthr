@@ -37,6 +37,8 @@ import linux_world;
 import list;
 import list_window;
 import bitvec;
+import bitvec_resize;
+import bytes_level_views::{word_value_resize};
 import bool;
 import logic;
 import nat;
@@ -325,7 +327,7 @@ theorem pure_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
 // Helper: `s.inside(index, h, last) = True` with `last = bytes - 1` proves `i + bytes <= views(k).size`.
 theorem inside_view_fits(count: Nat, views: Nat → ViewSpan, s: Scope, c: Config, values: Valuation(), buffers: Buffers(),
     held: HomesHeld(count, views, s.homes, c, values, buffers), known: KnownHold(values, s.known),
-    h: Lent, m: Mem(h, s.homes), k, index, bytes: Nat, hk_buf: h.buffer = k, ok_w: wide_bytes(bytes) = True,
+    h: Lent, m: Mem(h, s.homes), k, index, bytes: Nat, hk_buf: h.buffer = k, ok_w: width_ok(bytes) = True,
     ins: s.inside(index, h, bytes - 1) = True,
     heap_fits: views(k).offset + values(64, index).toNat() + bytes <= c.memory.bytes(views(k).block).len()):
     values(64, index).toNat() + bytes <= views(k).size {
@@ -362,10 +364,10 @@ theorem inside_view_fits(count: Nat, views: Nat → ViewSpan, s: Scope, c: Confi
 
 // Generic offset + load of `bytes` bytes (`1`, `2`, `4`, `8`) inside view `k`.
 theorem view_load_runs(blocks: Blocks, count: Nat, views: Nat → ViewSpan, c: Config, buffers: Buffers(),
-    holds: ViewsHold(count, views, c.memory, buffers), k, base, index, output, t, bytes, view: Nat,
-    k_lt: k < count, ok_w: wide_bytes(bytes) = True, at: c.locals.refs(base) = Some(Loc(views(k).block, views(k).offset)),
+    holds: ViewsHold(count, views, c.memory, buffers), k, base, index, output, t, bytes: Nat,
+    k_lt: k < count, ok_w: width_ok(bytes) = True, at: c.locals.refs(base) = Some(Loc(views(k).block, views(k).offset)),
     in_view: c.locals.word(index).toNat() + bytes <= views(k).size,
-    after: Config, ran: run_instrs(blocks, [bytes_level::Offset(t, base, index), bytes_level::Load(bytes, view, output, t)], c) = Some(after)):
+    after: Config, ran: run_instrs(blocks, [bytes_level::Offset(t, base, index), bytes_level::Load(bytes, output, t)], c) = Some(after)):
     Exists<BitVec(64)>(λ x => (after = Config(c.locals.set_ref(t, Loc(views(k).block, views(k).offset + c.locals.word(index).toNat())).set_word(output, word_value(x)), c.memory, c.io)) ∧
         (x.toNat() = buffer_word(buffers, k, c.locals.word(index).toNat(), bytes).toNat())) {
     let i = c.locals.word(index).toNat();
@@ -373,8 +375,8 @@ theorem view_load_runs(blocks: Blocks, count: Nat, views: Nat → ViewSpan, c: C
     let mid = Config(c.locals.set_ref(t, loc), c.memory, c.io);
     let first = offset_ref(c, t, base, index, Loc(views(k).block, views(k).offset), at, blocks);
     let here: (mid.locals.refs(t) = Some(loc)) = set_ref_here_mem(c.locals, t, loc);
-    let rest: (run_instrs(blocks, [bytes_level::Load(bytes, view, output, t)], mid) = Some(after)) =
-        j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Load(bytes, view, output, t)], m)) = Some(after), ran);
+    let rest: (run_instrs(blocks, [bytes_level::Load(bytes, output, t)], mid) = Some(after)) =
+        j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Load(bytes, output, t)], m)) = Some(after), ran);
     let loaded = λ (x: Option<BitVec(64)>) => x.and_then(λ (y: BitVec(64)) => Some(Config(mid.locals.set_word(output, word_value(y)), c.memory, c.io)));
     let step: (loaded(c.memory.load(loc, bytes)).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after)) =
         j(here, λ o _ => o.and_then(λ (l: Loc) => loaded(c.memory.load(l, bytes))).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after), rest);
@@ -392,16 +394,16 @@ theorem view_load_runs(blocks: Blocks, count: Nat, views: Nat → ViewSpan, c: C
 }
 
 // Extracting `heap_fits` from an offset + load run (needed to discharge `no_wrap` for `bytes > 1`).
-theorem view_load_heap_fits(blocks: Blocks, c: Config, blk, off, base, index, output, t, bytes, view: Nat,
+theorem view_load_heap_fits(blocks: Blocks, c: Config, blk, off, base, index, output, t, bytes: Nat,
     at: c.locals.refs(base) = Some(Loc(blk, off)), after: Config,
-    ran: run_instrs(blocks, [bytes_level::Offset(t, base, index), bytes_level::Load(bytes, view, output, t)], c) = Some(after)):
+    ran: run_instrs(blocks, [bytes_level::Offset(t, base, index), bytes_level::Load(bytes, output, t)], c) = Some(after)):
     off + c.locals.word(index).toNat() + bytes <= c.memory.bytes(blk).len() {
     let loc = Loc(blk, off + c.locals.word(index).toNat());
     let mid = Config(c.locals.set_ref(t, loc), c.memory, c.io);
     let first = offset_ref(c, t, base, index, Loc(blk, off), at, blocks);
     let here: (mid.locals.refs(t) = Some(loc)) = set_ref_here_mem(c.locals, t, loc);
-    let rest: (run_instrs(blocks, [bytes_level::Load(bytes, view, output, t)], mid) = Some(after)) =
-        j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Load(bytes, view, output, t)], m)) = Some(after), ran);
+    let rest: (run_instrs(blocks, [bytes_level::Load(bytes, output, t)], mid) = Some(after)) =
+        j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Load(bytes, output, t)], m)) = Some(after), ran);
     let loaded = λ (x: Option<BitVec(64)>) => x.and_then(λ (y: BitVec(64)) => Some(Config(mid.locals.set_word(output, word_value(y)), c.memory, c.io)));
     let step: (loaded(c.memory.load(loc, bytes)).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after)) =
         j(here, λ o _ => o.and_then(λ (l: Loc) => loaded(c.memory.load(l, bytes))).and_then(λ (m: Config) => run_instrs(blocks, [], m)) = Some(after), rest);
@@ -432,19 +434,19 @@ theorem load_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
             (match o {
                 None => Refused,
                 Some(h) => match s.inside(index, h, 0) {
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
-                    False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
+                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
+                    False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
                 },
             }) = Plain(instrs) → NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferLoad(output, k, index), rest) {
         None => λ _ never => absurd(never),
         Some(h) => λ found shaped => (match s.inside(index, h, 0) as λ b => s.inside(index, h, 0) = b →
-                (match b { True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
-                    False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]) }) = Plain(instrs) →
+                (match b { True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
+                    False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]) }) = Plain(instrs) →
                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferLoad(output, k, index), rest) {
             False => λ _ never => absurd(never),
             True => λ ins plain => {
-                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]) =
-                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)], instrs, plain));
+                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]) =
+                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)], instrs, plain));
                 let where = home_of_found(s.homes, k, h, found);
                 let hh = held.left(h, where.right);
                 let k_lt: (k < count) = j(where.left, λ b _ => b < count, hh.left);
@@ -452,11 +454,11 @@ theorem load_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
                     j(where.left, λ b _ => c.locals.refs(h.base) = Some(Loc(views(b).block, views(b).offset)), hh.right.left);
                 let ran_l = j(is, λ l _ => run_instrs(blocks, l, c) = Some(after), ran);
                 let hf = j(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same), λ n _ => views(k).offset + n + 1 <= c.memory.bytes(views(k).block).len(),
-                    view_load_heap_fits(blocks, c, views(k).block, views(k).offset, h.base, index, output, t, 1, 64, at, after, ran_l));
+                    view_load_heap_fits(blocks, c, views(k).block, views(k).offset, h.base, index, output, t, 1, at, after, ran_l));
                 let iv_v = inside_view_fits(count, views, s, c, values, buffers, held, known, h, where.right, k, index, 1, where.left, refl, ins, hf);
                 let iv_c: (c.locals.word(index).toNat() + 1 <= views(k).size) =
                     j(sym(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same)), λ n _ => n + 1 <= views(k).size, iv_v);
-                let got = view_load_runs(blocks, count, views, c, buffers, held.right, k, h.base, index, output, t, 1, 64, k_lt, refl, at, iv_c, after, ran_l);
+                let got = view_load_runs(blocks, count, views, c, buffers, held.right, k, h.base, index, output, t, 1, k_lt, refl, at, iv_c, after, ran_l);
                 let x = got.witness;
                 let loc = Loc(views(k).block, views(k).offset + c.locals.word(index).toNat());
                 let x_eq_byte: (x.toNat() = byte_word(buffer_byte(buffers, k, values(64, index).toNat())).toNat()) =
@@ -517,21 +519,21 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
                     (match o {
                         None => Refused,
                         Some(h) => match s.inside(index, h, 0) {
-                            True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
-                            False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
+                            True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
+                            False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
                         },
                     }) = Guarded(test, instrs) →
                     guarded(test, index, match o { None => 0, Some(h) => h.length }, output, instrs).run(blocks, calls, fuel, c) = Done(after) →
                     NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferLoad(output, k, index), rest) {
                 None => λ _ never _ => absurd(never),
                 Some(h) => λ found shaped rn2 => (match s.inside(index, h, 0) as λ b =>
-                        (match b { True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]),
-                            False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]) }) = Guarded(test, instrs) →
+                        (match b { True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]),
+                            False => Guarded(t + 1, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]) }) = Guarded(test, instrs) →
                         NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferLoad(output, k, index), rest) {
                     True => λ never => absurd(never),
                     False => λ gd => {
                         let test_is: (test = t + 1) = sym(cong_fn<Memory, Nat>(λ m => match m { Guarded(x, _) => x, _ => 0 }, gd));
-                        let instrs_is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]) =
+                        let instrs_is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]) =
                             sym(cong_fn<Memory, List<Instr>>(λ m => match m { Guarded(_, xs) => xs, _ => [] }, gd));
                         let where = home_of_found(s.homes, k, h, found);
                         let hh = held.left(h, where.right);
@@ -541,11 +543,11 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
                         let len_sz: (values(64, h.length).toNat() = views(k).size) =
                             j(where.left, λ b _ => values(64, h.length).toNat() = views(b).size, hh.right.right.left);
                         let len_same: (c.locals.words(64, h.length) = values(64, h.length)) = hh.right.right.right;
-                        let rn3: (guarded(t + 1, index, h.length, output, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]).run(blocks, calls, fuel, c) = Done(after)) =
+                        let rn3: (guarded(t + 1, index, h.length, output, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]).run(blocks, calls, fuel, c) = Done(after)) =
                             j(instrs_is, λ xs _ => guarded(t + 1, index, h.length, output, xs).run(blocks, calls, fuel, c) = Done(after),
                                 j(test_is, λ ts _ => guarded(ts, index, h.length, output, instrs).run(blocks, calls, fuel, c) = Done(after), rn2));
                         let sp = Ran::then_done<Config, Config>(Leaf([Compute(UnsignedLessThan(64, t + 1, index, h.length))]).run(blocks, calls, fuel, c),
-                            λ (m: Config) => Branch(t + 1, Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]), Leaf([Compute(Const(64, output, 0))])).run(blocks, calls, fuel, m),
+                            λ (m: Config) => Branch(t + 1, Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]), Leaf([Compute(Const(64, output, 0))])).run(blocks, calls, fuel, m),
                             after, rn3);
                         let mid = sp.witness;
                         let cmp_node = UnsignedLessThan(64, t + 1, index, h.length);
@@ -577,12 +579,12 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
                         let at_mid: (mid.locals.refs(h.base) = Some(Loc(views(k).block, views(k).offset))) =
                             trans(cong_fn<Config, Option<Loc>>(λ m => m.locals.refs(h.base), mid_is), at);
                         let old = load_value(buffers, k, index, values);
-                        let br: ((match v_bit { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]).run(blocks, calls, fuel, mid),
+                        let br: ((match v_bit { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]).run(blocks, calls, fuel, mid),
                                 False => Leaf([Compute(Const(64, output, 0))]).run(blocks, calls, fuel, mid) }) = Done(after)) =
-                            j(mid_bit, λ b _ => (match b { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]).run(blocks, calls, fuel, mid),
+                            j(mid_bit, λ b _ => (match b { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]).run(blocks, calls, fuel, mid),
                                 False => Leaf([Compute(Const(64, output, 0))]).run(blocks, calls, fuel, mid) }) = Done(after), sp.proof.right);
                         (match v_bit as λ b => v_bit = b →
-                                (match b { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)]).run(blocks, calls, fuel, mid),
+                                (match b { True => Leaf([bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)]).run(blocks, calls, fuel, mid),
                                     False => Leaf([Compute(Const(64, output, 0))]).run(blocks, calls, fuel, mid) }) = Done(after) →
                                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferLoad(output, k, index), rest) {
                             True => λ lt_true rn_t => {
@@ -590,8 +592,8 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
                                     j(len_sz, λ n _ => values(64, index).toNat() < n, BitVec::borrow_sub_bit_true_iff(64, values(64, index), values(64, h.length)).mp(lt_true));
                                 let iv_m: (mid.locals.word(index).toNat() + 1 <= views(k).size) =
                                     omega(cong_fn<BitVec(64), Nat>(λ y => y.toNat(), idx_mid), i_lt_sz);
-                                let got = view_load_runs(blocks, count, views, mid, buffers, held_mid.right, k, h.base, index, output, t, 1, 64, k_lt, refl, at_mid, iv_m, after,
-                                    Ran::of_done<Config>(run_instrs(blocks, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, 64, output, t)], mid), mid.io, after, rn_t));
+                                let got = view_load_runs(blocks, count, views, mid, buffers, held_mid.right, k, h.base, index, output, t, 1, k_lt, refl, at_mid, iv_m, after,
+                                    Ran::of_done<Config>(run_instrs(blocks, [bytes_level::Offset(t, h.base, index), bytes_level::Load(1, output, t)], mid), mid.io, after, rn_t));
                                 let x = got.witness;
                                 let loc = Loc(views(k).block, views(k).offset + mid.locals.word(index).toNat());
                                 let x_eq_byte: (x.toNat() = byte_word(buffer_byte(buffers, k, values(64, index).toNat())).toNat()) =
@@ -649,30 +651,30 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
         },
         BufferStore(o, k, i, v) => λ _ fm _ => false_elim((match home_of(s.homes, k) as λ om =>
                 (match om { None => Refused, Some(h) => match s.inside(i, h, 0) { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v)] ++ reload_as(1, 64, o, t, reads)) } }) = Guarded(test, instrs) → False {
+                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, t, v)] ++ reload(1, o, t, reads)) } }) = Guarded(test, instrs) → False {
             None => λ never => absurd(never),
             Some(h) => match s.inside(i, h, 0) as λ b => (match b { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, 64, t, v)] ++ reload_as(1, 64, o, t, reads)) }) = Guarded(test, instrs) → False {
+                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(1, t, v)] ++ reload(1, o, t, reads)) }) = Guarded(test, instrs) → False {
                 False => λ never => absurd(never),
                 True => λ never => absurd(never),
             },
         })(fm)),
         WideLoad(bs, o, k, i) => λ _ fm _ => false_elim((match home_of(s.homes, k) as λ om =>
-                (match om { None => Refused, Some(h) => match wide_bytes(bs) && s.inside(i, h, bs - 1) { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Load(bs, wide_view(bs), o, t)]) } }) = Guarded(test, instrs) → False {
+                (match om { None => Refused, Some(h) => match width_ok(bs) && s.inside(i, h, bs - 1) { False => Refused,
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, i), read_wide(bs, o, t))) } }) = Guarded(test, instrs) → False {
             None => λ never => absurd(never),
-            Some(h) => match wide_bytes(bs) && s.inside(i, h, bs - 1) as λ b => (match b { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Load(bs, wide_view(bs), o, t)]) }) = Guarded(test, instrs) → False {
+            Some(h) => match width_ok(bs) && s.inside(i, h, bs - 1) as λ b => (match b { False => Refused,
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, i), read_wide(bs, o, t))) }) = Guarded(test, instrs) → False {
                 False => λ never => absurd(never),
                 True => λ never => absurd(never),
             },
         })(fm)),
         WideStore(bs, o, k, i, v) => λ _ fm _ => false_elim((match home_of(s.homes, k) as λ om =>
-                (match om { None => Refused, Some(h) => match wide_bytes(bs) && s.inside(i, h, bs - 1) { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(bs, wide_view(bs), t, v)] ++ reload(bs, o, t, reads)) } }) = Guarded(test, instrs) → False {
+                (match om { None => Refused, Some(h) => match width_ok(bs) && s.inside(i, h, bs - 1) { False => Refused,
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, i), write_wide(bs, o, t, v, reads))) } }) = Guarded(test, instrs) → False {
             None => λ never => absurd(never),
-            Some(h) => match wide_bytes(bs) && s.inside(i, h, bs - 1) as λ b => (match b { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, i), bytes_level::Store(bs, wide_view(bs), t, v)] ++ reload(bs, o, t, reads)) }) = Guarded(test, instrs) → False {
+            Some(h) => match width_ok(bs) && s.inside(i, h, bs - 1) as λ b => (match b { False => Refused,
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, i), write_wide(bs, o, t, v, reads))) }) = Guarded(test, instrs) → False {
                 False => λ never => absurd(never),
                 True => λ never => absurd(never),
             },
@@ -704,7 +706,7 @@ theorem guarded_load_agrees(blocks: Blocks, calls: Calls(), fuel, count: Nat, vi
 // when it is read. The other case needs the same exclusion from
 // Agree that the consumer-side fit checks enforce.
 theorem store_result(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope,
-    bytes, view, output, t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>,
+    bytes, output, t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>,
     values: Valuation(), buffers, stored: Buffers(), c, st, after: Config, loc: Loc, old: (w: Nat) → BitVec(w),
     agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values),
     held: HomesHeld(count, views, s.homes, c, values, buffers),
@@ -715,7 +717,7 @@ theorem store_result(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
     frame: HeapFrame(count, views, written, c.memory, st.memory),
     saved: BuffersFrame(count, written, buffers, stored),
     loaded: (x: BitVec(64)) → st.memory.load(loc, bytes) = Some(x) → (w: Nat) → word_value(x, w) = old(w),
-    ran: run_instrs(blocks, reload_as(bytes, view, output, t, reads), st) = Some(after)):
+    ran: run_instrs(blocks, reload(bytes, output, t, reads), st) = Some(after)):
     Agree(lo, bound, s.refs, unpend(pending, output), skip, after.locals.words, Valuation::set(values, output, old)) ∧
         (HomesHeld(count, views, s.homes, after, Valuation::set(values, output, old), stored) ∧
             (HeapFrame(count, views, written, c.memory, after.memory) ∧ BuffersFrame(count, written, buffers, stored))) {
@@ -733,7 +735,7 @@ theorem store_result(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
         ⟨from.left, ⟨trans(refs, from.right.left), ⟨from.right.right.left, trans(words, from.right.right.right)⟩⟩⟩
     }, views_after⟩;
     (match mem_nat(output, reads) as λ live => mem_nat(output, reads) = live →
-            run_instrs(blocks, match live { True => [bytes_level::Load(bytes, view, output, t)], False => [] }, st) = Some(after) → result(after) {
+            run_instrs(blocks, match live { True => [bytes_level::Load(bytes, output, t)], False => [] }, st) = Some(after) → result(after) {
         False => λ no done => {
             let words = agree_set_unused(lo, bound, s.refs, pending, skip, st.locals.words, values, prior, output, skipped(no), old);
             let homes = homes_set_old_only(count, views, s.homes, st, values, stored, now, output, absent, old);
@@ -784,17 +786,17 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                 None => Refused,
                 Some(h) => match s.inside(index, h, 0) {
                     False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)),
+                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads)),
                 },
             }) = Plain(instrs) → NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
         None => λ _ never => absurd(never),
         Some(h) => λ found shaped => (match s.inside(index, h, 0) as λ b => s.inside(index, h, 0) = b →
-                (match b { False => Refused, True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)) }) = Plain(instrs) →
+                (match b { False => Refused, True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads)) }) = Plain(instrs) →
                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
             False => λ _ never => absurd(never),
             True => λ ins plain => {
-                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads)) =
-                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), instrs, plain));
+                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads)) =
+                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads), instrs, plain));
                 let where = home_of_found(s.homes, k, h, found);
                 let hh = held.left(h, where.right);
                 let k_lt: (k < count) = j(where.left, λ b _ => b < count, hh.left);
@@ -805,18 +807,18 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                 let mid = Config(c.locals.set_ref(t, loc), c.memory, c.io);
                 let first = offset_ref(c, t, h.base, index, Loc(views(k).block, views(k).offset), at, blocks);
                 let here: (mid.locals.refs(t) = Some(loc)) = set_ref_here_mem(c.locals, t, loc);
-                let after_off: (run_instrs(blocks, [bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), mid) = Some(after)) =
-                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Store(1, 64, t, value)] ++ reload_as(1, 64, output, t, reads), m)) = Some(after), ran_s);
-                (match bytes_level::Store(1, 64, t, value).step(blocks, mid) as λ o => bytes_level::Store(1, 64, t, value).step(blocks, mid) = o →
-                        o.and_then(λ (m: Config) => run_instrs(blocks, reload_as(1, 64, output, t, reads), m)) = Some(after) →
+                let after_off: (run_instrs(blocks, [bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads), mid) = Some(after)) =
+                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, [bytes_level::Store(1, t, value)] ++ reload(1, output, t, reads), m)) = Some(after), ran_s);
+                (match bytes_level::Store(1, t, value).step(blocks, mid) as λ o => bytes_level::Store(1, t, value).step(blocks, mid) = o →
+                        o.and_then(λ (m: Config) => run_instrs(blocks, reload(1, output, t, reads), m)) = Some(after) →
                         NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, BufferStore(output, k, index, value), rest) {
                     None => λ _ never => absurd(never),
                     Some(st_c) => λ stepped done_l => {
-                        let sf = store_step_any(blocks, mid, 1, 64, t, value, loc, here, refl, st_c, stepped);
+                        let sf = store_step_any(blocks, mid, 1, t, value, loc, here, refl, st_c, stepped);
                         let i_eq: (c.locals.word(index).toNat() = vi) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same);
                         let hf: (views(k).offset + vi + 1 <= c.memory.bytes(views(k).block).len()) = j(i_eq, λ n _ => views(k).offset + n + 1 <= c.memory.bytes(views(k).block).len(), sf.right.right);
                         let iv_v = inside_view_fits(count, views, s, c, values, buffers, held, known, h, where.right, k, index, 1, where.left, refl, ins, hf);
-                        let bs_eq: (low_bytes(1, mid.locals.view(64, value)) = [vb]) = cong_fn<BitVec(64), List<BitVec(8)>>(λ x => [low_byte(x)], value_same);
+                        let bs_eq: (low_bytes(1, mid.locals.word(value)) = [vb]) = cong_fn<BitVec(64), List<BitVec(8)>>(λ x => [low_byte(x)], value_same);
                         let loc_v = Loc(views(k).block, views(k).offset + vi);
                         let loc_eq: (loc = loc_v) = cong_fn<Nat, Loc>(λ n => Loc(views(k).block, views(k).offset + n), i_eq);
                         let mem_placed: (st_c.memory = c.memory.placed(loc_v, Piece::plain([vb]))) =
@@ -832,7 +834,7 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
                         let st_vhold: ViewsHold(count, views, st_c.memory, stored) = j(sym(mem_placed), λ m _ => ViewsHold(count, views, m, stored), pl.left);
                         let st_hframe: HeapFrame(count, views, written, c.memory, st_c.memory) = j(sym(mem_placed), λ m _ => HeapFrame(count, views, written, c.memory, m), pl.right.left);
                         let old = load_value(stored, k, index, values);
-                        store_result(blocks, count, views, written, s, 1, 64, output, t, skip, reads, lo, bound, pending, values, buffers, stored,
+                        store_result(blocks, count, views, written, s, 1, output, t, skip, reads, lo, bound, pending, values, buffers, stored,
                             c, st_c, after, loc, old, agree, held, bases, fits.right.right.left, abs_len, unread_skip, sf.left, st_vhold, st_hframe, pl.right.right,
                             λ x found_l w => {
                                 let rd = st_c.memory.load_some(loc, 1, x, found_l);
@@ -854,11 +856,86 @@ theorem store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, writte
     })(refl, form)
 }
 
-// Wide load (Form 3): 1, 2, 4, or 8 bytes.
+// Explicit conversions may change the scratch word at t + 1. The
+// address, every source word and the heap remain observable as before.
+record Transfer(bound: Nat, raw, after: Config) {
+    words: (id: Nat) → id < bound → (w: Nat) → after.locals.words(w, id) = raw.locals.words(w, id),
+    refs: after.locals.refs = raw.locals.refs,
+    heap: after.memory = raw.memory,
+}
+
+theorem transfer_refl(bound: Nat, c: Config): Transfer(bound, c, c) { Transfer(λ _ _ _ => refl, refl, refl) }
+
+theorem transfer_out(lo, bound, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope, pending, skip: List<Nat>,
+    c, raw, after: Config, values: Valuation(), buffers: Buffers(), node: Node, rest: List<Node>,
+    lengths: (h: Lent) → Mem(h, s.homes) → h.length < bound, eq: Transfer(bound, raw, after),
+    prior: NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, raw, values, buffers, node, rest)):
+    NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, node, rest) {
+    let st = node.run(values, buffers);
+    let hh = prior.right.left;
+    ⟨λ id ge lt plain pend kept w => trans(eq.words(id, lt, w), prior.left(id, ge, lt, plain, pend, kept, w)),
+        ⟨⟨λ h m => {
+            let a = hh.left(h, m);
+            ⟨a.left, ⟨trans(cong_fn(λ f => f(h.base), eq.refs), a.right.left),
+                ⟨a.right.right.left, trans(eq.words(h.length, lengths(h, m), 64), a.right.right.right)⟩⟩⟩
+        }, j(sym(eq.heap), λ heap _ => ViewsHold(count, views, heap, st.buffers), hh.right)⟩,
+        ⟨j(sym(eq.heap), λ heap _ => HeapFrame(count, views, written, c.memory, heap), prior.right.right.left), prior.right.right.right⟩⟩⟩
+}
+
+fn RawLoad(blocks: Blocks, bound: Nat, xs: List<Instr>, c, after: Config) → Type {
+    Exists<Config>(λ raw => (run_instrs(blocks, xs, c) = Some(raw)) ∧ Transfer(bound, raw, after))
+}
+
+theorem read_wide_raw(blocks: Blocks, bound, bytes, output, t: Nat, high: bound <= t, c, after: Config):
+    run_instrs(blocks, read_wide(bytes, output, t), c) = Some(after) →
+    RawLoad(blocks, bound, [bytes_level::Load(bytes, output, t)], c, after) {
+    match bytes.same(8) {
+        True => λ ran => Exists(after, ⟨ran, transfer_refl(bound, after)⟩),
+        False => λ ran => {
+            let tmp = t + 1;
+            let cut = Resize(64, wide_bits(bytes), output, tmp);
+            let start = Option::and_then_some(bytes_level::Load(bytes, tmp, t).step(blocks, c),
+                λ z => run_instrs(blocks, [Compute(cut)], z), after, ran);
+            let loaded = λ (id: Nat) (x: BitVec(64)) => Config(c.locals.set_word(id, word_value(x)), c.memory, c.io);
+            let get = λ (id: Nat) (loc: Loc) => c.memory.load(loc, bytes).and_then(λ x => Some(loaded(id, x)));
+            let ptr = Option::and_then_some(c.locals.refs(t), get(tmp), start.witness, start.proof.left);
+            let value = Option::and_then_some(c.memory.load(ptr.witness, bytes), λ x => Some(loaded(tmp, x)), start.witness, ptr.proof.right);
+            let x = value.witness;
+            let mid = loaded(tmp, x);
+            let raw = loaded(output, x);
+            let last = Config(Locals(cut.step(mid.locals.words), mid.locals.refs), mid.memory, mid.io);
+            let fin: (last = after) = Option::some_inj(last, after,
+                j(sym(Option::some_inj(mid, start.witness, value.proof.right)), λ z _ => run_instrs(blocks, [Compute(cut)], z) = Some(after), start.proof.right));
+            let run: (run_instrs(blocks, [bytes_level::Load(bytes, output, t)], c) = Some(raw)) =
+                j(sym(ptr.proof.left), λ addr _ => addr.and_then(get(output)).and_then(λ z => run_instrs(blocks, [], z)) = Some(raw),
+                    j(sym(value.proof.left), λ o _ => o.and_then(λ y => Some(loaded(output, y))).and_then(λ z => run_instrs(blocks, [], z)) = Some(raw), refl));
+            let at = Valuation::set_here(c.locals.words, tmp, word_value(x), 64);
+            let same: Transfer(bound, raw, last) = Transfer(λ id lt w => match id.eq_dec(output) {
+                Inl(_) => trans(cong_fn(λ (a: BitVec(64)) => a.resize(w), at), sym(word_value_resize(x, w))),
+                Inr(_) => Valuation::set_other(c.locals.words, tmp, word_value(x), w, id, id.ne_of_lt(tmp, omega(high, lt))),
+            }, refl, refl);
+            Exists(raw, ⟨run, j(fin, λ z _ => Transfer(bound, raw, z), same)⟩)
+        },
+    }
+}
+
+theorem reload_raw(blocks: Blocks, bound, bytes, output, t: Nat, reads: List<Nat>, high: bound <= t, c, after: Config):
+    run_instrs(blocks, match mem_nat(output, reads) { True => read_wide(bytes, output, t), False => [] }, c) = Some(after) →
+    RawLoad(blocks, bound, reload(bytes, output, t, reads), c, after) {
+    match mem_nat(output, reads) as λ b =>
+        run_instrs(blocks, match b { True => read_wide(bytes, output, t), False => [] }, c) = Some(after) →
+        RawLoad(blocks, bound, match b { True => [bytes_level::Load(bytes, output, t)], False => [] }, c, after) {
+        True => read_wide_raw(blocks, bound, bytes, output, t, high, c, after),
+        False => λ ran => Exists(after, ⟨ran, transfer_refl(bound, after)⟩),
+    }
+}
+
+// Wide load (Form 3) of 1, 2, 4, or 8 bytes.
 theorem wide_load_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written: Nat → Bool, s: Scope, bytes, output, k, index: Nat, rest: List<Node>,
     t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>, values: Valuation(), buffers: Buffers(), c: Config,
     agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values), held: HomesHeld(count, views, s.homes, c, values, buffers),
     known: KnownHold(values, s.known), bases: (h: Lent) → Mem(h, s.homes) → h.base < bound,
+    lengths: (h: Lent) → Mem(h, s.homes) → h.length < bound,
     fits: Fits(lo, bound, s, pending, skip, reads, written, WideLoad(bytes, output, k, index), t), instrs: List<Instr>,
     form: s.node_form(WideLoad(bytes, output, k, index), rest, t, reads) = Plain(instrs), after: Config, ran: run_instrs(blocks, instrs, c) = Some(after)):
     NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideLoad(bytes, output, k, index), rest) {
@@ -870,33 +947,39 @@ theorem wide_load_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, wr
     (match home_of(s.homes, k) as λ o => home_of(s.homes, k) = o →
             (match o {
                 None => Refused,
-                Some(h) => match wide_bytes(bytes) && s.inside(index, h, bytes - 1) {
+                Some(h) => match width_ok(bytes) && s.inside(index, h, bytes - 1) {
                     False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(bytes, wide_view(bytes), output, t)]),
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, index), read_wide(bytes, output, t))),
                 },
             }) = Plain(instrs) → NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideLoad(bytes, output, k, index), rest) {
         None => λ _ never => absurd(never),
-        Some(h) => λ found shaped => (match wide_bytes(bytes) && s.inside(index, h, bytes - 1) as λ b =>
-                (wide_bytes(bytes) && s.inside(index, h, bytes - 1)) = b →
-                (match b { False => Refused, True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Load(bytes, wide_view(bytes), output, t)]) }) = Plain(instrs) →
+        Some(h) => λ found shaped => (match width_ok(bytes) && s.inside(index, h, bytes - 1) as λ b =>
+                (width_ok(bytes) && s.inside(index, h, bytes - 1)) = b →
+                (match b { False => Refused, True => Plain(Cons(bytes_level::Offset(t, h.base, index), read_wide(bytes, output, t))) }) = Plain(instrs) →
                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideLoad(bytes, output, k, index), rest) {
             False => λ _ never => absurd(never),
             True => λ ok_both plain => {
-                let both = Bool::and_true_parts(wide_bytes(bytes), s.inside(index, h, bytes - 1), ok_both);
-                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Load(bytes, wide_view(bytes), output, t)]) =
-                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Load(bytes, wide_view(bytes), output, t)], instrs, plain));
+                let both = Bool::and_true_parts(width_ok(bytes), s.inside(index, h, bytes - 1), ok_both);
+                let is: (instrs = Cons(bytes_level::Offset(t, h.base, index), read_wide(bytes, output, t))) =
+                    sym(memory_plain_inj(Cons(bytes_level::Offset(t, h.base, index), read_wide(bytes, output, t)), instrs, plain));
                 let where = home_of_found(s.homes, k, h, found);
                 let hh = held.left(h, where.right);
                 let k_lt: (k < count) = j(where.left, λ b _ => b < count, hh.left);
                 let at: (c.locals.refs(h.base) = Some(Loc(views(k).block, views(k).offset))) =
                     j(where.left, λ b _ => c.locals.refs(h.base) = Some(Loc(views(b).block, views(b).offset)), hh.right.left);
                 let ran_l = j(is, λ l _ => run_instrs(blocks, l, c) = Some(after), ran);
+                let step = Option::and_then_some(bytes_level::Offset(t, h.base, index).step(blocks, c),
+                    λ z => run_instrs(blocks, read_wide(bytes, output, t), z), after, ran_l);
+                let result = read_wide_raw(blocks, bound, bytes, output, t, fits.right.right.left, step.witness, after, step.proof.right);
+                let raw = result.witness;
+                let raw_run: (run_instrs(blocks, [bytes_level::Offset(t, h.base, index), bytes_level::Load(bytes, output, t)], c) = Some(raw)) =
+                    j(sym(step.proof.left), λ o _ => o.and_then(λ z => run_instrs(blocks, [bytes_level::Load(bytes, output, t)], z)) = Some(raw), result.proof.left);
                 let hf = j(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same), λ n _ => views(k).offset + n + bytes <= c.memory.bytes(views(k).block).len(),
-                    view_load_heap_fits(blocks, c, views(k).block, views(k).offset, h.base, index, output, t, bytes, wide_view(bytes), at, after, ran_l));
+                    view_load_heap_fits(blocks, c, views(k).block, views(k).offset, h.base, index, output, t, bytes, at, raw, raw_run));
                 let iv_v = inside_view_fits(count, views, s, c, values, buffers, held, known, h, where.right, k, index, bytes, where.left, both.left, both.right, hf);
                 let iv_c: (c.locals.word(index).toNat() + bytes <= views(k).size) =
                     j(sym(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same)), λ n _ => n + bytes <= views(k).size, iv_v);
-                let got = view_load_runs(blocks, count, views, c, buffers, held.right, k, h.base, index, output, t, bytes, wide_view(bytes), k_lt, both.left, at, iv_c, after, ran_l);
+                let got = view_load_runs(blocks, count, views, c, buffers, held.right, k, h.base, index, output, t, bytes, k_lt, both.left, at, iv_c, raw, raw_run);
                 let x = got.witness;
                 let loc = Loc(views(k).block, views(k).offset + c.locals.word(index).toNat());
                 let old = wide_value(buffers, k, index, bytes, values);
@@ -909,10 +992,12 @@ theorem wide_load_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, wr
                         let hg = held.left(g, m);
                         ⟨hg.left, ⟨trans(set_ref_other_mem(c.locals, t, loc, g.base, homes_apart(s.homes, bound, t, bases, fits.right.right.left, g, m)), hg.right.left), hg.right.right⟩⟩
                     }, held.right⟩, output, abs_len, word_value(x), old);
-                j(sym(got.proof.left), λ a _ => Agree(lo, bound, s.refs, unpend(pending, output), skip, a.locals.words, Valuation::set(values, output, old)) ∧
+                transfer_out(lo, bound, count, views, written, s, pending, skip, c, raw, after, values, buffers,
+                    WideLoad(bytes, output, k, index), rest, lengths, result.proof.right,
+                    j(sym(got.proof.left), λ a _ => Agree(lo, bound, s.refs, unpend(pending, output), skip, a.locals.words, Valuation::set(values, output, old)) ∧
                         (HomesHeld(count, views, s.homes, a, Valuation::set(values, output, old), buffers) ∧
                             (HeapFrame(count, views, written, c.memory, a.memory) ∧ BuffersFrame(count, written, buffers, buffers))),
-                    ⟨words, ⟨hh_after, ⟨heap_frame_refl(count, views, written, c.memory), buffers_frame_refl(count, written, buffers)⟩⟩⟩)
+                    ⟨words, ⟨hh_after, ⟨heap_frame_refl(count, views, written, c.memory), buffers_frame_refl(count, written, buffers)⟩⟩⟩))
             },
         })(refl, shaped),
     })(refl, form)
@@ -923,6 +1008,7 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
     rest: List<Node>, t: Nat, skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>, values: Valuation(), buffers: Buffers(), c: Config,
     agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values), held: HomesHeld(count, views, s.homes, c, values, buffers),
     disj: ViewsDisjoint(count, views, written), known: KnownHold(values, s.known), bases: (h: Lent) → Mem(h, s.homes) → h.base < bound,
+    lengths: (h: Lent) → Mem(h, s.homes) → h.length < bound,
     fits: Fits(lo, bound, s, pending, skip, reads, written, WideStore(bytes, output, k, index, value), t), instrs: List<Instr>,
     form: s.node_form(WideStore(bytes, output, k, index, value), rest, t, reads) = Plain(instrs), after: Config, ran: run_instrs(blocks, instrs, c) = Some(after)):
     NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
@@ -932,9 +1018,9 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
         let f = fits.left(index, Inl(refl));
         agree(index, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, 64)
     };
-    let value_same: (c.locals.words(wide_view(bytes), value) = values(wide_view(bytes), value)) = {
+    let value_same: (c.locals.words(wide_bits(bytes), value) = values(wide_bits(bytes), value)) = {
         let f = fits.left(value, Inr(Inl(refl)));
-        agree(value, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, wide_view(bytes))
+        agree(value, f.left, f.right.left, f.right.right.left, f.right.right.right.left, f.right.right.right.right, wide_bits(bytes))
     };
     let abs_len = fits.right.right.right.right.left;
     let k_wr: (written(k) = True) = fits.right.right.right.right.right.left;
@@ -942,22 +1028,22 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
     (match home_of(s.homes, k) as λ o => home_of(s.homes, k) = o →
             (match o {
                 None => Refused,
-                Some(h) => match wide_bytes(bytes) && s.inside(index, h, bytes - 1) {
+                Some(h) => match width_ok(bytes) && s.inside(index, h, bytes - 1) {
                     False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(bytes, wide_view(bytes), t, value)] ++ reload(bytes, output, t, reads)),
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, index), write_wide(bytes, output, t, value, reads))),
                 },
             }) = Plain(instrs) → NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
         None => λ _ never => absurd(never),
-        Some(h) => λ found shaped => (match wide_bytes(bytes) && s.inside(index, h, bytes - 1) as λ b =>
-                (wide_bytes(bytes) && s.inside(index, h, bytes - 1)) = b →
+        Some(h) => λ found shaped => (match width_ok(bytes) && s.inside(index, h, bytes - 1) as λ b =>
+                (width_ok(bytes) && s.inside(index, h, bytes - 1)) = b →
                 (match b { False => Refused,
-                    True => Plain([bytes_level::Offset(t, h.base, index), bytes_level::Store(bytes, wide_view(bytes), t, value)] ++ reload(bytes, output, t, reads)) }) = Plain(instrs) →
+                    True => Plain(Cons(bytes_level::Offset(t, h.base, index), write_wide(bytes, output, t, value, reads))) }) = Plain(instrs) →
                 NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
             False => λ _ never => absurd(never),
             True => λ ok_both plain => {
-                let both = Bool::and_true_parts(wide_bytes(bytes), s.inside(index, h, bytes - 1), ok_both);
-                let is: (instrs = [bytes_level::Offset(t, h.base, index), bytes_level::Store(bytes, wide_view(bytes), t, value)] ++ reload(bytes, output, t, reads)) =
-                    sym(memory_plain_inj([bytes_level::Offset(t, h.base, index), bytes_level::Store(bytes, wide_view(bytes), t, value)] ++ reload(bytes, output, t, reads), instrs, plain));
+                let both = Bool::and_true_parts(width_ok(bytes), s.inside(index, h, bytes - 1), ok_both);
+                let is: (instrs = Cons(bytes_level::Offset(t, h.base, index), write_wide(bytes, output, t, value, reads))) =
+                    sym(memory_plain_inj(Cons(bytes_level::Offset(t, h.base, index), write_wide(bytes, output, t, value, reads)), instrs, plain));
                 let where = home_of_found(s.homes, k, h, found);
                 let hh = held.left(h, where.right);
                 let k_lt: (k < count) = j(where.left, λ b _ => b < count, hh.left);
@@ -968,23 +1054,27 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
                 let mid = Config(c.locals.set_ref(t, loc), c.memory, c.io);
                 let first = offset_ref(c, t, h.base, index, Loc(views(k).block, views(k).offset), at, blocks);
                 let here: (mid.locals.refs(t) = Some(loc)) = set_ref_here_mem(c.locals, t, loc);
-                let after_off: (run_instrs(blocks, Cons(bytes_level::Store(bytes, wide_view(bytes), t, value), reload(bytes, output, t, reads)), mid) = Some(after)) =
-                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, Cons(bytes_level::Store(bytes, wide_view(bytes), t, value), reload(bytes, output, t, reads)), m)) = Some(after), ran_s);
-                (match bytes_level::Store(bytes, wide_view(bytes), t, value).step(blocks, mid) as λ o =>
-                        bytes_level::Store(bytes, wide_view(bytes), t, value).step(blocks, mid) = o →
-                        o.and_then(λ (m: Config) => run_instrs(blocks, reload(bytes, output, t, reads), m)) = Some(after) →
-                        NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
-                    None => λ _ never => absurd(never),
-                    Some(st_c) => λ stepped done_r => {
-                        let sf = store_step_any(blocks, mid, bytes, wide_view(bytes), t, value, loc, here, both.left, st_c, stepped);
+                let after_off: (run_instrs(blocks, write_wide(bytes, output, t, value, reads), mid) = Some(after)) =
+                    j(first, λ o _ => o.and_then(λ (m: Config) => run_instrs(blocks, write_wide(bytes, output, t, value, reads), m)) = Some(after), ran_s);
+                let tail = match mem_nat(output, reads) { True => read_wide(bytes, output, t), False => [] };
+                let perform = λ (words: Valuation()) (src: Nat) (same: words(64, src) = values(8 * bytes, value).resize(64))
+                    (prior: Agree(lo, bound, s.refs, pending, skip, words, values))
+                    (homes: HomesHeld(count, views, s.homes, Config(Locals(words, c.locals.refs), c.memory, c.io), values, buffers))
+                    (run: run_instrs(blocks, Cons(bytes_level::Store(bytes, t, src), tail), Config(Locals(words, mid.locals.refs), c.memory, c.io)) = Some(after)) => {
+                        let start = Config(Locals(words, c.locals.refs), c.memory, c.io);
+                        let ready = Config(Locals(words, mid.locals.refs), c.memory, c.io);
+                        let parts = Option::and_then_some(bytes_level::Store(bytes, t, src).step(blocks, ready), λ z => run_instrs(blocks, tail, z), after, run);
+                        let st_c = parts.witness;
+                        let result = reload_raw(blocks, bound, bytes, output, t, reads, fits.right.right.left, st_c, after, parts.proof.right);
+                        let sf = store_step_any(blocks, ready, bytes, t, src, loc, here, both.left, st_c, parts.proof.left);
                         let i_eq: (c.locals.word(index).toNat() = vi) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), index_same);
                         let hf: (views(k).offset + vi + bytes <= c.memory.bytes(views(k).block).len()) =
                             j(i_eq, λ n _ => views(k).offset + n + bytes <= c.memory.bytes(views(k).block).len(), sf.right.right);
                         let iv_v = inside_view_fits(count, views, s, c, values, buffers, held, known, h, where.right, k, index, bytes, where.left, both.left, both.right, hf);
                         let bsz = views_hold_size(count, views, c.memory, buffers, held.right, k, k_lt);
-                        let bs_v = low_bytes(bytes, view_word(values, wide_view(bytes), value));
-                        let bs_same: (low_bytes(bytes, mid.locals.view(wide_view(bytes), value)) = bs_v) =
-                            cong_fn<BitVec(64), List<BitVec(8)>>(λ x => low_bytes(bytes, x), view_word_agrees(c.locals.words, values, wide_view(bytes), value, value_same));
+                        let bs_v = low_bytes(bytes, values(8 * bytes, value).resize(64));
+                        let bs_same: (low_bytes(bytes, ready.locals.word(src)) = bs_v) =
+                            cong_fn<BitVec(64), List<BitVec(8)>>(λ x => low_bytes(bytes, x), same);
                         let loc_v = Loc(views(k).block, views(k).offset + vi);
                         let loc_eq: (loc = loc_v) = cong_fn<Nat, Loc>(λ n => Loc(views(k).block, views(k).offset + n), i_eq);
                         let mem_placed: (st_c.memory = c.memory.placed(loc_v, Piece::plain(bs_v))) =
@@ -995,15 +1085,43 @@ theorem wide_store_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, w
                         let st_vhold: ViewsHold(count, views, st_c.memory, stored) = j(sym(mem_placed), λ m _ => ViewsHold(count, views, m, stored), pl.left);
                         let st_hframe: HeapFrame(count, views, written, c.memory, st_c.memory) = j(sym(mem_placed), λ m _ => HeapFrame(count, views, written, c.memory, m), pl.right.left);
                         let old = wide_value(stored, k, index, bytes, values);
-                        store_result(blocks, count, views, written, s, bytes, wide_view(bytes), output, t, skip, reads, lo, bound, pending, values, buffers, stored,
-                            c, st_c, after, loc, old, agree, held, bases, fits.right.right.left, abs_len, unread_skip, sf.left, st_vhold, st_hframe, pl.right.right,
+                        transfer_out(lo, bound, count, views, written, s, pending, skip, c, result.witness, after, values, buffers,
+                            WideStore(bytes, output, k, index, value), rest, lengths, result.proof.right,
+                            store_result(blocks, count, views, written, s, bytes, output, t, skip, reads, lo, bound, pending, values, buffers, stored,
+                            start, st_c, result.witness, loc, old, prior, homes, bases, fits.right.right.left, abs_len, unread_skip, sf.left, st_vhold, st_hframe, pl.right.right,
                             λ x found_l w => {
                                 let rd = st_c.memory.load_some(loc, bytes, x, found_l);
                                 let rd_v: (st_c.memory.read_bytes(loc_v, bytes) = Some(rd.witness)) = j(loc_eq, λ l _ => st_c.memory.read_bytes(l, bytes) = Some(rd.witness), rd.proof.left);
                                 let x_tonat = trans(cong_fn<BitVec(64), Nat>(λ y => y.toNat(), sym(rd.proof.right)),
                                     wide_read_toNat(count, views, st_c.memory, stored, st_vhold, k, vi, bytes, k_lt, both.left, iv_v, rd.witness, rd_v));
                                 trans(word_value_of_nat(x, w), cong_fn<Nat, BitVec(w)>(λ n => BitVec::ofNat(n), x_tonat))
-                            }, done_r)
+                            }, result.proof.left))
+                };
+                let read = cong_fn(λ (v: BitVec(8 * bytes)) => v.resize(64), value_same);
+                (match bytes.same(8) as λ b => bytes.same(8) = b →
+                    run_instrs(blocks, match b {
+                        True => Cons(bytes_level::Store(bytes, t, value), tail),
+                        False => Cons(Compute(Resize(wide_bits(bytes), 64, t + 1, value)), Cons(bytes_level::Store(bytes, t, t + 1), tail)),
+                    }, mid) = Some(after) →
+                    NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, WideStore(bytes, output, k, index, value), rest) {
+                    True => λ full run => {
+                        let eq: (c.locals.word(value) = c.locals.words(8 * bytes, value).resize(64)) =
+                            j(sym(bytes.same_sound(8, full)), λ n _ => c.locals.word(value) = c.locals.words(8 * n, value).resize(64),
+                                sym(BitVec::resize_self(64, c.locals.word(value))));
+                        perform(c.locals.words, value, trans(eq, read), agree, held, run)
+                    },
+                    False => λ _ run => {
+                        let cast = Resize(wide_bits(bytes), 64, t + 1, value);
+                        let words = cast.step(c.locals.words);
+                        let high: (bound <= t + 1) = omega(fits.right.right.left);
+                        let prior = agree_set_high(lo, bound, s.refs, pending, skip, c.locals.words, values, agree, t + 1, high, cast.value(c.locals.words));
+                        let homes: HomesHeld(count, views, s.homes, Config(Locals(words, c.locals.refs), c.memory, c.io), values, buffers) =
+                            ⟨λ g m => {
+                                let hg = held.left(g, m);
+                                let ne_l = homes_lengths_apart(s.homes, bound, t + 1, lengths, high, g, m);
+                                ⟨hg.left, ⟨hg.right.left, ⟨hg.right.right.left, trans(Valuation::set_other(c.locals.words, t + 1, cast.value(c.locals.words), 64, g.length, ne_l), hg.right.right.right)⟩⟩⟩
+                            }, held.right⟩;
+                        perform(words, t + 1, trans(Valuation::set_here(c.locals.words, t + 1, cast.value(c.locals.words), 64), read), prior, homes, run)
                     },
                 })(refl, after_off)
             },
@@ -1015,6 +1133,7 @@ theorem node_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
     skip, reads: List<Nat>, lo, bound: Nat, pending: List<Nat>, values: Valuation(), buffers: Buffers(), c: Config,
     agree: Agree(lo, bound, s.refs, pending, skip, c.locals.words, values), held: HomesHeld(count, views, s.homes, c, values, buffers),
     disj: ViewsDisjoint(count, views, written), known: KnownHold(values, s.known), bases: (h: Lent) → Mem(h, s.homes) → h.base < bound,
+    lengths: (h: Lent) → Mem(h, s.homes) → h.length < bound,
     fits: Fits(lo, bound, s, pending, skip, reads, written, node, t), instrs: List<Instr>,
     form: s.node_form(node, rest, t, reads) = Plain(instrs), after: Config, ran: run_instrs(blocks, instrs, c) = Some(after)):
     NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, node, rest) {
@@ -1024,8 +1143,8 @@ theorem node_agrees(blocks: Blocks, count: Nat, views: Nat → ViewSpan, written
             NodeStepOut(lo, bound, count, views, written, s, pending, skip, c, after, values, buffers, n, rest) {
         BufferLoad(output, k, index) => λ f e => load_agrees(blocks, count, views, written, s, output, k, index, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, known, bases, f, instrs, e, after, ran),
         BufferStore(output, k, index, value) => λ f e => store_agrees(blocks, count, views, written, s, output, k, index, value, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, f, instrs, e, after, ran),
-        WideLoad(bytes, output, k, index) => λ f e => wide_load_agrees(blocks, count, views, written, s, bytes, output, k, index, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, known, bases, f, instrs, e, after, ran),
-        WideStore(bytes, output, k, index, value) => λ f e => wide_store_agrees(blocks, count, views, written, s, bytes, output, k, index, value, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, f, instrs, e, after, ran),
+        WideLoad(bytes, output, k, index) => λ f e => wide_load_agrees(blocks, count, views, written, s, bytes, output, k, index, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, known, bases, lengths, f, instrs, e, after, ran),
+        WideStore(bytes, output, k, index, value) => λ f e => wide_store_agrees(blocks, count, views, written, s, bytes, output, k, index, value, rest, t, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, lengths, f, instrs, e, after, ran),
         Const(a, b, d) => λ f e => pure(Const(a, b, d), refl, f, e),
         ConstWord(a, b, d) => λ f e => pure(ConstWord(a, b, d), refl, f, e),
         Move(a, b, d) => λ f e => pure(Move(a, b, d), refl, f, e),
@@ -1228,7 +1347,7 @@ theorem leaf_runs_as_old(blocks: Blocks, calls: Calls(), fuel, lo, bound, count:
                             j(sym(is), λ m _ => m.body.run(blocks, calls, fuel, c) = Done(after), ran);
                         let sp = join_leaf_done(instrs, more.body, blocks, calls, fuel, c, after, ran_j);
                         let mid = sp.witness;
-                        let step = node_agrees(blocks, count, views, written, s, node, rest, next, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, fits.left,
+                        let step = node_agrees(blocks, count, views, written, s, node, rest, next, skip, reads, lo, bound, pending, values, buffers, c, agree, held, disj, known, bases, lengths, fits.left,
                             instrs, form, mid, Ran::of_done<Config>(run_instrs(blocks, instrs, c), c.io, mid, sp.proof.left));
                         let more_ih = leaf_runs_as_old(blocks, calls, fuel, lo, bound, count, views, written, disj, rest, then_s, next + 2, skip, reads, more, inner, mid, after,
                             sp.proof.right, pending_after(node, rest, pending), old.values, old.buffers,
@@ -4389,7 +4508,8 @@ theorem translated_runs_with_sizes(functions: List<Function>, p: Program, transl
         Some(rs) => λ t some => {
             let p_is: (Program(rs) = p) = Option::some_inj(Program(rs), p, some);
             let ran_rs: (program_calls(rs, blocks, fuel, f, args, heap, io) = Done(answer)) =
-                j(sym(p_is), λ q _ => run(q, blocks, fuel, f, args, heap, io) = Done(answer), ran);
+                trans(sym(run_eq_views(Program(rs), blocks, fuel, f, args, heap, io)),
+                    j(sym(p_is), λ q _ => run(q, blocks, fuel, f, args, heap, io) = Done(answer), ran));
             let cnt = lent_count(lents, f);
             let wr = λ (b: Nat) => marked(marks_row(tables, f), b);
             let small: ((b: Nat) → b < cnt → buffer_bytes(buffers, b).len() < Nat::pow(2, 64)) =

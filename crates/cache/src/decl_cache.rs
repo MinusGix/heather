@@ -13,6 +13,8 @@
 //!   Merkle dependency hashes and static name/registry fingerprint still match.
 //! - Per-module store (`mod-<hash>.hscc`): a directory and independent payloads
 //!   for [`DemandDeclProvider`], which decodes only requested source slices.
+//! - Proof edit hint (`mod-<hash>.proof`): one bounded source version and
+//!   checksum of a full exact base for ordered single-proof replay.
 
 mod edit_runs;
 mod exact_edit;
@@ -21,6 +23,7 @@ use module_records::ModuleRecords;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use heather_elab::stats::{self, Counter, Timer};
@@ -57,13 +60,19 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 pub struct DepSlot {
     pub old_abs: usize,
     pub global_key: Option<String>,
+    /// Only for anonymous slots in the per-module store. This can order
+    /// cache probes but never participates in binding identity.
+    pub owner_hint: Option<String>,
     pub hash: Hash,
     pub observe_body: bool,
 }
 
-fn same_dependencies(a: &[DepSlot], b: &[DepSlot]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-        a.global_key == b.global_key && a.hash == b.hash && a.observe_body == b.observe_body
+// Upgrade a stored payload when we learned a new scheduling hint. Exact
+// snapshots and captures without the producer need no such upgrade.
+fn reusable_dependencies(stored: &[DepSlot], incoming: &[DepSlot]) -> bool {
+    stored.len() == incoming.len() && stored.iter().zip(incoming).all(|(old, new)| {
+        old.global_key == new.global_key && old.hash == new.hash && old.observe_body == new.observe_body
+            && (new.owner_hint.is_none() || new.owner_hint == old.owner_hint)
     })
 }
 
@@ -78,7 +87,7 @@ pub struct PsiHashIndex {
     // Keep the kernel Merkle slots untouched: materializing a prefix in
     // multiple syncs must produce the same hashes as doing it all at once.
     // Only the replay identities include the surface call signature.
-    replay_hashes: Vec<(Option<Hash>, Option<Hash>)>,
+    replay_hashes: Vec<ReplayIdentity>,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
     opaque_slots: Vec<PrefixSlot>,
@@ -87,9 +96,31 @@ pub struct PsiHashIndex {
     by_key_and_opaque_hash: BTreeMap<(String, Hash), usize>,
 }
 
+#[derive(Clone)]
+struct ReplayIdentity {
+    full: Option<Hash>,
+    opaque: Option<Hash>,
+    anonymous: bool,
+}
+
 impl PsiHashIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // The binding identities are immutable at the checkpoint. Pointer
+    // memos are scratch space private to the current traversal.
+    fn snapshot(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            replay_hashes: self.replay_hashes.clone(),
+            by_hash: self.by_hash.clone(),
+            by_key_and_hash: self.by_key_and_hash.clone(),
+            opaque_slots: self.opaque_slots.clone(),
+            by_opaque_hash: self.by_opaque_hash.clone(),
+            by_key_and_opaque_hash: self.by_key_and_opaque_hash.clone(),
+            ..Self::default()
+        }
     }
 
     /// Incrementally materialize full and interface-opaque Merkle hashes for
@@ -99,40 +130,46 @@ impl PsiHashIndex {
         let len = elab.psi().bindings.len();
         if self.slots.len() > len {
             // Ψ was rolled back; reset to stay consistent.
-            self.slots.clear();
-            self.replay_hashes.clear();
-            self.by_hash.clear();
-            self.by_key_and_hash.clear();
-            self.opaque_slots.clear();
-            self.by_opaque_hash.clear();
-            self.by_key_and_opaque_hash.clear();
+            *self = Self::default();
         }
         let start = self.slots.len();
         if start == len {
             return;
         }
         self.slots.resize(len, PrefixSlot::Uncomputed);
-        self.opaque_slots.resize(len, PrefixSlot::Uncomputed);
-        let seeds: Vec<usize> = (start..len).collect();
         materialize_slots(
             elab.psi(),
             &mut self.slots,
-            seeds.clone(),
+            (start..len).collect(),
             &mut self.memo,
             &|at| elab.is_assumption_at(at),
         );
-        materialize_opaque_slots(
-            elab.psi(),
-            &mut self.opaque_slots,
-            seeds,
-            &mut self.opaque_memo,
-            &|at| elab.is_assumption_at(at),
-            &|at| elab.interface_module_at(at).is_some(),
-        );
+        // Until the first withheld interface both walks have identical
+        // domains and inputs. Split there, including when it appears in
+        // a later sync, since all subsequent hashes can depend on it.
+        let split = if self.opaque_slots.is_empty() {
+            (start..len).find(|&at| elab.interface_module_at(at).is_some()).unwrap_or(len)
+        } else {
+            start
+        };
+        if split < len {
+            if self.opaque_slots.is_empty() {
+                self.opaque_slots.extend_from_slice(&self.slots[..split]);
+            }
+            self.opaque_slots.resize(len, PrefixSlot::Uncomputed);
+            materialize_opaque_slots(
+                elab.psi(),
+                &mut self.opaque_slots,
+                (split..len).collect(),
+                &mut self.opaque_memo,
+                &|at| elab.is_assumption_at(at),
+                &|at| elab.interface_module_at(at).is_some(),
+            );
+        }
         for pos in start..len {
             let key = elab.global_key_at(pos);
             let mut full = self.slots[pos].to_option();
-            let mut opaque = self.opaque_slots[pos].to_option();
+            let mut opaque = if pos < split { full } else { self.opaque_slots[pos].to_option() };
             if let Some(k) = key {
                 let mut prefix = Sha256::new();
                 prefix.update(b"heather/decl-call/1\0");
@@ -143,7 +180,7 @@ impl PsiHashIndex {
                     h.finish()
                 };
                 full = full.map(with_signature);
-                opaque = opaque.map(with_signature);
+                opaque = if pos < split { full } else { opaque.map(with_signature) };
                 if let Some(h) = full {
                     self.by_key_and_hash.entry((k.to_string(), h)).or_insert(pos);
                 }
@@ -158,24 +195,28 @@ impl PsiHashIndex {
                     self.by_opaque_hash.entry(h).or_insert(pos);
                 }
             }
-            self.replay_hashes.push((full, opaque));
+            self.replay_hashes.push(ReplayIdentity { full, opaque, anonymous: key.is_none() });
         }
     }
 
     /// Full replay identity of Ψ binding at `pos`, if materialized and non-poisoned.
     pub fn hash_at(&self, pos: usize) -> Option<Hash> {
-        self.replay_hashes.get(pos)?.0
+        self.replay_hashes.get(pos)?.full
     }
 
     /// Replay identity counting an `interface fn` by signature alone.
     pub fn opaque_hash_at(&self, pos: usize) -> Option<Hash> {
-        self.replay_hashes.get(pos)?.1
+        self.replay_hashes.get(pos)?.opaque
     }
 
     /// A named dependency must still resolve to that same global. A sibling
     /// with the old body can otherwise stand in for an edited (or still
     /// undemanded) function, silently changing the theorem being checked.
     pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
+        self.find_at(slot, slot.old_abs)
+    }
+
+    fn find_at(&self, slot: &DepSlot, preferred: usize) -> Option<usize> {
         let (named, anonymous) = if slot.observe_body {
             (&self.by_key_and_hash, &self.by_hash)
         } else {
@@ -183,7 +224,19 @@ impl PsiHashIndex {
         };
         match &slot.global_key {
             Some(key) => named.get(&(key.clone(), slot.hash)),
-            None => anonymous.get(&slot.hash),
+            None => {
+                // Identical anonymous bindings can occur several times.
+                // Collapsing their positions changes references inside an
+                // opened proof, even during an exact replay. Prefer the
+                // producer's position only when it is still a valid match.
+                if let Some(id) = self.replay_hashes.get(preferred)
+                    && id.anonymous
+                    && (if slot.observe_body { id.full } else { id.opaque }) == Some(slot.hash)
+                {
+                    return Some(preferred);
+                }
+                anonymous.get(&slot.hash)
+            }
         }.copied()
     }
 
@@ -199,7 +252,7 @@ impl PsiHashIndex {
         }
         h.update(&0u64.to_le_bytes());
         h.update(&(self.slots.len() as u64).to_le_bytes());
-        for (pos, &(full, _)) in self.replay_hashes.iter().enumerate() {
+        for (pos, &ReplayIdentity { full, .. }) in self.replay_hashes.iter().enumerate() {
             match full {
                 Some(bh) => {
                     h.update(&[1]);
@@ -536,6 +589,7 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
         self.publish_records(outcome, replace_modules, elab, psi_index, &BTreeMap::new(), None)
+            .map(|_| ())
     }
 
     fn publish_records(
@@ -546,7 +600,7 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
         loaded: &BTreeMap<String, Option<ModuleRecords>>,
         exact: Option<SccCacheKey>,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<Option<exact_edit::Base>> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
 
@@ -567,11 +621,30 @@ impl DeclRecordCache {
         }
         let mut prepared = prepared.into_iter();
         let cur_sem = SemanticsIdentity::current();
+        // Positions are meaningful only within this capture. An inductive
+        // (for example) can contribute several anonymous kernel bindings.
+        // Keep their scheduling metadata out of the exact snapshot above.
+        let mut owners = BTreeMap::new();
+        for rec in &outcome.records {
+            if rec.item_name.contains(' ') {
+                continue; // diagnostic labels for directives, instances, etc.
+            }
+            for pos in rec.base_psi_len..rec.base_psi_len.saturating_add(rec.extension.len()) {
+                if elab.global_key_at(pos).is_none() {
+                    owners.insert(pos, rec);
+                }
+            }
+        }
         let mut by_mod: BTreeMap<&str, Vec<(&DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
-            let Some(slots) = prepared.next().or_else(|| compute_dep_slots_one(rec, elab, psi_index)) else {
+            let Some(mut slots) = prepared.next().or_else(|| compute_dep_slots_one(rec, elab, psi_index)) else {
                 continue;
             };
+            for slot in &mut slots {
+                if slot.global_key.is_none() && let Some(owner) = owners.get(&slot.old_abs) {
+                    slot.owner_hint = Some(format!("{}::{}", owner.module, owner.item_name));
+                }
+            }
             // An unchanged upstream record is already on disk. If anything
             // changed, read the latest file below before merging so we keep
             // other clients' additions since the first lookup.
@@ -584,7 +657,7 @@ impl DeclRecordCache {
                     // at lookup, so a position change alone needs no write.
                     old.static_fingerprint == rec.static_fingerprint
                         && (!rec.export_proofs_captured || old.export_proofs_captured)
-                        && same_dependencies(deps, &slots)
+                        && reusable_dependencies(deps, &slots)
                 })
             {
                 continue;
@@ -595,7 +668,7 @@ impl DeclRecordCache {
                 .push((rec, slots));
         }
         if by_mod.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         std::fs::create_dir_all(&self.dir)?;
         for (mod_name, incoming) in by_mod {
@@ -625,7 +698,7 @@ impl DeclRecordCache {
                 let _ = std::fs::remove_file(patch);
             }
         }
-        Ok(())
+        Ok(full)
     }
 
     fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
@@ -746,9 +819,31 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         let &(b_idx, rec_idx) = self.index.get(&(module, source_slice))?;
         let bundle = self.bundles[b_idx];
         let rec = &bundle.records[rec_idx];
-        let dep_map = validate_record(elab, self.psi_index, rec, &bundle.dep_slots[rec_idx])?;
+        let dep_map = validate_record(elab, self.psi_index, rec, &bundle.dep_slots[rec_idx], None)?;
         Some((rec, dep_map))
     }
+}
+
+/// One process-local proof checkpoint. The daemon lends it to at most
+/// one request at a time. The provider revalidates the hint, base identity
+/// and source edit against the current upstream closure on every loan.
+#[derive(Default)]
+pub struct ResidentProof {
+    edit: Option<ProofEdit>,
+    prefix: Option<heather_elab::decl_record::ProofPrefix>,
+    bindings: PsiHashIndex,
+    moved: BTreeMap<usize, usize>,
+}
+
+#[derive(Clone)]
+struct ProofEdit {
+    base: exact_edit::Base,
+    stamp: Option<(std::time::SystemTime, u64)>,
+    bundle: Arc<LoadedSccBundle>,
+    changed: usize,
+    shift: isize,
+    // Positions of successfully replayed producers displaced by new demands.
+    moved: BTreeMap<usize, usize>,
 }
 
 /// Demand checks can see the whole import graph but usually touch few
@@ -756,6 +851,9 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
 /// for the duration of this check only.
 pub struct DemandDeclProvider<'a> {
     cache: &'a DeclRecordCache,
+    proof_edit: Option<ProofEdit>,
+    resident: Option<&'a mut ResidentProof>,
+    proof_source: Option<(&'a str, &'a str)>,
     freshness: ImageFreshness,
     psi_index: PsiHashIndex,
     loaded: BTreeMap<String, Option<ModuleRecords>>,
@@ -772,12 +870,70 @@ impl<'a> DemandDeclProvider<'a> {
     ) -> Self {
         Self {
             cache,
+            proof_edit: None,
+            resident: None,
+            proof_source: None,
             freshness,
             psi_index: PsiHashIndex::new(),
             loaded: BTreeMap::new(),
             skip_modules,
             skip_names,
         }
+    }
+
+    pub fn retain_prefix(&mut self, slot: &'a mut ResidentProof) {
+        self.resident = Some(slot);
+    }
+
+    /// Keep one bounded source hint per target. It has no authority: the
+    /// caller parses both versions and derives the old exact key over the
+    /// *current* upstream world. Only a full exact snapshot can be a base.
+    pub fn prepare_proof_edit(
+        &mut self,
+        module: &'a str,
+        src: &'a str,
+        identify: impl FnOnce(&str, SccCacheKey) -> Option<(usize, isize)>,
+    ) -> Option<()> {
+        const LIMIT: usize = 4 << 20;
+        if src.len() > LIMIT || self.freshness != ImageFreshness::Exact
+            || !self.skip_modules.is_empty() || self.skip_names.is_some()
+        {
+            return None;
+        }
+        self.proof_source = Some((module, src));
+        let _load = stats::guard(Timer::DeclLoad);
+        let path = self.cache.module_path(module).with_extension("proof");
+        let hint = read_bounded(&path, LIMIT + 64)?;
+        let mut reader = Reader(&hint);
+        let base = exact_edit::Base::read(&mut reader)?;
+        let (start, shift) = identify(std::str::from_utf8(reader.0).ok()?, base.key)?;
+        let path = self.cache.exact_path(base.key);
+        let stamp = self.resident.as_ref().and_then(|_| {
+            let m = path.metadata().ok()?;
+            Some((m.modified().ok()?, m.len()))
+        });
+        if let Some(saved) = self.resident.as_ref().and_then(|r| r.edit.as_ref())
+            && saved.base.key == base.key && saved.base.checksum == base.checksum
+            && stamp.is_some() && stamp == saved.stamp
+            && saved.bundle.records[saved.changed].span_start == start
+        {
+            self.proof_edit = Some(ProofEdit { shift, ..saved.clone() });
+            return Some(());
+        }
+        if let Some(r) = self.resident.as_deref_mut() {
+            *r = ResidentProof::default();
+        }
+        let bytes = read_bounded(&path, self.cache.limits.max_bytes)?;
+        if !bytes.ends_with(&base.checksum) { return None; }
+        let bundle = Arc::new(decode_bundle(&bytes, self.cache.limits)?);
+        if bundle.semantics != SemanticsIdentity::current() { return None; }
+        let changed = bundle.records.iter().position(|r| r.module == module && r.span_start == start)?;
+        let edit = ProofEdit { base, stamp, bundle, changed, shift, moved: BTreeMap::new() };
+        if let Some(r) = self.resident.as_deref_mut() {
+            r.edit = Some(edit.clone());
+        }
+        self.proof_edit = Some(edit);
+        Some(())
     }
 
     /// Reuse the decoded files for a second pass over the same sources.
@@ -794,20 +950,106 @@ impl<'a> DemandDeclProvider<'a> {
         replace_modules: &[&str],
         exact: Option<SccCacheKey>,
     ) {
-        let _ = self.cache.publish_records(
+        // A compact edit already refers to the original full snapshot.
+        // Leave its independent module stores in place for other clients.
+        if let (Some(edit), Some(key)) = (&self.proof_edit, exact) {
+            let _store = stats::guard(Timer::DeclStore);
+            self.psi_index.sync(elab);
+            if let Some(slots) = compute_dep_slots(&outcome.records, elab, &self.psi_index)
+                && let Some(bytes) = exact_edit::encode_proof(self.cache, key, edit, outcome, &slots)
+                && write_atomic(&self.cache.exact_path(key), &bytes).is_ok()
+            {
+                return;
+            }
+        }
+        let Ok(Some(base)) = self.cache.publish_records(
             outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, exact,
-        );
+        ) else { return };
+        if let Some((module, src)) = self.proof_source {
+            let n = outcome.records.iter().filter(|r| r.module == module).count();
+            // Tiny clients stay lazy. Target-dominated snapshots already
+            // have a compact base in their per-module directory.
+            if n >= exact_edit::MIN_RECORDS && outcome.records.len() - n > n / 4 {
+                let path = self.cache.module_path(module).with_extension("proof");
+                let mut bytes = Vec::with_capacity(src.len() + 64);
+                base.write(&mut bytes);
+                bytes.extend_from_slice(src.as_bytes());
+                let _ = write_atomic(&path, &bytes);
+            }
+        }
     }
 }
 
 impl DeclReplayProvider for DemandDeclProvider<'_> {
+    fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> {
+        let edit = self.proof_edit.as_ref()?;
+        Some((&edit.bundle.records, edit.changed, edit.shift))
+    }
+
+    fn proof_prefix(&mut self) -> Option<&mut Option<heather_elab::decl_record::ProofPrefix>> {
+        self.proof_edit.as_ref()?;
+        Some(&mut self.resident.as_mut()?.prefix)
+    }
+
+    fn checkpoint_bindings(&mut self, restore: bool) {
+        let (Some(r), Some(edit)) = (&mut self.resident, &mut self.proof_edit) else { return };
+        if restore {
+            self.psi_index = r.bindings.snapshot();
+            edit.moved.clone_from(&r.moved);
+        } else {
+            r.bindings = self.psi_index.snapshot();
+            r.moved.clone_from(&edit.moved);
+        }
+    }
+
+    fn lookup_ordered(
+        &mut self,
+        elab: &Elaborator,
+        ordinal: usize,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        stats::count(Counter::DeclLookups);
+        let _validate = stats::guard(Timer::DeclValidate);
+        let edit = self.proof_edit.as_mut()?;
+        let rec = edit.bundle.records.get(ordinal)?;
+        let deps = edit.bundle.dep_slots.get(ordinal)?;
+        if ordinal == 0 { edit.moved.clear(); }
+        let map = validate_record(elab, &mut self.psi_index, rec, deps, Some(&edit.moved))?;
+        // The driver only advances to a later ordinal if replay commits.
+        // A new prerequisite can shift the remaining anonymous bindings
+        // without changing any of their hashes.
+        let base = elab.psi().bindings.len();
+        if base != rec.base_psi_len {
+            for i in 0..rec.extension.len() {
+                edit.moved.insert(rec.base_psi_len.checked_add(i)?, base + i);
+            }
+        }
+        Some((rec, map))
+    }
+
     fn lookup(
         &mut self,
         elab: &Elaborator,
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        self.lookup_with_hints(elab, module, source_slice, &mut Vec::new())
+    }
+
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         stats::count(Counter::DeclLookups);
+        // A newly requested target sibling can depend on the very
+        // theorem being edited. Erased proofs need not leave a kernel
+        // dependency slot, so an out-of-order lookup could hide a cycle.
+        // Only the ordered pass may replay target siblings in this mode.
+        if self.proof_edit.is_some() && self.proof_source.is_some_and(|(name, _)| name == module) {
+            return None;
+        }
         if self.skip_modules.contains(&module)
             || self.skip_names.and_then(|skip| skip.get(module))
                 .is_some_and(|names| slice_matches_any_name(source_slice, names))
@@ -822,16 +1064,37 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         }
         let store = self.loaded.get_mut(module)?.as_mut()?;
         let mut dep_map = BTreeMap::new();
+        let mut absent = Vec::new();
         let rec = store.lookup_if(module, source_slice, |deps| {
             let _validate = stats::guard(Timer::DeclValidate);
             self.psi_index.sync(elab);
+            let mut unmatched_anonymous = false;
             for slot in deps {
-                dep_map.insert(slot.old_abs, self.psi_index.find_counterpart(slot)?);
+                if let Some(pos) = self.psi_index.find_counterpart(slot) {
+                    dep_map.insert(slot.old_abs, pos);
+                } else if let Some(key) = &slot.global_key {
+                    // A live key with the wrong hash is a real invalidation.
+                    if elab.has_global(key) {
+                        return None;
+                    }
+                    absent.push(key.clone());
+                } else {
+                    // Ask for the item that emitted the binding. Even if
+                    // it replays, the anonymous hash must match on retry.
+                    unmatched_anonymous = true;
+                    if let Some(key) = &slot.owner_hint && absent.last() != Some(key) {
+                        absent.push(key.clone());
+                    }
+                }
             }
-            Some(())
+            (!unmatched_anonymous || !absent.is_empty()).then_some(())
         })?;
         let _validate = stats::guard(Timer::DeclValidate);
         if elab.item_static_fingerprint(module, source_slice) != rec.static_fingerprint {
+            return None;
+        }
+        if !absent.is_empty() {
+            *missing = absent;
             return None;
         }
         Some((rec, dep_map))
@@ -843,6 +1106,7 @@ fn validate_record(
     psi_index: &mut PsiHashIndex,
     rec: &DeclRecord,
     deps: &[DepSlot],
+    moved: Option<&BTreeMap<usize, usize>>,
 ) -> Option<BTreeMap<usize, usize>> {
     // Shadowing declarations and ambient registry additions invalidate replay.
     if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
@@ -851,7 +1115,8 @@ fn validate_record(
     psi_index.sync(elab);
     let mut dep_map = BTreeMap::new();
     for slot in deps {
-        dep_map.insert(slot.old_abs, psi_index.find_counterpart(slot)?);
+        let preferred = moved.and_then(|positions| positions.get(&slot.old_abs)).copied().unwrap_or(slot.old_abs);
+        dep_map.insert(slot.old_abs, psi_index.find_at(slot, preferred)?);
     }
     Some(dep_map)
 }
@@ -871,7 +1136,7 @@ fn compute_dep_slots_one(
             psi_index.opaque_hash_at(old_abs)?
         };
         let global_key = elab.global_key_at(old_abs).map(str::to_string);
-        slots.push(DepSlot { old_abs, global_key, hash, observe_body });
+        slots.push(DepSlot { old_abs, global_key, owner_hint: None, hash, observe_body });
     }
     Some(slots)
 }
@@ -960,12 +1225,16 @@ fn encode_record_block(
         out.extend_from_slice(&(slots.len() as u64).to_le_bytes());
         for s in slots {
             out.extend_from_slice(&(s.old_abs as u64).to_le_bytes());
-            match &s.global_key {
-                Some(k) => {
+            match (&s.global_key, &s.owner_hint) {
+                (Some(k), _) => {
                     out.push(1);
                     put_str(out, k);
                 }
-                None => out.push(0),
+                (None, Some(owner)) => {
+                    out.push(2);
+                    put_str(out, owner);
+                }
+                (None, None) => out.push(0),
             }
             out.extend_from_slice(&s.hash);
             out.push(u8::from(s.observe_body));
@@ -1096,9 +1365,10 @@ fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<D
     let mut slots = Vec::with_capacity(n.min(1024));
     for _ in 0..n {
         let old_abs = r.size()?;
-        let global_key = match r.take(1)?[0] {
-            0 => None,
-            1 => Some(r.string()?),
+        let (global_key, owner_hint) = match r.take(1)?[0] {
+            0 => (None, None),
+            1 => (Some(r.string()?), None),
+            2 => (None, Some(r.string()?)),
             _ => return None,
         };
         let hash = r.take(32)?.try_into().ok()?;
@@ -1107,7 +1377,7 @@ fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<D
             1 => true,
             _ => return None,
         };
-        slots.push(DepSlot { old_abs, global_key, hash, observe_body });
+        slots.push(DepSlot { old_abs, global_key, owner_hint, hash, observe_body });
     }
     Some(slots)
 }
@@ -1139,6 +1409,53 @@ fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleIm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incremental_index_splits_at_the_first_interface_even_after_a_snapshot() {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut index = PsiHashIndex::new();
+        index.sync(&elab);
+        assert!(index.opaque_slots.is_empty());
+        let mut resumed = index.snapshot();
+        let src = "fn zero() -> Nat { 0 }\ninterface fn inc(n: Nat) -> Nat { Succ(n) }\nfn wrapped(n: Nat) -> Nat { inc(n) }";
+        elab.elab_modules_on_demand(&[("dep", src, LintProfile::Default)], &[0], None, false).unwrap();
+        resumed.sync(&elab);
+        let mut independent = vec![PrefixSlot::Uncomputed; elab.psi().bindings.len()];
+        let positions = (0..independent.len()).collect();
+        materialize_opaque_slots(elab.psi(), &mut independent, positions, &mut DigestMemo::default(),
+            &|at| elab.is_assumption_at(at), &|at| elab.interface_module_at(at).is_some());
+        assert_eq!(resumed.opaque_slots, independent);
+        assert_ne!(resumed.slots, independent);
+    }
+
+    #[test]
+    fn anonymous_matches_preserve_duplicate_positions_only_while_valid() {
+        let mut index = PsiHashIndex::new();
+        let full = [1; 32];
+        let opaque = [2; 32];
+        index.by_hash.insert(full, 0);
+        index.by_opaque_hash.insert(opaque, 0);
+        for anonymous in [true, true, false] {
+            index.replay_hashes.push(ReplayIdentity { full: Some(full), opaque: Some(opaque), anonymous });
+        }
+        for (observe_body, hash) in [(true, full), (false, opaque)] {
+            let mut slot = DepSlot {
+                old_abs: 1, global_key: None, owner_hint: None, hash, observe_body,
+            };
+            assert_eq!(index.find_counterpart(&slot), Some(1));
+            slot.old_abs = 0;
+            assert_eq!(index.find_at(&slot, 1), Some(1));
+            assert_eq!(index.find_at(&slot, 2), Some(0)); // named
+            assert_eq!(index.find_at(&slot, 3), Some(0)); // absent
+            slot.old_abs = 2; // now named
+            assert_eq!(index.find_counterpart(&slot), Some(0));
+            slot.old_abs = 3; // gone
+            assert_eq!(index.find_counterpart(&slot), Some(0));
+            slot.old_abs = 1;
+            slot.hash = [3; 32];
+            assert_eq!(index.find_counterpart(&slot), None);
+        }
+    }
 
     const M_NAT: &str = r#"
 import m_list;

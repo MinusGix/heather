@@ -1,0 +1,58 @@
+// Resolve each routine independently. Already explicit routines keep the
+// original ids. A mixed routine assigns separate slots before execution.
+// Both layouts use the same scalar control flow and call-depth calculation.
+import bytes_level_views;
+import bytes_level_words;
+import bytes_level_words_peak;
+import bytes_level_packed;
+import bytes_level_widths;
+import bytes_level_slots;
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bool;
+import list;
+import nat_map::{shared};
+
+record ScalarRoutine {
+    invoke: Blocks → Calls() → Nat → List<Value> → Heap → Io → Ran<Answer>,
+    depth: Blocks → Calls() → Peaks() → Nat → List<Value> → Heap → Io → Nat,
+}
+
+fn prepare_frame<L, C>(ops: ScalarOps<L, C>, r: Routine) → ScalarRoutine {
+    ScalarRoutine(scalar_call(ops, r), scalar_call_peak(ops, r))
+}
+
+fn resolve_using(planner: Routine → SlotPlan, r: Routine) → ScalarRoutine {
+    match r.packable(r.widths()) {
+        True => prepare_frame(direct_words(), r),
+        False => shared(planner(r), λ plan => prepare_frame(slot_ops(plan), r)),
+    }
+}
+
+fn Routine::resolve(self r: Routine) → ScalarRoutine { resolve_using(Routine::slot_plan, r) }
+
+record ScalarProgram { routines: List<ScalarRoutine> }
+
+fn Program::resolve(self p: Program) → ScalarProgram { ScalarProgram(p.routines.map(Routine::resolve)) }
+
+fn ScalarProgram::run_words(self p: ScalarProgram, blocks: Blocks, fuel: Nat) → Calls() {
+    match fuel {
+        Zero => λ _ _ _ io => Going(io),
+        Succ(n) => λ f xs m io => match p.routines.nth(f) {
+            None => Stuck(io),
+            Some(r) => r.invoke(blocks, p.run_words(blocks, n), n, xs, m, io),
+        },
+    }
+}
+
+fn ScalarProgram::run_word_peak(self p: ScalarProgram, blocks: Blocks, fuel: Nat) → Peaks() {
+    match fuel {
+        Zero => λ _ _ _ _ => 0,
+        Succ(n) => λ f xs m io => match p.routines.nth(f) {
+            None => 0,
+            Some(r) => r.depth(blocks, p.run_words(blocks, n), p.run_word_peak(blocks, n), n, xs, m, io),
+        },
+    }
+}

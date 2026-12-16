@@ -21,7 +21,7 @@ import nat;
 fn parameters() → List<Typed> { [ref_id(0), word_id(1), word_id(2)] }
 
 fn store(index: Nat) → Routine {
-    let put = Leaf([Offset(4, 0, index), Store(1, 64, 4, 2)]);
+    let put = Leaf([Offset(4, 0, index), Store(1, 4, 2)]);
     Routine(parameters(), Seq(Leaf([Compute(UnsignedLessThan(64, 3, 2, 1))]), Branch(3, put, Leaf([]))), [word_id(2)])
 }
 
@@ -48,9 +48,10 @@ theorem writer_returns(now: Buffers(), io: Io, length, index: u64, size: length.
     let checked = guarded_calls(counted_policy(), counted_policy_sound(), p, writable(), io, 2, writer_caller());
     let caller = Routine(parameters(), Body::Call(0, parameters(), [word_id(3)]), [word_id(3)]);
     let done = checked(1, trivial, caller, refl, GuardSpace::whole(now), [Ref(Loc(0, 0)), Word(length), Word(index)], 0,
-        ⟨refl, ⟨⟨size, small⟩, ⟨trivial, trivial⟩⟩⟩, now, ⟨λ _ => refl, ⟨refl, λ _ => refl⟩⟩);
-    guard_result_single(writable(), now, io, run(p, writable(), guard_fuel(2), 1,
-        [Ref(Loc(0, 0)), Word(length), Word(index)], Heap::of(now), io), done)
+        ⟨refl, ⟨⟨size, small⟩, ⟨trivial, trivial⟩⟩⟩, now, ⟨⟨λ _ => refl, ⟨refl, λ _ => refl⟩⟩, λ _ write => write⟩);
+    let args: List<Value> = [Ref(Loc(0, 0)), Word(length), Word(index)];
+    j(sym(run_eq_views(p, writable(), guard_fuel(2), 1, args, Heap::of(now), io)), λ result _ => GuardAnswer(writable(), now, io, result),
+        guard_result_single(writable(), now, io, run_views(p, writable(), guard_fuel(2), 1, args, Heap::of(now), io), done))
 }
 
 // Every result must have a destination of the correct kind, including

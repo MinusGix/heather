@@ -96,7 +96,7 @@ fn fill_next(i: FillIds) → List<Typed> {
 
 fn fill_stores(i: FillIds, w: StosWidth) → List<Instr> {
     let copy_src = if i.copy_from_limit { i.limit } else { i.copy };
-    [Compute(ShiftLeft(64, i.shift, i.index, w.shift())), Offset(i.address, i.base, i.shift), Store(w.size(), 64, i.address, i.value),
+    [Compute(ShiftLeft(64, i.shift, i.index, w.shift())), Offset(i.address, i.base, i.shift), Store(w.size(), i.address, i.value),
         Compute(Const(64, i.zero, 0)), Offset(i.next_base, i.base, i.zero), Compute(Move(64, i.next_copy, copy_src))]
 }
 
@@ -590,7 +590,7 @@ fn fill_try(body: Body, spare: Nat, file: File, seed: Nat, merged: Bool, inputs,
     stores, add: List<Instr>) → Option<FillMatch(body, spare, file)> {
     let ids = fill_ids(seed, merged, inputs, params, outputs, leave, test, stores, add);
     let width: Option<StosWidth> = stores.nth(2).and_then(λ (instr: Instr) => match instr {
-        Store(bytes, _, _, _) => if bytes.same(4) { Some(StosD) } else { bytes.same(8).then(Some(StosQ)) },
+        Store(bytes, _, _) => if bytes.same(4) { Some(StosD) } else { bytes.same(8).then(Some(StosQ)) },
         _ => None,
     });
     match width { None => None, Some(w) => fill_match(body, spare, file, ids, w) }

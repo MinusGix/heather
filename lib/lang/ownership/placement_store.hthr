@@ -337,7 +337,7 @@ theorem write_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
 theorem store_runs(blocks: Blocks, c1: Config, hb: x86_64_memory_contract::Heap, mem: c1.memory = hb, place, val, size, ib, off: Nat,
     here: c1.locals.refs(place) = Some(x86_64_memory_contract::Loc(ib, off)), wr: blocks.written(ib) = True, np: Heap::NoPointerIn(hb, ib),
     inside: off + size <= hb.bytes(ib).len(), ylen: (low_bytes(size, c1.locals.word(val))).len() = size):
-    run_instrs(blocks, [bytes_level::Store(size, 64, place, val)], c1) =
+    run_instrs(blocks, [bytes_level::Store(size, place, val)], c1) =
         Some(Config(c1.locals, hb.placed(x86_64_memory_contract::Loc(ib, off), Piece::plain(low_bytes(size, c1.locals.word(val)))), c1.io))
 {
     let ys = low_bytes(size, c1.locals.word(val));
@@ -350,7 +350,7 @@ theorem store_runs(blocks: Blocks, c1: Config, hb: x86_64_memory_contract::Heap,
         j(sym(andt), λ b _ => (match b as λ _ => Option<x86_64_memory_contract::Heap> { False => None, True => Some(hb.placed(loc, Piece::plain(ys))) }) = Some(hb.placed(loc, Piece::plain(ys))), refl);
     let pt1: (c1.memory.put(blocks.written, loc, Piece::plain(ys)) = Some(hb.placed(loc, Piece::plain(ys)))) =
         j(sym(mem), λ x _ => x.put(blocks.written, loc, Piece::plain(ys)) = Some(hb.placed(loc, Piece::plain(ys))), pt);
-    let step: ((bytes_level::Store(size, 64, place, val)).step(blocks, c1) = Some(Config(c1.locals, hb.placed(loc, Piece::plain(ys)), c1.io))) =
+    let step: ((bytes_level::Store(size, place, val)).step(blocks, c1) = Some(Config(c1.locals, hb.placed(loc, Piece::plain(ys)), c1.io))) =
         trans(cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.and_then(λ (lc: x86_64_memory_contract::Loc) =>
                 c1.memory.put(blocks.written, lc, Piece::plain(ys)).and_then(λ (mm: x86_64_memory_contract::Heap) => Some(Config(c1.locals, mm, c1.io)))), here),
             cong_fn(λ (q: Option<x86_64_memory_contract::Heap>) => q.and_then(λ (mm: x86_64_memory_contract::Heap) => Some(Config(c1.locals, mm, c1.io))), pt1));
@@ -361,7 +361,7 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
     s0: Stmt, p: body::Place, x: Var, runs: RunsWrite(tys, strs, fns, call, s0, p, x), st0: steps::Step, rest: List<steps::Step>, hs: p.steps = Cons(st0, rest),
     e: PEnv, next: Nat, sv: PSlot, gv: e.get(x) = Some(sv), tv: Typed, wv: sv.word() = Some(tv), at: Walk, got: e.locate(tys, strs, p, next) = Some(at),
     size: Nat, sized: at.code.word_size() = Some(size), same: sv.code.same(at.code) = True):
-    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next))
+    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next))
 {
     λ act inj m c rel => {
         let isx = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv, tv, wv);
@@ -375,7 +375,7 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
         let pre = λ (k: Mach(tys) → level2::Ran(tys)) => trans(runs(act, m, k, refx), trans(write_run_is(tys, strs, act, m, p, x, k),
             cong_fn(λ (q: Option<Dyn(tys)>) => wr_after(tys, strs, act, m, p, k, q), va)));
         let G = Halts(tys, strs, fns, call, act, s0, m) ∨ Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s0, m, m2) ∧
-            Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)], c) = Some(c2)) ∧
+            Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs ++ [bytes_level::Store(size, at.place, tv.id)], c) = Some(c2)) ∧
                 StepTo(tys, strs, blocks, act, inj, m, c, next, e, at.next, inj, m2, c2)));
         (match hmp: Mach::place(tys, strs, m, p) as λ _ => G {
             None => Inl(halts_stuck(tys, strs, fns, call, act, s0, m, λ k => trans(pre(k), write_stuck(tys, strs, act, m, p, dx, k, hmp)))),
@@ -424,9 +424,9 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                         let srun = store_runs(blocks, c1, c.memory, wa.memory, at.place, tv.id, size, inj(rf.b), wa.off, wa.place, wrt, np, omega(offr, rin), ylen1);
                         let hb2 = c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), wa.off), Piece::plain(ys));
                         let c2 = Config(c1.locals, hb2, c1.io);
-                        let srun2: (run_instrs(blocks, [bytes_level::Store(size, 64, at.place, tv.id)], c1) = Some(c2)) =
+                        let srun2: (run_instrs(blocks, [bytes_level::Store(size, at.place, tv.id)], c1) = Some(c2)) =
                             trans(srun, cong_fn(λ (y: BitVec(64)) => Some(Config(c1.locals, c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), wa.off), Piece::plain(low_bytes(size, y))), c1.io)), wordv));
-                        let run2 = run_then(blocks, at.instrs, [bytes_level::Store(size, 64, at.place, tv.id)], c, c1, c2, wa.run, srun2);
+                        let run2 = run_then(blocks, at.instrs, [bytes_level::Store(size, at.place, tv.id)], c, c1, c2, wa.run, srun2);
                         let inj2 = injects_store(tys, strs, inj, m.heap, c.memory, rel.injects, rf.b, o, pr.obj, nw, r, ys, omega(rin, ylen), encn);
                         let inj3: HeapInjects(tys, strs, inj, run::Heap::store(tys, m.heap, rf.b, nw), hb2) =
                             j(sym(offr), λ q _ => HeapInjects(tys, strs, inj, run::Heap::store(tys, m.heap, rf.b, nw), c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), q), Piece::plain(ys))), inj2);
@@ -473,7 +473,7 @@ fn ww_nil3(e: PEnv, sv: PSlot, l, next: Nat, sr: PSlot) → Option<SOut> { match
 fn ww_nil2(e: PEnv, sv: PSlot, l: Nat, p: body::Place, next: Nat) → Option<SOut> { match e.get(p.root) { None => None, Some(sr) => ww_nil3(e, sv, l, next, sr) } }
 fn ww_nil(e: PEnv, sv: PSlot, p: body::Place, next: Nat) → Option<SOut> { match e.level(p.root) { None => None, Some(l) => ww_nil2(e, sv, l, p, next) } }
 fn ww_cons3(e: PEnv, sv: PSlot, tv: Typed, at: Walk, size: Nat) → Option<SOut> {
-    match sv.code.same(at.code) { False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next)) }
+    match sv.code.same(at.code) { False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next)) }
 }
 fn ww_cons2(e: PEnv, sv: PSlot, tv: Typed, at: Walk) → Option<SOut> { match at.code.word_size() { None => None, Some(size) => ww_cons3(e, sv, tv, at, size) } }
 fn ww_cons(tys: Nat → Type, strs: Strs(tys), e: PEnv, sv: PSlot, tv: Typed, p: body::Place, next: Nat) → Option<SOut> {
@@ -507,9 +507,9 @@ theorem write_word_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                 Some(at) => (match hz: at.code.word_size() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(size) => ww_cons3(e, sv, tv, at, size) }) = Some(o) → G {
                     None => λ never => absurd(never),
                     Some(size) => (match same: sv.code.same(at.code) as λ q => (match q as λ _ => Option<SOut> {
-                            False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next)) }) = Some(o) → G {
+                            False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next)) }) = Some(o) → G {
                         False => λ never => absurd(never),
-                        True => λ oe => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next), o, oe),
+                        True => λ oe => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next), o, oe),
                             λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o2),
                             write_cons_goal(tys, strs, sl, laid, fns, call, blocks, s0, p, x, runs, st0, rest, hs, e, next, sv, gv, tv, wv, at, got, size, hz, same)),
                     }),

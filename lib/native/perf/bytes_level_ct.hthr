@@ -148,14 +148,14 @@ fn Instr::step_leaked(
                 node_leak_events(node, c.locals.words)
             )),
         },
-        Load(bytes, _, output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+        Load(bytes, output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
             c.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
                 Some(Pair(
                     Config(c.locals.set_word(output, word_value(x)), c.memory, c.io),
                     [LeakLoad(loc_addr(layout, loc), bytes)]
                 )))),
-        Store(bytes, view, place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
-            c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+        Store(bytes, place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))
                 .and_then(λ (m: Heap) =>
                     Some(Pair(Config(c.locals, m, c.io), [LeakStore(loc_addr(layout, loc), bytes)])))),
         LoadRef(output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
@@ -381,7 +381,7 @@ theorem instr_step_leaked_erases(instr: Instr, layout: BlockLayout(), blocks: Bl
 {
     match instr {
         Compute(node) => match node.pure() && node.defined(c.locals.words) { False => refl, True => refl },
-        Load(bytes, _, output, place) =>
+        Load(bytes, output, place) =>
             opt_leak_erase_and_then(c.locals.refs(place),
                 λ loc => c.memory.load(loc, bytes).and_then(λ x => Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [LeakLoad(loc_addr(layout, loc), bytes)]))),
                 λ loc => c.memory.load(loc, bytes).and_then(λ x => Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io))),
@@ -389,11 +389,11 @@ theorem instr_step_leaked_erases(instr: Instr, layout: BlockLayout(), blocks: Bl
                     λ x => Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [LeakLoad(loc_addr(layout, loc), bytes)])),
                     λ x => Some(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io)),
                     λ _ => refl)),
-        Store(bytes, view, place, value) =>
+        Store(bytes, place, value) =>
             opt_leak_erase_and_then(c.locals.refs(place),
-                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [LeakStore(loc_addr(layout, loc), bytes)]))),
-                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ m => Some(Config(c.locals, m, c.io))),
-                λ loc => opt_leak_erase_and_then(c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))).and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [LeakStore(loc_addr(layout, loc), bytes)]))),
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))).and_then(λ m => Some(Config(c.locals, m, c.io))),
+                λ loc => opt_leak_erase_and_then(c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))),
                     λ m => Some(Pair(Config(c.locals, m, c.io), [LeakStore(loc_addr(layout, loc), bytes)])),
                     λ m => Some(Config(c.locals, m, c.io)),
                     λ _ => refl)),
@@ -703,7 +703,8 @@ theorem run_leaked_erases(p: Program, layout: BlockLayout(), blocks: Blocks, fue
     ran_leak_erase(run_leaked(p, layout, blocks, fuel, f, args, heap, io)) =
     run(p, blocks, fuel, f, args, heap, io)
 {
-    program_calls_leaked_erases(p.routines, layout, blocks, fuel, f, args, heap, io)
+    trans(program_calls_leaked_erases(p.routines, layout, blocks, fuel, f, args, heap, io),
+        sym(run_eq_views(p, blocks, fuel, f, args, heap, io)))
 }
 
 // ===========================================================================
@@ -908,11 +909,11 @@ fn ct_check_node(env: TaintEnv, node: Node) → Option<TaintEnv> {
 fn ct_check_instr(env: TaintEnv, instr: Instr) → Option<TaintEnv> {
     match instr {
         Compute(node) => ct_check_node(env, node),
-        Load(_, _, output, place) => match env.ref_taint(place) {
+        Load(_, output, place) => match env.ref_taint(place) {
             Public => Some(env.set_word(output, Secret)),
             Secret => None,
         },
-        Store(_, _, place, _) => match env.ref_taint(place) {
+        Store(_, place, _) => match env.ref_taint(place) {
             Public => Some(env),
             Secret => None,
         },
@@ -981,8 +982,8 @@ fn node_writes_word(node: Node, id: Nat) → Bool {
 fn instr_writes_word(instr: Instr, id: Nat) → Bool {
     match instr {
         Compute(node) => node_writes_word(node, id),
-        Load(_, _, out, _) => out.same(id),
-        Store(_, _, _, _) => False,
+        Load(_, out, _) => out.same(id),
+        Store(_, _, _) => False,
         LoadRef(_, _) => False,
         StoreRef(_, _) => False,
         Offset(_, _, _) => False,
@@ -1818,7 +1819,7 @@ theorem instr_ct_sound(instr: Instr, layout: BlockLayout(), blocks: Blocks,
                 },
             },
         },
-        Load(bytes, _, output, place) => match hp: env.ref_taint(place) {
+        Load(bytes, output, place) => match hp: env.ref_taint(place) {
             Secret => absurd(hchk),
             Public => {
                 let eo = Option::some_inj(env.set_word(output, Secret), env_out, hchk);
@@ -1851,18 +1852,18 @@ theorem instr_ct_sound(instr: Instr, layout: BlockLayout(), blocks: Blocks,
                 }
             },
         },
-        Store(bytes, view, place, value) => match hp: env.ref_taint(place) {
+        Store(bytes, place, value) => match hp: env.ref_taint(place) {
             Secret => absurd(hchk),
             Public => {
                 let eo = Option::some_inj(env, env_out, hchk);
                 let ref_eq = env_agrees_ref_pub(env, c1.locals, c2.locals, hag, place, hp);
                 match r1: c1.locals.refs(place) {
                     None => absurd(hs1),
-                    Some(loc1) => match m1: c1.memory.put(blocks.written, loc1, Piece::plain(low_bytes(bytes, c1.locals.view(view, value)))) {
+                    Some(loc1) => match m1: c1.memory.put(blocks.written, loc1, Piece::plain(low_bytes(bytes, c1.locals.word(value)))) {
                         None => absurd(hs1),
                         Some(heap1) => match r2: c2.locals.refs(place) {
                             None => absurd(hs2),
-                            Some(loc2) => match m2: c2.memory.put(blocks.written, loc2, Piece::plain(low_bytes(bytes, c2.locals.view(view, value)))) {
+                            Some(loc2) => match m2: c2.memory.put(blocks.written, loc2, Piece::plain(low_bytes(bytes, c2.locals.word(value)))) {
                                 None => absurd(hs2),
                                 Some(heap2) => {
                                     let loc_eq = Option::some_inj(loc1, loc2, trans(sym(r1), trans(ref_eq, r2)));
@@ -1872,8 +1873,8 @@ theorem instr_ct_sound(instr: Instr, layout: BlockLayout(), blocks: Blocks,
                                     let e_t1 = cong_fn(λ p => p.snd, p1);
                                     let e_c2 = cong_fn(λ p => p.fst, p2);
                                     let e_t2 = cong_fn(λ p => p.snd, p2);
-                                    let b1 = heap_put_blocks_len(c1.memory, heap1, blocks.written, loc1, Piece::plain(low_bytes(bytes, c1.locals.view(view, value))), m1);
-                                    let b2 = heap_put_blocks_len(c2.memory, heap2, blocks.written, loc2, Piece::plain(low_bytes(bytes, c2.locals.view(view, value))), m2);
+                                    let b1 = heap_put_blocks_len(c1.memory, heap1, blocks.written, loc1, Piece::plain(low_bytes(bytes, c1.locals.word(value))), m1);
+                                    let b2 = heap_put_blocks_len(c2.memory, heap2, blocks.written, loc2, Piece::plain(low_bytes(bytes, c2.locals.word(value))), m2);
                                     And(trans(sym(e_t1), trans(cong_fn<Loc, List<LeakEvent>>(λ l => leak1(LeakStore(loc_addr(layout, l), bytes)), loc_eq), e_t2)),
                                         And(rewrite(sym(eo), sym(e_c1), sym(e_c2), hag),
                                             rewrite(sym(e_c1), sym(e_c2), trans(b1, trans(hbl, sym(b2))))))
@@ -2202,7 +2203,7 @@ theorem instr_preserves_word(instr: Instr, layout: BlockLayout(), blocks: Blocks
                 rewrite(sym(ec), node_preserves_word(node, id, nw, c.locals.words, w))
             },
         },
-        Load(bytes, _, output, _) => match Option::and_then_split(hs) {
+        Load(bytes, output, _) => match Option::and_then_split(hs) {
             Exists(loc, hloc) => match Option::and_then_split(hloc.right) {
                 Exists(x, hx) => {
                     let p = Option::some_inj(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), leak1(LeakLoad(loc_addr(layout, loc), bytes))), Pair(after, tr), hx.right);
@@ -2211,7 +2212,7 @@ theorem instr_preserves_word(instr: Instr, layout: BlockLayout(), blocks: Blocks
                 },
             },
         },
-        Store(bytes, _, _, _) => match Option::and_then_split(hs) {
+        Store(bytes, _, _) => match Option::and_then_split(hs) {
             Exists(loc, hloc) => match Option::and_then_split(hloc.right) {
                 Exists(m, hm) => {
                     let p = Option::some_inj(Pair(Config(c.locals, m, c.io), leak1(LeakStore(loc_addr(layout, loc), bytes))), Pair(after, tr), hm.right);

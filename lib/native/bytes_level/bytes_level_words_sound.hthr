@@ -1,7 +1,6 @@
-// Execution over one word per id agrees with bytes_level on all checked
-// reads. The relation is heterogeneous because only the old evaluator
-// can keep unrelated values at two widths of a local.
-import bytes_level::{run, loop_run};
+// Relate each scalar layout to the reference observations at checked
+// widths. Both layouts use the same control flow and call proof.
+import bytes_level_views::{loop_run};
 import bytes_level_agree;
 import bytes_level_packed;
 import bytes_level_renames;
@@ -172,10 +171,10 @@ theorem Instr::memory_keeps(self i: Instr, blocks: Blocks, c: Config, h: Canonic
     match i { Compute(_) => True, _ => Keeps(canonical_config, i.step(blocks, c)) } {
     match i {
         Compute(_) => trivial,
-        Load(bytes, _, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+        Load(bytes, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
                 keeps_then(canonical_config, c.memory.load(loc, bytes), λ x => canonical_put(c.locals, h, out, x))),
-        Store(bytes, v, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(v, id)))), λ _ => h)),
+        Store(bytes, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
+                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(id)))), λ _ => h)),
         LoadRef(_, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.memory.load_ref(loc), λ _ => h)),
         StoreRef(place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.locals.refs(id), λ target =>
                 keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => h))),
@@ -282,11 +281,29 @@ theorem sys_matches(live: Live, a, b: Ran<Config>, h: RanRelated(config_agree(li
     })(h, kept)
 }
 
-// A turn reads the branch bits again after the pass. It can select
-// different lists of ids, so the check must cover every arm.
-fn WordSteps(live: Live, step: Nat → Config → Ran<Config>, next: Nat → WordConfig → Ran<WordConfig>) → Type {
-    (n: Nat) → (a: Config) → (b: WordConfig) → ConfigAgree(live, a, b.views()) →
-        Together(matches_config(live), step(n, a), next(n, b))
+// A layout supplies the leaf and binding laws. All layouts share the
+// same control flow proof, including the back edge and short calls.
+fn frame_match<L, C>(ops: ScalarOps<L, C>, live: Live) → Config → C → Type {
+    λ a b => ConfigAgree(live, a, ops.observe(b))
+}
+
+record FrameLaw<L, C>(ops: ScalarOps<L, C>, live: Live, check: LayoutCheck) {
+    locals: Locals → L → Type,
+    enter: (ids: List<Typed>) → (xs: List<Value>) →
+        Both(locals, bind_values(ids, xs, Locals::empty()), ops.bind(ops.empty, ids, xs)),
+    start: (x: Locals) → (y: L) → (m: Heap) → (io: Io) → locals(x, y) →
+        ConfigAgree(live, Config(x, m, io), ops.observe(ops.make(y, m, io))),
+    returned: (a: Locals) → (b: C) → LocalsAgree(live, a, ops.observe(b).locals) → (ids: List<Typed>) → (xs: List<Value>) → (m: Heap) → (io: Io) →
+        Together(frame_match(ops, live), Ran::of(bind_values(ids, xs, a), io).then(λ l => Done(Config(l, m, io))),
+            Ran::of(ops.bind(ops.get(b), ids, xs), io).then(λ l => Done(ops.make(l, m, io)))),
+    leaf: (xs: List<Instr>) → check.leaf(xs) = True → (blocks: Blocks) → (a: Config) → (b: C) → ConfigAgree(live, a, ops.observe(b)) →
+        Both(frame_match(ops, live), run_instrs(blocks, xs, a), ops.leaf(blocks, xs, b)),
+    system: (call: SysCall) → live.covers(call.demands()) = True → (blocks: Blocks) → (a: Config) → (b: C) → ConfigAgree(live, a, ops.observe(b)) →
+        Together(frame_match(ops, live), call.run(blocks, a), ops.system(call, blocks, b)),
+}
+fn WordSteps<L, C>(ops: ScalarOps<L, C>, live: Live, step: Nat → Config → Ran<Config>, next: Nat → C → Ran<C>) → Type {
+    (n: Nat) → (a: Config) → (b: C) → ConfigAgree(live, a, ops.observe(b)) →
+        Together(frame_match(ops, live), step(n, a), next(n, b))
 }
 
 theorem of_equal<A, B>({a, b: Option<A>}, h: b = a, {io, io2: Io}, same: io2 = io, {k, l: A → Ran<B>},
@@ -297,33 +314,35 @@ theorem of_equal<A, B>({a, b: Option<A>}, h: b = a, {io, io2: Io}, same: io2 = i
     })
 }
 
-theorem pass_matches(live: Live, step: Nat → Config → Ran<Config>, next: Nat → WordConfig → Ran<WordConfig>, steps: WordSteps(live, step, next),
+// A turn reads the branch bits again after the pass. It can select
+// different lists of ids, so the check must cover every arm.
+theorem pass_matches<L, C>(ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check), step: Nat → Config → Ran<Config>, next: Nat → C → Ran<C>, steps: WordSteps(ops, live, step, next),
     params: List<Typed>, inner: Body, turns: live.covers(inner.turn_views()) = True, fuel: Nat,
     later, later2: List<Value> → Heap → Io → Ran<Ended>,
     ih: (xs: List<Value>) → (m: Heap) → (io: Io) → later2(xs, m, io) = later(xs, m, io), state: List<Value>, m: Heap, io: Io):
-    word_pass(next, params, inner, fuel, later2, state, m, io) =
+    scalar_pass(ops, next, params, inner, fuel, later2, state, m, io) =
         loop_pass(step, params, λ w => inner.turn(w), fuel, later, state, m, io) {
-    together_finish(matches_locals(live), together_of(matches_locals(live),
-        bind_matches(live, params, state, Locals::empty(), WordLocals::empty(), empty_matches(live)), refl),
-        λ x y h => together_finish(matches_config(live), steps(fuel, Config(x, m, io), WordConfig(y, m, io), ConfigAgree(h, refl, refl)),
-            λ a b agree => of_equal(inner.turn_agrees(live, a.locals, b.locals.views(), agree.locals, turns), agree.io, λ t at =>
-                of_equal(read_values_agree(live, t.ids, a.locals, b.locals.views(), agree.locals, inner.turn_covered(live, a.locals.words, t, at, turns)),
+    together_finish(law.locals, together_of(law.locals,
+        law.enter(params, state), refl),
+        λ x y h => together_finish(frame_match(ops, live), steps(fuel, Config(x, m, io), ops.make(y, m, io), law.start(x, y, m, io, h)),
+            λ a b agree => of_equal(inner.turn_agrees(live, a.locals, ops.observe(b).locals, agree.locals, turns), agree.io, λ t at =>
+                of_equal(read_values_agree(live, t.ids, a.locals, ops.observe(b).locals, agree.locals, inner.turn_covered(live, a.locals.words, t, at, turns)),
                     agree.io, λ more _ => {
-                        let mem: (b.memory = a.memory) = agree.memory;
-                        let world: (b.io = a.io) = agree.io;
+                        let mem: (ops.observe(b).memory = a.memory) = agree.memory;
+                        let world: (ops.observe(b).io = a.io) = agree.io;
                         rewrite(mem, world, match t.again { True => ih(more, a.memory, a.io), False => refl })
                     }))))
 }
 
-theorem later_matches(live: Live, step: Nat → Config → Ran<Config>, next: Nat → WordConfig → Ran<WordConfig>, steps: WordSteps(live, step, next),
+theorem later_matches<L, C>(ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check), step: Nat → Config → Ran<Config>, next: Nat → C → Ran<C>, steps: WordSteps(ops, live, step, next),
     params: List<Typed>, inner: Body, turns: live.covers(inner.turn_views()) = True, fuel: Nat):
-    (xs: List<Value>) → (m: Heap) → (io: Io) → word_later(next, params, inner, fuel, xs, m, io) =
+    (xs: List<Value>) → (m: Heap) → (io: Io) → scalar_later(ops, next, params, inner, fuel, xs, m, io) =
         loop_later(step, params, λ w => inner.turn(w), fuel, xs, m, io) {
     match fuel {
         Zero => λ _ _ _ => refl,
-        Succ(rest) => λ xs m io => pass_matches(live, step, next, steps, params, inner, turns, rest,
-            loop_later(step, params, λ w => inner.turn(w), rest), word_later(next, params, inner, rest),
-            later_matches(live, step, next, steps, params, inner, turns, rest), xs, m, io),
+        Succ(rest) => λ xs m io => pass_matches(ops, live, check, law, step, next, steps, params, inner, turns, rest,
+            loop_later(step, params, λ w => inner.turn(w), rest), scalar_later(ops, next, params, inner, rest),
+            later_matches(ops, live, check, law, step, next, steps, params, inner, turns, rest), xs, m, io),
     }
 }
 
@@ -339,83 +358,99 @@ theorem bind_result(live: Live, a: Locals, b: WordLocals, h: LocalsAgree(live, a
         together_of(matches_locals(live), bind_matches(live, ids, xs, a, b, h), refl), λ x y rel => ConfigAgree(rel, refl, refl))
 }
 
-theorem Body::words_match(self body: Body, live: Live, blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2)):
-    body.packable(live) = True → WordSteps(live, λ n a => body.run(blocks, calls, n, a), λ n b => body.word_run(blocks, calls2, n, b)) {
+theorem direct_law(live: Live): FrameLaw<WordLocals, WordConfig>(direct_words(), live, direct_check(live)) {
+    FrameLaw(matches_locals(live),
+        λ ids xs => bind_matches(live, ids, xs, Locals::empty(), WordLocals::empty(), empty_matches(live)),
+        λ x y m io h => ConfigAgree(h, refl, refl),
+        λ a b h => bind_result(live, a, b.locals, h),
+        λ xs ok blocks => instrs_match(live, blocks, xs, ok),
+        λ call covered blocks a b h => {
+            let same = ConfigAgree::at(λ c => RanRelated(config_agree(live), call.run(blocks, a), call.run(blocks, c)), h,
+                call.run_agrees_at(live, blocks, a, b.locals.views(), h.locals, covered));
+            sys_matches(live, call.run(blocks, a), call.run(blocks, b.views()), same, sys_kept(call, blocks, b.views(), λ _ _ => refl))
+        })
+}
+
+theorem Body::frame_steps<L, C>(self body: Body, ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check), blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2)):
+    body.fits_layout(live, check) = True → WordSteps(ops, live, λ n a => body.run(blocks, calls, n, a), λ n b => scalar_run(ops, body, blocks, calls2, n, b)) {
     match body {
-        Leaf(xs) => λ ok _ a b h => together_of(matches_config(live), instrs_match(live, blocks, xs, ok, a, b, h), h.io),
+        Leaf(xs) => λ ok _ a b h => together_of(frame_match(ops, live), law.leaf(xs, ok, blocks, a, b, h), h.io),
         Seq(first, rest) => λ ok n a b h => {
             let parts = Bool::and_true_split(ok);
-            together_then(matches_config(live), matches_config(live),
-                first.words_match(live, blocks, calls, calls2, called, parts.left, n, a, b, h),
-                λ x y rel => rest.words_match(live, blocks, calls, calls2, called, parts.right, n, x, y, rel))
+            together_then(frame_match(ops, live), frame_match(ops, live),
+                first.frame_steps(ops, live, check, law, blocks, calls, calls2, called, parts.left, n, a, b, h),
+                λ x y rel => rest.frame_steps(ops, live, check, law, blocks, calls, calls2, called, parts.right, n, x, y, rel))
         },
         Branch(k, yes, no) => λ ok n a b h => {
             let test = Bool::and_true_split(ok);
             let arms = Bool::and_true_split(test.right);
-            let bit: (b.locals.views().words(1, k) = a.locals.words(1, k)) = h.locals.words(1, k, test.left);
-            let result: Together(matches_config(live),
+            let bit: (ops.observe(b).locals.words(1, k) = a.locals.words(1, k)) = h.locals.words(1, k, test.left);
+            let result: Together(frame_match(ops, live),
                     match a.locals.words(1, k).head_bit() { True => yes.run(blocks, calls, n, a), False => no.run(blocks, calls, n, a) },
-                    match b.locals.views().words(1, k).head_bit() { True => yes.word_run(blocks, calls2, n, b), False => no.word_run(blocks, calls2, n, b) }) =
+                    match ops.observe(b).locals.words(1, k).head_bit() { True => scalar_run(ops, yes, blocks, calls2, n, b), False => scalar_run(ops, no, blocks, calls2, n, b) }) =
                 rewrite(bit, match a.locals.words(1, k).head_bit() {
-                    True => yes.words_match(live, blocks, calls, calls2, called, arms.left, n, a, b, h),
-                    False => no.words_match(live, blocks, calls, calls2, called, arms.right, n, a, b, h),
+                    True => yes.frame_steps(ops, live, check, law, blocks, calls, calls2, called, arms.left, n, a, b, h),
+                    False => no.frame_steps(ops, live, check, law, blocks, calls, calls2, called, arms.right, n, a, b, h),
                 });
             result
         },
         Call(f, args, results) => λ ok n a b h => {
-            let mem: (b.memory = a.memory) = h.memory;
-            let world: (b.io = a.io) = h.io;
-            let read = read_values_agree(live, args, a.locals, b.locals.views(), h.locals, Bool::and_true_split(ok).left);
-            let start: (Ran::of(read_values(args, b.locals.views()), b.io) = Ran::of(read_values(args, a.locals), a.io)) = rewrite(read, world, refl);
-            together_eq(matches_config(live), start, λ xs => {
-                let same: (calls2(f, xs, b.memory, b.io) = calls(f, xs, a.memory, a.io)) = rewrite(mem, world, called(f, xs, a.memory, a.io));
-                together_eq(matches_config(live), same, λ ans => bind_result(live, a.locals, b.locals, h.locals, results, ans.words, ans.heap, ans.io))
+            let mem: (ops.observe(b).memory = a.memory) = h.memory;
+            let world: (ops.observe(b).io = a.io) = h.io;
+            let read = read_values_agree(live, args, a.locals, ops.observe(b).locals, h.locals, Bool::and_true_split(ok).left);
+            let start: (Ran::of(read_values(args, ops.observe(b).locals), ops.observe(b).io) = Ran::of(read_values(args, a.locals), a.io)) = rewrite(read, world, refl);
+            together_eq(frame_match(ops, live), start, λ xs => {
+                let same: (calls2(f, xs, ops.observe(b).memory, ops.observe(b).io) = calls(f, xs, a.memory, a.io)) = rewrite(mem, world, called(f, xs, a.memory, a.io));
+                together_eq(frame_match(ops, live), same, λ ans => law.returned(a.locals, b, h.locals, results, ans.words, ans.heap, ans.io))
             })
         },
         Loop(inputs, params, inner, outputs) => λ ok n a b h => {
             let first = Bool::and_true_split(ok);
             let body_ok = Bool::and_true_split(first.right);
             let step = λ (fuel: Nat) (c: Config) => inner.run(blocks, calls, fuel, c);
-            let next = λ (fuel: Nat) (c: WordConfig) => inner.word_run(blocks, calls2, fuel, c);
-            let steps = inner.words_match(live, blocks, calls, calls2, called, Bool::and_true_split(body_ok.right).left);
-            let mem: (b.memory = a.memory) = h.memory;
-            let world: (b.io = a.io) = h.io;
-            let read = read_values_agree(live, inputs, a.locals, b.locals.views(), h.locals, first.left);
-            let start: (Ran::of(read_values(inputs, b.locals.views()), b.io) = Ran::of(read_values(inputs, a.locals), a.io)) = rewrite(read, world, refl);
-            together_eq(matches_config(live), start, λ xs => {
-                let same: (word_pass(next, params, inner, n, word_later(next, params, inner, n), xs, b.memory, b.io) =
+            let next = λ (fuel: Nat) (c: C) => scalar_run(ops, inner, blocks, calls2, fuel, c);
+            let steps = inner.frame_steps(ops, live, check, law, blocks, calls, calls2, called, Bool::and_true_split(body_ok.right).left);
+            let mem: (ops.observe(b).memory = a.memory) = h.memory;
+            let world: (ops.observe(b).io = a.io) = h.io;
+            let read = read_values_agree(live, inputs, a.locals, ops.observe(b).locals, h.locals, first.left);
+            let start: (Ran::of(read_values(inputs, ops.observe(b).locals), ops.observe(b).io) = Ran::of(read_values(inputs, a.locals), a.io)) = rewrite(read, world, refl);
+            together_eq(frame_match(ops, live), start, λ xs => {
+                let same: (scalar_pass(ops, next, params, inner, n, scalar_later(ops, next, params, inner, n), xs, ops.observe(b).memory, ops.observe(b).io) =
                         loop_run(step, params, λ w => inner.turn(w), n, xs, a.memory, a.io)) =
-                    rewrite(mem, world, pass_matches(live, step, next, steps, params, inner, body_ok.left, n,
-                        loop_later(step, params, λ w => inner.turn(w), n), word_later(next, params, inner, n),
-                        later_matches(live, step, next, steps, params, inner, body_ok.left, n), xs, a.memory, a.io));
-                together_eq(matches_config(live), same, λ end => bind_result(live, a.locals, b.locals, h.locals, outputs, end.state, end.memory, end.io))
+                    rewrite(mem, world, pass_matches(ops, live, check, law, step, next, steps, params, inner, body_ok.left, n,
+                        loop_later(step, params, λ w => inner.turn(w), n), scalar_later(ops, next, params, inner, n),
+                        later_matches(ops, live, check, law, step, next, steps, params, inner, body_ok.left, n), xs, a.memory, a.io));
+                together_eq(frame_match(ops, live), same, λ end => law.returned(a.locals, b, h.locals, outputs, end.state, end.memory, end.io))
             })
         },
-        Sys(call) => λ ok _ a b h => {
-            let same = ConfigAgree::at(λ c => RanRelated(config_agree(live), call.run(blocks, a), call.run(blocks, c)), h,
-                call.run_agrees_at(live, blocks, a, b.locals.views(), h.locals, Bool::and_true_split(ok).left));
-            sys_matches(live, call.run(blocks, a), call.run(blocks, b.views()), same, sys_kept(call, blocks, b.views(), λ _ _ => refl))
-        },
-        Exit(id) => λ ok _ a b h => eq2(λ (x: BitVec(64)) (io: Io) => Ran::Exited<WordConfig>(x, io), h.locals.word(id, ok), h.io),
+        Sys(call) => λ ok _ a b h => law.system(call, Bool::and_true_split(ok).left, blocks, a, b, h),
+        Exit(id) => λ ok _ a b h => eq2(λ (x: BitVec(64)) (io: Io) => Ran::Exited<C>(x, io), h.locals.word(id, ok), h.io),
         Again(_) => λ _ _ _ _ h => h,
         Leave(_) => λ _ _ _ _ h => h,
     }
 }
 
+theorem Routine::frame_call<L, C>(self r: Routine, ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check),
+    outputs: live.covers(word_views(r.results)) = True, checked: r.body.fits_layout(live, check) = True, blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2),
+    n: Nat, args: List<Value>, heap: Heap, io: Io): scalar_call(ops, r, blocks, calls2, n, args, heap, io) = r.call(blocks, calls, n, args, heap, io) {
+    together_finish(law.locals, together_of(law.locals,
+        law.enter(r.parameters, args), refl),
+        λ x y h => together_finish(frame_match(ops, live),
+            r.body.frame_steps(ops, live, check, law, blocks, calls, calls2, called, checked, n, Config(x, heap, io), ops.make(y, heap, io),
+                law.start(x, y, heap, io, h)),
+            λ a b agree => of_equal(read_values_agree(live, r.results, a.locals, ops.observe(b).locals, agree.locals, outputs), agree.io,
+                λ _ _ => {
+                    let mem: (ops.observe(b).memory = a.memory) = agree.memory;
+                    let world: (ops.observe(b).io = a.io) = agree.io;
+                    rewrite(mem, world, refl)
+                })))
+}
+
 theorem Routine::words_match(self r: Routine, live: Live, checked: r.packable(live) = True, blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2),
     n: Nat, args: List<Value>, heap: Heap, io: Io): r.word_call(blocks, calls2, n, args, heap, io) = r.call(blocks, calls, n, args, heap, io) {
     let parts = Bool::and_true_split(checked);
-    together_finish(matches_locals(live), together_of(matches_locals(live),
-        bind_matches(live, r.parameters, args, Locals::empty(), WordLocals::empty(), empty_matches(live)), refl),
-        λ x y h => together_finish(matches_config(live),
-            r.body.words_match(live, blocks, calls, calls2, called, Bool::and_true_split(parts.right).left, n, Config(x, heap, io), WordConfig(y, heap, io),
-                ConfigAgree(h, refl, refl)),
-            λ a b agree => of_equal(read_values_agree(live, r.results, a.locals, b.locals.views(), agree.locals, parts.left), agree.io,
-                λ _ _ => {
-                    let mem: (b.memory = a.memory) = agree.memory;
-                    let world: (b.io = a.io) = agree.io;
-                    rewrite(mem, world, refl)
-                })))
+    r.frame_call(direct_words(), live, direct_check(live), direct_law(live), parts.left, Bool::and_true_split(parts.right).left,
+        blocks, calls, calls2, called, n, args, heap, io)
 }
 
 theorem checked_at(rs: List<Routine>): (rows: List<Live>) → can_pack_routines(rs, rows) = True → (f: Nat) →
@@ -454,6 +489,6 @@ theorem calls_match(rs: List<Routine>, rows: List<Live>, checked: can_pack_routi
 
 theorem Program::words_same(self p: Program, rows: List<Live>, checked: can_pack_routines(p.routines, rows) = True,
     blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    p.run_words_unchecked(blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    p.run_words_unchecked(blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
     calls_match(p.routines, rows, checked, blocks, fuel, f, args, heap, io)
 }

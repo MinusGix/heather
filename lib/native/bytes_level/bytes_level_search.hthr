@@ -32,6 +32,7 @@ import bitvec;
 import bitvec_resize;
 import bytes_level::{run, loop_run};
 import bytes_level_agree::{View};
+export import bytes_level_demands;
 import bytes_level_replay::{replay};
 import bytes_memory;
 import x86_64_memory_contract;
@@ -47,74 +48,6 @@ import list;
 import logic;
 import nat;
 import option;
-
-// ---------------------------------------------------------------------------
-// Views read
-
-fn views_add(views, more: List<View>) → List<View> {
-    match more {
-        Nil => views,
-        Cons(v, rest) => match views_have(views, v.width, v.id) { True => views_add(views, rest), False => views_add(Cons(v, views), rest) },
-    }
-}
-
-fn instrs_roots(instrs: List<Instr>) → List<View> { match instrs { Nil => Nil, Cons(instr, rest) => instr.demands() ++ instrs_roots(rest) } }
-
-// The views every part but a word node's answer reads.
-fn Body::roots(self body: Body) → List<View> {
-    match body {
-        Leaf(instrs) => instrs_roots(instrs),
-        Seq(first, rest) => first.roots() ++ rest.roots(),
-        Branch(condition, yes, no) => Cons(View(1, condition), yes.roots() ++ no.roots()),
-        Call(_, arguments, _) => word_views(arguments),
-        Loop(inputs, _, inner, _) => word_views(inputs) ++ inner.roots(),
-        Sys(call) => call.demands(),
-        Exit(status) => [View(64, status)],
-        Again(next) => word_views(next),
-        Leave(done) => word_views(done),
-    }
-}
-
-fn instrs_nodes(instrs: List<Instr>) → List<Node> {
-    match instrs { Nil => Nil, Cons(instr, rest) => match instr { Compute(node) => Cons(node, instrs_nodes(rest)), _ => instrs_nodes(rest) } }
-}
-
-fn Body::nodes(self body: Body) → List<Node> {
-    match body {
-        Leaf(instrs) => instrs_nodes(instrs),
-        Seq(first, rest) => first.nodes() ++ rest.nodes(),
-        Branch(_, yes, no) => yes.nodes() ++ no.nodes(),
-        Call(_, _, _) => Nil,
-        Loop(_, _, inner, _) => inner.nodes(),
-        Sys(_) => Nil,
-        Exit(_) => Nil,
-        Again(_) => Nil,
-        Leave(_) => Nil,
-    }
-}
-
-// What a node reads to answer the views of its output among `views`.
-fn node_wants(node: Node, views: List<View>) → List<View> {
-    match views {
-        Nil => Nil,
-        Cons(v, rest) => match v.id.same(node_output(node).id) { True => node_demands(node, v.width) ++ node_wants(node, rest), False => node_wants(node, rest) },
-    }
-}
-
-fn grow(nodes: List<Node>, views: List<View>) → List<View> {
-    match nodes { Nil => views, Cons(node, rest) => grow(rest, views_add(views, node_wants(node, views))) }
-}
-
-fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
-    match fuel {
-        Zero => views,
-        Succ(more) => shared(grow(nodes, views), λ next => match next.len().same(views.len()) { True => views, False => close_views(nodes, next, more) }),
-    }
-}
-
-fn routine_views(r: Routine) → List<View> {
-    shared(r.body.nodes(), λ nodes => close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8))
-}
 
 // Compare the ordered inputs to Live::indexed. Different orders may cost
 // an extra round, but a hit always gives exactly the same plan.
@@ -329,7 +262,7 @@ fn BackCopy() → Type { Nat → Nat → Bool }
 
 fn const_reusable(v: Nat) → Bool { !v.leb(4294967295) && v.leb(18446744071562067967) }
 
-fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known, back: BackCopy()) → Edit {
+fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known, back: BackCopy(), base: Nat := 0) → Edit {
     let recent = Known(known.facts.take(12), None, [], []);
     match instr {
         Compute(node) => {
@@ -354,7 +287,7 @@ fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, kno
                 _ => edit,
             }
         },
-        Load(_, _, _, _) => first_accepted(instr, table, live, known, [Drop, Forward]),
+        Load(bytes, _, _) => first_accepted(instr, table, live, known, [Drop, Forward(base + bytes)]),
         _ => Keep,
     }
 }
@@ -363,29 +296,29 @@ fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, kno
 // views are read: the replayer drops it and goes on after the later one.
 fn store_dropped(live: Live, instr: Instr, rest: List<Instr>) → Option<Overwritten> {
     match instr {
-        Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
-            (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(Some(o))),
+        Store(bytes, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
+            (instrs_closed(computes(o.nodes), live) && live.has(64, o.value)).then(Some(o))),
         _ => None,
     }
 }
 
 // (`fuel`, the leaf's length, bounds the walk: a dropped store skips ahead.)
-fn leaf_edits_fuel(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>, back: BackCopy(), fuel: Nat) → List<Edit> {
+fn leaf_edits_fuel(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>, back: BackCopy(), base, fuel: Nat) → List<Edit> {
     match fuel {
         Zero => Nil,
         Succ(more) => match instrs {
             Nil => Nil,
             Cons(instr, rest) => match store_dropped(live, instr, rest) {
-                Some(o) => Cons(DropStore, leaf_edits_fuel(table, choices, live, Known::none(), o.tail, back, more)),
-                None => Cons(choose_edit(instr, table, choices, live, known, back),
-                    leaf_edits_fuel(table, choices, live, known.after(instr), rest, back, more)),
+                Some(o) => Cons(DropStore, leaf_edits_fuel(table, choices, live, Known::none(), o.tail, back, base, more)),
+                None => Cons(choose_edit(instr, table, choices, live, known, back, base := base),
+                    leaf_edits_fuel(table, choices, live, known.after(instr), rest, back, base, more)),
             },
         },
     }
 }
 
-fn leaf_edits(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>, back: BackCopy()) → List<Edit> {
-    leaf_edits_fuel(table, choices, live, known, instrs, back, instrs.len())
+fn leaf_edits(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>, back: BackCopy(), base: Nat) → List<Edit> {
+    leaf_edits_fuel(table, choices, live, known, instrs, back, base, instrs.len())
 }
 
 // Decide at the branch, where the comparison's inputs are still known.
@@ -557,26 +490,26 @@ fn Decision::prune(self d: Decision) → Edit { match d.steps { Nil => Prune, Co
 // the head of a kept branch's entries (`head` false) is kept.
 record Planned { leaves: List<List<Edit>>, known: Known }
 
-fn Body::planned(self body: Body, table: List<Rule>, choices: Tables, live: Live, known: Known, head: Bool, back: BackCopy()) → Planned {
+fn Body::planned(self body: Body, table: List<Rule>, choices: Tables, live: Live, known: Known, head: Bool, back: BackCopy(), base: Nat) → Planned {
     match body {
-        Leaf(instrs) => Planned([leaf_edits(table, choices, live, known, instrs, back)], known.through(instrs)),
-        Seq(first, rest) => shared(first.planned(table, choices, live, known, head, back), λ p =>
-            shared(rest.planned(table, choices, live, p.known, match p.leaves { Nil => head, Cons(_, _) => True }, back), λ q =>
+        Leaf(instrs) => Planned([leaf_edits(table, choices, live, known, instrs, back, base)], known.through(instrs)),
+        Seq(first, rest) => shared(first.planned(table, choices, live, known, head, back, base), λ p =>
+            shared(rest.planned(table, choices, live, p.known, match p.leaves { Nil => head, Cons(_, _) => True }, back, base), λ q =>
                 Planned(p.leaves ++ q.leaves, q.known))),
         // A branch with a pass's leaf in an arm is kept: the loop reads its
         // bit at the pass's end (`replay_body`).
         Branch(condition, yes, no) => match (match head && !(yes.has_turns() || no.has_turns()) { False => None, True => known.decision(choices, condition) }) {
             Some(d) => match d.taken {
-                True => shared(yes.planned(table, choices, live, known, True, back), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
-                False => shared(no.planned(table, choices, live, known, True, back), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
+                True => shared(yes.planned(table, choices, live, known, True, back, base), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
+                False => shared(no.planned(table, choices, live, known, True, back, base), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
             },
-            None => shared(yes.planned(table, choices, live, known.when(condition, True), False, back), λ p =>
-                shared(no.planned(table, choices, live, known.when(condition, False), match p.leaves { Nil => False, Cons(_, _) => True }, back), λ q =>
+            None => shared(yes.planned(table, choices, live, known.when(condition, True), False, back, base), λ p =>
+                shared(no.planned(table, choices, live, known.when(condition, False), match p.leaves { Nil => False, Cons(_, _) => True }, back, base), λ q =>
                     Planned(p.leaves ++ q.leaves, p.known.meet(q.known)))),
         },
         Call(_, _, results) => Planned(Nil, known.returned(results)),
         Loop(inputs, ps, inner, outputs) => Planned(inner.planned(table, choices, live, known.header(inputs, ps, inner), head,
-            λ src out => inner.feeds_back(ps, src, out)).leaves, known.returned(outputs)),
+            λ src out => inner.feeds_back(ps, src, out), base).leaves, known.returned(outputs)),
         Sys(_) => Planned(Nil, Known::none()),
         Exit(_) => Planned(Nil, Known::none()),
         Again(_) => Planned(Nil, Known::none()),
@@ -584,12 +517,22 @@ fn Body::planned(self body: Body, table: List<Rule>, choices: Tables, live: Live
     }
 }
 
-fn Body::edits(self body: Body, table: List<Rule>, choices: Tables, live: Live, entry: Known := Known::none()) → List<List<Edit>> {
-    body.planned(table, choices, live, entry, True, λ _ _ => False).leaves
+fn Body::edits(self body: Body, table: List<Rule>, choices: Tables, live: Live, entry: Known := Known::none(), base: Nat := 0) → List<List<Edit>> {
+    body.planned(table, choices, live, entry, True, λ _ _ => False, base).leaves
 }
 
+// One temporary per transfer size, above all routine bindings. Replay
+// checks deadness independently of this choice.
+fn scratch_base(r: Routine) → Nat { r.body.max_id().max(max_typed_id(r.parameters)).max(max_typed_id(r.results)) + 1 }
+
 fn routine_plan_at(table: List<Rule>, choices: Tables, r: Routine, live: Live, entry: Known := Known::none()) → RoutinePlan {
-    RoutinePlan(live, r.body.edits(table, choices, live, entry := entry))
+    RoutinePlan(live, r.body.edits(table, choices, live, entry := entry, base := scratch_base(r)))
+}
+
+// A forwarding temporary is local to its edit. Only reads of original
+// bindings feed back into the next replay of the original routine.
+fn original_views(r, after: Routine) → List<View> {
+    shared(scratch_base(r), λ base => routine_views(after).filter(λ v => (v.id + 1).leb(base)))
 }
 
 // Recompute liveness after each accepted plan: a fold or a forward
@@ -604,7 +547,7 @@ fn routine_rounds(table: List<Rule>, choices: Tables, r: Routine, entry: Known, 
         None => fallback,
         Some(r2) => match fuel {
             Zero => plan,
-            Succ(more) => shared(routine_views(r2), λ fresh => match same_views(views, fresh) {
+            Succ(more) => shared(original_views(r, r2), λ fresh => match same_views(views, fresh) {
                 True => plan,
                 False => routine_rounds(table, choices, r, entry, fresh,
                     routine_plan_at(table, choices, r, Live::indexed(fresh), entry := entry), plan, more),
@@ -646,8 +589,8 @@ theorem search_sound(entries: List<RuleEntry>, p: Program, learners: List<Learne
 theorem instr_closed_all(instr: Instr): instr.closed(All) = True {
     match instr {
         Compute(_) => refl,
-        Load(_, _, _, _) => refl,
-        Store(_, _, _, _) => refl,
+        Load(_, _, _) => refl,
+        Store(_, _, _) => refl,
         LoadRef(_, _) => refl,
         StoreRef(_, _) => refl,
         Offset(_, _, _) => refl,

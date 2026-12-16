@@ -31,6 +31,8 @@ use crate::Elaborator;
 pub struct DeclRecord {
     /// In-memory provenance only. A lookup alone does not imply successful replay.
     pub(crate) replayed: bool,
+    /// Ordinal in a verified proof-edit base. Never persisted.
+    pub(crate) replay_ordinal: Option<usize>,
     /// Canonical module name where this item lives.
     pub module: String,
     /// Primary item name (for diagnostics/observability).
@@ -97,6 +99,8 @@ pub struct CyclicElabOutcome {
     pub elaborated_items: usize,
 }
 
+pub use crate::module_pass::ProofPrefix;
+
 /// Lookup hook supplying cached [`DeclRecord`]s during demand-driven
 /// elaboration (`docs/language/package-order-independence-design.md` §8).
 ///
@@ -116,9 +120,51 @@ pub trait DeclReplayProvider {
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)>;
+
+    /// A prior successful single-target check differing only inside one
+    /// theorem body. Returns its commit order, the changed record's index,
+    /// and the byte shift after the proof. The provider must verify both
+    /// sources and the upstream world before offering this schedule.
+    fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> {
+        None
+    }
+
+    /// Optional single-entry resident cache, scoped to the exact same
+    /// verified base bundle and edited theorem as `proof_edit`.
+    fn proof_prefix(&mut self) -> Option<&mut Option<ProofPrefix>> { None }
+
+    /// Save or restore the provider's binding index in lockstep with the
+    /// elaborator's committed world. A new ordered pass always starts empty.
+    fn checkpoint_bindings(&mut self, _restore: bool) {}
+
+    /// Validate a scheduled record against the live binding identities.
+    fn lookup_ordered(
+        &mut self,
+        _elab: &Elaborator,
+        _ordinal: usize,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        None
+    }
+
+    /// On a miss, a provider may suggest canonical keys whose bindings
+    /// are still absent. The driver can try cache-only replay of those
+    /// declarations, then must repeat the full lookup in the new world.
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        _missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        self.lookup(elab, module, source_slice)
+    }
 }
 
 impl DeclRecord {
+    pub fn replay_ordinal(&self) -> Option<usize> {
+        self.replay_ordinal
+    }
+
     pub fn was_replayed(&self) -> bool {
         self.replayed
     }
@@ -186,6 +232,7 @@ impl DeclRecord {
         );
         Self {
             replayed: false,
+            replay_ordinal: None,
             module,
             item_name,
             source,
@@ -269,6 +316,12 @@ fn fingerprint_registries(index: &crate::demand_index::DemandIndex, in_mod: usiz
     use crate::demand_index::HeadKey;
     let m = &index.modules[in_mod];
     let mut out = Vec::new();
+    // Adding an induction proof can change which companions a measured
+    // function generates even when that function's own source is unchanged.
+    out.extend_from_slice(&(m.induction_heads.len() as u32).to_le_bytes());
+    for head in &m.induction_heads {
+        put_str(&mut out, head);
+    }
     // Scoped dictionaries override ambient instances, last one wins.
     // Their order can change without changing any registry head or
     // the bindings of the previously selected dictionary.

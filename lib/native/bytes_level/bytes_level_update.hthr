@@ -37,16 +37,16 @@ record UpdateIds {
 }
 
 fn UpdateIds::prefix(self u: UpdateIds, tail: List<Instr>) → List<Instr> {
-    [Compute(ShiftLeft(64, u.scale, u.index, 3)), Offset(u.ptr, u.base, u.scale), Load(8, 64, u.loaded, u.ptr),
+    [Compute(ShiftLeft(64, u.scale, u.index, 3)), Offset(u.ptr, u.base, u.scale), Load(8, u.loaded, u.ptr),
         Compute(Move(64, u.copy, u.loaded)), Compute(BitOr(64, u.word, u.copy, u.source)), Compute(Move(64, u.again, u.scale)),
-        Offset(u.target, u.base, u.again), Store(8, 64, u.target, u.word)] ++ tail
+        Offset(u.target, u.base, u.again), Store(8, u.target, u.word)] ++ tail
 }
 
 fn UpdateIds::addr(self u: UpdateIds, v: Valuation()) → BitVec(64) { v(64, u.base).add(v(64, u.index).shift_left(3)) }
 
 fn UpdateIds::Facts(self u: UpdateIds, spans: Spans, blocks: Blocks, v: Valuation(), before, after: Heap) → Type {
-    Loads(spans, v, before, 8, 64, u.loaded, u.ptr) ∧
-        (Stores(spans, v, blocks, before, after, 8, 64, u.target, u.word) ∧
+    Loads(spans, v, before, 8, u.loaded, u.ptr) ∧
+        (Stores(spans, v, blocks, before, after, 8, u.target, u.word) ∧
             ((v(64, u.ptr) = u.addr(v)) ∧ ((v(64, u.target) = u.addr(v)) ∧ (v(64, u.word) = (v(64, u.loaded) | v(64, u.source))))))
 }
 
@@ -67,8 +67,8 @@ theorem UpdateIds::split(self u: UpdateIds, spans: Spans, blocks: Blocks, v: Val
     let a = trans(offset_adds(spans, v, u.ptr, u.base, u.scale, ptr.left), cong_fn(add, scale.left));
     let b = trans(offset_adds(spans, v, u.target, u.base, u.again, target.left), cong_fn(add, trans(again.left, scale.left)));
     let result = trans(word.left, cong_fn(λ (w: BitVec(64)) => w | v(64, u.source), copy.left));
-    Exists(mid, ⟨⟨j(same, λ x _ => Loads(spans, v, x, 8, 64, u.loaded, u.ptr), load.left),
-        ⟨j(unchanged, λ x _ => Stores(spans, v, blocks, x, mid, 8, 64, u.target, u.word), stored), ⟨a, ⟨b, result⟩⟩⟩⟩, more⟩)
+    Exists(mid, ⟨⟨j(same, λ x _ => Loads(spans, v, x, 8, u.loaded, u.ptr), load.left),
+        ⟨j(unchanged, λ x _ => Stores(spans, v, blocks, x, mid, 8, u.target, u.word), stored), ⟨a, ⟨b, result⟩⟩⟩⟩, more⟩)
 }
 
 record UpdateMatch(xs: List<Instr>, file: File) {
@@ -112,9 +112,9 @@ fn update_match(xs: List<Instr>, file: File, u: UpdateIds, tail: List<Instr>) �
 // chains, every use, the widths and the absence of intervening effects.
 fn indexed_update(xs: List<Instr>, file: File) → Option<UpdateMatch(xs, file)> {
     match xs {
-        Cons(Compute(ShiftLeft(_, scale, index, _)), Cons(Offset(ptr, base, _), Cons(Load(_, _, loaded, _),
+        Cons(Compute(ShiftLeft(_, scale, index, _)), Cons(Offset(ptr, base, _), Cons(Load(_, loaded, _),
             Cons(Compute(Move(_, copy, _)), Cons(Compute(BitOr(_, word, _, source)), Cons(Compute(Move(_, again, _)),
-            Cons(Offset(target, _, _), Cons(Store(_, _, _, _), tail)))))))) =>
+            Cons(Offset(target, _, _), Cons(Store(_, _, _), tail)))))))) =>
             // Keep the equality check and the resulting whole-leaf proof
             // bounded. Larger leaves retain the ordinary chunked lowering.
             match tail.drop(24) {
@@ -150,7 +150,7 @@ theorem update_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out()
             let from = trans(operands.left, trans(sym(src), loads.proof.left));
             let to = trans(operands.left, trans(sym(dst), stores.proof.left));
             let old = word_of_bytes(bytes);
-            let word: (view_word(values, 64, u.word) = (old | read_gpr(op.source, s.gprs))) =
+            let word: (values(64, u.word) = (old | read_gpr(op.source, s.gprs))) =
                 trans(result, rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l | r, loads.proof.right.proof.right, operands.right));
             let rip = next_rip(s.rip, 4);
             let flags = logic_flags(old | read_gpr(op.source, s.gprs));
@@ -159,10 +159,10 @@ theorem update_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out()
                     (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
                         MachineState(s.gprs, flags, rip, stack.writes.store(s.memory, x, low_bytes(8, w))))));
             let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, stores.witness,
-                low_bytes(8, view_word(values, 64, u.word)), omega(), stores.proof.right, s, resident, held.right, flags, rip);
-            let done: goal(stores.witness.address(spans), view_word(values, 64, u.word)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+                low_bytes(8, values(64, u.word)), omega(), stores.proof.right, s, resident, held.right, flags, rip);
+            let done: goal(stores.witness.address(spans), values(64, u.word)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
             Exists(old, ⟨j(sym(from), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
                 ⟨j(sym(from), λ x _ => read_word(site.data, s.memory, x) = Some(old), got.right),
-                    j(word, λ w _ => goal(indexed_address(op.operand(), s.gprs), w), j(sym(to), λ x _ => goal(x, view_word(values, 64, u.word)), done))⟩⟩)
+                    j(word, λ w _ => goal(indexed_address(op.operand(), s.gprs), w), j(sym(to), λ x _ => goal(x, values(64, u.word)), done))⟩⟩)
         })⟩
 }

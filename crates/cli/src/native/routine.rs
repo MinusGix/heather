@@ -95,8 +95,8 @@ fn instr(r: &mut Reader<'_>) -> Result<String, String> {
     let mut fields = |n: usize| -> Result<String, String> { Ok(join(&(0..n).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?)) };
     Ok(match fields(1)?.parse::<u64>().map_err(|_| bad("routines"))? {
         0 => return Ok(format!("bytes_level::Compute({})", r.next_node()?)),
-        1 => format!("bytes_level::Load({})", fields(4)?),
-        2 => format!("bytes_level::Store({})", fields(4)?),
+        1 => format!("bytes_level::Load({})", fields(3)?),
+        2 => format!("bytes_level::Store({})", fields(3)?),
         3 => format!("bytes_level::LoadRef({})", fields(2)?),
         4 => format!("bytes_level::StoreRef({})", fields(2)?),
         5 => format!("bytes_level::Offset({})", fields(3)?),
@@ -831,8 +831,16 @@ mod tests {
     }
 
     #[test]
+    fn memory_instructions_consume_three_fields() {
+        let mut r = Reader { numbers: &[1, 4, 7, 6, 2, 1, 6, 7], at: 0 };
+        assert_eq!(instr(&mut r).unwrap(), "bytes_level::Load(4, 7, 6)");
+        assert_eq!(instr(&mut r).unwrap(), "bytes_level::Store(1, 6, 7)");
+        assert_eq!(r.at, r.numbers.len());
+    }
+
+    #[test]
     fn framed_hoists_nested_branches_without_exponential_duplication() {
-        let leaf = || Bd::Leaf(vec!["bytes_level::Load(1, 0, 1, 0)".into()]);
+        let leaf = || Bd::Leaf(vec!["bytes_level::Load(1, 1, 0)".into()]);
         let st = |items: usize, rest: usize, names: u64| St {
             items,
             file: "function_ir_lower::File(None, [])".into(),

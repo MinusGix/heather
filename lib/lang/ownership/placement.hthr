@@ -705,7 +705,7 @@ fn PEnv::read_place(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, 
             None => None,
             Some(at) => match at.code.word_size() {
                 None => None,
-                Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
+                Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
             },
         },
     }
@@ -730,7 +730,7 @@ fn PEnv::write_word(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, 
                     None => None,
                     Some(size) => match sv.code.same(at.code) {
                         False => None,
-                        True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next)),
+                        True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, at.place, tv.id)]), e, at.next)),
                     },
                 },
             },
@@ -870,8 +870,8 @@ fn past_ids(t: Nat, ts: List<Typed>) → Nat { match ts { Nil => t, Cons(x, rest
 fn Instr::past(self instr: Instr, t: Nat) → Nat {
     match instr {
         Compute(node) => past_id(t, node_output(node).id),
-        Load(_, _, output, _) => past_id(t, output),
-        Store(_, _, _, _) => t,
+        Load(_, output, _) => past_id(t, output),
+        Store(_, _, _) => t,
         LoadRef(output, _) => past_id(t, output),
         StoreRef(_, _) => t,
         Offset(output, _, _) => past_id(t, output),

@@ -238,8 +238,8 @@ fn plan_mul_reads(b: Body) → List<Nat> {
 fn instr_hard(i: Instr) → List<Nat> {
     match i {
         Compute(node) => node_hard(node),
-        Load(_, _, _, place) => [place],
-        Store(_, _, place, value) => [place, value],
+        Load(_, _, place) => [place],
+        Store(_, place, value) => [place, value],
         LoadRef(_, place) => [place],
         StoreRef(place, value) => [place, value],
         Offset(_, place, _) => [place],
@@ -267,7 +267,7 @@ fn plan_hard(b: Body) → List<Nat> {
 
 fn instr_store_bases(i: Instr) → List<Nat> {
     match i {
-        Store(_, _, place, _) => [place],
+        Store(_, place, _) => [place],
         StoreRef(place, _) => [place],
         _ => Nil,
     }
@@ -311,7 +311,7 @@ fn instrs_load_dep(is: List<Instr>, dep: Reads()) → Reads() {
         Nil => dep,
         Cons(i, rest) => {
             let next_dep: Reads() = match i {
-                Load(_, _, out, _) => nat_map_set(dep, out, 1),
+                Load(_, out, _) => nat_map_set(dep, out, 1),
                 LoadRef(out, _) => nat_map_set(dep, out, 1),
                 _ => match i.binds() {
                     None => dep,
@@ -795,7 +795,7 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
 // the available registers and scale at the requested access width.
 fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
     match rest {
-        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
+        Cons(Load(bytes, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
             place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
             False => None,
             True => match i.emit(cx.saves, Start, file, [Folded], 0) {
@@ -902,7 +902,7 @@ fn try_plan_mem5(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Re
         False => None,
         True => match is {
             Cons(i1, Cons(i2, Cons(i3, Cons(i4, Cons(i5, tail))))) => match i1 {
-                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                Load(bs, loaded, _) => match bs.same(8) {
                     False => None,
                     True => match i2 {
                         Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
@@ -951,7 +951,7 @@ fn try_plan_mem4(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Re
         False => None,
         True => match is {
             Cons(i1, Cons(i2, Cons(i3, Cons(i4, tail)))) => match i1 {
-                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                Load(bs, loaded, _) => match bs.same(8) {
                     False => None,
                     True => match i2 {
                         Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
@@ -999,7 +999,7 @@ fn try_plan_mem2(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Re
         False => None,
         True => match is {
             Cons(i1, Cons(i2, tail)) => match i1 {
-                Load(bs, vw, loaded, _) => match bs.same(8) && vw.same(64) {
+                Load(bs, loaded, _) => match bs.same(8) {
                     False => None,
                     True => match i2 {
                         Compute(node) => match compare_node_of(node) {
@@ -1127,20 +1127,20 @@ fn try_plan_mem_group(cx: PlanCx, file: File, is: List<Instr>, afters: Option<Li
     }
 }
 
-// Match `[Load(8, 64, loaded, place), Move(64, alias, loaded), ...rest]` by
-// delegating to `try_plan_mem_group` on `[Load(8, 64, alias, place), ...rest]`
+// Match `[Load(8, loaded, place), Move(64, alias, loaded), ...rest]` by
+// delegating to `try_plan_mem_group` on `[Load(8, alias, place), ...rest]`
 // and verifying `loaded` is not read after the fused group.
 fn try_plan_mem_move(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
     drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
     match cx.fold && cx.policy.fuse_mem_cmp {
         False => None,
         True => match is {
-            Cons(Load(bs, vw, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
-                match bs.same(8) && (vw.same(64) && (wm.same(64) && src.same(loaded))) {
+            Cons(Load(bs, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
+                match bs.same(8) && (wm.same(64) && src.same(loaded)) {
                     False => None,
                     True => {
                         let shifted = afters.map(λ (as_: List<Reads()>) => as_.drop(1));
-                        match try_plan_mem_group(cx, file, Cons(Load(8, 64, alias, place), rest), shifted, k, drop_framed) {
+                        match try_plan_mem_group(cx, file, Cons(Load(8, alias, place), rest), shifted, k, drop_framed) {
                             None => None,
                             Some(g) => {
                                 let after = fused_after(afters, k, 1 + g.fst, is.drop(1 + g.fst));
@@ -1160,7 +1160,7 @@ fn try_plan_mem_move(cx: PlanCx, file: File, is: List<Instr>, afters: Option<Lis
 fn plan_fused_group(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
     drop_framed: Reads() → Reads()) → Option<Pair<Nat, Plan>> {
     match is {
-        Cons(Load(_, _, _, _), _) => match try_plan_mem_move(cx, file, is, afters, k, drop_framed) {
+        Cons(Load(_, _, _), _) => match try_plan_mem_move(cx, file, is, afters, k, drop_framed) {
             Some(p) => Some(p),
             None => try_plan_mem_group(cx, file, is, afters, k, drop_framed),
         },
@@ -1216,7 +1216,7 @@ fn plan_instrs_go(cx: PlanCx, file: File, is: List<Instr>, k: Reads(), skip: Nat
             Succ(m) => plan_instrs_go(cx, file, rest, k, m),
             Zero => {
                 let fused = match i {
-                    Load(_, _, _, _) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
+                    Load(_, _, _) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
                     Compute(Resize(_, _, _, _)) => plan_fused_group(cx, file, is, None, k, λ (r: Reads()) => r),
                     Compute(UnsignedLessThan(_, _, _, _)) => plan_carry_cmp_fold(cx, file, i, rest, None, k, λ (r: Reads()) => r),
                     _ => None,
@@ -1967,10 +1967,10 @@ fn leaf_afters(is: List<Instr>, k: Reads()) → List<Reads()> {
 fn Top::indexed_pair(self st: Top, cx: PlanCx, i: Instr, rest: List<Instr>, later: List<Reads()>) → Option<Top> {
     match i {
         Offset(id, _, _) => match rest {
-            Cons(Load(bytes, view, output, place), tail) => match later {
+            Cons(Load(bytes, output, place), tail) => match later {
                 Nil => None,
                 Cons(live, _) => {
-                    let load: Instr = Load(bytes, view, output, place);
+                    let load: Instr = Load(bytes, output, place);
                     match plan_indexed(cx, st.file, i, id, [load], live) {
                         None => None,
                         Some(p) => plan_then(p, plan_value(cx, p.file, load, output, unframed(live, st.frame), tail.is_empty()))
@@ -1999,12 +1999,12 @@ fn prefix_external_reads(prefix: List<Instr>, defined: List<Nat>) → List<Nat> 
 
 fn fused_mem5_arity(is: List<Instr>) → Option<Nat> {
     match is {
-        Cons(Load(bs, vw, loaded, _),
+        Cons(Load(bs, loaded, _),
             Cons(Compute(UnsignedLessThan(cw, cmp_id, cl, cr)),
                 Cons(Compute(Resize(rf, rt, step, c2)),
                     Cons(i4, Cons(Compute(Add(aw, _, al, ar)), _))))) =>
-            match bs.same(8) && (vw.same(64) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
-                ((cl.same(loaded) || cr.same(loaded)) && c2.same(cmp_id))))))) {
+            match bs.same(8) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
+                ((cl.same(loaded) || cr.same(loaded)) && c2.same(cmp_id)))))) {
                 False => None,
                 True => match double_instr_of(i4) {
                     None => None,
@@ -2020,12 +2020,12 @@ fn fused_mem5_arity(is: List<Instr>) → Option<Nat> {
 
 fn fused_mem4_arity(is: List<Instr>) → Option<Nat> {
     match is {
-        Cons(Load(bs, vw, loaded, _),
+        Cons(Load(bs, loaded, _),
             Cons(Compute(UnsignedLessThan(cw, cmp_id, cl, cr)),
                 Cons(Compute(Resize(rf, rt, step, c2)),
                     Cons(Compute(Add(aw, _, al, ar)), _)))) =>
-            match bs.same(8) && (vw.same(64) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
-                ((cl.same(loaded) || cr.same(loaded)) && (c2.same(cmp_id) && (al.same(step) || ar.same(step))))))))) {
+            match bs.same(8) && (cw.same(64) && (rf.same(1) && (rt.same(64) && (aw.same(64) &&
+                ((cl.same(loaded) || cr.same(loaded)) && (c2.same(cmp_id) && (al.same(step) || ar.same(step)))))))) {
                 True => Some(4),
                 False => None,
             },
@@ -2035,7 +2035,7 @@ fn fused_mem4_arity(is: List<Instr>) → Option<Nat> {
 
 fn fused_mem2_arity(cx: PlanCx, is: List<Instr>) → Option<Nat> {
     match is {
-        Cons(Load(bs, vw, loaded, _), Cons(Compute(node), tail)) => match bs.same(8) && vw.same(64) {
+        Cons(Load(bs, loaded, _), Cons(Compute(node), tail)) => match bs.same(8) {
             False => None,
             True => match compare_node_of(node) {
                 None => None,
@@ -2067,9 +2067,9 @@ fn fused_mem_prefix_arity_raw(cx: PlanCx, is: List<Instr>) → Option<Nat> {
 
 fn fused_mem_prefix_arity(cx: PlanCx, is: List<Instr>) → Option<Nat> {
     match is {
-        Cons(Load(bs, vw, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
-            match bs.same(8) && (vw.same(64) && (wm.same(64) && src.same(loaded))) {
-                True => fused_mem_prefix_arity_raw(cx, Cons(Load(8, 64, alias, place), rest)).map(λ (n: Nat) => 1 + n),
+        Cons(Load(bs, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
+            match bs.same(8) && (wm.same(64) && src.same(loaded)) {
+                True => fused_mem_prefix_arity_raw(cx, Cons(Load(8, alias, place), rest)).map(λ (n: Nat) => 1 + n),
                 False => fused_mem_prefix_arity_raw(cx, is),
             },
         _ => fused_mem_prefix_arity_raw(cx, is),
@@ -2126,7 +2126,7 @@ fn Top::try_fused(self st: Top, cx: PlanCx, is: List<Instr>, afters: List<Reads(
                                     False => None,
                                     True => match load_tail {
                                         Cons(load, _) => match load {
-                                            Load(bs, vw, _, ptr2) => match bs.same(8) && (vw.same(64) && ptr2.same(ptr)) {
+                                            Load(bs, _, ptr2) => match bs.same(8) && ptr2.same(ptr) {
                                                 False => None,
                                                 True => match fused_mem_prefix_arity(cx, load_tail) {
                                                     None => None,
@@ -2173,7 +2173,7 @@ fn Top::try_fused(self st: Top, cx: PlanCx, is: List<Instr>, afters: List<Reads(
                         let case_b: Option<Pair<Nat, Top>> = match i {
                             Offset(ptr, _, _) => match rest {
                                 Cons(load, _) => match load {
-                                    Load(bs, vw, _, ptr2) => match bs.same(8) && (vw.same(64) && ptr2.same(ptr)) {
+                                    Load(bs, _, ptr2) => match bs.same(8) && ptr2.same(ptr) {
                                         False => None,
                                         True => match fused_mem_prefix_arity(cx, rest) {
                                             None => None,

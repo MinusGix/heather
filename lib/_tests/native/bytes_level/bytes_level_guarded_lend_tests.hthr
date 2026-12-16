@@ -15,7 +15,7 @@ import bitvec;
 fn parameters() → List<Typed> { [ref_id(0), word_id(1), word_id(2), word_id(3)] }
 
 fn put() → Routine {
-    let write = Leaf([Offset(5, 0, 2), Store(1, 64, 5, 3)]);
+    let write = Leaf([Offset(5, 0, 2), Store(1, 5, 3)]);
     Routine(parameters(), Seq(Leaf([Compute(UnsignedLessThan(64, 4, 2, 1))]), Branch(4, write, Leaf([]))), [word_id(2)])
 }
 
@@ -54,7 +54,7 @@ fn pair_parameters() → List<Typed> {
 }
 
 fn write_first() → Routine {
-    let write = Leaf([Offset(7, 0, 4), Store(1, 64, 7, 5)]);
+    let write = Leaf([Offset(7, 0, 4), Store(1, 7, 5)]);
     Routine(pair_parameters(), Seq(Leaf([Compute(UnsignedLessThan(64, 6, 4, 1))]), Branch(6, write, Leaf([]))), [word_id(4)])
 }
 
@@ -117,5 +117,5 @@ fn alias_checked(rest: List<Instr>) → Bool {
 }
 
 theorem empty_alias(): alias_checked([]) = True { refl }
-theorem empty_alias_no_read(): alias_checked([Load(1, 64, 6, 5)]) = False { refl }
-theorem empty_alias_no_write(): alias_checked([Store(1, 64, 5, 3)]) = False { refl }
+theorem empty_alias_no_read(): alias_checked([Load(1, 6, 5)]) = False { refl }
+theorem empty_alias_no_write(): alias_checked([Store(1, 5, 3)]) = False { refl }

@@ -1,0 +1,198 @@
+// Compatibility of the scalar depth calculation with the original
+// one. The scalar machine proof does not depend on this comparison.
+import bytes_level_views;
+import bytes_level_agree;
+import bytes_level_packed;
+import bytes_level_words;
+import bytes_level_words_sound;
+import bytes_level_words_peak;
+import bytes_level_widths;
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem depth_matches<A, B>(r: A → B → Type, {a: Option<A>}, {b: Option<B>}, h: Both(r, a, b),
+    k: A → Nat, l: B → Nat, same: (x: A) → (y: B) → r(x, y) → l(y) = k(x)):
+    depth_of(b, l) = depth_of(a, k) {
+    match a {
+        None => rewrite(h, refl),
+        Some(x) => match b { None => false_elim(h), Some(y) => same(x, y, h) },
+    }
+}
+
+theorem depth_equal<A>({a, b: Option<A>}, h: b = a, k, l: A → Nat, same: (x: A) → a = Some(x) → l(x) = k(x)):
+    depth_of(b, l) = depth_of(a, k) {
+    rewrite(h, match e: a { None => refl, Some(x) => same(x, e) })
+}
+
+theorem deeper_matches<A, B>(r: A → B → Type, {a: Ran<A>}, {b: Ran<B>}, h: Together(r, a, b),
+    k: A → Nat, l: B → Nat, same: (x: A) → (y: B) → r(x, y) → l(y) = k(x)):
+    b.deeper(l) = a.deeper(k) {
+    match a {
+        Done(x) => match b { Done(y) => same(x, y, h), _ => false_elim(h) },
+        Going(_) => rewrite(h, refl),
+        Stuck(_) => rewrite(h, refl),
+        Exited(_, _) => rewrite(h, refl),
+    }
+}
+
+fn EqualPeaks(old, new: Peaks()) → Type {
+    (f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → new(f, args, heap, io) = old(f, args, heap, io)
+}
+
+fn DepthSteps<L, C>(ops: ScalarOps<L, C>, live: Live, peak: Nat → Config → Nat, next: Nat → C → Nat) → Type {
+    (n: Nat) → (a: Config) → (b: C) → ConfigAgree(live, a, ops.observe(b)) → next(n, b) = peak(n, a)
+}
+
+theorem iteration_depth_matches<L, C>(ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check), step: Nat → Config → Ran<Config>, next: Nat → C → Ran<C>,
+    steps: WordSteps(ops, live, step, next), peak: Nat → Config → Nat, peak2: Nat → C → Nat, depths: DepthSteps(ops, live, peak, peak2),
+    params: List<Typed>, inner: Body, turns: live.covers(inner.turn_views()) = True, fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) →
+    scalar_later_peak(ops, next, peak2, params, inner, fuel, state, m, io) =
+        loop_later_peak(step, peak, params, λ w => inner.turn(w), fuel, state, m, io) {
+    match fuel {
+        Zero => λ _ _ _ => refl,
+        Succ(n) => λ state m io => {
+            let old = loop_later_peak(step, peak, params, λ w => inner.turn(w), n);
+            let new = scalar_later_peak(ops, next, peak2, params, inner, n);
+            let ih = iteration_depth_matches(ops, live, check, law, step, next, steps, peak, peak2, depths, params, inner, turns, n);
+            let after = λ (a: Config) => depth_of(inner.turn(a.locals.words), λ t => depth_of(read_values(t.ids, a.locals), λ more =>
+                match t.again { True => old(more, a.memory, a.io), False => 0 }));
+            let after2 = λ (b: C) => scalar_after_peak(ops, inner, new, b);
+            let finish = λ (a: Config) (b: C) (agree: ConfigAgree(live, a, ops.observe(b))) =>
+                depth_equal(inner.turn_agrees(live, a.locals, ops.observe(b).locals, agree.locals, turns),
+                    λ t => depth_of(read_values(t.ids, a.locals), λ more => match t.again { True => old(more, a.memory, a.io), False => 0 }),
+                    λ t => depth_of(read_values(t.ids, ops.observe(b).locals), λ more => match t.again { True => new(more, ops.observe(b).memory, ops.observe(b).io), False => 0 }),
+                    λ t at => depth_equal(read_values_agree(live, t.ids, a.locals, ops.observe(b).locals, agree.locals,
+                        inner.turn_covered(live, a.locals.words, t, at, turns)),
+                        λ more => match t.again { True => old(more, a.memory, a.io), False => 0 },
+                        λ more => match t.again { True => new(more, ops.observe(b).memory, ops.observe(b).io), False => 0 },
+                        λ more _ => {
+                            let mem: (ops.observe(b).memory = a.memory) = agree.memory;
+                            let world: (ops.observe(b).io = a.io) = agree.io;
+                            rewrite(mem, world, match t.again { True => ih(more, a.memory, a.io), False => refl })
+                        }));
+            depth_matches(law.locals, law.enter(params, state),
+                λ x => peak(n, Config(x, m, io)).max(step(n, Config(x, m, io)).deeper(after)),
+                λ y => peak2(n, ops.make(y, m, io)).max(next(n, ops.make(y, m, io)).deeper(after2)),
+                λ x y h => {
+                    let a = Config(x, m, io);
+                    let b = ops.make(y, m, io);
+                    let agree: ConfigAgree(live, a, ops.observe(b)) = law.start(x, y, m, io, h);
+                    let tail = deeper_matches(frame_match(ops, live), steps(n, a, b, agree), after, after2, finish);
+                    rewrite(depths(n, a, b, agree), tail, refl)
+                })
+        },
+    }
+}
+
+theorem Body::frame_depths<L, C>(self body: Body, ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check), blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2),
+    peaks, peaks2: Peaks(), same: EqualPeaks(peaks, peaks2)):
+    body.fits_layout(live, check) = True → DepthSteps(ops, live, λ n a => body.peak(blocks, calls, peaks, n, a),
+        λ n b => scalar_peak(ops, body, blocks, calls2, peaks2, n, b)) {
+    match body {
+        Seq(first, rest) => λ ok n a b h => {
+            let parts = Bool::and_true_split(ok);
+            let head = first.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, parts.left, n, a, b, h);
+            let tail = deeper_matches(frame_match(ops, live), first.frame_steps(ops, live, check, law, blocks, calls, calls2, called, parts.left, n, a, b, h),
+                λ x => rest.peak(blocks, calls, peaks, n, x), λ y => scalar_peak(ops, rest, blocks, calls2, peaks2, n, y),
+                rest.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, parts.right, n));
+            cong_fn<Nat, Nat>(λ k => k.max(scalar_run(ops, first, blocks, calls2, n, b).deeper(λ y => scalar_peak(ops, rest, blocks, calls2, peaks2, n, y))), head)
+                .trans(cong_fn<Nat, Nat>(λ k => first.peak(blocks, calls, peaks, n, a).max(k), tail))
+        },
+        Branch(k, yes, no) => λ ok n a b h => {
+            let test = Bool::and_true_split(ok);
+            let arms = Bool::and_true_split(test.right);
+            let bit: (ops.observe(b).locals.words(1, k) = a.locals.words(1, k)) = h.locals.words(1, k, test.left);
+            let result: ((match ops.observe(b).locals.words(1, k).head_bit() {
+                    True => scalar_peak(ops, yes, blocks, calls2, peaks2, n, b), False => scalar_peak(ops, no, blocks, calls2, peaks2, n, b)
+                }) = (match a.locals.words(1, k).head_bit() {
+                    True => yes.peak(blocks, calls, peaks, n, a), False => no.peak(blocks, calls, peaks, n, a)
+                })) =
+                rewrite(bit, match a.locals.words(1, k).head_bit() {
+                    True => yes.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, arms.left, n, a, b, h),
+                    False => no.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, arms.right, n, a, b, h),
+                });
+            result
+        },
+        Call(f, args, _) => λ ok n a b h => {
+            let mem: (ops.observe(b).memory = a.memory) = h.memory;
+            let world: (ops.observe(b).io = a.io) = h.io;
+            depth_equal(read_values_agree(live, args, a.locals, ops.observe(b).locals, h.locals, Bool::and_true_split(ok).left),
+                λ xs => peaks(f, xs, a.memory, a.io) + 1, λ xs => peaks2(f, xs, ops.observe(b).memory, ops.observe(b).io) + 1,
+                λ xs _ => rewrite(mem, world, same(f, xs, a.memory, a.io), refl))
+        },
+        Loop(inputs, params, inner, _) => λ ok n a b h => {
+            let first = Bool::and_true_split(ok);
+            let pack = Bool::and_true_split(first.right);
+            let inside = Bool::and_true_split(pack.right).left;
+            let step = λ (k: Nat) (p: Config) => inner.run(blocks, calls, k, p);
+            let next = λ (k: Nat) (p: C) => scalar_run(ops, inner, blocks, calls2, k, p);
+            let peak = λ (k: Nat) (p: Config) => inner.peak(blocks, calls, peaks, k, p);
+            let peak2 = λ (k: Nat) (p: C) => scalar_peak(ops, inner, blocks, calls2, peaks2, k, p);
+            let steps = inner.frame_steps(ops, live, check, law, blocks, calls, calls2, called, inside);
+            let depths = inner.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, inside);
+            let mem: (ops.observe(b).memory = a.memory) = h.memory;
+            let world: (ops.observe(b).io = a.io) = h.io;
+            depth_equal(read_values_agree(live, inputs, a.locals, ops.observe(b).locals, h.locals, first.left),
+                λ xs => loop_later_peak(step, peak, params, λ w => inner.turn(w), Succ(n), xs, a.memory, a.io),
+                λ xs => scalar_later_peak(ops, next, peak2, params, inner, Succ(n), xs, ops.observe(b).memory, ops.observe(b).io),
+                λ xs _ => rewrite(mem, world, iteration_depth_matches(ops, live, check, law, step, next, steps, peak, peak2, depths,
+                    params, inner, pack.left, Succ(n), xs, a.memory, a.io)))
+        },
+        _ => λ _ _ _ _ _ => refl,
+    }
+}
+
+theorem Routine::frame_call_peak<L, C>(self r: Routine, ops: ScalarOps<L, C>, live: Live, check: LayoutCheck, law: FrameLaw<L, C>(ops, live, check),
+    blocks: Blocks, calls, calls2: Calls(), called: EqualCalls(calls, calls2), peaks, peaks2: Peaks(), same: EqualPeaks(peaks, peaks2),
+    checked: r.body.fits_layout(live, check) = True, n: Nat, xs: List<Value>, m: Heap, io: Io):
+    scalar_call_peak(ops, r, blocks, calls2, peaks2, n, xs, m, io) = r.peak(blocks, calls, peaks, n, xs, m, io) {
+    depth_matches(law.locals, law.enter(r.parameters, xs),
+        λ x => r.body.peak(blocks, calls, peaks, n, Config(x, m, io)),
+        λ y => scalar_peak(ops, r.body, blocks, calls2, peaks2, n, ops.make(y, m, io)),
+        λ x y h => r.body.frame_depths(ops, live, check, law, blocks, calls, calls2, called, peaks, peaks2, same, checked,
+            n, Config(x, m, io), ops.make(y, m, io), law.start(x, y, m, io, h)))
+}
+
+theorem WordProgram::peaks_same(self q: WordProgram, blocks: Blocks, fuel: Nat):
+    EqualPeaks(program_peaks(q.program.routines, blocks, fuel), word_peaks(q.program.routines, blocks, fuel)) {
+    let rs = q.program.routines;
+    let rows = q.program.word_rows();
+    match fuel {
+        Zero => λ _ _ _ _ => refl,
+        Succ(n) => λ f xs m io => {
+            let old = program_calls(rs, blocks, n);
+            let new = word_calls(rs, blocks, n);
+            let peaks = program_peaks(rs, blocks, n);
+            let peaks2 = word_peaks(rs, blocks, n);
+            (match rs.nth(f) as λ o => Both(λ (r: Routine) (live: Live) => r.packable(live) = True, o, rows.nth(f)) →
+                depth_of(o, λ r => r.word_peak(blocks, new, peaks2, n, xs, m, io)) =
+                (match o { None => 0, Some(r) => r.peak(blocks, old, peaks, n, xs, m, io) }) {
+                None => λ _ => refl,
+                Some(r) => match rows.nth(f) {
+                    None => λ no => false_elim(no),
+                    Some(live) => λ ok => {
+                        let body = Bool::and_true_split(Bool::and_true_split(ok).right).left;
+                        let called = calls_match(rs, rows, q.checked, blocks, n);
+                        r.frame_call_peak(direct_words(), live, direct_check(live), direct_law(live), blocks, old, new, called, peaks, peaks2,
+                            q.peaks_same(blocks, n), body, n, xs, m, io)
+                    },
+                },
+            })(checked_at(rs, rows, q.checked, f))
+        },
+    }
+}
+
+// In particular this applies to stop_rooms, including asymmetric guards.
+theorem WordProgram::room_same(self q: WordProgram, room: Nat → Nat → Nat, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    room(f, q.run_word_peak(blocks, fuel, f, args, heap, io)) = room(f, peak_views(q.program, blocks, fuel, f, args, heap, io)) {
+    cong_fn<Nat, Nat>(room(f), q.peaks_same(blocks, fuel, f, args, heap, io))
+}

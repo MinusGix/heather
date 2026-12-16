@@ -219,6 +219,9 @@ impl Host<'_> {
     /// `lrat::name` as a closed global term and its type.
     fn lrat_global(&self, name: &str) -> Result<(Term, Type, Level), Fault> {
         let key = format!("lrat::{name}");
+        if self.demand_with(|d, active, _| d.check_closure_key(active, &key, true)) {
+            return Err(Fault::Protocol(format!("deferred SAT lookup `{key}`")));
+        }
         self.names
             .global(&key)
             .and_then(|info| self.raw_global_at(info.abs as usize))
@@ -339,6 +342,19 @@ impl Host<'_> {
     /// True`, `check(…) = True`, a checkpoint's `… = literal`) and `cs`
     /// against its chunks.
     fn refutation(&self, f0: Term, t: &Term, clauses: &[Vec<u64>], steps: &[heather_sat::Step]) -> Result<(Term, Type), Fault> {
+        // The checker needs these only for a refutation. Demand them together
+        // before spelling it, or each missing wrapper would rerun the solver.
+        const CERTIFICATE: &[&str] = &[
+            "cert_nat_nil", "cert_nat_cons", "cert_clause_nil", "cert_clause_cons",
+            "cert_step", "cert_step_nil", "cert_step_cons", "cert_map_empty",
+            "cert_map_node", "cert_none", "cert_some", "cert_chunks_nil", "cert_chunks_cons",
+            "reaches_build", "reaches_drop", "reaches_piece", "reaches_same_clauses",
+            "reaches_add", "reaches_keep", "reaches_add_at", "reaches_done",
+            "reaches_true", "reaches_same",
+        ];
+        if self.demand_with(|d, active, _| d.check_closure_items(active, "lrat", CERTIFICATE, true)) {
+            return Err(Fault::Protocol("deferred SAT certificate".into()));
+        }
         let sp = self.spell()?;
         let bad = |why: String| Fault::Ill(format!("the solver's refutation does not fit the checker: {why}"));
         let shape = || Fault::Ill("a `lrat` stage theorem's statement is not the shape the host builds".into());

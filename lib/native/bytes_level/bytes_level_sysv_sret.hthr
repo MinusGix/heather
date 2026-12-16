@@ -76,7 +76,7 @@ theorem sret_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: L
     ready: sysv_sret_ready(p, program) = True):
     SretShape(run(p, blocks, fuel, 0, args, heap, io))
 {
-    match fuel {
+    have shape: SretShape(run_views(p, blocks, fuel, 0, args, heap, io)) = match fuel {
         Zero => trivial,
         Succ(rest) => match found: p.routines.nth(0) {
             None => trivial,
@@ -86,7 +86,8 @@ theorem sret_shape(p: Program, program: Prog, blocks: Blocks, fuel: Nat, args: L
                 sret_call(r, blocks, program_calls(p.routines, blocks, rest), rest, args, heap, io, and_true_right(yes))
             },
         },
-    }
+    };
+    j(sym(run_eq_views(p, blocks, fuel, 0, args, heap, io)), λ r _ => SretShape(r), shape)
 }
 
 // The hidden result is written after the body has returned. Keep its

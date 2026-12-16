@@ -1,0 +1,123 @@
+// Whole-program correctness of Function::explicit_reads. Keep this
+// separate from the producer so running it needs no proof dependencies.
+import bytes_level_casts;
+import bytes_level_casts_bind::{Calls};
+import bytes_level::{run};
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import option;
+import bytes_level_casts_regions;
+import bytes_level_casts_fresh;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import function_ir_run;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+
+theorem explicit_function_same(f: Function, c: Calls, xs: List<BitVec(64)>, m: Buffers()):
+    (f.explicit_reads().run(c.new, xs, m) = f.run(c.old, xs, m)) ∧
+    (f.explicit_reads().run_defined(c.new, c.now, xs, m) = f.run_defined(c.old, c.defined, xs, m)) {
+    let b = f.fresh_from();
+    let safe = fresh_covers(f);
+    let ids = f.parameters ++ f.body.destinations();
+    let v = Valuation::bind(Valuation::zero(), f.parameters, xs);
+    let words = bind_words(Valuation::zero(), ids, zero_words(ids), f.parameters, xs);
+    let h = cast_reads_ok(c, b, f.body, safe.left, CastScope(ids, b), b.le_refl(), v, v, m, words, Valuation::agree_below_refl(v, b)).run;
+    let outs = Bool::and_true_split(safe.right);
+    let a = f.body.run(c.old, v, m);
+    let z = f.explicit_reads().body.run(c.new, v, m);
+    let rest = args_below(b, a.values, z.values, h.values, f.also, outs.right);
+    ⟨trans(eq2(λ x k => Ending(x, k, rest := words_of(z.values, f.also)), h.values(f.result, outs.left, 64), h.buffers),
+        cong(rest)), h.checks⟩
+}
+
+fn SameCalls(a, z: Writers(), d, e: RunDefines()) → Type {
+    (m: Buffers()) → (f: Nat) → (xs: List<BitVec(64)>) → (z(m, f, xs) = a(m, f, xs)) ∧ (e(m, f, xs) = d(m, f, xs))
+}
+
+fn calls_of({a, z: Writers()}, {d, e: RunDefines()}, h: SameCalls(a, z, d, e)) → Calls {
+    Calls(a, z, d, e, λ m f xs => h(m, f, xs).left, λ m f xs => h(m, f, xs).right)
+}
+
+// Tie the recursive knot only as far as the configured number of levels.
+// At depth zero both semantics return the same undefined placeholder.
+theorem tied_same(f: Function, c: Calls, k, depth: Nat):
+    SameCalls(f.tied_writers(c.old, k, depth), f.explicit_reads().tied_writers(c.new, k, depth),
+        f.tied_run_defines(c.old, c.defined, k, depth), f.explicit_reads().tied_run_defines(c.new, c.now, k, depth)) {
+    match depth {
+        Zero => λ m i xs => match i.eq_dec(k) {
+            Inl(_) => ⟨refl, refl⟩,
+            Inr(_) => ⟨c.run(m, i, xs), c.checks(m, i, xs)⟩,
+        },
+        Succ(r) => λ m i xs => match i.eq_dec(k) {
+            Inl(_) => explicit_function_same(f, calls_of(tied_same(f, c, k, r)), xs, m),
+            Inr(_) => ⟨c.run(m, i, xs), c.checks(m, i, xs)⟩,
+        },
+    }
+}
+
+theorem levels_same(f: Function, c: Calls, k, levels: Nat):
+    SameCalls(f.writers_at(c.old, k, levels), f.explicit_reads().writers_at(c.new, k, levels),
+        f.run_defines_at(c.old, c.defined, k, levels), f.explicit_reads().run_defines_at(c.new, c.now, k, levels)) {
+    match levels {
+        Zero => λ m i xs => ⟨c.run(m, i, xs), c.checks(m, i, xs)⟩,
+        Succ(r) => tied_same(f, c, k, r),
+    }
+}
+
+fn dispatch(f: Function, below: Writers(), k: Nat) → Writers() {
+    tie_writers(below, k, λ m xs => f.run(f.writers_at(below, k, f.levels), xs, m))
+}
+
+fn dispatch_defined(f: Function, call: Writers(), below: RunDefines(), k: Nat) → RunDefines() {
+    tie_run_defines(below, k, λ m xs => f.run_defined(f.writers_at(call, k, f.levels), f.run_defines_at(call, below, k, f.levels), xs, m))
+}
+
+theorem dispatch_same(f: Function, c: Calls, k, new_index: Nat, eq: new_index = k):
+    SameCalls(dispatch(f, c.old, k), dispatch(f.explicit_reads(), c.new, new_index),
+        dispatch_defined(f, c.old, c.defined, k), dispatch_defined(f.explicit_reads(), c.new, c.now, new_index)) {
+    let at: SameCalls(dispatch(f, c.old, k), dispatch(f.explicit_reads(), c.new, k),
+        dispatch_defined(f, c.old, c.defined, k), dispatch_defined(f.explicit_reads(), c.new, c.now, k)) =
+        λ m i xs => match i.eq_dec(k) {
+            Inl(_) => explicit_function_same(f, calls_of(levels_same(f, c, k, f.levels)), xs, m),
+            Inr(_) => ⟨c.run(m, i, xs), c.checks(m, i, xs)⟩,
+        };
+    rewrite(eq, at)
+}
+
+theorem all_calls_same(fs: List<Function>):
+    SameCalls(program_run(fs), program_run(fs.map(λ f => f.explicit_reads())),
+        program_run_defined(fs), program_run_defined(fs.map(λ f => f.explicit_reads()))) {
+    match fs {
+        Nil => λ _ _ _ => ⟨refl, refl⟩,
+        Cons(f, rest) => dispatch_same(f, calls_of(all_calls_same(rest)), rest.len(), rest.map(λ x => x.explicit_reads()).len(),
+            rest.len_map(λ x => x.explicit_reads())),
+    }
+}
+
+// Equality of Ending includes the whole buffer file and every extra
+// result. Equality of definedness also covers runs that fail a check.
+theorem explicit_program_same(fs: List<Function>, m: Buffers(), entry: Nat, args: List<BitVec(64)>):
+    (program_run(fs.map(λ f => f.explicit_reads()), m, entry, args) = program_run(fs, m, entry, args)) ∧
+    (program_run_defined(fs.map(λ f => f.explicit_reads()), m, entry, args) = program_run_defined(fs, m, entry, args)) {
+    all_calls_same(fs, m, entry, args)
+}
+
+// Once the rewritten functions translate, resolution cannot reject them.
+// Observe the actual result of translate_words at both entry points.
+theorem translate_words_same(fs: List<Function>, p: Program,
+    translated: translate_program(fs.map(λ f => f.explicit_reads())) = Some(p),
+    blocks: Blocks, fuel, entry: Nat, args: List<Value>, m: Heap, io: Io):
+    (translate_words(fs).map(λ q => q.run_words(blocks, fuel, entry, args, m, io)) = Some(run_views(p, blocks, fuel, entry, args, m, io))) ∧
+    (translate_words(fs).map(λ q => q.run_word_peak(blocks, fuel, entry, args, m, io)) = Some(peak_views(p, blocks, fuel, entry, args, m, io))) {
+    let made: (translate_words(fs) = Some(p.resolve())) = cong_fn(λ (o: Option<Program>) => o.map(Program::resolve), translated);
+    rewrite(made, ⟨cong(run_eq_views(p, blocks, fuel, entry, args, m, io)), cong(peak_eq_views(p, blocks, fuel, entry, args, m, io))⟩)
+}
