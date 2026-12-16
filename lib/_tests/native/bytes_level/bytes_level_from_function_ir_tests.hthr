@@ -453,6 +453,12 @@ fn fixed_loop(n: Nat) → List<Function> {
 
 theorem zero_bound_fits(): program_fits(fixed_loop(0), program_counts(fixed_loop(0))) = True { refl }
 
+// Constants that wrap must keep the runtime zero-trip check. This
+// loop never exits early, so an accidental first pass would time out.
+theorem wrapped_fits(): program_fits(fixed_loop(18446744073709551616), program_counts(fixed_loop(18446744073709551616))) = True { refl }
+theorem wrapped_zero_trip(): answer_word(run(translated(fixed_loop(18446744073709551616)), reading(), 4, 0, [word(9)], Heap::of([]), io()), 0) = Some(9) { refl }
+theorem wrapped_exhausted(): answer_word(run(translated(fixed_loop(18446744073709551616)), reading(), 4, 0, [word(9)], Heap::of([]), io()), 1) = Some(1) { refl }
+
 // A reference and its length cross the zero-trip edge together.
 fn dynamic_home() → List<Function> {
     [Function(parameters := [0, 1, 2], body := Loop([0, 1], 2, [3, 4], 5, leaf([Const(1, 6, 0)]), 6, [3, 4], [7, 8], 9), result := 8, lent := 1)]
@@ -469,12 +475,8 @@ theorem reuse_previous_fits(): program_fits(two_words(7, 1), program_counts(two_
 
 // Negative controls (`program_fits(...) = False` by `refl`):
 // 1. Swapping the two words would overwrite id 2 before its copy.
-// A known bound that wraps to zero also cannot bypass the guard.
 theorem clobber_refused(): refused(two_words(2, 1)) = True { refl }
-theorem wrapped_refused(): refused(fixed_loop(18446744073709551616)) = True { refl }
 theorem clobber_unfit(): program_fits(two_words(2, 1), program_counts(two_words(2, 1))) = False { refl }
-theorem wrapped_unfit(): program_fits(fixed_loop(18446744073709551616), program_counts(fixed_loop(18446744073709551616))) = False { refl }
-
 // 2. A `Lend` passing a read-only (`written := False`) view to a callee that
 //    stores into that buffer: translation succeeds, but `program_fits` refuses
 //    because the old `Lend` would discard the callee's store while the bytes

@@ -107,3 +107,15 @@ fn whole_second(from, end: Nat) → Bool {
 theorem whole_second_allowed(): whole_second(0, 3) = True { refl }
 theorem whole_second_wrong_length(): whole_second(0, 1) = False { refl }
 theorem whole_second_skips_first(): whole_second(1, 3) = False { refl }
+
+// The no-pass arm of a loop can copy a reference by adding zero.
+// Copying a base gives no evidence that even one byte exists.
+fn alias_checked(rest: List<Instr>) → Bool {
+    let body = Leaf(Cons(Compute(Const(64, 4, 0)), Cons(Offset(5, 0, 4), rest)));
+    let r = Routine(parameters(), body, [word_id(1)]);
+    guarded_program(counted_policy(), Program([r]), Blocks(λ _ => True), 1)
+}
+
+theorem empty_alias(): alias_checked([]) = True { refl }
+theorem empty_alias_no_read(): alias_checked([Load(1, 64, 6, 5)]) = False { refl }
+theorem empty_alias_no_write(): alias_checked([Store(1, 64, 5, 3)]) = False { refl }

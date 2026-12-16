@@ -9,7 +9,6 @@ import bytes_level_writer;
 import bytes_level_from_function_ir_complete;
 import bytes_memory;
 import function_ir;
-import function_ir_lower;
 import function_ir_eval;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
@@ -32,20 +31,6 @@ fn GuardWindow::prepare(self v: GuardWindow, rest: List<Instr>) → List<Instr> 
 
 fn GuardWindow::pin(self v: GuardWindow, s: GuardEnv, b: Nat) → GuardEnv {
     s.pin(v.ptr, LoanBase(b)).pin(v.len, LoanLength(b))
-}
-
-// Whole-buffer windows use a literal zero and the original length,
-// with no branches feeding the order checker.
-fn GuardEnv::from_zero(self s: GuardEnv, id: Nat) → Bool {
-    match known_value(s.known, id) { None => False, Some(value) => value.same(0) }
-}
-
-theorem GuardEnv::from_zero_ok(self s: GuardEnv, id: Nat, now: GuardSpace, cap: u64, l: Locals, h: s.Holds(now, cap, l),
-    zero: s.from_zero(id) = True): l.word(id).toNat() = 0 {
-    cases zero as found(value);
-    let at: (l.word(id) = BitVec::ofNat(0)) = trans(known_value_holds(l.words, id, value, s.known, found, h.right),
-        cong_fn<Nat, BitVec(64)>(λ n => BitVec::ofNat(n), value.same_sound(0, zero)));
-    j(sym(at), λ w _ => w.toNat() = 0, omega(BitVec::toNat_ofNat_le(64, 0)))
 }
 
 fn GuardWindow::fits(self v: GuardWindow, s: GuardEnv, b: Nat) → Bool {

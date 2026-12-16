@@ -3219,8 +3219,10 @@ theorem loop_choice(blocks: Blocks, calls: Calls(), fuel, lo, bound, count: Nat,
             let v_found = rob.proof.left;
             let v_pos = rob.proof.right.left;
             let v_lt64 = rob.proof.right.right;
-            let ro_true: (s.runs_once(bnd) = True) = j(sym(v_found), λ kv _ => (match kv { None => False, Some(x) => match x { Zero => False, Succ(_) => True } }) = True,
-                match v as λ x => 0 < x → (match x { Zero => False, Succ(_) => True }) = True { Zero => λ no => false_elim(no), Succ(_) => λ _ => refl }(v_pos));
+            let ro_true: (s.runs_once(bnd) = True) = j(sym(v_found), λ kv _ =>
+                (match kv { None => False, Some(x) => (1).leb(x) && (x + 1).leb(18446744073709551616) }) = True,
+                Bool::and_true_of((1).leb(v), (v + 1).leb(18446744073709551616),
+                    Nat::leb_true(1, v, v_pos), Nat::leb_true(v + 1, 18446744073709551616, v_lt64)));
             let bnd_val: (values(64, bnd) = BitVec::ofNat(v)) = known_value_holds(values, bnd, v, s.known, v_found, known);
             let bnd_nat: (values(64, bnd).toNat() = v) = trans(cong_fn<BitVec(64), Nat>(λ x => x.toNat(), bnd_val), BitVec::toNat_ofNat(64, v, v_lt64));
             let ran_seq = j(ro_true, λ fl _ => selected(fl).run(blocks, calls, fuel, c) = Done(after), ran);

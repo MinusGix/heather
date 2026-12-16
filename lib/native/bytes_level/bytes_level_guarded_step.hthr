@@ -10,7 +10,7 @@ import bytes_memory;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_lower::{Known, KnownHold};
+import function_ir_lower::{Known, KnownHold, known_value, known_value_holds};
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import bitvec;
@@ -190,9 +190,30 @@ theorem GuardEnv::inside(self s: GuardEnv, b, i, bytes: Nat, now: GuardSpace, ca
     })(range.right)
 }
 
+// A zero offset can copy a base, even for an empty buffer. This proves
+// the alias only. A load or store still needs a checked byte range.
+fn GuardEnv::from_zero(self s: GuardEnv, id: Nat) → Bool {
+    match known_value(s.known, id) { None => False, Some(value) => value.same(0) }
+}
+
+theorem GuardEnv::from_zero_ok(self s: GuardEnv, id: Nat, now: GuardSpace, cap: u64, l: Locals, h: s.Holds(now, cap, l),
+    zero: s.from_zero(id) = True): l.word(id).toNat() = 0 {
+    cases zero as found(value);
+    let at: (l.word(id) = BitVec::ofNat(0)) = trans(known_value_holds(l.words, id, value, s.known, found, h.right),
+        cong_fn<Nat, BitVec(64)>(λ n => BitVec::ofNat(n), value.same_sound(0, zero)));
+    j(sym(at), λ w _ => w.toNat() = 0, omega(BitVec::toNat_ofNat_le(64, 0)))
+}
+
+fn offset_role(b, bytes: Nat, range: Bool) → GuardRole {
+    match range { True => ByteAddress(b, bytes), False => LoanBase(b) }
+}
+
 fn GuardEnv::offset_for(self s: GuardEnv, ptr, i, bytes: Nat, role: GuardRole) → CheckedGuards {
     match role {
-        LoanBase(b) => CheckedGuards(s.role(ptr).free() && s.range(b, i, bytes), s.pin(ptr, ByteAddress(b, bytes))),
+        LoanBase(b) => {
+            let range = s.range(b, i, bytes);
+            CheckedGuards(s.role(ptr).free() && (range || s.from_zero(i)), s.pin(ptr, offset_role(b, bytes, range)))
+        },
         _ => s.reject(),
     }
 }
@@ -207,19 +228,31 @@ theorem GuardEnv::offset_step(self s: GuardEnv, ptr, base, i, bytes: Nat, blocks
     match eq: s.role(base) as λ role => s.offset_for(ptr, i, bytes, role).ok = True →
         GuardStep(s, s.offset_for(ptr, i, bytes, role).post, blocks, now, cap, Offset(ptr, base, i), l, before, io) {
         LoanBase(b) => λ ok => {
-            let parts = Bool::and_true_parts(s.role(ptr).free(), s.range(b, i, bytes), ok);
+            let range = s.range(b, i, bytes);
+            let role = offset_role(b, bytes, range);
+            let parts = Bool::and_true_parts(s.role(ptr).free(), range || s.from_zero(i), ok);
             let src = base_at(base, b, now, cap, l, j(eq, λ r _ => r.At(base, now, cap, l), h.left(base)));
             let v = ByteView(Loc(now.physical(b), now.offset(b)), 0);
             let a = v.address(l.word(i));
             let m = l.set_ref(ptr, a);
             let e: (m.refs(ptr) = Some(a)) = cong_fn(λ (same: Bool) => match same { True => Some(a), False => l.refs(ptr) }, ptr.same_self());
-            let bounded = s.inside(b, i, bytes, now, cap, l, h, parts.right);
-            let fits = now.fits(b);
-            let loc: (now.offset(b) + l.word(i).toNat() + bytes <= Heap::of(now.file).bytes(now.physical(b)).len()) = omega(bounded, fits);
-            let pin: ByteAddress(b, bytes).At(ptr, now, cap, m) = Exists(Ref(a), ⟨cong_fn(λ (o: Option<Loc>) => o.map(λ z => Ref(z)), e), ⟨refl, loc⟩⟩);
-            GuardStep(s.pin_keeps(ptr, ByteAddress(b, bytes), parts.left), m, before,
+            let reads = cong_fn(λ (o: Option<Loc>) => o.map(λ z => Ref(z)), e);
+            let pin: role.At(ptr, now, cap, m) =
+                (match bound: range as λ tested => (tested || s.from_zero(i)) = True → offset_role(b, bytes, tested).At(ptr, now, cap, m) {
+                    True => λ _ => {
+                        let bounded = s.inside(b, i, bytes, now, cap, l, h, bound);
+                        let fits = now.fits(b);
+                        let loc: (now.offset(b) + l.word(i).toNat() + bytes <= Heap::of(now.file).bytes(now.physical(b)).len()) = omega(bounded, fits);
+                        Exists(Ref(a), ⟨reads, ⟨refl, loc⟩⟩)
+                    },
+                    False => λ zero => {
+                        let off = s.from_zero_ok(i, now, cap, l, h, zero);
+                        Exists(Ref(a), ⟨reads, cong_fn(λ (n: Nat) => Loc(now.physical(b), now.offset(b) + n), off)⟩)
+                    },
+                })(parts.right);
+            GuardStep(s.pin_keeps(ptr, role, parts.left), m, before,
                 address_step(blocks, before, io, l, base, i, ptr, v, l.word(i), src, refl),
-                s.pin_holds(ptr, ByteAddress(b, bytes), now, cap, m, s.set_ref(ptr, a, now, cap, l, h, parts.left), pin), sizes)
+                s.pin_holds(ptr, role, now, cap, m, s.set_ref(ptr, a, now, cap, l, h, parts.left), pin), sizes)
         },
         _ => λ no => absurd(no),
     }

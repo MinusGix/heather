@@ -987,8 +987,8 @@ theorem runs_once_bounded_sound(known: List<Known>, bnd: Nat, h: runs_once_bound
 theorem loop_bound_fits_sound(s: Scope, bnd: Nat, inputs, outputs: List<Nat>, ok: loop_bound_fits(s, bnd, inputs, outputs) = True):
     LoopBound(s, bnd, inputs, outputs) {
     (match s.runs_once(bnd) as λ b => s.runs_once(bnd) = b →
-        (match b { True => runs_once_bounded(s.known, bnd), False => copies_safe(inputs, outputs) }) = True → LoopBound(s, bnd, inputs, outputs) {
-        True => λ _ yes => Inl(runs_once_bounded_sound(s.known, bnd, yes)),
+        (match b { True => True, False => copies_safe(inputs, outputs) }) = True → LoopBound(s, bnd, inputs, outputs) {
+        True => λ eq _ => Inl(runs_once_bounded_sound(s.known, bnd, eq)),
         False => λ eq safe => Inr(⟨eq, safe⟩),
     })(refl, ok)
 }

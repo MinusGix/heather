@@ -443,12 +443,6 @@ fn ref_ids_of(s: Scope, inputs, ids: List<Nat>) → List<Nat> {
     }
 }
 
-// Whether the path knows the bound is a constant other than zero: then a
-// pass always runs, and the loop needs no check before it.
-fn Scope::runs_once(self s: Scope, bound: Nat) → Bool {
-    match known_value(s.known, bound) { None => False, Some(v) => match v { Zero => False, Succ(_) => True } }
-}
-
 // The guarded path copies a zero-trip result in list order. An output
 // may reuse its input, but must not overwrite any later input.
 fn copies_safe(inputs, outputs: List<Nat>) → Bool {
@@ -470,8 +464,13 @@ fn runs_once_bounded(known: List<Known>, bnd: Nat) → Bool {
     }
 }
 
+// Constants in FunctionIR are naturals. Only an in-range nonzero
+// word justifies eliding the branch. A larger constant flows through
+// the ordinary runtime test of the truncated word.
+fn Scope::runs_once(self s: Scope, bnd: Nat) → Bool { runs_once_bounded(s.known, bnd) }
+
 fn loop_bound_fits(s: Scope, bnd: Nat, inputs, outputs: List<Nat>) → Bool {
-    match s.runs_once(bnd) { True => runs_once_bounded(s.known, bnd), False => copies_safe(inputs, outputs) }
+    match s.runs_once(bnd) { True => True, False => copies_safe(inputs, outputs) }
 }
 
 fn loop_path(fl: Bool, s: Scope, bnd: Nat, inputs, outputs: List<Nat>, t: Nat, plain, after_b: Body) → Body {
