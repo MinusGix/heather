@@ -1,0 +1,47 @@
+// Replay workloads. Import the actual filter so its picked_slot lemma
+// appears in the same cold attribution table as the EGraph lookups.
+import logic;
+import nat;
+import bitvec;
+import egraph;
+import egraph_extract;
+import nat_map;
+import xor_filter;
+import cdcl_grind for tactics;
+
+// The winning representative and the losing one point to the same
+// extraction row once the edge is closed. Two independent lookups may
+// each originate on either side of that edge.
+theorem merged_row<Op, J>(b: EGraph<Op, J>, t: NatMap<EChoice<Op>>, e: Edge<J>, i, j: Nat,
+    joined: b.find(e.u) = b.find(e.v),
+    left: b.find(i) = b.find(e.u) ∨ b.find(i) = b.find(e.v),
+    right: b.find(j) = b.find(e.u) ∨ b.find(j) = b.find(e.v)):
+    t.get(b.find(i)) = t.get(b.find(j)) { by cdcl_cc() }
+
+// One step of the filter peel. A stored key can be identified through
+// the original entry or another occurrence eliminated by deduplication.
+theorem duplicate_slot(e: XorEntry, block_len, seed, k, k2: u64, s: Nat,
+    dup: k = k2, key: e.key = k ∨ e.key = k2, picked: s = e.s0 ∨ s = e.s1 ∨ s = e.s2,
+    h0: e.s0 = xor8_s0(block_len, seed, e.key), h1: e.s1 = xor8_s1(block_len, seed, e.key),
+    h2: e.s2 = xor8_s2(block_len, seed, e.key)):
+    s = xor8_s0(block_len, seed, k) ∨ s = xor8_s1(block_len, seed, k) ∨ s = xor8_s2(block_len, seed, k) {
+    by cdcl_cc()
+}
+
+// Successively resolving aliases in a path. Every link may be given
+// in either direction. All links are needed by the final congruence.
+theorem path2<A>(f: A → A, a, b, c: A, ab: a = b ∨ b = a, bc: b = c ∨ c = b):
+    f(a) = f(c) { by cdcl_cc() }
+
+theorem path3<A>(f: A → A, a, b, c, d: A, ab: a = b ∨ b = a, bc: b = c ∨ c = b, cd: c = d ∨ d = c):
+    f(a) = f(d) { by cdcl_cc() }
+
+theorem path4<A>(f: A → A, a, b, c, d, e: A, ab: a = b ∨ b = a, bc: b = c ∨ c = b, cd: c = d ∨ d = c,
+    de: d = e ∨ e = d): f(a) = f(e) { by cdcl_cc() }
+
+// A prefix of the application proof is independent of the case.
+// The two conclusions genuinely differ, so both branches remain.
+theorem shared_prefix<A>(f, g: A → A, p: A → A → A, a, b, x, y, z: A, eq: a = b, h: x = y ∨ x = z):
+    p(f(g(a)), x) = p(f(g(b)), y) ∨ p(f(g(a)), x) = p(f(g(b)), z) {
+    by cdcl_cc()
+}

@@ -676,14 +676,31 @@ as constructive Heather proofs. The [XOR filter](../../lib/std/data/xor_filter.h
 uses it to transport a three-way slot choice through the key equality
 during the proof of peeling correctness.
 
+## Milestone 13 · Shared reconstruction across cases
+
+[`cdcl_cc`](../../lib/std/tactic/cdcl_grind.hthr) now shares the
+continuation of a case when every alternative can prove the first
+leaf's equality. Otherwise it can still bind common subproofs outside
+the branches. The solver, learned clauses and certificate checker stay
+the same. See the [replay rules](../tactics/grind-design.md#18-disjunctions-of-equalities)
+and [scope tests](../../lib/_tests/std/tactic/cdcl_replay_tests.hthr).
+
+The [measurements](../../perf/bench/cdcl-replay.md) show where this
+helps. The three slot choices in the filter lead to distinct proofs,
+so the existing theorem stays at 159 expression nodes. A second,
+equivalent choice of key would have duplicated all three proofs.
+Sharing reduces that example from 391 to 205 nodes. In the extraction
+table example, two lookups through merged representatives need only
+one final congruence proof.
+
 ## Next milestones
 
-### 13 · Share case proofs during replay
+### 14 · Choose splits using the remaining theory premises
 
-Measure solver steps, replay size and kernel time on families of nested
-disjunctions. Reuse proofs across branches with identical dependencies
-and compare against independent case expansion. Preserve constructive
-replay over types without decidable equality.
+Try cases that enable a goal or conflict early. Track which learned
+lemmas can still fire below a split to avoid binding proofs that will
+go unused. Measure the extra planning work on small proofs as well as
+the savings on genuinely independent case trees.
 
 ## Specialization and cost
 

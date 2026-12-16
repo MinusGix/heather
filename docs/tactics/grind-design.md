@@ -1500,6 +1500,21 @@ An intermediate head may enable another lemma. The kernel checks
 ordinary disjunction elimination, constructor applications and equality
 proofs. No excluded middle or double-negation elimination is required.
 
+Before expanding a case, replay tries to prove its first equality in
+every alternative. For example, given `b = c`, both sides of
+`a = b ∨ a = c` yield `a = b`. The tactic uses symmetry and at most
+one known equality at each endpoint. It binds the result of `or_elim`
+once and continues with that occurrence's SAT variable. Nested cases
+can join even if the outer case must keep both branches.
+
+When the alternatives differ, replay looks for derived equalities that
+recur in the learned DAGs. It tries to reconstruct each one from the
+proofs already available **before** the split. Both branches can use
+the resulting local proof in either direction. A proof that needs a
+branch assumption can be shared under that assumption at a later split.
+The [replay tests](../../lib/_tests/std/tactic/cdcl_replay_tests.hthr)
+check the number of case eliminations and bindings in the returned term.
+
 The tactic ignores unsupported hypotheses, including an entire
 disjunction if any leaf is outside this fragment. A model concerns only
 the encoded clauses. It need not falsify the original theorem. The

@@ -1,0 +1,59 @@
+import logic;
+import nat;
+import bool;
+import tactic;
+import cdcl_grind;
+
+// In these equality proofs, or_elim takes two lambdas, and sharing
+// introduces an immediately applied lambda. Count the actual term,
+// independently of the names assigned to temporary assumptions.
+fn replay_binders(e: Expr, bindings: Bool) → Nat {
+    match e {
+        App(f, x) => {
+            let bound = match f { Lam(_, _) => True, _ => False };
+            replay_binders(f, bindings) + replay_binders(x, bindings) + (if bindings && bound { 1 } else { 0 })
+        },
+        Lam(_, b) => replay_binders(b, bindings) + (if bindings { 0 } else { 1 }),
+        _ => 0,
+    }
+}
+
+fn replay_shape(splits, bindings: Nat) → Tac<Expr> {
+    let pf <- cdcl_cc();
+    if !replay_binders(pf, True).same(bindings) { fail("unexpected number of shared proofs", []) } else {
+        if replay_binders(pf, False).same(splits + splits + bindings) { pure(pf) } else {
+            fail("unexpected number of case branches", [])
+        }
+    }
+}
+
+// Four independent orientations used to generate fifteen case eliminations.
+theorem orientations<A>(f: A → A, a, b, c, d, e: A, ab: a = b ∨ b = a, bc: b = c ∨ c = b,
+    cd: c = d ∨ d = c, de: d = e ∨ e = d): f(a) = f(e) { by replay_shape(4, 4) }
+
+// A single joined equality needs both parent bridges and symmetry.
+theorem bridges<A>(f: A → A, a, b, c, d: A, ac: a = c, bd: b = d, h: a = b ∨ (b = a ∨ d = c)):
+    f(a) = f(b) { by replay_shape(2, 1) }
+
+// Only the common application prefix can move outside the split.
+theorem prefix<A>(f, g: A → A, p: A → A → A, a, b, x, y, z: A, eq: a = b, h: x = y ∨ x = z):
+    p(f(g(a)), x) = p(f(g(b)), y) ∨ p(f(g(a)), x) = p(f(g(b)), z) {
+    by replay_shape(1, 3)
+}
+
+// The second branch needs its own hypothesis even though the first
+// branch proves an equality with one of the same endpoints.
+theorem distinct<A>(f: A → A, a, b, c: A, h: a = b ∨ a = c):
+    f(a) = f(b) ∨ f(a) = f(c) { by replay_shape(1, 0) }
+
+// Only a subtree can join. Its binding must stay inside the right
+// branch, and the left branch must still prove its own conclusion.
+theorem partial_join<A>(f: A → A, a, b, c: A, h: a = b ∨ (a = c ∨ c = a)):
+    f(a) = f(b) ∨ f(a) = f(c) { by replay_shape(2, 1) }
+
+// In each outer branch a different partial application is available
+// for the inner split. Neither equality is available at the root.
+theorem scoped<A>(p: A → A → A, a, b, c, x, y, z: A, h: a = b ∨ a = c, k: x = y ∨ x = z):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, x) = p(c, y) ∨ p(a, x) = p(c, z)) {
+    by replay_shape(3, 2)
+}
