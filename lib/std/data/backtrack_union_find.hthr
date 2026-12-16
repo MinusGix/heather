@@ -1167,9 +1167,8 @@ theorem BacktrackUnionFind::union_len<J>(self u: BacktrackUnionFind<J>, a, b: Na
     refl
 }
 
-theorem BacktrackUnionFind::union_duplicate<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
-    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, eq: u.Equiv(a, b)):
-    u.union(a, b, r, ha := ha, hb := hb) = u {
+theorem BacktrackUnionFind::plan_duplicate<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J, eq: u.Equiv(a, b)):
+    u.current().plan(UfEdge(a, b, r)) = None {
     let e = UfEdge(a, b, r);
     let s = u.current();
     let ra = at0(s.rank, s.root(a));
@@ -1177,6 +1176,13 @@ theorem BacktrackUnionFind::union_duplicate<J>(self u: BacktrackUnionFind<J>, a,
     let same: (s.root(a).same(s.root(b)) = True) = { rewrite eq.right.right; s.root(b).same_self() };
     let noop: (s.plan(e) = None) =
         cong_fn(λ c => uf_choose(s.root(a), s.root(b), s.bridge(e), c, (rb + 1).leb(ra), ra.same(rb)), same);
+    noop
+}
+
+theorem BacktrackUnionFind::union_duplicate<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, eq: u.Equiv(a, b)):
+    u.union(a, b, r, ha := ha, hb := hb) = u {
+    let noop = u.plan_duplicate(a, b, r, eq);
     BacktrackUnionFind::ext(u.union(a, b, r, ha := ha, hb := hb), u, cong_fn(λ p => u.store.write(p), noop))
 }
 

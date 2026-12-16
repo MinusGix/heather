@@ -1,0 +1,102 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_sound;
+import egraph;
+
+inductive Label { Fact(id: Nat), ByApp(c: CCCong) }
+fn derive(c: CCCong) → Label { ByApp(c) }
+
+// 0 = a, 1 = b, 2 = f, 3 = f(a), 4 = f(b), 5 = f(f(a)), 6 = f(f(b)).
+fn terms() → IncrementalCC<Label> {
+    let s = IncrementalCC::new<Label>(3).push_app(2, 0).fst.push_app(2, 1).fst;
+    s.push_app(2, 3).fst.push_app(2, 4).fst
+}
+fn base() → IncrementalCC<Label> { terms().close(derive) }
+fn branch() → IncrementalCC<Label> {
+    base().checkpoint().union(0, 1, Fact(10), ha := squash(trivial), hb := squash(trivial))
+}
+fn middle() → IncrementalCC<Label> { branch().round(derive) }
+fn done() → IncrementalCC<Label> { middle().close(derive) }
+
+theorem only_changed_parent(): branch().tables.pending = [3] { refl }
+theorem next_layer(): middle().tables.pending = [5] { refl }
+theorem suspended(): middle().forest.connected(5, 6) = False { refl }
+theorem finished(): done().is_closed() = True { middle().close_drains(derive) }
+theorem nested_proof(): done().forest.explain(5, 6) =
+    Some([UfStep(UfEdge(5, 6, ByApp(CCCong(5, 6, CCApp(2, 3), CCApp(2, 4)))), True)]) { refl }
+theorem child_proof(): done().forest.explain(3, 4) =
+    Some([UfStep(UfEdge(3, 4, ByApp(CCCong(3, 4, CCApp(2, 0), CCApp(2, 1)))), True)]) { refl }
+theorem original_fact(): done().forest.explain(1, 0) = Some([UfStep(UfEdge(0, 1, Fact(10)), False)]) { refl }
+theorem duplicate_clean(): done().union(1, 0, Fact(11), ha := squash(trivial), hb := squash(trivial)) = done() { refl }
+theorem pending_restored(): middle().checkpoint().close(derive).rollback() = middle() {
+    middle().rollback_close(derive)
+}
+theorem outer_restored(): middle().checkpoint().close(derive).commit().rollback() = base() { refl }
+theorem preexisting_work():
+    terms().checkpoint().union(0, 1, Fact(10), ha := squash(trivial), hb := squash(trivial))
+        .close(derive).rollback() = terms() {
+    terms().rollback_union_close(derive, 0, 1, Fact(10), squash(trivial), squash(trivial))
+}
+
+// Rolling back a signature for (0,1) must free id 3. In the sibling,
+// id 3 names an atom, and the application with that signature has id 4.
+fn sibling() → IncrementalCC<Label> {
+    let s = IncrementalCC::new<Label>(3).checkpoint().push_app(0, 1).fst.close(derive);
+    s.rollback().push_atom().fst.push_app(0, 1, ha := squash(trivial), hb := squash(trivial)).fst.close(derive)
+}
+theorem no_stale_signature(): sibling().tables.signatures.get(0).unwrap_or(NatMap::empty()).get(1) = Some(4) { refl }
+theorem no_stale_use(): sibling().tables.parents(0) = [4] { refl }
+theorem no_stale_link(): sibling().forest.explain(3, 4) = None { refl }
+
+fn diagonal() → IncrementalCC<Label> {
+    IncrementalCC::new<Label>(2).push_app(0, 0).fst.push_app(1, 1).fst.close(derive)
+        .union(1, 0, Fact(12), ha := squash(trivial), hb := squash(trivial))
+}
+theorem one_use(): diagonal().tables.pending = [3] { refl }
+theorem both_changed(): diagonal().close(derive).forest.connected(2, 3) = True { refl }
+theorem nonroot_child(): diagonal().close(derive).push_app(1, 0, ha := squash(trivial), hb := squash(trivial)).fst
+    .close(derive).forest.connected(4, 2) = True { refl }
+
+fn oracle() → EGraph<Nat, Nat> {
+    let s = EGraph::empty<Nat, Nat>().fresh(0, []).g.fresh(1, []).g.fresh(2, []).g;
+    let t = s.fresh(3, [2, 0]).g.fresh(3, [2, 1]).g;
+    t.fresh(3, [2, 3]).g.fresh(3, [2, 4]).g.close(Nat::same, 8)
+}
+
+fn agrees(s: IncrementalCC<Label>, g: EGraph<Nat, Nat>) → Bool {
+    let ids: List<Nat> = [0, 1, 2, 3, 4, 5, 6];
+    s.is_closed() && g.is_closed() && ids.all_bit(λ i => ids.all_bit(λ j =>
+        if g.same_class(i, j) { s.forest.connected(i, j) } else { !s.forest.connected(i, j) }))
+}
+
+theorem compare_initial(): agrees(base(), oracle()) = True { refl }
+theorem compare_closed(): agrees(done(), oracle().union(0, 1, 10).close(Nat::same, 8)) = True { refl }
+theorem compare_rollback(): agrees(done().rollback(), oracle()) = True { refl }
+
+// Merging a with f(a) puts a parent of the merged class in the
+// class itself. It must still trigger f(a) = f(f(a)) and then stop.
+fn cycle() → IncrementalCC<Label> {
+    done().rollback().union(0, 3, Fact(20), ha := squash(trivial), hb := squash(trivial)).close(derive)
+}
+
+theorem cycle_propagates(): cycle().forest.connected(0, 5) = True { refl }
+theorem compare_cycle(): agrees(cycle(), oracle().union(0, 3, 20).close(Nat::same, 8)) = True { refl }
+
+// Root 1 already has higher rank, so the second operand loses this link.
+fn higher_rank() → IncrementalCC<Label> {
+    let u = IncrementalCC::new<Label>(4).union(0, 1, Fact(1));
+    let v = u.push_app(2, 1).fst.push_app(2, 3).fst.close(derive);
+    v.union(1, 3, Fact(2), ha := squash(trivial), hb := squash(trivial))
+}
+theorem right_loses(): higher_rank().tables.pending = [5] { refl }
+theorem rank_closes(): higher_rank().close(derive).forest.connected(4, 5) = True { refl }
+
+theorem derived_equality<A>(den: Nat → A, model: CCModel<Label, A>(branch(), den)): den(5) = den(6) {
+    branch().close_connected_sound(derive, den, model, 5, 6, refl)
+}
