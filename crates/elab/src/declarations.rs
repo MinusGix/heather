@@ -499,7 +499,7 @@ impl DeclarationsMut<'_> {
             };
             let owner = function.name.rsplit_once("::").map(|(owner, _)| owner.to_string());
             self.scoped(|s| &mut s.member_owner, owner, |me| {
-                me.scoped(|s| &mut s.recursion_prefix, Some(format!("{}#", function.name)), |me| {
+                me.with_family_access(&function.name, |me| {
                     DeclarationsMut(me).elab_recursion_equations(&function, recursion)
                 })
             });
@@ -899,7 +899,9 @@ impl DeclarationsMut<'_> {
             if let Some(nu) = &decl.depth {
                 return err("a `depth` bound on a declaration with loops is not built yet: its loops lift into steps of their own", nu.span);
             }
-            return self.session_transaction(|me| DeclarationsMut(me).elab_loop_decl(decl));
+            return self.session_transaction(|me| me.with_family_access(&decl.name, |me| {
+                DeclarationsMut(me).elab_loop_decl(decl)
+            }));
         }
         if decl.decreases.is_some() {
             return self.session_transaction(|me| DeclarationsMut(me).elab_measure_decl(decl));
@@ -1540,7 +1542,7 @@ impl DeclarationsMut<'_> {
     /// `f` — elaborated in order. Each member is an ordinary declaration
     /// checked the ordinary way, so nothing the generator writes is trusted.
     fn elab_measure_decl(&mut self, decl: &Decl) -> R<()> {
-        self.scoped(|s| &mut s.recursion_prefix, Some(format!("{}#", decl.name)), |me| {
+        self.with_family_access(&decl.name, |me| {
             DeclarationsMut(me).elab_measure_decl_as(decl, true)
         })
     }

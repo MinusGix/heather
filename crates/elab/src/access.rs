@@ -25,6 +25,8 @@
 //! will need at the lexer once minted names carry its marker.
 
 use crate::Elaborator;
+use crate::name_lookup::NameLookup;
+use crate::names::NameKind;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use crate::module_delta::Deltas;
@@ -150,6 +152,14 @@ impl Elaborator {
         found
     }
 
+    /// A lifted runner `f#run` and its measure companions also cite `f#State`.
+    /// Keep the outer family in scope through nested lowering, including when
+    /// the induction principle is built later on demand.
+    pub(crate) fn with_family_access<T>(&mut self, name: &str, body: impl FnOnce(&mut Self) -> T) -> T {
+        let root = name.split_once('#').filter(|(root, _)| !root.is_empty()).map_or(name, |(root, _)| root);
+        self.scoped(|s| &mut s.family_prefix, Some(format!("{root}#")), body)
+    }
+
     /// The refusal for a name written in user source, if it is one. `None` in
     /// generated mode, where the minted names are what the text says.
     pub(crate) fn access_refusal(&self, name: &str) -> Option<String> {
@@ -159,12 +169,13 @@ impl Elaborator {
         let access = self.representations.access();
         let restriction = access.restricted.get(name)?;
         // Restrictions record surface spellings across the whole session.
-        // A sibling may already have designated e.g. `f#Zero` or `f#obl_1`.
+        // A sibling may already have designated `f#State`, `f#Zero` or `f#obl_1`.
         // While building our own family we can still cite its checked parts
         // by their minted names. Keep every other restriction in force.
         if matches!(restriction, Restriction::Designed(_))
-            && self.scope.recursion_prefix.as_deref().is_some_and(|prefix| name.starts_with(prefix))
-            && self.names.global(&crate::names::qkey(self.names.module(), name)).is_some()
+            && self.scope.family_prefix.as_deref().is_some_and(|prefix| name.starts_with(prefix))
+            && (NameLookup(self).own_declares(name, &[NameKind::Global])
+                || NameLookup(self).own_declares(name, &[NameKind::Inductive]))
         {
             return None;
         }

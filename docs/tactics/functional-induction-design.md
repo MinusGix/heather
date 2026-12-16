@@ -308,7 +308,10 @@ modules together. The recorded recursion is keyed by its declaring module,
 and a refusal by the module that attempted the principle. While generating
 `f`'s companions, the checker can cite an already checked local part such
 as `f#Zero` or `f#obl_1` even if another module already designated that
-spelling. User code continues to use `f::Zero` and `f::obl_1`.
+spelling. A lifted loop keeps the same scope while lowering its runner
+`f#run` and building the runner's own companions. They can refer to
+the local inductive `f#State`. User code continues to use the designated
+names `f::Zero`, `f::obl_1`, `f::run` and `f::State`.
 
 ## 7. Where it lives
 

@@ -392,10 +392,10 @@ pub(crate) struct DynamicScope {
     /// `List::append`), whose other members a bare name may name
     /// ([`NameLookup::owner_member`](crate::name_lookup::NameLookup::owner_member)).
     pub(crate) member_owner: Option<String>,
-    /// The minted prefix (`f#`) while generating a recursion's family.
+    /// The minted prefix (`f#`) while generating a loop or recursion family.
     /// Its parts cite one another before they receive surface spellings,
     /// even if a sibling module already designated the same spellings.
-    pub(crate) recursion_prefix: Option<String>,
+    pub(crate) family_prefix: Option<String>,
     /// While a declaration under a prefix generator is elaborated: the
     /// counted loops its body lifted as `mut self` methods
     /// (`crates/elab/src/loops.rs`), which the generator runs over too.
@@ -590,7 +590,7 @@ impl DynamicScope {
     pub(crate) fn cells(&self) -> ScopeCells {
         let DynamicScope {
             member_owner: _,
-            recursion_prefix: _,
+            family_prefix: _,
             loop_methods: _,
             let_redexes: _,
             prefer_word_ranges: _,

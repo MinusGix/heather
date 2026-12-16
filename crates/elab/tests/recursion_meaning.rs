@@ -107,6 +107,30 @@ fn measured_companions_can_cite_their_own_decrease_obligations() {
     }
 }
 
+#[test]
+fn sibling_loops_can_name_their_own_generated_state() {
+    let mut e = base();
+    e.elab_module_source("loop", include_str!("../../../lib/std/core/loop.hthr")).unwrap();
+    for (module, seed, result) in [("first", 0, 2), ("second", 5, 7)] {
+        let src = format!(r#"
+            {IMPORTS}
+            import bool;
+            import loop;
+            fn countdown(n: Nat) -> Nat {{
+                let mut i = n;
+                let mut acc: Nat = {seed};
+                while 1 <= i decreases i {{ i := i - 1; acc := acc + 1 }}
+                acc
+            }}
+            theorem value(): countdown(2) = {result} {{ refl }}
+            theorem stopped(a: Nat): countdown::step(countdown::State(0, a)) = Done(countdown::State(0, a)) {{ refl }}
+        "#);
+        e.elab_module_source(module, &src).unwrap_or_else(|err| panic!("{module}: {err}"));
+        assert!(e.qualified_global("countdown::step").is_some());
+        assert!(e.qualified_global("countdown#step").is_none());
+    }
+}
+
 /// Check with the measure route available; return how many
 /// `recursion-by-measure` notes the module raised.
 fn ok(src: &str) -> usize {
