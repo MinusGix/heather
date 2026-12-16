@@ -1,0 +1,374 @@
+// Read digit runs in their original byte order. Only a one-digit
+// decimal zero has a different final state from the rest of its radix.
+import logic;
+import nat;
+import bool;
+import bitvec;
+import bitvec_resize;
+import list;
+import solver_auto_path;
+import bv_decide;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_forward;
+import lexer_numeral_spelling;
+
+fn digit_end({r: u64}, ds: Digits(r), normal, zero: u64) → u64 {
+    match ds {
+        First(b, _) => if b.as_u64().eq_bit(48) { zero } else { normal },
+        More(_, _, _) => normal,
+        Separated(_, _, _, _) => normal,
+    }
+}
+
+record DigitRules(r, start, normal, zero, under: u64) {
+    live: live_state(normal), special: live_state(zero), pending: live_state(under),
+    first: (b: u8) → radix_digit(r, b) = True →
+        scan_step(start, b.as_u64()) = if b.as_u64().eq_bit(48) { zero } else { normal },
+    more: (b: u8) → radix_digit(r, b) = True → scan_step(normal, b.as_u64()) = normal,
+    further: (b: u8) → radix_digit(r, b) = True → scan_step(zero, b.as_u64()) = normal,
+    resume: (b: u8) → radix_digit(r, b) = True → scan_step(under, b.as_u64()) = normal,
+    sep: scan_step(normal, 95) = under, sep_zero: scan_step(zero, 95) = under,
+}
+
+theorem either_end({r: u64}, ds: Digits(r), n, z: u64):
+    digit_end(ds, n, z) = n ∨ digit_end(ds, n, z) = z {
+    match ds {
+        First(b, _) => {
+            let v = if b.as_u64().eq_bit(48) { z } else { n };
+            let h: (v = n ∨ v = z) = match b.as_u64().eq_bit(48) { True => Inr(refl), False => Inl(refl) };
+            h
+        },
+        More(_, _, _) => Inl(refl),
+        Separated(_, _, _, _) => Inl(refl),
+    }
+}
+
+theorem digit_path({r, start, n, z, under: u64}, ds: Digits(r), rules: DigitRules(r, start, n, z, under)):
+    follows(ds.bytes(), start, digit_end(ds, n, z)) {
+    match ds {
+        First(b, ok) => {
+            let live: (live_state(if b.as_u64().eq_bit(48) { z } else { n })) =
+                match b.as_u64().eq_bit(48) { True => rules.special, False => rules.live };
+            follows_byte(b, start, (if b.as_u64().eq_bit(48) { z } else { n }), rules.first(b, ok), live)
+        },
+        More(t, b, ok) => {
+            let s = digit_end(t, n, z);
+            let step: (scan_step(s, b.as_u64()) = n) = match either_end(t, n, z) {
+                Inl(h) => { rewrite h; rules.more(b, ok) },
+                Inr(h) => { rewrite h; rules.further(b, ok) },
+            };
+            follows_append(t.bytes(), [b], s, n, follows_byte(b, s, n, step, rules.live), start, digit_path(t, rules))
+        },
+        Separated(t, sep, b, ok) => {
+            let s = digit_end(t, n, z);
+            let step: (scan_step(s, sep.byte.as_u64()) = under) = {
+                rewrite BitVec::eq_of_eq_bit(64, sep.byte.as_u64(), 95, sep.ok);
+                match either_end(t, n, z) {
+                    Inl(h) => { rewrite h; rules.sep },
+                    Inr(h) => { rewrite h; rules.sep_zero },
+                }
+            };
+            let pending = follows_append(t.bytes(), [sep.byte], s, under,
+                follows_byte(sep.byte, s, under, step, rules.pending), start, digit_path(t, rules));
+            follows_append(t.bytes() ++ [sep.byte], [b], under, n,
+                follows_byte(b, under, n, rules.resume(b, ok), rules.live), start, pending)
+        },
+    }
+}
+
+theorem same_end({r: u64}, ds: Digits(r), n: u64): digit_end(ds, n, n) = n {
+    match either_end(ds, n, n) { Inl(h) => h, Inr(h) => h }
+}
+
+theorem uniform_first({r, start, n: u64},
+    step: (b: u8) → radix_digit(r, b) = True → scan_step(start, b.as_u64()) = n):
+    (b: u8) → radix_digit(r, b) = True → scan_step(start, b.as_u64()) = if b.as_u64().eq_bit(48) { n } else { n } {
+    λ b ok => { rewrite step(b, ok); match b.as_u64().eq_bit(48) { True => refl, False => refl } }
+}
+
+theorem hex_start_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_START, b.as_u64()) = HEX {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let g0: (HEX_START.eq_bit(HEX_START) = True) = refl;
+    let step: (step_hex(HEX_START, x) = HEX) = by auto_path(step_hex(HEX_START, x));
+    step
+}
+
+theorem hex_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX, b.as_u64()) = HEX {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let g0: (HEX.eq_bit(HEX_START) = False) = refl;
+    let g1: (HEX.eq_bit(HEX) = True) = refl;
+    let step: (step_hex(HEX, x) = HEX) = by auto_path(step_hex(HEX, x));
+    step
+}
+
+theorem hex_under_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_UNDER, b.as_u64()) = HEX {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let g0: (HEX_UNDER.eq_bit(HEX_START) = False) = refl;
+    let g1: (HEX_UNDER.eq_bit(HEX) = False) = refl;
+    let g2: (HEX_UNDER.eq_bit(HEX_UNDER) = True) = refl;
+    let step: (step_hex(HEX_UNDER, x) = HEX) = by auto_path(step_hex(HEX_UNDER, x));
+    step
+}
+
+fn hex_rules() → DigitRules(16, HEX_START, HEX, HEX, HEX_UNDER) {
+    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(hex_start_digit_step),
+        hex_digit_step, hex_digit_step, hex_under_digit_step, refl, refl)
+}
+
+theorem oct_start_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT_START, b.as_u64()) = OCT {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
+    let g0: (OCT_START.eq_bit(OCT_START) = True) = refl;
+    let step: (step_octal(OCT_START, x) = OCT) = by auto_path(step_octal(OCT_START, x));
+    step
+}
+
+theorem oct_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT, b.as_u64()) = OCT {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
+    let g0: (OCT.eq_bit(OCT_START) = False) = refl;
+    let g1: (OCT.eq_bit(OCT) = True) = refl;
+    let step: (step_octal(OCT, x) = OCT) = by auto_path(step_octal(OCT, x));
+    step
+}
+
+theorem oct_under_digit_step(b: u8, ok: radix_digit(8, b) = True): scan_step(OCT_UNDER, b.as_u64()) = OCT {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(8) = True) = ok;
+    let g0: (OCT_UNDER.eq_bit(OCT_START) = False) = refl;
+    let g1: (OCT_UNDER.eq_bit(OCT) = False) = refl;
+    let g2: (OCT_UNDER.eq_bit(OCT_UNDER) = True) = refl;
+    let step: (step_octal(OCT_UNDER, x) = OCT) = by auto_path(step_octal(OCT_UNDER, x));
+    step
+}
+
+fn oct_rules() → DigitRules(8, OCT_START, OCT, OCT, OCT_UNDER) {
+    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(oct_start_digit_step),
+        oct_digit_step, oct_digit_step, oct_under_digit_step, refl, refl)
+}
+
+theorem bin_start_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN_START, b.as_u64()) = BIN {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
+    let g0: (BIN_START.eq_bit(BIN_START) = True) = refl;
+    let step: (step_binary(BIN_START, x) = BIN) = by auto_path(step_binary(BIN_START, x));
+    step
+}
+
+theorem bin_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN, b.as_u64()) = BIN {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
+    let g0: (BIN.eq_bit(BIN_START) = False) = refl;
+    let g1: (BIN.eq_bit(BIN) = True) = refl;
+    let step: (step_binary(BIN, x) = BIN) = by auto_path(step_binary(BIN, x));
+    step
+}
+
+theorem bin_under_digit_step(b: u8, ok: radix_digit(2, b) = True): scan_step(BIN_UNDER, b.as_u64()) = BIN {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(2) = True) = ok;
+    let g0: (BIN_UNDER.eq_bit(BIN_START) = False) = refl;
+    let g1: (BIN_UNDER.eq_bit(BIN) = False) = refl;
+    let g2: (BIN_UNDER.eq_bit(BIN_UNDER) = True) = refl;
+    let step: (step_binary(BIN_UNDER, x) = BIN) = by auto_path(step_binary(BIN_UNDER, x));
+    step
+}
+
+fn bin_rules() → DigitRules(2, BIN_START, BIN, BIN, BIN_UNDER) {
+    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(bin_start_digit_step),
+        bin_digit_step, bin_digit_step, bin_under_digit_step, refl, refl)
+}
+
+theorem zero_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(ZERO, b.as_u64()) = DEC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let g0: (ZERO.eq_bit(ZERO) = True) = refl;
+    let step: (step_decimal(ZERO, x) = DEC) = by auto_path(step_decimal(ZERO, x));
+    step
+}
+
+theorem dec_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC, b.as_u64()) = DEC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let g0: (DEC.eq_bit(ZERO) = False) = refl;
+    let g1: (DEC.eq_bit(DEC) = True) = refl;
+    let step: (step_decimal(DEC, x) = DEC) = by auto_path(step_decimal(DEC, x));
+    step
+}
+
+theorem dec_under_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_UNDER, b.as_u64()) = DEC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let g0: (DEC_UNDER.eq_bit(ZERO) = False) = refl;
+    let g1: (DEC_UNDER.eq_bit(DEC) = False) = refl;
+    let g2: (DEC_UNDER.eq_bit(DEC_UNDER) = True) = refl;
+    let step: (step_decimal(DEC_UNDER, x) = DEC) = by auto_path(step_decimal(DEC_UNDER, x));
+    step
+}
+
+theorem start_decimal(s, x: u64, valid: x.sub(48).unsigned_lt_bit(10) = True):
+    scan_choose((if x.unsigned_lt_bit(40) { 1u64 } else if x.unsigned_lt_bit(48) { 2 }
+        else if x.unsigned_lt_bit(64) { 3 } else { 4 }), s, x) = if x.eq_bit(48) { ZERO } else { DEC } {
+    let range: (x.unsigned_lt_bit(40) = False ∧ x.unsigned_lt_bit(48) = False ∧ x.unsigned_lt_bit(64) = True) =
+        by bv_decide();
+    let ⟨a, b, c⟩ = range;
+    rewrite a, b, c;
+    let head: (step_start_mid(s, x) = if x.eq_bit(48) { ZERO } else { DEC }) =
+        match hit: x.eq_bit(48) {
+            True => by auto_path(step_start_mid(s, x)),
+            False => by auto_path(step_start_mid(s, x)),
+        };
+    head
+}
+
+theorem decimal_first(previous: u64, b: u8, ok: radix_digit(10, b) = True):
+    scan_step(scan_begin(previous), b.as_u64()) = if b.as_u64().eq_bit(48) { ZERO } else { DEC } {
+    match scan_begin_cases(previous) {
+        Inl(h) => { rewrite h; start_decimal(START, b.as_u64(), ok) },
+        Inr(h) => { rewrite h; start_decimal(START_SHIFT, b.as_u64(), ok) },
+    }
+}
+fn decimal_rules(previous: u64) → DigitRules(10, scan_begin(previous), DEC, ZERO, DEC_UNDER) {
+    DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), λ b h => decimal_first(previous, b, h),
+        dec_digit_step, zero_digit_step, dec_under_digit_step, refl, refl)
+}
+
+theorem prefixed_path({tag, r, start, n, under: u64}, p: RadixPrefix(tag), ds: Digits(r), previous: u64,
+    mark: scan_step(ZERO, tag) = start, live: live_state(start), rules: DigitRules(r, start, n, n, under)):
+    follows(ds.put(p.rev()).rev(), scan_begin(previous), n) {
+    let begin = scan_begin(previous);
+    let lead: (scan_step(begin, p.zero.byte.as_u64()) = ZERO) = {
+        rewrite BitVec::eq_of_eq_bit(64, p.zero.byte.as_u64(), 48, p.zero.ok);
+        decimal_first(previous, 48, refl)
+    };
+    let letter: (scan_step(ZERO, p.tag.byte.as_u64()) = start) =
+        { rewrite BitVec::eq_of_eq_bit(64, p.tag.byte.as_u64(), tag, p.tag.ok); mark };
+    let prefix = follows_append([p.zero.byte], [p.tag.byte], ZERO, start, follows_byte(p.tag.byte, ZERO, start, letter, live),
+        begin, follows_byte(p.zero.byte, begin, ZERO, lead, And(refl, refl)));
+    let more = rewrite(same_end(ds, n), in := digit_path(ds, rules));
+    rewrite ds.after(p.rev());
+    follows_append(p.rev().rev(), ds.bytes(), start, n, more, begin, prefix)
+}
+
+fn integral_end(n: Integral) → u64 {
+    match n {
+        Decimal(ds) => digit_end(ds, DEC, ZERO),
+        Binary(_, _) => BIN,
+        Octal(_, _) => OCT,
+        Hex(_, _) => HEX,
+    }
+}
+
+theorem integral_path(n: Integral, previous: u64): follows(n.rev().rev(), scan_begin(previous), integral_end(n)) {
+    match n {
+        Decimal(ds) => digit_path(ds, decimal_rules(previous)),
+        Binary(p, ds) => prefixed_path(p, ds, previous, refl, And(refl, refl), bin_rules()),
+        Octal(p, ds) => prefixed_path(p, ds, previous, refl, And(refl, refl), oct_rules()),
+        Hex(p, ds) => prefixed_path(p, ds, previous, refl, And(refl, refl), hex_rules()),
+    }
+}
+
+theorem integral_kind(n: Integral): scan_accept(integral_end(n)) = KIND_NUM {
+    match n {
+        Decimal(ds) => {
+            let eq: (scan_accept(digit_end(ds, DEC, ZERO)) = KIND_NUM) = match either_end(ds, DEC, ZERO) {
+                Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl },
+            };
+            eq
+        },
+        Binary(_, _) => refl, Octal(_, _) => refl, Hex(_, _) => refl,
+    }
+}
+
+theorem integral_cut(n: Integral, rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, integral_end(n))):
+    Accepted::longest(scan_begin(previous), n.rev().rev() ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_NUM, at + n.rev().rev().len(), rest)) {
+    let yes: (scan_accept(integral_end(n)).eq_bit(0) = False) = { rewrite integral_kind(n); refl };
+    rewrite(integral_kind(n), in := forward_cut(n.rev().rev(), rest, previous, integral_end(n), at, integral_path(n, previous), yes, stop))
+}
+
+// Attaching one byte to the reversed spelling keeps its proof in
+// forward order. A width must follow the integral before lookahead.
+theorem extend_path(xs: List<u8>, b: u8, start, s, dest: u64, path: follows(xs.rev(), start, s),
+    step: scan_step(s, b.as_u64()) = dest, live: live_state(dest)):
+    follows(Cons(b, xs).rev(), start, dest) {
+    follows_append(xs.rev(), [b], s, dest, follows_byte(b, s, dest, step, live), start, path)
+}
+
+theorem width_letter_step(n: Integral, l: WidthLetter): scan_step(integral_end(n), l.byte.as_u64()) = SUF_LETTER {
+    let x = l.byte.as_u64();
+    let letters: (x = 117 ∨ x = 105) = match Bool::or_true_split(l.ok) {
+        Inl(h) => Inl(BitVec::eq_of_eq_bit(64, x, 117, h)), Inr(h) => Inr(BitVec::eq_of_eq_bit(64, x, 105, h)),
+    };
+    match n {
+        Decimal(ds) => {
+            let go: (scan_step(digit_end(ds, DEC, ZERO), x) = SUF_LETTER) = match either_end(ds, DEC, ZERO) {
+                Inl(h) => { rewrite h; match letters { Inl(a) => { rewrite a; refl }, Inr(a) => { rewrite a; refl } } },
+                Inr(h) => { rewrite h; match letters { Inl(a) => { rewrite a; refl }, Inr(a) => { rewrite a; refl } } },
+            };
+            go
+        },
+        Binary(_, _) => match letters { Inl(a) => { rewrite a; refl }, Inr(a) => { rewrite a; refl } },
+        Octal(_, _) => match letters { Inl(a) => { rewrite a; refl }, Inr(a) => { rewrite a; refl } },
+        Hex(_, _) => match letters { Inl(a) => { rewrite a; refl }, Inr(a) => { rewrite a; refl } },
+    }
+}
+
+theorem width_path(w: PositiveWidth, xs: List<u8>, start: u64, path: follows(xs.rev(), start, SUF_LETTER)):
+    follows(w.put(xs).rev(), start, SUF) {
+    match w {
+        StartWidth(b, nz, ok) => {
+            let x = b.as_u64();
+            let valid: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+            let step: ((if x.eq_bit(48) { SUF_ZERO } else if x.sub(48).unsigned_lt_bit(10) { SUF } else { FAIL_MARK }) = SUF) =
+                { rewrite nz, valid; refl };
+            extend_path(xs, b, start, SUF_LETTER, SUF, path, step, And(refl, refl))
+        },
+        ExtendWidth(t, b, ok) => {
+            let x = b.as_u64();
+            let valid: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+            let step: ((if x.sub(48).unsigned_lt_bit(10) { SUF }
+                else if x.bor(32).sub(97).unsigned_lt_bit(26) || x.eq_bit(95) { FAIL_AFTER } else { DEAD }) = SUF) =
+                { rewrite valid; refl };
+            extend_path(t.put(xs), b, start, SUF, SUF, width_path(t, xs, start, path), step, And(refl, refl))
+        },
+    }
+}
+
+fn integer_end(f: IntegerSpelling) → u64 {
+    match f { Plain(n) => integral_end(n), ZeroWidth(_, _, _) => SUF_ZERO, Sized(_, _, _) => SUF }
+}
+
+theorem suffix_path(n: Integral, l: WidthLetter, previous: u64):
+    follows(Cons(l.byte, n.rev()).rev(), scan_begin(previous), SUF_LETTER) {
+    extend_path(n.rev(), l.byte, scan_begin(previous), integral_end(n), SUF_LETTER,
+        integral_path(n, previous), width_letter_step(n, l), And(refl, refl))
+}
+
+theorem integer_path(f: IntegerSpelling, previous: u64):
+    follows(f.bytes(), scan_begin(previous), integer_end(f)) ∧ scan_accept(integer_end(f)) = KIND_NUM {
+    let start = scan_begin(previous);
+    match f {
+        Plain(n) => And(integral_path(n, previous), integral_kind(n)),
+        ZeroWidth(n, l, z) => {
+            let step: (scan_step(SUF_LETTER, z.byte.as_u64()) = SUF_ZERO) =
+                { rewrite BitVec::eq_of_eq_bit(64, z.byte.as_u64(), 48, z.ok); refl };
+            And(extend_path(Cons(l.byte, n.rev()), z.byte, start, SUF_LETTER, SUF_ZERO, suffix_path(n, l, previous),
+                step, And(refl, refl)), refl)
+        },
+        Sized(n, l, w) => And(width_path(w, Cons(l.byte, n.rev()), start, suffix_path(n, l, previous)), refl),
+    }
+}
+
+theorem integer_cut(f: IntegerSpelling, rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, integer_end(f))):
+    Accepted::longest(scan_begin(previous), f.bytes() ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_NUM, at + f.bytes().len(), rest)) {
+    let ⟨path, kind⟩ = integer_path(f, previous);
+    let yes: (scan_accept(integer_end(f)).eq_bit(0) = False) = { rewrite kind; refl };
+    rewrite(kind, in := forward_cut(f.bytes(), rest, previous, integer_end(f), at, path, yes, stop))
+}

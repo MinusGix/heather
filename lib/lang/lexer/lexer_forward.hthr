@@ -1,0 +1,159 @@
+// Forward maximal munch. A path describes just the candidate bytes.
+// A boundary inspects the suffix up to DEAD or EOF, including every
+// speculative transition. A refusal there overrides any saved match.
+import logic;
+import nat;
+import list;
+import bool;
+import bitvec;
+import bitvec_resize;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+
+fn live_state(s: u64) → Type { s.band(255).eq_bit(FAIL) = False ∧ s.eq_bit(DEAD) = False }
+
+fn follows(xs: List<u8>, state, dest: u64) → Type {
+    match xs {
+        Nil => state = dest,
+        Cons(b, tail) => {
+            let next = scan_step(state, b.as_u64());
+            live_state(next) ∧ follows(tail, next, dest)
+        },
+    }
+}
+
+theorem follows_append(xs, ys: List<u8>, mid, dest: u64, second: follows(ys, mid, dest)):
+    (s: u64) → follows(xs, s, mid) → follows(xs ++ ys, s, dest) {
+    match xs {
+        Nil => λ s first => {
+            let eq: (s = mid) = first;
+            rewrite eq; second
+        },
+        Cons(b, t) => λ s first =>
+            And(first.left, follows_append(t, ys, mid, dest, second, scan_step(s, b.as_u64()), first.right)),
+    }
+}
+
+theorem follows_byte(b: u8, s, dest: u64, step: scan_step(s, b.as_u64()) = dest, live: live_state(dest)):
+    follows([b], s, dest) {
+    And(rewrite(sym(step), in := live), step)
+}
+
+fn boundary(rest: List<u8>, s: u64) → Type {
+    match rest {
+        Nil => scan_step(s, END).band(255).eq_bit(FAIL) = False,
+        Cons(b, tail) => {
+            let next = scan_step(s, b.as_u64());
+            next.band(255).eq_bit(FAIL) = False ∧
+                (next.eq_bit(DEAD) = False → scan_accept(next).eq_bit(0) = True ∧ boundary(tail, next))
+        },
+    }
+}
+
+theorem at_byte(b: u8, tail: List<u8>, s: u64, at: Nat, last: Cut):
+    Accepted::longest(s, Cons(b, tail), at, last) = scanned_byte(scan_step(s, b.as_u64()), tail, at, last) {
+    sym(cong_fn(λ x => scanned_byte(scan_step(s, x), tail, at, last), BitVec::resize_zero_extend(8, 56, b)))
+}
+
+theorem no_replacement(next: u64, tail: List<u8>, at: Nat, last: Cut,
+    safe: next.band(255).eq_bit(FAIL) = False,
+    more: next.eq_bit(DEAD) = False → scan_accept(next).eq_bit(0) = True ∧
+        Accepted::longest(next, tail, at + 1, last) = last):
+    scanned_byte(next, tail, at, last) = last {
+    let eq: ((if next.band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(next), at) }
+        else if next.eq_bit(DEAD) { last }
+        else { Accepted::longest(next, tail, at + 1, Accepted::after(next, tail, at + 1, last)) }) = last) = {
+        rewrite safe;
+        match dead: next.eq_bit(DEAD) {
+            True => refl,
+            False => {
+                let ⟨skip, done⟩ = more(dead);
+                let keep: ((if scan_accept(next).eq_bit(0) { last } else { Cut::Found(Accepted(scan_accept(next), at + 1, tail)) }) = last) =
+                    { rewrite skip; refl };
+                trans(cong(keep), done)
+            },
+        }
+    };
+    eq
+}
+
+theorem boundary_keeps(rest: List<u8>, last: Cut):
+    (s: u64) → (at: Nat) → boundary(rest, s) → Accepted::longest(s, rest, at, last) = last {
+    match rest {
+        Nil => λ s at ok => {
+            let safe: (scan_step(s, END).band(255).eq_bit(FAIL) = False) = ok;
+            let done: ((if scan_step(s, END).band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(scan_step(s, END)), at) }
+                else { last }) = last) = { rewrite safe; refl };
+            done
+        },
+        Cons(b, t) => λ s at ok => {
+            let next = scan_step(s, b.as_u64());
+            trans(at_byte(b, t, s, at, last), no_replacement(next, t, at, last, ok.left,
+                λ live => And(ok.right(live).left, boundary_keeps(t, last, next, at + 1, ok.right(live).right))))
+        },
+    }
+}
+
+theorem pass_live(s: u64, t: List<u8>, at: Nat, last: Cut, live: live_state(s)):
+    scanned_byte(s, t, at, last) = Accepted::longest(s, t, at + 1, Accepted::after(s, t, at + 1, last)) {
+    let eq: ((if s.band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(s), at) } else if s.eq_bit(DEAD) { last }
+        else { Accepted::longest(s, t, at + 1, Accepted::after(s, t, at + 1, last)) }) =
+        Accepted::longest(s, t, at + 1, Accepted::after(s, t, at + 1, last))) = { rewrite live.left, live.right; refl };
+    eq
+}
+
+theorem path_cut(xs, rest: List<u8>, dest: u64, accepts: scan_accept(dest).eq_bit(0) = False, stop: boundary(rest, dest)):
+    (s: u64) → (at: Nat) → (last: Cut) → follows(xs, s, dest) →
+    Accepted::longest(s, xs ++ rest, at, Accepted::after(s, xs ++ rest, at, last)) =
+        Cut::Found(Accepted(scan_accept(dest), at + xs.len(), rest)) {
+    match xs {
+        Nil => λ s at last path => {
+            let eq: (s = dest) = path;
+            let keep: ((if scan_accept(dest).eq_bit(0) { last } else { Cut::Found(Accepted(scan_accept(dest), at, rest)) }) =
+                Cut::Found(Accepted(scan_accept(dest), at, rest))) = { rewrite accepts; refl };
+            rewrite eq;
+            trans(boundary_keeps(rest, Accepted::after(dest, rest, at, last), dest, at, stop), keep)
+        },
+        Cons(b, t) => λ s at last path => {
+            let prior = Accepted::after(s, Cons(b, t) ++ rest, at, last);
+            let next = scan_step(s, b.as_u64());
+            let step = trans(at_byte(b, t ++ rest, s, at, prior), pass_live(next, t ++ rest, at, prior, path.left));
+            let end: (at + 1 + t.len() = at + Cons(b, t).len()) = omega;
+            trans(step, rewrite(end, in := path_cut(t, rest, dest, accepts, stop, next, at + 1, prior, path.right)))
+        },
+    }
+}
+
+theorem forward_cut(xs, rest: List<u8>, previous, dest: u64, at: Nat, path: follows(xs, scan_begin(previous), dest),
+    accepts: scan_accept(dest).eq_bit(0) = False, stop: boundary(rest, dest)):
+    Accepted::longest(scan_begin(previous), xs ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(scan_accept(dest), at + xs.len(), rest)) {
+    let hit = path_cut(xs, rest, dest, accepts, stop, scan_begin(previous), at, Cut::Refusal(REFUSED_UNEXPECTED, at), path);
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; rewrite(normal, in := hit) },
+        Inr(shift) => { rewrite shift; rewrite(shift, in := hit) },
+    }
+}
+
+// Lift one proved cut to the record stream, retaining later refusals.
+theorem forward_record(b: u8, xs, rest: List<u8>, previous, dest: u64, at, fuel: Nat,
+    path: follows(Cons(b, xs), scan_begin(previous), dest), accepts: scan_accept(dest).eq_bit(0) = False,
+    kept: Token::kept(scan_accept(dest)) = True, stop: boundary(rest, dest)):
+    Record::from(Succ(fuel), previous, Cons(b, xs) ++ rest, at) =
+        Cons(Record(at, Cut::Found(Accepted(scan_accept(dest), at + Cons(b, xs).len(), rest))),
+            Record::from(fuel, scan_accept(dest), rest, at + Cons(b, xs).len())) {
+    let emit: Cut → List<Record> = λ cut => match cut {
+        Refusal(reason, pos) => [Record(at, Cut::Refusal(reason, pos))],
+        Found(a) => {
+            let rs = Record::from(fuel, a.kind, a.rest, a.end);
+            if Token::kept(a.kind) { Cons(Record(at, Cut::Found(a)), rs) } else { rs }
+        },
+    };
+    let k = scan_accept(dest);
+    let end = at + Cons(b, xs).len();
+    let head = Record(at, Cut::Found(Accepted(k, end, rest)));
+    let later = Record::from(fuel, k, rest, end);
+    let keep: ((if Token::kept(k) { Cons(head, later) } else { later }) = Cons(head, later)) = { rewrite kept; refl };
+    trans(cong_fn(emit, forward_cut(Cons(b, xs), rest, previous, dest, at, path, accepts, stop)), keep)
+}

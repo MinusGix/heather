@@ -1,0 +1,171 @@
+// Every legal name has a live accepting path. The final state remembers
+// whether a following quote could turn the whole token into a byte literal.
+import logic;
+import nat;
+import list;
+import bool;
+import bitvec;
+import bitvec_resize;
+import bv_decide;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_forward;
+import lexer_name_inversion;
+
+fn first_state(x: u64) → u64 { if x.eq_bit(98) { IDENT_B } else { IDENT } }
+fn word_state(s: u64) → Type { s = IDENT_B ∨ s = IDENT }
+
+theorem high_letter(x: u64, ok: starts_name(x) = True):
+    x.unsigned_lt_bit(40) = False ∧ x.unsigned_lt_bit(48) = False ∧ x.unsigned_lt_bit(64) = False {
+    let test: (x.bor(32).sub(97).unsigned_lt_bit(26) || x.eq_bit(95) = True) = ok;
+    by bv_decide()
+}
+
+theorem first_step(s, x: u64, ok: starts_name(x) = True):
+    scan_choose((if x.unsigned_lt_bit(40) { 1u64 } else if x.unsigned_lt_bit(48) { 2 }
+        else if x.unsigned_lt_bit(64) { 3 } else { 4 }), s, x) = first_state(x) {
+    let ⟨a, b, c⟩ = high_letter(x, ok);
+    rewrite a, b, c;
+    let head: ((if x.eq_bit(98) { IDENT_B } else if starts_name(x) { IDENT }
+        else { if x.eq_bit(123) { DONE_LBRACE }
+            else if x.eq_bit(125) { DONE_RBRACE }
+            else if x.eq_bit(91) { DONE_LBRACKET }
+            else if x.eq_bit(93) { DONE_RBRACKET }
+            else if x.eq_bit(124) { PIPE }
+            else if x.eq_bit(64) { DONE_AT }
+            else if x.eq_bit(94) { DONE_CARET }
+            else if x.eq_bit(126) { DONE_TILDE }
+            else if x.eq_bit(0xe2) { LEAD_E2 }
+            else if x.eq_bit(0xce) { LEAD_CE }
+            else if x.eq_bit(0xc2) { LEAD_C2 }
+            else { DEAD } }) = first_state(x)) = { rewrite ok; refl };
+    head
+}
+
+theorem initial_name(previous, x: u64, ok: starts_name(x) = True):
+    scan_step(scan_begin(previous), x) = first_state(x) {
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; first_step(START, x, ok) },
+        Inr(shift) => { rewrite shift; first_step(START_SHIFT, x, ok) },
+    }
+}
+
+theorem not_quote(x: u64, ok: in_name(x) = True): x.eq_bit(34) = False ∧ x.eq_bit(39) = False {
+    let double: (x ≠ 34) = λ eq => absurd(rewrite(eq, in := ok));
+    let single: (x ≠ 39) = λ eq => absurd(rewrite(eq, in := ok));
+    And(BitVec::eq_bit_of_ne(64, x, 34, double), BitVec::eq_bit_of_ne(64, x, 39, single))
+}
+
+theorem further_name(s, x: u64, was: word_state(s), ok: in_name(x) = True): scan_step(s, x) = IDENT {
+    let tail = if x.eq_bit(58) { ID_COLON } else { DEAD };
+    let plain: ((if in_name(x) { IDENT } else { tail }) = IDENT) = { rewrite ok; refl };
+    match was {
+        Inl(single) => {
+            let ⟨a, b⟩ = not_quote(x, ok);
+            let byte: ((if x.eq_bit(34) { BSTR } else if x.eq_bit(39) { BCHR }
+                else if in_name(x) { IDENT } else { tail }) = IDENT) = { rewrite a, b; plain };
+            rewrite single; byte
+        },
+        Inr(word) => { rewrite word; plain },
+    }
+}
+
+theorem join_path(s: u64, was: word_state(s), l, r: NameMark(58), b: u8, ok: starts_name(b.as_u64()) = True):
+    follows([l.byte, r.byte, b], s, IDENT) {
+    let lc: (scan_step(s, l.byte.as_u64()) = ID_COLON) = {
+        rewrite BitVec::eq_of_eq_bit(64, l.byte.as_u64(), 58, l.ok);
+        match was { Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl } }
+    };
+    let rc: (scan_step(ID_COLON, r.byte.as_u64()) = ID_JOIN) =
+        { rewrite BitVec::eq_of_eq_bit(64, r.byte.as_u64(), 58, r.ok); refl };
+    let step: ((if starts_name(b.as_u64()) { IDENT } else { DEAD }) = IDENT) = { rewrite ok; refl };
+    let last = follows_byte(b, ID_JOIN, IDENT, step, And(refl, refl));
+    let two: (follows([r.byte, b], ID_COLON, IDENT)) =
+        follows_append([r.byte], [b], ID_JOIN, IDENT, last, ID_COLON, follows_byte(r.byte, ID_COLON, ID_JOIN, rc, And(refl, refl)));
+    follows_append([l.byte], [r.byte, b], ID_COLON, IDENT, two, s, follows_byte(l.byte, s, ID_COLON, lc, And(refl, refl)))
+}
+
+fn name_end(n: NameSpelling(True)) → u64 {
+    match n {
+        Initial(b, _) => first_state(b.as_u64()),
+        Extend(_, _, _) => IDENT,
+        Joined(_, _, _, _, _, _) => IDENT,
+    }
+}
+
+theorem identifier_path(n: NameSpelling(True), previous: u64):
+    follows(n.bytes(), scan_begin(previous), name_end(n)) ∧ word_state(name_end(n)) {
+    let start = scan_begin(previous);
+    match n {
+        Initial(b, ok) => {
+            let x = b.as_u64();
+            let state: (word_state(if x.eq_bit(98) { IDENT_B } else { IDENT })) =
+                match x.eq_bit(98) { True => Inl(refl), False => Inr(refl) };
+            let live: (live_state(if x.eq_bit(98) { IDENT_B } else { IDENT })) =
+                match x.eq_bit(98) { True => And(refl, refl), False => And(refl, refl) };
+            And(follows_byte(b, start, first_state(x), initial_name(previous, x, ok), live), state)
+        },
+        Extend(prev, b, ok) => {
+            let s = name_end(prev);
+            let ⟨path, was⟩ = identifier_path(prev, previous);
+            let step = follows_byte(b, s, IDENT, further_name(s, b.as_u64(), was, ok), And(refl, refl));
+            And(follows_append(prev.bytes(), [b], s, IDENT, step, start, path), Inr(refl))
+        },
+        Joined(prev, _, l, r, b, ok) => {
+            let s = name_end(prev);
+            let ⟨path, was⟩ = identifier_path(prev, previous);
+            let next = follows_append(prev.bytes(), [l.byte, r.byte, b], s, IDENT, join_path(s, was, l, r, b, ok), start, path);
+            let assoc = (prev.bytes() ++ [l.byte]).append_assoc([r.byte], [b]);
+            let all = prev.bytes().append_assoc([l.byte], [r.byte, b]);
+            let shape: ((prev.bytes() ++ [l.byte]) ++ [r.byte, b] = prev.bytes() ++ [l.byte, r.byte, b]) = all;
+            And(rewrite(sym(shape), sym(assoc), in := next), Inr(refl))
+        },
+    }
+}
+
+theorem hole_path(n: NameSpelling(False)): follows(n.bytes(), HOLE, HOLE_NAME) {
+    match n {
+        Initial(b, ok) => {
+            let step: ((if starts_name(b.as_u64()) { HOLE_NAME } else { DEAD }) = HOLE_NAME) = { rewrite ok; refl };
+            follows_byte(b, HOLE, HOLE_NAME, step, And(refl, refl))
+        },
+        Extend(prev, b, ok) => {
+            let step: ((if in_name(b.as_u64()) { HOLE_NAME } else { DEAD }) = HOLE_NAME) = { rewrite ok; refl };
+            follows_append(prev.bytes(), [b], HOLE_NAME, HOLE_NAME, follows_byte(b, HOLE_NAME, HOLE_NAME, step, And(refl, refl)),
+                HOLE, hole_path(prev))
+        },
+        Joined(_, allowed, _, _, _, _) => absurd(allowed),
+    }
+}
+
+theorem hole_cut(n: NameSpelling(False), rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, HOLE_NAME)):
+    Accepted::longest(scan_begin(previous), Cons(63u8, n.bytes()) ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_HOLE, at + Cons(63u8, n.bytes()).len(), rest)) {
+    let lead: (scan_step(scan_begin(previous), 63) = HOLE) = match scan_begin_cases(previous) {
+        Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl },
+    };
+    let path = follows_append([63], n.bytes(), HOLE, HOLE_NAME, hole_path(n), scan_begin(previous),
+        follows_byte(63, scan_begin(previous), HOLE, lead, And(refl, refl)));
+    forward_cut(Cons(63u8, n.bytes()), rest, previous, HOLE_NAME, at, path, refl, stop)
+}
+
+theorem identifier_cut(n: NameSpelling(True), rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, name_end(n))):
+    Accepted::longest(scan_begin(previous), n.bytes() ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_IDENT, at + n.bytes().len(), rest)) {
+    let ⟨path, state⟩ = identifier_path(n, previous);
+    let kind: (scan_accept(name_end(n)) = KIND_IDENT) = match state {
+        Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl },
+    };
+    let yes: (scan_accept(name_end(n)).eq_bit(0) = False) = { rewrite kind; refl };
+    rewrite(kind, in := forward_cut(n.bytes(), rest, previous, name_end(n), at, path, yes, stop))
+}
+
+theorem anonymous_cut(rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, HOLE)):
+    Accepted::longest(scan_begin(previous), Cons(63u8, rest), at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_HOLE, at + 1, rest)) {
+    let lead: (scan_step(scan_begin(previous), 63) = HOLE) = match scan_begin_cases(previous) {
+        Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl },
+    };
+    forward_cut([63], rest, previous, HOLE, at, follows_byte(63, scan_begin(previous), HOLE, lead, And(refl, refl)), refl, stop)
+}

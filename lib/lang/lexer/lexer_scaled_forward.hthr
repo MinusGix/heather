@@ -1,0 +1,252 @@
+// A fraction of a hexadecimal numeral remains speculative until an
+// exponent digit confirms it. Decimal fractions accept on their own.
+import logic;
+import bool;
+import nat;
+import option;
+import bitvec;
+import bitvec_resize;
+import list;
+import bv_decide;
+import solver_auto_path;
+import lexer_scan;
+import lexer_tokens;
+import lexer_forward;
+import lexer_numeral_spelling;
+import lexer_numeral_forward;
+
+theorem run_after({r, start, n, under: u64}, ds: Digits(r), xs: List<u8>, s: u64,
+    prefix: follows(xs.rev(), s, start), rules: DigitRules(r, start, n, n, under)):
+    follows(ds.put(xs).rev(), s, n) {
+    rewrite ds.after(xs);
+    follows_append(xs.rev(), ds.bytes(), start, n, rewrite(same_end(ds, n), in := digit_path(ds, rules)), s, prefix)
+}
+
+theorem dec_point(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_DOT, b.as_u64()) = DEC_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let eq: ((if x.sub(48).unsigned_lt_bit(10) { DEC_FRAC } else { DEAD }) = DEC_FRAC) = { rewrite digit; refl };
+    eq
+}
+theorem hex_point(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_DOT, b.as_u64()) = HEX_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let eq: ((if x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) { HEX_FRAC } else { DEAD }) = HEX_FRAC) =
+        { rewrite digit; refl };
+    eq
+}
+
+theorem dec_frac_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_FRAC, b.as_u64()) = DEC_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let g0: (DEC_FRAC.eq_bit(DEC_FRAC) = True) = refl;
+    let step: (step_fraction(DEC_FRAC, x) = DEC_FRAC) = by auto_path(step_fraction(DEC_FRAC, x));
+    step
+}
+
+theorem dec_frac_under_digit_step(b: u8, ok: radix_digit(10, b) = True): scan_step(DEC_FRAC_UNDER, b.as_u64()) = DEC_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) = True) = ok;
+    let g0: (DEC_FRAC_UNDER.eq_bit(DEC_FRAC) = False) = refl;
+    let g1: (DEC_FRAC_UNDER.eq_bit(DEC_FRAC_UNDER) = True) = refl;
+    let step: (step_fraction(DEC_FRAC_UNDER, x) = DEC_FRAC) = by auto_path(step_fraction(DEC_FRAC_UNDER, x));
+    step
+}
+
+theorem hex_frac_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_FRAC, b.as_u64()) = HEX_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let g0: (HEX_FRAC.eq_bit(HEX_FRAC) = True) = refl;
+    let step: (step_hex_fraction(HEX_FRAC, x) = HEX_FRAC) = by auto_path(step_hex_fraction(HEX_FRAC, x));
+    step
+}
+
+theorem hex_frac_under_digit_step(b: u8, ok: radix_digit(16, b) = True): scan_step(HEX_FRAC_UNDER, b.as_u64()) = HEX_FRAC {
+    let x = b.as_u64();
+    let digit: (x.sub(48).unsigned_lt_bit(10) || x.bor(32).sub(97).unsigned_lt_bit(6) = True) = ok;
+    let g0: (HEX_FRAC_UNDER.eq_bit(HEX_FRAC) = False) = refl;
+    let g1: (HEX_FRAC_UNDER.eq_bit(HEX_FRAC_UNDER) = True) = refl;
+    let step: (step_hex_fraction(HEX_FRAC_UNDER, x) = HEX_FRAC) = by auto_path(step_hex_fraction(HEX_FRAC_UNDER, x));
+    step
+}
+
+theorem decimal_fraction(ds: Digits(10), dot: Glyph(46), frac: Digits(10), previous: u64):
+    follows(frac.put(Cons(dot.byte, ds.put([]))).rev(), scan_begin(previous), DEC_FRAC) {
+    let start = scan_begin(previous);
+    let step: (scan_step(digit_end(ds, DEC, ZERO), dot.byte.as_u64()) = DEC_DOT) = {
+        rewrite BitVec::eq_of_eq_bit(64, dot.byte.as_u64(), 46, dot.ok);
+        match either_end(ds, DEC, ZERO) { Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl } }
+    };
+    let path = extend_path(ds.put([]), dot.byte, start, digit_end(ds, DEC, ZERO), DEC_DOT,
+        digit_path(ds, decimal_rules(previous)), step, And(refl, refl));
+    let rules: DigitRules(10, DEC_DOT, DEC_FRAC, DEC_FRAC, DEC_FRAC_UNDER) =
+        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(dec_point), dec_frac_digit_step,
+            dec_frac_digit_step, dec_frac_under_digit_step, refl, refl);
+    run_after(frac, Cons(dot.byte, ds.put([])), start, path, rules)
+}
+
+theorem hex_fraction(p: RadixPrefix(120), ds: Digits(16), dot: Glyph(46), frac: Digits(16), previous: u64):
+    follows(frac.put(Cons(dot.byte, ds.put(p.rev()))).rev(), scan_begin(previous), HEX_FRAC) {
+    let start = scan_begin(previous);
+    let step: (scan_step(HEX, dot.byte.as_u64()) = HEX_DOT) =
+        { rewrite BitVec::eq_of_eq_bit(64, dot.byte.as_u64(), 46, dot.ok); refl };
+    let path = extend_path(ds.put(p.rev()), dot.byte, start, HEX, HEX_DOT,
+        integral_path(Hex(p, ds), previous), step, And(refl, refl));
+    let rules: DigitRules(16, HEX_DOT, HEX_FRAC, HEX_FRAC, HEX_FRAC_UNDER) =
+        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(hex_point), hex_frac_digit_step,
+            hex_frac_digit_step, hex_frac_under_digit_step, refl, refl);
+    run_after(frac, Cons(dot.byte, ds.put(p.rev())), start, path, rules)
+}
+
+theorem e_cases(x: u64, ok: x.bor(32).eq_bit(101) = True): x = 69 ∨ x = 101 { by bv_decide() }
+theorem p_cases(x: u64, ok: x.bor(32).eq_bit(112) = True): x = 80 ∨ x = 112 { by bv_decide() }
+
+theorem marked_step(xs: List<u8>, b: u8, start, s, dest, upper, lower: u64, path: follows(xs.rev(), start, s),
+    cases: b.as_u64() = upper ∨ b.as_u64() = lower, a: scan_step(s, upper) = dest, d: scan_step(s, lower) = dest,
+    live: live_state(dest)): follows(Cons(b, xs).rev(), start, dest) {
+    let step: (scan_step(s, b.as_u64()) = dest) =
+        match cases { Inl(h) => { rewrite h; a }, Inr(h) => { rewrite h; d } };
+    extend_path(xs, b, start, s, dest, path, step, live)
+}
+
+fn takes_digit(s: u64) → Type { (b: u8) → radix_digit(10, b) = True → scan_step(s, b.as_u64()) = EXP }
+
+theorem exp_digit(s: u64, fallback: u64 → u64,
+    step: (x: u64) → scan_step(s, x) = if x.sub(48).unsigned_lt_bit(10) { EXP } else { fallback(x) }):
+    takes_digit(s) {
+    λ b ok => {
+        let valid: (b.as_u64().sub(48).unsigned_lt_bit(10) = True) = ok;
+        let eq: (scan_step(s, b.as_u64()) = EXP) = { rewrite step(b.as_u64()), valid; refl };
+        eq
+    }
+}
+
+theorem exponent_run(s: u64, first: takes_digit(s), xs: List<u8>, start: u64, path: follows(xs.rev(), start, s),
+    ds: Digits(10)): follows(ds.put(xs).rev(), start, EXP) {
+    let more = exp_digit(EXP, λ x => if x.eq_bit(95) { EXP_UNDER }
+        else if x.bor(32).sub(97).unsigned_lt_bit(26) { FAIL_AFTER } else { DEAD }, λ _ => refl);
+    let resume = exp_digit(EXP_UNDER, λ _ => FAIL_AFTER_UNDERSCORE, λ _ => refl);
+    let initial: ((b: u8) → radix_digit(10, b) = True → scan_step(s, b.as_u64()) = EXP) = first;
+    let rules: DigitRules(10, s, EXP, EXP, EXP_UNDER) =
+        DigitRules(And(refl, refl), And(refl, refl), And(refl, refl), uniform_first(initial),
+            more, more, resume, refl, refl);
+    run_after(ds, xs, start, path, rules)
+}
+
+fn signed_rev(xs: List<u8>, sign: Option<ExpSign>) → List<u8> {
+    match sign { None => xs, Some(v) => Cons(v.byte, xs) }
+}
+
+fn confirms(xs: List<u8>, start: u64) → Type {
+    (sign: Option<ExpSign>) → (ds: Digits(10)) → follows(ds.put(signed_rev(xs, sign)).rev(), start, EXP)
+}
+
+theorem after_marker(xs: List<u8>, start, mark, signed, bad, bad_signed: u64, path: follows(xs.rev(), start, mark),
+    step: (x: u64) → scan_step(mark, x) = if x.sub(48).unsigned_lt_bit(10) { EXP }
+        else if x.eq_bit(43) || x.eq_bit(45) { signed } else { bad },
+    next: (x: u64) → scan_step(signed, x) = if x.sub(48).unsigned_lt_bit(10) { EXP } else { bad_signed },
+    live: live_state(signed)): confirms(xs, start) {
+    λ sign ds => match sign {
+        None => exponent_run(mark, exp_digit(mark, λ x => if x.eq_bit(43) || x.eq_bit(45) { signed } else { bad }, step),
+            xs, start, path, ds),
+        Some(v) => {
+            let x = v.byte.as_u64();
+            let cases: (x = 43 ∨ x = 45) = match Bool::or_true_split(v.ok) {
+                Inl(h) => Inl(BitVec::eq_of_eq_bit(64, x, 43, h)), Inr(h) => Inr(BitVec::eq_of_eq_bit(64, x, 45, h)),
+            };
+            let prefix = marked_step(xs, v.byte, start, mark, signed, 43, 45, path, cases, step(43), step(45), live);
+            exponent_run(signed, exp_digit(signed, λ _ => bad_signed, next), Cons(v.byte, xs), start, prefix, ds)
+        },
+    }
+}
+
+theorem whole_marker(xs: List<u8>, start: u64, path: follows(xs.rev(), start, EXP_MARK)): confirms(xs, start) {
+    after_marker(xs, start, EXP_MARK, EXP_SIGN, FAIL_MARK, FAIL_SIGNED_MARK, path, λ _ => refl, λ _ => refl, And(refl, refl))
+}
+
+theorem decimal_marker(ds: Digits(10), tail: ScaleTail(10), e: Marker(101), previous: u64):
+    confirms(Cons(e.byte, tail.put(ds.put([]))), scan_begin(previous)) {
+    let start = scan_begin(previous);
+    let path = digit_path(ds, decimal_rules(previous));
+    let cases = e_cases(e.byte.as_u64(), e.ok);
+    match tail {
+        Whole => {
+            let mark: (follows(Cons(e.byte, ds.put([])).rev(), start, EXP_MARK)) = match either_end(ds, DEC, ZERO) {
+                Inl(h) => marked_step(ds.put([]), e.byte, start, DEC, EXP_MARK, 69, 101, rewrite(h, in := path), cases, refl, refl, And(refl, refl)),
+                Inr(h) => marked_step(ds.put([]), e.byte, start, ZERO, EXP_MARK, 69, 101, rewrite(h, in := path), cases, refl, refl, And(refl, refl)),
+            };
+            whole_marker(Cons(e.byte, ds.put([])), start, mark)
+        },
+        Under(sep) => {
+            let step: (scan_step(digit_end(ds, DEC, ZERO), sep.byte.as_u64()) = DEC_UNDER) = {
+                rewrite BitVec::eq_of_eq_bit(64, sep.byte.as_u64(), 95, sep.ok);
+                match either_end(ds, DEC, ZERO) { Inl(h) => { rewrite h; refl }, Inr(h) => { rewrite h; refl } }
+            };
+            let pending = extend_path(ds.put([]), sep.byte, start, digit_end(ds, DEC, ZERO), DEC_UNDER, path, step, And(refl, refl));
+            let xs = Cons(sep.byte, ds.put([]));
+            whole_marker(Cons(e.byte, xs), start, marked_step(xs, e.byte, start, DEC_UNDER, EXP_MARK, 69, 101,
+                pending, cases, refl, refl, And(refl, refl)))
+        },
+        Fraction(dot, frac) => {
+            let xs = frac.put(Cons(dot.byte, ds.put([])));
+            let mark = marked_step(xs, e.byte, start, DEC_FRAC, DEC_FRAC_MARK, 69, 101,
+                decimal_fraction(ds, dot, frac, previous), cases, refl, refl, And(refl, refl));
+            after_marker(Cons(e.byte, xs), start, DEC_FRAC_MARK, DEC_FRAC_SIGN, FAIL_AFTER_MARK, FAIL_AFTER_SIGNED_MARK,
+                mark, λ _ => refl, λ _ => refl, And(refl, refl))
+        },
+    }
+}
+
+theorem hex_marker(p: RadixPrefix(120), ds: Digits(16), tail: ScaleTail(16), e: Marker(112), previous: u64):
+    confirms(Cons(e.byte, tail.put(ds.put(p.rev()))), scan_begin(previous)) {
+    let start = scan_begin(previous);
+    let path = integral_path(Hex(p, ds), previous);
+    let cases = p_cases(e.byte.as_u64(), e.ok);
+    let base = ds.put(p.rev());
+    match tail {
+        Whole => whole_marker(Cons(e.byte, base), start,
+            marked_step(base, e.byte, start, HEX, EXP_MARK, 80, 112, path, cases, refl, refl, And(refl, refl))),
+        Under(sep) => {
+            let step: (scan_step(HEX, sep.byte.as_u64()) = HEX_UNDER) =
+                { rewrite BitVec::eq_of_eq_bit(64, sep.byte.as_u64(), 95, sep.ok); refl };
+            let pending = extend_path(base, sep.byte, start, HEX, HEX_UNDER, path, step, And(refl, refl));
+            let xs = Cons(sep.byte, base);
+            whole_marker(Cons(e.byte, xs), start, marked_step(xs, e.byte, start, HEX_UNDER, EXP_MARK, 80, 112,
+                pending, cases, refl, refl, And(refl, refl)))
+        },
+        Fraction(dot, frac) => {
+            let xs = frac.put(Cons(dot.byte, base));
+            let mark = marked_step(xs, e.byte, start, HEX_FRAC, FRAC_MARK, 80, 112,
+                hex_fraction(p, ds, dot, frac, previous), cases, refl, refl, And(refl, refl));
+            after_marker(Cons(e.byte, xs), start, FRAC_MARK, FRAC_SIGN, DEAD, DEAD,
+                mark, λ _ => refl, λ _ => refl, And(refl, refl))
+        },
+    }
+}
+
+theorem marked_path(stem: Marked, previous: u64): confirms(stem.rev(), scan_begin(previous)) {
+    match stem {
+        WithE(ds, tail, e) => decimal_marker(ds, tail, e, previous),
+        WithP(p, ds, tail, e) => hex_marker(p, ds, tail, e, previous),
+    }
+}
+
+fn scaled_end(f: ScaledSpelling) → u64 {
+    match f { Unmarked(_, _, _) => DEC_FRAC, Exponent(_, _) => EXP }
+}
+
+theorem scaled_path(f: ScaledSpelling, previous: u64):
+    follows(f.bytes(), scan_begin(previous), scaled_end(f)) ∧ scan_accept(scaled_end(f)) = KIND_SCALED {
+    match f {
+        Unmarked(ds, dot, frac) => And(decimal_fraction(ds, dot, frac, previous), refl),
+        Exponent(pre, ds) => And(marked_path(pre.stem, previous, pre.sign, ds), refl),
+    }
+}
+
+theorem scaled_cut(f: ScaledSpelling, rest: List<u8>, previous: u64, at: Nat, stop: boundary(rest, scaled_end(f))):
+    Accepted::longest(scan_begin(previous), f.bytes() ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_SCALED, at + f.bytes().len(), rest)) {
+    let ⟨path, kind⟩ = scaled_path(f, previous);
+    let yes: (scan_accept(scaled_end(f)).eq_bit(0) = False) = { rewrite kind; refl };
+    rewrite(kind, in := forward_cut(f.bytes(), rest, previous, scaled_end(f), at, path, yes, stop))
+}

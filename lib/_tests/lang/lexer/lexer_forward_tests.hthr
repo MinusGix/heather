@@ -1,0 +1,62 @@
+import logic;
+import nat;
+import bitvec;
+import list;
+import lexer_scan;
+import lexer_tokens;
+import lexer_name_inversion;
+import lexer_forward;
+import lexer_numeral_forward;
+import lexer_numeral_spelling;
+import lexer_scaled_forward;
+import option;
+import lexer_name_forward;
+
+// a::2 leaves both colons unread despite two live lookahead steps.
+theorem before_failed_join(previous: u64, at: Nat):
+    Accepted::longest(scan_begin(previous), [97, 58, 58, 50], at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_IDENT, at + 1, [58, 58, 50])) {
+    identifier_cut(Initial(97, refl), [58, 58, 50], previous, at,
+        And(refl, λ _ => And(refl, And(refl, λ _ => And(refl, And(refl, λ h => absurd(h)))))))
+}
+
+theorem no_hole_join(previous: u64, at: Nat):
+    Accepted::longest(scan_begin(previous), [63, 120, 58, 58, 97], at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_HOLE, at + 2, [58, 58, 97])) {
+    hole_cut(Initial(120, refl), [58, 58, 97], previous, at, And(refl, λ h => absurd(h)))
+}
+
+theorem before_digit(previous: u64, at: Nat):
+    Accepted::longest(scan_begin(previous), [63, 50], at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_HOLE, at + 1, [50])) {
+    anonymous_cut([50], previous, at, And(refl, λ h => absurd(h)))
+}
+
+// 0xff.f( has no binary exponent. Resume at the dot.
+theorem before_hex_fraction(at, fuel: Nat):
+    Record::from(Succ(fuel), 0, [48, 120, 102, 102, 46, 102, 40], at) =
+        Cons(Record(at, Cut::Found(Accepted(KIND_NUM, at + 4, [46, 102, 40]))),
+            Record::from(fuel, KIND_NUM, [46, 102, 40], at + 4)) {
+    forward_record(48, [120, 102, 102], [46, 102, 40], 0, HEX, at, fuel,
+        And(And(refl, refl), And(And(refl, refl), And(And(refl, refl), And(And(refl, refl), refl)))), refl, refl,
+        And(refl, λ _ => And(refl, And(refl, λ _ => And(refl, And(refl, λ h => absurd(h)))))))
+}
+
+// 0b1_0u8
+theorem radix_and_width(previous: u64, at: Nat):
+    Accepted::longest(scan_begin(previous), [48, 98, 49, 95, 48, 117, 56], at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(KIND_NUM, at + 7, [])) {
+    let base: Integral = Binary(RadixPrefix(Glyph(48, refl), Glyph(98, refl)),
+        Separated(First(49, refl), Glyph(95, refl), 48, refl));
+    integer_cut(Sized(base, WidthLetter(117, refl), StartWidth(56, refl, refl)), [], previous, at, refl)
+}
+
+// 0xff.fP-1( keeps the fraction and exponent, leaving the opening parenthesis.
+theorem confirmed_hex_fraction(previous: u64, at: Nat):
+    Accepted::longest(scan_begin(previous), [48, 120, 102, 102, 46, 102, 80, 45, 49, 40], at,
+        Cut::Refusal(REFUSED_UNEXPECTED, at)) = Cut::Found(Accepted(KIND_SCALED, at + 9, [40])) {
+    let stem: Marked = WithP(RadixPrefix(Glyph(48, refl), Glyph(120, refl)), More(First(102, refl), 102, refl),
+        Fraction(Glyph(46, refl), First(102, refl)), Marker(80, refl));
+    let pre = ExponentPrefix(stem, Some(ExpSign(45, refl)));
+    scaled_cut(Exponent(pre, First(49, refl)), [40], previous, at, And(refl, λ h => absurd(h)))
+}
