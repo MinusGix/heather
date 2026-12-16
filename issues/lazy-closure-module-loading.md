@@ -5,7 +5,7 @@ labels: [infrastructure,caching,modules,perf]
 area: infrastructure
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 Heather's module design encourages **packaged** consumption via facade and
@@ -64,3 +64,20 @@ imports without paying linear closure-replay time.
   work to close this issue: wire acyclic umbrella-miss CLI/daemon paths onto
   `elab_modules_on_demand` (and benchmark warm `import tactics;` / `import
   parser;` clients).
+- 2026-12-16: Progress — serial and parallel CLI checks and the resident daemon now
+  share lazy replay for acyclic facade clients that miss with exact cached
+  imports. Reuse verified .hmi item boundaries and DeclRecord relocation
+  to avoid reparsing the closure. Keep the shared prelude and registry
+  entries, follow transitive references, retry omitted name lookups and
+  fall back to ordinary checking on failure. Publish only the client in
+  canonical order. The skipped_import_bindings counter reports 2,879 of
+  2,880 bindings skipped on a 24-leaf fixture and 102 on a parser edit.
+  Both checked one new declaration. Timing samples are inconclusive.
+  Remaining work includes measuring import tactics once cold checking
+  succeeds (see [[package-order-independence]]), and reducing image I/O.
+- 2026-12-16: Progress — the cold import tactics client now checks after the fixes
+  in [[package-order-independence]]. Appending an omega proof to the
+  reflexivity client skipped 3,731 import bindings and replayed two items.
+  The next unchanged check replayed all 94 modules with zero kernel checks.
+  The tactics_tests client also matched its expected name-clash refusal.
+  Image I/O and representative timing comparisons remain open.

@@ -258,6 +258,23 @@ pub struct WorldReference {
     pub count: u32,
 }
 
+// The optional index shares the checksummed metadata section. Bit 0
+// indicates a world record (whose base stays at offset 1), bit 1 a
+// length-suffixed demand summary. Old images with no index still decode.
+fn metadata(bytes: &[u8]) -> Result<(Option<&[u8]>, Option<&[u8]>), ModuleCacheError> {
+    let Some((&flags, body)) = bytes.split_first() else { return Ok((None, None)) };
+    let corrupt = || ModuleCacheError::Corrupt("invalid demand summary length");
+    let (world, summary) = if matches!(flags, 2 | 3) {
+        let (payload, len) = body.split_last_chunk::<8>().ok_or_else(corrupt)?;
+        let len = usize::try_from(u64::from_le_bytes(*len)).map_err(|_| corrupt())?;
+        let (world, summary) = payload.split_at(payload.len().checked_sub(len).ok_or_else(corrupt)?);
+        (world, Some(summary))
+    } else {
+        (body, None)
+    };
+    Ok((matches!(flags, 1 | 3).then_some(world), summary))
+}
+
 impl WorldRecord {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.base.to_le_bytes());
@@ -386,6 +403,8 @@ pub struct LoadedModule {
 /// voucher in O(1) and skip `world_before`, AST decode, relocation, and
 /// merkle walk when no later module needs this module's elaborated state.
 pub struct VouchedModule {
+    /// Optional lookup index for skipping an unused ordinary import.
+    pub demand: Option<heather_elab::DemandSummary>,
     pub binding_count: usize,
     pub opened_deps_count: usize,
     pub interface_hash: [u8; 32],
@@ -738,7 +757,7 @@ impl ModuleImageCache {
         }
         let at = HEADER.checked_add(semantic_len)?;
         let record = bytes.get(at..at.checked_add(9)?)?;
-        (record[0] == 1).then(|| u64::from_le_bytes(record[1..9].try_into().unwrap()))
+        (matches!(record[0], 1 | 3)).then(|| u64::from_le_bytes(record[1..9].try_into().unwrap()))
     }
 
     /// The world record's base, read without decoding the image: what the
@@ -761,7 +780,7 @@ impl ModuleImageCache {
         }
         file.seek(SeekFrom::Start(HEADER as u64 + semantic_len))?;
         let mut flag_and_base = [0u8; 9];
-        if file.read_exact(&mut flag_and_base).is_err() || flag_and_base[0] != 1 {
+        if file.read_exact(&mut flag_and_base).is_err() || !matches!(flag_and_base[0], 1 | 3) {
             return Ok(None);
         }
         Ok(Some(u64::from_le_bytes(flag_and_base[1..9].try_into().unwrap())))
@@ -1005,12 +1024,8 @@ impl ModuleImageCache {
         if stale.is_some() {
             interface_hash = projected_interface(&delta);
         }
-        let world = match bytes.get(semantic_end) {
-            Some(1) if world_len > 0 => {
-                Some(WorldRecord::decode(&bytes[semantic_end + 1..world_end], limits)?)
-            }
-            _ => None,
-        };
+        let (record, _) = metadata(&bytes[semantic_end..world_end])?;
+        let world = record.map(|r| WorldRecord::decode(r, limits)).transpose()?;
         let warnings = decode_warnings(
             &bytes[world_end..checksum_at],
             warning_count,
@@ -1115,7 +1130,10 @@ impl ModuleImageCache {
             source_len,
             self.limits,
         )?;
+        let (_, summary) = metadata(&bytes[semantic_end..world_end])?;
+        let demand = summary.and_then(|s| heather_elab::DemandSummary::decode(s, self.limits).ok());
         Ok(Some(VouchedModule {
+            demand,
             binding_count,
             opened_deps_count,
             interface_hash,
@@ -1340,6 +1358,15 @@ impl ModuleImageCache {
         if let Some((_, world)) = world {
             record.push(1);
             world.encode(&mut record);
+        }
+        if let Some(summary) = delta.demand_summary() {
+            let bytes = summary.encode();
+            if record.is_empty() {
+                record.push(0);
+            }
+            record[0] |= 2;
+            record.extend_from_slice(&bytes);
+            record.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         }
         let mut bytes = Vec::with_capacity(HEADER + semantic.len() + record.len() + CHECKSUM);
         bytes.extend_from_slice(MAGIC);

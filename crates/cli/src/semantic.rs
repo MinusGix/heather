@@ -33,6 +33,8 @@ use heather_kernel::term::{GlobalBinding, GlobalCtx, Term, Type};
 
 use crate::loader::Module;
 
+mod demand;
+
 fn check_image_identity_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_some())
@@ -932,6 +934,7 @@ impl HotCache {
 
 /// State for one checked closure.
 pub struct SemanticSession {
+    demand: demand::Demand,
     images: Option<ModuleImageCache>,
     images_usable: bool,
     freshness: ImageFreshness,
@@ -1067,6 +1070,7 @@ impl SemanticSession {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         let images = cache_dir.map(ModuleImageCache::new);
         Self {
+            demand: demand::Demand::default(),
             images_usable: images.is_some(),
             images,
             freshness: ImageFreshness::Exact,
@@ -2183,6 +2187,11 @@ impl SemanticSession {
             }
         }
 
+        if wide.is_none() && mat_notices.is_empty()
+            && let Some(outcome) = self.try_demand(elab, module, lint_profile, &imports, &canon, key, &dependencies)
+        {
+            return outcome;
+        }
         let source = SourceKey::for_source(&module.name, &module.src, lint_profile);
 
         let start = elab.psi().bindings.len();
@@ -2416,6 +2425,12 @@ impl SemanticSession {
                 self.finished_with(&module.name);
                 return ParallelPlan::Done(outcome);
             }
+        }
+        if wide.is_none()
+            && let Some(outcome) = self.try_demand(elab, module, lint_profile, &imports, &canon, key, &dependencies)
+        {
+            self.finished_with(&module.name);
+            return ParallelPlan::Done(outcome);
         }
         let mut pre_notices = Vec::new();
         let tactic = if let Some(wide) = wide {
@@ -3718,6 +3733,7 @@ impl SemanticSession {
         let expected_refusals = entry.expected_refusals;
         self.hits += 1;
         self.hot_hits += 1;
+        self.demand.hits.insert(module.name.clone(), None);
         self.done.insert(
             module.name.clone(),
             Finished {
@@ -3785,6 +3801,7 @@ impl SemanticSession {
             gate.admits_replay(&replay).then_some(())
         });
         admitted?;
+        self.demand.hits.insert(module.name.clone(), vouched.demand);
         self.hits += 1;
         self.done.insert(
             module.name.clone(),

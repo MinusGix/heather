@@ -1278,6 +1278,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             vouched_whole: n.replay_hits,
                             resident: 0,
                             deferred_tactic_modules: 0,
+                            skipped_import_bindings: 0,
                         })
                     }
                     _ => None,
@@ -1773,6 +1774,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     vouched_whole: n.replay_hits,
                     resident: 0,
                     deferred_tactic_modules: semantic.deferred_tactic_modules(),
+                    skipped_import_bindings: semantic.skipped_import_bindings(),
                 })
             }
             _ => None,

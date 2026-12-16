@@ -1737,3 +1737,95 @@ fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn umbrella_miss_replays_transitive_bindings_and_publishes_in_canonical_order() {
+    let root = cache_dir("ordinary-umbrella");
+    std::fs::create_dir_all(&root).unwrap();
+    let write = |name: &str, source: &str| std::fs::write(root.join(name), source).unwrap();
+    let run = |workers: &str, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root).env("HEATHER_MODULE_WORKERS", workers)
+            .args(["check", "--no-daemon", "--cache-dir", "cache"]).args(extra)
+            .arg("client.hthr").output().unwrap()
+    };
+    let ok = |out: Output| {
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    write("helpers.hthr", "fn unused() -> Nat { 11 } fn seed() -> Nat { 2 }");
+    write("used.hthr", "import helpers; fn skip() -> Nat { 9 } fn get() -> Nat { Succ(seed()) }");
+    write("other.hthr", "fn spare() -> Nat { 7 }");
+    write("umbrella.hthr", "export import used; export other::{spare};");
+    write("client.hthr", "import umbrella; fn old() -> Nat { 0 }");
+    ok(run("1", &[]));
+    for workers in ["1", "3"] {
+        write("client.hthr", &format!("import umbrella; theorem test{workers}(): get() = 3 {{ refl }}"));
+        let edited = ok(run(workers, &[]));
+        assert!(edited.contains("(3 import bindings skipped)"), "{edited}");
+        let warm = ok(run(workers, &[]));
+        assert!(warm.contains("5 semantic modules replayed"), "{warm}");
+        // A complete process world replays the image published from the compact one.
+        ok(run(workers, &["--deny-axioms"]));
+    }
+    write("client.hthr", "import umbrella; theorem changed(): spare() = 7 { refl }");
+    let switched = ok(run("1", &[]));
+    assert!(switched.contains("(4 import bindings skipped)"), "{switched}");
+    write("client.hthr", "import umbrella; theorem invalid(): get() = 7 { refl }");
+    assert!(!run("3", &[]).status.success());
+    write("helpers.hthr", "fn unused() -> Nat { 11 } fn seed() -> Nat { 6 }");
+    ok(run("3", &[]));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn umbrella_miss_discovers_default_arguments_and_preserves_ambiguity() {
+    let root = cache_dir("umbrella-default");
+    std::fs::create_dir_all(&root).unwrap();
+    let write = |name: &str, source: &str| std::fs::write(root.join(name), source).unwrap();
+    write("left.hthr", "fn fallback() -> Nat { 5 } fn pick(n: Nat := fallback()) -> Nat { n } fn extra() -> Nat { 0 }");
+    write("right.hthr", "fn fallback() -> Nat { 6 } fn other() -> Nat { 0 }");
+    write("facade.hthr", "export import left; export import right;");
+    let run = |source: &str| {
+        write("client.hthr", source);
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root).args(["check", "--no-daemon", "--cache-dir", "cache", "client.hthr"])
+            .output().unwrap()
+    };
+    assert!(run("import facade; fn x() -> Nat { 0 }").status.success());
+    // The default expression is stored as syntax in left's declaration.
+    // The importer never spells its name, and must use left's scope.
+    let edited = run("import facade; theorem ok(): pick() = 5 { refl }");
+    assert!(edited.status.success(), "{}", String::from_utf8_lossy(&edited.stderr));
+    let line = String::from_utf8_lossy(&edited.stdout);
+    assert!(line.contains("import bindings skipped"), "{line}");
+    let ambiguous = run("import facade; fn wrong() -> Nat { fallback() }");
+    assert!(!ambiguous.status.success());
+    let err = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(err.contains("unbound name `fallback`"), "{err}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn umbrella_replay_keeps_an_unnamed_instance_from_an_unlisted_import() {
+    let root = cache_dir("umbrella-instance");
+    std::fs::create_dir_all(&root).unwrap();
+    let write = |name: &str, source: &str| std::fs::write(root.join(name), source).unwrap();
+    write("mag.hthr", "class Mag<A> { op: A -> A -> A }
+        fn combine<A> requires m: Mag<A> (x: A, y: A) -> A { m.op(x, y) }");
+    write("mag_nat.hthr", "import mag; fn spare() -> Nat { 0 }
+        instance Mag<Nat> { fn op(x: Nat, y: Nat) -> Nat { y } }");
+    write("facade.hthr", "export import mag; import mag_nat;");
+    let check = |source: &str| {
+        write("client.hthr", source);
+        let output = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root).args(["check", "--no-daemon", "--cache-dir", "cache", "client.hthr"])
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    check("import facade; fn x() -> Nat { 0 }");
+    let edited = check("import facade; theorem ok(): combine(2, 3) = 3 { refl }");
+    assert!(edited.contains("(1 import binding skipped)"), "{edited}");
+    std::fs::remove_dir_all(root).unwrap();
+}

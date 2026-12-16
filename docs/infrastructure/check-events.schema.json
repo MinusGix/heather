@@ -106,6 +106,7 @@
                 "relocated": { "$ref": "#/$defs/count" },
                 "vouched_whole": { "$ref": "#/$defs/count" },
                 "resident": { "$ref": "#/$defs/count" },
+                "skipped_import_bindings": { "$ref": "#/$defs/count" },
                 "deferred_tactic_modules": { "$ref": "#/$defs/count" }
               },
               "required": ["kernel_checked", "from_cache", "modules_replayed", "relocated", "vouched_whole", "resident", "deferred_tactic_modules"],

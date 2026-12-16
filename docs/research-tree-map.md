@@ -1,6 +1,6 @@
 # Research-Tree & Capability Map
 
-Last updated **2026-12-12**. The [kernel ledger](kernel/type-theory-ledger.md) covers the production rules, the [reduction model](kernel/kernel-model-design.md) covers the Heather proofs about evaluation, and the [bootstrap report](kernel/trust-and-bootstrap-status.md#independent-replay-of-k05) records the scope of independent checking.
+Last updated **2026-12-16**. The [kernel ledger](kernel/type-theory-ledger.md) covers the production rules, the [reduction model](kernel/kernel-model-design.md) covers the Heather proofs about evaluation, and the [bootstrap report](kernel/trust-and-bootstrap-status.md#independent-replay-of-k05) records the scope of independent checking.
 
 A living capability map complementing [`docs/roadmap.md`](roadmap.md) (which
 owns area priorities and milestone definitions). Where `roadmap.md` tracks
@@ -203,6 +203,8 @@ state or concrete counterexamples when stuck.*
 ## 5. Current Cross-Cutting High-Leverage Nodes (Wave 6)
 
 Work advancing **multiple** trees simultaneously right now:
+
+- **[Lazy umbrella replay](language/package-order-independence-design.md#acyclic-umbrella-misses-2026-12-16) (2026-12-16).** On an edited client, the CLI and daemon can project exact cached imports into a smaller checking environment. The cache verdict counts the omitted bindings. The resulting client image retains the full dependency order for subsequent imports. [Declaration order fixes](../issues/package-order-independence.md) let `Rat`, `CReal` and `solver_induct` check from source. Adding an `omega` proof to an `import tactics;` client skipped 3,731 bindings. The next unchanged check replayed all 94 modules.
 
 1. **`Fresh` Stage 5 landed** (`issues/owned-io-fresh-buffers.md`: arena escape, `Alloc` emission, the arena's bytes-level and start statements, ELF arena `--arena`, certified self-allocating `echo_fresh`); and the arena's composed `EndToEndArena` (`issues/owned-fresh-arena-end-to-end.md`) — completes dynamic allocation in *Heather-in-Heather* and unlocks intricate verified data structures & self-hosted tools.
 2. **Widen the `bytes_level` optimizer now wired into `compile-owned`** (`bytes_level_replay.hthr` / `bytes_level_search.hthr`: branch facts, pruning and CSE landed; next facts into loop bodies and LICM hoisting, CSE modulo constants, plus `FunctionIR` cutover prep) — makes `bytes_level` a real optimizing backend for every `owned fn`.

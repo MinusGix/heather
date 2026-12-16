@@ -342,3 +342,29 @@ fn daemon_defers_tactic_only_modules_and_materializes_on_edit() {
     let s4 = String::from_utf8_lossy(&c4.stdout);
     assert!(s4.contains("(2 resident)") && s4.contains("(2 tactic-only skipped)"), "{s4}");
 }
+
+#[test]
+fn daemon_projects_ordinary_umbrella_on_client_edits() {
+    let env = TestEnv::new("ordinary-umbrella");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let check = || {
+        let out = env.run(&env.dir, &["check", "--daemon", "--socket", &sock,
+            "--cache-dir", cache.to_str().unwrap(), "client.hthr"]);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    std::fs::write(env.dir.join("a.hthr"), "fn one() -> Nat { 1 } fn two() -> Nat { 2 }").unwrap();
+    std::fs::write(env.dir.join("b.hthr"), "fn three() -> Nat { 3 }").unwrap();
+    std::fs::write(env.dir.join("all.hthr"), "export import a; export import b;").unwrap();
+    let client = env.dir.join("client.hthr");
+    std::fs::write(&client, "import all; fn x() -> Nat { 0 }").unwrap();
+    check();
+    for (name, n) in [("two", 2), ("three", 3)] {
+        std::fs::write(&client, format!("import all; theorem t(): {name}() = {n} {{ refl }}")).unwrap();
+        let edited = check();
+        assert!(edited.contains("(2 import bindings skipped)"), "{edited}");
+        let warm = check();
+        assert!(warm.contains("(4 resident)"), "{warm}");
+    }
+}

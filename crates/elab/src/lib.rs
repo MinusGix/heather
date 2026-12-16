@@ -245,6 +245,8 @@ mod mutual_family;
 mod mutual_rec;
 mod module_delta;
 mod module_image;
+mod module_demand;
+pub use module_demand::{DemandSlice, DemandSummary};
 mod module_relocate;
 pub use module_relocate::{NameObservations, NameWorld, RegistryPart, RelocationRefusal, RelocationTarget, WorldHasher, source_identifiers};
 pub use names::{record_name_lookups, take_name_lookups};

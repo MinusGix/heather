@@ -88,6 +88,8 @@ pub(crate) struct CacheCounts {
     pub resident: usize,
     /// Tactic-only modules skipped via header peek.
     pub deferred_tactic_modules: usize,
+    /// Ordinary import bindings omitted from a cache-missing client’s world.
+    pub skipped_import_bindings: usize,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -139,6 +141,10 @@ impl Verdict<'_> {
                 if c.resident > 0 {
                     extra.push_str(&format!(" ({} resident)", c.resident));
                 }
+                if c.skipped_import_bindings > 0 {
+                    extra.push_str(&format!(" ({} skipped)",
+                        plural(c.skipped_import_bindings, "import binding", "import bindings")));
+                }
                 if c.deferred_tactic_modules > 0 {
                     extra.push_str(&format!(" ({} tactic-only skipped)", c.deferred_tactic_modules));
                 }
@@ -168,6 +174,7 @@ impl Verdict<'_> {
                 ("relocated", json::number(c.relocated)),
                 ("vouched_whole", json::number(c.vouched_whole)),
                 ("resident", json::number(c.resident)),
+                ("skipped_import_bindings", json::number(c.skipped_import_bindings)),
                 ("deferred_tactic_modules", json::number(c.deferred_tactic_modules)),
             ]),
         };
@@ -1059,6 +1066,7 @@ mod tests {
             vouched_whole: 1,
             resident: 0,
             deferred_tactic_modules: 0,
+            skipped_import_bindings: 0,
         }));
         assert_eq!(
             v.human_line(false),

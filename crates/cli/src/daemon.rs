@@ -1578,6 +1578,7 @@ impl ResidentState {
                         vouched_whole: n.replay_hits,
                         resident: semantic.hot_hits(),
                         deferred_tactic_modules: semantic.deferred_tactic_modules(),
+                        skipped_import_bindings: semantic.skipped_import_bindings(),
                     })
                 }
                 _ => None,

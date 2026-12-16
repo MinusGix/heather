@@ -4621,3 +4621,20 @@ fn twice_zero(f: Z -> Z) -> Z { twice(Z0, f) }
         assert!(!matches!(back.result.kind, TyKind::Tuple { .. }));
     }
 }
+
+impl crate::DemandSummary {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        put_scope(&mut w, &self.scope);
+        w.vec(&self.names, |w, name| w.string(name));
+        w.bytes
+    }
+
+    pub fn decode(bytes: &[u8], limits: ModuleImageLimits) -> Result<Self, ModuleImageDecodeError> {
+        let mut r = Reader::new(bytes, limits)?;
+        let scope = get_scope(&mut r)?;
+        let names = r.vec(Reader::string)?;
+        r.finish()?;
+        Ok(Self { scope, names })
+    }
+}

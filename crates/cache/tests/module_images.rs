@@ -531,3 +531,25 @@ fn the_sweep_spares_an_old_image_that_was_read_since() {
     assert!(present(keys[3]) && present(last), "the sweep evicted an image a pointer names");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn vouched_lookup_summary_distinguishes_methods_and_ambient_registries() {
+    let dir = temp("demand-summary");
+    let cache = ModuleImageCache::new(dir.clone());
+    let deps = ModuleDependencyIdentity::default();
+    let summary = |src: &str| {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let delta = elab.elab_module_delta("sample", src, deps.clone()).unwrap();
+        let key = ModuleCacheKey::for_source("sample", src, &deps, LintProfile::Default);
+        cache.publish(key, &delta, &[]).unwrap();
+        cache.peek_vouched(key, src.len()).unwrap().unwrap().demand
+    };
+    let index = summary("fn Nat::doubled(self n: Nat) -> Nat { n }").unwrap();
+    let mut omitted = std::collections::BTreeSet::new();
+    assert!(index.skip("sample", &["doubled".into()].into(), &mut omitted).is_none());
+    assert!(omitted.is_empty());
+    assert!(index.skip("sample", &Default::default(), &mut omitted).is_some());
+    assert!(omitted.contains("doubled"));
+    assert!(summary("inductive Flag { Yes, No }").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

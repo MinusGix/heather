@@ -421,7 +421,41 @@ delivers standalone value:
 - Added `DeclRecord` (`crates/elab/src/decl_record.rs`), `module_relocate::collect_decl_dep_positions` / `relocate_decl_record_parts`, `module_image` decl-record & scope codecs, and `Elaborator::elab_cyclic_modules_cached` / `elab_modules_on_demand` / `replay_decl_record` / `replay_scc_records`.
 - Added `crates/cache/src/decl_cache.rs` (`PsiHashIndex` with `(global_key, binding_hash)` disambiguation, `DeclRecordCache` under `<cache_dir>/decl-records/`, `replay_exact_scc`, and `IncrementalDeclProvider` supporting both single-SCC incremental replay and multi-bundle lazy umbrella replay).
 - Wired `DeclRecordCache` into `heather check --cache` cyclic SCC elaboration: warm exact hits replay the full SCC with zero parsing/elaboration/kernel-checks, and editing a single theorem in a cyclic SCC replays unchanged items across all files in the SCC and elaborates only the edited declaration.
-- Implemented demand-only umbrella replay (`Elaborator::elab_modules_on_demand` + `IncrementalDeclProvider::from_bundles`), proven to materialize only demanded declarations from cached umbrellas without loading unused modules or unused items into Ψ (`decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`). Acyclic CLI `.hmi` replay stays fast and untouched; wiring CLI umbrella-miss lazy replay onto `elab_modules_on_demand` can follow cleanly without changing the record format.
+- Implemented demand-only umbrella replay (`Elaborator::elab_modules_on_demand` + `IncrementalDeclProvider::from_bundles`), proven to materialize only demanded declarations from cached umbrellas without loading unused modules or unused items into Ψ (`decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`).
+
+#### Acyclic umbrella misses (2026-12-16)
+
+The CLI and resident daemon share [the same projection](../../crates/cli/src/semantic/demand.rs).
+An ordinary client of a re-exporting module can miss while its imports all
+hit exact, verified images. Those images already contain item boundaries
+and resolved references. Parsing the closure again with
+`elab_modules_on_demand` would repeat the source work on every edit.
+
+1. Seed demand with the last segments of identifiers in the client and
+   extra lookups from its previous world record, if available. Keep all
+   origins for a requested name. The optional checksummed scope and name
+   summary lets the loader skip decoding an unused module of plain globals.
+2. Walk modules and their items in reverse commit order. Keep registry
+   entries, and follow the positions referenced by each selected
+   [declaration record](../../crates/elab/src/module_demand.rs), including
+   sealed proofs. Treat a module without item boundaries as one group.
+   Keep the shared common prelude intact when it forms a canonical prefix.
+3. Replay the selected groups in order over a temporary compact world.
+   Each import retains its scope and the aliases whose origins are present.
+   The normal kernel gate and metadata checks apply. During checking,
+   record actual name lookups. A lookup of an omitted name widens the
+   selection and retries once. Any unresolved demand, replay failure or
+   client error takes the ordinary path for a complete diagnosis.
+4. Move a successful client back to the full canonical coordinates before
+   publication. Keep the original dependency key. The temporary world and
+   partial imports never enter the resident cache. This publication omits
+   the optional cross-world relocation record. Same-world edit replay and
+   whole-image hits continue to work.
+
+`skipped_import_bindings` in the JSON cache verdict counts omitted kernel
+bindings. It excludes tactic-only deferrals. Whole-world consumers such
+as `--deny-axioms`, glob exporters, clients with a wider tactic world,
+stale-image mode, `--only`, and expectation checks keep their existing paths.
 
 ### Stage 3 — Parallel leaf theorem elaboration
 - After signatures, `fn`s, and `carries_data` theorems commit, elaborate
