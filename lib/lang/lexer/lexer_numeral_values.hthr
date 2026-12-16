@@ -1,5 +1,6 @@
 import logic;
 import nat;
+import radix_read;
 import int;
 import bool;
 import option;
@@ -89,10 +90,7 @@ fn exponent_digits(xs: List<u8>) → Type {
 }
 
 fn exponent_value(xs: List<u8>, a: Nat) → Nat {
-    match xs {
-        Nil => a,
-        Cons(b, t) => exponent_value(t, if b.as_u64().eq_bit(95) { a } else { a * 10 + (b.as_u64().toNat() - 48) }),
-    }
+    radix_fold(10, λ b => b.as_u64().toNat() - 48, λ b => b.as_u64().eq_bit(95), xs, a)
 }
 
 fn ExponentAt(n: u64, a: Nat) → Type {

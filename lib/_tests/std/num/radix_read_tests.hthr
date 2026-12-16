@@ -1,0 +1,16 @@
+import nat;
+import list;
+import option;
+import radix_read;
+
+fn identity_digit(d: Nat) → Nat { d }
+
+theorem binary(): read_radix(2, identity_digit, [1, 0, 1]) = Some(5) { refl }
+theorem zero_digit(): read_radix(16, identity_digit, [0]) = Some(0) { refl }
+theorem empty_refused(): read_radix(10, identity_digit, []) = None { refl }
+theorem too_big(): read_radix(8, identity_digit, [1, 8]) = None { refl }
+theorem invalid_base(): read_radix(1, identity_digit, [0]) = None { refl }
+theorem separator(): radix_fold(10, identity_digit, λ d => d.same(99), [1, 99, 2], 3) = 312 { refl }
+theorem four_places(): 65535 < Nat::pow(16, 4) {
+    read_radix_bound(16, identity_digit, [15, 15, 15, 15], 65535, refl)
+}

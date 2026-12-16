@@ -1,0 +1,89 @@
+// Positional values for any alphabet. Grammars with separators decide
+// where they may occur and use the fold on validated tokens. The checked
+// reader below accepts a nonempty sequence of digits, with no separators.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import radix_accumulator;
+
+fn radix_step<T>(base: Nat, digit: T → Nat, skip: T → Bool, a: Nat, b: T) → Nat {
+    if skip(b) { a } else { a * base + digit(b) }
+}
+
+fn radix_fold<T>(base: Nat, digit: T → Nat, skip: T → Bool, xs: List<T>, a: Nat) → Nat {
+    xs.foldl(λ acc b => radix_step(base, digit, skip, acc, b), a)
+}
+
+theorem radix_append<T>(base: Nat, digit: T → Nat, skip: T → Bool, xs, ys: List<T>, a: Nat):
+    radix_fold(base, digit, skip, xs ++ ys, a) = radix_fold(base, digit, skip, ys, radix_fold(base, digit, skip, xs, a)) {
+    xs.foldl_append(ys, λ (acc: Nat) b => radix_step(base, digit, skip, acc, b), a)
+}
+
+// Once a prefix is too large, reading more digits cannot repair it.
+theorem radix_grows<T>(base: Nat, digit: T → Nat, skip: T → Bool, xs: List<T>, pos: 1 <= base):
+    (a: Nat) → a <= radix_fold(base, digit, skip, xs, a) {
+    match xs {
+        Nil => λ a => Nat::le_refl(a),
+        Cons(b, t) => λ a => {
+            let hi = a.mul_le_mono_l(1, base, pos);
+            let next: (a <= if skip(b) { a } else { a * base + digit(b) }) =
+                match skip(b) { True => Nat::le_refl(a), False => omega };
+            Nat::le_trans(a, radix_step(base, digit, skip, a, b),
+                radix_fold(base, digit, skip, t, radix_step(base, digit, skip, a, b)), next,
+                radix_grows(base, digit, skip, t, pos, radix_step(base, digit, skip, a, b)))
+        },
+    }
+}
+
+// A caller maps invalid symbols to a number at least as large as base.
+fn digits_fit<T>(base: Nat, digit: T → Nat, xs: List<T>) → Bool {
+    match xs { Nil => True, Cons(b, t) => (digit(b) + 1).leb(base) && digits_fit(base, digit, t) }
+}
+
+fn valid_radix<T>(base: Nat, digit: T → Nat, xs: List<T>) → Bool {
+    Nat::leb(2, base) && Nat::leb(1, xs.len()) && digits_fit(base, digit, xs)
+}
+
+fn read_radix<T>(base: Nat, digit: T → Nat, xs: List<T>) → Option<Nat> {
+    if valid_radix(base, digit, xs) { Some(radix_fold(base, digit, λ _ => False, xs, 0)) } else { None }
+}
+
+theorem read_radix_iff<T>(base: Nat, digit: T → Nat, xs: List<T>, n: Nat):
+    read_radix(base, digit, xs) = Some(n) ↔
+        valid_radix(base, digit, xs) = True ∧ radix_fold(base, digit, λ _ => False, xs, 0) = n {
+    let value = radix_fold(base, digit, λ _ => False, xs, 0);
+    let spec: ((if valid_radix(base, digit, xs) { Some(value) } else { None }) = Some(n) ↔
+        valid_radix(base, digit, xs) = True ∧ value = n) = match valid_radix(base, digit, xs) {
+        False => Iff(mp := λ h => absurd(h), mpr := λ h => absurd(h.left)),
+        True => Iff(mp := λ h => And(refl, inj(h)), mpr := λ h => { rewrite h.right; refl }),
+    };
+    spec
+}
+
+theorem radix_room<T>(base: Nat, digit: T → Nat, xs: List<T>, good: digits_fit(base, digit, xs) = True):
+    (k: Nat) → (acc: RadixAccumulator(base, k)) →
+    radix_fold(base, digit, λ _ => False, xs, acc.value) < base.pow(k + xs.len()) {
+    match xs {
+        Nil => λ k acc => acc.bound,
+        Cons(b, t) => λ k acc => {
+            let both: ((digit(b) + 1).leb(base) && digits_fit(base, digit, t) = True) = good;
+            let ⟨small, more⟩ = Bool::and_true_split(both);
+            let pushed = acc.push(base, digit(b), Nat::le_refl(base), (digit(b) + 1).le_of_leb(base, small));
+            let places: (k + Cons(b, t).len() = k + 1 + t.len()) = omega;
+            rewrite places;
+            radix_room(base, digit, t, more, k + 1, pushed)
+        },
+    }
+}
+
+theorem read_radix_bound<T>(base: Nat, digit: T → Nat, xs: List<T>, n: Nat,
+    hit: read_radix(base, digit, xs) = Some(n)): n < base.pow(xs.len()) {
+    let ⟨ok, value⟩ = read_radix_iff(base, digit, xs, n).mp(hit);
+    let valid: (Nat::leb(2, base) && Nat::leb(1, xs.len()) && digits_fit(base, digit, xs) = True) = ok;
+    let room = radix_room(base, digit, xs, Bool::and_true_split(valid).right, 0, RadixAccumulator::empty(base));
+    let count: (0 + xs.len() = xs.len()) = omega;
+    rewrite sym(value);
+    rewrite(count, in := room)
+}

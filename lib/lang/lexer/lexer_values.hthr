@@ -5,6 +5,7 @@
 import logic;
 import bool;
 import nat;
+import radix_read;
 import option;
 import list;
 import pair;
@@ -111,10 +112,7 @@ theorem read_unicode_step(n, b: u64, fits: n < ESCAPE_ERROR):
 // The reference computation uses unbounded arithmetic, including for
 // the digits past an overflow. The machine may reject those early.
 fn hex_value(ds: List<u64>, n: Nat) → Nat {
-    match ds {
-        Nil => n,
-        Cons(d, more) => hex_value(more, n * 16 + escape_digit(d).toNat()),
-    }
+    radix_fold(16, λ d => escape_digit(d).toNat(), λ _ => False, ds, n)
 }
 
 fn hex_digits(ds: List<u64>) → Type {
@@ -132,11 +130,10 @@ theorem scalar_form(n: Nat, rest: List<u64>): scalar_answer(n, rest) =
     if (n + 1).leb(0x110000) && !(Nat::leb(0xd800, n) && (n + 1).leb(0xe000)) { Some(Pair(n, rest)) } else { None } { refl }
 
 theorem too_large(ds: List<u64>, rest: List<u64>): (n: Nat) → 0x110000 <= n → scalar_answer(hex_value(ds, n), rest) = None {
-    match ds {
-        Nil => λ n big => {
-            rewrite scalar_form(n, rest), Nat::leb_false(n + 1, 0x110000, omega); refl
-        },
-        Cons(b, t) => λ n big => too_large(t, rest, n * 16 + escape_digit(b).toNat(), omega),
+    λ n big => {
+        let grows: (n <= hex_value(ds, n)) =
+            radix_grows(16, λ d => escape_digit(d).toNat(), λ _ => False, ds, trivial, n);
+        rewrite scalar_form(hex_value(ds, n), rest), Nat::leb_false(hex_value(ds, n) + 1, 0x110000, omega); refl
     }
 }
 
