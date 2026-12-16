@@ -45,3 +45,15 @@ gone.
   invalidates it give the same conversion failure in warm and cold runs.
   The `order_independence` tests cover local and listed precedence,
   ambiguous imports and qualified-only paths.
+- 2026-12-16: After the Pair fix the full trace reached a second missing dependency,
+  `swiss_swar::set_ctrl_byte_other_mask0`. Reducing the file to the two
+  mask definitions and this theorem exposed the diagnostic that
+  `lrat::reaches_refutes` was out of scope during `bv_decide`. The host
+  looked for the SAT checker in the live globals without requesting it.
+
+  SAT now demands the checker through the tactic import closure, then
+  requests the 23 proof helpers together if the solver returns a
+  refutation. The reduced proof now passes on the demand path. The
+  tactic-host regression also covers an inaccessible checker, a model
+  through a transitive tactic-only import that skips the helpers, and
+  a kernel-checked refutation.

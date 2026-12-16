@@ -562,6 +562,18 @@ impl DemandContext {
         let Some((mod_name, item_name)) = key.split_once("::") else {
             return false;
         };
+        self.check_closure_items(active_module, mod_name, &[item_name], include_tactics)
+    }
+
+    /// A host operation can require several exports from the same module.
+    /// Schedule them together so it need not restart once per missing name.
+    pub(crate) fn check_closure_items(
+        &self,
+        active_module: &str,
+        mod_name: &str,
+        item_names: &[&str],
+        include_tactics: bool,
+    ) -> bool {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
@@ -571,10 +583,22 @@ impl DemandContext {
         if !self.index.closure_contains(in_mod, target_mod, include_tactics) {
             return false;
         }
-        let Some(entry) = self.index.modules[target_mod].exported.get(item_name) else {
-            return false;
-        };
-        self.require_item(entry.origin.item, Span { start: 0, end: 0 })
+        let exports = &self.index.modules[target_mod].exported;
+        let span = Span { start: 0, end: 0 };
+        if let [name] = item_names {
+            return exports.get(*name).is_some_and(|entry| self.require_item(entry.origin.item, span));
+        }
+        let mut ids = Vec::new();
+        for &name in item_names {
+            let Some(entry) = exports.get(name) else { continue };
+            let id = entry.origin.item;
+            match self.status(id) {
+                ItemStatus::Active(_) if self.require_item(id, span) => return true,
+                ItemStatus::Unvisited => ids.push(id),
+                _ => {}
+            }
+        }
+        self.require_unvisited(ids)
     }
 
     /// True if any module in `active_module`'s closure declares a member
