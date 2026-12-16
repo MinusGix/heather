@@ -55,6 +55,56 @@ inductive Tag { MkTag }
 }
 
 #[test]
+fn canonical_parents_can_follow_their_children() {
+    ok(r#"
+class Base<A> { zero: A }
+class Middle<A> extends Base<A> { one: A }
+class Child<A> extends Middle<A> { two: A }
+instance Child<Nat> { two := 2 }
+instance Middle<Nat> { one := 1 }
+instance Base<Nat> { zero := 0 }
+theorem filled(): Nat::Child.zero = 0 { refl }
+theorem inherited(): Nat::Child.one = 1 { refl }
+"#);
+
+    // A complete child still owes agreement with a later parent.
+    let error = bad(r#"
+class Base<A> { zero: A }
+class Child<A> extends Base<A> { one: A }
+instance Child<Nat> { zero := 1, one := 1 }
+instance Base<Nat> { zero := 0 }
+"#);
+    assert!(error.contains("owes agreement"), "{error}");
+}
+
+#[test]
+fn an_unrelated_parent_index_can_depend_on_the_child() {
+    ok(r#"
+class Base<A>(op: A -> A) { zero: A }
+class Child<A>(op: A -> A) extends Base<A>(op) { one: A }
+fn f(n: Nat) -> Nat { n }
+fn g(n: Nat) -> Nat { Succ(n) }
+instance Child<Nat>(f) { zero := 0, one := 1 }
+fn from_child<A>(op: A -> A, c: Child<A>(op) := infer) -> A { c.one }
+instance Base<Nat>(g) { zero := from_child<Nat>(f) }
+"#);
+}
+
+#[test]
+fn the_matching_index_still_supplies_the_canonical_parent() {
+    let src = r#"
+class Base<A>(op: A -> A) { zero: A }
+class Child<A>(op: A -> A) extends Base<A>(op) { one: A }
+fn f(n: Nat) -> Nat { n }
+instance Child<Nat>(f) { one := 1 }
+instance Base<Nat>(f) { zero := 0 }
+"#;
+    ok(src);
+    let error = bad(&src.replace("one := 1", "zero := 2, one := 1"));
+    assert!(error.contains("owes agreement"), "{error}");
+}
+
+#[test]
 fn out_of_order_evidence_theorem() {
     ok(r#"
 theorem use_ev(): needs_good(0) = 0 { refl }
