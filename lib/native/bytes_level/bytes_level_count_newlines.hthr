@@ -390,7 +390,7 @@ fn worker_start(len, count: u64) → Locals {
 }
 
 theorem worker_done(now: Buffers(), len, count: u64, io: Io, length: len.toNat() = Heap::of(now).bytes(0).len()):
-    Exists<u64>(λ w => run(newline_program(), Blocks(λ _ => False), count.toNat() + 1, 0,
+    Exists<u64>(λ w => run_views(newline_program(), Blocks(λ _ => False), count.toNat() + 1, 0,
         [Ref(Loc(0, 0)), Word(len), Word(count), Word(0), Word(0)], Heap::of(now), io) =
         Done(Answer([Word(w)], Heap::of(now), io))) {
     let fuel = count.toNat();
@@ -420,6 +420,7 @@ theorem count_newlines_complete(p: bytes_level::Program, shape: p = newline_prog
     Complete(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io) {
     let worker = worker_done(now, len, count, io, length);
     let ran = cong_fn(λ (r: Ran<Answer>) => returned(len, count, r), worker.proof);
-    let same = cong_fn(λ (q: bytes_level::Program) => run(q, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), shape);
-    completed_word(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io, worker.witness, trans(same, ran))
+    let same = cong_fn(λ (q: bytes_level::Program) => run_views(q, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), shape);
+    completed_word(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io, worker.witness,
+        trans(run_eq_views(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), trans(same, ran)))
 }

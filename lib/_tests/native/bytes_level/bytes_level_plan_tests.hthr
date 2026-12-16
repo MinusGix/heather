@@ -512,7 +512,14 @@ theorem crowd_planned(): spill_planned(crowd_program()) = Some(crowd_places()) {
 
 theorem crowd_runs(): ran(crowd_program().lower(crowd_places()), 1, [2, 5]) = Some(1374) { refl }
 
-theorem crowd_runs_other(): ran(crowd_program().lower(crowd_places()), 1, [1000, 77]) = meant(crowd_program(), 1, [1000, 77]) { refl }
+// Give machine execution and scalar execution separate reduction budgets.
+theorem crowd_means_other(): meant(crowd_program(), 1, [1000, 77]) = Some(135322) { refl }
+
+theorem crowd_machine_other(): ran(crowd_program().lower(crowd_places()), 1, [1000, 77]) = Some(135322) { refl }
+
+theorem crowd_runs_other(): ran(crowd_program().lower(crowd_places()), 1, [1000, 77]) = meant(crowd_program(), 1, [1000, 77]) {
+    trans(crowd_machine_other(), sym(crowd_means_other()))
+}
 
 // The frame's limit: eight slots, the call saves' and the frame slots'
 // together, for a routine whose values stay under 24 (`Routine::slot_cap`;
@@ -566,8 +573,14 @@ theorem crossed_past_cap_why(): crossed(6).plan_spill_refusal_at(2, 0, True) =
 // same rung saves fourteen words across the calls, past the eight, and
 // runs.
 theorem crossed_wide_cap(): crossed(12).slot_cap() = 41 { refl }
+theorem crossed_wide_means(): meant(crossed_program(12), 1, [2, 5]) = Some(116) { refl }
+
+theorem crossed_wide_machine(): match unsaved_places(12) { None => None, Some(ps) => ran(crossed_program(12).lower(ps), 1, [2, 5]) } = Some(116) { refl }
+
 theorem crossed_wide_runs(): match unsaved_places(12) { None => None, Some(ps) => ran(crossed_program(12).lower(ps), 1, [2, 5]) } =
-    meant(crossed_program(12), 1, [2, 5]) { refl }
+    meant(crossed_program(12), 1, [2, 5]) {
+    trans(crossed_wide_machine(), sym(crossed_wide_means()))
+}
 
 // ---------------------------------------------------------------------------
 // 11. Cycles among the wanted registers (`File::move_safe`): `swap(n, x, y)`

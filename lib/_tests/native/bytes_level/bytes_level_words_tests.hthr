@@ -2,6 +2,7 @@
 // with the original on open arguments, memory and I/O.
 import bytes_level::{run};
 import bytes_level_widths;
+import bytes_level_casts;
 import bytes_level_words;
 import bytes_level_words_peak;
 import bytes_level_words_leaf;
@@ -34,7 +35,12 @@ theorem through_checked(): through_turn().explicit_widths() = True { refl }
 
 theorem loop_call_same(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
     WordProgram(through_turn(), refl).run_words(blocks, fuel, f, args, heap, io) = run(through_turn(), blocks, fuel, f, args, heap, io) {
-    through_turn().as_words_same(WordProgram(through_turn(), refl), refl, blocks, fuel, f, args, heap, io)
+    refl
+}
+
+theorem loop_call_peak(blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    WordProgram(through_turn(), refl).run_word_peak(blocks, fuel, f, args, heap, io) = run_peak(through_turn(), blocks, fuel, f, args, heap, io) {
+    refl
 }
 
 theorem loop_and_call(io: Io): WordProgram(through_turn(), refl).run_words(Blocks(λ _ => False), 3, 0, [Word(256)], Heap::of([]), io) =
@@ -48,7 +54,7 @@ theorem bad_transfer(): transfer(16).as_words() = None { refl }
 
 theorem failed_read(): WordProgram(Program([read_then_load()]), refl).run_words(blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) =
     run(Program([read_then_load()]), blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing())) {
-    WordProgram(Program([read_then_load()]), refl).runs_same(blocks(), fuel(), 0, [Ref(Loc(0, 0))], memory(), Io::of(failing()))
+    refl
 }
 
 theorem implicit_read_refused(): stale().as_words() = None { refl }
@@ -83,9 +89,13 @@ theorem after(io: Io): WordProgram(narrow_last(), refl).run_words(Blocks(λ _ =>
 // At loop exit id 7 has already been rebound as a whole word.
 // Both paths use that binding, including the zero-trip copy.
 fn explicit_loop() → Program {
-    let finish = Resize(8, 64, 9, 7).cast_from_word(10);
-    translate_program(shifted_loop_with(finish)).unwrap_or(Program([]))
+    translate_program(shifted_loop().map(λ f => f.explicit_reads())).unwrap_or(Program([]))
 }
+
+theorem loop_scratch(): shifted_loop().map(λ f => f.explicit_reads()) =
+    shifted_loop_with([Resize(64, 8, 10, 7), Resize(8, 64, 9, 10)]) { refl }
+
+theorem loop_certified(): translate_words(shifted_loop()).is_some() = True { refl }
 
 theorem original_loop_needs_cast(): translated_shift().as_words() = None { refl }
 
@@ -108,8 +118,8 @@ theorem div_checked(): narrow_div().explicit_widths() = True { refl }
 theorem div_undefined(io: Io): WordProgram(narrow_div(), refl).run_words(blocks(), 1, 0, [Word(256)], memory(), io) = Stuck(io) { refl }
 
 fn signed_byte() → Program {
-    let ns = SignResize(8, 64, 2, 0).cast_from_word(1);
-    Program([Routine([word_id(0)], Leaf(ns.map(λ n => Compute(n))), [word_id(2)])])
+    let f = Function([0], leaf([SignResize(8, 64, 2, 0)]), 2);
+    translate_program([f.explicit_reads()]).unwrap_or(Program([]))
 }
 
 theorem signed_checked(): signed_byte().explicit_widths() = True { refl }

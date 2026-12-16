@@ -5,7 +5,7 @@ labels: [infrastructure,caching,modules,perf]
 area: infrastructure
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 Heather's module design encourages **packaged** consumption via facade and
@@ -66,3 +66,4 @@ imports without paying linear closure-replay time.
   re-checks in 77ms wall / 35ms CPU vs 174ms / 139ms eager). Edited or broken
   upstream leaves miss their `.hmi` header check and fall back cleanly to
   `SemanticSession`.
+- 2026-12-16: Real library edits exposed work before cached declarations replay in [[demand-replay-retries]] and a separate restart on unchanged input in [[swiss-table-demand-fallback]].

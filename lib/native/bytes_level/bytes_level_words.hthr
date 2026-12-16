@@ -2,7 +2,7 @@
 // one u64 per id. The adapter for FunctionIR reads low bits on demand,
 // so Resize and SignResize still distinguish zero and sign extension.
 // Only a node's declared result is evaluated and written back.
-import bytes_level;
+import bytes_level_views;
 import bytes_memory;
 import function_ir;
 import function_ir_eval;

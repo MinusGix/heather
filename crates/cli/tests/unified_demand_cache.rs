@@ -7,6 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
+// A declaration may suspend to demand a dependency and then replay.
+// Only final item rows count as fresh elaborations.
+fn fresh_items<'a>(tsv: &'a str, module: &str) -> Vec<&'a str> {
+    tsv.lines().filter_map(|line| {
+        let mut cells = line.split('\t');
+        if cells.next()? == "item" && cells.next()? == module { cells.next() } else { None }
+    }).collect()
+}
+
 fn scratch_dir(tag: &str) -> PathBuf {
     let n = NONCE.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -88,6 +97,52 @@ fn big_leaf_source() -> String {
 }
 
 #[test]
+fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
+    let root = scratch_dir("common-reexport");
+    let cache = root.join("cache");
+    // Keep the prelude in the cyclic demand graph. A cold, dependency-ordered
+    // run commits Pair first. Demand must be able to find it starting at mk.
+    std::fs::write(root.join("common.hthr"), "export pair::{Pair};\n").unwrap();
+    std::fs::write(root.join("pair.hthr"),
+        "import common;\nrecord Pair<A, B> { fst: A, snd: B }\n").unwrap();
+    let up = "fn mk(n: Nat) -> Pair<Nat, Nat> { Pair(n, n) }\n";
+    let client = "import up;\ntheorem result(): mk(1).fst = 1 { refl }\n";
+    std::fs::write(root.join("up.hthr"), up).unwrap();
+    std::fs::write(root.join("client.hthr"), client).unwrap();
+
+    let check = || run_check(&root, &cache, &["-L", "."], "client.hthr");
+    let cold = check();
+    assert!(cold.status.success(), "{cold:?}");
+    let demand = check();
+    assert!(demand.status.success(), "{demand:?}");
+    assert!(String::from_utf8_lossy(&demand.stdout).contains("0 semantic modules replayed"),
+        "upstream failure restarted the whole graph: {demand:?}");
+    let exact = check();
+    assert!(exact.status.success(), "{exact:?}");
+    let out = String::from_utf8_lossy(&exact.stdout);
+    assert!(out.contains("0 declarations kernel-checked")
+        && out.contains("1 semantic module replayed"), "{exact:?}");
+
+    // A stale proof would hide either a bad target or a changed dependency.
+    for (file, src, bad) in [
+        ("client.hthr", client, client.replace("= 1", "= 2")),
+        ("up.hthr", up, up.replace("Pair(n, n)", "Pair(2, n)")),
+    ] {
+        std::fs::write(root.join(file), bad).unwrap();
+        for store in [&cache, &root.join(format!("cold-{file}"))] {
+            let rejected = run_check(&root, store, &["-L", "."], "client.hthr");
+            assert_eq!(rejected.status.code(), Some(1), "{file} {store:?}: {rejected:?}");
+            assert!(String::from_utf8_lossy(&rejected.stderr).contains("conv/mismatch"),
+                "{file} {store:?}: {rejected:?}");
+        }
+        std::fs::write(root.join(file), src).unwrap();
+        let repaired = check();
+        assert!(repaired.status.success(), "{file}: {repaired:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");
     let cache = root.join("cache");
@@ -157,9 +212,8 @@ fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
         "expected `target_fn` + `use_one` to replay from DeclRecordCache, got: {c2_out}"
     );
     let tsv2 = std::fs::read_to_string(&tsv2_path).unwrap();
-    assert!(tsv2.contains("client\tuse_two"), "new theorem expected:\n{tsv2}");
-    assert!(!tsv2.contains("big_leaf\ttarget_fn"), "`target_fn` should replay:\n{tsv2}");
-    assert!(!tsv2.contains("client\tuse_one"), "`use_one` should replay:\n{tsv2}");
+    assert_eq!(fresh_items(&tsv2, "client"), ["use_two"], "{tsv2}");
+    assert!(fresh_items(&tsv2, "big_leaf").is_empty(), "`target_fn` should replay:\n{tsv2}");
     assert!(!tsv2.contains("unused_fn_0"), "unused decls must stay absent:\n{tsv2}");
 
     // 4. Unchanged re-check hits exact demand bundle with 0 kernel checks.
@@ -330,8 +384,12 @@ fn reordering_declarations_replays_all_with_zero_kernel_checks() {
     );
     let tsv = std::fs::read_to_string(&tsv_path).unwrap();
     assert!(
-        !tsv.contains("reorder\t"),
+        fresh_items(&tsv, "reorder").is_empty(),
         "no declaration of `reorder` should be re-elaborated after pure reordering:\n{tsv}"
+    );
+    assert!(
+        !tsv.lines().any(|line| line.starts_with("retry\treorder\t") || line.starts_with("retry\tbase\t")),
+        "cached theorem → forward function → imported function should replay without suspending:\n{tsv}"
     );
 
     let _ = std::fs::remove_dir_all(&root);
@@ -399,19 +457,7 @@ fn middle_of_file_edit_replays_declarations_before_and_after_edit() {
         "expected 20 unchanged declarations (before AND after edit) to replay and 1 kernel-checked, got: {out}"
     );
     let tsv = std::fs::read_to_string(&tsv_path).unwrap();
-    assert!(tsv.contains("twenty\tmiddle_thm"), "edited `middle_thm` expected in timings:\n{tsv}");
-    for k in 0..9 {
-        assert!(
-            !tsv.contains(&format!("before_{k}")),
-            "`before_{k}` should replay without elaborating:\n{tsv}"
-        );
-    }
-    for k in 10..20 {
-        assert!(
-            !tsv.contains(&format!("after_{k}")),
-            "`after_{k}` (AFTER the edit!) should replay without elaborating:\n{tsv}"
-        );
-    }
+    assert_eq!(fresh_items(&tsv, "twenty"), ["middle_thm"], "{tsv}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -480,7 +526,7 @@ fn proof_body_early_cutoff_across_modules_replays_downstream_with_zero_kernel_ch
         "expected proof-body early cutoff across modules with 0 kernel checks in `mod_b`, got: {b2_out}\ntsv:\n{tsv}"
     );
     assert!(
-        !tsv.contains("mod_b\t") && !tsv.contains("mod_a\t"),
+        fresh_items(&tsv, "mod_b").is_empty() && fresh_items(&tsv, "mod_a").is_empty(),
         "no declaration of `mod_a` or `mod_b` should be re-elaborated after proof-body edit in `mod_a`:\n{tsv}"
     );
 
@@ -1032,6 +1078,16 @@ fn replay_cannot_substitute_a_sibling_with_the_old_body() {
                theorem verify(): actual() = 7 { refl }";
     assert_edit_refused("twin", src, &src.replace("actual() -> Nat { 7", "actual() -> Nat { 8"),
         "error[conv/mismatch]");
+}
+
+#[test]
+fn replay_hints_stop_at_an_edited_forward_dependency() {
+    // The first two source slices and all static resolutions still match.
+    // Following the old edges cannot vouch for the changed leaf.
+    let src = "theorem verify(): wrapper() = 7 { refl }\n\
+               fn wrapper() -> Nat { actual() }\n\
+               fn actual() -> Nat { 7 }";
+    assert_edit_refused("forward-edit", src, &src.replace("{ 7 }", "{ 8 }"), "error[conv/mismatch]");
 }
 
 #[test]

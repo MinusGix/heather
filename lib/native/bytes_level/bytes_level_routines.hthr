@@ -3723,12 +3723,17 @@ theorem ready_tracks<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), s
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run_peak(p, blocks, n, f, args, heap, io), p.routines.len(),
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run(p, blocks, n, f, args, heap, io)) {
     tracks_of_callees<M>(site, stack, spans, rooms, floored, room, top, blocks, p.routines.len(),
-        λ n => program_calls(p.routines, blocks, n), λ n => program_peaks(p.routines, blocks, n), λ loan lent n cap => {
+        λ n f args heap io => run(p, blocks, n, f, args, heap, io),
+        λ n f args heap io => run_peak(p, blocks, n, f, args, heap, io), λ loan lent n cap => {
             let all = at(loan, lent);
-            ⟨ready_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left,
-                λ g r nth => all.right(g, r, nth).left, False, λ h => absurd(trans(sym(quiet), h)), n, cap),
-             λ x => ready_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left, all.right,
-                False, λ h => absurd(trans(sym(quiet), h)), λ e => absurd(e), x, n, cap)⟩
+            ⟨λ f below args heap io a h => ready_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left,
+                λ g r nth => all.right(g, r, nth).left, False, λ e => absurd(trans(sym(quiet), e)), n, cap, f, below, args, heap, io, a,
+                ⟨trans(sym(run_eq_views(p, blocks, n, f, args, heap, io)), h.left),
+                 ⟨j(peak_eq_views(p, blocks, n, f, args, heap, io), λ depth _ => depth + 1 <= cap + 1, h.right.left), h.right.right⟩⟩),
+             λ x f below args heap io h => ready_stops<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, p.routines, all.left, all.right,
+                False, λ e => absurd(trans(sym(quiet), e)), λ e => absurd(e), x, n, cap, f, below, args, heap, io,
+                ⟨trans(cong_fn<Ran<Answer>, Option<Stop>>(λ r => r.stopped(), sym(run_eq_views(p, blocks, n, f, args, heap, io))), h.left),
+                 j(peak_eq_views(p, blocks, n, f, args, heap, io), λ depth _ => depth + 1 <= cap + 1, h.right)⟩)⟩
         })
 }
 
@@ -4071,7 +4076,9 @@ theorem program_tracks_done<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.d
         let Spent = site.SpentAt(stack, meaning, f, args, heap, io);
         let c = Ceiling<M>(spends_at<M>(site, stack, arena, λ (h: Nat) => room(h, peak))(f, i), a.io);
         let returns = program_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, p.routines, valid, scoped, law,
-            by_routine, all, True, λ _ => refl, n, peak, f, below, args, heap, io, a, ⟨ran, ⟨(peak + 1).le_refl(), λ _ => con⟩⟩, i);
+            by_routine, all, True, λ _ => refl, n, peak, f, below, args, heap, io, a,
+            ⟨trans(sym(run_eq_views(p, blocks, n, f, args, heap, io)), ran),
+             ⟨j(peak_eq_views(p, blocks, n, f, args, heap, io), λ depth _ => depth + 1 <= peak + 1, (peak + 1).le_refl()), λ _ => con⟩⟩, i);
         let goal = λ (t: Running<M, Io>) => (t.state.rip = ret) ∧ (site.Resident(t.state.memory) ∧ ((read_gpr(Rsp, t.state.gprs) = stack.at(i + 8)) ∧
             RoutinePostNow<M>(site, stack, spans, a)(i, Running<M, Io>(s, io), t)));
         let out = spent_of_ceiling<M>(site, stack, arena, room, peak_of, meaning, f, args, heap, io, i, n, a.io,

@@ -61,6 +61,36 @@ impl std::ops::DerefMut for DeclarationsMut<'_> {
     }
 }
 
+impl Declarations<'_> {
+    pub(crate) fn walk_body(decl: &Decl, mut note: impl FnMut(&Expr)) {
+        for st in &decl.body.stmts {
+            match st {
+                heather_syntax::ast::Stmt::Let { expr, .. }
+                | heather_syntax::ast::Stmt::LetRecord { expr, .. }
+                | heather_syntax::ast::Stmt::LetCode { expr, .. } => crate::surface::walk_expr(expr, &mut note),
+            }
+        }
+        crate::surface::walk_expr(&decl.body.result, &mut note);
+        decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
+    }
+
+    /// The function named by `induct f(…)` or `f::induct`.
+    pub(crate) fn explicit_induction(e: &Expr) -> Option<&str> {
+        match &e.kind {
+            ExprKind::Var(n) => n.strip_suffix("::induct"),
+            ExprKind::App { head, args, .. } if matches!(&head.kind, ExprKind::Var(n)
+                if n == heather_syntax::INDUCT_ALL_GOALS || n == heather_syntax::INDUCT_CASES) => {
+                let call = match &args.first()?.kind {
+                    ExprKind::Match { scrut, .. } => &**scrut,
+                    _ => args.first()?,
+                };
+                call.as_named().map(|(h, _, _)| h)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl DeclarationsMut<'_> {
     /// A declaration an `instance` synthesizes: its qualified name is the
     /// instance's, not a member of a type or function, so its body names no
@@ -278,21 +308,18 @@ impl DeclarationsMut<'_> {
         // reported; an equation's path asks only of a recorded recursion.
         let mut asked: Vec<String> = Vec::new();
         let mut uses_auto_induct = false;
-        let mut note = |e: &Expr| {
+        let note = |e: &Expr| {
+            if let Some(head) = Declarations::explicit_induction(e) {
+                if !asked.iter().any(|a| a == head) {
+                    asked.push(head.to_string());
+                }
+                if !heads.iter().any(|h| h == head) {
+                    heads.push(head.to_string());
+                }
+                return;
+            }
             let head = match &e.kind {
                 ExprKind::App { head, args, .. } => match &head.kind {
-                    ExprKind::Var(n) if n == heather_syntax::INDUCT_ALL_GOALS || n == heather_syntax::INDUCT_CASES => {
-                        let call = match args.first().map(|a| &a.kind) {
-                            Some(ExprKind::Match { scrut, .. }) => Some(&**scrut),
-                            _ => args.first(),
-                        };
-                        call.and_then(|c| c.as_named()).map(|(h, _, _)| {
-                            if !asked.iter().any(|a| a == h) {
-                                asked.push(h.to_string());
-                            }
-                            h.to_string()
-                        })
-                    }
                     ExprKind::Var(n) if n == heather_syntax::BY_TACTIC => {
                         if let Some(tac) = args.first() {
                             crate::surface::walk_expr(tac, &mut |sub: &Expr| {
@@ -308,23 +335,15 @@ impl DeclarationsMut<'_> {
                     }
                     _ => None,
                 },
-                // `f::induct`, or a branch equation `f::True`, `f::Cons`,
-                // `f::Seq::Some` (every arm on the path is capitalized): a
-                // structural recursion's are built with its principle.
+                // A branch equation `f::True`, `f::Cons`, `f::Seq::Some`.
                 ExprKind::Var(n) => n.rsplit_once("::")
-                    .filter(|(_, last)| *last == "induct" || last.starts_with(char::is_uppercase))
-                    .map(|(f, last)| {
-                        if last == "induct" && !asked.iter().any(|a| a == f) {
-                            asked.push(f.to_string());
-                        }
-                        let mut f = f;
-                        if last != "induct" {
-                            while let Some((g, arm)) = f.rsplit_once("::")
-                                && arm.starts_with(char::is_uppercase)
-                                && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
-                            {
-                                f = g;
-                            }
+                    .filter(|(_, last)| last.starts_with(char::is_uppercase))
+                    .map(|(mut f, _)| {
+                        while let Some((g, arm)) = f.rsplit_once("::")
+                            && arm.starts_with(char::is_uppercase)
+                            && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
+                        {
+                            f = g;
                         }
                         f.to_string()
                     }),
@@ -334,15 +353,7 @@ impl DeclarationsMut<'_> {
                 heads.push(h);
             }
         };
-        for st in &decl.body.stmts {
-            match st {
-                heather_syntax::ast::Stmt::Let { expr, .. }
-                | heather_syntax::ast::Stmt::LetRecord { expr, .. }
-                | heather_syntax::ast::Stmt::LetCode { expr, .. } => crate::surface::walk_expr(expr, &mut note),
-            }
-        }
-        crate::surface::walk_expr(&decl.body.result, &mut note);
-        decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
+        Declarations::walk_body(decl, note);
         // When the declaration uses `by induct_grind()` / `by auto_induct()`,
         // demand functional induction principles for any structural recursive
         // functions appearing in its statement (goal or hypotheses), including
@@ -1530,6 +1541,24 @@ impl DeclarationsMut<'_> {
     /// equations and nothing generated from them: a generated principle's
     /// own recursion (`function_induction`) is cited, never unfolded.
     fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
+        // A measured function builds its induction principle with its body.
+        // Branch generation suspends demand after commit, so request the
+        // reachable helpers here, while the enclosing item can still retry.
+        // Only prefetch for a named principle. Loading these for every
+        // measured function also generates equations for unrelated tactics.
+        if companions && decl.kind == DeclKind::Fn && self.demand_with(|d, active, _| {
+            let Some(&idx) = d.index.by_name.get(active) else { return false };
+            let heads = &d.index.modules[idx].induction_heads;
+            if active == "bool" || heads.is_empty() || !heads.contains(&decl.name.replace('#', "::")) {
+                return false;
+            }
+            d.check_closure_items(active, "bool", &[
+                "Bool::convoy_true", "Bool::convoy_false", "Bool::picked_true", "Bool::picked_false",
+                "decide_bit_of", "decide_bit_of_not", "decide_true", "decide_false",
+            ], false)
+        }) {
+            return err("deferred measured function equations", decl.span);
+        }
         // The lowering reads names by their last binding, so a `let m = m - 1`
         // would shadow the measure's `m` (issues/decreases-shadowed-let.md).
         let decl = &measure::deshadowed(decl);

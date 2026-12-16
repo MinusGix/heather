@@ -4389,7 +4389,8 @@ theorem translated_runs_with_sizes(functions: List<Function>, p: Program, transl
         Some(rs) => λ t some => {
             let p_is: (Program(rs) = p) = Option::some_inj(Program(rs), p, some);
             let ran_rs: (program_calls(rs, blocks, fuel, f, args, heap, io) = Done(answer)) =
-                j(sym(p_is), λ q _ => run(q, blocks, fuel, f, args, heap, io) = Done(answer), ran);
+                trans(sym(run_eq_views(Program(rs), blocks, fuel, f, args, heap, io)),
+                    j(sym(p_is), λ q _ => run(q, blocks, fuel, f, args, heap, io) = Done(answer), ran));
             let cnt = lent_count(lents, f);
             let wr = λ (b: Nat) => marked(marks_row(tables, f), b);
             let small: ((b: Nat) → b < cnt → buffer_bytes(buffers, b).len() < Nat::pow(2, 64)) =

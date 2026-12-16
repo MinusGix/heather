@@ -1,0 +1,199 @@
+// A loop observes just the exit bit, next words, buffers and definedness.
+// Prove one pass against this interface, then iterate it for any fuel.
+import bytes_level_casts;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import bytes_level_casts_operands;
+import bytes_level_casts_step;
+import bytes_level_casts_nodes;
+import bytes_level_casts_bind;
+
+record PassResult {
+    stop: Bool,
+    state: List<BitVec(64)>,
+    buffers: Buffers(),
+    defined: Bool,
+}
+
+fn observe(a: State, d: Bool, exit: Nat, next: List<Nat>) → PassResult {
+    PassResult(a.values(1, exit).head_bit(), words_of(a.values, next), a.buffers, d)
+}
+
+fn PassSame(c: Calls, r, t: StructuredRegion, exit, bit: Nat, next: List<Nat>) → Type {
+    (v: Valuation()) → (m: Buffers()) → ((ids: List<Nat>) → WholeWords(v, ids)) →
+    observe(t.run(c.new, v, m), t.run_defined(c.new, c.now, v, m), bit, next) =
+        observe(r.run(c.old, v, m), r.run_defined(c.old, c.defined, v, m), exit, next)
+}
+
+theorem observed(b: Nat, a, z: State, d, e: Bool, exit, bit: Nat, next: List<Nat>, safe: ids_under(next, b) = True,
+    h: SameRun(b, a, z, d, e), read: z.values(1, bit) = a.values(1, exit)):
+    observe(z, e, bit, next) = observe(a, d, exit, next) {
+    let args = args_below(b, a.values, z.values, h.values, next, safe);
+    trans(eq2(λ (x: BitVec(1)) xs => PassResult(x.head_bit(), xs, z.buffers, e), read, args),
+        eq2(λ m ok => PassResult(a.values(1, exit).head_bit(), words_of(a.values, next), m, ok), h.buffers, h.checks))
+}
+
+theorem pass_same(c: Calls, b: Nat, s: CastScope, r: StructuredRegion, made: CastRegion, exit: Nat, next: List<Nat>,
+    at: SafeId(b, exit), safe: ids_under(next, b) = True, h: RegionOK(c, b, s, r, made)):
+    PassSame(c, r, made.body, exit, exit, next) {
+    λ v m words => {
+        let run = h(v, v, m, words(s.words), Valuation::agree_below_refl(v, b)).run;
+        observed(b, r.run(c.old, v, m), made.body.run(c.new, v, m), r.run_defined(c.old, c.defined, v, m),
+            made.body.run_defined(c.new, c.now, v, m), exit, exit, next, safe, run, run.values(exit, at, 1))
+    }
+}
+
+theorem pass_bit(c: Calls, b: Nat, s: CastScope, r: StructuredRegion, made: CastRegion, exit: Nat, next: List<Nat>,
+    at: SafeId(b, exit), safe: ids_under(next, b) = True, h: RegionOK(c, b, s, r, made), word: mem_nat(exit, made.after.words) = True):
+    PassSame(c, r, Compose(made.body, Dataflow(test_bit(exit, made.after.next))), exit, made.after.next, next) {
+    λ v m words => {
+        let a = r.run(c.old, v, m);
+        let z = made.body.run(c.new, v, m);
+        let e = made.body.run_defined(c.new, c.now, v, m);
+        let tmp = made.after.next;
+        let low = Resize(64, 1, tmp, exit);
+        let result = h(v, v, m, words(s.words), Valuation::agree_below_refl(v, b));
+        let kept = scratch_keeps(b, tmp, result.space, a.values, z.values, result.run.values, low.value(z.values));
+        let read = scratch_at(b, 1, exit, tmp, a.values, z.values, result.run.values, at, result.words(exit, word));
+        observed(b, a, State(low.step(z.values), z.buffers), r.run_defined(c.old, c.defined, v, m), e && True, exit, tmp, next, safe,
+            SameRun(kept, result.run.buffers, trans(Bool::and_true_r(e), result.run.checks)), read)
+    }
+}
+
+fn ContinueRun() → Type { List<BitVec(64)> → Buffers() → LoopState }
+fn ContinueCheck() → Type { List<BitVec(64)> → Buffers() → Bool }
+
+fn resume(p: PassResult, run: ContinueRun()) → LoopState {
+    match p.stop { False => run(p.state, p.buffers), True => LoopState(LoopEnd(p.state, False), p.buffers) }
+}
+
+fn resume_defined(p: PassResult, check: ContinueCheck()) → Bool {
+    p.defined && match p.stop { False => check(p.state, p.buffers), True => True }
+}
+
+fn Ends(a, z: ContinueRun(), d, e: ContinueCheck()) → Type {
+    (xs: List<BitVec(64)>) → (m: Buffers()) → (z(xs, m) = a(xs, m)) ∧ (e(xs, m) = d(xs, m))
+}
+
+theorem resume_same(p, q: PassResult, eq: q = p, a, z: ContinueRun(), d, e: ContinueCheck(), tail: Ends(a, z, d, e)):
+    (resume(q, z) = resume(p, a)) ∧ (resume_defined(q, e) = resume_defined(p, d)) {
+    let next = tail(p.state, p.buffers);
+    let runs: (resume(p, z) = resume(p, a)) = match p.stop { False => next.left, True => refl };
+    let checks: (resume_defined(p, e) = resume_defined(p, d)) =
+        match p.stop { False => cong_fn(λ x => p.defined && x, next.right), True => refl };
+    ⟨trans(cong(eq), runs), trans(cong(eq), checks)⟩
+}
+
+theorem loop_same(c: Calls, r, t: StructuredRegion, params: List<Nat>, count, exit, bit: Nat, next: List<Nat>,
+    pass: PassSame(c, r, t, exit, bit, next), fuel: Nat):
+    Ends(loop_run(r.run(c.old), params, count, exit, next, fuel), loop_run(t.run(c.new), params, count, bit, next, fuel),
+        loop_run_defined(r.run(c.old), r.run_defined(c.old, c.defined), params, count, exit, next, fuel),
+        loop_run_defined(t.run(c.new), t.run_defined(c.new, c.now), params, count, bit, next, fuel)) {
+    match fuel {
+        Zero => λ _ _ => ⟨refl, refl⟩,
+        Succ(rest) => λ xs m => {
+            let v = pass_valuation(params, count, rest + 1, xs);
+            let same = pass(v, m, λ ids => bind_words(Valuation::set(Valuation::zero(), count, word_value(BitVec::ofNat(rest + 1))), ids,
+                    put_word(Valuation::zero(), ids, zero_words(ids), count, BitVec::ofNat(rest + 1)), params, xs));
+            resume_same(observe(r.run(c.old, v, m), r.run_defined(c.old, c.defined, v, m), exit, next),
+                observe(t.run(c.new, v, m), t.run_defined(c.new, c.now, v, m), bit, next), same,
+                loop_run(r.run(c.old), params, count, exit, next, rest), loop_run(t.run(c.new), params, count, bit, next, rest),
+                loop_run_defined(r.run(c.old), r.run_defined(c.old, c.defined), params, count, exit, next, rest),
+                loop_run_defined(t.run(c.new), t.run_defined(c.new, c.now), params, count, bit, next, rest),
+                loop_same(c, r, t, params, count, exit, bit, next, pass, rest))
+        },
+    }
+}
+
+theorem until_same(c: Calls, r, t: StructuredRegion, params: List<Nat>, exit, bit: Nat, next: List<Nat>,
+    pass: PassSame(c, r, t, exit, bit, next), fuel: Nat):
+    Ends(until_run(r.run(c.old), params, exit, next, fuel), until_run(t.run(c.new), params, bit, next, fuel),
+        until_run_defined(r.run(c.old), r.run_defined(c.old, c.defined), params, exit, next, fuel),
+        until_run_defined(t.run(c.new), t.run_defined(c.new, c.now), params, bit, next, fuel)) {
+    match fuel {
+        Zero => λ _ _ => ⟨refl, refl⟩,
+        Succ(rest) => λ xs m => {
+            let v = until_valuation(params, xs);
+            let same = pass(v, m, λ ids => bind_words(Valuation::zero(), ids, zero_words(ids), params, xs));
+            resume_same(observe(r.run(c.old, v, m), r.run_defined(c.old, c.defined, v, m), exit, next),
+                observe(t.run(c.new, v, m), t.run_defined(c.new, c.now, v, m), bit, next), same,
+                until_run(r.run(c.old), params, exit, next, rest), until_run(t.run(c.new), params, bit, next, rest),
+                until_run_defined(r.run(c.old), r.run_defined(c.old, c.defined), params, exit, next, rest),
+                until_run_defined(t.run(c.new), t.run_defined(c.new, c.now), params, bit, next, rest),
+                until_same(c, r, t, params, exit, bit, next, pass, rest))
+        },
+    }
+}
+
+theorem loop_ok(c: Calls, b: Nat, s: CastScope, ins, params, next, outs: List<Nat>, bound, count, exhausted, exit, bit: Nat,
+    r, t: StructuredRegion, cursor: Nat, le: b <= cursor, at: SafeId(b, bound), safe: ids_under(ins, b) = True,
+    pass: PassSame(c, r, t, exit, bit, next)):
+    RegionOK(c, b, s, Loop(ins, bound, params, count, r, exit, next, outs, exhausted),
+        CastRegion(Loop(ins, bound, params, count, t, bit, next, outs, exhausted), CastScope(s.words.filter(λ id => id.same(exhausted).not()), cursor))) {
+    λ v u m words agree => {
+        let xs = words_of(v, ins);
+        let args = args_below(b, v, u, agree, ins, safe);
+        let index = agree(bound, at, 64);
+        let h = loop_same(c, r, t, params, count, exit, bit, next, pass, v(64, bound).toNat(), xs, m);
+        let a = loop_run(r.run(c.old), params, count, exit, next, v(64, bound).toNat(), xs, m);
+        let run = trans(eq2(λ (x: BitVec(64)) ys => loop_run(t.run(c.new), params, count, bit, next, x.toNat(), ys, m), index, args), h.left);
+        let checks = trans(eq2(λ (x: BitVec(64)) ys => loop_run_defined(t.run(c.new), t.run_defined(c.new, c.now),
+            params, count, bit, next, x.toNat(), ys, m), index, args), h.right);
+        let kept = bind_words(v, s.words, words, outs, a.end.state);
+        let bound_values = bind_below(b, v, u, agree, outs, a.end.state);
+        let flag = bit_value(a.end.exhausted);
+        let carried = Valuation::bind(v, outs, a.end.state);
+        let final = Valuation::set(carried, exhausted, flag);
+        let facts: WholeWords(final, s.words.filter(λ id => id.same(exhausted).not())) = λ id ok => {
+            let part = other_id(s.words, exhausted, id, ok);
+            whole_kept(carried, final, id, kept(id, part.left), λ w => Valuation::set_other(carried, exhausted, flag, w, id, part.right))
+        };
+        let put = set_below(b, carried, Valuation::bind(u, outs, a.end.state), bound_values, exhausted, flag, flag, λ _ => refl);
+        let values = j(sym(run), λ z _ => Valuation::AgreeBelow(final,
+            Valuation::set(Valuation::bind(u, outs, z.end.state), exhausted, bit_value(z.end.exhausted)), b), put);
+        Progress(le, facts, SameRun(values, cong_fn(λ (x: LoopState) => x.buffers, run), checks))
+    }
+}
+
+theorem until_ok(c: Calls, b: Nat, s: CastScope, ins, params, next, outs: List<Nat>, exit, bit: Nat,
+    r, t: StructuredRegion, cursor: Nat, le: b <= cursor, safe: ids_under(ins, b) = True,
+    pass: PassSame(c, r, t, exit, bit, next)):
+    RegionOK(c, b, s, Until(ins, params, r, exit, next, outs),
+        CastRegion(Until(ins, params, t, bit, next, outs), CastScope(s.words, cursor))) {
+    λ v u m words agree => {
+        let xs = words_of(v, ins);
+        let args = args_below(b, v, u, agree, ins, safe);
+        let h = until_same(c, r, t, params, exit, bit, next, pass, until_passes(), xs, m);
+        let a = until_run(r.run(c.old), params, exit, next, until_passes(), xs, m);
+        let run = trans(cong_fn(λ ys => until_run(t.run(c.new), params, bit, next, until_passes(), ys, m), args), h.left);
+        let checks = trans(cong_fn(λ ys => until_run_defined(t.run(c.new), t.run_defined(c.new, c.now), params, bit, next, until_passes(), ys, m), args), h.right);
+        let kept = bind_words(v, s.words, words, outs, a.end.state);
+        let bound_values = bind_below(b, v, u, agree, outs, a.end.state);
+        let values = j(sym(run), λ z _ => Valuation::AgreeBelow(Valuation::bind(v, outs, a.end.state),
+            Valuation::bind(u, outs, z.end.state), b), bound_values);
+        Progress(le, kept, SameRun(values, cong_fn(λ (x: LoopState) => x.buffers, run), checks))
+    }
+}
+
+theorem finish_pass_ok(c: Calls, b: Nat, s, inner: CastScope, r: StructuredRegion, made: CastRegion, exit: Nat,
+    next, outer: List<Nat>, make: StructuredRegion → Nat → StructuredRegion, at: SafeId(b, exit), safe: ids_under(next, b) = True,
+    h: RegionOK(c, b, inner, r, made),
+    finish: (t: StructuredRegion) → (bit, cursor: Nat) → b <= cursor → PassSame(c, r, t, exit, bit, next) →
+        RegionOK(c, b, s, make(r, exit), CastRegion(make(t, bit), CastScope(outer, cursor)))):
+    RegionOK(c, b, s, make(r, exit), made.finish_pass(exit, outer, make)) {
+    let le = region_space(h);
+    let tmp = made.after.next;
+    λ v u m words agree => match word: mem_nat(exit, made.after.words) {
+        False => finish(made.body, exit, tmp, le, pass_same(c, b, inner, r, made, exit, next, at, safe, h), v, u, m, words, agree),
+        True => finish(Compose(made.body, Dataflow(test_bit(exit, tmp))), tmp, tmp + 1, b.le_succ_r(tmp, le),
+            pass_bit(c, b, inner, r, made, exit, next, at, safe, h, word), v, u, m, words, agree),
+    }
+}

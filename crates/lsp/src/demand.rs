@@ -272,7 +272,17 @@ impl DeclReplayProvider for RecordingDeclProvider<'_> {
         module: &str,
         source_slice: &str,
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
-        let (rec, dep_map) = self.inner.lookup(elab, module, source_slice)?;
+        self.lookup_with_hints(elab, module, source_slice, &mut Vec::new())
+    }
+
+    fn lookup_with_hints(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+        missing: &mut Vec<String>,
+    ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+        let (rec, dep_map) = self.inner.lookup_with_hints(elab, module, source_slice, missing)?;
         self.replayed.push((rec.module.clone(), rec.span_start, rec.item_name.clone()));
         Some((rec, dep_map))
     }

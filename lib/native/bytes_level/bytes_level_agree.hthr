@@ -32,7 +32,7 @@
 // The relation is equality where it matters, not `Heap::Same`: every move
 // here leaves the heap as the old program left it, so no move needs the
 // heap compared up to the order of its shadow.
-import bytes_level::{run, loop_run};
+import bytes_level_views::{loop_run};
 import bytes_memory;
 import bytes_level_renames;
 import x86_64_memory_contract;
@@ -1471,13 +1471,13 @@ theorem ran_same_eq(a, b: Ran<Answer>, rel: RanRelated<Answer>(answer_same(), a,
 // A program whose routines' leaves were replaced by leaves that keep
 // agreement runs as the old one, at every fuel.
 theorem program_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines), blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    run(q, blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
-    ran_same_eq(run(p, blocks, fuel, f, args, heap, io), run(q, blocks, fuel, f, args, heap, io), program_sim(p.routines, q.routines, sim, blocks, fuel, f, args, heap, io))
+    run_views(q, blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
+    ran_same_eq(run_views(p, blocks, fuel, f, args, heap, io), run_views(q, blocks, fuel, f, args, heap, io), program_sim(p.routines, q.routines, sim, blocks, fuel, f, args, heap, io))
 }
 
 // A program that runs as another at every fuel refines it.
 theorem refines_of_same(p, q: Program,
-    same: (blocks: Blocks) → (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → run(q, blocks, n, f, args, heap, io) = run(p, blocks, n, f, args, heap, io)):
+    same: (blocks: Blocks) → (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → run_views(q, blocks, n, f, args, heap, io) = run_views(p, blocks, n, f, args, heap, io)):
     Refines(p, q) {
     λ blocks f args heap io =>
         ⟨λ n a ran => Exists(n, Exists(a, ⟨trans(same(blocks, n, f, args, heap, io), ran), ⟨refl, ⟨a.heap.same_refl(), refl⟩⟩⟩)),
@@ -1485,8 +1485,8 @@ theorem refines_of_same(p, q: Program,
           ⟨λ n o ran => Exists(n, Exists(o.past, ⟨j(sym(trans(same(blocks, n, f, args, heap, io), ran)), λ r _ => history(r) = Some(o.past), refl),
                 extends_refl(o.past)⟩)),
            ⟨λ m h reached => {
-                let mine: (history(run(p, blocks, m, f, args, heap, io)) = Some(h)) = j(same(blocks, m, f, args, heap, io), λ r _ => history(r) = Some(h), reached);
-                Exists(m, Inl(j(sym(history_past(run(p, blocks, m, f, args, heap, io), h, mine)), λ x _ => Extends(x, h), extends_refl(h))))
+                let mine: (history(run_views(p, blocks, m, f, args, heap, io)) = Some(h)) = j(same(blocks, m, f, args, heap, io), λ r _ => history(r) = Some(h), reached);
+                Exists(m, Inl(j(sym(history_past(run_views(p, blocks, m, f, args, heap, io), h, mine)), λ x _ => Extends(x, h), extends_refl(h))))
             },
             λ m o stuck => Exists(m, Exists(o, ⟨j(same(blocks, m, f, args, heap, io), λ r _ => stuck_after(r) = Some(o), stuck), extends_refl(o)⟩))⟩⟩⟩⟩
 }

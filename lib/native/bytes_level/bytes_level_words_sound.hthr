@@ -1,7 +1,7 @@
 // Execution over one word per id agrees with bytes_level on all checked
 // reads. The relation is heterogeneous because only the old evaluator
 // can keep unrelated values at two widths of a local.
-import bytes_level::{run, loop_run};
+import bytes_level_views::{loop_run};
 import bytes_level_agree;
 import bytes_level_packed;
 import bytes_level_renames;
@@ -454,6 +454,6 @@ theorem calls_match(rs: List<Routine>, rows: List<Live>, checked: can_pack_routi
 
 theorem Program::words_same(self p: Program, rows: List<Live>, checked: can_pack_routines(p.routines, rows) = True,
     blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    p.run_words_unchecked(blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    p.run_words_unchecked(blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
     calls_match(p.routines, rows, checked, blocks, fuel, f, args, heap, io)
 }

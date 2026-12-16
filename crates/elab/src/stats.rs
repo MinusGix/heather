@@ -506,6 +506,9 @@ pub enum ScopeKind {
     /// One surface declaration, including the generated declarations and the
     /// elaborator-side conversion performed while processing it.
     Item,
+    /// An item attempt suspended to satisfy a demand, before the dependency
+    /// itself runs. Its eventual success (possibly by replay) is separate.
+    Retry,
     /// One module of the import closure, replay and publication included.
     Module,
     /// The whole invocation.
@@ -516,6 +519,7 @@ impl ScopeKind {
     pub fn as_str(self) -> &'static str {
         match self {
             ScopeKind::Item => "item",
+            ScopeKind::Retry => "retry",
             ScopeKind::Module => "module",
             ScopeKind::Run => "run",
         }
@@ -857,6 +861,26 @@ pub(crate) fn rows_mark() -> RowsMark {
     REG.with(|r| RowsMark { rows: r.rows.borrow().len(), ambient: r.ambient.borrow().len() })
 }
 
+/// A suspended attempt closed its outer item scope last. Keep its inclusive
+/// cost separate from committed items, dropping any nested rows as before.
+pub(crate) fn suspend_item(mark: RowsMark) {
+    fn suspend(rows: &mut Vec<ItemTiming>, start: usize) {
+        if rows.len() <= start {
+            return;
+        }
+        let mut attempt = rows.pop().unwrap();
+        rows.truncate(start);
+        if attempt.kind == ScopeKind::Item {
+            attempt.kind = ScopeKind::Retry;
+            rows.push(attempt);
+        }
+    }
+    REG.with(|r| {
+        suspend(&mut r.rows.borrow_mut(), mark.rows);
+        suspend(&mut r.ambient.borrow_mut(), mark.ambient);
+    });
+}
+
 /// Drop every row collected since [`rows_mark`]. The one caller is the
 /// deferred gate's serial fallback (`docs/kernel/parallel-kernel-gate-design.md`
 /// §5.1): a discarded pass leaves no declaration rows behind, so `--timings`
@@ -1004,11 +1028,9 @@ pub fn dump(dest: &Dest, rows: &[ItemTiming]) -> std::io::Result<()> {
 // which no handler sees.)
 //
 // The live lines are provisional. A deferred kernel check patches its item's
-// row after the row closed (`fold_deferred_kernel`), and the serial fallback
-// discards rows it has already closed (`truncate_rows`); a line once written
-// stays. The dump that ends the run rewrites the file with the final rows, so
-// only a table a killed run left behind reads provisional lines — at width
-// one, the gate runs inside its item's scope and they are final.
+// row after it closed (`fold_deferred_kernel`). A demand suspension relabels
+// an item as a retry even at width one. Serial fallback discards closed
+// rows (`truncate_rows`). Only the end-of-run dump rewrites the file.
 
 struct Live {
     table: std::fs::File,
