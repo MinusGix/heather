@@ -1705,7 +1705,10 @@ inductive Bound { BArg(i: Nat), BComp(c: Nat), BLit(n: Nat) }
 // `root` at `prefix`'s place.
 record WinPlan { root: Nat, prefix: List<Step>, lo: Bound, hi: Bound, len_shape: Shape }
 
-record CompPlan { name: String, shape: Shape, window: Option<WinPlan> }
+// Record the declared origin before window lengths are inserted.
+// A later plain component can then reborrow its argument directly.
+inductive CompValue { CDirect(origin: Origin), CWindow(plan: WinPlan) }
+record CompPlan { name: String, shape: Shape, value: CompValue }
 
 // The components, and the function's results: each component's, a window's
 // after its length.
@@ -1788,13 +1791,13 @@ fn tuple_plan_go(tbl: List<TypeEntry>, ps: List<body::Param>, np: Nat, cs: List<
                 Some(w) => {
                     let li = rs.len();
                     let org = OView(w.root, w.prefix ++ [SWindow(w.lo.atom(np, at), Atom::Var(np + li))]);
-                    tuple_plan_go(tbl, ps, np, rest, shr, comps ++ [CompPlan(c.name, sh, Some(w))], at ++ [li + 1],
+                    tuple_plan_go(tbl, ps, np, rest, shr, comps ++ [CompPlan(c.name, sh, CWindow(w))], at ++ [li + 1],
                         rs ++ [Result(w.len_shape, OFresh), Result(sh, org)])
                 },
                 None => {
                     let fv = match c.view { RVPlaces(pls) => RVPlaces(pls.map(λ pl => ViewPlace(pl.root, frame_vsteps(np, at, pl.steps)))), RVNone => RVNone, RVElided => RVElided };
                     let oo = match fv { RVNone => Some(OFresh), _ => origin_of_rv(tbl, ps, fv) };
-                    oo.and_then(λ o => tuple_plan_go(tbl, ps, np, rest, shr, comps ++ [CompPlan(c.name, sh, None)], at ++ [rs.len()], rs ++ [Result(sh, o)]))
+                    oo.and_then(λ o => tuple_plan_go(tbl, ps, np, rest, shr, comps ++ [CompPlan(c.name, sh, CDirect(o))], at ++ [rs.len()], rs ++ [Result(sh, o)]))
                 },
             },
         },
@@ -1802,7 +1805,7 @@ fn tuple_plan_go(tbl: List<TypeEntry>, ps: List<body::Param>, np: Nat, cs: List<
 }
 
 fn parts_go(cs: List<CompPlan>, k: Nat) → List<Nat> {
-    match cs { Nil => Nil, Cons(c, rest) => match c.window { Some(_) => Cons(k + 1, parts_go(rest, k + 2)), None => Cons(k, parts_go(rest, k + 1)) } }
+    match cs { Nil => Nil, Cons(c, rest) => match c.value { CWindow(_) => Cons(k + 1, parts_go(rest, k + 2)), CDirect(_) => Cons(k, parts_go(rest, k + 1)) } }
 }
 
 // The results that are components (not a window's length).
@@ -7352,6 +7355,23 @@ fn is_planned_window(e: REnv, w: WinPlan, hs: List<Handle>, h: Handle) → Tac<B
 
 record TupleRefl { env: REnv, done: List<AVar>, outs: List<AVar> }
 
+// The body checker distinguishes an argument from a view of it.
+// Emit the read borrow only if the reflected term is exactly the
+// argument promised by the component. Ownership, origin and lifetime
+// are checked on the resulting body as usual.
+fn tuple_borrow(origin: Origin, r: ReflectedVal) → ReflectedVal {
+    match origin {
+        OView(i, Nil) => match r.var {
+            Arg(j) => match i.same(j) {
+                True => rv_plain(r.env.emit(Stmt::View(Place(r.var, Nil), Reading), r.shape), Loc(0), r.shape),
+                False => r,
+            },
+            _ => r,
+        },
+        _ => r,
+    }
+}
+
 // The components from `c` on: each reflected (a planned window computed from
 // its bounds), `done` the components' variables, `outs` the results'.
 fn reflect_comps(go: REnv → Handle → Tac<ReflectedVal>, name: String, e: REnv, cps: List<CompPlan>, hs, all: List<Handle>, done, outs: List<AVar>) → Tac<TupleRefl> {
@@ -7359,14 +7379,15 @@ fn reflect_comps(go: REnv → Handle → Tac<ReflectedVal>, name: String, e: REn
         Nil => pure(TupleRefl(e, done, outs)),
         Cons(cp, rest) => match hs {
             Nil => fail("`owned fn " ++ name ++ "`: its return tuple answers fewer components than it declares", []),
-            Cons(h, hrest) => match cp.window {
-                None => {
-                    let r <- go(e, h);
+            Cons(h, hrest) => match cp.value {
+                CDirect(origin) => {
+                    let value <- go(e, h);
+                    let r = tuple_borrow(origin, value);
                     let nl = r.env.locs.len();
                     let av = avar_of(r.var, nl);
                     reflect_comps(go, name, r.env, rest, hrest, all, done ++ [av], outs ++ [av])
                 },
-                Some(w) => {
+                CWindow(w) => {
                     let ok <- is_planned_window(e, w, all, h);
                     match ok {
                         False => fail("`owned fn " ++ name ++ "` refused: its component `" ++ cp.name ++

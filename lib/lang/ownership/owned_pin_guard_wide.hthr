@@ -141,7 +141,7 @@ theorem pinned_guard_view_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), pla
     let plan = scatter_plan(refs.len());
     let count = refs.len().same_sound(plan.count(), and_true_right(and_true_left(and_true_left(shape))));
     let outputs = source_returns(tys, sig, out);
-    let flags = same_refs_sound(source_refs(tys, outputs), refs, and_true_right(and_true_left(shape)));
+    let flags = same_refs_sound(source_refs(tys, p.strs, outputs), refs, and_true_right(and_true_left(shape)));
     pinned_guard_scatter_entry<M>(view_rule(refs), ViewProjection(tys, p.strs, sig, out),
         tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs.len(), regs, widths, budget, bytes,
         pin, ready, valid, encoded, λ map h a ans read lowers => {

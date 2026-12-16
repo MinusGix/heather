@@ -1,5 +1,5 @@
 // A borrowed result is read in the source answer's heap. Lowering
-// retains the selected location and the sequence length for the ABI.
+// retains the selected location and, for a sequence, its length.
 import bitvec;
 import bool;
 import list;
@@ -32,23 +32,33 @@ import owned_pin_returned;
 import placement_routine;
 import pair;
 
-fn seq_layout(layout: Layout) → Bool { match layout { LSeq(_, _, _) => True, _ => False } }
+// Sequences carry their length after the address. Records have a
+// statically known extent. Use the same layout for the mask and values.
+fn view_part<A>(layout: Layout, addr, len: A) → List<A> {
+    match layout { LSeq(_, _, _) => [addr, len], LRecord(_) => [addr], LNone => [] }
+}
+
+fn view_layout(layout: Layout) → Bool { match layout { LNone => False, _ => True } }
 
 fn source_view_type(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys)) → Bool {
     match d.code.is_wide() {
         True => True,
-        False => !d.code.word_size().is_some() && seq_layout(Shape::layout(tys, strs, d.code)),
+        False => !d.code.word_size().is_some() && view_layout(Shape::layout(tys, strs, d.code)),
     }
 }
 
-fn source_refs(tys: Nat → Type, ds: List<Dyn(tys)>) → List<Bool> {
+fn source_refs(tys: Nat → Type, strs: Strs(tys), ds: List<Dyn(tys)>) → List<Bool> {
     match ds {
         Nil => [],
         Cons(d, rest) => match d.code.is_wide() {
-            True => Cons(False, source_refs(tys, rest)),
-            False => Cons(True, Cons(False, source_refs(tys, rest))),
+            True => Cons(False, source_refs(tys, strs, rest)),
+            False => view_part(Shape::layout(tys, strs, d.code), True, False) ++ source_refs(tys, strs, rest),
         },
     }
+}
+
+fn view_words(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), loc: x86_64_memory_contract::Loc) → List<x86_64_call_contract::Value> {
+    view_part(Shape::layout(tys, strs, d.code), x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d))))
 }
 
 // The order of the witnesses is the order of the returned views.
@@ -57,54 +67,61 @@ fn source_views(tys: Nat → Type, strs: Strs(tys), ds: List<Dyn(tys)>, locs: Na
         Nil => [],
         Cons(d, rest) => match d.code.is_wide() {
             True => Cons(x86_64_call_contract::Word(source_word(tys, d)), source_views(tys, strs, rest, locs)),
-            False => Cons(x86_64_call_contract::Ref(locs(0)), Cons(x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d))),
-                source_views(tys, strs, rest, λ i => locs(i + 1)))),
+            False => view_words(tys, strs, d, locs(0)) ++ source_views(tys, strs, rest, λ i => locs(i + 1)),
         },
     }
 }
 
+theorem view_part_refs(layout: Layout, loc: x86_64_memory_contract::Loc, len: u64, ws: List<x86_64_call_contract::Value>):
+    (view_part(layout, x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(len)) ++ ws).map(is_ref) =
+        view_part(layout, True, False) ++ ws.map(is_ref)
+{
+    match layout { LSeq(_, _, _) => refl, LRecord(_) => refl, LNone => refl }
+}
+
 theorem source_view_refs(tys: Nat → Type, strs: Strs(tys), ds: List<Dyn(tys)>):
-    (locs: Nat → x86_64_memory_contract::Loc) → source_views(tys, strs, ds, locs).map(is_ref) = source_refs(tys, ds)
+    (locs: Nat → x86_64_memory_contract::Loc) → source_views(tys, strs, ds, locs).map(is_ref) = source_refs(tys, strs, ds)
 {
     match ds {
         Nil => λ _ => refl,
         Cons(d, rest) => λ locs => match d.code.is_wide() {
             True => List::cong_cons(False, source_view_refs(tys, strs, rest, locs)),
-            False => List::cong_cons(True, List::cong_cons(False, source_view_refs(tys, strs, rest, λ i => locs(i + 1)))),
+            False => {
+                let layout = Shape::layout(tys, strs, d.code);
+                let later = λ (i: Nat) => locs(i + 1);
+                trans(view_part_refs(layout, locs(0), BitVec::ofNat(Dyn::len(tys, strs, d)), source_views(tys, strs, rest, later)),
+                    cong_fn<List<Bool>, List<Bool>>(λ xs => view_part(layout, True, False) ++ xs, source_view_refs(tys, strs, rest, later)))
+            },
         },
     }
 }
 
 fn pin_view_ready(tys: Nat → Type, strs: Strs(tys), sig: Sig, out: List<Dyn(tys)>, refs: List<Bool>) → Bool {
     let ds = source_returns(tys, sig, out);
-    (wide_size(refs.len()) && same_refs(source_refs(tys, ds), refs)) && ds.all_bit(source_view_type(tys, strs))
+    (wide_size(refs.len()) && same_refs(source_refs(tys, strs, ds), refs)) && ds.all_bit(source_view_type(tys, strs))
 }
 
-theorem seq_at(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, b: Nat, at: Pair<Nat, Dyn(tys)>,
-    ws: List<x86_64_call_contract::Value>, lower: lower_at(tys, strs, inj, b, at) = Some(ws),
-    seq: seq_layout(Shape::layout(tys, strs, at.snd.code)) = True):
-    ws = [x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]
+// This is lower_at's complete case split. A missing layout cannot
+// supply a view, even if an empty mask would otherwise fit.
+theorem view_part_at(layout: Layout, loc: x86_64_memory_contract::Loc, len: u64, ws: List<x86_64_call_contract::Value>):
+    (match layout {
+        LSeq(_, _, _) => Some([x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(len)]),
+        LRecord(_) => Some([x86_64_call_contract::Ref(loc)]),
+        LNone => None,
+    }) = Some(ws) → ws = view_part(layout, x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(len))
 {
-    match eq: Shape::layout(tys, strs, at.snd.code) {
-        LSeq(_, _, _) => {
-            have value: ((match Shape::layout(tys, strs, at.snd.code) {
-                LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
-                LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(b), at.fst))]),
-                LNone => None,
-            }) = Some(ws)) = lower;
-            sym(Option::some_inj([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(b), at.fst)),
-                x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))], ws, rewrite(eq, in := value)))
-        },
-        _ => absurd(seq),
+    match layout {
+        LSeq(_, _, _) => λ e => sym(Option::some_inj([x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(len)], ws, e)),
+        LRecord(_) => λ e => sym(Option::some_inj([x86_64_call_contract::Ref(loc)], ws, e)),
+        LNone => λ no => absurd(no),
     }
 }
 
-theorem pinned_seq(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
+theorem pinned_ref(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys),
     hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), d: Dyn(tys),
-    named: !d.code.word_size().is_some() = True, seq: seq_layout(Shape::layout(tys, strs, d.code)) = True,
-    ws: List<x86_64_call_contract::Value>, v: level2::Value(tys)):
+    named: !d.code.word_size().is_some() = True, ws: List<x86_64_call_contract::Value>, v: level2::Value(tys)):
     Value::read(tys, v, strs, h, h.len()) = Some(d) → value_lower(tys, strs, inj, h, v) = Some(ws) →
-    Exists<x86_64_memory_contract::Loc>(λ loc => ws = [x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d)))])
+    Exists<x86_64_memory_contract::Loc>(λ loc => ws = view_words(tys, strs, d, loc))
 {
     match v {
         Plain(x) => λ read low => {
@@ -120,10 +137,10 @@ theorem pinned_seq(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: leve
         },
         Refer(r) => λ read low => {
             let found = pin_read_at(tys, strs, inj, h, hb, hi, r, ws, low, d, read);
-            let words = seq_at(tys, strs, inj, r.b, found.at, ws, found.lowered, rewrite(found.is_d, seq));
             let loc = x86_64_memory_contract::Loc(inj(r.b), found.at.fst);
-            let moved = cong_fn<Dyn(tys), List<x86_64_call_contract::Value>>(λ x =>
-                [x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, x)))], found.is_d);
+            let words = view_part_at(Shape::layout(tys, strs, found.at.snd.code), loc,
+                BitVec::ofNat(Dyn::len(tys, strs, found.at.snd)), ws, found.lowered);
+            let moved = cong_fn<Dyn(tys), List<x86_64_call_contract::Value>>(λ x => view_words(tys, strs, x, loc), found.is_d);
             Exists(loc, trans(words, moved))
         },
     }
@@ -146,9 +163,9 @@ theorem pinned_views(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: le
                 let part = placement_routine::lower_cons(tys, strs, inj, h, v, rest, ws, low);
                 let proof = part.proof.proof;
                 let both = Bool::and_true_split(types);
-                let seq: ((match d.code.is_wide() {
+                let ok: ((match d.code.is_wide() {
                     True => True,
-                    False => !d.code.word_size().is_some() && seq_layout(Shape::layout(tys, strs, d.code)),
+                    False => !d.code.word_size().is_some() && view_layout(Shape::layout(tys, strs, d.code)),
                 }) = True) = both.left;
                 let snd = pinned_views(tys, strs, inj, h, hb, hi, tail, rest, part.proof.witness, both.right, read.right, proof.right.left);
                 match wide: d.code.is_wide() {
@@ -159,13 +176,13 @@ theorem pinned_views(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: le
                         Exists(snd.witness, trans(res, List::cong_cons(x86_64_call_contract::Word(source_word(tys, d)), snd.proof)))
                     },
                     False => {
-                        have good: (!d.code.word_size().is_some() && seq_layout(Shape::layout(tys, strs, d.code)) = True) = rewrite(wide, in := seq);
-                        let fst = pinned_seq(tys, strs, inj, h, hb, hi, d, and_true_left(good), and_true_right(good), part.witness, v, read.left, proof.left);
+                        have good: (!d.code.word_size().is_some() && view_layout(Shape::layout(tys, strs, d.code)) = True) = rewrite(wide, in := ok);
+                        let fst = pinned_ref(tys, strs, inj, h, hb, hi, d, and_true_left(good), part.witness, v, read.left, proof.left);
                         let locs: Nat → x86_64_memory_contract::Loc = λ n => match n { Zero => fst.witness, Succ(i) => snd.witness(i) };
                         let res = trans(sym(proof.right.right), cong_fn<List<x86_64_call_contract::Value>, List<x86_64_call_contract::Value>>(
                             λ xs => xs ++ part.proof.witness, fst.proof));
-                        Exists(locs, trans(res, List::cong_cons(x86_64_call_contract::Ref(fst.witness),
-                            List::cong_cons(x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d))), snd.proof))))
+                        Exists(locs, trans(res, cong_fn<List<x86_64_call_contract::Value>, List<x86_64_call_contract::Value>>(
+                            λ xs => view_words(tys, strs, d, fst.witness) ++ xs, snd.proof)))
                     },
                 }
             },
@@ -208,7 +225,7 @@ theorem pinned_view_entry<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: P
     let plan = scatter_plan(refs.len());
     let count = refs.len().same_sound(plan.count(), and_true_right(and_true_left(and_true_left(shape))));
     let outputs = source_returns(tys, sig, out);
-    let flags = same_refs_sound(source_refs(tys, outputs), refs, and_true_right(and_true_left(shape)));
+    let flags = same_refs_sound(source_refs(tys, p.strs, outputs), refs, and_true_right(and_true_left(shape)));
     pinned_scatter_entry<M>(view_rule(refs), ViewProjection(tys, p.strs, sig, out),
         tys, p, placed, site, stack, top, spans, blocks, ds, out, arity, refs.len(), regs, widths, bytes,
         pin, unguarded, ready, valid, encoded, λ map h a ans read lowers => {

@@ -26,6 +26,7 @@ import owned_pin_entry;
 import owned_pin_words;
 import bytes_level_sysv_wide_frame;
 import owned_pin_view;
+import owned_record_view_tests;
 
 owned fn middle(xs: List<u8>, lo, hi: u64) → (a: u64, b: u64, part: &{xs[a..b]} List<u8>) {
     (lo, hi, xs[lo.toNat()..hi.toNat()])
@@ -47,7 +48,7 @@ fn middle_q() → Program { place_program(middle::schema, [middle::ir]).unwrap_o
 fn middle_plan() → List<Place> { middle_q().plan().unwrap_or([]) }
 fn middle_code() → Prog { middle_q().lower(middle_plan()).unwrap_or(Start) }
 
-theorem implicit_length(): source_refs(spec_tys(middle::schema), middle_answer()) = field_refs() { refl }
+theorem implicit_length(): source_refs(spec_tys(middle::schema), spec_strs(middle::schema), middle_answer()) = field_refs() { refl }
 theorem missing_ref():
     pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
         middle_answer(), [False, False, False, False, False]) = False { refl }
@@ -77,3 +78,45 @@ theorem no_length_projection(): pin_view_ready(spec_tys(middle::schema), spec_st
     middle_answer(), [False, False, False, True]) = False { refl }
 theorem misplaced_length_projection(): pin_view_ready(spec_tys(middle::schema), spec_strs(middle::schema), middle::ir.sig,
     middle_answer(), [False, False, False, False, True]) = False { refl }
+
+// Check the promise at the original record fields. A source client
+// should have no need to know the pin's packing convention.
+theorem get_both_fields(p: owned_record_view_tests::Two, n: u64):
+    leaf_world(get_both::schema, program_fns([get_both::ir]), 0,
+        [Dyn(SNamed(0), ⟨p.left, ⟨p.right, trivial⟩⟩), pin_word(spec_tys(get_both::schema), n)]) = {
+            let r = get_both(p, n);
+            let tys = spec_tys(get_both::schema);
+            [pin_word(tys, r.a), pin_word(tys, r.b), Dyn(SNamed(0), ⟨r.same.left, ⟨r.same.right, trivial⟩⟩)]
+        } {
+    get_both::pin(RecordInput(p, n))
+}
+
+// A window contributes an implicit length to the IR before the view.
+// The following whole argument has no length of its own.
+record ViewPair { fst: u64, snd: u64 }
+
+owned fn mixed_views(xs: List<u8>, p: ViewPair, lo, hi: u64) →
+    (a: u64, b: u64, part: &{xs[a..b]} List<u8>, same: &{p} ViewPair) {
+    (lo, hi, xs[lo.toNat()..hi.toNat()], p)
+}
+
+theorem mixed_placed(): owned::place_prog_ok(mixed_views::schema, [mixed_views::ir]) = True { refl }
+
+fn mixed_answer() → List<Dyn(spec_tys(mixed_views::schema))> {
+    let tys = spec_tys(mixed_views::schema);
+    let r = mixed_views([11, 19, 22, 6], ViewPair(3, 8), 1, 3);
+    [pin_word(tys, r.a), pin_word(tys, r.b), pin_word(tys, BitVec::ofNat(r.part.len())),
+        Dyn(SNamed(0), r.part), Dyn(SNamed(1), ⟨r.same.fst, ⟨r.same.snd, trivial⟩⟩)]
+}
+theorem adjacent_results(): pin_view_ready(spec_tys(mixed_views::schema), spec_strs(mixed_views::schema),
+    mixed_views::ir.sig, mixed_answer(), [False, False, False, True, False, True]) = True { refl }
+
+theorem mixed_slots(locs: Nat → x86_64_memory_contract::Loc):
+    source_views(spec_tys(mixed_views::schema), spec_strs(mixed_views::schema), mixed_answer(), locs) =
+        [x86_64_call_contract::Word(1), x86_64_call_contract::Word(3), x86_64_call_contract::Word(2),
+            x86_64_call_contract::Ref(locs(0)), x86_64_call_contract::Word(2), x86_64_call_contract::Ref(locs(1))] { refl }
+
+// expect-error: ownership / aliasing check failed: result 3 is `q` (borrowed to read) but the signature promises the view `p`
+owned fn wrong_record(p, q: ViewPair, n: u64) → (a: u64, b: u64, same: &{p} ViewPair) {
+    (n, n, q)
+}
