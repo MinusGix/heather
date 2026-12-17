@@ -129,9 +129,12 @@ case $tier in
       m=$(module "$t") P=$(platform "$t")
       (cd "$repo" && "$HEATHER" check "$V/$m.hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
       (cd "$repo" && "$HEATHER" check "$V/${m}_exec.hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V")
+      # Four kernel workers, not the default eight: a check maps about 1 GiB of address space a
+      # worker over the 2 GiB it maps with none, so at eight a file whose imports reach most of the
+      # layer sits at the 8 GiB rail while holding 1.5 GiB (issues/kernel-workers-map-a-gib-each.md).
       for f in "$P"/*.hthr; do
         [ -e "$f" ] || continue
-        (cd "$repo" && "$HEATHER" check "$f" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" -L "$P")
+        (cd "$repo" && "$HEATHER" check "$f" --limits dev,cpu=900 --kernel-workers 4 -L lib -L "$here/heather" -L "$V" -L "$P")
       done
     done
     ;;
