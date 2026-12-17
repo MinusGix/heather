@@ -143,6 +143,34 @@ fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
 }
 
 #[test]
+fn cyclic_replay_restores_an_inline_record_before_field_projection() {
+    let root = scratch_dir("inline-record");
+    let cache = root.join("cache");
+    // Witness<Type> lies above the generated Ty 0 code's level. The theorem
+    // carries an inline tag and no kernel dependency on the record declaration.
+    std::fs::write(root.join("up.hthr"),
+        "import peer;\n\
+         record Witness<A> { head: A }\n\
+         theorem witness(n: Type): Witness<Type> { Witness(n) }\n").unwrap();
+    std::fs::write(root.join("peer.hthr"), "import up;\nfn other() -> Nat { 1 }\n").unwrap();
+    let client = "import up;\nfn use_head(n: Type) -> Type { let w = witness(n); w.head }\n";
+    std::fs::write(root.join("client.hthr"), client).unwrap();
+
+    let check = || run_check(&root, &cache, &["-L", "."], "client.hthr");
+    let cold = check();
+    assert!(cold.status.success(), "{cold:?}");
+    let warm = check();
+    assert!(warm.status.success(), "{warm:?}");
+
+    std::fs::write(root.join("client.hthr"), client.replace("w.head", "w.missing")).unwrap();
+    let rejected = check();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("`Witness` has no field `missing`"),
+        "{rejected:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");
     let cache = root.join("cache");
