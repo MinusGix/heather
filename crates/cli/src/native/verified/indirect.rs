@@ -36,7 +36,7 @@ theorem {p}_fits(): program_fits({p}_first_{callee}(), program_counts({p}_first_
 pub(super) fn returns(p: &str, callee: usize, below: &str, ws: &str, first: &str, rest: &str, source: &str, inputs: &str, guarded: Option<usize>) -> String {
     if let Some(fields) = guarded {
         return format!("    placed_sret_at<M>({p}_fn{callee}(), {below}, {p}_pure(), {p}_inputs(), {p}_fields(),
-        {p}_translation(), {p}_fits(), {p}_callees_quiet(), refl, {p}_code(), {p}_rooms(), {p}_word_tracks<M>(),
+        {p}_translation(), {p}_fits(), {p}_callees_quiet(), refl, {p}_code(), {p}_rooms(), {p}_completed_tracks<M>(),
         machine, {p}_counts(), {ws}, {first}, {rest}, guard_fuel({rows}),
         λ slot io => guarded_registers(counted_policy(), counted_policy_sound(), {p}_translated(), {callee}, {fields},
             indirect_blocks(), [slot], {ws}, io, {p}_pure_guarded(), refl),
@@ -45,7 +45,7 @@ pub(super) fn returns(p: &str, callee: usize, below: &str, ws: &str, first: &str
     }
     format!("    placed_sret<M>({p}_fn{callee}(), {below}, {p}_pure(), {p}_inputs(), {p}_fields(),
         {p}_translation(), {p}_fits(), {p}_callees_quiet(), refl, {p}_pure_dag(), refl,
-        {p}_pure().at_below({callee}, trivial), refl, {p}_code(), {p}_rooms(), {p}_word_tracks<M>(),
+        {p}_pure().at_below({callee}, trivial), refl, {p}_code(), {p}_rooms(), {p}_completed_tracks<M>(),
         machine, {p}_counts(), {ws}, refl, {first}, {rest}, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩,
         λ slot => {source}::agrees_at({inputs}[slot]), λ slot => {source}::agrees_also_at({inputs}[slot]))")
 }

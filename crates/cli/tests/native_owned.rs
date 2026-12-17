@@ -123,7 +123,7 @@ fn owned_word_windows_compose_and_release_registers() {
         let stdout = compiled_in(file, name, &flags);
         assert!(stdout.contains(&format!("ran: answer [{answer}]")), "{stdout}");
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
-        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
+        assert_eq!(cert.matches("bytes_level_pipeline::replay_words(").count(), 1, "{name}");
         (cert, stdout)
     };
     let (twice, report) = probe("step_twice", &["42", "123456", "8"], 493986);

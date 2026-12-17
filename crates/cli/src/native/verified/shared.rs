@@ -4,7 +4,9 @@
 
 use super::{Reading, Shape, arguments, typed_enums, words_enums};
 
-pub(super) const IMPORTS: &str = "import bytes_level_from_function_ir_entry;
+pub(super) const IMPORTS: &str = "import bytes_level_completion;
+import bytes_level_from_function_ir_entry;
+import function_ir_operation;
 import bytes_level_from_function_ir_export;
 import bytes_level_word_complete;
 import bytes_level_from_function_ir;
@@ -61,12 +63,12 @@ fn {p}_translated() → Program {{ translate_program({stem}_program()).unwrap_or
 }
 
 pub(super) fn emit(p: &str, m: usize, prog: &str, k: usize, places: &str, names: u64) -> String {
-    format!("(match {p}_translated().routines.nth({k}) as λ _ => Option<Emitted> {{
+    format!("(match {p}_backend().routines.nth({k}) as λ _ => Option<Emitted> {{
         None => None, Some(r) => r.emit({prog}, {k}, {m}, {places}, {names})
     }})")
 }
 
-pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], proof_kind: ProofKind) -> String {
+pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], proof_kind: ProofKind, optimized: bool) -> String {
     // Each proof checks one emission and its frame. Name the already
     // proved tail so the next statement need not reduce it again.
     let m = after.len();
@@ -82,9 +84,9 @@ pub(super) fn lowering(p: &str, stem: &str, after: &[(usize, usize, u64)], proof
             (format!("{p}_code_{}()", k - 1), format!("{p}_rest_{}()", k - 1), after[k - 1].2)
         };
         steps.push_str(&format!("
-theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_translated().routines.drop({k}),
+theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_backend().routines.drop({k}),
     {prog}, {k}, {ps}, {labels}) {{
-    {step}({p}_{table}(), {p}_code(), {m}, {p}_translated().routines.at_below({k}, trivial), {p}_translated().routines.drop({next}),
+    {step}({p}_{table}(), {p}_code(), {m}, {p}_backend().routines.at_below({k}, trivial), {p}_backend().routines.drop({next}),
         {prog}, {k}, {ps}, {labels}, {p}_code_{k}(), {p}_rest_{k}(), {names}, {p}_emits_{k}(), {cost}, {more})
 }}
 ", next = k + 1));
@@ -94,7 +96,12 @@ theorem {p}_placed_{k}(): {predicate}({p}_{table}(), {p}_code(), {m}, {p}_transl
         return super::levels::lowering(p, m, &steps, &more);
     }
     let (checked, valid, plain, descending) = if proof_kind == ProofKind::Spans {
-        (String::new(), format!("{p}_rows_checked_0().valid"), format!("{p}_rows_checked_0().plain"), format!("{p}_rows_checked_0().descending"))
+        let (prefix, checked) = if optimized {
+            let name = format!("{p}_backend");
+            let proof = super::translation::checked_rows(&name, &format!("{name}()"), "(λ _ => False)", m, |k| format!("{p}_optimized_{k}()"));
+            (name, proof)
+        } else { (p.to_string(), String::new()) };
+        (checked, format!("{prefix}_rows_checked_0().valid"), format!("{prefix}_rows_checked_0().plain"), format!("{prefix}_rows_checked_0().descending"))
     } else if let ProofKind::Indirect { counted } = proof_kind {
         (super::indirect::checked(p, m - 2, counted), "refl".into(), "refl".into(), "refl".into())
     } else {
@@ -105,13 +112,13 @@ theorem {p}_fits(): program_fits({stem}_program(), program_counts({stem}_program
 "), "refl".into(), "refl".into(), "refl".into())
     };
     format!("{checked}{steps}
-theorem {p}_placed(): {p}_translated().Placed({p}_placement(), {p}_code(), {p}_rooms()) {{
+theorem {p}_placed(): {p}_backend().Placed({p}_placement(), {p}_code(), {p}_rooms()) {{
     ⟨{valid}, ⟨{plain}, ⟨eq_true_of_is_true({p}_code().laid_out(), {p}_laid()),
-        placed_start({p}_translated(), {p}_placement(), {p}_code(), {p}_rooms(), {m}, refl, {more})⟩⟩⟩
+        placed_start({p}_backend(), {p}_placement(), {p}_code(), {p}_rooms(), {m}, refl, {more})⟩⟩⟩
 }}
 
-theorem {p}_lowers(): {p}_translated().lower({p}_placement()) = Some({p}_code()) {{
-    {p}_translated().lower_descending_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), {descending})
+theorem {p}_lowers(): {p}_backend().lower({p}_placement()) = Some({p}_code()) {{
+    {p}_backend().lower_descending_placed({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), {descending})
 }}
 ")
 }
@@ -130,7 +137,7 @@ fn completion(p: &str, f: usize, words: &str, counted: bool, dag: &str) -> (Stri
 
 fn word_proof(p: &str, f: usize, words: &str, call: &str, agrees: &str, fuel: &str, complete: &str) -> String {
     format!("    placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
-        {p}_code(), {p}_rooms(), {p}_word_tracks<M>(), machine, {fuel}, {f}, trivial, trivial, refl,
+        {p}_code(), {p}_rooms(), {p}_completed_tracks<M>(), machine, {fuel}, {f}, trivial, trivial, refl,
         {words}, {call}, {agrees}, λ io => {complete})")
 }
 
@@ -183,7 +190,7 @@ pub(super) fn explain_refusal(fork: &mut Reading, module: &str, imports: &str, p
 import function_ir_refusal;
 import bytes_level_refusal;
 import utf8;
-fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_translated().{why})) }}
+fn {p}_reason() → List<Nat> {{ bytes_numbers(utf8::encode({p}_backend().{why})) }}
 fn {p}_nodes() → List<Nat> {{ {source}.shown_bytes() }}
 ");
     if fork.define_now(module, &text).is_err() { return String::new(); }
@@ -205,8 +212,8 @@ pub(super) fn plan(fork: &mut Reading, probe: &str, p: &str, stem: &str, imports
 import bytes_level_shared_plan;
 import bytes_level_plan;
 {translated}
-fn {p}_plan() → List<Nat> {{ planned_placement({p}_translated()) }}
-fn {p}_failure() → List<Nat> {{ {p}_translated().plan_fail() }}
+fn {p}_plan() → List<Nat> {{ planned_placement({p}_backend()) }}
+fn {p}_failure() → List<Nat> {{ {p}_backend().plan_fail() }}
 "));
     let raw = fork.read(&format!("{module}::{p}_plan"))?;
     if raw.is_empty() {
@@ -245,8 +252,8 @@ pub(crate) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<u
 pub(super) fn scalar_lowering(p: &str, m: usize, spans: bool, compact: bool) -> String {
     if !compact {
         return format!("
-theorem {p}_word_tracks<M>(): {p}_translated().PlacedTracks<M>({p}_code(), {p}_rooms()) {{
-    {p}_translated().placed_scalar_tracks<M>({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed())
+theorem {p}_word_tracks<M>(): {p}_backend().PlacedTracks<M>({p}_code(), {p}_rooms()) {{
+    {p}_backend().placed_scalar_tracks<M>({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed())
 }}
 ");
     }
@@ -254,16 +261,16 @@ theorem {p}_word_tracks<M>(): {p}_translated().PlacedTracks<M>({p}_code(), {p}_r
     let mut more = "refl".to_string();
     for k in (0..m).rev() {
         let row = if spans { format!("{p}_row{k}()") }
-            else { format!("{p}_translated().routines.at_below({k}, trivial)") };
+            else { format!("{p}_backend().routines.at_below({k}, trivial)") };
         proof.push_str(&format!("
-theorem {p}_widths_{k}(): Program({p}_translated().routines.drop({k})).explicit_widths() = True {{
-    width_cons({row}, {p}_translated().routines.drop({next}), refl, {more})
+theorem {p}_widths_{k}(): Program({p}_backend().routines.drop({k})).explicit_widths() = True {{
+    width_cons({row}, {p}_backend().routines.drop({next}), refl, {more})
 }}
 ", next = k + 1));
         more = format!("{p}_widths_{k}()");
     }
     proof.push_str(&format!("
-fn {p}_words() → WordProgram {{ WordProgram({p}_translated(), {more}) }}
+fn {p}_words() → WordProgram {{ WordProgram({p}_backend(), {more}) }}
 
 theorem {p}_word_tracks<M>(): {p}_words().PlacedTracks<M>({p}_code(), {p}_rooms()) {{
     {p}_words().placed_tracks<M>({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed())
@@ -275,8 +282,8 @@ theorem {p}_word_tracks<M>(): {p}_words().PlacedTracks<M>({p}_code(), {p}_rooms(
 #[test]
 fn mixed_certificate_uses_the_resolved_translation() {
     let proof = scalar_lowering("sample", 2, false, false);
-    assert!(proof.contains("sample_translated().PlacedTracks<M>(sample_code(), sample_rooms())"));
-    assert!(proof.contains("sample_translated().placed_scalar_tracks<M>(sample_placement(), sample_code(), sample_rooms(), sample_placed())"));
+    assert!(proof.contains("sample_backend().PlacedTracks<M>(sample_code(), sample_rooms())"));
+    assert!(proof.contains("sample_backend().placed_scalar_tracks<M>(sample_placement(), sample_code(), sample_rooms(), sample_placed())"));
     assert!(!proof.contains("WordProgram"));
     assert!(!proof.contains("width_cons("));
 }

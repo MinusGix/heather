@@ -171,22 +171,31 @@ theorem {p}_fits(): program_fits({stem}_program(), program_counts({stem}_program
 }}
 "));
     let selected = if labels != super::spans::Labels::Dag { "(λ _ => False)".to_string() } else { format!("scalar_rows({p}_counts())") };
-    let mut tail = format!("check_end({p}_translated(), {selected}, {m})");
-    for k in (0..m).rev() {
-        text.push_str(&format!("
-theorem {p}_valid_{k}(): {p}_row{k}().valid(program_signatures({p}_translated().routines)) = True {{
-    {p}_row{k}().indexed_valid_of(program_signatures({p}_translated().routines), refl)
-}}
-theorem {p}_dag_{k}(): dag_routine({p}_translated().routines, {selected}, {k}, {p}_row{k}()) = True {{ refl }}
+    text.push_str(&checked_rows(p, &format!("{p}_translated()"), &selected, m, |k| format!("{p}_row{k}()")));
+    Ok(text)
+}
 
-theorem {p}_rows_checked_{k}(): CheckedRows({p}_translated(), {selected}, {k}, {p}_translated().routines.drop({k})) {{
-    check_row({p}_translated(), {selected}, {k}, {p}_row{k}(), {p}_translated().routines.drop({next}),
+// Check the signatures, allocation and call order of the actual program
+// being lowered. Only the translation also needs the public DAG selection.
+pub(super) fn checked_rows(p: &str, program: &str, selected: &str, m: usize, row: impl Fn(usize) -> String) -> String {
+    let mut text = String::new();
+    let mut tail = format!("check_end({program}, {selected}, {m})");
+    for k in (0..m).rev() {
+        let row = row(k);
+        text.push_str(&format!("
+theorem {p}_valid_{k}(): {row}.valid(program_signatures({program}.routines)) = True {{
+    {row}.indexed_valid_of(program_signatures({program}.routines), refl)
+}}
+theorem {p}_dag_{k}(): dag_routine({program}.routines, {selected}, {k}, {row}) = True {{ refl }}
+
+theorem {p}_rows_checked_{k}(): CheckedRows({program}, {selected}, {k}, {program}.routines.drop({k})) {{
+    check_row({program}, {selected}, {k}, {row}, {program}.routines.drop({next}),
         {p}_valid_{k}(), refl, refl, {p}_dag_{k}(), {tail})
 }}
 ", next = k + 1));
         tail = format!("{p}_rows_checked_{k}()");
     }
-    Ok(text)
+    text
 }
 
 #[cfg(test)]

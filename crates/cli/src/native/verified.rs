@@ -16,6 +16,7 @@ mod emission;
 mod indirect;
 mod levels;
 mod shared;
+mod pipeline;
 mod spans;
 mod translation;
 
@@ -36,7 +37,7 @@ pub(super) struct Compiled {
     pub rooms: Vec<u64>,
 }
 
-const IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "backend_words", "function_ir_lower_structured",
+const IMPORTS: &[&str] = &["function_ir::{View}", "function_ir_eval", "backend_words", "function_ir_lower_structured",
     "function_ir_lower_calls", "function_ir_compile", "x86_64", "x86_64_block", "x86_64_fetch", "x86_64_data_read",
     "x86_64_fetched_code", "x86_64_stack", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_stack_runs", "bitvec", "bool", "list",
     "logic", "nat", "option", "function_ir_correct", "function_ir_sysv"];
@@ -144,7 +145,7 @@ pub(super) const DEFAULT_STACK: u64 = 65536;
 /// Whether `compile-x86` runs the optimizer over a program that is lent
 /// spans: it does unless `HEATHER_OPTIMIZE=off`, which is there to measure
 /// what the passes buy and to tell a refusal of theirs from the lowering's.
-fn optimizing() -> bool { std::env::var("HEATHER_OPTIMIZE").as_deref() != Ok("off") }
+pub(super) fn optimizing() -> bool { std::env::var("HEATHER_OPTIMIZE").as_deref() != Ok("off") }
 
 /// The stem the lowered program's definitions are named under: the
 /// program's own, or `{prefix}_cut` where the optimizer has been over it
@@ -863,7 +864,7 @@ theorem {function}_native_agrees({typed}): {evaluated} = {named}({list}) {{
 /// search, and the standard set of rules (`function_ir_identities`), which
 /// is so registered in every compilation beside the program's own.
 const OPTIMIZE_IMPORTS: &[&str] = &["function_ir_stage", "function_ir_inline", "function_ir_replay", "function_ir_rule", "function_ir_rules", "function_ir_tidy",
-    "function_ir_guard", "function_ir_learn", "function_ir_prune", "function_ir_optimize", "function_ir_identities", "pair"];
+    "function_ir_guard::{Guard}", "function_ir_learn", "function_ir_prune", "function_ir_optimize", "function_ir_identities", "pair"];
 
 /// The stage a search's answer is a plan of, in the order
 /// `optimize_stage()` composes them (`function_ir_optimize`): a test at the
@@ -1560,7 +1561,22 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
         let rows = translation::rows(&mut fork, &probe, prefix, &stem, program, labels, &imports, &rooms_extra)?;
         format!("{}{definitions}{rows}", translation::IMPORTS)
     } else { format!("{definitions}{rooms_extra}") };
-    let definitions = format!("{}{extra}{translated}", shared::IMPORTS);
+    // Level-indexed recursion has a separate depth/peak contract.
+    let candidate = if optimizing() && proof_kind != shared::ProofKind::Levels {
+        pipeline::propose(&mut fork, &probe, prefix, &imports, &rooms_extra, m)?
+    } else { None };
+    let optimized = candidate.is_some();
+    if optimized {
+        imports.push_str(pipeline::IMPORTS);
+        extra.push_str(pipeline::IMPORTS);
+    }
+    if std::env::var_os("HEATHER_OPTIMIZE_TRACE").is_some() {
+        eprintln!("optimize: shared bytes-level replay: {}", if optimized { "selected" } else { "direct translation" });
+    }
+    let direct = format!("fn {prefix}_backend() → Program {{ {prefix}_translated() }}\n");
+    let backend = candidate.as_ref().map_or(direct.as_str(), |c| c.definitions.as_str());
+    rooms_extra.push_str(backend);
+    let definitions = format!("{}{extra}{translated}{backend}{}", shared::IMPORTS, candidate.as_ref().map_or("", |c| c.proof.as_str()));
     let read = |fork: &mut Reading, module: &str, item: &str|
         fork.read(&format!("{module}::{prefix}_{item}")).map_err(|e| format!("`{prefix}_{item}`: {e}"));
     let rest = |placement: &[String], left: usize| format!("[{}]", placement[placement.len() - left..].join(", "));
@@ -1570,7 +1586,7 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
         let plan = levels::plan(&mut fork, &probe, prefix, m)?;
         frames = format!("fn {prefix}_frames() → Nat → Nat {{ λ (f: Nat) => rooms_at([{}], f) }}\n", numbers(&plan.frames));
         (plan.placement, plan.starts, plan.rooms)
-    } else {
+    } else if let Some(c) = candidate { c.placement } else {
         shared::plan(&mut fork, &probe, prefix, &stem, &imports, &rooms_extra, m)?
     };
     let room = |function: usize| table_rooms[function];
@@ -1605,7 +1621,8 @@ fn {prefix}_rest_{k}() → List<Place> {{ {} }}
     imports.push_str("import bytes_level_widths;\nimport bytes_level_packed;\n");
     let mut compact = true;
     for k in 0..m {
-        let row = if spans { format!("translated_row({stem}_fn{k}(), {k}, {prefix}_counts())") }
+        let row = if optimized { format!("{prefix}_optimized_{k}()") }
+            else if spans { format!("translated_row({stem}_fn{k}(), {k}, {prefix}_counts())") }
             else { format!("{prefix}_translated().routines.at_below({k}, trivial)") };
         rooms_extra.push_str(&format!("fn {prefix}_proposed_{k}() → Routine {{ {row} }}\n"));
     }
@@ -1738,6 +1755,7 @@ fn {prefix}_lens() → List<Nat> {{ asm_lens({prefix}_code_{last}()) }}
     let list = words_enums(&parameters, &program.enums, &program.table);
     let call = &program.answer;
     let mut text = definitions;
+    if optimized || !emission::imports(&stages).is_empty() { text.insert_str(0, "import bytes_level_staged;\n"); }
     text.insert_str(0, emission::imports(&stages));
     text.push_str(&rewriting);
     if spans || counted {
@@ -1787,11 +1805,12 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 }}
 
 {lowers}", count = items.len(), layout = super::labels::layout(prefix, &offsets, &cuts),
-        lowers = shared::lowering(prefix, &stem, &after, proof_kind)));
+        lowers = shared::lowering(prefix, &stem, &after, proof_kind, optimized)));
     if proof_kind != shared::ProofKind::Levels {
         text.insert_str(0, "import bytes_level_words_lower;\n");
         if compact { text.insert_str(0, "import bytes_level_widths;\n"); }
-        text.push_str(&shared::scalar_lowering(prefix, m, spans, compact));
+        text.push_str(&shared::scalar_lowering(prefix, m, spans && !optimized, compact));
+        text.push_str(&pipeline::completion(prefix, optimized));
     }
     text.push_str(&format!("
 {agreement}
@@ -1951,13 +1970,13 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
         let arguments = parameters.join(", ");
         let proof = if counted {
             format!("    placed_registers_at<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
-        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, {f}, trivial, trivial, refl,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_completed_tracks<M>(), machine, {f}, trivial, trivial, refl,
         {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}), guard_fuel({rows}),
         λ io => guarded_registers(counted_policy(), counted_policy_sound(), {prefix}_translated(), {f}, 2,
             {prefix}_blocks(), [], {list}, io, {prefix}_guarded_{rows}(), refl))", rows = f + 1)
         } else {
             format!("    placed_registers<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
-        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, {f}, trivial, trivial, refl,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_completed_tracks<M>(), machine, {f}, trivial, trivial, refl,
         {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}),
         {prefix}_translated().routines.at_below({f}, trivial), refl, refl, refl)")
         };
@@ -2032,14 +2051,14 @@ theorem {prefix}_implements<M>(machine: Machine<M>): {prefix}_code().Implements(
             if labels == spans::Labels::Guarded {
                 format!("    let agrees = {agrees};
     placed_word_computes<M>({stem}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), {stem}_quiet(),
-        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, guard_fuel({rows}), {g}, trivial, trivial,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_completed_tracks<M>(), machine, guard_fuel({rows}), {g}, trivial, trivial,
         rewrite({prefix}_counts_ok(), refl), {list}, {call}({arguments}), agrees,
         λ io => guarded_word(counted_policy(), counted_policy_sound(), {prefix}_translated(), {g}, {list}, io, {prefix}_guarded_{rows}(), refl))",
                     rows = g + 1)
             } else {
                 format!("    let agrees = {agrees};
     placed_unlent_value<M>({stem}_program(), {prefix}_translated(), {prefix}_translation(),
-        {prefix}_fits(), {stem}_quiet(), {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(),
+        {prefix}_fits(), {stem}_quiet(), {prefix}_code(), {prefix}_rooms(), {prefix}_completed_tracks<M>(),
         machine, {g}, trivial, trivial, {list}, {call}({arguments}), agrees,
         unlent_dag_counts({stem}_program(), {prefix}_translated(), {prefix}_counts(), {prefix}_counts_ok(), {prefix}_rows_checked_0().dag),
         unlent_entry_counts({stem}_program(), {prefix}_translated(), {prefix}_counts(), {g}, {arity}, {prefix}_counts_ok(), refl))",

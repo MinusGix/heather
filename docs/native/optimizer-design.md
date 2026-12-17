@@ -7,15 +7,15 @@ describe the original design and its implementation history. Section 12
 mixes checked examples with proposals. The [architecture](architecture.md)
 describes the source and machine claims.
 
-**Both front ends use the same machine backend. Each chooses its own
-rewrites before register planning.** For example, the linked lexer calls
-a `runtime fn` to cut tokens and `owned fn`s to read values. Editing the
-owned post-replay list alone cannot change `scan_token.s`.
+**Both front ends now share the bytes-level optimization schedule.**
+The runtime scanner and the owned numeral reader use the same checked
+loop and word passes, search, replay and post-replay stages. Their source
+proofs and the work they do before reaching this point still differ.
 
 | Entry | What runs | Where to start |
 |---|---|---|
-| `native x86` (`compile-x86`), including `scan_token` | Reflection to FunctionIR. For optimized span programs the driver proposes inlining, copy propagation, dead-node removal, rule replay and guarded alternatives. It prunes unreachable bodies while retaining the public roots, then translates to `bytes_level`. | [Runtime driver](../../crates/cli/src/native/verified.rs) (`optimize`), [searches](../../lib/native/function_ir/function_ir_optimize.hthr), [translation](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr) |
-| `native owned` (`compile-owned`), including `lex_numeral` | [Source inlining](../../lib/lang/ownership/owned.hthr), checking, placement, then bytes-level optimization. On the optimized non-allocating path this includes leaf merging, registered loop and word passes, versioning, replay and post-replay stages. | [`owned_base`, `placed_replayed` and `post_routine_stages`](../../lib/lang/ownership/owned_plans.hthr), [staged certificates](../../crates/cli/src/owned/staged.rs) |
+| `native x86` (`compile-x86`), including `scan_token` | Reflection to FunctionIR. For optimized span programs the driver proposes inlining, copy propagation, dead-node removal, rule replay and guarded alternatives. It prunes unreachable bodies while retaining the public roots, then translates to `bytes_level` for the common schedule. | [Runtime driver](../../crates/cli/src/native/verified.rs) (`optimize`), [searches](../../lib/native/function_ir/function_ir_optimize.hthr), [translation](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr) |
+| `native owned` (`compile-owned`), including `lex_numeral` | [Source inlining](../../lib/lang/ownership/owned.hthr), checking, placement, then bytes-level optimization. On the optimized non-allocating path this includes leaf merging, registered loop and word passes, versioning, replay and post-replay stages. | [`owned_base`, `placed_replayed` and `post_routine_stages`](../../lib/native/bytes_level/bytes_level_pipeline.hthr), [staged certificates](../../crates/cli/src/owned/staged.rs) |
 | Both | The [planner](../../lib/native/bytes_level/bytes_level_plan.hthr) proposes placements and instruction choices. The [emitter](../../lib/native/bytes_level/bytes_level_lower.hthr) and [routine lowering](../../lib/native/bytes_level/bytes_level_routines.hthr) check them. Pure word operations and branch tests use `backend_words` and `function_ir_lower_calls`. | [Word operations](../../lib/native/backend/backend_words.hthr), [branch and loop tests](../../lib/native/function_ir/function_ir_lower_calls.hthr), [staged lowering](../../lib/native/bytes_level/bytes_level_staged.hthr) |
 
 [`translated_runs_as_old`](../../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
@@ -32,8 +32,36 @@ owns the register file, machine facts, instruction selection and their
 proofs. Production code imports it directly. The [legacy adapter](../../lib/native/function_ir/function_ir_lower.hthr)
 retains `Region::lower` and reexports the emitter for existing clients.
 The underlying `Node` vocabulary and call lowering are still shared
-with FunctionIR. Moving the emitter does not change the two drivers'
-optimization schedules.
+with FunctionIR.
+
+### Completion through optimization
+
+The [runtime driver](../../crates/cli/src/native/verified/pipeline.rs)
+keeps two programs in each certificate. The translation `p` supplies the
+source agreement, buffer permissions and entry completion proofs.
+The optimized `q` supplies its own checked signatures, call order,
+placement, stack rooms, emission and public code bytes.
+
+1. The evaluator proposes edits and literal routines. The kernel checks
+   each `replay_words` equation. [`replay_rows_cons` and
+   `placed_replayed_of_rows`](../../lib/native/bytes_level/bytes_level_pipeline.hthr)
+   combine them in order, checking that every row and plan is accounted
+   for. The owned driver uses the same lemmas while proving placement.
+2. `placed_replayed_runs_below` establishes `RunsBelow(p, q)`. At any
+   entry and fuel where `p` finishes, [`runs_below_done`](../../lib/native/bytes_level/bytes_level_move.hthr)
+   gives exactly the same answer, heap and I/O on `q`. The routine count
+   also agrees. An unfinished run can make more progress on `q`.
+3. [`Program::placed_completion`](../../lib/native/bytes_level/bytes_level_completion.hthr)
+   combines that fact with `q.PlacedTracks` once for all public entries.
+   It needs no claim about equal peak depth. Recursion by levels has
+   a separate depth contract and still uses direct translation.
+
+`HEATHER_OPTIMIZE=off` selects direct translation. The output memo and
+its voucher distinguish that choice. [`repeated_guard`](../../examples/x86-native/branches.hthr)
+is a small check. The false arm repeats the outer comparison. The
+certificate records `Edit::Prune`, leaving one comparison in the machine
+code. The [execution test](../../crates/cli/tests/native_branches.rs)
+checks both arms against C.
 
 A working example of sharing an analysis is [`routine_views`](../../lib/native/bytes_level/bytes_level_demands.hthr).
 It works backwards from uses to the widths each local must supply.
@@ -51,11 +79,11 @@ guarantees, namely that the upper bits already contain zeros.
 | Change | Existing mechanism | Limit |
 |---|---|---|
 | State a word identity or a range implication | [`rule theorem`](optimizer-rules-design.md#12-what-is-built), registered `RuleEntry` and [matcher](../../lib/native/function_ir/function_ir_match.hthr) | The two searches consume overlapping sets of facts. Check that the target search actually proposes the rule. `csimp` is evaluator replacement, a separate mechanism. |
-| Replace a pure instruction window or combine local guards on the owned path | [`WordPass`](../../lib/native/bytes_level/bytes_level_patch.hthr) or [`LoopPass`](../../lib/native/bytes_level/bytes_level_guards.hthr) | Guard fusion proves a second branch follows a first through intervening instructions on both paths. It does not lower a Boolean expression into jumps. |
+| Replace a pure instruction window or combine local guards in either front end | [`WordPass`](../../lib/native/bytes_level/bytes_level_patch.hthr) or [`LoopPass`](../../lib/native/bytes_level/bytes_level_guards.hthr) | Guard fusion proves a second branch follows a first through intervening instructions on both paths. It does not lower a Boolean expression into jumps. |
 | Change the shape of a routine | [`RoutineStage`, `BelowRoutineStage`, `Move<W>`](../../lib/native/bytes_level/bytes_level_move.hthr) | Use exact simulation when possible. Use the fuel-monotone law for transformations such as unrolling. Adding a new stage to a schedule also requires the certificate to replay that schedule. |
 | Choose instructions, reuse registers or consume flags | Propose a placement in `bytes_level_plan` and prove the accepted form in shared lowering | A cost model can choose among legal alternatives. It cannot establish their legality. Keep a fallback for failed placement. |
 
-The owned post-replay list currently converts [Boolean selects](../../lib/native/bytes_level/bytes_level_branchless.hthr)
+The shared post-replay list currently converts [Boolean selects](../../lib/native/bytes_level/bytes_level_branchless.hthr)
 to resizes, [prunes unused loop outputs](../../lib/native/bytes_level/bytes_level_loop_dead.hthr),
 [hoists invariant expressions](../../lib/native/bytes_level/bytes_level_licm.hthr)
 and [eliminates small constant-trip loops](../../lib/native/bytes_level/bytes_level_unroll.hthr)
@@ -67,9 +95,9 @@ The runtime driver tries a [shared placement and emission probe](../../lib/nativ
 on candidate functions. A combination of locally accepted rewrites can
 still lose a fact needed for span completion. If whole-program span
 selection declines, the driver can retry without those moves. A later
-emission or certificate failure is an error. A new common optimization
-stage after translation would have to preserve the runtime completion
-and entry proofs as well as the owned refinement claim.
+emission or certificate failure is an error. After translation, a rejected replay,
+invalid output or missing register plan selects the original translation.
+Once selected, the proposed code must pass all certificate checks.
 
 ### Worked example for the scanner guard
 
@@ -212,7 +240,8 @@ The stopping arm alone cannot decide any of them. Replay removes a
 repeated test in the advancing arm while keeping an intervening store,
 and rejects the same pruning request in the stopping arm. The runtime
 scanner still needs a checked path for these facts to reach its reader
-across a call. Its driver does not run the owned replay schedule.
+across a call. The shared schedule propagates branch hypotheses within
+a routine.
 
 These implications say what is true **after** a test. They do not
 authorize skipping the computations that produced its inputs.
@@ -298,7 +327,7 @@ block. A compound choice must account for the Boolean producers in the
 preceding leaf, including any uses outside the branch.
 
 A pass also has a scheduling cost. For example, `post_routine_stages`
-lists the owned transformations, `post_words_of` and `post_words_staged`
+lists the shared transformations, `post_words_of` and `post_words_staged`
 spell out their composition, and the Rust driver emits intermediate
 proofs to stay within the kernel's budget. A useful generalization would
 derive the intermediate checks from the same ordered stage description.
@@ -1611,7 +1640,7 @@ with `bv_decide`. The framework discharges the remaining obligations.
    existing body and routine simulations compose these edits with
    control flow, loop passes and ordinary rule replay.
 
-The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr) reads the
+The [shared pipeline](../../lib/native/bytes_level/bytes_level_pipeline.hthr) reads the
 registry in the client module. It merges leaves, runs loop passes, tries
 word patches and finally searches for ordinary edits. Staged certificates
 [share the check](owned-native-cli.md) for both schemas. Allocating
@@ -2026,7 +2055,7 @@ level earlier, while the loop is still bytes-level IR.
 ### 12.6 Registered loop passes
 
 [Guard fusion](../../lib/native/bytes_level/bytes_level_guards.hthr)
-is a standard pass. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+is a standard pass. The [shared pipeline](../../lib/native/bytes_level/bytes_level_pipeline.hthr)
 imports it once for all clients. [Levenshtein](../../examples/owned-native/levenshtein.hthr)
 needs no optimizer imports. The registration uses the same interface
 as any additional pass supplied by a client.
@@ -2081,7 +2110,7 @@ length. Either invalidation makes the pass decline.
 merged inner body and outputs. [Merging](../../lib/native/bytes_level/bytes_level_search.hthr)
 visits nested loops first. Each registered function gets one turn, in
 registry order, on the preceding result. Returning `None` leaves that
-result available to the next function. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+result available to the next function. The [shared pipeline](../../lib/native/bytes_level/bytes_level_pipeline.hthr)
 reads the registry at the importing client. Search and both certificate
 schemas use those same passes before applying the word plan. Staged
 replay checks the transformed input before sharing the plan proof.

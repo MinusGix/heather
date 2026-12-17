@@ -24,74 +24,24 @@
 //! kernel refuses.
 
 use std::collections::BTreeSet;
-use crate::native::routine::{Bd, NodeReader, Parts, St, body, children, define_body, definition, leaf_list, only_child,
-    parts_text, split_list, stage_states};
+use crate::native::routine::{routine, read_lists, Parts, St, children, define_body,
+    parts_text, stage_states};
 pub(super) use crate::native::routine::{parts, PART};
 
-use crate::native::{emission, labels, lowered::{bv_literal, Reader}, verified};
+use crate::native::{emission, labels, lowered::bv_literal, verified};
 
 /// Items between the literal's cuts at most, so the label table's pass is
 /// a stretch at a time (as `compile-x86` cuts it).
 const STRETCH: usize = 32;
-
-/// Beyond this many instructions, stage placement separately from replay.
-/// Heather can also request sharing for a shorter word patch.
-pub(super) const REPLAY_LIMIT: usize = 96;
 
 /// What the probe read of each routine's emission: its items (name, item
 /// literal) and their lengths, its placement's rest's length after it, and
 /// the label counter after it.
 pub(super) struct Emit { pub items: Vec<(u64, String)>, pub lens: Vec<u64>, pub rest: usize, pub names: u64 }
 
-/// Chunked replay data for a long `Leaf` (> 16 instructions), aligned with
-/// `Gen::list`'s `PART = 16` splits.
-pub(super) struct LeafChunksData {
-    pub chunks: Vec<(Vec<String>, String)>,
-    pub final_ys: Vec<String>,
-}
-
-/// Untrusted loop-header witnesses, in the order spelled by oc_replay_tree_res.
-/// Discovery and each pass over the loop get separate conversion budgets.
-pub(super) struct HeaderRounds {
-    base: String,
-    step: String,
-    first: String,
-    second: String,
-    facts: String,
-    known: String,
-}
-
-/// Recursive staging tree for `replay_routine` (`Seq`, non-pruned `Branch`,
-/// `Loop`, and long `Leaf`s split down to `<= 20`-leaf / `<= 16`-instr chunks
-/// and individual loops, lazy on discarded `Known`).
-pub(super) enum ReplayTree {
-    Leaf { end_pos: u64 },
-    LeafChunks { end_pos: u64, data: LeafChunksData },
-    Seq { first: Box<ReplayTree>, mid_pos: u64, mid_known: String, rest: Box<ReplayTree> },
-    Branch { cond: u64, yes: Box<ReplayTree>, no: Box<ReplayTree> },
-    BranchShaped { cond: u64, yes_pos: u64, yes_known: String, yes: Box<ReplayTree>, no_pos: u64, no_known: String, no: Box<ReplayTree> },
-    Loop { header: Box<HeaderRounds>, inner: Box<ReplayTree> },
-}
-
-/// One routine's optimizer plan (`RoutinePlan`), kept structured so staged
-/// certificates can hoist its `live` view table and chain its `leaves`
-/// suffixes instead of repeating `({plan}).leaves.drop(pos)` or writing one
-/// flat list literal.
-#[derive(Clone)]
-pub(super) struct RoutinePlanLit {
-    pub live: String,
-    pub leaves: Vec<String>,
-}
-
-impl RoutinePlanLit {
-    pub(super) fn literal(&self) -> String {
-        format!("RoutinePlan({}, [{}])", self.live, self.leaves.join(", "))
-    }
-}
-
-pub(super) fn format_plans(plans: &[RoutinePlanLit]) -> String {
-    plans.iter().map(RoutinePlanLit::literal).collect::<Vec<_>>().join(", ")
-}
+use crate::native::plans::RoutinePlanLit;
+use crate::native::replay::{ReplayData, emit_hoisted_plans};
+pub(super) use crate::native::replay::{post_chains, replay_inputs, replay_steps};
 
 /// A placed routine as literals, retaining the flattened parameter count
 /// for the caller's stack room calculation.
@@ -105,14 +55,7 @@ pub(super) struct RoutineLit {
 /// Everything the staged certificate states.
 pub(super) struct Staging {
     pub routines: Vec<RoutineLit>,
-    pub inputs: Vec<Option<(String, Bd, String)>>,
-    pub preps: Vec<Option<(String, Bd, String)>>,
-    pub mids: Vec<Option<(String, Bd, String)>>,
-    pub post1s: Vec<Option<(String, Bd, String)>>,
-    pub post2s: Vec<Option<(String, Bd, String)>>,
-    pub post2_starts: Vec<u64>,
-    pub post_chains: Vec<Vec<(String, Bd, String)>>,
-    pub replay_steps: Vec<Option<ReplayTree>>,
+    pub replay: ReplayData,
     pub emits: Vec<Emit>,
     pub parts: Vec<Option<Parts>>,
     pub cyclic: Option<Cyclic>,
@@ -169,194 +112,12 @@ fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>]
 // ---------------------------------------------------------------------------
 // Reading the probe
 
-/// One `Routine::spelled`, shared by the optimized output and the
-/// optional input to replay.
-fn routine(numbers: &[u64]) -> Result<(String, Bd, String), String> {
-    let mut r = Reader { numbers, at: 0 };
-    let parameters = r.typed_ids()?;
-    let b = body(&mut r)?;
-    let results = r.typed_ids()?;
-    if r.at != numbers.len() { return Err(bad("routines")); }
-    Ok((parameters, b, results))
-}
-
 pub(super) fn routines(numbers: &[u64]) -> Result<Vec<RoutineLit>, String> {
     read_lists(numbers, "routines", |ns| {
         let (params, b, results) = routine(ns)?;
         // The first counted list read by routine is the parameters.
         Ok(RoutineLit { params, body: b.literal(), results, arity: ns[0] })
     })
-}
-
-pub(super) fn replay_inputs(numbers: &[u64], count: usize) -> Result<Vec<Option<(String, Bd, String)>>, String> {
-    let inputs = read_lists(numbers, "replay inputs", |ns| {
-        if ns.is_empty() { Ok(None) } else { routine(ns).map(Some) }
-    })?;
-    if inputs.len() != count { return Err(bad("replay inputs")); }
-    Ok(inputs)
-}
-
-pub(super) fn post_chains(numbers: &[u64], count: usize) -> Result<Vec<Vec<(String, Bd, String)>>, String> {
-    let chains = read_lists(numbers, "post chains", |ns| {
-        if ns.is_empty() { Ok(Vec::new()) } else { read_lists(ns, "post chain", routine) }
-    })?;
-    if chains.len() != count { return Err(bad("post chains")); }
-    Ok(chains)
-}
-
-fn rel_val(r: &mut Reader<'_>) -> Result<String, String> {
-    match r.next()? {
-        0 => Ok(format!(
-            "bytes_level_replay::ScaleLe({}, {}, {}, {})",
-            r.next()?,
-            r.next()?,
-            r.next()?,
-            r.next()?
-        )),
-        1 => Ok(format!("bytes_level_replay::AtMost({}, {})", r.next()?, r.next()?)),
-        _ => Err(bad("replay steps")),
-    }
-}
-
-fn rels_val(r: &mut Reader<'_>) -> Result<String, String> {
-    let count = r.next()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        out.push(rel_val(r)?);
-    }
-    Ok(format!("[{}]", out.join(", ")))
-}
-
-fn guards_val(r: &mut Reader<'_>) -> Result<String, String> {
-    let count = r.next()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let id = r.next()?;
-        let excluded = r.next()?;
-        let rels = rels_val(r)?;
-        out.push(format!("bytes_level_replay::Guard({id}, {excluded}, {rels})"));
-    }
-    Ok(format!("[{}]", out.join(", ")))
-}
-
-fn known_val(r: &mut Reader<'_>) -> Result<String, String> {
-    let count = r.next()? as usize;
-    let mut facts = Vec::with_capacity(count);
-    for _ in 0..count {
-        facts.push(r.next_node()?);
-    }
-    let stored = match r.next()? {
-        0 => "None".to_string(),
-        1 => format!("Some(bytes_level_replay::Stored({}, {}, {}))", r.next()?, r.next()?, r.next()?),
-        _ => return Err(bad("replay steps")),
-    };
-    let guards = guards_val(r)?;
-    let rels = rels_val(r)?;
-    Ok(format!("bytes_level_replay::Known([{}], {stored}, {guards}, {rels})", facts.join(", ")))
-}
-
-fn header_fact_val(r: &mut Reader<'_>) -> Result<String, String> {
-    match r.next()? {
-        0 => Ok(format!("bytes_level_replay::HEqual({}, {})", r.next()?, r.next()?)),
-        1 => Ok(format!("bytes_level_replay::HConst({}, {})", r.next()?, r.next()?)),
-        2 => Ok(format!("bytes_level_replay::HShr({}, {}, {})", r.next()?, r.next()?, r.next()?)),
-        3 => Ok(format!("bytes_level_replay::HNonZero({}, {}, {})", r.next()?, r.next()?, r.next()?)),
-        4 => Ok(format!("bytes_level_replay::HBelow({}, {}, {}, {})", r.next()?, r.next()?, r.next()?, r.next()?)),
-        5 => Ok(format!("bytes_level_replay::HRel({})", rel_val(r)?)),
-        _ => Err(bad("replay steps")),
-    }
-}
-
-fn header_facts_val(r: &mut Reader<'_>) -> Result<String, String> {
-    let count = r.next()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        out.push(header_fact_val(r)?);
-    }
-    Ok(format!("[{}]", out.join(", ")))
-}
-
-fn read_leaf_chunks(r: &mut Reader<'_>) -> Result<LeafChunksData, String> {
-    let count = r.next()? as usize;
-    let mut chunks = Vec::with_capacity(count);
-    for _ in 0..count {
-        let Bd::Leaf(y1) = body(r)? else { return Err(bad("replay steps")) };
-        let k1 = known_val(r)?;
-        chunks.push((y1, k1));
-    }
-    let Bd::Leaf(final_ys) = body(r)? else { return Err(bad("replay steps")) };
-    Ok(LeafChunksData { chunks, final_ys })
-}
-
-fn read_replay_tree(r: &mut Reader<'_>, total: u64) -> Result<ReplayTree, String> {
-    match r.next()? {
-        0 => {
-            let rem = r.next()?;
-            let end_pos = total.checked_sub(rem).ok_or_else(|| bad("replay steps"))?;
-            Ok(ReplayTree::Leaf { end_pos })
-        }
-        1 => {
-            let first = Box::new(read_replay_tree(r, total)?);
-            let rem = r.next()?;
-            let mid_pos = total.checked_sub(rem).ok_or_else(|| bad("replay steps"))?;
-            let mid_known = known_val(r)?;
-            let rest = Box::new(read_replay_tree(r, total)?);
-            Ok(ReplayTree::Seq { first, mid_pos, mid_known, rest })
-        }
-        2 => {
-            let cond = r.next()?;
-            let yes = Box::new(read_replay_tree(r, total)?);
-            let no = Box::new(read_replay_tree(r, total)?);
-            Ok(ReplayTree::Branch { cond, yes, no })
-        }
-        3 => {
-            let header = Box::new(HeaderRounds {
-                base: header_facts_val(r)?,
-                step: header_facts_val(r)?,
-                first: header_facts_val(r)?,
-                second: header_facts_val(r)?,
-                facts: header_facts_val(r)?,
-                known: known_val(r)?,
-            });
-            let inner = Box::new(read_replay_tree(r, total)?);
-            Ok(ReplayTree::Loop { header, inner })
-        }
-        4 => {
-            let cond = r.next()?;
-            let yes_rem = r.next()?;
-            let yes_pos = total.checked_sub(yes_rem).ok_or_else(|| bad("replay steps"))?;
-            let yes_known = known_val(r)?;
-            let yes = Box::new(read_replay_tree(r, total)?);
-            let no_rem = r.next()?;
-            let no_pos = total.checked_sub(no_rem).ok_or_else(|| bad("replay steps"))?;
-            let no_known = known_val(r)?;
-            let no = Box::new(read_replay_tree(r, total)?);
-            Ok(ReplayTree::BranchShaped { cond, yes_pos, yes_known, yes, no_pos, no_known, no })
-        }
-        5 => {
-            let rem = r.next()?;
-            let end_pos = total.checked_sub(rem).ok_or_else(|| bad("replay steps"))?;
-            let data = read_leaf_chunks(r)?;
-            Ok(ReplayTree::LeafChunks { end_pos, data })
-        }
-        _ => Err(bad("replay steps")),
-    }
-}
-
-pub(super) fn replay_steps(numbers: &[u64], count: usize) -> Result<Vec<Option<ReplayTree>>, String> {
-    let steps = read_lists(numbers, "replay steps", |ns| {
-        if ns.is_empty() { return Ok(None); }
-        let mut r = Reader { numbers: ns, at: 0 };
-        let total = r.next()?;
-        let tree = read_replay_tree(&mut r, total)?;
-        if r.at != ns.len() { return Err(bad("replay steps")); }
-        Ok(match tree {
-            ReplayTree::Leaf { .. } => None,
-            other => Some(other),
-        })
-    })?;
-    if steps.len() != count { return Err(bad("replay steps")); }
-    Ok(steps)
 }
 
 fn items(numbers: &[u64]) -> Result<Vec<(u64, String)>, String> {
@@ -393,18 +154,6 @@ pub(super) fn stop(numbers: &[u64]) -> Result<(Vec<(u64, String)>, Vec<u64>), St
     Ok((read, lens))
 }
 
-/// Counted lists, one after another.
-fn read_lists<T>(numbers: &[u64], what: &str, read: impl Fn(&[u64]) -> Result<T, String>) -> Result<Vec<T>, String> {
-    let mut out = Vec::new();
-    let mut at = numbers;
-    while let [len, tail @ ..] = at {
-        let len = *len as usize;
-        out.push(read(tail.get(..len).ok_or_else(|| bad(what))?)?);
-        at = &tail[len..];
-    }
-    Ok(out)
-}
-
 pub(super) fn lists(numbers: &[u64]) -> Result<Vec<Vec<u64>>, String> {
     read_lists(numbers, "guards", |ns| Ok(ns.to_vec()))
 }
@@ -435,7 +184,7 @@ impl Staging {
     }
 
     pub(super) fn compact_placement(&self) -> bool {
-        self.routines.len() <= 4 && self.inputs.iter().all(Option::is_none)
+        self.routines.len() <= 4 && self.replay.inputs.iter().all(Option::is_none)
     }
 
     /// For a shared routine the kernel checks that each placement gives
@@ -461,8 +210,7 @@ impl Staging {
         let patches = format!("{p}_patches()");
         let passes = format!("{p}_passes()");
         let opts_all = format!("passes := {passes}, patches := {patches}, table := {rules}");
-        let opts_replay = format!("patches := {patches}, table := {rules}");
-        for (k, input) in self.inputs.iter().enumerate() {
+        for (k, input) in self.replay.inputs.iter().enumerate() {
             let arguments = format!("{tys}, {prefix}_cx(), {p}_merge(), func_at({p}_pf(), {k})");
             let plan = if k < self.plans.len() {
                 format!("{p}_plan_{k}()")
@@ -471,59 +219,7 @@ impl Staging {
             };
             let proof = if input.is_some() {
                 if !spec {
-                    if self.mids[k].is_some() {
-                        if self.preps[k].is_some() {
-                            text.push_str(&format!("theorem {p}_replay_prep_{k}(): owned_plans::prep_words({p}_input_{k}(), {p}_merge(), patches := {patches}) = {p}_prep_{k}() {{ refl }}\n"));
-                            if let Some(tree) = &self.replay_steps[k] {
-                                let Some((p_meta, m_meta)) = meta else { return Err(bad("replay steps")) };
-                                let (Some((p_root, p_defs)), Some((m_root, m_defs)), Some((_, p_bd, _))) = (&p_meta[k], &m_meta[k], &self.preps[k]) else {
-                                    return Err(bad("replay steps"));
-                                };
-                                let hoisted_leaves = k < self.plans.len();
-                                emit_staged_replay_run(text, p, k, &plan, &rules, hoisted_leaves, p_root, p_defs, p_bd, m_root, m_defs, tree)?;
-                            } else {
-                                text.push_str(&format!("theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine({rules}, {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
-                            }
-                            text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_mid_{k}()) {{ replay_core_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_prep_{k}(), {p}_mid_{k}(), {p}_replay_prep_{k}(), {p}_replay_run_{k}(), {opts_replay}) }}\n"));
-                        } else {
-                            text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_mid_{k}()) {{ refl }}\n"));
-                        }
-                        if self.post1s[k].is_some() && self.post2s[k].is_some() {
-                            text.push_str(&format!("theorem {p}_replay_post_b_{k}(): owned_plans::post_branchless({p}_mid_{k}()) = {p}_post1_{k}() {{ refl }}\n"));
-                            text.push_str(&format!("theorem {p}_replay_post_p_{k}(): owned_plans::post_prune({p}_post1_{k}()) = {p}_post2_{k}() {{ refl }}\n"));
-                            let m = self.post_chains[k].len();
-                            let h_last = if m == 0 {
-                                let start = self.post2_starts.get(k).copied().unwrap_or(0);
-                                text.push_str(&format!("theorem {p}_replay_post_hs_{k}(): owned_plans::post_hoist_start({p}_post2_{k}()) = {start} {{ refl }}\n"));
-                                text.push_str(&format!("theorem {p}_replay_post_hf_{k}(): owned_plans::post_hoist_from({p}_post2_{k}(), {start}) = {p}_post2_{k}() {{ refl }}\n"));
-                                text.push_str(&format!("theorem {p}_replay_post_h_{k}(): owned_plans::post_hoist({p}_post2_{k}()) = {p}_post2_{k}() {{ owned_plans::post_hoist_of({p}_post2_{k}(), {p}_post2_{k}(), {start}, {p}_replay_post_hs_{k}(), {p}_replay_post_hf_{k}()) }}\n"));
-                                format!("{p}_post2_{k}()")
-                            } else {
-                                let node = |i: usize| if i == 0 { format!("{p}_post2_{k}()") } else { format!("{p}_post_{k}_{}()", i - 1) };
-                                for i in 0..m {
-                                    text.push_str(&format!("theorem {p}_replay_hl_{k}_{i}(): {}.hoist_once_with(None) = {} {{ refl }}\n", node(i), node(i + 1)));
-                                }
-                                let mut hl_proof = if m >= 4 {
-                                    "refl".to_string()
-                                } else {
-                                    text.push_str(&format!("theorem {p}_replay_hfix_{k}(): {}.hoist_once_with(None) = {} {{ refl }}\n", node(m), node(m)));
-                                    format!("{}.hoist_rounds_fix({}, {p}_replay_hfix_{k}())", node(m), 4 - m)
-                                };
-                                for i in (0..m).rev() {
-                                    hl_proof = format!("{}.hoist_rounds_step({}, {}, {}, {p}_replay_hl_{k}_{i}(), {hl_proof})", node(i), 3 - i, node(i + 1), node(m));
-                                }
-                                text.push_str(&format!("theorem {p}_replay_post_h_{k}(): owned_plans::post_hoist({p}_post2_{k}()) = {} {{ {hl_proof} }}\n", node(m)));
-                                node(m)
-                            };
-                            text.push_str(&format!("theorem {p}_replay_post_u_{k}(): owned_plans::post_unroll({h_last}) = {p}_r{k}() {{ refl }}\n"));
-                            text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ owned_plans::post_words_of({p}_mid_{k}(), {p}_post1_{k}(), {p}_post2_{k}(), {h_last}, {p}_r{k}(), {p}_replay_post_b_{k}(), {p}_replay_post_p_{k}(), {p}_replay_post_h_{k}(), {p}_replay_post_u_{k}()) }}\n"));
-                        } else {
-                            text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ refl }}\n"));
-                        }
-                        text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_r{k}()) {{ replay_words_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_mid_{k}(), {p}_r{k}(), {p}_replay_core_{k}(), {p}_replay_post_{k}(), {opts_replay}) }}\n"));
-                    } else {
-                        text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}, {opts_replay}) = Some({p}_r{k}()) {{ refl }}\n"));
-                    }
+                    self.replay.prove(text, p, k, &plan, k < self.plans.len(), meta)?;
                 }
                 text.push_str(&format!("theorem {prefix}_input_eq_{k}(): place_replay_input({arguments}, passes := {passes}) = Some({p}_input_{k}()) {{ refl }}\n"));
                 format!("place_replay_one_of({arguments}, {plan}, {p}_input_{k}(), {p}_r{k}(), {prefix}_input_eq_{k}(), {p}_replay_{k}(), {opts_all})")
@@ -532,450 +228,6 @@ impl Staging {
         }
         Ok(())
     }
-}
-
-/// Collect all leaf-list cut positions referenced by `tree` (always including 0).
-fn collect_replay_cuts(tree: &ReplayTree, cuts: &mut BTreeSet<usize>) {
-    match tree {
-        ReplayTree::Leaf { end_pos } | ReplayTree::LeafChunks { end_pos, .. } => { cuts.insert(*end_pos as usize); }
-        ReplayTree::Seq { first, mid_pos, rest, .. } => {
-            cuts.insert(*mid_pos as usize);
-            collect_replay_cuts(first, cuts);
-            collect_replay_cuts(rest, cuts);
-        }
-        ReplayTree::Branch { yes, no, .. } => {
-            collect_replay_cuts(yes, cuts);
-            collect_replay_cuts(no, cuts);
-        }
-        ReplayTree::BranchShaped { yes_pos, yes, no_pos, no, .. } => {
-            cuts.insert(*yes_pos as usize);
-            cuts.insert(*no_pos as usize);
-            collect_replay_cuts(yes, cuts);
-            collect_replay_cuts(no, cuts);
-        }
-        ReplayTree::Loop { inner, .. } => collect_replay_cuts(inner, cuts),
-    }
-}
-
-/// Emit `{p}_plan_{k}()`, `{p}_plans_{k}()`, `{p}_plans()`, and (for routines
-/// with staged replay trees) `{p}_live_{k}()` plus bottom-up chained leaf
-/// suffixes `{p}_lf_{k}_{pos}()` so every `Edit::*` appears once and replay
-/// theorems never re-traverse `({plan}).leaves.drop(pos)`.
-fn emit_hoisted_plans(text: &mut String, p: &str, plans: &[RoutinePlanLit], replay_steps: &[Option<ReplayTree>]) -> Result<(), String> {
-    let m = plans.len();
-    for (k, plan) in plans.iter().enumerate() {
-        if let Some(Some(tree)) = replay_steps.get(k) {
-            let mut cuts: BTreeSet<usize> = BTreeSet::new();
-            cuts.insert(0);
-            collect_replay_cuts(tree, &mut cuts);
-            let total = plan.leaves.len();
-            if cuts.iter().any(|&c| c > total) { return Err(bad("replay steps")); }
-            let cuts_vec: Vec<usize> = cuts.into_iter().collect();
-            text.push_str(&format!("fn {p}_live_{k}() → bytes_level_agree::Live {{ {} }}\n", plan.live));
-            let last = *cuts_vec.last().unwrap();
-            let last_body = if last == total { "[]".to_string() } else { format!("[{}]", plan.leaves[last..].join(", ")) };
-            text.push_str(&format!("fn {p}_lf_{k}_{last}() → List<List<bytes_level_replay::Edit>> {{ {last_body} }}\n"));
-            for win in cuts_vec.windows(2).rev() {
-                let (pos, next) = (win[0], win[1]);
-                let chunk = plan.leaves[pos..next].join(", ");
-                text.push_str(&format!("fn {p}_lf_{k}_{pos}() → List<List<bytes_level_replay::Edit>> {{ [{chunk}] ++ {p}_lf_{k}_{next}() }}\n"));
-            }
-            text.push_str(&format!("fn {p}_plan_{k}() → bytes_level_replay::RoutinePlan {{ bytes_level_replay::RoutinePlan({p}_live_{k}(), {p}_lf_{k}_0()) }}\n"));
-        } else {
-            text.push_str(&format!("fn {p}_plan_{k}() → bytes_level_replay::RoutinePlan {{ bytes_level_replay::{} }}\n", plan.literal()));
-        }
-    }
-    text.push_str(&format!("fn {p}_plans_{m}() → List<bytes_level_replay::RoutinePlan> {{ Nil }}\n"));
-    for k in (0..m).rev() {
-        text.push_str(&format!("fn {p}_plans_{k}() → List<bytes_level_replay::RoutinePlan> {{ Cons({p}_plan_{k}(), {p}_plans_{}()) }}\n", k + 1));
-    }
-    text.push_str(&format!("fn {p}_plans() → List<bytes_level_replay::RoutinePlan> {{ {p}_plans_0() }}\n"));
-    Ok(())
-}
-
-/// Emit recursive `Seq`/`Branch`/`Loop` staged theorems proving `{p}_replay_run_{k}`
-/// so large routines of any control-flow shape stay well within a single
-/// declaration's kernel fuel budget.
-#[allow(clippy::too_many_arguments)]
-fn emit_staged_replay_run(
-    text: &mut String,
-    p: &str,
-    k: usize,
-    plan: &str,
-    rules: &str,
-    hoisted_leaves: bool,
-    p_root: &str,
-    p_defs: &str,
-    p_bd: &Bd,
-    m_root: &str,
-    m_defs: &str,
-    tree: &ReplayTree,
-) -> Result<(), String> {
-    struct Ctx<'a> {
-        text: &'a mut String,
-        p: &'a str,
-        k: usize,
-        plan: &'a str,
-        rules: &'a str,
-        hoisted_leaves: bool,
-        live: String,
-        p_defs: &'a str,
-        m_defs: &'a str,
-        next: usize,
-    }
-    impl Ctx<'_> {
-        fn fresh(&mut self) -> usize { let i = self.next; self.next += 1; i }
-        fn leaves_at(&self, pos: u64) -> String {
-            if self.hoisted_leaves {
-                format!("{}_lf_{}_{pos}()", self.p, self.k)
-            } else if pos == 0 {
-                format!("({}).leaves", self.plan)
-            } else {
-                format!("({}).leaves.drop({pos})", self.plan)
-            }
-        }
-        fn emit_loop_header(
-            &mut self,
-            i: usize,
-            k_in: &str,
-            inputs: &str,
-            parameters: &str,
-            pi: &str,
-            header: &HeaderRounds,
-        ) -> (String, String) {
-            let HeaderRounds { base, step, first, second, facts: hdr_facts, known: hdr_known } = header;
-            let hfn = format!("{}_rhf_{}_{i}", self.p, self.k);
-            let hkn = format!("{}_rhk_{}_{i}", self.p, self.k);
-            let hcthm = format!("{}_rhc_{}_{i}", self.p, self.k);
-            let huthm = format!("{}_rhu_{}_{i}", self.p, self.k);
-            let hthm = format!("{}_rh_{}_{i}", self.p, self.k);
-            self.text.push_str(&format!("fn {hfn}() → List<bytes_level_replay::HeaderFact> {{ {hdr_facts} }}\n"));
-            self.text.push_str(&format!("fn {hkn}() → bytes_level_replay::Known {{ {hdr_known} }}\n"));
-            self.text.push_str(&format!(
-                "fn {hcthm}_cs() → bytes_level_replay::HeaderCandidates {{ bytes_level_replay::HeaderCandidates({base}, {step}) }}
-fn {hcthm}_first() → List<bytes_level_replay::HeaderFact> {{ {first} }}
-fn {hcthm}_second() → List<bytes_level_replay::HeaderFact> {{ {second} }}
-theorem {hcthm}_found(): bytes_level_replay::header_candidates({k_in}, {inputs}, {parameters}, {pi}()) = {hcthm}_cs() {{ refl }}
-theorem {hcthm}_one(): bytes_level_replay::header_filter({parameters}, {pi}(), {hcthm}_cs().base, {hcthm}_cs().step) = {hcthm}_first() {{ refl }}
-theorem {hcthm}_two(): bytes_level_replay::header_second({parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first()) = {hcthm}_second() {{ refl }}
-theorem {hcthm}_done(): bytes_level_replay::header_finish({parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first(), {hcthm}_second()) = {hfn}() {{ refl }}
-theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {parameters}, {pi}()) = {hfn}() {{
-    bytes_level_replay::conjecture_header_of_rounds({k_in}, {inputs}, {parameters}, {pi}(), {hcthm}_cs(), {hcthm}_first(), {hcthm}_second(), {hfn}(),
-        {hcthm}_found(), {hcthm}_one(), {hcthm}_two(), {hcthm}_done())
-}}
-"
-            ));
-            self.text.push_str(&format!(
-                "theorem {huthm}(): bytes_level_replay::header_use({k_in}, {inputs}, {parameters}, {pi}(), {hfn}()) = {hkn}() {{ refl }}\n"
-            ));
-            self.text.push_str(&format!(
-                "theorem {hthm}(): ({k_in}).header({inputs}, {parameters}, {pi}()) = {hkn}() {{\n    bytes_level_replay::header_of_parts({k_in}, {inputs}, {parameters}, {pi}(), {hfn}(), {hkn}(), {hcthm}(), {huthm}())\n}}\n"
-            ));
-            (hkn, hthm)
-        }
-        fn emit_shaped(
-            &mut self,
-            p_node: &str,
-            p_bd: &Bd,
-            m_node: &str,
-            pos: u64,
-            k_in: &str,
-            tree: &ReplayTree,
-            out_pos: u64,
-            out_k: &str,
-        ) -> Result<String, String> {
-            match tree {
-                ReplayTree::Leaf { end_pos } => {
-                    if *end_pos != out_pos { return Err(bad("replay steps")); }
-                    let i = self.fresh();
-                    let thm = format!("{}_rb_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_out = self.leaves_at(out_pos);
-                    self.text.push_str(&format!(
-                        "theorem {thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_out}, {out_k})) {{ refl }}\n",
-                        self.rules, self.live,
-                    ));
-                    Ok(thm)
-                }
-                ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
-                    let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let kn = format!("{}_rk_{}_{i}", self.p, self.k);
-                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
-                    let first_thm = self.emit_shaped(&pf, bd_first, &mf, pos, k_in, first, *mid_pos, &format!("{kn}()"))?;
-                    let rest_thm = self.emit_shaped(&pr, bd_rest, &mr, *mid_pos, &format!("{kn}()"), rest, out_pos, out_k)?;
-                    let cur_thm = format!("{}_rsqs_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_mid = self.leaves_at(*mid_pos);
-                    let l_out = self.leaves_at(out_pos);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_out}, {out_k})) {{\n    bytes_level_replay::replay_seq_of({}, {}, {k_in}, {pf}(), {pr}(), {l_in}, {mf}(), {mr}(), {l_mid}, {l_out}, {kn}(), {out_k}, {first_thm}(), {rest_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok(cur_thm)
-                }
-                ReplayTree::BranchShaped { cond, yes_pos, yes_known, yes, no_pos, no_known, no } => {
-                    if *no_pos != out_pos { return Err(bad("replay steps")); }
-                    let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let ky = format!("{}_rky_{}_{i}", self.p, self.k);
-                    let kn = format!("{}_rkn_{}_{i}", self.p, self.k);
-                    let kwy = format!("{}_rkw_{}_{i}y", self.p, self.k);
-                    let kwn = format!("{}_rkw_{}_{i}n", self.p, self.k);
-                    self.text.push_str(&format!("fn {ky}() → bytes_level_replay::Known {{ {yes_known} }}\n"));
-                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {no_known} }}\n"));
-                    self.text.push_str(&format!("fn {kwy}() → bytes_level_replay::Known {{ ({k_in}).when({cond}, True) }}\n"));
-                    self.text.push_str(&format!("fn {kwn}() → bytes_level_replay::Known {{ ({k_in}).when({cond}, False) }}\n"));
-                    let yes_thm = self.emit_shaped(&py, bd_y, &my, pos, &format!("{kwy}()"), yes, *yes_pos, &format!("{ky}()"))?;
-                    let no_thm = self.emit_shaped(&pn, bd_n, &mn, *yes_pos, &format!("{kwn}()"), no, *no_pos, &format!("{kn}()"))?;
-                    let cur_thm = format!("{}_rbrs_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_yes = self.leaves_at(*yes_pos);
-                    let l_out = self.leaves_at(out_pos);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_out}, {out_k})) {{\n    bytes_level_replay::replay_branch_of({}, {}, {k_in}, {cond}, {py}(), {pn}(), {l_in}, {my}(), {mn}(), {l_yes}, {l_out}, {ky}(), {kn}(), {out_k}, refl, refl, {yes_thm}(), {no_thm}(), refl)\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok(cur_thm)
-                }
-                ReplayTree::Loop { header, inner } => {
-                    let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
-                        return Err(bad("replay steps"));
-                    };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
-                    let (inner_end, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
-                    if inner_end != out_pos { return Err(bad("replay steps")); }
-                    let cur_thm = format!("{}_rlps_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_iend = self.leaves_at(inner_end);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_iend}, {out_k})) {{\n    bytes_level_replay::replay_loop_of({}, {}, {k_in}, {inputs}, {parameters}, {pi}(), {outputs}, {l_in}, {hkn}(), {mi}(), {l_iend}, {out_k}, refl, {hthm}(), {inner_thm}(), refl)\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok(cur_thm)
-                }
-                ReplayTree::LeafChunks { end_pos, data } => {
-                    if *end_pos != out_pos { return Err(bad("replay steps")); }
-                    let i = self.fresh();
-                    let thm = format!("{}_rb_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_out = self.leaves_at(out_pos);
-                    let (p_list_expr, m_list_expr, instrs_thm, Some(through_thm)) =
-                        self.emit_leaf_chunks(p_node, m_node, &l_in, k_in, data, Some(out_k))? else { unreachable!() };
-                    self.text.push_str(&format!(
-                        "theorem {thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}) = Some(bytes_level_replay::Shaped({m_node}(), {l_out}, {out_k})) {{\n    bytes_level_replay::replay_leaf_of({}, {}, {k_in}, {p_list_expr}, {m_list_expr}, {l_in}, bytes_level_replay::next_edits({l_in}), {out_k}, refl, {instrs_thm}(), {through_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok(thm)
-                }
-                ReplayTree::Branch { .. } => Err(bad("replay steps")),
-            }
-        }
-        fn emit_leaf_chunks(&mut self, p_node: &str, m_node: &str, l_in: &str, k_in: &str, data: &LeafChunksData, k_out: Option<&str>) -> Result<(String, String, String, Option<String>), String> {
-            let p_list = leaf_list(self.p_defs, p_node);
-            if p_list.is_empty() { return Err(bad("replay steps (leaf list)")); }
-            let m_list_name = leaf_list(self.m_defs, m_node);
-            let m_list_expr = if !m_list_name.is_empty() {
-                format!("{m_list_name}()")
-            } else {
-                let def = definition(self.m_defs, m_node)?;
-                def.strip_prefix("bytes_level::Leaf(").and_then(|s| s.strip_suffix(')'))
-                    .ok_or_else(|| bad("replay steps (mid leaf)"))?.to_string()
-            };
-            let n = data.chunks.len();
-            let mut splits: Vec<(String, String, String)> = Vec::with_capacity(n);
-            let mut cur_list = p_list.clone();
-            for _ in 0..n {
-                let (h, t) = split_list(self.p_defs, &cur_list)?;
-                splits.push((cur_list, h, t.clone()));
-                cur_list = t;
-            }
-            let tail_last = cur_list;
-            let uid = self.fresh();
-            let es_at = |c: usize| -> String {
-                if c == 0 {
-                    format!("bytes_level_replay::next_edits({l_in})")
-                } else {
-                    format!("bytes_level_replay::next_edits({l_in}).drop({})", 16 * c)
-                }
-            };
-            for (c, (y1, k1)) in data.chunks.iter().enumerate() {
-                let k_cur = if c == 0 { k_in.to_string() } else { format!("{}_rck_{}_{uid}_{}()", self.p, self.k, c - 1) };
-                let rck = format!("{}_rck_{}_{uid}_{c}", self.p, self.k);
-                let ry = format!("{}_ry_{}_{uid}_{c}", self.p, self.k);
-                let rch = format!("{}_rch_{}_{uid}_{c}", self.p, self.k);
-                let rth = format!("{}_rth_{}_{uid}_{c}", self.p, self.k);
-                let (_, head_c, _) = &splits[c];
-                let es_c = es_at(c);
-                self.text.push_str(&format!("fn {ry}() → List<bytes_level::Instr> {{ [{}] }}\n", y1.join(", ")));
-                self.text.push_str(&format!("fn {rck}() → bytes_level_replay::Known {{ {k1} }}\n"));
-                self.text.push_str(&format!(
-                    "theorem {rch}(): bytes_level_replay::replay_instrs({}, {}, {k_cur}, {head_c}(), ({es_c}).take(16)) = Some({ry}()) {{ refl }}\n",
-                    self.rules, self.live,
-                ));
-                self.text.push_str(&format!(
-                    "theorem {rth}(): ({k_cur}).through({head_c}()) = {rck}() {{ refl }}\n",
-                ));
-            }
-            let k_last = format!("{}_rck_{}_{uid}_{}()", self.p, self.k, n - 1);
-            let ryf = format!("{}_ryf_{}_{uid}", self.p, self.k);
-            let rcf = format!("{}_rcf_{}_{uid}", self.p, self.k);
-            let es_n = es_at(n);
-            self.text.push_str(&format!("fn {ryf}() → List<bytes_level::Instr> {{ [{}] }}\n", data.final_ys.join(", ")));
-            self.text.push_str(&format!(
-                "theorem {rcf}(): bytes_level_replay::replay_instrs({}, {}, {k_last}, {tail_last}(), {es_n}) = Some({ryf}()) {{ refl }}\n",
-                self.rules, self.live,
-            ));
-            let mut cur_y_expr = format!("{ryf}()");
-            let mut cur_thm = rcf;
-            for c in (0..n).rev() {
-                let k_cur = if c == 0 { k_in.to_string() } else { format!("{}_rck_{}_{uid}_{}()", self.p, self.k, c - 1) };
-                let rck = format!("{}_rck_{}_{uid}_{c}()", self.p, self.k);
-                let ry = format!("{}_ry_{}_{uid}_{c}()", self.p, self.k);
-                let rch = format!("{}_rch_{}_{uid}_{c}", self.p, self.k);
-                let rth = format!("{}_rth_{}_{uid}_{c}", self.p, self.k);
-                let (list_c, head_c, tail_c) = &splits[c];
-                let es_c = es_at(c);
-                let es_next = es_at(c + 1);
-                let out_expr = if c == 0 {
-                    m_list_expr.clone()
-                } else {
-                    let rya = format!("{}_rya_{}_{uid}_{c}", self.p, self.k);
-                    self.text.push_str(&format!("fn {rya}() → List<bytes_level::Instr> {{ {ry} ++ {cur_y_expr} }}\n"));
-                    format!("{rya}()")
-                };
-                let cat_thm = format!("{}_rca_{}_{uid}_{c}", self.p, self.k);
-                self.text.push_str(&format!(
-                    "theorem {cat_thm}(): bytes_level_replay::replay_instrs({}, {}, {k_cur}, {list_c}(), {es_c}) = Some({out_expr}) {{\n    bytes_level_replay::replay_instrs_append_eq({}, {}, ({es_c}).take(16), {es_next}, {es_c}, {k_cur}, {rck}, {head_c}(), {tail_c}(), {ry}, {cur_y_expr}, {out_expr}, refl, refl, refl, {rch}(), {rth}(), {cur_thm}(), refl)\n}}\n",
-                    self.rules, self.live, self.rules, self.live,
-                ));
-                cur_y_expr = out_expr;
-                cur_thm = cat_thm;
-            }
-            let through_thm = if let Some(ko) = k_out {
-                let rtf = format!("{}_rtf_{}_{uid}", self.p, self.k);
-                self.text.push_str(&format!("theorem {rtf}(): ({k_last}).through({tail_last}()) = {ko} {{ refl }}\n"));
-                let mut cur_th = rtf;
-                for c in (0..n).rev() {
-                    let k_cur = if c == 0 { k_in.to_string() } else { format!("{}_rck_{}_{uid}_{}()", self.p, self.k, c - 1) };
-                    let rck = format!("{}_rck_{}_{uid}_{c}()", self.p, self.k);
-                    let rth = format!("{}_rth_{}_{uid}_{c}", self.p, self.k);
-                    let (list_c, head_c, tail_c) = &splits[c];
-                    let tcat = format!("{}_rta_{}_{uid}_{c}", self.p, self.k);
-                    self.text.push_str(&format!(
-                        "theorem {tcat}(): ({k_cur}).through({list_c}()) = {ko} {{\n    ({k_cur}).through_append_of({head_c}(), {tail_c}(), {rck}, {ko}, {rth}(), {cur_th}())\n}}\n",
-                    ));
-                    cur_th = tcat;
-                }
-                Some(cur_th)
-            } else {
-                None
-            };
-            Ok((format!("{p_list}()"), m_list_expr, cur_thm, through_thm))
-        }
-
-        fn emit(&mut self, p_node: &str, p_bd: &Bd, m_node: &str, pos: u64, k_in: &str, tree: &ReplayTree) -> Result<(u64, String), String> {
-            match tree {
-                ReplayTree::Leaf { end_pos } => {
-                    let i = self.fresh();
-                    let thm = format!("{}_rb_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_out = self.leaves_at(*end_pos);
-                    self.text.push_str(&format!(
-                        "theorem {thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_out})) {{ refl }}\n",
-                        self.rules, self.live,
-                    ));
-                    Ok((*end_pos, thm))
-                }
-                ReplayTree::LeafChunks { end_pos, data } => {
-                    let i = self.fresh();
-                    let thm = format!("{}_rb_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_out = self.leaves_at(*end_pos);
-                    let (p_list_expr, m_list_expr, instrs_thm, _) = self.emit_leaf_chunks(p_node, m_node, &l_in, k_in, data, None)?;
-                    self.text.push_str(&format!(
-                        "theorem {thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_out})) {{\n    bytes_level_replay::replay_leaf_bl_of({}, {}, {k_in}, {p_list_expr}, {m_list_expr}, {l_in}, bytes_level_replay::next_edits({l_in}), refl, {instrs_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok((*end_pos, thm))
-                }
-                ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
-                    let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let kn = format!("{}_rk_{}_{i}", self.p, self.k);
-                    self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
-                    let first_thm = self.emit_shaped(&pf, bd_first, &mf, pos, k_in, first, *mid_pos, &format!("{kn}()"))?;
-                    let (end_pos, rest_thm) = self.emit(&pr, bd_rest, &mr, *mid_pos, &format!("{kn}()"), rest)?;
-                    let cur_thm = format!("{}_rsq_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_mid = self.leaves_at(*mid_pos);
-                    let l_end = self.leaves_at(end_pos);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_end})) {{\n    bytes_level_replay::replay_seq_bl_of({}, {}, {k_in}, {pf}(), {pr}(), {l_in}, {mf}(), {mr}(), {l_mid}, {l_end}, {kn}(), {first_thm}(), {rest_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok((end_pos, cur_thm))
-                }
-                ReplayTree::Branch { cond, yes, no } => {
-                    let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let kwy = format!("{}_rkw_{}_{i}y", self.p, self.k);
-                    let kwn = format!("{}_rkw_{}_{i}n", self.p, self.k);
-                    self.text.push_str(&format!("fn {kwy}() → bytes_level_replay::Known {{ ({k_in}).when({cond}, True) }}\n"));
-                    self.text.push_str(&format!("fn {kwn}() → bytes_level_replay::Known {{ ({k_in}).when({cond}, False) }}\n"));
-                    let (yes_end, yes_thm) = self.emit(&py, bd_y, &my, pos, &format!("{kwy}()"), yes)?;
-                    let (no_end, no_thm) = self.emit(&pn, bd_n, &mn, yes_end, &format!("{kwn}()"), no)?;
-                    let cur_thm = format!("{}_rbr_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_yes = self.leaves_at(yes_end);
-                    let l_no = self.leaves_at(no_end);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_no})) {{\n    bytes_level_replay::replay_branch_bl_of({}, {}, {k_in}, {cond}, {py}(), {pn}(), {l_in}, {my}(), {mn}(), {l_yes}, {l_no}, refl, refl, {yes_thm}(), {no_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok((no_end, cur_thm))
-                }
-                ReplayTree::Loop { header, inner } => {
-                    let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
-                        return Err(bad("replay steps"));
-                    };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
-                    let i = self.fresh();
-                    let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
-                    let (end_pos, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
-                    let cur_thm = format!("{}_rlp_{}_{i}", self.p, self.k);
-                    let l_in = self.leaves_at(pos);
-                    let l_end = self.leaves_at(end_pos);
-                    self.text.push_str(&format!(
-                        "theorem {cur_thm}(): bytes_level_replay::replay_body({}, {}, {k_in}, {p_node}(), {l_in}).map(bytes_level_replay::shaped_bl) = Some(bytes_level_replay::BodyLeaves({m_node}(), {l_end})) {{\n    bytes_level_replay::replay_loop_bl_of({}, {}, {k_in}, {inputs}, {parameters}, {pi}(), {outputs}, {l_in}, {hkn}(), {mi}(), {l_end}, refl, {hthm}(), {inner_thm}())\n}}\n",
-                        self.rules, self.live, self.rules, self.live,
-                    ));
-                    Ok((end_pos, cur_thm))
-                }
-                ReplayTree::BranchShaped { .. } => Err(bad("replay steps")),
-            }
-        }
-    }
-    let live = if hoisted_leaves { format!("{p}_live_{k}()") } else { format!("({plan}).live") };
-    let mut ctx = Ctx { text, p, k, plan, rules, hoisted_leaves, live, p_defs, m_defs, next: 0 };
-    let (end_pos, root_thm) = ctx.emit(p_root, p_bd, m_root, 0, "bytes_level_replay::Known::none()", tree)?;
-    let end_leaves = ctx.leaves_at(end_pos);
-    ctx.text.push_str(&format!(
-        "theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine({rules}, {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{\n    bytes_level_replay::replay_routine_bl_of({rules}, {p}_prep_{k}(), {plan}, {m_root}(), {end_leaves}, refl, {root_thm}())\n}}\n",
-    ));
-    Ok(())
 }
 
 /// Staged literals for an allocating (`Fresh`) program: the placed+replayed
@@ -1071,7 +323,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     // Hoist plans and registry tables once for non-compact certificates so
     // `registered(...)` is elaborated once and replay leaves are chained.
     if !s.compact_placement() {
-        emit_hoisted_plans(&mut t, p, &s.plans, &s.replay_steps)?;
+        emit_hoisted_plans(&mut t, p, &s.plans, &s.replay.replay_steps)?;
         t.push_str(&format!("fn {p}_rules() → bytes_level_staged::StagedRules() {{ owned_plans::owned_rules() }}\n"));
         t.push_str(&format!("fn {p}_patches() → bytes_level_staged::StagedWordPasses() {{ bytes_level_staged::staged_word_passes() }}\n"));
         t.push_str(&format!("fn {p}_passes() → List<bytes_level_agree::LoopPass> {{ bytes_level_staged::staged_loop_passes() }}\n"));
@@ -1105,58 +357,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             defs_by_routine[k] = Some((whole, body));
         }
     }
-    let input_prefix = format!("{p}_input");
-    for (k, input) in s.inputs.iter().enumerate() {
-        if let Some((params, tree, results)) = input {
-            let (body, defs) = define_body(n, &input_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    let prep_prefix = format!("{p}_prep");
-    let mut prep_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, prep) in s.preps.iter().enumerate() {
-        if let Some((params, tree, results)) = prep {
-            let (body, defs) = define_body(n, &prep_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_prep_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            prep_meta[k] = Some((body, defs));
-        }
-    }
-    let mid_prefix = format!("{p}_mid");
-    let mut mid_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, mid) in s.mids.iter().enumerate() {
-        if let Some((params, tree, results)) = mid {
-            let (body, defs) = define_body(n, &mid_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            mid_meta[k] = Some((body, defs));
-        }
-    }
-    let post1_prefix = format!("{p}_post1");
-    for (k, post1) in s.post1s.iter().enumerate() {
-        if let Some((params, tree, results)) = post1 {
-            let (body, defs) = define_body(n, &post1_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post1_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    let post2_prefix = format!("{p}_post2");
-    for (k, post2) in s.post2s.iter().enumerate() {
-        if let Some((params, tree, results)) = post2 {
-            let (body, defs) = define_body(n, &post2_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post2_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    for (k, chain) in s.post_chains.iter().enumerate() {
-        for (idx, (params, tree, results)) in chain.iter().enumerate() {
-            let pfx = format!("{p}_post_{idx}");
-            let (body, defs) = define_body(n, &pfx, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post_{k}_{idx}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
+    let (prep_meta, mid_meta) = s.replay.literals(&mut t, p);
     for (k, RoutineLit { params, body: b, results, .. }) in s.routines.iter().enumerate() {
         let b = match &defs_by_routine[k] { Some((_, body)) => format!("{body}()"), None => b.clone() };
         bodies.push(defs_by_routine[k].as_ref().map(|(whole, _)| whole.clone()));
@@ -1562,61 +763,5 @@ mod tests {
         let guards = [vec![2], vec![], vec![]];
         assert_eq!(sim_rooms_round(&rs, &frames, &calls, &guards, &frames),
             [8 + 32 + 16, 16 + 136 + 32, 32 + 24 + 8]);
-    }
-
-    #[test]
-    fn loop_replay_keeps_the_five_header_lists_in_probe_order() {
-        let mut words = vec![0, 1, 3]; // payload length, one leaf, Loop
-        for i in 0..5 {
-            words.extend([1, 1, i, 9]); // [HConst(i, 9)]
-        }
-        words.extend([0, 0, 0, 0, 0, 0]); // Known::none(), Leaf with nothing left
-        words[0] = (words.len() - 1) as u64;
-        let steps = replay_steps(&words, 1).unwrap();
-        let [Some(ReplayTree::Loop { header, inner })] = steps.as_slice() else { panic!("expected loop") };
-        for (i, facts) in [&header.base, &header.step, &header.first, &header.second, &header.facts].iter().enumerate() {
-            assert_eq!(facts.as_str(), format!("[bytes_level_replay::HConst({i}, 9)]"));
-        }
-        assert!(matches!(**inner, ReplayTree::Leaf { end_pos: 1 }));
-        // An old probe with only the final list cannot supply the rounds.
-        words.drain(3..19);
-        words[0] = (words.len() - 1) as u64;
-        assert!(replay_steps(&words, 1).is_err());
-    }
-
-    #[test]
-    fn hoisted_plans_chain_leaves_without_duplication() {
-        let plans = vec![
-            RoutinePlanLit {
-                live: "Live::All".into(),
-                leaves: (0..6).map(|i| format!("[Edit::Rule({i}, [])]")).collect(),
-            },
-            RoutinePlanLit {
-                live: "Live::All".into(),
-                leaves: vec!["[Edit::Keep]".into()],
-            },
-        ];
-        let tree = ReplayTree::Seq {
-            first: Box::new(ReplayTree::Leaf { end_pos: 2 }),
-            mid_pos: 2,
-            mid_known: "bytes_level_replay::Known::none()".into(),
-            rest: Box::new(ReplayTree::Seq {
-                first: Box::new(ReplayTree::Leaf { end_pos: 4 }),
-                mid_pos: 4,
-                mid_known: "bytes_level_replay::Known::none()".into(),
-                rest: Box::new(ReplayTree::Leaf { end_pos: 6 }),
-            }),
-        };
-        let mut out = String::new();
-        emit_hoisted_plans(&mut out, "p", &plans, &[Some(tree), None]).unwrap();
-        for i in 0..6 {
-            assert_eq!(out.matches(&format!("Edit::Rule({i}, [])")).count(), 1, "rule {i} duplicated:\n{out}");
-        }
-        assert!(out.contains("fn p_lf_0_6() → List<List<bytes_level_replay::Edit>> { [] }"), "{out}");
-        assert!(out.contains("++ p_lf_0_6()"), "{out}");
-        assert!(out.contains("++ p_lf_0_4()"), "{out}");
-        assert!(out.contains("++ p_lf_0_2()"), "{out}");
-        assert!(out.contains("fn p_plan_0() → bytes_level_replay::RoutinePlan { bytes_level_replay::RoutinePlan(p_live_0(), p_lf_0_0()) }"), "{out}");
-        assert!(out.contains("fn p_plans() → List<bytes_level_replay::RoutinePlan> { p_plans_0() }"), "{out}");
     }
 }

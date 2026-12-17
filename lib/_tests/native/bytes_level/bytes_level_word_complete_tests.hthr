@@ -1,3 +1,4 @@
+import bytes_level_completion;
 // Completion under a symbolic branch in a routine reached by a call.
 // The caller takes nine words so both paths exercise a stacked word.
 import bitvec;
@@ -48,7 +49,7 @@ theorem returns<M>(machine: Machine<M>, a, b, c, d, e, f, g, h, i: u64, ps: List
     placed: branched().Placed(ps, code, rooms)):
     code.Computes(machine, 1, rooms(1), [a, b, c, d, e, f, g, h, i], branch_nine(a, b, c, d, e, f, g, h, i))
 {
-    placed_word_computes<M>(branch_nine::program, branched(), translated(), refl, trivial, code, rooms, branched().placed_scalar_tracks<M>(ps, code, rooms, placed), machine,
+    placed_word_computes<M>(branch_nine::program, branched(), translated(), refl, trivial, code, rooms, branched().direct_completion<M>(code, rooms, branched().placed_scalar_tracks<M>(ps, code, rooms, placed)), machine,
         2, 1, trivial, trivial, refl, [a, b, c, d, e, f, g, h, i], branch_nine(a, b, c, d, e, f, g, h, i),
         branch_nine::agrees(a, b, c, d, e, f, g, h, i), λ io => completes(a, b, c, d, e, f, g, h, i, io))
 }
@@ -72,7 +73,7 @@ theorem both<M>(machine: Machine<M>, a, b: u64, ps: List<Place>, code: Prog, roo
     placed: paired_program().Placed(ps, code, rooms)):
     code.ComputesBoth(machine, 0, rooms(0), [a, b], paired(a, b).low, [paired(a, b).high])
 {
-    placed_registers<M>(paired::program, paired_program(), refl, refl, trivial, code, rooms, paired_program().placed_scalar_tracks<M>(ps, code, rooms, placed), machine,
+    placed_registers<M>(paired::program, paired_program(), refl, refl, trivial, code, rooms, paired_program().direct_completion<M>(code, rooms, paired_program().placed_scalar_tracks<M>(ps, code, rooms, placed)), machine,
         0, trivial, trivial, refl, [a, b], paired(a, b).low, [paired(a, b).high], paired::agrees(a, b), paired::agrees_also(a, b),
         paired_program().routines.at_below(0, trivial), refl, refl, refl)
 }

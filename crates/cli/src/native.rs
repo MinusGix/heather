@@ -20,6 +20,8 @@ pub(crate) mod labels;
 pub(crate) mod lowered;
 mod parts;
 pub(crate) mod routine;
+pub(crate) mod plans;
+pub(crate) mod replay;
 mod support;
 pub(crate) mod verified;
 
@@ -1325,6 +1327,7 @@ fn compile_in(
         verified::Explain::Used => 1,
         verified::Explain::All => 2,
     };
+    let optimize = verified::optimizing();
     let memo_path = (!program_only && timings.is_none())
         .then(|| {
             cache.as_deref().map(|dir| {
@@ -1337,6 +1340,7 @@ fn compile_in(
                     stack,
                     &entries,
                     explain_tag,
+                    optimize,
                 )
             })
         })
@@ -1363,6 +1367,7 @@ fn compile_in(
             &memo.certificate_text,
             &assembly_text,
             &memo.explain_out,
+            optimize,
         );
         if admits_voucher(gate.as_ref(), memo_vouchers) {
             if !memo.explain_out.is_empty() {
@@ -1616,7 +1621,7 @@ fn compile_in(
     let can_vouch = timings.is_none();
     let vouchers = can_vouch.then(|| cert_voucher_keys(freshness, &keys, &certificate_module, &proof));
     let memo_vouchers = can_vouch.then(|| {
-        x86_memo_voucher_keys(freshness, &keys, &certificate_module, &proof, &assembly_text, &explain_buf)
+        x86_memo_voucher_keys(freshness, &keys, &certificate_module, &proof, &assembly_text, &explain_buf, optimize)
     });
     if let Some(vouchers) = vouchers
         && admits_voucher(gate.as_ref(), vouchers)
@@ -1797,9 +1802,11 @@ fn x86_memo_voucher_key_domain(
     cert_text: &str,
     assembly_text: &str,
     explain_out: &[u8],
+    optimize: bool,
 ) -> [u8; 32] {
     let mut h = heather_cache::sha256::Sha256::new();
     h.update(domain);
+    h.update(&[u8::from(optimize)]);
     h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
     h.update(&(keys.len() as u64).to_le_bytes());
     for (name, src_hash) in keys {
@@ -1825,25 +1832,28 @@ pub(crate) fn x86_memo_voucher_keys(
     cert_text: &str,
     assembly_text: &str,
     explain_out: &[u8],
+    optimize: bool,
 ) -> ([u8; 32], Option<[u8; 32]>) {
     let exact = x86_memo_voucher_key_domain(
-        b"heather/compile-x86-output-verified/1\0",
+        b"heather/compile-x86-output-verified/2\0",
         keys,
         cert_module,
         cert_text,
         assembly_text,
         explain_out,
+        optimize,
     );
     match freshness {
         ImageFreshness::Exact => (exact, None),
         ImageFreshness::AcceptStale => {
             let stale = x86_memo_voucher_key_domain(
-                b"heather/compile-x86-output-verified-stale/1\0",
+                b"heather/compile-x86-output-verified-stale/2\0",
                 keys,
                 cert_module,
                 cert_text,
                 assembly_text,
                 explain_out,
+                optimize,
             );
             (stale, Some(exact))
         }
@@ -2111,8 +2121,10 @@ mod tests {
         assert!(admits_voucher(&gate_exact, stale_cert));
 
         // Same isolation for compile-x86 output memos.
-        let exact_memo = x86_memo_voucher_keys(ImageFreshness::Exact, &keys, "c_mod", "cert", "asm", b"exp");
-        let stale_memo = x86_memo_voucher_keys(ImageFreshness::AcceptStale, &keys, "c_mod", "cert", "asm", b"exp");
+        let exact_memo = x86_memo_voucher_keys(ImageFreshness::Exact, &keys, "c_mod", "cert", "asm", b"exp", true);
+        let stale_memo = x86_memo_voucher_keys(ImageFreshness::AcceptStale, &keys, "c_mod", "cert", "asm", b"exp", true);
+        let direct = x86_memo_voucher_keys(ImageFreshness::Exact, &keys, "c_mod", "cert", "asm", b"exp", false);
+        assert_ne!(exact_memo.0, direct.0);
         assert_ne!(exact_memo.0, stale_memo.0);
         assert_eq!(stale_memo.1, Some(exact_memo.0));
         gate_stale.replay_accepted(&stale_memo.0);

@@ -184,6 +184,10 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   - [Branch hypotheses](native/optimizer-design.md#contextual-reasoning-and-effects)
     flow through bytes-level search and replay. The same proof handles
     forced AND, OR and XOR inputs and exposes implied comparison bounds.
+  - [Shared optimizer replay](native/optimizer-design.md#completion-through-optimization)
+    connects owned placement and runtime translation to the same checked
+    passes. A completed run transfers to optimized code through `RunsBelow`.
+    Level-indexed recursion retains its separate depth proof.
   - [Shared word emission](../lib/native/backend/backend_words.hthr)
     owns register facts and checked instruction selection. The legacy
     Region adapter reexports it for existing proof clients.

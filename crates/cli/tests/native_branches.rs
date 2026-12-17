@@ -8,7 +8,7 @@ fn source_nested_conditionals_execute() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-branches-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let names = ["nested_true", "nested_false", "unsigned_threshold", "take_threshold", "keep_twice", "nudged", "composed", "either", "calls_either"];
+    let names = ["nested_true", "repeated_guard", "nested_false", "unsigned_threshold", "take_threshold", "keep_twice", "nudged", "composed", "either", "calls_either"];
     let queue = std::sync::Mutex::new((0..names.len()).collect::<std::collections::VecDeque<_>>());
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -27,6 +27,10 @@ fn source_nested_conditionals_execute() {
                 for claim in ["_translation()", "_placed()", "_lowers()", "_agrees(", "_bytes()", "_entry_at()",
                     "_returns<M>", "_sysv_entry<M>(", "word_dag_complete(", "placed_word_computes<M>("] {
                     assert!(certificate.contains(claim), "missing {claim}: {}", String::from_utf8_lossy(&result.stderr));
+                }
+                if name == "repeated_guard" {
+                    assert!(certificate.contains("Edit::Prune") && certificate.contains("placed_replayed_runs_below("));
+                    assert_eq!(certificate.matches("CmpRR(").count(), 1, "the second comparison should be gone");
                 }
                 // A runtime fn's program and agreement are its generator's, from
                 // the `Compile` instances (docs/native/runtime-fn-setups-design.md §16.9).
@@ -57,6 +61,7 @@ fn source_nested_conditionals_execute() {
     std::fs::write(&driver, r#"
 #include <stdint.h>
 #include <stdio.h>
+extern uint64_t repeated_guard(uint64_t, uint64_t);
 extern uint64_t nested_true(uint64_t, uint64_t);
 extern uint64_t nested_false(uint64_t, uint64_t);
 extern uint64_t unsigned_threshold(uint64_t, uint64_t);
@@ -72,7 +77,7 @@ static int check(uint64_t a, uint64_t b) {
     uint64_t f = a < b ? b + a : (a < 10 ? a | b : b - a);
     uint64_t u = a < (UINT64_C(1) << 32) ? a + b : a - b;
     uint64_t k = a < (UINT64_C(1) << 32) ? a + b : a - (UINT64_C(1) << 32) + b;
-    return nested_true(a,b) == t && nested_false(a,b) == f && unsigned_threshold(a,b) == u && take_threshold(a,b) == k && keep_twice(a,b) == keep_below(keep_below(a, b), b)
+    return repeated_guard(a,b) == (a < b ? a + b : a - b) && nested_true(a,b) == t && nested_false(a,b) == f && unsigned_threshold(a,b) == u && take_threshold(a,b) == k && keep_twice(a,b) == keep_below(keep_below(a, b), b)
         && nudged(a,b) == (a < b ? a + 16 + (b - 1) : a + 65536 + (UINT64_C(1) << 31))
         && composed(a,b) == (a != b ? a + b : a - b)
         && either(a,b) == (a < b || (b == 7 && !((int64_t)a < (int64_t)b)) ? (b != a + b ? b - a : a) : (a ^ b))
@@ -95,7 +100,7 @@ int main(void) {
 "#).unwrap();
     let binary = dir.join("branches");
     let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-        .arg(driver).arg(dir.join("nested_true.s")).arg(dir.join("nested_false.s")).arg(dir.join("unsigned_threshold.s")).arg(dir.join("take_threshold.s")).arg(dir.join("keep_twice.s")).arg(dir.join("nudged.s")).arg(dir.join("composed.s")).arg(dir.join("either.s")).arg(dir.join("calls_either.s"))
+        .arg(driver).arg(dir.join("repeated_guard.s")).arg(dir.join("nested_true.s")).arg(dir.join("nested_false.s")).arg(dir.join("unsigned_threshold.s")).arg(dir.join("take_threshold.s")).arg(dir.join("keep_twice.s")).arg(dir.join("nudged.s")).arg(dir.join("composed.s")).arg(dir.join("either.s")).arg(dir.join("calls_either.s"))
         .arg("-o").arg(&binary).output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let result = Command::new(binary).output().unwrap();

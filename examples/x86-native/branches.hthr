@@ -15,6 +15,16 @@ runtime fn nested_true(a, b: BitVec(64)) → BitVec(64) {
         },
     }
 }
+// The inner test reads the same comparison under its false hypothesis.
+// The shared bytes-level search should prove the inner true arm unreachable.
+runtime fn repeated_guard(a, b: BitVec(64)) → BitVec(64) {
+    let smaller = a.unsigned_lt_bit(b);
+    match smaller {
+        False => match smaller { False => a.sub(b), True => a.bxor(b) },
+        True => a.add(b),
+    }
+}
+
 runtime fn nested_false(a, b: BitVec(64)) → BitVec(64) {
     match a.unsigned_lt_bit(b) {
         False => match a.unsigned_lt_bit(BitVec::ofNat(10)) {

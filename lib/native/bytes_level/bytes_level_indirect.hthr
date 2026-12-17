@@ -10,7 +10,7 @@ import bytes_level_from_function_ir_mem;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir;
 import bytes_level_word_complete;
-import bytes_level_words_lower;
+import bytes_level_completion;
 import bytes_memory;
 import function_ir;
 import function_ir_eval;
@@ -282,7 +282,7 @@ theorem indirect_run(rs: List<Routine>, f: Nat, ps: List<Typed>, ports: List<Nat
 // A single completed call discharges the ordinary System V structure
 // contract. The caller chooses the destination and its previous contents.
 theorem placed_indirect<M>(p: Program, code: Prog, rooms: Nat → Nat,
-    tracked: p.PlacedTracks<M>(code, rooms), machine: Machine<M>, f: Nat, present: f < p.routines.len(), counts: List<Nat>,
+    tracked: p.PlacedCompletion<M>(code, rooms), machine: Machine<M>, f: Nat, present: f < p.routines.len(), counts: List<Nat>,
     ws, words: List<u64>, fuel: Nat,
     completed: (slot: List<u8>) → (io: Io) → slot.len() = 8 * words.len() → slot.len() <= Nat::pow(2, 64) →
         (run(p, indirect_blocks(), fuel, f, Cons(hidden(), word_args(ws)), Heap::of([slot]), io) = Done(indirect_answer(words, slot, io))) ∧
@@ -304,7 +304,7 @@ theorem placed_indirect<M>(p: Program, code: Prog, rooms: Nat → Nat,
         let loaded = in_memory_injected<M>(stack, lending, [slot], s.memory, pre.right.right);
         let low: (lower_values(spans, args) = Cons(address, ws)) = cong_fn(λ xs => Cons(address, xs), lower_word_args(spans, ws));
         let passed: stack.Passed(lower_values(spans, args), i, s) = rewrite(sym(low), in := pre.left.left);
-        let tracks = placed_done<M>(p, site, rooms, tracked, stack, top, spans, indirect_blocks());
+        let tracks = tracked(site, refl, stack, top, spans, indirect_blocks());
         let tracked = tracks(loan, λ _ held => held, f, present, args, Heap::of([slot]), io, s, here, resident, i, rsp, inside,
             passed, pre.right.left, loaded, ret, saved, λ never => false_elim(never), pre.left.right, empty_answerable(), fuel, answer, ran.left);
         let goal = site.Reached(stack, spans, s, i, ret, Done(answer));
@@ -328,7 +328,7 @@ theorem placed_sret_at<M>(last: Function, earlier: List<Function>, rs: List<Rout
     checked: program_fits(Cons(last, earlier), program_counts(Cons(last, earlier))) = True,
     quiet: program_quiet(Cons(last, earlier)).IsTrue(), plain: lent_count(program_counts(Cons(last, earlier)), earlier.len()) = 0,
     code: Prog, rooms: Nat → Nat,
-    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedTracks<M>(code, rooms),
+    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedCompletion<M>(code, rooms),
     machine: Machine<M>, counts: List<Nat>, ws: List<u64>, first: u64, rest: List<u64>,
     fuel: Nat, completed: (slot: List<u8>) → (io: Io) →
         ResultsComplete(indirect_program(rs, indirect_export(earlier.len(), ps, ports)), indirect_blocks(), fuel, earlier.len(), ws, [slot], io),
@@ -357,7 +357,7 @@ theorem placed_sret<M>(last: Function, earlier: List<Function>, rs: List<Routine
     selected: earlier_rows(rs.len(), earlier.len()) = True,
     r: Routine, found: (rs ++ [indirect_export(earlier.len(), ps, ports)]).nth(earlier.len()) = Some(r),
     code: Prog, rooms: Nat → Nat,
-    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedTracks<M>(code, rooms),
+    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedCompletion<M>(code, rooms),
     machine: Machine<M>, counts: List<Nat>, ws: List<u64>, count: ws.len() = r.parameters.len(), first: u64, rest: List<u64>,
     ready: IndirectPorts(ps, ports, ws, Cons(first, rest)),
     agrees: (slot: List<u8>) → program_eval_over([slot], Cons(last, earlier), earlier.len(), ws) = first,

@@ -25,7 +25,7 @@ const CWD_SENTINELS: &[&str] = &[
 // The direct FunctionIR compiler is an optional reference for comparisons.
 // Generated from the imports: edit the roots on the marker, then run
 // `scripts/lib-closures --fix` (issues/grind-closure-cost.md).
-// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending bytes_level_translation_staged bytes_level_unlent bytes_level_indexed_valid function_ir_determinate_program bytes_level_shared_candidate bytes_level_scope_staged bytes_level_guarded_complete bytes_level_indirect bytes_level_levels_plan bytes_level_levels_entry bytes_level_words_lower
+// lib-closure: as-loaded function_ir_compile function_ir_correct function_ir_export function_ir_borrows x86_64_asm_table function_ir_refusal function_ir_optimize function_ir_explain function_ir_identities bytes_level_from_function_ir_entry function_ir_sysv bytes_level_refusal bytes_level_shared_plan bytes_level_from_function_ir_read function_ir_sysv_spans bytes_level_placed_staged function_ir_sysv_results bytes_level_word_complete bytes_level_from_function_ir_write bytes_level_descending bytes_level_translation_staged bytes_level_unlent bytes_level_indexed_valid function_ir_determinate_program bytes_level_shared_candidate bytes_level_scope_staged bytes_level_guarded_complete bytes_level_indirect bytes_level_levels_plan bytes_level_levels_entry bytes_level_words_lower bytes_level_pipeline
 pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("logic", "lib/std/core/logic.hthr"),
     ("bool", "lib/std/core/bool.hthr"),
@@ -219,6 +219,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_from_function_ir_export", "lib/native/bytes_level/bytes_level_from_function_ir_export.hthr"),
     ("bytes_level_from_function_ir_complete", "lib/native/bytes_level/bytes_level_from_function_ir_complete.hthr"),
     ("bytes_level_word_complete", "lib/native/bytes_level/bytes_level_word_complete.hthr"),
+    ("bytes_level_completion", "lib/native/bytes_level/bytes_level_completion.hthr"),
     ("bytes_level_from_function_ir_entry", "lib/native/bytes_level/bytes_level_from_function_ir_entry.hthr"),
     ("function_ir_sysv", "lib/native/function_ir/function_ir_sysv.hthr"),
     ("bytes_level_plan", "lib/native/bytes_level/bytes_level_plan.hthr"),
@@ -281,6 +282,14 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_levels_emit", "lib/native/bytes_level/bytes_level_levels_emit.hthr"),
     ("bytes_level_levels_return", "lib/native/bytes_level/bytes_level_levels_return.hthr"),
     ("bytes_level_levels_entry", "lib/native/bytes_level/bytes_level_levels_entry.hthr"),
+    ("bytes_level_version", "lib/native/bytes_level/bytes_level_version.hthr"),
+    ("bytes_level_guards", "lib/native/bytes_level/bytes_level_guards.hthr"),
+    ("bytes_level_polarity", "lib/native/bytes_level/bytes_level_polarity.hthr"),
+    ("bytes_level_branchless", "lib/native/bytes_level/bytes_level_branchless.hthr"),
+    ("bytes_level_loop_dead", "lib/native/bytes_level/bytes_level_loop_dead.hthr"),
+    ("bytes_level_licm", "lib/native/bytes_level/bytes_level_licm.hthr"),
+    ("bytes_level_unroll", "lib/native/bytes_level/bytes_level_unroll.hthr"),
+    ("bytes_level_pipeline", "lib/native/bytes_level/bytes_level_pipeline.hthr"),
 ];
 
 pub(super) struct LoadedSupport {

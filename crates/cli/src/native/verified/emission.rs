@@ -12,13 +12,11 @@ pub(super) struct Stages {
     pub parts: Vec<Option<Parts>>,
 }
 
-const IMPORTS: &str = "import bytes_level_staged;
-import bytes_level_scope;
+const IMPORTS: &str = "import bytes_level_scope;
 import bytes_level_scope_staged;
 import bytes_level_incoming_entry;
 import bytes_level_frame;
 import bytes_level_lower;
-import function_ir_operation;
 ";
 
 // Routine::staged_parts measures body instructions. Very short emitted
@@ -40,6 +38,7 @@ pub(super) fn propose(fork: &mut Reading, probe: &str, p: &str, imports: &str, t
             let module = format!("{probe}_stage_{k}");
             let places = placement[placement.len() - left..].join(", ");
             fork.define(&module, &format!("{imports}{IMPORTS}import {probe};
+import bytes_level_staged;
 import {table};
 fn {p}_stages() → List<Nat> {{
     let r = {p}_proposed_{k}();
@@ -89,15 +88,15 @@ pub(super) fn proof(text: &mut String, p: &str, k: usize, after: &[(usize, usize
     text.push_str(&format!("
 {defs}
 fn {p}_r{k}() → bytes_level::Routine {{
-    let row = {p}_translated().routines.at_below({k}, trivial);
+    let row = {p}_backend().routines.at_below({k}, trivial);
     bytes_level::Routine(row.parameters, {body}(), row.results)
 }}
-theorem {p}_routine_{k}(): {p}_translated().routines.nth({k}) = Some({p}_r{k}()) {{ refl }}
+theorem {p}_routine_{k}(): {p}_backend().routines.nth({k}) = Some({p}_r{k}()) {{ refl }}
 {steps}
 theorem {p}_emission_{k}(): {p}_r{k}().emit({prog}, {k}, {bound}, {ps}, {names}) = Some({out}) {{
     {proof}
 }}
 "));
-    Ok(format!("staged_emits({p}_translated(), {k}, {p}_r{k}(), {p}_routine_{k}(),
+    Ok(format!("staged_emits({p}_backend(), {k}, {p}_r{k}(), {p}_routine_{k}(),
         {prog}, {bound}, {ps}, {names}, {p}_code_{k}(), {p}_rest_{k}(), {last}, {p}_emission_{k}())"))
 }

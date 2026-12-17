@@ -53,7 +53,7 @@ import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
 import bytes_level_move;
-import owned_plans;
+import bytes_level_pipeline;
 export bytes_level_move::{RunsSame, runs_same_refl, runs_same_trans, runs_same_sym, sim_runs_same, RunsBelow, runs_below_refl, runs_below_trans, runs_below_of_same};
 import bytes_level_routines;
 import bytes_level_lower::{ArenaCode};
@@ -62,52 +62,7 @@ import x86_64_memory_contract;
 import x86_64_call_contract;
 import linux_world;
 
-// ---------------------------------------------------------------------------
-// A replayed program runs as the old one
-
-// The placed program, merged or not, runs as itself.
-theorem base_runs_same(q: Program, merge: Bool, passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass)): RunsSame(q, owned_base(q, merge, passes := passes, patches := patches)) {
-    match merge {
-        True => match q.allocates() as λ a => RunsSame(q, match a { True => q, False => Program(prepared_routines(routines_merged_with(q.routines, passes), patches)) }) {
-            True => runs_same_refl(q),
-            False => {
-                let mid = q.merged_with(passes);
-                let next = Program(prepared_routines(mid.routines, patches));
-                let words = Program(patched_routines(mid.routines, patches));
-                runs_same_trans(q, mid, next, sim_runs_same(q, mid, routines_merged_with_sim(q.routines, passes)),
-                    runs_same_trans(mid, words, next, sim_runs_same(mid, words, patched_sim_all(mid.routines, patches)),
-                        sim_runs_same(words, next, versioned_sim_all(mid.routines, patches))))
-            },
-        },
-        False => runs_same_refl(q),
-    }
-}
-
-theorem replay_runs_same(table: List<Rule>, p, q: Program, plans: List<RoutinePlan>, h: replay(table, p, plans) = Some(q)): RunsSame(p, q) {
-    let x = map_some_parts(replay_routines(table, p.routines, plans), λ (routines: List<Routine>) => Program(routines), q, h);
-    let sim = replay_routines_sound(table, p.routines, plans, x.witness, x.proof.left);
-    j(x.proof.right, λ r _ => RunsSame(p, r), sim_runs_same(p, Program(x.witness), sim))
-}
-
-// At the certificate boundary the default reads the importing client's
-// loop passes, word patches and rules. Pass all three explicitly so each proof holds for
-// any table and every step of staged replay uses the very same one.
-//
-// The placed program replayed (`owned_plans::placed_replayed`) refines the
-// placed one under `RunsBelow`: the certificate of an allocating function
-// states this of its program, which it lowers at the arena.
-theorem placed_replayed_runs_below(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
-    p: Program, merge: Bool, plans: List<RoutinePlan>, q: Program,
-    h: placed_replayed(Some(p), merge, plans, table := table, passes := passes, patches := patches) = Some(q)): RunsBelow(p, q) {
-    let post = BelowStage::when(merge && !p.allocates(), post_stage());
-    let x = map_some_parts(replay(table, owned_base(p, merge, passes := passes, patches := patches), plans), post.apply, q, h);
-    let mid = x.witness;
-    let to_mid = runs_same_trans(p, owned_base(p, merge, passes := passes, patches := patches), mid,
-        base_runs_same(p, merge, passes := passes, patches := patches),
-        replay_runs_same(table, owned_base(p, merge, passes := passes, patches := patches), mid, plans, x.proof.left));
-    j(x.proof.right, λ r _ => RunsBelow(p, r),
-        runs_below_trans(p, mid, post.apply(mid), runs_below_of_same(p, mid, to_mid), post.sound(mid)))
-}
+export bytes_level_pipeline::{base_runs_same, replay_runs_same, placed_replayed_runs_below, replay_core_of, replay_words_of};
 
 // ---------------------------------------------------------------------------
 // The composed theorem at a program that runs as the placed one
@@ -350,23 +305,6 @@ fn place_replay_one(passes: List<LoopPass> := registered(LoopPass), patches: Lis
     place_replay_input(tys, cx, merge, f, passes := passes).and_then(λ (r: Routine) => replay_words(r, merge, plan, table := table, patches := patches))
 }
 
-theorem replay_core_of(patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
-    input: Routine, merge: Bool, plan: RoutinePlan, prep, mid: Routine,
-    hprep: prep_words(input, merge, patches := patches) = prep,
-    hrep: replay_routine(table, prep, plan) = Some(mid)):
-    replay_core(input, merge, plan, patches := patches, table := table) = Some(mid) {
-    trans(cong_fn(λ (r: Routine) => replay_routine(table, r, plan), hprep), hrep)
-}
-
-theorem replay_words_of(patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
-    input: Routine, merge: Bool, plan: RoutinePlan, mid, q: Routine,
-    hcore: replay_core(input, merge, plan, patches := patches, table := table) = Some(mid),
-    hpost: post_words(mid, merge) = q):
-    replay_words(input, merge, plan, patches := patches, table := table) = Some(q) {
-    j(sym(hcore), λ o _ => o.map(λ (done: Routine) => post_words(done, merge)) = Some(q),
-        j(sym(hpost), λ z _ => Some(z) = Some(q), refl))
-}
-
 theorem place_replay_one_of(passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass), table: List<Rule> := rules_with(registered(RuleEntry)),
     tys: Nat → Type, cx: PCx(tys), merge: Bool,
     f: Func, plan: RoutinePlan, input, q: Routine, placed: place_replay_input(tys, cx, merge, f, passes := passes) = Some(input),
@@ -380,8 +318,7 @@ fn PlaceReplayAll(passes: List<LoopPass> := registered(LoopPass), patches: List<
     Exists<List<Routine>>(λ rs =>
         (place_all(tys, cx, fs) = Some(rs)) ∧
         (routines_allocate(rs) = False) ∧
-        (replay_routines(table, match merge { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs }, plans)
-            .map(λ qs0 => match merge { True => routines_post_opt(qs0), False => qs0 }) = Some(qs)))
+        ReplayedRows(merge, rs, plans, qs, table := table, passes := passes, patches := patches))
 }
 
 theorem place_replay_nil(passes: List<LoopPass>, patches: List<WordPass>, table: List<Rule>, tys: Nat → Type, cx: PCx(tys), merge: Bool):
@@ -420,33 +357,7 @@ theorem place_replay_cons(passes: List<LoopPass>, patches: List<WordPass>, table
             j(sym(h2.proof.left), λ o2 _ => (o2.map(λ rs0 => Cons(r, rs0))) = Some(Cons(r, rs)), refl));
     have hna: (routines_allocate(Cons(r, rs)) = False) =
         j(sym(al.left), λ b _ => (b || routines_allocate(rs)) = False, h2.proof.right.left);
-    have hrep: (replay_routines(table, match merge { True => prepared_routines(routines_merged_with(Cons(r, rs), passes), patches), False => Cons(r, rs) }, Cons(plan, rest_p))
-            .map(λ qs0 => match merge { True => routines_post_opt(qs0), False => qs0 }) = Some(Cons(q, rest_q))) =
-        (match merge as λ b =>
-            (replay_words(match b { True => r.merged_with(passes), False => r }, b, plan, table := table, patches := patches) = Some(q)) →
-            (replay_routines(table, match b { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs }, rest_p)
-                .map(λ qs0 => match b { True => routines_post_opt(qs0), False => qs0 }) = Some(rest_q)) →
-            (replay_routines(table, match b { True => prepared_routines(routines_merged_with(Cons(r, rs), passes), patches), False => Cons(r, rs) }, Cons(plan, rest_p))
-                .map(λ qs0 => match b { True => routines_post_opt(qs0), False => qs0 }) = Some(Cons(q, rest_q))) {
-            True => λ hr1 hr2 => {
-                let s1 = map_some_parts(replay_routine(table, r.merged_with(passes).patched(patches).versioned(), plan), post_rstage().apply, q, hr1);
-                let s2 = map_some_parts(replay_routines(table, prepared_routines(routines_merged_with(rs, passes), patches), rest_p), routines_post_opt, rest_q, hr2);
-                j(sym(s1.proof.left), λ o1 _ => (o1.and_then(λ r2 => (replay_routines(table, prepared_routines(routines_merged_with(rs, passes), patches), rest_p)).map(λ rs2 => Cons(r2, rs2))))
-                        .map(routines_post_opt) = Some(Cons(q, rest_q)),
-                    j(sym(s2.proof.left), λ o2 _ => (o2.map(λ rs2 => Cons(s1.witness, rs2))).map(routines_post_opt) = Some(Cons(q, rest_q)),
-                        j(sym(s1.proof.right), λ q1 _ => Some(Cons(q1, routines_post_opt(s2.witness))) = Some(Cons(q, rest_q)),
-                            j(sym(s2.proof.right), λ rq _ => Some(Cons(q, rq)) = Some(Cons(q, rest_q)), refl))))
-            },
-            False => λ hr1 hr2 => {
-                let s1 = map_some_parts(replay_routine(table, r, plan), λ (done: Routine) => done, q, hr1);
-                let s2 = map_some_parts(replay_routines(table, rs, rest_p), λ (qs0: List<Routine>) => qs0, rest_q, hr2);
-                j(sym(s1.proof.left), λ o1 _ => (o1.and_then(λ r2 => (replay_routines(table, rs, rest_p)).map(λ rs2 => Cons(r2, rs2))))
-                        .map(λ qs0 => qs0) = Some(Cons(q, rest_q)),
-                    j(sym(s2.proof.left), λ o2 _ => (o2.map(λ rs2 => Cons(s1.witness, rs2))).map(λ qs0 => qs0) = Some(Cons(q, rest_q)),
-                        j(sym(s1.proof.right), λ q1 _ => Some(Cons(q1, s2.witness)) = Some(Cons(q, rest_q)),
-                            j(sym(s2.proof.right), λ rq _ => Some(Cons(q, rq)) = Some(Cons(q, rest_q)), refl))))
-            },
-        })(al.right, h2.proof.right.right);
+    let hrep = replay_rows_cons(merge, r, rs, plan, rest_p, q, rest_q, al.right, h2.proof.right.right, table := table, passes := passes, patches := patches);
     Exists(Cons(r, rs), ⟨hpa, ⟨hna, hrep⟩⟩)
 }
 
@@ -489,31 +400,6 @@ theorem placed_replayed_of_all(passes: List<LoopPass> := registered(LoopPass), p
     let rs = h0.witness;
     have hpl: (place(tys, strs, prim, fs) = Some(Program(rs))) =
         j(sym(h0.proof.left), λ o _ => (o.map(λ xs => Program(xs))) = Some(Program(rs)), refl);
-    have hbase: (owned_base(Program(rs), merge, passes := passes, patches := patches) = Program(match merge { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs })) =
-        (match merge as λ b => owned_base(Program(rs), b, passes := passes, patches := patches) = Program(match b { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs }) {
-            True => j(sym(h0.proof.right.left), λ a _ => (match a { True => Program(rs), False => Program(prepared_routines(routines_merged_with(rs, passes), patches)) }) = Program(prepared_routines(routines_merged_with(rs, passes), patches)), refl),
-            False => refl,
-        });
-    j(sym(hpl), λ op _ => placed_replayed(op, merge, plans, table := table, passes := passes, patches := patches) = Some(Program(qs)),
-        j(sym(hbase), λ bp _ => (replay(table, bp, plans)
-                .map(BelowStage::when(merge && !Program(rs).allocates(), post_stage()).apply)) = Some(Program(qs)),
-            (match merge as λ b =>
-                (replay_routines(table, match b { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs }, plans)
-                    .map(λ qs0 => match b { True => routines_post_opt(qs0), False => qs0 }) = Some(qs)) →
-                ((replay_routines(table, match b { True => prepared_routines(routines_merged_with(rs, passes), patches), False => rs }, plans)
-                    .map(λ routines => Program(routines)))
-                    .map(BelowStage::when(b && !routines_allocate(rs), post_stage()).apply)) = Some(Program(qs)) {
-                True => λ hrr => {
-                    let s = map_some_parts(replay_routines(table, prepared_routines(routines_merged_with(rs, passes), patches), plans), routines_post_opt, qs, hrr);
-                    j(sym(s.proof.left), λ o _ => (o.map(λ routines => Program(routines)))
-                            .map(BelowStage::when(!routines_allocate(rs), post_stage()).apply) = Some(Program(qs)),
-                        j(sym(h0.proof.right.left), λ a _ => Some(BelowStage::when(!a, post_stage()).apply(Program(s.witness))) = Some(Program(qs)),
-                            j(sym(s.proof.right), λ rqs _ => Some(Program(rqs)) = Some(Program(qs)), refl)))
-                },
-                False => λ hrr => {
-                    let s = map_some_parts(replay_routines(table, rs, plans), λ (qs0: List<Routine>) => qs0, qs, hrr);
-                    j(sym(s.proof.left), λ o _ => (o.map(λ routines => Program(routines))).map(λ (done: Program) => done) = Some(Program(qs)),
-                        j(sym(s.proof.right), λ rqs _ => Some(Program(rqs)) = Some(Program(qs)), refl))
-                },
-            })(h0.proof.right.right)))
+    placed_replayed_of_rows(place(tys, strs, prim, fs), merge, rs, plans, qs, hpl, h0.proof.right.left, h0.proof.right.right,
+        table := table, passes := passes, patches := patches)
 }

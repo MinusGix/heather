@@ -312,7 +312,7 @@ fn levenshtein_minimum_and_native_byte_distances() {
     // versioned builder when it appears inside distance.
     for (name, shared) in [("masks", 1), ("scan", 1), ("distance", 2)] {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
-        assert_eq!(cert.matches("owned_plans::replay_words(").count(), shared, "{name}");
+        assert_eq!(cert.matches("bytes_level_pipeline::replay_words(").count(), shared, "{name}");
         assert_eq!(cert.matches("place_replay_one_of(").count(), 2 * shared, "{name}");
     }
     // Stable library slots (function_ir_rules::library). Require both

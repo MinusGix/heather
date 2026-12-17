@@ -355,9 +355,10 @@ impl CompileX86Memo {
         stack: Option<u64>,
         entries: &[(String, String)],
         explain_tag: u8,
+        optimize: bool,
     ) -> PathBuf {
         let mut h = Sha256::new();
-        h.update(b"heather compile-x86 memo v1\0");
+        h.update(b"heather compile-x86 memo v2\0");
         h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
         h.update(&(keys.len() as u64).to_le_bytes());
         for (name, hash) in keys {
@@ -379,7 +380,7 @@ impl CompileX86Memo {
             put(&mut h, m.as_bytes());
             put(&mut h, e.as_bytes());
         }
-        h.update(&[explain_tag]);
+        h.update(&[explain_tag, u8::from(optimize)]);
         cache.join("native-answers").join(format!("x86-{}.bin", hex(&h.finish())))
     }
 
@@ -633,19 +634,20 @@ mod tests {
                 ("helper".to_string(), Signature { kinds: vec![Kind::Word], stack: 24, results: 1 }, 0),
             ],
         };
-        let path = CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 1);
+        let path = CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 1, true);
         assert!(CompileX86Memo::load(&path).is_none());
         memo.save(&path).unwrap();
         assert_eq!(CompileX86Memo::load(&path).as_ref(), Some(&memo));
 
         // Any parameter or source-hash change maps to a distinct path.
-        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", None, &entries, 1));
-        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 2));
-        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "g", Some(4096), &entries, 1));
-        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &[], 1));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", None, &entries, 1, true));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 2, true));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 1, false));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "g", Some(4096), &entries, 1, true));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &[], 1, true));
         let mut alt_keys = keys.clone();
         alt_keys[1].1 = heather_cache::sha256::sha256(b"prog src edited");
-        assert_ne!(path, CompileX86Memo::path(&dir, &alt_keys, "prog", "f", "f", Some(4096), &entries, 1));
+        assert_ne!(path, CompileX86Memo::path(&dir, &alt_keys, "prog", "f", "f", Some(4096), &entries, 1, true));
 
         // Corrupt or truncated files fall back cleanly to `None`.
         std::fs::write(&path, b"HX861\0\xff\xff").unwrap();

@@ -11,10 +11,10 @@ dependencies, see [`docs/research-tree-map.md`](../research-tree-map.md).
 
 ## 1. The Stack at a Glance
 
-The [optimizer routes](optimizer-design.md#current-optimizer-routes) differ
-before register planning. Runtime span programs optimize FunctionIR before
-translation. Owned programs optimize placed bytes-level routines.
-Both use the same checked machine lowering. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard)
+Runtime span programs still optimize FunctionIR before translation.
+Owned programs reach the same IR through placement. Both use the
+[shared optimization schedule](optimizer-design.md#completion-through-optimization)
+before register planning and checked machine lowering. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard)
 for how this affects branch selection and bounds checks.
 
 The [shared word emitter](../../lib/native/backend/backend_words.hthr)
@@ -45,7 +45,7 @@ the adapter. Branch and call lowering still share `function_ir_lower_calls`.
    │  • First-class references (`Loc`), byte `Heap`, `Load`/`Store`/`Offset`    │
    │  • Heap allocation (`Alloc`), plain loops, general recursion, Linux `Sys`  │
    │  • One fuel-monotone `run`, one refinement relation `Refines(p, q)`        │
-   │  • Owned optimizer replay (`bytes_level_replay/search`)                   │
+   │  • Shared optimizer replay (`bytes_level_pipeline`)                       │
    └────────────────────────────────────────────────────────────────────────────┘
                                      │
                  untrusted register planner (`bytes_level_plan.hthr`)
@@ -155,9 +155,10 @@ claims about their source.
     use `Program::placed_scalar_tracks` for mixed translations. For a
     compact translation, `width_cons` joins each checked head to the
     proof for its exact suffix. The kernel checks the translation and
-    placement in both cases. Each exported entry uses that program's
-    `PlacedTracks` proof with its exact code and room table. Recursion by
-    levels has its own proof.
+    placement in both cases. [Completion transport](../../lib/native/bytes_level/bytes_level_completion.hthr)
+    lets every exported entry use the optimized program's `PlacedTracks`
+    proof with its exact code and room table. Recursion by levels has
+    its own proof.
   - [Public contracts](../../lib/native/bytes_level/bytes_level_routines.hthr)
     use the scalar induction for guarded programs and arena allocation.
     [Emission](../../lib/native/bytes_level/bytes_level_emission.hthr)
@@ -242,7 +243,7 @@ claims about their source.
 | Surface / Artifact | Location | Verified Chain |
 |---|---|---|
 | **Linked Rust exports (`owned fn`)** | `crates/linked/generated/OWNED.tsv`, `owned.rs` (`uf_find`, `uf_union`) | `owned fn` → `placement` → `bytes_level` → `EndToEnd` → `_source_sysv_entry` at the public bytes. A safe wrapper also requires `_pres_total` (`SpecTotal`). |
-| **Linked Rust exports (`runtime fn`)** | `crates/linked/generated/EXPORTS.tsv`, `exports.rs` (`sha256_*`, `sha512_*`, `scan_token`, `scan_tokens`, span helpers) | `runtime fn` → `FunctionIR` + plan-replayer optimizer → x86 `.s`. All 17 linked programs go through `Program::lower`. Certificates cover 20 public System V labels, including all four labels on the reader scanner. |
+| **Linked Rust exports (`runtime fn`)** | `crates/linked/generated/EXPORTS.tsv`, `exports.rs` (`sha256_*`, `sha512_*`, `scan_token`, `scan_tokens`, span helpers) | `runtime fn` → `FunctionIR` → shared bytes-level optimizer → x86 `.s`. All 17 linked programs go through `Program::lower`. Certificates cover 20 public System V labels, including all four labels on the reader scanner. |
 | **Drop-in C `.o` replacements** | `examples/owned-native/dropin.hthr` (`memchr8`), `nested.hthr` (`sort_u64`), `crates/cli/tests/native_dropin.rs` | `compile-owned --asm` → GNU `as` → `.o` linked behind libc's `memchr` signature (20k differential tests + `qsort` comparison). |
 | **Foreign `.o` lifting & Mode 1 equivalence** | `crates/cli/src/lift_obj.rs`, `examples/owned-native/{mode1,mode1_loop}.hthr`, `crates/cli/tests/native_lift_obj.rs` | Real Ubuntu default-flag `gcc -O2` leaves & byte-scan loops lifted & checked through `assemble` by `refl`; straight-line Mode 1 (`max_u64` via `by bv_decide()` + auto counterexample) and looping Mode 1 (`sum_bytes` via `x86_64_loop_runs.hthr`). |
 | **Imperative `owned fn` kernels & Linux ELF filters** | `examples/owned-native/{arith,filters,kernels,nested,records}.hthr` | Loops (`while`/`for`, auto-`decreases`), `xs[i]` auto-bounds, `/`/`%`, `.as_u8()` casts, flat enums, `match`, packed `List<Tok>`, `wc_c` / `cat` / `untab` static ELFs. |

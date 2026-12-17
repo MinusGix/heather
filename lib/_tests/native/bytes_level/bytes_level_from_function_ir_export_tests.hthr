@@ -1,3 +1,4 @@
+import bytes_level_completion;
 // Shared-backend pilot for a linked runtime fn (issues/bytes-level-translation.md).
 // sha512_t1 is routine 2. It calls routines 0 and 1, so two units of
 // semantic fuel suffice at every input. The exported result is stated at
@@ -137,7 +138,7 @@ theorem returns<M>(machine: Machine<M>, h, e, f, g, k, w: u64):
     placed_code().Computes(machine, 2, 80, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w))
 {
     placed_word_computes<M>(sha512_t1::program, p(), tr(), fit(), trivial, placed_code(), placed_rooms(),
-        p().placed_scalar_tracks<M>(original_places(), placed_code(), placed_rooms(), checked_rooms()), machine, 2, 2, trivial, trivial, refl, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w),
+        p().direct_completion<M>(placed_code(), placed_rooms(), p().placed_scalar_tracks<M>(original_places(), placed_code(), placed_rooms(), checked_rooms())), machine, 2, 2, trivial, trivial, refl, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w),
         sha512_t1::agrees(h, e, f, g, k, w), completes(h, e, f, g, k, w))
 }
 

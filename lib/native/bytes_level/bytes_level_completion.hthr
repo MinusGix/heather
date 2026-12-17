@@ -1,0 +1,44 @@
+// A runtime entry needs only completed runs. A pass that accelerates
+// a loop need not preserve Going or the original program's peak depth.
+// The emitted program supplies the checked rooms and the machine trace.
+import bytes_level;
+import bytes_level_words_lower;
+import bytes_level_move;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_stack_runs;
+import linux_world;
+import bool;
+import list;
+import logic;
+import nat;
+
+fn Program::PlacedCompletion<M>(self p: Program, code: Prog, rooms: Nat → Nat) → Type<1> {
+    (site: Site<M>) → site.program = code → (stack: Stack<M>(site.fetch, site.data)) →
+    (top: Nat) → (spans: Spans) → (blocks: Blocks) →
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
+        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
+        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
+}
+
+theorem Program::placed_completion<M>(self p: Program, q: Program, below: RunsBelow(p, q), code: Prog, rooms: Nat → Nat,
+    tracked: q.PlacedTracks<M>(code, rooms)): p.PlacedCompletion<M>(code, rooms) {
+    λ site same stack top spans blocks => {
+        let placed: q.PlacedTracks<M>(site.program, rooms) = rewrite(same, tracked);
+        let complete = placed_done<M>(q, site, rooms, placed, stack, top, spans, blocks);
+        λ loan lent f inside args heap io s here resident i rsp within passed high injected ret saved floor roomy answerable n a ran => {
+            let present: f + 1 <= q.routines.len() = rewrite(below.right, inside);
+            let done = runs_below_done(p, q, below, blocks, n, f, args, heap, io, a, ran);
+            complete(loan, lent, f, present, args, heap, io, s, here, resident, i, rsp, within, passed, high, injected, ret, saved, floor, roomy, answerable, n, a, done)
+        }
+    }
+}
+
+theorem Program::direct_completion<M>(self p: Program, code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms)):
+    p.PlacedCompletion<M>(code, rooms) {
+    p.placed_completion<M>(p, runs_below_refl(p), code, rooms, tracked)
+}

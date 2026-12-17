@@ -894,3 +894,26 @@ mod tests {
         assert_eq!(g.thms.matches("backend_words::File(").count(), 0, "thms:\n{}", g.thms);
     }
 }
+
+/// One `Routine::spelled`, shared by the optimized output and the
+/// optional input to replay.
+pub(crate) fn routine(numbers: &[u64]) -> Result<(String, Bd, String), String> {
+    let mut r = Reader { numbers, at: 0 };
+    let parameters = r.typed_ids()?;
+    let b = body(&mut r)?;
+    let results = r.typed_ids()?;
+    if r.at != numbers.len() { return Err(bad("routines")); }
+    Ok((parameters, b, results))
+}
+
+/// Counted lists, one after another.
+pub(crate) fn read_lists<T>(numbers: &[u64], what: &str, read: impl Fn(&[u64]) -> Result<T, String>) -> Result<Vec<T>, String> {
+    let mut out = Vec::new();
+    let mut at = numbers;
+    while let [len, tail @ ..] = at {
+        let len = *len as usize;
+        out.push(read(tail.get(..len).ok_or_else(|| bad(what))?)?);
+        at = &tail[len..];
+    }
+    Ok(out)
+}
