@@ -29,9 +29,11 @@ a branch and a loop proved whole).
 | `x86isa_mov` | The 64-bit load and store: `x86_exec_load64` and `x86_exec_store64` ask only the model's access check on the eight bytes and give the state after (`x86_load64_after`, `x86_store64_after`); the frame-slot forms as block instructions (`x86_load_rsp8`, `x86_store_rsp8`, and `x86_load_rsp32`, `x86_store_rsp32`), whose `needs` is that check; and what a load leaves in the registers and a store in memory (`x86_store64_word`; `x86_store64_other` for a word that shares no byte with the one stored). |
 | `x86isa_jump` | Jumps and branches: the state after (`x86_jump_after`, `x86_branch_after`, and `x86_fall_after` for a branch not taken), one step at RIP (`x86_jump_step`, `x86_branch_step`), and a branch as a jump or a fall-through by its condition's value (`x86_branch_taken`, `x86_branch_not_taken`). `X86JumpForm` and `X86BranchForm` hold an encoding with its decode proof, so a rule covers the short and the near form at once (`x86_jmp8`, `x86_jmp32`, `x86_jcc8`, `x86_jcc32`). `x86_condition_e`, `x86_condition_ne`: those two conditions read the zero flag. |
 | `x86isa_flow` | Runs between offsets of a program. `X86Runs(ops, cpu, code, origin, from, to, pre, post)`: every state with `code` resident at `origin`, RIP at offset `from` and `pre` reaches, without a fault and for every oracle, a state with `code` still resident, RIP at `to` and `post`. Built from a straight block (`x86_runs_block`), a jump (`x86_runs_jump`), a branch with a run for each outcome (`x86_runs_branch`), two runs end to end (`x86_runs_trans`), and `x86_runs_weaken`, `x86_runs_stay`, `x86_runs_never`. `X86Placed` says a piece's bytes are the program's at an offset, by `refl` for a given program. |
+| `x86isa_asm` | The compilers' label assembler (`Prog`, `Asm`, `assemble` of `lib/std/arch/x86_64/x86_64_asm`) read by this layer. `x86_asm_placed`: the item under a label is a piece of the assembled code at the offset the layout says. The bytes of its four jump items are this layer's encoders' (`x86_short_jcc_bytes` and its siblings; `x86_cc` is a `ConditionCode` as the model's four bits). `x86_short_lands`, `x86_near_lands`: what the layout check proves of a displacement (`ShortForward`, `JumpsBack`, ...) is the landing equation of `x86isa_flow`. And one rule an item: `x86_asm_runs_block`, `x86_asm_runs_jump_short`, `x86_asm_runs_jump_near`, `x86_asm_runs_branch_short`, `x86_asm_runs_branch_near`. |
 | `x86isa_native` | The bytes the compilers emit today are this layer's encoders': `canonical_bytes` of `lib/std/arch/x86_64` for the nine register-register ALU instructions (`x86_native_binop_bytes`), and the spill and reload of `x86_64_stack` (`StackStore`, `StackLoad` and the far forms: `x86_native_spill_bytes` and its siblings). So the generated decoder reads them as that instruction, and `x86_native_add_rr_step` runs the existing `AddRR` on the generated model. It uses the hand-written model's encoders and nothing else of it. |
 | `x86isa_tests` | The encoders against bytes an assembler gives, a client's two-instruction block down to the model's own `sq_run`, a spill, an overwrite and a reload through a frame slot, asking only that the model lets the slot be written, and two registers exchanged through two slots. |
 | `x86isa_flow_tests` | Two whole programs: `test; je; add; jmp; add` (`pick_runs`: one sum where a register is zero, another where it is not), and a counting loop with a backward `jne`, by induction on the turns left (`count_runs`). |
+| `x86isa_asm_tests` | The branch program again, written as a compiler writes it: a `Prog` of `TestRR`, `JccShort`, `AddRR` and `JmpShort` under labels. It assembles to the same thirteen bytes, and `pick_prog_runs` proves it with the item rules, landings from the layout check. |
 
 Everything is stated for any storage record, processor record
 (`SqX86Cpu`), flag oracle and machine state. No theorem fixes a memory
@@ -114,6 +116,13 @@ State each piece as a run between two offsets and compose (`x86isa_flow`;
   whatever counts the turns; the backward branch's taken run is the
   induction hypothesis, and the outcome a turn rules out is
   `x86_runs_never` (`count_runs`).
+- For a program written as a `Prog`, use the item rules of `x86isa_asm`
+  in place of `x86_runs_block`, `x86_runs_jump` and `x86_runs_branch`:
+  each finds its piece by `asm_back(p, k) = At(before, name, item)` (`refl`
+  for a given program) and takes its landing from the layout check
+  (`short_lands_forward(..., refl)`). A theorem that names a condition
+  code cannot call its storage types `A`, `B` or `E`: those are
+  conditions (`pick_prog_runs`).
 - No flag is tracked as defined or undefined. Every run is for every
   oracle, so a proof cannot use a flag the instruction before left
   undefined: nothing says what it is.

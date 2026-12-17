@@ -1,0 +1,218 @@
+// The compilers' label assembler, read by the generated x86-64 model
+// (issues/isa-model-platform-assumption.md, "The control-flow slice").
+//
+// A compiler writes its code as a `Prog`: items under labels, a jump naming
+// the label it goes to (lib/std/arch/x86_64/x86_64_asm). `assemble` lays the
+// items out and fills in the displacements. That syntax stays. This module
+// gives it the generated model's meaning: an item of an assembled program
+// is a piece of it at the offset the layout says, a jump item's bytes are
+// this layer's encoder's, and the landing facts the layout check already
+// proves are the landing equation of x86isa_flow. So a run through a `Prog`
+// is built with one rule an item. Of the hand-written model it uses the
+// assembler and the layout arithmetic, and nothing of its decoder, step or
+// machine state.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_nat;
+import bitvec_ring;
+import list;
+import x86_64;
+import x86_64_block;
+import x86_64_layout;
+import x86_64_asm;
+import x86isa;
+import x86isa_encode;
+import x86isa_run;
+import x86isa_jump;
+import x86isa_flow;
+
+// ---------------------------------------------------------------------------
+// Where an item sits.
+
+theorem x86_drop_front(front, rest: List<BitVec(8)>): front.append(rest).drop(front.len()) = rest {
+    match front { Nil => rest.drop_zero(), Cons(_, tail) => x86_drop_front(tail, rest) }
+}
+
+// A piece between a front and a back is at the offset the front is long.
+theorem x86_placed_of_append(front, bytes, back: List<BitVec(8)>): X86Placed(front.append(bytes.append(back)), front.len(), bytes) {
+    trans(cong_fn(λ (l: List<BitVec(8)>) => l.take(bytes.len()), x86_drop_front(front, bytes.append(back))), bytes.take_append_len(back))
+}
+
+// The item under a label of an assembled program is a piece of the code,
+// at the length of everything before it.
+theorem x86_asm_placed(fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name: Nat, item: Asm,
+    at: asm_back(p, k) = At(before, name, item)):
+    X86Placed(assemble(fills, p, last), prog_len(before), asm_bytes(fills, asm_labels(p), prog_len(before), item))
+{
+    let labels = asm_labels(p);
+    let front = asm_code(fills, labels, before);
+    let bytes = asm_bytes(fills, labels, prog_len(before), item);
+    let after = asm_code_after(fills, labels, p, k);
+    let whole: (assemble(fills, p, last) = front.append(bytes.append(after.append(last)))) =
+        trans(cong_fn(λ (c: List<BitVec(8)>) => c.append(last),
+                trans(asm_code_back(fills, labels, k, p), cong_fn(λ (q: Prog) => asm_code(fills, labels, q).append(after), at))),
+            trans(List::append_assoc(front.append(bytes), after, last), List::append_assoc(front, bytes, after.append(last))));
+    let fits_item: FillsFit(At(before, name, item), fills) = eq_subst_r(λ (q: Prog) => FillsFit(q, fills), at, fills_fit_back(fills, k, p, fits));
+    let front_len: (front.len() = prog_len(before)) = asm_code_len(fills, labels, before, fills_fit_before(fills, before, name, item, fits_item));
+    eq_subst_l(λ (c: List<BitVec(8)>) => X86Placed(c, prog_len(before), bytes), whole,
+        eq_subst_r(λ (n: Nat) => X86Placed(front.append(bytes.append(after.append(last))), n, bytes), front_len,
+            x86_placed_of_append(front, bytes, after.append(last))))
+}
+
+// ---------------------------------------------------------------------------
+// Jump items: their bytes.
+
+// A hand-written condition as the model's four bits.
+fn x86_cc(cc: ConditionCode) → BitVec(4) { BitVec::ofNat(cc.number()) }
+
+theorem x86_short_jcc_bytes(cc: ConditionCode, d: BitVec(8)): short_control_bytes(JumpIf(cc, d)) = x86_encode_jcc8(x86_cc(cc), d) { match cc { _ => refl } }
+
+theorem x86_short_jmp_bytes(d: BitVec(8)): short_control_bytes(Jump(d)) = x86_encode_jmp8(d) { refl }
+
+theorem x86_near_jcc_bytes(cc: ConditionCode, d: BitVec(32)): near_control_bytes(JumpIfNear(cc, d)) = x86_encode_jcc32(x86_cc(cc), d) { match cc { _ => refl } }
+
+theorem x86_near_jmp_bytes(d: BitVec(32)): near_control_bytes(JumpNear(d)) = x86_encode_jmp32(d) { refl }
+
+// ---------------------------------------------------------------------------
+// Jump items: where they land.
+
+// The layout check reads a displacement as a number and says where the jump
+// lands ahead (`from + size + reading = to`) or behind (the same, around
+// 2^64). Either is the equation between offsets that a run asks.
+theorem x86_lands_ahead(from, size: Nat, disp: BitVec(64), to: Nat, lands: from + size + disp.toNat() = to):
+    BitVec::ofNat(from + size, n := 64).add(disp) = BitVec::ofNat(to)
+{
+    trans(cong_fn(λ (w: BitVec(64)) => BitVec::ofNat(from + size, n := 64).add(w), sym(BitVec::ofNat_toNat(64, disp))),
+        trans(BitVec::ofNat_add(64, from + size, disp.toNat()), cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), lands)))
+}
+
+theorem x86_lands_behind(from, size: Nat, disp: BitVec(64), to: Nat, lands: from + size + disp.toNat() = to + Nat::pow(2, 64)):
+    BitVec::ofNat(from + size, n := 64).add(disp) = BitVec::ofNat(to)
+{
+    trans(cong_fn(λ (w: BitVec(64)) => BitVec::ofNat(from + size, n := 64).add(w), sym(BitVec::ofNat_toNat(64, disp))),
+        trans(BitVec::ofNat_add(64, from + size, disp.toNat()),
+            trans(cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), lands),
+                trans(sym(BitVec::ofNat_add(64, to, Nat::pow(2, 64))),
+                    trans(cong_fn(λ (w: BitVec(64)) => BitVec::ofNat(to, n := 64).add(w), BitVec::ofNat_pow_two(64)), BitVec::add_zero(64, BitVec::ofNat(to)))))))
+}
+
+theorem x86_short_lands(from: Nat, d: BitVec(8), to: Nat, lands: ShortForward(from, d, to) ∨ ShortBack(from, d, to)):
+    BitVec::ofNat(from + 2, n := 64).add(d.sign_extend(56)) = BitVec::ofNat(to)
+{
+    match lands {
+        Inl(ahead) => x86_lands_ahead(from, 2, d.sign_extend(56), to, ahead),
+        Inr(behind) => x86_lands_behind(from, 2, d.sign_extend(56), to, behind),
+    }
+}
+
+theorem x86_near_lands(from, size: Nat, d: BitVec(32), to: Nat, lands: JumpsForward(from, size, d, to) ∨ JumpsBack(from, size, d, to)):
+    BitVec::ofNat(from + size, n := 64).add(d.sign_extend(32)) = BitVec::ofNat(to)
+{
+    match lands {
+        Inl(ahead) => x86_lands_ahead(from, size, d.sign_extend(32), to, ahead),
+        Inr(behind) => x86_lands_behind(from, size, d.sign_extend(32), to, behind),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One rule an item.
+
+// A block item, given the instructions of x86isa_run that its bytes are.
+theorem x86_asm_runs_block<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name: Nat, instructions: List<Instruction>,
+    at: asm_back(p, k) = At(before, name, Block(instructions)),
+    block: List<X86Item<A, B, C, D, E>>, same: x86_block_bytes(block) = canonical_block_bytes(instructions),
+    pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    straight: X86BlockStraight(ops, block),
+    needs: (u: Nat → SqEflags) → (j: Nat) → (s: SqX86Machine<A, B, C, D, E>) → pre(s) → X86BlockNeeds(cpu, u, block, j, s),
+    gives: (u: Nat → SqEflags) → (j: Nat) → (s: SqX86Machine<A, B, C, D, E>) → pre(s) → post(x86_block_after(cpu, u, block, j, s))):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), prog_len(before) + block_length(instructions), pre, post)
+{
+    let code = assemble(fills, p, last);
+    let placed: X86Placed(code, prog_len(before), x86_block_bytes(block)) =
+        eq_subst_l(λ (bytes: List<BitVec(8)>) => X86Placed(code, prog_len(before), bytes), same,
+            x86_asm_placed(fills, p, last, fits, k, before, name, Block(instructions), at));
+    eq_subst_r(λ (n: Nat) => X86Runs(ops, cpu, code, origin, prog_len(before), prog_len(before) + n, pre, post),
+        trans(cong_fn(λ (bytes: List<BitVec(8)>) => bytes.len(), same), block_length_is(instructions)),
+        x86_runs_block(ops, cpu, code, origin, prog_len(before), block, pre, post, placed, straight, needs, gives))
+}
+
+// A short jump item.
+theorem x86_asm_runs_jump_short<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name, target: Nat,
+    at: asm_back(p, k) = At(before, name, JmpShort(target)), to: Nat,
+    lands: ShortForward(prog_len(before), asm_short_of(asm_labels(p), prog_len(before), JmpShort(target)), to) ∨
+           ShortBack(prog_len(before), asm_short_of(asm_labels(p), prog_len(before), JmpShort(target)), to),
+    pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    gives: (s: SqX86Machine<A, B, C, D, E>) → pre(s) →
+        post(x86_jump_after(2, asm_short_of(asm_labels(p), prog_len(before), JmpShort(target)).sign_extend(56), s))):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, pre, post)
+{
+    let d = asm_short_of(asm_labels(p), prog_len(before), JmpShort(target));
+    x86_runs_jump(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, x86_jmp8(d), pre, post,
+        x86_asm_placed(fills, p, last, fits, k, before, name, JmpShort(target), at), x86_short_lands(prog_len(before), d, to, lands), gives)
+}
+
+// A near jump item.
+theorem x86_asm_runs_jump_near<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name, target: Nat,
+    at: asm_back(p, k) = At(before, name, Jmp(target)), to: Nat,
+    lands: JumpsForward(prog_len(before), 5, asm_jump_of(asm_labels(p), prog_len(before), Jmp(target)), to) ∨
+           JumpsBack(prog_len(before), 5, asm_jump_of(asm_labels(p), prog_len(before), Jmp(target)), to),
+    pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    gives: (s: SqX86Machine<A, B, C, D, E>) → pre(s) →
+        post(x86_jump_after(5, asm_jump_of(asm_labels(p), prog_len(before), Jmp(target)).sign_extend(32), s))):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, pre, post)
+{
+    let d = asm_jump_of(asm_labels(p), prog_len(before), Jmp(target));
+    x86_runs_jump(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, x86_jmp32(d), pre, post,
+        x86_asm_placed(fills, p, last, fits, k, before, name, Jmp(target), at), x86_near_lands(prog_len(before), 5, d, to, lands), gives)
+}
+
+// A short branch item, and then a run for each outcome.
+theorem x86_asm_runs_branch_short<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name: Nat, cc: ConditionCode, target: Nat,
+    at: asm_back(p, k) = At(before, name, JccShort(cc, target)), goes_to, to: Nat,
+    lands: ShortForward(prog_len(before), asm_short_of(asm_labels(p), prog_len(before), JccShort(cc, target)), goes_to) ∨
+           ShortBack(prog_len(before), asm_short_of(asm_labels(p), prog_len(before), JccShort(cc, target)), goes_to),
+    pre, taken, fall, post: SqX86Machine<A, B, C, D, E> → Type,
+    on_true: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(x86_cc(cc), s.flags) = True →
+        taken(x86_jump_after(2, asm_short_of(asm_labels(p), prog_len(before), JccShort(cc, target)).sign_extend(56), s)),
+    on_false: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(x86_cc(cc), s.flags) = False → fall(x86_fall_after(2, s)),
+    yes: X86Runs(ops, cpu, assemble(fills, p, last), origin, goes_to, to, taken, post),
+    no: X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before) + 2, to, fall, post)):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, pre, post)
+{
+    let code = assemble(fills, p, last);
+    let d = asm_short_of(asm_labels(p), prog_len(before), JccShort(cc, target));
+    let placed: X86Placed(code, prog_len(before), x86_jcc8(x86_cc(cc), d).bytes) =
+        eq_subst_r(λ (bytes: List<BitVec(8)>) => X86Placed(code, prog_len(before), bytes), x86_short_jcc_bytes(cc, d),
+            x86_asm_placed(fills, p, last, fits, k, before, name, JccShort(cc, target), at));
+    x86_runs_branch(ops, cpu, code, origin, prog_len(before), goes_to, to, x86_jcc8(x86_cc(cc), d), pre, taken, fall, post,
+        placed, x86_short_lands(prog_len(before), d, goes_to, lands), on_true, on_false, yes, no)
+}
+
+// A near branch item.
+theorem x86_asm_runs_branch_near<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name: Nat, cc: ConditionCode, target: Nat,
+    at: asm_back(p, k) = At(before, name, Jcc(cc, target)), goes_to, to: Nat,
+    lands: JumpsForward(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, target)), goes_to) ∨
+           JumpsBack(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, target)), goes_to),
+    pre, taken, fall, post: SqX86Machine<A, B, C, D, E> → Type,
+    on_true: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(x86_cc(cc), s.flags) = True →
+        taken(x86_jump_after(6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, target)).sign_extend(32), s)),
+    on_false: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(x86_cc(cc), s.flags) = False → fall(x86_fall_after(6, s)),
+    yes: X86Runs(ops, cpu, assemble(fills, p, last), origin, goes_to, to, taken, post),
+    no: X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before) + 6, to, fall, post)):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), to, pre, post)
+{
+    let code = assemble(fills, p, last);
+    let d = asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, target));
+    let placed: X86Placed(code, prog_len(before), x86_jcc32(x86_cc(cc), d).bytes) =
+        eq_subst_r(λ (bytes: List<BitVec(8)>) => X86Placed(code, prog_len(before), bytes), x86_near_jcc_bytes(cc, d),
+            x86_asm_placed(fills, p, last, fits, k, before, name, Jcc(cc, target), at));
+    x86_runs_branch(ops, cpu, code, origin, prog_len(before), goes_to, to, x86_jcc32(x86_cc(cc), d), pre, taken, fall, post,
+        placed, x86_near_lands(prog_len(before), 6, d, goes_to, lands), on_true, on_false, yes, no)
+}

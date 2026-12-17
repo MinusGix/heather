@@ -447,11 +447,17 @@ add one time fewer, and TEST's auxiliary carry said to be clear.
 
 Not in it:
 
-1. The label assembler. The bytes of `Asm::Jcc`, `Jmp`, `JccShort` and
-   `JmpShort` have to be shown the new encoders' (as `x86isa_native` does
-   for the ALU instructions and the spills), `ConditionCode` its four
-   bits, and `X86Placed` and the landing equation derived from `assemble`'s
-   layout instead of computed for one program.
+1. ~~The label assembler.~~ In `x86isa_asm` (2026-12-17): an item of an
+   assembled `Prog` is a piece of the code at the layout's offset
+   (`x86_asm_placed`, a fact about lists, so it reads neither machine
+   model), the four jump items' bytes are the new encoders', and the
+   layout check's landing facts (`ShortForward`, `ShortBack`,
+   `JumpsForward`, `JumpsBack`) give the landing equation
+   (`x86_short_lands`, `x86_near_lands`), so the checks a compiler runs
+   today are used as they are. `pick_prog_runs` proves the branch program
+   written as a `Prog` with `TestRR`, `JccShort`, `AddRR`, `JmpShort`.
+   Not linked: `CallTo`, `Ret`, the spill items, `Load`/`Store`, `Hole`
+   and `Proved`.
 2. The rest of what C0 emits, as rules: `mov r, r`, `sub`, and the
    conditions a comparison leaves (`e` and `ne` after a TEST are the only
    ones stated).
@@ -503,3 +509,4 @@ loading) is not in Sequent's models.
 - 2026-12-17: The control-flow slice (section above), after Minus chose the direction: build jumps and branches on the generated model and move C0's control flow over first; keep the compilers' `Instruction` and `Prog`/`Asm` syntax, give it the generated model's meaning, delete only the hand-written semantics. New: `x86isa_jump` and `x86isa_flow`, jump and branch encoders for both displacement widths and all sixteen conditions, TEST, and `x86isa_flow_tests` with a branch program and a loop. Checked file by file from source and by `scripts/hol-import/run check x86`; bytes confirmed with GNU `as`; six negative controls refused.
 
     What it changed in the plan: one run notion with whole-state predicates stands where the hand-written model has a register layer and a stack layer, and the defined-flags bookkeeping has no counterpart, because every run is for every oracle. Two elaboration warts met on the way, neither filed: a record update inside a λ (`λ b => (s with { rip = … })`) needs its type written, and `λ t => False` with no expected type is the Boolean. Open after it: the list at the end of the section, of which item 1 (the label assembler) is next.
+- 2026-12-17: The label assembler is linked (`x86isa_asm`, item 1 of the control-flow slice's list): the compilers' `Prog` with its labels and `Instruction` blocks runs on the generated model through one rule an item, and the branch program of `x86isa_flow_tests` is proved again in that syntax (`pick_prog_runs`), its landings taken from `short_lands_forward`. One name clash to know: `A`, `B` and `E` are `ConditionCode` constructors, so a theorem that mentions a condition cannot use them for the storage types. Next for C0: rules for the rest of what `compile_stmt` emits (`mov r, r`, `mov r, imm64`, `sub`/`and`/`or`/`xor`, `imul`, `cmp` with `cmov`), then `compile_stmt` on the generated state, then `site_runs_c0_if_nz` and the loop restated over `X86Runs`. C0's modules downstream of `c0_asm` (`c0_func`, `c0_ir`, the K0.5 soundness chain) are stated over the hand-written `Site::Runs`, so the restated theorems sit beside the old ones until those move.

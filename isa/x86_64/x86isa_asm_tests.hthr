@@ -1,0 +1,90 @@
+// A program in the compilers' own syntax (`Prog`, `Instruction`, labels),
+// run on the generated x86-64 model with the rules of x86isa_asm.
+import logic;
+import bool;
+import bitvec;
+import list;
+import x86_64;
+import x86_64_layout;
+import x86_64_asm;
+import x86isa;
+import x86isa_regs;
+import x86isa_alu;
+import x86isa_flow;
+import x86isa_asm;
+import x86isa_flow_tests;
+
+// The branch of x86isa_flow_tests, as a compiler writes it: RAX gains RDX
+// if RBX is zero, and RCX if not. Label 1 is the else arm, label 2 the end.
+fn pick_prog() → Prog {
+    let tested = then(Start, Block([TestRR(Rbx, Rbx)]));
+    let branched = then(tested, JccShort(E, 1));
+    let added = then(branched, Block([AddRR(Rax, Rcx)]));
+    let jumped = then(added, JmpShort(2));
+    let other = At(jumped, 1, Block([AddRR(Rax, Rdx)]));
+    At(other, 2, Block([]))
+}
+
+// The assembler gives the thirteen bytes GNU `as` does.
+theorem pick_prog_bytes(): assemble(no_fills(), pick_prog(), Nil) = pick_code() { refl }
+
+// The layout check's two landings: the branch on the else arm, the jump on
+// the end.
+theorem pick_prog_else_lands(): ShortForward(3, asm_short_of(asm_labels(pick_prog()), 3, JccShort(E, 1)), 10) {
+    short_lands_forward(3, asm_short_of(asm_labels(pick_prog()), 3, JccShort(E, 1)), 10, refl)
+}
+
+theorem pick_prog_join_lands(): ShortForward(8, asm_short_of(asm_labels(pick_prog()), 8, JmpShort(2)), 13) {
+    short_lands_forward(8, asm_short_of(asm_labels(pick_prog()), 8, JmpShort(2)), 13, refl)
+}
+
+// The same theorem as `pick_runs`, about the assembled program, each piece
+// found by its label and each landing taken from the layout check. (The
+// storage types are not named `A` to `E` here: `E` is the condition.)
+theorem pick_prog_runs<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, regs: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, origin: BitVec(64), a, b, c, d: BitVec(64)):
+    X86Runs(ops, cpu, assemble(no_fills(), pick_prog(), Nil), origin, 0, 13,
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, 0) = a ∧ (sq_read_reg(ops, s, 3) = b ∧ (sq_read_reg(ops, s, 1) = c ∧ sq_read_reg(ops, s, 2) = d)),
+        λ (t: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, t, 0) = a.add((if b.eq_bit(0) { d } else { c }: BitVec(64))))
+{
+    let p = pick_prog();
+    let tested_at = then(Start, Block([TestRR(Rbx, Rbx)]));
+    let branched_at = then(tested_at, JccShort(E, 1));
+    let added_at = then(branched_at, Block([AddRR(Rax, Rcx)]));
+    let jumped_at = then(added_at, JmpShort(2));
+    let pre = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, 0) = a ∧ (sq_read_reg(ops, s, 3) = b ∧ (sq_read_reg(ops, s, 1) = c ∧ sq_read_reg(ops, s, 2) = d));
+    let tested = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = b.eq_bit(0) ∧ (sq_read_reg(ops, s, 0) = a ∧ (sq_read_reg(ops, s, 1) = c ∧ sq_read_reg(ops, s, 2) = d));
+    let zero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => b.eq_bit(0) = True ∧ (sq_read_reg(ops, s, 0) = a ∧ sq_read_reg(ops, s, 2) = d);
+    let nonzero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => b.eq_bit(0) = False ∧ (sq_read_reg(ops, s, 0) = a ∧ sq_read_reg(ops, s, 1) = c);
+    let post = λ (t: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, t, 0) = a.add((if b.eq_bit(0) { d } else { c }: BitVec(64)));
+    let test: X86Runs(ops, cpu, assemble(no_fills(), p, Nil), origin, 0, 3, pre, tested) =
+        x86_asm_runs_block(ops, cpu, origin, no_fills(), p, Nil, known, 5, Start, 0, [TestRR(Rbx, Rbx)], refl, pick_test(ops), refl, pre, tested,
+            ⟨x86_test_rr64_straight(ops, 3, 3), known⟩, λ u k s _ => ⟨refl, known⟩,
+            λ u k s h =>
+                ⟨trans(x86_test_self_zero(ops, u(k), 3, 3, s), cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), h.right.left)),
+                 ⟨h.left, ⟨h.right.right.left, h.right.right.right⟩⟩⟩);
+    let else_arm: X86Runs(ops, cpu, assemble(no_fills(), p, Nil), origin, 10, 13, zero, post) =
+        x86_asm_runs_block(ops, cpu, origin, no_fills(), p, Nil, known, 1, jumped_at, 1, [AddRR(Rax, Rdx)], refl, pick_else(ops), refl, zero, post,
+            ⟨x86_add_rr64_straight(ops, 0, 2), known⟩, λ u k s _ => ⟨refl, known⟩,
+            λ u k s h =>
+                trans(x86_add_rr64_dest(ops, regs, 3, 0, 2, s),
+                    trans(cong_fn(λ (x: BitVec(64)) => x.add(sq_read_reg(ops, s, 2)), h.right.left),
+                        trans(cong_fn(λ (y: BitVec(64)) => a.add(y), h.right.right),
+                            cong_fn(λ (z: Bool) => a.add((if z { d } else { c }: BitVec(64))), sym(h.left))))));
+    let then_arm: X86Runs(ops, cpu, assemble(no_fills(), p, Nil), origin, 5, 8, nonzero, post) =
+        x86_asm_runs_block(ops, cpu, origin, no_fills(), p, Nil, known, 3, branched_at, 0, [AddRR(Rax, Rcx)], refl, pick_then(ops), refl, nonzero, post,
+            ⟨x86_add_rr64_straight(ops, 0, 1), known⟩, λ u k s _ => ⟨refl, known⟩,
+            λ u k s h =>
+                trans(x86_add_rr64_dest(ops, regs, 3, 0, 1, s),
+                    trans(cong_fn(λ (x: BitVec(64)) => x.add(sq_read_reg(ops, s, 1)), h.right.left),
+                        trans(cong_fn(λ (y: BitVec(64)) => a.add(y), h.right.right),
+                            cong_fn(λ (z: Bool) => a.add((if z { d } else { c }: BitVec(64))), sym(h.left))))));
+    let join: X86Runs(ops, cpu, assemble(no_fills(), p, Nil), origin, 8, 13, post, post) =
+        x86_asm_runs_jump_short(ops, cpu, origin, no_fills(), p, Nil, known, 2, added_at, 0, 2, refl, 13, Inl(pick_prog_join_lands()), post, post, λ s h => h);
+    x86_runs_trans(ops, cpu, assemble(no_fills(), p, Nil), origin, 0, 3, 13, pre, tested, post, test,
+        x86_asm_runs_branch_short(ops, cpu, origin, no_fills(), p, Nil, known, 4, tested_at, 0, E, 1, refl, 10, 13, Inl(pick_prog_else_lands()),
+            tested, zero, nonzero, post,
+            λ s h goes => ⟨trans(sym(h.left), goes), ⟨h.right.left, h.right.right.right⟩⟩,
+            λ s h stays => ⟨trans(sym(h.left), stays), ⟨h.right.left, h.right.right.left⟩⟩,
+            else_arm,
+            x86_runs_trans(ops, cpu, assemble(no_fills(), p, Nil), origin, 5, 8, 13, nonzero, post, post, then_arm, join)))
+}
