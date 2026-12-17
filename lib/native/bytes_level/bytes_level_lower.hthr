@@ -374,15 +374,38 @@ fn HeapPre<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, saves: Nat, st
     λ (s: MachineState<M>) => (file.Represents(values, s.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, heap_in<M>(data, spans), d, s0, now, s)
 }
 
+// The register still holds a word. A later resize can also use the
+// upper bound guaranteed by the load instruction, even after a copy.
+fn File::loaded_unsigned(self file: File, destination: Gpr, output, width: Nat) → File {
+    file.write(destination, Some(Held(output, Word))).know(UnderBound(output, Nat::pow(2, width)))
+}
+
+theorem extended_fits(width, extra: Nat, x: BitVec(width)): x.zero_extend(extra).toNat() < Nat::pow(2, width) {
+    j(sym(BitVec::toNat_zero_extend(width, extra, x)), λ n _ => n < Nat::pow(2, width), BitVec::toNat_lt_pow(width, x))
+}
+
+theorem unsigned_load_leaves<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, saves: Nat, stack: Stack<M>(fetch, data), spans: Spans,
+    Mem: Heap → M → Type, values: Valuation(), d: Nat, s0: MachineState<M>, now: Heap, file: File, destination: Gpr, output, width: Nat,
+    x: BitVec(64), fits: x.toNat() < Nat::pow(2, width), apart: destination.apart(body_kept(saves)).IsTrue(),
+    s: MachineState<M>, flags: Flags, rip: BitVec(64), rep: file.Represents(values, s.gprs),
+    trailed: stack.TrailedBy(saves, spans, Mem, d, s0, now, s), named: values(64, output) = x):
+    file.loaded_unsigned(destination, output, width).Represents(values, write_gpr(destination, x, s.gprs)) ∧
+        stack.TrailedBy(saves, spans, Mem, d, s0, now, MachineState(write_gpr(destination, x, s.gprs), flags, rip, s.memory)) {
+    let after = written_leaves<M>(saves, stack, spans, Mem, values, d, s0, now, file, destination, output, Word, x,
+        apart, s, flags, rip, rep, trailed, named);
+    let bound = j(sym(named), λ v _ => v.toNat() < Nat::pow(2, width), fits);
+    ⟨⟨after.left.left, ⟨bound, after.left.right⟩⟩, after.right⟩
+}
+
 // A byte loaded: `MOVZX destination, byte [base]`.
 theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
     file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, output, place), heap, heap,
-        Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
+        Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.loaded_unsigned(destination, output, 8), placement, names)) {
     let load = ByteLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, Word)));
+    let out_file = file.loaded_unsigned(destination, output, 8);
     let facts = Loads(spans, values, heap, 1, output, place);
     ⟨prog.within_then(0, LoadByte(load)),
      λ within => site.moves_load_byte(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
@@ -400,7 +423,8 @@ theorem load_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
             let byte = byte_at(bytes, 0);
             Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
                 ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, byte.zero_extend(56),
+                 unsigned_load_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, 8, byte.zero_extend(56),
+                    extended_fits(8, 56, byte),
                     apart, s, s.flags, next_rip(s.rip, byte_load_bytes(load).len()), held.left.left, held.right,
                     j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
@@ -413,9 +437,9 @@ theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
     file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 2, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
+        Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.loaded_unsigned(destination, output, 16), placement, names)) {
     let load = HalfLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, Word)));
+    let out_file = file.loaded_unsigned(destination, output, 16);
     let facts = Loads(spans, values, heap, 2, output, place);
     ⟨prog.within_then(0, asm_half_load(load)),
      λ within => site.moves_half_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
@@ -432,7 +456,8 @@ theorem load_half_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
             let half = byte_at(bytes, 0).concat(byte_at(bytes, 1));
             Exists(half, ⟨j(sym(at), λ x _ => x.toNat() + 2 <= Nat::pow(2, 47), loan.below(loc, 2, got.left)),
                 ⟨j(sym(at), λ x _ => read_half(site.data, s.memory, x) = Some(half), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, half.zero_extend(48),
+                 unsigned_load_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, 16, half.zero_extend(48),
+                    extended_fits(16, 48, half),
                     apart, s, s.flags, next_rip(s.rip, half_load_bytes(load).len()), held.left.left, held.right,
                     j(word_of_two(bytes, heap.read_bytes_len(loc, 2, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
@@ -445,9 +470,9 @@ theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
     file: File, output, place: Nat, base, destination: Gpr, found: FoundAt(file, Held(place, Word), base),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 4, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.write(destination, Some(Held(output, Word))), placement, names)) {
+        Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.loaded_unsigned(destination, output, 32), placement, names)) {
     let load = DwordLoad(destination, base);
-    let out_file = file.write(destination, Some(Held(output, Word)));
+    let out_file = file.loaded_unsigned(destination, output, 32);
     let facts = Loads(spans, values, heap, 4, output, place);
     ⟨prog.within_then(0, asm_dword_load(load)),
      λ within => site.moves_dword_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
@@ -464,7 +489,8 @@ theorem load_dword_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
             let dword = imm32_from_bytes(byte_at(bytes, 0), byte_at(bytes, 1), byte_at(bytes, 2), byte_at(bytes, 3));
             Exists(dword, ⟨j(sym(at), λ x _ => x.toNat() + 4 <= Nat::pow(2, 47), loan.below(loc, 4, got.left)),
                 ⟨j(sym(at), λ x _ => read_dword(site.data, s.memory, x) = Some(dword), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, dword.zero_extend(32),
+                 unsigned_load_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, 32, dword.zero_extend(32),
+                    extended_fits(32, 32, dword),
                     apart, s, s.flags, next_rip(s.rip, dword_load_bytes(load).len()), held.left.left, held.right,
                     j(word_of_four(bytes, heap.read_bytes_len(loc, 4, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
@@ -581,9 +607,9 @@ theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program
     file: File, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times1),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, output, place), heap, heap,
-        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, Word))), placement, names)) {
+        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.loaded_unsigned(destination, output, 8), placement, names)) {
     let load = IndexedByteLoad(destination, addr.base, addr.index);
-    let out_file = file.write(destination, Some(Held(output, Word)));
+    let out_file = file.loaded_unsigned(destination, output, 8);
     let facts = Loads(spans, values, heap, 1, output, place);
     ⟨prog.within_then(0, asm_indexed_byte_load(load)),
      λ within => site.moves_indexed_byte_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
@@ -601,7 +627,8 @@ theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program
             let byte = byte_at(bytes, 0);
             Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
                 ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
-                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, Word, byte.zero_extend(56),
+                 unsigned_load_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, 8, byte.zero_extend(56),
+                    extended_fits(8, 56, byte),
                     apart, s, s.flags, next_rip(s.rip, 5), held.left.left, held.right,
                     j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, Word).Rep(values, x),
                         loads.proof.right.proof.right))⟩⟩)
@@ -1005,14 +1032,14 @@ fn MayEmitHeap<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.da
 
 // A load reads exactly one, two, four or eight bytes.
 fn emit_load(prog: Prog, file: File, output, place: Nat, destination, base: Gpr, bytes: Nat, later: List<Place>, names: Nat) → Option<Emitted> {
-    let out = λ (item: Asm) => Some(Emitted(At(prog, 0, item), file.write(destination, Some(Held(output, Word))), later, names));
+    let out = λ (item: Asm) (after: File) => Some(Emitted(At(prog, 0, item), after, later, names));
     match bytes.same(1) {
-        True => out(LoadByte(ByteLoad(destination, base))),
+        True => out(LoadByte(ByteLoad(destination, base)), file.loaded_unsigned(destination, output, 8)),
         False => match bytes.same(2) {
-            True => out(asm_half_load(HalfLoad(destination, base))),
+            True => out(asm_half_load(HalfLoad(destination, base)), file.loaded_unsigned(destination, output, 16)),
             False => match bytes.same(4) {
-                True => out(asm_dword_load(DwordLoad(destination, base))),
-                False => match bytes.same(8) { True => out(Load(WordLoad(destination, base))), False => None },
+                True => out(asm_dword_load(DwordLoad(destination, base)), file.loaded_unsigned(destination, output, 32)),
+                False => match bytes.same(8) { True => out(Load(WordLoad(destination, base)), file.write(destination, Some(Held(output, Word)))), False => None },
             },
         },
     }
@@ -1030,15 +1057,15 @@ theorem emit_load_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
         j(sym(bytes.same_sound(n, e)), λ k _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, k, output, place),
             heap, heap, out), emits);
     match one: bytes.same(1) {
-        True => at(1, one, Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), out_file, later, names),
+        True => at(1, one, Emitted(At(prog, 0, LoadByte(ByteLoad(destination, base))), file.loaded_unsigned(destination, output, 8), later, names),
             load_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                 found, apart, later, names, heap)),
         False => match two: bytes.same(2) {
-            True => at(2, two, Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), out_file, later, names),
+            True => at(2, two, Emitted(At(prog, 0, asm_half_load(HalfLoad(destination, base))), file.loaded_unsigned(destination, output, 16), later, names),
                 load_half_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                     found, apart, later, names, heap)),
             False => match four: bytes.same(4) {
-                True => at(4, four, Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), out_file, later, names),
+                True => at(4, four, Emitted(At(prog, 0, asm_dword_load(DwordLoad(destination, base))), file.loaded_unsigned(destination, output, 32), later, names),
                     load_dword_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, output, place, base, destination,
                         found, apart, later, names, heap)),
                 False => match eight: bytes.same(8) {
@@ -1147,7 +1174,7 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, output, place, bytes: Nat, p
                         Inl(_) => match file.indexed_byte_at(place) {
                             None => None,
                             Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
-                                file.write(destination, Some(Held(output, Word))), later, names)),
+                                file.loaded_unsigned(destination, output, 8), later, names)),
                         },
                     },
                     Inl(_) => match file.indexed_at(place) {
@@ -1180,7 +1207,7 @@ theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
                             Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
                                 Loads(spans, values, heap, n, output, place), heap, heap,
                                 Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
-                                    file.write(destination, Some(Held(output, Word))), later, names)),
+                                    file.loaded_unsigned(destination, output, 8), later, names)),
                                 load_indexed_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
                                     output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
                         },

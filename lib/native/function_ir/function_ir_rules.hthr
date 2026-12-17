@@ -169,11 +169,7 @@ rule theorem within_narrow(from: Nat, s: BitVec(from), small: from <= 16): s.res
 // narrow width: the two resizes are a move.
 rule theorem narrow_back(s: u64, from, high: Nat, small: s.within(0, high), fits: LtPow2(high, from)): s.resize(from).resize(64) = s {
     let below: (s.toNat() < Nat::pow(2, from)) = Nat::le_trans(Succ(s.toNat()), Succ(high), Nat::pow(2, from), small.right, fits.ok);
-    trans(BitVec::resize_eq_ofNat_toNat(from, 64, s.resize(from)),
-        trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64),
-                trans(cong_fn(λ (z: BitVec(from)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(64, from, s)),
-                    BitVec::toNat_ofNat(from, s.toNat(), below))),
-            BitVec::ofNat_toNat(64, s)))
+    BitVec::resize_round_trip_of_lt(64, from, s, below)
 }
 
 // Any word masked by a zero-extended `from`-bit word already fits in `from`

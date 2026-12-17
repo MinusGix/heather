@@ -307,6 +307,43 @@ theorem read_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stac
 
 theorem unheld_sys_refused(): lowers(Sys(Write(5, 1, 0, 2)), []) = False { refl }
 
+// Unsigned loads already clear the upper bits. Check the emitted size
+// including the resize, even when the load overwrites an address operand.
+fn resized_load(bytes, to: Nat) → Option<Nat> {
+    lowered(Leaf([Load(bytes, 2, 0), Compute(Resize(64, to, 3, 2))]), into([Rdi, Rdi])).map(λ (e: Emitted) => prog_len(e.prog))
+}
+
+theorem byte_already_narrow(): resized_load(1, 8) = Some(4) { refl }
+theorem half_already_narrow(): resized_load(2, 16) = Some(4) { refl }
+theorem dword_already_narrow(): resized_load(4, 32) = Some(3) { refl }
+theorem byte_fits_half(): resized_load(1, 16) = Some(4) { refl }
+
+theorem indexed_byte_already_narrow():
+    lowered(Leaf([Offset(2, 0, 1), Load(1, 3, 2), Compute(Resize(64, 8, 4, 3))]),
+        [Folded, Into(Rsi), Into(Rsi)]).map(λ (e: Emitted) => prog_len(e.prog)) = Some(5) { refl }
+
+// A different destination still needs a move. A copied word keeps the
+// original bound, but overwriting that register with another id loses it.
+theorem byte_changes_register():
+    lowered(Leaf([Load(1, 2, 0), Compute(Resize(64, 8, 3, 2)), Compute(Resize(8, 64, 4, 3))]),
+        into([Rax, Rcx, Rcx])).map(λ (e: Emitted) => prog_len(e.prog)) = Some(7) { refl }
+
+theorem copied_byte_already_narrow():
+    lowered(Leaf([Load(1, 2, 0), Compute(Move(64, 3, 2)), Compute(Resize(64, 8, 4, 3))]),
+        into([Rax, Rcx, Rcx])).map(λ (e: Emitted) => prog_len(e.prog)) = Some(7) { refl }
+
+theorem replaced_byte_needs_shifts():
+    lowered(Leaf([Load(1, 2, 0), Load(8, 3, 1), Compute(Resize(64, 8, 4, 3))]),
+        into([Rax, Rax, Rax])).map(λ (e: Emitted) => prog_len(e.prog)) = Some(15) { refl }
+
+theorem half_needs_byte_shifts(): resized_load(2, 8) = Some(12) { refl }
+theorem full_word_needs_byte_shifts(): resized_load(8, 8) = Some(11) { refl }
+
+// The bound is exclusive. A possible value of 256 requires truncation.
+theorem off_by_one_needs_shifts():
+    two_in().know(UnderBound(0, 257)).resize(64, 8, Rdi, 2, 0).map(λ (step: Lowered) => step.code) =
+        Some(settle_shifts(Rdi, 8)) { refl }
+
 // Folded shift and reference addition are equations, not machine
 // writes. The one memory instruction reads RSI before overwriting it.
 fn table_read(shift, bytes: Nat) → Body {

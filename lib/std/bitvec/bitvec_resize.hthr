@@ -534,6 +534,16 @@ theorem BitVec::resize_widened(n, m: Nat, fits: n <= m, a: BitVec(n), w: Nat): a
         sym(BitVec::resize_eq_ofNat_toNat(n, w, a))))
 }
 
+// In the other direction, a round trip needs a bound on the original value.
+theorem BitVec::resize_round_trip_of_lt(n, m: Nat, x: BitVec(n), fits: x.toNat() < Nat::pow(2, m)):
+    x.resize(m).resize(n) = x {
+    trans(BitVec::resize_eq_ofNat_toNat(m, n, x.resize(m)),
+        trans(cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := n),
+                trans(cong_fn(λ (z: BitVec(m)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(n, m, x)),
+                    BitVec::toNat_ofNat(m, x.toNat(), fits))),
+            BitVec::ofNat_toNat(n, x)))
+}
+
 theorem BitVec::resize_round_trip(n, m: Nat, fits: n <= m, a: BitVec(n)): a.resize(m).resize(n) = a {
     trans(BitVec::resize_widened(n, m, fits, a, n), BitVec::resize_self(n, a))
 }

@@ -4270,11 +4270,53 @@ theorem File::copy_low32_keeps<M>(self file: File, values: Valuation(), d: Gpr, 
     }
 }
 
+// Shared machine lowering. A bound on the input word can discharge the
+// high-bit clearing step. Retagging still places the word at its destination.
+fn File::narrow_word(self file: File, to: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
+    let fallback = at_width(32, to, to.eq_dec(32), file.copy_low32(destination, output, source),
+        file.narrowed(Word, to, destination, output, source));
+    match known_bound(file.known, source) {
+        None => fallback,
+        Some(b) => match b.leb(Nat::pow(2, to)) {
+            False => fallback,
+            True => file.retagged(Word, Narrow(to), destination, output, source),
+        },
+    }
+}
+
+theorem File::narrow_word_keeps<M>(self file: File, values: Valuation(), to: Nat, destination: Gpr,
+    output, source: Nat, high: to <= 64):
+    MayKeep<M>(values, file, Resized(values, 64, to, output, source), file.narrow_word(to, destination, output, source)) {
+    let fallback = at_width_keeps<M>(values, file, 32, to, λ w => Resized(values, 64, w, output, source), to.eq_dec(32),
+        file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source),
+        file.copy_low32_keeps<M>(values, destination, output, source),
+        file.narrowed_keeps<M>(values, Word, 64, to, destination, output, source, high,
+            λ holds => λ a (rep: values(64, source) = a) =>
+                j(rep, λ u _ => u.resize(to) = values(to, output), sym(holds))));
+    match found: known_bound(file.known, source) {
+        None => fallback,
+        Some(b) => match fits: b.leb(Nat::pow(2, to)) {
+            False => fallback,
+            True => keeps_given<M>(values, file, Reshapes(values, Word, Narrow(to), output, source, λ x => x),
+                Resized(values, 64, to, output, source), file.retagged(Word, Narrow(to), destination, output, source),
+                λ _ held resized => {
+                    let x = values(64, source);
+                    let below = Nat::le_trans(Succ(x.toNat()), b, Nat::pow(2, to),
+                        known_bound_holds(values, source, b, file.known, found, held.right), b.le_of_leb(Nat::pow(2, to), fits));
+                    λ a (rep: x = a) => trans(cong_fn(λ (v: BitVec(to)) => v.resize(64), resized),
+                        trans(BitVec::resize_round_trip_of_lt(64, to, x, below), rep))
+                },
+                file.retagged_keeps<M>(values, Reshapes(values, Word, Narrow(to), output, source, λ x => x),
+                    Word, Narrow(to), destination, output, source, λ same => same)),
+        },
+    }
+}
+
 // To a narrow width `to`, at most 64: from a word, from a bit, from a
 // narrower width and from a wider one.
 fn File::resize_to_narrow(self file: File, from, to: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
     at_width(64, from, from.eq_dec(64),
-        at_width(32, to, to.eq_dec(32), file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source)),
+        file.narrow_word(to, destination, output, source),
         at_width(1, from, from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
@@ -4290,19 +4332,14 @@ theorem File::resize_to_narrow_keeps<M>(self file: File, values: Valuation(), fr
 {
     let widened = λ (c: BitVec(to)) => c.resize(64);
     at_width_keeps<M>(values, file, 64, from, λ w => Resized(values, w, to, output, source), from.eq_dec(64),
-        at_width(32, to, to.eq_dec(32), file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source)),
+        file.narrow_word(to, destination, output, source),
         at_width(1, from, from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
             when_fits(from, to, from.le_dec(to),
                 file.retagged(Narrow(from), Narrow(to), destination, output, source),
                 file.narrowed(Narrow(from), to, destination, output, source))),
-        at_width_keeps<M>(values, file, 32, to, λ w => Resized(values, 64, w, output, source), to.eq_dec(32),
-            file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source),
-            file.copy_low32_keeps<M>(values, destination, output, source),
-            file.narrowed_keeps<M>(values, Word, 64, to, destination, output, source, high,
-                λ holds => λ a (rep: values(64, source) = a) =>
-                    j(rep, λ u _ => u.resize(to) = values(to, output), sym(holds)))),
+        file.narrow_word_keeps<M>(values, to, destination, output, source, high),
         at_width_keeps<M>(values, file, 1, from, λ w => Resized(values, w, to, output, source), from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
