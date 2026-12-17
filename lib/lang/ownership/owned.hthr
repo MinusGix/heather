@@ -6914,8 +6914,8 @@ fn REnv::holder(self e: REnv, i: Nat) → Var {
 // - `RFold(exits, multi, nc, ns)`: a `for` step's answer over a list (§5.2):
 //   the next state (or, with `exits`, `ForStep::Next`/`Break` of one), which
 //   goes round with the index one on, or answers as `RLoop`'s state does.
-//   The loop takes `nc` captures, the list, `ns` state words or buffers,
-//   and the index.
+//   The loop takes `nc` captures (including a range's optional start), the
+//   list or range length, `ns` state words or buffers, and the index.
 // A `ForStep<S, R>`'s two type arguments (`s_ty`, `r_ty`).
 record ForStepTy { s_ty: Handle, r_ty: Handle }
 
@@ -7029,7 +7029,7 @@ fn ret_spec_of(reprs: Reprs, tbl: List<TypeEntry>, r_ty: Handle) → Tac<RetSpec
 inductive RetConv {
     RSurface(n_writes: Nat, has_res: Bool, res_parts: List<Shape>, wgroups: List<List<Nat>>, hidden: List<Nat>),
     RLoop(multi: Bool, ret: Option<RetSpec>, svars: List<Var>, splain: List<Bool>),
-    RFold(exits: Bool, multi: Bool, nc: Nat, ns: Nat, ret: Option<RetSpec>, svars: List<Var>, splain: List<Bool>),
+    RFold(exits: Bool, multi: Bool, nc: Nat, ns: Nat, iw: Width, ret: Option<RetSpec>, svars: List<Var>, splain: List<Bool>),
     // A return tuple's components, as `TuplePlan` lays them out.
     RTuple(plan: TuplePlan, hidden: List<Nat>),
 }
@@ -7466,7 +7466,7 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
                 }
             },
         },
-        RFold(exits, multi, nc, ns, oret, svars, splain) => {
+        RFold(exits, multi, nc, ns, iw, oret, svars, splain) => {
             let lf <- fold_leaf(exits, h);
             match lf {
                 FLReturn(rh) => match oret {
@@ -7485,7 +7485,7 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
                     let vals <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(st), False => pure([st]) };
                     let rm <- reflect_flat_list(go, e, vals);
                     // The index one on, then round again.
-                    let e3 = rm.env.emit(Stmt::Lit(WBits(64), 1), u64_s()).emit(Stmt::Op(PAdd, Arg(nc + 1 + ns), Loc(0)), u64_s());
+                    let e3 = rm.env.emit(Stmt::Lit(iw, 1), SWord(iw)).emit(Stmt::Op(PAdd, Arg(nc + 1 + ns), Loc(0)), SWord(iw));
                     let jargs = nat_range(nc + 1).map(λ k => Arg(k)) ++ rm.vars.map(λ v => v.shift(2)) ++ [Loc(0)];
                     pure(ReflectedBody(e3.close(Jump(jargs)), e3.callees, e3.tbl, Nil, Nil, Nil, Nil))
                 },
@@ -10150,6 +10150,35 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
     loop_seen_or(e, h, λ e0 => reflect_steps_once(go, e0, args))
 }
 
+// A Nat range reaches the fold as a call to List::range(n) or
+// List::range_from(a, n). Carry its length and optional start directly:
+// the element at i < n is i or a + i, all in unbounded Nat arithmetic.
+// Recognize the library declarations by identity, even under shadowing.
+record FoldSource { args: List<Handle>, params: List<body::Param>, index: Width }
+
+fn fold_source(xs: Handle, sh: Shape) → Tac<FoldSource> {
+    let seq = FoldSource([xs], [body::Param(sh, ByRead)], WBits(64));
+    let v <- view(xs);
+    match v {
+        HGlobal(g, gn, args) => {
+            let bn = base_name(gn);
+            let from = str_same(bn, "range_from") && args.len().same(2);
+            match from || (str_same(bn, "range") && args.len().same(1)) {
+                False => pure(seq),
+                True => {
+                    let found <- lookup(match from { True => name_of(List::range_from), False => name_of(List::range) });
+                    let same = match found { Accepted(r) => r.id.same(g.id), Refused(_) => False };
+                    pure(match same {
+                        False => seq,
+                        True => FoldSource(args, args.map(λ _ => body::Param(nat_s(), ByTake)), WNat),
+                    })
+                },
+            }
+        },
+        _ => pure(seq),
+    }
+}
+
 // The loop of a `for x in xs`: a function of the program taking the step's
 // captures, the list (read), the state (words, and buffers written in
 // place) and an index word added last. Its body tests `i < xs.len()`,
@@ -10190,7 +10219,6 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                     let ofn <- open_params_spec_flat(False, cap_names, cap_ms, match poly { True => call_args.take(nc_ms), False => Nil }, Nil, cap_fmask, bh, Nil, Nil, e.reprs, e.tbl, Nil, Nil, Nil, Nil, Nil, False);
                     let o_st <- open(ofn.body, "s").or_fail("`owned`: a `for` step without its state: ");
                     let o_el <- open(o_st.body, "x").or_fail("`owned`: a `for` step without its element: ");
-                    let nc = ofn.args.len();
                     let cap_args = keep_args(ofn.keep, raw_cap_args);
                     let txs <- infer(Hd(fc.xs)).or_fail("`owned`: a `for`'s list: ");
                     let oxs <- intern_ty(8, e.reprs, ofn.tbl, txs);
@@ -10224,6 +10252,9 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                     let st_flat = multi || groups_has_parts(es.groups);
                                     let st_pgroups: List<OutGroup> = match multi { True => es.groups, False => Nil };
                                     let ns = shs.len();
+                                    let src <- fold_source(fc.xs, ix.shape);
+                                    let iw = src.index;
+                                    let nc = ofn.args.len() + src.args.len() - 1;
                                     let svars = nat_range(ns).map(λ k => Arg(nc + 1 + k));
                                     let st_args: List<BLocal> = match st_flat { True => shs.map(λ sh => BLocal(None, sh)), False => [BLocal(Some(o_st.local.ref.id), si.shape)] };
                                     let st_alias: List<Alias> = match st_flat {
@@ -10232,36 +10263,48 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                     };
                                     let alias = st_alias ++ ofn.alias;
                                     let i_ix = nc + 1 + ns;
-                                    let largs = ofn.args ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
+                                    let bind_i = match iw { WNat => src.args.len().same(1), WBits(_) => False };
+                                    let i_id: Option<Nat> = match bind_i { True => Some(o_el.local.ref.id), False => None };
+                                    let largs = ofn.args ++ src.params.map(λ (p: body::Param) => BLocal(None, p.code)) ++ st_args ++ [BLocal(i_id, SWord(iw))];
                                     let idx = 1 + e.callees.len();
                                     let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub, Nil, Nil, e.reprs, e.cache, e.unfolding);
                                     let opk = packed_of(tbl, ix.shape);
-                                    let e1 = match opk {
-                                        Some(pk) => packed_count(lenv, Arg(nc), pk, WBits(64)),
-                                        None => lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s()),
-                                    };
-                                    let e2 = match opk {
-                                        Some(pk) => {
-                                            let rv_el = packed_read(e1.with_items(Nil), Arg(nc), Arg(i_ix), WBits(64), pk);
-                                            let nl_el = rv_el.env.locs.len();
-                                            let el_bind = LetBind(o_el.local.ref.id, Nil, avar_of(rv_el.var, nl_el), rv_el.shape, None, rv_el.parts.map(λ v => avar_of(v, nl_el)), rv_el.pshapes, Nil, None);
-                                            rv_el.env.with_lets(Cons(el_bind, rv_el.env.lets))
+                                    let limit = match iw { WNat => Arg(nc), WBits(_) => Loc(0) };
+                                    let e1: REnv = match iw {
+                                        WNat => lenv,
+                                        WBits(_) => match opk {
+                                            Some(pk) => packed_count(lenv, Arg(nc), pk, WBits(64)),
+                                            None => lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s()),
                                         },
-                                        None => match rec_seq_of(tbl, ix.shape) {
-                                            Some(rs) => {
-                                                let rv_el = rec_seq_read(e1.with_items(Nil), Arg(nc), Atom::Var(i_ix), rs);
+                                    };
+                                    let e2: REnv = match iw {
+                                        WNat => match bind_i {
+                                            True => e1,
+                                            False => e1.emit_as(Stmt::Op(PAdd, Arg(nc - 1), Arg(i_ix)), nat_s(), o_el.local.ref.id),
+                                        },
+                                        WBits(_) => match opk {
+                                            Some(pk) => {
+                                                let rv_el = packed_read(e1.with_items(Nil), Arg(nc), Arg(i_ix), WBits(64), pk);
                                                 let nl_el = rv_el.env.locs.len();
                                                 let el_bind = LetBind(o_el.local.ref.id, Nil, avar_of(rv_el.var, nl_el), rv_el.shape, None, rv_el.parts.map(λ v => avar_of(v, nl_el)), rv_el.pshapes, Nil, None);
                                                 rv_el.env.with_lets(Cons(el_bind, rv_el.env.lets))
                                             },
-                                            None => {
-                                                let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
-                                                e1.with_items(Nil).emit_as(rd, eli.shape, o_el.local.ref.id)
+                                            None => match rec_seq_of(tbl, ix.shape) {
+                                                Some(rs) => {
+                                                    let rv_el = rec_seq_read(e1.with_items(Nil), Arg(nc), Atom::Var(i_ix), rs);
+                                                    let nl_el = rv_el.env.locs.len();
+                                                    let el_bind = LetBind(o_el.local.ref.id, Nil, avar_of(rv_el.var, nl_el), rv_el.shape, None, rv_el.parts.map(λ v => avar_of(v, nl_el)), rv_el.pshapes, Nil, None);
+                                                    rv_el.env.with_lets(Cons(el_bind, rv_el.env.lets))
+                                                },
+                                                None => {
+                                                    let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
+                                                    e1.with_items(Nil).emit_as(rd, eli.shape, o_el.local.ref.id)
+                                                },
                                             },
                                         },
                                     };
                                     let pl0 = shs.map(λ sh => shape_is_plain(tbl, sh));
-                                    let yb <- reflect_body_with(go, fuel, e2, RFold(fc.exits, multi, nc, ns, oret, svars, pl0), o_el.body);
+                                    let yb <- reflect_body_with(go, fuel, e2, RFold(fc.exits, multi, nc, ns, iw, oret, svars, pl0), o_el.body);
                                     let pl = shs.map(λ sh => shape_is_plain(yb.tbl, sh));
                                     let done <- match oret as λ _ => Tac<Body> {
                                         None => pure(Ret(pick_by(svars, pl, True) ++ pick_by(svars, pl, False))),
@@ -10272,10 +10315,10 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                             pure(dm.env.close(Ret(Cons(Loc(0).shift(d_tag), dm.vars ++ pick_by(svars, pl, True) ++ pick_by(svars, pl, False)))))
                                         },
                                     };
-                                    let lbody = e1.with_callees(yb.callees).with_tbl(yb.tbl).close(Join(TLt(Arg(i_ix), Loc(0)), yb.body, done, done));
-                                    let ps = ofn.params ++ [body::Param(ix.shape, ByRead)]
+                                    let lbody = e1.with_callees(yb.callees).with_tbl(yb.tbl).close(Join(TLt(Arg(i_ix), limit), yb.body, done, done));
+                                    let ps = ofn.params ++ src.params
                                         ++ shs.map(λ sh => body::Param(sh, match shape_is_plain(yb.tbl, sh) { True => ByTake, False => ByWrite }))
-                                        ++ [body::Param(u64_s(), ByTake)];
+                                        ++ [body::Param(SWord(iw), ByTake)];
                                     let sres = match oret {
                                         None => pick_by(shs, pl, True).map(λ sh => Result(sh, OFresh)),
                                         Some(rs) => Cons(Result(u64_s(), OFresh),
@@ -10283,8 +10326,8 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                     };
                                     let sig = Sig(ps, sres);
                                     let cs1 = yb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), hash_to_colons(step_n.chars), Nil, False, UOwn));
-                                    let ra <- reflect_flat_list(go, e.with_callees(cs1).with_tbl(yb.tbl), cap_args ++ [fc.xs] ++ inits);
-                                    let e3 = ra.env.emit(Stmt::Lit(WBits(64), 0), u64_s());
+                                    let ra <- reflect_flat_list(go, e.with_callees(cs1).with_tbl(yb.tbl), cap_args ++ src.args ++ inits);
+                                    let e3 = ra.env.emit(Stmt::Lit(iw, 0), SWord(iw));
                                     let co = emit_call(e3, idx, sig, ra.vars.map(λ v => v.shift(1)) ++ [Loc(0)]);
                                     match oret {
                                         None => {

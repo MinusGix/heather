@@ -1464,6 +1464,15 @@ reading is refused, so a loop whose counter is unused (`for _ in 0..64`,
 the lifted loop's bound, step, and measure. A refusal at both reports the
 primary reading with the fallback reading's reason beside it.
 
+For an `owned fn` whose body needs a `Nat` index, the source fold over
+`List::range(n)` or `List::range_from(a, n)` reflects to a counted loop in
+the level-2 interpreter. The loop keeps the bound and index at `WNat` and
+passes `i` or `a + i` to the step for `i < n`. The generator checks the
+identity of the range function, so a user-defined `range` keeps its own
+meaning. The [range tests](../../lib/_tests/lang/ownership/owned_range_tests.hthr)
+check source results, ownership and interpreter results. Native lowering
+still requires a machine-word counter.
+
 ### 21.2 An element at a word
 
 `xs[i]` whose index infers at a type that is not `Fin` is the
