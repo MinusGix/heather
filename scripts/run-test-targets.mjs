@@ -1099,6 +1099,10 @@ async function startSuiteDaemon(heather, config, simCpus, onFailure) {
       ...(simCpus !== null && !process.env.HEATHER_MODULE_WORKERS
         ? { HEATHER_MODULE_WORKERS: String(Math.min(simCpus, 8)) }
         : {}),
+      // The library gate opens sealed proofs on separately sized stacks.
+      // Under RLIMIT_AS, retained arenas can leave no space for that stack
+      // even with several GiB of RSS headroom. Honor allocator overrides.
+      MIMALLOC_ARENA_RESERVE: process.env.MIMALLOC_ARENA_RESERVE ?? "0",
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
     stdio: ["ignore", "ignore", "inherit"],
