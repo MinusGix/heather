@@ -659,13 +659,13 @@ rules for replay. Plans still refer to entries by position.
   checks the actual entries. This direction of reasoning differs from
   `decided_among`, which uses operand facts to determine the result bit.
 
-  For new work, put [branch implications](optimizer-design.md#contextual-reasoning-and-effects)
-  in bytes-level search and replay. Index proved implications by tested
-  operator and taken bit. A true AND implies both inputs. A true OR
-  leaves them individually unknown unless a further premise decides one.
-  The existing `testing()` table illustrates how to identify a tested
-  premise. The bytes-level checker still needs its own proof that each
-  conclusion holds in the selected arm.
+  [Bytes-level branch hypotheses](optimizer-design.md#contextual-reasoning-and-effects)
+  use a checked truth table for one-bit AND, OR and XOR. An input is
+  forced if the other value cannot produce the observed output under
+  the current hypotheses. `Known::when_holds` justifies the extended
+  context. Search can read each consequence as a bit fact. For
+  implications beyond these operators, the `testing()` table illustrates
+  how to index registered theorems by a tested premise.
 
 - **A pattern keeps literals, and `Succ` of a rule's number.** A slot is
   `Exactly(n)` for a literal, so a node of another width or a bit of the

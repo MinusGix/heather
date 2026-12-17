@@ -2402,9 +2402,9 @@ theorem through_holds(blocks: Blocks, instrs: List<Instr>): (k: Known) → (a, a
 // the id of the condition. Both source equations must still hold.
 record LiteralTest { id: Nat, other: Nat, value: Nat }
 
-fn latest_test(facts: List<Node>) → Option<LiteralTest> {
-    match facts {
-        Cons(Equal(_, _, id, other), _) => const_of(facts, other).map(λ c => LiteralTest(id, other, c.value)),
+fn literal_test(facts: List<Node>, bit: Nat) → Option<LiteralTest> {
+    match rel_defining_cmp(facts, bit) {
+        Some(Equal(_, _, id, other)) => const_of(facts, other).map(λ c => LiteralTest(id, other, c.value)),
         _ => None,
     }
 }
@@ -2416,7 +2416,7 @@ record ArmFacts(k: Known, condition: Nat, taken: Bool) {
 
 fn Known::arm(self k: Known, bit: Nat, taken: Bool) → ArmFacts(k, bit, taken) {
     let plain: ArmFacts(k, bit, taken) = ArmFacts(k.facts, λ c h _ => h.left);
-    match latest_test(k.facts) {
+    match literal_test(k.facts, bit) {
         None => plain,
         Some(t) => {
             let test = Equal(64, bit, t.id, t.other);
@@ -2439,15 +2439,15 @@ fn Known::arm(self k: Known, bit: Nat, taken: Bool) → ArmFacts(k, bit, taken) 
     }
 }
 
-fn Known::when(self k: Known, condition: Nat, taken: Bool) → Known {
+fn Known::assume_bit(self k: Known, condition: Nat, taken: Bool) → Known {
     let discharged = guards_discharge(k.facts, k.guards, condition, taken);
     let base_rels = rels_merge(discharged, k.rels);
     Known(facts_trim(Cons(bit_fact(condition, taken), k.arm(condition, taken).facts)),
         k.stored, k.guards, when_rels(k.facts, base_rels, condition, taken))
 }
 
-theorem Known::when_holds(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken):
-    k.when(condition, taken).Holds(c) {
+theorem Known::assume_bit_holds(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken):
+    k.assume_bit(condition, taken).Holds(c) {
     let a = k.arm(condition, taken);
     let ws = c.locals.words;
     let h_dis = guards_discharge_holds(ws, k.facts, k.guards, condition, taken, held.left, held.right.right.left, bit);
@@ -2481,6 +2481,155 @@ theorem Known::bit_head(self k: Known, condition: Nat, taken: Bool, c: Config, h
             False => λ _ no => absurd(no),
         })(refl),
     })(refl, known)
+}
+
+// Hypotheses are about the current values of ids. Keep them in the
+// ordinary fact context so writes invalidate them and joins intersect them.
+record BitHypothesis { id: Nat, value: Bool }
+
+fn BitsHold(ws: Valuation(), pending: List<BitHypothesis>) → Type {
+    match pending {
+        Nil => True,
+        Cons(h, rest) => ws(1, h.id).head_bit() = h.value ∧ BitsHold(ws, rest),
+    }
+}
+
+// Project a binary truth table onto one input. The other input can be
+// fixed by the context. Otherwise allow both of its possible values.
+fn Known::possible(self k: Known, other: Nat, test: Bool → Bool) → Bool {
+    match k.bit(other) {
+        Some(y) => test(y),
+        None => test(False) || test(True),
+    }
+}
+
+theorem Known::possible_holds(self k: Known, other: Nat, test: Bool → Bool, c: Config, held: k.Holds(c),
+    ok: test(c.locals.words(1, other).head_bit()) = True): k.possible(other, test) = True {
+    match found: k.bit(other) {
+        Some(y) => trans(sym(cong_fn(test, k.bit_head(other, y, c, held, found))), ok),
+        None => (match c.locals.words(1, other).head_bit() as λ b => test(b) = True → (test(False) || test(True)) = True {
+            False => λ h => Bool::or_true_iff(test(False), test(True)).mpr(Inl(h)),
+            True => λ h => Bool::or_true_iff(test(False), test(True)).mpr(Inr(h)),
+        })(ok),
+    }
+}
+
+// A missing row rules out its input. If both rows are possible the
+// branch alone cannot decide the bit.
+fn forced_input(id: Nat, possible: Bool → Bool, rest: List<BitHypothesis>) → List<BitHypothesis> {
+    match possible(False) {
+        False => Cons(BitHypothesis(id, True), rest),
+        True => match possible(True) { False => Cons(BitHypothesis(id, False), rest), True => rest },
+    }
+}
+
+theorem forced_input_holds(ws: Valuation(), id: Nat, possible: Bool → Bool, rest: List<BitHypothesis>,
+    ok: possible(ws(1, id).head_bit()) = True, tail: BitsHold(ws, rest)):
+    BitsHold(ws, forced_input(id, possible, rest)) {
+    match no: possible(False) {
+        False => ⟨(match ws(1, id).head_bit() as λ b => possible(b) = True → b = True {
+            False => λ h => absurd(trans(sym(no), h)), True => λ _ => refl,
+        })(ok), tail⟩,
+        True => match yes: possible(True) {
+            True => tail,
+            False => ⟨(match ws(1, id).head_bit() as λ b => possible(b) = True → b = False {
+                False => λ _ => refl, True => λ h => absurd(trans(sym(yes), h)),
+            })(ok), tail⟩,
+        },
+    }
+}
+
+// Recognition proposes the operands. Check the full equation at width
+// one, including its output id, before using its truth table.
+record BitGate(k: Known, out: Nat) {
+    left: Nat,
+    right: Nat,
+    op: Bool → Bool → Bool,
+    valid: (c: Config) → k.Holds(c) → c.locals.words(1, out).head_bit() =
+        op(c.locals.words(1, left).head_bit(), c.locals.words(1, right).head_bit()),
+}
+
+fn Known::gate(self k: Known, out: Nat) → Option<BitGate(k, out)> {
+    let head = λ (x: BitVec(1)) => x.head_bit();
+    match rel_defining(k.facts, out) {
+        Some(BitAnd(_, _, a, b)) => match ok: nodes_have(k.facts, BitAnd(1, out, a, b)) {
+            False => None,
+            True => Some(BitGate(a, b, Bool::and, λ c h => cong_fn(head,
+                nodes_have_holds(c.locals.words, BitAnd(1, out, a, b), k.facts, h.left, ok)))),
+        },
+        Some(BitOr(_, _, a, b)) => match ok: nodes_have(k.facts, BitOr(1, out, a, b)) {
+            False => None,
+            True => Some(BitGate(a, b, Bool::or, λ c h => cong_fn(head,
+                nodes_have_holds(c.locals.words, BitOr(1, out, a, b), k.facts, h.left, ok)))),
+        },
+        Some(BitXor(_, _, a, b)) => match ok: nodes_have(k.facts, BitXor(1, out, a, b)) {
+            False => None,
+            True => Some(BitGate(a, b, Bool::xor, λ c h => cong_fn(head,
+                nodes_have_holds(c.locals.words, BitXor(1, out, a, b), k.facts, h.left, ok)))),
+        },
+        _ => None,
+    }
+}
+
+fn Known::inputs(self k: Known, out: Nat, taken: Bool, rest: List<BitHypothesis>) → List<BitHypothesis> {
+    match k.gate(out) {
+        None => rest,
+        Some(g) => forced_input(g.left, λ x => k.possible(g.right, λ y => g.op(x, y).same(taken)),
+            forced_input(g.right, λ y => k.possible(g.left, λ x => g.op(x, y).same(taken)), rest)),
+    }
+}
+
+theorem Known::inputs_hold(self k: Known, out: Nat, taken: Bool, rest: List<BitHypothesis>, c: Config, held: k.Holds(c),
+    bit: c.locals.words(1, out).head_bit() = taken, tail: BitsHold(c.locals.words, rest)):
+    BitsHold(c.locals.words, k.inputs(out, taken, rest)) {
+    let ws = c.locals.words;
+    match k.gate(out) {
+        None => tail,
+        Some(g) => {
+            let test = λ (x: Bool) (y: Bool) => g.op(x, y).same(taken);
+            let ok = j(sym(trans(sym(g.valid(c, held)), bit)), λ b _ => b.same(taken) = True, taken.same_self());
+            forced_input_holds(ws, g.left, λ x => k.possible(g.right, test(x)),
+                forced_input(g.right, λ y => k.possible(g.left, λ x => test(x, y)), rest),
+                k.possible_holds(g.right, test(ws(1, g.left).head_bit()), c, held, ok),
+                forced_input_holds(ws, g.right, λ y => k.possible(g.left, λ x => test(x, y)), rest,
+                    k.possible_holds(g.left, λ x => test(x, ws(1, g.right).head_bit()), c, held, ok), tail))
+        },
+    }
+}
+
+// Bound the total work, including repeated inputs in a shared expression.
+// Exhaustion merely leaves some consequences undiscovered.
+fn Known::introduce(self k: Known, fuel: Nat, pending: List<BitHypothesis>) → Known {
+    match fuel {
+        Zero => k,
+        Succ(more) => match pending {
+            Nil => k,
+            Cons(h, rest) => k.assume_bit(h.id, h.value).introduce(more, k.inputs(h.id, h.value, rest)),
+        },
+    }
+}
+
+theorem Known::introduce_holds(self k: Known, fuel: Nat, pending: List<BitHypothesis>, c: Config,
+    held: k.Holds(c), bits: BitsHold(c.locals.words, pending)): k.introduce(fuel, pending).Holds(c) {
+    match fuel {
+        Zero => held,
+        Succ(more) => match pending {
+            Nil => held,
+            Cons(h, rest) => k.assume_bit(h.id, h.value).introduce_holds(more, k.inputs(h.id, h.value, rest), c,
+                k.assume_bit_holds(h.id, h.value, c, held, bits.left),
+                k.inputs_hold(h.id, h.value, rest, c, held, bits.left, bits.right)),
+        },
+    }
+}
+
+// Cap the whole traversal at the fact retention window, not per operand.
+fn Known::when(self k: Known, condition: Nat, taken: Bool) → Known {
+    k.introduce(facts_kept(), [BitHypothesis(condition, taken)])
+}
+
+theorem Known::when_holds(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken):
+    k.when(condition, taken).Holds(c) {
+    k.introduce_holds(facts_kept(), [BitHypothesis(condition, taken)], c, held, ⟨bit, trivial⟩)
 }
 
 // A branch can be erased only if the original run takes the chosen arm.
@@ -4765,14 +4914,16 @@ theorem Known::induct_after_holds(self k: Known, instr: Instr, blocks: Blocks, a
     }
 }
 
-fn Known::induct_when(self k: Known, condition: Nat, taken: Bool) → Known {
+// Loop induction discards store and guard history. Keep the inexpensive
+// direct transfer for the common case of a comparison at a loop edge.
+fn Known::induct_bit(self k: Known, condition: Nat, taken: Bool) → Known {
     match k {
         Known(kf, _, _, kr) => Known(facts_trim(Cons(bit_fact(condition, taken), kf)), None, Nil, when_rels(kf, kr, condition, taken)),
     }
 }
 
-theorem Known::induct_when_holds(self k: Known, condition: Nat, taken: Bool, c: Config,
-    held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken): k.induct_when(condition, taken).Holds(c) {
+theorem Known::induct_bit_holds(self k: Known, condition: Nat, taken: Bool, c: Config,
+    held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken): k.induct_bit(condition, taken).Holds(c) {
     match k {
         Known(kf, _, _, kr) => {
             let ws = c.locals.words;
@@ -4780,6 +4931,16 @@ theorem Known::induct_when_holds(self k: Known, condition: Nat, taken: Bool, c: 
              ⟨trivial, ⟨trivial, when_rels_holds(ws, kf, kr, condition, taken, held.left, held.right.right.right, bit)⟩⟩⟩
         },
     }
+}
+
+fn Known::induct_when(self k: Known, condition: Nat, taken: Bool) → Known {
+    k.induct_bit(condition, taken).introduce(facts_kept(), k.inputs(condition, taken, []))
+}
+
+theorem Known::induct_when_holds(self k: Known, condition: Nat, taken: Bool, c: Config,
+    held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken): k.induct_when(condition, taken).Holds(c) {
+    k.induct_bit(condition, taken).introduce_holds(facts_kept(), k.inputs(condition, taken, []), c,
+        k.induct_bit_holds(condition, taken, c, held, bit), k.inputs_hold(condition, taken, [], c, held, bit, trivial))
 }
 
 fn Known::induct_meet(self a: Known, b: Known) → Known {

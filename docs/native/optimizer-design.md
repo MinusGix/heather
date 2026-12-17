@@ -16,7 +16,7 @@ owned post-replay list alone cannot change `scan_token.s`.
 |---|---|---|
 | `native x86` (`compile-x86`), including `scan_token` | Reflection to FunctionIR. For optimized span programs the driver proposes inlining, copy propagation, dead-node removal, rule replay and guarded alternatives. It prunes unreachable bodies while retaining the public roots, then translates to `bytes_level`. | [Runtime driver](../../crates/cli/src/native/verified.rs) (`optimize`), [searches](../../lib/native/function_ir/function_ir_optimize.hthr), [translation](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr) |
 | `native owned` (`compile-owned`), including `lex_numeral` | [Source inlining](../../lib/lang/ownership/owned.hthr), checking, placement, then bytes-level optimization. On the optimized non-allocating path this includes leaf merging, registered loop and word passes, versioning, replay and post-replay stages. | [`owned_base`, `placed_replayed` and `post_routine_stages`](../../lib/lang/ownership/owned_plans.hthr), [staged certificates](../../crates/cli/src/owned/staged.rs) |
-| Both | The [planner](../../lib/native/bytes_level/bytes_level_plan.hthr) proposes placements and instruction choices. The [emitter](../../lib/native/bytes_level/bytes_level_lower.hthr) and [routine lowering](../../lib/native/bytes_level/bytes_level_routines.hthr) check them. Pure word operations and branch tests still use `function_ir_lower` and `function_ir_lower_calls`. | [Word operations](../../lib/native/function_ir/function_ir_lower.hthr), [branch and loop tests](../../lib/native/function_ir/function_ir_lower_calls.hthr), [staged lowering](../../lib/native/bytes_level/bytes_level_staged.hthr) |
+| Both | The [planner](../../lib/native/bytes_level/bytes_level_plan.hthr) proposes placements and instruction choices. The [emitter](../../lib/native/bytes_level/bytes_level_lower.hthr) and [routine lowering](../../lib/native/bytes_level/bytes_level_routines.hthr) check them. Pure word operations and branch tests use `backend_words` and `function_ir_lower_calls`. | [Word operations](../../lib/native/backend/backend_words.hthr), [branch and loop tests](../../lib/native/function_ir/function_ir_lower_calls.hthr), [staged lowering](../../lib/native/bytes_level/bytes_level_staged.hthr) |
 
 [`translated_runs_as_old`](../../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
 is proved. All linked runtime programs use the shared backend. Only the
@@ -27,13 +27,21 @@ remain live. The [default evaluator](../../lib/native/bytes_level/bytes_level_re
 uses scalar locals, with separate slots for conflicting widths. The
 width-indexed specification remains useful in proofs.
 
+The [shared word emitter](../../lib/native/backend/backend_words.hthr)
+owns the register file, machine facts, instruction selection and their
+proofs. Production code imports it directly. The [legacy adapter](../../lib/native/function_ir/function_ir_lower.hthr)
+retains `Region::lower` and reexports the emitter for existing clients.
+The underlying `Node` vocabulary and call lowering are still shared
+with FunctionIR. Moving the emitter does not change the two drivers'
+optimization schedules.
+
 A working example of sharing an analysis is [`routine_views`](../../lib/native/bytes_level/bytes_level_demands.hthr).
 It works backwards from uses to the widths each local must supply.
 The [optimizer](../../lib/native/bytes_level/bytes_level_search.hthr) uses
 it to propose rewrites and the [scalar evaluator](../../lib/native/bytes_level/bytes_level_slots.hthr)
-uses it to choose slots for each local. Each consumer checks its own
-proposal. [`Program::specialized_same`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
-proves that specializing the slots preserves answers and peak call depths.
+uses it to choose slots for each local. [Demand completeness](../../lib/native/bytes_level/bytes_level_demands_sound.hthr)
+justifies the slot selection. [`Program::resolved_calls` and `resolved_peaks`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+establish equivalence of answers and peak call depths.
 A demand for eight bits says what a consumer reads. Eliminating the
 scanner's shifts requires a different fact about what the producer
 guarantees, namely that the upper bits already contain zeros.
@@ -148,9 +156,9 @@ this through `unsigned_load_leaves`. The fact follows from zero extension
 and belongs to the value id. Reusing the physical register for a different
 id does not transfer that fact. A word copy does transfer it.
 
-[`File::narrow_word`](../../lib/native/function_ir/function_ir_lower.hthr)
-is part of the shared word emitter, despite its module path. For a
-narrow destination of width t it checks whether the bound is at most
+[`File::narrow_word`](../../lib/native/backend/backend_words.hthr)
+is part of the shared word emitter. For a narrow destination of
+width t it checks whether the bound is at most
 2^t. [`BitVec::resize_round_trip_of_lt`](../../lib/std/bitvec/bitvec_resize.hthr)
 proves that widening the result back gives the original word.
 `File::narrow_word_keeps` uses this equality to justify retagging.
@@ -170,20 +178,41 @@ the other arm cannot reach the join.
 
 #### Contextual reasoning and effects
 
-The proposed extension belongs in [bytes-level replay](../../lib/native/bytes_level/bytes_level_replay.hthr).
-Today `Known::when` records the tested bit and [`when_rels_node`](../../lib/native/bytes_level/bytes_level_rels.hthr)
-can derive a bound from a direct unsigned comparison. A compound bit
-hides the comparison. A reusable rule for a true one-bit AND could
-expose both input bits to that same comparison logic. A false OR
-similarly exposes two false bits. Neither a false AND nor a true OR
-decides an individual input on its own.
+[Bytes-level search](../../lib/native/bytes_level/bytes_level_search.hthr)
+and [replay](../../lib/native/bytes_level/bytes_level_replay.hthr) enter a
+kept branch with `Known::when`. A hypothesis is an ordinary bit fact
+in that arm. `Known::decision` can read it immediately. The search
+does not have to reconstruct the expression at every use.
 
-For the scanner, entering the loop proves `i < length`, `!failed`
-and `!dead` for the values that were tested. The stopping path only
-establishes that at least one test failed. Track the identities of the
-tested values, invalidate facts as their inputs change, and use the
-existing `Known::meet` at joins. A fact about the caller's index still
-needs a checked argument transfer or inlining to reach a callee.
+1. `Known::gate` checks the defining equation of a one-bit AND, OR or
+   XOR against the current facts. The width, output and both input ids
+   must match. `BitGate.valid` connects the word equation to the Boolean
+   operation on those inputs.
+2. For each operand, `forced_input` asks which input values can produce
+   the tested result. If the other operand is known, only its actual
+   value participates. Otherwise both possibilities count. Losing one
+   row forces the other. This handles negation by XOR with one, too.
+3. `Known::introduce` processes a bounded list of consequences.
+   `Known::assume_bit` passes each one through the existing literal,
+   guard and [comparison](../../lib/native/bytes_level/bytes_level_rels.hthr)
+   logic. `Known::when_holds` proves the resulting context for every
+   execution reaching that arm. Exhaustion leaves fewer facts available.
+   Writes invalidate facts mentioning an overwritten id. `Known::meet`
+   intersects facts at joins.
+
+Loop induction keeps its cheaper transfer for the initial bit because
+it discards store and guard history. It uses the same `Known::inputs`
+and `Known::introduce` for consequences. The work limit is the number
+of facts retained, currently 16, across the entire pending list. It
+does not double at each inner AND.
+
+For the scanner-shaped [regression](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr),
+the advancing arm supplies `i < length`, `!failed` and `!dead`.
+The stopping arm alone cannot decide any of them. Replay removes a
+repeated test in the advancing arm while keeping an intervening store,
+and rejects the same pruning request in the stopping arm. The runtime
+scanner still needs a checked path for these facts to reach its reader
+across a call. Its driver does not run the owned replay schedule.
 
 These implications say what is true **after** a test. They do not
 authorize skipping the computations that produced its inputs.
@@ -206,11 +235,9 @@ only change how pure comparisons of available values reach the branch.
   effects in their original order. Preserve the materialized-bit path
   for data uses and compare branch costs before choosing. A low-byte
   comparison for `state & 255` would need its own instruction proof.
-- Generalize implications in `Known::when` and prove their validity in
-  `Known::when_holds`. The [older search](optimizer-rules-design.md#12-what-is-built)
-  illustrates the false-OR case. Keep new search work on the bytes-level
-  path. Use an index of proved implications to propose derivations,
-  then check the premises at the branch.
+- For implications beyond Boolean operators, investigate an index of
+  registered theorems keyed by the tested operation. Check derivations
+  at the branch and expose the conclusions to ordinary fact lookup.
 - Decide how to expose the load to those facts. The measured `scan_at`
   is a separate callee. [`Wanted::usual`](../../lib/native/function_ir/function_ir_optimize.hthr)
   uses a callee size limit of 40 and a tidied function budget of 400
@@ -1185,7 +1212,7 @@ manual does).
 | `MOV r64, [base + index*8]` (REX.W `8B /r` with a SIB byte; no RBP or R13 base, no RSP index) | a read of a constant table placed in the code (`TableRead`), the constant-tables pull request | `IndexedWordLoad`, `IndexedWordLoadStep` (`x86_64_data_read.hthr`): eight bytes read at the base and the index shifted by three, added as words; no flag changed | SDM Vol. 2B, MOV, and Vol. 2A §2.1.5 for the SIB byte. Bytes of all 3,360 forms equal to `as`'s. On the processor: random indexes, an index with high bits set and a negative one (the sum wraps as the model's does), R12 as base with R13 as index, flags unchanged |
 | `CMP r64, imm8` (REX.W `83 /7 ib`, every register) | a branch on a comparison against a constant that fits the sign-extended byte (`CmpRight::RightImm8`, `File::cmp_right`), the compare-fusion pull request | `CmpRI8`, `execute_cmp_immediate` (`x86_64.hthr`): the flags are `sub_flags` of the register and the immediate sign-extended to 64 bits; no register changed | SDM Vol. 2A, CMP. Bytes of all 16 forms, at a positive and a negative immediate, equal to `as`'s. On the processor: six edge immediates against twelve edge operands, ten random immediates, 640,192 random operands; CF, PF, AF, ZF, SF and OF read back by PUSHFQ |
 | `CMP r64, imm32` (REX.W `81 /7 id`, every register) | the same where the constant needs the sign-extended doubleword (`RightImm32`) | `CmpRI32`, `execute_cmp_immediate`: as `CmpRI8`, the immediate sign-extended from 32 bits | SDM Vol. 2A, CMP. Bytes of the 15 forms past RAX equal to `as`'s; for RAX `as` writes the short `3D id`, and the model's `48 81 F8 id` is what `objdump` reads as `cmp $imm32, %rax`. On the processor: as `CmpRI8`, with 0x80000000 and 0xffffffff among the edge immediates |
-| `MOV r32, imm32` (REX `B8+rd id`, every register) | a constant whose upper half is zero, in place of the ten-byte `MOV r64, imm64` (`mov_constant`, `function_ir_lower.hthr`) | `MovRI32` (`x86_64.hthr`): the immediate zero-extended to 64 bits, no flag changed | SDM Vol. 2B, MOV, and Vol. 1 §3.4.1.1 for the cleared upper half. Bytes of all 16 forms equal to `as`'s under `{rex}`. On the processor: five edge immediates and eleven random ones over a destination holding twelve edge words and 640,000 random ones; flags read back unchanged over eight flag states |
+| `MOV r32, imm32` (REX `B8+rd id`, every register) | a constant whose upper half is zero, in place of the ten-byte `MOV r64, imm64` (`mov_constant`, `backend_words.hthr`) | `MovRI32` (`x86_64.hthr`): the immediate zero-extended to 64 bits, no flag changed | SDM Vol. 2B, MOV, and Vol. 1 §3.4.1.1 for the cleared upper half. Bytes of all 16 forms equal to `as`'s under `{rex}`. On the processor: five edge immediates and eleven random ones over a destination holding twelve edge words and 640,000 random ones; flags read back unchanged over eight flag states |
 | `MOV r32, r32` onto itself (REX `89 /r`, the register in both ModRM fields, every register) | the settle of a 32-bit value: after a 32-bit sum, difference or left shift, and a word narrowed to 32 bits (`settle_code` at width 32), where it was `SHL r, 32; SHR r, 32` | `MovSelf32`, `mov_self32_value` (`x86_64.hthr`): the low half kept, the upper half cleared, no flag changed | SDM Vol. 1 §3.4.1.1 (a 32-bit result is zero-extended into its register) and Vol. 2B, MOV. Bytes of all 16 forms equal to `as`'s under `{rex}`. On the processor: 8 edge and 1,000,000 random operands with the flags preset two ways, flags read back unchanged |
 | `ROR r/m32, imm8` (REX `C1 /1 ib`, every register) | `RotateRight(32, …)`, a rotation of a 32-bit word by a count below 32 | `RorRI32`, `ror32_value`, `ror32_flags` (`x86_64.hthr`): the count masked to five bits, the low half rotated right and the upper half cleared (at a masked count of zero too); at a nonzero count CF is the result's bit 31, OF undefined (the manual defines it at a count of one only), SF, ZF, AF and PF kept; at zero no flag changes | SDM Vol. 2B, RCL/RCR/ROL/ROR (the five-bit mask, Flags Affected). Bytes of all 16 forms at count 7 equal to `as`'s (`as` writes `D1 /1` for a count of one, which the model does not use). On the processor: 8 edge operands at counts 0, 1, 7, 31, 32, 33 and 255, then 300,000 random operands at each, flags preset two ways: values, CF, the four kept flags, OF at a count of one, and the count-0 cases clearing the upper half and changing no flag |
 | `TZCNT r64, r64`, `LZCNT r64, r64`, `POPCNT r64, r64` (`F3 REX.W 0F BC/BD/B8 /r`, every destination and source) | `Apply(Ctz/Clz/Popcount, 64, …)` (`function_ir_operation`, a row of one instruction from wherever the operand is held), so `owned fn`'s `x.ctz()`, `x.clz()` and `x.popcount()` at every width (`Prim::nodes`: a marker bit at the width for a narrow `ctz`, the extension's zeros subtracted for a narrow `clz`) | `BitCount(op, d, s)`, `CountOp::value` (`x86_64.hthr`, decoded through the foreign path): `BitVec::ctz`, `clz` and `popcount` of the source (`bitvec_count.hthr`), total: 64, 64 and 0 at zero; all flags undefined (the model states none, as for `IMUL`) | SDM Vol. 2B, TZCNT, LZCNT and POPCNT (the F3 prefix; without it `0F BC`/`BD` are BSF/BSR, undefined at zero, which the decoder refuses). Bytes of all 768 forms equal to `as`'s. On the processor: 9 edge operands, all 64 single-bit words and 3,000,000 random ones (a third thinned to few set bits) against reference loops |
@@ -1225,7 +1252,7 @@ refused the piece.
 [Placement](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
 a single-use shift followed by an offset. The register file records
 `Scaled`, an equation relating the shifted word to its source. When
-the base and source are still available, [lowering](../../lib/native/function_ir/function_ir_lower.hthr)
+the base and source are still available, [lowering](../../lib/native/backend/backend_words.hthr)
 can use one LEA at scale 2, 4 or 8. An unscaled sum can also use LEA
 when ADD would first need a copy. An in-place ADD stays short.
 If the destination already holds the constant in `constant + x` and

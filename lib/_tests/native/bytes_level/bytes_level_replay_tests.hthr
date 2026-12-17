@@ -938,3 +938,50 @@ theorem scaled_swiss_unguarded_header_no_scale():
 theorem scaled_swiss_unguarded_refused():
     replay_body([], All, Known([], None, [], [ScaleLe(0, 10, 1, 10), ScaleLe(1, 12, 1, 10), ScaleLe(1, 13, 1, 10)]), scaled_swiss_body(), scaled_swiss_leaves()).is_some() =
         False { refl }
+
+// Branch hypotheses for (i < len) && !(failed || dead). A consumer can
+// ask for a bit or its numeric consequence without unpacking the guard.
+fn composite_guard() → Known {
+    Known::none().through([Compute(UnsignedLessThan(64, 2, 0, 1)), Compute(BitOr(1, 5, 3, 4)),
+        Compute(Const(1, 6, 1)), Compute(BitXor(1, 7, 5, 6)), Compute(BitAnd(1, 8, 2, 7))])
+}
+
+theorem context_induction(): composite_guard().induct_when(8, True).bit(4) = Some(False) { refl }
+theorem context_empty_budget(): composite_guard().introduce(0, [BitHypothesis(8, True)]) = composite_guard() { refl }
+theorem context_in_range(): composite_guard().when(8, True).bit(2) = Some(True) { refl }
+theorem context_length(): rels_have(composite_guard().when(8, True).rels, ScaleLe(1, 0, 1, 1)) = True { refl }
+theorem context_no_failure(): composite_guard().when(8, True).bit(3) = Some(False) { refl }
+theorem context_alive(): composite_guard().when(8, True).bit(4) = Some(False) { refl }
+theorem stopped_ambiguous(): composite_guard().when(8, False).bit(2) = None { refl }
+theorem failed_or_dead_ambiguous(): composite_guard().when(5, True).bit(3) = None { refl }
+theorem xor_unknown_ambiguous(): Known::none().after(Compute(BitXor(1, 5, 3, 4))).when(5, True).bit(3) = None { refl }
+theorem xor_left_known(): Known::none().through([Compute(Const(1, 3, 1)), Compute(BitXor(1, 5, 3, 4))]).when(5, False).bit(4) =
+    Some(True) { refl }
+theorem context_other_width(): Known::none().after(Compute(BitAnd(64, 5, 3, 4))).when(5, True).bit(3) = None { refl }
+theorem context_reassigned(): composite_guard().when(8, True).after(Compute(Move(1, 3, 10))).bit(3) = None { refl }
+theorem context_stale_guard(): composite_guard().after(Compute(Move(1, 2, 10))).when(8, True).bit(2) = None { refl }
+theorem context_after_join(): composite_guard().when(8, True).meet(composite_guard().when(8, False)).bit(3) = None { refl }
+theorem context_literal(): limit_test(64).after(Compute(BitAnd(1, 11, 9, 10))).when(11, True).bit(9) = Some(True) { refl }
+theorem context_literal_value(): const_of(limit_test(64).after(Compute(BitAnd(1, 11, 9, 10))).when(11, True).facts, 0) =
+    Some(Constant(64, 256)) { refl }
+
+// Keep the outer branch and the store. Only the redundant inner test
+// disappears. Replay also refuses that same edit on the ambiguous arm.
+fn repeat_test() → Body {
+    Seq(Leaf([Store(1, 11, 12)]), Branch(2, Leaf([Compute(Const(64, 9, 1))]), Leaf([Compute(Const(64, 9, 0))])))
+}
+
+fn context_body() → Body { Branch(8, repeat_test(), Leaf([])) }
+
+fn context_plan() → List<List<Edit>> { [[Keep], [Prune], [Keep], []] }
+
+theorem context_search():
+    context_body().planned([], Tables::of([], []), All, composite_guard(), True, λ _ _ => False, 0).leaves =
+        context_plan() { refl }
+
+theorem context_replay():
+    replay_body([], All, composite_guard(), context_body(), context_plan()).map(λ s => s.body) =
+        Some(Branch(8, Seq(Leaf([Store(1, 11, 12)]), Leaf([Compute(Const(64, 9, 1))])), Leaf([]))) { refl }
+
+theorem context_bad_prune_refused():
+    replay_body([], All, composite_guard().when(8, False), repeat_test(), [[Keep], [Prune], [Keep]]).is_none() = True { refl }
