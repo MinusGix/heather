@@ -3,3 +3,30 @@ now = []
 next = []
 parked = []
 done = ["shared-lowering", "owned-generics"]
+
+# Make v0.1 easy to try and worth showing off. These are proposals for
+# Minus to choose from, including the examples and editor walkthrough.
+[inbox]
+"Heather v0.1" = [
+  "release-first-run", "release-examples", "release-editor", "web-tutorial",
+]
+"Proof experience" = [
+  "proof-diagnostics", "proof-edits", "proof-automation", "proof-grind", "proof-omega",
+]
+"Native programming" = [
+  "native-ownership", "native-borrows", "owned-coverage", "native-files", "native-io",
+  "native-vectors", "native-map",
+]
+"Heather in Heather" = [
+  "compiler-lexer", "compiler-cache", "compiler-self-host", "function-ir",
+  "compiler-passes", "compiler-speed",
+]
+"Verified Linux" = ["linux-replacement", "linux-loops", "kernel-object-replay"]
+"Kernel & trust" = [
+  "kernel-self-check", "kernel-rules", "kernel-model", "kernel-lean", "export-proofs",
+]
+"Mathematics" = [
+  "math-analysis", "math-asymptotics", "math-floats", "math-locales", "math-matrices",
+  "math-modular", "math-order",
+]
+"Longer-term ideas" = ["ml-layers", "design-gpu", "design-rust", "design-lean"]

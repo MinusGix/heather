@@ -66,6 +66,35 @@ Manual step.
         for expected in ("queue cycle", "prerequisite missing", "workstream client", "workstream absent"):
             self.assertIn(expected, errors)
 
+    def test_inbox_areas_and_unlisted_notes(self):
+        self.note("extra")
+        self.order.write_text('[inbox]\n"First release" = ["helper"]\nTools = ["client"]')
+        rows, errors = self.read()
+        self.assertEqual(errors, [])
+        self.assertEqual([(r["id"], r["inboxArea"]) for r in rows],
+                         [("helper", "First release"), ("client", "Tools"), ("extra", "New proposals")])
+        digest = tracker["queue_text"](rows, depth=3)
+        self.assertIn("#### First release\n\n##### Use helper", digest)
+        self.assertLess(digest.index("#### Tools"), digest.index("#### New proposals"))
+        self.order.write_text('now = ["helper"]\n[inbox]\nTools = ["client"]')
+        rows, errors = self.read()
+        self.assertFalse(errors)
+        self.assertNotIn("inboxArea", rows[0])
+        self.assertIn("### Use helper", tracker["queue_text"](rows))
+        self.order.write_text('inbox = ["helper"]')
+        rows, errors = self.read()
+        self.assertFalse(errors)
+        self.assertEqual(rows[0]["id"], "helper")
+        self.assertNotIn("inboxArea", rows[0])
+
+    def test_invalid_inbox_areas(self):
+        self.order.write_text('now = ["client"]\n[inbox]\nA = ["client", "helper"]\n'
+                              'B = ["helper", "missing"]\nC = "helper"\n"" = []')
+        errors = "\n".join(self.read()[1])
+        for expected in ("workstream client", "workstream helper", "workstream missing",
+                         "Inbox area C", "invalid Inbox area"):
+            self.assertIn(expected, errors)
+
     def test_checklist_and_parked_trigger(self):
         self.order.write_text('done = ["client"]\nparked = ["helper"]')
         self.note("client", needs="helper", extra="## Migration\n- [x] Deploy\n- [ ] Delete")

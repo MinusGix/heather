@@ -70,6 +70,36 @@ try {
   await page.waitForSelector('#handoff');
   await page.goto(root+'#sel=sample');
   await page.waitForSelector('h1.dtitle');
+
+  data.queue = [
+    {...client, lane:'inbox', inboxArea:'First release'},
+    {...base, lane:'inbox', inboxArea:'Tools & libraries'},
+    {...base, id:'editor', lane:'inbox', inboxArea:'Tools & libraries', title:'Editor'},
+  ];
+  await page.goto(root+'#v=queue');
+  await page.reload();
+  await page.waitForSelector('.inbox-area');
+  const openAreas = page.locator('.inbox-area[open]');
+  assert.equal(await openAreas.count(), 1);
+  assert.match(await openAreas.locator('summary').innerText(), /First release\s*1/);
+  const tools = page.locator('.inbox-area').last();
+  assert.match(await tools.locator('summary').innerText(), /Tools & libraries\s*2/);
+  await tools.locator('summary').click();
+  await tools.locator('[data-work=editor]').click();
+  assert.equal(await openAreas.count(), 2);
+  await page.locator('.inbox-area summary').first().click();
+  await tools.locator('[data-work=base]').click();
+  assert.equal(await openAreas.count(), 1);
+  await page.click('[data-mode=review]');
+  assert.equal(await page.locator('.inbox-area').count(), 1);
+  assert.equal(await page.isVisible('.inbox-area [data-work=client]'), true);
+  await page.click('[data-mode=all]');
+  await tools.locator('summary').click();
+  await page.click('#handoff [data-work=base]');
+  assert.equal(await page.isVisible('.inbox-area [data-work=base]'), true);
+  await page.reload();
+  await page.waitForSelector('.inbox-area [data-work=base]');
+  assert.equal(await openAreas.count(), 1);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

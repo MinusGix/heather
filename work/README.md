@@ -12,11 +12,15 @@ The [agent policy](../docs/agent-policy.md#keeping-a-round-connected-to-use) exp
   justify resuming. **Done** keeps the evidence and dependencies available.
 - Minus chooses priorities. Apply explicit directions from chat to
   [queue.toml](queue.toml). Move the ID between arrays, preserving the order
-  of everything else. A new note automatically enters Inbox, so an agent
-  capturing a request need only touch its own file. An optional `inbox`
-  array orders named entries ahead of the rest. Never treat a proposal as
-  an instruction to start. On verified completion, move the ID to Done
-  and leave the next priority decision visible.
+  of everything else. Under `[inbox]`, each named area lists its cards in
+  reading order. An ID belongs in just one list. A new note with no entry
+  appears under **New proposals**, so an agent can still capture a request
+  in one file. Never treat a proposal as an instruction to start. On
+  verified completion, move the ID to Done and leave the next priority
+  decision visible.
+- Minus wants a usable v0.1 with examples people can try ahead of longer-term
+  ideas like ML. Put release proposals under **Heather v0.1** and say what a
+  new user will be able to do. Keep the implementation details in the handoff.
 - One workstream per independently useful outcome. Keep the name through
   chat changes. Rewrite the current handoff in place, aiming for one screen.
   Put round history in the linked issue. Keep private chat content out of
@@ -87,7 +91,8 @@ handoff has actually been checked against the code or supporting evidence.
 - `scripts/issue queue --check` checks just the queue. `scripts/issue check`
   also checks all issue files. Use Python 3.11 or later.
 - `scripts/issue serve --port 8766` serves the working tree at
-  [localhost](http://127.0.0.1:8766/). **Paths** traces the prerequisites
+  [localhost](http://127.0.0.1:8766/). Click an Inbox area to expand or
+  fold its cards. **Review** counts only cards with flags. **Paths** traces the prerequisites
   for a selected outcome. **Areas** shows all roadmap milestones. **Graph**
   explores issue references. Search issues with `ms:nh-ownership` to match
   an exact milestone. To share a view, copy the URL on a shared host.

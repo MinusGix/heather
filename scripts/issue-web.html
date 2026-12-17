@@ -306,6 +306,15 @@ h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
 .lane h2 { display:flex; align-items:center; gap:10px; }
 .lane h2:after { content:""; height:1px; flex:1; background:var(--line); }
 .lane h2 span { font-weight:400; }
+.inbox-area { border-bottom:1px solid var(--line); }
+.inbox-area summary { display:flex; align-items:center; gap:10px; cursor:pointer; list-style:none; padding:11px 6px; font-size:14px; font-weight:600; }
+.inbox-area summary::-webkit-details-marker { display:none; }
+.inbox-area summary::before { content:""; width:6px; height:6px; flex:none; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); }
+.inbox-area[open] summary::before { transform:rotate(45deg); }
+.inbox-area summary:hover,.inbox-area:has([aria-current=true]) summary { color:var(--accent); }
+.inbox-area summary span { margin-left:auto; color:var(--muted); font:normal 12px system-ui; font-variant-numeric:tabular-nums; }
+.inbox-area .stream { padding:10px 12px; }
+.inbox-area .stream:last-child { margin-bottom:12px; }
 .quiet { color:var(--muted); font-size:12.5px; }
 .stream { width:100%; cursor:pointer; text-align:left; border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:13px 15px; display:block; overflow-wrap:anywhere; }
 .stream + .stream { margin-top:7px; }
@@ -360,7 +369,6 @@ h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
   #live { order:4; }
   .queue .plan-grid { grid-template-columns:100%; grid-template-rows:minmax(0,32%) minmax(0,1fr); gap:12px; }
   .queue .pane { margin-top:0; }
-  .queue .lane:not(:has(.stream)) { display:none; }
   .queue .stream { padding:9px 12px; }
   .queue .stream small { margin-top:2px; }
   .queue .lane { margin:0 0 10px; }
@@ -760,10 +768,12 @@ const lanes = ["now","next","inbox","parked","done"];
 const titleCase = s => s[0].toUpperCase() + s.slice(1);
 const planning = () => S.v === "queue" || S.v === "paths";
 function workButton(w) {
-  const badges = w.flags.length ? w.flags.join(" · ") : w.reviewed;
+  const compact = w.inboxArea && S.v === "queue" && S.mode !== "activity";
+  const badges = w.flags.length ? w.flags.join(" · ") : (compact ? "" : w.reviewed);
+  const subtitle = (S.v === "paths" ? titleCase(w.lane) + " · " : "") + badges;
   return `<button class="stream" data-work="${w.id}" aria-current="${S.work === w.id}">
     <strong>${w.lane === "done" ? '<span class="done">✓ </span>' : ""}${esc(w.title)}</strong>
-    <small>${S.v === "paths" ? titleCase(w.lane) + " · " : ""}${esc(badges)}</small></button>`;
+    ${subtitle ? `<small>${esc(subtitle)}</small>` : ""}</button>`;
 }
 function workLinks(ids) {
   return ids.map(id => `<button class="link-btn" data-work="${id}">${esc(D.work.get(id).title)}</button>`).join(" · ");
@@ -781,7 +791,7 @@ function handoff(w) {
   const unlocks = D.queue.filter(x => x.needs.includes(w.id)).map(x => x.id);
   const links = (label, ids) => ids.length ? `<div class="block"><h3>${label}</h3>${workLinks(ids)}</div>` : "";
   return `<article class="pane" id="handoff" data-id="${w.id}">
-    <div class="between"><span class="kicker">${titleCase(w.lane)}</span>
+    <div class="between"><span class="kicker">${titleCase(w.lane)}${w.inboxArea ? " · " + esc(w.inboxArea) : ""}</span>
       <span class="quiet">Reviewed ${w.reviewed}</span></div>
     <h2>${esc(w.title)}</h2>
     ${w.newer.length ? `<div class="quiet">Updated since review · ${w.newer.map(s => inline("[[" + s + "]]")).join(" ")}</div>` : ""}
@@ -799,6 +809,22 @@ function handoff(w) {
       </div>
     </details></article>`;
 }
+// Remember manual folds across selections and live data refreshes.
+const inboxFolds = {all:new Map(), review:new Map()};
+function inboxList(rows) {
+  const groups = new Map();
+  for (const w of rows) {
+    if (!groups.has(w.inboxArea)) groups.set(w.inboxArea, []);
+    groups.get(w.inboxArea).push(w);
+  }
+  return [...groups].map(([area, items]) => {
+    if (!area) return items.map(workButton).join("");
+    const open = inboxFolds[S.mode].get(area) ?? (S.mode === "review");
+    return `<details class="inbox-area" data-inbox="${esc(area)}"${open ? " open" : ""}>
+      <summary>${esc(area)} <span>${items.length}</span></summary>
+      ${items.map(workButton).join("")}</details>`;
+  }).join("");
+}
 function workList() {
   if (S.mode === "activity") {
     const touched = new Set(D.queue.flatMap(w => w.issues));
@@ -810,9 +836,9 @@ function workList() {
   }
   return lanes.map(lane => {
     const rows = D.queue.filter(w => w.lane === lane && (S.mode !== "review" || w.flags.length));
-    if (!rows.length && (S.mode === "review" || lane === "done")) return "";
+    if (!rows.length) return "";
     return `<section class="lane"><h2>${titleCase(lane)} <span>${rows.length}</span></h2>
-      ${rows.map(workButton).join("") || '<div class="quiet">No workstreams</div>'}</section>`;
+      ${lane === "inbox" ? inboxList(rows) : rows.map(workButton).join("")}</section>`;
   }).join("") || '<div class="quiet">No pending reviews.</div>';
 }
 
@@ -884,6 +910,14 @@ function renderPlan() {
   const laneScroll = $(".plan-grid > div")?.scrollTop || 0;
   const prev = $("#handoff");
   const same = current && prev?.dataset.id === current.id;
+  const previousMode = $(".plan-head [data-mode].on", el)?.dataset.mode;
+  for (const group of el.querySelectorAll(".inbox-area")) {
+    inboxFolds[previousMode].set(group.dataset.inbox, group.open);
+  }
+  const reveal = !same || previousMode !== S.mode;
+  if (reveal && current?.inboxArea && !map && S.mode !== "activity") {
+    inboxFolds[S.mode].set(current.inboxArea, true);
+  }
   const noteScroll = same ? prev.scrollTop : 0;
   const expanded = same && $(".technical", prev).open;
   el.innerHTML = `<div class="plan-inner${map ? "" : " queue"}"><div class="plan-head"><h1>${map ? "Capability paths" : "Core queue"}</h1>
@@ -895,7 +929,19 @@ function renderPlan() {
     $("#handoff").scrollTop = noteScroll;
   }
   if (map) drawPaths();
-  else $(".plan-grid > div").scrollTop = laneScroll;
+  else {
+    const list = $(".plan-grid > div");
+    list.scrollTop = laneScroll;
+    // Reveal a deep link or prerequisite without moving a partially visible click target.
+    const selected = $(".stream[aria-current=true]", list);
+    if (reveal && selected) {
+      const card = selected.getBoundingClientRect(), box = list.getBoundingClientRect();
+      if (card.bottom <= box.top || card.top >= box.bottom) {
+        const heading = selected.closest(".inbox-area")?.querySelector("summary");
+        list.scrollTop += card.top - box.top - (heading?.offsetHeight || 0);
+      }
+    }
+  }
 }
 
 async function copyWork(button) {

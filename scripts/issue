@@ -473,6 +473,22 @@ def load_queue(issues, milestones, *, work=None, as_of=None):
                           milestones=meta["milestone"], needs=parse_list(meta.get("needs", "")),
                           sections=sections, issues=refs, newer=updates, flags=[])
 
+    # An Inbox table gives the reading order of areas and their cards.
+    # Older checkouts may have a single inbox array or no inbox key.
+    inbox = order.get("inbox")
+    areas = {}
+    if isinstance(inbox, dict):
+        order["inbox"] = []
+        for name, keys in inbox.items():
+            if not name.strip() or name != name.strip() or not name.isprintable():
+                errors.append(f"queue.toml: invalid Inbox area {name!r}")
+                continue
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                errors.append(f"queue.toml: Inbox area {name} must list workstream IDs")
+                continue
+            order["inbox"].extend(keys)
+            areas.update(dict.fromkeys(keys, name))
+
     rows, placed = [], set()
     for lane in LANES:
         keys = order.get(lane, [])
@@ -490,6 +506,8 @@ def load_queue(issues, milestones, *, work=None, as_of=None):
     done = {r["id"] for r in rows if r["lane"] == "done"}
     for r in rows:
         key, lane, sections = r["id"], r["lane"], r["sections"]
+        if lane == "inbox" and isinstance(inbox, dict):
+            r["inboxArea"] = areas.get(key, "New proposals")
         required = ["Done when"]
         if lane != "done":
             required.append("Resume")
@@ -540,9 +558,14 @@ def queue_text(rows, *, full=False, review=False, depth=2):
         if not group or (lane == "done" and not (full or review)):
             continue
         lines += [f"{heading} {lane.title()}", ""]
+        area = None
         for r in group:
+            if r.get("inboxArea") != area:
+                area = r["inboxArea"]
+                lines += [f"{heading}# {area}", ""]
             labels = " · ".join(r["flags"])
-            lines.append(f"{heading}# {r['title']} (`{r['id']}`)" + (f" — {labels}" if labels else ""))
+            level = heading + ("##" if area else "#")
+            lines.append(f"{level} {r['title']} (`{r['id']}`)" + (f" — {labels}" if labels else ""))
             if full:
                 lines.append(f"Reviewed {r['reviewed']} · `work/{r['id']}.md`")
             if r["needs"]:
