@@ -1388,7 +1388,8 @@ def module_samples(args, before, after):
                             sys.exit(f"unstable module counters for {name} ({side})")
                         runs[side].append(dict(counts=counts, total=total, **phases))
     if not cases:
-        sys.exit("choose a module graph with --only (direct, cycle, induct, staged or swiss)")
+        graphs = ", ".join(("direct", "cycle", *bench["REAL"]))
+        sys.exit(f"choose a module graph with --only ({graphs})")
     return cases
 
 
@@ -1919,7 +1920,7 @@ def main():
                     help="cold: an empty cache directory (default); warm: images replayed; edit: one "
                          "declaration appended; bare: no cache at all, a plain `heather check`; "
                          "modules: interleave scripts/bench-modules sequences (direct and cycle by default, "
-                         "or --only induct, staged or swiss)")
+                         "or --only induct, staged, swiss or search)")
     sp.add_argument("--corpus", choices=CORPUS, default="quick")
     sp.add_argument("--only", action="append", metavar="SUBSTR",
                     help="restrict the corpus to matching paths (default: the showcase alone — an A/B "

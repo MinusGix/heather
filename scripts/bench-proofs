@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Track complete algorithm proofs against the last T10 commit.
+"""Track complete algorithm proofs against their pre-automation revisions.
 
 scripts/bench-proofs                    # source only, no compiler needed
+scripts/bench-proofs --loops            # compare four loop proofs and all client code
 scripts/bench-proofs --measure          # also check and profile each proof
 scripts/bench-proofs --measure --loops  # profile both probes, both binary searches and helpers
 scripts/bench-proofs --measure --paths  # commit, its helpers and transfer to remove
@@ -19,6 +20,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "d977195831c696478741e927283ef659820b8b44"
+# The six-proof T10 comparison predates the work on loop verification.
+LOOP_BASE = "43b2fde97747d0b713e732ff77c2f247d35e60e6"
 SWISS = "lib/std/data/swiss_table.hthr"
 SORTED = "lib/std/data/sorted_vec.hthr"
 LOOP = "lib/std/core/loop.hthr"
@@ -40,6 +43,7 @@ PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWIS
                 ("lib/std/tactic/solver_auto_path.hthr", "path_at_limit")]
 TRANSFER = (SWISS, "swiss_remove_spec")
 NATIVE_SEARCH = ("examples/binary-search/search.hthr", "lower_bound_in_splits")
+LOOP_PROOFS = [(p, n) for p, n, _ in CASES[:2] + CASES[-1:]] + [NATIVE_SEARCH]
 SCANNER = [("lib/lang/lexer/lexer_slot_states.hthr", name) for name in
            ("slot_other_family", "slot_start_cases", "slot_clear_next", "slot_not_dot")]
 # The step proofs import the state proofs. Check the client first.
@@ -81,12 +85,14 @@ def proof(src, name):
     return declaration(src, name, "theorem")
 
 
-def score():
+def score(loops=False):
     old, new = {}, {}
     native, _ = NATIVE_SEARCH
     primary = (SWISS, SORTED, LOOP)
-    for path in (*primary, native):
-        old[path] = subprocess.check_output(["git", "show", f"{BASE}:{path}"], text=True)
+    revision = LOOP_BASE if loops else BASE
+    clients = (SWISS, SORTED, native) if loops else (*primary, native)
+    for path in clients:
+        old[path] = subprocess.check_output(["git", "show", f"{revision}:{path}"], text=True)
         new[path] = Path(path).read_text()
     for path, pattern in [(SWISS, r"^owned fn .*?^}"), (SORTED, r"^fn bsearch_fuel\(.*?^}")]:
         def programs(src):
@@ -101,7 +107,8 @@ def score():
 
     print(f"{'proof':30} base  now goal   chars   let  omega rewrite")
     before = after = goal = 0
-    for path, name, target in CASES:
+    cases = [(p, n, 1) for p, n in LOOP_PROOFS] if loops else CASES
+    for path, name, target in cases:
         prior, base = proof(old[path], name)
         signature, body = proof(new[path], name)
         if prior != signature:
@@ -113,6 +120,11 @@ def score():
         print(f"{name:30} {len(base):4} {len(body):4} {target:4} {len(compact(body)):7} "
               f"{counts[0]:5} {counts[1]:6} {counts[2]:7}")
     print(f"{'total':30} {before:4} {after:4} {goal:4}")
+    if loops:
+        delta = sum(len(code(new[p])) - len(code(old[p])) for p in old)
+        print(f"Since {revision[:9]}, other client code {delta - (after - before):+d} lines, "
+              f"net across all three clients {delta:+d}")
+        return
     # Track transfers separately so the original six-proof total is stable.
     transfers = {}
     for path, name in (TRANSFER, NATIVE_SEARCH):
@@ -187,19 +199,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--measure", action="store_true", help="check with the release CLI at kernel width one")
     subset = parser.add_mutually_exclusive_group()
-    subset.add_argument("--loops", action="store_true", help="restrict measurement to the two probes, both binary searches and their helpers")
+    subset.add_argument("--loops", action="store_true", help="compare both probes and both binary searches, including their helpers")
     subset.add_argument("--paths", action="store_true", help="restrict measurement to commit, its helpers and removal")
     subset.add_argument("--validity", action="store_true", help="restrict measurement to insert/remove validity")
     subset.add_argument("--scanner", action="store_true", help="restrict measurement to the scanner transition proofs")
     args = parser.parse_args()
-    if (args.loops or args.paths or args.validity or args.scanner) and not args.measure:
-        parser.error("--loops, --paths, --validity and --scanner require --measure")
+    if (args.paths or args.validity or args.scanner) and not args.measure:
+        parser.error("--paths, --validity and --scanner require --measure")
     os.chdir(ROOT)
-    score()
+    score(args.loops)
     if args.measure:
         cases = [(p, n) for p, n, _ in CASES]
         if args.loops:
-            measure(cases[:2] + [cases[-1], NATIVE_SEARCH] + LOOP_HELPERS)
+            measure(LOOP_PROOFS + LOOP_HELPERS)
         elif args.paths:
             measure([(SWISS, "swiss_commit_insert_spec")] + PATH_HELPERS + [TRANSFER])
         elif args.validity:
