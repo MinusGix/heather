@@ -154,8 +154,8 @@ trip has a side condition, `lean_admissible` (`export/theories/LeanAdmissible.v`
 Their table, one worker: Mathlib in about fifty minutes with the fast
 executable against forty-five for Lean's kernel and fifteen for con-leche;
 CSLib in twenty minutes fast and over two and a half hours with the proved
-extraction. Translation into their own syntax is a quarter to a third of
-the fast runs. Memory is tens of gigabytes on those inputs. A full build of
+extraction. Translation into their own syntax is about a third of the fast
+runs. Peak memory is about twenty gigabytes on CSLib. A full build of
 the proofs is hours (CI allows six); the checker binary alone needs the
 definitions, not the proofs (§4.4).
 
@@ -171,8 +171,8 @@ The same four columns, for Heather's four checkers
 |---|---|---|---|---|
 | Ψ kernel (`crates/kernel`) | prose: DeLaM ch. 04–06 and the ledger; heather-coq covers part | no | no; tested differentially | no; tested on generated pairs |
 | K0, Rust (`crates/core-kernel`) | `Declarative.lean`, by agreement with its twin | by agreement with its twin | no; `diff = 0` against the Lean twin on every corpus | no |
-| K0, Lean (`k0_lean`) | yes, `Declarative.lean` | yes for environments within universe level 3 (`ZFSet.{4}`) | yes, **unconditional** (`checkEnv_sound`): injectivity is proved in a domain model, normalisation is not used | no statement |
-| K0.5 (standalone ELF) | the same, in Heather | inherited | yes, from the bytes of the `.k0` file to `_start`'s exit code | no statement |
+| K0, Lean (`k0_lean`) | yes, `Declarative.lean` | yes for the bounded hierarchy (`--max-level 3`, a `ZFSet.{4}` model) | yes, **unconditional** (`checkEnv_sound`): injectivity is proved in a domain model, normalisation is not used | no statement |
+| K0.5 (standalone ELF) | the same, in Heather | inherited | yes, from the bytes of the `.k0` file to `_start`'s exit code, within input-size bounds | no statement |
 
 Read against Rocq4All's row:
 
@@ -185,8 +185,9 @@ Read against Rocq4All's row:
 - **Heather is behind on scope.** K0's theory is a small fixed-former
   calculus; Rocq4All's is the whole of Lean. And the kernel people actually
   run, Ψ, has neither a machine-checked specification nor a soundness proof.
-  Its record includes a real soundness bug found in review
-  (`issues/conv-verdict-memo-crosses-scopes.md`) and one caught by K0.
+  Its record includes a real soundness bug in the conversion memo
+  (`issues/conv-verdict-memo-crosses-scopes.md`) and a verdict-cache bug
+  that K0 caught.
 - **Heather has nothing in the last column.** Not for Ψ, and not for K0,
   whose theorem is one-directional.
 - **Consistency is bounded** (`--max-level 3`) where theirs is for the
