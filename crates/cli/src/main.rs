@@ -1104,6 +1104,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     })
                     .map(|(i, _)| i)
                     .collect();
+                let mut failed_target = None;
                 // Unified demand-first `DeclRecord` replay over cyclic graphs
                 // (Waves B1 + F5): when every upstream SCC already has a
                 // verified clean `.hmi` or `clean-*.hsc` stamp, elaborate ONLY
@@ -1156,7 +1157,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         );
                         !errors.is_empty()
                     };
-                    let mut upstream_fallback = false;
+                    let mut replay_fallback = false;
                     let (modules_replayed, replayed_items, deferred_tactic_modules) =
                         match heather_cli::semantic::run_cyclic_demand_replay(
                             &mut elab,
@@ -1183,22 +1184,31 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 (modules_replayed, replayed_items, deferred_tactic_modules)
                             }
                             heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
-                                if target_indices.contains(&fail_pos) {
+                                // Demand replay only returns its first error. Rebuild the
+                                // dependency prefix for a singleton target so the normal
+                                // recovering checker can report independent failures too.
+                                if target_indices.as_slice() == [fail_pos] && !is_acyclic[fail_pos]
+                                    && cyclic.sccs.iter().any(|scc| scc.as_slice() == [fail_pos])
+                                {
+                                    // Only the upstream world may be replayed. A stale
+                                    // target snapshot must never override this refusal.
+                                    failed_target = Some((fail_pos, error));
+                                    replay_fallback = true;
+                                } else if target_indices.contains(&fail_pos) {
                                     let m = &cyclic.graph.modules[fail_pos];
                                     emit_target(m, vec![error], Vec::new());
                                     root_ok = false;
                                     failed = true;
                                 } else {
-                                    // All upstream modules already hold verified clean stamps; an
-                                    // upstream failure here indicates a demand-order elaboration
-                                    // limitation (e.g. inherited parent instance across modules).
+                                    // This also covers failures in previously clean upstream
+                                    // modules caused by demand-order limitations.
                                     // Reset `elab` and fall back to topological `.hmi` + SCC replay.
-                                    upstream_fallback = true;
+                                    replay_fallback = true;
                                 }
                                 (0, 0, 0)
                             }
                         };
-                    if upstream_fallback {
+                    if replay_fallback {
                         if let Ok(mut fresh) = Elaborator::with_prelude() {
                             fresh.set_review_lints(opts.review);
                             fresh.set_meaning_check(opts.meaning_check);
@@ -1422,6 +1432,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         all_warnings: opts.all_warnings,
                         meaning_check: opts.meaning_check,
                         expectations: opts.expectations,
+                        failed_target,
                         max_module_workers: max_scc_workers,
                         target_indices: &target_indices,
                     },

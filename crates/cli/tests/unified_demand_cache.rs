@@ -1521,3 +1521,25 @@ fn facade_edits_agree_with_cold_checks() {
         }
     }
 }
+
+#[test]
+fn cached_check_recovers_independent_errors_below_an_import_cycle() {
+    let dir = scratch_dir("cycle-diagnostics");
+    let cache = dir.join("images");
+    std::fs::write(dir.join("leftdep.hthr"), "import rightdep; fn leftname() -> Nat { 1 }").unwrap();
+    std::fs::write(dir.join("rightdep.hthr"), "import leftdep; fn rightname() -> Nat { 2 }").unwrap();
+    let file = dir.join("client.hthr");
+    for flags in [&["-L", ".", "--deny-axioms"][..], &["-L", "."]] {
+        std::fs::write(&file, "import leftdep; fn first() -> Nat { missing_one() }\nfn second() -> Nat { missing_two() }").unwrap();
+        let output = run_check(&dir, &cache, flags, "client.hthr");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{errors}");
+        for name in ["missing_one", "missing_two"] {
+            assert!(errors.contains(&format!("unbound name `{name}`")), "{errors}");
+        }
+        std::fs::write(&file, "import leftdep; fn first() -> Nat { leftname() }").unwrap();
+        let fixed = run_check(&dir, &cache, flags, "client.hthr");
+        assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

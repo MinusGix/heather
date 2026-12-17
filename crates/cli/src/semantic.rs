@@ -7850,6 +7850,8 @@ pub struct CyclicSccRunOptions<'a> {
     pub expectations: bool,
     pub max_module_workers: usize,
     pub target_indices: &'a [usize],
+    /// A singleton rejected during demand replay. Only recover diagnostics for it.
+    pub failed_target: Option<(usize, heather_elab::ElabError)>,
 }
 
 /// One module verdict emitted by [`run_cyclic_sccs`] in strict canonical SCC order.
@@ -8002,6 +8004,24 @@ pub fn run_cyclic_sccs(
     let saved_review = elab.review_lints();
     let collect_timings = stats::collecting();
 
+    // Declaration replay stops on its first failure. For a singleton target
+    // the ordinary recovering checker can diagnose the remaining declarations
+    // in a private copy of the pre-module world. Never install this copy or
+    // use its result to turn a failed replay into a success.
+    let failure = |i: usize, first: heather_elab::ElabError, prefix: Option<heather_elab::ParallelWorldFork>| {
+        let m = &cyclic.graph.modules[i];
+        if let Some(prefix) = prefix {
+            let mut recovery = prefix.into_elaborator(1, 1, opts.review);
+            recovery.set_lint_profile(lint_profiles[i]);
+            let errors = recovery.check_module_source(&m.name, &m.src);
+            if errors.len() > 1 && errors.iter().any(|err| err.render(&m.src) == first.render(&m.src)) {
+                return CyclicModuleEvent { mod_idx: i, errors, warnings: recovery.take_warnings() };
+            }
+        }
+        CyclicModuleEvent { mod_idx: i, errors: vec![first], warnings: Vec::new() }
+    };
+    let needs_recovery = |scc: &[usize]| scc.len() == 1 && opts.target_indices.contains(&scc[0]);
+
     let run_serial_scc = |elab: &mut Elaborator,
                           psi_index: &mut heather_cache::decl_cache::PsiHashIndex,
                           clean_identities: &mut Vec<Option<[u8; 32]>>,
@@ -8059,6 +8079,7 @@ pub fn run_cyclic_sccs(
                 dcache.load_latest(scc_id, opts.freshness)
             };
             elab.reset_value_metrics();
+            let prefix = needs_recovery(scc).then(|| elab.fork_world());
             let res = match &prev_bundle {
                 Some(prev) => {
                     let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(
@@ -8101,15 +8122,7 @@ pub fn run_cyclic_sccs(
                 Err((fail_pos, err)) => {
                     elab.take_omega_reports();
                     elab.take_warnings();
-                    let fail_idx = scc[fail_pos];
-                    (
-                        vec![CyclicModuleEvent {
-                            mod_idx: fail_idx,
-                            errors: vec![err],
-                            warnings: Vec::new(),
-                        }],
-                        true,
-                    )
+                    (vec![failure(scc[fail_pos], err, prefix)], true)
                 }
             }
         } else if scc.len() == 1 {
@@ -8197,12 +8210,16 @@ pub fn run_cyclic_sccs(
                         .iter()
                         .any(|&d| !scc.contains(&d) && mod_failed[d])
                 });
-                if blocked {
+                let rejected = opts.failed_target.as_ref().filter(|(i, _)| scc.as_slice() == [*i]);
+                if blocked || rejected.is_some() {
                     for &i in scc {
                         mod_failed[i] = true;
                     }
                     any_failed = true;
-                    outcomes[s] = Some(Vec::new());
+                    outcomes[s] = Some(match rejected {
+                        Some((i, err)) => vec![failure(*i, err.clone(), (!blocked).then(|| elab.fork_world()))],
+                        None => Vec::new(),
+                    });
                     total_done += 1;
                     for &dep in &dependents[s] {
                         remaining_deps[dep] -= 1;
@@ -8480,11 +8497,8 @@ pub fn run_cyclic_sccs(
                             mod_failed[i] = true;
                         }
                         any_failed = true;
-                        outcomes[s] = Some(vec![CyclicModuleEvent {
-                            mod_idx: fail_idx,
-                            errors: vec![err],
-                            warnings: Vec::new(),
-                        }]);
+                        let prefix = needs_recovery(scc).then(|| elab.fork_world());
+                        outcomes[s] = Some(vec![failure(fail_idx, err, prefix)]);
                     }
                 }
                 total_done += 1;

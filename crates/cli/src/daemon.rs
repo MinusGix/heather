@@ -1453,6 +1453,7 @@ impl ResidentState {
                                 all_warnings: opts.all_warnings,
                                 meaning_check: opts.meaning_check,
                                 expectations: opts.expectations,
+                                failed_target: None,
                                 max_module_workers: max_scc_workers,
                                 target_indices: &target_indices,
                             },
