@@ -85,7 +85,7 @@ theorem no_entry(): word_dag_entry(branched(), 2, 9) = False { refl }
 theorem result_count(): word_dag_entry(Program([Routine([], Body::Leaf([]), [word_id(0), word_id(1)])]), 0, 0) = False { refl }
 
 theorem partial_branch(): word_dag(Program([unary(Body::Branch(0, Body::Leaf([]), Body::Leaf([Instr::Compute(Apply(UDiv, 64, 2, 0, 1))])))])) = False { refl }
-theorem load_refused(): word_dag(Program([unary(Body::Leaf([Instr::Load(8, 64, 1, 0)]))])) = False { refl }
+theorem load_refused(): word_dag(Program([unary(Body::Leaf([Instr::Load(8, 1, 0)]))])) = False { refl }
 theorem hidden_load(): word_dag(Program([unary(Body::Leaf([Instr::Compute(BufferLoad(1, 0, 0))]))])) = False { refl }
 theorem reference_input(): word_dag(Program([Routine([ref_id(0)], Body::Leaf([]), [word_id(0)])])) = False { refl }
 theorem loop_refused(): word_dag(Program([unary(Body::Loop([], [], Body::Leaf([]), []))])) = False { refl }

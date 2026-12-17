@@ -67,7 +67,7 @@ fn one(body: Body, results: List<Typed>) → Program { Program([Routine([], body
 
 // Five bytes, each the low byte of 0x1ff; byte `at` loaded.
 fn filled(at: Nat) → Program {
-    one(Leaf([Compute(Const(64, 0, 5)), Compute(Const(64, 1, 0x1ff)), Alloc(2, 0, 1), Compute(Const(64, 3, at)), Offset(4, 2, 3), Load(1, 64, 5, 4)]),
+    one(Leaf([Compute(Const(64, 0, 5)), Compute(Const(64, 1, 0x1ff)), Alloc(2, 0, 1), Compute(Const(64, 3, at)), Offset(4, 2, 3), Load(1, 5, 4)]),
         [word_id(5)])
 }
 
@@ -97,7 +97,7 @@ theorem made_empty_block(): answer_block(go(made_empty(), everywhere()), 2) = So
 // Stores into it: as into any block, only where the run may write
 
 fn store_back() → Program {
-    one(Leaf([Compute(Const(64, 0, 4)), Compute(Const(64, 1, 0)), Alloc(2, 0, 1), Compute(Const(64, 3, 7)), Store(1, 64, 2, 3), Load(1, 64, 4, 2)]),
+    one(Leaf([Compute(Const(64, 0, 4)), Compute(Const(64, 1, 0)), Alloc(2, 0, 1), Compute(Const(64, 3, 7)), Store(1, 2, 3), Load(1, 4, 2)]),
         [word_id(4)])
 }
 

@@ -361,31 +361,31 @@ fn nodes_total(nodes: List<Node>) → Bool {
     match nodes { Nil => True, Cons(node, rest) => node.total() && nodes_total(rest) }
 }
 
-// A valuation whose output is the node's value and whose operands are as
-// they were satisfies the node.
-theorem Node::holds_of(self node: Node, values, after: Valuation(), buffers: Buffers()):
-    ((w: Nat) → after(w, node_output(node).id) = node.value(values, buffers := buffers)(w)) →
+// The output equation is needed only at the declared width. A scalar
+// register can discard the other views as soon as the operation finishes.
+theorem Node::holds_at(self node: Node, values, after: Valuation(), buffers: Buffers()):
+    (after(node_output(node).width, node_output(node).id) = node.value(values, buffers := buffers)(node_output(node).width)) →
     ((w: Nat) → (id: Nat) → Mem(id, node.reads()) → after(w, id) = values(w, id)) → node.defined(values).IsTrue() →
     NodeHolds(after, node, buffers := buffers) {
     match node {
-        Const(width, _, _) => λ at_output kept _ => at_output(width),
-        ConstWord(width, _, _) => λ at_output kept _ => at_output(width),
-        Move(width, _, source) => λ at_output kept _ => trans(at_output(width), sym(kept(width, source, Inl(refl)))),
-        Add(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.add(y),
+        Const(_, _, _) => λ at_output kept _ => at_output,
+        ConstWord(_, _, _) => λ at_output kept _ => at_output,
+        Move(width, _, source) => λ at_output kept _ => trans(at_output, sym(kept(width, source, Inl(refl)))),
+        Add(width, _, left, right) => λ at_output kept _ => trans(at_output, sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.add(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
-        Sub(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.sub(y),
+        Sub(width, _, left, right) => λ at_output kept _ => trans(at_output, sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.sub(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
-        BitAnd(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.band(y),
+        BitAnd(width, _, left, right) => λ at_output kept _ => trans(at_output, sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.band(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
-        BitOr(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.bor(y),
+        BitOr(width, _, left, right) => λ at_output kept _ => trans(at_output, sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.bor(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
-        BitXor(width, _, left, right) => λ at_output kept _ => trans(at_output(width), sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.bxor(y),
+        BitXor(width, _, left, right) => λ at_output kept _ => trans(at_output, sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.bxor(y),
             kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))),
-        ShiftLeft(width, _, value, amount) => λ at_output kept _ => trans(at_output(width),
+        ShiftLeft(width, _, value, amount) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(width)) => x.shift_left(amount), kept(width, value, Inl(refl))))),
-        LogicalShiftRight(width, _, value, amount) => λ at_output kept _ => trans(at_output(width),
+        LogicalShiftRight(width, _, value, amount) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(width)) => x.shift_right(amount), kept(width, value, Inl(refl))))),
-        RotateRight(width, _, value, amount) => λ at_output kept _ => trans(at_output(width),
+        RotateRight(width, _, value, amount) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(width)) => x.rotr(amount), kept(width, value, Inl(refl))))),
         Apply(op, width, _, left, right) => λ at_output kept defined => {
             let at_left: (after(width, left) = values(width, left)) = kept(width, left, Inl(refl));
@@ -395,40 +395,47 @@ theorem Node::holds_of(self node: Node, values, after: Valuation(), buffers: Buf
                     j(sym(at_right), λ y _ => op.Requires(values(width, left), y),
                         op.requires_of_bit(values(width, left), values(width, right),
                             eq_true_of_is_true(op.requires_bit(values(width, left), values(width, right)), defined))));
-            Operation::Gives(needs := needs, equation := trans(at_output(width),
+            Operation::Gives(needs := needs, equation := trans(at_output,
                 sym(eq2(λ (x: BitVec(width)) (y: BitVec(width)) => op.run(x, y), at_left, at_right))))
         },
-        ArithmeticShiftRight(width, _, value, amount) => λ at_output kept _ => trans(at_output(width),
+        ArithmeticShiftRight(width, _, value, amount) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(width)) => x.arithmetic_shift_right(amount), kept(width, value, Inl(refl))))),
-        UnsignedLessThan(width, _, left, right) => λ at_output kept _ => trans(at_output(1), trans(
+        UnsignedLessThan(width, _, left, right) => λ at_output kept _ => trans(at_output, trans(
             bit_value_bit(values(width, left).unsigned_lt_bit(values(width, right))),
             sym(cong_fn(BitVec::ofBool, eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.unsigned_lt_bit(y),
                 kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))))),
-        SignedLessThan(width, _, left, right) => λ at_output kept _ => trans(at_output(1), trans(
+        SignedLessThan(width, _, left, right) => λ at_output kept _ => trans(at_output, trans(
             bit_value_bit(values(width, left).signed_lt_bit(values(width, right))),
             sym(cong_fn(BitVec::ofBool, eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.signed_lt_bit(y),
                 kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))))),
-        Equal(width, _, left, right) => λ at_output kept _ => trans(at_output(1), trans(
+        Equal(width, _, left, right) => λ at_output kept _ => trans(at_output, trans(
             bit_value_bit(values(width, left).eq_bit(values(width, right))),
             sym(cong_fn(BitVec::ofBool, eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.eq_bit(y),
                 kept(width, left, Inl(refl)), kept(width, right, Inr(Inl(refl)))))))),
-        BufferLoad(_, buffer, index) => λ at_output kept _ => trans(at_output(64),
+        BufferLoad(_, buffer, index) => λ at_output kept _ => trans(at_output,
             trans(word_value_word(byte_word(buffer_byte(buffers, buffer, values(64, index).toNat()))),
                 sym(cong_fn(λ (x: BitVec(64)) => byte_word(buffer_byte(buffers, buffer, x.toNat())), kept(64, index, Inl(refl)))))),
         BufferStore(_, _, _, _) => λ at_output kept _ => trivial,
-        Resize(from, to, _, source) => λ at_output kept _ => trans(at_output(to),
+        Resize(from, to, _, source) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(from)) => x.resize(to), kept(from, source, Inl(refl))))),
-        SignResize(from, to, _, source) => λ at_output kept _ => trans(at_output(to),
+        SignResize(from, to, _, source) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(from)) => x.sresize(to), kept(from, source, Inl(refl))))),
-        TableRead(width, _, bits, index, entries) => λ at_output kept _ => trans(at_output(width),
+        TableRead(width, _, bits, index, entries) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := width), kept(bits, index, Inl(refl))))),
-        WideLoad(bytes, _, buffer, index) => λ at_output kept _ => trans(at_output(8 * bytes),
+        WideLoad(bytes, _, buffer, index) => λ at_output kept _ => trans(at_output,
             trans(BitVec::ofNat_toNat(8 * bytes, buffer_word(buffers, buffer, values(64, index).toNat(), bytes)),
                 sym(cong_fn(λ (x: BitVec(64)) => buffer_word(buffers, buffer, x.toNat(), bytes), kept(64, index, Inl(refl)))))),
         WideStore(_, _, _, _, _) => λ at_output kept _ => trivial,
-        ByteSwap(width, _, source) => λ at_output kept _ => trans(at_output(width),
+        ByteSwap(width, _, source) => λ at_output kept _ => trans(at_output,
             sym(cong_fn(λ (x: BitVec(width)) => x.swap_bytes(), kept(width, source, Inl(refl))))),
     }
+}
+
+theorem Node::holds_of(self node: Node, values, after: Valuation(), buffers: Buffers()):
+    ((w: Nat) → after(w, node_output(node).id) = node.value(values, buffers := buffers)(w)) →
+    ((w: Nat) → (id: Nat) → Mem(id, node.reads()) → after(w, id) = values(w, id)) → node.defined(values).IsTrue() →
+    NodeHolds(after, node, buffers := buffers) {
+    λ output => node.holds_at(values, after, buffers, output(node_output(node).width))
 }
 
 // ---------------------------------------------------------------------------

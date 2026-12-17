@@ -1,0 +1,121 @@
+// Every routine has a scalar layout. No assumption on the program,
+// arguments or fuel is needed at the public execution boundary.
+import bytes_level_views;
+import logic;
+import bytes_level_packed;
+import bytes_level_words;
+import bytes_level_widths;
+import bytes_level_words_sound;
+import bytes_level_words_peak_sound;
+import bytes_level_slots;
+import bytes_level_slots_check;
+import bytes_level_slots_sound;
+import bytes_level_resolve;
+import bytes_memory;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import list;
+import bool;
+import option;
+
+theorem Routine::resolve_call(self r: Routine, planner: Routine → SlotPlan, fits: SlotsFit(r, planner(r)),
+    blocks: Blocks, calls, next: Calls(), same: EqualCalls(calls, next),
+    n: Nat, args: List<Value>, m: Heap, io: Io):
+    resolve_using(planner, r).invoke(blocks, next, n, args, m, io) = r.call(blocks, calls, n, args, m, io) {
+    match checked: r.packable(r.widths()) {
+        True => r.words_match(r.widths(), checked, blocks, calls, next, same, n, args, m, io),
+        False => {
+            let plan = planner(r);
+            r.frame_call(slot_ops(plan), plan.live(), slot_check(plan.live()), slot_law(plan), fits.left, fits.right,
+                blocks, calls, next, same, n, args, m, io)
+        },
+    }
+}
+
+theorem Routine::resolve_peak(self r: Routine, planner: Routine → SlotPlan, fits: SlotsFit(r, planner(r)),
+    blocks: Blocks, calls, next: Calls(), same: EqualCalls(calls, next),
+    old, new: Peaks(), peaks: EqualPeaks(old, new), n: Nat, args: List<Value>, m: Heap, io: Io):
+    resolve_using(planner, r).depth(blocks, next, new, n, args, m, io) = r.peak(blocks, calls, old, n, args, m, io) {
+    match checked: r.packable(r.widths()) {
+        True => {
+            let live = r.widths();
+            r.frame_call_peak(direct_words(), live, direct_check(live), direct_law(live), blocks, calls, next, same, old, new, peaks,
+                Bool::and_true_split(Bool::and_true_split(checked).right).left, n, args, m, io)
+        },
+        False => {
+            let plan = planner(r);
+            r.frame_call_peak(slot_ops(plan), plan.live(), slot_check(plan.live()), slot_law(plan), blocks, calls, next, same, old, new, peaks,
+                fits.right, n, args, m, io)
+        },
+    }
+}
+
+// Use one induction for both planners. The only obligation on the planner
+// is coverage of the routine's reads, including reads at a loop turn.
+fn planned(p: Program, planner: Routine → SlotPlan) → ScalarProgram {
+    ScalarProgram(p.routines.map(resolve_using(planner)))
+}
+
+theorem Program::planned_calls(self p: Program, planner: Routine → SlotPlan, fits: (r: Routine) → SlotsFit(r, planner(r)),
+    blocks: Blocks, fuel: Nat):
+    EqualCalls(program_calls(p.routines, blocks, fuel), planned(p, planner).run_words(blocks, fuel)) {
+    match fuel {
+        Zero => λ _ _ _ _ => refl,
+        Succ(n) => λ f xs m io => {
+            let old = program_calls(p.routines, blocks, n);
+            let next = planned(p, planner).run_words(blocks, n);
+            let invoke = λ (o: Option<ScalarRoutine>) => match o { None => Stuck(io), Some(r) => r.invoke(blocks, next, n, xs, m, io) };
+            let before = λ (o: Option<Routine>) => match o { None => Stuck(io), Some(r) => r.call(blocks, old, n, xs, m, io) };
+            let each: (invoke(p.routines.nth(f).map(resolve_using(planner))) = before(p.routines.nth(f))) =
+                match p.routines.nth(f) {
+                    None => refl,
+                    Some(r) => r.resolve_call(planner, fits(r), blocks, old, next, p.planned_calls(planner, fits, blocks, n), n, xs, m, io),
+                };
+            trans(cong_fn(invoke, p.routines.nth_map(resolve_using(planner), f)), each)
+        },
+    }
+}
+
+theorem Program::planned_peaks(self p: Program, planner: Routine → SlotPlan, fits: (r: Routine) → SlotsFit(r, planner(r)),
+    blocks: Blocks, fuel: Nat):
+    EqualPeaks(program_peaks(p.routines, blocks, fuel), planned(p, planner).run_word_peak(blocks, fuel)) {
+    match fuel {
+        Zero => λ _ _ _ _ => refl,
+        Succ(n) => λ f xs m io => {
+            let calls = program_calls(p.routines, blocks, n);
+            let next = planned(p, planner).run_words(blocks, n);
+            let old = program_peaks(p.routines, blocks, n);
+            let new = planned(p, planner).run_word_peak(blocks, n);
+            let depth = λ (o: Option<ScalarRoutine>) => match o { None => 0, Some(r) => r.depth(blocks, next, new, n, xs, m, io) };
+            let before = λ (o: Option<Routine>) => match o { None => 0, Some(r) => r.peak(blocks, calls, old, n, xs, m, io) };
+            let each: (depth(p.routines.nth(f).map(resolve_using(planner))) = before(p.routines.nth(f))) =
+                match p.routines.nth(f) {
+                    None => refl,
+                    Some(r) => r.resolve_peak(planner, fits(r), blocks, calls, next, p.planned_calls(planner, fits, blocks, n), old, new, p.planned_peaks(planner, fits, blocks, n), n, xs, m, io),
+                };
+            trans(cong_fn(depth, p.routines.nth_map(resolve_using(planner), f)), each)
+        },
+    }
+}
+
+theorem Program::resolved_calls(self p: Program, blocks: Blocks, fuel: Nat):
+    EqualCalls(program_calls(p.routines, blocks, fuel), p.resolve().run_words(blocks, fuel)) {
+    p.planned_calls(Routine::slot_plan, Routine::slot_plan_checked, blocks, fuel)
+}
+
+theorem Program::resolved_peaks(self p: Program, blocks: Blocks, fuel: Nat):
+    EqualPeaks(program_peaks(p.routines, blocks, fuel), p.resolve().run_word_peak(blocks, fuel)) {
+    p.planned_peaks(Routine::slot_plan, Routine::slot_plan_checked, blocks, fuel)
+}
+
+// Compare directly to the previous scalar evaluator. Compact routines
+// keep their original layout in both programs, including across calls.
+theorem Program::specialized_same(self p: Program, blocks: Blocks, fuel: Nat):
+    EqualCalls(planned(p, uniform_plan).run_words(blocks, fuel), p.resolve().run_words(blocks, fuel)) ∧
+    EqualPeaks(planned(p, uniform_plan).run_word_peak(blocks, fuel), p.resolve().run_word_peak(blocks, fuel)) {
+    ⟨λ f xs m io => trans(p.resolved_calls(blocks, fuel, f, xs, m, io),
+        sym(p.planned_calls(uniform_plan, Routine::slots_checked, blocks, fuel, f, xs, m, io))),
+     λ f xs m io => trans(p.resolved_peaks(blocks, fuel, f, xs, m, io),
+        sym(p.planned_peaks(uniform_plan, Routine::slots_checked, blocks, fuel, f, xs, m, io)))⟩
+}

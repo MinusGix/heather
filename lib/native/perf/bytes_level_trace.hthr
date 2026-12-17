@@ -219,14 +219,14 @@ fn Instr::step_traced(
                 [ExecOp(0, 0, OpAlu)]
             )),
         },
-        Load(bytes, _, output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+        Load(bytes, output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
             c.memory.load(loc, bytes).and_then(λ (x: BitVec(64)) =>
                 Some(Pair(
                     Config(c.locals.set_word(output, word_value(x)), c.memory, c.io),
                     [MemRead(loc_addr(layout, loc), bytes)]
                 )))),
-        Store(bytes, view, place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
-            c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+        Store(bytes, place, value) => c.locals.refs(place).and_then(λ (loc: Loc) =>
+            c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))
                 .and_then(λ (m: Heap) =>
                     Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)])))),
         LoadRef(output, place) => c.locals.refs(place).and_then(λ (loc: Loc) =>
@@ -410,7 +410,7 @@ theorem instr_step_traced_erases(instr: Instr, layout: BlockLayout(), blocks: Bl
             False => refl,
             True => refl,
         },
-        Load(bytes, _, output, place) =>
+        Load(bytes, output, place) =>
             opt_erase_and_then(
                 c.locals.refs(place),
                 λ loc => c.memory.load(loc, bytes).and_then(λ x =>
@@ -424,15 +424,15 @@ theorem instr_step_traced_erases(instr: Instr, layout: BlockLayout(), blocks: Bl
                     λ _ => refl
                 )
             ),
-        Store(bytes, view, place, value) =>
+        Store(bytes, place, value) =>
             opt_erase_and_then(
                 c.locals.refs(place),
-                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))
                     .and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)]))),
-                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))
                     .and_then(λ m => Some(Config(c.locals, m, c.io))),
                 λ loc => opt_erase_and_then(
-                    c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+                    c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))),
                     λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)])),
                     λ m => Some(Config(c.locals, m, c.io)),
                     λ _ => refl
@@ -968,7 +968,8 @@ theorem program_run_traced_erases(
 ): ran_erase(run_traced(p, layout, blocks, fuel, f, args, heap, io)) =
    run(p, blocks, fuel, f, args, heap, io)
 {
-    program_calls_traced_erases(p.routines, layout, blocks, fuel, f, args, heap, io)
+    trans(program_calls_traced_erases(p.routines, layout, blocks, fuel, f, args, heap, io),
+        sym(run_eq_views(p, blocks, fuel, f, args, heap, io)))
 }
 
 // ===========================================================================
@@ -1088,8 +1089,8 @@ theorem trace_cache_bounds_of_mem_count(
 fn Instr::mem_ops(self instr: Instr) → Nat {
     match instr {
         Compute(_) => 0,
-        Load(_, _, _, _) => 1,
-        Store(_, _, _, _) => 1,
+        Load(_, _, _) => 1,
+        Store(_, _, _) => 1,
         LoadRef(_, _) => 1,
         StoreRef(_, _) => 1,
         Offset(_, _, _) => 0,
@@ -1184,7 +1185,7 @@ theorem instr_step_traced_counts(
                 ⟨omega, refl⟩
             },
         },
-        Load(bytes, _, output, place) => {
+        Load(bytes, output, place) => {
             let e1 = opt_and_then_some(c.locals.refs(place),
                 λ loc => c.memory.load(loc, bytes).and_then(λ x =>
                     Some(Pair(Config(c.locals.set_word(output, word_value(x)), c.memory, c.io), [MemRead(loc_addr(layout, loc), bytes)]))),
@@ -1201,12 +1202,12 @@ theorem instr_step_traced_counts(
             rewrite sym(htr);
             ⟨omega, refl⟩
         },
-        Store(bytes, view, place, value) => {
+        Store(bytes, place, value) => {
             let e1 = opt_and_then_some(c.locals.refs(place),
-                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value))))
+                λ loc => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value))))
                     .and_then(λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, loc), bytes)]))),
                 Pair(after, tr), h);
-            let e2 = opt_and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+            let e2 = opt_and_then_some(c.memory.put(blocks.written, e1.witness, Piece::plain(low_bytes(bytes, c.locals.word(value)))),
                 λ m => Some(Pair(Config(c.locals, m, c.io), [MemWrite(loc_addr(layout, e1.witness), bytes)])),
                 Pair(after, tr), e1.proof.right);
             let hp = opt_some_inj(

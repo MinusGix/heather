@@ -96,25 +96,101 @@ claims about their source.
   and inconsistent stack headers. Runtime entries have separate
   [offset and memory contracts](../../lib/native/function_ir/function_ir_sysv_spans.hthr).
   Assembly, linking and loading remain assumptions.
-- [Scalar execution](../../lib/native/bytes_level/bytes_level_words.hthr)
-  stores one 64-bit word per local and keeps references separate. It
-  truncates operands before an operation and zero-extends its result for
-  storage. [Program::as_words](../../lib/native/bytes_level/bytes_level_widths.hthr)
-  collects the widths each routine reads and checks them against the
-  producers. A successful check gives a reusable `WordProgram`.
-  [Program::words_same](../../lib/native/bytes_level/bytes_level_words_sound.hthr)
-  proves equal outcomes for every fuel, entry, argument list, heap and
-  world, including stuck and unfinished runs. The compiler proofs still
-  target the original `run`. No assembly changes.
-  - For a word arriving from a call or loop, `cast_from_word` splits a
-    narrow read into an explicit `Resize` to a fresh id followed by the
-    original zero or sign extension. Its proof requires the old narrow
-    view to equal the low bits of the word and excludes the scratch id.
-  - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_words_tests.hthr),
-    the old 8-bit view shifts the low byte of the **input**. For 256,
-    narrowing before the shift returns 0 and narrowing after returns 16.
-    The checker refuses the ambiguous program. Choosing where to insert
-    the conversion requires knowledge of the intended operation.
+- [The default evaluator](../../lib/native/bytes_level/bytes_level.hthr)
+  [resolves each routine](../../lib/native/bytes_level/bytes_level_resolve.hthr)
+  before execution. Both `run` and `run_peak` use the same scalar layout.
+  When the [width check](../../lib/native/bytes_level/bytes_level_widths.hthr)
+  passes, the frame stores one word per source id. A mixed routine
+  [assigns scalar slots per id](../../lib/native/bytes_level/bytes_level_slots.hthr).
+  Each assignment reads the old frame before replacing any slots.
+  References stay separate in both layouts.
+  - [Width analysis](../../lib/native/bytes_level/bytes_level_demands.hthr)
+    starts at word results, branch bits, loop turns, effectful operations
+    and partiality checks. It propagates each demanded width backwards
+    through the producers of that id. The optimizer uses the same analysis.
+    A dead result needs no slots. A dead division still checks the divisor.
+  - [Coverage](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
+    is checked against the body and results before using the table. An
+    incomplete proposal keeps the routine-wide scalar layout.
+    [`Program::specialized_same`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+    proves equal answers and peak depths to that layout for every program,
+    fuel, entry, argument list, heap and world. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
+    supplies the specification for `run_eq_views` and `peak_eq_views`.
+  - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
+    prove each translated routine's widths separately. `width_cons` joins
+    a checked head to the proof for its exact suffix. The kernel checks
+    the actual translation even when the compiler predicts success.
+    `Program::as_words` still requires the compact layout for the direct
+    `WordProgram` machine proof. Recursion by levels has its own proof.
+  - [Scalar leaf lowering](../../lib/native/bytes_level/bytes_level_words_leaf.hthr)
+    derives the register assignment from the final scalar locals. Fresh
+    ids let it walk that assignment back through the leaf. An arithmetic
+    node needs its result equation only at its declared width. A reference
+    contributes its address. This supplies the existing x86 emitter with
+    its facts, including for fused operations.
+  - [Structured lowering](../../lib/native/bytes_level/bytes_level_words_body.hthr)
+    uses the same register assignment across a sequence and the selected
+    branch arm. Fresh ids keep the condition's low bit stable. Every loop
+    pass gets a fresh assignment. Only the words selected by `Again` or
+    `Leave` cross its boundary. Calls bind returned words and references
+    in the caller's scalar locals.
+  - [Stops](../../lib/native/bytes_level/bytes_level_words_stop.hthr)
+    cover exits and fuel exhaustion, including a completed prefix followed
+    by a stopped call or pass. [Routine proofs](../../lib/native/bytes_level/bytes_level_words_return.hthr)
+    use these facts and the completed runs directly for fixed placements
+    and guarded calls.
+  - [Scalar call depth](../../lib/native/bytes_level/bytes_level_words_peak.hthr)
+    counts the return address on entry to a call. Sequences and loop passes
+    take the maximum along the executed path. [Guarded lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
+    uses `stop_rooms(f, peak)` to cover both frame use and the callee's
+    entry check. `lower_tracks` allows a guard stop with an I/O prefix
+    when room is short. `lower_tracks_at` rules it out at the full bound.
+    Fixed placements use a constant room table. A separate
+    [compatibility proof](../../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
+    proves equal peaks and equal room requirements for every checked run.
+  - [Memory instructions](../../lib/native/bytes_level/bytes_level_views.hthr)
+    carry a byte count and two ids. A load zero-extends 1, 2, 4 or 8 bytes
+    to a word. A store takes the low bytes of a word. The checker verifies
+    the byte count and the reference and word operands. The
+    [translator](../../lib/native/bytes_level/bytes_level_from_function_ir.hthr)
+    uses its reserved address and word temporaries for narrower FunctionIR
+    values. A four-byte swap now has this shape.
+
+    ```text
+    Load(4, w, p) → Resize(64 → 32) → ByteSwap(32) → Resize(32 → 64) → Store(4, q, x)
+    ```
+
+    Eight-byte transfers skip both conversions. [The proof](../../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+    tracks the heap and every original local across the extra instructions.
+    [Forwarding](../../lib/native/bytes_level/bytes_level_replay.hthr) a
+    narrow reload truncates and extends the stored word through a temporary
+    that replay checks is dead.
+  - [Function::explicit_reads](../../lib/native/bytes_level/bytes_level_casts.hthr)
+    starts above the function's ids and carries whole-word bindings through
+    control flow. It converts narrow reads with a fresh `Resize` before
+    extension and uses `node_demands` for arithmetic and comparisons. A repeated operand
+    shares its temporary. Store indices stay at 64 bits. Branch conditions
+    and loop exit tests read one bit. A join keeps only facts common to
+    both arms.
+    [`translate_words_same`](../../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+    proves that `translate_words` resolves every successful rewritten
+    translation to a `ScalarProgram` with equal answers and call depths.
+    `translate_direct` requests a compact `WordProgram` and can still fail
+    its width check. The native compiler keeps its original translation.
+  - For a [mixed-width shift](../../lib/_tests/native/bytes_level/bytes_level_casts_tests.hthr),
+    the old 8-bit view shifts the low byte of the **input**. The pass
+    retains the wide shift and computes the narrow shift separately when
+    the input is still available. With 256 and a shift of four, these
+    results are 16 and 0.
+  - [`explicit_program_same`](../../lib/native/bytes_level/bytes_level_casts_sound.hthr)
+    proves that applying the pass to every function preserves FunctionIR
+    execution and definedness for any entry, arguments and buffers.
+    [Fresh ids](../../lib/native/bytes_level/bytes_level_casts_fresh.hthr)
+    leave every original local observable at every width. The
+    [region proof](../../lib/native/bytes_level/bytes_level_casts_regions.hthr)
+    tracks whole words through branches, loop passes and calls. A short
+    return can leave a destination unchanged, so only a guaranteed write
+    can restore a lost whole-word fact.
 - [Checked copy selection](../../lib/native/bytes_level/bytes_level_copy_select.hthr)
   and [execution](../../lib/native/bytes_level/bytes_level_copy_run.hthr)
   cover a scoped computation followed by a 16-byte copy. The proof derives
@@ -134,7 +210,7 @@ claims about their source.
 
 ## 3. Settled Direction & Where to Read Deeper
 
-- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Both CLI compilers and ELF workers, including manual placements, lower through `bytes_level`. The [optional reference compiler](../../lib/native/function_ir/reference/README.md) supplies old plans to the [comparison harness](../../scripts/bytes-level-compare). The production loader excludes it. [Local widths](../../issues/bytes-level-single-width-locals.md) are the next simplification.
+- **Shared backend** — the [translation theorem and checks](../../issues/bytes-level-translation.md) cover the linked corpus. Both CLI compilers and ELF workers, including manual placements, lower through `bytes_level`. The [optional reference compiler](../../lib/native/function_ir/reference/README.md) supplies old plans to the [comparison harness](../../scripts/bytes-level-compare). The production loader excludes it. [Memory accesses](../../issues/bytes-level-single-width-locals.md) now use one word at every transfer size.
 - **Dynamic allocation** — `Fresh`, arena lowering and `EndToEndArena` support [vector growth and rehash demos](../../lib/native/data/poly_arena_containers_native.hthr). Reusable growth operations and general rehash preservation remain open.
 - **Deep-dive living specs (authoritative):**
   - Principles: [`docs/compilation-vision.md`](../compilation-vision.md)

@@ -215,6 +215,13 @@ file:
 | `csimp theorem` | LHS function head | Untrusted evaluator (`crates/run`) only — never needed during elaboration |
 | `meta fn` / `tactic` | `(module, name)` and tactic `Slot` | Tactic / elaborator-slot invocation |
 
+For canonical parents, the child supplies the operation indices too.
+When assembling `Child<Nat>(f)` that extends `Base<Nat>(f)`, demand a
+later `Base<Nat>(f)` for inherited fields and agreement checks. Skip a
+direct `Base<Nat>(g)` whose operation head differs, since it may itself
+use the child. Generic binders and unknown heads still match. Subclass
+and scoped candidates retain their existing visibility and search rules.
+
 **Why this solves `Cmp<SInt(k + 1)>` cleanly:**
 1. Resolving `Cmp<SInt(8)>` queries the `(Cmp, SInt)` + `(Cmp, *)` buckets in
    the current visibility closure and demands `inst_head` for
@@ -413,10 +420,49 @@ both decoding work and the space cost of that independence.
 
 Each payload puts its dependency slots after the length-prefixed terms.
 Demand lookup verifies the bytes, jumps over the terms, and resolves the
-slots first. If a dependency has changed or has yet to commit, lookup
-misses without building the term tree. A retry can resolve the slots
-again. Successful lookups still check the decoded positions, source,
-module and static fingerprint before the ordinary replay gate.
+slots first. A changed live binding still rejects the payload before
+decoding the term tree. When a scheduling key is available, the reader decodes
+the record once and checks its positions, source, module and static
+fingerprint. Only then can it suggest missing keys as scheduling hints.
+
+Anonymous bindings, such as intermediates emitted by an inductive, can
+carry the key of the declaration that produced them. Publication derives
+these hints from the binding ranges of records in the same capture.
+The key only suggests what to try first. The anonymous binding still
+has to match by hash. When several bindings match, prefer the original
+position if it is still anonymous and has the required hash. Otherwise
+the first match can change references inside an opened proof even on
+exact replay. If every missing slot lacks a key, lookup misses without
+decoding the terms.
+
+Per-module payloads use slot tag 2 for an anonymous binding with an owner.
+Readers still accept tag 0 without an owner and tag 1 for a named binding.
+Republishing a record can add missing hints. Older readers reject the new
+tag as a cache miss. Exact and whole-SCC snapshots keep their encoding.
+
+**Dependency order on edits.** The driver tries the suggested keys in
+their recorded binding order. Each key must identify an unvisited local
+declaration in a reachable module with suitable visibility. This path
+only replays cached records. It never starts fresh elaboration, probes a
+generator or reports an active edge as a cycle. Each speculative miss
+leaves the item unvisited. Successfully replayed prerequisites stay
+committed, just as they would after a normal demand.
+
+After switching back to the caller, the driver repeats the full lookup
+against the live bindings, including hash and static fingerprint checks.
+The usual relocation, opened-proof, event and kernel checks still decide
+replay. On a miss the normal demand driver can discover the current
+dependencies. It tries hints once between actual demands and bounds
+speculative recursion at 64 edges.
+
+**Measured functions.** A file's explicit `induct f(…)` and `f::induct`
+references are indexed before elaboration. A measured function named
+there, including a lifted loop such as `f::run`, can request the Boolean
+lemmas its equations need before it commits. Equation generation itself
+keeps demand paused. Loading those lemmas for every measured function
+would also build unused equations throughout the tactic libraries.
+The set of named principles enters the module fingerprint so adding the
+first use invalidates records captured without the principle.
 
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the
@@ -438,10 +484,9 @@ the 1 MiB patch limit causes full publication.
 its exact key and bundle checksum inside the checksummed module directory.
 The two stores must come from the same check. After a small edit, the new
 exact key can refer directly to that full snapshot. Each edit includes
-current scopes and aliases, every upstream record and all replacements
-since the full snapshot. Only the full target directory supplies original
-ordinals. Records from the mutable module patch are always included as
-replacements.
+current scopes and aliases. For a directory-based edit, the full target
+directory supplies original ordinals. All upstream records and replacements
+from the mutable module patch are included inline.
 
 This keeps the read path to two files. An exact hit verifies both checksums
 and the base identity, reconstructs declaration order and spans, then uses
@@ -458,25 +503,83 @@ the base. Older snapshots can only restore the warnings they recorded.
 The standalone formats are unchanged. Older patches and exact edits miss
 once and rebuild. The writer keeps full snapshots for small bases (fewer
 than 16 target records), multiple targets, or edits over the quarter-module
-budget. Upstream records count toward the inline limit for exact edits.
+budget. Upstream records count toward the inline limit for directory-based edits.
 An edit must use less than half the bytes of its base, and both files
 together must fit the image byte limit. The trade-off is that replay
 decodes the full base, including the superseded declarations. The module
 benchmark counts both physical decodes.
 
-The static fingerprint includes the ordered targets of `use instance` in
-the declaring module. Swapping two directives can change which dictionary
-wins. Incremental checks resolve each directive again because its recorded
-event names the dictionary without recording a kernel dependency on its type.
+**Single proof edits over cyclic imports.** When the upstream records
+outnumber a quarter of the target records, inlining them would defeat
+compaction. A successful full snapshot with one target of at least 16
+records can save a bounded source hint (`mod-*.proof`, up to 4 MiB of
+source plus the exact key and checksum). The next check recomputes the
+old exact key with the current upstream identities and lint profile,
+checks both parses and written paths, and requires byte equality outside
+one theorem body. The base must be a full, current-build bundle with the
+recorded checksum. Review, meaning checks and partial targets stay on
+their existing paths.
 
-A generator can read a sibling by name and emit a literal. The resulting
-kernel term has no reference to the sibling, so dependency hashes alone
-cannot validate the old output. Incremental checks therefore rerun
-`generate` items and prefix generators on declarations and records. Exact
-hits can still replay the whole bundle. The regression in
-`crates/cli/tests/check.rs` warms both the upstream and demand caches,
-changes the sibling, checks that the old theorem fails and verifies the
-repaired theorem.
+The driver maps the previous commit order to current items by module,
+span and source key. Each replay still checks the static fingerprint,
+binding hashes, opened proofs, events and kernel verdicts. The changed
+proof runs fresh and can demand additional declarations. A failed
+cache-only step ends ordered replay. The ordinary root pass always runs
+to completion, skipping already committed items. An ordered edit stores
+ordinals across the full base (encoded with an empty target selector).
+Only records successfully replayed from that base with matching
+dependencies can be copied. This leaves independent module files alone.
+
+When an additional demand shifts a replayed producer, the driver prefers
+its new binding position for later anonymous dependencies. That position
+must still be anonymous and match the required full or opaque hash.
+Otherwise ordinary lookup applies. A consumer of a moved anonymous
+binding is stored inline with its new positions so an exact hit can
+disambiguate duplicate hashes without the driver's relocation map.
+
+The static fingerprint includes the ordered targets of `use instance`.
+Swapping two directives can change which dictionary wins. Its recorded
+event names the dictionary without recording a kernel dependency on its
+type. Likewise a generator can read a sibling by name and emit a literal
+without leaving a reference in the term. The driver only reuses these
+items in an uninterrupted verified prefix before the changed proof.
+Required generators and directives after the edit run normally, then
+ordered replay resumes. The generator test in `crates/cli/tests/check.rs`
+covers both sides of the proof, a broken edit, undo, hint corruption and
+changes to a sibling read by the generator.
+
+**Resident checks.** The daemon caches the cyclic graph when the strict
+walk encounters an import cycle. It checks directory modification times
+and source bytes on reuse. Changes to imports or written paths restart
+the strict walk. Body changes preserve the graph structure but invalidate
+weak references to the old snapshot. An unchanged graph can reuse a
+resident exact plan for the same store, profiles and targets while its
+exact file stamp matches.
+
+The daemon also keeps one checkpoint for a single target over a clean
+cyclic closure. The first proof edit runs ordered replay, stopping to
+save the verified world immediately before the edit or the first later
+target item that demand pulled forward. Its position could otherwise
+shift when the body changes length. The checkpoint retains the prepared
+files, scopes, item statuses, demand index, binding hashes, relocation
+map, records, warnings and import usage. Memory pressure evicts it.
+
+On a later request the loader checks upstream bytes, paths, edges,
+profiles and SCC order before reusing the upstream plan. Both target
+keys depend on the current text. Resuming requires the same prelude,
+full bundle, theorem and single-body edit checks. The driver reparses
+the target, checks recursive groups and explicit induction heads, and
+restarts with a fresh demand stack. The changed proof and its suffix
+run with serial theorem scheduling so a leaf retry cannot discard the
+prefix statuses. The kernel gate still checks or vouches for each
+replayed suffix binding, including equality checks on opened proofs.
+
+A newly demanded target sibling outside that order must elaborate from
+source. An erased proof can depend on the edited theorem without a
+corresponding dependency in its kernel statement. Replaying such a
+sibling while the theorem is active could hide a source cycle. The
+daemon test in `crates/cli/tests/unified_demand_cache.rs` checks this
+case against a separate cold check and a fresh process with the cache.
 
 ---
 

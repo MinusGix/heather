@@ -2,7 +2,8 @@
 //! bundle. No lookup follows another edit or consults a mutable module file.
 //! Retained records refer to ordered ranges of the original target.
 //! Scopes, aliases, upstream records and every replacement (including
-//! earlier replacements) belong to the new snapshot.
+//! earlier replacements) belong to the new snapshot. For an ordered proof
+//! edit, an empty target denotes ordinals across the entire exact bundle.
 
 use super::edit_runs::{self, Runs};
 use super::{
@@ -43,8 +44,49 @@ pub(super) fn encode(
 ) -> Option<Vec<u8>> {
     let base = store.base?;
     let n = store.base_len;
+    if store.semantics != SemanticsIdentity::current() { return None; }
+    encode_runs(cache, key, base, target, n, outcome, deps, |rec, dep| {
+        (rec.module == target).then(|| store.base_reference(rec, dep))?
+    })
+}
+
+pub(super) fn encode_proof(
+    cache: &DeclRecordCache,
+    key: SccCacheKey,
+    edit: &super::ProofEdit,
+    outcome: &CyclicElabOutcome,
+    deps: &[Vec<DepSlot>],
+) -> Option<Vec<u8>> {
+    let full = &edit.bundle;
+    encode_runs(cache, key, edit.base, "", full.records.len(), outcome, deps, |rec, dep| {
+        let i = rec.replay_ordinal()?;
+        let old = full.records.get(i)?;
+        if old.module != rec.module || old.source != rec.source
+            || !super::reusable_dependencies(&full.dep_slots[i], dep)
+            // Exact replay has no live edit map. Inline a consumer when
+            // it needs a different position to disambiguate equal hashes.
+            || full.dep_slots[i].iter().zip(dep).any(|(a, b)|
+                a.global_key.is_none() && a.old_abs != b.old_abs)
+        {
+            return None;
+        }
+        Some((i, i64::try_from(rec.span_start).ok()? - i64::try_from(old.span_start).ok()?))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_runs(
+    cache: &DeclRecordCache,
+    key: SccCacheKey,
+    base: Base,
+    target: &str,
+    n: usize,
+    outcome: &CyclicElabOutcome,
+    deps: &[Vec<DepSlot>],
+    reference: impl Fn(&super::DeclRecord, &[DepSlot]) -> Option<(usize, i64)>,
+) -> Option<Vec<u8>> {
     let total = outcome.records.len();
-    if base.key == key || store.semantics != SemanticsIdentity::current()
+    if base.key == key
         || n < MIN_RECORDS || total.abs_diff(n) > n / 4
         || total > cache.limits.max_sequence || outcome.replayed_items < total - n / 4
     {
@@ -58,7 +100,7 @@ pub(super) fn encode(
     let mut records = Vec::new();
     let mut slots = Vec::new();
     for (rec, dep) in outcome.records.iter().zip(deps) {
-        if rec.module == target && let Some((ordinal, shift)) = store.base_reference(rec, dep) {
+        if let Some((ordinal, shift)) = reference(rec, dep) {
             runs.copy(ordinal, shift)?;
         } else {
             if records.len() >= n / 4 {
@@ -72,7 +114,7 @@ pub(super) fn encode(
     out.extend_from_slice(&(total as u64).to_le_bytes());
     put_bytes(&mut out, &runs.finish(n)?);
     let inline = encode_bundle(
-        store.semantics, &outcome.scopes, &outcome.reexport_aliases, &outcome.warnings,
+        SemanticsIdentity::current(), &outcome.scopes, &outcome.reexport_aliases, &outcome.warnings,
         &records, &slots, cache.limits,
     )?;
     let size = out.len() + inline.len() + 32;
@@ -114,12 +156,12 @@ pub(super) fn decode(cache: &DeclRecordCache, bytes: &[u8]) -> Option<LoadedSccB
     if edit.semantics != full.semantics {
         return None;
     }
-    let n = full.records.iter().filter(|r| r.module == target).count();
+    let n = full.records.iter().filter(|r| target.is_empty() || r.module == target).count();
     if n < MIN_RECORDS {
         return None;
     }
     let len = edit_runs::output_len(len, n, cache.limits.max_sequence)?;
-    let mut old = full.records.into_iter().zip(full.dep_slots).filter(|(r, _)| r.module == target);
+    let mut old = full.records.into_iter().zip(full.dep_slots).filter(|(r, _)| target.is_empty() || r.module == target);
     let mut inline = edit.records.into_iter().zip(edit.dep_slots);
     let mut records = Vec::with_capacity(len);
     let mut slots = Vec::with_capacity(len);

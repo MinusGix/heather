@@ -39,7 +39,8 @@ export import solver_induct;
 export import solver_laws;
 export import solver_mem;
 export import solver_observation;
-export import solver_push_inv;
+// The induction and elementary solvers import shared helpers directly.
+export solver_push_inv::{push_inv, cs_grind, cs_grind_with};
 export import solver_transition;
 export import solver_write;
 export import solver_witness;

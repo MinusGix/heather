@@ -23,7 +23,7 @@ use heather_kernel::rc::Rc;
 use heather_syntax::ast::{File, OpFixity};
 use heather_syntax::Span;
 
-use crate::demand_index::{DemandIndex, ItemId, LookupOutcome, SymbolKind};
+use crate::demand_index::{DemandIndex, HeadKey, ItemId, LookupOutcome, SymbolKind};
 use crate::diagnostics::ElabError;
 
 /// Lifecycle state of one AST item in the demand driver.
@@ -121,8 +121,12 @@ impl DemandContext {
             .iter()
             .map(|&n| vec![ItemStatus::Unvisited; n])
             .collect();
+        Self::resume(Arc::new(index), statuses)
+    }
+
+    pub(crate) fn resume(index: Arc<DemandIndex>, statuses: Vec<Vec<ItemStatus>>) -> Rc<Self> {
         Rc::new(Self {
-            index: Arc::new(index),
+            index,
             fingerprints: RefCell::default(),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
@@ -148,15 +152,7 @@ impl DemandContext {
         label: String,
         span: Span,
     ) -> Rc<Self> {
-        let ctx = Rc::new(Self {
-            index,
-            fingerprints: RefCell::default(),
-            statuses: RefCell::new(statuses),
-            stack: RefCell::new(Vec::new()),
-            pending: RefCell::new(None),
-            pending_generators: RefCell::new(Vec::new()),
-            paused: Cell::new(0),
-        });
+        let ctx = Self::resume(index, statuses);
         ctx.push_active(&[active_id], label, span);
         ctx
     }
@@ -531,6 +527,22 @@ impl DemandContext {
         bare
     }
 
+    /// A cached key names the defining module, never a re-export or a
+    /// generator to probe. Looking it up must not set a pending demand
+    /// or diagnose a cycle on the speculative path.
+    pub(crate) fn replay_target(&self, from: usize, key: &str) -> Option<ItemId> {
+        let (module, name) = key.split_once("::")?;
+        let &target = self.index.by_name.get(module)?;
+        if !self.index.closure_contains(from, target, true) {
+            return None;
+        }
+        let entry = self.index.modules[target].local.get(name)?;
+        let id = entry.origin.item;
+        (self.status(id) == ItemStatus::Unvisited
+            && crate::names::vis_allows(entry.vis, module, &self.index.modules[from].name))
+            .then_some(id)
+    }
+
     /// Demand a canonical `module::name` key (such as `algebra::Numeral` or
     /// `char::CharLiteral`) when its declaring module is in `active_module`'s
     /// transitive import closure.
@@ -546,6 +558,18 @@ impl DemandContext {
         let Some((mod_name, item_name)) = key.split_once("::") else {
             return false;
         };
+        self.check_closure_items(active_module, mod_name, &[item_name], include_tactics)
+    }
+
+    /// A host operation can require several exports from the same module.
+    /// Schedule them together so it need not restart once per missing name.
+    pub(crate) fn check_closure_items(
+        &self,
+        active_module: &str,
+        mod_name: &str,
+        item_names: &[&str],
+        include_tactics: bool,
+    ) -> bool {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
@@ -555,10 +579,22 @@ impl DemandContext {
         if !self.index.closure_contains(in_mod, target_mod, include_tactics) {
             return false;
         }
-        let Some(entry) = self.index.modules[target_mod].exported.get(item_name) else {
-            return false;
-        };
-        self.require_item(entry.origin.item, Span { start: 0, end: 0 })
+        let exports = &self.index.modules[target_mod].exported;
+        let span = Span { start: 0, end: 0 };
+        if let [name] = item_names {
+            return exports.get(*name).is_some_and(|entry| self.require_item(entry.origin.item, span));
+        }
+        let mut ids = Vec::new();
+        for &name in item_names {
+            let Some(entry) = exports.get(name) else { continue };
+            let id = entry.origin.item;
+            match self.status(id) {
+                ItemStatus::Active(_) if self.require_item(id, span) => return true,
+                ItemStatus::Unvisited => ids.push(id),
+                _ => {}
+            }
+        }
+        self.require_unvisited(ids)
     }
 
     /// True if any module in `active_module`'s closure declares a member
@@ -638,15 +674,38 @@ impl DemandContext {
         carrier: Option<&str>,
         include_tactics: bool,
     ) -> bool {
+        self.check_instances_at(active_module, class_leaf, carrier, &[], include_tactics)
+    }
+
+    /// When assembling a child we know which operation its parent uses.
+    /// Demanding a different operation can create a spurious dependency back
+    /// to the child. Ordinary searches leave `indices` empty.
+    pub(crate) fn check_instances_at(
+        &self,
+        active_module: &str,
+        class_leaf: &str,
+        carrier: Option<&str>,
+        indices: &[HeadKey],
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let direct = self
+        let mut direct = self
             .index
             .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
+        if !indices.is_empty() {
+            // Scoped installations lack a syntactic instance head. Keep them
+            // and let the ordinary resolver decide, as for unknown binders.
+            direct.retain(|id| self.index.registries.instance_indices.get(id).is_none_or(|candidate| {
+                candidate.len() == indices.len() && candidate.iter().zip(indices).all(|(a, b)| {
+                    a == b || matches!(a, HeadKey::Wildcard) || matches!(b, HeadKey::Wildcard)
+                })
+            }));
+        }
         if self.require_unvisited(direct) {
             return true;
         }

@@ -281,20 +281,24 @@ pub(crate) struct Finding {
 /// item in it. Source lints should not each invent a comment/string scanner.
 pub(crate) struct Source<'a> {
     text: &'a str,
-    toks: Vec<Tok>,
+    toks: SourceTokens<'a>,
     profile: LintProfile,
+}
+
+// A resumed pass may need lints in only one file of the closure.
+struct SourceTokens<'a>(&'a str, std::sync::OnceLock<Vec<Tok>>);
+
+impl std::ops::Deref for SourceTokens<'_> {
+    type Target = [Tok];
+
+    fn deref(&self) -> &[Tok] {
+        self.1.get_or_init(|| lex(self.0).expect("parsed source must lex"))
+    }
 }
 
 impl<'a> Source<'a> {
     pub fn new(text: &'a str, profile: LintProfile) -> Self {
-        // `Source` is built only after `parse_file` succeeded, so lexing the
-        // exact same bytes cannot fail.
-        let toks = lex(text).expect("parsed source must lex");
-        Self {
-            text,
-            toks,
-            profile,
-        }
+        Self { text, toks: SourceTokens(text, Default::default()), profile }
     }
 
     fn written(&self, span: Span) -> &'a str {

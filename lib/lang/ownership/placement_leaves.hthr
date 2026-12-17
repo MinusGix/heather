@@ -387,11 +387,11 @@ theorem read_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
 
 theorem read_cons_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, laid: Strs::Laid(tys, strs), s0: Stmt, p: body::Place,
     runs: RunsPlace(tys, strs, fns, call, s0, p), e: PEnv, next: Nat, at: Walk, got: e.locate(tys, strs, p, next) = Some(at), size: Nat, sized: at.code.word_size() = Some(size)):
-    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1))
+    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1))
 {
     λ act inj m c rel => (match hmp: Mach::place(tys, strs, m, p) as λ _ => Halts(tys, strs, fns, call, act, s0, m) ∨
             Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s0, m, m2) ∧
-                Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)], c) = Some(c2)) ∧
+                Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs ++ [bytes_level::Load(size, at.next, at.place)], c) = Some(c2)) ∧
                     StepTo(tys, strs, blocks, act, inj, m, c, next, e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1, inj, m2, c2))) {
         None => Inl(read_stuck(tys, strs, fns, call, s0, p, runs, act, m, hmp)),
         Some(dd) => {
@@ -403,7 +403,7 @@ theorem read_cons_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
             let value = word_value(x);
             let l2 = Locals(Valuation::set(wa.c1.locals.words, at.next, value), wa.c1.locals.refs);
             let ld = place_load(tys, strs, inj, blocks, act, e, m, c, next, rel, laid, p, at, dd, pr, size, sized_d, at.next);
-            let run3 = run_then(blocks, at.instrs, [bytes_level::Load(size, 64, at.next, at.place)], c, wa.c1, Config(l2, wa.c1.memory, wa.c1.io), wa.run, ld);
+            let run3 = run_then(blocks, at.instrs, [bytes_level::Load(size, at.next, at.place)], c, wa.c1, Config(l2, wa.c1.memory, wa.c1.io), wa.run, ld);
             let ce: (Config(l2, wa.c1.memory, wa.c1.io) = Config(l2, c.memory, c.io)) =
                 trans(cong_fn(λ (hm: x86_64_memory_contract::Heap) => Config(l2, hm, wa.c1.io), wa.memory), cong_fn(λ (y: Io) => Config(l2, c.memory, y), wa.io));
             let ag = Locals::agree_trans(c.locals, wa.c1.locals, l2, next, wa.agree, Locals::agree_set(wa.c1.locals, at.next, value, next, wa.grows));
@@ -431,7 +431,7 @@ theorem read_place_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, p
                     None => None,
                     Some(at) => match at.code.word_size() as λ _ => Option<SOut> {
                         None => None,
-                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
+                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
                     },
                 },
             }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o) {
@@ -450,16 +450,16 @@ theorem read_place_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, p
                     None => None,
                     Some(at) => match at.code.word_size() as λ _ => Option<SOut> {
                         None => None,
-                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
+                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
                     },
                 }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o) {
             None => λ never => absurd(never),
             Some(at) => (match hz: at.code.word_size() as λ oz => (match oz as λ _ => Option<SOut> {
                         None => None,
-                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
+                        Some(size) => Some(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1)),
                     }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o) {
                 None => λ never => absurd(never),
-                Some(size) => λ h2 => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, 64, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, h2),
+                Some(size) => λ h2 => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Load(size, at.next, at.place)]), e.push(PSlot(at.code, [word_id(at.next)])), at.next + 1), o, h2),
                     λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o2),
                     read_cons_goal(tys, strs, fns, call, blocks, laid, s0, p, runs, e, next, at, hl, size, hz)),
             }),

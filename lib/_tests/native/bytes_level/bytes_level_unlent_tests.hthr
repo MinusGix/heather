@@ -22,7 +22,7 @@ import bytes_level_unlent;
 
 fn row(b: Body) → Routine { Routine([word_id(0)], b, [word_id(0)]) }
 fn image(k: Nat) → Program {
-    Program([row(Leaf([])), row(Leaf([Load(8, 64, 1, 0)])), row(Call(k, [word_id(0)], [word_id(1)]))])
+    Program([row(Leaf([])), row(Leaf([Load(8, 1, 0)])), row(Call(k, [word_id(0)], [word_id(1)]))])
 }
 
 theorem skips_buffer(): unlent_dag(image(0), [0, 1, 0]) = True { refl }

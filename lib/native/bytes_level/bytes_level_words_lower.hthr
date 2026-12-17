@@ -1,0 +1,76 @@
+// Guarded stack contracts follow the scalar evaluator and its own
+// deepest chain of entered calls, including unfinished and exiting runs.
+import bytes_level_words_peak;
+import bytes_level_words;
+import bytes_level_words_return;
+import bytes_level_widths;
+import bytes_level_placed;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir_lower;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+
+fn WordProgram::TracksAt<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, floored: Bool, room: Nat → Nat → Nat) → Type {
+    site.TracksAt(stack, spans, top, blocks.Lent(spans), floored, room,
+        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io))
+}
+
+// With only the routine's own room the machine may reach the guard.
+// In that case the scalar path witnesses the shortage and the I/O prefix.
+theorem WordProgram::lower_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, code, last, origin).Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(q.program.routines),
+        any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines),
+        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io)) {
+    let site = Site<M>(fetch, data, code, last, origin);
+    let rs = q.program.routines;
+    let guards = program_guards(rs);
+    let rooms = routine_rooms(rs);
+    let ok = lower_program_ready<M>(q.program, ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks);
+    q.ready_word_tracks<M>(site, stack, spans, guards, rooms, ok.stop, any_guard(guards), stop_rooms(rs), top, blocks, ok.valid, ok.quiet,
+        λ loan lent => ⟨ok.scoped, λ f r nth =>
+            routine_of_program<M>(site, stack, spans, guards, rooms, ok.stop, None, any_guard(guards), stop_rooms(rs), top, blocks, rs,
+                ok.valid, stop_rooms_lawful(rs), ok.by_routine, ok.at(loan, lent), f, r, nth)⟩)
+}
+
+// Supplying room for the scalar peak rules out the guard escape.
+theorem WordProgram::lower_tracks_at<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    q.TracksAt(Site<M>(fetch, data, code, last, origin), stack, top, spans, blocks,
+        any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines)) {
+    let rs = q.program.routines;
+    Site<M>(fetch, data, code, last, origin).tracks_at(stack, spans, top, blocks.Lent(spans), routine_rooms(rs), any_guard(program_guards(rs)),
+        stop_rooms(rs), λ n => word_peaks(rs, blocks, n), rs.len(), λ n => word_calls(rs, blocks, n), stop_rooms_over(rs),
+        q.lower_tracks<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks))
+}
+
+// A placed library export uses its exact, depth-independent room table.
+fn WordProgram::PlacedTracks<M>(self q: WordProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
+    (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
+    (stack: Stack<M>(fetch, data)) → (top: Nat) → (spans: Spans) → (blocks: Blocks) →
+    q.PlacedAt(Site<M>(fetch, data, code, last, origin), rooms, stack, top, spans, blocks)
+}
+
+theorem WordProgram::placed_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
+    λ fetch data last origin stack top spans blocks => {
+        let site = Site<M>(fetch, data, code, last, origin);
+        q.placed_word_tracks<M>(ps, site, rooms, placed, stack, top, spans, blocks)
+    }
+}

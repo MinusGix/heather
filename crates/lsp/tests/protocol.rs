@@ -22,12 +22,14 @@ struct Client {
     notifications: std::collections::VecDeque<Value>,
 }
 
-/// The server binary Cargo built for this test: in the profile directory
-/// above the test's own `deps/` (`CARGO_BIN_EXE_heather-lsp` is not set for
-/// this package's tests).
-fn server() -> std::path::PathBuf {
+/// Cargo does not expose CARGO_BIN_EXE_heather-lsp here. Test binaries
+/// live under either <profile>/deps or <profile>/build/<crate>/<hash>/out.
+fn server() -> PathBuf {
     let test = std::env::current_exe().expect("the test's path");
-    let profile = test.parent().and_then(|deps| deps.parent()).expect("target/<profile>/deps");
+    let profile = test.ancestors()
+        .find(|p| p.ends_with("deps") || p.ends_with("build"))
+        .and_then(Path::parent)
+        .expect("Cargo test profile directory");
     let server = profile.join(format!("heather-lsp{}", std::env::consts::EXE_SUFFIX));
     assert!(server.exists(), "{} was not built", server.display());
     server

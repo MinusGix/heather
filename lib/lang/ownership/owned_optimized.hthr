@@ -86,9 +86,7 @@ theorem base_runs_same(q: Program, merge: Bool, passes: List<LoopPass> := regist
 theorem replay_runs_same(table: List<Rule>, p, q: Program, plans: List<RoutinePlan>, h: replay(table, p, plans) = Some(q)): RunsSame(p, q) {
     let x = map_some_parts(replay_routines(table, p.routines, plans), λ (routines: List<Routine>) => Program(routines), q, h);
     let sim = replay_routines_sound(table, p.routines, plans, x.witness, x.proof.left);
-    j(x.proof.right, λ r _ => RunsSame(p, r),
-        ⟨λ blocks n f args heap io => program_runs_same(p, Program(x.witness), sim, blocks, n, f, args, heap, io),
-         routines_sim_len(p.routines, x.witness, sim)⟩)
+    j(x.proof.right, λ r _ => RunsSame(p, r), sim_runs_same(p, Program(x.witness), sim))
 }
 
 // At the certificate boundary the default reads the importing client's

@@ -35,7 +35,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x34";
+// Older images can omit opened proofs after a forward demand.
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x35";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
 const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x06";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
@@ -3536,6 +3537,7 @@ fn decode_decl_records_here(
         let static_fingerprint = r.take(fp_len)?.to_vec();
         Ok(crate::decl_record::DeclRecord {
             replayed: false,
+            replay_ordinal: None,
             module,
             item_name,
             source,

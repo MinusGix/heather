@@ -182,7 +182,7 @@ fn edit_numbers(e: Edit) → List<Nat> {
         Keep => [0],
         Drop => [1],
         Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))),
-        Forward => [3],
+        Forward(tmp) => [3, tmp],
         DropStore => [4],
         Fold => [5],
         Prune => [6],
@@ -204,6 +204,7 @@ fn live_numbers(live: Live) → List<Nat> {
     match live {
         All => [0],
         Only(vs) => Cons(1, Cons(vs.len(), views_numbers(vs))),
+        Uniform(ws) => Cons(3, Cons(ws.len(), ws)),
         Table(t) => Cons(2, Cons(t.views().len(), views_numbers(t.views()))),
     }
 }

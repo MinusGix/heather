@@ -6,6 +6,40 @@
 
 use heather_elab::Elaborator;
 
+#[test]
+fn stale_replay_edges_cannot_start_fresh_work_or_diagnose_cycles() {
+    use heather_elab::{DeclRecord, DeclReplayProvider, LintProfile};
+    use std::collections::BTreeMap;
+
+    // Model inconsistent records left by separate partial checks. Neither
+    // declaration has a usable payload. The hint back to the active item
+    // must not become a cycle, and the unrelated error must stay hidden.
+    struct Hints(Vec<String>);
+    impl DeclReplayProvider for Hints {
+        fn lookup(&mut self, _: &Elaborator, _: &str, _: &str)
+            -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+            None
+        }
+
+        fn lookup_with_hints(&mut self, _: &Elaborator, _: &str, source: &str, missing: &mut Vec<String>)
+            -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+            let name = source.split_once('\0').unwrap().0;
+            self.0.push(name.to_owned());
+            missing.push(if name == "root" { "m::broken" } else { "m::root" }.to_owned());
+            None
+        }
+    }
+    let mut e = Elaborator::with_prelude().unwrap();
+    let src = "fn root() -> Nat { 1 }\nfn broken() -> Nat { unbound_helper() }";
+    let mut hints = Hints(Vec::new());
+    let out = e.elab_items_on_demand(
+        &[("m", src, LintProfile::Default)], &[(0, 0)], Some(&mut hints), true,
+    ).unwrap();
+    assert_eq!(out.elaborated_items, 1);
+    assert_eq!(hints.0, ["root", "broken", "root"]);
+    assert!(!e.has_global("m::broken"));
+}
+
 fn ok(src: &str) {
     let mut e = Elaborator::with_prelude().expect("prelude");
     e.elab_module_source("m", src)
@@ -18,6 +52,30 @@ fn bad(src: &str) -> String {
         Err(err) => format!("{err}"),
         Ok(()) => panic!("expected an error, but checked cleanly"),
     }
+}
+
+#[test]
+fn implicit_common_obeys_bare_import_precedence_on_demand() {
+    use heather_elab::LintProfile::Default;
+    let probe = |client: &str| {
+        let mut e = Elaborator::with_prelude().unwrap();
+        e.elab_modules_on_demand(&[
+            ("common", "fn pick() -> Nat { 1 }", Default),
+            ("other", "fn pick() -> Nat { 2 }\nfn value() -> Nat { 3 }", Default),
+            ("client", client, Default),
+        ], &[2], None, false).map(|_| e)
+    };
+    let local = probe("theorem check(): pick() = 3 { refl }\nfn pick() -> Nat { 3 }").unwrap();
+    assert!(!local.has_global("common::pick"));
+    let listed = probe("import other::{pick};\ntheorem check(): pick() = 2 { refl }").unwrap();
+    assert!(!listed.has_global("common::pick"));
+    // A written path also adds an implicit dependency, but never opens it.
+    let path = probe("theorem check(): pick() = 1 { refl }\nfn three() -> Nat { other::value() }").unwrap();
+    assert!(path.has_global("common::pick"));
+    assert!(!path.has_global("other::pick"));
+    let (_, err) = probe("import other;\nfn result() -> Nat { pick() }")
+        .err().expect("distinct unlisted origins must be ambiguous");
+    assert!(err.to_string().contains("ambiguous"), "{err}");
 }
 
 #[test]
@@ -52,6 +110,56 @@ instance MyDefault<Tag> { val := MkTag }
 class MyDefault<A> { val: A }
 inductive Tag { MkTag }
 "#);
+}
+
+#[test]
+fn canonical_parents_can_follow_their_children() {
+    ok(r#"
+class Base<A> { zero: A }
+class Middle<A> extends Base<A> { one: A }
+class Child<A> extends Middle<A> { two: A }
+instance Child<Nat> { two := 2 }
+instance Middle<Nat> { one := 1 }
+instance Base<Nat> { zero := 0 }
+theorem filled(): Nat::Child.zero = 0 { refl }
+theorem inherited(): Nat::Child.one = 1 { refl }
+"#);
+
+    // A complete child still owes agreement with a later parent.
+    let error = bad(r#"
+class Base<A> { zero: A }
+class Child<A> extends Base<A> { one: A }
+instance Child<Nat> { zero := 1, one := 1 }
+instance Base<Nat> { zero := 0 }
+"#);
+    assert!(error.contains("owes agreement"), "{error}");
+}
+
+#[test]
+fn an_unrelated_parent_index_can_depend_on_the_child() {
+    ok(r#"
+class Base<A>(op: A -> A) { zero: A }
+class Child<A>(op: A -> A) extends Base<A>(op) { one: A }
+fn f(n: Nat) -> Nat { n }
+fn g(n: Nat) -> Nat { Succ(n) }
+instance Child<Nat>(f) { zero := 0, one := 1 }
+fn from_child<A>(op: A -> A, c: Child<A>(op) := infer) -> A { c.one }
+instance Base<Nat>(g) { zero := from_child<Nat>(f) }
+"#);
+}
+
+#[test]
+fn the_matching_index_still_supplies_the_canonical_parent() {
+    let src = r#"
+class Base<A>(op: A -> A) { zero: A }
+class Child<A>(op: A -> A) extends Base<A>(op) { one: A }
+fn f(n: Nat) -> Nat { n }
+instance Child<Nat>(f) { one := 1 }
+instance Base<Nat>(f) { zero := 0 }
+"#;
+    ok(src);
+    let error = bad(&src.replace("one := 1", "zero := 2, one := 1"));
+    assert!(error.contains("owes agreement"), "{error}");
 }
 
 #[test]

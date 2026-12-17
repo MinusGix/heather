@@ -23,7 +23,7 @@ import option;
 // The two copies have different local ids, with the same relative layout.
 // The reference temporary is allocated separately.
 fn byte_load(b, ptr: Nat) → Body {
-    Leaf([Offset(ptr, b, b + 3), Load(1, 64, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))])
+    Leaf([Offset(ptr, b, b + 3), Load(1, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))])
 }
 
 fn byte_guard(b, ptr: Nat) → Body {
@@ -153,10 +153,10 @@ theorem guarded_done(b, ptr: Nat, l: Locals, now: Buffers(), len, i: u64, io: Io
                 run_instrs(Blocks(λ _ => False), [Compute(Resize(64, 8, b + 15, b + 14))], c)), io);
             let load_one = cong_fn(after, trans(read_one, cong_fn(read, loaded)));
             let onward = λ (a: Loc) => run_instrs(Blocks(λ _ => False),
-                [Load(1, 64, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))], Config(g.set_ref(ptr, a), h, io));
+                [Load(1, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))], Config(g.set_ref(ptr, a), h, io));
             let offset = cong_fn(λ (o: Option<Loc>) => Ran::of(o.and_then(λ (p: Loc) =>
                 Some(Config(g.set_ref(ptr, Loc(p.block, p.offset + g.word(b + 3).toNat())), h, io))).and_then(λ (c: Config) =>
-                    run_instrs(Blocks(λ _ => False), [Load(1, 64, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))], c)), io), loc);
+                    run_instrs(Blocks(λ _ => False), [Load(1, b + 14, ptr), Compute(Resize(64, 8, b + 15, b + 14))], c)), io), loc);
             let shifted = cong_fn(λ (x: u64) => Ran::of(onward(Loc(0, 0 + x.toNat())), io), index);
             trans(rewrite(test, in := br), trans(offset, trans(shifted, load_one)))
         },
@@ -390,7 +390,7 @@ fn worker_start(len, count: u64) → Locals {
 }
 
 theorem worker_done(now: Buffers(), len, count: u64, io: Io, length: len.toNat() = Heap::of(now).bytes(0).len()):
-    Exists<u64>(λ w => run(newline_program(), Blocks(λ _ => False), count.toNat() + 1, 0,
+    Exists<u64>(λ w => run_views(newline_program(), Blocks(λ _ => False), count.toNat() + 1, 0,
         [Ref(Loc(0, 0)), Word(len), Word(count), Word(0), Word(0)], Heap::of(now), io) =
         Done(Answer([Word(w)], Heap::of(now), io))) {
     let fuel = count.toNat();
@@ -420,6 +420,7 @@ theorem count_newlines_complete(p: bytes_level::Program, shape: p = newline_prog
     Complete(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io) {
     let worker = worker_done(now, len, count, io, length);
     let ran = cong_fn(λ (r: Ran<Answer>) => returned(len, count, r), worker.proof);
-    let same = cong_fn(λ (q: bytes_level::Program) => run(q, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), shape);
-    completed_word(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io, worker.witness, trans(same, ran))
+    let same = cong_fn(λ (q: bytes_level::Program) => run_views(q, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), shape);
+    completed_word(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io, worker.witness,
+        trans(run_eq_views(p, Blocks(λ _ => False), count.toNat() + 2, 1, newline_args(len, count), Heap::of(now), io), trans(same, ran)))
 }

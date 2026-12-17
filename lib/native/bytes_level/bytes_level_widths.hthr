@@ -1,7 +1,7 @@
 // Infer a candidate live row from the actual operand widths, then check
-// it independently. Use the scalar evaluator only when every routine
-// passes. A conflicting use is never silently truncated.
-import bytes_level::{run};
+// it independently. This certificate proves the original ids suffice
+// without allocating any extra scalar slots.
+import bytes_level_views;
 import bytes_level_agree::{View};
 import bytes_level_packed;
 import bytes_level_words;
@@ -94,6 +94,13 @@ fn Program::word_rows(self p: Program) → List<Live> { p.routines.map(λ r => r
 
 fn Program::explicit_widths(self p: Program) → Bool { can_pack_routines(p.routines, p.word_rows()) }
 
+// Split the check along the actual routine list. Each head gets its own
+// reduction budget. The tail still has to certify every remaining row.
+theorem width_cons(r: Routine, rest: List<Routine>, head: r.packable(r.widths()) = True,
+    tail: Program(rest).explicit_widths() = True): Program(Cons(r, rest)).explicit_widths() = True {
+    Bool::and_true_of(r.packable(r.widths()), Program(rest).explicit_widths(), head, tail)
+}
+
 // Callers can check once and retain the witness across runs.
 record WordProgram {
     program: Program,
@@ -113,14 +120,14 @@ fn WordProgram::run_words(self q: WordProgram, blocks: Blocks, fuel, f: Nat, arg
 }
 
 theorem WordProgram::runs_same(self q: WordProgram, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    q.run_words(blocks, fuel, f, args, heap, io) = run(q.program, blocks, fuel, f, args, heap, io) {
+    q.run_words(blocks, fuel, f, args, heap, io) = run_views(q.program, blocks, fuel, f, args, heap, io) {
     q.program.words_same(q.program.word_rows(), q.checked, blocks, fuel, f, args, heap, io)
 }
 
 // Tie a successful conversion back to its input program.
 theorem Program::as_words_same(self p: Program, q: WordProgram, ok: p.as_words() = Some(q),
     blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    q.run_words(blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    q.run_words(blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
     let original: ((b: Bool) → (h: p.explicit_widths() = b) → checked_words(p, b, h) = Some(q) → q.program = p) =
         λ b => match b {
             True => λ h e => cong_fn(λ (x: WordProgram) => x.program, sym(Option::some_inj(WordProgram(p, h), q, e))),

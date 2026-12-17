@@ -4,8 +4,8 @@
 //
 // The extra Resize projects a newly bound local to one word in this
 // model. It is never emitted. Loads and other bindings already install
-// word_value, and the proof keeps both memory access views.
-import bytes_level::{run};
+// word_value, and both memory operations use words.
+import bytes_level_views;
 import bytes_level_agree;
 import bytes_memory;
 import function_ir;
@@ -39,8 +39,8 @@ fn Port::packable(self p: Port, live: Live) → Bool {
 fn Instr::packable(self i: Instr, live: Live) → Bool {
     match i {
         Compute(node) => node.pure() && node_output(node).packable(live),
-        Load(bytes, w, id, _) => access_ok(bytes, w) && live.only_at(id, w),
-        Store(bytes, w, _, id) => access_ok(bytes, w) && live.only_at(id, w),
+        Load(bytes, id, _) => width_ok(bytes) && live.only_at(id, 64),
+        Store(bytes, _, _) => width_ok(bytes),
         _ => True,
     }
 }
@@ -132,20 +132,30 @@ fn packed_system(live: Live, call: SysCall) → Bool {
     }
 }
 
-fn Body::packable(self body: Body, live: Live) → Bool {
+record LayoutCheck {
+    leaf: List<Instr> → Bool,
+    ports: List<Typed> → Bool,
+    system: SysCall → Bool,
+}
+
+fn direct_check(live: Live) → LayoutCheck { LayoutCheck(can_pack_instrs(live), packed_ports(live), packed_system(live)) }
+
+fn Body::fits_layout(self body: Body, live: Live, check: LayoutCheck) → Bool {
     match body {
-        Leaf(xs) => can_pack_instrs(live, xs),
-        Seq(a, b) => a.packable(live) && b.packable(live),
-        Branch(k, a, b) => live.has(1, k) && (a.packable(live) && b.packable(live)),
-        Call(_, args, results) => live.covers(word_views(args)) && packed_ports(live, results),
+        Leaf(xs) => check.leaf(xs),
+        Seq(a, b) => a.fits_layout(live, check) && b.fits_layout(live, check),
+        Branch(k, a, b) => live.has(1, k) && (a.fits_layout(live, check) && b.fits_layout(live, check)),
+        Call(_, args, results) => live.covers(word_views(args)) && check.ports(results),
         Loop(inputs, params, inner, outputs) => live.covers(word_views(inputs)) &&
-            (live.covers(inner.turn_views()) && (inner.packable(live) && (packed_ports(live, params) && packed_ports(live, outputs)))),
-        Sys(call) => live.covers(call.demands()) && packed_system(live, call),
+            (live.covers(inner.turn_views()) && (inner.fits_layout(live, check) && (check.ports(params) && check.ports(outputs)))),
+        Sys(call) => live.covers(call.demands()) && check.system(call),
         Exit(id) => live.has(64, id),
         Again(_) => True,
         Leave(_) => True,
     }
 }
+
+fn Body::packable(self body: Body, live: Live) → Bool { body.fits_layout(live, direct_check(live)) }
 
 fn Body::packed(self body: Body) → Body {
     match body {
@@ -223,6 +233,6 @@ fn Program::packed(self p: Program) → Program { Program(p.routines.map(λ r =>
 
 theorem Program::packed_runs(self p: Program, rows: List<Live>, ok: can_pack_routines(p.routines, rows) = True,
     blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    run(p.packed(), blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    run_views(p.packed(), blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
     program_runs_same(p, p.packed(), pack_routines_sim(p.routines, rows, ok), blocks, fuel, f, args, heap, io)
 }

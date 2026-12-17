@@ -131,6 +131,11 @@ pub struct ModuleIndex {
     pub exported: BTreeMap<String, SymbolEntry>,
     /// All resolved `import` / `export` items written in this file.
     pub imports: Vec<ResolvedImport>,
+    /// Only the injected prelude opens bare names. Other implicit edges come
+    /// from qualified paths and must stay qualified.
+    pub implicit_common: Option<usize>,
+    /// Explicit requests for generated induction principles in this file.
+    pub(crate) induction_heads: BTreeSet<String>,
     /// Standing disambiguations (`import M::{x}`) in this file:
     /// `name -> (target_module_idx, span)`.
     pub listed_disambigs: BTreeMap<String, (usize, Span)>,
@@ -197,6 +202,8 @@ pub struct RegistryHeadIndex {
     pub instance_class: BTreeMap<ItemId, String>,
     /// `instance C<T, …>` by `(class_leaf, arg0_head_or_wildcard)`.
     pub instances: BTreeMap<(String, HeadKey), Vec<ItemId>>,
+    /// Operation heads of indexed instances, in class parameter order.
+    pub(crate) instance_indices: BTreeMap<ItemId, Vec<HeadKey>>,
     /// `designation [fixity] op at T := f` by `(fixity_key, symbol, carrier_head)`.
     pub designations: BTreeMap<(u8, String, HeadKey), Vec<ItemId>>,
     /// `evidence theorem` by conclusion predicate head.
@@ -229,6 +236,20 @@ pub struct DemandIndex {
 }
 
 impl DemandIndex {
+    pub(crate) fn induction_heads(file: &File) -> BTreeSet<String> {
+        use crate::declarations::Declarations;
+        let mut heads = BTreeSet::new();
+        for item in &file.items {
+            let Item::Decl(decl) = item else { continue };
+            Declarations::walk_body(decl, |expr| {
+                if let Some(head) = Declarations::explicit_induction(expr) {
+                    heads.insert(head.to_string());
+                }
+            });
+        }
+        heads
+    }
+
     /// Build a single-file index for order-independent elaboration within one
     /// module whose imports have already been committed (`Stage 1b`).
     ///
@@ -276,6 +297,8 @@ impl DemandIndex {
                 local,
                 exported,
                 imports: Vec::new(),
+                implicit_common: None,
+                induction_heads: Self::induction_heads(file),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -369,6 +392,8 @@ impl DemandIndex {
                 local,
                 exported: BTreeMap::new(),
                 imports: Vec::new(),
+                implicit_common: None,
+                induction_heads: Self::induction_heads(file),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
                 tactic_short_qualifiers: BTreeMap::new(),
@@ -555,6 +580,8 @@ impl DemandIndex {
             }
 
             modules[mod_idx].imports = resolved_imports;
+            modules[mod_idx].implicit_common = by_name.get(COMMON_MODULE).copied()
+                .filter(|c| implicit_imports.get(mod_idx).is_some_and(|deps| deps.contains(c)));
             modules[mod_idx].listed_disambigs = listed_disambigs;
             modules[mod_idx].short_qualifiers = short_qualifiers;
             modules[mod_idx].tactic_short_qualifiers = tactic_short_qualifiers;
@@ -907,11 +934,15 @@ impl DemandIndex {
         }
 
         let mut seen_targets: BTreeSet<usize> = BTreeSet::new();
-        for imp in &m.imports {
-            if (imp.tactic && !include_tactics) || !seen_targets.insert(imp.target) {
+        let targets = m.imports.iter()
+            .filter(|imp| !imp.tactic || include_tactics)
+            .map(|imp| imp.target)
+            .chain(m.implicit_common);
+        for target_idx in targets {
+            if !seen_targets.insert(target_idx) {
                 continue;
             }
-            let target = &self.modules[imp.target];
+            let target = &self.modules[target_idx];
             if let Some(entry) = target.exported.get(name)
                 && symbol_kind_matches(entry.origin.kind, kinds)
                 && vis_allows(entry.vis, &entry.origin.origin_module, &m.name)
@@ -922,7 +953,7 @@ impl DemandIndex {
                     prefix_hits.extend(hooks);
                 }
                 if !target.generators.is_empty() {
-                    gen_mods.push(imp.target);
+                    gen_mods.push(target_idx);
                 }
             }
         }
@@ -1605,6 +1636,17 @@ pub fn expr_head(expr: &Expr, bound: &[&str]) -> HeadKey {
     }
 }
 
+/// Use the same binder treatment on an instance and its instantiated ancestors.
+/// A value parameter can stand for any operation, even under a different name.
+pub(crate) fn instance_index_heads(inst: &heather_syntax::InstanceDecl, index: &[Expr]) -> Vec<HeadKey> {
+    if index.is_empty() {
+        return Vec::new();
+    }
+    let bound: Vec<_> = inst.tyvars.iter().map(|p| p.name.as_str())
+        .chain(inst.valparams.iter().map(|p| p.name.as_str())).collect();
+    index.iter().map(|expr| expr_head(expr, &bound)).collect()
+}
+
 fn csimp_lhs_head(ty: &Ty) -> HeadKey {
     let concl = peel_fn_cod(ty);
     match &concl.kind {
@@ -1742,6 +1784,9 @@ fn index_item(
             }
             let class_leaf = leaf_segment(&inst.class.name).to_string();
             registries.instance_class.insert(id, class_leaf.clone());
+            if !inst.class.index.is_empty() {
+                registries.instance_indices.insert(id, instance_index_heads(inst, &inst.class.index));
+            }
             let bound: Vec<&str> = inst.tyvars.iter().map(|t| t.name.as_str()).collect();
             let carrier_head = inst
                 .class

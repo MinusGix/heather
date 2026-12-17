@@ -1,0 +1,135 @@
+// Simulation of the scalar slots selected by Routine::slot_plan.
+// Binding a parameter or a memory result starts from a word. A Compute
+// writes the independently evaluated results to their respective slots.
+import bytes_level_views;
+import bytes_level_agree;
+import bytes_level_words_sound;
+import bytes_level_slots;
+import bytes_memory;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import list;
+import nat;
+import option;
+import bool;
+import logic;
+import bytes_level_renames;
+
+theorem SlotPlan::has_width(self plan: SlotPlan, id, w: Nat):
+    plan.live().has(w, id) = True → widths_have(plan.at(id), w) = True {
+    match plan { PerLocal(_) => λ h => h, EveryLocal(_) => λ h => h }
+}
+
+fn slot_locals_match(plan: SlotPlan) → Locals → SlotLocals → Type {
+    λ a b => LocalsAgree(plan.live(), a, b.observe(plan))
+}
+
+theorem save_agrees(plan: SlotPlan, a, b: Locals, h: LocalsAgree(plan.live(), a, b)):
+    LocalsAgree(plan.live(), a, b.save(plan).observe(plan)) {
+    LocalsAgree(λ w id has => trans(read_saved(plan.at(id), λ u => b.words(u, id), w, plan.has_width(id, w, has)), h.words(w, id, has)), h.refs)
+}
+
+theorem mapped<A, B>(r: A → A → Type, s: A → B → Type, f: A → B, {a, b: Option<A>}, h: Related(r, a, b),
+    each: (x, y: A) → r(x, y) → s(x, f(y))): Both(s, a, b.map(f)) {
+    (match a as λ o => Related(r, o, b) → Both(s, o, b.map(f)) {
+        None => match b { None => λ _ => refl, Some(_) => λ no => false_elim(no) },
+        Some(x) => match b { None => λ no => false_elim(no), Some(y) => λ rel => each(x, y, rel) },
+    })(h)
+}
+
+theorem slot_bind_same(plan: SlotPlan, a: Locals, b: SlotLocals, h: LocalsAgree(plan.live(), a, b.observe(plan)), ids: List<Typed>, xs: List<Value>):
+    Both(slot_locals_match(plan), bind_values(ids, xs, a), slot_bind(plan, b, ids, xs)) {
+    mapped(locals_agree(plan.live()), slot_locals_match(plan), λ l => l.save(plan),
+        bind_values_agree(plan.live(), ids, xs, a, b.observe(plan), h), save_agrees(plan))
+}
+
+theorem slot_output(plan: SlotPlan, n: Node, b: SlotLocals, w, id: Nat, has: plan.live().has(w, id) = True):
+    b.compute(plan, n).observe(plan).words(w, id) = n.step(b.observe(plan).words)(w, id) {
+    let values = b.observe(plan).words;
+    let value = n.value(values);
+    match id.eq_dec(node_output(n).id) as λ e =>
+        read_slot(plan.at(id), match e { Inl(_) => save_slots(plan.at(node_output(n).id), value), Inr(_) => b.slots(id) }, w) =
+        (match e { Inl(_) => value(w), Inr(_) => values(w, id) }) {
+        Inl(eq) => j(eq, λ dst _ => read_slot(plan.at(id), save_slots(plan.at(dst), value), w) = value(w),
+            read_saved(plan.at(id), value, w, plan.has_width(id, w, has))),
+        Inr(_) => refl,
+    }
+}
+
+theorem slot_step_same(plan: SlotPlan, i: Instr, blocks: Blocks, a: Config, b: SlotConfig, agree: ConfigAgree(plan.live(), a, b.observe(plan)),
+    closed: i.closed(plan.live()) = True):
+    Both(frame_match(slot_ops(plan), plan.live()), i.step(blocks, a), slot_step(plan, blocks, i, b)) {
+    let live = plan.live();
+    let c = b.observe(plan);
+    let r = frame_match(slot_ops(plan), live);
+    let memory = λ (j: Instr) (cl: j.closed(live) = True) =>
+        mapped(config_agree(live), r, λ d => d.save(plan), j.step_agrees(live, blocks, a, c, agree, cl),
+            λ x y rel => ConfigAgree(save_agrees(plan, x.locals, y.locals, rel.locals), rel.memory, rel.io));
+    match i {
+        Compute(n) => {
+            let same = n.defined_agrees(live, a.locals.words, c.locals.words, agree.locals.words, live.closed_node_always(n, closed));
+            let result: Both(r,
+                    match n.pure() && n.defined(a.locals.words) {
+                        False => None, True => Some(Config(Locals(n.step(a.locals.words), a.locals.refs), a.memory, a.io)),
+                    },
+                    match n.pure() && n.defined(c.locals.words) {
+                        False => None, True => Some(SlotConfig(b.locals.compute(plan, n), b.memory, b.io)),
+                    }) =
+                rewrite(same, match ok: n.pure() && n.defined(a.locals.words) {
+                    False => refl,
+                    True => {
+                        let steps = n.step_agree(live, a.locals.words, c.locals.words, Bool::and_true_split(ok).left, closed, agree.locals.words);
+                        ConfigAgree(LocalsAgree(λ w id has => trans(slot_output(plan, n, b.locals, w, id, has), steps(w, id, has)), agree.locals.refs), agree.memory, agree.io)
+                    },
+                });
+            result
+        },
+        _ => memory(i, closed),
+    }
+}
+
+theorem slot_instrs_same(plan: SlotPlan, xs: List<Instr>): instrs_closed(xs, plan.live()) = True → (blocks: Blocks) → (a: Config) → (b: SlotConfig) →
+    ConfigAgree(plan.live(), a, b.observe(plan)) →
+    Both(frame_match(slot_ops(plan), plan.live()), run_instrs(blocks, xs, a), slot_instrs(plan, blocks, xs, b)) {
+    match xs {
+        Nil => λ _ _ _ _ h => h,
+        Cons(i, rest) => λ closed blocks a b h => {
+            let parts = Bool::and_true_split(closed);
+            let r = frame_match(slot_ops(plan), plan.live());
+            both_then(r, r, slot_step_same(plan, i, blocks, a, b, h, parts.left), slot_instrs_same(plan, rest, parts.right, blocks))
+        },
+    }
+}
+
+theorem slot_system_same(plan: SlotPlan, a, b: Ran<Config>, h: RanRelated(config_agree(plan.live()), a, b)):
+    Together(frame_match(slot_ops(plan), plan.live()), a, b.then(λ c => Done(c.save(plan)))) {
+    (match a as λ o => RanRelated(config_agree(plan.live()), o, b) →
+            Together(frame_match(slot_ops(plan), plan.live()), o, b.then(λ c => Done(c.save(plan)))) {
+        Done(x) => match b {
+            Done(y) => λ rel => ConfigAgree(save_agrees(plan, x.locals, y.locals, rel.locals), rel.memory, rel.io),
+            _ => λ no => false_elim(no),
+        },
+        Exited(_, _) => match b { Exited(_, _) => λ rel => rewrite(rel.left, rel.right, refl), _ => λ no => false_elim(no) },
+        Going(_) => match b { Going(_) => λ eq => cong(eq), _ => λ no => false_elim(no) },
+        Stuck(_) => match b { Stuck(_) => λ eq => cong(eq), _ => λ no => false_elim(no) },
+    })(h)
+}
+
+theorem slot_law(plan: SlotPlan): FrameLaw<SlotLocals, SlotConfig>(slot_ops(plan), plan.live(), slot_check(plan.live())) {
+    let live = plan.live();
+    let r = slot_locals_match(plan);
+    FrameLaw(r,
+        λ ids xs => slot_bind_same(plan, Locals::empty(), Locals::empty().save(plan),
+            save_agrees(plan, Locals::empty(), Locals::empty(), LocalsAgree::same(live, Locals::empty())), ids, xs),
+        λ x y m io h => ConfigAgree(h, refl, refl),
+        λ a b h ids xs m io => together_then(r, frame_match(slot_ops(plan), live),
+            together_of(r, slot_bind_same(plan, a, b.locals, h, ids, xs), refl), λ x y rel => ConfigAgree(rel, refl, refl)),
+        slot_instrs_same(plan),
+        λ call covered blocks a b h => {
+            let same = ConfigAgree::at(λ c => RanRelated(config_agree(live), call.run(blocks, a), call.run(blocks, c)), h,
+                call.run_agrees_at(live, blocks, a, b.observe(plan).locals, h.locals, covered));
+            slot_system_same(plan, call.run(blocks, a), call.run(blocks, b.observe(plan)), same)
+        })
+}

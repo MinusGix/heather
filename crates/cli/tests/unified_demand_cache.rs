@@ -7,6 +7,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
+// A declaration may suspend to demand a dependency and then replay.
+// Only final item rows count as fresh elaborations.
+fn fresh_items<'a>(tsv: &'a str, module: &str) -> Vec<&'a str> {
+    tsv.lines().filter_map(|line| {
+        let mut cells = line.split('\t');
+        if cells.next()? == "item" && cells.next()? == module { cells.next() } else { None }
+    }).collect()
+}
+
 fn scratch_dir(tag: &str) -> PathBuf {
     let n = NONCE.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -88,6 +97,52 @@ fn big_leaf_source() -> String {
 }
 
 #[test]
+fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
+    let root = scratch_dir("common-reexport");
+    let cache = root.join("cache");
+    // Keep the prelude in the cyclic demand graph. A cold, dependency-ordered
+    // run commits Pair first. Demand must be able to find it starting at mk.
+    std::fs::write(root.join("common.hthr"), "export pair::{Pair};\n").unwrap();
+    std::fs::write(root.join("pair.hthr"),
+        "import common;\nrecord Pair<A, B> { fst: A, snd: B }\n").unwrap();
+    let up = "fn mk(n: Nat) -> Pair<Nat, Nat> { Pair(n, n) }\n";
+    let client = "import up;\ntheorem result(): mk(1).fst = 1 { refl }\n";
+    std::fs::write(root.join("up.hthr"), up).unwrap();
+    std::fs::write(root.join("client.hthr"), client).unwrap();
+
+    let check = || run_check(&root, &cache, &["-L", "."], "client.hthr");
+    let cold = check();
+    assert!(cold.status.success(), "{cold:?}");
+    let demand = check();
+    assert!(demand.status.success(), "{demand:?}");
+    assert!(String::from_utf8_lossy(&demand.stdout).contains("0 semantic modules replayed"),
+        "upstream failure restarted the whole graph: {demand:?}");
+    let exact = check();
+    assert!(exact.status.success(), "{exact:?}");
+    let out = String::from_utf8_lossy(&exact.stdout);
+    assert!(out.contains("0 declarations kernel-checked")
+        && out.contains("1 semantic module replayed"), "{exact:?}");
+
+    // A stale proof would hide either a bad target or a changed dependency.
+    for (file, src, bad) in [
+        ("client.hthr", client, client.replace("= 1", "= 2")),
+        ("up.hthr", up, up.replace("Pair(n, n)", "Pair(2, n)")),
+    ] {
+        std::fs::write(root.join(file), bad).unwrap();
+        for store in [&cache, &root.join(format!("cold-{file}"))] {
+            let rejected = run_check(&root, store, &["-L", "."], "client.hthr");
+            assert_eq!(rejected.status.code(), Some(1), "{file} {store:?}: {rejected:?}");
+            assert!(String::from_utf8_lossy(&rejected.stderr).contains("conv/mismatch"),
+                "{file} {store:?}: {rejected:?}");
+        }
+        std::fs::write(root.join(file), src).unwrap();
+        let repaired = check();
+        assert!(repaired.status.success(), "{file}: {repaired:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");
     let cache = root.join("cache");
@@ -157,9 +212,8 @@ fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
         "expected `target_fn` + `use_one` to replay from DeclRecordCache, got: {c2_out}"
     );
     let tsv2 = std::fs::read_to_string(&tsv2_path).unwrap();
-    assert!(tsv2.contains("client\tuse_two"), "new theorem expected:\n{tsv2}");
-    assert!(!tsv2.contains("big_leaf\ttarget_fn"), "`target_fn` should replay:\n{tsv2}");
-    assert!(!tsv2.contains("client\tuse_one"), "`use_one` should replay:\n{tsv2}");
+    assert_eq!(fresh_items(&tsv2, "client"), ["use_two"], "{tsv2}");
+    assert!(fresh_items(&tsv2, "big_leaf").is_empty(), "`target_fn` should replay:\n{tsv2}");
     assert!(!tsv2.contains("unused_fn_0"), "unused decls must stay absent:\n{tsv2}");
 
     // 4. Unchanged re-check hits exact demand bundle with 0 kernel checks.
@@ -330,8 +384,12 @@ fn reordering_declarations_replays_all_with_zero_kernel_checks() {
     );
     let tsv = std::fs::read_to_string(&tsv_path).unwrap();
     assert!(
-        !tsv.contains("reorder\t"),
+        fresh_items(&tsv, "reorder").is_empty(),
         "no declaration of `reorder` should be re-elaborated after pure reordering:\n{tsv}"
+    );
+    assert!(
+        !tsv.lines().any(|line| line.starts_with("retry\treorder\t") || line.starts_with("retry\tbase\t")),
+        "cached theorem → forward function → imported function should replay without suspending:\n{tsv}"
     );
 
     let _ = std::fs::remove_dir_all(&root);
@@ -399,19 +457,7 @@ fn middle_of_file_edit_replays_declarations_before_and_after_edit() {
         "expected 20 unchanged declarations (before AND after edit) to replay and 1 kernel-checked, got: {out}"
     );
     let tsv = std::fs::read_to_string(&tsv_path).unwrap();
-    assert!(tsv.contains("twenty\tmiddle_thm"), "edited `middle_thm` expected in timings:\n{tsv}");
-    for k in 0..9 {
-        assert!(
-            !tsv.contains(&format!("before_{k}")),
-            "`before_{k}` should replay without elaborating:\n{tsv}"
-        );
-    }
-    for k in 10..20 {
-        assert!(
-            !tsv.contains(&format!("after_{k}")),
-            "`after_{k}` (AFTER the edit!) should replay without elaborating:\n{tsv}"
-        );
-    }
+    assert_eq!(fresh_items(&tsv, "twenty"), ["middle_thm"], "{tsv}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -480,7 +526,7 @@ fn proof_body_early_cutoff_across_modules_replays_downstream_with_zero_kernel_ch
         "expected proof-body early cutoff across modules with 0 kernel checks in `mod_b`, got: {b2_out}\ntsv:\n{tsv}"
     );
     assert!(
-        !tsv.contains("mod_b\t") && !tsv.contains("mod_a\t"),
+        fresh_items(&tsv, "mod_b").is_empty() && fresh_items(&tsv, "mod_a").is_empty(),
         "no declaration of `mod_a` or `mod_b` should be re-elaborated after proof-body edit in `mod_a`:\n{tsv}"
     );
 
@@ -1035,6 +1081,16 @@ fn replay_cannot_substitute_a_sibling_with_the_old_body() {
 }
 
 #[test]
+fn replay_hints_stop_at_an_edited_forward_dependency() {
+    // The first two source slices and all static resolutions still match.
+    // Following the old edges cannot vouch for the changed leaf.
+    let src = "theorem verify(): wrapper() = 7 { refl }\n\
+               fn wrapper() -> Nat { actual() }\n\
+               fn actual() -> Nat { 7 }";
+    assert_edit_refused("forward-edit", src, &src.replace("{ 7 }", "{ 8 }"), "error[conv/mismatch]");
+}
+
+#[test]
 fn replay_rechecks_callers_after_a_default_changes() {
     let src = "fn actual(n: Nat := 7) -> Nat { n }\n\
                theorem verify(): actual() = 7 { refl }";
@@ -1099,6 +1155,114 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("error[conv/mismatch]") && err.contains("actual(n := 8)"), "{out:?}");
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn resident_proof_edits_resume_only_the_verified_prefix() {
+    let root = scratch_dir("proof");
+    let sock = root.join("d.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n");
+    for i in 1..10 {
+        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
+    }
+    std::fs::write(root.join("base.hthr"), &base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    let mut client = String::from("import base;\n");
+    for i in 0..20 {
+        client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));
+    }
+    client.push_str("theorem later(): f9() = 7 { good15() }\n");
+    let check = |proof: &str, ok: bool| {
+        let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
+        std::fs::write(root.join("client.hthr"), src).unwrap();
+        let out = run_daemon_check(&root, &sock, &cache,
+            &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
+        assert_eq!(out.status.code(), Some(if ok { 0 } else { 1 }), "{out:?}");
+        std::fs::read_to_string(root.join("proof.tsv")).unwrap()
+    };
+    let count = |log: &str, name: &str| {
+        let col = log.lines().find(|l| l.starts_with("scope\t")).unwrap()
+            .split('\t').position(|s| s == name).unwrap();
+        log.lines().find(|l| l.starts_with("run\t")).unwrap()
+            .split('\t').nth(col).unwrap().parse::<usize>().unwrap()
+    };
+    check("refl", true);
+    check("refl", true);
+    let first = check("good0()", true);
+    assert!(count(&first, "decl_lookups") >= 25, "{first}");
+    for body in ["good1()", "missing_proof", "good10()"] {
+        let result = check(body, body != "missing_proof");
+        assert_eq!(fresh_items(&result, "client"), ["good15"]);
+        assert_eq!(count(&result, "decl_records_decoded"), 0);
+        assert!(count(&result, "decl_lookups") <= 5, "{result}");
+    }
+    // A different process can consume the compact snapshot under the
+    // same key. No part of the daemon checkpoint is required on disk.
+    let disk = run_check(&root, &cache, &[], "client.hthr");
+    assert!(disk.status.success() && String::from_utf8_lossy(&disk.stdout)
+        .contains("1 semantic module replayed"), "{disk:?}");
+    // A forward reference is fine. A cycle through an erased proof
+    // must fail both with and without the checkpoint.
+    check("good16()", true);
+    check("later()", false);
+    for store in [&cache, &root.join("cold")] {
+        let out = run_check(&root, store, &[], "client.hthr");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cyclic dependency"), "{out:?}");
+    }
+    check("good2()", true);
+    // Moving to another theorem must never resume past it.
+    let earlier = client.replace("good1(): f9() = 7 { refl }", "good1(): f9() = 7 { absent }");
+    std::fs::write(root.join("client.hthr"), earlier).unwrap();
+    let out = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("absent"), "{out:?}");
+    check("good4()", true);
+    // A changed dependency must invalidate the whole resident prefix.
+    std::fs::write(root.join("base.hthr"), base.replace("{ 7 }", "{ 8 }")).unwrap();
+    check("good3()", false);
+    std::fs::write(root.join("base.hthr"), base).unwrap();
+    check("good3()", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn resident_cyclic_checks_revalidate_source_and_resolution() {
+    let root = scratch_dir("hot-cycle");
+    let sock = root.join("heather.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
+    let check = || run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    let write = |name: &str, src: &str| std::fs::write(root.join(format!("{name}.hthr")), src).unwrap();
+    let original = "import peer; fn seed() -> Nat { 7 }";
+    write("base", original);
+    write("peer", "import base; fn extra() -> Nat { 0 }");
+    write("client", "import base; theorem ok(): seed() = 7 { refl }");
+    for _ in 0..2 {
+        let out = check();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let hit = check();
+    assert!(hit.status.success() && String::from_utf8_lossy(&hit.stdout).contains("resident"), "{hit:?}");
+    write("base", &original.replace('7', "8"));
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    write("base", original);
+    assert!(check().status.success());
+    write("client", "import base; theorem ok(): seed() = 7 { unknown_proof }");
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown_proof"));
+    write("client", "import base; theorem ok(): seed() = 7 { refl }");
+    assert!(check().status.success());
+    write("peer", "import absent;");
+    let out = check();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("absent"), "{out:?}");
+    write("absent", "fn unused() -> Nat { 0 }");
+    assert!(check().status.success());
 }
 
 #[cfg(unix)]

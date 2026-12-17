@@ -21,19 +21,27 @@ fn reads() → Live { Live::indexed([View(64, 0), View(32, 1), View(32, 2), View
 
 theorem swapped_runs(blocks: Blocks, fuel: Nat, args: List<Value>, heap: Heap, io: Io):
     run(swapped().packed(), blocks, fuel, 0, args, heap, io) = run(swapped(), blocks, fuel, 0, args, heap, io) {
-    swapped().packed_runs([reads()], refl, blocks, fuel, 0, args, heap, io)
+    rewrite(run_eq_views(swapped().packed(), blocks, fuel, 0, args, heap, io), run_eq_views(swapped(), blocks, fuel, 0, args, heap, io),
+        swapped().packed_runs([reads()], refl, blocks, fuel, 0, args, heap, io))
 }
 
 theorem swapped_word(io: Io):
     run(swapped().packed(), Blocks(λ _ => False), 1, 0, [Word(256)], Heap([], [], []), io) = Done(Answer([Word(65536)], Heap([], [], []), io)) { refl }
 
-fn transfer(view: Nat) → Program {
-    Program([Routine([ref_id(0), ref_id(1)], Leaf([Load(4, view, 2, 0), Compute(ByteSwap(view, 3, 2)), Store(4, view, 1, 3)]), [])])
+fn transfer(bits: Nat) → Program {
+    Program([Routine([ref_id(0), ref_id(1)], Leaf([Load(4, 2, 0), Compute(ByteSwap(bits, 3, 2)), Store(4, 1, 3)]), [])])
 }
 
-fn transfer_reads(view: Nat) → Live { Only([View(view, 2), View(view, 3)]) }
+fn transfer_reads(bits: Nat) → Live { Only([View(bits, 2), View(bits, 3)]) }
 
-theorem narrow_ok(): can_pack_routines(transfer(32).routines, [transfer_reads(32)]) = True { refl }
+theorem implicit_narrow_refused(): can_pack_routines(transfer(32).routines, [transfer_reads(32)]) = False { refl }
+
+fn explicit_transfer() → Program {
+    Program([Routine([ref_id(0), ref_id(1)], Leaf([Load(4, 2, 0), Compute(Resize(64, 32, 3, 2)),
+        Compute(ByteSwap(32, 4, 3)), Compute(Resize(32, 64, 5, 4)), Store(4, 1, 5)]), [])])
+}
+
+theorem narrow_ok(): can_pack_routines(explicit_transfer().routines, [Only([View(64, 2), View(32, 3), View(32, 4), View(64, 5)])]) = True { refl }
 
 theorem whole_ok(): can_pack_routines(transfer(64).routines, [transfer_reads(64)]) = True { refl }
 
@@ -41,9 +49,9 @@ theorem wrong_view(): can_pack_routines(transfer(32).routines, [transfer_reads(6
 
 theorem bad_access(): can_pack_routines(transfer(16).routines, [transfer_reads(16)]) = False { refl }
 
-theorem too_narrow(): Instr::Store(8, 32, 1, 3).packable(transfer_reads(32)) = False { refl }
+theorem invalid_size(): Instr::Store(3, 1, 3).packable(transfer_reads(64)) = False { refl }
 
-theorem missing_store_read(): can_pack_routines(transfer(32).routines, [Only([View(32, 2)])]) = False { refl }
+theorem missing_store_read(): can_pack_routines(transfer(64).routines, [Only([View(64, 2)])]) = False { refl }
 
 theorem refuses_width_zero(): Port(0, 0).packable(Only([])) = False { refl }
 

@@ -153,6 +153,88 @@ query counts exclude the prelude. The median and range cover the full
 only. For example, rising edit time with a flat kernel count points to work
 outside fresh kernel checks, such as decoding and relocating records.
 
+## Editing a library proof
+
+```sh
+scripts/bench-modules --real induct --check --phases --timings-dir target/replay
+scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,body ms,type ms,queries'
+scripts/bench-modules --real all --check --json > target/library-edits.jsonl
+scripts/bench-modules --real swiss --resident --check --json > target/resident-edits.jsonl
+scripts/perf ab --mode modules --only induct --base REV --samples 1
+```
+
+Each sample starts a fresh cache in a temporary directory and edits a
+copy of the named file. Imports come from the checkout. By default the CLI runs
+without a daemon, with one worker each for modules, theorems and kernel
+checks. These runs default to one sample because the cold closures take
+minutes. Use `--samples` for independent repetitions. The optional
+`--timings-dir` saves the raw tables for one sample.
+
+With `--resident`, cold and prime still populate the disk cache locally.
+A private daemon handles the remaining stages. The first changed body
+builds the checkpoint. The second changes the proof again and exercises
+the checkpoint. The benchmark verifies which process served the check.
+`replayed` includes records inherited from the prefix. Use `lookups` and
+`decoded` in JSON to see the work the daemon actually did. For induction
+and SwissTable, the second edit has a suffix lookup budget and the broken
+edit must reach the diagnostic with zero lookups. Timings cover the
+daemon's run row, including file-based instrumentation. They exclude
+client startup and transport.
+
+For a release comparison, give `scripts/perf ab` the exact case name
+with `--only`. Each binary seeds its own cache. A single pair also saves
+the timing tables in `target/perf-ab/raw/{before,after}/` for inspection
+with `scripts/timings --retries`. The default module comparison still
+runs only the small direct and cyclic graphs.
+
+| Case | Module | Proof |
+| --- | --- | --- |
+| `induct` | `solver_induct` | `induct_hint_eq` |
+| `swiss` | `swiss_table` | `byte_full_add_empty_le` |
+| `staged` | `bytes_level_staged` | `routines_valid_cons_of` |
+
+`cold` builds the closure. `prime` checks the same file again. This first
+repeat can still build a demand-specific snapshot. `edit` and `edit2`
+replace just the proof body, with a different proof each time. The
+benchmark requires a fresh row for the edited theorem. `exact` repeats
+the second edit. `broken` inserts an unbound proof name and requires the
+corresponding diagnostic. `repair` restores the second edit and `undo`
+returns to the first.
+
+`--check` guards work counts, independent of machine speed. For all three
+cases, exact repeats, repairs and undo must replay without retries,
+fresh items or kernel checks. These stages and failed edits must leave
+declaration bundles untouched. Both induction and SwissTable edits have
+budgets for [suspended attempts](../issues/demand-replay-retries.md) and
+conversion queries. Induction also bounds final-item queries during
+priming. The second staged edit opens additional solver dependencies.
+
+The [SwissTable case](../issues/swiss-table-demand-fallback.md) exercises
+three dependencies that were easy to miss in demand order. An upstream
+declaration uses `Pair` through the implicit `common` import, a bit-vector
+proof needs LRAT certificate helpers, and induction on a loop needs
+Boolean lemmas before the loop's branch equations are generated.
+The benchmark rejects a restart of the import graph on either edit.
+All three cases use the commit order of a verified snapshot. The
+benchmark counts its entire decode, including replaced records, and
+includes the source hint in module bytes. A smaller edit can therefore
+read more records while writing far fewer bytes. The first SwissTable
+edit must finish without retries. Switching to `push_inv` allows one
+retry with zero conversion queries. Broken proofs must reach the edited
+item with zero retries, kernel checks or declaration writes. Priming
+still builds the initial demand snapshot and is measured separately.
+
+The extra columns under `--phases` are alternative views of the same
+run. `items` sums final item rows outside the prelude, including the
+selected `proof`. `retry` sums attempts suspended to check dependencies.
+A declaration can incur retry work and then replay successfully. The
+`queries` column covers final items only. JSON also reports `retries`
+and `retry_queries`. The kernel gate, parser and unattributed time
+(`other`) come from the run row and can overlap those item and retry
+totals. See the [timing schema](../docs/infrastructure/instrumentation-design.md).
+When comparing older binaries, a table from before retry reporting has
+no retry rows. Its zero retry count means the work was unmeasured.
+
 ## One slow thing at a time: `scripts/bench-probes`
 
 `perf/bench/` holds the probe suite (`docs/infrastructure/cloud-benchmarks.md` §3): cases

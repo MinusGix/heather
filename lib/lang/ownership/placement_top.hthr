@@ -275,7 +275,8 @@ theorem run_ext(p: Program, blocks: Blocks, fuel, f: Nat, args: List<x86_64_call
         Exited(_, _) => λ h => h,
         Going(_) => λ h => h,
         Stuck(_) => λ h => h,
-    })(program_ext(p.routines, blocks, fuel, f, args, heap, io))
+    })(j(sym(run_eq_views(p, blocks, fuel, f, args, heap, io)),
+        λ r _ => RanExt(r, λ (a: x86_64_call_contract::Answer) => a.io, io.past), program_ext(p.routines, blocks, fuel, f, args, heap, io)))
 }
 
 // ---------------------------------------------------------------------------
@@ -461,7 +462,8 @@ theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Ca
         have done: (bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io) = x86_64_call_contract::Done(pd.witness)) =
             j(pd.proof.left, λ x _ => x.Below(bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io)), settled);
         have en: ((k2 + 1) + (n - (k2 + 1)) = n) = omega(lt2);
-        Exists(pd.witness, ⟨trans(sym(cong_fn(λ (m: Nat) => bytes_level::run(placed, blocks, m, g, args, hb, io), en)), done), pd.proof.right⟩)
+        Exists(pd.witness, ⟨trans(sym(run_eq_views(placed, blocks, n, g, args, hb, io)),
+            trans(sym(cong_fn(λ (m: Nat) => bytes_level::run(placed, blocks, m, g, args, hb, io), en)), done)), pd.proof.right⟩)
     }
 }
 
@@ -538,8 +540,9 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
         have call: (rx.witness.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) = x86_64_call_contract::Done(rg.witness)) =
             routine_call_of(r, blocks, program_calls(rs, blocks, n), n, args, hb, io, rg.witness, rg.proof.left);
         have brun: (bytes_level::run(Program(rs), blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(rg.witness)) =
-            trans(cong_fn(λ (o: Option<Routine>) => match o as λ _ => x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
-                    None => x86_64_call_contract::Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) }, rx.proof.left), call);
+            trans(run_eq_views(Program(rs), blocks, n + 1, g, args, hb, io),
+                trans(cong_fn(λ (o: Option<Routine>) => match o as λ _ => x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
+                    None => x86_64_call_contract::Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) }, rx.proof.left), call));
         Exists(rg.witness, ⟨j(pa.proof.right, λ q _ => bytes_level::run(q, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(rg.witness), brun),
             j(sym(fg), λ ff _ => AnswerRel(tys, strs, blocks, ff.sig, inj, h, a, rg.witness), rg.proof.right)⟩)
     }

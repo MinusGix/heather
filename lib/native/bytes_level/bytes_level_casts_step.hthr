@@ -1,0 +1,145 @@
+// The two extensions share a proof. A previous logical shift provides
+// its narrow value only while its original input remains a whole word.
+import bytes_level_casts;
+import bytes_level_from_function_ir;
+import function_ir;
+import function_ir_eval;
+import function_ir_fresh;
+import function_ir_state;
+import function_ir_run;
+import bitvec;
+import bitvec_resize;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bytes_level_casts_operands;
+import bytes_level_agree;
+import nat_map;
+
+fn LastShift(b: Nat, s: CastScope, v: Valuation(), n: Node) → Type {
+    match n {
+        LogicalShiftRight(_, out, src, amount) => mem_nat(src, s.words) = True →
+            SafeId(b, src) ∧ ((w: Nat) → v(w, out) = v(w, src).shift_right(amount)),
+        _ => True,
+    }
+}
+
+fn Prior(b: Nat, s: CastScope, v: Valuation(), prev: Option<Node>) → Type {
+    match prev { None => True, Some(n) => LastShift(b, s, v, n) }
+}
+
+record Extension(from, out: Nat, finish: Nat → Node, extend: BitVec(from) → (w: Nat) → BitVec(w)) {
+    run: (src: Nat) → (v: Valuation()) → (m: Buffers()) →
+        finish(src).run(v, m) = State(Valuation::set(v, out, extend(v(from, src))), m),
+    defined: (src: Nat) → (v: Valuation()) → finish(src).defined(v) = True,
+}
+
+theorem finish_ok(b, from, out, src, tmp: Nat, finish: Nat → Node, extend: BitVec(from) → (w: Nat) → BitVec(w),
+    ext: Extension(from, out, finish, extend), v, u: Valuation(), m: Buffers(), s: CastScope, le: b <= s.next,
+    agree: Valuation::AgreeBelow(v, u, b), read: u(from, tmp) = v(from, src)):
+    StepOK(b, finish(src), v, u, m, CastNodes([finish(tmp)], s)) {
+    let put = set_below(b, v, u, agree, out, extend(v(from, src)), extend(u(from, tmp)), λ _ => cong(read));
+    let got: SameRun(b, finish(src).run(v, m), finish(tmp).run(u, m), finish(src).defined(v), finish(tmp).defined(u)) =
+        rewrite(ext.run(src, v, m), ext.run(tmp, u, m), SameRun(put, refl, trans(ext.defined(tmp, u), sym(ext.defined(src, v)))));
+    one_node(b, finish(src), finish(tmp), v, u, m, s, le, got)
+}
+
+theorem scratch_at(b, from, src, tmp: Nat, v, u: Valuation(), agree: Valuation::AgreeBelow(v, u, b),
+    safe: SafeId(b, src), whole: Whole(v, src)):
+    Resize(64, from, tmp, src).step(u)(from, tmp) = v(from, src) {
+    trans(Valuation::set_here(u, tmp, Resize(64, from, tmp, src).value(u), from),
+        trans(cong_fn(λ (x: BitVec(64)) => x.resize(from), agree(src, safe, 64)), whole(from)))
+}
+
+theorem retry_ok(b, from, out, src: Nat, finish: Nat → Node, extend: BitVec(from) → (w: Nat) → BitVec(w),
+    ext: Extension(from, out, finish, extend), v, u: Valuation(), m: Buffers(), s: CastScope, le: b <= s.next,
+    agree: Valuation::AgreeBelow(v, u, b), safe: SafeId(b, src), words: WholeWords(v, s.words), prev: Node):
+    LastShift(b, s, v, prev) → StepOK(b, finish(src), v, u, m, s.retry(from, src, prev, finish)) {
+    let keep = finish_ok(b, from, out, src, src, finish, extend, ext, v, u, m, s, le, agree, agree(src, safe, from));
+    match prev {
+        LogicalShiftRight(width, id, input, amount) => λ last =>
+            match yes: id.same(src) && (width.same(from).not() && mem_nat(input, s.words)) {
+                False => keep,
+                True => {
+                    let parts = Bool::and_true_split(yes);
+                    let word = Bool::and_true_split(parts.right).right;
+                    let h = last(word);
+                    let low = Resize(64, from, s.next, input);
+                    let shift = LogicalShiftRight(from, s.next + 1, s.next, amount);
+                    let read = scratch_at(b, from, input, s.next, v, u, agree, h.left, words(input, word));
+                    let eq: (shift.step(low.step(u))(from, s.next + 1) = v(from, src)) =
+                        trans(Valuation::set_here(low.step(u), s.next + 1, shift.value(low.step(u)), from),
+                            trans(cong_fn(λ (x: BitVec(from)) => x.shift_right(amount), read),
+                                sym(rewrite(id.same_sound(src, parts.left), in := h.right(from)))));
+                    let first = scratch_keeps(b, s.next, le, v, u, agree, low.value(u));
+                    let next = b.le_succ_r(s.next, le);
+                    finish_ok(b, from, out, src, s.next + 1, finish, extend, ext, v, shift.step(low.step(u)), m,
+                        CastScope(s.words, s.next + 2), b.le_succ_r(s.next + 1, next),
+                        scratch_keeps(b, s.next + 1, next, v, low.step(u), first, shift.value(low.step(u))), eq)
+                },
+            },
+        _ => λ _ => keep,
+    }
+}
+
+theorem read_ok(b, from, out, src: Nat, finish: Nat → Node, extend: BitVec(from) → (w: Nat) → BitVec(w),
+    ext: Extension(from, out, finish, extend), v, u: Valuation(), m: Buffers(), s: CastScope, le: b <= s.next,
+    agree: Valuation::AgreeBelow(v, u, b), safe: SafeId(b, src), words: WholeWords(v, s.words), prev: Option<Node>):
+    Prior(b, s, v, prev) → StepOK(b, finish(src), v, u, m, s.read(from, src, prev, finish)) {
+    let keep = finish_ok(b, from, out, src, src, finish, extend, ext, v, u, m, s, le, agree, agree(src, safe, from));
+    let retry: (Prior(b, s, v, prev) → StepOK(b, finish(src), v, u, m,
+        match prev { None => CastNodes([finish(src)], s), Some(p) => s.retry(from, src, p, finish) })) =
+        match prev { None => λ _ => keep, Some(p) => retry_ok(b, from, out, src, finish, extend, ext, v, u, m, s, le, agree, safe, words, p) };
+    λ prior => match from.same(64) {
+        True => keep,
+        False => match known: mem_nat(src, s.words) {
+            True => {
+                let low = Resize(64, from, s.next, src);
+                finish_ok(b, from, out, src, s.next, finish, extend, ext, v, low.step(u), m,
+                    CastScope(s.words, s.next + 1), b.le_succ_r(s.next, le), scratch_keeps(b, s.next, le, v, u, agree, low.value(u)),
+                    scratch_at(b, from, src, s.next, v, u, agree, safe, words(src, known)))
+            },
+            False => retry(prior),
+        },
+    }
+}
+
+theorem wide_ok(b, bytes, out, k, ix, src: Nat, v, u: Valuation(), m: Buffers(), s: CastScope, le: b <= s.next,
+    agree: Valuation::AgreeBelow(v, u, b), words: WholeWords(v, s.words), prev: Option<Node>, reads: ids_under([ix, src], b) = True):
+    StepOK(b, WideStore(bytes, out, k, ix, src), v, u, m, s.node(WideStore(bytes, out, k, ix, src), prev)) {
+    let n = WideStore(bytes, out, k, ix, src);
+    match yes: bytes.same(8).not() && mem_nat(src, s.words) {
+        False => one_node(b, n, n, v, u, m, s, le, kept_node(b, n, v, u, m, reads, agree)),
+        True => {
+            let low = Resize(64, wide_bits(bytes), s.next, src);
+            let z = low.step(u);
+            let next = WideStore(bytes, out, k, ix, s.next);
+            let kept = scratch_keeps(b, s.next, le, v, u, agree, low.value(u));
+            let idx = kept(ix, Bool::and_true_split(reads).left, 64);
+            let value = scratch_at(b, wide_bits(bytes), src, s.next, v, u, agree,
+                Bool::and_true_split(Bool::and_true_split(reads).right).left, words(src, Bool::and_true_split(yes).right));
+            let buffers = eq2(λ (a: BitVec(64)) (x: BitVec(8 * bytes)) => store_word(m, k, a.toNat(), bytes, x), idx, value);
+            let put = set_below(b, v, z, kept, out, n.run_value(v, m), next.run_value(z, m),
+                λ w => eq2(λ (f: Buffers()) (a: BitVec(64)) => BitVec::ofNat(buffer_word(f, k, a.toNat(), bytes).toNat(), n := w), buffers, idx));
+            ⟨b.le_succ_r(s.next, le), SameRun(put, buffers, refl)⟩
+        },
+    }
+}
+
+theorem step_ok(b: Nat, n: Node, v, u: Valuation(), m: Buffers(), s: CastScope, le: b <= s.next,
+    agree: Valuation::AgreeBelow(v, u, b), words: WholeWords(v, s.words), prev: Option<Node>, last: Prior(b, s, v, prev)):
+    ids_under(n.reads(), b) = True → StepOK(b, n, v, u, m, s.node(n, prev)) {
+    match n {
+        Resize(from, to, out, src) => λ h => read_ok(b, from, out, src, λ id => Resize(from, to, out, id),
+            λ x w => x.resize(w), Extension(λ _ _ _ => refl, λ _ _ => refl), v, u, m, s, le, agree,
+            Bool::and_true_split(h).left, words, prev, last),
+        SignResize(from, to, out, src) => λ h => read_ok(b, from, out, src, λ id => SignResize(from, to, out, id),
+            λ x w => x.sresize(w), Extension(λ _ _ _ => refl, λ _ _ => refl), v, u, m, s, le, agree,
+            Bool::and_true_split(h).left, words, prev, last),
+        WideStore(bytes, out, k, ix, src) => wide_ok(b, bytes, out, k, ix, src, v, u, m, s, le, agree, words, prev),
+        _ => λ h => operands_ok(node_demands(n, node_output(n).width), b, n, v, m, h, s, le, words, u, agree,
+            NatMap::empty(), no_aliases(b, s.next, le, v, u, agree)),
+    }
+}

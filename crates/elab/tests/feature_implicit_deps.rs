@@ -34,6 +34,43 @@ const NAT_PAIR_PREFIX: &[(&str, &str)] = &[
     ("pair", include_str!("../../../lib/std/core/pair.hthr")),
 ];
 
+#[test]
+fn measured_induction_demands_bool_equation_helpers_before_lowering() {
+    use heather_elab::LintProfile::Default;
+    // Build the actual prefix on demand. A preloaded bool module would hide
+    // missing helpers when drain's optional branch equations are generated.
+    let src = r#"
+import logic;
+import bool;
+import nat;
+
+fn drain(n: Nat) -> Nat decreases n {
+    match n { Zero => 0, Succ(k) => drain(k) }
+    on ?dec1 := { k.lt_succ_self() };
+}
+
+theorem drained(n: Nat): drain(n) = 0 {
+    drain::induct(λ (m: Nat) => drain(m) = 0,
+        λ eq => eq,
+        λ k eq ih => trans(eq, ih),
+        n)
+}
+"#;
+    let check = |source: &str| {
+        let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
+        modules.push(("probe", source, Default));
+        let mut e = Elaborator::with_prelude().unwrap();
+        let out = e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, true).unwrap();
+        let function = out.records.iter().find(|r| r.module == "probe" && r.item_name == "drain").unwrap();
+        (e, function.static_fingerprint.clone())
+    };
+    let (alone, before) = check(src.split_once("theorem drained").unwrap().0);
+    assert!(!alone.has_global("bool::Bool::picked_true"));
+    let (proved, after) = check(src);
+    assert!(proved.has_global("probe::drained"));
+    assert_ne!(before, after, "adding the proof must invalidate a capture without the principle");
+}
+
 static NAT_ONLY_BASE: OnceLock<SemanticImage> = OnceLock::new();
 static NAT_PAIR_BASE: OnceLock<SemanticImage> = OnceLock::new();
 

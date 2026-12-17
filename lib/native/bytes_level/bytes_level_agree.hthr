@@ -18,7 +18,7 @@
 //   node (`Live::closed_node`) when it holds the views the node reads to
 //   answer each view of its output it holds, and those it always reads.
 //   Every other node, region and routine reads fixed views: a store its
-//   value at its view, a length and a system call's words at 64, a branch's
+//   value at 64, a length and a system call's words at 64, a branch's
 //   and a loop's exit bit at 1, a call's, a loop's and a routine's words at
 //   64 (`Instr::closed`, `Body::Sim`).
 // - Where the views agree and are closed, a node, a region, a routine and a
@@ -32,7 +32,7 @@
 // The relation is equality where it matters, not `Heap::Same`: every move
 // here leaves the heap as the old program left it, so no move needs the
 // heap compared up to the order of its shadow.
-import bytes_level::{run, loop_run};
+import bytes_level_views::{loop_run};
 import bytes_memory;
 import bytes_level_renames;
 import x86_64_memory_contract;
@@ -114,9 +114,9 @@ fn ViewTable::views_at(self t: ViewTable, scale, base: Nat) → List<View> {
 
 fn ViewTable::views(self t: ViewTable) → List<View> { t.views_at(1, 0) }
 
-// The views a routine's run reads: every one, those listed, or those a
-// table holds.
-inductive Live { All, Only(views: List<View>), Table(table: ViewTable) }
+// Uniform assigns the same finite list of widths to every id. A list or
+// table can instead specify widths separately for each id.
+inductive Live { All, Only(views: List<View>), Table(table: ViewTable), Uniform(widths: List<Nat>) }
 
 fn Live::indexed(views: List<View>) → Live { Table(view_table_of(views)) }
 
@@ -177,7 +177,7 @@ theorem views_have_here(v: View, rest: List<View>, w, id: Nat, ws: v.width.same(
 }
 
 fn Live::has(self live: Live, w, id: Nat) → Bool {
-    match live { All => True, Only(views) => views_have(views, w, id), Table(t) => widths_have(t.at(id), w) }
+    match live { All => True, Only(views) => views_have(views, w, id), Table(t) => widths_have(t.at(id), w), Uniform(ws) => widths_have(ws, w) }
 }
 
 fn Live::covers(self live: Live, vs: List<View>) → Bool {
@@ -197,12 +197,12 @@ fn views_only_at(views: List<View>, id, w: Nat) → Bool {
 
 // No view of `id` is read.
 fn Live::dead(self live: Live, id: Nat) → Bool {
-    match live { All => False, Only(views) => views_dead(views, id), Table(t) => widths_none(t.at(id)) }
+    match live { All => False, Only(views) => views_dead(views, id), Table(t) => widths_none(t.at(id)), Uniform(ws) => widths_none(ws) }
 }
 
 // `id` is read at width `w` and at no other.
 fn Live::only_at(self live: Live, id, w: Nat) → Bool {
-    match live { All => False, Only(views) => views_only_at(views, id, w), Table(t) => widths_only(t.at(id), w) }
+    match live { All => False, Only(views) => views_only_at(views, id, w), Table(t) => widths_only(t.at(id), w), Uniform(ws) => widths_only(ws, w) }
 }
 
 theorem Live::first(self live: Live, {v: View}, {rest: List<View>}, c: live.covers(Cons(v, rest)) = True): live.has(v.width, v.id) = True {
@@ -248,6 +248,7 @@ theorem Live::dead_has(self live: Live, id, w: Nat, dead: live.dead(id) = True):
         All => λ never => absurd(never),
         Only(views) => λ d => views_have_dead(views, w, id, d),
         Table(t) => λ d => widths_have_none(t.at(id), w, d),
+        Uniform(ws) => λ d => widths_have_none(ws, w, d),
     })(dead)
 }
 
@@ -277,6 +278,7 @@ theorem Live::only_at_has(self live: Live, id, w, u: Nat, only: live.only_at(id,
         All => λ never _ => absurd(never),
         Only(views) => λ o h => views_only_at_has(views, id, w, u, o, h),
         Table(t) => λ o h => widths_only_has(t.at(id), w, u, o, h),
+        Uniform(ws) => λ o h => widths_only_has(ws, w, u, o, h),
     })(only, has)
 }
 
@@ -411,6 +413,7 @@ fn Live::closed_node(self live: Live, node: Node) → Bool {
         All => True,
         Only(views) => live.covers(node_always(node)) && live.closed_views(views, node_output(node).id, node),
         Table(t) => live.covers(node_always(node)) && live.closed_widths(t.at(node_output(node).id), node),
+        Uniform(ws) => live.covers(node_always(node)) && live.closed_widths(ws, node),
     }
 }
 
@@ -458,6 +461,8 @@ theorem Live::closed_node_at(self live: Live, node: Node, closed: live.closed_no
             (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).right, h),
         Table(t) => λ c h => closed_widths_at(Live::Table(t), node, w, t.at(node_output(node).id),
             (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).right, h),
+        Uniform(ws) => λ c h => closed_widths_at(Live::Uniform(ws), node, w, ws,
+            (Bool::and_true_parts(Live::Uniform(ws).covers(node_always(node)), Live::Uniform(ws).closed_widths(ws, node), c)).right, h),
     })(closed, has)
 }
 
@@ -466,6 +471,7 @@ theorem Live::closed_node_always(self live: Live, node: Node, closed: live.close
         All => λ _ => all_covers(node_always(node)),
         Only(views) => λ c => (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node_output(node).id, node), c)).left,
         Table(t) => λ c => (Bool::and_true_parts(Live::Table(t).covers(node_always(node)), Live::Table(t).closed_widths(t.at(node_output(node).id), node), c)).left,
+        Uniform(ws) => λ c => (Bool::and_true_parts(Live::Uniform(ws).covers(node_always(node)), Live::Uniform(ws).closed_widths(ws, node), c)).left,
     })(closed)
 }
 
@@ -522,11 +528,6 @@ theorem LocalsAgree::word({live: Live}, {a, b: Locals}, self agree: LocalsAgree(
     agree.words(64, id, has)
 }
 
-theorem LocalsAgree::view({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), view, id: Nat, has: live.has(view, id) = True):
-    b.view(view, id) = a.view(view, id) {
-    view_word_agrees(b.words, a.words, view, id, agree.words(view, id, has))
-}
-
 // The views a value of an id reads: a word's at 64.
 fn typed_views(v: Typed) → List<View> { match v.kind { WordKind => [View(64, v.id)], RefKind => [] } }
 
@@ -579,12 +580,12 @@ theorem bind_values_agree(live: Live, vs: List<Typed>): (values: List<Value>) �
 // Nodes
 
 // The views a node reads beside its operands' references: a store's value
-// at its view, a length at 64.
+// and a length both demand 64 bits.
 fn Instr::demands(self instr: Instr) → List<View> {
     match instr {
         Compute(node) => node_always(node),
-        Load(_, _, _, _) => [],
-        Store(_, view, _, value) => [View(view, value)],
+        Load(_, _, _) => [],
+        Store(_, _, value) => [View(64, value)],
         LoadRef(_, _) => [],
         StoreRef(_, _) => [],
         Offset(_, _, amount) => [View(64, amount)],
@@ -597,8 +598,8 @@ fn Instr::demands(self instr: Instr) → List<View> {
 fn Instr::closed(self instr: Instr, live: Live) → Bool {
     match instr {
         Compute(node) => live.closed_node(node),
-        Load(_, _, _, _) => True,
-        Store(_, view, _, value) => live.has(view, value),
+        Load(_, _, _) => True,
+        Store(_, _, value) => live.has(64, value),
         LoadRef(_, _) => True,
         StoreRef(_, _) => True,
         Offset(_, _, amount) => live.has(64, amount),
@@ -630,11 +631,11 @@ theorem Instr::step_agrees_at(self instr: Instr, live: Live, blocks: Blocks, c: 
                 });
             unfolded
         },
-        Load(_, _, output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+        Load(_, output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live), refl, λ x => ConfigAgree(locals := agree.set_word(output, word_value(x)), memory := refl, io := refl))),
-        Store(bytes, view, place, value) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+        Store(bytes, place, value) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live),
-                cong_fn(λ (x: BitVec(64)) => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.view(view, value, cl)),
+                cong_fn(λ (x: BitVec(64)) => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.words(64, value, cl)),
                 λ m => ConfigAgree(locals := agree, memory := refl, io := refl))),
         LoadRef(output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
             related_same_then(config_agree(live), refl, λ target => ConfigAgree(locals := agree.set_ref(output, target), memory := refl, io := refl))),
@@ -926,18 +927,18 @@ theorem Instr::step_io(self instr: Instr, blocks: Blocks, c, c2: Config, h: inst
             False => λ no => absurd(no),
             True => λ e => cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(Locals(node.step(c.locals.words), c.locals.refs), c.memory, c.io), c2, e))),
         },
-        Load(bytes, _, output, place) => λ h => {
+        Load(bytes, output, place) => λ h => {
             let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
                 c.memory.load(loc, bytes).and_then(λ (v: BitVec(64)) => Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io))), c2, h);
             let y = Option::and_then_some(c.memory.load(x.witness, bytes), λ (v: BitVec(64)) =>
                 Some(Config(c.locals.set_word(output, word_value(v)), c.memory, c.io)), c2, x.proof.right);
             cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals.set_word(output, word_value(y.witness)), c.memory, c.io), c2, y.proof.right)))
         },
-        Store(bytes, view, place, value) => λ h => {
+        Store(bytes, place, value) => λ h => {
             let x = Option::and_then_some(c.locals.refs(place), λ (loc: Loc) =>
-                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))),
+                c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(value)))).and_then(λ (m: Heap) => Some(Config(c.locals, m, c.io))),
                 c2, h);
-            let y = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))),
+            let y = Option::and_then_some(c.memory.put(blocks.written, x.witness, Piece::plain(low_bytes(bytes, c.locals.word(value)))),
                 λ (m: Heap) => Some(Config(c.locals, m, c.io)), c2, x.proof.right);
             cong_fn(λ (d: Config) => d.io, sym(Option::some_inj(Config(c.locals, y.witness, c.io), c2, y.proof.right)))
         },
@@ -1471,13 +1472,13 @@ theorem ran_same_eq(a, b: Ran<Answer>, rel: RanRelated<Answer>(answer_same(), a,
 // A program whose routines' leaves were replaced by leaves that keep
 // agreement runs as the old one, at every fuel.
 theorem program_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines), blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
-    run(q, blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
-    ran_same_eq(run(p, blocks, fuel, f, args, heap, io), run(q, blocks, fuel, f, args, heap, io), program_sim(p.routines, q.routines, sim, blocks, fuel, f, args, heap, io))
+    run_views(q, blocks, fuel, f, args, heap, io) = run_views(p, blocks, fuel, f, args, heap, io) {
+    ran_same_eq(run_views(p, blocks, fuel, f, args, heap, io), run_views(q, blocks, fuel, f, args, heap, io), program_sim(p.routines, q.routines, sim, blocks, fuel, f, args, heap, io))
 }
 
 // A program that runs as another at every fuel refines it.
 theorem refines_of_same(p, q: Program,
-    same: (blocks: Blocks) → (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → run(q, blocks, n, f, args, heap, io) = run(p, blocks, n, f, args, heap, io)):
+    same: (blocks: Blocks) → (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → run_views(q, blocks, n, f, args, heap, io) = run_views(p, blocks, n, f, args, heap, io)):
     Refines(p, q) {
     λ blocks f args heap io =>
         ⟨λ n a ran => Exists(n, Exists(a, ⟨trans(same(blocks, n, f, args, heap, io), ran), ⟨refl, ⟨a.heap.same_refl(), refl⟩⟩⟩)),
@@ -1485,8 +1486,8 @@ theorem refines_of_same(p, q: Program,
           ⟨λ n o ran => Exists(n, Exists(o.past, ⟨j(sym(trans(same(blocks, n, f, args, heap, io), ran)), λ r _ => history(r) = Some(o.past), refl),
                 extends_refl(o.past)⟩)),
            ⟨λ m h reached => {
-                let mine: (history(run(p, blocks, m, f, args, heap, io)) = Some(h)) = j(same(blocks, m, f, args, heap, io), λ r _ => history(r) = Some(h), reached);
-                Exists(m, Inl(j(sym(history_past(run(p, blocks, m, f, args, heap, io), h, mine)), λ x _ => Extends(x, h), extends_refl(h))))
+                let mine: (history(run_views(p, blocks, m, f, args, heap, io)) = Some(h)) = j(same(blocks, m, f, args, heap, io), λ r _ => history(r) = Some(h), reached);
+                Exists(m, Inl(j(sym(history_past(run_views(p, blocks, m, f, args, heap, io), h, mine)), λ x _ => Extends(x, h), extends_refl(h))))
             },
             λ m o stuck => Exists(m, Exists(o, ⟨j(same(blocks, m, f, args, heap, io), λ r _ => stuck_after(r) = Some(o), stuck), extends_refl(o)⟩))⟩⟩⟩⟩
 }
