@@ -1073,7 +1073,10 @@ record Tables { rules: List<Rule>, rewriting: List<Matchable>, ranging: List<Mat
     // against those alone.
     asking: Nat, lending: List<Matchable>,
     // The three tables by the kind of node a rule fits (`ByKind`).
-    by: ByKind }
+    by: ByKind,
+    // Whether the lowering reads a decided comparison as a second equation
+    // for its bit. A backend requiring fresh outputs cannot use that form.
+    write_bounds: Bool := True }
 
 fn Tables::rewriting_at(self tables: Tables, node: Node) → List<Matchable> {
     match nat_map_get(tables.by.rewriting, node.kind()) { Some(fitting) => fitting, None => tables.rewriting }
@@ -1149,16 +1152,16 @@ fn entries_placed(entries: List<RuleEntry>) → List<RuleEntry> { library() ++ e
 // The rules a plan's steps index where `entries` are registered.
 fn rules_with(entries: List<RuleEntry>) → List<Rule> { rules() ++ entries_rules(entries_added(entries)) }
 
-fn Tables::of(entries: List<RuleEntry>, learners: List<Learner>) → Tables {
+fn Tables::of(entries: List<RuleEntry>, learners: List<Learner>, write_bounds: Bool := True) → Tables {
     shared(entries_added(entries), λ added => shared(rules(), λ library => shared(library.len(), λ first =>
         shared(matchable() ++ entries_rewriting(added, first), λ rewriting => shared(ranging() ++ entries_ranging(added, first), λ ranges =>
             shared(testing() ++ entries_testing(added, first), λ tests =>
                 Tables(library ++ entries_rules(added), rewriting, ranges, tests, entries_placed(entries), learners, 0, NatMap::empty(), 0, [],
-                    ByKind::of(rewriting, ranges, tests))))))))
+                    ByKind::of(rewriting, ranges, tests), write_bounds := write_bounds)))))))
 }
 
 fn Tables::searching(self tables: Tables, spellings: Nat) → Tables {
-    Tables(tables.rules, tables.rewriting, tables.ranging, tables.testing, tables.placed, tables.learners, spellings, tables.reads, tables.asking, tables.lending, tables.by)
+    tables with { spellings = spellings }
 }
 
 fn matchables_lending(table: List<Matchable>) → List<Matchable> {
@@ -1169,10 +1172,9 @@ fn matchables_lending(table: List<Matchable>) → List<Matchable> {
 }
 
 fn Tables::asking_for(self tables: Tables, asking: Nat) → Tables {
-    Tables(tables.rules, tables.rewriting, tables.ranging, tables.testing, tables.placed, tables.learners, tables.spellings, tables.reads, asking,
-        match asking { Zero => [], Succ(_) => matchables_lending(tables.rewriting) }, tables.by)
+    tables with { asking = asking, lending = match asking { Zero => [], Succ(_) => matchables_lending(tables.rewriting) } }
 }
 
 fn Tables::reading(self tables: Tables, reads: NatMap<Nat>) → Tables {
-    Tables(tables.rules, tables.rewriting, tables.ranging, tables.testing, tables.placed, tables.learners, tables.spellings, reads, tables.asking, tables.lending, tables.by)
+    tables with { reads = reads }
 }
