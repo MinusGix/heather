@@ -7,6 +7,10 @@
 # machine (it has happened). Under these limits the test process dies alone.
 #
 # Usage: scripts/test [--fast|--pr|--long] [cargo-test args...]
+#        scripts/test --isolate PACKAGE TARGET TEST
+#
+# --isolate builds and runs one integration test with normal process rails
+# and no suite preflights, image warmups or daemon. A missing test fails.
 #
 # --fast replays semantic test images written by other builds of the
 # compiler (HEATHER_SEMANTIC_IMAGES=accept-stale; see tests/support) so a
@@ -68,7 +72,19 @@ cd "$(dirname "$0")/.."
 checkout=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 export HEATHER_TEST_START_SHA="$checkout"
 scope=full
+isolate=false
 case "${1:-}" in
+  --isolate)
+    if [[ $# != 4 || ! $2 =~ ^[[:alnum:]_-]+$ || ! $3 =~ ^[[:alnum:]_-]+$ || ! $4 =~ ^[[:alnum:]_:]+$ ]]; then
+      echo "usage: scripts/test --isolate PACKAGE TARGET TEST" >&2
+      exit 2
+    fi
+    isolate=true
+    scope="isolated $2 $3::$4"
+    export HEATHER_NO_SEED=1 HEATHER_NO_DAEMON=1
+    unset HEATHER_DAEMON_SOCKET HEATHER_SUITE_DAEMON_SOCKET
+    set -- -p "$2" --test "$3" "$4" -- --exact
+    ;;
   --pr|--fast|--long) scope=${1#--}; if (( $# > 1 )); then scope="focused $scope"; fi ;;
   ?*) scope=focused ;;
 esac
@@ -82,37 +98,41 @@ trap report_checkout EXIT
 # Cheap and dependency-free: fail the ordinary CI entrypoint when Heather's
 # compiler keywords or fixed symbols drift away from the editor manifest.
 suite_started=$SECONDS
-node scripts/check-tree-sitter-inventory.js
-# crates/elab declares its test targets instead of discovering them (family
-# binaries mount their member files by path), so check no file fell out.
-node scripts/check-elab-test-families.mjs
-node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
-python3 scripts/test-master-status.py
-python3 scripts/test-sentinel.py
-# The library's import graph, read in a second: a stale `// lib-closure:`
-# list or a module nothing reaches would otherwise surface only in
-# `lib_closures` and the whole-library gate, after the build and most of
-# the run (issues/orphan-module-check-before-the-gate.md).
-scripts/lib-closures
-scripts/bytes-level-compare-test
-
-# The kernel's `value-metrics` feature is off in every test target — it is the
-# diagnostic build (`--timings`' value counters, the conv-miss sampler, the
-# `diag_enter` frames), so nothing the suite runs compiles it. That means it
-# can rot silently, and it did: it did not build at 9c16741 and no test
-# noticed. A `cargo check` of that one feature is seconds and closes the hole.
-# A *check*, not tests: the feature changes instrumentation, not judgments.
-cargo check --quiet -p heather-kernel-lib --features value-metrics
-
-# The browser build (crates/web, issues/wasm-build.md) is the elaborator for
-# `wasm32-wasip1`, which no test target compiles, so it would rot the same
-# way: a 64-bit-only layout assertion or a new C dependency breaks it
-# silently. A check, when the target is installed (`scripts/web-build`
-# installs it); it says so when it is not.
-if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1; then
-  cargo check --quiet -p heather-web --target wasm32-wasip1
+if $isolate; then
+  echo "Running $scope without preflights or warmups"
 else
-  echo "scripts/test: wasm32-wasip1 not installed; skipping the browser build check (rustup target add wasm32-wasip1)" >&2
+  node scripts/check-tree-sitter-inventory.js
+  # crates/elab declares its test targets instead of discovering them (family
+  # binaries mount their member files by path), so check no file fell out.
+  node scripts/check-elab-test-families.mjs
+  node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
+  python3 scripts/test-master-status.py
+  python3 scripts/test-sentinel.py
+  # The library's import graph, read in a second: a stale `// lib-closure:`
+  # list or a module nothing reaches would otherwise surface only in
+  # `lib_closures` and the whole-library gate, after the build and most of
+  # the run (issues/orphan-module-check-before-the-gate.md).
+  scripts/lib-closures
+  scripts/bytes-level-compare-test
+
+  # The kernel's `value-metrics` feature is off in every test target — it is the
+  # diagnostic build (`--timings`' value counters, the conv-miss sampler, the
+  # `diag_enter` frames), so nothing the suite runs compiles it. That means it
+  # can rot silently, and it did: it did not build at 9c16741 and no test
+  # noticed. A `cargo check` of that one feature is seconds and closes the hole.
+  # A *check*, not tests: the feature changes instrumentation, not judgments.
+  cargo check --quiet -p heather-kernel-lib --features value-metrics
+
+  # The browser build (crates/web, issues/wasm-build.md) is the elaborator for
+  # `wasm32-wasip1`, which no test target compiles, so it would rot the same
+  # way: a 64-bit-only layout assertion or a new C dependency breaks it
+  # silently. A check, when the target is installed (`scripts/web-build`
+  # installs it); it says so when it is not.
+  if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1; then
+    cargo check --quiet -p heather-web --target wasm32-wasip1
+  else
+    echo "scripts/test: wasm32-wasip1 not installed; skipping the browser build check (rustup target add wasm32-wasip1)" >&2
+  fi
 fi
 
 SKIP=()
@@ -331,7 +351,7 @@ else
     BUILD_ARGS+=(--lib)
   fi
   cargo test "${CARGO_FLAGS[@]}" "${BUILD_ARGS[@]}" --no-run --quiet
-  if [[ "$requested" == *"--test native"* ]]; then
+  if ! $isolate && [[ "$requested" == *"--test native"* ]]; then
     cargo build "${WARMUP_FLAGS[@]}" -p heather-cli --bin heather --quiet --message-format=json > "$manifest"
   fi
 fi
@@ -481,7 +501,7 @@ if (( $# == 0 )); then
   if selected semantic_parser_warmup; then parser_warmup; fi
   # The native tests' prefix is the library gate's build step, which the
   # runner starts first (native_warmup's comment).
-else
+elif ! $isolate; then
   if [[ "$requested" == *"--test native"* ]]; then
     native_warmup
   fi
@@ -633,6 +653,10 @@ if (( killed > 0 )) || { (( status != 0 )) && (( failed == 0 )); }; then
   printf '\n== suite: INCOMPLETE (a test binary died, exit %d, %d kill/crash lines; %d passed before death, %d failed) ==\n' \
     "$status" "$killed" "$passed" "$failed"
   exit $(( status != 0 ? status : 1 ))
+fi
+if $isolate && (( passed + failed != 1 )); then
+  echo "== suite: INCOMPLETE ($scope selected $((passed + failed)) runnable tests, expected one) =="
+  exit 1
 fi
 printf '\n== suite: %d passed, %d failed, %d ignored ==\n' "$passed" "$failed" "$ignored"
 exit "$status"

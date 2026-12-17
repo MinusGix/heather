@@ -301,6 +301,63 @@ through the CLI the suite runs, their recorded cloud rows
 from (`perf/bench/targets.md`). A snapshot says what is slow in a file; a
 probe is what a round hillclimbs on.
 
+### Isolating a slow loop or linked export
+
+Use an existing dev CLI and the suite's import cache. Each command runs one
+sample in its own process with the daemon off. These opt-in probes stay out
+of the default baseline. The full suite still checks the original modules
+and all exports.
+
+```sh
+scripts/bench-probes --isolate loop/sum_two
+HEATHER_TACTIC_PROFILE=1 scripts/bench-probes --isolate loop/clear_sevens
+scripts/bench-probes --isolate loop/clear_stuck
+scripts/bench-probes --isolate loop/mark_first
+scripts/bench-probes --isolate loop/port_count_clear_word
+scripts/bench-probes --isolate linked/cutsat_solve
+```
+
+The loop probes take the current declaration verbatim from the test,
+import only `runtime_data`, and check the declaration once per sample.
+Each sample uses a fresh module name so a repeated check cannot replay
+the root. The `clear_stuck` control includes the original expected refusal.
+A compiler accepting that loop fails the probe. Inspect the source,
+`run.log`, and `timings.tsv` in `target/bench-probes/out/loop_clear_sevens/`
+(or the corresponding case directory). The log includes per-tactic machine
+steps when profiling is enabled. The reported time covers the declaration.
+Process CPU also includes replaying imports.
+
+After a Rust change, rebuild the dev CLI. Use `--fast` on a loop to permit
+other builds' import images during exploration. Omit it for exact checks.
+The linked probe always uses exact imports, an empty native answer and
+proof store, and checks the emitted assembly against the checked-in file.
+Its time covers the whole process. Loop samples default to 60 CPU seconds
+and the linked sample to 300. Use `HEATHER_BENCH_CPU_SECS=15` for a short
+diagnostic cutoff. At twice that budget in wall seconds, the harness kills
+the sample's entire process group, including blocked children. Ctrl-C does
+the same. A cutoff is an incomplete measurement.
+
+For an entire Rust integration test, use the package, target and exact test
+name. This builds the target, skips suite preflights and warmups, and runs
+under the usual process limits with the daemon off. Start with warm imports
+for costly native cases. A missing or ignored test fails this command.
+
+```sh
+scripts/test --isolate heather-cli native_owned owned_range_evidence
+```
+
+That test compiles seven examples. To investigate one with warm imports,
+run the compiler directly and inspect the replay and the answer (510).
+Drop `--accept-stale-images` to require matching import images.
+
+```sh
+out=$(mktemp -d)
+target/debug/heather native owned examples/owned-native/own_ranges.hthr high_byte_sum \
+  --arg 0xff00000000000000 --arg 0xff00000000000000 --asm "$out/high_byte_sum.s" \
+  --report --run --explain-optimizer --no-daemon --kernel-workers 1 \
+  --cache-dir target/cli-check-images --accept-stale-images --limits dev,cpu=30,memory=6G
+```
+
 ## Exploring one run: the dashboard's Explore section
 
 `scripts/perf serve` (or the `perf` entry of `.claude/launch.json`) also
