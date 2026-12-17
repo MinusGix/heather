@@ -1,0 +1,122 @@
+// Relate an agenda to the reference list at any replay continuation.
+// A closing shortcut may switch an indexed child back to a scan.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import cdcl_grind;
+import cdcl_index_paths;
+import cdcl_index_schedule;
+import cdcl_index_sound;
+import cdcl_index_exclude;
+import cdcl_index_ready;
+import cdcl_index_choice;
+import cdcl_index_finish;
+import cdcl_index_scores;
+
+fn CGSync(base: List<CGCase>, a: CGAgenda, rs: List<CGLemma>) → Type {
+    match a {
+        CGScan(xs) => xs = rs,
+        CGIndexed(q) => CGRep(q, rs) ∧ CGActive(q) ∧ CGOrdered(q) ∧
+            ((t: CGTree) → (k: Nat) → cg_keyed(t, k) = True →
+                CGPaths(CGIndex::build([], base).paths, t, k) → CGScored(t, k, q)),
+    }
+}
+
+theorem cg_sync_build(base: List<CGCase>, rs: List<CGLemma>):
+    CGSync(base, CGIndexed(CGIndex::build(rs, base)), rs) {
+    And(cg_rep_build(rs, base), And(cg_active_build(rs, base),
+        And(cg_order_build(rs, base), cg_scored_build(rs, base))))
+}
+
+theorem cg_sync_start(rs: List<CGLemma>, base: List<CGCase>): CGSync(base, cg_agenda(rs, base), rs) {
+    match (8: Nat).leb(base.len()) && (12: Nat).leb(rs.len()) {
+        True => cg_sync_build(base, rs),
+        False => refl,
+    }
+}
+
+section(base: List<CGCase>, a: CGAgenda, rs: List<CGLemma>) {
+
+theorem cg_sync_live(): CGSync(base, a, rs) → a.live() = rs {
+    match a {
+        CGScan(_) => λ h => h,
+        CGIndexed(q) => λ h => cg_rep_live(q, rs, h.left),
+    }
+}
+
+theorem cg_sync_supply(i: Nat): CGSync(base, a, rs) → CGSync(base, a.supply(i), cg_supply(rs, i)) {
+    match a {
+        CGScan(_) => λ h => cong(h),
+        CGIndexed(q) => λ h => {
+            let ⟨rep, active, order, score⟩ = h;
+            And(cg_rep_supply(q, rs, rep, i),
+                And(cg_stable_supply(CGActive, cg_active_stable(), q, i, active),
+                And(cg_stable_supply(CGOrdered, cg_order_stable(), q, i, order),
+                    λ t k key paths => cg_stable_supply(CGScored(t, k), cg_scored_stable(t, k, key),
+                        q, i, score(t, k, key, paths)))))
+        },
+    }
+}
+
+theorem cg_sync_exclude(x: CGTree):
+    CGSync(base, a, rs) → CGSync(base, a.exclude(x), cg_exclude(rs, λ i => x.contains(i))) {
+    match a {
+        CGScan(_) => λ h => cong(h),
+        CGIndexed(q) => λ h => {
+            let ⟨rep, active, order, score⟩ = h;
+            And(cg_rep_exclude(q, rs, rep, x),
+                And(cg_stable_exclude(CGActive, cg_active_stable(), q, x, q, active),
+                And(cg_stable_exclude(CGOrdered, cg_order_stable(), q, x, q, order),
+                    λ t k key paths => cg_stable_exclude(CGScored(t, k), cg_scored_stable(t, k, key),
+                        q, x, q, score(t, k, key, paths)))))
+        },
+    }
+}
+
+theorem cg_sync_branch(l, r: CGTree):
+    CGSync(base, a, rs) → CGSync(base, a.branch(l, r), cg_branch(rs, l, r)) {
+    match a {
+        CGScan(_) => λ h => cong(h),
+        CGIndexed(q) => λ h => {
+            let pruned = cg_exclude(rs, λ i => r.contains(i));
+            let agenda = λ (o: Option<CGLemma>) => match o {
+                None => CGIndexed(q.exclude(r, q)),
+                Some(e) => CGScan([e]),
+            };
+            let scan = λ (o: Option<CGLemma>) => match o { None => pruned, Some(e) => [e] };
+            let go: ((o: Option<CGLemma>) → CGSync(base, agenda(o), scan(o))) = λ o => match o {
+                None => cg_sync_exclude(base, CGIndexed(q), rs, r, h),
+                Some(_) => refl,
+            };
+            let eq = cg_finish_eq(q, rs, h.left, h.right.right.left, l);
+            let same: (CGSync(base, agenda(q.finish(l)), scan(cg_shortcut(rs, l)))) = {
+                rewrite sym(eq);
+                go(q.finish(l))
+            };
+            same
+        },
+    }
+}
+
+theorem cg_sync_ready(): CGSync(base, a, rs) → a.ready() = cg_ready(rs) {
+    match a {
+        CGScan(_) => λ h => cong_fn(cg_ready, h),
+        CGIndexed(q) => λ h => cg_ready_eq(q, rs, h.left, h.right.left),
+    }
+}
+
+theorem cg_sync_schedule(xs: List<CGCase>, ok: CGPending(base, xs)):
+    CGSync(base, a, rs) → a.schedule(xs) = cg_schedule(xs, rs) {
+    match a {
+        CGScan(_) => λ h => cong_fn(cg_schedule(xs), h),
+        CGIndexed(q) => λ h => cg_pending_agrees(base, xs, CGIndexed(q), CGScan(rs), λ covered =>
+            cg_schedule_congr(xs, λ t => q.score(t), λ t => t.score(rs), λ c m => {
+                let ⟨k, key, paths⟩ = covered(c, m);
+                let scored = h.right.right.right(c.tree, k, key, paths);
+                trans(cg_scored_exact(c.tree, k, key, q, scored), cong_fn(CGTree::score(c.tree), cg_rep_live(q, rs, h.left)))
+            }), ok),
+    }
+}
+}

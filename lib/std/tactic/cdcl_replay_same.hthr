@@ -1,0 +1,167 @@
+// Congruence for the proof-building continuations of replay.
+import logic;
+import bool;
+import list;
+import pair;
+import option;
+import tactic;
+import tactic_same;
+import reflect_kit;
+import hgrind_core;
+import cc_dag;
+import dag_grind;
+import cdcl_grind;
+
+spec fn cg_under(ctx: CGReplay, r: HGRefs, node: Nat, run: HGRefs → Expr → Tac<Expr>) → Tac<Expr> {
+    hg_assume(r, Hd(ctx.snap.handle_of(node)), "_cc").or_fail("cdcl_cc: ").bind(λ x =>
+        run(r.with_under(Some(x.ref)), Local(x.ref)).bind(λ body => pure(Lam(x.ref, body))))
+}
+
+theorem cg_under_same(ctx: CGReplay, r: HGRefs, node: Nat, f, g: HGRefs → Expr → Tac<Expr>,
+    h: (u: HGRefs) → (x: Expr) → f(u, x).Same(g(u, x))):
+    cg_under(ctx, r, node, f).Same(cg_under(ctx, r, node, g)) {
+    let branch = λ (run: HGRefs → Expr → Tac<Expr>) (x: LocalInfo) =>
+        run(r.with_under(Some(x.ref)), Local(x.ref)).bind(λ body => pure(Lam(x.ref, body)));
+    let assume_cc = hg_assume(r, Hd(ctx.snap.handle_of(node)), "_cc").or_fail("cdcl_cc: ");
+    assume_cc.same_bind(assume_cc, branch(f), branch(g), assume_cc.same_refl(), λ x => {
+        let u = r.with_under(Some(x.ref));
+        let y = Local(x.ref);
+        let wrap = λ (body: Expr) => pure(Lam(x.ref, body));
+        f(u, y).same_bind(g(u, y), wrap, wrap, h(u, y), λ e => refl)
+    })
+}
+
+spec fn cg_split_args(ctx: CGReplay, r: HGRefs, proof, result: Expr,
+    l, t: HGRefs → Expr → Tac<Expr>, args: Option<Pair<Nat, Nat>>) → Tac<Expr> {
+    match args {
+        None => fail("cdcl_cc: invalid hypothesis", []),
+        Some(Pair(a, b)) => {
+            let left <- cg_under(ctx, r, a, l);
+            let right <- cg_under(ctx, r, b, t);
+            let elim = App(App(App(Hd(ctx.elim), Hd(ctx.snap.handle_of(a))), Hd(ctx.snap.handle_of(b))), result);
+            pure(App(App(App(elim, proof), left), right))
+        },
+    }
+}
+
+theorem cg_split_same(ctx: CGReplay, r: HGRefs, n: Nat, proof, result: Expr,
+    l, t, f, g: HGRefs → Expr → Tac<Expr>,
+    hl: (u: HGRefs) → (x: Expr) → l(u, x).Same(f(u, x)),
+    ht: (u: HGRefs) → (x: Expr) → t(u, x).Same(g(u, x))):
+    ctx.split(r, n, proof, result, l, t).Same(ctx.split(r, n, proof, result, f, g)) {
+    let run = cg_split_args(ctx, r, proof, result);
+    let go: ((o: Option<Pair<Nat, Nat>>) → run(l, t, o).Same(run(f, g, o))) = λ o => match o {
+        None => fail<Expr>("cdcl_cc: invalid hypothesis", []).same_refl(),
+        Some(Pair(a, b)) => {
+            let elim = App(App(App(Hd(ctx.elim), Hd(ctx.snap.handle_of(a))), Hd(ctx.snap.handle_of(b))), result);
+            let wrap = λ (x: Expr) (y: Expr) => pure(App(App(App(elim, proof), x), y));
+            let right = λ (h: HGRefs → Expr → Tac<Expr>) (x: Expr) => cg_under(ctx, r, b, h).bind(wrap(x));
+            cg_under(ctx, r, a, l).same_bind(cg_under(ctx, r, a, f), right(t), right(g),
+                cg_under_same(ctx, r, a, l, f, hl), λ x =>
+                cg_under(ctx, r, b, t).same_bind(cg_under(ctx, r, b, g), wrap(x), wrap(x),
+                    cg_under_same(ctx, r, b, t, g, ht), λ _ => refl))
+        },
+    };
+    go(two_args(ctx.snap.args_of(n)))
+}
+
+theorem cg_emit_same(j: CGJoin, ctx: CGReplay, a: CGAgenda, r: HGRefs, pf, ty: Expr):
+    j.emit(ctx, r, pf, ty).Same(j.emit(ctx with { agenda = a }, r, pf, ty)) {
+    match j {
+        CGCast(_) => refl,
+        CGEither(n, l, t) => {
+            let run = λ (c: CGReplay) (x: CGJoin) (u: HGRefs) (p: Expr) => x.emit(c, u, p, ty);
+            let other = ctx with { agenda = a };
+            cg_split_same(ctx, r, n, pf, ty, run(ctx, l), run(ctx, t), run(other, l), run(other, t),
+                λ u p => cg_emit_same(l, ctx, a, u, p, ty), λ u p => cg_emit_same(t, ctx, a, u, p, ty))
+        },
+    }
+}
+
+spec fn cg_checked(skip: True → Tac<Expr>, use: LocalInfo → Tac<Expr>, pf: Expr, answer: Checked<LocalInfo>) → Tac<Expr> {
+    match answer {
+        Refused(_) => skip(trivial),
+        Accepted(x) => use(x).bind(λ body => pure(App(Lam(x.ref, body), pf))),
+    }
+}
+
+theorem cg_checked_same(skip, skip2: True → Tac<Expr>, use, use2: LocalInfo → Tac<Expr>,
+    hs: skip(trivial).Same(skip2(trivial)), hu: (x: LocalInfo) → use(x).Same(use2(x)),
+    pf: Expr, answer: Checked<LocalInfo>):
+    cg_checked(skip, use, pf, answer).Same(cg_checked(skip2, use2, pf, answer)) {
+    match answer {
+        Refused(_) => hs,
+        Accepted(x) => {
+            let wrap = λ (body: Expr) => pure(App(Lam(x.ref, body), pf));
+            use(x).same_bind(use2(x), wrap, wrap, hu(x), λ _ => refl)
+        },
+    }
+}
+
+spec fn cg_proposed(assumption: Tac<Checked<LocalInfo>>, skip: True → Tac<Expr>, use: LocalInfo → Tac<Expr>,
+    o: Option<Expr>) → Tac<Expr> {
+    match o {
+        None => skip(trivial),
+        Some(pf) => assumption.bind(cg_checked(skip, use, pf)),
+    }
+}
+
+spec fn cg_hoist_one(r: HGRefs, line: Tac<Option<Expr>>, skip: True → Tac<Expr>, use: LocalInfo → Tac<Expr>,
+    known: Bool, lhs, rhs: Option<HGNode>) → Tac<Expr> {
+    if known { skip(trivial) } else {
+        match lhs {
+            None => skip(trivial),
+            Some(a) => match rhs {
+                None => skip(trivial),
+                Some(b) => line.bind(cg_proposed(hg_assume(r, Equation(a.expr, b.expr), "_common"), skip, use)),
+            },
+        }
+    }
+}
+
+theorem cg_hoist_one_same(r: HGRefs, line: Tac<Option<Expr>>, skip, skip2: True → Tac<Expr>,
+    use, use2: LocalInfo → Tac<Expr>, hs: skip(trivial).Same(skip2(trivial)),
+    hu: (x: LocalInfo) → use(x).Same(use2(x)), known: Bool, lhs, rhs: Option<HGNode>):
+    cg_hoist_one(r, line, skip, use, known, lhs, rhs).Same(cg_hoist_one(r, line, skip2, use2, known, lhs, rhs)) {
+    match known {
+        True => hs,
+        False => match lhs {
+            None => hs,
+            Some(a) => match rhs {
+                None => hs,
+                Some(b) => {
+                    let t = hg_assume(r, Equation(a.expr, b.expr), "_common");
+                    line.same_bind(line, cg_proposed(t, skip, use), cg_proposed(t, skip2, use2), line.same_refl(),
+                        λ o => match o {
+                            None => hs,
+                            Some(pf) => t.same_bind(t, cg_checked(skip, use, pf), cg_checked(skip2, use2, pf),
+                                t.same_refl(), cg_checked_same(skip, skip2, use, use2, hs, hu, pf)),
+                        })
+                },
+            },
+        },
+    }
+}
+
+theorem cg_hoist_same(ps: List<DagLine>, ctx: CGReplay, a: CGAgenda, r: HGRefs, g: CCGraph, available: DagTable<Expr>,
+    f, h: CGReplay → HGRefs → Tac<Expr>,
+    next: (c: CGReplay) → (u: HGRefs) → f(c, u).Same(h(c with { agenda = a }, u))):
+    cg_hoist(ps, ctx, r, g, available, f).Same(cg_hoist(ps, ctx with { agenda = a }, r, g, available, h)) {
+    match ps {
+        Nil => next(ctx, r),
+        Cons(p, rest) => {
+            let other = ctx with { agenda = a };
+            let skip = λ (c: CGReplay) (run: CGReplay → HGRefs → Tac<Expr>) (_: True) =>
+                cg_hoist(rest, c, r, g, available, run);
+            let extend = λ (c: CGReplay) (x: LocalInfo) => c with { shared = c.shared.put(p.a, p.b, Local(x.ref)) };
+            let under = λ (x: LocalInfo) => r.with_under(Some(x.ref));
+            let table = λ (x: LocalInfo) => available.put(p.a, p.b, Local(x.ref));
+            let use = λ (c: CGReplay) (run: CGReplay → HGRefs → Tac<Expr>) (x: LocalInfo) =>
+                cg_hoist(rest, extend(c, x), under(x), g, table(x), run);
+            cg_hoist_one_same(r, dag_line(r, ctx.snap, g, available, p), skip(ctx, f), skip(other, h), use(ctx, f), use(other, h),
+                cg_hoist_same(rest, ctx, a, r, g, available, f, h, next),
+                λ x => cg_hoist_same(rest, extend(ctx, x), a, under(x), g, table(x), f, h, next),
+                available.known(p.a, p.b), g.node_at(p.a), g.node_at(p.b))
+        },
+    }
+}

@@ -1545,9 +1545,27 @@ live lemmas in the same order as the scan. Horn derivations survive
 when supplies come from the available facts and exclusions avoid them.
 The [choice proof](../../lib/std/tactic/cdcl_index_schedule.hthr)
 also covers ready-rule priority, the closing-leaf shortcut and stable
-case ordering. For scored forks it requires that the occurrence paths
-identify exactly their descendants. Repeated missing premises are
-allowed. Only the first wake can promote a newly sole premise.
+case ordering. The [reader](../../lib/std/tactic/cdcl_index_reader.hthr)
+and [queue proofs](../../lib/std/tactic/cdcl_index_queue.hthr) establish
+the occurrence-path condition throughout replay. Repeated missing
+premises are allowed. Only the first wake can promote a newly sole premise.
+
+[Full tactic equivalence](../../lib/std/tactic/cdcl_index_tactic.hthr)
+holds at every fuel, both for the automatic cutoff and for forced
+indexing. Relative to scanning, the tactic issues identical requests,
+continues equivalently for each possible host reply and returns the
+same expression or reports the same failure.
+
+Separately, [`cg_goal_sound`](../../lib/std/tactic/cdcl_tactic_sound.hthr)
+proves that a return from the reflected solver entails the goal in every
+natural-number interpretation of the application graph satisfying the
+reflected premises. It covers equality, nested disjunction and disequality.
+[`cdcl_cc_sound`](../../lib/std/tactic/cdcl_host_sound.hthr) carries
+this result through graph construction under an explicit contract on
+snapshot lookup, reference resolution and the truth of collected facts.
+The kernel checks the generated expression against the original goal.
+[The proof boundaries](../library/annotated-union-find-design.md#remaining-proof-obligations)
+distinguish reflection fidelity, replay progress and search completeness.
 
 If a leaf immediately closes its branch, replay needs only the closing
 certificate. Replay looks for derived equalities present in the remaining DAGs

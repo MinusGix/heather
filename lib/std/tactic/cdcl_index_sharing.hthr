@@ -1,0 +1,103 @@
+// The scan can skip the intersection when a singleton consists of
+// givens. This fast path can fire on only one side of the simulation.
+import logic;
+import bool;
+import list;
+import hgrind_core;
+import cc_dag;
+import cdcl_grind;
+
+fn cg_given(p: DagLine) → Bool { match p.rule { DagGiven(_) => True, _ => False } }
+
+fn cg_collect(keep: DagLine → Bool, d: DagBuild, p: DagLine) → DagBuild {
+    match p.rule {
+        DagGiven(_) => d,
+        _ => if keep(p) { d.add(p.a, p.b, p.rule) } else { d },
+    }
+}
+
+fn cg_no_lines() → DagBuild { DagBuild([], DagTable::empty()) }
+
+theorem cg_given_lines(ps: List<DagLine>, keep: DagLine → Bool):
+    ps.all_bit(cg_given) = True → ps.foldl(cg_collect(keep), cg_no_lines()) = cg_no_lines() {
+    match ps {
+        Nil => λ _ => refl,
+        Cons(p, rest) => λ h => {
+            let parts = cg_given(p).and_true_parts(rest.all_bit(cg_given), h);
+            let skip: ((x: DagLine) → cg_given(x) = True → cg_collect(keep, cg_no_lines(), x) = cg_no_lines()) =
+                λ x => match x {
+                    DagLine(_, _, rule) => match rule {
+                        DagGiven(_) => λ _ => refl,
+                        _ => λ bad => absurd(bad),
+                    },
+                };
+            trans(cong_fn(λ d => rest.foldl(cg_collect(keep), d), skip(p, parts.left)), cg_given_lines(rest, keep, parts.right))
+        },
+    }
+}
+
+theorem cg_given_empty(a: CGAgenda, keep: DagLine → Bool):
+    a.given_only() = True → cg_derived(a.live(), keep) = cg_no_lines() {
+    match a {
+        CGIndexed(_) => λ bad => absurd(bad),
+        CGScan(xs) => match xs {
+            Nil => λ bad => absurd(bad),
+            Cons(e, rest) => match rest {
+                Nil => cg_given_lines(e.dag.lines, keep),
+                Cons(_, _) => λ bad => absurd(bad),
+            },
+        },
+    }
+}
+
+fn cg_seen_empty(p: DagLine) → Bool { DagTable::empty<Bool>().known(p.a, p.b) }
+
+// Even the empty table knows reflexive pairs, which add ignores.
+theorem cg_collect_empty(p: DagLine): cg_collect(cg_seen_empty, cg_no_lines(), p) = cg_no_lines() {
+    match p {
+        DagLine(a, b, rule) => {
+            let d = cg_no_lines();
+            let skip: ((r: DagRule) → (v: Bool) →
+                (if v { if v { d } else { DagBuild([DagLine(a, b, r)], d.seen.put(a, b, True)) } } else { d }) = d) =
+                λ _ v => match v { True => refl, False => refl };
+            match rule {
+                DagGiven(_) => refl,
+                DagApp => skip(DagApp, d.seen.known(a, b)),
+                DagTrans(m) => skip(DagTrans(m), d.seen.known(a, b)),
+            }
+        },
+    }
+}
+
+theorem cg_collect_none(ps: List<DagLine>): ps.foldl(cg_collect(cg_seen_empty), cg_no_lines()) = cg_no_lines() {
+    match ps {
+        Nil => refl,
+        Cons(p, rest) => trans(cong_fn(λ d => rest.foldl(cg_collect(cg_seen_empty), d), cg_collect_empty(p)), cg_collect_none(rest)),
+    }
+}
+
+theorem cg_no_overlap(rs: List<CGLemma>): cg_derived(rs, cg_seen_empty) = cg_no_lines() {
+    match rs {
+        Nil => refl,
+        Cons(e, rest) => {
+            let fold = λ (d: DagBuild) (x: CGLemma) => x.dag.lines.foldl(cg_collect(cg_seen_empty), d);
+            trans(cong_fn(λ d => rest.foldl(fold, d), cg_collect_none(e.dag.lines)), cg_no_overlap(rest))
+        },
+    }
+}
+
+theorem cg_both_live(a, b: CGAgenda): cg_both(a, b) = cg_across(a.live(), b.live()) {
+    let see = λ (d: DagBuild) => hg_rev(d.rev);
+    let common = λ (d: DagBuild) => see(cg_derived(b.live(), λ p => d.seen.known(p.a, p.b)));
+    let go: ((v: Bool) → v = (a.given_only() || b.given_only()) →
+        (if v { [] } else { cg_across(a.live(), b.live()) }) = cg_across(a.live(), b.live())) =
+        λ v => match v {
+            False => λ _ => refl,
+            True => λ eq => sym(match a.given_only().or_true_parts(b.given_only(), sym(eq)) {
+                Inl(h) => trans(cong_fn(common, cg_given_empty(a, λ _ => True, h)),
+                    cong_fn(see, cg_no_overlap(b.live()))),
+                Inr(h) => cong_fn(see, cg_given_empty(b, λ p => cg_derived(a.live(), λ _ => True).seen.known(p.a, p.b), h)),
+            }),
+        };
+    go(a.given_only() || b.given_only(), refl)
+}

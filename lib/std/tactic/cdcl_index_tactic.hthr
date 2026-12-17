@@ -1,0 +1,183 @@
+// Public tactic equivalence, including the request stream on failing
+// runs. Both strategies use the very same solver, log and proof builder.
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import tactic;
+import tactic_same;
+import reflect_kit;
+import hgrind_core;
+import forest_cc;
+import cc_dag;
+import cc_clause;
+import cc_sat;
+import cdcl_grind;
+import cdcl_index_reader;
+import cdcl_index_queue;
+import cdcl_index_sync;
+import cdcl_index_replay;
+
+fn CGBuilder(build: List<CGLemma> → List<CGCase> → CGAgenda) → Type {
+    (rs: List<CGLemma>) → (xs: List<CGCase>) → CGSync(xs, build(rs, xs), rs)
+}
+
+spec fn cg_reference(rs: List<CGLemma>, _: List<CGCase>) → CGAgenda { CGScan(rs) }
+spec fn cg_always_index(rs: List<CGLemma>, xs: List<CGCase>) → CGAgenda { CGIndexed(CGIndex::build(rs, xs)) }
+
+spec fn cg_denied(g: CCGraph, target: Option<CGRead>) → List<HGEq> {
+    g.neqs.map(λ h => HGEq(h.lhs, h.rhs, Blank)) ++ (match target { Some(c) => c.atoms, None => [] })
+}
+
+spec fn cg_initial(g: CCGraph, denied: List<HGEq>) → CGInput {
+    let negatives: List<List<Nat>> = List::count_from(0, denied.len()).map(λ i => [i + i + 1]);
+    let units: List<List<Nat>> = List::count_from(denied.len(), g.eqs.len()).map(λ i => [i + i]);
+    CGInput(denied ++ g.eqs, negatives ++ units, [])
+}
+
+spec fn cg_relevant(rules: List<CGLemma>, c: CGCase) → Bool {
+    rules.any_bit(λ e => e.missing.any_bit(λ i => c.tree.contains(i)))
+}
+
+spec fn cg_start_replay(r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>,
+    input: CGInput, rules: List<CGLemma>, build: List<CGLemma> → List<CGCase> → CGAgenda, elim: Handle) → Tac<Expr> {
+    cg_begin(build, s, goal, target, elim, r, g with { eqs = input.atoms }, rules, input.splits.filter(cg_relevant(rules)))
+}
+
+spec fn cg_result(r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>,
+    input: CGInput, build: List<CGLemma> → List<CGCase> → CGAgenda, result: CCResult) → Tac<Expr> {
+    match result {
+        CCUnsat(log) => resolve("logic::or_elim").or_fail("cdcl_cc: ").bind(cg_start_replay(r, s, g, goal, target,
+            input, cg_rules(log, input.atoms, cg_denied(g, target).len()), build)),
+        CCCandidate(_) => fail("cdcl_cc: equality clauses admit a model", []),
+        CCLimit(_) => fail("cdcl_cc: search fuel exhausted", []),
+        CCError => fail("cdcl_cc: invalid graph or certificate", []),
+    }
+}
+
+section(build: List<CGLemma> → List<CGCase> → CGAgenda, valid: CGBuilder(build)) {
+
+theorem cg_result_same(r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>,
+    input: CGInput, sorted: CGSorted(input.splits, input.atoms.len()), result: CCResult):
+    cg_result(r, s, g, goal, target, input, build, result).Same(
+        cg_result(r, s, g, goal, target, input, cg_reference, result)) {
+    match result {
+        CCUnsat(log) => {
+            let t = resolve("logic::or_elim").or_fail("cdcl_cc: ");
+            let rules = cg_rules(log, input.atoms, cg_denied(g, target).len());
+            let start = cg_start_replay(r, s, g, goal, target, input, rules);
+            let base = input.splits.filter(cg_relevant(rules));
+            let forks = cg_filtered(input.splits, input.atoms.len(), sorted, cg_relevant(rules));
+            t.same_bind(t, start(build), start(cg_reference), t.same_refl(), λ elim =>
+                cg_replay_same(3 * input.atoms.len() + 1, base,
+                    CGReplay(s, goal, target, build(rules, base), elim, DagTable::empty()), rules, r,
+                    g with { eqs = input.atoms }, base, valid(rules, base), cg_forks_queue(base, base, forks)))
+        },
+        CCCandidate(_) => fail<Expr>("cdcl_cc: equality clauses admit a model", []).same_refl(),
+        CCLimit(_) => fail<Expr>("cdcl_cc: search fuel exhausted", []).same_refl(),
+        CCError => fail<Expr>("cdcl_cc: invalid graph or certificate", []).same_refl(),
+    }
+}
+
+theorem cg_run_same(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>):
+    cg_run(build, fuel, r, s, g, goal, target).Same(cg_run(cg_reference, fuel, r, s, g, goal, target)) {
+    let initial = cg_initial(g, cg_denied(g, target));
+    let input = cg_inputs(s.locals, r, s, g, initial);
+    let sorted = cg_inputs_sorted(s.locals, r, s, g, initial, trivial);
+    cg_result_same(build, valid, r, s, g, goal, target, input, sorted,
+        CCProblem(g.nodes, input.atoms, input.clauses).solve(fuel))
+}
+}
+
+spec fn cg_opened(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, a, b: Nat,
+    build: List<CGLemma> → List<CGCase> → CGAgenda, op: Opened) → Tac<Expr> {
+    let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
+    cg_run(build, fuel, r.with_under(Some(op.local.ref)), s, g with { eqs = Cons(h, g.eqs) }, op.body, None)
+        .bind(λ pf => pure(Lam(op.local.ref, pf)))
+}
+
+spec fn cg_goal_at(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph,
+    build: List<CGLemma> → List<CGCase> → CGAgenda, neq: Option<Pair<Nat, Nat>>) → Tac<Expr> {
+    let goal = s.handle_of(s.target);
+    match neq {
+        Some(Pair(a, b)) => open(goal, "_cc_eq").or_fail("cdcl_cc: ").bind(cg_opened(fuel, r, s, g, a, b, build)),
+        None => cg_run(build, fuel, r, s, g, goal, cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len())),
+    }
+}
+
+theorem cg_goal_same(build: List<CGLemma> → List<CGCase> → CGAgenda, valid: CGBuilder(build),
+    fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph):
+    cg_goal(build, fuel, r, s, g).Same(cg_goal(cg_reference, fuel, r, s, g)) {
+    let at = cg_goal_at(fuel, r, s, g);
+    let go: ((o: Option<Pair<Nat, Nat>>) → at(build, o).Same(at(cg_reference, o))) = λ o => match o {
+        None => cg_run_same(build, valid, fuel, r, s, g, s.handle_of(s.target),
+            cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len())),
+        Some(Pair(a, b)) => {
+            let t = open(s.handle_of(s.target), "_cc_eq").or_fail("cdcl_cc: ");
+            let under = cg_opened(fuel, r, s, g, a, b);
+            t.same_bind(t, under(build), under(cg_reference), t.same_refl(), λ op => {
+                let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
+                let next = g with { eqs = Cons(h, g.eqs) };
+                let refs = r.with_under(Some(op.local.ref));
+                let run = λ (f: List<CGLemma> → List<CGCase> → CGAgenda) => cg_run(f, fuel, refs, s, next, op.body, None);
+                let wrap = λ (pf: Expr) => pure(Lam(op.local.ref, pf));
+                run(build).same_bind(run(cg_reference), wrap, wrap,
+                    cg_run_same(build, valid, fuel, refs, s, next, op.body, None), λ _ => refl)
+            })
+        },
+    };
+    go(match_neq_node(r, s, s.target))
+}
+
+spec fn cg_local_goal(s: SnapInfo, r: HGRefs, built: CCBuild, ids: List<Nat>,
+    solve: HGRefs → SnapInfo → CCGraph → Tac<Expr>, facts: Pair<Option<Expr>, Pair<List<HGEq>, List<HGNeq>>>) → Tac<Expr> {
+    match facts.fst {
+        Some(pf) => pure(mk_hg_false_elim(r, Hd(s.handle_of(s.target)), pf)),
+        None => solve(r, s, CCGraph(hg_rev(built.nodes_rev), ids, facts.snd.fst, facts.snd.snd,
+            built.heads, built.apps, built.ctor_tys)),
+    }
+}
+
+spec fn cg_snapshot_refs(s: SnapInfo, solve: HGRefs → SnapInfo → CCGraph → Tac<Expr>, r: HGRefs) → Tac<Expr> {
+    let built = build_cc_nodes_go(s, s.nodes, 0, CCBuild::empty());
+    let ids = hg_rev(built.snap_to_cc_rev);
+    collect_local_facts(r, s, ids, s.locals, [], [], None).bind(cg_local_goal(s, r, built, ids, solve))
+}
+
+theorem cg_snapshot_same(f, h: HGRefs → SnapInfo → CCGraph → Tac<Expr>,
+    same: (r: HGRefs) → (s: SnapInfo) → (g: CCGraph) → f(r, s, g).Same(h(r, s, g))):
+    forest_snapshot("cdcl_cc: ", f).Same(forest_snapshot("cdcl_cc: ", h)) {
+    let start = λ (solve: HGRefs → SnapInfo → CCGraph → Tac<Expr>) (s: SnapInfo) =>
+        hg_refs().bind(cg_snapshot_refs(s, solve));
+    let t = goal_snapshot().or_fail("cdcl_cc: ");
+    t.same_bind(t, start(f), start(h), t.same_refl(), λ s =>
+        hg_refs().same_bind(hg_refs(), cg_snapshot_refs(s, f), cg_snapshot_refs(s, h), hg_refs().same_refl(), λ r => {
+            let built = build_cc_nodes_go(s, s.nodes, 0, CCBuild::empty());
+            let ids = hg_rev(built.snap_to_cc_rev);
+            let facts = collect_local_facts(r, s, ids, s.locals, [], [], None);
+            let solve = cg_local_goal(s, r, built, ids);
+            facts.same_bind(facts, solve(f), solve(h), facts.same_refl(), λ p => match p {
+                Pair(o, data) => match o {
+                    Some(_) => refl,
+                    None => same(r, s, CCGraph(hg_rev(built.nodes_rev), ids, data.fst, data.snd,
+                        built.heads, built.apps, built.ctor_tys)),
+                },
+            })
+        }))
+}
+
+spec fn cdcl_cc_reference(fuel: Nat) → Tac<Expr> {
+    forest_snapshot("cdcl_cc: ", cg_goal(cg_reference, fuel))
+}
+
+theorem cdcl_cc_same(fuel: Nat): Tac::Same(cdcl_cc(fuel := fuel), cdcl_cc_reference(fuel)) {
+    cg_snapshot_same(cg_goal(cg_agenda, fuel), cg_goal(cg_reference, fuel),
+        cg_goal_same(cg_agenda, cg_sync_start, fuel))
+}
+
+theorem cdcl_cc_index_same(fuel: Nat):
+    forest_snapshot("cdcl_cc: ", cg_goal(cg_always_index, fuel)).Same(cdcl_cc_reference(fuel)) {
+    cg_snapshot_same(cg_goal(cg_always_index, fuel), cg_goal(cg_reference, fuel),
+        cg_goal_same(cg_always_index, λ rs xs => cg_sync_build(xs, rs), fuel))
+}

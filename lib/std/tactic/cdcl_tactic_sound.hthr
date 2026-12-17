@@ -1,0 +1,158 @@
+// Successful replay entails the reflected goal for every interpretation
+// of the binary application graph. No trust in search, hints, scheduling
+// or even the host's replies during replay is needed for this implication.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import tactic_same;
+import pair;
+import reflect_kit;
+import cdcl_snapshot_sound;
+import hgrind_core;
+import incremental_grind_complete;
+import cc_clause;
+import cc_sat;
+import cc_sat_sound;
+import cdcl_grind;
+import cdcl_index_tactic;
+import cdcl_input_sound;
+
+fn CGTerms(g: CCGraph, den: Nat → Nat, app: Nat → Nat → Nat) → Type {
+    (i: Nat) → (n: HGNode) → g.node_at(i) = Some(n) → n.kind.same(1) = True →
+        den(i) = app(den(n.left), den(n.right))
+}
+
+fn cg_valuation(xs: List<HGEq>, den: Nat → Nat, i: Nat) → Bool {
+    match xs.nth(i) { Some(h) => cg_holds(den, h), None => False }
+}
+
+theorem cg_model(g: CCGraph, q: CGInput, den: Nat → Nat, app: Nat → Nat → Nat,
+    terms: CGTerms(g, den, app), enc: CGEncoded(den, q)):
+    CCSatModel(CCProblem(g.nodes, q.atoms, q.clauses), cg_valuation(q.atoms, den), den, app) {
+    let values: CGValues(den, cg_valuation(q.atoms, den), q.atoms, 0) = λ i h get => {
+        let read = λ (o: Option<HGEq>) => match o { Some(e) => cg_holds(den, e), None => False };
+        cong_fn(read, get)
+    };
+    CCSatModel(IncInterpretation(λ _ bad => false_elim(bad), terms), values, enc(cg_valuation(q.atoms, den), values))
+}
+
+theorem cg_result_refutes(build: List<CGLemma> → List<CGCase> → CGAgenda,
+    r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>, q: CGInput, pf: Expr,
+    den: Nat → Nat, app: Nat → Nat → Nat, terms: CGTerms(g, den, app), enc: CGEncoded(den, q), result: CCResult):
+    result.Sound(CCProblem(g.nodes, q.atoms, q.clauses)) →
+    cg_result(r, s, g, goal, target, q, build, result).Returns(pf) → False {
+    match result {
+        CCUnsat(_) => λ checked _ => checked.right(cg_valuation(q.atoms, den), den, app, cg_model(g, q, den, app, terms, enc)),
+        CCCandidate(_) => λ _ done => match done.witness {},
+        CCLimit(_) => λ _ done => match done.witness {},
+        CCError => λ _ done => match done.witness {},
+    }
+}
+
+theorem cg_run_refutes(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat,
+    r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>, pf: Expr,
+    done: cg_run(build, fuel, r, s, g, goal, target).Returns(pf),
+    den: Nat → Nat, app: Nat → Nat → Nat, terms: CGTerms(g, den, app),
+    facts: CGPremises(den, s.locals, r, s, g), eqs: g.eqs.all_bit(cg_holds(den)) = True,
+    no: cg_denied(g, target).any_bit(cg_holds(den)) = False): False {
+    let denied = cg_denied(g, target);
+    let initial = cg_initial(g, denied);
+    let q = cg_inputs(s.locals, r, s, g, initial);
+    let enc = cg_inputs_encoded(den, s.locals, r, s, g, initial, cg_initial_encoded(den, g, denied, eqs, no), facts);
+    let p = CCProblem(g.nodes, q.atoms, q.clauses);
+    cg_result_refutes(build, r, s, g, goal, target, q, pf, den, app, terms, enc, p.solve(fuel), p.solve_sound(fuel), done)
+}
+
+fn cg_distinct(den: Nat → Nat, ne: HGNeq) → Bool { !den(ne.lhs).same(den(ne.rhs)) }
+
+theorem cg_neqs_false(xs: List<HGNeq>, den: Nat → Nat):
+    xs.all_bit(cg_distinct(den)) = True →
+    xs.map(λ ne => HGEq(ne.lhs, ne.rhs, Blank)).any_bit(cg_holds(den)) = False {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(ne, rest) => λ all => {
+            let ok = Bool::and_true_split(all);
+            let no = den(ne.lhs).same(den(ne.rhs)).not_true_iff().mp(ok.left);
+            let tail = rest.map(λ e => HGEq(e.lhs, e.rhs, Blank));
+            den(ne.lhs).same(den(ne.rhs)).or_false_of(tail.any_bit(cg_holds(den)), no, cg_neqs_false(rest, den, ok.right))
+        },
+    }
+}
+
+theorem cg_denied_false(g: CCGraph, den: Nat → Nat, neqs: g.neqs.all_bit(cg_distinct(den)) = True,
+    target: Option<CGRead>):
+    cg_eval(den, target).unwrap_or(False) = False → cg_denied(g, target).any_bit(cg_holds(den)) = False {
+    let xs = g.neqs.map(λ ne => HGEq(ne.lhs, ne.rhs, Blank));
+    let go: ((ys: List<HGEq>) → ys.any_bit(cg_holds(den)) = False → (xs ++ ys).any_bit(cg_holds(den)) = False) =
+        λ ys no => trans(cg_any_append(xs, ys, cg_holds(den)),
+            xs.any_bit(cg_holds(den)).or_false_of(ys.any_bit(cg_holds(den)), cg_neqs_false(g.neqs, den, neqs), no));
+    match target { None => go([]), Some(c) => go(c.atoms) }
+}
+
+theorem cg_run_sound(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat,
+    r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target: Option<CGRead>, pf: Expr,
+    done: cg_run(build, fuel, r, s, g, goal, target).Returns(pf),
+    den: Nat → Nat, app: Nat → Nat → Nat, terms: CGTerms(g, den, app),
+    facts: CGDisjunctions(r.lg.or_ty, s, g.snap_to_cc, den),
+    eqs: g.eqs.all_bit(cg_holds(den)) = True, neqs: g.neqs.all_bit(cg_distinct(den)) = True):
+    cg_eval(den, target).unwrap_or(False) = True {
+    match eq: cg_eval(den, target).unwrap_or(False) {
+        True => refl,
+        False => false_elim(cg_run_refutes(build, fuel, r, s, g, goal, target, pf, done, den, app, terms,
+            cg_premises(r, s, g, den, facts), eqs, cg_denied_false(g, den, neqs, target, eq))),
+    }
+}
+
+fn cg_conclusion(r: HGRefs, s: SnapInfo, g: CCGraph, den: Nat → Nat, neq: Option<Pair<Nat, Nat>>) → Bool {
+    match neq {
+        Some(Pair(a, b)) => !den(g.cc_of_snap(a)).same(den(g.cc_of_snap(b))),
+        None => cg_meaning(s.nodes.len(), r.lg.or_ty, s, g.snap_to_cc, den, s.target).unwrap_or(False),
+    }
+}
+
+theorem cg_goal_at_sound(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat,
+    r: HGRefs, s: SnapInfo, g: CCGraph, pf: Expr, den: Nat → Nat, app: Nat → Nat → Nat,
+    terms: CGTerms(g, den, app), facts: CGDisjunctions(r.lg.or_ty, s, g.snap_to_cc, den),
+    eqs: g.eqs.all_bit(cg_holds(den)) = True, neqs: g.neqs.all_bit(cg_distinct(den)) = True,
+    neq: Option<Pair<Nat, Nat>>):
+    cg_goal_at(fuel, r, s, g, build, neq).Returns(pf) → cg_conclusion(r, s, g, den, neq) = True {
+    match neq {
+        None => λ done => {
+            let target = cg_read(s.nodes.len(), r, s, g, s.target, g.neqs.len());
+            let read = cg_read_meaning(s.nodes.len(), r, s, g, den, s.target, g.neqs.len());
+            let ok = cg_run_sound(build, fuel, r, s, g, s.handle_of(s.target), target, pf, done,
+                den, app, terms, facts, eqs, neqs);
+            trans(sym(cong(read)), ok)
+        },
+        Some(Pair(a, b)) => λ done => {
+            let t = open(s.handle_of(s.target), "_cc_eq").or_fail("cdcl_cc: ");
+            let ⟨op, _, body⟩ = t.bind_returns(cg_opened(fuel, r, s, g, a, b, build), pf, done);
+            let h = HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Local(op.local.ref));
+            let next = g with { eqs = Cons(h, g.eqs) };
+            let u = r.with_under(Some(op.local.ref));
+            let run = cg_run(build, fuel, u, s, next, op.body, None);
+            let ⟨proof, returned, _⟩ = run.bind_returns(λ x => pure(Lam(op.local.ref, x)), pf, body);
+            let close: ((v: Bool) → cg_holds(den, h) = v → !v = True) = λ v => match v {
+                False => λ _ => refl,
+                True => λ yes => {
+                    let all = cg_holds(den, h).and_true_of(g.eqs.all_bit(cg_holds(den)), yes, eqs);
+                    absurd(cg_run_sound(build, fuel, u, s, next, op.body, None, proof, returned,
+                        den, app, terms, facts, all, neqs))
+                },
+            };
+            close(cg_holds(den, h), refl)
+        },
+    }
+}
+
+theorem cg_goal_sound(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat,
+    r: HGRefs, s: SnapInfo, g: CCGraph, pf: Expr, done: cg_goal(build, fuel, r, s, g).Returns(pf),
+    den: Nat → Nat, app: Nat → Nat → Nat, terms: CGTerms(g, den, app),
+    facts: CGDisjunctions(r.lg.or_ty, s, g.snap_to_cc, den),
+    eqs: g.eqs.all_bit(cg_holds(den)) = True, neqs: g.neqs.all_bit(cg_distinct(den)) = True):
+    cg_conclusion(r, s, g, den, match_neq_node(r, s, s.target)) = True {
+    cg_goal_at_sound(build, fuel, r, s, g, pf, den, app, terms, facts, eqs, neqs, match_neq_node(r, s, s.target), done)
+}
