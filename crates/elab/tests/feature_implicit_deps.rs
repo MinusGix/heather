@@ -52,8 +52,23 @@ fn check_drain(function: &str, proof: &str) -> (Elaborator, Vec<u8>) {
     modules.push(("probe", &src, Default));
     let mut e = Elaborator::with_prelude().unwrap();
     let out = e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, true).unwrap();
+    for pair in out.records.windows(2) {
+        assert_eq!(pair[0].base_psi_len + pair[0].extension.len(), pair[1].base_psi_len,
+            "unrecorded bindings between {} and {}", pair[0].item_name, pair[1].item_name);
+    }
     let function = out.records.iter().find(|r| r.module == "probe" && r.item_name == "drain").unwrap();
     (e, function.static_fingerprint.clone())
+}
+
+#[test]
+fn suspended_induction_commits_its_equations_with_the_proof() {
+    let src = "fn drain(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => drain(k) } }";
+    // The first attempt creates drain::induct, then suspends on late.
+    // Replay needs a record for every binding the retry refers to.
+    let proof = INDUCT_DRAIN.replace("λ eq => eq,", "λ eq => trans(eq, late()),")
+        + "\ntheorem late(): 0 = 0 { refl }";
+    let (proved, _) = check_drain(src, &proof);
+    assert!(proved.has_global("probe::drained"));
 }
 
 #[test]

@@ -169,6 +169,31 @@ impl Declarations<'_> {
         (stmt_vars, dot_methods, owners)
     }
 
+    /// An equation path can request the same companions as an explicit
+    /// induction. Keep the spelling test shared with demand_principles.
+    fn equation_head(e: &Expr) -> Option<&str> {
+        let ExprKind::Var(n) = &e.kind else { return None };
+        let (mut f, arm) = n.rsplit_once("::")?;
+        if !arm.starts_with(char::is_uppercase) { return None; }
+        // f::True, f::Cons, f::Seq::Some
+        while let Some((g, arm)) = f.rsplit_once("::")
+            && arm.starts_with(char::is_uppercase)
+            && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
+        {
+            f = g;
+        }
+        Some(f)
+    }
+
+    pub(crate) fn may_demand_principles(decl: &Decl) -> bool {
+        let mut found = false;
+        Self::walk_body(decl, |e| {
+            found = found || Self::explicit_induction(e).is_some()
+                || Self::automatic_induction(e) || Self::equation_head(e).is_some();
+        });
+        found
+    }
+
     /// The function named by `induct f(…)` or `f::induct`.
     pub(crate) fn explicit_induction(e: &Expr) -> Option<&str> {
         match &e.kind {
@@ -421,23 +446,8 @@ impl DeclarationsMut<'_> {
                 return;
             }
             uses_auto_induct |= Declarations::automatic_induction(e);
-            let head = match &e.kind {
-                // A branch equation `f::True`, `f::Cons`, `f::Seq::Some`.
-                ExprKind::Var(n) => n.rsplit_once("::")
-                    .filter(|(_, last)| last.starts_with(char::is_uppercase))
-                    .map(|(mut f, _)| {
-                        while let Some((g, arm)) = f.rsplit_once("::")
-                            && arm.starts_with(char::is_uppercase)
-                            && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
-                        {
-                            f = g;
-                        }
-                        f.to_string()
-                    }),
-                _ => None,
-            };
-            if let Some(h) = head && !heads.contains(&h) {
-                heads.push(h);
+            if let Some(h) = Declarations::equation_head(e) && !heads.iter().any(|s| s == h) {
+                heads.push(h.to_string());
             }
         };
         Declarations::walk_body(decl, note);

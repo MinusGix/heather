@@ -10,7 +10,7 @@ use crate::{
     stats,
 };
 use crate::datarepr::DataReprMut;
-use crate::declarations::DeclarationsMut;
+use crate::declarations::{Declarations, DeclarationsMut};
 use crate::diagnostics::{ElabError, Warning};
 use crate::host::HostMut;
 use crate::lifetimes::ContainerDecls;
@@ -93,6 +93,20 @@ fn proof_schedule(
         schedule.push((ItemId { module_idx: m, item_idx: i }, attempt));
     }
     Some(schedule)
+}
+
+/// Simple declarations check pending demands before committing anything.
+/// Compound items can publish helpers first. So can an ordinary proof that
+/// builds a function's equations and induction principle before its body
+/// suspends. Roll those bindings back with the attempt so the successful
+/// retry captures them in its own declaration record.
+fn needs_demand_checkpoint(item: &Item, rep: usize, plan: &ItemPlan) -> bool {
+    plan.in_group.contains_key(&rep) || !matches!(
+        item,
+        Item::Decl(d)
+            if d.decreases.is_none() && d.partial.is_none() && !d.is_meta
+                && !crate::loops::has_loop(d) && !Declarations::may_demand_principles(d)
+    )
 }
 
 fn item_plan(file: &heather_syntax::File, is_member: &dyn Fn(&str) -> bool) -> ItemPlan {
@@ -820,21 +834,7 @@ impl ModulePassMut<'_> {
             }
         }
 
-        // Simple `fn`/`theorem`/`axiom` items check `demand.has_pending()`
-        // before mutating `CommittedWorld`, so they need no per-declaration
-        // `SessionCheckpoint` (keeping CoW registry layers O(1) per module,
-        // not O(N) per declaration). Compound items (`inductive`, `instance`,
-        // `class`, mutual groups, `decreases`, `partial`, loops, generators)
-        // may commit helpers mid-way and take a checkpoint.
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
+        let needs_checkpoint = needs_demand_checkpoint(item, rep, plan);
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
@@ -2314,16 +2314,9 @@ impl ModulePassMut<'_> {
         let item_slice_src = (capture_records || provider.is_some())
             .then(|| slice_source(file, modules[mod_idx].1, rep, plan));
 
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
-
+        // A cache hit never elaborates the body. Inspect it on the first
+        // real attempt and reuse that decision across suspensions.
+        let needs_checkpoint = std::cell::LazyCell::new(|| needs_demand_checkpoint(item, rep, plan));
         demand_ctx.push_active(&members, label, span);
         let mut tried_hints = false;
         loop {
@@ -2507,6 +2500,7 @@ impl ModulePassMut<'_> {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
             self.pass.import_usage.borrow_mut().reset();
+            let needs_checkpoint = *needs_checkpoint;
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -3592,15 +3586,7 @@ impl ModulePassMut<'_> {
             }
         }
 
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
+        let needs_checkpoint = needs_demand_checkpoint(item, rep, plan);
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
