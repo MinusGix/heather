@@ -200,7 +200,9 @@ fn try_reflexivity_safe() → Tac<Expr> {
     }))
 }
 
-priv fn is_false_goal(t: Handle) → Tac<Bool> {
+// A branch guard can expose the global False. After opening a quantified
+// implication the codomain can instead be the kernel's empty type.
+fn is_false_goal(t: Handle) → Tac<Bool> {
     view(t).bind(λ v => match v {
         HGlobal(_, name, Nil) => pure(str_same(name, "False")),
         HOther => lookup_opt("solver_push_inv::SpiEmpty").bind(λ eo => match eo {

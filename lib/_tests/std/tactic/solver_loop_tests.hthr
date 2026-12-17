@@ -21,6 +21,20 @@ theorem drain_bound(n, cap: Nat): (acc: Nat) → acc + n <= cap → drain(n, acc
     by verify_loop(budget := 200)
 }
 
+// A recursive result can have a stricter bound. Weaken it alone, or
+// with the second conjunct using the reverted premise as well.
+fn shrink(n, cap: Nat) → Nat {
+    match n {
+        Zero => cap,
+        Succ(k) => shrink(k, cap - 1),
+    }
+}
+
+theorem shrink_bound(n, cap: Nat): shrink(n, cap) <= cap { by verify_loop() }
+
+theorem shrink_both(n, cap: Nat, enough: n <= cap):
+    And<shrink(n, cap) <= cap, shrink(n, cap) + n = cap> { by verify_loop() }
+
 // The invariant can be a single record. Its first two fields must stay
 // together when the constructor is specialized at the next state.
 record Capacity(n, acc, cap: Nat) {

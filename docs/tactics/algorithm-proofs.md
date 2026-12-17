@@ -1027,6 +1027,30 @@ In the [binary search tests](../../lib/_tests/std/data/search_loop_tests.hthr),
 `verify_loop()` proof also works with separate premises. All three
 versions need sortedness of the searched list.
 
+### Binary search on machine words
+
+The [native binary search](../../examples/binary-search/search.hthr) uses
+64-bit indices. Its comparison reads a byte at the midpoint, extends it
+to a word and compares that word with `key`. The invariant consists of
+the interval bounds and two predicates named `Below` and `Above`.
+`lower_bound_in_splits` ends with `by verify_loop()` without registering
+a rule. The sortedness premise `asc` already compares the same reads.
+
+When the test succeeds, the tactic needs a proof about an arbitrary byte
+before `mid + 1`. It instantiates `asc` at that index and `mid`. When the
+test fails, the arguments go in the opposite order. The tactic takes the
+comparison from the current path and checks the index bounds and final
+implication with bit-vector arithmetic.
+
+In the second case the recursive result gives a stronger bound than the
+goal. The tactic applies the induction hypothesis to its new premises,
+projects the bound `result <= mid` and proves `result <= hi`. The other
+conjunct already proves both exclusions at the returned index.
+The [word tests](../../lib/_tests/std/tactic/solver_loop_word_tests.hthr)
+repeat this with 8-bit indices and a function parameter for the read.
+They reject a proof of monotonicity for a different function, a comparison
+from the opposite branch and a bound in the wrong direction.
+
 ### Teaching the tactic about operations
 
 Import `solver_laws` to register a [`LoopRule`](../../lib/std/tactic/solver_laws.hthr).
@@ -1089,8 +1113,10 @@ needs this retry because its result names the guard's bound `Acceptable`.
 
 Varying arguments must be distinct locals. The tactic accepts at most one
 recursive call per path and requires an unambiguous tested call for a
-contract. The quantified step handles visited prefixes or, with `order`,
-ordered natural-number reads. The default budget is 4,096 host requests.
+contract. The quantified step handles visited prefixes, ordered
+natural-number reads with `order`, and direct unsigned word comparisons
+against the same bound. For the latter it requires a unique matching
+comparison on the current path. The default budget is 4,096 host requests.
 Use `rules := [...]` and `contracts := [...]` to narrow discovery. For
 paths requiring other reasoning, use `induct` and
 [`advance(ih, hints := [...])`](#advancing-an-invariant-in-one-branch).

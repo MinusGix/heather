@@ -94,32 +94,33 @@ theorem lower_bound_splits(s: List<u8>, n, key: u64, asc: Ascending(s, n)):
 
 In words: a byte is below `key` exactly when it comes before the answer.
 
-It rests on the loop's invariant:
+The loop theorem states the invariant and asks Heather to check it.
 
-```text
+```heather
 theorem lower_bound_in_splits(s: List<u8>, n, key, lo, hi: u64, asc: Ascending(s, n),
     order: lo <= hi, fits: hi <= n, below: Below(s, n, key, lo), above: Above(s, n, key, hi)):
     And<lower_bound_in(s, n, key, lo, hi) <= hi,
         And<Below(s, n, key, lower_bound_in(s, n, key, lo, hi)), Above(s, n, key, lower_bound_in(s, n, key, lo, hi))>>
+{
+    by verify_loop()
+}
 ```
 
-What lies below `lo` is below `key`, and what lies from `hi` on is not. Each
-step keeps that true. The proof is outside the program, and it follows the
-program's own recursion: `induct lower_bound_in(s, n, key, lo, hi)` has one
-arm per way the function can go. Each arm sees the tests that led there
-under the names the program gave them (`h`, `less`), and an induction
-hypothesis `ih` for the call it makes:
+Every byte before `lo` is below `key`. Every byte from `hi` on is at least
+`key`. The [loop tactic](../../docs/tactics/algorithm-proofs.md#verifying-a-loop)
+follows the recursion of `lower_bound_in`. Each path has its own comparison
+and, when it recurses, an induction hypothesis for that exact call.
 
 - When the byte at `mid` is below `key`, every byte up to `mid` is too,
   because the span ascends. So `Below` holds at `mid + 1`.
-- When it is not below `key`, no byte from `mid` on is. So `Above` holds at
-  `mid`.
+- Otherwise every byte from `mid` on is at least `key`. So `Above` holds at
+  `mid`. The recursive call returns an offset at most `mid`, which also
+  proves the required upper bound of `hi`.
 - When the range is empty, `lo = hi`, and the two sides meet.
 
-The proof never mentions the termination argument or the equations of the
-function: the induction principle reuses the function's own. An arm left out
-is closed by `known` (a hypothesis, a side of a conjunction, `omega` or
-`bv_omega`) when it can be; here every case needs a line of thought.
+The tactic finds the order law in `asc`. Bit-vector arithmetic checks the
+index bounds and the final implications, including the possibility of wraparound.
+The example needs only `import solver_loop for tactics;` to use the tactic.
 
 The theorems are checked with the rest of the file:
 `heather check examples/binary-search/search.hthr`.

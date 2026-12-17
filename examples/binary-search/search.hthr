@@ -18,6 +18,7 @@ import ring;
 import list_window;
 import fintype;
 import bitvec_fintype;
+import solver_loop for tactics;
 
 // The first offset from `lo` below `hi` whose byte is at least `key`, or
 // `hi` when there is none: in a sorted span, where `key` would go.
@@ -48,38 +49,13 @@ fn Below(s: List<u8>, n, key, r: u64) → Type { (j: u64) → j < r → s.byte_w
 fn Above(s: List<u8>, n, key, r: u64) → Type { (j: u64) → r <= j → j < n → ¬(s.byte_within(n, j).zero_extend(56) < key) }
 
 // The loop keeps both sides: what lies below `lo` is below `key`, what lies
-// from `hi` on is not, and the answer stays in the range. One arm per way
-// the function can go, each with the induction hypothesis for its call.
+// from `hi` on is not, and the answer stays in the range. The local
+// ascending-order proof justifies discarding either half.
 theorem lower_bound_in_splits(s: List<u8>, n, key, lo, hi: u64, asc: Ascending(s, n), order: lo <= hi, fits: hi <= n,
     below: Below(s, n, key, lo), above: Above(s, n, key, hi)):
     And<lower_bound_in(s, n, key, lo, hi) <= hi, And<Below(s, n, key, lower_bound_in(s, n, key, lo, hi)), Above(s, n, key, lower_bound_in(s, n, key, lo, hi))>>
 {
-    induct lower_bound_in(s, n, key, lo, hi) {
-        // The byte at `mid` is below `key`: so is every byte up to it.
-        True::True => {
-            let mid = lo + ((hi - lo) >> 1);
-            let below2: Below(s, n, key, mid + 1) = λ j before => {
-                let up = asc(j, mid, bv_omega, bv_omega);
-                bv_omega
-            };
-            ih(asc, bv_omega, fits, below2, above)
-        },
-        // It is not: neither is any byte from it on.
-        True::False => {
-            let mid = lo + ((hi - lo) >> 1);
-            let above2: Above(s, n, key, mid) = λ j after within reached => {
-                let up = asc(mid, j, after, within);
-                bv_omega
-            };
-            let r = ih(asc, bv_omega, bv_omega, below, above2);
-            ⟨{ let rl = r.left; bv_omega }, r.right⟩
-        },
-        // The range is empty: `lo` is `hi`.
-        False => {
-            let same: (lo = hi) = bv_omega;
-            ⟨order, ⟨below, λ (j: u64) (after: lo <= j) (within: j < n) => above(j, rewrite(sym(same), after), within)⟩⟩
-        },
-    }
+    by verify_loop()
 }
 
 // ---------------------------------------------------------------------------
