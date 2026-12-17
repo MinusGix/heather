@@ -4,7 +4,7 @@ status: open
 labels: [bitvec,solver,tactics,perf]
 area: tactics
 created: 2026-11-17
-updated: 2026-12-06
+updated: 2026-12-17
 ---
 
 `Circ::and` (`lib/std/tactic/bitblast.hthr`) builds a new gate every time it is asked, so two spellings of one word (`x + y`, `y + x`; the program's mask-and-shift and the decoder's `concat`) blast to two different circuits and the solver must prove them equal. Hash-cons the and-gates, with each gate's two inputs in a fixed order, so a gate asked for again is the one already built: `x + y = y + x` is then one literal compared with itself, with no proof steps, and an equivalence keeps only the part that really differs.
@@ -23,3 +23,4 @@ Parent: [[lrat-certified-bitvector-decision]]. Design: `docs/tactics/bv-decide-d
   - A reading that comes in over budget is read again with `share`. Each opened helper call becomes a def atom; a word met again through the memo also becomes a def atom, and its earlier occurrences are replaced by it (`bv_share_all`). Each definition becomes one hypothesis `t = b`, discharged by `refl`.
   - Handle ids are not stable across readings, so this sharing works within a single reading only. Read-backs are held once per atom (`bv_tails`, `bv_backs_from`); spelling them out per bridge cost cubic time in the number of atoms.
   - Status: `set_ctrl_byte(w, 2, b)` drops from 13,632 bits to under budget, but its LRAT pieces need up to 1.4× the kernel fuel, so the kernel check is slow. Kernel checking now limits these claims, not the bit count ([[bv-decide-literal-cost]]).
+- 2026-12-17: Three measured cases of the solver proving two spellings of one sum equal, from the isa memory lemmas ([[isa-model-platform-assumption]], "The memory slice"), all at 64 bits. (a) `x.sub(a.add(1)) = x.sub(a).sub(1)`: the solver answers after about 160 s and 343M kernel steps and the kernel then refuses the proof for fuel ("checks only with up to 8 times the budget"); `ring` proves it in 26 ms. (b) `8 <= x.sub(a)` gives `x.eq_bit(a.add(1).add(1)) = False` and its six siblings: 30 to 50 s and 70M to 110M steps each. (c) `8 <= b.sub(a)` and `b.sub(a) <= 0xFFFFFFFFFFFFFFF8` give `8 <= b.add(1).sub(a)`: 240 s, 488M steps. Restated about the one word `d = x.sub(a)` (so `8 <= d` gives `d.sub(1).sub(1).eq_bit(0) = False`, and `8 <= d.add(1)` from the two bounds on `d`) each is about 2 s and 4M to 5M steps, with `ring` carrying the offset between the two spellings. So the working rule for now: an identity of sums goes to `ring`, and `bv_decide` gets facts about one word and constants.
