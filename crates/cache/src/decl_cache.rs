@@ -831,6 +831,7 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
 /// and source edit against the current upstream closure on every loan.
 #[derive(Default)]
 pub struct ResidentProof {
+    prime: Option<retained::Prime>,
     retained: Option<retained::Retained>,
     edit: Option<ProofEdit>,
     prefix: Option<heather_elab::decl_record::ProofPrefix>,
@@ -840,12 +841,17 @@ pub struct ResidentProof {
 
 impl ResidentProof {
     pub fn local_error_declaration(&self, target: usize, src: &str, pos: usize) -> Option<String> {
-        self.retained.as_ref()?;
-        self.prefix.as_ref()?.local_error_declaration(target, src, pos)
+        self.checkpoint()?.local_error_declaration(target, src, pos)
     }
 
     pub fn local_body_edit(&self, target: usize, src: &str) -> bool {
-        self.retained.is_some() && self.prefix.as_ref().is_some_and(|p| p.is_local_body_edit(target, src))
+        self.checkpoint().is_some_and(|p| p.is_local_body_edit(target, src))
+    }
+
+    fn checkpoint(&self) -> Option<&heather_elab::decl_record::ProofPrefix> {
+        if let Some(prime) = &self.prime { return Some(&prime.prefix); }
+        self.retained.as_ref()?;
+        self.prefix.as_ref()
     }
 }
 
@@ -867,6 +873,9 @@ pub struct DemandDeclProvider<'a> {
     cache: &'a DeclRecordCache,
     proof_edit: Option<ProofEdit>,
     resident: Option<&'a mut ResidentProof>,
+    pending: Option<heather_elab::decl_record::ProofPrefix>,
+    original: Option<String>,
+    prime_proofs: bool,
     proof_source: Option<(&'a str, &'a str)>,
     freshness: ImageFreshness,
     psi_index: PsiHashIndex,
@@ -886,6 +895,9 @@ impl<'a> DemandDeclProvider<'a> {
             cache,
             proof_edit: None,
             resident: None,
+            pending: None,
+            original: None,
+            prime_proofs: false,
             proof_source: None,
             freshness,
             psi_index: PsiHashIndex::new(),
@@ -895,7 +907,8 @@ impl<'a> DemandDeclProvider<'a> {
         }
     }
 
-    pub fn retain_prefix(&mut self, slot: &'a mut ResidentProof) {
+    pub fn retain_prefix(&mut self, slot: &'a mut ResidentProof, prime_proofs: bool) {
+        self.prime_proofs = prime_proofs;
         self.resident = Some(slot);
     }
 
@@ -925,10 +938,11 @@ impl<'a> DemandDeclProvider<'a> {
         // base transitively. The caller still authenticates the old key.
         let local = self.resident.as_ref().and_then(|r| {
             let edit = r.edit.as_ref()?;
-            (edit.base.key == base.key && edit.base.checksum == base.checksum
-                && r.local_body_edit(target, src)).then(|| edit.bundle.records[edit.changed].span_start)
+            if edit.base.key != base.key || edit.base.checksum != base.checksum { return None; }
+            r.checkpoint()?.local_start(target, src)
         });
-        let (start, shift) = identify(std::str::from_utf8(reader.0).ok()?, base.key, local)?;
+        let original = std::str::from_utf8(reader.0).ok()?;
+        let (start, shift) = identify(original, base.key, local)?;
         let path = self.cache.exact_path(base.key);
         let stamp = self.resident.as_ref().and_then(|_| {
             let m = path.metadata().ok()?;
@@ -937,22 +951,26 @@ impl<'a> DemandDeclProvider<'a> {
         if let Some(saved) = self.resident.as_ref().and_then(|r| r.edit.as_ref())
             && saved.base.key == base.key && saved.base.checksum == base.checksum
             && stamp.is_some() && stamp == saved.stamp
-            && saved.bundle.records[saved.changed].span_start == start
+            && (saved.bundle.records[saved.changed].span_start == start
+                || self.resident.as_ref()?.prime.is_some())
         {
-            self.proof_edit = Some(ProofEdit { shift, ..saved.clone() });
+            let changed = if saved.bundle.records[saved.changed].span_start == start {
+                saved.changed
+            } else {
+                saved.bundle.records.iter().position(|r| r.module == module && r.span_start == start)?
+            };
+            self.proof_edit = Some(ProofEdit { changed, shift, ..saved.clone() });
             return Some(());
         }
         if let Some(r) = self.resident.as_deref_mut() {
             *r = ResidentProof::default();
         }
-        let bytes = read_bounded(&path, self.cache.limits.max_bytes)?;
-        if !bytes.ends_with(&base.checksum) { return None; }
-        let bundle = Arc::new(decode_bundle(&bytes, self.cache.limits)?);
-        if bundle.semantics != SemanticsIdentity::current() { return None; }
+        let bundle = self.cache.read_original(base)?;
         let changed = bundle.records.iter().position(|r| r.module == module && r.span_start == start)?;
         let edit = ProofEdit { base, stamp, bundle, changed, shift, moved: BTreeMap::new() };
         if let Some(r) = self.resident.as_deref_mut() {
             r.edit = Some(edit.clone());
+            self.original = self.prime_proofs.then(|| original.to_owned());
         }
         self.proof_edit = Some(edit);
         Some(())
@@ -999,7 +1017,12 @@ impl<'a> DemandDeclProvider<'a> {
                 let mut bytes = Vec::with_capacity(src.len() + 64);
                 base.write(&mut bytes);
                 bytes.extend_from_slice(src.as_bytes());
-                let _ = write_atomic(&path, &bytes);
+                if write_atomic(&path, &bytes).is_ok()
+                    && let Some(prefix) = self.pending
+                    && let Some(saved) = self.resident
+                {
+                    saved.install_prime(self.cache, base, module, src, prefix, outcome, elab, self.psi_index);
+                }
             }
         }
     }
@@ -1009,6 +1032,12 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
     fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> {
         let edit = self.proof_edit.as_ref()?;
         Some((&edit.bundle.records, edit.changed, edit.shift))
+    }
+
+    fn prime_proofs(&mut self) -> Option<&mut Option<heather_elab::decl_record::ProofPrefix>> {
+        self.proof_source?;
+        self.resident.as_ref()?;
+        (self.prime_proofs && self.proof_edit.is_none()).then_some(&mut self.pending)
     }
 
     fn proof_prefix(&mut self) -> Option<&mut Option<heather_elab::decl_record::ProofPrefix>> {
@@ -1022,7 +1051,9 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
             self.psi_index = r.bindings.snapshot();
             edit.moved.clone_from(&r.moved);
         } else {
+            r.prime = None;
             r.retained = None;
+            r.edit = Some(ProofEdit { moved: BTreeMap::new(), ..edit.clone() });
             r.bindings = self.psi_index.snapshot();
             r.moved.clone_from(&edit.moved);
         }

@@ -133,6 +133,10 @@ pub trait DeclReplayProvider {
     /// verified base bundle and edited theorem as `proof_edit`.
     fn proof_prefix(&mut self) -> Option<&mut Option<ProofPrefix>> { None }
 
+    /// A daemon publishing a new full snapshot can keep a bounded set
+    /// of isolated theorem checkpoints from this same successful pass.
+    fn prime_proofs(&mut self) -> Option<&mut Option<ProofPrefix>> { None }
+
     /// Save or restore the provider's binding index in lockstep with the
     /// elaborator's committed world. A new ordered pass always starts empty.
     fn checkpoint_bindings(&mut self, _restore: bool) {}

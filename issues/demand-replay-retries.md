@@ -152,3 +152,19 @@ substantial elaboration before the first demand snapshot exists.
   10 ms. Separate uninstrumented CLI runs had an 11.0 ms median including
   startup and transport. The first edit still built the checkpoint in
   621 ms. Target first-edit setup, latency variation and tactic work next.
+- 2026-12-16: The daemon now captures up to 24 isolated theorem checkpoints while
+  checking the original. A fresh process can also recover them through a
+  verified full replay. Run scripts/bench-modules --real induct
+  --prime-resident --check --json to include the original in the daemon.
+  The first edit took 7.7 ms in a release run, with one fresh proof, one
+  kernel check, zero lookups and zero decodes. The broken proof took
+  4.1 ms and wrote nothing.
+
+  In nine fresh sessions opening a copy of the same primed disk cache
+  before editing, the daemon median was 484 ms to open and 6.4 ms for
+  the first edit. All nine first edits were below 10 ms in the daemon.
+  The instrumented client median was 13.1 ms including transport. Starting
+  on the already-edited file (--resident) still cost 446 ms in one run,
+  including 133 ms parsing and 1,771 records decoded. Target that cold
+  reconstruction and client overhead next. Generator-heavy files still
+  use ordered replay.

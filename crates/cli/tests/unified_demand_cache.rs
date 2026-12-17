@@ -1176,8 +1176,9 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     }
     client.push_str("theorem later(): f9() = 7 { good15() }\n");
     client.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
-    let check = |proof: &str, ok: bool| {
-        let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
+    let change = |name: &str, proof: &str, ok: bool| {
+        let src = client.replace(&format!("{name}(): f9() = 7 {{ refl }}"),
+            &format!("{name}(): f9() = 7 {{ {proof} }}"));
         std::fs::write(root.join("client.hthr"), src).unwrap();
         let out = run_daemon_check(&root, &sock, &cache,
             &["--format", "json", "--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
@@ -1189,6 +1190,13 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
         }
         std::fs::read_to_string(root.join("proof.tsv")).unwrap()
     };
+    let check = |proof: &str, ok: bool| change("good15", proof, ok);
+    let restart = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .args(["daemon", "stop", "--socket", sock.to_str().unwrap()])
+            .output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
     let count = |log: &str, name: &str| {
         let col = log.lines().find(|l| l.starts_with("scope\t")).unwrap()
             .split('\t').position(|s| s == name).unwrap();
@@ -1198,7 +1206,26 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     check("refl", true);
     check("refl", true);
     let first = check("good0()", true);
-    assert!(count(&first, "decl_lookups") >= 25, "{first}");
+    assert_eq!(count(&first, "decl_lookups"), 0, "{first}");
+    assert_eq!(count(&first, "decl_records_decoded"), 0);
+    assert_eq!(fresh_items(&first, "client"), ["good15"]);
+    // Select another checkpoint, then switch back to the first theorem.
+    let other = change("good12", "good1()", true);
+    assert_eq!(fresh_items(&other, "client"), ["good12"]);
+    assert_eq!(count(&other, "decl_lookups"), 0);
+    assert_eq!(count(&check("good2()", true), "decl_lookups"), 0);
+    // Open an exact original from another process, then change it.
+    restart();
+    check("refl", true);
+    let opened = check("good3()", true);
+    assert_eq!(count(&opened, "decl_lookups"), 0, "{opened}");
+    assert_eq!(count(&opened, "decl_records_decoded"), 0);
+    // Finally start with just the disk snapshot and an already-edited file.
+    restart();
+    let disk_edit = check("good4()", true);
+    assert_eq!(fresh_items(&disk_edit, "client"), ["good15"]);
+    assert_eq!(count(&disk_edit, "decl_lookups"), 0, "{disk_edit}");
+    assert!(count(&disk_edit, "decl_records_decoded") > 0);
     for body in ["good1()", "missing_proof", "\n  good10()\n"] {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);
