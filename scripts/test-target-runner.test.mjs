@@ -355,9 +355,9 @@ test("the sampler keeps each process below a root by its own CPU, not its childr
 
 test("a target's spawned child is sampled as a process of its own", { skip: process.platform !== "linux" }, async () => {
   const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
-  // Give the sampler a fixed amount of child CPU to observe. A wall
-  // clock loop can finish below the assertion on a busy builder.
-  const busy = "for (;;) { const {user, system} = process.cpuUsage(); if (user + system >= 1200000) break; }";
+  // Stay alive for several sampling periods after doing the work. Under
+  // compiler load the last /proc scan can miss the end of the CPU burst.
+  const busy = "while (process.cpuUsage().user < 1200000) { for (let i = 0; i < 100000; i++) {} } setTimeout(() => {}, 500)";
   const targets = [{ label: "spawns.rs", name: "spawns", executable: "bash", args: ["-c",
     '"$2" -e "$3" && printf "%s\\n" "$1"', "spawns", summary, process.execPath, busy] }];
   const write = process.stdout.write;
