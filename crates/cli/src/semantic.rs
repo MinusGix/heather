@@ -7707,7 +7707,7 @@ pub fn run_resident_cyclic_demand_replay(
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
         if let Some(slot) = resident { provider.retain_prefix(slot, plan.prime_proofs); }
-        provider.prepare_proof_edit(module, src, *ord, |old, expected, local| {
+        provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
             );

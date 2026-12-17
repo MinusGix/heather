@@ -174,8 +174,9 @@ minutes. Use `--samples` for independent repetitions. The optional
 With `--resident`, cold and prime still populate the disk cache locally.
 A private daemon handles the remaining stages. The first changed body
 builds the checkpoint from disk. The first induction edit must make zero
-declaration lookups and may decode the full original once. With
-`--prime-resident`, the daemon also checks the original at prime, as when
+declaration lookups and may decode the full original once. It must
+load the static demand index once (`proof_index_hits` in JSON). Module
+bytes include the optional `.demand` file. With `--prime-resident`, the daemon also checks the original at prime, as when
 opening a file before editing. That first edit must also decode zero records.
 The benchmark verifies which process served the check.
 `replayed` includes records inherited from the prefix and retained suffix.

@@ -1168,6 +1168,7 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     for i in 1..10 {
         base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
     }
+    base.push_str("theorem upstream(): f9() = 7 { refl }\n");
     std::fs::write(root.join("base.hthr"), &base).unwrap();
     std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
     let mut client = String::from("import base;\n");
@@ -1216,16 +1217,39 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     assert_eq!(count(&check("good2()", true), "decl_lookups"), 0);
     // Open an exact original from another process, then change it.
     restart();
-    check("refl", true);
+    let open = check("refl", true);
+    assert_eq!(count(&open, "decl_proof_index_hits"), 1, "{open}");
     let opened = check("good3()", true);
     assert_eq!(count(&opened, "decl_lookups"), 0, "{opened}");
     assert_eq!(count(&opened, "decl_records_decoded"), 0);
+    // A name which the original never demanded is present in the
+    // index, but needs the full driver before we can use its body.
+    let extra = check("upstream()", true);
+    assert!(count(&extra, "decl_lookups") > 0, "{extra}");
+    // The upstream declaration may itself replay from its module store.
+    assert_eq!(fresh_items(&extra, "client"), ["good15"]);
+    // The full bundle authenticates the optional index. A torn write or
+    // a different publisher's sidecar must fall back to normal preparation.
+    let index = std::fs::read_dir(cache.join("decl-records")).unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "demand")).unwrap();
+    let bytes = std::fs::read(&index).unwrap();
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    std::fs::write(&index, corrupt).unwrap();
+    restart();
+    let fallback = check("good7()", true);
+    assert_eq!(count(&fallback, "decl_proof_index_hits"), 0);
+    assert_eq!(fresh_items(&fallback, "client"), ["good15"]);
+    assert_eq!(count(&check("missing_proof", false), "decl_lookups"), 0);
+    std::fs::write(&index, bytes).unwrap();
     // Finally start with just the disk snapshot and an already-edited file.
     restart();
     let disk_edit = check("good4()", true);
     assert_eq!(fresh_items(&disk_edit, "client"), ["good15"]);
     assert_eq!(count(&disk_edit, "decl_lookups"), 0, "{disk_edit}");
     assert!(count(&disk_edit, "decl_records_decoded") > 0);
+    assert_eq!(count(&disk_edit, "decl_proof_index_hits"), 1);
     for body in ["good1()", "missing_proof", "\n  good10()\n"] {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);

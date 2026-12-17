@@ -39,21 +39,29 @@ impl ResidentProof {
         drop(load);
         let changed = bundle.records.iter().position(|r| r.module == module && r.can_retain_suffix(&[]))?;
         let edit = ProofEdit { base, stamp, bundle, changed, shift: 0, moved: BTreeMap::new() };
-        let warnings = self.prime_disk(initial, modules, target, &edit, None)?;
+        let warnings = self.prime_disk(cache, initial, modules, target, &edit, None)?;
         let deferred_tactic_modules = tactic_only.iter().filter(|&&ord|
             !edit.bundle.records.iter().any(|r| r.module == modules[ord].0)).count();
         Some(RetainedCheck { warnings, replayed_items: 0, deferred_tactic_modules })
     }
 
     fn prime_disk(
-        &mut self, initial: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize,
+        &mut self, cache: &DeclRecordCache, initial: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize,
         edit: &ProofEdit, edited: Option<&str>,
     ) -> Option<Vec<Vec<Warning>>> {
         let full = &edit.bundle;
+        // One replaceable sidecar per module. A missing file, concurrent
+        // replacement or corrupt image costs only a normal preparation.
+        let image = full.proof_index.and_then(|expected| {
+            let _load = stats::guard(Timer::DeclLoad);
+            let path = cache.module_path(modules[target].0).with_extension("demand");
+            let bytes = read_bounded(&path, MAX_PROOF_INDEX)?;
+            (proof_index_hash(modules, &bytes) == expected).then_some(bytes)
+        });
         let mut bindings = PsiHashIndex::new();
         let prefix = heather_elab::decl_record::ProofPrefix::replay_original(
             initial, modules, target, &full.records, &full.scopes, edited.map(|src| (edit.changed, src)),
-            |i, live| {
+            image.as_deref(), |i, live| {
                 let _validate = stats::guard(Timer::DeclValidate);
                 bindings.sync(live);
                 full.dep_slots[i].iter().all(|slot| bindings.find_counterpart(slot) == Some(slot.old_abs))
@@ -91,7 +99,7 @@ impl ResidentProof {
             reexport_aliases: outcome.reexport_aliases.clone(),
             records: outcome.records.clone(),
             dep_slots: compute_dep_slots(&outcome.records, elab, &bindings)?,
-            import_warnings: Vec::new(),
+            import_warnings: Vec::new(), proof_index: None,
         });
         *self = Self {
             prime: Some(Prime { prefix, warnings: outcome.warnings.clone() }),
@@ -190,7 +198,7 @@ impl Retained {
         let n = full.records.len();
         let inline = encode_bundle(
             SemanticsIdentity::current(), &self.scopes, &full.reexport_aliases,
-            warnings, &[rec], &[slots], cache.limits,
+            warnings, &[rec], &[slots], None, cache.limits,
         )?;
         exact_edit::finish(cache, key, edit.base, "", n, n, runs, inline)
     }
@@ -218,7 +226,7 @@ impl DemandDeclProvider<'_> {
             }
             let mut base = modules.to_vec();
             base[target].1 = &original;
-            saved.prime_disk(initial, &base, target, edit, Some(modules[target].1))?;
+            saved.prime_disk(self.cache, initial, &base, target, edit, Some(modules[target].1))?;
         }
         let prefix = if let Some(prime) = &mut saved.prime {
             let old = &edit.bundle.records[edit.changed];

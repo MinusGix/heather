@@ -36,7 +36,7 @@ def stores(directory):
     # outside the timed check to measure logical publication bytes even
     # with older binaries that lack dedicated counters.
     return {p.name: (st.st_ino, st.st_size)
-            for pattern in ("*.hscc", "*.proof")
+            for pattern in ("*.hscc", "*.proof", "*.demand")
             for p in (directory / "cache/decl-records").glob(pattern)
             for st in (p.stat(),)}
 
@@ -110,6 +110,8 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
                   bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
+    if "decl_proof_index_hits" in table.columns:
+        counts["proof_index_hits"] = table.cell(run, "decl_proof_index_hits")
     phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
     if theorem:
         retries = table.scoped("retry")
@@ -187,6 +189,8 @@ def check_real_work(case, stage, counts, *, resident=False, prime_resident=False
             limits.update(lookups=0)
             if prime_resident:
                 limits.update(decoded=0)
+            elif counts.get("proof_index_hits") != 1:
+                yield "expected the original static demand index on a fresh daemon"
         if stage == "edit2":
             # Only SwissTable may pull in a previously unused tactic.
             if case == "swiss":

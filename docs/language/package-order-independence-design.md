@@ -568,11 +568,25 @@ pressure evicts the checkpoints.
 
 When another process checked the original, the daemon can reconstruct
 these worlds on opening the file or receiving the first edit. It matches
-the original exact key against the current upstream closure, decodes the
-full bundle, prepares the demand graph and checks scopes, record sources
-and binding positions. Each dependency must match at its original
-position. Replay still checks openings and uses the kernel gate. This
-cost is visible on the first request to a fresh daemon.
+the original exact key against the current upstream closure and decodes
+the full bundle. Each dependency must match at its original position.
+Replay still checks openings and uses the kernel gate.
+
+An eligible full snapshot may also name a static demand index. Each
+target has one replaceable `.demand` file, capped at 16 MiB. Its digest
+in the checksummed full bundle covers the index bytes, ordered source
+texts, module names and lint profiles. A private declaration can move
+without changing a public interface, so the exact source matters. The
+index saves lookup and registry tables, qualified paths, imported item
+positions, inductive heads and the members committed by each record.
+The writer checks record source slices when mapping them to these items.
+
+A matching index lets the daemon parse just the original target and
+check its record slices. Only isolated attempts can use this preparation.
+A new demand must stop before visiting an upstream item, since there is
+no upstream syntax tree. A missing, stale or damaged index falls back to
+preparing all files. Ordinary exact replay and readers of compact edits
+do not require the index.
 
 When isolation is unavailable, ordered replay can still save one verified
 prefix before the edit or the first later target item that demand pulled

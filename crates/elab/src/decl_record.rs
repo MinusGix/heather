@@ -137,6 +137,10 @@ pub trait DeclReplayProvider {
     /// of isolated theorem checkpoints from this same successful pass.
     fn prime_proofs(&mut self) -> Option<&mut Option<ProofPrefix>> { None }
 
+    /// An exact publisher may persist the static tables needed to recover
+    /// isolated proof checkpoints on another process's first request.
+    fn proof_index(&mut self, _records: &[DeclRecord]) -> Option<&mut Option<Vec<u8>>> { None }
+
     /// Save or restore the provider's binding index in lockstep with the
     /// elaborator's committed world. A new ordered pass always starts empty.
     fn checkpoint_bindings(&mut self, _restore: bool) {}

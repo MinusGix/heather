@@ -43,6 +43,8 @@ use crate::sha256::{Sha256, hex, sha256};
 
 const MAGIC: &[u8; 8] = b"HTHSCC\0\x03";
 const WITH_IMPORT_WARNINGS: &[u8; 8] = b"HTHSCC\0\x04";
+const WITH_PROOF_INDEX: &[u8; 8] = b"HTHSCC\0\x05";
+const MAX_PROOF_INDEX: usize = 16 << 20;
 const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
@@ -321,6 +323,14 @@ impl SccCacheKey {
     }
 }
 
+// A clean upstream interface may survive a source edit. Static tables
+// also contain private names, item ordinals and spans, so bind them to
+// the complete ordered sources and lint profiles, including the original
+// target. Only publication and cold reconstruction pay this cost.
+fn proof_index_hash(modules: &[(&str, &str, LintProfile)], bytes: &[u8]) -> Hash {
+    SccCacheKey::compute(modules, &sha256(bytes), false, false).0
+}
+
 fn lint_profile_tag(profile: LintProfile) -> u8 {
     match profile {
         LintProfile::Default => 0,
@@ -338,6 +348,8 @@ pub struct LoadedSccBundle {
     // Unused-import diagnostics are emitted after all captured records.
     // Their spans belong to the whole file and must never move with an item.
     import_warnings: Vec<Vec<Warning>>,
+    // Only full exact snapshots identify an optional static demand index.
+    proof_index: Option<Hash>,
 }
 
 /// Persistent on-disk store for [`LoadedSccBundle`]s under `<cache_dir>/decl-records/`.
@@ -503,7 +515,7 @@ impl DeclRecordCache {
             &outcome.warnings,
             &outcome.records,
             &dep_slots,
-            self.limits,
+            None, self.limits,
         ) {
             Some(b) => b,
             None => return Ok(()),
@@ -530,7 +542,7 @@ impl DeclRecordCache {
         let Some(slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
             return Ok(());
         };
-        self.publish_exact(exact_key, outcome, &slots, None).map(|_| ())
+        self.publish_exact(exact_key, outcome, &slots, None, None).map(|_| ())
     }
 
     /// Only a successfully published full bundle can anchor later edits.
@@ -540,6 +552,7 @@ impl DeclRecordCache {
         outcome: &CyclicElabOutcome,
         dep_slots: &[Vec<DepSlot>],
         prior: Option<(&str, &ModuleRecords)>,
+        proof_index: Option<Hash>,
     ) -> std::io::Result<Option<exact_edit::Base>> {
         std::fs::create_dir_all(&self.dir)?;
         let path = self.exact_path(key);
@@ -556,7 +569,7 @@ impl DeclRecordCache {
             &outcome.warnings,
             &outcome.records,
             dep_slots,
-            self.limits,
+            proof_index, self.limits,
         ) else {
             return Ok(None);
         };
@@ -601,7 +614,7 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
         loaded: &BTreeMap<String, Option<ModuleRecords>>,
-        exact: Option<SccCacheKey>,
+        exact: Option<(SccCacheKey, Option<Hash>)>,
     ) -> std::io::Result<Option<exact_edit::Base>> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
@@ -611,14 +624,14 @@ impl DeclRecordCache {
         // hash rules out a bundle but still permits individual valid records.
         let mut prepared = Vec::new();
         let mut full = None;
-        if let Some(key) = exact
+        if let Some((key, proof_index)) = exact
             && let Some(slots) = compute_dep_slots(&outcome.records, elab, psi_index)
         {
             let prior = match replace_modules {
                 [target] => loaded.get(*target).and_then(Option::as_ref).map(|store| (*target, store)),
                 _ => None,
             };
-            full = self.publish_exact(key, outcome, &slots, prior).ok().flatten();
+            full = self.publish_exact(key, outcome, &slots, prior, proof_index).ok().flatten();
             prepared = slots;
         }
         let mut prepared = prepared.into_iter();
@@ -875,8 +888,9 @@ pub struct DemandDeclProvider<'a> {
     resident: Option<&'a mut ResidentProof>,
     pending: Option<heather_elab::decl_record::ProofPrefix>,
     original: Option<String>,
+    index_image: Option<Vec<u8>>,
     prime_proofs: bool,
-    proof_source: Option<(&'a str, &'a str)>,
+    proof_inputs: Option<(&'a [(&'a str, &'a str, LintProfile)], usize)>,
     freshness: ImageFreshness,
     psi_index: PsiHashIndex,
     loaded: BTreeMap<String, Option<ModuleRecords>>,
@@ -897,8 +911,9 @@ impl<'a> DemandDeclProvider<'a> {
             resident: None,
             pending: None,
             original: None,
+            index_image: None,
             prime_proofs: false,
-            proof_source: None,
+            proof_inputs: None,
             freshness,
             psi_index: PsiHashIndex::new(),
             loaded: BTreeMap::new(),
@@ -917,18 +932,18 @@ impl<'a> DemandDeclProvider<'a> {
     /// *current* upstream world. Only a full exact snapshot can be a base.
     pub fn prepare_proof_edit(
         &mut self,
-        module: &'a str,
-        src: &'a str,
+        modules: &'a [(&'a str, &'a str, LintProfile)],
         target: usize,
         identify: impl FnOnce(&str, SccCacheKey, Option<usize>) -> Option<(usize, isize)>,
     ) -> Option<()> {
+        let &(module, src, _) = modules.get(target)?;
         const LIMIT: usize = 4 << 20;
         if src.len() > LIMIT || self.freshness != ImageFreshness::Exact
             || !self.skip_modules.is_empty() || self.skip_names.is_some()
         {
             return None;
         }
-        self.proof_source = Some((module, src));
+        self.proof_inputs = Some((modules, target));
         let _load = stats::guard(Timer::DeclLoad);
         let path = self.cache.module_path(module).with_extension("proof");
         let hint = read_bounded(&path, LIMIT + 64)?;
@@ -982,6 +997,15 @@ impl<'a> DemandDeclProvider<'a> {
         Self { psi_index: PsiHashIndex::new(), ..self }
     }
 
+    fn proof_target(&self, records: &[DeclRecord]) -> Option<(&'a str, &'a str)> {
+        let (modules, target) = self.proof_inputs?;
+        let (module, src, _) = modules[target];
+        let n = records.iter().filter(|r| r.module == module).count();
+        // Tiny clients stay lazy. Target-dominated snapshots already
+        // have a compact base in their per-module directory.
+        (n >= exact_edit::MIN_RECORDS && records.len() - n > n / 4).then_some((module, src))
+    }
+
     /// Publish the two independent stores best-effort after a successful check.
     pub fn publish(
         mut self,
@@ -1005,24 +1029,28 @@ impl<'a> DemandDeclProvider<'a> {
                 return;
             }
         }
+        let image = self.index_image.as_deref().filter(|b| b.len() <= MAX_PROOF_INDEX);
+        let publication = exact.map(|key| {
+            let hash = image.zip(self.proof_inputs).map(|(bytes, (modules, _))|
+                proof_index_hash(modules, bytes));
+            (key, hash)
+        });
         let Ok(Some(base)) = self.cache.publish_records(
-            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, exact,
+            outcome, replace_modules, elab, &mut self.psi_index, &self.loaded, publication,
         ) else { return };
-        if let Some((module, src)) = self.proof_source {
-            let n = outcome.records.iter().filter(|r| r.module == module).count();
-            // Tiny clients stay lazy. Target-dominated snapshots already
-            // have a compact base in their per-module directory.
-            if n >= exact_edit::MIN_RECORDS && outcome.records.len() - n > n / 4 {
-                let path = self.cache.module_path(module).with_extension("proof");
-                let mut bytes = Vec::with_capacity(src.len() + 64);
-                base.write(&mut bytes);
-                bytes.extend_from_slice(src.as_bytes());
-                if write_atomic(&path, &bytes).is_ok()
-                    && let Some(prefix) = self.pending
-                    && let Some(saved) = self.resident
-                {
-                    saved.install_prime(self.cache, base, module, src, prefix, outcome, elab, self.psi_index);
-                }
+        if let Some((module, src)) = self.proof_target(&outcome.records) {
+            let path = self.cache.module_path(module).with_extension("proof");
+            if let Some(bytes) = image {
+                let _ = write_atomic(&path.with_extension("demand"), bytes);
+            }
+            let mut bytes = Vec::with_capacity(src.len() + 64);
+            base.write(&mut bytes);
+            bytes.extend_from_slice(src.as_bytes());
+            if write_atomic(&path, &bytes).is_ok()
+                && let Some(prefix) = self.pending
+                && let Some(saved) = self.resident
+            {
+                saved.install_prime(self.cache, base, module, src, prefix, outcome, elab, self.psi_index);
             }
         }
     }
@@ -1034,8 +1062,13 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         Some((&edit.bundle.records, edit.changed, edit.shift))
     }
 
+    fn proof_index(&mut self, records: &[DeclRecord]) -> Option<&mut Option<Vec<u8>>> {
+        self.proof_target(records)?;
+        self.proof_edit.is_none().then_some(&mut self.index_image)
+    }
+
     fn prime_proofs(&mut self) -> Option<&mut Option<heather_elab::decl_record::ProofPrefix>> {
-        self.proof_source?;
+        self.proof_inputs?;
         self.resident.as_ref()?;
         (self.prime_proofs && self.proof_edit.is_none()).then_some(&mut self.pending)
     }
@@ -1104,7 +1137,7 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         // theorem being edited. Erased proofs need not leave a kernel
         // dependency slot, so an out-of-order lookup could hide a cycle.
         // Only the ordered pass may replay target siblings in this mode.
-        if self.proof_edit.is_some() && self.proof_source.is_some_and(|(name, _)| name == module) {
+        if self.proof_edit.is_some() && self.proof_inputs.is_some_and(|(inputs, t)| inputs[t].0 == module) {
             return None;
         }
         if self.skip_modules.contains(&module)
@@ -1221,6 +1254,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode_bundle(
     semantics: SemanticsIdentity,
     scopes: &[Scope],
@@ -1228,13 +1262,20 @@ fn encode_bundle(
     warnings: &[Vec<Warning>],
     records: &[DeclRecord],
     dep_slots: &[Vec<DepSlot>],
+    proof_index: Option<Hash>,
     limits: ModuleImageLimits,
 ) -> Option<Vec<u8>> {
     let scopes_bytes = encode_scopes(scopes);
 
     let mut out = Vec::with_capacity(scopes_bytes.len() + 256);
     let imports = warnings.iter().flatten().any(|w| w.lint == Lint::UnusedImport);
-    out.extend_from_slice(if imports { WITH_IMPORT_WARNINGS } else { MAGIC });
+    if let Some(hash) = proof_index {
+        out.extend_from_slice(WITH_PROOF_INDEX);
+        out.extend_from_slice(&hash);
+        out.push(u8::from(imports));
+    } else {
+        out.extend_from_slice(if imports { WITH_IMPORT_WARNINGS } else { MAGIC });
+    }
     out.extend_from_slice(&semantics.bytes());
 
     put_bytes(&mut out, &scopes_bytes);
@@ -1348,9 +1389,15 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
     }
     let mut r = Reader(&bytes[..body_len]);
     let magic = r.take(MAGIC.len())?;
-    if magic != MAGIC && magic != WITH_IMPORT_WARNINGS {
-        return None;
-    }
+    let (proof_index, imports) = match magic {
+        m if m == WITH_PROOF_INDEX => {
+            let hash = r.take(32)?.try_into().ok()?;
+            let imports = match r.take(1)?[0] { 0 => false, 1 => true, _ => return None };
+            (Some(hash), imports)
+        }
+        m if m == MAGIC || m == WITH_IMPORT_WARNINGS => (None, m == WITH_IMPORT_WARNINGS),
+        _ => return None,
+    };
     let sem_bytes: [u8; 32] = r.take(32)?.try_into().ok()?;
     let semantics = SemanticsIdentity::from_bytes(sem_bytes);
 
@@ -1364,7 +1411,7 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
     }
 
     let mut import_warnings = Vec::new();
-    if magic == WITH_IMPORT_WARNINGS {
+    if imports {
         for _ in &scopes {
             let imports = read_warning_list(&mut r, limits)?;
             if imports.iter().any(|w| w.lint != Lint::UnusedImport) {
@@ -1385,6 +1432,7 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
         records,
         dep_slots,
         import_warnings,
+        proof_index,
     })
 }
 

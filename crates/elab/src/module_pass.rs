@@ -132,6 +132,55 @@ struct PreparedDemand {
     reexporters_of: BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
 }
 
+impl PreparedDemand {
+    fn from_files(
+        elab: &Elaborator, canon_names: Vec<String>, files: Vec<heather_syntax::File>,
+        orig_to_expanded: Vec<Vec<usize>>, scopes: Vec<Scope>, demand_index: &crate::demand_index::DemandIndex,
+        all_scc_inductive_members: BTreeSet<String>,
+    ) -> Self {
+        use crate::demand_index::ItemId;
+        let k = files.len();
+        let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
+        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
+        for file in &files {
+            let plan = item_plan(file, &|n| all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
+            let cdecls = file
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, it)| match it {
+                    Item::Decl(d) => Some((d.name.clone(), d.decreases.is_some(), i)),
+                    Item::Prefixed(p) => Some((p.decl.name.clone(), false, i)),
+                    _ => None,
+                })
+                .collect();
+            plans.push(plan);
+            container_decls_per_mod.push(cdecls);
+        }
+
+        let mut reexporters_of: BTreeMap<ItemId, Vec<(usize, String, String)>> = BTreeMap::new();
+        for facade_idx in 0..k {
+            for (sym_name, entry) in &demand_index.modules[facade_idx].exported {
+                if entry.origin.item.module_idx != facade_idx {
+                    reexporters_of
+                        .entry(entry.origin.item)
+                        .or_default()
+                        .push((
+                            facade_idx,
+                            entry.origin.origin_module.clone(),
+                            sym_name.clone(),
+                        ));
+                }
+            }
+        }
+
+        Self {
+            canon_names, files, orig_to_expanded, scc_by_name: demand_index.by_name.clone(),
+            scopes, plans, all_scc_inductive_members, container_decls_per_mod, reexporters_of,
+        }
+    }
+}
+
 struct PrefixState {
     world: crate::session::SemanticImage,
     index: std::sync::Arc<crate::demand_index::DemandIndex>,
@@ -1147,9 +1196,15 @@ impl ModulePassMut<'_> {
         if checkpoint.is_some() { self.pass.theorem_workers = 1; }
         let result = self.drive_demand(
             modules, targets, &mut provider, capture_records, deferred_failed,
-            &mut prepared, demand_ctx, resident, &mut checkpoint, prime, &mut candidates,
+            &mut prepared, demand_ctx.clone(), resident, &mut checkpoint, prime, &mut candidates,
         );
         self.pass.theorem_workers = width;
+        if let (Ok(outcome), DemandTargets::Modules([target]), Some(p)) = (&result, targets, provider.as_deref_mut())
+            && let Some(slot) = p.proof_index(&outcome.records)
+        {
+            let _store = stats::guard(stats::Timer::DeclStore);
+            *slot = opaque::image::encode(&prepared, &demand_ctx.index, modules, *target, outcome);
+        }
         if let (Some(initial), Some(p)) = (initial, provider) {
             let save = if prime.is_some() && result.is_ok() {
                 candidates.pop().zip(p.prime_proofs())
@@ -1376,40 +1431,6 @@ impl ModulePassMut<'_> {
                 }
             }
         }
-        let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
-        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
-        for file in &files {
-            let plan = item_plan(file, &|n| all_scc_inductive_members.contains(n) || self.lookup_member(n).is_some());
-            let cdecls = file
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, it)| match it {
-                    Item::Decl(d) => Some((d.name.clone(), d.decreases.is_some(), i)),
-                    Item::Prefixed(p) => Some((p.decl.name.clone(), false, i)),
-                    _ => None,
-                })
-                .collect();
-            plans.push(plan);
-            container_decls_per_mod.push(cdecls);
-        }
-
-        let mut reexporters_of: BTreeMap<ItemId, Vec<(usize, String, String)>> = BTreeMap::new();
-        for facade_idx in 0..k {
-            for (sym_name, entry) in &demand_index.modules[facade_idx].exported {
-                if entry.origin.item.module_idx != facade_idx {
-                    reexporters_of
-                        .entry(entry.origin.item)
-                        .or_default()
-                        .push((
-                            facade_idx,
-                            entry.origin.origin_module.clone(),
-                            sym_name.clone(),
-                        ));
-                }
-            }
-        }
-
         let mut demand_index = demand_index;
         demand_index.seed_external_class_extends(&self.traits.class_extends_edges());
         let item_counts: Vec<usize> = files.iter().map(|f| f.items.len()).collect();
@@ -1422,10 +1443,8 @@ impl ModulePassMut<'_> {
             }
         }
 
-        Ok((PreparedDemand {
-            canon_names, files, orig_to_expanded, scc_by_name, scopes, plans,
-            all_scc_inductive_members, container_decls_per_mod, reexporters_of,
-        }, demand_ctx))
+        Ok((PreparedDemand::from_files(self, canon_names, files, orig_to_expanded, scopes,
+            &demand_ctx.index, all_scc_inductive_members), demand_ctx))
     }
 
     #[allow(clippy::too_many_arguments)]

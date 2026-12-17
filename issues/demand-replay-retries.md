@@ -168,3 +168,19 @@ substantial elaboration before the first demand snapshot exists.
   including 133 ms parsing and 1,771 records decoded. Target that cold
   reconstruction and client overhead next. Generator-heavy files still
   use ordered replay.
+- 2026-12-16: Eligible full checks now save a static demand index next to the proof
+  hint. Its digest in the full bundle binds it to the original sources
+  and lint profiles. The daemon reparses just the target and still checks
+  the entire recorded binding order at the kernel gate. Missing or damaged
+  indexes fall back to full preparation. The resident induction benchmark
+  requires a proof index hit on a fresh daemon and accounts for sidecar
+  writes. The solver_induct index occupied 794 KiB.
+
+  Nine fresh release daemons per scenario, each given a copy of the same
+  primed disk cache, had median times of 306 ms to open the original and
+  315 ms to start directly on the edited file. The latter spent 5.3 ms
+  parsing, 60 ms loading, 60 ms validating and 51 ms relocating. All 1,771
+  records still decoded. After opening, first edits took 6.6 ms median in
+  the daemon and 12.9 ms including the instrumented client. Eight of nine
+  daemon edits were under 10 ms. Target dependency validation and identity
+  relocation next while preserving the checks on referenced positions.

@@ -2,6 +2,8 @@
 //! keeps the complete previous result for publication. Never return a
 //! partially populated Elaborator as the world of the checked module.
 
+pub(super) mod image;
+
 use super::*;
 use crate::decl_record::DeclRecord;
 use crate::demand::{DemandContext, ItemStatus};
@@ -94,24 +96,31 @@ impl ProofPrefix {
     /// The caller proves the *original* exact key over the current closure.
     /// Require identity placement and replay every record through the normal
     /// opening checks and kernel gate before exposing any snapshot.
+    #[allow(clippy::too_many_arguments)]
     pub fn replay_original(
         initial: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize,
         records: &[DeclRecord], scopes: &[Scope], edited: Option<(usize, &str)>,
-        mut validate: impl FnMut(usize, &Elaborator) -> bool,
+        index: Option<&[u8]>, mut validate: impl FnMut(usize, &Elaborator) -> bool,
     ) -> Option<Self> {
         let mut elab = initial.clone();
         elab.set_theorem_workers(1);
         elab.set_kernel_workers(1);
-        let (prepared, ctx) = ModulePassMut(&mut elab).prepare_demand(modules).ok()?;
-        if !primeable(&prepared.files[target])
-            || crate::module_image::encode_scopes(&prepared.scopes) != crate::module_image::encode_scopes(scopes)
-        {
-            return None;
-        }
-        let schedule = proof_schedule(records, None, &prepared.files, modules, &prepared.plans,
-            &prepared.scc_by_name, target)?;
+        let cached = index.and_then(|bytes|
+            image::restore(bytes, &mut elab, modules, target, scopes, records));
+        let (prepared, ctx, schedule) = if let Some(saved) = cached {
+            saved
+        } else {
+            let (prep, ctx) = ModulePassMut(&mut elab).prepare_demand(modules).ok()?;
+            if !primeable(&prep.files[target])
+                || crate::module_image::encode_scopes(&prep.scopes) != crate::module_image::encode_scopes(scopes)
+            {
+                return None;
+            }
+            let order = image::schedule(&prep, modules, target, records)?;
+            (prep, ctx, order)
+        };
         if let Some((at, src)) = edited {
-            let id = schedule.get(at)?.0;
+            let id = *schedule.get(at)?.first()?;
             if id.module_idx != target { return None; }
             let Item::Decl(d) = &prepared.files[target].items[id.item_idx] else { return None };
             let span = d.body.span;
@@ -121,16 +130,13 @@ impl ProofPrefix {
                 || !simple_block(src.get(span.start..end)?) { return None; }
         }
         let mut candidates = Vec::new();
-        for (n, (id, _)) in schedule.into_iter().enumerate() {
+        for (n, members) in schedule.into_iter().enumerate() {
+            let id = *members.first()?;
             let rec = &records[n];
             let m = id.module_idx;
             let plan = &prepared.plans[m];
             let file = &prepared.files[m];
-            if elab.psi.bindings.len() != rec.base_psi_len
-                || rec.source != slice_source(file, modules[m].1, id.item_idx, plan)
-            {
-                return None;
-            }
+            if elab.psi.bindings.len() != rec.base_psi_len { return None; }
             if m == target && candidates.len() < MAX_PREFIXES && rec.can_retain_suffix(&[])
                 && let Some(state) = PrefixState::before_theorem(
                     &elab, id, &ctx, file, plan, modules[m].1, &records[..n],
@@ -142,11 +148,8 @@ impl ProofPrefix {
             if !validate(n, &elab) { return None; }
             elab.replay_decl_record(rec, rec.span_start, &mut |p|
                 rec.dep_positions.binary_search(&p).ok().map(|_| p)).ok()?;
-            let members = plan.in_group.get(&id.item_idx).map_or(
-                std::slice::from_ref(&id.item_idx), |&g| plan.groups[g].as_slice());
-            for &item_idx in members {
-                let member = ItemId { module_idx: m, item_idx };
-                ctx.mark_committed(&[member]);
+            ctx.mark_committed(&members);
+            for member in members {
                 if let Some(edges) = prepared.reexporters_of.get(&member) {
                     for (facade, origin, name) in edges {
                         elab.names.publish_reexport_alias(&prepared.canon_names[*facade], origin, name);
