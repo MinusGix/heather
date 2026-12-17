@@ -6,6 +6,7 @@ import logic;
 import bool;
 import nat;
 import bitvec;
+import bitvec_resize;
 import bv_decide;
 
 // Bitwise operations and complement.
@@ -39,6 +40,31 @@ theorem halves(x: u8): x.take_low(4, 4).concat(x.drop_low(4, 4)) = x { by bv_dec
 theorem low_byte(x: u16): x.truncate(8, 8) = x.take_low(8, 8) { by bv_decide() }
 theorem widen(x: u8): x.zero_extend(8).truncate(8, 8) = x { by bv_decide() }
 theorem sign_top(x: u8): x.sign_extend(8).bit_at(15) = x.bit_at(7) { by bv_decide() }
+
+// Changes of width at numeral widths, as the generated ISA models spell
+// HOL's `w2w` and `sw2sw`: `widen_bits(w, n, x, s)`, and `resize` and
+// `sresize` through it. No wider, a truncation or the identity whatever the
+// fill bit; wider, a zero extension (`s` is `False`) or a sign extension
+// (`s` is the sign bit).
+theorem resize_wider(x: u8): x.resize(16) = x.zero_extend(8) { by bv_decide() }
+theorem resize_narrower(x: u16): x.resize(8) = x.truncate(8, 8) { by bv_decide() }
+theorem resize_same(x: u16): x.resize(16) = x { by bv_decide() }
+theorem sresize_wider(x: u8): x.sresize(16) = x.sign_extend(8) { by bv_decide() }
+theorem sresize_narrower(x: u16): x.sresize(8) = x.take_low(8, 8) { by bv_decide() }
+theorem widen_bits_low(v: u64): BitVec::widen_bits(8, 64, v, False) = v.truncate(8, 56) { by bv_decide() }
+theorem widen_bits_low_set(v: u64): BitVec::widen_bits(8, 64, v, True) = v.truncate(8, 56) { by bv_decide() }
+theorem widen_bits_zero(v: u8): BitVec::widen_bits(64, 8, v, False) = v.zero_extend(56) { by bv_decide() }
+theorem widen_bits_sign(v: u8): BitVec::widen_bits(64, 8, v, v.sign_bit()) = v.sign_extend(56) { by bv_decide() }
+// An x86 imm8 read from its little-endian byte and sign-extended.
+theorem imm8_value(imm: u8): BitVec::widen_bits(8, 64, BitVec::widen_bits(64, 8, imm, False) | ((0: u64) << 8), False).sresize(64) = imm.sign_extend(56) { by bv_decide() }
+// A width change under arithmetic: the low byte of a sum is the sum of the
+// low bytes.
+theorem resize_add(x, y: u16): (x + y).resize(8) = x.resize(8) + y.resize(8) { by bv_decide() }
+// A widening whose new bits are a Boolean of their own is not a slice.
+// expect-error: bv_decide: a widening whose new bits are neither False nor the word's sign bit
+theorem widen_by_bool(v: u8, b: Bool): BitVec::widen_bits(16, 8, v, b) = v.zero_extend(8) { by bv_decide() }
+// expect-error: bv_decide: a word whose width is not a numeral
+theorem resize_open(k: Nat, v: BitVec(k)): v.resize(8) & 1 = v.resize(8) & 1 { by bv_decide() }
 
 // Comparisons and single bits.
 theorem slt_flip(x, y: u8): x.signed_lt_bit(y) = x.bxor(0x80).unsigned_lt_bit(y.bxor(0x80)) { by bv_decide() }

@@ -21,7 +21,8 @@
 //
 // Read: `+ - *`, negation, `& | ^`, complement, shifts by a numeral,
 // `zero_extend`, `truncate`, `take_low`, `drop_low`, `sign_extend`, `concat`,
-// `tail_bits`, numerals, and at the Boolean level `&& || !`, `xor`, `bool_eq`, `eq_bit`,
+// `tail_bits`, `resize`, `sresize` and `widen_bits` at numeral widths,
+// numerals, and at the Boolean level `&& || !`, `xor`, `bool_eq`, `eq_bit`,
 // `unsigned_lt_bit` (and `borrow_sub_bit`, the same bit), `signed_lt_bit`, `bit_at` at a numeral, `head_bit`.
 //
 // A claim (`BVClaim`) is `a = b` between words, `p = q` between Booleans,
@@ -83,6 +84,7 @@ record BVOps {
     take: Nat, drop: Nat, head: Nat, tail: Nat, xor: Nat, lt: Nat, le: Nat, not_p: Nat,
     nat: Nat, to_nat: Nat, leb: Nat, same: Nat, succ: Nat, nat_le: Nat, nat_lt: Nat, false_ty: Nat, nat_add: Nat,
     and_p: Nat, or_p: Nat, iff_p: Nat,
+    widen: Nat, resize: Nat, sresize: Nat, sign_bit: Nat,
     // Read a call the reader does not recognize as a word of its own (an
     // opaque atom) instead of unfolding it: the first of `bv_decide`'s two
     // readings (`bv_decide_tiers`).
@@ -144,8 +146,13 @@ fn bv_ops_with(opaque, share: Bool) → Tac<BVOps> {
     let and_p <- bv_ref("logic::And");
     let or_p <- bv_ref("logic::Or");
     let iff_p <- bv_ref("logic::Iff");
+    let widen <- bv_ref("bitvec::BitVec::widen_bits");
+    let resize <- bv_ref("bitvec_resize::BitVec::resize");
+    let sresize <- bv_ref("bitvec::BitVec::sresize");
+    let sign_bit <- bv_ref("bitvec::BitVec::sign_bit");
     pure(BVOps(word, add, sub, mul, neg, band, bor, bxor, compl, shl, shr, of_nat, zext, trunc, sext, concat, eq_bit, ult, borrow, slt, bit_at, and, or, not, iff, bool,
-        take, drop, head, tail, xor, lt, le, not_p, nat, to_nat, leb, same, succ, nat_le, nat_lt, false_ty, nat_add, and_p, or_p, iff_p, opaque, share))
+        take, drop, head, tail, xor, lt, le, not_p, nat, to_nat, leb, same, succ, nat_le, nat_lt, false_ty, nat_add, and_p, or_p, iff_p,
+        widen, resize, sresize, sign_bit, opaque, share))
 }
 
 fn bv_ops() → Tac<BVOps> { bv_ops_with(False, False) }
@@ -479,6 +486,36 @@ fn bv_tail_of(e: BVExpr, m: Nat) → BVExpr {
     match e { BFrom(a, w, skip) => BFrom(a, w, skip + 1), _ => BFrom(e, m, 1) }
 }
 
+// `x`, a word of width `m`, at width `n` (`widen_bits`, `resize`,
+// `sresize`): its low `n` bits where `n` is no wider, the identity at `m`
+// itself; wider, `x` then zeros, or then its sign bit (`sign`). Each is a
+// slice or a sign extension the reader already writes, and meets the call
+// under conversion at numeral widths, as `truncate` and `zero_extend` do.
+fn bv_resized(rec: Handle → BVWant → BVAtoms → Tac<BVRead>, x: Handle, m, n: Nat, sign: Bool, st: BVAtoms) → Tac<BVRead> {
+    let r <- rec(x, WWord(m), st);
+    pure(BVRead(OWord(if sign && (m + 1).leb(n) { BSext(r.word(), m) } else { BFrom(r.word(), m, 0) }), r.st))
+}
+
+fn bv_width_of(ops: BVOps, x: Handle) → Tac<Nat> {
+    let m <- bv_width(ops, x);
+    match m { Some(m) => pure(m), None => bv_unread(x, "a word whose width is not a numeral") }
+}
+
+// The bit `widen_bits(w, m, x, s)` fills a wider word with: `Some(False)`
+// for `False`, `Some(True)` for `x`'s own sign bit (`sresize` unfolded),
+// `None` for any other Boolean, which no slice spells.
+fn bv_fill(ops: BVOps, s, x: Handle) → Tac<Option<Bool>> {
+    let v <- view(s);
+    match v {
+        HCtor(ty, i, _, Nil) => pure(match ty.id.same(ops.bool) && i.same(0) { True => Some(False), False => None }),
+        HGlobal(g, _, sargs) => match g.id.same(ops.sign_bit) && sargs.len().same(1) {
+            True => defeq(Hd(bv_arg(sargs, 0)), Hd(x)).bind(λ same => pure(match same { True => Some(True), False => None })),
+            False => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
 fn bv_read_word_call(ops: BVOps, rec: Handle → BVWant → BVAtoms → Tac<BVRead>, h: Handle, g: Nat, args: List<Handle>, n: Nat, st: BVAtoms) → Tac<BVRead> {
     let a = bv_arg(args, 0);
     let b = bv_arg(args, 1);
@@ -519,6 +556,22 @@ fn bv_read_word_call(ops: BVOps, rec: Handle → BVWant → BVAtoms → Tac<BVRe
             _ => bv_unread(h, "a concatenation"),
         }
     }
+    // A change of width (`widen_bits(w, m, x, s)`, the generated ISA
+    // models' `w2w`; `resize` and `sresize` are it with `s` `False` and the
+    // sign bit): no wider, a truncation or the identity whatever `s` is.
+    else if arity.same(4) && g.same(ops.widen) {
+        let x = bv_arg(args, 2);
+        let m <- bv_width_of(ops, x);
+        if n.leb(m) { bv_resized(rec, x, m, n, False, st) } else {
+            let fill <- bv_fill(ops, bv_arg(args, 3), x);
+            match fill {
+                Some(sign) => bv_resized(rec, x, m, n, sign, st),
+                None => bv_unread(h, "a widening whose new bits are neither False nor the word's sign bit"),
+            }
+        }
+    }
+    else if arity.same(2) && g.same(ops.resize) { let m <- bv_width_of(ops, a); bv_resized(rec, a, m, n, False, st) }
+    else if arity.same(2) && g.same(ops.sresize) { let m <- bv_width_of(ops, a); bv_resized(rec, a, m, n, True, st) }
     else if arity.same(1) && g.same(ops.neg) { let ra <- rec(a, WWord(n), st); pure(BVRead(OWord(BNeg(ra.word())), ra.st)) }
     else if arity.same(1) && g.same(ops.compl) { let ra <- rec(a, WWord(n), st); pure(BVRead(OWord(BNot(ra.word())), ra.st)) }
     else if g.same(ops.of_nat) && (arity.same(1) || arity.same(2)) { let v <- bv_numeral(bv_arg(args, arity - 1), "a word's value"); pure(BVRead(OWord(BConst(v)), st)) }
