@@ -1,0 +1,114 @@
+// Resolution follows the implication trail backwards. Each pivot
+// prepends its reason to the hint list, so the checker propagates those
+// reasons forwards and finishes at the original conflicting clause.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import lrat;
+import cdcl_watch;
+
+record CDPoint { lit: Nat, reason: Nat }
+record CDCut { lits: List<Nat>, hints: List<Nat> }
+
+fn cd_level(levels: NatMap<Nat>, l: Nat) → Nat { levels.get(lit_var(l)).unwrap_or(0) }
+
+fn cd_highest(xs: List<Nat>, levels: NatMap<Nat>, best: Nat) → Nat {
+    match xs {
+        Nil => best,
+        Cons(l, rest) => cd_highest(rest, levels,
+            if cd_level(levels, l).leb(cd_level(levels, best)) { best } else { l }),
+    }
+}
+
+fn cd_prefer(xs: List<Nat>, levels: NatMap<Nat>) → List<Nat> {
+    match xs {
+        Nil => [],
+        Cons(l, rest) => {
+            let x = cd_highest(rest, levels, l);
+            Cons(x, xs.filter(λ a => !a.same(x)))
+        },
+    }
+}
+
+// Put the two highest levels first for installation across a jump.
+// The second watch will be unassigned if the assertion is undone.
+fn cd_order(c: List<Nat>, levels: NatMap<Nat>) → List<Nat> {
+    match cd_prefer(c, levels) {
+        Nil => [],
+        Cons(l, rest) => Cons(l, cd_prefer(rest, levels)),
+    }
+}
+
+fn cd_width(c: List<Nat>, levels: NatMap<Nat>, level: Nat) → Nat {
+    c.filter(λ l => cd_level(levels, l).same(level)).len()
+}
+
+fn CDCut::resolve(self q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
+    let pivot = cd_flip(point.lit);
+    if q.lits.any_bit(λ l => l.same(pivot)) {
+        match w.rows.get(point.reason) {
+            None => None,
+            Some(r) => if r.lits.any_bit(λ l => l.same(point.lit)) {
+                let left = q.lits.filter(λ l => !l.same(pivot));
+                let right = r.lits.filter(λ l => !l.same(point.lit));
+                Some(CDCut(cd_unique(left ++ right, MEmpty), Cons(point.reason, q.hints)))
+            } else { None },
+        }
+    } else { Some(q) }
+}
+
+// At positive levels stop *before* eliminating the last current-level
+// literal. At root resolve all remaining literals to derive the empty
+// clause or remove level-zero hypotheses from an asserting clause.
+fn cd_cut(trail: List<CDPoint>, w: CDWatch, levels: NatMap<Nat>, depth: Nat, q: CDCut) → Option<CDCut> {
+    if !depth.same(0) && cd_width(q.lits, levels, depth).same(1) { Some(q) } else {
+        match trail {
+            Nil => Some(q),
+            Cons(p, rest) => match q.resolve(p, w) {
+                None => None,
+                Some(next) => cd_cut(rest, w, levels, depth, next),
+            },
+        }
+    }
+}
+
+record CDUip { lit: Nat, others: List<Nat>, level: Nat, hints: List<Nat> }
+fn CDUip::clause(self u: CDUip) → List<Nat> { Cons(u.lit, u.others) }
+
+inductive CDAnalysis { CDEmpty(hints: List<Nat>), CDAsserting(u: CDUip), CDBadCut }
+
+fn cd_target(rest: List<Nat>, levels: NatMap<Nat>) → Nat {
+    match rest { Nil => 0, Cons(k, _) => cd_level(levels, k) }
+}
+
+fn cd_finish(q: CDCut, levels: NatMap<Nat>, depth: Nat) → CDAnalysis {
+    match cd_prefer(q.lits, levels) {
+        Nil => CDEmpty(q.hints),
+        Cons(l, tail) => {
+            let rest = cd_prefer(tail, levels);
+            let target = cd_target(rest, levels);
+            if cd_level(levels, l).same(depth) && (target + 1).leb(depth) {
+                CDAsserting(CDUip(l, rest, target, q.hints))
+            } else { CDBadCut }
+        },
+    }
+}
+
+fn cd_first_uip(w: CDWatch, levels: NatMap<Nat>, depth: Nat, trail, root: List<CDPoint>, id: Nat) → CDAnalysis {
+    match w.rows.get(id) {
+        None => CDBadCut,
+        Some(r) => match cd_cut(trail, w, levels, depth, CDCut(r.lits, [id])) {
+            None => CDBadCut,
+            Some(q) => match depth {
+                Zero => cd_finish(q, levels, depth),
+                Succ(_) => match cd_cut(root, w, levels, 0, q) {
+                    None => CDBadCut,
+                    Some(done) => cd_finish(done, levels, depth),
+                },
+            },
+        },
+    }
+}

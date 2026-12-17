@@ -7264,6 +7264,7 @@ impl CyclicDemandReplayPlan {
         current: &crate::loader::CyclicGraph,
         target: usize,
         profile: LintProfile,
+        checkpoint: &heather_cache::decl_cache::ResidentProof,
     ) -> Option<Self> {
         let deps = self.single_target_deps.as_ref()?;
         let before = &previous.graph.modules;
@@ -7278,8 +7279,11 @@ impl CyclicDemandReplayPlan {
         }
         let m = &after[target];
         if before[target].src == m.src { return Some(self.clone()); }
-        if !supports_cyclic_demand(&m.src)
-            || tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src)
+        let ord = self.ordered_targets[0];
+        let local = checkpoint.local_body_edit(ord, &m.src)
+            && checkpoint.local_body_edit(ord, &before[target].src);
+        if !local && (!supports_cyclic_demand(&m.src)
+            || tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src))
         {
             return None;
         }
@@ -7671,13 +7675,33 @@ pub fn run_resident_cyclic_demand_replay(
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
         if let Some(slot) = resident { provider.retain_prefix(slot); }
-        provider.prepare_proof_edit(module, src, |old, expected| {
+        provider.prepare_proof_edit(module, src, *ord, |old, expected, local| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
             );
             if key != expected { return None; }
+            if let Some(start) = local {
+                return Some((start, src.len() as isize - old.len() as isize));
+            }
             single_proof_edit(old, src)
         });
+        if let Some(result) =
+            provider.recheck_opaque(elab, &all_specs, *ord, plan.exact_key, &plan.tactic_only_upstream)
+        {
+            let checked = match result {
+                Ok(checked) => checked,
+                Err(error) => return DemandCheckOutcome::Err { fail_pos: plan.ordered_indices[*ord], error },
+            };
+            for (_, key) in &plan.target_scc_keys {
+                let iface = heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(*key);
+                let _ = dcache.save_clean_module_stamp(*key, iface);
+            }
+            return DemandCheckOutcome::Ok {
+                warnings: remap_warnings(checked.warnings), modules_replayed: 0,
+                replayed_items: checked.replayed_items,
+                deferred_tactic_modules: checked.deferred_tactic_modules,
+            };
+        }
     }
     let res = elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut provider), true);
     match res {

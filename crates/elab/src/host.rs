@@ -288,6 +288,7 @@ fn add_numerals(a: &Numeral, b: &Numeral) -> Numeral {
 struct TacticProfile {
     span: Span,
     on: bool,
+    machine_steps: Option<u64>,
     eval: std::time::Duration,
     kinds: std::collections::BTreeMap<String, (usize, std::time::Duration)>,
 }
@@ -295,7 +296,7 @@ struct TacticProfile {
 impl TacticProfile {
     fn from_env(span: Span) -> TacticProfile {
         let on = std::env::var_os("HEATHER_TACTIC_PROFILE").is_some_and(|v| v != "0");
-        TacticProfile { span, on, eval: Default::default(), kinds: Default::default() }
+        TacticProfile { span, on, machine_steps: None, eval: Default::default(), kinds: Default::default() }
     }
 
     fn time_eval<T>(&mut self, f: impl FnOnce() -> T) -> T {
@@ -334,11 +335,12 @@ impl Drop for TacticProfile {
         rows.sort_by(|a, b| b.1.1.cmp(&a.1.1));
         let total: std::time::Duration = rows.iter().map(|r| r.1.1).sum();
         eprintln!(
-            "tactic profile at {}..{}: host {:.1} ms, evaluation {:.1} ms",
+            "tactic profile at {}..{}: host {:.1} ms, evaluation {:.1} ms{}",
             self.span.start,
             self.span.end,
             total.as_secs_f64() * 1e3,
-            self.eval.as_secs_f64() * 1e3
+            self.eval.as_secs_f64() * 1e3,
+            self.machine_steps.map(|n| format!(", {n} machine steps")).unwrap_or_default()
         );
         for (kind, (n, d)) in rows {
             eprintln!("  {kind:<14} {n:>7} {:>10.1} ms", d.as_secs_f64() * 1e3);
@@ -927,6 +929,8 @@ pub trait NativeTactic {
 /// The protocol from the host's side: the loop in [`Host::run_tactic`]
 /// drives every tactic through this.
 trait Speaker {
+    /// Cumulative evaluator work, available only for a run on the machine.
+    fn machine_steps(&self) -> Option<u64> { None }
     fn start(&mut self) -> Result<Step, String>;
     fn resume(&mut self, answer: Answer) -> Result<Step, String>;
 }
@@ -1824,7 +1828,7 @@ impl<B: Values> Speaker for Interpreted<B> {
 /// protocol function's name to look up (the elaborator stays on its own
 /// thread, so the machine asks for each name the first time it calls it).
 enum ToHost {
-    Step(Result<Step, String>),
+    Step(Result<Step, String>, u64),
     Resolve(&'static str),
 }
 
@@ -1914,7 +1918,7 @@ fn machine_run(machine: &heather_run::Machine, tree: Term, to_host: std::sync::m
     let mut step = speaker.start();
     loop {
         let failed = step.is_err();
-        if speaker.values.to_host.send(ToHost::Step(step)).is_err() || failed {
+        if speaker.values.to_host.send(ToHost::Step(step, machine.steps())).is_err() || failed {
             return;
         }
         step = match speaker.values.from_host.recv() {
@@ -1972,13 +1976,14 @@ impl Host<'_> {
                     Ok(Err(heather_run::Stuck(why))) => why,
                     Err(_) => "the machine panicked".to_string(),
                 };
-                let _ = failed.send(ToHost::Step(Err(why)));
+                let _ = failed.send(ToHost::Step(Err(why), 0));
             });
             let mut remote = Remote {
                 elab: self,
                 to_machine,
                 from_machine,
                 answers: Vec::new(),
+                steps: 0,
                 kernel,
                 on_kernel: false,
                 check: how == Evaluation::Check,
@@ -2034,6 +2039,7 @@ struct Remote<'h, K: Speaker> {
     to_machine: std::sync::mpsc::Sender<ToMachine>,
     from_machine: std::sync::mpsc::Receiver<ToHost>,
     answers: Vec<Answer>,
+    steps: u64,
     kernel: K,
     /// The machine failed and the kernel's evaluator has taken over.
     on_kernel: bool,
@@ -2050,8 +2056,11 @@ impl<K: Speaker> Remote<'_, K> {
                 Ok(ToHost::Resolve(name)) => {
                     let _ = self.to_machine.send(ToMachine::Resolved(Host(self.elab).protocol_abs(name)));
                 }
-                Ok(ToHost::Step(Ok(step))) => return Ok(step),
-                Ok(ToHost::Step(Err(why))) => break why,
+                Ok(ToHost::Step(Ok(step), steps)) => {
+                    self.steps = steps;
+                    return Ok(step);
+                }
+                Ok(ToHost::Step(Err(why), _)) => break why,
                 Err(_) => break "the machine's thread ended".to_string(),
             }
         };
@@ -2095,6 +2104,10 @@ impl<K: Speaker> Remote<'_, K> {
 }
 
 impl<K: Speaker> Speaker for Remote<'_, K> {
+    fn machine_steps(&self) -> Option<u64> {
+        (!self.on_kernel).then_some(self.steps)
+    }
+
     fn start(&mut self) -> Result<Step, String> {
         let machine = self.next();
         self.checked(machine, |k| k.start())
@@ -3521,6 +3534,9 @@ impl Host<'_> {
         let mut profile = TacticProfile::from_env(span);
         let mut step = profile.time_eval(|| speaker.start());
         for answered in 0..budget {
+            if profile.on {
+                profile.machine_steps = speaker.machine_steps();
+            }
             if self.policy.interrupted() {
                 return Err(format!("the {what} was interrupted after {answered} requests"));
             }

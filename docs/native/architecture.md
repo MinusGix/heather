@@ -109,13 +109,17 @@ claims about their source.
     and partiality checks. It propagates each demanded width backwards
     through the producers of that id. The optimizer uses the same analysis.
     A dead result needs no slots. A dead division still checks the divisor.
-  - [Coverage](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
-    is checked against the body and results before using the table. An
-    incomplete proposal keeps the routine-wide scalar layout.
-    [`Program::specialized_same`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
-    proves equal answers and peak depths to that layout for every program,
-    fuel, entry, argument list, heap and world. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
-    supplies the specification for `run_eq_views` and `peak_eq_views`.
+  - [Completeness](../../lib/native/bytes_level/bytes_level_demands_sound.hthr)
+    follows from a finite bound on distinct (width, id) pairs. Each changing
+    round adds a new pair. The first stable round covers every producer.
+    The result is the least set closed under these demands that contains
+    the root reads. Both arms of a branch contribute even when a particular
+    run takes just one.
+  - [`Routine::slot_plan_complete`](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
+    proves the indexed slots cover every read for arbitrary natural-number
+    ids. Mixed routines use this plan directly. [Execution and depth](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+    agree with the [reference specification](../../lib/native/bytes_level/bytes_level_views.hthr)
+    for every program, fuel, entry, argument list, heap and world.
   - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
     prove each translated routine's widths separately. `width_cons` joins
     a checked head to the proof for its exact suffix. The kernel checks

@@ -186,7 +186,7 @@ impl DeclRecord {
         Some(())
     }
 
-    fn shifted_warnings(&self, offset: i64) -> Option<Vec<Warning>> {
+    pub fn shifted_warnings(&self, offset: i64) -> Option<Vec<Warning>> {
         let shift = |at: usize| at.checked_add_signed(isize::try_from(offset).ok()?);
         let mut warnings = self.warnings.clone();
         if offset != 0 {

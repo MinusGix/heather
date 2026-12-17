@@ -1,0 +1,27 @@
+import logic;
+import nat;
+import dag_grind for tactics;
+
+theorem diamond(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b: Nat, h: a = b,
+    shortcut: g(f(a)) = g(f(b))): p(f(a), g(f(a))) = p(f(b), g(f(b))) { by dag_cc() }
+
+theorem reversed(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b: Nat, h: a = b):
+    p(f(a), g(f(b))) = p(f(b), g(f(a))) { by dag_cc() }
+
+theorem conflict(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b, x, y: Nat, h: b = a,
+    unrelated: ¬(x = y), ne: ¬(p(f(a), g(f(a))) = p(f(b), g(f(b))))): False { by dag_cc() }
+
+theorem branch(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b: Nat,
+    ne: ¬(p(f(a), g(f(a))) = p(f(b), g(f(b))))): ¬(a = b) { by dag_cc() }
+
+theorem chain(f, g: Nat → Nat, a, b, c: Nat, h: a = b, h2: c = b, hf: f = g):
+    g(c) = f(a) { by dag_cc() }
+
+theorem same(a: Nat): a = a { by dag_cc() }
+
+// Both f(a) = f(b) and g(f(a)) = g(f(b)) are used twice.
+theorem nested_sharing(f, g: Nat → Nat, p: Nat → Nat → Nat, a, b: Nat, h: a = b):
+    p(f(a), p(g(f(a)), g(f(a)))) = p(f(b), p(g(f(b)), g(f(b)))) { by dag_cc() }
+
+theorem transitive_branch(f: Nat → Nat, p: Nat → Nat → Nat, a, b, c: Nat, h: b = c,
+    ne: ¬(p(f(a), f(a)) = p(f(c), f(c)))): ¬(a = b) { by dag_cc() }

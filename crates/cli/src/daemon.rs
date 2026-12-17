@@ -927,11 +927,12 @@ impl ResidentState {
             }
             drop(guard);
             if let [target] = targets {
-                let previous = self.proof.lock().unwrap().as_ref()
-                    .filter(|p| p.store == scope.unwrap_or(dir) && p.profiles == profiles)
-                    .map(|p| (p.graph.clone(), p.plan.clone()));
-                if let Some((before, plan)) = previous
-                    && let Some(updated) = plan.for_leaf_edit(&before, graph, *target, profiles[*target])
+                let previous = self.proof.lock().unwrap();
+                if let Some(p) = previous.as_ref()
+                    && p.store == scope.unwrap_or(dir) && p.profiles == profiles
+                    && let Some(updated) = p.plan.for_leaf_edit(
+                        &p.graph, graph, *target, profiles[*target], &p.checkpoint,
+                    )
                 {
                     return Some(Arc::new(updated));
                 }
@@ -1066,14 +1067,15 @@ impl ResidentState {
                             let mut root_ok = true;
                             let mut emit_target = |m: &loader::Module,
                                                    errors: Vec<heather_elab::ElabError>,
-                                                   mut warns: Vec<heather_elab::Warning>| {
+                                                   mut warns: Vec<heather_elab::Warning>,
+                                                   decl: Option<&str>| {
                                 let n_exp = expect::count(&m.src);
                                 let hint = (n_exp > 0 && !errors.is_empty()).then_some(n_exp);
                                 if !opts.review {
                                     warns.retain(|w| !w.lint.is_review_only());
                                 }
                                 let shown = display_path_in(&m.path, &root_path, path);
-                                report.module(&shown, &m.src, &errors, &warns, false, hint);
+                                report.module_with_decl(&shown, &m.src, &errors, &warns, false, hint, decl);
                                 !errors.is_empty()
                             };
                             let demand_scope =
@@ -1107,7 +1109,7 @@ impl ResidentState {
                                 for &i in &target_indices {
                                     let m = &cyclic.graph.modules[i];
                                     let warns = entry.warnings.get(i).cloned().unwrap_or_default();
-                                    if emit_target(m, Vec::new(), warns) {
+                                    if emit_target(m, Vec::new(), warns, None) {
                                         root_ok = false;
                                         failed = true;
                                     }
@@ -1170,6 +1172,14 @@ impl ResidentState {
                                 &mut elab, &cache_dir, opts.images, &cyclic, &lint_profiles,
                                 &plan, loan.as_mut(),
                             );
+                            let failed_decl = match (&result, &loan, plan.ordered_targets.as_slice()) {
+                                (heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error },
+                                 Some(checkpoint), [ord]) if plan.ordered_indices[*ord] == *fail_pos =>
+                                    error.span().and_then(|span| checkpoint.local_error_declaration(
+                                        *ord, &cyclic.graph.modules[*fail_pos].src, span.start,
+                                    )),
+                                _ => None,
+                            };
                             if let Some(checkpoint) = loan {
                                 let old = self.proof.lock().unwrap().replace(ResidentProof {
                                     store: demand_scope.clone(),
@@ -1211,7 +1221,7 @@ impl ResidentState {
                                             let m = &cyclic.graph.modules[i];
                                             let warns =
                                                 warnings.get(i).cloned().unwrap_or_default();
-                                            if emit_target(m, Vec::new(), warns) {
+                                            if emit_target(m, Vec::new(), warns, None) {
                                                 root_ok = false;
                                                 failed = true;
                                             }
@@ -1224,7 +1234,7 @@ impl ResidentState {
                                     } => {
                                         if target_indices.contains(&fail_pos) {
                                             let m = &cyclic.graph.modules[fail_pos];
-                                            emit_target(m, vec![error], Vec::new());
+                                            emit_target(m, vec![error], Vec::new(), failed_decl.as_deref());
                                             root_ok = false;
                                             failed = true;
                                         } else {

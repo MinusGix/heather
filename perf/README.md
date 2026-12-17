@@ -175,12 +175,14 @@ With `--resident`, cold and prime still populate the disk cache locally.
 A private daemon handles the remaining stages. The first changed body
 builds the checkpoint. The second changes the proof again and exercises
 the checkpoint. The benchmark verifies which process served the check.
-`replayed` includes records inherited from the prefix. Use `lookups` and
-`decoded` in JSON to see the work the daemon actually did. For induction,
-SwissTable and binary search, the second edit has a suffix lookup budget
-and the broken edit must reach the diagnostic with zero lookups. Timings
-cover the daemon's run row, including file-based instrumentation. They
-exclude client startup and transport.
+`replayed` includes records inherited from the prefix and retained suffix.
+Use `lookups` and `decoded` in JSON to see the work the daemon actually did.
+The second induction proof must check with zero lookups and decodes.
+SwissTable may load the new tactic. Binary search already has all its
+dependencies. Both have a lookup budget for replaying later declarations.
+In all three cases a broken edit must reach the diagnostic with zero
+lookups. Timings cover the daemon's run row, including file-based
+instrumentation. They exclude client startup and transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves

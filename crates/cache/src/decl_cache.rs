@@ -19,6 +19,8 @@
 mod edit_runs;
 mod exact_edit;
 mod module_records;
+mod retained;
+pub use retained::RetainedCheck;
 use module_records::ModuleRecords;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -829,10 +831,22 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
 /// and source edit against the current upstream closure on every loan.
 #[derive(Default)]
 pub struct ResidentProof {
+    retained: Option<retained::Retained>,
     edit: Option<ProofEdit>,
     prefix: Option<heather_elab::decl_record::ProofPrefix>,
     bindings: PsiHashIndex,
     moved: BTreeMap<usize, usize>,
+}
+
+impl ResidentProof {
+    pub fn local_error_declaration(&self, target: usize, src: &str, pos: usize) -> Option<String> {
+        self.retained.as_ref()?;
+        self.prefix.as_ref()?.local_error_declaration(target, src, pos)
+    }
+
+    pub fn local_body_edit(&self, target: usize, src: &str) -> bool {
+        self.retained.is_some() && self.prefix.as_ref().is_some_and(|p| p.is_local_body_edit(target, src))
+    }
 }
 
 #[derive(Clone)]
@@ -892,7 +906,8 @@ impl<'a> DemandDeclProvider<'a> {
         &mut self,
         module: &'a str,
         src: &'a str,
-        identify: impl FnOnce(&str, SccCacheKey) -> Option<(usize, isize)>,
+        target: usize,
+        identify: impl FnOnce(&str, SccCacheKey, Option<usize>) -> Option<(usize, isize)>,
     ) -> Option<()> {
         const LIMIT: usize = 4 << 20;
         if src.len() > LIMIT || self.freshness != ImageFreshness::Exact
@@ -906,7 +921,14 @@ impl<'a> DemandDeclProvider<'a> {
         let hint = read_bounded(&path, LIMIT + 64)?;
         let mut reader = Reader(&hint);
         let base = exact_edit::Base::read(&mut reader)?;
-        let (start, shift) = identify(std::str::from_utf8(reader.0).ok()?, base.key)?;
+        // A retained prefix proves the difference against this same
+        // base transitively. The caller still authenticates the old key.
+        let local = self.resident.as_ref().and_then(|r| {
+            let edit = r.edit.as_ref()?;
+            (edit.base.key == base.key && edit.base.checksum == base.checksum
+                && r.local_body_edit(target, src)).then(|| edit.bundle.records[edit.changed].span_start)
+        });
+        let (start, shift) = identify(std::str::from_utf8(reader.0).ok()?, base.key, local)?;
         let path = self.cache.exact_path(base.key);
         let stamp = self.resident.as_ref().and_then(|_| {
             let m = path.metadata().ok()?;
@@ -959,6 +981,9 @@ impl<'a> DemandDeclProvider<'a> {
                 && let Some(bytes) = exact_edit::encode_proof(self.cache, key, edit, outcome, &slots)
                 && write_atomic(&self.cache.exact_path(key), &bytes).is_ok()
             {
+                if let Some(r) = self.resident.as_deref_mut() {
+                    r.retained = retained::Retained::capture(edit, outcome, &slots);
+                }
                 return;
             }
         }
@@ -997,6 +1022,7 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
             self.psi_index = r.bindings.snapshot();
             edit.moved.clone_from(&r.moved);
         } else {
+            r.retained = None;
             r.bindings = self.psi_index.snapshot();
             r.moved.clone_from(&edit.moved);
         }

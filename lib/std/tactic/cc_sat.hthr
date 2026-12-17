@@ -1,0 +1,284 @@
+// A small SAT client for binary congruence closure. SAT variables index
+// a fixed table of possible equalities. Only positive assignments enter
+// the proof forest. The other polarity watches for a disequality clash.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import lrat;
+import bitblast;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_complete;
+import hgrind_core;
+import incremental_grind;
+import cc_dag;
+import cc_clause;
+import cc_backjump;
+import cdcl;
+
+record CCSat { problem: CCProblem, stack: CCStack, log: List<CCLearned> }
+
+fn CCProblem::start(self p: CCProblem) → Option<CCSat> {
+    let n = p.nodes.len();
+    if p.atoms.all_bit(λ h => (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n)) &&
+        p.cnf.all_bit(λ c => c.all_bit(λ l => (lit_var(l) + 1).leb(p.atoms.len()))) {
+        match dag_seed(p.graph()) {
+            None => None,
+            Some(u) => Some(CCSat(p, CCStack(CCFrame(u.close(inc_cong), MEmpty, []), []), [])),
+        }
+    } else { None }
+}
+
+fn CCSat::push_decision(self s: CCSat, l: Nat) → Option<CCSat> {
+    s.stack.push_decision(s.problem, l).map(λ t => CCSat(s.problem, t, s.log))
+}
+
+fn CCSat::db(self s: CCSat) → List<List<Nat>> { s.problem.database(s.log) }
+
+inductive CCScan { CCQuiet, CCUnit(id: Nat, lit: Nat), CCConflict(id: Nat, clause: List<Nat>) }
+
+// Also used to generate a chronological trace of RUP hints.
+fn cc_scan(db: List<List<Nat>>, a: NatMap<Bool>, id: Nat) → CCScan {
+    match db {
+        Nil => CCQuiet,
+        Cons(c, rest) => match hinted(c, a, None) {
+            HConflict => CCConflict(id, c),
+            HUnit(l) => CCUnit(id, l),
+            HWrong => cc_scan(rest, a, id + 1),
+        },
+    }
+}
+
+fn cc_hints(fuel: Nat, db: List<List<Nat>>, a: NatMap<Bool>) → Option<List<Nat>> {
+    match fuel {
+        Zero => None,
+        Succ(k) => match cc_scan(db, a, 1) {
+            CCQuiet => None,
+            CCConflict(i, _) => Some([i]),
+            CCUnit(i, l) => cc_hints(k, db, make_true(l, a)).map(λ hs => Cons(i, hs)),
+        },
+    }
+}
+
+// Several literals can disappear at the same level. In that case
+// replay unit propagation from just the decisions, deleting unnecessary
+// decisions whenever the remaining ones still lead to a conflict.
+fn cc_negate(l: Nat) → Nat {
+    if lit_negative(l) { Pos(lit_var(l)).code() } else { Neg(lit_var(l)).code() }
+}
+
+fn cc_reduce(todo: List<Nat>, db: List<List<Nat>>, fuel: Nat, c, hints: List<Nat>) → CCLearned {
+    match todo {
+        Nil => CCRup(c, hints),
+        Cons(l, rest) => {
+            let smaller = dag_without(c, l);
+            match cc_hints(fuel, db, falsify(smaller, MEmpty)) {
+                None => cc_reduce(rest, db, fuel, c, hints),
+                Some(hs) => cc_reduce(rest, db, fuel, smaller, hs),
+            }
+        },
+    }
+}
+
+fn CCSat::decision_clause(self s: CCSat) → Option<CCLearned> {
+    let c = s.stack.saved.map(λ m => cc_negate(m.decision));
+    let db = s.db();
+    let fuel = s.problem.atoms.len() + 1;
+    match cc_hints(fuel, db, falsify(c, MEmpty)) {
+        None => None,
+        Some(hs) => Some(cc_reduce(c, db, fuel, c, hs)),
+    }
+}
+
+inductive CCClash { CCClear, CCInvalid, CCCore(e: CCLearned) }
+
+fn cc_clash(p: CCProblem, f: CCFrame, ids: List<Nat>) → CCClash {
+    match ids {
+        Nil => CCClear,
+        Cons(i, rest) => match p.atoms.nth(i) {
+            None => CCInvalid,
+            Some(h) => if f.cc.forest.connected(h.lhs, h.rhs) {
+                match p.graph().minimal_dag(f.cc.forest, h.lhs, h.rhs) {
+                    None => CCInvalid,
+                    Some(d) => CCCore(CCTheory(i, d)),
+                }
+            } else { cc_clash(p, f, rest) },
+        },
+    }
+}
+
+record CCJump { clause: List<Nat>, landing: CCLanding, next: CCSat }
+inductive CCAction {
+    CCReady,
+    CCForced(lit: Nat, next: CCSat),
+    CCJumped(jump: CCJump),
+    CCRefuted(log: List<CCLearned>),
+    CCFailed,
+}
+
+// Force the asserting literal at the restored level, without pushing
+// another mark. Keep every learned clause even across a jump to root.
+fn CCSat::resume(self s: CCSat, c: List<Nat>, j: CCLanding) → CCAction {
+    match j.base.force(s.problem, j.unit) {
+        None => CCFailed,
+        Some(t) => CCJumped(CCJump(c, j, CCSat(s.problem, t, s.log))),
+    }
+}
+
+fn CCSat::remember(self s: CCSat, e: CCLearned) → Option<CCSat> {
+    if e.valid(s.problem, s.db()) { Some(CCSat(s.problem, s.stack, Cons(e, s.log))) } else { None }
+}
+
+fn CCSat::resolve(self s: CCSat) → CCAction {
+    match s.decision_clause() {
+        None => CCFailed,
+        Some(e) => match s.remember(e) {
+            None => CCFailed,
+            Some(t) => match s.stack.backjump(e.lits()) {
+                None => match e.lits() { Nil => CCRefuted(t.log), Cons(_, _) => CCFailed },
+                Some(j) => t.resume(e.lits(), j),
+            },
+        },
+    }
+}
+
+fn CCSat::analyze(self s: CCSat, c: List<Nat>) → CCAction {
+    match s.stack.backjump(c) {
+        None => s.resolve(),
+        Some(j) => s.resume(c, j),
+    }
+}
+
+fn CCSat::step(self s: CCSat) → CCAction {
+    let f = s.stack.now;
+    match cc_clash(s.problem, f, f.negative) {
+        CCInvalid => CCFailed,
+        CCCore(e) => match s.remember(e) {
+            None => CCFailed,
+            Some(t) => t.analyze(e.lits()),
+        },
+        CCClear => match cc_scan(s.db(), f.values, 1) {
+            CCQuiet => CCReady,
+            CCConflict(_, c) => s.analyze(c),
+            CCUnit(_, l) => match s.stack.force(s.problem, l) {
+                None => CCFailed,
+                Some(t) => CCForced(l, CCSat(s.problem, t, s.log)),
+            },
+        },
+    }
+}
+
+// The driver is optional. Clients can use step and push_decision with their
+// own branching heuristic. Exhaustion is distinct from a refutation.
+fn cc_unset(ids: List<Nat>, a: NatMap<Bool>) → Option<Nat> {
+    match ids {
+        Nil => None,
+        Cons(i, rest) => match a.get(i) { None => Some(i), Some(_) => cc_unset(rest, a) },
+    }
+}
+
+inductive CCResult {
+    CCCandidate(s: CCSat),
+    CCUnsat(proof: List<CCLearned>),
+    CCLimit(s: CCSat),
+    CCError,
+}
+
+fn cc_run(fuel: Nat, s: CCSat) → CCResult {
+    match fuel {
+        Zero => CCLimit(s),
+        Succ(k) => match s.step() {
+            CCFailed => CCError,
+            CCRefuted(log) => CCUnsat(log),
+            CCForced(_, next) => cc_run(k, next),
+            CCJumped(j) => cc_run(k, j.next),
+            CCReady => match cc_unset(List::count_from(0, s.problem.atoms.len()), s.stack.now.values) {
+                None => CCCandidate(s),
+                Some(i) => match s.push_decision(Pos(i).code()) {
+                    None => CCError,
+                    Some(t) => cc_run(k, t),
+                },
+            },
+        },
+    }
+}
+
+// Read a concrete quotient model from the final forest. Check it
+// against the original terms and CNF independently of the search trail.
+fn cc_terms(nodes: List<HGNode>, i: Nat, den: Nat → Nat, app: Nat → Nat → Nat) → Bool {
+    match nodes {
+        Nil => True,
+        Cons(n, rest) => (!n.kind.same(1) || den(i).same(app(den(n.left), den(n.right)))) &&
+            cc_terms(rest, i + 1, den, app),
+    }
+}
+
+fn CCProblem::valuation(self p: CCProblem, den: Nat → Nat, i: Nat) → Bool {
+    match p.atoms.nth(i) {
+        None => False,
+        Some(h) => den(h.lhs).same(den(h.rhs)),
+    }
+}
+
+fn CCProblem::accepts(self p: CCProblem, f: CCFrame) → Bool {
+    let den = λ (i: Nat) => f.cc.class_of(i);
+    cc_terms(p.nodes, 0, den, λ l r => f.cc.apply_class(l, r)) && all_true(p.cnf, p.valuation(den))
+}
+
+fn CCProblem::validate(self p: CCProblem, r: CCResult) → CCResult {
+    match r {
+        CCCandidate(s) => if p.accepts(s.stack.now) { r } else { CCError },
+        CCUnsat(log) => if p.refutes(log) { r } else { CCError },
+        _ => r,
+    }
+}
+
+fn CCProblem::solve_scan(self p: CCProblem, fuel: Nat) → CCResult {
+    match p.start() { None => CCError, Some(s) => p.validate(cc_run(fuel, s)) }
+}
+
+// Adapt the same persistent CCFrame used by the reference search.
+// No Boolean-only client has to construct a term graph.
+fn CCProblem::theory(self p: CCProblem) → CDTheory<CCFrame, CCLearned> {
+    CDTheory(λ f l => f.assign(p, l), λ f => match cc_clash(p, f, f.cc.apart().pending) {
+        CCClear => CDConsistent,
+        CCInvalid => CDReject,
+        CCCore(e) => CDLemma(e.lits(), e),
+    })
+}
+
+// The independent CC checker numbers the newest learned clause first,
+// then the other additions, then the original input. Translate stable
+// LRAT ids at this boundary only, never on the propagation path.
+fn cc_reindex(inputs, next, hint: Nat) → Nat {
+    if hint.leb(inputs) { hint + (next - (inputs + 1)) } else { next - hint }
+}
+
+fn cc_entries(inputs: Nat, log: List<CDEntry<CCLearned>>) → List<CCLearned> {
+    log.map(λ e => match e {
+        CDTheoryEntry(lemma) => lemma,
+        CDAddition(id, c, hints) => CCRup(c, hints.map(λ i => cc_reindex(inputs, id, i))),
+    })
+}
+
+fn CCProblem::snapshot(self p: CCProblem, s: CDState<CCFrame, CCLearned>) → CCSat {
+    let ms = s.saved.map(λ m => CCMark(m.before.data, m.decision));
+    CCSat(p, CCStack(s.now.data, ms), cc_entries(p.cnf.len(), s.log))
+}
+
+fn CCProblem::watched(self p: CCProblem, fuel: Nat, f: CCFrame) → CCResult {
+    let initial = cd_start<CCFrame, CCLearned>(p.cnf, f);
+    match cd_run(fuel, initial, p.theory(), List::count_from(0, p.atoms.len())) {
+        CDModel(s) => CCCandidate(p.snapshot(s)),
+        CDUnsat(log) => CCUnsat(cc_entries(p.cnf.len(), log)),
+        CDLimit(s) => CCLimit(p.snapshot(s)),
+        _ => CCError,
+    }
+}
+
+fn CCProblem::solve(self p: CCProblem, fuel: Nat) → CCResult {
+    match p.start() { None => CCError, Some(s) => p.validate(p.watched(fuel, s.stack.now)) }
+}

@@ -1,0 +1,435 @@
+// Fallible class analyses over the rollback proof forest. Only the value at
+// a representative is live. Link by rank, but always call the policy in
+// assertion order. Clients wanting order independence must supply its laws.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import result;
+import union_find;
+import trail_array;
+import backtrack_union_find;
+import collection_api::{Len, HasKey, SeqRead};
+import solver_laws;
+
+class ClassMerge<V, out E> {
+    combine: V → V → Result<V, E>,
+}
+
+// Synchronize sizes at every restorable frame. A push may have happened
+// between any two checkpoints, so the live length alone is insufficient.
+record ClassAligned<J, V>(f: BacktrackUnionFind<J>, vs: TrailArray<V>) {
+    depth: vs.depth() = f.depth(),
+    live: vs.len() = f.len(),
+    saved: (k: Nat) → k + 1 <= f.depth() → vs.snapshot_at(k + 1).len() = f.snapshot_at(k + 1).n,
+}
+
+record AnnotatedUnionFind<J, V> {
+    forest: BacktrackUnionFind<J>,
+    values: TrailArray<V>,
+    ok: ∥ClassAligned<J, V>(forest, values)∥,
+}
+
+fn AnnotatedUnionFind::from_list<J, V>(xs: List<V>) → AnnotatedUnionFind<J, V> {
+    let f = BacktrackUnionFind::new<J>(xs.len());
+    AnnotatedUnionFind(f, TrailArray::from_list(xs), squash(ClassAligned(
+        depth := refl, live := refl,
+        saved := λ k le => false_elim({ let z: (f.depth() = 0) = refl; omega }),
+    )))
+}
+
+fn AnnotatedUnionFind::len<J, V>(self u: AnnotatedUnionFind<J, V>) → Nat { u.forest.len() }
+fn AnnotatedUnionFind::depth<J, V>(self u: AnnotatedUnionFind<J, V>) → Nat { u.forest.depth() }
+
+theorem AnnotatedUnionFind::aligned<J, V>(self u: AnnotatedUnionFind<J, V>): ClassAligned<J, V>(u.forest, u.values) {
+    ClassAligned(
+        depth := squash_map(u.ok, λ h => h.depth).recover(),
+        live := squash_map(u.ok, λ h => h.live).recover(),
+        saved := λ k le => squash_map(u.ok, λ h => h.saved(k, le)).recover(),
+    )
+}
+
+theorem AnnotatedUnionFind::root_lt<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, hx: ∥x < u.len()∥):
+    u.forest.current().root(x) < u.values.len() {
+    rewrite u.aligned().live;
+    UnionFind::find_lt(u.forest.as_union_find(), x, hx)
+}
+
+fn AnnotatedUnionFind::value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat,
+    hx: ∥x < u.len()∥ := known) → V {
+    u.values.seq_at(u.forest.current().root(x), inside := squash(u.root_lt(x, hx)))
+}
+
+theorem AnnotatedUnionFind::read<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, hx: ∥x < u.len()∥):
+    Some(u.value(x, hx := hx)) = u.values.get(u.forest.current().root(x)) {
+    u.values.some_seq_at_eq_lookup(u.forest.current().root(x), inside := squash(u.root_lt(x, hx)))
+}
+
+// Total read for external ids, including ids from a rolled-back branch.
+// Check the id before finding its root. Never expose a stale losing slot.
+fn AnnotatedUnionFind::get<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat) → Option<V> {
+    match Nat::le_dec(x + 1, u.len()) {
+        Inl(_) => u.values.get(u.forest.current().root(x)),
+        Inr(_) => None,
+    }
+}
+
+theorem AnnotatedUnionFind::get_value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, h: ∥x < u.len()∥):
+    u.get(x) = Some(u.value(x, hx := h)) {
+    match Nat::le_dec(x + 1, u.len()) {
+        Inl(_) => sym(u.read(x, h)),
+        Inr(no) => false_elim(no(h.recover())),
+    }
+}
+
+theorem AnnotatedUnionFind::get_oob<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, ge: u.len() <= x):
+    u.get(x) = None {
+    match Nat::le_dec(x + 1, u.len()) {
+        Inl(lt) => false_elim({ omega }),
+        Inr(_) => refl,
+    }
+}
+
+theorem AnnotatedUnionFind::read_from_list<J, V>(xs: List<V>, x: Nat, hx: ∥x < xs.len()∥):
+    Some(AnnotatedUnionFind::from_list<J, V>(xs).value(x, hx := hx)) = xs.nth(x) {
+    let u = AnnotatedUnionFind::from_list<J, V>(xs);
+    trans(u.read(x, hx), cong(UnionFind::new_find(xs.len(), x, hx)))
+}
+
+fn AnnotatedUnionFind::push<J, V>(self u: AnnotatedUnionFind<J, V>, v: V) → Pair<AnnotatedUnionFind<J, V>, Nat> {
+    let f = u.forest;
+    let vs = u.values;
+    let next = f.push();
+    Pair(AnnotatedUnionFind(next.fst, vs.push(v), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_push(v), trans(h.depth, sym(f.depth_push()))),
+        live := trans(vs.len_push(v), cong(h.live)),
+        saved := λ k le => {
+            let d = f.depth_push();
+            rewrite vs.snapshot_at_push(v, k + 1, { rewrite h.depth; omega }, { omega }),
+                f.snapshot_push(k, { omega });
+            h.saved(k, { omega })
+        },
+    ))), next.snd)
+}
+
+fn AnnotatedUnionFind::checkpoint<J, V>(self u: AnnotatedUnionFind<J, V>) → AnnotatedUnionFind<J, V> {
+    let f = u.forest;
+    let vs = u.values;
+    AnnotatedUnionFind(f.checkpoint(), vs.checkpoint(), squash_map(u.ok, λ h => ClassAligned(
+        depth := cong(h.depth), live := h.live,
+        saved := λ k le => {
+            let d = f.depth_checkpoint();
+            rewrite vs.snapshot_at_checkpoint_succ(k), f.snapshot_checkpoint(k);
+            match k {
+                Zero => { rewrite vs.snapshot_at_zero(), f.snapshot_zero(); h.live },
+                Succ(i) => h.saved(i, { omega }),
+            }
+        },
+    )))
+}
+
+fn AnnotatedUnionFind::rollback<J, V>(self u: AnnotatedUnionFind<J, V>) → AnnotatedUnionFind<J, V> {
+    let f = u.forest;
+    let vs = u.values;
+    AnnotatedUnionFind(f.rollback(), vs.rollback(), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_rollback(), trans(cong_fn(λ n => n - 1, h.depth), sym(f.depth_rollback()))),
+        live := match f.depth().le_dec(0) {
+            Inl(z) => {
+                rewrite f.rollback_zero({ omega }), vs.rollback_depth_zero({ rewrite h.depth; omega });
+                h.live
+            },
+            Inr(pos) => trans(cong_fn(List::len, vs.to_list_rollback()),
+                trans(h.saved(0, { omega }), sym(cong_fn(λ s => s.n, f.current_rollback())))),
+        },
+        saved := λ k le => {
+            let d = f.depth_rollback();
+            let shift: (f.rollback().snapshot_at(k + 1) = f.snapshot_at(k + 2)) = f.store.snapshot_rollback(k + 1);
+            rewrite vs.snapshot_at_rollback(k + 1), shift;
+            h.saved(k + 1, { omega })
+        },
+    )))
+}
+
+fn AnnotatedUnionFind::commit<J, V>(self u: AnnotatedUnionFind<J, V>) → AnnotatedUnionFind<J, V> {
+    let f = u.forest;
+    let vs = u.values;
+    AnnotatedUnionFind(f.commit(), vs.commit(), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_commit(), trans(cong_fn(λ n => n - 1, h.depth), sym(f.depth_commit()))),
+        live := trans(vs.len_commit(), h.live),
+        saved := λ k le => {
+            let d = f.depth_commit();
+            rewrite vs.snapshot_at_commit(k + 1, { rewrite h.depth; omega }, { omega }),
+                f.snapshot_commit(k, { omega });
+            h.saved(k + 1, { omega })
+        },
+    )))
+}
+
+// Mutate a single class annotation without inventing a reason for a
+// self-union. The representative lookup and one write are the only changes.
+fn AnnotatedUnionFind::set_value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥ := known) → AnnotatedUnionFind<J, V> {
+    let vs = u.values;
+    let _ = hx;
+    let i = u.forest.current().root(x);
+    AnnotatedUnionFind(u.forest, vs.set(i, v), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_set(i, v), h.depth),
+        live := trans(vs.len_set(i, v), h.live),
+        saved := λ k le => {
+            rewrite vs.snapshot_at_set(i, v, k + 1, { rewrite h.depth; omega }, { omega });
+            h.saved(k, le)
+        },
+    )))
+}
+
+theorem AnnotatedUnionFind::set_value_same<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥): u.set_value(x, v, hx := hx).value(x, hx := hx) = v {
+    let w = u.set_value(x, v, hx := hx);
+    Option::some_inj(w.value(x, hx := hx), v, trans(w.read(x, hx),
+        u.values.get_set_same(u.forest.current().root(x), v, u.root_lt(x, hx))))
+}
+
+theorem AnnotatedUnionFind::set_value_other<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥, y: Nat, hy: ∥y < u.len()∥, ne: ¬u.forest.Equiv(y, x)):
+    u.set_value(x, v, hx := hx).value(y, hx := hy) = u.value(y, hx := hy) {
+    let w = u.set_value(x, v, hx := hx);
+    Option::some_inj(w.value(y, hx := hy), u.value(y, hx := hy), trans(w.read(y, hy),
+        trans(u.values.get_set_other(u.forest.current().root(x), u.forest.current().root(y), v,
+            λ eq => ne(And(hy.recover(), And(hx.recover(), eq)))), sym(u.read(y, hy)))))
+}
+
+theorem AnnotatedUnionFind::rollback_set_value<J, V>(self u: AnnotatedUnionFind<J, V>, x: Nat, v: V,
+    hx: ∥x < u.len()∥, pos: 0 < u.depth()):
+    u.set_value(x, v, hx := hx).rollback() = u.rollback() {
+    AnnotatedUnionFind::ext(u.set_value(x, v, hx := hx).rollback(), u.rollback(), refl,
+        u.values.rollback_set(u.forest.current().root(x), v, { rewrite u.aligned().depth; pos }))
+}
+
+// Low-level update for a policy that has already approved the merge.
+// The winner is read from the resulting forest, independent of tie breaking.
+fn AnnotatedUnionFind::link_value<J, V>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J, v: V,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥) → AnnotatedUnionFind<J, V> {
+    let f = u.forest;
+    let vs = u.values;
+    let next = f.union(a, b, r, ha := ha, hb := hb);
+    let i = next.current().root(a);
+    AnnotatedUnionFind(next, vs.set(i, v), squash_map(u.ok, λ h => ClassAligned(
+        depth := trans(vs.depth_set(i, v), trans(h.depth, sym(f.depth_union(a, b, r, ha, hb)))),
+        live := trans(vs.len_set(i, v), h.live),
+        saved := λ k le => {
+            let d = f.depth_union(a, b, r, ha, hb);
+            rewrite vs.snapshot_at_set(i, v, k + 1, { rewrite h.depth; omega }, { omega }),
+                f.snapshot_union(a, b, r, ha, hb, k, { omega });
+            h.saved(k, { omega })
+        },
+    )))
+}
+
+// None means the classes were already equal. In particular a duplicate
+// does not double-count a non-idempotent payload or re-run a failing policy.
+fn AnnotatedUnionFind::decision<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, policy: ClassMerge<V, E>) → Result<Option<V>, E> {
+    let i = u.forest.current().root(a);
+    let k = u.forest.current().root(b);
+    if i.same(k) { Ok(None) }
+    else {
+        let x = u.values.seq_at(i, inside := squash(u.root_lt(a, ha)));
+        let y = u.values.seq_at(k, inside := squash(u.root_lt(b, hb)));
+        policy.combine(x, y).map(λ v => Some(v))
+    }
+}
+
+record ClassMergeResult<J, V, E> {
+    state: AnnotatedUnionFind<J, V>,
+    changed: Result<Bool, E>,
+}
+
+fn AnnotatedUnionFind::finish<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, d: Result<Option<V>, E>) → ClassMergeResult<J, V, E> {
+    match d {
+        Err(c) => ClassMergeResult(u, Err(c)),
+        Ok(o) => match o {
+            None => ClassMergeResult(u, Ok(False)),
+            Some(v) => ClassMergeResult(u.link_value(a, b, r, v, ha, hb), Ok(True)),
+        },
+    }
+}
+
+fn AnnotatedUnionFind::try_union<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    policy: ClassMerge<V, E> := infer, ha: ∥a < u.len()∥ := known, hb: ∥b < u.len()∥ := known)
+    → ClassMergeResult<J, V, E> {
+    u.finish(a, b, r, ha, hb, u.decision(a, b, ha, hb, policy))
+}
+
+theorem AnnotatedUnionFind::duplicate<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, same: u.forest.Equiv(a, b)):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb) = ClassMergeResult(u, Ok(False)) {
+    let i = u.forest.current().root(a);
+    let k = u.forest.current().root(b);
+    let eq: (i.same(k) = True) = trans(cong_fn(λ n => i.same(n), sym(same.right.right)), i.same_self());
+    cong_fn(λ d => u.finish(a, b, r, ha, hb, d), cong_fn(λ flag =>
+        if flag { Ok(None) } else { m.combine(u.value(a, hx := ha), u.value(b, hx := hb)).map(λ v => Some(v)) }, eq))
+}
+
+theorem AnnotatedUnionFind::distinct<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, diff: ¬u.forest.Equiv(a, b)):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb) =
+        u.finish(a, b, r, ha, hb, m.combine(u.value(a, hx := ha), u.value(b, hx := hb)).map(λ v => Some(v))) {
+    let i = u.forest.current().root(a);
+    let k = u.forest.current().root(b);
+    let eq: (i.same(k) = False) = match h: i.same(k) {
+        True => false_elim(diff(And(ha.recover(), And(hb.recover(), i.same_sound(k, h))))),
+        False => refl,
+    };
+    cong_fn(λ d => u.finish(a, b, r, ha, hb, d), cong_fn(λ flag =>
+        if flag { Ok(None) } else { m.combine(u.value(a, hx := ha), u.value(b, hx := hb)).map(λ v => Some(v)) }, eq))
+}
+
+theorem AnnotatedUnionFind::conflict<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, diff: ¬u.forest.Equiv(a, b),
+    c: E, reject: m.combine(u.value(a, hx := ha), u.value(b, hx := hb)) = Err(c)):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb) = ClassMergeResult(u, Err(c)) {
+    rewrite u.distinct(a, b, r, m, ha, hb, diff), reject;
+}
+
+theorem AnnotatedUnionFind::success<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, diff: ¬u.forest.Equiv(a, b),
+    v: V, accept: m.combine(u.value(a, hx := ha), u.value(b, hx := hb)) = Ok(v)):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb) =
+        ClassMergeResult(u.link_value(a, b, r, v, ha, hb), Ok(True)) {
+    rewrite u.distinct(a, b, r, m, ha, hb, diff), accept;
+}
+
+// A value is shared by every member, even if the rank winner was the
+// second argument or the caller supplied non-representatives.
+theorem AnnotatedUnionFind::value_equiv<J, V>(self u: AnnotatedUnionFind<J, V>, x, y: Nat,
+    hx: ∥x < u.len()∥, hy: ∥y < u.len()∥, eq: u.forest.Equiv(x, y)):
+    u.value(x, hx := hx) = u.value(y, hx := hy) {
+    Option::some_inj(u.value(x, hx := hx), u.value(y, hx := hy), trans(u.read(x, hx),
+        trans(cong_fn(λ i => u.values.get(i), eq.right.right), sym(u.read(y, hy)))))
+}
+
+theorem AnnotatedUnionFind::link_joined<J, V>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J, v: V,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, x: Nat, hx: ∥x < u.len()∥,
+    eq: u.forest.union(a, b, r, ha := ha, hb := hb).Equiv(x, a)):
+    u.link_value(a, b, r, v, ha, hb).value(x, hx := hx) = v {
+    let w = u.link_value(a, b, r, v, ha, hb);
+    let i = w.forest.current().root(a);
+    let lt: (i < u.values.len()) = {
+        rewrite u.aligned().live;
+        UnionFind::find_lt(w.forest.as_union_find(), a, ha)
+    };
+    trans(w.value_equiv(x, a, hx, ha, eq), Option::some_inj(w.value(a, hx := ha), v,
+        trans(w.read(a, ha), u.values.get_set_same(i, v, lt))))
+}
+
+theorem AnnotatedUnionFind::link_other<J, V>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J, v: V,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, x: Nat, hx: ∥x < u.len()∥,
+    na: ¬u.forest.Equiv(x, a), nb: ¬u.forest.Equiv(x, b)):
+    u.link_value(a, b, r, v, ha, hb).value(x, hx := hx) = u.value(x, hx := hx) {
+    let w = u.link_value(a, b, r, v, ha, hb);
+    let i = w.forest.current().root(a);
+    let jx = w.forest.current().root(x);
+    let ne: (jx ≠ i) = λ e =>
+        match u.forest.union_equiv_iff(a, b, r, ha, hb, x, a).mp(And(hx.recover(), And(ha.recover(), e))) {
+            Inl(p) => na(p),
+            Inr(q) => match q { Inl(p) => na(p.left), Inr(p) => nb(p.left) },
+        };
+    let stays = u.forest.union_effect(a, b, r, ha, hb).root_untouched(x, hx.recover(),
+        λ e => na(And(hx.recover(), And(ha.recover(), e))), λ e => nb(And(hx.recover(), And(hb.recover(), e))));
+    Option::some_inj(w.value(x, hx := hx), u.value(x, hx := hx), trans(w.read(x, hx), trans(u.values.get_set_other(i, jx, v, ne),
+        trans(cong_fn(λ k => u.values.get(k), stays), sym(u.read(x, hx))))))
+}
+
+theorem AnnotatedUnionFind::push_fresh<J, V>(self u: AnnotatedUnionFind<J, V>, v: V,
+    h: ∥u.push(v).snd < u.push(v).fst.len()∥):
+    u.push(v).fst.value(u.push(v).snd, hx := h) = v {
+    let slot = trans(u.forest.push_find_fresh(h), sym(u.aligned().live));
+    Option::some_inj(u.push(v).fst.value(u.push(v).snd, hx := h), v, trans(u.push(v).fst.read(u.push(v).snd, h),
+        trans(cong_fn(λ i => u.values.push(v).get(i), slot), u.values.get_push_last(v))))
+}
+
+theorem AnnotatedUnionFind::push_old<J, V>(self u: AnnotatedUnionFind<J, V>, v: V, x: Nat,
+    hx: ∥x < u.len()∥, hy: ∥x < u.push(v).fst.len()∥):
+    u.push(v).fst.value(x, hx := hy) = u.value(x, hx := hx) {
+    let slot = u.forest.push_find_old(x, hy, hx);
+    Option::some_inj(u.push(v).fst.value(x, hx := hy), u.value(x, hx := hx), trans(u.push(v).fst.read(x, hy),
+        trans(cong_fn(λ i => u.values.push(v).get(i), slot),
+            trans(u.values.get_push_prior(v, u.forest.current().root(x), u.root_lt(x, hx)), sym(u.read(x, hx))))))
+}
+
+// Equality includes the entire forest and both old and current trail entries.
+theorem AnnotatedUnionFind::ext<J, V>(u, w: AnnotatedUnionFind<J, V>, ef: u.forest = w.forest,
+    ev: u.values = w.values): u = w {
+    let same: ((h: ∥ClassAligned<J, V>(w.forest, w.values)∥) → u = AnnotatedUnionFind(w.forest, w.values, h)) = {
+        rewrite sym(ef), sym(ev);
+        λ _ => refl
+    };
+    same(w.ok)
+}
+
+theorem AnnotatedUnionFind::rollback_checkpoint<J, V>(self u: AnnotatedUnionFind<J, V>):
+    u.checkpoint().rollback() = u {
+    AnnotatedUnionFind::ext(u.checkpoint().rollback(), u, u.forest.rollback_checkpoint(), u.values.rollback_checkpoint())
+}
+
+theorem AnnotatedUnionFind::rollback_push<J, V>(self u: AnnotatedUnionFind<J, V>, v: V, pos: 0 < u.depth()):
+    u.push(v).fst.rollback() = u.rollback() {
+    AnnotatedUnionFind::ext(u.push(v).fst.rollback(), u.rollback(), u.forest.rollback_push(pos),
+        u.values.rollback_push(v, { rewrite u.aligned().depth; pos }))
+}
+
+theorem AnnotatedUnionFind::rollback_commit<J, V>(self u: AnnotatedUnionFind<J, V>, ge: 2 <= u.depth()):
+    u.commit().rollback() = u.rollback().rollback() {
+    AnnotatedUnionFind::ext(u.commit().rollback(), u.rollback().rollback(), u.forest.rollback_commit(ge),
+        u.values.rollback_commit({ rewrite u.aligned().depth; ge }))
+}
+
+theorem AnnotatedUnionFind::rollback_finish<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, d: Result<Option<V>, E>, pos: 0 < u.depth()):
+    u.finish(a, b, r, ha, hb, d).state.rollback() = u.rollback() {
+    match d {
+        Err(_) => refl,
+        Ok(o) => match o {
+            None => refl,
+            Some(v) => {
+                let w = u.link_value(a, b, r, v, ha, hb);
+                AnnotatedUnionFind::ext(w.rollback(), u.rollback(), u.forest.rollback_union(a, b, r, ha, hb, pos),
+                    u.values.rollback_set(w.forest.current().root(a), v, { rewrite u.aligned().depth; pos }))
+            },
+        },
+    }
+}
+
+theorem AnnotatedUnionFind::rollback_union<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, pos: 0 < u.depth()):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb).state.rollback() = u.rollback() {
+    u.rollback_finish(a, b, r, ha, hb, u.decision(a, b, ha, hb, m), pos)
+}
+
+// Count annotation undo entries separately from rank, parent and tree
+// updates. This bound is independent of class size and the policy's cost.
+theorem AnnotatedUnionFind::success_trail_len<J, V, E>(self u: AnnotatedUnionFind<J, V>, a, b: Nat, r: J,
+    m: ClassMerge<V, E>, ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, diff: ¬u.forest.Equiv(a, b),
+    v: V, accept: m.combine(u.value(a, hx := ha), u.value(b, hx := hb)) = Ok(v), pos: 0 < u.depth()):
+    u.try_union(a, b, r, policy := m, ha := ha, hb := hb).state.values.trail_len() = u.values.trail_len() + 1 {
+    rewrite u.success(a, b, r, m, ha, hb, diff, v, accept);
+    let f = u.forest.union(a, b, r, ha := ha, hb := hb);
+    u.values.trail_len_set_in_bounds(f.current().root(a), v,
+        { rewrite u.aligned().live; UnionFind::find_lt(f.as_union_find(), a, ha) },
+        { rewrite u.aligned().depth; pos })
+}
+
+instance<J, V> Len<AnnotatedUnionFind<J, V>> { len := AnnotatedUnionFind::len }
+instance<J, V> HasKey<AnnotatedUnionFind<J, V>, Nat> { Has := λ u i => i < u.len() }
+instance<J, V> SeqRead<AnnotatedUnionFind<J, V>, V> {
+    len := AnnotatedUnionFind::len,
+    seq_at := λ u i h => u.value(i, hx := h),
+}
+
+register def annotated_uf_get_rules: GrindRule = grind_rule(name_of(AnnotatedUnionFind::get), Rewrite, [
+    name_of(AnnotatedUnionFind::get_oob),
+    name_of(AnnotatedUnionFind::get_value),
+]);

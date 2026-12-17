@@ -1468,3 +1468,92 @@ the `RingEq` requests (refused and proved) cost less than a fifth of the
   carrier (`BitVec`, through `CommRingOfInt`); a pair there is looked at and
   not asked.
 
+
+## 18. Disjunctions of equalities
+
+Use [`cdcl_cc`](../../lib/std/tactic/cdcl_grind.hthr) for disjunctions
+of equations over uninterpreted functions. It works for abstract types
+without a decision procedure for equality.
+
+```
+import logic;
+import cdcl_grind for tactics;
+
+theorem image<A, B>(f: A → B, a, b, c: A, h: a = b ∨ a = c):
+    f(a) = f(c) ∨ f(a) = f(b) { by cdcl_cc() }
+```
+
+It reads Grind's term graph once. Each occurrence of an equality gets a
+separate SAT variable so that its eventual proof can refer to the correct
+branch binder. Equality and disequality hypotheses become units. Each
+nested disjunction of equalities gives one positive clause. Deny each
+goal alternative separately, or open a disequality goal as a temporary
+equality assumption. A contradiction among hypotheses closes any goal.
+
+[`CCProblem::solve`](../../lib/std/tactic/cc_sat.hthr) runs watched
+propagation, first-UIP learning and incremental congruence closure.
+The checked refutation yields Horn lemmas, each a proof of an equality
+from the positive premises named by a DAG. Replay splits only input
+disjunctions used by those premises, fires applicable lemmas and
+constructs the selected goal alternative or applies a disequality.
+An intermediate head may enable another lemma. The kernel checks
+ordinary disjunction elimination, constructor applications and equality
+proofs. No excluded middle or double-negation elimination is required.
+
+Replay tracks the missing premises of each learned lemma separately
+in each branch. It fires a ready goal or conflict before an intermediate
+lemma. When a split is needed, it ranks each pending disjunction by
+three counts, in order of priority.
+
+1. How many goal or conflict lemmas need just one of its leaves?
+2. How many lemmas in total need just one of its leaves?
+3. How many lemmas need any of its leaves?
+
+Ties keep the previous order. For example, given `c = x ∨ c = y`,
+`a = b ∨ a = c` and `a ≠ b`, the second disjunction can close one
+branch immediately. Only the `a = c` branch needs the first disjunction
+to prove `f(a) = f(x) ∨ f(a) = f(y)`. The choice is made again after
+each new fact. This is a replay heuristic and leaves SAT decisions alone.
+
+With at least eight relevant input disjunctions and twelve theory rules,
+replay builds a persistent occurrence index. Smaller problems scan the
+rules directly. This [cutoff is empirical](../../perf/bench/cdcl-replay.md#pending-premise-index).
+The proof DAG builder records each given at most once, so a rule appears
+once in each bucket for its missing premises. Each leaf occurrence
+records its ancestor forks. A fork is identified
+by the first occurrence in its right subtree, so repeated snapshot
+nodes remain distinct. A rule contributes one hit per fork even when
+several missing premises lie below it. Supplying a proof updates only
+its producers and waiters. Removing a premise may lose hits along its
+path and promote the last remaining premise along a different path.
+Ready rules keep certificate order within each priority.
+
+Before expanding a case, replay tries to prove its first equality in
+every alternative. For example, given `b = c`, both sides of
+`a = b ∨ a = c` yield `a = b`. The tactic uses symmetry and at most
+one known equality at each endpoint. It binds the result of `or_elim`
+once and continues with that occurrence's SAT variable. Nested cases
+can join even if the outer case must keep both branches.
+
+When the alternatives differ, replay discards lemmas that require
+an unselected occurrence unless another lemma can derive it. Both
+schedulers test for producers in the parent state, so pruning a producer
+does not cause further pruning during the same split. If a leaf
+immediately closes its branch, only the closing certificate is needed.
+Replay looks for derived equalities present in the remaining DAGs
+on **both** sides. It tries to reconstruct each one from the
+proofs already available **before** the split. Both branches can use
+the resulting local proof in either direction. A proof that needs a
+branch assumption can be shared under that assumption at a later split.
+The [replay tests](../../lib/_tests/std/tactic/cdcl_replay_tests.hthr)
+check the number of case eliminations and bindings in the returned term.
+
+The tactic ignores unsupported hypotheses, including an entire
+disjunction if any leaf is outside this fragment. A model concerns only
+the encoded clauses. It need not falsify the original theorem. The
+default search budget is 4096 steps, adjustable with
+`by cdcl_cc(fuel := 8192)`. Proof reconstruction can still branch
+exponentially. The ordinary `grind` tactic keeps its existing behavior.
+
+See the [case tests](../../lib/_tests/std/tactic/cdcl_grind_tests.hthr)
+and [`XorEntry::picked_slot`](../../lib/std/data/xor_filter.hthr).
