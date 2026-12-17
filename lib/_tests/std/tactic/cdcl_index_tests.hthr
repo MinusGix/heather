@@ -11,6 +11,8 @@ import cc_dag;
 import cdcl_grind;
 import cdcl_index_sound;
 import cdcl_index_exclude;
+import cdcl_index_scores;
+import cdcl_index_schedule;
 
 fn rule(i: Nat, missing: List<Nat>, closes: Bool) → CGLemma {
     CGLemma(i, CCDag([]), missing, closes)
@@ -105,4 +107,50 @@ theorem replay_suffix(us: List<CGUpdate>):
         us.foldl(cg_update, CGScan(cg_supply(rules(), 4))).live() {
     cg_updates_agree(us, CGIndexed(start().supply(4)), cg_supply(rules(), 4),
         cg_rep_supply(start(), rules(), cg_rep_build(rules(), todo()), 4))
+}
+
+theorem duplicate_scores(): CGIndex::build(duplicates(), todo()).supply(2).score(other()) =
+    other().score(cg_supply(duplicates(), 2)) { refl }
+
+// Both inner() and other() use snapshot node 0. Their distinct right
+// boundaries (3 and 5) identify them even after a nested split.
+fn nested_pending() → List<CGCase> { [CGCase(inner(), Blank), CGCase(other(), Blank)] }
+
+theorem two_paths(t: CGTree, k: Nat, left: CGNumbered(other(), t, k, False),
+    right: CGNumbered(outer(), t, k, False)): CGForest(todo(), t, k) {
+    λ c m => match m {
+        Inl(first) => { rewrite first; left },
+        Inr(rest) => match rest {
+            Inl(second) => { rewrite second; right },
+            Inr(bad) => false_elim(bad),
+        },
+    }
+}
+
+theorem inner_path(): CGCovered(todo(), inner()) {
+    let other_ok: CGNumbered(other(), inner(), 3, False) = And(trivial, And(refl, refl));
+    let outer_ok: CGNumbered(outer(), inner(), 3, False) =
+        And(trivial, And(refl, And(And(refl, refl), And(refl, refl))));
+    cg_numbered_covered(todo(), inner(), 3, refl, two_paths(inner(), 3, other_ok, outer_ok),
+        CGCase(outer(), Blank), Inr(Inl(refl)), Inr(Inr(Inl(refl))))
+}
+
+theorem other_path(): CGCovered(todo(), other()) {
+    let other_ok: CGNumbered(other(), other(), 5, False) = And(And(refl, refl), And(refl, refl));
+    let outer_ok: CGNumbered(outer(), other(), 5, False) =
+        And(trivial, And(refl, And(trivial, And(refl, refl))));
+    cg_numbered_covered(todo(), other(), 5, refl, two_paths(other(), 5, other_ok, outer_ok),
+        CGCase(other(), Blank), Inl(refl), Inl(refl))
+}
+
+theorem nested_choices(rs: List<CGLemma>, us: List<CGUpdate>):
+    CGSameChoices(us.foldl(cg_update, CGIndexed(CGIndex::build(rs, todo()))),
+        us.foldl(cg_update, CGScan(rs)), nested_pending()) {
+    cg_index_choices(rs, todo(), us, nested_pending(), λ c m => match m {
+        Inl(first) => { rewrite first; inner_path() },
+        Inr(rest) => match rest {
+            Inl(second) => { rewrite second; other_path() },
+            Inr(bad) => false_elim(bad),
+        },
+    })
 }

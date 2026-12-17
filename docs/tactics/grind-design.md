@@ -1543,11 +1543,14 @@ does not cause further pruning during the same split. The
 shows that any sequence of supplies and exclusions yields the same
 live lemmas in the same order as the scan. Horn derivations survive
 when supplies come from the available facts and exclusions avoid them.
-The theorem leaves score and ready-rule selection to separate checks.
+The [choice proof](../../lib/std/tactic/cdcl_index_schedule.hthr)
+also covers ready-rule priority, the closing-leaf shortcut and stable
+case ordering. For scored forks it requires that the occurrence paths
+identify exactly their descendants. Repeated missing premises are
+allowed. Only the first wake can promote a newly sole premise.
 
 If a leaf immediately closes its branch, replay needs only the closing
-certificate.
-Replay looks for derived equalities present in the remaining DAGs
+certificate. Replay looks for derived equalities present in the remaining DAGs
 on **both** sides. It tries to reconstruct each one from the
 proofs already available **before** the split. Both branches can use
 the resulting local proof in either direction. A proof that needs a

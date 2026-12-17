@@ -1,0 +1,211 @@
+// A finite condition on the input forest suffices for score lookup.
+// A fork's key is the first occurrence in its right subtree. Snapshot
+// node ids may repeat. Only leaf occurrence ids determine membership.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import cdcl_grind;
+import cdcl_index_paths;
+import cdcl_index_scores;
+import cdcl_index_exclude;
+import cdcl_index_choice;
+import cdcl_index_finish;
+
+// Along each root-to-leaf path the chosen boundary belongs to t alone.
+// Reaching a leaf inside t must agree with having crossed that boundary.
+fn CGBoundary(x, t: CGTree, b, hit: Bool) → Type {
+    match hit { False => True, True => x = t ∧ b = False }
+}
+
+fn CGNumbered(x, t: CGTree, k: Nat, inside: Bool) → Type {
+    match x {
+        CGLeaf(i) => t.contains(i) = inside,
+        CGFork(n, l, r) => {
+            let hit = cg_keyed(CGFork(n, l, r), k);
+            CGBoundary(CGFork(n, l, r), t, inside, hit) ∧
+            CGNumbered(l, t, k, hit || inside) ∧ CGNumbered(r, t, k, hit || inside)
+        },
+    }
+}
+
+fn CGSubtree(x, t: CGTree) → Type {
+    match x {
+        CGLeaf(_) => x = t,
+        CGFork(_, l, r) => x = t ∨ CGSubtree(l, t) ∨ CGSubtree(r, t),
+    }
+}
+
+theorem cg_subtree_miss(x, t: CGTree, i: Nat): CGSubtree(x, t) → x.contains(i) = False → t.contains(i) = False {
+    match x {
+        CGLeaf(_) => λ eq miss => trans(sym(cong_fn(λ y => y.contains(i), eq)), miss),
+        CGFork(_, l, r) => λ sub miss => match sub {
+            Inl(eq) => trans(sym(cong_fn(λ y => y.contains(i), eq)), miss),
+            Inr(child) => {
+                let both = l.contains(i).or_false_parts(r.contains(i), miss);
+                match child {
+                    Inl(h) => cg_subtree_miss(l, t, i, h, both.left),
+                    Inr(h) => cg_subtree_miss(r, t, i, h, both.right),
+                }
+            },
+        },
+    }
+}
+
+theorem cg_extend_route(a: List<CGTree>, t: CGTree, k: Nat, x: CGTree, b: Bool,
+    h: CGRoute(a, t, k, b)):
+    CGBoundary(x, t, b, cg_keyed(x, k)) →
+    CGRoute(Cons(x, a), t, k, cg_keyed(x, k) || b) {
+    let result = λ (v: Bool) => match v as λ _ => Type {
+        True => x = t ∧ (v || b) = True ∧ CGRoute(a, t, k, False),
+        False => CGRoute(a, t, k, v || b),
+    };
+    let go: ((v: Bool) → CGBoundary(x, t, b, v) → result(v)) = λ v => match v {
+        False => λ _ => h,
+        True => λ hit => And(hit.left, And(refl, rewrite(hit.right, in := h))),
+    };
+    go(cg_keyed(x, k))
+}
+
+fn CGPathAt(m: NatMap<List<CGTree>>, i: Nat, t: CGTree, k: Nat) → Type {
+    CGRoute(m.get(i).unwrap_or([]), t, k, t.contains(i))
+}
+
+theorem cg_tree_paths(x, t: CGTree, k: Nat, b: Bool, a: List<CGTree>, m: NatMap<List<CGTree>>, i: Nat,
+    path: CGRoute(a, t, k, b)):
+    CGNumbered(x, t, k, b) → CGPathAt(x.paths(a, m), i, t, k) ∨
+        (x.contains(i) = False ∧ x.paths(a, m).get(i) = m.get(i)) {
+    match x {
+        CGLeaf(j) => λ leaf => match eq: i.same(j) {
+            True => {
+                let same = i.same_sound(j, eq);
+                let get: (m.set(j, a).get(i) = Some(a)) = { rewrite same; nat_map_get_set_same(m, j, a) };
+                let bit = trans(cong_fn(CGTree::contains(t), same), leaf);
+                let ok: CGRoute(m.set(j, a).get(i).unwrap_or([]), t, k, t.contains(i)) = {
+                    rewrite get;
+                    rewrite bit;
+                    path
+                };
+                Inl(ok)
+            },
+            False => Inr(And(eq, nat_map_get_set_other(m, j, a, i, λ g => i.ne_of_same(j, eq, sym(g))))),
+        },
+        CGFork(n, l, r) => λ num => {
+            let fork = CGFork(n, l, r);
+            let anc = Cons(fork, a);
+            let left = l.paths(anc, m);
+            let next = cg_keyed(fork, k) || b;
+            let ext = cg_extend_route(a, t, k, fork, b, path, num.left);
+            match cg_tree_paths(r, t, k, next, anc, left, i, ext, num.right.right) {
+                Inl(h) => Inl(h),
+                Inr(rmiss) => match cg_tree_paths(l, t, k, next, anc, m, i, ext, num.right.left) {
+                    Inl(h) => Inl(rewrite(sym(rmiss.right), in := h)),
+                    Inr(lmiss) => Inr(And(l.contains(i).or_false_of(r.contains(i), lmiss.left, rmiss.left),
+                        trans(rmiss.right, lmiss.right))),
+                },
+            }
+        },
+    }
+}
+
+fn cg_paths_step(m: NatMap<List<CGTree>>, c: CGCase) → NatMap<List<CGTree>> { c.tree.paths([], m) }
+
+fn CGForest(todo: List<CGCase>, t: CGTree, k: Nat) → Type {
+    (c: CGCase) → Mem(c, todo) → CGNumbered(c.tree, t, k, False)
+}
+
+theorem cg_forest_paths(todo: List<CGCase>, t: CGTree, k, i: Nat, m: NatMap<List<CGTree>>):
+    CGForest(todo, t, k) → CGPathAt(todo.foldl(cg_paths_step, m), i, t, k) ∨
+        (((c: CGCase) → Mem(c, todo) → c.tree.contains(i) = False) ∧
+            todo.foldl(cg_paths_step, m).get(i) = m.get(i)) {
+    match todo {
+        Nil => λ _ => Inr(And(λ _ bad => false_elim(bad), refl)),
+        Cons(c, rest) => λ forest => {
+            let next = cg_paths_step(m, c);
+            match cg_forest_paths(rest, t, k, i, next, λ y h => forest(y, Inr(h))) {
+                Inl(ok) => Inl(ok),
+                Inr(miss) => match cg_tree_paths(c.tree, t, k, False, [], m, i, refl, forest(c, Inl(refl))) {
+                    Inl(ok) => Inl(rewrite(sym(miss.right), in := ok)),
+                    Inr(skip) => Inr(And(λ x hx => match hx {
+                        Inl(eq) => { rewrite eq; skip.left },
+                        Inr(h) => miss.left(x, h),
+                    }, trans(miss.right, skip.right))),
+                },
+            }
+        },
+    }
+}
+
+theorem cg_numbered_covered(todo: List<CGCase>, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    forest: CGForest(todo, t, k), c: CGCase, mem: Mem(c, todo), sub: CGSubtree(c.tree, t)): CGCovered(todo, t) {
+    Exists(k, And(key, λ i => match cg_forest_paths(todo, t, k, i, MEmpty, forest) {
+        Inl(ok) => ok,
+        Inr(miss) => {
+            let empty = cg_subtree_miss(c.tree, t, i, sub, miss.left(c, mem));
+            let init: CGRoute(MEmpty<List<CGTree>>().get(i).unwrap_or([]), t, k, t.contains(i)) = empty;
+            rewrite(sym(miss.right), in := init)
+        },
+    }))
+}
+
+// No score lookup takes place for an empty queue, a singleton, or
+// the immediate installation of a chosen leaf. Otherwise all pending
+// cases must be forks covered by the original occurrence index.
+fn CGPending(todo, pending: List<CGCase>) → Type {
+    match pending {
+        Cons(c, Cons(_, _)) => match c.tree {
+            CGLeaf(_) => True,
+            CGFork(_, _, _) => (x: CGCase) → Mem(x, pending) → CGCovered(todo, x.tree),
+        },
+        _ => True,
+    }
+}
+
+fn CGSameChoices(a, b: CGAgenda, pending: List<CGCase>) → Type {
+    a.ready() = b.ready() ∧ a.schedule(pending) = b.schedule(pending) ∧
+        ((chosen, sibling: CGTree) → a.branch(chosen, sibling).live() = b.branch(chosen, sibling).live())
+}
+
+theorem cg_pending_agrees(todo, pending: List<CGCase>, a, b: CGAgenda):
+    (((x: CGCase) → Mem(x, pending) → CGCovered(todo, x.tree)) → a.schedule(pending) = b.schedule(pending)) →
+    CGPending(todo, pending) → a.schedule(pending) = b.schedule(pending) {
+    let f = λ (t: CGTree) => cg_observed_score(t, a);
+    let g = λ (t: CGTree) => cg_observed_score(t, b);
+    let same = λ (xs: List<CGCase>) (eq: cg_schedule_by(xs, f) = cg_schedule_by(xs, g)) =>
+        trans(cg_schedule_by_score(a, xs), trans(eq, sym(cg_schedule_by_score(b, xs))));
+    match pending {
+        Nil => λ _ _ => same([], refl),
+        Cons(c, rest) => match rest {
+            Nil => λ _ _ => same([c], refl),
+            Cons(d, more) => match c {
+                CGCase(t, pf) => match t {
+                    CGLeaf(i) => λ _ _ => same(Cons(CGCase(CGLeaf(i), pf), Cons(d, more)), refl),
+                    CGFork(_, _, _) => λ forks covered => forks(covered),
+                },
+            },
+        },
+    }
+}
+
+theorem cg_index_choices(rs: List<CGLemma>, todo: List<CGCase>, us: List<CGUpdate>,
+    pending: List<CGCase>, ok: CGPending(todo, pending)):
+    CGSameChoices(us.foldl(cg_update, CGIndexed(CGIndex::build(rs, todo))), us.foldl(cg_update, CGScan(rs)), pending) {
+    let a = us.foldl(cg_update, CGIndexed(CGIndex::build(rs, todo)));
+    let b = us.foldl(cg_update, CGScan(rs));
+    And(cg_ready_agrees(rs, todo, us), And(cg_pending_agrees(todo, pending, a, b,
+        cg_schedule_agrees(rs, todo, us, pending), ok), cg_branch_agrees(rs, todo, us)))
+}
+
+theorem cg_agenda_choices(rs: List<CGLemma>, todo: List<CGCase>, us: List<CGUpdate>,
+    pending: List<CGCase>, ok: CGPending(todo, pending)):
+    CGSameChoices(us.foldl(cg_update, cg_agenda(rs, todo)), us.foldl(cg_update, CGScan(rs)), pending) {
+    let select: ((use: Bool) → CGSameChoices(us.foldl(cg_update,
+            if use { CGIndexed(CGIndex::build(rs, todo)) } else { CGScan(rs) }),
+        us.foldl(cg_update, CGScan(rs)), pending)) = λ use => match use {
+            False => And(refl, And(refl, λ _ _ => refl)),
+            True => cg_index_choices(rs, todo, us, pending, ok),
+        };
+    select((8: Nat).leb(todo.len()) && (12: Nat).leb(rs.len()))
+}

@@ -763,15 +763,49 @@ the production scheduler's updates when every supplied id is a seed
 and each excluded tree avoids those seeds. The list equality itself
 needs no assumptions about availability.
 
+## Milestone 17 · Scheduler choices and tie-breaking
+
+After any sequence of supplies and exclusions, the [choice
+theorems](../../lib/std/tactic/cdcl_index_schedule.hthr) compare
+forced indexing (`cg_index_choices`) and the production cutoff
+(`cg_agenda_choices`) with the reference scan. They cover three
+observations of the actual agenda.
+
+* [Ready rules](../../lib/std/tactic/cdcl_index_choice.hthr) prefer
+  closing certificates and then the smallest original id. The
+  [activation invariant](../../lib/std/tactic/cdcl_index_ready.hthr)
+  allows repeated ids, stale entries and out-of-order wakes.
+* The [closing-leaf shortcut](../../lib/std/tactic/cdcl_index_finish.hthr)
+  walks a bucket in descending id order. Its last eligible hit is the
+  scan's first eligible rule. The resulting branch has the same ordered
+  list of live certificates for any chosen tree and sibling.
+* [Cached scores](../../lib/std/tactic/cdcl_index_scores.hthr) equal
+  the sums over live slots. Removing a row subtracts its contribution
+  from a total that contains it. [Waking a row](../../lib/std/tactic/cdcl_index_delta.hthr)
+  accounts separately for lost hits and promotion of a last premise.
+  The entire reordered queue agrees, including the order of tied cases.
+
+The score theorem requires [ancestor paths](../../lib/std/tactic/cdcl_index_paths.hthr)
+to contain the fork's boundary exactly once for its descendants and
+never for other leaves. `cg_numbered_covered` derives this from a finite
+check on the original trees and a subtree witness. The [nested example](../../lib/_tests/std/tactic/cdcl_index_tests.hthr)
+uses two forks with the same snapshot node and proves agreement for
+arbitrary rule lists and update sequences. An empty queue, a singleton
+and a leading leaf require no score premise.
+
+The proof exposed a repeated-premise bug. Supplying 2 to a rule waiting
+on `[2, 2, 4]` promotes 4 once. Its second bucket visit used to promote
+4 again. Replay now checks that the premise still belongs to the row
+before updating the scores of a nonempty remainder.
+
 ## Next milestones
 
-### 17 · Prove the scheduler's choices agree
+### 18 · Derive the numbering condition from the snapshot reader
 
-Prove that ready ids and the closing-leaf shortcut select the first
-eligible rule in certificate order. Relate the incremental fork scores
-to the scan for disjoint leaf occurrences and duplicate-free supports.
-These choices still have differential tests. Equality of the updated
-rule lists alone does not establish equality of the cached scores.
+Show that `cg_read` assigns disjoint, consecutive occurrence intervals
+to siblings. Carry those bounds through input collection, relevance
+filtering and exposing subtrees so every comparison in `cg_replay`
+has the required path coverage.
 
 ## Specialization and cost
 

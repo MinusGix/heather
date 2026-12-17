@@ -202,17 +202,6 @@ theorem cg_retire_write(): CGWrite(CGIndex::retire, cg_drop) {
     }
 }
 
-// Expose the missing-list argument so both cases of the score update
-// reduce. The call below must agree definitionally with CGIndex::wake.
-fn cg_wake_at(q: CGIndex, i, id: Nat, e: CGLemma, ids: List<Nat>) → CGIndex {
-    let reduced = e with { missing = ids };
-    let next = q with { rows = q.rows.update(id, λ _ => Some(reduced)) };
-    match ids {
-        Nil => (next with { ready_ids = Cons(id, q.ready_ids) }).charge(e, False),
-        _ => next.reduce(i, reduced),
-    }
-}
-
 theorem cg_wake_at_fields(q: CGIndex, i, id: Nat, e: CGLemma, ids: List<Nat>):
     cg_wake_at(q, i, id, e, ids).rows = q.rows.update(id, λ _ => Some(e with { missing = ids })) ∧
     cg_wake_at(q, i, id, e, ids).producers = q.producers ∧ cg_wake_at(q, i, id, e, ids).waiting = q.waiting {

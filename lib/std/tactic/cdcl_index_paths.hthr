@@ -1,0 +1,238 @@
+// For one fork, its key must occur on exactly the paths of its
+// descendant leaves, once per path and always naming this fork.
+// This is a property of case numbering, independent of the rule log.
+import logic;
+import nat;
+import bool;
+import list;
+import option;
+import nat_map;
+import cdcl_grind;
+
+fn cg_keyed(t: CGTree, k: Nat) → Bool {
+    match t { CGLeaf(_) => False, CGFork(_, _, r) => k.same(r.first()) }
+}
+
+fn CGRoute(ts: List<CGTree>, t: CGTree, k: Nat, hit: Bool) → Type {
+    match ts {
+        Nil => hit = False,
+        Cons(x, rest) => match cg_keyed(x, k) {
+            True => x = t ∧ hit = True ∧ CGRoute(rest, t, k, False),
+            False => CGRoute(rest, t, k, hit),
+        },
+    }
+}
+
+fn CGPaths(paths: NatMap<List<CGTree>>, t: CGTree, k: Nat) → Type {
+    (i: Nat) → CGRoute(paths.get(i).unwrap_or([]), t, k, t.contains(i))
+}
+
+// Observe only key k during a traversal. Other keys may change freely.
+theorem cg_route_effect<A, B>(ts: List<CGTree>, t: CGTree, k: Nat, hit: Bool, a: A,
+    step: A → CGTree → A, see: A → B, change: B → B,
+    here: (s: A) → see(step(s, t)) = change(see(s)),
+    away: (s: A) → (x: CGTree) → cg_keyed(x, k) = False → see(step(s, x)) = see(s)):
+    CGRoute(ts, t, k, hit) → see(ts.foldl(step, a)) = (if hit { change(see(a)) } else { see(a) }) {
+    match ts {
+        Nil => λ h => { rewrite h; refl },
+        Cons(x, rest) => match eq: cg_keyed(x, k) {
+            True => λ h => {
+                let ⟨same, yes, tail⟩ = h;
+                let ih = cg_route_effect(rest, t, k, False, step(a, x), step, see, change, here, away, tail);
+                rewrite yes;
+                trans(ih, trans(cong_fn(λ y => see(step(a, y)), same), here(a)))
+            },
+            False => λ h => {
+                let ih = cg_route_effect(rest, t, k, hit, step(a, x), step, see, change, here, away, h);
+                trans(ih, cong(away(a, x, eq)))
+            },
+        },
+    }
+}
+
+fn cg_insert_key(ks: List<Nat>, x: CGTree) → List<Nat> {
+    match x {
+        CGLeaf(_) => ks,
+        CGFork(_, _, r) => {
+            let k = r.first();
+            if ks.member(k, Nat::same) { ks } else { Cons(k, ks) }
+        },
+    }
+}
+
+fn cg_collect(paths: NatMap<List<CGTree>>, ks: List<Nat>, i: Nat) → List<Nat> {
+    paths.get(i).unwrap_or([]).foldl(cg_insert_key, ks)
+}
+
+theorem cg_insert_member(ks: List<Nat>, x: CGTree, k: Nat):
+    cg_insert_key(ks, x).member(k, Nat::same) = (cg_keyed(x, k) || ks.member(k, Nat::same)) {
+    match x {
+        CGLeaf(_) => refl,
+        CGFork(_, _, r) => match present: ks.member(r.first(), Nat::same) {
+            False => refl,
+            True => match eq: k.same(r.first()) {
+                False => refl,
+                True => trans(cong(k.same_sound(r.first(), eq)), present),
+            },
+        },
+    }
+}
+
+theorem cg_collect_key(paths: NatMap<List<CGTree>>, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    ok: CGPaths(paths, t, k), ks: List<Nat>, i: Nat):
+    cg_collect(paths, ks, i).member(k, Nat::same) = (t.contains(i) || ks.member(k, Nat::same)) {
+    let see = λ (ls: List<Nat>) => ls.member(k, Nat::same);
+    cg_route_effect(paths.get(i).unwrap_or([]), t, k, t.contains(i), ks, cg_insert_key, see, λ _ => True,
+        λ s => trans(cg_insert_member(s, t, k), cong_fn(λ b => b || see(s), key)),
+        λ s x eq => trans(cg_insert_member(s, x, k), cong_fn(λ b => b || see(s), eq)), ok(i))
+}
+
+fn cg_hit(t: CGTree, ids: List<Nat>) → Bool { ids.any_bit(λ i => t.contains(i)) }
+
+theorem cg_collect_all(paths: NatMap<List<CGTree>>, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    ok: CGPaths(paths, t, k), ids, ks: List<Nat>):
+    ids.foldl(cg_collect(paths), ks).member(k, Nat::same) = (cg_hit(t, ids) || ks.member(k, Nat::same)) {
+    match ids {
+        Nil => refl,
+        Cons(i, rest) => {
+            let ih = cg_collect_all(paths, t, k, key, ok, rest, cg_collect(paths, ks, i));
+            let m = ks.member(k, Nat::same);
+            let b = cg_hit(t, rest);
+            let step = cong_fn(λ v => b || v, cg_collect_key(paths, t, k, key, ok, ks, i));
+            trans(ih, trans(step, trans(sym(b.or_assoc(t.contains(i), m)), cong(b.or_comm(t.contains(i))))))
+        },
+    }
+}
+
+theorem cg_insert_distinct(ts: List<CGTree>, ks: List<Nat>, h: ks.NoDup()):
+    ts.foldl(cg_insert_key, ks).NoDup() {
+    match ts {
+        Nil => h,
+        Cons(t, rest) => {
+            let keep: cg_insert_key(ks, t).NoDup() = match t {
+                CGLeaf(_) => h,
+                CGFork(_, _, r) => match eq: ks.member(r.first(), Nat::same) {
+                    True => h,
+                    False => And((List::member_false_iff(Nat::same, Nat::same_reflects, ks, r.first())).mp(eq), h),
+                },
+            };
+            cg_insert_distinct(rest, cg_insert_key(ks, t), keep)
+        },
+    }
+}
+
+theorem cg_collect_distinct(paths: NatMap<List<CGTree>>, ids, ks: List<Nat>, h: ks.NoDup()):
+    ids.foldl(cg_collect(paths), ks).NoDup() {
+    match ids {
+        Nil => h,
+        Cons(i, rest) => cg_collect_distinct(paths, rest, cg_collect(paths, ks, i),
+            cg_insert_distinct(paths.get(i).unwrap_or([]), ks, h)),
+    }
+}
+
+fn cg_zero() → CGScore { CGScore(0, 0, 0) }
+fn cg_value(m: NatMap<CGScore>, k: Nat) → CGScore { m.get(k).unwrap_or(cg_zero()) }
+fn cg_plus(a, b: CGScore) → CGScore { CGScore(a.closes + b.closes, a.enables + b.enables, a.hits + b.hits) }
+fn cg_minus(a, b: CGScore) → CGScore { CGScore(a.closes - b.closes, a.enables - b.enables, a.hits - b.hits) }
+
+fn cg_units(e: CGLemma) → CGScore {
+    let one = match e.missing { Cons(_, Nil) => True, _ => False };
+    CGScore(Nat::of_bit(one && e.closes), Nat::of_bit(one), 1)
+}
+
+fn cg_weight(t: CGTree, e: CGLemma) → CGScore {
+    if cg_hit(t, e.missing) { cg_units(e) } else { cg_zero() }
+}
+
+theorem cg_cancel(a, b: CGScore): cg_minus(cg_plus(a, b), b) = a {
+    match a {
+        CGScore(x, y, z) => {
+            let same: (CGScore(x + b.closes - b.closes, y + b.enables - b.enables, z + b.hits - b.hits) =
+                CGScore(x, y, z)) = {
+                rewrite x.add_sub_cancel(b.closes);
+                rewrite y.add_sub_cancel(b.enables);
+                rewrite z.add_sub_cancel(b.hits);
+                refl
+            };
+            same
+        },
+    }
+}
+
+theorem cg_plus_zero(a: CGScore): cg_plus(a, cg_zero()) = a { match a { CGScore(_, _, _) => refl } }
+
+fn cg_change(e: CGLemma, add: Bool, s: CGScore) → CGScore {
+    if add { cg_plus(s, cg_units(e)) } else { cg_minus(s, cg_units(e)) }
+}
+
+fn cg_bump(f: CGScore → CGScore, m: NatMap<CGScore>, j: Nat) → NatMap<CGScore> {
+    m.set(j, f(cg_value(m, j)))
+}
+
+theorem cg_value_here(m: NatMap<CGScore>, k: Nat, s: CGScore): cg_value(m.set(k, s), k) = s {
+    cong_fn(λ (o: Option<CGScore>) => o.unwrap_or(cg_zero()), nat_map_get_set_same(m, k, s))
+}
+
+theorem cg_value_away(m: NatMap<CGScore>, k, j: Nat, s: CGScore, ne: k.same(j) = False):
+    cg_value(m.set(j, s), k) = cg_value(m, k) {
+    cong(nat_map_get_set_other(m, j, s, k, λ e => k.ne_of_same(j, ne, sym(e))))
+}
+
+theorem cg_bumps(ks: List<Nat>, k: Nat, f: CGScore → CGScore, m: NatMap<CGScore>):
+    ks.NoDup() → cg_value(ks.foldl(cg_bump(f), m), k) =
+        (if ks.member(k, Nat::same) { f(cg_value(m, k)) } else { cg_value(m, k) }) {
+    match ks {
+        Nil => λ _ => refl,
+        Cons(j, rest) => λ ok => {
+            let ih = cg_bumps(rest, k, f, cg_bump(f, m, j), ok.right);
+            let fresh = (List::member_false_iff(Nat::same, Nat::same_reflects, rest, j)).mpr(ok.left);
+            let apply = λ (s: CGScore) => if rest.member(k, Nat::same) { f(s) } else { s };
+            match hit: k.same(j) {
+                True => {
+                    let eq = k.same_sound(j, hit);
+                    let step: (cg_value(cg_bump(f, m, j), k) = f(cg_value(m, k))) = {
+                        rewrite eq;
+                        cg_value_here(m, j, f(cg_value(m, j)))
+                    };
+                    let miss = trans(cong_fn(λ i => rest.member(i, Nat::same), eq), fresh);
+                    let same = λ (b: Bool) => if b { f(f(cg_value(m, k))) } else { f(cg_value(m, k)) };
+                    trans(ih, trans(cong_fn(apply, step), cong_fn(same, miss)))
+                },
+                False => trans(ih, cong_fn(apply, cg_value_away(m, k, j, f(cg_value(m, j)), hit))),
+            }
+        },
+    }
+}
+
+theorem cg_charge_value(q: CGIndex, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    paths: CGPaths(q.paths, t, k), e: CGLemma, add: Bool):
+    cg_value(q.charge(e, add).scores, k) = (if cg_hit(t, e.missing) {
+        cg_change(e, add, cg_value(q.scores, k))
+    } else { cg_value(q.scores, k) }) {
+    let unique = cg_collect_distinct(q.paths, e.missing, [], trivial);
+    let has = trans(cg_collect_all(q.paths, t, k, key, paths, e.missing, []), cg_hit(t, e.missing).or_false_r());
+    let apply = λ (b: Bool) => if b { cg_change(e, add, cg_value(q.scores, k)) } else { cg_value(q.scores, k) };
+    trans(cg_bumps(q.keys(e.missing), k, cg_change(e, add), q.scores, unique), cong_fn(apply, has))
+}
+
+theorem cg_charge_add(q: CGIndex, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    paths: CGPaths(q.paths, t, k), e: CGLemma):
+    cg_value(q.charge(e, True).scores, k) = cg_plus(cg_value(q.scores, k), cg_weight(t, e)) {
+    let step: ((b: Bool) → (if b { cg_change(e, True, cg_value(q.scores, k)) } else { cg_value(q.scores, k) }) =
+        cg_plus(cg_value(q.scores, k), if b { cg_units(e) } else { cg_zero() })) =
+        λ b => match b { True => refl, False => sym(cg_plus_zero(cg_value(q.scores, k))) };
+    trans(cg_charge_value(q, t, k, key, paths, e, True), step(cg_hit(t, e.missing)))
+}
+
+theorem cg_charge_remove(q: CGIndex, t: CGTree, k: Nat, key: cg_keyed(t, k) = True,
+    paths: CGPaths(q.paths, t, k), e: CGLemma, base: CGScore,
+    old: cg_value(q.scores, k) = cg_plus(base, cg_weight(t, e))):
+    cg_value(q.charge(e, False).scores, k) = base {
+    let step: ((b: Bool) → cg_value(q.scores, k) = cg_plus(base, if b { cg_units(e) } else { cg_zero() }) →
+        (if b { cg_change(e, False, cg_value(q.scores, k)) } else { cg_value(q.scores, k) }) = base) =
+        λ b => match b {
+            True => λ h => trans(cong_fn(cg_change(e, False), h), cg_cancel(base, cg_units(e))),
+            False => λ h => trans(h, cg_plus_zero(base)),
+        };
+    trans(cg_charge_value(q, t, k, key, paths, e, False), step(cg_hit(t, e.missing), old))
+}
