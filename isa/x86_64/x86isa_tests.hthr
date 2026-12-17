@@ -1,15 +1,19 @@
 // Probes of the x86-64 platform layer (x86isa_step, x86isa_encode,
-// x86isa_alu, x86isa_run): the encoder against bytes an assembler gives,
-// and a client's view of a two-instruction block.
+// x86isa_alu, x86isa_mem, x86isa_mov, x86isa_run): the encoders against
+// bytes an assembler gives, and a client's view of a block, between
+// registers and through a frame slot.
 import logic;
 import bitvec;
+import bv_decide;
 import list;
 import x86isa;
 import x86isa_step;
 import x86isa_encode;
 import x86isa_regs;
+import x86isa_mem;
 import x86isa_run;
 import x86isa_alu;
+import x86isa_mov;
 
 // The encoder's bytes are GNU as's: `add %rbx,%rax`, `sub %r9,%r12`,
 // `cmp %r15,%rsp`, `test %rdi,%r8`.
@@ -43,7 +47,8 @@ theorem two_adds_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86R
          X86CodeAt(ops, t.perms, t.mem, x86_block_bytes(two_adds(ops)), s.rip))))
 {
     let block = two_adds(ops);
-    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_rr64_straight(ops, 0, 1), known⟩⟩, code);
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_rr64_straight(ops, 0, 1), known⟩⟩,
+        ⟨refl, ⟨refl, known⟩⟩, code);
     let first = x86_add_rr64_after(ops, 3, 0, 3, s);
     Exists(x86_block_after(cpu, u, block, k, s),
         ⟨ran.left,
@@ -79,11 +84,130 @@ theorem add_then_adjust_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, law
          t.rip = s.rip.add(7)))
 {
     let block = add_then_adjust(ops);
-    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_ri8_straight(ops, 0, 0xF8), known⟩⟩, code);
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_ri8_straight(ops, 0, 0xF8), known⟩⟩,
+        ⟨refl, ⟨refl, known⟩⟩, code);
     let first = x86_add_rr64_after(ops, 3, 0, 3, s);
     Exists(x86_block_after(cpu, u, block, k, s),
         ⟨ran.left,
          ⟨trans(x86_add64_dest(ops, laws, 4, 0, (0xF8: BitVec(8)).sign_extend(56), first),
               cong_fn(λ (x: BitVec(64)) => x.add(0xFFFFFFFFFFFFFFF8), x86_add_rr64_dest(ops, laws, 3, 0, 3, s))),
           ran.right.left⟩⟩)
+}
+
+// The frame-slot forms: `mov %rax,0x8(%rsp)`, `mov 0x8(%rsp),%rcx`,
+// `mov %r12,0x10(%rsp)`, `mov -0x8(%rsp),%r15`.
+theorem encodes_spill_rax(): x86_encode_store_rsp8(0, 8) = [0x48, 0x89, 0x44, 0x24, 0x08] { refl }
+theorem encodes_reload_rcx(): x86_encode_load_rsp8(1, 8) = [0x48, 0x8B, 0x4C, 0x24, 0x08] { refl }
+theorem encodes_spill_r12(): x86_encode_store_rsp8(12, 0x10) = [0x4C, 0x89, 0x64, 0x24, 0x10] { refl }
+theorem encodes_reload_r15(): x86_encode_load_rsp8(15, 0xF8) = [0x4C, 0x8B, 0x7C, 0x24, 0xF8] { refl }
+
+// With a 32-bit displacement: `mov %rax,0x1000(%rsp)`, `mov 0x1000(%rsp),%r9`.
+theorem encodes_spill_far(): x86_encode_store_rsp32(0, 0x1000) = [0x48, 0x89, 0x84, 0x24, 0x00, 0x10, 0x00, 0x00] { refl }
+theorem encodes_reload_far_r9(): x86_encode_load_rsp32(9, 0x1000) = [0x4C, 0x8B, 0x8C, 0x24, 0x00, 0x10, 0x00, 0x00] { refl }
+
+fn spill_add_reload<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
+    [x86_store_rsp8(ops, 0, 8), x86_add_rr64(ops, 0, 3), x86_load_rsp8(ops, 1, 8)]
+}
+
+// A spill, an instruction that overwrites the spilled register, and the
+// reload: `mov [rsp + 8], rax; add rax, rbx; mov rcx, [rsp + 8]`. All the
+// block asks of the state is that the model lets the slot be written (which
+// is also leave to read it). Then, on any storage with the register and
+// byte laws: three steps, no fault, RCX holds what RAX held, RAX the sum,
+// RIP is thirteen bytes on, and the code is still there although memory
+// changed.
+theorem spill_add_reload_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, regs: X86RegLaws<A, B, C, D, E>(ops), mem: X86MemLaws<A, B, C, D, E>(ops),
+    cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat, s: SqX86Machine<A, B, C, D, E>,
+    code: X86CodeAt(ops, s.perms, s.mem, [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x4C, 0x24, 0x08], s.rip),
+    writable: sq_access_ok(ops, SqWrite, 8, s, sq_read_reg(ops, s, 4).add(8)) = True):
+    Exists<SqX86Machine<A, B, C, D, E>>(λ t =>
+        x86_run(ops, cpu, u, k, 3, s) = SqNext(t) ∧
+        (sq_read_reg(ops, t, 1) = sq_read_reg(ops, s, 0) ∧
+        (sq_read_reg(ops, t, 0) = sq_read_reg(ops, s, 0).add(sq_read_reg(ops, s, 3)) ∧
+        (t.rip = s.rip.add(13) ∧
+         X86CodeAt(ops, t.perms, t.mem, [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x4C, 0x24, 0x08], s.rip)))))
+{
+    let block = spill_add_reload(ops);
+    let slot = sq_read_reg(ops, s, 4).add(8);
+    let spilled = x86_store64_after(ops, 5, slot, sq_read_reg(ops, s, 0), s);
+    let added = x86_add_rr64_after(ops, 3, 0, 3, spilled);
+    let straight: X86BlockStraight(ops, block) =
+        ⟨x86_store_rsp8_straight(ops, mem, 0, 8), ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_load_rsp8_straight(ops, 1, 8), known⟩⟩⟩;
+    // RSP is where it was: the store wrote no register, the ADD wrote RAX.
+    let rsp_same: (sq_read_reg(ops, added, 4) = sq_read_reg(ops, s, 4)) = x86_add_rr64_other(ops, regs, 3, 0, 3, 4, spilled, refl);
+    let readable: (sq_access_ok(ops, SqRead, 8, added, sq_read_reg(ops, added, 4).add(8)) = True) =
+        trans(cong_fn(λ (rsp: BitVec(64)) => sq_access_ok(ops, SqRead, 8, added, rsp.add(8)), rsp_same), x86_writable_readable(ops, s, 8, slot, writable));
+    let needs: X86BlockNeeds(cpu, u, block, k, s) = ⟨writable, ⟨refl, ⟨readable, known⟩⟩⟩;
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, straight, needs, code);
+    // The reload reads the slot the spill wrote: same address, same memory.
+    let reloaded: (x86_word_at(ops, added, sq_read_reg(ops, added, 4).add(8)) = sq_read_reg(ops, s, 0)) =
+        trans(cong_fn(λ (rsp: BitVec(64)) => x86_word_at(ops, added, rsp.add(8)), rsp_same),
+            trans(x86_word_at_mem(ops, spilled, added, refl, slot), x86_store64_word(ops, mem, 5, slot, sq_read_reg(ops, s, 0), s)));
+    Exists(x86_block_after(cpu, u, block, k, s),
+        ⟨ran.left,
+         ⟨trans(x86_load64_dest(ops, regs, 5, 1, sq_read_reg(ops, added, 4).add(8), added), reloaded),
+          ⟨trans(x86_load64_other(ops, regs, 5, 1, 0, sq_read_reg(ops, added, 4).add(8), added, refl), x86_add_rr64_dest(ops, regs, 3, 0, 3, spilled)),
+           ⟨ran.right.left, x86_block_keeps_code(ops, cpu, u, block, k, s, straight, needs,
+                [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x4C, 0x24, 0x08], s.rip, code)⟩⟩⟩⟩)
+}
+
+// ---------------------------------------------------------------------------
+// Two slots of one frame.
+
+fn swap_through_frame<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
+    [x86_store_rsp8(ops, 0, 8), x86_store_rsp8(ops, 3, 16), x86_load_rsp8(ops, 0, 16), x86_load_rsp8(ops, 3, 8)]
+}
+
+// The slots at displacements 8 and 16 share no byte, wherever RSP points.
+theorem frame_16_8_apart(): X86WordsApart(16, 8) { ⟨by bv_decide(), by bv_decide()⟩ }
+
+// RAX and RBX exchanged through two frame slots:
+// `mov [rsp + 8], rax; mov [rsp + 16], rbx; mov rax, [rsp + 16];
+// mov rbx, [rsp + 8]`. The second store must not disturb the first slot,
+// which is what the displacements being eight apart gives; the state is
+// asked only that the model lets both slots be written.
+theorem swap_through_frame_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, regs: X86RegLaws<A, B, C, D, E>(ops), mem: X86MemLaws<A, B, C, D, E>(ops),
+    cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat, s: SqX86Machine<A, B, C, D, E>,
+    code: X86CodeAt(ops, s.perms, s.mem, [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8B, 0x44, 0x24, 0x10, 0x48, 0x8B, 0x5C, 0x24, 0x08], s.rip),
+    first: sq_access_ok(ops, SqWrite, 8, s, sq_read_reg(ops, s, 4).add(8)) = True,
+    second: sq_access_ok(ops, SqWrite, 8, s, sq_read_reg(ops, s, 4).add(16)) = True):
+    Exists<SqX86Machine<A, B, C, D, E>>(λ t =>
+        x86_run(ops, cpu, u, k, 4, s) = SqNext(t) ∧
+        (sq_read_reg(ops, t, 0) = sq_read_reg(ops, s, 3) ∧
+        (sq_read_reg(ops, t, 3) = sq_read_reg(ops, s, 0) ∧
+        (t.rip = s.rip.add(20) ∧
+         X86CodeAt(ops, t.perms, t.mem, [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8B, 0x44, 0x24, 0x10, 0x48, 0x8B, 0x5C, 0x24, 0x08], s.rip)))))
+{
+    let block = swap_through_frame(ops);
+    let rsp = sq_read_reg(ops, s, 4);
+    let low = rsp.add(8);
+    let high = rsp.add(16);
+    let s1 = x86_store64_after(ops, 5, low, sq_read_reg(ops, s, 0), s);
+    let s2 = x86_store64_after(ops, 5, high, sq_read_reg(ops, s, 3), s1);
+    let s3 = x86_load64_after(ops, 5, 0, high, s2);
+    let straight: X86BlockStraight(ops, block) =
+        ⟨x86_store_rsp8_straight(ops, mem, 0, 8),
+         ⟨x86_store_rsp8_straight(ops, mem, 3, 16), ⟨x86_load_rsp8_straight(ops, 0, 16), ⟨x86_load_rsp8_straight(ops, 3, 8), known⟩⟩⟩⟩;
+    // RSP is where it was: the stores wrote no register, the first load RAX.
+    let rsp_same: (sq_read_reg(ops, s3, 4) = rsp) = x86_load64_other(ops, regs, 5, 0, 4, high, s2, refl);
+    let high_readable: (sq_access_ok(ops, SqRead, 8, s2, high) = True) = x86_writable_readable(ops, s, 8, high, second);
+    let low_readable: (sq_access_ok(ops, SqRead, 8, s3, sq_read_reg(ops, s3, 4).add(8)) = True) =
+        trans(cong_fn(λ (r: BitVec(64)) => sq_access_ok(ops, SqRead, 8, s3, r.add(8)), rsp_same), x86_writable_readable(ops, s, 8, low, first));
+    let needs: X86BlockNeeds(cpu, u, block, k, s) = ⟨first, ⟨second, ⟨high_readable, ⟨low_readable, known⟩⟩⟩⟩;
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, straight, needs, code);
+    // RAX is the word the second store put in the high slot.
+    let rax_now: (sq_read_reg(ops, s3, 0) = sq_read_reg(ops, s, 3)) =
+        trans(x86_load64_dest(ops, regs, 5, 0, high, s2), x86_store64_word(ops, mem, 5, high, sq_read_reg(ops, s, 3), s1));
+    // The low slot still holds what the first store put there: the first
+    // load wrote no memory, and the second store wrote the other slot.
+    let low_kept: (x86_word_at(ops, s3, sq_read_reg(ops, s3, 4).add(8)) = sq_read_reg(ops, s, 0)) =
+        trans(cong_fn(λ (r: BitVec(64)) => x86_word_at(ops, s3, r.add(8)), rsp_same),
+            trans(x86_word_at_mem(ops, s2, s3, refl, low),
+                trans(x86_store64_other(ops, mem, 5, high, low, sq_read_reg(ops, s, 3), s1, x86_slots_apart(rsp, 16, 8, frame_16_8_apart())),
+                    x86_store64_word(ops, mem, 5, low, sq_read_reg(ops, s, 0), s))));
+    Exists(x86_block_after(cpu, u, block, k, s),
+        ⟨ran.left,
+         ⟨trans(x86_load64_other(ops, regs, 5, 3, 0, sq_read_reg(ops, s3, 4).add(8), s3, refl), rax_now),
+          ⟨trans(x86_load64_dest(ops, regs, 5, 3, sq_read_reg(ops, s3, 4).add(8), s3), low_kept),
+           ⟨ran.right.left, x86_block_keeps_code(ops, cpu, u, block, k, s, straight, needs, [0x48, 0x89, 0x44, 0x24, 0x08, 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x8B, 0x44, 0x24, 0x10, 0x48, 0x8B, 0x5C, 0x24, 0x08], s.rip, code)⟩⟩⟩⟩)
 }

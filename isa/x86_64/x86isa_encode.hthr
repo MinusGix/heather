@@ -175,3 +175,127 @@ theorem x86_add_ri32_decodes(d: BitVec(4), imm: BitVec(32), behind: List<BitVec(
             trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), sq_imm_value(4, sq_le_word(bytes))), 7), x86_le32_taken(imm, behind)),
                 cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), v), 7), x86_imm32_value(imm)))))
 }
+
+// ---------------------------------------------------------------------------
+// `mov [rsp + disp8], r64` (REX.W 89 /r) and `mov r64, [rsp + disp8]`
+// (REX.W 8B /r): a word of a frame slot stored and loaded. ModRM mod 01 says
+// a byte displacement follows and r/m 100 a SIB byte; SIB 0x24 is RSP as
+// the base and no index.
+
+// The operand the decoder makes of it: base register 4, no index, the
+// displacement sign-extended to 64 bits.
+fn x86_rsp_slot(disp: BitVec(8)) → SqRm { SqRmMem(SqMem(Some(4), None, 0, disp.sign_extend(56))) }
+
+// The decoder's displacement, in its own word (`sresize`), is that.
+theorem x86_disp8_value(disp: BitVec(8)): disp.sresize(64) = disp.sign_extend(56) { by bv_decide() }
+
+fn x86_encode_rsp8(opcode: BitVec(8), r: BitVec(4), disp: BitVec(8)) → List<BitVec(8)> {
+    [x86_rex(True, r.bit_at(3), False, False), opcode, x86_byte(False, True, r.bit_at(2), r.bit_at(1), r.bit_at(0), True, False, False), 0x24, disp]
+}
+
+fn x86_encode_store_rsp8(r: BitVec(4), disp: BitVec(8)) → List<BitVec(8)> { x86_encode_rsp8(0x89, r, disp) }
+
+fn x86_encode_load_rsp8(d: BitVec(4), disp: BitVec(8)) → List<BitVec(8)> { x86_encode_rsp8(0x8B, d, disp) }
+
+theorem x86_store_rsp8_length(r: BitVec(4), disp: BitVec(8)): x86_encode_store_rsp8(r, disp).len() = 5 { refl }
+
+theorem x86_load_rsp8_length(d: BitVec(4), disp: BitVec(8)): x86_encode_load_rsp8(d, disp).len() = 5 { refl }
+
+// On bits, the displacement a variable.
+theorem x86_store_rsp8_bits(r3, r2, r1, r0: Bool, disp: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, r3, False, False), Cons(0x89, Cons(x86_byte(False, True, r2, r1, r0, True, False, False), Cons(0x24, Cons(disp, behind))))))
+    = SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, disp.sresize(64))), SqRmReg(sq_reg_num(r3, x86_field_bits(r2, r1, r0)))), 5)
+{
+    match r3 { _ => refl }
+}
+
+theorem x86_load_rsp8_bits(d3, d2, d1, d0: Bool, disp: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, d3, False, False), Cons(0x8B, Cons(x86_byte(False, True, d2, d1, d0, True, False, False), Cons(0x24, Cons(disp, behind))))))
+    = SqDecodedC(SqMov(SqS64, SqRmReg(sq_reg_num(d3, x86_field_bits(d2, d1, d0))), SqRmMem(SqMem(Some(4), None, 0, disp.sresize(64)))), 5)
+{
+    match d3 { _ => refl }
+}
+
+// The encoders' bytes, followed by anything, decode to MOV between the
+// register and the slot.
+theorem x86_store_rsp8_decodes(r: BitVec(4), disp: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_store_rsp8(r, disp).append(behind)) = SqDecodedC(SqMov(SqS64, x86_rsp_slot(disp), SqRmReg(r)), 5)
+{
+    trans(x86_store_rsp8_bits(r.bit_at(3), r.bit_at(2), r.bit_at(1), r.bit_at(0), disp, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, disp.sresize(64))), SqRmReg(x)), 5), x86_reg_num_of(r)),
+            cong_fn(λ (off: BitVec(64)) => SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, off)), SqRmReg(r)), 5), x86_disp8_value(disp))))
+}
+
+theorem x86_load_rsp8_decodes(d: BitVec(4), disp: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_load_rsp8(d, disp).append(behind)) = SqDecodedC(SqMov(SqS64, SqRmReg(d), x86_rsp_slot(disp)), 5)
+{
+    trans(x86_load_rsp8_bits(d.bit_at(3), d.bit_at(2), d.bit_at(1), d.bit_at(0), disp, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqMov(SqS64, SqRmReg(x), SqRmMem(SqMem(Some(4), None, 0, disp.sresize(64)))), 5), x86_reg_num_of(d)),
+            cong_fn(λ (off: BitVec(64)) => SqDecodedC(SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(4), None, 0, off))), 5), x86_disp8_value(disp))))
+}
+
+// ---------------------------------------------------------------------------
+// The same with a 32-bit displacement, `[rsp + disp32]` (ModRM mod 10): a
+// slot past a byte's reach.
+
+fn x86_rsp_slot_far(disp: BitVec(32)) → SqRm { SqRmMem(SqMem(Some(4), None, 0, disp.sign_extend(32))) }
+
+fn x86_encode_rsp32(opcode: BitVec(8), r: BitVec(4), disp: BitVec(32)) → List<BitVec(8)> {
+    Cons(x86_rex(True, r.bit_at(3), False, False), Cons(opcode,
+        Cons(x86_byte(True, False, r.bit_at(2), r.bit_at(1), r.bit_at(0), True, False, False), Cons(0x24, x86_le32(disp)))))
+}
+
+fn x86_encode_store_rsp32(r: BitVec(4), disp: BitVec(32)) → List<BitVec(8)> { x86_encode_rsp32(0x89, r, disp) }
+
+fn x86_encode_load_rsp32(d: BitVec(4), disp: BitVec(32)) → List<BitVec(8)> { x86_encode_rsp32(0x8B, d, disp) }
+
+theorem x86_store_rsp32_length(r: BitVec(4), disp: BitVec(32)): x86_encode_store_rsp32(r, disp).len() = 8 { refl }
+
+theorem x86_load_rsp32_length(d: BitVec(4), disp: BitVec(32)): x86_encode_load_rsp32(d, disp).len() = 8 { refl }
+
+// The decoder reads the displacement as it reads a 32-bit immediate.
+theorem x86_store_rsp32_bits(r3, r2, r1, r0: Bool, b0, b1, b2, b3: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, r3, False, False), Cons(0x89, Cons(x86_byte(True, False, r2, r1, r0, True, False, False), Cons(0x24,
+        Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))))))))
+    = SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))).take(4))))),
+        SqRmReg(sq_reg_num(r3, x86_field_bits(r2, r1, r0)))), 8)
+{
+    match r3 { _ => refl }
+}
+
+theorem x86_load_rsp32_bits(d3, d2, d1, d0: Bool, b0, b1, b2, b3: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, d3, False, False), Cons(0x8B, Cons(x86_byte(True, False, d2, d1, d0, True, False, False), Cons(0x24,
+        Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))))))))
+    = SqDecodedC(SqMov(SqS64, SqRmReg(sq_reg_num(d3, x86_field_bits(d2, d1, d0))),
+        SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))).take(4)))))), 8)
+{
+    match d3 { _ => refl }
+}
+
+theorem x86_store_rsp32_decodes(r: BitVec(4), disp: BitVec(32), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_store_rsp32(r, disp).append(behind)) = SqDecodedC(SqMov(SqS64, x86_rsp_slot_far(disp), SqRmReg(r)), 8)
+{
+    let b0 = disp.take_low(8, 24);
+    let b1 = disp.drop_low(8, 24).take_low(8, 16);
+    let b2 = disp.drop_low(8, 24).drop_low(8, 16).take_low(8, 8);
+    let b3 = disp.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8);
+    let stream = Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))));
+    trans(x86_store_rsp32_bits(r.bit_at(3), r.bit_at(2), r.bit_at(1), r.bit_at(0), b0, b1, b2, b3, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(stream.take(4))))), SqRmReg(x)), 8), x86_reg_num_of(r)),
+            trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(bytes)))), SqRmReg(r)), 8), x86_le32_taken(disp, behind)),
+                cong_fn(λ (off: BitVec(64)) => SqDecodedC(SqMov(SqS64, SqRmMem(SqMem(Some(4), None, 0, off)), SqRmReg(r)), 8), x86_imm32_value(disp)))))
+}
+
+theorem x86_load_rsp32_decodes(d: BitVec(4), disp: BitVec(32), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_load_rsp32(d, disp).append(behind)) = SqDecodedC(SqMov(SqS64, SqRmReg(d), x86_rsp_slot_far(disp)), 8)
+{
+    let b0 = disp.take_low(8, 24);
+    let b1 = disp.drop_low(8, 24).take_low(8, 16);
+    let b2 = disp.drop_low(8, 24).drop_low(8, 16).take_low(8, 8);
+    let b3 = disp.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8);
+    let stream = Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))));
+    trans(x86_load_rsp32_bits(d.bit_at(3), d.bit_at(2), d.bit_at(1), d.bit_at(0), b0, b1, b2, b3, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqMov(SqS64, SqRmReg(x), SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(stream.take(4)))))), 8), x86_reg_num_of(d)),
+            trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(bytes))))), 8), x86_le32_taken(disp, behind)),
+                cong_fn(λ (off: BitVec(64)) => SqDecodedC(SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(4), None, 0, off))), 8), x86_imm32_value(disp)))))
+}

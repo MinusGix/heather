@@ -1,0 +1,196 @@
+// MOV of a 64-bit word between a register and memory in the generated
+// x86-64 model, and the frame-slot forms a compiler emits
+// (issues/isa-model-platform-assumption.md).
+//
+// A load faults unless the eight bytes may be read, a store unless they may
+// be written; that check is the model's (`sq_access_ok`), and it is all
+// either rule asks. With it, the executor's equation (x86isa_exec) becomes:
+// the load writes the word at the address into the register, the store
+// writes the register's eight bytes at the address, and RIP moves on. No
+// flag changes and nothing reads the oracle.
+import logic;
+import bool;
+import bitvec;
+import bitvec_ring;
+import list;
+import x86isa;
+import x86isa_encode;
+import x86isa_regs;
+import x86isa_mem;
+import x86isa_run;
+
+// The address of `[base + off]`: the model adds a zero for the index that
+// is not there.
+theorem x86_base_address<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, len: Nat, base: BitVec(4), off: BitVec(64)):
+    sq_address_of(ops, s, len, SqMem(Some(base), None, 0, off)) = sq_read_reg(ops, s, base).add(off)
+{
+    cong_fn(λ (w: BitVec(64)) => w.add(off), BitVec::add_zero(64, sq_read_reg(ops, s, base)))
+}
+
+// ---------------------------------------------------------------------------
+// The load: `mov d, [a]`.
+
+// The state after: the word at `a` in `d`, RIP past the instruction.
+fn x86_load64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d: BitVec(4), a: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let t = sq_write_reg(ops, d, x86_word_at(ops, s, a), s);
+    (t with { rip = t.rip.add(BitVec::ofNat(len)) })
+}
+
+// The executor's arm at an address, and at an address with the access
+// check's answer.
+fn x86_mov_load_at<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, a: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    match sq_load(ops, 8, a, s) { None => SqFault(SqLoad), Some(v) => sq_next_rip(len, sq_write_operand(ops, SqS64, s, len, SqRmReg(d), v)) }
+}
+fn x86_mov_load_if<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, a: BitVec(64), ok: Bool) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let loaded: Option<BitVec(64)> = (if ok { Some(x86_word_at(ops, s, a)) } else { None }: Option<BitVec(64)>);
+    match loaded { None => SqFault(SqLoad), Some(v) => sq_next_rip(len, sq_write_operand(ops, SqS64, s, len, SqRmReg(d), v)) }
+}
+
+// The rule: where the word may be read, the load does not fault.
+theorem x86_exec_load64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, d, base: BitVec(4), off: BitVec(64),
+    readable: sq_access_ok(ops, SqRead, 8, s, sq_read_reg(ops, s, base).add(off)) = True):
+    sq_execute_with(ops, cpu, u, SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(base), None, 0, off))), len, s)
+    = SqNext(x86_load64_after(ops, len, d, sq_read_reg(ops, s, base).add(off), s))
+{
+    trans(cong_fn(λ (a: BitVec(64)) => x86_mov_load_at(ops, len, d, s, a), x86_base_address(ops, s, len, base, off)),
+        cong_fn(λ (ok: Bool) => x86_mov_load_if(ops, len, d, s, sq_read_reg(ops, s, base).add(off), ok), readable))
+}
+
+// ---------------------------------------------------------------------------
+// The store: `mov [a], r`.
+
+// The state after: the word `v` written at `a`, RIP past the instruction.
+// Registers, flags and permissions are `s`'s by computation.
+fn x86_store64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, a, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let t = x86_word_written(ops, a, v, s);
+    (t with { rip = t.rip.add(BitVec::ofNat(len)) })
+}
+
+fn x86_mov_store_if<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, s: SqX86Machine<A, B, C, D, E>, a, v: BitVec(64), ok: Bool) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let stored: SqX86Result<SqX86Machine<A, B, C, D, E>> =
+        (if ok { SqNext(x86_word_written(ops, a, v, s)) } else { SqFault(SqStore) }: SqX86Result<SqX86Machine<A, B, C, D, E>>);
+    sq_next_rip(len, stored)
+}
+fn x86_mov_store_at<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, s: SqX86Machine<A, B, C, D, E>, v, a: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    x86_mov_store_if(ops, len, s, a, v, sq_access_ok(ops, SqWrite, 8, s, a))
+}
+
+// The rule: where the word may be written, the store does not fault.
+theorem x86_exec_store64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, r, base: BitVec(4), off: BitVec(64),
+    writable: sq_access_ok(ops, SqWrite, 8, s, sq_read_reg(ops, s, base).add(off)) = True):
+    sq_execute_with(ops, cpu, u, SqMov(SqS64, SqRmMem(SqMem(Some(base), None, 0, off)), SqRmReg(r)), len, s)
+    = SqNext(x86_store64_after(ops, len, sq_read_reg(ops, s, base).add(off), sq_read_reg(ops, s, r), s))
+{
+    let a = sq_read_reg(ops, s, base).add(off);
+    let v = sq_read_reg(ops, s, r);
+    trans(cong_fn(λ (x: BitVec(64)) => x86_mov_store_at(ops, len, s, v.band(sq_size_mask(SqS64)), x), x86_base_address(ops, s, len, base, off)),
+        trans(cong_fn(λ (x: BitVec(64)) => x86_mov_store_at(ops, len, s, x, a), x86_mask64(v)),
+            cong_fn(λ (ok: Bool) => x86_mov_store_if(ops, len, s, a, v, ok), writable)))
+}
+
+// ---------------------------------------------------------------------------
+// A frame slot: `[rsp + disp8]`, and `[rsp + disp32]` past a byte's reach.
+
+// Its address in a state.
+fn x86_rsp_slot_address<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, disp: BitVec(8)) → BitVec(64) {
+    sq_read_reg(ops, s, 4).add(disp.sign_extend(56))
+}
+
+// `mov d, [rsp + disp8]` and `mov [rsp + disp8], r` as instructions of a
+// straight block (x86isa_run). What each needs is the model's access check
+// on the slot.
+fn x86_load_rsp8<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), disp: BitVec(8)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMov(SqS64, SqRmReg(d), x86_rsp_slot(disp)), x86_encode_load_rsp8(d, disp),
+        λ s => sq_access_ok(ops, SqRead, 8, s, x86_rsp_slot_address(ops, s, disp)),
+        λ cpu u s => x86_load64_after(ops, 5, d, x86_rsp_slot_address(ops, s, disp), s))
+}
+
+fn x86_store_rsp8<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, r: BitVec(4), disp: BitVec(8)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMov(SqS64, x86_rsp_slot(disp), SqRmReg(r)), x86_encode_store_rsp8(r, disp),
+        λ s => sq_access_ok(ops, SqWrite, 8, s, x86_rsp_slot_address(ops, s, disp)),
+        λ cpu u s => x86_store64_after(ops, 5, x86_rsp_slot_address(ops, s, disp), sq_read_reg(ops, s, r), s))
+}
+
+theorem x86_load_rsp8_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), disp: BitVec(8)): X86Straight<A, B, C, D, E>(ops, x86_load_rsp8(ops, d, disp)) {
+    X86Straight(10, refl, λ behind => x86_load_rsp8_decodes(d, disp, behind),
+        λ cpu u s readable => x86_exec_load64(ops, cpu, u, 5, s, d, 4, disp.sign_extend(56), readable),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// The store changes memory, and the code stays: the byte store's laws and
+// the model's permission rule (x86isa_mem).
+theorem x86_store_rsp8_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), r: BitVec(4), disp: BitVec(8)):
+    X86Straight<A, B, C, D, E>(ops, x86_store_rsp8(ops, r, disp))
+{
+    X86Straight(10, refl, λ behind => x86_store_rsp8_decodes(r, disp, behind),
+        λ cpu u s writable => x86_exec_store64(ops, cpu, u, 5, s, r, 4, disp.sign_extend(56), writable),
+        λ cpu u s writable code c here =>
+            x86_code_kept_by_word(ops, laws, x86_rsp_slot_address(ops, s, disp), sq_read_reg(ops, s, r), s, writable, code, c, here),
+        λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// The same slot forms with a 32-bit displacement, eight bytes each.
+fn x86_rsp_far_address<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, disp: BitVec(32)) → BitVec(64) {
+    sq_read_reg(ops, s, 4).add(disp.sign_extend(32))
+}
+
+fn x86_load_rsp32<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), disp: BitVec(32)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMov(SqS64, SqRmReg(d), x86_rsp_slot_far(disp)), x86_encode_load_rsp32(d, disp),
+        λ s => sq_access_ok(ops, SqRead, 8, s, x86_rsp_far_address(ops, s, disp)),
+        λ cpu u s => x86_load64_after(ops, 8, d, x86_rsp_far_address(ops, s, disp), s))
+}
+
+fn x86_store_rsp32<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, r: BitVec(4), disp: BitVec(32)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMov(SqS64, x86_rsp_slot_far(disp), SqRmReg(r)), x86_encode_store_rsp32(r, disp),
+        λ s => sq_access_ok(ops, SqWrite, 8, s, x86_rsp_far_address(ops, s, disp)),
+        λ cpu u s => x86_store64_after(ops, 8, x86_rsp_far_address(ops, s, disp), sq_read_reg(ops, s, r), s))
+}
+
+theorem x86_load_rsp32_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), disp: BitVec(32)): X86Straight<A, B, C, D, E>(ops, x86_load_rsp32(ops, d, disp)) {
+    X86Straight(7, refl, λ behind => x86_load_rsp32_decodes(d, disp, behind),
+        λ cpu u s readable => x86_exec_load64(ops, cpu, u, 8, s, d, 4, disp.sign_extend(32), readable),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+theorem x86_store_rsp32_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), r: BitVec(4), disp: BitVec(32)):
+    X86Straight<A, B, C, D, E>(ops, x86_store_rsp32(ops, r, disp))
+{
+    X86Straight(7, refl, λ behind => x86_store_rsp32_decodes(r, disp, behind),
+        λ cpu u s writable => x86_exec_store64(ops, cpu, u, 8, s, r, 4, disp.sign_extend(32), writable),
+        λ cpu u s writable code c here =>
+            x86_code_kept_by_word(ops, laws, x86_rsp_far_address(ops, s, disp), sq_read_reg(ops, s, r), s, writable, code, c, here),
+        λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// ---------------------------------------------------------------------------
+// Reading the state back.
+
+// After a load: the destination holds the word, every other register what
+// it held (memory is `s`'s by computation).
+theorem x86_load64_dest<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), len: Nat, d: BitVec(4), a: BitVec(64), s: SqX86Machine<A, B, C, D, E>):
+    sq_read_reg(ops, x86_load64_after(ops, len, d, a, s), d) = x86_word_at(ops, s, a)
+{
+    laws.same(s.regs, d, x86_word_at(ops, s, a))
+}
+
+theorem x86_load64_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), len: Nat, d, q: BitVec(4), a: BitVec(64), s: SqX86Machine<A, B, C, D, E>,
+    differs: q.eq_bit(d) = False):
+    sq_read_reg(ops, x86_load64_after(ops, len, d, a, s), q) = sq_read_reg(ops, s, q)
+{
+    laws.other(s.regs, d, q, x86_word_at(ops, s, a), differs)
+}
+
+// After a store: the word is there (the registers are `s`'s by computation).
+theorem x86_store64_word<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), len: Nat, a, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>):
+    x86_word_at(ops, x86_store64_after(ops, len, a, v, s), a) = v
+{
+    trans(x86_word_at_mem(ops, x86_word_written(ops, a, v, s), x86_store64_after(ops, len, a, v, s), refl, a), x86_word_at_written(ops, laws, a, v, s))
+}
+
+// ...and a word that shares no byte with it is as it was.
+theorem x86_store64_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), len: Nat, a, b, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>,
+    apart: X86WordsApart(a, b)):
+    x86_word_at(ops, x86_store64_after(ops, len, a, v, s), b) = x86_word_at(ops, s, b)
+{
+    trans(x86_word_at_mem(ops, x86_word_written(ops, a, v, s), x86_store64_after(ops, len, a, v, s), refl, b), x86_word_at_other(ops, laws, a, b, v, s, apart))
+}

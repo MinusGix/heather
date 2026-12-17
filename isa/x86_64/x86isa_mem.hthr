@@ -1,0 +1,393 @@
+// Memory of the generated x86-64 model: what a store writes and what it
+// leaves alone (issues/isa-model-platform-assumption.md).
+//
+// The model reads and writes memory a byte at a time through its storage
+// record, behind a permission check on every byte. Four facts carry a
+// compiler proof across a store, and each is proved here from the model and
+// the two laws of a byte store:
+//
+//   - the model's permission rule makes "may be written" and "may be
+//     executed" exclude each other, so an allowed store is apart from every
+//     byte the fetch can read and leaves code where it was;
+//   - bytes written to distinct addresses read back;
+//   - eight addresses in a row are distinct, so a stored word reads back;
+//   - two words whose addresses differ by eight or more, either way round,
+//     share no byte, so a store to one leaves the other as it was. The
+//     condition is on the difference alone, so two slots of a frame are
+//     apart wherever the frame is.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_ring;
+import list;
+import bv_decide;
+import x86isa;
+import x86isa_step;
+
+// What a proof may assume of the byte store: a read after a write. The
+// model's functional store has both laws by computation.
+record X86MemLaws<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) {
+    same: (mem: C) → (a: BitVec(64)) → (b: BitVec(8)) → ((ops.get_byte)((((ops.put_byte)(a))(b))(mem)))(a) = b,
+    other: (mem: C) → (a, x: BitVec(64)) → (b: BitVec(8)) → x.eq_bit(a) = False →
+        ((ops.get_byte)((((ops.put_byte)(a))(b))(mem)))(x) = ((ops.get_byte)(mem))(x),
+}
+
+theorem x86_functional_mem_laws(): X86MemLaws<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>(sq_functional_storage) {
+    X86MemLaws(
+        λ mem a b => cong_fn(λ (t: Bool) => (if t { b } else { mem(a) }: BitVec(8)), BitVec::eq_bit_self(64, a)),
+        λ mem a x b differs => cong_fn(λ (t: Bool) => (if t { b } else { mem(x) }: BitVec(8)), differs))
+}
+
+// ---------------------------------------------------------------------------
+// Write access excludes execute access.
+
+theorem x86_wx_bits(r, w, x: Bool): (r && (w && !x)) = True → (r && (x && !w)) = False {
+    match r {
+        False => λ _ => refl,
+        True => match w {
+            False => λ h => absurd(h),
+            True => match x { False => λ _ => refl, True => λ _ => refl },
+        },
+    }
+}
+
+// The model's rule (`sq_allowed`): writing needs the page not executable,
+// executing needs it not writable.
+theorem x86_write_not_execute(p: SqPerm, writable: sq_allowed(SqWrite, p) = True): sq_allowed(SqExecute, p) = False {
+    x86_wx_bits(p.read, p.write, p.execute, writable)
+}
+
+// So a byte the fetch may read is not a byte a store may write.
+theorem x86_execute_apart_write<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, x, a: BitVec(64),
+    executable: sq_allowed(SqExecute, ((ops.get_perm)(perms))(x)) = True,
+    writable: sq_allowed(SqWrite, ((ops.get_perm)(perms))(a)) = True): x.eq_bit(a) = False
+{
+    BitVec::eq_bit_of_ne(64, x, a, λ same =>
+        absurd(trans(sym(executable), trans(cong_fn(λ (y: BitVec(64)) => sq_allowed(SqExecute, ((ops.get_perm)(perms))(y)), same),
+            x86_write_not_execute(((ops.get_perm)(perms))(a), writable)))))
+}
+
+// `x` is none of the `n` addresses from `a` up, as the model steps through
+// them (`a`, `a + 1`, …).
+fn X86Apart(x: BitVec(64), n: Nat) → BitVec(64) → Type {
+    match n { Zero => λ a => True, Succ(m) => λ a => x.eq_bit(a) = False ∧ X86Apart(x, m, a.add(1)) }
+}
+
+// An executable byte is apart from every range the model lets a store write.
+theorem x86_execute_apart<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, x: BitVec(64),
+    executable: sq_allowed(SqExecute, ((ops.get_perm)(s.perms))(x)) = True, n: Nat):
+    (a: BitVec(64)) → sq_access_ok(ops, SqWrite, n, s, a) = True → X86Apart(x, n, a)
+{
+    match n {
+        Zero => λ a _ => known,
+        Succ(m, ih) => λ a allowed => {
+            let parts = Bool::and_true_parts(sq_allowed(SqWrite, ((ops.get_perm)(s.perms))(a)), sq_access_ok(ops, SqWrite, m, s, a.add(1)), allowed);
+            ⟨x86_execute_apart_write(ops, s.perms, x, a, executable, parts.left), ih(a.add(1), parts.right)⟩
+        },
+    }
+}
+
+// What may be written may be read: the model's write access asks for read
+// access too. A slot a function may spill to, it may reload from.
+theorem x86_write_read(p: SqPerm, writable: sq_allowed(SqWrite, p) = True): sq_allowed(SqRead, p) = True {
+    Bool::and_true_parts(p.read, p.write && !p.execute, writable).left
+}
+
+theorem x86_writable_readable<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, n: Nat):
+    (a: BitVec(64)) → sq_access_ok(ops, SqWrite, n, s, a) = True → sq_access_ok(ops, SqRead, n, s, a) = True
+{
+    match n {
+        Zero => λ a _ => refl,
+        Succ(m, ih) => λ a allowed => {
+            let p = ((ops.get_perm)(s.perms))(a);
+            let parts = Bool::and_true_parts(sq_allowed(SqWrite, p), sq_access_ok(ops, SqWrite, m, s, a.add(1)), allowed);
+            Bool::and_true_of(sq_allowed(SqRead, p), sq_access_ok(ops, SqRead, m, s, a.add(1)), x86_write_read(p, parts.left), ih(a.add(1), parts.right))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a write of bytes leaves alone.
+
+// Every byte apart from the written ones is as it was.
+theorem x86_write_bytes_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), bytes: List<BitVec(8)>, x: BitVec(64)):
+    (a: BitVec(64)) → (s: SqX86Machine<A, B, C, D, E>) → X86Apart(x, bytes.len(), a) →
+    ((ops.get_byte)(sq_write_bytes(ops, bytes, a, s).mem))(x) = ((ops.get_byte)(s.mem))(x)
+{
+    match bytes {
+        Nil => λ a s _ => refl,
+        Cons(b, rest) => λ a s apart => {
+            let wrote: SqX86Machine<A, B, C, D, E> = (s with { mem = (((ops.put_byte)(a))(b))(s.mem) });
+            trans(x86_write_bytes_other(ops, laws, rest, x, a.add(1), wrote, apart.right), laws.other(s.mem, a, x, b, apart.left))
+        },
+    }
+}
+
+// The permissions are as they were (and so is every field but the memory,
+// by computation once the bytes are given).
+theorem x86_write_bytes_perms<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, bytes: List<BitVec(8)>):
+    (a: BitVec(64)) → (s: SqX86Machine<A, B, C, D, E>) → sq_write_bytes(ops, bytes, a, s).perms = s.perms
+{
+    match bytes {
+        Nil => λ a s => refl,
+        Cons(b, rest) => λ a s => {
+            let wrote: SqX86Machine<A, B, C, D, E> = (s with { mem = (((ops.put_byte)(a))(b))(s.mem) });
+            x86_write_bytes_perms(ops, rest, a.add(1), wrote)
+        },
+    }
+}
+
+// A store the model allows leaves code where it was: no assumption about
+// where the code and the data lie, only the model's own permission rule.
+theorem x86_code_kept_by_write<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), written: List<BitVec(8)>, a: BitVec(64),
+    s: SqX86Machine<A, B, C, D, E>, allowed: sq_access_ok(ops, SqWrite, written.len(), s, a) = True, code: List<BitVec(8)>):
+    (c: BitVec(64)) → X86CodeAt(ops, s.perms, s.mem, code, c) → X86CodeAt(ops, s.perms, sq_write_bytes(ops, written, a, s).mem, code, c)
+{
+    match code {
+        Nil => λ c _ => known,
+        Cons(_, rest) => λ c here =>
+            ⟨here.left,
+             ⟨trans(x86_write_bytes_other(ops, laws, written, c, a, s, x86_execute_apart(ops, s, c, here.left, written.len(), a, allowed)), here.right.left),
+              x86_code_kept_by_write(ops, laws, written, a, s, allowed, rest, c.add(1), here.right.right)⟩⟩,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A read sees the memory and nothing else of the state.
+
+theorem x86_read_bytes_mem<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s, t: SqX86Machine<A, B, C, D, E>, same: t.mem = s.mem, n: Nat):
+    (a: BitVec(64)) → sq_read_bytes(ops, n, t, a) = sq_read_bytes(ops, n, s, a)
+{
+    match n {
+        Zero => λ a => refl,
+        Succ(m, ih) => λ a =>
+            trans(cong_fn(λ (mem: C) => Cons(((ops.get_byte)(mem))(a), sq_read_bytes(ops, m, t, a.add(1))), same),
+                cong_fn(λ (rest: List<BitVec(8)>) => Cons(((ops.get_byte)(s.mem))(a), rest), ih(a.add(1)))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading back what was written.
+
+// The `n` addresses from `a` up are distinct: the range does not wrap onto
+// itself.
+fn X86Distinct(n: Nat) → BitVec(64) → Type {
+    match n { Zero => λ a => True, Succ(m) => λ a => X86Apart(a, m, a.add(1)) ∧ X86Distinct(m, a.add(1)) }
+}
+
+// Bytes written to distinct addresses read back.
+theorem x86_read_written<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), bytes: List<BitVec(8)>):
+    (a: BitVec(64)) → (s: SqX86Machine<A, B, C, D, E>) → X86Distinct(bytes.len(), a) →
+    sq_read_bytes(ops, bytes.len(), sq_write_bytes(ops, bytes, a, s), a) = bytes
+{
+    match bytes {
+        Nil => λ a s _ => refl,
+        Cons(b, rest) => λ a s distinct => {
+            let wrote: SqX86Machine<A, B, C, D, E> = (s with { mem = (((ops.put_byte)(a))(b))(s.mem) });
+            let after = sq_write_bytes(ops, rest, a.add(1), wrote);
+            let first: (((ops.get_byte)(after.mem))(a) = b) =
+                trans(x86_write_bytes_other(ops, laws, rest, a, a.add(1), wrote, distinct.left), laws.same(s.mem, a, b));
+            trans(cong_fn(λ (h: BitVec(8)) => Cons(h, sq_read_bytes(ops, rest.len(), after, a.add(1))), first),
+                cong_fn(λ (t: List<BitVec(8)>) => Cons(b, t), x86_read_written(ops, laws, rest, a.add(1), wrote, distinct.right)))
+        },
+    }
+}
+
+// An address is none of the seven after it.
+theorem x86_ahead1(y: BitVec(64)): y.eq_bit(y.add(1)) = False { by bv_decide() }
+theorem x86_ahead2(y: BitVec(64)): y.eq_bit(y.add(1).add(1)) = False { by bv_decide() }
+theorem x86_ahead3(y: BitVec(64)): y.eq_bit(y.add(1).add(1).add(1)) = False { by bv_decide() }
+theorem x86_ahead4(y: BitVec(64)): y.eq_bit(y.add(1).add(1).add(1).add(1)) = False { by bv_decide() }
+theorem x86_ahead5(y: BitVec(64)): y.eq_bit(y.add(1).add(1).add(1).add(1).add(1)) = False { by bv_decide() }
+theorem x86_ahead6(y: BitVec(64)): y.eq_bit(y.add(1).add(1).add(1).add(1).add(1).add(1)) = False { by bv_decide() }
+theorem x86_ahead7(y: BitVec(64)): y.eq_bit(y.add(1).add(1).add(1).add(1).add(1).add(1).add(1)) = False { by bv_decide() }
+
+// So the eight bytes of a word are at distinct addresses, wherever it is.
+theorem x86_word_distinct(a: BitVec(64)): X86Distinct(8, a) {
+    let a1 = a.add(1);
+    let a2 = a1.add(1);
+    let a3 = a2.add(1);
+    let a4 = a3.add(1);
+    let a5 = a4.add(1);
+    let a6 = a5.add(1);
+    ⟨⟨x86_ahead1(a), ⟨x86_ahead2(a), ⟨x86_ahead3(a), ⟨x86_ahead4(a), ⟨x86_ahead5(a), ⟨x86_ahead6(a), ⟨x86_ahead7(a), known⟩⟩⟩⟩⟩⟩⟩,
+     ⟨⟨x86_ahead1(a1), ⟨x86_ahead2(a1), ⟨x86_ahead3(a1), ⟨x86_ahead4(a1), ⟨x86_ahead5(a1), ⟨x86_ahead6(a1), known⟩⟩⟩⟩⟩⟩,
+      ⟨⟨x86_ahead1(a2), ⟨x86_ahead2(a2), ⟨x86_ahead3(a2), ⟨x86_ahead4(a2), ⟨x86_ahead5(a2), known⟩⟩⟩⟩⟩,
+       ⟨⟨x86_ahead1(a3), ⟨x86_ahead2(a3), ⟨x86_ahead3(a3), ⟨x86_ahead4(a3), known⟩⟩⟩⟩,
+        ⟨⟨x86_ahead1(a4), ⟨x86_ahead2(a4), ⟨x86_ahead3(a4), known⟩⟩⟩,
+         ⟨⟨x86_ahead1(a5), ⟨x86_ahead2(a5), known⟩⟩,
+          ⟨⟨x86_ahead1(a6), known⟩,
+           ⟨known, known⟩⟩⟩⟩⟩⟩⟩⟩
+}
+
+// ---------------------------------------------------------------------------
+// Words.
+
+// The word at an address: eight bytes, low byte first.
+fn x86_word_at<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, a: BitVec(64)) → BitVec(64) {
+    sq_le_word(sq_read_bytes(ops, 8, s, a))
+}
+
+// It is the same word in any state with the same memory: after a step that
+// wrote registers, flags or RIP only.
+theorem x86_word_at_mem<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s, t: SqX86Machine<A, B, C, D, E>, same: t.mem = s.mem, a: BitVec(64)):
+    x86_word_at(ops, t, a) = x86_word_at(ops, s, a)
+{
+    cong_fn(λ (bytes: List<BitVec(8)>) => sq_le_word(bytes), x86_read_bytes_mem(ops, s, t, same, 8, a))
+}
+
+// A word's eight bytes put back together are the word. Both sides are the
+// generated model's own functions.
+theorem x86_le_word_bytes(v: BitVec(64)): sq_le_word(sq_le_bytes(8, v)) = v { by bv_decide() }
+
+// The state after the model writes the word `v` at `a`.
+fn x86_word_written<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, a, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    sq_write_bytes(ops, sq_le_bytes(8, v), a, s)
+}
+
+// A stored word reads back.
+theorem x86_word_at_written<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), a, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>):
+    x86_word_at(ops, x86_word_written(ops, a, v, s), a) = v
+{
+    trans(cong_fn(λ (bytes: List<BitVec(8)>) => sq_le_word(bytes), x86_read_written(ops, laws, sq_le_bytes(8, v), a, s, x86_word_distinct(a))),
+        x86_le_word_bytes(v))
+}
+
+// And leaves the code where it was, when the model allowed the store.
+theorem x86_code_kept_by_word<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), a, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>,
+    allowed: sq_access_ok(ops, SqWrite, 8, s, a) = True, code: List<BitVec(8)>, c: BitVec(64),
+    here: X86CodeAt(ops, s.perms, s.mem, code, c)): X86CodeAt(ops, s.perms, x86_word_written(ops, a, v, s).mem, code, c)
+{
+    x86_code_kept_by_write(ops, laws, sq_le_bytes(8, v), a, s, allowed, code, c, here)
+}
+
+// ---------------------------------------------------------------------------
+// Two words apart: a store to one leaves the other as it was.
+//
+// Whether an address is in a range is a question about its offset from the
+// range's start, so the facts are stated of one offset. `ring` carries an
+// address's offset along as the address moves, and `bv_decide` is asked
+// about a single word and constants only: asked about two addresses and
+// their difference at once, it takes minutes a fact.
+
+// The offset `d` is none of the first `n`.
+fn X86OffOut(n: Nat) → BitVec(64) → Type {
+    match n { Zero => λ d => True, Succ(m) => λ d => d.eq_bit(0) = False ∧ X86OffOut(m, d.sub(1)) }
+}
+
+// Nor is any of the `n` offsets from `d` up.
+fn X86OffsOut(n: Nat, m: Nat) → BitVec(64) → Type {
+    match n { Zero => λ d => True, Succ(k) => λ d => X86OffOut(m, d) ∧ X86OffsOut(k, m, d.add(1)) }
+}
+
+theorem x86_sub_self(a: BitVec(64)): a.sub(a) = 0 { ring }
+
+theorem x86_off_zero(x, a: BitVec(64), same: x = a): x.sub(a) = 0 { trans(cong_fn(λ (y: BitVec(64)) => y.sub(a), same), x86_sub_self(a)) }
+
+theorem x86_off_next(x, a: BitVec(64)): x.sub(a.add(1)) = x.sub(a).sub(1) { ring }
+
+theorem x86_off_up(b, a: BitVec(64)): b.add(1).sub(a) = b.sub(a).add(1) { ring }
+
+// An address whose offset from `a` is none of the first `n` is none of the
+// `n` addresses from `a` up.
+theorem x86_apart_of_off(x: BitVec(64), n: Nat): (a: BitVec(64)) → X86OffOut(n, x.sub(a)) → X86Apart(x, n, a) {
+    match n {
+        Zero => λ a _ => known,
+        Succ(m, ih) => λ a out =>
+            ⟨BitVec::eq_bit_of_ne(64, x, a, λ same => BitVec::ne_of_eq_bit(64, x.sub(a), 0, out.left, x86_off_zero(x, a, same))),
+             ih(a.add(1), eq_subst_l(λ (d: BitVec(64)) => X86OffOut(m, d), x86_off_next(x, a), out.right))⟩,
+    }
+}
+
+// `n` addresses from `b` up, each apart from the `m` from `a` up.
+fn X86RangeApart(n: Nat, m: Nat, a: BitVec(64)) → BitVec(64) → Type {
+    match n { Zero => λ b => True, Succ(k) => λ b => X86Apart(b, m, a) ∧ X86RangeApart(k, m, a, b.add(1)) }
+}
+
+theorem x86_range_apart_of_offs(m: Nat, a: BitVec(64), n: Nat): (b: BitVec(64)) → X86OffsOut(n, m, b.sub(a)) → X86RangeApart(n, m, a, b) {
+    match n {
+        Zero => λ b _ => known,
+        Succ(k, ih) => λ b out =>
+            ⟨x86_apart_of_off(b, m, a, out.left), ih(b.add(1), eq_subst_l(λ (d: BitVec(64)) => X86OffsOut(k, m, d), x86_off_up(b, a), out.right))⟩,
+    }
+}
+
+// An offset of eight or more is none of the first eight.
+theorem x86_off8_0(d: BitVec(64), out: (8: BitVec(64)) <= d): d.eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_1(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_2(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_3(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_4(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_5(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).sub(1).sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_6(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).sub(1).sub(1).sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+theorem x86_off8_7(d: BitVec(64), out: (8: BitVec(64)) <= d): d.sub(1).sub(1).sub(1).sub(1).sub(1).sub(1).sub(1).eq_bit(0) = False { by bv_decide() }
+
+theorem x86_off_out8(d: BitVec(64), out: (8: BitVec(64)) <= d): X86OffOut(8, d) {
+    ⟨x86_off8_0(d, out), ⟨x86_off8_1(d, out), ⟨x86_off8_2(d, out), ⟨x86_off8_3(d, out),
+     ⟨x86_off8_4(d, out), ⟨x86_off8_5(d, out), ⟨x86_off8_6(d, out), ⟨x86_off8_7(d, out), known⟩⟩⟩⟩⟩⟩⟩⟩
+}
+
+// An offset at least eight from either end of the address space is eight
+// or more over the next seven as well.
+theorem x86_up8_1(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1) { by bv_decide() }
+theorem x86_up8_2(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1) { by bv_decide() }
+theorem x86_up8_3(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1).add(1) { by bv_decide() }
+theorem x86_up8_4(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1).add(1).add(1) { by bv_decide() }
+theorem x86_up8_5(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1).add(1).add(1).add(1) { by bv_decide() }
+theorem x86_up8_6(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1).add(1).add(1).add(1).add(1) { by bv_decide() }
+theorem x86_up8_7(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): (8: BitVec(64)) <= d.add(1).add(1).add(1).add(1).add(1).add(1).add(1) { by bv_decide() }
+
+theorem x86_offs_out8(d: BitVec(64), lo: (8: BitVec(64)) <= d, hi: d <= (0xFFFFFFFFFFFFFFF8: BitVec(64))): X86OffsOut(8, 8, d) {
+    ⟨x86_off_out8(d, lo),
+      ⟨x86_off_out8(d.add(1), x86_up8_1(d, lo, hi)),
+       ⟨x86_off_out8(d.add(1).add(1), x86_up8_2(d, lo, hi)),
+        ⟨x86_off_out8(d.add(1).add(1).add(1), x86_up8_3(d, lo, hi)),
+         ⟨x86_off_out8(d.add(1).add(1).add(1).add(1), x86_up8_4(d, lo, hi)),
+          ⟨x86_off_out8(d.add(1).add(1).add(1).add(1).add(1), x86_up8_5(d, lo, hi)),
+           ⟨x86_off_out8(d.add(1).add(1).add(1).add(1).add(1).add(1), x86_up8_6(d, lo, hi)),
+            ⟨x86_off_out8(d.add(1).add(1).add(1).add(1).add(1).add(1).add(1), x86_up8_7(d, lo, hi)), known⟩⟩⟩⟩⟩⟩⟩⟩
+}
+
+// The words at `a` and `b` share no byte: `b` is at least eight above `a`
+// and at least eight below it, counting round the address space. (True of
+// two frame slots whose displacements differ by eight or more, either way
+// round.)
+fn X86WordsApart(a, b: BitVec(64)) → Type { (8: BitVec(64)) <= b.sub(a) ∧ b.sub(a) <= (0xFFFFFFFFFFFFFFF8: BitVec(64)) }
+
+theorem x86_words_range_apart(a, b: BitVec(64), apart: X86WordsApart(a, b)): X86RangeApart(8, 8, a, b) {
+    x86_range_apart_of_offs(8, a, 8, b, x86_offs_out8(b.sub(a), apart.left, apart.right))
+}
+
+// A read apart from a write sees what was there.
+theorem x86_read_bytes_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), written: List<BitVec(8)>, a: BitVec(64),
+    s: SqX86Machine<A, B, C, D, E>, n: Nat):
+    (b: BitVec(64)) → X86RangeApart(n, written.len(), a, b) →
+    sq_read_bytes(ops, n, sq_write_bytes(ops, written, a, s), b) = sq_read_bytes(ops, n, s, b)
+{
+    match n {
+        Zero => λ b _ => refl,
+        Succ(k, ih) => λ b apart =>
+            trans(cong_fn(λ (h: BitVec(8)) => Cons(h, sq_read_bytes(ops, k, sq_write_bytes(ops, written, a, s), b.add(1))),
+                    x86_write_bytes_other(ops, laws, written, b, a, s, apart.left)),
+                cong_fn(λ (t: List<BitVec(8)>) => Cons(((ops.get_byte)(s.mem))(b), t), ih(b.add(1), apart.right))),
+    }
+}
+
+// A word stored at `a` leaves the word at `b` as it was, when they share
+// no byte.
+theorem x86_word_at_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86MemLaws<A, B, C, D, E>(ops), a, b, v: BitVec(64), s: SqX86Machine<A, B, C, D, E>,
+    apart: X86WordsApart(a, b)):
+    x86_word_at(ops, x86_word_written(ops, a, v, s), b) = x86_word_at(ops, s, b)
+{
+    cong_fn(λ (bytes: List<BitVec(8)>) => sq_le_word(bytes),
+        x86_read_bytes_other(ops, laws, sq_le_bytes(8, v), a, s, 8, b, x86_words_range_apart(a, b, apart)))
+}
+
+// Two slots of a frame are apart when their displacements are, wherever
+// the frame is.
+theorem x86_slot_off(base, d1, d2: BitVec(64)): base.add(d2).sub(base.add(d1)) = d2.sub(d1) { ring }
+
+theorem x86_slots_apart(base, d1, d2: BitVec(64), apart: X86WordsApart(d1, d2)): X86WordsApart(base.add(d1), base.add(d2)) {
+    eq_subst_l(λ (d: BitVec(64)) => (8: BitVec(64)) <= d ∧ d <= (0xFFFFFFFFFFFFFFF8: BitVec(64)), x86_slot_off(base, d1, d2), apart)
+}

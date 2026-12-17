@@ -1,12 +1,13 @@
 // Runs of the generated x86-64 model over straight-line code
 // (issues/isa-model-platform-assumption.md).
 //
-// A block of instructions that neither fault nor write memory, with its
-// bytes at RIP, runs to its end: one residency fact at the start is enough,
-// because each step keeps the memory and the permissions the code is read
-// through and leaves RIP at the next instruction. This is
-// `block_steps` of the hand-written model (x86_64_asm_runs), stated over
-// `sq_step_with`.
+// A block of instructions that do not fault, with its bytes at RIP, runs to
+// its end: one residency fact at the start is enough, because each step
+// leaves the code where it was and RIP at the next instruction. An
+// instruction that can fault says what it needs of the state it runs in (a
+// slot it may read or write), and a block needs that of each state in turn.
+// This is `block_steps` of the hand-written model (x86_64_asm_runs), stated
+// over `sq_step_with`.
 import logic;
 import nat;
 import bitvec;
@@ -31,36 +32,45 @@ fn x86_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Na
 }
 
 // A straight-line instruction as a compiler emits it: the instruction, its
-// bytes, and the state after it (which may depend on the processor record
-// and on the oracle, where the instruction leaves a flag undefined).
+// bytes, what it needs of the state to run without a fault (the model's own
+// check, a Boolean: `True` for an instruction between registers), and the
+// state after it (which may depend on the processor record and on the
+// oracle, where the instruction leaves a flag undefined).
 record X86Item<A, B, C, D, E> {
     instr: SqX86Instr,
     bytes: List<BitVec(8)>,
+    needs: SqX86Machine<A, B, C, D, E> → Bool,
     after: SqX86Cpu → SqEflags → SqX86Machine<A, B, C, D, E> → SqX86Machine<A, B, C, D, E>,
 }
 
 // What makes it one. The bytes decode to the instruction whatever follows
-// them (and fit the fetch); the executor never faults and gives `after`;
-// `after` keeps memory and permissions and moves RIP past the bytes.
+// them (and fit the fetch); where the state has what it needs, the executor
+// gives `after`, and code anywhere is still code after (a store changes
+// memory, but never a byte the fetch may read: x86isa_mem); `after` keeps
+// the permissions and moves RIP past the bytes.
 record X86Straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, item: X86Item<A, B, C, D, E>) {
     spare: Nat,
     fits: spare + item.bytes.len() = 15,
     decodes: (behind: List<BitVec(8)>) → sq_decode(item.bytes.append(behind)) = SqDecodedC(item.instr, item.bytes.len()),
-    runs: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) →
+    runs: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → (item.needs)(s) = True →
         sq_execute_with(ops, cpu, u, item.instr, item.bytes.len(), s) = SqNext((item.after)(cpu)(u)(s)),
-    keeps_mem: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → ((item.after)(cpu)(u)(s)).mem = s.mem,
+    keeps_code: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → (item.needs)(s) = True →
+        (code: List<BitVec(8)>) → (c: BitVec(64)) → X86CodeAt(ops, s.perms, s.mem, code, c) →
+        X86CodeAt(ops, ((item.after)(cpu)(u)(s)).perms, ((item.after)(cpu)(u)(s)).mem, code, c),
     keeps_perms: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → ((item.after)(cpu)(u)(s)).perms = s.perms,
     advances: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) →
         ((item.after)(cpu)(u)(s)).rip = s.rip.add(BitVec::ofNat(item.bytes.len())),
 }
 
-// One such instruction at RIP is one step to its `after`.
+// One such instruction at RIP, in a state with what it needs, is one step to
+// its `after`.
 theorem x86_item_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, item: X86Item<A, B, C, D, E>, straight: X86Straight<A, B, C, D, E>(ops, item),
-    cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, code: X86CodeAt(ops, s.perms, s.mem, item.bytes, s.rip)):
+    cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, needs: (item.needs)(s) = True,
+    code: X86CodeAt(ops, s.perms, s.mem, item.bytes, s.rip)):
     sq_step_with(ops, cpu, u, s) = SqNext((item.after)(cpu)(u)(s))
 {
     trans(x86_code_step(ops, cpu, u, s, item.bytes, item.instr, item.bytes.len(), straight.spare, code, straight.fits, straight.decodes),
-        straight.runs(cpu, u, s))
+        straight.runs(cpu, u, s, needs))
 }
 
 // A block: its bytes, its state after (the `j`th instruction's undefined
@@ -80,27 +90,37 @@ fn X86BlockStraight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, block: List
     match block { Nil => True, Cons(item, rest) => X86Straight<A, B, C, D, E>(ops, item) ∧ X86BlockStraight(ops, rest) }
 }
 
-// A straight block at RIP runs to its end, one step an instruction, for any
-// processor record and oracle: no fault, RIP past the block, memory and
-// permissions as they were.
+// What a block needs of the state it starts in: each instruction's need, of
+// the state that instruction runs in.
+fn X86BlockNeeds<A, B, C, D, E>(cpu: SqX86Cpu, u: Nat → SqEflags, block: List<X86Item<A, B, C, D, E>>) → Nat → SqX86Machine<A, B, C, D, E> → Type {
+    match block {
+        Nil => λ k s => True,
+        Cons(item, rest) => λ k s => (item.needs)(s) = True ∧ X86BlockNeeds(cpu, u, rest, k + 1, (item.after)(cpu)(u(k))(s)),
+    }
+}
+
+// A straight block at RIP, in a state with what it needs, runs to its end,
+// one step an instruction, for any processor record and oracle: no fault,
+// RIP past the block, the permissions as they were.
 theorem x86_block_steps<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, block: List<X86Item<A, B, C, D, E>>):
-    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86BlockStraight(ops, block) →
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86BlockStraight(ops, block) → X86BlockNeeds(cpu, u, block, k, s) →
     X86CodeAt(ops, s.perms, s.mem, x86_block_bytes(block), s.rip) →
     x86_run(ops, cpu, u, k, block.len(), s) = SqNext(x86_block_after(cpu, u, block, k, s)) ∧
     (x86_block_after(cpu, u, block, k, s).rip = s.rip.add(BitVec::ofNat(x86_block_bytes(block).len())) ∧
-    (x86_block_after(cpu, u, block, k, s).mem = s.mem ∧ x86_block_after(cpu, u, block, k, s).perms = s.perms))
+     x86_block_after(cpu, u, block, k, s).perms = s.perms)
 {
     match block {
-        Nil => λ k s _ _ => ⟨refl, ⟨sym(BitVec::add_zero(64, s.rip)), ⟨refl, refl⟩⟩⟩,
-        Cons(item, rest) => λ k s straight code => {
+        Nil => λ k s _ _ _ => ⟨refl, ⟨sym(BitVec::add_zero(64, s.rip)), refl⟩⟩,
+        Cons(item, rest) => λ k s straight needs code => {
             let ok = straight.left;
             let middle = (item.after)(cpu)(u(k))(s);
+            let next = x86_addr_after(s.rip, item.bytes.len());
             let parts = x86_code_split(ops, s.perms, s.mem, item.bytes, x86_block_bytes(rest), s.rip, code);
-            let stepped = x86_item_step(ops, item, ok, cpu, u(k), s, parts.left);
-            let at_next: (middle.rip = x86_addr_after(s.rip, item.bytes.len())) =
-                trans(ok.advances(cpu, u(k), s), sym(x86_addr_after_add(item.bytes.len(), s.rip)));
-            let tail = x86_block_steps(ops, cpu, u, rest, k + 1, middle, straight.right,
-                x86_code_moved(ops, x86_block_bytes(rest), ok.keeps_perms(cpu, u(k), s), ok.keeps_mem(cpu, u(k), s), at_next, parts.right));
+            let stepped = x86_item_step(ops, item, ok, cpu, u(k), s, needs.left, parts.left);
+            let at_next: (middle.rip = next) = trans(ok.advances(cpu, u(k), s), sym(x86_addr_after_add(item.bytes.len(), s.rip)));
+            let kept = ok.keeps_code(cpu, u(k), s, needs.left, x86_block_bytes(rest), next, parts.right);
+            let tail = x86_block_steps(ops, cpu, u, rest, k + 1, middle, straight.right, needs.right,
+                x86_code_moved(ops, x86_block_bytes(rest), refl, refl, at_next, kept));
             ⟨trans(cong_fn(λ (r: SqX86Result<SqX86Machine<A, B, C, D, E>>) =>
                     x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, rest.len(), t), r), stepped), tail.left),
              ⟨trans(tail.right.left, trans(
@@ -109,8 +129,23 @@ theorem x86_block_steps<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: Sq
                     cong_fn(λ (w: BitVec(64)) => s.rip.add(w),
                         trans(BitVec::ofNat_add(64, item.bytes.len(), x86_block_bytes(rest).len()),
                             cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), sym(item.bytes.len_append(x86_block_bytes(rest))))))))),
-              ⟨trans(tail.right.right.left, ok.keeps_mem(cpu, u(k), s)), trans(tail.right.right.right, ok.keeps_perms(cpu, u(k), s))⟩⟩⟩
+              trans(tail.right.right, ok.keeps_perms(cpu, u(k), s))⟩⟩
         },
+    }
+}
+
+// And code anywhere is still code after it, so what follows the block (or
+// the block itself, run again) is still there to run.
+theorem x86_block_keeps_code<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, block: List<X86Item<A, B, C, D, E>>):
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86BlockStraight(ops, block) → X86BlockNeeds(cpu, u, block, k, s) →
+    (code: List<BitVec(8)>) → (c: BitVec(64)) → X86CodeAt(ops, s.perms, s.mem, code, c) →
+    X86CodeAt(ops, x86_block_after(cpu, u, block, k, s).perms, x86_block_after(cpu, u, block, k, s).mem, code, c)
+{
+    match block {
+        Nil => λ k s _ _ code c here => here,
+        Cons(item, rest) => λ k s straight needs code c here =>
+            x86_block_keeps_code(ops, cpu, u, rest, k + 1, (item.after)(cpu)(u(k))(s), straight.right, needs.right, code, c,
+                straight.left.keeps_code(cpu, u(k), s, needs.left, code, c, here)),
     }
 }
 

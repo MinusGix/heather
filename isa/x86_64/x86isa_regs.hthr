@@ -21,3 +21,7 @@ theorem x86_functional_reg_laws(): X86RegLaws<(BitVec(3) → BitVec(80)), (BitVe
         λ regs r v => cong_fn(λ (b: Bool) => (if b { v } else { regs(r) }: BitVec(64)), BitVec::eq_bit_self(4, r)),
         λ regs r q v differs => cong_fn(λ (b: Bool) => (if b { v } else { regs(q) }: BitVec(64)), differs))
 }
+
+// A register operand of 64 bits is read under `sq_size_mask(SqS64)`, which
+// is all ones and does nothing.
+theorem x86_mask64(x: BitVec(64)): x.band(sq_size_mask(SqS64)) = x { BitVec::band_all_ones_r(64, x) }

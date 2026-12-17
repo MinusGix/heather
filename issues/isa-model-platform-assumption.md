@@ -75,8 +75,10 @@ that they match hardware. This issue owns using them.
   agrees with the byte-addressed memory model the program logic uses. The
   add slice (below) chooses none: its theorems hold for every storage
   record, and take read-after-write of the registers as a hypothesis
-  (`X86RegLaws`). The memory laws, and the instance the program logic's
-  memory gives, are still to state.
+  (`X86RegLaws`); the memory slice takes the same of the byte store
+  (`X86MemLaws`). The instance the program logic's memory gives, and what
+  the boundary says of the permission map (the model checks no canonical
+  address), are still to state.
 - What the first slice is. Candidate: the integer forms the compiler emits
   today, so item 3 can be measured against existing proofs before any new
   family is added. Measured 2026-12-16 (log): those are 17 of the model's
@@ -222,7 +224,8 @@ The chain above, written down once for one family and kept: `isa/x86_64/`
   times and no `bv_decide`.
 - **A block runs.** `X86Item` (instruction, bytes, state after) and
   `X86Straight` (it decodes, steps without a fault, keeps memory and
-  permissions, advances RIP by its length); `x86_block_steps` is
+  permissions, advances RIP by its length; the memory slice below
+  generalized the middle two); `x86_block_steps` is
   `block_steps` of `x86_64_asm_runs` over `sq_step_with`, and
   `x86_run_functional` identifies the generic run with the model's `sq_run`.
 - **The compilers' own bytes.** `x86_native_binop_bytes`
@@ -256,9 +259,9 @@ Not in the slice, in the order they come up:
    is a `bv_decide` goal on the generated terms as they are, which
    [[bv-decide-generated-isa-terms]] made readable. The other seven
    group-1 operations share the bytes but for the ModRM reg field.
-2. Memory operands and the stack: laws for `get_byte`/`put_byte` beside
-   `X86RegLaws`, residency surviving a write elsewhere, and the instance
-   the program logic's memory gives.
+2. Memory beyond a frame slot. The laws, residency across a store and the
+   slot forms are in ("The memory slice" below); what it leaves is listed
+   there.
 3. Flags as a later instruction reads them (`cmp`/`test` then `jcc`), and
    the undefined ones under the oracle.
 4. Control flow: `X86Item` is straight-line only; `jmp`, `jcc`, `call`
@@ -270,6 +273,116 @@ Not in the slice, in the order they come up:
    deleting the hand-written model starts. Its bytes carry over
    (`x86_native_binop_bytes` is the pattern, one such equation per form
    the compilers emit); its machine state and step relation do not.
+
+## The memory slice (2026-12-17)
+
+A word stored to and loaded from a frame slot, taken the same way:
+`x86isa_mem`, `x86isa_mov` and the slot encoders in `x86isa_encode`.
+
+- **A store cannot touch code, and that is the model's doing.**
+  `sq_allowed(SqWrite, p)` is `p.read && p.write && !p.execute` and
+  `sq_allowed(SqExecute, p)` is `p.read && p.execute && !p.write`: no byte
+  is both writable and fetchable. So `x86_code_kept_by_write` needs the
+  access check the store already passed and the two laws of a byte store
+  (`X86MemLaws`, beside `X86RegLaws`), and nothing about where code and
+  data lie. In the hand-written model this is a law each `Stack` profile
+  supplies ("into which a store leaves code where it was",
+  x86_64_stack); here it is a theorem about every state.
+- **What may be written may be read** (`x86_writable_readable`), again
+  from `sq_allowed`: a slot a function may spill to it may reload from, so
+  a spill and its reload ask one permission.
+- **A stored word reads back** (`x86_word_at_written`). Bytes written to
+  distinct addresses read back (`x86_read_written`, by induction, for any
+  length); eight addresses in a row are distinct wherever they are, wrap
+  included (`x86_word_distinct`: seven `bv_decide` facts `y ≠ y + k`); and
+  `sq_le_word(sq_le_bytes(8, v)) = v` is a `bv_decide` goal on the
+  generated functions as they are.
+- **Two words apart** (`x86_word_at_other`): a word stored at `a` leaves
+  the word at `b` as it was when `8 <= b - a` and `b - a <= -8` as
+  unsigned words (`X86WordsApart`), which is "they share no byte" with the
+  wrap of the address space counted. The condition is on the difference
+  alone, so `x86_slots_apart` moves it from two displacements to two
+  slots of a frame wherever RSP points, and for two literal displacements
+  it is a closed `bv_decide` fact. Underneath, for any two lengths:
+  whether an address is in a range is a question about its offset from
+  the range's start (`X86OffOut`, `x86_apart_of_off`,
+  `x86_range_apart_of_offs`, each an induction with one `ring` identity
+  that moves the offset as the address moves); only "an offset of eight
+  or more is none of the first eight" and its seven shifts are
+  `bv_decide`'s, each about one word and constants.
+- **The rules.** `x86_exec_load64` and `x86_exec_store64`: `mov d, [base +
+  off]` and `mov [base + off], r` ask the model's `sq_access_ok` on the
+  eight bytes and give the state after by name. The executor's arm is an
+  `if` on the check; the rule rewrites the check's answer to `True`.
+- **Blocks whose instructions can fault.** `X86Item` gained `needs`, a
+  Boolean of the state (the model's own check, `True` between registers),
+  `X86Straight` asks for it where it used "never faults", and its
+  "keeps memory" became "code anywhere is still code after". A block
+  needs each instruction's need of the state that instruction runs in
+  (`X86BlockNeeds`); `x86_block_steps` no longer says memory is unchanged,
+  and `x86_block_keeps_code` carries residency past the block.
+- **Frame slots as the compilers write them.** `[rsp + disp8]` and
+  `[rsp + disp32]`, load and store: ModRM with a SIB byte and a
+  displacement, the register fields variables as before, the displacement
+  a variable (its sign extension is the immediate's `bv_decide` fact).
+  `x86_native_spill_bytes` and its three siblings: the bytes of
+  `StackStore`, `StackLoad`, `StackStoreFar` and `StackLoadFar`
+  (x86_64_stack) are these encoders', for all sixteen registers and every
+  displacement.
+- **What a client sees.** `spill_add_reload_run`: `mov [rsp + 8], rax;
+  add rax, rbx; mov rcx, [rsp + 8]` resident at RIP, the slot writable,
+  on any storage with the register and byte laws: three steps, no fault,
+  RCX holds what RAX held, RAX the sum, RIP + 13, the code still resident
+  in the changed memory. Its proof names the two intermediate states and
+  says once that RSP is where it was. `swap_through_frame_run`: `mov
+  [rsp + 8], rax; mov [rsp + 16], rbx; mov rax, [rsp + 16]; mov rbx,
+  [rsp + 8]`, both slots writable: four steps, the two registers
+  exchanged. The second store leaving the first slot alone is one call
+  of `x86_store64_other` at `x86_slots_apart(rsp, 16, 8, …)`.
+
+Costs: every proof milliseconds, except the `bv_decide` facts: about a
+million kernel steps each for the seven "an address is none of the seven
+after it" facts, three million for the word's bytes, and four to five
+million for each of the fifteen offset facts, which are now most of the
+module after the model's import.
+
+What it found about the tactics. The first statement of apartness asked
+`bv_decide` about two addresses at once (`8 <= x - a` gives `x ≠ a + k`;
+`8 <= b - a` and `b - a <= -8` give `8 <= (b + 1) - a`): tens of seconds
+to four minutes a fact, twenty-odd minutes for the module, against two
+seconds a fact once each is about one offset. The identity that moves an
+offset (`x - (a + 1) = (x - a) - 1`) it does not finish at all: the
+solver answers and the kernel refuses the proof for fuel; `ring` proves
+it in milliseconds ([[bv-decide-shared-subcircuits]]). And `ring` on a
+word difference is refused when its imports are replayed from the cache,
+which the inner loop does and this tier does not
+([[ring-word-difference-refused-over-replayed-imports]]).
+
+What it found about the model. It has no canonical-address check: an
+address is 64 bits, arithmetic wraps, and whether an access faults is the
+permission map's word alone. The hand-written model asks
+`WordCanonical(address)` of every load and store. So "the permission map
+allows nothing at a non-canonical address" is a fact about the state a
+process starts in, to be stated at the boundary (item 6 of the shape),
+not a side condition of each access.
+
+Not in it:
+
+1. Slots by index. `X86WordsApart` is proved here for two literal
+   displacements; a compiler proof wants it of slots `8 * i` and `8 * j`
+   with `i ≠ j` under the frame's size, one arithmetic lemma that is not
+   written. Nor is a word against a range of another length (a byte in a
+   word's slot), though the two inductions take any lengths.
+2. Other bases and an index (`[base + index*8 + disp]`), and RIP-relative
+   data. A base register in ModRM r/m needs the cases 100 (SIB) and 101
+   (RIP-relative under mod 00) excluded, so its encoder takes a restricted
+   base as `PlainBase` does.
+3. Narrow loads and stores (a byte, 32 bits with zero extension, MOVZX,
+   MOVSX): `sq_load` at another size and `sq_merge_reg`.
+4. `push`, `pop`, `call` and `ret`: a store or load with RSP moving, and
+   for the last two RIP from memory (item 4 above).
+5. The instance of `X86MemLaws` for the program logic's memory, and the
+   boundary's facts about the permission map.
 
 ## What having the models opens up
 
@@ -306,3 +419,6 @@ loading) is not in Sequent's models.
 
   Open after it: the list at the end of the slice's section. Nothing in `lib/` uses the layer, and no `scripts/test` lane checks it. `--timings` gave no rows for the two `Exists`-stating client theorems ([[timings-rows-missing-for-exists-theorems]]), so their cost is not among the figures.
 - 2026-12-17: The two `bv_decide` gaps named in "The lemma chain, measured" (items 3 and the masks) are fixed ([[bv-decide-generated-isa-terms]]): `sq_imm_value(1, sq_le_word([imm])) = imm.sign_extend(56)` and the imm32 form over four bytes now check by `bv_decide()` against the generated terms as they are (`widen_bits`, `sresize`), and `((a & m) + (b & m)) & m = a + b` at 64 bits closes in the normalizer without the solver. A 32-bit mask (`x.band(sq_size_mask(SqS32))`) still goes to the solver; it checks, but is not yet normalized to a truncation and zero extension.
+- 2026-12-17: The memory slice, taken next after the add slice (section above): `x86isa_mem` and `x86isa_mov`, the frame-slot encoders in `x86isa_encode` with their link to `StackStore`/`StackLoad` and the far forms in `x86isa_native`, and `X86Item`/`X86Straight` generalised so an instruction may need something of the state it runs in. Checked by `scripts/hol-import/run check x86` before the two-words-apart lemmas were added and file by file after (`x86isa_mem`, `x86isa_mov`, `x86isa_tests`); seven false claims refused (a load opcode as a store, a wrong base register, a store without its access check, a word read one byte off; overlapping slots, an offset of seven, a wrap at the top of the address space); the six slot encodings confirmed with GNU `as`.
+
+    What it changed in the plan: "a store leaves code where it was" is a theorem of the generated model's permission rule and no longer a law a profile supplies, and the model has no canonical-address check, so that fact moves to the boundary (item 6). Open after it: the list at the end of the section; still nothing in `lib/` uses the layer and no `scripts/test` lane checks it.

@@ -12,6 +12,7 @@ import bool;
 import bitvec;
 import list;
 import x86_64;
+import x86_64_stack;
 import x86isa;
 import x86isa_step;
 import x86isa_encode;
@@ -70,4 +71,28 @@ theorem x86_native_add_rr_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, 
 {
     x86_add_rr64_step(ops, cpu, u, s, x86_gpr(d), x86_gpr(r),
         j(x86_native_binop_bytes(SqADD, d, r), λ bytes _ => X86CodeAt(ops, s.perms, s.mem, bytes, s.rip), code))
+}
+
+// ---------------------------------------------------------------------------
+// The frame-slot forms: the bytes of the hand-written model's spill and
+// reload (`StackStore`, `StackLoad` and the far forms of x86_64_stack) are
+// this layer's encoders', so the generated decoder reads them as MOV
+// between the register and `[rsp + disp]`.
+
+theorem x86_native_spill_bytes(source: Gpr, offset: BitVec(8)): StackStore(source, offset).bytes() = x86_encode_store_rsp8(x86_gpr(source), offset) {
+    match source { _ => refl }
+}
+
+theorem x86_native_reload_bytes(destination: Gpr, offset: BitVec(8)): StackLoad(destination, offset).bytes() = x86_encode_load_rsp8(x86_gpr(destination), offset) {
+    match destination { _ => refl }
+}
+
+theorem x86_native_spill_far_bytes(source: Gpr, offset: BitVec(32)): StackStoreFar(source, offset).bytes() = x86_encode_store_rsp32(x86_gpr(source), offset) {
+    match source { _ => refl }
+}
+
+theorem x86_native_reload_far_bytes(destination: Gpr, offset: BitVec(32)):
+    StackLoadFar(destination, offset).bytes() = x86_encode_load_rsp32(x86_gpr(destination), offset)
+{
+    match destination { _ => refl }
 }
