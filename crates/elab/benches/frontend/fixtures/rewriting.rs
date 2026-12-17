@@ -33,21 +33,7 @@ use heather_elab::Elaborator;
 use crate::harness::{Case, Family};
 
 use super::scale::sweep;
-use super::{cloned_runner, prelude};
-
-pub fn families() -> Vec<Family> {
-    vec![
-        rewrite_fa(),
-        rewrite_repeat_mod(),
-        rewrite_let_addr0(),
-        rewrite_let_nary(),
-        rewrite_setoid_let_addr0(),
-        let_fan(),
-        let_dep(),
-        let_under(),
-        let_stmt(),
-    ]
-}
+use super::cloned_runner;
 
 /// `rewrite(h, …, h, e)` with `n` copies of `h`.
 fn rewrites(n: u64) -> String {
@@ -72,7 +58,7 @@ fn let_chain(k: u64, link: impl Fn(u64) -> String) -> String {
 /// proof is `n` rewrites, each a walk of an O(n) goal: n² is what this
 /// fixture can say today, and it is the number a bottom-up or repeated
 /// rewrite ([[rewrite-setoid-relations]]) should flatten to 1.
-fn rewrite_fa() -> Family {
+pub(super) fn rewrite_fa() -> Family {
     let src = |n: u64| {
         let mut t = String::from("a");
         for _ in 0..n {
@@ -102,7 +88,7 @@ fn rewrite_fa() -> Family {
 /// **Lower bound: linear in n.** As `rewrite/fa`, `n − 1` rewrites of an
 /// O(n) goal today; the difference is a two-argument key whose second
 /// argument is fixed, so every candidate's `p` is matched by conversion.
-fn rewrite_repeat_mod() -> Family {
+pub(super) fn rewrite_repeat_mod() -> Family {
     let src = |n: u64| {
         let mut t = String::from("b");
         for _ in 0..n {
@@ -141,7 +127,7 @@ fn rewrite_repeat_mod() -> Family {
 /// typing memo shares. What is left is the spelling: `k` rewrites, each a
 /// walk of the O(k) goal, so k², as `rewrite/fa`. One rewrite of every
 /// instance would meet the bound ([[rewrite-every-instance]]).
-fn rewrite_let_addr0() -> Family {
+pub(super) fn rewrite_let_addr0() -> Family {
     let src = |k: u64| {
         let zeros = let_chain(k, |j| format!("g(g(v{j}, v{j}), 0)"));
         let plain = let_chain(k, |j| format!("g(v{j}, v{j})"));
@@ -176,7 +162,7 @@ const NARY_LETS: u64 = 3;
 /// **Lower bound: linear in n·m** (here, with m fixed, linear in n). As a
 /// tree the chain is n^m nodes, which the abstraction walked until it kept
 /// one result per shared node (`docs/tactics/equation-rewrite-design.md` §9.5).
-fn rewrite_let_nary() -> Family {
+pub(super) fn rewrite_let_nary() -> Family {
     let src = |n: u64| {
         let args = |x: &str| vec![x; n as usize].join(", ");
         let chain = {
@@ -216,7 +202,7 @@ fn rewrite_let_nary() -> Family {
 ///
 /// **Lower bound: linear in k**, and met: the walk keeps one result per
 /// node, so the 2^k paths to the first link cost one step each link.
-fn rewrite_setoid_let_addr0() -> Family {
+pub(super) fn rewrite_setoid_let_addr0() -> Family {
     let src = |k: u64| {
         let chain = |first: &str| {
             let mut s = format!("{{ let v1 = {first}; ");
@@ -266,8 +252,7 @@ fn rewrite_setoid_let_addr0() -> Family {
 
 /// The prelude with the modules a relation rewrite states its evidence in.
 fn relation_base() -> Elaborator {
-    let mut e = prelude();
-    for (name, src) in [
+    super::library_base(&[
         ("logic", include_str!("../../../../../lib/std/core/logic.hthr")),
         ("bool", include_str!("../../../../../lib/std/core/bool.hthr")),
         ("nat", include_str!("../../../../../lib/std/num/nat.hthr")),
@@ -277,11 +262,7 @@ fn relation_base() -> Elaborator {
         ("relation", include_str!("../../../../../lib/std/relation/relation.hthr")),
         ("relation_props", include_str!("../../../../../lib/std/relation/relation_props.hthr")),
         ("algebra_rel", include_str!("../../../../../lib/std/algebra/algebra_rel.hthr")),
-    ] {
-        e.elab_module_source(name, src)
-            .unwrap_or_else(|err| panic!("benchmark base module `{name}`: {}", err.render(src)));
-    }
-    e
+    ])
 }
 
 const MIX: &str = "fn mix(x, y: Nat) -> Nat { x }\n";
@@ -306,7 +287,7 @@ fn mix_links(k: u64, proof: bool) -> String {
 /// typing memo ([[kernel-typing-memo-on-node-identity]]); before it, 2^k.
 /// Pinned on exact counters by `crates/elab/tests/let_and_blocks.rs`; this
 /// is its time.
-fn let_fan() -> Family {
+pub(super) fn let_fan() -> Family {
     let src = |k: u64| {
         format!("{MIX}fn chain(a: Nat) -> Nat {{\n{}    s{k}\n}}\n", mix_links(k, false))
     };
@@ -329,7 +310,7 @@ fn let_fan() -> Family {
 /// the gate and worse in elaboration while each was discarded around the
 /// rest of the block under a binder of its own
 /// ([[discarded-let-values-nest-binders]]).
-fn let_dep() -> Family {
+pub(super) fn let_dep() -> Family {
     let src = |k: u64| {
         format!("{MIX}fn chain(a: Nat) -> Nat {{\n{}    s{k}\n}}\n", mix_links(k, true))
     };
@@ -354,7 +335,7 @@ fn let_dep() -> Family {
 /// variables, so the values the elaborator holds are Θ(k²) nodes however
 /// they are shared ([[open-payload-shift-copies]]). The finished term is
 /// linear, and so is the gate's work on it.
-fn let_under() -> Family {
+pub(super) fn let_under() -> Family {
     let src = |k: u64| {
         let mut body = String::from("    let s0 = mix(a, a);\n");
         for i in 1..=k {
@@ -387,7 +368,7 @@ fn let_under() -> Family {
 /// before it, the elaborator's `refl` test and the gate's conversion
 /// shortcut each walked the two DAGs as trees, 2^k. Pinned on the exact
 /// counter by `crates/elab/tests/let_and_blocks.rs`; this is its time.
-fn let_stmt() -> Family {
+pub(super) fn let_stmt() -> Family {
     let src = |k: u64| {
         let chain = let_chain(k, |j| format!("g(g(v{j}, v{j}), 0)"));
         format!(

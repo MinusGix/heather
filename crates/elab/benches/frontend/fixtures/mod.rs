@@ -39,27 +39,74 @@ pub mod rewriting;
 pub mod scale;
 pub mod survey;
 
-/// Every family, in report order. Constructing them does all the setup —
-/// source generation, prelude construction, and one validating run each — so
-/// that the timing loop times nothing else (the kernel suite's fixture rule
-/// 1, docs/infrastructure/benchmarking.md).
-pub fn all() -> Vec<Family> {
-    let mut v = vec![];
-    v.extend(corpus::families());
-    v.extend(scale::families());
-    v.extend(forded::families());
-    v.extend(indexed::families());
-    v.extend(intricate::families());
-    v.extend(meta::families());
-    v.extend(rewriting::families());
-    v.extend(survey::families());
-    v
+/// Listing and filtering a family must be cheap even when constructing it
+/// validates a whole library closure. The CLI and smoke test share this list
+/// of constructors in report order.
+pub const FAMILIES: &[(&str, &str, fn() -> Family)] = &[
+    ("corpus/prelude", "the per-file fixed cost the CLI pays", corpus::prelude_family),
+    ("corpus/module-replay", "one real stdlib closure from source versus safe replay", corpus::module_replay_family),
+    ("corpus/parse", "the parser alone over lib/*.hthr", corpus::parse_family),
+    ("corpus/check-file", "lib/*.hthr end to end, with the phase split", corpus::check_file),
+    ("scale/declarations", "n independent fn+theorem pairs", scale::declarations),
+    ("scale/image-first-ordinary", "first suffix declaration over an n-declaration image", scale::image_first_ordinary),
+    ("scale/image-first-inductive", "first inductive over an n-type image", scale::image_first_inductive),
+    ("scale/wide-inductive", "an inductive with n constructors and its n-arm match", scale::wide_inductive),
+    ("scale/certified-dispatch", "an n-row certified lookup and its proofs", scale::certified_dispatch),
+    ("forded/computed-arms", "route 2b with n constructors — §14.2's μ multiplier", forded::computed_arms),
+    ("forded/occurrences", "n uses of one forded family — the per-use cost", forded::occurrences),
+    ("forded/declared-index-tags", "form A swept along the index type — §14.9", forded::declared_index_tags),
+    ("forded/declared-index-branching", "the same at a branching index — §14.9's cliff", forded::declared_index_branching),
+    ("indexed/arms", "route 1 with n constructors — §10.3's per-occurrence family", indexed::arms),
+    ("inductive/isa-declaration", "an n-form instruction type with operand fields, declared", intricate::isa_declaration),
+    ("inductive/isa-constructor-use", "four constructor values of an n-form instruction type", intricate::isa_constructor_use),
+    ("inductive/isa-opcode-match", "an n-arm match from an instruction type into Nat", intricate::isa_opcode_match),
+    ("inductive/isa-roundtrip", "an n-arm rebuild and its identity theorem", intricate::isa_roundtrip),
+    ("inductive/wide-lemma", "an n-former syntax and a lemma by cases with one recursive arm per former", intricate::wide_lemma),
+    ("inductive/enum-equality", "n²-arm decidable equality on an n-constructor enum", intricate::enum_equality),
+    ("inductive/record-fields", "a k-field record: literal, projection, rebuild, frame", intricate::record_fields),
+    ("inductive/mutual-declaration", "a group of m mutual sorts, declared", intricate::mutual_declaration),
+    ("inductive/mutual-recursion", "structural recursion over an m-member mutual group", intricate::mutual_recursion),
+    ("inductive/typed-syntax", "intrinsically typed terms with n constructors", intricate::typed_syntax),
+    ("inductive/function-fields", "an IWf-on-W family with n function-field constructors", intricate::function_fields),
+    ("meta/nested-inference", "d nested implicit instantiations", meta::nested_inference),
+    ("rewrite/fa", "g(f^n(a)) = g(a) by n rewrites — mengine rewrite_fa", rewriting::rewrite_fa),
+    ("rewrite/repeat-mod", "(…(b mod p)…) mod p by n−1 rewrites — mengine repeat_mod", rewriting::rewrite_repeat_mod),
+    ("rewrite/let-addr0", "every + 0 out of a k-let chain — mengine addr0_let_in", rewriting::rewrite_let_addr0),
+    ("rewrite/let-nary", "3 lets of arity n rewritten away — mengine rewrite_nm", rewriting::rewrite_let_nary),
+    ("rewrite/setoid-let-addr0", "a k-let chain along a relation, rewritten once at its bottom", rewriting::rewrite_setoid_let_addr0),
+    ("let/fan", "k lets each using the last twice", rewriting::let_fan),
+    ("let/dep", "fan with an unused refl proof let per link", rewriting::let_dep),
+    ("let/under", "fan with a λ between every link", rewriting::let_under),
+    ("let/stmt", "a k-let chain equal to itself by refl", rewriting::let_stmt),
+    ("match/arm-checks", "k fallback checks inside a plain match's arm (control: match/plain-checks)", survey::match_arm_checks),
+    ("match/plain-checks", "the same k fallback checks outside any match (the control)", survey::match_plain_checks),
+    ("match/arm-type-size", "32 fallback checks in a plain match's arm, over types of size s", survey::match_arm_type_size),
+    ("loops/word-body", "k word-field assignments in a `for` over words", survey::loops_word_body),
+];
+
+/// The smoke test forks one checked prelude for the generated families.
+/// Corpus cases that measure fresh construction call `with_prelude` directly.
+pub fn prelude() -> Elaborator {
+    let build = || Elaborator::with_prelude().expect("the prelude must check");
+    if crate::harness::smoke() {
+        static IMAGE: std::sync::OnceLock<SemanticImage> = std::sync::OnceLock::new();
+        return IMAGE.get_or_init(|| build().semantic_image()).elaborator();
+    }
+    build()
 }
 
-/// A prelude'd elaborator to clone from. Built once per family that wants
-/// one; failing here is a broken prelude, not a slow one.
-pub fn prelude() -> Elaborator {
-    Elaborator::with_prelude().expect("the prelude must check")
+/// An ordered library prefix used as untimed setup. Only the smoke test
+/// shares the test suite's images. The generated source is checked afresh.
+fn library_base(modules: &[(&str, &str)]) -> Elaborator {
+    if let Some(load) = crate::harness::smoke_base() {
+        return load(modules);
+    }
+    let mut e = prelude();
+    for &(name, src) in modules {
+        e.elab_module_source(name, src)
+            .unwrap_or_else(|err| panic!("benchmark base module `{name}`: {}", err.render(src)));
+    }
+    e
 }
 
 /// Panic unless `src` checks cleanly against a fresh elaborator — the

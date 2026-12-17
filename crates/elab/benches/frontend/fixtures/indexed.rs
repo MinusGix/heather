@@ -20,13 +20,9 @@ use heather_elab::IndexedRoute;
 
 use super::scale::indexed_sweep;
 
-pub fn families() -> Vec<Family> {
-    vec![arms()]
-}
-
 /// A route-1 family with `n` constructors — `n − 1` of them in the successor
 /// class — and the `n`-arm `match` over it.
-fn arms() -> Family {
+pub(super) fn arms() -> Family {
     let src = |n: u64| {
         let mut ctors = vec!["    C0                                 : Vf(0),".to_string()];
         let mut arms = vec!["        C0 => 0,".to_string()];

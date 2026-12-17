@@ -74,15 +74,11 @@ fn decls_prefix(src: &str) -> String {
     src[..cut].to_string()
 }
 
-pub fn families() -> Vec<Family> {
-    vec![prelude_family(), module_replay_family(), parse_family(), check_file()]
-}
-
 /// The first front-to-back Stage 3 measurement: build one real standard-
 /// library closure from source, or install its already-elaborated logical
 /// module deltas while rechecking every stored kernel binding. Both paths
 /// start from a fresh checked prelude; delta extraction is setup, not timing.
-fn module_replay_family() -> Family {
+pub(super) fn module_replay_family() -> Family {
     let modules = closure(&lib_dir().join("std/core/logic.hthr"));
     // This family specifically measures single-module delta replay.
     assert!(modules.iter().all(|group| group.len() == 1));
@@ -144,7 +140,7 @@ fn module_replay_family() -> Family {
 /// What every file pays before its own first declaration. This is the fixed
 /// part of `heather check`'s per-file cost, and the reason the generated
 /// families measure against a *cloned* prelude instead.
-fn prelude_family() -> Family {
+pub(super) fn prelude_family() -> Family {
     // The second case is the justification for how the generated families
     // are timed (`super::cloned_runner`): they clone this instead of
     // rebuilding it, and the two numbers side by side are what makes that
@@ -178,7 +174,7 @@ fn prelude_family() -> Family {
     }
 }
 
-fn check_file() -> Family {
+pub(super) fn check_file() -> Family {
     let mut cases = vec![];
     for (label, file, decls_only, heavy, budget_ns) in [
         // Budgets are alarms, not gates: each is ~100× (a small file, where
@@ -249,7 +245,7 @@ fn check_file() -> Family {
 /// split line, because parse time is the one phase that is cheap enough to
 /// measure properly (many rounds) and the one whose cost model is simple
 /// enough to have an expectation: linear in source bytes.
-pub fn parse_family() -> Family {
+pub(super) fn parse_family() -> Family {
     let mut cases = vec![];
     for (label, src) in [("vec_code.hthr", VEC_CODE), ("ir_v1.hthr", IR_V1)] {
         let owned = src.to_string();
