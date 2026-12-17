@@ -1052,8 +1052,6 @@ fn {prefix}_opt_{item}_spelled() → List<Nat> {{ found_spelled({name}_found()) 
             Ok(made)
         };
         let named = |made: &[Staged]| made.last().map_or(original.clone(), |last| format!("{}()", last.name));
-        let fits = |fork: &mut Reading, modules: &[String], made: &[Staged], item: &str|
-            asks(fork, modules, &format!("fits_{item}{k}"), &format!("{}.fits(Wanted::usual())", named(made)));
         let lowers = |fork: &mut Reading, modules: &[String], made: &[Staged], item: &str| -> Result<bool, String> {
             let item = format!("taken_{item}{k}");
             let module = format!("{probe}_opt_{item}");
@@ -1091,7 +1089,8 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
         // not at all.
         let mut tidied = run(&mut fork, &mut modules, "t", &original, None,
             &[(Stage::Inline, format!("find_inlined({wanted})")), replay("find_copied()"), replay("find_swept()")])?;
-        if !tidied.is_empty() && !fits(&mut fork, &modules, &tidied, "")? { tidied.clear(); }
+        if !tidied.is_empty() && !asks(&mut fork, &modules, &format!("fits_{k}"),
+            &format!("{}.fits(Wanted::usual())", named(&tidied)))? { tidied.clear(); }
         // Under the test that function asks for, where it asks for one: the
         // test is put on the function as written.
         let mut made: Vec<Staged> = Vec::new();
@@ -1101,7 +1100,9 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
             tested.extend(run(&mut fork, &mut modules, "p", &named(&tested), Some(last),
                 &[(Stage::Inline, format!("find_inlined_past({wanted})")), replay("find_copied_past()"), replay("find_swept_past()"),
                     learn("_past", 0), replay("find_copied_past()"), replay("find_swept_past()")])?);
-            if fits(&mut fork, &modules, &tested, "tested_")? && lowers(&mut fork, &modules, &tested, "tested_")? {
+            if asks(&mut fork, &modules, &format!("fits_tested_{k}"),
+                &format!("{}.fits_guard({}, Wanted::usual())", named(&tested), named(&tidied)))?
+                && lowers(&mut fork, &modules, &tested, "tested_")? {
                 made = tested;
             }
         }

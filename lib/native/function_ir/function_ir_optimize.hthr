@@ -849,6 +849,15 @@ fn StructuredRegion::called(self region: StructuredRegion, after: List<Nat>) →
     }
 }
 
+// Charge the entry test and both arms against the tidied body. Its size
+// counts a call as one node, so also keep the fallback from bringing
+// back callees that inlining removed. The certificate's room still applies.
+fn Function::fits_guard(self tested: Function, tidied: Function, wanted: Wanted) → Bool {
+    let callees = tidied.body.called([]);
+    (tested.fits(wanted) && tested.body.size().leb(tidied.body.size())) &&
+        tested.body.calls_only(λ (k: Nat) => k.among(callees))
+}
+
 // A function calls only functions before it, so one walk from the last
 // function finds them all.
 fn program_reached(functions: List<Function>, roots: List<Nat>) → List<Nat> {

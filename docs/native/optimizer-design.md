@@ -46,7 +46,10 @@ placement, stack rooms, emission and public code bytes.
    each `replay_words` equation. [`replay_rows_cons` and
    `placed_replayed_of_rows`](../../lib/native/bytes_level/bytes_level_pipeline.hthr)
    combine them in order, checking that every row and plan is accounted
-   for. The owned driver uses the same lemmas while proving placement.
+   for. The runtime certificate also checks allocation freedom one
+   routine at a time. Each statement gets its own reduction budget,
+   including on large programs such as SHA-256 compression. The owned
+   driver uses the same replay lemmas while proving placement.
 2. `placed_replayed_runs_below` establishes `RunsBelow(p, q)`. At any
    entry and fuel where `p` finishes, [`runs_below_done`](../../lib/native/bytes_level/bytes_level_move.hthr)
    gives exactly the same answer, heap and I/O on `q`. The routine count
@@ -80,6 +83,17 @@ still has to justify every access. The direct reference lowering uses
 explicit constant assignments to learn bounds, so its callers retain
 the original behavior. The [paired test](../../lib/_tests/native/function_ir/function_ir_learn_tests.hthr)
 checks both plans with identical derivations.
+
+The span search can put a length test at entry and specialize one arm.
+The other arm keeps the original calls, which can keep whole callees
+reachable. Without branch profiles, the driver uses
+[`Function::fits_guard`](../../lib/native/function_ir/function_ir_optimize.hthr)
+to limit growth. It counts the test and both arms against the size of
+the tidied function without the test, in addition to the certificate
+budget. The guarded function may only call functions still called by
+the tidied body. A call counts as one node locally but can keep a
+whole subgraph alive. These heuristics give no bound on machine code
+size or execution time.
 
 A working example of sharing an analysis is [`routine_views`](../../lib/native/bytes_level/bytes_level_demands.hthr).
 It works backwards from uses to the widths each local must supply.

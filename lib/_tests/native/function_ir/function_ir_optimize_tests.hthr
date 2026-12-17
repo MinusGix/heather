@@ -267,6 +267,18 @@ theorem pair_swept(): made(pair_made().find_swept_past()) = Some(pair_made()) { 
 // which the written bit is.
 theorem pair_lowers(): pair_made().lowers(0, [1]) = True { refl }
 
+// The guarded function lowers and fits the certificate, but duplicates
+// too much of the body. A tie at the size limit is admissible.
+theorem pair_room(): pair_made().fits(Wanted::usual()) = True { refl }
+theorem pair_growth(): pair_made().fits_guard(pair_sum(), Wanted::usual()) = False { refl }
+theorem pair_tie(): pair_made().fits_guard(pair_made(), Wanted::usual()) = True { refl }
+
+// Restoring the call to xor looks smaller locally, but would keep xor
+// live in the program after the call had been inlined.
+theorem smaller_with_call(): seven().body.size().leb(seven_made().body.size()) = True { refl }
+theorem restored_call(): seven().fits_guard(seven_made(), Wanted::usual()) = False { refl }
+theorem existing_call(): seven().fits_guard(seven(), Wanted::usual()) = True { refl }
+
 // It does not take the function with a written bit left out: the load
 // after it has no test.
 fn pair_unsaid() → Function {

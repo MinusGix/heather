@@ -6,6 +6,7 @@ use super::{Explain, Reading, shared, spelled_text};
 use crate::native::{plans, replay, routine};
 
 pub(super) const IMPORTS: &str = "import bytes_level_pipeline;
+import bytes_level_views::{routines_allocate};
 import bytes_level_agree::{Live, ViewTable};
 import bytes_level_replay::{Edit, RoutinePlan};
 import bytes_level_guards;
@@ -124,6 +125,7 @@ fn {p}_edits() → List<RoutinePlan> {{ {stage}_plans() }}
     let src = format!("{p}_translated().routines");
     let dst = format!("{p}_backend().routines");
     let mut tail = "refl".to_string();
+    let mut plain = "refl".to_string();
     for k in (0..m).rev() {
         let input = format!("{src}.at_below({k}, trivial)");
         let plan = format!("{stage}_plan_{k}()");
@@ -134,7 +136,14 @@ fn {p}_edits() → List<RoutinePlan> {{ {stage}_plans() }}
             proof.push_str(&format!("theorem {stage}_input_eq_{k}(): owned_merged({input}) = {stage}_input_{k}() {{ refl }}\n"));
             format!("rewrite({stage}_input_eq_{k}(), {stage}_replay_{k}())")
         } else { "refl".into() };
+        // Certify allocation freedom at the same granularity as replay.
+        // Reducing all translated bodies in one conversion exhausts fuel
+        // on large span programs.
         proof.push_str(&format!("
+theorem {stage}_noalloc_{k}(): routines_allocate({src}.drop({k})) = False {{
+    routines_allocate_cons_false({input}, {src}.drop({next}), refl, {plain})
+}}
+
 theorem {p}_replay_{k}(): replay_words(owned_merged({input}), True, {plan}) = Some({out}) {{ {step} }}
 
 theorem {p}_replay_rows_{k}(): ReplayedRows(True, {src}.drop({k}), {p}_edits().drop({k}), {dst}.drop({k})) {{
@@ -143,10 +152,11 @@ theorem {p}_replay_rows_{k}(): ReplayedRows(True, {src}.drop({k}), {p}_edits().d
 }}
 ", next = k + 1));
         tail = format!("{p}_replay_rows_{k}()");
+        plain = format!("{stage}_noalloc_{k}()");
     }
     proof.push_str(&format!("
 theorem {p}_replayed(): placed_replayed(Some({p}_translated()), True, {p}_edits()) = Some({p}_backend()) {{
-    placed_replayed_of_rows(Some({p}_translated()), True, {src}, {p}_edits(), {dst}, refl, refl, {tail})
+    placed_replayed_of_rows(Some({p}_translated()), True, {src}, {p}_edits(), {dst}, refl, {plain}, {tail})
 }}
 "));
     Ok(Some(Candidate { definitions, proof, placement }))
