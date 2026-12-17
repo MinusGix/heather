@@ -1181,26 +1181,27 @@ kernel checks. All eight measurements recorded zero `Cases` or
 
 Checking the whole files, including imports, puts that work in context.
 SwissTable used 1.5% more requests and 0.4% more evaluation steps.
-SortedVec used 30.5% fewer requests and 3.4% more evaluation steps.
-Native binary search used 14.2% more requests and 8.3% more evaluation
+SortedVec used 30.5% fewer requests and 3.5% more evaluation steps.
+Native binary search used 14.2% more requests and 8.4% more evaluation
 steps. The counters measure different work. Neither measures elapsed time.
 
 The [binary search edit benchmark](../../perf/README.md#editing-a-library-proof)
 distinguishes proof work from replay. On the second edit,
 `bsearch_fuel_spec` used 580 requests and 115,082 evaluation steps.
-A fresh process decoded 2,290 declaration records and made 2,289
+A fresh process decoded 2,291 declaration records and made 2,290
 lookups. The daemon decoded none and made 47 lookups, with the same
 proof counters. Both rechecked one item and wrote 105,848 bytes. Use
 `--timings-dir target/replay` and inspect `target/replay/search-edit2.tsv`
 to compare these measurements with a cold check.
 
-To reproduce the comparison, use a clean checkout with a release CLI.
-The source patch holds the compiler and tactic library fixed. It changes
-only the three clients. Their original sources at `43b2fde97` also match
-the ones in `62ee9e664`. One sample suffices for these counters.
+To reproduce the comparison, use a clean checkout of `040a59efa` with a
+release CLI built from that revision. The source patch holds the compiler
+and tactic library fixed. It changes only the three clients. Their sources
+at `505db5463` match the line-count baseline at `43b2fde97`. One sample
+suffices for these counters.
 
 ```sh
-git diff 43b2fde97..fc6ab6616 -- lib/std/data/swiss_table.hthr \
+git diff 505db5463..040a59efa -- lib/std/data/swiss_table.hthr \
     lib/std/data/sorted_vec.hthr examples/binary-search/search.hthr > loops.patch
 scripts/perf ab --source-patch loops.patch \
     --mode bare --samples 1 --kernel-workers 1 --cpu-secs 1200 --mem-gib 10 \

@@ -177,8 +177,9 @@ A private daemon handles the remaining stages. The first changed body
 builds the checkpoint from disk. The first induction edit must make zero
 declaration lookups and may decode the full original once. It must
 load the static demand index once (`proof_index_hits` in JSON). Module
-bytes include the optional `.demand` file. With `--prime-resident`, the daemon also checks the original at prime, as when
-opening a file before editing. That first edit must also decode zero records.
+bytes include the optional `.demand` file. With `--prime-resident`, the
+daemon also checks the original at prime, as when opening a file before
+editing. That first induction edit must also decode zero records.
 The benchmark verifies which process served the check.
 `replayed` includes records inherited from the prefix and retained suffix.
 Use `lookups` and `decoded` in JSON to see the work the daemon actually did.
@@ -252,7 +253,7 @@ All cases use the commit order of a verified snapshot. The
 benchmark counts its entire decode, including replaced records, and
 includes the source hint in module bytes. An ordered edit may decode at
 most the number of items in the primed snapshot, with a separate size
-limit for each case. SwissTable loads 5,854 records including the loop
+limit for each case. SwissTable loads 5,855 records including the loop
 tactic and the bit-vector solver. Its limit is 5,900. The first edit
 rechecks only the changed theorem, with zero retries and at most
 192 KiB written. Switching to `push_inv` allows one new dependency, one
@@ -260,9 +261,25 @@ retry with zero conversion queries and at most 512 KiB written. Moving
 an anonymous binding only requires copying a consumer if exact replay
 would select a different position. This matters when two bindings have
 the same hash. In the daemon, that edit may perform at most 450 lookups.
-An unbound proof name must reach the edited
-item with zero retries, kernel checks or declaration writes. Priming
-still builds the initial demand snapshot and is measured separately.
+An unbound proof name must reach the edited item with zero retries,
+kernel checks or declaration writes.
+
+The same `--real swiss --resident --check --json` run on `505db5463` and
+`040a59efa` gives the following counts. Each revision used its own release
+CLI and library. These edits change `byte_full_add_empty_le`. Use the
+[loop proof benchmark](../docs/tactics/algorithm-proofs.md#cost-of-the-complete-proofs)
+for the cost of the probe theorems themselves.
+
+| Stage | Fresh items | Declaration lookups | Bytes published |
+|---|---:|---:|---:|
+| Prime | 5,739 → 5,855 | 10,864 → 11,089 | 201,810,138 → 211,034,833 |
+| First edit | 14 → 1 | 5,725 → 5,854 | 401,899 → 157,127 |
+| Switch to `push_inv` | 15 → 2 | 612 → 428 | 5,197,589 → 434,805 |
+
+The larger snapshot adds 116 records at prime and 129 lookups on the
+first edit. At `040a59efa` the daemon decoded no records on the second
+edit. A fresh process decoded all 5,855 records again and wrote the same
+434,805 bytes.
 
 The extra columns under `--phases` are alternative views of the same
 run. `items` sums final item rows outside the prelude, including the
