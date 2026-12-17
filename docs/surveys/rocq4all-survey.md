@@ -45,7 +45,8 @@ anyone attacks them.
   no inductive declarations, so no guard and no positivity checker, which
   are exactly Rocq4All's open items (§2, §3).
 - **Can it check Heather?** There is a route, through Lean, built as far
-  as the checker's input; its verdict is not recorded yet (§4.2). nanoda,
+  as the checker's input. Rocq4All itself has not run: building its checker
+  in a session was stopped as too slow (§4.4). nanoda,
   an independent Rust kernel that reads the same files, accepts all three
   and refuses a corrupted one.
   `crates/export` already turns a fragment of Ψ into declarations Lean's
@@ -447,9 +448,9 @@ part of `lean_admissible` (no `proj` in the type of an inductive, a
 constructor or a recursor, or in a recursor rule) holds on all three, by a
 script over the records; its other parts were not checked.
 
-**Rocq4All's verdict on these files is not recorded yet.** The checker was
-still being built (§4.4) when this was written; the files and the hook are
-ready, and the table gains a column when it has run.
+**Rocq4All itself has not run on these files.** Building its checker in a
+session was stopped as too slow (§4.4); the files and the `ROCQ4ALL` hook
+are ready, and the table gains a column when someone has a binary.
 
 **Reading a statement back.** nanoda's printer writes any declaration of
 the file as text, which is what a person checks an exported theorem
@@ -523,17 +524,30 @@ Equations `main`, then `./configure.sh local` and the pipeline's extraction
 There is no opam in a Heather cloud session, so the toolchain came from
 nixpkgs (OCaml 4.14, findlib, dune, zarith) and Rocq, Stdlib (which also
 needs `rocq-community/micromega-plugin`) and Equations were built from
-source: minutes. Two things cost time:
+source: minutes. The attempt was stopped after about two hours without a
+binary. What it found, for the next one:
 
-- **Rocq4All follows Rocq `master` closely and not exactly.** Its quoting
-  plugin did not compile against the `master` of the same morning (an API
-  it calls had just been removed), so the Rocq commit has to be chosen, not
-  taken from the tip.
-- **The proofs are most of the build.** The extracted program needs the
-  definitions; `rocq compile -vos` skips proof bodies and is the way to get
-  a binary in a session. A binary built that way is the same program, but
-  its build has *not* re-checked Rocq4All's proofs, and a report of its
-  verdict has to say so.
+- **Rocq4All `2daecf4` needs a Rocq `master` from before 6 Nov 2026**, and
+  says so nowhere (the README and CI say `master`/`dev`). Against the tip
+  its quoting plugin does not compile; against 30 Nov and 27 Nov it fails
+  on two later API changes, the last of them only at run time, well into
+  the build (the plugin parses raw universe names, whose printing changed
+  in rocq PR #22509). The combination that got furthest was Rocq
+  `4402a03e` (5 Nov), Stdlib `22fcaa2` (4 Nov), Equations `dd41505`
+  (2 Nov). Each wrong guess cost about half an hour.
+- **The proofs are most of the build, and skipping them is not enough.**
+  The extracted program needs the definitions; `rocq compile -vos` skips
+  proof bodies, and only the files the pipeline's extraction depends on
+  were asked for: 184 of `pcuic` (twenty minutes at three jobs) and 391 of
+  `safechecker`, of which 173 were done after another twenty-five when the
+  build was stopped. One file of `export` has to be a full `.vo` (a test
+  quotes a constant whose proof lives in it). Peak memory was about 4 GiB
+  for one file. A binary built this way is the same program, but its build
+  has *not* re-checked Rocq4All's proofs, and a report of its verdict has
+  to say so.
+- **So a session is the wrong place to build it.** A prebuilt binary (their
+  CI builds one in a container with opam), or a machine left to build
+  overnight, is the way to fill the missing column.
 
 The run itself: `checker.exe --lean FILE.ndjson`, with the stack limit
 lifted, exit status 0 for ACCEPT, 1 for REJECT, 2 for DECLINED or a parse
@@ -554,8 +568,8 @@ strength, with what each needs:
    levels.
 2. *"The library's exported theorems are re-checked by Lean's kernel and by
    independent checkers of Lean's theory, including a verified one."* True
-   to the extent of §4.2: Lean's kernel and nanoda today, the verified one
-   when it has run. Give the counts, the fragment, the checker
+   to the extent of §4.2: Lean's kernel and nanoda today. "Including a
+   verified one" is not true until Rocq4All has run. Give the counts, the fragment, the checker
    versions and the one command. Do not round "the list closure" up to "the
    library", or the fast executable up to "verified".
 3. *"The production kernel is tested against a reference conversion and an
