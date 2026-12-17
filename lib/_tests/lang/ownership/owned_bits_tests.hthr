@@ -15,6 +15,7 @@ import bitvec_rotate;
 import loop;
 import tactic;
 import owned;
+import owned_run_tests;
 import sha2;
 import bytes_memory;
 import bytes_level;
@@ -28,16 +29,6 @@ import linux_world;
 
 // ---------------------------------------------------------------------------
 // The harness: a program's bytes-level run, and its lowering.
-
-fn io0() → Io { Io::of(World::piped([])) }
-
-fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
-        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
-    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
-        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
-            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
-    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
-}
 
 fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
     (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
@@ -184,7 +175,9 @@ fn abc18_after() → List<u8> { abc_bytes() ++ [0x80, 0x63, 0x62, 0x61, 0x00, 0x
 // pass, issues/bytes-level-run-valuation-sharing.md).
 theorem schedule_runs():
     runs(schedule::schema, schedule::program, λ b => b.same(0), 16, [block(0), word(18), word(18)], [abc18()])
-    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) { refl }
+    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) {
+    rewrite(runs_eq_views(schedule::schema, schedule::program, λ b => b.same(0), 16, [block(0), word(18), word(18)], [abc18()]), refl)
+}
 
 // One word of the schedule, the loop's body without its write: placed
 // and run on the bytes level (W(16) of "abc"). One test states the
