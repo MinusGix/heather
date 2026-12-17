@@ -1,0 +1,72 @@
+# The K0 checkers against each other (crates/core-kernel). Build the Lean
+# twin at its pinned toolchain, which checks its soundness proofs and fails
+# if they come to rest on an axiom beyond Lean's three
+# (Spec/AxiomGuard.lean); then hold k0_check and k0_lean to the conformance
+# corpus and the mutation differential (scripts/k0-conformance).
+#
+# `scripts/test` runs the Rust half of that suite in every lane, and nothing
+# else builds the Lean tree. A cold build of the proofs is most of a
+# CPU-hour, so this runs when the checkers, their corpus or these scripts
+# change, and on request.
+name: k0
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'crates/core-kernel/**'
+      - 'scripts/k0-conformance'
+      - 'scripts/k0-crosscheck'
+      - '.github/workflows/k0.yml'
+  pull_request:
+    paths:
+      - 'crates/core-kernel/**'
+      - 'scripts/k0-conformance'
+      - 'scripts/k0-crosscheck'
+      - '.github/workflows/k0.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: k0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean-twin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      # .cargo/config.toml links with mold; elan reads the Lean version from
+      # crates/core-kernel/lean/lean-toolchain.
+      - name: Toolchains
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mold
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # scripts/test drives its targets from Node.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: true
+
+      - uses: actions/cache@v4
+        with:
+          path: crates/core-kernel/lean/.lake
+          key: k0-lean-${{ hashFiles('crates/core-kernel/lean/lean-toolchain', 'crates/core-kernel/lean/lake-manifest.json', 'crates/core-kernel/lean/lakefile*', 'crates/core-kernel/lean/**/*.lean') }}
+          restore-keys: k0-lean-
+
+      - name: Lean proofs and the axiom guard
+        working-directory: crates/core-kernel/lean
+        run: lake build k0_lean
+
+      - name: Conformance corpus and mutation differential
+        run: scripts/k0-conformance
