@@ -181,6 +181,38 @@ fn k0_5_classifies_the_corpus_as_the_manifest_says() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// `scripts/k0-5-check` runs K0.5 and vouches only for text input that
+/// declares something, no name twice, with a summary that accounts for every
+/// declaration. That leaves two of the six gaps, both grammar leniencies in
+/// which every declaration is still checked.
+#[test]
+fn the_wrapper_closes_the_gaps_that_check_nothing() {
+    let script = showcase::repo_root().join("scripts/k0-5-check");
+    let still_accepted: BTreeSet<&str> =
+        ["cases/m_cr_only_line.k0", "cases/m_number_u32_overflow.k0"].into_iter().collect();
+    let mut wrong = Vec::new();
+    for row in manifest() {
+        let out = Command::new("bash")
+            .arg(&script)
+            .arg(k0_5())
+            .arg(corpus().join(&row.file))
+            .output()
+            .unwrap();
+        let exit = out.status.code().unwrap();
+        // A malformed file is refused as malformed (2) or, where K0.5 reads
+        // it and rejects a declaration, as rejected (1).
+        let right = match row.exit {
+            2 if still_accepted.contains(row.file.as_str()) => exit == 0,
+            2 => exit == 1 || exit == 2,
+            other => exit == other,
+        };
+        if !right {
+            wrong.push(format!("{}: the wrapper exits {exit}; the other checkers exit {}", row.file, row.exit));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What exit status 0 does and does not mean today: K0.5 takes input that
 /// does not begin with `k0 1` for its binary form, and there an empty stream
 /// passes with nothing checked. Its theorem assumes the text prefix

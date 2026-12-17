@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Run the K0.5 executable on a `.k0` certificate and accept only what its
+# exit status can be trusted for.
+#
+# K0.5 exits 0 on some input that checked nothing: empty input, a certificate
+# that declares nothing, and input that does not begin with `k0 1`, which it
+# reads as its binary format (`issues/k0-5-input-validation.md`). Its theorem
+# (`k0_5_start_sound::k0_5_start_strict_sound`) is about text input only. So
+# this script requires, before and after the run:
+#
+#   - the file begins with the bytes `k0 1`;
+#   - it declares something, and no name twice;
+#   - K0.5 exits 0 and its summary reports every declaration verified and
+#     nothing else: no axiom, no skip, no rejection.
+#
+# Exit status as `k0_check`: 0 every declaration verified, 1 K0.5 refused or
+# skipped one, 2 the file is not a certificate this script will vouch for.
+# The script is a convenience and is itself unverified; what it adds is that
+# the three conditions are checked every time.
+#
+# usage: scripts/k0-5-check <k0_5 executable> <file.k0>
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: scripts/k0-5-check <k0_5 executable> <file.k0>" >&2
+  exit 2
+fi
+elf="$1"
+cert="$2"
+[[ -x "$elf" ]] || { echo "k0-5-check: \`$elf\` is not an executable (heather export k0 --emit-k0-5 <out> lib/c0/k0_5_elf_image.hthr writes it)" >&2; exit 2; }
+[[ -r "$cert" ]] || { echo "k0-5-check: cannot read \`$cert\`" >&2; exit 2; }
+
+if [[ "$(head -c 4 "$cert" | od -An -tx1 | tr -d ' \n')" != "6b302031" ]]; then
+  echo "k0-5-check: \`$cert\` does not begin with \`k0 1\`; K0.5 would read it as its binary format" >&2
+  exit 2
+fi
+
+decls="$(awk '$1 == "d" { n++ } END { print n + 0 }' "$cert")"
+if [[ "$decls" -eq 0 ]]; then
+  echo "k0-5-check: \`$cert\` declares nothing, so there is nothing to verify" >&2
+  exit 2
+fi
+repeated="$(awk '$1 == "d" { if (seen[$2]++) { print $2; exit } }' "$cert")"
+if [[ -n "$repeated" ]]; then
+  echo "k0-5-check: \`$cert\` declares \`$repeated\` twice" >&2
+  exit 2
+fi
+
+summary="$(mktemp)"
+trap 'rm -f "$summary"' EXIT
+rc=0
+"$elf" <"$cert" >"$summary" || rc=$?
+
+if [[ "$(wc -c <"$summary")" -ne 40 ]]; then
+  echo "k0-5-check: K0.5 exited $rc without a summary: it did not accept \`$cert\` as a certificate" >&2
+  exit 2
+fi
+read -r verified axioms fuel dep rejected <<<"$(od -An -v -tu8 "$summary" | tr -s ' \n' ' ')"
+echo "k0-5-check $cert: $decls decls, $verified verified, $axioms axioms, $fuel skipped-fuel, $dep skipped-dep, $rejected rejected (K0.5 exit $rc)"
+
+if [[ $rc -eq 0 && "$verified" -eq "$decls" && "$axioms" -eq 0 && "$fuel" -eq 0 && "$dep" -eq 0 && "$rejected" -eq 0 ]]; then
+  exit 0
+fi
+if [[ $rc -eq 0 ]]; then
+  echo "k0-5-check: K0.5 exited 0 but its summary does not account for every declaration" >&2
+fi
+exit 1

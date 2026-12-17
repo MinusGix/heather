@@ -140,7 +140,9 @@ between the theorem and that:
    input, a certificate that declares nothing, and input in its binary format
    with a mode that checks nothing
    ([`issues/k0-5-input-validation.md`](../../issues/k0-5-input-validation.md)).
-   Until that is closed, read its summary and not only its exit status.
+   Until that is closed, read its summary and not only its exit status:
+   `scripts/k0-5-check <k0_5> <file.k0>` does, and refuses input that is not
+   text or declares nothing.
 
 What is established by test: on the conformance corpus the executable agrees
 with `k0_check` and `k0_lean` on every accepted and every rejected

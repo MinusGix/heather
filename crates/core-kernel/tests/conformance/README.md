@@ -47,3 +47,6 @@ Until those are closed, exit status 0 from K0.5 means "every declaration
 verified" only for input that begins with `k0 1` and whose summary reports at
 least one verified declaration; and its theorem
 (`k0_5_start_sound::k0_5_start_strict_sound`) is about such input only.
+`scripts/k0-5-check <k0_5> <file.k0>` runs it with those conditions checked,
+and refuses a repeated name as well; the same test holds the script to the
+corpus.

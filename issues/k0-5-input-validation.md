@@ -72,3 +72,11 @@ exclusion is left to whoever runs it.
   `k0_check` and `k0_lean` now require the file to begin with the bytes `k0 1`,
   as `_start` does before it takes the text path, so the three no longer differ
   on the header.
+- 2026-12-17: `scripts/k0-5-check <k0_5> <file.k0>` runs the executable and vouches only for
+  text input that declares something, no name twice, whose summary accounts for
+  every declaration. It refuses four of the six corpus files K0.5 accepts
+  (empty input, no declarations twice over, a repeated name); the two it still
+  lets through are the carriage-return line and the unused 2^32 index, where
+  every declaration is checked all the same. It is a shell script and proves
+  nothing: the fix remains in the program. `crates/cli/tests/k0_5_elf.rs` holds
+  the script to the corpus.
