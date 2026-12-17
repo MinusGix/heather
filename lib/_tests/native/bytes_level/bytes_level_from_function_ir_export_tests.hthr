@@ -8,6 +8,7 @@ import function_ir_reference;
 import bytes_level_from_function_ir_export;
 import bytes_level_from_function_ir_entry;
 import bytes_level_placed;
+import bytes_level_words_lower;
 import function_ir_correct;
 import bytes_level;
 import bytes_level_plan;
@@ -135,8 +136,8 @@ theorem checked_rooms(): p().Placed(original_places(), placed_code(), placed_roo
 theorem returns<M>(machine: Machine<M>, h, e, f, g, k, w: u64):
     placed_code().Computes(machine, 2, 80, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w))
 {
-    placed_word_computes<M>(sha512_t1::program, p(), tr(), fit(), trivial, original_places(), placed_code(), placed_rooms(),
-        checked_rooms(), machine, 2, 2, trivial, trivial, refl, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w),
+    placed_word_computes<M>(sha512_t1::program, p(), tr(), fit(), trivial, placed_code(), placed_rooms(),
+        p().placed_scalar_tracks<M>(original_places(), placed_code(), placed_rooms(), checked_rooms()), machine, 2, 2, trivial, trivial, refl, [h, e, f, g, k, w], sha512_t1(h, e, f, g, k, w),
         sha512_t1::agrees(h, e, f, g, k, w), completes(h, e, f, g, k, w))
 }
 

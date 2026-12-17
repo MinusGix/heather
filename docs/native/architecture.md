@@ -118,7 +118,9 @@ claims about their source.
   passes, the frame stores one word per source id. A mixed routine
   [assigns scalar slots per id](../../lib/native/bytes_level/bytes_level_slots.hthr).
   Each assignment reads the old frame before replacing any slots.
-  References stay separate in both layouts.
+  Binding a word, loading or receiving a syscall result replaces only
+  its destination row. Stores and copies keep every row. References
+  stay separate in both layouts.
   - [Width analysis](../../lib/native/bytes_level/bytes_level_demands.hthr)
     starts at word results, branch bits, loop turns, effectful operations
     and partiality checks. It propagates each demanded width backwards
@@ -132,7 +134,9 @@ claims about their source.
     run takes just one.
   - [`Routine::slot_plan_complete`](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
     proves the indexed slots cover every read for arbitrary natural-number
-    ids. Mixed routines use this plan directly. [Execution and depth](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+    ids. Compact checks, mixed slots and optimizer replay share the
+    [same index](../../lib/native/bytes_level/bytes_level_agree.hthr).
+    Mixed routines use this plan directly. [Execution and depth](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
     agree with the [reference specification](../../lib/native/bytes_level/bytes_level_views.hthr)
     for every program, fuel, entry, argument list, heap and world.
   - [Native lowering](../../lib/native/bytes_level/bytes_level_words_lower.hthr)
@@ -151,7 +155,15 @@ claims about their source.
     use `Program::placed_scalar_tracks` for mixed translations. For a
     compact translation, `width_cons` joins each checked head to the
     proof for its exact suffix. The kernel checks the translation and
-    placement in both cases. Recursion by levels has its own proof.
+    placement in both cases. Each exported entry uses that program's
+    `PlacedTracks` proof with its exact code and room table. Recursion by
+    levels has its own proof.
+  - [Public contracts](../../lib/native/bytes_level/bytes_level_routines.hthr)
+    use the scalar induction for guarded programs and arena allocation.
+    [Emission](../../lib/native/bytes_level/bytes_level_emission.hthr)
+    supplies the instruction and placement facts. The optimizer and
+    FunctionIR translation still use the reference semantics to compare
+    programs that may give different widths to the same id.
   - [Scalar leaf lowering](../../lib/native/bytes_level/bytes_level_words_leaf.hthr)
     derives the register assignment from the final scalar locals. Fresh
     ids let it walk that assignment back through the leaf. An arithmetic

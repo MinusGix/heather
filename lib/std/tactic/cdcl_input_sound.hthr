@@ -1,0 +1,147 @@
+// Interpret the reflected equality atoms before encoding. An arbitrary
+// extension of the occurrence valuation must continue to satisfy every
+// clause already emitted.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import reflect_kit;
+import hgrind_core;
+import lrat;
+import bitblast;
+import cdcl_grind;
+import cdcl_index_tactic;
+import cdcl_index_reader;
+
+fn cg_holds(den: Nat → Nat, h: HGEq) → Bool { den(h.lhs).same(den(h.rhs)) }
+
+fn CGValues(den: Nat → Nat, v: Nat → Bool, xs: List<HGEq>, start: Nat) → Type {
+    (i: Nat) → (h: HGEq) → xs.nth(i) = Some(h) → v(i + start) = cg_holds(den, h)
+}
+
+fn CGEncoded(den: Nat → Nat, q: CGInput) → Type {
+    (v: Nat → Bool) → CGValues(den, v, q.atoms, 0) → all_true(q.clauses, v) = True
+}
+
+section(den: Nat → Nat, v: Nat → Bool) {
+
+theorem cg_append_values(xs, ys: List<HGEq>, h: CGValues(den, v, xs ++ ys, 0)):
+    CGValues(den, v, xs, 0) ∧ CGValues(den, v, ys, xs.len()) {
+    And(λ i a get => h(i, a, xs.nth_append_l(ys, i, a, get)),
+        λ i a get => h(i + xs.len(), a, trans(xs.nth_append_r(ys, i), get)))
+}
+
+theorem cg_cons_values(x: HGEq, xs: List<HGEq>, start: Nat, h: CGValues(den, v, Cons(x, xs), start)):
+    v(start) = cg_holds(den, x) ∧ CGValues(den, v, xs, start + 1) {
+    And(trans(cong_fn(v, sym(start.add_left_zero())), h(0, x, refl)),
+        λ i a get => trans(cong_fn(v, sym(i.add_succ_left(start))), h(i + 1, a, get)))
+}
+
+theorem cg_alternatives(xs: List<HGEq>, start: Nat):
+    CGValues(den, v, xs, start) →
+    clause_true(List::count_from(start, xs.len()).map(λ i => i + i), v) = xs.any_bit(cg_holds(den)) {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(x, rest) => λ h => {
+            let parts = cg_cons_values(den, v, x, rest, start, h);
+            let pos: (lit_true(start + start, v) = v(start)) = { rewrite sym(start.mul_two()); Pos(start).code_true(v) };
+            Bool::or_cong(trans(pos, parts.left), cg_alternatives(den, v, rest, start + 1, parts.right))
+        },
+    }
+}
+
+theorem cg_units(xs: List<HGEq>, start: Nat):
+    CGValues(den, v, xs, start) → xs.all_bit(cg_holds(den)) = True →
+    all_true(List::count_from(start, xs.len()).map(λ i => [i + i]), v) = True {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(x, rest) => λ h all => {
+            let parts = cg_cons_values(den, v, x, rest, start, h);
+            let ok = Bool::and_true_split(all);
+            let pos: (lit_true(start + start, v) = v(start)) = { rewrite sym(start.mul_two()); Pos(start).code_true(v) };
+            let one = trans(lit_true(start + start, v).or_false_r(), trans(pos, trans(parts.left, ok.left)));
+            let tail: List<List<Nat>> = List::count_from(start + 1, rest.len()).map(λ i => [i + i]);
+            clause_true([start + start], v).and_true_of(all_true(tail, v), one,
+                cg_units(den, v, rest, start + 1, parts.right, ok.right))
+        },
+    }
+}
+
+theorem cg_negatives(xs: List<HGEq>, start: Nat):
+    CGValues(den, v, xs, start) → xs.any_bit(cg_holds(den)) = False →
+    all_true(List::count_from(start, xs.len()).map(λ i => [i + i + 1]), v) = True {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(x, rest) => λ h no => {
+            let parts = cg_cons_values(den, v, x, rest, start, h);
+            let ok = Bool::or_false_split(no);
+            let neg: (lit_true(start + start + 1, v) = !v(start)) = { rewrite sym(start.mul_two()); Neg(start).code_true(v) };
+            let one = trans(lit_true(start + start + 1, v).or_false_r(),
+                trans(neg, v(start).not_true_iff().mpr(trans(parts.left, ok.left))));
+            let tail: List<List<Nat>> = List::count_from(start + 1, rest.len()).map(λ i => [i + i + 1]);
+            clause_true([start + start + 1], v).and_true_of(all_true(tail, v), one,
+                cg_negatives(den, v, rest, start + 1, parts.right, ok.right))
+        },
+    }
+}
+}
+
+theorem cg_initial_encoded(den: Nat → Nat, g: CCGraph, denied: List<HGEq>,
+    eqs: g.eqs.all_bit(cg_holds(den)) = True, no: denied.any_bit(cg_holds(den)) = False):
+    CGEncoded(den, cg_initial(g, denied)) {
+    λ v h => {
+        let p = cg_append_values(den, v, denied, g.eqs, h);
+        let neg: List<List<Nat>> = List::count_from(0, denied.len()).map(λ i => [i + i + 1]);
+        let pos: List<List<Nat>> = List::count_from(denied.len(), g.eqs.len()).map(λ i => [i + i]);
+        trans(all_true_append(neg, pos, v), all_true(neg, v).and_true_of(all_true(pos, v),
+            cg_negatives(den, v, denied, 0, p.left, no), cg_units(den, v, g.eqs, denied.len(), p.right, eqs)))
+    }
+}
+
+// Only successfully read local disjunctions contribute premises.
+// Truth is stated on the read equalities, independently of any SAT
+// variable, sign, clause position, relevance filter or proof DAG.
+fn CGPremises(den: Nat → Nat, ls: List<SnapLocal>, r: HGRefs, s: SnapInfo, g: CCGraph) → Type {
+    (l: SnapLocal) → Mem(l, ls) → s.head_of(l.ty).is(r.lg.or_ty) = True →
+    (first: Nat) → (c: CGRead) → cg_read(s.nodes.len(), r, s, g, l.ty, first) = Some(c) →
+    c.atoms.any_bit(cg_holds(den)) = True
+}
+
+theorem cg_add_encoded(den: Nat → Nat, q: CGInput, enc: CGEncoded(den, q), l: SnapLocal, o: Option<CGRead>):
+    ((c: CGRead) → o = Some(c) → c.atoms.any_bit(cg_holds(den)) = True) →
+    CGEncoded(den, cg_extend(q, l, o)) {
+    match o {
+        None => λ _ => enc,
+        Some(c) => λ holds v h => {
+            let p = cg_append_values(den, v, q.atoms, c.atoms, h);
+            let clause = List::count_from(q.atoms.len(), c.atoms.len()).map(λ i => i + i);
+            let hit = trans(cg_alternatives(den, v, c.atoms, q.atoms.len(), p.right), holds(c, refl));
+            clause_true(clause, v).and_true_of(all_true(q.clauses, v), hit, enc(v, p.left))
+        },
+    }
+}
+
+theorem cg_inputs_encoded(den: Nat → Nat, ls: List<SnapLocal>, r: HGRefs, s: SnapInfo, g: CCGraph, q: CGInput,
+    enc: CGEncoded(den, q)): CGPremises(den, ls, r, s, g) → CGEncoded(den, cg_inputs(ls, r, s, g, q)) {
+    match ls {
+        Nil => λ _ => enc,
+        Cons(l, rest) => λ facts => {
+            let first = q.atoms.len();
+            let o = cg_read(s.nodes.len(), r, s, g, l.ty, first);
+            let test = s.head_of(l.ty).is(r.lg.or_ty);
+            let read = if test { o } else { None };
+            let guard: ((b: Bool) → (b = True → (c: CGRead) → o = Some(c) → c.atoms.any_bit(cg_holds(den)) = True) →
+                (c: CGRead) → (if b { o } else { None }) = Some(c) → c.atoms.any_bit(cg_holds(den)) = True) =
+                λ b => match b {
+                    True => λ h => h(refl),
+                    False => λ _ _ bad => absurd(bad),
+                };
+            let ok = guard(test, λ yes => facts(l, Inl(refl), yes, first));
+            let next = cg_extend(q, l, read);
+            cg_inputs_encoded(den, rest, r, s, g, next, cg_add_encoded(den, q, enc, l, read, ok),
+                λ x m => facts(x, Inr(m)))
+        },
+    }
+}

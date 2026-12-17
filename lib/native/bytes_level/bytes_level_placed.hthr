@@ -5,7 +5,8 @@
 // places left by the previous routine. All calls are unguarded.
 import bytes_memory;
 import bytes_level;
-import bytes_level_routines;
+import bytes_level_emission;
+import bytes_level_words_return;
 import bytes_level_lower;
 import x86_64_call_contract;
 import x86_64_memory_contract;
@@ -153,6 +154,38 @@ theorem placed_ready<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), s
     }
 }
 
+// No peak calculation is needed for a placed program. The caller's
+// advertised room discharges the only possible stack escape.
+fn NativeProgram::PlacedAt<M>(self q: NativeProgram, site: Site<M>, rooms: Nat → Nat, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks) → Type {
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, q.program.routines.len(), λ f args heap io s i ret =>
+        (n: Nat) → rooms(f) <= i → io.Answerable() →
+        site.Tracked(stack, spans, s, i, ret, io, n, q.calls(blocks, n, f, args, heap, io), λ (_: Running<M, Io>) => False))
+}
+
+theorem NativeProgram::placed_after<M>(self q: NativeProgram, base: Prog, names: Nat, ps: List<Place>, site: Site<M>, rooms: Nat → Nat,
+    placed: q.program.PlacedAfter(base, names, ps, site.program, rooms), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
+    site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
+        λ n => q.peaks(blocks, n), q.program.routines.len(), λ n => q.calls(blocks, n)) {
+    let rs = q.program.routines;
+    let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
+    q.ready_word_tracks<M>(site, stack, spans, [], rooms, 0, False, constant_rooms(rooms), top, blocks,
+        placed.left, placed.right.left, λ loan lent => {
+            let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(rs), rs.len(),
+                rs, base, 0, ps, names, placed.left, placed.right.right.right);
+            ⟨all.right.left, λ g r nth => all.right.right(g, r, nth, g, { omega })⟩
+        })
+}
+
+theorem NativeProgram::placed_word_tracks<M>(self q: NativeProgram, base: Prog, names: Nat, ps: List<Place>, site: Site<M>, rooms: Nat → Nat,
+    placed: q.program.PlacedAfter(base, names, ps, site.program, rooms), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
+    q.PlacedAt(site, rooms, stack, top, spans, blocks) {
+    let rs = q.program.routines;
+    let tracks = q.placed_after<M>(base, names, ps, site, rooms, placed, stack, top, spans, blocks);
+    site.tracks_at(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
+        λ n => q.peaks(blocks, n), rs.len(), λ n => q.calls(blocks, n), λ f _ => rooms(f).le_refl(), tracks)
+}
+
 // Keep all outcomes for a particular placement. The same room at
 // every depth rules out the escape under the entry premise.
 theorem placed_tracks_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.PlacedAfter(base, names, ps, site.program, rooms),
@@ -161,13 +194,7 @@ theorem placed_tracks_after<M>(p: Program, base: Prog, names: Nat, ps: List<Plac
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run_peak(p, blocks, n, f, args, heap, io), p.routines.len(),
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run(p, blocks, n, f, args, heap, io))
 {
-    let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
-    ready_tracks<M>(site, stack, spans, [], rooms, 0, False, constant_rooms(rooms), top, blocks, p,
-        λ loan lent => {
-            let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(p.routines), p.routines.len(),
-                p.routines, base, 0, ps, names, placed.left, placed.right.right.right);
-            ⟨all.right.left, λ g r nth => all.right.right(g, r, nth, g, { omega })⟩
-        }, placed.right.left)
+    p.native_frames().placed_after<M>(base, names, ps, site, rooms, placed, stack, top, spans, blocks)
 }
 
 theorem placed_tracks<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.Placed(ps, site.program, rooms),
@@ -177,31 +204,4 @@ theorem placed_tracks<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat 
         λ (n: Nat) (f: Nat) (args: List<Value>) (heap: Heap) (io: Io) => run(p, blocks, n, f, args, heap, io))
 {
     placed_tracks_after<M>(p, Start, p.routines.len(), ps, site, rooms, placed, stack, top, spans, blocks)
-}
-
-// A completed semantic run at the checked table yields an actual return.
-// There is no escape through a stack guard when the caller supplies the
-// advertised room, independent of the run's fuel and call depth.
-theorem placed_done_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.PlacedAfter(base, names, ps, site.program, rooms),
-    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
-    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
-        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
-        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
-{
-    let tracks = placed_tracks_after<M>(p, base, names, ps, site, rooms, placed, stack, top, spans, blocks);
-    let full = site.tracks_at(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
-        λ n f args heap io => run_peak(p, blocks, n, f, args, heap, io), p.routines.len(),
-        λ n f args heap io => run(p, blocks, n, f, args, heap, io), λ f _ => rooms(f).le_refl(), tracks);
-    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy answerable n a ran =>
-        rewrite(sym(ran),
-            full(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, n, roomy, answerable))
-}
-
-theorem placed_done<M>(p: Program, ps: List<Place>, site: Site<M>, rooms: Nat → Nat, placed: p.Placed(ps, site.program, rooms),
-    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
-    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
-        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
-        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
-{
-    placed_done_after<M>(p, Start, p.routines.len(), ps, site, rooms, placed, stack, top, spans, blocks)
 }

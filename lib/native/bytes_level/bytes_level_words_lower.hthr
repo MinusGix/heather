@@ -5,7 +5,7 @@ import bytes_level_words_peak;
 import bytes_level_words_return;
 import bytes_level_widths;
 import bytes_level_placed;
-import bytes_level_routines;
+import bytes_level_emission;
 import bytes_memory;
 import backend_words;
 import x86_64_call_contract;
@@ -15,9 +15,12 @@ import x86_64_asm_runs;
 import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_stack;
+import x86_64_stack_runs;
+import linux_world;
 import bitvec;
 import bool;
 import list;
+import logic;
 import nat;
 import option;
 
@@ -71,7 +74,7 @@ theorem NativeProgram::placed_tracks<M>(self q: NativeProgram, ps: List<Place>, 
     placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
     λ fetch data last origin stack top spans blocks => {
         let site = Site<M>(fetch, data, code, last, origin);
-        q.placed_word_tracks<M>(ps, site, rooms, placed, stack, top, spans, blocks)
+        q.placed_word_tracks<M>(Start, q.program.routines.len(), ps, site, rooms, placed, stack, top, spans, blocks)
     }
 }
 
@@ -114,9 +117,7 @@ fn WordProgram::TracksAt<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(
 }
 
 fn WordProgram::PlacedTracks<M>(self q: WordProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
-    (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
-    (stack: Stack<M>(fetch, data)) → (top: Nat) → (spans: Spans) → (blocks: Blocks) →
-    q.native_frames().PlacedAt(Site<M>(fetch, data, code, last, origin), rooms, stack, top, spans, blocks)
+    q.program.PlacedTracks<M>(code, rooms)
 }
 
 theorem WordProgram::lower_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
@@ -139,5 +140,27 @@ theorem WordProgram::lower_tracks_at<M>(self q: WordProgram, ps: List<Place>, co
 
 theorem WordProgram::placed_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
     placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
-    q.native_frames().placed_tracks<M>(ps, code, rooms, placed)
+    q.program.resolved_frames(λ f r nth => r.compact_frame(q.width_at(f, r, nth))).placed_tracks<M>(ps, code, rooms, placed)
+}
+
+// A linked program may start after a prefix of already emitted code.
+theorem Program::placed_scalar_after<M>(self p: Program, base: Prog, names: Nat, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: p.PlacedAfter(base, names, ps, code, rooms)): p.PlacedTracks<M>(code, rooms) {
+    λ fetch data last origin stack top spans blocks =>
+        p.native_frames().placed_word_tracks<M>(base, names, ps, Site<M>(fetch, data, code, last, origin), rooms, placed, stack, top, spans, blocks)
+}
+
+// Entry proofs consume the machine theorem for this exact code and
+// room table. They do not need to rediscover its placement.
+theorem placed_done<M>(p: Program, site: Site<M>, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(site.program, rooms),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
+    site.Entering(stack, spans, top, blocks.Lent(spans), False, p.routines.len(), λ f args heap io s i ret =>
+        rooms(f) <= i → io.Answerable() → (n: Nat) → (a: Answer) → run(p, blocks, n, f, args, heap, io) = Done(a) →
+        site.Tracked(stack, spans, s, i, ret, io, n, Done(a), λ (_: Running<M, Io>) => False))
+{
+    let full: p.native_frames().PlacedAt(site, rooms, stack, top, spans, blocks) =
+        match site { Site(fetch, data, _, last, origin) => tracked(fetch, data, last, origin, stack, top, spans, blocks) };
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy answerable n a ran =>
+        rewrite(sym(ran),
+            full(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, n, roomy, answerable))
 }

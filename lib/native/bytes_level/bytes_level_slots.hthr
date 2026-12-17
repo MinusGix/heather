@@ -3,7 +3,7 @@
 // Only the words persist across steps. A width above 64 occupies consecutive
 // words, so even unchecked input keeps its original meaning.
 import bytes_level_views;
-import bytes_level_agree::{View};
+import bytes_level_agree::{view_table_of};
 import bytes_level_words;
 import bytes_level_packed;
 import bytes_level_demands;
@@ -18,7 +18,6 @@ import bitvec;
 import bitvec_resize;
 import list;
 import nat;
-import nat_map::{shared};
 import option;
 import bool;
 import logic;
@@ -104,23 +103,6 @@ theorem read_saved(ws: List<Nat>, value: (w: Nat) → BitVec(w), w: Nat): widths
     }
 }
 
-// Index all generated demands. The NatMap insertion recurses on the key,
-// so even an arbitrary source id retains every requested width.
-fn slot_index(views: List<View>) → NatMap<List<Nat>> {
-    match views {
-        Nil => MEmpty,
-        Cons(v, more) => shared(slot_index(more), λ tail =>
-            tail.set(v.id, Cons(v.width, tail.get(v.id).unwrap_or([])))),
-    }
-}
-
-fn slot_table(t: NatMap<List<Nat>>) → ViewTable {
-    match t {
-        MEmpty => Empty,
-        MNode(here, left, right) => ViewTable::Node(here.unwrap_or([]), slot_table(left), slot_table(right)),
-    }
-}
-
 record SlotPlan { table: ViewTable }
 
 fn SlotPlan::at(self plan: SlotPlan, id: Nat) → List<Nat> { plan.table.at(id) }
@@ -137,7 +119,7 @@ fn Routine::accepts_slots(self r: Routine, plan: SlotPlan) → Bool {
     live.covers(word_views(r.results)) && r.body.fits_layout(live, slot_check(live))
 }
 
-fn Routine::slot_plan(self r: Routine) → SlotPlan { SlotPlan(slot_table(slot_index(routine_views(r)))) }
+fn Routine::slot_plan(self r: Routine) → SlotPlan { SlotPlan(view_table_of(routine_views(r))) }
 
 record SlotLocals { slots: Nat → List<List<BitVec(64)>>, refs: Nat → Option<Loc> }
 record SlotConfig { locals: SlotLocals, memory: Heap, io: Io }
@@ -148,18 +130,39 @@ fn SlotLocals::observe(self l: SlotLocals, plan: SlotPlan) → Locals {
 
 fn SlotConfig::observe(self c: SlotConfig, plan: SlotPlan) → Config { Config(c.locals.observe(plan), c.memory, c.io) }
 
-fn Locals::save(self l: Locals, plan: SlotPlan) → SlotLocals {
-    SlotLocals(λ id => save_slots(plan.at(id), λ w => l.words(w, id)), l.refs)
+// Missing rows already read as zero. Allocate a row only on a write.
+fn SlotLocals::empty() → SlotLocals { SlotLocals(λ _ => [], λ _ => None) }
+
+// Replace one row. References have their own namespace, so rebinding
+// a reference leaves all word rows intact, even at the same id.
+fn SlotLocals::put(self l: SlotLocals, plan: SlotPlan, id: Nat, value: (w: Nat) → BitVec(w)) → SlotLocals {
+    let row = save_slots(plan.at(id), value);
+    SlotLocals(λ y => match y.eq_dec(id) { Inl(_) => row, Inr(_) => l.slots(y) }, l.refs)
 }
 
-fn Config::save(self c: Config, plan: SlotPlan) → SlotConfig { SlotConfig(c.locals.save(plan), c.memory, c.io) }
+fn SlotLocals::set_ref(self l: SlotLocals, id: Nat, loc: Loc) → SlotLocals {
+    SlotLocals(l.slots, λ y => match y.same(id) { True => Some(loc), False => l.refs(y) })
+}
+
+// The shared memory and syscall semantics produce at most one word.
+// Keep the original slot function for stores, copies and reference writes.
+fn SlotLocals::update(self l: SlotLocals, plan: SlotPlan, out: Option<Nat>, after: Locals) → SlotLocals {
+    let rows: Nat → List<List<BitVec(64)>> = match out {
+        None => l.slots,
+        Some(id) => l.put(plan, id, λ w => after.words(w, id)).slots,
+    };
+    SlotLocals(rows, after.refs)
+}
+
+fn SlotLocals::commit(self l: SlotLocals, plan: SlotPlan, out: Option<Nat>, after: Config) → SlotConfig {
+    SlotConfig(l.update(plan, out, after.locals), after.memory, after.io)
+}
 
 // All specialized results use the same input snapshot, including when
 // the destination aliases an operand. Check partiality exactly once at
 // the source operation's width.
 fn SlotLocals::compute(self l: SlotLocals, plan: SlotPlan, n: Node) → SlotLocals {
-    let outputs = save_slots(plan.at(node_output(n).id), n.value(l.observe(plan).words));
-    SlotLocals(λ id => match id.eq_dec(node_output(n).id) { Inl(_) => outputs, Inr(_) => l.slots(id) }, l.refs)
+    l.put(plan, node_output(n).id, n.value(l.observe(plan).words))
 }
 
 fn slot_step(plan: SlotPlan, blocks: Blocks, i: Instr, c: SlotConfig) → Option<SlotConfig> {
@@ -168,7 +171,7 @@ fn slot_step(plan: SlotPlan, blocks: Blocks, i: Instr, c: SlotConfig) → Option
             False => None,
             True => Some(SlotConfig(c.locals.compute(plan, n), c.memory, c.io)),
         },
-        _ => i.step(blocks, c.observe(plan)).map(λ after => after.save(plan)),
+        _ => i.step(blocks, c.observe(plan)).map(c.locals.commit(plan, i.memory_word())),
     }
 }
 
@@ -177,11 +180,26 @@ fn slot_instrs(plan: SlotPlan, blocks: Blocks, xs: List<Instr>, c: SlotConfig) �
 }
 
 fn slot_bind(plan: SlotPlan, l: SlotLocals, ids: List<Typed>, xs: List<Value>) → Option<SlotLocals> {
-    bind_values(ids, xs, l.observe(plan)).map(λ after => after.save(plan))
+    match ids {
+        Nil => match xs { Nil => Some(l), Cons(_, _) => None },
+        Cons(v, rest) => match xs {
+            Nil => None,
+            Cons(x, more) => match v.kind {
+                WordKind => match x {
+                    Word(w) => slot_bind(plan, l.put(plan, v.id, word_value(w)), rest, more),
+                    Ref(_) => None,
+                },
+                RefKind => match x {
+                    Word(_) => None,
+                    Ref(loc) => slot_bind(plan, l.set_ref(v.id, loc), rest, more),
+                },
+            },
+        },
+    }
 }
 
 fn slot_ops(plan: SlotPlan) → ScalarOps<SlotLocals, SlotConfig> {
-    ScalarOps(Locals::empty().save(plan), slot_bind(plan), λ l m io => SlotConfig(l, m, io),
+    ScalarOps(SlotLocals::empty(), slot_bind(plan), λ l m io => SlotConfig(l, m, io),
         λ c => c.locals, λ c => c.observe(plan), slot_instrs(plan),
-        λ call blocks c => call.run(blocks, c.observe(plan)).then(λ after => Done(after.save(plan))))
+        λ call blocks c => call.run(blocks, c.observe(plan)).then(λ after => Done(c.locals.commit(plan, Some(call.result()), after))))
 }

@@ -1,7 +1,7 @@
 // Exact indexing and coverage of the per-local slot plan. The
 // executable planner does not need to rerun the coverage check.
 import bytes_level_views;
-import bytes_level_agree::{View};
+import bytes_level_agree::{View, view_index, view_table, view_table_of};
 import bytes_level_packed;
 import bytes_level_slots;
 import bytes_level_demands;
@@ -14,14 +14,14 @@ import option;
 import bool;
 import logic;
 
-theorem slot_table_at(t: NatMap<List<Nat>>): (id: Nat) → slot_table(t).at(id) = t.get(id).unwrap_or([]) {
+theorem view_table_at(t: NatMap<List<Nat>>): (id: Nat) → view_table(t).at(id) = t.get(id).unwrap_or([]) {
     match t {
         MEmpty => λ _ => refl,
         MNode(_, left, right) => λ id => match id {
             Zero => refl,
             Succ(k) => match k.low_bit() {
-                Zero => slot_table_at(left, k.half()),
-                Succ(_) => slot_table_at(right, k.half()),
+                Zero => view_table_at(left, k.half()),
+                Succ(_) => view_table_at(right, k.half()),
             },
         },
     }
@@ -44,11 +44,11 @@ theorem index_add(t: NatMap<List<Nat>>, v: View, id: Nat):
     }
 }
 
-theorem index_has(vs: List<View>, w, id: Nat): widths_have(index_at(slot_index(vs), id), w) = views_have(vs, w, id) {
+theorem index_has(vs: List<View>, w, id: Nat): widths_have(index_at(view_index(vs), id), w) = views_have(vs, w, id) {
     match vs {
         Nil => refl,
         Cons(x, more) => {
-            let t = slot_index(more);
+            let t = view_index(more);
             let next = λ (ws: List<Nat>) => widths_have(ws, w);
             trans(cong_fn(next, index_add(t, x, id)), match x.id.same(id) as λ b =>
                     widths_have(match b { True => Cons(x.width, index_at(t, id)), False => index_at(t, id) }, w) =
@@ -63,11 +63,11 @@ theorem index_has(vs: List<View>, w, id: Nat): widths_have(index_at(slot_index(v
     }
 }
 
-fn indexed_slots(vs: List<View>) → SlotPlan { SlotPlan(slot_table(slot_index(vs))) }
+fn indexed_slots(vs: List<View>) → SlotPlan { SlotPlan(view_table_of(vs)) }
 
 theorem indexed_has(vs: List<View>, w, id: Nat):
-    indexed_slots(vs).live().has(w, id) = views_have(vs, w, id) {
-    trans(cong_fn(λ row => widths_have(row, w), slot_table_at(slot_index(vs), id)), index_has(vs, w, id))
+    Live::indexed(vs).has(w, id) = views_have(vs, w, id) {
+    trans(cong_fn(λ row => widths_have(row, w), view_table_at(view_index(vs), id)), index_has(vs, w, id))
 }
 
 theorem indexed_covers(vs, xs: List<View>): ContainsViews(vs, xs) → indexed_slots(vs).live().covers(xs) = True {
@@ -226,11 +226,11 @@ theorem width_mem(ws: List<Nat>, w: Nat): Mem(w, ws) → widths_have(ws, w) = Tr
     }
 }
 
-theorem index_unique(vs: List<View>, id: Nat): vs.NoDup() → index_at(slot_index(vs), id).NoDup() {
+theorem index_unique(vs: List<View>, id: Nat): vs.NoDup() → index_at(view_index(vs), id).NoDup() {
     match vs {
         Nil => λ _ => trivial,
         Cons(v, more) => λ unique => {
-            let t = slot_index(more);
+            let t = view_index(more);
             let tail = index_unique(more, id, unique.right);
             j(sym(index_add(t, v, id)), λ row _ => row.NoDup(),
                 (match v.id.same(id) as λ b => v.id.same(id) = b →
@@ -247,7 +247,7 @@ theorem index_unique(vs: List<View>, id: Nat): vs.NoDup() → index_at(slot_inde
 
 theorem Routine::slot_plan_unique(self r: Routine, id: Nat): r.slot_plan().at(id).NoDup() {
     let vs = routine_views(r);
-    j(sym(slot_table_at(slot_index(vs), id)), λ row _ => row.NoDup(), index_unique(vs, id, r.complete_reads().unique))
+    j(sym(view_table_at(view_index(vs), id)), λ row _ => row.NoDup(), index_unique(vs, id, r.complete_reads().unique))
 }
 
 theorem covered_member(live: Live, vs: List<View>, v: View):

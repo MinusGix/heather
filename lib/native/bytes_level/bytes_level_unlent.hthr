@@ -9,7 +9,7 @@ import option;
 import bytes_level;
 import bytes_level_routines;
 import bytes_level_descending;
-import bytes_level_placed;
+import bytes_level_words_lower;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir_entry;
@@ -32,7 +32,7 @@ fn unlent_entry(p: Program, counts: List<Nat>, f, n: Nat) → Bool {
 
 theorem placed_unlent_value<M>(cut: List<Function>, p: Program, translated: translate_program(cut) = Some(p),
     checked: program_fits(cut, program_counts(cut)) = True, quiet: program_quiet(cut).IsTrue(),
-    ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms), machine: Machine<M>,
+    code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms), machine: Machine<M>,
     f: Nat, below: f < cut.len(), present: f + 1 <= p.routines.len(), ws: List<u64>, result: u64,
     agrees: program_eval(cut, f, ws) = result,
     dag: unlent_dag(p, program_counts(cut)) = True, entry: unlent_entry(p, program_counts(cut), f, ws.len()) = True):
@@ -41,7 +41,7 @@ theorem placed_unlent_value<M>(cut: List<Function>, p: Program, translated: tran
     let count = program_counts(cut);
     let parts = Bool::and_true_split(entry);
     let plain = lent_count(count, f).same_sound(0, parts.left);
-    placed_word_computes<M>(cut, p, translated, checked, quiet, ps, code, rooms, placed, machine, f + 1, f, below, present, plain,
+    placed_word_computes<M>(cut, p, translated, checked, quiet, code, rooms, tracked, machine, f + 1, f, below, present, plain,
         ws, result, agrees, λ io => word_dag_on_complete(p, scalar_rows(count), f, ws, io, dag, parts.left, parts.right))
 }
 
