@@ -1890,7 +1890,7 @@ impl Dag {
 }
 
 /// Print the exported declarations for Lean's **kernel**: the hash-consed
-/// line format `prelude/Import.lean` reads and hands to `addDecl`, with no
+/// line format `prelude/HxKernel.lean` reads and hands to `addDecl`, with no
 /// parser and no elaborator in between (design §5.6). Names are Heather
 /// keys (`nat::Nat::add`, or `g<abs>` where a binding has none or shares
 /// one), which the importer roots at `Heather`. A declaration with a hole,

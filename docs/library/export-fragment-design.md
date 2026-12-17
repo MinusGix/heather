@@ -586,7 +586,8 @@ and the test's source (`crates/export/tests/nat_fragment.rs`), it gave:
 On 2026-10-21 the exporter gained kept proofs, qualified names, spelling
 erasure, canonical elements (§5.2) and the **kernel route**:
 `print_kernel` writes a hash-consed node table (`.hxk`, one line per
-distinct subterm), and `prelude/Import.lean` rebuilds each declaration as a
+distinct subterm), and `prelude/Import.lean` (since 2026-12-17 an entry
+point over the reader `prelude/HxKernel.lean`) rebuilds each declaration as a
 Lean `Expr` and hands it to `addDecl`. No parser and no elaborator sees an
 exported term. The library sweep (`crates/export/tests/library_sweep.rs`,
 the closure of `lib/std/data/list.hthr`) gave:
@@ -676,6 +677,33 @@ sweep since codata landed:
 | wide, Lean kernel route | 3841 definitions (the 3833 and the target-only inductives, helpers and eliminators beside them) | all accepted but the 16 in `utf8` (§5.4) and `itree_state::ITree::returned_of_trace`, the eta-long gap of §5.2 at a Σ with an `sEq` component; no axioms |
 | slice (now with a value-parameter inductive and `Seq<Type>`), Lean, both routes | 67 | all accepted |
 | slice, Coq 8.18 | | all accepted; the sweep still stops at `Bool::is_true_unique` |
+
+On 2026-12-17 the kernel route was run on Lean 4.35.0 and given a second
+exit, **NDJSON** ([`rocq4all-survey.md`](../surveys/rocq4all-survey.md) §4).
+Two things had moved in Lean since 4.20: `Environment.addDeclCore` takes a
+recursion-depth argument (the reader now elaborates against either
+signature, and still runs on 4.20), and Lean will not start a thread under
+an 8 GiB address-space rail, so `scripts/export-recheck` gives it 16.
+`prelude/Ndjson.lean` replays a `.hxk` through the same reader and hands the
+accepted names to Lean's own exporter (`LeanExport.dumpEnv`, in Lean since
+4.35), which writes them and everything they mention, the prelude and the
+used part of `Init` included, in the lean4export format that the
+independent Lean kernels read. `scripts/export-recheck --ndjson` gave:
+
+| | declarations | result |
+|---|---|---|
+| slice, Lean 4.35 kernel route | 77 | all accepted |
+| sweep (closure of `list`), Lean 4.35 kernel route | 945 | all accepted in a few seconds |
+| kernel model (`KernelModel.hxk`), Lean 4.35 kernel route | 5140 | all accepted in under half a minute |
+| negative control | the sweep + 1 | exactly the open-tag β declaration rejected |
+| slice and sweep, Lean 4.35 source text | 66 declarations, 7 module files | all accepted |
+| NDJSON | `Exported` 4.5k records (0.25 MB), `Sweep` 68k (3.7 MB), `KernelModel` 391k (22.5 MB) | written; no axiom, quotient or opaque constant in any |
+| nanoda 0.4.33 on the NDJSON, no axiom permitted | 167, 1048 and 5298 (with the prelude and the used part of `Init`) | all accepted; a copy of `Exported` with one numeral changed is refused |
+
+The reader also names binders now (`x<n>`, by how deeply binders nest in
+the body) instead of calling each one `x`, so that a statement printed from
+the NDJSON by another kernel's printer can be read; `add_comm` had printed
+as `add x x = add x x`.
 
 The probes (`crates/export/probes/`) are the evidence behind §3 and §5.1. They
 are not part of `scripts/test`, because the suite does not assume Lean or
