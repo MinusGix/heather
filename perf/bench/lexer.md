@@ -1,12 +1,58 @@
 # Linked lexer cost on the Heather library
 
-Keep Rust as the default. On 2026-12-16, linked lexing took **2.83×**
+Keep Rust as the default. The most recent complete read took **2.77×**
+the Rust time, and keeping eight tokens per file took **10.22×**.
+
+## Checked narrowing on 2026-12-17
+
+[Shared lowering](../../docs/native/optimizer-design.md#checked-narrowing-in-shared-lowering)
+now uses the bound on an unsigned load to omit redundant truncation.
+In `scan_at`, the two shifts by 56 after the indexed `movzx` disappeared.
+The certified `scan_token` program went from 10,181 to 10,173 bytes.
+The loop guard, the second length comparison, the zero fallback and
+all five owned lexer helpers remain unchanged.
+
+Compare the assembly at `552b3c957` and `b4738ba4e` over the **same**
+`lib` tree from `b4738ba4e` (1,807 files, 58,192,756 bytes).
+Both builds agreed with Rust on 15,665,235 tokens including EOF,
+with no errors or fallbacks. The prefix comparison covered 16,263
+tokens with no fallbacks. Callgrind 3.24.0 measured the full reads
+using `scripts/bench-native --lexer` with `--quick` for the baseline.
+
+| Reader | Instructions per byte | Instructions per token |
+| --- | ---: | ---: |
+| Rust, both builds | 106.07 | 394.01 |
+| Linked before | 305.89 | 1136.31 |
+| Linked after | 303.13 | 1126.06 |
+
+That saves about 160.5 million instructions over the corpus, or 0.90%
+of the linked full read. The scanner still materializes its compound
+guard on every iteration.
+
+The new build's medians in milliseconds across ten alternating samples
+on logical CPU 2 (Xeon Platinum 8573C, Rust 1.100.1) were as follows.
+The baseline ran during certificate generation with different scheduling,
+so only compare instruction counts across builds.
+
+| Read | Rust | Linked |
+| --- | ---: | ---: |
+| Full | 703.412 | 1948.797 |
+| Eight tokens per file | 1.685 | 17.214 |
+
+Across all 102 linked programs, ten changed and their combined text
+size fell by 1,140 bytes. The same lowering also reduced SHA-256
+compression from 109,423 to 99,375 instructions per block, counting
+200 blocks with collection toggled at `sha256_compress`.
+
+## Original profile on 2026-12-16
+
+On 2026-12-16, linked lexing took **2.83×**
 as long for a complete read and **10.89×** as long when keeping eight
 tokens per source. Both readers produced the same tokens, values, spans
 and EOF positions across 1,729 files. There were no errors or fallbacks.
 The linked reader handled all 15,452,069 returned tokens including EOF.
 
-## Reproduce
+### Reproduce
 
 Run `scripts/bench-native --lexer` with Valgrind available. This run used
 the `lib` tree at `d6368e318` (57,484,597 bytes), an Intel Xeon Platinum
@@ -38,7 +84,7 @@ tokens including EOF with zero such calls. Reducing those allocations
 alone cannot fix the prefix cost. These measurements exclude token
 storage and do not estimate peak process memory.
 
-## What the instruction counts show
+### What the instruction counts show
 
 Of 17,529,713,409 instructions in the raw linked profile, 9,913,987,510
 (56.56%) fell inside the emitted `scan_token` program. This denominator

@@ -125,7 +125,9 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   preserves FunctionIR results, buffer writes and definedness across
   calls, recursion and both loop forms. Runtime exports check widths per routine.
   [Loads and stores](../lib/native/bytes_level/bytes_level_views.hthr) now
-  use a word for every access size. [FunctionIR translation](../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
+  use a word for every access size. [Checked narrowing](native/optimizer-design.md#checked-narrowing-in-shared-lowering)
+  reuses zero-extension bounds from 8-, 16- and 32-bit loads in both
+  front ends. [FunctionIR translation](../lib/native/bytes_level/bytes_level_from_function_ir_sound.hthr)
   and [store forwarding](../lib/native/bytes_level/bytes_level_replay.hthr)
   make truncation and extension explicit and prove the resulting transfers.
   [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),

@@ -2,7 +2,7 @@
 
 ## Current optimizer routes
 
-Reviewed 2026-12-16. Start here for the running compiler. Sections 1–11
+Reviewed 2026-12-17. Start here for the running compiler. Sections 1–11
 describe the original design and its implementation history. Section 12
 mixes checked examples with proposals. The [architecture](architecture.md)
 describes the source and machine claims.
@@ -67,8 +67,8 @@ and entry proofs as well as the owned refinement claim.
 
 [`scan_from`](../../lib/lang/lexer/lexer_span.hthr) tests
 `i < length && !(failed || dead)` before calling `scan_at`. The
-[measured assembly](../../perf/bench/lexer.md) materializes three bits,
-combines them and tests the result. Its byte reader compares the index
+[baseline assembly](../../perf/bench/lexer.md) materializes three bits,
+combines them and tests the result. That build's byte reader compares the index
 again and shifts an already zero-extended byte left and right. These
 are three different optimization problems.
 
@@ -133,28 +133,71 @@ Three places in the compiler determine the cost of this code.
    load whose bound is unknown the translator itself can introduce a
    guard. Pruning the source test without making its evidence available
    to translation can just put a test back.
-3. **Value width.** [`Seen::tracked`](../../lib/native/function_ir/function_ir_learn.hthr)
-   knows the range `0..255` of a `BufferLoad`. The [`narrow_back` rule](../../lib/native/function_ir/function_ir_rules.hthr)
-   can cancel narrowing followed by widening given a range proof.
-   Here the narrowing is inside one branch and the widening consumes
-   the merged byte. At machine lowering both `emit_load` and the indexed
-   byte path of `emit_load_at` record `Held(output, Word)`, even though
-   the register contains a zero-extended byte. `File::resize_to_narrow`
-   uses `File::narrowed` for the general word-to-byte case.
-   `settle_shifts` clears the upper bits with shifts by `64 - 8`.
-   The cost is visible in the load arm, before the join.
+3. **Value width.** The narrowing is inside the successful arm and
+   the widening consumes the merged byte. The [`narrow_back` rule](../../lib/native/function_ir/function_ir_rules.hthr)
+   needs both conversions together. Shared machine lowering can instead
+   prove that the first conversion preserves the register value on its
+   own, before the join.
+
+#### Checked narrowing in shared lowering
+
+[`File::loaded_unsigned`](../../lib/native/bytes_level/bytes_level_lower.hthr)
+records an exclusive bound of 2^w on a word loaded from w bits. Both
+byte addressing modes, the 16-bit load and the 32-bit load establish
+this through `unsigned_load_leaves`. The fact follows from zero extension
+and belongs to the value id. Reusing the physical register for a different
+id does not transfer that fact. A word copy does transfer it.
+
+[`File::narrow_word`](../../lib/native/function_ir/function_ir_lower.hthr)
+is part of the shared word emitter, despite its module path. For a
+narrow destination of width t it checks whether the bound is at most
+2^t. [`BitVec::resize_round_trip_of_lt`](../../lib/std/bitvec/bitvec_resize.hthr)
+proves that widening the result back gives the original word.
+`File::narrow_word_keeps` uses this equality to justify retagging.
+Changing registers can still require a move. An absent or insufficient
+bound keeps the 32-bit move or the shift pair. The [lowering tests](../../lib/_tests/native/bytes_level/bytes_level_lower_tests.hthr)
+include a bound of 257, where dropping the shifts for a byte would be
+wrong. The special one-bit path is unchanged.
+
+An opportunity remains at joins. The [machine file join](../../lib/native/function_ir/function_ir_lower_structured.hthr)
+intersects register contents and restores the facts from before the
+branch. If one arm loads a byte and the other supplies zero, both
+results fit in eight bits, but the new bound need not survive the join.
+One extension would prove a common bound for each surviving value from
+the two arm proofs. Taking the larger of two exclusive upper bounds is
+sound. Using a bound from just one arm requires separate evidence that
+the other arm cannot reach the join.
+
+#### Contextual reasoning and effects
+
+The proposed extension belongs in [bytes-level replay](../../lib/native/bytes_level/bytes_level_replay.hthr).
+Today `Known::when` records the tested bit and [`when_rels_node`](../../lib/native/bytes_level/bytes_level_rels.hthr)
+can derive a bound from a direct unsigned comparison. A compound bit
+hides the comparison. A reusable rule for a true one-bit AND could
+expose both input bits to that same comparison logic. A false OR
+similarly exposes two false bits. Neither a false AND nor a true OR
+decides an individual input on its own.
+
+For the scanner, entering the loop proves `i < length`, `!failed`
+and `!dead` for the values that were tested. The stopping path only
+establishes that at least one test failed. Track the identities of the
+tested values, invalidate facts as their inputs change, and use the
+existing `Known::meet` at joins. A fact about the caller's index still
+needs a checked argument transfer or inlining to reach a callee.
+
+These implications say what is true **after** a test. They do not
+authorize skipping the computations that produced its inputs.
+[`Body::run`](../../lib/native/bytes_level/bytes_level_views.hthr)
+executes a sequence in order and a branch runs only its selected arm.
+If a call already ran to compute a Boolean, keep its heap and I/O
+effects even when an earlier comparison decides the branch. If the
+call belongs inside a short-circuited arm, keep it there. A load can
+fail and division can be undefined even when the result is dead.
+An initial implementation can leave all such producers in place and
+only change how pure comparisons of available values reach the branch.
 
 #### Candidate changes
 
-These are proposals. They do not change the current compiler.
-
-- Start with a checked rule that records `UnderBound(output, 256)`
-  after both forms of byte load and lets a proven in-range narrowing
-  use `File::retagged`. `File::copy` already transports bounds. The load
-  and narrowing are in the same arm, so this does not require carrying
-  the bound through a join. A checked load/resize fusion is another
-  option. Test values above 255 on the unrestricted path, the zero
-  arm and register aliases.
 - For a compound condition, let the planner propose a tree of existing
   tests with true and false targets. Check that each path reaches the
   same arm, with the required live registers and frame, as the original
@@ -163,14 +206,11 @@ These are proposals. They do not change the current compiler.
   effects in their original order. Preserve the materialized-bit path
   for data uses and compare branch costs before choosing. A low-byte
   comparison for `state & 255` would need its own instruction proof.
-- Generalize the runtime searcher's `Seen::taking_in`. It already
-  follows a false one-bit OR into both operands using [two checked
-  rules](optimizer-rules-design.md#12-what-is-built). Teach
-  `Seen::tracked` to remember a one-bit AND and add the dual rules
-  for a true AND. A false AND alone proves neither operand false.
-  Use the same implications with separate
-  witnesses for translation and [bytes-level replay](../../lib/native/bytes_level/bytes_level_replay.hthr)
-  (`Known::when`). A search result alone is never a premise for emission.
+- Generalize implications in `Known::when` and prove their validity in
+  `Known::when_holds`. The [older search](optimizer-rules-design.md#12-what-is-built)
+  illustrates the false-OR case. Keep new search work on the bytes-level
+  path. Use an index of proved implications to propose derivations,
+  then check the premises at the branch.
 - Decide how to expose the load to those facts. The measured `scan_at`
   is a separate callee. [`Wanted::usual`](../../lib/native/function_ir/function_ir_optimize.hthr)
   uses a callee size limit of 40 and a tidied function budget of 400
@@ -195,7 +235,7 @@ path and run the same entry set as [`scripts/linked`](../../scripts/linked).
 HEATHER_OPTIMIZE_TRACE=1 target/release/heather native x86 \
   lib/lang/lexer/lexer_span.hthr scan_token --symbol scan_token \
   --entry lexer_scan::scan_step --entry lexer_scan::scan_accept \
-  --entry lexer_scan::scan_begin --explain-optimizer=all --limits dev \
+  --entry lexer_scan::scan_begin --explain-optimizer=all \
   -o target/scan-review.s
 ```
 

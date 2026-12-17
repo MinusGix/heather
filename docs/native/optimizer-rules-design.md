@@ -659,14 +659,14 @@ rules for replay. Plans still refer to entries by position.
   checks the actual entries. This direction of reasoning differs from
   `decided_among`, which uses operand facts to determine the result bit.
 
-  A possible extension is to index implications by the tested operator
-  and the taken bit. Reuse the tested-premise matching in `testing()`
-  for range conclusions.
-  Resolve rule positions from the table when constructing the search
-  index. Keep numeric arguments in the checked plan. This would let a
-  true AND imply both operands without putting another pair of positional
-  constants in the walker. An unknown input to a true OR must remain
-  unknown unless another premise decides it. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard).
+  For new work, put [branch implications](optimizer-design.md#contextual-reasoning-and-effects)
+  in bytes-level search and replay. Index proved implications by tested
+  operator and taken bit. A true AND implies both inputs. A true OR
+  leaves them individually unknown unless a further premise decides one.
+  The existing `testing()` table illustrates how to identify a tested
+  premise. The bytes-level checker still needs its own proof that each
+  conclusion holds in the selected arm.
+
 - **A pattern keeps literals, and `Succ` of a rule's number.** A slot is
   `Exactly(n)` for a literal, so a node of another width or a bit of the
   other value fails as it is read and the rule is not made; in a range it
