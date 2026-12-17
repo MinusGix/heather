@@ -25,3 +25,19 @@ theorem x86_functional_reg_laws(): X86RegLaws<(BitVec(3) → BitVec(80)), (BitVe
 // A register operand of 64 bits is read under `sq_size_mask(SqS64)`, which
 // is all ones and does nothing.
 theorem x86_mask64(x: BitVec(64)): x.band(sq_size_mask(SqS64)) = x { BitVec::band_all_ones_r(64, x) }
+
+// What a proof reads off an instruction that writes one register: `t` has
+// `v` in `d`, and in every other register what `s` had.
+fn X86RegWrote<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), v: BitVec(64), s, t: SqX86Machine<A, B, C, D, E>) → Type {
+    sq_read_reg(ops, t, d) = v ∧ ((q: BitVec(4)) → q.eq_bit(d) = False → sq_read_reg(ops, t, q) = sq_read_reg(ops, s, q))
+}
+
+// It holds where the register store of `t` is that of `s` with the one
+// write, which each rule's state after is by computation.
+theorem x86_reg_wrote<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), d: BitVec(4), v: BitVec(64), s, t: SqX86Machine<A, B, C, D, E>,
+    put: t.regs = (((ops.put_reg)(d))(v))(s.regs)):
+    X86RegWrote(ops, d, v, s, t)
+{
+    ⟨trans(cong_fn(λ (regs: B) => ((ops.get_reg)(regs))(d), put), laws.same(s.regs, d, v)),
+     λ q differs => trans(cong_fn(λ (regs: B) => ((ops.get_reg)(regs))(q), put), laws.other(s.regs, d, q, v, differs))⟩
+}

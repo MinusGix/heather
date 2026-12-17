@@ -48,6 +48,10 @@ theorem x86_condition_e(f: SqEflags): sq_condition(4, f) = f.zf { refl }
 
 theorem x86_condition_ne(f: SqEflags): sq_condition(5, f) = !f.zf { refl }
 
+// Condition 2 is "below": the carry flag, which CMP sets where its first
+// operand is below its second, unsigned.
+theorem x86_condition_b(f: SqEflags): sq_condition(2, f) = f.cf { refl }
+
 // An encoding of a jump: its bytes, the displacement the decoder hands the
 // executor, and that the bytes decode to that jump whatever follows them.
 // One record for the 8-bit and the 32-bit forms, so that a rule about a jump

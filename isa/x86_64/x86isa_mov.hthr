@@ -194,3 +194,75 @@ theorem x86_store64_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws:
 {
     trans(x86_word_at_mem(ops, x86_word_written(ops, a, v, s), x86_store64_after(ops, len, a, v, s), refl, b), x86_word_at_other(ops, laws, a, b, v, s, apart))
 }
+
+// ---------------------------------------------------------------------------
+// MOV into a register from a register or a 64-bit immediate, and the
+// conditional move between registers. None touches memory or a flag, so
+// none can fault.
+
+// The state after a 64-bit MOV of the value `v` into register `d`.
+fn x86_mov64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d: BitVec(4), v: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let t = sq_write_reg(ops, d, v, s);
+    (t with { rip = t.rip.add(BitVec::ofNat(len)) })
+}
+
+theorem x86_exec_mov_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, d, r: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqMov(SqS64, SqRmReg(d), SqRmReg(r)), len, s) = SqNext(x86_mov64_after(ops, len, d, sq_read_reg(ops, s, r), s))
+{
+    cong_fn(λ (v: BitVec(64)) => SqNext(x86_mov64_after(ops, len, d, v, s)), x86_mask64(sq_read_reg(ops, s, r)))
+}
+
+theorem x86_exec_mov_ri64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, d: BitVec(4), imm: BitVec(64)):
+    sq_execute_with(ops, cpu, u, SqMovImm(SqS64, SqRmReg(d), imm), len, s) = SqNext(x86_mov64_after(ops, len, d, imm, s))
+{
+    cong_fn(λ (v: BitVec(64)) => SqNext(x86_mov64_after(ops, len, d, v, s)), x86_mask64(imm))
+}
+
+// What `cmovcc d, r` leaves in `d`: `r`'s word where the condition holds of
+// the flags, and `d`'s own otherwise. The model writes `d` either way.
+fn x86_cmov64_word<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cc, d, r: BitVec(4), s: SqX86Machine<A, B, C, D, E>) → BitVec(64) {
+    if sq_condition(cc, s.flags) { sq_read_reg(ops, s, r) } else { sq_read_reg(ops, s, d) }
+}
+
+theorem x86_exec_cmov_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, cc, d, r: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqCmov(cc, SqS64, d, SqRmReg(r)), len, s) = SqNext(x86_mov64_after(ops, len, d, x86_cmov64_word(ops, cc, d, r, s), s))
+{
+    cong_fn(λ (v: BitVec(64)) => SqNext(x86_mov64_after(ops, len, d, (if sq_condition(cc, s.flags) { v } else { sq_read_reg(ops, s, d) }: BitVec(64)), s)),
+        x86_mask64(sq_read_reg(ops, s, r)))
+}
+
+// The three as instructions of a straight block.
+fn x86_mov_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMov(SqS64, SqRmReg(d), SqRmReg(r)), x86_encode_mov_rr64(d, r), λ s => True, λ cpu u s => x86_mov64_after(ops, 3, d, sq_read_reg(ops, s, r), s))
+}
+
+fn x86_mov_ri64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), imm: BitVec(64)) → X86Item<A, B, C, D, E> {
+    X86Item(SqMovImm(SqS64, SqRmReg(d), imm), x86_encode_mov_ri64(d, imm), λ s => True, λ cpu u s => x86_mov64_after(ops, 10, d, imm, s))
+}
+
+fn x86_cmov_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cc, d, r: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqCmov(cc, SqS64, d, SqRmReg(r)), x86_encode_cmov_rr64(cc, d, r), λ s => True, λ cpu u s => x86_mov64_after(ops, 4, d, x86_cmov64_word(ops, cc, d, r, s), s))
+}
+
+theorem x86_mov_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_mov_rr64(ops, d, r)) {
+    X86Straight(12, refl, λ behind => x86_mov_rr64_decodes(d, r, behind), λ cpu u s _ => x86_exec_mov_rr64(ops, cpu, u, 3, s, d, r),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+theorem x86_mov_ri64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d: BitVec(4), imm: BitVec(64)): X86Straight<A, B, C, D, E>(ops, x86_mov_ri64(ops, d, imm)) {
+    X86Straight(5, refl, λ behind => x86_mov_ri64_decodes(d, imm, behind), λ cpu u s _ => x86_exec_mov_ri64(ops, cpu, u, 10, s, d, imm),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+theorem x86_cmov_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cc, d, r: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_cmov_rr64(ops, cc, d, r)) {
+    X86Straight(11, refl, λ behind => x86_cmov_rr64_decodes(cc, d, r, behind), λ cpu u s _ => x86_exec_cmov_rr64(ops, cpu, u, 4, s, cc, d, r),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// Reading the registers back: `d` holds the value moved, every other
+// register what it held.
+theorem x86_mov64_wrote<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), len: Nat, d: BitVec(4), v: BitVec(64), s: SqX86Machine<A, B, C, D, E>):
+    X86RegWrote(ops, d, v, s, x86_mov64_after(ops, len, d, v, s))
+{
+    x86_reg_wrote(ops, laws, d, v, s, x86_mov64_after(ops, len, d, v, s), refl)
+}

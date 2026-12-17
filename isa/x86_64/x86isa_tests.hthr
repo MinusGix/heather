@@ -29,6 +29,29 @@ theorem encodes_add_r12_minus_8(): x86_encode_add_ri8(12, 0xF8) = [0x49, 0x83, 0
 theorem encodes_add_r9_imm32(): x86_encode_add_ri32(9, 0x12345678) = [0x49, 0x81, 0xC1, 0x78, 0x56, 0x34, 0x12] { refl }
 theorem encodes_add_rsp_1000(): x86_encode_add_ri32(4, 1000) = [0x48, 0x81, 0xC4, 0xE8, 0x03, 0x00, 0x00] { refl }
 
+// The moves and the multiply: `mov %rax,%r9`, `mov %r15,%rbx`,
+// `movabs $0x1122334455667788,%r10`, `movabs $0x8000000000000001,%rax`,
+// `imul %rcx,%rax`, `imul %r9,%r12`, `cmove %rdx,%r8`, `cmovb %rdx,%r8`,
+// `cmovne %r15,%rax`.
+theorem encodes_mov_r9_rax(): x86_encode_mov_rr64(9, 0) = [0x49, 0x89, 0xC1] { refl }
+theorem encodes_mov_rbx_r15(): x86_encode_mov_rr64(3, 15) = [0x4C, 0x89, 0xFB] { refl }
+theorem encodes_mov_r10_imm64(): x86_encode_mov_ri64(10, 0x1122334455667788) = [0x49, 0xBA, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11] { refl }
+theorem encodes_mov_rax_imm64(): x86_encode_mov_ri64(0, 0x8000000000000001) = [0x48, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80] { refl }
+theorem encodes_imul_rax_rcx(): x86_encode_imul_rr64(0, 1) = [0x48, 0x0F, 0xAF, 0xC1] { refl }
+theorem encodes_imul_r12_r9(): x86_encode_imul_rr64(12, 9) = [0x4D, 0x0F, 0xAF, 0xE1] { refl }
+theorem encodes_cmove_r8_rdx(): x86_encode_cmov_rr64(4, 8, 2) = [0x4C, 0x0F, 0x44, 0xC2] { refl }
+theorem encodes_cmovb_r8_rdx(): x86_encode_cmov_rr64(2, 8, 2) = [0x4C, 0x0F, 0x42, 0xC2] { refl }
+theorem encodes_cmovne_rax_r15(): x86_encode_cmov_rr64(5, 0, 15) = [0x49, 0x0F, 0x45, 0xC7] { refl }
+
+// And the decoder reads an assembler's bytes back as the instruction: a
+// 64-bit immediate arrives whole, low byte first.
+theorem decodes_mov_r10_imm64(behind: List<BitVec(8)>):
+    sq_decode(Cons(0x49, Cons(0xBA, Cons(0x88, Cons(0x77, Cons(0x66, Cons(0x55, Cons(0x44, Cons(0x33, Cons(0x22, Cons(0x11, behind)))))))))))
+    = SqDecodedC(SqMovImm(SqS64, SqRmReg(10), 0x1122334455667788), 10)
+{
+    x86_mov_ri64_decodes(10, 0x1122334455667788, behind)
+}
+
 fn two_adds<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
     [x86_add_rr64(ops, 0, 3), x86_add_rr64(ops, 0, 1)]
 }

@@ -1,14 +1,19 @@
-// The 64-bit ADD of the generated x86-64 model, from a register or an
-// immediate, as a rule a compiler proof reads
-// (issues/isa-model-platform-assumption.md).
+// The two-operand arithmetic of the generated x86-64 model on 64-bit
+// registers, as rules a compiler proof reads
+// (issues/isa-model-platform-assumption.md): ADD from a register or an
+// immediate with its flags spelled out, TEST, the other operations that
+// write their result in one rule, CMP, and IMUL.
 //
 // The model computes every operand size on 64-bit words under
 // `sq_size_mask(sz)`. At 64 bits the mask is all ones, so the executor's
 // equation (x86isa_exec) says `((a & m) + (b & m)) & m` where the
-// instruction computes `a + b`. The rule here is that equation with the
-// masks gone, the flags named, and the state after written once.
+// instruction computes `a + b`. A rule here is that equation with the
+// masks gone and the state after written once.
+import logic;
 import bool;
 import bitvec;
+import bitvec_ring;
+import bitvec_signed;
 import list;
 import x86isa;
 import x86isa_step;
@@ -241,4 +246,175 @@ theorem x86_test_self_zero<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: S
     x86_test_rr64_after(ops, u, len, r, r, s).flags.zf = sq_read_reg(ops, s, r).eq_bit(0)
 {
     cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), BitVec::band_self(64, sq_read_reg(ops, s, r)))
+}
+
+// ---------------------------------------------------------------------------
+// The seven operations that write their result (ADD, OR, ADC, SBB, AND, SUB,
+// XOR), in one rule, and CMP, which leaves only the flags.
+//
+// The flags stay the model's own (`sq_binop_result(…).snd`): which are
+// defined differs by operation, and a proof that wants one reads it there.
+// The word is named.
+
+// The word each computes, with the carry flag `c` going in.
+fn x86_binop64_word(op: SqBinop, c: Bool, a, b: BitVec(64)) → BitVec(64) {
+    match op {
+        SqADD => a.add(b), SqOR => a.bor(b), SqADC => a.add(b).add(if c { 1 } else { 0 }), SqSBB => a.sub(b).sub(if c { 1 } else { 0 }),
+        SqAND => a.band(b), SqSUB => a.sub(b), SqXOR => a.bxor(b), SqCMP => a.sub(b), SqTEST => a.band(b),
+    }
+}
+
+// The model's result is that word: its mask is all ones.
+theorem x86_binop64_value(u: SqEflags, c: Bool, op: SqBinop, a, b: BitVec(64)): sq_binop_result(u, c, SqS64, op, a, b).fst = x86_binop64_word(op, c, a, b) {
+    x86_mask64(x86_binop64_word(op, c, a, b))
+}
+
+// The state after `op d, b` for a writing `op`: flags, then the
+// destination, then RIP, in the model's order.
+fn x86_binop64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, op: SqBinop, d: BitVec(4), b: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let p = sq_binop_result(u, s.flags.cf, SqS64, op, sq_read_reg(ops, s, d), b);
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = p.snd });
+    let t = sq_write_reg(ops, d, p.fst, flagged);
+    (t with { rip = t.rip.add(BitVec::ofNat(len)) })
+}
+
+// The state after a CMP of the values `a` and `b`: flags, then RIP.
+fn x86_cmp64_after<A, B, C, D, E>(u: SqEflags, len: Nat, a, b: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = sq_binop_result(u, s.flags.cf, SqS64, SqCMP, a, b).snd });
+    (flagged with { rip = flagged.rip.add(BitVec::ofNat(len)) })
+}
+
+// The executor's arm after its two operand reads, with its answer to
+// "does this operation write" as an argument.
+fn x86_binop64_arm<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, op: SqBinop, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, x, y: BitVec(64), writes: Bool) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let p = sq_binop_result(u, s.flags.cf, SqS64, op, x, y);
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = p.snd });
+    sq_next_rip(len, (if writes { sq_write_operand(ops, SqS64, flagged, len, SqRmReg(d), p.fst) } else { SqNext(flagged) }: SqX86Result<SqX86Machine<A, B, C, D, E>>))
+}
+
+theorem x86_binop64_unmasked<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, op: SqBinop, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, a, b: BitVec(64), writes: Bool):
+    x86_binop64_arm(ops, u, len, op, d, s, a.band(sq_size_mask(SqS64)), b.band(sq_size_mask(SqS64)), writes) = x86_binop64_arm(ops, u, len, op, d, s, a, b, writes)
+{
+    trans(cong_fn(λ (x: BitVec(64)) => x86_binop64_arm(ops, u, len, op, d, s, x, b.band(sq_size_mask(SqS64)), writes), x86_mask64(a)),
+        cong_fn(λ (y: BitVec(64)) => x86_binop64_arm(ops, u, len, op, d, s, a, y, writes), x86_mask64(b)))
+}
+
+// The rules: `op d, r` for a writing `op`, and `cmp a, b`.
+theorem x86_exec_binop_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, op: SqBinop, d, r: BitVec(4),
+    writes: sq_writes_result(op) = True):
+    sq_execute_with(ops, cpu, u, SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(r)), len, s) = SqNext(x86_binop64_after(ops, u, len, op, d, sq_read_reg(ops, s, r), s))
+{
+    trans(x86_binop64_unmasked(ops, u, len, op, d, s, sq_read_reg(ops, s, d), sq_read_reg(ops, s, r), sq_writes_result(op)),
+        cong_fn(λ (w: Bool) => x86_binop64_arm(ops, u, len, op, d, s, sq_read_reg(ops, s, d), sq_read_reg(ops, s, r), w), writes))
+}
+
+theorem x86_exec_cmp_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, a, b: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqBinopC(SqCMP, SqS64, SqRmReg(a), SqRmReg(b)), len, s) = SqNext(x86_cmp64_after(u, len, sq_read_reg(ops, s, a), sq_read_reg(ops, s, b), s))
+{
+    x86_binop64_unmasked(ops, u, len, SqCMP, a, s, sq_read_reg(ops, s, a), sq_read_reg(ops, s, b), False)
+}
+
+fn x86_binop_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, op: SqBinop, d, r: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(r)), x86_encode_binop_rr64(op, d, r), λ s => True,
+        λ cpu u s => x86_binop64_after(ops, u, 3, op, d, sq_read_reg(ops, s, r), s))
+}
+
+fn x86_cmp_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, a, b: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqBinopC(SqCMP, SqS64, SqRmReg(a), SqRmReg(b)), x86_encode_binop_rr64(SqCMP, a, b), λ s => True,
+        λ cpu u s => x86_cmp64_after(u, 3, sq_read_reg(ops, s, a), sq_read_reg(ops, s, b), s))
+}
+
+theorem x86_binop_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, op: SqBinop, d, r: BitVec(4), writes: sq_writes_result(op) = True):
+    X86Straight<A, B, C, D, E>(ops, x86_binop_rr64(ops, op, d, r))
+{
+    X86Straight(12, refl, λ behind => x86_binop_rr64_decodes(op, d, r, behind), λ cpu u s _ => x86_exec_binop_rr64(ops, cpu, u, 3, s, op, d, r, writes),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+theorem x86_cmp_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, a, b: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_cmp_rr64(ops, a, b)) {
+    X86Straight(12, refl, λ behind => x86_binop_rr64_decodes(SqCMP, a, b, behind), λ cpu u s _ => x86_exec_cmp_rr64(ops, cpu, u, 3, s, a, b),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// Reading back. A writing operation leaves its word in the destination and
+// every other register as it was.
+theorem x86_binop64_wrote<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), u: SqEflags, len: Nat, op: SqBinop, d: BitVec(4), b: BitVec(64),
+    s: SqX86Machine<A, B, C, D, E>):
+    X86RegWrote(ops, d, x86_binop64_word(op, s.flags.cf, sq_read_reg(ops, s, d), b), s, x86_binop64_after(ops, u, len, op, d, b, s))
+{
+    let a = sq_read_reg(ops, s, d);
+    let wrote = x86_reg_wrote(ops, laws, d, sq_binop_result(u, s.flags.cf, SqS64, op, a, b).fst, s, x86_binop64_after(ops, u, len, op, d, b, s), refl);
+    ⟨trans(wrote.left, x86_binop64_value(u, s.flags.cf, op, a, b)), wrote.right⟩
+}
+
+// CMP leaves every register, and two flags a branch or a conditional move
+// reads: zero says the two were equal, carry that the first was below the
+// second, unsigned.
+theorem x86_sub_self(a: BitVec(64)): a.sub(a) = 0 {
+    trans(cong_fn(λ (x: BitVec(64)) => x.sub(a), sym(BitVec::zero_add(64, a))), BitVec::add_sub_cancel(64, 0, a))
+}
+
+theorem x86_sub_is_zero(a, b: BitVec(64)): a.sub(b).eq_bit(0) = a.eq_bit(b) {
+    (match a.eq_bit(b) as λ c => a.eq_bit(b) = c → a.sub(b).eq_bit(0) = c {
+        True => λ same => trans(cong_fn(λ (y: BitVec(64)) => a.sub(y).eq_bit(0), sym(BitVec::eq_of_eq_bit(64, a, b, same))),
+            BitVec::eq_bit_of_eq(64, a.sub(a), 0, x86_sub_self(a))),
+        False => λ differ => (match a.sub(b).eq_bit(0) as λ z => a.sub(b).eq_bit(0) = z → z = False {
+            False => λ _ => refl,
+            True => λ zero => {
+                let gone: (a.sub(b) = 0) = BitVec::eq_of_eq_bit(64, a.sub(b), 0, zero);
+                let same: (a = b) = trans(sym(BitVec::sub_add_cancel(64, a, b)), trans(cong_fn(λ (x: BitVec(64)) => x.add(b), gone), BitVec::zero_add(64, b)));
+                absurd(trans(sym(BitVec::eq_bit_of_eq(64, a, b, same)), differ))
+            },
+        })(refl),
+    })(refl)
+}
+
+theorem x86_cmp64_zero<A, B, C, D, E>(u: SqEflags, len: Nat, a, b: BitVec(64), s: SqX86Machine<A, B, C, D, E>): x86_cmp64_after(u, len, a, b, s).flags.zf = a.eq_bit(b) {
+    trans(cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), x86_mask64(a.sub(b))), x86_sub_is_zero(a, b))
+}
+
+theorem x86_cmp64_below<A, B, C, D, E>(u: SqEflags, len: Nat, a, b: BitVec(64), s: SqX86Machine<A, B, C, D, E>): x86_cmp64_after(u, len, a, b, s).flags.cf = a.unsigned_lt_bit(b) {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// IMUL of two registers: the low 64 bits of the product. Carry and overflow
+// say whether the signed product fit; the other four flags are undefined
+// and come from the oracle. The flags stay the model's own here too.
+
+fn x86_imul64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, d: BitVec(4), b: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let p = sq_imul_result(u, SqS64, sq_read_reg(ops, s, d), b);
+    let t = sq_write_reg(ops, d, p.fst, s);
+    (t with { rip = s.rip.add(BitVec::ofNat(len)), flags = p.snd })
+}
+
+fn x86_imul64_operands<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, x, y: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let p = sq_imul_result(u, SqS64, x, y);
+    let t = sq_write_reg(ops, d, p.fst, s);
+    SqNext((t with { rip = s.rip.add(BitVec::ofNat(len)), flags = p.snd }))
+}
+
+theorem x86_exec_imul_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, d, r: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqImul(SqS64, d, SqRmReg(r), None), len, s) = SqNext(x86_imul64_after(ops, u, len, d, sq_read_reg(ops, s, r), s))
+{
+    trans(cong_fn(λ (x: BitVec(64)) => x86_imul64_operands(ops, u, len, d, s, x, sq_read_reg(ops, s, r).band(sq_size_mask(SqS64))), x86_mask64(sq_read_reg(ops, s, d))),
+        cong_fn(λ (y: BitVec(64)) => x86_imul64_operands(ops, u, len, d, s, sq_read_reg(ops, s, d), y), x86_mask64(sq_read_reg(ops, s, r))))
+}
+
+fn x86_imul_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqImul(SqS64, d, SqRmReg(r), None), x86_encode_imul_rr64(d, r), λ s => True, λ cpu u s => x86_imul64_after(ops, u, 4, d, sq_read_reg(ops, s, r), s))
+}
+
+theorem x86_imul_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_imul_rr64(ops, d, r)) {
+    X86Straight(11, refl, λ behind => x86_imul_rr64_decodes(d, r, behind), λ cpu u s _ => x86_exec_imul_rr64(ops, cpu, u, 4, s, d, r),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+theorem x86_imul64_wrote<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), u: SqEflags, len: Nat, d: BitVec(4), b: BitVec(64),
+    s: SqX86Machine<A, B, C, D, E>):
+    X86RegWrote(ops, d, sq_read_reg(ops, s, d).mul(b), s, x86_imul64_after(ops, u, len, d, b, s))
+{
+    let a = sq_read_reg(ops, s, d);
+    let wrote = x86_reg_wrote(ops, laws, d, sq_imul_result(u, SqS64, a, b).fst, s, x86_imul64_after(ops, u, len, d, b, s), refl);
+    ⟨trans(wrote.left, x86_mask64(a.mul(b))), wrote.right⟩
 }
