@@ -44,18 +44,23 @@ anyone attacks them.
   K0, not assumed; K0.5's theorem starts at the bytes of the certificate; the kernel has
   no inductive declarations, so no guard and no positivity checker, which
   are exactly Rocq4All's open items (§2, §3).
-- **Can it check Heather?** There is a route, through Lean, built as far
-  as the checker's input. Rocq4All itself has not run: building its checker
-  in a session was stopped as too slow (§4.4). nanoda,
-  an independent Rust kernel that reads the same files, accepts all three
-  and refuses a corrupted one.
+- **Can it check Heather?** Yes, through Lean, and it has. Rocq4All's
+  proved checker accepts the prototype slice and the closure of the list
+  library, and reports both inside the side condition of its proved round
+  trip. Its fast executable (whose native worker is unproved) accepts
+  those and the 5140 declarations of `lib/kernel_model/`; the proved one
+  did not get through that file in an hour. Both refuse a corrupted file.
+  The checker was built here with most of Rocq4All's own proofs skipped,
+  so the binary is their program but this build did not re-check their
+  theorems (§4.4). nanoda, an independent Rust kernel that reads the same
+  files, accepts all three and refuses the corrupted one.
   `crates/export` already turns a fragment of Ψ into declarations Lean's
   kernel accepts. `crates/export/prelude/Ndjson.lean`
   (new) dumps what was accepted as a closed environment in the lean4export
   format, which is Rocq4All's input (and con-leche's, nanoda's and the Lean
   Kernel Arena's). `scripts/export-recheck --ndjson` writes the files and
-  hands them to the checker named by `ROCQ4ALL`. §4 has the route, what was
-  run, and what a verdict means.
+  hands them to the checkers named by `ROCQ4ALL`, `ROCQ4ALL_FAST` and
+  `NANODA`. §4 has the route, what was run, and what a verdict means.
 - **What a verdict is worth.** An ACCEPT says the *translated* theorems are
   theorems of Lean's theory by Rocq4All's specification. Heather's Rust
   kernel is then not in the trusted base of those theorems; the statement
@@ -414,8 +419,10 @@ round added the last two and made the first run on current Lean:
   (the reader now elaborates against either signature), and Lean 4.35 will
   not start under the script's old 8 GiB address-space rail.
 - `scripts/export-recheck --ndjson` writes `Exported.ndjson`,
-  `Sweep.ndjson` and `KernelModel.ndjson`, and with `ROCQ4ALL` set hands
-  each to the checker under rails and reports the verdict.
+  `Sweep.ndjson` and `KernelModel.ndjson`, and hands each to the checkers
+  that are set, under rails, and reports the verdicts: `ROCQ4ALL` (the
+  proved `checker.exe`, on the files of `ROCQ4ALL_FILES`), `ROCQ4ALL_FAST`
+  (`fast_checker.exe`) and `NANODA`.
 
 The Lean dialect is the right door. Rocq4All's Rocq side has no unit η in
 the source theory, checks fixpoints with a shape-only guard for now, and
@@ -430,13 +437,13 @@ this one step opens all of them.
 On 2026-12-17, by `scripts/export-recheck --ndjson` with Lean 4.35.0 (from
 nixpkgs), on a 4-core, 15 GiB machine:
 
-| file | what it holds | Lean 4.35 kernel | NDJSON | nanoda 0.4.33 |
-|---|---|---|---|---|
-| `Exported` | the prototype slice (`crates/export/tests/nat_fragment.rs`) | 77 accepted, 0 rejected | 4.5k records, 0.25 MB | 167 declarations, no error |
-| `Sweep` | the closure of `lib/std/data/list.hthr` | 945 accepted, 0 rejected | 68k records, 3.7 MB | 1048 declarations, no error |
-| `KernelModel` | `lib/kernel_model/` (the proofs about Heather's own evaluator shortcuts) | 5140 accepted, 0 rejected | 391k records, 22.5 MB | 5298 declarations, no error, in seconds |
-| `Control` | the sweep and one false step (β at an open tag) | exactly that declaration rejected | not written as a passing file | |
-| corrupted `Exported` | one numeral of a proof changed in the NDJSON by hand | | | refused (a definitional-equality assertion fails) |
+| file | what it holds | Lean 4.35 kernel | NDJSON | nanoda 0.4.33 | Rocq4All, proved | Rocq4All, fast |
+|---|---|---|---|---|---|---|
+| `Exported` | the prototype slice (`crates/export/tests/nat_fragment.rs`) | 77 accepted, 0 rejected | 4.5k records, 0.25 MB | 167 declarations, no error | ACCEPT, admissible, under a second | ACCEPT |
+| `Sweep` | the closure of `lib/std/data/list.hthr` | 945 accepted, 0 rejected | 68k records, 3.7 MB | 1048 declarations, no error | ACCEPT, admissible, over a minute, 5.4 GiB | ACCEPT, seconds |
+| `KernelModel` | `lib/kernel_model/` (the proofs about Heather's own evaluator shortcuts) | 5140 accepted, 0 rejected | 391k records, 22.5 MB | 5298 declarations, no error, in seconds | **no verdict**: stopped at the one-hour CPU rail, still translating | ACCEPT, 5242 declarations, about a minute, under 1 GiB |
+| `Control` | the sweep and one false step (β at an open tag) | exactly that declaration rejected | not written as a passing file | | | |
+| corrupted `Exported` | one numeral of a proof changed in the NDJSON by hand | | | refused (a definitional-equality assertion fails) | REJECT; `--bisect` names `Heather.main.big` | REJECT |
 
 nanoda ([ammkrn/nanoda_lib](https://github.com/ammkrn/nanoda_lib) at
 `7aa17cf`) is an independent kernel for Lean's theory in Rust. Its counts
@@ -451,9 +458,43 @@ part of `lean_admissible` (no `proj` in the type of an inductive, a
 constructor or a recursor, or in a recursor rule) holds on all three, by a
 script over the records; its other parts were not checked.
 
-**Rocq4All itself has not run on these files.** Building its checker in a
-session was stopped as too slow (§4.4); the files and the `ROCQ4ALL` hook
-are ready, and the table gains a column when someone has a binary.
+**Rocq4All** ([MetaRocq/rocq4all](https://github.com/MetaRocq/rocq4all) at
+`2daecf4`, built as §4.4 says) was run as two executables:
+
+- **Proved**: `pipeline/checker.exe --lean FILE` (`ROCQ4ALL=…`). This is
+  the extraction of the checker the theorems are about. On a Lean export
+  it also says whether the file meets `lean_admissible`, the side
+  condition of the proved round trip between the file and what was
+  checked (§1.3). `Exported` and `Sweep`: `admissible: the round trip is
+  proved (lean_roundtrip_proved)`, then `ACCEPT`. With `--explain` it adds,
+  for both, `agrees: the checked environment is the input up to the normal
+  form`.
+- **Fast**: `pipeline/fast_checker.exe --lean --template-first FILE`
+  (`ROCQ4ALL_FAST=…`). The same translation and inductive checking, with a
+  native locally-nameless worker for ordinary constants; that worker and
+  its declaration index "have no correctness proof"
+  (`prototype/fast-checker/README.md`). It does not print the
+  admissibility line. All 5215 constants of `KernelModel` went through the
+  native worker, none through the fallback.
+
+**`KernelModel` has no verdict from the proved checker.** After an hour of
+CPU it had checked nothing: stack samples put it in the translation of the
+Lean input into its own syntax (`LeanTranslate`, an interning table
+compared structurally), with memory flat at about 160 MB. That step is
+superlinear in a file of 391k records; the fast executable's compact
+importer does it in under half a minute. `checker.exe --lean
+--template-first`, the proved checker behind the faster importer, accepts
+`Exported` and `Sweep` (the latter four times faster than plain `--lean`)
+and was in the same step on `KernelModel` when stopped after 35 minutes.
+So the script gives the proved checker `Exported` and `Sweep` by default
+(`ROCQ4ALL_FILES`). This is a cost of their importer on a large file, not
+a property of Heather's terms; it is worth reporting to them with the
+file.
+
+**The negative control** is the same corrupted `Exported` nanoda refused:
+both executables answer `REJECT`, and they also reject a corrupted copy of
+Rocq4All's own fixture (`pipeline/fixtures/lean/NestedPipeline.ndjson`, a
+theorem given its type as its proof), which they accept uncorrupted.
 
 **Reading a statement back.** nanoda's printer writes any declaration of
 the file as text, which is what a person checks an exported theorem
@@ -516,8 +557,13 @@ What it does not buy:
   unproved in its caches; the proved one is slow; both rest on the assumed
   normalisation and injectivity and on extraction.
 - **`lean_admissible`.** The proved round trip for Lean input has a side
-  condition on the file. Heather's files come out of Lean's exporter, like
-  Mathlib's, but the condition has not been checked for them here.
+  condition on the file. The proved checker decides it and reports
+  `Exported` and `Sweep` admissible; for `KernelModel` only the script's
+  no-projection part is known (§4.2).
+- **Not Rocq4All's theorems re-checked.** The binary run here was
+  extracted from a build that skipped most proofs (§4.4). The verdicts are
+  those of Rocq4All's program; that the program satisfies its theorems
+  rests on their CI, not on this build.
 
 ### 4.4 Building the checker
 
@@ -527,34 +573,48 @@ Equations `main`, then `./configure.sh local` and the pipeline's extraction
 There is no opam in a Heather cloud session, so the toolchain came from
 nixpkgs (OCaml 4.14, findlib, dune, zarith) and Rocq, Stdlib (which also
 needs `rocq-community/micromega-plugin`) and Equations were built from
-source: minutes. The attempt was stopped after about two hours without a
-binary. What it found, for the next one:
+source: minutes. The checker took about six hours of wall-clock on 4 cores
+and 15 GiB, about half of it lost to the first two findings below:
 
 - **Rocq4All `2daecf4` needs a Rocq `master` from before 6 Nov 2026**, and
   says so nowhere (the README and CI say `master`/`dev`). Against the tip
   its quoting plugin does not compile; against 30 Nov and 27 Nov it fails
   on two later API changes, the last of them only at run time, well into
   the build (the plugin parses raw universe names, whose printing changed
-  in rocq PR #22509). The combination that got furthest was Rocq
-  `4402a03e` (5 Nov), Stdlib `22fcaa2` (4 Nov), Equations `dd41505`
-  (2 Nov). Each wrong guess cost about half an hour.
-- **The proofs are most of the build, and skipping them is not enough.**
-  The extracted program needs the definitions; `rocq compile -vos` skips
-  proof bodies, and only the files the pipeline's extraction depends on
-  were asked for: 184 of `pcuic` (twenty minutes at three jobs) and 391 of
-  `safechecker`, of which 173 were done after another twenty-five when the
-  build was stopped. One file of `export` has to be a full `.vo` (a test
-  quotes a constant whose proof lives in it). Peak memory was about 4 GiB
-  for one file. A binary built this way is the same program, but its build
-  has *not* re-checked Rocq4All's proofs, and a report of its verdict has
-  to say so.
-- **So a session is the wrong place to build it.** A prebuilt binary (their
-  CI builds one in a container with opam), or a machine left to build
-  overnight, is the way to fill the missing column.
+  in rocq PR #22509). The combination that works is Rocq `4402a03e`
+  (5 Nov), Stdlib `22fcaa2` (4 Nov), Equations `dd41505` (2 Nov). Each
+  wrong guess cost about half an hour.
+- **The proofs are most of the build, so they were skipped, and extraction
+  needs a few of them back.** The extracted program needs the definitions;
+  `rocq compile -vos` skips opaque proof bodies, and only the files the
+  pipeline's extraction depends on were built: 184 of `pcuic` and 391 of
+  `safechecker`, about an hour and a half at three jobs, peak 5 GiB.
+  Extraction then failed with `Cannot access opaque delayed proof`: it
+  reads the bodies of `Qed` definitions that carry computational content,
+  and `pcuic/theories/PCUICAst.v` has five. That file and its one `pcuic`
+  dependency had to be full `.vo` files, and everything compiled against
+  the old one rebuilt (Rocq refuses the mix as "inconsistent
+  assumptions"): eighty more minutes. One file of `export` has to be full
+  too (a test quotes a constant whose proof lives in it). Deciding which
+  files need full builds before the first one would halve the time.
+- **Extraction and linking are short**: five minutes for `checker.exe`
+  (674 extracted modules, none with a hole), two for `fast_checker.exe`.
+  The repository's `make fast-checker` would have started the full,
+  every-proof build; the pipeline's own makefile does not.
+- **What this build checked.** Of the 739 Rocq4All files the binary
+  depends on, 103 were compiled with their proofs (`utils`, `common`, the
+  quoting plugin's theories, eight others) and 635 without: all of
+  `safechecker`, 182 of 184 in `pcuic`, 45 of 46 in `export`. So the
+  binary is the program Rocq4All's sources define, extracted by Rocq, and
+  **its proofs of soundness and completeness were not re-checked here**. A
+  published verdict should come from a build that checks them (their CI
+  allows six hours), or say this.
 
 The run itself: `checker.exe --lean FILE.ndjson`, with the stack limit
 lifted, exit status 0 for ACCEPT, 1 for REJECT, 2 for DECLINED or a parse
-error. `--explain` and `--bisect` say where a rejection is.
+error. `--bisect` names the first rejected declaration; `--explain`
+compares an accepted Lean export with its read-back. Their `make test`
+was not run.
 
 ---
 
@@ -573,10 +633,14 @@ strength, with what each needs:
    levels.
 2. *"The library's exported theorems are re-checked by Lean's kernel and by
    independent checkers of Lean's theory, including a verified one."* True
-   to the extent of §4.2: Lean's kernel and nanoda today. "Including a
-   verified one" is not true until Rocq4All has run. Give the counts, the fragment, the checker
-   versions and the one command. Do not round "the list closure" up to "the
-   library", or the fast executable up to "verified".
+   to the extent of §4.2: Lean's kernel and nanoda on three files,
+   Rocq4All's proved checker on two of them (the slice and the list
+   closure, 945 Heather declarations), its fast executable on all three.
+   Before saying "verified" in public, rerun on a build of Rocq4All that
+   checks its proofs (§4.4), and say what their theorem assumes (§1.2).
+   Give the counts, the fragment, the checker versions and the one
+   command. Do not round "the list closure" up to "the library", or the
+   fast executable up to "verified".
 3. *"The production kernel is tested against a reference conversion and an
    independent kernel."* True; this is evidence, and should be called that.
 
