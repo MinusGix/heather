@@ -11,6 +11,7 @@ import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_export;
 import bytes_level_from_function_ir_entry;
 import bytes_level_placed;
+import bytes_level_words_lower;
 import function_ir;
 import function_ir_correct;
 import function_ir_eval;
@@ -47,9 +48,17 @@ theorem returns<M>(machine: Machine<M>, a, b, c, d, e, f, g, h, i: u64, ps: List
     placed: branched().Placed(ps, code, rooms)):
     code.Computes(machine, 1, rooms(1), [a, b, c, d, e, f, g, h, i], branch_nine(a, b, c, d, e, f, g, h, i))
 {
-    placed_word_computes<M>(branch_nine::program, branched(), translated(), refl, trivial, ps, code, rooms, placed, machine,
+    placed_word_computes<M>(branch_nine::program, branched(), translated(), refl, trivial, code, rooms, branched().placed_scalar_tracks<M>(ps, code, rooms, placed), machine,
         2, 1, trivial, trivial, refl, [a, b, c, d, e, f, g, h, i], branch_nine(a, b, c, d, e, f, g, h, i),
         branch_nine::agrees(a, b, c, d, e, f, g, h, i), λ io => completes(a, b, c, d, e, f, g, h, i, io))
+}
+
+// Entry 1 still has its advertised allowance. Changing just the
+// callee's row must invalidate the certificate shared by the entries.
+// expect-error: the kernel rejected `changed_callee_room` (NotConvertible)
+theorem changed_callee_room<M>(ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: branched().Placed(ps, code, rooms)):
+    branched().PlacedTracks<M>(code, λ f => match f { Zero => rooms(0) + 1, Succ(_) => rooms(f) }) {
+    branched().placed_scalar_tracks<M>(ps, code, rooms, placed)
 }
 
 // A two-word result must identify both registers even if the first one
@@ -63,7 +72,7 @@ theorem both<M>(machine: Machine<M>, a, b: u64, ps: List<Place>, code: Prog, roo
     placed: paired_program().Placed(ps, code, rooms)):
     code.ComputesBoth(machine, 0, rooms(0), [a, b], paired(a, b).low, [paired(a, b).high])
 {
-    placed_registers<M>(paired::program, paired_program(), refl, refl, trivial, ps, code, rooms, placed, machine,
+    placed_registers<M>(paired::program, paired_program(), refl, refl, trivial, code, rooms, paired_program().placed_scalar_tracks<M>(ps, code, rooms, placed), machine,
         0, trivial, trivial, refl, [a, b], paired(a, b).low, [paired(a, b).high], paired::agrees(a, b), paired::agrees_also(a, b),
         paired_program().routines.at_below(0, trivial), refl, refl, refl)
 }

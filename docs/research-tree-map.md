@@ -117,7 +117,9 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   [width analysis](../lib/native/bytes_level/bytes_level_demands.hthr).
   The [fixed-point proof](../lib/native/bytes_level/bytes_level_demands_sound.hthr)
   establishes completeness and minimality. [Exact indexing](../lib/native/bytes_level/bytes_level_slots_check.hthr)
-  covers arbitrary natural-number ids, so mixed routines always use per-local slots.
+  covers arbitrary natural-number ids. Compact checks and optimizer replay
+  use the [same index](../lib/native/bytes_level/bytes_level_agree.hthr).
+  Mixed frames replace only the destination row on a word write.
   The [mixed loop](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
   uses eight slots across six ids, down from 18.
   [Equivalence](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
@@ -136,7 +138,9 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   supply the compact case of the [x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr).
   [Mixed frames](../lib/native/bytes_level/bytes_level_slots_frame.hthr)
   use per-local slots for live operands. Both layouts now share the
-  induction for calls, returns and stops. A [checked placement](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr)
+  induction for calls, returns and stops. [Public entries](../lib/native/bytes_level/bytes_level_from_function_ir_entry.hthr)
+  reuse the scalar certificate for the emitted program. [Guarded and arena contracts](../lib/native/bytes_level/bytes_level_routines.hthr)
+  use the same scalar routine proofs. A [checked placement](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr)
   calls a mixed routine whose two arms reuse one id for byte and word shifts.
   [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
   use the [scalar call depth](../lib/native/bytes_level/bytes_level_words_peak.hthr).

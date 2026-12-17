@@ -10,7 +10,7 @@ import bytes_level_grows;
 import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_packed;
-import bytes_level_routines;
+import bytes_level_emission;
 import bytes_level_widths;
 import bytes_level_words;
 import bytes_level_words_peak;
@@ -31,15 +31,14 @@ import logic;
 import nat;
 import option;
 
+// Tie a staged certificate to the particular inferred row, so a
+// compact proof can also discharge dispatch through the public resolver.
 theorem WordProgram::width_at(self q: WordProgram, f: Nat, r: Routine, nth: q.program.routines.nth(f) = Some(r)):
-    Exists<Live>(λ live => r.packable(live) = True) {
-    let rows = q.program.word_rows();
-    let ok = rewrite(nth, in := checked_at(q.program.routines, rows, q.checked, f));
-    (match rows.nth(f) as λ o => Both(λ (s: Routine) (live: Live) => s.packable(live) = True, Some(r), o) →
-        Exists<Live>(λ live => r.packable(live) = True) {
-        None => λ never => false_elim(never),
-        Some(live) => λ h => Exists(live, h),
-    })(ok)
+    r.packable(r.widths()) = True {
+    let rs = q.program.routines;
+    let ok = rewrite(nth, in := checked_at(rs, q.program.word_rows(), q.checked, f));
+    let row = trans(rs.nth_map(Routine::widths, f), cong_fn(λ o => o.map(Routine::widths), nth));
+    j(row, λ o _ => Both(λ (s: Routine) (live: Live) => s.packable(live) = True, Some(r), o), ok)
 }
 
 // The spare is zero in the final register file even for a routine
@@ -196,17 +195,18 @@ record NativeProgram {
 
 fn WordProgram::native_frames(self q: WordProgram) → NativeProgram {
     let rs = q.program.routines;
-    NativeProgram(q.program, prepare_frame(direct_words()), λ f r nth => Inl(⟨refl, q.width_at(f, r, nth)⟩),
+    NativeProgram(q.program, prepare_frame(direct_words()), λ f r nth => Inl(⟨refl, Exists(r.widths(), q.width_at(f, r, nth))⟩),
         word_calls(rs), word_peaks(rs), λ _ _ _ _ _ => refl, λ _ _ _ _ _ _ => refl,
         λ blocks n f xs m io r nth => cong_fn(λ o => depth_of(o, λ a =>
             a.word_peak(blocks, word_calls(rs, blocks, n), word_peaks(rs, blocks, n), n, xs, m, io)), nth))
 }
 
-fn Program::native_frames(self p: Program) → NativeProgram {
+fn Program::resolved_frames(self p: Program,
+    checked: (f: Nat) → (r: Routine) → p.routines.nth(f) = Some(r) → NativeFrame(r, r.resolve())) → NativeProgram {
     let rs = p.routines;
     let calls = ScalarProgram::run_words(p.resolve());
     let peaks = ScalarProgram::run_word_peak(p.resolve());
-    NativeProgram(p, Routine::resolve, λ _ r _ => r.native_frame(), calls, peaks, λ _ _ _ _ _ => refl,
+    NativeProgram(p, Routine::resolve, checked, calls, peaks, λ _ _ _ _ _ => refl,
         λ blocks n f xs m io => {
             let invoke = λ (o: Option<ScalarRoutine>) => match o as λ _ => Ran<Answer> {
                 None => Stuck(io), Some(a) => a.invoke(blocks, calls(blocks, n), n, xs, m, io),
@@ -222,4 +222,12 @@ fn Program::native_frames(self p: Program) → NativeProgram {
             };
             cong_fn(depth, trans(rs.nth_map(Routine::resolve, f), cong_fn(λ o => o.map(Routine::resolve), nth)))
         })
+}
+
+fn Program::native_frames(self p: Program) → NativeProgram {
+    p.resolved_frames(λ _ r _ => r.native_frame())
+}
+
+theorem Routine::compact_frame(self r: Routine, fits: r.packable(r.widths()) = True): NativeFrame(r, r.resolve()) {
+    Inl(⟨cong_fn(λ b => r.resolve_as(b), fits), Exists(r.widths(), fits)⟩)
 }

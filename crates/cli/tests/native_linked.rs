@@ -137,6 +137,8 @@ fn linked_exports_are_what_the_compiler_emits() {
                         "{symbol} lost scalar lowering");
                     assert_eq!(cert.matches("width_cons(").count(), rows, "{symbol} width certificate count");
                     let labels = 1 + args.iter().filter(|a| *a == "--entry").count();
+                    // One declaration, then one use at each exported entry.
+                    assert_eq!(cert.matches("_word_tracks<M>()").count(), labels + 1, "{symbol} scalar entry proofs");
                     assert_eq!(cert.matches("_sysv_entry<M>(").count(), labels, "{symbol} public entry count");
                     assert!(emitted.starts_with("# Heather certified program (bytes_level_routines)"),
                         "{symbol} lost shared lowering");
