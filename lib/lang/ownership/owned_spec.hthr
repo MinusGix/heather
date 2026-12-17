@@ -29,7 +29,7 @@ import checker;
 import placement_seam;
 import placement_sound;
 import spec_world;
-import function_ir_lower::{Place};
+import backend_words::{Place};
 import x86_64_asm::{Prog};
 import x86_64_fetch;
 import x86_64_data_read;
@@ -902,7 +902,7 @@ fn owned_spec(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys
 // program; `EndToEnd`'s own are the machine's and the inputs'.
 theorem owned_end_to_end<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
     placed: Program, hplace: place(spec_tys(ds), spec_strs(ds), λ _ => False, fs) = Some(placed),
-    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    placement: List<backend_words::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), placed, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
 {

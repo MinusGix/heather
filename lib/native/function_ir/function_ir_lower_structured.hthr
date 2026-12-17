@@ -3,7 +3,7 @@
 // reference tests in function_ir_reference_regions.
 
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import x86_64;
 import x86_64_asm;
 import x86_64_kept;

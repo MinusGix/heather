@@ -12,7 +12,7 @@ import function_ir;
 import function_ir_eval;
 import function_ir_state;
 import function_ir_writes;
-import function_ir_lower::{KnownHold};
+import backend_words::{KnownHold};
 import function_ir_lower_reads;
 import function_ir_lower_views;
 import linux_world;

@@ -11,7 +11,7 @@ import bytes_level_placed;
 import bytes_level;
 import bytes_memory;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_eval;
 import function_ir_run;
 import function_ir_state;

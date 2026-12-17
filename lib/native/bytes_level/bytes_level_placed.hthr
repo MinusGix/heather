@@ -9,7 +9,7 @@ import bytes_level_routines;
 import bytes_level_lower;
 import x86_64_call_contract;
 import x86_64_memory_contract;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_calls;
 import x86_64_asm;
 import x86_64_asm_runs;

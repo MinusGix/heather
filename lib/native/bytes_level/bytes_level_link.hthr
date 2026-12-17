@@ -15,7 +15,7 @@ import bytes_level_guarded_program;
 import bytes_memory;
 import function_ir;
 import function_ir_eval;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_calls;
 import x86_64_asm;
 import bool;

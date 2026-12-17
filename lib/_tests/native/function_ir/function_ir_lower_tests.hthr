@@ -11,6 +11,13 @@ import list;
 import logic;
 import nat;
 
+// Certificates spelling the old qualified names use the same register
+// file and placement types as the production word emitter.
+theorem shared_register_file(file: function_ir_lower::File):
+    backend_words::known_bound(file.know(function_ir_lower::UnderBound(7, 256)).known, 7) = option::Some(256) { refl }
+
+theorem shared_placement(r: Gpr): function_ir_lower::Into(r) = backend_words::Into(r) { refl }
+
 // Legalization: counts 0, 1 and 63 are shifts by themselves; past that SHL
 // and SHR are zero and SAR is SAR by 63, at 64, 65 and a very large count.
 theorem shl_by_0(): OpShl.legalize(0) = ShiftsBy(0) { refl }

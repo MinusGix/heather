@@ -11,7 +11,7 @@ import x86_64_call_contract;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
 import function_ir_lower_calls;

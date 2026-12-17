@@ -15,7 +15,7 @@ import bytes_level_frame;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import function_ir_lower_calls;
 import x86_64;

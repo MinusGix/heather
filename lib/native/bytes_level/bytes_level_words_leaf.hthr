@@ -15,7 +15,7 @@ import function_ir;
 import function_ir_eval;
 import function_ir_state;
 import function_ir_lower_calls;
-import function_ir_lower;
+import backend_words;
 import x86_64;
 import x86_64_asm;
 import x86_64_asm_runs;

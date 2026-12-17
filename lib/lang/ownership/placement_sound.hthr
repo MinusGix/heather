@@ -34,7 +34,7 @@ import x86_64_stack;
 import x86_64_fetch;
 import x86_64_data_read;
 import x86_64;
-import function_ir_lower;
+import backend_words;
 import linux_world;
 import sound;
 import placement_seam;
@@ -44,7 +44,7 @@ theorem ownership_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(t
     reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
     pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
     placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
-    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    placement: List<backend_words::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
 {
@@ -81,7 +81,7 @@ fn ProgSpec::prog(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat 
 // `ownership_end_to_end` from a specification.
 theorem spec_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat → Bool, s: ProgSpec(tys, strs, fs, prim),
     placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
-    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    placement: List<backend_words::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
     EndToEnd<M>(tys, ProgSpec::prog(tys, strs, fs, prim, s), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
 {

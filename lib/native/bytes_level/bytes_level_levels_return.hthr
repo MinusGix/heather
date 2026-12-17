@@ -6,7 +6,7 @@ import bytes_level_staged;
 import function_ir_lower_structured;
 import function_ir_compile;
 import function_ir_lower_calls;
-import function_ir_lower;
+import backend_words;
 import bytes_level_lower;
 import bytes_level_levels;
 import bytes_level_levels_emit;

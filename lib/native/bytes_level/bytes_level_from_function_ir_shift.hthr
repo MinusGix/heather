@@ -16,7 +16,7 @@ import function_ir;
 import function_ir_eval;
 import function_ir_state;
 import function_ir_pass;
-import function_ir_lower::{Known, known_value, known_value_holds, KnownHold, Below, Less, Same, File, CompareOp};
+import backend_words::{Known, known_value, known_value_holds, KnownHold, Below, Less, Same, File, CompareOp};
 import function_ir_lower_reads;
 import x86_64::{Gprs};
 import bitvec;

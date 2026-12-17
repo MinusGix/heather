@@ -17,6 +17,15 @@ translation. Owned programs optimize placed bytes-level routines.
 Both use the same checked machine lowering. See the [scanner example](optimizer-design.md#worked-example-for-the-scanner-guard)
 for how this affects branch selection and bounds checks.
 
+The [shared word emitter](../../lib/native/backend/backend_words.hthr)
+owns register contents, value facts, placement operations and instruction
+proofs. It consumes the common `Node`, `Port` and `Valuation` definitions.
+Production certificates use `backend_words::File` and `backend_words::Place`.
+The [straight-line adapter](../../lib/native/function_ir/function_ir_lower.hthr)
+re-exports those same declarations for existing fixtures and adds
+`Region::lower` and its correctness proof. Production support excludes
+the adapter. Branch and call lowering still share `function_ir_lower_calls`.
+
 ```text
    (A) Primary Path: `owned fn`                        (B) `runtime fn` (all linked programs share lowering)
    ────────────────────────────                        ───────────────────────────────────────────────────────────

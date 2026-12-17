@@ -1279,14 +1279,14 @@ fn oce_fs() → List<body::Func> {{ {} }}\n\
 ", defs.schema, defs.program, defs.plans_def("oce")));
     text.push_str(r#"
 fn oce_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
+    placement: List<backend_words::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
     match cyclic {
         False => r.emit(Start, k, nr, placement, names),
         True => r.emit_by(CallGuards(guards_at(guards, k), rooms, nr + 1, None), Start, k, nr, placement, names),
     }
 }
 fn oce_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
+    placement: List<backend_words::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
     match rs {
         Nil => Nil,
         Cons(r, rest) => match oce_emit_one(nr, cyclic, guards, rooms, r, k, placement, names) {
@@ -1529,7 +1529,7 @@ fn {p}_fs() → List<body::Func> {{ {program} }}\n\
 fn {p}_budget() → Nat {{ {budget} }}\n\
 {plans}\
 fn {p}_q() → bytes_level::Program {{ owned_plans::placed_replayed(owned::place_program({p}_ds(), {p}_fs()), {p}_merge(), {p}_plans()).unwrap_or(bytes_level::Program(Nil)) }}\n\
-fn {p}_ps() → List<function_ir_lower::Place> {{ {places} }}\n\
+fn {p}_ps() → List<backend_words::Place> {{ {places} }}\n\
 fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}\n"));
         text
     }
@@ -1558,10 +1558,10 @@ fn oc_budget() → Nat {{ {budget} }}\n\
 fn oc_merge() → Bool {{ {merge} }}\n\
 fn oc_certify() → Bool {{ {need_cert} }}\n\
 fn oc_plans_of(r_opt: Option<bytes_level::Program>) → List<bytes_level_replay::RoutinePlan> {{ {plans_from_r} }}\n\
-fn oc_lower(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Prog> {{\n\
+fn oc_lower(q: bytes_level::Program, ps: List<backend_words::Place>) → Option<Prog> {{\n\
     match q.allocates() {{ True => q.lower_arena(oc_arena(), ps), False => q.lower(ps) }}\n\
 }}\n\
-fn oc_lower_started(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Started> {{\n\
+fn oc_lower_started(q: bytes_level::Program, ps: List<backend_words::Place>) → Option<Started> {{\n\
     match q.allocates() {{ True => q.lower_started_arena(oc_arena(), ps, 0, oc_budget()), False => q.lower_started(ps, 0, oc_budget()) }}\n\
 }}\n"));
         text.push_str(r#"
@@ -1945,14 +1945,14 @@ fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
     rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => { let s = r.spelled(); Cons(s.len(), s) ++ acc }, Nil)
 }
 fn oc_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
+    placement: List<backend_words::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
     match cyclic {
         False => r.emit(Start, k, nr, placement, names),
         True => r.emit_by(CallGuards(guards_at(guards, k), rooms, nr + 1, None), Start, k, nr, placement, names),
     }
 }
 fn oc_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
+    placement: List<backend_words::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
     match rs {
         Nil => Nil,
         Cons(r, rest) => match oc_emit_one(nr, cyclic, guards, rooms, r, k, placement, names) {
@@ -1978,7 +1978,7 @@ fn oc_guard(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, 
     }
 }
 fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>,
-    es: List<function_ir_lower_structured::Emitted>, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
+    es: List<function_ir_lower_structured::Emitted>, k: Nat, placement: List<backend_words::Place>, names: Nat) → List<Nat> {
     match rs {
         Nil => Nil,
         Cons(r, rest) => match es {
@@ -2070,7 +2070,7 @@ fn oc_start_lands_fast(total_len, entry_off, budget: Nat) → Bool {
 }
 
 record OcFast {
-    ps: List<function_ir_lower::Place>,
+    ps: List<backend_words::Place>,
     emitted: List<function_ir_lower_structured::Emitted>,
     prog: Prog,
     items: List<Pair<Nat, Asm>>,
@@ -2079,7 +2079,7 @@ record OcFast {
 }
 
 fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat,
-    ps: List<function_ir_lower::Place>, init_names: Nat) → Option<OcFast> {
+    ps: List<backend_words::Place>, init_names: Nat) → Option<OcFast> {
     shared(oc_emitted_from(nr, cyclic, guards, rooms, q.routines, 0, ps, init_names), λ es =>
     match es.len().same(nr) {
         False => None,
@@ -2404,7 +2404,7 @@ impl Defs<'_> {
         text.push_str(&format!(r#"
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}
 fn {p}_fs() → List<body::Func> {{ {program} }}
-{plans}fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
+{plans}fn {p}_ps() → List<backend_words::Place> {{ [{places}] }}
 fn {p}_budget() → Nat {{ {budget} }}
 fn {p}_code() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}
 "#));

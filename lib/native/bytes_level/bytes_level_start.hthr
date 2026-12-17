@@ -37,7 +37,7 @@ import bytes_level_arena;
 import bytes_level_whole;
 import x86_64_memory_contract;
 import x86_64_call_contract;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_calls;
 import x86_64;
 import x86_64_block;

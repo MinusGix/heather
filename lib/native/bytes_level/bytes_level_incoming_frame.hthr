@@ -5,7 +5,7 @@ import bytes_level_incoming_plan;
 import bytes_level_frame;
 import function_ir;
 import function_ir_eval;
-import function_ir_lower;
+import backend_words;
 import x86_64;
 import x86_64_fetch;
 import x86_64_data_read;

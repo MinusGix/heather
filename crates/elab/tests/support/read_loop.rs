@@ -43,6 +43,7 @@ const REFERENCE: &[(&str, &str)] = &[
     ("bitvec_reciprocal", include_str!("../../../../lib/std/bitvec/bitvec_reciprocal.hthr")),
     ("function_ir_operation_x86", include_str!("../../../../lib/native/function_ir/function_ir_operation_x86.hthr")),
     ("x86_64_kept", include_str!("../../../../lib/std/arch/x86_64/x86_64_kept.hthr")),
+    ("backend_words", include_str!("../../../../lib/native/backend/backend_words.hthr")),
     ("function_ir_lower", include_str!("../../../../lib/native/function_ir/function_ir_lower.hthr")),
     ("function_ir_reference_flat", include_str!("../../../../lib/native/function_ir/reference/function_ir_reference_flat.hthr")),
     ("x86_64_fetch", include_str!("../../../../lib/std/arch/x86_64/x86_64_fetch.hthr")),

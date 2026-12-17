@@ -5,7 +5,7 @@ import bytes_level_incoming_copy;
 import bytes_level_lower;
 import bytes_level_frame;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
 import linux_world;

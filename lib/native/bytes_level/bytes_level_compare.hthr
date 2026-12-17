@@ -33,7 +33,7 @@ import bytes_level_incoming_body;
 import bytes_level_plan;
 import bytes_level_from_function_ir;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
 import function_ir_lower_calls;

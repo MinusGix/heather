@@ -26,7 +26,7 @@
 //! word in the low half out. Inside, the arithmetic is 32-bit: the compiler
 //! keeps a narrow value zero-extended in its register and clears the upper
 //! half after each addition and left shift
-//! (`lib/native/function_ir/function_ir_lower.hthr`, "Narrow widths").
+//! (`lib/native/backend/backend_words.hthr`, "Narrow widths").
 
 use crate::exports;
 

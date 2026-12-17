@@ -6,7 +6,7 @@ import bytes_level;
 import bytes_level_from_function_ir_shift;
 import function_ir;
 import function_ir_eval;
-import function_ir_lower::{Known, KnownHold};
+import backend_words::{Known, KnownHold};
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import bitvec;

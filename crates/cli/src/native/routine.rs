@@ -35,7 +35,7 @@ pub(crate) fn placement_suffixes(t: &mut String, p: &str, places: &[String], res
                 _ => format!("[{}]", places[start..].join(", ")),
             }
         };
-        t.push_str(&format!("fn {p}_pl_{len}() → List<function_ir_lower::Place> {{ {body} }}\n"));
+        t.push_str(&format!("fn {p}_pl_{len}() → List<backend_words::Place> {{ {body} }}\n"));
         prev_len = Some(len);
     }
 }
@@ -169,45 +169,45 @@ fn file(r: &mut Reader<'_>) -> Result<String, String> {
             1 => {
                 let id = r.next()?;
                 let kind = match r.next()? {
-                    0 => "function_ir_lower::Word".to_string(),
-                    1 => "function_ir_lower::Bit".to_string(),
-                    2 => format!("function_ir_lower::Narrow({})", r.next()?),
-                    3 => format!("function_ir_lower::Low({})", r.next()?),
+                    0 => "backend_words::Word".to_string(),
+                    1 => "backend_words::Bit".to_string(),
+                    2 => format!("backend_words::Narrow({})", r.next()?),
+                    3 => format!("backend_words::Low({})", r.next()?),
                     _ => return Err(bad("file")),
                 };
-                format!("Some(function_ir_lower::Held({id}, {kind}))")
+                format!("Some(backend_words::Held({id}, {kind}))")
             }
             _ => return Err(bad("file")),
         });
     }
     // `Two(low, high)` four deep, the register's index bits from the low.
     let mut level: Vec<String> = slots;
-    while level.len() > 1 { level = level.chunks(2).map(|pair| format!("function_ir_lower::Two({}, {})", pair[0], pair[1])).collect(); }
+    while level.len() > 1 { level = level.chunks(2).map(|pair| format!("backend_words::Two({}, {})", pair[0], pair[1])).collect(); }
     let count = r.next()?;
     let mut known = Vec::new();
     for _ in 0..count {
         known.push(match r.next()? {
-            0 => format!("function_ir_lower::Constant({}, {})", r.next()?, r.next()?),
+            0 => format!("backend_words::Constant({}, {})", r.next()?, r.next()?),
             1 => {
                 let id = r.next()?;
-                let op = match r.next()? { 0 => "function_ir_lower::Below", 1 => "function_ir_lower::Less", 2 => "function_ir_lower::Same", _ => return Err(bad("file")) };
-                format!("function_ir_lower::Compared({id}, {op}, {}, {})", r.next()?, r.next()?)
+                let op = match r.next()? { 0 => "backend_words::Below", 1 => "backend_words::Less", 2 => "backend_words::Same", _ => return Err(bad("file")) };
+                format!("backend_words::Compared({id}, {op}, {}, {})", r.next()?, r.next()?)
             }
-            2 => format!("function_ir_lower::Truth({})", r.next()?),
-            3 => format!("function_ir_lower::Falsity({})", r.next()?),
+            2 => format!("backend_words::Truth({})", r.next()?),
+            3 => format!("backend_words::Falsity({})", r.next()?),
             5 => {
                 let id = r.next()?;
                 let source = r.next()?;
                 let scale = match r.next()? { 0 => "Times1", 1 => "Times2", 2 => "Times4", 3 => "Times8", _ => return Err(bad("scale")) };
-                format!("function_ir_lower::Scaled({id}, {source}, x86_64::{scale})")
+                format!("backend_words::Scaled({id}, {source}, x86_64::{scale})")
             }
-            6 => format!("function_ir_lower::SumOf({}, {}, {})", r.next()?, r.next()?, r.next()?),
-            4 => format!("function_ir_lower::Offset({}, {}, {})", r.next()?, r.next()?, r.next()?),
-            7 => format!("function_ir_lower::UnderBound({}, {})", r.next()?, r.next()?),
+            6 => format!("backend_words::SumOf({}, {}, {})", r.next()?, r.next()?, r.next()?),
+            4 => format!("backend_words::Offset({}, {}, {})", r.next()?, r.next()?, r.next()?),
+            7 => format!("backend_words::UnderBound({}, {})", r.next()?, r.next()?),
             _ => return Err(bad("file")),
         });
     }
-    Ok(format!("function_ir_lower::File({}, [{}])", level[0], known.join(", ")))
+    Ok(format!("backend_words::File({}, [{}])", level[0], known.join(", ")))
 }
 
 /// A frame map: counted, each 0 for none or 1 and the id.
@@ -341,7 +341,7 @@ impl Gen<'_> {
     /// duplicate `File(...)` literals.
     fn emit_state(&mut self, s: &St, frame: &str) -> (String, In) {
         let prog = (self.at)(self.start + s.items);
-        let fl = self.def("fl", "function_ir_lower::File", &s.file);
+        let fl = self.def("fl", "backend_words::File", &s.file);
         let fr = if frame == "[]" {
             "[]".to_string()
         } else {
@@ -494,16 +494,16 @@ impl Gen<'_> {
                 let n = x.names;
                 let yp = self.def("yp", "x86_64_asm::Prog",
                     &format!("({mv}.prog).branched_by({ts}.test, {}, shorts({}, {}))", n + 1, self.short, n + 1));
-                let yf = self.def("yf", "function_ir_lower::File",
-                    &format!("({mv}.file).know(function_ir_lower::Truth({cond}))"));
+                let yf = self.def("yf", "backend_words::File",
+                    &format!("({mv}.file).know(backend_words::Truth({cond}))"));
                 let mf = self.def("mf", "List<Option<Nat>>", &format!("{mv}.frame"));
-                let mp = self.def("mp", "List<function_ir_lower::Place>", &format!("{mv}.placement"));
+                let mp = self.def("mp", "List<backend_words::Place>", &format!("{mv}.placement"));
                 let xy = In { prog: yp, file: yf, frame: mf.clone(), placement: mp, names: n + 2 };
                 let (ty, left, xl) = self.framed(&ny, by, sy, &xy, saves, slots, None, None)?;
                 let np = self.def("np", "x86_64_asm::Prog",
                     &format!("{}.else_label_by({}, {}, shorts({}, {}))", xl.prog, n + 1, n + 2, self.short, n + 2));
-                let nf = self.def("nf", "function_ir_lower::File",
-                    &format!("({mv}.file).know(function_ir_lower::Falsity({cond}))"));
+                let nf = self.def("nf", "backend_words::File",
+                    &format!("({mv}.file).know(backend_words::Falsity({cond}))"));
                 let xn = In { prog: np, file: nf, frame: mf, placement: xl.placement.clone(), names: xl.names };
                 let (tn, right, _) = self.framed(&nn, bn, sn, &xn, saves, slots, None, None)?;
                 let (out, next_in) = self.emit_state(s, f);
@@ -524,16 +524,16 @@ impl Gen<'_> {
                 let n = x.names;
                 let yp = self.def("yp", "x86_64_asm::Prog",
                     &format!("({mv}.prog).branched_by({ts}.test, {}, shorts({}, {}))", n + 1, self.short, n + 1));
-                let yf = self.def("yf", "function_ir_lower::File",
-                    &format!("({mv}.file).know(function_ir_lower::Truth({cond}))"));
+                let yf = self.def("yf", "backend_words::File",
+                    &format!("({mv}.file).know(backend_words::Truth({cond}))"));
                 let mf = self.def("mf", "List<Option<Nat>>", &format!("{mv}.frame"));
-                let mp = self.def("mp", "List<function_ir_lower::Place>", &format!("{mv}.placement"));
+                let mp = self.def("mp", "List<backend_words::Place>", &format!("{mv}.placement"));
                 let xy = In { prog: yp, file: yf, frame: mf.clone(), placement: mp, names: n + 1 };
                 let inside = self.def("pe", "bytes_level_lower::PassEnds", &format!("({e}).inside()"));
                 let (ty, left, xl) = self.framed(&ny, by, sy, &xy, saves, slots, None, Some(&inside))?;
                 let np = self.def("np", "x86_64_asm::Prog", &format!("At({}, {}, Block([]))", xl.prog, n + 1));
-                let nf = self.def("nf", "function_ir_lower::File",
-                    &format!("({mv}.file).know(function_ir_lower::Falsity({cond}))"));
+                let nf = self.def("nf", "backend_words::File",
+                    &format!("({mv}.file).know(backend_words::Falsity({cond}))"));
                 let xn = In { prog: np, file: nf, frame: mf, placement: xl.placement.clone(), names: xl.names };
                 let (tn, right, xo) = self.framed(&nn, bn, sn, &xn, saves, slots, None, Some(e))?;
                 let proof = format!("Body::emit_in_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {e}, {mv}, {mo}.get_some(trivial), {ts}, {to}.get_some(trivial), {left}, {ty}(), Some({right}), {tn}())",
@@ -560,14 +560,14 @@ impl Gen<'_> {
                 let pe = self.def("pe", "bytes_level_lower::PassEnds",
                     &format!("PassEnds({tk}.registers, {os}.registers, {}, {}, True)", n + 1, n + 3));
                 let ip = self.def("ip", "x86_64_asm::Prog", &format!("plain_head({mv}.prog, {en}.code, {n})"));
-                let ifl = self.def("if", "function_ir_lower::File", &format!("{en}.head"));
-                let ipl = self.def("il", "List<function_ir_lower::Place>", &format!("{os}.rest"));
+                let ifl = self.def("if", "backend_words::File", &format!("{en}.head"));
+                let ipl = self.def("il", "List<backend_words::Place>", &format!("{os}.rest"));
                 let inner_slots = self.def("sl", "Nat", &format!("frame_room({mv}.frame, {slots})"));
                 let xi = In { prog: ip, file: ifl, frame: "[]".into(), placement: ipl, names: n + 4 };
                 let (tp, pass, _) = self.framed(&ni, inner, sp, &xi, &pass_saves, &inner_slots, None, Some(&pe))?;
-                let opn = self.def("opn", "Option<function_ir_lower::File>",
+                let opn = self.def("opn", "Option<backend_words::File>",
                     &format!("input_file(word_ports(typed_ids({outputs})), {os}.registers)"));
-                let op = self.def("op", "function_ir_lower::File", &format!("{opn}.get(trivial)"));
+                let op = self.def("op", "backend_words::File", &format!("{opn}.get(trivial)"));
                 let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {outputs}, {c}, {}, {mv}, {mo}.get_some(trivial), refl, {tk}, \
                     {tko}.get_some(trivial), {os}, {oso}.get_some(trivial), {en}, {eno}.get_some(trivial), {pass}, {tp}(), {op}, \
                     {opn}.get_some(trivial))", args(x));
@@ -655,12 +655,12 @@ pub(crate) fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str,
     let sh_def = staging.def("sh", "List<Nat>", &staging.short.clone());
     staging.g = g_def.clone();
     staging.short = sh_def;
-    let ifo = staging.def("ifo", "Option<function_ir_lower::File>",
+    let ifo = staging.def("ifo", "Option<backend_words::File>",
         &format!("input_file(word_ports(entry_ids(typed_ids({r}.parameters))), parameter_registers())"));
-    let if_def = staging.def("if", "function_ir_lower::File", &format!("{ifo}.get(trivial)"));
+    let if_def = staging.def("if", "backend_words::File", &format!("{ifo}.get(trivial)"));
     let op_def = staging.def("op", "x86_64_asm::Prog",
         &format!("function_opened({before}, {k}, {r}.loads(), {}, {})", parts.slots, parts.saves));
-    let pb_def = staging.def("pb", "List<function_ir_lower::Place>", &format!("placement_body({rest})"));
+    let pb_def = staging.def("pb", "List<backend_words::Place>", &format!("placement_body({rest})"));
     // Splitting starts after any stack arguments have been copied. The
     // closing theorem still takes the original prologue as its input.
     let seeded = staging.def("seed", "x86_64_asm::Prog",
@@ -843,7 +843,7 @@ mod tests {
         let leaf = || Bd::Leaf(vec!["bytes_level::Load(1, 1, 0)".into()]);
         let st = |items: usize, rest: usize, names: u64| St {
             items,
-            file: "function_ir_lower::File(None, [])".into(),
+            file: "backend_words::File(None, [])".into(),
             rest,
             names,
         };
@@ -891,6 +891,6 @@ mod tests {
         // Exactly 3 branches -> exactly 3 `frame_moves(` calls in defs, 0 in theorems!
         assert_eq!(g.defs.matches("frame_moves(").count(), 3, "defs:\n{}", g.defs);
         assert_eq!(g.thms.matches("frame_moves(").count(), 0, "thms:\n{}", g.thms);
-        assert_eq!(g.thms.matches("function_ir_lower::File(").count(), 0, "thms:\n{}", g.thms);
+        assert_eq!(g.thms.matches("backend_words::File(").count(), 0, "thms:\n{}", g.thms);
     }
 }

@@ -19,7 +19,7 @@ import function_ir;
 import function_ir_eval;
 import function_ir_writes;
 import function_ir_run;
-import function_ir_lower::{Known, known_value};
+import backend_words::{Known, known_value};
 import function_ir_lower_reads;
 import function_ir_lower_calls;
 import bytes_memory;

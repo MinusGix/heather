@@ -7,7 +7,7 @@ import bytes_level;
 import bytes_level_lower;
 import bytes_level_copy_pair;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import x86_64;
 import x86_64_data_read;

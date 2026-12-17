@@ -1167,7 +1167,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
         t.push_str(&format!("fn {p}_rs_{k}() → List<bytes_level::Routine> {{ {list} }}\n"));
     }
     t.push_str(&format!("fn {p}_q() → bytes_level::Program {{ bytes_level::Program({p}_rs_0()) }}\n"));
-    t.push_str(&format!("fn {p}_ps() → List<function_ir_lower::Place> {{ {p}_pl_{total_places}() }}\n"));
+    t.push_str(&format!("fn {p}_ps() → List<backend_words::Place> {{ {p}_pl_{total_places}() }}\n"));
     // The placement's rest before each routine, reusing the chained `{p}_pl_*` suffixes.
     let mut rests = vec![format!("{p}_ps()")];
     for e in &s.emits {

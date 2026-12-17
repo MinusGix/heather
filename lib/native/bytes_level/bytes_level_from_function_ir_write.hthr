@@ -10,7 +10,7 @@ import bytes_level_from_function_ir_sound;
 import bytes_level;
 import bytes_memory;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_state;
 import function_ir_run;
 import function_ir_correct;

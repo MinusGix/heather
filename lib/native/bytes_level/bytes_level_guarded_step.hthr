@@ -10,7 +10,7 @@ import bytes_memory;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_lower::{Known, KnownHold, known_value, known_value_holds};
+import backend_words::{Known, KnownHold, known_value, known_value_holds};
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import bitvec;

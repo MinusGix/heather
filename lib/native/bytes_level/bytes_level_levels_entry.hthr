@@ -2,7 +2,7 @@
 // agreed value under the ordinary word contract.
 import bytes_level_from_function_ir_export;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_eval;
 import function_ir_correct;
 import function_ir_lower_calls;

@@ -23,7 +23,7 @@ import function_ir;
 import function_ir_eval;
 import function_ir_state;
 import function_ir_writes;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import x86_64;
 import x86_64_store;
@@ -222,7 +222,7 @@ fn bounds(op: CompareOp, left, right, index, length: Nat) → Bool {
     match op { Below => left.same(index) && right.same(length), Less => False, Same => False }
 }
 
-theorem below_known(values: Valuation(), id, index, length: Nat, holds: CompareOp::Holds(function_ir_lower::Below, values, id, index, length),
+theorem below_known(values: Valuation(), id, index, length: Nat, holds: CompareOp::Holds(backend_words::Below, values, id, index, length),
     set: values(1, id).head_bit() = True): values(64, index).toNat() < values(64, length).toNat() {
     let bit: (values(64, index).unsigned_lt_bit(values(64, length)) = True) =
         trans(sym(BitVec::head_bit_ofBool(values(64, index).unsigned_lt_bit(values(64, length)))),
@@ -448,7 +448,7 @@ fn at_most(op: CompareOp, left, right, low, high: Nat) → Bool {
     match op { Below => left.same(high) && right.same(low), Less => False, Same => False }
 }
 
-theorem not_below_known(values: Valuation(), id, left, right: Nat, holds: CompareOp::Holds(function_ir_lower::Below, values, id, left, right),
+theorem not_below_known(values: Valuation(), id, left, right: Nat, holds: CompareOp::Holds(backend_words::Below, values, id, left, right),
     clear: values(1, id).head_bit() = False): values(64, right).toNat() <= values(64, left).toNat() {
     let bit: (values(64, left).unsigned_lt_bit(values(64, right)) = False) =
         trans(sym(BitVec::head_bit_ofBool(values(64, left).unsigned_lt_bit(values(64, right)))),

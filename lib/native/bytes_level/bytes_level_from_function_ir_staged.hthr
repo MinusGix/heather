@@ -12,7 +12,7 @@ import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir_mem;
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_calls;
 import bool;
 import nat;

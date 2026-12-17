@@ -17,7 +17,7 @@ import function_ir_eval;
 import function_ir_run;
 import function_ir_state;
 import function_ir_export;
-import function_ir_lower::{Place};
+import backend_words::{Place};
 import function_ir_lower_calls;
 import function_ir_writes;
 import function_ir_correct;

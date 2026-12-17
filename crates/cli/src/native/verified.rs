@@ -36,7 +36,7 @@ pub(super) struct Compiled {
     pub rooms: Vec<u64>,
 }
 
-const IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "function_ir_lower", "function_ir_lower_structured",
+const IMPORTS: &[&str] = &["function_ir", "function_ir_eval", "backend_words", "function_ir_lower_structured",
     "function_ir_lower_calls", "function_ir_compile", "x86_64", "x86_64_block", "x86_64_fetch", "x86_64_data_read",
     "x86_64_fetched_code", "x86_64_stack", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_stack_runs", "bitvec", "bool", "list",
     "logic", "nat", "option", "function_ir_correct", "function_ir_sysv"];

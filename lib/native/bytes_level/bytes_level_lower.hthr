@@ -31,7 +31,7 @@ import x86_64_call_contract;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
@@ -1815,17 +1815,17 @@ fn compare_node_of(node: Node) → Option<CmpNode(node)> {
     match node {
         UnsignedLessThan(w, out, l, r) => match w.eq_dec(64) {
             Inr(_) => None,
-            Inl(e) => Some(CmpNode(function_ir_lower::Below, out, l, r, λ v h =>
+            Inl(e) => Some(CmpNode(backend_words::Below, out, l, r, λ v h =>
                 j(e, λ k _ => (v(1, out) = bit_value(v(k, l).unsigned_lt_bit(v(k, r)), 1)), h))),
         },
         SignedLessThan(w, out, l, r) => match w.eq_dec(64) {
             Inr(_) => None,
-            Inl(e) => Some(CmpNode(function_ir_lower::Less, out, l, r, λ v h =>
+            Inl(e) => Some(CmpNode(backend_words::Less, out, l, r, λ v h =>
                 j(e, λ k _ => (v(1, out) = bit_value(v(k, l).signed_lt_bit(v(k, r)), 1)), h))),
         },
         Equal(w, out, l, r) => match w.eq_dec(64) {
             Inr(_) => None,
-            Inl(e) => Some(CmpNode(function_ir_lower::Same, out, l, r, λ v h =>
+            Inl(e) => Some(CmpNode(backend_words::Same, out, l, r, λ v h =>
                 j(e, λ k _ => (v(1, out) = bit_value(v(k, l).eq_bit(v(k, r)), 1)), h))),
         },
         _ => None,

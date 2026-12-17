@@ -11,7 +11,7 @@ import function_ir;
 import function_ir_lower_calls;
 import bytes_level_guarded_calls;
 import bytes_level_guarded_lend;
-import function_ir_lower::{Known, Truth, Falsity};
+import backend_words::{Known, Truth, Falsity};
 import linux_world;
 import x86_64_call_contract;
 import bitvec;

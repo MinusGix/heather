@@ -36,7 +36,7 @@ import placement_sound;
 import sound;
 import spec_world;
 import owned_spec;
-import function_ir_lower::{Place};
+import backend_words::{Place};
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};

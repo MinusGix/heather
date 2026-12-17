@@ -47,7 +47,7 @@ import x86_64_call_contract;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_structured;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
@@ -1266,7 +1266,7 @@ fn LoopGuard::pass(self g: LoopGuard) → Body {
     Seq(Leaf([Compute(UnsignedLessThan(64, g.bit, g.index, g.limit))]), Branch(g.bit, g.work, Leave(g.done)))
 }
 
-fn LoopGuard::known(self g: LoopGuard) → Known { Compared(g.bit, function_ir_lower::Below, g.index, g.limit) }
+fn LoopGuard::known(self g: LoopGuard) → Known { Compared(g.bit, backend_words::Below, g.index, g.limit) }
 
 fn Body::back_ids(self body: Body) → Option<List<Typed>> {
     match body { Seq(_, rest) => rest.back_ids(), Again(next) => Some(next), _ => None }

@@ -4,7 +4,7 @@
 // diagnoses a placement for the direct FunctionIR reference compiler.
 
 import function_ir;
-import function_ir_lower;
+import backend_words;
 import function_ir_lower_reads;
 import function_ir_lower_calls;
 import function_ir_spelled;

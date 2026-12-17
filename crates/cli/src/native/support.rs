@@ -82,7 +82,7 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bitvec_reciprocal", "lib/std/bitvec/bitvec_reciprocal.hthr"),
     ("function_ir_operation_x86", "lib/native/function_ir/function_ir_operation_x86.hthr"),
     ("x86_64_kept", "lib/std/arch/x86_64/x86_64_kept.hthr"),
-    ("function_ir_lower", "lib/native/function_ir/function_ir_lower.hthr"),
+    ("backend_words", "lib/native/backend/backend_words.hthr"),
     ("x86_64_fetch", "lib/std/arch/x86_64/x86_64_fetch.hthr"),
     ("x86_64_data_read", "lib/std/arch/x86_64/x86_64_data_read.hthr"),
     ("x86_64_memory_operand", "lib/std/arch/x86_64/x86_64_memory_operand.hthr"),
@@ -415,9 +415,10 @@ mod tests {
 
     #[test]
     fn production_support_excludes_the_reference_compiler() {
+        assert!(SUPPORT.iter().any(|&(name, _)| name == "backend_words"));
         for &(name, path) in SUPPORT {
             assert!(!name.starts_with("function_ir_reference")
-                && !matches!(name, "bytes_level_compare" | "rt_file_returns"),
+                && !matches!(name, "function_ir_lower" | "bytes_level_compare" | "rt_file_returns"),
                 "production proof support includes {path}");
         }
     }

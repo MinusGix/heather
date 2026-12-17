@@ -1,5 +1,5 @@
 // Original register selection for a straight-line FunctionIR region.
-// The checked leaf lowering itself remains shared in function_ir_lower.
+// The checked word emitter is shared through backend_words. function_ir_lower adds Region::lower.
 import function_ir;
 import function_ir_operation;
 import function_ir_operation_x86;

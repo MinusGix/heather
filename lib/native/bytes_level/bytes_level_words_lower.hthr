@@ -7,7 +7,7 @@ import bytes_level_widths;
 import bytes_level_placed;
 import bytes_level_routines;
 import bytes_memory;
-import function_ir_lower;
+import backend_words;
 import x86_64_call_contract;
 import x86_64_memory_contract;
 import x86_64_asm;
