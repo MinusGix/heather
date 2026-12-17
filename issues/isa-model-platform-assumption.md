@@ -458,25 +458,112 @@ Not in it:
    written as a `Prog` with `TestRR`, `JccShort`, `AddRR`, `JmpShort`.
    Not linked: `CallTo`, `Ret`, the spill items, `Load`/`Store`, `Hole`
    and `Proved`.
-2. C0's straight-line half. C0's two control-flow theorems are restated
-   (`x86isa_c0`, 2026-12-17: `x86_runs_c0_if_nz`, `x86_runs_c0_while_nz`,
-   for the programs `emit_if_nz` and `emit_while_nz` emit and with the
-   layout hypotheses the originals take), each a composition of the item
-   rules: 55 and 82 lines where `site_runs_c0_if_nz` is 81 and the loop
-   with its two helpers 172, which unfold the run and step through states.
-   Both take `X86C0Stmts` as a hypothesis: that a statement's block takes
-   C0's invariants at an environment to the invariants at the statement's
-   value of it. Proving that is `compile_stmt_gprs_sound` over the
-   generated model, and it needs rules for the rest of what `compile_stmt`
-   emits: `mov r, r`, `mov r, imm64`, `sub`, `and`, `or`, `xor`, `imul`,
-   and `cmp` with `cmov` on `e` and `b` (`e` and `ne` after a TEST are the
-   only conditions stated so far).
+2. ~~C0's straight-line half.~~ Proved (next section, 2026-12-17). C0's
+   two control-flow theorems (`x86isa_c0`: `x86_runs_c0_if_nz`,
+   `x86_runs_c0_while_nz`, for the programs `emit_if_nz` and
+   `emit_while_nz` emit and with the layout hypotheses the originals take)
+   are each a composition of the item rules: 55 and 82 lines where
+   `site_runs_c0_if_nz` is 81 and the loop with its two helpers 172, which
+   unfold the run and step through states.
 3. `call` and `ret`, and with them the hand-written stack layer's clients
    (`c0_call`, `function_ir_lower_calls`).
 4. A frame rule. A fact about state that a piece does not touch is carried
    through that piece's `gives`; for registers the proof term is unchanged
    because the state after computes, but nothing says it once for a run.
 5. Nothing in `lib/` uses the layer yet.
+
+## C0 as a whole client (2026-12-17)
+
+What C0 (`lib/c0`) proves of the code it emits for a statement, an if-else
+and a while now holds of the generated model, with nothing assumed about
+the straight-line half: `x86isa_c0`, over new rules in `x86isa_alu` and
+`x86isa_mov`, new encoders in `x86isa_encode`, and a map from the
+compilers' instruction type in `x86isa_native`. The two sample programs of
+`c0_asm` are proved from entry to the value in RAX (`x86isa_c0_tests`). Of
+the machine the proofs ask the two register laws; storage, processor
+record and oracle are arbitrary.
+
+- **The compilers' instruction type gets its meaning in one place.**
+  `x86_native_item` takes an `Instruction` to this layer's item for it: the
+  model's instruction, the bytes, what it needs so as not to fault, and the
+  state after. The bytes are `canonical_bytes(i)` for every instruction, so
+  what a compiler assembles does not change. `x86_native_covered` says
+  which instructions have a rule: 13 of the 53 constructors (`MovRR`,
+  `MovRI`, the nine register-register ALU instructions, `ImulRR`, `Cmov`).
+  An instruction outside it has an item with the right bytes and no step
+  theorem, so nothing is provable about running it. A block's coverage is
+  `refl` for a given list and a short recursion for a compiler's output
+  (`x86_c0_stmt_covered`).
+- **One rule runs any covered block inside a `Prog`**
+  (`x86_asm_runs_native`), and gives the state after as a function that
+  computes for a given list and splits over `++`
+  (`x86_native_block_after_append`). So a proof about what a compiler
+  emits for a syntax tree is a recursion on the tree.
+- **One rule for the eight ALU operations that write their result.** The
+  executor's arm is the same term for all of them, so the rule keeps the
+  operation a variable (`x86_exec_binop_rr64`); the word written is a
+  `match` on the operation (`x86_binop64_word`). The flags stay the model's
+  own term. C0 reads flags only after TEST and CMP, and those have their
+  own facts: zero flag `a = b` and carry `a < b` unsigned after CMP
+  (`x86_cmp64_zero`, `x86_cmp64_below`).
+- **One fact shape for a register write** (`X86RegWrote`): the destination
+  reads the new value and every other register reads what it did. C0's
+  invariant crosses an instruction by that fact and a disjointness lemma
+  C0 already has (`slot_ne_rax` and its siblings), which carry over
+  because two registers have the same model number exactly when they are
+  the same register (`x86_gpr_same`).
+- **Nothing tracks flags.** The original statement proof carries which
+  flags each prefix leaves defined (`compile_load_defines`,
+  `compile_stmt_reads`, `block_reads_append_from_none`) so that the CMOV
+  after a CMP is admitted. Here that bookkeeping has no counterpart: the
+  CMOV's condition is a term in the oracle and the state, and the two CMP
+  lemmas say what it is.
+
+Sizes. The statement half is about 260 lines in `x86isa_c0`; the original
+(`c0.hthr`: the relation, its write lemmas, the flag bookkeeping and
+`compile_stmt_gprs_sound`) is about 520. The two are not the same work,
+since the rules the new proof stands on are in the layer and shared.
+
+Costs, one kernel worker: C0's proofs are 8 to 30 thousand kernel steps
+each (the select, with its five-instruction block, the dearest). The
+encoders are where the steps go: a 64-bit immediate read back from its
+eight bytes is a `bv_decide` goal of about three million steps
+(`x86_imm64_word`), and CMOV's decode splits the REX bits and the four
+condition bits, 64 cases and 1.6 million steps. The map itself
+(`x86_native_item`, a 13-arm `match` with a fallback) elaborates in about
+200 thousand.
+
+One proof did not go through as first written: that CMP's zero flag,
+`a.sub(b).eq_bit(0)` in the model, is `a.eq_bit(b)`. `bv_decide` ran out
+of kernel budget on it at 64 bits; it is proved from the ring lemmas
+(`x86_sub_is_zero`).
+
+Encodings confirmed with GNU `as` (`x86isa_tests`): `mov` between
+registers with and without the REX extension bits, `mov r64, imm64`,
+`imul`, and `cmove`, `cmovb`, `cmovne`.
+
+Negative controls (scratch, ten of ten refused for the stated reason): a
+CMOV with its operands the other way round, IMUL decoded with them
+swapped, a 64-bit immediate read high byte first, CMP's carry clear for 1
+against 2, condition 2 read off the zero flag, SUB said to add, an
+instruction with no rule claimed covered, each arm of the sample branch
+given the other arm's sum, and CMP's zero-flag lemma used where the carry
+is asked for. The true counterparts of three of them check beside them.
+
+Not in it:
+
+1. The originals are still there. `c0_func`, `c0_ir`, `c0_call` and the
+   K0.5 chain import `c0_asm` and are stated over the hand-written
+   `Site::Runs`, and the restated theorems sit in `isa/x86_64/` because
+   nothing under `lib/` can import the generated model yet
+   (`isa/README.md`, "Why not under `lib/`"). Until that changes no
+   hand-written semantics can be deleted.
+2. `call` and `ret`, and with them `c0_call` and the stack layer's
+   clients.
+3. Forty of the compilers' 53 instruction constructors have no rule: the
+   immediate forms of the ALU family, shifts, `lea`, the 32-bit and byte
+   forms, `setcc`, `not`, `mul` and `div`, the extensions, `bswap`.
+4. A frame rule (item 4 of the control-flow slice's list).
 
 ## What having the models opens up
 
@@ -521,3 +608,6 @@ loading) is not in Sequent's models.
     What it changed in the plan: one run notion with whole-state predicates stands where the hand-written model has a register layer and a stack layer, and the defined-flags bookkeeping has no counterpart, because every run is for every oracle. Two elaboration warts met on the way, neither filed: a record update inside a λ (`λ b => (s with { rip = … })`) needs its type written, and `λ t => False` with no expected type is the Boolean. Open after it: the list at the end of the section, of which item 1 (the label assembler) is next.
 - 2026-12-17: The label assembler is linked (`x86isa_asm`, item 1 of the control-flow slice's list): the compilers' `Prog` with its labels and `Instruction` blocks runs on the generated model through one rule an item, and the branch program of `x86isa_flow_tests` is proved again in that syntax (`pick_prog_runs`), its landings taken from `short_lands_forward`. One name clash to know: `A`, `B` and `E` are `ConditionCode` constructors, so a theorem that mentions a condition cannot use them for the storage types. Next for C0: rules for the rest of what `compile_stmt` emits (`mov r, r`, `mov r, imm64`, `sub`/`and`/`or`/`xor`, `imul`, `cmp` with `cmov`), then `compile_stmt` on the generated state, then `site_runs_c0_if_nz` and the loop restated over `X86Runs`. C0's modules downstream of `c0_asm` (`c0_func`, `c0_ir`, the K0.5 soundness chain) are stated over the hand-written `Site::Runs`, so the restated theorems sit beside the old ones until those move.
 - 2026-12-17: C0's control flow is restated on the generated model (`x86isa_c0`): `x86_runs_c0_if_nz` and `x86_runs_c0_while_nz`, the theorems of `lib/c0/c0_asm.hthr` over `X86Runs` in place of `Site::Runs`, same emitted programs, same layout hypotheses. They are not yet a replacement for the originals, for two reasons. The straight-line half is a hypothesis (`X86C0Stmts`), to be discharged by rules for `mov`, `mov imm64`, `sub`/`and`/`or`/`xor`, `imul` and `cmp` with `cmov`. And they live in `isa/x86_64/`, beside the originals: `c0_func`, `c0_ir` and the K0.5 chain import `c0_asm` and are stated over `Site::Runs`, and nothing under `lib/` can import the generated model yet (see `isa/README.md`, "Why not under `lib/`"). A new rule the port needed: `x86_runs_given`, to use a state-independent fact known where a run starts (the test's answer) when building the run from there.
+- 2026-12-17: C0 is the first whole client (section "C0 as a whole client"). The straight-line hypothesis of the previous entry is gone: `x86_c0_stmt_after` is `compile_stmt_gprs_sound` over the generated model, so C0's statement, if-else and while theorems and its return rule hold there given the two register laws, and both sample programs of `c0_asm` are proved from entry to RAX. What it took: rules for `mov r, r`, `mov r, imm64`, the eight writing ALU operations as one rule, `cmp`, `imul` and `cmov`; a map from the compilers' `Instruction` to model items (`x86_native_item`, 13 of 53 constructors covered) with one rule that runs a covered block inside a `Prog` (`x86_asm_runs_native`). Checked file by file from source and by `scripts/hol-import/run check x86` (16 files); nine encodings confirmed with GNU `as`; ten negative controls refused.
+
+    What is between this and deleting hand-written semantics: the restated theorems cannot replace the originals while nothing under `lib/` can import the generated model, and C0's own clients (`c0_func`, `c0_ir`, `c0_call`, the K0.5 chain) are stated over `Site::Runs`. So the next decision is how the model gets onto the library path (search path, the library sweep, and the cost of importing it per file), not another instruction family. After that: `call`/`ret`, and the forty instruction constructors without a rule.
