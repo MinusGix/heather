@@ -8,25 +8,53 @@
 # CPU rails as scripts/test (a runaway conversion in the target must not take
 # the machine down — a large unary numeral in Rocq does exactly that).
 #
-# Lean checks the .hxk files through its kernel alone (prelude/Import.lean:
-# addDecl, no parser, no elaborator), and the slice and the sweep also as
+# Lean checks the .hxk files through its kernel alone (prelude/Import.lean
+# over prelude/HxKernel.lean: addDecl, no parser, no elaborator), and the
+# slice and the sweep also as
 # source text: the sweep as one file per module (Sweep/, compiled in the
 # order Sweep/order lists, each importing what it mentions). The text keeps
 # the kernel term's sharing as hoisted definitions (crates/export/src/share.rs);
 # without it the sweep is too large for Lean's parser (design §5.6, §7).
 #
-# Usage: scripts/export-recheck [--wide] [OUT_DIR]
-#   --wide also exports the whole library (crates/export/tests/library_wide.rs,
-#          a release build under its own rails: minutes) and hands Wide.hxk
-#          to Lean's kernel. Informational: it reports what Lean rejects.
+# With --ndjson, each .hxk that Lean's kernel accepts is also written as a
+# closed environment in the lean4export NDJSON format (prelude/Ndjson.lean;
+# needs Lean 4.35 or later, whose own exporter writes it), which other
+# kernels read. ROCQ4ALL names one of them, Rocq4All's extracted checker
+# (docs/surveys/rocq4all-survey.md says how it is built and what its verdict
+# means); each file is handed to it and the verdict reported.
+#
+# Usage: scripts/export-recheck [--wide] [--ndjson] [OUT_DIR]
+#   --wide   also exports the whole library (crates/export/tests/library_wide.rs,
+#            a release build under its own rails: minutes) and hands Wide.hxk
+#            to Lean's kernel. Informational: it reports what Lean rejects.
+#   --ndjson also writes Exported.ndjson, Sweep.ndjson and KernelModel.ndjson
+#            (and Wide.ndjson with --wide).
 #   LEAN=/path/to/lean  (default: `lean` on PATH)
 #   COQC=/path/to/coqc  (default: `coqc` on PATH)
+#   ROCQ4ALL=/path/to/checker.exe  (with --ndjson; default: none)
+#   ROCQ4ALL_FLAGS (default `--lean`), ROCQ4ALL_VM (KiB), ROCQ4ALL_CPU (seconds)
 # A missing checker is reported and skipped, not an error.
 # Design and expected results: docs/library/export-fragment-design.md §7.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 wide=0
-if [ "${1:-}" = --wide ]; then wide=1; shift; fi
+ndjson=0
+while :; do
+  case "${1:-}" in
+    --wide) wide=1; shift ;;
+    --ndjson) ndjson=1; shift ;;
+    *) break ;;
+  esac
+done
+# Lean's address-space rail, in KiB. Lean 4.35 reserves more than 8 GiB
+# before it has read a line ("failed to create thread" under that rail), so
+# Lean gets 16 GiB; CPU time and the absence of a core file stay as before.
+lean_vm=16777216
+# Rocq4All's rails (KiB, CPU seconds) and its flags: `--lean` reads the file
+# as Lean's theory, the dialect Ndjson.lean writes.
+rocq4all_vm="${ROCQ4ALL_VM:-12582912}"
+rocq4all_cpu="${ROCQ4ALL_CPU:-3600}"
+rocq4all_flags="${ROCQ4ALL_FLAGS:---lean}"
 out="${1:-$root/target/export-recheck}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
@@ -46,7 +74,8 @@ if [ "$wide" = 1 ]; then
     echo "wide sweep: FAILED; see $out/wide.log"; exit 1
   fi
 fi
-cp "$root/crates/export/prelude/Hx.lean" "$root/crates/export/prelude/Import.lean" \
+cp "$root/crates/export/prelude/Hx.lean" "$root/crates/export/prelude/HxKernel.lean" \
+  "$root/crates/export/prelude/Import.lean" "$root/crates/export/prelude/Ndjson.lean" \
   "$root/crates/export/prelude/Hx.v" "$out/"
 
 lean="${LEAN:-$(command -v lean || true)}"
@@ -57,36 +86,37 @@ cd "$out" || exit 1
 if [ -n "$lean" ]; then
   # Import.lean's findSysroot runs `lean` from PATH.
   export PATH="$(dirname "$lean"):$PATH"
-  if (ulimit -v 8388608 -t 300 -c 0; "$lean" -o Hx.olean Hx.lean) >lean.log 2>&1; then
+  if (ulimit -v $lean_vm -t 300 -c 0; "$lean" -o Hx.olean Hx.lean \
+      && LEAN_PATH="$out" "$lean" -o HxKernel.olean HxKernel.lean) >lean.log 2>&1; then
     for f in Exported Sweep KernelModel; do
-      if (ulimit -v 8388608 -t 300 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean "$f.hxk") >"kernel-$f.log" 2>&1; then
+      if (ulimit -v $lean_vm -t 300 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean "$f.hxk") >"kernel-$f.log" 2>&1; then
         echo "lean kernel, $f: $(tail -1 "kernel-$f.log")"
       else
         echo "lean kernel, $f: FAILED; see $out/kernel-$f.log"; status=1
       fi
     done
     if [ "$wide" = 1 ]; then
-      (ulimit -v 8388608 -t 900 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean Wide.hxk) >kernel-Wide.log 2>&1
+      (ulimit -v $lean_vm -t 900 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean Wide.hxk) >kernel-Wide.log 2>&1
       echo "lean kernel, Wide (informational): $(tail -1 kernel-Wide.log)"
     fi
     # The negative control (crates/export/tests/library_sweep.rs): β at an
     # open tag, which Heather has and the native-inductive realisation of
     # `Wf` does not. Lean must reject exactly that declaration.
-    (ulimit -v 8388608 -t 300 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean Control.hxk) >kernel-Control.log 2>&1
+    (ulimit -v $lean_vm -t 300 -c 0; LEAN_PATH="$out" "$lean" --run Import.lean Control.hxk) >kernel-Control.log 2>&1
     if [ "$(grep -c 'kernel rejected' kernel-Control.log)" = 1 ] \
       && grep -q '^Heather.control.open_tag_beta: kernel rejected' kernel-Control.log; then
       echo "lean kernel, Control: ok (open-tag β rejected, as it must be)"
     else
       echo "lean kernel, Control: FAILED (the open-tag control was not the one rejection); see $out/kernel-Control.log"; status=1
     fi
-    if (ulimit -v 8388608 -t 600 -c 0; LEAN_PATH="$out" "$lean" Exported.lean) >lean-Exported.log 2>&1; then
+    if (ulimit -v $lean_vm -t 600 -c 0; LEAN_PATH="$out" "$lean" Exported.lean) >lean-Exported.log 2>&1; then
       echo "lean text, Exported: ok ($(grep '^@\[reducible\] def\|^axiom\|^inductive' Exported.lean | grep -vc 'share#') declarations)"
     else
       echo "lean text, Exported: FAILED; see $out/lean-Exported.log"; status=1
     fi
     swept=0
     for f in $(cat Sweep/order); do
-      if (ulimit -v 8388608 -t 1200 -c 0; LEAN_PATH="$out:$out/Sweep" "$lean" -o "Sweep/$f.olean" "Sweep/$f.lean") >"lean-$f.log" 2>&1; then
+      if (ulimit -v $lean_vm -t 1200 -c 0; LEAN_PATH="$out:$out/Sweep" "$lean" -o "Sweep/$f.olean" "Sweep/$f.lean") >"lean-$f.log" 2>&1; then
         swept=$((swept + 1))
       else
         echo "lean text, Sweep/$f: FAILED; see $out/lean-$f.log"; status=1
@@ -94,6 +124,41 @@ if [ -n "$lean" ]; then
       fi
     done
     [ "$swept" = "$(wc -l <Sweep/order)" ] && echo "lean text, Sweep: ok ($swept module files)"
+    if [ "$ndjson" = 1 ]; then
+      # Ndjson.lean replays the .hxk into Lean's kernel once more and dumps
+      # what was accepted, with the part of the prelude and of Lean's `Init`
+      # it mentions: a closed environment. Wide stays informational: its
+      # rejected declarations (and what depends on them) are left out.
+      files="Exported Sweep KernelModel"
+      [ "$wide" = 1 ] && files="$files Wide"
+      for f in $files; do
+        (ulimit -v $lean_vm -t 900 -c 0; LEAN_PATH="$out" "$lean" --run Ndjson.lean "$f.hxk" >"$f.ndjson") 2>"ndjson-$f.log"
+        code=$?
+        if grep -q "unknown module prefix 'LeanExport'\|unknown package 'LeanExport'\|object file .*LeanExport.* does not exist" "ndjson-$f.log"; then
+          echo "ndjson: this Lean has no LeanExport library (4.35 or later has), skipped"
+          break
+        elif [ "$code" = 0 ] || { [ "$f" = Wide ] && [ "$code" = 1 ]; }; then
+          echo "ndjson, $f: $(wc -l <"$f.ndjson") records, $(wc -c <"$f.ndjson") bytes ($(tail -1 "ndjson-$f.log"))"
+        else
+          echo "ndjson, $f: FAILED; see $out/ndjson-$f.log"; status=1
+          continue
+        fi
+        if [ -n "${ROCQ4ALL:-}" ]; then
+          # The extracted checker recurses deeply (its own build lifts the
+          # stack limit too) and keeps the whole environment in memory.
+          (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
+           ulimit -v "$rocq4all_vm" -t "$rocq4all_cpu" -c 0
+           # shellcheck disable=SC2086
+           "$ROCQ4ALL" $rocq4all_flags "$f.ndjson") >"rocq4all-$f.log" 2>&1
+          case $? in
+            0) echo "rocq4all, $f: ACCEPT" ;;
+            1) echo "rocq4all, $f: REJECT; see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
+            2) echo "rocq4all, $f: DECLINED or PARSE ERROR; see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
+            *) echo "rocq4all, $f: no verdict (stopped at a rail or crashed); see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
+          esac
+        fi
+      done
+    fi
   else
     echo "lean: prelude FAILED; see $out/lean.log"; status=1
   fi
