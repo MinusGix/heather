@@ -16,21 +16,37 @@ theorem assoc_is_true(): BVPred::norm(PEq(8, BAdd(BAdd(x8(), y8()), z8()), BAdd(
 
 // A difference is a sum with a negated operand, which cancels its
 // operand.
-theorem sub_add_cancels(): BVExpr::norm(BAdd(BSub(x8(), y8()), y8())) = x8() { refl }
-theorem sub_self(): BVExpr::norm(BSub(x8(), x8())) = BConst(0) { refl }
+theorem sub_add_cancels(): BVExpr::norm(BAdd(BSub(x8(), y8()), y8()), 8) = x8() { refl }
+theorem sub_self(): BVExpr::norm(BSub(x8(), x8()), 8) = BConst(0) { refl }
 
 // Constants sort first and fold.
-theorem constants_fold(): BVExpr::norm(BAdd(BAdd(x8(), BConst(2)), BConst(3))) = BAdd(BConst(5), x8()) { refl }
-theorem unit_dropped(): BVExpr::norm(BMul(BConst(1), x8())) = x8() { refl }
+theorem constants_fold(): BVExpr::norm(BAdd(BAdd(x8(), BConst(2)), BConst(3)), 8) = BAdd(BConst(5), x8()) { refl }
+theorem unit_dropped(): BVExpr::norm(BMul(BConst(1), x8()), 8) = x8() { refl }
 
 // Exclusive or cancels, and and or are idempotent.
-theorem xor_cancels(): BVExpr::norm(BXor(BXor(x8(), y8()), x8())) = y8() { refl }
-theorem and_idem(): BVExpr::norm(BAnd(x8(), BAnd(y8(), x8()))) = BAnd(x8(), y8()) { refl }
-theorem or_idem(): BVExpr::norm(BOr(y8(), y8())) = y8() { refl }
+theorem xor_cancels(): BVExpr::norm(BXor(BXor(x8(), y8()), x8()), 8) = y8() { refl }
+theorem and_idem(): BVExpr::norm(BAnd(x8(), BAnd(y8(), x8())), 8) = BAnd(x8(), y8()) { refl }
+theorem or_idem(): BVExpr::norm(BOr(y8(), y8()), 8) = y8() { refl }
+
+// Masks: all ones at the expression's width is the unit of `&` and is
+// dropped, `x & 0` is `0`, and `x | 0` and `x ^ 0` are `x`. A mask is all
+// ones at one width only: `255` at sixteen bits stays.
+theorem and_ones(): BVExpr::norm(BAnd(x8(), BConst(255)), 8) = x8() { refl }
+theorem and_ones_chain(): BVExpr::norm(BAnd(BAnd(BConst(255), x8()), BAnd(y8(), BConst(255))), 8) = BAnd(x8(), y8()) { refl }
+theorem and_ones_wider(): BVExpr::norm(BAnd(x8(), BConst(255)), 16) = BAnd(BConst(255), x8()) { refl }
+theorem and_ones_nibble(): BVExpr::norm(BAnd(BVar(0, 4), BConst(15)), 4) = BVar(0, 4) { refl }
+theorem and_zero(): BVExpr::norm(BAnd(BAnd(x8(), y8()), BConst(0)), 8) = BConst(0) { refl }
+theorem or_zero(): BVExpr::norm(BOr(x8(), BConst(0)), 8) = x8() { refl }
+theorem xor_zero(): BVExpr::norm(BXor(BConst(0), x8()), 8) = x8() { refl }
+// The 64-bit operand-size mask of the generated ISA models.
+theorem unmask64(): BVPred::norm(PEq(64, BAnd(BAdd(BAnd(BVar(0, 64), BConst(18446744073709551615)), BAnd(BVar(64, 64), BConst(18446744073709551615))), BConst(18446744073709551615)),
+    BAdd(BVar(0, 64), BVar(64, 64)))) = PConst(True) { refl }
+// A slice's operand is normalized at its own width.
+theorem from_ones(): BVExpr::norm(BFrom(BAnd(x8(), BConst(255)), 8, 0), 16) = BFrom(x8(), 8, 0) { refl }
 
 // Double complements and negations cancel.
-theorem double_not(): BVExpr::norm(BNot(BNot(x8()))) = x8() { refl }
-theorem double_neg(): BVExpr::norm(BNeg(BNeg(x8()))) = x8() { refl }
+theorem double_not(): BVExpr::norm(BNot(BNot(x8())), 8) = x8() { refl }
+theorem double_neg(): BVExpr::norm(BNeg(BNeg(x8())), 8) = x8() { refl }
 
 // Not every identity: `x * 3` and `x + x + x` stay apart, for the solver.
 theorem mul_not_sum(): BVPred::norm(PEq(8, BMul(x8(), BConst(3)), BAdd(BAdd(x8(), x8()), x8()))) = PEq(8, BMul(BConst(3), x8()), BAdd(BAdd(x8(), x8()), x8())) { refl }

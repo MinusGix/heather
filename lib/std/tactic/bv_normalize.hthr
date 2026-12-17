@@ -3,7 +3,8 @@
 // commutative operation (`+`, with `-` as `+` of a negation, `*`, `&`, `|`,
 // `bxor`) is flattened, its operands sorted, and neighbours merged: constants
 // folded, `x & x` and `x | x` to `x`, `x bxor x` and `x + -x` cancelled, units
-// dropped. Double complements and negations cancel, and an equation whose
+// dropped (a mask of all ones at the chain's width among them), and `x & 0`
+// is `0`. An expression is normalized at the width it is read at. Double complements and negations cancel, and an equation whose
 // sides normalize to one expression is true. So `x + y = y + x`,
 // `x + y + z = x + (y + z)` and `x - y + y = x` reach the solver as
 // constants.
@@ -22,6 +23,7 @@ import bitvec;
 import bitvec_nat;
 import bitvec_ring;
 import bitvec_resize;
+import bitvec_shift_nat;
 import lrat;
 import bitblast;
 import derive;
@@ -268,14 +270,15 @@ theorem AC::sort_fold(self k: AC, n: Nat, bits: Nat → Bool, ts: List<BVExpr>):
 // ---------------------------------------------------------------------------
 // Merging neighbours of a sorted chain.
 
-// Whether `t` changes nothing in the chain: `0` in a sum, `1` in a product,
-// `0` in an or or an exclusive or.
-fn AC::is_unit(self k: AC, t: BVExpr) → Bool {
+// Whether `t` changes nothing in a chain at width `n`: `0` in a sum, `1` in
+// a product, all ones (`2^n - 1`, a full-width mask) in an and, `0` in an or
+// or an exclusive or.
+fn AC::is_unit(self k: AC, n: Nat, t: BVExpr) → Bool {
     match t {
         BConst(c) => match k {
             AAdd => c.same(0),
             AMul => c.same(1),
-            AAnd => False,
+            AAnd => c.same(AC::ones_at(n)),
             AOr => c.same(0),
             AXor => c.same(0),
         },
@@ -283,12 +286,46 @@ fn AC::is_unit(self k: AC, t: BVExpr) → Bool {
     }
 }
 
-theorem AC::is_unit_ok(self k: AC, n: Nat, bits: Nat → Bool, t: BVExpr, e: k.is_unit(t) = True, x: BitVec(n)): k.op(n, x, t.eval(n, bits)) = x {
-    (match t as λ s => k.is_unit(s) = True → k.op(n, x, s.eval(n, bits)) = x {
-        BConst(c) => (match k as λ q => q.is_unit(BConst(c)) = True → q.op(n, x, BConst(c).eval(n, bits)) = x {
+// A mask of `n` low bits at width `n` is all ones, and so is `2^n - 1`.
+theorem AC::low_mask_all_ones(n: Nat): BitVec::low_mask(n, n := n) = BitVec::all_ones(n := n) {
+    match n {
+        Zero => refl,
+        Succ(k, ih) => BitVec::cons_bit_cong(k, refl, ih, a := True, b := True),
+    }
+}
+
+theorem AC::ofNat_all_ones(n: Nat): BitVec::ofNat(Nat::pow(2, n) - 1, n := n) = BitVec::all_ones(n := n) {
+    trans(sym(BitVec::low_mask_eq_ofNat(n, n)), AC::low_mask_all_ones(n))
+}
+
+// `2^n - 1`, written out at the machine widths: the test runs wherever the
+// clauses are computed again (each piece of a refutation), and a power the
+// kernel would compute at every one.
+fn AC::ones_at(n: Nat) → Nat {
+    n.same(64).select(18446744073709551615, n.same(32).select(4294967295, n.same(16).select(65535, n.same(8).select(255, Nat::pow(2, n) - 1))))
+}
+
+theorem AC::select_ones(n, w, v: Nat, hv: v = Nat::pow(2, w) - 1, rest: Nat, hr: rest = Nat::pow(2, n) - 1): n.same(w).select(v, rest) = Nat::pow(2, n) - 1 {
+    match e: n.same(w) {
+        True => (j(sym(n.same_sound(w, e)), λ z _ => v = Nat::pow(2, z) - 1, hv)),
+        False => (hr),
+    }
+}
+
+theorem AC::ones_at_eq(n: Nat): AC::ones_at(n) = Nat::pow(2, n) - 1 {
+    AC::select_ones(n, 64, 18446744073709551615, refl, n.same(32).select(4294967295, n.same(16).select(65535, n.same(8).select(255, Nat::pow(2, n) - 1))),
+        AC::select_ones(n, 32, 4294967295, refl, n.same(16).select(65535, n.same(8).select(255, Nat::pow(2, n) - 1)),
+            AC::select_ones(n, 16, 65535, refl, n.same(8).select(255, Nat::pow(2, n) - 1),
+                AC::select_ones(n, 8, 255, refl, Nat::pow(2, n) - 1, refl))))
+}
+
+theorem AC::is_unit_ok(self k: AC, n: Nat, bits: Nat → Bool, t: BVExpr, e: k.is_unit(n, t) = True, x: BitVec(n)): k.op(n, x, t.eval(n, bits)) = x {
+    (match t as λ s => k.is_unit(n, s) = True → k.op(n, x, s.eval(n, bits)) = x {
+        BConst(c) => (match k as λ q => q.is_unit(n, BConst(c)) = True → q.op(n, x, BConst(c).eval(n, bits)) = x {
             AAdd => λ e => j(sym(c.same_sound(0, e)), λ z _ => x.add(BitVec::ofNat(z)) = x, BitVec::add_zero(n, x)),
             AMul => λ e => j(sym(c.same_sound(1, e)), λ z _ => x.mul(BitVec::ofNat(z)) = x, BitVec::mul_one(n, x)),
-            AAnd => λ e => absurd(e),
+            AAnd => λ e => j(sym(trans(c.same_sound(AC::ones_at(n), e), AC::ones_at_eq(n))), λ z _ => x.band(BitVec::ofNat(z)) = x,
+                trans(cong_fn(λ (y: BitVec(n)) => x.band(y), AC::ofNat_all_ones(n)), BitVec::band_all_ones_r(n, x))),
             AOr => λ e => j(sym(c.same_sound(0, e)), λ z _ => x.bor(BitVec::ofNat(z)) = x,
                 trans(cong_fn(λ (y: BitVec(n)) => x.bor(y), BitVec::ofNat_zero(n)), BitVec::bor_zero_r(n, x))),
             AXor => λ e => j(sym(c.same_sound(0, e)), λ z _ => x.bxor(BitVec::ofNat(z)) = x,
@@ -301,6 +338,12 @@ theorem AC::is_unit_ok(self k: AC, n: Nat, bits: Nat → Bool, t: BVExpr, e: k.i
 // What two neighbours make: `None` when no rule applies, `Some(None)` when
 // they cancel, `Some(Some(w))` when they are `w`.
 fn AC::cancel(c: Bool) → Option<Option<BVExpr>> { c.select(Some(None), None) }
+
+// `x & 0 & u` is `x & 0`: the zero, sorted first among constants, takes the
+// rest of the chain with it.
+fn AC::and_merge(t, u: BVExpr) → Option<Option<BVExpr>> {
+    t.same(BConst(0)).select(Some(Some(t)), t.same(u).select(Some(Some(t)), None))
+}
 
 fn AC::merge(self k: AC, t, u: BVExpr) → Option<Option<BVExpr>> {
     match k {
@@ -319,7 +362,7 @@ fn AC::merge(self k: AC, t, u: BVExpr) → Option<Option<BVExpr>> {
             },
             _ => None,
         },
-        AAnd => t.same(u).select(Some(Some(t)), None),
+        AAnd => AC::and_merge(t, u),
         AOr => t.same(u).select(Some(Some(t)), None),
         AXor => AC::cancel(t.same(u)),
     }
@@ -355,6 +398,12 @@ theorem AC::cancel_merges(self k: AC, n: Nat, bits: Nat → Bool, t, u: BVExpr, 
     })(gone)
 }
 
+// `x & 0 & v` is `x & 0`.
+theorem AC::and_zero_absorbs(n: Nat, x, v: BitVec(n)): x.band(BitVec::ofNat(0)).band(v) = x.band(BitVec::ofNat(0)) {
+    let zero_is: (x.band(BitVec::ofNat(0, n := n)) = BitVec::zero()) = trans(cong_fn(λ (y: BitVec(n)) => x.band(y), BitVec::ofNat_zero(n)), BitVec::band_zero_r(n, x));
+    trans(cong_fn(λ (y: BitVec(n)) => y.band(v), zero_is), trans(trans(BitVec::band_comm(n, BitVec::zero(), v), BitVec::band_zero_r(n, v)), sym(zero_is)))
+}
+
 theorem AC::merge_ok(self k: AC, n: Nat, bits: Nat → Bool, t, u: BVExpr): k.Merges(n, bits, t, u, k.merge(t, u)) {
     match k {
         AAdd => match u {
@@ -377,7 +426,14 @@ theorem AC::merge_ok(self k: AC, n: Nat, bits: Nat → Bool, t, u: BVExpr): k.Me
             },
             _ => trivial,
         },
-        AAnd => AAnd.idem_merges(n, bits, t, u, BitVec::band_self(n)),
+        AAnd => {
+            match e: t.same(BConst(0)) {
+                True => (
+                    j(sym(t.same_sound(BConst(0), e)), λ z _ => (x: BitVec(n)) → AAnd.op(n, AAnd.op(n, x, z.eval(n, bits)), u.eval(n, bits)) = AAnd.op(n, x, z.eval(n, bits)),
+                        λ x => AC::and_zero_absorbs(n, x, u.eval(n, bits)))),
+                False => (AAnd.idem_merges(n, bits, t, u, BitVec::band_self(n))),
+            }
+        },
         AOr => AOr.idem_merges(n, bits, t, u, BitVec::bor_self(n)),
         AXor => AXor.cancel_merges(n, bits, t, u, t.same(u), λ e x => {
             let vt = t.eval(n, bits);
@@ -405,17 +461,17 @@ fn AC::merge_step(m: Option<Option<BVExpr>>, t, u: BVExpr, go: Option<BVExpr> �
     }
 }
 
-// The sorted chain `ts` after `held`, its neighbours merged and its units
-// dropped.
-fn AC::merged(self k: AC, held: Option<BVExpr>, ts: List<BVExpr>) → List<BVExpr> {
+// The sorted chain `ts` at width `n` after `held`, its neighbours merged and
+// its units dropped.
+fn AC::merged(self k: AC, n: Nat, held: Option<BVExpr>, ts: List<BVExpr>) → List<BVExpr> {
     match ts {
         Nil => match held {
             None => Nil,
             Some(t) => [t],
         },
         Cons(u, r) => match held {
-            None => k.is_unit(u).select(k.merged(None, r), k.merged(Some(u), r)),
-            Some(t) => AC::merge_step(k.merge(t, u), t, u, λ o => k.merged(o, r)),
+            None => k.is_unit(n, u).select(k.merged(n, None, r), k.merged(n, Some(u), r)),
+            Some(t) => AC::merge_step(k.merge(t, u), t, u, λ o => k.merged(n, o, r)),
         },
     }
 }
@@ -433,7 +489,7 @@ theorem AC::merge_step_fold(self k: AC, n: Nat, bits: Nat → Bool, m: Option<Op
 }
 
 theorem AC::merged_fold(self k: AC, n: Nat, bits: Nat → Bool, ts: List<BVExpr>): (held: Option<BVExpr>) → (x: BitVec(n)) →
-    k.fold(n, bits, x, k.merged(held, ts)) = k.fold(n, bits, k.with(n, bits, x, held), ts) {
+    k.fold(n, bits, x, k.merged(n, held, ts)) = k.fold(n, bits, k.with(n, bits, x, held), ts) {
     match ts {
         Nil => λ held x => match held {
             None => refl,
@@ -441,13 +497,13 @@ theorem AC::merged_fold(self k: AC, n: Nat, bits: Nat → Bool, ts: List<BVExpr>
         },
         Cons(u, r) => λ held x => match held {
             None => {
-                match e: k.is_unit(u) {
+                match e: k.is_unit(n, u) {
                     True => (
                         trans(k.merged_fold(n, bits, r, None, x), k.fold_cong(n, bits, x, k.op(n, x, u.eval(n, bits)), r, sym(k.is_unit_ok(n, bits, u, e, x))))),
                     False => (k.merged_fold(n, bits, r, Some(u), x)),
                 }
             },
-            Some(t) => k.merge_step_fold(n, bits, k.merge(t, u), t, u, r, λ o => k.merged(o, r), k.merge_ok(n, bits, t, u), λ o y => k.merged_fold(n, bits, r, o, y), x),
+            Some(t) => k.merge_step_fold(n, bits, k.merge(t, u), t, u, r, λ o => k.merged(n, o, r), k.merge_ok(n, bits, t, u), λ o y => k.merged_fold(n, bits, r, o, y), x),
         },
     }
 }
@@ -511,13 +567,13 @@ theorem AC::rebuilt_eval(self k: AC, n: Nat, bits: Nat → Bool, ts: List<BVExpr
     }
 }
 
-// `e`'s chain of `k`, flattened, sorted, merged and rebuilt.
-fn AC::chain(self k: AC, e: BVExpr) → BVExpr { k.rebuilt(k.merged(None, BVExpr::sort(k.flat(e, Nil)))) }
+// `e`'s chain of `k` at width `n`, flattened, sorted, merged and rebuilt.
+fn AC::chain(self k: AC, n: Nat, e: BVExpr) → BVExpr { k.rebuilt(k.merged(n, None, BVExpr::sort(k.flat(e, Nil)))) }
 
-theorem AC::chain_eval(self k: AC, n: Nat, bits: Nat → Bool, e: BVExpr): k.chain(e).eval(n, bits) = e.eval(n, bits) {
+theorem AC::chain_eval(self k: AC, n: Nat, bits: Nat → Bool, e: BVExpr): k.chain(n, e).eval(n, bits) = e.eval(n, bits) {
     let u = k.unit(n);
     let fs = k.flat(e, Nil);
-    trans(k.rebuilt_eval(n, bits, k.merged(None, BVExpr::sort(fs))),
+    trans(k.rebuilt_eval(n, bits, k.merged(n, None, BVExpr::sort(fs))),
     trans(k.merged_fold(n, bits, BVExpr::sort(fs), None, u),
     trans(k.sort_fold(n, bits, fs, u),
     trans(k.flat_fold(n, bits, e, u, Nil), k.unit_l(n, e.eval(n, bits))))))
@@ -540,23 +596,24 @@ fn BVExpr::neg_of(self a: BVExpr) → BVExpr {
     }
 }
 
-fn BVExpr::norm(self e: BVExpr) → BVExpr {
+// `e` read at width `n`, normalized; a slice's operand at its own width.
+fn BVExpr::norm(self e: BVExpr, n: Nat) → BVExpr {
     match e {
         BVar(_, _) => e,
         BConst(_) => e,
-        BNot(a) => a.norm().not_of(),
-        BAnd(a, b) => AAnd.chain(BAnd(a.norm(), b.norm())),
-        BOr(a, b) => AOr.chain(BOr(a.norm(), b.norm())),
-        BXor(a, b) => AXor.chain(BXor(a.norm(), b.norm())),
-        BAdd(a, b) => AAdd.chain(BAdd(a.norm(), b.norm())),
-        BShl(a, k) => BShl(a.norm(), k),
-        BShr(a, k) => BShr(a.norm(), k),
-        BSub(a, b) => AAdd.chain(BSub(a.norm(), b.norm())),
-        BNeg(a) => a.norm().neg_of(),
-        BMul(a, b) => AMul.chain(BMul(a.norm(), b.norm())),
-        BFrom(a, m, s) => BFrom(a.norm(), m, s),
-        BSext(a, m) => BSext(a.norm(), m),
-        BConcat(lo, m1, hi, m2) => BConcat(lo.norm(), m1, hi.norm(), m2),
+        BNot(a) => a.norm(n).not_of(),
+        BAnd(a, b) => AAnd.chain(n, BAnd(a.norm(n), b.norm(n))),
+        BOr(a, b) => AOr.chain(n, BOr(a.norm(n), b.norm(n))),
+        BXor(a, b) => AXor.chain(n, BXor(a.norm(n), b.norm(n))),
+        BAdd(a, b) => AAdd.chain(n, BAdd(a.norm(n), b.norm(n))),
+        BShl(a, k) => BShl(a.norm(n), k),
+        BShr(a, k) => BShr(a.norm(n), k),
+        BSub(a, b) => AAdd.chain(n, BSub(a.norm(n), b.norm(n))),
+        BNeg(a) => a.norm(n).neg_of(),
+        BMul(a, b) => AMul.chain(n, BMul(a.norm(n), b.norm(n))),
+        BFrom(a, m, s) => BFrom(a.norm(m), m, s),
+        BSext(a, m) => BSext(a.norm(m), m),
+        BConcat(lo, m1, hi, m2) => BConcat(lo.norm(m1), m1, hi.norm(m2), m2),
     }
 }
 
@@ -574,20 +631,20 @@ theorem BVExpr::neg_of_eval(self a: BVExpr, n: Nat, bits: Nat → Bool): a.neg_o
     }
 }
 
-theorem BVExpr::norm_eval(self e: BVExpr, n: Nat, bits: Nat → Bool): e.norm().eval(n, bits) = e.eval(n, bits) {
+theorem BVExpr::norm_eval(self e: BVExpr, n: Nat, bits: Nat → Bool): e.norm(n).eval(n, bits) = e.eval(n, bits) {
     match e {
         BVar(_, _) => refl,
         BConst(_) => refl,
-        BNot(a) => trans(a.norm().not_of_eval(n, bits), cong_fn(λ (x: BitVec(n)) => x.complement(), a.norm_eval(n, bits))),
-        BAnd(a, b) => trans(AAnd.chain_eval(n, bits, BAnd(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.band(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
-        BOr(a, b) => trans(AOr.chain_eval(n, bits, BOr(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.bor(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
-        BXor(a, b) => trans(AXor.chain_eval(n, bits, BXor(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.bxor(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
-        BAdd(a, b) => trans(AAdd.chain_eval(n, bits, BAdd(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BNot(a) => trans(a.norm(n).not_of_eval(n, bits), cong_fn(λ (x: BitVec(n)) => x.complement(), a.norm_eval(n, bits))),
+        BAnd(a, b) => trans(AAnd.chain_eval(n, bits, BAnd(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.band(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BOr(a, b) => trans(AOr.chain_eval(n, bits, BOr(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.bor(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BXor(a, b) => trans(AXor.chain_eval(n, bits, BXor(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.bxor(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BAdd(a, b) => trans(AAdd.chain_eval(n, bits, BAdd(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.add(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
         BShl(a, k) => cong_fn(λ (x: BitVec(n)) => x.shift_left(k), a.norm_eval(n, bits)),
         BShr(a, k) => cong_fn(λ (x: BitVec(n)) => x.shift_right(k), a.norm_eval(n, bits)),
-        BSub(a, b) => trans(AAdd.chain_eval(n, bits, BSub(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.sub(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
-        BNeg(a) => trans(a.norm().neg_of_eval(n, bits), cong_fn(λ (x: BitVec(n)) => x.neg(), a.norm_eval(n, bits))),
-        BMul(a, b) => trans(AMul.chain_eval(n, bits, BMul(a.norm(), b.norm())), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.mul(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BSub(a, b) => trans(AAdd.chain_eval(n, bits, BSub(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.sub(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
+        BNeg(a) => trans(a.norm(n).neg_of_eval(n, bits), cong_fn(λ (x: BitVec(n)) => x.neg(), a.norm_eval(n, bits))),
+        BMul(a, b) => trans(AMul.chain_eval(n, bits, BMul(a.norm(n), b.norm(n))), cong_args<BitVec(n), BitVec(n), BitVec(n)>(λ x y => x.mul(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
         BFrom(a, m, s) => cong_fn(λ (x: BitVec(m)) => x.bits_from(s, n := n), a.norm_eval(m, bits)),
         BSext(a, m) => cong_fn(λ (x: BitVec(m)) => x.sign_bits(n := n), a.norm_eval(m, bits)),
         BConcat(lo, m1, hi, m2) => cong_args<BitVec(m1), BitVec(m2), BitVec(n)>(λ x y => x.join_bits(y, n := n), lo.norm_eval(m1, bits), hi.norm_eval(m2, bits)),
@@ -628,19 +685,19 @@ fn BVPred::or_of(self q, r: BVPred) → BVPred {
 fn BVPred::norm(self p: BVPred) → BVPred {
     match p {
         PConst(_) => p,
-        PEq(n, a, b) => BVPred::eq_of(n, a.norm(), b.norm()),
-        PUlt(n, a, b) => PUlt(n, a.norm(), b.norm()),
+        PEq(n, a, b) => BVPred::eq_of(n, a.norm(n), b.norm(n)),
+        PUlt(n, a, b) => PUlt(n, a.norm(n), b.norm(n)),
         PNot(q) => q.norm().not_of(),
         PAnd(q, r) => q.norm().and_of(r.norm()),
         POr(q, r) => q.norm().or_of(r.norm()),
         PIff(q, r) => PIff(q.norm(), r.norm()),
-        PSlt(n, a, b) => PSlt(n, a.norm(), b.norm()),
-        PBit(n, a, k) => PBit(n, a.norm(), k),
+        PSlt(n, a, b) => PSlt(n, a.norm(n), b.norm(n)),
+        PBit(n, a, k) => PBit(n, a.norm(n), k),
         PVar(_) => p,
         PXor(q, r) => PXor(q.norm(), r.norm()),
-        PNatLe(m, a, n, b) => PNatLe(m, a.norm(), n, b.norm()),
-        PNatLt(m, a, n, b) => PNatLt(m, a.norm(), n, b.norm()),
-        PNatEq(m, a, n, b) => PNatEq(m, a.norm(), n, b.norm()),
+        PNatLe(m, a, n, b) => PNatLe(m, a.norm(m), n, b.norm(n)),
+        PNatLt(m, a, n, b) => PNatLt(m, a.norm(m), n, b.norm(n)),
+        PNatEq(m, a, n, b) => PNatEq(m, a.norm(m), n, b.norm(n)),
     }
 }
 
@@ -686,7 +743,7 @@ theorem BVPred::or_of_eval(self q, r: BVPred, bits: Nat → Bool): q.or_of(r).ev
 theorem BVPred::norm_eval(self p: BVPred, bits: Nat → Bool): p.norm().eval(bits) = p.eval(bits) {
     match p {
         PConst(_) => refl,
-        PEq(n, a, b) => trans(BVPred::eq_of_eval(n, a.norm(), b.norm(), bits),
+        PEq(n, a, b) => trans(BVPred::eq_of_eval(n, a.norm(n), b.norm(n), bits),
             cong_args<BitVec(n), BitVec(n), Bool>(λ x y => x.eq_bit(y), a.norm_eval(n, bits), b.norm_eval(n, bits))),
         PUlt(n, a, b) => cong_args<BitVec(n), BitVec(n), Bool>(λ x y => x.unsigned_lt_bit(y), a.norm_eval(n, bits), b.norm_eval(n, bits)),
         PNot(q) => trans(q.norm().not_of_eval(bits), cong_fn(λ (x: Bool) => !x, q.norm_eval(bits))),
