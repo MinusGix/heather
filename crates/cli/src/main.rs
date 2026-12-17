@@ -137,8 +137,8 @@ fn choose_kernel_self_checks() -> Result<(), String> {
     Ok(())
 }
 
-/// One arena for glibc's `malloc`, by running this binary again with
-/// `MALLOC_ARENA_MAX=1` where it was not set.
+/// Set allocator defaults once at process startup, keeping explicit overrides.
+/// Use one glibc arena (`MALLOC_ARENA_MAX=1`) on every local command.
 ///
 /// Rust's allocations go to mimalloc, but glibc still `calloc`s a record
 /// for every thread-local destructor a thread registers, and a thread's
@@ -150,16 +150,26 @@ fn choose_kernel_self_checks() -> Result<(), String> {
 /// when the process starts, so it cannot be set from here, and `mallopt`
 /// is `unsafe`, which the workspace forbids. `exec` returns only when it
 /// failed, and then this process goes on as it is.
+///
+/// A local owned compile also needs mimalloc to release large mappings
+/// between collections. Reserving arenas kept enough virtual address space
+/// to stop CutSat's cold lowering at 6 GiB with less than 3 GiB resident
+/// (issues/native-linked-gate-fails-under-load.md).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn one_malloc_arena() {
+fn one_malloc_arena(command: Option<&str>) {
     use std::os::unix::process::CommandExt;
-    if std::env::var_os("MALLOC_ARENA_MAX").is_some() { return; }
+    let glibc = std::env::var_os("MALLOC_ARENA_MAX").is_none();
+    let owned = command == Some("compile-owned") && std::env::var_os("MIMALLOC_ARENA_RESERVE").is_none();
+    if !glibc && !owned { return; }
     let (Ok(exe), Some(name)) = (std::env::current_exe(), std::env::args_os().next()) else { return };
-    let _ = std::process::Command::new(exe).arg0(name).args(std::env::args_os().skip(1)).env("MALLOC_ARENA_MAX", "1").exec();
+    let mut child = std::process::Command::new(exe);
+    if glibc { child.env("MALLOC_ARENA_MAX", "1"); }
+    if owned { child.env("MIMALLOC_ARENA_RESERVE", "0"); }
+    let _ = child.arg0(name).args(std::env::args_os().skip(1)).exec();
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn one_malloc_arena() {}
+fn one_malloc_arena(_command: Option<&str>) {}
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
@@ -215,7 +225,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    one_malloc_arena();
+    one_malloc_arena(args.first().map(String::as_str));
     for note in heather_cli::args::take_notes() {
         eprintln!("{note}");
     }
