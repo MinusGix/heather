@@ -1241,7 +1241,9 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);
         assert_eq!(count(&result, "decl_records_decoded"), 0);
-        assert!(count(&result, "decl_lookups") <= 5, "{result}");
+        // good16..19 only refer to f9, already validated against the
+        // saved world. Only later can require a post-edit binding.
+        assert!(count(&result, "decl_lookups") <= 1, "{result}");
     }
     // A different process can consume the compact snapshot under the
     // same key. No part of the daemon checkpoint is required on disk.

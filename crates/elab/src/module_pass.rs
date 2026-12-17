@@ -44,6 +44,11 @@ enum Attempt {
     Registration(usize),
 }
 
+// Part of the demand record's source key. A generator named register
+// can emit exactly the same events as the built-in form. Only the
+// actual dispatch at entry distinguishes them.
+const BUILTIN_REGISTER: &str = "\0register\0";
+
 /// Map historical commits back to current items. Multiple lowered items
 /// can share a span. Match their full source keys in the driver as well.
 fn proof_schedule(
@@ -79,7 +84,8 @@ fn proof_schedule(
         } else if let [only] = candidates.as_slice() {
             *only
         } else {
-            *candidates.iter().find(|&&i| slice_source(&files[m], modules[m].1, i, &plans[m]) == rec.source)?
+            let source = rec.source.strip_suffix(BUILTIN_REGISTER).unwrap_or(&rec.source);
+            *candidates.iter().find(|&&i| slice_source(&files[m], modules[m].1, i, &plans[m]) == source)?
         };
         let attempt = if ordinal == changed {
             Attempt::Edited
@@ -88,8 +94,7 @@ fn proof_schedule(
             // schedule. A generator can emit a registration too. Check the
             // actual dispatch in this module's scope before replay.
             match &files[m].items[i] {
-                Item::Prefixed(_) if matches!(rec.events.last(), Some(crate::module_delta::DeltaEvent::Registered { .. })) =>
-                    Attempt::Registration(ordinal),
+                Item::Prefixed(_) if rec.source.ends_with(BUILTIN_REGISTER) => Attempt::Registration(ordinal),
                 Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_) =>
                     Attempt::Demand,
                 _ => Attempt::Ordered(ordinal),
@@ -150,6 +155,10 @@ struct PreparedDemand {
 
 struct PrefixState {
     world: crate::session::SemanticImage,
+    // Ordinals whose complete dependency maps were validated as identity
+    // maps into this immutable world. Discarded with the checkpoint.
+    binding_len: usize,
+    fixed_deps: BTreeSet<usize>,
     index: std::sync::Arc<crate::demand_index::DemandIndex>,
     statuses: Vec<Vec<crate::demand::ItemStatus>>,
     warnings: Vec<Vec<Warning>>,
@@ -1533,6 +1542,8 @@ impl ModulePassMut<'_> {
                 p.checkpoint_bindings(false);
                 *checkpoint = Some(PrefixState {
                     world: self.semantic_image(),
+                    binding_len: self.psi.bindings.len(),
+                    fixed_deps: BTreeSet::new(),
                     index: demand_ctx.index.clone(),
                     statuses: demand_ctx.statuses_snapshot(),
                     warnings: per_mod_warnings.clone(),
@@ -1544,6 +1555,7 @@ impl ModulePassMut<'_> {
             if let Err(e) = self.elab_item_demand_multi(
                 id,
                 attempt,
+                checkpoint.as_mut(),
                 &canon_names,
                 &files,
                 modules,
@@ -1709,6 +1721,7 @@ impl ModulePassMut<'_> {
                     if let Err(e) = self.elab_item_demand_multi(
                         id,
                         Attempt::Demand,
+                        None,
                         &canon_names,
                         &files,
                         modules,
@@ -2252,6 +2265,7 @@ impl ModulePassMut<'_> {
         &mut self,
         id: crate::demand_index::ItemId,
         attempt: Attempt,
+        prefix: Option<&mut PrefixState>,
         canon_names: &[String],
         files: &[heather_syntax::File],
         modules: &[(&str, &str, LintProfile)],
@@ -2318,8 +2332,9 @@ impl ModulePassMut<'_> {
         let name = item_timing_name(item);
         let span = lint::item_span(item);
         let label = format!("{}::{}", surface_module_name(&canon_names[mod_idx]), name);
-        let item_slice_src = (capture_records || provider.is_some())
+        let mut item_slice_src = (capture_records || provider.is_some())
             .then(|| slice_source(file, modules[mod_idx].1, rep, plan));
+        let key_len = item_slice_src.as_ref().map_or(0, String::len);
 
         // A cache hit never elaborates the body. Inspect it on the first
         // real attempt and reuse that decision across suspensions.
@@ -2333,6 +2348,15 @@ impl ModulePassMut<'_> {
             self.policy.lint_profile = modules[mod_idx].2;
             if !self.interfaces.is_empty() {
                 self.refresh_delta_psi();
+            }
+
+            // A suspended attempt can return to a different set of
+            // generated names. Resolve the prefix in this attempt's scope.
+            if let (Item::Prefixed(p), Some(key)) = (item, &mut item_slice_src) {
+                key.truncate(key_len);
+                if crate::registered::Registered(self).builtin_prefix(&p.generator) {
+                    key.push_str(BUILTIN_REGISTER);
+                }
             }
 
             // Fast path: try replaying a cached `DeclRecord` for this item once
@@ -2353,12 +2377,8 @@ impl ModulePassMut<'_> {
                     // before the changed proof, with every prior commit intact.
                     Attempt::Ordered(n) | Attempt::Registration(n) => {
                         let (records, changed, _) = prov.proof_edit()?;
-                        if matches!(attempt, Attempt::Registration(_)) {
-                            let Item::Prefixed(p) = item else { return None };
-                            if !crate::registered::Registered(self).builtin_prefix(&p.generator) {
-                                return None;
-                            }
-                        } else if (generator || matches!(item, Item::UseInstance(_)))
+                        if matches!(attempt, Attempt::Ordered(_))
+                            && (generator || matches!(item, Item::UseInstance(_)))
                             && (n >= changed || recorded_decls.len() != n)
                         {
                             return None;
@@ -2367,11 +2387,19 @@ impl ModulePassMut<'_> {
                         if rec.module != canon_names[mod_idx] || rec.source != src {
                             return None;
                         }
-                        prov.lookup_ordered(self, n)
+                        if prefix.as_ref().is_some_and(|p| p.fixed_deps.contains(&n)) {
+                            // Binding identities are fixed, but the live scope
+                            // and registries still depend on earlier demands.
+                            let rec = prov.proof_edit()?.0.get(n)?;
+                            return (self.item_static_fingerprint(&rec.module, src) == rec.static_fingerprint)
+                                .then_some((rec, None));
+                        }
+                        prov.lookup_ordered(self, n).map(|(r, m)| (r, Some(m)))
                     }
                     Attempt::Edited => None,
                     _ if generator || matches!(item, Item::UseInstance(_)) => None,
-                    _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing),
+                    _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing)
+                        .map(|(r, m)| (r, Some(m))),
                 }
             });
             if let Some((cached, dep_map)) = lookup {
@@ -2382,9 +2410,11 @@ impl ModulePassMut<'_> {
                     .borrow()
                     .as_ref()
                     .map_or(0, |j| j.events.len());
-                let replay_res = self.replay_decl_record(cached, span.start, &mut |a| {
-                    dep_map.get(&a).copied()
-                });
+                let mut resolve = |a| match &dep_map {
+                    Some(map) => map.get(&a).copied(),
+                    None => cached.dep_positions.binary_search(&a).ok().map(|_| a),
+                };
+                let replay_res = self.replay_decl_record(cached, span.start, &mut resolve);
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
@@ -2404,7 +2434,7 @@ impl ModulePassMut<'_> {
                             .opened_deps
                             .iter()
                             .filter_map(|(old_a, _)| {
-                                let new_a = dep_map.get(old_a).copied()?;
+                                let new_a = resolve(*old_a)?;
                                 let proof = self.psi.sealed_kept(new_a)?;
                                 Some((new_a, heather_kernel::rc::Rc::clone(proof)))
                             })
@@ -2412,10 +2442,10 @@ impl ModulePassMut<'_> {
                         let glued_deps: Vec<_> = cached
                             .glued_deps
                             .iter()
-                            .filter_map(|old_a| dep_map.get(old_a).copied())
+                            .filter_map(|old_a| resolve(*old_a))
                             .collect();
                         let events = self.take_record_events(ev_mark);
-                        // The provider validated the entry fingerprint. Reuse it
+                        // We validated the entry fingerprint. Reuse it
                         // before any registry changes made by the replay itself.
                         let static_fp = cached.static_fingerprint.clone();
                         let (export_proofs, export_proofs_captured) =
@@ -2440,6 +2470,14 @@ impl ModulePassMut<'_> {
                         record.replayed = true;
                         if let Attempt::Ordered(n) | Attempt::Registration(n) = attempt {
                             record.replay_ordinal = Some(n);
+                            if let (Some(p), Some(map)) = (prefix, &dep_map)
+                                && cached.dep_positions.iter().all(|a| *a < p.binding_len && map.get(a) == Some(a))
+                            {
+                                p.fixed_deps.insert(n);
+                            }
+                            if let Some(prov) = provider.as_deref_mut() {
+                                prov.ordered_replayed(n, psi_mark);
+                            }
                         }
                         recorded_decls.push(record);
                     }
@@ -2486,7 +2524,7 @@ impl ModulePassMut<'_> {
                     let Some(target) = demand_ctx.replay_target(mod_idx, key) else { continue };
                     tried_hints = true;
                     if let Err(e) = self.elab_item_demand_multi(
-                        target, Attempt::Hint(hint_depth + 1), canon_names, files, modules, scopes, plans,
+                        target, Attempt::Hint(hint_depth + 1), None, canon_names, files, modules, scopes, plans,
                         container_decls_per_mod, lint_sources, reexporters_of, demand_ctx,
                         provider, capture_records, recorded_decls, replayed_items, elaborated_items,
                         per_mod_warnings, per_mod_import_usage, deferred_leaves, old_item_psi,
@@ -2781,6 +2819,7 @@ impl ModulePassMut<'_> {
                             if let Err(e) = self.elab_item_demand_multi(
                                 target,
                                 Attempt::Demand,
+                                None,
                                 canon_names,
                                 files,
                                 modules,

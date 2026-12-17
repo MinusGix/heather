@@ -1013,17 +1013,22 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         let rec = edit.bundle.records.get(ordinal)?;
         let deps = edit.bundle.dep_slots.get(ordinal)?;
         if ordinal == 0 { edit.moved.clear(); }
+        rec.base_psi_len.checked_add(rec.extension.len())?;
         let map = validate_record(elab, &mut self.psi_index, rec, deps, Some(&edit.moved))?;
-        // The driver only advances to a later ordinal if replay commits.
-        // A new prerequisite can shift the remaining anonymous bindings
-        // without changing any of their hashes.
-        let base = elab.psi().bindings.len();
+        Some((rec, map))
+    }
+
+    fn ordered_replayed(&mut self, ordinal: usize, base: usize) {
+        // A new prerequisite can shift anonymous bindings even if their
+        // producer depends only on the verified prefix. Track the current
+        // location after every successful replay, including resident hits.
+        let Some(edit) = self.proof_edit.as_mut() else { return };
+        let rec = &edit.bundle.records[ordinal];
         if base != rec.base_psi_len {
             for i in 0..rec.extension.len() {
-                edit.moved.insert(rec.base_psi_len.checked_add(i)?, base + i);
+                edit.moved.insert(rec.base_psi_len + i, base + i);
             }
         }
-        Some((rec, map))
     }
 
     fn lookup(

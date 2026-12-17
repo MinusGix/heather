@@ -37,7 +37,7 @@ pub struct DeclRecord {
     pub module: String,
     /// Primary item name (for diagnostics/observability).
     pub item_name: String,
-    /// Canonical source slice key (`slice_names + '\0' + slice_text`).
+    /// Canonical source slice key (names, text and optional dispatch tag).
     pub source: String,
     /// Starting byte offset of the item in its source file (for shifting
     /// warning and event spans on replay).
@@ -145,6 +145,10 @@ pub trait DeclReplayProvider {
     ) -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
         None
     }
+
+    /// Record the location of a committed producer, including one whose
+    /// dependencies were already validated in a resident prefix.
+    fn ordered_replayed(&mut self, _ordinal: usize, _base: usize) {}
 
     /// On a miss, a provider may suggest canonical keys whose bindings
     /// are still absent. The driver can try cache-only replay of those
@@ -478,12 +482,6 @@ impl Elaborator {
         }
         for &ident in &idents {
             put_str(&mut out, ident);
-            // A generated name can shadow the built-in after the static
-            // index was built. A generator may itself emit a registration,
-            // so its event alone cannot establish how the prefix resolved.
-            if ident == "register" {
-                out.push(u8::from(matches!(self.resolve_name(ident), crate::NameRes::Found(_))));
-            }
             let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
                 .unwrap_or_default();
             out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());

@@ -549,7 +549,12 @@ type. Likewise a generator can read a sibling by name and emit a literal
 without leaving a reference in the term. The driver only reuses these
 items in an uninterrupted verified prefix before the changed proof.
 Required generators and directives after the edit run normally, then
-ordered replay resumes. The generator test in `crates/cli/tests/check.rs`
+ordered replay resumes. A built-in `register def` elaborates an ordinary
+value. Its demand record carries a dispatch tag in the source key so the
+driver can replay it in order. The driver resolves the prefix in the
+current scope on each attempt. A generator named `register` can emit
+the same registration event and still needs to run after the edit.
+The generator test in `crates/cli/tests/check.rs`
 covers both sides of the proof, a broken edit, undo, hint corruption and
 changes to a sibling read by the generator.
 
@@ -578,6 +583,15 @@ restarts with a fresh demand stack. The changed proof and its suffix
 run with serial theorem scheduling so a leaf retry cannot discard the
 prefix statuses. The kernel gate still checks or vouches for each
 replayed suffix binding, including equality checks on opened proofs.
+
+After a successful ordered replay, the checkpoint remembers the ordinal
+if every dependency mapped to its original position inside the saved
+world. On resuming that same checkpoint, the driver can use those
+positions directly. It still checks the source key, scope and registry
+fingerprint, and runs the usual relocation and kernel checks. Any
+dependency outside the prefix or at a different position requires a
+fresh lookup. Even a producer with fixed dependencies can move when the
+proof adds a demand, so replay records its new position for consumers.
 
 A newly demanded target sibling outside that order must elaborate from
 source. An erased proof can depend on the edited theorem without a
