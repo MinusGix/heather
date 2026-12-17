@@ -12,83 +12,19 @@
 //! is replayed in both release Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`)
 //! by `scripts/k0-bytes-level-verify`.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use heather_cli::export_k0::{select_decls, translate_psi_roots};
-use heather_cli::loader;
-use heather_cli::semantic::SemanticSession;
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
 use heather_core_kernel::wire::{decode, encode};
-use heather_elab::Elaborator;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod support;
 
 #[test]
 fn k0_verifies_bytes_level_compiler_and_optimizer_strictly() {
-    let root = repo_root();
-    let search_dirs = [root.join("lib/std"), root.join("lib")];
-    let whole_path = root.join("lib/native/bytes_level/bytes_level_whole.hthr");
-    let arena_path = root.join("lib/native/bytes_level/bytes_level_arena.hthr");
-    let replay_path = root.join("lib/native/bytes_level/bytes_level_replay.hthr");
-    let graph = loader::load_graph(
-        &[whole_path.as_path(), arena_path.as_path(), replay_path.as_path()],
-        &search_dirs,
-    )
-    .map_err(|e| e.msg)
-    .expect("load bytes_level_whole + bytes_level_arena + bytes_level_replay closure");
-    let modules = graph.modules;
-    let raw_imports = graph.raw_imports;
-
-    let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
-    let (cache, _) = heather_cache::Cache::open(decl_cache);
-    let cache = Arc::new(cache);
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-
-    let image_dir = heather_cache::shared_store(&root, "k0-export-images");
-    let mut session = SemanticSession::new(Some(image_dir));
-    let stdlib_dir = root.join("lib/std").canonicalize().ok();
-    let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
-    let imports: Vec<Vec<String>> = modules
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            let mut imps: Vec<String> = raw_imports[i]
-                .iter()
-                .filter(|d| modules[i..].iter().all(|later| later.name != **d))
-                .cloned()
-                .collect();
-            let common = heather_elab::COMMON_MODULE;
-            if common_at.is_some_and(|c| c < i)
-                && m.name != common
-                && !imps.iter().any(|d| d == common)
-            {
-                imps.push(common.to_string());
-            }
-            imps
-        })
-        .collect();
-    session.expect_load(
-        modules
-            .iter()
-            .zip(&imports)
-            .map(|(m, i)| (m.name.as_str(), i.as_slice())),
-    );
-    for (i, m) in modules.iter().enumerate() {
-        let profile = m.lint_profile_with(stdlib_dir.as_deref());
-        let outcome = session.check_with_imports(&mut e, m, profile, Some(&imports[i]));
-        assert!(
-            outcome.errors.is_empty(),
-            "{}: {:?}",
-            m.name,
-            outcome.errors
-        );
-    }
-    e.set_gate(Arc::new(heather_elab::gate::NoGate));
-    let _ = cache.save();
+    let e = support::elaborate(&[
+        "lib/native/bytes_level/bytes_level_whole.hthr",
+        "lib/native/bytes_level/bytes_level_arena.hthr",
+        "lib/native/bytes_level/bytes_level_replay.hthr",
+    ]);
 
     let all_roots: &[&str] = &[
         // lib/native/bytes_level/bytes_level_whole.hthr
@@ -109,7 +45,6 @@ fn k0_verifies_bytes_level_compiler_and_optimizer_strictly() {
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();
     let bridged = translate_psi_roots(&e, &root_strings);
     drop(e);
-    drop(cache);
     let pruned = select_decls(bridged, &root_strings, false)
         .unwrap_or_else(|err| panic!("bytes_level_sweep: select_decls failed: {err}"));
     let pruned_len = pruned.len();

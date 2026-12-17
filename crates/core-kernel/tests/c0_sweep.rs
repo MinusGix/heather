@@ -14,38 +14,15 @@
 //!    discipline (`near_forward_small`, `site_returns_c0_stmt`,
 //!    `site_moves_c0_call`, `sample_call_prog_moves`).
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use heather_cli::export_k0::{DEFAULT_K0_FUEL, select_decls, translate_psi};
-use heather_cli::loader;
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
 use heather_core_kernel::wire::{decode, encode};
 use heather_elab::Elaborator;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod support;
 
 fn elab_c0_closure(rel_path: &str) -> Elaborator {
-    let root = repo_root();
-    let modules = loader::load(
-        &root.join(rel_path),
-        &[root.join("lib/std"), root.join("lib")],
-    )
-    .map_err(|e| e.msg)
-    .expect("load C0 module");
-    let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
-    let (cache, _) = heather_cache::Cache::open(decl_cache);
-    let cache = Arc::new(cache);
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    for m in &modules {
-        e.elab_module_source(&m.name, &m.src)
-            .unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
-    e.set_gate(Arc::new(heather_elab::gate::NoGate));
-    e
+    support::elaborate(&[rel_path])
 }
 
 fn check_c0_roots(e: &Elaborator, label: &str, roots: &[&str]) {
