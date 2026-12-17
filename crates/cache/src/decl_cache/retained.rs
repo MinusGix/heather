@@ -3,6 +3,114 @@
 //! copy of the checked world. All offsets are relative to the full base.
 use super::*;
 
+// A daemon that checked the original file knows both the complete commit
+// order and the binding hashes. Only isolated checks can use this index.
+// A resumed demand pass needs its own index truncated to the prefix.
+pub(super) struct Prime {
+    pub(super) prefix: heather_elab::decl_record::ProofPrefix,
+    warnings: Vec<Vec<Warning>>,
+}
+
+impl DeclRecordCache {
+    pub(super) fn read_original(&self, base: exact_edit::Base) -> Option<Arc<LoadedSccBundle>> {
+        let bytes = read_bounded(&self.exact_path(base.key), self.limits.max_bytes)?;
+        if !bytes.ends_with(&base.checksum) { return None; }
+        let bundle = decode_bundle(&bytes, self.limits)?;
+        (bundle.semantics == SemanticsIdentity::current()).then(|| Arc::new(bundle))
+    }
+}
+
+impl ResidentProof {
+    /// An exact open from disk can seed the same checkpoints as a complete
+    /// demand pass. Only the original full snapshot qualifies, never a delta.
+    pub fn open_original(
+        &mut self, cache: &DeclRecordCache, key: SccCacheKey, initial: &Elaborator,
+        modules: &[(&str, &str, LintProfile)], target: usize, tactic_only: &[usize],
+    ) -> Option<RetainedCheck> {
+        let (module, src, _) = modules[target];
+        let load = stats::guard(Timer::DeclLoad);
+        let hint = read_bounded(&cache.module_path(module).with_extension("proof"), (4 << 20) + 64)?;
+        let mut reader = Reader(&hint);
+        let base = exact_edit::Base::read(&mut reader)?;
+        if base.key != key || reader.0 != src.as_bytes() { return None; }
+        let meta = cache.exact_path(key).metadata().ok()?;
+        let stamp = Some((meta.modified().ok()?, meta.len()));
+        let bundle = cache.read_original(base)?;
+        drop(load);
+        let changed = bundle.records.iter().position(|r| r.module == module && r.can_retain_suffix(&[]))?;
+        let edit = ProofEdit { base, stamp, bundle, changed, shift: 0, moved: BTreeMap::new() };
+        let warnings = self.prime_disk(cache, initial, modules, target, &edit, None)?;
+        let deferred_tactic_modules = tactic_only.iter().filter(|&&ord|
+            !edit.bundle.records.iter().any(|r| r.module == modules[ord].0)).count();
+        Some(RetainedCheck { warnings, replayed_items: 0, deferred_tactic_modules })
+    }
+
+    fn prime_disk(
+        &mut self, cache: &DeclRecordCache, initial: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize,
+        edit: &ProofEdit, edited: Option<&str>,
+    ) -> Option<Vec<Vec<Warning>>> {
+        let full = &edit.bundle;
+        // One replaceable sidecar per module. A missing file, concurrent
+        // replacement or corrupt image costs only a normal preparation.
+        let image = full.proof_index.and_then(|expected| {
+            let _load = stats::guard(Timer::DeclLoad);
+            let path = cache.module_path(modules[target].0).with_extension("demand");
+            let bytes = read_bounded(&path, MAX_PROOF_INDEX)?;
+            (proof_index_hash(modules, &bytes) == expected).then_some(bytes)
+        });
+        let mut bindings = PsiHashIndex::new();
+        let prefix = heather_elab::decl_record::ProofPrefix::replay_original(
+            initial, modules, target, &full.records, &full.scopes, edited.map(|src| (edit.changed, src)),
+            image.as_deref(), |i, live| {
+                let _validate = stats::guard(Timer::DeclValidate);
+                bindings.sync(live);
+                full.dep_slots[i].iter().all(|slot| bindings.find_counterpart(slot) == Some(slot.old_abs))
+            },
+        )?;
+        let by_name: BTreeMap<_, _> = modules.iter().enumerate().map(|(i, m)| (m.0, i)).collect();
+        let mut warnings = vec![Vec::new(); modules.len()];
+        for r in &full.records {
+            warnings[*by_name.get(r.module.as_str())?].extend_from_slice(&r.warnings);
+        }
+        for (ws, imports) in warnings.iter_mut().zip(&full.import_warnings) {
+            ws.extend_from_slice(imports);
+        }
+        *self = Self {
+            prime: Some(Prime { prefix, warnings: warnings.clone() }),
+            edit: Some(edit.clone()), bindings, ..Self::default()
+        };
+        Some(warnings)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn install_prime(
+        &mut self, cache: &DeclRecordCache, base: exact_edit::Base, module: &str, src: &str,
+        prefix: heather_elab::decl_record::ProofPrefix, outcome: &CyclicElabOutcome,
+        elab: &Elaborator, bindings: PsiHashIndex,
+    ) -> Option<()> {
+        let target = outcome.scopes.iter().position(|s| s.module == module)?;
+        let start = prefix.local_start(target, src)?;
+        let changed = outcome.records.iter().position(|r| r.module == module && r.span_start == start)?;
+        let meta = cache.exact_path(base.key).metadata().ok()?;
+        let stamp = Some((meta.modified().ok()?, meta.len()));
+        let bundle = Arc::new(LoadedSccBundle {
+            semantics: SemanticsIdentity::current(),
+            scopes: outcome.scopes.clone(),
+            reexport_aliases: outcome.reexport_aliases.clone(),
+            records: outcome.records.clone(),
+            dep_slots: compute_dep_slots(&outcome.records, elab, &bindings)?,
+            import_warnings: Vec::new(), proof_index: None,
+        });
+        *self = Self {
+            prime: Some(Prime { prefix, warnings: outcome.warnings.clone() }),
+            edit: Some(ProofEdit { base, stamp, bundle, changed, shift: 0, moved: BTreeMap::new() }),
+            bindings,
+            ..Self::default()
+        };
+        Some(())
+    }
+}
+
 pub(super) struct Retained {
     previous: DeclRecord,
     // Keep the checked scopes. Disk scopes omit source-only qualified paths.
@@ -27,8 +135,6 @@ impl Retained {
         {
             return None;
         }
-        let mut shifted = Vec::new();
-        let mut diagnostics = Vec::new();
         for (i, (rec, old)) in outcome.records.iter().zip(&full.records).enumerate() {
             let moves = old.module == previous.module && old.span_start > previous.span_start;
             let shift = if moves { edit.shift as i64 } else { 0 };
@@ -38,16 +144,26 @@ impl Retained {
             {
                 return None;
             }
+        }
+        Some(Self::new(edit, previous, &outcome.scopes, &outcome.warnings))
+    }
+
+    fn new(edit: &ProofEdit, previous: &DeclRecord, scopes: &[Scope], warnings: &[Vec<Warning>]) -> Self {
+        let at = edit.changed;
+        let mut shifted = Vec::new();
+        let mut diagnostics = Vec::new();
+        for (i, old) in edit.bundle.records.iter().enumerate() {
+            let moves = old.module == previous.module && old.span_start > previous.span_start;
             shifted.push(moves);
             if i == at || (old.module == previous.module && !old.warnings.is_empty()) {
                 diagnostics.push(i);
             }
         }
-        Some(Self {
-            previous: previous.clone(), scopes: outcome.scopes.clone(), shifted, diagnostics,
-            warnings: outcome.warnings.clone(),
-            demanded: outcome.records.iter().map(|r| r.module.clone()).collect(),
-        })
+        Self {
+            previous: previous.clone(), scopes: scopes.to_vec(), shifted, diagnostics,
+            warnings: warnings.to_vec(),
+            demanded: edit.bundle.records.iter().map(|r| r.module.clone()).collect(),
+        }
     }
 
     fn warnings(&self, edit: &ProofEdit, target: usize, rec: &DeclRecord) -> Option<Vec<Vec<Warning>>> {
@@ -82,7 +198,7 @@ impl Retained {
         let n = full.records.len();
         let inline = encode_bundle(
             SemanticsIdentity::current(), &self.scopes, &full.reexport_aliases,
-            warnings, &[rec], &[slots], cache.limits,
+            warnings, &[rec], &[slots], None, cache.limits,
         )?;
         exact_edit::finish(cache, key, edit.base, "", n, n, runs, inline)
     }
@@ -104,8 +220,26 @@ impl DemandDeclProvider<'_> {
     ) -> Option<Result<RetainedCheck, heather_elab::ElabError>> {
         let edit = self.proof_edit.as_ref()?;
         let saved = self.resident.as_deref_mut()?;
+        if let Some(original) = self.original.take() {
+            if !edit.bundle.records[edit.changed].can_retain_suffix(&edit.bundle.records[edit.changed + 1..]) {
+                return None;
+            }
+            let mut base = modules.to_vec();
+            base[target].1 = &original;
+            saved.prime_disk(self.cache, initial, &base, target, edit, Some(modules[target].1))?;
+        }
+        let prefix = if let Some(prime) = &mut saved.prime {
+            let old = &edit.bundle.records[edit.changed];
+            if prime.prefix.local_start(target, modules[target].1)? != old.span_start { return None; }
+            if saved.retained.as_ref().is_none_or(|tail| tail.previous.span_start != old.span_start) {
+                if !old.can_retain_suffix(&edit.bundle.records[edit.changed + 1..]) { return None; }
+                saved.retained = Some(Retained::new(edit, old, &edit.bundle.scopes, &prime.warnings));
+            }
+            &mut prime.prefix
+        } else {
+            saved.prefix.as_mut()?
+        };
         let tail = saved.retained.as_ref()?;
-        let prefix = saved.prefix.as_mut()?;
         let rec = match prefix.recheck_opaque(initial, modules, target, &tail.previous)? {
             Ok(rec) => rec,
             Err(error) => return Some(Err(error)),
@@ -113,7 +247,7 @@ impl DemandDeclProvider<'_> {
         let warnings = tail.warnings(edit, target, &rec)?;
         let _store = stats::guard(Timer::DeclStore);
         let elab = prefix.prefix_elaborator();
-        saved.bindings.sync(&elab);
+        if saved.prime.is_none() { saved.bindings.sync(&elab); }
         if let Some(slots) = compute_dep_slots_one(&rec, &elab, &saved.bindings)
             && let Some(bytes) = tail.encode(self.cache, key, edit, rec, slots, &warnings)
         {

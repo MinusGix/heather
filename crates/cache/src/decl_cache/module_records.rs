@@ -338,7 +338,7 @@ impl ModuleRecords {
         }
         Some(LoadedSccBundle {
             semantics: self.semantics, scopes: Vec::new(), reexport_aliases: Vec::new(),
-            records, dep_slots, import_warnings: Vec::new(),
+            records, dep_slots, import_warnings: Vec::new(), proof_index: None,
         })
     }
 }

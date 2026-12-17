@@ -17,18 +17,13 @@ import bool;
 import logic;
 import bytes_level_renames;
 
-theorem SlotPlan::has_width(self plan: SlotPlan, id, w: Nat):
-    plan.live().has(w, id) = True → widths_have(plan.at(id), w) = True {
-    match plan { PerLocal(_) => λ h => h, EveryLocal(_) => λ h => h }
-}
-
 fn slot_locals_match(plan: SlotPlan) → Locals → SlotLocals → Type {
     λ a b => LocalsAgree(plan.live(), a, b.observe(plan))
 }
 
 theorem save_agrees(plan: SlotPlan, a, b: Locals, h: LocalsAgree(plan.live(), a, b)):
     LocalsAgree(plan.live(), a, b.save(plan).observe(plan)) {
-    LocalsAgree(λ w id has => trans(read_saved(plan.at(id), λ u => b.words(u, id), w, plan.has_width(id, w, has)), h.words(w, id, has)), h.refs)
+    LocalsAgree(λ w id has => trans(read_saved(plan.at(id), λ u => b.words(u, id), w, has), h.words(w, id, has)), h.refs)
 }
 
 theorem mapped<A, B>(r: A → A → Type, s: A → B → Type, f: A → B, {a, b: Option<A>}, h: Related(r, a, b),
@@ -53,7 +48,7 @@ theorem slot_output(plan: SlotPlan, n: Node, b: SlotLocals, w, id: Nat, has: pla
         read_slot(plan.at(id), match e { Inl(_) => save_slots(plan.at(node_output(n).id), value), Inr(_) => b.slots(id) }, w) =
         (match e { Inl(_) => value(w), Inr(_) => values(w, id) }) {
         Inl(eq) => j(eq, λ dst _ => read_slot(plan.at(id), save_slots(plan.at(dst), value), w) = value(w),
-            read_saved(plan.at(id), value, w, plan.has_width(id, w, has))),
+            read_saved(plan.at(id), value, w, has)),
         Inr(_) => refl,
     }
 }
