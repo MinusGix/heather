@@ -795,11 +795,24 @@ priv fn advance_facts(g: GoalInfo, r: LoopRule, guard: LoopGuard, setup: List<Ty
     }
 }
 
+// Keep the same rollback boundary as first_of, but identify what was
+// missing on this exit and retain the failure of each proof underneath.
+priv fn exit_choices(why: String, choices: List<Pair<String, Tac<Expr>>>, tried: List<Note>) → Tac<Expr> {
+    match choices {
+        Nil => fail("verify_loop: " ++ why, tried),
+        Cons(choice, rest) => match <- attempt(choice.snd) {
+            Done(p) => pure(p),
+            Failed(msg, notes) => exit_choices(why, rest, (tried ++ [Tried(choice.fst, msg)]) ++ under_all(notes)),
+        },
+    }
+}
+
 priv fn prove_exit(r: LoopRule, guard: LoopGuard, g: GoalInfo, rules: List<TypedProof>) → Tac<Expr> {
     let setup <- loop_prepare(g, r.prepare);
     let facts = guard.facts ++ setup;
     let candidates <- loop_candidates(g, facts);
-    let result <- first_of(r.finish.map(λ name => forward_fact(name, g, candidates, loop_arith(setup))));
+    let result <- exit_choices("no finish law applies to this exit",
+        r.finish.map(λ name => Pair("finish law", forward_fact(name, g, candidates, loop_arith(setup)))), []);
     let ty <- infer(result).or_fail("verify_loop: ");
     let v <- view(ty);
     match called(v, "False") {
@@ -829,7 +842,15 @@ priv fn verify_exit(b: InductionBranch, r: LoopRule, guard: LoopGuard, g: GoalIn
     };
     match guard.facts ++ rules {
         Nil => end,
-        _ => first_of([step_premise(g.target, guard.facts, direct, prefer_head := True), end]),
+        _ => {
+            let why = match string_eq_dec(r.trigger, "") as λ _ => String {
+                Inl(_) => "missing exit evidence (no LoopRule matched the call)",
+                Inr(_) => "missing exit evidence",
+            };
+            let label = match r.finish as λ _ => String { Nil => "loop invariant", _ => "finish laws" };
+            let from_branch = step_premise(g.target, guard.facts, direct, prefer_head := True);
+            exit_choices(why, [Pair("branch facts", from_branch), Pair(label, end)], [])
+        },
     }
 }
 

@@ -80,6 +80,12 @@ theorem two_registrations(n, acc: Nat): drain(n, acc) = acc + n {
     by verify_loop(rules := [LoopRule(name_of(drain)), LoopRule(name_of(drain))])
 }
 
+// A registered finish law still needs its premise in this branch.
+// expect-error: verify_loop: no finish law applies to this exit
+theorem no_exit_bound(n, acc: Nat): drain(n, acc) = acc + n {
+    by verify_loop(rules := [LoopRule(name_of(drain), finish := [name_of(drain_bound)])])
+}
+
 // Only the successful comparison proves the next prefix entry.
 fn score(i, limit: Nat) → Nat { i + limit }
 record Seen(i, limit: Nat) { ok: score(i, limit) <= limit }
@@ -156,6 +162,13 @@ theorem overrun_record(limit, fuel, i: Nat, state: History(i, limit)):
 // expect-error: verify_loop: missing prefix evidence
 theorem overrun_prefix(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
     Prefix(overrun(limit, fuel, i), limit) { by verify_loop() }
+
+// A rule for walk cannot supply the missing evidence on overrun's exit.
+// expect-error: no LoopRule matched the call
+theorem wrong_exit_rule(limit, fuel, i: Nat, prev: (j: Nat) → j < i → Seen(j, limit)):
+    Prefix(overrun(limit, fuel, i), limit) {
+    by verify_loop(rules := [LoopRule(name_of(walk))])
+}
 
 // An outer test of the same operation is not a second guard on this path.
 theorem unrelated_test(limit, fuel, i, other: Nat, elsewhere: score(other, limit) <= limit,

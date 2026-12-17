@@ -1127,6 +1127,14 @@ Use `rules := [...]` and `contracts := [...]` to narrow discovery. For
 paths requiring other reasoning, use `induct` and
 [`advance(ih, hints := [...])`](#advancing-an-invariant-in-one-branch).
 
+For a failed exit, start with the branch named in the first line.
+If no finish law applies, the notes name each law and explain why the
+attempt failed. Check what the contract supplied on that branch.
+For example, removing the scanner contract from SwissTable insertion
+leaves the hit case unproved. If no `LoopRule` matched the call, check
+the trigger. A lookup rule for `swiss_find_slot::run` cannot supply
+the insertion laws for `swiss_probe_insert::run`.
+
 The [standalone tests](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
 exercise arithmetic, changing prefixes, branch polarity, ambiguity and
 budget failures. The [owned loop tests](../../lib/_tests/std/tactic/induct_owned_loop_tests.hthr)
