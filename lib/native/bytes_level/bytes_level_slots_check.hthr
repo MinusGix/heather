@@ -1,170 +1,194 @@
-// The finite width plan covers every operand, including those reached
-// through a sequence of operations that propagate the requested width.
+// Exact indexing and coverage of the per-local slot plan. The
+// executable planner does not need to rerun the coverage check.
 import bytes_level_views;
 import bytes_level_agree::{View};
 import bytes_level_packed;
 import bytes_level_slots;
 import bytes_level_demands;
+import bytes_level_demands_sound;
 import function_ir;
 import list;
 import nat;
+import nat_map;
+import option;
 import bool;
 import logic;
 
-theorem width_later(ws: List<Nat>, x, w: Nat, later: widths_have(ws, w) = True): widths_have(Cons(x, ws), w) = True {
-    match x.same(w) { True => refl, False => later }
+theorem slot_table_at(t: NatMap<List<Nat>>): (id: Nat) → slot_table(t).at(id) = t.get(id).unwrap_or([]) {
+    match t {
+        MEmpty => λ _ => refl,
+        MNode(_, left, right) => λ id => match id {
+            Zero => refl,
+            Succ(k) => match k.low_bit() {
+                Zero => slot_table_at(left, k.half()),
+                Succ(_) => slot_table_at(right, k.half()),
+            },
+        },
+    }
 }
 
-theorem width_present(xs: List<Nat>, w: Nat): Mem(w, xs) → widths_have(distinct_widths(xs), w) = True {
+fn index_at(t: NatMap<List<Nat>>, id: Nat) → List<Nat> { t.get(id).unwrap_or([]) }
+
+theorem index_add(t: NatMap<List<Nat>>, v: View, id: Nat):
+    index_at(t.set(v.id, Cons(v.width, index_at(t, v.id))), id) =
+        match v.id.same(id) { True => Cons(v.width, index_at(t, id)), False => index_at(t, id) } {
+    let row = Cons(v.width, index_at(t, v.id));
+    let get = λ (o: Option<List<Nat>>) => o.unwrap_or([]);
+    match eq: v.id.same(id) {
+        True => j(v.id.same_sound(id, eq), λ i _ => index_at(t.set(v.id, row), i) = Cons(v.width, index_at(t, i)),
+            cong_fn(get, nat_map_get_set_same(t, v.id, row))),
+        False => {
+            let apart: (v.id ≠ id) = λ e => absurd(trans(sym(eq), j(e, λ i _ => v.id.same(i) = True, v.id.same_self())));
+            cong_fn(get, nat_map_get_set_other(t, v.id, row, id, apart))
+        },
+    }
+}
+
+theorem index_has(vs: List<View>, w, id: Nat): widths_have(index_at(slot_index(vs), id), w) = views_have(vs, w, id) {
+    match vs {
+        Nil => refl,
+        Cons(x, more) => {
+            let t = slot_index(more);
+            let next = λ (ws: List<Nat>) => widths_have(ws, w);
+            trans(cong_fn(next, index_add(t, x, id)), match x.id.same(id) as λ b =>
+                    widths_have(match b { True => Cons(x.width, index_at(t, id)), False => index_at(t, id) }, w) =
+                    (match b { True => x.width.same(w) || views_have(more, w, id), False => views_have(more, w, id) }) {
+                False => index_has(more, w, id),
+                True => match x.width.same(w) as λ b =>
+                    (match b { True => True, False => widths_have(index_at(t, id), w) }) = (b || views_have(more, w, id)) {
+                    True => refl, False => index_has(more, w, id),
+                },
+            })
+        },
+    }
+}
+
+fn indexed_slots(vs: List<View>) → SlotPlan { SlotPlan(slot_table(slot_index(vs))) }
+
+theorem indexed_has(vs: List<View>, w, id: Nat):
+    indexed_slots(vs).live().has(w, id) = views_have(vs, w, id) {
+    trans(cong_fn(λ row => widths_have(row, w), slot_table_at(slot_index(vs), id)), index_has(vs, w, id))
+}
+
+theorem indexed_covers(vs, xs: List<View>): ContainsViews(vs, xs) → indexed_slots(vs).live().covers(xs) = True {
     match xs {
-        Nil => λ no => false_elim(no),
-        Cons(x, more) => λ m => {
-            let ws = distinct_widths(more);
-            match eq: widths_have(ws, x) {
-                True => match m {
-                    Inl(e) => j(sym(e), λ u _ => widths_have(ws, u) = True, eq),
-                    Inr(tail) => width_present(more, w, tail),
-                },
-                False => match m {
-                    Inl(e) => j(sym(e), λ u _ => widths_have(Cons(x, ws), u) = True, rewrite(x.same_self(), refl)),
-                    Inr(tail) => width_later(ws, x, w, width_present(more, w, tail)),
-                },
+        Nil => λ _ => refl,
+        Cons(x, rest) => λ contained => {
+            let live = indexed_slots(vs).live();
+            Bool::and_true_of(live.has(x.width, x.id), live.covers(rest),
+                trans(indexed_has(vs, x.width, x.id), member_view(vs, x, contained(x, Inl(refl)))),
+                indexed_covers(vs, rest, λ v m => contained(v, Inr(m))))
+        },
+    }
+}
+
+theorem wants_closed(live: Live, n: Node, vs: List<View>):
+    live.covers(node_wants(n, vs)) = True → live.closed_views(vs, node_output(n).id, n) = True {
+    match vs {
+        Nil => λ _ => refl,
+        Cons(v, more) => match v.id.same(node_output(n).id) as λ b =>
+            live.covers(match b { True => node_demands(n, v.width) ++ node_wants(n, more), False => node_wants(n, more) }) = True →
+            (match b {
+                True => live.covers(node_demands(n, v.width)) && live.closed_views(more, node_output(n).id, n),
+                False => live.closed_views(more, node_output(n).id, n),
+            }) = True {
+            True => λ h => {
+                let both = covers_append(live, node_demands(n, v.width), node_wants(n, more), h);
+                Bool::and_true_of(live.covers(node_demands(n, v.width)), live.closed_views(more, node_output(n).id, n),
+                    both.left, wants_closed(live, n, more, both.right))
+            },
+            False => wants_closed(live, n, more),
+        },
+    }
+}
+
+theorem widths_closed(live: Live, n: Node, ws: List<Nat>):
+    ((w: Nat) → widths_have(ws, w) = True → live.covers(node_demands(n, w)) = True) → live.closed_widths(ws, n) = True {
+    match ws {
+        Nil => λ _ => refl,
+        Cons(x, rest) => λ all => Bool::and_true_of(live.covers(node_demands(n, x)), live.closed_widths(rest, n),
+            all(x, rewrite(x.same_self(), refl)), widths_closed(live, n, rest, λ w h =>
+                all(w, match x.same(w) { True => refl, False => h }))),
+    }
+}
+
+theorem indexed_node(vs: List<View>, n: Node, wants: ContainsViews(vs, node_wants(n, vs)),
+    always: indexed_slots(vs).live().covers(node_always(n)) = True): indexed_slots(vs).live().closed_node(n) = True {
+    let live = indexed_slots(vs).live();
+    let out = node_output(n).id;
+    let ws = indexed_slots(vs).at(out);
+    let closed = wants_closed(live, n, vs, indexed_covers(vs, node_wants(n, vs), wants));
+    Bool::and_true_of(live.covers(node_always(n)), live.closed_widths(ws, n), always,
+        widths_closed(live, n, ws, λ w h => closed_views_at(live, n, w, out, vs, closed, trans(sym(indexed_has(vs, w, out)), h))))
+}
+
+theorem leaf_closed(vs: List<View>, xs: List<Instr>): ClosedReads(instrs_nodes(xs), vs) →
+    indexed_slots(vs).live().covers(instrs_roots(xs)) = True → instrs_closed(xs, indexed_slots(vs).live()) = True {
+    let live = indexed_slots(vs).live();
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(i, more) => {
+            let here: (ClosedReads(instrs_nodes(Cons(i, more)), vs) → live.covers(i.demands()) = True →
+                    (i.closed(live) = True) ∧ ClosedReads(instrs_nodes(more), vs)) = match i {
+                Compute(n) => λ closed roots => ⟨indexed_node(vs, n, closed(n, Inl(refl)), roots), λ x m => closed(x, Inr(m))⟩,
+                Store(_, _, _) => λ closed roots => ⟨live.first(roots), closed⟩,
+                Offset(_, _, _) => λ closed roots => ⟨live.first(roots), closed⟩,
+                Copy(_, _, _) => λ closed roots => ⟨live.first(roots), closed⟩,
+                Alloc(_, len, fill) => λ closed roots => ⟨Bool::and_true_of(live.has(64, len), live.has(64, fill),
+                    live.first(roots), live.first(live.rest(roots))), closed⟩,
+                _ => λ closed _ => ⟨refl, closed⟩,
+            };
+            λ closed roots => {
+                let parts = covers_append(live, i.demands(), instrs_roots(more), roots);
+                let step = here(closed, parts.left);
+                Bool::and_true_of(i.closed(live), instrs_closed(more, live), step.left, leaf_closed(vs, more, step.right, parts.right))
             }
         },
     }
 }
 
-theorem one_width(ws: List<Nat>, w: Nat, has: widths_have(ws, w) = True): widths_have(ws, w) && True = True {
-    rewrite(has, refl)
-}
-
-theorem two_widths(ws: List<Nat>, w: Nat, has: widths_have(ws, w) = True): widths_have(ws, w) && (widths_have(ws, w) && True) = True {
-    rewrite(has, refl)
-}
-
-theorem uniform_demands(ws: List<Nat>, n: Node, w: Nat, has: widths_have(ws, w) = True):
-    widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).covers(node_demands(n, w)) = True {
-    match n {
-        UnsignedLessThan(bits, _, _, _) => two_widths(ws, bits),
-        SignedLessThan(bits, _, _, _) => two_widths(ws, bits),
-        Equal(bits, _, _, _) => two_widths(ws, bits),
-        Resize(bits, _, _, _) => one_width(ws, bits),
-        SignResize(bits, _, _, _) => one_width(ws, bits),
-        TableRead(_, _, bits, _, _) => one_width(ws, bits),
-        Const(_, _, _) => λ _ => refl,
-        ConstWord(_, _, _) => λ _ => refl,
-        BufferLoad(_, _, _) => λ _ => refl,
-        BufferStore(_, _, _, _) => λ _ => refl,
-        WideLoad(_, _, _, _) => λ _ => refl,
-        WideStore(_, _, _, _, _) => λ _ => refl,
-        Move(_, _, _) => λ _ => one_width(ws, w, has),
-        ByteSwap(_, _, _) => λ _ => one_width(ws, w, has),
-        ShiftLeft(_, _, _, _) => λ _ => one_width(ws, w, has),
-        LogicalShiftRight(_, _, _, _) => λ _ => one_width(ws, w, has),
-        ArithmeticShiftRight(_, _, _, _) => λ _ => one_width(ws, w, has),
-        RotateRight(_, _, _, _) => λ _ => one_width(ws, w, has),
-        _ => λ _ => two_widths(ws, w, has),
-    }
-}
-
-theorem uniform_closed(ws: List<Nat>, n: Node, fixed: widths_have(ws, n.fixed_width()) = True, xs: List<Nat>):
-    ((w: Nat) → Mem(w, xs) → widths_have(ws, w) = True) → Live::Uniform(ws).closed_widths(xs, n) = True {
-    match xs {
-        Nil => λ _ => refl,
-        Cons(w, more) => λ all => Bool::and_true_of(Live::Uniform(ws).covers(node_demands(n, w)), Live::Uniform(ws).closed_widths(more, n),
-            uniform_demands(ws, n, w, all(w, Inl(refl)), fixed), uniform_closed(ws, n, fixed, more, λ u m => all(u, Inr(m)))),
-    }
-}
-
-theorem width_mem(ws: List<Nat>, w: Nat): Mem(w, ws) → widths_have(ws, w) = True {
-    match ws {
-        Nil => λ no => false_elim(no),
-        Cons(x, rest) => λ m => match m {
-            Inl(e) => j(sym(e), λ u _ => widths_have(Cons(x, rest), u) = True, rewrite(x.same_self(), refl)),
-            Inr(tail) => width_later(rest, x, w, width_mem(rest, w, tail)),
-        },
-    }
-}
-
-theorem fixed_closed(ws: List<Nat>, n: Node): widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).closed_node(n) = True {
-    let always: (widths_have(ws, n.fixed_width()) = True → Live::Uniform(ws).covers(node_always(n)) = True) = match n {
-        Apply(_, bits, _, _, _) => two_widths(ws, bits),
-        _ => λ _ => refl,
-    };
-    λ fixed => Bool::and_true_of(Live::Uniform(ws).covers(node_always(n)), Live::Uniform(ws).closed_widths(ws, n),
-        always(fixed), uniform_closed(ws, n, fixed, ws, width_mem(ws)))
-}
-
-fn Included(xs, ws: List<Nat>) → Type { (w: Nat) → Mem(w, xs) → widths_have(ws, w) = True }
-
-theorem leaf_closed(ws: List<Nat>, word: widths_have(ws, 64) = True, xs: List<Instr>):
-    Included(leaf_widths(xs), ws) → instrs_closed(xs, Uniform(ws)) = True {
-    match xs {
-        Nil => λ _ => refl,
-        Cons(i, more) => {
-            let live = Live::Uniform(ws);
-            let here: (Included(leaf_widths(Cons(i, more)), ws) → (i.closed(live) = True) ∧ Included(leaf_widths(more), ws)) =
-                match i {
-                    Compute(n) => λ all => ⟨fixed_closed(ws, n, all(n.fixed_width(), Inl(refl))), λ w m => all(w, Inr(m))⟩,
-                    Store(_, _, _) => λ all => ⟨word, all⟩,
-                    Offset(_, _, _) => λ all => ⟨word, all⟩,
-                    Copy(_, _, _) => λ all => ⟨word, all⟩,
-                    Alloc(_, _, _) => λ all => ⟨Bool::and_true_of(widths_have(ws, 64), widths_have(ws, 64), word, word), all⟩,
-                    _ => λ all => ⟨refl, all⟩,
-                };
-            λ all => Bool::and_true_of(i.closed(live), instrs_closed(more, live), here(all).left, leaf_closed(ws, word, more, here(all).right))
-        },
-    }
-}
-
-theorem covers_both(live: Live, xs, ys: List<View>): live.covers(xs) = True → live.covers(ys) = True → live.covers(xs ++ ys) = True {
-    match xs {
-        Nil => λ _ h => h,
-        Cons(v, more) => λ ok h => Bool::and_true_of(live.has(v.width, v.id), live.covers(more ++ ys),
-            live.first(ok), covers_both(live, more, ys, live.rest(ok), h)),
-    }
-}
-
-theorem uniform_words(ws: List<Nat>, word: widths_have(ws, 64) = True, ids: List<Typed>):
-    Live::Uniform(ws).covers(word_views(ids)) = True {
-    match ids {
-        Nil => refl,
-        Cons(x, more) => covers_both(Uniform(ws), typed_views(x), word_views(more),
-            match x.kind { WordKind => one_width(ws, 64, word), RefKind => refl }, uniform_words(ws, word, more)),
-    }
-}
-
-theorem uniform_turn(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_have(ws, 64) = True, b: Body):
-    Live::Uniform(ws).covers(b.turn_views()) = True {
+theorem turn_covered(live: Live, b: Body): live.covers(b.roots()) = True → live.covers(b.turn_views()) = True {
     match b {
-        Seq(_, rest) => uniform_turn(ws, bit, word, rest),
-        Branch(_, a, z) => Bool::and_true_of(widths_have(ws, 1), Live::Uniform(ws).covers(a.turn_views() ++ z.turn_views()), bit,
-            covers_both(Uniform(ws), a.turn_views(), z.turn_views(), uniform_turn(ws, bit, word, a), uniform_turn(ws, bit, word, z))),
-        Again(ids) => uniform_words(ws, word, ids),
-        Leave(ids) => uniform_words(ws, word, ids),
-        _ => refl,
+        Seq(a, z) => λ roots => turn_covered(live, z, covers_append(live, a.roots(), z.roots(), roots).right),
+        Branch(id, a, z) => λ roots => {
+            let parts = covers_append(live, a.roots(), z.roots(), live.rest(roots));
+            Bool::and_true_of(live.has(1, id), live.covers(a.turn_views() ++ z.turn_views()), live.first(roots),
+                covers_both(live, a.turn_views(), z.turn_views(), turn_covered(live, a, parts.left), turn_covered(live, z, parts.right)))
+        },
+        Again(_) => λ h => h,
+        Leave(_) => λ h => h,
+        _ => λ _ => refl,
     }
 }
 
-theorem slots_fit(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_have(ws, 64) = True, b: Body):
-    Included(b.fixed_widths(), ws) → b.fits_layout(Uniform(ws), slot_check(Uniform(ws))) = True {
-    let live = Live::Uniform(ws);
-    let fit = λ (body: Body) => body.fits_layout(live, slot_check(Uniform(ws)));
+theorem slots_fit(vs: List<View>, b: Body): ClosedReads(b.nodes(), vs) → indexed_slots(vs).live().covers(b.roots()) = True →
+    b.fits_layout(indexed_slots(vs).live(), slot_check(indexed_slots(vs).live())) = True {
+    let live = indexed_slots(vs).live();
+    let fits = λ (x: Body) => x.fits_layout(live, slot_check(live));
     match b {
-        Leaf(xs) => leaf_closed(ws, word, xs),
-        Seq(a, z) => λ inc => Bool::and_true_of(fit(a), fit(z),
-            slots_fit(ws, bit, word, a, λ w h => inc(w, a.fixed_widths().mem_append_l(z.fixed_widths(), w, h))),
-            slots_fit(ws, bit, word, z, λ w h => inc(w, a.fixed_widths().mem_append_r(z.fixed_widths(), w, h)))),
-        Branch(_, a, z) => λ inc => Bool::and_true_of(widths_have(ws, 1), fit(a) && fit(z), bit, Bool::and_true_of(fit(a), fit(z),
-            slots_fit(ws, bit, word, a, λ w h => inc(w, a.fixed_widths().mem_append_l(z.fixed_widths(), w, h))),
-            slots_fit(ws, bit, word, z, λ w h => inc(w, a.fixed_widths().mem_append_r(z.fixed_widths(), w, h))))),
-        Call(_, args, _) => λ _ => Bool::and_true_of(live.covers(word_views(args)), True, uniform_words(ws, word, args), refl),
-        Loop(inputs, _, inner, _) => λ inc => Bool::and_true_of(live.covers(word_views(inputs)), live.covers(inner.turn_views()) && (fit(inner) && True),
-            uniform_words(ws, word, inputs), Bool::and_true_of(live.covers(inner.turn_views()), fit(inner) && True, uniform_turn(ws, bit, word, inner),
-                Bool::and_true_of(fit(inner), True, slots_fit(ws, bit, word, inner, inc), refl))),
-        Sys(call) => λ _ => Bool::and_true_of(live.covers(call.demands()), True, match call { _ => two_widths(ws, 64, word) }, refl),
-        Exit(_) => λ _ => word,
-        _ => λ _ => refl,
+        Leaf(xs) => leaf_closed(vs, xs),
+        Seq(a, z) => λ closed roots => {
+            let parts = covers_append(live, a.roots(), z.roots(), roots);
+            Bool::and_true_of(fits(a), fits(z),
+                slots_fit(vs, a, λ n m => closed(n, a.nodes().mem_append_l(z.nodes(), n, m)), parts.left),
+                slots_fit(vs, z, λ n m => closed(n, a.nodes().mem_append_r(z.nodes(), n, m)), parts.right))
+        },
+        Branch(id, a, z) => λ closed roots => {
+            let parts = covers_append(live, a.roots(), z.roots(), live.rest(roots));
+            Bool::and_true_of(live.has(1, id), fits(a) && fits(z), live.first(roots), Bool::and_true_of(fits(a), fits(z),
+                slots_fit(vs, a, λ n m => closed(n, a.nodes().mem_append_l(z.nodes(), n, m)), parts.left),
+                slots_fit(vs, z, λ n m => closed(n, a.nodes().mem_append_r(z.nodes(), n, m)), parts.right)))
+        },
+        Call(_, args, _) => λ _ roots => Bool::and_true_of(live.covers(word_views(args)), True, roots, refl),
+        Loop(inputs, _, inner, _) => λ closed roots => {
+            let parts = covers_append(live, word_views(inputs), inner.roots(), roots);
+            Bool::and_true_of(live.covers(word_views(inputs)), live.covers(inner.turn_views()) && (fits(inner) && True),
+                parts.left, Bool::and_true_of(live.covers(inner.turn_views()), fits(inner) && True, turn_covered(live, inner, parts.right),
+                    Bool::and_true_of(fits(inner), True, slots_fit(vs, inner, closed, parts.right), refl)))
+        },
+        Sys(call) => λ _ roots => Bool::and_true_of(live.covers(call.demands()), True, roots, refl),
+        Exit(_) => λ _ roots => live.first(roots),
+        _ => λ _ _ => refl,
     }
 }
 
@@ -173,30 +197,73 @@ fn SlotsFit(r: Routine, plan: SlotPlan) → Type {
         (r.body.fits_layout(plan.live(), slot_check(plan.live())) = True)
 }
 
-fn uniform_plan(r: Routine) → SlotPlan { EveryLocal(r.slot_widths()) }
-
-theorem Routine::slots_checked(self r: Routine): SlotsFit(r, uniform_plan(r)) {
-    let all = width_present(Cons(64, Cons(1, r.body.fixed_widths())));
-    let word = all(64, Inl(refl));
-    ⟨uniform_words(r.slot_widths(), word, r.results),
-        slots_fit(r.slot_widths(), all(1, Inr(Inl(refl))), word, r.body, λ w h => all(w, Inr(Inr(h))))⟩
-}
-
-// Coverage is checked against the original body, independently of the
-// analysis order, its fuel and the construction of the index.
-theorem Routine::chosen_slots_checked(self r: Routine, plan: SlotPlan):
-    r.accepts_slots(r.choose_slots(plan)) = True {
-    (match r.accepts_slots(plan) as λ b => r.accepts_slots(plan) = b →
-            r.accepts_slots(match b { True => plan, False => EveryLocal(r.slot_widths()) }) = True {
-        True => λ h => h,
-        False => λ _ => {
-            let ok = r.slots_checked();
-            let live = Live::Uniform(r.slot_widths());
-            Bool::and_true_of(live.covers(word_views(r.results)), r.body.fits_layout(live, slot_check(live)), ok.left, ok.right)
-        },
-    })(refl)
-}
-
 theorem Routine::slot_plan_checked(self r: Routine): SlotsFit(r, r.slot_plan()) {
-    Bool::and_true_split(r.chosen_slots_checked(PerLocal(view_table_of(routine_views(r)))))
+    let vs = routine_views(r);
+    let done = r.complete_reads();
+    let roots = indexed_covers(vs, r.read_roots(), done.roots_kept);
+    let parts = covers_append(r.slot_plan().live(), word_views(r.results), r.body.roots(), roots);
+    ⟨parts.left, slots_fit(vs, r.body, done.closed, parts.right)⟩
+}
+
+theorem Routine::slot_plan_complete(self r: Routine): r.accepts_slots(r.slot_plan()) = True {
+    let live = r.slot_plan().live();
+    let ok = r.slot_plan_checked();
+    Bool::and_true_of(live.covers(word_views(r.results)), r.body.fits_layout(live, slot_check(live)), ok.left, ok.right)
+}
+
+// The index preserves uniqueness as well as membership. Each demanded
+// width therefore reserves one row entry, even across multiple uses.
+theorem width_mem(ws: List<Nat>, w: Nat): Mem(w, ws) → widths_have(ws, w) = True {
+    match ws {
+        Nil => λ no => false_elim(no),
+        Cons(x, rest) => λ m => match m {
+            Inl(e) => rewrite(e, x.same_self(), refl),
+            Inr(t) => match x.same(w) as λ b => (match b { True => True, False => widths_have(rest, w) }) = True {
+                True => refl,
+                False => width_mem(rest, w, t),
+            },
+        },
+    }
+}
+
+theorem index_unique(vs: List<View>, id: Nat): vs.NoDup() → index_at(slot_index(vs), id).NoDup() {
+    match vs {
+        Nil => λ _ => trivial,
+        Cons(v, more) => λ unique => {
+            let t = slot_index(more);
+            let tail = index_unique(more, id, unique.right);
+            j(sym(index_add(t, v, id)), λ row _ => row.NoDup(),
+                (match v.id.same(id) as λ b => v.id.same(id) = b →
+                        (match b { True => Cons(v.width, index_at(t, id)), False => index_at(t, id) }).NoDup() {
+                    False => λ _ => tail,
+                    True => λ h => ⟨λ m => {
+                        let seen = trans(sym(index_has(more, v.width, id)), width_mem(index_at(t, id), v.width, m));
+                        unique.left(view_member(more, v, j(sym(v.id.same_sound(id, h)), λ i _ => views_have(more, v.width, i) = True, seen)))
+                    }, tail⟩,
+                })(refl))
+        },
+    }
+}
+
+theorem Routine::slot_plan_unique(self r: Routine, id: Nat): r.slot_plan().at(id).NoDup() {
+    let vs = routine_views(r);
+    j(sym(slot_table_at(slot_index(vs), id)), λ row _ => row.NoDup(), index_unique(vs, id, r.complete_reads().unique))
+}
+
+theorem covered_member(live: Live, vs: List<View>, v: View):
+    live.covers(vs) = True → Mem(v, vs) → live.has(v.width, v.id) = True {
+    match vs {
+        Nil => λ _ no => false_elim(no),
+        Cons(_, rest) => λ all m => match m {
+            Inl(e) => rewrite(e, live.first(all)),
+            Inr(t) => covered_member(live, rest, v, live.rest(all), t),
+        },
+    }
+}
+
+theorem Routine::slot_plan_least(self r: Routine, live: Live, roots: live.covers(r.read_roots()) = True,
+    closed: ClosedFor(live, r.body.nodes()), id, w: Nat, used: Mem(w, r.slot_plan().at(id))): live.has(w, id) = True {
+    let vs = routine_views(r);
+    let seen = trans(sym(indexed_has(vs, w, id)), width_mem(r.slot_plan().at(id), w, used));
+    covered_member(live, vs, View(w, id), r.least_reads(live, roots, closed), view_member(vs, View(w, id), seen))
 }

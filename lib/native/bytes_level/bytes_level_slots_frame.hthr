@@ -1,0 +1,229 @@
+// The emitter needs a valuation even for dead computations and unused
+// parameters. Fill just those holes from a proof witness for this body.
+// A live operand always comes from its own slot, at the requested width.
+import bytes_level;
+import bytes_level_agree::{LocalsAgree, read_values_agree};
+import bytes_level_arena;
+import bytes_level_grows;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_routines;
+import bytes_level_words;
+import bytes_level_words_body;
+import bytes_level_words_stop;
+import bytes_level_words_peak;
+import bytes_level_words_sound;
+import bytes_level_words_peak_sound;
+import bytes_level_slots;
+import bytes_level_slots_sound;
+import bytes_level_slots_check;
+import bytes_memory;
+import function_ir_eval;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn SlotLocals::complete(self l: SlotLocals, plan: SlotPlan, ghost: Locals) → Locals {
+    Locals(λ w id => match plan.live().has(w, id) {
+        True => l.observe(plan).words(w, id),
+        False => ghost.words(w, id),
+    }, l.refs)
+}
+
+theorem SlotLocals::complete_same(self l: SlotLocals, plan: SlotPlan, ghost: Locals,
+    agree: LocalsAgree(plan.live(), ghost, l.observe(plan)), id: Nat): ghost.Same(l.complete(plan, ghost), id) {
+    ⟨λ w => match live: plan.live().has(w, id) {
+        True => sym(agree.words(w, id, live)),
+        False => refl,
+    }, sym(agree.refs(id))⟩
+}
+
+theorem SlotLocals::complete_zero(self l: SlotLocals, plan: SlotPlan, ghost: Locals,
+    agree: LocalsAgree(plan.live(), ghost, l.observe(plan)), spans: Spans, id: Nat,
+    zero: ghost.lower(spans)(64, id) = BitVec::zero()):
+    l.complete(plan, ghost).lower(spans)(64, id) = BitVec::zero() {
+    let same = l.complete_same(plan, ghost, agree, id);
+    let full = l.complete(plan, ghost);
+    let at = λ (o: Option<Loc>) (x: BitVec(64)) => match o as λ _ => BitVec(64) { Some(loc) => word_value(loc.address(spans), 64), None => x };
+    trans(cong_fn(λ o => at(o, full.words(64, id)), sym(same.right)),
+        trans(cong_fn(at(ghost.refs(id)), sym(same.left(64))), zero))
+}
+
+theorem both_bound<A, B>(rel: A → B → Type, a: Option<A>, b: Option<B>, y: B, same: Both(rel, a, b), bound: b = Some(y)):
+    Exists<A>(λ x => (a = Some(x)) ∧ rel(x, y)) {
+    let got = j(bound, λ o _ => Both(rel, a, o), same);
+    match a {
+        None => absurd(got),
+        Some(x) => Exists(x, ⟨refl, got⟩),
+    }
+}
+
+theorem together_done<A, B>(rel: A → B → Type, a: Ran<A>, b: Ran<B>, y: B, same: Together(rel, a, b), ran: b = Done(y)):
+    Exists<A>(λ x => (a = Done(x)) ∧ rel(x, y)) {
+    let got = j(ran, λ o _ => Together(rel, a, o), same);
+    match a {
+        Done(x) => Exists(x, ⟨refl, got⟩),
+        _ => absurd(got),
+    }
+}
+
+theorem together_stopped<A, B>(rel: A → B → Type, a: Ran<A>, b: Ran<B>, same: Together(rel, a, b)):
+    a.stopped() = b.stopped() {
+    match a {
+        Done(_) => match b { Done(_) => refl, _ => false_elim(same) },
+        _ => cong_fn<Ran<B>, Option<Stop>>(λ v => v.stopped(), sym(same)),
+    }
+}
+
+theorem effects_keep(calls: Calls(), effects: WordEffects(calls)): KeepsGrowing(calls) {
+    λ h f xs m io grown => match done: calls(f, xs, m, io) {
+        Done(a) => h.grows_trans(m, a.heap, grown, effects(f, xs, m, io, a, done).left),
+        _ => trivial,
+    }
+}
+
+theorem effects_history(calls: Calls(), effects: WordEffects(calls)): HistoryGrows(calls) {
+    λ f xs m io a done => extends_len(a.io.past, io.past, effects(f, xs, m, io, a, done).right)
+}
+
+// Reconstruct the missing observations inside one activation only.
+// Callee answers and depths remain the actual scalar callbacks.
+record SlotEntry(r: Routine, plan: SlotPlan, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat,
+    args: List<Value>, heap: Heap, io: Io, l: SlotLocals, cap: Nat) {
+    start: Locals,
+    bound: bind_values(r.parameters, args, Locals::empty()) = Some(start),
+    steps: Together(frame_match(slot_ops(plan), plan.live()), r.body.run(blocks, calls, fuel, Config(start, heap, io)),
+        scalar_run(slot_ops(plan), r.body, blocks, calls, fuel, SlotConfig(l, heap, io))),
+    within: r.body.peak(blocks, calls, peaks, fuel, Config(start, heap, io)) <= cap,
+}
+
+theorem Routine::slot_entry(self r: Routine, plan: SlotPlan, fits: SlotsFit(r, plan), blocks: Blocks, calls: Calls(), peaks: Peaks(),
+    fuel: Nat, args: List<Value>, heap: Heap, io: Io, l: SlotLocals,
+    bound: slot_bind(plan, slot_ops(plan).empty, r.parameters, args) = Some(l), cap: Nat,
+    peaked: scalar_call_peak(slot_ops(plan), r, blocks, calls, peaks, fuel, args, heap, io) <= cap):
+    SlotEntry(r, plan, blocks, calls, peaks, fuel, args, heap, io, l, cap) {
+    let ops = slot_ops(plan);
+    let live = plan.live();
+    let law = slot_law(plan);
+    let init = ops.bind(ops.empty, r.parameters, args);
+    let got = both_bound(law.locals, bind_values(r.parameters, args, Locals::empty()), init, l, law.enter(r.parameters, args), bound);
+    let a = Config(got.witness, heap, io);
+    let b = SlotConfig(l, heap, io);
+    let agree = law.start(got.witness, l, heap, io, got.proof.right);
+    let steps = r.body.frame_steps(ops, live, slot_check(live), law, blocks, calls, calls, λ _ _ _ _ => refl,
+        fits.right, fuel, a, b, agree);
+    let depth = r.body.frame_depths(ops, live, slot_check(live), law, blocks, calls, calls, λ _ _ _ _ => refl,
+        peaks, peaks, λ _ _ _ _ => refl, fits.right, fuel, a, b, agree);
+    let low = depth_some(init, l, bound, λ p => scalar_peak(ops, r.body, blocks, calls, peaks, fuel, SlotConfig(p, heap, io)), cap, peaked);
+    SlotEntry(got.witness, got.proof.left, steps, j(depth, λ v _ => v <= cap, low))
+}
+
+theorem Routine::slot_return(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans,
+    args: List<Value>, heap: Heap, io: Io, a: Answer, used: List<Nat>, valid: r.valid(sigs) = True, scope: r.scope() = Some(used),
+    plan: SlotPlan, fits: SlotsFit(r, plan), effects: WordEffects(calls), alloc: Bool, sub: r.body.allocates() = True → alloc = True,
+    ran: scalar_call(slot_ops(plan), r, blocks, calls, fuel, args, heap, io) = Done(a),
+    peaks: Peaks(), cap: Nat, peaked: scalar_call_peak(slot_ops(plan), r, blocks, calls, peaks, fuel, args, heap, io) <= cap):
+    (heap.Grows(a.heap) ∧ Extends(a.io.past, io.past)) ∧ ((alloc = True → ArenaConsistent(spans, spans.arena, a.heap)) →
+        RoutineFacts(r, blocks, peak_answers(spans, alloc, calls, peaks, cap), spans, ids_past(used), args, heap, io, a)) {
+    let spare = ids_past(used);
+    let absent: (Mem(spare, used) → False) = unlisted_absent(used, spare, unlisted_above(used, spare, spare.le_refl()));
+    let ops = slot_ops(plan);
+    let ck = routine_checked(r, sigs, valid);
+    let fr = Option::and_then_some(fresh_ids([], typed_ids(r.parameters)), λ u => r.body.fresh(u), used, scope);
+    let u0 = fr.witness;
+    let init = ops.bind(ops.empty, r.parameters, args);
+    let step = λ (l: SlotLocals) => scalar_run(ops, r.body, blocks, calls, fuel, SlotConfig(l, heap, io));
+    let finish = λ (d: SlotConfig) (ws: List<Value>) => Done(Answer(ws, d.memory, d.io));
+    let answer = λ (d: SlotConfig) => Ran::of(read_values(r.results, d.locals.observe(plan)), d.io).then(finish(d));
+    let one = Ran::then_done<SlotLocals, Answer>(Ran::of(init, io), λ l => step(l).then(answer), a, ran);
+    let l = one.witness;
+    let two = Ran::then_done<SlotConfig, Answer>(step(l), answer, a, one.proof.right);
+    let d = two.witness;
+    let out = read_values(r.results, d.locals.observe(plan));
+    let three = Ran::then_done<List<Value>, Answer>(Ran::of(out, d.io), finish(d), a, two.proof.right);
+    let ws = three.witness;
+    let final = Ran::done_inj<Answer>(Answer(ws, d.memory, d.io), a, three.proof.right);
+    let entry = r.slot_entry(plan, fits, blocks, calls, peaks, fuel, args, heap, io, l,
+        Ran::of_done<SlotLocals>(init, io, l, one.proof.left), cap, peaked);
+    let start = entry.start;
+    let c = Config(start, heap, io);
+    let entered = bind_values_scopes(r.parameters, args, Locals::empty(), start, [], u0, [], ck.start,
+        entry.bound, fr.proof.left, ck.params, empty_scoped());
+    let keeps = effects_keep(calls, effects);
+    let grows = effects_history(calls, effects);
+    let done = together_done(frame_match(ops, plan.live()), r.body.run(blocks, calls, fuel, c), step(l), d, entry.steps, two.proof.left);
+    let end = done.witness;
+    let ran_body = done.proof.left;
+    let same = done.proof.right;
+    let frame = r.body.scopes(blocks, calls, fuel, sigs, ck.start, ck.end, u0, used, c, end,
+        ck.body, fr.proof.right, ran_body, entered.left.left);
+    let history = r.body.run_extends(blocks, calls, λ f xs m w ans ok => effects(f, xs, m, w, ans, ok).right,
+        fuel, u0, used, c, end, fr.proof.right, ran_body);
+    let growth = r.body.ran_grows_heap(blocks, calls, keeps, fuel, c, end, ran_body);
+    let read = trans(sym(read_values_agree(plan.live(), r.results, end.locals, d.locals.observe(plan), same.locals, fits.left)),
+        Ran::of_done<List<Value>>(out, d.io, ws, three.proof.left));
+    let answer_eq = trans(cong_fn(λ m => Answer(ws, m, end.io), sym(same.memory)),
+        trans(cong_fn(λ w => Answer(ws, d.memory, w), sym(same.io)), final));
+    rewrite(sym(answer_eq), ⟨⟨growth, history⟩, λ con => {
+        let full = d.locals.complete(plan, end.locals);
+        let v = full.lower(spans);
+        let shows = λ (id: Nat) (_: Mem(id, used)) => end.locals.shows_same(full, spans, v, id,
+            d.locals.complete_same(plan, end.locals, same.locals, id), full.lower_shows(spans, id));
+        let zero = d.locals.complete_zero(plan, end.locals, same.locals, spans, spare,
+            spare_zero(start, end.locals, spans, u0, used, spare, absent, entered.left.right, frame.right));
+        let held = r.body.holds_of(blocks, calls, fuel, sigs, spans, v, spare, zero, peaks, cap, grows, keeps, alloc,
+            ck.start, ck.end, u0, used, c, end, ck.body, fr.proof.right, ran_body, entry.within, entered.left.left, shows, absent, sub, con);
+        let initial = start.agrees_of(spans, v, u0, shows_back(start, end.locals, spans, v, u0, used, frame.right, shows),
+            ck.start, entered.left.left.left);
+        let last = end.locals.agrees_of(spans, v, used, shows, ck.end, frame.left.left);
+        let words = read_values_lower(spans, v, end.locals, ck.end, last, r.results, ck.answers, ws, read);
+        let lands = lands_words(r.results, spare, v, zero);
+        RoutineFacts(values := v,
+            holds := Exists(Now(end.memory, end.io), ⟨⟨held, ⟨answer_holds(r.results, spans, blocks, v, spare, zero, end.memory), refl⟩⟩,
+                ⟨extends_len(end.io.past, io.past, history), end.io.past.len().le_refl()⟩⟩),
+            passed := read_values_lower(spans, v, start, ck.start, initial, r.parameters, bind_kinds_has(r.parameters, [], ck.start, ck.params), args, entered.right),
+            head := trans(cong_fn<List<BitVec(64)>, BitVec(64)>(λ ys => answer_head(ys), words), lands.left),
+            tail := trans(cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ ys => answer_tail(ys), words), lands.right))
+    }⟩)
+}
+
+theorem Routine::slot_stopped(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans,
+    args: List<Value>, heap: Heap, io: Io, x: Stop, used: List<Nat>, valid: r.valid(sigs) = True, scope: r.scope() = Some(used),
+    plan: SlotPlan, fits: SlotsFit(r, plan), effects: WordEffects(calls), quiet: r.body.allocates() = True → False = True,
+    ran: scalar_call(slot_ops(plan), r, blocks, calls, fuel, args, heap, io).stopped() = Some(x),
+    peaks: Peaks(), cap: Nat, peaked: scalar_call_peak(slot_ops(plan), r, blocks, calls, peaks, fuel, args, heap, io) <= cap):
+    RoutineStopFacts(r, blocks, spans, args, heap, io, x, ids_past(used), fuel,
+        peak_answers(spans, False, calls, peaks, cap), peak_stops(x, calls, peaks, cap)) {
+    let spare = ids_past(used);
+    let absent: (Mem(spare, used) → False) = unlisted_absent(used, spare, unlisted_above(used, spare, spare.le_refl()));
+    let ops = slot_ops(plan);
+    let ck = routine_checked(r, sigs, valid);
+    let fr = Option::and_then_some(fresh_ids([], typed_ids(r.parameters)), λ u => r.body.fresh(u), used, scope);
+    let u0 = fr.witness;
+    let one = stopped_between<SlotLocals, SlotConfig, List<Value>, Answer>(ops.bind(ops.empty, r.parameters, args), io,
+        λ l => scalar_run(ops, r.body, blocks, calls, fuel, SlotConfig(l, heap, io)), λ d => read_values(r.results, d.locals.observe(plan)),
+        λ d => d.io, λ d ws => Answer(ws, d.memory, d.io), x, ran);
+    let l = one.witness;
+    let entry = r.slot_entry(plan, fits, blocks, calls, peaks, fuel, args, heap, io, l,
+        one.proof.left, cap, peaked);
+    let start = entry.start;
+    let c = Config(start, heap, io);
+    let entered = bind_values_scopes(r.parameters, args, Locals::empty(), start, [], u0, [], ck.start,
+        entry.bound, fr.proof.left, ck.params, empty_scoped());
+    let keeps = effects_keep(calls, effects);
+    let grows = effects_history(calls, effects);
+    let stopped = trans(together_stopped(frame_match(ops, plan.live()), r.body.run(blocks, calls, fuel, c),
+        scalar_run(ops, r.body, blocks, calls, fuel, SlotConfig(l, heap, io)), entry.steps), one.proof.right);
+    let got = r.body.stops_of(blocks, calls, fuel, sigs, spans, spare, peaks, cap, grows, keeps, False, λ h => absurd(h),
+        ck.start, ck.end, u0, used, c, x, ck.body, fr.proof.right, stopped, entry.within, entered.left.left, entered.left.right, absent, quiet);
+    let v = got.witness;
+    let initial = start.agrees_of(spans, v, u0, got.proof.left, ck.start, entered.left.left.left);
+    Exists(v, ⟨read_values_lower(spans, v, start, ck.start, initial, r.parameters, bind_kinds_has(r.parameters, [], ck.start, ck.params),
+        args, entered.right), Inl(got.proof.right.right)⟩)
+}

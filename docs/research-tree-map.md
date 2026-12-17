@@ -113,9 +113,11 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   takes one slot and 30 code bytes. [Mixed-width copies](../lib/_tests/native/bytes_level/bytes_level_zero_trip_tests.hthr)
   preserve loop state on zero trips. [Default execution and depth](../lib/native/bytes_level/bytes_level.hthr)
   now use scalar locals for every program. [Routine resolution](../lib/native/bytes_level/bytes_level_resolve.hthr)
-  keeps one word per id where possible. Mixed routines share the optimizer's
-  [width analysis](../lib/native/bytes_level/bytes_level_demands.hthr) and
-  [check each id's slots](../lib/native/bytes_level/bytes_level_slots_check.hthr).
+  keeps one word per id where possible. Mixed routines use the optimizer's
+  [width analysis](../lib/native/bytes_level/bytes_level_demands.hthr).
+  The [fixed-point proof](../lib/native/bytes_level/bytes_level_demands_sound.hthr)
+  establishes completeness and minimality. [Exact indexing](../lib/native/bytes_level/bytes_level_slots_check.hthr)
+  covers arbitrary natural-number ids, so mixed routines always use per-local slots.
   The [mixed loop](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
   uses eight slots across six ids, down from 18.
   [Equivalence](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
@@ -131,8 +133,12 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),
   [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
   and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)
-  now supply the [placed x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr)
-  directly from scalar locals. [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+  supply the compact case of the [x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr).
+  [Mixed frames](../lib/native/bytes_level/bytes_level_slots_frame.hthr)
+  use per-local slots for live operands. Both layouts now share the
+  induction for calls, returns and stops. A [checked placement](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr)
+  calls a mixed routine whose two arms reuse one id for byte and word shifts.
+  [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
   use the [scalar call depth](../lib/native/bytes_level/bytes_level_words_peak.hthr).
   [Peak and room equality](../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
   holds at every fuel, including for exits and unfinished calls.

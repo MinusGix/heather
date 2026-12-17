@@ -1600,10 +1600,10 @@ fn {prefix}_rest_{k}() → List<Place> {{ {} }}
     // all the functions once per row, then again to split long emissions.
     // The certificate still checks each row against the full translation.
     if spans { imports.push_str("import bytes_level_translation_staged;\n"); }
-    // A multi-width source may still use the original lowering. Probe
-    // eligibility alongside emission to avoid re-translating the program.
+    // Probe compact layout eligibility alongside emission. A mixed
+    // program gets the resolved scalar proof on the same placement.
     imports.push_str("import bytes_level_widths;\nimport bytes_level_packed;\n");
-    let mut scalar = proof_kind != shared::ProofKind::Levels;
+    let mut compact = true;
     for k in 0..m {
         let row = if spans { format!("translated_row({stem}_fn{k}(), {k}, {prefix}_counts())") }
             else { format!("{prefix}_translated().routines.at_below({k}, trivial)") };
@@ -1644,7 +1644,7 @@ fn {prefix}_read_{k}() → List<Nat> {{
             },
             [fits @ 0..=1, count, places, names, ref payload @ ..]
                 if count as usize >= taken && places as usize <= left && payload.len() >= count as usize - taken => {
-                scalar &= fits == 1;
+                compact &= fits == 1;
                 let new = count as usize - taken;
                 let (lens, encoded) = payload.split_at(new);
                 let mut read = read_items(encoded)?;
@@ -1788,9 +1788,10 @@ theorem {prefix}_laid(): {prefix}_code().laid_out().IsTrue() {{
 
 {lowers}", count = items.len(), layout = super::labels::layout(prefix, &offsets, &cuts),
         lowers = shared::lowering(prefix, &stem, &after, proof_kind)));
-    if scalar {
-        text.insert_str(0, "import bytes_level_widths;\nimport bytes_level_words_lower;\n");
-        text.push_str(&shared::scalar_lowering(prefix, m, spans));
+    if proof_kind != shared::ProofKind::Levels {
+        text.insert_str(0, "import bytes_level_words_lower;\n");
+        if compact { text.insert_str(0, "import bytes_level_widths;\n"); }
+        text.push_str(&shared::scalar_lowering(prefix, m, spans, compact));
     }
     text.push_str(&format!("
 {agreement}
