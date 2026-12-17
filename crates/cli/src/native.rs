@@ -161,6 +161,11 @@ impl NativeWorldCache {
         self.fulls.retain(|s| &s.cache_scope != cache_scope);
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.fulls.clear();
+        self.bases.clear();
+    }
+
     /// Evict older resident snapshots under memory pressure while keeping the
     /// shared base prefixes (`SUPPORT`, `WRITE_ELF_IMPORTS`, `OWNED_IMPORTS`)
     /// hot (or clearing fulls when `aggressive` is set).

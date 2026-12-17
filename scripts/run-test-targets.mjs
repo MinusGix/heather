@@ -1103,6 +1103,9 @@ async function startSuiteDaemon(heather, config, simCpus, onFailure) {
       // Under RLIMIT_AS, retained arenas can leave no space for that stack
       // even with several GiB of RSS headroom. Honor allocator overrides.
       MIMALLOC_ARENA_RESERVE: process.env.MIMALLOC_ARENA_RESERVE ?? "0",
+      // Short-lived decode threads can leave sparse 32 MiB segments
+      // pinned until a pooled worker reclaims them on a cross-thread free.
+      MIMALLOC_ABANDONED_RECLAIM_ON_FREE: process.env.MIMALLOC_ABANDONED_RECLAIM_ON_FREE ?? "1",
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
     stdio: ["ignore", "ignore", "inherit"],

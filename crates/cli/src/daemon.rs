@@ -135,8 +135,16 @@ fn current_vm_stats() -> Option<(u64, u64)> {
     None
 }
 
-fn current_rss_bytes() -> Option<u64> {
-    current_vm_stats().map(|(rss, _)| rss)
+fn address_space_limit(limits: &str) -> Option<u64> {
+    limits.lines().find_map(|line| {
+        line.strip_prefix("Max address space")?.split_whitespace().next()?.parse().ok()
+    })
+}
+
+// Leave room for the next two requests. Sparse allocator segments and
+// reserved stacks count against RLIMIT_AS even at low resident usage.
+fn address_space_pressure(vsz: u64, limit: Option<u64>) -> bool {
+    limit.is_some_and(|bytes| vsz >= bytes / 2)
 }
 
 fn binary_stamp() -> String {
@@ -560,6 +568,7 @@ pub struct ResidentState {
     /// native prefix (`SUPPORT` / `WRITE_ELF_IMPORTS`) across concurrent clients.
     native_base_lock: Mutex<()>,
     last_trim: Mutex<Option<Instant>>,
+    address_limit: Option<u64>,
     started_at: Instant,
     requests: AtomicU64,
     total_hot_hits: AtomicU64,
@@ -597,6 +606,8 @@ impl ResidentState {
             native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
             native_base_lock: Mutex::new(()),
             last_trim: Mutex::new(None),
+            address_limit: std::fs::read_to_string("/proc/self/limits")
+                .ok().and_then(|s| address_space_limit(&s)),
             started_at: Instant::now(),
             requests: AtomicU64::new(0),
             total_hot_hits: AtomicU64::new(0),
@@ -724,22 +735,29 @@ impl ResidentState {
         if soft_rss_bytes == 0 {
             return;
         }
-        let aggressive = {
+        let Some((rss, vsz)) = current_vm_stats() else { return };
+        let pressure = address_space_pressure(vsz, self.address_limit);
+        if !pressure && rss < soft_rss_bytes {
+            return;
+        }
+        {
             let mut last = self.last_trim.lock().unwrap();
-            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-                return;
-            }
-            let Some(rss) = current_rss_bytes() else {
-                return;
-            };
-            if rss < soft_rss_bytes {
+            if !pressure && last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
                 return;
             }
             *last = Some(Instant::now());
-            rss >= soft_rss_bytes.saturating_mul(3) / 2
-        };
+        }
         let saved = self.proof.lock().unwrap().take();
         drop(saved);
+        if pressure {
+            // Drop resident snapshots, including pinned bases. In-flight
+            // readers own their references and disk verdicts stay valid.
+            self.native_worlds.lock().unwrap().clear();
+            self.hot_by_scope.lock().unwrap().clear();
+            self.shared_deltas.trim_to(0);
+            return;
+        }
+        let aggressive = rss >= soft_rss_bytes.saturating_mul(3) / 2;
         self.native_worlds.lock().unwrap().trim_for_memory_pressure(aggressive);
         self.shared_deltas.trim_to(if aggressive { 0 } else { 8 });
         {
@@ -3699,6 +3717,19 @@ Max cpu time              unlimited            unlimited            seconds
 Max address space         34359738368          34359738368          bytes
 ";
         assert!(!parse_tight_rlimits(as_generous_32gib));
+    }
+
+    #[test]
+    fn address_space_pressure_follows_the_soft_limit_even_with_low_rss() {
+        let limit = super::address_space_limit("Max cpu time    unlimited unlimited seconds\n\
+            Max address space   19327352832  unlimited  bytes\n");
+        assert_eq!(limit, Some(18 << 30));
+        assert!(!super::address_space_pressure(8 << 30, limit));
+        assert!(super::address_space_pressure(9 << 30, limit));
+        assert!(super::address_space_pressure(18062 << 20, limit));
+        let unlimited = super::address_space_limit("Max address space  unlimited unlimited bytes");
+        assert!(!super::address_space_pressure(20 << 30, unlimited));
+        assert_eq!(super::address_space_limit(""), None);
     }
 
     #[test]
