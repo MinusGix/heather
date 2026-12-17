@@ -14,18 +14,13 @@
 #
 # --fast replays semantic test images written by other builds of the
 # compiler (HEATHER_SEMANTIC_IMAGES=accept-stale; see tests/support) so a
-# Rust edit does not cold-rebuild every library prefix, and skips the two
-# whole-library acceptance tests that dominate wall
-# time (issues/suite-wall-time-two-tests.md) and the four perturbed-library
-# mutation controls (issues/certgen-harness-cost.md, the 2026-08-12 lever:
-# each control elaborates a `match code` shell, and their whole content is
-# kernel-refusal of mutants — acceptance-class, nothing an inner loop
-# iterates on) and the native x86 certificate gates (crates/cli/tests/native*.rs
-# and their prefix warmup; issues/native-summary-test-cpu-margin.md, ~1200
-# CPU-s that no elaborator edit iterates on) — the inner loop
-# while iterating. The fast lane also disables
-# Cargo's cross-target fail-fast, so a red run shows every failing test
-# binary while the expensive acceptance tests stay skipped.
+# Rust edit does not cold-rebuild every library prefix. Unfiltered, it
+# omits whole-library checks, native certificate builds, large K0 and export
+# sweeps and the benchmark fixture round. It retains library structure,
+# support discovery and refusal tests, and small K0/export examples.
+# A focused --fast command honours the explicitly requested targets.
+# Both forms skip the full IR fixture and slow_acceptance_* tests.
+# --fast disables Cargo's cross-target fail-fast to show all failing binaries.
 # --pr selects the affected tests and replays semantic images
 # other builds of the compiler wrote, like --fast (kernel-rechecked or
 # vouched for by target/decl-cache). It is a round's final verification:
@@ -162,36 +157,12 @@ if [[ "${1:-}" == --fast ]]; then
   # kernel-checks every binding; what this lane does not verify is that the
   # *current* frontend elaborates unchanged library modules identically —
   # the exact policy does, which the master sentinel runs nightly; a round's
-  # final verification is `--pr`, which runs everything this lane skips.
+  # final verification is `--pr` or the exact suite, depending on the edit.
   export HEATHER_SEMANTIC_IMAGES=accept-stale
   echo "fast lane: semantic test images from other builds are replayed (kernel-rechecked, or vouched for by target/decl-cache); the full lane rebuilds them"
-  # By exact test-fn name; `cargo test -- --skip` applies the filter in
-  # every test binary, where these names are unique. If the caller already
-  # passed a `--`, don't add a second one.
-  SKIP=(--skip the_full_ir_library_checks --skip slow_acceptance_
-        # The native x86 certificate gates (crates/cli/tests/native*.rs):
-        # each spawns a whole `compile-x86` and kernel-checks the generated
-        # certificate, which an elaborator or kernel edit's inner loop
-        # cannot iterate on. Acceptance-class; the full lane runs them.
-        --skip source_nested_conditionals_execute
-        --skip a_call_of_a_deciding_function_is_refused
-        --skip programs_with_calls_execute
-        --skip programs_with_loops_execute
-        --skip loop_sources_are_refused
-        --skip compiled_cat_runs_as_cat
-        --skip every_written_program_gets_its_theorem
-        --skip refused_programs_name_their_reason
-        --skip compiled_tr_program_over_io_runs_as_gnu_tr
-        --skip compiled_yes_runs_as_gnu_yes
-        --skip compiled_wc_prints_counts_as_gnu_wc
-        --skip compiled_head_takes_its_count_as_gnu_head
-        --skip compiled_decimals_round_trip_the_widest_words
-        --skip source_to_native_binary
-        --skip utf8_validator_agrees_with_rust --skip utf8_program_exits_as_rust_decides
-        --skip binary_search_agrees_with_partition_point --skip sort_agrees_with_slice_sort
-        --skip recursive_sum_exits_with_its_value_within_the_levels --skip recursive_sum_stops_one_level_short
-        --skip linked_exports_are_what_the_compiler_emits
-        --skip owned_kernels_)
+  # Global libtest filters apply to every binary. The unfiltered runner
+  # chooses acceptance targets by source path, before scheduling them.
+  SKIP=(--skip the_full_ir_library_checks --skip slow_acceptance_)
 elif [[ "${1:-}" == --pr ]]; then
   shift
   TEST_LANE=pr
@@ -558,6 +529,9 @@ if (( $# == 0 )); then
   set +e
   runner_args=(--manifest "$manifest" --timings "target/test-target-timings-${TEST_LANE}.tsv"
                --jobs "${HEATHER_TEST_JOBS:-auto}" --keep-going)
+  if [[ "$TEST_LANE" == fast ]]; then
+    runner_args+=(--fast)
+  fi
   if [[ -n "$PR_BASE" ]]; then
     runner_args+=(--members "$manifest.affected.members" --doc-packages "$manifest.affected.doc")
   fi

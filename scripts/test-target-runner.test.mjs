@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, cgroupWorkingSet, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, cgroupWorkingSet, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, selectSuiteArtifacts, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -22,6 +22,47 @@ test("artifact discovery keeps test-profile executables once", () => {
     package_id: "path+file:///work/crates/kernel-lib#heather-kernel-lib@0.0.1",
     target: { name: "heather_kernel", kind: ["lib"], src_path: "/work/crates/kernel-lib/../kernel/src/lib.rs" } };
   assert.equal(parseArtifacts(JSON.stringify(unit), "/work")[0].label, "heather-kernel (crates/kernel/src/lib.rs)");
+});
+
+test("only the unfiltered fast lane narrows whole acceptance categories and keeps small controls", () => {
+  const labels = [
+    "crates/cli/tests/native.rs",
+    "crates/cli/tests/native_owned.rs",
+    "crates/cli/tests/native_future.rs",
+    "crates/elab/tests/native_future.rs",
+    "crates/cli/tests/library.rs",
+    "heather-cli (crates/cli/src/main.rs)",
+    "crates/cli/tests/perf_heatmap.rs",
+    "crates/core-kernel/tests/library_sweep.rs",
+    "crates/core-kernel/tests/future_sweep.rs",
+    "crates/export/tests/library_sweep.rs",
+    "crates/kernel/tests/eval_bitfold_fuzz.rs",
+    "crates/elab/tests/frontend_bench_smoke.rs",
+  ];
+  const artifacts = labels.map((label) => ({ label }));
+  const fast = selectSuiteArtifacts(artifacts, true);
+  const kept = new Map(fast.map((target) => [target.label, target.args ?? []]));
+  assert.deepEqual([...kept.keys()], labels.filter((label) => ![
+    "crates/cli/tests/native_owned.rs", "crates/cli/tests/native_future.rs", "crates/core-kernel/tests/future_sweep.rs",
+  ].includes(label)));
+  assert.deepEqual(kept.get("crates/cli/tests/native.rs"), ["--exact",
+    "missing_support_library_errors_explicitly", "substituted_support_module_is_refused", "support_dir_flag_and_env_work_out_of_tree"]);
+  assert.deepEqual(kept.get("crates/cli/tests/library.rs"), ["--skip", "every_library_module_checks"]);
+  assert.deepEqual(kept.get("heather-cli (crates/cli/src/main.rs)"), ["--skip", "native::tests::the_bundled_library_checks"]);
+  assert.deepEqual(kept.get("crates/cli/tests/perf_heatmap.rs"), ["--skip", "native_owned_explain_optimizer_pass_impact_and_json"]);
+  assert.deepEqual(kept.get("crates/elab/tests/frontend_bench_smoke.rs"), ["--skip", "every_family_builds_validates_and_runs_one_round"]);
+  assert.deepEqual(kept.get("crates/core-kernel/tests/library_sweep.rs"), ["--exact", "k0_checks_std_list_closure", "k0_checks_semiring_pruned"]);
+  assert.deepEqual(kept.get("crates/export/tests/library_sweep.rs"), ["--exact", "std_list_closure_exports"]);
+  assert.deepEqual(kept.get("crates/kernel/tests/eval_bitfold_fuzz.rs"), []);
+  // A typo in a smoke name can give a successful zero-test run. Check the
+  // actual targets, including on hosts where the native tests are cfg'd out.
+  for (const [label, args] of kept) {
+    if (!args.length) continue;
+    const file = label.startsWith("heather-cli (") ? "crates/cli/src/native.rs" : label;
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    for (const name of args.slice(1)) assert.ok(source.includes(`fn ${name.split("::").at(-1)}(`), `${file} lost ${name}`);
+  }
+  assert.deepEqual(selectSuiteArtifacts(artifacts, false), labels.map((label) => ({ label })));
 });
 
 test("a family binary runs as one shard per member file, labelled as that file", () => {

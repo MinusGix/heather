@@ -97,6 +97,40 @@ export function parseArtifacts(text, root = process.cwd()) {
 
 export const EXCLUSIVE_TARGETS = new Set(["frontend_bench_smoke"]);
 
+// Unfiltered --fast only. Select the native and sweep binaries by source
+// path: new exports, new test names and new files must stay in the acceptance
+// matrix without growing the inner loop. The small mixed targets still test
+// support discovery, refusal, export and strict replay. Other crates can
+// have binaries of exactly the same names.
+const FAST_SMOKES = new Map([
+  ["crates/cli/tests/native.rs", [
+    "missing_support_library_errors_explicitly",
+    "substituted_support_module_is_refused",
+    "support_dir_flag_and_env_work_out_of_tree",
+  ]],
+  ["crates/core-kernel/tests/library_sweep.rs", ["k0_checks_std_list_closure", "k0_checks_semiring_pruned"]],
+  ["crates/export/tests/library_sweep.rs", ["std_list_closure_exports"]],
+]);
+const FAST_SKIP = new Map([
+  ["crates/cli/tests/library.rs", "every_library_module_checks"],
+  ["heather-cli (crates/cli/src/main.rs)", "native::tests::the_bundled_library_checks"],
+  ["crates/cli/tests/perf_heatmap.rs", "native_owned_explain_optimizer_pass_impact_and_json"],
+  ["crates/elab/tests/frontend_bench_smoke.rs", "every_family_builds_validates_and_runs_one_round"],
+]);
+
+export function selectSuiteArtifacts(artifacts, fast) {
+  if (!fast) return artifacts;
+  return artifacts.flatMap((target) => {
+    const smoke = FAST_SMOKES.get(target.label);
+    if (smoke) return [{ ...target, args: ["--exact", ...smoke] }];
+    if (target.label.startsWith("crates/cli/tests/native")
+        || /^crates\/(core-kernel|export)\/tests\/.*_sweep\.rs$/.test(target.label)) return [];
+    const skip = FAST_SKIP.get(target.label);
+    if (skip) return [{ ...target, args: ["--skip", skip] }];
+    return [target];
+  });
+}
+
 // Targets whose run builds a store other targets read, each with the targets
 // that read it. The library gate (crates/cli/tests/library.rs) builds the CLI
 // image store, and native_cat/native_tools/native_utf8's `write-elf` replays its closure
@@ -1186,6 +1220,7 @@ async function main() {
   const keepGoing = keepGoingIndex >= 0;
   if (keepGoing) args.splice(keepGoingIndex, 1);
   const sep = args.indexOf("--");
+  const fast = (sep < 0 ? args : args.slice(0, sep)).includes("--fast");
   const libtestArgs = sep < 0 ? [] : args.slice(sep + 1);
   let meminfo = "";
   try { meminfo = readFileSync("/proc/meminfo", "utf8"); } catch {}
@@ -1194,7 +1229,11 @@ async function main() {
   const history = loadHistory(timingsPath);
   const rssHistory = loadTargetRssHistory(timingsPath);
   const manifestText = readFileSync(manifest, "utf8");
-  const artifacts = parseArtifacts(manifestText);
+  const allArtifacts = parseArtifacts(manifestText);
+  const artifacts = selectSuiteArtifacts(allArtifacts, fast);
+  if (fast) {
+    console.log(`fast lane: omitted ${allArtifacts.length - artifacts.length} acceptance binaries, restricted ${artifacts.filter((a) => a.args).length} mixed binaries (native, library, export and benchmark checks)`);
+  }
   const members = membersPath ? parseMembers(readFileSync(membersPath, "utf8")) : new Map();
   const targets = orderTargets(expandFamilies(artifacts, libtestArgs, members), history);
   // The pr lane's selection may leave a family no member its skips keep.
@@ -1272,7 +1311,9 @@ async function main() {
     ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
     ...(!process.env.HEATHER_LIBRARY_BUILD_JOBS && smallHost ? { HEATHER_LIBRARY_BUILD_JOBS: smallBuildJobs } : {}),
   };
-  const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
+  // The fast lane runs library structure checks only, so no images are
+  // being built and its remaining readers need no readiness probes.
+  const ready = heather && !fast ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
   const sampler = new ProcessSampler({
     cgroupMax,
     cgroupCurrentFn: () => readOwnCgroupValue("memory.current"),

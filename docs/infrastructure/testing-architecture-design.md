@@ -346,6 +346,20 @@ nightly sentinel runs the plain reference path and compares, so a divergence
 names the optimisation that lied. Heather-in-Heather later promotes an
 optimisation from "checked nightly" to "proven".
 
+- **`scripts/test --fast`** is the local edit loop. Unfiltered, the runner
+  selects native integration tests and K0/export sweeps by source path.
+  New `crates/cli/tests/native*.rs` and `crates/{core-kernel,export}/tests/*_sweep.rs`
+  tests enter the acceptance suite automatically. Fast keeps three checks of
+  native support discovery and refusal, two small K0 replays and a list
+  export. It also keeps library structure checks, benchmark inventory and
+  kernel differential tests. It omits the library acceptance and bundled
+  native library checks, native certificate builds and optimizer explanation,
+  and the benchmark fixture round. The runner reports how many binaries were
+  omitted or restricted. The workspace build still compiles those targets.
+  To run an acceptance target with cross-build imports, name it directly, e.g.
+  `scripts/test --fast -p heather-cli --test native_owned`. Both forms retain
+  the global skips for `the_full_ir_library_checks` and `slow_acceptance_*`.
+  Use the plain suite for exact imports and all acceptance checks.
 - **`scripts/test --pr`** is a round's final check: every test, with
   semantic images other builds wrote replayed (kernel-rechecked, or vouched
   for by the verdict store), so an elab edit no longer re-elaborates every
