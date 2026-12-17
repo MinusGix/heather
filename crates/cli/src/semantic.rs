@@ -7455,6 +7455,35 @@ struct CyclicDemandOptions {
     prime_proofs: bool,
 }
 
+/// A reference like `m::f::schema` can require a generator in an import.
+/// Demand replay must rerun that generator from the start on every missing
+/// dependency. With a clean upstream graph, prefer the ordinary SCC checker
+/// which can replay the complete, validated generating module instead.
+/// This is a scheduling hint only. Both routes resolve names independently.
+fn uses_generated_member<'a>(src: &str, imports: impl Iterator<Item = &'a Module>) -> bool {
+    use heather_syntax::lexer::{lex, TokKind};
+    if src.matches("::").nth(1).is_none() { return false; }
+    let Ok(tokens) = lex(src) else { return false };
+    let stems: BTreeSet<_> = tokens.iter().filter_map(|tok| {
+        let TokKind::Ident(name) = &tok.kind else { return None };
+        let (stem, _) = name.rsplit_once("::")?;
+        stem.rsplit_once("::")
+    }).collect();
+    if stems.is_empty() { return false; }
+    imports.into_iter().any(|m| {
+        let name = heather_elab::surface_module_name(&m.name);
+        if !stems.iter().any(|&(owner, _)| owner == name) { return false; }
+        heather_syntax::parse_file(&m.src).is_ok_and(|file| file.items.iter().any(|item| {
+            let stem = match item {
+                heather_syntax::Item::Prefixed(p) => &p.decl.name,
+                heather_syntax::Item::PrefixedRecord(p) => &p.record.name,
+                _ => return false,
+            };
+            stems.contains(&(name.as_str(), stem.as_str()))
+        }))
+    })
+}
+
 fn cyclic_demand_options(src: &str) -> Option<CyclicDemandOptions> {
     use heather_syntax::Item;
     // `generate` items rely on the `tactic` protocol being registered via
@@ -7558,6 +7587,14 @@ pub fn plan_cyclic_demand_replay(
         review,
         meaning_check,
     );
+
+    if let [target] = target_indices
+        && !heather_cache::decl_cache::DeclRecordCache::new(cache_dir).exact_path(exact_key).is_file()
+        && uses_generated_member(&cyclic.graph.modules[*target].src,
+            cyclic.graph.imports[*target].iter().map(|&i| &cyclic.graph.modules[i]))
+    {
+        return None;
+    }
 
     let ordered_mods: Vec<Module> = ordered_indices
         .iter()
@@ -8536,6 +8573,17 @@ pub fn run_cyclic_sccs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_members_of_imported_generators_prefer_whole_module_replay() {
+        let m = Module { name: "lib".into(), path: "lib.hthr".into(),
+            src: "runtime fn f(n: Nat) -> Nat { n } fn g() -> Nat { 0 }".into() };
+        let generated = |src| uses_generated_member(src, std::iter::once(&m));
+        assert!(generated("fn a() -> Nat { lib::f::code }"));
+        assert!(!generated("fn a() -> Nat { lib::g::code }"));
+        assert!(!generated("fn a() -> Nat { other::f::code }"));
+        assert!(!generated("fn a() -> Nat { lib::f(1) } // lib::f::code"));
+    }
 
     #[test]
     fn measured_generators_load_their_unfolding_companions_together() {
