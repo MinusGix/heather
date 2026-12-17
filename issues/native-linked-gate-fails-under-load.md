@@ -4,7 +4,7 @@ status: open
 labels: [native,testing]
 area: infrastructure
 created: 2026-11-26
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 `crates/cli/tests/native_linked.rs`'s `linked_exports_are_what_the_compiler_emits` has failed under a full `scripts/test --pr` run three times on branch `claude/ownership-checker-sound` (eighth, ninth and tenth sessions) and passed when rerun alone.
@@ -49,3 +49,4 @@ Not a nondeterminism in the compiler: nothing was emitted that differed from the
   passed both tests under the same limit in 185 seconds. Smaller allocator
   reservations are worth testing on the runner before raising any limits.
   This observation does not explain earlier signal 9 exits.
+- 2026-12-17: At 8a803fe10 a standalone release build of `cutsat_solve` without a cached certificate failed in `heather_owned_probe::oc_bundle` even with `HEATHER_NO_DAEMON=1 HEATHER_KERNEL_WORKERS=1 MIMALLOC_ARENA_RESERVE=65536`. With `--limits dev,cpu=900,memory=6G` the allocator requested 768 MiB at 5.3 GiB of address space. Master 505db5463 had also failed in this probe at 6 GiB, requesting 1.5 GiB with the default allocator settings. Raising only the release run's memory limit to 10 GiB produced a kernel-checked certificate and byte-identical assembly. Repeating it at 6 GiB with the same cache then passed. Reproduce with a fresh cache directory when testing allocator changes. A warm linked check can miss this peak.
