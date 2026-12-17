@@ -86,8 +86,8 @@ that they match hardware. This issue owns using them.
   emitted bytes to the executor's equation is a `refl` or a two-line
   congruence proof over variables, and costs milliseconds. What is not
   free is the normal form of a post-state, which carries the model's
-  operand-size masks, and two gaps in `bv_decide`
-  ([[bv-decide-generated-isa-terms]]).
+  operand-size masks. The two gaps in `bv_decide` that section ran into
+  are closed ([[bv-decide-generated-isa-terms]]).
 - Direction. Minus (2026-12-17) asked what going further than item 3 would
   take: state the compiler directly over the generated instruction type and
   step, and delete the hand-written model, instead of keeping it as the
@@ -252,8 +252,9 @@ in `isa/` and not under `lib/`.
 Not in the slice, in the order they come up:
 
 1. Immediate forms (`add r/m64, imm8/imm32`): the decode `refl` is there
-   (item 2); the immediate's round trip waits on
-   [[bv-decide-generated-isa-terms]].
+   (item 2), and the immediate's round trip is a `bv_decide` goal on the
+   generated terms as they are since [[bv-decide-generated-isa-terms]]
+   closed. Still to write as an encoder and its theorem.
 2. Memory operands and the stack: laws for `get_byte`/`put_byte` beside
    `X86RegLaws`, residency surviving a write elsewhere, and the instance
    the program logic's memory gives.
@@ -303,3 +304,4 @@ loading) is not in Sequent's models.
   Two things differ from the scratch chain of the section above. A register-register form needs four `refl`s per opcode, not sixteen: only the REX extension bits must be literal, the ModRM fields can stay Boolean variables. And `x86_step_decoded` no longer restates the step's body: `simp_only(sq_step_with, count, decoded)` rewrites the model's own definition, at seconds where the restated form cost milliseconds, in exchange for nothing to re-copy when upstream rewords the step.
 
   Open after it: the list at the end of the slice's section. Nothing in `lib/` uses the layer, and no `scripts/test` lane checks it. `--timings` gave no rows for the two `Exists`-stating client theorems ([[timings-rows-missing-for-exists-theorems]]), so their cost is not among the figures.
+- 2026-12-17: The two `bv_decide` gaps named in "The lemma chain, measured" (items 3 and the masks) are fixed ([[bv-decide-generated-isa-terms]]): `sq_imm_value(1, sq_le_word([imm])) = imm.sign_extend(56)` and the imm32 form over four bytes now check by `bv_decide()` against the generated terms as they are (`widen_bits`, `sresize`), and `((a & m) + (b & m)) & m = a + b` at 64 bits closes in the normalizer without the solver. A 32-bit mask (`x.band(sq_size_mask(SqS32))`) still goes to the solver; it checks, but is not yet normalized to a truncation and zero extension.

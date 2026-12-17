@@ -1,6 +1,6 @@
 ---
 title: bv_decide over generated ISA terms: read resize/sresize/widen_bits, drop a full mask
-status: open
+status: closed
 labels: [bitvec,solver,tactics,feature,x86]
 area: tactics
 created: 2026-12-17
@@ -61,3 +61,14 @@ A mask narrower than the word (`& 0xFFFFFFFF` at 64 bits) is the 32-bit
 case of the same rules and wants to become `truncate` then `zero_extend`,
 so that a 32-bit rule states what the instruction does to the low half
 and that it clears the high half.
+
+## Log
+
+- 2026-12-17: Both parts implemented, in `lib/std/tactic/bv_decide.hthr` and `lib/std/tactic/bv_normalize.hthr`.
+
+  1. The reader reads `widen_bits(w, n, x, s)`, `x.resize(w)` and `x.sresize(w)` at numeral widths as nodes it already had: no wider than `n`, the slice `BFrom(x, n, 0)` whatever `s` is (a truncation, or the identity); wider, the same slice when `s` is `False` (zero extension) or `BSext(x, n)` when `s` is `x`'s sign bit (`sresize`). No new reflected node and no rewriting step: like `truncate` and `zero_extend`, each meets the call under conversion at the read-back. `resize`/`sresize` are read directly, not unfolded, so the opaque first reading does not take them as atoms. Refused with a reason: a widening filled with any other Boolean (`a widening whose new bits are neither False nor the word's sign bit`), and a width that is not a numeral.
+  2. `BVExpr::norm` takes the width it is read at (a slice's operand at its own), so `AC::is_unit` can see that `2^n - 1` is all ones at width `n`: `x & ones` is dropped (`AC::is_unit_ok`), and `x & 0` takes the chain to `0` (`AC::and_merge`, `AC::and_zero_absorbs`); `x | 0` and `x bxor 0` were already units. The all-ones test reads written-out numerals at 8/16/32/64 bits (`AC::ones_at`, proved equal to `2^n - 1`): computing the power at every test cost up to ~12% more kernel steps on mask-heavy claims, since the clauses are recomputed for each refutation piece.
+
+  Verified with the main checkout's binary (no Rust built, `scripts/test` not run): `lib/_tests/std/tactic/bv_decide_tests.hthr` (new claims for every shape, the imm8 decode in the reader's words, two refusals, `unmask`), `bv_normalize_tests.hthr` (mask rules by `refl`, at 4, 8, 16 and 64 bits). The acceptance probes over `x86isa` all check: `imm8_value` and `imm32_value` (were refused), `unmask` (was ~35M kernel steps on its own, now ~30k, closed by the normalizer), `x.band(sq_size_mask(SqS64)) = x`, and `x.band(sq_size_mask(SqS32)) = x.truncate(32, 32).zero_extend(32)` (through the solver). Every library and example file that uses `bv_decide` checks with the same verdict as before; per-declaration kernel steps of the existing `bv_decide_tests` claims moved by under 3% except one refutation test (+6%).
+
+  Not done: the stretch, a mask narrower than the word (`x & 0xFFFFFFFF` at 64 bits) normalized to truncate-then-zero-extend; such a mask still goes to the solver (cheaply; the SqS32 probe checks). A general Boolean fill bit for a widening is not read either.

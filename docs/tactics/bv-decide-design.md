@@ -85,6 +85,23 @@ time like `half` that the kernel runs on a numeral in a few steps (it was
 `n - 2·⌊n/2⌋`, a halving, a product and a difference); that took between a
 tenth and a third off each proof check in the probes.
 
+An expression is normalized at the width it is read at
+(`BVExpr::norm(e, n)`; a slice's operand at its own), since a constant is
+a residue: `255` is all ones at eight bits and a low mask at sixteen. So
+a mask of all ones at the chain's width is `&`'s unit and is dropped
+(`AC::is_unit`, by `low_mask_eq_ofNat`), and `x & 0` takes the whole chain
+to `0` (`AC::and_merge`: the zero sorts first among the constants, the
+`x | 0` and `x bxor 0` units were already dropped). The all-ones test
+compares with a written-out numeral at 8, 16, 32 and 64 bits
+(`AC::ones_at`) rather than computing `2^n`: the normalization runs again
+wherever the clauses are computed, once per piece of a refutation, and a
+power at every test showed in the step counts of mask-heavy claims. A
+64-bit operation
+under the generated ISA models' operand-size mask, `((a & m) + (b & m)) &
+m` with `m = 2^64 - 1`, is then `a + b` before any gate is built. A low
+mask narrower than the word (`x & 0xFFFFFFFF` at 64 bits) is left to the
+solver.
+
 A rule is a case of `AC::merge` (with its equation in `AC::merge_ok`) or of
 `BVExpr::norm` (with its case in `BVExpr::norm_eval`).
 
@@ -158,7 +175,15 @@ slow).
 
 Words: `+ - *`, negation, `& | bxor`, `complement`, `<< >>` by a numeral,
 numerals, `zero_extend`, `truncate`, `take_low`, `drop_low`,
-`sign_extend`, `concat`, `tail_bits`. Booleans: `&& || !`, `xor`, `bool_eq`, `eq_bit`,
+`sign_extend`, `concat`, `tail_bits`, and changes of width at numeral
+widths: `widen_bits(w, n, x, s)` (the generated ISA models' `w2w`), and
+`resize` and `sresize` (`sw2sw`), which are it with `s` `False` and the
+sign bit. No wider than `n`, it is a slice (`BFrom`), whatever `s` is;
+wider, a slice again when `s` is `False` (a zero extension) or a sign
+extension (`BSext`) when `s` is `x`'s sign bit; another `s` is refused.
+Nothing new is trusted or proved: each meets the call it was read from
+under conversion at numeral widths, as `truncate` and `zero_extend` do.
+Booleans: `&& || !`, `xor`, `bool_eq`, `eq_bit`,
 `unsigned_lt_bit` and `borrow_sub_bit` (the same bit, CMP's CF),
 `signed_lt_bit`, `bit_at` at a numeral, `head_bit`.
 Atoms are locals, and a word-valued call that takes an argument the
