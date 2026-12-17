@@ -165,24 +165,32 @@ theorem put_matches(live: Live, p: Port, checked: p.packable(live) = True, a: Lo
 
 fn canonical_config(c: Config) → Type { Canonical(c.locals) }
 
-// Only Compute can install a width-dependent result. For the other
-// instructions projection to a scalar file is lossless.
-theorem Instr::memory_keeps(self i: Instr, blocks: Blocks, c: Config, h: Canonical(c.locals)):
-    match i { Compute(_) => True, _ => Keeps(canonical_config, i.step(blocks, c)) } {
+// Both scalar layouts reuse the same memory semantics. A successful
+// step either leaves words alone or binds one freshly loaded word.
+theorem Instr::memory_writes(self i: Instr, blocks: Blocks, c: Config, p: Option<Nat> → Locals → Type,
+    same: (refs: Nat → Option<Loc>) → p(None, Locals(c.locals.words, refs)),
+    put: (id: Nat) → (x: BitVec(64)) → p(Some(id), c.locals.set_word(id, word_value(x)))):
+    match i { Compute(_) => True, _ => Keeps(λ d => p(i.memory_word(), d.locals), i.step(blocks, c)) } {
     match i {
         Compute(_) => trivial,
-        Load(bytes, out, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.load(loc, bytes), λ x => canonical_put(c.locals, h, out, x))),
-        Store(bytes, place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(id)))), λ _ => h)),
-        LoadRef(_, place) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.memory.load_ref(loc), λ _ => h)),
-        StoreRef(place, id) => keeps_then(canonical_config, c.locals.refs(place), λ loc => keeps_then(canonical_config, c.locals.refs(id), λ target =>
-                keeps_then(canonical_config, c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => h))),
-        Offset(_, place, _) => keeps_then(canonical_config, c.locals.refs(place), λ _ => h),
-        Copy(target, source, length) => keeps_then(canonical_config, c.locals.refs(target), λ to => keeps_then(canonical_config, c.locals.refs(source), λ from =>
-                keeps_then(canonical_config, c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()), λ _ => h))),
-        Alloc(_, _, _) => h,
+        Load(bytes, out, place) => keeps_then(λ d => p(Some(out), d.locals), c.locals.refs(place), λ loc =>
+                keeps_then(λ d => p(Some(out), d.locals), c.memory.load(loc, bytes), λ x => put(out, x))),
+        Store(bytes, place, id) => keeps_then(λ d => p(None, d.locals), c.locals.refs(place), λ loc =>
+                keeps_then(λ d => p(None, d.locals), c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.word(id)))), λ _ => same(c.locals.refs))),
+        LoadRef(id, place) => keeps_then(λ d => p(None, d.locals), c.locals.refs(place), λ loc => keeps_then(λ d => p(None, d.locals), c.memory.load_ref(loc), λ target => same(c.locals.set_ref(id, target).refs))),
+        StoreRef(place, id) => keeps_then(λ d => p(None, d.locals), c.locals.refs(place), λ loc => keeps_then(λ d => p(None, d.locals), c.locals.refs(id), λ target =>
+                keeps_then(λ d => p(None, d.locals), c.memory.put(blocks.written, loc, Piece::reference(target)), λ _ => same(c.locals.refs)))),
+        Offset(id, place, amount) => keeps_then(λ d => p(None, d.locals), c.locals.refs(place), λ loc =>
+            same(c.locals.set_ref(id, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())).refs)),
+        Copy(target, source, length) => keeps_then(λ d => p(None, d.locals), c.locals.refs(target), λ to => keeps_then(λ d => p(None, d.locals), c.locals.refs(source), λ from =>
+                keeps_then(λ d => p(None, d.locals), c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()), λ _ => same(c.locals.refs)))),
+        Alloc(id, _, _) => same(c.locals.set_ref(id, Loc(c.memory.blocks.len(), 0)).refs),
     }
+}
+
+theorem Instr::memory_keeps(self i: Instr, blocks: Blocks, c: Config, h: Canonical(c.locals)):
+    match i { Compute(_) => True, _ => Keeps(canonical_config, i.step(blocks, c)) } {
+    i.memory_writes(blocks, c, λ _ l => Canonical(l), λ _ => h, canonical_put(c.locals, h))
 }
 
 theorem step_matches(i: Instr, live: Live, blocks: Blocks, a: Config, b: WordConfig, agree: ConfigAgree(live, a, b.views()),
@@ -239,33 +247,42 @@ theorem instrs_match(live: Live, blocks: Blocks, xs: List<Instr>): can_pack_inst
 
 // Syscalls write a count or errno at 64 bits. Both success and failure
 // preserve canonical words, even when the output aliases an argument.
-fn Kept(r: Ran<Config>) → Type { match r { Done(c) => canonical_config(c), _ => True } }
+fn on_locals(p: Locals → Type, r: Ran<Config>) → Type { match r { Done(c) => p(c.locals), _ => True } }
 
-theorem kept_of<A>(o: Option<A>, io: Io, {k: A → Ran<Config>}, each: (x: A) → Kept(k(x))): Kept(Ran::of(o, io).then(k)) {
+fn Kept(r: Ran<Config>) → Type { on_locals(Canonical, r) }
+
+theorem kept_of<A>(p: Locals → Type, o: Option<A>, io: Io, {k: A → Ran<Config>}, each: (x: A) → on_locals(p, k(x))):
+    on_locals(p, Ran::of(o, io).then(k)) {
     match o { None => trivial, Some(x) => each(x) }
 }
 
-theorem sys_kept(call: SysCall, blocks: Blocks, c: Config, h: Canonical(c.locals)): Kept(call.run(blocks, c)) {
+theorem sys_writes(call: SysCall, blocks: Blocks, c: Config, p: Locals → Type,
+    put: (x: BitVec(64)) → p(c.locals.set_word(call.result(), word_value(x)))):
+    on_locals(p, call.run(blocks, c)) {
     match call {
-        Read(fd, buf, len, result) => kept_of(c.locals.refs(buf), c.io, λ loc => {
+        Read(fd, buf, len, _) => kept_of(p, c.locals.refs(buf), c.io, λ loc => {
             let n = c.locals.word(len).toNat();
             match c.memory.open(blocks, loc, n) {
                 False => trivial,
                 True => match c.io.world(c.io.past, ReadCmd(c.locals.word(fd), n)) {
-                    ReadBytes(bytes) => kept_of(c.memory.put(blocks.written, loc, Piece::plain(bytes.take(n))), c.io,
-                        λ _ => canonical_put(c.locals, h, result, count_word(bytes.take(n).len()))),
-                    ReadFailed(errno) => kept_of(c.memory.put(blocks.written, loc, Piece::undefined(n)), c.io,
-                        λ _ => canonical_put(c.locals, h, result, errno_word(errno))),
+                    ReadBytes(bytes) => kept_of(p, c.memory.put(blocks.written, loc, Piece::plain(bytes.take(n))), c.io,
+                        λ _ => put(count_word(bytes.take(n).len()))),
+                    ReadFailed(errno) => kept_of(p, c.memory.put(blocks.written, loc, Piece::undefined(n)), c.io,
+                        λ _ => put(errno_word(errno))),
                 },
             }
         }),
-        Write(fd, buf, len, result) => kept_of(c.locals.refs(buf), c.io, λ loc =>
-            kept_of(c.memory.read_bytes(loc, c.locals.word(len).toNat()), c.io, λ bytes =>
+        Write(fd, buf, len, _) => kept_of(p, c.locals.refs(buf), c.io, λ loc =>
+            kept_of(p, c.memory.read_bytes(loc, c.locals.word(len).toNat()), c.io, λ bytes =>
                 match c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)) {
-                    Wrote(n) => canonical_put(c.locals, h, result, count_word(n)),
-                    WriteFailed(errno) => canonical_put(c.locals, h, result, errno_word(errno)),
+                    Wrote(n) => put(count_word(n)),
+                    WriteFailed(errno) => put(errno_word(errno)),
                 })),
     }
+}
+
+theorem sys_kept(call: SysCall, blocks: Blocks, c: Config, h: Canonical(c.locals)): Kept(call.run(blocks, c)) {
+    sys_writes(call, blocks, c, Canonical, canonical_put(c.locals, h, call.result()))
 }
 
 theorem sys_matches(live: Live, a, b: Ran<Config>, h: RanRelated(config_agree(live), a, b), kept: Kept(b)):

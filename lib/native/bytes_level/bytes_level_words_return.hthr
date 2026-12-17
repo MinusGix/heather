@@ -5,23 +5,18 @@ export import bytes_level_native_frame;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_scope;
-import bytes_level_routines;
-import bytes_level_placed;
+import bytes_level_emission;
 import bytes_level_widths;
 import bytes_level_words;
 import bytes_level_words_body;
 import bytes_level_words_stop;
 import bytes_memory;
-import function_ir_lower;
-import function_ir_lower_calls;
-import x86_64_asm;
 import x86_64_asm_runs;
 import x86_64_stack;
 import x86_64_stack_runs;
 import x86_64_call_contract;
 import x86_64_memory_contract;
 import linux_world;
-import bitvec;
 import bool;
 import list;
 import logic;
@@ -72,13 +67,13 @@ theorem NativeProgram::word_effects(self q: NativeProgram, blocks: Blocks, spans
 }
 
 theorem NativeProgram::word_returns<M>(self q: NativeProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, floored: Bool, room: Nat → Nat → Nat,
-    top: Nat, blocks: Blocks, valid: q.program.valid() = True, quiet: q.program.allocates() = False,
-    scoped: Scoped::all(q.program.routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, None, floored,
+    spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>, floored: Bool, room: Nat → Nat → Nat,
+    top: Nat, blocks: Blocks, valid: q.program.valid() = True, alloc: Bool, subs: q.program.allocates() = True → alloc = True,
+    scoped: Scoped::all(q.program.routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, arena, floored,
         room, top, blocks, q.program.routines), fuel: Nat):
     (cap: Nat) → CalleesReturn<M>(site, stack, spans, rooms, floored, top, q.program.routines.len(),
-        peak_answers(spans, False, q.calls(blocks, fuel), q.peaks(blocks, fuel), cap + 1),
-        spends_at<M>(site, stack, None, λ h => room(h, cap))) {
+        peak_answers(spans, alloc, q.calls(blocks, fuel), q.peaks(blocks, fuel), cap + 1),
+        spends_at<M>(site, stack, arena, λ h => room(h, cap))) {
     let rs = q.program.routines;
     match fuel {
         Zero => λ cap f below args heap io a answered => absurd(trans(sym(q.zero(blocks, f, args, heap, io)), answered.left)),
@@ -91,14 +86,14 @@ theorem NativeProgram::word_returns<M>(self q: NativeProgram, site: Site<M>, sta
             let effects = q.word_effects(blocks, spans, valid, scoped, n);
             let peaks = q.peaks(blocks, n);
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, rs.len(),
-                peak_answers(spans, False, calls, peaks, c), spends_at<M>(site, stack, None, rooms_below(room, c))) {
+                peak_answers(spans, alloc, calls, peaks, c), spends_at<M>(site, stack, arena, rooms_below(room, c))) {
                 Zero => λ g _ xs h w a done => false_elim(Nat::not_succ_le_zero(peaks(g, xs, h, w), done.right.left)),
-                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, scoped, ready, n, k),
+                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, valid, alloc, subs, scoped, ready, n, k),
             });
-            ready(f, r, nth).left(calls, peaks, cap, False, callees,
+            ready(f, r, nth).left(calls, peaks, cap, alloc, callees,
                 λ g xs h w ans done => effects(g, xs, h, w, ans, done).right, args, heap, io, a,
                 λ sigs used checked scope => r.native_return(blocks, calls, n, sigs, spans, args, heap, io, a, used, checked, scope,
-                    q.frame(r), fits, effects, False, λ h => absurd(trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h))),
+                    q.frame(r), fits, effects, alloc, λ h => subs(routines_allocate_nth(rs, f, r, nth, h)),
                     peaks, cap, called.proof.right, q.word_called_depth(blocks, n, f, args, heap, io, r, nth, cap, answered.right.left)).right(answered.right.right), i)
         },
     }
@@ -169,7 +164,7 @@ theorem NativeProgram::word_stops<M>(self q: NativeProgram, site: Site<M>, stack
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, rs.len(),
                 peak_answers(spans, False, calls, peaks, c), spends_at<M>(site, stack, None, rooms_below(room, c))) {
                 Zero => λ g _ xs h w a done => false_elim(Nat::not_succ_le_zero(peaks(g, xs, h, w), done.right.left)),
-                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, scoped, ready, n, k),
+                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, valid, False, λ e => trans(sym(quiet), e), scoped, ready, n, k),
             });
             let stops = (match cap as λ c => CalleesStop<M>(x, site, stack, spans, rooms, floored, top, rs.len(),
                 peak_stops(x, calls, peaks, c), x.least(n.pred()), spends_at<M>(site, stack, None, rooms_below(room, c))) {
@@ -199,33 +194,9 @@ theorem NativeProgram::ready_word_tracks<M>(self q: NativeProgram, site: Site<M>
     tracks_of_callees<M>(site, stack, spans, rooms, floored, room, top, blocks, rs.len(),
         λ n => q.calls(blocks, n), λ n => q.peaks(blocks, n), λ loan lent n cap => {
             let all = at(loan, lent);
-            ⟨q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, all.left, all.right, n, cap),
+            ⟨q.word_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, valid, False, λ e => trans(sym(quiet), e), all.left, all.right, n, cap),
              λ x => q.word_stops<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, all.left, all.right, x, n, cap)⟩
         })
-}
-
-// No peak calculation is needed for a placed program. The caller's
-// advertised room discharges the only possible stack escape.
-fn NativeProgram::PlacedAt<M>(self q: NativeProgram, site: Site<M>, rooms: Nat → Nat, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks) → Type {
-    site.Entering(stack, spans, top, blocks.Lent(spans), False, q.program.routines.len(), λ f args heap io s i ret =>
-        (n: Nat) → rooms(f) <= i → io.Answerable() →
-        site.Tracked(stack, spans, s, i, ret, io, n, q.calls(blocks, n, f, args, heap, io), λ (_: Running<M, Io>) => False))
-}
-
-theorem NativeProgram::placed_word_tracks<M>(self q: NativeProgram, ps: List<Place>, site: Site<M>, rooms: Nat → Nat,
-    placed: q.program.Placed(ps, site.program, rooms), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
-    q.PlacedAt(site, rooms, stack, top, spans, blocks) {
-    let rs = q.program.routines;
-    let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
-    let tracks = q.ready_word_tracks<M>(site, stack, spans, [], rooms, 0, False, constant_rooms(rooms), top, blocks,
-        placed.left, placed.right.left, λ loan lent => {
-            let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(rs), rs.len(),
-                rs, Start, 0, ps, rs.len(), placed.left, placed.right.right.right);
-            ⟨all.right.left, λ g r nth => all.right.right(g, r, nth, g, { omega })⟩
-        });
-    site.tracks_at(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
-        λ n => q.peaks(blocks, n), rs.len(), λ n => q.calls(blocks, n), λ f _ => rooms(f).le_refl(), tracks)
 }
 
 theorem WordProgram::word_effects(self q: WordProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,

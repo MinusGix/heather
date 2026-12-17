@@ -5,12 +5,11 @@ import bytes_level_from_function_ir_read;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir_export;
-import bytes_level_placed;
+import bytes_level_words_lower;
 import bytes_level_from_function_ir_sound;
 import bytes_level;
 import bytes_memory;
 import function_ir;
-import function_ir_lower;
 import function_ir_state;
 import function_ir_run;
 import function_ir_correct;
@@ -38,7 +37,7 @@ fn WriteComplete(p: Program, entry, n: Nat, marks: List<Bool>, now: Buffers(), w
 // particular, the final bytes are the executable writer's, at every
 // buffer index, and every buffer keeps its original length.
 theorem placed_write_computes<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
-    checked: program_fits(functions, program_counts(functions)) = True, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+    checked: program_fits(functions, program_counts(functions)) = True, code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms),
     machine: Machine<M>, top: Nat, addresses: List<u64>, now: Buffers(), marks: List<Bool>,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::writing(program_counts(functions), addresses, now, marks).spans()),
     entry: Nat, below: entry < functions.len(), present: entry + 1 <= p.routines.len(),
@@ -49,7 +48,7 @@ theorem placed_write_computes<M>(functions: List<Function>, p: Program, translat
     let lending = Lending::writing(program_counts(functions), addresses, now, marks);
     let args = borrowed_values(lent_count(program_counts(functions), entry), 0, ws);
     let blocks = Blocks(λ b => marked(marks, b));
-    placed_span_computes<M>(p, ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, after, λ io inputs => {
+    placed_span_computes<M>(p, code, rooms, tracked, machine, top, lending, loan, entry, present, ws, result, after, λ io inputs => {
         let done = completed(io, λ b _ => { let same: (lending.spans().size(b) = Heap::of(now).bytes(b).len()) = refl; omega(loan.canonical(b), same) }, inputs);
         let fuel = done.witness;
         let word = done.proof.witness;
@@ -69,7 +68,7 @@ theorem placed_write_computes<M>(functions: List<Function>, p: Program, translat
 // Keep the staged borrow-count table in the public contract and
 // transport its checked equality once for a large multi-row program.
 theorem placed_write_counts<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
-    checked: program_fits(functions, program_counts(functions)) = True, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+    checked: program_fits(functions, program_counts(functions)) = True, code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms),
     machine: Machine<M>, top: Nat, addresses: List<u64>, now: Buffers(), marks: List<Bool>,
     counts: List<Nat>, same: program_counts(functions) = counts,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::writing(counts, addresses, now, marks).spans()),
@@ -85,7 +84,7 @@ theorem placed_write_counts<M>(functions: List<Function>, p: Program, translated
             code.ComputesOver(machine, top, loaned, entry, rooms(entry), ws, now, Ending(result, after))
     };
     let begin: goal(program_counts(functions)) = λ held done =>
-        placed_write_computes<M>(functions, p, translated, checked, ps, code, rooms, placed, machine, top, addresses, now,
+        placed_write_computes<M>(functions, p, translated, checked, code, rooms, tracked, machine, top, addresses, now,
             marks, held, entry, below, present, ws, result, after, agrees, done);
     let ret = rewrite(same, in := begin);
     ret(loan, λ io => rewrite(arity, completed(io)))

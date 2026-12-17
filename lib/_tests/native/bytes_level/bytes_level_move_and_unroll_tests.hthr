@@ -9,6 +9,7 @@ import bytes_level_move;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
 import bytes_level_licm;
+import bytes_level_agree::{Live};
 import bytes_level_unroll;
 import bytes_level_plan;
 import function_ir;
@@ -663,3 +664,12 @@ theorem alpha_shared_loop_dedups_tail():
     }) = True {
     refl
 }
+
+// Both the exit read and its producer's input must survive a large
+// local id in the loop pass's incremental width index.
+fn far_pass() → Body {
+    Seq(Leaf([Compute(Resize(8, 64, 18446744073709551615, 18446744073709551616))]), Leave([wp(18446744073709551615)]))
+}
+
+theorem far_pass_root(): inner_live(far_pass()).has(64, 18446744073709551615) = True { refl }
+theorem far_pass_operand(): inner_live(far_pass()).has(8, 18446744073709551616) = True { refl }
