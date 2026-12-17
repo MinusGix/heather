@@ -1106,6 +1106,12 @@ and [the two insertion prefixes](../../lib/_tests/std/data/swiss_contract_tests.
 They reject a gap at an endpoint, sortedness of another list and a
 missing no-EMPTY history.
 
+To check [edits to the binary search proof](../../perf/README.md#editing-a-library-proof),
+run `scripts/bench-modules --real search --resident --check`. The first
+repeat uses a partial import, which must still make the induction
+principle available. The next two edits supply the inferred laws
+explicitly. The test then repeats, breaks, repairs and undoes the edit.
+
 ### Cost of the complete proofs
 
 The three bodies went from 93 lines to 3. The exhaustion lemmas, read
@@ -1114,10 +1120,10 @@ for a net saving of 57 lines in the two collection modules.
 
 | Declaration | Body lines | Host requests | Restores | Kernel evaluation steps |
 |---|---:|---:|---:|---:|
-| `swiss_find_slot_run_spec` | 32 → 1 | 372 → 1,025 | 7 → 29 | 106,656 → 479,780 |
-| `swiss_probe_insert_run_spec` | 34 → 1 | 381 → 1,362 | 7 → 45 | 137,526 → 689,507 |
+| `swiss_find_slot_run_spec` | 32 → 1 | 372 → 1,001 | 7 → 29 | 106,656 → 348,907 |
+| `swiss_probe_insert_run_spec` | 34 → 1 | 381 → 1,310 | 7 → 41 | 137,526 → 426,300 |
 | `bsearch_fuel_spec` | 27 → 1 | 20,548 → 580 | 2,078 → 6 | 210,833 → 523,267 |
-| **Total** | **93 → 3** | **21,301 → 2,967** | **2,092 → 80** | **455,015 → 1,692,554** |
+| **Total** | **93 → 3** | **21,301 → 2,891** | **2,092 → 76** | **455,015 → 1,298,474** |
 
 All six checks recorded zero `Cases` or `Branches` requests. The
 functional induction principle already supplies the paths. The two
@@ -1127,9 +1133,21 @@ proofs supplied by hand. In binary search, the old exit proofs invoked
 exit fields from the two exclusions and the bounds. It also constructs
 and checks a functional induction proof. Across the three declarations,
 host requests fell 86% and kernel evaluation steps grew by a factor of
-3.7. The six new supporting declarations add 86,902 evaluation steps
-and zero tactic requests. The two counters measure different work.
-Neither is a timing comparison.
+2.85. The six new supporting declarations add 86,902 evaluation steps
+and zero tactic requests.
+
+Checking the whole files, including imports, puts that work in context.
+SwissTable used 1.3% more requests and 0.4% more evaluation steps.
+SortedVec used 56.8% fewer requests and 2.8% more evaluation steps.
+The counters measure different work. Neither measures elapsed time.
+
+The [binary search edit benchmark](../../perf/README.md#editing-a-library-proof)
+distinguishes proof work from replay. On the second edit,
+`bsearch_fuel_spec` still used 580 requests, but only 115,082 evaluation
+steps. With a fresh process that edit decoded 2,280 declaration records.
+A resident daemon decoded none, with the same proof counters. Use
+`--timings-dir target/replay` and inspect `target/replay/search-edit2.tsv`
+to compare these measurements with a cold check.
 
 To reproduce the comparison, use a clean checkout with a release CLI.
 The source patch holds the compiler and tactic library fixed. Only the
@@ -1138,9 +1156,10 @@ before side. One sample suffices for these counters.
 
 ```sh
 git diff b7be8aeaf..96c95df7b -- lib/std/data/swiss_table.hthr lib/std/data/sorted_vec.hthr > loops.patch
-scripts/perf ab --source-patch loops.patch --heather "$PWD/target/release/heather" \
+scripts/perf ab --source-patch loops.patch \
     --mode bare --samples 1 --kernel-workers 1 --cpu-secs 1200 --mem-gib 10 \
-    --only swiss_table --file lib/std/data/swiss_table.hthr --file lib/std/data/sorted_vec.hthr
+    --only swiss_table --file lib/std/data/swiss_table.hthr --file lib/std/data/sorted_vec.hthr \
+    --heather "$PWD/target/release/heather"
 raw=target/perf-ab/raw
 scripts/timings --columns requests,splits,restores,steps \
     --diff "$raw/sorted_vec-before-1.tsv" "$raw/sorted_vec-after-1.tsv" bsearch_fuel_spec
