@@ -920,8 +920,26 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
     let bundled = support.names();
     let mut closure: Vec<loader::Module> = Vec::new();
     let mut roots: Vec<loader::Module> = Vec::new();
+    let mut cyclic = None;
     for file in &files {
-        let mut sources = loader::load_providing(file, &search, &bundled).map_err(|e| e.msg)?;
+        let mut sources = match loader::load_providing(file, &search, &bundled) {
+            Ok(modules) => modules,
+            Err(e) if e.code() == "load/import-cycle" => {
+                // As in compile-x86, resolve the support graph too. A
+                // preloaded linear prefix cannot express a cycle through it.
+                let support_paths: Vec<_> = support.modules.iter().map(|m| {
+                    support.root.join(m.path.strip_prefix("lib").unwrap_or(&m.path))
+                }).collect();
+                let paths: Vec<_> = support_paths.iter().chain(&files).map(PathBuf::as_path).collect();
+                let graph = loader::load_cyclic_graph(&paths, &search).map_err(|e| e.msg)?;
+                closure = graph.sccs.iter().flatten().map(|&i| &graph.graph.modules[i])
+                    .filter(|m| !bundled.contains(&m.name.as_str())).cloned().collect();
+                roots.clear();
+                cyclic = Some(graph);
+                break;
+            }
+            Err(e) => return Err(e.msg),
+        };
         roots.extend(sources.pop());
         for module in sources {
             if bundled.contains(&module.name.as_str()) || closure.iter().any(|m| m.name == module.name) { continue; }
@@ -939,6 +957,38 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
     if list {
         for module in &closure { println!("{}", module.name); }
         return Ok(());
+    }
+    if let Some(mut graph) = cyclic {
+        let dir = cache.unwrap();
+        let stdlib = support.root.join("std").canonicalize().ok();
+        let profiles: Vec<_> = graph.graph.modules.iter()
+            .map(|m| m.lint_profile_with(stdlib.as_deref())).collect();
+        if unbuilt {
+            let clean = heather_cli::semantic::probe_cyclic_clean_closure(&dir, freshness, &graph, &profiles);
+            for &i in graph.sccs.iter().flatten() {
+                let name = &graph.graph.modules[i].name;
+                if clean[i].is_none() && !bundled.contains(&name.as_str()) { println!("{name}"); }
+            }
+            return Ok(());
+        }
+        // A --through boundary must include the entire component.
+        if let Some(name) = through {
+            let end = graph.sccs.iter().position(|g| g.iter().any(|&i| graph.graph.modules[i].name == name))
+                .expect("through module checked above");
+            graph.sccs.truncate(end + 1);
+        }
+        let (store, _) = heather_cache::Cache::open(dir.clone());
+        let store = Arc::new(store);
+        load_cyclic_modules(None, Some(&dir), freshness, kernel_workers, store.clone(),
+            &graph, stdlib.as_deref(), &mut std::io::stderr())?;
+        let mut clean = heather_cli::semantic::probe_cyclic_clean_closure(&dir, freshness, &graph, &profiles);
+        let records = heather_cache::decl_cache::DeclRecordCache::new(&dir);
+        for group in &graph.sccs {
+            if clean[group[0]].is_none() {
+                heather_cli::semantic::save_cyclic_scc_clean_stamp(&records, &graph, &profiles, group, &mut clean);
+            }
+        }
+        return store.save().map_err(|err| format!("cache: could not write verdicts: {err}"));
     }
     if unbuilt {
         // The support prefix as `compile-x86` checks it, then the rest: a
@@ -1418,9 +1468,7 @@ fn compile_in(
             .chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
     );
 
-    let (mut elab, mut session, run_scope) = if let Some(path) = &timings
-        && cyclic_graph.is_none()
-    {
+    let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
         // Local `--timings` path: enable instrumentation before loading modules
         // so module replay phases (`image_decode_ns`, `image_recheck_ns`) are attributed.
         let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
@@ -1447,13 +1495,17 @@ fn compile_in(
         let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
-        let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
-        session.expect_modules(&mod_refs);
-        for (module, profile, is_bundled) in &to_load {
-            if *is_bundled {
-                check_module_to(&mut elab, &mut session, module, *profile, err)?;
-            } else {
-                check_file_to(&mut elab, &mut session, module, *profile, err)?;
+        if let Some(cg) = &cyclic_graph {
+            elab = check_cyclic_modules(elab, daemon, cache.as_deref(), freshness, cg, stdlib_dir.as_deref(), err)?;
+        } else {
+            let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
+            session.expect_modules(&mod_refs);
+            for (module, profile, is_bundled) in &to_load {
+                if *is_bundled {
+                    check_module_to(&mut elab, &mut session, module, *profile, err)?;
+                } else {
+                    check_file_to(&mut elab, &mut session, module, *profile, err)?;
+                }
             }
         }
         (elab, session, run_scope)
