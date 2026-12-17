@@ -299,3 +299,107 @@ theorem x86_load_rsp32_decodes(d: BitVec(4), disp: BitVec(32), behind: List<BitV
             trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(4), None, 0, sq_imm_value(4, sq_le_word(bytes))))), 8), x86_le32_taken(disp, behind)),
                 cong_fn(λ (off: BitVec(64)) => SqDecodedC(SqMov(SqS64, SqRmReg(d), SqRmMem(SqMem(Some(4), None, 0, off))), 8), x86_imm32_value(disp)))))
 }
+
+// ---------------------------------------------------------------------------
+// Jumps: `jmp rel32` (E9 cd), `jmp rel8` (EB cb), `jcc rel32` (0F 80+cc cd)
+// and `jcc rel8` (70+cc cb). The displacement is a variable throughout, and
+// the decoder hands the executor its sign extension. A condition code is its
+// four bits, built and folded as a register number is; the decoder finds it
+// by masking the opcode byte, so its bits are split by cases.
+
+fn x86_encode_jmp32(d: BitVec(32)) → List<BitVec(8)> { Cons(0xE9, x86_le32(d)) }
+
+fn x86_encode_jmp8(d: BitVec(8)) → List<BitVec(8)> { [0xEB, d] }
+
+fn x86_encode_jcc32(cc: BitVec(4), d: BitVec(32)) → List<BitVec(8)> {
+    Cons(0x0F, Cons(x86_byte(True, False, False, False, cc.bit_at(3), cc.bit_at(2), cc.bit_at(1), cc.bit_at(0)), x86_le32(d)))
+}
+
+fn x86_encode_jcc8(cc: BitVec(4), d: BitVec(8)) → List<BitVec(8)> {
+    [x86_byte(False, True, True, True, cc.bit_at(3), cc.bit_at(2), cc.bit_at(1), cc.bit_at(0)), d]
+}
+
+theorem x86_jmp32_length(d: BitVec(32)): x86_encode_jmp32(d).len() = 5 { refl }
+
+theorem x86_jmp8_length(d: BitVec(8)): x86_encode_jmp8(d).len() = 2 { refl }
+
+theorem x86_jcc32_length(cc: BitVec(4), d: BitVec(32)): x86_encode_jcc32(cc, d).len() = 6 { refl }
+
+theorem x86_jcc8_length(cc: BitVec(4), d: BitVec(8)): x86_encode_jcc8(cc, d).len() = 2 { refl }
+
+// The first byte of a stream that starts with an 8-bit displacement.
+theorem x86_le8_taken(d: BitVec(8), behind: List<BitVec(8)>): Cons(d, behind).take(1) = [d] {
+    cong_fn(λ (tail: List<BitVec(8)>) => Cons(d, tail), behind.take_zero())
+}
+
+theorem x86_jmp32_bits(b0, b1, b2, b3: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(0xE9, Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))))))
+    = SqDecodedC(SqJmp(sq_imm_value(4, sq_le_word(Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))).take(4)))), 5)
+{
+    refl
+}
+
+theorem x86_jmp8_bits(d: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(0xEB, Cons(d, behind))) = SqDecodedC(SqJmp(sq_imm_value(1, sq_le_word(Cons(d, behind).take(1)))), 2)
+{
+    refl
+}
+
+theorem x86_jcc32_bits(c3, c2, c1, c0: Bool, b0, b1, b2, b3: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(0x0F, Cons(x86_byte(True, False, False, False, c3, c2, c1, c0), Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))))))
+    = SqDecodedC(SqJcc(x86_reg_bits(c3, c2, c1, c0), sq_imm_value(4, sq_le_word(Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))).take(4)))), 6)
+{
+    match c3 { _ => match c2 { _ => match c1 { _ => match c0 { _ => refl } } } }
+}
+
+theorem x86_jcc8_bits(c3, c2, c1, c0: Bool, d: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_byte(False, True, True, True, c3, c2, c1, c0), Cons(d, behind)))
+    = SqDecodedC(SqJcc(x86_reg_bits(c3, c2, c1, c0), sq_imm_value(1, sq_le_word(Cons(d, behind).take(1)))), 2)
+{
+    match c3 { _ => match c2 { _ => match c1 { _ => match c0 { _ => refl } } } }
+}
+
+// The encoders' bytes, followed by anything, decode to the jump by the
+// sign-extended displacement.
+theorem x86_jmp32_decodes(d: BitVec(32), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_jmp32(d).append(behind)) = SqDecodedC(SqJmp(d.sign_extend(32)), 5)
+{
+    let b0 = d.take_low(8, 24);
+    let b1 = d.drop_low(8, 24).take_low(8, 16);
+    let b2 = d.drop_low(8, 24).drop_low(8, 16).take_low(8, 8);
+    let b3 = d.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8);
+    trans(x86_jmp32_bits(b0, b1, b2, b3, behind),
+        trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqJmp(sq_imm_value(4, sq_le_word(bytes))), 5), x86_le32_taken(d, behind)),
+            cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqJmp(v), 5), x86_imm32_value(d))))
+}
+
+theorem x86_jmp8_decodes(d: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_jmp8(d).append(behind)) = SqDecodedC(SqJmp(d.sign_extend(56)), 2)
+{
+    trans(x86_jmp8_bits(d, behind),
+        trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqJmp(sq_imm_value(1, sq_le_word(bytes))), 2), x86_le8_taken(d, behind)),
+            cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqJmp(v), 2), x86_imm8_value(d))))
+}
+
+theorem x86_jcc32_decodes(cc: BitVec(4), d: BitVec(32), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_jcc32(cc, d).append(behind)) = SqDecodedC(SqJcc(cc, d.sign_extend(32)), 6)
+{
+    let b0 = d.take_low(8, 24);
+    let b1 = d.drop_low(8, 24).take_low(8, 16);
+    let b2 = d.drop_low(8, 24).drop_low(8, 16).take_low(8, 8);
+    let b3 = d.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8);
+    let stream = Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))));
+    trans(x86_jcc32_bits(cc.bit_at(3), cc.bit_at(2), cc.bit_at(1), cc.bit_at(0), b0, b1, b2, b3, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqJcc(x, sq_imm_value(4, sq_le_word(stream.take(4)))), 6), x86_reg_eta(cc)),
+            trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqJcc(cc, sq_imm_value(4, sq_le_word(bytes))), 6), x86_le32_taken(d, behind)),
+                cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqJcc(cc, v), 6), x86_imm32_value(d)))))
+}
+
+theorem x86_jcc8_decodes(cc: BitVec(4), d: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_jcc8(cc, d).append(behind)) = SqDecodedC(SqJcc(cc, d.sign_extend(56)), 2)
+{
+    trans(x86_jcc8_bits(cc.bit_at(3), cc.bit_at(2), cc.bit_at(1), cc.bit_at(0), d, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqJcc(x, sq_imm_value(1, sq_le_word(Cons(d, behind).take(1)))), 2), x86_reg_eta(cc)),
+            trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqJcc(cc, sq_imm_value(1, sq_le_word(bytes))), 2), x86_le8_taken(d, behind)),
+                cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqJcc(cc, v), 2), x86_imm8_value(d)))))
+}

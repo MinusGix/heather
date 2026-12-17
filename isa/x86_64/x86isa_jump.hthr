@@ -1,0 +1,99 @@
+// Jumps and conditional branches of the generated x86-64 model, as rules a
+// compiler proof reads (issues/isa-model-platform-assumption.md).
+//
+// Neither can fault, touches memory or reads the oracle: a jump adds its
+// displacement to the address of the next instruction, and a branch adds it
+// where its condition holds of the flags. The rules are the executor's
+// equations (x86isa_exec) with the state after named.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_ring;
+import list;
+import x86isa;
+import x86isa_step;
+import x86isa_encode;
+
+// The state after a jump of length `len` by `d`, after a branch that was
+// not taken, and after a branch on `cc` by `d`.
+fn x86_jump_after<A, B, C, D, E>(len: Nat, d: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    (s with { rip = s.rip.add(BitVec::ofNat(len)).add(d) })
+}
+
+fn x86_fall_after<A, B, C, D, E>(len: Nat, s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> { (s with { rip = s.rip.add(BitVec::ofNat(len)) }) }
+
+fn x86_branch_after<A, B, C, D, E>(len: Nat, cc: BitVec(4), d: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    (s with { rip = s.rip.add(BitVec::ofNat(len)).add((if sq_condition(cc, s.flags) { d } else { 0 }: BitVec(64))) })
+}
+
+// A branch is a jump where its condition holds, and falls through where it
+// does not.
+theorem x86_branch_taken<A, B, C, D, E>(len: Nat, cc: BitVec(4), d: BitVec(64), s: SqX86Machine<A, B, C, D, E>, holds: sq_condition(cc, s.flags) = True):
+    x86_branch_after(len, cc, d, s) = x86_jump_after(len, d, s)
+{
+    cong_fn(λ (b: Bool) => ((s with { rip = s.rip.add(BitVec::ofNat(len)).add((if b { d } else { 0 }: BitVec(64))) }): SqX86Machine<A, B, C, D, E>), holds)
+}
+
+theorem x86_branch_not_taken<A, B, C, D, E>(len: Nat, cc: BitVec(4), d: BitVec(64), s: SqX86Machine<A, B, C, D, E>, fails: sq_condition(cc, s.flags) = False):
+    x86_branch_after(len, cc, d, s) = x86_fall_after(len, s)
+{
+    trans(cong_fn(λ (b: Bool) => ((s with { rip = s.rip.add(BitVec::ofNat(len)).add((if b { d } else { 0 }: BitVec(64))) }): SqX86Machine<A, B, C, D, E>), fails),
+        cong_fn(λ (a: BitVec(64)) => ((s with { rip = a }): SqX86Machine<A, B, C, D, E>), BitVec::add_zero(64, s.rip.add(BitVec::ofNat(len)))))
+}
+
+// The two conditions a compiler's "is it zero" branch uses, `e` (4) and
+// `ne` (5), read the zero flag and nothing else.
+theorem x86_condition_e(f: SqEflags): sq_condition(4, f) = f.zf { refl }
+
+theorem x86_condition_ne(f: SqEflags): sq_condition(5, f) = !f.zf { refl }
+
+// An encoding of a jump: its bytes, the displacement the decoder hands the
+// executor, and that the bytes decode to that jump whatever follows them.
+// One record for the 8-bit and the 32-bit forms, so that a rule about a jump
+// is stated once.
+record X86JumpForm {
+    bytes: List<BitVec(8)>,
+    disp: BitVec(64),
+    spare: Nat,
+    fits: spare + bytes.len() = 15,
+    decodes: (behind: List<BitVec(8)>) → sq_decode(bytes.append(behind)) = SqDecodedC(SqJmp(disp), bytes.len()),
+}
+
+record X86BranchForm {
+    cc: BitVec(4),
+    bytes: List<BitVec(8)>,
+    disp: BitVec(64),
+    spare: Nat,
+    fits: spare + bytes.len() = 15,
+    decodes: (behind: List<BitVec(8)>) → sq_decode(bytes.append(behind)) = SqDecodedC(SqJcc(cc, disp), bytes.len()),
+}
+
+fn x86_jmp32(d: BitVec(32)) → X86JumpForm { X86JumpForm(x86_encode_jmp32(d), d.sign_extend(32), 10, refl, λ behind => x86_jmp32_decodes(d, behind)) }
+
+fn x86_jmp8(d: BitVec(8)) → X86JumpForm { X86JumpForm(x86_encode_jmp8(d), d.sign_extend(56), 13, refl, λ behind => x86_jmp8_decodes(d, behind)) }
+
+fn x86_jcc32(cc: BitVec(4), d: BitVec(32)) → X86BranchForm {
+    X86BranchForm(cc, x86_encode_jcc32(cc, d), d.sign_extend(32), 9, refl, λ behind => x86_jcc32_decodes(cc, d, behind))
+}
+
+fn x86_jcc8(cc: BitVec(4), d: BitVec(8)) → X86BranchForm {
+    X86BranchForm(cc, x86_encode_jcc8(cc, d), d.sign_extend(56), 13, refl, λ behind => x86_jcc8_decodes(cc, d, behind))
+}
+
+// A jump at RIP is one step of the model to `x86_jump_after`, and a branch
+// at RIP one step to `x86_branch_after`, for every oracle and processor
+// record.
+theorem x86_jump_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, jump: X86JumpForm,
+    code: X86CodeAt(ops, s.perms, s.mem, jump.bytes, s.rip)):
+    sq_step_with(ops, cpu, u, s) = SqNext(x86_jump_after(jump.bytes.len(), jump.disp, s))
+{
+    x86_code_step(ops, cpu, u, s, jump.bytes, SqJmp(jump.disp), jump.bytes.len(), jump.spare, code, jump.fits, jump.decodes)
+}
+
+theorem x86_branch_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, branch: X86BranchForm,
+    code: X86CodeAt(ops, s.perms, s.mem, branch.bytes, s.rip)):
+    sq_step_with(ops, cpu, u, s) = SqNext(x86_branch_after(branch.bytes.len(), branch.cc, branch.disp, s))
+{
+    x86_code_step(ops, cpu, u, s, branch.bytes, SqJcc(branch.cc, branch.disp), branch.bytes.len(), branch.spare, code, branch.fits, branch.decodes)
+}

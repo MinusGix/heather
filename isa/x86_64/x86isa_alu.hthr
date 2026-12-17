@@ -169,3 +169,76 @@ theorem x86_add_rr64_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws
 {
     x86_add64_other(ops, laws, len, d, q, sq_read_reg(ops, s, r), s, differs)
 }
+
+// ---------------------------------------------------------------------------
+// TEST: the flags of `a & b`, and nothing written. It is what a compiler
+// puts before a branch on "is this register zero".
+
+// The flags of a 64-bit TEST with result `r`. Carry and overflow are clear.
+// The auxiliary carry is undefined, and the model takes it from the oracle:
+// a proof that holds for every oracle has not read it.
+fn x86_test64_flags(u: SqEflags, r: BitVec(64)) → SqEflags { SqEflags(False, sq_even_parity(r), u.af, r.eq_bit(0), r.bit_at(63), False) }
+
+// The state after a TEST with result `r` by an instruction of length `len`:
+// flags, then RIP. Registers, memory and permissions are `s`'s by
+// computation.
+fn x86_test64_after<A, B, C, D, E>(u: SqEflags, len: Nat, r: BitVec(64), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = x86_test64_flags(u, r) });
+    (flagged with { rip = flagged.rip.add(BitVec::ofNat(len)) })
+}
+
+// Of two registers: `test a, b`.
+fn x86_test_rr64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, a, b: BitVec(4), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    x86_test64_after(u, len, sq_read_reg(ops, s, a).band(sq_read_reg(ops, s, b)), s)
+}
+
+// The executor's arm after its two operand reads.
+fn x86_test64_operands<A, B, C, D, E>(u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, x, y: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let p = sq_binop_result(u, s.flags.cf, SqS64, SqTEST, x, y);
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = p.snd });
+    sq_next_rip(len, SqNext(flagged))
+}
+
+theorem x86_test64_unmasked<A, B, C, D, E>(u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, a, b: BitVec(64)):
+    x86_test64_operands(u, len, s, a.band(sq_size_mask(SqS64)), b.band(sq_size_mask(SqS64))) = SqNext(x86_test64_after(u, len, a.band(b), s))
+{
+    trans(cong_fn(λ (x: BitVec(64)) => x86_test64_operands(u, len, s, x, b.band(sq_size_mask(SqS64))), x86_mask64(a)),
+        trans(cong_fn(λ (y: BitVec(64)) => x86_test64_operands(u, len, s, a, y), x86_mask64(b)),
+            cong_fn(λ (v: BitVec(64)) => SqNext(x86_test64_after(u, len, v, s)), x86_mask64(a.band(b)))))
+}
+
+// The rule: `test a, b` does not fault and leaves `x86_test_rr64_after`.
+theorem x86_exec_test_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, a, b: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqBinopC(SqTEST, SqS64, SqRmReg(a), SqRmReg(b)), len, s) = SqNext(x86_test_rr64_after(ops, u, len, a, b, s))
+{
+    x86_test64_unmasked(u, len, s, sq_read_reg(ops, s, a), sq_read_reg(ops, s, b))
+}
+
+fn x86_test_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, a, b: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqBinopC(SqTEST, SqS64, SqRmReg(a), SqRmReg(b)), x86_encode_binop_rr64(SqTEST, a, b), λ s => True, λ cpu u s => x86_test_rr64_after(ops, u, 3, a, b, s))
+}
+
+theorem x86_test_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, a, b: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_test_rr64(ops, a, b)) {
+    X86Straight(12, refl, λ behind => x86_binop_rr64_decodes(SqTEST, a, b, behind), λ cpu u s _ => x86_exec_test_rr64(ops, cpu, u, 3, s, a, b),
+        λ cpu u s _ code c here => here, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// What it leaves: every register as it was, and the zero flag saying whether
+// `a & b` is zero. With one register twice, whether that register is zero.
+theorem x86_test_rr64_reg<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, a, b, q: BitVec(4), s: SqX86Machine<A, B, C, D, E>):
+    sq_read_reg(ops, x86_test_rr64_after(ops, u, len, a, b, s), q) = sq_read_reg(ops, s, q)
+{
+    refl
+}
+
+theorem x86_test_rr64_zero<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, a, b: BitVec(4), s: SqX86Machine<A, B, C, D, E>):
+    x86_test_rr64_after(ops, u, len, a, b, s).flags.zf = sq_read_reg(ops, s, a).band(sq_read_reg(ops, s, b)).eq_bit(0)
+{
+    refl
+}
+
+theorem x86_test_self_zero<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, r: BitVec(4), s: SqX86Machine<A, B, C, D, E>):
+    x86_test_rr64_after(ops, u, len, r, r, s).flags.zf = sq_read_reg(ops, s, r).eq_bit(0)
+{
+    cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), BitVec::band_self(64, sq_read_reg(ops, s, r)))
+}
