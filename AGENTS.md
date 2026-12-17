@@ -1,5 +1,12 @@
 # Agent instructions
 
+At session start, run `scripts/master-status` after fetching upstream.
+Report the last verified green master commit and its age, or say when that
+record is unavailable. A cache refresh alone says nothing about test results.
+Put failures reproduced on master under **🔴 ALSO FAILING ON MASTER**, with
+counts and the tested commit, separate from new regressions. Identify partial
+checks, cold or warm caches, and incomplete runs when reporting results.
+
 For this Heather checkout, you have standing permission to commit your
 verified work locally without asking first. Keep commits focused and leave
 unrelated changes alone. Ask before pushing unless the user requested it.

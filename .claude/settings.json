@@ -7,6 +7,10 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/session-start >/dev/null 2>&1 || true"
+          },
+          {
+            "type": "command",
+            "command": "timeout 6 \"$CLAUDE_PROJECT_DIR\"/scripts/master-status || \"$CLAUDE_PROJECT_DIR\"/scripts/master-status --cached || true"
           }
         ]
       }

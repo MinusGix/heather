@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Show the latest available master verification separately from this checkout.
+
+Refresh the two small public records at session start. The test footer calls
+this with --cached, so a test never needs GitHub or a downloaded image archive.
+"""
+
+import argparse
+import datetime as dt
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "target" / "sentinel"
+REPRODUCTIONS = ROOT / "docs" / "infrastructure" / "master-failures.json"
+GREEN = re.compile(r"== suite: [1-9]\d* passed, 0 failed, \d+ ignored ==")
+
+
+def git(*args):
+    try:
+        return subprocess.check_output(["git", *args], cwd=ROOT, stderr=subprocess.DEVNULL,
+                                       timeout=2, text=True).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def read(path, default=None):
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return default
+
+
+def github_repo():
+    url = git("remote", "get-url", "origin") or ""
+    match = re.fullmatch(r"(?:https://|ssh://git@|git@)github\.com[:/]([\w-]+/[\w-][\w.-]*?)(?:\.git)?/?", url)
+    return match[1] if match else None
+
+
+def public_record(repo, branch, name, refresh):
+    # Never send credentials or a private remote URL. Keep metadata separate
+    # by origin, including when the same target directory changes hands.
+    if not repo:
+        return None
+    cache = OUT / "public" / repo / name
+    if refresh:
+        url = f"https://raw.githubusercontent.com/{repo}/claude/sentinel-{branch}/{name}"
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                data = response.read(512 * 1024)
+            record = json.loads(data)
+            if isinstance(record, dict):
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=cache.parent, delete=False) as tmp:
+                    tmp.write(data)
+                os.replace(tmp.name, cache)
+                return record
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+    return read(cache)
+
+
+def valid(record, master):
+    if not isinstance(record, dict):
+        return False
+    try:
+        dt.datetime.strptime(record["date"], "%Y-%m-%dT%H:%M:%SZ")
+    except (KeyError, TypeError, ValueError):
+        return False
+    sha = record.get("commit")
+    return (isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha)
+            and git("merge-base", "--is-ancestor", sha, master) is not None)
+
+
+def describe(record, now):
+    stamp = dt.datetime.strptime(record["date"], "%Y-%m-%dT%H:%M:%SZ")
+    hours = (now - stamp.replace(tzinfo=dt.timezone.utc)).total_seconds() / 3600
+    age = (f"{int(hours // 24)}d {int(hours % 24)}h" if hours >= 24 else
+           f"{int(hours)}h" if hours >= 1 else f"{int(hours * 60)}m")
+    elapsed = f"{age} ago" if hours >= 0 else "clock mismatch"
+    return f"{record['commit'][:12]} ({stamp:%Y-%m-%d %H:%M} UTC, {elapsed})"
+
+
+def single_line(text):
+    # Remote metadata cannot inject terminal escapes or suite summary lines.
+    return "".join(c if c.isprintable() else " " for c in str(text))[:240]
+
+
+def failed_tests(record):
+    count = record.get("failed")
+    return count if type(count) is int and count > 0 else 0
+
+
+def report(master, manifests, statuses, reproductions, now):
+    if not master:
+        return ["Master verification unknown. Fetch origin/master to check the recorded commits."]
+    statuses = [r for r in statuses if valid(r, master) and r.get("master") is True]
+    latest = max(statuses, key=lambda r: r["date"], default={})
+    candidates = manifests + [r.get("last_green") for r in statuses]
+    candidates += [r for r in statuses if r.get("state") == "green"]
+    greens = [r for r in candidates if valid(r, master) and GREEN.fullmatch(str(r.get("suite")))]
+    green = max(greens, key=lambda r: r["date"], default={})
+    lines = [f"Last verified green master in available records — {describe(green, now)}"
+             if green else "Last verified green master unknown."]
+    images = [{"commit": r.get("images_commit"), "date": r.get("images_date")}
+              for r in manifests if isinstance(r, dict)]
+    seed = max((r for r in images if valid(r, master)), key=lambda r: r["date"], default={})
+    if seed and seed["commit"] != green.get("commit"):
+        lines.append(f"Image refresh only — {describe(seed, now)}")
+    if master != green.get("commit"):
+        lines.append(f"No green full suite recorded here for origin/master {master[:12]}.")
+    since = green.get("date", "")
+    failures = []
+    if latest and latest["date"] >= since:
+        state = latest.get("state")
+        if state in ("running", "incomplete"):
+            detail = latest.get("reason") or "no completion recorded"
+            lines.append(f"⚠ Master sentinel {state.upper()} at {describe(latest, now)} — {single_line(detail)}")
+        for failure in [latest, latest.get("last_failure")]:
+            if not valid(failure, master) or failure.get("master") is not True or failure["date"] <= since:
+                continue
+            count = failed_tests(failure)
+            if failure.get("state") not in ("red", "incomplete") or not count:
+                continue
+            partial = "Partial sentinel" if failure["state"] == "incomplete" else "Sentinel"
+            failures.append(f"{partial} {describe(failure, now)} — {count} failed {'test' if count == 1 else 'tests'}")
+            targets = failure.get("failed_targets")
+            if isinstance(targets, list):
+                failures.extend(f"  {single_line(t)}" for t in targets)
+    for r in reproductions:
+        if valid(r, master) and r["date"] > since and failed_tests(r):
+            failures.append(f"Partial check {describe(r, now)} — {r['failed']} reproduced failures")
+            failures.append(f"  {single_line(r['summary'])}")
+    if failures:
+        lines += ["## 🔴 ALSO FAILING ON MASTER", *failures]
+    return lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cached", action="store_true", help="use local records only")
+    args = parser.parse_args()
+    repo = github_repo()
+    statuses = [read(OUT / "latest.json"), public_record(repo, "status", "latest.json", not args.cached)]
+    manifests = [read(OUT / "manifest.json"), public_record(repo, "images", "manifest.json", not args.cached)]
+    master = git("rev-parse", "--verify", "refs/remotes/origin/master")
+    for line in report(master, manifests, statuses, read(REPRODUCTIONS, []), dt.datetime.now(dt.timezone.utc)):
+        print(line)
+
+
+if __name__ == "__main__":
+    main()

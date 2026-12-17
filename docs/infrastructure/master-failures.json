@@ -1,0 +1,8 @@
+[
+  {
+    "commit": "505db54631ad7035767b5e8100f7d9fdcbc4c760",
+    "date": "2026-12-17T12:11:55Z",
+    "failed": 33,
+    "summary": "32 tests reproduced by name and 1 matching CutSat allocation failure in a direct compilation"
+  }
+]

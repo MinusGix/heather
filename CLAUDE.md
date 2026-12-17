@@ -1,5 +1,11 @@
 # Heather — working notes for agents
 
+At session start, report the last verified green master commit and its age
+from `scripts/master-status` (also printed by the startup hook). State when
+unknown. Report confirmed failures separately under **🔴 ALSO FAILING ON
+MASTER** with counts and the tested commit. Keep historical reproductions
+distinct from current failures. A newer image seed does not certify a run.
+
 Area-specific notes sit beside the crates they cover and apply when working
 there: `crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`,
 `crates/linked/CLAUDE.md`, `perf/CLAUDE.md`.
@@ -92,10 +98,14 @@ Useful mechanics:
   integration tests at opt-level 0. Kernel unit tests are
   `-p heather-kernel-lib --lib`; elab unit tests are
   `-p heather-elab-unit --lib` (not `-p heather-elab --lib`).
-- **Reading suite output**: look for the closing `== suite: N passed, … ==`
-  line. `INCOMPLETE` means a test binary died (usually the ulimit), not a
-  smaller green suite. Run full suites in the background rather than
-  sleep-polling.
+- **Reading suite output**: check the exit status and the `== suite: N passed, … ==`
+  line. `INCOMPLETE` or a missing summary means the suite did not finish.
+  The footer names this checkout's scope and shows master records from disk.
+  `scripts/master-status` refreshes the two small public records on GitHub.
+  For failures independently reproduced on master between sentinel runs,
+  append a row to `docs/infrastructure/master-failures.json` with the full
+  tested SHA, UTC date, count, and evidence. These partial results appear
+  until a newer verified green. Run full suites in the background.
 - **The CLI describes itself**: `heather <command> --help` (or `-h`),
   `heather help env` for every `HEATHER_*` variable and what it can change,
   and `heather help --json` for the whole interface as data

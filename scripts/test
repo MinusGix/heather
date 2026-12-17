@@ -22,7 +22,7 @@
 # while iterating. The fast lane also disables
 # Cargo's cross-target fail-fast, so a red run shows every failing test
 # binary while the expensive acceptance tests stay skipped.
-# --pr runs every test, like the plain lane, but replays semantic images
+# --pr selects the affected tests and replays semantic images
 # other builds of the compiler wrote, like --fast (kernel-rechecked or
 # vouched for by target/decl-cache). It is a round's final verification:
 # what it leaves out is the exact policy's check that the *current* frontend
@@ -62,6 +62,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep the checkout's exit and scope separate from the recorded master
+# evidence. This also runs when a preflight or build fails before the
+# runner can emit a suite line. Sentinel parses that line on stdout.
+checkout=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+export HEATHER_TEST_START_SHA="$checkout"
+scope=full
+case "${1:-}" in
+  --pr|--fast|--long) scope=${1#--}; if (( $# > 1 )); then scope="focused $scope"; fi ;;
+  ?*) scope=focused ;;
+esac
+report_checkout() {
+  local code=$?
+  printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
+  scripts/master-status --cached >&2 || echo 'Master verification unavailable.' >&2
+}
+trap report_checkout EXIT
+
 # Cheap and dependency-free: fail the ordinary CI entrypoint when Heather's
 # compiler keywords or fixed symbols drift away from the editor manifest.
 suite_started=$SECONDS
@@ -70,6 +87,7 @@ node scripts/check-tree-sitter-inventory.js
 # binaries mount their member files by path), so check no file fell out.
 node scripts/check-elab-test-families.mjs
 node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
+python3 scripts/test-master-status.py
 # The library's import graph, read in a second: a stale `// lib-closure:`
 # list or a module nothing reaches would otherwise surface only in
 # `lib_closures` and the whole-library gate, after the build and most of
