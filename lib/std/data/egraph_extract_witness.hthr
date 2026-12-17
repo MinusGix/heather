@@ -1,0 +1,241 @@
+// Every cached choice has a finite derivation in its class. Old
+// representative keys may remain in the table after a class merge.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_extract;
+import egraph_optimal;
+import egraph_incremental_extract;
+
+fn EGraph::Canonical<Op, J>(self g: EGraph<Op, J>) → Type {
+    (i: Nat) → g.find(g.find(i)) = g.find(i)
+}
+
+fn Witnesses<Op, J>(g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>) → Type {
+    (c: Nat) → (x: EChoice<Op>) → t.get(c) = Some(x) → x.Tree(g, w, c)
+}
+
+theorem tree_move<Op, J>(g: EGraph<Op, J>, w: Op → Nat, x: EChoice<Op>, i, j: Nat,
+    same: g.find(i) = g.find(j), p: x.Tree(g, w, i)): x.Tree(g, w, j) {
+    let ⟨n, ks, live, at, e, kids, _⟩ = p.right;
+    And(p.left, Exists(n, Exists(ks, And(live, And(at, And(trans(e, same), And(kids, refl)))))))
+}
+
+theorem kids_witness<Op, J>(ids: List<Nat>, g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>,
+    canon: g.Canonical(), ok: Witnesses(g, w, t)):
+    (xs: EChildren<Op>) → extract_kids(ids, g, t) = Some(xs) →
+    xs.cost = xs.terms.weight(w) ∧ xs.terms.Fits(g, ids) {
+    match ids {
+        Nil => λ xs hit => {
+            rewrite sym(Option::some_inj(EChildren<Op>(NoTerms, 0), xs, hit));
+            And(refl, refl)
+        },
+        Cons(i, rest) => match got: t.get(g.find(i)) {
+            None => λ _ bad => absurd(bad),
+            Some(x) => match tail: extract_kids(rest, g, t) {
+                None => λ _ bad => absurd(bad),
+                Some(ys) => λ xs hit => {
+                    let p = tree_move(g, w, x, g.find(i), i, canon(i), ok(g.find(i), x, got));
+                    let q = kids_witness(rest, g, w, t, canon, ok, ys, tail);
+                    let ⟨n, ks, live, at, same, kids, _⟩ = p.right;
+                    let all = EChildren<Op>(MoreTerms(x.op, x.kids, ys.terms), x.cost + ys.cost);
+                    rewrite sym(Option::some_inj(all, xs, hit));
+                    And(trans(cong_fn(λ k => k + ys.cost, p.left), cong_fn(λ k => (w(x.op) + x.kids.weight(w)) + k, q.left)),
+                        Exists(n, Exists(ks, And(live, And(at, And(same, And(kids, q.right)))))))
+                },
+            },
+        },
+    }
+}
+
+theorem offer_witness<Op, J>(g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>, c: Nat, x: EChoice<Op>,
+    ok: Witnesses(g, w, t), p: x.Tree(g, w, c)): Witnesses(g, w, offer_term(t, c, x)) {
+    let set: Witnesses(g, w, t.set(c, x)) = λ i y hit => match c.eq_dec(i) {
+        Inr(ne) => ok(i, y, trans(sym(nat_map_get_set_other(t, c, x, i, ne)), hit)),
+        Inl(eq) => {
+            let same = Option::some_inj(x, y, trans(sym(nat_map_get_set_same(t, c, x)), rewrite(sym(eq), in := hit)));
+            rewrite sym(eq), sym(same);
+            p
+        },
+    };
+    λ i y => match t.get(c) {
+        None => set(i, y),
+        Some(old) => match old.cost.leb(x.cost) { True => ok(i, y), False => set(i, y) },
+    }
+}
+
+fn EGraph::LiveNodes<Op, J>(self g: EGraph<Op, J>) → Type {
+    (i: Nat) → (n: ENode<Op>) → g.node(i) = Some(n) → Mem(i, g.node_ids())
+}
+
+fn LiveAt<Op, J>(g: EGraph<Op, J>, i: Nat) → Type { (n: ENode<Op>) → g.node(i) = Some(n) → Mem(i, g.node_ids()) }
+
+theorem step_witness<Op, J>(i: Nat, g: EGraph<Op, J>, w: Op → Nat, prev, t: NatMap<EChoice<Op>>,
+    canon: g.Canonical(), live: LiveAt(g, i), base: Witnesses(g, w, prev), ok: Witnesses(g, w, t)):
+    Witnesses(g, w, extract_step(i, g, w, prev, t)) {
+    λ c y => match at: g.node(i) {
+        None => ok(c, y),
+        Some(n) => match got: extract_kids(n.kids, g, prev) {
+            None => ok(c, y),
+            Some(xs) => {
+                let p = kids_witness(n.kids, g, w, prev, canon, base, xs, got);
+                let x = EChoice(n.op, xs.terms, w(n.op) + xs.cost);
+                let tree: x.Tree(g, w, g.find(i)) = And(cong_fn(λ k => w(n.op) + k, p.left),
+                    Exists(i, Exists(n.kids, And(live(n, at), And(at, And(sym(canon(i)), And(p.right, refl)))))));
+                offer_witness(g, w, t, g.find(i), x, ok, tree, c, y)
+            },
+        },
+    }
+}
+
+theorem round_witness<Op, J>(ids: List<Nat>, g: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>,
+    canon: g.Canonical(), base: Witnesses(g, w, prev)):
+    ((i: Nat) → Mem(i, ids) → (n: ENode<Op>) → g.node(i) = Some(n) → Mem(i, g.node_ids())) → (t: NatMap<EChoice<Op>>) → Witnesses(g, w, t) →
+    Witnesses(g, w, extract_round(ids, g, w, prev, t)) {
+    match ids {
+        Nil => λ _ _ ok => ok,
+        Cons(i, rest) => λ live t ok =>
+            round_witness(rest, g, w, prev, canon, base, λ j m => live(j, Inr(m)), extract_step(i, g, w, prev, t),
+                step_witness(i, g, w, prev, t, canon, live(i, Inl(refl)), base, ok)),
+    }
+}
+
+theorem table_witness<Op, J>(k: Nat, g: EGraph<Op, J>, w: Op → Nat, canon: g.Canonical()):
+    Witnesses(g, w, extract_table(k, g, w)) {
+    match k {
+        Zero => λ _ _ bad => absurd(bad),
+        Succ(n) => {
+            let base = table_witness(n, g, w, canon);
+            round_witness(g.node_ids(), g, w, extract_table(n, g, w), canon, base,
+                λ _ h _ _ => h, extract_table(n, g, w), base)
+        },
+    }
+}
+
+record ExactCosts<Op, J>(g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>) {
+    witness: Witnesses(g, w, t),
+    optimal: Optimal(g, w, t),
+}
+
+theorem EGraph::exact_costs<Op, J>(self g: EGraph<Op, J>, w: Op → Nat, canon: g.Canonical()):
+    ExactCosts<Op, J>(g, w, extract_table(g.size(), g, w)) {
+    ExactCosts(table_witness(g.size(), g, w, canon), g.extract_optimal(w))
+}
+
+record EExtension<Op, J>(g, b: EGraph<Op, J>) {
+    canonical: b.Canonical(),
+    live: b.LiveNodes(),
+    keeps: (i: Nat) → Mem(i, g.node_ids()) → Mem(i, b.node_ids()) ∧ b.node(i) = g.node(i),
+    coarser: (i: Nat) → b.find(g.find(i)) = b.find(i),
+}
+
+theorem ETerms::fits_extension<Op, J>(self ts: ETerms<Op>, g, b: EGraph<Op, J>, e: EExtension<Op, J>(g, b)):
+    (ids: List<Nat>) → ts.Fits(g, ids) → ts.Fits(b, ids) {
+    match ts {
+        NoTerms => λ _ h => h,
+        MoreTerms(_, kids, rest) => λ ids => match ids {
+            Nil => λ no => false_elim(no),
+            Cons(r, rs) => λ fit => {
+                let ⟨i, ks, live, at, same, k, tail⟩ = fit;
+                let p = e.keeps(i, live);
+                let eq = trans(sym(e.coarser(i)), trans(cong_fn(λ j => b.find(j), same), e.coarser(r)));
+                Exists(i, Exists(ks, And(p.left, And(trans(p.right, at), And(eq, And(
+                    kids.fits_extension(g, b, e, ks, k), rest.fits_extension(g, b, e, rs, tail)))))))
+            },
+        },
+    }
+}
+
+theorem carry_witness<Op, J>(i: Nat, g, b: EGraph<Op, J>, w: Op → Nat, prev, t: NatMap<EChoice<Op>>,
+    e: EExtension<Op, J>(g, b), base: Witnesses(b, w, prev), ok: Witnesses(b, w, t)):
+    Witnesses(b, w, carry_choice(i, g, b, prev, t)) {
+    λ c y => match at: prev.get(g.find(i)) {
+        None => ok(c, y),
+        Some(x) => offer_witness(b, w, t, b.find(i), x, ok, tree_move(b, w, x, g.find(i), b.find(i),
+            trans(e.coarser(i), sym(e.canonical(i))), base(g.find(i), x, at)), c, y),
+    }
+}
+
+theorem transfers_witness<Op, J>(es: List<Edge<J>>, g, b: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>,
+    e: EExtension<Op, J>(g, b), base: Witnesses(b, w, prev)):
+    (t: NatMap<EChoice<Op>>) → Witnesses(b, w, t) → Witnesses(b, w, carry_merges(es, g, b, prev, t)) {
+    match es {
+        Nil => λ _ ok => ok,
+        Cons(h, rest) => λ t ok => {
+            let l = carry_choice(h.u, g, b, prev, t);
+            let left = carry_witness(h.u, g, b, w, prev, t, e, base, ok);
+            transfers_witness(rest, g, b, w, prev, e, base, carry_choice(h.v, g, b, prev, l),
+                carry_witness(h.v, g, b, w, prev, l, e, base, left))
+        },
+    }
+}
+
+theorem propagate_witness<Op, J>(k: Nat, b: EGraph<Op, J>, w: Op → Nat, canon: b.Canonical(), live: b.LiveNodes()):
+    (ids: List<Nat>) → (t: NatMap<EChoice<Op>>) → (v: Nat) → Witnesses(b, w, t) →
+        Witnesses(b, w, propagate_costs(k, b, w, ids, t, v).table) {
+    match k {
+        Zero => λ ids => match ids {
+            Nil => λ _ _ ok => ok,
+            Cons(_, _) => λ _ _ _ => table_witness(b.size(), b, w, canon),
+        },
+        Succ(f) => λ ids => match ids {
+            Nil => λ _ _ ok => ok,
+            Cons(i, rest) => λ t v ok => {
+                let wave = Cons(i, rest);
+                let next = extract_round(wave, b, w, t, t);
+                let changed = cheaper_classes(wave, b, t, next, EWork::empty());
+                let pending = enqueue_parents(changed.ids, b, EWork::empty());
+                propagate_witness(f, b, w, canon, live, pending.ids, next, v + wave.len(),
+                    round_witness(wave, b, w, t, canon, ok, λ j _ => live(j), t, ok))
+            },
+        },
+    }
+}
+
+theorem update_witness<Op, J>(g, b: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>,
+    e: EExtension<Op, J>(g, b), ok: Witnesses(g, w, prev)): Witnesses(b, w, update_costs(g, b, w, prev).table) {
+    let base: Witnesses(b, w, prev) = λ i x hit => {
+        let p = ok(i, x, hit);
+        And(p.left, MoreTerms(x.op, x.kids, NoTerms).fits_extension(g, b, e, [i], p.right))
+    };
+    let edges = b.edges.drop(g.edges.len());
+    let t = carry_merges(edges, g, b, prev, prev);
+    let changed = merged_classes(edges, b, EWork::empty());
+    let fresh = List::count_from(g.size(), b.size() - g.size());
+    let pending = enqueue_parents(changed.ids, b, enqueue_nodes(fresh, EWork::empty()));
+    propagate_witness(b.size() + 1, b, w, e.canonical, e.live, pending.ids, t, 0,
+        transfers_witness(edges, g, b, w, prev, e, base, prev, base))
+}
+
+fn EChoice::Minimum<Op, J>(self x: EChoice<Op>, g: EGraph<Op, J>, w: Op → Nat, i: Nat) → Type {
+    x.Tree(g, w, i) ∧ ((y: EChoice<Op>) → y.Tree(g, w, i) → x.cost <= y.cost)
+}
+
+theorem exact_minimum<Op, J>(g: EGraph<Op, J>, w: Op → Nat, t: NatMap<EChoice<Op>>,
+    canon: g.Canonical(), exact: ExactCosts<Op, J>(g, w, t), i: Nat, x: EChoice<Op>, hit: t.get(g.find(i)) = Some(x)):
+    x.Minimum(g, w, i) {
+    And(tree_move(g, w, x, g.find(i), i, canon(i), exact.witness(g.find(i), x, hit)), λ y tree => {
+        let ⟨z, at, le⟩ = exact.optimal(i, y, tree);
+        rewrite sym(Option::some_inj(z, x, trans(sym(at), hit)));
+        le
+    })
+}
+
+// A returned witness is no more expensive than any represented finite
+// term. Failure rules out every such term, even on a cyclic graph.
+theorem EGraph::extract_minimum<Op, J>(self g: EGraph<Op, J>, w: Op → Nat, canon: g.Canonical(),
+    i: Nat, x: EChoice<Op>, hit: g.extract(w, i) = Some(x)): x.Minimum(g, w, i) {
+    exact_minimum(g, w, extract_table(g.size(), g, w), canon, g.exact_costs(w, canon), i, x, hit)
+}
+
+theorem EGraph::no_tree<Op, J>(self g: EGraph<Op, J>, w: Op → Nat, i: Nat, miss: g.extract(w, i) = None,
+    x: EChoice<Op>): ¬x.Tree(g, w, i) {
+    λ tree => {
+        let ⟨_, at, _⟩ = g.extract_optimal(w, i, x, tree);
+        absurd(trans(sym(miss), at))
+    }
+}

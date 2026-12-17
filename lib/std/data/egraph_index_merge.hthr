@@ -1,0 +1,121 @@
+// Relabelling a class updates both the representative array and the
+// parent index. The winning row must be present before the update.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_index;
+
+theorem relabel_hit(a, b: Nat): relabel(a, b, b) = a {
+    cong_fn(λ flag => pick(flag, a, b), b.same_self())
+}
+
+theorem relabel_miss(a, b, c: Nat, ne: c ≠ b): relabel(a, b, c) = c {
+    match h: c.same(b) {
+        True => false_elim(ne(c.same_sound(b, h))),
+        False => refl,
+    }
+}
+
+theorem relabel_cases(a, b, c: Nat): relabel(a, b, c) = a ∨ relabel(a, b, c) = c {
+    match c.same(b) { True => Inl(refl), False => Inr(refl) }
+}
+
+theorem parents_join(t: Array<List<Nat>>, n: Nat, rows: ParentRows(t, n), a, b: Nat, lt: a < n, ne: a ≠ b,
+    c, i: Nat, m: Mem(i, table_members(t, c))):
+    Mem(i, table_members(rows_joined(t, a, b, λ x y => y ++ x), relabel(a, b, c))) {
+    let f = λ (r: List<Nat>) => table_members(t, b) ++ r;
+    let clear = λ (_: List<Nat>) => Nil<Nat>;
+    let u = t.update(a, f);
+    let v = u.update(b, clear);
+    let ⟨r, hit⟩ = rows.full(a, lt);
+    let joined: (table_members(v, a) = table_members(t, b) ++ table_members(t, a)) = {
+        let at = trans(Array::nth_update_other(u, b, clear, a, λ e => ne(sym(e))),
+            trans(Array::nth_update_same(t, a, f), cong_fn(λ o => o.map(f), hit)));
+        let old: (table_members(t, a) = r) = cong_fn(rows_at, hit);
+        rewrite old;
+        cong_fn(rows_at, at)
+    };
+    match c.eq_dec(b) {
+        Inl(e) => {
+            rewrite e, relabel_hit(a, b), joined;
+            table_members(t, b).mem_append_l(table_members(t, a), i, rewrite(e, in := m))
+        },
+        Inr(other) => {
+            rewrite relabel_miss(a, b, c, other);
+            match a.eq_dec(c) {
+                Inl(e) => {
+                    rewrite sym(e), joined;
+                    table_members(t, b).mem_append_r(table_members(t, a), i, rewrite(sym(e), in := m))
+                },
+                Inr(diff) => {
+                    let at = trans(Array::nth_update_other(u, b, clear, c, λ e => other(sym(e))),
+                        Array::nth_update_other(t, a, f, c, diff));
+                    rewrite cong_fn(rows_at, at);
+                    m
+                },
+            }
+        },
+    }
+}
+
+// An out-of-range id is its own representative. It cannot coincide
+// with the losing representative, which is in bounds.
+theorem EGraph::relabel_find<Op, J>(self g: EGraph<Op, J>, ix: EIndex<Op, J>(g), a, b, u, v: Nat,
+    w: Why<J>, lt: b < g.size(), i: Nat):
+    g.relabelled(a, b, u, v, w).find(i) = relabel(a, b, g.find(i)) {
+    let read = λ (o: Option<Nat>) => find_in(o, i);
+    let f = λ (c: Nat) => relabel(a, b, c);
+    let eq = relabel_nth(a, b, g.cls, i);
+    match i.lt_or_ge(g.size()) {
+        Inl(h) => cong_fn(read, trans(eq, cong_fn(λ o => o.map(f), ix.inside(i, h).left))),
+        Inr(past) => {
+            let none = ix.outside(i, past);
+            let id: (g.find(i) = i) = cong_fn(read, none);
+            let new: (g.relabelled(a, b, u, v, w).find(i) = i) = cong_fn(read, trans(eq, cong_fn(λ o => o.map(f), none)));
+            let ne: (i ≠ b) = λ e => b.ne_of_lt(i, (b + 1).le_trans(g.size(), i, lt, past), sym(e));
+            trans(new, sym(trans(cong_fn(f, id), relabel_miss(a, b, i, ne))))
+        },
+    }
+}
+
+theorem EGraph::relabel_index<Op, J>(self g: EGraph<Op, J>, ix: EIndex<Op, J>(g), u, v: Nat,
+    w: Why<J>, hu: u < g.size(), hv: v < g.size(), ne: g.find(u) ≠ g.find(v)):
+    EIndex<Op, J>(g.relabelled(g.find(u), g.find(v), u, v, w)) {
+    let a = g.find(u);
+    let b = g.find(v);
+    let next = g.relabelled(a, b, u, v, w);
+    let f = λ (c: Nat) => relabel(a, b, c);
+    let win = ix.inside(u, hu).right;
+    let lose = ix.inside(v, hv).right;
+    let read = g.relabel_find(ix, a, b, u, v, w, lose);
+    let join = λ (r: List<Nat>) => table_members(g.parents, b) ++ r;
+    let rows = rows_update(g.parents, g.size(), ix.rows, a, join);
+    EIndex(ix.size, λ i h => {
+        let p = ix.inside(i, h);
+        let at = trans(relabel_nth(a, b, g.cls, i), cong_fn(λ o => o.map(f), p.left));
+        let bound: (relabel(a, b, g.find(i)) < g.size()) = match relabel_cases(a, b, g.find(i)) {
+            Inl(e) => rewrite(sym(e), in := win),
+            Inr(e) => rewrite(sym(e), in := p.right),
+        };
+        And(trans(at, cong(sym(read(i)))), rewrite(sym(read(i)), in := bound))
+    }, λ i past => trans(relabel_nth(a, b, g.cls, i), cong_fn(λ o => o.map(f), ix.outside(i, past))),
+    λ i => {
+        let move = read(i);
+        let fixed: (g.find(next.find(i)) = next.find(i)) = match relabel_cases(a, b, g.find(i)) {
+            Inl(e) => { rewrite trans(move, e); ix.canonical(u) },
+            Inr(e) => { rewrite trans(move, e); ix.canonical(i) },
+        };
+        trans(read(next.find(i)), trans(cong_fn(f, fixed), match relabel_cases(a, b, g.find(i)) {
+            Inl(e) => { rewrite trans(move, e); relabel_miss(a, b, a, ne) },
+            Inr(e) => trans(cong_fn(f, trans(move, e)), sym(move)),
+        }))
+    }, ix.nodes, rows_update(g.parents.update(a, join), g.size(), rows, b, λ _ => []),
+    λ i n at k m => {
+        let use = parents_join(g.parents, g.size(), ix.rows, a, b, win, ne, g.find(k), i, ix.parents(i, n, at, k, m));
+        rewrite(sym(read(k)), in := use)
+    })
+}

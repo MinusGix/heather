@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Report cdcl_cc proof sizes or compare whole-tactic machine steps."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "perf/bench/fixtures/cdcl_replay.hthr"
+FILTER = ROOT / "lib/std/data/xor_filter.hthr"
+
+COUNTER = """
+import cdcl_grind;
+import tactic;
+import string;
+import derive;
+
+fn cg_nodes(e: Expr) → Nat {
+    match e {
+        App(f, x) => cg_nodes(f) + cg_nodes(x) + 1,
+        Equation(a, b) => cg_nodes(a) + cg_nodes(b) + 1,
+        Lam(_, b) => cg_nodes(b) + 1,
+        Pi(_, b) => cg_nodes(b) + 1,
+        _ => 1,
+    }
+}
+
+fn measured(label: String) → Tac<Expr> {
+    let pf <- cdcl_cc();
+    let _ <- say(label ++ " replay nodes " ++ decimal_name(12, cg_nodes(pf)), []);
+    pure(pf)
+}
+"""
+
+
+def statements():
+    imports, cases = FIXTURE.read_text().split("import cdcl_grind for tactics;")
+    # Check the library statement again as a free theorem in the probe module.
+    start = "theorem XorEntry::picked_slot(self "
+    slot = FILTER.read_text().split(start, 1)[1].split("\n}", 1)[0]
+    return imports, "theorem picked_slot(" + slot + "\n}\n" + cases
+
+
+def instrument():
+    imports, body = statements()
+
+    def measure(match):
+        name, theorem = match.group(1), match.group()
+        if theorem.count("by cdcl_cc()") != 1:
+            raise ValueError(f"expected one cdcl_cc call in {name}")
+        return theorem.replace("by cdcl_cc()", f'by measured("{name}")')
+
+    return imports + COUNTER + re.sub(r"(?ms)^theorem (\w+).*?(?=^theorem |\Z)", measure, body)
+
+
+SCHEDULERS = """
+import cdcl_grind;
+import tactic;
+import forest_cc;
+
+fn scan() → Tac<Expr> { forest_snapshot("cdcl_cc: ", cg_goal(λ rs _ => CGScan(rs), 4096)) }
+fn indexed() → Tac<Expr> { forest_snapshot("cdcl_cc: ", cg_goal(λ rs todo => CGIndexed(CGIndex::build(rs, todo)), 4096)) }
+"""
+
+
+def versions(path, baseline):
+    # Keep the two entry points distinct without changing their bodies.
+    old = baseline.read_text()
+    if old.count("fn cdcl_cc(") != 1:
+        raise ValueError(f"expected one cdcl_cc definition in {baseline}")
+    path.with_name("cg_previous.hthr").write_text(old.replace("fn cdcl_cc(", "fn cdcl_previous("))
+    return """
+import cdcl_grind;
+import cg_previous::{cdcl_previous};
+import tactic;
+
+fn previous() → Tac<Expr> { cdcl_previous() }
+fn current() → Tac<Expr> { cdcl_cc() }
+"""
+
+
+def compare(path, cmd, modes, definitions):
+    # Check both tactics in one module. The profile counts the whole tactic
+    # including solver and index construction. No say or syntax visitor here.
+    imports, body = statements()
+    source = imports + definitions + "\n".join(
+        body.replace("theorem ", f"theorem {mode}_").replace("by cdcl_cc()", f"by {mode}()")
+        for mode in modes
+    )
+    path.write_text(source)
+    data = source.encode()
+    names = re.findall(r"^theorem (\w+)", body, re.MULTILINE)
+    targets = [f"{mode}_{name}" for mode in modes for name in names]
+    pattern = rb"by (?:" + "|".join(modes).encode() + rb")\(\)"
+    spans = [m.span() for m in re.finditer(pattern, data)]
+    if len(targets) != len(spans):
+        raise ValueError("expected one cdcl_cc call per fixture theorem")
+    # Cached declarations may have no trace. Recheck those declarations
+    # explicitly over the seeded module, matching spans in bytes.
+    counts = {}
+    for extra in ([], ["--only", ",".join(targets)]):
+        result = subprocess.run(cmd + ["--trace", "tactic/profile", *extra, str(path)],
+                                cwd=ROOT, capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(result.stderr + result.stdout)
+        for start, end, steps in re.findall(
+                r"tactic profile at (\d+)\.\.(\d+): .*?, (\d+) machine steps", result.stderr):
+            counts[int(start), int(end)] = int(steps)
+        if all(s in counts for s in spans):
+            break
+    if any(s not in counts for s in spans):
+        raise SystemExit("incomplete machine profiles, rebuild the release CLI and check the evaluator")
+    print(f"{'theorem':24} {modes[0]:>12} {modes[1]:>12} {'change':>9}")
+    for i, name in enumerate(names):
+        first, second = counts[spans[i]], counts[spans[i + len(names)]]
+        print(f"{name:24} {first:12,d} {second:12,d} {second / first - 1:+9.2%}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--schedule", action="store_true", help="force scan and indexed scheduling")
+    group.add_argument("--baseline", type=Path, help="compare a previous cdcl_grind.hthr with the current default")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as directory:
+        path = Path(directory) / "cg_size.hthr"
+        cmd = ["target/release/heather", "check", "--limits", "dev,cpu=500",
+               "--kernel-workers", "1", "--deny-axioms", "--cache", "--review"]
+        if args.schedule:
+            compare(path, cmd, ("scan", "indexed"), SCHEDULERS)
+        elif args.baseline:
+            compare(path, cmd, ("previous", "current"), versions(path, args.baseline))
+        else:
+            path.write_text(instrument())
+            subprocess.run(cmd + ["-P", "agent", str(path)], cwd=ROOT, check=True)

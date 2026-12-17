@@ -17,6 +17,7 @@ import bitvec_nat;
 import bitvec_shift_nat;
 import bitvec_count;
 import bv_decide;
+import bv_cdcl;
 import solver_push_inv for tactics;
 
 // ===========================================================================
@@ -166,7 +167,7 @@ theorem swar_match_empty_byte(b: u64, v: ValidCtrlByte(b)):
     (b & (b << 1).complement() & 0x80).bit_at(7) = b.eq_bit(0x80)
 {
     match v {
-        Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_decide() },
+        Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_cdcl() },
         Inr(Inl(e)) => rewrite(e, refl),
         Inr(Inr(d)) => rewrite(d, refl),
     }
@@ -198,7 +199,7 @@ theorem swar_match_avail_byte(b: u64, v: ValidCtrlByte(b)):
     (b & 0x80).bit_at(7) = (b.eq_bit(0x80) || b.eq_bit(0xfe))
 {
     match v {
-        Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_decide() },
+        Inl(lt) => { let b_lt = BitVec::unsigned_lt_bit_true(b, 0x80, lt); by bv_cdcl() },
         Inr(Inl(e)) => rewrite(e, refl),
         Inr(Inr(d)) => rewrite(d, refl),
     }

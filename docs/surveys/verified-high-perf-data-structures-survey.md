@@ -281,6 +281,48 @@ branching).
   Conchon–Filliâtre themselves formalized persistent union-find in Coq/Why3 — an
   ideal showcase for Heather's `owned fn` + `Fresh` arena!
 
+**Verified library implementation.** [`BacktrackUnionFind<J>`](../../lib/std/data/backtrack_union_find.hthr)
+uses three [`TrailArray`](../../lib/std/data/trail_array.hthr) columns for parents,
+ranks and proof trees. It uses the rank-linking laws from [`UnionFind`](../../lib/std/data/union_find.hthr)
+and keeps `find` read-only. Each successful union changes one parent and one
+proof tree, plus one rank on a tie. A redundant assertion leaves the entire
+state unchanged. These are counts of writes in the pure list-backed model.
+
+As with `UnionFind`, `let p = u.push();` gives the extended forest in `p.fst`
+and the fresh id `u.len()` in `p.snd`. The new element starts as a rank-zero
+root with a singleton proof tree. A checkpoint covers allocations and
+unions together. Rollback restores the saved length and removes the new
+entries from all three columns. Discard ids from the abandoned branch,
+since a later `push()` can reuse their numbers with fresh proof trees.
+
+For example, after `union(0, 1, p)` and `union(2, 3, q)`, a speculative
+`checkpoint().union(0, 2, r)` links representatives 1 and 3. Calling
+`explain(1, 3)` returns the original assertions in order, with `p` reversed,
+then `r` and `q` forward. Both `snapshot_at(1).explain(1, 3)` and
+`rollback().explain(1, 3)` return `None`. An inner `commit()` keeps the
+merge subject to the outer checkpoint. The [client tests](../../lib/_tests/std/data/backtrack_union_find_tests.hthr)
+also show how to label a congruence step and recover its premise.
+
+[`AnnotatedUnionFind<J, V>`](../../lib/std/data/annotated_union_find.hthr)
+adds a fourth trailed column for class values. A successful link writes
+one combined value at the winning root. A duplicate or policy failure
+preserves the full state. The [design and milestones](../library/annotated-union-find-design.md)
+follow an actual `EGraph` constructor clash through congruence closure
+and explanation, with Grind proof replay as the next integration target.
+
+[`DiseqUnionFind<J, D>`](../../lib/std/data/diseq_union_find.hthr)
+stores incident disequalities at both endpoint classes. Before merging it
+scans one row, checking both orientations. A rejected equality leaves
+the state intact and returns the violated disequality plus an oriented
+proof path through the proposed edge. The [EGraph adapter](../../lib/std/data/egraph_diseq.hthr)
+checks a full merge log or a speculative suffix against these constraints.
+
+The optional [Kruskal path index](../../lib/std/algo/kruskal_paths.hthr)
+uses the unannotated proof forest with edge weights as reasons. It agrees
+with `UnionFind.connected_total` on all ids and returns oriented paths
+made of selected edges. This adds a pass over the chosen forest only
+when the caller requests explanations.
+
 ### 4.2 Okasaki Skew Binary Random-Access Lists (RAL)
 - **The trick** (Okasaki 1999 §9.3.1; used by Pierre-Marie Pédrot for Rocq's
   kernel explicit substitutions, noted in `docs/surveys/segmap-survey.md` §0.4):

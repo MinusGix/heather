@@ -1,0 +1,418 @@
+// Completeness for binary application over the live ids. The final
+// representatives form a model of the input, so a disconnected pair
+// has a countermodel even when the application graph has cycles.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_sound;
+import incremental_cc_index;
+
+record CCVisit<J>(s, u: IncrementalCC<J>, i: Nat) {
+    move: CCMove<J>(s, u),
+    ready: (x: CCApp) → s.tables.apps.get(i) = Some(x) → CCReady(u.forest.current(), u.tables, i, x),
+}
+
+spec fn CCTables::file(self t: CCTables, l, r, i: Nat) → CCTables {
+    let row = t.signatures.get(l).unwrap_or(NatMap::empty());
+    t with { signatures = t.signatures.set(l, row.set(r, i)) }
+}
+
+theorem CCTables::file_here(self t: CCTables, l, r, i: Nat): t.file(l, r, i).slot(l, r) = Some(i) {
+    let row = t.signatures.get(l).unwrap_or(NatMap::empty());
+    let new = row.set(r, i);
+    trans(cong_fn(λ (o: Option<NatMap<Nat>>) => o.unwrap_or(NatMap::empty()).get(r),
+        nat_map_get_set_same(t.signatures, l, new)), nat_map_get_set_same(row, r, i))
+}
+
+theorem CCTables::file_other(self t: CCTables, l, r, i, a, b: Nat, ne: l ≠ a ∨ r ≠ b):
+    t.file(l, r, i).slot(a, b) = t.slot(a, b) {
+    let row = t.signatures.get(l).unwrap_or(NatMap::empty());
+    let new = row.set(r, i);
+    let get = λ (o: Option<NatMap<Nat>>) => o.unwrap_or(NatMap::empty()).get(b);
+    match l.eq_dec(a) {
+        Inr(nl) => cong_fn(get, nat_map_get_set_other(t.signatures, l, new, a, nl)),
+        Inl(e) => {
+            let nr: (r ≠ b) = match ne { Inl(bad) => false_elim(bad(e)), Inr(h) => h };
+            rewrite sym(e);
+            trans(cong_fn(get, nat_map_get_set_same(t.signatures, l, new)), nat_map_get_set_other(row, r, i, b, nr))
+        },
+    }
+}
+
+theorem CCTables::file_preserves(self t: CCTables, l, r, i: Nat, empty: t.slot(l, r) = None,
+    a, b, j: Nat, hit: t.slot(a, b) = Some(j)): t.file(l, r, i).slot(a, b) = Some(j) {
+    let ne: (l ≠ a ∨ r ≠ b) = match l.eq_dec(a) {
+        Inr(nl) => Inl(nl),
+        Inl(el) => Inr(λ er => absurd(trans(sym(empty), rewrite(sym(el), sym(er), in := hit)))),
+    };
+    trans(t.file_other(l, r, i, a, b, ne), hit)
+}
+
+theorem cc_file_slot<J>(v: UfImage<J>, t: CCTables, ok: CCCore<J>(v, t), l, r, i: Nat,
+    entry: CCSlot<J>(v, t, l, r, i), a, b, j: Nat, hit: t.file(l, r, i).slot(a, b) = Some(j)):
+    CCSlot<J>(v, t.file(l, r, i), a, b, j) {
+    let slot: CCSlot<J>(v, t, a, b, j) = match l.eq_dec(a) {
+        Inr(nl) => ok.slot(a, b, j, trans(sym(t.file_other(l, r, i, a, b, Inl(nl))), hit)),
+        Inl(el) => match r.eq_dec(b) {
+            Inr(nr) => ok.slot(a, b, j, trans(sym(t.file_other(l, r, i, a, b, Inr(nr))), hit)),
+            Inl(er) => {
+                let eq = Option::some_inj(i, j, trans(sym(t.file_here(l, r, i)), rewrite(sym(el), sym(er), in := hit)));
+                rewrite sym(el), sym(er), sym(eq);
+                entry
+            },
+        },
+    };
+    CCSlot(slot.left, slot.right, slot.app, slot.found, slot.fn_eq, slot.arg_eq)
+}
+
+theorem IncrementalCC::file_visit<J>(self s: IncrementalCC<J>, ok: CCCore<J>(s.forest.current(), s.tables),
+    i: Nat, x: CCApp, h: s.tables.apps.get(i) = Some(x),
+    empty: s.tables.slot(s.forest.current().root(x.fn_id), s.forest.current().root(x.arg)) = None):
+    CCVisit<J>(s, s with { tables = s.tables.file(s.forest.current().root(x.fn_id), s.forest.current().root(x.arg), i) }, i) {
+    let v = s.forest.current();
+    let t = s.tables;
+    let n = ok.node(i, x, h);
+    let l = v.root(x.fn_id);
+    let r = v.root(x.arg);
+    let a = v.cc_root(s.forest.valid().live, x.fn_id, n.left);
+    let b = v.cc_root(s.forest.valid().live, x.arg, n.right);
+    let entry: CCSlot<J>(v, t, l, r, i) = CCSlot(a.left, b.left, x, h, sym(a.right), sym(b.right));
+    let core: CCCore<J>(v, t.file(l, r, i)) = CCCore(
+        node := λ j y g => {
+            let k = ok.node(j, y, g);
+            CCNode(k.id, k.left, k.right, k.fn_use, k.arg_use)
+        },
+        slot := cc_file_slot(v, t, ok, l, r, i, entry),
+        reasons := ok.reasons,
+    );
+    CCVisit(CCMove(CCOrder(refl, refl, cc_mono_self(v)), core, λ _ m => m,
+        t.file_preserves(l, r, i, empty), λ _ _ _ _ => Inr(refl)), λ y g => {
+            rewrite sym(Option::some_inj(x, y, trans(sym(h), g)));
+            Inr(Exists(i, And(t.file_here(l, r, i), refl)))
+        })
+}
+
+theorem BacktrackUnionFind::cc_connected<J>(self f: BacktrackUnionFind<J>, a, b: Nat, ha: a < f.len(), hb: b < f.len(),
+    eq: f.current().root(a) = f.current().root(b)): f.connected(a, b) = True {
+    eq_true_of_is_true(f.connected(a, b), reflects_intro(f.connected_reflects(a, b), And(ha, And(hb, eq))))
+}
+
+// Slot keys were roots at insertion. If the query can still reach that
+// slot, its keys are roots now too. Thus both child checks must succeed.
+theorem cc_children<J>(f: BacktrackUnionFind<J>, t: CCTables, ok: CCCore<J>(f.current(), t),
+    i, w: Nat, x, y: CCApp, hx: t.apps.get(i) = Some(x), hy: t.apps.get(w) = Some(y),
+    hit: t.slot(f.current().root(x.fn_id), f.current().root(x.arg)) = Some(w)):
+    (f.connected(x.fn_id, y.fn_id) && f.connected(x.arg, y.arg)) = True {
+    let v = f.current();
+    let p = ok.slot(v.root(x.fn_id), v.root(x.arg), w, hit);
+    let a = ok.node(i, x, hx);
+    let b = ok.node(w, p.app, p.found);
+    let left = v.cc_root(f.valid().live, x.fn_id, a.left);
+    let right = v.cc_root(f.valid().live, x.arg, a.right);
+    let l = f.cc_connected(x.fn_id, p.app.fn_id, a.left, b.left, sym(trans(p.fn_eq, left.right)));
+    let r = f.cc_connected(x.arg, p.app.arg, a.right, b.right, sym(trans(p.arg_eq, right.right)));
+    rewrite sym(Option::some_inj(p.app, y, trans(sym(p.found), hy))), l, r;
+    refl
+}
+
+// With the two application records, their bounds and the child
+// equalities in hand, the checked operation is exactly this union.
+theorem IncrementalCC::merge_exact<J>(self s: IncrementalCC<J>, derive: CCCong → J, i, w: Nat, x, y: CCApp,
+    hx: s.tables.apps.get(i) = Some(x), hy: s.tables.apps.get(w) = Some(y),
+    hi: i < s.forest.len(), hw: w < s.forest.len(),
+    yes: (s.forest.connected(x.fn_id, y.fn_id) && s.forest.connected(x.arg, y.arg)) = True):
+    s.merge_apps(derive, i, w) = s.union(i, w, derive(CCCong(i, w, x, y)), ha := squash(hi), hb := squash(hw)) {
+    let check: (CCApp → CCApp → IncrementalCC<J>) = λ a b => match (i + 1).le_dec(s.forest.len()) {
+        Inr(_) => s,
+        Inl(l) => match (w + 1).le_dec(s.forest.len()) {
+            Inr(_) => s,
+            Inl(r) => if s.forest.connected(a.fn_id, b.fn_id) && s.forest.connected(a.arg, b.arg) {
+                s.union(i, w, derive(CCCong(i, w, a, b)), ha := squash(l), hb := squash(r))
+            } else { s },
+        },
+    };
+    let read: (Option<CCApp> → Option<CCApp> → IncrementalCC<J>) = λ left right => match left {
+        None => s,
+        Some(a) => match right { None => s, Some(b) => check(a, b) },
+    };
+    let found: (s.merge_apps(derive, i, w) = check(x, y)) =
+        trans(cong_fn(λ o => read(o, s.tables.apps.get(w)), hx), cong_fn(read(Some(x)), hy));
+    rewrite found;
+    match (i + 1).le_dec(s.forest.len()) {
+        Inr(no) => false_elim(no(hi)),
+        Inl(_) => match (w + 1).le_dec(s.forest.len()) {
+            Inr(no) => false_elim(no(hw)),
+            Inl(_) => cong_fn(λ bit => if bit {
+                s.union(i, w, derive(CCCong(i, w, x, y)), ha := squash(hi), hb := squash(hw))
+            } else { s }, yes),
+        },
+    }
+}
+
+theorem IncrementalCC::hit_visit<J>(self s: IncrementalCC<J>, ok: CCCore<J>(s.forest.current(), s.tables),
+    derive: CCCong → J, i, w: Nat, x: CCApp, hx: s.tables.apps.get(i) = Some(x),
+    hit: s.tables.slot(s.forest.current().root(x.fn_id), s.forest.current().root(x.arg)) = Some(w)):
+    CCVisit<J>(s, s.merge_apps(derive, i, w), i) {
+    let v = s.forest.current();
+    let p = ok.slot(v.root(x.fn_id), v.root(x.arg), w, hit);
+    let a = ok.node(i, x, hx);
+    let b = ok.node(w, p.app, p.found);
+    let label = derive(CCCong(i, w, x, p.app));
+    let next = s.union(i, w, label, ha := squash(a.id), hb := squash(b.id));
+    let move = s.union_move(ok, i, w, label, squash(a.id), squash(b.id));
+    let eq = s.forest.union_equiv_same(i, w, label, squash(a.id), squash(b.id));
+    let done = CCMove::filed(s, next, move, i, x, a, w, hit, eq.right.right);
+    let yes = cc_children(s.forest, s.tables, ok, i, w, x, p.app, hx, p.found, hit);
+    rewrite s.merge_exact(derive, i, w, x, p.app, hx, p.found, a.id, b.id, yes);
+    CCVisit(move, λ k hk => {
+        rewrite sym(Option::some_inj(x, k, trans(sym(hx), hk)));
+        done
+    })
+}
+
+theorem IncrementalCC::visit_complete<J>(self s: IncrementalCC<J>, ok: CCCore<J>(s.forest.current(), s.tables),
+    derive: CCCong → J, i: Nat): CCVisit<J>(s, s.visit(derive, i), i) {
+    let t = s.tables;
+    let v = s.forest.current();
+    let action: (CCApp → Option<Nat> → IncrementalCC<J>) = λ x slot => match slot {
+        None => s with { tables = t.file(v.root(x.fn_id), v.root(x.arg), i) },
+        Some(w) => if i.same(w) { s } else { s.merge_apps(derive, i, w) },
+    };
+    let read: (Option<CCApp> → IncrementalCC<J>) = λ o => match o {
+        None => s,
+        Some(x) => action(x, t.slot(v.root(x.fn_id), v.root(x.arg))),
+    };
+    match h: t.apps.get(i) {
+        None => {
+            let eq: (s.visit(derive, i) = s) = cong_fn(read, h);
+            rewrite eq;
+            CCVisit(s.idle_move(ok), λ x hx => absurd(hx))
+        },
+        Some(x) => {
+            let l = v.root(x.fn_id);
+            let r = v.root(x.arg);
+            let eq: (s.visit(derive, i) = action(x, t.slot(l, r))) = cong_fn(read, h);
+            match slot: t.slot(l, r) {
+                None => {
+                    rewrite trans(eq, cong_fn(action(x), slot));
+                    s.file_visit(ok, i, x, h, slot)
+                },
+                Some(w) => {
+                    let step = trans(eq, cong_fn(action(x), slot));
+                    let branch = λ (bit: Bool) => if bit { s } else { s.merge_apps(derive, i, w) };
+                    match e: i.same(w) {
+                        False => {
+                            rewrite trans(step, cong_fn(branch, e));
+                            s.hit_visit(ok, derive, i, w, x, h, slot)
+                        },
+                        True => {
+                            let idle: (s.visit(derive, i) = s) = trans(step, cong_fn(branch, e));
+                            rewrite idle;
+                            CCVisit(s.idle_move(ok), λ y hy => {
+                                rewrite sym(Option::some_inj(x, y, hy));
+                                Inr(Exists(w, And(slot, cong(i.same_sound(w, e)))))
+                            })
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// Visiting the head discharges just that obligation. A union during
+// the visit can enqueue it again, including in a cyclic class.
+theorem CCVisit::consume<J>(s, u: IncrementalCC<J>, i: Nat, p: CCVisit<J>(s, u, i), rest: List<Nat>,
+    ok: CCIndex<J>(s.forest.current(), s.tables, Cons(i, rest))):
+    CCIndex<J>(u.forest.current(), u.tables, rest) {
+    let next = CCMove::index(s, u, p.move, Cons(i, rest), ok);
+    CCIndex(p.move.core, λ j x h => match next.cover(j, x, h) {
+        Inr(ready) => Inr(ready),
+        Inl(m) => match m {
+            Inr(later) => Inl(later),
+            Inl(e) => {
+                let old = rewrite(p.move.order.apps, e, in := h);
+                rewrite e;
+                Inr(p.ready(x, old))
+            },
+        },
+    })
+}
+
+record CCRun<J>(s, u: IncrementalCC<J>) {
+    order: CCOrder<J>(s, u),
+    live: u.Indexed(),
+}
+
+theorem cc_batch_complete<J>(ids: List<Nat>, derive: CCCong → J):
+    (s: IncrementalCC<J>) → CCIndex<J>(s.forest.current(), s.tables, ids) → CCRun<J>(s, cc_batch(ids, derive, s)) {
+    match ids {
+        Nil => λ s ok => CCRun(s.order_self(), ok),
+        Cons(i, rest) => λ s ok => {
+            let mid = s.visit(derive, i);
+            let p = s.visit_complete(ok.core, derive, i);
+            let q = cc_batch_complete(rest, derive, mid, CCVisit::consume(s, mid, i, p, rest, ok));
+            CCRun(CCOrder::compose(s, mid, cc_batch(rest, derive, mid), p.move.order, q.order), q.live)
+        },
+    }
+}
+
+theorem cc_begin_batch<J>(v: UfImage<J>, t: CCTables, ok: CCIndex<J>(v, t, Nil)):
+    CCIndex<J>(v, t with { pending = [] }, t.pending) {
+    let core: CCCore<J>(v, t with { pending = [] }) = CCCore(
+        node := λ i x h => {
+            let n = ok.core.node(i, x, h);
+            CCNode(n.id, n.left, n.right, n.fn_use, n.arg_use)
+        },
+        slot := λ l r i h => {
+            let p = ok.core.slot(l, r, i, h);
+            CCSlot(p.left, p.right, p.app, p.found, p.fn_eq, p.arg_eq)
+        },
+        reasons := ok.core.reasons,
+    );
+    CCIndex(core, λ i x h => match ok.cover(i, x, h) {
+        Inl(no) => false_elim(no),
+        Inr(ready) => match ready {
+            Inl(m) => Inl(m),
+            Inr(hit) => Inr(Inr(Exists(hit.witness, hit.proof))),
+        },
+    })
+}
+
+theorem IncrementalCC::round_complete<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J):
+    CCRun<J>(s, s.round(derive)) {
+    let start: IncrementalCC<J> = s with { tables = s.tables with { pending = [] } };
+    let q = cc_batch_complete(s.tables.pending, derive, start, cc_begin_batch(s.forest.current(), s.tables, ok));
+    CCRun(CCOrder(q.order.apps, q.order.size, q.order.mono), q.live)
+}
+
+theorem cc_rounds_complete<J>(fuel: Nat, derive: CCCong → J):
+    (s: IncrementalCC<J>) → s.Indexed() → CCRun<J>(s, cc_rounds(fuel, derive, s)) {
+    match fuel {
+        Zero => λ s ok => CCRun(s.order_self(), ok),
+        Succ(k) => λ s ok => match s.is_closed() {
+            True => CCRun(s.order_self(), ok),
+            False => {
+                let mid = s.round(derive);
+                let p = s.round_complete(ok, derive);
+                let q = cc_rounds_complete(k, derive, mid, p.live);
+                CCRun(CCOrder::compose(s, mid, cc_rounds(k, derive, mid), p.order, q.order), q.live)
+            },
+        },
+    }
+}
+
+theorem IncrementalCC::close_run<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J):
+    CCRun<J>(s, s.close(derive)) {
+    cc_rounds_complete(s.forest.len() + 1, derive, s, ok)
+}
+
+theorem IncrementalCC::round_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s), derive: CCCong → J):
+    CCValid<J>(s.round(derive)) {
+    CCUndo::preserves(s, s.round(derive), s.round_effect(derive, λ (i: Nat) => i).mark, ok,
+        s.round_complete(ok.live, derive).live)
+}
+
+theorem IncrementalCC::close_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s), derive: CCCong → J):
+    CCValid<J>(s.close(derive)) {
+    CCUndo::preserves(s, s.close(derive), s.close_effect(derive, λ (i: Nat) => i).mark, ok, s.close_run(ok.live, derive).live)
+}
+
+// Total application in the quotient. Pairs absent from the input DAG
+// can be interpreted arbitrarily. Every registered application, however,
+// must have an entry under the final roots of its two children.
+fn IncrementalCC::class_of<J>(self s: IncrementalCC<J>, i: Nat) → Nat { s.forest.current().root(i) }
+
+fn IncrementalCC::apply_class<J>(self s: IncrementalCC<J>, l, r: Nat) → Nat {
+    match s.tables.signatures.get(l).unwrap_or(NatMap::empty()).get(r) {
+        None => 0,
+        Some(w) => s.class_of(w),
+    }
+}
+
+theorem cc_no_pending(xs: List<Nat>, i: Nat):
+    (match xs { Nil => True, Cons(_, _) => False }) = True → Mem(i, xs) → False {
+    match xs { Nil => λ _ no => no, Cons(_, _) => λ bad => absurd(bad) }
+}
+
+theorem IncrementalCC::interprets<J>(self s: IncrementalCC<J>, ok: s.Indexed(), done: s.is_closed() = True,
+    i: Nat, x: CCApp, h: s.tables.apps.get(i) = Some(x)):
+    s.class_of(i) = s.apply_class(s.class_of(x.fn_id), s.class_of(x.arg)) {
+    match ok.cover(i, x, h) {
+        Inl(no) => false_elim(no),
+        Inr(ready) => match ready {
+            Inl(m) => false_elim(cc_no_pending(s.tables.pending, i, done, m)),
+            Inr(hit) => {
+                let read: (Option<Nat> → Nat) = λ o => match o { None => 0, Some(w) => s.class_of(w) };
+                trans(hit.proof.right, sym(cong_fn(read, hit.proof.left)))
+            },
+        },
+    }
+}
+
+theorem IncrementalCC::close_model<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J):
+    CCModel<J, Nat>(s, λ i => s.close(derive).class_of(i)) {
+    let q = s.close(derive);
+    let run = s.close_run(ok, derive);
+    let done = s.close_drains(derive);
+    CCModel(
+        reasons := λ i hi e m => {
+            let h = ok.core.reasons(i, hi, e, m);
+            run.order.mono(e.a, e.b, h.left, h.right.left, h.right.right)
+        },
+        congr := λ a b x y hx hy l r => {
+            let left = q.interprets(run.live, done, a, x, { rewrite run.order.apps; hx });
+            let right = q.interprets(run.live, done, b, y, { rewrite run.order.apps; hy });
+            let same: (q.apply_class(q.class_of(x.fn_id), q.class_of(x.arg)) =
+                q.apply_class(q.class_of(y.fn_id), q.class_of(y.arg))) =
+                trans(cong_fn(λ k => q.apply_class(k, q.class_of(x.arg)), l),
+                    cong_fn(λ k => q.apply_class(q.class_of(y.fn_id), k), r));
+            trans(left, trans(same, sym(right)))
+        },
+    )
+}
+
+// On live ids the boolean query decides semantic consequence. Completeness
+// needs only Nat-valued models since the quotient above is one of them.
+// close_connected_sound gives the forward implication for any value type.
+fn IncrementalCC::Entails<J>(self s: IncrementalCC<J>, a, b: Nat) → Type {
+    (den: Nat → Nat) → CCModel<J, Nat>(s, den) → den(a) = den(b)
+}
+
+theorem IncrementalCC::close_complete<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J,
+    a, b: Nat, ha: a < s.forest.len(), hb: b < s.forest.len(), entailed: s.Entails(a, b)):
+    s.close(derive).forest.connected(a, b) = True {
+    let q = s.close(derive);
+    let size = s.close_run(ok, derive).order.size;
+    q.forest.cc_connected(a, b, { rewrite size; ha }, { rewrite size; hb },
+        entailed(λ i => q.class_of(i), s.close_model(ok, derive)))
+}
+
+theorem IncrementalCC::close_countermodel<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J,
+    a, b: Nat, ha: a < s.forest.len(), hb: b < s.forest.len(), miss: s.close(derive).forest.connected(a, b) = False):
+    ∃ den: Nat → Nat, CCModel<J, Nat>(s, den) ∧ den(a) ≠ den(b) {
+    let q = s.close(derive);
+    let size = s.close_run(ok, derive).order.size;
+    Exists(λ i => q.class_of(i), And(s.close_model(ok, derive), λ same =>
+        absurd(trans(sym(miss), q.forest.cc_connected(a, b, { rewrite size; ha }, { rewrite size; hb }, same)))))
+}
+
+theorem IncrementalCC::close_reflects<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J,
+    a, b: Nat, ha: a < s.forest.len(), hb: b < s.forest.len()):
+    Reflects(s.Entails(a, b), s.close(derive).forest.connected(a, b)) {
+    And(λ hit den model => s.close_connected_sound(derive, den, model, a, b, hit),
+        λ miss h => absurd(trans(sym(miss), s.close_complete(ok, derive, a, b, ha, hb, h))))
+}
+
+theorem IncrementalCC::explain_complete<J>(self s: IncrementalCC<J>, ok: s.Indexed(), derive: CCCong → J,
+    a, b: Nat, ha: a < s.forest.len(), hb: b < s.forest.len(), entailed: s.Entails(a, b)):
+    ∃ path: List<UfStep<J>>, s.close(derive).forest.explain(a, b) = Some(path) {
+    let f = s.close(derive).forest;
+    let yes = s.close_complete(ok, derive, a, b, ha, hb, entailed);
+    Exists(f.current().proof(a).path(a, b, Nil), f.explain_complete(a, b, f.connected_reflects(a, b).left(yes)))
+}

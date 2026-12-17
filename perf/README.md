@@ -174,10 +174,11 @@ With `--resident`, cold and prime still populate the disk cache locally.
 A private daemon handles the remaining stages. The first changed body
 builds the checkpoint. The second changes the proof again and exercises
 the checkpoint. The benchmark verifies which process served the check.
-`replayed` includes records inherited from the prefix. Use `lookups` and
-`decoded` in JSON to see the work the daemon actually did. For induction
-and SwissTable, the second edit has a suffix lookup budget and the broken
-edit must reach the diagnostic with zero lookups. Timings cover the
+`replayed` includes records inherited from the prefix and retained suffix.
+Use `lookups` and `decoded` in JSON to see the work the daemon actually did.
+The second induction proof must check with zero lookups and decodes.
+SwissTable has a lookup budget for the new tactic. Both broken edits must
+reach the diagnostic with zero lookups. Timings cover the
 daemon's run row, including file-based instrumentation. They exclude
 client startup and transport.
 

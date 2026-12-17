@@ -1,0 +1,180 @@
+// Incremental extraction for a monotone extension of a closed EGraph.
+// Start each sibling with the same persistent table. Only representatives
+// in the *new* graph are used for lookups after seeding.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_extract;
+
+record EDelta<Op> {
+    table: NatMap<EChoice<Op>>,
+    visits: Nat,
+    fallback: Bool,
+}
+
+// Each node is visited at most once per wave, even for f(a,a).
+record EWork { seen: NatMap<Bool>, ids: List<Nat> }
+
+fn EWork::empty() → EWork { EWork(NatMap::empty(), []) }
+
+fn enqueue_nodes(ids: List<Nat>, q: EWork) → EWork {
+    match ids {
+        Nil => q,
+        Cons(i, rest) => if q.seen.get(i).is_some() { enqueue_nodes(rest, q) } else {
+            enqueue_nodes(rest, EWork(q.seen.set(i, True), Cons(i, q.ids)))
+        },
+    }
+}
+
+fn enqueue_rows<A>(xs: List<A>, row: A → List<Nat>, q: EWork) → EWork {
+    match xs {
+        Nil => q,
+        Cons(x, rest) => enqueue_rows(rest, row, enqueue_nodes(row(x), q)),
+    }
+}
+
+fn enqueue_parents<Op, J>(classes: List<Nat>, b: EGraph<Op, J>, q: EWork) → EWork {
+    enqueue_rows(classes, λ c => table_members(b.parents, c), q)
+}
+
+// A merge can lower the price seen by the losing class's parents even
+// when the winner's price stays put. Seed *all* parents of a merged
+// class once. The final parent rows include both sides of every merge.
+fn merged_classes<Op, J>(edges: List<Edge<J>>, b: EGraph<Op, J>, q: EWork) → EWork {
+    enqueue_rows(edges, λ e => [b.find(e.u)], q)
+}
+
+fn carry_choice<Op, J>(i: Nat, g, b: EGraph<Op, J>, prev, t: NatMap<EChoice<Op>>) → NatMap<EChoice<Op>> {
+    match prev.get(g.find(i)) {
+        None => t,
+        Some(x) => offer_term(t, b.find(i), x),
+    }
+}
+
+// Both Given and Cong edges matter. The endpoints need not themselves
+// be representatives, and may change representatives several times.
+fn carry_merges<Op, J>(edges: List<Edge<J>>, g, b: EGraph<Op, J>, prev, t: NatMap<EChoice<Op>>) → NatMap<EChoice<Op>> {
+    match edges {
+        Nil => t,
+        Cons(e, rest) => {
+            let left = carry_choice(e.u, g, b, prev, t);
+            carry_merges(rest, g, b, prev, carry_choice(e.v, g, b, prev, left))
+        },
+    }
+}
+
+fn cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
+    match next {
+        None => False,
+        Some(y) => match old { None => True, Some(x) => (y.cost + 1).leb(x.cost) },
+    }
+}
+
+fn cheaper_classes<Op, J>(ids: List<Nat>, b: EGraph<Op, J>, old, next: NatMap<EChoice<Op>>, q: EWork) → EWork {
+    enqueue_rows(ids, λ i => {
+        let c = b.find(i);
+        if cost_fell(old.get(c), next.get(c)) { [c] } else { [] }
+    }, q)
+}
+
+// Read the previous wave exactly as in full extraction. Equal costs do
+// not wake parents. If the bound runs out, never rank a partial result.
+fn propagate_costs<Op, J>(fuel: Nat, b: EGraph<Op, J>, w: Op → Nat, ids: List<Nat>,
+    t: NatMap<EChoice<Op>>, visits: Nat) → EDelta<Op> {
+    match ids {
+        Nil => EDelta(t, visits, False),
+        Cons(_, _) => match fuel {
+            Zero => EDelta(extract_table(b.size(), b, w), visits + b.size() * b.size(), True),
+            Succ(k) => {
+                let next = extract_round(ids, b, w, t, t);
+                let changed = cheaper_classes(ids, b, t, next, EWork::empty());
+                let pending = enqueue_parents(changed.ids, b, EWork::empty());
+                propagate_costs(k, b, w, pending.ids, next, visits + ids.len())
+            },
+        },
+    }
+}
+
+// Internal update for b = g.rebuild_with(...), with prev taken from g
+// at the same weights. The persistent merge log is oldest first.
+fn update_costs<Op, J>(g, b: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>) → EDelta<Op> {
+    let edges = b.edges.drop(g.edges.len());
+    let t = carry_merges(edges, g, b, prev, prev);
+    let changed = merged_classes(edges, b, EWork::empty());
+    let fresh = List::count_from(g.size(), b.size() - g.size());
+    let pending = enqueue_parents(changed.ids, b, enqueue_nodes(fresh, EWork::empty()));
+    propagate_costs(b.size() + 1, b, w, pending.ids, t, 0)
+}
+
+// Old witnesses are self-contained finite trees. Their interpretation
+// at the old representative is unchanged, and the new class agrees with
+// the same endpoint. This argument requires no representative stability.
+theorem carry_choice_sound<Op, J, A>(i: Nat, g, b: EGraph<Op, J>, prev, t: NatMap<EChoice<Op>>,
+    w: Op → Nat, interp: Op → List<A> → A, den: Nat → A, old: g.ClassesAgree(den), now: b.ClassesAgree(den),
+    base: ExtractOk(prev, w, interp, den), ok: ExtractOk(t, w, interp, den)):
+    ExtractOk(carry_choice(i, g, b, prev, t), w, interp, den) {
+    match hit: prev.get(g.find(i)) {
+        None => ok,
+        Some(x) => {
+            let p = base(g.find(i), x, hit);
+            offer_term_sound(t, b.find(i), x, w, interp, den, ok,
+                And(p.left, trans(p.right, trans(sym(old(i)), now(i)))))
+        },
+    }
+}
+
+theorem carry_merges_sound<Op, J, A>(edges: List<Edge<J>>, g, b: EGraph<Op, J>, prev: NatMap<EChoice<Op>>,
+    w: Op → Nat, interp: Op → List<A> → A, den: Nat → A, old: g.ClassesAgree(den), now: b.ClassesAgree(den),
+    base: ExtractOk(prev, w, interp, den)):
+    (t: NatMap<EChoice<Op>>) → ExtractOk(t, w, interp, den) →
+    ExtractOk(carry_merges(edges, g, b, prev, t), w, interp, den) {
+    match edges {
+        Nil => λ _ ok => ok,
+        Cons(e, rest) => λ t ok => {
+            let l = carry_choice(e.u, g, b, prev, t);
+            let left = carry_choice_sound(e.u, g, b, prev, t, w, interp, den, old, now, base, ok);
+            let right = carry_choice_sound(e.v, g, b, prev, l, w, interp, den, old, now, base, left);
+            carry_merges_sound(rest, g, b, prev, w, interp, den, old, now, base, carry_choice(e.v, g, b, prev, l), right)
+        },
+    }
+}
+
+theorem propagate_costs_sound<Op, J, A>(fuel: Nat, b: EGraph<Op, J>, w: Op → Nat,
+    interp: Op → List<A> → A, den: Nat → A, ag: b.Agrees(den, interp)):
+    (ids: List<Nat>) → (t: NatMap<EChoice<Op>>) → (visits: Nat) → ExtractOk(t, w, interp, den) →
+    ExtractOk(propagate_costs(fuel, b, w, ids, t, visits).table, w, interp, den) {
+    match fuel {
+        Zero => λ ids => match ids {
+            Nil => λ _ _ ok => ok,
+            Cons(_, _) => λ _ _ _ => extract_table_sound(b.size(), b, w, interp, den, ag),
+        },
+        Succ(k) => λ ids => match ids {
+            Nil => λ _ _ ok => ok,
+            Cons(i, rest) => λ t visits ok => {
+                let wave = Cons(i, rest);
+                let next = extract_round(wave, b, w, t, t);
+                let changed = cheaper_classes(wave, b, t, next, EWork::empty());
+                let pending = enqueue_parents(changed.ids, b, EWork::empty());
+                propagate_costs_sound(k, b, w, interp, den, ag, pending.ids, next, visits + wave.len(),
+                    extract_round_sound(wave, b, w, t, interp, den, ag, ok, t, ok))
+            },
+        },
+    }
+}
+
+theorem update_costs_sound<Op, J, A>(g, b: EGraph<Op, J>, w: Op → Nat, prev: NatMap<EChoice<Op>>,
+    interp: Op → List<A> → A, den: Nat → A, old: g.ClassesAgree(den), ag: b.Agrees(den, interp),
+    base: ExtractOk(prev, w, interp, den)):
+    ExtractOk(update_costs(g, b, w, prev).table, w, interp, den) {
+    let edges = b.edges.drop(g.edges.len());
+    let t = carry_merges(edges, g, b, prev, prev);
+    let changed = merged_classes(edges, b, EWork::empty());
+    let fresh = List::count_from(g.size(), b.size() - g.size());
+    let pending = enqueue_parents(changed.ids, b, enqueue_nodes(fresh, EWork::empty()));
+    propagate_costs_sound(b.size() + 1, b, w, interp, den, ag, pending.ids, t, 0,
+        carry_merges_sound(edges, g, b, prev, w, interp, den, old, ag.right, base, prev, base))
+}

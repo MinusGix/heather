@@ -574,6 +574,18 @@ run with serial theorem scheduling so a leaf retry cannot discard the
 prefix statuses. The kernel gate still checks or vouches for each
 replayed suffix binding, including equality checks on opened proofs.
 
+For ordinary opaque theorems the daemon can also retain the suffix.
+A complete successful check must have copied every other record in order
+from the full bundle at the same binding positions. No later record may
+have opened this proof. For a simple application inside the same braces,
+the daemon compares all surrounding bytes and reparses just the declaration.
+It rechecks grouping and induction heads, then checks the proof over a
+private fork of the verified prefix. A new demand or a change in the
+binding, registration or import contributions falls back to the module
+driver. The check-only result includes shifted diagnostics. Its exact
+snapshot references the original full bundle and inlines the new record
+with fresh dependency hashes. No partial world escapes to a client.
+
 A newly demanded target sibling outside that order must elaborate from
 source. An erased proof can depend on the edited theorem without a
 corresponding dependency in its kernel statement. Replaying such a

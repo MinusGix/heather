@@ -1,0 +1,79 @@
+import logic;
+import bool;
+import list;
+import option;
+import nat_map;
+import lrat;
+import cdcl_watch;
+import cdcl_uip;
+import cdcl;
+import cdcl_bool;
+import cdcl_sound;
+
+fn start(cs: List<List<Nat>>) → CDState<Bool, Bool> { cd_start(cs, False) }
+
+fn take(s: CDState<Bool, Bool>, l, reason: Nat) → CDState<Bool, Bool> {
+    s.assign(cd_boolean(), l, reason).unwrap_or(s)
+}
+
+// One false watch moves to 4. Setting 2 false then forces 4. The
+// independent clauses and the bucket for the old watch are untouched.
+fn initial() → CDState<Bool, Bool> { start([[0, 2, 4], [6, 8], [10, 12], [6, 12]]) }
+fn moved() → CDState<Bool, Bool> { take(initial(), 1, 0) }
+fn unit() → CDState<Bool, Bool> { take(moved(), 3, 0) }
+theorem indexed(): moved().watch.visits = 1 { refl }
+theorem moved_once(): moved().watch.moves = 1 { refl }
+theorem detached(): moved().watch.bucket(0) = [] { refl }
+theorem attached(): moved().watch.bucket(4) = [1] { refl }
+theorem survivor(): moved().watch.bucket(2) = [1] { refl }
+theorem forced(): cd_notice(unit().watch.pending, unit().now.values) = CDPropagate(1, 4, []) { refl }
+theorem unrelated(): take(moved(), 6, 0).watch.visits = 1 { refl }
+theorem satisfied(): cd_notice(unit().watch.pending, make_true(4, unit().now.values)) = CDQuiet { refl }
+theorem opposed(): cd_notice(unit().watch.pending, make_true(5, unit().now.values)) = CDConflict(1) { refl }
+
+// x -> y, y -> a, y -> b, !(a && b). Both paths from x to
+// conflict pass through y. First-UIP keeps !y, decision deletion !x.
+fn diamond() → List<List<Nat>> { [[1, 2], [3, 4], [3, 6], [5, 7]] }
+fn partial(n: Nat) → CDState<Bool, Bool> {
+    match cd_search(diamond(), 4, n) { CDLimit(s) => s, _ => start([]) }
+}
+theorem implied(): partial(2).now.trail = [CDPoint(2, 1), CDPoint(0, 0)] { refl }
+theorem uip(): partial(5).log = [CDAddition(5, [3], [2, 4, 3])] { refl }
+theorem replay(): rup(formula_of(diamond()), falsify([3], MEmpty), [2, 4, 3]) = True { refl }
+theorem backjump(): partial(5).depth = 0 { refl }
+theorem forced_reason(): partial(5).now.trail = [CDPoint(3, 5)] { refl }
+theorem persisted(): partial(5).watch.rows.get(5) = Some(CDRow([3], 3, 3)) { refl }
+
+fn unsat() → List<List<Nat>> { [[0, 2], [1, 2], [0, 3], [1, 3]] }
+theorem binary_refutation(): check(formula_of(unsat()), cd_refutation(unsat(), 2, 20)) = True { refl }
+theorem contradictory_units(): check(formula_of([[0], [1]]), cd_refutation([[0], [1]], 1, 5)) = True { refl }
+theorem duplicate_unit(): check(formula_of([[0, 0], [1]]), cd_refutation([[0, 0], [1]], 1, 6)) = True { refl }
+theorem empty_input(): check(formula_of([[]]), cd_refutation([[]], 0, 1)) = True { refl }
+theorem tautology(): match cd_search([[0, 1]], 1, 5) { CDModel(_) => True, _ => False } = True { refl }
+theorem exhausted(): match cd_search(unsat(), 2, 1) { CDLimit(_) => True, _ => False } = True { refl }
+
+// x0 and x2 together force opposite polarities of x3. The intervening
+// decision x1 is absent from the cut. Keep x0, discard x1 and assert !x2.
+fn skip_problem() → List<List<Nat>> { [[1, 5, 6], [1, 5, 7]] }
+fn skipped() → CDState<Bool, Bool> {
+    match cd_search(skip_problem(), 4, 5) { CDLimit(s) => s, _ => start([]) }
+}
+theorem skipped_level(): skipped().depth = 1 { refl }
+theorem discarded(): skipped().now.values.get(1) = None { refl }
+theorem asserting(): skipped().now.trail = [CDPoint(5, 3), CDPoint(0, 0)] { refl }
+theorem two_watches(): skipped().watch.rows.get(3) = Some(CDRow([5, 1], 5, 1)) { refl }
+theorem resumed(): match cd_run(5, skipped(), cd_boolean(), [0, 1, 2, 3]) { CDModel(_) => True, _ => False } = True { refl }
+
+theorem jump_checked(): CDJumpSpec<Bool, Bool>(partial(4), CDUip(3, [], 0, [2, 4, 3]), partial(5)) {
+    partial(4).jump_spec(cd_boolean(), CDUip(3, [], 0, [2, 4, 3]), 3, refl, refl)
+}
+
+theorem missing_variables(): cd_search([[0, 2]], 0, 2) = CDError { refl }
+
+// Each assignment to x0,x1 forces both polarities of x2. A learned
+// binary clause survives a second jump that unassigns both watches.
+fn cube() → List<List<Nat>> {
+    [[1, 3, 4], [1, 3, 5], [1, 2, 4], [1, 2, 5], [0, 3, 4], [0, 3, 5], [0, 2, 4], [0, 2, 5]]
+}
+theorem successive_jumps(): check(formula_of(cube()), cd_refutation(cube(), 3, 20)) = True { refl }
+theorem four_additions(): cd_refutation(cube(), 3, 20).len() = 4 { refl }

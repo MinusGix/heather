@@ -1,0 +1,1594 @@
+// Backtrackable union-find with a proof forest. Each successful union joins
+// two disjoint proof trees with the original assertion, independent of which
+// representative wins. Leaves are element ids. An internal node partitions
+// the class into the two sides of its bridge.
+//
+// To explain x = y, descend to the first bridge separating x and y, then
+// explain the two subpaths to its endpoints. Accumulate the answer onto
+// a suffix so every output step is consed once. Test membership only in
+// the side that lost the rank link. A leaf in a scanned side gains at least
+// one rank at that merge, bounding its scans by twice the final rank.
+// Neither proof search fuel nor decidable equality on J is needed.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import union_find;
+import trail_array;
+import world;
+import solver_laws;
+import collection_api::{Len, HasKey, Emptiness, HasEmpty};
+
+record UfEdge<J> { a: Nat, b: Nat, reason: J }
+record UfStep<J> { edge: UfEdge<J>, forward: Bool }
+
+fn UfStep::src<J>(self s: UfStep<J>) → Nat { if s.forward { s.edge.a } else { s.edge.b } }
+fn UfStep::dst<J>(self s: UfStep<J>) → Nat { if s.forward { s.edge.b } else { s.edge.a } }
+
+inductive ProofTree<J> {
+    Single(id: Nat),
+    Bridge(left: ProofTree<J>, edge: UfEdge<J>, right: ProofTree<J>, scan_left: Bool),
+}
+
+fn ProofTree::has<J>(self t: ProofTree<J>, x: Nat) → Bool {
+    match t {
+        Single(i) => i.same(x),
+        Bridge(l, _, r, _) => l.has(x) || r.has(x),
+    }
+}
+
+fn ProofTree::good<J>(self t: ProofTree<J>) → Bool {
+    match t {
+        Single(_) => True,
+        Bridge(l, e, r, _) => (l.good() && r.good()) && (l.has(e.a) && r.has(e.b)),
+    }
+}
+
+// Checking this at each id rules out out-of-range leaves and any overlap
+// between the two sides of any bridge, including inside older subtrees.
+fn ProofTree::disjoint_at<J>(self t: ProofTree<J>, n, x: Nat) → Bool {
+    match t {
+        Single(i) => (i + 1).leb(n),
+        Bridge(l, _, r, _) => (l.disjoint_at(n, x) && r.disjoint_at(n, x)) && !(l.has(x) && r.has(x)),
+    }
+}
+
+fn ProofTree::edges<J>(self t: ProofTree<J>) → List<UfEdge<J>> {
+    match t {
+        Single(_) => Nil,
+        Bridge(l, e, r, _) => Cons(e, l.edges() ++ r.edges()),
+    }
+}
+
+// For a member of the component, a miss on one side implies a hit on
+// the other. Keep the original assertion orientation in both rank orders.
+fn uf_on_left<J>(l, r: ProofTree<J>, scan_left: Bool, x: Nat) → Bool {
+    if scan_left { l.has(x) } else { !r.has(x) }
+}
+
+fn ProofTree::path<J>(self t: ProofTree<J>, x, y: Nat, rest: List<UfStep<J>>) → List<UfStep<J>> {
+    match t {
+        Single(_) => rest,
+        Bridge(l, e, r, scan) => if uf_on_left(l, r, scan, x) {
+            if uf_on_left(l, r, scan, y) { l.path(x, y, rest) }
+            else { l.path(x, e.a, Cons(UfStep(e, True), r.path(e.b, y, rest))) }
+        } else {
+            if uf_on_left(l, r, scan, y) { r.path(x, e.b, Cons(UfStep(e, False), l.path(e.a, y, rest))) }
+            else { r.path(x, y, rest) }
+        },
+    }
+}
+
+// Every step cites an accepted assertion, with matching endpoints throughout.
+fn UfChain<J>(accept: UfEdge<J> → Type, ss: List<UfStep<J>>, x, y: Nat) → Type {
+    match ss {
+        Nil => x = y,
+        Cons(s, tail) => x = s.src() ∧ accept(s.edge) ∧ UfChain(accept, tail, s.dst(), y),
+    }
+}
+
+theorem uf_chain_sound<J, A>(accept: UfEdge<J> → Type, den: Nat → A,
+    sound: (e: UfEdge<J>) → accept(e) → den(e.a) = den(e.b), ss: List<UfStep<J>>):
+    (x, y: Nat) → UfChain(accept, ss, x, y) → den(x) = den(y) {
+    match ss {
+        Nil => λ x y eq => cong_fn(den, eq),
+        Cons(s, tail) => λ x y h => {
+            let eq = sound(s.edge, h.right.left);
+            let step: (den(if s.forward { s.edge.a } else { s.edge.b }) = den(if s.forward { s.edge.b } else { s.edge.a })) = match s.forward {
+                True => eq,
+                False => sym(eq),
+            };
+            trans(cong_fn(den, h.left), trans(step,
+                uf_chain_sound(accept, den, sound, tail, s.dst(), y, h.right.right)))
+        },
+    }
+}
+
+theorem uf_side_spec<J>(l, r: ProofTree<J>, scan: Bool, x: Nat, h: (l.has(x) || r.has(x)) = True):
+    (uf_on_left(l, r, scan, x) = True → l.has(x) = True)
+    ∧ (uf_on_left(l, r, scan, x) = False → r.has(x) = True) {
+    match scan {
+        True => And(λ yes => yes, λ miss => { let no: (l.has(x) = False) = miss; rewrite(no, in := h) }),
+        False => And(λ yes => {
+            let no = r.has(x).not_true_iff().mp(yes);
+            rewrite(no, l.has(x).or_false_r(), in := h)
+        }, λ no => r.has(x).not_false_iff().mp(no)),
+    }
+}
+
+theorem ProofTree::path_chain<J>(self t: ProofTree<J>, accept: UfEdge<J> → Type):
+    t.good() = True → ((e: UfEdge<J>) → Mem(e, t.edges()) → accept(e)) →
+    (x, y, z: Nat) → t.has(x) = True → t.has(y) = True →
+    (rest: List<UfStep<J>>) → UfChain(accept, rest, y, z) →
+    UfChain(accept, t.path(x, y, rest), x, z) {
+    match t {
+        Single(i) => λ _ _ x y z hx hy rest h => {
+            rewrite trans(sym(i.same_sound(x, hx)), i.same_sound(y, hy));
+            h
+        },
+        Bridge(l, e, r, scan) => λ ok all x y z hx hy rest h => {
+            let parts = Bool::and_true_split(ok);
+            let children = Bool::and_true_split(parts.left);
+            let ends = Bool::and_true_split(parts.right);
+            let edge = all(e, Inl(refl));
+            let left = l.path_chain(accept, children.left,
+                λ f m => all(f, Inr(l.edges().mem_append_l(r.edges(), f, m))));
+            let right = r.path_chain(accept, children.right,
+                λ f m => all(f, Inr(l.edges().mem_append_r(r.edges(), f, m))));
+            let sx = uf_side_spec(l, r, scan, x, hx);
+            let sy = uf_side_spec(l, r, scan, y, hy);
+            match ax: uf_on_left(l, r, scan, x) {
+                True => match ay: uf_on_left(l, r, scan, y) {
+                    True => left(x, y, z, sx.left(ax), sy.left(ay), rest, h),
+                    False => left(x, e.a, z, sx.left(ax), ends.left, Cons(UfStep(e, True), r.path(e.b, y, rest)),
+                        And(refl, And(edge, right(e.b, y, z, ends.right, sy.right(ay), rest, h)))),
+                },
+                False => match ay: uf_on_left(l, r, scan, y) {
+                    True => right(x, e.b, z, sx.right(ax), ends.right, Cons(UfStep(e, False), l.path(e.a, y, rest)),
+                        And(refl, And(edge, left(e.a, y, z, ends.left, sy.left(ay), rest, h)))),
+                    False => right(x, y, z, sx.right(ax), sy.right(ay), rest, h),
+                },
+            }
+        },
+    }
+}
+
+// A view of the three synchronized columns. Only roots own a live tree.
+// Count roots on demand so there is no separate counter to undo.
+record UfImage<J> {
+    n: Nat,
+    parent: List<Nat>,
+    rank: List<Nat>,
+    trees: List<ProofTree<J>>,
+}
+
+fn UfImage::components<J>(self s: UfImage<J>) → Nat { count_roots_below(s.parent, s.n) }
+
+fn UfImage::root<J>(self s: UfImage<J>, x: Nat) → Nat {
+    uf_root(s.n, s.parent, s.rank, x)
+}
+
+fn UfImage::tree<J>(self s: UfImage<J>, i: Nat) → ProofTree<J> {
+    s.trees.nth(i).unwrap_or(Single(i))
+}
+
+fn UfImage::proof<J>(self s: UfImage<J>, x: Nat) → ProofTree<J> { s.tree(s.root(x)) }
+
+record UfImageValid<J>(s: UfImage<J>) {
+    uf: UfValid(s.n, s.parent, s.rank, s.components()),
+    size: s.trees.len() = s.n,
+    good: (x: Nat) → x < s.n → s.proof(x).good() = True,
+    disjoint: (x, y: Nat) → x < s.n → y < s.n → s.proof(x).disjoint_at(s.n, y) = True,
+    contains: (x, y: Nat) → x < s.n → y < s.n →
+        (s.proof(x).has(y) = True ↔ s.root(y) = s.root(x)),
+}
+
+fn UfImage::initial<J>(n: Nat) → UfImage<J> {
+    let u = UnionFind::new(n);
+    UfImage(n, u.parent, u.rank, u.parent.map(λ i => Single(i)))
+}
+
+theorem UfImage::initial_tree<J>(n, x: Nat, hx: x < n): UfImage::initial<J>(n).proof(x) = Single(x) {
+    let s = UfImage::initial<J>(n);
+    let v = UnionFind::new(n).valid();
+    let root: ((x: Nat) → x < n → s.root(x) = x) = λ x hx => UnionFind::new_find(n, x, squash(hx));
+    let p = s.parent.nth_present(x, { let len = v.parent_len; omega });
+    let eq = trans(sym(s.parent.nth(x).unwrap_or_some(p.witness, 0, p.proof)), at0_count_from_zero(n, x, hx));
+    let m = s.parent.nth_map_some(λ i => Single<J>(i), x, p.witness, p.proof);
+    trans(cong_fn(λ i => s.tree(i), root(x, hx)),
+        trans(s.trees.nth(x).unwrap_or_some(Single(p.witness), Single(x), m), cong(eq)))
+}
+
+theorem UfImage::initial_valid<J>(n: Nat): UfImageValid<J>(UfImage::initial<J>(n)) {
+    let s = UfImage::initial<J>(n);
+    let v = UnionFind::new(n).valid();
+    let root: ((x: Nat) → x < n → s.root(x) = x) = λ x hx => UnionFind::new_find(n, x, squash(hx));
+    let tree = UfImage::initial_tree<J>(n);
+    UfImageValid(
+        uf := rewrite(v.comps_eq, in := v),
+        size := trans(s.parent.len_map(λ i => Single<J>(i)), v.parent_len),
+        good := λ x hx => { rewrite tree(x, hx); },
+        disjoint := λ x y hx _ => { rewrite tree(x, hx); (x + 1).leb_true(n, hx) },
+        contains := λ x y hx hy => {
+            rewrite tree(x, hx), root(y, hy), root(x, hx);
+            Iff(mp := λ h => sym(x.same_sound(y, h)),
+                mpr := λ e => { rewrite e; x.same_self() })
+        },
+    )
+}
+
+spec fn UfImage::bridge<J>(self s: UfImage<J>, e: UfEdge<J>) → ProofTree<J> {
+    let a = s.root(e.a);
+    let b = s.root(e.b);
+    Bridge(s.tree(a), e, s.tree(b), !(at0(s.rank, b) + 1).leb(at0(s.rank, a)))
+}
+
+// The tree at the winning root is exactly the union of the two old classes.
+record UfBridge<J>(s: UfImage<J>, t: ProofTree<J>, lo, hi: Nat) {
+    good: t.good() = True,
+    disjoint: lo ≠ hi → (y: Nat) → y < s.n → t.disjoint_at(s.n, y) = True,
+    contains: (y: Nat) → y < s.n → (t.has(y) = True ↔ s.root(y) = lo ∨ s.root(y) = hi),
+}
+
+theorem UfImage::bridge_spec<J>(self s: UfImage<J>, v: UfImageValid<J>(s), e: UfEdge<J>,
+    ha: e.a < s.n, hb: e.b < s.n): UfBridge<J>(s, s.bridge(e), s.root(e.a), s.root(e.b)) {
+    let l = s.proof(e.a);
+    let r = s.proof(e.b);
+    UfBridge(
+        good := Bool::and_true_of(l.good() && r.good(), l.has(e.a) && r.has(e.b),
+            Bool::and_true_of(l.good(), r.good(), v.good(e.a, ha), v.good(e.b, hb)),
+            Bool::and_true_of(l.has(e.a), r.has(e.b), v.contains(e.a, e.a, ha, ha).mpr(refl),
+                v.contains(e.b, e.b, hb, hb).mpr(refl))),
+        disjoint := λ ne y hy => {
+            let separate: (!(l.has(y) && r.has(y)) = True) = match h: l.has(y) && r.has(y) {
+                False => refl,
+                True => {
+                    let both = Bool::and_true_split(h);
+                    let a = v.contains(e.a, y, ha, hy).mp(both.left);
+                    let b = v.contains(e.b, y, hb, hy).mp(both.right);
+                    false_elim(ne(trans(sym(a), b)))
+                },
+            };
+            let children = Bool::and_true_of(l.disjoint_at(s.n, y), r.disjoint_at(s.n, y),
+                v.disjoint(e.a, y, ha, hy), v.disjoint(e.b, y, hb, hy));
+            Bool::and_true_of(l.disjoint_at(s.n, y) && r.disjoint_at(s.n, y),
+                !(l.has(y) && r.has(y)), children, separate)
+        },
+        contains := λ y hy => {
+            let left = v.contains(e.a, y, ha, hy);
+            let right = v.contains(e.b, y, hb, hy);
+            let either = Bool::or_true_iff(l.has(y), r.has(y));
+            Iff(
+                mp := λ h => match either.mp(h) { Inl(a) => Inl(left.mp(a)), Inr(b) => Inr(right.mp(b)) },
+                mpr := λ d => either.mpr(match d { Inl(a) => Inl(left.mpr(a)), Inr(b) => Inr(right.mpr(b)) }),
+            )
+        },
+    )
+}
+
+theorem UfBridge::swap<J>({s: UfImage<J>}, {t: ProofTree<J>}, {lo, hi: Nat}, self b: UfBridge<J>(s, t, lo, hi)):
+    UfBridge<J>(s, t, hi, lo) {
+    UfBridge(good := b.good, disjoint := λ ne => b.disjoint(λ eq => ne(sym(eq))), contains := λ y hy => {
+        let c = b.contains(y, hy);
+        Iff(mp := λ h => match c.mp(h) { Inl(a) => Inr(a), Inr(d) => Inl(d) },
+            mpr := λ h => c.mpr(match h { Inl(a) => Inr(a), Inr(d) => Inl(d) }))
+    })
+}
+
+// A link costs one parent write, at most one rank increment, and one
+// tree write. Read-only find avoids undo traffic from path compression.
+record UfLink<J> { lo: Nat, hi: Nat, bump: Bool, tree: ProofTree<J> }
+
+fn uf_choose<J>(a, b: Nat, t: ProofTree<J>, same, gt, tie: Bool) → Option<UfLink<J>> {
+    if same { None }
+    else { if gt { Some(UfLink(b, a, False, t)) } else { Some(UfLink(a, b, tie, t)) } }
+}
+
+fn UfImage::plan<J>(self s: UfImage<J>, e: UfEdge<J>) → Option<UfLink<J>> {
+    let a = s.root(e.a);
+    let b = s.root(e.b);
+    let ra = at0(s.rank, a);
+    let rb = at0(s.rank, b);
+    let gt = (rb + 1).leb(ra);
+    let t: ProofTree<J> = Bridge(s.tree(a), e, s.tree(b), !gt);
+    uf_choose(a, b, t, a.same(b), gt, ra.same(rb))
+}
+
+fn UfImage::attach<J>(self s: UfImage<J>, p: UfLink<J>) → UfImage<J> {
+    let ranks = if p.bump { set_at(s.rank, p.hi, at0(s.rank, p.hi) + 1) } else { s.rank };
+    UfImage(s.n, set_at(s.parent, p.lo, p.hi), ranks, s.trees.update(p.hi, λ _ => p.tree))
+}
+
+fn UfImage::apply_link<J>(self s: UfImage<J>, p: Option<UfLink<J>>) → UfImage<J> {
+    match p { None => s, Some(l) => s.attach(l) }
+}
+
+record UfEffect<J>(s, u: UfImage<J>, a, b: Nat, t: ProofTree<J>) {
+    joined: a ≠ b → (x: Nat) → x < s.n → (s.root(x) = a ∨ s.root(x) = b) → u.proof(x) = t,
+    root_untouched: (x: Nat) → x < s.n → s.root(x) ≠ a → s.root(x) ≠ b → u.root(x) = s.root(x),
+    untouched: (x: Nat) → x < s.n → s.root(x) ≠ a → s.root(x) ≠ b → u.proof(x) = s.proof(x),
+    valid: UfImageValid<J>(u),
+    same: a = b → u.components() = s.components(),
+    diff: a ≠ b → u.components() + 1 = s.components(),
+    closure: (x, y: Nat) → x < s.n → y < s.n →
+        (u.root(x) = u.root(y) ↔ s.root(x) = s.root(y)
+            ∨ (s.root(x) = a ∧ s.root(y) = b) ∨ (s.root(x) = b ∧ s.root(y) = a)),
+}
+
+theorem UfImage::attach_spec<J>(self s: UfImage<J>, v: UfImageValid<J>(s), p: UfLink<J>,
+    hlo: p.lo < s.n, hhi: p.hi < s.n, ne: p.lo ≠ p.hi,
+    flo: at0(s.parent, p.lo) = p.lo, fhi: at0(s.parent, p.hi) = p.hi,
+    bridge: UfBridge<J>(s, p.tree, p.lo, p.hi),
+    linked: UfValid(s.n, set_at(s.parent, p.lo, p.hi), s.attach(p).rank, s.components() - 1)
+        ∧ (s.components() - 1) + 1 = s.components()):
+    UfEffect<J>(s, s.attach(p), p.lo, p.hi, p.tree) {
+    let u = s.attach(p);
+    let move: ((x: Nat) → x < s.n →
+        (s.root(x) = p.lo → u.root(x) = p.hi) ∧ (s.root(x) ≠ p.lo → u.root(x) = s.root(x))) =
+        λ x hx => link_one_root(s.n, s.parent, s.rank, u.rank, s.components(), s.components() - 1,
+            p.lo, p.hi, v.uf, linked.left, hlo, hhi, ne, flo, fhi, x, hx);
+    let hits: ((x: Nat) → x < s.n → (u.root(x) = p.hi ↔ s.root(x) = p.lo ∨ s.root(x) = p.hi)) =
+        λ x hx => {
+            let m = move(x, hx);
+            match s.root(x).eq_dec(p.lo) {
+                Inl(eq) => Iff(mp := λ _ => Inl(eq), mpr := λ _ => m.left(eq)),
+                Inr(no) => Iff(mp := λ h => Inr(trans(sym(m.right(no)), h)),
+                    mpr := λ d => match d {
+                        Inl(eq) => false_elim(no(eq)),
+                        Inr(eq) => trans(m.right(no), eq),
+                    }),
+            }
+        };
+    let winner: (u.tree(p.hi) = p.tree) = {
+        let len = v.size;
+        let old = s.trees.nth_present(p.hi, { omega });
+        let here = s.trees.nth_update_here(p.hi, λ _ => p.tree, old.witness, old.proof);
+        u.trees.nth(p.hi).unwrap_or_some(p.tree, Single(p.hi), here)
+    };
+    let wins: ((x: Nat) → u.root(x) = p.hi → u.proof(x) = p.tree) =
+        λ x eq => trans(cong(eq), winner);
+    let stays: ((x: Nat) → x < s.n → u.root(x) ≠ p.hi →
+        (u.root(x) = s.root(x) ∧ u.proof(x) = s.proof(x))) =
+        λ x hx miss => {
+            let m = move(x, hx);
+            let eq = m.right(λ h => miss(m.left(h)));
+            let old = s.trees.nth_update_other(p.hi, λ _ => p.tree, u.root(x), miss);
+            And(eq, trans(cong_fn(λ o => o.unwrap_or(Single(u.root(x))), old), cong(eq)))
+        };
+    let valid: UfImageValid<J>(u) = UfImageValid(
+        uf := rewrite(linked.left.comps_eq, in := linked.left),
+        size := trans(s.trees.len_update(p.hi, λ _ => p.tree), v.size),
+        good := λ x hx => match u.root(x).eq_dec(p.hi) {
+            Inl(eq) => { rewrite wins(x, eq); bridge.good },
+            Inr(no) => { rewrite stays(x, hx, no).right; v.good(x, hx) },
+        },
+        disjoint := λ x y hx hy => match u.root(x).eq_dec(p.hi) {
+            Inl(eq) => { rewrite wins(x, eq); bridge.disjoint(ne, y, hy) },
+            Inr(no) => { rewrite stays(x, hx, no).right; v.disjoint(x, y, hx, hy) },
+        },
+        contains := λ x y hx hy => match u.root(x).eq_dec(p.hi) {
+            Inl(eq) => {
+                rewrite wins(x, eq), eq;
+                let c = bridge.contains(y, hy);
+                let h = hits(y, hy);
+                Iff(mp := λ q => h.mpr(c.mp(q)), mpr := λ q => c.mpr(h.mp(q)))
+            },
+            Inr(no) => {
+                let sx = stays(x, hx, no);
+                rewrite sx.right;
+                let c = v.contains(x, y, hx, hy);
+                let m = move(y, hy);
+                Iff(
+                    mp := λ q => {
+                        let eq = c.mp(q);
+                        let not_lo: (s.root(y) ≠ p.lo) = λ e =>
+                            no(move(x, hx).left(trans(sym(eq), e)));
+                        trans(m.right(not_lo), trans(eq, sym(sx.left)))
+                    },
+                    mpr := λ q => {
+                        let not_lo: (s.root(y) ≠ p.lo) = λ e => no(trans(sym(q), m.left(e)));
+                        c.mpr(trans(sym(m.right(not_lo)), trans(q, sx.left)))
+                    },
+                )
+            },
+        },
+    );
+    UfEffect(
+        joined := λ _ x hx d => wins(x, hits(x, hx).mpr(d)),
+        root_untouched := λ x hx na nb => stays(x, hx, λ eq => match hits(x, hx).mp(eq) {
+            Inl(a) => na(a), Inr(b) => nb(b),
+        }).left,
+        untouched := λ x hx na nb => stays(x, hx, λ eq => match hits(x, hx).mp(eq) {
+            Inl(a) => na(a), Inr(b) => nb(b),
+        }).right,
+        valid := valid,
+        same := λ eq => false_elim(ne(eq)),
+        diff := λ _ => trans(cong_fn(λ c => c + 1, sym(linked.left.comps_eq)), linked.right),
+        closure := λ x y hx hy => merge_roots_iff(s.root(x), s.root(y), u.root(x), u.root(y), p.lo, p.hi,
+            ne, move(x, hx).left, move(x, hx).right, move(y, hy).left, move(y, hy).right),
+    )
+}
+
+theorem UfEffect::swap<J>({s, u: UfImage<J>}, {a, b: Nat}, {t: ProofTree<J>}, self ef: UfEffect<J>(s, u, a, b, t)):
+    UfEffect<J>(s, u, b, a, t) {
+    UfEffect(
+        joined := λ ne x hx d => ef.joined(λ eq => ne(sym(eq)), x, hx, match d {
+            Inl(bx) => Inr(bx), Inr(ax) => Inl(ax),
+        }),
+        root_untouched := λ x hx nb na => ef.root_untouched(x, hx, na, nb),
+        untouched := λ x hx nb na => ef.untouched(x, hx, na, nb),
+        valid := ef.valid,
+        same := λ eq => ef.same(sym(eq)),
+        diff := λ ne => ef.diff(λ eq => ne(sym(eq))),
+        closure := λ x y hx hy => iff_trans(ef.closure(x, y, hx, hy), Iff(
+            mp := λ d => match d { Inl(p) => Inl(p), Inr(q) => match q { Inl(r) => Inr(Inr(r)), Inr(r) => Inr(Inl(r)) } },
+            mpr := λ d => match d { Inl(p) => Inl(p), Inr(q) => match q { Inl(r) => Inr(Inr(r)), Inr(r) => Inr(Inl(r)) } },
+        )),
+    )
+}
+
+theorem UfImage::plan_spec<J>(self s: UfImage<J>, v: UfImageValid<J>(s), e: UfEdge<J>,
+    ha: e.a < s.n, hb: e.b < s.n):
+    UfEffect<J>(s, s.apply_link(s.plan(e)), s.root(e.a), s.root(e.b), s.bridge(e)) {
+    let a = s.root(e.a);
+    let b = s.root(e.b);
+    let ra = at0(s.rank, a);
+    let rb = at0(s.rank, b);
+    let t = s.bridge(e);
+    let va = uf_root_spec(s.n, s.parent, s.rank, s.components(), e.a, v.uf, ha);
+    let vb = uf_root_spec(s.n, s.parent, s.rank, s.components(), e.b, v.uf, hb);
+    let fa = va.right.left;
+    let fb = vb.right.left;
+    let bridge = s.bridge_spec(v, e, ha, hb);
+    let result: UfEffect<J>(s, s.apply_link(uf_choose(a, b, t, a.same(b), (rb + 1).leb(ra), ra.same(rb))), a, b, t) =
+        match same: a.same(b) {
+            True => {
+                let eq = a.same_sound(b, same);
+                UfEffect(
+                    joined := λ ne => false_elim(ne(eq)),
+                    root_untouched := λ _ _ _ _ => refl,
+                    untouched := λ _ _ _ _ => refl,
+                    valid := v,
+                    same := λ _ => refl,
+                    diff := λ ne => false_elim(ne(eq)),
+                    closure := λ x y _ _ => Iff(mp := λ h => Inl(h), mpr := λ d => match d {
+                        Inl(h) => h,
+                        Inr(q) => match q {
+                            Inl(r) => trans(r.left, trans(eq, sym(r.right))),
+                            Inr(r) => trans(r.left, trans(sym(eq), sym(r.right))),
+                        },
+                    }),
+                )
+            },
+            False => {
+                let ne = a.ne_of_same(b, same);
+                match gt: (rb + 1).leb(ra) {
+                    True => {
+                        let lt = (rb + 1).le_of_leb(ra, gt);
+                        let linked = link_lt_valid(s.n, s.parent, s.rank, s.components(), b, a,
+                            v.uf, vb.left, va.left, fb, lt);
+                        s.attach_spec(v, UfLink(b, a, False, t), vb.left, va.left, λ h => ne(sym(h)),
+                            fb, fa, bridge.swap(), linked).swap()
+                    },
+                    False => match tie: ra.same(rb) {
+                        True => {
+                            let linked = link_eq_valid(s.n, s.parent, s.rank, s.components(), a, b,
+                                v.uf, va.left, vb.left, ne, fa, fb, ra.same_sound(rb, tie));
+                            s.attach_spec(v, UfLink(a, b, True, t), va.left, vb.left, ne, fa, fb, bridge, linked)
+                        },
+                        False => {
+                            let le = (rb + 1).not_le_of_leb(ra, gt);
+                            let diff = ra.ne_of_same(rb, tie);
+                            let lt: (ra < rb) = { omega };
+                            let linked = link_lt_valid(s.n, s.parent, s.rank, s.components(), a, b,
+                                v.uf, va.left, vb.left, fa, lt);
+                            s.attach_spec(v, UfLink(a, b, False, t), va.left, vb.left, ne, fa, fb, bridge, linked)
+                        },
+                    },
+                }
+            },
+        };
+    result
+}
+
+// Growing the universe leaves old trees intact. The leaf bounds in
+// disjoint_at also exclude the new id from every old subtree.
+theorem ProofTree::grow<J>(self t: ProofTree<J>, n, i: Nat):
+    t.disjoint_at(n, i) = True →
+    t.disjoint_at(n + 1, i) = True ∧ t.has(n) = False ∧ t.disjoint_at(n + 1, n) = True {
+    match t {
+        Single(x) => λ ok => {
+            let lt = (x + 1).le_of_leb(n, ok);
+            let bound = (x + 1).leb_true(n + 1, { omega });
+            let no: (x.same(n) = False) = match h: x.same(n) {
+                False => refl,
+                True => { let eq = x.same_sound(n, h); false_elim({ omega }) },
+            };
+            And(bound, And(no, bound))
+        },
+        Bridge(l, _, r, _) => λ ok => {
+            let parts = Bool::and_true_split(ok);
+            let children = Bool::and_true_split(parts.left);
+            let a = l.grow(n, i, children.left);
+            let b = r.grow(n, i, children.right);
+            let keep = Bool::and_true_of(l.disjoint_at(n + 1, i), r.disjoint_at(n + 1, i), a.left, b.left);
+            let fresh = Bool::and_true_of(l.disjoint_at(n + 1, n), r.disjoint_at(n + 1, n), a.right.right, b.right.right);
+            let apart: (!(l.has(n) && r.has(n)) = True) = { rewrite a.right.left; };
+            And(Bool::and_true_of(l.disjoint_at(n + 1, i) && r.disjoint_at(n + 1, i),
+                    !(l.has(i) && r.has(i)), keep, parts.right),
+                And(Bool::or_false_of(l.has(n), r.has(n), a.right.left, b.right.left),
+                    Bool::and_true_of(l.disjoint_at(n + 1, n) && r.disjoint_at(n + 1, n),
+                        !(l.has(n) && r.has(n)), fresh, apart)))
+        },
+    }
+}
+
+fn UfImage::push<J>(self s: UfImage<J>) → UfImage<J> {
+    UfImage(s.n + 1, s.parent ++ [s.n], s.rank ++ [0], s.trees ++ [Single(s.n)])
+}
+
+theorem UfImage::push_root_old<J>(self s: UfImage<J>, v: UfImageValid<J>(s), x: Nat, hx: x < s.n):
+    s.push().root(x) = s.root(x) {
+    uf_push_root_old(s.n, s.parent, s.rank, s.components(), v.uf, x, hx)
+}
+
+theorem UfImage::push_root_fresh<J>(self s: UfImage<J>, v: UfImageValid<J>(s)):
+    s.push().root(s.n) = s.n {
+    uf_push_root_fresh(s.n, s.parent, s.rank, s.components(), v.uf)
+}
+
+theorem UfImage::push_proof_old<J>(self s: UfImage<J>, v: UfImageValid<J>(s), x: Nat, hx: x < s.n):
+    s.push().proof(x) = s.proof(x) {
+    let lt: (s.root(x) < s.trees.len()) = {
+        rewrite v.size;
+        uf_root_spec(s.n, s.parent, s.rank, s.components(), x, v.uf, hx).left
+    };
+    let same = s.trees.nth_append_lt([Single(s.n)], s.root(x), lt);
+    trans(cong_fn(λ i => s.push().tree(i), s.push_root_old(v, x, hx)),
+        cong(same))
+}
+
+theorem UfImage::push_proof_fresh<J>(self s: UfImage<J>, v: UfImageValid<J>(s)):
+    s.push().proof(s.n) = Single(s.n) {
+    let last: (s.push().trees.nth(s.n) = Some(Single(s.n))) =
+        rewrite(v.size, in := s.trees.nth_snoc_here(Single(s.n)));
+    trans(cong_fn(λ i => s.push().tree(i), s.push_root_fresh(v)),
+        s.push().trees.nth(s.n).unwrap_or_some(Single(s.n), Single(s.n), last))
+}
+
+theorem UfImage::push_is_fresh<J>(self s: UfImage<J>, v: UfImageValid<J>(s), x: Nat, hx: x < s.n + 1):
+    s.push().root(x) = s.n ↔ x = s.n {
+    Iff(
+        mp := λ eq => match x.eq_dec(s.n) {
+            Inl(same) => same,
+            Inr(ne) => {
+                let old: (x < s.n) = { omega };
+                let lt: (s.root(x) < s.n) = uf_root_spec(s.n, s.parent, s.rank, s.components(), x, v.uf, old).left;
+                let same = trans(sym(s.push_root_old(v, x, old)), eq);
+                false_elim({ omega })
+            },
+        },
+        mpr := λ same => { rewrite same; s.push_root_fresh(v) },
+    )
+}
+
+theorem UfImage::push_valid<J>(self s: UfImage<J>, v: UfImageValid<J>(s)): UfImageValid<J>(s.push()) {
+    let uf = uf_push_valid(s.n, s.parent, s.rank, s.components(), v.uf);
+    let len: (s.push().n = s.n + 1) = refl;
+    let fresh = s.push_proof_fresh(v);
+    UfImageValid(
+        uf := rewrite(uf.comps_eq, in := uf),
+        size := trans(s.trees.len_append([Single(s.n)]), cong(v.size)),
+        good := λ x hx => match x.eq_dec(s.n) {
+            Inl(eq) => { rewrite eq, fresh; },
+            Inr(ne) => {
+                let old: (x < s.n) = { omega };
+                rewrite s.push_proof_old(v, x, old);
+                v.good(x, old)
+            },
+        },
+        disjoint := λ x y hx hy => match x.eq_dec(s.n) {
+            Inl(eq) => { rewrite eq, fresh; (s.n + 1).leb_refl() },
+            Inr(ne) => {
+                let old: (x < s.n) = { omega };
+                rewrite s.push_proof_old(v, x, old);
+                match y.eq_dec(s.n) {
+                    Inl(eq) => { rewrite eq; s.proof(x).grow(s.n, x, v.disjoint(x, x, old, old)).right.right },
+                    Inr(diff) => s.proof(x).grow(s.n, y, v.disjoint(x, y, old, { omega })).left,
+                }
+            },
+        },
+        contains := λ x y hx hy => match x.eq_dec(s.n) {
+            Inl(eq) => {
+                rewrite eq, fresh, s.push_root_fresh(v);
+                let f = s.push_is_fresh(v, y, hy);
+                Iff(mp := λ h => f.mpr(sym(s.n.same_sound(y, h))),
+                    mpr := λ h => { rewrite f.mp(h); s.n.same_self() })
+            },
+            Inr(ne) => {
+                let old: (x < s.n) = { omega };
+                rewrite s.push_proof_old(v, x, old);
+                match y.eq_dec(s.n) {
+                    Inl(eq) => {
+                        let miss = s.proof(x).grow(s.n, x, v.disjoint(x, x, old, old)).right.left;
+                        rewrite eq, miss, s.push_root_fresh(v);
+                        Iff(mp := λ h => absurd(h),
+                            mpr := λ h => false_elim(ne(s.push_is_fresh(v, x, hx).mp(sym(h)))))
+                    },
+                    Inr(diff) => {
+                        let prior: (y < s.n) = { omega };
+                        rewrite s.push_root_old(v, y, prior), s.push_root_old(v, x, old);
+                        v.contains(x, y, old, prior)
+                    },
+                }
+            },
+        },
+    )
+}
+
+// A transaction spans all three arrays. The invariant covers every reachable
+// checkpoint, so restoring a frame never needs to recheck or rebuild a tree.
+record UfStore<J> {
+    n: Nat,
+    parent: TrailArray<Nat>,
+    rank: TrailArray<Nat>,
+    trees: TrailArray<ProofTree<J>>,
+}
+
+theorem UfImage::ext<J>(s, u: UfImage<J>, hn: s.n = u.n, hp: s.parent = u.parent,
+    hr: s.rank = u.rank, ht: s.trees = u.trees): s = u {
+    let eq: (UfImage<J>(s.n, s.parent, s.rank, s.trees) = u) = { rewrite hn, hp, hr, ht; };
+    eq
+}
+
+theorem UfStore::ext<J>(s, u: UfStore<J>, hn: s.n = u.n, hp: s.parent = u.parent,
+    hr: s.rank = u.rank, ht: s.trees = u.trees): s = u {
+    let eq: (UfStore<J>(s.n, s.parent, s.rank, s.trees) = u) = { rewrite hn, hp, hr, ht; };
+    eq
+}
+
+fn UfStore::current<J>(self s: UfStore<J>) → UfImage<J> {
+    UfImage(s.n, s.parent.to_list(), s.rank.to_list(), s.trees.to_list())
+}
+
+fn UfStore::depth<J>(self s: UfStore<J>) → Nat { s.parent.depth() }
+
+fn UfStore::snapshot_at<J>(self s: UfStore<J>, k: Nat) → UfImage<J> {
+    // A saved frame can predate some of the live ids.
+    let parent = s.parent.snapshot_at(k);
+    UfImage(parent.len(), parent, s.rank.snapshot_at(k), s.trees.snapshot_at(k))
+}
+
+record UfSafe<J>(s: UfStore<J>) {
+    ranks: s.rank.depth() = s.depth(),
+    proofs: s.trees.depth() = s.depth(),
+    live: UfImageValid<J>(s.current()),
+    saved: (k: Nat) → 0 < k → k <= s.depth() → UfImageValid<J>(s.snapshot_at(k)),
+}
+
+theorem UfStore::snapshot_zero<J>(self s: UfStore<J>, v: UfSafe<J>(s)): s.snapshot_at(0) = s.current() {
+    UfImage::ext(s.snapshot_at(0), s.current(), trans(cong_fn(List::len, s.parent.snapshot_at_zero()), v.live.uf.parent_len),
+        s.parent.snapshot_at_zero(), s.rank.snapshot_at_zero(), s.trees.snapshot_at_zero())
+}
+
+theorem UfStore::snapshot_valid<J>(self s: UfStore<J>, v: UfSafe<J>(s), k: Nat, le: k <= s.depth()):
+    UfImageValid<J>(s.snapshot_at(k)) {
+    match h: k {
+        Zero => { rewrite s.snapshot_zero(v); v.live },
+        Succ(m) => v.saved(m + 1, { omega }, { omega }),
+    }
+}
+
+fn UfStore::write<J>(self s: UfStore<J>, p: Option<UfLink<J>>) → UfStore<J> {
+    // Keep the current size definitionally visible to bounds inference
+    // through arbitrarily many unions, even when the plan is unknown.
+    let updated: UfStore<J> = match p {
+        None => s,
+        Some(l) => {
+            let ranks = if l.bump { s.rank.set(l.hi, at0(s.rank.data, l.hi) + 1) } else { s.rank };
+            UfStore(s.n, s.parent.set(l.lo, l.hi), ranks, s.trees.set(l.hi, l.tree))
+        },
+    };
+    updated with { n = s.n }
+}
+
+fn UfStore::checkpoint<J>(self s: UfStore<J>) → UfStore<J> {
+    UfStore(s.n, s.parent.checkpoint(), s.rank.checkpoint(), s.trees.checkpoint())
+}
+
+fn UfStore::rollback<J>(self s: UfStore<J>) → UfStore<J> {
+    let parent = s.parent.rollback();
+    UfStore(parent.len(), parent, s.rank.rollback(), s.trees.rollback())
+}
+
+fn UfStore::commit<J>(self s: UfStore<J>) → UfStore<J> {
+    UfStore(s.n, s.parent.commit(), s.rank.commit(), s.trees.commit())
+}
+
+// Restoring equal columns also restores the same universe size.
+theorem UfStore::rollback_ext<J>(s, u: UfStore<J>, hp: s.parent.rollback() = u.parent.rollback(),
+    hr: s.rank.rollback() = u.rank.rollback(), ht: s.trees.rollback() = u.trees.rollback()):
+    s.rollback() = u.rollback() {
+    UfStore::ext(s.rollback(), u.rollback(), cong_fn(TrailArray::len, hp), hp, hr, ht)
+}
+
+// Both links and allocations preserve checkpoint depths and undo exactly.
+record UfWrite<J>(s, u: UfStore<J>, after: UfImage<J>) {
+    current: u.current() = after,
+    depth: u.depth() = s.depth(),
+    ranks: u.rank.depth() = s.rank.depth(),
+    proofs: u.trees.depth() = s.trees.depth(),
+    undo: 0 < s.depth() → u.rollback() = s.rollback(),
+}
+
+theorem UfStore::write_spec<J>(self s: UfStore<J>, v: UfSafe<J>(s), p: Option<UfLink<J>>):
+    UfWrite<J>(s, s.write(p), s.current().apply_link(p)) {
+    match p {
+        None => UfWrite(current := refl, depth := refl, ranks := refl, proofs := refl, undo := λ _ => refl),
+        Some(l) => match l {
+            UfLink(a, b, bump, t) => {
+                let r = at0(s.rank.data, b) + 1;
+                let dp = s.parent.depth_set(a, b);
+                let dt = s.trees.depth_set(b, t);
+                let par = s.parent.to_list_set(a, b);
+                let ts = s.trees.to_list_set(b, t);
+                let undo_t = λ (pos: 0 < s.depth()) =>
+                    s.trees.rollback_set(b, t, { rewrite v.proofs; pos });
+                match bump {
+                    False => {
+                        let p: Option<UfLink<J>> = Some(UfLink(a, b, False, t));
+                        UfWrite(
+                            current := UfImage::ext(s.write(p).current(), s.current().apply_link(p), refl, par, refl, ts),
+                            depth := dp, ranks := refl, proofs := dt,
+                            undo := λ pos => UfStore::rollback_ext(s.write(p), s,
+                                s.parent.rollback_set(a, b, pos), refl, undo_t(pos)),
+                        )
+                    },
+                    True => {
+                        let p: Option<UfLink<J>> = Some(UfLink(a, b, True, t));
+                        UfWrite(
+                            current := UfImage::ext(s.write(p).current(), s.current().apply_link(p), refl,
+                                par, s.rank.to_list_set(b, r), ts),
+                            depth := dp, ranks := s.rank.depth_set(b, r), proofs := dt,
+                            undo := λ pos => UfStore::rollback_ext(s.write(p), s,
+                                s.parent.rollback_set(a, b, pos), s.rank.rollback_set(b, r, { rewrite v.ranks; pos }), undo_t(pos)),
+                        )
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem UfStore::snapshot_rollback<J>(self s: UfStore<J>, k: Nat):
+    s.rollback().snapshot_at(k) = s.snapshot_at(k + 1) {
+    UfImage::ext(s.rollback().snapshot_at(k), s.snapshot_at(k + 1),
+        cong_fn(List::len, s.parent.snapshot_at_rollback(k)),
+        s.parent.snapshot_at_rollback(k), s.rank.snapshot_at_rollback(k), s.trees.snapshot_at_rollback(k))
+}
+
+fn UfStore::push<J>(self s: UfStore<J>) → UfStore<J> {
+    UfStore(s.n + 1, s.parent.push(s.n), s.rank.push(0), s.trees.push(Single(s.n)))
+}
+
+theorem UfStore::push_spec<J>(self s: UfStore<J>, v: UfSafe<J>(s)):
+    UfWrite<J>(s, s.push(), s.current().push()) {
+    UfWrite(
+        current := refl,
+        depth := s.parent.depth_push(s.n),
+        ranks := s.rank.depth_push(0),
+        proofs := s.trees.depth_push(Single(s.n)),
+        undo := λ pos => UfStore::rollback_ext(s.push(), s, s.parent.rollback_push(s.n, pos),
+            s.rank.rollback_push(0, { rewrite v.ranks; pos }),
+            s.trees.rollback_push(Single(s.n), { rewrite v.proofs; pos })),
+    )
+}
+
+theorem UfWrite::saved<J>({s, u: UfStore<J>}, {after: UfImage<J>}, self w: UfWrite<J>(s, u, after),
+    k: Nat, pos: 0 < s.depth()): u.snapshot_at(k + 1) = s.snapshot_at(k + 1) {
+    rewrite sym(u.snapshot_rollback(k)), w.undo(pos), s.snapshot_rollback(k);
+}
+
+theorem UfWrite::safe<J>({s, u: UfStore<J>}, {after: UfImage<J>}, self w: UfWrite<J>(s, u, after),
+    v: UfSafe<J>(s), live: UfImageValid<J>(after)): UfSafe<J>(u) {
+    UfSafe(
+        ranks := trans(w.ranks, trans(v.ranks, sym(w.depth))),
+        proofs := trans(w.proofs, trans(v.proofs, sym(w.depth))),
+        live := { rewrite w.current; live },
+        saved := λ k pos le => match h: k {
+            Zero => false_elim({ omega }),
+            Succ(m) => {
+                let d = w.depth;
+                let gt: (0 < s.depth()) = { omega };
+                let same: (u.snapshot_at(Succ(m)) = s.snapshot_at(m + 1)) = w.saved(m, gt);
+                rewrite same;
+                v.saved(m + 1, { omega }, { omega })
+            },
+        },
+    )
+}
+
+theorem UfStore::checkpoint_safe<J>(self s: UfStore<J>, v: UfSafe<J>(s)): UfSafe<J>(s.checkpoint()) {
+    UfSafe(
+        ranks := cong(v.ranks),
+        proofs := cong(v.proofs),
+        live := v.live,
+        saved := λ k pos le => match h: k {
+            Zero => false_elim({ omega }),
+            Succ(m) => {
+                let d: (s.checkpoint().depth() = s.depth() + 1) = refl;
+                s.snapshot_valid(v, m, { omega })
+            },
+        },
+    )
+}
+
+theorem UfStore::rollback_zero<J>(self s: UfStore<J>, v: UfSafe<J>(s), z: s.depth() = 0):
+    s.rollback() = s {
+    UfStore::ext(s.rollback(), s,
+        trans(cong_fn(TrailArray::len, s.parent.rollback_depth_zero(z)), v.live.uf.parent_len), s.parent.rollback_depth_zero(z),
+        s.rank.rollback_depth_zero(trans(v.ranks, z)), s.trees.rollback_depth_zero(trans(v.proofs, z)))
+}
+
+theorem UfStore::current_rollback<J>(self s: UfStore<J>): s.rollback().current() = s.snapshot_at(1) {
+    UfImage::ext(s.rollback().current(), s.snapshot_at(1), cong_fn(List::len, s.parent.to_list_rollback()),
+        s.parent.to_list_rollback(), s.rank.to_list_rollback(), s.trees.to_list_rollback())
+}
+
+theorem UfStore::rollback_safe<J>(self s: UfStore<J>, v: UfSafe<J>(s)): UfSafe<J>(s.rollback()) {
+    let d = s.parent.depth_rollback();
+    UfSafe(
+        ranks := trans(s.rank.depth_rollback(), trans(cong_fn(λ n => n - 1, v.ranks), sym(d))),
+        proofs := trans(s.trees.depth_rollback(), trans(cong_fn(λ n => n - 1, v.proofs), sym(d))),
+        live := match s.depth().eq_dec(0) {
+            Inl(z) => { rewrite s.rollback_zero(v, z); v.live },
+            Inr(nz) => { rewrite s.current_rollback(); v.saved(1, { omega }, { omega }) },
+        },
+        saved := λ k pos le => {
+            let depth: (s.rollback().depth() = s.depth() - 1) = d;
+            rewrite s.snapshot_rollback(k);
+            v.saved(k + 1, { omega }, { omega })
+        },
+    )
+}
+
+theorem UfStore::current_commit<J>(self s: UfStore<J>): s.commit().current() = s.current() {
+    UfImage::ext(s.commit().current(), s.current(), refl,
+        s.parent.to_list_commit(), s.rank.to_list_commit(), s.trees.to_list_commit())
+}
+
+theorem UfStore::snapshot_commit<J>(self s: UfStore<J>, v: UfSafe<J>(s), k: Nat, pos: 0 < k,
+    ge: 2 <= s.depth()): s.commit().snapshot_at(k) = s.snapshot_at(k + 1) {
+    UfImage::ext(s.commit().snapshot_at(k), s.snapshot_at(k + 1),
+        cong_fn(List::len, s.parent.snapshot_at_commit(k, ge, pos)),
+        s.parent.snapshot_at_commit(k, ge, pos), s.rank.snapshot_at_commit(k, { rewrite v.ranks; ge }, pos),
+        s.trees.snapshot_at_commit(k, { rewrite v.proofs; ge }, pos))
+}
+
+theorem UfStore::commit_safe<J>(self s: UfStore<J>, v: UfSafe<J>(s)): UfSafe<J>(s.commit()) {
+    let d: (s.commit().depth() = s.depth() - 1) = s.parent.depth_commit();
+    UfSafe(
+        ranks := trans(s.rank.depth_commit(), trans(cong_fn(λ n => n - 1, v.ranks), sym(d))),
+        proofs := trans(s.trees.depth_commit(), trans(cong_fn(λ n => n - 1, v.proofs), sym(d))),
+        live := { rewrite s.current_commit(); v.live },
+        saved := λ k pos le => {
+            let ge: (2 <= s.depth()) = { omega };
+            rewrite s.snapshot_commit(v, k, pos, ge);
+            v.saved(k + 1, { omega }, { omega })
+        },
+    )
+}
+
+// Recover the erased invariant pointwise. All decisions concern ids,
+// array lengths or Boolean tests, never equality of justifications.
+theorem UfImage::valid<J>(self s: UfImage<J>, q: ∥UfImageValid<J>(s)∥): UfImageValid<J>(s) {
+    UfImageValid(
+        uf := squash_map(q, λ v => v.uf).recover_with(uf_valid_dec(s.n, s.parent, s.rank, s.components())),
+        size := squash_map(q, λ v => v.size).recover(),
+        good := λ x hx => squash_map(q, λ v => v.good(x, hx)).recover(),
+        disjoint := λ x y hx hy => squash_map(q, λ v => v.disjoint(x, y, hx, hy)).recover(),
+        contains := λ x y hx hy => Iff(
+            mp := λ h => squash_map(q, λ v => v.contains(x, y, hx, hy).mp(h)).recover(),
+            mpr := λ h => squash_map(q, λ v => v.contains(x, y, hx, hy).mpr(h)).recover(),
+        ),
+    )
+}
+
+record BacktrackUnionFind<J> {
+    store: UfStore<J>,
+    ok: ∥UfSafe<J>(store)∥,
+}
+
+theorem BacktrackUnionFind::valid<J>(self u: BacktrackUnionFind<J>): UfSafe<J>(u.store) {
+    UfSafe(
+        ranks := squash_map(u.ok, λ v => v.ranks).recover(),
+        proofs := squash_map(u.ok, λ v => v.proofs).recover(),
+        live := u.store.current().valid(squash_map(u.ok, λ v => v.live)),
+        saved := λ k pos le => u.store.snapshot_at(k).valid(squash_map(u.ok, λ v => v.saved(k, pos, le))),
+    )
+}
+
+// Like UnionFind, find and union take erased bounds. Total connected and
+// explain return False and None for out-of-range ids, including ids that
+// have been rolled back and have yet to be reused.
+fn BacktrackUnionFind::new<J>(n: Nat) → BacktrackUnionFind<J> {
+    let s = UfImage::initial<J>(n);
+    let a = UfStore<J>(n, TrailArray::from_list(s.parent), TrailArray::from_list(s.rank), TrailArray::from_list(s.trees));
+    BacktrackUnionFind(a, squash(UfSafe(
+        ranks := refl, proofs := refl, live := UfImage::initial_valid<J>(n),
+        saved := λ k pos le => false_elim({ let z: (a.depth() = 0) = refl; omega }),
+    )))
+}
+
+fn BacktrackUnionFind::empty<J>() → BacktrackUnionFind<J> { BacktrackUnionFind::new(0) }
+
+fn BacktrackUnionFind::len<J>(self u: BacktrackUnionFind<J>) → Nat { u.store.n }
+
+fn BacktrackUnionFind::depth<J>(self u: BacktrackUnionFind<J>) → Nat { u.store.depth() }
+
+fn BacktrackUnionFind::current<J>(self u: BacktrackUnionFind<J>) → UfImage<J> { u.store.current() }
+
+fn BacktrackUnionFind::snapshot_at<J>(self u: BacktrackUnionFind<J>, k: Nat) → UfImage<J> {
+    u.store.snapshot_at(k)
+}
+
+fn BacktrackUnionFind::components<J>(self u: BacktrackUnionFind<J>) → Nat { u.current().components() }
+
+fn BacktrackUnionFind::as_union_find<J>(self u: BacktrackUnionFind<J>) → UnionFind {
+    UnionFind(u.len(), u.current().parent, u.current().rank, u.components(), squash_map(u.ok, λ v => v.live.uf))
+}
+
+fn BacktrackUnionFind::find<J>(self u: BacktrackUnionFind<J>, x: Nat, inside: ∥x < u.len()∥ := known) → Nat {
+    u.as_union_find().find(x, inside := inside)
+}
+
+fn BacktrackUnionFind::Equiv<J>(self u: BacktrackUnionFind<J>, x, y: Nat) → Type {
+    u.as_union_find().Equiv(x, y)
+}
+
+fn UfImage::connected<J>(self s: UfImage<J>, x, y: Nat) → Bool {
+    // Same decision as UnionFind::connected_total, also usable on a raw
+    // snapshot without constructing a UnionFind or counting components.
+    match Nat::le_dec(x + 1, s.n) {
+        Inr(_) => False,
+        Inl(_) => match Nat::le_dec(y + 1, s.n) {
+            Inr(_) => False,
+            Inl(_) => s.root(x).same(s.root(y)),
+        },
+    }
+}
+
+fn UfImage::explain<J>(self s: UfImage<J>, x, y: Nat) → Option<List<UfStep<J>>> {
+    if s.connected(x, y) { Some(s.proof(x).path(x, y, Nil)) } else { None }
+}
+
+fn BacktrackUnionFind::connected<J>(self u: BacktrackUnionFind<J>, x, y: Nat) → Bool {
+    u.current().connected(x, y)
+}
+
+fn BacktrackUnionFind::explain<J>(self u: BacktrackUnionFind<J>, x, y: Nat) → Option<List<UfStep<J>>> {
+    u.current().explain(x, y)
+}
+
+fn BacktrackUnionFind::union<J>(self u: BacktrackUnionFind<J>, a, b: Nat, reason: J,
+    ha: ∥a < u.len()∥ := known, hb: ∥b < u.len()∥ := known) → BacktrackUnionFind<J> {
+    let e = UfEdge(a, b, reason);
+    let p = u.current().plan(e);
+    BacktrackUnionFind(u.store.write(p), {
+        let v <- u.ok;
+        let x <- ha;
+        let y <- hb;
+        squash(u.store.write_spec(v, p).safe(v, u.current().plan_spec(v.live, e, x, y).valid))
+    })
+}
+
+// Append a fresh singleton, returning the grown forest and its new id.
+// Rollback can recycle this numeric id. A client must discard handles
+// allocated after the checkpoint when it discards that branch.
+fn BacktrackUnionFind::push<J>(self u: BacktrackUnionFind<J>) → Pair<BacktrackUnionFind<J>, Nat> {
+    let grown = BacktrackUnionFind<J>(u.store.push(), squash_map(u.ok, λ v =>
+        u.store.push_spec(v).safe(v, u.current().push_valid(v.live))));
+    Pair(grown, u.len())
+}
+
+fn BacktrackUnionFind::checkpoint<J>(self u: BacktrackUnionFind<J>) → BacktrackUnionFind<J> {
+    BacktrackUnionFind(u.store.checkpoint(), squash_map(u.ok, λ v => u.store.checkpoint_safe(v)))
+}
+
+fn BacktrackUnionFind::rollback<J>(self u: BacktrackUnionFind<J>) → BacktrackUnionFind<J> {
+    BacktrackUnionFind(u.store.rollback(), squash_map(u.ok, λ v => u.store.rollback_safe(v)))
+}
+
+fn BacktrackUnionFind::commit<J>(self u: BacktrackUnionFind<J>) → BacktrackUnionFind<J> {
+    BacktrackUnionFind(u.store.commit(), squash_map(u.ok, λ v => u.store.commit_safe(v)))
+}
+
+fn BacktrackUnionFind::commit_all<J>(self u: BacktrackUnionFind<J>) → BacktrackUnionFind<J> {
+    let s = u.store;
+    let a = UfStore<J>(u.len(), s.parent.commit_all(), s.rank.commit_all(), s.trees.commit_all());
+    BacktrackUnionFind(a, squash_map(u.ok, λ v => UfSafe(
+        ranks := refl, proofs := refl, live := v.live,
+        saved := λ k pos le => false_elim({ let z: (a.depth() = 0) = refl; omega }),
+    )))
+}
+
+fn UfStore::rollback_n<J>(self s: UfStore<J>, n: Nat) → UfStore<J> {
+    let parent = s.parent.rollback_n(n);
+    UfStore(parent.len(), parent, s.rank.rollback_n(n), s.trees.rollback_n(n))
+}
+
+theorem UfStore::rollback_n_zero<J>(self s: UfStore<J>, v: UfSafe<J>(s)): s.rollback_n(0) = s {
+    UfStore::ext(s.rollback_n(0), s, v.live.uf.parent_len, refl, refl, refl)
+}
+
+theorem UfStore::rollback_n_safe<J>(n: Nat):
+    (s: UfStore<J>) → UfSafe<J>(s) → UfSafe<J>(s.rollback_n(n)) {
+    match n {
+        Zero => λ s v => { rewrite s.rollback_n_zero(v); v },
+        Succ(m) => λ s v => UfStore::rollback_n_safe(m, s.rollback(), s.rollback_safe(v)),
+    }
+}
+
+fn BacktrackUnionFind::rollback_n<J>(self u: BacktrackUnionFind<J>, n: Nat) → BacktrackUnionFind<J> {
+    BacktrackUnionFind(u.store.rollback_n(n), squash_map(u.ok, λ v => UfStore::rollback_n_safe(n, u.store, v)))
+}
+
+fn BacktrackUnionFind::rollback_to<J>(self u: BacktrackUnionFind<J>, target: Nat) → BacktrackUnionFind<J> {
+    u.rollback_n(u.depth() - target)
+}
+
+theorem BacktrackUnionFind::connected_eq_total<J>(self u: BacktrackUnionFind<J>, x, y: Nat):
+    u.connected(x, y) = u.as_union_find().connected_total(x, y) { refl }
+
+theorem BacktrackUnionFind::connected_reflects<J>(self u: BacktrackUnionFind<J>, x, y: Nat):
+    Reflects(u.Equiv(x, y), u.connected(x, y)) {
+    UnionFind::connected_total_reflects(u.as_union_find(), x, y)
+}
+
+theorem BacktrackUnionFind::find_eq_iff_equiv<J>(self u: BacktrackUnionFind<J>, x, y: Nat,
+    hx: ∥x < u.len()∥, hy: ∥y < u.len()∥):
+    u.find(x, inside := hx) = u.find(y, inside := hy) ↔ u.Equiv(x, y) {
+    UnionFind::find_eq_iff_equiv(u.as_union_find(), x, y, hx, hy)
+}
+
+theorem BacktrackUnionFind::explain_complete<J>(self u: BacktrackUnionFind<J>, x, y: Nat, h: u.Equiv(x, y)):
+    u.explain(x, y) = Some(u.current().proof(x).path(x, y, Nil)) {
+    let yes = eq_true_of_is_true(u.connected(x, y), reflects_intro(u.connected_reflects(x, y), h));
+    let path = u.current().proof(x).path(x, y, Nil);
+    cong_fn(λ b => if b { Some(path) } else { None }, yes)
+}
+
+theorem ProofTree::path_self<J>(self t: ProofTree<J>, x: Nat): t.path(x, x, Nil) = Nil {
+    match t {
+        Single(_) => refl,
+        Bridge(l, _, r, scan) => match uf_on_left(l, r, scan, x) {
+            True => l.path_self(x),
+            False => r.path_self(x),
+        },
+    }
+}
+
+theorem BacktrackUnionFind::explain_self<J>(self u: BacktrackUnionFind<J>, x: Nat, hx: x < u.len()):
+    u.explain(x, x) = Some(Nil) {
+    rewrite u.explain_complete(x, x, UnionFind::equiv_refl(u.as_union_find(), x, hx)),
+        u.current().proof(x).path_self(x);
+}
+
+theorem BacktrackUnionFind::explain_none_iff<J>(self u: BacktrackUnionFind<J>, x, y: Nat):
+    u.explain(x, y) = None ↔ ¬u.Equiv(x, y) {
+    Iff(
+        mp := λ miss eq => absurd(trans(sym(miss), u.explain_complete(x, y, eq))),
+        mpr := λ no => match h: u.connected(x, y) {
+            True => false_elim(no(u.connected_reflects(x, y).left(h))),
+            False => cong(h),
+        },
+    )
+}
+
+theorem BacktrackUnionFind::explain_equiv<J>(self u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss)): u.Equiv(x, y) {
+    match h: u.connected(x, y) {
+        True => u.connected_reflects(x, y).left(h),
+        False => {
+            let miss = u.explain_none_iff(x, y).mpr(u.connected_reflects(x, y).right(h));
+            absurd(trans(sym(miss), found))
+        },
+    }
+}
+
+theorem BacktrackUnionFind::explain_with<J>(self u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss), accept: UfEdge<J> → Type,
+    all: (e: UfEdge<J>) → Mem(e, u.current().proof(x).edges()) → accept(e)): UfChain(accept, ss, x, y) {
+    let eq = u.explain_equiv(x, y, ss, found);
+    let v = u.valid().live;
+    let t = u.current().proof(x);
+    let hx = eq.left;
+    let hy = eq.right.left;
+    let steps = Option::some_inj(ss, t.path(x, y, Nil), trans(sym(found), u.explain_complete(x, y, eq)));
+    rewrite steps;
+    t.path_chain(accept, v.good(x, hx), all, x, y, y, v.contains(x, x, hx, hx).mpr(refl),
+        v.contains(x, y, hx, hy).mpr(sym(eq.right.right)), Nil, refl)
+}
+
+// A returned certificate uses only edges of this live component, in the
+// direction indicated by each step. No hypothesis about J is required.
+theorem BacktrackUnionFind::explain_chain<J>(self u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss)):
+    u.Equiv(x, y) ∧ UfChain(λ e => Mem(e, u.current().proof(x).edges()), ss, x, y) {
+    And(u.explain_equiv(x, y, ss, found),
+        u.explain_with(x, y, ss, found, λ e => Mem(e, u.current().proof(x).edges()), λ _ m => m))
+}
+
+theorem BacktrackUnionFind::explain_sound<J, A>(self u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss), den: Nat → A,
+    sound: (e: UfEdge<J>) → Mem(e, u.current().proof(x).edges()) → den(e.a) = den(e.b)):
+    den(x) = den(y) {
+    uf_chain_sound(λ e => Mem(e, u.current().proof(x).edges()), den, sound, ss, x, y,
+        u.explain_chain(x, y, ss, found).right)
+}
+
+// Union is exact equivalence closure. Redundant assertions change neither
+// the proof forest nor the trail, even inside an active checkpoint.
+theorem BacktrackUnionFind::ext<J>(u, v: BacktrackUnionFind<J>, eq: u.store = v.store): u = v {
+    j(eq, λ s _ => (q: ∥UfSafe<J>(s)∥) → u = BacktrackUnionFind(s, q), λ _ => refl)(v.ok)
+}
+
+theorem BacktrackUnionFind::new_len<J>(n: Nat): BacktrackUnionFind::new<J>(n).len() = n { refl }
+
+theorem BacktrackUnionFind::new_components<J>(n: Nat): BacktrackUnionFind::new<J>(n).components() = n {
+    sym(UnionFind::new(n).valid().comps_eq)
+}
+
+theorem BacktrackUnionFind::new_equiv_iff<J>(n, x, y: Nat, hx: x < n, hy: y < n):
+    BacktrackUnionFind::new<J>(n).Equiv(x, y) ↔ x = y {
+    UnionFind::new_equiv_iff(n, x, y, hx, hy)
+}
+
+theorem BacktrackUnionFind::union_current<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.union(a, b, r, ha := ha, hb := hb).current() = u.current().apply_link(u.current().plan(UfEdge(a, b, r))) {
+    u.store.write_spec(u.valid(), u.current().plan(UfEdge(a, b, r))).current
+}
+
+theorem BacktrackUnionFind::union_effect<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    UfEffect<J>(u.current(), u.union(a, b, r, ha := ha, hb := hb).current(),
+        u.current().root(a), u.current().root(b), u.current().bridge(UfEdge(a, b, r))) {
+    rewrite u.union_current(a, b, r, ha, hb);
+    u.current().plan_spec(u.valid().live, UfEdge(a, b, r), ha.recover(), hb.recover())
+}
+
+theorem BacktrackUnionFind::union_len<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.union(a, b, r, ha := ha, hb := hb).len() = u.len() {
+    refl
+}
+
+theorem BacktrackUnionFind::plan_duplicate<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J, eq: u.Equiv(a, b)):
+    u.current().plan(UfEdge(a, b, r)) = None {
+    let e = UfEdge(a, b, r);
+    let s = u.current();
+    let ra = at0(s.rank, s.root(a));
+    let rb = at0(s.rank, s.root(b));
+    let same: (s.root(a).same(s.root(b)) = True) = { rewrite eq.right.right; s.root(b).same_self() };
+    let noop: (s.plan(e) = None) =
+        cong_fn(λ c => uf_choose(s.root(a), s.root(b), s.bridge(e), c, (rb + 1).leb(ra), ra.same(rb)), same);
+    noop
+}
+
+theorem BacktrackUnionFind::union_duplicate<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, eq: u.Equiv(a, b)):
+    u.union(a, b, r, ha := ha, hb := hb) = u {
+    let noop = u.plan_duplicate(a, b, r, eq);
+    BacktrackUnionFind::ext(u.union(a, b, r, ha := ha, hb := hb), u, cong_fn(λ p => u.store.write(p), noop))
+}
+
+theorem BacktrackUnionFind::union_components_same<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, eq: u.Equiv(a, b)):
+    u.union(a, b, r, ha := ha, hb := hb).components() = u.components() {
+    rewrite u.union_duplicate(a, b, r, ha, hb, eq);
+}
+
+theorem BacktrackUnionFind::union_components_diff<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, ne: ¬u.Equiv(a, b)):
+    u.union(a, b, r, ha := ha, hb := hb).components() + 1 = u.components() {
+    u.union_effect(a, b, r, ha, hb).diff(λ eq => ne(And(ha.recover(), And(hb.recover(), eq))))
+}
+
+theorem BacktrackUnionFind::union_equiv_iff<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, x, y: Nat):
+    u.union(a, b, r, ha := ha, hb := hb).Equiv(x, y) ↔
+        u.Equiv(x, y) ∨ (u.Equiv(x, a) ∧ u.Equiv(y, b)) ∨ (u.Equiv(x, b) ∧ u.Equiv(y, a)) {
+    let len = u.union_len(a, b, r, ha, hb);
+    let ef = u.union_effect(a, b, r, ha, hb);
+    let hx = ha.recover();
+    let hy = hb.recover();
+    let v = u.union(a, b, r, ha := ha, hb := hb);
+    let lift: ((i: Nat) → i < u.len() → i < v.len()) = λ i h => { rewrite len; h };
+    Iff(
+        mp := λ eq => {
+            let bx: (x < u.len()) = { rewrite sym(len); eq.left };
+            let by_: (y < u.len()) = { rewrite sym(len); eq.right.left };
+            match ef.closure(x, y, bx, by_).mp(eq.right.right) {
+                Inl(p) => Inl(And(bx, And(by_, p))),
+                Inr(d) => match d {
+                    Inl(p) => Inr(Inl(And(And(bx, And(hx, p.left)), And(by_, And(hy, p.right))))),
+                    Inr(p) => Inr(Inr(And(And(bx, And(hy, p.left)), And(by_, And(hx, p.right))))),
+                },
+            }
+        },
+        mpr := λ d => match d {
+            Inl(eq) => And(lift(x, eq.left), And(lift(y, eq.right.left),
+                ef.closure(x, y, eq.left, eq.right.left).mpr(Inl(eq.right.right)))),
+            Inr(q) => match q {
+                Inl(p) => And(lift(x, p.left.left), And(lift(y, p.right.left),
+                    ef.closure(x, y, p.left.left, p.right.left).mpr(Inr(Inl(And(p.left.right.right, p.right.right.right)))))),
+                Inr(p) => And(lift(x, p.left.left), And(lift(y, p.right.left),
+                    ef.closure(x, y, p.left.left, p.right.left).mpr(Inr(Inr(And(p.left.right.right, p.right.right.right)))))),
+            },
+        },
+    )
+}
+
+theorem BacktrackUnionFind::union_equiv_same<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.union(a, b, r, ha := ha, hb := hb).Equiv(a, b) {
+    u.union_equiv_iff(a, b, r, ha, hb, a, b).mpr(Inr(Inl(And(
+        UnionFind::equiv_refl(u.as_union_find(), a, ha.recover()),
+        UnionFind::equiv_refl(u.as_union_find(), b, hb.recover())))))
+}
+
+// Allocation extends exactly one component, preserving old explanations.
+theorem BacktrackUnionFind::push_id<J>(self u: BacktrackUnionFind<J>): u.push().snd = u.len() { refl }
+
+theorem BacktrackUnionFind::push_len<J>(self u: BacktrackUnionFind<J>): u.push().fst.len() = u.len() + 1 { refl }
+
+theorem BacktrackUnionFind::push_components<J>(self u: BacktrackUnionFind<J>):
+    u.push().fst.components() = u.components() + 1 {
+    count_roots_below_snoc_root(u.current().parent, u.len(), u.valid().live.uf.parent_len)
+}
+
+theorem BacktrackUnionFind::push_find_old<J>(self u: BacktrackUnionFind<J>, x: Nat,
+    h1: ∥x < u.push().fst.len()∥, h2: ∥x < u.len()∥):
+    u.push().fst.find(x, inside := h1) = u.find(x, inside := h2) {
+    u.current().push_root_old(u.valid().live, x, h2.recover())
+}
+
+theorem BacktrackUnionFind::push_find_fresh<J>(self u: BacktrackUnionFind<J>, h: ∥u.push().snd < u.push().fst.len()∥):
+    u.push().fst.find(u.push().snd, inside := h) = u.push().snd {
+    u.current().push_root_fresh(u.valid().live)
+}
+
+theorem BacktrackUnionFind::push_equiv_old<J>(self u: BacktrackUnionFind<J>, x, y: Nat, hx: x < u.len(), hy: y < u.len()):
+    u.push().fst.Equiv(x, y) ↔ u.Equiv(x, y) {
+    UnionFind::push_equiv_old(u.as_union_find(), x, y, hx, hy)
+}
+
+theorem BacktrackUnionFind::push_equiv_fresh<J>(self u: BacktrackUnionFind<J>, x: Nat):
+    u.push().fst.Equiv(u.push().snd, x) ↔ x = u.push().snd {
+    UnionFind::push_equiv_fresh(u.as_union_find(), x)
+}
+
+theorem BacktrackUnionFind::push_proof_fresh<J>(self u: BacktrackUnionFind<J>):
+    u.push().fst.current().proof(u.push().snd) = Single(u.push().snd) {
+    u.current().push_proof_fresh(u.valid().live)
+}
+
+theorem BacktrackUnionFind::push_proof_old<J>(self u: BacktrackUnionFind<J>, x: Nat, hx: x < u.len()):
+    u.push().fst.current().proof(x) = u.current().proof(x) {
+    u.current().push_proof_old(u.valid().live, x, hx)
+}
+
+theorem BacktrackUnionFind::push_connected_old<J>(self u: BacktrackUnionFind<J>, x, y: Nat,
+    hx: x < u.len(), hy: y < u.len()): u.push().fst.connected(x, y) = u.connected(x, y) {
+    let old = u.connected_reflects(x, y);
+    let grown = u.push().fst.connected_reflects(x, y);
+    let same = u.push_equiv_old(x, y, hx, hy);
+    match h: u.connected(x, y) {
+        True => eq_true_of_is_true(u.push().fst.connected(x, y), reflects_intro(grown, same.mpr(old.left(h)))),
+        False => match g: u.push().fst.connected(x, y) {
+            True => false_elim(old.right(h, same.mp(grown.left(g)))),
+            False => refl,
+        },
+    }
+}
+
+theorem BacktrackUnionFind::push_explain_old<J>(self u: BacktrackUnionFind<J>, x, y: Nat,
+    hx: x < u.len(), hy: y < u.len()): u.push().fst.explain(x, y) = u.explain(x, y) {
+    let eq: ((if u.push().fst.connected(x, y) { Some(u.push().fst.current().proof(x).path(x, y, Nil)) }
+        else { None }) = u.explain(x, y)) = {
+        rewrite u.push_connected_old(x, y, hx, hy), u.push_proof_old(x, hx);
+    };
+    eq
+}
+
+theorem BacktrackUnionFind::depth_push<J>(self u: BacktrackUnionFind<J>): u.push().fst.depth() = u.depth() {
+    u.store.parent.depth_push(u.len())
+}
+
+theorem BacktrackUnionFind::snapshot_push<J>(self u: BacktrackUnionFind<J>, k: Nat, pos: 0 < u.depth()):
+    u.push().fst.snapshot_at(k + 1) = u.snapshot_at(k + 1) {
+    u.store.push_spec(u.valid()).saved(k, pos)
+}
+
+theorem BacktrackUnionFind::rollback_push<J>(self u: BacktrackUnionFind<J>, pos: 0 < u.depth()):
+    u.push().fst.rollback() = u.rollback() {
+    BacktrackUnionFind::ext(u.push().fst.rollback(), u.rollback(), u.store.push_spec(u.valid()).undo(pos))
+}
+
+// Snapshot index k means k checkpoints back. Equalities of current images
+// include ranks and proof trees, including every label and its orientation.
+theorem BacktrackUnionFind::depth_checkpoint<J>(self u: BacktrackUnionFind<J>):
+    u.checkpoint().depth() = u.depth() + 1 { refl }
+
+theorem BacktrackUnionFind::depth_union<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.union(a, b, r, ha := ha, hb := hb).depth() = u.depth() {
+    u.store.write_spec(u.valid(), u.current().plan(UfEdge(a, b, r))).depth
+}
+
+theorem BacktrackUnionFind::snapshot_zero<J>(self u: BacktrackUnionFind<J>):
+    u.snapshot_at(0) = u.current() { u.store.snapshot_zero(u.valid()) }
+
+theorem BacktrackUnionFind::snapshot_valid<J>(self u: BacktrackUnionFind<J>, k: Nat, le: k <= u.depth()):
+    UfImageValid<J>(u.snapshot_at(k)) { u.store.snapshot_valid(u.valid(), k, le) }
+
+theorem BacktrackUnionFind::snapshot_checkpoint<J>(self u: BacktrackUnionFind<J>, k: Nat):
+    u.checkpoint().snapshot_at(k + 1) = u.snapshot_at(k) { refl }
+
+theorem BacktrackUnionFind::snapshot_union<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, k: Nat, pos: 0 < u.depth()):
+    u.union(a, b, r, ha := ha, hb := hb).snapshot_at(k + 1) = u.snapshot_at(k + 1) {
+    u.store.write_spec(u.valid(), u.current().plan(UfEdge(a, b, r))).saved(k, pos)
+}
+
+theorem BacktrackUnionFind::depth_rollback<J>(self u: BacktrackUnionFind<J>):
+    u.rollback().depth() = u.depth() - 1 {
+    u.store.parent.depth_rollback()
+}
+
+theorem BacktrackUnionFind::current_rollback<J>(self u: BacktrackUnionFind<J>):
+    u.rollback().current() = u.snapshot_at(1) {
+    u.store.current_rollback()
+}
+
+theorem BacktrackUnionFind::rollback_zero<J>(self u: BacktrackUnionFind<J>, z: u.depth() = 0):
+    u.rollback() = u {
+    BacktrackUnionFind::ext(u.rollback(), u, u.store.rollback_zero(u.valid(), z))
+}
+
+theorem BacktrackUnionFind::commit_zero<J>(self u: BacktrackUnionFind<J>, z: u.depth() = 0):
+    u.commit() = u {
+    let s = u.store;
+    let v = u.valid();
+    let eq = UfStore::ext(s.commit(), s, refl, s.parent.commit_depth_zero(z),
+        s.rank.commit_depth_zero(trans(v.ranks, z)), s.trees.commit_depth_zero(trans(v.proofs, z)));
+    BacktrackUnionFind::ext(u.commit(), u, eq)
+}
+
+theorem BacktrackUnionFind::commit_checkpoint<J>(self u: BacktrackUnionFind<J>):
+    u.checkpoint().commit() = u {
+    let s = u.store;
+    let eq = UfStore::ext(s.checkpoint().commit(), s, refl, s.parent.commit_checkpoint(),
+        s.rank.commit_checkpoint(), s.trees.commit_checkpoint());
+    BacktrackUnionFind::ext(u.checkpoint().commit(), u, eq)
+}
+
+theorem BacktrackUnionFind::rollback_checkpoint<J>(self u: BacktrackUnionFind<J>):
+    u.checkpoint().rollback() = u {
+    BacktrackUnionFind::ext(u.checkpoint().rollback(), u, u.store.rollback_n_zero(u.valid()))
+}
+
+// Equality includes the complete undo history as well as the three live
+// columns. In particular, no proof node for the abandoned id survives.
+theorem BacktrackUnionFind::rollback_push_checkpoint<J>(self u: BacktrackUnionFind<J>):
+    u.checkpoint().push().fst.rollback() = u {
+    trans(u.checkpoint().rollback_push({ rewrite u.depth_checkpoint(); omega }), u.rollback_checkpoint())
+}
+
+theorem BacktrackUnionFind::rollback_push_absent<J>(self u: BacktrackUnionFind<J>, x: Nat):
+    u.checkpoint().push().fst.rollback().current().trees.nth(u.len()) = None
+    ∧ u.checkpoint().push().fst.rollback().explain(u.len(), x) = None {
+    rewrite u.rollback_push_checkpoint();
+    let size: (u.current().trees.len() = u.len()) = u.valid().live.size;
+    And(u.current().trees.nth_past_end(u.len(), { omega }),
+        u.explain_none_iff(u.len(), x).mpr(λ eq => {
+            let lt: (u.len() < u.len()) = eq.left;
+            omega
+        }))
+}
+
+theorem BacktrackUnionFind::rollback_union<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, pos: 0 < u.depth()):
+    u.union(a, b, r, ha := ha, hb := hb).rollback() = u.rollback() {
+    let w = u.store.write_spec(u.valid(), u.current().plan(UfEdge(a, b, r)));
+    BacktrackUnionFind::ext(u.union(a, b, r, ha := ha, hb := hb).rollback(), u.rollback(), w.undo(pos))
+}
+
+theorem BacktrackUnionFind::rollback_union_checkpoint<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.checkpoint().union(a, b, r, ha := ha, hb := hb).rollback() = u {
+    trans(u.checkpoint().rollback_union(a, b, r, ha, hb, { rewrite u.depth_checkpoint(); omega }), u.rollback_checkpoint())
+}
+
+theorem BacktrackUnionFind::depth_commit<J>(self u: BacktrackUnionFind<J>):
+    u.commit().depth() = u.depth() - 1 { u.store.parent.depth_commit() }
+
+theorem BacktrackUnionFind::current_commit<J>(self u: BacktrackUnionFind<J>):
+    u.commit().current() = u.current() { u.store.current_commit() }
+
+theorem BacktrackUnionFind::snapshot_commit<J>(self u: BacktrackUnionFind<J>, k: Nat, ge: 2 <= u.depth()):
+    u.commit().snapshot_at(k + 1) = u.snapshot_at(k + 2) {
+    u.store.snapshot_commit(u.valid(), k + 1, { omega }, ge)
+}
+
+theorem BacktrackUnionFind::rollback_commit<J>(self u: BacktrackUnionFind<J>, ge: 2 <= u.depth()):
+    u.commit().rollback() = u.rollback().rollback() {
+    let v = u.valid();
+    let s = u.store;
+    let d: (2 <= s.depth()) = ge;
+    let eq = UfStore::rollback_ext(s.commit(), s.rollback(),
+        s.parent.rollback_commit(d), s.rank.rollback_commit({ rewrite v.ranks; d }),
+        s.trees.rollback_commit({ rewrite v.proofs; d }));
+    BacktrackUnionFind::ext(u.commit().rollback(), u.rollback().rollback(), eq)
+}
+
+theorem BacktrackUnionFind::depth_commit_all<J>(self u: BacktrackUnionFind<J>):
+    u.commit_all().depth() = 0 { refl }
+
+theorem BacktrackUnionFind::current_commit_all<J>(self u: BacktrackUnionFind<J>):
+    u.commit_all().current() = u.current() { refl }
+
+theorem BacktrackUnionFind::depth_rollback_n<J>(n: Nat):
+    (u: BacktrackUnionFind<J>) → u.rollback_n(n).depth() = u.depth() - n {
+    λ u => TrailArray::depth_rollback_n(n, u.store.parent)
+}
+
+theorem BacktrackUnionFind::current_rollback_n<J>(n: Nat):
+    (u: BacktrackUnionFind<J>) → u.rollback_n(n).current() = u.snapshot_at(n) {
+    λ u => UfImage::ext(u.rollback_n(n).current(), u.snapshot_at(n),
+        cong_fn(List::len, u.store.parent.to_list_rollback_n(n)),
+        u.store.parent.to_list_rollback_n(n), u.store.rank.to_list_rollback_n(n), u.store.trees.to_list_rollback_n(n))
+}
+
+theorem BacktrackUnionFind::current_rollback_to<J>(self u: BacktrackUnionFind<J>, target: Nat):
+    u.rollback_to(target).current() = u.snapshot_at(u.depth() - target) {
+    BacktrackUnionFind::current_rollback_n(u.depth() - target, u)
+}
+
+theorem BacktrackUnionFind::snapshot_rollback_to<J>(self u: BacktrackUnionFind<J>, target, k: Nat):
+    u.rollback_to(target).snapshot_at(k) = u.snapshot_at((u.depth() - target) + k) {
+    let n = u.depth() - target;
+    UfImage::ext(u.rollback_to(target).snapshot_at(k), u.snapshot_at(n + k),
+        cong_fn(List::len, TrailArray::snapshot_at_rollback_n(n, u.store.parent, k)),
+        TrailArray::snapshot_at_rollback_n(n, u.store.parent, k),
+        TrailArray::snapshot_at_rollback_n(n, u.store.rank, k),
+        TrailArray::snapshot_at_rollback_n(n, u.store.trees, k))
+}
+
+theorem BacktrackUnionFind::depth_rollback_to<J>(self u: BacktrackUnionFind<J>, target: Nat, le: target <= u.depth()):
+    u.rollback_to(target).depth() = target {
+    trans(BacktrackUnionFind::depth_rollback_n(u.depth() - target, u), { omega })
+}
+
+theorem BacktrackUnionFind::rollback_to_ge<J>(self u: BacktrackUnionFind<J>, target: Nat, ge: u.depth() <= target):
+    u.rollback_to(target) = u {
+    let eq: (u.depth() - target = 0) = { omega };
+    trans(cong_fn(λ n => u.rollback_n(n), eq), BacktrackUnionFind::ext(u.rollback_n(0), u, u.store.rollback_n_zero(u.valid())))
+}
+
+// A client can track admissible assertions (for example, equalities in
+// a context) without inspecting the merge history or comparing labels.
+fn UfImage::Accepts<J>(self s: UfImage<J>, accept: UfEdge<J> → Type) → Type {
+    (x: Nat) → x < s.n → (e: UfEdge<J>) → Mem(e, s.proof(x).edges()) → accept(e)
+}
+
+theorem BacktrackUnionFind::new_accepts<J>(n: Nat, accept: UfEdge<J> → Type):
+    BacktrackUnionFind::new<J>(n).current().Accepts(accept) {
+    λ x hx e m => {
+        let tree = UfImage::initial_tree<J>(n, x, hx);
+        let mem: Mem(e, UfImage::initial<J>(n).proof(x).edges()) = m;
+        false_elim(rewrite(tree, in := mem))
+    }
+}
+
+theorem BacktrackUnionFind::push_accepts<J>(self u: BacktrackUnionFind<J>, accept: UfEdge<J> → Type,
+    old: u.current().Accepts(accept)): u.push().fst.current().Accepts(accept) {
+    λ x hx e mem => match x.eq_dec(u.push().snd) {
+        Inl(eq) => false_elim(rewrite(eq, u.push_proof_fresh(), in := mem)),
+        Inr(ne) => {
+            let bound: (x < u.len() + 1) = hx;
+            let id = u.push_id();
+            let prior: (x < u.len()) = { omega };
+            old(x, prior, e, rewrite(u.push_proof_old(x, prior), in := mem))
+        },
+    }
+}
+
+theorem BacktrackUnionFind::union_accepts<J>(self u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, accept: UfEdge<J> → Type,
+    old: u.current().Accepts(accept), added: accept(UfEdge(a, b, r))):
+    u.union(a, b, r, ha := ha, hb := hb).current().Accepts(accept) {
+    let s = u.current();
+    let ef = u.union_effect(a, b, r, ha, hb);
+    let ax = ha.recover();
+    let bx = hb.recover();
+    match s.root(a).eq_dec(s.root(b)) {
+        Inl(eq) => {
+            rewrite u.union_duplicate(a, b, r, ha, hb, And(ax, And(bx, eq)));
+            old
+        },
+        Inr(ne) => λ x hx e mem => {
+            let use_tree: (Mem(e, s.bridge(UfEdge(a, b, r)).edges()) → accept(e)) = λ m => match m {
+                Inl(eq) => { rewrite eq; added },
+                Inr(below) => match s.proof(a).edges().mem_append(s.proof(b).edges(), e, below) {
+                    Inl(l) => old(a, ax, e, l),
+                    Inr(d) => old(b, bx, e, d),
+                },
+            };
+            match s.root(x).eq_dec(s.root(a)) {
+                Inl(eq) => use_tree(rewrite(ef.joined(ne, x, hx, Inl(eq)), in := mem)),
+                Inr(na) => match s.root(x).eq_dec(s.root(b)) {
+                    Inl(eq) => use_tree(rewrite(ef.joined(ne, x, hx, Inr(eq)), in := mem)),
+                    Inr(nb) => old(x, hx, e, rewrite(ef.untouched(x, hx, na, nb), in := mem)),
+                },
+            }
+        },
+    }
+}
+
+theorem BacktrackUnionFind::explain_accepted<J>(self u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss), accept: UfEdge<J> → Type, ok: u.current().Accepts(accept)):
+    UfChain(accept, ss, x, y) {
+    u.explain_with(x, y, ss, found, accept, ok(x, u.explain_equiv(x, y, ss, found).left))
+}
+
+instance<J> Len<BacktrackUnionFind<J>> { len := BacktrackUnionFind::len }
+instance<J> HasKey<BacktrackUnionFind<J>, Nat> { Has := λ u x => x < u.len() }
+instance<J> Emptiness<BacktrackUnionFind<J>> { IsEmpty := λ u => u.len() = 0 }
+instance<J> HasEmpty<BacktrackUnionFind<J>> {
+    IsEmpty := λ u => u.len() = 0,
+    empty := BacktrackUnionFind::empty<J>(),
+    empty_is_empty := refl,
+}
+
+register def backtrack_uf_new_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::new), Rewrite, [
+    name_of(BacktrackUnionFind::new_len),
+    name_of(BacktrackUnionFind::new_components),
+]);
+
+register def backtrack_uf_push_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::push), Rewrite, [
+    name_of(BacktrackUnionFind::push_len),
+    name_of(BacktrackUnionFind::push_id),
+    name_of(BacktrackUnionFind::push_components),
+    name_of(BacktrackUnionFind::depth_push),
+    name_of(BacktrackUnionFind::push_find_old),
+    name_of(BacktrackUnionFind::push_find_fresh),
+    name_of(BacktrackUnionFind::rollback_push_checkpoint),
+]);
+
+register def backtrack_uf_union_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::union), Rewrite, [
+    name_of(BacktrackUnionFind::union_len),
+    name_of(BacktrackUnionFind::depth_union),
+    name_of(BacktrackUnionFind::union_components_same),
+    name_of(BacktrackUnionFind::union_components_diff),
+]);
+
+register def backtrack_uf_checkpoint_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::checkpoint), Rewrite, [
+    name_of(BacktrackUnionFind::depth_checkpoint),
+    name_of(BacktrackUnionFind::rollback_checkpoint),
+    name_of(BacktrackUnionFind::commit_checkpoint),
+]);
+
+register def backtrack_uf_rollback_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::rollback), Rewrite, [
+    name_of(BacktrackUnionFind::depth_rollback),
+    name_of(BacktrackUnionFind::current_rollback),
+]);
+
+register def backtrack_uf_commit_rules: GrindRule = grind_rule(name_of(BacktrackUnionFind::commit), Rewrite, [
+    name_of(BacktrackUnionFind::depth_commit),
+    name_of(BacktrackUnionFind::current_commit),
+]);
