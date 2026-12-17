@@ -41,10 +41,10 @@ private def parseNodeFast (toks : Array String) (i lineNo : Nat)
 def decodeWireFast (input : String) : Except String (BaseArena × Array FastDecl) := do
   let lines := input.splitOn "\n"
   match lines with
-  | [] => throw "expected header `k0 1`"
+  | [] => throw "expected the file to begin with the header `k0 1`"
   | header :: rest =>
-    if wireTokens? header != some #["k0", "1"] then
-      throw "expected header `k0 1`"
+    if !wireHeader header then
+      throw "expected the file to begin with the header `k0 1`"
     let mut arena : Arena := {}
     let mut depths : Array Nat := #[]
     let mut decls : Array FastDecl := #[]

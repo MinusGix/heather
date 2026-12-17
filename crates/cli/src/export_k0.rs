@@ -535,8 +535,8 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
     }
 
-    // Optional fast in-process emission of the verified static Linux x86-64 ELF64
-    // `./k0_5` executable from an elaborated `k0_5_elf` closure (zero Python).
+    // Write the K0.5 checker's executable, when asked, from the elaborated
+    // `k0_5_elf_image` closure.
     if let Some(elf_path) = &opts.emit_k0_5 {
         match emit_k0_5_elf(&mut elab, elf_path) {
             Ok(n) => eprintln!("emit-k0-5: wrote {n} bytes to `{}`", elf_path.display()),
@@ -1429,8 +1429,13 @@ fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResu
     BridgeResult { decls, refused }
 }
 
-/// Assemble `x86_64_asm::Prog::numbers()` directly into x86-64 machine code
-/// bytes matching `x86_64_asm::assemble(no_fills(), p, Nil)` byte-for-byte.
+/// A second x86-64 assembler, over `x86_64_asm::Prog::numbers()`, written
+/// here independently of the one in `lib/std/arch/x86_64/x86_64_asm.hthr`.
+///
+/// It is a cross-check and nothing else: `emit_k0_5_elf` writes the bytes
+/// Heather's own assembler gives and refuses to write them unless this one
+/// gives the same. A jump to a label the program does not define, or one whose
+/// displacement does not fit its field, is an error here.
 fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
     fn rex_w(rm: u8, reg: u8) -> u8 { 0x48 | ((reg >> 3) << 2) | (rm >> 3) }
     fn rex_plain(rm: u8, reg: u8) -> u8 { 0x40 | ((reg >> 3) << 2) | (rm >> 3) }
@@ -1768,18 +1773,28 @@ fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
         }
     }
 
+    let resolve = |end: usize, target: u64| -> Result<i64, String> {
+        let to = *labels
+            .get(&target)
+            .ok_or_else(|| format!("the jump ending at code offset {end} names label {target}, which the program does not define"))?;
+        Ok(to as i64 - end as i64)
+    };
     for patch in patches {
         match patch {
             Patch::JccNear { pos, end, target }
             | Patch::JmpNear { pos, end, target }
             | Patch::CallNear { pos, end, target } => {
-                let to = labels.get(&target).copied().unwrap_or(0);
-                let rel = (to as i64 - end as i64) as i32;
+                let by = resolve(end, target)?;
+                let rel = i32::try_from(by).map_err(|_| {
+                    format!("the jump ending at code offset {end} is {by} bytes from label {target}, which does not fit 32 bits")
+                })?;
                 out[pos..pos + 4].copy_from_slice(&rel.to_le_bytes());
             }
             Patch::JccShort { pos, end, target } | Patch::JmpShort { pos, end, target } => {
-                let to = labels.get(&target).copied().unwrap_or(0);
-                let rel = (to as i64 - end as i64) as i8;
+                let by = resolve(end, target)?;
+                let rel = i8::try_from(by).map_err(|_| {
+                    format!("the short jump ending at code offset {end} is {by} bytes from label {target}, which does not fit 8 bits")
+                })?;
                 out[pos] = rel as u8;
             }
         }
@@ -1787,14 +1802,18 @@ fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Emit the standalone static Linux x86-64 ELF64 `./k0_5` executable directly
-/// from an elaborated `k0_5_elf` closure using Heather's in-process `List<Nat>`
-/// evaluator (single `with_reads` session, zero subprocesses, zero Python).
+/// Write the K0.5 checker as a static Linux x86-64 executable.
+///
+/// The file's bytes are the numbers `k0_5_elf_image::k0_5_elf_file_nats()`
+/// evaluates to. `lib/c0/k0_5_elf_image.hthr` proves, under the kernel, that
+/// those are the header followed by `assemble(no_fills(), k0_5_elf_prog(),
+/// Nil)`, the bytes the K0.5 theorems are stated over. What is not proved is
+/// the evaluation itself: it is done by the evaluator behind
+/// `function_ir_source::with_reads`. So the program is also assembled a second
+/// time, by `assemble_prog_numbers` from its serialization, and nothing is
+/// written unless the two agree byte for byte.
 pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, String> {
-    // Evaluate `k0_5_elf_prog().numbers()`, `prog_len`, and `k0_5_elf_header_nats`
-    // in a single `with_reads` session (avoids O(N²) `BitVec(8)` assembly in
-    // Heather's evaluator; runs in < 0.6s instead of ~2m30s).
-    let probe_src = "import k0_5_elf;\nimport x86_64;\nimport x86_64_asm;\nimport list;\n\
+    let probe_src = "import k0_5_elf;\nimport k0_5_elf_image;\nimport x86_64;\nimport x86_64_asm;\nimport list;\n\
         fn k0_ins_nums(ins: Instruction) → List<Nat> {\n\
             match ins {\n\
                 Cmov(cc, d, s) => [28, cc.number(), d.index(), s.index()],\n\
@@ -1815,43 +1834,52 @@ pub fn emit_k0_5_elf(elab: &mut Elaborator, out_path: &Path) -> Result<usize, St
             match p { Start => after, At(before, name, item) => k0_prog_nums(before, Cons(name, k0_asm_nums(item) ++ after)) }\n\
         }\n\
         fn emit_len() → List<Nat> { [prog_len(k0_5_elf_prog())] }\n\
-        fn emit_hdr() → List<Nat> { k0_5_elf_header_nats(prog_len(k0_5_elf_prog())) }\n\
+        fn emit_file() → List<Nat> { k0_5_elf_file_nats() }\n\
         fn emit_nums() → List<Nat> { k0_prog_nums(k0_5_elf_prog(), []) }\n";
-    elab.elab_module_source("k0_5_emit_probe", probe_src)
-        .map_err(|e| format!("probe failed (is lib/c0/k0_5_elf.hthr loaded?): {e}"))?;
+    elab.elab_module_source("k0_5_emit_probe", probe_src).map_err(|e| {
+        format!("the K0.5 image is not loaded (give `lib/c0/k0_5_elf_image.hthr` as the path): {e}")
+    })?;
 
-    let (len_nums, hdr_nums, prog_nums, cut) =
+    // 2 MiB of numbers is twice what the header can describe (`k0_5_elf_file_fits_1m`).
+    const FILE_CAP: usize = 1 << 21;
+    let (len_nums, file_nums, file_cut, prog_nums, prog_cut) =
         function_ir_source::with_reads(elab, |reads| -> Result<_, function_ir_source::SourceError> {
             let (lens, _) = reads.numbers_up_to("k0_5_emit_probe::emit_len", 4)?;
-            let (hdr, _) = reads.numbers_up_to("k0_5_emit_probe::emit_hdr", 512)?;
-            let (nums, cut) = reads.numbers_up_to("k0_5_emit_probe::emit_nums", 1 << 20)?;
-            Ok((lens, hdr, nums, cut))
+            let (file, file_cut) = reads.numbers_up_to("k0_5_emit_probe::emit_file", FILE_CAP)?;
+            let (nums, prog_cut) = reads.numbers_up_to("k0_5_emit_probe::emit_nums", FILE_CAP)?;
+            Ok((lens, file, file_cut, nums, prog_cut))
         })
-        .map_err(|e| format!("evaluate k0_5_elf: {e}"))?;
+        .map_err(|e| format!("evaluate k0_5_elf_image: {e}"))?;
 
-    if cut {
-        return Err("emit_nums truncated at 1M-entry cap".into());
+    if file_cut || prog_cut {
+        return Err(format!("the K0.5 image is longer than the {FILE_CAP} numbers read"));
     }
-    let expected_code_len = *len_nums.first().ok_or("emit_len returned empty list")? as usize;
-    let code = assemble_prog_numbers(&prog_nums)?;
-    if code.len() != expected_code_len {
+    let code_len = usize::try_from(*len_nums.first().ok_or("emit_len returned empty list")?)
+        .map_err(|_| "prog_len does not fit a usize".to_string())?;
+    let mut elf = Vec::with_capacity(file_nums.len());
+    for (at, n) in file_nums.iter().enumerate() {
+        elf.push(u8::try_from(*n).map_err(|_| format!("byte {at} of the image is {n}, not a byte"))?);
+    }
+    const HEADER_LEN: usize = 232;
+    if elf.len() < HEADER_LEN || &elf[..4] != b"\x7fELF" {
+        return Err(format!("the image does not start with an ELF64 header ({} bytes in all)", elf.len()));
+    }
+    if elf.len() - HEADER_LEN != code_len {
         return Err(format!(
-            "assembled code length ({}) != verified prog_len ({expected_code_len})",
-            code.len()
+            "the image holds {} code bytes after its header, but prog_len is {code_len}",
+            elf.len() - HEADER_LEN
         ));
     }
-
-    let mut elf = Vec::with_capacity(232 + code.len());
-    for n in hdr_nums {
-        if n > 255 {
-            return Err(format!("header byte out of range: {n}"));
-        }
-        elf.push(n as u8);
+    let again = assemble_prog_numbers(&prog_nums).map_err(|e| format!("cross-check assembler: {e}"))?;
+    let code = &elf[HEADER_LEN..];
+    if again.as_slice() != code {
+        let at = again.iter().zip(code).position(|(a, b)| a != b).unwrap_or(again.len().min(code.len()));
+        return Err(format!(
+            "the two assemblers disagree: Heather's gives {} code bytes, the cross-check {}, first difference at code offset {at}",
+            code.len(),
+            again.len()
+        ));
     }
-    if elf.len() != 232 || &elf[..4] != b"\x7fELF" {
-        return Err(format!("invalid ELF64 header ({} bytes)", elf.len()));
-    }
-    elf.extend_from_slice(&code);
 
     std::fs::write(out_path, &elf)
         .map_err(|e| format!("write `{}`: {e}", out_path.display()))?;
@@ -1919,6 +1947,29 @@ mod tests {
         assert!(parse_args(&strs(&["--check"])).is_err());
         assert!(parse_args(&strs(&["--bogus", "a.hthr"])).is_err());
         assert!(parse_args(&strs(&["--fuel", "abc", "a.hthr"])).is_err());
+    }
+
+    #[test]
+    fn the_cross_check_assembler_resolves_jumps_or_fails() {
+        // `jmp short 5`, three bytes, then `ret` at label 5.
+        assert_eq!(
+            assemble_prog_numbers(&[0, 15, 5, 0, 13, 3, 1, 2, 3, 5, 4]),
+            Ok(vec![0xeb, 0x03, 1, 2, 3, 0xc3])
+        );
+        // A backward near jump: `ret` at label 5, then `jmp 5`.
+        assert_eq!(
+            assemble_prog_numbers(&[5, 4, 0, 2, 5]),
+            Ok(vec![0xc3, 0xe9, 0xfa, 0xff, 0xff, 0xff])
+        );
+        // A label nothing defines used to assemble as a jump to offset 0.
+        let err = assemble_prog_numbers(&[0, 2, 7]).unwrap_err();
+        assert!(err.contains("names label 7, which the program does not define"), "{err}");
+        // A short jump over 200 bytes used to be cut to its low byte.
+        let mut far = vec![0, 15, 5, 0, 13, 200];
+        far.extend(std::iter::repeat_n(0, 200));
+        far.extend([5, 4]);
+        let err = assemble_prog_numbers(&far).unwrap_err();
+        assert!(err.contains("200 bytes from label 5, which does not fit 8 bits"), "{err}");
     }
 
     #[test]

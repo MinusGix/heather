@@ -16,9 +16,13 @@
 //! The decoder accepts exactly this, and nothing a second reader could take
 //! another way (`issues/k0-check-cli-hardening.md`):
 //!
-//! - The header is the first line. Lines end at `\n`; one `\r` before it is
-//!   dropped, and a `\r` anywhere else is an error. Fields are separated by
-//!   spaces and tabs only, so any other byte is part of a token.
+//! - The file begins with the four bytes `k0 1`, and nothing but spaces and
+//!   tabs follows them on the first line. (The K0.5 executable takes its
+//!   input for text only when it begins with exactly those bytes, and for its
+//!   binary format otherwise.)
+//! - Lines end at `\n`; one `\r` before it is dropped, and a `\r` anywhere
+//!   else is an error. Fields are separated by spaces and tabs only, so any
+//!   other byte is part of a token.
 //! - A line is blank, a comment (first token starts with `#`), an `n` line or
 //!   a `d` line. An `n` line has exactly the fields its tag takes and a `d`
 //!   line exactly three; a further token is an error, so a comment cannot
@@ -29,10 +33,13 @@
 //!   declarations share a name.
 //!
 //! `k0_lean` applies the same rules before it decodes
-//! (`lean/CoreKernel/WireStrict.lean`), and `tests/conformance/` holds the
-//! files both must classify alike. The grammar is meant as a subset of what
-//! the K0.5 machine parser (`lib/c0/k0_5_parse.hthr`) accepts; that parser
-//! does not check names or the width of an index.
+//! (`lean/CoreKernel/WireLex.lean`), and `tests/conformance/` holds the
+//! files both must classify alike, with what the K0.5 executable makes of
+//! each. The grammar is a subset of what K0.5's parser
+//! (`lib/c0/k0_5_parse.hthr`) accepts: that parser does not compare names,
+//! does not refuse a certificate that declares nothing, and reads an index
+//! wider than it can hold without complaint
+//! (`issues/k0-5-input-validation.md`).
 
 use std::fmt::Write as _;
 
@@ -54,7 +61,7 @@ pub enum WireError {
 impl std::fmt::Display for WireError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            WireError::BadHeader => write!(f, "expected header `k0 1`"),
+            WireError::BadHeader => write!(f, "expected the file to begin with the header `k0 1`"),
             WireError::DepthLimit { line, max } => {
                 write!(f, "line {line}: AST depth exceeds limit {max}")
             }
@@ -1017,6 +1024,15 @@ fn wire_tokens(line: &str) -> impl Iterator<Item = &str> {
         .filter(|t| !t.is_empty())
 }
 
+/// Whether `line` is the header: the bytes `k0 1`, then spaces and tabs only,
+/// then at most one `\r`.
+fn wire_header(line: &str) -> bool {
+    line.strip_suffix('\r')
+        .unwrap_or(line)
+        .strip_prefix("k0 1")
+        .is_some_and(|rest| rest.bytes().all(|b| b == b' ' || b == b'\t'))
+}
+
 /// A number as the wire spells it: ASCII digits only, within `u64`.
 fn wire_u64(tok: &str) -> Option<u64> {
     if tok.is_empty() || !tok.bytes().all(|b| b.is_ascii_digit()) {
@@ -1031,7 +1047,7 @@ pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
     let Some((_, header)) = lines.next() else {
         return Err(WireError::BadHeader);
     };
-    if wire_tokens(header).collect::<Vec<_>>() != ["k0", "1"] {
+    if !wire_header(header) {
         return Err(WireError::BadHeader);
     }
 

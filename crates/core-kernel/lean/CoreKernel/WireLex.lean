@@ -2,10 +2,10 @@
 The lexical layer of the `.k0` wire format, shared by both decoders
 (`Wire.lean` and `FastWire.lean`) so that they cannot read a line differently.
 
-It follows `crates/core-kernel/src/wire.rs` rule for rule: fields are
-separated by spaces and tabs only, one carriage return may close a line, a
-number is ASCII digits and nothing else, and a line carries exactly the fields
-its tag takes. `crates/core-kernel/tests/conformance/` holds the files the two
+It follows `crates/core-kernel/src/wire.rs` rule for rule: the file begins
+with the bytes `k0 1`, fields are separated by spaces and tabs only, one
+carriage return may close a line, a number is ASCII digits and nothing else,
+and a line carries exactly the fields its tag takes. `crates/core-kernel/tests/conformance/` holds the files the two
 implementations must classify alike.
 
 Nothing here is covered by a theorem: the soundness results in `Spec/` start
@@ -35,6 +35,19 @@ def wireTokens? (raw : String) : Option (Array String) :=
     else { st with cur := st.cur.push c }
   if st.bad then none
   else some (if st.cur.isEmpty then st.toks else st.toks.push st.cur)
+
+/-- Whether `raw` is the header line: the characters `k0 1`, then spaces and
+    tabs only, then at most one carriage return. Nothing may come before the
+    `k`, because the K0.5 executable takes its input for text only when it
+    begins with exactly those four bytes. -/
+def wireHeader (raw : String) : Bool :=
+  match raw.toList with
+  | 'k' :: '0' :: ' ' :: '1' :: rest =>
+    let rest := match rest.reverse with
+      | '\r' :: more => more
+      | all => all
+    rest.all fun c => c == ' ' || c == '\t'
+  | _ => false
 
 /-- A number as the wire spells it: one or more ASCII digits, no sign and no
     separator. Values past `2^64` are clamped to `2^64`, which every caller

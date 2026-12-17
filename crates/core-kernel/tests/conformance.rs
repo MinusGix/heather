@@ -143,7 +143,10 @@ fn manifest() -> Vec<Row> {
             continue;
         }
         let cols: Vec<&str> = line.split('\t').collect();
-        assert_eq!(cols.len(), 4, "MANIFEST.tsv: four tab-separated columns: {line}");
+        assert_eq!(cols.len(), 5, "MANIFEST.tsv: five tab-separated columns: {line}");
+        // The fourth is the K0.5 executable's exit status, which
+        // `crates/cli/tests/k0_5_elf.rs` holds it to.
+        assert!(cols[3].parse::<u8>().is_ok(), "MANIFEST.tsv: the k0.5 column is an exit status: {line}");
         let verdicts = if cols[2] == "-" {
             Vec::new()
         } else {

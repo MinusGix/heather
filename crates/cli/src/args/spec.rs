@@ -1855,7 +1855,7 @@ pub static K0_EMIT_5: Flag = Flag {
     group: Group::Output,
     effect: Effect::Output,
     daemon: Daemon::None,
-    help: "also write the K0.5 checker for the certificate as an executable",
+    help: "also write the K0.5 checker as an executable (the path must be `lib/c0/k0_5_elf_image.hthr`)",
 };
 
 pub static K0_ROOT: Flag = Flag {

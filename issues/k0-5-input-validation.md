@@ -5,7 +5,7 @@ labels: [kernel,k0,soundness,native]
 area: kernel
 milestone: [none]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 Found by the 2026-12-16 trust audit (`docs/kernel/trust-audit-2026-12.md`, finding 4).
@@ -33,6 +33,11 @@ exclusion is left to whoever runs it.
   text input.
 - **Long input.** At 128 MiB the read loop stops and the truncated buffer is
   parsed.
+- **Nothing to check.** Empty input, a header alone, and nodes with no
+  declaration all exit 0 with a summary of zeros. `k0_check` and `k0_lean`
+  call each malformed.
+- **Names.** Two declarations may share a name; names are not compared.
+- **Lines of carriage returns.** A line holding only `\r\r` is skipped.
 
 ## Done when
 
@@ -41,9 +46,29 @@ exclusion is left to whoever runs it.
   facts in place of assuming them.
 - The `.k0b` modes are gone from the shipped binary or cannot exit 0.
 - Input that fills the buffer is an error.
+- A run that verified no declaration cannot exit 0.
+- `K05_ACCEPTS_MALFORMED` in `crates/cli/tests/k0_5_elf.rs` is empty: K0.5
+  refuses every corpus file the other two checkers call malformed.
 
 ## What it assumes from elsewhere
 
 - [[k0-5-start-theorem-vacuous-hdom]] owns the statement of the start
   theorem. Assumed here: only that the bounds stay explicit hypotheses until
   the checks exist.
+
+## Log
+
+- 2026-12-17: Ran the emitted executable on the `.k0` conformance corpus beside `k0_check`
+  and `k0_lean` (`crates/cli/tests/k0_5_elf.rs`; `MANIFEST.tsv` has a column for
+  it). It agrees on every accepted and every rejected certificate, verdict count
+  for verdict count, and refuses 39 of the 45 malformed files. The six it
+  accepts are listed in the test and in the corpus README: empty input, a
+  certificate with no declaration (two files), a repeated name, a line of
+  carriage returns, and a variable index of 2^32 on a node nothing refers to.
+  The first three exit 0 having checked nothing, which is the one that matters
+  to anyone reading the exit status. Added those to the problem list and to
+  "done when".
+
+  `k0_check` and `k0_lean` now require the file to begin with the bytes `k0 1`,
+  as `_start` does before it takes the text path, so the three no longer differ
+  on the header.

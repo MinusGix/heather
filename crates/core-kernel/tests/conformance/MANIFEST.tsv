@@ -1,57 +1,61 @@
-# file	exit	verdicts	what it holds
-cases/m_cr_inside_line.k0	2	-	a carriage return inside a name
-cases/m_cr_only_line.k0	2	-	two carriage returns on a line of their own
-cases/m_decl_body_double_dash.k0	2	-	a body that is neither a number nor -
-cases/m_decl_body_out_of_range.k0	2	-	a declaration's body names no node
-cases/m_decl_missing_body.k0	2	-	a declaration line one field short
-cases/m_decl_missing_name.k0	2	-	a declaration line with no name
-cases/m_decl_ty_out_of_range.k0	2	-	a declaration's type names no node
-cases/m_dup_name.k0	2	-	two declarations with one name
-cases/m_empty.k0	2	-	header and nothing else
-cases/m_formfeed_separator.k0	2	-	a form feed where a separator goes
-cases/m_forward_ref.k0	2	-	a node names a node not yet defined
-cases/m_header_after_blank.k0	2	-	a blank line before the header
-cases/m_header_after_comment.k0	2	-	a comment line before the header
-cases/m_header_extra_token.k0	2	-	a third token on the header line
-cases/m_header_joined.k0	2	-	header tokens run together
-cases/m_header_missing.k0	2	-	first line is a node line
-cases/m_header_version.k0	2	-	header names another version
-cases/m_missing_field.k0	2	-	a node line one field short
-cases/m_missing_tag.k0	2	-	a node line with no tag
-cases/m_no_bytes.k0	2	-	the empty file
-cases/m_node_keyword_missing.k0	2	-	a node line without its leading n
-cases/m_nodes_only.k0	2	-	nodes but no declaration
-cases/m_nul_in_number.k0	2	-	a NUL byte after a number
-cases/m_number_hex.k0	2	-	a hexadecimal number
-cases/m_number_minus.k0	2	-	a signed number (-0)
-cases/m_number_plus.k0	2	-	a signed number (+0)
-cases/m_number_u32_overflow.k0	2	-	2^32 where an index goes
-cases/m_number_u64_overflow.k0	2	-	2^64 where a 64-bit number goes
-cases/m_number_underscore.k0	2	-	a digit separator (1_000)
-cases/m_number_unicode_digit.k0	2	-	a non-ASCII digit
-cases/m_self_ref.k0	2	-	a node names itself
-cases/m_tag_case.k0	2	-	node tag in the wrong case
-cases/m_trailing_comment.k0	2	-	a comment after a node's fields
-cases/m_trailing_token_decl.k0	2	-	a token after a declaration's body
-cases/m_trailing_token_node.k0	2	-	a token after a node's last field
-cases/m_unknown_line.k0	2	-	a line that is neither n, d, comment nor blank
-cases/m_unknown_tag.k0	2	-	node tag that does not exist
-cases/ok_layout.k0	0	verified,verified,verified	ok_tiny in every layout the grammar allows: CRLF, tabs, leading and trailing blanks, blank and comment lines, leading zeros, no final newline
-cases/ok_tiny.k0	0	verified,verified,verified	the identity on Nat, its value at zero, and a proof that needs delta and beta
-cases/ok_w_and_sempty.k0	0	verified,verified,verified,verified,verified	W types and the strict empty type, which the library exports do not use
-cases/r_axiom.k0	1	verified,verified,verified,rejected	a declaration without a body, not admitted by default
-cases/r_dep_poisoned.k0	1	rejected,skipped-dep,skipped-dep	dependents of a rejected declaration are skipped, not checked
-cases/r_forward_const.k0	1	verified,rejected	a reference to a declaration that does not exist
-cases/r_refl_mismatch.k0	1	verified,rejected	refl at 0 offered as a proof of 0 = 1
-cases/r_self_const.k0	1	rejected,skipped-dep,skipped-dep	a declaration that refers to itself
-cases/r_sort_in_sort.k0	1	verified,rejected	Type 0 claimed to inhabit Type 0
-cases/r_term_as_type.k0	1	verified,rejected,verified	zero used as a type
-cases/r_unbound_var.k0	1	verified,rejected,verified	a free variable in a closed declaration
-cases/r_wrong_type.k0	1	verified,rejected,verified	a function given as a Nat
-base/list_append_nil.k0	0	verified,verified,verified,verified,verified,verified,verified	export of list::List::append_nil
-base/logic_and_swap.k0	0	verified,verified	export of logic::and_swap
-base/logic_inl_ne_inr.k0	0	verified,verified,verified,verified	export of logic::Or::inl_ne_inr
-base/logic_or_elim.k0	0	verified,verified	export of logic::or_elim
-base/logic_squash_recover.k0	0	verified,verified,verified,verified,verified	export of logic::Squash::recover_with
-base/nat_add_comm.k0	0	verified,verified,verified,verified,verified,verified,verified	export of nat::Nat::add_comm and what it needs
-base/nat_le_trans.k0	0	verified,verified,verified	export of nat::Nat::le_trans
+# file	exit	verdicts	k0.5	what it holds
+cases/m_cr_inside_line.k0	2	-	34	a carriage return inside a name
+cases/m_cr_only_line.k0	2	-	0	two carriage returns on a line of their own
+cases/m_decl_body_double_dash.k0	2	-	34	a body that is neither a number nor -
+cases/m_decl_body_out_of_range.k0	2	-	20	a declaration's body names no node
+cases/m_decl_missing_body.k0	2	-	34	a declaration line one field short
+cases/m_decl_missing_name.k0	2	-	32	a declaration line with no name
+cases/m_decl_ty_out_of_range.k0	2	-	20	a declaration's type names no node
+cases/m_dup_name.k0	2	-	0	two declarations with one name
+cases/m_empty.k0	2	-	0	header and nothing else
+cases/m_formfeed_separator.k0	2	-	32	a form feed where a separator goes
+cases/m_forward_ref.k0	2	-	2	a node names a node not yet defined
+cases/m_header_after_blank.k0	2	-	1	a blank line before the header
+cases/m_header_after_comment.k0	2	-	1	a comment line before the header
+cases/m_header_bom.k0	2	-	1	a byte-order mark before the header
+cases/m_header_extra_token.k0	2	-	31	a third token on the header line
+cases/m_header_joined.k0	2	-	1	header tokens run together
+cases/m_header_leading_space.k0	2	-	1	a space before the header
+cases/m_header_missing.k0	2	-	1	first line is a node line
+cases/m_header_tab.k0	2	-	1	a tab between the header's two words
+cases/m_header_two_spaces.k0	2	-	1	two spaces between the header's two words
+cases/m_header_version.k0	2	-	1	header names another version
+cases/m_missing_field.k0	2	-	34	a node line one field short
+cases/m_missing_tag.k0	2	-	32	a node line with no tag
+cases/m_no_bytes.k0	2	-	0	the empty file
+cases/m_node_keyword_missing.k0	2	-	32	a node line without its leading n
+cases/m_nodes_only.k0	2	-	0	nodes but no declaration
+cases/m_nul_in_number.k0	2	-	34	a NUL byte after a number
+cases/m_number_hex.k0	2	-	34	a hexadecimal number
+cases/m_number_minus.k0	2	-	34	a signed number (-0)
+cases/m_number_plus.k0	2	-	34	a signed number (+0)
+cases/m_number_u32_overflow.k0	2	-	0	2^32 where an index goes
+cases/m_number_u64_overflow.k0	2	-	34	2^64 where a 64-bit number goes
+cases/m_number_underscore.k0	2	-	34	a digit separator (1_000)
+cases/m_number_unicode_digit.k0	2	-	34	a non-ASCII digit
+cases/m_self_ref.k0	2	-	2	a node names itself
+cases/m_tag_case.k0	2	-	33	node tag in the wrong case
+cases/m_trailing_comment.k0	2	-	34	a comment after a node's fields
+cases/m_trailing_token_decl.k0	2	-	34	a token after a declaration's body
+cases/m_trailing_token_node.k0	2	-	34	a token after a node's last field
+cases/m_unknown_line.k0	2	-	32	a line that is neither n, d, comment nor blank
+cases/m_unknown_tag.k0	2	-	33	node tag that does not exist
+cases/ok_layout.k0	0	verified,verified,verified	0	ok_tiny in every layout the grammar allows: CRLF, tabs, blanks after the header and around fields, blank and comment lines
+cases/ok_tiny.k0	0	verified,verified,verified	0	the identity on Nat, its value at zero, and a proof that needs delta and beta
+cases/ok_w_and_sempty.k0	0	verified,verified,verified,verified,verified	0	W types and the strict empty type, which the library exports do not use
+cases/r_axiom.k0	1	verified,verified,verified,rejected	20	a declaration without a body, not admitted by default
+cases/r_dep_poisoned.k0	1	rejected,skipped-dep,skipped-dep	20	dependents of a rejected declaration are skipped, not checked
+cases/r_forward_const.k0	1	verified,rejected	20	a reference to a declaration that does not exist
+cases/r_refl_mismatch.k0	1	verified,rejected	20	refl at 0 offered as a proof of 0 = 1
+cases/r_self_const.k0	1	rejected,skipped-dep,skipped-dep	20	a declaration that refers to itself
+cases/r_sort_in_sort.k0	1	verified,rejected	20	Type 0 claimed to inhabit Type 0
+cases/r_term_as_type.k0	1	verified,rejected,verified	20	zero used as a type
+cases/r_unbound_var.k0	1	verified,rejected,verified	20	a free variable in a closed declaration
+cases/r_wrong_type.k0	1	verified,rejected,verified	20	a function given as a Nat
+base/list_append_nil.k0	0	verified,verified,verified,verified,verified,verified,verified	0	export of list::List::append_nil
+base/logic_and_swap.k0	0	verified,verified	0	export of logic::and_swap
+base/logic_inl_ne_inr.k0	0	verified,verified,verified,verified	0	export of logic::Or::inl_ne_inr
+base/logic_or_elim.k0	0	verified,verified	0	export of logic::or_elim
+base/logic_squash_recover.k0	0	verified,verified,verified,verified,verified	0	export of logic::Squash::recover_with
+base/nat_add_comm.k0	0	verified,verified,verified,verified,verified,verified,verified	0	export of nat::Nat::add_comm and what it needs
+base/nat_le_trans.k0	0	verified,verified,verified	0	export of nat::Nat::le_trans
