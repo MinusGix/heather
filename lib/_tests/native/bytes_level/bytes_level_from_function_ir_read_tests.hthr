@@ -4,6 +4,7 @@
 import bytes_level_count_newlines::{newline_program, count_newlines_complete};
 import native_tool_spans;
 import bytes_level_placed;
+import bytes_level_words_lower;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir_read;
@@ -43,7 +44,7 @@ theorem newline_read<M>(machine: Machine<M>, ps: List<Place>, code: Prog, rooms:
     let agrees = eval_rewrites_over(count_newlines_program(), optimized(), kept(), now, 1, [base, len, count], result,
         count_newlines::agrees_over(now, base, len, count));
     placed_read_computes<M>(optimized(), newline_program(), translated(), checked(), trivial,
-        ps, code, rooms, placed, machine, top, addresses, now, loan, 1, trivial, trivial, [base, len, count], result, agrees,
+        code, rooms, newline_program().placed_scalar_tracks<M>(ps, code, rooms, placed), machine, top, addresses, now, loan, 1, trivial, trivial, [base, len, count], result, agrees,
         λ io _ args => Exists(count.toNat() + 2, count_newlines_complete(newline_program(), refl, now, len, count, io, args.right.right.left)))
 }
 

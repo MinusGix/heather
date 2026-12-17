@@ -116,7 +116,7 @@ pub(super) fn read_returns(p: &str, stem: &str, f: usize, n: u64, args: &str, an
             {p}_translated(), {f}, {n}, now, [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1);
     format!("    let agrees = {agrees};
     placed_read_counts<M>({stem}_program(), {p}_translated(), {p}_translation(), {p}_fits(), {stem}_quiet(),
-        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, top, addresses, now,
+        {p}_code(), {p}_rooms(), {p}_word_tracks<M>(), machine, top, addresses, now,
         {p}_counts(), {p}_counts_ok(), loan, {f}, {n}, refl, trivial, trivial, [{args}], {answer}, agrees, λ io => {complete})")
 }
 
@@ -131,7 +131,7 @@ pub(super) fn write_returns(p: &str, stem: &str, f: usize, n: u64, args: &str, a
             {p}_translated(), {f}, {n}, {p}_marks(), Cons(span, rest), [{args}], io, {p}_guarded_{rows}(), refl)", rows = f + 1);
     format!("    let agrees = {agrees};
     placed_write_counts<M>({stem}_program(), {p}_translated(), {p}_translation(), {p}_fits(),
-        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, top, addresses, Cons(span, rest), {p}_marks(),
+        {p}_code(), {p}_rooms(), {p}_word_tracks<M>(), machine, top, addresses, Cons(span, rest), {p}_marks(),
         {p}_counts(), {p}_counts_ok(), loan, {f}, {n}, refl, trivial, trivial, [{args}], {answer}.value,
         Cons({answer}.after, rest), agrees, λ io => {complete})")
 }

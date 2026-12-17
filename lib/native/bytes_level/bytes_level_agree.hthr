@@ -48,6 +48,7 @@ import bool;
 import list;
 import logic;
 import nat;
+import nat_map::{shared};
 import option;
 
 // ---------------------------------------------------------------------------
@@ -73,35 +74,24 @@ fn ViewTable::at(self t: ViewTable, id: Nat) → List<Nat> {
     }
 }
 
-// The node `widths, odd, even` with `w` added at `id`, `depth` levels down
-// at most. What a table means is its lookups alone, so how it is built is
-// not proved.
-fn view_table_put(widths: List<Nat>, odd, even: ViewTable, id, w, depth: Nat) → ViewTable {
-    match depth {
-        Zero => ViewTable::Node(widths, odd, even),
-        Succ(more) => match id {
-            Zero => ViewTable::Node(Cons(w, widths), odd, even),
-            Succ(k) => match k.low_bit() {
-                Zero => ViewTable::Node(widths, match odd {
-                    Empty => view_table_put(Nil, Empty, Empty, k.half(), w, more),
-                    Node(a, b, c) => view_table_put(a, b, c, k.half(), w, more),
-                }, even),
-                Succ(_) => ViewTable::Node(widths, odd, match even {
-                    Empty => view_table_put(Nil, Empty, Empty, k.half(), w, more),
-                    Node(a, b, c) => view_table_put(a, b, c, k.half(), w, more),
-                }),
-            },
-        },
+// Compact checks, replay and mixed slots share this index. The NatMap insertion recurses on the key,
+// so even an arbitrary source id retains every requested width.
+fn view_index(views: List<View>) → NatMap<List<Nat>> {
+    match views {
+        Nil => MEmpty,
+        Cons(v, more) => shared(view_index(more), λ tail =>
+            tail.set(v.id, Cons(v.width, tail.get(v.id).unwrap_or([])))),
     }
 }
 
-fn ViewTable::put(self t: ViewTable, id, w: Nat) → ViewTable {
-    match t { Empty => view_table_put(Nil, Empty, Empty, id, w, 64), Node(a, b, c) => view_table_put(a, b, c, id, w, 64) }
+fn view_table(t: NatMap<List<Nat>>) → ViewTable {
+    match t {
+        MEmpty => Empty,
+        MNode(here, left, right) => ViewTable::Node(here.unwrap_or([]), view_table(left), view_table(right)),
+    }
 }
 
-fn view_table_of(views: List<View>) → ViewTable {
-    match views { Nil => Empty, Cons(v, rest) => view_table_of(rest).put(v.id, v.width) }
-}
+fn view_table_of(views: List<View>) → ViewTable { view_table(view_index(views)) }
 
 // The views of a table whose node at `j` is the id `scale·j + base`.
 fn ViewTable::views_at(self t: ViewTable, scale, base: Nat) → List<View> {

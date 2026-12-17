@@ -5,6 +5,7 @@ import bytes_level_link;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_routines;
+import bytes_level_words_lower;
 import bytes_level_placed;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
@@ -159,7 +160,7 @@ theorem linked_function<M>(base: Prog, fs: List<Function>, ps: List<Place>, room
         omega(loan.canonical(b), same)
     };
     let ran = program_run(fs, now, k, ws);
-    placed_span_after<M>(p, base, names, ps, code, rooms, q.placed, machine, machine.stack.size, lending, loan, k,
+    placed_span_after<M>(p, code, rooms, p.placed_scalar_after<M>(base, names, ps, code, rooms, q.placed), machine, machine.stack.size, lending, loan, k,
         present, ws, ran.word, ran.buffers, ran.rest, λ io agree => {
             let sizes: GuardHeap(blocks, now, now) = ⟨λ _ => refl, ⟨refl, λ _ => refl⟩⟩;
             let call = guarded_calls(counted_policy(), counted_policy_sound(), p, blocks, io, fs.len(), q.guarded);

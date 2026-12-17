@@ -9,6 +9,17 @@ import nat_map;
 import tactic;
 import cc_dag;
 import cdcl_grind;
+import cdcl_index_sound;
+import cdcl_index_exclude;
+import cdcl_index_scores;
+import cdcl_index_schedule;
+import tactic_same;
+import forest_cc;
+import cdcl_index_tactic;
+import hgrind_core;
+import cdcl_snapshot_sound;
+import cdcl_tactic_sound;
+import cdcl_host_sound;
 
 fn rule(i: Nat, missing: List<Nat>, closes: Bool) → CGLemma {
     CGLemma(i, CCDag([]), missing, closes)
@@ -79,3 +90,150 @@ fn use_index(cases, count: Nat) → Bool {
 theorem narrow(): use_index(7, 12) = False { refl }
 theorem sparse(): use_index(8, 11) = False { refl }
 theorem wide(): use_index(8, 12) = True { refl }
+
+// The first exclusion sees a producer for 3, although it also retires
+// that producer. A later exclusion sees the new snapshot. Supplying 4
+// in between cannot wake a retired row.
+fn repeated() → List<CGUpdate> {
+    [CGExclude(CGFork(1, CGLeaf(4), CGLeaf(3))), CGSupply(4), CGExclude(CGLeaf(3))]
+}
+
+theorem later_snapshot(): repeated().foldl(cg_update, CGIndexed(cascade())).live() = [] { refl }
+
+// Duplicated occurrences and duplicate rows exercise both the idempotent
+// bucket pass and the order of the surviving certificates.
+fn duplicates() → List<CGLemma> {
+    [rule(0, [2, 2, 4], True), rule(3, [4], False), rule(0, [2, 2, 4], True)]
+}
+
+theorem duplicate_support(): CGIndex::build(duplicates(), todo()).supply(2).live() =
+    [rule(0, [4], True), rule(3, [4], False), rule(0, [4], True)] { refl }
+
+theorem replay_suffix(us: List<CGUpdate>):
+    us.foldl(cg_update, CGIndexed(start().supply(4))).live() =
+        us.foldl(cg_update, CGScan(cg_supply(rules(), 4))).live() {
+    cg_updates_agree(us, CGIndexed(start().supply(4)), cg_supply(rules(), 4),
+        cg_rep_supply(start(), rules(), cg_rep_build(rules(), todo()), 4))
+}
+
+theorem duplicate_scores(): CGIndex::build(duplicates(), todo()).supply(2).score(other()) =
+    other().score(cg_supply(duplicates(), 2)) { refl }
+
+// Both inner() and other() use snapshot node 0. Their distinct right
+// boundaries (3 and 5) identify them even after a nested split.
+fn nested_pending() → List<CGCase> { [CGCase(inner(), Blank), CGCase(other(), Blank)] }
+
+theorem two_paths(t: CGTree, k: Nat, left: CGNumbered(other(), t, k, False),
+    right: CGNumbered(outer(), t, k, False)): CGForest(todo(), t, k) {
+    λ c m => match m {
+        Inl(first) => { rewrite first; left },
+        Inr(rest) => match rest {
+            Inl(second) => { rewrite second; right },
+            Inr(bad) => false_elim(bad),
+        },
+    }
+}
+
+theorem inner_path(): CGCovered(todo(), inner()) {
+    let other_ok: CGNumbered(other(), inner(), 3, False) = And(trivial, And(refl, refl));
+    let outer_ok: CGNumbered(outer(), inner(), 3, False) =
+        And(trivial, And(refl, And(And(refl, refl), And(refl, refl))));
+    cg_numbered_covered(todo(), inner(), 3, refl, two_paths(inner(), 3, other_ok, outer_ok),
+        CGCase(outer(), Blank), Inr(Inl(refl)), Inr(Inr(Inl(refl))))
+}
+
+theorem other_path(): CGCovered(todo(), other()) {
+    let other_ok: CGNumbered(other(), other(), 5, False) = And(And(refl, refl), And(refl, refl));
+    let outer_ok: CGNumbered(outer(), other(), 5, False) =
+        And(trivial, And(refl, And(trivial, And(refl, refl))));
+    cg_numbered_covered(todo(), other(), 5, refl, two_paths(other(), 5, other_ok, outer_ok),
+        CGCase(other(), Blank), Inl(refl), Inl(refl))
+}
+
+theorem nested_choices(rs: List<CGLemma>, us: List<CGUpdate>):
+    CGSameChoices(us.foldl(cg_update, CGIndexed(CGIndex::build(rs, todo()))),
+        us.foldl(cg_update, CGScan(rs)), nested_pending()) {
+    cg_index_choices(rs, todo(), us, nested_pending(), λ c m => match m {
+        Inl(first) => { rewrite first; inner_path() },
+        Inr(rest) => match rest {
+            Inl(second) => { rewrite second; other_path() },
+            Inr(bad) => false_elim(bad),
+        },
+    })
+}
+
+// These exercise the public entry points on arbitrary host replies.
+// The forced index also covers runs below the automatic threshold.
+theorem automatic_replay(fuel: Nat): Tac::Same(cdcl_cc(fuel := fuel), cdcl_cc_reference(fuel)) {
+    cdcl_cc_same(fuel)
+}
+
+theorem forced_replay(fuel: Nat):
+    forest_snapshot("cdcl_cc: ", cg_goal(λ rs todo => CGIndexed(CGIndex::build(rs, todo)), fuel)).Same(
+        cdcl_cc_reference(fuel)) {
+    cdcl_cc_index_same(fuel)
+}
+
+theorem identical_proofs(fuel: Nat, pf: Expr):
+    Tac::Returns(cdcl_cc(fuel := fuel), pf) ↔ cdcl_cc_reference(fuel).Returns(pf) {
+    Tac::same_returns(cdcl_cc(fuel := fuel), cdcl_cc_reference(fuel), cdcl_cc_same(fuel), pf)
+}
+
+// Node 3 denotes the same equality twice. The other alternative at
+// node 5 is reflexive. Cutting off the nested Or rejects the whole tree.
+fn reflected() → SnapInfo {
+    SnapInfo(2, [], [], [
+        SNode(Handle(0), SLit(0), [], []),
+        SNode(Handle(1), SLit(1), [], []),
+        SNode(Handle(2), SEq, [0, 1], []),
+        SNode(Handle(3), SGlobal(GlobalRef(7), "or"), [2, 2], []),
+        SNode(Handle(4), SEq, [0, 0], []),
+        SNode(Handle(5), SGlobal(GlobalRef(7), "or"), [3, 4], []),
+    ])
+}
+
+fn meaning(depth, node: Nat) → Option<Bool> {
+    cg_meaning(depth, Some(GlobalRef(7)), reflected(), [0, 1], λ i => i, node)
+}
+
+theorem repeated_false(): meaning(2, 3) = Some(False) { refl }
+theorem supported(): meaning(3, 5) = Some(True) { refl }
+theorem partial(): meaning(2, 5) = None { refl }
+
+fn atom(i: Nat) → HGNode {
+    HGNode(0, 0, 0, 0, 0, 0, Some(i), NatLit(i), False, "", False, False, "", 0)
+}
+
+fn separated() → CCGraph { CCGraph([atom(0), atom(1)], [0, 1], [], [], [], [], []) }
+
+// No host replies or search budget can make the reflected solver
+// return a proof of 0 = 1 in this graph.
+theorem countermodel(r: HGRefs, fuel: Nat, pf: Expr,
+    done: cg_goal(cg_agenda, fuel, r, reflected(), separated()).Returns(pf)): False {
+    let terms: CGTerms(separated(), λ i => i, λ a _ => a) = λ i n at app => {
+        let kind: (n.kind = 0) = match separated().nodes.nth_mem(i, n, at) {
+            Inl(eq) => { rewrite eq; refl },
+            Inr(m) => match m {
+                Inl(eq) => { rewrite eq; refl },
+                Inr(bad) => false_elim(bad),
+            },
+        };
+        absurd(rewrite(kind, in := app))
+    };
+    absurd(cg_goal_sound(cg_agenda, fuel, r, reflected(), separated(), pf, done,
+        λ i => i, λ a _ => a, terms, λ _ bad => false_elim(bad), refl, refl))
+}
+
+// Transfer the public semantic guarantee through the reference tactic,
+// even when the index is forced below the normal cutoff.
+theorem forced_sound(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, r: HGRefs, den: Nat → Nat, app: Nat → Nat → Nat,
+    host: CGHost(allow, s, r, den), terms: CGTerms(cg_graph(s, [], []), den, app),
+    premises: CGDisjunctions(r.lg.or_ty, s, cg_ids(s), den), fuel: Nat, pf: Expr,
+    done: forest_snapshot("cdcl_cc: ", cg_goal(cg_always_index, fuel)).Under(allow, pf)):
+    cg_conclusion(r, s, cg_graph(s, [], []), den, match_neq_node(r, s, s.target)) = True {
+    let forced = forest_snapshot("cdcl_cc: ", cg_goal(cg_always_index, fuel));
+    let scan = cdcl_cc_reference(fuel);
+    let ref = forced.same_under(scan, cdcl_cc_index_same(fuel), allow, pf).mp(done);
+    let actual = Tac::same_under(cdcl_cc(fuel := fuel), scan, cdcl_cc_same(fuel), allow, pf).mpr(ref);
+    cdcl_cc_sound(allow, s, r, den, app, host, terms, premises, fuel, pf, actual)
+}

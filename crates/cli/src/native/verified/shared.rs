@@ -130,7 +130,7 @@ fn completion(p: &str, f: usize, words: &str, counted: bool, dag: &str) -> (Stri
 
 fn word_proof(p: &str, f: usize, words: &str, call: &str, agrees: &str, fuel: &str, complete: &str) -> String {
     format!("    placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
-        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, {fuel}, {f}, trivial, trivial, refl,
+        {p}_code(), {p}_rooms(), {p}_word_tracks<M>(), machine, {fuel}, {f}, trivial, trivial, refl,
         {words}, {call}, {agrees}, λ io => {complete})")
 }
 
@@ -240,9 +240,16 @@ pub(crate) fn placement(raw: &[u64], count: usize) -> Result<(Vec<String>, Vec<u
     Ok((placement, starts, rooms.to_vec()))
 }
 
-// The reader only selects whether to include this extra certificate. The
-// kernel checks each row on the translation itself, in its original order.
-pub(super) fn scalar_lowering(p: &str, m: usize, spans: bool) -> String {
+// Both proofs check the actual translation and placement. The compact
+// specialization additionally checks each width row in source order.
+pub(super) fn scalar_lowering(p: &str, m: usize, spans: bool, compact: bool) -> String {
+    if !compact {
+        return format!("
+theorem {p}_word_tracks<M>(): {p}_translated().PlacedTracks<M>({p}_code(), {p}_rooms()) {{
+    {p}_translated().placed_scalar_tracks<M>({p}_placement(), {p}_code(), {p}_rooms(), {p}_placed())
+}}
+");
+    }
     let mut proof = String::new();
     let mut more = "refl".to_string();
     for k in (0..m).rev() {
@@ -263,4 +270,13 @@ theorem {p}_word_tracks<M>(): {p}_words().PlacedTracks<M>({p}_code(), {p}_rooms(
 }}
 "));
     proof
+}
+
+#[test]
+fn mixed_certificate_uses_the_resolved_translation() {
+    let proof = scalar_lowering("sample", 2, false, false);
+    assert!(proof.contains("sample_translated().PlacedTracks<M>(sample_code(), sample_rooms())"));
+    assert!(proof.contains("sample_translated().placed_scalar_tracks<M>(sample_placement(), sample_code(), sample_rooms(), sample_placed())"));
+    assert!(!proof.contains("WordProgram"));
+    assert!(!proof.contains("width_cons("));
 }

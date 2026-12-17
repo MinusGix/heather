@@ -1,0 +1,189 @@
+// Occurrence intervals are half-open. A split key is strictly interior
+// to its own interval and on the boundary of each child interval.
+import logic;
+import bool;
+import nat;
+import list;
+import cdcl_grind;
+import cdcl_index_paths;
+import cdcl_index_schedule;
+import cdcl_index_exclude;
+
+fn CGSpan(x: CGTree, a, b: Nat) → Type {
+    match x {
+        CGLeaf(i) => i = a ∧ b = a + 1,
+        CGFork(_, l, r) => ∃ m: Nat, CGSpan(l, a, m) ∧ CGSpan(r, m, b),
+    }
+}
+
+theorem cg_bounds(x: CGTree, a, b: Nat): CGSpan(x, a, b) → x.first() = a ∧ a < b {
+    match x {
+        CGLeaf(_) => λ h => And(h.left, { rewrite h.right; a.lt_succ_self() }),
+        CGFork(_, l, r) => λ h => {
+            let ⟨m, hl, hr⟩ = h;
+            let left = cg_bounds(l, a, m, hl);
+            And(left.left, a.lt_trans(m, b, left.right, cg_bounds(r, m, b, hr).right))
+        },
+    }
+}
+
+theorem cg_member(x: CGTree, a, b, i: Nat):
+    CGSpan(x, a, b) → (x.contains(i) = True ↔ a <= i ∧ i < b) {
+    match x {
+        CGLeaf(_) => λ h => {
+            rewrite h.left;
+            rewrite h.right;
+            Iff(λ yes => { rewrite i.same_sound(a, yes); And(a.le_refl(), a.lt_succ_self()) },
+                λ p => { rewrite i.le_antisym(a, p.right, p.left); a.same_self() })
+        },
+        CGFork(_, l, r) => λ h => {
+            let ⟨m, hl, hr⟩ = h;
+            let left = cg_member(l, a, m, i, hl);
+            let right = cg_member(r, m, b, i, hr);
+            let am = a.le_of_lt(m, cg_bounds(l, a, m, hl).right);
+            let mb = m.le_of_lt(b, cg_bounds(r, m, b, hr).right);
+            let either = l.contains(i).or_true_iff(r.contains(i));
+            Iff(λ yes => match either.mp(yes) {
+                Inl(e) => {
+                    let p = left.mp(e);
+                    And(p.left, i.lt_of_lt_of_le(m, b, p.right, mb))
+                },
+                Inr(e) => {
+                    let p = right.mp(e);
+                    And(a.le_trans(m, i, am, p.left), p.right)
+                },
+            }, λ p => either.mpr(match i.lt_or_ge(m) {
+                Inl(im) => Inl(left.mpr(And(p.left, im))),
+                Inr(mi) => Inr(right.mpr(And(mi, p.right))),
+            }))
+        },
+    }
+}
+
+theorem cg_off_key(k, a, m, b: Nat, outside: k <= a ∨ b <= k, am: a < m, mb: m < b):
+    k.same(m) = False {
+    cg_bit_eq(k.same(m), False, λ hit => {
+        let eq = k.same_sound(m, hit);
+        false_elim(match outside {
+            Inl(ka) => k.ne_of_lt(m, (k + 1).le_trans(a + 1, m, ka, am), eq),
+            Inr(bk) => m.ne_of_lt(k, m.lt_of_lt_of_le(b, k, mb, bk), sym(eq)),
+        })
+    }, λ bad => absurd(bad))
+}
+
+theorem cg_uniform(x, t: CGTree, k, a, b: Nat, bit: Bool):
+    CGSpan(x, a, b) → (k <= a ∨ b <= k) →
+    ((i: Nat) → a <= i → i < b → t.contains(i) = bit) → CGNumbered(x, t, k, bit) {
+    match x {
+        CGLeaf(_) => λ h _ all => { rewrite h.left; all(a, a.le_refl(), { rewrite h.right; a.lt_succ_self() }) },
+        CGFork(n, l, r) => λ h off all => {
+            let ⟨m, hl, hr⟩ = h;
+            let am = cg_bounds(l, a, m, hl).right;
+            let rb = cg_bounds(r, m, b, hr);
+            let le = a.le_of_lt(m, am);
+            let ge = m.le_of_lt(b, rb.right);
+            let miss: (cg_keyed(CGFork(n, l, r), k) = False) =
+                trans(cong_fn(Nat::same(k), rb.left), cg_off_key(k, a, m, b, off, am, rb.right));
+            let left = cg_uniform(l, t, k, a, m, bit, hl, match off {
+                Inl(ka) => Inl(ka), Inr(bk) => Inr(m.le_trans(b, k, ge, bk)),
+            }, λ i ai im => all(i, ai, i.lt_of_lt_of_le(m, b, im, ge)));
+            let right = cg_uniform(r, t, k, m, b, bit, hr, match off {
+                Inl(ka) => Inl(k.le_trans(a, m, ka, le)), Inr(bk) => Inr(bk),
+            }, λ i mi ib => all(i, a.le_trans(m, i, le, mi), ib));
+            let step: ((v: Bool) → v = False → CGBoundary(CGFork(n, l, r), t, bit, v) ∧
+                CGNumbered(l, t, k, v || bit) ∧ CGNumbered(r, t, k, v || bit)) =
+                λ v eq => { rewrite eq; And(trivial, And(left, right)) };
+            step(cg_keyed(CGFork(n, l, r), k), miss)
+        },
+    }
+}
+
+fn CGWithin(t: CGTree, k, a, b: Nat) → Type {
+    a < k ∧ k < b ∧ ((i: Nat) → t.contains(i) = True → a <= i ∧ i < b)
+}
+
+theorem cg_disjoint(x, t: CGTree, k, a, b, u, v: Nat, span: CGSpan(x, a, b),
+    within: CGWithin(t, k, u, v), apart: b <= u ∨ v <= a): CGNumbered(x, t, k, False) {
+    let ⟨uk, kv, incl⟩ = within;
+    cg_uniform(x, t, k, a, b, False, span, match apart {
+        Inl(bu) => Inr(b.le_trans(u, k, bu, u.le_of_lt(k, uk))),
+        Inr(va) => Inl(k.le_trans(v, a, k.le_of_lt(v, kv), va)),
+    }, λ i ai ib => cg_bit_eq(t.contains(i), False, λ hit => {
+        let p = incl(i, hit);
+        false_elim(i.lt_irrefl(match apart {
+            Inl(bu) => i.lt_of_lt_of_le(b, i, ib, b.le_trans(u, i, bu, p.left)),
+            Inr(va) => i.lt_of_lt_of_le(v, i, p.right, v.le_trans(a, i, va, ai)),
+        }))
+    }, λ bad => absurd(bad)))
+}
+
+theorem cg_at_key(x: CGTree, k, a, b: Nat):
+    CGSpan(x, a, b) → cg_keyed(x, k) = True → CGWithin(x, k, a, b) ∧ CGNumbered(x, x, k, False) {
+    match x {
+        CGLeaf(_) => λ _ bad => absurd(bad),
+        CGFork(n, l, r) => λ h hit => {
+            let t = CGFork(n, l, r);
+            let ⟨m, hl, hr⟩ = h;
+            let am = cg_bounds(l, a, m, hl).right;
+            let rb = cg_bounds(r, m, b, hr);
+            let km = trans(k.same_sound(r.first(), hit), rb.left);
+            let within: CGWithin(t, k, a, b) = {
+                rewrite km;
+                And(am, And(rb.right, λ i => cg_member(t, a, b, i, h).mp))
+            };
+            let left = cg_uniform(l, t, k, a, m, True, hl, Inr({ rewrite km; m.le_refl() }),
+                λ i ai im => cg_member(t, a, b, i, h).mpr(And(ai, i.lt_trans(m, b, im, rb.right))));
+            let right = cg_uniform(r, t, k, m, b, True, hr, Inl({ rewrite km; m.le_refl() }),
+                λ i mi ib => cg_member(t, a, b, i, h).mpr(And(a.le_trans(m, i, a.le_of_lt(m, am), mi), ib)));
+            let step: ((v: Bool) → v = True → CGBoundary(t, t, False, v) ∧ CGNumbered(l, t, k, v || False) ∧
+                CGNumbered(r, t, k, v || False)) = λ v eq => { rewrite eq; And(And(refl, refl), And(left, right)) };
+            And(within, step(cg_keyed(t, k), hit))
+        },
+    }
+}
+
+theorem cg_inside(x, t: CGTree, k, a, b: Nat, hit: cg_keyed(t, k) = True):
+    CGSpan(x, a, b) → CGSubtree(x, t) → CGWithin(t, k, a, b) ∧ CGNumbered(x, t, k, False) {
+    match x {
+        CGLeaf(_) => λ _ e => absurd(rewrite(sym(e), in := hit)),
+        CGFork(n, l, r) => λ span sub => match sub {
+            Inl(eq) => { rewrite sym(eq); cg_at_key(CGFork(n, l, r), k, a, b, span, rewrite(sym(eq), in := hit)) },
+            Inr(child) => {
+                let ⟨m, hl, hr⟩ = span;
+                let am = a.le_of_lt(m, cg_bounds(l, a, m, hl).right);
+                let rb = cg_bounds(r, m, b, hr);
+                let mb = m.le_of_lt(b, rb.right);
+                let step: ((v: Bool) → k ≠ m → v = k.same(m) → CGNumbered(l, t, k, False) →
+                    CGNumbered(r, t, k, False) → CGBoundary(CGFork(n, l, r), t, False, v) ∧
+                    CGNumbered(l, t, k, v || False) ∧ CGNumbered(r, t, k, v || False)) =
+                    λ v ne eq left right => {
+                        let miss = cg_bit_eq(v, False, λ yes => false_elim(ne(k.same_sound(m, trans(sym(eq), yes)))),
+                            λ bad => absurd(bad));
+                        rewrite miss;
+                        And(trivial, And(left, right))
+                    };
+                let key = cong_fn(Nat::same(k), rb.left);
+                match child {
+                    Inl(h) => {
+                        let p = cg_inside(l, t, k, a, m, hit, hl, h);
+                        let ⟨ak, km, incl⟩ = p.left;
+                        let right = cg_disjoint(r, t, k, m, b, a, m, hr, p.left, Inr(m.le_refl()));
+                        And(And(ak, And(k.lt_of_lt_of_le(m, b, km, mb), λ i yes => {
+                            let q = incl(i, yes);
+                            And(q.left, i.lt_of_lt_of_le(m, b, q.right, mb))
+                        })), step(cg_keyed(CGFork(n, l, r), k), k.ne_of_lt(m, km), key, p.right, right))
+                    },
+                    Inr(h) => {
+                        let p = cg_inside(r, t, k, m, b, hit, hr, h);
+                        let ⟨mk, kb, incl⟩ = p.left;
+                        let left = cg_disjoint(l, t, k, a, m, m, b, hl, p.left, Inl(m.le_refl()));
+                        And(And((a + 1).le_trans(m + 1, k, am, mk), And(kb, λ i yes => {
+                            let q = incl(i, yes);
+                            And(a.le_trans(m, i, am, q.left), q.right)
+                        })), step(cg_keyed(CGFork(n, l, r), k), λ e => m.ne_of_lt(k, mk, sym(e)), key, left, p.right))
+                    },
+                }
+            },
+        },
+    }
+}

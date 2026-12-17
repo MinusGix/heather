@@ -1,242 +1,135 @@
 // Scalar return and stop contracts. Each call consumes one unit of fuel
 // and one level of the caller's depth allowance. The same proof works
 // for constant room tables and guards that check the remaining stack.
+export import bytes_level_native_frame;
 import bytes_level;
-import bytes_level_agree::{Live};
-import bytes_level_arena;
-import bytes_level_grows;
 import bytes_level_lower;
 import bytes_level_scope;
-import bytes_level_packed;
-import bytes_level_routines;
-import bytes_level_placed;
+import bytes_level_emission;
 import bytes_level_widths;
 import bytes_level_words;
-import bytes_level_words_peak;
-import bytes_level_words_leaf;
 import bytes_level_words_body;
 import bytes_level_words_stop;
-import bytes_level_words_sound::{checked_at};
 import bytes_memory;
-import function_ir_lower;
-import function_ir_lower_calls;
-import x86_64_asm;
 import x86_64_asm_runs;
 import x86_64_stack;
 import x86_64_stack_runs;
 import x86_64_call_contract;
 import x86_64_memory_contract;
 import linux_world;
-import bitvec;
 import bool;
 import list;
 import logic;
 import nat;
 import option;
 
-theorem WordProgram::width_at(self q: WordProgram, f: Nat, r: Routine, nth: q.program.routines.nth(f) = Some(r)):
-    Exists<Live>(λ live => r.packable(live) = True) {
-    let rows = q.program.word_rows();
-    let ok = rewrite(nth, in := checked_at(q.program.routines, rows, q.checked, f));
-    (match rows.nth(f) as λ o => Both(λ (s: Routine) (live: Live) => s.packable(live) = True, Some(r), o) →
-        Exists<Live>(λ live => r.packable(live) = True) {
-        None => λ never => false_elim(never),
-        Some(live) => λ h => Exists(live, h),
-    })(ok)
-}
-
-// The spare is zero in the final register file even for a routine
-// returning no words. The answer epilogue reads exactly that file.
-theorem Routine::word_return(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans,
-    args: List<Value>, heap: Heap, io: Io, a: Answer, used: List<Nat>, valid: r.valid(sigs) = True, scope: r.scope() = Some(used),
-    live: Live, fits: r.packable(live) = True, effects: WordEffects(calls), alloc: Bool, sub: r.body.allocates() = True → alloc = True,
-    ran: r.word_call(blocks, calls, fuel, args, heap, io) = Done(a),
-    peaks: Peaks(), cap: Nat, peaked: r.word_peak(blocks, calls, peaks, fuel, args, heap, io) <= cap):
-    (heap.Grows(a.heap) ∧ Extends(a.io.past, io.past)) ∧ ((alloc = True → ArenaConsistent(spans, spans.arena, a.heap)) →
-        RoutineFacts(r, blocks, peak_answers(spans, alloc, calls, peaks, cap), spans, ids_past(used), args, heap, io, a)) {
-    let spare = ids_past(used);
-    let absent: (Mem(spare, used) → False) = unlisted_absent(used, spare, unlisted_above(used, spare, spare.le_refl()));
-    let ctx = WordContext(blocks, sigs, spans, calls, spare, alloc, peaks, cap, effects);
-    let ck = routine_checked(r, sigs, valid);
-    let fr = Option::and_then_some(fresh_ids([], typed_ids(r.parameters)), λ u => r.body.fresh(u), used, scope);
-    let u0 = fr.witness;
-    let init = WordLocals::empty().bind_many(r.parameters, args);
-    let step = λ (l: WordLocals) => r.body.word_run(blocks, calls, fuel, WordConfig(l, heap, io));
-    let finish = λ (d: WordConfig) (ws: List<Value>) => Done(Answer(ws, d.memory, d.io));
-    let answer = λ (d: WordConfig) => Ran::of(read_values(r.results, d.locals.views()), d.io).then(finish(d));
-    let one = Ran::then_done<WordLocals, Answer>(Ran::of(init, io), λ l => step(l).then(answer), a, ran);
-    let l = one.witness;
-    let two = Ran::then_done<WordConfig, Answer>(step(l), answer, a, one.proof.right);
-    let d = two.witness;
-    let out = read_values(r.results, d.locals.views());
-    let three = Ran::then_done<List<Value>, Answer>(Ran::of(out, d.io), finish(d), a, two.proof.right);
-    let ws = three.witness;
-    let final = Ran::done_inj<Answer>(Answer(ws, d.memory, d.io), a, three.proof.right);
-    let entered = WordLocals::empty().bindings(r.parameters, args, l, heap, io, [], [], u0, [], ck.start,
-        Ran::of_done<WordLocals>(init, io, l, one.proof.left), fr.proof.left, ck.params, word_empty_scope()).left;
-    let packed = Bool::and_true_split(Bool::and_true_split(fits).right).left;
-    let low = depth_some(init, l, Ran::of_done<WordLocals>(init, io, l, one.proof.left),
-        λ p => r.body.word_peak(blocks, calls, peaks, fuel, WordConfig(p, heap, io)), cap, peaked);
-    let body = r.body.word_facts(ctx, live, packed, sub, fuel, ck.start, ck.end, u0, used, WordConfig(l, heap, io), d,
-        ck.body, fr.proof.right, two.proof.left, low, entered.left.left);
-    rewrite(sym(final), ⟨⟨body.growth, body.history⟩, λ con => {
-        let regs = d.locals.registers(spans);
-        let v = register_views(regs);
-        let shows: d.locals.shown(ctx, regs, used) = λ id _ => d.locals.shows_registers(spans, id);
-        let zero = word_spare(l, d.locals, ctx, u0, used, absent, entered.left.right, body.scope.right);
-        let held = body.holds(regs, zero, shows, absent, con);
-        let start = l.views().agrees_of(spans, v, u0, shows_back(l.views(), d.locals.views(), spans, v, u0, used, body.scope.right, shows),
-            ck.start, entered.left.left.left);
-        let end = d.locals.views().agrees_of(spans, v, used, shows, ck.end, body.scope.left.left);
-        let words = read_values_lower(spans, v, d.locals.views(), ck.end, end, r.results, ck.answers, ws,
-            Ran::of_done<List<Value>>(out, d.io, ws, three.proof.left));
-        let lands = lands_words(r.results, spare, v, zero);
-        RoutineFacts(values := v,
-            holds := Exists(d.now(), ⟨⟨held, ⟨answer_holds(r.results, spans, blocks, v, spare, zero, d.memory), refl⟩⟩,
-                ⟨extends_len(d.io.past, io.past, body.history), d.io.past.len().le_refl()⟩⟩),
-            passed := read_values_lower(spans, v, l.views(), ck.start, start, r.parameters, bind_kinds_has(r.parameters, [], ck.start, ck.params), args, entered.right),
-            head := trans(cong_fn<List<BitVec(64)>, BitVec(64)>(λ ys => answer_head(ys), words), lands.left),
-            tail := trans(cong_fn<List<BitVec(64)>, List<BitVec(64)>>(λ ys => answer_tail(ys), words), lands.right))
-    }⟩)
-}
-
 // A completed dispatch identifies the exact routine and the run with
 // which to instantiate its checked placement.
-theorem word_called(rs: List<Routine>, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io, a: Answer,
-    ran: word_calls(rs, blocks, Succ(n), f, args, heap, io) = Done(a)):
-    Exists<Routine>(λ r => (rs.nth(f) = Some(r)) ∧ (r.word_call(blocks, word_calls(rs, blocks, n), n, args, heap, io) = Done(a))) {
-    let call = λ (r: Routine) => r.word_call(blocks, word_calls(rs, blocks, n), n, args, heap, io);
-    (match rs.nth(f) as λ o => rs.nth(f) = o → (match o { None => Stuck(io), Some(r) => call(r) }) = Done(a) →
-        Exists<Routine>(λ r => (rs.nth(f) = Some(r)) ∧ (call(r) = Done(a))) {
+theorem NativeProgram::word_called(self q: NativeProgram, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io, a: Answer,
+    ran: q.calls(blocks, Succ(n), f, args, heap, io) = Done(a)):
+    Exists<Routine>(λ r => (q.program.routines.nth(f) = Some(r)) ∧ (q.frame(r).invoke(blocks, q.calls(blocks, n), n, args, heap, io) = Done(a))) {
+    let call = λ (r: Routine) => q.frame(r).invoke(blocks, q.calls(blocks, n), n, args, heap, io);
+    (match q.program.routines.nth(f) as λ o => q.program.routines.nth(f) = o → (match o { None => Stuck(io), Some(r) => call(r) }) = Done(a) →
+        Exists<Routine>(λ r => (q.program.routines.nth(f) = Some(r)) ∧ (call(r) = Done(a))) {
         None => λ _ never => absurd(never),
         Some(r) => λ eq e => Exists(r, ⟨eq, e⟩),
-    })(refl, ran)
+    })(refl, trans(sym(q.dispatch(blocks, n, f, args, heap, io)), ran))
 }
 
 // Dispatch uses the exact routine at f. The caller paid for the
 // return address, leaving cap frames for this routine's own calls.
-theorem word_called_depth(rs: List<Routine>, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io,
-    r: Routine, nth: rs.nth(f) = Some(r), cap: Nat, h: word_peaks(rs, blocks, Succ(n), f, args, heap, io) + 1 <= cap + 1):
-    r.word_peak(blocks, word_calls(rs, blocks, n), word_peaks(rs, blocks, n), n, args, heap, io) <= cap {
-    depth_some(rs.nth(f), r, nth, λ p => p.word_peak(blocks, word_calls(rs, blocks, n), word_peaks(rs, blocks, n), n, args, heap, io),
-        cap, Nat::le_of_succ_succ(word_peaks(rs, blocks, Succ(n), f, args, heap, io), cap, h))
+theorem NativeProgram::word_called_depth(self q: NativeProgram, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io,
+    r: Routine, nth: q.program.routines.nth(f) = Some(r), cap: Nat, h: q.peaks(blocks, Succ(n), f, args, heap, io) + 1 <= cap + 1):
+    q.frame(r).depth(blocks, q.calls(blocks, n), q.peaks(blocks, n), n, args, heap, io) <= cap {
+    j(q.depth(blocks, n, f, args, heap, io, r, nth), λ d _ => d <= cap,
+        Nat::le_of_succ_succ(q.peaks(blocks, Succ(n), f, args, heap, io), cap, h))
 }
 
-theorem WordProgram::word_effects(self q: WordProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,
-    scoped: Scoped::all(q.program.routines), fuel: Nat): WordEffects(word_calls(q.program.routines, blocks, fuel)) {
+theorem NativeProgram::word_effects(self q: NativeProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,
+    scoped: Scoped::all(q.program.routines), fuel: Nat): WordEffects(q.calls(blocks, fuel)) {
     let rs = q.program.routines;
     match fuel {
-        Zero => λ f args heap io a never => absurd(never),
+        Zero => λ f args heap io a never => absurd(trans(sym(q.zero(blocks, f, args, heap, io)), never)),
         Succ(n) => λ f args heap io a ran => {
-            let called = word_called(rs, blocks, n, f, args, heap, io, a, ran);
+            let called = q.word_called(blocks, n, f, args, heap, io, a, ran);
             let r = called.witness;
             let nth = called.proof.left;
-            let fits = q.width_at(f, r, nth);
+            let fits = q.checked(f, r, nth);
             let s = scoped_nth(rs, f, r, nth, scoped);
             let sigs = program_signatures(rs);
-            let peaks = word_peaks(rs, blocks, n);
-            let cap = r.word_peak(blocks, word_calls(rs, blocks, n), peaks, n, args, heap, io);
-            r.word_return(blocks, word_calls(rs, blocks, n), n, sigs, spans, args, heap, io, a, s.witness,
-                routines_valid_nth(sigs, rs, f, r, nth, valid), s.proof, fits.witness, fits.proof,
-                q.word_effects(blocks, spans, valid, scoped, n), True, λ _ => refl, called.proof.right, peaks, cap, cap.le_refl()).left
+            let peaks = q.peaks(blocks, n);
+            let cap = q.frame(r).depth(blocks, q.calls(blocks, n), peaks, n, args, heap, io);
+            r.native_return(blocks, q.calls(blocks, n), n, sigs, spans, args, heap, io, a, s.witness,
+                routines_valid_nth(sigs, rs, f, r, nth, valid), s.proof, q.frame(r), fits,
+                q.word_effects(blocks, spans, valid, scoped, n), True, λ _ => refl, peaks, cap, called.proof.right, cap.le_refl()).left
         },
     }
 }
 
-theorem WordProgram::word_returns<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, floored: Bool, room: Nat → Nat → Nat,
-    top: Nat, blocks: Blocks, valid: q.program.valid() = True, quiet: q.program.allocates() = False,
-    scoped: Scoped::all(q.program.routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, None, floored,
+theorem NativeProgram::word_returns<M>(self q: NativeProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, arena: Option<ArenaCode>, floored: Bool, room: Nat → Nat → Nat,
+    top: Nat, blocks: Blocks, valid: q.program.valid() = True, alloc: Bool, subs: q.program.allocates() = True → alloc = True,
+    scoped: Scoped::all(q.program.routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, arena, floored,
         room, top, blocks, q.program.routines), fuel: Nat):
     (cap: Nat) → CalleesReturn<M>(site, stack, spans, rooms, floored, top, q.program.routines.len(),
-        peak_answers(spans, False, word_calls(q.program.routines, blocks, fuel), word_peaks(q.program.routines, blocks, fuel), cap + 1),
-        spends_at<M>(site, stack, None, λ h => room(h, cap))) {
+        peak_answers(spans, alloc, q.calls(blocks, fuel), q.peaks(blocks, fuel), cap + 1),
+        spends_at<M>(site, stack, arena, λ h => room(h, cap))) {
     let rs = q.program.routines;
     match fuel {
-        Zero => λ cap f below args heap io a answered => absurd(answered.left),
+        Zero => λ cap f below args heap io a answered => absurd(trans(sym(q.zero(blocks, f, args, heap, io)), answered.left)),
         Succ(n) => λ cap f below args heap io a answered i => {
-            let called = word_called(rs, blocks, n, f, args, heap, io, a, answered.left);
+            let called = q.word_called(blocks, n, f, args, heap, io, a, answered.left);
             let r = called.witness;
             let nth = called.proof.left;
-            let fits = q.width_at(f, r, nth);
-            let calls = word_calls(rs, blocks, n);
+            let fits = q.checked(f, r, nth);
+            let calls = q.calls(blocks, n);
             let effects = q.word_effects(blocks, spans, valid, scoped, n);
-            let peaks = word_peaks(rs, blocks, n);
+            let peaks = q.peaks(blocks, n);
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, rs.len(),
-                peak_answers(spans, False, calls, peaks, c), spends_at<M>(site, stack, None, rooms_below(room, c))) {
+                peak_answers(spans, alloc, calls, peaks, c), spends_at<M>(site, stack, arena, rooms_below(room, c))) {
                 Zero => λ g _ xs h w a done => false_elim(Nat::not_succ_le_zero(peaks(g, xs, h, w), done.right.left)),
-                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, scoped, ready, n, k),
+                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, arena, floored, room, top, blocks, valid, alloc, subs, scoped, ready, n, k),
             });
-            ready(f, r, nth).left(calls, peaks, cap, False, callees,
+            ready(f, r, nth).left(calls, peaks, cap, alloc, callees,
                 λ g xs h w ans done => effects(g, xs, h, w, ans, done).right, args, heap, io, a,
-                λ sigs used checked scope => r.word_return(blocks, calls, n, sigs, spans, args, heap, io, a, used, checked, scope,
-                    fits.witness, fits.proof, effects, False, λ h => absurd(trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h))),
-                    called.proof.right, peaks, cap, word_called_depth(rs, blocks, n, f, args, heap, io, r, nth, cap, answered.right.left)).right(answered.right.right), i)
+                λ sigs used checked scope => r.native_return(blocks, calls, n, sigs, spans, args, heap, io, a, used, checked, scope,
+                    q.frame(r), fits, effects, alloc, λ h => subs(routines_allocate_nth(rs, f, r, nth, h)),
+                    peaks, cap, called.proof.right, q.word_called_depth(blocks, n, f, args, heap, io, r, nth, cap, answered.right.left)).right(answered.right.right), i)
         },
     }
 }
 
-theorem Routine::word_stopped(self r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, sigs: Nat → Option<Signature>, spans: Spans,
-    args: List<Value>, heap: Heap, io: Io, x: Stop, used: List<Nat>, valid: r.valid(sigs) = True, scope: r.scope() = Some(used),
-    live: Live, fits: r.packable(live) = True, effects: WordEffects(calls), quiet: r.body.allocates() = True → False = True,
-    ran: r.word_call(blocks, calls, fuel, args, heap, io).stopped() = Some(x),
-    peaks: Peaks(), cap: Nat, peaked: r.word_peak(blocks, calls, peaks, fuel, args, heap, io) <= cap):
-    RoutineStopFacts(r, blocks, spans, args, heap, io, x, ids_past(used), fuel,
-        peak_answers(spans, False, calls, peaks, cap), peak_stops(x, calls, peaks, cap)) {
-    let spare = ids_past(used);
-    let absent: (Mem(spare, used) → False) = unlisted_absent(used, spare, unlisted_above(used, spare, spare.le_refl()));
-    let ctx = WordContext(blocks, sigs, spans, calls, spare, False, peaks, cap, effects);
-    let ck = routine_checked(r, sigs, valid);
-    let fr = Option::and_then_some(fresh_ids([], typed_ids(r.parameters)), λ u => r.body.fresh(u), used, scope);
-    let u0 = fr.witness;
-    let one = stopped_between<WordLocals, WordConfig, List<Value>, Answer>(WordLocals::empty().bind_many(r.parameters, args), io,
-        λ l => r.body.word_run(blocks, calls, fuel, WordConfig(l, heap, io)), λ d => read_values(r.results, d.locals.views()),
-        λ d => d.io, λ d ws => Answer(ws, d.memory, d.io), x, ran);
-    let l = one.witness;
-    let entered = WordLocals::empty().bindings(r.parameters, args, l, heap, io, [], [], u0, [], ck.start,
-        one.proof.left, fr.proof.left, ck.params, word_empty_scope()).left;
-    let packed = Bool::and_true_split(Bool::and_true_split(fits).right).left;
-    let low = depth_some(WordLocals::empty().bind_many(r.parameters, args), l, one.proof.left,
-        λ p => r.body.word_peak(blocks, calls, peaks, fuel, WordConfig(p, heap, io)), cap, peaked);
-    let got = r.body.word_stop(ctx, refl, live, packed, quiet, fuel, ck.start, ck.end, u0, used, WordConfig(l, heap, io), x,
-        ck.body, fr.proof.right, one.proof.right, low, entered.left.left, entered.left.right, absent);
-    let v = register_views(got.witness);
-    let start = l.views().agrees_of(spans, v, u0, got.proof.left, ck.start, entered.left.left.left);
-    Exists(v, ⟨read_values_lower(spans, v, l.views(), ck.start, start, r.parameters, bind_kinds_has(r.parameters, [], ck.start, ck.params),
-        args, entered.right), Inl(got.proof.right.right)⟩)
-}
-
-theorem word_called_stop(rs: List<Routine>, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io, x: Stop,
-    ran: word_calls(rs, blocks, Succ(n), f, args, heap, io).stopped() = Some(x)):
-    Exists<Routine>(λ r => (rs.nth(f) = Some(r)) ∧ (r.word_call(blocks, word_calls(rs, blocks, n), n, args, heap, io).stopped() = Some(x))) {
-    let call = λ (r: Routine) => r.word_call(blocks, word_calls(rs, blocks, n), n, args, heap, io);
-    (match rs.nth(f) as λ o => rs.nth(f) = o → (match o { None => Stuck(io), Some(r) => call(r) }).stopped() = Some(x) →
-        Exists<Routine>(λ r => (rs.nth(f) = Some(r)) ∧ (call(r).stopped() = Some(x))) {
+theorem NativeProgram::word_called_stop(self q: NativeProgram, blocks: Blocks, n, f: Nat, args: List<Value>, heap: Heap, io: Io, x: Stop,
+    ran: q.calls(blocks, Succ(n), f, args, heap, io).stopped() = Some(x)):
+    Exists<Routine>(λ r => (q.program.routines.nth(f) = Some(r)) ∧ (q.frame(r).invoke(blocks, q.calls(blocks, n), n, args, heap, io).stopped() = Some(x))) {
+    let call = λ (r: Routine) => q.frame(r).invoke(blocks, q.calls(blocks, n), n, args, heap, io);
+    (match q.program.routines.nth(f) as λ o => q.program.routines.nth(f) = o → (match o { None => Stuck(io), Some(r) => call(r) }).stopped() = Some(x) →
+        Exists<Routine>(λ r => (q.program.routines.nth(f) = Some(r)) ∧ (call(r).stopped() = Some(x))) {
         None => λ _ never => absurd(never),
         Some(r) => λ eq e => Exists(r, ⟨eq, e⟩),
-    })(refl, ran)
+    })(refl, trans(cong_fn<Ran<Answer>, Option<Stop>>(λ a => a.stopped(), sym(q.dispatch(blocks, n, f, args, heap, io))), ran))
 }
 
 // A stop inherits the history of its completed prefix. Derive this
 // from the same facts as the code proof, including in nested calls.
-theorem WordProgram::word_stop_extends(self q: WordProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,
-    quiet: q.program.allocates() = False, scoped: Scoped::all(q.program.routines), fuel: Nat): StopsExtend(word_calls(q.program.routines, blocks, fuel)) {
+theorem NativeProgram::word_stop_extends(self q: NativeProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,
+    quiet: q.program.allocates() = False, scoped: Scoped::all(q.program.routines), fuel: Nat): StopsExtend(q.calls(blocks, fuel)) {
     let rs = q.program.routines;
     match fuel {
-        Zero => λ f args heap io x stopped => going_extends(io, x, stopped),
+        Zero => λ f args heap io x stopped => going_extends(io, x, trans(cong_fn<Ran<Answer>, Option<Stop>>(λ a => a.stopped(), sym(q.zero(blocks, f, args, heap, io))), stopped)),
         Succ(n) => λ f args heap io x stopped => {
-            let called = word_called_stop(rs, blocks, n, f, args, heap, io, x, stopped);
+            let called = q.word_called_stop(blocks, n, f, args, heap, io, x, stopped);
             let r = called.witness;
             let nth = called.proof.left;
-            let fits = q.width_at(f, r, nth);
+            let fits = q.checked(f, r, nth);
             let s = scoped_nth(rs, f, r, nth, scoped);
             let sigs = program_signatures(rs);
-            let calls = word_calls(rs, blocks, n);
+            let calls = q.calls(blocks, n);
             let effects = q.word_effects(blocks, spans, valid, scoped, n);
-            let peaks = word_peaks(rs, blocks, n);
-            let cap = r.word_peak(blocks, calls, peaks, n, args, heap, io);
-            let got = r.word_stopped(blocks, calls, n, sigs, spans, args, heap, io, x, s.witness, routines_valid_nth(sigs, rs, f, r, nth, valid),
-                s.proof, fits.witness, fits.proof, effects, λ h => trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h)), called.proof.right, peaks, cap, cap.le_refl());
+            let peaks = q.peaks(blocks, n);
+            let cap = q.frame(r).depth(blocks, calls, peaks, n, args, heap, io);
+            let got = r.native_stopped(blocks, calls, n, sigs, spans, args, heap, io, x, s.witness, routines_valid_nth(sigs, rs, f, r, nth, valid),
+                s.proof, q.frame(r), fits, effects, λ h => trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h)), peaks, cap, called.proof.right, cap.le_refl());
             let spare = ids_past(s.witness);
             let ctx = WordContext(blocks, sigs, spans, calls, spare, False, peaks, cap, effects);
             let stops = q.word_stop_extends(blocks, spans, valid, quiet, scoped, n);
@@ -246,32 +139,32 @@ theorem WordProgram::word_stop_extends(self q: WordProgram, blocks: Blocks, span
     }
 }
 
-theorem WordProgram::word_stops<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+theorem NativeProgram::word_stops<M>(self q: NativeProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, floored: Bool, room: Nat → Nat → Nat,
     top: Nat, blocks: Blocks, valid: q.program.valid() = True, quiet: q.program.allocates() = False,
     scoped: Scoped::all(q.program.routines), ready: ReadyProgram<M>(site, stack, spans, guards, rooms, stop, None, floored,
         room, top, blocks, q.program.routines), x: Stop, fuel: Nat):
     (cap: Nat) → CalleesStop<M>(x, site, stack, spans, rooms, floored, top, q.program.routines.len(),
-        peak_stops(x, word_calls(q.program.routines, blocks, fuel), word_peaks(q.program.routines, blocks, fuel), cap + 1), x.least(fuel.pred()),
+        peak_stops(x, q.calls(blocks, fuel), q.peaks(blocks, fuel), cap + 1), x.least(fuel.pred()),
         spends_at<M>(site, stack, None, λ h => room(h, cap))) {
     let rs = q.program.routines;
     match fuel {
         Zero => λ cap f below args heap io stopped i0 s here resident i rsp inside held ret saved => {
-            let zero: x.Zero(s.io) = j(sym(held.left.right.left), λ w _ => x.Zero(w), x.zero_of(io, stopped.left));
+            let zero: x.Zero(s.io) = j(sym(held.left.right.left), λ w _ => x.Zero(w), x.zero_of(io, trans(cong_fn<Ran<Answer>, Option<Stop>>(λ a => a.stopped(), sym(q.zero(blocks, f, args, heap, io))), stopped.left)));
             Exists(s.state, Exists(0, ⟨refl, Inl(Inl(⟨x.least_le(0), x.reached_zero(site, stack, Running<M, Io>(s.state, s.io), zero)⟩))⟩))
         },
         Succ(n) => λ cap f below args heap io stopped i => {
-            let called = word_called_stop(rs, blocks, n, f, args, heap, io, x, stopped.left);
+            let called = q.word_called_stop(blocks, n, f, args, heap, io, x, stopped.left);
             let r = called.witness;
             let nth = called.proof.left;
-            let fits = q.width_at(f, r, nth);
-            let calls = word_calls(rs, blocks, n);
+            let fits = q.checked(f, r, nth);
+            let calls = q.calls(blocks, n);
             let effects = q.word_effects(blocks, spans, valid, scoped, n);
-            let peaks = word_peaks(rs, blocks, n);
+            let peaks = q.peaks(blocks, n);
             let callees = (match cap as λ c => CalleesReturn<M>(site, stack, spans, rooms, floored, top, rs.len(),
                 peak_answers(spans, False, calls, peaks, c), spends_at<M>(site, stack, None, rooms_below(room, c))) {
                 Zero => λ g _ xs h w a done => false_elim(Nat::not_succ_le_zero(peaks(g, xs, h, w), done.right.left)),
-                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, scoped, ready, n, k),
+                Succ(k) => q.word_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, valid, False, λ e => trans(sym(quiet), e), scoped, ready, n, k),
             });
             let stops = (match cap as λ c => CalleesStop<M>(x, site, stack, spans, rooms, floored, top, rs.len(),
                 peak_stops(x, calls, peaks, c), x.least(n.pred()), spends_at<M>(site, stack, None, rooms_below(room, c))) {
@@ -281,52 +174,32 @@ theorem WordProgram::word_stops<M>(self q: WordProgram, site: Site<M>, stack: St
             ready(f, r, nth).right(calls, peaks, n, cap, False, callees,
                 λ g xs h w ans done => effects(g, xs, h, w, ans, done).right, q.word_stop_extends(blocks, spans, valid, quiet, scoped, n),
                 x, x.least(n.pred()), stops, x.least_pred(n), args, heap, io,
-                λ sigs used checked scope => r.word_stopped(blocks, calls, n, sigs, spans, args, heap, io, x, used, checked, scope,
-                    fits.witness, fits.proof, effects, λ h => trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h)), called.proof.right,
-                    peaks, cap, word_called_depth(rs, blocks, n, f, args, heap, io, r, nth, cap, stopped.right)), i)
+                λ sigs used checked scope => r.native_stopped(blocks, calls, n, sigs, spans, args, heap, io, x, used, checked, scope,
+                    q.frame(r), fits, effects, λ h => trans(sym(quiet), routines_allocate_nth(rs, f, r, nth, h)), peaks, cap, called.proof.right, q.word_called_depth(blocks, n, f, args, heap, io, r, nth, cap, stopped.right)), i)
         },
     }
 }
 
 // Separate fuel (which bounds the induction) from the allowance at a
 // guard (which depends on the path actually followed).
-theorem WordProgram::ready_word_tracks<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+theorem NativeProgram::ready_word_tracks<M>(self q: NativeProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     spans: Spans, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, floored: Bool, room: Nat → Nat → Nat,
     top: Nat, blocks: Blocks, valid: q.program.valid() = True, quiet: q.program.allocates() = False,
     at: Loan<M>(site.fetch, site.data, stack, top, spans) → blocks.Lent(spans) →
         (Scoped::all(q.program.routines) ∧ ReadyProgram<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, q.program.routines))):
     site.Tracks(stack, spans, top, blocks.Lent(spans), rooms, floored, room,
-        λ n => word_peaks(q.program.routines, blocks, n), q.program.routines.len(),
-        λ n => word_calls(q.program.routines, blocks, n)) {
+        λ n => q.peaks(blocks, n), q.program.routines.len(),
+        λ n => q.calls(blocks, n)) {
     let rs = q.program.routines;
     tracks_of_callees<M>(site, stack, spans, rooms, floored, room, top, blocks, rs.len(),
-        λ n => word_calls(rs, blocks, n), λ n => word_peaks(rs, blocks, n), λ loan lent n cap => {
+        λ n => q.calls(blocks, n), λ n => q.peaks(blocks, n), λ loan lent n cap => {
             let all = at(loan, lent);
-            ⟨q.word_returns<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, all.left, all.right, n, cap),
+            ⟨q.word_returns<M>(site, stack, spans, guards, rooms, stop, None, floored, room, top, blocks, valid, False, λ e => trans(sym(quiet), e), all.left, all.right, n, cap),
              λ x => q.word_stops<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, valid, quiet, all.left, all.right, x, n, cap)⟩
         })
 }
 
-// No peak calculation is needed for a placed program. The caller's
-// advertised room discharges the only possible stack escape.
-fn WordProgram::PlacedAt<M>(self q: WordProgram, site: Site<M>, rooms: Nat → Nat, stack: Stack<M>(site.fetch, site.data),
-    top: Nat, spans: Spans, blocks: Blocks) → Type {
-    site.Entering(stack, spans, top, blocks.Lent(spans), False, q.program.routines.len(), λ f args heap io s i ret =>
-        (n: Nat) → rooms(f) <= i → io.Answerable() →
-        site.Tracked(stack, spans, s, i, ret, io, n, q.run_words(blocks, n, f, args, heap, io), λ (_: Running<M, Io>) => False))
-}
-
-theorem WordProgram::placed_word_tracks<M>(self q: WordProgram, ps: List<Place>, site: Site<M>, rooms: Nat → Nat,
-    placed: q.program.Placed(ps, site.program, rooms), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks):
-    q.PlacedAt(site, rooms, stack, top, spans, blocks) {
-    let rs = q.program.routines;
-    let laid = is_true_of_eq(site.program.laid_out(), placed.right.right.left);
-    let tracks = q.ready_word_tracks<M>(site, stack, spans, [], rooms, 0, False, constant_rooms(rooms), top, blocks,
-        placed.left, placed.right.left, λ loan lent => {
-            let all = placed_ready<M>(site, laid, stack, top, spans, loan, blocks, lent, rooms, program_signatures(rs), rs.len(),
-                rs, Start, 0, ps, rs.len(), placed.left, placed.right.right.right);
-            ⟨all.right.left, λ g r nth => all.right.right(g, r, nth, g, { omega })⟩
-        });
-    site.tracks_at(stack, spans, top, blocks.Lent(spans), rooms, False, constant_rooms(rooms),
-        λ n => word_peaks(rs, blocks, n), rs.len(), λ n => word_calls(rs, blocks, n), λ f _ => rooms(f).le_refl(), tracks)
+theorem WordProgram::word_effects(self q: WordProgram, blocks: Blocks, spans: Spans, valid: q.program.valid() = True,
+    scoped: Scoped::all(q.program.routines), fuel: Nat): WordEffects(word_calls(q.program.routines, blocks, fuel)) {
+    q.native_frames().word_effects(blocks, spans, valid, scoped, fuel)
 }

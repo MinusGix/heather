@@ -5,7 +5,7 @@ labels: [native,bytes-level,ownership,cleanup]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-05
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 **Resolved.** [Default execution and call depth](../lib/native/bytes_level/bytes_level.hthr)
@@ -94,10 +94,12 @@ the same set. The result contains all roots and their transitive demands.
 Any closed set containing the roots includes that result. This minimality
 is relative to the static rules, which include both arms of a branch.
 
-The [slot index](../lib/native/bytes_level/bytes_level_slots.hthr) uses
-`NatMap` to insert each width at the full id before converting to the
-table used by the proofs. The [large-id regression](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
-checks that id 2⁶⁴ keeps both requested widths and its neighbor stays empty.
+The [shared index](../lib/native/bytes_level/bytes_level_agree.hthr) inserts
+widths in a `NatMap` before converting to the table used by the proofs.
+Compact checks, mixed slots and optimizer replay all keep the full local id.
+The [large-id regression](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
+checks both sides of 2⁶⁴. The [loop optimizer](../lib/native/bytes_level/bytes_level_licm.hthr)
+updates the same kind of map incrementally as it propagates demands.
 [`Routine::slot_plan_complete`](../lib/native/bytes_level/bytes_level_slots_check.hthr)
 proves that `accepts_slots` holds for every inferred table. Dropping the
 8-bit slot for id 3 in the example still fails the independent check.
@@ -111,6 +113,13 @@ overwrites 272 with a right shift by four. The word result is 17, the
 byte result is 1 and the branch bit is 0. Taking the low bit of 17 would
 wrongly repeat the loop. Division checks use the declared width once.
 Widths above 64 use consecutive words and have a round-trip proof.
+
+[Slot writes](../lib/native/bytes_level/bytes_level_slots.hthr) replace only
+the destination row. Missing rows read as zero. Stores and copies preserve
+all rows, and binding a reference preserves even the word row at the same
+id. The [proof](../lib/native/bytes_level/bytes_level_slots_sound.hthr)
+uses the destination of a load or syscall to carry every other row through
+the step unchanged.
 
 [`resolved_calls` and `resolved_peaks`](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
 prove equality to the specification for every entry and fuel, including
@@ -135,8 +144,8 @@ id 0 = 256
 [`translate_words_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr)
 shows that whenever the rewritten functions translate, `translate_words`
 returns a `ScalarProgram` with the same answers and call depths.
-`translate_direct` still requires the compact layout used by the native
-lowering certificate. `both_same` proves the example for every input.
+`translate_direct` still requests a compact layout. `both_same` proves
+the example for every input.
 
 ## Whole-pass equivalence
 
@@ -172,7 +181,44 @@ are words. An intervening write can remove that fact. For example, if
 a zero-trip loop leaves id 1 above untouched, reading it at 8 bits must
 still give 0. Treating the loop as a guaranteed word write would give 16.
 
-## How the staged proof fits together
+## Native lowering with mixed frames
+
+The [native proof](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+uses the public `run` and `run_peak` directly. Each call dispatches to
+the [same frame](../lib/native/bytes_level/bytes_level_native_frame.hthr)
+for both. The caller needs the callee's answers and depth, regardless of
+how the callee stores its locals.
+
+```text
+                        source routine
+                   ┌──────────┴──────────┐
+              compact frame          mixed frame
+                word per id         slots per id
+                   │                     │
+             word_return            slot_return
+             word_stopped           slot_stopped
+                   └──────────┬──────────┘
+                    shared call induction
+                    ┌─────────┴──────────┐
+               fixed placement      guarded stack
+```
+
+The [mixed proof](../lib/native/bytes_level/bytes_level_slots_frame.hthr)
+uses the actual slot for each live width. The emitter also demands
+equations for computations whose results have no slots, and the calling
+convention describes even unused arguments. A proof witness for this
+activation supplies those missing observations. The body simulation
+uses the same scalar callbacks for all callees. No execution or depth
+comparison for the whole program is needed.
+
+In the [placement regression](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr)
+the two arms define id 4 at different widths. The byte arm shifts 16
+right by four and gets 1. The word arm shifts 272 and gets 17. Both
+arms return a word. The program fails the compact check and earns
+the machine theorem with a checked placement. Lowering can still refuse
+a program when a requested operand has no suitable machine register.
+
+## How the compact proof fits together
 
 For routines `[a, b, c]` the compiler generates one theorem for each
 suffix. Each application of `width_cons` checks only its head and cites
@@ -183,17 +229,22 @@ check c + []       → widths_2  [c]
 check b + widths_2 → widths_1  [b, c]
 check a + widths_1 → widths_0  [a, b, c]
                           │
-translation ──────────────┴─→ WordProgram
-                                  │ word_run
-                         ┌────────┴────────┐
-                       Done          Going / Exited
-                         │                 │
-                     word_facts         word_stop
-                         │                 │
-                    RoutineFacts    RoutineStopFacts
-                         └────────┬────────┘
-placement + stack table ─→ placed_word_tracks ─→ scalar machine theorem
+translation ──────────────┴─→ WordProgram ──→ compact frames ─┐
+          └─────────────────→ resolve each routine if mixed ─┤
+                                                             │
+placement + code + room table ───────────────────────────────┤
+                                                             ▼
+                                                 Program::PlacedTracks
+                                                    │             │
+                                                 entry 0       entry 1
 ```
+
+The [certificate generator](../crates/cli/src/native/verified/shared.rs)
+emits one machine proof for the program. Every [public entry](../lib/native/bytes_level/bytes_level_from_function_ir_entry.hthr)
+consumes it at the same code and room table. [Emission](../lib/native/bytes_level/bytes_level_emission.hthr)
+supplies routine facts to the shared induction. The [guarded and arena contracts](../lib/native/bytes_level/bytes_level_routines.hthr)
+also use scalar frames. The reference semantics still serves the optimizer,
+FunctionIR translation and the proof for missing observations in mixed frames.
 
 The [machine theorem](../lib/native/bytes_level/bytes_level_words_lower.hthr)
 applies to every entry, fuel and answerable world under the original
@@ -267,3 +318,5 @@ same room for any entry, fuel, arguments, heap and I/O world.
 - 2026-12-16: Removed the reference fallback. Both public entry points resolve each routine to scalar locals, with unconditional proofs of equal answers and depth. The direct lowering certificate still checks for one word per source id.
 - 2026-12-16: Specialized mixed routines per local and proved equivalence to the uniform scalar plan. The optimizer and evaluator share one width analysis and check its results independently.
 - 2026-12-16: Proved completeness and minimality of the shared analysis and exact indexing for all local ids. Removed the uniform scalar layout, its staged representation and the runtime choice between slot plans.
+- 2026-12-17: [Mixed frames](../lib/native/bytes_level/bytes_level_slots_frame.hthr) now supply native return and stop facts. Compact and mixed routines share the call and stack induction. [Regressions](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr) check an actual placement and a guarded recursive program. Runtime certificates use the resolved program when the compact check fails.
+- 2026-12-17: Public entries consume the scalar machine certificate. Guarded and arena contracts use the shared scalar induction. Removed the parallel machine induction. Compact checks and mixed slots now share exact indexing, and slot writes preserve unrelated rows.

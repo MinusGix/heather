@@ -123,7 +123,7 @@ fn encode_runs(
     }
     let inline = encode_bundle(
         SemanticsIdentity::current(), &outcome.scopes, &outcome.reexport_aliases, &outcome.warnings,
-        &records, &slots, cache.limits,
+        &records, &slots, None, cache.limits,
     )?;
     finish(cache, key, base, target, n, total, runs, inline)
 }
