@@ -1,0 +1,293 @@
+// Control flow on the generated x86-64 model: runs between offsets of a
+// program (issues/isa-model-platform-assumption.md).
+//
+// A program is its bytes, somewhere in memory. "It runs from offset `from`
+// to offset `to`, taking `pre` to `post`" says: every state with the program
+// resident, RIP at `from` and `pre` reaches, in some number of steps and
+// without a fault, a state with the program still resident, RIP at `to` and
+// `post`, whatever the oracle answers. The rules build such a run from a
+// straight block, a jump, a branch, and two runs end to end. A loop needs
+// no rule of its own: its proof is an induction that composes them.
+//
+// This is `Site::Runs` of the hand-written model (x86_64_asm_runs), over
+// `sq_step_with`. Two things differ. `pre` and `post` read the whole state,
+// so a run may store to memory. And no flag is tracked as defined or not:
+// the oracle is quantified, so a branch on an undefined flag has no proof.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_nat;
+import bitvec_ring;
+import list;
+import x86isa;
+import x86isa_step;
+import x86isa_run;
+import x86isa_jump;
+
+// ---------------------------------------------------------------------------
+// Runs end to end.
+
+// A run of `m + n` steps is `n` steps and then `m`, the later steps reading
+// the oracle where the earlier ones stopped.
+theorem x86_run_split<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, m: Nat, n: Nat):
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) →
+    x86_run(ops, cpu, u, k, m + n, s)
+    = x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + n, m, t), x86_run(ops, cpu, u, k, n, s))
+{
+    match n {
+        Zero => λ k s => refl,
+        Succ(j, ih) => λ k s =>
+            (match sq_step_with(ops, cpu, u(k), s) as λ r =>
+                    x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, m + j, t), r)
+                    = x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + Succ(j), m, t),
+                        x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, j, t), r)) {
+                SqNext(t) =>
+                    trans(ih(k + 1, t),
+                        cong_fn(λ (i: Nat) => x86_run_next(λ (t2: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, i, m, t2), x86_run(ops, cpu, u, k + 1, j, t)),
+                            Nat::add_succ_left(k, j))),
+                SqFault(_) => refl,
+            }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A piece of a program.
+
+// `bytes` are the bytes of `code` at offset `from`. For a given program and
+// piece this is `refl`.
+fn X86Placed(code: List<BitVec(8)>, from: Nat, bytes: List<BitVec(8)>) → Type { code.drop(from).take(bytes.len()) = bytes }
+
+theorem x86_code_dropped<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, mem: C, code: List<BitVec(8)>):
+    (k: Nat) → (a: BitVec(64)) → X86CodeAt(ops, perms, mem, code, a) → X86CodeAt(ops, perms, mem, code.drop(k), x86_addr_after(a, k))
+{
+    match code {
+        Nil => λ k a here => known,
+        Cons(_, rest) => λ k => match k {
+            Zero => λ a here => here,
+            Succ(j) => λ a here => x86_code_dropped(ops, perms, mem, rest, j, a.add(1), here.right.right),
+        },
+    }
+}
+
+theorem x86_code_taken<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, mem: C, code: List<BitVec(8)>):
+    (n: Nat) → (a: BitVec(64)) → X86CodeAt(ops, perms, mem, code, a) → X86CodeAt(ops, perms, mem, code.take(n), a)
+{
+    match code {
+        Nil => λ n a here => known,
+        Cons(_, rest) => λ n => match n {
+            Zero => λ a here => known,
+            Succ(j) => λ a here => ⟨here.left, ⟨here.right.left, x86_code_taken(ops, perms, mem, rest, j, a.add(1), here.right.right)⟩⟩,
+        },
+    }
+}
+
+// Where the program is resident, so is each piece of it, at its offset.
+theorem x86_placed_code<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, mem: C, code: List<BitVec(8)>, origin: BitVec(64), from: Nat, bytes: List<BitVec(8)>,
+    placed: X86Placed(code, from, bytes), here: X86CodeAt(ops, perms, mem, code, origin)):
+    X86CodeAt(ops, perms, mem, bytes, origin.add(BitVec::ofNat(from)))
+{
+    eq_subst_r(λ (l: List<BitVec(8)>) => X86CodeAt(ops, perms, mem, l, origin.add(BitVec::ofNat(from))), placed,
+        eq_subst_r(λ (a: BitVec(64)) => X86CodeAt(ops, perms, mem, code.drop(from).take(bytes.len()), a), x86_addr_after_add(from, origin),
+            x86_code_taken(ops, perms, mem, code.drop(from), bytes.len(), x86_addr_after(origin, from),
+                x86_code_dropped(ops, perms, mem, code, from, origin, here))))
+}
+
+// ---------------------------------------------------------------------------
+// Runs between offsets.
+
+// The program `code` is resident at `origin` and RIP is at its offset `off`.
+fn X86Resident<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, code: List<BitVec(8)>, origin: BitVec(64), off: Nat, s: SqX86Machine<A, B, C, D, E>) → Type {
+    s.rip = origin.add(BitVec::ofNat(off)) ∧ X86CodeAt(ops, s.perms, s.mem, code, origin)
+}
+
+// From `s`, with the oracle read from `k` on, some number of steps reach a
+// state at offset `to` with `post`, and no step faults.
+fn X86Reaches<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, code: List<BitVec(8)>, origin: BitVec(64), to: Nat,
+    post: SqX86Machine<A, B, C, D, E> → Type, k: Nat, s: SqX86Machine<A, B, C, D, E>) → Type {
+    Exists<Nat>(λ n => Exists<SqX86Machine<A, B, C, D, E>>(λ t =>
+        x86_run(ops, cpu, u, k, n, s) = SqNext(t) ∧ (X86Resident(ops, code, origin, to, t) ∧ post(t))))
+}
+
+// Every state at offset `from` with `pre` reaches offset `to` with `post`,
+// for every oracle.
+fn X86Runs<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, to: Nat,
+    pre, post: SqX86Machine<A, B, C, D, E> → Type) → Type {
+    (u: Nat → SqEflags) → (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86Resident(ops, code, origin, from, s) → pre(s) →
+    X86Reaches(ops, cpu, u, code, origin, to, post, k, s)
+}
+
+// A state at `to` with `post` has reached it, in no steps.
+theorem x86_reaches_here<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, code: List<BitVec(8)>, origin: BitVec(64), to: Nat,
+    post: SqX86Machine<A, B, C, D, E> → Type, k: Nat, s: SqX86Machine<A, B, C, D, E>, here: X86Resident(ops, code, origin, to, s), holds: post(s)):
+    X86Reaches(ops, cpu, u, code, origin, to, post, k, s)
+{
+    Exists(0, Exists(s, ⟨refl, ⟨here, holds⟩⟩))
+}
+
+// One step, and then whatever the state after it reaches.
+theorem x86_reaches_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, code: List<BitVec(8)>, origin: BitVec(64), to: Nat,
+    post: SqX86Machine<A, B, C, D, E> → Type, k: Nat, s, next: SqX86Machine<A, B, C, D, E>,
+    stepped: sq_step_with(ops, cpu, u(k), s) = SqNext(next),
+    rest: X86Reaches(ops, cpu, u, code, origin, to, post, k + 1, next)):
+    X86Reaches(ops, cpu, u, code, origin, to, post, k, s)
+{
+    let n = rest.witness;
+    let found = rest.proof;
+    Exists(Succ(n), Exists(found.witness,
+        ⟨trans(cong_fn(λ (r: SqX86Result<SqX86Machine<A, B, C, D, E>>) =>
+                x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, n, t), r), stepped), found.proof.left),
+         found.proof.right⟩))
+}
+
+// Two runs end to end.
+theorem x86_runs_trans<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, mid, to: Nat,
+    pre, between, post: SqX86Machine<A, B, C, D, E> → Type,
+    first: X86Runs(ops, cpu, code, origin, from, mid, pre, between),
+    second: X86Runs(ops, cpu, code, origin, mid, to, between, post)):
+    X86Runs(ops, cpu, code, origin, from, to, pre, post)
+{
+    λ u k s here holds => {
+        let a = first(u, k, s, here, holds);
+        let n = a.witness;
+        let half = a.proof;
+        let b = second(u, k + n, half.witness, half.proof.right.left, half.proof.right.right);
+        let m = b.witness;
+        let whole = b.proof;
+        Exists(m + n, Exists(whole.witness,
+            ⟨trans(x86_run_split(ops, cpu, u, m, n, k, s),
+                trans(cong_fn(λ (r: SqX86Result<SqX86Machine<A, B, C, D, E>>) =>
+                        x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + n, m, t), r), half.proof.left),
+                    whole.proof.left)),
+             whole.proof.right⟩))
+    }
+}
+
+// A run from more, to less.
+theorem x86_runs_weaken<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, to: Nat,
+    pre, pre_now, post, post_now: SqX86Machine<A, B, C, D, E> → Type,
+    runs: X86Runs(ops, cpu, code, origin, from, to, pre, post),
+    into: (s: SqX86Machine<A, B, C, D, E>) → pre_now(s) → pre(s),
+    out: (t: SqX86Machine<A, B, C, D, E>) → post(t) → post_now(t)):
+    X86Runs(ops, cpu, code, origin, from, to, pre_now, post_now)
+{
+    λ u k s here holds => {
+        let a = runs(u, k, s, here, into(s, holds));
+        let found = a.proof;
+        Exists(a.witness, Exists(found.witness, ⟨found.proof.left, ⟨found.proof.right.left, out(found.witness, found.proof.right.right)⟩⟩))
+    }
+}
+
+// A run that takes no step, and a run from states there are none of (the arm
+// of a branch that the facts in hand rule out).
+theorem x86_runs_stay<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), here: Nat,
+    pre, post: SqX86Machine<A, B, C, D, E> → Type, gives: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → post(s)):
+    X86Runs(ops, cpu, code, origin, here, here, pre, post)
+{
+    λ u k s resident holds => x86_reaches_here(ops, cpu, u, code, origin, here, post, k, s, resident, gives(s, holds))
+}
+
+theorem x86_runs_never<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, to: Nat,
+    pre, post: SqX86Machine<A, B, C, D, E> → Type, never: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → False):
+    X86Runs(ops, cpu, code, origin, from, to, pre, post)
+{
+    λ u k s resident holds => false_elim(never(s, holds))
+}
+
+// ---------------------------------------------------------------------------
+// The pieces.
+
+theorem x86_offset_add(origin: BitVec(64), from, len: Nat): origin.add(BitVec::ofNat(from)).add(BitVec::ofNat(len)) = origin.add(BitVec::ofNat(from + len)) {
+    trans(BitVec::add_assoc(64, origin, BitVec::ofNat(from), BitVec::ofNat(len)), cong_fn(λ (w: BitVec(64)) => origin.add(w), BitVec::ofNat_add(64, from, len)))
+}
+
+// Where a jump of length `len` at offset `from` goes: the offset `to` that
+// the displacement, added to the offset behind the jump, comes to.
+theorem x86_jump_lands(origin, rip: BitVec(64), from, len, to: Nat, disp: BitVec(64),
+    here: rip = origin.add(BitVec::ofNat(from)),
+    lands: BitVec::ofNat(from + len, n := 64).add(disp) = BitVec::ofNat(to)):
+    rip.add(BitVec::ofNat(len)).add(disp) = origin.add(BitVec::ofNat(to))
+{
+    trans(cong_fn(λ (a: BitVec(64)) => a.add(BitVec::ofNat(len)).add(disp), here),
+        trans(cong_fn(λ (a: BitVec(64)) => a.add(disp), x86_offset_add(origin, from, len)),
+            trans(BitVec::add_assoc(64, origin, BitVec::ofNat(from + len), disp), cong_fn(λ (w: BitVec(64)) => origin.add(w), lands))))
+}
+
+// A straight block at `from` runs to its end. `needs` is what its
+// instructions ask of the states they run in (x86isa_run), and `gives` what
+// the state after the block has, both from `pre`.
+theorem x86_runs_block<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from: Nat,
+    block: List<X86Item<A, B, C, D, E>>, pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    placed: X86Placed(code, from, x86_block_bytes(block)),
+    straight: X86BlockStraight(ops, block),
+    needs: (u: Nat → SqEflags) → (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → pre(s) → X86BlockNeeds(cpu, u, block, k, s),
+    gives: (u: Nat → SqEflags) → (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → pre(s) → post(x86_block_after(cpu, u, block, k, s))):
+    X86Runs(ops, cpu, code, origin, from, from + x86_block_bytes(block).len(), pre, post)
+{
+    λ u k s here holds => {
+        let bytes = x86_block_bytes(block);
+        let after = x86_block_after(cpu, u, block, k, s);
+        let at_block: X86CodeAt(ops, s.perms, s.mem, bytes, s.rip) =
+            x86_code_moved(ops, bytes, refl, refl, here.left, x86_placed_code(ops, s.perms, s.mem, code, origin, from, bytes, placed, here.right));
+        let ran = x86_block_steps(ops, cpu, u, block, k, s, straight, needs(u, k, s, holds), at_block);
+        let kept = x86_block_keeps_code(ops, cpu, u, block, k, s, straight, needs(u, k, s, holds), code, origin, here.right);
+        let lands: (after.rip = origin.add(BitVec::ofNat(from + bytes.len()))) =
+            trans(ran.right.left, trans(cong_fn(λ (a: BitVec(64)) => a.add(BitVec::ofNat(bytes.len())), here.left), x86_offset_add(origin, from, bytes.len())));
+        Exists(block.len(), Exists(after, ⟨ran.left, ⟨⟨lands, kept⟩, gives(u, k, s, holds)⟩⟩))
+    }
+}
+
+// A jump at `from` runs to where it lands, in one step.
+theorem x86_runs_jump<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, to: Nat,
+    jump: X86JumpForm, pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    placed: X86Placed(code, from, jump.bytes),
+    lands: BitVec::ofNat(from + jump.bytes.len(), n := 64).add(jump.disp) = BitVec::ofNat(to),
+    gives: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → post(x86_jump_after(jump.bytes.len(), jump.disp, s))):
+    X86Runs(ops, cpu, code, origin, from, to, pre, post)
+{
+    λ u k s here holds => {
+        let next = x86_jump_after(jump.bytes.len(), jump.disp, s);
+        let at_jump: X86CodeAt(ops, s.perms, s.mem, jump.bytes, s.rip) =
+            x86_code_moved(ops, jump.bytes, refl, refl, here.left, x86_placed_code(ops, s.perms, s.mem, code, origin, from, jump.bytes, placed, here.right));
+        x86_reaches_step(ops, cpu, u, code, origin, to, post, k, s, next, x86_jump_step(ops, cpu, u(k), s, jump, at_jump),
+            x86_reaches_here(ops, cpu, u, code, origin, to, post, k + 1, next,
+                ⟨x86_jump_lands(origin, s.rip, from, jump.bytes.len(), to, jump.disp, here.left, lands), here.right⟩, gives(s, holds)))
+    }
+}
+
+// A branch at `from`, and then one of two runs to the same place: from
+// where the branch lands, if its condition holds of the flags, and from
+// behind it if not. Each run starts from what `pre` and the condition's
+// value give.
+theorem x86_runs_branch<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, target, to: Nat,
+    branch: X86BranchForm, pre, taken, fall, post: SqX86Machine<A, B, C, D, E> → Type,
+    placed: X86Placed(code, from, branch.bytes),
+    lands: BitVec::ofNat(from + branch.bytes.len(), n := 64).add(branch.disp) = BitVec::ofNat(target),
+    on_true: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(branch.cc, s.flags) = True → taken(x86_jump_after(branch.bytes.len(), branch.disp, s)),
+    on_false: (s: SqX86Machine<A, B, C, D, E>) → pre(s) → sq_condition(branch.cc, s.flags) = False → fall(x86_fall_after(branch.bytes.len(), s)),
+    yes: X86Runs(ops, cpu, code, origin, target, to, taken, post),
+    no: X86Runs(ops, cpu, code, origin, from + branch.bytes.len(), to, fall, post)):
+    X86Runs(ops, cpu, code, origin, from, to, pre, post)
+{
+    λ u k s here holds => {
+        let len = branch.bytes.len();
+        let at_branch: X86CodeAt(ops, s.perms, s.mem, branch.bytes, s.rip) =
+            x86_code_moved(ops, branch.bytes, refl, refl, here.left, x86_placed_code(ops, s.perms, s.mem, code, origin, from, branch.bytes, placed, here.right));
+        let stepped = x86_branch_step(ops, cpu, u(k), s, branch, at_branch);
+        (match sq_condition(branch.cc, s.flags) as λ b => sq_condition(branch.cc, s.flags) = b → X86Reaches(ops, cpu, u, code, origin, to, post, k, s) {
+            True => λ goes => {
+                let next = x86_jump_after(len, branch.disp, s);
+                x86_reaches_step(ops, cpu, u, code, origin, to, post, k, s, next,
+                    trans(stepped, cong_fn(λ (t: SqX86Machine<A, B, C, D, E>) => SqNext(t), x86_branch_taken(len, branch.cc, branch.disp, s, goes))),
+                    yes(u, k + 1, next, ⟨x86_jump_lands(origin, s.rip, from, len, target, branch.disp, here.left, lands), here.right⟩, on_true(s, holds, goes)))
+            },
+            False => λ stays => {
+                let next = x86_fall_after(len, s);
+                x86_reaches_step(ops, cpu, u, code, origin, to, post, k, s, next,
+                    trans(stepped, cong_fn(λ (t: SqX86Machine<A, B, C, D, E>) => SqNext(t), x86_branch_not_taken(len, branch.cc, branch.disp, s, stays))),
+                    no(u, k + 1, next, ⟨trans(cong_fn(λ (a: BitVec(64)) => a.add(BitVec::ofNat(len)), here.left), x86_offset_add(origin, from, len)), here.right⟩,
+                        on_false(s, holds, stays)))
+            },
+        })(refl)
+    }
+}
