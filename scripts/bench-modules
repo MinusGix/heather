@@ -32,6 +32,11 @@ REAL = {
                 "by verify_loop(rules := [search_loop], contracts := [])")),
     "staged": ("native/bytes_level/bytes_level_staged.hthr", "routines_valid_cons_of", GRIND),
 }
+FAILURES = {
+    "broken": ("resolve/unbound", "unbound name `missing_edit_proof`"),
+    "refused": ("tactic/verify-loop",
+                "`by verify_loop(…)`: the tactic failed: case_Succ_Inl_Inl: verify_loop: missing invariant premise"),
+}
 
 
 def stores(directory):
@@ -56,7 +61,7 @@ def daemon_socket(binary, root, resident):
                            capture_output=True, check=True)
 
 
-def check(binary, directory, target, *, instructions=False, theorem=None, broken=False, sock=None):
+def check(binary, directory, target, *, instructions=False, theorem=None, failure=None, sock=None):
     before = stores(directory)
     # Keep live sidecar creation out of the watched source directory.
     timings = (directory / "cache" if sock else directory) / "check.tsv"
@@ -85,15 +90,16 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
         cmd = ["perf", "stat", "--no-big-num", "-x,", "-e", "instructions:u",
                "-o", counters, "--", *cmd]
     result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, text=True)
-    if result.returncode != int(broken):
+    if result.returncode != int(failure is not None):
         raise SystemExit(f"{target}: unexpected exit {result.returncode}\n{result.stdout}{result.stderr[:2000]}")
     if not sock:
         timings.write_text(result.stderr)
     events = [json.loads(line) for line in result.stdout.splitlines()]
-    if broken:
-        errors = [(e["code"], e["message"]) for e in events
+    if failure:
+        # Check the branch and the reason, independent of any attached notes.
+        errors = [(e["code"], e["message"].partition("\n")[0]) for e in events
                   if e["event"] == "diagnostic" and e["severity"] == "error"]
-        if errors != [("resolve/unbound", "unbound name `missing_edit_proof`")]:
+        if errors != [failure]:
             raise SystemExit(f"{target}: unexpected diagnostics: {errors}")
     verdict, = [e for e in events if e["event"] == "verdict"]
     if sock and verdict.get("served_by") != "daemon":
@@ -119,8 +125,10 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
         counts["retries"] = len(retries)
         counts["retry_queries"] = sum(int(table.value(r, "queries")) for r in retries)
         phases["retry"] = sum(table.value(r, "total ms") for r in retries)
-        changed = [r for r in items if table.name(r) == f"{Path(target).stem}::{theorem}"]
+        proof = f"{Path(target).stem}::{theorem}"
+        changed = [r for r in items if table.name(r) == proof]
         counts["proof_rows"] = len(changed)
+        counts["proof_retries"] = sum(table.name(r) == proof for r in retries)
         phases["proof"] = sum(table.value(r, "total ms") for r in changed)
         phases["items"] = sum(table.value(r, "total ms") for r in items)
         phases["gate"] = table.value(run, "gate ms")
@@ -137,7 +145,7 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
     return counts, table.value(run, "total ms"), phases
 
 
-def check_real_work(case, stage, counts, *, resident=False):
+def check_real_work(case, stage, counts, *, prime_items, resident=False):
     """Upper bounds leave room for improvements. Never gate on wall time."""
     if stage == "cold":
         return
@@ -153,34 +161,42 @@ def check_real_work(case, stage, counts, *, resident=False):
     written = counts["module_written"] + counts["bundle_written"]
     if repeat and not counts["modules"]:
         yield "expected a module replay"
+    # Ordered edits may decode the primed demand snapshot once. Also
+    # bound its size so extra demands cannot raise their own allowance.
+    snapshot = min(prime_items, {"swiss": 5900, "induct": 1800, "search": 2500, "staged": 3800}[case])
     if repeat:
         limits = dict(items=0, checked=0, retries=0)
     elif stage == "broken":
         # Reuse the entire verified prefix, including earlier generators.
-        limits = dict(modules=0, checked=0, items=1, retries=0,
-                      decoded={"swiss": 6000, "induct": 1800, "search": 2500, "staged": 3800}[case])
+        limits = dict(modules=0, checked=0, items=1, retries=0, decoded=snapshot)
+    elif stage == "refused":
+        # Reaching the tactic's own refusal also demands its diagnostic
+        # readers. Count proof retries separately from those of the readers.
+        limits = dict(modules=0, checked=0, items=12, proof_retries=4, retries=7, decoded=snapshot + 11)
+        if resident:
+            limits.update(decoded=11, lookups=16)
     elif case == "induct":
-        # Ordered edits read the full demand snapshot once. Cap total
-        # decodes as well as the work on the changed theorem.
-        limits = dict(checked=1, items=1, decoded=1800, retries=0, queries=50)
+        limits = dict(checked=1, items=1, decoded=snapshot, retries=0, queries=50)
         if written > 64 * 1024:
             yield f"published {written} bytes (limit 64 KiB)"
     elif case == "search":
         # Both explicit arguments select the same laws as the defaults.
         # The built-in sorted_vec_rules registration replays in order.
-        limits = dict(modules=0, checked=0, items=1, decoded=2500, retries=0, queries=30000)
+        limits = dict(modules=0, checked=0, items=1, decoded=snapshot, retries=0, queries=30000)
         if written > 128 * 1024:
             yield f"published {written} bytes (limit 128 KiB)"
     elif case == "swiss":
         # Do not rerun owned generators or restart the graph. The second
         # proof can demand additional dependencies for push_inv.
         if stage == "edit":
-            limits = dict(modules=0, checked=0, items=1, decoded=5800, retries=0, queries=3000)
+            limits = dict(modules=0, checked=0, items=1, decoded=snapshot, retries=0, queries=3000)
             limit = 192 * 1024
         else:
-            limits = dict(modules=0, checked=1, items=2, decoded=5800,
+            limits = dict(modules=0, checked=1, items=2, decoded=snapshot,
                           retries=1, retry_queries=0, queries=20000)
-            limit = 6 * 1024 * 1024
+            # Moving an anonymous dependency need not copy its consumer
+            # if exact replay will find the binding at the new position.
+            limit = 512 * 1024
         if written > limit:
             yield f"published {written} bytes (limit {limit})"
     else:
@@ -188,21 +204,23 @@ def check_real_work(case, stage, counts, *, resident=False):
         if stage == "edit2":
             limits = dict(checked=80, items=135, retries=150, decoded=3900)
         else:
-            limits = dict(checked=0, items=1, retries=0, decoded=3800)
+            limits = dict(checked=0, items=1, retries=0, decoded=snapshot)
         if written > 3 * 1024 * 1024:
             yield f"published {written} bytes (limit 3 MiB)"
     if resident and case in ("swiss", "induct", "search"):
         if stage == "edit2":
             # Only SwissTable may pull in a previously unused tactic.
             if case == "swiss":
-                limits.update(decoded=1, lookups=650)
+                limits.update(decoded=1, lookups=450)
             elif case == "search":
-                limits.update(decoded=0, lookups=128)
+                # Induction helpers share the proof's declaration record.
+                # Check dependencies beyond the prefix on the ordered path.
+                limits.update(decoded=0, lookups=64)
             else:
                 limits.update(decoded=0, lookups=0)
         if stage == "broken":
             limits.update(decoded=0, lookups=0)
-    if (repeat or stage == "broken") and written:
+    if (repeat or stage in FAILURES) and written:
         yield f"unexpected publication of {written} bytes"
     for key, limit in limits.items():
         if counts[key] > limit:
@@ -221,19 +239,21 @@ def real_sample(binary, case, *, instructions=False, timings_dir=None, resident=
         root = Path(tmp)
         target = root / Path(path).name
         at = source.index(proof, body, end)
-        for stage, replacement in [("cold", proof), ("prime", proof), ("edit", first),
-                                   ("edit2", second), ("exact", second),
-                                   ("broken", "missing_edit_proof"), ("repair", second), ("undo", first)]:
+        edits = [("cold", proof), ("prime", proof), ("edit", first), ("edit2", second),
+                 ("exact", second), ("broken", "missing_edit_proof")]
+        if case == "search":
+            edits.append(("refused", "by verify_loop(rules := [])"))
+        for stage, replacement in [*edits, ("repair", second), ("undo", first)]:
             if stage not in ("prime", "exact"):
                 target.write_text(source[:at] + replacement + source[at + len(proof):])
             active = sock if stage not in ("cold", "prime") else None
             counts, total, phases = check(binary, root, target.name, instructions=instructions,
-                                          theorem=theorem, broken=stage == "broken", sock=active)
+                                          theorem=theorem, failure=FAILURES.get(stage), sock=active)
             timings = (root / "cache" if active else root) / "check.tsv"
             if timings_dir:
                 timings_dir.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(timings, timings_dir / f"{case}-{stage}.tsv")
-            if stage in ("edit", "edit2") and counts["proof_rows"] != 1:
+            if stage in ("edit", "edit2", "refused") and counts["proof_rows"] != 1:
                 raise SystemExit(f"{case}/{stage}: expected one fresh item row for {theorem}")
             yield stage, (counts, total, phases)
 
@@ -431,8 +451,10 @@ def main():
                 if any(s[stage][0] != counts for s in samples):
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check and args.real:
+                    prime_items = samples[0]["prime"][0]["items"]
                     failures.extend(f"{graph}/{stage}: {error}"
-                                    for error in check_real_work(graph, stage, counts, resident=args.resident))
+                                    for error in check_real_work(graph, stage, counts, prime_items=prime_items,
+                                                                 resident=args.resident))
                 elif args.check:
                     expected = expected_stages["edit" if stage.startswith("history-") else stage]
                     actual = tuple(counts[k] for k in WORK)

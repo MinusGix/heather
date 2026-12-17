@@ -180,9 +180,13 @@ Use `lookups` and `decoded` in JSON to see the work the daemon actually did.
 The second induction proof must check with zero lookups and decodes.
 SwissTable may load the new tactic. Binary search already has all its
 dependencies. Both have a lookup budget for replaying later declarations.
-In all three cases a broken edit must reach the diagnostic with zero
-lookups. Timings cover the daemon's run row, including file-based
-instrumentation. They exclude client startup and transport.
+When the driver resumes the same prefix, an ordered record can reuse
+the identity map for dependencies already validated inside that prefix.
+The driver still checks the source key and the fingerprints for names
+and registrations. In all three cases an unbound proof name must reach
+the diagnostic with zero lookups. Timings cover the daemon's run row,
+including file-based instrumentation. They exclude client startup and
+transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves
@@ -202,8 +206,9 @@ repeat can still build a demand-specific snapshot. `edit` and `edit2`
 replace just the proof body, with a different proof each time. The
 benchmark requires a fresh row for the edited theorem. `exact` repeats
 the second edit. `broken` inserts an unbound proof name and requires the
-corresponding diagnostic. `repair` restores the second edit and `undo`
-returns to the first.
+corresponding diagnostic. Binary search also tests a well-formed but
+insufficient proof in `refused`. `repair` restores the second edit and
+`undo` returns to the first.
 
 `--check` guards work counts, independent of machine speed. In every
 case, exact repeats, repairs and undo must replay without retries,
@@ -217,8 +222,20 @@ The binary search case repeats [`by verify_loop()`](../docs/tactics/algorithm-pr
 with the loop rule and then the contract list supplied explicitly. On
 the first repeat, the partial import must still load the Boolean lemmas
 needed to generate the structural induction principle. The two edits
-select the same laws and produce the same proof. With a resident daemon,
-the second edit must decode no declarations.
+select the same laws and produce the same proof. The theorem's record
+also contains its generated induction helpers, so the daemon uses
+ordered replay. Each edit rechecks one item and must write at most
+128 KiB. With a resident daemon, the second edit must decode no
+declarations and perform at most 64 dependency lookups.
+
+In `refused`, the edit supplies `by verify_loop(rules := [])`. Without
+the search laws, the tactic must report a missing invariant premise on
+the path that raises the lower endpoint. Rendering the message and
+its notes can demand 11 additional declarations. The host requests the
+readers it needs in pairs, so the proof itself can restart at most
+four times. JSON reports `proof_retries` separately from `retries`,
+which includes work on the readers. The test checks that a refused
+edit publishes nothing and the last valid proof still replays.
 
 The [SwissTable case](../issues/swiss-table-demand-fallback.md) exercises
 three dependencies that were easy to miss in demand order. An upstream
@@ -228,10 +245,17 @@ Boolean lemmas before the loop's branch equations are generated.
 The benchmark rejects a restart of the import graph on either edit.
 All cases use the commit order of a verified snapshot. The
 benchmark counts its entire decode, including replaced records, and
-includes the source hint in module bytes. A smaller edit can therefore
-read more records while writing far fewer bytes. The first SwissTable
-edit must finish without retries. Switching to `push_inv` allows one
-retry with zero conversion queries. Broken proofs must reach the edited
+includes the source hint in module bytes. An ordered edit may decode at
+most the number of items in the primed snapshot, with a separate size
+limit for each case. SwissTable loads 5,854 records including the loop
+tactic and the bit-vector solver. Its limit is 5,900. The first edit
+rechecks only the changed theorem, with zero retries and at most
+192 KiB written. Switching to `push_inv` allows one new dependency, one
+retry with zero conversion queries and at most 512 KiB written. Moving
+an anonymous binding only requires copying a consumer if exact replay
+would select a different position. This matters when two bindings have
+the same hash. In the daemon, that edit may perform at most 450 lookups.
+An unbound proof name must reach the edited
 item with zero retries, kernel checks or declaration writes. Priming
 still builds the initial demand snapshot and is measured separately.
 
