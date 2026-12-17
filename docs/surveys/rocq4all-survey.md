@@ -41,7 +41,7 @@ anyone attacks them.
   but states it nowhere, for Ψ or for K0 (§3.1).
 - **Much of the rest Heather already does**, some of it further than
   Rocq4All: soundness from injectivity without normalisation is *proved* for
-  K0, not assumed; K0.5's theorem starts at the input bytes; the kernel has
+  K0, not assumed; K0.5's theorem starts at the bytes of the certificate; the kernel has
   no inductive declarations, so no guard and no positivity checker, which
   are exactly Rocq4All's open items (§2, §3).
 - **Can it check Heather?** There is a route, through Lean, built as far
@@ -175,16 +175,19 @@ The same four columns, for Heather's four checkers
 | Ψ kernel (`crates/kernel`) | prose: DeLaM ch. 04–06 and the ledger; heather-coq covers part | no | no; tested differentially | no; tested on generated pairs |
 | K0, Rust (`crates/core-kernel`) | `Declarative.lean`, by agreement with its twin | by agreement with its twin | no; `diff = 0` against the Lean twin on every corpus | no |
 | K0, Lean (`k0_lean`) | yes, `Declarative.lean` | yes for the bounded hierarchy (`--max-level 3`, a `ZFSet.{4}` model) | yes, **unconditional** (`checkEnv_sound`): injectivity is proved in a domain model, normalisation is not used | no statement |
-| K0.5 (standalone ELF) | the same, in Heather | inherited | yes, from the bytes of the `.k0` file to `_start`'s exit code, within input-size bounds | no statement |
+| K0.5 (standalone ELF) | the same, transcribed into Heather | none of its own; the level bound is a premise | yes, for the proved program on the `.k0` text path in Heather's machine model; the emitted file is not yet tied to it (`issues/k0-5-file-trust-boundary.md`) | no statement |
 
-Read against Rocq4All's row:
+The maintained form of this table, with the theorem names, is in
+[`../how-heather-earns-trust.md`](../how-heather-earns-trust.md) §2. Read
+against Rocq4All's row:
 
 - **Heather is ahead on soundness for its small kernel.** Rocq4All assumes
   injectivity; K0 proves it, by the route of
   [`definitional-inversion-survey.md`](definitional-inversion-survey.md),
   and so its soundness has no normalisation hypothesis at all. K0.5 also
-  closes the part Rocq4All trusts: there is no extraction step, and the
-  machine code that reads the file is what the theorem is about.
+  goes at the part Rocq4All trusts: there is no extraction step, and the
+  theorem is about the machine code that reads the certificate. What it
+  still leaves open is in `issues/k0-5-file-trust-boundary.md`.
 - **Heather is behind on scope.** K0's theory is a small fixed-former
   calculus; Rocq4All's is the whole of Lean. And the kernel people actually
   run, Ψ, has neither a machine-checked specification nor a soundness proof.
@@ -562,7 +565,9 @@ strength, with what each needs:
 
 1. *"Heather's small kernel is proved sound without assuming normalisation,
    from the bytes of the certificate to the exit code of the binary that
-   checks it."* True today for K0.5 and its corpora. Rocq4All's table is the
+   checks it."* True today of the proved K0.5 program, with the gaps of
+   `issues/k0-5-file-trust-boundary.md` between it and the file on disk.
+   Rocq4All's table is the
    yardstick outsiders will use, so say it in those columns (§2), including
    the empty one: no completeness theorem, consistency within three universe
    levels.
