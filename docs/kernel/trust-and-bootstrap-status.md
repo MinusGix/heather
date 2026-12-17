@@ -33,7 +33,13 @@ Rust `k0_check` and pure kernel-verified Lean 4 `k0_lean` (`FastCheck`) independ
 
 *Previous snapshots:* 2026-12-14 (9 roots, uncached 512 MiB BSS): **9,006/9,006** (`5859d5a4…`, 139.4s Lean); 2026-12-13 (7 roots, 9 obligations): **5,207/5,207** (`4fde8476…`, 36m legacy Lean); 2026-12-12 (7 roots, pre-metatheory reduction): **4,721/4,721** (`35c87663…`).
 
-**State at `505db5463` (2026-12-17).** The figures in this section are the 2026-12-15 snapshot and were not re-run.
+**State at `505db5463` (2026-12-17).** The figures in this section are the 2026-12-15 snapshot. Only the Rust half
+was re-run at this commit: the nine-root export gives **9,525** declarations (0 refused, `95,500,068` bytes,
+SHA-256 `3cc75750bf58644b8d1760970d4422f3092cae3685e149594b27ba918a176036`), and `k0_check --strict --max-level 3`
+verifies **9,525 of 9,525** (0 axioms, 0 skips, 0 rejections). `k0_lean` was not run on this export (no Lean on
+the machine), so `diff = 0` is not re-established for it. The export stopped at a 12 GiB address-space rail and completed under 14 GiB.
+The emitted `./k0_5`, run natively on the same certificate, exits `21` with summary `[8971, 0, 50, 504, 0]`
+(360 s); on a 183-declaration `k0_spec::k0_spec_id_nat_typed` certificate it exits `0` with `[183, 0, 0, 0, 0]`.
 At this commit the in-suite sweeps that replay these corpora in Rust `K0`
 (`crates/core-kernel/tests/{c0,k0_5,k0_alg,bytes_level,library}_sweep.rs`) fail at load, before checking anything:
 their loader refuses `import cycle: ordered_field -> linarith -> ordered_field` (`library_sweep` loses five of
