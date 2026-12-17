@@ -1,0 +1,5 @@
+# Minus chooses the order. New work/*.md notes start in Inbox automatically.
+now = []
+next = []
+parked = []
+done = ["shared-lowering", "owned-generics"]
