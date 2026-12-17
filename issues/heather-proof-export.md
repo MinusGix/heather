@@ -5,7 +5,7 @@ labels: [translation,metatheory,design]
 area: heather-in-lean-coq
 milestone: [export-fragment]
 created: 2026-10-20
-updated: 2026-10-23
+updated: 2026-12-17
 ---
 
 Owns the roadmap's `export-fragment` milestone (`docs/roadmap.md`):
@@ -74,3 +74,4 @@ replacement symbol where the two theories differ. The first round:
   sweep exports 3833 of 3921 bindings; codata's `M` is what is refused
   ([[export-codata-m]]). Lean's kernel accepts all but the 16 `utf8`
   proofs and one eta-long gap.
+- 2026-12-17: The kernel route runs on Lean 4.35 and has a second exit: `prelude/Ndjson.lean` dumps the accepted declarations as lean4export NDJSON for independent kernels (Rocq4All, nanoda, con-leche); `scripts/export-recheck --ndjson`. Survey: docs/surveys/rocq4all-survey.md. Productizing it is [[export-ndjson-third-party-kernels]].
