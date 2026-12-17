@@ -11,12 +11,13 @@ import nat;
 import option;
 import list;
 import bitvec;
-import loop;
 import owned;
 import io;
 import bytes_memory;
 import bytes_level;
 import bytes_level_plan;
+import bytes_level_emission;
+import owned_spill_tests;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import linux_world;
@@ -78,7 +79,20 @@ owned fn echo_once(w: &mut io::World, buf: &mut List<u8>) → u64 {
 
 theorem echo_once_checked(): owned::check_ok(echo_once::schema, echo_once::ir) = True { echo_once::checked }
 theorem echo_once_placed(): owned::place_ok(echo_once::schema, echo_once::ir) = True { echo_once::placed }
-theorem echo_once_lowers(): lowers(echo_once::schema, [echo_once::ir]) = True { refl }
+
+// Share the successful trial as a closed definition so replay computes it once.
+fn echo_once_row() → Routine { first_routine(owned::place_program(echo_once::schema, [echo_once::ir])) }
+theorem echo_once_needs_spill(): register_trials(echo_once_row()) = None { refl }
+fn echo_once_trial() → Option<RoutinePlan> { echo_once_row().plan_with(1, 6, True, True) }
+fn echo_once_plan() → RoutinePlan { echo_once_trial().unwrap_or(RoutinePlan([], [])) }
+theorem echo_once_spills(): echo_once_trial() = Some(echo_once_plan()) { refl }
+theorem echo_once_emits(): Program([echo_once_row()]).lower(placed_parts([echo_once_plan()], [], 0)).is_some() = True { refl }
+
+theorem echo_once_lowers(): lowers(echo_once::schema, [echo_once::ir]) = True {
+    let r = echo_once_row();
+    spill_lowered(owned::place_program(echo_once::schema, [echo_once::ir]), r, echo_once_plan(), refl, refl,
+        spill_chosen(r, echo_once_plan(), refl, refl, echo_once_needs_spill(), echo_once_spills()), echo_once_emits())
+}
 // The first chunk only (one read), cut to nothing past the buffer's length.
 theorem echo_once_runs(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(8)], [zeros(8)], piped())
     = Some(Ended(0, [b(104), b(105)])) { refl }
