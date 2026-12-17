@@ -140,6 +140,8 @@ impl ProofPrefix {
         let target = id.module_idx;
         let prep = &self.prepared;
         if !self.same_plan(initial, target, &prep.files[target]) { return None; }
+        // An isolated proof edit bypasses the module pass on a reused worker.
+        crate::counterexample::reset_budget();
         let mut elab = initial.fork_over(&self.state.world);
         elab.set_theorem_workers(1);
         elab.set_kernel_workers(1);

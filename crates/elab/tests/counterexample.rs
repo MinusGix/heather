@@ -127,6 +127,49 @@ fn budget_is_local_to_a_module_pass() {
     assert_eq!(heather_elab::counterexample::searches(), before + 257);
 }
 
+#[test]
+fn isolated_proof_edits_get_independent_counterexample_budgets() {
+    use heather_elab::decl_record::{DeclRecord, DeclReplayProvider, ProofPrefix};
+    use heather_elab::LintProfile::Default;
+    use std::collections::BTreeMap;
+
+    // Check the same two declarations over one immutable base. Replay
+    // only the first, so the second can be edited in isolation.
+    struct Replay(Vec<DeclRecord>, Option<ProofPrefix>);
+    impl DeclReplayProvider for Replay {
+        fn lookup(&mut self, _: &Elaborator, _: &str, _: &str)
+            -> Option<(&DeclRecord, BTreeMap<usize, usize>)> { None }
+        fn proof_edit(&self) -> Option<(&[DeclRecord], usize, isize)> { Some((&self.0, 1, 0)) }
+        fn proof_prefix(&mut self) -> Option<&mut Option<ProofPrefix>> { Some(&mut self.1) }
+        fn lookup_ordered(&mut self, _: &Elaborator, i: usize)
+            -> Option<(&DeclRecord, BTreeMap<usize, usize>)> {
+            assert_eq!(i, 0);
+            let r = &self.0[i];
+            Some((r, r.dep_positions.iter().map(|&a| (a, a)).collect()))
+        }
+    }
+
+    let initial = elaborator();
+    let original = "import omega;\ntheorem needs(n: Nat, h: n = 1): 7 = 7 { refl }\n\
+        theorem chosen(n: Nat): 7 = 7 { needs(1, refl) }";
+    let first = initial.fork().elab_modules_on_demand(
+        &[("m", original, Default)], &[0], None, true,
+    ).unwrap();
+    let mut replay = Replay(first.records, None);
+    let edited = original.replace("needs(1, refl)", "needs( 1,refl)");
+    let checked = initial.fork().elab_modules_on_demand(
+        &[("m", &edited, Default)], &[0], Some(&mut replay), true,
+    ).unwrap();
+    let mut prefix = replay.1.unwrap();
+    let broken = original.replace("needs(1, refl)", "needs(n, omega)");
+    for attempt in 1..=257 {
+        let result = prefix.recheck_opaque(&initial, &[("m", &broken, Default)], 0, &checked.records[1])
+            .expect("an edit with no new demands");
+        let error = message(result.err().expect("incorrect proof"));
+        assert!(error.contains("counterexample: n = 0"), "edit {attempt}: {error}");
+    }
+}
+
 /// The motivating failure: `l < na + nd` from `l <= na + nd`.
 fn missing_nat_bound() {
     expect_counterexample(
