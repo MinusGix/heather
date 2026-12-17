@@ -355,11 +355,24 @@ test("the sampler keeps each process below a root by its own CPU, not its childr
 
 test("a target's spawned child is sampled as a process of its own", { skip: process.platform !== "linux" }, async () => {
   const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
-  // Stay alive for several sampling periods after doing the work. Under
-  // compiler load the last /proc scan can miss the end of the CPU burst.
-  const busy = "while (process.cpuUsage().user < 1200000) { for (let i = 0; i < 100000; i++) {} } setTimeout(() => {}, 500)";
+  // A fixed CPU burst can finish between two /proc scans under load.
+  // Keep working until the sampler observes the child. The runner's
+  // ten-second wall limit still fails the test if sampling breaks.
+  const dir = mkdtempSync(join(tmpdir(), "heather-sampled-"));
+  const ack = join(dir, "sampled");
+  const busy = "const fs = require('node:fs'); while (process.cpuUsage().user < 800000 || !fs.existsSync(process.argv[1])) { for (let i = 0; i < 100000; i++) {} }";
+  class AcknowledgingSampler extends ProcessSampler {
+    sample() {
+      super.sample();
+      for (const { seen } of this.roots.values()) {
+        for (const p of seen.values()) {
+          if (!p.root && p.command.includes("process.cpuUsage") && p.cpu >= 0.8) writeFileSync(ack, "");
+        }
+      }
+    }
+  }
   const targets = [{ label: "spawns.rs", name: "spawns", executable: "bash", args: ["-c",
-    '"$2" -e "$3" && printf "%s\\n" "$1"', "spawns", summary, process.execPath, busy] }];
+    '"$2" -e "$3" "$4" && printf "%s\n" "$1"', "spawns", summary, process.execPath, busy, ack] }];
   const write = process.stdout.write;
   let runs;
   try {
@@ -367,9 +380,10 @@ test("a target's spawned child is sampled as a process of its own", { skip: proc
     process.stdout.write = function(chunk, ...args) {
       return /^\[(start|done )/.test(chunk.toString()) ? true : write.call(this, chunk, ...args);
     };
-    runs = await runTargets(targets, 1, [], true, {}, null, 10, new ProcessSampler({ intervalMs: 100 }));
+    runs = await runTargets(targets, 1, [], true, {}, null, 10, new AcknowledgingSampler({ intervalMs: 100 }));
   } finally {
     process.stdout.write = write;
+    rmSync(dir, { recursive: true, force: true });
   }
   const [run] = runs;
   assert.match(run.output, /test result: ok/);
