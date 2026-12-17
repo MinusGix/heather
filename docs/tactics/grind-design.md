@@ -1538,8 +1538,15 @@ can join even if the outer case must keep both branches.
 When the alternatives differ, replay discards lemmas that require
 an unselected occurrence unless another lemma can derive it. Both
 schedulers test for producers in the parent state, so pruning a producer
-does not cause further pruning during the same split. If a leaf
-immediately closes its branch, only the closing certificate is needed.
+does not cause further pruning during the same split. The
+[indexed replay proof](../../lib/std/tactic/cdcl_index_exclude.hthr)
+shows that any sequence of supplies and exclusions yields the same
+live lemmas in the same order as the scan. Horn derivations survive
+when supplies come from the available facts and exclusions avoid them.
+The theorem leaves score and ready-rule selection to separate checks.
+
+If a leaf immediately closes its branch, replay needs only the closing
+certificate.
 Replay looks for derived equalities present in the remaining DAGs
 on **both** sides. It tries to reconstruct each one from the
 proofs already available **before** the split. Both branches can use

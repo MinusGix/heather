@@ -739,14 +739,39 @@ favor scanning small problems. Both paths share the input and the
 initial support calculation. That accounts for most of the improvement
 on the current examples.
 
+## Milestone 16 · Ordered rule preservation through indexed updates
+
+[The representation proof](../../lib/std/tactic/cdcl_index_sound.hthr)
+relates an index to a list of certificate slots. It distinguishes an
+out-of-bounds id from a retired rule. For each live rule the producer
+bucket identifies its head and the waiting buckets identify exactly its
+missing premises. Retired rules may leave stale ids. The [array
+traversal theorem](../../lib/std/data/array_dense.hthr) connects pointwise
+reads to the list that replay actually passes to DAG sharing.
+
+Supplying a premise preserves this relation, even if a bucket visits
+one row repeatedly. [Sibling exclusion](../../lib/std/tactic/cdcl_index_exclude.hthr)
+queries the original snapshot for producers throughout a split. If a
+rule deriving 3 requires 4, excluding 4 and 3 together can remove that
+producer while retaining a rule waiting on 3. Excluding 3 again in the
+new snapshot can then remove the waiter.
+
+`cg_index_agrees` gives equality of the ordered live rule lists after
+any sequence of supplies and exclusions, including repeated operations.
+`cg_agenda_preserves` carries a height-bounded Horn derivation through
+the production scheduler's updates when every supplied id is a seed
+and each excluded tree avoids those seeds. The list equality itself
+needs no assumptions about availability.
+
 ## Next milestones
 
-### 16 · Prove replay index updates agree with the list model
+### 17 · Prove the scheduler's choices agree
 
-Relate the live rows in certificate order to the remaining list.
-Show that supply and sibling exclusion preserve the relation, then
-prove the incremental scores and tie breaks select the same cases.
-This would carry the Horn preservation theorems through indexed replay.
+Prove that ready ids and the closing-leaf shortcut select the first
+eligible rule in certificate order. Relate the incremental fork scores
+to the scan for disjoint leaf occurrences and duplicate-free supports.
+These choices still have differential tests. Equality of the updated
+rule lists alone does not establish equality of the cached scores.
 
 ## Specialization and cost
 

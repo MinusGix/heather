@@ -9,6 +9,8 @@ import nat_map;
 import tactic;
 import cc_dag;
 import cdcl_grind;
+import cdcl_index_sound;
+import cdcl_index_exclude;
 
 fn rule(i: Nat, missing: List<Nat>, closes: Bool) → CGLemma {
     CGLemma(i, CCDag([]), missing, closes)
@@ -79,3 +81,28 @@ fn use_index(cases, count: Nat) → Bool {
 theorem narrow(): use_index(7, 12) = False { refl }
 theorem sparse(): use_index(8, 11) = False { refl }
 theorem wide(): use_index(8, 12) = True { refl }
+
+// The first exclusion sees a producer for 3, although it also retires
+// that producer. A later exclusion sees the new snapshot. Supplying 4
+// in between cannot wake a retired row.
+fn repeated() → List<CGUpdate> {
+    [CGExclude(CGFork(1, CGLeaf(4), CGLeaf(3))), CGSupply(4), CGExclude(CGLeaf(3))]
+}
+
+theorem later_snapshot(): repeated().foldl(cg_update, CGIndexed(cascade())).live() = [] { refl }
+
+// Duplicated occurrences and duplicate rows exercise both the idempotent
+// bucket pass and the order of the surviving certificates.
+fn duplicates() → List<CGLemma> {
+    [rule(0, [2, 2, 4], True), rule(3, [4], False), rule(0, [2, 2, 4], True)]
+}
+
+theorem duplicate_support(): CGIndex::build(duplicates(), todo()).supply(2).live() =
+    [rule(0, [4], True), rule(3, [4], False), rule(0, [4], True)] { refl }
+
+theorem replay_suffix(us: List<CGUpdate>):
+    us.foldl(cg_update, CGIndexed(start().supply(4))).live() =
+        us.foldl(cg_update, CGScan(cg_supply(rules(), 4))).live() {
+    cg_updates_agree(us, CGIndexed(start().supply(4)), cg_supply(rules(), 4),
+        cg_rep_supply(start(), rules(), cg_rep_build(rules(), todo()), 4))
+}
