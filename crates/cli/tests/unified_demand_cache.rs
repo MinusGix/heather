@@ -1157,6 +1157,55 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+// Demand enough of the cyclic import to get a full ordered snapshot
+// instead of just the per-module patch for a tiny dependency.
+fn proof_import(root: &Path) -> String {
+    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n");
+    for i in 1..10 {
+        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
+    }
+    std::fs::write(root.join("base.hthr"), &base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    base
+}
+
+#[test]
+fn proof_edits_replay_builtin_registrations_but_cannot_hide_a_cycle() {
+    let root = scratch_dir("proof-registration");
+    let cache = root.join("cache");
+    proof_import(&root);
+    let mut src = String::from("import base;\nrecord Fact { n: Nat, proof: n = 7 }\n");
+    for i in 0..22 {
+        src.push_str(&format!("theorem before{i}(): f9() = 7 {{ refl }}\n"));
+    }
+    src.push_str("theorem good(): f9() = 7 { refl }\n\
+        register def entry: Fact = Fact(f9(), good());\n\
+        theorem use_entry(): f9() = 7 { entry.proof }\n");
+    let check = |body: &str| {
+        std::fs::write(root.join("client.hthr"), src.replace("good(): f9() = 7 { refl }",
+            &format!("good(): f9() = 7 {{ {body} }}"))).unwrap();
+        run_check(&root, &cache, &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr")
+    };
+    // Prime both the import closure and the ordered demand snapshot.
+    for body in ["refl", "refl", "before0()", "before1()"] {
+        let out = check(body);
+        assert!(out.status.success(), "{out:?}");
+        if body != "refl" {
+            let log = std::fs::read_to_string(root.join("proof.tsv")).unwrap();
+            assert_eq!(fresh_items(&log, "client"), ["good"]);
+        }
+    }
+    // The registration depends on good. It may only replay after good
+    // commits, even though its reference to the proof can be erased.
+    let cycle = check("entry.proof");
+    assert_eq!(cycle.status.code(), Some(1), "{cycle:?}");
+    assert!(String::from_utf8_lossy(&cycle.stderr).contains("cyclic dependency"), "{cycle:?}");
+    let undo = check("before0()");
+    assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
+        .contains("1 semantic module replayed"), "{undo:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[cfg(unix)]
 #[test]
 fn resident_proof_edits_resume_only_the_verified_prefix() {
@@ -1164,12 +1213,7 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
     let sock = root.join("d.sock");
     let cache = root.join("cache");
     let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
-    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n");
-    for i in 1..10 {
-        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
-    }
-    std::fs::write(root.join("base.hthr"), &base).unwrap();
-    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    let base = proof_import(&root);
     let mut client = String::from("import base;\n");
     for i in 0..20 {
         client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));

@@ -39,6 +39,9 @@ enum Attempt {
     Edited,
     Hint(usize),
     Ordered(usize),
+    // A required target item after the edit. Try ordered replay only
+    // for the built-in value form, then run normally on a miss.
+    Registration(usize),
 }
 
 /// Map historical commits back to current items. Multiple lowered items
@@ -80,13 +83,17 @@ fn proof_schedule(
         };
         let attempt = if ordinal == changed {
             Attempt::Edited
-        } else if ordinal > changed && m == target && matches!(files[m].items[i],
-            Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_))
-        {
-            // These are required roots. Run them normally after the edit,
-            // then resume the saved order. In particular, a register def
-            // should not discard the entire remaining proof schedule.
-            Attempt::Demand
+        } else if ordinal > changed && m == target {
+            // Rerun order-sensitive roots without discarding the remaining
+            // schedule. A generator can emit a registration too. Check the
+            // actual dispatch in this module's scope before replay.
+            match &files[m].items[i] {
+                Item::Prefixed(_) if matches!(rec.events.last(), Some(crate::module_delta::DeltaEvent::Registered { .. })) =>
+                    Attempt::Registration(ordinal),
+                Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_) =>
+                    Attempt::Demand,
+                _ => Attempt::Ordered(ordinal),
+            }
         } else {
             Attempt::Ordered(ordinal)
         };
@@ -2344,9 +2351,14 @@ impl ModulePassMut<'_> {
                 match attempt {
                     // A generator is safe only in the uninterrupted prefix
                     // before the changed proof, with every prior commit intact.
-                    Attempt::Ordered(n) => {
+                    Attempt::Ordered(n) | Attempt::Registration(n) => {
                         let (records, changed, _) = prov.proof_edit()?;
-                        if (generator || matches!(item, Item::UseInstance(_)))
+                        if matches!(attempt, Attempt::Registration(_)) {
+                            let Item::Prefixed(p) = item else { return None };
+                            if !crate::registered::Registered(self).builtin_prefix(&p.generator) {
+                                return None;
+                            }
+                        } else if (generator || matches!(item, Item::UseInstance(_)))
                             && (n >= changed || recorded_decls.len() != n)
                         {
                             return None;
@@ -2426,7 +2438,7 @@ impl ModulePassMut<'_> {
                             replayed_warns,
                         );
                         record.replayed = true;
-                        if let Attempt::Ordered(n) = attempt {
+                        if let Attempt::Ordered(n) | Attempt::Registration(n) = attempt {
                             record.replay_ordinal = Some(n);
                         }
                         recorded_decls.push(record);
@@ -2462,7 +2474,7 @@ impl ModulePassMut<'_> {
             // or manufacture a cycle. Bound speculative recursion and try
             // at most once between real demands, even on a partial miss.
             let hint_depth = match attempt {
-                Attempt::Demand | Attempt::Edited => 0,
+                Attempt::Demand | Attempt::Edited | Attempt::Registration(_) => 0,
                 Attempt::Hint(depth) => depth,
                 Attempt::Ordered(_) => {
                     demand_ctx.pop_active(&members, ItemStatus::Unvisited);

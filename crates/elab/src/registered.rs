@@ -92,6 +92,13 @@ impl Elaborator {
 }
 
 impl Registered<'_> {
+    /// `register def` uses the ordinary value elaborator unless a generator
+    /// of that name is in scope. A call as the prefix is always a generator.
+    pub(crate) fn builtin_prefix(&self, generator: &Expr) -> bool {
+        matches!(&generator.kind, ExprKind::Var(n) if n == "register")
+            && !matches!(self.resolve_name("register"), crate::NameRes::Found(_))
+    }
+
     /// Rewrite name queries, registration queries and tactic quotations
     /// at the use site. Ordinary local and global bindings take priority.
     pub(crate) fn registry_rewrite(&self, cx: &Cx, e: &Expr) -> R<Option<Expr>> {

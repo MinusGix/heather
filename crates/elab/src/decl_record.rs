@@ -478,6 +478,12 @@ impl Elaborator {
         }
         for &ident in &idents {
             put_str(&mut out, ident);
+            // A generated name can shadow the built-in after the static
+            // index was built. A generator may itself emit a registration,
+            // so its event alone cannot establish how the prefix resolved.
+            if ident == "register" {
+                out.push(u8::from(matches!(self.resolve_name(ident), crate::NameRes::Found(_))));
+            }
             let candidates = external.map(|s| self.names.external_candidates(ident, s, &demand.index))
                 .unwrap_or_default();
             out.extend_from_slice(&(candidates.len() as u32).to_le_bytes());

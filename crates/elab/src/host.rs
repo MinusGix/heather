@@ -7166,15 +7166,10 @@ impl HostMut<'_> {
     pub(crate) fn elab_prefixed(&mut self, p: &heather_syntax::ast::PrefixedItem) -> R<()> {
         use heather_syntax::ast::{Block, ExprKind, Stmt, TyKind};
         let d = &p.decl;
-        let prefix = prefix_name(&p.generator);
-        // `register def x: T = e;`: the built-in prefix, unless a generator of
-        // that name is in scope (docs/metaprogramming/registered-values-design.md).
-        if prefix == "register"
-            && matches!(p.generator.kind, ExprKind::Var(_))
-            && !matches!(self.resolve_name(&prefix), crate::NameRes::Found(_))
-        {
+        if crate::registered::Registered(self).builtin_prefix(&p.generator) {
             return self.elab_registered_def(d);
         }
+        let prefix = prefix_name(&p.generator);
         let form = if d.value { "def" } else if d.kind == heather_syntax::ast::DeclKind::Theorem { "theorem" } else { "fn" };
         let label = format!("{prefix} {form} {}", d.name);
         if !matches!(self.resolve_name(&prefix), crate::NameRes::Found(_)) {
