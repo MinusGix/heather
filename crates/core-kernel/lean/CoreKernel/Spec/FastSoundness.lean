@@ -2558,6 +2558,7 @@ private theorem step_isDefEqTyInnerFast {env0 : Env} (M : TypingModel env0) {env
 
 -- ---- Clause 3: isDefEqFast ----
 
+set_option maxHeartbeats 800000 in
 private theorem step_isDefEqFast {env0 : Env} (M : TypingModel env0) {env : FastEnv} {a0 : Arena}
     {fuel' : Nat} (ih : ∀ m < fuel' + 1, FastSoundAt M env a0 m) :
     ∀ ctx cm st a b ty eq st' (rem : FuelRem (fuel' + 1)),

@@ -4,9 +4,11 @@ import CoreKernel.Ctx
 import CoreKernel.Fuel
 import CoreKernel.Reduce
 import CoreKernel.Check
+import CoreKernel.WireLex
 import CoreKernel.Wire
 import CoreKernel.Parallel
 import CoreKernel.FastArena
+import CoreKernel.FastWire
 import CoreKernel.FastSubst
 import CoreKernel.FastReduce
 import CoreKernel.FastCheck
@@ -27,3 +29,4 @@ import CoreKernel.Spec.CheckConsistency
 import CoreKernel.Spec.FastSubst
 import CoreKernel.Spec.FastReduce
 import CoreKernel.Spec.FastSoundness
+import CoreKernel.Spec.AxiomGuard

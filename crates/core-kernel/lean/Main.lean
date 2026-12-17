@@ -8,11 +8,29 @@ import Std.Data.HashMap
 Standalone Lean 4 `K0` CLI (`k0_lean`), mirroring Rust's `k0-check`.
 
 Usage:
-  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--progress] [--print-slow N] [--print-verified] [--legacy] <file.k0>
+  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--lenient] [--parallel] [--jobs N]
+          [--progress] [--print-slow N] [--print-verified] [--verdicts] [--legacy] <file.k0>
 
-Defaults to the arena-backed DAG + memoized `FastCheck` checker (`checkEnvFast` /
-`checkEnvFastParallel`), with `--legacy` selecting the original tree-based `Check.lean`
-checker for differential regression checks.
+Exit status 0 means every declaration in the file was verified: none rejected,
+none skipped for fuel or for a skipped dependency, and none admitted without a
+body unless `--allow-axioms` was given. A file with no declarations is an
+error. `--lenient` restores the older rule, under which only a rejection fails
+the run; `--strict` is accepted and changes nothing. Exit status 1: a
+declaration was not verified. 2: the file or the command line was not
+understood. `k0-check` follows the same rules.
+
+`--verdicts` prints one `verdict\t<index>\t<class>\t<name>` line per
+declaration, as `k0-check --verdicts` does.
+
+What is proved and what is not. Without `--parallel`, `--progress` or
+`--print-slow`, the statuses come from one call of `checkEnvFast`, the function
+`checkEnvFast_sound` and `checkEnvFast_le3_consistent` are about (the latter
+only with `--max-level 3` and without `--allow-axioms`). `--parallel` runs the
+worker pool below instead: it calls the proved per-declaration function
+`checkDeclStatusFast` and joins the answers the way `checkEnvFast_of_all_verified`
+justifies, but the pool and the join are IO code that no theorem covers. The
+decoders (`FastWire.lean`, `Wire.lean`) and this file's argument handling are
+unproved as well. `--legacy` selects the tree-based `Check.lean` checker.
 -/
 
 open CoreKernel
@@ -136,6 +154,39 @@ private def fastDeclSizeCapped (base : BaseArena) (cap : Nat) (d : FastDecl) : N
     | none => r1
     | some body => baseNodeSizeCapped base body r1
   cap - r2
+
+/-- For each base node, one more than the largest declaration index a `const`
+    under it names (`0` if it names none). Children precede their parents in a
+    decoded arena, so one pass in index order is enough. -/
+private def constBounds (base : BaseArena) : Array Nat := Id.run do
+  let mut out : Array Nat := Array.mkEmpty base.nodes.size
+  for n in base.nodes do
+    let mut b : Nat := if n.tag == tagConst then n.aux.toNat + 1 else 0
+    let ar := tagArity n.tag
+    if ar > 0 then b := max b (out.getD n.c0.toNat 0)
+    if ar > 1 then b := max b (out.getD n.c1.toNat 0)
+    if ar > 2 then b := max b (out.getD n.c2.toNat 0)
+    if ar > 3 then b := max b (out.getD n.c3.toNat 0)
+    out := out.push b
+  return out
+
+/-- Whether every declaration refers only to declarations before it.
+
+    The worker pool checks declaration `i` against all of `0..i` taken as
+    accepted. A declaration that names itself or a later one is never admitted
+    by the serial checker, but taken as accepted it unfolds to itself without
+    end in the worker of anything that uses it, and the worker dies of stack
+    overflow instead of answering. Such a file is checked serially. -/
+private def refsPointBackward (base : BaseArena) (decls : Array FastDecl) : Bool := Id.run do
+  let bounds := constBounds base
+  for h : i in [:decls.size] do
+    let d := decls[i]
+    let bodyBound := match d.body with
+      | some b => bounds.getD b.toNat 0
+      | none => 0
+    if max (bounds.getD d.ty.toNat 0) bodyBound > i then
+      return false
+  return true
 
 /-- Build a tail-latency-free work-stealing schedule:
     1. Heavy-DAG declarations (`size ≥ 128`) first, descending by `(size, idx)` so
@@ -496,8 +547,9 @@ def main (args : List String) : IO UInt32 := do
   let mut jobs : Nat := 4
   let mut progress : Bool := false
   let mut printSlow : Nat := 0
-  let mut strict : Bool := false
+  let mut lenient : Bool := false
   let mut printVerified : Bool := false
+  let mut verdicts : Bool := false
   let mut legacy : Bool := false
   let mut path : Option String := none
 
@@ -535,7 +587,11 @@ def main (args : List String) : IO UInt32 := do
       printSlow := n
       rest := tl
     | "--strict" :: tl =>
-      strict := true; rest := tl
+      rest := tl
+    | "--lenient" :: tl =>
+      lenient := true; rest := tl
+    | "--verdicts" :: tl =>
+      verdicts := true; rest := tl
     | "--print-verified" :: tl =>
       printVerified := true; rest := tl
     | "--legacy" :: tl =>
@@ -543,7 +599,7 @@ def main (args : List String) : IO UInt32 := do
     | "--fast" :: tl =>
       legacy := false; rest := tl
     | "-h" :: _ | "--help" :: _ =>
-      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--jobs N] [--progress] [--print-slow N] [--print-verified] [--legacy] <file.k0>"
+      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--lenient] [--parallel] [--jobs N] [--progress] [--print-slow N] [--print-verified] [--verdicts] [--legacy] <file.k0>\n\nexit 0: every declaration verified (with --allow-axioms, bodyless ones are admitted);\nexit 1: a declaration was rejected or skipped; exit 2: unreadable input.\n--lenient: only a rejection fails the run."
       return 0
     | arg :: tl =>
       if arg.startsWith "-" then
@@ -556,7 +612,9 @@ def main (args : List String) : IO UInt32 := do
 
   let some filePath := path
     | IO.eprintln "k0_lean: missing <file.k0> argument"; return 2
-  let input ← IO.FS.readFile filePath
+  let input ← match (← (IO.FS.readFile filePath).toBaseIO) with
+    | .ok text => pure text
+    | .error err => IO.eprintln s!"k0_lean: read `{filePath}`: {err}"; return 2
   let cfg : CheckConfig := { fuelPerDecl := fuel, allowAxioms, maxLevel }
 
   let (names, statuses, timings) ←
@@ -578,14 +636,21 @@ def main (args : List String) : IO UInt32 := do
       let (base, decls) ← match decodeWireFast input with
         | .ok res => pure res
         | .error err => IO.eprintln s!"k0_lean: decode `{filePath}`: {err}"; return 2
+      let poolSafe := !parallel || refsPointBackward base decls
+      if !poolSafe then
+        IO.eprintln "k0_lean: a declaration refers to itself or to a later one; checking serially"
       let (report, timings) ←
-        if parallel then
+        if parallel && poolSafe then
           runFastParallelIO base decls cfg progress printSlow jobs
         else if progress || printSlow > 0 then
           runFastSerialIO base decls cfg progress printSlow
         else
           pure (checkEnvFast base decls cfg, #[])
       pure (decls.map (·.name), report.statuses, timings)
+
+  if statuses.isEmpty then
+    IO.eprintln s!"k0_lean: `{filePath}` declares nothing; an empty certificate verifies nothing"
+    return 2
 
   if printSlow > 0 then
     let sorted := timings.qsort (fun a b =>
@@ -603,6 +668,14 @@ def main (args : List String) : IO UInt32 := do
   let mut rejected : Nat := 0
 
   for h : i in [:statuses.size] do
+    if verdicts then
+      let cls := match statuses[i] with
+        | .verified => "verified"
+        | .axiom_ => "axiom"
+        | .skippedFuel => "skipped-fuel"
+        | .skippedDependsOn _ => "skipped-dep"
+        | .rejected _ => "rejected"
+      IO.println s!"verdict\t{i}\t{cls}\t{names[i]!}"
     match statuses[i] with
     | .verified =>
       verified := verified + 1
@@ -620,5 +693,7 @@ def main (args : List String) : IO UInt32 := do
 
   IO.println s!"k0_lean {filePath}: {statuses.size} decls, {verified} verified, {axioms} axioms, {skippedFuel} skipped-fuel, {skippedDep} skipped-dep, {rejected} rejected"
 
-  let ok := if strict then verified == statuses.size else rejected == 0
+  -- `axiom_` is reported only when `--allow-axioms` admitted it; without the
+  -- flag a bodyless declaration is a rejection.
+  let ok := if lenient then rejected == 0 else verified + axioms == statuses.size
   return if ok then 0 else 1

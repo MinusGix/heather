@@ -1,8 +1,12 @@
 import CoreKernel.Expr
+import CoreKernel.WireLex
+import Std.Data.HashSet
 
 /-!
-Line-oriented `.k0` DAG decoder (Lean 4 twin of `crates/core-kernel/src/wire.rs`).
-Reads the exact same `.k0` files produced by Rust `wire::encode`.
+Line-oriented `.k0` DAG decoder (Lean 4 twin of `crates/core-kernel/src/wire.rs`),
+for the tree-based checker behind `--legacy`. It reads the files Rust's
+`wire::encode` writes, with the lexical rules of `WireLex.lean`. No theorem
+covers it.
 -/
 
 namespace CoreKernel
@@ -11,13 +15,13 @@ def maxWireDepth : Nat := 2048
 
 private def parseU32 (toks : Array String) (i lineNo : Nat) : Except String UInt32 := do
   let some s := toks[i]? | throw s!"line {lineNo}: missing u32"
-  let some n := s.toNat? | throw s!"line {lineNo}: invalid u32 `{s}`"
+  let some n := wireNat? s | throw s!"line {lineNo}: invalid u32 `{s}`"
   if n >= UInt32.size then throw s!"line {lineNo}: u32 out of range `{s}`"
   return n.toUInt32
 
 private def parseU64 (toks : Array String) (i lineNo : Nat) : Except String UInt64 := do
   let some s := toks[i]? | throw s!"line {lineNo}: missing u64"
-  let some n := s.toNat? | throw s!"line {lineNo}: invalid u64 `{s}`"
+  let some n := wireNat? s | throw s!"line {lineNo}: invalid u64 `{s}`"
   if n >= UInt64.size then throw s!"line {lineNo}: u64 out of range `{s}`"
   return n.toUInt64
 
@@ -30,33 +34,29 @@ private def parseNode (toks : Array String) (i lineNo : Nat)
   else
     throw s!"line {lineNo}: node index {idx} out of range (have {nodes.size})"
 
-private def trimStr (s : String) : String :=
-  s.trimAscii.toString
-
-private def splitWs (s : String) : Array String :=
-  (s.splitToList (·.isWhitespace) |>.filter (!·.isEmpty)).toArray
-
 /-- Decode a `.k0` DAG document into declarations, enforcing `maxWireDepth`. -/
 def decodeWire (input : String) : Except String (Array Decl) := do
   let lines := input.splitOn "\n"
   match lines with
   | [] => throw "expected header `k0 1`"
   | header :: rest =>
-    if trimStr header != "k0 1" then
-      throw s!"expected header `k0 1`, got `{trimStr header}`"
+    if wireTokens? header != some #["k0", "1"] then
+      throw "expected header `k0 1`"
     let mut nodes : Array Expr := #[]
     let mut depths : Array Nat := #[]
     let mut decls : Array Decl := #[]
+    let mut names : Std.HashSet String := {}
     let mut lineNo : Nat := 1
     for raw in rest do
       lineNo := lineNo + 1
-      let line := trimStr raw
-      if line.isEmpty || line.startsWith "#" then
+      let some toks := wireTokens? raw
+        | throw s!"line {lineNo}: carriage return inside a line"
+      if toks.isEmpty || toks[0]!.startsWith "#" then
         continue
-      let toks := splitWs line
       match toks[0]? with
       | some "n" =>
         let some tag := toks[1]? | throw s!"line {lineNo}: missing node tag"
+        wireCheckNodeLine toks tag lineNo
         let (node, depth) ← match tag with
           | "var" => pure (.var (← parseU32 toks 2 lineNo).toNat, 1)
           | "const" => pure (.const (← parseU32 toks 2 lineNo), 1)
@@ -217,6 +217,11 @@ def decodeWire (input : String) : Except String (Array Decl) := do
           else do
             let (b, _) ← parseNode toks 3 lineNo nodes depths
             pure (some b)
+        if toks.size > 4 then
+          throw s!"line {lineNo}: unexpected token after the declaration's body"
+        if names.contains name then
+          throw s!"line {lineNo}: duplicate declaration name `{name}`"
+        names := names.insert name
         decls := decls.push { name, ty, body }
       | some other => throw s!"line {lineNo}: expected `n` or `d`, got `{other}`"
       | none => continue
