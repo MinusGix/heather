@@ -22,6 +22,10 @@ there: `crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`,
   while implementing, fix it directly (with a test if appropriate) and track
   what you changed, rather than building a fragile workaround to stay strictly
   inside an initial plan.
+- **Keep the outcome in view.** When picking work, read `scripts/issue queue`
+  and `scripts/issue resume <id>`. Before pursuing another special case, try
+  the real caller and look for a shared solution. Record what works and what
+  remains in the [handoff](work/README.md). Minus sets the order.
 - **Be willing to file issues (`scripts/issue`).** When you hit a language
   wart, missing tactic capability, confusing diagnostic, or perf trap that
   forces a workaround, file (or update) an issue so it gets fixed at the root
@@ -175,7 +179,7 @@ Useful mechanics:
 | Working on… | Start here |
 |---|---|
 | **Writing Heather proofs** | `docs/proof-guide.md` (tactics & syntax toolbox), `docs/proof-patterns.md` (cost heuristics & current workarounds), `docs/library/program-and-proof-style.md` (style) |
-| **Choosing work / priorities** | `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
+| **Choosing work / priorities** | `scripts/issue queue`, `work/README.md`, `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
 | **Native / `runtime fn` / `Compile` / `datarepr`** | `docs/compilation-vision.md` |
 | **Elaborator schemas / lowerings / generated terms** | `docs/testing-generated-terms.md` (vary literal vs. neutral scrutinee, open type, checking position, negative control) |
 | **Type theory & kernel** | `docs/delam/README.md` (ch. 04–06 are target; 01–03 are warm-up), `crates/kernel/DESIGN.md` |

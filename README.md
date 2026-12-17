@@ -295,7 +295,8 @@ The first check of a file checks the library modules it imports, which takes a f
 - `lib/lang/`: ownership (`owned fn`) and Heather's self-hosted lexer.
 - `crates/`: `kernel` (`Ψ`), `core-kernel` (`K0` Rust + `lean/` Lean 4 twin & metatheory), `elab`, `syntax`, `cli` (`heather`), `linked` (compiled Heather linked into Rust), `lsp`, `cache`.
 - `examples/`: checked examples (`owned-native/`, `readme/`, `sort/`, `x86-native/`, `binary-search/`, `utf8/`).
-- `issues/`: repo-local issue tracker (`scripts/issue`).
+- [Core queue](work/README.md) and `issues/` track current outcomes and individual tasks.
+  Run `scripts/issue serve --port 8766` for the [local viewer](http://127.0.0.1:8766/).
 - `vendor/`: third-party material under its own licences (`THIRD-PARTY-NOTICES.md`).
 
 ## Licence

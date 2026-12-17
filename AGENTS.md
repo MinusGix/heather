@@ -11,6 +11,13 @@ For this Heather checkout, you have standing permission to commit your
 verified work locally without asking first. Keep commits focused and leave
 unrelated changes alone. Ask before pushing unless the user requested it.
 
+When choosing work, run `scripts/issue queue`. Resume a named workstream
+with `scripts/issue resume <id>`. Follow [the policy on practical use](docs/agent-policy.md#keeping-a-round-connected-to-use)
+and [work/README.md](work/README.md). Keep the freedom to make small
+improvements. Before chasing more special cases, exercise a real caller
+and consider the shared rule. At handoff, record evidence, remaining
+limitations and the next useful step. Minus owns priority changes.
+
 Repository working notes live in `CLAUDE.md` (separating hard safety rails from
 working defaults), with area notes beside the crates they cover
 (`crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`, `crates/linked/CLAUDE.md`,
