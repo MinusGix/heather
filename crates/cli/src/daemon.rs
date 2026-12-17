@@ -3306,27 +3306,17 @@ impl<T> HeavyQueue<T> {
     }
 }
 
-/// Dynamic cap on concurrent heavy native jobs inside the resident daemon:
-/// on small hosts (`soft_rss_bytes <= 5 GiB`), cap to at most 2 concurrent
-/// cold native certifications (never 3, which stacks ~9-10 GiB RSS and hits the
-/// 18 GiB address-space rail) and drop to 1 once RSS passes 75% of soft RSS;
-/// on larger hosts, run up to `max_workers` and drop to 1 once RSS >= soft RSS.
-/// Lightweight `REQ_CHECK` jobs and `fast_pool` vouched hits are unaffected.
+/// A cold native certificate can allocate several GiB after admission.
+/// On compact hosts two requests can both start below the RSS watermark
+/// and exhaust the suite daemon's address space before the next trim.
+/// Serialize those misses only. Checks and vouched hits use separate slots.
 fn native_concurrency_limit(max_workers: usize, soft_rss_bytes: u64, current_rss_bytes: Option<u64>) -> usize {
-    let small_host = soft_rss_bytes <= 5120 * 1024 * 1024;
-    let base_cap = if small_host { max_workers.min(2) } else { max_workers };
-    let Some(rss) = current_rss_bytes else {
-        return base_cap.max(1);
-    };
-    let throttle_at = if small_host {
-        soft_rss_bytes.saturating_mul(3) / 4
-    } else {
-        soft_rss_bytes
-    };
-    if rss >= throttle_at {
+    if soft_rss_bytes <= 5120 * 1024 * 1024
+        || current_rss_bytes.is_some_and(|rss| rss >= soft_rss_bytes)
+    {
         1
     } else {
-        base_cap.max(1)
+        max_workers.max(1)
     }
 }
 
@@ -3784,8 +3774,10 @@ Max address space         34359738368          34359738368          bytes
     #[test]
     fn native_concurrency_limit_throttles_under_rss_pressure() {
         let mib = 1024 * 1024;
-        // Small host (4608 MiB soft RSS, 3 workers): cap at 2 below 75% (3456 MiB), 1 above.
-        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(2000 * mib)), 2);
+        // On compact hosts a low or unavailable reading cannot promise
+        // room for a second cold certificate.
+        assert_eq!(super::native_concurrency_limit(2, 5120 * mib, None), 1);
+        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(2000 * mib)), 1);
         assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(3500 * mib)), 1);
         // Large host (8192 MiB soft RSS, 6 workers): allow all 6 below soft RSS, 1 above.
         assert_eq!(super::native_concurrency_limit(6, 8192 * mib, Some(6000 * mib)), 6);
