@@ -225,6 +225,15 @@ The chain above, written down once for one family and kept: `isa/x86_64/`
   permissions, advances RIP by its length); `x86_block_steps` is
   `block_steps` of `x86_64_asm_runs` over `sq_step_with`, and
   `x86_run_functional` identifies the generic run with the model's `sq_run`.
+- **The compilers' own bytes.** `x86_native_binop_bytes`
+  (`x86isa_native`): `canonical_bytes` of the hand-written model, which
+  every compiler emits through, gives for `AddRR`, `SubRR`, `AndRR`, `OrRR`,
+  `XorRR`, `AdcRR`, `SbbRR`, `CmpRR` and `TestRR` exactly this layer's
+  encoder's bytes, for all 256 register pairs. So the generated decoder
+  reads what the compilers already emit, and `x86_native_add_rr_step`
+  takes `canonical_bytes(AddRR(d, r))` resident at RIP to the generated
+  model's step. The emitting side of a compiler can stay as it is while
+  its statement moves; only the encoder of the hand-written model is used.
 - **What a client sees** (`x86isa_tests`). The encoder's bytes for four
   instructions are GNU as's. `two_adds_run`: `add rax, rbx; add rax, rcx`
   resident at RIP runs two steps to RAX = rax + rbx + rcx, RIP + 6, code
@@ -236,7 +245,7 @@ What it measured. Every proof in the layer is milliseconds except the
 family's decode (hundreds) and the one `simp_only` (seconds); the cost of
 working here is the model's elaboration, paid once per file that imports
 it, cache or no cache ([[import-over-warm-declaration-store-elaborates-slowly]]),
-so the check tier's time is ten files times that. That, and the generated
+so the check tier's time is that once per file. That, and the generated
 modules not being on the library search path, is why the layer is staged
 in `isa/` and not under `lib/`.
 
@@ -256,7 +265,9 @@ Not in the slice, in the order they come up:
 5. The 32-bit forms, whose masks mean zero extension.
 6. The boundary at `0F 05` (item 6 of the shape).
 7. One existing compiler theorem restated over this layer, which is where
-   deleting the hand-written model starts.
+   deleting the hand-written model starts. Its bytes carry over
+   (`x86_native_binop_bytes` is the pattern, one such equation per form
+   the compilers emit); its machine state and step relation do not.
 
 ## What having the models opens up
 

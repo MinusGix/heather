@@ -21,6 +21,7 @@ a block, to find what the layer has to contain and what it costs.
 | `x86isa_regs` | `X86RegLaws`: read-after-write for the register store, the one thing a proof about register contents needs of a storage record. `x86_functional_reg_laws` has it for the model's functional store. |
 | `x86isa_run` | `X86Item` and `X86Straight` (an instruction that neither faults nor writes memory, with its decode and step facts), and `x86_block_steps`: a straight block resident at RIP runs to its end. `x86_run_functional` says the generic run is the model's `sq_run`. |
 | `x86isa_alu` | The 64-bit rule for ADD with the model's operand-size masks gone: `x86_add_rr64_step`, the state after as `x86_add_rr64_after`, and what it leaves in the destination and in every other register. |
+| `x86isa_native` | The bytes the compilers emit today (`canonical_bytes` of `lib/std/arch/x86_64`) are this layer's encoder's for the nine register-register ALU instructions (`x86_native_binop_bytes`), so the generated decoder reads them as that operation, and `x86_native_add_rr_step` runs the existing `AddRR` on the generated model. It uses the hand-written model's encoder and nothing else of it. |
 | `x86isa_tests` | The encoder against bytes an assembler gives, and a client's two-instruction block down to the model's own `sq_run`. |
 
 Everything is stated for any storage record, processor record

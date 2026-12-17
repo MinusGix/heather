@@ -1,0 +1,73 @@
+// The bytes Heather's compilers emit today, read by the generated x86-64
+// model (issues/isa-model-platform-assumption.md, "The add slice").
+//
+// `canonical_bytes` of the hand-written model (lib/std/arch/x86_64) is the
+// encoder every compiler goes through. For the forms here its bytes are
+// this layer's encoder's, byte for byte, so the generated decoder reads
+// them as the instruction named and the rules of x86isa_alu apply to code
+// the compilers already produce. Only the hand-written model's encoder is
+// used: none of its decoder, step relation or machine state.
+import logic;
+import bool;
+import bitvec;
+import list;
+import x86_64;
+import x86isa;
+import x86isa_step;
+import x86isa_encode;
+import x86isa_alu;
+
+// A hand-written register as the model's register number.
+fn x86_gpr(register: Gpr) → BitVec(4) { BitVec::ofNat(register.index()) }
+
+// The hand-written instruction for each of the model's two-operand ALU
+// operations on 64-bit registers.
+fn x86_native_binop(op: SqBinop, d, r: Gpr) → Instruction {
+    match op {
+        SqADD => AddRR(d, r), SqOR => OrRR(d, r), SqADC => AdcRR(d, r),
+        SqSBB => SbbRR(d, r), SqAND => AndRR(d, r), SqSUB => SubRR(d, r),
+        SqXOR => XorRR(d, r), SqCMP => CmpRR(d, r), SqTEST => TestRR(d, r),
+    }
+}
+
+// The hand-written register-register form, as this layer writes its bytes:
+// REX.W with the two extension bits, the opcode, and a register-direct
+// ModRM. Sixteen by sixteen registers, each by computation.
+theorem x86_rr_bytes_bits(opcode: Nat, rm, reg: Gpr):
+    rr_bytes(opcode, rm, reg)
+    = [x86_rex(True, x86_gpr(reg).bit_at(3), False, x86_gpr(rm).bit_at(3)), BitVec::ofNat(opcode),
+       x86_byte(True, True, x86_gpr(reg).bit_at(2), x86_gpr(reg).bit_at(1), x86_gpr(reg).bit_at(0), x86_gpr(rm).bit_at(2), x86_gpr(rm).bit_at(1), x86_gpr(rm).bit_at(0))]
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+// What the compilers emit for each of the nine is what this layer's
+// encoder gives.
+theorem x86_native_binop_bytes(op: SqBinop, d, r: Gpr):
+    canonical_bytes(x86_native_binop(op, d, r)) = x86_encode_binop_rr64(op, x86_gpr(d), x86_gpr(r))
+{
+    match op {
+        SqADD => x86_rr_bytes_bits(0x01, d, r), SqOR => x86_rr_bytes_bits(0x09, d, r), SqADC => x86_rr_bytes_bits(0x11, d, r),
+        SqSBB => x86_rr_bytes_bits(0x19, d, r), SqAND => x86_rr_bytes_bits(0x21, d, r), SqSUB => x86_rr_bytes_bits(0x29, d, r),
+        SqXOR => x86_rr_bytes_bits(0x31, d, r), SqCMP => x86_rr_bytes_bits(0x39, d, r), SqTEST => x86_rr_bytes_bits(0x85, d, r),
+    }
+}
+
+// So the generated decoder reads them as that operation, whatever follows.
+theorem x86_native_binop_decodes(op: SqBinop, d, r: Gpr, behind: List<BitVec(8)>):
+    sq_decode(canonical_bytes(x86_native_binop(op, d, r)).append(behind))
+    = SqDecodedC(SqBinopC(op, SqS64, SqRmReg(x86_gpr(d)), SqRmReg(x86_gpr(r))), 3)
+{
+    trans(cong_fn(λ (bytes: List<BitVec(8)>) => sq_decode(bytes.append(behind)), x86_native_binop_bytes(op, d, r)),
+        x86_binop_rr64_decodes(op, x86_gpr(d), x86_gpr(r), behind))
+}
+
+// The bytes the compilers emit for `AddRR(d, r)`, executable at RIP, are
+// one step of the generated model to the sum.
+theorem x86_native_add_rr_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, d, r: Gpr,
+    code: X86CodeAt(ops, s.perms, s.mem, canonical_bytes(AddRR(d, r)), s.rip)):
+    sq_step_with(ops, cpu, u, s) = SqNext(x86_add_rr64_after(ops, 3, x86_gpr(d), x86_gpr(r), s))
+{
+    x86_add_rr64_step(ops, cpu, u, s, x86_gpr(d), x86_gpr(r),
+        j(x86_native_binop_bytes(SqADD, d, r), λ bytes _ => X86CodeAt(ops, s.perms, s.mem, bytes, s.rip), code))
+}
