@@ -70,7 +70,7 @@ theorem cg_result_same(r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle, target:
             let base = input.splits.filter(cg_relevant(rules));
             let forks = cg_filtered(input.splits, input.atoms.len(), sorted, cg_relevant(rules));
             t.same_bind(t, start(build), start(cg_reference), t.same_refl(), λ elim =>
-                cg_replay_same(3 * input.atoms.len() + 1, base,
+                cg_replay_same(cg_replay_budget(input.atoms.len()), base,
                     CGReplay(s, goal, target, build(rules, base), elim, DagTable::empty()), rules, r,
                     g with { eqs = input.atoms }, base, valid(rules, base), cg_forks_queue(base, base, forks)))
         },

@@ -1564,8 +1564,16 @@ reflected premises. It covers equality, nested disjunction and disequality.
 this result through graph construction under an explicit contract on
 snapshot lookup, reference resolution and the truth of collected facts.
 The kernel checks the generated expression against the original goal.
-[The proof boundaries](../library/annotated-union-find-design.md#remaining-proof-obligations)
-distinguish reflection fidelity, replay progress and search completeness.
+[Replay progress](../../lib/std/tactic/cdcl_solver_progress.hthr)
+starts from a checked refutation with blank denied atoms and proved
+input equalities. A path can fire at most once per head. Every case
+step consumes a leaf or discards a nonempty sibling. For `n` atoms the
+tactic therefore uses `2n + 1` replay fuel, independently of the search
+budget. [The construction theorem](../../lib/std/tactic/cdcl_replay_build.hthr)
+lifts this to a successful replay given local proof-building and scope
+obligations. [The remaining work](../library/annotated-union-find-design.md#remaining-proof-obligations)
+includes discharging those obligations for the host and proving search
+completeness.
 
 If a leaf immediately closes its branch, replay needs only the closing
 certificate. Replay looks for derived equalities present in the remaining DAGs

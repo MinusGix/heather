@@ -867,6 +867,63 @@ They also transfer public soundness to forced indexing through
 `Tac::same_under`, compare the sets of returned proof terms and exercise
 repeated nodes and truncated disjunctions.
 
+## Milestone 20 · From a checked refutation to replay progress
+
+[`cg_solve_progress`](../../lib/std/tactic/cdcl_solver_progress.hthr)
+starts from the actual `CCUnsat(log)` result. It requires the initial
+denied atoms to have blank proofs and the input equalities to have
+proofs. It covers the production agenda and any builder satisfying
+`CGBuilder`, including forced indexing.
+
+The key invariant [`CGWin`](../../lib/std/tactic/cdcl_replay_progress.hthr)
+says that no Boolean assignment can deny all conclusions, satisfy the
+live Horn rules and choose a true leaf in every pending disjunction.
+These assignments need no interpretation of the application graph.
+
+1. The [log proof](../../lib/std/tactic/cdcl_log_progress.hthr) shows
+   that an assignment satisfying the input and extracted Horn rules
+   would satisfy every RUP addition, including the final empty clause.
+   Known facts and a leaf of every omitted case can be set true
+   without enabling another rule. The [input proof](../../lib/std/tactic/cdcl_input_progress.hthr)
+   turns choices on the actual occurrence intervals back into true
+   clauses, including both kinds of unit.
+2. Supplying a positive atom pulls a hypothetical model back by setting
+   that atom true. Exclusion clears only sibling atoms with no producer.
+   [Disjointness](../../lib/std/tactic/cdcl_replay_cases.hthr) protects
+   every surviving case. Moving the best case to the front preserves
+   the rest, and a closing singleton needs only its chosen leaf.
+3. With no cases and no ready rule, the all-false assignment would
+   satisfy the invariant's forbidden conditions. A producer cycle
+   without a starting fact is insufficient to refute this assignment.
+4. [Two finite budgets](../../lib/std/tactic/cdcl_replay_budget.hthr)
+   bound a path. Firing a rule retires every producer of its head.
+   Installing a leaf or joining a case loses at least one occurrence.
+   Descending into a fork loses at least the first leaf of the sibling.
+   The [induction](../../lib/std/tactic/cdcl_replay_complete.hthr)
+   covers both continuations and the join at each fork. For `n` atoms,
+   `cg_begin` now uses `2n + 1` replay fuel, down from `3n + 1`.
+   This bounds each path. The number of branches can still be exponential.
+
+[`cg_run_complete`](../../lib/std/tactic/cdcl_solver_progress.hthr)
+connects progress to an actual return of `cg_run` under allowed host
+replies. This is a **conditional existence** theorem. In addition to the
+solver result and initial atom conditions, it needs resolution of
+`or_elim` and an initially valid proof environment satisfying
+[`CGResources`](../../lib/std/tactic/cdcl_replay_build.hthr).
+These local obligations cover the atom table length and target layout,
+DAG proof construction, installing proofs, joining and opening both
+scopes after hoisting. They mention no recursive replay calls or fuel.
+For disjunctive goals, `cg_inject_success` constructs the injection
+given successful constructor queries with two handles at each fork.
+The theorem gives a successful path through the requests. Host refusal
+can still prevent a particular execution from succeeding.
+
+The [progress tests](../../lib/_tests/std/tactic/cdcl_progress_tests.hthr)
+exercise a checked two-leaf refutation, a path requiring exactly three
+steps, an unseeded producer cycle, injection into a nested disjunction
+and a concrete reflexivity run with the proof-environment obligations
+discharged.
+
 ## Remaining proof obligations
 
 1. **Reflection fidelity.** Relate `forest_snapshot`'s interning and
@@ -876,11 +933,11 @@ repeated nodes and truncated disjunctions.
    source terms, including the conditions that prevent a default id
    from conflating missing nodes. The kernel still checks the actual
    proof term against the source goal.
-2. **Replay progress.** State when a validated log supplies enough
-   constructive Horn derivations for every surviving branch, including
-   common-leaf joins. Prove a decreasing bound and that reconstruction
-   succeeds under a host supplying the required constructors and scopes.
-   Equal failures of both schedulers are allowed by milestone 18.
+2. **Proof construction.** Instantiate `CGResources` for general
+   well-formed snapshots and the actual host. Show that checked DAGs
+   and local bindings supply the proofs each step needs, that shared
+   equalities stay in scope and that the emitted terms type-check.
+   Derive the initial atom conditions from source fact collection.
 3. **Search completeness.** Establish a sufficient budget or a fair
    unbounded search theorem for the supported finite fragment. Soundness
    of a checked answer alone gives no guarantee of finding one.
