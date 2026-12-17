@@ -1779,7 +1779,8 @@ generate pin_auto("histogram", histogram::program);
         assert!(std::fs::read_to_string(path).unwrap().contains(&claim));
     }
     let client = dir.join("client.hthr");
-    std::fs::write(&client, r#"import abi_read;
+    std::fs::write(&client, r#"import bytes_level_placed;
+import abi_read;
 import read_certificate;
 import replace_certificate;
 import sum_certificate;
@@ -1806,7 +1807,7 @@ theorem public_read<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True),
         abi_read_fetch_q(), Site<M>(access, data, abi_read_fetch_started().program, last, origin), stack, top, spans, blocks,
-        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], []) {
+        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], [], rooms := abi_read_fetch_entry_rooms, depth := constant_rooms(abi_read_fetch_entry_rooms)) {
     abi_read_fetch_source_sysv_entry<M>(fetch_PinInput(xs, i, d, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1815,7 +1816,7 @@ theorem public_write<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 6
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(replace::schema), abi_read_replace_pf(), spec_dflt(replace::schema), True),
         abi_read_replace_q(), Site<M>(access, data, abi_read_replace_started().program, last, origin), stack, top, spans, blocks,
-        read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], []) {
+        read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], [], rooms := abi_read_replace_entry_rooms, depth := constant_rooms(abi_read_replace_entry_rooms)) {
     abi_read_replace_source_sysv_entry<M>(replace_PinInput(xs, i, v, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1824,7 +1825,7 @@ theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True),
         abi_read_checksum_q(), Site<M>(access, data, abi_read_checksum_started().program, last, origin), stack, top, spans, blocks,
-        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], []) {
+        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], [], rooms := abi_read_checksum_entry_rooms, depth := constant_rooms(abi_read_checksum_entry_rooms)) {
     abi_read_checksum_source_sysv_entry<M>(checksum_PinInput(xs, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1833,7 +1834,7 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True),
         abi_read_histogram_q(), Site<M>(access, data, abi_read_histogram_started().program, last, origin), stack, top, spans, blocks,
-        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], []) {
+        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], [], rooms := abi_read_histogram_entry_rooms, depth := constant_rooms(abi_read_histogram_entry_rooms)) {
     abi_read_histogram_source_sysv_entry<M>(histogram_PinInput(keys, counts, small, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 "#).unwrap();
