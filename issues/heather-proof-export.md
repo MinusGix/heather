@@ -75,3 +75,4 @@ replacement symbol where the two theories differ. The first round:
   ([[export-codata-m]]). Lean's kernel accepts all but the 16 `utf8`
   proofs and one eta-long gap.
 - 2026-12-17: The kernel route runs on Lean 4.35 and has a second exit: `prelude/Ndjson.lean` dumps the accepted declarations as lean4export NDJSON for independent kernels (Rocq4All, nanoda, con-leche); `scripts/export-recheck --ndjson`. Survey: docs/surveys/rocq4all-survey.md. Productizing it is [[export-ndjson-third-party-kernels]].
+- 2026-12-17: Rocq4All's proved checker accepts the NDJSON of the prototype slice and the list closure, its fast executable also the kernel model; see export-ndjson-third-party-kernels and docs/surveys/rocq4all-survey.md §4.2.
