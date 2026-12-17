@@ -924,6 +924,55 @@ steps, an unseeded producer cycle, injection into a nested disjunction
 and a concrete reflexivity run with the proof-environment obligations
 discharged.
 
+## Milestone 21 · Constructing the replay environment
+
+[`cg_resources`](../../lib/std/tactic/cdcl_replay_resources.hthr)
+instantiates the local obligations of milestone 20. The new
+`cg_run_reconstruct` theorem derives its initial invariant directly
+from a successful solve. Solver startup checks the endpoints of every
+atom. The incremental congruence index supplies both children of each
+application. These bounds matter because the certificate checker treats
+reflexivity as implicit while the emitter needs a term at that id.
+
+1. [Proof tables](../../lib/std/tactic/cdcl_dag_replay.hthr).
+   Each explicit pair in the Boolean checker table has live endpoints
+   and a proof available in one orientation. Filtering consults the
+   original shared table. Extending the live table preserves coverage,
+   even when an entry is replaced. `cg_prove_checked` constructs a
+   nonblank result through givens, transitivity, application and
+   lambda-bound reuse, subject to the application and binder contracts.
+2. [Pending premises](../../lib/std/tactic/cdcl_replay_premises.hthr).
+   Every rule retains a checked DAG for its head. Each given it reads
+   is either still pending or has a nonblank proof. Installing a proof
+   preserves the endpoints checked by the DAG. Supply, exclusion and
+   branch shortcuts preserve the invariant for both agendas.
+   `cg_stock_fire` discharges the premise condition for a ready rule.
+3. [Case trees](../../lib/std/tactic/cdcl_replay_shapes.hthr).
+   Parsing identifies both child nodes of every fork and starts the
+   new atoms blank. Scheduling preserves case proofs. A successful
+   common join has the child nodes needed to emit its eliminators.
+   [Hoisting](../../lib/std/tactic/cdcl_replay_host.hthr) can skip
+   an unavailable proof or a refused binder. An accepted binder
+   contributes a local reference to the shared table before the split.
+
+[`cdcl_cc_reconstruct`](../../lib/std/tactic/cdcl_tactic_reconstruct.hthr)
+lifts this to the public tactic. It handles a local proof of false
+directly. Otherwise it derives the denied markers and target layout,
+including the extra equality opened for a disequality goal. The
+[regressions](../../lib/_tests/std/tactic/cdcl_reconstruct_tests.hthr)
+include a concrete solver run, a missing premise, and a shared DAG
+that exercises the binary congruence fallback and reverse reuse.
+
+This is an existence theorem for a sequence of allowed replies. It
+requires a successful snapshot, reference and fact collection. The
+search path still requires proved input markers, a refutation,
+`or_elim`, any required opening and constructor replies, and
+`CGReplayHost`. That contract covers application emission, speculative
+probes, binder creation and equation type handles. It quantifies over
+arbitrary references and node pairs, a stronger condition than success
+on just the requests of one run. A nonblank expression can still
+contain holes, refer to an out-of-scope local or have the wrong type.
+
 ## Remaining proof obligations
 
 1. **Reflection fidelity.** Relate `forest_snapshot`'s interning and
@@ -933,11 +982,11 @@ discharged.
    source terms, including the conditions that prevent a default id
    from conflating missing nodes. The kernel still checks the actual
    proof term against the source goal.
-2. **Proof construction.** Instantiate `CGResources` for general
-   well-formed snapshots and the actual host. Show that checked DAGs
-   and local bindings supply the proofs each step needs, that shared
-   equalities stay in scope and that the emitted terms type-check.
-   Derive the initial atom conditions from source fact collection.
+2. **Typed proof construction.** Derive the nonblank input markers from
+   fact collection. Prove the application emitter contract for the
+   ordinary binary fragment. Restrict the host assumptions to reachable,
+   well-typed requests and track the types and scopes of local proofs
+   through binders. Establish that the emitted terms type-check.
 3. **Search completeness.** Establish a sufficient budget or a fair
    unbounded search theorem for the supported finite fragment. Soundness
    of a checked answer alone gives no guarantee of finding one.

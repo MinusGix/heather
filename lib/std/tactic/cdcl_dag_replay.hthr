@@ -1,0 +1,437 @@
+// Relate the certificate checker's Boolean table to the actual, possibly
+// shared and differently oriented, proof table used by dag_replay.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import tactic;
+import tactic_same;
+import hgrind_core;
+import forest_cc;
+import cc_dag;
+import dag_grind;
+import cdcl_grind;
+import cdcl_replay_build;
+
+fn CGPresent(p: Expr) → Bool { match p { Blank => False, _ => True } }
+
+fn CGFull(t: DagTable<Expr>) → Type {
+    (a: Nat) → (b: Nat) → (p: Expr) → t.get(a, b) = Some(p) → CGPresent(p) = True
+}
+
+fn CGAt(g: CCGraph, i: Nat) → Type { ∃ x: HGNode, g.node_at(i) = Some(x) }
+
+fn CGGraph(g: CCGraph) → Type {
+    ((i: Nat) → (h: HGEq) → g.eqs.nth(i) = Some(h) → CGAt(g, h.lhs) ∧ CGAt(g, h.rhs)) ∧
+    ((i: Nat) → (x: HGNode) → g.node_at(i) = Some(x) → x.kind.same(1) = True →
+        CGAt(g, x.left) ∧ CGAt(g, x.right))
+}
+
+fn CGMirrors(g: CCGraph, t: DagTable<Bool>, u: DagTable<Expr>) → Type {
+    (a: Nat) → (b: Nat) → t.get(a, b).is_some() = True →
+        CGAt(g, a) ∧ CGAt(g, b) ∧ u.known(a, b) = True
+}
+
+fn CGExtends(s, u: DagTable<Expr>) → Type {
+    (a: Nat) → (b: Nat) → s.known(a, b) = True → u.known(a, b) = True
+}
+
+theorem cg_table_put<A>(t: DagTable<A>, x, y: Nat, v: A):
+    t.put(x, y, v).get(x, y) = Some(v) {
+    let row = t.rows.get(x).unwrap_or(NatMap::empty());
+    trans(cong_fn(λ (o: Option<NatMap<A>>) => o.unwrap_or(NatMap::empty()).get(y),
+        nat_map_get_set_same(t.rows, x, row.set(y, v))), nat_map_get_set_same(row, y, v))
+}
+
+theorem cg_table_other<A>(t: DagTable<A>, x, y: Nat, v: A, a, b: Nat):
+    (x = a ∧ y = b) ∨ t.put(x, y, v).get(a, b) = t.get(a, b) {
+    let row = t.rows.get(x).unwrap_or(NatMap::empty());
+    let get = λ (o: Option<NatMap<A>>) => o.unwrap_or(NatMap::empty()).get(b);
+    match x.eq_dec(a) {
+        Inr(ne) => Inr(cong_fn(get, nat_map_get_set_other(t.rows, x, row.set(y, v), a, ne))),
+        Inl(e) => match y.eq_dec(b) {
+            Inl(f) => Inl(And(e, f)),
+            Inr(ne) => {
+                rewrite sym(e);
+                Inr(trans(cong_fn(get, nat_map_get_set_same(t.rows, x, row.set(y, v))), nat_map_get_set_other(row, y, v, b, ne)))
+            },
+        },
+    }
+}
+
+theorem cg_full_put(t: DagTable<Expr>, ok: CGFull(t), a, b: Nat, p: Expr, has: CGPresent(p) = True):
+    CGFull(t.put(a, b, p)) {
+    λ i j q at => match cg_table_other(t, a, b, p, i, j) {
+        Inr(e) => ok(i, j, q, trans(sym(e), at)),
+        Inl(eq) => {
+            let same = rewrite(sym(eq.left), sym(eq.right), in := at);
+            rewrite sym(Option::some_inj(p, q, trans(sym(cg_table_put(t, a, b, p)), same)));
+            has
+        },
+    }
+}
+
+theorem cg_table_hit<A>(t: DagTable<A>, a, b: Nat): t.get(a, b).is_some() = True → t.known(a, b) = True {
+    match a.same(b) {
+        True => λ _ => refl,
+        False => match h: t.get(a, b) { Some(_) => λ _ => refl, None => λ bad => absurd(trans(sym(cong_fn(λ (o: Option<A>) => o.is_some(), h)), bad)) },
+    }
+}
+
+theorem cg_table_self<A>(t: DagTable<A>, a: Nat): t.known(a, a) = True {
+    match e: a.same(a) { True => refl, False => absurd(trans(sym(e), a.same_self())) }
+}
+
+theorem cg_table_flip<A>(t: DagTable<A>, a, b: Nat): t.known(a, b) = True → t.known(b, a) = True {
+    match e: a.same(b) {
+        True => λ _ => { rewrite a.same_sound(b, e); cg_table_self(t, b) },
+        False => match h: t.get(a, b) {
+            None => λ hit => cg_table_hit(t, b, a, hit),
+            Some(_) => λ _ => match b.same(a) {
+                True => refl,
+                False => match t.get(b, a) { Some(_) => refl, None => { rewrite h; refl } },
+            },
+        },
+    }
+}
+
+theorem cg_table_written(t: DagTable<Expr>, a, b: Nat, p: Expr): t.put(a, b, p).known(a, b) = True {
+    cg_table_hit(t.put(a, b, p), a, b, { rewrite cg_table_put(t, a, b, p); refl })
+}
+
+theorem cg_keep_direct(t: DagTable<Expr>, x, y: Nat, p: Expr, a, b: Nat, hit: t.get(a, b).is_some() = True):
+    t.put(x, y, p).known(a, b) = True {
+    match cg_table_other(t, x, y, p, a, b) {
+        Inl(pair) => { rewrite sym(pair.left), sym(pair.right); cg_table_written(t, x, y, p) },
+        Inr(e) => cg_table_hit(t.put(x, y, p), a, b, { rewrite e; hit }),
+    }
+}
+
+theorem cg_table_keep(t: DagTable<Expr>, x, y: Nat, p: Expr): CGExtends(t, t.put(x, y, p)) {
+    λ a b hit => {
+        let go: (t.known(a, b) = True → t.put(x, y, p).known(a, b) = True) = match e: a.same(b) {
+            True => λ _ => { rewrite a.same_sound(b, e); cg_table_self(t.put(x, y, p), b) },
+            False => match h: t.get(a, b) {
+                None => λ rev => cg_table_flip(t.put(x, y, p), b, a, cg_keep_direct(t, x, y, p, b, a, rev)),
+                Some(_) => λ _ => cg_keep_direct(t, x, y, p, a, b, {rewrite h; refl}),
+            },
+        };
+        go(hit)
+    }
+}
+
+theorem cg_mirror_add(g: CCGraph, t: DagTable<Bool>, u, v: DagTable<Expr>, ok: CGMirrors(g, t, u),
+    keep: CGExtends(u, v), a, b: Nat, x: CGAt(g, a), y: CGAt(g, b), hit: v.known(a, b) = True):
+    CGMirrors(g, t.put(a, b, True), v) {
+    λ i j h => match cg_table_other(t, a, b, True, i, j) {
+        Inl(pair) => { rewrite sym(pair.left), sym(pair.right); And(x, And(y, hit)) },
+        Inr(e) => {
+            let ⟨l, r, k⟩ = ok(i, j, rewrite(e, in := h));
+            And(l, And(r, keep(i, j, k)))
+        },
+    }
+}
+
+theorem cg_mirror_hit(g: CCGraph, t: DagTable<Bool>, u: DagTable<Expr>, ok: CGMirrors(g, t, u), a, b: Nat):
+    t.known(a, b) = True → (a = b) ∨ (CGAt(g, a) ∧ CGAt(g, b) ∧ u.known(a, b) = True) {
+    match e: a.same(b) {
+        True => λ _ => Inl(a.same_sound(b, e)),
+        False => match h: t.get(a, b) {
+            Some(_) => λ _ => Inr(ok(a, b, {rewrite h; refl})),
+            None => λ rev => {
+                let ⟨l, r, k⟩ = ok(b, a, rev);
+                Inr(And(r, And(l, cg_table_flip(u, b, a, k))))
+            },
+        },
+    }
+}
+
+fn CGReadProof(r: HGRefs, g: CCGraph, t: DagTable<Expr>, a, b: Nat) → Type {
+    ∃ p: Expr, dag_read(r, g, t, a, b) = Some(p) ∧ CGPresent(p) = True
+}
+
+spec fn cg_read_pair(r: HGRefs, same: Bool, at: Option<HGNode>, f, b: Option<Expr>) → Option<Expr> {
+    if same {
+        match at { None => None, Some(x) => Some(mk_hg_refl(r, x.expr)) }
+    } else {
+        match f {
+            Some(p) => Some(p),
+            None => match b { None => None, Some(p) => Some(mk_hg_sym(r, p)) },
+        }
+    }
+}
+
+theorem cg_table_read(r: HGRefs, g: CCGraph, t: DagTable<Expr>, full: CGFull(t), a, b: Nat, at: CGAt(g, a)):
+    t.known(a, b) = True → CGReadProof(r, g, t, a, b) {
+    let read = cg_read_pair(r, a.same(b), g.node_at(a), t.get(a, b), t.get(b, a));
+    let known = if a.same(b) { True } else { match t.get(a, b) {Some(_) => True, None => t.get(b, a).is_some()} };
+    let go: (known = True → ∃ p: Expr, read = Some(p) ∧ CGPresent(p) = True) =
+        match eq: a.same(b) {
+            True => λ _ => {
+                let ⟨x, h⟩ = at;
+                Exists(mk_hg_refl(r, x.expr), And({rewrite h; refl}, refl))
+            },
+            False => match h: t.get(a, b) {
+                Some(p) => λ _ => Exists(p, And(refl, full(a, b, p, h))),
+                None => match k: t.get(b, a) {
+                    Some(p) => λ _ => Exists(mk_hg_sym(r, p), And(refl, refl)),
+                    None => λ bad => absurd(bad),
+                },
+            },
+        };
+    go
+}
+
+theorem cg_mirror_read(r: HGRefs, g: CCGraph, t: DagTable<Bool>, u: DagTable<Expr>, ok: CGMirrors(g, t, u),
+    full: CGFull(u), a, b: Nat, at: CGAt(g, a), hit: t.known(a, b) = True): CGReadProof(r, g, u, a, b) {
+    cg_table_read(r, g, u, full, a, b, at, match cg_mirror_hit(g, t, u, ok, a, b, hit) {
+        Inl(e) => {rewrite e; cg_table_self(u, b)},
+        Inr(h) => h.right.right,
+    })
+}
+
+fn CGProvided(g: CCGraph, ps: List<DagLine>) → Type {
+    (i: Nat) → Mem(i, dag_givens(ps)) → (h: HGEq) → g.eqs.nth(i) = Some(h) → CGPresent(h.proof) = True
+}
+
+fn CGProduced(allow: (q: Req) → Resp(q) → Type, t: Tac<Option<Expr>>) → Type {
+    ∃ p: Expr, t.Under(allow, Some(p)) ∧ CGPresent(p) = True
+}
+
+// The application emitter also handles hidden parameters, fields and
+// constructors. Its host-dependent work is separate from reading the DAG.
+fn CGApps(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, g: CCGraph) → Type {
+    (r: HGRefs) → (u: DagTable<Expr>) → (a: Nat) → (b: Nat) → (x: HGNode) → (y: HGNode) →
+    g.node_at(a) = Some(x) → g.node_at(b) = Some(y) → x.kind.same(1) = True → y.kind.same(1) = True →
+    CGReadProof(r, g, u, x.left, y.left) → CGReadProof(r, g, u, x.right, y.right) →
+    CGProduced(allow, dag_line(r, s, g, u, DagLine(a, b, DagApp)))
+}
+
+fn CGLineReady(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, u: DagTable<Expr>, p: DagLine) → Type {
+    CGAt(g, p.a) ∧ CGAt(g, p.b) ∧ CGProduced(allow, dag_line(r, s, g, u, p))
+}
+
+theorem cg_given_ready(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, t: DagTable<Bool>,
+    u: DagTable<Expr>, graph: CGGraph(g), a, b, i: Nat):
+    DagLine(a, b, DagGiven(i)).valid(g, t) = True → ((h: HGEq) → g.eqs.nth(i) = Some(h) → CGPresent(h.proof) = True) →
+    CGLineReady(allow, r, s, g, u, DagLine(a, b, DagGiven(i))) {
+    let get = g.eqs.nth(i);
+    let go: ((o: Option<HGEq>) → get = o →
+        (match o {None => False, Some(h) => a.same(h.lhs) && b.same(h.rhs)}) = True →
+        ((h: HGEq) → get = Some(h) → CGPresent(h.proof) = True) →
+        CGAt(g, a) ∧ CGAt(g, b) ∧ CGProduced(allow, pure(match o as λ _ => Option<Expr> {
+            None => None, Some(h) => Some(h.proof)
+        }))) = λ o => match o {
+            None => λ _ bad _ => absurd(bad),
+            Some(h) => λ at hit present => {
+                let pair = Bool::and_true_split(hit);
+                rewrite a.same_sound(h.lhs, pair.left), b.same_sound(h.rhs, pair.right);
+                let ends = graph.left(i, h, at);
+                And(ends.left, And(ends.right, Exists(h.proof, And(refl, present(h, at)))))
+            },
+        };
+    go(get, refl)
+}
+
+theorem cg_trans_ready(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, t: DagTable<Bool>,
+    u: DagTable<Expr>, ok: CGMirrors(g, t, u), full: CGFull(u), a, b, m: Nat, fresh: t.known(a, b) = False,
+    valid: DagLine(a, b, DagTrans(m)).valid(g, t) = True): CGLineReady(allow, r, s, g, u, DagLine(a, b, DagTrans(m))) {
+    let pair = Bool::and_true_split(valid);
+    match cg_mirror_hit(g, t, u, ok, a, m, pair.left) {
+        Inl(e) => absurd(trans(sym(fresh), rewrite(sym(e), in := pair.right))),
+        Inr(l) => match cg_mirror_hit(g, t, u, ok, m, b, pair.right) {
+            Inl(e) => absurd(trans(sym(fresh), rewrite(e, in := pair.left))),
+            Inr(h) => {
+                let ⟨p, hp, _⟩ = cg_table_read(r, g, u, full, a, m, l.left, l.right.right);
+                let ⟨q, hq, _⟩ = cg_table_read(r, g, u, full, m, b, h.left, h.right.right);
+                let result: Option<Expr> = match dag_read(r, g, u, a, m) {
+                    None => None, Some(x) => match dag_read(r, g, u, m, b) {
+                        None => None, Some(y) => Some(mk_hg_trans(r, x, y)),
+                    },
+                };
+                let eq: (Some(mk_hg_trans(r, p, q)) = result) = { rewrite hp, hq; refl };
+                And(l.left, And(h.right.left, Exists(mk_hg_trans(r, p, q), And(eq, refl))))
+            },
+        },
+    }
+}
+
+theorem cg_app_ready(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, t: DagTable<Bool>,
+    u: DagTable<Expr>, graph: CGGraph(g), apps: CGApps(allow, s, g), ok: CGMirrors(g, t, u), full: CGFull(u), a, b: Nat):
+    DagLine(a, b, DagApp).valid(g, t) = True → CGLineReady(allow, r, s, g, u, DagLine(a, b, DagApp)) {
+    match l: g.node_at(a) {
+        None => λ bad => absurd(bad),
+        Some(x) => match k: g.node_at(b) {
+            None => λ bad => absurd(bad),
+            Some(y) => λ hit => {
+                let both = Bool::and_true_split(hit);
+                let kinds = Bool::and_true_split(both.left);
+                let children = Bool::and_true_split(both.right);
+                let at = graph.right(a, x, l, kinds.left);
+                And(Exists(x, l), And(Exists(y, k), apps(r, u, a, b, x, y, l, k, kinds.left, kinds.right,
+                    cg_mirror_read(r, g, t, u, ok, full, x.left, y.left, at.left, children.left),
+                    cg_mirror_read(r, g, t, u, ok, full, x.right, y.right, at.right, children.right))))
+            },
+        },
+    }
+}
+
+theorem cg_line_ready(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, t: DagTable<Bool>,
+    u: DagTable<Expr>, graph: CGGraph(g), apps: CGApps(allow, s, g), ok: CGMirrors(g, t, u), full: CGFull(u),
+    a, b: Nat, rule: DagRule, rest: List<DagLine>, fresh: t.known(a, b) = False):
+    DagLine(a, b, rule).valid(g, t) = True → CGProvided(g, Cons(DagLine(a, b, rule), rest)) →
+    CGLineReady(allow, r, s, g, u, DagLine(a, b, rule)) ∧ CGProvided(g, rest) {
+    match rule {
+        DagGiven(i) => λ valid h => And(cg_given_ready(allow, r, s, g, t, u, graph, a, b, i, valid, h(i, Inl(refl))),
+            λ j m => h(j, Inr(m))),
+        DagTrans(m) => λ valid h => And(cg_trans_ready(allow, r, s, g, t, u, ok, full, a, b, m, fresh, valid), h),
+        DagApp => λ valid h => And(cg_app_ready(allow, r, s, g, t, u, graph, apps, ok, full, a, b, valid), h),
+    }
+}
+
+fn CGBuilt(allow: (q: Req) → Resp(q) → Type, t: Tac<Expr>) → Type {
+    ∃ p: Expr, t.Under(allow, p) ∧ CGPresent(p) = True
+}
+
+theorem cg_under_bind<A, B>(allow: (q: Req) → Resp(q) → Type, t: Tac<A>, f: A → Tac<B>, x: A, y: B,
+    got: t.Under(allow, x), next: f(x).Under(allow, y)): t.bind(f).Under(allow, y) {
+    match t {
+        Pure(z) => {
+            let eq: (x = z) = got;
+            rewrite(eq, in := next)
+        },
+        Ask(_, k) => {
+            let ⟨reply, ok, sub⟩ = got;
+            Exists(reply, And(ok, cg_under_bind(allow, k(reply), f, x, y, sub, next)))
+        },
+    }
+}
+
+theorem cg_bind_built<A>(allow: (q: Req) → Resp(q) → Type, t: Tac<A>, f: A → Tac<Expr>, x: A,
+    got: t.Under(allow, x), next: CGBuilt(allow, f(x))): CGBuilt(allow, t.bind(f)) {
+    let ⟨p, h, has⟩ = next;
+    Exists(p, And(cg_under_bind(allow, t, f, x, p, got, h), has))
+}
+
+theorem cg_require_built(allow: (q: Req) → Resp(q) → Type, t: Tac<Option<Expr>>, ok: CGProduced(allow, t)):
+    CGBuilt(allow, forest_require(t)) {
+    let ⟨p, h, has⟩ = ok;
+    cg_bind_built(allow, t, λ o => match o {
+        None => fail("forest_cc: replay failed", []), Some(pf) => pure(pf)
+    }, Some(p), h, Exists(p, And(refl, has)))
+}
+
+fn CGDagBind(allow: (q: Req) → Resp(q) → Type, g: CCGraph) → Type {
+    (r: HGRefs) → (i: Nat) → (j: Nat) → (x: HGNode) → (y: HGNode) →
+    g.node_at(i) = Some(x) → g.node_at(j) = Some(y) →
+    ∃ loc: LocalInfo, hg_assume(r, Equation(x.expr, y.expr), "_dag").or_fail("dag_cc: ").Under(allow, loc)
+}
+
+spec fn cg_dag_share(uses: DagTable<Bool>, p: DagLine) → Bool {
+    match p.rule { DagGiven(_) => False, _ => uses.get(p.a, p.b).unwrap_or(False) }
+}
+
+spec fn cg_dag_next(rest: List<DagLine>, r: HGRefs, s: SnapInfo, g: CCGraph, uses: DagTable<Bool>,
+    u: DagTable<Expr>, a, b: Nat, p: DagLine, share: Bool, l, h: Option<HGNode>, pf: Expr) → Tac<Expr> {
+    if share {
+        match l {
+            None => fail("dag_cc: missing left endpoint", []),
+            Some(x) => match h {
+                None => fail("dag_cc: missing right endpoint", []),
+                Some(y) => hg_assume(r, Equation(x.expr, y.expr), "_dag").or_fail("dag_cc: ").bind(λ loc =>
+                    dag_replay(rest, r.with_under(Some(loc.ref)), s, g, uses, u.put(p.a, p.b, Local(loc.ref)), a, b).bind(
+                        λ body => pure(App(Lam(loc.ref, body), pf)))),
+            },
+        }
+    } else { dag_replay(rest, r, s, g, uses, u.put(p.a, p.b, pf), a, b) }
+}
+
+theorem cg_dag_step(allow: (q: Req) → Resp(q) → Type, rest: List<DagLine>, r: HGRefs, s: SnapInfo, g: CCGraph,
+    uses: DagTable<Bool>, u: DagTable<Expr>, a, b: Nat, p: DagLine, bind: CGDagBind(allow, g),
+    ready: CGLineReady(allow, r, s, g, u, p), next: (refs: HGRefs) → (q: Expr) → CGPresent(q) = True →
+        CGBuilt(allow, dag_replay(rest, refs, s, g, uses, u.put(p.a, p.b, q), a, b))):
+    CGBuilt(allow, dag_replay(Cons(p, rest), r, s, g, uses, u, a, b)) {
+    let t = dag_line(r, s, g, u, p);
+    let ⟨pf, got, has⟩ = cg_require_built(allow, t, ready.right.right);
+    let f = cg_dag_next(rest, r, s, g, uses, u, a, b, p);
+    let go: ((v: Bool) → CGBuilt(allow, f(v, g.node_at(p.a), g.node_at(p.b), pf))) = λ v => match v {
+        False => next(r, pf, has),
+        True => {
+            let ⟨x, l⟩ = ready.left;
+            let ⟨y, h⟩ = ready.right.left;
+            let ⟨z, opened⟩ = bind(r, p.a, p.b, x, y, l, h);
+            let sub = λ (loc: LocalInfo) =>
+                dag_replay(rest, r.with_under(Some(loc.ref)), s, g, uses, u.put(p.a, p.b, Local(loc.ref)), a, b);
+            let ⟨body, ok, _⟩ = next(r.with_under(Some(z.ref)), Local(z.ref), refl);
+            let wrap = λ (e: Expr) => pure(App(Lam(z.ref, e), pf));
+            rewrite l, h;
+            cg_bind_built(allow, hg_assume(r, Equation(x.expr, y.expr), "_dag").or_fail("dag_cc: "),
+                λ loc => sub(loc).bind(λ e => pure(App(Lam(loc.ref, e), pf))), z, opened,
+                cg_bind_built(allow, sub(z), wrap, body, ok, Exists(App(Lam(z.ref, body), pf), And(refl, refl))))
+        },
+    };
+    cg_bind_built(allow, forest_require(t), f(cg_dag_share(uses, p), g.node_at(p.a), g.node_at(p.b)), pf, got,
+        go(cg_dag_share(uses, p)))
+}
+
+spec fn cg_unshared(shared: DagTable<Expr>, ps: List<DagLine>) → List<DagLine> {
+    ps.filter(λ p => !shared.known(p.a, p.b))
+}
+
+// The filter consults the original table. A kept line may overwrite an
+// entry, so the live table extends the original in coverage, not values.
+theorem cg_replay_checked(ps: List<DagLine>, allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph,
+    uses: DagTable<Bool>, shared: DagTable<Expr>, a, b: Nat, graph: CGGraph(g), apps: CGApps(allow, s, g),
+    bind: CGDagBind(allow, g), at: CGAt(g, a), t: DagTable<Bool>, u: DagTable<Expr>, ok: CGMirrors(g, t, u),
+    full: CGFull(u), ext: CGExtends(shared, u)):
+    dag_check(ps, g, t, a, b) = True → CGProvided(g, ps) →
+    CGBuilt(allow, dag_replay(cg_unshared(shared, ps), r, s, g, uses, u, a, b)) {
+    match ps {
+        Nil => λ hit _ => {
+            let ⟨pf, eq, has⟩ = cg_mirror_read(r, g, t, u, ok, full, a, b, at, hit);
+            cg_require_built(allow, pure(dag_read(r, g, u, a, b)), Exists(pf, And(sym(eq), has)))
+        },
+        Cons(p, rest) => match fresh: t.known(p.a, p.b) {
+            True => λ bad _ => absurd(bad),
+            False => match good: p.valid(g, t) {
+                False => λ bad _ => absurd(bad),
+                True => λ tail provided => {
+                    let line = cg_line_ready(allow, r, s, g, t, u, graph, apps, ok, full, p.a, p.b, p.rule, rest, fresh, good, provided);
+                    let x = line.left.left;
+                    let y = line.left.right.left;
+                    let more = t.put(p.a, p.b, True);
+                    let ps2 = cg_unshared(shared, rest);
+                    let go: ((v: Bool) → shared.known(p.a, p.b) = v →
+                        CGBuilt(allow, dag_replay(if !v { Cons(p, ps2) } else { ps2 }, r, s, g, uses, u, a, b))) =
+                        λ v => match v {
+                            True => λ hit => cg_replay_checked(rest, allow, r, s, g, uses, shared, a, b, graph, apps, bind, at, more, u,
+                                cg_mirror_add(g, t, u, u, ok, λ _ _ k => k, p.a, p.b, x, y, ext(p.a, p.b, hit)),
+                                full, ext, tail, line.right),
+                            False => λ _ => cg_dag_step(allow, ps2, r, s, g, uses, u, a, b, p, bind, line.left, λ refs q has => {
+                                let keep = cg_table_keep(u, p.a, p.b, q);
+                                let next = u.put(p.a, p.b, q);
+                                cg_replay_checked(rest, allow, refs, s, g, uses, shared, a, b, graph, apps, bind, at, more, next,
+                                    cg_mirror_add(g, t, u, next, ok, keep, p.a, p.b, x, y, cg_table_written(u, p.a, p.b, q)),
+                                    cg_full_put(u, full, p.a, p.b, q, has), λ i j h => keep(i, j, ext(i, j, h)), tail, line.right)
+                            }),
+                        };
+                    go(shared.known(p.a, p.b), refl)
+                },
+            },
+        },
+    }
+}
+
+theorem cg_prove_checked(allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, r: HGRefs, g: CCGraph, d: CCDag, h: HGEq,
+    graph: CGGraph(g), apps: CGApps(allow, ctx.snap, g), bind: CGDagBind(allow, g), full: CGFull(ctx.shared),
+    checked: d.check(g, h.lhs, h.rhs) = True, provided: CGProvided(g, d.lines)):
+    CGBuilt(allow, cg_prove(ctx, r, g, d, h)) {
+    let pair = Bool::and_true_split(checked);
+    let bounds = Bool::and_true_split(pair.left);
+    let lt = (h.lhs + 1).le_of_leb(g.nodes.len(), bounds.left);
+    cg_replay_checked(d.lines, allow, r, ctx.snap, g, d.uses(g), ctx.shared, h.lhs, h.rhs, graph, apps, bind,
+        g.nodes.nth_present(h.lhs, lt), DagTable::empty(), ctx.shared, λ _ _ bad => absurd(bad), full, λ _ _ k => k,
+        pair.right, provided)
+}

@@ -1,0 +1,158 @@
+// Host capabilities used by replay. Under is existential over allowed
+// replies. It makes no assertion that a particular host will choose them
+// or that the resulting expression will typecheck.
+import logic;
+import bool;
+import list;
+import option;
+import tactic;
+import tactic_same;
+import reflect_kit;
+import hgrind_core;
+import cc_dag;
+import dag_grind;
+import cdcl_grind;
+import cdcl_replay_same;
+import cdcl_replay_build;
+import cdcl_dag_replay;
+import cdcl_replay_shapes;
+
+// Hoisting may try a line before its dependencies are available.
+// Such a probe can return None. A checked application with both
+// premises available has the stronger CGApps contract.
+record CGReplayHost(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, nodes: List<HGNode>) {
+    apps: (g: CCGraph) → g.nodes = nodes → CGApps(allow, s, g),
+    probe: (g: CCGraph) → g.nodes = nodes → (r: HGRefs) → (u: DagTable<Expr>) → (a: Nat) → (b: Nat) →
+        ∃ o: Option<Expr>, dag_line(r, s, g, u, DagLine(a, b, DagApp)).Under(allow, o),
+    local: (r: HGRefs) → (i: Nat) → ∃ x: LocalInfo,
+        allow(Assume(Hd(s.handle_of(i)), "_cc", r.under), Accepted(x)),
+    dag: (r: HGRefs) → (a: HGNode) → (b: HGNode) → ∃ x: LocalInfo,
+        allow(Assume(Equation(a.expr, b.expr), "_dag", r.under), Accepted(x)),
+    joined: (r: HGRefs) → (a: HGNode) → (b: HGNode) → ∃ x: LocalInfo,
+        allow(Assume(Equation(a.expr, b.expr), "_joined", r.under), Accepted(x)),
+    common: (r: HGRefs) → (a: HGNode) → (b: HGNode) → ∃ answer: Checked<LocalInfo>,
+        allow(Assume(Equation(a.expr, b.expr), "_common", r.under), answer),
+    type_of: (a: HGNode) → (b: HGNode) → ∃ h: Handle, allow(AsType(Equation(a.expr, b.expr)), Accepted(h)),
+}
+
+theorem cg_host_dag(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, g: CCGraph, host: CGReplayHost(allow, s, g.nodes)):
+    CGDagBind(allow, g) {
+    λ r _ _ a b _ _ => {
+        let ⟨x, ok⟩ = host.dag(r, a, b);
+        Exists(x, Exists(Accepted(x), And(ok, refl)))
+    }
+}
+
+theorem cg_host_local(allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, nodes: List<HGNode>,
+    host: CGReplayHost(allow, ctx.snap, nodes), r: HGRefs, i: Nat):
+    ∃ x: LocalInfo, cg_bind_local(ctx, r, i).Under(allow, x) {
+    let ⟨x, ok⟩ = host.local(r, i);
+    Exists(x, Exists(Accepted(x), And(ok, refl)))
+}
+
+theorem cg_join_under(allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, nodes: List<HGNode>,
+    host: CGReplayHost(allow, ctx.snap, nodes), r: HGRefs, i: Nat, run: HGRefs → Expr → Tac<Expr>,
+    sub: (u: HGRefs) → (x: Expr) → CGSuccess(allow, run(u, x))): CGSuccess(allow, cg_under(ctx, r, i, run)) {
+    let ⟨x, opened⟩ = cg_host_local(allow, ctx, nodes, host, r, i);
+    let branch = λ (y: LocalInfo) => run(r.with_under(Some(y.ref)), Local(y.ref));
+    cg_bind_success(allow, cg_bind_local(ctx, r, i), λ y => branch(y).bind(λ e => pure(Lam(y.ref, e))), x, opened,
+        cg_wrap_success(allow, branch(x), λ e => Lam(x.ref, e), sub(r.with_under(Some(x.ref)), Local(x.ref))))
+}
+
+theorem cg_emit_join(allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, nodes: List<HGNode>,
+    host: CGReplayHost(allow, ctx.snap, nodes), j: CGJoin, result: Expr):
+    CGJoinShape(ctx.snap, j) → (r: HGRefs) → (pf: Expr) → CGSuccess(allow, j.emit(ctx, r, pf, result)) {
+    match j {
+        CGCast(f) => λ _ _ pf => Exists(f(pf), refl),
+        CGEither(n, l, t) => λ h r pf => {
+            let ⟨i, k, args⟩ = h.left;
+            let left = λ (u: HGRefs) (p: Expr) => l.emit(ctx, u, p, result);
+            let right = λ (u: HGRefs) (p: Expr) => t.emit(ctx, u, p, result);
+            let step = cg_split_args(ctx, r, pf, result, left, right);
+            let ok: CGSuccess(allow, step(two_args(ctx.snap.args_of(n)))) = {
+                rewrite args;
+                let ⟨x, hx⟩ = cg_join_under(allow, ctx, nodes, host, r, i, left,
+                    cg_emit_join(allow, ctx, nodes, host, l, result, h.right.left));
+                let other = cg_join_under(allow, ctx, nodes, host, r, k, right,
+                    cg_emit_join(allow, ctx, nodes, host, t, result, h.right.right));
+                let elim = App(App(App(Hd(ctx.elim), Hd(ctx.snap.handle_of(i))), Hd(ctx.snap.handle_of(k))), result);
+                let finish = λ (a: Expr) (b: Expr) => App(App(App(elim, pf), a), b);
+                let sub = cg_under(ctx, r, k, right);
+                cg_bind_success(allow, cg_under(ctx, r, i, left), λ a => sub.bind(λ b => pure(finish(a, b))), x, hx,
+                    cg_wrap_success(allow, sub, finish(x), other))
+            };
+            ok
+        },
+    }
+}
+
+theorem cg_probe_line(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, g: CCGraph, host: CGReplayHost(allow, s, g.nodes),
+    r: HGRefs, u: DagTable<Expr>, a, b: Nat, rule: DagRule):
+    ∃ o: Option<Expr>, dag_line(r, s, g, u, DagLine(a, b, rule)).Under(allow, o) {
+    let done: ((o: Option<Expr>) → ∃ y: Option<Expr>, pure(o).Under(allow, y)) = λ o => Exists(o, refl);
+    match rule {
+        DagApp => host.probe(g, refl, r, u, a, b),
+        DagGiven(i) => done(match g.eqs.nth(i) {None => None, Some(h) => Some(h.proof)}),
+        DagTrans(m) => done(match dag_read(r, g, u, a, m) {
+            None => None, Some(x) => match dag_read(r, g, u, m, b) {
+                None => None, Some(y) => Some(mk_hg_trans(r, x, y))
+            },
+        }),
+    }
+}
+
+theorem cg_hoist_available(allow: (q: Req) → Resp(q) → Type, s: SnapInfo, nodes: List<HGNode>,
+    host: CGReplayHost(allow, s, nodes), r: HGRefs, line: Tac<Option<Expr>>, got: ∃ o: Option<Expr>, line.Under(allow, o),
+    skip: True → Tac<Expr>, use: LocalInfo → Tac<Expr>, hs: CGSuccess(allow, skip(trivial)),
+    hu: (x: LocalInfo) → CGSuccess(allow, use(x)), known: Bool, lhs, rhs: Option<HGNode>):
+    CGSuccess(allow, cg_hoist_one(r, line, skip, use, known, lhs, rhs)) {
+    match known {
+        True => hs,
+        False => match lhs {
+            None => hs,
+            Some(a) => match rhs {
+                None => hs,
+                Some(b) => {
+                    let t = hg_assume(r, Equation(a.expr, b.expr), "_common");
+                    let ⟨answer, ok⟩ = host.common(r, a, b);
+                    let checked: ((pf: Expr) → (v: Checked<LocalInfo>) → CGSuccess(allow, cg_checked(skip, use, pf, v))) =
+                        λ pf v => match v {
+                            Refused(_) => hs,
+                            Accepted(x) => cg_wrap_success(allow, use(x), λ body => App(Lam(x.ref, body), pf), hu(x)),
+                        };
+                    let next = cg_proposed(t, skip, use);
+                    let run: ((o: Option<Expr>) → CGSuccess(allow, next(o))) = λ o => match o {
+                        None => hs,
+                        Some(pf) => cg_bind_success(allow, t, cg_checked(skip, use, pf), answer,
+                            Exists(answer, And(ok, refl)), checked(pf, answer)),
+                    };
+                    let ⟨o, h⟩ = got;
+                    cg_bind_success(allow, line, next, o, h, run(o))
+                },
+            },
+        },
+    }
+}
+
+theorem cg_hoist_built(ps: List<DagLine>, allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, r: HGRefs, g: CCGraph,
+    host: CGReplayHost(allow, ctx.snap, g.nodes), available: DagTable<Expr>, resume: CGReplay → HGRefs → Tac<Expr>,
+    full: CGFull(ctx.shared), next: (u: DagTable<Expr>) → (refs: HGRefs) → CGFull(u) →
+        CGSuccess(allow, resume(ctx with {shared = u}, refs))):
+    CGSuccess(allow, cg_hoist(ps, ctx, r, g, available, resume)) {
+    match ps {
+        Nil => next(ctx.shared, r, full),
+        Cons(p, rest) => {
+            let skip = λ (_: True) => cg_hoist(rest, ctx, r, g, available, resume);
+            let extend = λ (x: LocalInfo) => ctx with {shared = ctx.shared.put(p.a, p.b, Local(x.ref))};
+            let under = λ (x: LocalInfo) => r.with_under(Some(x.ref));
+            let table = λ (x: LocalInfo) => available.put(p.a, p.b, Local(x.ref));
+            let use = λ (x: LocalInfo) => cg_hoist(rest, extend(x), under(x), g, table(x), resume);
+            cg_hoist_available(allow, ctx.snap, g.nodes, host, r, dag_line(r, ctx.snap, g, available, p),
+                cg_probe_line(allow, ctx.snap, g, host, r, available, p.a, p.b, p.rule), skip, use,
+                cg_hoist_built(rest, allow, ctx, r, g, host, available, resume, full, next),
+                λ x => cg_hoist_built(rest, allow, extend(x), under(x), g, host, table(x), resume,
+                    cg_full_put(ctx.shared, full, p.a, p.b, Local(x.ref), refl), next),
+                available.known(p.a, p.b), g.node_at(p.a), g.node_at(p.b))
+        },
+    }
+}

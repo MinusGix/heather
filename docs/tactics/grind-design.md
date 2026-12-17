@@ -1569,11 +1569,15 @@ starts from a checked refutation with blank denied atoms and proved
 input equalities. A path can fire at most once per head. Every case
 step consumes a leaf or discards a nonempty sibling. For `n` atoms the
 tactic therefore uses `2n + 1` replay fuel, independently of the search
-budget. [The construction theorem](../../lib/std/tactic/cdcl_replay_build.hthr)
-lifts this to a successful replay given local proof-building and scope
-obligations. [The remaining work](../library/annotated-union-find-design.md#remaining-proof-obligations)
-includes discharging those obligations for the host and proving search
-completeness.
+budget. [The replay invariant](../../lib/std/tactic/cdcl_replay_resources.hthr)
+links readiness to a checked DAG with nonblank premises and preserves
+this property through joins, shared proof bindings and branch updates.
+[`cdcl_cc_reconstruct`](../../lib/std/tactic/cdcl_tactic_reconstruct.hthr)
+gives a successful path through the public tactic under explicit
+snapshot, input proof, search and [host](../../lib/std/tactic/cdcl_replay_host.hthr)
+assumptions. [The remaining work](../library/annotated-union-find-design.md#remaining-proof-obligations)
+includes proving the host can satisfy the reachable requests, checking
+scope and typing of reconstructed terms, and proving search completeness.
 
 If a leaf immediately closes its branch, replay needs only the closing
 certificate. Replay looks for derived equalities present in the remaining DAGs
