@@ -45,7 +45,9 @@ anyone attacks them.
   no inductive declarations, so no guard and no positivity checker, which
   are exactly Rocq4All's open items (§2, §3).
 - **Can it check Heather?** There is a route, through Lean, built as far
-  as the checker's input; its verdict is not recorded yet (§4.2).
+  as the checker's input; its verdict is not recorded yet (§4.2). nanoda,
+  an independent Rust kernel that reads the same files, accepts all three
+  and refuses a corrupted one.
   `crates/export` already turns a fragment of Ψ into declarations Lean's
   kernel accepts. `crates/export/prelude/Ndjson.lean`
   (new) dumps what was accepted as a closed environment in the lean4export
@@ -424,12 +426,19 @@ this one step opens all of them.
 On 2026-12-17, by `scripts/export-recheck --ndjson` with Lean 4.35.0 (from
 nixpkgs), on a 4-core, 15 GiB machine:
 
-| file | what it holds | Lean 4.35 kernel | NDJSON |
-|---|---|---|---|
-| `Exported` | the prototype slice (`crates/export/tests/nat_fragment.rs`) | 77 accepted, 0 rejected | 4.5k records, 0.25 MB |
-| `Sweep` | the closure of `lib/std/data/list.hthr` | 945 accepted, 0 rejected | 68k records, 3.7 MB |
-| `KernelModel` | `lib/kernel_model/` (the proofs about Heather's own evaluator shortcuts) | 5140 accepted, 0 rejected | 391k records, 22.5 MB |
-| `Control` | the sweep and one false step (β at an open tag) | exactly that declaration rejected | not written as a passing file |
+| file | what it holds | Lean 4.35 kernel | NDJSON | nanoda 0.4.33 |
+|---|---|---|---|---|
+| `Exported` | the prototype slice (`crates/export/tests/nat_fragment.rs`) | 77 accepted, 0 rejected | 4.5k records, 0.25 MB | 167 declarations, no error |
+| `Sweep` | the closure of `lib/std/data/list.hthr` | 945 accepted, 0 rejected | 68k records, 3.7 MB | 1048 declarations, no error |
+| `KernelModel` | `lib/kernel_model/` (the proofs about Heather's own evaluator shortcuts) | 5140 accepted, 0 rejected | 391k records, 22.5 MB | 5298 declarations, no error, in seconds |
+| `Control` | the sweep and one false step (β at an open tag) | exactly that declaration rejected | not written as a passing file | |
+| corrupted `Exported` | one numeral of a proof changed in the NDJSON by hand | | | refused (a definitional-equality assertion fails) |
+
+nanoda ([ammkrn/nanoda_lib](https://github.com/ammkrn/nanoda_lib) at
+`7aa17cf`) is an independent kernel for Lean's theory in Rust. Its counts
+are larger than Lean's because they include the prelude and the part of
+`Init` in the file. It was run with no axiom permitted and with its `Nat`
+extension on (`NANODA=…` in the script).
 
 Each NDJSON file is a closed environment: the Heather declarations as
 definitions, the prelude, and the part of `Init` they mention. None holds
@@ -442,8 +451,28 @@ script over the records; its other parts were not checked.
 still being built (§4.4) when this was written; the files and the hook are
 ready, and the table gains a column when it has run.
 
-Not run: nanoda, con-leche and Lean4Lean on the same files. They read the
-same format, and that matrix is the first item of the follow-up issue.
+**Reading a statement back.** nanoda's printer writes any declaration of
+the file as text, which is what a person checks an exported theorem
+against. The first attempt showed why this matters: the reader named every
+binder `x`, so commutativity of addition printed as
+`(x x : Hx.Nat) : Hx.Id Hx.Nat (add x x) (add x x)`, correct in its indices
+and unreadable. `HxKernel.lean` now names a binder by how deeply binders
+nest in its body, so no binder shares a name with one in scope, and the
+same file prints (`NANODA_PRINT` in the script):
+
+```text
+def Heather.nat.Nat.add_comm (x1 x0 : Hx.Nat) :
+  Hx.Id Hx.Nat (Heather.nat.Nat.add x1 x0) (Heather.nat.Nat.add x0 x1)
+def Heather.list.List.len_append (x2 : Type 0) (x1 x0 : Heather.list.List x2) :
+  Hx.Id Hx.Nat (Heather.list.List.len x2 (Heather.list.List.append x2 x1 x0))
+    (Heather.nat.Nat.add (Heather.list.List.len x2 x1) (Heather.list.List.len x2 x0))
+```
+
+Heather's own binder names would read better still; the `.hxk` format does
+not carry them.
+
+Not run: con-leche and Lean4Lean on the same files. They read the same
+format, and that matrix is an item of the follow-up issue.
 
 ### 4.3 What a verdict means
 
@@ -525,7 +554,8 @@ strength, with what each needs:
    levels.
 2. *"The library's exported theorems are re-checked by Lean's kernel and by
    independent checkers of Lean's theory, including a verified one."* True
-   to the extent of §4.2. Give the counts, the fragment, the checker
+   to the extent of §4.2: Lean's kernel and nanoda today, the verified one
+   when it has run. Give the counts, the fragment, the checker
    versions and the one command. Do not round "the list closure" up to "the
    library", or the fast executable up to "verified".
 3. *"The production kernel is tested against a reference conversion and an

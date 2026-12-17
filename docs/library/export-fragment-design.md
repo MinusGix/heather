@@ -698,6 +698,12 @@ independent Lean kernels read. `scripts/export-recheck --ndjson` gave:
 | negative control | the sweep + 1 | exactly the open-tag β declaration rejected |
 | slice and sweep, Lean 4.35 source text | 66 declarations, 7 module files | all accepted |
 | NDJSON | `Exported` 4.5k records (0.25 MB), `Sweep` 68k (3.7 MB), `KernelModel` 391k (22.5 MB) | written; no axiom, quotient or opaque constant in any |
+| nanoda 0.4.33 on the NDJSON, no axiom permitted | 167, 1048 and 5298 (with the prelude and the used part of `Init`) | all accepted; a copy of `Exported` with one numeral changed is refused |
+
+The reader also names binders now (`x<n>`, by how deeply binders nest in
+the body) instead of calling each one `x`, so that a statement printed from
+the NDJSON by another kernel's printer can be read; `add_comm` had printed
+as `add x x = add x x`.
 
 The probes (`crates/export/probes/`) are the evidence behind §3 and §5.1. They
 are not part of `scripts/test`, because the suite does not assume Lean or

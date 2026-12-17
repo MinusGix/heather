@@ -21,7 +21,8 @@
 # needs Lean 4.35 or later, whose own exporter writes it), which other
 # kernels read. ROCQ4ALL names one of them, Rocq4All's extracted checker
 # (docs/surveys/rocq4all-survey.md says how it is built and what its verdict
-# means); each file is handed to it and the verdict reported.
+# means), and NANODA another (ammkrn/nanoda_lib, a Rust kernel); each file
+# is handed to those that are set and the verdict reported.
 #
 # Usage: scripts/export-recheck [--wide] [--ndjson] [OUT_DIR]
 #   --wide   also exports the whole library (crates/export/tests/library_wide.rs,
@@ -33,6 +34,8 @@
 #   COQC=/path/to/coqc  (default: `coqc` on PATH)
 #   ROCQ4ALL=/path/to/checker.exe  (with --ndjson; default: none)
 #   ROCQ4ALL_FLAGS (default `--lean`), ROCQ4ALL_VM (KiB), ROCQ4ALL_CPU (seconds)
+#   NANODA=/path/to/nanoda_bin  (with --ndjson; default: none)
+#   NANODA_PRINT="Heather.nat.Nat.add_comm …"  statements for nanoda to print
 # A missing checker is reported and skipped, not an error.
 # Design and expected results: docs/library/export-fragment-design.md §7.
 set -u
@@ -156,6 +159,20 @@ if [ -n "$lean" ]; then
             2) echo "rocq4all, $f: DECLINED or PARSE ERROR; see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
             *) echo "rocq4all, $f: no verdict (stopped at a rail or crashed); see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
           esac
+        fi
+        if [ -n "${NANODA:-}" ]; then
+          # nanoda takes a configuration file. No axiom is permitted (the
+          # files hold none), and its printer writes the statements named
+          # by NANODA_PRINT into the log: what a reader checks an exported
+          # theorem against.
+          pp="$(printf '%s' "${NANODA_PRINT:-}" | sed 's/[^ ][^ ]*/"&"/g; s/  */, /g')"
+          printf '{"export_file_path": "%s", "use_stdin": false, "num_threads": 1, "stack_size_bytes": 1073741824, "permitted_axioms": [], "unpermitted_axiom_hard_error": true, "nat_extension": true, "string_extension": false, "print_success_message": true, "print_axioms": true, "pp_to_stdout": true, "unknown_pp_declar_hard_error": false, "pp_declars": [%s]}\n' \
+            "$out/$f.ndjson" "$pp" >"nanoda-$f.json"
+          if (ulimit -v 8388608 -t 900 -c 0; "$NANODA" "nanoda-$f.json") >"nanoda-$f.log" 2>&1; then
+            echo "nanoda, $f: $(grep '^Checked ' "nanoda-$f.log" | tail -1 | sed 's/, [0-9]* pretty printer errors.*//')"
+          else
+            echo "nanoda, $f: REJECTED or failed; see $out/nanoda-$f.log"; [ "$f" = Wide ] || status=1
+          fi
         fi
       done
     fi

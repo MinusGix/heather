@@ -54,3 +54,5 @@ and the statement translation (`crates/export` and `prelude/Hx.lean`) in it.
    checker was built here without opam; Rocq4All moves daily.
 
 ## Log
+
+- 2026-12-17: nanoda 0.4.33 (ammkrn/nanoda_lib 7aa17cf) accepts Exported, Sweep and KernelModel (167, 1048 and 5298 declarations with the prelude and Init, no axiom permitted) and refuses a copy of Exported with one numeral changed; `NANODA=` in scripts/export-recheck. Its printer gives statement readback (`NANODA_PRINT`), which showed every binder named `x`; HxKernel.lean now names them by nesting height. Carrying Heather's binder names in .hxk is left (item 5).
