@@ -1,0 +1,62 @@
+// The bytes of the K0.5 executable, as a definition the kernel has tied to the
+// program the K0.5 theorems are about.
+//
+// Those theorems are stated over `k0_5_elf_prog()` loaded at an origin, that is
+// over the bytes `assemble(no_fills(), k0_5_elf_prog(), Nil)`. That expression
+// cannot be evaluated on a program this size (it resolves each label by walking
+// the whole program), so the file used to be produced by a second assembler,
+// written in Rust, and compared with nothing but the program's length
+// (`issues/k0-5-elf-bytes-unbound.md`).
+//
+// Here the file is `k0_5_elf_file_linear()`, which the evaluator does run, and
+// `k0_5_elf_file_linear_is` proves it equal to `k0_5_elf_file()`, the header
+// followed by `assemble(…)`. `heather export k0 --emit-k0-5` writes the numbers
+// of `k0_5_elf_file_nats()`.
+//
+// What this does and does not give: the kernel checks that the two definitions
+// are equal. It does not check the evaluation of `k0_5_elf_file_nats()` to the
+// literal bytes on disk; that is the evaluator's work (`crates/run`), which the
+// emitter cross-checks against the Rust assembler byte for byte.
+
+import k0_5_elf;
+import c0_func;
+import x86_64_asm;
+import x86_64_asm_linear;
+import bitvec;
+import list;
+import nat;
+
+// The header for a file whose code is `code_len` bytes: the three low bytes of
+// the file's size go into both size fields of the first program header.
+fn k0_5_elf_sized_header(code_len: Nat) → List<BitVec(8)> {
+    let total = 232 + code_len;
+    k0_5_elf_header(BitVec::ofNat(total.mod(256)), BitVec::ofNat(total.shr(8).mod(256)),
+        BitVec::ofNat(total.shr(16).mod(256)))
+}
+
+// The executable as the theorems name it.
+fn k0_5_elf_file() → List<BitVec(8)> {
+    k0_5_elf_sized_header(prog_len(k0_5_elf_prog())) ++ assemble(no_fills(), k0_5_elf_prog(), Nil)
+}
+
+// The same file in the form that is run.
+fn k0_5_elf_file_linear() → List<BitVec(8)> {
+    k0_5_elf_sized_header(prog_len(k0_5_elf_prog())) ++ assemble_linear(no_fills(), k0_5_elf_prog())
+}
+
+theorem k0_5_elf_file_linear_is(): k0_5_elf_file_linear() = k0_5_elf_file() {
+    cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ code => k0_5_elf_sized_header(prog_len(k0_5_elf_prog())) ++ code,
+        assemble_linear_is(no_fills(), k0_5_elf_prog()))
+}
+
+// The file's code starts at byte 232, where the header's entry point says.
+theorem k0_5_elf_file_code(): k0_5_elf_file().drop(232) = assemble(no_fills(), k0_5_elf_prog(), Nil) {
+    let total = 232 + prog_len(k0_5_elf_prog());
+    k0_5_elf_entry_bytes(BitVec::ofNat(total.mod(256)), BitVec::ofNat(total.shr(8).mod(256)),
+        BitVec::ofNat(total.shr(16).mod(256)), assemble(no_fills(), k0_5_elf_prog(), Nil))
+}
+
+// What the emitter reads: one number below 256 for each byte of the file.
+fn k0_5_elf_file_nats() → List<Nat> {
+    c0_bv8_to_nats(k0_5_elf_file_linear(), Nil)
+}

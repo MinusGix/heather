@@ -1,0 +1,191 @@
+// `assemble` in one pass, and the proof that it is `assemble`.
+//
+// `x86_64_asm::assemble` is the definition the machine-code theorems are
+// stated over. Run as a program it is quadratic in the number of items:
+// every item asks `prog_len` of everything before it, every jump searches
+// the program for its target and measures the program up to it, and the
+// bytes are appended from the left. On a program of tens of thousands of
+// items no evaluator finishes it.
+//
+// `assemble_linear` gives the same bytes from one pass that lists the items
+// in order, one that records where each named item starts, and one that
+// emits each item at a running offset, looking jump targets up in that
+// record. `assemble_linear_is` proves it equal to `assemble`, so bytes read
+// off `assemble_linear` are the bytes the theorems are about
+// (`issues/k0-5-elf-bytes-unbound.md`).
+//
+// `x86_64_asm_table` answers the same cost for the native compilers another
+// way: the producer writes the label table down and one checked pass makes
+// it the program's. Here the table is computed, so nothing is supplied from
+// outside.
+
+import x86_64_asm;
+import x86_64_block;
+import x86_64_layout;
+import x86_64_stack;
+import bitvec;
+import bool;
+import list;
+import nat;
+
+// An item with its name, and a named item with where it starts.
+inductive NamedAsm { Named(name: Nat, item: Asm) }
+inductive LabelAt { LabelAt(name: Nat, offset: Nat) }
+
+// The program's items in order, then `after`.
+fn prog_items_onto(p: Prog, after: List<NamedAsm>) → List<NamedAsm> {
+    match p {
+        Start => after,
+        At(before, name, item) => prog_items_onto(before, Cons(Named(name, item), after)),
+    }
+}
+
+// The named items and their offsets, the last one first: the order in which
+// `asm_target` meets them. This is the specification of the table; it asks
+// `prog_len` at every label and is never run.
+fn prog_table(p: Prog) → List<LabelAt> {
+    match p {
+        Start => Nil,
+        At(before, name, _) => match name {
+            Zero => prog_table(before),
+            Succ(_) => Cons(LabelAt(name, prog_len(before)), prog_table(before)),
+        },
+    }
+}
+
+// The same table from the items in order, each at the running offset `here`.
+fn label_table_onto(items: List<NamedAsm>, here: Nat, table: List<LabelAt>) → List<LabelAt> {
+    match items {
+        Nil => table,
+        Cons(named, rest) => match named {
+            Named(name, item) => match name {
+                Zero => label_table_onto(rest, here + asm_len(item), table),
+                Succ(_) => label_table_onto(rest, here + asm_len(item), Cons(LabelAt(name, here), table)),
+            },
+        },
+    }
+}
+
+theorem label_table_onto_is(p: Prog): (rest: List<NamedAsm>) →
+    label_table_onto(prog_items_onto(p, rest), 0, Nil) = label_table_onto(rest, prog_len(p), prog_table(p)) {
+    match p {
+        Start => λ rest => refl,
+        At(before, name, item) => match name {
+            Zero => λ rest => label_table_onto_is(before, Cons(Named(0, item), rest)),
+            Succ(k) => λ rest => label_table_onto_is(before, Cons(Named(Succ(k), item), rest)),
+        },
+    }
+}
+
+// The offset of the first entry named `name`, compared as `asm_target`
+// compares, and 0 when there is none.
+fn table_lookup(table: List<LabelAt>, name: Nat) → Nat {
+    match table {
+        Nil => 0,
+        Cons(entry, rest) => match entry {
+            LabelAt(m, offset) => match m.leb(name) && name.leb(m) {
+                True => offset,
+                False => table_lookup(rest, name),
+            },
+        },
+    }
+}
+
+// For a nonzero name the table answers as the search of the program does.
+// (Unnamed items carry the name 0 and are not in the table.)
+theorem table_lookup_is(k: Nat, p: Prog): table_lookup(prog_table(p), Succ(k)) = asm_target(p, Succ(k)) {
+    match p {
+        Start => refl,
+        At(before, m, _) => match m {
+            Zero => table_lookup_is(k, before),
+            Succ(j) => cong_fn<Nat, Nat>(λ found => match Succ(j).leb(Succ(k)) && Succ(k).leb(Succ(j)) {
+                    True => prog_len(before),
+                    False => found,
+                }, table_lookup_is(k, before)),
+        },
+    }
+}
+
+// Where a jump's target is: the table for a name, the program itself for 0,
+// which no jump of a real program names.
+fn fast_labels(p: Prog, table: List<LabelAt>) → Nat → Nat {
+    λ name => match name {
+        Zero => asm_target(p, 0),
+        Succ(_) => table_lookup(table, name),
+    }
+}
+
+theorem fast_labels_is(p: Prog, name: Nat): fast_labels(p, prog_table(p), name) = asm_labels(p, name) {
+    match name {
+        Zero => refl,
+        Succ(k) => table_lookup_is(k, p),
+    }
+}
+
+// An item's bytes with its jump target read from `fast`. Every other item,
+// one whose bytes are a function of the labels (`Refer`) included, takes
+// `slow` unchanged, so no equality of functions is needed below.
+fn asm_bytes_with(fills: Nat → List<BitVec(8)>, slow, fast: Nat → Nat, here: Nat, item: Asm) → List<BitVec(8)> {
+    match item {
+        Jcc(cc, target) => near_control_bytes(JumpIfNear(cc, near_rel(here + 6, fast(target)))),
+        Jmp(target) => near_control_bytes(JumpNear(near_rel(here + 5, fast(target)))),
+        JccShort(cc, target) => short_control_bytes(JumpIf(cc, short_rel(here + 2, fast(target)))),
+        JmpShort(target) => short_control_bytes(Jump(short_rel(here + 2, fast(target)))),
+        CallTo(target) => CallNear(near_rel(here + 5, fast(target))).bytes(),
+        _ => asm_bytes(fills, slow, here, item),
+    }
+}
+
+theorem asm_bytes_with_is(fills: Nat → List<BitVec(8)>, slow, fast: Nat → Nat,
+    same: (name: Nat) → fast(name) = slow(name), here: Nat, item: Asm):
+    asm_bytes_with(fills, slow, fast, here, item) = asm_bytes(fills, slow, here, item) {
+    match item {
+        Jcc(cc, target) => cong_fn<Nat, List<BitVec(8)>>(λ to => near_control_bytes(JumpIfNear(cc, near_rel(here + 6, to))), same(target)),
+        Jmp(target) => cong_fn<Nat, List<BitVec(8)>>(λ to => near_control_bytes(JumpNear(near_rel(here + 5, to))), same(target)),
+        JccShort(cc, target) => cong_fn<Nat, List<BitVec(8)>>(λ to => short_control_bytes(JumpIf(cc, short_rel(here + 2, to))), same(target)),
+        JmpShort(target) => cong_fn<Nat, List<BitVec(8)>>(λ to => short_control_bytes(Jump(short_rel(here + 2, to))), same(target)),
+        CallTo(target) => cong_fn<Nat, List<BitVec(8)>>(λ to => CallNear(near_rel(here + 5, to)).bytes(), same(target)),
+        _ => refl,
+    }
+}
+
+// The bytes of the items in order, the first at `here`.
+fn code_from(fills: Nat → List<BitVec(8)>, slow, fast: Nat → Nat, items: List<NamedAsm>, here: Nat) → List<BitVec(8)> {
+    match items {
+        Nil => Nil,
+        Cons(named, rest) => match named {
+            Named(_, item) => asm_bytes_with(fills, slow, fast, here, item) ++ code_from(fills, slow, fast, rest, here + asm_len(item)),
+        },
+    }
+}
+
+theorem code_from_is(fills: Nat → List<BitVec(8)>, slow, fast: Nat → Nat,
+    same: (name: Nat) → fast(name) = slow(name), p: Prog): (rest: List<NamedAsm>) →
+    code_from(fills, slow, fast, prog_items_onto(p, rest), 0) =
+        asm_code(fills, slow, p) ++ code_from(fills, slow, fast, rest, prog_len(p)) {
+    match p {
+        Start => λ rest => refl,
+        At(before, name, item) => λ rest => {
+            let code = asm_code(fills, slow, before);
+            let bytes = asm_bytes(fills, slow, prog_len(before), item);
+            let tail = code_from(fills, slow, fast, rest, prog_len(before) + asm_len(item));
+            trans(code_from_is(fills, slow, fast, same, before, Cons(Named(name, item), rest)),
+                trans(cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ b => code ++ (b ++ tail),
+                        asm_bytes_with_is(fills, slow, fast, same, prog_len(before), item)),
+                    sym(List::append_assoc(code, bytes, tail))))
+        },
+    }
+}
+
+// The program's code in one pass.
+fn assemble_linear(fills: Nat → List<BitVec(8)>, p: Prog) → List<BitVec(8)> {
+    let items = prog_items_onto(p, Nil);
+    code_from(fills, asm_labels(p), fast_labels(p, label_table_onto(items, 0, Nil)), items, 0)
+}
+
+theorem assemble_linear_is(fills: Nat → List<BitVec(8)>, p: Prog): assemble_linear(fills, p) = assemble(fills, p, Nil) {
+    let items = prog_items_onto(p, Nil);
+    have table: (label_table_onto(items, 0, Nil) = prog_table(p)) = label_table_onto_is(p, Nil);
+    trans(cong_fn<List<LabelAt>, List<BitVec(8)>>(λ t => code_from(fills, asm_labels(p), fast_labels(p, t), items, 0), table),
+        code_from_is(fills, asm_labels(p), fast_labels(p, prog_table(p)), λ name => fast_labels_is(p, name), p, Nil))
+}
