@@ -384,6 +384,84 @@ Not in it:
 5. The instance of `X86MemLaws` for the program logic's memory, and the
    boundary's facts about the permission map.
 
+## The control-flow slice (2026-12-17)
+
+Jumps, branches and runs between offsets of a program: `x86isa_jump`,
+`x86isa_flow`, the jump encoders in `x86isa_encode`, TEST in `x86isa_alu`,
+and two whole programs in `x86isa_flow_tests`. It follows Minus's decision
+on the direction question in Open (2026-12-17): the compilers keep their
+own instruction syntax (`Instruction`, and the label assembler `Prog` /
+`Asm`), its meaning is the generated model's, and the hand-written
+semantics is what gets deleted; control flow comes first, with C0's
+(`lib/c0/c0_asm.hthr`) as the first whole client.
+
+- **A jump and a branch are one line each in the model.** Neither can
+  fault, touches memory or reads the oracle, so the rules only name the
+  state after (`x86_jump_after`, `x86_branch_after`). A branch is a jump
+  where its condition holds and a fall-through where it does not
+  (`x86_branch_taken`, `x86_branch_not_taken`).
+- **All sixteen conditions decode from one theorem a form.** The condition
+  is four bits of the opcode byte. The decoder compares opcode bytes whole,
+  so those bits are split by cases; the displacement stays a variable, and
+  the decoder hands on its sign extension as it does an immediate's.
+- **One notion of a run** (`X86Runs`): from offset `from` to offset `to` of
+  a program resident at any address, `pre` to `post`, both predicates on the
+  whole state, for every oracle. The hand-written model has two: runs whose
+  predicates read the registers and that leave memory alone
+  (x86_64_asm_runs), and a second layer for the stack (x86_64_stack_runs).
+  Here a block with a store is a block like any other, because "a store
+  leaves code where it was" is a theorem (the memory slice). Whether a call
+  and a return fit the same notion is not known yet.
+- **No flag is tracked as defined.** The hand-written layer records which
+  flags a block leaves defined (`block_flags`) so that a branch may read
+  them. Here the oracle is quantified in the run, and a flag an instruction
+  leaves undefined is whatever the oracle says: a proof that branches on it
+  cannot be written, with nothing to track. (Negative control: TEST's
+  auxiliary carry is not provably clear.)
+- **A loop needs no rule.** `count_runs` is an induction on the turns left
+  that composes the block, branch and sequence rules: the backward branch's
+  taken run is the induction hypothesis, and the outcome a turn rules out
+  is a run from no states (`x86_runs_never`).
+- **Where a jump lands** is an equation between offsets,
+  `ofNat(from + len) + disp = ofNat(to)`, and where a piece sits is
+  `code.drop(from).take(len) = bytes` (`X86Placed`). Both are `refl` for a
+  given program.
+
+The two programs, bytes as GNU `as` gives them: `test rbx, rbx; je; add
+rax, rcx; jmp; add rax, rdx` (`pick_runs`: RAX gains RDX where RBX is zero
+and RCX where it is not), and `add rax, rcx; add rbx, -1; test rbx, rbx;
+jne` back to the start (`count_runs`: RCX added once a count, RBX zero at
+the end; `count_three_runs` for a count of three).
+
+Costs, one kernel worker: each rule of `x86isa_flow` is a few thousand
+kernel steps, `x86_runs_trans` about twenty thousand; `pick_runs` 26
+thousand, the loop's body 20 thousand and its induction 10 thousand; the
+sixteen-way split of the condition bits is the dearest thing here, one to
+two hundred thousand steps a form. A file's check is still mostly the
+import of the model.
+
+Negative controls (scratch, six of six refused for the stated reason): a
+branch placed one byte off, a jump whose displacement lands one byte off,
+`jne` read as `je`, a count of four given as three turns, the loop said to
+add one time fewer, and TEST's auxiliary carry said to be clear.
+
+Not in it:
+
+1. The label assembler. The bytes of `Asm::Jcc`, `Jmp`, `JccShort` and
+   `JmpShort` have to be shown the new encoders' (as `x86isa_native` does
+   for the ALU instructions and the spills), `ConditionCode` its four
+   bits, and `X86Placed` and the landing equation derived from `assemble`'s
+   layout instead of computed for one program.
+2. The rest of what C0 emits, as rules: `mov r, r`, `sub`, and the
+   conditions a comparison leaves (`e` and `ne` after a TEST are the only
+   ones stated).
+3. `call` and `ret`, and with them the hand-written stack layer's clients
+   (`c0_call`, `function_ir_lower_calls`).
+4. A frame rule. A fact about state that a piece does not touch is carried
+   through that piece's `gives`; for registers the proof term is unchanged
+   because the state after computes, but nothing says it once for a run.
+5. Nothing in `lib/` uses the layer yet.
+
 ## What having the models opens up
 
 Filed separately (2026-12-10), each owning its own plan:
@@ -422,3 +500,6 @@ loading) is not in Sequent's models.
 - 2026-12-17: The memory slice, taken next after the add slice (section above): `x86isa_mem` and `x86isa_mov`, the frame-slot encoders in `x86isa_encode` with their link to `StackStore`/`StackLoad` and the far forms in `x86isa_native`, and `X86Item`/`X86Straight` generalised so an instruction may need something of the state it runs in. Checked by `scripts/hol-import/run check x86` before the two-words-apart lemmas were added and file by file after (`x86isa_mem`, `x86isa_mov`, `x86isa_tests`); seven false claims refused (a load opcode as a store, a wrong base register, a store without its access check, a word read one byte off; overlapping slots, an offset of seven, a wrap at the top of the address space); the six slot encodings confirmed with GNU `as`.
 
     What it changed in the plan: "a store leaves code where it was" is a theorem of the generated model's permission rule and no longer a law a profile supplies, and the model has no canonical-address check, so that fact moves to the boundary (item 6). Open after it: the list at the end of the section; still nothing in `lib/` uses the layer and no `scripts/test` lane checks it.
+- 2026-12-17: The control-flow slice (section above), after Minus chose the direction: build jumps and branches on the generated model and move C0's control flow over first; keep the compilers' `Instruction` and `Prog`/`Asm` syntax, give it the generated model's meaning, delete only the hand-written semantics. New: `x86isa_jump` and `x86isa_flow`, jump and branch encoders for both displacement widths and all sixteen conditions, TEST, and `x86isa_flow_tests` with a branch program and a loop. Checked file by file from source and by `scripts/hol-import/run check x86`; bytes confirmed with GNU `as`; six negative controls refused.
+
+    What it changed in the plan: one run notion with whole-state predicates stands where the hand-written model has a register layer and a stack layer, and the defined-flags bookkeeping has no counterpart, because every run is for every oracle. Two elaboration warts met on the way, neither filed: a record update inside a λ (`λ b => (s with { rip = … })`) needs its type written, and `λ t => False` with no expected type is the Boolean. Open after it: the list at the end of the section, of which item 1 (the label assembler) is next.
