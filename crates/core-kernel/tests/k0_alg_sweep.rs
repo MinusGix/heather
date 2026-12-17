@@ -8,10 +8,10 @@
 //! `allow_axioms = false`, `max_level = Some(3)`) stay well inside the 300s
 //! single-target CPU rail under `scripts/test`.
 //!
-//! The full 4,204-declaration unconditional `k0_alg::k0_alg_check_env_sound`
-//! and 9,006-declaration end-to-end `k0_5_start_strict_sound` closure is
-//! independently replayed in both Rust `k0_check` and Lean 4 `k0_lean` by
-//! `scripts/k0-5-verify`.
+//! The full cone of `k0_alg::k0_alg_check_env_sound` (which takes no
+//! `K0AlgMeta` argument) and of the K0.5 start theorems is replayed in both
+//! Rust `k0_check` and Lean 4 `k0_lean` by `scripts/k0-5-verify`; what those
+//! theorems assume is in `docs/kernel/trust-claims.md`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

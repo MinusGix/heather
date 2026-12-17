@@ -38,9 +38,13 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 /// *what* was elaborated (source, dependencies, options), the semantics
 /// identity names *who* elaborated it. Keeping them apart lets a reader choose
 /// [`ImageFreshness::AcceptStale`] and replay an image its own build did not
-/// write — sound, because replay rechecks every kernel binding with the
-/// reader's kernel — instead of paying a cold rebuild after every edit to the
-/// compiler's Rust sources.
+/// write instead of paying a cold rebuild after every edit to the compiler's
+/// Rust sources. Replay rechecks every stored binding with the reader's
+/// kernel: a definition's type and body, and a theorem's statement. A
+/// theorem's proof is not stored, so under `AcceptStale` it was judged by the
+/// kernel of the build that wrote the image, not by the reader's
+/// (`issues/kernel-soundness-review.md`); `Exact` is the policy for a final
+/// check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SemanticsIdentity([u8; 32]);
 

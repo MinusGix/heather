@@ -245,7 +245,7 @@ The standard library ([`lib/std/`](lib/std/)) includes constructive reals, ratio
 A formal compiler is only as credible as its Trusted Computing Base (TCB). Heather structures trust around three commitments:
 
 1. **Untrusted search, small checked boundary:** The elaborator, tactics, SAT/bit-vector solvers, optimizer searchers, register planner, and `.o` lifter are all untrusted. Every theorem and compiled artifact must pass the proof checker; `--deny-axioms` rejects any transitive dependency on a user axiom.
-2. **Independent verification roots (`K0`, Lean 4, and `K0.5`):** Alongside Heather's full Rust kernel `Ψ` (`crates/kernel`), Heather maintains a tiny independent core kernel **`K0`** (`crates/core-kernel`, `#![forbid(unsafe_code)]`, zero deps) paired with a **Lean 4 twin `k0_lean`** (with machine-checked metatheory proving unconditional soundness and logical consistency with zero `sorry` and zero custom axioms), a `K0`+Lean-verified bootstrap compiler (`C0`/`c0_high`), and a standalone zero-libc Linux ELF64 checker **`K0.5`** that empirically self-checks its own certificate. Upcoming work expands this to **full bidirectional Lean 4 export/import** and verifies the optimizing `bytes_level` compiler inside `K0`/`K1`.
+2. **Independent verification roots (`K0`, Lean 4, and `K0.5`):** Alongside Heather's full Rust kernel `Ψ` (`crates/kernel`), Heather maintains a tiny independent core kernel **`K0`** (`crates/core-kernel`, `#![forbid(unsafe_code)]`, zero deps) paired with a **Lean 4 twin `k0_lean`** whose checking function is proved sound, and consistent for universe levels up to 3, with no `sorry` and no axioms beyond Lean's standard three; a bootstrap compiler (`C0`/`c0_high`) whose soundness theorems both checkers accept; and a standalone zero-libc Linux ELF64 checker **`K0.5`** with a machine-code theorem whose hypotheses are not all discharged yet. What each claim rests on is stated in [`docs/kernel/trust-claims.md`](docs/kernel/trust-claims.md). Upcoming work expands this to **full bidirectional Lean 4 export/import** and verifies the optimizing `bytes_level` compiler inside `K0`/`K1`.
 3. **Grounded machine semantics and frank boundaries:** Over 120 x86-64 instruction forms are differentially tested against GNU `as` and live x86-64 execution, drop-in `.o`s are cross-tested in C harnesses, and `heather audit-obj` never reports an unproved function as verified.
 
 For the full trust model—including an explicit list of what is verified in `K0` + Lean 4 today vs. `Ψ` today, and every open TCB gap—read **[How Heather Earns Your Trust](docs/how-heather-earns-trust.md)** and **[Trust & Bootstrap Status](docs/kernel/trust-and-bootstrap-status.md)**.
@@ -268,7 +268,7 @@ target/release/heather compile-owned examples/owned-native/crc.hthr crc32 --run 
     --arg 0 --arg 'str:123456789'
 
 # Export a module to the independent minimal kernel K0 and check it strictly
-target/release/heather export-k0 --check --strict lib/std/nat.hthr
+target/release/heather export-k0 --check lib/std/num/nat.hthr
 ```
 
 The first check of a file checks the library modules it imports, which takes a few minutes; `--cache` stores module images so subsequent checks take seconds. [`examples/owned-native/README.md`](examples/owned-native/README.md) walks through more native examples (`fresh`, `filters`, `swar_table`, `bitcount`, `dropin`).

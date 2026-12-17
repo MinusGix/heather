@@ -30,7 +30,7 @@ When Heather cannot model an opcode, relocation, or ABI convention, it refuses a
 
 ## 5. Independent verification roots, not a monolith
 
-No single implementation should be the sole arbiter of soundness. Heather invests in an independent minimal core (`K0` in zero-dependency `#![forbid(unsafe_code)]` Rust), a formally verified Lean 4 twin (`k0_lean`, proved sound and logically consistent in `ZFSet.{4}` with zero axioms), a verified bare-metal bootstrap (`C0` → `K0.5` zero-libc ELF64), and full Lean 4 export/import interoperability so proofs can be independently checked across ecosystems.
+No single implementation should be the sole arbiter of soundness. Heather invests in an independent minimal core (`K0` in zero-dependency `#![forbid(unsafe_code)]` Rust), a Lean 4 twin (`k0_lean`, whose checking function is proved sound, and consistent for universe levels up to 3 in a `ZFSet.{4}` model, with no axioms beyond Lean's standard three), a bare-metal bootstrap (`C0` → `K0.5` zero-libc ELF64) whose proof still carries undischarged hypotheses ([`docs/kernel/trust-claims.md`](docs/kernel/trust-claims.md)), and full Lean 4 export/import interoperability so proofs can be independently checked across ecosystems.
 
 ## 6. Programs and proofs should read like craft
 

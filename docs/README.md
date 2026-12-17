@@ -14,6 +14,8 @@ CLAUDE.md says when each one applies.
 - `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.
 - [Kernel reduction model](kernel/kernel-model-design.md) explains the probe, run-fold and partial-evaluator proofs with an example and links to their tests.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
+- [`kernel/trust-claims.md`](kernel/trust-claims.md): the claims about K0, its Lean twin and K0.5, each with its theorem, hypotheses, checker, commit and command. The one place they are stated.
+- [`kernel/trust-audit-2026-12.md`](kernel/trust-audit-2026-12.md): the audit behind that page: what held up, what did not, and the issue for each finding.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
 - `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).

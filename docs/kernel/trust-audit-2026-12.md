@@ -192,6 +192,25 @@ Logged on [`kernel-soundness-review`](../../issues/kernel-soundness-review.md).
 universe polymorphism or the modal fragment. Programs that use those rest on
 Ψ alone.
 
+## What has changed since
+
+The findings above are written as they were found. This table is kept current
+as repairs land; [`trust-claims.md`](trust-claims.md) states what is claimed
+now.
+
+| Finding | State on 2026-12-17 | Where |
+|---|---|---|
+| 1. Start theorem vacuous | Open. The refutation is a regression test. | `lib/_tests/c0/k0_5_parse_relation_tests.hthr`, [issue](../../issues/k0-5-start-theorem-vacuous-hdom.md) |
+| 2. ELF bytes unbound | Closed but for the evaluator: the file is emitted from a definition proved equal to `assemble(…)`, cross-checked byte for byte by a second assembler, and pinned by hash. | `98b24b6`, `c8f15c8`, [issue](../../issues/k0-5-elf-bytes-unbound.md) |
+| 3. Hypotheses without a witness | Open. | [issue](../../issues/k0-5-law-records-uninstantiated.md) |
+| 4. K0.5 input validation | Open, now measured: the executable is run on the conformance corpus and the six malformed files it accepts are listed. | `c8f15c8`, [issue](../../issues/k0-5-input-validation.md) |
+| 5. Lean replays and the proved function | Partly closed: the decoders are exact and shared, `--parallel` falls back to the serial function on a self-reference, and `Main`'s header says what is proved. The pool and the decoders remain unproved. | `65ff860`, [issue](../../issues/k0-lean-driver-and-decoders-unproved.md) |
+| 6. No pins, no automation | Partly closed: `lean-toolchain`, a committed manifest, an axiom guard in the build, `scripts/k0-conformance`. The full replays still run by hand. | `65ff860`, `2a77263`, [issue](../../issues/k0-replay-automation-and-pins.md) |
+| 7. `k0_check` lenient | Closed: strict by default, exit statuses 0/1/2, exact grammar, empty and duplicate-name certificates refused, overflow checks on. | `353457e`, [issue](../../issues/k0-check-cli-hardening.md) |
+| 8. Cross-check compared little | Closed for the corpus and mutants: verdict-by-verdict comparison of 60 files and 7,189 mutants. | `2a77263`, [issue](../../issues/k0-differential-testing.md) |
+| 9. Claims drift | Corrected in the documents named there; one claims page now. | [issue](../../issues/trust-claims-drift.md) |
+| 10. Ψ replay wording | Wording corrected in `module_image.rs`, the image design note and `DESIGN.md`. The behaviour is unchanged. | [issue](../../issues/kernel-soundness-review.md) |
+
 ## How to state a claim
 
 A claim in these documents names five things: the theorem, its hypotheses in

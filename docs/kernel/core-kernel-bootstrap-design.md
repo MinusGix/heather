@@ -1,6 +1,8 @@
 # Core kernel and iterative verified bootstrap
 
 Status: **design and tracking doc, 2026-12-05** (read on `ff887a5b0`).
+
+This is the design log: entries record what was believed when they were written, and figures and "unconditional"/"0 axioms" wording in older entries are not current claims. Current claims, with their hypotheses, are in [`trust-claims.md`](trust-claims.md); the 2026-12 corrections are in [`trust-audit-2026-12.md`](trust-audit-2026-12.md).
 Owner issue: `issues/core-kernel-bootstrap.md`.
 
 ## 0. Goal and problem
@@ -123,7 +125,7 @@ and absolute constant indices (`Const(u32)` — always closed, never shifted):
   against `Succ`) avoids unary expansion of Heather's 32-bit nominal type tags
   `Tag_D = sEq(Nat; hash; hash)`. Checked spellings (`PairAt`/`InlAt`/`InrAt`,
   `VecLit`, `VecItems`) are erased by the untrusted bridge before reaching `K0`.
-- **Zero accelerations**: plain substitution `whnf` (iterative outer loop),
+- **No arithmetic or run accelerations** (true of this entry's checker; it has since gained memo tables for substitution, weak head normal forms and inference, and a parallel driver, all in `crates/core-kernel/src/`): plain substitution `whnf` (iterative outer loop),
   plain type-directed `is_def_eq` with a ~25-line δ-lazy same-head rendezvous
   (unfolding higher-index / newer `Const` first). No `NatRun`, `BitRun`,
   transducers, environment machines, closure memos, or `bounds` caches.

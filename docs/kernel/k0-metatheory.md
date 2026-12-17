@@ -1,15 +1,20 @@
 # K0 metatheory in Heather
 
 The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr) (`k0_alg_check_env_sound`,
-`k0_alg_check_env_le3_sound`), machine-code ELF contracts (`k0_5_elf_sound`,
-`k0_5_elf_sound_le3`), and end-to-end Linux `_start` syscall-trace theorems
-(`k0_5_start_strict_sound`, `k0_5_start_strict_sound_le3`) are now
-**100% unconditional** — **0 remaining `K0AlgMeta` obligations** (down from 71 → 0!).
+`k0_alg_check_env_le3_sound`) take no `K0AlgMeta` argument any more: all 71 of
+its obligations are proved (71 → 0).
 
-All 71 obligations were discharged constructively in layer-free Heather (`K0`)
-with **zero axioms, zero `Classical`, zero `funext`, zero `propext`, and zero
-quotients**, strictly inside `--max-level 3`, and independently verified by both
-Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`diff = 0`).
+They were discharged constructively in layer-free Heather (`K0`), with no
+axiom, no `Classical`, no `funext`, no `propext` and no quotients, inside
+`--max-level 3`, and the result was accepted by both Rust `k0_check` and Lean 4
+`k0_lean` `FastCheck` (`diff = 0`).
+
+The machine-code theorems built on them (`k0_5_elf_sound`,
+`k0_5_start_strict_sound` and their `_le3` forms) lost that argument too. They
+are not without hypotheses: they assume memory and Linux law records and an
+input-domain bound, and [`trust-claims.md`](trust-claims.md) says which of
+those are still open. Where this page says "unconditional" below, it means "no
+`K0AlgMeta` argument".
 
 [Strict well-formedness](../../lib/c0/k0_spec.hthr#L1867) gives a sort
 for each present declaration's type and a typing for its body in the

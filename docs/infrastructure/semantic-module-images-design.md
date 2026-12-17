@@ -137,8 +137,10 @@ elaborated; the header names *who* did). A reader chooses an
 - `AcceptStale` (`heather check --accept-stale-images`; `scripts/test
   --fast` through `HEATHER_SEMANTIC_IMAGES=accept-stale`): images from any
   build this reader can decode are replayed, kernel-rechecked exactly as
-  fresh ones are, and reported per module. Sound by construction — the
-  reader's kernel re-judges every binding — but the current frontend is not
+  fresh ones are, and reported per module. The reader's kernel re-judges
+  every stored binding, which for a theorem is its statement: proofs are not
+  stored, so a replayed theorem's proof was judged by the kernel of the build
+  that wrote the image. The current frontend is also not
   exercised on the unchanged module, which is precisely the coverage the
   exact lane restores. The reader recomputes the interface projection
   rather than trusting the writer's, so downstream keys chain from one

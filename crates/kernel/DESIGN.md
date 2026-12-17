@@ -1385,8 +1385,11 @@ rather than mutates under it. Every piece of checker state is per-call or
 per-thread by construction — `Tc`, its conversion memo, the `ValueArena`,
 `GlobalCache` and the diagnostic stacks are created inside `check_term`; the
 `fmt.rs` budget cells, the `checks.rs` sampling counter and `stats.rs` are
-`thread_local!`. Nothing is shared across workers but immutable terms behind
-atomic refcounts, and each term node's head (`rc.rs`, §Representation): what
+`thread_local!`. Two things are shared across workers: the cross-gate table
+of closed conversion verdicts (`SharedClosedPairs` in `conv.rs`, which takes
+only verdicts that did not lean on an unsealed proof or a withheld unfold),
+and immutable terms behind
+atomic refcounts, with each term node's head (`rc.rs`, §Representation): what
 `bounds.rs` has computed about that node, a pure function of the immutable
 subtree. Two workers that ask the same question of one node write the same
 words, and the flag that says an answer is there is released after them, so

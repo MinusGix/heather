@@ -63,6 +63,10 @@ equating the program's bytes with the literal written to disk.
 
   Still open: the evaluation of `k0_5_elf_file_nats()` to the literal bytes is
   done by the evaluator (`crates/run`), not the kernel. A kernel-checked
-  `… = <literal>` theorem, as `compile-owned` has, would remove that; at
-  198,628 bytes it needs the kernel to run the assembler, which has not been
-  tried. Two independent assemblers agreeing is the evidence until then.
+  `… = <literal>` theorem, as `compile-owned` has, would remove that. Tried
+  once in one piece: `heather eval --check lib/c0/k0_5_elf_image.hthr
+  "k0_5_elf_file_nats()"` reads the value in half a minute, and then the
+  kernel runs out of conversion fuel deciding the `refl`. It would have to be
+  staged, for example one theorem per routine of the program, joined by the
+  append form of `code_from_is`. Two independent assemblers agreeing is the
+  evidence until then.
