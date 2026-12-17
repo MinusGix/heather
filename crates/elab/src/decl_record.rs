@@ -6,7 +6,7 @@
 //! top-level AST item (or mutual group) together with the sorted list of
 //! upstream Ψ positions it references (`dep_positions`).
 //!
-//! Because every Ψ reference is reindexed through [`crate::module_relocate`]
+//! Because every Ψ reference is checked through [`crate::module_relocate`]
 //! and every kernel binding is rechecked or vouched through the installed
 //! [`crate::gate::KernelGate`] (verdict store) on replay, a `DeclRecord` can
 //! be replayed at any Ψ position in any cyclic or acyclic closure without
@@ -169,6 +169,85 @@ pub trait DeclReplayProvider {
 }
 
 impl DeclRecord {
+    /// Before publishing an exact proof index, run the real relocator
+    /// at the original base. This checks that the dependency list covers
+    /// all references (including event scopes and opened proof terms).
+    pub(crate) fn check_identity_relocation(&self) -> Option<()> {
+        if self.dep_positions.last().is_some_and(|&p| p >= self.base_psi_len)
+            || self.dep_positions.windows(2).any(|w| w[0] >= w[1])
+        {
+            return None;
+        }
+        module_relocate::relocate_decl_record_parts(self, self.base_psi_len, &mut |p|
+            self.dep_positions.binary_search(&p).ok().map(|_| p)).ok()?;
+        Some(())
+    }
+
+    /// Only for a checksummed original whose references passed the
+    /// identity walk above and whose dependencies still occupy their
+    /// original slots. Borrow the kernel DAGs and take ownership only
+    /// of the events that will be installed in the live world.
+    pub(crate) fn replay_in_place(&self, elab: &mut Elaborator) -> Result<(), ModuleReplayError> {
+        let relocation = crate::stats::guard(crate::stats::Timer::DeclRelocate);
+        if self.base_psi_len != elab.psi.bindings.len() {
+            return Err(ModuleReplayError::DependencyIdentity);
+        }
+        if elab.pass.export_proofs.is_some() && !self.export_proofs_captured {
+            return Err(ModuleReplayError::MetadataConflict("decl record without export proofs"));
+        }
+        let events = self.events.clone();
+        drop(relocation);
+        self.install_checked(elab, &self.extension, &self.sealed, &self.export_proofs, &self.opened_deps, events)
+    }
+
+    // Both relocated and in-place records go through the same gate.
+    fn install_checked(
+        &self, elab: &mut Elaborator, extension: &[GlobalBinding],
+        sealed: &[(usize, Rc<SealedProof>)], export_proofs: &[(usize, Rc<SealedProof>)],
+        opened_deps: &[(usize, Rc<SealedProof>)], events: Vec<DeltaEvent>,
+    ) -> Result<(), ModuleReplayError> {
+        let new_base = elab.psi.bindings.len();
+        let _restore = crate::stats::guard(crate::stats::Timer::DeclRestore);
+        for (dep_pos, expected) in opened_deps {
+            if !elab
+                .psi
+                .sealed_kept(*dep_pos)
+                .is_some_and(|current| same_proof(current, expected))
+            {
+                return Err(ModuleReplayError::OpenedProofChanged);
+            }
+        }
+
+        for event in &events {
+            Deltas(elab).preflight_module_event(event)?;
+        }
+
+        let mut clean = true;
+        DeltasMut(elab).recheck_extension(
+            &self.module,
+            extension,
+            sealed,
+            false,
+            &mut clean,
+        )?;
+
+        extend_sealed(&mut elab.psi, extension, sealed);
+        if let Some(kept) = &mut elab.pass.export_proofs {
+            for (k, proof) in export_proofs {
+                if let Some(GlobalBinding::Tm { ty, body: None, .. }) = extension.get(*k) {
+                    kept.insert(new_base + *k, (Rc::clone(ty), Rc::clone(proof)));
+                }
+            }
+        }
+        for event in events {
+            DeltasMut(elab).apply_module_event(event);
+        }
+        elab.refresh_delta_psi();
+        elab.memos.clear_positional();
+
+        Ok(())
+    }
+
     pub fn replay_ordinal(&self) -> Option<usize> {
         self.replay_ordinal
     }
@@ -545,44 +624,10 @@ impl Elaborator {
         };
 
         drop(relocation);
-        let _restore = crate::stats::guard(crate::stats::Timer::DeclRestore);
-        for (dep_pos, expected) in &relocated.opened_deps {
-            if !self
-                .psi
-                .sealed_kept(*dep_pos)
-                .is_some_and(|current| same_proof(current, expected))
-            {
-                return Err(ModuleReplayError::OpenedProofChanged);
-            }
-        }
-
-        for event in &events {
-            Deltas(self).preflight_module_event(event)?;
-        }
-
-        let mut clean = true;
-        DeltasMut(self).recheck_extension(
-            &record.module,
-            &relocated.extension,
-            &relocated.sealed,
-            false,
-            &mut clean,
+        record.install_checked(
+            self, &relocated.extension, &relocated.sealed, &relocated.export_proofs,
+            &relocated.opened_deps, events,
         )?;
-
-        extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
-        if let Some(kept) = &mut self.pass.export_proofs {
-            for (k, proof) in &relocated.export_proofs {
-                if let Some(GlobalBinding::Tm { ty, body: None, .. }) = relocated.extension.get(*k) {
-                    kept.insert(new_base + *k, (Rc::clone(ty), Rc::clone(proof)));
-                }
-            }
-        }
-        for event in events {
-            DeltasMut(self).apply_module_event(event);
-        }
-        self.refresh_delta_psi();
-        self.memos.clear_positional();
-
         Ok(warnings)
     }
 

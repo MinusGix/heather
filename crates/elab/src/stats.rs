@@ -134,6 +134,7 @@ registry! {
         CacheHashes = "cache_hashes",
         DeclBundlesDecoded = "decl_bundles_decoded",
         DeclRecordsDecoded = "decl_records_decoded",
+        DeclInPlace = "decl_in_place",
         DeclProofIndexHits = "decl_proof_index_hits",
         DeclLookups = "decl_lookups",
         DiagNotes = "diag_notes",

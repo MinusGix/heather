@@ -175,8 +175,10 @@ With `--resident`, cold and prime still populate the disk cache locally.
 A private daemon handles the remaining stages. The first changed body
 builds the checkpoint from disk. The first induction edit must make zero
 declaration lookups and may decode the full original once. It must
-load the static demand index once (`proof_index_hits` in JSON). Module
-bytes include the optional `.demand` file. With `--prime-resident`, the daemon also checks the original at prime, as when
+load the static demand index once (`proof_index_hits` in JSON) and replay
+every decoded record in place (`in_place` equals `decoded`). Module bytes
+include the optional `.demand` file and its positional binding hashes.
+With `--prime-resident`, the daemon also checks the original at prime, as when
 opening a file before editing. That first edit must also decode zero records.
 The benchmark verifies which process served the check.
 `replayed` includes records inherited from the prefix and retained suffix.
@@ -235,8 +237,8 @@ run. `items` sums final item rows outside the prelude, including the
 selected `proof`. `retry` sums attempts suspended to check dependencies.
 A declaration can incur retry work and then replay successfully. The
 `queries` column covers final items only. JSON also reports `retries`
-and `retry_queries`. The kernel gate, parser and unattributed time
-(`other`) come from the run row and can overlap those item and retry
+and `retry_queries`. The kernel gate, parser, Merkle walks (`merkle`) and
+unattributed time (`other`) come from the run row and can overlap item and retry
 totals. See the [timing schema](../docs/infrastructure/instrumentation-design.md).
 When comparing older binaries, a table from before retry reporting has
 no retry rows. Its zero retry count means the work was unmeasured.

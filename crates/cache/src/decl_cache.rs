@@ -18,6 +18,7 @@
 
 mod edit_runs;
 mod exact_edit;
+mod identity;
 mod module_records;
 mod retained;
 pub use retained::RetainedCheck;
@@ -100,11 +101,17 @@ pub struct PsiHashIndex {
     by_key_and_opaque_hash: BTreeMap<(String, Hash), usize>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct ReplayIdentity {
     full: Option<Hash>,
     opaque: Option<Hash>,
     anonymous: bool,
+}
+
+impl ReplayIdentity {
+    fn observed(&self, body: bool) -> Option<Hash> {
+        if body { self.full } else { self.opaque }
+    }
 }
 
 impl PsiHashIndex {
@@ -235,7 +242,7 @@ impl PsiHashIndex {
                 // producer's position only when it is still a valid match.
                 if let Some(id) = self.replay_hashes.get(preferred)
                     && id.anonymous
-                    && (if slot.observe_body { id.full } else { id.opaque }) == Some(slot.hash)
+                    && id.observed(slot.observe_body) == Some(slot.hash)
                 {
                     return Some(preferred);
                 }
@@ -1029,9 +1036,13 @@ impl<'a> DemandDeclProvider<'a> {
                 return;
             }
         }
-        let image = self.index_image.as_deref().filter(|b| b.len() <= MAX_PROOF_INDEX);
+        let image = self.index_image.as_deref().and_then(|bytes| {
+            let _store = stats::guard(Timer::DeclStore);
+            self.psi_index.sync(elab);
+            identity::encode(bytes, &outcome.records, elab, &self.psi_index)
+        });
         let publication = exact.map(|key| {
-            let hash = image.zip(self.proof_inputs).map(|(bytes, (modules, _))|
+            let hash = image.as_deref().zip(self.proof_inputs).map(|(bytes, (modules, _))|
                 proof_index_hash(modules, bytes));
             (key, hash)
         });
@@ -1040,8 +1051,9 @@ impl<'a> DemandDeclProvider<'a> {
         ) else { return };
         if let Some((module, src)) = self.proof_target(&outcome.records) {
             let path = self.cache.module_path(module).with_extension("proof");
-            if let Some(bytes) = image {
-                let _ = write_atomic(&path.with_extension("demand"), bytes);
+            if let Some(mut bytes) = image {
+                bytes.extend_from_slice(&base.checksum);
+                let _ = write_atomic(&path.with_extension("demand"), &bytes);
             }
             let mut bytes = Vec::with_capacity(src.len() + 64);
             base.write(&mut bytes);
@@ -1216,15 +1228,20 @@ fn compute_dep_slots_one(
     elab: &Elaborator,
     psi_index: &PsiHashIndex,
 ) -> Option<Vec<DepSlot>> {
+    compute_dep_slots_with(rec, elab, &psi_index.replay_hashes)
+}
+
+fn observes_body(rec: &DeclRecord, elab: &Elaborator, pos: usize) -> bool {
+    elab.global_module_at(pos) == Some(rec.module.as_str()) || rec.glued_deps.binary_search(&pos).is_ok()
+}
+
+fn compute_dep_slots_with(
+    rec: &DeclRecord, elab: &Elaborator, hashes: &[ReplayIdentity],
+) -> Option<Vec<DepSlot>> {
     let mut slots = Vec::with_capacity(rec.dep_positions.len());
     for &old_abs in &rec.dep_positions {
-        let same_module = elab.global_module_at(old_abs) == Some(rec.module.as_str());
-        let observe_body = same_module || rec.glued_deps.binary_search(&old_abs).is_ok();
-        let hash = if observe_body {
-            psi_index.hash_at(old_abs)?
-        } else {
-            psi_index.opaque_hash_at(old_abs)?
-        };
+        let observe_body = observes_body(rec, elab, old_abs);
+        let hash = hashes.get(old_abs)?.observed(observe_body)?;
         let global_key = elab.global_key_at(old_abs).map(str::to_string);
         slots.push(DepSlot { old_abs, global_key, owner_hint: None, hash, observe_body });
     }

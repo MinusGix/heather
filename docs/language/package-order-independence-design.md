@@ -581,6 +581,22 @@ index saves lookup and registry tables, qualified paths, imported item
 positions, inductive heads and the members committed by each record.
 The writer checks record source slices when mapping them to these items.
 
+For a contiguous original, the writer also runs the relocator once at
+the original positions to check coverage of all references. It compares
+the extensions with the checked world and stores the full and
+interface-opaque binding hashes alongside a digest of each registration.
+The file ends with the full bundle checksum so concurrent replacements
+cannot mix the two snapshots.
+
+Reconstruction recomputes the initial world's identities and checks names,
+call signatures, assumption and interface status as bindings become live.
+Each dependency must still select the right hash at the same position,
+including anonymous duplicates. The daemon can then borrow the original
+bindings and proofs, cloning just the events for installation. Both replay
+paths check opened proofs, preflight events and use the same kernel gate.
+Only isolated edits can reuse this positional table to write a compact
+snapshot. A resumed demand pass keeps its own incremental hash index.
+
 A matching index lets the daemon parse just the original target and
 check its record slices. Only isolated attempts can use this preparation.
 A new demand must stop before visiting an upstream item, since there is

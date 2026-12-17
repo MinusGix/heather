@@ -110,6 +110,8 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
                   bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
+    if "decl_in_place" in table.columns:
+        counts["in_place"] = table.cell(run, "decl_in_place")
     if "decl_proof_index_hits" in table.columns:
         counts["proof_index_hits"] = table.cell(run, "decl_proof_index_hits")
     phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
@@ -124,6 +126,7 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
         phases["items"] = sum(table.value(r, "total ms") for r in items)
         phases["gate"] = table.value(run, "gate ms")
         phases["parse"] = table.cell(run, "parse_ns") / 1e6
+        phases["merkle"] = table.cell(run, "merkle_walk_ns") / 1e6
         phases["other"] = table.cell(run, "other_ns") / 1e6
     if instructions:
         # Whole-process work varies a little (startup, allocator, ASLR).
@@ -191,6 +194,8 @@ def check_real_work(case, stage, counts, *, resident=False, prime_resident=False
                 limits.update(decoded=0)
             elif counts.get("proof_index_hits") != 1:
                 yield "expected the original static demand index on a fresh daemon"
+            elif not counts["decoded"] or counts.get("in_place") != counts["decoded"]:
+                yield "expected every original record to replay in place"
         if stage == "edit2":
             # Only SwissTable may pull in a previously unused tactic.
             if case == "swiss":
@@ -407,7 +412,7 @@ def main():
                        cwd=ROOT, check=True)
         binary = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "release/heather"
 
-    phase_names = PHASES + (("items", "proof", "retry", "gate", "parse", "other") if args.real else ())
+    phase_names = PHASES + (("items", "proof", "retry", "gate", "parse", "merkle", "other") if args.real else ())
     if not args.json:
         print("graph      size  stage         items checked replayed modules queries decoded  mod KiB  scc KiB total scc   median ms    range ms"
               + ("   M instr" if args.instructions else "")

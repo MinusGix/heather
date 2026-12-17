@@ -95,7 +95,9 @@ impl ProofPrefix {
     /// Recover checkpoints when the original check ran in another process.
     /// The caller proves the *original* exact key over the current closure.
     /// Require identity placement and replay every record through the normal
-    /// opening checks and kernel gate before exposing any snapshot.
+    /// opening checks and kernel gate before exposing any snapshot. Pass
+    /// an index only when it and its positional identities match these
+    /// exact records, sources and initial world.
     #[allow(clippy::too_many_arguments)]
     pub fn replay_original(
         initial: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize,
@@ -107,6 +109,7 @@ impl ProofPrefix {
         elab.set_kernel_workers(1);
         let cached = index.and_then(|bytes|
             image::restore(bytes, &mut elab, modules, target, scopes, records));
+        let in_place = cached.is_some();
         let (prepared, ctx, schedule) = if let Some(saved) = cached {
             saved
         } else {
@@ -146,8 +149,13 @@ impl ProofPrefix {
             }
             elab.names.switch_scope(prepared.scopes[m].clone());
             if !validate(n, &elab) { return None; }
-            elab.replay_decl_record(rec, rec.span_start, &mut |p|
-                rec.dep_positions.binary_search(&p).ok().map(|_| p)).ok()?;
+            if in_place {
+                rec.replay_in_place(&mut elab).ok()?;
+                stats::count(stats::Counter::DeclInPlace);
+            } else {
+                elab.replay_decl_record(rec, rec.span_start, &mut |p|
+                    rec.dep_positions.binary_search(&p).ok().map(|_| p)).ok()?;
+            }
             ctx.mark_committed(&members);
             for member in members {
                 if let Some(edges) = prepared.reexporters_of.get(&member) {

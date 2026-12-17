@@ -8,7 +8,7 @@ use super::*;
 use crate::demand_index::*;
 use heather_syntax::Visibility;
 
-const MAGIC: &[u8] = b"HDMD01";
+const MAGIC: &[u8] = b"HDMD02";
 
 struct Input<'a> {
     bytes: &'a [u8],
@@ -257,6 +257,10 @@ pub(in crate::module_pass) fn encode(
 ) -> Option<Vec<u8>> {
     if !primeable(&prep.files[target]) { return None; }
     let order = schedule(prep, modules, target, &outcome.records)?;
+    // The cache checksums this plan together with the binding identities
+    // and links it to this exact full bundle. Never issue it for a record
+    // that needs a position missing from the published dependency slots.
+    for rec in &outcome.records { rec.check_identity_relocation()?; }
     let mut bytes = MAGIC.to_vec();
     let mut imports = Vec::new();
     for (module_idx, file) in prep.files.iter().enumerate() {

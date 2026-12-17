@@ -184,3 +184,21 @@ substantial elaboration before the first demand snapshot exists.
   the daemon and 12.9 ms including the instrumented client. Eight of nine
   daemon edits were under 10 ms. Target dependency validation and identity
   relocation next while preserving the checks on referenced positions.
+- 2026-12-16: Exact original reconstruction can replay records in place. The writer
+  checks reference coverage with the relocator, verifies contiguous
+  extensions and includes full and interface-opaque hashes in the bounded
+  demand index. The daemon checks the initial world, registrations and
+  dependency slots before borrowing the original terms. The kernel gate,
+  opened-proof checks and event preflight still run. The induction benchmark
+  requires one in-place replay per decoded record and now reports Merkle
+  time separately. The solver_induct index occupied 1,012 KiB.
+
+  Nine fresh release daemons per scenario used copies of the same primed
+  disk cache. Starting on an edited file replayed all 1,771 records in place
+  with zero lookups and one checked proof. Validation and relocation together
+  took 3.97 ms median (6.33 ms maximum). The complete edit took 208 ms median,
+  including 74 ms in Merkle walks and 60 ms loading. Opening the original
+  took 193 ms median. First edits after opening took 5.7 ms median in the
+  daemon and 11.3 ms with the instrumented client. Eight of nine daemon
+  edits were under 10 ms. Next investigate the gate's Merkle work and
+  full-bundle decode on a fresh daemon.

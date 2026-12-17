@@ -9,6 +9,7 @@ use super::*;
 pub(super) struct Prime {
     pub(super) prefix: heather_elab::decl_record::ProofPrefix,
     warnings: Vec<Vec<Warning>>,
+    identities: Option<Vec<ReplayIdentity>>,
 }
 
 impl DeclRecordCache {
@@ -55,14 +56,24 @@ impl ResidentProof {
         let image = full.proof_index.and_then(|expected| {
             let _load = stats::guard(Timer::DeclLoad);
             let path = cache.module_path(modules[target].0).with_extension("demand");
-            let bytes = read_bounded(&path, MAX_PROOF_INDEX)?;
-            (proof_index_hash(modules, &bytes) == expected).then_some(bytes)
+            let mut bytes = read_bounded(&path, MAX_PROOF_INDEX)?;
+            let payload = bytes.strip_suffix(&edit.base.checksum[..])?;
+            if proof_index_hash(modules, payload) != expected { return None; }
+            bytes.truncate(payload.len());
+            Some(bytes)
         });
         let mut bindings = PsiHashIndex::new();
+        let (image, mut positions) = image.as_deref().and_then(|bytes| {
+            let _validate = stats::guard(Timer::DeclValidate);
+            identity::decode(bytes, &full.records, initial, &mut bindings)
+        }).unzip();
         let prefix = heather_elab::decl_record::ProofPrefix::replay_original(
             initial, modules, target, &full.records, &full.scopes, edited.map(|src| (edit.changed, src)),
-            image.as_deref(), |i, live| {
+            image, |i, live| {
                 let _validate = stats::guard(Timer::DeclValidate);
+                if let Some(ids) = &mut positions {
+                    return ids.validate(live, &full.records[i], &full.dep_slots[i]);
+                }
                 bindings.sync(live);
                 full.dep_slots[i].iter().all(|slot| bindings.find_counterpart(slot) == Some(slot.old_abs))
             },
@@ -76,7 +87,7 @@ impl ResidentProof {
             ws.extend_from_slice(imports);
         }
         *self = Self {
-            prime: Some(Prime { prefix, warnings: warnings.clone() }),
+            prime: Some(Prime { prefix, warnings: warnings.clone(), identities: positions.map(|p| p.hashes) }),
             edit: Some(edit.clone()), bindings, ..Self::default()
         };
         Some(warnings)
@@ -102,7 +113,7 @@ impl ResidentProof {
             import_warnings: Vec::new(), proof_index: None,
         });
         *self = Self {
-            prime: Some(Prime { prefix, warnings: outcome.warnings.clone() }),
+            prime: Some(Prime { prefix, warnings: outcome.warnings.clone(), identities: None }),
             edit: Some(ProofEdit { base, stamp, bundle, changed, shift: 0, moved: BTreeMap::new() }),
             bindings,
             ..Self::default()
@@ -248,7 +259,9 @@ impl DemandDeclProvider<'_> {
         let _store = stats::guard(Timer::DeclStore);
         let elab = prefix.prefix_elaborator();
         if saved.prime.is_none() { saved.bindings.sync(&elab); }
-        if let Some(slots) = compute_dep_slots_one(&rec, &elab, &saved.bindings)
+        let hashes = saved.prime.as_ref().and_then(|p| p.identities.as_deref())
+            .unwrap_or(&saved.bindings.replay_hashes);
+        if let Some(slots) = compute_dep_slots_with(&rec, &elab, hashes)
             && let Some(bytes) = tail.encode(self.cache, key, edit, rec, slots, &warnings)
         {
             let _ = write_atomic(&self.cache.exact_path(key), &bytes);

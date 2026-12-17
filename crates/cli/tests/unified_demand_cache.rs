@@ -1219,6 +1219,7 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     restart();
     let open = check("refl", true);
     assert_eq!(count(&open, "decl_proof_index_hits"), 1, "{open}");
+    assert_eq!(count(&open, "decl_in_place"), count(&open, "decl_records_decoded"));
     let opened = check("good3()", true);
     assert_eq!(count(&opened, "decl_lookups"), 0, "{opened}");
     assert_eq!(count(&opened, "decl_records_decoded"), 0);
@@ -1234,14 +1235,18 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
         .map(|e| e.unwrap().path())
         .find(|p| p.extension().is_some_and(|ext| ext == "demand")).unwrap();
     let bytes = std::fs::read(&index).unwrap();
-    let mut corrupt = bytes.clone();
-    *corrupt.last_mut().unwrap() ^= 1;
-    std::fs::write(&index, corrupt).unwrap();
-    restart();
-    let fallback = check("good7()", true);
-    assert_eq!(count(&fallback, "decl_proof_index_hits"), 0);
-    assert_eq!(fresh_items(&fallback, "client"), ["good15"]);
-    assert_eq!(count(&check("missing_proof", false), "decl_lookups"), 0);
+    // Corrupt either the full-bundle checksum trailer or the payload.
+    for (offset, proof) in [(1, "good7()"), (33, "good8()")] {
+        let mut corrupt = bytes.clone();
+        corrupt[bytes.len() - offset] ^= 1;
+        std::fs::write(&index, corrupt).unwrap();
+        restart();
+        let fallback = check(proof, true);
+        assert_eq!(count(&fallback, "decl_proof_index_hits"), 0);
+        assert_eq!(count(&fallback, "decl_in_place"), 0);
+        assert_eq!(fresh_items(&fallback, "client"), ["good15"]);
+        assert_eq!(count(&check("missing_proof", false), "decl_lookups"), 0);
+    }
     std::fs::write(&index, bytes).unwrap();
     // Finally start with just the disk snapshot and an already-edited file.
     restart();
@@ -1250,6 +1255,7 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     assert_eq!(count(&disk_edit, "decl_lookups"), 0, "{disk_edit}");
     assert!(count(&disk_edit, "decl_records_decoded") > 0);
     assert_eq!(count(&disk_edit, "decl_proof_index_hits"), 1);
+    assert_eq!(count(&disk_edit, "decl_in_place"), count(&disk_edit, "decl_records_decoded"));
     for body in ["good1()", "missing_proof", "\n  good10()\n"] {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);
