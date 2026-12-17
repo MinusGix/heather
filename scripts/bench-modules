@@ -167,18 +167,18 @@ def check_real_work(case, stage, counts, *, resident=False):
             yield f"published {written} bytes (limit 64 KiB)"
     elif case == "search":
         # Both explicit arguments select the same laws as the defaults.
-        # Only the proof and sorted_vec_rules need fresh item rows.
-        limits = dict(modules=0, checked=0, items=2, decoded=2500, retries=0, queries=30000)
-        if written > 2 * 1024 * 1024:
-            yield f"published {written} bytes (limit 2 MiB)"
+        # The built-in sorted_vec_rules registration replays in order.
+        limits = dict(modules=0, checked=0, items=1, decoded=2500, retries=0, queries=30000)
+        if written > 128 * 1024:
+            yield f"published {written} bytes (limit 128 KiB)"
     elif case == "swiss":
         # Do not rerun owned generators or restart the graph. The second
         # proof can demand additional dependencies for push_inv.
         if stage == "edit":
-            limits = dict(modules=0, checked=0, items=15, decoded=5800, retries=0, queries=3000)
-            limit = 512 * 1024
+            limits = dict(modules=0, checked=0, items=1, decoded=5800, retries=0, queries=3000)
+            limit = 192 * 1024
         else:
-            limits = dict(modules=0, checked=1, items=16, decoded=5800,
+            limits = dict(modules=0, checked=1, items=2, decoded=5800,
                           retries=1, retry_queries=0, queries=20000)
             limit = 6 * 1024 * 1024
         if written > limit:
