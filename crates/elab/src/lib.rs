@@ -181,6 +181,7 @@ mod defaults;
 mod demand;
 pub mod decl_record;
 pub mod demand_index;
+pub mod import_graph;
 mod datarepr;
 pub mod codes;
 mod diagnostics;

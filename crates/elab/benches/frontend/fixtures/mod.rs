@@ -136,7 +136,7 @@ fn measure_phases(src: &str, cell: &Rc<Cell<Phases>>, total_ns: u64) {
 /// issues/frontend-bench-ir-closure-stale.md cost a detour that this one line
 /// would have saved.
 pub fn fresh_closure_runner(
-    modules: Vec<(String, String)>,
+    modules: Vec<Vec<heather_cli::loader::Module>>,
 ) -> (impl Fn() -> u64, Rc<Cell<Phases>>, Diagnosis) {
     let cell = Rc::new(Cell::new(Phases::default()));
     let out = cell.clone();
@@ -144,22 +144,15 @@ pub fn fresh_closure_runner(
     let seen = first.clone();
     // The phase split is attributed against the root's source, which is the
     // file the split is a statement about.
-    let root = modules.last().expect("a closure has a root").1.clone();
+    let root = modules.last().expect("a closure has a root")[0].src.clone();
     let run = move || {
         stats::reset_kernel_ns();
         let t = Instant::now();
         let mut e = Elaborator::with_prelude().expect("prelude");
-        for (name, src) in &modules {
-            let es = e.check_module_source(name, src);
-            // Recording only the *first* error of the whole closure: a broken
-            // import cascades (every later module fails on the module that
-            // failed before it), so the first one is the one that explains
-            // the rest.
-            if let Some(e0) = es.first()
-                && seen.borrow().is_none()
-            {
-                *seen.borrow_mut() = Some(format!("module `{name}`: {}", e0.render(src)));
-            }
+        if let Err(error) = check_closure(&mut e, &modules)
+            && seen.borrow().is_none()
+        {
+            *seen.borrow_mut() = Some(error);
         }
         let done = e.psi().bindings.len() as u64;
         let total_ns = t.elapsed().as_nanos() as u64;
@@ -182,18 +175,26 @@ pub type Diagnosis = Rc<RefCell<Option<String>>>;
 /// fixture validates before it is timed* — is affordable again, and the
 /// exception that let issues/frontend-bench-ir-closure-stale.md's closure fail
 /// for a day is gone.
-pub fn validate_closure(what: &str, modules: &[(String, String)]) -> u64 {
+pub fn validate_closure(what: &str, modules: &[Vec<heather_cli::loader::Module>]) -> u64 {
     let mut e = prelude();
-    for (name, src) in modules {
-        let errs = e.check_module_source(name, src);
-        assert!(
-            errs.is_empty(),
-            "fixture `{what}` does not check at module `{name}` ({} error(s)); first:\n{}",
-            errs.len(),
-            errs[0].render(src)
-        );
-    }
+    check_closure(&mut e, modules).unwrap_or_else(|err| panic!("fixture `{what}`: {err}"));
     e.psi().bindings.len() as u64
+}
+
+fn check_closure(e: &mut Elaborator, modules: &[Vec<heather_cli::loader::Module>]) -> Result<(), String> {
+    for group in modules {
+        if let [m] = group.as_slice() {
+            if let Some(err) = e.check_module_source(&m.name, &m.src).first() {
+                return Err(format!("module `{}`: {}", m.name, err.render(&m.src)));
+            }
+        } else {
+            let specs: Vec<_> = group.iter().map(|m| (m.name.as_str(), m.src.as_str())).collect();
+            e.elab_cyclic_modules(&specs).map_err(|(i, err)| {
+                format!("module `{}`: {}", group[i].name, err.render(&group[i].src))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// A run against a warm prelude: the clone is inside the timing, because it

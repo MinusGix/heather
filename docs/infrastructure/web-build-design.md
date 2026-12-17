@@ -123,6 +123,13 @@ Cache Storage across visits and reads them from there before the network.
 Each visit revalidates the manifest alone, and the worker drops kept files
 it no longer names.
 
+A manifest retains both edges of a mutual import. The bundle writer and
+the session use the same strongly connected component ordering. Dependencies
+between groups come first. The session checks the sources of a mutual
+group together, even when image trust is enabled. Declarations from the
+group can interleave, so an image that requires a contiguous range for one
+of those modules must fall back to source.
+
 A check replays an import's image instead of
 elaborating it (`crates/web/src/images.rs`) when all of these hold:
 

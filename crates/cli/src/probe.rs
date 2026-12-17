@@ -1421,15 +1421,16 @@ fn load_file_world(
 ) -> Result<(Elaborator, Module, Vec<&'static str>, Option<heather_elab::ModuleDelta>, f64, Option<Arc<Cache>>), String> {
     let dep_start = Instant::now();
     let canonical = path.canonicalize().map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
-    let graph = loader::load_graph(&[path], &opts.search).map_err(|e| e.msg)?;
-    let root_pos = graph
-        .modules
-        .iter()
-        .position(|m| m.path == canonical)
-        .ok_or_else(|| "target file missing from its own module graph".to_string())?;
-    let root = graph.modules[root_pos].clone();
-    let mut dep_modules: Vec<Module> = graph.modules.into_iter().take(root_pos).collect();
-    let mut loaded_names: BTreeSet<String> = dep_modules.iter().map(|m| m.name.clone()).collect();
+    // Probe edits the root in isolation. Its dependencies may contain
+    // cycles, but its own component must be separable from them.
+    let mut dependencies = loader::load_cyclic_graph(&[path], &opts.search)
+        .map_err(|e| e.msg)?.into_components();
+    let mut targets = dependencies.pop().ok_or("missing probe target")?;
+    if targets.len() != 1 {
+        return Err("cannot probe a member of a mutually importing group in isolation".into());
+    }
+    let root = targets.pop().unwrap();
+    let mut loaded_names: BTreeSet<String> = dependencies.iter().flatten().map(|m| m.name.clone()).collect();
     loaded_names.insert(root.name.clone());
 
     // Optionally load auto-tactic modules (e.g. `solver_push_inv`) as long as
@@ -1454,12 +1455,13 @@ fn load_file_world(
             }
             // Locate `<m>.hthr` via search dirs and check its closure doesn't contain `root`.
             if let Some(extra_path) = find_module_file(m, &opts.search)
-                && let Ok(extra_graph) = loader::load_graph(&[extra_path.as_path()], &opts.search)
-                && extra_graph.modules.iter().all(|em| em.path != canonical)
+                && let Ok(extra_graph) = loader::load_cyclic_graph(&[extra_path.as_path()], &opts.search)
+                && extra_graph.graph.modules.iter().all(|em| em.path != canonical)
             {
-                for em in extra_graph.modules {
-                    if loaded_names.insert(em.name.clone()) {
-                        dep_modules.push(em);
+                for group in extra_graph.into_components() {
+                    if group.iter().all(|em| !loaded_names.contains(&em.name)) {
+                        loaded_names.extend(group.iter().map(|em| em.name.clone()));
+                        dependencies.push(group);
                     }
                 }
                 extra_tactics.push(m);
@@ -1484,7 +1486,22 @@ fn load_file_world(
     let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
         .with_freshness(opts.freshness);
 
-    for m in &dep_modules {
+    // A SemanticSession can only relocate over modules it loaded itself.
+    // Once a group is elaborated together, keep the remaining dependencies
+    // in that same world instead of restoring an earlier session snapshot.
+    let mut in_session = true;
+    for group in &dependencies {
+        if !in_session || group.len() > 1 {
+            in_session = false;
+            let specs: Vec<_> = group.iter().map(|m| {
+                (m.name.as_str(), m.src.as_str(), m.lint_profile_with(stdlib_dir.as_deref()))
+            }).collect();
+            elab.elab_cyclic_modules_with_profiles(&specs).map_err(|(i, err)| {
+                format!("dependency `{}` failed to check:\n{}", group[i].name, err.render(&group[i].src))
+            })?;
+            continue;
+        }
+        let m = &group[0];
         let profile = m.lint_profile_with(stdlib_dir.as_deref());
         let outcome = semantic.check_with_imports(&mut elab, m, profile, None);
         if !outcome.errors.is_empty() {
@@ -1495,7 +1512,7 @@ fn load_file_world(
     // Try to load a previous cached delta for `root` (when `--cache` is enabled
     // and we didn't have to inject extra out-of-closure tactic modules) so
     // non-probed declarations in `root` can slice-replay instead of re-elaborating.
-    let previous_delta = if opts.cache {
+    let previous_delta = if opts.cache && in_session {
         semantic.load_previous_delta(&elab, &root)
     } else {
         None

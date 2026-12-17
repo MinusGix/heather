@@ -554,6 +554,18 @@ impl Session {
         seen
     }
 
+    /// Manifest edges include back edges. A group of mutually importing
+    /// sources must be checked together, never as independent images.
+    fn import_groups(&self, imports: &[(String, String)]) -> Vec<Vec<usize>> {
+        let names: Vec<_> = imports.iter().map(|(n, _)| n.as_str()).collect();
+        let positions: HashMap<_, _> = names.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+        let edges: Vec<Vec<usize>> = names.iter().map(|&name| {
+            self.imports.get(name).into_iter().flatten()
+                .filter_map(|dep| positions.get(dep.as_str()).copied()).collect()
+        }).collect();
+        heather_elab::import_graph::tarjan_sccs(names.len(), &edges, &names)
+    }
+
     /// An elaborator that has checked the prelude and `imports`, from the
     /// cache when the imports are the ones it holds, and the diagnostics
     /// those imports raised. With `trust`, images replay without the
@@ -578,7 +590,32 @@ impl Session {
         let prelude = elab.psi().bindings.len();
         let mut placed = HashMap::new();
         self.loads.clear();
-        for (name, src) in imports {
+        for group in self.import_groups(imports) {
+            let [i] = group.as_slice() else {
+                let sources: Vec<_> = group.iter().map(|&i| {
+                    (imports[i].0.as_str(), imports[i].1.as_str())
+                }).collect();
+                elab.set_lint_profile(LintProfile::Default);
+                let clock = std::time::Instant::now();
+                let result = elab.elab_cyclic_modules(&sources);
+                let _ = elab.take_warnings();
+                if elab.interrupted() { return Ok((elab, diagnostics)); }
+                if let Err((i, error)) = result {
+                    return Err(error_diagnostic(sources[i].0, sources[i].1, &error));
+                }
+                // The declarations may interleave, so there is no contiguous
+                // range to insert in the single-module relocation table.
+                let elapsed = u64::try_from(clock.elapsed().as_micros()).unwrap_or(u64::MAX);
+                for (i, (module, _)) in sources.into_iter().enumerate() {
+                    self.loads.push(ModuleLoad {
+                        module: module.to_owned(), replayed: false, trusted: false,
+                        refused: self.images.contains_key(module).then(|| "mutual imports require source checking".into()),
+                        micros: [0, 0, if i == 0 { elapsed } else { 0 }],
+                    });
+                }
+                continue;
+            };
+            let (name, src) = &imports[*i];
             let start = elab.psi().bindings.len();
             let mut refused = None;
             if let Some(bytes) = self.images.get(name) {

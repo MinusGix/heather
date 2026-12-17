@@ -46,7 +46,7 @@ fn ir_v1() -> PathBuf {
 /// it is read from the library.
 ///
 /// `-L lib/std` matches `crates/cli/src/main.rs`'s `DEFAULT_LIB`.
-pub(super) fn closure(file: &Path) -> Vec<(String, String)> {
+pub(super) fn closure(file: &Path) -> Vec<Vec<heather_cli::loader::Module>> {
     let root = file;
     // A root that imports nothing is loaded with no search path: it is timed
     // alone, as `vec_code.hthr` always was, and not over the common prelude
@@ -59,9 +59,9 @@ pub(super) fn closure(file: &Path) -> Vec<(String, String)> {
     } else {
         vec![lib_dir().join("std")]
     };
-    let modules = heather_cli::loader::load(root, &search)
+    let modules = heather_cli::loader::load_cyclic_graph(&[root], &search)
         .unwrap_or_else(|e| panic!("corpus fixture `{}`: {}", file.display(), e.msg));
-    modules.into_iter().map(|m| (m.name, m.src)).collect()
+    modules.into_components()
 }
 
 /// Everything up to the first theorem — every datatype, helper and
@@ -84,6 +84,9 @@ pub fn families() -> Vec<Family> {
 /// start from a fresh checked prelude; delta extraction is setup, not timing.
 fn module_replay_family() -> Family {
     let modules = closure(&lib_dir().join("std/core/logic.hthr"));
+    // This family specifically measures single-module delta replay.
+    assert!(modules.iter().all(|group| group.len() == 1));
+    let modules: Vec<_> = modules.into_iter().flatten().map(|m| (m.name, m.src)).collect();
     let identity = |n: usize| {
         ModuleDependencyIdentity::new((0..n).map(|i| [i as u8; 32]).collect())
     };
@@ -213,7 +216,7 @@ fn check_file() -> Family {
         // the same loader and the same runner, and the corpus keeps timing
         // what the CLI does.
         let mut modules = closure(&file);
-        let root = &mut modules.last_mut().expect("a closure has a root").1;
+        let root = &mut modules.last_mut().expect("a closure has a root")[0].src;
         if decls_only {
             *root = decls_prefix(root);
         }

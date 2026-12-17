@@ -101,10 +101,7 @@ fn match_arm_type_size() -> Family {
 fn words_base() -> Elaborator {
     let mut e = super::prelude();
     let root = super::corpus::lib_dir().join("std/tactic/bitvec_omega.hthr");
-    for (module, src) in super::corpus::closure(&root) {
-        let errs = e.check_module_source(&module, &src);
-        assert!(errs.is_empty(), "words base: module `{module}` does not check: {}", errs[0].render(&src));
-    }
+    super::check_closure(&mut e, &super::corpus::closure(&root)).expect("words base");
     e
 }
 

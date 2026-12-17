@@ -195,11 +195,27 @@ fn a_damaged_image_is_refused_and_the_source_checked() {
 
 /// The standard library, as a page would ship it: `sorting`'s closure.
 #[test]
-fn the_sorting_closure_replays_whole() {
+fn the_sorting_closure_replays_images_and_checks_mutual_imports() {
     let dir = scratch("std");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let modules = bundle(&repo, &dir.join("bundle"), &[], &["lib/std/data/sorting.hthr"]);
-    assert!(modules.len() > 10 && modules.iter().all(|(_, _, image, _)| image.is_some()));
+    assert!(modules.len() > 10);
+    assert!(modules.iter().any(|(_, _, image, _)| image.is_some()));
+    let names: Vec<_> = modules.iter().map(|m| m.0.as_str()).collect();
+    let edges: Vec<Vec<_>> = modules.iter().map(|m| m.3.iter().map(|d| {
+        names.iter().position(|n| n == d).unwrap()
+    }).collect()).collect();
+    let groups = heather_cli::loader::tarjan_sccs(names.len(), &edges, &names);
+    let group = |name: &str| groups.iter().position(|g| g.iter().any(|&i| names[i] == name)).unwrap();
+    // The checker publishes standalone images for the acyclic prefix.
+    // A cycle downstream must not cost us any of those images.
+    let mut standalone = vec![false; names.len()];
+    for members in &groups {
+        if let [i] = members.as_slice() && edges[*i].iter().all(|&d| d == *i || standalone[d]) {
+            standalone[*i] = true;
+            assert!(modules[*i].2.is_some(), "missing image for {}", names[*i]);
+        }
+    }
 
     // As the page starts: the manifest's imports alone. The first check
     // names every module the buffer needs, at once and in dependency order.
@@ -213,21 +229,25 @@ fn the_sorting_closure_replays_whole() {
     let mut missing: Vec<&str> = report.missing.iter().map(String::as_str).collect();
     for (at, name) in missing.iter().enumerate() {
         let (_, _, _, imports) = modules.iter().find(|(n, _, _, _)| n == name).unwrap();
-        assert!(imports.iter().all(|i| missing[..at].contains(&i.as_str())), "`{name}` before its imports: {missing:?}");
+        assert!(imports.iter().all(|i| group(i) == group(name) || missing[..at].contains(&i.as_str())), "`{name}` before its imports: {missing:?}");
     }
     all.sort_unstable();
     missing.sort_unstable();
     assert_eq!(missing, all, "the bundle is sorting's closure");
 
-    // The page fetches them: the check then replays every one.
+    // The page fetches them. Every available image must replay.
     for (name, source, image, _) in &modules {
         session.set_file(name, source);
-        session.set_image(name, image.clone().unwrap());
+        if let Some(bytes) = image { session.set_image(name, bytes.clone()); }
     }
     let report = session.check_text("main", buffer);
     assert!(report.ok(), "{report:?}");
-    let refused: Vec<_> = session.loads().iter().filter(|load| !load.replayed).collect();
-    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(session.loads().len(), modules.len());
+    for (name, _, image, _) in &modules {
+        let load = session.loads().iter().find(|l| &l.module == name).unwrap();
+        assert_eq!(load.replayed, image.is_some(), "{load:?}");
+    }
+    assert!(session.verify(&report.modules[..report.modules.len() - 1]).verified);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -294,5 +314,23 @@ fn trusted_images_are_listed_and_verified_elsewhere() {
     let mut empty = heather_web::Session::new();
     empty.set_imports("a", Vec::new());
     assert_eq!(empty.verify(&["a".to_string()]).missing, ["a"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn mutually_importing_sources_check_together_and_report_the_failing_member() {
+    let dir = scratch("cycle");
+    std::fs::write(dir.join("a.hthr"), "import b; fn answer() -> Nat { other() }").unwrap();
+    std::fs::write(dir.join("b.hthr"), "import a; fn other() -> Nat { 7 }").unwrap();
+    let modules = bundle(&dir, &dir.join("bundle"), &["."], &["a.hthr"]);
+    assert_eq!(modules.len(), 2);
+    let mut session = session(&modules, true);
+    let src = "import a; theorem ok(): answer() = 7 { refl }";
+    let report = session.check_text("main", src);
+    assert!(report.ok(), "{report:?}");
+    assert!(replayed(&session).is_empty());
+    session.set_file("b", "import a; fn other() -> Nat { missing() }");
+    let report = session.check_text("main", src);
+    assert!(!report.ok() && report.diagnostics[0].message.contains("missing"), "{report:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
