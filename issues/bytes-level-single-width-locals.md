@@ -46,19 +46,40 @@ words or references. Both layouts share the execution and depth proofs.
                   yes ┌───┴───┐ no
                       ▼       ▼
             WordLocals       SlotLocals
-              id → word       id → slots for each width
+              id → word       id → slots for its reads
                       │       │
                       ▼       ▼
               scalar execution and peak
 ```
 
-The [slot plan](../lib/native/bytes_level/bytes_level_slots.hthr) takes
-the union of fixed operand widths across the routine, plus 1 for decisions
-and 64 for word boundaries. A move or shift propagates the requested
-result width back to its inputs. This [covers every read](../lib/native/bytes_level/bytes_level_slots_check.hthr)
-through any number of producers, including across a branch or loop.
-Using the same widths for every id is conservative. It can compute more
-results than a per-id plan would require.
+The scalar evaluator and optimizer share [width analysis](../lib/native/bytes_level/bytes_level_demands.hthr).
+It starts with observable results and unconditional reads, including
+division checks on dead outputs. For each requested width of an id, the
+analysis adds the corresponding operands of every producer of that id.
+Both arms of a branch contribute. A move passes a width backwards, while
+a resize asks for its declared input width. Repeated requests share a slot.
+
+In the [mixed loop](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
+a byte read of id 4 flows back through a move to id 3. The branch and
+the loop state also read id 3. Across the six ids, the new plan uses
+eight scalar slots where the uniform plan used 18.
+
+| Id | Use | Widths in bits |
+| --- | --- | --- |
+| 0 | Loop input | 64 |
+| 1, 2 | Routine results | 64 each |
+| 3 | Shift in place, branch and loop state | 1, 8, 64 |
+| 4 | Input to a resize | 8 |
+| 5 | Second value carried out of the loop | 64 |
+
+[`accepts_slots`](../lib/native/bytes_level/bytes_level_slots.hthr) checks
+the proposed index against the body and its results. Dropping the 8-bit
+slot for id 3 fails this check even though the branch and word results
+are covered. If the bounded search or index misses a read, the routine
+retains the [proven uniform layout](../lib/native/bytes_level/bytes_level_slots_check.hthr).
+[`Program::specialized_same`](../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+compares answers and peak depths directly with the previous scalar program
+at every fuel and entry.
 
 Each definition reads all its operands from the frame before the write.
 The [mixed loop test](../lib/_tests/native/bytes_level/bytes_level_slots_tests.hthr)
@@ -220,3 +241,4 @@ same room for any entry, fuel, arguments, heap and I/O world.
 - 2026-12-16: [`explicit_program_same`](../lib/native/bytes_level/bytes_level_casts_sound.hthr) proves the entire FunctionIR conversion preserves execution and definedness. Short returns and zero-trip loops now preserve prior width views.
 - 2026-12-16: Removed memory view fields from both evaluators, the planner, staged certificates and lowering. The [four-byte swap](../lib/_tests/native/bytes_level/bytes_level_from_function_ir_tests.hthr) passes width inference with a live store result. [Forwarding tests](../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr) cover high bits, scalar eligibility and rejection of a live temporary. Programs with unresolved operand widths still use the reference evaluator. All 17 runtime exports produced byte-identical assembly with 198 checked routine widths.
 - 2026-12-16: Removed the reference fallback. Both public entry points resolve each routine to scalar locals, with unconditional proofs of equal answers and depth. The direct lowering certificate still checks for one word per source id.
+- 2026-12-16: Specialized mixed routines per local and proved equivalence to the uniform scalar plan. The optimizer and evaluator share one width analysis and check its results independently.

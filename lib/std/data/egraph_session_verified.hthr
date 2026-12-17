@@ -1,0 +1,80 @@
+// An inductive invariant for the entire lifetime of a search session.
+// No candidate validity or merge-log assumptions are required at search.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import egraph;
+import egraph_index;
+import egraph_history;
+import egraph_rebuild;
+import egraph_extract;
+import egraph_extract_witness;
+import egraph_session;
+import egraph_session_sound;
+import egraph_rewrite;
+import backtrack_union_find;
+
+fn ESession::Verified<Op, J>(self s: ESession<Op, J>) → Type {
+    EIndex<Op, J>(s.graph) ∧ s.Exact()
+}
+
+theorem EGraph::start_verified<Op, J>(self g: EGraph<Op, J>, w: Op → Nat, ix: EIndex<Op, J>(g)):
+    g.start_search(w).Verified() {
+    And(ix, g.start_exact(w, ix.canonical))
+}
+
+// Applies also to a losing candidate and to a partially closed rebuild.
+theorem ESession::rebuild_equivalent<Op, J>(self s: ESession<Op, J>, ok: s.Verified(), eq: Op → Op → Bool,
+    r: ERewrite<Op, J>, fuel: Nat, live: r.InBounds(s.graph.size()), i: Nat):
+    s.prices().after(s.graph.rebuild_with(eq, r, fuel), i).map(λ x => x.cost) =
+        s.graph.rebuild_with(eq, r, fuel).extract(s.weight, i).map(λ x => x.cost) {
+    s.price_equivalent(ok.right, s.graph.rebuild_with(eq, r, fuel), s.graph.rebuild_step(ok.left, eq, r, fuel, live), i)
+}
+
+theorem ESession::winner_progress<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
+    hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick), ix: EIndex<Op, J>(s.graph)):
+    Progress(s.graph, pick.winner.branch) {
+    let x = pick.winner;
+    let seen = s.winner_preview(eq, rules, guards, root, fuel, pick, hit).right;
+    s.graph.improved_progress(ix, eq, x.rule, guards, s.weight, root, fuel, s.prices(), x.branch, x.before, x.after, seen)
+}
+
+theorem ESession::search_verified<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, ok: s.Verified()):
+    s.search(eq, rules, guards, root, fuel).finish().Verified() {
+    let round = s.search(eq, rules, guards, root, fuel);
+    let advance: ((o: Option<ESelected<Op, J>>) → round.batch.best = o → s.advance(o).Verified()) =
+        λ o => match o {
+            None => λ _ => ok,
+            Some(x) => λ hit => {
+                let p = s.winner_progress(eq, rules, guards, root, fuel, x, hit, ok.left);
+                let paired: Paired(round.batch.best, s) = s.batch_paired(eq, rules, guards, root, fuel);
+                And(progress_index(s.graph, x.winner.branch, p),
+                    s.advance_exact(ok.right, Some(x), rewrite(hit, in := paired),
+                        progress_step(s.graph, x.winner.branch, ok.left, p)))
+            },
+        };
+    advance(round.batch.best, refl)
+}
+
+theorem ESession::search_matches_verified<Op, J, D, Q>(self s: ESession<Op, J>, eq: Op → Op → Bool,
+    test: Q → Op → Subst → Option<Subst>, pattern: Pattern<Q>, instantiate: EMatched → Option<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, ok: s.Verified()):
+    s.search_matches(eq, test, pattern, instantiate, guards, root, fuel).finish().Verified() {
+    let matches = s.graph.ematch(test, s.graph.class_table(), pattern);
+    s.search_verified(eq, concat_map(matches, λ m => opt_list(instantiate(m))), guards, root, fuel, ok)
+}
+
+theorem ESession::verified_minimum<Op, J, D>(self s: ESession<Op, J>, eq: Op → Op → Bool, rules: List<ERewrite<Op, J>>,
+    guards: List<UfEdge<D>>, root, fuel: Nat, pick: ESelected<Op, J>,
+    hit: s.search(eq, rules, guards, root, fuel).batch.best = Some(pick), ok: s.Verified()):
+    pick.winner.before.Minimum(s.graph, s.weight, root) ∧
+    pick.winner.after.Minimum(pick.winner.branch, s.weight, root) ∧
+    pick.winner.after.cost < pick.winner.before.cost {
+    let p = s.winner_progress(eq, rules, guards, root, fuel, pick, hit, ok.left);
+    s.winner_minimum(eq, rules, guards, root, fuel, pick, hit, ok.right,
+        progress_step(s.graph, pick.winner.branch, ok.left, p))
+}

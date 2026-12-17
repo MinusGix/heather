@@ -15,6 +15,26 @@ theorem cont_word(c: u8): (word(c) & 0xC0).eq_bit(0x80) = (utf8::bit7(c) && !utf
 A false claim fails with values that falsify it:
 `bv_decide: the claim is false at x = 0, y = 128`.
 
+## The Heather SAT backend
+
+Import `bv_cdcl` to use the [in-language solver](../../lib/std/tactic/bv_cdcl.hthr)
+on small goals. For example, this bound characterizes a UTF-8 continuation byte.
+
+```
+theorem continuation_byte(b: u8, h: b & 0xC0 = 0x80): 0x80 <= b ∧ b < 0xC0 { by bv_cdcl() }
+```
+
+The tactic shares the reader, normalization, bit-blaster and proof
+reconstruction with `bv_decide`. It runs watched propagation and first-UIP
+analysis in Heather and quotes the LRAT additions. The kernel checks the
+trace against the original circuit clauses. The [SwissTable proofs](../../lib/std/data/swiss_swar.hthr)
+use it for the low-tag cases of `swar_match_empty_byte` and `swar_match_avail_byte`.
+
+The default bound is 4096 solver steps. Use `by bv_cdcl(fuel := 8192)` to
+raise it. A model, an exhausted budget and a failed analysis have distinct
+diagnostics. There is no automatic fallback to CaDiCaL. Plain `bv_decide`
+continues to use the host solver.
+
 ## The pieces
 
 | Piece | Where | Trusted? |

@@ -1,0 +1,523 @@
+// Coverage invariants for incremental congruence closure. A signature
+// survives a link even when its keys cease to be roots. Its witness's
+// children must stay equivalent to those keys, including after growth.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import union_find;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_sound;
+
+spec fn CCTables::slot(self t: CCTables, l, r: Nat) → Option<Nat> {
+    t.signatures.get(l).unwrap_or(NatMap::empty()).get(r)
+}
+
+record CCNode<J>(v: UfImage<J>, t: CCTables, i: Nat, x: CCApp) {
+    id: i < v.n,
+    left: x.fn_id < v.n,
+    right: x.arg < v.n,
+    fn_use: Mem(i, t.parents(v.root(x.fn_id))),
+    arg_use: Mem(i, t.parents(v.root(x.arg))),
+}
+
+record CCSlot<J>(v: UfImage<J>, t: CCTables, l, r, i: Nat) {
+    left: l < v.n,
+    right: r < v.n,
+    app: CCApp,
+    found: t.apps.get(i) = Some(app),
+    fn_eq: v.root(app.fn_id) = v.root(l),
+    arg_eq: v.root(app.arg) = v.root(r),
+}
+
+fn CCReason<J>(v: UfImage<J>, e: UfEdge<J>) → Type {
+    e.a < v.n ∧ e.b < v.n ∧ v.root(e.a) = v.root(e.b)
+}
+
+record CCCore<J>(v: UfImage<J>, t: CCTables) {
+    node: (i: Nat) → (x: CCApp) → t.apps.get(i) = Some(x) → CCNode<J>(v, t, i, x),
+    slot: (l, r, i: Nat) → t.slot(l, r) = Some(i) → CCSlot<J>(v, t, l, r, i),
+    reasons: v.Accepts(λ e => CCReason(v, e)),
+}
+
+fn CCReady<J>(v: UfImage<J>, t: CCTables, i: Nat, x: CCApp) → Type {
+    Mem(i, t.pending) ∨ (∃ w: Nat, t.slot(v.root(x.fn_id), v.root(x.arg)) = Some(w) ∧ v.root(i) = v.root(w))
+}
+
+// While a batch runs, its unvisited suffix is a second work list.
+record CCIndex<J>(v: UfImage<J>, t: CCTables, todo: List<Nat>) {
+    core: CCCore<J>(v, t),
+    cover: (i: Nat) → (x: CCApp) → t.apps.get(i) = Some(x) → Mem(i, todo) ∨ CCReady(v, t, i, x),
+}
+
+fn IncrementalCC::Indexed<J>(self s: IncrementalCC<J>) → Type {
+    CCIndex<J>(s.forest.current(), s.tables, Nil)
+}
+
+theorem IncrementalCC::new_indexed<J>(n: Nat): IncrementalCC::new<J>(n).Indexed() {
+    let v = BacktrackUnionFind::new<J>(n).current();
+    CCIndex(CCCore(λ _ _ h => absurd(h), λ _ _ _ h => absurd(h),
+        BacktrackUnionFind::new_accepts<J>(n, λ e => CCReason(v, e))), λ _ _ h => absurd(h))
+}
+
+theorem UfImage::cc_root<J>(self v: UfImage<J>, valid: UfImageValid<J>(v), i: Nat, hi: i < v.n):
+    v.root(i) < v.n ∧ v.root(v.root(i)) = v.root(i) {
+    And(uf_root_spec(v.n, v.parent, v.rank, v.components(), i, valid.uf, hi).left,
+        uf_root_idempotent(v.n, v.parent, v.rank, v.components(), i, valid.uf, hi))
+}
+
+// Root equalities persist. In particular this transports already
+// justified edges to the final quotient model.
+fn CCMono<J>(v, w: UfImage<J>) → Type {
+    (a, b: Nat) → a < v.n → b < v.n → v.root(a) = v.root(b) → w.root(a) = w.root(b)
+}
+
+theorem cc_mono_self<J>(v: UfImage<J>): CCMono(v, v) { λ _ _ _ _ h => h }
+
+record CCOrder<J>(s, u: IncrementalCC<J>) {
+    apps: u.tables.apps = s.tables.apps,
+    size: u.forest.len() = s.forest.len(),
+    mono: CCMono(s.forest.current(), u.forest.current()),
+}
+
+theorem IncrementalCC::order_self<J>(self s: IncrementalCC<J>): CCOrder<J>(s, s) {
+    CCOrder(refl, refl, cc_mono_self(s.forest.current()))
+}
+
+theorem CCOrder::compose<J>(s, t, u: IncrementalCC<J>, p: CCOrder<J>(s, t), q: CCOrder<J>(t, u)):
+    CCOrder<J>(s, u) {
+    let n: (t.forest.current().n = s.forest.current().n) = p.size;
+    CCOrder(trans(q.apps, p.apps), trans(q.size, p.size), λ a b ha hb h =>
+        q.mono(a, b, { rewrite n; ha }, { rewrite n; hb }, p.mono(a, b, ha, hb, h)))
+}
+
+// A visit or union preserves old witnesses and schedules every parent
+// whose signature changes. The old slot stays allocated in either case.
+record CCMove<J>(s, u: IncrementalCC<J>) {
+    order: CCOrder<J>(s, u),
+    core: CCCore<J>(u.forest.current(), u.tables),
+    pending: (i: Nat) → Mem(i, s.tables.pending) → Mem(i, u.tables.pending),
+    kept: (l, r, i: Nat) → s.tables.slot(l, r) = Some(i) → u.tables.slot(l, r) = Some(i),
+    parent: (i, a: Nat) → a < s.forest.len() → Mem(i, s.tables.parents(s.forest.current().root(a))) →
+        Mem(i, u.tables.pending) ∨ u.forest.current().root(a) = s.forest.current().root(a),
+}
+
+theorem IncrementalCC::idle_move<J>(self s: IncrementalCC<J>, ok: CCCore<J>(s.forest.current(), s.tables)):
+    CCMove<J>(s, s) {
+    CCMove(s.order_self(), ok, λ _ m => m, λ _ _ _ h => h, λ _ _ _ _ => Inr(refl))
+}
+
+theorem CCMove::filed<J>(s, u: IncrementalCC<J>, p: CCMove<J>(s, u), i: Nat, x: CCApp,
+    node: CCNode<J>(s.forest.current(), s.tables, i, x), w: Nat,
+    slot: s.tables.slot(s.forest.current().root(x.fn_id), s.forest.current().root(x.arg)) = Some(w),
+    eq: u.forest.current().root(i) = u.forest.current().root(w)):
+    CCReady(u.forest.current(), u.tables, i, x) {
+    match p.parent(i, x.fn_id, node.left, node.fn_use) {
+        Inl(m) => Inl(m),
+        Inr(l) => match p.parent(i, x.arg, node.right, node.arg_use) {
+            Inl(m) => Inl(m),
+            Inr(r) => Inr(Exists(w, And({ rewrite l, r; p.kept(s.forest.current().root(x.fn_id),
+                s.forest.current().root(x.arg), w, slot) }, eq))),
+        },
+    }
+}
+
+theorem CCMove::preserves<J>(s, u: IncrementalCC<J>, p: CCMove<J>(s, u),
+    ok: CCCore<J>(s.forest.current(), s.tables), i: Nat, x: CCApp, h: s.tables.apps.get(i) = Some(x),
+    ready: CCReady(s.forest.current(), s.tables, i, x)): CCReady(u.forest.current(), u.tables, i, x) {
+    let a = ok.node(i, x, h);
+    match ready {
+        Inl(m) => Inl(p.pending(i, m)),
+        Inr(hit) => {
+            let w = hit.witness;
+            let v = s.forest.current();
+            let slot = ok.slot(v.root(x.fn_id), v.root(x.arg), w, hit.proof.left);
+            let b = ok.node(w, slot.app, slot.found);
+            CCMove::filed(s, u, p, i, x, a, w, hit.proof.left, p.order.mono(i, w, a.id, b.id, hit.proof.right))
+        },
+    }
+}
+
+// The same rank decision drives both the forest and the use lists.
+record CCRows<J>(v, w: UfImage<J>, t, u: CCTables) {
+    pending: (i: Nat) → Mem(i, t.pending) → Mem(i, u.pending),
+    parent: (i, a: Nat) → a < v.n → Mem(i, t.parents(v.root(a))) →
+        Mem(i, u.parents(w.root(a))) ∧ (Mem(i, u.pending) ∨ w.root(a) = v.root(a)),
+}
+
+theorem CCTables::moved_winner(self t: CCTables, lo, hi: Nat):
+    t.moved(lo, hi).parents(hi) = t.parents(lo) ++ t.parents(hi) {
+    cong_fn(λ (o: Option<List<Nat>>) => o.unwrap_or([]),
+        nat_map_get_set_same(t.uses.set(lo, []), hi, t.parents(lo) ++ t.parents(hi)))
+}
+
+theorem CCTables::moved_other(self t: CCTables, lo, hi, k: Nat, nl: k ≠ lo, nh: k ≠ hi):
+    t.moved(lo, hi).parents(k) = t.parents(k) {
+    cong(
+        trans(nat_map_get_set_other(t.uses.set(lo, []), hi, t.parents(lo) ++ t.parents(hi), k, λ e => nh(sym(e))),
+            nat_map_get_set_other(t.uses, lo, [], k, λ e => nl(sym(e)))))
+}
+
+theorem cc_attach_rows<J>(v: UfImage<J>, t: CCTables, p: UfLink<J>, valid: UfImageValid<J>(v),
+    after: UfImageValid<J>(v.attach(p)), lo: p.lo < v.n, hi: p.hi < v.n, ne: p.lo ≠ p.hi,
+    fl: at0(v.parent, p.lo) = p.lo, fh: at0(v.parent, p.hi) = p.hi):
+    CCRows<J>(v, v.attach(p), t, t.moved(p.lo, p.hi)) {
+    let ls = t.parents(p.lo);
+    let hs = t.parents(p.hi);
+    let win = t.moved_winner(p.lo, p.hi);
+    CCRows(λ i m => ls.mem_append_r(t.pending, i, m), λ i a ha member => {
+        let move = link_one_root(v.n, v.parent, v.rank, v.attach(p).rank, v.components(), v.attach(p).components(),
+            p.lo, p.hi, valid.uf, after.uf, lo, hi, ne, fl, fh, a, ha);
+        match v.root(a).eq_dec(p.lo) {
+            Inl(h) => {
+                let m = rewrite(h, in := member);
+                let new: (v.attach(p).root(a) = p.hi) = move.left(h);
+                And({ rewrite new, win; ls.mem_append_l(hs, i, m) }, Inl(ls.mem_append_l(t.pending, i, m)))
+            },
+            Inr(nl) => {
+                let same: (v.attach(p).root(a) = v.root(a)) = move.right(nl);
+                And({
+                    rewrite same;
+                    match v.root(a).eq_dec(p.hi) {
+                        Inl(h) => { rewrite h, win; ls.mem_append_r(hs, i, rewrite(h, in := member)) },
+                        Inr(nh) => { rewrite t.moved_other(p.lo, p.hi, v.root(a), nl, nh); member },
+                    }
+                }, Inr(same))
+            },
+        }
+    })
+}
+
+theorem cc_choose_rows<J>(v: UfImage<J>, t: CCTables, valid: UfImageValid<J>(v),
+    a, b: Nat, tree: ProofTree<J>, same, gt, tie: Bool, ha: a < v.n, hb: b < v.n,
+    fa: at0(v.parent, a) = a, fb: at0(v.parent, b) = b):
+    a.same(b) = same → UfImageValid<J>(v.apply_link(uf_choose(a, b, tree, same, gt, tie))) →
+    CCRows<J>(v, v.apply_link(uf_choose(a, b, tree, same, gt, tie)), t, t.after_link(uf_choose(a, b, tree, same, gt, tie))) {
+    match same {
+        True => λ _ _ => CCRows(λ _ m => m, λ _ _ _ m => And(m, Inr(refl))),
+        False => λ h => match gt {
+            True => λ ok => cc_attach_rows(v, t, UfLink(b, a, False, tree), valid, ok, hb, ha,
+                λ e => a.ne_of_same(b, h, sym(e)), fb, fa),
+            False => λ ok => cc_attach_rows(v, t, UfLink(a, b, tie, tree), valid, ok, ha, hb, a.ne_of_same(b, h), fa, fb),
+        },
+    }
+}
+
+theorem cc_union_rows<J>(f: BacktrackUnionFind<J>, t: CCTables, a, b: Nat, j: J, ha: ∥a < f.len()∥, hb: ∥b < f.len()∥):
+    CCRows<J>(f.current(), f.union(a, b, j, ha := ha, hb := hb).current(),
+        t, t.after_link(f.current().plan(UfEdge(a, b, j)))) {
+    rewrite f.union_current(a, b, j, ha, hb);
+    let v = f.current();
+    let valid = f.valid().live;
+    let x = v.root(a);
+    let y = v.root(b);
+    let ax = uf_root_spec(v.n, v.parent, v.rank, v.components(), a, valid.uf, ha.recover());
+    let byroot = uf_root_spec(v.n, v.parent, v.rank, v.components(), b, valid.uf, hb.recover());
+    let rx = at0(v.rank, x);
+    let ry = at0(v.rank, y);
+    let e = UfEdge(a, b, j);
+    cc_choose_rows(v, t, valid, x, y, v.bridge(e), x.same(y), (ry + 1).leb(rx), rx.same(ry),
+        ax.left, byroot.left, ax.right.left, byroot.right.left, refl,
+        v.plan_spec(valid, e, ha.recover(), hb.recover()).valid)
+}
+
+theorem cc_reasons_mono<J>(v, w: UfImage<J>, ok: v.Accepts(λ e => CCReason(v, e)),
+    le: v.n <= w.n, mono: CCMono(v, w)): v.Accepts(λ e => CCReason(w, e)) {
+    λ x hx e m => {
+        let h = ok(x, hx, e, m);
+        And(Nat::lt_of_lt_of_le(e.a, v.n, w.n, h.left, le),
+            And(Nat::lt_of_lt_of_le(e.b, v.n, w.n, h.right.left, le),
+                mono(e.a, e.b, h.left, h.right.left, h.right.right)))
+    }
+}
+
+theorem cc_slot_mono<J>(v, w: UfImage<J>, t, u: CCTables, ok: CCCore<J>(v, t), le: v.n <= w.n, mono: CCMono(v, w),
+    old: (i: Nat) → (x: CCApp) → t.apps.get(i) = Some(x) → u.apps.get(i) = Some(x),
+    l, r, i: Nat, hit: t.slot(l, r) = Some(i)): CCSlot<J>(w, u, l, r, i) {
+    let h = ok.slot(l, r, i, hit);
+    let n = ok.node(i, h.app, h.found);
+    CCSlot(Nat::lt_of_lt_of_le(l, v.n, w.n, h.left, le), Nat::lt_of_lt_of_le(r, v.n, w.n, h.right, le),
+        h.app, old(i, h.app, h.found), mono(h.app.fn_id, l, n.left, h.left, h.fn_eq),
+        mono(h.app.arg, r, n.right, h.right, h.arg_eq))
+}
+
+theorem CCTables::signatures_after_link<J>(self t: CCTables, p: Option<UfLink<J>>):
+    t.after_link(p).signatures = t.signatures { match p { None => refl, Some(_) => refl } }
+
+theorem IncrementalCC::union_move<J>(self s: IncrementalCC<J>, ok: CCCore<J>(s.forest.current(), s.tables),
+    a, b: Nat, j: J, ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥):
+    CCMove<J>(s, s.union(a, b, j, ha := ha, hb := hb)) {
+    let f = s.forest;
+    let v = f.current();
+    let t = s.tables;
+    let u = s.union(a, b, j, ha := ha, hb := hb);
+    let w = u.forest.current();
+    let rows = cc_union_rows(f, t, a, b, j, ha, hb);
+    let apps: (u.tables.apps = t.apps) = t.apps_after_link(v.plan(UfEdge(a, b, j)));
+    let eff = f.union_effect(a, b, j, ha, hb);
+    let mono: CCMono(v, w) = λ x y hx hy e => eff.closure(x, y, hx, hy).mpr(Inl(e));
+    let le = v.n.le_refl();
+    let sigs: (u.tables.signatures = t.signatures) = t.signatures_after_link(v.plan(UfEdge(a, b, j)));
+    let slots: ((l, r: Nat) → u.tables.slot(l, r) = t.slot(l, r)) =
+        λ l r => cong_fn(λ (m: NatMap<NatMap<Nat>>) => m.get(l).unwrap_or(NatMap::empty()).get(r), sigs);
+    let core: CCCore<J>(w, u.tables) = CCCore(
+        node := λ i x h => {
+            let n = ok.node(i, x, rewrite(apps, in := h));
+            CCNode(n.id, n.left, n.right, rows.parent(i, x.fn_id, n.left, n.fn_use).left,
+                rows.parent(i, x.arg, n.right, n.arg_use).left)
+        },
+        slot := λ l r i hit => cc_slot_mono(v, w, t, u.tables, ok, le, mono,
+            λ k x h => { rewrite apps; h }, l, r, i, trans(sym(slots(l, r)), hit)),
+        reasons := f.union_accepts(a, b, j, ha, hb, λ e => CCReason(w, e),
+            cc_reasons_mono(v, w, ok.reasons, le, mono), f.union_equiv_same(a, b, j, ha, hb)),
+    );
+    CCMove(CCOrder(apps, refl, mono), core, rows.pending, λ l r _ hit => trans(slots(l, r), hit),
+        λ i x hx m => rows.parent(i, x, hx, m).right)
+}
+
+theorem CCMove::index<J>(s, u: IncrementalCC<J>, p: CCMove<J>(s, u), todo: List<Nat>,
+    ok: CCIndex<J>(s.forest.current(), s.tables, todo)): CCIndex<J>(u.forest.current(), u.tables, todo) {
+    CCIndex(p.core, λ i x h => {
+        let old = rewrite(p.order.apps, in := h);
+        match ok.cover(i, x, old) {
+            Inl(m) => Inl(m),
+            Inr(ready) => Inr(CCMove::preserves(s, u, p, ok.core, i, x, old, ready)),
+        }
+    })
+}
+
+theorem IncrementalCC::union_indexed<J>(self s: IncrementalCC<J>, ok: s.Indexed(), a, b: Nat, j: J,
+    ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥):
+    s.union(a, b, j, ha := ha, hb := hb).Indexed() {
+    CCMove::index(s, s.union(a, b, j, ha := ha, hb := hb), s.union_move(ok.core, a, b, j, ha, hb), Nil, ok)
+}
+
+// Growing the term universe leaves all existing roots unchanged.
+theorem IncrementalCC::atom_indexed<J>(self s: IncrementalCC<J>, ok: s.Indexed()): s.push_atom().fst.Indexed() {
+    let v = s.forest.current();
+    let t = s.tables;
+    let le = v.n.le_add_l(1);
+    let keep = v.push_root_old(s.forest.valid().live);
+    let mono: CCMono(v, v.push()) = λ a b ha hb eq => trans(keep(a, ha), trans(eq, sym(keep(b, hb))));
+    let core: CCCore<J>(v.push(), t) = CCCore(
+        node := λ i x h => {
+            let n = ok.core.node(i, x, h);
+            CCNode(Nat::lt_of_lt_of_le(i, v.n, v.n + 1, n.id, le),
+                Nat::lt_of_lt_of_le(x.fn_id, v.n, v.n + 1, n.left, le),
+                Nat::lt_of_lt_of_le(x.arg, v.n, v.n + 1, n.right, le),
+                { rewrite keep(x.fn_id, n.left); n.fn_use }, { rewrite keep(x.arg, n.right); n.arg_use })
+        },
+        slot := cc_slot_mono(v, v.push(), t, t, ok.core, le, mono, λ _ _ h => h),
+        reasons := s.forest.push_accepts(λ e => CCReason(v.push(), e),
+            cc_reasons_mono(v, v.push(), ok.core.reasons, le, mono)),
+    );
+    CCIndex(core, λ i x h => match ok.cover(i, x, h) {
+        Inl(no) => false_elim(no),
+        Inr(ready) => Inr(match ready {
+            Inl(m) => Inl(m),
+            Inr(hit) => {
+                let a = ok.core.node(i, x, h);
+                let w = hit.witness;
+                let slot = ok.core.slot(v.root(x.fn_id), v.root(x.arg), w, hit.proof.left);
+                let b = ok.core.node(w, slot.app, slot.found);
+                Inr(Exists(w, And({ rewrite keep(x.fn_id, a.left), keep(x.arg, a.right); hit.proof.left },
+                    mono(i, w, a.id, b.id, hit.proof.right))))
+            },
+        }),
+    })
+}
+
+theorem CCTables::use_here(self t: CCTables, l, id: Nat): Mem(id, t.add_use(l, id).parents(l)) {
+    let row: (t.add_use(l, id).parents(l) = Cons(id, t.parents(l))) =
+        cong_fn(λ (o: Option<List<Nat>>) => o.unwrap_or([]), nat_map_get_set_same(t.uses, l, Cons(id, t.parents(l))));
+    rewrite row;
+    Inl(refl)
+}
+
+theorem CCTables::use_kept(self t: CCTables, l, id, k, i: Nat, m: Mem(i, t.parents(k))):
+    Mem(i, t.add_use(l, id).parents(k)) {
+    match l.eq_dec(k) {
+        Inl(e) => {
+            let row: (t.add_use(l, id).parents(l) = Cons(id, t.parents(l))) =
+                cong_fn(λ (o: Option<List<Nat>>) => o.unwrap_or([]), nat_map_get_set_same(t.uses, l, Cons(id, t.parents(l))));
+            rewrite sym(e), row;
+            Inr(rewrite(sym(e), in := m))
+        },
+        Inr(ne) => {
+            let row: (t.add_use(l, id).parents(k) = t.parents(k)) =
+                cong(
+                    nat_map_get_set_other(t.uses, l, Cons(id, t.parents(l)), k, ne));
+            rewrite row;
+            m
+        },
+    }
+}
+
+record CCRegistration(t, u: CCTables, id: Nat, x: CCApp, l, r: Nat) {
+    apps: u.apps = t.apps.set(id, x),
+    sigs: u.signatures = t.signatures,
+    work: u.pending = Cons(id, t.pending),
+    left: Mem(id, u.parents(l)),
+    right: Mem(id, u.parents(r)),
+    kept: (k, i: Nat) → Mem(i, t.parents(k)) → Mem(i, u.parents(k)),
+}
+
+theorem CCTables::registration(self t: CCTables, id: Nat, x: CCApp, l, r: Nat):
+    CCRegistration(t, t.register(id, x, l, r), id, x, l, r) {
+    let next = t with { apps = t.apps.set(id, x), pending = Cons(id, t.pending) };
+    let one = next.add_use(l, id);
+    match h: l.same(r) as λ b => CCRegistration(t, if b { one } else { one.add_use(r, id) }, id, x, l, r) {
+        True => CCRegistration(refl, refl, refl, next.use_here(l, id),
+            { rewrite sym(l.same_sound(r, h)); next.use_here(l, id) }, next.use_kept(l, id)),
+        False => CCRegistration(refl, refl, refl, one.use_kept(r, id, l, id, next.use_here(l, id)),
+            one.use_here(r, id), λ k i m => one.use_kept(r, id, k, i, next.use_kept(l, id, k, i, m))),
+    }
+}
+
+theorem cc_register_index<J>(v: UfImage<J>, t, u: CCTables, ok: CCIndex<J>(v, t, Nil), id: Nat, x: CCApp,
+    fresh: (y: CCApp) → t.apps.get(id) = Some(y) → False, hi: id < v.n, hl: x.fn_id < v.n, hr: x.arg < v.n,
+    reg: CCRegistration(t, u, id, x, v.root(x.fn_id), v.root(x.arg))): CCIndex<J>(v, u, Nil) {
+    let other: ((i: Nat) → id ≠ i → u.apps.get(i) = t.apps.get(i)) = λ i ne => {
+        rewrite reg.apps;
+        nat_map_get_set_other(t.apps, id, x, i, ne)
+    };
+    let slots: ((l, r: Nat) → u.slot(l, r) = t.slot(l, r)) = λ l r =>
+        cong(reg.sigs);
+    let core: CCCore<J>(v, u) = CCCore(
+        node := λ i y h => match id.eq_dec(i) {
+            Inl(e) => {
+                let here: (u.apps.get(id) = Some(x)) = { rewrite reg.apps; nat_map_get_set_same(t.apps, id, x) };
+                let xy = Option::some_inj(x, y, trans(sym(here), rewrite(sym(e), in := h)));
+                rewrite sym(e), sym(xy);
+                CCNode(hi, hl, hr, reg.left, reg.right)
+            },
+            Inr(ne) => {
+                let n = ok.core.node(i, y, trans(sym(other(i, ne)), h));
+                CCNode(n.id, n.left, n.right, reg.kept(v.root(y.fn_id), i, n.fn_use), reg.kept(v.root(y.arg), i, n.arg_use))
+            },
+        },
+        slot := λ l r i hit => cc_slot_mono(v, v, t, u, ok.core, v.n.le_refl(), cc_mono_self(v),
+            λ k y h => trans(other(k, λ e => fresh(y, rewrite(sym(e), in := h))), h), l, r, i,
+            trans(sym(slots(l, r)), hit)),
+        reasons := ok.core.reasons,
+    );
+    CCIndex(core, λ i y h => Inr(match id.eq_dec(i) {
+        Inl(e) => Inl({ rewrite reg.work; Inl(sym(e)) }),
+        Inr(ne) => match ok.cover(i, y, trans(sym(other(i, ne)), h)) {
+            Inl(no) => false_elim(no),
+            Inr(ready) => match ready {
+                Inl(m) => Inl({ rewrite reg.work; Inr(m) }),
+                Inr(hit) => Inr(Exists(hit.witness, And(trans(slots(v.root(y.fn_id), v.root(y.arg)), hit.proof.left),
+                    hit.proof.right))),
+            },
+        },
+    }))
+}
+
+theorem IncrementalCC::app_indexed<J>(self s: IncrementalCC<J>, ok: s.Indexed(), a, b: Nat,
+    ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥): s.push_app(a, b, ha := ha, hb := hb).fst.Indexed() {
+    let v = s.forest.current();
+    let x = CCApp(a, b);
+    let t = s.tables;
+    let ax: (a < v.n) = ha.recover();
+    let bx: (b < v.n) = hb.recover();
+    let keep = v.push_root_old(s.forest.valid().live);
+    cc_register_index(v.push(), t, t.register(v.n, x, v.root(a), v.root(b)), s.atom_indexed(ok), v.n, x,
+        λ y h => v.n.lt_irrefl(ok.core.node(v.n, y, h).id), v.n.lt_succ_self(),
+        Nat::lt_of_lt_of_le(a, v.n, v.n + 1, ax, v.n.le_add_l(1)),
+        Nat::lt_of_lt_of_le(b, v.n, v.n + 1, bx, v.n.le_add_l(1)),
+        { let l: (v.push().root(x.fn_id) = v.root(a)) = keep(a, ax);
+            let r: (v.push().root(x.arg) = v.root(b)) = keep(b, bx);
+            rewrite l, r; t.registration(v.n, x, v.root(a), v.root(b)) })
+}
+
+// Saved tables refer to the forest at the corresponding decision level.
+// A committed inner branch inherits the outer checkpoint's invariant.
+fn cc_saved<J>(saved: List<CCTables>, f: BacktrackUnionFind<J>) → Type {
+    match saved {
+        Nil => True,
+        Cons(t, rest) => 0 < f.depth() ∧ CCIndex<J>(f.rollback().current(), t, Nil) ∧ cc_saved(rest, f.rollback()),
+    }
+}
+
+record CCValid<J>(s: IncrementalCC<J>) {
+    live: s.Indexed(),
+    history: cc_saved(s.saved, s.forest),
+}
+
+theorem IncrementalCC::new_valid<J>(n: Nat): CCValid<J>(IncrementalCC::new<J>(n)) {
+    CCValid(IncrementalCC::new_indexed<J>(n), trivial)
+}
+
+theorem IncrementalCC::checkpoint_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s)):
+    CCValid<J>(s.checkpoint()) {
+    CCValid(ok.live, And(trivial, { rewrite s.forest.rollback_checkpoint(); And(ok.live, ok.history) }))
+}
+
+theorem IncrementalCC::rollback_valid<J>(self s: IncrementalCC<J>): CCValid<J>(s) → CCValid<J>(s.rollback()) {
+    match s {
+        IncrementalCC(_, _, frames) => match frames {
+            Nil => λ ok => ok,
+            Cons(_, _) => λ ok => CCValid(ok.history.right.left, ok.history.right.right),
+        },
+    }
+}
+
+theorem cc_commit_history<J>(f: BacktrackUnionFind<J>, t: CCTables, rest: List<CCTables>):
+    cc_saved(Cons(t, rest), f) → cc_saved(rest, f.commit()) {
+    match rest {
+        Nil => λ _ => trivial,
+        Cons(outer, tail) => λ h => {
+            let depth = f.depth_rollback();
+            let pos: (0 < f.rollback().depth()) = h.right.right.left;
+            let ge: (2 <= f.depth()) = { omega };
+            And({ rewrite f.depth_commit(), sym(depth); pos },
+                { rewrite f.rollback_commit(ge); h.right.right.right })
+        },
+    }
+}
+
+theorem IncrementalCC::commit_valid<J>(self s: IncrementalCC<J>): CCValid<J>(s) → CCValid<J>(s.commit()) {
+    match s {
+        IncrementalCC(f, t, frames) => match frames {
+            Nil => λ ok => ok,
+            Cons(mark, rest) => λ ok => {
+                let live: CCIndex<J>(f.commit().current(), t, Nil) = { rewrite f.current_commit(); ok.live };
+                CCValid(live, cc_commit_history(f, mark, rest, ok.history))
+            },
+        },
+    }
+}
+
+theorem cc_saved_undo<J>(frames: List<CCTables>, f, g: BacktrackUnionFind<J>,
+    depth: g.depth() = f.depth(), undo: 0 < f.depth() → g.rollback() = f.rollback()):
+    cc_saved(frames, f) → cc_saved(frames, g) {
+    match frames {
+        Nil => λ _ => trivial,
+        Cons(_, _) => λ h => And({ rewrite depth; h.left }, { rewrite undo(h.left); h.right }),
+    }
+}
+
+theorem CCUndo::preserves<J>(s, u: IncrementalCC<J>, p: CCUndo<J>(s, u), ok: CCValid<J>(s), live: u.Indexed()):
+    CCValid<J>(u) {
+    CCValid(live, { rewrite p.frames; cc_saved_undo(s.saved, s.forest, u.forest, p.depth, p.undo, ok.history) })
+}
+
+theorem IncrementalCC::atom_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s)): CCValid<J>(s.push_atom().fst) {
+    CCUndo::preserves(s, s.push_atom().fst, s.atom_undo(), ok, s.atom_indexed(ok.live))
+}
+
+theorem IncrementalCC::app_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s), a, b: Nat,
+    ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥): CCValid<J>(s.push_app(a, b, ha := ha, hb := hb).fst) {
+    CCUndo::preserves(s, s.push_app(a, b, ha := ha, hb := hb).fst, s.app_undo(a, b, ha, hb), ok,
+        s.app_indexed(ok.live, a, b, ha, hb))
+}
+
+theorem IncrementalCC::union_valid<J>(self s: IncrementalCC<J>, ok: CCValid<J>(s), a, b: Nat, j: J,
+    ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥): CCValid<J>(s.union(a, b, j, ha := ha, hb := hb)) {
+    let mark = s.union_effect(a, b, j, ha, hb, λ (_: Nat) => 0, λ _ => refl).mark;
+    CCUndo::preserves(s, s.union(a, b, j, ha := ha, hb := hb), mark, ok, s.union_indexed(ok.live, a, b, j, ha, hb))
+}

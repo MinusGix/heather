@@ -1,0 +1,75 @@
+// Infer the widths read at each id. Both scalar execution and the optimizer
+// validate this proposal independently. Roots include partiality checks
+// even for dead outputs. Grow backwards through every reachable producer.
+import bytes_level_views;
+import bytes_level_agree::{View};
+import function_ir;
+import nat_map;
+import bool;
+import list;
+import nat;
+
+fn views_add(views, more: List<View>) → List<View> {
+    match more {
+        Nil => views,
+        Cons(v, rest) => match views_have(views, v.width, v.id) { True => views_add(views, rest), False => views_add(Cons(v, views), rest) },
+    }
+}
+
+fn instrs_roots(instrs: List<Instr>) → List<View> { match instrs { Nil => Nil, Cons(instr, rest) => instr.demands() ++ instrs_roots(rest) } }
+
+// The views every part but a word node's answer reads.
+fn Body::roots(self body: Body) → List<View> {
+    match body {
+        Leaf(instrs) => instrs_roots(instrs),
+        Seq(first, rest) => first.roots() ++ rest.roots(),
+        Branch(condition, yes, no) => Cons(View(1, condition), yes.roots() ++ no.roots()),
+        Call(_, arguments, _) => word_views(arguments),
+        Loop(inputs, _, inner, _) => word_views(inputs) ++ inner.roots(),
+        Sys(call) => call.demands(),
+        Exit(status) => [View(64, status)],
+        Again(next) => word_views(next),
+        Leave(done) => word_views(done),
+    }
+}
+
+fn instrs_nodes(instrs: List<Instr>) → List<Node> {
+    match instrs { Nil => Nil, Cons(instr, rest) => match instr { Compute(node) => Cons(node, instrs_nodes(rest)), _ => instrs_nodes(rest) } }
+}
+
+fn Body::nodes(self body: Body) → List<Node> {
+    match body {
+        Leaf(instrs) => instrs_nodes(instrs),
+        Seq(first, rest) => first.nodes() ++ rest.nodes(),
+        Branch(_, yes, no) => yes.nodes() ++ no.nodes(),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _) => inner.nodes(),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
+        Again(_) => Nil,
+        Leave(_) => Nil,
+    }
+}
+
+// What a node reads to answer the views of its output among `views`.
+fn node_wants(node: Node, views: List<View>) → List<View> {
+    match views {
+        Nil => Nil,
+        Cons(v, rest) => match v.id.same(node_output(node).id) { True => node_demands(node, v.width) ++ node_wants(node, rest), False => node_wants(node, rest) },
+    }
+}
+
+fn grow(nodes: List<Node>, views: List<View>) → List<View> {
+    match nodes { Nil => views, Cons(node, rest) => grow(rest, views_add(views, node_wants(node, views))) }
+}
+
+fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
+    match fuel {
+        Zero => views,
+        Succ(more) => shared(grow(nodes, views), λ next => match next.len().same(views.len()) { True => views, False => close_views(nodes, next, more) }),
+    }
+}
+
+fn routine_views(r: Routine) → List<View> {
+    shared(r.body.nodes(), λ nodes => close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8))
+}

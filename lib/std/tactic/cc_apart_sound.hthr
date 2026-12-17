@@ -1,0 +1,198 @@
+// The watched theory callback can safely clear its work list before
+// assigning the next literal. Prove that a quiet batch implies a quiet
+// full scan, then preserve coverage under either sign of assignment.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import lrat;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_apart;
+import hgrind_core;
+import incremental_grind;
+import cc_dag;
+import cc_clause;
+import cc_backjump;
+import cc_sat;
+
+record CCTracked(s: IncrementalCC<ProofEdge>, h: HGEq, i: Nat) {
+    left: h.lhs < s.forest.len(),
+    right: h.rhs < s.forest.len(),
+    first: Mem(i, s.apart().row(s.forest.current().root(h.lhs))),
+    second: Mem(i, s.apart().row(s.forest.current().root(h.rhs))),
+    queued: s.forest.Equiv(h.lhs, h.rhs) → Mem(i, s.apart().pending),
+}
+
+fn CCFrame::Covers(self f: CCFrame, p: CCProblem) → Type {
+    (i: Nat) → Mem(i, f.negative) → ∃ h: HGEq, p.atoms.nth(i) = Some(h) ∧ CCTracked(f.cc, h, i)
+}
+
+theorem cc_clear_at(p: CCProblem, f: CCFrame, ids: List<Nat>, i: Nat, h: HGEq,
+    at: p.atoms.nth(i) = Some(h)):
+    cc_clash(p, f, ids) = CCClear → Mem(i, ids) → ¬f.cc.forest.Equiv(h.lhs, h.rhs) {
+    match ids {
+        Nil => λ _ bad => false_elim(bad),
+        Cons(j, rest) => match hit: p.atoms.nth(j) {
+            None => λ bad => absurd(bad),
+            Some(x) => match yes: f.cc.forest.connected(x.lhs, x.rhs) {
+                True => match p.graph().minimal_dag(f.cc.forest, x.lhs, x.rhs) {
+                    None => λ bad => absurd(bad),
+                    Some(_) => λ bad => absurd(bad),
+                },
+                False => λ clear m => match m {
+                    Inl(e) => {
+                        let eq = Option::some_inj(h, x, trans(sym(at), rewrite(sym(e), in := hit)));
+                        rewrite eq;
+                        f.cc.forest.connected_reflects(x.lhs, x.rhs).right(yes)
+                    },
+                    Inr(t) => cc_clear_at(p, f, rest, i, h, at, clear, t),
+                },
+            },
+        },
+    }
+}
+
+theorem CCFrame::separate(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear, i: Nat, m: Mem(i, f.negative)):
+    ∃ h: HGEq, p.atoms.nth(i) = Some(h) ∧ CCTracked(f.cc, h, i) ∧ ¬f.cc.forest.Equiv(h.lhs, h.rhs) {
+    let ⟨h, at, track⟩ = ok(i, m);
+    Exists(h, And(at, And(track, λ eq =>
+        cc_clear_at(p, f, f.cc.apart().pending, i, h, at, quiet, track.queued(eq), eq))))
+}
+
+theorem CCFrame::scan_clear(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear, ids: List<Nat>):
+    ((i: Nat) → Mem(i, ids) → Mem(i, f.negative)) → cc_clash(p, f, ids) = CCClear {
+    match ids {
+        Nil => λ _ => refl,
+        Cons(i, rest) => λ sub => {
+            let ⟨h, at, _, ne⟩ = f.separate(p, ok, quiet, i, sub(i, Inl(refl)));
+            let tail = f.scan_clear(p, ok, quiet, rest, λ j m => sub(j, Inr(m)));
+            match hit: p.atoms.nth(i) {
+                None => absurd(trans(sym(hit), at)),
+                Some(e) => {
+                    let eq = Option::some_inj(e, h, trans(sym(hit), at));
+                    match con: f.cc.forest.connected(e.lhs, e.rhs) {
+                        False => tail,
+                        True => false_elim(ne({ rewrite sym(eq); f.cc.forest.connected_reflects(e.lhs, e.rhs).left(con) })),
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem CCFrame::quiet_full(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear): cc_clash(p, f, f.negative) = CCClear {
+    f.scan_clear(p, ok, quiet, f.negative, λ _ m => m)
+}
+
+theorem CCFrame::cover_negative(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear, i: Nat, h: HGEq, at: p.atoms.nth(i) = Some(h),
+    left: h.lhs < f.cc.forest.len(), right: h.rhs < f.cc.forest.len(), values: NatMap<Bool>):
+    CCFrame(f.cc.drain_pairs().watch_pair(h.lhs, h.rhs, i), values, Cons(i, f.negative)).Covers(p) {
+    let u = f.cc.drain_pairs();
+    let reg = u.apart().registered(u.forest.current().root(h.lhs), u.forest.current().root(h.rhs), i);
+    λ j m => match m {
+        Inl(e) => {
+            rewrite e;
+            Exists(h, And(at, CCTracked(left, right, reg.left, reg.right.left, λ _ => reg.right.right.left)))
+        },
+        Inr(t) => {
+            let ⟨x, found, old, ne⟩ = f.separate(p, ok, quiet, j, t);
+            let keep = reg.right.right.right;
+            Exists(x, And(found, CCTracked(old.left, old.right,
+                keep(u.forest.current().root(x.lhs), j, { rewrite f.cc.drain_row(u.forest.current().root(x.lhs)); old.first }),
+                keep(u.forest.current().root(x.rhs), j, { rewrite f.cc.drain_row(u.forest.current().root(x.rhs)); old.second }),
+                λ eq => false_elim(ne(eq)))))
+        },
+    }
+}
+
+theorem CCFrame::cover_run(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear, t: IncrementalCC<ProofEdge>,
+    run: PairRun<ProofEdge>(f.cc.drain_pairs(), t), values: NatMap<Bool>):
+    CCFrame(t, values, f.negative).Covers(p) {
+    λ i m => {
+        let ⟨h, at, old, ne⟩ = f.separate(p, ok, quiet, i, m);
+        let s = f.cc.drain_pairs();
+        let l: Mem(i, s.apart().row(s.forest.current().root(h.lhs))) = {
+            rewrite f.cc.drain_row(s.forest.current().root(h.lhs));
+            old.first
+        };
+        let r: Mem(i, s.apart().row(s.forest.current().root(h.rhs))) = {
+            rewrite f.cc.drain_row(s.forest.current().root(h.rhs));
+            old.second
+        };
+        Exists(h, And(at, CCTracked({ rewrite run.size; old.left }, { rewrite run.size; old.right },
+            run.endpoint(i, h.lhs, old.left, l).left, run.endpoint(i, h.rhs, old.right, r).left,
+            λ eq => PairRun::collision(s, t, run, i, h.lhs, h.rhs, old.left, old.right, l, r,
+                λ same => ne(And(old.left, And(old.right, same))), eq.right.right))))
+    }
+}
+
+theorem cc_given_pairs(s: IncrementalCC<ProofEdge>, h: HGEq, i: Nat, t: IncrementalCC<ProofEdge>):
+    inc_given(s, h, i) = Some(t) → PairRun<ProofEdge>(s, t.close(inc_cong)) {
+    match (h.lhs + 1).le_dec(s.forest.len()) {
+        Inr(_) => λ bad => absurd(bad),
+        Inl(l) => match (h.rhs + 1).le_dec(s.forest.len()) {
+            Inr(_) => λ bad => absurd(bad),
+            Inl(r) => λ hit => {
+                let edge = ProofEdge(h.lhs, h.rhs, 1, i, 0, 0);
+                let u = s.union(h.lhs, h.rhs, edge, ha := squash(l), hb := squash(r));
+                rewrite sym(Option::some_inj(u, t, hit));
+                PairRun::compose(s, u, u.close(inc_cong), s.pairs_union(h.lhs, h.rhs, edge, squash(l), squash(r)),
+                    u.pairs_close(inc_cong))
+            },
+        },
+    }
+}
+
+fn CCCovered(p: CCProblem, o: Option<CCFrame>) → Type {
+    match o { None => True, Some(f) => f.Covers(p) }
+}
+
+theorem CCFrame::assign_covers(self f: CCFrame, p: CCProblem, ok: f.Covers(p),
+    quiet: cc_clash(p, f, f.cc.apart().pending) = CCClear, l: Nat): CCCovered(p, f.assign(p, l)) {
+    let i = lit_var(l);
+    match f.values.get(i) {
+        Some(_) => trivial,
+        None => match at: p.atoms.nth(i) {
+            None => trivial,
+            Some(h) => {
+                let a = make_true(l, f.values);
+                let n = f.cc.forest.len();
+                match lit_negative(l) {
+                    True => match valid: (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n) {
+                        False => trivial,
+                        True => {
+                            let bounds = Bool::and_true_split(valid);
+                            f.cover_negative(p, ok, quiet, i, h, at, (h.lhs + 1).le_of_leb(n, bounds.left),
+                                (h.rhs + 1).le_of_leb(n, bounds.right), a)
+                        },
+                    },
+                    False => match added: inc_given(f.cc.drain_pairs(), h, i) {
+                        None => trivial,
+                        Some(t) => f.cover_run(p, ok, quiet, t.close(inc_cong), cc_given_pairs(f.cc.drain_pairs(), h, i, t, added), a),
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem CCProblem::start_covers(self p: CCProblem):
+    match p.start() as λ _ => Type { None => True, Some(s) => s.stack.now.Covers(p) } {
+    let n = p.nodes.len();
+    match p.atoms.all_bit(λ h => (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n)) &&
+        p.cnf.all_bit(λ c => c.all_bit(λ l => (lit_var(l) + 1).leb(p.atoms.len()))) {
+        False => trivial,
+        True => match dag_seed(p.graph()) {
+            None => trivial,
+            Some(_) => λ _ no => false_elim(no),
+        },
+    }
+}

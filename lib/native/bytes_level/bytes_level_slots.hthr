@@ -1,10 +1,12 @@
-// A mixed-width definition has one scalar destination for each width
-// observed by the routine. Slots are ordered by the static width list.
+// Each local of a mixed-width routine gets its own ordered list of widths.
+// A dead result needs no slots, but its operation still checks partiality.
 // Only the words persist across steps. A width above 64 occupies consecutive
 // words, so even unchecked input keeps its original meaning.
 import bytes_level_views;
 import bytes_level_agree;
 import bytes_level_words;
+import bytes_level_packed;
+import bytes_level_demands;
 import bytes_memory;
 import x86_64_call_contract;
 import x86_64_memory_contract;
@@ -102,6 +104,8 @@ theorem read_saved(ws: List<Nat>, value: (w: Nat) → BitVec(w), w: Nat): widths
     }
 }
 
+// A conservative layout covers arbitrary routines even if the proposed
+// table omits a demand (for example, an id beyond its indexing depth).
 // Operations such as a shift propagate the result width to their inputs.
 // The other reads have a fixed width, including the check for division.
 fn Node::fixed_width(self n: Node) → Nat {
@@ -143,49 +147,78 @@ fn distinct_widths(xs: List<Nat>) → List<Nat> {
 
 fn Routine::slot_widths(self r: Routine) → List<Nat> { distinct_widths(Cons(64, Cons(1, r.body.fixed_widths()))) }
 
+inductive SlotPlan { PerLocal(table: ViewTable), EveryLocal(widths: List<Nat>) }
+
+fn SlotPlan::at(self plan: SlotPlan, id: Nat) → List<Nat> {
+    match plan { PerLocal(t) => t.at(id), EveryLocal(ws) => ws }
+}
+
+fn SlotPlan::live(self plan: SlotPlan) → Live {
+    match plan { PerLocal(t) => Table(t), EveryLocal(ws) => Uniform(ws) }
+}
+
+// Binding a whole word initializes all requested slots, so ports and
+// syscalls impose no additional restrictions on the destination widths.
+fn slot_check(live: Live) → LayoutCheck {
+    LayoutCheck(λ xs => instrs_closed(xs, live), λ _ => True, λ _ => True)
+}
+
+fn Routine::accepts_slots(self r: Routine, plan: SlotPlan) → Bool {
+    let live = plan.live();
+    live.covers(word_views(r.results)) && r.body.fits_layout(live, slot_check(live))
+}
+
+fn Routine::choose_slots(self r: Routine, plan: SlotPlan) → SlotPlan {
+    match r.accepts_slots(plan) { True => plan, False => EveryLocal(r.slot_widths()) }
+}
+
+fn Routine::slot_plan(self r: Routine) → SlotPlan {
+    shared(view_table_of(routine_views(r)), λ t => r.choose_slots(PerLocal(t)))
+}
+
 record SlotLocals { slots: Nat → List<List<BitVec(64)>>, refs: Nat → Option<Loc> }
 record SlotConfig { locals: SlotLocals, memory: Heap, io: Io }
 
-fn SlotLocals::observe(self l: SlotLocals, ws: List<Nat>) → Locals {
-    Locals(λ w id => read_slot(ws, l.slots(id), w), l.refs)
+fn SlotLocals::observe(self l: SlotLocals, plan: SlotPlan) → Locals {
+    Locals(λ w id => read_slot(plan.at(id), l.slots(id), w), l.refs)
 }
 
-fn SlotConfig::observe(self c: SlotConfig, ws: List<Nat>) → Config { Config(c.locals.observe(ws), c.memory, c.io) }
+fn SlotConfig::observe(self c: SlotConfig, plan: SlotPlan) → Config { Config(c.locals.observe(plan), c.memory, c.io) }
 
-fn Locals::save(self l: Locals, ws: List<Nat>) → SlotLocals {
-    SlotLocals(λ id => save_slots(ws, λ w => l.words(w, id)), l.refs)
+fn Locals::save(self l: Locals, plan: SlotPlan) → SlotLocals {
+    SlotLocals(λ id => save_slots(plan.at(id), λ w => l.words(w, id)), l.refs)
 }
 
-fn Config::save(self c: Config, ws: List<Nat>) → SlotConfig { SlotConfig(c.locals.save(ws), c.memory, c.io) }
+fn Config::save(self c: Config, plan: SlotPlan) → SlotConfig { SlotConfig(c.locals.save(plan), c.memory, c.io) }
 
 // All specialized results use the same input snapshot, including when
 // the destination aliases an operand. Check partiality exactly once at
 // the source operation's width.
-fn SlotLocals::compute(self l: SlotLocals, ws: List<Nat>, n: Node) → SlotLocals {
-    let outputs = save_slots(ws, n.value(l.observe(ws).words));
+fn SlotLocals::compute(self l: SlotLocals, plan: SlotPlan, n: Node) → SlotLocals {
+    let outputs = save_slots(plan.at(node_output(n).id), n.value(l.observe(plan).words));
     SlotLocals(λ id => match id.eq_dec(node_output(n).id) { Inl(_) => outputs, Inr(_) => l.slots(id) }, l.refs)
 }
 
-fn slot_step(ws: List<Nat>, blocks: Blocks, i: Instr, c: SlotConfig) → Option<SlotConfig> {
+fn slot_step(plan: SlotPlan, blocks: Blocks, i: Instr, c: SlotConfig) → Option<SlotConfig> {
     match i {
-        Compute(n) => match n.pure() && n.defined(c.locals.observe(ws).words) {
+        Compute(n) => match n.pure() && n.defined(c.locals.observe(plan).words) {
             False => None,
-            True => Some(SlotConfig(c.locals.compute(ws, n), c.memory, c.io)),
+            True => Some(SlotConfig(c.locals.compute(plan, n), c.memory, c.io)),
         },
-        _ => i.step(blocks, c.observe(ws)).map(λ after => after.save(ws)),
+        _ => i.step(blocks, c.observe(plan)).map(λ after => after.save(plan)),
     }
 }
 
-fn slot_instrs(ws: List<Nat>, blocks: Blocks, xs: List<Instr>, c: SlotConfig) → Option<SlotConfig> {
-    match xs { Nil => Some(c), Cons(i, more) => slot_step(ws, blocks, i, c).and_then(λ after => slot_instrs(ws, blocks, more, after)) }
+fn slot_instrs(plan: SlotPlan, blocks: Blocks, xs: List<Instr>, c: SlotConfig) → Option<SlotConfig> {
+    match xs { Nil => Some(c), Cons(i, more) => slot_step(plan, blocks, i, c).and_then(λ after => slot_instrs(plan, blocks, more, after)) }
 }
 
-fn slot_bind(ws: List<Nat>, l: SlotLocals, ids: List<Typed>, xs: List<Value>) → Option<SlotLocals> {
-    bind_values(ids, xs, l.observe(ws)).map(λ after => after.save(ws))
+fn slot_bind(plan: SlotPlan, l: SlotLocals, ids: List<Typed>, xs: List<Value>) → Option<SlotLocals> {
+    bind_values(ids, xs, l.observe(plan)).map(λ after => after.save(plan))
 }
 
-fn slot_ops(ws: List<Nat>) → ScalarOps<SlotLocals, SlotConfig> {
-    ScalarOps(Locals::empty().save(ws), slot_bind(ws), λ l m io => SlotConfig(l, m, io),
-        λ c => c.locals, λ c => c.observe(ws), slot_instrs(ws),
-        λ call blocks c => call.run(blocks, c.observe(ws)).then(λ after => Done(after.save(ws))))
+fn slot_ops(plan: SlotPlan) → ScalarOps<SlotLocals, SlotConfig> {
+    ScalarOps(Locals::empty().save(plan), slot_bind(plan), λ l m io => SlotConfig(l, m, io),
+        λ c => c.locals, λ c => c.observe(plan), slot_instrs(plan),
+        λ call blocks c => call.run(blocks, c.observe(plan)).then(λ after => Done(after.save(plan))))
 }

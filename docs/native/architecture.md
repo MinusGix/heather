@@ -100,15 +100,21 @@ claims about their source.
   [resolves each routine](../../lib/native/bytes_level/bytes_level_resolve.hthr)
   before execution. Both `run` and `run_peak` use the same scalar layout.
   When the [width check](../../lib/native/bytes_level/bytes_level_widths.hthr)
-  passes, the frame stores one word per source id. Otherwise the routine
-  assigns [separate scalar slots](../../lib/native/bytes_level/bytes_level_slots.hthr)
-  for its distinct operand widths. Each assignment reads the old frame
-  before replacing any slots. References stay separate in both layouts.
-  - [Width coverage](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
-    includes branch bits, loop turns, division checks and word boundaries.
-    [Execution and depth equivalence](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
-    holds for every program, fuel, entry, argument list, heap and world,
-    including stuck and unfinished runs. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
+  passes, the frame stores one word per source id. A mixed routine
+  [assigns scalar slots per id](../../lib/native/bytes_level/bytes_level_slots.hthr).
+  Each assignment reads the old frame before replacing any slots.
+  References stay separate in both layouts.
+  - [Width analysis](../../lib/native/bytes_level/bytes_level_demands.hthr)
+    starts at word results, branch bits, loop turns, effectful operations
+    and partiality checks. It propagates each demanded width backwards
+    through the producers of that id. The optimizer uses the same analysis.
+    A dead result needs no slots. A dead division still checks the divisor.
+  - [Coverage](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
+    is checked against the body and results before using the table. An
+    incomplete proposal keeps the routine-wide scalar layout.
+    [`Program::specialized_same`](../../lib/native/bytes_level/bytes_level_resolve_sound.hthr)
+    proves equal answers and peak depths to that layout for every program,
+    fuel, entry, argument list, heap and world. The [reference evaluator](../../lib/native/bytes_level/bytes_level_views.hthr)
     supplies the specification for `run_eq_views` and `peak_eq_views`.
   - [Runtime certificates](../../crates/cli/src/native/verified/shared.rs)
     prove each translated routine's widths separately. `width_cons` joins

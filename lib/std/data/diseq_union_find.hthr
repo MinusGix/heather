@@ -1,0 +1,629 @@
+// Backtrackable equality and disequality assertions. Each root owns a
+// list of constraints incident to its class. Store the original endpoints
+// at both ends, so merging classes needs no updates to their neighbours.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import union_find;
+import trail_array;
+import backtrack_union_find;
+import annotated_union_find;
+
+// J labels equalities and D labels disequalities. Neither needs equality
+// testing. A certificate stands alone after its branch has been discarded.
+record UfConflict<J, D> {
+    apart: UfEdge<D>,
+    path: List<UfStep<J>>,
+}
+
+fn UfConflict::Valid<J, D>(self c: UfConflict<J, D>, eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type) → Type {
+    neqs(c.apart) ∧ UfChain(eqs, c.path, c.apart.a, c.apart.b)
+}
+
+theorem UfConflict::refutes<J, D, A>(self c: UfConflict<J, D>, eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type,
+    valid: c.Valid(eqs, neqs), den: Nat → A,
+    equal: (e: UfEdge<J>) → eqs(e) → den(e.a) = den(e.b),
+    different: (d: UfEdge<D>) → neqs(d) → den(d.a) ≠ den(d.b)): False {
+    different(c.apart, valid.left, uf_chain_sound(eqs, den, equal, c.path, c.apart.a, c.apart.b, valid.right))
+}
+
+fn with_edge<L>(old: UfEdge<L> → Type, added: UfEdge<L>, e: UfEdge<L>) → Type {
+    e = added ∨ old(e)
+}
+
+// Build the certificate without performing the rejected union. The two
+// paths are threaded onto a suffix to avoid copying lists of proof steps.
+fn BacktrackUnionFind::prepend_path<J>(self f: BacktrackUnionFind<J>, x, y: Nat, rest: List<UfStep<J>>)
+    → List<UfStep<J>> {
+    f.current().proof(x).path(x, y, rest)
+}
+
+theorem BacktrackUnionFind::prepend_chain<J>(self f: BacktrackUnionFind<J>, eqs: UfEdge<J> → Type,
+    ok: f.current().Accepts(eqs), x, y, z: Nat, eq: f.Equiv(x, y), rest: List<UfStep<J>>,
+    chain: UfChain(eqs, rest, y, z)):
+    UfChain(eqs, f.prepend_path(x, y, rest), x, z) {
+    let v = f.valid().live;
+    f.current().proof(x).path_chain(eqs, v.good(x, eq.left), ok(x, eq.left), x, y, z,
+        v.contains(x, x, eq.left, eq.left).mpr(refl),
+        v.contains(x, y, eq.left, eq.right.left).mpr(sym(eq.right.right)), rest, chain)
+}
+
+fn crosses<J, D>(f: BacktrackUnionFind<J>, d: UfEdge<D>, s: UfStep<J>) → Bool {
+    f.connected(d.a, s.src()) && f.connected(d.b, s.dst())
+}
+
+fn bridge_conflict<J, D>(f: BacktrackUnionFind<J>, d: UfEdge<D>, s: UfStep<J>) → UfConflict<J, D> {
+    UfConflict(d, f.prepend_path(d.a, s.src(), Cons(s, f.prepend_path(s.dst(), d.b, Nil))))
+}
+
+theorem crosses_iff<J, D>(f: BacktrackUnionFind<J>, d: UfEdge<D>, s: UfStep<J>):
+    crosses(f, d, s) = True ↔ f.Equiv(d.a, s.src()) ∧ f.Equiv(d.b, s.dst()) {
+    reflects_true_iff(reflects_and(f.connected_reflects(d.a, s.src()), f.connected_reflects(d.b, s.dst())))
+}
+
+theorem bridge_chain<J, D>(f: BacktrackUnionFind<J>, eqs: UfEdge<J> → Type, ok: f.current().Accepts(eqs),
+    d: UfEdge<D>, s: UfStep<J>, hit: crosses(f, d, s) = True):
+    UfChain(λ e => with_edge(eqs, s.edge, e), bridge_conflict(f, d, s).path, d.a, d.b) {
+    let both = crosses_iff(f, d, s).mp(hit);
+    let allow: (UfEdge<J> → Type) = λ e => with_edge(eqs, s.edge, e);
+    let prior: f.current().Accepts(allow) = λ x hx e m => Inr(ok(x, hx, e, m));
+    let tail = f.prepend_chain(allow, prior, s.dst(), d.b, d.b,
+        UnionFind::equiv_sym(f.as_union_find(), d.b, s.dst(), both.right), Nil, refl);
+    f.prepend_chain(allow, prior, d.a, s.src(), d.b, both.left,
+        Cons(s, f.prepend_path(s.dst(), d.b, Nil)), And(refl, And(Inl(refl), tail)))
+}
+
+fn find_clash<J, D>(f: BacktrackUnionFind<J>, e: UfEdge<J>, ds: List<UfEdge<D>>) → Option<UfConflict<J, D>> {
+    match ds {
+        Nil => None,
+        Cons(d, rest) =>
+            if crosses(f, d, UfStep(e, True)) { Some(bridge_conflict(f, d, UfStep(e, True))) }
+            else { if crosses(f, d, UfStep(e, False)) { Some(bridge_conflict(f, d, UfStep(e, False))) }
+                else { find_clash(f, e, rest) } },
+    }
+}
+
+// A miss rules out both orientations for every constraint in this row.
+fn ClearRow<J, D>(f: BacktrackUnionFind<J>, e: UfEdge<J>, ds: List<UfEdge<D>>) → Type {
+    (d: UfEdge<D>) → Mem(d, ds) → (dir: Bool) → ¬(crosses(f, d, UfStep(e, dir)) = True)
+}
+
+fn ClashSpec<J, D>(f: BacktrackUnionFind<J>, e: UfEdge<J>, ds: List<UfEdge<D>>,
+    eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type, out: Option<UfConflict<J, D>>) → Type {
+    match out {
+        None => ClearRow(f, e, ds),
+        Some(c) => c.Valid(λ z => with_edge(eqs, e, z), neqs),
+    }
+}
+
+theorem find_clash_spec<J, D>(f: BacktrackUnionFind<J>, e: UfEdge<J>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: f.current().Accepts(eqs), ds: List<UfEdge<D>>):
+    ((d: UfEdge<D>) → Mem(d, ds) → neqs(d)) → ClashSpec(f, e, ds, eqs, neqs, find_clash(f, e, ds)) {
+    match ds {
+        Nil => λ _ d m => false_elim(m),
+        Cons(d, rest) => λ known_ds => {
+            let forward = UfStep<J>(e, True);
+            let backward = UfStep<J>(e, False);
+            let goal: ClashSpec(f, e, Cons(d, rest), eqs, neqs,
+                if crosses(f, d, forward) { Some(bridge_conflict(f, d, forward)) }
+                else { if crosses(f, d, backward) { Some(bridge_conflict(f, d, backward)) }
+                    else { find_clash(f, e, rest) } }) =
+                match h: crosses(f, d, forward) {
+                    True => And(known_ds(d, Inl(refl)), bridge_chain(f, eqs, ok, d, forward, h)),
+                    False => match k: crosses(f, d, backward) {
+                        True => And(known_ds(d, Inl(refl)), bridge_chain(f, eqs, ok, d, backward, k)),
+                        False => {
+                            let miss: ((dir: Bool) → ¬(crosses(f, d, UfStep(e, dir)) = True)) =
+                                λ dir => match dir {
+                                    True => λ hit => absurd(trans(sym(h), hit)),
+                                    False => λ hit => absurd(trans(sym(k), hit)),
+                                };
+                            let lift: ((o: Option<UfConflict<J, D>>) → ClashSpec(f, e, rest, eqs, neqs, o)
+                                → ClashSpec(f, e, Cons(d, rest), eqs, neqs, o)) = λ o => match o {
+                                Some(_) => λ v => v,
+                                None => λ clear z m => match m {
+                                    Inl(eq) => { rewrite eq; miss },
+                                    Inr(t) => clear(z, t),
+                                },
+                            };
+                            lift(find_clash(f, e, rest), find_clash_spec(f, e, eqs, neqs, ok, rest,
+                                λ z m => known_ds(z, Inr(m))))
+                        },
+                    },
+                };
+            goal
+        },
+    }
+}
+
+record DiseqUnionFind<J, D> { index: AnnotatedUnionFind<J, List<UfEdge<D>>> }
+
+fn DiseqUnionFind::new<J, D>(n: Nat) → DiseqUnionFind<J, D> {
+    DiseqUnionFind(AnnotatedUnionFind::from_list(List::replicate(Nil<UfEdge<D>>, n)))
+}
+
+fn DiseqUnionFind::forest<J, D>(self u: DiseqUnionFind<J, D>) → BacktrackUnionFind<J> { u.index.forest }
+fn DiseqUnionFind::len<J, D>(self u: DiseqUnionFind<J, D>) → Nat { u.index.len() }
+fn DiseqUnionFind::depth<J, D>(self u: DiseqUnionFind<J, D>) → Nat { u.index.depth() }
+
+fn DiseqUnionFind::push<J, D>(self u: DiseqUnionFind<J, D>) → Pair<DiseqUnionFind<J, D>, Nat> {
+    let p = u.index.push(Nil);
+    Pair(DiseqUnionFind(p.fst), p.snd)
+}
+
+fn DiseqUnionFind::checkpoint<J, D>(self u: DiseqUnionFind<J, D>) → DiseqUnionFind<J, D> {
+    DiseqUnionFind(u.index.checkpoint())
+}
+
+fn DiseqUnionFind::rollback<J, D>(self u: DiseqUnionFind<J, D>) → DiseqUnionFind<J, D> {
+    DiseqUnionFind(u.index.rollback())
+}
+
+fn DiseqUnionFind::commit<J, D>(self u: DiseqUnionFind<J, D>) → DiseqUnionFind<J, D> {
+    DiseqUnionFind(u.index.commit())
+}
+
+fn DiseqUnionFind::row<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥) → List<UfEdge<D>> {
+    u.index.value(x, hx := hx)
+}
+
+fn DiseqUnionFind::watch<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥, d: UfEdge<D>)
+    → DiseqUnionFind<J, D> {
+    DiseqUnionFind(u.index.set_value(x, Cons(d, u.row(x, hx)), hx := hx))
+}
+
+record DiseqUpdate<J, D> {
+    state: DiseqUnionFind<J, D>,
+    conflict: Option<UfConflict<J, D>>,
+}
+
+fn DiseqUnionFind::try_apart<J, D>(self u: DiseqUnionFind<J, D>, a, b: Nat, r: D,
+    ha: ∥a < u.len()∥ := known, hb: ∥b < u.len()∥ := known) → DiseqUpdate<J, D> {
+    let d = UfEdge<D>(a, b, r);
+    if u.forest().connected(a, b) {
+        DiseqUpdate(u, Some(UfConflict(d, u.forest().prepend_path(a, b, Nil))))
+    } else {
+        DiseqUpdate(u.watch(a, ha, d).watch(b, hb, d), None)
+    }
+}
+
+fn DiseqUnionFind::join<J, D>(self u: DiseqUnionFind<J, D>, e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥) → DiseqUnionFind<J, D> {
+    let rows = u.row(e.a, ha) ++ u.row(e.b, hb);
+    DiseqUnionFind(u.index.link_value(e.a, e.b, e.reason, rows, ha, hb))
+}
+
+fn DiseqUnionFind::finish_union<J, D>(self u: DiseqUnionFind<J, D>, e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥, hit: Option<UfConflict<J, D>>) → DiseqUpdate<J, D> {
+    match hit {
+        None => DiseqUpdate(u.join(e, ha, hb), None),
+        Some(c) => DiseqUpdate(u, Some(c)),
+    }
+}
+
+fn DiseqUnionFind::try_union<J, D>(self u: DiseqUnionFind<J, D>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥ := known, hb: ∥b < u.len()∥ := known) → DiseqUpdate<J, D> {
+    let e = UfEdge<J>(a, b, r);
+    if u.forest().connected(a, b) { DiseqUpdate(u, None) }
+    else { u.finish_union(e, ha, hb, find_clash(u.forest(), e, u.row(a, ha))) }
+}
+
+// The predicates describe the client's active assertions. They are proof
+// parameters only. In particular there is no second global list to scan.
+record Watched<J, D>(u: DiseqUnionFind<J, D>, d: UfEdge<D>) {
+    left: d.a < u.len(),
+    right: d.b < u.len(),
+    separate: ¬u.forest().Equiv(d.a, d.b),
+    at_left: Mem(d, u.row(d.a, squash(left))),
+    at_right: Mem(d, u.row(d.b, squash(right))),
+}
+
+record DiseqTracks<J, D>(u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type) {
+    reasons: u.forest().current().Accepts(eqs),
+    equalities: (e: UfEdge<J>) → eqs(e) → u.forest().Equiv(e.a, e.b),
+    sound: (x: Nat) → (hx: ∥x < u.len()∥) → (d: UfEdge<D>) → Mem(d, u.row(x, hx)) → neqs(d),
+    covers: (d: UfEdge<D>) → neqs(d) → Watched<J, D>(u, d),
+}
+
+// On success the new assertions are tracked and all disequalities hold.
+// A failure returns the exact input state and a contradiction using only
+// the previous assertions and the attempted one.
+fn DiseqUpdate::Spec<J, D>(self out: DiseqUpdate<J, D>, u: DiseqUnionFind<J, D>,
+    eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type) → Type {
+    match out.conflict {
+        None => DiseqTracks<J, D>(out.state, eqs, neqs),
+        Some(c) => out.state = u ∧ c.Valid(eqs, neqs),
+    }
+}
+
+theorem DiseqUnionFind::new_len<J, D>(n: Nat): DiseqUnionFind::new<J, D>(n).len() = n {
+    List::len_replicate(Nil<UfEdge<D>>, n)
+}
+
+theorem DiseqUnionFind::new_tracks<J, D>(n: Nat):
+    DiseqTracks<J, D>(DiseqUnionFind::new(n), λ _ => False, λ _ => False) {
+    let u = DiseqUnionFind::new<J, D>(n);
+    let xs = List::replicate(Nil<UfEdge<D>>, n);
+    DiseqTracks(
+        equalities := λ _ bad => false_elim(bad),
+        reasons := BacktrackUnionFind::new_accepts<J>(xs.len(), λ _ => False),
+        sound := λ x hx d m => {
+            let lt: (x < n) = { rewrite sym(DiseqUnionFind::new_len<J, D>(n)); hx.recover() };
+            let row = Option::some_inj(u.row(x, hx), Nil,
+                trans(AnnotatedUnionFind::read_from_list<J, List<UfEdge<D>>>(xs, x, hx),
+                    List::nth_replicate(Nil<UfEdge<D>>, n, x, lt)));
+            rewrite(row, in := m)
+        },
+        covers := λ _ bad => false_elim(bad),
+    )
+}
+
+theorem DiseqUnionFind::watch_here<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥, d: UfEdge<D>):
+    Mem(d, u.watch(x, hx, d).row(x, hx)) {
+    let eq: (u.watch(x, hx, d).row(x, hx) = Cons(d, u.row(x, hx))) =
+        u.index.set_value_same(x, Cons(d, u.row(x, hx)), hx);
+    rewrite eq;
+    Inl(refl)
+}
+
+theorem DiseqUnionFind::watch_row<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥, d: UfEdge<D>,
+    y: Nat, hy: ∥y < u.len()∥):
+    u.watch(x, hx, d).row(y, hy) = Cons(d, u.row(y, hy)) ∨ u.watch(x, hx, d).row(y, hy) = u.row(y, hy) {
+    let v = Cons(d, u.row(x, hx));
+    let w = u.watch(x, hx, d);
+    let dec = u.forest().connected_reflects(y, x);
+    match h: u.forest().connected(y, x) {
+        False => Inr(u.index.set_value_other(x, v, hx, y, hy, dec.right(h))),
+        True => {
+            let eq = dec.left(h);
+            Inl(trans(w.index.value_equiv(y, x, hy, hx, eq), trans(u.index.set_value_same(x, v, hx),
+                cong(sym(u.index.value_equiv(y, x, hy, hx, eq))))))
+        },
+    }
+}
+
+theorem DiseqUnionFind::watch_keeps<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥,
+    d: UfEdge<D>, y: Nat, hy: ∥y < u.len()∥, z: UfEdge<D>, m: Mem(z, u.row(y, hy))):
+    Mem(z, u.watch(x, hx, d).row(y, hy)) {
+    match u.watch_row(x, hx, d, y, hy) {
+        Inl(eq) => { rewrite eq; Inr(m) },
+        Inr(eq) => { rewrite eq; m },
+    }
+}
+
+theorem DiseqUnionFind::watch_sound<J, D>(self u: DiseqUnionFind<J, D>, x: Nat, hx: ∥x < u.len()∥,
+    d: UfEdge<D>, y: Nat, hy: ∥y < u.len()∥, z: UfEdge<D>, m: Mem(z, u.watch(x, hx, d).row(y, hy))):
+    z = d ∨ Mem(z, u.row(y, hy)) {
+    match u.watch_row(x, hx, d, y, hy) {
+        Inl(eq) => rewrite(eq, in := m),
+        Inr(eq) => Inr(rewrite(eq, in := m)),
+    }
+}
+
+theorem DiseqUnionFind::watch_both<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs), d: UfEdge<D>,
+    ha: ∥d.a < u.len()∥, hb: ∥d.b < u.len()∥, ne: ¬u.forest().Equiv(d.a, d.b)):
+    DiseqTracks<J, D>(u.watch(d.a, ha, d).watch(d.b, hb, d), eqs, λ z => with_edge(neqs, d, z)) {
+    let w = u.watch(d.a, ha, d);
+    let v = w.watch(d.b, hb, d);
+    let keeps: ((x: Nat) → (hx: ∥x < u.len()∥) → (z: UfEdge<D>) →
+        Mem(z, u.row(x, hx)) → Mem(z, v.row(x, hx))) = λ x hx z m =>
+        w.watch_keeps(d.b, hb, d, x, hx, z, u.watch_keeps(d.a, ha, d, x, hx, z, m));
+    DiseqTracks(
+        reasons := ok.reasons, equalities := ok.equalities,
+        sound := λ x hx z m => match w.watch_sound(d.b, hb, d, x, hx, z, m) {
+            Inl(eq) => Inl(eq),
+            Inr(prev) => match u.watch_sound(d.a, ha, d, x, hx, z, prev) {
+                Inl(eq) => Inl(eq),
+                Inr(old) => Inr(ok.sound(x, hx, z, old)),
+            },
+        },
+        covers := λ z member => match member {
+            Inl(eq) => {
+                rewrite eq;
+                Watched(ha.recover(), hb.recover(), ne,
+                    w.watch_keeps(d.b, hb, d, d.a, ha, d, u.watch_here(d.a, ha, d)),
+                    w.watch_here(d.b, hb, d))
+            },
+            Inr(old) => {
+                let p = ok.covers(z, old);
+                Watched(p.left, p.right, p.separate,
+                    keeps(z.a, squash(p.left), z, p.at_left), keeps(z.b, squash(p.right), z, p.at_right))
+            },
+        },
+    )
+}
+
+theorem DiseqUnionFind::try_apart_spec<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs), a, b: Nat, r: D,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.try_apart(a, b, r, ha := ha, hb := hb).Spec(u, eqs, λ z => with_edge(neqs, UfEdge(a, b, r), z)) {
+    let d = UfEdge<D>(a, b, r);
+    let f = u.forest();
+    match h: f.connected(a, b) {
+        True => And(refl, And(Inl(refl),
+            f.prepend_chain(eqs, ok.reasons, a, b, b, f.connected_reflects(a, b).left(h), Nil, refl))),
+        False => u.watch_both(eqs, neqs, ok, d, ha, hb, f.connected_reflects(a, b).right(h)),
+    }
+}
+
+// Every watched disequality survives a permitted link. If the two
+// endpoints would meet, exact union closure puts a copy in the row we
+// checked, in one of the two orientations ruled out by ClearRow.
+theorem DiseqUnionFind::still_separate<J, D>(self u: DiseqUnionFind<J, D>, e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥, clear: ClearRow(u.forest(), e, u.row(e.a, ha)),
+    d: UfEdge<D>, p: Watched<J, D>(u, d)): ¬u.join(e, ha, hb).forest().Equiv(d.a, d.b) {
+    λ eq => match u.forest().union_equiv_iff(e.a, e.b, e.reason, ha, hb, d.a, d.b).mp(eq) {
+        Inl(old) => p.separate(old),
+        Inr(link) => match link {
+            Inl(lr) => {
+                let row: (u.row(d.a, squash(p.left)) = u.row(e.a, ha)) =
+                    u.index.value_equiv(d.a, e.a, squash(p.left), ha, lr.left);
+                clear(d, rewrite(row, in := p.at_left), True, crosses_iff(u.forest(), d, UfStep(e, True)).mpr(lr))
+            },
+            Inr(rl) => {
+                let row: (u.row(d.b, squash(p.right)) = u.row(e.a, ha)) =
+                    u.index.value_equiv(d.b, e.a, squash(p.right), ha, rl.right);
+                clear(d, rewrite(row, in := p.at_right), False, crosses_iff(u.forest(), d, UfStep(e, False)).mpr(rl))
+            },
+        },
+    }
+}
+
+// For each element, identify its new row and the source of its old row.
+// This also covers the case where rank selects the right representative.
+theorem DiseqUnionFind::join_row<J, D>(self u: DiseqUnionFind<J, D>, e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥, x: Nat, hx: ∥x < u.len()∥):
+    u.join(e, ha, hb).row(x, hx) = u.row(x, hx)
+    ∨ (u.join(e, ha, hb).row(x, hx) = u.row(e.a, ha) ++ u.row(e.b, hb)
+        ∧ (u.row(x, hx) = u.row(e.a, ha) ∨ u.row(x, hx) = u.row(e.b, hb))) {
+    let f = u.forest();
+    let rows = u.row(e.a, ha) ++ u.row(e.b, hb);
+    let closure = f.union_equiv_iff(e.a, e.b, e.reason, ha, hb, x, e.a);
+    let merged = u.index.link_joined(e.a, e.b, e.reason, rows, ha, hb, x, hx);
+    match l: f.connected(x, e.a) {
+        True => {
+            let eq = f.connected_reflects(x, e.a).left(l);
+            Inr(And(merged(closure.mpr(Inl(eq))), Inl(u.index.value_equiv(x, e.a, hx, ha, eq))))
+        },
+        False => match r: f.connected(x, e.b) {
+            True => {
+                let eq = f.connected_reflects(x, e.b).left(r);
+                let same = UnionFind::equiv_refl(f.as_union_find(), e.a, ha.recover());
+                Inr(And(merged(closure.mpr(Inr(Inr(And(eq, same))))), Inr(u.index.value_equiv(x, e.b, hx, hb, eq))))
+            },
+            False => Inl(u.index.link_other(e.a, e.b, e.reason, rows, ha, hb, x, hx,
+                f.connected_reflects(x, e.a).right(l), f.connected_reflects(x, e.b).right(r))),
+        },
+    }
+}
+
+theorem DiseqUnionFind::join_keeps<J, D>(self u: DiseqUnionFind<J, D>, e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥, x: Nat, hx: ∥x < u.len()∥,
+    d: UfEdge<D>, m: Mem(d, u.row(x, hx))): Mem(d, u.join(e, ha, hb).row(x, hx)) {
+    match u.join_row(e, ha, hb, x, hx) {
+        Inl(old) => { rewrite old; m },
+        Inr(rows) => {
+            rewrite rows.left;
+            u.row(e.a, ha).mem_append_iff(u.row(e.b, hb), d).mpr(match rows.right {
+                Inl(l) => Inl(rewrite(l, in := m)),
+                Inr(r) => Inr(rewrite(r, in := m)),
+            })
+        },
+    }
+}
+
+theorem DiseqUnionFind::join_tracks<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs), e: UfEdge<J>,
+    ha: ∥e.a < u.len()∥, hb: ∥e.b < u.len()∥, clear: ClearRow(u.forest(), e, u.row(e.a, ha))):
+    DiseqTracks<J, D>(u.join(e, ha, hb), λ z => with_edge(eqs, e, z), neqs) {
+    DiseqTracks(
+        reasons := u.forest().union_accepts(e.a, e.b, e.reason, ha, hb, λ z => with_edge(eqs, e, z),
+            λ x hx z m => Inr(ok.reasons(x, hx, z, m)), Inl(refl)),
+        equalities := λ z member => match member {
+            Inl(eq) => { rewrite eq; u.forest().union_equiv_same(e.a, e.b, e.reason, ha, hb) },
+            Inr(old) => u.forest().union_equiv_iff(e.a, e.b, e.reason, ha, hb, z.a, z.b).mpr(Inl(ok.equalities(z, old))),
+        },
+        sound := λ x hx d m => match u.join_row(e, ha, hb, x, hx) {
+            Inl(old) => ok.sound(x, hx, d, rewrite(old, in := m)),
+            Inr(rows) => match u.row(e.a, ha).mem_append(u.row(e.b, hb), d, rewrite(rows.left, in := m)) {
+                Inl(l) => ok.sound(e.a, ha, d, l),
+                Inr(r) => ok.sound(e.b, hb, d, r),
+            },
+        },
+        covers := λ d member => {
+            let p = ok.covers(d, member);
+            Watched(p.left, p.right, u.still_separate(e, ha, hb, clear, d, p),
+                u.join_keeps(e, ha, hb, d.a, squash(p.left), d, p.at_left),
+                u.join_keeps(e, ha, hb, d.b, squash(p.right), d, p.at_right))
+        },
+    )
+}
+
+theorem DiseqUnionFind::try_union_spec<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs), a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.try_union(a, b, r, ha := ha, hb := hb).Spec(u, λ z => with_edge(eqs, UfEdge(a, b, r), z), neqs) {
+    let e = UfEdge<J>(a, b, r);
+    let f = u.forest();
+    let allowed: (UfEdge<J> → Type) = λ z => with_edge(eqs, e, z);
+    let finish: ((hit: Option<UfConflict<J, D>>) → ClashSpec(f, e, u.row(a, ha), eqs, neqs, hit)
+        → u.finish_union(e, ha, hb, hit).Spec(u, allowed, neqs)) = λ hit => match hit {
+        Some(_) => λ cert => And(refl, cert),
+        None => λ clear => u.join_tracks(eqs, neqs, ok, e, ha, hb, clear),
+    };
+    match h: f.connected(a, b) {
+        True => DiseqTracks(
+            equalities := λ z member => match member {
+                Inl(eq) => { rewrite eq; f.connected_reflects(a, b).left(h) },
+                Inr(old) => ok.equalities(z, old),
+            },
+            reasons := λ x hx z m => Inr(ok.reasons(x, hx, z, m)),
+            sound := ok.sound, covers := ok.covers,
+        ),
+        False => finish(find_clash(f, e, u.row(a, ha)),
+            find_clash_spec(f, e, eqs, neqs, ok.reasons, u.row(a, ha), ok.sound(a, ha))),
+    }
+}
+
+theorem DiseqUnionFind::checkpoint_tracks<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs)):
+    DiseqTracks<J, D>(u.checkpoint(), eqs, neqs) {
+    DiseqTracks(
+        reasons := ok.reasons, equalities := ok.equalities, sound := ok.sound,
+        covers := λ d m => {
+            let p = ok.covers(d, m);
+            Watched(p.left, p.right, p.separate, p.at_left, p.at_right)
+        },
+    )
+}
+
+theorem DiseqUnionFind::push_tracks<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs)):
+    DiseqTracks<J, D>(u.push().fst, eqs, neqs) {
+    let w = u.push().fst;
+    let size: (w.len() = u.len() + 1) = refl;
+    let lift: ((x: Nat) → x < u.len() → x < w.len()) = λ x h => { omega };
+    let prior: ((x: Nat) → (hx: x < u.len()) → w.row(x, squash(lift(x, hx))) = u.row(x, squash(hx))) =
+        λ x hx => u.index.push_old(Nil, x, squash(hx), squash(lift(x, hx)));
+    DiseqTracks(
+        reasons := u.forest().push_accepts(eqs, ok.reasons),
+        equalities := λ e m => {
+            let eq = ok.equalities(e, m);
+            u.forest().push_equiv_old(e.a, e.b, eq.left, eq.right.left).mpr(eq)
+        },
+        sound := λ x hx d m => {
+            let bound: (x < w.len()) = hx.recover();
+            match (x + 1).le_dec(u.len()) {
+                Inl(lt) => ok.sound(x, squash(lt), d, rewrite(prior(x, lt), in := m)),
+                Inr(no) => {
+                    let last: (x = u.len()) = { omega };
+                    let fresh: ((h: ∥u.len() < w.len()∥) → w.row(u.len(), h) = Nil) =
+                        λ h => u.index.push_fresh(Nil, h);
+                    let empty = rewrite(sym(last), in := fresh)(hx);
+                    false_elim(rewrite(empty, in := m))
+                },
+            }
+        },
+        covers := λ d m => {
+            let p = ok.covers(d, m);
+            Watched(lift(d.a, p.left), lift(d.b, p.right),
+                λ eq => p.separate(u.forest().push_equiv_old(d.a, d.b, p.left, p.right).mp(eq)),
+                { rewrite prior(d.a, p.left); p.at_left },
+                { rewrite prior(d.b, p.right); p.at_right })
+        },
+    )
+}
+
+theorem DiseqUnionFind::commit_tracks<J, D>(self u: DiseqUnionFind<J, D>, eqs: UfEdge<J> → Type,
+    neqs: UfEdge<D> → Type, ok: DiseqTracks<J, D>(u, eqs, neqs)):
+    DiseqTracks<J, D>(u.commit(), eqs, neqs) {
+    let w = u.commit();
+    let live: (w.forest().current() = u.forest().current()) = u.forest().current_commit();
+    let same: ((x, y: Nat) → (w.forest().Equiv(x, y) ↔ u.forest().Equiv(x, y))) = λ x y => {
+        let root: ((i: Nat) → w.forest().current().root(i) = u.forest().current().root(i)) =
+            λ i => cong(live);
+        Iff(
+            mp := λ p => And(p.left, And(p.right.left, trans(sym(root(x)), trans(p.right.right, root(y))))),
+            mpr := λ p => And(p.left, And(p.right.left, trans(root(x), trans(p.right.right, sym(root(y)))))),
+        )
+    };
+    let row: ((x: Nat) → (hx: ∥x < u.len()∥) → w.row(x, hx) = u.row(x, hx)) = λ x hx =>
+        Option::some_inj(w.row(x, hx), u.row(x, hx), trans(w.index.read(x, hx),
+            trans(cong_fn(λ s => u.index.values.commit().get(s.root(x)), live),
+                trans(u.index.values.get_commit(u.forest().current().root(x)), sym(u.index.read(x, hx))))));
+    DiseqTracks(
+        reasons := { rewrite live; ok.reasons },
+        equalities := λ e m => same(e.a, e.b).mpr(ok.equalities(e, m)),
+        sound := λ x hx d m => ok.sound(x, hx, d, rewrite(row(x, hx), in := m)),
+        covers := λ d m => {
+            let p = ok.covers(d, m);
+            Watched(p.left, p.right, λ eq => p.separate(same(d.a, d.b).mp(eq)),
+                { rewrite row(d.a, squash(p.left)); p.at_left },
+                { rewrite row(d.b, squash(p.right)); p.at_right })
+        },
+    )
+}
+
+// In a live frame, rolling back after any update gives exactly the
+// state obtained by rolling back before it. Compose these equalities to
+// recover the earlier Tracks proof, including its old assertion predicates.
+theorem DiseqUnionFind::rollback_checkpoint<J, D>(self u: DiseqUnionFind<J, D>):
+    u.checkpoint().rollback() = u {
+    cong_fn(λ a => DiseqUnionFind(a), u.index.rollback_checkpoint())
+}
+
+theorem DiseqUnionFind::rollback_push<J, D>(self u: DiseqUnionFind<J, D>, pos: 0 < u.depth()):
+    u.push().fst.rollback() = u.rollback() {
+    cong(u.index.rollback_push(Nil, pos))
+}
+
+theorem DiseqUnionFind::rollback_commit<J, D>(self u: DiseqUnionFind<J, D>, ge: 2 <= u.depth()):
+    u.commit().rollback() = u.rollback().rollback() {
+    cong(u.index.rollback_commit(ge))
+}
+
+theorem DiseqUnionFind::rollback_watch<J, D>(self u: DiseqUnionFind<J, D>, x: Nat,
+    hx: ∥x < u.len()∥, d: UfEdge<D>, pos: 0 < u.depth()): u.watch(x, hx, d).rollback() = u.rollback() {
+    cong(u.index.rollback_set_value(x, Cons(d, u.row(x, hx)), hx, pos))
+}
+
+theorem DiseqUnionFind::rollback_apart<J, D>(self u: DiseqUnionFind<J, D>, a, b: Nat, r: D,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, pos: 0 < u.depth()):
+    u.try_apart(a, b, r, ha := ha, hb := hb).state.rollback() = u.rollback() {
+    let d = UfEdge<D>(a, b, r);
+    let w = u.watch(a, ha, d);
+    let answer: (Bool → DiseqUpdate<J, D>) = λ same =>
+        if same { DiseqUpdate(u, Some(UfConflict(d, u.forest().prepend_path(a, b, Nil)))) }
+        else { DiseqUpdate(w.watch(b, hb, d), None) };
+    let goal: (answer(u.forest().connected(a, b)).state.rollback() = u.rollback()) =
+        match u.forest().connected(a, b) {
+            True => refl,
+            False => trans(w.rollback_watch(b, hb, d, pos), u.rollback_watch(a, ha, d, pos)),
+        };
+    goal
+}
+
+theorem DiseqUnionFind::rollback_union<J, D>(self u: DiseqUnionFind<J, D>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, pos: 0 < u.depth()):
+    u.try_union(a, b, r, ha := ha, hb := hb).state.rollback() = u.rollback() {
+    let e = UfEdge<J>(a, b, r);
+    let undo: ((hit: Option<UfConflict<J, D>>) →
+        u.finish_union(e, ha, hb, hit).state.rollback() = u.rollback()) = λ hit => match hit {
+        Some(_) => refl,
+        None => {
+            let rows = u.row(a, ha) ++ u.row(b, hb);
+            let w = u.join(e, ha, hb);
+            let eq = AnnotatedUnionFind::ext(w.index.rollback(), u.index.rollback(),
+                u.forest().rollback_union(a, b, r, ha, hb, pos),
+                u.index.values.rollback_set(w.forest().current().root(a), rows, { rewrite u.index.aligned().depth; pos }));
+            cong(eq)
+        },
+    };
+    let next = find_clash(u.forest(), e, u.row(a, ha));
+    let answer: (Bool → DiseqUpdate<J, D>) = λ same =>
+        if same { DiseqUpdate(u, None) } else { u.finish_union(e, ha, hb, next) };
+    let goal: (answer(u.forest().connected(a, b)).state.rollback() = u.rollback()) =
+        match u.forest().connected(a, b) { True => refl, False => undo(next) };
+    goal
+}
+
+theorem DiseqUpdate::rejected<J, D>(self out: DiseqUpdate<J, D>, u: DiseqUnionFind<J, D>,
+    eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type, spec: out.Spec(u, eqs, neqs),
+    c: UfConflict<J, D>, hit: out.conflict = Some(c)):
+    out.state = u ∧ c.Valid(eqs, neqs) {
+    let check: (Option<UfConflict<J, D>> → Type) = λ o => DiseqUpdate(out.state, o).Spec(u, eqs, neqs);
+    let before: check(out.conflict) = spec;
+    rewrite(hit, in := before)
+}
+
+theorem DiseqUpdate::accepted<J, D>(self out: DiseqUpdate<J, D>, u: DiseqUnionFind<J, D>,
+    eqs: UfEdge<J> → Type, neqs: UfEdge<D> → Type, spec: out.Spec(u, eqs, neqs),
+    pass: out.conflict = None): DiseqTracks<J, D>(out.state, eqs, neqs) {
+    let check: (Option<UfConflict<J, D>> → Type) = λ o => DiseqUpdate(out.state, o).Spec(u, eqs, neqs);
+    let before: check(out.conflict) = spec;
+    rewrite(pass, in := before)
+}

@@ -1,0 +1,228 @@
+// The indices read by extraction. A parent row need only cover all uses,
+// so repeated children and duplicate entries are harmless.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import egraph;
+import egraph_optimal;
+import egraph_extract_witness;
+import egraph_extract_wave;
+
+fn Below(ids: List<Nat>, n: Nat) → Type { (k: Nat) → Mem(k, ids) → k < n }
+
+theorem below_of_live(ids: List<Nat>, n: Nat, h: ids.all_bit(λ i => (i + 1).leb(n)) = True): Below(ids, n) {
+    λ k m => (k + 1).le_of_leb(n, ids.all_bit_true_iff(λ i => (i + 1).leb(n)).mp(h, k, m))
+}
+
+record ParentRows(t: Array<List<Nat>>, n: Nat) {
+    size: t.len() = n,
+    full: (c: Nat) → c < n → ∃ row: List<Nat>, t.nth(c) = Some(row),
+}
+
+record EIndex<Op, J>(g: EGraph<Op, J>) {
+    size: g.cls.len() = g.size(),
+    inside: (i: Nat) → i < g.size() → g.cls.nth(i) = Some(g.find(i)) ∧ g.find(i) < g.size(),
+    outside: (i: Nat) → g.size() <= i → g.cls.nth(i) = None,
+    canonical: g.Canonical(),
+    nodes: (i: Nat) → (n: ENode<Op>) → g.node(i) = Some(n) → i < g.size() ∧ Below(n.kids, g.size()),
+    rows: ParentRows(g.parents, g.size()),
+    parents: g.HasParents(),
+}
+
+theorem EGraph::empty_index<Op, J>(): EIndex<Op, J>(EGraph::empty()) {
+    let id: ((i: Nat) → EGraph::empty<Op, J>().find(i) = i) =
+        λ i => cong(Array::nth_empty<Nat>(i));
+    EIndex(refl, λ _ h => false_elim(h), λ i _ => Array::nth_empty(i),
+        λ i => id(EGraph::empty<Op, J>().find(i)),
+        λ i _ bad => absurd(trans(sym(Array::nth_empty<ENode<Op>>(i)), bad)),
+        ParentRows(refl, λ _ h => false_elim(h)),
+        λ i _ bad => absurd(trans(sym(Array::nth_empty<ENode<Op>>(i)), bad)))
+}
+
+theorem rows_update(t: Array<List<Nat>>, n: Nat, rows: ParentRows(t, n), i: Nat, f: List<Nat> → List<Nat>):
+    ParentRows(t.update(i, f), n) {
+    ParentRows(trans(Array::len_update(t, i, f), rows.size), λ c h => {
+        let ⟨r, hit⟩ = rows.full(c, h);
+        match i.eq_dec(c) {
+            Inr(ne) => Exists(r, trans(Array::nth_update_other(t, i, f, c, ne), hit)),
+            Inl(e) => {
+                rewrite e;
+                Exists(f(r), trans(Array::nth_update_same(t, c, f), cong_fn(λ o => o.map(f), hit)))
+            },
+        }
+    })
+}
+
+theorem rows_snoc(t: Array<List<Nat>>, n: Nat, rows: ParentRows(t, n)): ParentRows(t.snoc([]), n + 1) {
+    ParentRows(cong(rows.size), λ c h => match n.eq_dec(c) {
+        Inl(e) => { rewrite sym(e), sym(rows.size); Exists([], Array::nth_snoc_last(t, [])) },
+        Inr(ne) => {
+            let lt: (c < n) = match c.lt_or_ge(n) {
+                Inl(less) => less,
+                Inr(le) => false_elim(ne(n.le_antisym(c, le, h))),
+            };
+            let ⟨r, hit⟩ = rows.full(c, lt);
+            Exists(r, trans(Array::nth_snoc_other(t, [], c, λ e => ne(trans(sym(rows.size), e))), hit))
+        },
+    })
+}
+
+fn Covers(a, b: Array<List<Nat>>) → Type {
+    (c, i: Nat) → Mem(i, table_members(a, c)) → Mem(i, table_members(b, c))
+}
+
+theorem insert_row(t: Array<List<Nat>>, c, i: Nat, row: List<Nat>, hit: t.nth(c) = Some(row)):
+    table_members(t.update(c, λ r => Cons(i, r)), c) = Cons(i, row) {
+    let f = λ (r: List<Nat>) => Cons(i, r);
+    cong_fn(rows_at, trans(Array::nth_update_same(t, c, f), cong_fn(λ o => o.map(f), hit)))
+}
+
+record ParentInsert<Op, J>(g: EGraph<Op, J>, kids: List<Nat>, i: Nat, t, u: Array<List<Nat>>) {
+    rows: ParentRows(u, g.size()),
+    keeps: Covers(t, u),
+    adds: (k: Nat) → Mem(k, kids) → Mem(i, table_members(u, g.find(k))),
+}
+
+theorem parents_insert<Op, J>(g: EGraph<Op, J>, ix: EIndex<Op, J>(g), i: Nat, kids: List<Nat>):
+    Below(kids, g.size()) → (t: Array<List<Nat>>) → ParentRows(t, g.size()) →
+    ParentInsert<Op, J>(g, kids, i, t, parents_with(g, kids, i, t)) {
+    match kids {
+        Nil => λ _ _ rows => ParentInsert(rows, λ _ _ h => h, λ _ bad => false_elim(bad)),
+        Cons(k, tail) => λ valid t rows => {
+            let c = g.find(k);
+            let f = λ (r: List<Nat>) => Cons(i, r);
+            let ⟨r, hit⟩ = rows.full(c, ix.inside(k, valid(k, Inl(refl))).right);
+            let at = insert_row(t, c, i, r, hit);
+            let p = parents_insert(g, ix, i, tail, λ j m => valid(j, Inr(m)),
+                t.update(c, f), rows_update(t, g.size(), rows, c, f));
+            ParentInsert(p.rows, λ d x m => p.keeps(d, x, match c.eq_dec(d) {
+                Inr(ne) => {
+                    let eq = cong_fn(rows_at, Array::nth_update_other(t, c, f, d, ne));
+                    rewrite(sym(eq), in := m)
+                },
+                Inl(e) => {
+                    let old: Mem(x, table_members(t, c)) = rewrite(sym(e), in := m);
+                    rewrite sym(e), at;
+                    Inr(rewrite(cong_fn(rows_at, hit), in := old))
+                },
+            }), λ j m => match m {
+                Inl(e) => { rewrite e; p.keeps(c, i, { rewrite at; Inl(refl) }) },
+                Inr(rest) => p.adds(j, rest),
+            })
+        },
+    }
+}
+
+theorem count_inside(n: Nat): (a, i: Nat) → Mem(i, List::count_from(a, n)) → i < a + n {
+    match n {
+        Zero => λ _ _ bad => false_elim(bad),
+        Succ(k) => λ a i m => match m {
+            Inl(e) => { rewrite e; a.le_add_l(k) },
+            Inr(rest) => rewrite(a.add_succ_left(k), in := count_inside(k, a + 1, i, rest)),
+        },
+    }
+}
+
+theorem count_contains(n: Nat): (a, i: Nat) → a <= i → i < a + n → Mem(i, List::count_from(a, n)) {
+    match n {
+        Zero => λ a i lo hi => false_elim(i.lt_irrefl((i + 1).le_trans(a, i, hi, lo))),
+        Succ(k) => λ a i lo hi => match a.lt_or_ge(i) {
+            Inr(le) => Inl(i.le_antisym(a, le, lo)),
+            Inl(lt) => Inr(count_contains(k, a + 1, i, lt, rewrite(sym(a.add_succ_left(k)), in := hi))),
+        },
+    }
+}
+
+theorem EGraph::id_lt<Op, J>(self g: EGraph<Op, J>, i: Nat, h: Mem(i, g.node_ids())): i < g.size() {
+    rewrite(g.size().add_left_zero(), in := count_inside(g.size(), 0, i, h))
+}
+
+theorem EGraph::id_mem<Op, J>(self g: EGraph<Op, J>, i: Nat, h: i < g.size()): Mem(i, g.node_ids()) {
+    count_contains(g.size(), 0, i, trivial, { rewrite g.size().add_left_zero(); h })
+}
+
+theorem EGraph::live_nodes<Op, J>(self g: EGraph<Op, J>, ix: EIndex<Op, J>(g)): g.LiveNodes() {
+    λ i n at => g.id_mem(i, ix.nodes(i, n, at).left)
+}
+
+// Appending a singleton leaves find unchanged even beyond the old size.
+theorem EGraph::fresh_find<Op, J>(self g: EGraph<Op, J>, ix: EIndex<Op, J>(g), op: Op, kids: List<Nat>, i: Nat):
+    g.fresh(op, kids).g.find(i) = g.find(i) {
+    let read = λ (o: Option<Nat>) => find_in(o, i);
+    match Array::nth_snoc_cases(g.cls, g.cls.len(), i) {
+        Inl(same) => cong_fn(read, same),
+        Inr(p) => {
+            let e: (g.size() = i) = trans(sym(ix.size), sym(p.left));
+            let past: (g.size() <= i) = { rewrite e; i.le_refl() };
+            trans(cong_fn(read, p.right), trans(sym(p.left), sym(cong_fn(read, ix.outside(i, past)))))
+        },
+    }
+}
+
+theorem snoc_parent(t: Array<List<Nat>>, c, i: Nat, lt: c < t.len(), h: Mem(i, table_members(t, c))):
+    Mem(i, table_members(t.snoc([]), c)) {
+    let eq = Array::nth_snoc_other(t, [], c, λ e => c.ne_of_lt(t.len(), lt, sym(e)));
+    rewrite cong_fn(rows_at, eq);
+    h
+}
+
+theorem EGraph::fresh_index<Op, J>(self g: EGraph<Op, J>, ix: EIndex<Op, J>(g), op: Op, kids: List<Nat>,
+    valid: Below(kids, g.size())): EIndex<Op, J>(g.fresh(op, kids).g) {
+    let b = g.fresh(op, kids).g;
+    let n = ENode(op, kids);
+    let t = parents_with(g, kids, g.size(), g.parents);
+    let add = parents_insert(g, ix, g.size(), kids, valid, g.parents, ix.rows);
+    let same = g.fresh_find(ix, op, kids);
+    let old = λ (i: Nat) (lt: i < g.size()) => Array::nth_snoc_other(g.cls, g.cls.len(), i,
+        λ e => i.ne_of_lt(g.size(), lt, trans(sym(e), ix.size)));
+    EIndex(cong(ix.size), λ i lt => match i.lt_or_ge(g.size()) {
+        Inl(h) => {
+            let p = ix.inside(i, h);
+            let eq: (b.find(i) = g.find(i)) = same(i);
+            And(trans(old(i, h), trans(p.left, cong(sym(eq)))),
+                rewrite(sym(eq), in := (g.find(i) + 1).le_succ_r(g.size(), p.right)))
+        },
+        Inr(h) => {
+            let e: (i = g.cls.len()) = trans(i.le_antisym(g.size(), lt, h), sym(ix.size));
+            let hit: (b.cls.nth(i) = Some(i)) = { rewrite e; Array::nth_snoc_last(g.cls, g.cls.len()) };
+            let id: (b.find(i) = i) = cong_fn(λ o => find_in(o, i), hit);
+            rewrite id;
+            And(hit, lt)
+        },
+    }, λ i h => {
+        let ne: (g.cls.len() ≠ i) = λ e => g.size().ne_of_lt(i, h, trans(sym(ix.size), e));
+        trans(Array::nth_snoc_other(g.cls, g.cls.len(), i, ne),
+            ix.outside(i, g.size().le_trans(g.size() + 1, i, g.size().le_succ_r(g.size(), g.size().le_refl()), h)))
+    }, λ i => trans(same(b.find(i)), trans(cong_fn(λ j => g.find(j), same(i)), trans(ix.canonical(i), sym(same(i))))),
+    λ i m at => match Array::nth_snoc_cases(g.nodes, n, i) {
+        Inl(eq) => {
+            let p = ix.nodes(i, m, trans(sym(eq), at));
+            And((i + 1).le_succ_r(g.size(), p.left), λ k mem => (k + 1).le_succ_r(g.size(), p.right(k, mem)))
+        },
+        Inr(h) => {
+            let e = Option::some_inj(m, n, trans(sym(at), h.right));
+            rewrite h.left, e;
+            And(g.size().lt_succ_self(), λ k mem => (k + 1).le_succ_r(g.size(), valid(k, mem)))
+        },
+    }, rows_snoc(t, g.size(), add.rows), λ i m at k mem => {
+        let used: (k < g.size() ∧ Mem(i, table_members(t, g.find(k)))) = match Array::nth_snoc_cases(g.nodes, n, i) {
+            Inl(eq) => {
+                let hit = trans(sym(eq), at);
+                And(ix.nodes(i, m, hit).right(k, mem), add.keeps(g.find(k), i, ix.parents(i, m, hit, k, mem)))
+            },
+            Inr(h) => {
+                let e = Option::some_inj(m, n, trans(sym(at), h.right));
+                let kid: Mem(k, kids) = rewrite(e, in := mem);
+                rewrite h.left;
+                And(valid(k, kid), add.adds(k, kid))
+            },
+        };
+        let row: (g.find(k) < t.len()) = { rewrite add.rows.size; ix.inside(k, used.left).right };
+        let eq: (b.find(k) = g.find(k)) = same(k);
+        rewrite eq;
+        snoc_parent(t, g.find(k), i, row, used.right)
+    })
+}

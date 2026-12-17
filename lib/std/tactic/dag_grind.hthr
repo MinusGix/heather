@@ -1,0 +1,86 @@
+// Opt-in shared proof replay for the incremental Grind snapshot.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import backtrack_union_find;
+import hgrind_core;
+import incremental_grind;
+import forest_cc;
+import cc_dag;
+
+fn dag_read(r: HGRefs, g: CCGraph, t: DagTable<Expr>, a, b: Nat) → Option<Expr> {
+    if a.same(b) {
+        match g.node_at(a) {
+            None => None,
+            Some(x) => Some(mk_hg_refl(r, x.expr)),
+        }
+    } else {
+        match t.get(a, b) {
+            Some(pf) => Some(pf),
+            None => match t.get(b, a) {
+                None => None,
+                Some(pf) => Some(mk_hg_sym(r, pf)),
+            },
+        }
+    }
+}
+
+fn dag_line(r: HGRefs, s: SnapInfo, g: CCGraph, t: DagTable<Expr>, p: DagLine) → Tac<Option<Expr>> {
+    match p.rule {
+        DagGiven(i) => pure(match g.eqs.nth(i) as λ _ => Option<Expr> {
+            None => None,
+            Some(h) => Some(h.proof),
+        }),
+        DagTrans(m) => pure(match dag_read(r, g, t, p.a, m) as λ _ => Option<Expr> {
+            None => None,
+            Some(l) => match dag_read(r, g, t, m, p.b) {
+                None => None,
+                Some(right) => Some(mk_hg_trans(r, l, right)),
+            },
+        }),
+        DagApp => replay_cong(r, s, g, λ x y => pure(dag_read(r, g, t, x, y)), p.a, p.b),
+    }
+}
+
+// Emit one lambda application per shared derivation. Subsequent uses
+// reference the bound proof, including uses in the opposite orientation.
+fn dag_replay(ps: List<DagLine>, r: HGRefs, s: SnapInfo, g: CCGraph, uses: DagTable<Bool>,
+    t: DagTable<Expr>, a, b: Nat) → Tac<Expr> {
+    match ps {
+        Nil => forest_require(pure(dag_read(r, g, t, a, b))),
+        Cons(p, rest) => forest_require(dag_line(r, s, g, t, p)).bind(λ pf => {
+            let share: Bool = match p.rule {
+                DagGiven(_) => False,
+                _ => uses.get(p.a, p.b).unwrap_or(False),
+            };
+            if share {
+                match g.node_at(p.a) {
+                    None => fail("dag_cc: missing left endpoint", []),
+                    Some(x) => match g.node_at(p.b) {
+                        None => fail("dag_cc: missing right endpoint", []),
+                        Some(y) => hg_assume(r, Equation(x.expr, y.expr), "_dag").or_fail("dag_cc: ").bind(λ loc =>
+                            dag_replay(rest, r.with_under(Some(loc.ref)), s, g, uses,
+                                t.put(p.a, p.b, Local(loc.ref)), a, b).bind(λ body => pure(App(Lam(loc.ref, body), pf)))),
+                    },
+                }
+            } else { dag_replay(rest, r, s, g, uses, t.put(p.a, p.b, pf), a, b) }
+        }),
+    }
+}
+
+fn dag_prove(r: HGRefs, s: SnapInfo, g: CCGraph, f: BacktrackUnionFind<ProofEdge>,
+    a, b: Nat, ss: List<UfStep<ProofEdge>>) → Tac<Expr> {
+    match dag_from_path(g, f, a, ss) {
+        None => fail("dag_cc: missing proof", []),
+        Some(d) => match d.minimize(g, a, b) {
+            None => fail("dag_cc: certificate or deletion trial failed", []),
+            Some(p) => dag_replay(p.lines, r, s, g, p.uses(g), DagTable::empty(), a, b),
+        },
+    }
+}
+
+fn dag_cc() → Tac<Expr> { forest_snapshot("dag_cc: ", λ r s g => inc_goal_with(r, s, g, dag_prove)) }

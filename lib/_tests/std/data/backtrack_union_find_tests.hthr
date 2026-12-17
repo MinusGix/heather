@@ -1,0 +1,257 @@
+// Concrete proof paths, speculative branches and symbolic client laws.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import collection_api::{Len, HasKey};
+import trail_array;
+import backtrack_union_find;
+import solver_push_inv for tactics;
+
+fn base() → BacktrackUnionFind<Nat> { BacktrackUnionFind::new(6) }
+
+// Both endpoints of the last assertion are non-roots. The new representative
+// link 1 -> 3 has no justification of its own.
+fn two_pairs() → BacktrackUnionFind<Nat> {
+    base().union(0, 1, 10).union(2, 3, 20)
+}
+
+fn joined() → BacktrackUnionFind<Nat> { two_pairs().union(0, 2, 30) }
+
+theorem empty_query(): BacktrackUnionFind::empty<Nat>().explain(0, 0) = None { refl }
+theorem singleton(): base().explain(4, 4) = Some(Nil) { refl }
+theorem disconnected(): two_pairs().explain(1, 3) = None { refl }
+theorem outside(): joined().explain(6, 6) = None { refl }
+theorem component_count(): joined().components() = 3 { refl }
+theorem root(): joined().find(0) = 3 { refl }
+
+theorem forward_path(): joined().explain(1, 3) = Some([
+    UfStep(UfEdge(0, 1, 10), False),
+    UfStep(UfEdge(0, 2, 30), True),
+    UfStep(UfEdge(2, 3, 20), True),
+]) { refl }
+
+theorem reverse_path(): joined().explain(3, 1) = Some([
+    UfStep(UfEdge(2, 3, 20), False),
+    UfStep(UfEdge(0, 2, 30), False),
+    UfStep(UfEdge(0, 1, 10), True),
+]) { refl }
+
+theorem stays_on_one_side(): joined().explain(0, 1) = Some([UfStep(UfEdge(0, 1, 10), True)]) { refl }
+theorem duplicate_keeps_reason():
+    joined().union(1, 0, 99).explain(0, 1) = Some([UfStep(UfEdge(0, 1, 10), True)]) { refl }
+
+// The first merge wins on the left, the second on the right.
+fn branch() → BacktrackUnionFind<Nat> {
+    joined().checkpoint().union(1, 4, 40).checkpoint().union(5, 4, 50)
+}
+
+theorem through_both_frames(): branch().explain(5, 1) = Some([
+    UfStep(UfEdge(5, 4, 50), True),
+    UfStep(UfEdge(1, 4, 40), False),
+]) { refl }
+
+theorem inner_rollback(): branch().rollback().explain(5, 1) = None { refl }
+theorem outer_survives(): branch().rollback().explain(1, 4) = Some([UfStep(UfEdge(1, 4, 40), True)]) { refl }
+theorem commit_keeps_path(): branch().commit().explain(4, 5) = Some([UfStep(UfEdge(5, 4, 50), False)]) { refl }
+theorem rollback_after_commit(): branch().commit().rollback().explain(1, 4) = None { refl }
+theorem restore_count(): branch().rollback_to(0).components() = 3 { refl }
+theorem past_depth(): branch().rollback_to(7).depth() = 2 { refl }
+theorem permanent(): branch().commit_all().rollback().components() = 1 { refl }
+
+theorem restored_len(): branch().rollback_to(0).len() = 6 { refl }
+
+theorem alternative_branch():
+    branch().rollback_to(0).union(4, 1, 60,
+        ha := squash({ rewrite restored_len(); omega }), hb := squash({ rewrite restored_len(); omega }))
+        .explain(1, 4) = Some([UfStep(UfEdge(4, 1, 60), False)]) { refl }
+
+// A speculative client with an arbitrary payload. The result restores all
+// active and saved state, including any older checkpoints.
+theorem discard_committed_child<J>(u: BacktrackUnionFind<J>, a, b, c: Nat, r, q: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, hc: ∥c < u.len()∥):
+    u.checkpoint().union(a, b, r, ha := ha, hb := hb).checkpoint()
+        .union(b, c, q, ha := hb, hb := hc).commit().rollback() = u {
+    let outer = u.checkpoint().union(a, b, r, ha := ha, hb := hb);
+    let inner = outer.checkpoint().union(b, c, q, ha := hb, hb := hc);
+    let d: (2 <= inner.depth()) = {
+        let d1 = outer.checkpoint().depth_union(b, c, q, hb, hc);
+        let d2 = outer.depth_checkpoint();
+        let d3 = u.checkpoint().depth_union(a, b, r, ha, hb);
+        let d4 = u.depth_checkpoint();
+        omega
+    };
+    rewrite inner.rollback_commit(d), outer.rollback_union_checkpoint(b, c, q, hb, hc),
+        u.rollback_union_checkpoint(a, b, r, ha, hb);
+}
+
+// Interpret a caller-supplied label as an equality of denotations.
+theorem client_sound<J, A>(u: BacktrackUnionFind<J>, x, y: Nat, ss: List<UfStep<J>>,
+    found: u.explain(x, y) = Some(ss), den: Nat → A, verifies: UfEdge<J> → Type,
+    active: u.current().Accepts(verifies),
+    sound: (e: UfEdge<J>) → verifies(e) → den(e.a) = den(e.b)): den(x) = den(y) {
+    uf_chain_sound(verifies, den, sound, ss, x, y, u.explain_accepted(x, y, ss, found, verifies, active))
+}
+
+theorem only_supplied_reason<J>(a, b: Nat, r: J, n: Nat, ha: ∥a < n∥, hb: ∥b < n∥):
+    BacktrackUnionFind::new<J>(n).union(a, b, r, ha := ha, hb := hb).current().Accepts(λ e => e.reason = r) {
+    let ok = λ (e: UfEdge<J>) => e.reason = r;
+    BacktrackUnionFind::new<J>(n).union_accepts(a, b, r, ha, hb, ok, BacktrackUnionFind::new_accepts(n, ok), refl)
+}
+
+theorem no_unrelated_merge<J>(u: BacktrackUnionFind<J>, x, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, na: ¬u.Equiv(x, a), nb: ¬u.Equiv(x, b)):
+    ¬u.union(a, b, r, ha := ha, hb := hb).Equiv(x, a) {
+    λ eq => match u.union_equiv_iff(a, b, r, ha, hb, x, a).mp(eq) {
+        Inl(old) => na(old),
+        Inr(d) => match d { Inl(h) => na(h.left), Inr(h) => nb(h.left) },
+    }
+}
+
+theorem no_undo_without_mark():
+    base().union(2, 3, 42).rollback().explain(2, 3) = Some([UfStep(UfEdge(2, 3, 42), True)]) { refl }
+
+theorem no_log_at_zero(): joined().store.parent.trail_len() = 0 { refl }
+theorem one_parent_edit_per_merge(): branch().store.parent.trail_len() = 2 { refl }
+theorem no_rank_edits(): branch().store.rank.trail_len() = 0 { refl }
+theorem one_tree_per_merge(): branch().store.trees.trail_len() = 2 { refl }
+theorem tie_increments_rank(): base().checkpoint().union(1, 2, 7).store.rank.trail_len() = 1 { refl }
+theorem duplicate_no_log(): joined().checkpoint().union(0, 3, 99).store.trees.trail_len() = 0 { refl }
+
+fn generic_len<C>(c: C, l: Len<C> := infer) → Nat { l.len(c) }
+fn generic_has<C>(c: C, k: Nat, h: HasKey<C, Nat> := infer) → Type { h.Has(c, k) }
+theorem generic_domain<J>(u: BacktrackUnionFind<J>, k: Nat):
+    generic_has(u, k) ↔ k < generic_len(u) { iff_refl() }
+
+theorem grind_components<J>(u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥, ne: ¬u.Equiv(a, b)):
+    u.union(a, b, r, ha := ha, hb := hb).components() + 1 = u.components() {
+    by cs_grind()
+}
+
+theorem grind_depth<J>(u: BacktrackUnionFind<J>, a, b: Nat, r: J,
+    ha: ∥a < u.len()∥, hb: ∥b < u.len()∥):
+    u.union(a, b, r, ha := ha, hb := hb).checkpoint().depth() = u.depth() + 1 {
+    by cs_grind()
+}
+
+// A congruence-closure client can distinguish assumptions from applications.
+// Ids 2 and 3 stand for f(0) and f(1). The client supplies the function rule.
+inductive Reason {
+    Assumption(index: Nat),
+    Congruence(lhs: Nat, rhs: Nat),
+}
+
+fn try_congruence() → BacktrackUnionFind<Reason> {
+    let u = BacktrackUnionFind::new<Reason>(4).checkpoint().union(0, 1, Assumption(7));
+    if u.connected(0, 1) { u.union(2, 3, Congruence(0, 1)) } else { u }
+}
+
+theorem congruence_step():
+    try_congruence().explain(3, 2) = Some([UfStep(UfEdge(2, 3, Congruence(0, 1)), False)]) { refl }
+
+theorem congruence_premise():
+    try_congruence().explain(0, 1) = Some([UfStep(UfEdge(0, 1, Assumption(7)), True)]) { refl }
+
+theorem retract_congruence(): try_congruence().rollback().explain(2, 3) = None { refl }
+theorem retract_premise(): try_congruence().rollback().explain(0, 1) = None { refl }
+
+theorem saved_path(): branch().snapshot_at(1).explain(4, 1) = Some([UfStep(UfEdge(1, 4, 40), False)]) { refl }
+theorem saved_before_both(): branch().snapshot_at(2).connected(4, 1) = False { refl }
+theorem committed_snapshot(): branch().commit().snapshot_at(1).explain(4, 1) = None { refl }
+
+// A stale increment of rank[1] would cause the next tie to pick 1 over 3.
+theorem undo_rank_before_new_tie():
+    base().checkpoint().union(0, 1, 7).rollback().union(1, 3, 8).find(1) = 3 { refl }
+
+theorem rollback_to_explanation<J>(u: BacktrackUnionFind<J>, d, x, y: Nat):
+    u.rollback_to(d).explain(x, y) = u.snapshot_at(u.depth() - d).explain(x, y) {
+    cong_fn(λ s => s.explain(x, y), u.current_rollback_to(d))
+}
+
+// Dynamic allocation starts at zero. An unmarked push is permanent and
+// the singleton contributes no assertion, regardless of the reason type.
+fn first() → Pair<BacktrackUnionFind<Reason>, Nat> {
+    BacktrackUnionFind::empty<Reason>().push()
+}
+
+theorem first_id(): first().snd = 0 { refl }
+theorem first_tree(): first().fst.current().trees = [Single(0)] { refl }
+theorem first_permanent(): first().fst.rollback().explain(0, 0) = Some(Nil) { refl }
+theorem first_no_log(): first().fst.store.trees.trail_len() = 0 { refl }
+
+// First, an old id becomes a child of the new root. The next fresh id
+// attaches to that same component inside a nested checkpoint.
+fn outer_alloc() → BacktrackUnionFind<Nat> {
+    let p = BacktrackUnionFind::new<Nat>(1).checkpoint().push();
+    p.fst.union(0, p.snd, 10)
+}
+
+fn inner_alloc() → BacktrackUnionFind<Nat> {
+    let p = outer_alloc().checkpoint().push();
+    p.fst.union(p.snd, 0, 20)
+}
+
+theorem allocated_root(): outer_alloc().find(0) = 1 { refl }
+theorem both_allocated(): inner_alloc().len() = 3 { refl }
+theorem allocated_path(): inner_alloc().explain(2, 1) = Some([
+    UfStep(UfEdge(2, 0, 20), True),
+    UfStep(UfEdge(0, 1, 10), True),
+]) { refl }
+
+theorem before_inner_push(): inner_alloc().snapshot_at(1).n = 2 { refl }
+theorem before_outer_push(): inner_alloc().snapshot_at(2).n = 1 { refl }
+theorem future_id_absent(): inner_alloc().snapshot_at(1).explain(2, 2) = None { refl }
+theorem unallocate_one(): inner_alloc().rollback_to(1).len() = 2 { refl }
+theorem older_reason_survives():
+    inner_alloc().rollback().explain(0, 1) = Some([UfStep(UfEdge(0, 1, 10), True)]) { refl }
+theorem unallocate_both(): inner_alloc().rollback_to(0).current().trees = [Single(0)] { refl }
+theorem undo_old_parent(): inner_alloc().rollback_to(0).current().parent = [0] { refl }
+theorem no_stale_rank(): inner_alloc().commit().rollback().current().rank = [0] { refl }
+theorem no_stale_tree(): inner_alloc().commit().rollback().current().trees = [Single(0)] { refl }
+theorem no_stale_explanation(): inner_alloc().commit().rollback().explain(1, 1) = None { refl }
+theorem keep_all_ids(): inner_alloc().commit_all().rollback().len() = 3 { refl }
+theorem keep_all_edges():
+    inner_alloc().commit_all().explain(2, 0) = Some([UfStep(UfEdge(2, 0, 20), True)]) { refl }
+
+fn reused() → Pair<BacktrackUnionFind<Nat>, Nat> { inner_alloc().rollback().push() }
+theorem recycles_id(): reused().snd = 2 { refl }
+theorem recycled_root_is_fresh(): reused().fst.current().proof(2) = Single(2) { refl }
+theorem recycled_id_disconnected(): reused().fst.explain(2, 0) = None { refl }
+theorem recycled_components(): reused().fst.components() = 2 { refl }
+theorem recycle_with_new_reason():
+    reused().fst.union(2, 1, 99).explain(2, 1) = Some([UfStep(UfEdge(2, 1, 99), True)]) { refl }
+
+// Exact restoration includes older frames, any prior forest, and labels.
+theorem discard_allocated_merge<J>(u: BacktrackUnionFind<J>, a: Nat, r: J, ha: a < u.len()):
+    u.checkpoint().push().fst.union(a, u.len(), r,
+        ha := squash((a + 1).le_succ_r(u.len(), ha)), hb := squash(u.len().lt_succ_self())).rollback() = u {
+    let grown = u.checkpoint().push().fst;
+    let n: (grown.len() = u.len() + 1) = refl;
+    let pos: (0 < grown.depth()) = {
+        rewrite u.checkpoint().depth_push(), u.depth_checkpoint();
+        omega
+    };
+    trans(grown.rollback_union(a, u.len(), r, squash({ omega }), squash({ omega }), pos),
+        u.rollback_push_checkpoint())
+}
+
+theorem discard_committed_allocations<J>(u: BacktrackUnionFind<J>):
+    u.checkpoint().push().fst.checkpoint().push().fst.commit().rollback() = u {
+    let outer = u.checkpoint().push().fst;
+    let inner = outer.checkpoint().push().fst;
+    let ge: (2 <= inner.depth()) = {
+        rewrite outer.checkpoint().depth_push(), outer.depth_checkpoint(),
+            u.checkpoint().depth_push(), u.depth_checkpoint();
+        omega
+    };
+    rewrite inner.rollback_commit(ge), outer.rollback_push_checkpoint(), u.rollback_push_checkpoint();
+}
+
+theorem grind_push<J>(u: BacktrackUnionFind<J>):
+    u.push().snd = u.len() ∧ u.push().fst.components() = u.components() + 1
+        ∧ u.push().fst.depth() = u.depth() {
+    by cs_grind()
+}

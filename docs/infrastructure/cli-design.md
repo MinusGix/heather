@@ -408,7 +408,10 @@ must remember.
   `*_TRACE`, `*_PROFILE` and `*_REPORT` variables: `--trace read,optimize,
   conv/miss,tactic/profile,lexer`. Tracing never changes a verdict, so it may
   come from the environment. It writes to stderr in human mode, or as
-  `trace` events in JSON mode.
+  `trace` events in JSON mode. For a tactic evaluated on the machine,
+  `--trace tactic/profile` reports cumulative machine steps across all
+  resumptions. These exclude host work and are separate from kernel
+  checking steps. Native, kernel and fallback runs omit this count.
 - **The old variables remain for one release cycle.** Reading one sets the
   corresponding `-Z` or trace option, and in a run where that is
   semantics-selecting, the assurance record says `-Z lexer=linked (from

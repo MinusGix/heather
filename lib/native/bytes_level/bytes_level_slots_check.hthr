@@ -4,15 +4,12 @@ import bytes_level_views;
 import bytes_level_agree::{View};
 import bytes_level_packed;
 import bytes_level_slots;
+import bytes_level_demands;
 import function_ir;
 import list;
 import nat;
 import bool;
 import logic;
-
-fn slot_check(ws: List<Nat>) → LayoutCheck {
-    LayoutCheck(λ xs => instrs_closed(xs, Uniform(ws)), λ _ => True, λ _ => True)
-}
 
 theorem width_later(ws: List<Nat>, x, w: Nat, later: widths_have(ws, w) = True): widths_have(Cons(x, ws), w) = True {
     match x.same(w) { True => refl, False => later }
@@ -150,9 +147,9 @@ theorem uniform_turn(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths
 }
 
 theorem slots_fit(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_have(ws, 64) = True, b: Body):
-    Included(b.fixed_widths(), ws) → b.fits_layout(Uniform(ws), slot_check(ws)) = True {
+    Included(b.fixed_widths(), ws) → b.fits_layout(Uniform(ws), slot_check(Uniform(ws))) = True {
     let live = Live::Uniform(ws);
-    let fit = λ (body: Body) => body.fits_layout(live, slot_check(ws));
+    let fit = λ (body: Body) => body.fits_layout(live, slot_check(Uniform(ws)));
     match b {
         Leaf(xs) => leaf_closed(ws, word, xs),
         Seq(a, z) => λ inc => Bool::and_true_of(fit(a), fit(z),
@@ -171,11 +168,35 @@ theorem slots_fit(ws: List<Nat>, bit: widths_have(ws, 1) = True, word: widths_ha
     }
 }
 
-theorem Routine::slots_checked(self r: Routine):
-    (Live::Uniform(r.slot_widths()).covers(word_views(r.results)) = True) ∧
-        (r.body.fits_layout(Uniform(r.slot_widths()), slot_check(r.slot_widths())) = True) {
+fn SlotsFit(r: Routine, plan: SlotPlan) → Type {
+    (plan.live().covers(word_views(r.results)) = True) ∧
+        (r.body.fits_layout(plan.live(), slot_check(plan.live())) = True)
+}
+
+fn uniform_plan(r: Routine) → SlotPlan { EveryLocal(r.slot_widths()) }
+
+theorem Routine::slots_checked(self r: Routine): SlotsFit(r, uniform_plan(r)) {
     let all = width_present(Cons(64, Cons(1, r.body.fixed_widths())));
     let word = all(64, Inl(refl));
     ⟨uniform_words(r.slot_widths(), word, r.results),
         slots_fit(r.slot_widths(), all(1, Inr(Inl(refl))), word, r.body, λ w h => all(w, Inr(Inr(h))))⟩
+}
+
+// Coverage is checked against the original body, independently of the
+// analysis order, its fuel and the construction of the index.
+theorem Routine::chosen_slots_checked(self r: Routine, plan: SlotPlan):
+    r.accepts_slots(r.choose_slots(plan)) = True {
+    (match r.accepts_slots(plan) as λ b => r.accepts_slots(plan) = b →
+            r.accepts_slots(match b { True => plan, False => EveryLocal(r.slot_widths()) }) = True {
+        True => λ h => h,
+        False => λ _ => {
+            let ok = r.slots_checked();
+            let live = Live::Uniform(r.slot_widths());
+            Bool::and_true_of(live.covers(word_views(r.results)), r.body.fits_layout(live, slot_check(live)), ok.left, ok.right)
+        },
+    })(refl)
+}
+
+theorem Routine::slot_plan_checked(self r: Routine): SlotsFit(r, r.slot_plan()) {
+    Bool::and_true_split(r.chosen_slots_checked(PerLocal(view_table_of(routine_views(r)))))
 }

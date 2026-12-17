@@ -181,6 +181,10 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Disjunctions of equalities** can use `import cdcl_grind for tactics;`
+  and `by cdcl_cc()`. For example, `a = b ∨ a = c` and `a ≠ b` suffice for
+  `f(c) = f(a)` even over an abstract type. See the
+  [supported fragment](tactics/grind-design.md#18-disjunctions-of-equalities).
 - **Omit repeated preservation proofs** with an ordinary
   `import solver_transition::{preserve};` in the library defining the
   default. Write `valid: Inv(next) := by preserve()` on a record field

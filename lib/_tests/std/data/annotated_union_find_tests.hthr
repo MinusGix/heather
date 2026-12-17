@@ -1,0 +1,72 @@
+// Noncommutative and non-idempotent policies exercise independent
+// semantic order and rank order. Reasons are distinct from payloads.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import result;
+import trail_array;
+import backtrack_union_find;
+import annotated_union_find;
+import collection_api::{seq_get};
+import solver_push_inv for tactics;
+
+record Members { ids: List<Nat> }
+instance ClassMerge<Members, Nat> { combine := λ a b => Ok(Members(a.ids ++ b.ids)) }
+
+fn parts() → AnnotatedUnionFind<Nat, Members> {
+    AnnotatedUnionFind::from_list([Members([0]), Members([1]), Members([2]), Members([3])])
+}
+
+fn step_one() → ClassMergeResult<Nat, Members, Nat> { parts().try_union(0, 1, 7) }
+fn triple() → AnnotatedUnionFind<Nat, Members> {
+    let step: ClassMergeResult<Nat, Members, Nat> = step_one().state.try_union(2, 0, 8);
+    step.state
+}
+
+theorem right_wins(): triple().forest.find(2) = 1 { refl }
+theorem assertion_order(): triple().value(1).ids = [2, 0, 1] { refl }
+theorem nonroot_lookup(): triple().value(0) = triple().value(2) { refl }
+theorem separate_class(): triple().value(3).ids = [3] { refl }
+theorem original_labels(): triple().forest.explain(2, 1) =
+    Some([UfStep(UfEdge(2, 0, 8), True), UfStep(UfEdge(0, 1, 7), True)]) { refl }
+
+fn refuse() → ClassMerge<Members, Nat> { ClassMerge(λ a b => Err(a.ids.len() + b.ids.len())) }
+theorem duplicate_skips_policy():
+    triple().checkpoint().try_union(1, 2, 9, policy := refuse()) =
+        ClassMergeResult(triple().checkpoint(), Ok(False)) { refl }
+theorem exact_failure():
+    triple().checkpoint().try_union(1, 3, 9, policy := refuse()) =
+        ClassMergeResult(triple().checkpoint(), Err(4)) { refl }
+
+fn grown() → AnnotatedUnionFind<Nat, Members> {
+    triple().checkpoint().push(Members([4])).fst
+}
+
+fn branch_result() → ClassMergeResult<Nat, Members, Nat> { grown().checkpoint().try_union(0, 4, 10) }
+theorem new_id(): grown().value(4).ids = [4] { refl }
+theorem left_wins(): branch_result().state.value(4, hx := squash(Nat::le_refl(5))).ids = [2, 0, 1, 4] { refl }
+theorem one_value_write(): branch_result().state.values.trail_len() = 2 { refl }
+theorem rollback_inner(): branch_result().state.rollback() = grown() { refl }
+theorem rollback_outer(): branch_result().state.commit().rollback() = triple() { refl }
+theorem reused_id(): branch_result().state.commit().rollback().push(Members([42])).fst.value(4, hx := squash(Nat::le_refl(5))).ids = [42] { refl }
+
+// Both generic and optional reads follow the winning class, even at a
+// losing root whose underlying slot still contains its initial value.
+theorem generic_member_read(): seq_get(triple(), 0, inside := squash(trivial)) = Members([2, 0, 1]) { refl }
+theorem losing_slot_hidden(): triple().get(0) = Some(Members([2, 0, 1])) { refl }
+theorem unallocated(): parts().get(4) = None { refl }
+theorem gone_after_rollback(): branch_result().state.commit().rollback().get(4) = None { refl }
+theorem fresh_after_rollback(): branch_result().state.commit().rollback().push(Members([42])).fst.get(4) =
+    Some(Members([42])) { refl }
+
+theorem grind_get_absent<J, V>(u: AnnotatedUnionFind<J, V>, i: Nat, ge: u.len() <= i):
+    u.get(i) = None {
+    by cs_grind()
+}
+
+theorem grind_get_member<J, V>(u: AnnotatedUnionFind<J, V>, i: Nat, hi: ∥i < u.len()∥):
+    u.get(i) = Some(u.value(i, hx := hi)) {
+    by cs_grind()
+}

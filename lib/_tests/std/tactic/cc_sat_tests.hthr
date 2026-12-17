@@ -1,0 +1,194 @@
+import logic;
+import bool;
+import list;
+import option;
+import nat_map;
+import lrat;
+import tactic;
+import hgrind_core;
+import incremental_cc;
+import backtrack_union_find;
+import cc_dag;
+import cc_clause;
+import cc_backjump;
+import cc_sat;
+import cc_sat_sound;
+import cc_apart_sound;
+import cc_backjump_sound;
+
+fn atom() → HGNode { HGNode(0, 0, 0, 0, 0, 0, None, Blank, False, "", False, False, "", 0) }
+fn call(x: Nat) → HGNode { HGNode(1, 3, x, 0, 0, 0, None, Blank, False, "", False, False, "", 0) }
+
+// Atoms 0..4 denote a=b, d=e, b=c, f(a)=f(c), and d=a.
+fn problem(cs: List<List<Nat>>) → CCProblem {
+    CCProblem([atom(), atom(), atom(), atom(), call(0), call(2), atom(), atom()],
+        [HGEq(0, 1, Blank), HGEq(6, 7, Blank), HGEq(1, 2, Blank), HGEq(4, 5, Blank), HGEq(6, 0, Blank)], cs)
+}
+
+fn start(cs: List<List<Nat>>) → CCSat {
+    problem(cs).start().unwrap_or(CCSat(problem([]), CCStack(CCFrame(IncrementalCC::new(0), MEmpty, []), []), []))
+}
+
+fn push(s: CCSat, l: Nat) → CCSat { s.push_decision(l).unwrap_or(s) }
+fn force(s: CCSat) → CCSat { match s.step() { CCForced(_, t) => t, _ => s } }
+fn jump(s: CCSat) → CCJump {
+    match s.step() { CCJumped(j) => j, _ => CCJump([], CCLanding(s.stack, 99), s) }
+}
+
+// Level 1 watches f(a) != f(c), level 2 sets a=b, level 3 is a
+// distraction. Deciding b=c at level 4 triggers a congruence conflict.
+fn two() → CCSat { push(push(start([]), 7), 0) }
+fn four() → CCSat { push(push(two(), 2), 4) }
+fn learned() → CCJump { jump(four()) }
+
+theorem level(): four().stack.saved.len() = 4 { refl }
+theorem restored(): learned().landing.base = two().stack { refl }
+theorem skipped(): learned().next.stack.saved.len() = 2 { refl }
+theorem asserted(): learned().landing.unit = 5 { refl }
+theorem false_now(): hinted(learned().clause, four().stack.now.values, None) = HConflict { refl }
+theorem unit_then(): hinted(learned().clause, two().stack.now.values, None) = HUnit(5) { refl }
+theorem kept(): learned().next.stack.now.cc.forest.connected(0, 1) = True { refl }
+theorem unmerged(): learned().next.stack.now.cc.forest.connected(6, 7) = False { refl }
+theorem no_congruence(): learned().next.stack.now.cc.forest.connected(4, 5) = False { refl }
+theorem no_proof(): learned().next.stack.now.cc.forest.explain(4, 5) = None { refl }
+theorem forced_negative(): learned().next.stack.now.negative = [2, 3] { refl }
+theorem no_override(): learned().next.push_decision(4) = None { refl }
+theorem minimal(): learned().clause.len() = 3 { refl }
+theorem checked(): problem([]).check_log(learned().next.log) = True { refl }
+theorem stable(): learned().next.step() = CCReady { refl }
+
+// Reversing the order makes the disequality itself the final decision.
+// The same lemma now forces the positive literal, via the other polarity.
+fn reverse() → CCJump { jump(push(push(push(push(start([]), 0), 4), 2), 7)) }
+theorem assert_head(): reverse().landing.unit = 6 { refl }
+theorem same_clause(): reverse().clause = learned().clause { refl }
+theorem positive(): reverse().next.stack.now.negative = [] { refl }
+
+// At root f(a) != f(c). Decision 8 forces 0 and 4 at the same level.
+// The raw theory clause cannot assert. RUP removes unrelated decision 2.
+fn multi() → List<List<Nat>> { [[7], [9, 0], [9, 4]] }
+fn root() → CCSat { force(start(multi())) }
+fn tied() → CCSat { force(force(push(push(root(), 2), 8))) }
+fn resolved() → CCJump { jump(tied()) }
+theorem not_asserting(): tied().stack.backjump(learned().clause) = None { refl }
+theorem reduced(): resolved().clause = [9] { refl }
+theorem to_root(): resolved().landing.base = root().stack { refl }
+theorem both_entries(): resolved().next.log.len() = 2 { refl }
+theorem replay(): problem(multi()).check_log(resolved().next.log) = True { refl }
+theorem reuse(): match push(resolved().next, 0).step() { CCForced(l, _) => l, _ => 99 } = 5 { refl }
+
+// A root conflict needs an independently replayable empty clause.
+fn inconsistent() → CCProblem { problem([[7], [0], [4]]) }
+fn proof() → List<CCLearned> { match inconsistent().solve(8) { CCUnsat(log) => log, _ => [] } }
+theorem empty_clause(): inconsistent().refutes(proof()) = True { refl }
+theorem missing_premise(): problem([[7], [0]]).refutes(proof()) = False { refl }
+theorem bogus_rup(): inconsistent().refutes([CCRup([], [1])]) = False { refl }
+theorem bogus_dag(): problem([]).check_log([CCTheory(3, CCDag([]))]) = False { refl }
+theorem bogus_atom(): problem([]).check_log([CCTheory(99, CCDag([]))]) = False { refl }
+theorem invalid_id(): problem([[10]]).start() = None { refl }
+theorem limited(): match inconsistent().solve(1) { CCLimit(_) => True, _ => False } = True { refl }
+theorem candidate(): match problem(multi()).solve(16) { CCCandidate(_) => True, _ => False } = True { refl }
+
+// Check the actual state transition, including suffix restoration,
+// unit propagation and preservation of the earlier log.
+theorem jump_proof(): CCJumpSpec(four().problem, four().stack, four().log, learned()) {
+    four().step_jump(refl)
+}
+theorem resolution_proof(): CCJumpSpec(tied().problem, tied().stack, tied().log, resolved()) {
+    tied().step_jump(refl)
+}
+
+// No initial RUP refutation. Branching on a=b forces b=c. The
+// congruence clash learns a root unit and the other branch is Boolean
+// inconsistent. Replay the whole proof from the original clauses.
+fn branching() → CCProblem { problem([[7], [0, 4], [1, 4], [0, 5]]) }
+fn certificate() → List<CCLearned> { match branching().solve(12) { CCUnsat(log) => log, _ => [] } }
+theorem needs_theory(): cc_hints(6, branching().cnf, MEmpty) = None { refl }
+theorem learned_then_refuted(): certificate().len() = 3 { refl }
+theorem verified(): branching().refutes(certificate()) = True { refl }
+theorem impossible(v: Nat → Bool, den: Nat → Nat, app: Nat → Nat → Nat, m: CCSatModel(branching(), v, den, app)): False {
+    branching().refutes_sound(certificate(), v, den, app, m, verified())
+}
+
+fn consistent() → CCProblem { problem([[7], [1, 4]]) }
+fn witness() → CCSat { match consistent().solve(16) { CCCandidate(s) => s, _ => start([]) } }
+theorem learned_then_satisfied(): witness().log.len() = 2 { refl }
+theorem model(): CCWitness(consistent(), witness().stack.now) {
+    consistent().solve_sound(16)
+}
+
+// A reflexive equality has no leaves. Its learned unit jumps to root.
+fn reflexive() → CCProblem { CCProblem([atom()], [HGEq(0, 0, Blank)], []) }
+fn reflex_jump() → CCJump { jump(push(reflexive().start().unwrap_or(start([])), 1)) }
+theorem singleton(): reflex_jump().clause = [0] { refl }
+theorem root_unit(): reflex_jump().next.stack.saved = [] { refl }
+theorem empty_support(): reflex_jump().next.log = [CCTheory(0, CCDag([]))] { refl }
+theorem no_stale_check(): problem([]).check_log(reflex_jump().next.log) = False { refl }
+theorem bad_term(): CCProblem([call(0)], [], []).start() = None { refl }
+theorem bad_endpoint(): CCProblem([atom()], [HGEq(0, 1, Blank)], []).start() = None { refl }
+
+// Four independent equalities isolate Boolean learning on the same
+// CC backend. The scan solver blocks the decision. The watched solver
+// blocks the implied equality that dominates both sides of the clash.
+fn diamond() → CCProblem {
+    CCProblem([atom(), atom(), atom(), atom(), atom(), atom(), atom(), atom()],
+        [HGEq(0, 1, Blank), HGEq(2, 3, Blank), HGEq(4, 5, Blank), HGEq(6, 7, Blank)],
+        [[1, 2], [3, 4], [3, 6], [5, 7]])
+}
+
+fn learned_at_limit(r: CCResult) → List<List<Nat>> {
+    match r { CCLimit(s) => s.log.map(λ e => e.lits()), _ => [] }
+}
+theorem decision_cut(): learned_at_limit(diamond().solve_scan(5)) = [[1]] { refl }
+theorem first_cut(): learned_at_limit(diamond().solve(5)) = [[3]] { refl }
+theorem after_jump(): match diamond().solve(16) { CCCandidate(_) => True, _ => False } = True { refl }
+
+// Root f(a) != f(c), x -> y, y -> a=b, y -> b=c. The proof DAG
+// supplies the conflict. Both branches of the derivation meet at y.
+fn theory_diamond() → CCProblem {
+    CCProblem(problem([]).nodes,
+        [HGEq(6, 7, Blank), HGEq(6, 0, Blank), HGEq(0, 1, Blank), HGEq(1, 2, Blank), HGEq(4, 5, Blank)],
+        [[9], [1, 2], [3, 4], [3, 6]])
+}
+fn theory_jump() → CCSat {
+    match theory_diamond().solve(6) { CCLimit(s) => s, _ => start([]) }
+}
+theorem theory_uip(): match theory_jump().log as λ _ => List<Nat> {
+    Cons(CCRup(c, _), Cons(CCTheory(_, _), Nil)) => c, _ => [],
+} = [3] { refl }
+theorem theory_replay(): theory_diamond().check_log(theory_jump().log) = True { refl }
+theorem theory_root(): theory_jump().stack.saved = [] { refl }
+theorem theory_rollback(): theory_jump().stack.now.cc.forest.explain(4, 5) = None { refl }
+theorem theory_resume(): match theory_diamond().solve(20) { CCCandidate(_) => True, _ => False } = True { refl }
+
+// Watch d != e and f(a) != f(c). The first merge changes neither
+// endpoint. The second wakes only the pair affected by congruence.
+fn apart_base() → CCSat { push(push(push(start([]), 3), 7), 0) }
+fn apart_clash() → CCSat { push(apart_base(), 4) }
+theorem pending_clear(): apart_base().stack.now.cc.apart().pending = [] { refl }
+theorem active_pairs(): apart_clash().stack.now.negative = [3, 1] { refl }
+theorem only_affected(): apart_clash().stack.now.cc.apart().pending = [3] { refl }
+theorem same_evidence():
+    cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.cc.apart().pending) =
+    cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.negative) { refl }
+theorem clash_found(): match cc_clash(problem([]), apart_clash().stack.now, apart_clash().stack.now.cc.apart().pending) {
+    CCCore(_) => True, _ => False,
+} = True { refl }
+theorem fresh_batch(): jump(apart_clash()).next.stack.now.cc.apart().pending = [2] { refl }
+
+theorem initial_coverage(): start([]).stack.now.Covers(problem([])) { problem([]).start_covers() }
+theorem negative_coverage(): push(start([]), 3).stack.now.Covers(problem([])) {
+    start([]).stack.now.assign_covers(problem([]), initial_coverage(), refl, 3)
+}
+theorem two_watches_covered(): push(push(start([]), 3), 7).stack.now.Covers(problem([])) {
+    push(start([]), 3).stack.now.assign_covers(problem([]), negative_coverage(), refl, 7)
+}
+theorem before_coverage(): apart_base().stack.now.Covers(problem([])) {
+    push(push(start([]), 3), 7).stack.now.assign_covers(problem([]), two_watches_covered(), refl, 0)
+}
+theorem agreement(): cc_clash(problem([]), apart_base().stack.now, apart_base().stack.now.negative) = CCClear {
+    apart_base().stack.now.quiet_full(problem([]), before_coverage(), refl)
+}
+theorem after_coverage(): apart_clash().stack.now.Covers(problem([])) {
+    apart_base().stack.now.assign_covers(problem([]), before_coverage(), refl, 4)
+}

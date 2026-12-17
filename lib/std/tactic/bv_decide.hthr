@@ -2173,7 +2173,10 @@ fn bv_decide_verdict(binder: Option<LocalRef>, opaque: Bool, ops: BVOps, g: Goal
     }
 }
 
-fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<BVSized> {
+// Share the reader, normalizer and proof reconstruction with alternative
+// SAT backends. The caller must supply a proof about these exact clauses.
+fn bv_decide_sized_by(binder: Option<LocalRef>, opaque: Bool, depth: Nat,
+    solver: BVPred → Nat → Expr → Tac<SatVerdict>) → Tac<BVSized> {
     let g <- goal();
     let ops <- bv_ops_with(opaque, False);
     let plain <- bv_reading(ops, g, depth);
@@ -2201,12 +2204,16 @@ fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<B
     let pe = pred.quote(q);
     match cost.leb(bv_blast_budget()) {
         True => {
-            let verdict <- sat(bv_app(l.clauses, [bv_app(l.norm, [pe]), NatLit(k)]), k + 1).or_fail("bv_decide: ");
+            let verdict <- solver(pred, k, bv_app(l.clauses, [bv_app(l.norm, [pe]), NatLit(k)]));
             bv_decide_verdict(binder, opaque, ops, g, reading, read, hs, ws, bs, wbits, k, offs, pred, q, l, pe, verdict)
         },
         False => pure(BVTooLarge("bv_decide: the claim is too large to blast: about " ++ bv_decimal(20, cost) ++ " circuit bits, past the budget of " ++ bv_decimal(20, bv_blast_budget()) ++
             " (a word read bit by bit is blasted once per bit)")),
     }
+}
+
+fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<BVSized> {
+    bv_decide_sized_by(binder, opaque, depth, λ _ k cs => sat(cs, k + 1).or_fail("bv_decide: "))
 }
 
 // `opaque`: read with the calls past `depth` levels taken whole.

@@ -1,0 +1,203 @@
+// Coverage of the disequality work list across arbitrary closing rounds.
+// Reuse the parent incidence proofs with pair ids in place of app ids.
+// These projections are proof-only. No second forest or signature table
+// is built at run time.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import backtrack_union_find;
+import incremental_cc;
+import incremental_cc_index;
+import incremental_cc_sound;
+
+spec fn CCApart::index(self w: CCApart) → CCTables {
+    CCTables(MEmpty, w.rows, MEmpty, w.pending, None)
+}
+
+theorem CCApart::registered(self w: CCApart, l, r, i: Nat):
+    Mem(i, w.watch(l, r, i).row(l)) ∧ Mem(i, w.watch(l, r, i).row(r)) ∧
+    Mem(i, w.watch(l, r, i).pending) ∧
+    ((k, j: Nat) → Mem(j, w.row(k)) → Mem(j, w.watch(l, r, i).row(k))) {
+    let post: (CCApart → Type) = λ t => Mem(i, t.row(l)) ∧ Mem(i, t.row(r)) ∧ Mem(i, t.pending) ∧
+        ((k, j: Nat) → Mem(j, w.row(k)) → Mem(j, t.row(k)));
+    let first = (w with { pending = Cons(i, w.pending) }).add(l, i);
+    match h: l.same(r) as λ b => post(if b { first } else { first.add(r, i) }) {
+        True => {
+            let row = w.index().use_here(l, i);
+            And(row, And({ rewrite sym(l.same_sound(r, h)); row }, And(Inl(refl), w.index().use_kept(l, i))))
+        },
+        False => {
+            let one = w.index().add_use(l, i);
+            And(one.use_kept(r, i, l, i, w.index().use_here(l, i)),
+                And(one.use_here(r, i), And(Inl(refl), λ k j m => one.use_kept(r, i, k, j, w.index().use_kept(l, i, k, j, m)))))
+        },
+    }
+}
+
+record PairRun<J>(s, t: IncrementalCC<J>) {
+    size: t.forest.len() = s.forest.len(),
+    queued: (i: Nat) → Mem(i, s.apart().pending) → Mem(i, t.apart().pending),
+    endpoint: (i, a: Nat) → a < s.forest.len() → Mem(i, s.apart().row(s.forest.current().root(a))) →
+        Mem(i, t.apart().row(t.forest.current().root(a))) ∧
+        (Mem(i, t.apart().pending) ∨ t.forest.current().root(a) = s.forest.current().root(a)),
+}
+
+theorem PairRun::compose<J>(s, t, u: IncrementalCC<J>, p: PairRun<J>(s, t), q: PairRun<J>(t, u)):
+    PairRun<J>(s, u) {
+    PairRun(trans(q.size, p.size), λ i m => q.queued(i, p.queued(i, m)), λ i a ha m => {
+        let x = p.endpoint(i, a, ha, m);
+        let y = q.endpoint(i, a, { rewrite p.size; ha }, x.left);
+        And(y.left, match y.right {
+            Inl(hit) => Inl(hit),
+            Inr(same) => match x.right {
+                Inl(hit) => Inl(q.queued(i, hit)),
+                Inr(old) => Inr(trans(same, old)),
+            },
+        })
+    })
+}
+
+theorem IncrementalCC::pairs_idle<J>(self s: IncrementalCC<J>): PairRun<J>(s, s) {
+    PairRun(refl, λ _ m => m, λ _ _ _ m => And(m, Inr(refl)))
+}
+
+theorem pair_move_link<J>(v, u: UfImage<J>, o: Option<CCApart>, p: UfLink<J>):
+    CCRows<J>(v, u, o.unwrap_or(CCApart::empty()).index(), o.unwrap_or(CCApart::empty()).index().moved(p.lo, p.hi)) →
+    CCRows<J>(v, u, o.unwrap_or(CCApart::empty()).index(), o.map(λ w => w.moved(p.lo, p.hi)).unwrap_or(CCApart::empty()).index()) {
+    match o {
+        None => λ _ => CCRows(λ _ no => false_elim(no), λ _ _ _ no => false_elim(no)),
+        Some(_) => λ h => CCRows(h.pending, h.parent),
+    }
+}
+
+theorem CCTables::apart_move<J>(self t: CCTables, v, u: UfImage<J>, p: Option<UfLink<J>>):
+    CCRows<J>(v, u, t.apart.unwrap_or(CCApart::empty()).index(), t.apart.unwrap_or(CCApart::empty()).index().after_link(p)) →
+    CCRows<J>(v, u, t.apart.unwrap_or(CCApart::empty()).index(), t.after_link(p).apart.unwrap_or(CCApart::empty()).index()) {
+    match p {
+        None => λ h => h,
+        Some(link) => pair_move_link(v, u, t.apart, link),
+    }
+}
+
+theorem IncrementalCC::pairs_union<J>(self s: IncrementalCC<J>, a, b: Nat, j: J,
+    ha: ∥a < s.forest.len()∥, hb: ∥b < s.forest.len()∥):
+    PairRun<J>(s, s.union(a, b, j, ha := ha, hb := hb)) {
+    let t = s.union(a, b, j, ha := ha, hb := hb);
+    let rows = cc_union_rows(s.forest, s.apart().index(), a, b, j, ha, hb);
+    let p = s.tables.apart_move(s.forest.current(), t.forest.current(), s.forest.current().plan(UfEdge(a, b, j)), rows);
+    PairRun(refl, p.pending, p.parent)
+}
+
+theorem IncrementalCC::pairs_merge<J>(self s: IncrementalCC<J>, derive: CCCong → J, a, b: Nat):
+    PairRun<J>(s, s.merge_apps(derive, a, b)) {
+    match s.tables.apps.get(a) {
+        None => s.pairs_idle(),
+        Some(x) => match s.tables.apps.get(b) {
+            None => s.pairs_idle(),
+            Some(y) => match (a + 1).le_dec(s.forest.len()) {
+                Inr(_) => s.pairs_idle(),
+                Inl(ha) => match (b + 1).le_dec(s.forest.len()) {
+                    Inr(_) => s.pairs_idle(),
+                    Inl(hb) => match s.forest.connected(x.fn_id, y.fn_id) && s.forest.connected(x.arg, y.arg) {
+                        False => s.pairs_idle(),
+                        True => s.pairs_union(a, b, derive(CCCong(a, b, x, y)), squash(ha), squash(hb)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem IncrementalCC::pairs_visit<J>(self s: IncrementalCC<J>, derive: CCCong → J, id: Nat):
+    PairRun<J>(s, s.visit(derive, id)) {
+    match s.tables.apps.get(id) {
+        None => s.pairs_idle(),
+        Some(x) => {
+            let l = s.forest.current().root(x.fn_id);
+            let r = s.forest.current().root(x.arg);
+            let row = s.tables.signatures.get(l).unwrap_or(NatMap::empty());
+            match row.get(r) {
+                None => PairRun(refl, λ _ m => m, λ _ _ _ m => And(m, Inr(refl))),
+                Some(other) => match id.same(other) {
+                    True => s.pairs_idle(),
+                    False => s.pairs_merge(derive, id, other),
+                },
+            }
+        },
+    }
+}
+
+theorem cc_pairs_batch<J>(ids: List<Nat>, derive: CCCong → J, s: IncrementalCC<J>):
+    PairRun<J>(s, cc_batch(ids, derive, s)) {
+    match ids {
+        Nil => s.pairs_idle(),
+        Cons(i, rest) => {
+            let t = s.visit(derive, i);
+            PairRun::compose(s, t, cc_batch(rest, derive, t), s.pairs_visit(derive, i), cc_pairs_batch(rest, derive, t))
+        },
+    }
+}
+
+theorem IncrementalCC::pairs_round<J>(self s: IncrementalCC<J>, derive: CCCong → J):
+    PairRun<J>(s, s.round(derive)) {
+    let t: IncrementalCC<J> = s with { tables = s.tables with { pending = [] } };
+    let p = cc_pairs_batch(s.tables.pending, derive, t);
+    PairRun(p.size, p.queued, p.endpoint)
+}
+
+theorem cc_pairs_rounds<J>(fuel: Nat, derive: CCCong → J, s: IncrementalCC<J>):
+    PairRun<J>(s, cc_rounds(fuel, derive, s)) {
+    match fuel {
+        Zero => s.pairs_idle(),
+        Succ(k) => match s.is_closed() {
+            True => s.pairs_idle(),
+            False => {
+                let t = s.round(derive);
+                PairRun::compose(s, t, cc_rounds(k, derive, t), s.pairs_round(derive), cc_pairs_rounds(k, derive, t))
+            },
+        },
+    }
+}
+
+theorem IncrementalCC::pairs_close<J>(self s: IncrementalCC<J>, derive: CCCong → J):
+    PairRun<J>(s, s.close(derive)) {
+    cc_pairs_rounds(s.forest.len() + 1, derive, s)
+}
+
+// If a previously separated pair becomes equal, at least one endpoint
+// must have moved. Its id is still queued after all subsequent moves.
+theorem PairRun::collision<J>(s, t: IncrementalCC<J>, run: PairRun<J>(s, t), i, a, b: Nat,
+    ha: a < s.forest.len(), hb: b < s.forest.len(),
+    left: Mem(i, s.apart().row(s.forest.current().root(a))),
+    right: Mem(i, s.apart().row(s.forest.current().root(b))),
+    before: s.forest.current().root(a) ≠ s.forest.current().root(b),
+    after: t.forest.current().root(a) = t.forest.current().root(b)): Mem(i, t.apart().pending) {
+    match run.endpoint(i, a, ha, left).right {
+        Inl(hit) => hit,
+        Inr(l) => match run.endpoint(i, b, hb, right).right {
+            Inl(hit) => hit,
+            Inr(r) => false_elim(before(trans(sym(l), trans(after, r)))),
+        },
+    }
+}
+
+theorem IncrementalCC::rollback_watch_pair<J>(self s: IncrementalCC<J>, a, b, i: Nat):
+    s.checkpoint().watch_pair(a, b, i).rollback() = s {
+    s.rollback_checkpoint()
+}
+
+theorem IncrementalCC::rollback_drain_pairs<J>(self s: IncrementalCC<J>):
+    s.checkpoint().drain_pairs().rollback() = s {
+    s.rollback_checkpoint()
+}
+
+theorem IncrementalCC::drain_row<J>(self s: IncrementalCC<J>, k: Nat):
+    s.drain_pairs().apart().row(k) = s.apart().row(k) {
+    let keep: ((o: Option<CCApart>) →
+        o.map(λ w => w with { pending = [] }).unwrap_or(CCApart::empty()).row(k) = o.unwrap_or(CCApart::empty()).row(k)) =
+        λ o => match o { None => refl, Some(_) => refl };
+    keep(s.tables.apart)
+}

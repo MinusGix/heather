@@ -1,0 +1,265 @@
+// Semantic checking depends only on the listed premises and the source
+// applications. Neither the proof forest nor the DAG producer is trusted.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import nat_map;
+import backtrack_union_find;
+import incremental_cc;
+import hgrind_core;
+import incremental_grind;
+import incremental_cc_complete;
+import incremental_grind_complete;
+import cc_dag;
+
+fn DagSound(t: DagTable<Bool>, den: Nat → Nat) → Type {
+    (a: Nat) → (b: Nat) → t.get(a, b).is_some() = True → den(a) = den(b)
+}
+
+theorem dag_empty_sound(den: Nat → Nat): DagSound(DagTable::empty(), den) {
+    λ a b bad => absurd(bad)
+}
+
+theorem dag_put_sound(t: DagTable<Bool>, den: Nat → Nat, ok: DagSound(t, den), x, y: Nat, eq: den(x) = den(y)):
+    DagSound(t.put(x, y, True), den) {
+    let row = t.rows.get(x).unwrap_or(NatMap::empty());
+    let new = row.set(y, True);
+    λ a b hit => {
+        let get = λ (o: Option<NatMap<Bool>>) => o.unwrap_or(NatMap::empty()).get(b).is_some();
+        match x.eq_dec(a) {
+            Inr(ne) => ok(a, b, trans(sym(cong_fn(get, nat_map_get_set_other(t.rows, x, new, a, ne))), hit)),
+            Inl(e) => match y.eq_dec(b) {
+                Inl(f) => { rewrite sym(e), sym(f); eq },
+                Inr(ne) => {
+                    let same = cong_fn(get, nat_map_get_set_same(t.rows, x, new));
+                    let other = cong_fn(λ (o: Option<Bool>) => o.is_some(), nat_map_get_set_other(row, y, True, b, ne));
+                    rewrite sym(e);
+                    ok(x, b, trans(sym(trans(same, other)), rewrite(sym(e), in := hit)))
+                },
+            },
+        }
+    }
+}
+
+theorem dag_known_sound(t: DagTable<Bool>, den: Nat → Nat, ok: DagSound(t, den), a, b: Nat):
+    t.known(a, b) = True → den(a) = den(b) {
+    match e: a.same(b) {
+        True => λ _ => cong_fn(den, a.same_sound(b, e)),
+        False => match h: t.get(a, b) {
+            Some(_) => λ _ => ok(a, b, { rewrite h; refl }),
+            None => λ hit => sym(ok(b, a, hit)),
+        },
+    }
+}
+
+theorem dag_app_sound(g: CCGraph, t: DagTable<Bool>, den: Nat → Nat, app: Nat → Nat → Nat,
+    ok: DagSound(t, den), m: IncInterpretation(g, den, app), a, b: Nat):
+    DagLine(a, b, DagApp).valid(g, t) = True → den(a) = den(b) {
+    match l: g.node_at(a) {
+        None => λ bad => absurd(bad),
+        Some(x) => match r: g.node_at(b) {
+            None => λ bad => absurd(bad),
+            Some(y) => λ hit => {
+                let both = Bool::and_true_split(hit);
+                let kinds = Bool::and_true_split(both.left);
+                let children = Bool::and_true_split(both.right);
+                let f = dag_known_sound(t, den, ok, x.left, y.left, children.left);
+                let arg = dag_known_sound(t, den, ok, x.right, y.right, children.right);
+                let step = trans(cong_fn(λ z => app(z, den(x.right)), f), cong_fn(λ z => app(den(y.left), z), arg));
+                trans(m.term(a, x, l, kinds.left), trans(step, sym(m.term(b, y, r, kinds.right))))
+            },
+        },
+    }
+}
+
+theorem dag_select_hit(g: CCGraph, i: Nat, ids: List<Nat>, h: HGEq):
+    g.eqs.nth(i) = Some(h) → dag_select(g, Cons(i, ids)) = Cons(h, dag_select(g, ids)) {
+    match g.eqs.nth(i) as λ o => o = Some(h) →
+        (match o as λ _ => List<HGEq> { None => dag_select(g, ids), Some(e) => Cons(e, dag_select(g, ids)) }) =
+            Cons(h, dag_select(g, ids)) {
+        None => λ bad => absurd(bad),
+        Some(e) => λ hit => cong(Option::some_inj(e, h, hit)),
+    }
+}
+
+theorem dag_line_sound(g: CCGraph, t: DagTable<Bool>, den: Nat → Nat, app: Nat → Nat → Nat,
+    ok: DagSound(t, den), x, y: Nat, rule: DagRule, ps: List<DagLine>):
+    DagLine(x, y, rule).valid(g, t) = True →
+    IncInterpretation(dag_graph(g, dag_givens(Cons(DagLine(x, y, rule), ps))), den, app) →
+    den(x) = den(y) ∧ IncInterpretation(dag_graph(g, dag_givens(ps)), den, app) {
+    match rule {
+        DagGiven(i) => match at: g.eqs.nth(i) {
+            None => λ bad _ => absurd(bad),
+            Some(h) => λ hit m => {
+                let pair = Bool::and_true_split(hit);
+                let l = x.same_sound(h.lhs, pair.left);
+                let r = y.same_sound(h.rhs, pair.right);
+                let sel = dag_select_hit(g, i, dag_givens(ps), h, at);
+                let here: Mem(h, dag_select(g, Cons(i, dag_givens(ps)))) = { rewrite sel; Inl(refl) };
+                let eq = m.given(h, here);
+                And(trans(cong_fn(den, l), trans(eq, sym(cong_fn(den, r)))),
+                    IncInterpretation(λ e member => m.given(e, {
+                        let there: Mem(e, dag_select(g, Cons(i, dag_givens(ps)))) = { rewrite sel; Inr(member) };
+                        there
+                    }), m.term))
+            },
+        },
+        DagApp => λ hit m => And(dag_app_sound(dag_graph(g, dag_givens(ps)), t, den, app, ok, m, x, y, hit), m),
+        DagTrans(mid) => λ hit m => {
+            let pair = Bool::and_true_split(hit);
+            And(trans(dag_known_sound(t, den, ok, x, mid, pair.left),
+                dag_known_sound(t, den, ok, mid, y, pair.right)), m)
+        },
+    }
+}
+
+theorem dag_check_sound(ps: List<DagLine>, g: CCGraph, t: DagTable<Bool>, a, b: Nat,
+    den: Nat → Nat, app: Nat → Nat → Nat, ok: DagSound(t, den),
+    m: IncInterpretation(dag_graph(g, dag_givens(ps)), den, app)):
+    dag_check(ps, g, t, a, b) = True → den(a) = den(b) {
+    match ps {
+        Nil => dag_known_sound(t, den, ok, a, b),
+        Cons(p, rest) => match t.known(p.a, p.b) {
+            True => λ bad => absurd(bad),
+            False => match good: p.valid(g, t) {
+                False => λ bad => absurd(bad),
+                True => λ tail => {
+                    let step = dag_line_sound(g, t, den, app, ok, p.a, p.b, p.rule, rest, good, m);
+                    dag_check_sound(rest, g, t.put(p.a, p.b, True), a, b, den, app,
+                        dag_put_sound(t, den, ok, p.a, p.b, step.left), step.right, tail)
+                },
+            },
+        },
+    }
+}
+
+theorem CCDag::check_sound(self d: CCDag, g: CCGraph, a, b: Nat, checked: d.check(g, a, b) = True,
+    den: Nat → Nat, app: Nat → Nat → Nat, m: IncInterpretation(dag_graph(g, d.support()), den, app)):
+    den(a) = den(b) {
+    dag_check_sound(d.lines, g, DagTable::empty(), a, b, den, app, dag_empty_sound(den), m,
+        Bool::and_true_split(checked).right)
+}
+
+// Each retained index has its own countermodel after deletion.
+fn DagEssential(g: CCGraph, d: CCDag, a, b, i: Nat) → Type {
+    ∃ den: Nat → Nat, ∃ app: Nat → Nat → Nat,
+        IncInterpretation(dag_graph(g, dag_without(d.support(), i)), den, app) ∧ den(a) ≠ den(b)
+}
+
+record DagMinimalProof(g: CCGraph, d: CCDag, a, b: Nat) {
+    checked: d.check(g, a, b) = True,
+    sufficient: (den: Nat → Nat) → (app: Nat → Nat → Nat) →
+        IncInterpretation(dag_graph(g, d.support()), den, app) → den(a) = den(b),
+    essential: (i: Nat) → Mem(i, d.support()) → DagEssential(g, d, a, b, i),
+}
+
+theorem dag_replace_ne(sub: CCGraph, u: IncrementalCC<ProofEdge>, ids: List<Nat>, a, b: Nat):
+    dag_replace(sub, u, ids, a, b) ≠ DagMinimal {
+    match sub.proof_dag(u.forest, a, b) {
+        None => λ bad => absurd(bad),
+        Some(p) => match dag_rebase(p.lines, ids) {
+            None => λ bad => absurd(bad),
+            Some(_) => λ bad => absurd(bad),
+        },
+    }
+}
+
+theorem dag_countermodel(g: CCGraph, d: CCDag, a, b, i: Nat, checked: d.check(g, a, b) = True,
+    u: IncrementalCC<ProofEdge>, built: dag_graph(g, dag_without(d.support(), i)).incremental() = Some(u),
+    miss: u.forest.connected(a, b) = False): DagEssential(g, d, a, b, i) {
+    let sub = dag_graph(g, dag_without(d.support(), i));
+    let q = sub.incremental_model(u, built);
+    let bounds = Bool::and_true_split(Bool::and_true_split(checked).left);
+    let l = (a + 1).le_of_leb(g.nodes.len(), bounds.left);
+    let r = (b + 1).le_of_leb(g.nodes.len(), bounds.right);
+    Exists(λ x => u.class_of(x), Exists(λ x y => u.apply_class(x, y),
+        And(IncClosed::model(sub, u, q), λ eq => absurd(trans(sym(miss),
+            u.forest.cc_connected(a, b, { rewrite q.size; l }, { rewrite q.size; r }, eq))))))
+}
+
+theorem dag_try_sound(ids: List<Nat>, g: CCGraph, d: CCDag, a, b: Nat, checked: d.check(g, a, b) = True):
+    dag_try(ids, g, d, a, b, dag_seed(g)) = DagMinimal → (j: Nat) → Mem(j, ids) → DagEssential(g, d, a, b, j) {
+    match ids {
+        Nil => λ _ _ no => false_elim(no),
+        Cons(i, rest) => {
+            let keep = dag_without(d.support(), i);
+            let sub = dag_graph(g, keep);
+            match built: dag_trial(dag_seed(g), sub) {
+                None => λ bad => absurd(bad),
+                Some(u) => match hit: u.forest.connected(a, b) {
+                    True => λ bad => false_elim(dag_replace_ne(sub, u, keep, a, b, bad)),
+                    False => λ tail j m => match m {
+                        Inl(e) => { rewrite e; dag_countermodel(g, d, a, b, i, checked, u, built, hit) },
+                        Inr(mem) => dag_try_sound(rest, g, d, a, b, checked, tail, j, mem),
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem dag_shrink_sound(fuel: Nat, g: CCGraph, d: CCDag, a, b: Nat, out: CCDag):
+    dag_shrink(fuel, g, d, a, b, dag_seed(g)) = Some(out) → DagMinimalProof(g, out, a, b) {
+    match fuel {
+        Zero => λ bad => absurd(bad),
+        Succ(k) => match checked: d.check(g, a, b) {
+            False => λ bad => absurd(bad),
+            True => match pass: dag_try(d.support(), g, d, a, b, dag_seed(g)) {
+                DagBad => λ bad => absurd(bad),
+                DagMinimal => λ hit => {
+                    rewrite sym(Option::some_inj(d, out, hit));
+                    DagMinimalProof(checked, d.check_sound(g, a, b, checked),
+                        dag_try_sound(d.support(), g, d, a, b, checked, pass))
+                },
+                DagSmaller(p) => match (p.support().len() + 1).leb(d.support().len()) {
+                    False => λ bad => absurd(bad),
+                    True => dag_shrink_sound(k, g, p, a, b, out),
+                },
+            },
+        },
+    }
+}
+
+theorem CCDag::minimize_sound(self d: CCDag, g: CCGraph, a, b: Nat, out: CCDag):
+    d.minimize(g, a, b) = Some(out) → DagMinimalProof(g, out, a, b) {
+    dag_shrink_sound(d.support().len() + 1, g, d, a, b, out)
+}
+
+theorem CCGraph::minimal_dag_sound(self g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat, out: CCDag):
+    g.minimal_dag(f, a, b) = Some(out) → DagMinimalProof(g, out, a, b) {
+    match g.proof_dag(f, a, b) {
+        None => λ bad => absurd(bad),
+        Some(d) => d.minimize_sound(g, a, b, out),
+    }
+}
+
+// Pin one disequality from the conflict scan. Restoring it makes the
+// selected inputs inconsistent. Removing any one input restores a model.
+fn dag_conflict_graph(g: CCGraph, ids: List<Nat>, h: HGNeq) → CCGraph {
+    dag_graph(g, ids) with { neqs = [h] }
+}
+
+fn DagSat(g: CCGraph) → Type {
+    ∃ den: Nat → Nat, ∃ app: Nat → Nat → Nat, IncModel(g, den, app)
+}
+
+record DagConflictProof(g: CCGraph, d: CCDag, h: HGNeq) {
+    inconsistent: ¬DagSat(dag_conflict_graph(g, d.support(), h)),
+    drop_eq: (i: Nat) → Mem(i, d.support()) → DagSat(dag_conflict_graph(g, dag_without(d.support(), i), h)),
+    drop_neq: DagSat(dag_graph(g, d.support())),
+}
+
+theorem dag_conflict_minimal(g: CCGraph, d: CCDag, h: HGNeq, q: DagMinimalProof(g, d, h.lhs, h.rhs)):
+    DagConflictProof(g, d, h) {
+    DagConflictProof(λ sat => match sat {
+        Exists(den, Exists(app, m)) => m.apart(h, Inl(refl), q.sufficient(den, app, m.positive)),
+    }, λ i member => match q.essential(i, member) {
+        Exists(den, Exists(app, And(m, ne))) => Exists(den, Exists(app, IncModel(m, λ e mem => match mem {
+            Inl(eq) => { rewrite eq; ne },
+            Inr(no) => false_elim(no),
+        }))),
+    }, Exists(λ _ => 0, Exists(λ _ _ => 0,
+        IncModel(IncInterpretation(λ _ _ => refl, λ _ _ _ _ => refl), λ _ no => false_elim(no)))))
+}

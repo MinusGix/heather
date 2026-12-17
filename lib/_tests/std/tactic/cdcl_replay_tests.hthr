@@ -1,0 +1,120 @@
+import logic;
+import nat;
+import bool;
+import list;
+import option;
+import tactic;
+import cc_dag;
+import forest_cc;
+import cdcl_grind;
+import cdcl_replay_sound;
+
+// In these equality proofs, or_elim takes two lambdas, and sharing
+// introduces an immediately applied lambda. Count the actual term,
+// independently of the names assigned to temporary assumptions.
+fn replay_binders(e: Expr, bindings: Bool) → Nat {
+    match e {
+        App(f, x) => {
+            let bound = match f { Lam(_, _) => True, _ => False };
+            replay_binders(f, bindings) + replay_binders(x, bindings) + (if bindings && bound { 1 } else { 0 })
+        },
+        Lam(_, b) => replay_binders(b, bindings) + (if bindings { 0 } else { 1 }),
+        _ => 0,
+    }
+}
+
+fn check_shape(pf: Expr, splits, bindings: Nat) → Tac<Expr> {
+    if !replay_binders(pf, True).same(bindings) { fail("unexpected number of shared proofs", []) } else {
+        if replay_binders(pf, False).same(splits + splits + bindings) { pure(pf) } else {
+            fail("unexpected number of case branches", [])
+        }
+    }
+}
+
+// These examples are small enough to use the scan by default. Force
+// the index too, and send its proof through the kernel.
+fn replay_shape(splits, bindings: Nat) → Tac<Expr> {
+    let scan <- cdcl_cc();
+    let _ <- check_shape(scan, splits, bindings);
+    let pf <- forest_snapshot("cdcl_cc: ", cg_goal(λ rs todo => CGIndexed(CGIndex::build(rs, todo)), 4096));
+    let same <- defeq(scan, pf);
+    if same { check_shape(pf, splits, bindings) } else { fail("replay schedulers returned different proofs", []) }
+}
+
+// Four independent orientations used to generate fifteen case eliminations.
+theorem orientations<A>(f: A → A, a, b, c, d, e: A, ab: a = b ∨ b = a, bc: b = c ∨ c = b,
+    cd: c = d ∨ d = c, de: d = e ∨ e = d): f(a) = f(e) { by replay_shape(4, 4) }
+
+// A single joined equality needs both parent bridges and symmetry.
+theorem bridges<A>(f: A → A, a, b, c, d: A, ac: a = c, bd: b = d, h: a = b ∨ (b = a ∨ d = c)):
+    f(a) = f(b) { by replay_shape(2, 1) }
+
+// Only the common application prefix can move outside the split.
+theorem prefix<A>(f, g: A → A, p: A → A → A, a, b, x, y, z: A, eq: a = b, h: x = y ∨ x = z):
+    p(f(g(a)), x) = p(f(g(b)), y) ∨ p(f(g(a)), x) = p(f(g(b)), z) {
+    by replay_shape(1, 3)
+}
+
+// The second branch needs its own hypothesis even though the first
+// branch proves an equality with one of the same endpoints.
+theorem distinct<A>(f: A → A, a, b, c: A, h: a = b ∨ a = c):
+    f(a) = f(b) ∨ f(a) = f(c) { by replay_shape(1, 0) }
+
+// Only a subtree can join. Its binding must stay inside the right
+// branch, and the left branch must still prove its own conclusion.
+theorem partial_join<A>(f: A → A, a, b, c: A, h: a = b ∨ (a = c ∨ c = a)):
+    f(a) = f(b) ∨ f(a) = f(c) { by replay_shape(2, 1) }
+
+// In each outer branch a different partial application is available
+// for the inner split. Neither equality is available at the root.
+theorem scoped<A>(p: A → A → A, a, b, c, x, y, z: A, h: a = b ∨ a = c, k: x = y ∨ x = z):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, x) = p(c, y) ∨ p(a, x) = p(c, z)) {
+    by replay_shape(3, 2)
+}
+
+// Selecting a = b or a = c first lets each branch use just one
+// further case. Each partial application is shared in that branch.
+theorem dispatch<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    left: x = y ∨ x = z, right: u = v ∨ u = w, choose: a = b ∨ a = c):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by replay_shape(3, 2)
+}
+
+theorem dispatch_first<A>(p: A → A → A, a, b, c, x, y, z, u, v, w: A,
+    choose: a = b ∨ a = c, left: x = y ∨ x = z, right: u = v ∨ u = w):
+    (p(a, x) = p(b, y) ∨ p(a, x) = p(b, z)) ∨ (p(a, u) = p(c, v) ∨ p(a, u) = p(c, w)) {
+    by replay_shape(3, 2)
+}
+
+// Only the branch without a conflict needs the inner case.
+theorem early_conflict<A>(f: A → A, a, b, c, x, y: A, h: c = x ∨ c = y, k: a = b ∨ a = c, n: a ≠ b):
+    f(a) = f(x) ∨ f(a) = f(y) { by replay_shape(2, 0) }
+
+// Schedule-only fixtures. The unused DAG fields are placeholders.
+// Occurrence 2 can be derived from 1 even when 2 was not selected.
+fn chain_rules() → List<CGLemma> {
+    [CGLemma(0, CCDag([]), [2], True), CGLemma(2, CCDag([]), [1], False)]
+}
+
+theorem keep_producer():
+    cg_branch(chain_rules(), CGLeaf(1), CGLeaf(2)) = chain_rules() { refl }
+
+theorem forward_chain():
+    cg_ready(cg_supply(cg_supply(chain_rules(), 1), 2)) = Some(CGLemma(0, CCDag([]), [], True)) { refl }
+
+theorem keep_chain():
+    CGReach(chain_rules(), λ i => i = 1, 2, 0) →
+    CGReach(cg_exclude(chain_rules(), λ i => i.same(2)), λ i => i = 1, 2, 0) {
+    cg_exclude_preserves(chain_rules(), λ i => i = 1, λ i => i.same(2),
+        λ i h => { rewrite h; refl }, 2, 0)
+}
+
+// Only cross-branch repetitions should be bound at this split.
+// Reversed endpoints count, and a given never needs a new binding.
+fn candidate(a, b: Nat) → CGLemma {
+    CGLemma(0, CCDag([DagLine(0, 1, DagGiven(4)), DagLine(a, b, DagApp)]), [4], True)
+}
+
+theorem cross_only():
+    cg_across([candidate(2, 3), candidate(2, 3), candidate(5, 6)], [candidate(6, 5)]) =
+        [DagLine(6, 5, DagApp)] { refl }
