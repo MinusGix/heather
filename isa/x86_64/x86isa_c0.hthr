@@ -1,0 +1,255 @@
+// C0's control flow on the generated x86-64 model
+// (issues/isa-model-platform-assumption.md, "The control-flow slice").
+//
+// C0 (lib/c0) compiles statements to blocks and joins them with a tested
+// register, a short branch and a short jump (c0_asm: `emit_if_nz`,
+// `emit_while_nz`). Its two control-flow theorems, `site_runs_c0_if_nz` and
+// `site_runs_c0_while_nz`, are restated here over `X86Runs`, for the same
+// emitted programs, with the same layout hypotheses.
+//
+// What is not here is the straight-line half. `X86C0Stmts` says what it
+// owes, that each statement's block takes an environment to the
+// statement's value of it, and the two theorems take it as a hypothesis.
+// Proving it needs rules for the rest of what `compile_stmt` emits.
+//
+// The storage types are `T1` to `T5` in this module: `A`, `B` and `E` are
+// condition codes.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_signed;
+import list;
+import x86_64;
+import x86_64_layout;
+import x86_64_asm;
+import x86_64_asm_runs;
+import c0;
+import c0_asm;
+import x86isa;
+import x86isa_run;
+import x86isa_alu;
+import x86isa_flow;
+import x86isa_native;
+import x86isa_asm;
+
+// ---------------------------------------------------------------------------
+// C0's two invariants, read off the generated machine: each slot's register
+// holds the slot's value, and the registers C0 never writes hold what they
+// held in a reference state.
+
+fn X86C0Rel<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: Env(), s: SqX86Machine<T1, T2, T3, T4, T5>) → Type {
+    (q: Slot) → sq_read_reg(ops, s, x86_gpr(slot_gpr(q))) = env(q)
+}
+
+fn X86C0Kept<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, s0, s: SqX86Machine<T1, T2, T3, T4, T5>) → Type {
+    sq_read_reg(ops, s, x86_gpr(Rsp)) = sq_read_reg(ops, s0, x86_gpr(Rsp)) ∧
+    (sq_read_reg(ops, s, x86_gpr(Rbp)) = sq_read_reg(ops, s0, x86_gpr(Rbp)) ∧
+    (sq_read_reg(ops, s, x86_gpr(Rbx)) = sq_read_reg(ops, s0, x86_gpr(Rbx)) ∧
+    (sq_read_reg(ops, s, x86_gpr(Rsi)) = sq_read_reg(ops, s0, x86_gpr(Rsi)) ∧
+     sq_read_reg(ops, s, x86_gpr(Rdi)) = sq_read_reg(ops, s0, x86_gpr(Rdi)))))
+}
+
+fn X86C0Holds<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>) →
+    SqX86Machine<T1, T2, T3, T4, T5> → Type {
+    λ s => X86C0Rel(ops, env, s) ∧ X86C0Kept(ops, s0, s)
+}
+
+// What the straight-line half owes: a statement's block, wherever it sits in
+// an assembled program, runs from its start to its end and takes the
+// invariants at `env` to the invariants at the statement's value of `env`.
+fn X86C0Stmts<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu) → Type {
+    (origin: BitVec(64)) → (p: Prog) → (last: List<BitVec(8)>) → FillsFit(p, no_fills()) → (k: Nat) → (before: Prog) → (name: Nat) → (stmt: Stmt) →
+    asm_back(p, k) = At(before, name, Block(compile_stmt(stmt))) → (env: Env()) → (s0: SqX86Machine<T1, T2, T3, T4, T5>) →
+    X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(before), prog_len(before) + block_length(compile_stmt(stmt)),
+        X86C0Holds(ops, env, s0), X86C0Holds(ops, eval_stmt(stmt, env), s0))
+}
+
+// ---------------------------------------------------------------------------
+// The test of a slot.
+
+// C0 asks "is it zero" bit by bit; the model's zero flag compares with 0.
+theorem x86_c0_is_zero(x: BitVec(64)): is_zero_bits(64, x) = x.eq_bit(0) {
+    trans(cong_fn(λ (y: BitVec(64)) => is_zero_bits(64, y), sym(BitVec::sub_zero(64, x))), zero_bits_sub(64, x, BitVec::zero()))
+}
+
+fn x86_c0_test_block<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, register: Gpr) → List<X86Item<T1, T2, T3, T4, T5>> {
+    [x86_test_rr64(ops, x86_gpr(register), x86_gpr(register))]
+}
+
+// `test r, r` on a slot's register, as a block item under any label: the
+// zero flag then says whether the slot is zero, and nothing else changed.
+theorem x86_c0_test<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu, origin: BitVec(64),
+    p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()), k: Nat, start: Prog, name: Nat, cond: Slot,
+    at: asm_back(p, k) = At(start, name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>):
+    X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(start), prog_len(start) + block_length([TestRR(slot_gpr(cond), slot_gpr(cond))]),
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ X86C0Holds(ops, env, s0, s))
+{
+    let register = slot_gpr(cond);
+    x86_asm_runs_block(ops, cpu, origin, no_fills(), p, last, fits, k, start, name, [TestRR(register, register)], at, x86_c0_test_block(ops, register),
+        cong_fn(λ (bytes: List<BitVec(8)>) => bytes.append(Nil), sym(x86_native_binop_bytes(SqTEST, register, register))),
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ X86C0Holds(ops, env, s0, s),
+        ⟨x86_test_rr64_straight(ops, x86_gpr(register), x86_gpr(register)), known⟩,
+        λ u j s _ => ⟨refl, known⟩,
+        λ u j s h => ⟨trans(x86_test_self_zero(ops, u(j), 3, x86_gpr(register), s), cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), h.left(cond))), h⟩)
+}
+
+// ---------------------------------------------------------------------------
+// If-else.
+
+// `eval_if_nz` by the test's answer.
+fn x86_c0_if_pick(zero: Bool, nz, z: Stmt, env: Env()) → Env() { match zero { False => eval_stmt(nz, env), True => eval_stmt(z, env) } }
+
+// `site_runs_c0_if_nz` on the generated model: the test, the branch to the
+// else arm where the slot is zero, the then arm and its jump to the join.
+theorem x86_runs_c0_if_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu, stmts: X86C0Stmts(ops, cpu), origin: BitVec(64),
+    p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()),
+    start: Prog, cond: Slot, else_name, join_name: Nat, nz, z: Stmt,
+    test_k, branch_k, yes_k, jump_k, no_k: Nat,
+    test_at: asm_back(p, test_k) = start.test_label(slot_gpr(cond)),
+    branch_at: asm_back(p, branch_k) = start.branch_label_by(slot_gpr(cond), else_name, True),
+    yes_at: asm_back(p, yes_k) = then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz))),
+    jump_at: asm_back(p, jump_k) = then(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz))), JmpShort(join_name)),
+    no_at: asm_back(p, no_k) = emit_if_nz(start, cond, else_name, join_name, nz, z),
+    else_lands: ShortForward(prog_len(start.test_label(slot_gpr(cond))),
+        asm_short_of(asm_labels(p), prog_len(start.test_label(slot_gpr(cond))), JccShort(E, else_name)),
+        prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))) + 2),
+    join_lands: ShortLands(
+        prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))),
+        asm_short_of(asm_labels(p), prog_len(then(start.branch_label_by(slot_gpr(cond), else_name, True), Block(compile_stmt(nz)))), JmpShort(join_name)),
+        prog_len(emit_if_nz(start, cond, else_name, join_name, nz, z))),
+    env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>):
+    X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(start), prog_len(emit_if_nz(start, cond, else_name, join_name, nz, z)),
+        X86C0Holds(ops, env, s0), X86C0Holds(ops, eval_if_nz(cond, nz, z, env), s0))
+{
+    let code = assemble(no_fills(), p, last);
+    let register = slot_gpr(cond);
+    let tested = start.test_label(register);
+    let branched = start.branch_label_by(register, else_name, True);
+    let yes_end = then(branched, Block(compile_stmt(nz)));
+    let jumped = then(yes_end, JmpShort(join_name));
+    let no_end = emit_if_nz(start, cond, else_name, join_name, nz, z);
+    let pre = X86C0Holds(ops, env, s0);
+    let post = X86C0Holds(ops, eval_if_nz(cond, nz, z, env), s0);
+    let mid = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ pre(s);
+    let zero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = True ∧ pre(s);
+    let nonzero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = False ∧ pre(s);
+    let test: X86Runs(ops, cpu, code, origin, prog_len(start), prog_len(tested), pre, mid) =
+        x86_c0_test(ops, cpu, origin, p, last, fits, test_k, start, 0, cond, test_at, env, s0);
+    let else_arm: X86Runs(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), zero, post) =
+        x86_runs_given(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), env(cond).eq_bit(0) = True, pre, post,
+            λ is_zero => x86_runs_weaken(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), pre, pre, X86C0Holds(ops, eval_stmt(z, env), s0), post,
+                stmts(origin, p, last, fits, no_k, jumped, else_name, z, no_at, env, s0), λ s h => h,
+                λ t h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_if_pick(b, nz, z, env), s0, t), trans(x86_c0_is_zero(env(cond)), is_zero), h)));
+    let then_arm: X86Runs(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), nonzero, post) =
+        x86_runs_given(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), env(cond).eq_bit(0) = False, pre, post,
+            λ not_zero => x86_runs_weaken(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), pre, pre, X86C0Holds(ops, eval_stmt(nz, env), s0), post,
+                stmts(origin, p, last, fits, yes_k, branched, 0, nz, yes_at, env, s0), λ s h => h,
+                λ t h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_if_pick(b, nz, z, env), s0, t), trans(x86_c0_is_zero(env(cond)), not_zero), h)));
+    let join: X86Runs(ops, cpu, code, origin, prog_len(yes_end), prog_len(no_end), post, post) =
+        x86_asm_runs_jump_short(ops, cpu, origin, no_fills(), p, last, fits, jump_k, yes_end, 0, join_name, jump_at, prog_len(no_end), join_lands, post, post,
+            λ s h => h);
+    x86_runs_trans(ops, cpu, code, origin, prog_len(start), prog_len(tested), prog_len(no_end), pre, mid, post, test,
+        x86_asm_runs_branch_short(ops, cpu, origin, no_fills(), p, last, fits, branch_k, tested, 0, E, else_name, branch_at, prog_len(yes_end) + 2, prog_len(no_end),
+            Inl(else_lands), mid, zero, nonzero, post,
+            λ s h goes => ⟨trans(sym(h.left), goes), h.right⟩,
+            λ s h stays => ⟨trans(sym(h.left), stays), h.right⟩,
+            else_arm,
+            x86_runs_trans(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), prog_len(no_end), nonzero, post, post, then_arm, join)))
+}
+
+// ---------------------------------------------------------------------------
+// While.
+
+// `eval_while_nz` one turn on, by the test's answer.
+fn x86_c0_while_pick(zero: Bool, env, later: Env()) → Env() { match zero { True => env, False => later } }
+
+// `site_runs_c0_while_nz` on the generated model, by induction on the turns
+// the source loop is given: the test, the branch to the exit where the slot
+// is zero, and otherwise the body, the jump back to the head, and the loop
+// again from the body's environment.
+theorem x86_runs_c0_while_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu, stmts: X86C0Stmts(ops, cpu), origin: BitVec(64),
+    p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()),
+    start: Prog, cond: Slot, head_name, exit_name: Nat, body: Stmt,
+    test_k, branch_k, body_k, back_k: Nat,
+    test_at: asm_back(p, test_k) = At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])),
+    branch_at: asm_back(p, branch_k) = then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)),
+    body_at: asm_back(p, body_k) = then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body))),
+    back_at: asm_back(p, back_k) = emit_while_nz(start, cond, head_name, exit_name, body),
+    exit_lands: ShortForward(
+        prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))),
+        asm_short_of(asm_labels(p), prog_len(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))]))), JccShort(E, exit_name)),
+        prog_len(emit_while_nz(start, cond, head_name, exit_name, body))),
+    back_lands: ShortBack(
+        prog_len(then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body)))),
+        asm_short_of(asm_labels(p),
+            prog_len(then(then(At(start, head_name, Block([TestRR(slot_gpr(cond), slot_gpr(cond))])), JccShort(E, exit_name)), Block(compile_stmt(body)))),
+            JmpShort(head_name)),
+        prog_len(start)),
+    s0: SqX86Machine<T1, T2, T3, T4, T5>, steps: Nat):
+    (env: Env()) →
+    is_zero_bits(64, eval_while_nz(cond, body, steps, env, cond)) = True →
+    X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(start), prog_len(emit_while_nz(start, cond, head_name, exit_name, body)),
+        X86C0Holds(ops, env, s0), X86C0Holds(ops, eval_while_nz(cond, body, steps, env), s0))
+{
+    let code = assemble(no_fills(), p, last);
+    let register = slot_gpr(cond);
+    let tested = At(start, head_name, Block([TestRR(register, register)]));
+    let branched = then(tested, JccShort(E, exit_name));
+    let bodied = then(branched, Block(compile_stmt(body)));
+    let loop_end = emit_while_nz(start, cond, head_name, exit_name, body);
+    match steps {
+        Zero => λ env done => {
+            let pre = X86C0Holds(ops, env, s0);
+            let mid = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ pre(s);
+            let zero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = True ∧ pre(s);
+            let nonzero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = False ∧ pre(s);
+            x86_runs_trans(ops, cpu, code, origin, prog_len(start), prog_len(tested), prog_len(loop_end), pre, mid, pre,
+                x86_c0_test(ops, cpu, origin, p, last, fits, test_k, start, head_name, cond, test_at, env, s0),
+                x86_asm_runs_branch_short(ops, cpu, origin, no_fills(), p, last, fits, branch_k, tested, 0, E, exit_name, branch_at, prog_len(loop_end), prog_len(loop_end),
+                    Inl(exit_lands), mid, zero, nonzero, pre,
+                    λ s h goes => ⟨trans(sym(h.left), goes), h.right⟩,
+                    λ s h stays => ⟨trans(sym(h.left), stays), h.right⟩,
+                    x86_runs_stay(ops, cpu, code, origin, prog_len(loop_end), zero, pre, λ s h => h.right),
+                    x86_runs_never(ops, cpu, code, origin, prog_len(branched), prog_len(loop_end), nonzero, pre,
+                        λ s h => absurd(trans(sym(trans(sym(x86_c0_is_zero(env(cond))), done)), h.left)))))
+        },
+        Succ(n, ih) => λ env done => {
+            let pre = X86C0Holds(ops, env, s0);
+            let later = eval_while_nz(cond, body, n, eval_stmt(body, env));
+            let post = X86C0Holds(ops, eval_while_nz(cond, body, Succ(n), env), s0);
+            let mid = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ pre(s);
+            let zero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = True ∧ pre(s);
+            let nonzero = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => env(cond).eq_bit(0) = False ∧ pre(s);
+            let turned = X86C0Holds(ops, eval_stmt(body, env), s0);
+            let exit: X86Runs(ops, cpu, code, origin, prog_len(loop_end), prog_len(loop_end), zero, post) =
+                x86_runs_stay(ops, cpu, code, origin, prog_len(loop_end), zero, post,
+                    λ s h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_while_pick(b, env, later), s0, s), trans(x86_c0_is_zero(env(cond)), h.left), h.right));
+            let again: X86Runs(ops, cpu, code, origin, prog_len(branched), prog_len(loop_end), nonzero, post) =
+                x86_runs_given(ops, cpu, code, origin, prog_len(branched), prog_len(loop_end), env(cond).eq_bit(0) = False, pre, post,
+                    λ not_zero => {
+                        let stays: (is_zero_bits(64, env(cond)) = False) = trans(x86_c0_is_zero(env(cond)), not_zero);
+                        let done_later: (is_zero_bits(64, later(cond)) = True) =
+                            eq_subst_r(λ (b: Bool) => is_zero_bits(64, x86_c0_while_pick(b, env, later, cond)) = True, stays, done);
+                        x86_runs_trans(ops, cpu, code, origin, prog_len(branched), prog_len(bodied), prog_len(loop_end), pre, turned, post,
+                            stmts(origin, p, last, fits, body_k, branched, 0, body, body_at, env, s0),
+                            x86_runs_trans(ops, cpu, code, origin, prog_len(bodied), prog_len(start), prog_len(loop_end), turned, turned, post,
+                                x86_asm_runs_jump_short(ops, cpu, origin, no_fills(), p, last, fits, back_k, bodied, 0, head_name, back_at, prog_len(start),
+                                    Inr(back_lands), turned, turned, λ s h => h),
+                                x86_runs_weaken(ops, cpu, code, origin, prog_len(start), prog_len(loop_end), turned, turned, X86C0Holds(ops, later, s0), post,
+                                    ih(eval_stmt(body, env), done_later), λ s h => h,
+                                    λ t h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_while_pick(b, env, later), s0, t), stays, h))))
+                    });
+            x86_runs_trans(ops, cpu, code, origin, prog_len(start), prog_len(tested), prog_len(loop_end), pre, mid, post,
+                x86_c0_test(ops, cpu, origin, p, last, fits, test_k, start, head_name, cond, test_at, env, s0),
+                x86_asm_runs_branch_short(ops, cpu, origin, no_fills(), p, last, fits, branch_k, tested, 0, E, exit_name, branch_at, prog_len(loop_end), prog_len(loop_end),
+                    Inl(exit_lands), mid, zero, nonzero, post,
+                    λ s h goes => ⟨trans(sym(h.left), goes), h.right⟩,
+                    λ s h stays => ⟨trans(sym(h.left), stays), h.right⟩,
+                    exit, again))
+        },
+    }
+}

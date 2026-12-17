@@ -178,6 +178,16 @@ theorem x86_runs_weaken<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: Sq
     }
 }
 
+// A fact that does not depend on the state, known where the run starts, may
+// be used to build the run.
+theorem x86_runs_given<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), from, to: Nat,
+    fact: Type, pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    runs: fact → X86Runs(ops, cpu, code, origin, from, to, pre, post)):
+    X86Runs(ops, cpu, code, origin, from, to, λ (s: SqX86Machine<A, B, C, D, E>) => fact ∧ pre(s), post)
+{
+    λ u k s resident holds => runs(holds.left)(u, k, s, resident, holds.right)
+}
+
 // A run that takes no step, and a run from states there are none of (the arm
 // of a branch that the facts in hand rule out).
 theorem x86_runs_stay<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, code: List<BitVec(8)>, origin: BitVec(64), here: Nat,

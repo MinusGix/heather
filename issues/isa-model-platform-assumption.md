@@ -458,9 +458,19 @@ Not in it:
    written as a `Prog` with `TestRR`, `JccShort`, `AddRR`, `JmpShort`.
    Not linked: `CallTo`, `Ret`, the spill items, `Load`/`Store`, `Hole`
    and `Proved`.
-2. The rest of what C0 emits, as rules: `mov r, r`, `sub`, and the
-   conditions a comparison leaves (`e` and `ne` after a TEST are the only
-   ones stated).
+2. C0's straight-line half. C0's two control-flow theorems are restated
+   (`x86isa_c0`, 2026-12-17: `x86_runs_c0_if_nz`, `x86_runs_c0_while_nz`,
+   for the programs `emit_if_nz` and `emit_while_nz` emit and with the
+   layout hypotheses the originals take), each a composition of the item
+   rules: 55 and 82 lines where `site_runs_c0_if_nz` is 81 and the loop
+   with its two helpers 172, which unfold the run and step through states.
+   Both take `X86C0Stmts` as a hypothesis: that a statement's block takes
+   C0's invariants at an environment to the invariants at the statement's
+   value of it. Proving that is `compile_stmt_gprs_sound` over the
+   generated model, and it needs rules for the rest of what `compile_stmt`
+   emits: `mov r, r`, `mov r, imm64`, `sub`, `and`, `or`, `xor`, `imul`,
+   and `cmp` with `cmov` on `e` and `b` (`e` and `ne` after a TEST are the
+   only conditions stated so far).
 3. `call` and `ret`, and with them the hand-written stack layer's clients
    (`c0_call`, `function_ir_lower_calls`).
 4. A frame rule. A fact about state that a piece does not touch is carried
@@ -510,3 +520,4 @@ loading) is not in Sequent's models.
 
     What it changed in the plan: one run notion with whole-state predicates stands where the hand-written model has a register layer and a stack layer, and the defined-flags bookkeeping has no counterpart, because every run is for every oracle. Two elaboration warts met on the way, neither filed: a record update inside a λ (`λ b => (s with { rip = … })`) needs its type written, and `λ t => False` with no expected type is the Boolean. Open after it: the list at the end of the section, of which item 1 (the label assembler) is next.
 - 2026-12-17: The label assembler is linked (`x86isa_asm`, item 1 of the control-flow slice's list): the compilers' `Prog` with its labels and `Instruction` blocks runs on the generated model through one rule an item, and the branch program of `x86isa_flow_tests` is proved again in that syntax (`pick_prog_runs`), its landings taken from `short_lands_forward`. One name clash to know: `A`, `B` and `E` are `ConditionCode` constructors, so a theorem that mentions a condition cannot use them for the storage types. Next for C0: rules for the rest of what `compile_stmt` emits (`mov r, r`, `mov r, imm64`, `sub`/`and`/`or`/`xor`, `imul`, `cmp` with `cmov`), then `compile_stmt` on the generated state, then `site_runs_c0_if_nz` and the loop restated over `X86Runs`. C0's modules downstream of `c0_asm` (`c0_func`, `c0_ir`, the K0.5 soundness chain) are stated over the hand-written `Site::Runs`, so the restated theorems sit beside the old ones until those move.
+- 2026-12-17: C0's control flow is restated on the generated model (`x86isa_c0`): `x86_runs_c0_if_nz` and `x86_runs_c0_while_nz`, the theorems of `lib/c0/c0_asm.hthr` over `X86Runs` in place of `Site::Runs`, same emitted programs, same layout hypotheses. They are not yet a replacement for the originals, for two reasons. The straight-line half is a hypothesis (`X86C0Stmts`), to be discharged by rules for `mov`, `mov imm64`, `sub`/`and`/`or`/`xor`, `imul` and `cmp` with `cmov`. And they live in `isa/x86_64/`, beside the originals: `c0_func`, `c0_ir` and the K0.5 chain import `c0_asm` and are stated over `Site::Runs`, and nothing under `lib/` can import the generated model yet (see `isa/README.md`, "Why not under `lib/`"). A new rule the port needed: `x86_runs_given`, to use a state-independent fact known where a run starts (the test's answer) when building the run from there.
