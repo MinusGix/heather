@@ -3,26 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Heather issues</title>
+<title>Heather · Project desk</title>
 <!-- Served by `scripts/issue serve`. Self-contained: no external requests. -->
 <style>
 :root {
-  --bg: #f6f6f3; --panel: #ffffff; --sunk: #efefea; --hover: #f1f1ec;
-  --fg: #1c1c1e; --muted: #6a6a70; --faint: #a3a3a8; --line: #e2e2dc;
-  --accent: #3462d4; --accent-bg: #e7eefc;
-  --open: #2e9a58; --blocked: #cc8214; --closed: #a8a8ad; --warn: #c2410c;
-  --code-bg: #f0f0eb;
+  --bg:#f7f4ee; --panel:#fffefa; --sunk:#f1ede7; --hover:#f4eee8;
+  --fg:#281f30; --muted:#685f70; --faint:#796f7c; --line:#e2dcd6;
+  --accent:#922850; --accent-bg:#f7e6eb; --open:#31725a; --closed:#847a89;
+  --warn:#99511e; --blocked:#975e1d; --code-bg:var(--sunk);
+  --serif: "Iowan Old Style", Georgia, "Liberation Serif", serif;
   --chip-s: 52%; --chip-l: 92%; --chip-fg-s: 45%; --chip-fg-l: 30%;
   --node-s: 58%; --node-l: 50%;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #131417; --panel: #1a1b1f; --sunk: #202126; --hover: #24252b;
-    --fg: #e6e6e9; --muted: #9a9aa3; --faint: #5f6068; --line: #2b2c32;
-    --accent: #7ea2ff; --accent-bg: #232f50;
-    --open: #4cc27b; --blocked: #e6a23c; --closed: #6c6c73; --warn: #f08a4b;
-    --code-bg: #23242a;
+    --bg:#17141e; --panel:#211d29; --sunk:#2c2735; --hover:#302837;
+    --fg:#f5ede5; --muted:#c6bace; --faint:#ab9fb5; --line:#3d3546;
+    --accent:#fd93b1; --accent-bg:#472737; --open:#9cc9af; --closed:#aa99b6;
+    --warn:#efb784; --blocked:#e4ba82;
     --chip-s: 28%; --chip-l: 22%; --chip-fg-s: 60%; --chip-fg-l: 78%;
     --node-s: 55%; --node-l: 62%;
     color-scheme: dark;
@@ -248,28 +247,170 @@ details.log > summary span { color: var(--muted); font-weight: 400; font-size: 1
 .keys { color: var(--muted); font-size: 12px; line-height: 1.9; }
 kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--panel); color: var(--fg); }
 
-@media (max-width: 1000px) {
-  #main { grid-template-columns: 0 minmax(260px, 1fr) 5px var(--dw, 50%); }
-  #side { display: none; }
+body { display:flex; flex-direction:column; }
+header { min-height:64px; height:auto; padding:0 24px; gap:22px; flex:none; }
+.brand { display:flex; align-items:center; gap:6px; font:600 26px var(--serif); letter-spacing:-.04em; }
+.brand svg { color:var(--accent); width:26px; height:38px; }
+.tabs { background:none; gap:4px; padding:0; }
+.tab { padding:8px 12px; white-space:nowrap; font-weight:550; border-radius:8px; }
+.tab:hover,.btn:hover { color:var(--accent); }
+.tab.on { background:var(--accent-bg); color:var(--accent); box-shadow:none; }
+#q { margin-left:auto; flex-basis:320px; height:34px; }
+#stats { font-size:12px; }
+#main, #plan { flex:1; min-height:0; height:auto; }
+#main { grid-template-columns:236px minmax(280px,1fr) 4px min(52%,var(--dw,42%)); }
+#side { padding:18px 12px; }
+#list { padding:10px; }
+.row { padding:12px 14px; border-radius:8px; margin-bottom:5px; background:var(--panel); }
+.rtitle { font-size:14px; font-weight:550; line-height:1.4; }
+.rmeta { margin-top:6px; row-gap:5px; }
+.rmeta .slug { overflow-wrap:anywhere; }
+.chip { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.rmeta .chip:not([data-ar]) { background:var(--sunk); color:var(--muted); }
+.rmeta .chip:hover { color:var(--accent); }
+.dhead { padding:18px 24px; }
+h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
+.dbody,.ov { padding:20px 24px 60px; }
+.dbody .md { font-size:14px; line-height:1.65; }
+.dmeta, .dep { overflow-wrap:anywhere; }
+.dtools .btn { flex:none; }
+.latest { margin:0 0 18px; padding:12px 15px; background:var(--sunk); border-radius:9px; overflow-wrap:anywhere; }
+.latest summary,.relations summary { font-weight:550; cursor:pointer; }
+.latest summary { color:var(--open); }
+.latest .md { margin-top:7px; }
+.latest p { margin:6px 0 0; }
+.relations { margin:0 0 16px; }
+.relations .deps { margin:10px 0 0; }
+.pane .migration ul { list-style:none; padding:0; }
+.pane .migration li { margin:5px 0; }
+.lane .stream:focus-visible { outline:2px solid var(--accent); }
+@media (min-width:801px) {
+  .plan-grid > div { position:sticky; top:20px; max-height:calc(100dvh - 125px); overflow:auto; padding:2px; }
+}
+.btn { padding:5px 10px; font-size:12px; font-weight:500; }
+#plan { overflow:auto; }
+.plan-inner { max-width:1296px; margin:auto; padding:30px 4% 70px; }
+.plan-head,.between,.actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.plan-head,.between { justify-content:space-between; }
+.plan-head { margin:0 0 24px; }
+.plan-head h1 { font:normal 36px/1.1 var(--serif); letter-spacing:-.035em; margin:0; }
+.plan-head .seg button { padding:7px 14px; }
+.plan-grid { display:grid; grid-template-columns:minmax(245px,31%) minmax(0,1fr); gap:4%; align-items:start; }
+.lane + .lane { margin-top:20px; }
+.kicker,.lane h2,.pane h3 { font:600 11px/1.5 system-ui,sans-serif; text-transform:uppercase; letter-spacing:.1em; color:var(--muted); margin:0 0 7px; }
+.lane h2 { display:flex; align-items:center; gap:10px; }
+.lane h2:after { content:""; height:1px; flex:1; background:var(--line); }
+.lane h2 span { font-weight:400; }
+.quiet { color:var(--muted); font-size:12.5px; }
+.stream { width:100%; cursor:pointer; text-align:left; border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:13px 15px; display:block; overflow-wrap:anywhere; }
+.stream + .stream { margin-top:7px; }
+.stream strong { display:block; font-size:14px; line-height:1.35; font-weight:580; }
+.stream small { display:block; margin-top:6px; color:var(--muted); font-size:12px; }
+.stream:hover { border-color:var(--accent); }
+.stream[aria-current=true] { background:var(--accent-bg); border-color:var(--accent); }
+.stream[aria-current=true] strong,.accent { color:var(--accent); }
+.pane { border:1px solid var(--line); border-radius:15px; padding:clamp(18px,3vw,38px); background:var(--panel); overflow-wrap:anywhere; }
+.pane h2 { font:normal clamp(25px,2.4vw,34px)/1.14 var(--serif); letter-spacing:-.025em; margin:16px 0 12px; }
+.pane .md { font-size:14px; line-height:1.6; }
+.pane .md p:last-child { margin-bottom:0; }
+.pane .lead { font-size:16px; }
+.pane .block { margin-top:23px; }
+.pane .resume,.pane .decision { padding:15px 18px; border-radius:10px; background:color-mix(in srgb,var(--open) 9%,var(--panel)); }
+.resume h3,.done { color:var(--open); }
+.pane .decision { background:color-mix(in srgb,var(--warn) 9%,var(--panel)); }
+.decision h3 { color:var(--warn); }
+.pane .actions { padding-top:18px; margin-top:22px; border-top:1px solid var(--line); }
+.pane .actions .btn { padding:7px 12px; }
+.pane .actions code { color:var(--muted); }
+.link-btn { padding:0; border:none; background:none; color:var(--accent); cursor:pointer; text-align:left; font-size:inherit; }
+.link-btn:hover { text-decoration:underline; }
+.tree { display:flex; position:relative; gap:48px; margin:24px 0; align-items:center; }
+.tree svg { position:absolute; width:100%; height:100%; inset:0; pointer-events:none; color:var(--muted); }
+.column { flex:1; min-width:0; display:grid; gap:10px; }
+.column .stream { margin:0; }
+.mapbar { display:flex; align-items:center; flex-wrap:wrap; gap:14px; }
+.mapbar select { max-width:100%; background:var(--panel); border:1px solid var(--line); padding:7px; border-radius:7px; color:inherit; font:inherit; }
+#filter-toggle { display:none; }
+@media(max-width:1160px) {
+  header { padding:0 14px; gap:12px; }
+  #stats { display:none; }
+  #live { margin-left:auto; }
+  .tab { padding:8px 9px; }
+}
+@media(max-width:1000px) {
+  #main { grid-template-columns:minmax(260px,1fr) 4px min(52%,var(--dw,48%)); position:relative; }
+  #side { display:none; }
+  #filter-toggle { display:block; }
+  #main.filters #side { display:block; position:absolute; inset:0 auto 0 0; width:min(280px,85%); z-index:5; box-shadow:12px 0 36px rgb(0 0 0 / .14); }
+  .tab kbd { display:none; }
+  .plan-grid { gap:20px; }
+  .tree { gap:24px; }
+  .dtools .btn { flex:none; }
+}
+@media(max-width:800px) {
+  header { flex-wrap:wrap; padding:10px 12px; gap:8px; }
+  .tabs { order:5; width:100%; justify-content:space-between; }
+  .tab { padding:7px 6px; font-size:13px; }
+  #q { flex:1; }
+  .brand { font-size:22px; }
+  #live { order:4; }
+  .plan-grid { display:block; }
+  .pane { margin-top:22px; }
+  .plan-head { margin-bottom:18px; }
+  .plan-head h1 { font-size:30px; }
+  .plan-inner { padding:20px 14px 55px; }
+  .plan-head .seg button { padding:6px 10px; }
+  .tree { flex-direction:column; align-items:stretch; gap:32px; }
+  .column { grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr)); }
+  #main { display:block; }
+  #grip,#detail { display:none; }
+  #center,#detail { height:100%; }
+  #main.selected #detail { display:block; }
+  #main.selected #center { display:none; }
+  #main.selected.graph #center { display:flex; height:54%; }
+  #main.selected.graph #detail { height:46%; }
+  .dhead,.dbody { padding:14px; }
+  .dtools .slug { flex-basis:65%; }
+  .dhead { position:static; }
+  .dtools { flex-wrap:wrap; }
+  .dtools .slug { max-width:100%; }
+  .dtools .btn { padding:6px; }
+  .deps { grid-template-columns:1fr; }
+}
+@media(max-width:480px) {
+  .brand svg { width:20px; }
+  .brand { font-size:19px; }
+  #q { min-width:86px; }
+  .tab { font-size:12px; padding:7px 4px; }
 }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">Heather <span>issues</span></div>
-  <input id="q" type="search" placeholder="Search titles, slugs, labels, bodies…  ( / )" autocomplete="off" spellcheck="false">
-  <div class="tabs">
-    <button class="tab" data-v="list">List<kbd>1</kbd></button>
+  <div class="brand">
+    <svg viewBox="0 0 32 46" aria-hidden="true" fill="currentColor">
+      <path d="M7 43Q19 26 18 4M13 32Q13 19 5 14M16 23Q21 21 26 11" stroke="var(--open)" stroke-width="1.8" fill="none"/>
+      <path fill="var(--open)" d="M11 38Q10 29 1 26Q2 34 11 38M13 34Q20 23 30 24Q23 33 13 34"/>
+      <path d="M17 12Q10 5 19 1Q24 8 17 12M14 17Q7 15 10 7Q17 10 14 17M21 19Q18 12 26 8Q29 16 21 19M9 23Q1 22 2 13Q10 14 9 23M17 24Q14 17 19 14Q23 20 17 24"/>
+    </svg>Heather
+  </div>
+  <nav class="tabs" aria-label="Project">
+    <button class="tab" data-v="queue">Core queue</button>
+    <button class="tab" data-v="paths">Paths</button>
+    <button class="tab" data-v="list">Issues<kbd>1</kbd></button>
     <button class="tab" data-v="areas">Areas<kbd>2</kbd></button>
     <button class="tab" data-v="graph">Graph<kbd>3</kbd></button>
-  </div>
+  </nav>
+  <input id="q" type="search" aria-label="Search issues" placeholder="Search issues…   /" autocomplete="off" spellcheck="false">
+  <button id="filter-toggle" class="btn">Filters</button>
   <div id="stats"></div>
   <div id="live" title="Live: reloads when issues/ changes"></div>
 </header>
+<main id="plan" hidden></main>
 <div id="main">
   <aside id="side">
     <div class="sect"><h3>Status <a href="#" id="clear" hidden>clear filters</a></h3><div id="statuses"></div>
-      <button class="toggle" id="ready" title="Open, and every blocked-by issue is closed"><span class="dot st-open"></span>ready to pick up<span class="n"></span></button>
+      <button class="toggle" id="ready" title="Open, and every blocked-by issue is closed"><span class="dot st-open"></span>no known blocker<span class="n"></span></button>
     </div>
     <div class="sect" id="areasect"><h3>Area</h3><div id="areabtns"></div>
       <div class="hint">click: toggle · shift-click: only this</div>
@@ -388,7 +529,7 @@ async function load() {
     m.age = days(j.today, m.updated);
     m.nbrs = new Set([...m.links, ...m.backlinks, ...m.blockedBy, ...m.blocks]);
   }
-  D = { stamp: j.stamp, today: j.today, issues: j.issues, by, totals, ranked, hue, areas, milestones, ahue,
+  D = { queue:j.queue || [], errors:j.queueErrors || [], work:new Map((j.queue || []).map(w => [w.id,w])), stamp: j.stamp, today: j.today, issues: j.issues, by, totals, ranked, hue, areas, milestones, ahue,
         aorder: new Map([...anames, NOAREA].map((a, i) => [a, i])) };
 }
 const hueOf = l => D.hue.get(l) ?? 0;
@@ -410,6 +551,7 @@ function filtered(ignore = {}) {
     if (!ignore.st && S.ready && !isReady(m)) continue;
     m.score = 2;
     for (const t of toks) {
+      if (t.startsWith("ms:")) { if (m.milestones.includes(t.slice(3))) continue; m.score = 0; break; }
       if (m.hay.includes(t)) continue;
       if (m.low.includes(t)) m.score = 1; else { m.score = 0; break; }
     }
@@ -435,7 +577,11 @@ function sorted(list) {
 /* ================= url state ================= */
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  S.v = ["list", "areas", "graph"].includes(p.get("v")) ? p.get("v") : "list";
+  S.v = ["list","queue","paths","areas","graph"].includes(p.get("v")) ? p.get("v") : location.hash ? "list" : "queue";
+  S.work = p.get("work");
+  S.target = p.get("target");
+  S.pending = p.get("pending") === "1";
+  S.mode = ["review","activity"].includes(p.get("mode")) ? p.get("mode") : "all";
   S.q = p.get("q") || "";
   const st = (p.get("st") || "").split(",").filter(s => STATUSES.includes(s));
   S.st = new Set(st.length ? st : ["open", "blocked"]);
@@ -453,7 +599,11 @@ function readHash() {
 }
 function hashStr() {
   const p = new URLSearchParams();
-  if (S.v !== "list") p.set("v", S.v);
+  p.set("v", S.v);
+  if (S.work) p.set("work", S.work);
+  if (S.mode !== "all") p.set("mode", S.mode);
+  if (S.target) p.set("target", S.target);
+  if (S.pending) p.set("pending", "1");
   if (S.q) p.set("q", S.q);
   const st = STATUSES.filter(s => S.st.has(s)).join(",");
   if (st !== "open,blocked") p.set("st", st);
@@ -596,6 +746,150 @@ function md(src, hs = 2) {
   return out.join("");
 }
 
+/* ================= workstreams ================= */
+const lanes = ["now","next","inbox","parked","done"];
+const titleCase = s => s[0].toUpperCase() + s.slice(1);
+const planning = () => S.v === "queue" || S.v === "paths";
+function workButton(w) {
+  const badges = w.flags.length ? w.flags.join(" · ") : w.reviewed;
+  return `<button class="stream" data-work="${w.id}" aria-current="${S.work === w.id}">
+    <strong>${w.lane === "done" ? '<span class="done">✓ </span>' : ""}${esc(w.title)}</strong>
+    <small>${S.v === "paths" ? titleCase(w.lane) + " · " : ""}${esc(badges)}</small></button>`;
+}
+function workLinks(ids) {
+  return ids.map(id => `<button class="link-btn" data-work="${id}">${esc(D.work.get(id).title)}</button>`).join(" · ");
+}
+function handoff(w) {
+  if (!w) return "";
+  const sections = Object.entries(w.sections).map(([name, value]) => {
+    const cls = ["Decision","Resume","Migration"].includes(name) ? name.toLowerCase() : "";
+    return `<section class="block ${cls}"><h3>${esc(name)}</h3>
+      <div class="md ${name === "Done when" ? "lead" : ""}">${md(value)}</div></section>`;
+  });
+  const unlocks = D.queue.filter(x => x.needs.includes(w.id)).map(x => x.id);
+  const links = (label, ids) => ids.length ? `<div class="block"><h3>${label}</h3>${workLinks(ids)}</div>` : "";
+  return `<article class="pane" id="handoff">
+    <div class="between"><span class="kicker">${titleCase(w.lane)} &nbsp; / &nbsp; ${w.id}</span>
+      <span class="quiet">Reviewed ${w.reviewed}</span></div>
+    <h2>${esc(w.title)}</h2>
+    ${w.newer.length ? `<div class="quiet">Updated since review · ${w.newer.map(s => inline("[[" + s + "]]")).join(" ")}</div>` : ""}
+    ${sections.join("")}
+    ${links("Waiting for", w.waiting)}
+    ${links("Built on", w.needs.filter(id => !w.waiting.includes(id)))}
+    ${links("Enables", unlocks)}
+    <div class="actions">
+      <button class="btn" id="copy-work">Copy handoff</button>
+      ${w.milestones.map(m => `<button class="btn" data-ms="${esc(m)}">${esc(m)} issues ↗</button>`).join("")}
+      <code>scripts/issue resume ${w.id}</code>
+    </div></article>`;
+}
+function workList() {
+  if (S.mode === "activity") {
+    const touched = new Set(D.queue.flatMap(w => w.issues));
+    const issues = [...touched].map(id => D.by.get(id)).sort(SORTS.updated);
+    return `<div class="lane"><h2>Recently reviewed</h2>
+      ${[...D.queue].sort((a,b) => cmp(b.reviewed,a.reviewed)).map(workButton).join("")}</div>
+      <div class="lane"><h2>Linked issues</h2>${issues.map(m => `<button class="stream" data-slug="${m.slug}">
+        ${esc(m.title)}<small>${esc(m.updated)} · ${esc(m.status)}</small></button>`).join("")}</div>`;
+  }
+  return lanes.map(lane => {
+    const rows = D.queue.filter(w => w.lane === lane && (S.mode !== "review" || w.flags.length));
+    if (!rows.length && (S.mode === "review" || lane === "done")) return "";
+    return `<section class="lane"><h2>${titleCase(lane)} <span>${rows.length}</span></h2>
+      ${rows.map(workButton).join("") || '<div class="quiet">No workstreams</div>'}</section>`;
+  }).join("") || '<div class="quiet">No pending reviews.</div>';
+}
+
+// Longest prerequisite path determines the column. Keep completed nodes in
+// the traversal even when hidden so target filtering always follows the DAG.
+function paths() {
+  const levels = new Map();
+  function visit(id) {
+    if (levels.has(id)) return levels.get(id);
+    const w = D.work.get(id);
+    const level = w.needs.length ? 1 + Math.max(...w.needs.map(visit)) : 0;
+    levels.set(id, level);
+    return level;
+  }
+  if (D.work.has(S.target)) visit(S.target);
+  else D.queue.forEach(w => visit(w.id));
+  const visible = D.queue.filter(w => levels.has(w.id) && !(S.pending && w.lane === "done"));
+  if (!visible.some(w => w.id === S.work)) S.work = visible[0]?.id;
+  const columns = [];
+  for (const [id,level] of levels) {
+    const w = D.work.get(id);
+    if (S.pending && w.lane === "done") continue;
+    (columns[level] ||= []).push(workButton(w));
+  }
+  const cols = columns.filter(Boolean);
+  const choices = D.queue.map(w => `<option value="${w.id}" ${S.target === w.id ? "selected" : ""}>${esc(w.title)}</option>`).join("");
+  return `<div class="mapbar"><label for="target">Path to</label>
+    <select id="target"><option value="">All workstreams</option>${choices}</select>
+    <label><input type="checkbox" id="pending" ${S.pending ? "checked" : ""}> Hide completed</label></div>
+    <div class="tree"><svg aria-hidden="true"></svg>
+    ${cols.map(col => `<div class="column">${col.join("")}</div>`).join("") || '<span class="quiet">No remaining steps in this path.</span>'}</div>`;
+}
+function drawPaths() {
+  const tree = $(".tree");
+  if (!tree || tree.offsetWidth === 0) return;
+  const vertical = tree.clientWidth < tree.querySelectorAll(".column").length * 192 || innerWidth <= 800;
+  tree.style.flexDirection = vertical ? "column" : "row";
+  tree.style.alignItems = vertical ? "stretch" : "center";
+  const box = tree.getBoundingClientRect();
+  const nodes = new Map([...tree.querySelectorAll(".stream")].map(el => [el.dataset.work, el.getBoundingClientRect()]));
+  const edges = [];
+  for (const [id,b] of nodes) for (const dep of D.work.get(id).needs) {
+    const a = nodes.get(dep);
+    if (!a) continue;
+    const x = (vertical ? a.left + a.width/2 : a.right) - box.left;
+    const y = (vertical ? a.bottom : a.top + a.height/2) - box.top;
+    const u = (vertical ? b.left + b.width/2 : b.left) - box.left;
+    const v = (vertical ? b.top : b.top + b.height/2) - box.top;
+    const dx = vertical ? 0 : (u-x)/2, dy = vertical ? (v-y)/2 : 0;
+    const color = [dep,id].includes(S.work) ? "var(--accent)" : "currentColor";
+    edges.push(`<path d="M${x} ${y} C${x+dx} ${y+dy} ${u-dx} ${v-dy} ${u} ${v}" fill="none" stroke="${color}" stroke-width="1.6"/>
+      <path d="M${u} ${v} ${vertical ? 'l-4 -6h8z' : 'l-6 -4v8z'}" fill="${color}"/>`);
+  }
+  $("svg",tree).innerHTML = edges.join("");
+}
+
+function renderPlan() {
+  const el = $("#plan");
+  if (D.errors.length) {
+    el.innerHTML = `<div class="plan-inner"><h2>Check work/</h2>${D.errors.map(s => `<p>${esc(s)}</p>`).join("")}</div>`;
+    return;
+  }
+  const map = S.v === "paths";
+  const tree = map ? paths() : "";
+  const eligible = D.queue.filter(w => S.mode !== "review" || w.flags.length);
+  const current = map ? D.work.get(S.work) : eligible.find(w => w.id === S.work) || eligible[0];
+  S.work = current?.id;
+  const modes = {all:"All", review:"Review " + D.queue.filter(w => w.flags.length).length, activity:"Activity"};
+  const laneScroll = $(".plan-grid > div")?.scrollTop || 0;
+  el.innerHTML = `<div class="plan-inner"><div class="plan-head"><h1>${map ? "Capability paths" : "Core queue"}</h1>
+    ${map ? '<span class="quiet">Prerequisite → outcome</span>' : `<div class="seg">${Object.entries(modes).map(([k,v]) =>
+      `<button data-mode="${k}" aria-pressed="${S.mode === k}" class="${S.mode === k ? "on" : ""}">${v}</button>`).join("")}</div>`}
+    </div>${map ? tree + handoff(current) : `<div class="plan-grid"><div>${workList()}</div>${handoff(current)}</div>`}</div>`;
+  if (map) drawPaths();
+  else $(".plan-grid > div").scrollTop = laneScroll;
+}
+
+async function copyWork(button) {
+  const w = D.work.get(S.work);
+  const result = [w.title, "work/" + w.id + ".md · " + w.lane + " · reviewed " + w.reviewed,
+    "Requires " + (w.needs.join(", ") || "nothing recorded"),
+    ...Object.entries(w.sections).map(([k,v]) => "## " + k + "\n" + v)].join("\n\n");
+  try {
+    await navigator.clipboard.writeText(result);
+    button.textContent = "Copied";
+    setTimeout(() => button.textContent = "Copy handoff", 1400);
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = result; area.readOnly = true; area.setAttribute("aria-label","Handoff text");
+    button.replaceWith(area); area.select();
+  }
+}
+
 /* ================= render ================= */
 const chip = l => `<span class="chip" data-lab="${esc(l)}" style="--h:${hueOf(l)}">${esc(l)}</span>`;
 const achip = a => `<span class="chip" data-ar="${esc(a)}" style="--h:${ahueOf(a)};font-weight:600" title="area">${esc(a)}</span>`;
@@ -605,10 +899,21 @@ function render() {
   if (!D) return;
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.v === S.v));
   if (document.activeElement !== $("#q")) $("#q").value = S.q;
+  $("#plan").hidden = !planning();
+  $("#main").hidden = $("#filter-toggle").hidden = $("#q").hidden = planning();
+  $("#main").classList.toggle("selected", !!D.by.get(S.sel));
+  $("#main").classList.toggle("graph", S.v === "graph");
+  if (planning()) {
+    $("#stats").textContent = D.queue.length + " workstreams";
+    renderPlan();
+    return;
+  }
+  $("#plan").replaceChildren();
   const list = sorted(filtered());
   ORDER = list;
-  const open = D.issues.filter(m => m.status !== "closed").length;
-  $("#stats").textContent = `${list.length} shown · ${open} open · ${D.issues.length - open} closed`;
+  const open = D.issues.filter(m => m.status === "open" || m.status === "blocked").length;
+  const closed = D.issues.filter(m => m.status === "closed").length;
+  $("#stats").textContent = `${list.length} shown · ${open} open · ${closed} closed`;
   renderSide(list);
   $("#list").hidden = S.v !== "list";
   $("#areas").hidden = S.v !== "areas";
@@ -778,6 +1083,7 @@ function renderDetail() {
   const main = logAt < 0 ? m.body : m.body.slice(0, logAt);
   const log = logAt < 0 ? "" : m.body.slice(logAt).replace(/^## Log\s*\n/, "");
   const entries = log.match(/^- \d{4}-\d\d-\d\d/gm) || [];
+  const latest = entries.length ? log.slice(log.lastIndexOf(entries.at(-1)) + 12).replace(/^[: ,—-]+/, "").trim() : "";
   const lastEntry = entries.length ? entries[entries.length - 1].slice(2) : "";
   el.innerHTML = `<div class="dhead">
       <div class="dtools"><span class="pill">${dot(m)}${m.status}${held(m) ? " · waiting" : ""}</span>
@@ -790,7 +1096,11 @@ function renderDetail() {
         ${m.thread ? `<span>thread ${esc(m.thread)}</span>` : ""}${m.code ? `<span class="mono">${esc(m.code)}</span>` : ""}</div>
     </div>
     <div class="dbody">
-      <div class="deps">${depList("Blocked by", m.blockedBy, "block")}${depList("Blocks", m.blocks, "block")}${depList("Links to", m.links)}${depList("Referenced by", m.backlinks)}</div>
+      ${D.queue.some(w => w.issues.includes(m.slug)) ? `<div class="sect">Workstream · ${workLinks(D.queue.filter(w => w.issues.includes(m.slug)).map(w => w.id))}</div>` : ""}
+      ${latest ? `<details class="latest" ${latest.length <= 600 ? "open" : ""}><summary>Last entry · ${lastEntry}</summary><div class="md">${md(latest)}</div></details>` : ""}
+      ${m.nbrs.size ? `<details class="relations" ${m.openBlockers.length || m.nbrs.size <= 5 ? "open" : ""}>
+      <summary>Related issues · ${m.nbrs.size}</summary>
+      <div class="deps">${depList("Blocked by", m.blockedBy, "block")}${depList("Blocks", m.blocks, "block")}${depList("Links to", m.links)}${depList("Referenced by", m.backlinks)}</div></details>` : ""}
       <div class="md">${md(main)}</div>
       ${log ? `<details class="log"${logAt < 400 ? " open" : ""}><summary>Log<span>${entries.length} entries${lastEntry ? ", last " + lastEntry : ""}</span></summary><div class="md">${md(log)}</div></details>` : ""}
     </div>`;
@@ -808,7 +1118,7 @@ function overview() {
   return `<div class="ov"><h2>Overview</h2>
     <div class="tiles">
       <div class="tile" data-preset="open"><b>${live.length}</b><span>open</span></div>
-      <div class="tile" data-preset="ready"><b>${live.filter(isReady).length}</b><span>ready to pick up</span></div>
+      <div class="tile" data-preset="ready"><b>${live.filter(isReady).length}</b><span>no known blocker</span></div>
       <div class="tile" data-preset="waiting"><b>${waiting}</b><span>waiting on others</span></div>
       <div class="tile" data-preset="week"><b>${week}</b><span>touched this week</span></div>
     </div>
@@ -817,7 +1127,7 @@ function overview() {
     <h4>Recently touched</h4>${ol(recent, m => rel(m.age))}
     <h4>Longest untouched</h4>${ol(quiet, m => rel(m.age))}
     <h4>Keys</h4>
-    <div class="keys"><kbd>/</kbd> search · <kbd>j</kbd>/<kbd>k</kbd> next/previous · <kbd>Esc</kbd> deselect ·
+    <div class="keys"><kbd>0</kbd> core queue · <kbd>/</kbd> search · <kbd>j</kbd>/<kbd>k</kbd> next/previous · <kbd>Esc</kbd> deselect ·
       <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> list/areas/graph · <kbd>n</kbd> neighbourhood of selection · <kbd>f</kbd> fit graph<br>
       Links in bodies (<code>[[slug]]</code>) and the lists above are clickable; the back button walks your selection history.
       The page reloads its data whenever <code>issues/</code> changes.</div>
@@ -1122,9 +1432,24 @@ function wireGraph() {
 
 /* ================= wiring ================= */
 function wire() {
+  window.addEventListener("resize", drawPaths);
+  $("#filter-toggle").onclick = () => $("#main").classList.toggle("filters");
+  $("#plan").addEventListener("change", e => {
+    if (e.target.id === "target") {
+      S.target = e.target.value;
+      if (S.target) S.work = S.target;
+      S.pending = false;
+    } else if (e.target.id === "pending") S.pending = e.target.checked;
+    else return;
+    commit(true);
+  });
   let qt = 0;
-  $("#q").addEventListener("input", e => { clearTimeout(qt); qt = setTimeout(() => { S.q = e.target.value.trim(); commit(false); }, 90); });
-  document.querySelector(".tabs").addEventListener("click", e => { const t = e.target.closest(".tab"); if (t) { S.v = t.dataset.v; commit(false); } });
+  $("#q").addEventListener("input", e => { clearTimeout(qt); qt = setTimeout(() => { S.q = e.target.value.trim(); if (innerWidth <= 800) S.sel = null; commit(false); }, 90); });
+  document.querySelector(".tabs").addEventListener("click", e => { const t = e.target.closest(".tab"); if (t) {
+    if (["list","areas"].includes(t.dataset.v) && S.v !== t.dataset.v) S.sel = null;
+    S.v = t.dataset.v; $("#main").classList.remove("filters"); commit(true);
+    $("#plan").scrollTop = 0;
+  } });
   $("#statuses").addEventListener("click", e => {
     const b = e.target.closest("[data-st]");
     if (!b) return;
@@ -1143,6 +1468,26 @@ function wire() {
   // One delegated handler: chips toggle labels, anything carrying a slug selects it.
   document.body.addEventListener("click", e => {
     const t = e.target;
+    if (!t.closest("#side,#filter-toggle")) $("#main").classList.remove("filters");
+    const work = t.closest("[data-work]");
+    if (work) {
+      S.work = work.dataset.work;
+      if (!planning()) { S.v = "queue"; S.mode = "all"; }
+      if (S.mode === "review" && !D.work.get(S.work).flags.length) S.mode = "all";
+      if (S.v === "paths" && !work.closest(".tree")) { S.target = null; S.pending = false; }
+      commit(true);
+      if (innerWidth <= 800) $("#handoff")?.scrollIntoView({block:"start"});
+      else if (S.v === "queue") $("#plan").scrollTop = 0;
+      return;
+    }
+    if (t.id === "copy-work") { copyWork(t); return; }
+    if (t.dataset.mode) { S.mode = t.dataset.mode; commit(true); return; }
+    if (planning() && t.closest("[data-slug],[data-ms]")) {
+      const issue = D.by.get(t.closest("[data-slug]")?.dataset.slug);
+      S.st = new Set(issue?.status === "closed" ? STATUSES : ["open","blocked"]);
+      S.v = "list"; S.ready = false; S.q = ""; S.sel = null;
+      S.inc.clear(); S.exc.clear(); S.a.clear();
+    }
     const lab = t.closest("[data-lab]");
     if (lab && !t.closest("#tip")) { e.preventDefault(); e.stopPropagation(); toggleLabel(lab.dataset.lab, e.shiftKey || e.altKey); return; }
     const area = t.closest("[data-area]");
@@ -1157,7 +1502,7 @@ function wire() {
       commit(false); return;
     }
     const ms = t.closest("[data-ms]");
-    if (ms) { S.q = ms.dataset.ms; $("#q").value = S.q; S.v = "list"; commit(true); return; }
+    if (ms) { S.sel = null; S.q = "ms:" + ms.dataset.ms; $("#q").value = S.q; S.v = "list"; commit(true); return; }
     const al = t.closest("[data-al]");
     if (al) { if (!al.disabled) { S.al = al.dataset.al === "1"; commit(false); } return; }
     const sl = t.closest("[data-slug]");
@@ -1190,13 +1535,15 @@ function wire() {
       const j = i < 0 ? (d > 0 ? 0 : ORDER.length - 1) : Math.max(0, Math.min(ORDER.length - 1, i + d));
       select(ORDER[j].slug, false);
     };
+    if (planning() && !["0","1","2","3","/"].includes(e.key)) return;
     switch (e.key) {
-      case "/": e.preventDefault(); $("#q").focus(); $("#q").select(); break;
+      case "0": S.v = "queue"; commit(true); break;
+      case "/": e.preventDefault(); if (planning()) { S.v = "list"; S.sel = null; commit(true); } $("#q").focus(); $("#q").select(); break;
       case "j": move(1); break;
       case "k": move(-1); break;
       case "Escape": if (S.sel) select(null); break;
-      case "1": S.v = "list"; commit(false); break;
-      case "2": S.v = "areas"; commit(false); break;
+      case "1": if (planning()) S.sel = null; S.v = "list"; commit(false); break;
+      case "2": S.sel = null; S.v = "areas"; commit(false); break;
       case "3": S.v = "graph"; commit(false); break;
       case "n": if (S.sel) { S.v = "graph"; S.h = S.h || 1; commit(true); } break;
       case "f": if (S.v === "graph") { fit(); draw(); } break;
