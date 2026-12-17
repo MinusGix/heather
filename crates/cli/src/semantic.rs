@@ -7460,7 +7460,14 @@ fn cyclic_demand_options(src: &str) -> Option<CyclicDemandOptions> {
     // helper like `derive`), so targets containing `generate` stay on the
     // topological SCC replay path.
     let file = heather_syntax::parse_file(src).ok()?;
-    if file.items.iter().any(|it| matches!(it, Item::Generate(_))) { return None; }
+    // A generator on a measured function can also read its generated
+    // unfolding companions (e.g. f::ext and f::irrel). Those accesses are
+    // registered during elaboration and have no independent demand entry.
+    if file.items.iter().any(|it| match it {
+        Item::Generate(_) => true,
+        Item::Prefixed(p) => p.decl.decreases.is_some(),
+        _ => false,
+    }) { return None; }
     // Avoid decoding and preparing the whole original graph just to
     // discover a directive that prevents isolating any proof. The
     // elaborator checks eligibility again after lowering.
@@ -8524,6 +8531,15 @@ pub fn run_cyclic_sccs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_generators_load_their_unfolding_companions_together() {
+        let src = "runtime fn f(n: Nat) -> Nat decreases n { n }";
+        assert!(heather_syntax::parse_file(src).is_ok());
+        assert!(cyclic_demand_options(src).is_none());
+        assert!(cyclic_demand_options("runtime fn f(n: Nat) -> Nat { n }").is_some());
+        assert!(cyclic_demand_options("fn f(n: Nat) -> Nat decreases n { n }").is_some());
+    }
 
     #[test]
     fn proof_edits_require_one_unchanged_statement_and_identical_surroundings() {
