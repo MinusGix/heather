@@ -4,7 +4,7 @@ status: open
 labels: [performance,cache,elaboration,instances]
 area: infrastructure
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 Found 2026-12-16 while bumping the generated ISA models
@@ -120,3 +120,7 @@ and evaluate in seconds each.
 Not the same as [[warm-path-rewalks-unchanged-declarations]] (hashing
 unchanged declarations on a warm run) or [[module-image-rejected-on-replay]]
 (no image is refused here; none is tried: `0 semantic modules replayed`).
+
+## Log
+
+- 2026-12-17: A second place this is paid, 2026-12-17: the theorems stated over the generated x86-64 model (`isa/x86_64/`, [[isa-model-platform-assumption]]). Seven files import `x86isa`; `scripts/hol-import/run check` checks them without `--cache` because of this issue, and one `heather check` given all of them elaborates the model once per file, so the tier's time is the model's elaboration times the number of files while the proofs are seconds in all. It is also one of the two reasons that layer is staged outside `lib/`: the library sweep would pay the same per module.

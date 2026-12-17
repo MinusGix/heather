@@ -5,7 +5,7 @@ labels: [native,x86,semantics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-11
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 [[isa-model-platform-assumption]] item 3 and [[hol-generated-isa-models]]
@@ -144,3 +144,4 @@ or the elaborator cannot infer the state's first type argument.
 ## Log
 
 - 2026-12-16: Not started; two things from the 2026-12-16 bump of the generated model to start from. The state type gained a parameter and a field (x87), so state the relation over one alias for the instance and not over `SqX86Machine<…>` spelled out ([[isa-model-platform-assumption]] log, same date); the definitions `ADD r64, r64` goes through did not change in the bump beyond that retyping. And check the lemma file without `--cache` while it is under edit: a file that imports `x86isa` and uses its step re-elaborates the model on its first check and after every edit, and over a warm declaration store that takes about two and a half minutes and stops at the default rail every time, where without the store it takes half a minute and finishes ([[import-over-warm-declaration-store-elaborates-slowly]]). Half a minute per edit is still the loop to shorten before many lemmas are written: keep the lemmas about one instruction form in a file of their own, so that an edit pays for the model once and not for the neighbours' proofs too. A probe the same day (body, "A first probe") found the generated side of the lemma cheap: decode and one unfolding of the executor's arm are both `refl`.
+- 2026-12-17: The direct route now has this instruction: `x86_add_rr64_step` in `isa/x86_64/x86isa_alu.hthr` says the bytes of `add d, r` resident at RIP step the generated model to a named state, with no hand-written `Execute` on the other side ([[isa-model-platform-assumption]], "The add slice"). The simulation stated in this issue is still what is needed if the hand-written relation stays as the compilers' interface; if the compilers are restated over the generated step, it is not, and this issue closes unproved. Left open until that is decided.

@@ -72,7 +72,11 @@ that they match hardware. This issue owns using them.
   is polymorphic in five storage types (x87 registers, registers, memory,
   permissions, vectors; four before the 2026-12-16 bump) behind a record of
   accessors; proofs need one instance that
-  agrees with the byte-addressed memory model the program logic uses.
+  agrees with the byte-addressed memory model the program logic uses. The
+  add slice (below) chooses none: its theorems hold for every storage
+  record, and take read-after-write of the registers as a hypothesis
+  (`X86RegLaws`). The memory laws, and the instance the program logic's
+  memory gives, are still to state.
 - What the first slice is. Candidate: the integer forms the compiler emits
   today, so item 3 can be measured against existing proofs before any new
   family is added. Measured 2026-12-16 (log): those are 17 of the model's
@@ -87,8 +91,10 @@ that they match hardware. This issue owns using them.
 - Direction. Minus (2026-12-17) asked what going further than item 3 would
   take: state the compiler directly over the generated instruction type and
   step, and delete the hand-written model, instead of keeping it as the
-  interface with each rule proved against the generated step. Not decided
-  here; the log entry of that date has what was measured for it.
+  interface with each rule proved against the generated step. The log entry
+  of that date has what was measured for it; Minus then said to start with
+  the add slice, which is the next section. Which compiler statement moves
+  first, and when the hand-written model's files go, is not decided.
 
 ## The lemma chain, measured (2026-12-17)
 
@@ -184,6 +190,74 @@ state from association lists; none of what follows does.
    `bv_decide` for the whole `((a & m) + (b & m)) & m = a + b` sends a
    64-bit adder to the solver ([[bv-decide-generated-isa-terms]]).
 
+## The add slice (2026-12-17)
+
+The chain above, written down once for one family and kept: `isa/x86_64/`
+(`isa/README.md` has the module map and how to add a form), checked by
+`scripts/hol-import/run check`.
+
+- **The executor's equations are generated.** `scripts/hol-import/derive_exec.py`
+  writes `vendor/sequent-isa/x86isa_exec.hthr` (191 theorems) and
+  `arm64isa_exec.hthr` (62) beside the modules; `translate --check` holds
+  them to the modules.
+- **Encoder against the decoder.** `x86_encode_binop_rr64(op, d, r)` for the
+  nine two-operand ALU operations, and `x86_binop_rr64_decodes`: its bytes
+  followed by anything decode to `SqBinopC(op, SqS64, SqRmReg(d),
+  SqRmReg(r))` and length 3. The ModRM register fields stay Boolean
+  variables under `refl` (the decoder slices them structurally); the two
+  REX extension bits are split by cases, because the decoder compares whole
+  prefix bytes. So a register-register form is four `refl`s per opcode for
+  all 256 pairs, not the sixteen of item 2, and a few hundred milliseconds
+  for the whole family.
+- **Code at RIP to a step, for any length.** `X86CodeAt(ops, perms, mem,
+  bytes, a)` is residency as the model's fetch sees it. `x86_code_step`: a
+  resident encoding of at most fifteen bytes that decodes to `i` whatever
+  follows makes `sq_step_with` equal `sq_execute_with` on `i`. This is
+  item 4's length-generic form. `x86_step_decoded` under it is one
+  `simp_only(sq_step_with, count, decoded)`, a few seconds, with nothing of
+  the generated step restated by hand.
+- **The 64-bit rule.** `x86_add_rr64_step`: `add d, r` resident at RIP
+  steps to `SqNext(x86_add_rr64_after(ops, 3, d, r, s))`, whose destination
+  is `a + b` with no masks. Removing them took `band_all_ones_r` three
+  times and no `bv_decide`.
+- **A block runs.** `X86Item` (instruction, bytes, state after) and
+  `X86Straight` (it decodes, steps without a fault, keeps memory and
+  permissions, advances RIP by its length); `x86_block_steps` is
+  `block_steps` of `x86_64_asm_runs` over `sq_step_with`, and
+  `x86_run_functional` identifies the generic run with the model's `sq_run`.
+- **What a client sees** (`x86isa_tests`). The encoder's bytes for four
+  instructions are GNU as's. `two_adds_run`: `add rax, rbx; add rax, rcx`
+  resident at RIP runs two steps to RAX = rax + rbx + rcx, RIP + 6, code
+  still resident, for every lawful storage, processor record and oracle
+  stream; `two_adds_sq_run` is the same as the model's own `sq_run` on its
+  functional storage over the six literal bytes.
+
+What it measured. Every proof in the layer is milliseconds except the
+family's decode (hundreds) and the one `simp_only` (seconds); the cost of
+working here is the model's elaboration, paid once per file that imports
+it, cache or no cache ([[import-over-warm-declaration-store-elaborates-slowly]]),
+so the check tier's time is ten files times that. That, and the generated
+modules not being on the library search path, is why the layer is staged
+in `isa/` and not under `lib/`.
+
+Not in the slice, in the order they come up:
+
+1. Immediate forms (`add r/m64, imm8/imm32`): the decode `refl` is there
+   (item 2); the immediate's round trip waits on
+   [[bv-decide-generated-isa-terms]].
+2. Memory operands and the stack: laws for `get_byte`/`put_byte` beside
+   `X86RegLaws`, residency surviving a write elsewhere, and the instance
+   the program logic's memory gives.
+3. Flags as a later instruction reads them (`cmp`/`test` then `jcc`), and
+   the undefined ones under the oracle.
+4. Control flow: `X86Item` is straight-line only; `jmp`, `jcc`, `call`
+   and `ret` need the run lemma's other half (`Site::runs_block`'s
+   branches).
+5. The 32-bit forms, whose masks mean zero extension.
+6. The boundary at `0F 05` (item 6 of the shape).
+7. One existing compiler theorem restated over this layer, which is where
+   deleting the hand-written model starts.
+
 ## What having the models opens up
 
 Filed separately (2026-12-10), each owning its own plan:
@@ -213,3 +287,8 @@ loading) is not in Sequent's models.
 - 2026-12-16: What one upstream bump did to this plan (x86-hol `4f90811` to `3bbead5`, six days and 64 commits, [[hol-generated-isa-models]]). Upstream spent them on x87 and MMX: the machine state gained a fifth storage type (the x87 registers) and an `x87` field, the processor record went from 5 fields to 19, the instruction type from 137 constructors to 191. Everything of ours that spelled `SqX86Machine<…>` stopped checking (the replay harness did). So item 1's "one named assumption" needs to be a small hand-written module and not a use of the generated names in place: one alias for the state instance, the projections the simulation relation reads, and the statement, quantified over the processor record and the flag oracle. Then a bump edits one file, and the Open point above reads "five storage types" today and whatever upstream makes it tomorrow. What did not move is the reassuring part. `run drift` separates a changed definition from one that only changed type: of the definitions the old model had, 9 changed (the three decoder entry points, the executor, `default_cpu`, `functional_storage`, `lockable` and two packed-integer helpers, all by gaining cases or fields) and 46 were retyped. Nothing an integer step lemma would be stated over changed: `binop_result`, the flag functions, `read_operand` and `write_operand` up to the new type parameter. That is the case for item 4's lemma layer as the insulation: statements over the leaves survive a bump, and only the proofs that unfold `decode_one` and `execute_with` run again. The growth of the processor record costs a theorem nothing as long as no lemma constrains a field, which is what "for every value of both" already says. Two costs to measure before the first slice is chosen: the executor is now a single `match` of 191 arms on one 110 KB line and the module takes about twice as long to check cold as before the bump; and a file that imports the model and uses its step, checked after the model itself, runs into [[import-over-warm-declaration-store-elaborates-slowly]] under the default rail. Last, the A64 model now carries its own copy of the binary64 kernel (arm64-hol took it from x86-hol): 92 declaration names occur in both generated modules, so [[float-ops-agree-with-sse-model]] would be proved twice unless the output is one module per HOL theory ([[hol-generated-isa-models]] item 3).
 - 2026-12-16: What the first slice has to cover, measured. The 100 functions under `crates/linked/generated/*.s` (everything `compile-x86` and `compile-owned` emit into the linked binary) were assembled with GNU `as` and every instruction `objdump` finds was given to the generated `sq_decode` by untrusted evaluation: 29,317 instructions, 4,054 distinct encodings, 35 mnemonics. Every one decodes as one instruction of the same length, none is rejected, and together they use 17 of the model's 191 instruction constructors: `SqMov`, `SqBinopImm`, `SqMovImm`, `SqBinopC`, `SqJmp`, `SqJcc`, `SqCall`, `SqShiftC`, `SqLea`, `SqImul`, `SqMovx`, `SqSetcc`, `SqCmov`, `SqNot`, `SqBitCount`, `SqRet`, and `SqNop` for the one `prefetcht0`. So item 4's step-lemma layer for today's compilers is 17 executor arms, all in the integer core the 2026-12-16 bump left alone apart from retyping, and item 5's decode theorems have no encoding to wait for. This says the decoder accepts the bytes and agrees on their length; it does not say the decoded instruction is the one the compiler meant, which is what the lemmas are for. (Seen on the way: 350 of the distinct encodings are `mov r32, imm32` behind an empty REX prefix, `40 b8 …`, a byte the encoder need not emit.) The measurement was a scratch script: a 191-arm `tag` function generated from the `SqX86Instr` line of the module, a linear sweep with `sq_decode`, and `heather eval` over files of 200 encodings, under a minute in all; [[generated-isa-unreached-definitions]] has the same sweep over Sequent's observations.
 - 2026-12-17: Measured for the direction question in Open (rewrite over the generated vocabulary and delete the hand-written model, against item 3's "keep Heather's relation as the interface"). (a) What the compilers use of the hand-written model, by counting names in `lib/native/bytes_level`, `lib/native/function_ir`, ownership and `lib/std/os`: none of `decode_instruction`, `decode_step_form`, `DecodesInstruction`, `DecodedAt`, `canonical_bytes`, `ExecuteAt`, `execute_register` is used there at all; what is used is `execute_block_normal` and `execute_normal` over instruction lists (about two hundred uses), `MachineSteps` and `CodeResident` over bytes in memory, and `read_gpr`/`write_gpr` (over a thousand). `Region::lower_correct` is a statement about `execute_block_normal(code, s).gprs`, and `lower_program_meets` about `Site::Meets`. (b) `FetchedStep` (`lib/std/arch/x86_64/x86_64_fetched_code.hthr`) is "there is an emitted form whose canonical bytes are at `rip`, and it executes"; it does not call a decoder, so the hand-written decoders and their completeness theorems (about 3,600 lines counting declarations by name, the largest named part of the roughly 12.5k lines of instruction, encoder and decoder text) are not on the path of any compiler theorem. (c) The hand-written `Instruction` has 53 constructors, register and immediate forms only; the 17 generated constructors the compilers' output decodes to (previous entry) cover them with memory operands on every family. (d) The lemma chain a rewrite would hang from is measured in the section above: executor equations, decode of emitted bytes with variables for immediates and the stream's tail, the fetch lemma. (e) Upstream has the encoder side for A64 only: `arm64StepTheory` exports `decode_of_encode_*` (`encode i = SOME w ⇒ decode feat w = SOME i`, per form), `step_decoded`, and generated `execute_*`/`step_*` equations for the forms CakeML uses, and `asl-equiv/` relates the A64 model to Arm's own specification (read, not built here). For x86-64 there is no encoder and no step-lemma theory upstream, so those are ours to state against `sq_decode`; their statements for A64 are the template, and can be re-proved here over the translated text as a check on the translation. Unmeasured: what the `Site::runs_*` and stack and store bridging lemmas cost over the generated step, and the post-state normal forms (masks) at the scale of a whole block.
+- 2026-12-17: The add slice, after Minus's "start with the add slice". New: `scripts/hol-import/derive_exec.py` (the executor's equations, generated beside both models and held to them by `translate --check`), and `isa/x86_64/` with six modules, about 550 lines: code at RIP to a step for any length (`x86_code_step`), the encoder for the nine register-register ALU operations at 64 bits against the generated decoder (`x86_binop_rr64_decodes`), the maskless ADD rule (`x86_add_rr64_step`), the block run (`x86_block_steps`, the hand-written model's `block_steps` over `sq_step_with`) and a client's two-instruction theorem down to `sq_run`. All for any storage record, processor record and oracle; registers are read through two assumed laws (`X86RegLaws`), which the functional storage has by computation. `scripts/hol-import/run check` now checks the models, the equations and this layer (exit 0; ten files, each paying the model's elaboration).
+
+  Two things differ from the scratch chain of the section above. A register-register form needs four `refl`s per opcode, not sixteen: only the REX extension bits must be literal, the ModRM fields can stay Boolean variables. And `x86_step_decoded` no longer restates the step's body: `simp_only(sq_step_with, count, decoded)` rewrites the model's own definition, at seconds where the restated form cost milliseconds, in exchange for nothing to re-copy when upstream rewords the step.
+
+  Open after it: the list at the end of the slice's section. Nothing in `lib/` uses the layer, and no `scripts/test` lane checks it. `--timings` gave no rows for the two `Exists`-stating client theorems ([[timings-rows-missing-for-exists-theorems]]), so their cost is not among the figures.
