@@ -144,6 +144,21 @@ fn no_loop_elab() -> Elaborator {
 // Piece A: Class parent names resolve in declaring scope, not client scope.
 
 #[test]
+fn inherited_fields_distinguish_unit_from_a_constructor_named_true() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("flags", "inductive Flag { True, False }").unwrap();
+    e.elab_module_source("parent", r#"
+        import flags;
+        class Parent<A> { unit: A -> True, flag: True = True }
+    "#).unwrap();
+    e.elab_module_source("child", r#"
+        import parent;
+        class Child<A> extends Parent<A> { tag: Nat }
+        instance Child<Nat> { unit := λ _ => trivial, flag := refl, tag := 0 }
+    "#).unwrap();
+}
+
+#[test]
 fn class_parents_resolve_in_declaring_scope_for_fn_section_instance_and_subclass() {
     let mut e = Elaborator::with_prelude().expect("prelude");
     e.elab_module_source(
