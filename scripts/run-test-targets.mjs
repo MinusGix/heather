@@ -46,14 +46,14 @@ const CPU_WARN_FRACTION = 0.5;
 export const CPU_RAIL_OVERRIDES = new Map([["native_cat", 900], ["native_tools", 900], ["native_linked", 900]]);
 export function cpuRail(name) { return CPU_RAIL_OVERRIDES.get(name) ?? CPU_RAIL_SECONDS; }
 
-// Wall-clock ceiling for the whole test phase (seconds). Local runs should
-// finish well under 5 minutes; 10 minutes is a hard backstop so a deeper
-// regression (like a broken prerequisite causing dozens of retries) stops
-// loudly instead of burning 20+ minutes. Cloud runners get a wider margin.
+// The exact suite took 9,995 s on a four-core host after a prelude change.
+// The entire test phase needs a different deadline from the fast lanes.
+// All lanes retain the per-process CPU and address-space limits above.
 // `HEATHER_SUITE_TIMEOUT_SECS=0` (or `off`/`none`) disables the ceiling.
 const LOCAL_SUITE_TIMEOUT_SECONDS = 600;
 const CLOUD_SUITE_TIMEOUT_SECONDS = 1800;
-export function suiteTimeoutSeconds(env = process.env) {
+const FULL_SUITE_TIMEOUT_SECONDS = 4 * 60 * 60;
+export function suiteTimeoutSeconds(env = process.env, lane = "custom") {
   const raw = env.HEATHER_SUITE_TIMEOUT_SECS;
   if (raw !== undefined && raw !== "") {
     const trimmed = String(raw).trim().toLowerCase();
@@ -61,6 +61,7 @@ export function suiteTimeoutSeconds(env = process.env) {
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
+  if (lane === "full") return FULL_SUITE_TIMEOUT_SECONDS;
   return env.CLAUDE_CODE_REMOTE === "true" ? CLOUD_SUITE_TIMEOUT_SECONDS : LOCAL_SUITE_TIMEOUT_SECONDS;
 }
 
@@ -757,7 +758,8 @@ export function loadLastRunSummary(historyPath, lane) {
       const cells = lines[i].split("\t");
       const rowLane = cells[idx("lane")] ?? "";
       const failed = num(cells, "failed");
-      if (rowLane !== lane || (failed !== null && failed > 0)) continue;
+      const outcome = cells[idx("outcome")];
+      if (rowLane !== lane || failed !== 0 || (outcome ? outcome !== "pass" : !num(cells, "passed"))) continue;
       return {
         run: cells[idx("run")] ?? "",
         gitSha: cells[idx("git_sha")] ?? "",
@@ -855,6 +857,12 @@ export async function runTargets(
       }
       try { cmd.kill(sig); } catch {}
     };
+    // Target wrappers run in detached groups. A sentinel interrupted while
+    // waiting for the runner cannot reach those groups with its own killpg.
+    const stopDetachedTargets = () => {
+      for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
+    };
+    process.once("exit", stopDetachedTargets);
     if (Number.isFinite(suiteTimeoutSec) && suiteTimeoutSec > 0) {
       suiteTimer = setTimeout(() => {
         timedOut = true;
@@ -901,6 +909,7 @@ export async function runTargets(
         for (const timer of timers) clearTimeout(timer);
         if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
         if (suiteTimer) { clearTimeout(suiteTimer); suiteTimer = null; }
+        process.off("exit", stopDetachedTargets);
         return resolve(completed);
       }
       while (!timedOut && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
@@ -1133,6 +1142,13 @@ async function main() {
   };
   const manifest = take("--manifest");
   const timingsPath = take("--timings");
+  const baseLane = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath)?.[1] ?? "custom";
+  let gitSha = process.env.HEATHER_TEST_START_SHA;
+  if (!gitSha) {
+    try {
+      gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
+    } catch { gitSha = ""; }
+  }
   const jobsRequested = take("--jobs");
   const optional = (flag) => (args.includes(flag) ? take(flag) : null);
   const membersPath = optional("--members");
@@ -1214,10 +1230,8 @@ async function main() {
     daemon?.stop();
     process.exit(sig === "SIGINT" ? 130 : 143);
   };
-  if (daemon) {
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-  }
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, sim.availKib);
   const smallHost = hostCores <= 4 || (startAvailKib !== null && startAvailKib < 16 * 1024 * 1024);
   const smallBuildJobs = hostCores >= 4 && (startAvailKib === null || startAvailKib >= 9 * 1024 * 1024) ? "3" : "2";
@@ -1256,7 +1270,8 @@ async function main() {
     return { ok: true };
   };
   const suiteStarted = process.hrtime.bigint();
-  const suiteTimeoutSec = suiteTimeoutSeconds();
+  const suiteTimeoutSec = suiteTimeoutSeconds(process.env, baseLane);
+  console.log(`suite deadline (${baseLane}): ${suiteTimeoutSec === null ? "disabled" : suiteTimeoutSec + "s"}`);
   let runs;
   let daemonStats = { processes: [], peakRssKib: 0 };
   let daemonFinalStatus = "";
@@ -1283,10 +1298,10 @@ async function main() {
           timeout: 1500,
         }).trim();
       } catch {}
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
       daemon.stop();
     }
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
   const suiteWallSec = Number(process.hrtime.bigint() - suiteStarted) / 1e9;
   const daemonCpu = daemonStats.processes.reduce((sum, p) => sum + (p.cpu || 0), 0);
@@ -1306,7 +1321,7 @@ async function main() {
   let incomplete = runs.length !== targets.length;
   for (const run of runs) {
     merge(total, run.result);
-    if (targetIncomplete(run)) incomplete = true;
+    if (targetIncomplete(run) || (run.code !== 0 && !run.result.failed)) incomplete = true;
   }
 
   // Cargo remains responsible for doctest discovery. Its rustdoc children
@@ -1395,14 +1410,8 @@ async function main() {
   let runDeltaLine = null;
   try {
     const historyPath = join(dirname(timingsPath), "test-run-history.tsv");
-    const laneMatch = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath);
-    const baseLane = laneMatch ? laneMatch[1] : "custom";
     const lane = sim.active ? `${baseLane}-sim` : baseLane;
     const previousRun = loadLastRunSummary(historyPath, lane);
-    let gitSha = "";
-    try {
-      gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
-    } catch {}
     const currentSummary = {
       run: runId,
       gitSha,
@@ -1417,7 +1426,12 @@ async function main() {
     };
     runDeltaLine = formatRunDelta(currentSummary, previousRun);
     const header = "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\n";
-    if (!existsSync(historyPath)) writeFileSync(historyPath, header);
+    // A timeout before the first assertion fails used to look like a
+    // zero-failure baseline. Keep the actual counts, including partial ones.
+    const prior = existsSync(historyPath) ? readFileSync(historyPath, "utf8") : "";
+    if (!prior || prior.startsWith(header)) {
+      writeFileSync(historyPath, header.trimEnd() + "\toutcome\n" + prior.slice(header.length));
+    }
     const row = [
       runId,
       gitSha,
@@ -1434,6 +1448,7 @@ async function main() {
       sampler.enabled ? (sampler.peakTotalRssKib / 1024).toFixed(1) : "",
       daemon && sampler.enabled ? (daemonStats.peakRssKib / 1024).toFixed(1) : "",
       sampler.minAvailKib !== null ? (sampler.minAvailKib / 1024).toFixed(1) : "",
+      incomplete ? "incomplete" : total.failed ? "fail" : "pass",
     ].join("\t");
     appendFileSync(historyPath, `${row}\n`);
     trimHistory(historyPath, 2000, true);

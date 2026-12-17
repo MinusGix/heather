@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
@@ -475,10 +477,12 @@ test("run-history delta skips failed runs and formats wall/CPU/RSS changes", () 
   const dir = mkdtempSync(join(tmpdir(), "heather-hist-"));
   const file = join(dir, "test-run-history.tsv");
   writeFileSync(file, [
-    "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib",
+    "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\toutcome",
     "2026-12-05T01:00:00Z\taaa1111\tfull\t60.00\t400.00\t250.0\t150.0\t4296\t0\t3\t7\t6\t8192.0\t7168.0\t30000.0",
     "2026-12-05T01:05:00Z\tbbb2222\tfull\t99.00\t500.00\t300.0\t200.0\t4290\t6\t3\t7\t6\t9000.0\t8000.0\t25000.0",
     "2026-12-05T01:10:00Z\tccc3333\tfast\t12.00\t40.00\t30.0\t0.0\t3000\t0\t3\t7\t0\t2048.0\t\t32000.0",
+    "2026-12-05T02:00:00Z\tddd4444\tfull\t600\t600\t5.3\t\t0\t0\t1\t1\t0\t3277\t\t3.4",
+    "2026-12-05T03:00:00Z\teee5555\tfull\t1800\t1800\t10\t\t99\t0\t1\t1\t0\t3277\t\t3.4\tincomplete",
   ].join("\n") + "\n");
   try {
     const prev = loadLastRunSummary(file, "full");
@@ -546,12 +550,45 @@ test("RSS history weights heavy targets and runTargets respects slot budgets", a
   }
 });
 
-test("suiteTimeoutSeconds defaults to 600s locally, 1800s on cloud, and respects overrides", () => {
+test("the exact suite has its own bounded deadline and still accepts explicit overrides", () => {
+  assert.equal(suiteTimeoutSeconds({}, "full"), 14400);
+  assert.equal(suiteTimeoutSeconds({ CLAUDE_CODE_REMOTE: "true" }, "full"), 14400);
+  assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "120" }, "full"), 120);
+  assert.equal(suiteTimeoutSeconds({}, "pr"), 600);
   assert.equal(suiteTimeoutSeconds({}), 600);
   assert.equal(suiteTimeoutSeconds({ CLAUDE_CODE_REMOTE: "true" }), 1800);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "300" }), 300);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "0" }), null);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "off" }), null);
+});
+
+test("a killed zero-failure run stays incomplete in the summary and history", () => {
+  const dir = mkdtempSync(join(tmpdir(), "heather-incomplete-"));
+  try {
+    const executable = join(dir, "interrupted");
+    writeFileSync(executable, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o700 });
+    const manifest = join(dir, "manifest");
+    writeFileSync(manifest, JSON.stringify({
+      reason: "compiler-artifact", profile: { test: true }, executable,
+      package_id: "test", target: { name: "interrupted", kind: ["test"], src_path: "tests/interrupted.rs" },
+    }));
+    const docs = join(dir, "docs");
+    writeFileSync(docs, "");
+    const runner = fileURLToPath(new URL("./run-test-targets.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [runner, "--manifest", manifest, "--jobs", "1",
+      "--timings", join(dir, "test-target-timings-full.tsv"), "--doc-packages", docs], {
+      cwd: dir, encoding: "utf8", timeout: 15000,
+      env: { ...process.env, HEATHER_TEST_START_SHA: "abc123", HEATHER_SUITE_TIMEOUT_SECS: "" },
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, /suite deadline \(full\): 14400s/);
+    assert.match(run.stdout, /== suite: INCOMPLETE .*0 failed/);
+    const history = join(dir, "test-run-history.tsv");
+    assert.match(readFileSync(history, "utf8"), /\tabc123\tfull\t.*\tincomplete\n/);
+    assert.equal(loadLastRunSummary(history, "full"), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("runTargets aborts active and pending targets when the suite wall-clock ceiling expires", async () => {

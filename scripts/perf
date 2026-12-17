@@ -228,7 +228,11 @@ def suite_run_history_latest():
         cells = line.split("\t")
         row = {cols[i]: (cells[i] if i < len(cells) else "") for i in range(len(cols))}
         lane = row.get("lane")
-        if not lane or row.get("failed", "0") not in ("", "0"):
+        if not lane or row.get("failed") != "0":
+            continue
+        if row.get("outcome") and row["outcome"] != "pass":
+            continue
+        if not row.get("outcome") and row.get("passed") in (None, "", "0"):
             continue
         def fnum(k):
             v = row.get(k, "")
@@ -957,6 +961,8 @@ def cmd_history(args):
                 drss = f"{float(r['daemon_peak_rss_mib']) / 1024:.2f}G" if r.get("daemon_peak_rss_mib") else "-"
                 avail = f"{float(r['min_avail_mib']) / 1024:.1f}G" if r.get("min_avail_mib") else "-"
                 pf = f"{r.get('passed', '?')}/{r.get('failed', '?')}"
+                if r.get("outcome") == "incomplete":
+                    pf += " INCOMPLETE"
                 print(f"  {r.get('run', '')[:19]:20} {r.get('git_sha', ''):9} {r.get('lane', ''):5} {wall:>7} {cpu_str:>7} {rss:>8} {drss:>8} {avail:>8} {r.get('jobs', ''):>4} {pf:>10}")
     perf_path = target_dir() / "perf-run-history.tsv"
     print("\n== perf run history ==")
