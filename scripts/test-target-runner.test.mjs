@@ -411,14 +411,14 @@ test("suite daemon config scales across small, medium, and large hosts and respe
   assert.equal(medCfg.maxWorlds, 4);
   assert.equal(jobBounds("auto", twentyFree, 16, "", "", medCfg.extraReserveKib, 1024 * 1024).jobs, 8);
   // Small / cloud host (6–16 GiB free, e.g. 4 cores / 15 GiB box with 10 GiB free):
-  // Two heavy workers, with three runner jobs so native tests can still overlap.
+  // One heavy worker, with three runner jobs so native tests can still overlap.
   const smallCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: tenFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(smallCfg.workers, 2);
+  assert.equal(smallCfg.workers, 1);
   assert.equal(smallCfg.maxWorlds, 3);
   assert.ok(smallCfg.softRssMb >= 2560 && smallCfg.softRssMb <= 5120, String(smallCfg.softRssMb));
   assert.equal(jobBounds("auto", tenFree, 4, "", "", smallCfg.extraReserveKib, 1024 * 1024).jobs, 3);
   const tinyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: sevenFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(tinyCfg.workers, 2);
+  assert.equal(tinyCfg.workers, 1);
   assert.equal(tinyCfg.maxWorlds, 3);
   // Simulation cap turns a 30 GiB host into a 10 GiB small host cleanly.
   const sim = parseSimHost({ HEATHER_SIM_CPUS: "4", HEATHER_SIM_AVAIL_GIB: "10" });

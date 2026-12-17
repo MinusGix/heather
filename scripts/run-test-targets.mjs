@@ -1037,17 +1037,17 @@ export function suiteDaemonConfig({
   const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, simAvailKib);
   if (availableKib !== null && availableKib < DAEMON_MIN_AVAIL_KIB) return null;
   // Compact profile (<16 GiB available, e.g. 15 GiB cloud box or 16 GiB laptop):
-  // Two heavy workers + two fast-lane workers, three world slots (enough to hold
-  // SUPPORT, WRITE_ELF_IMPORTS, and OWNED_IMPORTS without thrashing), ~3–4.5 GiB soft RSS.
+  // Keep elaboration on one thread so the worker that allocates the
+  // resident worlds also reuses their freed segments. Sparse segments
+  // can fill the 18 GiB address limit with less than 3 GiB resident.
+  // Vouched requests and local test processes still run concurrently.
   if (availableKib !== null && availableKib < 16 * 1024 * 1024) {
     const availMib = availableKib / 1024;
     const softRssMb = Math.max(2560, Math.min(5120, Math.floor(availMib * 0.45)));
     const extraReserveKib = Math.min(4 * 1024 * 1024, Math.max(2 * 1024 * 1024, Math.floor(availableKib * 0.35)));
-    // Three simultaneous cold library checks can exhaust the daemon even
-    // when three test processes fit. Keep the runner's third slot available.
     return {
       limitKib: DAEMON_SMALL_LIMIT_KIB,
-      workers: 2,
+      workers: 1,
       maxWorlds: 3,
       softRssMb,
       extraReserveKib,
@@ -1103,9 +1103,6 @@ async function startSuiteDaemon(heather, config, simCpus, onFailure) {
       // Under RLIMIT_AS, retained arenas can leave no space for that stack
       // even with several GiB of RSS headroom. Honor allocator overrides.
       MIMALLOC_ARENA_RESERVE: process.env.MIMALLOC_ARENA_RESERVE ?? "0",
-      // Short-lived decode threads can leave sparse 32 MiB segments
-      // pinned until a pooled worker reclaims them on a cross-thread free.
-      MIMALLOC_ABANDONED_RECLAIM_ON_FREE: process.env.MIMALLOC_ABANDONED_RECLAIM_ON_FREE ?? "1",
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
     stdio: ["ignore", "ignore", "inherit"],
@@ -1236,7 +1233,7 @@ async function main() {
     daemonFailed = true;
   }) : null;
   if (daemon) {
-    console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
+    console.log(`suite daemon: ${daemonConfig.workers} worker${daemonConfig.workers === 1 ? "" : "s"}, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
   }
   const onSignal = (sig) => {
     daemon?.stop();
