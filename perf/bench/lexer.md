@@ -3,6 +3,59 @@
 Keep Rust as the default. The most recent complete read took **2.77×**
 the Rust time, and keeping eight tokens per file took **10.22×**.
 
+## Shared bytes-level optimization
+
+The [shared pipeline](../../docs/native/optimizer-design.md#completion-through-optimization)
+reduced the single-token scanner's code and stack sizes, but its code
+executed **1.10% more instructions**. The batch scanner grew in both
+dimensions. These are scanner measurements. The full-read timings above
+predate the change.
+
+| Program | Code bytes before → after | Stack bytes before → after |
+| --- | ---: | ---: |
+| `scan_token` | 10,173 → 10,166 | 176 → 168 |
+| `scan_tokens` | 12,345 → 12,396 | 344 → 352 |
+
+`scripts/bench-native --quick --no-compile` reported 190.7 → 192.5
+instructions per byte for the linked scanner, including its Rust wrapper.
+The Rust lexer also moved from 106.8 to 109.6, so I measured the two
+scanner bodies together on identical inputs.
+
+I assembled `scan_token.s` from `a09b8e226` and the regenerated copy,
+prefixed the old object's symbols with `objcopy --prefix-symbols=old_`,
+and linked both into one executable. Starting each file at offset zero
+with previous kind zero, I compared the entire return word at every
+step, including whitespace and comments. Both scans agreed on 21,841,014
+calls across 1,839 Heather library files at `1ffd1f4fa` (58,457,255 bytes),
+with no refusals. Each Callgrind 3.24 run selected just one version. Summing the
+instruction counts within each assembly program, excluding the caller,
+gave 9,928,728,510 → 10,038,211,569 instructions (169.85 → 171.72 per byte).
+
+Two register copies explain most of the increase. Offsets are relative
+to the start of the regenerated program.
+
+- At `0x2607`, the loop copies `r14` to `rdx` before masking it.
+  The old loop masked in place. That copy ran 80,645,086 times.
+- At `0x244c`, the scanner copies `rsi` to `r8` before adding three.
+  The old code added in place. That copy ran 50,678,974 times.
+
+Together with the remaining moves, register copies cost 131,325,912
+extra instructions. Folding a constant in the entry saved one instruction
+per call, and the program executed 1,839 fewer `and` instructions.
+The next placement experiment should compare the cost of both operand
+orders after accounting for which input register can be reused.
+
+Across 102 linked programs, 11 changed and total code size grew by
+216 bytes. SHA-256 compression fell from 99,375 to 99,304 instructions
+per block at the same 1,149 calls per block.
+
+Compression exposed a pitfall in costing span guards. Three guarded
+functions looked small after inlining, but their fallback arms kept
+otherwise unreachable callees alive. That build needed 9,250 code bytes,
+304 stack bytes and 120,032 instructions per block. Restricting both
+arms to the callees still used by the tidied function brought those
+figures back to 6,166 bytes, 240 bytes and 99,304 instructions.
+
 ## Checked narrowing on 2026-12-17
 
 [Shared lowering](../../docs/native/optimizer-design.md#checked-narrowing-in-shared-lowering)

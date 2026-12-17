@@ -335,7 +335,7 @@ pub fn copy_window(out: &mut [u8], text: &[u8], from: u64, end: u64) -> u64 {
     unsafe { raw::copy_window(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64, from, end) }
 }
 
-/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 176 bytes.
+/// `scan_token` of `lib/lang/lexer/lexer_span.hthr`. STACK: 168 bytes.
 pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
     // SAFETY (`scan_token_native_sysv_entry` applies
     // `scan_token_native_returns` to this entry):
@@ -357,7 +357,7 @@ pub fn scan_token(source: &[u8], at: u64, previous: u64) -> u64 {
     unsafe { raw::scan_token(source.as_ptr(), source.len() as u64, at, previous) }
 }
 
-/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 344 bytes.
+/// `List::scan_tokens` of `lib/lang/lexer/lexer_records.hthr`. STACK: 352 bytes.
 pub fn scan_tokens(out: &mut [u8], source: &[u8], at: u64, previous: u64) -> u64 {
     // SAFETY (`scan_tokens_native_sysv_entry` applies
     // `scan_tokens_native_returns` to this entry):
