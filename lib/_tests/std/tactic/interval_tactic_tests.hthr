@@ -5,8 +5,8 @@ import logic; import bool; import nat; import int; import rat; import dyadic; im
 
 // Sums, products, reciprocals, negation and powers are read; anything else
 // is a literal that computes when the proof is checked.
+// The larger power runs separately in ../interval_power_tests.hthr.
 theorem two_thirds(): Rat(1, 3) + Rat(1, 3) < 1 { by intervals() }
-theorem compound_1000(): Rat::npow(1 + Rat(1, 1000), 1000) < Rat(2719, 1000) { by intervals() }
 theorem compound_100_le(): 2 <= Rat::npow(1 + Rat(1, 100), 100) { by intervals() }
 theorem recip_sub(): Rat(3, 1).recip() - Rat(1, 4) < Rat(1, 10) { by intervals() }
 theorem neg_mul(): -(Rat(7, 3) * Rat(3, 7)) <= Rat(-99, 100) { by intervals() }
