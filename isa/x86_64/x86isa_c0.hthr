@@ -1,16 +1,19 @@
-// C0's control flow on the generated x86-64 model
-// (issues/isa-model-platform-assumption.md, "The control-flow slice").
+// C0 on the generated x86-64 model
+// (issues/isa-model-platform-assumption.md, "C0 as a whole client").
 //
 // C0 (lib/c0) compiles statements to blocks and joins them with a tested
 // register, a short branch and a short jump (c0_asm: `emit_if_nz`,
-// `emit_while_nz`). Its two control-flow theorems, `site_runs_c0_if_nz` and
-// `site_runs_c0_while_nz`, are restated here over `X86Runs`, for the same
-// emitted programs, with the same layout hypotheses.
+// `emit_while_nz`). Its three theorems about emitted code,
+// `site_runs_c0_stmt`, `site_runs_c0_if_nz` and `site_runs_c0_while_nz`,
+// and the return rule `site_runs_c0_ret`, are restated here over `X86Runs`,
+// for the same emitted programs, with the same layout hypotheses.
 //
-// What is not here is the straight-line half. `X86C0Stmts` says what it
-// owes, that each statement's block takes an environment to the
-// statement's value of it, and the two theorems take it as a hypothesis.
-// Proving it needs rules for the rest of what `compile_stmt` emits.
+// The straight-line half is `compile_stmt_gprs_sound` proved again for the
+// model, over the reading of the compilers' instructions in x86isa_native.
+// The control-flow half joins those blocks with the assembler rules of
+// x86isa_asm. Of the machine the proofs ask for the two register laws
+// (x86isa_regs) and nothing else: any storage, any processor record, any
+// oracle for the undefined flags.
 //
 // The storage types are `T1` to `T5` in this module: `A`, `B` and `E` are
 // condition codes.
@@ -27,8 +30,11 @@ import x86_64_asm_runs;
 import c0;
 import c0_asm;
 import x86isa;
+import x86isa_regs;
 import x86isa_run;
 import x86isa_alu;
+import x86isa_mov;
+import x86isa_jump;
 import x86isa_flow;
 import x86isa_native;
 import x86isa_asm;
@@ -55,14 +61,262 @@ fn X86C0Holds<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: En
     λ s => X86C0Rel(ops, env, s) ∧ X86C0Kept(ops, s0, s)
 }
 
-// What the straight-line half owes: a statement's block, wherever it sits in
-// an assembled program, runs from its start to its end and takes the
-// invariants at `env` to the invariants at the statement's value of `env`.
-fn X86C0Stmts<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu) → Type {
-    (origin: BitVec(64)) → (p: Prog) → (last: List<BitVec(8)>) → FillsFit(p, no_fills()) → (k: Nat) → (before: Prog) → (name: Nat) → (stmt: Stmt) →
-    asm_back(p, k) = At(before, name, Block(compile_stmt(stmt))) → (env: Env()) → (s0: SqX86Machine<T1, T2, T3, T4, T5>) →
+// ---------------------------------------------------------------------------
+// The straight-line half: a statement's block.
+//
+// `compile_stmt` loads operands into RAX, RCX and RDX, computes there, and
+// moves the result into the destination slot's register. Each instruction
+// writes one register (x86isa_regs: `X86RegWrote`), so the proof follows
+// the registers through the block: a write of a scratch register keeps
+// both invariants, a write of a slot's register sets that slot.
+
+// A register write keeps the five kept registers where it is none of them.
+theorem x86_c0_kept_write<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, s0, s, t: SqX86Machine<T1, T2, T3, T4, T5>, d: BitVec(4),
+    others: (q: BitVec(4)) → q.eq_bit(d) = False → sq_read_reg(ops, t, q) = sq_read_reg(ops, s, q),
+    rsp: x86_gpr(Rsp).eq_bit(d) = False, rbp: x86_gpr(Rbp).eq_bit(d) = False, rbx: x86_gpr(Rbx).eq_bit(d) = False,
+    rsi: x86_gpr(Rsi).eq_bit(d) = False, rdi: x86_gpr(Rdi).eq_bit(d) = False,
+    kept: X86C0Kept(ops, s0, s)):
+    X86C0Kept(ops, s0, t)
+{
+    ⟨trans(others(x86_gpr(Rsp), rsp), kept.left),
+     ⟨trans(others(x86_gpr(Rbp), rbp), kept.right.left),
+      ⟨trans(others(x86_gpr(Rbx), rbx), kept.right.right.left),
+       ⟨trans(others(x86_gpr(Rsi), rsi), kept.right.right.right.left),
+        trans(others(x86_gpr(Rdi), rdi), kept.right.right.right.right)⟩⟩⟩⟩
+}
+
+// A write of a register that is no slot's and none of the five keeps both
+// invariants. The disjointness facts are c0's own (`slot_ne_rax`, …).
+theorem x86_c0_holds_scratch<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: Env(), s0, s, t: SqX86Machine<T1, T2, T3, T4, T5>,
+    r: Gpr, v: BitVec(64), wrote: X86RegWrote(ops, x86_gpr(r), v, s, t),
+    slots: (q: Slot) → slot_gpr(q).same(r) = False,
+    rsp: Rsp.same(r) = False, rbp: Rbp.same(r) = False, rbx: Rbx.same(r) = False, rsi: Rsi.same(r) = False, rdi: Rdi.same(r) = False,
+    holds: X86C0Holds(ops, env, s0, s)):
+    X86C0Holds(ops, env, s0, t)
+{
+    ⟨λ q => trans(wrote.right(x86_gpr(slot_gpr(q)), trans(x86_gpr_same(slot_gpr(q), r), slots(q))), holds.left(q)),
+     x86_c0_kept_write(ops, s0, s, t, x86_gpr(r), wrote.right, trans(x86_gpr_same(Rsp, r), rsp), trans(x86_gpr_same(Rbp, r), rbp),
+        trans(x86_gpr_same(Rbx, r), rbx), trans(x86_gpr_same(Rsi, r), rsi), trans(x86_gpr_same(Rdi, r), rdi), holds.right)⟩
+}
+
+// A write of a slot's register sets the slot.
+theorem x86_c0_holds_slot<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: Env(), s0, s, t: SqX86Machine<T1, T2, T3, T4, T5>,
+    dst: Slot, v: BitVec(64), wrote: X86RegWrote(ops, x86_gpr(slot_gpr(dst)), v, s, t), holds: X86C0Holds(ops, env, s0, s)):
+    X86C0Holds(ops, env_set(env, dst, v), s0, t)
+{
+    let d = x86_gpr(slot_gpr(dst));
+    ⟨λ q => {
+        let register = x86_gpr(slot_gpr(q));
+        let which: (register.eq_bit(d) = dst.same(q)) = trans(x86_gpr_same_flip(slot_gpr(q), slot_gpr(dst)), slot_gpr_same(dst, q));
+        (match dst.same(q) as λ b => dst.same(q) = b → sq_read_reg(ops, t, register) = (match b { True => v, False => env(q) }) {
+            True => λ same => trans(cong_fn(λ (x: BitVec(4)) => sq_read_reg(ops, t, x), BitVec::eq_of_eq_bit(4, register, d, trans(which, same))), wrote.left),
+            False => λ differ => trans(wrote.right(register, trans(which, differ)), holds.left(q)),
+        })(refl)
+     },
+     x86_c0_kept_write(ops, s0, s, t, d, wrote.right,
+        trans(x86_gpr_same_flip(Rsp, slot_gpr(dst)), slot_ne_rsp(dst)), trans(x86_gpr_same_flip(Rbp, slot_gpr(dst)), slot_ne_rbp(dst)),
+        trans(x86_gpr_same_flip(Rbx, slot_gpr(dst)), slot_ne_rbx(dst)), trans(x86_gpr_same_flip(Rsi, slot_gpr(dst)), slot_ne_rsi(dst)),
+        trans(x86_gpr_same_flip(Rdi, slot_gpr(dst)), slot_ne_rdi(dst)), holds.right)⟩
+}
+
+// Setting a slot twice is setting it to the second value.
+theorem x86_c0_holds_reset<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, env: Env(), s0, t: SqX86Machine<T1, T2, T3, T4, T5>,
+    dst: Slot, v, w: BitVec(64), holds: X86C0Holds(ops, env_set(env_set(env, dst, v), dst, w), s0, t)):
+    X86C0Holds(ops, env_set(env, dst, w), s0, t)
+{
+    ⟨λ q => trans(holds.left(q),
+        match dst.same(q) as λ b => (match b { True => w, False => match b { True => v, False => env(q) } }) = (match b { True => w, False => env(q) }) {
+            True => refl, False => refl,
+        }),
+     holds.right⟩
+}
+
+// `compile_load`: the atom's value into a register, from an immediate or
+// from a slot's register.
+theorem x86_c0_load<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, undefined: SqEflags,
+    dst: Gpr, a: Atom, env: Env(), s: SqX86Machine<T1, T2, T3, T4, T5>, rel: X86C0Rel(ops, env, s)):
+    X86RegWrote(ops, x86_gpr(dst), eval_atom(a, env), s, (x86_native_item(ops, compile_load(dst, a)).after)(cpu, undefined, s))
+{
+    match a {
+        Imm(v) => x86_mov64_wrote(ops, laws, 10, x86_gpr(dst), v, s),
+        Var(q) => {
+            let wrote = x86_mov64_wrote(ops, laws, 3, x86_gpr(dst), sq_read_reg(ops, s, x86_gpr(slot_gpr(q))), s);
+            ⟨trans(wrote.left, rel(q)), wrote.right⟩
+        },
+    }
+}
+
+// `compile_op`: the operation's word into the destination. The five ALU
+// operations go through one rule and IMUL through its own.
+theorem x86_c0_op<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, undefined: SqEflags,
+    op: BinOp, d, r: Gpr, s: SqX86Machine<T1, T2, T3, T4, T5>):
+    X86RegWrote(ops, x86_gpr(d), eval_op(op, sq_read_reg(ops, s, x86_gpr(d)), sq_read_reg(ops, s, x86_gpr(r))), s,
+        (x86_native_item(ops, compile_op(op, d, r)).after)(cpu, undefined, s))
+{
+    let b = sq_read_reg(ops, s, x86_gpr(r));
+    match op {
+        Add => x86_binop64_wrote(ops, laws, undefined, 3, SqADD, x86_gpr(d), b, s),
+        Sub => x86_binop64_wrote(ops, laws, undefined, 3, SqSUB, x86_gpr(d), b, s),
+        And => x86_binop64_wrote(ops, laws, undefined, 3, SqAND, x86_gpr(d), b, s),
+        Or => x86_binop64_wrote(ops, laws, undefined, 3, SqOR, x86_gpr(d), b, s),
+        Xor => x86_binop64_wrote(ops, laws, undefined, 3, SqXOR, x86_gpr(d), b, s),
+        Mul => x86_imul64_wrote(ops, laws, undefined, 4, x86_gpr(d), b, s),
+    }
+}
+
+// The two selects are one block up to the condition: four loads, a CMP and
+// a conditional move.
+fn x86_c0_select_code(cc: ConditionCode, dst: Slot, lhs, rhs, yes, no: Atom) → List<Instruction> {
+    [compile_load(Rax, lhs), compile_load(Rcx, rhs), compile_load(Rdx, yes), compile_load(slot_gpr(dst), no), CmpRR(Rax, Rcx), Cmov(cc, slot_gpr(dst), Rdx)]
+}
+
+theorem x86_c0_pick(c: Bool, x, y, x2, y2: BitVec(64), first: x = x2, second: y = y2): (if c { x } else { y }) = (match c { True => x2, False => y2 }) {
+    match c { True => first, False => second }
+}
+
+// `reads` is what the condition says of the flags a CMP leaves: for `e`,
+// that the two were equal; for `b`, that the first was below the second.
+theorem x86_c0_select<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat,
+    cc: ConditionCode, test: BitVec(64) → BitVec(64) → Bool,
+    reads: (undefined: SqEflags) → (a, b: BitVec(64)) → (t: SqX86Machine<T1, T2, T3, T4, T5>) →
+        sq_condition(x86_cc(cc), x86_cmp64_after(undefined, 3, a, b, t).flags) = test(a, b),
+    dst: Slot, lhs, rhs, yes, no: Atom, env: Env(), s0, s: SqX86Machine<T1, T2, T3, T4, T5>, holds: X86C0Holds(ops, env, s0, s)):
+    X86C0Holds(ops, env_set(env, dst, match test(eval_atom(lhs, env), eval_atom(rhs, env)) { True => eval_atom(yes, env), False => eval_atom(no, env) }), s0,
+        x86_block_after(cpu, u, x86_native_block(ops, x86_c0_select_code(cc, dst, lhs, rhs, yes, no)), k, s))
+{
+    let vl = eval_atom(lhs, env);
+    let vr = eval_atom(rhs, env);
+    let vt = eval_atom(yes, env);
+    let vf = eval_atom(no, env);
+    let rax = x86_gpr(Rax);
+    let rcx = x86_gpr(Rcx);
+    let rdx = x86_gpr(Rdx);
+    let d = x86_gpr(slot_gpr(dst));
+    let s1 = (x86_native_item(ops, compile_load(Rax, lhs)).after)(cpu, u(k), s);
+    let s2 = (x86_native_item(ops, compile_load(Rcx, rhs)).after)(cpu, u(k + 1), s1);
+    let s3 = (x86_native_item(ops, compile_load(Rdx, yes)).after)(cpu, u(k + 1 + 1), s2);
+    let s4 = (x86_native_item(ops, compile_load(slot_gpr(dst), no)).after)(cpu, u(k + 1 + 1 + 1), s3);
+    let s5 = x86_cmp64_after(u(k + 1 + 1 + 1 + 1), 3, sq_read_reg(ops, s4, rax), sq_read_reg(ops, s4, rcx), s4);
+    let word = x86_cmov64_word(ops, x86_cc(cc), d, rdx, s5);
+    let s6 = x86_mov64_after(ops, 4, d, word, s5);
+    let w1 = x86_c0_load(ops, laws, cpu, u(k), Rax, lhs, env, s, holds.left);
+    let h1 = x86_c0_holds_scratch(ops, env, s0, s, s1, Rax, vl, w1, slot_ne_rax, refl, refl, refl, refl, refl, holds);
+    let w2 = x86_c0_load(ops, laws, cpu, u(k + 1), Rcx, rhs, env, s1, h1.left);
+    let h2 = x86_c0_holds_scratch(ops, env, s0, s1, s2, Rcx, vr, w2, slot_ne_rcx, refl, refl, refl, refl, refl, h1);
+    let w3 = x86_c0_load(ops, laws, cpu, u(k + 1 + 1), Rdx, yes, env, s2, h2.left);
+    let h3 = x86_c0_holds_scratch(ops, env, s0, s2, s3, Rdx, vt, w3, slot_ne_rdx, refl, refl, refl, refl, refl, h2);
+    let w4 = x86_c0_load(ops, laws, cpu, u(k + 1 + 1 + 1), slot_gpr(dst), no, env, s3, h3.left);
+    let h4: X86C0Holds(ops, env_set(env, dst, vf), s0, s5) = x86_c0_holds_slot(ops, env, s0, s3, s4, dst, vf, w4, h3);
+    let rax4: (sq_read_reg(ops, s4, rax) = vl) =
+        trans(w4.right(rax, trans(x86_gpr_same(Rax, slot_gpr(dst)), rax_ne_slot(dst))), trans(w3.right(rax, refl), trans(w2.right(rax, refl), w1.left)));
+    let rcx4: (sq_read_reg(ops, s4, rcx) = vr) = trans(w4.right(rcx, trans(x86_gpr_same(Rcx, slot_gpr(dst)), rcx_ne_slot(dst))), trans(w3.right(rcx, refl), w2.left));
+    let rdx5: (sq_read_reg(ops, s5, rdx) = vt) = trans(w4.right(rdx, trans(x86_gpr_same(Rdx, slot_gpr(dst)), rdx_ne_slot(dst))), w3.left);
+    let dst5: (sq_read_reg(ops, s5, d) = vf) = w4.left;
+    let picked: (sq_condition(x86_cc(cc), s5.flags) = test(vl, vr)) =
+        trans(reads(u(k + 1 + 1 + 1 + 1), sq_read_reg(ops, s4, rax), sq_read_reg(ops, s4, rcx), s4),
+            trans(cong_fn(λ (x: BitVec(64)) => test(x, sq_read_reg(ops, s4, rcx)), rax4), cong_fn(λ (y: BitVec(64)) => test(vl, y), rcx4)));
+    let res = (match test(vl, vr) { True => vt, False => vf }: BitVec(64));
+    let moved: (word = res) =
+        trans(cong_fn(λ (c: Bool) => (if c { sq_read_reg(ops, s5, rdx) } else { sq_read_reg(ops, s5, d) }: BitVec(64)), picked),
+            x86_c0_pick(test(vl, vr), sq_read_reg(ops, s5, rdx), sq_read_reg(ops, s5, d), vt, vf, rdx5, dst5));
+    let w6 = x86_mov64_wrote(ops, laws, 4, d, word, s5);
+    x86_c0_holds_reset(ops, env, s0, s6, dst, vf, res,
+        x86_c0_holds_slot(ops, env_set(env, dst, vf), s0, s5, s6, dst, res, ⟨trans(w6.left, moved), w6.right⟩, h4))
+}
+
+// `compile_stmt_gprs_sound` on the generated model: a statement's block
+// takes the invariants at `env` to the invariants at the statement's value
+// of `env`, whatever the oracle hands its instructions.
+theorem x86_c0_stmt_after<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, u: Nat → SqEflags, stmt: Stmt):
+    (k: Nat) → (env: Env()) → (s0, s: SqX86Machine<T1, T2, T3, T4, T5>) → X86C0Holds(ops, env, s0, s) →
+    X86C0Holds(ops, eval_stmt(stmt, env), s0, x86_block_after(cpu, u, x86_native_block(ops, compile_stmt(stmt)), k, s))
+{
+    match stmt {
+        Nop => λ k env s0 s holds => holds,
+        Assign(dst, src) => λ k env s0 s holds =>
+            x86_c0_holds_slot(ops, env, s0, s, (x86_native_item(ops, compile_load(slot_gpr(dst), src)).after)(cpu, u(k), s), dst, eval_atom(src, env),
+                x86_c0_load(ops, laws, cpu, u(k), slot_gpr(dst), src, env, s, holds.left), holds),
+        Bin(dst, op, lhs, rhs) => λ k env s0 s holds => {
+            let vl = eval_atom(lhs, env);
+            let vr = eval_atom(rhs, env);
+            let rax = x86_gpr(Rax);
+            let rcx = x86_gpr(Rcx);
+            let s1 = (x86_native_item(ops, compile_load(Rax, lhs)).after)(cpu, u(k), s);
+            let s2 = (x86_native_item(ops, compile_load(Rcx, rhs)).after)(cpu, u(k + 1), s1);
+            let s3 = (x86_native_item(ops, compile_op(op, Rax, Rcx)).after)(cpu, u(k + 1 + 1), s2);
+            let s4 = x86_mov64_after(ops, 3, x86_gpr(slot_gpr(dst)), sq_read_reg(ops, s3, rax), s3);
+            let w1 = x86_c0_load(ops, laws, cpu, u(k), Rax, lhs, env, s, holds.left);
+            let h1 = x86_c0_holds_scratch(ops, env, s0, s, s1, Rax, vl, w1, slot_ne_rax, refl, refl, refl, refl, refl, holds);
+            let w2 = x86_c0_load(ops, laws, cpu, u(k + 1), Rcx, rhs, env, s1, h1.left);
+            let h2 = x86_c0_holds_scratch(ops, env, s0, s1, s2, Rcx, vr, w2, slot_ne_rcx, refl, refl, refl, refl, refl, h1);
+            let rax2: (sq_read_reg(ops, s2, rax) = vl) = trans(w2.right(rax, refl), w1.left);
+            let w3 = x86_c0_op(ops, laws, cpu, u(k + 1 + 1), op, Rax, Rcx, s2);
+            let h3 = x86_c0_holds_scratch(ops, env, s0, s2, s3, Rax, eval_op(op, sq_read_reg(ops, s2, rax), sq_read_reg(ops, s2, rcx)), w3, slot_ne_rax,
+                refl, refl, refl, refl, refl, h2);
+            let rax3: (sq_read_reg(ops, s3, rax) = eval_op(op, vl, vr)) =
+                trans(w3.left, trans(cong_fn(λ (x: BitVec(64)) => eval_op(op, x, sq_read_reg(ops, s2, rcx)), rax2), cong_fn(λ (y: BitVec(64)) => eval_op(op, vl, y), w2.left)));
+            let w4 = x86_mov64_wrote(ops, laws, 3, x86_gpr(slot_gpr(dst)), sq_read_reg(ops, s3, rax), s3);
+            x86_c0_holds_slot(ops, env, s0, s3, s4, dst, eval_op(op, vl, vr), ⟨trans(w4.left, rax3), w4.right⟩, h3)
+        },
+        SelectEq(dst, lhs, rhs, if_eq, if_ne) => λ k env s0 s holds =>
+            x86_c0_select(ops, laws, cpu, u, k, E, λ a b => a.eq_bit(b),
+                λ undefined a b t => trans(x86_condition_e(x86_cmp64_after(undefined, 3, a, b, t).flags), x86_cmp64_zero(undefined, 3, a, b, t)),
+                dst, lhs, rhs, if_eq, if_ne, env, s0, s, holds),
+        SelectLt(dst, lhs, rhs, if_lt, if_ge) => λ k env s0 s holds =>
+            x86_c0_select(ops, laws, cpu, u, k, B, λ a b => a.borrow_sub_bit(b),
+                λ undefined a b t => trans(x86_condition_b(x86_cmp64_after(undefined, 3, a, b, t).flags), x86_cmp64_below(undefined, 3, a, b, t)),
+                dst, lhs, rhs, if_lt, if_ge, env, s0, s, holds),
+        Seq(first, second) => λ k env s0 s holds =>
+            eq_subst_l(λ (t: SqX86Machine<T1, T2, T3, T4, T5>) => X86C0Holds(ops, eval_stmt(second, eval_stmt(first, env)), s0, t),
+                x86_native_block_after_append(ops, cpu, u, compile_stmt(first), compile_stmt(second), k, s),
+                x86_c0_stmt_after(ops, laws, cpu, u, second, k + compile_stmt(first).len(), eval_stmt(first, env), s0,
+                    x86_block_after(cpu, u, x86_native_block(ops, compile_stmt(first)), k, s),
+                    x86_c0_stmt_after(ops, laws, cpu, u, first, k, env, s0, s, holds))),
+    }
+}
+
+// Every instruction `compile_stmt` emits is one the model has a rule for.
+theorem x86_c0_stmt_covered(stmt: Stmt): x86_native_all_covered(compile_stmt(stmt)) = True {
+    match stmt {
+        Nop => refl,
+        Assign(_, src) => match src { _ => refl },
+        Bin(_, op, lhs, rhs) => match lhs { _ => match rhs { _ => match op { _ => refl } } },
+        SelectEq(_, lhs, rhs, if_eq, if_ne) => match lhs { _ => match rhs { _ => match if_eq { _ => match if_ne { _ => refl } } } },
+        SelectLt(_, lhs, rhs, if_lt, if_ge) => match lhs { _ => match rhs { _ => match if_lt { _ => match if_ge { _ => refl } } } },
+        Seq(first, second) => x86_native_covered_append(compile_stmt(first), compile_stmt(second), x86_c0_stmt_covered(first), x86_c0_stmt_covered(second)),
+    }
+}
+
+// `site_runs_c0_stmt` on the generated model: a statement's block, wherever
+// it sits in an assembled program, runs from its start to its end and takes
+// the invariants at `env` to the invariants at the statement's value of it.
+theorem x86_c0_stmt_runs<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, origin: BitVec(64),
+    p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()), k: Nat, before: Prog, name: Nat, stmt: Stmt,
+    at: asm_back(p, k) = At(before, name, Block(compile_stmt(stmt))), env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>):
     X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(before), prog_len(before) + block_length(compile_stmt(stmt)),
         X86C0Holds(ops, env, s0), X86C0Holds(ops, eval_stmt(stmt, env), s0))
+{
+    x86_asm_runs_native(ops, cpu, origin, no_fills(), p, last, fits, k, before, name, compile_stmt(stmt), at, x86_c0_stmt_covered(stmt),
+        X86C0Holds(ops, env, s0), X86C0Holds(ops, eval_stmt(stmt, env), s0),
+        λ u j s holds => x86_c0_stmt_after(ops, laws, cpu, u, stmt, j, env, s0, s, holds))
+}
+
+// `site_runs_c0_ret`: the returned atom's value into RAX.
+theorem x86_c0_ret_runs<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, origin: BitVec(64),
+    p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()), k: Nat, before: Prog, name: Nat, ret: Atom,
+    at: asm_back(p, k) = At(before, name, Block([compile_load(Rax, ret)])), env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>):
+    X86Runs(ops, cpu, assemble(no_fills(), p, last), origin, prog_len(before), prog_len(before) + block_length([compile_load(Rax, ret)]),
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, x86_gpr(Rax)) = eval_atom(ret, env) ∧ X86C0Kept(ops, s0, s))
+{
+    x86_asm_runs_native(ops, cpu, origin, no_fills(), p, last, fits, k, before, name, [compile_load(Rax, ret)], at, match ret { _ => refl },
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, x86_gpr(Rax)) = eval_atom(ret, env) ∧ X86C0Kept(ops, s0, s),
+        λ u j s holds => {
+            let t = (x86_native_item(ops, compile_load(Rax, ret)).after)(cpu, u(j), s);
+            let wrote = x86_c0_load(ops, laws, cpu, u(j), Rax, ret, env, s, holds.left);
+            ⟨wrote.left, x86_c0_holds_scratch(ops, env, s0, s, t, Rax, eval_atom(ret, env), wrote, slot_ne_rax, refl, refl, refl, refl, refl, holds).right⟩
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -71,10 +325,6 @@ fn X86C0Stmts<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: Sq
 // C0 asks "is it zero" bit by bit; the model's zero flag compares with 0.
 theorem x86_c0_is_zero(x: BitVec(64)): is_zero_bits(64, x) = x.eq_bit(0) {
     trans(cong_fn(λ (y: BitVec(64)) => is_zero_bits(64, y), sym(BitVec::sub_zero(64, x))), zero_bits_sub(64, x, BitVec::zero()))
-}
-
-fn x86_c0_test_block<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, register: Gpr) → List<X86Item<T1, T2, T3, T4, T5>> {
-    [x86_test_rr64(ops, x86_gpr(register), x86_gpr(register))]
 }
 
 // `test r, r` on a slot's register, as a block item under any label: the
@@ -88,12 +338,9 @@ theorem x86_c0_test<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, c
         λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ X86C0Holds(ops, env, s0, s))
 {
     let register = slot_gpr(cond);
-    x86_asm_runs_block(ops, cpu, origin, no_fills(), p, last, fits, k, start, name, [TestRR(register, register)], at, x86_c0_test_block(ops, register),
-        cong_fn(λ (bytes: List<BitVec(8)>) => bytes.append(Nil), sym(x86_native_binop_bytes(SqTEST, register, register))),
+    x86_asm_runs_native(ops, cpu, origin, no_fills(), p, last, fits, k, start, name, [TestRR(register, register)], at, refl,
         X86C0Holds(ops, env, s0),
         λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => s.flags.zf = env(cond).eq_bit(0) ∧ X86C0Holds(ops, env, s0, s),
-        ⟨x86_test_rr64_straight(ops, x86_gpr(register), x86_gpr(register)), known⟩,
-        λ u j s _ => ⟨refl, known⟩,
         λ u j s h => ⟨trans(x86_test_self_zero(ops, u(j), 3, x86_gpr(register), s), cong_fn(λ (v: BitVec(64)) => v.eq_bit(0), h.left(cond))), h⟩)
 }
 
@@ -105,7 +352,7 @@ fn x86_c0_if_pick(zero: Bool, nz, z: Stmt, env: Env()) → Env() { match zero { 
 
 // `site_runs_c0_if_nz` on the generated model: the test, the branch to the
 // else arm where the slot is zero, the then arm and its jump to the join.
-theorem x86_runs_c0_if_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu, stmts: X86C0Stmts(ops, cpu), origin: BitVec(64),
+theorem x86_runs_c0_if_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, origin: BitVec(64),
     p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()),
     start: Prog, cond: Slot, else_name, join_name: Nat, nz, z: Stmt,
     test_k, branch_k, yes_k, jump_k, no_k: Nat,
@@ -142,12 +389,12 @@ theorem x86_runs_c0_if_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, 
     let else_arm: X86Runs(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), zero, post) =
         x86_runs_given(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), env(cond).eq_bit(0) = True, pre, post,
             λ is_zero => x86_runs_weaken(ops, cpu, code, origin, prog_len(jumped), prog_len(no_end), pre, pre, X86C0Holds(ops, eval_stmt(z, env), s0), post,
-                stmts(origin, p, last, fits, no_k, jumped, else_name, z, no_at, env, s0), λ s h => h,
+                x86_c0_stmt_runs(ops, laws, cpu, origin, p, last, fits, no_k, jumped, else_name, z, no_at, env, s0), λ s h => h,
                 λ t h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_if_pick(b, nz, z, env), s0, t), trans(x86_c0_is_zero(env(cond)), is_zero), h)));
     let then_arm: X86Runs(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), nonzero, post) =
         x86_runs_given(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), env(cond).eq_bit(0) = False, pre, post,
             λ not_zero => x86_runs_weaken(ops, cpu, code, origin, prog_len(branched), prog_len(yes_end), pre, pre, X86C0Holds(ops, eval_stmt(nz, env), s0), post,
-                stmts(origin, p, last, fits, yes_k, branched, 0, nz, yes_at, env, s0), λ s h => h,
+                x86_c0_stmt_runs(ops, laws, cpu, origin, p, last, fits, yes_k, branched, 0, nz, yes_at, env, s0), λ s h => h,
                 λ t h => eq_subst_l(λ (b: Bool) => X86C0Holds(ops, x86_c0_if_pick(b, nz, z, env), s0, t), trans(x86_c0_is_zero(env(cond)), not_zero), h)));
     let join: X86Runs(ops, cpu, code, origin, prog_len(yes_end), prog_len(no_end), post, post) =
         x86_asm_runs_jump_short(ops, cpu, origin, no_fills(), p, last, fits, jump_k, yes_end, 0, join_name, jump_at, prog_len(no_end), join_lands, post, post,
@@ -171,7 +418,7 @@ fn x86_c0_while_pick(zero: Bool, env, later: Env()) → Env() { match zero { Tru
 // the source loop is given: the test, the branch to the exit where the slot
 // is zero, and otherwise the body, the jump back to the head, and the loop
 // again from the body's environment.
-theorem x86_runs_c0_while_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, cpu: SqX86Cpu, stmts: X86C0Stmts(ops, cpu), origin: BitVec(64),
+theorem x86_runs_c0_while_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu, origin: BitVec(64),
     p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, no_fills()),
     start: Prog, cond: Slot, head_name, exit_name: Nat, body: Stmt,
     test_k, branch_k, body_k, back_k: Nat,
@@ -235,7 +482,7 @@ theorem x86_runs_c0_while_nz<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T
                         let done_later: (is_zero_bits(64, later(cond)) = True) =
                             eq_subst_r(λ (b: Bool) => is_zero_bits(64, x86_c0_while_pick(b, env, later, cond)) = True, stays, done);
                         x86_runs_trans(ops, cpu, code, origin, prog_len(branched), prog_len(bodied), prog_len(loop_end), pre, turned, post,
-                            stmts(origin, p, last, fits, body_k, branched, 0, body, body_at, env, s0),
+                            x86_c0_stmt_runs(ops, laws, cpu, origin, p, last, fits, body_k, branched, 0, body, body_at, env, s0),
                             x86_runs_trans(ops, cpu, code, origin, prog_len(bodied), prog_len(start), prog_len(loop_end), turned, turned, post,
                                 x86_asm_runs_jump_short(ops, cpu, origin, no_fills(), p, last, fits, back_k, bodied, 0, head_name, back_at, prog_len(start),
                                     Inr(back_lands), turned, turned, λ s h => h),

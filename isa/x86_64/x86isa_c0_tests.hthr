@@ -1,0 +1,84 @@
+// C0's two sample programs, end to end on the generated x86-64 model
+// (issues/isa-model-platform-assumption.md, "C0 as a whole client").
+//
+// `sample_branch_prog` and `sample_sum_prog` (lib/c0/c0_asm) are whole
+// assembled programs: an if-else and a counted loop, each ending with its
+// result moved into RAX. c0_asm proves them of the hand-written machine
+// (`sample_branch_prog_runs`, `sample_sum_prog_runs`). These are the same
+// two statements of the generated model: the same bytes, the same layout
+// facts, and for every storage with the two register laws, every processor
+// record and every oracle.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import list;
+import x86_64;
+import x86_64_asm;
+import c0;
+import c0_asm;
+import x86isa;
+import x86isa_regs;
+import x86isa_flow;
+import x86isa_native;
+import x86isa_c0;
+
+// `if S0 != 0 { S2 := S0 + S1 } else { S2 := S1 + S1 }; return S2`.
+theorem x86_c0_sample_branch_runs<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu,
+    origin: BitVec(64), env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>):
+    X86Runs(ops, cpu, sample_branch_bytes(), origin, 0, prog_len(sample_branch_prog()),
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) =>
+            sq_read_reg(ops, s, x86_gpr(Rax)) = (match is_zero_bits(64, env(S0)) { False => env(S0).add(env(S1)), True => env(S1).add(env(S1)) })
+            ∧ X86C0Kept(ops, s0, s))
+{
+    let p = sample_branch_prog();
+    let code = assemble(no_fills(), p, Nil);
+    let body = emit_if_nz(Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt());
+    let after = eval_if_nz(S0, sample_nz_stmt(), sample_z_stmt(), env);
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let pre = X86C0Holds(ops, env, s0);
+    let returned = λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, x86_gpr(Rax)) = eval_atom(Var(S2), after) ∧ X86C0Kept(ops, s0, s);
+    let value: (eval_atom(Var(S2), after) = (match is_zero_bits(64, env(S0)) { False => env(S0).add(env(S1)), True => env(S1).add(env(S1)) })) =
+        match is_zero_bits(64, env(S0)) as λ b =>
+            x86_c0_if_pick(b, sample_nz_stmt(), sample_z_stmt(), env, S2) = (match b { False => env(S0).add(env(S1)), True => env(S1).add(env(S1)) }) {
+            True => refl, False => refl,
+        };
+    x86_runs_weaken(ops, cpu, code, origin, 0, prog_len(p), pre, pre, returned,
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) =>
+            sq_read_reg(ops, s, x86_gpr(Rax)) = (match is_zero_bits(64, env(S0)) { False => env(S0).add(env(S1)), True => env(S1).add(env(S1)) })
+            ∧ X86C0Kept(ops, s0, s),
+        x86_runs_trans(ops, cpu, code, origin, 0, prog_len(body), prog_len(p), pre, X86C0Holds(ops, after, s0), returned,
+            x86_runs_c0_if_nz(ops, laws, cpu, origin, p, Nil, fits, Start, S0, 1, 2, sample_nz_stmt(), sample_z_stmt(), 5, 4, 3, 2, 1, refl, refl, refl, refl, refl,
+                sample_else_lands(), sample_join_lands(), env, s0),
+            x86_c0_ret_runs(ops, laws, cpu, origin, p, Nil, fits, 0, body, 2, Var(S2), refl, after, s0)),
+        λ s h => h,
+        λ t h => ⟨trans(h.left, value), h.right⟩)
+}
+
+// `S2 := 0; while S0 != 0 { S2 := S2 + S0; S0 := S0 - 1 }; return S2`, for
+// any number of turns the source loop ends within.
+theorem x86_c0_sample_sum_runs<T1, T2, T3, T4, T5>(ops: SqX86Storage<T1, T2, T3, T4, T5>, laws: X86RegLaws<T1, T2, T3, T4, T5>(ops), cpu: SqX86Cpu,
+    origin: BitVec(64), env: Env(), s0: SqX86Machine<T1, T2, T3, T4, T5>, steps: Nat,
+    terminates: is_zero_bits(64, eval_while_nz(S0, sample_sum_body(), steps, eval_stmt(sample_sum_init(), env), S0)) = True):
+    X86Runs(ops, cpu, sample_sum_bytes(), origin, 0, prog_len(sample_sum_prog()),
+        X86C0Holds(ops, env, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) =>
+            sq_read_reg(ops, s, x86_gpr(Rax)) = eval_while_nz(S0, sample_sum_body(), steps, eval_stmt(sample_sum_init(), env), S2) ∧ X86C0Kept(ops, s0, s))
+{
+    let p = sample_sum_prog();
+    let code = assemble(no_fills(), p, Nil);
+    let init = then(Start, Block(compile_stmt(sample_sum_init())));
+    let looped = emit_while_nz(init, S0, 1, 2, sample_sum_body());
+    let env1 = eval_stmt(sample_sum_init(), env);
+    let env2 = eval_while_nz(S0, sample_sum_body(), steps, env1);
+    let fits: FillsFit(p, no_fills()) = trivial;
+    let pre = X86C0Holds(ops, env, s0);
+    x86_runs_trans(ops, cpu, code, origin, 0, prog_len(looped), prog_len(p), pre, X86C0Holds(ops, env2, s0),
+        λ (s: SqX86Machine<T1, T2, T3, T4, T5>) => sq_read_reg(ops, s, x86_gpr(Rax)) = eval_atom(Var(S2), env2) ∧ X86C0Kept(ops, s0, s),
+        x86_runs_trans(ops, cpu, code, origin, 0, prog_len(init), prog_len(looped), pre, X86C0Holds(ops, env1, s0), X86C0Holds(ops, env2, s0),
+            x86_c0_stmt_runs(ops, laws, cpu, origin, p, Nil, fits, 5, Start, 0, sample_sum_init(), refl, env, s0),
+            x86_runs_c0_while_nz(ops, laws, cpu, origin, p, Nil, fits, init, S0, 1, 2, sample_sum_body(), 4, 3, 2, 1, refl, refl, refl, refl,
+                sample_sum_exit_lands(), sample_sum_back_lands(), s0, steps, env1, terminates)),
+        x86_c0_ret_runs(ops, laws, cpu, origin, p, Nil, fits, 0, looped, 2, Var(S2), refl, env2, s0))
+}
