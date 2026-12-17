@@ -4,7 +4,7 @@ status: closed
 labels: [testing, performance, images]
 area: infrastructure
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-16
 ---
 
 On a fresh cloud container (4 cores) `HEATHER_PR_AFFECTED=all
@@ -64,3 +64,7 @@ module above the bundled library had another key too.
 With a warm gate store, `warm-native --unbuilt` over the same roots now
 names only the 28 examples, which each test's child elaborates itself
 (`branches`, the largest, 12 s for its first compile on a cloud box).
+
+## Log
+
+- 2026-12-16: Tracked a separate discovery failure in [[native-warm-import-cycles]]. The native warmer rejects a file cycle before its cache can be used, even for --list.
