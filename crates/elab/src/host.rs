@@ -3155,8 +3155,21 @@ impl Host<'_> {
         // elaborated `tactic::{name}` yet (or before intermediate modules finish
         // `end_module`).
         if self.demand_with(|d, active, tac| {
-            d.check_closure_key(active, &key, true)
-                || d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+            // Interpreted::failure and ::note read these pairs together.
+            // Suspend once per pair, only after reaching the relevant
+            // branch. A successful proof needs none of these readers.
+            let next = match name {
+                "host_failure" => Some("host_note_count"),
+                "host_note" => Some("note_tag"),
+                "note_expr" => Some("note_inner"),
+                "note_what" => Some("note_verdict"),
+                _ => None,
+            };
+            let pending = match next {
+                Some(other) => d.check_closure_items(active, "tactic", &[name, other], true),
+                None => d.check_closure_key(active, &key, true),
+            };
+            pending || d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
         }) {
             return None;
         }
