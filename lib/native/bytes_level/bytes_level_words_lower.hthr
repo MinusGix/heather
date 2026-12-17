@@ -1,7 +1,7 @@
 // Guarded stack contracts follow the scalar evaluator and its own
 // deepest chain of entered calls, including unfinished and exiting runs.
+import bytes_level;
 import bytes_level_words_peak;
-import bytes_level_words;
 import bytes_level_words_return;
 import bytes_level_widths;
 import bytes_level_placed;
@@ -21,22 +21,22 @@ import list;
 import nat;
 import option;
 
-fn WordProgram::TracksAt<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+fn NativeProgram::TracksAt<M>(self q: NativeProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, blocks: Blocks, floored: Bool, room: Nat → Nat → Nat) → Type {
     site.TracksAt(stack, spans, top, blocks.Lent(spans), floored, room,
-        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
-        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io))
+        λ n f args heap io => q.peaks(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.calls(blocks, n, f, args, heap, io))
 }
 
 // With only the routine's own room the machine may reach the guard.
 // In that case the scalar path witnesses the shortage and the I/O prefix.
-theorem WordProgram::lower_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+theorem NativeProgram::lower_tracks<M>(self q: NativeProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     top: Nat, spans: Spans, blocks: Blocks):
     Site<M>(fetch, data, code, last, origin).Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(q.program.routines),
         any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines),
-        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
-        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io)) {
+        λ n f args heap io => q.peaks(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.calls(blocks, n, f, args, heap, io)) {
     let site = Site<M>(fetch, data, code, last, origin);
     let rs = q.program.routines;
     let guards = program_guards(rs);
@@ -49,28 +49,95 @@ theorem WordProgram::lower_tracks<M>(self q: WordProgram, ps: List<Place>, code:
 }
 
 // Supplying room for the scalar peak rules out the guard escape.
-theorem WordProgram::lower_tracks_at<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+theorem NativeProgram::lower_tracks_at<M>(self q: NativeProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     top: Nat, spans: Spans, blocks: Blocks):
     q.TracksAt(Site<M>(fetch, data, code, last, origin), stack, top, spans, blocks,
         any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines)) {
     let rs = q.program.routines;
     Site<M>(fetch, data, code, last, origin).tracks_at(stack, spans, top, blocks.Lent(spans), routine_rooms(rs), any_guard(program_guards(rs)),
-        stop_rooms(rs), λ n => word_peaks(rs, blocks, n), rs.len(), λ n => word_calls(rs, blocks, n), stop_rooms_over(rs),
+        stop_rooms(rs), λ n => q.peaks(blocks, n), rs.len(), λ n => q.calls(blocks, n), stop_rooms_over(rs),
         q.lower_tracks<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks))
 }
 
 // A placed library export uses its exact, depth-independent room table.
-fn WordProgram::PlacedTracks<M>(self q: WordProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
+fn NativeProgram::PlacedTracks<M>(self q: NativeProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
     (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
     (stack: Stack<M>(fetch, data)) → (top: Nat) → (spans: Spans) → (blocks: Blocks) →
     q.PlacedAt(Site<M>(fetch, data, code, last, origin), rooms, stack, top, spans, blocks)
 }
 
-theorem WordProgram::placed_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+theorem NativeProgram::placed_tracks<M>(self q: NativeProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
     placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
     λ fetch data last origin stack top spans blocks => {
         let site = Site<M>(fetch, data, code, last, origin);
         q.placed_word_tracks<M>(ps, site, rooms, placed, stack, top, spans, blocks)
     }
+}
+
+// The public evaluator can choose a different scalar layout in each
+// routine. No compact width certificate is needed at this boundary.
+theorem Program::lower_tracks<M>(self q: Program, ps: List<Place>, code: Prog, lowered: q.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, code, last, origin).Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(q.routines),
+        any_guard(program_guards(q.routines)), stop_rooms(q.routines),
+        λ n f args heap io => run_peak(q, blocks, n, f, args, heap, io), q.routines.len(),
+        λ n f args heap io => run(q, blocks, n, f, args, heap, io)) {
+    q.native_frames().lower_tracks<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+theorem Program::lower_tracks_at<M>(self q: Program, ps: List<Place>, code: Prog, lowered: q.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    q.native_frames().TracksAt(Site<M>(fetch, data, code, last, origin), stack, top, spans, blocks,
+        any_guard(program_guards(q.routines)), stop_rooms(q.routines)) {
+    q.native_frames().lower_tracks_at<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+fn Program::PlacedTracks<M>(self q: Program, code: Prog, rooms: Nat → Nat) → Type<1> {
+    q.native_frames().PlacedTracks<M>(code, rooms)
+}
+
+theorem Program::placed_scalar_tracks<M>(self q: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: q.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
+    q.native_frames().placed_tracks<M>(ps, code, rooms, placed)
+}
+
+// Existing generated certificates specialize the same induction to
+// compact frames. Keep the compact contracts as their public interface.
+fn WordProgram::TracksAt<M>(self q: WordProgram, site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, blocks: Blocks, floored: Bool, room: Nat → Nat → Nat) → Type {
+    site.TracksAt(stack, spans, top, blocks.Lent(spans), floored, room,
+        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io))
+}
+
+fn WordProgram::PlacedTracks<M>(self q: WordProgram, code: Prog, rooms: Nat → Nat) → Type<1> {
+    (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) →
+    (stack: Stack<M>(fetch, data)) → (top: Nat) → (spans: Spans) → (blocks: Blocks) →
+    q.native_frames().PlacedAt(Site<M>(fetch, data, code, last, origin), rooms, stack, top, spans, blocks)
+}
+
+theorem WordProgram::lower_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, code, last, origin).Tracks(stack, spans, top, blocks.Lent(spans), routine_rooms(q.program.routines),
+        any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines),
+        λ n f args heap io => q.run_word_peak(blocks, n, f, args, heap, io), q.program.routines.len(),
+        λ n f args heap io => q.run_words(blocks, n, f, args, heap, io)) {
+    q.native_frames().lower_tracks<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+theorem WordProgram::lower_tracks_at<M>(self q: WordProgram, ps: List<Place>, code: Prog, lowered: q.program.lower(ps) = Some(code),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    q.TracksAt(Site<M>(fetch, data, code, last, origin), stack, top, spans, blocks,
+        any_guard(program_guards(q.program.routines)), stop_rooms(q.program.routines)) {
+    q.native_frames().lower_tracks_at<M>(ps, code, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+theorem WordProgram::placed_tracks<M>(self q: WordProgram, ps: List<Place>, code: Prog, rooms: Nat → Nat,
+    placed: q.program.Placed(ps, code, rooms)): q.PlacedTracks<M>(code, rooms) {
+    q.native_frames().placed_tracks<M>(ps, code, rooms, placed)
 }

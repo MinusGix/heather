@@ -133,8 +133,12 @@ Linked lexer → full self-lexer → crates/numeral → Source::compile
   [Leaves](../lib/native/bytes_level/bytes_level_words_leaf.hthr),
   [branches, loops and calls](../lib/native/bytes_level/bytes_level_words_body.hthr)
   and [stopped runs](../lib/native/bytes_level/bytes_level_words_stop.hthr)
-  now supply the [placed x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr)
-  directly from scalar locals. [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
+  supply the compact case of the [x86 proof](../lib/native/bytes_level/bytes_level_words_return.hthr).
+  [Mixed frames](../lib/native/bytes_level/bytes_level_slots_frame.hthr)
+  use per-local slots for live operands. Both layouts now share the
+  induction for calls, returns and stops. A [checked placement](../lib/_tests/native/bytes_level/bytes_level_slots_lower_tests.hthr)
+  calls a mixed routine whose two arms reuse one id for byte and word shifts.
+  [Guarded stacks](../lib/native/bytes_level/bytes_level_words_lower.hthr)
   use the [scalar call depth](../lib/native/bytes_level/bytes_level_words_peak.hthr).
   [Peak and room equality](../lib/native/bytes_level/bytes_level_words_peak_sound.hthr)
   holds at every fuel, including for exits and unfinished calls.

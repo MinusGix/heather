@@ -276,6 +276,8 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("bytes_level_words_leaf", "lib/native/bytes_level/bytes_level_words_leaf.hthr"),
     ("bytes_level_words_body", "lib/native/bytes_level/bytes_level_words_body.hthr"),
     ("bytes_level_words_stop", "lib/native/bytes_level/bytes_level_words_stop.hthr"),
+    ("bytes_level_slots_frame", "lib/native/bytes_level/bytes_level_slots_frame.hthr"),
+    ("bytes_level_native_frame", "lib/native/bytes_level/bytes_level_native_frame.hthr"),
     ("bytes_level_words_return", "lib/native/bytes_level/bytes_level_words_return.hthr"),
     ("bytes_level_words_lower", "lib/native/bytes_level/bytes_level_words_lower.hthr"),
 ];

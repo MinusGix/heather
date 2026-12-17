@@ -1,0 +1,141 @@
+// The two arms reuse the same fresh ids. The byte shift and the word
+// shift must have independent results, even on the same input.
+import bytes_level;
+import linux_world;
+import bytes_level_widths;
+import bytes_level_slots;
+import bytes_level_slots_frame;
+import bytes_level_slots_check;
+import bytes_level_scope;
+import bytes_level_plan;
+import bytes_level_placed;
+import bytes_level_words_lower;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_asm_runs;
+import logic;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir;
+import function_ir_lower;
+import x86_64_call_contract;
+import x86_64_memory_contract;
+import x86_64_asm;
+import bitvec;
+import list;
+import nat;
+import option;
+import bool;
+
+fn choose_width() → Routine {
+    let test = Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 2, 0, 1))]);
+    let narrow = Leaf([Compute(Const(8, 3, 272)), Compute(LogicalShiftRight(8, 4, 3, 4)), Compute(Resize(8, 64, 5, 4))]);
+    let wide = Leaf([Compute(Const(64, 3, 272)), Compute(LogicalShiftRight(64, 4, 3, 4)), Compute(Move(64, 5, 4))]);
+    Routine([word_id(0)], Seq(test, Branch(2, narrow, wide)), [word_id(5)])
+}
+
+fn mixed() → Program {
+    Program([choose_width(), Routine([word_id(0)], Call(0, [word_id(0)], [word_id(1)]), [word_id(1)])])
+}
+
+theorem mixed_only(): mixed().as_words() = None { refl }
+theorem shift_slots(): choose_width().slot_plan().at(4) = [64, 8] { refl }
+theorem byte_result(io: Io): run(mixed(), Blocks(λ _ => False), 2, 1, [Word(0)], Heap([], [], []), io) =
+    Done(Answer([Word(1)], Heap([], [], []), io)) { refl }
+theorem word_result(io: Io): run(mixed(), Blocks(λ _ => False), 2, 1, [Word(1)], Heap([], [], []), io) =
+    Done(Answer([Word(17)], Heap([], [], []), io)) { refl }
+theorem stopped(io: Io): run(mixed(), Blocks(λ _ => False), 1, 1, [Word(0)], Heap([], [], []), io) = Going(io) { refl }
+theorem depth(io: Io): run_peak(mixed(), Blocks(λ _ => False), 2, 1, [Word(1)], Heap([], [], []), io) = 1 { refl }
+
+fn places() → List<Place> { mixed().plan().unwrap_or([]) }
+fn code() → Prog { mixed().lower(places()).unwrap_or(Start) }
+theorem lowered(): mixed().lower(places()) = Some(code()) { refl }
+
+fn rooms(f: Nat) → Nat { match f { Zero => 0, Succ(_) => 128 } }
+
+theorem placed(): mixed().Placed(places(), code(), rooms) {
+    ⟨refl, ⟨refl, ⟨refl, ⟨trivial, ⟨trivial, refl⟩⟩⟩⟩⟩
+}
+
+theorem mixed_word_tracks<M>(): mixed().PlacedTracks<M>(code(), rooms) {
+    mixed().placed_scalar_tracks<M>(places(), code(), rooms, placed())
+}
+
+theorem mixed_tracks_at<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, code(), last, origin).TracksAt(stack, spans, top, blocks.Lent(spans), False, stop_rooms(mixed().routines),
+        λ n f args heap io => run_peak(mixed(), blocks, n, f, args, heap, io), 2,
+        λ n f args heap io => run(mixed(), blocks, n, f, args, heap, io)) {
+    mixed().lower_tracks_at<M>(places(), code(), lowered(), fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+// The next call re-enters the mixed routine. The nonzero path needs
+// another frame even when the callee immediately runs out of fuel.
+fn recursive() → Program {
+    let narrow = Leaf([Compute(Const(8, 3, 272)), Compute(Resize(8, 64, 4, 3))]);
+    let wide = Seq(Leaf([Compute(Const(64, 3, 272))]), Call(0, [word_id(3)], [word_id(4)]));
+    let test = Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 2, 0, 1))]);
+    Program([Routine([word_id(0)], Seq(test, Branch(2, narrow, wide)), [word_id(4)])])
+}
+
+theorem recursive_mixed(): recursive().as_words() = None { refl }
+theorem guarded(): any_guard(program_guards(recursive().routines)) = True { refl }
+theorem recursive_stop(io: Io): run(recursive(), Blocks(λ _ => False), 2, 0, [Word(1)], Heap([], [], []), io) = Going(io) { refl }
+theorem recursive_depth(io: Io): run_peak(recursive(), Blocks(λ _ => False), 2, 0, [Word(1)], Heap([], [], []), io) = 2 { refl }
+
+fn guarded_places() → List<Place> { recursive().plan().unwrap_or([]) }
+fn guarded_code() → Prog { recursive().lower(guarded_places()).unwrap_or(Start) }
+theorem guarded_lowered(): recursive().lower(guarded_places()) = Some(guarded_code()) { refl }
+
+theorem guarded_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
+    stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, guarded_code(), last, origin).Tracks(stack, spans, top, blocks.Lent(spans),
+        routine_rooms(recursive().routines), True, stop_rooms(recursive().routines),
+        λ n f args heap io => run_peak(recursive(), blocks, n, f, args, heap, io), 1,
+        λ n f args heap io => run(recursive(), blocks, n, f, args, heap, io)) {
+    recursive().lower_tracks<M>(guarded_places(), guarded_code(), guarded_lowered(), fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+// Each pass has a fresh frame. A dead calculation and an unused
+// argument need machine facts even though neither has a live slot.
+fn passing() → Routine {
+    let pass = Seq(choose_width().body, Leave([word_id(5)]));
+    let loop = bytes_level::Loop([word_id(0)], [word_id(0)], pass, [word_id(6)]);
+    Routine([word_id(0), word_id(7)], Seq(Leaf([Compute(Const(64, 8, 42))]), loop), [word_id(6)])
+}
+
+fn mixed_loop() → Program { Program([passing()]) }
+
+theorem loop_holes(): passing().slot_plan().at(7) ++ passing().slot_plan().at(8) = [] { refl }
+theorem loop_result(io: Io): run(mixed_loop(), Blocks(λ _ => False), 2, 0, [Word(0), Word(99)], Heap([], [], []), io) =
+    Done(Answer([Word(1)], Heap([], [], []), io)) { refl }
+theorem loop_lowered(): mixed_loop().lower(mixed_loop().plan().unwrap_or([])).is_some() = True { refl }
+
+fn no_calls() → Calls() { λ _ _ _ io => Going(io) }
+fn no_peaks() → Peaks() { λ _ _ _ _ => 0 }
+fn empty_blocks() → Blocks { Blocks(λ _ => False) }
+
+// Exercise the frame theorem itself with an open world and heap.
+// The spare follows id 8 even though the dead constant has no slots.
+theorem pass_facts(spans: Spans, m: Heap, io: Io):
+    RoutineFacts(passing(), empty_blocks(), peak_answers(spans, False, no_calls(), no_peaks(), 0), spans, 9,
+        [Word(0), Word(99)], m, io, Answer([Word(1)], m, io)) {
+    let r = passing();
+    r.slot_return(empty_blocks(), no_calls(), 1, program_signatures([r]), spans, [Word(0), Word(99)], m, io,
+        Answer([Word(1)], m, io), r.scope().unwrap_or([]), refl, refl, r.slot_plan(), r.slot_plan_checked(),
+        λ _ _ _ _ _ never => absurd(never), False, λ e => e, refl, no_peaks(), 0, Nat::le_refl(0)).right(λ e => absurd(e))
+}
+
+fn exiting() → Routine {
+    Routine([word_id(0)], Seq(choose_width().body, Exit(5)), [])
+}
+
+theorem exit_facts(spans: Spans, m: Heap, io: Io):
+    RoutineStopFacts(exiting(), empty_blocks(), spans, [Word(1)], m, io, StopExited(17, io), 6, 1,
+        peak_answers(spans, False, no_calls(), no_peaks(), 0), peak_stops(StopExited(17, io), no_calls(), no_peaks(), 0)) {
+    let r = exiting();
+    r.slot_stopped(empty_blocks(), no_calls(), 1, program_signatures([r]), spans, [Word(1)], m, io,
+        StopExited(17, io), r.scope().unwrap_or([]), refl, refl, r.slot_plan(), r.slot_plan_checked(),
+        λ _ _ _ _ _ never => absurd(never), λ e => e, refl, no_peaks(), 0, Nat::le_refl(0))
+}
