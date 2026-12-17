@@ -8,11 +8,12 @@ fn check(tag: &str, source: &str, code: i32) -> String {
         "heather-nested-constructors-{tag}-{}", std::process::id(),
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("probe.hthr");
-    std::fs::write(&path, source).unwrap();
+    std::fs::write(dir.join("probe.hthr"), source).unwrap();
+    // Exercise this child's default stack, independent of any suite daemon.
+    // These self-contained constructors need no implicit lib/std imports.
     let result = Command::new(env!("CARGO_BIN_EXE_heather"))
-        .args(["check", "--kernel-workers", "1"])
-        .arg(&path)
+        .current_dir(&dir)
+        .args(["check", "--no-daemon", "--kernel-workers", "1", "probe.hthr"])
         .env_remove("RUST_MIN_STACK")
         .output()
         .expect("run heather");
