@@ -1454,7 +1454,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     },
                     |ev| {
                         let m = &cyclic.graph.modules[ev.mod_idx];
-                        let had_err = emit_cyclic_module(m, ev.errors, ev.warnings, &[], 0);
+                        let had_err = emit_cyclic_module(m, ev.errors, ev.warnings, &[], ev.expected_refusals);
                         if had_err {
                             root_ok = false;
                             failed = true;

@@ -143,6 +143,56 @@ fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
 }
 
 #[test]
+fn cyclic_expectations_replay_only_matched_refusals_and_keep_accepted_items() {
+    let root = scratch_dir("cyclic-expectations");
+    let cache = root.join("cache");
+    let base = "import peer;\nfn seed() -> Nat { 1 }\n";
+    std::fs::write(root.join("base.hthr"), base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;\nfn other() -> Nat { seed() }\n").unwrap();
+    let cases = "import base;\n\
+                 fn accepted() -> Nat { 4 }\n\
+                 // expect-error(kernel)\n\
+                 theorem wrong(): seed() = 2 { refl }\n\
+                 fn after() -> Nat { accepted() }\n";
+    std::fs::write(root.join("cases.hthr"), cases).unwrap();
+    std::fs::write(root.join("client.hthr"),
+        "import cases;\ntheorem uses(): after() = 4 { refl }\n").unwrap();
+    let check = |file| run_check(&root, &cache, &["-L", ".", "--expectations", "--timings", "-"], file);
+    let matched = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 expected refusal matched"), "{out:?}");
+    };
+    let cold = check("cases.hthr");
+    matched(&cold);
+    assert!(fresh_items(&String::from_utf8_lossy(&cold.stderr), "cases").contains(&"wrong"));
+    let warm = check("cases.hthr");
+    matched(&warm);
+    assert!(fresh_items(&String::from_utf8_lossy(&warm.stderr), "cases").is_empty(), "{warm:?}");
+
+    // The importing theorem needs the successful declarations on both sides
+    // of the refusal, even when the checker replays the entire dependency.
+    matched(&check("client.hthr"));
+    let imported = check("client.hthr");
+    matched(&imported);
+    assert!(fresh_items(&String::from_utf8_lossy(&imported.stderr), "cases").is_empty(), "{imported:?}");
+
+    let plain = run_check(&root, &cache, &["-L", "."], "cases.hthr");
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("the kernel rejected `wrong`"), "{plain:?}");
+
+    std::fs::write(root.join("cases.hthr"), cases.replace("(kernel)", "(mismatch)")).unwrap();
+    let mismatch = check("cases.hthr");
+    assert_eq!(mismatch.status.code(), Some(1), "{mismatch:?}");
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("not as `expect-error(mismatch)`"), "{mismatch:?}");
+    std::fs::write(root.join("cases.hthr"), cases).unwrap();
+    std::fs::write(root.join("base.hthr"), base.replace("{ 1 }", "{ 2 }")).unwrap();
+    let now_valid = check("cases.hthr");
+    assert_eq!(now_valid.status.code(), Some(1), "{now_valid:?}");
+    assert!(String::from_utf8_lossy(&now_valid.stderr).contains("this declaration checks"), "{now_valid:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn cyclic_replay_restores_an_inline_record_before_field_projection() {
     let root = scratch_dir("inline-record");
     let cache = root.join("cache");

@@ -1282,6 +1282,12 @@ impl ResidentState {
                                 .or_else(heather_elab::kernel_workers_from_env)
                                 .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
                         );
+                        elab.set_theorem_workers(
+                            heather_elab::theorem_workers_from_env()
+                                .or(opts.kernel_workers)
+                                .or_else(heather_elab::kernel_workers_from_env)
+                                .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+                        );
                         if let Some(c) = &own {
                             c.begin_run();
                             elab.set_gate(Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>);
@@ -1460,7 +1466,7 @@ impl ResidentState {
                             },
                             |ev| {
                                 let m = &cyclic.graph.modules[ev.mod_idx];
-                                let had_err = emit_cyclic(m, ev.errors, ev.warnings, &[], 0);
+                                let had_err = emit_cyclic(m, ev.errors, ev.warnings, &[], ev.expected_refusals);
                                 if had_err {
                                     root_ok = false;
                                     failed = true;
