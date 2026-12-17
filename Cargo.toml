@@ -69,6 +69,12 @@ opt-level = 3
 [profile.dev.package.heather-core-kernel]
 opt-level = 3
 
+# K0 is the independent checker: an index or fuel computation that overflows
+# must stop the run, not wrap (`issues/k0-check-cli-hardening.md`). The dev
+# profile already checks; this keeps the check in `target/release/k0_check`.
+[profile.release.package.heather-core-kernel]
+overflow-checks = true
+
 # Thin FFI wrapper around the linked x86 scanner/crypto `.s` exports; small to
 # compile and called millions of times by `crates/linked/tests/scanner.rs`.
 [profile.dev.package.heather-linked]

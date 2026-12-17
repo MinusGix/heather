@@ -1877,7 +1877,7 @@ pub static K0_CHECK: Flag = Flag {
     group: Group::Common,
     effect: Effect::Action,
     daemon: Daemon::None,
-    help: "check the exported certificate with the core kernel",
+    help: "check the exported certificate with the core kernel; fails unless every declaration verifies",
 };
 
 pub static K0_STRICT: Flag = Flag {

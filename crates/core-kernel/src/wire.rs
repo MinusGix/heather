@@ -1,16 +1,38 @@
 //! Line-oriented DAG wire format (`.k0`) shared between Rust `K0`, Lean `K0`,
-//! and future native checkers.
+//! and the K0.5 machine checker.
 //!
 //! Grammar:
 //! ```text
 //! k0 1
-//! n <tag> <args...>           # defines node 0, 1, 2, ... (acyclic DAG)
+//! n <tag> <args...>
 //! ...
 //! d <name> <ty_id> <body_id|->
 //! ```
 //!
-//! Every child index in `n` line `i` must be `< i`, guaranteeing acyclicity
-//! and O(N) non-recursive decoding with full DAG sharing preserved.
+//! The `n` lines define nodes 0, 1, 2, ... in order. Every child index in `n`
+//! line `i` must be `< i`, guaranteeing acyclicity and O(N) non-recursive
+//! decoding with full DAG sharing preserved.
+//!
+//! The decoder accepts exactly this, and nothing a second reader could take
+//! another way (`issues/k0-check-cli-hardening.md`):
+//!
+//! - The header is the first line. Lines end at `\n`; one `\r` before it is
+//!   dropped, and a `\r` anywhere else is an error. Fields are separated by
+//!   spaces and tabs only, so any other byte is part of a token.
+//! - A line is blank, a comment (first token starts with `#`), an `n` line or
+//!   a `d` line. An `n` line has exactly the fields its tag takes and a `d`
+//!   line exactly three; a further token is an error, so a comment cannot
+//!   follow a field.
+//! - A number is one or more ASCII digits and fits its width. No sign, no
+//!   separators.
+//! - A declaration refers only to nodes defined above it, and no two
+//!   declarations share a name.
+//!
+//! `k0_lean` applies the same rules before it decodes
+//! (`lean/CoreKernel/WireStrict.lean`), and `tests/conformance/` holds the
+//! files both must classify alike. The grammar is meant as a subset of what
+//! the K0.5 machine parser (`lib/c0/k0_5_parse.hthr`) accepts; that parser
+//! does not check names or the width of an index.
 
 use std::fmt::Write as _;
 
@@ -986,42 +1008,67 @@ impl WireProgram {
     }
 }
 
+/// The fields of one line: maximal runs of bytes other than space and tab,
+/// after one trailing `\r` is dropped.
+fn wire_tokens(line: &str) -> impl Iterator<Item = &str> {
+    line.strip_suffix('\r')
+        .unwrap_or(line)
+        .split([' ', '\t'])
+        .filter(|t| !t.is_empty())
+}
+
+/// A number as the wire spells it: ASCII digits only, within `u64`.
+fn wire_u64(tok: &str) -> Option<u64> {
+    if tok.is_empty() || !tok.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    tok.parse().ok()
+}
+
 /// Parse a `.k0` DAG document into a flat `Send + Sync` `WireProgram`.
 pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
-    let mut lines = input.lines().enumerate();
+    let mut lines = input.split('\n').enumerate();
     let Some((_, header)) = lines.next() else {
         return Err(WireError::BadHeader);
     };
-    if header.trim() != "k0 1" {
+    if wire_tokens(header).collect::<Vec<_>>() != ["k0", "1"] {
         return Err(WireError::BadHeader);
     }
 
     let mut nodes: Vec<WireNode> = Vec::new();
     let mut depths: Vec<u32> = Vec::new();
     let mut decls: Vec<WireDecl> = Vec::new();
+    let mut names: FastSet<String> = FastSet::default();
 
     for (idx, raw) in lines {
         let line_no = idx + 1;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let toks: Vec<&str> = line.split_whitespace().collect();
         let err = |msg: &str| WireError::Line {
             line: line_no,
             msg: msg.to_string(),
         };
+        // One carriage return may close a line; anywhere else it would be a
+        // separator to one reader and part of a token to another.
+        if raw.strip_suffix('\r').unwrap_or(raw).contains('\r') {
+            return Err(err("carriage return inside a line"));
+        }
+        let toks: Vec<&str> = wire_tokens(raw).collect();
+        if toks.is_empty() || toks[0].starts_with('#') {
+            continue;
+        }
+        // The fields a line's tag reads, counted so that a token past the
+        // last one is an error and not ignored.
+        let used = std::cell::Cell::new(2usize);
+        let field = |i: usize, missing: &str| -> Result<&str, WireError> {
+            used.set(used.get().max(i + 1));
+            toks.get(i).copied().ok_or_else(|| err(missing))
+        };
         let get_u32 = |i: usize| -> Result<u32, WireError> {
-            toks.get(i)
-                .ok_or_else(|| err("missing u32"))?
-                .parse()
-                .map_err(|_| err("invalid u32"))
+            wire_u64(field(i, "missing u32")?)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| err("invalid u32"))
         };
         let get_u64 = |i: usize| -> Result<u64, WireError> {
-            toks.get(i)
-                .ok_or_else(|| err("missing u64"))?
-                .parse()
-                .map_err(|_| err("invalid u64"))
+            wire_u64(field(i, "missing u64")?).ok_or_else(|| err("invalid u64"))
         };
         let mut max_child_depth: u32 = 0;
         let mut get_node = |i: usize, depths: &[u32]| -> Result<u32, WireError> {
@@ -1035,7 +1082,7 @@ pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
 
         match toks[0] {
             "n" => {
-                let tag = *toks.get(1).ok_or_else(|| err("missing node tag"))?;
+                let tag = field(1, "missing node tag")?;
                 let node = match tag {
                     "var" => WireNode::Var(get_u32(2)?),
                     "const" => WireNode::Const(get_u32(2)?),
@@ -1146,6 +1193,9 @@ pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
                         });
                     }
                 };
+                if toks.len() != used.get() {
+                    return Err(err("unexpected token after the node's last field"));
+                }
                 let depth = max_child_depth + 1;
                 if depth > MAX_WIRE_DEPTH {
                     return Err(WireError::DepthLimit {
@@ -1157,14 +1207,23 @@ pub fn decode_wire(input: &str) -> Result<WireProgram, WireError> {
                 depths.push(depth);
             }
             "d" => {
-                let name = (*toks.get(1).ok_or_else(|| err("missing decl name"))?).to_string();
+                let name = field(1, "missing decl name")?.to_string();
                 let ty = get_node(2, &depths)?;
-                let body_tok = *toks.get(3).ok_or_else(|| err("missing decl body"))?;
+                let body_tok = field(3, "missing decl body")?;
                 let body = if body_tok == "-" {
                     None
                 } else {
                     Some(get_node(3, &depths)?)
                 };
+                if toks.len() != 4 {
+                    return Err(err("unexpected token after the declaration's body"));
+                }
+                if !names.insert(name.clone()) {
+                    return Err(WireError::Line {
+                        line: line_no,
+                        msg: format!("duplicate declaration name `{name}`"),
+                    });
+                }
                 decls.push(WireDecl { name, ty, body });
             }
             other => {

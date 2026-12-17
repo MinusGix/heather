@@ -2,10 +2,13 @@
 # Cross-check one or more `.k0` certificates against BOTH independent `K0`
 # implementations:
 #   1. Rust `k0_check` (`crates/core-kernel`)
-#   2. Lean 4 `k0_lean` (`crates/core-kernel/lean`, proved sound with 0 axioms)
+#   2. Lean 4 `k0_lean` (`crates/core-kernel/lean`; its checking function is
+#      proved sound with no axioms beyond Lean's `propext`, `Quot.sound` and
+#      `Classical.choice`, which `Spec/AxiomGuard.lean` holds fixed)
 #
 # Exits 0 iff every certificate passes BOTH checkers with identical verified
-# declaration lists (`diff = 0`).
+# declaration lists (`diff = 0`). Both checkers fail unless every declaration
+# is verified, so a declaration that ran out of fuel fails the cross-check.
 
 set -euo pipefail
 
@@ -17,7 +20,7 @@ RUST_FUEL=10000000
 RUST_FLAGS=()
 LEAN_FLAGS=()
 LEAN_FUEL=10000000
-EXTRA_FLAGS=(--strict --print-verified)
+EXTRA_FLAGS=(--print-verified)
 FILES=()
 
 usage() {

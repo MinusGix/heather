@@ -625,19 +625,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 eprintln!("rejected\t{i}\t{}\t{err}", decoded[i].name);
             }
         }
-        if opts.strict {
-            let mut shown_fuel = 0usize;
-            for (i, st) in report.statuses.iter().enumerate() {
-                if matches!(st, DeclStatus::SkippedFuel) {
-                    if shown_fuel < 10 {
-                        eprintln!("skipped-fuel\t{i}\t{}", decoded[i].name);
-                    }
-                    shown_fuel += 1;
+        let mut shown_fuel = 0usize;
+        for (i, st) in report.statuses.iter().enumerate() {
+            if matches!(st, DeclStatus::SkippedFuel) {
+                if shown_fuel < 10 {
+                    eprintln!("skipped-fuel\t{i}\t{}", decoded[i].name);
                 }
+                shown_fuel += 1;
             }
-            if shown_fuel > 10 {
-                eprintln!("skipped-fuel\t... and {} more", shown_fuel - 10);
-            }
+        }
+        if shown_fuel > 10 {
+            eprintln!("skipped-fuel\t... and {} more", shown_fuel - 10);
         }
 
         eprintln!(
@@ -650,12 +648,15 @@ pub fn run(args: &[String]) -> ExitCode {
             report.rejected_count(),
         );
 
-        let ok = if opts.strict {
-            report.verified_count() == decoded.len()
-        } else {
-            report.rejected_count() == 0
-        };
-        if !ok {
+        // Checked means every declaration verified: one that ran out of
+        // fuel, or was skipped behind one that did, is not checked, and a
+        // certificate that declares nothing has checked nothing
+        // (`issues/k0-check-cli-hardening.md`).
+        if decoded.is_empty() {
+            eprintln!("error: the certificate declares nothing, so the core kernel checked nothing");
+            return ExitCode::from(1);
+        }
+        if report.verified_count() != decoded.len() {
             return ExitCode::from(1);
         }
     }

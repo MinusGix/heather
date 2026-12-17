@@ -214,7 +214,8 @@ fn fuel_skipping_and_axiom_rejection() {
     .expect("write fuel.hthr");
     std::fs::write(&axiom_src, "axiom nope(): Nat;\n").expect("write ax.hthr");
 
-    // Exhausting fuel: --check tolerates skipped-fuel (0 rejected), --strict fails.
+    // Exhausting fuel: a declaration the core kernel did not finish is not
+    // checked, so `--check` fails as `--strict` does.
     let (code, _, stderr) = heather(&[
         "export-k0",
         "-L",
@@ -230,8 +231,9 @@ fn fuel_skipping_and_axiom_rejection() {
         out.to_str().unwrap(),
         fuel_src.to_str().unwrap(),
     ]);
-    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(code, Some(1), "stderr: {stderr}");
     assert!(stderr.contains("0 rejected"), "stderr: {stderr}");
+    assert!(stderr.contains("skipped-fuel"), "stderr: {stderr}");
 
     let (code, _, stderr) = heather(&[
         "export-k0",

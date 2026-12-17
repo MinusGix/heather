@@ -1,9 +1,25 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict]
+//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--lenient]
 //!            [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N]
-//!            [--print-roots N] [--emit-bin <file.k0b>] <file.k0>
+//!            [--print-roots N] [--verdicts] [--emit-bin <file.k0b>] <file.k0>
+//!
+//! Exit status 0 means every declaration in the file was verified: none
+//! rejected, none skipped for fuel or for a skipped dependency, and none
+//! admitted without a body unless `--allow-axioms` was given. A file with no
+//! declarations is an error. `--lenient` restores the older rule, under which
+//! only a rejection fails the run; `--strict` is accepted and changes nothing.
+//!
+//! Exit status 1: a declaration was not verified. 2: the file or the command
+//! line was not understood.
+//!
+//! `--verdicts` prints one `verdict\t<index>\t<class>\t<name>` line per
+//! declaration on stdout, `<class>` being `verified`, `axiom`, `skipped-fuel`,
+//! `skipped-dep` or `rejected`; `k0_lean --verdicts` prints the same lines, so
+//! the two checkers can be compared declaration by declaration.
+//! `--print-roots N` is a preview: it prints the last `N` declarations with
+//! their types cut to a bounded depth and width, not the full statements.
 
 #![forbid(unsafe_code)]
 
@@ -22,13 +38,14 @@ fn main() {
     let mut subst_limit = heather_core_kernel::reduce::MAX_SUBST_FUEL;
     let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
-    let mut strict = false;
+    let mut lenient = false;
     let mut parallel = false;
     let mut jobs: usize = 4;
     let mut progress = false;
     let mut print_verified = false;
     let mut print_slow: Option<usize> = None;
     let mut print_roots: Option<usize> = None;
+    let mut verdicts = false;
     let mut emit_bin: Option<String> = None;
     let mut path: Option<String> = None;
 
@@ -48,7 +65,8 @@ fn main() {
                 max_level = Some(n);
             }
             "--allow-axioms" => allow_axioms = true,
-            "--strict" => strict = true,
+            "--strict" => {}
+            "--lenient" => lenient = true,
             "--parallel" => parallel = true,
             "--jobs" => {
                 let v = args.next().unwrap_or_else(|| die("expected value after --jobs"));
@@ -70,13 +88,14 @@ fn main() {
                 let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-roots"));
                 print_roots = Some(n);
             }
+            "--verdicts" => verdicts = true,
             "--emit-bin" => {
                 let p = args.next().unwrap_or_else(|| die("expected path after --emit-bin"));
                 emit_bin = Some(p);
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N] [--print-roots N] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--lenient] [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N] [--print-roots N] [--verdicts] [--emit-bin <file.k0b>] <file.k0>\n\nexit 0: every declaration verified (with --allow-axioms, bodyless ones are admitted);\nexit 1: a declaration was rejected or skipped; exit 2: unreadable input.\n--lenient: only a rejection fails the run."
                 );
                 return;
             }
@@ -93,6 +112,9 @@ fn main() {
     let path = path.unwrap_or_else(|| die("missing <file.k0> argument"));
     let text = fs::read_to_string(&path).unwrap_or_else(|e| die(&format!("read `{path}`: {e}")));
     let prog = decode_wire(&text).unwrap_or_else(|e| die(&format!("decode `{path}`: {e}")));
+    if prog.decls.is_empty() {
+        die(&format!("`{path}` declares nothing; an empty certificate verifies nothing"));
+    }
 
     if let Some(bin_path) = emit_bin {
         let decls = prog.materialize();
@@ -121,6 +143,11 @@ fn main() {
         .filter(|s| matches!(s, DeclStatus::Axiom))
         .count();
 
+    if verdicts {
+        for (i, st) in report.statuses.iter().enumerate() {
+            println!("verdict\t{i}\t{}\t{}", status_class(st), prog.decls[i].name);
+        }
+    }
     if print_verified {
         for (i, st) in report.statuses.iter().enumerate() {
             if matches!(st, DeclStatus::Verified) {
@@ -132,13 +159,7 @@ fn main() {
         let total = prog.decls.len();
         let start = total.saturating_sub(root_n);
         for i in start..total {
-            let status_tag = match &report.statuses[i] {
-                DeclStatus::Verified => "verified",
-                DeclStatus::Axiom => "axiom",
-                DeclStatus::SkippedFuel => "skipped-fuel",
-                DeclStatus::SkippedDependsOn(_) => "skipped-dep",
-                DeclStatus::Rejected(_) => "rejected",
-            };
+            let status_tag = status_class(&report.statuses[i]);
             let ty_str = prog.format_decl_type(i, 12, 240);
             println!("root\t{i}\t{status_tag}\t{}\t: {ty_str}", prog.decls[i].name);
         }
@@ -167,7 +188,7 @@ fn main() {
             .filter(|(_, (f, us))| *f > 0 || *us > 0)
             .map(|(i, (f, us))| (us, f, i))
             .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&b.1)));
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         for (us, used, i) in ranked.into_iter().take(top_n) {
             let su = report.subst_used[i];
             eprintln!(
@@ -188,13 +209,25 @@ fn main() {
         report.rejected_count(),
     );
 
-    let ok = if strict {
-        report.verified_count() == prog.decls.len()
-    } else {
+    let ok = if lenient {
         report.rejected_count() == 0
+    } else {
+        // `Axiom` is reported only when `--allow-axioms` admitted it; without
+        // the flag a bodyless declaration is a rejection.
+        report.verified_count() + axioms == prog.decls.len()
     };
     if !ok {
         process::exit(1);
+    }
+}
+
+fn status_class(st: &DeclStatus) -> &'static str {
+    match st {
+        DeclStatus::Verified => "verified",
+        DeclStatus::Axiom => "axiom",
+        DeclStatus::SkippedFuel => "skipped-fuel",
+        DeclStatus::SkippedDependsOn(_) => "skipped-dep",
+        DeclStatus::Rejected(_) => "rejected",
     }
 }
 

@@ -168,6 +168,18 @@ fn map_children_if_changed(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -
     changed.then_some(mapped)
 }
 
+/// `i + by` for a lifted de Bruijn index. An index that would leave `u32`
+/// cannot belong to a well-scoped term (reaching `2^32` by lifting needs that
+/// many enclosing binders), so this stops the checker instead of wrapping to a
+/// different variable, whatever overflow setting the build profile carries.
+#[inline]
+fn lifted_index(i: u32, by: u32) -> u32 {
+    match i.checked_add(by) {
+        Some(j) => j,
+        None => panic!("K0 de Bruijn index overflow: {i} + {by}"),
+    }
+}
+
 fn lift_memo(e: &Expr, by: u32, cutoff: u32, memo: &mut SubstMemo) -> Expr {
     if by == 0 || e.loose_bvars() <= cutoff {
         return e.clone();
@@ -179,7 +191,7 @@ fn lift_memo(e: &Expr, by: u32, cutoff: u32, memo: &mut SubstMemo) -> Expr {
     let res = match &**e {
         Node::Var(i) => {
             if *i >= cutoff {
-                rc(Node::Var(*i + by))
+                rc(Node::Var(lifted_index(*i, by)))
             } else {
                 e.clone()
             }
@@ -364,7 +376,7 @@ fn lift_opt(
     let res = match &**e {
         Node::Var(i) => {
             if *i >= cutoff {
-                rc(Node::Var(*i + by))
+                rc(Node::Var(lifted_index(*i, by)))
             } else {
                 e.clone()
             }
