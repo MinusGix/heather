@@ -1037,16 +1037,17 @@ export function suiteDaemonConfig({
   const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, simAvailKib);
   if (availableKib !== null && availableKib < DAEMON_MIN_AVAIL_KIB) return null;
   // Compact profile (<16 GiB available, e.g. 15 GiB cloud box or 16 GiB laptop):
-  // 2–3 heavy workers + 2 fast-lane workers, 3 world slots (enough to hold
+  // Two heavy workers + two fast-lane workers, three world slots (enough to hold
   // SUPPORT, WRITE_ELF_IMPORTS, and OWNED_IMPORTS without thrashing), ~3–4.5 GiB soft RSS.
   if (availableKib !== null && availableKib < 16 * 1024 * 1024) {
     const availMib = availableKib / 1024;
     const softRssMb = Math.max(2560, Math.min(5120, Math.floor(availMib * 0.45)));
     const extraReserveKib = Math.min(4 * 1024 * 1024, Math.max(2 * 1024 * 1024, Math.floor(availableKib * 0.35)));
-    const workers = availableKib >= 9 * 1024 * 1024 && jobs >= 3 ? 3 : 2;
+    // Three simultaneous cold library checks can exhaust the daemon even
+    // when three test processes fit. Keep the runner's third slot available.
     return {
       limitKib: DAEMON_SMALL_LIMIT_KIB,
-      workers,
+      workers: 2,
       maxWorlds: 3,
       softRssMb,
       extraReserveKib,
@@ -1081,7 +1082,7 @@ export function suiteDaemonConfig({
   };
 }
 
-async function startSuiteDaemon(heather, config, simCpus = null) {
+async function startSuiteDaemon(heather, config, simCpus, onFailure) {
   const socket = join(tmpdir(), `heather-suite-daemon-${process.pid}-${Date.now()}.sock`);
   rmSync(socket, { force: true });
   let exited = false;
@@ -1100,12 +1101,13 @@ async function startSuiteDaemon(heather, config, simCpus = null) {
         : {}),
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "inherit"],
   });
   child.on("exit", (code, signal) => {
     exited = true;
     rmSync(socket, { force: true });
     if (!stopped) {
+      onFailure();
       console.error(`[suite daemon exited unexpectedly: code=${code ?? "none"}, signal=${signal ?? "none"}]`);
     }
   });
@@ -1222,7 +1224,10 @@ async function main() {
     mkdirSync(declsDir, { recursive: true });
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
-  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus) : null;
+  let daemonFailed = false;
+  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus, () => {
+    daemonFailed = true;
+  }) : null;
   if (daemon) {
     console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
   }
@@ -1318,7 +1323,7 @@ async function main() {
   }
 
   const total = { passed: 0, failed: 0, ignored: 0, duration: 0, resultLines: 0 };
-  let incomplete = runs.length !== targets.length;
+  let incomplete = daemonFailed || runs.length !== targets.length;
   for (const run of runs) {
     merge(total, run.result);
     if (targetIncomplete(run) || (run.code !== 0 && !run.result.failed)) incomplete = true;

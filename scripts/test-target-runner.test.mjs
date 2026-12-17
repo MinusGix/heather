@@ -397,9 +397,9 @@ test("suite daemon config scales across small, medium, and large hosts and respe
   assert.equal(medCfg.maxWorlds, 4);
   assert.equal(jobBounds("auto", twentyFree, 16, "", "", medCfg.extraReserveKib, 1024 * 1024).jobs, 8);
   // Small / cloud host (6–16 GiB free, e.g. 4 cores / 15 GiB box with 10 GiB free):
-  // compact 2–3 worker daemon with 3 jobs so native tests still run concurrently.
+  // Two heavy workers, with three runner jobs so native tests can still overlap.
   const smallCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: tenFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(smallCfg.workers, 3);
+  assert.equal(smallCfg.workers, 2);
   assert.equal(smallCfg.maxWorlds, 3);
   assert.ok(smallCfg.softRssMb >= 2560 && smallCfg.softRssMb <= 5120, String(smallCfg.softRssMb));
   assert.equal(jobBounds("auto", tenFree, 4, "", "", smallCfg.extraReserveKib, 1024 * 1024).jobs, 3);

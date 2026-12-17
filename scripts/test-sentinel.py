@@ -64,6 +64,7 @@ class SentinelTest(unittest.TestCase):
             (0, ""), (1, "build error"), (1, GREEN), (0, GREEN + "\n" + GREEN),
             (0, "== suite: 0 passed, 0 failed, 0 ignored =="),
             (-9, GREEN), (0, "[suite timeout: killed children]\n" + GREEN),
+            (0, "[suite daemon exited unexpectedly: code=none, signal=SIGABRT]\n" + GREEN),
             (0, "[done  1/1] target: TERMINATED (signal=SIGTERM)\n" + GREEN),
             (101, "== suite: INCOMPLETE (7 passed before death, 0 failed) =="),
         ]:

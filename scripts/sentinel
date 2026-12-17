@@ -146,7 +146,10 @@ def verdict(code, output):
     failed = int(count[1]) if count else sum(map(int, partial)) if partial else None
     result = dict(suite=line, failed_targets=failures, failed=failed)
     timeout = re.search(r"^\[suite timeout:.*", output, re.M)
-    if timeout:
+    daemon_failure = re.search(r"^\[suite daemon exited unexpectedly:.*", output, re.M)
+    if daemon_failure:
+        reason = daemon_failure[0]
+    elif timeout:
         reason = timeout[0]
     elif code < 0:
         reason = f"Suite terminated by signal {-code}"
