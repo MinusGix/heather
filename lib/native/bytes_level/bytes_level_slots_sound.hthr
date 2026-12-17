@@ -10,6 +10,7 @@ import x86_64_call_contract;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
+import bitvec;
 import list;
 import nat;
 import option;
@@ -21,36 +22,78 @@ fn slot_locals_match(plan: SlotPlan) → Locals → SlotLocals → Type {
     λ a b => LocalsAgree(plan.live(), a, b.observe(plan))
 }
 
-theorem save_agrees(plan: SlotPlan, a, b: Locals, h: LocalsAgree(plan.live(), a, b)):
-    LocalsAgree(plan.live(), a, b.save(plan).observe(plan)) {
-    LocalsAgree(λ w id has => trans(read_saved(plan.at(id), λ u => b.words(u, id), w, has), h.words(w, id, has)), h.refs)
+theorem empty_slot(ws: List<Nat>, w: Nat): read_slot(ws, [], w) = BitVec::zero() {
+    match ws { Nil => refl, Cons(_, _) => refl }
 }
 
-theorem mapped<A, B>(r: A → A → Type, s: A → B → Type, f: A → B, {a, b: Option<A>}, h: Related(r, a, b),
-    each: (x, y: A) → r(x, y) → s(x, f(y))): Both(s, a, b.map(f)) {
-    (match a as λ o => Related(r, o, b) → Both(s, o, b.map(f)) {
-        None => match b { None => λ _ => refl, Some(_) => λ no => false_elim(no) },
-        Some(x) => match b { None => λ no => false_elim(no), Some(y) => λ rel => each(x, y, rel) },
-    })(h)
+theorem SlotLocals::put_other(self l: SlotLocals, plan: SlotPlan, out: Nat, value: (w: Nat) → BitVec(w), id: Nat, ne: id ≠ out):
+    l.put(plan, out, value).slots(id) = l.slots(id) {
+    match id.eq_dec(out) { Inl(eq) => false_elim(ne(eq)), Inr(_) => refl }
 }
 
-theorem slot_bind_same(plan: SlotPlan, a: Locals, b: SlotLocals, h: LocalsAgree(plan.live(), a, b.observe(plan)), ids: List<Typed>, xs: List<Value>):
-    Both(slot_locals_match(plan), bind_values(ids, xs, a), slot_bind(plan, b, ids, xs)) {
-    mapped(locals_agree(plan.live()), slot_locals_match(plan), λ l => l.save(plan),
-        bind_values_agree(plan.live(), ids, xs, a, b.observe(plan), h), save_agrees(plan))
+theorem SlotLocals::put_same(self l: SlotLocals, plan: SlotPlan, out: Nat, value: (w: Nat) → BitVec(w), a: Locals,
+    agree: LocalsAgree(plan.live(), a, l.observe(plan))):
+    LocalsAgree(plan.live(), a.set_word(out, value), l.put(plan, out, value).observe(plan)) {
+    LocalsAgree(λ w id has => match id.eq_dec(out) as λ e =>
+        read_slot(plan.at(id), match e { Inl(_) => save_slots(plan.at(out), value), Inr(_) => l.slots(id) }, w) =
+        (match e { Inl(_) => value(w), Inr(_) => a.words(w, id) }) {
+        Inl(eq) => j(eq, λ dst _ => read_slot(plan.at(id), save_slots(plan.at(dst), value), w) = value(w),
+            read_saved(plan.at(id), value, w, has)),
+        Inr(_) => agree.words(w, id, has),
+    }, agree.refs)
+}
+
+theorem slot_bind_same(plan: SlotPlan, a: Locals, b: SlotLocals, h: LocalsAgree(plan.live(), a, b.observe(plan)), ids: List<Typed>):
+    (xs: List<Value>) → Both(slot_locals_match(plan), bind_values(ids, xs, a), slot_bind(plan, b, ids, xs)) {
+    match ids {
+        Nil => λ xs => match xs { Nil => h, Cons(_, _) => refl },
+        Cons(v, rest) => λ xs => match xs {
+            Nil => refl,
+            Cons(x, more) => match v.kind {
+                WordKind => match x {
+                    Word(w) => slot_bind_same(plan, a.set_word(v.id, word_value(w)), b.put(plan, v.id, word_value(w)),
+                        b.put_same(plan, v.id, word_value(w), a, h), rest, more),
+                    Ref(_) => refl,
+                },
+                RefKind => match x {
+                    Word(_) => refl,
+                    Ref(loc) => slot_bind_same(plan, a.set_ref(v.id, loc), b.set_ref(v.id, loc), h.set_ref(v.id, loc), rest, more),
+                },
+            },
+        },
+    }
+}
+
+// A load or syscall may write only widths other than 64. Save the
+// produced observations before the frame forgets the whole word.
+fn SlotLocals::Updated(self l: SlotLocals, plan: SlotPlan, out: Option<Nat>, after: Locals) → Type {
+    LocalsAgree(plan.live(), after, l.update(plan, out, after).observe(plan))
+}
+
+theorem SlotLocals::updated_word(self l: SlotLocals, plan: SlotPlan, out: Nat, x: BitVec(64)):
+    l.Updated(plan, Some(out), l.observe(plan).set_word(out, word_value(x))) {
+    let a = l.observe(plan);
+    let made = l.observe(plan).set_word(out, word_value(x));
+    let value = λ (w: Nat) => made.words(w, out);
+    LocalsAgree(λ w id has => match id.eq_dec(out) as λ e =>
+        read_slot(plan.at(id), match e { Inl(_) => save_slots(plan.at(out), value), Inr(_) => l.slots(id) }, w) =
+        (match e { Inl(_) => word_value(x, w), Inr(_) => a.words(w, id) }) {
+        Inl(eq) => trans(j(eq, λ dst _ => read_slot(plan.at(id), save_slots(plan.at(dst), value), w) = value(w),
+            read_saved(plan.at(id), value, w, has)), Valuation::set_here(l.observe(plan).words, out, word_value(x), w)),
+        Inr(_) => refl,
+    }, λ _ => refl)
+}
+
+theorem SlotLocals::committed(self l: SlotLocals, plan: SlotPlan, out: Option<Nat>, a, b: Config,
+    h: ConfigAgree(plan.live(), a, b), ok: l.Updated(plan, out, b.locals)):
+    ConfigAgree(plan.live(), a, l.commit(plan, out, b).observe(plan)) {
+    ConfigAgree(LocalsAgree(λ w id has => trans(ok.words(w, id, has), h.locals.words(w, id, has)), h.locals.refs), h.memory, h.io)
 }
 
 theorem slot_output(plan: SlotPlan, n: Node, b: SlotLocals, w, id: Nat, has: plan.live().has(w, id) = True):
     b.compute(plan, n).observe(plan).words(w, id) = n.step(b.observe(plan).words)(w, id) {
-    let values = b.observe(plan).words;
-    let value = n.value(values);
-    match id.eq_dec(node_output(n).id) as λ e =>
-        read_slot(plan.at(id), match e { Inl(_) => save_slots(plan.at(node_output(n).id), value), Inr(_) => b.slots(id) }, w) =
-        (match e { Inl(_) => value(w), Inr(_) => values(w, id) }) {
-        Inl(eq) => j(eq, λ dst _ => read_slot(plan.at(id), save_slots(plan.at(dst), value), w) = value(w),
-            read_saved(plan.at(id), value, w, has)),
-        Inr(_) => refl,
-    }
+    b.put_same(plan, node_output(n).id, n.value(b.observe(plan).words), b.observe(plan),
+        LocalsAgree::same(plan.live(), b.observe(plan))).words(w, id, has)
 }
 
 theorem slot_step_same(plan: SlotPlan, i: Instr, blocks: Blocks, a: Config, b: SlotConfig, agree: ConfigAgree(plan.live(), a, b.observe(plan)),
@@ -59,9 +102,12 @@ theorem slot_step_same(plan: SlotPlan, i: Instr, blocks: Blocks, a: Config, b: S
     let live = plan.live();
     let c = b.observe(plan);
     let r = frame_match(slot_ops(plan), live);
-    let memory = λ (j: Instr) (cl: j.closed(live) = True) =>
-        mapped(config_agree(live), r, λ d => d.save(plan), j.step_agrees(live, blocks, a, c, agree, cl),
-            λ x y rel => ConfigAgree(save_agrees(plan, x.locals, y.locals, rel.locals), rel.memory, rel.io));
+    let kept = i.memory_writes(blocks, c, b.locals.Updated(plan),
+        λ _ => LocalsAgree(λ _ _ _ => refl, λ _ => refl), b.locals.updated_word(plan));
+    let memory = λ (j: Instr) (cl: j.closed(live) = True)
+        (ok: Keeps(λ d => b.locals.Updated(plan, j.memory_word(), d.locals), j.step(blocks, c))) =>
+        both_map(config_agree(live), r, λ d => b.locals.Updated(plan, j.memory_word(), d.locals), b.locals.commit(plan, j.memory_word()),
+            j.step_agrees(live, blocks, a, c, agree, cl), ok, b.locals.committed(plan, j.memory_word()));
     match i {
         Compute(n) => {
             let same = n.defined_agrees(live, a.locals.words, c.locals.words, agree.locals.words, live.closed_node_always(n, closed));
@@ -81,7 +127,7 @@ theorem slot_step_same(plan: SlotPlan, i: Instr, blocks: Blocks, a: Config, b: S
                 });
             result
         },
-        _ => memory(i, closed),
+        _ => memory(i, closed, kept),
     }
 }
 
@@ -98,12 +144,13 @@ theorem slot_instrs_same(plan: SlotPlan, xs: List<Instr>): instrs_closed(xs, pla
     }
 }
 
-theorem slot_system_same(plan: SlotPlan, a, b: Ran<Config>, h: RanRelated(config_agree(plan.live()), a, b)):
-    Together(frame_match(slot_ops(plan), plan.live()), a, b.then(λ c => Done(c.save(plan)))) {
+theorem slot_system_same(plan: SlotPlan, l: SlotLocals, id: Nat, a, b: Ran<Config>, h: RanRelated(config_agree(plan.live()), a, b),
+    kept: on_locals(l.Updated(plan, Some(id)), b)):
+    Together(frame_match(slot_ops(plan), plan.live()), a, b.then(λ c => Done(l.commit(plan, Some(id), c)))) {
     (match a as λ o => RanRelated(config_agree(plan.live()), o, b) →
-            Together(frame_match(slot_ops(plan), plan.live()), o, b.then(λ c => Done(c.save(plan)))) {
+            Together(frame_match(slot_ops(plan), plan.live()), o, b.then(λ c => Done(l.commit(plan, Some(id), c)))) {
         Done(x) => match b {
-            Done(y) => λ rel => ConfigAgree(save_agrees(plan, x.locals, y.locals, rel.locals), rel.memory, rel.io),
+            Done(y) => λ rel => l.committed(plan, Some(id), x, y, rel, kept),
             _ => λ no => false_elim(no),
         },
         Exited(_, _) => match b { Exited(_, _) => λ rel => rewrite(rel.left, rel.right, refl), _ => λ no => false_elim(no) },
@@ -116,8 +163,8 @@ theorem slot_law(plan: SlotPlan): FrameLaw<SlotLocals, SlotConfig>(slot_ops(plan
     let live = plan.live();
     let r = slot_locals_match(plan);
     FrameLaw(r,
-        λ ids xs => slot_bind_same(plan, Locals::empty(), Locals::empty().save(plan),
-            save_agrees(plan, Locals::empty(), Locals::empty(), LocalsAgree::same(live, Locals::empty())), ids, xs),
+        λ ids xs => slot_bind_same(plan, Locals::empty(), SlotLocals::empty(),
+            LocalsAgree(λ w id _ => empty_slot(plan.at(id), w), λ _ => refl), ids, xs),
         λ x y m io h => ConfigAgree(h, refl, refl),
         λ a b h ids xs m io => together_then(r, frame_match(slot_ops(plan), live),
             together_of(r, slot_bind_same(plan, a, b.locals, h, ids, xs), refl), λ x y rel => ConfigAgree(rel, refl, refl)),
@@ -125,6 +172,7 @@ theorem slot_law(plan: SlotPlan): FrameLaw<SlotLocals, SlotConfig>(slot_ops(plan
         λ call covered blocks a b h => {
             let same = ConfigAgree::at(λ c => RanRelated(config_agree(live), call.run(blocks, a), call.run(blocks, c)), h,
                 call.run_agrees_at(live, blocks, a, b.observe(plan).locals, h.locals, covered));
-            slot_system_same(plan, call.run(blocks, a), call.run(blocks, b.observe(plan)), same)
+            slot_system_same(plan, b.locals, call.result(), call.run(blocks, a), call.run(blocks, b.observe(plan)), same,
+                sys_writes(call, blocks, b.observe(plan), b.locals.Updated(plan, Some(call.result())), b.locals.updated_word(plan, call.result())))
         })
 }

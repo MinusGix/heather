@@ -24,6 +24,8 @@
 // `licm_rstage()`, `licm_stage()`, and witness-checked `hoist_move()`.
 import bytes_level::{run, loop_run, loop_pass, loop_later};
 import bytes_level_agree;
+import bytes_level_demands::{demand_limit};
+import nat_map;
 import bytes_level_renames;
 import bytes_level_loop_dead::{eq2_e, read_values_len};
 import bytes_level_move;
@@ -891,18 +893,17 @@ fn inner_nodes_rev(b: Body, acc: List<Node>) → List<Node> {
     }
 }
 
-fn licm_nats_has(ws: List<Nat>, w: Nat) → Bool {
-    match ws { Nil => False, Cons(x, rest) => x.same(w) || licm_nats_has(rest, w) }
-}
-
-fn licm_table_add_one(t: ViewTable, v: bytes_level_agree::View) → Pair<ViewTable, Bool> {
-    match licm_nats_has(t.at(v.id), v.width) {
+// Keep the index incremental while propagating a pass backwards.
+// Nested loops contribute only their boundary reads.
+fn licm_table_add_one(t: NatMap<List<Nat>>, v: bytes_level_agree::View) → Pair<NatMap<List<Nat>>, Bool> {
+    let ws = t.get(v.id).unwrap_or([]);
+    match widths_have(ws, v.width) {
         True => Pair(t, False),
-        False => Pair(t.put(v.id, v.width), True),
+        False => Pair(t.set(v.id, Cons(v.width, ws)), True),
     }
 }
 
-fn licm_table_add(t: ViewTable, vs: List<bytes_level_agree::View>) → Pair<ViewTable, Bool> {
+fn licm_table_add(t: NatMap<List<Nat>>, vs: List<bytes_level_agree::View>) → Pair<NatMap<List<Nat>>, Bool> {
     match vs {
         Nil => Pair(t, False),
         Cons(v, rest) => match licm_table_add_one(t, v) {
@@ -913,7 +914,7 @@ fn licm_table_add(t: ViewTable, vs: List<bytes_level_agree::View>) → Pair<View
     }
 }
 
-fn licm_node_add_widths(t: ViewTable, node: Node, ws: List<Nat>) → Pair<ViewTable, Bool> {
+fn licm_node_add_widths(t: NatMap<List<Nat>>, node: Node, ws: List<Nat>) → Pair<NatMap<List<Nat>>, Bool> {
     match ws {
         Nil => Pair(t, False),
         Cons(w, rest) => match licm_table_add(t, node_demands(node, w)) {
@@ -924,10 +925,10 @@ fn licm_node_add_widths(t: ViewTable, node: Node, ws: List<Nat>) → Pair<ViewTa
     }
 }
 
-fn licm_grow_table(nodes: List<Node>, t: ViewTable) → Pair<ViewTable, Bool> {
+fn licm_grow_table(nodes: List<Node>, t: NatMap<List<Nat>>) → Pair<NatMap<List<Nat>>, Bool> {
     match nodes {
         Nil => Pair(t, False),
-        Cons(node, rest) => match (match t.at(node_output(node).id) {
+        Cons(node, rest) => match (match t.get(node_output(node).id).unwrap_or([]) {
             Nil => Pair(t, False),
             Cons(w, ws) => licm_node_add_widths(t, node, Cons(w, ws)),
         }) {
@@ -938,7 +939,7 @@ fn licm_grow_table(nodes: List<Node>, t: ViewTable) → Pair<ViewTable, Bool> {
     }
 }
 
-fn licm_close_table(nodes: List<Node>, t: ViewTable, fuel: Nat) → ViewTable {
+fn licm_close_table(nodes: List<Node>, t: NatMap<List<Nat>>, fuel: Nat) → NatMap<List<Nat>> {
     match fuel {
         Zero => t,
         Succ(more) => match licm_grow_table(nodes, t) {
@@ -950,8 +951,9 @@ fn licm_close_table(nodes: List<Node>, t: ViewTable, fuel: Nat) → ViewTable {
 
 fn inner_live(inner: Body) → Live {
     let nodes = inner_nodes_rev(inner, Nil);
-    match licm_table_add(ViewTable::Empty, inner.turn_views() ++ inner_roots(inner)) {
-        Pair(init, _) => Live::Table(licm_close_table(nodes, init, 4 * nodes.len() + 8)),
+    let roots = inner.turn_views() ++ inner_roots(inner);
+    match licm_table_add(MEmpty, roots) {
+        Pair(init, _) => Live::Table(view_table(licm_close_table(nodes, init, demand_limit(nodes, roots) + 1))),
     }
 }
 

@@ -230,6 +230,10 @@ fn Instr::step(self instr: Instr, blocks: Blocks, c: Config) → Option<Config> 
     }
 }
 
+fn Instr::memory_word(self i: Instr) → Option<Nat> {
+    match i { Load(_, id, _) => Some(id), _ => None }
+}
+
 fn run_instrs(blocks: Blocks, instrs: List<Instr>, c: Config) → Option<Config> {
     match instrs { Nil => Some(c), Cons(instr, rest) => instr.step(blocks, c).and_then(λ (after: Config) => run_instrs(blocks, rest, after)) }
 }
@@ -248,6 +252,8 @@ inductive SysCall {
     // or the errno negated, at `result`.
     Write(fd: Nat, buf: Nat, len: Nat, result: Nat),
 }
+
+fn SysCall::result(self call: SysCall) → Nat { match call { Read(_, _, _, result) => result, Write(_, _, _, result) => result } }
 
 fn count_word(n: Nat) → BitVec(64) { BitVec::ofNat(n) }
 

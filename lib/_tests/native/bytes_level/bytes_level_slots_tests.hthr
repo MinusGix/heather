@@ -12,6 +12,9 @@ import x86_64_call_contract;
 import x86_64_memory_contract;
 import linux_world;
 import list;
+import bitvec;
+import option;
+import bytes_level_tests::{answer_word, go};
 import logic;
 
 fn mixed_turn() → Routine {
@@ -147,3 +150,48 @@ theorem distant_answer(io: Io):
         Done(Answer([Word(257), Word(1)], Heap([], [], []), io)) { refl }
 
 theorem rows_unique(r: Routine, id: Nat): r.slot_plan().at(id).NoDup() { r.slot_plan_unique(id) }
+
+// The last u64 id already needs a 65th tree level. A word-only
+// identity must remain compact on either side of that boundary.
+fn large_identity(id: Nat) → Program {
+    Program([Routine([word_id(id)], Leaf([]), [word_id(id)])])
+}
+
+theorem last_word_id(): large_identity(18446744073709551615).explicit_widths() = True { refl }
+theorem beyond_word_id(): large_identity(18446744073709551616).explicit_widths() = True { refl }
+theorem distant_mixed(): Program([distant()]).explicit_widths() = False { refl }
+
+// A physical row that no instruction reads makes an accidental full
+// observe/save round trip visible. The old path discarded such rows.
+fn sentinel() → SlotLocals {
+    SlotLocals(λ _ => [[42]], λ _ => Some(Loc(0, 0)))
+}
+
+fn load_plan() → SlotPlan { SlotPlan(view_table_of([View(8, 2)])) }
+
+theorem binding_keeps_row():
+    slot_bind(load_plan(), sentinel(), [word_id(2), ref_id(0)], [Word(263), Ref(Loc(1, 0))]).map(λ l => l.slots(0)) =
+        Some([[42]]) { refl }
+
+theorem short_binding(): slot_bind(load_plan(), sentinel(), [word_id(2)], []) = None { refl }
+theorem wrong_binding(): slot_bind(load_plan(), sentinel(), [ref_id(0)], [Word(7)]) = None { refl }
+
+theorem load_one_row(io: Io):
+    slot_step(load_plan(), Blocks(λ _ => False), Load(1, 2, 1), SlotConfig(sentinel(), one_byte(), io)).map(
+        λ c => c.locals.slots(2) ++ c.locals.slots(0)) = Some([[7], [42]]) { refl }
+
+theorem store_no_rows(io: Io):
+    slot_step(load_plan(), Blocks(λ _ => True), Store(1, 1, 0), SlotConfig(sentinel(), one_byte(), io)).map(
+        λ c => c.locals.slots) = Some(sentinel().slots) { refl }
+
+// The read count is only demanded as a byte. The shared syscall must
+// deliver that byte even though its full-width result has no slot.
+fn narrow_count() → Routine {
+    let prep = Leaf([Compute(Const(64, 1, 0)), Compute(Const(64, 2, 4))]);
+    let finish = Leaf([Compute(Resize(8, 64, 4, 3)), Load(1, 5, 0)]);
+    Routine([ref_id(0)], Seq(prep, Seq(Sys(Read(1, 0, 2, 3)), finish)), [word_id(4), word_id(5)])
+}
+
+theorem only_byte_count(): narrow_count().slot_plan().at(3) = [8] { refl }
+theorem count_saved(): answer_word(go(Program([narrow_count()]), 0, [Ref(Loc(0, 0))]), 0) = Some(2) { refl }
+theorem bytes_written(): answer_word(go(Program([narrow_count()]), 0, [Ref(Loc(0, 0))]), 1) = Some(104) { refl }
