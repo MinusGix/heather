@@ -27,6 +27,7 @@ import x86isa_encode;
 import x86isa_run;
 import x86isa_jump;
 import x86isa_flow;
+import x86isa_native;
 
 // ---------------------------------------------------------------------------
 // Where an item sits.
@@ -63,9 +64,6 @@ theorem x86_asm_placed(fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVe
 
 // ---------------------------------------------------------------------------
 // Jump items: their bytes.
-
-// A hand-written condition as the model's four bits.
-fn x86_cc(cc: ConditionCode) → BitVec(4) { BitVec::ofNat(cc.number()) }
 
 theorem x86_short_jcc_bytes(cc: ConditionCode, d: BitVec(8)): short_control_bytes(JumpIf(cc, d)) = x86_encode_jcc8(x86_cc(cc), d) { match cc { _ => refl } }
 
@@ -137,6 +135,20 @@ theorem x86_asm_runs_block<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu:
     eq_subst_r(λ (n: Nat) => X86Runs(ops, cpu, code, origin, prog_len(before), prog_len(before) + n, pre, post),
         trans(cong_fn(λ (bytes: List<BitVec(8)>) => bytes.len(), same), block_length_is(instructions)),
         x86_runs_block(ops, cpu, code, origin, prog_len(before), block, pre, post, placed, straight, needs, gives))
+}
+
+// A block of instructions the model has rules for (x86isa_native), read
+// through `x86_native_item`: nothing to supply but what the block does.
+theorem x86_asm_runs_native<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, origin: BitVec(64),
+    fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>, fits: FillsFit(p, fills), k: Nat, before: Prog, name: Nat, instructions: List<Instruction>,
+    at: asm_back(p, k) = At(before, name, Block(instructions)), covered: x86_native_all_covered(instructions) = True,
+    pre, post: SqX86Machine<A, B, C, D, E> → Type,
+    gives: (u: Nat → SqEflags) → (j: Nat) → (s: SqX86Machine<A, B, C, D, E>) → pre(s) → post(x86_block_after(cpu, u, x86_native_block(ops, instructions), j, s))):
+    X86Runs(ops, cpu, assemble(fills, p, last), origin, prog_len(before), prog_len(before) + block_length(instructions), pre, post)
+{
+    x86_asm_runs_block(ops, cpu, origin, fills, p, last, fits, k, before, name, instructions, at, x86_native_block(ops, instructions),
+        x86_native_block_bytes(ops, instructions), pre, post, x86_native_block_straight(ops, instructions, covered),
+        λ u j s _ => x86_native_block_needs(ops, cpu, u, instructions, j, s), gives)
 }
 
 // A short jump item.

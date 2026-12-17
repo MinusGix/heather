@@ -9,17 +9,29 @@
 // used: none of its decoder, step relation or machine state.
 import logic;
 import bool;
+import nat;
 import bitvec;
 import list;
 import x86_64;
+import x86_64_block;
 import x86_64_stack;
+import x86_64_asm;
 import x86isa;
 import x86isa_step;
 import x86isa_encode;
+import x86isa_run;
 import x86isa_alu;
+import x86isa_mov;
 
 // A hand-written register as the model's register number.
 fn x86_gpr(register: Gpr) → BitVec(4) { BitVec::ofNat(register.index()) }
+
+// Two registers' numbers are equal exactly where the registers are, in
+// either order: what turns the hand-written "these differ" into the
+// hypothesis of a register law.
+theorem x86_gpr_same(a, b: Gpr): x86_gpr(a).eq_bit(x86_gpr(b)) = a.same(b) { match a { _ => match b { _ => refl } } }
+
+theorem x86_gpr_same_flip(a, b: Gpr): x86_gpr(a).eq_bit(x86_gpr(b)) = b.same(a) { match a { _ => match b { _ => refl } } }
 
 // The hand-written instruction for each of the model's two-operand ALU
 // operations on 64-bit registers.
@@ -95,4 +107,215 @@ theorem x86_native_reload_far_bytes(destination: Gpr, offset: BitVec(32)):
     StackLoadFar(destination, offset).bytes() = x86_encode_load_rsp32(x86_gpr(destination), offset)
 {
     match destination { _ => refl }
+}
+
+// ---------------------------------------------------------------------------
+// The compilers' instruction type, read as the generated model's.
+//
+// A compiler builds a block as a list of `Instruction` and takes its bytes
+// with `canonical_block_bytes`. `x86_native_item` gives an instruction the
+// generated model's meaning: the model instruction its bytes decode to, and
+// the state after it. `x86_native_covered` says which instructions have
+// one so far; a block of covered instructions is a straight block of
+// x86isa_run with the compiler's own bytes, so it runs to its end
+// (x86isa_asm: `x86_asm_runs_native`). Covering another instruction is a
+// rule for it and an arm in each match below.
+
+// A hand-written condition code as the model's four bits (its number is the
+// label assembler's, x86_64_asm).
+fn x86_cc(cc: ConditionCode) → BitVec(4) { BitVec::ofNat(cc.number()) }
+
+// The pieces of the hand-written encoder, as this layer writes them: the
+// REX.W prefix with its two extension bits, a register-direct ModRM byte,
+// and CMOV's second opcode byte.
+theorem x86_rex_rr_bits(rm, reg: Gpr): rex_w_rr(rm, reg) = x86_rex(True, x86_gpr(reg).bit_at(3), False, x86_gpr(rm).bit_at(3)) {
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem x86_modrm_rr_bits(rm, reg: Gpr):
+    modrm_rr(rm, reg)
+    = x86_byte(True, True, x86_gpr(reg).bit_at(2), x86_gpr(reg).bit_at(1), x86_gpr(reg).bit_at(0), x86_gpr(rm).bit_at(2), x86_gpr(rm).bit_at(1), x86_gpr(rm).bit_at(0))
+{
+    match rm { _ => match reg { _ => refl } }
+}
+
+theorem x86_cmov_opcode_bits(cc: ConditionCode):
+    cmov_opcode(cc) = x86_byte(False, True, False, False, x86_cc(cc).bit_at(3), x86_cc(cc).bit_at(2), x86_cc(cc).bit_at(1), x86_cc(cc).bit_at(0))
+{
+    match cc { _ => refl }
+}
+
+// What the compilers emit for MOV, IMUL and CMOV is what this layer's
+// encoders give.
+theorem x86_native_mov_rr_bytes(d, r: Gpr): canonical_bytes(MovRR(d, r)) = x86_encode_mov_rr64(x86_gpr(d), x86_gpr(r)) { x86_rr_bytes_bits(0x89, d, r) }
+
+theorem x86_native_mov_ri_bytes(d: Gpr, imm: BitVec(64)): canonical_bytes(MovRI(d, imm)) = x86_encode_mov_ri64(x86_gpr(d), imm) { match d { _ => refl } }
+
+theorem x86_native_imul_bytes(d, r: Gpr): canonical_bytes(ImulRR(d, r)) = x86_encode_imul_rr64(x86_gpr(d), x86_gpr(r)) {
+    trans(cong_fn(λ (b: BitVec(8)) => ([b, BitVec::ofNat(0x0f), BitVec::ofNat(0xaf), modrm_rr(r, d)]: List<BitVec(8)>), x86_rex_rr_bits(r, d)),
+        cong_fn(λ (b: BitVec(8)) => ([x86_rex(True, x86_gpr(d).bit_at(3), False, x86_gpr(r).bit_at(3)), BitVec::ofNat(0x0f), BitVec::ofNat(0xaf), b]: List<BitVec(8)>), x86_modrm_rr_bits(r, d)))
+}
+
+theorem x86_native_cmov_bytes(cc: ConditionCode, d, r: Gpr): canonical_bytes(Cmov(cc, d, r)) = x86_encode_cmov_rr64(x86_cc(cc), x86_gpr(d), x86_gpr(r)) {
+    let rex = x86_rex(True, x86_gpr(d).bit_at(3), False, x86_gpr(r).bit_at(3));
+    let opcode = x86_byte(False, True, False, False, x86_cc(cc).bit_at(3), x86_cc(cc).bit_at(2), x86_cc(cc).bit_at(1), x86_cc(cc).bit_at(0));
+    trans(cong_fn(λ (b: BitVec(8)) => ([b, BitVec::ofNat(0x0f), cmov_opcode(cc), modrm_rr(r, d)]: List<BitVec(8)>), x86_rex_rr_bits(r, d)),
+        trans(cong_fn(λ (b: BitVec(8)) => ([rex, BitVec::ofNat(0x0f), b, modrm_rr(r, d)]: List<BitVec(8)>), x86_cmov_opcode_bits(cc)),
+            cong_fn(λ (b: BitVec(8)) => ([rex, BitVec::ofNat(0x0f), opcode, b]: List<BitVec(8)>), x86_modrm_rr_bits(r, d))))
+}
+
+// The instructions the generated model has a rule for so far: the moves
+// and the arithmetic between 64-bit registers.
+fn x86_native_covered(i: Instruction) → Bool {
+    match i {
+        MovRR(_, _) => True, MovRI(_, _) => True,
+        AddRR(_, _) => True, SubRR(_, _) => True, AdcRR(_, _) => True, SbbRR(_, _) => True, AndRR(_, _) => True, OrRR(_, _) => True, XorRR(_, _) => True,
+        CmpRR(_, _) => True, TestRR(_, _) => True, ImulRR(_, _) => True, Cmov(_, _, _) => True,
+        _ => False,
+    }
+}
+
+// The model's reading of an instruction. One that is not covered gets its
+// bytes and no meaning (a NOP that leaves the state): nothing is proved of
+// it, since every rule below asks for coverage.
+fn x86_native_item<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, i: Instruction) → X86Item<A, B, C, D, E> {
+    match i {
+        MovRR(d, r) => x86_mov_rr64(ops, x86_gpr(d), x86_gpr(r)),
+        MovRI(d, imm) => x86_mov_ri64(ops, x86_gpr(d), imm),
+        AddRR(d, r) => x86_binop_rr64(ops, SqADD, x86_gpr(d), x86_gpr(r)),
+        SubRR(d, r) => x86_binop_rr64(ops, SqSUB, x86_gpr(d), x86_gpr(r)),
+        AdcRR(d, r) => x86_binop_rr64(ops, SqADC, x86_gpr(d), x86_gpr(r)),
+        SbbRR(d, r) => x86_binop_rr64(ops, SqSBB, x86_gpr(d), x86_gpr(r)),
+        AndRR(d, r) => x86_binop_rr64(ops, SqAND, x86_gpr(d), x86_gpr(r)),
+        OrRR(d, r) => x86_binop_rr64(ops, SqOR, x86_gpr(d), x86_gpr(r)),
+        XorRR(d, r) => x86_binop_rr64(ops, SqXOR, x86_gpr(d), x86_gpr(r)),
+        CmpRR(a, b) => x86_cmp_rr64(ops, x86_gpr(a), x86_gpr(b)),
+        TestRR(a, b) => x86_test_rr64(ops, x86_gpr(a), x86_gpr(b)),
+        ImulRR(d, r) => x86_imul_rr64(ops, x86_gpr(d), x86_gpr(r)),
+        Cmov(cc, d, r) => x86_cmov_rr64(ops, x86_cc(cc), x86_gpr(d), x86_gpr(r)),
+        _ => X86Item(SqNop, canonical_bytes(i), λ s => True, λ cpu u s => s),
+    }
+}
+
+// Its bytes are the compiler's, covered or not.
+theorem x86_native_item_bytes<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, i: Instruction): x86_native_item(ops, i).bytes = canonical_bytes(i) {
+    match i {
+        MovRR(d, r) => sym(x86_native_mov_rr_bytes(d, r)),
+        MovRI(d, imm) => sym(x86_native_mov_ri_bytes(d, imm)),
+        AddRR(d, r) => sym(x86_native_binop_bytes(SqADD, d, r)),
+        SubRR(d, r) => sym(x86_native_binop_bytes(SqSUB, d, r)),
+        AdcRR(d, r) => sym(x86_native_binop_bytes(SqADC, d, r)),
+        SbbRR(d, r) => sym(x86_native_binop_bytes(SqSBB, d, r)),
+        AndRR(d, r) => sym(x86_native_binop_bytes(SqAND, d, r)),
+        OrRR(d, r) => sym(x86_native_binop_bytes(SqOR, d, r)),
+        XorRR(d, r) => sym(x86_native_binop_bytes(SqXOR, d, r)),
+        CmpRR(a, b) => sym(x86_native_binop_bytes(SqCMP, a, b)),
+        TestRR(a, b) => sym(x86_native_binop_bytes(SqTEST, a, b)),
+        ImulRR(d, r) => sym(x86_native_imul_bytes(d, r)),
+        Cmov(cc, d, r) => sym(x86_native_cmov_bytes(cc, d, r)),
+        _ => refl,
+    }
+}
+
+// A covered instruction is a straight one: its bytes decode to it, and the
+// executor gives its state after.
+theorem x86_native_item_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, i: Instruction):
+    x86_native_covered(i) = True → X86Straight<A, B, C, D, E>(ops, x86_native_item(ops, i))
+{
+    match i {
+        MovRR(d, r) => λ _ => x86_mov_rr64_straight(ops, x86_gpr(d), x86_gpr(r)),
+        MovRI(d, imm) => λ _ => x86_mov_ri64_straight(ops, x86_gpr(d), imm),
+        AddRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqADD, x86_gpr(d), x86_gpr(r), refl),
+        SubRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqSUB, x86_gpr(d), x86_gpr(r), refl),
+        AdcRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqADC, x86_gpr(d), x86_gpr(r), refl),
+        SbbRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqSBB, x86_gpr(d), x86_gpr(r), refl),
+        AndRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqAND, x86_gpr(d), x86_gpr(r), refl),
+        OrRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqOR, x86_gpr(d), x86_gpr(r), refl),
+        XorRR(d, r) => λ _ => x86_binop_rr64_straight(ops, SqXOR, x86_gpr(d), x86_gpr(r), refl),
+        CmpRR(a, b) => λ _ => x86_cmp_rr64_straight(ops, x86_gpr(a), x86_gpr(b)),
+        TestRR(a, b) => λ _ => x86_test_rr64_straight(ops, x86_gpr(a), x86_gpr(b)),
+        ImulRR(d, r) => λ _ => x86_imul_rr64_straight(ops, x86_gpr(d), x86_gpr(r)),
+        Cmov(cc, d, r) => λ _ => x86_cmov_rr64_straight(ops, x86_cc(cc), x86_gpr(d), x86_gpr(r)),
+        _ => λ no => absurd(sym(no)),
+    }
+}
+
+// None of them reads or writes memory, so none needs anything of the state.
+theorem x86_native_item_needs<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, i: Instruction, s: SqX86Machine<A, B, C, D, E>):
+    (x86_native_item(ops, i).needs)(s) = True
+{
+    match i { _ => refl }
+}
+
+// A block of them, and whether all of it is covered.
+fn x86_native_block<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, instructions: List<Instruction>) → List<X86Item<A, B, C, D, E>> {
+    match instructions { Nil => Nil, Cons(i, rest) => Cons(x86_native_item(ops, i), x86_native_block(ops, rest)) }
+}
+
+fn x86_native_all_covered(instructions: List<Instruction>) → Bool {
+    match instructions { Nil => True, Cons(i, rest) => x86_native_covered(i) && x86_native_all_covered(rest) }
+}
+
+// The block's bytes are the compiler's.
+theorem x86_native_block_bytes<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, instructions: List<Instruction>):
+    x86_block_bytes(x86_native_block(ops, instructions)) = canonical_block_bytes(instructions)
+{
+    match instructions {
+        Nil => refl,
+        Cons(i, rest) => trans(cong_fn(λ (bytes: List<BitVec(8)>) => bytes.append(x86_block_bytes(x86_native_block(ops, rest))), x86_native_item_bytes(ops, i)),
+            cong_fn(λ (tail: List<BitVec(8)>) => canonical_bytes(i).append(tail), x86_native_block_bytes(ops, rest))),
+    }
+}
+
+// A covered block is straight, and needs nothing of the state it starts in.
+theorem x86_native_block_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, instructions: List<Instruction>):
+    x86_native_all_covered(instructions) = True → X86BlockStraight(ops, x86_native_block(ops, instructions))
+{
+    match instructions {
+        Nil => λ _ => trivial,
+        Cons(i, rest) => λ all => {
+            let parts = Bool::and_true_parts(x86_native_covered(i), x86_native_all_covered(rest), all);
+            ⟨x86_native_item_straight(ops, i, parts.left), x86_native_block_straight(ops, rest, parts.right)⟩
+        },
+    }
+}
+
+theorem x86_native_block_needs<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, instructions: List<Instruction>):
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86BlockNeeds(cpu, u, x86_native_block(ops, instructions), k, s)
+{
+    match instructions {
+        Nil => λ k s => trivial,
+        Cons(i, rest) => λ k s => ⟨x86_native_item_needs(ops, i, s), x86_native_block_needs(ops, cpu, u, rest, k + 1, (x86_native_item(ops, i).after)(cpu)(u(k))(s))⟩,
+    }
+}
+
+// Two blocks one after the other: covered where both are, and the state
+// after is the second's after the first's. The second block's instructions
+// take their undefined flags from the oracle where the first left off.
+theorem x86_native_covered_append(xs, ys: List<Instruction>):
+    x86_native_all_covered(xs) = True → x86_native_all_covered(ys) = True → x86_native_all_covered(xs ++ ys) = True
+{
+    match xs {
+        Nil => λ _ second => second,
+        Cons(i, rest) => λ first second => {
+            let parts = Bool::and_true_parts(x86_native_covered(i), x86_native_all_covered(rest), first);
+            Bool::and_true_of(x86_native_covered(i), x86_native_all_covered(rest ++ ys), parts.left, x86_native_covered_append(rest, ys, parts.right, second))
+        },
+    }
+}
+
+theorem x86_native_block_after_append<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, xs, ys: List<Instruction>):
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) →
+    x86_block_after(cpu, u, x86_native_block(ops, xs ++ ys), k, s)
+    = x86_block_after(cpu, u, x86_native_block(ops, ys), k + xs.len(), x86_block_after(cpu, u, x86_native_block(ops, xs), k, s))
+{
+    match xs {
+        Nil => λ k s => refl,
+        Cons(i, rest) => λ k s => {
+            let next = (x86_native_item(ops, i).after)(cpu)(u(k))(s);
+            trans(x86_native_block_after_append(ops, cpu, u, rest, ys, k + 1, next),
+                cong_fn(λ (m: Nat) => x86_block_after(cpu, u, x86_native_block(ops, ys), m, x86_block_after(cpu, u, x86_native_block(ops, rest), k + 1, next)),
+                    Nat::add_succ_left(k, rest.len())))
+        },
+    }
 }
