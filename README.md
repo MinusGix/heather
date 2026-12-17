@@ -297,6 +297,7 @@ The first check of a file checks the library modules it imports, which takes a f
 - `examples/`: checked examples (`owned-native/`, `readme/`, `sort/`, `x86-native/`, `binary-search/`, `utf8/`).
 - `issues/`: repo-local issue tracker (`scripts/issue`).
 - `vendor/`: third-party material under its own licences (`THIRD-PARTY-NOTICES.md`).
+- `isa/`: theorems stated over the generated instruction-set models in `vendor/sequent-isa/` (`isa/README.md`).
 
 ## Licence
 

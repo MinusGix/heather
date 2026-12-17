@@ -1,0 +1,92 @@
+// Encoders proved against the generated x86-64 decoder
+// (issues/isa-model-platform-assumption.md, "The lemma chain").
+//
+// The generated `sq_decode` is what bytes mean. An encoder here is ours, and
+// each comes with the theorem a compiler proof needs: its bytes, followed by
+// anything, decode to the instruction and its length. `x86_code_step`
+// (x86isa_step) takes that to a step.
+//
+// How the proofs go. The decoder slices fields out of a byte structurally,
+// so a ModRM byte whose register fields are Boolean variables decodes by
+// `refl` with the fields still variables. It classifies prefixes by
+// comparing whole bytes, which is stuck on a variable bit, so the REX
+// extension bits are split by cases. A register-register form is then four
+// `refl`s for all 256 register pairs.
+import logic;
+import bool;
+import bitvec;
+import list;
+import x86isa;
+
+// A byte from its bits, most significant first, as the manuals draw them.
+fn x86_byte(b7, b6, b5, b4, b3, b2, b1, b0: Bool) → BitVec(8) {
+    BitVec::nil().cons_bit(b7).cons_bit(b6).cons_bit(b5).cons_bit(b4).cons_bit(b3).cons_bit(b2).cons_bit(b1).cons_bit(b0)
+}
+
+// REX: 0100 W R X B.
+fn x86_rex(w, r, x, b: Bool) → BitVec(8) { x86_byte(False, True, False, False, w, r, x, b) }
+
+// A register number from its bits, and the low three alone (a ModRM field).
+fn x86_reg_bits(b3, b2, b1, b0: Bool) → BitVec(4) { BitVec::nil().cons_bit(b3).cons_bit(b2).cons_bit(b1).cons_bit(b0) }
+fn x86_field_bits(b2, b1, b0: Bool) → BitVec(3) { BitVec::nil().cons_bit(b2).cons_bit(b1).cons_bit(b0) }
+
+// The decoder rebuilds a register number from a REX bit and a ModRM field
+// with `sq_reg_num`; on bits, that is the number with those bits.
+theorem x86_reg_num_bits(b3, b2, b1, b0: Bool): sq_reg_num(b3, x86_field_bits(b2, b1, b0)) = x86_reg_bits(b3, b2, b1, b0) {
+    match b3 { _ => match b2 { _ => match b1 { _ => match b0 { _ => refl } } } }
+}
+
+// A register number is its four bits.
+theorem x86_reg_eta(x: BitVec(4)): x86_reg_bits(x.bit_at(3), x.bit_at(2), x.bit_at(1), x.bit_at(0)) = x {
+    let t1 = x.tail_bits();
+    let t2 = t1.tail_bits();
+    let t3 = t2.tail_bits();
+    trans(cong_fn(λ (y: BitVec(1)) => y.cons_bit(t2.head_bit()).cons_bit(t1.head_bit()).cons_bit(x.head_bit()), BitVec::cons_head_tail(0, t3)),
+        trans(cong_fn(λ (y: BitVec(2)) => y.cons_bit(t1.head_bit()).cons_bit(x.head_bit()), BitVec::cons_head_tail(1, t2)),
+            trans(cong_fn(λ (y: BitVec(3)) => y.cons_bit(x.head_bit()), BitVec::cons_head_tail(2, t1)),
+                BitVec::cons_head_tail(3, x))))
+}
+
+// So the decoder's register, from the bits an encoder took out of `x`, is `x`.
+theorem x86_reg_num_of(x: BitVec(4)): sq_reg_num(x.bit_at(3), x86_field_bits(x.bit_at(2), x.bit_at(1), x.bit_at(0))) = x {
+    trans(x86_reg_num_bits(x.bit_at(3), x.bit_at(2), x.bit_at(1), x.bit_at(0)), x86_reg_eta(x))
+}
+
+// ---------------------------------------------------------------------------
+// `op r/m64, r64` with both operands registers: ADD, OR, ADC, SBB, AND, SUB,
+// XOR, CMP (opcodes 01, 09, …, 39) and TEST (85).
+
+fn x86_binop_opcode(op: SqBinop) → BitVec(8) {
+    match op {
+        SqADD => 0x01, SqOR => 0x09, SqADC => 0x11, SqSBB => 0x19, SqAND => 0x21, SqSUB => 0x29, SqXOR => 0x31, SqCMP => 0x39,
+        SqTEST => 0x85,
+    }
+}
+
+// `op d, r`: REX.W with the registers' high bits, the opcode, and a ModRM
+// byte with mod 11, `r` in the reg field and `d` in r/m.
+fn x86_encode_binop_rr64(op: SqBinop, d, r: BitVec(4)) → List<BitVec(8)> {
+    [x86_rex(True, r.bit_at(3), False, d.bit_at(3)), x86_binop_opcode(op),
+     x86_byte(True, True, r.bit_at(2), r.bit_at(1), r.bit_at(0), d.bit_at(2), d.bit_at(1), d.bit_at(0))]
+}
+
+theorem x86_binop_rr64_length(op: SqBinop, d, r: BitVec(4)): x86_encode_binop_rr64(op, d, r).len() = 3 { refl }
+
+// On bits: the ModRM fields are variables in every `refl`; the operation and
+// the two REX bits are split.
+theorem x86_binop_rr64_bits(op: SqBinop, r3, r2, r1, r0, d3, d2, d1, d0: Bool, behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, r3, False, d3), Cons(x86_binop_opcode(op), Cons(x86_byte(True, True, r2, r1, r0, d2, d1, d0), behind))))
+    = SqDecodedC(SqBinopC(op, SqS64, SqRmReg(sq_reg_num(d3, x86_field_bits(d2, d1, d0))), SqRmReg(sq_reg_num(r3, x86_field_bits(r2, r1, r0)))), 3)
+{
+    match op { _ => match r3 { _ => match d3 { _ => refl } } }
+}
+
+// The encoder's bytes, followed by anything, decode to the instruction.
+theorem x86_binop_rr64_decodes(op: SqBinop, d, r: BitVec(4), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_binop_rr64(op, d, r).append(behind)) = SqDecodedC(SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(r)), 3)
+{
+    trans(x86_binop_rr64_bits(op, r.bit_at(3), r.bit_at(2), r.bit_at(1), r.bit_at(0), d.bit_at(3), d.bit_at(2), d.bit_at(1), d.bit_at(0), behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopC(op, SqS64, SqRmReg(x),
+                SqRmReg(sq_reg_num(r.bit_at(3), x86_field_bits(r.bit_at(2), r.bit_at(1), r.bit_at(0))))), 3), x86_reg_num_of(d)),
+            cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(x)), 3), x86_reg_num_of(r))))
+}

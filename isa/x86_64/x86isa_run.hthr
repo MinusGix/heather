@@ -1,0 +1,132 @@
+// Runs of the generated x86-64 model over straight-line code
+// (issues/isa-model-platform-assumption.md).
+//
+// A block of instructions that neither fault nor write memory, with its
+// bytes at RIP, runs to its end: one residency fact at the start is enough,
+// because each step keeps the memory and the permissions the code is read
+// through and leaves RIP at the next instruction. This is
+// `block_steps` of the hand-written model (x86_64_asm_runs), stated over
+// `sq_step_with`.
+import logic;
+import nat;
+import bitvec;
+import bitvec_nat;
+import bitvec_ring;
+import list;
+import x86isa;
+import x86isa_step;
+
+// What follows a step in a run: the rest of the run, or the fault.
+fn x86_run_next<A, B, C, D, E>(rest: SqX86Machine<A, B, C, D, E> → SqX86Result<SqX86Machine<A, B, C, D, E>>, r: SqX86Result<SqX86Machine<A, B, C, D, E>>) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    match r { SqNext(t) => rest(t), SqFault(f) => SqFault(f) }
+}
+
+// `n` steps, the `j`th taking its undefined flags from `u(k + j)`: the
+// model's `sq_run`, for any storage.
+fn x86_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat, n: Nat, s: SqX86Machine<A, B, C, D, E>) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    match n {
+        Zero => SqNext(s),
+        Succ(m) => x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, m, t), sq_step_with(ops, cpu, u(k), s)),
+    }
+}
+
+// A straight-line instruction as a compiler emits it: the instruction, its
+// bytes, and the state after it (which may depend on the processor record
+// and on the oracle, where the instruction leaves a flag undefined).
+record X86Item<A, B, C, D, E> {
+    instr: SqX86Instr,
+    bytes: List<BitVec(8)>,
+    after: SqX86Cpu → SqEflags → SqX86Machine<A, B, C, D, E> → SqX86Machine<A, B, C, D, E>,
+}
+
+// What makes it one. The bytes decode to the instruction whatever follows
+// them (and fit the fetch); the executor never faults and gives `after`;
+// `after` keeps memory and permissions and moves RIP past the bytes.
+record X86Straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, item: X86Item<A, B, C, D, E>) {
+    spare: Nat,
+    fits: spare + item.bytes.len() = 15,
+    decodes: (behind: List<BitVec(8)>) → sq_decode(item.bytes.append(behind)) = SqDecodedC(item.instr, item.bytes.len()),
+    runs: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) →
+        sq_execute_with(ops, cpu, u, item.instr, item.bytes.len(), s) = SqNext((item.after)(cpu)(u)(s)),
+    keeps_mem: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → ((item.after)(cpu)(u)(s)).mem = s.mem,
+    keeps_perms: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) → ((item.after)(cpu)(u)(s)).perms = s.perms,
+    advances: (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<A, B, C, D, E>) →
+        ((item.after)(cpu)(u)(s)).rip = s.rip.add(BitVec::ofNat(item.bytes.len())),
+}
+
+// One such instruction at RIP is one step to its `after`.
+theorem x86_item_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, item: X86Item<A, B, C, D, E>, straight: X86Straight<A, B, C, D, E>(ops, item),
+    cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, code: X86CodeAt(ops, s.perms, s.mem, item.bytes, s.rip)):
+    sq_step_with(ops, cpu, u, s) = SqNext((item.after)(cpu)(u)(s))
+{
+    trans(x86_code_step(ops, cpu, u, s, item.bytes, item.instr, item.bytes.len(), straight.spare, code, straight.fits, straight.decodes),
+        straight.runs(cpu, u, s))
+}
+
+// A block: its bytes, its state after (the `j`th instruction's undefined
+// flags from `u(k + j)`), and every instruction of it straight.
+fn x86_block_bytes<A, B, C, D, E>(block: List<X86Item<A, B, C, D, E>>) → List<BitVec(8)> {
+    match block { Nil => Nil, Cons(item, rest) => item.bytes.append(x86_block_bytes(rest)) }
+}
+
+fn x86_block_after<A, B, C, D, E>(cpu: SqX86Cpu, u: Nat → SqEflags, block: List<X86Item<A, B, C, D, E>>) → Nat → SqX86Machine<A, B, C, D, E> → SqX86Machine<A, B, C, D, E> {
+    match block {
+        Nil => λ k s => s,
+        Cons(item, rest) => λ k s => x86_block_after(cpu, u, rest, k + 1, (item.after)(cpu)(u(k))(s)),
+    }
+}
+
+fn X86BlockStraight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, block: List<X86Item<A, B, C, D, E>>) → Type {
+    match block { Nil => True, Cons(item, rest) => X86Straight<A, B, C, D, E>(ops, item) ∧ X86BlockStraight(ops, rest) }
+}
+
+// A straight block at RIP runs to its end, one step an instruction, for any
+// processor record and oracle: no fault, RIP past the block, memory and
+// permissions as they were.
+theorem x86_block_steps<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: Nat → SqEflags, block: List<X86Item<A, B, C, D, E>>):
+    (k: Nat) → (s: SqX86Machine<A, B, C, D, E>) → X86BlockStraight(ops, block) →
+    X86CodeAt(ops, s.perms, s.mem, x86_block_bytes(block), s.rip) →
+    x86_run(ops, cpu, u, k, block.len(), s) = SqNext(x86_block_after(cpu, u, block, k, s)) ∧
+    (x86_block_after(cpu, u, block, k, s).rip = s.rip.add(BitVec::ofNat(x86_block_bytes(block).len())) ∧
+    (x86_block_after(cpu, u, block, k, s).mem = s.mem ∧ x86_block_after(cpu, u, block, k, s).perms = s.perms))
+{
+    match block {
+        Nil => λ k s _ _ => ⟨refl, ⟨sym(BitVec::add_zero(64, s.rip)), ⟨refl, refl⟩⟩⟩,
+        Cons(item, rest) => λ k s straight code => {
+            let ok = straight.left;
+            let middle = (item.after)(cpu)(u(k))(s);
+            let parts = x86_code_split(ops, s.perms, s.mem, item.bytes, x86_block_bytes(rest), s.rip, code);
+            let stepped = x86_item_step(ops, item, ok, cpu, u(k), s, parts.left);
+            let at_next: (middle.rip = x86_addr_after(s.rip, item.bytes.len())) =
+                trans(ok.advances(cpu, u(k), s), sym(x86_addr_after_add(item.bytes.len(), s.rip)));
+            let tail = x86_block_steps(ops, cpu, u, rest, k + 1, middle, straight.right,
+                x86_code_moved(ops, x86_block_bytes(rest), ok.keeps_perms(cpu, u(k), s), ok.keeps_mem(cpu, u(k), s), at_next, parts.right));
+            ⟨trans(cong_fn(λ (r: SqX86Result<SqX86Machine<A, B, C, D, E>>) =>
+                    x86_run_next(λ (t: SqX86Machine<A, B, C, D, E>) => x86_run(ops, cpu, u, k + 1, rest.len(), t), r), stepped), tail.left),
+             ⟨trans(tail.right.left, trans(
+                cong_fn(λ (a: BitVec(64)) => a.add(BitVec::ofNat(x86_block_bytes(rest).len())), ok.advances(cpu, u(k), s)),
+                trans(BitVec::add_assoc(64, s.rip, BitVec::ofNat(item.bytes.len()), BitVec::ofNat(x86_block_bytes(rest).len())),
+                    cong_fn(λ (w: BitVec(64)) => s.rip.add(w),
+                        trans(BitVec::ofNat_add(64, item.bytes.len(), x86_block_bytes(rest).len()),
+                            cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), sym(item.bytes.len_append(x86_block_bytes(rest))))))))),
+              ⟨trans(tail.right.right.left, ok.keeps_mem(cpu, u(k), s)), trans(tail.right.right.right, ok.keeps_perms(cpu, u(k), s))⟩⟩⟩
+        },
+    }
+}
+
+// On the model's own functional storage, this run is the model's `sq_run`.
+theorem x86_run_functional(cpu: SqX86Cpu, u: Nat → SqEflags, n: Nat):
+    (k: Nat) → (s: SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>) →
+    sq_run(cpu, u, k, n, s) = x86_run(sq_functional_storage, cpu, u, k, n, s)
+{
+    match n {
+        Zero => λ k s => refl,
+        Succ(m, ih) => λ k s =>
+            (match sq_step_(cpu, u(k), s) as λ r =>
+                    x86_run_next(λ (t: SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>) => sq_run(cpu, u, k + 1, m, t), r)
+                    = x86_run_next(λ (t: SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>) => x86_run(sq_functional_storage, cpu, u, k + 1, m, t), r) {
+                SqNext(t) => ih(k + 1, t),
+                SqFault(_) => refl,
+            }),
+    }
+}

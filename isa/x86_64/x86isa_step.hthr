@@ -1,0 +1,145 @@
+// One step of the generated x86-64 model, from code at RIP
+// (issues/isa-model-platform-assumption.md, "The lemma chain").
+//
+// `sq_step_with` fetches up to fifteen executable bytes at RIP, decodes them
+// and executes the instruction. This module takes a proof from "these bytes
+// are at RIP" to the executor on the instruction they decode to. Everything
+// holds for any storage record, processor record, flag oracle and state:
+// nothing here chooses a memory model.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import bitvec_nat;
+import bitvec_ring;
+import list;
+import x86isa;
+
+// A step whose fetch finds `n + 1` executable bytes that decode to `i` is
+// the executor on `i`. (arm64-hol proves its `step_decoded` upstream; x86-hol
+// has no step-lemma theory.) The proof rewrites the model's own step, so
+// nothing of the generated text is restated here.
+theorem x86_step_decoded<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, i: SqX86Instr, len: Nat, n: Nat,
+    count: sq_fetchable(ops, 15, s, s.rip) = Succ(n),
+    decoded: sq_decode(sq_read_bytes(ops, Succ(n), s, s.rip)) = SqDecodedC(i, len)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, i, len, s)
+{
+    simp_only(sq_step_with, count, decoded)
+}
+
+// The fetch takes one more byte where the byte is executable.
+theorem x86_fetch_one<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, k: Nat, s: SqX86Machine<A, B, C, D, E>, a: BitVec(64),
+    executable: sq_allowed(SqExecute, ((ops.get_perm)(s.perms))(a)) = True):
+    sq_fetchable(ops, Succ(k), s, a) = Succ(sq_fetchable(ops, k, s, a.add(1)))
+{
+    cong_fn(λ (b: Bool) => (if b { Succ(sq_fetchable(ops, k, s, a.add(1))) } else { (0: Nat) }: Nat), executable)
+}
+
+// Code at an address: each byte is executable and reads back, at the
+// addresses the model's own fetch visits (`a`, `a + 1`, …, wrapping as the
+// model does). It reads the permissions and the memory only, so a step that
+// leaves both alone leaves the code where it was.
+fn X86CodeAt<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, mem: C, bytes: List<BitVec(8)>) → BitVec(64) → Type {
+    match bytes {
+        Nil => λ a => True,
+        Cons(byte, rest) => λ a =>
+            sq_allowed(SqExecute, ((ops.get_perm)(perms))(a)) = True ∧
+            (((ops.get_byte)(mem))(a) = byte ∧ X86CodeAt(ops, perms, mem, rest, a.add(1))),
+    }
+}
+
+// The address `k` bytes on, stepped to as the fetch steps to it.
+fn x86_addr_after(a: BitVec(64), k: Nat) → BitVec(64) {
+    match k { Zero => a, Succ(n) => x86_addr_after(a.add(1), n) }
+}
+
+// Code is fetched whole: the fetch counts all of it and goes on behind it.
+theorem x86_code_fetchable<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, spare: Nat, bytes: List<BitVec(8)>):
+    (a: BitVec(64)) → X86CodeAt(ops, s.perms, s.mem, bytes, a) →
+    sq_fetchable(ops, spare + bytes.len(), s, a) = sq_fetchable(ops, spare, s, x86_addr_after(a, bytes.len())) + bytes.len()
+{
+    match bytes {
+        Nil => λ a code => refl,
+        Cons(_, rest) => λ a code =>
+            trans(x86_fetch_one(ops, spare + rest.len(), s, a, code.left),
+                cong_fn(λ (k: Nat) => Succ(k), x86_code_fetchable(ops, s, spare, rest, a.add(1), code.right.right))),
+    }
+}
+
+// And read back as itself, followed by whatever the fetch read behind it.
+theorem x86_code_read<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, s: SqX86Machine<A, B, C, D, E>, more: Nat, bytes: List<BitVec(8)>):
+    (a: BitVec(64)) → X86CodeAt(ops, s.perms, s.mem, bytes, a) →
+    sq_read_bytes(ops, more + bytes.len(), s, a) = bytes.append(sq_read_bytes(ops, more, s, x86_addr_after(a, bytes.len())))
+{
+    match bytes {
+        Nil => λ a code => refl,
+        Cons(byte, rest) => λ a code =>
+            trans(cong_fn(λ (b: BitVec(8)) => Cons(b, sq_read_bytes(ops, more + rest.len(), s, a.add(1))), code.right.left),
+                cong_fn(λ (tail: List<BitVec(8)>) => Cons(byte, tail), x86_code_read(ops, s, more, rest, a.add(1), code.right.right))),
+    }
+}
+
+// Code at an address is code wherever the same permissions, memory and
+// address are spelled differently: the state after a step that kept them.
+theorem x86_code_moved<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, bytes: List<BitVec(8)>, {perms, perms_now: D}, {mem, mem_now: C}, {a, a_now: BitVec(64)},
+    perms_same: perms_now = perms, mem_same: mem_now = mem, a_same: a_now = a,
+    code: X86CodeAt(ops, perms, mem, bytes, a)): X86CodeAt(ops, perms_now, mem_now, bytes, a_now)
+{
+    j(sym(a_same), λ x _ => X86CodeAt(ops, perms_now, mem_now, bytes, x),
+        j(sym(mem_same), λ m _ => X86CodeAt(ops, perms_now, m, bytes, a),
+            j(sym(perms_same), λ p _ => X86CodeAt(ops, p, mem, bytes, a), code)))
+}
+
+// Code of two parts is the first part, and the second where the first ends.
+theorem x86_code_split<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, perms: D, mem: C, first, second: List<BitVec(8)>):
+    (a: BitVec(64)) → X86CodeAt(ops, perms, mem, first.append(second), a) →
+    X86CodeAt(ops, perms, mem, first, a) ∧ X86CodeAt(ops, perms, mem, second, x86_addr_after(a, first.len()))
+{
+    match first {
+        Nil => λ a code => ⟨known, code⟩,
+        Cons(_, rest) => λ a code => {
+            let parts = x86_code_split(ops, perms, mem, rest, second, a.add(1), code.right.right);
+            ⟨⟨code.left, ⟨code.right.left, parts.left⟩⟩, parts.right⟩
+        },
+    }
+}
+
+// The fetch's `k` bytes on is the address plus `k`, as RIP is advanced.
+theorem x86_addr_after_add(k: Nat): (a: BitVec(64)) → x86_addr_after(a, k) = a.add(BitVec::ofNat(k)) {
+    match k {
+        Zero => λ a => sym(BitVec::add_zero(64, a)),
+        Succ(n, ih) => λ a =>
+            trans(ih(a.add(1)), trans(BitVec::add_assoc(64, a, 1, BitVec::ofNat(n)),
+                cong_fn(λ (w: BitVec(64)) => a.add(w),
+                    trans(BitVec::ofNat_add(64, 1, n), cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), Nat::add_comm(1, n)))))),
+    }
+}
+
+// An instruction's bytes at RIP, decoding to `i` whatever follows them: the
+// step is the executor on `i`. `spare` is how far short of the fetch's
+// fifteen bytes the instruction is (`fits` is `refl` for a given encoding);
+// `decodes` is one `refl` per encoding form, over the unknown rest of the
+// code stream. (No bytes decode to nothing, so `bytes` is not empty.)
+theorem x86_code_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>,
+    bytes: List<BitVec(8)>, i: SqX86Instr, len: Nat, spare: Nat,
+    code: X86CodeAt(ops, s.perms, s.mem, bytes, s.rip),
+    fits: spare + bytes.len() = 15,
+    decodes: (behind: List<BitVec(8)>) → sq_decode(bytes.append(behind)) = SqDecodedC(i, len)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, i, len, s)
+{
+    (match bytes as λ bs => X86CodeAt(ops, s.perms, s.mem, bs, s.rip) → spare + bs.len() = 15 →
+            ((behind: List<BitVec(8)>) → sq_decode(bs.append(behind)) = SqDecodedC(i, len)) →
+            sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, i, len, s) {
+        Nil => λ _ _ none => absurd(none(Nil)),
+        Cons(byte, rest) => λ code fits decodes => {
+            let stop = x86_addr_after(s.rip, Succ(rest.len()));
+            let more = sq_fetchable(ops, spare, s, stop);
+            let count: (sq_fetchable(ops, 15, s, s.rip) = Succ(more + rest.len())) =
+                trans(cong_fn(λ (k: Nat) => sq_fetchable(ops, k, s, s.rip), sym(fits)), x86_code_fetchable(ops, s, spare, Cons(byte, rest), s.rip, code));
+            let decoded: (sq_decode(sq_read_bytes(ops, Succ(more + rest.len()), s, s.rip)) = SqDecodedC(i, len)) =
+                trans(cong_fn(λ (l: List<BitVec(8)>) => sq_decode(l), x86_code_read(ops, s, more, Cons(byte, rest), s.rip, code)),
+                    decodes(sq_read_bytes(ops, more, s, stop)));
+            x86_step_decoded(ops, cpu, u, s, i, len, more + rest.len(), count, decoded)
+        },
+    })(code, fits, decodes)
+}

@@ -1,0 +1,23 @@
+// What a proof may assume of the register store of the generated x86-64
+// model (issues/isa-model-platform-assumption.md).
+//
+// The model reads and writes registers through a storage record and says
+// nothing of how they are kept. A proof about register contents needs a
+// read after a write, and no more: these two laws. The model's functional
+// store has them by computation; any other store a compiler proof is
+// instantiated at has to supply them.
+import bitvec;
+import list;
+import x86isa;
+
+record X86RegLaws<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) {
+    same: (regs: B) → (r: BitVec(4)) → (v: BitVec(64)) → ((ops.get_reg)((((ops.put_reg)(r))(v))(regs)))(r) = v,
+    other: (regs: B) → (r, q: BitVec(4)) → (v: BitVec(64)) → q.eq_bit(r) = False →
+        ((ops.get_reg)((((ops.put_reg)(r))(v))(regs)))(q) = ((ops.get_reg)(regs))(q),
+}
+
+theorem x86_functional_reg_laws(): X86RegLaws<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>(sq_functional_storage) {
+    X86RegLaws(
+        λ regs r v => cong_fn(λ (b: Bool) => (if b { v } else { regs(r) }: BitVec(64)), BitVec::eq_bit_self(4, r)),
+        λ regs r q v differs => cong_fn(λ (b: Bool) => (if b { v } else { regs(q) }: BitVec(64)), differs))
+}

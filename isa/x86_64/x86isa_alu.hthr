@@ -1,0 +1,104 @@
+// The 64-bit register-register ADD of the generated x86-64 model, as a rule
+// a compiler proof reads (issues/isa-model-platform-assumption.md).
+//
+// The model computes every operand size on 64-bit words under
+// `sq_size_mask(sz)`. At 64 bits the mask is all ones, so the executor's
+// equation (x86isa_exec) says `((a & m) + (b & m)) & m` where the
+// instruction computes `a + b`. The rule here is that equation with the
+// masks gone, the flags named, and the state after written once.
+import bool;
+import bitvec;
+import list;
+import x86isa;
+import x86isa_step;
+import x86isa_encode;
+import x86isa_regs;
+import x86isa_run;
+
+// At 64 bits the size mask does nothing.
+theorem x86_mask64(x: BitVec(64)): x.band(sq_size_mask(SqS64)) = x { BitVec::band_all_ones_r(64, x) }
+
+// The flags of a 64-bit ADD of `a` and `b` with result `r`: carry, parity of
+// the low byte, auxiliary carry, zero, sign, overflow. All six are defined,
+// and none reads the oracle.
+fn x86_add64_flags(a, b, r: BitVec(64)) → SqEflags {
+    SqEflags(r.unsigned_lt_bit(a), sq_even_parity(r), a.bxor(b.bxor(r)).bit_at(4), r.eq_bit(0), r.bit_at(63),
+        a.bit_at(63).same(b.bit_at(63)) && !(r.bit_at(63).same(a.bit_at(63))))
+}
+
+// The state after `add d, r` of length `len`: flags, then the destination,
+// then RIP, in the model's order. Memory, permissions and every other
+// register field are `s`'s by computation.
+fn x86_add_rr64_after<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d, r: BitVec(4), s: SqX86Machine<A, B, C, D, E>) → SqX86Machine<A, B, C, D, E> {
+    let a = sq_read_reg(ops, s, d);
+    let b = sq_read_reg(ops, s, r);
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = x86_add64_flags(a, b, a.add(b)) });
+    let t = sq_write_reg(ops, d, a.add(b), flagged);
+    (t with { rip = t.rip.add(BitVec::ofNat(len)) })
+}
+
+// The executor's arm after its two operand reads, and after its result.
+fn x86_add_rr64_operands<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, u: SqEflags, len: Nat, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, x, y: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let p = sq_binop_result(u, s.flags.cf, SqS64, SqADD, x, y);
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = p.snd });
+    sq_next_rip(len, sq_write_operand(ops, SqS64, flagged, len, SqRmReg(d), p.fst))
+}
+fn x86_add_rr64_result<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, len: Nat, d: BitVec(4), s: SqX86Machine<A, B, C, D, E>, a, b, v: BitVec(64)) → SqX86Result<SqX86Machine<A, B, C, D, E>> {
+    let flagged: SqX86Machine<A, B, C, D, E> = (s with { flags = x86_add64_flags(a, b, v) });
+    let t = sq_write_reg(ops, d, v, flagged);
+    SqNext((t with { rip = t.rip.add(BitVec::ofNat(len)) }))
+}
+
+// The rule: for every oracle and processor record, `add d, r` does not
+// fault and leaves `x86_add_rr64_after`.
+theorem x86_exec_add_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, len: Nat, s: SqX86Machine<A, B, C, D, E>, d, r: BitVec(4)):
+    sq_execute_with(ops, cpu, u, SqBinopC(SqADD, SqS64, SqRmReg(d), SqRmReg(r)), len, s) = SqNext(x86_add_rr64_after(ops, len, d, r, s))
+{
+    let a = sq_read_reg(ops, s, d);
+    let b = sq_read_reg(ops, s, r);
+    trans(cong_fn(λ (x: BitVec(64)) => x86_add_rr64_operands(ops, u, len, d, s, x, b.band(sq_size_mask(SqS64))), x86_mask64(a)),
+        trans(cong_fn(λ (y: BitVec(64)) => x86_add_rr64_operands(ops, u, len, d, s, a, y), x86_mask64(b)),
+            cong_fn(λ (v: BitVec(64)) => x86_add_rr64_result(ops, len, d, s, a, b, v), x86_mask64(a.add(b)))))
+}
+
+// Any of the nine operations, encoded at RIP: the step is the executor on it.
+theorem x86_binop_rr64_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, op: SqBinop, d, r: BitVec(4),
+    code: X86CodeAt(ops, s.perms, s.mem, x86_encode_binop_rr64(op, d, r), s.rip)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(r)), 3, s)
+{
+    x86_code_step(ops, cpu, u, s, x86_encode_binop_rr64(op, d, r), SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(r)), 3, 12, code, refl,
+        λ behind => x86_binop_rr64_decodes(op, d, r, behind))
+}
+
+// `add d, r` at RIP is one step of the model to `x86_add_rr64_after`.
+theorem x86_add_rr64_step<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<A, B, C, D, E>, d, r: BitVec(4),
+    code: X86CodeAt(ops, s.perms, s.mem, x86_encode_binop_rr64(SqADD, d, r), s.rip)):
+    sq_step_with(ops, cpu, u, s) = SqNext(x86_add_rr64_after(ops, 3, d, r, s))
+{
+    trans(x86_binop_rr64_step(ops, cpu, u, s, SqADD, d, r, code), x86_exec_add_rr64(ops, cpu, u, 3, s, d, r))
+}
+
+// `add d, r` as an instruction of a straight block (x86isa_run).
+fn x86_add_rr64<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)) → X86Item<A, B, C, D, E> {
+    X86Item(SqBinopC(SqADD, SqS64, SqRmReg(d), SqRmReg(r)), x86_encode_binop_rr64(SqADD, d, r), λ cpu u s => x86_add_rr64_after(ops, 3, d, r, s))
+}
+
+theorem x86_add_rr64_straight<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, d, r: BitVec(4)): X86Straight<A, B, C, D, E>(ops, x86_add_rr64(ops, d, r)) {
+    X86Straight(12, refl, λ behind => x86_binop_rr64_decodes(SqADD, d, r, behind), λ cpu u s => x86_exec_add_rr64(ops, cpu, u, 3, s, d, r),
+        λ cpu u s => refl, λ cpu u s => refl, λ cpu u s => refl)
+}
+
+// Reading the registers back, over any register store with the two laws:
+// the destination holds the sum, every other register what it held.
+theorem x86_add_rr64_dest<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), len: Nat, d, r: BitVec(4), s: SqX86Machine<A, B, C, D, E>):
+    sq_read_reg(ops, x86_add_rr64_after(ops, len, d, r, s), d) = sq_read_reg(ops, s, d).add(sq_read_reg(ops, s, r))
+{
+    laws.same(s.regs, d, sq_read_reg(ops, s, d).add(sq_read_reg(ops, s, r)))
+}
+
+theorem x86_add_rr64_other<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), len: Nat, d, r, q: BitVec(4), s: SqX86Machine<A, B, C, D, E>,
+    differs: q.eq_bit(d) = False):
+    sq_read_reg(ops, x86_add_rr64_after(ops, len, d, r, s), q) = sq_read_reg(ops, s, q)
+{
+    laws.other(s.regs, d, q, sq_read_reg(ops, s, d).add(sq_read_reg(ops, s, r)), differs)
+}

@@ -1,0 +1,58 @@
+// Probes of the x86-64 platform layer (x86isa_step, x86isa_encode,
+// x86isa_alu, x86isa_run): the encoder against bytes an assembler gives,
+// and a client's view of a two-instruction block.
+import logic;
+import bitvec;
+import list;
+import x86isa;
+import x86isa_step;
+import x86isa_encode;
+import x86isa_regs;
+import x86isa_run;
+import x86isa_alu;
+
+// The encoder's bytes are GNU as's: `add %rbx,%rax`, `sub %r9,%r12`,
+// `cmp %r15,%rsp`, `test %rdi,%r8`.
+theorem encodes_add_rax_rbx(): x86_encode_binop_rr64(SqADD, 0, 3) = [0x48, 0x01, 0xD8] { refl }
+theorem encodes_sub_r12_r9(): x86_encode_binop_rr64(SqSUB, 12, 9) = [0x4D, 0x29, 0xCC] { refl }
+theorem encodes_cmp_rsp_r15(): x86_encode_binop_rr64(SqCMP, 4, 15) = [0x4C, 0x39, 0xFC] { refl }
+theorem encodes_test_r8_rdi(): x86_encode_binop_rr64(SqTEST, 8, 7) = [0x49, 0x85, 0xF8] { refl }
+
+fn two_adds<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
+    [x86_add_rr64(ops, 0, 3), x86_add_rr64(ops, 0, 1)]
+}
+
+// `add rax, rbx; add rax, rcx` at RIP, on any storage whose registers obey
+// the two laws, for every processor record and every oracle stream: two
+// steps, no fault, RAX holds the three-way sum, RIP is six bytes on, and
+// the code is still there.
+theorem two_adds_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat,
+    s: SqX86Machine<A, B, C, D, E>,
+    code: X86CodeAt(ops, s.perms, s.mem, x86_block_bytes(two_adds(ops)), s.rip)):
+    Exists<SqX86Machine<A, B, C, D, E>>(λ t =>
+        x86_run(ops, cpu, u, k, 2, s) = SqNext(t) ∧
+        (sq_read_reg(ops, t, 0) = sq_read_reg(ops, s, 0).add(sq_read_reg(ops, s, 3)).add(sq_read_reg(ops, s, 1)) ∧
+        (t.rip = s.rip.add(6) ∧
+         X86CodeAt(ops, t.perms, t.mem, x86_block_bytes(two_adds(ops)), s.rip))))
+{
+    let block = two_adds(ops);
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_rr64_straight(ops, 0, 1), known⟩⟩, code);
+    let first = x86_add_rr64_after(ops, 3, 0, 3, s);
+    Exists(x86_block_after(cpu, u, block, k, s),
+        ⟨ran.left,
+         ⟨trans(x86_add_rr64_dest(ops, laws, 3, 0, 1, first),
+            trans(cong_fn(λ (x: BitVec(64)) => x.add(sq_read_reg(ops, first, 1)), x86_add_rr64_dest(ops, laws, 3, 0, 3, s)),
+                cong_fn(λ (y: BitVec(64)) => sq_read_reg(ops, s, 0).add(sq_read_reg(ops, s, 3)).add(y), x86_add_rr64_other(ops, laws, 3, 0, 3, 1, s, refl)))),
+          ⟨ran.right.left, code⟩⟩⟩)
+}
+
+// The same on the model's own functional storage, as the model's `sq_run`.
+theorem two_adds_sq_run(cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat,
+    s: SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>,
+    code: X86CodeAt(sq_functional_storage, s.perms, s.mem, [0x48, 0x01, 0xD8, 0x48, 0x01, 0xC8], s.rip)):
+    Exists<SqX86Machine<(BitVec(3) → BitVec(80)), (BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>(λ t =>
+        sq_run(cpu, u, k, 2, s) = SqNext(t) ∧ (t.regs)(0) = ((s.regs)(0)).add((s.regs)(3)).add((s.regs)(1)))
+{
+    let ran = two_adds_run(sq_functional_storage, x86_functional_reg_laws(), cpu, u, k, s, code);
+    Exists(ran.witness, ⟨trans(x86_run_functional(cpu, u, 2, k, s), ran.proof.left), ran.proof.right.left⟩)
+}
