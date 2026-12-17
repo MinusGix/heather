@@ -125,10 +125,18 @@ verify_cert() {
     ulimit -v 12582912
     ulimit -s 131072
     echo "Replaying $(grep -c '^d ' "$cert_k0") declarations ($mod) with Rust and Lean" >&2
+    # The Lean replay makes one call of `checkEnvFast`, the function
+    # `checkEnvFast_sound` is about. K0_LEAN_POOL=1 uses k0_lean's worker pool
+    # instead: faster and with progress, but the pool is IO code outside that
+    # theorem, so a run made that way is evidence and not an instance of it.
+    lean_mode=()
+    if [[ "${K0_LEAN_POOL:-0}" == 1 ]]; then
+      lean_mode=(--lean-parallel --lean-jobs "$LEAN_JOBS" --lean-progress --lean-print-slow 10)
+    fi
     scripts/k0-crosscheck --max-level 3 --rust-fuel 30000000 --rust-subst-limit 64000000 \
       --rust-parallel --rust-jobs "$RUST_JOBS" --rust-progress --rust-print-slow 10 \
       --rust-print-roots 5 \
-      --lean-parallel --lean-jobs "$LEAN_JOBS" --lean-progress --lean-print-slow 10 \
+      "${lean_mode[@]}" \
       --lean-fuel 30000000 "$cert_k0"
   )
 }

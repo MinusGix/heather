@@ -82,6 +82,13 @@ the exported cone.
 | The nine K0.5 roots of `scripts/k0-5-verify` | Rust and Lean, by that script | 2026-12-15, 9,466 declarations, before this page's corrections. Not re-run since: the export needs about 36 GiB. |
 | `bytes_level` and `owned_optimized` end-to-end roots, six compiled programs | `scripts/k0-owned-optimized-verify`, `scripts/k0-owned-concrete-verify` | 2026-12-15, as recorded in [`trust-and-bootstrap-status.md`](trust-and-bootstrap-status.md). Not re-run in the audit. |
 
+The Lean halves recorded on 2026-12-15 ran through `k0_lean --parallel`, the
+worker pool that claim 1 does not cover. The replay scripts now make one call
+of `checkEnvFast` by default and print which path ran (`lean path:
+checkEnvFast`); `K0_LEAN_POOL=1` selects the pool. The two smaller certificates
+re-run since (`nat`, 634 declarations; `list`, 942) pass on the proved path.
+The large replays have not been timed on it.
+
 Nothing in a lane runs the Lean half of these replays yet
 ([`issues/k0-replay-automation-and-pins.md`](../../issues/k0-replay-automation-and-pins.md)).
 Programs that use `IWf`, `M`, universe polymorphism or the modal fragment

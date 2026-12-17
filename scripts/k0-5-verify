@@ -43,7 +43,15 @@ ulimit -s 131072
 # decoded DAG and memoizes WHNF/inference/conversion. Budget exhaustion is a
 # strict failure.
 echo "Replaying $(grep -c '^d ' "$cert") declarations with Rust and Lean" >&2
+# The Lean replay makes one call of `checkEnvFast`, the function
+# `checkEnvFast_sound` is about. K0_LEAN_POOL=1 uses k0_lean's worker pool
+# instead: faster and with progress, but the pool is IO code outside that
+# theorem, so a run made that way is evidence and not an instance of it.
+lean_mode=()
+if [[ "${K0_LEAN_POOL:-0}" == 1 ]]; then
+  lean_mode=(--lean-parallel --lean-jobs "${LEAN_NUM_THREADS}" --lean-progress --lean-print-slow 15)
+fi
 scripts/k0-crosscheck --max-level 3 --rust-parallel --rust-jobs 4 \
   --rust-fuel 10000000 --rust-subst-limit 128000000 \
-  --lean-parallel --lean-jobs "${LEAN_NUM_THREADS}" --lean-progress --lean-print-slow 15 \
+  "${lean_mode[@]}" \
   --lean-fuel 30000000 "$cert"

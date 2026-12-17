@@ -9,6 +9,12 @@
 # Exits 0 iff every certificate passes BOTH checkers with identical verified
 # declaration lists (`diff = 0`). Both checkers fail unless every declaration
 # is verified, so a declaration that ran out of fuel fails the cross-check.
+#
+# Each PASS line names the Lean path that ran. Without `--lean-parallel`,
+# `--lean-progress` or `--lean-print-slow`, k0_lean makes one call of
+# `checkEnvFast`, the function `checkEnvFast_sound` is about. With any of
+# them it runs IO code around the proved per-declaration function, which no
+# theorem covers: quicker to watch, weaker to cite.
 
 set -euo pipefail
 
@@ -133,6 +139,16 @@ fi
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
+lean_path="checkEnvFast"
+for flag in "${LEAN_FLAGS[@]}"; do
+  case "$flag" in
+    --legacy) lean_path="checkEnv (legacy)"; break ;;
+    --parallel) lean_path="worker pool, outside checkEnvFast_sound" ;;
+    --progress | --print-slow)
+      [[ "$lean_path" == checkEnvFast ]] && lean_path="serial loop with progress, outside checkEnvFast_sound" ;;
+  esac
+done
+
 FAILURES=0
 for cert in "${FILES[@]}"; do
   base="$(basename "$cert")"
@@ -153,7 +169,7 @@ for cert in "${FILES[@]}"; do
   diff_lines="$({ diff -u "$rust_ok" "$lean_ok" || true; } | wc -l)"
 
   if [[ $rust_rc -eq 0 && $lean_rc -eq 0 && $diff_lines -eq 0 ]]; then
-    echo "PASS  $cert  (rust=$rust_count lean=$lean_count diff=0)"
+    echo "PASS  $cert  (rust=$rust_count lean=$lean_count diff=0; lean path: $lean_path)"
   else
     echo "FAIL  $cert  (rust_rc=$rust_rc rust=$rust_count lean_rc=$lean_rc lean=$lean_count diff=$diff_lines)" >&2
     diff -u "$rust_ok" "$lean_ok" | head -n 20 >&2 || true
