@@ -699,6 +699,14 @@ independent Lean kernels read. `scripts/export-recheck --ndjson` gave:
 | slice and sweep, Lean 4.35 source text | 66 declarations, 7 module files | all accepted |
 | NDJSON | `Exported` 4.5k records (0.25 MB), `Sweep` 68k (3.7 MB), `KernelModel` 391k (22.5 MB) | written; no axiom, quotient or opaque constant in any |
 | nanoda 0.4.33 on the NDJSON, no axiom permitted | 167, 1048 and 5298 (with the prelude and the used part of `Init`) | all accepted; a copy of `Exported` with one numeral changed is refused |
+| Rocq4All `2daecf4`, proved checker (`checker.exe --lean`) | slice and sweep | both accepted and reported inside its proved round trip (`lean_admissible`); `--explain` read-back agrees; the corrupted slice rejected. The kernel model got no verdict: an hour of CPU did not finish translating it |
+| Rocq4All `2daecf4`, fast executable (`fast_checker.exe --lean --template-first`, native worker unproved) | slice, sweep, kernel model | all accepted (the kernel model in about a minute); the corrupted slice rejected |
+
+The Rocq4All binaries were built in the session with most of Rocq4All's
+proofs skipped, so those two rows are verdicts of its program, not a
+re-check of its theorems; the survey's §4.2–§4.4 have the build, the
+commands and what a verdict is worth. `ROCQ4ALL`, `ROCQ4ALL_FAST` and
+`NANODA` name the binaries to the script.
 
 The reader also names binders now (`x<n>`, by how deeply binders nest in
 the body) instead of calling each one `x`, so that a statement printed from

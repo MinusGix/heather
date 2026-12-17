@@ -34,6 +34,11 @@
 #   COQC=/path/to/coqc  (default: `coqc` on PATH)
 #   ROCQ4ALL=/path/to/checker.exe  (with --ndjson; default: none)
 #   ROCQ4ALL_FLAGS (default `--lean`), ROCQ4ALL_VM (KiB), ROCQ4ALL_CPU (seconds)
+#   ROCQ4ALL_FILES (default `Exported Sweep`): the files the proved checker
+#            is given. It does not get through KernelModel in an hour.
+#   ROCQ4ALL_FAST=/path/to/fast_checker.exe  (with --ndjson; default: none)
+#            Rocq4All's fast executable, whose native worker is unproved;
+#            given every file, with `--lean --template-first`.
 #   NANODA=/path/to/nanoda_bin  (with --ndjson; default: none)
 #   NANODA_PRINT="Heather.nat.Nat.add_comm …"  statements for nanoda to print
 # A missing checker is reported and skipped, not an error.
@@ -58,6 +63,29 @@ lean_vm=16777216
 rocq4all_vm="${ROCQ4ALL_VM:-12582912}"
 rocq4all_cpu="${ROCQ4ALL_CPU:-3600}"
 rocq4all_flags="${ROCQ4ALL_FLAGS:---lean}"
+# The proved checker's translation of KernelModel (391k records) was still
+# running at the CPU rail; the fast executable does all three in a minute.
+rocq4all_files="${ROCQ4ALL_FILES:-Exported Sweep}"
+
+# rocq4all LABEL BINARY FILE FLAGS…: one run under Rocq4All's rails, and the
+# verdict its exit status names. The extracted checker recurses deeply (its
+# own build lifts the stack limit too) and keeps the whole environment in
+# memory. On a Lean export the proved checker also says whether the file
+# meets the side condition of its proved round trip (`lean_admissible`).
+rocq4all() {
+  local label="$1" bin="$2" f="$3" code; shift 3
+  (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
+   ulimit -v "$rocq4all_vm" -t "$rocq4all_cpu" -c 0
+   "$bin" "$@" "$f.ndjson") >"$label-$f.log" 2>&1
+  code=$?
+  case $code in
+    0) echo "$label, $f: ACCEPT$(grep -m1 'admissible' "$label-$f.log" | sed 's/^/ (/; s/$/)/')" ;;
+    1) echo "$label, $f: REJECT; see $out/$label-$f.log" ;;
+    2) echo "$label, $f: DECLINED or PARSE ERROR; see $out/$label-$f.log" ;;
+    *) echo "$label, $f: no verdict (stopped at a rail or crashed, status $code); see $out/$label-$f.log" ;;
+  esac
+  return $code
+}
 out="${1:-$root/target/export-recheck}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
@@ -146,19 +174,12 @@ if [ -n "$lean" ]; then
           echo "ndjson, $f: FAILED; see $out/ndjson-$f.log"; status=1
           continue
         fi
-        if [ -n "${ROCQ4ALL:-}" ]; then
-          # The extracted checker recurses deeply (its own build lifts the
-          # stack limit too) and keeps the whole environment in memory.
-          (ulimit -s unlimited 2>/dev/null || ulimit -s "$(ulimit -Hs)"
-           ulimit -v "$rocq4all_vm" -t "$rocq4all_cpu" -c 0
-           # shellcheck disable=SC2086
-           "$ROCQ4ALL" $rocq4all_flags "$f.ndjson") >"rocq4all-$f.log" 2>&1
-          case $? in
-            0) echo "rocq4all, $f: ACCEPT" ;;
-            1) echo "rocq4all, $f: REJECT; see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
-            2) echo "rocq4all, $f: DECLINED or PARSE ERROR; see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
-            *) echo "rocq4all, $f: no verdict (stopped at a rail or crashed); see $out/rocq4all-$f.log"; [ "$f" = Wide ] || status=1 ;;
-          esac
+        if [ -n "${ROCQ4ALL:-}" ] && printf ' %s ' $rocq4all_files | grep -q " $f "; then
+          # shellcheck disable=SC2086
+          rocq4all rocq4all "$ROCQ4ALL" "$f" $rocq4all_flags || [ "$f" = Wide ] || status=1
+        fi
+        if [ -n "${ROCQ4ALL_FAST:-}" ]; then
+          rocq4all rocq4all-fast "$ROCQ4ALL_FAST" "$f" --lean --template-first || [ "$f" = Wide ] || status=1
         fi
         if [ -n "${NANODA:-}" ]; then
           # nanoda takes a configuration file. No axiom is permitted (the
