@@ -3,7 +3,8 @@
 //! Usage:
 //!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--lenient]
 //!            [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N]
-//!            [--print-roots N] [--verdicts] [--emit-bin <file.k0b>] <file.k0>
+//!            [--print-roots N] [--print-statement NAME]... [--verdicts]
+//!            [--emit-bin <file.k0b>] <file.k0>
 //!
 //! Exit status 0 means every declaration in the file was verified: none
 //! rejected, none skipped for fuel or for a skipped dependency, and none
@@ -20,6 +21,12 @@
 //! the two checkers can be compared declaration by declaration.
 //! `--print-roots N` is a preview: it prints the last `N` declarations with
 //! their types cut to a bounded depth and width, not the full statements.
+//! `--print-statement NAME` prints the whole type of the declaration `NAME`
+//! as the certificate states it, with its verdict. The exporter that wrote
+//! the certificate is not verified, so this is how a reader confirms that
+//! the statement the checker accepted is the one they meant. Shared subterms
+//! are written out wherever they occur; output past 16 MiB is cut, and the
+//! line says so.
 
 #![forbid(unsafe_code)]
 
@@ -45,6 +52,7 @@ fn main() {
     let mut print_verified = false;
     let mut print_slow: Option<usize> = None;
     let mut print_roots: Option<usize> = None;
+    let mut print_statements: Vec<String> = Vec::new();
     let mut verdicts = false;
     let mut emit_bin: Option<String> = None;
     let mut path: Option<String> = None;
@@ -83,6 +91,9 @@ fn main() {
                 let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-slow"));
                 print_slow = Some(n);
             }
+            "--print-statement" => {
+                print_statements.push(args.next().unwrap_or_else(|| die("expected a declaration name after --print-statement")));
+            }
             "--print-roots" => {
                 let v = args.next().unwrap_or_else(|| die("expected count after --print-roots"));
                 let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-roots"));
@@ -95,7 +106,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--lenient] [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N] [--print-roots N] [--verdicts] [--emit-bin <file.k0b>] <file.k0>\n\nexit 0: every declaration verified (with --allow-axioms, bodyless ones are admitted);\nexit 1: a declaration was rejected or skipped; exit 2: unreadable input.\n--lenient: only a rejection fails the run."
+                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--lenient] [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N] [--print-roots N] [--print-statement NAME]... [--verdicts] [--emit-bin <file.k0b>] <file.k0>\n\nexit 0: every declaration verified (with --allow-axioms, bodyless ones are admitted);\nexit 1: a declaration was rejected or skipped; exit 2: unreadable input.\n--lenient: only a rejection fails the run."
                 );
                 return;
             }
@@ -115,6 +126,15 @@ fn main() {
     if prog.decls.is_empty() {
         die(&format!("`{path}` declares nothing; an empty certificate verifies nothing"));
     }
+    let statement_ids: Vec<usize> = print_statements
+        .iter()
+        .map(|name| {
+            prog.decls
+                .iter()
+                .position(|d| d.name == *name)
+                .unwrap_or_else(|| die(&format!("`{path}` has no declaration named `{name}`")))
+        })
+        .collect();
 
     if let Some(bin_path) = emit_bin {
         let decls = prog.materialize();
@@ -163,6 +183,13 @@ fn main() {
             let ty_str = prog.format_decl_type(i, 12, 240);
             println!("root\t{i}\t{status_tag}\t{}\t: {ty_str}", prog.decls[i].name);
         }
+    }
+    for &i in &statement_ids {
+        const STATEMENT_CAP: usize = 16 << 20;
+        let ty = prog.format_decl_type(i, usize::MAX, STATEMENT_CAP);
+        let cut = if ty.len() >= STATEMENT_CAP { "\tcut at 16 MiB" } else { "" };
+        println!("statement\t{i}\t{}\t{}{cut}", status_class(&report.statuses[i]), prog.decls[i].name);
+        println!("{ty}");
     }
     for (i, st) in report.statuses.iter().enumerate() {
         match st {

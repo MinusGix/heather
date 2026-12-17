@@ -1,11 +1,11 @@
 ---
 title: k0_check and k0_lean are lenient: opt-in strict mode, empty certificates, duplicate names, trailing tokens
-status: open
+status: closed
 labels: [kernel,k0]
 area: kernel
 milestone: [none]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 Found by the 2026-12-16 trust audit (`docs/kernel/trust-audit-2026-12.md`, finding 7).
@@ -38,3 +38,11 @@ The same leniencies are in `k0_lean` (`Main.lean`, `Wire.lean`,
   numbers are decode errors in both checkers.
 - The index arithmetic is checked.
 - A root's statement can be printed in full.
+
+## Log
+
+- 2026-12-17: All four items are done. `k0_check --print-statement NAME` prints the whole
+  type a certificate gives a declaration, with its verdict
+  (`a_statement_can_be_printed_in_full` in `tests/conformance.rs`); the other
+  three landed in 353457e, and the Lean side in 65ff860. The header rule was
+  tightened afterwards to the exact bytes `k0 1` (c8f15c8). Closing.

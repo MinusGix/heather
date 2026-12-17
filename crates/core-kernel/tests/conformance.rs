@@ -252,6 +252,31 @@ fn succ_tower(depth: u32) -> String {
     text
 }
 
+/// `--print-statement` writes the whole type the certificate gives a
+/// declaration: what a reader compares with the theorem they meant, since
+/// the exporter that wrote the certificate is not verified.
+#[test]
+fn a_statement_can_be_printed_in_full() {
+    let file = corpus().join("base/nat_add_comm.k0");
+    let out = Command::new(K0_CHECK)
+        .args(["--print-statement", "nat::Nat::add_comm"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut lines = stdout.lines();
+    assert_eq!(lines.next(), Some("statement\t6\tverified\tnat::Nat::add_comm"));
+    assert_eq!(
+        lines.next(),
+        Some("(Pi Nat -> (Pi Nat -> (((nat::Nat::add #1) #0) = ((nat::Nat::add #0) #1))))")
+    );
+
+    let out = Command::new(K0_CHECK).args(["--print-statement", "nat::Nat::no_such"]).arg(&file).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("has no declaration named `nat::Nat::no_such`"));
+}
+
 #[test]
 fn the_depth_limit_is_the_same_everywhere() {
     let lean = lean_bin();

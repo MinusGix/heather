@@ -6,9 +6,11 @@
 #      proved sound with no axioms beyond Lean's `propext`, `Quot.sound` and
 #      `Classical.choice`, which `Spec/AxiomGuard.lean` holds fixed)
 #
-# Exits 0 iff every certificate passes BOTH checkers with identical verified
-# declaration lists (`diff = 0`). Both checkers fail unless every declaration
-# is verified, so a declaration that ran out of fuel fails the cross-check.
+# Exits 0 iff every certificate passes BOTH checkers and they give every
+# declaration the same verdict (`diff = 0` over their `--verdicts` lines:
+# index, class, name). Both checkers fail unless every declaration is
+# verified, so a declaration that ran out of fuel fails the cross-check; on a
+# failure the differing verdicts are shown.
 #
 # Each PASS line names the Lean path that ran. Without `--lean-parallel`,
 # `--lean-progress` or `--lean-print-slow`, k0_lean makes one call of
@@ -26,7 +28,7 @@ RUST_FUEL=10000000
 RUST_FLAGS=()
 LEAN_FLAGS=()
 LEAN_FUEL=10000000
-EXTRA_FLAGS=(--print-verified)
+EXTRA_FLAGS=(--verdicts)
 FILES=()
 
 usage() {
@@ -162,10 +164,10 @@ for cert in "${FILES[@]}"; do
   lean_rc=0
   "$LEAN_BIN" "${LEAN_FLAGS[@]}" --fuel "$LEAN_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$lean_raw" || lean_rc=$?
 
-  grep '^ok	' "$rust_raw" >"$rust_ok" || true
-  grep '^ok	' "$lean_raw" >"$lean_ok" || true
-  rust_count="$(wc -l <"$rust_ok")"
-  lean_count="$(wc -l <"$lean_ok")"
+  grep '^verdict	' "$rust_raw" >"$rust_ok" || true
+  grep '^verdict	' "$lean_raw" >"$lean_ok" || true
+  rust_count="$(grep -c '	verified	' "$rust_ok" || true)"
+  lean_count="$(grep -c '	verified	' "$lean_ok" || true)"
   diff_lines="$({ diff -u "$rust_ok" "$lean_ok" || true; } | wc -l)"
 
   if [[ $rust_rc -eq 0 && $lean_rc -eq 0 && $diff_lines -eq 0 ]]; then

@@ -1,11 +1,11 @@
 ---
 title: Differential and negative testing for the K0 checkers
-status: open
+status: closed
 labels: [kernel,k0,testing]
 area: kernel
 milestone: [none]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 Found by the 2026-12-16 trust audit (`docs/kernel/trust-audit-2026-12.md`, finding 8).
@@ -34,3 +34,11 @@ Agreement on what is rejected is never tested.
   declaration's verdict class.
 - `k0-crosscheck` compares verdict classes for every declaration, not the
   accepted list.
+
+## Log
+
+- 2026-12-17: Done. The corpus and the mutation harness landed in 2a77263 (60 files now,
+  7,189 mutants, Rust and Lean agree on every one), and `scripts/k0-crosscheck`
+  compares the two checkers' `--verdicts` lines, one per declaration, instead of
+  the lists of accepted names. The K0.5 executable runs on the same corpus
+  (`crates/cli/tests/k0_5_elf.rs`). Closing.
