@@ -1173,7 +1173,7 @@ impl ResidentState {
                                 &plan, loan.as_mut(),
                             );
                             let failed_decl = match (&result, &loan, plan.ordered_targets.as_slice()) {
-                                (heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error },
+                                (heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. },
                                  Some(checkpoint), [ord]) if plan.ordered_indices[*ord] == *fail_pos =>
                                     error.span().and_then(|span| checkpoint.local_error_declaration(
                                         *ord, &cyclic.graph.modules[*fail_pos].src, span.start,
@@ -1231,6 +1231,7 @@ impl ResidentState {
                                     heather_cli::semantic::DemandCheckOutcome::Err {
                                         fail_pos,
                                         error,
+                                        ..
                                     } => {
                                         if target_indices.contains(&fail_pos) {
                                             let m = &cyclic.graph.modules[fail_pos];
@@ -1857,7 +1858,7 @@ impl ResidentState {
                             }
                             (modules_replayed, replayed_items, deferred_tactic_modules)
                         }
-                        heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                        heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                             let m = &modules[fail_pos];
                             if target_indices.contains(&fail_pos) {
                                 emit_target(m, vec![error], Vec::new());
@@ -1971,7 +1972,7 @@ impl ResidentState {
                         }
                         replayed_items
                     }
-                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                         let m = &modules[fail_pos];
                         let is_target = target_indices.contains(&fail_pos);
                         let shown = display_path_in(&m.path, &root_path, path);

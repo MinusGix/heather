@@ -1183,11 +1183,17 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 }
                                 (modules_replayed, replayed_items, deferred_tactic_modules)
                             }
-                            heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                            heather_cli::semantic::DemandCheckOutcome::Err {
+                                fail_pos, error, isolated_proof_edit,
+                            } => {
                                 // Demand replay only returns its first error. Rebuild the
                                 // dependency prefix for a singleton target so the normal
                                 // recovering checker can report independent failures too.
-                                if target_indices.as_slice() == [fail_pos] && !is_acyclic[fail_pos]
+                                // A verified single proof edit already has a clean
+                                // surrounding module. Rechecking it would discard the
+                                // exact prefix and repeat work after the first error.
+                                if !isolated_proof_edit
+                                    && target_indices.as_slice() == [fail_pos] && !is_acyclic[fail_pos]
                                     && cyclic.sccs.iter().any(|scc| scc.as_slice() == [fail_pos])
                                 {
                                     // Only the upstream world may be replayed. A stale
@@ -1717,7 +1723,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         }
                         (modules_replayed, replayed_items, deferred_tactic_modules)
                     }
-                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                         let m = &modules[fail_pos];
                         if target_indices.contains(&fail_pos) {
                             emit_target(m, vec![error], Vec::new());
@@ -1827,7 +1833,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     }
                     replayed_items
                 }
-                heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                     let m = &modules[fail_pos];
                     let is_target = target_indices.contains(&fail_pos);
                     report.module(

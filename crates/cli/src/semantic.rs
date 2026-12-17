@@ -6871,6 +6871,8 @@ pub enum DemandCheckOutcome {
     Err {
         fail_pos: usize,
         error: ElabError,
+        /// Only one opaque theorem body changed since a verified clean check.
+        isolated_proof_edit: bool,
     },
 }
 
@@ -7100,7 +7102,7 @@ pub fn run_demand_replay(
         Err((fail_pos, error)) => {
             elab.take_omega_reports();
             elab.take_warnings();
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit: false }
         }
     }
 }
@@ -7207,7 +7209,7 @@ pub fn run_demand_only(
         Err((fail_pos, error)) => {
             elab.take_omega_reports();
             elab.take_warnings();
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit: false }
         }
     }
 }
@@ -7709,12 +7711,13 @@ pub fn run_resident_cyclic_demand_replay(
         if skip_target_records { &target_names } else { &[] },
         None,
     );
+    let mut isolated_proof_edit = false;
     // Prefixed declarations can inspect siblings. Preserve their original
     // prefix only for a verified change inside a single theorem body.
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
         if let Some(slot) = resident { provider.retain_prefix(slot, plan.prime_proofs); }
-        provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
+        isolated_proof_edit = provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
             );
@@ -7723,13 +7726,15 @@ pub fn run_resident_cyclic_demand_replay(
                 return Some((start, src.len() as isize - old.len() as isize));
             }
             single_proof_edit(old, src)
-        });
+        }).is_some();
         if let Some(result) =
             provider.recheck_opaque(elab, &all_specs, *ord, plan.exact_key, &plan.tactic_only_upstream)
         {
             let checked = match result {
                 Ok(checked) => checked,
-                Err(error) => return DemandCheckOutcome::Err { fail_pos: plan.ordered_indices[*ord], error },
+                Err(error) => return DemandCheckOutcome::Err {
+                    fail_pos: plan.ordered_indices[*ord], error, isolated_proof_edit,
+                },
             };
             for (_, key) in &plan.target_scc_keys {
                 let iface = heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(*key);
@@ -7773,7 +7778,7 @@ pub fn run_resident_cyclic_demand_replay(
             elab.take_omega_reports();
             elab.take_warnings();
             let fail_pos = plan.ordered_indices.get(fail_ord).copied().unwrap_or(0);
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit }
         }
     }
 }
@@ -7794,7 +7799,7 @@ pub fn demand_only_decls(
                     .map(move |n| (format!("{m}::{n}"), OnlyStatus::Ok.as_str()))
             })
             .collect(),
-        DemandCheckOutcome::Err { fail_pos, error } => {
+        DemandCheckOutcome::Err { fail_pos, error, .. } => {
             let fail_mod = modules.get(*fail_pos);
             let err_name = fail_mod.and_then(|m| {
                 let items: Vec<(heather_syntax::Span, String)> =
