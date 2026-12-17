@@ -1,0 +1,391 @@
+k0 1
+n sort 0
+n pi 0 0
+n nat
+n nat_lit 3763530525
+n seq 2 3 3
+n unit 0
+n sigma 4 5
+n var 1
+n sigma 7 5
+n sigma 4 8
+n sum 6 9
+n zero
+n succ 11
+n var 0
+n case 2 11 12 13
+n wf 0 10 14
+n lam 0 15
+n const 0
+n app 17 13
+n pi 18 0
+n pi 19 0
+n pi 0 20
+n nat_lit 2553476220
+n seq 2 22 22
+n var 3
+n sigma 24 5
+n sigma 4 25
+n sum 6 26
+n srefl 2 3
+n triv 0
+n pair 4 5 28 29
+n inl 6 26 30
+n supf 0 27 14 31 29
+n app 7 32
+n var 4
+n app 17 34
+n app 34 13
+n var 5
+n var 7
+n sigma 38 5
+n sigma 4 39
+n sum 6 40
+n var 6
+n var 2
+n pair 42 5 43 29
+n pair 4 39 28 44
+n inr 6 40 45
+n app 17 42
+n var 9
+n app 17 48
+n sigma 49 7
+n elim_nat 0 5 50 11
+n pair 47 51 7 29
+n supf 0 41 14 46 52
+n app 37 53
+n pi 36 54
+n pi 35 55
+n pi 24 56
+n sigma 57 5
+n sigma 33 58
+n sigma 23 59
+n lam 19 60
+n lam 0 61
+n const 1
+n app 63 7
+n app 64 13
+n app 17 43
+n app 43 13
+n pi 66 67
+n pi 65 68
+n pi 19 69
+n pi 0 70
+n app 24 13
+n elim_nat 0 5 50 14
+n empty 0
+n sum 5 13
+n case 2 11 12 7
+n elim_nat 0 74 75 76
+n var 8
+n var 12
+n app 17 79
+n sigma 80 7
+n elim_nat 0 5 81 13
+n elim_nat 0 74 75 7
+n pi 83 80
+n pi 82 84
+n var 11
+n app 17 86
+n sigma 87 7
+n elim_nat 0 5 88 11
+n elim_nat 0 74 75 11
+n elim_empty 80 13
+n lam 90 91
+n lam 89 92
+n var 13
+n app 17 94
+n sigma 95 7
+n succ 7
+n elim_nat 0 5 96 97
+n succ 43
+n elim_nat 0 74 75 99
+n var 14
+n app 17 101
+n fst 43
+n snd 43
+n app 24 104
+n app 105 13
+n case 102 103 106 13
+n lam 100 107
+n lam 98 108
+n case 2 11 12 43
+n elim_nat 85 93 109 110
+n app 111 7
+n app 112 13
+n app 78 113
+n pi 77 114
+n var 10
+n sigma 116 5
+n sigma 4 117
+n sum 6 118
+n supf 0 119 14 43 7
+n app 78 120
+n pi 115 121
+n pi 73 122
+n sigma 78 5
+n sigma 4 124
+n inl 6 125 13
+n case 2 11 12 126
+n elim_nat 0 5 50 127
+n sigma 48 5
+n sigma 4 129
+n inl 6 130 7
+n case 2 11 12 131
+n elim_nat 0 74 75 132
+n inl 6 118 43
+n case 2 11 12 134
+n elim_nat 85 93 109 135
+n app 136 7
+n app 137 13
+n app 78 138
+n pi 133 139
+n snd 38
+n fst 141
+n lam 140 142
+n lam 128 143
+n inr 6 125 13
+n case 2 11 12 145
+n elim_nat 0 5 50 146
+n inr 6 130 7
+n case 2 11 12 148
+n elim_nat 0 74 75 149
+n inr 6 118 43
+n case 2 11 12 151
+n elim_nat 85 93 109 152
+n app 153 7
+n app 154 13
+n app 78 155
+n pi 150 156
+n snd 141
+n fst 158
+n fst 104
+n app 159 160
+n elim_nat 85 93 109 12
+n app 162 7
+n inl 5 90 29
+n app 163 164
+n app 161 165
+n app 13 164
+n app 166 167
+n lam 157 168
+n lam 147 169
+n case 123 144 170 43
+n app 171 7
+n app 172 13
+n elim_wf 72 173 13
+n lam 66 174
+n lam 65 175
+n lam 19 176
+n lam 0 177
+n app 17 7
+n pi 179 66
+n pi 18 180
+n pi 0 181
+n app 17 24
+n app 17 78
+n sigma 184 7
+n elim_nat 0 5 185 14
+n pi 77 184
+n pi 187 184
+n pi 186 188
+n inl 6 40 13
+n case 2 11 12 190
+n elim_nat 0 5 185 191
+n inl 6 125 7
+n case 2 11 12 193
+n elim_nat 0 74 75 194
+n pi 195 184
+n lam 196 42
+n lam 192 197
+n inr 6 40 13
+n case 2 11 12 199
+n elim_nat 0 5 185 200
+n inr 6 125 7
+n case 2 11 12 202
+n elim_nat 0 74 75 203
+n pi 204 184
+n sum 6 130
+n pair 78 5 160 29
+n pair 4 129 28 207
+n inr 6 130 208
+n pair 184 89 167 29
+n supf 0 206 14 209 210
+n lam 205 211
+n lam 201 212
+n case 189 198 213 43
+n app 214 7
+n app 215 13
+n elim_wf 183 216 7
+n lam 179 217
+n lam 18 218
+n lam 0 219
+n id 183 7 13
+n sigma 37 5
+n sigma 4 222
+n sum 6 223
+n pair 34 5 24 29
+n pair 4 222 28 225
+n inr 6 223 226
+n app 17 38
+n sigma 228 7
+n elim_nat 0 5 229 11
+n pair 35 230 43 29
+n supf 0 224 14 227 231
+n pair 35 230 7 29
+n supf 0 224 14 227 233
+n id 35 232 234
+n pi 221 235
+n pi 66 236
+n pi 179 237
+n pi 13 238
+n pi 0 239
+n wf 0 41 14
+n pair 42 5 37 29
+n pair 4 39 28 242
+n inr 6 40 243
+n supf 0 41 14 244 52
+n pair 47 51 24 29
+n supf 0 41 14 244 246
+n id 241 245 247
+n refl 35 234
+n id 241 7 34
+n wf 0 224 14
+n refl 251 43
+n j 250 252 13
+n j 248 249 253
+n lam 221 254
+n lam 66 255
+n lam 179 256
+n lam 13 257
+n lam 0 258
+n const 3
+n app 260 43
+n app 261 13
+n app 262 32
+n id 66 263 13
+n lam 179 264
+n sigma 43 5
+n sigma 4 266
+n sum 6 267
+n inl 6 267 30
+n supf 0 268 14 269 29
+n app 265 270
+n app 17 37
+n app 260 37
+n app 273 13
+n sigma 42 5
+n sigma 4 275
+n sum 6 276
+n inl 6 276 30
+n supf 0 277 14 278 29
+n app 274 279
+n id 272 280 13
+n lam 35 281
+n app 282 13
+n app 260 42
+n app 284 13
+n inl 6 40 30
+n supf 0 41 14 286 29
+n app 285 287
+n id 47 288 13
+n lam 272 289
+n pair 37 5 43 29
+n pair 4 275 28 291
+n inr 6 276 292
+n elim_nat 0 5 185 11
+n pair 272 294 7 29
+n supf 0 277 14 293 295
+n app 290 296
+n pi 283 297
+n pi 183 298
+n pi 43 299
+n sigma 300 5
+n sigma 271 301
+n sigma 23 302
+n pi 0 303
+n srefl 2 22
+n app 260 7
+n app 306 13
+n app 307 270
+n id 179 308 13
+n lam 18 309
+n inl 6 9 30
+n supf 0 10 14 311 29
+n app 310 312
+n app 260 34
+n app 314 13
+n inl 6 223 30
+n supf 0 224 14 316 29
+n app 315 317
+n id 35 318 13
+n lam 183 319
+n app 320 13
+n pair 34 5 43 29
+n pair 4 222 28 322
+n inr 6 223 323
+n supf 0 224 14 324 233
+n app 282 325
+n pi 321 326
+n pi 66 327
+n pi 7 328
+n sigma 329 5
+n app 260 13
+n app 331 312
+n app 332 312
+n refl 18 333
+n app 260 24
+n app 335 13
+n sigma 34 5
+n sigma 4 337
+n sum 6 338
+n inl 6 338 30
+n supf 0 339 14 340 29
+n app 336 341
+n id 183 342 13
+n lam 66 343
+n app 344 13
+n pair 24 5 43 29
+n pair 4 337 28 346
+n inr 6 338 347
+n sigma 47 7
+n elim_nat 0 5 349 11
+n pair 183 350 7 29
+n supf 0 339 14 348 351
+n app 320 352
+n pi 345 353
+n pi 179 354
+n pi 13 355
+n const 4
+n app 357 24
+n app 358 43
+n app 335 7
+n app 360 341
+n app 359 361
+n app 362 7
+n app 363 13
+n lam 345 364
+n lam 179 365
+n lam 13 366
+n pair 356 5 367 29
+n pair 313 330 334 368
+n pair 23 302 305 369
+n lam 0 370
+n pi 18 309
+n pi 0 372
+n const 2
+n app 374 7
+n app 375 265
+n const 5
+n app 377 7
+n app 376 378
+n app 379 13
+n lam 18 380
+n lam 0 381
+d list::List#tycode_fn 1 16
+d list::ListElim#tycode_fn 21 62
+d list::List::list_elim 71 178
+d list::List::append 182 220
+d list::List::cong_cons 240 259
+d list::ListElim::append_nil_elim 304 371
+d list::List::append_nil 373 382

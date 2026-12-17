@@ -1,0 +1,104 @@
+k0 1
+n sort 0
+n empty 0
+n var 1
+n pi 1 2
+n pi 0 3
+n var 2
+n var 0
+n elim_empty 5 6
+n lam 1 7
+n lam 0 8
+n nat
+n pi 10 0
+n pi 10 11
+n unit 0
+n lam 10 13
+n var 3
+n app 15 2
+n elim_nat 0 1 16 6
+n lam 10 17
+n elim_nat 11 14 18 2
+n app 19 6
+n lam 10 20
+n lam 10 21
+n const 1
+n app 23 5
+n app 24 2
+n var 4
+n app 23 26
+n app 27 5
+n pi 25 28
+n pi 25 29
+n pi 10 30
+n pi 10 31
+n pi 10 32
+n zero
+n app 23 34
+n app 35 2
+n triv 0
+n lam 25 37
+n lam 36 38
+n lam 10 39
+n lam 10 40
+n succ 26
+n app 23 42
+n app 43 6
+n app 23 2
+n app 45 5
+n var 6
+n succ 47
+n app 23 48
+n app 49 15
+n pi 46 50
+n pi 44 51
+n succ 15
+n app 23 53
+n app 54 34
+n const 0
+n var 5
+n succ 57
+n app 23 58
+n app 59 5
+n app 56 60
+n app 61 2
+n lam 36 62
+n lam 55 63
+n succ 2
+n app 59 65
+n app 54 6
+n var 8
+n succ 68
+n app 23 69
+n app 70 2
+n pi 67 71
+n succ 5
+n app 23 73
+n app 74 34
+n var 7
+n succ 76
+n app 23 77
+n app 78 34
+n app 56 79
+n app 80 6
+n lam 75 81
+n app 43 65
+n app 68 57
+n app 84 5
+n app 85 15
+n app 86 6
+n lam 83 87
+n elim_nat 72 82 88 15
+n lam 66 89
+n elim_nat 52 64 90 2
+n lam 10 91
+n lam 10 92
+n elim_nat 32 41 93 5
+n app 94 2
+n app 95 6
+n lam 10 96
+n lam 10 97
+n lam 10 98
+d logic::false_elim 4 9
+d nat::Nat::Le 12 22
+d nat::Nat::le_trans 33 99

@@ -1,0 +1,42 @@
+k0 1
+n sort 0
+n pi 0 0
+n pi 0 1
+n nat
+n nat_lit 3470528616
+n seq 3 4 4
+n var 2
+n unit 0
+n sigma 6 7
+n sigma 6 8
+n sigma 5 9
+n lam 0 10
+n lam 0 11
+n const 0
+n var 1
+n app 13 14
+n var 0
+n app 15 16
+n app 15 6
+n pi 17 18
+n pi 0 19
+n pi 0 20
+n var 4
+n sigma 22 7
+n sigma 6 23
+n srefl 3 4
+n var 3
+n sigma 26 7
+n snd 16
+n snd 28
+n fst 29
+n fst 28
+n triv 0
+n pair 6 7 31 32
+n pair 14 27 30 33
+n pair 5 24 25 34
+n lam 17 35
+n lam 0 36
+n lam 0 37
+d logic::And#tycode_fn 2 12
+d logic::and_swap 21 38

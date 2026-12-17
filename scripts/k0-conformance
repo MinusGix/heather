@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Hold both K0 checkers to the `.k0` conformance corpus and compare them on
+# every one-token mutant of its accepted certificates
+# (`crates/core-kernel/tests/conformance/`, `tests/conformance.rs`).
+#
+# `scripts/test` runs the Rust half of that suite in every lane. This script
+# adds the Lean half: it builds `k0_lean` and fails if it cannot, because the
+# comparison is the point. Requires Lean 4 (`lake`) at the version
+# `crates/core-kernel/lean/lean-toolchain` names.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+(cd crates/core-kernel/lean && lake build k0_lean)
+export K0_LEAN_BIN="$PWD/crates/core-kernel/lean/.lake/build/bin/k0_lean"
+export K0_CONFORMANCE_REQUIRE_LEAN=1
+exec scripts/test -p heather-core-kernel --test conformance "$@"

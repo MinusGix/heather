@@ -1,0 +1,156 @@
+k0 1
+n sort 0
+n var 0
+n var 1
+n var 2
+n id 3 2 1
+n var 3
+n id 5 2 3
+n pi 4 6
+n pi 2 7
+n pi 1 8
+n pi 0 9
+n var 5
+n var 4
+n id 11 2 12
+n refl 5 3
+n j 13 14 1
+n lam 4 15
+n lam 2 16
+n lam 1 17
+n lam 0 18
+n id 5 3 2
+n id 12 3 2
+n id 11 12 3
+n pi 21 22
+n pi 20 23
+n pi 3 24
+n pi 2 25
+n pi 1 26
+n pi 0 27
+n var 7
+n var 6
+n id 29 30 2
+n j 31 2 1
+n lam 21 32
+n lam 20 33
+n lam 3 34
+n lam 2 35
+n lam 1 36
+n lam 0 37
+n nat
+n id 39 2 1
+n succ 3
+n succ 2
+n id 39 41 42
+n pi 40 43
+n pi 39 44
+n pi 39 45
+n succ 12
+n id 39 47 42
+n refl 39 41
+n j 48 49 1
+n lam 40 50
+n lam 39 51
+n lam 39 52
+n pi 39 39
+n pi 39 54
+n succ 1
+n elim_nat 39 2 56 1
+n lam 39 57
+n lam 39 58
+n const 3
+n zero
+n app 60 61
+n app 62 1
+n id 39 63 1
+n pi 39 64
+n app 62 61
+n refl 39 66
+n const 2
+n app 62 2
+n app 68 69
+n app 70 2
+n app 71 1
+n elim_nat 64 67 72 1
+n lam 39 73
+n app 60 2
+n nat_lit 1
+n app 75 76
+n app 60 77
+n app 78 1
+n app 75 1
+n app 60 80
+n app 81 76
+n id 39 79 82
+n pi 39 83
+n pi 39 84
+n app 60 3
+n app 86 76
+n app 60 87
+n app 88 1
+n app 86 1
+n app 60 90
+n app 91 76
+n id 39 89 92
+n app 78 61
+n refl 39 94
+n app 60 5
+n app 96 76
+n app 60 97
+n app 98 2
+n app 68 99
+n app 96 2
+n app 60 101
+n app 102 76
+n app 100 103
+n app 104 1
+n elim_nat 93 95 105 1
+n lam 39 106
+n lam 39 107
+n app 60 1
+n app 109 2
+n id 39 80 110
+n pi 39 111
+n pi 39 112
+n app 109 3
+n id 39 90 114
+n const 0
+n app 116 39
+n app 117 69
+n app 75 61
+n app 118 119
+n const 4
+n app 121 2
+n app 120 122
+n const 1
+n app 124 39
+n succ 101
+n app 125 126
+n app 75 5
+n succ 128
+n app 127 129
+n app 60 42
+n app 131 5
+n app 130 132
+n app 68 101
+n app 134 128
+n app 135 1
+n app 133 136
+n app 117 132
+n app 138 129
+n const 5
+n app 140 2
+n app 141 5
+n app 139 142
+n app 137 143
+n elim_nat 115 123 144 1
+n lam 39 145
+n lam 39 146
+d prelude::sym 10 19
+d prelude::trans 28 38
+d prelude::Nat::cong_succ 46 53
+d nat::Nat::add 55 59
+d nat::Nat::add_left_zero 65 74
+d nat::Nat::add_succ_left 85 108
+d nat::Nat::add_comm 113 147

@@ -1,0 +1,13 @@
+k0 1
+n nat
+n var 0
+n pi 0 0
+n lam 0 1
+n zero
+n const 0
+n app 5 4
+n id 0 6 4
+n refl 0 4
+d id_nat 2 3
+d id_zero 0 3
+d id_zero_is_zero 7 8
