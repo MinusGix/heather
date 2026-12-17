@@ -88,6 +88,7 @@ node scripts/check-tree-sitter-inventory.js
 node scripts/check-elab-test-families.mjs
 node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
 python3 scripts/test-master-status.py
+python3 scripts/test-sentinel.py
 # The library's import graph, read in a second: a stale `// lib-closure:`
 # list or a module nothing reaches would otherwise surface only in
 # `lib_closures` and the whole-library gate, after the build and most of
