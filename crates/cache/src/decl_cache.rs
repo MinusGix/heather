@@ -978,11 +978,11 @@ impl<'a> DemandDeclProvider<'a> {
             let _store = stats::guard(Timer::DeclStore);
             self.psi_index.sync(elab);
             if let Some(slots) = compute_dep_slots(&outcome.records, elab, &self.psi_index)
-                && let Some(bytes) = exact_edit::encode_proof(self.cache, key, edit, outcome, &slots)
+                && let Some(bytes) = exact_edit::encode_proof(self.cache, key, edit, outcome, &slots, &self.psi_index)
                 && write_atomic(&self.cache.exact_path(key), &bytes).is_ok()
             {
                 if let Some(r) = self.resident.as_deref_mut() {
-                    r.retained = retained::Retained::capture(edit, outcome, &slots);
+                    r.retained = retained::Retained::capture(edit, outcome, &slots, &self.psi_index);
                 }
                 return;
             }

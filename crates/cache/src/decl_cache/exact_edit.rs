@@ -56,24 +56,32 @@ pub(super) fn encode_proof(
     edit: &super::ProofEdit,
     outcome: &CyclicElabOutcome,
     deps: &[Vec<DepSlot>],
+    index: &super::PsiHashIndex,
 ) -> Option<Vec<u8>> {
     let full = &edit.bundle;
     encode_runs(cache, key, edit.base, "", full.records.len(), outcome, deps, |rec, dep| {
-        proof_reference(full, rec, dep)
+        proof_reference(full, rec, dep, index)
     })
 }
 
+fn proof_dependencies(old: &[DepSlot], new: &[DepSlot], index: &super::PsiHashIndex) -> bool {
+    // A newly demanded helper can shift the rest of the snapshot. Exact
+    // replay has no edit map. Reuse an anonymous slot only if normal
+    // replay will pick precisely the position just checked. A fallback
+    // to the first match in the full index also wins in the prefix,
+    // since the new position already precedes this record.
+    super::reusable_dependencies(old, new) && old.iter().zip(new).all(|(a, b)|
+        a.global_key.is_some() || a.old_abs == b.old_abs
+            || index.find_counterpart(a) == Some(b.old_abs))
+}
+
 pub(super) fn proof_reference(
-    full: &LoadedSccBundle, rec: &super::DeclRecord, dep: &[DepSlot],
+    full: &LoadedSccBundle, rec: &super::DeclRecord, dep: &[DepSlot], index: &super::PsiHashIndex,
 ) -> Option<(usize, i64)> {
     let i = rec.replay_ordinal()?;
     let old = full.records.get(i)?;
     if old.module != rec.module || old.source != rec.source
-        || !super::reusable_dependencies(&full.dep_slots[i], dep)
-        // Exact replay has no live edit map. Inline a consumer when
-        // it needs a different position to disambiguate equal hashes.
-        || full.dep_slots[i].iter().zip(dep).any(|(a, b)|
-            a.global_key.is_none() && a.old_abs != b.old_abs)
+        || !proof_dependencies(&full.dep_slots[i], dep, index)
     {
         return None;
     }
@@ -218,6 +226,33 @@ mod tests {
     fn cache(tag: &str) -> DeclRecordCache {
         let root = std::env::temp_dir().join(format!("heather-exact-{tag}-{}", std::process::id()));
         DeclRecordCache::new(&root)
+    }
+
+    #[test]
+    fn moved_anonymous_proof_dependencies_must_replay_to_the_same_binding() {
+        use super::super::ReplayIdentity;
+        let mut index = PsiHashIndex::new();
+        // Position 0 is a new helper. The two remaining bindings have
+        // distinct bodies but are indistinguishable through an interface.
+        for (pos, (body, signature)) in [(1, 1), (2, 4), (3, 4)].into_iter().enumerate() {
+            let full = [body; 32];
+            let opaque = [signature; 32];
+            index.by_hash.insert(full, pos);
+            index.by_opaque_hash.entry(opaque).or_insert(pos);
+            index.replay_hashes.push(ReplayIdentity { full: Some(full), opaque: Some(opaque), anonymous: true });
+        }
+        let reusable = |from, to, observe_body, hash| {
+            let slot = |old_abs| DepSlot {
+                old_abs, global_key: None, owner_hint: None, hash: [hash; 32], observe_body,
+            };
+            proof_dependencies(&[slot(from)], &[slot(to)], &index)
+        };
+        assert!(reusable(0, 1, true, 2));
+        assert!(reusable(1, 2, true, 3));
+        assert!(reusable(0, 1, false, 4));
+        assert!(!reusable(0, 2, false, 4)); // fallback would select 1
+        assert!(!reusable(1, 2, false, 4)); // old position still matches
+        assert!(!reusable(0, 1, true, 4)); // no matching body
     }
 
     // The first edit pushes later spans forward, the next pulls them back.
