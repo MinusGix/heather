@@ -18,6 +18,13 @@ theorem encodes_sub_r12_r9(): x86_encode_binop_rr64(SqSUB, 12, 9) = [0x4D, 0x29,
 theorem encodes_cmp_rsp_r15(): x86_encode_binop_rr64(SqCMP, 4, 15) = [0x4C, 0x39, 0xFC] { refl }
 theorem encodes_test_r8_rdi(): x86_encode_binop_rr64(SqTEST, 8, 7) = [0x49, 0x85, 0xF8] { refl }
 
+// The immediate forms: `add $5, %rax`, `add $-8, %r12`,
+// `add $0x12345678, %r9`, `add $1000, %rsp`.
+theorem encodes_add_rax_5(): x86_encode_add_ri8(0, 5) = [0x48, 0x83, 0xC0, 0x05] { refl }
+theorem encodes_add_r12_minus_8(): x86_encode_add_ri8(12, 0xF8) = [0x49, 0x83, 0xC4, 0xF8] { refl }
+theorem encodes_add_r9_imm32(): x86_encode_add_ri32(9, 0x12345678) = [0x49, 0x81, 0xC1, 0x78, 0x56, 0x34, 0x12] { refl }
+theorem encodes_add_rsp_1000(): x86_encode_add_ri32(4, 1000) = [0x48, 0x81, 0xC4, 0xE8, 0x03, 0x00, 0x00] { refl }
+
 fn two_adds<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
     [x86_add_rr64(ops, 0, 3), x86_add_rr64(ops, 0, 1)]
 }
@@ -55,4 +62,28 @@ theorem two_adds_sq_run(cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat,
 {
     let ran = two_adds_run(sq_functional_storage, x86_functional_reg_laws(), cpu, u, k, s, code);
     Exists(ran.witness, ⟨trans(x86_run_functional(cpu, u, 2, k, s), ran.proof.left), ran.proof.right.left⟩)
+}
+
+fn add_then_adjust<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>) → List<X86Item<A, B, C, D, E>> {
+    [x86_add_rr64(ops, 0, 3), x86_add_ri8(ops, 0, 0xF8)]
+}
+
+// A register form followed by an immediate one: `add rax, rbx; add rax, -8`.
+// The byte `F8` reaches RAX sign-extended, and RIP is seven bytes on.
+theorem add_then_adjust_run<A, B, C, D, E>(ops: SqX86Storage<A, B, C, D, E>, laws: X86RegLaws<A, B, C, D, E>(ops), cpu: SqX86Cpu, u: Nat → SqEflags, k: Nat,
+    s: SqX86Machine<A, B, C, D, E>,
+    code: X86CodeAt(ops, s.perms, s.mem, x86_block_bytes(add_then_adjust(ops)), s.rip)):
+    Exists<SqX86Machine<A, B, C, D, E>>(λ t =>
+        x86_run(ops, cpu, u, k, 2, s) = SqNext(t) ∧
+        (sq_read_reg(ops, t, 0) = sq_read_reg(ops, s, 0).add(sq_read_reg(ops, s, 3)).add(0xFFFFFFFFFFFFFFF8) ∧
+         t.rip = s.rip.add(7)))
+{
+    let block = add_then_adjust(ops);
+    let ran = x86_block_steps(ops, cpu, u, block, k, s, ⟨x86_add_rr64_straight(ops, 0, 3), ⟨x86_add_ri8_straight(ops, 0, 0xF8), known⟩⟩, code);
+    let first = x86_add_rr64_after(ops, 3, 0, 3, s);
+    Exists(x86_block_after(cpu, u, block, k, s),
+        ⟨ran.left,
+         ⟨trans(x86_add64_dest(ops, laws, 4, 0, (0xF8: BitVec(8)).sign_extend(56), first),
+              cong_fn(λ (x: BitVec(64)) => x.add(0xFFFFFFFFFFFFFFF8), x86_add_rr64_dest(ops, laws, 3, 0, 3, s))),
+          ran.right.left⟩⟩)
 }

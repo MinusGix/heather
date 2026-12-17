@@ -43,6 +43,10 @@ Both(n)`) gets its row in this file; `x86_add_rr64_straight` in
 (`X86Straight<A, B, C, D, E>(ops, item)`), does not. `fn` declarations have
 no rows in either file.
 
+With `--kernel-workers 1` every declaration of both files has its row,
+`fn`s included (`two_adds_run` 26 ms, `two_adds_sq_run` 10 ms). So the rows
+are lost at the default gate width, not by the kind of declaration.
+
 ## What to settle
 
 - Which declarations are meant to have a row. If `fn`s and data-valued
@@ -51,4 +55,5 @@ no rows in either file.
   did not see.
 - Where the row is lost. Item scopes are opened in three places
   (`crates/elab/src/module_pass.rs`, `crates/elab/src/parallel_theorems.rs`);
-  a declaration elaborated on a path that opens none is the likely cause.
+  since one worker keeps every row, look at what the parallel path does
+  with a declaration's scope when its gate work is handed to a worker.

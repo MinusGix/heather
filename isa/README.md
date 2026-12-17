@@ -8,19 +8,20 @@ everything here is proved from it, so nothing in this directory is trusted.
 are to be stated over the generated instruction type and step, and the
 hand-written model in `lib/std/arch/x86_64/` deleted as its users move.
 
-This is the first slice: one family (`add r64, r64`, with the encoder for
-all nine two-operand ALU instructions) taken from emitted bytes to a run of
-a block, to find what the layer has to contain and what it costs.
+This is the first slice: one family (`add r64, r64` and `add r64, imm`,
+with the encoder for all nine two-operand ALU instructions on registers)
+taken from emitted bytes to a run of a block, to find what the layer has to
+contain and what it costs.
 
 ## x86_64
 
 | Module | What it gives a proof |
 |---|---|
 | `x86isa_step` | From "these bytes are executable and resident at RIP" to the executor. `X86CodeAt` is the residency fact; `x86_code_step` says a resident encoding that decodes to `i` whatever follows it makes `sq_step_with` equal `sq_execute_with` on `i`. `x86_code_split` and `x86_code_moved` carry residency along a block. |
-| `x86isa_encode` | Encoders, each with its theorem against the generated decoder: `x86_encode_binop_rr64` and `x86_binop_rr64_decodes` (all nine operations, all 256 register pairs, any bytes behind). |
+| `x86isa_encode` | Encoders, each with its theorem against the generated decoder: `x86_encode_binop_rr64` and `x86_binop_rr64_decodes` (all nine operations, all 256 register pairs, any bytes behind), and `add r64, imm8` and `add r64, imm32` with the immediate a variable (`x86_add_ri8_decodes`, `x86_add_ri32_decodes`: the decoder hands on its sign extension). |
 | `x86isa_regs` | `X86RegLaws`: read-after-write for the register store, the one thing a proof about register contents needs of a storage record. `x86_functional_reg_laws` has it for the model's functional store. |
 | `x86isa_run` | `X86Item` and `X86Straight` (an instruction that neither faults nor writes memory, with its decode and step facts), and `x86_block_steps`: a straight block resident at RIP runs to its end. `x86_run_functional` says the generic run is the model's `sq_run`. |
-| `x86isa_alu` | The 64-bit rule for ADD with the model's operand-size masks gone: `x86_add_rr64_step`, the state after as `x86_add_rr64_after`, and what it leaves in the destination and in every other register. |
+| `x86isa_alu` | The 64-bit rule for ADD with the model's operand-size masks gone, for a register or an immediate as the second operand: `x86_add_rr64_step`, `x86_add_ri8_step`, `x86_add_ri32_step`, the state after as `x86_add64_after`, and what it leaves in the destination and in every other register. |
 | `x86isa_native` | The bytes the compilers emit today (`canonical_bytes` of `lib/std/arch/x86_64`) are this layer's encoder's for the nine register-register ALU instructions (`x86_native_binop_bytes`), so the generated decoder reads them as that operation, and `x86_native_add_rr_step` runs the existing `AddRR` on the generated model. It uses the hand-written model's encoder and nothing else of it. |
 | `x86isa_tests` | The encoder against bytes an assembler gives, and a client's two-instruction block down to the model's own `sq_run`. |
 
@@ -56,7 +57,12 @@ check's time; the theorems themselves are milliseconds to a few hundred.
    (`r.bit_at(k)`). The decoder slices fields structurally, so the fields
    may stay Boolean variables under `refl`; it compares whole prefix bytes,
    so the REX bits are split by cases first. Immediates and the bytes
-   behind stay variables.
+   behind stay variables; what the decoder makes of an immediate
+   (`sq_imm_value` of a little-endian word) is a `bv_decide` goal. State a
+   multi-byte immediate as the decoder spells it, `take(k)` of the stream,
+   and rewrite the list afterwards (`x86_le32_taken`): `take(0)` of an
+   unknown list is `Nil` by a lemma, not by computation, and the kernel
+   otherwise normalizes the word bit by bit.
 2. **The executor's equation** is already there: `x86isa_exec` has one
    theorem per instruction constructor, generated beside the model.
 3. **The rule** (`x86isa_alu` is the pattern). The model computes every

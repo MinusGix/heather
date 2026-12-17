@@ -251,10 +251,11 @@ in `isa/` and not under `lib/`.
 
 Not in the slice, in the order they come up:
 
-1. Immediate forms (`add r/m64, imm8/imm32`): the decode `refl` is there
-   (item 2), and the immediate's round trip is a `bv_decide` goal on the
-   generated terms as they are since [[bv-decide-generated-isa-terms]]
-   closed. Still to write as an encoder and its theorem.
+1. Immediate forms beyond ADD. `add r64, imm8` and `add r64, imm32` are
+   in (`x86_add_ri8_step`, `x86_add_ri32_step`): the immediate's round trip
+   is a `bv_decide` goal on the generated terms as they are, which
+   [[bv-decide-generated-isa-terms]] made readable. The other seven
+   group-1 operations share the bytes but for the ModRM reg field.
 2. Memory operands and the stack: laws for `get_byte`/`put_byte` beside
    `X86RegLaws`, residency surviving a write elsewhere, and the instance
    the program logic's memory gives.

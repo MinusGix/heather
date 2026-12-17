@@ -14,8 +14,10 @@
 // `refl`s for all 256 register pairs.
 import logic;
 import bool;
+import nat;
 import bitvec;
 import list;
+import bv_decide;
 import x86isa;
 
 // A byte from its bits, most significant first, as the manuals draw them.
@@ -89,4 +91,87 @@ theorem x86_binop_rr64_decodes(op: SqBinop, d, r: BitVec(4), behind: List<BitVec
         trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopC(op, SqS64, SqRmReg(x),
                 SqRmReg(sq_reg_num(r.bit_at(3), x86_field_bits(r.bit_at(2), r.bit_at(1), r.bit_at(0))))), 3), x86_reg_num_of(d)),
             cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopC(op, SqS64, SqRmReg(d), SqRmReg(x)), 3), x86_reg_num_of(r))))
+}
+
+// ---------------------------------------------------------------------------
+// `add r64, imm8` (REX.W 83 /0 ib) and `add r64, imm32` (REX.W 81 /0 id).
+// The immediate is a variable throughout; the decoder hands the executor its
+// sign extension to 64 bits.
+
+// A 32-bit word as the four bytes an instruction carries, low byte first.
+fn x86_le32(x: BitVec(32)) → List<BitVec(8)> {
+    [x.take_low(8, 24), x.drop_low(8, 24).take_low(8, 16), x.drop_low(8, 24).drop_low(8, 16).take_low(8, 8), x.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8)]
+}
+
+// The decoder's immediate is the sign extension of the encoder's. The left
+// sides are the generated model's own words (`widen_bits`, `sresize`),
+// which `bv_decide` reads as they are.
+theorem x86_imm8_value(imm: BitVec(8)): sq_imm_value(1, sq_le_word([imm])) = imm.sign_extend(56) { by bv_decide() }
+
+theorem x86_imm32_value(imm: BitVec(32)): sq_imm_value(4, sq_le_word(x86_le32(imm))) = imm.sign_extend(32) { by bv_decide() }
+
+fn x86_encode_add_ri8(d: BitVec(4), imm: BitVec(8)) → List<BitVec(8)> {
+    [x86_rex(True, False, False, d.bit_at(3)), 0x83, x86_byte(True, True, False, False, False, d.bit_at(2), d.bit_at(1), d.bit_at(0)), imm]
+}
+
+fn x86_encode_add_ri32(d: BitVec(4), imm: BitVec(32)) → List<BitVec(8)> {
+    Cons(x86_rex(True, False, False, d.bit_at(3)), Cons(0x81, Cons(x86_byte(True, True, False, False, False, d.bit_at(2), d.bit_at(1), d.bit_at(0)), x86_le32(imm))))
+}
+
+theorem x86_add_ri8_length(d: BitVec(4), imm: BitVec(8)): x86_encode_add_ri8(d, imm).len() = 4 { refl }
+
+theorem x86_add_ri32_length(d: BitVec(4), imm: BitVec(32)): x86_encode_add_ri32(d, imm).len() = 7 { refl }
+
+// On bits, with the immediate's bytes variables.
+theorem x86_add_ri8_bits(d3, d2, d1, d0: Bool, imm: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, False, False, d3), Cons(0x83, Cons(x86_byte(True, True, False, False, False, d2, d1, d0), Cons(imm, behind)))))
+    = SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(sq_reg_num(d3, x86_field_bits(d2, d1, d0))), sq_imm_value(1, sq_le_word([imm]))), 4)
+{
+    match d3 { _ => refl }
+}
+
+// The four-byte immediate is left as the decoder spells it, `take(4)` of the
+// stream. That is the four bytes only up to `behind.take(0) = Nil`, which
+// is a lemma and not a computation (`take` matches the list first); asked
+// for the four bytes directly, the kernel normalizes `sq_le_word` over the
+// variable bytes bit by bit, millions of steps, to find the tail shifted out.
+theorem x86_add_ri32_bits(d3, d2, d1, d0: Bool, b0, b1, b2, b3: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(Cons(x86_rex(True, False, False, d3), Cons(0x81, Cons(x86_byte(True, True, False, False, False, d2, d1, d0), Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))))))))
+    = SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(sq_reg_num(d3, x86_field_bits(d2, d1, d0))),
+        sq_imm_value(4, sq_le_word(Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind)))).take(4)))), 7)
+{
+    match d3 { _ => refl }
+}
+
+// The first four bytes of a stream that starts with a 32-bit immediate.
+theorem x86_le32_taken(imm: BitVec(32), behind: List<BitVec(8)>):
+    Cons(imm.take_low(8, 24), Cons(imm.drop_low(8, 24).take_low(8, 16), Cons(imm.drop_low(8, 24).drop_low(8, 16).take_low(8, 8), Cons(imm.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8), behind)))).take(4)
+    = x86_le32(imm)
+{
+    cong_fn(λ (tail: List<BitVec(8)>) => Cons(imm.take_low(8, 24), Cons(imm.drop_low(8, 24).take_low(8, 16),
+        Cons(imm.drop_low(8, 24).drop_low(8, 16).take_low(8, 8), Cons(imm.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8), tail)))), behind.take_zero())
+}
+
+// The encoders' bytes, followed by anything, decode to ADD of the
+// sign-extended immediate.
+theorem x86_add_ri8_decodes(d: BitVec(4), imm: BitVec(8), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_add_ri8(d, imm).append(behind)) = SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), imm.sign_extend(56)), 4)
+{
+    trans(x86_add_ri8_bits(d.bit_at(3), d.bit_at(2), d.bit_at(1), d.bit_at(0), imm, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(x), sq_imm_value(1, sq_le_word([imm]))), 4), x86_reg_num_of(d)),
+            cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), v), 4), x86_imm8_value(imm))))
+}
+
+theorem x86_add_ri32_decodes(d: BitVec(4), imm: BitVec(32), behind: List<BitVec(8)>):
+    sq_decode(x86_encode_add_ri32(d, imm).append(behind)) = SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), imm.sign_extend(32)), 7)
+{
+    let b0 = imm.take_low(8, 24);
+    let b1 = imm.drop_low(8, 24).take_low(8, 16);
+    let b2 = imm.drop_low(8, 24).drop_low(8, 16).take_low(8, 8);
+    let b3 = imm.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8);
+    let stream = Cons(b0, Cons(b1, Cons(b2, Cons(b3, behind))));
+    trans(x86_add_ri32_bits(d.bit_at(3), d.bit_at(2), d.bit_at(1), d.bit_at(0), b0, b1, b2, b3, behind),
+        trans(cong_fn(λ (x: BitVec(4)) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(x), sq_imm_value(4, sq_le_word(stream.take(4)))), 7), x86_reg_num_of(d)),
+            trans(cong_fn(λ (bytes: List<BitVec(8)>) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), sq_imm_value(4, sq_le_word(bytes))), 7), x86_le32_taken(imm, behind)),
+                cong_fn(λ (v: BitVec(64)) => SqDecodedC(SqBinopImm(SqADD, SqS64, SqRmReg(d), v), 7), x86_imm32_value(imm)))))
 }
