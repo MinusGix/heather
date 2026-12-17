@@ -456,6 +456,33 @@ pub(crate) fn load_cyclic_modules(
     check_cyclic_modules(elab, daemon, cache_dir, freshness, cyclic, stdlib_dir, err)
 }
 
+// The resident prefix must follow the actual load order. The acyclic
+// modules form one batch (their import plan is computed together), then
+// each SCC is indivisible. NUL tags keep these keys disjoint from the
+// ordinary per-module snapshots, which carry a resumable SemanticSession.
+fn native_batch_key(
+    graph: &loader::Graph,
+    profiles: &[LintProfile],
+    batch: &[usize],
+    tag: &str,
+) -> (String, [u8; 32]) {
+    let mut edges = heather_cache::sha256::Sha256::new();
+    let mut specs = Vec::with_capacity(batch.len());
+    for &i in batch {
+        let m = &graph.modules[i];
+        specs.push((m.name.as_str(), m.src.as_str(), profiles[i]));
+        // Indices can move when a sibling has other imports.
+        edges.update(&(graph.imports[i].len() as u64).to_le_bytes());
+        for &d in &graph.imports[i] {
+            let dep = &graph.modules[d].name;
+            edges.update(&(dep.len() as u64).to_le_bytes());
+            edges.update(dep.as_bytes());
+        }
+    }
+    let key = heather_cache::decl_cache::SccCacheKey::compute(&specs, &edges.finish(), false, false);
+    (tag.to_owned(), key.0)
+}
+
 fn check_cyclic_modules(
     mut elab: Elaborator,
     daemon: Option<&NativeDaemonCtx<'_>>,
@@ -465,27 +492,62 @@ fn check_cyclic_modules(
     stdlib_dir: Option<&Path>,
     err: &mut dyn std::io::Write,
 ) -> Result<Elaborator, String> {
-    let n_mods = cyclic.graph.modules.len();
     let lint_profiles: Vec<LintProfile> = cyclic
         .graph
         .modules
         .iter()
         .map(|m| m.lint_profile_with(stdlib_dir))
         .collect();
-    let mut is_acyclic = vec![false; n_mods];
-    let mut acyclic_order: Vec<usize> = Vec::new();
-    for scc in &cyclic.sccs {
-        if scc.len() == 1 {
-            let i = scc[0];
-            if cyclic.graph.imports[i].iter().all(|&d| d == i || is_acyclic[d]) {
-                is_acyclic[i] = true;
-                acyclic_order.push(i);
+    let (is_acyclic, acyclic_order) = heather_cli::semantic::cyclic_acyclic_prefix(cyclic);
+    let suffix: Vec<_> = cyclic.sccs.iter()
+        .filter(|scc| scc.len() != 1 || !is_acyclic[scc[0]])
+        .collect();
+    let resident = daemon.zip(cache_dir)
+        .filter(|_| freshness == ImageFreshness::Exact && std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_none())
+        .map(|(ctx, dir)| {
+            let scope = Some(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+            let batch = |indices: &[usize], tag| native_batch_key(&cyclic.graph, &lint_profiles, indices, tag);
+            let keys: Vec<_> = std::iter::once(batch(&acyclic_order, "\0prefix"))
+                .chain(suffix.iter().map(|scc| batch(scc, "\0scc")))
+                .collect();
+            (ctx, scope, keys)
+        });
+    let mut loaded = 0;
+    if let Some((ctx, scope, keys)) = &resident
+        && let Some((len, snap)) = ctx.worlds.lock().unwrap().find_longest_prefix(scope, freshness, keys)
+    {
+        let mut restored = snap.image.elaborator();
+        restored.set_kernel_workers(elab.kernel_workers());
+        restored.set_theorem_workers(elab.theorem_workers());
+        if let Some(gate) = elab.gate() {
+            restored.set_gate(gate);
+        }
+        elab = restored;
+        loaded = len;
+    }
+    // Remember the dependency closure for sibling files, and the complete
+    // world for the next export from this same file. Both use the existing
+    // bounded tiers and store invalidation. No session survives the batch.
+    let remember = |elab: &Elaborator, len: usize| {
+        if let Some((ctx, scope, keys)) = &resident {
+            let snap = NativeWorldSnapshot {
+                cache_scope: scope.clone(),
+                freshness,
+                modules: keys[..len].to_vec(),
+                image: Arc::new(elab.semantic_image()),
+                session: SemanticSession::new(None).snapshot_compact(0, true),
+                warnings: Vec::new(),
+            };
+            let mut worlds = ctx.worlds.lock().unwrap();
+            if len == keys.len() {
+                worlds.insert_full(snap);
+            } else {
+                worlds.insert_base(snap);
             }
         }
-    }
+    };
 
-    let mut handled_acyclic = vec![false; n_mods];
-    if !acyclic_order.is_empty() {
+    if loaded == 0 && !acyclic_order.is_empty() {
         let mut session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
         if let Some(ctx) = daemon {
             session = session.with_shared_deltas(Arc::clone(ctx.shared_deltas));
@@ -534,7 +596,6 @@ fn check_cyclic_modules(
                 }
                 return Err(format!("{shown}: failed to check"));
             }
-            handled_acyclic[i] = true;
             if pos % 8 == 7 {
                 session.trim_states(6, false);
             }
@@ -544,9 +605,10 @@ fn check_cyclic_modules(
 
     let decl_cache = cache_dir.map(heather_cache::decl_cache::DeclRecordCache::new);
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
-    for scc in &cyclic.sccs {
-        if scc.len() == 1 && handled_acyclic[scc[0]] {
-            continue;
+    for (pos, &scc) in suffix.iter().enumerate().skip(loaded.saturating_sub(1)) {
+        let prefix_len = pos + 1;
+        if prefix_len == suffix.len() && loaded < prefix_len {
+            remember(&elab, prefix_len);
         }
         let specs: Vec<(&str, &str, LintProfile)> = scc
             .iter()
@@ -594,6 +656,9 @@ fn check_cyclic_modules(
             }
             let _ = elab.take_warnings();
         }
+    }
+    if loaded < 1 + suffix.len() {
+        remember(&elab, 1 + suffix.len());
     }
     Ok(elab)
 }
@@ -1496,7 +1561,7 @@ fn compile_in(
         elab.set_gate(Arc::clone(&gate));
         let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
         if let Some(cg) = &cyclic_graph {
-            elab = check_cyclic_modules(elab, daemon, cache.as_deref(), freshness, cg, stdlib_dir.as_deref(), err)?;
+            elab = check_cyclic_modules(elab, None, cache.as_deref(), freshness, cg, stdlib_dir.as_deref(), err)?;
         } else {
             let mod_refs: Vec<&loader::Module> = to_load.iter().map(|(m, _, _)| m).collect();
             session.expect_modules(&mod_refs);
@@ -2090,6 +2155,30 @@ fn program_assembly(exported: &[(String, heather_cli::linked::Signature, usize)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_batch_keys_bind_the_source_profile_and_import_edges() {
+        let mut graph = loader::Graph {
+            modules: ["a", "b", "c"].map(|name| loader::Module {
+                name: name.into(), path: PathBuf::new(), src: String::new(),
+            }).to_vec(),
+            imports: vec![vec![1], vec![0], vec![0]],
+            raw_imports: vec![Vec::new(); 3],
+        };
+        let mut profiles = [LintProfile::Default; 3];
+        let key = |g: &loader::Graph, p: &[LintProfile]| native_batch_key(g, p, &[0, 1], "\0scc");
+        let original = key(&graph, &profiles);
+        graph.modules[2].src.push('x');
+        assert_eq!(original, key(&graph, &profiles));
+        graph.modules[1].src.push('x');
+        assert_ne!(original, key(&graph, &profiles));
+        graph.modules[1].src.clear();
+        graph.imports[0].clear();
+        assert_ne!(original, key(&graph, &profiles));
+        graph.imports[0].push(1);
+        profiles[0] = LintProfile::Stdlib;
+        assert_ne!(original, key(&graph, &profiles));
+    }
 
     // The exported label is defined exactly once, wherever the entry
     // function falls: at the start (a function that calls nothing; the

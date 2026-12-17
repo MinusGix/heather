@@ -374,7 +374,7 @@ pub(super) fn write_in(
         elab.set_gate(Arc::clone(&gate));
         if let Some(graph) = &cyclic_graph {
             elab = super::check_cyclic_modules(
-                elab, daemon, cache.as_deref(), freshness, graph, stdlib_dir.as_deref(), err,
+                elab, None, cache.as_deref(), freshness, graph, stdlib_dir.as_deref(), err,
             )?;
         } else {
             let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);

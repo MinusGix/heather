@@ -342,3 +342,41 @@ fn daemon_defers_tactic_only_modules_and_materializes_on_edit() {
     let s4 = String::from_utf8_lossy(&c4.stdout);
     assert!(s4.contains("(2 resident)") && s4.contains("(2 tactic-only skipped)"), "{s4}");
 }
+
+#[test]
+fn native_snapshots_share_a_cycle_and_invalidate_on_dependency_edits() {
+    let env = TestEnv::new("native-cycle");
+    let sock = env.sock_str();
+    // Eval imports these helpers but displays our own type directly.
+    for helper in ["bool", "nat", "list", "option", "char", "string"] {
+        std::fs::write(env.dir.join(format!("{helper}.hthr")), "").unwrap();
+    }
+    let base = env.dir.join("base.hthr");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { On }").unwrap();
+    std::fs::write(env.dir.join("peer.hthr"), "import base; fn other() -> Nat { 2 }").unwrap();
+    for name in ["leaf", "sibling"] {
+        std::fs::write(env.dir.join(format!("{name}.hthr")),
+            format!("import base; fn {name}() -> Flag {{ seed() }}")).unwrap();
+    }
+    let eval = |name: &str| env.run(&env.dir, &[
+        "eval", &format!("{name}.hthr"), &format!("{name}()"), "-L", ".",
+        "--daemon", "--socket", &sock, "--cache-dir", "cache",
+    ]);
+    let value = |name, expected| {
+        let out = eval(name);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    };
+    value("leaf", "On");
+    let status = env.run(&env.dir, &["daemon", "status", "--socket", &sock]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("native worlds 1+1"), "{status:?}");
+    value("leaf", "On");
+    value("sibling", "On");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { Off }").unwrap();
+    value("sibling", "Off");
+    value("leaf", "Off");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { bogus }").unwrap();
+    let out = eval("leaf");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("bogus"), "{out:?}");
+}
