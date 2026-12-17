@@ -92,6 +92,10 @@ pub struct PsiHashIndex {
     // multiple syncs must produce the same hashes as doing it all at once.
     // Only the replay identities include the surface call signature.
     replay_hashes: Vec<ReplayIdentity>,
+    // Scratch for world_digest. Like the pointer memos this is rebuilt
+    // after a snapshot, and reset with the index on rollback.
+    encoded_bindings: Vec<u8>,
+    encoded_len: usize,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
     opaque_slots: Vec<PrefixSlot>,
@@ -256,22 +260,28 @@ impl PsiHashIndex {
         }
         h.update(&0u64.to_le_bytes());
         h.update(&(self.slots.len() as u64).to_le_bytes());
-        for (pos, &ReplayIdentity { full, .. }) in self.replay_hashes.iter().enumerate() {
-            match full {
-                Some(bh) => {
-                    h.update(&[1]);
-                    h.update(&bh);
-                }
-                None => h.update(&[0]),
+        // The scope interfaces and binding count precede this stream, so
+        // the SHA state itself cannot be reused. Append just the new slots
+        // at SCC boundaries, when their names have been committed. This
+        // preserves the on-disk key without looking up every name again.
+        let bytes = &mut self.encoded_bindings;
+        for pos in self.encoded_len..self.replay_hashes.len() {
+            if let Some(hash) = self.replay_hashes[pos].full {
+                bytes.push(1);
+                bytes.extend_from_slice(&hash);
+            } else {
+                bytes.push(0);
             }
             if let Some(key) = elab.global_key_at(pos) {
-                h.update(&[1]);
-                h.update(&(key.len() as u32).to_le_bytes());
-                h.update(key.as_bytes());
+                bytes.push(1);
+                bytes.extend_from_slice(&(key.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(key.as_bytes());
             } else {
-                h.update(&[0]);
+                bytes.push(0);
             }
         }
+        self.encoded_len = self.replay_hashes.len();
+        h.update(bytes);
         h.finish()
     }
 }
@@ -1519,6 +1529,49 @@ fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleIm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_digest_matches_the_original_stream_across_extension_snapshot_and_rollback() {
+        fn check(index: &mut PsiHashIndex, elab: &Elaborator) {
+            let actual = index.world_digest(elab);
+            let mut h = Sha256::new();
+            h.update(DOMAIN_WORLD_DIGEST);
+            for interface in elab.decl_scope_interfaces() {
+                h.update(&(interface.len() as u64).to_le_bytes());
+                h.update(&interface);
+            }
+            h.update(&0u64.to_le_bytes());
+            h.update(&(index.slots.len() as u64).to_le_bytes());
+            for (pos, &ReplayIdentity { full, .. }) in index.replay_hashes.iter().enumerate() {
+                match full {
+                    Some(bh) => {
+                        h.update(&[1]);
+                        h.update(&bh);
+                    }
+                    None => h.update(&[0]),
+                }
+                if let Some(key) = elab.global_key_at(pos) {
+                    h.update(&[1]);
+                    h.update(&(key.len() as u32).to_le_bytes());
+                    h.update(key.as_bytes());
+                } else {
+                    h.update(&[0]);
+                }
+            }
+            assert_eq!(actual, h.finish());
+            assert_eq!(actual, index.world_digest(elab));
+        }
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let prelude = elab.semantic_image();
+        let mut index = PsiHashIndex::new();
+        check(&mut index, &elab);
+        let mut resumed = index.snapshot();
+        let src = "fn zero() -> Nat { 0 }\nfn next(n: Nat) -> Nat { Succ(n) }";
+        elab.elab_modules_on_demand(&[("dep", src, LintProfile::Default)], &[0], None, false).unwrap();
+        check(&mut index, &elab);
+        check(&mut resumed, &elab);
+        check(&mut index, &prelude.elaborator());
+    }
 
     #[test]
     fn incremental_index_splits_at_the_first_interface_even_after_a_snapshot() {
