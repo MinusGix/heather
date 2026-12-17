@@ -2,7 +2,7 @@
 //! of search. Completion and source agreement still use the translation.
 //! Everything from placement onwards uses the checked output literal.
 
-use super::{Reading, shared};
+use super::{Explain, Reading, shared, spelled_text};
 use crate::native::{plans, replay, routine};
 
 pub(super) const IMPORTS: &str = "import bytes_level_pipeline;
@@ -21,7 +21,8 @@ pub(super) struct Candidate {
 // A plan may be semantically sound but unsuitable for the available
 // register placements. Decline it before committing to emission. Malformed
 // probe output and failures of the selected certificate are hard errors.
-pub(super) fn propose(fork: &mut Reading, probe: &str, p: &str, imports: &str, translated: &str, m: usize)
+pub(super) fn propose(fork: &mut Reading, probe: &str, p: &str, imports: &str, translated: &str, m: usize,
+    explain: Explain, out: &mut dyn std::io::Write)
     -> Result<Option<Candidate>, String> {
     let module = format!("{probe}_pipeline");
     let stages = replay::probe();
@@ -95,6 +96,22 @@ fn {p}_pipeline() → List<Nat> {{
     let stage = format!("{p}_bytes");
     let mut proof = String::new();
     replay::emit_hoisted_plans(&mut proof, &stage, &plans, &stages.replay_steps)?;
+    // Read the exact plans about to enter the certificate. Search is not
+    // rerun for the report, and the proof never imports the reporter.
+    if explain != Explain::No {
+        let report = format!("{module}_report");
+        let detail = if explain == Explain::All { "True" } else { "False" };
+        fork.define(&report, &format!("{imports}{IMPORTS}import {module};
+import bytes_level_explain;
+{proof}
+fn {p}_report() → List<Nat> {{
+    bytes_level_explain::explanation(Some({p}_translated()), {stage}_plans(), {detail})
+}}
+"));
+        let words = fork.read(&format!("{report}::{p}_report"))?;
+        let text = spelled_text(&words).ok_or("bytes-level explanation did not read back")?;
+        write!(out, "bytes-level optimization\n{text}").map_err(|e| e.to_string())?;
+    }
     proof.push_str(&format!("
 fn {stage}_merge() → Bool {{ True }}
 fn {stage}_rules() → bytes_level_staged::StagedRules() {{ owned_rules() }}

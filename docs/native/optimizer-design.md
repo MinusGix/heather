@@ -63,6 +63,24 @@ certificate records `Edit::Prune`, leaving one comparison in the machine
 code. The [execution test](../../crates/cli/tests/native_branches.rs)
 checks both arms against C.
 
+With `--explain-optimizer`, each front end passes its certificate plans
+to the [same report](../../lib/native/bytes_level/bytes_level_explain.hthr).
+Runtime span programs first report FunctionIR rewrites separately.
+For example, an empty FunctionIR rule list for
+[`first_and_nothing`](../../examples/x86-native/own_rule.hthr) can be
+followed by a bytes-level replay of the client's `sub_self` rule.
+The report has no role in the proof.
+
+The runtime driver asks the earlier FunctionIR search for
+`write_bounds := False`. A proved comparison can select an arm and
+justify later rewrites. Emitting a second assignment to the comparison
+result would invalidate the recorded definition in `function_fits`.
+The [guard checker](../../lib/native/bytes_level/bytes_level_guarded_program.hthr)
+still has to justify every access. The direct reference lowering uses
+explicit constant assignments to learn bounds, so its callers retain
+the original behavior. The [paired test](../../lib/_tests/native/function_ir/function_ir_learn_tests.hthr)
+checks both plans with identical derivations.
+
 A working example of sharing an analysis is [`routine_views`](../../lib/native/bytes_level/bytes_level_demands.hthr).
 It works backwards from uses to the widths each local must supply.
 The [optimizer](../../lib/native/bytes_level/bytes_level_search.hthr) uses
@@ -1532,6 +1550,14 @@ that upper bound and proposes `mask_low` for a nine-bit mask. A backward
 walk over the reasons selects the two byte bounds and the addition,
 putting dependencies first and omitting unrelated facts. The resulting
 `Using(steps, rule, args)` is a rewrite with explicit premises.
+
+When a registered learner proposes a move or constant, search tries
+that edit before ordinary patterns. For example, the [runtime mask
+learner](../../examples/x86-native/own_learner.hthr) can eliminate the
+mask entirely. An earlier pattern would only switch its input to the
+narrow load and leave the mask in place. If replay rejects the learner's
+edit, the ordinary candidates remain available in their original order.
+Other learner proposals follow the patterns.
 
 The same example registers `high_byte_range`, a theorem about `x >> 56`.
 The optimizer uses it twice in `high_byte_sum`, once for each operand.

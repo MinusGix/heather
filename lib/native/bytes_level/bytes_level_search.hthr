@@ -180,19 +180,23 @@ fn first_accepted(instr: Instr, table: List<Rule>, live: Live, known: Known, edi
     }
 }
 
-// A learner proposes an instance only after the ordinary edits miss.
-// The walk helps it find the arguments. Only the registered rule at
-// that index and the replayer's own facts can justify the edit.
+// Prefer a learner that eliminates the operation to a pattern that
+// merely changes its inputs (e.g. a mask after a narrow load).
+// Otherwise keep pattern order. An uncheckable proposal never hides
+// a valid pattern. Only replay can justify either edit.
 fn choose_rule(node: Node, table: List<Rule>, choices: Tables, live: Live, known: Known, patterns: List<Matchable>, b: Bounds) → Edit {
-    let instr = Compute(node);
-    let matched = first_accepted(instr, table, live, known, rule_edits(patterns, node, b));
-    match matched {
-        Keep => match proposed_among(choices.learners, choices.placed, node, b.had) {
-            None => Keep,
-            Some(found) => first_accepted(instr, table, live, known, [found.edit(b.reasons)]),
+    let ordinary = rule_edits(patterns, node, b);
+    let candidates = match proposed_among(choices.learners, choices.placed, node, b.had) {
+        None => ordinary,
+        Some(found) => {
+            let eliminates = match found.node { Move(_, _, _) => True, _ => found.node.is_const() };
+            match eliminates {
+                True => Cons(found.edit(b.reasons), ordinary),
+                False => ordinary ++ [found.edit(b.reasons)],
+            }
         },
-        _ => matched,
-    }
+    };
+    first_accepted(Compute(node), table, live, known, candidates)
 }
 
 fn reads_bounds(ps: List<PatternFact>) → Bool {

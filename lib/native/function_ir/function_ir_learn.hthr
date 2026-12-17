@@ -11,9 +11,9 @@
 // conditional on the bit is its arm (`Plan::Arm`). An arm starts from what
 // its bit says of the comparison's operands (`Seen::taking`). A loop's body
 // starts from the ranges of the inputs its passes keep (`Seen::carried`).
-// Where a load or a store indexes by a comparison's left operand, the
-// decided bit is written after the comparison as a constant, which is what
-// the lowering reads the bound from.
+// The direct reference lowering consumes explicit bound bits. In the
+// bytes-level pipeline the decision stays a hypothesis. The comparison
+// retains its unique definition and the guarded checker verifies access.
 //
 // A word narrowed and widened again while its range is within the narrow
 // width is a move of it (`Seen::replaced`): the widening is dropped and the
@@ -63,7 +63,7 @@
 // which nothing reads the byte loads. What the walk keeps of the buffers
 // it forgets where the replayer's facts do.
 //
-// A comparison's bit stays written as a constant after it where an access
+// For the reference lowering a bit is written as a constant where an access
 // reads its bound from it: a load or a store indexed by the comparison's
 // left, or one of several bytes whose last byte that is. A constant an
 // earlier walk wrote for a bit this one decides again goes
@@ -153,12 +153,14 @@ record Helper { node: Node, waits: List<Nat> }
 // What is known of the buffers as they are where the walk stands, which is
 // what the replayer's facts keep of them (`Facts::forget`): the joins by
 // the word each is, the four-byte loads by the word each stage writes, and
-// the last byte load passed. And `ends`, which is of the whole function:
-// for the index of a load or a store of several bytes, how far past it the
-// last byte is.
-record Joins { of: NatMap<Join>, loads: NatMap<Word>, swaps: NatMap<Word>, words: List<Word>, last: Option<Nat>, ends: NatMap<Nat> }
+// the last byte load passed.
+record Joins { of: NatMap<Join>, loads: NatMap<Word>, swaps: NatMap<Word>, words: List<Word>, last: Option<Nat> }
 
-fn Joins::none(ends: NatMap<Nat>) → Joins { Joins(NatMap::empty(), NatMap::empty(), NatMap::empty(), [], None, ends) }
+fn Joins::none() → Joins { Joins(NatMap::empty(), NatMap::empty(), NatMap::empty(), [], None) }
+
+// These properties are fixed throughout a function, including across
+// branches and loops that discard the current buffer facts.
+record IndexUses { bases: NatMap<Bool>, ends: NatMap<Nat>, write_bounds: Bool }
 
 // What a function's undecided comparisons wait on. For a parameter, the
 // least value that would have every comparison met so far of a word with
@@ -182,7 +184,7 @@ record Seen {
     // What the arms entered owe, written with the first decision after.
     pending: List<Step>,
     // The words a load or a store indexes by.
-    indexes: NatMap<Bool>,
+    indexes: IndexUses,
     // The parameter of the function a word is, through moves and what a
     // loop does not change.
     origin: NatMap<Nat>,
@@ -250,9 +252,9 @@ fn Ordered::noting(self order: Ordered, made: NatMap<Node>, node: Node) → Orde
         })
 }
 
-fn Seen::start(indexes: NatMap<Bool>, ends: NatMap<Nat>, tables: Tables) → Seen {
+fn Seen::start(indexes: IndexUses, tables: Tables) → Seen {
     Seen(NatMap::empty(), NatMap::empty(), NatMap::empty(), NatMap::empty(), NatMap::empty(), [], indexes, NatMap::empty(), Wants(NatMap::empty(), [], [], []),
-        Ordered::none(), Joins::none(ends), tables)
+        Ordered::none(), Joins::none(), tables)
 }
 
 fn Seen::wanting(self seen: Seen, wants: Wants) → Seen {
@@ -456,12 +458,15 @@ fn Seen::ordered_by(self seen: Seen, c, l, r: Nat, bit: Bool) → Seen {
 fn Seen::ends_at(self seen: Seen, l: Nat) → Bool {
     match nat_map_get(seen.order.sums, l) {
         None => False,
-        Some(sum) => match nat_map_get(seen.joins.ends, sum.of) { None => False, Some(last) => last.same(sum.value) },
+        Some(sum) => match nat_map_get(seen.indexes.ends, sum.of) { None => False, Some(last) => last.same(sum.value) },
     }
 }
 
 fn Seen::bound_written(self seen: Seen, c, l: Nat) → List<Step> {
-    match flagged(seen.indexes, l) || seen.ends_at(l) { True => [Emit(Const(1, c, 1))], False => [] }
+    match seen.indexes.write_bounds && (flagged(seen.indexes.bases, l) || seen.ends_at(l)) {
+        True => [Emit(Const(1, c, 1))],
+        False => [],
+    }
 }
 
 // An order from `base` with room for `value`: what says `base` and
@@ -687,7 +692,7 @@ fn Seen::settles(self seen: Seen, node: Node) → Bool {
         BitOr(w, _, _, _) => w.same(1) && seen.has_settled(node),
         Add(_, o, l, r) => match made_constant(seen.made, l) && made_constant(seen.made, r) {
             False => False,
-            True => match nat_map_get(seen.indexes, o) { Some(_) => True, None => match nat_map_get(seen.joins.ends, l) { Some(_) => True, None => False } },
+            True => match nat_map_get(seen.indexes.bases, o) { Some(_) => True, None => match nat_map_get(seen.indexes.ends, l) { Some(_) => True, None => False } },
         },
         _ => False,
     }
@@ -992,12 +997,12 @@ fn Seen::joins_as(self seen: Seen, joins: Joins) → Seen {
 
 // The buffers may have changed, or the replayer's facts keep nothing of
 // them past here: nor does the walk.
-fn Seen::forgetting(self seen: Seen) → Seen { seen.joins_as(Joins::none(seen.joins.ends)) }
+fn Seen::forgetting(self seen: Seen) → Seen { seen.joins_as(Joins::none()) }
 
 fn Seen::join_of(self seen: Seen, id: Nat) → Option<Join> { nat_map_get(seen.joins.of, id) }
 
 fn Seen::joined(self seen: Seen, id: Nat, join: Join) → Seen {
-    seen.joins_as(Joins(nat_map_set(seen.joins.of, id, join), seen.joins.loads, seen.joins.swaps, seen.joins.words, seen.joins.last, seen.joins.ends))
+    seen.joins_as(Joins(nat_map_set(seen.joins.of, id, join), seen.joins.loads, seen.joins.swaps, seen.joins.words, seen.joins.last))
 }
 
 // What is owed is written.
@@ -1071,7 +1076,7 @@ fn Seen::joining(self seen: Seen, node: Node) → Joining {
         BufferLoad(b, f, x) => Joining(False, [], shared(seen.joined(b, match nat_map_get(seen.order.sums, x) {
             None => Join(f, x, 0, x, 1, 0, [Derive(29, [f, x, b])]),
             Some(sum) => Join(f, sum.of, sum.value, x, 1, 0, [Derive(29, [f, x, b])]),
-        }), λ kept => kept.joins_as(Joins(kept.joins.of, kept.joins.loads, kept.joins.swaps, kept.joins.words, Some(b), kept.joins.ends)))),
+        }), λ kept => kept.joins_as(Joins(kept.joins.of, kept.joins.loads, kept.joins.swaps, kept.joins.words, Some(b))))),
         ShiftLeft(w, s, a, c) => match w.same(64) {
             False => Joining(False, [], seen),
             True => match seen.join_of(a) {
@@ -1099,14 +1104,14 @@ fn Seen::joining(self seen: Seen, node: Node) → Joining {
         WideLoad(bytes, w, f, i) => match bytes.same(4) {
             False => Joining(False, [], seen),
             True => Joining(False, [], seen.joins_as(Joins(seen.joins.of, nat_map_set(seen.joins.loads, w, Word(f, i, w, 0, 0)), seen.joins.swaps,
-                seen.joins.words, seen.joins.last, seen.joins.ends))),
+                seen.joins.words, seen.joins.last))),
         },
         ByteSwap(width, s, w) => match width.same(32) {
             False => Joining(False, [], seen),
             True => match nat_map_get(seen.joins.loads, w) {
                 None => Joining(False, [], seen),
                 Some(word) => Joining(False, [], seen.joins_as(Joins(seen.joins.of, seen.joins.loads,
-                    nat_map_set(seen.joins.swaps, s, Word(word.buffer, word.at, word.loaded, s, 0)), seen.joins.words, seen.joins.last, seen.joins.ends))),
+                    nat_map_set(seen.joins.swaps, s, Word(word.buffer, word.at, word.loaded, s, 0)), seen.joins.words, seen.joins.last))),
             },
         },
         Resize(from, to, r, s) => match from.same(32) && to.same(64) {
@@ -1114,7 +1119,7 @@ fn Seen::joining(self seen: Seen, node: Node) → Joining {
             True => match nat_map_get(seen.joins.swaps, s) {
                 None => Joining(False, [], seen),
                 Some(word) => Joining(False, [], seen.joins_as(Joins(seen.joins.of, seen.joins.loads, seen.joins.swaps,
-                    Cons(Word(word.buffer, word.at, word.loaded, word.swapped, r), seen.joins.words), seen.joins.last, seen.joins.ends))),
+                    Cons(Word(word.buffer, word.at, word.loaded, word.swapped, r), seen.joins.words), seen.joins.last))),
             },
         },
         _ => Joining(False, [], match node.stores() { True => seen.forgetting(), False => seen }),
@@ -1260,7 +1265,7 @@ fn StructuredRegion::learn(self region: StructuredRegion, seen: Seen) → Learne
         Call(_, _, _, _) => Learned(Same, seen.forgetting()),
         Loop(inputs, _, parameters, _, body, _, next, outputs, _) => shared(seen.kept(inputs, parameters, next), λ kept =>
             shared(explain(100, seen.how, seen.proved, kept), λ why =>
-                shared(body.learn(seen.carried(inputs, parameters, next, parameters, Seen::start(seen.indexes, seen.joins.ends, seen.tables).wanting(seen.wants))), λ inner =>
+                shared(body.learn(seen.carried(inputs, parameters, next, parameters, Seen::start(seen.indexes, seen.tables).wanting(seen.wants))), λ inner =>
                     match seen.pending ++ why.steps {
                         Nil => Learned(Body(inner.plan), seen.carried(inputs, parameters, next, outputs, seen.wanting(inner.seen.wants)).forgetting()),
                         Cons(step, steps) => Learned(Derived(Cons(step, steps), inner.plan), seen.carried(inputs, parameters, next, outputs,
@@ -1359,8 +1364,8 @@ fn StructuredRegion::reads(self region: StructuredRegion, counts: NatMap<Nat>) �
 // Where the walk searches it has, of the whole function, how many times
 // each word is read: a spelling that reads further forward pays only
 // where it leaves the word it no longer reads unread (`Seen::frees`).
-fn Function::seen(self function: Function, tables: Tables) → Seen {
-    Seen::start(function.body.indexes(NatMap::empty()), function.body.ends(NatMap::empty()), match tables.asking {
+fn Function::seen(self function: Function, tables: Tables, write_bounds: Bool := True) → Seen {
+    Seen::start(IndexUses(function.body.indexes(NatMap::empty()), function.body.ends(NatMap::empty()), write_bounds), match tables.asking {
         Zero => tables,
         Succ(_) => tables.reading(function.body.reads(reads_counted(Cons(function.result, function.also), NatMap::empty()))),
     }).of_parameters(function.parameters)
@@ -1374,8 +1379,8 @@ fn Function::seen(self function: Function, tables: Tables) → Seen {
 // reads the nodes rules wrote others for and regroups where that frees a
 // word (`Seen::lends`): the walk after `find_helped`.
 fn Function::learn_plan(self function: Function, entries: List<RuleEntry> := registered(RuleEntry), learners: List<Learner> := registered(Learner),
-    spellings: Nat := 0, asking: Nat := 0) → Plan {
-    shared(function.body.learn(function.seen(Tables::of(entries, learners).searching(spellings).asking_for(asking))), λ learned => learned.plan)
+    spellings: Nat := 0, asking: Nat := 0, write_bounds: Bool := True) → Plan {
+    shared(function.body.learn(function.seen(Tables::of(entries, learners).searching(spellings).asking_for(asking), write_bounds := write_bounds)), λ learned => learned.plan)
 }
 
 // The conditionals a plan replaces by an arm.

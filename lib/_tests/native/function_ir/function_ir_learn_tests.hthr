@@ -101,19 +101,22 @@ theorem pair_guarded(): pair_sum().guard() = Some(pair_guard()) { refl }
 // Where it is not, both comparisons with the length are decided: i is
 // below 8 and the length is at least 16 (`above_left`); i + 8 is at most
 // 15.
-fn pair_plan() → Plan {
+fn pair_plan(write_bounds: Bool := True) → Plan {
+    let bound: Nat → List<Step> = λ c => match write_bounds { True => [Emit(Const(1, c, 1))], False => [] };
     Both(Nodes([Keep, Keep]), Arms(
         Both(Nodes([Keep, Keep]), Arms(Both(Nodes([Keep]), Arms(Both(Nodes([Keep]), Both(Nodes([Keep, Keep]),
             Arms(Both(Nodes([Keep]), Nodes([Keep])), Nodes([Keep])))), Nodes([Keep]))), Nodes([Keep]))),
         Both(Nodes([Keep, Keep]), Arms(
             Both(Nodes([Keep, Derive(2, [16, 14]), Derive(11, [1, 14, 16, 15]), Derive(2, [8, 3]), Derive(9, [2, 3, 7, 4]),
-                    Derive(7, [2, 1, 7, 16, 5]), Emit(Const(1, 5, 1))]),
-                Arm(True, Both(Nodes([Keep]), Both(Nodes([Keep, Keep, Derive(4, [2, 3, 0, 7, 8, 8, 7]), Derive(7, [7, 1, 15, 16, 8]), Emit(Const(1, 8, 1))]),
+                    Derive(7, [2, 1, 7, 16, 5])] ++ bound(5)),
+                Arm(True, Both(Nodes([Keep]), Both(Nodes([Keep, Keep, Derive(4, [2, 3, 0, 7, 8, 8, 7]), Derive(7, [7, 1, 15, 16, 8])] ++ bound(8)),
                     Arm(True, Both(Nodes([Keep]), Nodes([Keep]))))))),
             Nodes([Keep])))))
 }
 
 theorem pair_learned(): pair_sum().guarded(pair_guard()).learn_plan() = pair_plan() { refl }
+// Both arms are still proved when translation requires unique definitions.
+theorem pair_bounds_in_context(): pair_sum().guarded(pair_guard()).learn_plan(write_bounds := False) = pair_plan(write_bounds := False) { refl }
 theorem pair_decides(): pair_plan().decided() = 2 { refl }
 
 // The function the replayer makes of that plan: the arm for a short span

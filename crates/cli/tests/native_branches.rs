@@ -16,8 +16,11 @@ fn source_nested_conditionals_execute() {
                 let Some(idx) = queue.lock().unwrap().pop_front() else { break };
                 let name = names[idx];
                 let _slot = heather_cli::showcase::bounded_compile_slot();
-                let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-                    .args(["compile-x86", "examples/x86-native/branches.hthr", name, "-o"])
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+                cmd.arg("compile-x86");
+                if name == "repeated_guard" { cmd.arg("--explain-optimizer"); }
+                let result = cmd.current_dir(&root)
+                    .args(["examples/x86-native/branches.hthr", name, "-o"])
                     .arg(dir.join(format!("{name}.s"))).args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
                     .output().unwrap();
                 assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -29,6 +32,8 @@ fn source_nested_conditionals_execute() {
                     assert!(certificate.contains(claim), "missing {claim}: {}", String::from_utf8_lossy(&result.stderr));
                 }
                 if name == "repeated_guard" {
+                    let report = String::from_utf8_lossy(&result.stdout);
+                    assert!(report.contains("bytes-level optimization") && report.contains("pruned a branch"), "{report}");
                     assert!(certificate.contains("Edit::Prune") && certificate.contains("placed_replayed_runs_below("));
                     assert_eq!(certificate.matches("CmpRR(").count(), 1, "the second comparison should be gone");
                 }

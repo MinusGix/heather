@@ -798,7 +798,9 @@ fn cond_wrap_loop(guarded: Bool) → Program {
 }
 
 theorem cond_wrap_pruned(): branches(body_of(optimized([], cond_wrap_loop(True)))) = 3 { refl }
-theorem cond_wrap_runs(): answer_word(run(optimized([], cond_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(3))], heap0(), io0()), 0) = Some(2) { refl }
+theorem cond_wrap_runs(): answer_word(run(optimized([], cond_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(3))], heap0(), io0()), 0) = Some(2) {
+    rewrite(run_eq_views(optimized([], cond_wrap_loop(True)), everywhere(), 16, 0, [Word(BitVec::ofNat(3))], heap0(), io0()), refl)
+}
 theorem cond_wrap_unguarded_kept(): branches(body_of(optimized([], cond_wrap_loop(False)))) = 3 { refl }
 
 // Monotone step up (`while i != bound` with `i := i + 1`): proves `i <= bound` inductively,

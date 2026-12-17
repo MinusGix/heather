@@ -142,9 +142,7 @@ pub(super) struct Shape {
 /// below its return address where `--stack` does not say.
 pub(super) const DEFAULT_STACK: u64 = 65536;
 
-/// Whether `compile-x86` runs the optimizer over a program that is lent
-/// spans: it does unless `HEATHER_OPTIMIZE=off`, which is there to measure
-/// what the passes buy and to tell a refusal of theirs from the lowering's.
+/// Controls both the initial span passes and the shared bytes-level schedule.
 pub(super) fn optimizing() -> bool { std::env::var("HEATHER_OPTIMIZE").as_deref() != Ok("off") }
 
 /// The stem the lowered program's definitions are named under: the
@@ -1080,6 +1078,10 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
         };
         let wanted = format!("{earlier}, Wanted::usual()");
         let replay = |search: &str| (Stage::Replay, search.to_string());
+        // The shared translation keeps a comparison's definition in scope.
+        // Its proof can use the bit without overwriting that definition.
+        let learn = |past: &str, asking: usize| replay(&format!(
+            "find_learned{past}(spellings := 8, asking := {asking}, write_bounds := False)"));
         // The walks search (`spellings := 8`, `Seen::searched`): at a node
         // they follow the rules through up to eight other spellings of its
         // word and of each word it reads, and write the cheapest. The
@@ -1098,7 +1100,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
             let last = tested[0].function.clone();
             tested.extend(run(&mut fork, &mut modules, "p", &named(&tested), Some(last),
                 &[(Stage::Inline, format!("find_inlined_past({wanted})")), replay("find_copied_past()"), replay("find_swept_past()"),
-                    replay("find_learned_past(spellings := 8)"), replay("find_copied_past()"), replay("find_swept_past()")])?);
+                    learn("_past", 0), replay("find_copied_past()"), replay("find_swept_past()")])?);
             if fits(&mut fork, &modules, &tested, "tested_")? && lowers(&mut fork, &modules, &tested, "tested_")? {
                 made = tested;
             }
@@ -1108,7 +1110,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
         if made.is_empty() {
             let mut learned = tidied.clone();
             learned.extend(run(&mut fork, &mut modules, "l", &named(&tidied), tidied.last().map(|last| last.function.clone()),
-                &[replay("find_learned(spellings := 8)")])?);
+                &[learn("", 0)])?);
             if learned.len() > tidied.len() {
                 let last = learned.last().map(|last| last.function.clone());
                 learned.extend(run(&mut fork, &mut modules, "m", &named(&learned), last, &[replay("find_copied()"), replay("find_swept()")])?);
@@ -1134,8 +1136,8 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
                 worded.extend(put);
                 let last = worded.last().map(|last| last.function.clone());
                 worded.extend(run(&mut fork, &mut modules, "x", &named(&worded), last,
-                    &[replay(&format!("find_learned{past}(spellings := 8)")), replay(&format!("find_copied{past}()")), replay(&format!("find_swept{past}()")),
-                        replay(&format!("find_learned{past}(spellings := 8)")), replay(&format!("find_swept{past}()"))])?);
+                    &[learn(past, 0), replay(&format!("find_copied{past}()")), replay(&format!("find_swept{past}()")),
+                        learn(past, 0), replay(&format!("find_swept{past}()"))])?);
                 if lowers(&mut fork, &modules, &worded, "worded_")? {
                     made = worded;
                 }
@@ -1166,7 +1168,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
             if stored.len() > made.len() {
                 let last = stored.last().map(|last| last.function.clone());
                 stored.extend(run(&mut fork, &mut modules, "z", &named(&stored), last,
-                    &[replay(&format!("find_swept{past}()")), replay(&format!("find_learned{past}(spellings := 8)")), replay(&format!("find_copied{past}()")),
+                    &[replay(&format!("find_swept{past}()")), learn(past, 0), replay(&format!("find_copied{past}()")),
                         replay(&format!("find_swept{past}()"))])?);
                 if lowers(&mut fork, &modules, &stored, "stored_")? {
                     made = stored;
@@ -1188,7 +1190,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
                 helped.extend(put);
                 let last = helped.last().map(|last| last.function.clone());
                 helped.extend(run(&mut fork, &mut modules, "i", &named(&helped), last,
-                    &[replay(&format!("find_learned{past}(spellings := 8, asking := 8)")), replay(&format!("find_copied{past}()")), replay(&format!("find_swept{past}()"))])?);
+                    &[learn(past, 8), replay(&format!("find_copied{past}()")), replay(&format!("find_swept{past}()"))])?);
                 if lowers(&mut fork, &modules, &helped, "helped_")? {
                     made = helped;
                 }
@@ -1224,7 +1226,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ plan_explained({}) }}
                     if !lines.iter().any(|known| known == line) { lines.push(line.to_string()); }
                 }
             }
-            let _ = writeln!(out, "function {k}: {}", match lines.len() { 0 => "no rule used".to_string(), 1 => "1 rule used".to_string(), n => format!("{n} rules used") });
+            let _ = writeln!(out, "FunctionIR function {k}: {}", match lines.len() { 0 => "no rule used".to_string(), 1 => "1 rule used".to_string(), n => format!("{n} rules used") });
             for line in &lines { let _ = writeln!(out, "{line}"); }
             // And what was not: the rules whose nodes fit a node of the
             // function kept and that a range or their condition kept from
@@ -1563,7 +1565,7 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     } else { format!("{definitions}{rooms_extra}") };
     // Level-indexed recursion has a separate depth/peak contract.
     let candidate = if optimizing() && proof_kind != shared::ProofKind::Levels {
-        pipeline::propose(&mut fork, &probe, prefix, &imports, &rooms_extra, m)?
+        pipeline::propose(&mut fork, &probe, prefix, &imports, &rooms_extra, m, explain, out)?
     } else { None };
     let optimized = candidate.is_some();
     if optimized {
