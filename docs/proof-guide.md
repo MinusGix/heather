@@ -369,10 +369,12 @@ Prefer these over hand-written `j` motives:
 - **`by verify_loop()`** (with `import solver_loop for tactics;` or
   `import tactics;`). State the invariant as separate premises or
   [one record](tactics/algorithm-proofs.md#carrying-an-invariant-record)
-  in a theorem about one recursive call, including a lifted `f::run`. Use distinct locals
-  for varying arguments. The tactic follows the program's branches,
+  in a theorem about one recursive call, including a lifted `f::run`.
+  Use distinct locals for varying arguments. The tactic follows the program's branches,
   reuses unchanged premises and proves the changed ones from the tests,
   registered facts and arithmetic. Simple bounds need no registration.
+  For [machine-word binary search](tactics/algorithm-proofs.md#binary-search-on-machine-words)
+  it can use a monotonicity premise directly.
   Import `loop` for visited prefixes and `solver_laws` to register a
   `LoopRule` for domain lemmas. Pass `rules := [...]` or `contracts := [...]`
   to restrict discovery. See [the examples and limits](tactics/algorithm-proofs.md#verifying-a-loop).

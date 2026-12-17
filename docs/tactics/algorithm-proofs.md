@@ -64,6 +64,7 @@ change outside the six bodies in those files, including unrelated edits.
 
 ```sh
 scripts/bench-proofs
+scripts/bench-proofs --loops
 cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
 scripts/bench-proofs --measure --paths
@@ -72,7 +73,12 @@ scripts/bench-proofs --measure --scanner
 scripts/bench-proofs --measure
 ```
 
-The first command needs only Git and Python. Measurement runs uncached
+The first two commands need only Git and Python. The second compares
+the two probes and both binary searches with their versions before
+loop automation. It checks that the programs and the four theorem
+statements match. The six-proof T10 comparison keeps its original base.
+
+Measurement runs uncached
 checks with `--deny-axioms`, one kernel worker and `--timings`. It collects
 each declaration by module and item name in the first check that covers
 it, including imported helpers. It rejects a duplicate row in that check
@@ -1140,52 +1146,58 @@ explicitly. The test then repeats, breaks, repairs and undoes the edit.
 
 ### Cost of the complete proofs
 
-The three bodies went from 93 lines to 3. The exhaustion lemmas, read
-lemma, registrations and imports add 33 lines outside those bodies,
-for a net saving of 57 lines in the two collection modules.
+The four bodies went from 131 lines to 4. Across the two collection
+modules and the native search example, other changes including lemmas,
+registrations and imports add 35 lines, for a net saving of **92 lines**.
+`scripts/bench-proofs --loops` excludes blank lines and comments. These
+are changes to clients. The tactic implementation and tests are separate.
 
 | Declaration | Body lines | Host requests | Restores | Kernel evaluation steps |
 |---|---:|---:|---:|---:|
-| `swiss_find_slot_run_spec` | 32 → 1 | 372 → 1,001 | 7 → 29 | 106,656 → 348,907 |
-| `swiss_probe_insert_run_spec` | 34 → 1 | 381 → 1,310 | 7 → 41 | 137,526 → 426,300 |
-| `bsearch_fuel_spec` | 27 → 1 | 20,548 → 580 | 2,078 → 6 | 210,833 → 523,267 |
-| **Total** | **93 → 3** | **21,301 → 2,891** | **2,092 → 76** | **455,015 → 1,298,474** |
+| `swiss_find_slot_run_spec` | 31 → 1 | 340 → 1,001 | 6 → 29 | 98,493 → 348,907 |
+| `swiss_probe_insert_run_spec` | 36 → 1 | 330 → 1,311 | 6 → 41 | 115,653 → 426,300 |
+| `bsearch_fuel_spec` | 41 → 1 | 7,245 → 580 | 707 → 6 | 130,524 → 523,267 |
+| `lower_bound_in_splits` | 23 → 1 | 1,220 → 1,614 | 0 → 2 | 495,037 → 839,032 |
+| **Total** | **131 → 4** | **9,135 → 4,506** | **719 → 78** | **839,707 → 2,137,506** |
 
-All six checks recorded zero `Cases` or `Branches` requests. The
-functional induction principle already supplies the paths. The two
-probes pay for discovering and composing evidence that the explicit
-proofs supplied by hand. In binary search, the old exit proofs invoked
-`cs_grind()` repeatedly during elaboration. The new driver proves the
-exit fields from the two exclusions and the bounds. It also constructs
-and checks a functional induction proof. Across the three declarations,
-host requests fell 86% and kernel evaluation steps grew by a factor of
-2.85. The six new supporting declarations add 86,902 evaluation steps
-and zero tactic requests.
+Across the four declarations, host requests fell 51% and kernel
+evaluation steps grew by a factor of 2.55. The six new supporting
+declarations add 86,902 evaluation steps and zero tactic requests.
+The two probes and the word search pay for discovering and composing
+evidence that the explicit proofs supplied by hand. The savings come
+from SortedVec. Its old proof invoked `cs_grind()` when fuel ran out.
+The new tactic uses the two exclusions and the bounds directly at
+both exits. It also constructs a functional induction proof that the
+kernel checks. All eight measurements recorded zero `Cases` or
+`Branches` requests.
 
 Checking the whole files, including imports, puts that work in context.
-SwissTable used 1.3% more requests and 0.4% more evaluation steps.
-SortedVec used 56.8% fewer requests and 2.8% more evaluation steps.
-The counters measure different work. Neither measures elapsed time.
+SwissTable used 1.5% more requests and 0.4% more evaluation steps.
+SortedVec used 30.5% fewer requests and 3.4% more evaluation steps.
+Native binary search used 14.2% more requests and 8.3% more evaluation
+steps. The counters measure different work. Neither measures elapsed time.
 
 The [binary search edit benchmark](../../perf/README.md#editing-a-library-proof)
 distinguishes proof work from replay. On the second edit,
-`bsearch_fuel_spec` still used 580 requests, but only 115,082 evaluation
-steps. With a fresh process that edit decoded 2,280 declaration records.
-A resident daemon decoded none, with the same proof counters. Use
+`bsearch_fuel_spec` used 580 requests and 115,082 evaluation steps.
+A fresh process decoded 2,290 declaration records and made 2,289
+lookups. The daemon decoded none and made 47 lookups, with the same
+proof counters. Both rechecked one item and wrote 105,848 bytes. Use
 `--timings-dir target/replay` and inspect `target/replay/search-edit2.tsv`
 to compare these measurements with a cold check.
 
 To reproduce the comparison, use a clean checkout with a release CLI.
-The source patch holds the compiler and tactic library fixed. Only the
-two collection modules revert to the proofs from `b7be8aeaf` on the
-before side. One sample suffices for these counters.
+The source patch holds the compiler and tactic library fixed. It changes
+only the three clients. Their original sources at `43b2fde97` also match
+the ones in `62ee9e664`. One sample suffices for these counters.
 
 ```sh
-git diff b7be8aeaf..96c95df7b -- lib/std/data/swiss_table.hthr lib/std/data/sorted_vec.hthr > loops.patch
+git diff 43b2fde97..fc6ab6616 -- lib/std/data/swiss_table.hthr \
+    lib/std/data/sorted_vec.hthr examples/binary-search/search.hthr > loops.patch
 scripts/perf ab --source-patch loops.patch \
     --mode bare --samples 1 --kernel-workers 1 --cpu-secs 1200 --mem-gib 10 \
     --only swiss_table --file lib/std/data/swiss_table.hthr --file lib/std/data/sorted_vec.hthr \
-    --heather "$PWD/target/release/heather"
+    --file examples/binary-search/search.hthr --heather "$PWD/target/release/heather"
 raw=target/perf-ab/raw
 scripts/timings --columns requests,splits,restores,steps \
     --diff "$raw/sorted_vec-before-1.tsv" "$raw/sorted_vec-after-1.tsv" bsearch_fuel_spec
