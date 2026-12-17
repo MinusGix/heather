@@ -24,7 +24,7 @@ Heather now has **two distinct verification worlds** that have not yet been full
      - **Verified `.k0` text parser (`k0_5_parse.hthr` + `k0_5_parse_helpers_sound.hthr` + `k0_5_parse_sound.hthr`):** `k0_5_parse_machine_sound` strictly verified in `k0_5_sweep` under `K0 --max-level 3` (0 axioms).
      - The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr) (`k0_alg_check_env_sound`, `k0_alg_check_env_le3_sound`) are now **100% unconditional** (**0 remaining `K0AlgMeta` obligations**, down from 71 → 0 via constructive Token-Set `D_∞`, 0 `Classical`, 0 `funext`, 0 axioms). Rust and Lean independently verified all **4,204/4,204** declarations in 13.1s (`diff = 0`).
      - [Machine-code proofs](../../lib/c0/k0_5_elf_sound.hthr#L1221) and [start-driver proofs](../../lib/c0/k0_5_start_sound.hthr) unconditionally prove the full Linux `_start` strict `.k0` text path (`SYS_read` loop → `"k0 1"` → `parse` → `arena` → mode 4 → `check_env` → `SYS_write` → `SYS_exit(0)` → `K0StrictEnvWF` / `K0StrictEnvWFLe3`) directly on `k0_5_elf_prog()`.
-   - **Trust boundary.** Both Lean 4 (`checkEnvFast_sound`, `checkEnvFast_le3_consistent`) and Heather's bare-metal `K0.5` ELF64 (`k0_5_start_strict_sound`, `k0_5_start_strict_sound_le3`) now have **unconditional, zero-axiom soundness proofs** verified by both Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`). The remaining TCB for `./k0_5` is purely the physical x86-64 ISA / Linux syscall boundary (plus `hdom` input-domain bounds on parsed nodes/decls).
+   - **Trust boundary.** Both Lean 4 (`checkEnvFast_sound`, `checkEnvFast_le3_consistent`) and Heather's bare-metal `K0.5` ELF64 (`k0_5_start_strict_sound`, `k0_5_start_strict_sound_le3`) now have **unconditional, zero-axiom soundness proofs** verified by both Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`). The theorems are stated on `k0_5_elf_prog()` in Heather's x86-64 / Linux model and cover the `"k0 1"` text path. Beyond the physical x86-64 ISA / Linux syscall boundary and the `hdom` input-domain bounds on parsed nodes/decls, the TCB for the file `./k0_5` still includes (checked against the code on 2026-12-17): **the Rust emitter** (`emit_k0_5_elf` re-encodes the program with `assemble_prog_numbers` in `crates/cli/src/export_k0.rs` and compares only the code length with `prog_len`; nothing proves or tests that the emitted bytes are the proved ones), **the legacy `.k0b` modes** still in `_start` (mode 1 validate-only exits `0` without type checking, as does empty stdin; no end-to-end theorem covers them), and **the level bound** (`./k0_5` does not enforce `--max-level 3`; `k0_5_start_strict_sound_le3` takes `K0DeclsLevelsLe3` as a premise). Tracked in [`issues/k0-5-file-trust-boundary.md`](../../issues/k0-5-file-trust-boundary.md).
 
 ### Independent replay of K0.5
 
@@ -33,8 +33,23 @@ Rust `k0_check` and pure kernel-verified Lean 4 `k0_lean` (`FastCheck`) independ
 
 *Previous snapshots:* 2026-12-14 (9 roots, uncached 512 MiB BSS): **9,006/9,006** (`5859d5a4…`, 139.4s Lean); 2026-12-13 (7 roots, 9 obligations): **5,207/5,207** (`4fde8476…`, 36m legacy Lean); 2026-12-12 (7 roots, pre-metatheory reduction): **4,721/4,721** (`35c87663…`).
 
+**State at `505db5463` (2026-12-17).** The figures in this section are the 2026-12-15 snapshot. Only the Rust half
+was re-run at this commit: the nine-root export gives **9,525** declarations (0 refused, `95,500,068` bytes,
+SHA-256 `3cc75750bf58644b8d1760970d4422f3092cae3685e149594b27ba918a176036`), and `k0_check --strict --max-level 3`
+verifies **9,525 of 9,525** (0 axioms, 0 skips, 0 rejections). `k0_lean` was not run on this export (no Lean on
+the machine), so `diff = 0` is not re-established for it. The export stopped at a 12 GiB address-space rail and completed under 14 GiB.
+The emitted `./k0_5`, run natively on the same certificate, exits `21` with summary `[8971, 0, 50, 504, 0]`
+(360 s); on a 183-declaration `k0_spec::k0_spec_id_nat_typed` certificate it exits `0` with `[183, 0, 0, 0, 0]`.
+At this commit the in-suite sweeps that replay these corpora in Rust `K0`
+(`crates/core-kernel/tests/{c0,k0_5,k0_alg,bytes_level,library}_sweep.rs`) fail at load, before checking anything:
+their loader refuses `import cycle: ordered_field -> linarith -> ordered_field` (`library_sweep` loses five of
+its seven tests, the other four targets all of theirs). The CLI exporter that the
+`scripts/k0-*-verify` scripts use falls back to the cyclic loader, and `--emit-k0-5` through it still writes
+the 198,628-byte ELF with the SHA-256 given in §2.4.
+
 Run [`scripts/k0-5-verify`](../../scripts/k0-5-verify) with the Rust toolchain
-and the repository’s pinned Lean toolchain. It builds the exporter and both
+and a Lean 4 toolchain (the repository does not pin one: no `lean-toolchain`
+file is checked in under `crates/core-kernel/lean`). It builds the exporter and both
 checkers, exports the shared certificate and compares their reports. Even
 a skip caused solely by a dependency fails the run. With arena-backed
 `FastCheck` (`--parallel --jobs 2`, `ulimit -v 16G`), the full 9,466-declaration
