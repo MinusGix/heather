@@ -13,8 +13,8 @@ own.
 ## What it does
 
 ```
-HOL4 theory ──export.sml──▶ typed S-expressions ──hol2hthr.py──▶ Heather module
-                                                   + hints.json     (checked by `heather check`)
+HOL4 theory ──export.sml──▶ typed S-expressions ──hol2hthr.py──▶ Heather module ──derive_exec.py──▶ executor equations
+                                                   + hints.json     (checked by `heather check`)          (each proved by `refl`)
 tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_replay.py──▶ replay files
                                                    (evaluated on the generated model, compare_replay.py)
 ```
@@ -48,6 +48,16 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   translated: a library constant the table does not know yet takes every
   definition that uses it out of the module, and that must not pass
   quietly (after one upstream bump it was the executor and `step`).
+- `derive_exec.py` reads a generated module and writes `<module>_exec.hthr`:
+  for each constructor of the instruction type, the theorem that the
+  executor on it equals its arm of the executor's `match`, with the storage
+  record, the state and every operand a variable. It cuts the arms out of
+  the generated text and states each as an equation proved by `refl`, so it
+  is not trusted: an arm cut wrongly does not check. It fails on an arm it
+  cannot cut and when the equations do not cover the constructors exactly.
+  These are what a proof about one instruction rewrites with
+  (`isa/README.md`); unfolding the executor itself would bring all of its
+  arms into the goal.
 - `drift.py` (`run drift`) compares two dumps: per theory, the datatypes,
   constructors and record fields added, removed or retyped, and the
   definitions added, removed or changed. It is how a bump is read; the
@@ -106,11 +116,18 @@ scripts/hol-import/run replay /path/outside/the/repo
   starts with `(source "repository@commit")` lines, and the generated
   modules repeat them, so a module says where it came from without anyone
   keeping a pin in step.
-- `translate` takes a few seconds. `--check` writes nothing and fails if a
-  checked-in module is not what its dump translates to.
+- `translate` takes a few seconds and also writes the derived equations
+  (`derive_exec.py`). `--check` writes nothing and fails if a checked-in
+  module is not what its dump translates to, or a checked-in `_exec` module
+  not what its module gives.
 - `check` is `heather check` of the checked-in modules (well under a
   minute for x86-64 with a cold cache, most of it elaborating the decoder
-  and the executor's one large `match`).
+  and the executor's one large `match`), then of the derived equations,
+  then of every module under `isa/` for that target. Each of those files
+  imports the model and elaborates it again
+  (`issues/import-over-warm-declaration-store-elaborates-slowly.md`), so
+  the tier's time is the model's elaboration once per file; what the files
+  themselves prove is seconds in all.
 - `replay` fetches x86-hol at the commit the dump names, for its hardware
   observations, and evaluates every one on the checked-in model. The
   integer corpora take tens of minutes; the floating-point and x87 ones,
@@ -142,7 +159,9 @@ scripts/hol-import/run replay /path/outside/the/repo
 See the issue. In short: the output is one unformatted module with
 `Sq`-prefixed names, the replay is by untrusted evaluation (two cases were
 also kernel-checked by `refl` in about a second each), and nothing yet
-relates the generated model to `lib/std/arch/x86_64/`.
+relates the generated model to `lib/std/arch/x86_64/`. `isa/` holds the
+first theorems stated over the generated x86-64 model directly (one
+instruction family, from emitted bytes to a run of a block).
 
 The replay does not reach everything (`vendor/sequent-isa/replay.tsv`
 has the list). Of the floating-point and x87 observations, those whose
