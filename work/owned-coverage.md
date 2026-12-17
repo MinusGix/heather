@@ -1,17 +1,20 @@
 ---
-title: Generate source coverage for a new owned export
-reviewed: 2026-12-16
+title: Automate the proof for calling an owned function from Rust
+reviewed: 2026-12-17
 milestone: nh-ownership
 needs: [owned-generics, shared-lowering]
 ---
 ## Done when
-A new instantiation of a polymorphic container links and runs with a generated proof covering its actual arguments, result and writes. A swapped or dropped argument fails even when the return value is unchanged.
-
-## Resume
-Start with a linked ring client, then try the same generator on a different signature. Identify which hand-written obligations reflect the signature and which require algorithm-specific facts.
+You can export the ring buffer for another element type and Heather proves that Rust passes the right arguments, gets the right answer and sees the right changes to the buffer. You don’t have to write that proof again.
 
 ## Evidence
-The existing exports have checked witnesses. `lib/_tests/lang/ownership/owned_pin_boundary_tests.hthr` shows why result equality alone can miss an ignored argument. See [[owned-fn-source-pin]].
+All 83 existing owned exports have proofs. One test shows why we need them. A function returns its first argument, so swapping the other two gives the right answer every time. Heather still catches the swap.
 
 ## Remaining
-Derive encoder coverage and admission from the signature. Record any manual proof steps a new caller still has to supply in `docs/native/owned-native-cli.md`.
+Each new export still needs its own proof. Heather should be able to work out how to pass the arguments from the function’s type. Proving that the algorithm itself is correct is a separate job.
+
+## Resume
+Start from a `poly_ring_push` binding and try a fresh instantiation, then a second signature. Separate the obligations determined by the signature from the algorithm laws. Document residual manual steps in `docs/native/owned-native-cli.md`.
+
+## Handoff
+See [[owned-fn-source-pin]], `scripts/owned-pin/README.md` and `crates/cli/tests/linked_exports.rs`. Require independent input and output encoder equalities and admission. Retain the ignored-argument counterexample and the `swapped_inputs` refusal in `lib/_tests/lang/ownership/owned_pin_boundary_tests.hthr`.

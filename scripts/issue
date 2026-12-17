@@ -551,7 +551,7 @@ def queue_text(rows, *, full=False, review=False, depth=2):
             if r["newer"]:
                 lines.append("Updated since review — " + ", ".join(r["newer"]))
             for name, body in r["sections"].items():
-                if full or name in ("Resume", "Decision", "Revisit"):
+                if full or name in ("Done when", "Decision", "Revisit"):
                     lines += ["", f"**{name}**", "", body]
             lines.append("")
     return "\n".join(lines) or ("No review flags." if review else "No live workstreams.")

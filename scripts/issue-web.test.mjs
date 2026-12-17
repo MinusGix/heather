@@ -11,7 +11,7 @@ const issue = {slug:'sample', title:'Check a new client', status:'open', labels:
 const base = {id:'base', title:'Foundation', lane:'done', reviewed:'2026-10-01', flags:[],
   milestones:[], issues:[], needs:[], newer:[], waiting:[], sections:{Evidence:'Verified.'}};
 const client = {...base, id:'client', title:'Caller', lane:'now', needs:['base'],
-  flags:['Decision'], issues:['sample'], sections:{Decision:'See [[sample]].'}};
+  flags:['Decision'], issues:['sample'], sections:{Decision:'Use the new scanner?', Resume:'Technical instructions. See [[sample]].', Handoff:'Check the assembly.'}};
 const data = {stamp:'test', today:'2026-10-01', issues:[issue], queue:[client,base]};
 // A system Chrome only needs playwright-core, with no browser downloads.
 const driver = process.env.CHROME_BIN ? createRequire(import.meta.url)('playwright-core') : playwright();
@@ -32,6 +32,27 @@ try {
     return route.abort();
   });
   await page.goto(root);
+  await page.waitForSelector('#handoff');
+  assert.equal(await page.isVisible('#handoff .technical .block'), false);
+  assert.match(await page.innerText('#handoff'), /new scanner/);
+  await page.click('#handoff summary');
+  assert.match(await page.innerText('#handoff'), /Technical instructions/);
+  assert.match(await page.innerText('#handoff'), /Check the assembly/);
+  await page.click('.lane [data-work=client]');
+  assert.equal(await page.isVisible('#handoff .technical .block'), true);
+  for (const width of [360, 760, 1200]) {
+    await page.setViewportSize({width, height:780});
+    for (const name of ['base','client']) {
+      const button = page.locator('.lane [data-work='+name+']');
+      await button.scrollIntoViewIfNeeded();
+      const y = (await button.boundingBox()).y;
+      await button.click();
+      assert.equal((await button.boundingBox()).y, y, 'selection stays in place');
+      assert.equal(await page.locator('#plan').evaluate(el => el.scrollTop), 0);
+      assert.equal(await page.isVisible('#handoff .technical .block'), false);
+      assert.equal(await page.locator('#handoff').getAttribute('data-id'), name);
+    }
+  }
   await page.click('[data-mode=review]');
   assert.equal(await page.locator('.lane .stream').count(), 1);
   await page.click('[data-v=paths]');
@@ -40,6 +61,7 @@ try {
   await page.check('#pending');
   assert.equal(await page.locator('.tree button').count(), 1);
   await page.setViewportSize({width:360, height:760});
+  await page.click('#handoff summary');
   await page.click('#handoff [data-slug=sample]');
   assert.match(await page.innerText('.latest'), /Worked/);
   assert.equal(await page.isVisible('#side'), false);

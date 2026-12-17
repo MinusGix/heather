@@ -54,8 +54,10 @@ for it. If the next refinement only expands a local catalogue of cases,
 record its value and return to the caller. A substantial detour keeps its
 return step in the handoff. Recheck the original use after the fix.
 
-At a meaningful handoff, update the matching workstream in place. Say
-what someone can now do, cite the evidence, and name remaining limitations,
+At a meaningful handoff, update the matching workstream in place. Write
+the overview for Minus. Give a concrete example of what works and what
+still gets in the way. Keep technical detail, links and implementation
+questions in Resume or Handoff. Record remaining limitations,
 unverified paths and manual steps. Put user-visible limitations in the
 owning guide and give significant unfinished work an issue or explicit
 decision. Report where to resume. When asked for directions, use

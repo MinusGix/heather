@@ -40,7 +40,7 @@ milestone: self-lexer
 needs: [shared-lowering]
 ---
 ## Done when
-A caller parses a library file through the linked scanner with matching tokens.
+Heather can use its own scanner to parse a library file and get the same tokens as the Rust scanner.
 
 ## Resume
 Trace the parser entry point and check [[self-lexer-linked]] for remaining callers.
@@ -50,14 +50,25 @@ Trace the parser entry point and check [[self-lexer-linked]] for remaining calle
 workstream. Reserve it for a real dependency. The viewer derives the reverse
 links. Ordinary `[[issue-links]]` provide context and evidence.
 
+Write the overview for Minus. What can I do now? What still gets in the
+way? Give one concrete example of a success or failure. A ring buffer
+that refuses a fifth push without overwriting anything says more than
+a list of test paths. Write the title and the sections below in everyday
+language, keeping Heather names where they help.
+
+The viewer folds **Resume** and **Handoff** under **Agent handoff**.
+Put file paths, issue references, commands, specialized terminology and
+open implementation questions there. `scripts/issue resume <id>` and
+**Copy handoff** include the overview and all the technical detail.
 Use these level-two headings, each with content.
 
 - **Done when** states what the user or downstream caller can do.
 - **Resume** gives the next concrete experiment, including where to return
   from a detour. Required until Done.
+- **Handoff** keeps any further technical details the next agent will need.
 - **Evidence** and **Remaining** are required in Now and Done. Say what
-  ran, what is still manual, what failed or remains untested, and where
-  follow-ups live. Say so explicitly if there is no evidence yet.
+  worked, what is still manual, and what failed or remains untested.
+  Say so explicitly if there is no evidence yet.
 - **Decision** names a choice for Minus. Remove it once settled and keep
   the decision in the owning doc or issue.
 - **Migration** uses Markdown task boxes for cutover, consumers, cleanup

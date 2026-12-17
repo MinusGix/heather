@@ -1,26 +1,29 @@
 ---
-title: Finish the FunctionIR migration
-reviewed: 2026-12-16
+title: What’s left of FunctionIR?
+reviewed: 2026-12-17
 milestone: nh-ownership
 needs: [shared-lowering]
 ---
 ## Done when
-Each remaining consumer has moved or has a documented reason to stay. The replacement still catches incorrect results on the linked scanner and SHA programs.
-
-## Resume
-Trace one scanner export from source to the public symbol. Inventory who imports the reference modules, separating tests and comparison tools from production.
+We can delete the old FunctionIR compiler and still catch bad scanner output and wrong SHA-256 hashes. If we keep any part of it, we know which test needs it and why.
 
 ## Evidence
-The direct compiler survives in six optional modules under `lib/native/function_ir/reference/`. See [[bytes-level-translation]] and `docs/native/priorities.md`.
+Heather no longer uses the old compiler to build programs. It still translates runtime functions into FunctionIR before handing them to the new backend. Six modules keep the old compiler around for tests.
 
 ## Remaining
-Three optimized plans still need independent comparison coverage. The original-source comparison answers a different question. Removing reference modules alone leaves FunctionIR as a translation input.
+The old compiler can’t compile the optimized scanner or two optimized SHA-256 functions. We can compare their results, but the assembly comparison falls back to the original source.
 
 ## Decision
-Which parts should disappear altogether, and should we retain an independent differential compiler?
+Do we want to retire just the old compiler, or should Heather stop producing FunctionIR altogether?
 
 ## Migration
-- [x] Switch production consumers to shared lowering
-- [x] Isolate the old lowering from production imports
-- [ ] Account for the remaining comparison and proof fixtures
-- [ ] Remove obsolete paths and guard the chosen boundary
+- [x] Move all 17 runtime programs to the shared backend.
+- [x] Keep the old compiler out of production builds.
+- [ ] Find out which tests still need the old compiler and why.
+- [ ] Delete what we can and add a test to keep it out.
+
+## Resume
+Trace `scan_tokens` from the frontend through `bytes_level::Program` to the linked symbol. List imports of `function_ir_reference*` under `lib/` and in generated fixtures. Which comparisons would disappear with those imports? Keep the scope decision separate from the inventory.
+
+## Handoff
+See [[bytes-level-translation]], `lib/native/function_ir/reference/README.md` and `docs/native/priorities.md`. The legacy planner refuses the optimized cuts for `sha256_init`, `sha256_update` and `scan_tokens`. Distinguish the original-source fallback in `scripts/bytes-level-compare` from the execution checks in `scripts/bytes-level-crosscheck`.

@@ -284,9 +284,14 @@ h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
 .pane .migration ul { list-style:none; padding:0; }
 .pane .migration li { margin:5px 0; }
 .lane .stream:focus-visible { outline:2px solid var(--accent); }
-@media (min-width:801px) {
-  .plan-grid > div { position:sticky; top:20px; max-height:calc(100dvh - 125px); overflow:auto; padding:2px; }
-}
+/* Keep the chooser stationary while the selected note changes length. */
+.plan-inner.queue { height:100%; display:flex; flex-direction:column; padding-bottom:20px; }
+.queue .plan-grid { min-height:0; flex:1; align-items:stretch; grid-template-rows:minmax(0,1fr); }
+.plan-grid > * { overflow:auto; overscroll-behavior:contain; }
+.plan-grid > div { padding:2px; }
+.technical { margin-top:22px; border-top:1px solid var(--line); padding-top:16px; }
+.technical summary { cursor:pointer; font-weight:550; color:var(--muted); }
+.technical .actions { border:none; padding-top:0; }
 .btn { padding:5px 10px; font-size:12px; font-weight:500; }
 #plan { overflow:auto; }
 .plan-inner { max-width:1296px; margin:auto; padding:30px 4% 70px; }
@@ -315,9 +320,8 @@ h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
 .pane .md p:last-child { margin-bottom:0; }
 .pane .lead { font-size:16px; }
 .pane .block { margin-top:23px; }
-.pane .resume,.pane .decision { padding:15px 18px; border-radius:10px; background:color-mix(in srgb,var(--open) 9%,var(--panel)); }
-.resume h3,.done { color:var(--open); }
-.pane .decision { background:color-mix(in srgb,var(--warn) 9%,var(--panel)); }
+.pane .evidence h3,.done { color:var(--open); }
+.pane .decision { padding:15px 18px; border-radius:10px; background:color-mix(in srgb,var(--warn) 9%,var(--panel)); }
 .decision h3 { color:var(--warn); }
 .pane .actions { padding-top:18px; margin-top:22px; border-top:1px solid var(--line); }
 .pane .actions .btn { padding:7px 12px; }
@@ -354,7 +358,12 @@ h1.dtitle,.ov h2 { font:600 24px/1.2 var(--serif); overflow-wrap:anywhere; }
   #q { flex:1; }
   .brand { font-size:22px; }
   #live { order:4; }
-  .plan-grid { display:block; }
+  .queue .plan-grid { grid-template-columns:100%; grid-template-rows:minmax(0,32%) minmax(0,1fr); gap:12px; }
+  .queue .pane { margin-top:0; }
+  .queue .lane:not(:has(.stream)) { display:none; }
+  .queue .stream { padding:9px 12px; }
+  .queue .stream small { margin-top:2px; }
+  .queue .lane { margin:0 0 10px; }
   .pane { margin-top:22px; }
   .plan-head { margin-bottom:18px; }
   .plan-head h1 { font-size:30px; }
@@ -761,27 +770,34 @@ function workLinks(ids) {
 }
 function handoff(w) {
   if (!w) return "";
-  const sections = Object.entries(w.sections).map(([name, value]) => {
-    const cls = ["Decision","Resume","Migration"].includes(name) ? name.toLowerCase() : "";
-    return `<section class="block ${cls}"><h3>${esc(name)}</h3>
-      <div class="md ${name === "Done when" ? "lead" : ""}">${md(value)}</div></section>`;
-  });
+  const overview = [], technical = [];
+  for (const [name, value] of Object.entries(w.sections)) {
+    const cls = ["Decision","Evidence","Migration"].includes(name) ? name.toLowerCase() : "";
+    const target = ["Resume","Handoff"].includes(name) ? technical : overview;
+    const label = name === "Handoff" ? "Technical notes" : name;
+    target.push(`<section class="block ${cls}"><h3>${esc(label)}</h3>
+      <div class="md ${name === "Done when" ? "lead" : ""}">${md(value)}</div></section>`);
+  }
   const unlocks = D.queue.filter(x => x.needs.includes(w.id)).map(x => x.id);
   const links = (label, ids) => ids.length ? `<div class="block"><h3>${label}</h3>${workLinks(ids)}</div>` : "";
-  return `<article class="pane" id="handoff">
-    <div class="between"><span class="kicker">${titleCase(w.lane)} &nbsp; / &nbsp; ${w.id}</span>
+  return `<article class="pane" id="handoff" data-id="${w.id}">
+    <div class="between"><span class="kicker">${titleCase(w.lane)}</span>
       <span class="quiet">Reviewed ${w.reviewed}</span></div>
     <h2>${esc(w.title)}</h2>
     ${w.newer.length ? `<div class="quiet">Updated since review · ${w.newer.map(s => inline("[[" + s + "]]")).join(" ")}</div>` : ""}
-    ${sections.join("")}
+    ${overview.join("")}
     ${links("Waiting for", w.waiting)}
     ${links("Built on", w.needs.filter(id => !w.waiting.includes(id)))}
     ${links("Enables", unlocks)}
-    <div class="actions">
-      <button class="btn" id="copy-work">Copy handoff</button>
-      ${w.milestones.map(m => `<button class="btn" data-ms="${esc(m)}">${esc(m)} issues ↗</button>`).join("")}
-      <code>scripts/issue resume ${w.id}</code>
-    </div></article>`;
+    <details class="technical">
+      <summary>Agent handoff</summary>
+      ${technical.join("")}
+      <div class="actions">
+        <button class="btn" id="copy-work">Copy handoff</button>
+        ${w.milestones.map(m => `<button class="btn" data-ms="${esc(m)}">${esc(m)} issues ↗</button>`).join("")}
+        <code>scripts/issue resume ${w.id}</code>
+      </div>
+    </details></article>`;
 }
 function workList() {
   if (S.mode === "activity") {
@@ -866,10 +882,18 @@ function renderPlan() {
   S.work = current?.id;
   const modes = {all:"All", review:"Review " + D.queue.filter(w => w.flags.length).length, activity:"Activity"};
   const laneScroll = $(".plan-grid > div")?.scrollTop || 0;
-  el.innerHTML = `<div class="plan-inner"><div class="plan-head"><h1>${map ? "Capability paths" : "Core queue"}</h1>
+  const prev = $("#handoff");
+  const same = current && prev?.dataset.id === current.id;
+  const noteScroll = same ? prev.scrollTop : 0;
+  const expanded = same && $(".technical", prev).open;
+  el.innerHTML = `<div class="plan-inner${map ? "" : " queue"}"><div class="plan-head"><h1>${map ? "Capability paths" : "Core queue"}</h1>
     ${map ? '<span class="quiet">Prerequisite → outcome</span>' : `<div class="seg">${Object.entries(modes).map(([k,v]) =>
       `<button data-mode="${k}" aria-pressed="${S.mode === k}" class="${S.mode === k ? "on" : ""}">${v}</button>`).join("")}</div>`}
     </div>${map ? tree + handoff(current) : `<div class="plan-grid"><div>${workList()}</div>${handoff(current)}</div>`}</div>`;
+  if (same) {
+    $("#handoff .technical").open = expanded;
+    $("#handoff").scrollTop = noteScroll;
+  }
   if (map) drawPaths();
   else $(".plan-grid > div").scrollTop = laneScroll;
 }
@@ -1471,13 +1495,14 @@ function wire() {
     if (!t.closest("#side,#filter-toggle")) $("#main").classList.remove("filters");
     const work = t.closest("[data-work]");
     if (work) {
+      if (planning() && S.work === work.dataset.work) return;
       S.work = work.dataset.work;
       if (!planning()) { S.v = "queue"; S.mode = "all"; }
       if (S.mode === "review" && !D.work.get(S.work).flags.length) S.mode = "all";
       if (S.v === "paths" && !work.closest(".tree")) { S.target = null; S.pending = false; }
       commit(true);
-      if (innerWidth <= 800) $("#handoff")?.scrollIntoView({block:"start"});
-      else if (S.v === "queue") $("#plan").scrollTop = 0;
+      const selected = $("#plan .stream[aria-current=true]");
+      selected?.focus({preventScroll:true});
       return;
     }
     if (t.id === "copy-work") { copyWork(t); return; }
