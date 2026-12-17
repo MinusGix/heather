@@ -7252,6 +7252,7 @@ pub struct CyclicDemandReplayPlan {
     tactic_only_upstream: Vec<usize>,
     target_scc_keys: Vec<(Vec<usize>, ModuleCacheKey)>,
     single_target_deps: Option<ModuleDependencyIdentity>,
+    prime_proofs: bool,
 }
 
 impl CyclicDemandReplayPlan {
@@ -7264,6 +7265,7 @@ impl CyclicDemandReplayPlan {
         current: &crate::loader::CyclicGraph,
         target: usize,
         profile: LintProfile,
+        checkpoint: &heather_cache::decl_cache::ResidentProof,
     ) -> Option<Self> {
         let deps = self.single_target_deps.as_ref()?;
         let before = &previous.graph.modules;
@@ -7278,16 +7280,22 @@ impl CyclicDemandReplayPlan {
         }
         let m = &after[target];
         if before[target].src == m.src { return Some(self.clone()); }
-        if !supports_cyclic_demand(&m.src)
-            || tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src)
-        {
-            return None;
-        }
+        let ord = self.ordered_targets[0];
+        let local = checkpoint.local_body_edit(ord, &m.src)
+            && checkpoint.local_body_edit(ord, &before[target].src);
+        let prime_proofs = if local {
+            self.prime_proofs
+        } else {
+            if tactic_imports_of(&m.name, &m.src) != tactic_imports_of(&m.name, &before[target].src) {
+                return None;
+            }
+            cyclic_demand_options(&m.src)?.prime_proofs
+        };
         let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
             &[(&m.name, &m.src, profile)], &self.upstream_digest, self.review, self.meaning_check,
         );
         let key = ModuleCacheKey::for_source(&m.name, &m.src, deps, profile);
-        Some(Self { exact_key, target_scc_keys: vec![(vec![target], key)], ..self.clone() })
+        Some(Self { exact_key, prime_proofs, target_scc_keys: vec![(vec![target], key)], ..self.clone() })
     }
 }
 
@@ -7441,13 +7449,26 @@ pub fn probe_cyclic_clean_closure(
     identities
 }
 
-fn supports_cyclic_demand(src: &str) -> bool {
+struct CyclicDemandOptions {
+    prime_proofs: bool,
+}
+
+fn cyclic_demand_options(src: &str) -> Option<CyclicDemandOptions> {
+    use heather_syntax::Item;
     // `generate` items rely on the `tactic` protocol being registered via
     // topological module loading (even when reached transitively through a
     // helper like `derive`), so targets containing `generate` stay on the
     // topological SCC replay path.
-    heather_syntax::parse_file(src).is_ok_and(|file|
-        !file.items.iter().any(|it| matches!(it, heather_syntax::Item::Generate(_))))
+    let file = heather_syntax::parse_file(src).ok()?;
+    if file.items.iter().any(|it| matches!(it, Item::Generate(_))) { return None; }
+    // Avoid decoding and preparing the whole original graph just to
+    // discover a directive that prevents isolating any proof. The
+    // elaborator checks eligibility again after lowering.
+    let prime_proofs = !file.items.iter().any(|it| matches!(it,
+        Item::UseInstance(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)))
+        && file.items.iter().any(|it| matches!(it, Item::Decl(d)
+            if d.kind == heather_syntax::DeclKind::Theorem));
+    Some(CyclicDemandOptions { prime_proofs })
 }
 
 /// Probe whether unified demand-first `DeclRecord` replay applies to a cyclic
@@ -7468,8 +7489,9 @@ pub fn plan_cyclic_demand_replay(
     if target_indices.is_empty() {
         return None;
     }
-    if target_indices.iter().any(|&i| !supports_cyclic_demand(&cyclic.graph.modules[i].src)) {
-        return None;
+    let mut prime_proofs = target_indices.len() == 1;
+    for &i in target_indices {
+        prime_proofs &= cyclic_demand_options(&cyclic.graph.modules[i].src)?.prime_proofs;
     }
     // Every SCC touching a target must consist solely of targets so we never
     // skip elaborating a cyclic partner of an edited target.
@@ -7578,6 +7600,7 @@ pub fn plan_cyclic_demand_replay(
         tactic_only_upstream,
         target_scc_keys,
         single_target_deps,
+        prime_proofs,
     })
 }
 
@@ -7605,7 +7628,7 @@ pub fn run_resident_cyclic_demand_replay(
     cyclic: &crate::loader::CyclicGraph,
     lint_profiles: &[LintProfile],
     plan: &CyclicDemandReplayPlan,
-    resident: Option<&mut heather_cache::decl_cache::ResidentProof>,
+    mut resident: Option<&mut heather_cache::decl_cache::ResidentProof>,
 ) -> DemandCheckOutcome {
     let n = cyclic.graph.modules.len();
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
@@ -7620,6 +7643,28 @@ pub fn run_resident_cyclic_demand_replay(
         by_orig
     };
 
+    let skip_target_records = plan.review || plan.meaning_check;
+    let all_specs: Vec<(&str, &str, LintProfile)> = plan
+        .ordered_indices
+        .iter()
+        .map(|&orig| {
+            let m = &cyclic.graph.modules[orig];
+            (m.name.as_str(), m.src.as_str(), lint_profiles[orig])
+        })
+        .collect();
+    if plan.prime_proofs && !skip_target_records && freshness == ImageFreshness::Exact
+        && let Some(slot) = resident.as_deref_mut()
+        && let [ord] = plan.ordered_targets.as_slice()
+        && dcache.exact_path(plan.exact_key).is_file()
+        && let Some(check) = slot.open_original(
+            &dcache, plan.exact_key, elab, &all_specs, *ord, &plan.tactic_only_upstream,
+        )
+    {
+        return DemandCheckOutcome::Ok {
+            warnings: remap_warnings(check.warnings), modules_replayed: 1, replayed_items: 0,
+            deferred_tactic_modules: check.deferred_tactic_modules,
+        };
+    }
     // Under `--review`, always elaborate target declarations fresh (replaying
     // upstream dependencies from `DeclRecordCache`) so module-level
     // `Lint::UnusedImport` and review-only lints fire faithfully without
@@ -7646,15 +7691,6 @@ pub fn run_resident_cyclic_demand_replay(
         };
     }
 
-    let skip_target_records = plan.review || plan.meaning_check;
-    let all_specs: Vec<(&str, &str, LintProfile)> = plan
-        .ordered_indices
-        .iter()
-        .map(|&orig| {
-            let m = &cyclic.graph.modules[orig];
-            (m.name.as_str(), m.src.as_str(), lint_profiles[orig])
-        })
-        .collect();
     elab.reset_value_metrics();
     let target_names: Vec<&str> = plan.ordered_targets
         .iter()
@@ -7670,14 +7706,34 @@ pub fn run_resident_cyclic_demand_replay(
     // prefix only for a verified change inside a single theorem body.
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
-        if let Some(slot) = resident { provider.retain_prefix(slot); }
-        provider.prepare_proof_edit(module, src, |old, expected| {
+        if let Some(slot) = resident { provider.retain_prefix(slot, plan.prime_proofs); }
+        provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
             );
             if key != expected { return None; }
+            if let Some(start) = local {
+                return Some((start, src.len() as isize - old.len() as isize));
+            }
             single_proof_edit(old, src)
         });
+        if let Some(result) =
+            provider.recheck_opaque(elab, &all_specs, *ord, plan.exact_key, &plan.tactic_only_upstream)
+        {
+            let checked = match result {
+                Ok(checked) => checked,
+                Err(error) => return DemandCheckOutcome::Err { fail_pos: plan.ordered_indices[*ord], error },
+            };
+            for (_, key) in &plan.target_scc_keys {
+                let iface = heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(*key);
+                let _ = dcache.save_clean_module_stamp(*key, iface);
+            }
+            return DemandCheckOutcome::Ok {
+                warnings: remap_warnings(checked.warnings), modules_replayed: 0,
+                replayed_items: checked.replayed_items,
+                deferred_tactic_modules: checked.deferred_tactic_modules,
+            };
+        }
     }
     let res = elab.elab_modules_on_demand(&all_specs, &plan.ordered_targets, Some(&mut provider), true);
     match res {

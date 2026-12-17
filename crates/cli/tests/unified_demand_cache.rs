@@ -1159,7 +1159,7 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
 
 #[cfg(unix)]
 #[test]
-fn resident_proof_edits_resume_only_the_verified_prefix() {
+fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     let root = scratch_dir("proof");
     let sock = root.join("d.sock");
     let cache = root.join("cache");
@@ -1168,6 +1168,7 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
     for i in 1..10 {
         base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
     }
+    base.push_str("theorem upstream(): f9() = 7 { refl }\n");
     std::fs::write(root.join("base.hthr"), &base).unwrap();
     std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
     let mut client = String::from("import base;\n");
@@ -1175,13 +1176,27 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
         client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));
     }
     client.push_str("theorem later(): f9() = 7 { good15() }\n");
-    let check = |proof: &str, ok: bool| {
-        let src = client.replace("good15(): f9() = 7 { refl }", &format!("good15(): f9() = 7 {{ {proof} }}"));
+    client.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
+    let change = |name: &str, proof: &str, ok: bool| {
+        let src = client.replace(&format!("{name}(): f9() = 7 {{ refl }}"),
+            &format!("{name}(): f9() = 7 {{ {proof} }}"));
         std::fs::write(root.join("client.hthr"), src).unwrap();
         let out = run_daemon_check(&root, &sock, &cache,
-            &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
+            &["--format", "json", "--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr");
         assert_eq!(out.status.code(), Some(if ok { 0 } else { 1 }), "{out:?}");
+        if proof.contains("missing_proof") {
+            let decl = if proof.contains("inserted") { "inserted" } else { "good15" };
+            let field = format!(r#""module":"client","decl":"{decl}""#);
+            assert!(String::from_utf8_lossy(&out.stdout).contains(&field), "{out:?}");
+        }
         std::fs::read_to_string(root.join("proof.tsv")).unwrap()
+    };
+    let check = |proof: &str, ok: bool| change("good15", proof, ok);
+    let restart = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .args(["daemon", "stop", "--socket", sock.to_str().unwrap()])
+            .output().unwrap();
+        assert!(out.status.success(), "{out:?}");
     };
     let count = |log: &str, name: &str| {
         let col = log.lines().find(|l| l.starts_with("scope\t")).unwrap()
@@ -1192,21 +1207,76 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
     check("refl", true);
     check("refl", true);
     let first = check("good0()", true);
-    assert!(count(&first, "decl_lookups") >= 25, "{first}");
-    for body in ["good1()", "missing_proof", "good10()"] {
+    assert_eq!(count(&first, "decl_lookups"), 0, "{first}");
+    assert_eq!(count(&first, "decl_records_decoded"), 0);
+    assert_eq!(fresh_items(&first, "client"), ["good15"]);
+    // Select another checkpoint, then switch back to the first theorem.
+    let other = change("good12", "good1()", true);
+    assert_eq!(fresh_items(&other, "client"), ["good12"]);
+    assert_eq!(count(&other, "decl_lookups"), 0);
+    assert_eq!(count(&check("good2()", true), "decl_lookups"), 0);
+    // Open an exact original from another process, then change it.
+    restart();
+    let open = check("refl", true);
+    assert_eq!(count(&open, "decl_proof_index_hits"), 1, "{open}");
+    let opened = check("good3()", true);
+    assert_eq!(count(&opened, "decl_lookups"), 0, "{opened}");
+    assert_eq!(count(&opened, "decl_records_decoded"), 0);
+    // A name which the original never demanded is present in the
+    // index, but needs the full driver before we can use its body.
+    let extra = check("upstream()", true);
+    assert!(count(&extra, "decl_lookups") > 0, "{extra}");
+    // The upstream declaration may itself replay from its module store.
+    assert_eq!(fresh_items(&extra, "client"), ["good15"]);
+    // The full bundle authenticates the optional index. A torn write or
+    // a different publisher's sidecar must fall back to normal preparation.
+    let index = std::fs::read_dir(cache.join("decl-records")).unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "demand")).unwrap();
+    let bytes = std::fs::read(&index).unwrap();
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    std::fs::write(&index, corrupt).unwrap();
+    restart();
+    let fallback = check("good7()", true);
+    assert_eq!(count(&fallback, "decl_proof_index_hits"), 0);
+    assert_eq!(fresh_items(&fallback, "client"), ["good15"]);
+    assert_eq!(count(&check("missing_proof", false), "decl_lookups"), 0);
+    std::fs::write(&index, bytes).unwrap();
+    // Finally start with just the disk snapshot and an already-edited file.
+    restart();
+    let disk_edit = check("good4()", true);
+    assert_eq!(fresh_items(&disk_edit, "client"), ["good15"]);
+    assert_eq!(count(&disk_edit, "decl_lookups"), 0, "{disk_edit}");
+    assert!(count(&disk_edit, "decl_records_decoded") > 0);
+    assert_eq!(count(&disk_edit, "decl_proof_index_hits"), 1);
+    for body in ["good1()", "missing_proof", "\n  good10()\n"] {
         let result = check(body, body != "missing_proof");
         assert_eq!(fresh_items(&result, "client"), ["good15"]);
         assert_eq!(count(&result, "decl_records_decoded"), 0);
-        assert!(count(&result, "decl_lookups") <= 5, "{result}");
+        assert_eq!(count(&result, "decl_lookups"), 0, "{result}");
     }
     // A different process can consume the compact snapshot under the
     // same key. No part of the daemon checkpoint is required on disk.
     let disk = run_check(&root, &cache, &[], "client.hthr");
     assert!(disk.status.success() && String::from_utf8_lossy(&disk.stdout)
         .contains("1 semantic module replayed"), "{disk:?}");
+    // The multiline proof moved the warning and its suggested fix.
+    let hot = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    let cold = run_check(&root, &root.join("cold-warnings"), &[], "client.hthr");
+    // Only the cold closure reports the count of hidden import warnings.
+    let client_diagnostics = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("warning[lint/nested-call]"), "{out:?}");
+        stderr.split("\nnote: ").next().unwrap().trim_end().to_owned()
+    };
+    assert_eq!(client_diagnostics(&hot), client_diagnostics(&cold));
+    assert_eq!(client_diagnostics(&disk), client_diagnostics(&cold));
     // A forward reference is fine. A cycle through an erased proof
     // must fail both with and without the checkpoint.
-    check("good16()", true);
+    let forward = check("good16()", true);
+    assert!(count(&forward, "decl_lookups") > 0, "{forward}");
     check("later()", false);
     for store in [&cache, &root.join("cold")] {
         let out = run_check(&root, store, &[], "client.hthr");
@@ -1214,6 +1284,10 @@ fn resident_proof_edits_resume_only_the_verified_prefix() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("cyclic dependency"), "{out:?}");
     }
     check("good2()", true);
+    // Matching the outer bytes alone cannot prove the change is inside
+    // one declaration. A second theorem must still be checked.
+    check("good1() } theorem inserted(): f9() = 7 { missing_proof", false);
+    check("good5()", true);
     // Moving to another theorem must never resume past it.
     let earlier = client.replace("good1(): f9() = 7 { refl }", "good1(): f9() = 7 { absent }");
     std::fs::write(root.join("client.hthr"), earlier).unwrap();

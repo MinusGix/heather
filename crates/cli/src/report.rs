@@ -513,6 +513,22 @@ impl<'a> Reporter<'a> {
         imported: bool,
         expect_hint: Option<usize>,
     ) {
+        self.module_with_decl(shown, src, errs, warns, imported, expect_hint, None);
+    }
+
+    /// A single failed theorem can supply its already resolved name for
+    /// JSON diagnostics and run history. Other errors use the file spans.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn module_with_decl(
+        &mut self,
+        shown: &str,
+        src: &str,
+        errs: &[ElabError],
+        warns: &[Warning],
+        imported: bool,
+        expect_hint: Option<usize>,
+        decl: Option<&str>,
+    ) {
         let hide = imported && !self.all_warnings;
         let to_err = self.format == Format::Human && !self.goals;
         for w in warns {
@@ -575,7 +591,8 @@ impl<'a> Reporter<'a> {
         self.total.0 += distinct.len();
         // The declarations the errors are inside, for `@failed`: a module's
         // top-level items, by span.
-        let items = if self.json_wanted() { declarations(src) } else { Vec::new() };
+        let known = decl.filter(|_| errs.len() == 1);
+        let items = if self.json_wanted() && known.is_none() { declarations(src) } else { Vec::new() };
         let module = module_name(shown);
         let mut first_shown = true;
         for (text, e, k) in &distinct {
@@ -614,8 +631,12 @@ impl<'a> Reporter<'a> {
                     Some(span) => location(shown, src, span.start, span.end),
                     None => vec![("file", json::string(shown))],
                 };
-                let decl = e.span().and_then(|s| items.iter().find(|(span, _)| span.start <= s.start && s.start < span.end));
-                if let Some((_, name)) = decl {
+                let decl = known.or_else(|| {
+                    let s = e.span()?;
+                    items.iter().find(|(span, _)| span.start <= s.start && s.start < span.end)
+                        .map(|(_, name)| name.as_str())
+                });
+                if let Some(name) = decl {
                     fields.push(("module", json::string(&module)));
                     fields.push(("decl", json::string(name)));
                 }

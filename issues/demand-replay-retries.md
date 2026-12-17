@@ -137,3 +137,50 @@ substantial elaboration before the first demand snapshot exists.
   opaque interfaces while tracking actual proof openings, registrations,
   source positions and import usage. A first edit still builds the prefix
   and priming SwissTable still incurs 5,390 suspensions.
+- 2026-12-16: The daemon retains the verified suffix for repeated simple applications
+  in one opaque theorem. The first edit must establish an ordered copy of
+  every other record. The next proof checks in isolation, with fallback for
+  new demands, changed interfaces or import usage, and later proof openings.
+  JSON errors use the declaration already identified by the checkpoint.
+
+  The release solver_induct resident sequence checked the second proof
+  once with zero declaration lookups and decodes, now required by
+  scripts/bench-modules. It took 5.6 ms in the daemon. A broken proof
+  took 3.7 ms, with no writes. A new process replayed the compact snapshot.
+  Three runs of twelve further fresh edits per run (increasing the depth
+  of nested sym pairs) had an 8.0 ms daemon median, with 29 of 36 below
+  10 ms. Separate uninstrumented CLI runs had an 11.0 ms median including
+  startup and transport. The first edit still built the checkpoint in
+  621 ms. Target first-edit setup, latency variation and tactic work next.
+- 2026-12-16: The daemon now captures up to 24 isolated theorem checkpoints while
+  checking the original. A fresh process can also recover them through a
+  verified full replay. Run scripts/bench-modules --real induct
+  --prime-resident --check --json to include the original in the daemon.
+  The first edit took 7.7 ms in a release run, with one fresh proof, one
+  kernel check, zero lookups and zero decodes. The broken proof took
+  4.1 ms and wrote nothing.
+
+  In nine fresh sessions opening a copy of the same primed disk cache
+  before editing, the daemon median was 484 ms to open and 6.4 ms for
+  the first edit. All nine first edits were below 10 ms in the daemon.
+  The instrumented client median was 13.1 ms including transport. Starting
+  on the already-edited file (--resident) still cost 446 ms in one run,
+  including 133 ms parsing and 1,771 records decoded. Target that cold
+  reconstruction and client overhead next. Generator-heavy files still
+  use ordered replay.
+- 2026-12-16: Eligible full checks now save a static demand index next to the proof
+  hint. Its digest in the full bundle binds it to the original sources
+  and lint profiles. The daemon reparses just the target and still checks
+  the entire recorded binding order at the kernel gate. Missing or damaged
+  indexes fall back to full preparation. The resident induction benchmark
+  requires a proof index hit on a fresh daemon and accounts for sidecar
+  writes. The solver_induct index occupied 794 KiB.
+
+  Nine fresh release daemons per scenario, each given a copy of the same
+  primed disk cache, had median times of 306 ms to open the original and
+  315 ms to start directly on the edited file. The latter spent 5.3 ms
+  parsing, 60 ms loading, 60 ms validating and 51 ms relocating. All 1,771
+  records still decoded. After opening, first edits took 6.6 ms median in
+  the daemon and 12.9 ms including the instrumented client. Eight of nine
+  daemon edits were under 10 ms. Target dependency validation and identity
+  relocation next while preserving the checks on referenced positions.

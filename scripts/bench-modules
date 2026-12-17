@@ -36,7 +36,7 @@ def stores(directory):
     # outside the timed check to measure logical publication bytes even
     # with older binaries that lack dedicated counters.
     return {p.name: (st.st_ino, st.st_size)
-            for pattern in ("*.hscc", "*.proof")
+            for pattern in ("*.hscc", "*.proof", "*.demand")
             for p in (directory / "cache/decl-records").glob(pattern)
             for st in (p.stat(),)}
 
@@ -110,6 +110,8 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
                   bundles=table.cell(run, "decl_bundles_decoded"),
                   decoded=table.cell(run, "decl_records_decoded"),
                   lookups=table.cell(run, "decl_lookups"))
+    if "decl_proof_index_hits" in table.columns:
+        counts["proof_index_hits"] = table.cell(run, "decl_proof_index_hits")
     phases = {phase: table.value(run, f"decl {phase} ms") for phase in PHASES}
     if theorem:
         retries = table.scoped("retry")
@@ -134,7 +136,7 @@ def check(binary, directory, target, *, instructions=False, theorem=None, broken
     return counts, table.value(run, "total ms"), phases
 
 
-def check_real_work(case, stage, counts, *, resident=False):
+def check_real_work(case, stage, counts, *, resident=False, prime_resident=False):
     """Upper bounds leave room for improvements. Never gate on wall time."""
     if stage == "cold":
         return
@@ -183,9 +185,18 @@ def check_real_work(case, stage, counts, *, resident=False):
         if written > 3 * 1024 * 1024:
             yield f"published {written} bytes (limit 3 MiB)"
     if resident and case in ("swiss", "induct"):
+        if stage == "edit" and case == "induct":
+            limits.update(lookups=0)
+            if prime_resident:
+                limits.update(decoded=0)
+            elif counts.get("proof_index_hits") != 1:
+                yield "expected the original static demand index on a fresh daemon"
         if stage == "edit2":
-            # The new proof may pull in a previously unused tactic.
-            limits.update(decoded=1, lookups=650 if case == "swiss" else 450)
+            # Only SwissTable may pull in a previously unused tactic.
+            if case == "swiss":
+                limits.update(decoded=1, lookups=650)
+            else:
+                limits.update(decoded=0, lookups=0)
         if stage == "broken":
             limits.update(decoded=0, lookups=0)
     if (repeat or stage == "broken") and written:
@@ -195,7 +206,7 @@ def check_real_work(case, stage, counts, *, resident=False):
             yield f"{key} = {counts[key]} (limit {limit})"
 
 
-def real_sample(binary, case, *, instructions=False, timings_dir=None, resident=False):
+def real_sample(binary, case, *, instructions=False, timings_dir=None, resident=False, prime_resident=False):
     path, theorem, (proof, first, second) = REAL[case]
     source = (ROOT / "lib" / path).read_text()
     start = source.index("theorem " + theorem)
@@ -212,7 +223,7 @@ def real_sample(binary, case, *, instructions=False, timings_dir=None, resident=
                                    ("broken", "missing_edit_proof"), ("repair", second), ("undo", first)]:
             if stage not in ("prime", "exact"):
                 target.write_text(source[:at] + replacement + source[at + len(proof):])
-            active = sock if stage not in ("cold", "prime") else None
+            active = None if stage == "cold" or (stage == "prime" and not prime_resident) else sock
             counts, total, phases = check(binary, root, target.name, instructions=instructions,
                                           theorem=theorem, broken=stage == "broken", sock=active)
             timings = (root / "cache" if active else root) / "check.tsv"
@@ -367,6 +378,8 @@ def main():
     parser.add_argument("--samples", type=int, help="fresh samples (default 3, or 1 for real modules)")
     parser.add_argument("--real", choices=[*REAL, "all"], help="edit a library proof in a temporary copy")
     parser.add_argument("--resident", action="store_true", help="use one daemon for real edits after priming")
+    parser.add_argument("--prime-resident", action="store_true",
+                        help="start the resident daemon at prime so it sees the original proof")
     parser.add_argument("--timings-dir", type=Path, help="keep the per-stage TSVs for a real sample")
     parser.add_argument("--size", type=int, help="run one size instead of the standard sweep (minimum 2)")
     parser.add_argument("--binary", type=Path, help="use an existing CLI and skip the release build")
@@ -375,6 +388,8 @@ def main():
     args = parser.parse_args()
     if args.samples is None:
         args.samples = 1 if args.real else 3
+    if args.prime_resident:
+        args.resident = True
     if args.resident and (not args.real or args.instructions):
         parser.error("--resident requires --real without --instructions")
     if args.timings_dir and (not args.real or args.samples != 1):
@@ -407,7 +422,8 @@ def main():
         for size in sizes:
             if args.real:
                 samples = [dict(real_sample(binary, graph, instructions=args.instructions,
-                                            timings_dir=args.timings_dir, resident=args.resident))
+                                            timings_dir=args.timings_dir, resident=args.resident,
+                                            prime_resident=args.prime_resident))
                            for _ in range(args.samples)]
             else:
                 samples = [dict(sample(binary, graph == "cycle", size, instructions=args.instructions,
@@ -418,7 +434,8 @@ def main():
                     raise SystemExit(f"unstable counters for {graph}/{size}/{stage}: {samples}")
                 if args.check and args.real:
                     failures.extend(f"{graph}/{stage}: {error}"
-                                    for error in check_real_work(graph, stage, counts, resident=args.resident))
+                                    for error in check_real_work(graph, stage, counts, resident=args.resident,
+                                                                 prime_resident=args.prime_resident))
                 elif args.check:
                     expected = expected_stages["edit" if stage.startswith("history-") else stage]
                     actual = tuple(counts[k] for k in WORK)
@@ -450,6 +467,8 @@ def main():
                     extra = dict(instructions=statistics.median(values), samples_instructions=values)
                 if args.resident:
                     extra["resident"] = True
+                if args.prime_resident:
+                    extra["prime_resident"] = True
                 if args.json:
                     print(json.dumps(dict(graph=graph, size=size, stage=stage, **counts,
                                           median_ms=median, samples_ms=times, phases_ms=phases, **extra)))

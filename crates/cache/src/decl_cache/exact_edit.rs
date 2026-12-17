@@ -59,19 +59,25 @@ pub(super) fn encode_proof(
 ) -> Option<Vec<u8>> {
     let full = &edit.bundle;
     encode_runs(cache, key, edit.base, "", full.records.len(), outcome, deps, |rec, dep| {
-        let i = rec.replay_ordinal()?;
-        let old = full.records.get(i)?;
-        if old.module != rec.module || old.source != rec.source
-            || !super::reusable_dependencies(&full.dep_slots[i], dep)
-            // Exact replay has no live edit map. Inline a consumer when
-            // it needs a different position to disambiguate equal hashes.
-            || full.dep_slots[i].iter().zip(dep).any(|(a, b)|
-                a.global_key.is_none() && a.old_abs != b.old_abs)
-        {
-            return None;
-        }
-        Some((i, i64::try_from(rec.span_start).ok()? - i64::try_from(old.span_start).ok()?))
+        proof_reference(full, rec, dep)
     })
+}
+
+pub(super) fn proof_reference(
+    full: &LoadedSccBundle, rec: &super::DeclRecord, dep: &[DepSlot],
+) -> Option<(usize, i64)> {
+    let i = rec.replay_ordinal()?;
+    let old = full.records.get(i)?;
+    if old.module != rec.module || old.source != rec.source
+        || !super::reusable_dependencies(&full.dep_slots[i], dep)
+        // Exact replay has no live edit map. Inline a consumer when
+        // it needs a different position to disambiguate equal hashes.
+        || full.dep_slots[i].iter().zip(dep).any(|(a, b)|
+            a.global_key.is_none() && a.old_abs != b.old_abs)
+    {
+        return None;
+    }
+    Some((i, i64::try_from(rec.span_start).ok()? - i64::try_from(old.span_start).ok()?))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,10 +98,6 @@ fn encode_runs(
     {
         return None;
     }
-    let mut out = Vec::new();
-    out.extend_from_slice(MAGIC);
-    base.write(&mut out);
-    put_str(&mut out, target);
     let mut runs = Runs::default();
     let mut records = Vec::new();
     let mut slots = Vec::new();
@@ -111,12 +113,25 @@ fn encode_runs(
             runs.inline();
         }
     }
-    out.extend_from_slice(&(total as u64).to_le_bytes());
-    put_bytes(&mut out, &runs.finish(n)?);
     let inline = encode_bundle(
         SemanticsIdentity::current(), &outcome.scopes, &outcome.reexport_aliases, &outcome.warnings,
-        &records, &slots, cache.limits,
+        &records, &slots, None, cache.limits,
     )?;
+    finish(cache, key, base, target, n, total, runs, inline)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish(
+    cache: &DeclRecordCache, key: SccCacheKey, base: Base, target: &str,
+    n: usize, total: usize, runs: Runs, inline: Vec<u8>,
+) -> Option<Vec<u8>> {
+    if base.key == key { return None; }
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    base.write(&mut out);
+    put_str(&mut out, target);
+    out.extend_from_slice(&(total as u64).to_le_bytes());
+    put_bytes(&mut out, &runs.finish(n)?);
     let size = out.len() + inline.len() + 32;
     let base_len = usize::try_from(cache.exact_path(base.key).metadata().ok()?.len()).ok()?;
     // Bound the combined read and keep a full snapshot if the edit

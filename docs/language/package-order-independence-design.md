@@ -556,13 +556,43 @@ weak references to the old snapshot. An unchanged graph can reuse a
 resident exact plan for the same store, profiles and targets while its
 exact file stamp matches.
 
-The daemon also keeps one checkpoint for a single target over a clean
-cyclic closure. The first proof edit runs ordered replay, stopping to
-save the verified world immediately before the edit or the first later
-target item that demand pulled forward. Its position could otherwise
-shift when the body changes length. The checkpoint retains the prepared
-files, scopes, item statuses, demand index, binding hashes, relocation
-map, records, warnings and import usage. Memory pressure evicts it.
+The daemon keeps proof checkpoints for one target and its cyclic import
+closure at a time. A full check can save the world immediately before
+each of the first 24 eligible theorem roots. The checkpoints share the
+prepared files, scopes, demand index, original sources and binding hashes.
+Each remembers its own item statuses. The driver discards checkpoints on
+a parallel retry and publishes them only after the gate accepts the
+complete check. A change to another saved theorem can reuse the same
+closure if all surrounding bytes still match the original. Memory
+pressure evicts the checkpoints.
+
+When another process checked the original, the daemon can reconstruct
+these worlds on opening the file or receiving the first edit. It matches
+the original exact key against the current upstream closure and decodes
+the full bundle. Each dependency must match at its original position.
+Replay still checks openings and uses the kernel gate.
+
+An eligible full snapshot may also name a static demand index. Each
+target has one replaceable `.demand` file, capped at 16 MiB. Its digest
+in the checksummed full bundle covers the index bytes, ordered source
+texts, module names and lint profiles. A private declaration can move
+without changing a public interface, so the exact source matters. The
+index saves lookup and registry tables, qualified paths, imported item
+positions, inductive heads and the members committed by each record.
+The writer checks record source slices when mapping them to these items.
+
+A matching index lets the daemon parse just the original target and
+check its record slices. Only isolated attempts can use this preparation.
+A new demand must stop before visiting an upstream item, since there is
+no upstream syntax tree. A missing, stale or damaged index falls back to
+preparing all files. Ordinary exact replay and readers of compact edits
+do not require the index.
+
+When isolation is unavailable, ordered replay can still save one verified
+prefix before the edit or the first later target item that demand pulled
+forward. Its position could otherwise shift when the body changes length.
+This resumable checkpoint also keeps the relocation map, records,
+warnings and import usage.
 
 On a later request the loader checks upstream bytes, paths, edges,
 profiles and SCC order before reusing the upstream plan. Both target
@@ -573,6 +603,18 @@ restarts with a fresh demand stack. The changed proof and its suffix
 run with serial theorem scheduling so a leaf retry cannot discard the
 prefix statuses. The kernel gate still checks or vouches for each
 replayed suffix binding, including equality checks on opened proofs.
+
+For ordinary opaque theorems the daemon can also retain the suffix.
+The original full check supplies the other records. A resumed check must
+have copied each of them in order at the same binding positions. No later
+record may have opened this proof. For a simple application inside the same braces,
+the daemon compares all surrounding bytes and reparses just the declaration.
+It rechecks grouping and induction heads, then checks the proof over a
+private fork of the verified prefix. A new demand or a change in the
+binding, registration or import contributions falls back to the module
+driver. The check-only result includes shifted diagnostics. Its exact
+snapshot references the original full bundle and inlines the new record
+with fresh dependency hashes. No partial world escapes to a client.
 
 A newly demanded target sibling outside that order must elaborate from
 source. An erased proof can depend on the edited theorem without a

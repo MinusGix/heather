@@ -1,5 +1,7 @@
 //! A module pass's part of the elaborator: entering a module and elaborating its items in order.
 
+mod opaque;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use heather_syntax::{Decl, Item, Span, parse_file};
@@ -37,6 +39,7 @@ pub(crate) enum DemandTargets<'a> {
 enum Attempt {
     Demand,
     Edited,
+    Isolated,
     Hint(usize),
     Ordered(usize),
 }
@@ -44,7 +47,8 @@ enum Attempt {
 /// Map historical commits back to current items. Multiple lowered items
 /// can share a span. Match their full source keys in the driver as well.
 fn proof_schedule(
-    provider: &dyn crate::decl_record::DeclReplayProvider,
+    records: &[crate::decl_record::DeclRecord],
+    change: Option<(usize, isize)>,
     files: &[heather_syntax::File],
     modules: &[(&str, &str, LintProfile)],
     plans: &[ItemPlan],
@@ -52,8 +56,8 @@ fn proof_schedule(
     target: usize,
 ) -> Option<Vec<(crate::demand_index::ItemId, Attempt)>> {
     use crate::demand_index::ItemId;
-    let (records, changed, shift) = provider.proof_edit()?;
-    let edit = records.get(changed)?;
+    let (changed, shift) = change.unwrap_or((records.len(), 0));
+    let edit = records.get(changed);
     let mut starts = HashMap::<(usize, usize), Vec<usize>>::new();
     for (m, file) in files.iter().enumerate() {
         for (i, item) in file.items.iter().enumerate() {
@@ -63,13 +67,14 @@ fn proof_schedule(
     let mut schedule = Vec::with_capacity(records.len());
     for (ordinal, rec) in records.iter().enumerate() {
         let m = *by_name.get(&rec.module)?;
-        let start = if m == target && rec.span_start > edit.span_start {
+        let start = if m == target && edit.is_some_and(|e| rec.span_start > e.span_start) {
             rec.span_start.checked_add_signed(shift)?
         } else {
             rec.span_start
         };
         let candidates = starts.get(&(m, start))?;
         let i = if ordinal == changed {
+            let edit = edit?;
             if m != target { return None; }
             *candidates.iter().find(|&&i| matches!(&files[m].items[i], Item::Decl(d)
                 if d.kind == heather_syntax::DeclKind::Theorem && d.name == edit.item_name))?
@@ -127,6 +132,55 @@ struct PreparedDemand {
     reexporters_of: BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
 }
 
+impl PreparedDemand {
+    fn from_files(
+        elab: &Elaborator, canon_names: Vec<String>, files: Vec<heather_syntax::File>,
+        orig_to_expanded: Vec<Vec<usize>>, scopes: Vec<Scope>, demand_index: &crate::demand_index::DemandIndex,
+        all_scc_inductive_members: BTreeSet<String>,
+    ) -> Self {
+        use crate::demand_index::ItemId;
+        let k = files.len();
+        let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
+        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
+        for file in &files {
+            let plan = item_plan(file, &|n| all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
+            let cdecls = file
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, it)| match it {
+                    Item::Decl(d) => Some((d.name.clone(), d.decreases.is_some(), i)),
+                    Item::Prefixed(p) => Some((p.decl.name.clone(), false, i)),
+                    _ => None,
+                })
+                .collect();
+            plans.push(plan);
+            container_decls_per_mod.push(cdecls);
+        }
+
+        let mut reexporters_of: BTreeMap<ItemId, Vec<(usize, String, String)>> = BTreeMap::new();
+        for facade_idx in 0..k {
+            for (sym_name, entry) in &demand_index.modules[facade_idx].exported {
+                if entry.origin.item.module_idx != facade_idx {
+                    reexporters_of
+                        .entry(entry.origin.item)
+                        .or_default()
+                        .push((
+                            facade_idx,
+                            entry.origin.origin_module.clone(),
+                            sym_name.clone(),
+                        ));
+                }
+            }
+        }
+
+        Self {
+            canon_names, files, orig_to_expanded, scc_by_name: demand_index.by_name.clone(),
+            scopes, plans, all_scc_inductive_members, container_decls_per_mod, reexporters_of,
+        }
+    }
+}
+
 struct PrefixState {
     world: crate::session::SemanticImage,
     index: std::sync::Arc<crate::demand_index::DemandIndex>,
@@ -144,33 +198,37 @@ pub struct ProofPrefix {
     sources: Vec<(String, String, LintProfile)>,
     prepared: PreparedDemand,
     state: PrefixState,
+    // Primed states share one prepared graph and source snapshot. They
+    // can check an isolated item but have no driver log to resume.
+    alternatives: Vec<PrefixState>,
 }
 
 impl ProofPrefix {
-    fn refresh(&mut self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> Option<()> {
-        use crate::demand_index::DemandIndex;
-        if !heather_kernel::rc::Rc::ptr_eq(&self.initial, &elab.committed)
-            || modules.len() != self.sources.len()
-            || !self.sources.iter().zip(modules).enumerate().all(|(i, ((name, text, profile), &(n, s, p)))|
+    fn same_inputs(&self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> bool {
+        heather_kernel::rc::Rc::ptr_eq(&self.initial, &elab.committed)
+            && modules.len() == self.sources.len()
+            && self.sources.iter().zip(modules).enumerate().all(|(i, ((name, text, profile), &(n, s, p)))|
                 name == n && *profile == p && (i == target || text == s))
-        {
-            return None;
-        }
+    }
+
+    fn same_plan(&self, elab: &Elaborator, target: usize, file: &heather_syntax::File) -> bool {
+        let prep = &self.prepared;
+        let old = &prep.plans[target];
+        let plan = item_plan(file, &|n| prep.all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
+        file.items.len() == prep.files[target].items.len()
+            && plan.groups == old.groups && plan.kinds == old.kinds
+            && crate::demand_index::DemandIndex::induction_heads(file) == self.state.index.modules[target].induction_heads
+    }
+
+    fn refresh(&mut self, elab: &Elaborator, modules: &[(&str, &str, LintProfile)], target: usize) -> Option<()> {
+        if self.state.records.is_empty() || !self.same_inputs(elab, modules, target) { return None; }
         // The provider proved the old and new sources differ only within
         // this body. Check the two body-sensitive parts of the static pass
         // as well. In particular a new recursive call can merge groups.
         let mut file = parse_file(modules[target].1).ok()?;
         crate::return_tuples::expand(&mut file.items).ok()?;
-        let prep = &mut self.prepared;
-        let old = &prep.plans[target];
-        let plan = item_plan(&file, &|n| prep.all_scc_inductive_members.contains(n) || elab.lookup_member(n).is_some());
-        if file.items.len() != prep.files[target].items.len()
-            || plan.groups != old.groups || plan.kinds != old.kinds
-            || DemandIndex::induction_heads(&file) != self.state.index.modules[target].induction_heads
-        {
-            return None;
-        }
-        prep.files[target] = file;
+        if !self.same_plan(elab, target, &file) { return None; }
+        self.prepared.files[target] = file;
         Some(())
     }
 }
@@ -1108,7 +1166,13 @@ impl ModulePassMut<'_> {
             (DemandTargets::Modules([t]), Some(p)) if capture_records => p.proof_prefix().map(|_| *t),
             _ => None,
         };
-        let initial = resident.map(|_| heather_kernel::rc::Rc::clone(&self.committed));
+        let prime = match (targets, provider.as_deref_mut()) {
+            (DemandTargets::Modules([t]), Some(p)) if capture_records && resident.is_none() =>
+                p.prime_proofs().map(|slot| { *slot = None; *t }),
+            _ => None,
+        };
+        let mut candidates = Vec::new();
+        let initial = resident.or(prime).map(|_| heather_kernel::rc::Rc::clone(&self.committed));
         let saved = resident.and_then(|t| {
             let p = provider.as_deref_mut()?;
             let mut saved = p.proof_prefix()?.take()?;
@@ -1132,16 +1196,27 @@ impl ModulePassMut<'_> {
         if checkpoint.is_some() { self.pass.theorem_workers = 1; }
         let result = self.drive_demand(
             modules, targets, &mut provider, capture_records, deferred_failed,
-            &mut prepared, demand_ctx, resident, &mut checkpoint,
+            &mut prepared, demand_ctx.clone(), resident, &mut checkpoint, prime, &mut candidates,
         );
         self.pass.theorem_workers = width;
-        if let (Some(initial), Some(state), Some(p)) = (initial, checkpoint, provider)
-            && let Some(slot) = p.proof_prefix()
+        if let (Ok(outcome), DemandTargets::Modules([target]), Some(p)) = (&result, targets, provider.as_deref_mut())
+            && let Some(slot) = p.proof_index(&outcome.records)
         {
-            *slot = Some(ProofPrefix {
-                initial, state, prepared,
-                sources: modules.iter().map(|&(n, s, l)| (n.to_owned(), s.to_owned(), l)).collect(),
-            });
+            let _store = stats::guard(stats::Timer::DeclStore);
+            *slot = opaque::image::encode(&prepared, &demand_ctx.index, modules, *target, outcome);
+        }
+        if let (Some(initial), Some(p)) = (initial, provider) {
+            let save = if prime.is_some() && result.is_ok() {
+                candidates.pop().zip(p.prime_proofs())
+            } else {
+                checkpoint.zip(p.proof_prefix())
+            };
+            if let Some((state, slot)) = save {
+                *slot = Some(ProofPrefix {
+                    initial, state, prepared, alternatives: candidates,
+                    sources: modules.iter().map(|&(n, s, l)| (n.to_owned(), s.to_owned(), l)).collect(),
+                });
+            }
         }
         result
     }
@@ -1356,40 +1431,6 @@ impl ModulePassMut<'_> {
                 }
             }
         }
-        let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
-        let mut container_decls_per_mod: Vec<ContainerDecls> = Vec::with_capacity(k);
-        for file in &files {
-            let plan = item_plan(file, &|n| all_scc_inductive_members.contains(n) || self.lookup_member(n).is_some());
-            let cdecls = file
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, it)| match it {
-                    Item::Decl(d) => Some((d.name.clone(), d.decreases.is_some(), i)),
-                    Item::Prefixed(p) => Some((p.decl.name.clone(), false, i)),
-                    _ => None,
-                })
-                .collect();
-            plans.push(plan);
-            container_decls_per_mod.push(cdecls);
-        }
-
-        let mut reexporters_of: BTreeMap<ItemId, Vec<(usize, String, String)>> = BTreeMap::new();
-        for facade_idx in 0..k {
-            for (sym_name, entry) in &demand_index.modules[facade_idx].exported {
-                if entry.origin.item.module_idx != facade_idx {
-                    reexporters_of
-                        .entry(entry.origin.item)
-                        .or_default()
-                        .push((
-                            facade_idx,
-                            entry.origin.origin_module.clone(),
-                            sym_name.clone(),
-                        ));
-                }
-            }
-        }
-
         let mut demand_index = demand_index;
         demand_index.seed_external_class_extends(&self.traits.class_extends_edges());
         let item_counts: Vec<usize> = files.iter().map(|f| f.items.len()).collect();
@@ -1402,10 +1443,8 @@ impl ModulePassMut<'_> {
             }
         }
 
-        Ok((PreparedDemand {
-            canon_names, files, orig_to_expanded, scc_by_name, scopes, plans,
-            all_scc_inductive_members, container_decls_per_mod, reexporters_of,
-        }, demand_ctx))
+        Ok((PreparedDemand::from_files(self, canon_names, files, orig_to_expanded, scopes,
+            &demand_ctx.index, all_scc_inductive_members), demand_ctx))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1420,6 +1459,8 @@ impl ModulePassMut<'_> {
         demand_ctx: heather_kernel::rc::Rc<crate::demand::DemandContext>,
         resident: Option<usize>,
         checkpoint: &mut Option<PrefixState>,
+        prime: Option<usize>,
+        candidates: &mut Vec<PrefixState>,
     ) -> Result<crate::decl_record::CyclicElabOutcome, (usize, ElabError)> {
         use crate::decl_record::{CyclicElabOutcome, DeclRecord};
         use crate::demand::DemandContext;
@@ -1501,7 +1542,8 @@ impl ModulePassMut<'_> {
         } else {
             match (targets, provider.as_deref()) {
                 (DemandTargets::Modules([target]), Some(prov)) if capture_records =>
-                    proof_schedule(prov, files, modules, plans, scc_by_name, *target),
+                    prov.proof_edit().and_then(|(records, at, shift)|
+                        proof_schedule(records, Some((at, shift)), files, modules, plans, scc_by_name, *target)),
                 _ => None,
             }
         };
@@ -1512,6 +1554,9 @@ impl ModulePassMut<'_> {
             let (edit, _) = schedule.iter().find(|(_, a)| matches!(a, Attempt::Edited))?;
             schedule.iter().position(|(id, _)| id.module_idx == t && id.item_idx >= edit.item_idx)
         });
+        // Generators and directives may inspect the changed proof's
+        // surface without recording an opening. Never skip one after it.
+        let prime = prime.filter(|&t| opaque::primeable(&files[t]));
         let mut ordered = schedule.into_iter();
         let mut roots = drive_items.iter().map(|&id| (id, Attempt::Demand));
         while let Some((id, attempt)) = ordered.next().or_else(|| roots.next()) {
@@ -1531,6 +1576,11 @@ impl ModulePassMut<'_> {
                     remaining: std::iter::once((id, attempt)).chain(ordered.clone()).collect(),
                 });
             }
+            let before = recorded_decls.len();
+            let candidate = if prime == Some(id.module_idx) && candidates.len() < opaque::MAX_PREFIXES {
+                PrefixState::before_theorem(self, id, &demand_ctx, &files[id.module_idx],
+                    &plans[id.module_idx], modules[id.module_idx].1, &recorded_decls)
+            } else { None };
             if let Err(e) = self.elab_item_demand_multi(
                 id,
                 attempt,
@@ -1557,6 +1607,14 @@ impl ModulePassMut<'_> {
             ) {
                 loop_res = Err(e);
                 break;
+            }
+            // A fresh demand changes the prefix. Only retain roots that
+            // committed exactly their own record at this position.
+            if let Some(candidate) = candidate
+                && recorded_decls.len() == before + 1
+                && recorded_decls[before].can_retain_suffix(&[])
+            {
+                candidates.push(candidate);
             }
             if ordered.len() != 0 && demand_ctx.status(id) != crate::demand::ItemStatus::Committed {
                 ordered = Vec::new().into_iter();
@@ -1689,6 +1747,7 @@ impl ModulePassMut<'_> {
                 let retry_prev_profile = self.policy.lint_profile;
                 per_mod_warnings = vec![Vec::new(); k];
                 per_mod_import_usage = vec![crate::import_usage::ImportUsage::default(); k];
+                candidates.clear();
                 recorded_decls.clear();
                 replayed_items = 0;
                 elaborated_items = 0;
@@ -1871,7 +1930,7 @@ impl ModulePassMut<'_> {
 
         Ok(CyclicElabOutcome {
             warnings: per_mod_warnings,
-            scopes: if checkpoint.is_some() { scopes.clone() } else { std::mem::take(scopes) },
+            scopes: if checkpoint.is_some() || !candidates.is_empty() { scopes.clone() } else { std::mem::take(scopes) },
             reexport_aliases,
             records: recorded_decls,
             replayed_items,
@@ -2361,7 +2420,7 @@ impl ModulePassMut<'_> {
                         }
                         prov.lookup_ordered(self, n)
                     }
-                    Attempt::Edited => None,
+                    Attempt::Edited | Attempt::Isolated => None,
                     _ if generator || matches!(item, Item::UseInstance(_)) => None,
                     _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing),
                 }
@@ -2466,7 +2525,7 @@ impl ModulePassMut<'_> {
             // or manufacture a cycle. Bound speculative recursion and try
             // at most once between real demands, even on a partial miss.
             let hint_depth = match attempt {
-                Attempt::Demand | Attempt::Edited => 0,
+                Attempt::Demand | Attempt::Edited | Attempt::Isolated => 0,
                 Attempt::Hint(depth) => depth,
                 Attempt::Ordered(_) => {
                     demand_ctx.pop_active(&members, ItemStatus::Unvisited);
@@ -2765,6 +2824,10 @@ impl ModulePassMut<'_> {
                     self.attempt = crate::attempt::DeclAttempt::default();
                     self.scope = crate::lifetimes::DynamicScope::default();
                     stats::suspend_item(rows);
+                }
+                if matches!(attempt, Attempt::Isolated) {
+                    demand_ctx.pop_active(&members, ItemStatus::Unvisited);
+                    return Ok(());
                 }
                 match need {
                     DemandNeed::Items(targets) => {
