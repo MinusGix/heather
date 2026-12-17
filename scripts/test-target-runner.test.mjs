@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, cgroupWorkingSet, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -633,4 +633,58 @@ test("runTargets aborts active and pending targets when the suite wall-clock cei
     process.stdout.write = write;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("losing the daemon kills active groups and cancels queued work even with keep-going", async () => {
+  const failure = new AbortController();
+  const targets = ["running", "queued"].map((name) => ({
+    name, label: name, executable: "bash", args: ["-c", "sleep 15"], usesDaemon: true,
+  }));
+  const start = () => runTargets(targets, 1, [], true, {}, null, 5,
+    new ProcessSampler({ enabled: false }), null, Infinity, 4, failure);
+  const write = process.stdout.write;
+  let received = "";
+  process.stdout.write = function (chunk, ...args) {
+    if (!String(chunk).startsWith("[")) return write.call(this, chunk, ...args);
+    received += chunk;
+    return true;
+  };
+  try {
+    const active = start();
+    failure.abort("suite daemon lost");
+    const runs = await active;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].signal, "SIGKILL");
+    assert.match(received, /suite daemon lost; 0\/2 done, 1 unstarted, killing 1 active: running/);
+    assert.deepEqual(await start(), [], "no fallback run if it died during startup");
+  } finally {
+    process.stdout.write = write;
+  }
+});
+
+test("the last slot prefers ready local work to another waiting daemon client", async () => {
+  const targets = ["client1", "client2", "client3", "local"].map((name) => ({
+    name, label: name, executable: "bash", usesDaemon: name !== "local",
+    args: ["-c", "echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'"],
+  }));
+  const starts = [];
+  const write = process.stdout.write;
+  process.stdout.write = function (chunk, ...args) {
+    if (String(chunk).startsWith("[start ")) starts.push(chunk.trim().split(" ").at(-1));
+    return String(chunk).startsWith("[") ? true : write.call(this, chunk, ...args);
+  };
+  try {
+    await runTargets(targets, 3, [], true, {}, null, 5, new ProcessSampler({ enabled: false }));
+    assert.deepEqual(starts, ["client1", "client2", "local", "client3"]);
+  } finally {
+    process.stdout.write = write;
+  }
+});
+
+test("a warm file cache does not consume the suite's worker budget", () => {
+  const stat = "inactive_file 7000\nfile_dirty 400\nfile_writeback 100\nactive_file 2000\n";
+  assert.equal(cgroupWorkingSet("10000\n", stat), "3500");
+  assert.equal(cgroupWorkingSet("10000", "inactive_file 7000\n"), "10000");
+  assert.equal(cgroupWorkingSet("100", stat), "100");
+  assert.equal(cgroupWorkingSet("", stat), "");
 });

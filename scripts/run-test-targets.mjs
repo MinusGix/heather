@@ -606,7 +606,13 @@ export class ProcessSampler {
       if (stat) stats.set(Number(entry), stat);
     }
     const children = new Map();
-    for (const [pid, { ppid }] of stats) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+    // PID 1 can have thousands of unreaped children on a shared host.
+    // Copying its whole list for every child makes each sample quadratic.
+    for (const [pid, { ppid }] of stats) {
+      const siblings = children.get(ppid);
+      if (siblings) siblings.push(pid);
+      else children.set(ppid, [pid]);
+    }
     let totalRssKib = 0;
     for (const [root, state] of this.roots) {
       const queue = [root];
@@ -805,13 +811,28 @@ export function formatRunDelta(current, previous) {
   return `vs prev ${tag}: ${parts.join(", ")}`;
 }
 
+// memory.current charges file cache against the cgroup limit. A warm
+// library can otherwise disable the daemon solely by reading its images.
+// Count only clean, inactive file pages as reclaimable. Keep the original
+// charge when the kernel does not expose the breakdown.
+export function cgroupWorkingSet(current, stat) {
+  const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, "m").exec(stat)?.[1]);
+  const clean = field("inactive_file") - field("file_dirty") - field("file_writeback");
+  if (!/^\d+$/.test(current.trim()) || !(clean > 0 && clean <= Number(current))) return current;
+  return String(Number(current) - clean);
+}
+
 function readOwnCgroupValue(name) {
   try {
     const entry = readFileSync("/proc/self/cgroup", "utf8")
       .split("\n").find((line) => line.startsWith("0::"));
     const path = entry?.slice(3);
     if (!path?.startsWith("/")) return "";
-    return readFileSync(`/sys/fs/cgroup${path}/${name}`, "utf8");
+    const value = readFileSync(`/sys/fs/cgroup${path}/${name}`, "utf8");
+    if (name === "memory.current") {
+      try { return cgroupWorkingSet(value, readFileSync(`/sys/fs/cgroup${path}/memory.stat`, "utf8")); } catch {}
+    }
+    return value;
   } catch {
     return "";
   }
@@ -832,6 +853,7 @@ export async function runTargets(
   canSpawnMore = null,
   maxDaemonTargets = Infinity,
   suiteTimeoutSec = null,
+  cancellation = new AbortController(),
 ) {
   const pending = [...targets];
   const completed = [];
@@ -844,7 +866,7 @@ export async function runTargets(
   let backpressureTimer = null;
   let backpressureLogged = false;
   let suiteTimer = null;
-  let timedOut = false;
+  const { signal } = cancellation;
   let active = 0;
   let activeSlots = 0;
   let activeDaemon = 0;
@@ -863,24 +885,22 @@ export async function runTargets(
       for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
     };
     process.once("exit", stopDetachedTargets);
+    // Losing the shared daemon already makes the run incomplete. Continuing
+    // would queue every reader behind the fallback lock, even with --keep-going.
+    const onAbort = () => {
+      const reason = signal.reason;
+      const activeLabels = [...running.values()];
+      process.stdout.write(
+        `[${reason}; ${completed.length}/${targets.length} done, ${pending.length} unstarted, ` +
+        `killing ${activeLabels.length} active: ${activeLabels.join(", ")}]\n`
+      );
+      stopDetachedTargets();
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
     if (Number.isFinite(suiteTimeoutSec) && suiteTimeoutSec > 0) {
       suiteTimer = setTimeout(() => {
-        timedOut = true;
-        failed = true;
-        const skipped = pending.length;
-        pending.length = 0;
-        const activeLabels = [...running.values()];
-        process.stdout.write(
-          `[suite timeout: exceeded ${suiteTimeoutSec}s wall-clock ceiling; ` +
-          `${completed.length}/${targets.length} done, ${skipped} unstarted, ` +
-          `killing ${activeLabels.length} active: ${activeLabels.join(", ")}]\n`
-        );
-        for (const cmd of running.keys()) killSubtree(cmd, "SIGTERM");
-        const hardKill = setTimeout(() => {
-          for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
-        }, 2000);
-        hardKill.unref();
-        timers.add(hardKill);
+        cancellation.abort(`suite timeout: exceeded ${suiteTimeoutSec}s wall-clock ceiling`);
       }, suiteTimeoutSec * 1000);
       suiteTimer.unref();
     }
@@ -889,7 +909,7 @@ export async function runTargets(
       if (!ready || probing.has(name) || !PREREQUISITES.get(name)?.built) return;
       probing.add(name);
       const ask = async () => {
-        const waiting = () => !timedOut && !finished.has(name) && !released.has(name)
+        const waiting = () => !signal.aborted && !finished.has(name) && !released.has(name)
           && pending.some((t) => (t.after ?? []).includes(name));
         if (!waiting()) return;
         if (await ready(name) && waiting()) {
@@ -905,14 +925,15 @@ export async function runTargets(
       ask();
     };
     const pump = () => {
-      if ((timedOut || !pending.length || (failed && !keepGoing)) && active === 0) {
+      if ((signal.aborted || !pending.length || (failed && !keepGoing)) && active === 0) {
         for (const timer of timers) clearTimeout(timer);
         if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
         if (suiteTimer) { clearTimeout(suiteTimer); suiteTimer = null; }
+        signal.removeEventListener("abort", onAbort);
         process.off("exit", stopDetachedTargets);
         return resolve(completed);
       }
-      while (!timedOut && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
+      while (!signal.aborted && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
         // Dynamic memory backpressure: when at least one target is already
         // running, pause launching more parallel targets while host RAM is low.
         if (active >= 1 && canSpawnMore) {
@@ -941,9 +962,11 @@ export async function runTargets(
           && (active === 0 || ((t.weight ?? 1) <= freeSlots && (!t.usesDaemon || activeDaemon < maxDaemonTargets)));
         // While a daemon-backed prerequisite (like `library.rs`) is warming
         // HotCache and checking lib/, prefer non-daemon local-CPU targets in
-        // sibling slots so the prerequisite finishes in ~4s uncontested and
-        // releases all its native readers immediately.
-        let index = activePrereqDaemon > 0
+        // sibling slots so the prerequisite can release its readers sooner.
+        // Once readers are released, avoid filling the last slot with
+        // another client waiting on the same worker when local work fits.
+        const onlyClients = active > 0 && active === activeDaemon;
+        let index = activePrereqDaemon > 0 || (onlyClients && freeSlots === 1)
           ? pending.findIndex((t) => !t.usesDaemon && !t.exclusive && canRun(t))
           : -1;
         if (index < 0) index = pending.findIndex(canRun);
@@ -1228,9 +1251,9 @@ async function main() {
     mkdirSync(declsDir, { recursive: true });
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
-  let daemonFailed = false;
+  const cancellation = new AbortController();
   const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus, () => {
-    daemonFailed = true;
+    cancellation.abort("suite daemon lost");
   }) : null;
   if (daemon) {
     console.log(`suite daemon: ${daemonConfig.workers} worker${daemonConfig.workers === 1 ? "" : "s"}, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
@@ -1297,6 +1320,7 @@ async function main() {
       canSpawnMore,
       daemon ? Math.max(daemonConfig.workers, Math.min(jobs, daemonConfig.workers + 2)) : Infinity,
       suiteTimeoutSec,
+      cancellation,
     );
   } finally {
     if (daemon) {
@@ -1327,7 +1351,7 @@ async function main() {
   }
 
   const total = { passed: 0, failed: 0, ignored: 0, duration: 0, resultLines: 0 };
-  let incomplete = daemonFailed || runs.length !== targets.length;
+  let incomplete = cancellation.signal.aborted || runs.length !== targets.length;
   for (const run of runs) {
     merge(total, run.result);
     if (targetIncomplete(run) || (run.code !== 0 && !run.result.failed)) incomplete = true;
@@ -1342,7 +1366,9 @@ async function main() {
   const docPackages = docPackagesPath ? readFileSync(docPackagesPath, "utf8").split("\n").filter(Boolean) : null;
   const docArgs = docTestArgs(docPackages, libtestArgs);
   const timingRows = runs.map((run) => [run.result.duration || run.wall, run.target.label, run.cpu]);
-  if (docArgs) {
+  if (docArgs && cancellation.signal.aborted) {
+    console.log("\n== doc tests skipped after suite cancellation ==");
+  } else if (docArgs) {
     console.log("\n== doc tests (serial) ==");
     const doc = await collect(limitedCommand("cargo", docArgs));
     process.stdout.write(doc.output);
