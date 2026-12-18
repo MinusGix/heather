@@ -1,0 +1,52 @@
+---
+title: Per-iteration overhead in compiled loops (runtime fn translation, owned flags and joins)
+status: open
+labels: [native,optimizer,ownership,perf]
+area: heather-in-heather
+created: 2026-12-18
+updated: 2026-12-18
+---
+
+Per-iteration overhead in compiled loops. The starting evidence was
+`crates/linked/generated/count_newlines.s` (about 20 instructions per
+byte). That file is a `runtime fn` in `EXPORTS.tsv`, compiled by
+`compile-x86` through the FunctionIR translation
+(`bytes_level_from_function_ir*`, `bytes_level_counted.hthr`). It is not
+the `owned fn` pipeline. The same loop written as an `owned fn` already
+compiles to a rotated 7-instruction loop:
+
+```
+count_nl:  xor rcx,rcx; xor rdx,rdx; jmp G
+L:         movzx r8,byte [rdi+rcx]; cmp r8,0xa; jne N
+           add rdx,1; jmp N          ; jump to the next instruction (7)
+N:         add rcx,1
+G:         cmp rcx,rsi; jb L
+```
+
+## Where each item of the count_newlines listing comes from
+
+| # | Overhead | `runtime fn` (compile-x86) | `owned fn` (compile-owned) |
+|---|---|---|---|
+| 1 | 2^64 pass counter (`movabs r9,-1`, `add r9,-1; test; jne`) | FunctionIR's bounded loop, kept by the translation's counted loop (`CountedPass`, `bytes_level_counted.hthr`) | absent: the measure is the certificate's fuel, never a register |
+| 2 | continue/exit flag in a register (`mov r10d,1; cmp r10,1`) | FunctionIR loop step's flag word (`b+9`, `bytes_level_count_newlines.hthr` `next_fields`/`stop`) | absent for the loop. A compound test (`a && b`, `a \|\| b`) in an `if` is materialized as a 0/1 flag by reflection (`reflect_branch_with`, `MatMode::MAny`), then re-tested with `cmp flag,1` |
+| 3 | `sete; test; je` | the translated `Equal` bit kept as a word | direct `cmp; jcc` for a plain test. The flag of (2) is the owned form: cmov or setcc into a word, then `cmp r,1; jne` |
+| 4 | second bounds check before the load | `byte_within` guarded read under the loop guard | absent: `s[i]` under `i < s.len_u64()` is an unchecked load ([[owned-u64-indexing-auto-bounds]]). A guarded write and read of one unproven index test twice (`fenwick_add`) |
+| 5 | `shl 56; shr 56` after `movzx` | the translation's `Resize(64, 8, …)` of the byte | absent |
+| 6 | loop-invariant `mov eax,10` | the translation's `Const(8, …, 10)` per pass | absent for `x == k` and `x < k`. `k < x` (also `x <= k`, placed as `!(k < x)`) loads `k` into a register (`mov r9d,0x7a; cmp r9,rdx`): a comparison's left operand is hard (`node_hard`, `File::compare_test_cmp`) |
+| 7 | jumps to the next instruction; the body twice | `emit_branch_by`'s `jmp join` over an empty else arm; the residual copy of the scan step (`bytes_level_count_newlines.hthr`) | the `jmp join` over an empty else arm remains (`count_nl`, `fenwick_add`, about 60 linked kernels). The body is not duplicated |
+
+Measured on master fc19428 with `heather native owned --asm` over probes
+(`ident_len`, `word_len`, `fast_scan`, `sum64`, `count_nl`).
+
+## Next, by value
+
+1. A bytes-level sink of a flag's test into its join's arms, then `Prune`
+   (`docs/native/perf-and-optimizer-next-areas.md` §3.1). Pins cannot see
+   it, so no pin changes.
+2. A swapped compare for a constant on the left (`cmp x, k` on `BE`/`LE`).
+3. A gated "no else" branch form without the `jmp join`.
+4. A second guard of one unproven index, pruned.
+
+## Log
+
+- 2026-12-18: Mapped the 7 items on master fc19428 (table above). Prototyped direct branching on `&&`/`||` in reflection when the twice-reflected arm is a bare `break`/next pass: `ident_len` 75 to 47 bytes (15 to 10 instructions per byte), `word_len` 64 to 42 (15 to 9), `fast_scan` 180 to 157, all certificates checked. Reverted: `scripts/linked --owned` refused 37 kernels' source pins (ring, slot map, robin hood and its poly rows, indexed heap, lexer escape, cc_solve), whose traces and pin generators spell a compound test as one branch on its flag. Design for the bytes-level route and the other items is in perf-and-optimizer-next-areas.md §3.1.
