@@ -13,8 +13,10 @@ to a variable exhausted a 6 GiB address-space budget in the original
 test module. A separate one-theorem probe reproduces the problem at
 2 GiB, even with warm dependencies.
 
-Save this probe as `target/row_open.hthr` in a checkout containing
-`bytes_level_retry_tests::RowCheck`.
+Reproduce on `ec13b44f4`, which still contains
+`bytes_level_retry_tests::RowCheck`, by saving this probe as
+`target/row_open.hthr`. Direct shortening removed that client. The
+underlying conversion cost remains unresolved.
 
 ```heather
 import bytes_level_retry_tests;

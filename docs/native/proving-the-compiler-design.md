@@ -4,9 +4,9 @@
 
 [Compilation vision](../compilation-vision.md) · [Current architecture](architecture.md) · [What compiling proves today](compiler-theorem.md)
 
-The [native performance map](native-performance-map.md) compares the
-remaining retry work with an alternative that shortens the emitted
-assembly directly. Both need an execution argument at the export boundary.
+The [native performance map](native-performance-map.md) records the
+cost of shortening emitted assembly directly and the remaining work
+to prove the producer succeeds on all supported inputs.
 
 Suppose a change to register allocation makes the compiler reject every
 program. A theorem that says every accepted allocation is safe can still
@@ -134,41 +134,27 @@ as thousands of extra declarations.
 
 ## First experiment — branch layout and emission
 
-The existing [`Program::lower_both`](../../lib/native/bytes_level/bytes_level_plan.hthr)
-tries near jumps first. It then identifies labels whose incoming jumps
-appear to fit short encodings, tries lowering again and keeps the near
-version if the second lowering refuses. This gives us a concrete sequence
-of increasingly strong theorems to pursue.
+The nonallocating [owned compiler](../../crates/cli/src/owned.rs)
+now emits each routine with near jumps once. Its
+[`direct_emission`](../../lib/native/bytes_level/bytes_level_direct.hthr)
+joins those fragments for a global scan, shortens the fragments with one
+label index, then joins the result for layout and encoding. The stop
+after the last routine is part of both layouts for guarded programs.
+Allocating programs retain their own lowering.
 
-1. **Preserve success.** Given successful planning and near lowering,
-   show that `lower_both` returns a placement and program, and lowering
-   at *that placement* produces *that program*. The fallback suffices
-   for this claim.
-2. **Justify the choice.** Specify an eligible label independently of
-   `short_pairs`. Prove that the pass selects it and that the resulting
-   branches really use short encodings. Account for every incoming
-   edge, forward and backward displacements, and changes in instruction
-   length. Test the signed-byte boundaries −129, −128, 127 and 128 and a
-   label reached by both a nearby and a distant jump. An implementation
-   that always falls back must fail this test.
-3. **Discharge the starting premises.** State an independently recognizable
-   fragment and prove the planner and near emitter succeed on it. List
-   remaining restrictions explicitly. Extend the fragment as each
-   restriction is discharged.
-4. **Connect to export.** Reuse the [staged lowering lemmas](../../lib/native/bytes_level/bytes_level_staged.hthr)
-   to establish the emitted bytes. Check that the actual
-   [owned export path](../../crates/cli/src/owned.rs) is covered.
-   Its `oc_bundle` uses `short_pairs` but makes its own choice between
-   emissions. Either share the proved implementation or prove that this
-   path satisfies the same contract.
+There are two distinct questions. Does the producer always deliver
+well-laid-out assembly once near emission succeeds? Will every such
+result pass the execution and byte checks? The layout proof answers the
+first. Every certified export still checks the second on its own output.
 
 ### What is proved so far
 
 The [branch proofs](../../lib/native/bytes_level/bytes_level_plan_sound.hthr)
 import the planner. Running the planner incurs no proof work.
 
-* **Success and execution.** `Program::lower_both_of_planned` proves
-  step 1 from the single premise that `lower_planned` succeeded.
+* **Reference implementation.** `Program::lower_both_of_planned` proves
+  the old two-pass implementation succeeds if `lower_planned` succeeds,
+  allowing a fallback to near jumps.
   `lower_at_plan_short` equates lowering the selected placement with
   the program returned by `lower_planned_short`. Either choice inherits
   the existing execution contract through `lower_planned_short_tracks`.
@@ -196,128 +182,60 @@ import the planner. Running the planner incurs no proof work.
   existing short branches. The [displacement lemmas](../../lib/std/arch/x86_64/x86_64_relative_fit.hthr)
   turn those bounds into the actual 8-bit and 32-bit landing checks.
 
-### When the second lowering succeeds
+### What direct shortening buys us
 
-Rewriting the near program gives a precise specification for a second
-walk of the source. `Program::lower_at_short_pairs` proves that the
-walk returns exactly this program given [`RetryPlan`](../../lib/native/bytes_level/bytes_level_retry.hthr).
-At each routine the frame request and save count must agree. A successful
-body emission must replay with the shortened prefix, preserve the file
-and label supply, and leave related placement suffixes. The proof handles
-routine opening and closing, guarded and plain walks, and the final
-layout check. With at least one selected label, `lower_both_shortened`
-then proves the planner takes that result. The fallback plays no role in
-the retry proof.
+* **One decision per label.** [`Prog::shorten_indexed`](../../lib/native/bytes_level/bytes_level_relax_sound.hthr)
+  proves that testing the label index gives the same program as using
+  the specification at each jump. `Program::lower_direct_of_near` gives
+  the exact shortened program and layout success, with no second
+  emission premise.
+* **Composition.** [`join_shortened`](../../lib/native/bytes_level/bytes_level_fragments.hthr)
+  and its guarded variant commute the rewrite with joining fragments.
+  [`direct_emission_eq` and `direct_emission_layout`](../../lib/native/bytes_level/bytes_level_shorten.hthr)
+  instantiate this for the compiler. Given one fragment per plan row,
+  the code equals whole-program relaxation, the flat places agree with
+  `placed_parts`, and a valid near layout stays valid. These statements
+  are independent of loop recognition, fusion and register allocation.
+* **Certificate data.** [`placed_rows`](../../lib/native/bytes_level/bytes_level_placed_rows.hthr)
+  retains a shared suffix per routine. If an empty routine precedes a
+  short-label row, `Saving(0)` delimits the row even when no registers
+  are saved. `Program::placed_rows_stop` connects the serializer to the
+  proof that frame moves stop at a planner boundary.
+  [`emit_staged`](../../lib/native/bytes_level/bytes_level_staged.hthr)
+  records cuts during near emission. Each cut refers to instruction
+  counts, which survive shortening, and takes its final placement length
+  and short-label flags when serialized. `write_cut_shortened` proves
+  the local change of suffix for the actual assembly rewrite.
+* **Independent checking.** The generated proof still establishes
+  lowering at the final placement using the exact proposed fragments.
+  It also establishes assembly at the final offsets. `BytePrefix`
+  combines the checks of each byte window and its natural-number
+  spelling, carrying both facts into the next window. No stored answer
+  from the near layout justifies executing shortened bytes.
 
-A counterexample explains why the suffix matters. Put an `Exit` before
-an empty identity routine followed by a branch. A zero-slot delimiter
-used to appear at the front of the next row during shortening.
-`frame_moves` read this `CallSlots(0)` as a copy from RAX to RAX and
-refused because RAX was empty. The planner now puts a `Saving` tag
-before slot counts and separates adjacent empty rows with `Saving(0)`.
-[`Program::frame_moves_stop`](../../lib/native/bytes_level/bytes_level_plan_boundary.hthr)
-proves that at any planned row boundary the move scan leaves the whole
-suffix untouched, for any choice of short labels.
+### Remaining producer guarantees
 
-[`Program::retry_of_local`](../../lib/native/bytes_level/bytes_level_retry_local.hthr)
-reduces the second walk to the framed body of each routine. Given a
-successful plan and near lowering, the caller supplies an invariant on
-the prefix of the **near** walk and proves `LocalEmissions` at the
-canonical pair of placement suffixes. A successful body must emit the
-shortened prefix with the same file, frame and label supply, and restore
-the invariant at the next row. The proof accounts for the optional
-`Saving(0)` delimiter itself. It derives [equal frame requests](../../lib/native/bytes_level/bytes_level_retry_request.hthr)
-at every planned suffix and handles [entry copies, result reloads and
-specialized fills](../../lib/native/bytes_level/bytes_level_retry_fill.hthr).
+1. Prove that the staged near emitter agrees with ordinary near
+   lowering and produces one fragment per planned routine, including
+   the guards and rooms the compiler supplies. Derive the near layout
+   premise from that agreement.
+2. Prove that the generated cuts and shortened fragments satisfy the
+   checker for every supported input. A possible simplification is to
+   certify near fragments and transport execution for **compiler-generated**
+   code. Relate instruction boundaries, fallthrough, stack return
+   addresses and final observations. An arbitrary callee can observe a
+   changed saved return address. Layout alone gives no such equivalence.
+   Keep checking final lowering until a replacement proves the same claims.
+3. Give an independently recognizable input domain and prove planner
+   and near-emitter progress on it, including frame bounds. Extend the
+   domain explicitly for allocation. Preserve the success and execution
+   results for the reference API until its remaining callers migrate.
 
-[`Program::retry_of_consumption`](../../lib/native/bytes_level/bytes_level_retry_consume.hthr)
-states the obligation on the planner's body places directly. The
-[row count](../../lib/native/bytes_level/bytes_level_retry_count.hthr)
-determines which row to use. If its body does not start with `Short`,
-[`Program::decode_row`](../../lib/native/bytes_level/bytes_level_retry_decode.hthr)
-recovers the exact label list and the common body prefix, and proves
-both following rows stop the move scan. A body must consume that prefix
-and preserve the caller's invariant on the near walk. A routine with
-stack arguments can leave matching result reloads before the boundary.
-The theorem handles the reloads and restores the next row's alignment.
-
-The local proofs separate three questions.
-
-- **What can the emitter read?** [Frame moves](../../lib/native/bytes_level/bytes_level_retry_moves.hthr)
-  consume the same part of a common prefix when both tails stop the scan.
-  [Calls, system calls and exits](../../lib/native/bytes_level/bytes_level_retry_call.hthr)
-  use that relation. [Leaf emission](../../lib/native/bytes_level/bytes_level_retry_leaf.hthr)
-  covers ordinary and fused instructions, prefetch, indexed updates and
-  allocation for unchanged placement. `Program::retry_leaf` discharges
-  the stop-label condition for both guard policies.
-  [Instruction planning](../../lib/native/bytes_level/bytes_level_retry_fusion_plan.hthr)
-  proves the length and lookahead bounds for every successful
-  `plan_instrs` on a list without allocation. Fused groups account for
-  every skipped instruction. Only an eight-byte load or a resize can
-  start the relevant scan, so even a final `Folded` can be safe.
-  `retry_planned_instrs` consumes the exact plan with arbitrary,
-  independently chosen suffixes.
-- **Which jumps change?** [Label ownership](../../lib/native/bytes_level/bytes_level_retry_labels.hthr)
-  connects a label occurrence after a routine entry to the short labels
-  in its row. Reserved targets, including the guard stop, stay near.
-  [`Body::nested_rows`](../../lib/native/bytes_level/bytes_level_retry_nested.hthr)
-  proves by induction that successful ordinary and in-pass emission
-  preserve the active routine when the incoming label supply covers
-  the routine numbers. `Program::after_body_picks` uses this for an
-  arbitrary preceding body and arbitrary branch arms.
-  [Loop targets](../../lib/native/bytes_level/bytes_level_retry_loop_picks.hthr)
-  cover the head and exit, plus the work label for rotation. The
-  target choices use inclusion in the laid-out near program.
-- **Which path does the emitter take?** [Branch proofs](../../lib/native/bytes_level/bytes_level_retry_cmov.hthr)
-  handle conditional moves. [`retry_shared_body`](../../lib/native/bytes_level/bytes_level_retry_shared_plan.hthr)
-  recovers both instruction walks from successful shared-exit planning
-  and derives the label choices for allocation-free arms.
-  [Loop proofs](../../lib/native/bytes_level/bytes_level_retry_loop.hthr)
-  compose plain loops and the pass of a rotated loop.
-  [`retry_again_leave`](../../lib/native/bytes_level/bytes_level_retry_pass.hthr)
-  threads different tails through a test, a back edge and an exit.
-  [Gated recognition](../../lib/native/bytes_level/bytes_level_retry_gate.hthr)
-  depends only on the first three places. `emit_planned_cmov` derives
-  emission directly from successful conditional-move planning for
-  any suffix. [Loop decoding](../../lib/native/bytes_level/bytes_level_retry_rotation.hthr)
-  recovers both register lists and keeps the rotation and threading
-  markers distinct across suffix changes.
-  [`retry_choose_loop`](../../lib/native/bytes_level/bytes_level_retry_choose_loop.hthr)
-  handles the complete dispatch in order, including rejection and
-  fallback to a plain pass. It requires agreement on success and failure
-  of the inner marked passes. For [an immediate back edge](../../lib/native/bytes_level/bytes_level_retry_owned_latch.hthr)
-  with three folded markers, `retry_owned_latch` derives the two
-  jump choices and the second emission from a successful rotation,
-  proves the exact remainder and accounts for four reserved names.
-  [Threaded passes](../../lib/native/bytes_level/bytes_level_retry_thread.hthr)
-  consisting of `Again` or `Leave` preserve both outcomes of the
-  register shuffle. Only `Again` needs the head label choice.
-
-**Open part of step 2.** Derive `RowEmissions` for every successful
-plan. Show that body places cannot begin with `Short`, handle the two
-places used by allocation and the separate indexed-update planner,
-and derive `ThreadSteps`, `LatchSteps` and the plain pass retry for
-general loop bodies. Composition must carry the supply and inclusion
-of intermediate outputs in the near program through the walk.
-The [local tests](../../lib/_tests/native/bytes_level/bytes_level_retry_tests.hthr)
-prove the second lowering for an empty row followed by a branch with
-two selected labels and exercise a fused load and comparison with
-arbitrary following placements. They also check a folded constant
-across different tails, shared-exit recognition, unmarked rejection,
-a successful latch with a failing fallback, a refused threaded shuffle
-and a loop inside a branch.
-
-The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
-cover the four boundary values, a shared target, and an example deriving
-retry success from body proofs. They also compare the actual retry with
-the specified rewrite for the `Exit` regression, guarded recursion and
-a backward loop. Steps 3 and 4 remain open.
-
-For the export step, compare against the existing certificate on small
-programs and CutSat.
-Independently corrupt a branch target, placement and output byte and
-require rejection. Keep the existing public theorems and assumptions
-visible throughout the experiment.
+The old conditional retry proofs are available at `ec13b44f4`.
+[Regression tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
+compare the direct rewrite with a forced second lowering for guarded
+recursion, loops and empty rows. They force short instructions so a
+near fallback cannot mask a missed optimization.
 
 ## What the performance experiment must tell us
 

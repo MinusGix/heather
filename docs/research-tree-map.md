@@ -41,25 +41,16 @@ checked coverage, work in progress and dependencies across both front ends.
 proposes proving that each built-in pass succeeds on its supported inputs.
 The [native performance map](native/native-performance-map.md) separates
 the costs of loading imports, lowering and checking certificates from
-the proof obligations for replacing a second emission.
-The [branch proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)
-show that shortening all selected jumps preserves every layout check.
-[`Program::retry_of_local`](../lib/native/bytes_level/bytes_level_retry_local.hthr)
-proves the second lowering produces exactly that program given local
-proofs for each framed body. It derives frame requests and handles entry
-copies, result reloads, fills and empty rows.
-[`Program::retry_of_consumption`](../lib/native/bytes_level/bytes_level_retry_consume.hthr)
-reduces those proofs to consuming the planner's own body places.
-[Instruction plans](../lib/native/bytes_level/bytes_level_retry_fusion_plan.hthr)
-without allocation give their own fusion bounds and exact consumption
-across changing suffixes, including inside shared exits.
-[Nested bodies](../lib/native/bytes_level/bytes_level_retry_nested.hthr)
-preserve the routine owning the labels in ordinary and loop passes.
-[Loop dispatch](../lib/native/bytes_level/bytes_level_retry_choose_loop.hthr)
-handles rejection and fallback given the inner pass proofs. These cover
-immediate rotated back edges and direct threaded `Again` and `Leave`
-passes. General inner passes, allocation,
-indexed updates and composition across all planned rows remain open.
+the proof obligations for direct assembly shortening.
+The nonallocating [owned compiler](../crates/cli/src/owned.rs) emits
+near fragments once, then [shortens them](../lib/native/bytes_level/bytes_level_direct.hthr)
+using a global label index. The [layout proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)
+connect the fragment pass to the whole-program rewrite, including guarded
+stops, and show every landing check survives. The [staged checker](../lib/native/bytes_level/bytes_level_staged.hthr)
+still verifies each export at its final placement and exact bytes.
+Open work includes near-emitter progress, agreement of the staged
+producer with lowering, and universal acceptance of its rebased cuts.
+The two-pass library API remains available as a proved reference.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐

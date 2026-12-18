@@ -1,6 +1,6 @@
 # What should a native build pay for?
 
-**Working map · 18 December 2026 · source snapshot `cd7720225`**
+**Working map · 18 December 2026 · direct shortening**
 
 Aim for a small edit to check only the work it changes, a fresh build to
 check each fact once, and a compiler whose built-in passes are proved to
@@ -10,13 +10,52 @@ A success theorem can be expensive to instantiate.
 
 ## Where time went
 
-**Current probe incomplete.** On `cd7720225`, after cache cleanup,
+**Earlier exact-policy probe incomplete.** On `cd7720225`, after cache cleanup,
 `scripts/bench-probes --isolate linked/cutsat_solve` used the existing
 dev binary, exact import policy, and fresh answer and verdict stores.
 The child stopped on signal 9 with a 300 CPU-second limit. It wrote
 no completed request row or assembly comparison. The cause and phase
 remain unknown. Separately the warm retry test checked in 4.55 s with
 11,941 cached declarations and zero new kernel checks.
+
+### Direct shortening experiment
+
+The [direct emitter](../../lib/native/bytes_level/bytes_level_direct.hthr)
+(`54ec3419e`) and a saved CLI with the previous probe each kernel-checked
+a fresh 68-routine CutSat export. Both used the updated library, one
+kernel and one module worker, dev builds, no daemon, shared module
+caches with `--accept-stale-images`, and separate empty native-answer
+and verdict stores. Both assembly files matched
+[`cutsat_solve.s`](../../crates/linked/generated/cutsat_solve.s) byte for byte.
+
+| Per export | Previous CLI | Direct CLI |
+| --- | ---: | ---: |
+| Evaluator steps in `oc_bundle` | 789,761,387 | 746,018,995 |
+| Certificate declarations | 20,032 | 18,848 |
+| Certificate source bytes | 7,301,197 | 6,875,405 |
+| Import preparation | 172.7 s | 168.4 s |
+| Lowering | 36.0 s | 34.3 s |
+| Certificate checking | 62.6 s | 71.3 s |
+| Wall time | 274.6 s | 279.1 s |
+
+**No end-to-end speedup established.** The runs overlapped other work.
+The step counts compare the two probes on the same staging library.
+The warm run below includes the per-module timing instrumentation.
+The first runs included re-elaboration of the CutSat source. A further
+direct run with warm imports and fresh answers and verdicts took
+111.6 s. Imports took 34.9 s, lowering 25.4 s and checking 49.4 s.
+The CutSat source group replayed in 1.4 s. The dependency group starting
+with `solver_push_inv` alone took 8.3 s without entering `scc-elab`.
+Profile whole-group replay before optimizing more source elaboration.
+
+The [byte generator](../../crates/cli/src/native/labels.rs) combines
+assembly and spelling in one proof per window. For the 395 CutSat
+windows, isolated theorem checks went from 6.72M to 5.71M kernel steps.
+The kernel rejected a changed byte and a natural increased by 256. The
+second change preserves the low eight bits, exercising the separate
+claim about the natural-number list.
+
+### Earlier measurements
 
 One earlier local CutSat trace took **136.2 s** for 68 routines. It used
 a dev binary, one kernel worker, shared images with cross-build reuse
@@ -69,12 +108,12 @@ no evidence about the performance of the resulting program.
 ## Dependencies
 
 Solid arrows show prerequisites for the proposed experiments. Dotted
-arrows show a possible payoff that still needs a measurement. The two
-routes to checked short jumps are alternatives.
+arrows show a possible payoff that still needs a measurement. The compiler
+uses the direct path. Universal acceptance by the checker remains open.
 
 ```mermaid
 flowchart TD
-    P["Keep phase evidence on interrupted runs"] --> M["Measure a fresh build, a replay and one edit separately"]
+    P["Phase and module events survive interruption · implemented"] --> M["Measure a fresh build, a replay and one edit separately"]
     M --> I["Imports and edits"]
     M --> C["Certificate checking"]
     M --> L["Lowering"]
@@ -85,12 +124,11 @@ flowchart TD
     L --> L1["Count planner work, emission and packing separately"]
     L1 --> L2["Share computed data and remove repeated walks"]
     N["Near lowering succeeds"] --> S["Layout survives shortening · proved"]
-    S --> R["Finish placement consumption and retry equality"]
-    S --> T["Transport execution across changed offsets"]
-    T --> D["Emit once and shorten the assembly"]
-    R --> E["Keep retry and prove the second lowering succeeds"]
-    E --> X["Connect the chosen route to owned export and exact bytes"]
-    D --> X
+    S --> D["Shorten emitted fragments · implemented"]
+    D --> X["Check final lowering and bytes per export · implemented"]
+    D --> A["Prove staged emission agrees with near lowering"]
+    A --> B["Prove the checker accepts all rebased cuts on the supported domain"]
+    B -.-> C2
     X -.-> C2
     D -.-> L2
     I2 --> G["Measure end to end and check the acceptance suite"]
@@ -105,15 +143,18 @@ bounds. A change to branch layout cannot discharge that premise.
 
 ## Three experiments that can run independently
 
-First make an interrupted run informative. [Request timing](../../crates/cli/src/daemon/timing.rs)
-accumulates phase totals in memory. In diagnostic mode write phase start
-and finish events as they happen, keyed by request and worker. Kill a
-probe mid-phase and confirm the last event identifies unfinished work.
-Keep the final totals separate so a partial run never looks complete.
+[Request timing](../../crates/cli/src/daemon/timing.rs) now writes
+phase starts and finishes as events arrive. Match unfinished work by
+request and phase ID. The [interruption test](../../crates/cli/tests/daemon.rs)
+kills a blocked compiler and checks the unfinished event survives.
+A partial trace cannot supply a successful request summary.
 
 1. **Proof checking.** Reuse the saved lowering with a fresh proof store.
    Group the [generated statements](../../crates/cli/src/owned/staged.rs)
-   by family and routine. Start with the two `input_eq` families.
+   by family and routine. Each byte window now shares one
+   `BytePrefix` proof for assembly and natural-number spelling. This
+   saves three declarations per window less one final projection.
+   Measure the two `input_eq` families separately.
    Determine which facts the source and specification genuinely share
    before abstracting over their differences. Compare a bounded proof
    per routine against the existing splits. Measure total check time,
@@ -126,8 +167,7 @@ Keep the final totals separate so a partial run never looks complete.
    2 GiB with warm dependencies while its concrete control took about
    13 ms of declaration time. Treat that as a separate conversion
    investigation. A faster loader cannot fix an exploding proof.
-3. **Lowering.** Split planning, first emission, second emission and
-   packing by forcing their results separately. Use the
+3. **Lowering.** Split planning, staging, shortening and packing by forcing their results separately. Use the
    [suffix fixture](../../perf/bench/fixtures/native_plan_suffixes.hthr)
    for scaling and CutSat for total work. Commit `33d572432` reduced the
    isolated planner from 610.0M to 261.7M evaluator steps. Reprofile
@@ -147,50 +187,30 @@ Use a fresh linked export for acceptance and a concurrent run for
 memory pressure. Record the exact revision, any omissions and the
 last complete green suite. A fast isolated build cannot certify the suite.
 
-## A decision worth making before adding more retry proofs
+## What changed
 
-Today [`Program::lower_both`](../../lib/native/bytes_level/bytes_level_plan.hthr)
-threads short-label choices back through a flat placement list.
-The nonallocating [owned probe](../../crates/cli/src/owned.rs) runs its
-own `oc_emit_fast` twice when there are candidates. It checks `sh.ok`
-and can keep the near result. Allocating programs follow a separate path. A theorem
-about the first function alone cannot remove work from the second.
+The [owned probe](../../crates/cli/src/owned.rs) used to emit near
+instructions, sometimes emit again with short flags, and walk bodies
+again for checkpoints. It now saves cuts during emission and
+[shortens the fragments](../../lib/native/bytes_level/bytes_level_direct.hthr)
+directly. The final label scan, adapter, bytes, placement and proof
+all refer to the same output. A failed final check fails the build.
 
-**Try one emission followed by an assembly rewrite.** Keep the near
-emission proof and use [`Program::short_layout`](../../lib/native/bytes_level/bytes_level_shorten.hthr)
-for reachability. The missing result relates runs at corresponding
-instruction boundaries. Start with a diamond containing a call and a
-return, then a backward loop. Relate entry offsets, fallthrough, jumps,
-saved return addresses and the final observable state. Check what the
-machine contract allows the program to observe about code addresses.
-Recompute the entry adapter, offsets and bytes. A layout proof alone
-cannot justify executing different bytes.
-
-Keep the existing retry as a comparison. Test exact bytes on both signed
-displacement boundaries, shared targets, empty rows and guarded calls.
-For changed encodings, require an explicit specification and execution
-proof before switching. Measure time spent in the second emission alone
-and the cost of the replacement proof. Stop if relocation requires
-stronger client assumptions or costs more to check than retry saves.
-
-**If retry stays**, keep routine boundaries explicit until serialization.
-Give each planned group a consumption theorem and a bound on the places
-it can inspect. Compose the remaining allocation, indexed-update and
-general loop cases with [nested ownership](../../lib/native/bytes_level/bytes_level_retry_nested.hthr).
-Carry the label supply and inclusion of emitted prefixes through the
-near walk. Derive [`RowEmissions`](../../lib/native/bytes_level/bytes_level_retry_consume.hthr)
-and prove the owned fast path agrees. A near fallback can hide rejection,
-so assert the second result directly.
+The [producer proof](proving-the-compiler-design.md#what-direct-shortening-buys-us)
+is now independent of recognition stability across changed suffixes.
+The 39 conditional retry proof modules and their dedicated fixture
+were retired. The [reference API](../../lib/native/bytes_level/bytes_level_plan.hthr)
+and [direct comparisons](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
+remain. Removing a proof tree changes maintenance cost. The evaluator
+never ran that tree in the first place.
 
 ## What can go away?
 
 | Candidate | Evidence needed before removal |
 | --- | --- |
-| Replaying the source emitter to change jump widths | Execution transport, checked export and a measured win on the rewrite route. Keep the layout and displacement proofs either way. |
-| Short-label delimiters mixed with register placement | A structured row consumer or a separate assembly pass. Preserve existing serialized inputs at the boundary and exercise empty rows and reloads. |
+| Short-label delimiters mixed with register placement | The checker still reads these tags. Give it a structured row consumer. Preserve existing serialized inputs at the boundary and exercise empty rows and reloads. |
 | Parallel guard, room and emission logic in the owned probe | Share the implementation or prove correspondence, including early fixed points, failure and fallback. Keep the distinct allocating and nonallocating contracts visible. |
 | Repeated intermediate lists in `oc_pack` and generated proof text | Count words forced, copied and checked by field. Remove a field only when its consumer can derive it cheaply. Keep bounded cuts that prevent conversion blowups. |
-| Overlapping proof entry points | The 39 `bytes_level_retry*` modules total 9,618 lines here. Identify consumers of each theorem before consolidating. Keep local lemmas that isolate failures and the direct retry tests. Measure runtime independently of line count. |
 | Old checker snapshots and one-off cleanup | [Bound the store](../../issues/semantic-cache-lifecycle.md) by bytes and generation, preserve live bases, and test concurrent publication and recovery. A one-time cleanup reclaimed 15.1 GiB here. |
 
 Keep source agreement, the calling convention, the exact bytes, and
