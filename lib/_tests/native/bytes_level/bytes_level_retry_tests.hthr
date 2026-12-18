@@ -8,6 +8,13 @@ import bytes_level_plan;
 import bytes_level_retry;
 import bytes_level_retry_branch;
 import bytes_level_retry_call;
+import bytes_level_retry_choice;
+import bytes_level_retry_fusion_plan;
+import bytes_level_retry_latch_choice;
+import bytes_level_retry_nested;
+import bytes_level_retry_owned_latch;
+import bytes_level_retry_shared_plan;
+import bytes_level_retry_thread;
 import bytes_level_retry_cmov;
 import bytes_level_retry_consume;
 import bytes_level_retry_decode;
@@ -24,9 +31,11 @@ import bytes_level_views;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_calls;
+import function_ir_lower_reads;
 import function_ir_lower_structured;
 import x86_64;
 import x86_64_asm;
+import x86_64_asm_runs;
 import x86_64_shorten;
 import bool;
 import list;
@@ -226,3 +235,93 @@ theorem group_emits(ps: List<Place>):
     emit_instrs(0, Start, File::empty().write(Rdi, Some(Held(0, Word))).write(Rsi, Some(Held(1, Word))),
         [Load(8, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))], Cons(Folded, Cons(Into(Rax), ps)), 2)
         .map(λ out => out.placement) = Some(ps) { refl }
+
+// A dead bit ends in Folded, so either tail could extend a scan that
+// ignored the source instruction.
+fn dead_context() → PlanCx {
+    let empty = reads_from([]);
+    PlanCx([], [], 0, 3, 0, empty, empty, empty, True, True, reads_from([1]), empty, reads_from([1]), empty, False, [], None, MCorePolicy::zen3(), empty, empty)
+}
+
+fn dead_plan() → Plan {
+    plan_instrs(dead_context(), File::empty(), [Compute(Const(1, 1, 1))], reads_from([])).unwrap_or(Plan([], File::empty()))
+}
+
+theorem dead_consumed(ps: List<Place>):
+    emit_instrs(0, Start, File::empty(), [Compute(Const(1, 1, 1))], dead_plan().places ++ ps, 0)
+        .map(λ (out: Emitted) => out.placement) = Some(ps) { refl }
+
+theorem dead_retry(pick: Nat → Bool, prog: Prog, ps, qs: List<Place>):
+    Retries(pick, GroupEnd(Cons(Into(Rcx), ps), Cons(Folded, qs)),
+        emit_instrs(0, prog, File::empty(), [Compute(Const(1, 1, 1))], Cons(Folded, Cons(Into(Rcx), ps)), 0),
+        emit_instrs(0, prog.shorten(pick), File::empty(), [Compute(Const(1, 1, 1))], Cons(Folded, Cons(Folded, qs)), 0)) {
+    retry_planned_instrs(pick, prog, dead_context(), File::empty(), [Compute(Const(1, 1, 1))], reads_from([]), dead_plan(),
+        refl, refl, File::empty(), Cons(Into(Rcx), ps), Cons(Folded, qs), 0)
+}
+
+fn latch_file() → File { File::empty().write(Rdi, Some(Held(0, Word))).write(Rsi, Some(Held(1, Word))) }
+
+theorem latch_consumed(ps: List<Place>):
+    rotated_loop(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)],
+        LoopGuard(4, 2, 3, Again([word_id(2), word_id(3)]), [word_id(2)]).pass(), [word_id(5)],
+        latch_places([Rdi, Rsi], [Rax], ps), 0, []).map(λ r => r.emitted().placement) = Some(ps) { refl }
+
+theorem marker_free(inner: Body, ps: List<Place>, labels: List<Nat>):
+    rotated_loop(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], inner, [word_id(5)],
+        loop_register_places([Rdi, Rsi], [Rax], Cons(Into(Rdx), ps)), 0, labels) = None {
+    no_loop_marker(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], inner, [word_id(5)],
+        0, labels, [Rdi, Rsi], [Rax], refl, refl, Cons(Into(Rdx), ps), refl, refl)
+}
+
+theorem nested_arms(condition, routines, saves, slots, bound, spare: Nat, g: CallGuards, inner, other: Body):
+    Branch(condition, Loop([word_id(0)], [word_id(1)], inner, [word_id(2)]), other).RowBody(routines, g, saves, slots, bound, spare) {
+    Branch(condition, Loop([word_id(0)], [word_id(1)], inner, [word_id(2)]), other).nested_rows(routines, g, bound, spare, saves, slots).left
+}
+
+fn immediate_guard() → LoopGuard {
+    LoopGuard(4, 2, 3, Again([word_id(2), word_id(3)]), [word_id(2)])
+}
+
+// Neither target choice is supplied by the caller. Even a fallback
+// that always fails cannot mask a change of recognition.
+theorem latch_selected(near: Prog, ps, qs: List<Place>,
+    d: RotatedData(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], immediate_guard().pass(), [word_id(5)], 0, []),
+    chosen: rotated_loop(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], immediate_guard().pass(), [word_id(5)],
+        latch_places([Rdi, Rsi], [Rax], ps), 0, []) = Some(Rotated(d)),
+    laid: near.laid_out().IsTrue(), within: Rotated(d).emitted().prog.Within(near)):
+    choose_loop(λ _ _ _ _ => None, 0, immediate_guard().pass(), 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)],
+        [word_id(5)], latch_places([Rdi, Rsi], [Rax], qs), 0, shorts_of(short_pairs(near, 0, 0), 0)) =
+        Some(Rotated(d).emitted().retried(λ t => near.short_pick(0, 0, t), qs)) {
+    let result = retry_owned_latch(near, 0, 0, 0, immediate_guard(), [word_id(2), word_id(3)], refl, 0, 0, Start, latch_file(),
+        [word_id(0), word_id(1)], [word_id(2), word_id(3)], [word_id(5)], ps, qs, 0, [Rdi, Rsi], [Rax], refl, refl,
+        d, chosen, laid, refl, Nat::le_refl(0), within, λ _ _ _ _ => None);
+    result.right.right
+}
+
+fn shared_middle() → Body {
+    Seq(Leaf([Compute(Const(1, 2, 1))]), Branch(2, cmov_const_arm(7), cmov_const_arm(9)))
+}
+
+fn common_plan() → Option<Plan> {
+    plan_shared_exit(dead_context(), cmov_bit(), 0, cmov_const_arm(9), shared_middle(), reads_from([1]))
+}
+
+theorem shared_recognized():
+    SharedPlan(0, cmov_bit(), 0, cmov_const_arm(9), shared_middle(), common_plan().unwrap_or(Plan([], File::empty()))) {
+    common_plan().all_some(SharedPlan(0, cmov_bit(), 0, cmov_const_arm(9), shared_middle()),
+        common_plan().unwrap_or(Plan([], File::empty())), refl,
+        planned_shared(dead_context(), cmov_bit(), 0, cmov_const_arm(9), shared_middle(), reads_from([1])))
+}
+
+// The value 9 is absent. The failed shuffle must still decline the
+// threaded path after the caller changes the suffix and short labels.
+theorem threaded_missing(pick: Nat → Bool, short: List<Nat>, qs: List<Place>):
+    rotated_loop(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], Leave([word_id(9)]), [word_id(5)],
+        thread_places([Rdi, Rsi], [Rax], qs), 0, short) = None {
+    thread_terminal_choice(pick, [word_id(9)], True, 0, 0, short, Start, latch_file(),
+        [word_id(0), word_id(1)], [word_id(2), word_id(3)], [word_id(5)], [], qs, 0, [Rdi, Rsi], [Rax], refl, refl, λ bad => absurd(bad))
+}
+
+theorem threaded_consumed(ps: List<Place>):
+    rotated_loop(0, 0, Start, latch_file(), [word_id(0), word_id(1)], [word_id(2), word_id(3)], Again([word_id(2), word_id(3)]), [word_id(5)],
+        thread_places([Rdi, Rsi], [Rax], ps), 0, []).map(λ r => r.emitted().placement) = Some(ps) { refl }

@@ -246,20 +246,28 @@ The local proofs separate three questions.
   covers ordinary and fused instructions, prefetch, indexed updates and
   allocation for unchanged placement. `Program::retry_leaf` discharges
   the stop-label condition for both guard policies.
-  [Instruction groups](../../lib/native/bytes_level/bytes_level_retry_groups.hthr)
-  consume one place per source instruction, including those skipped by
-  fusion, given a matching prefix length and a bound on each scan. A
-  final `Into` bounds all the scans for arbitrary following rows.
+  [Instruction planning](../../lib/native/bytes_level/bytes_level_retry_fusion_plan.hthr)
+  proves the length and lookahead bounds for every successful
+  `plan_instrs` on a list without allocation. Fused groups account for
+  every skipped instruction. Only an eight-byte load or a resize can
+  start the relevant scan, so even a final `Folded` can be safe.
+  `retry_planned_instrs` consumes the exact plan with arbitrary,
+  independently chosen suffixes.
 - **Which jumps change?** [Label ownership](../../lib/native/bytes_level/bytes_level_retry_labels.hthr)
   connects a label occurrence after a routine entry to the short labels
   in its row. Reserved targets, including the guard stop, stay near.
-  [`Program::branch_picks`](../../lib/native/bytes_level/bytes_level_retry_owners.hthr)
-  derives the two choices read from the retry row for an ordinary
-  branch. This uses the branch's inclusion in the near program and
-  proofs that the prefix and both arms stay in the current routine.
+  [`Body::nested_rows`](../../lib/native/bytes_level/bytes_level_retry_nested.hthr)
+  proves by induction that successful ordinary and in-pass emission
+  preserve the active routine when the incoming label supply covers
+  the routine numbers. `Program::after_body_picks` uses this for an
+  arbitrary preceding body and arbitrary branch arms.
+  [Loop targets](../../lib/native/bytes_level/bytes_level_retry_loop_picks.hthr)
+  cover the head and exit, plus the work label for rotation. The
+  target choices use inclusion in the laid-out near program.
 - **Which path does the emitter take?** [Branch proofs](../../lib/native/bytes_level/bytes_level_retry_cmov.hthr)
-  handle conditional moves and both instruction walks of a shared exit
-  for the same placement. Only the ordinary case needs the two arm proofs.
+  handle conditional moves. [`retry_shared_body`](../../lib/native/bytes_level/bytes_level_retry_shared_plan.hthr)
+  recovers both instruction walks from successful shared-exit planning
+  and derives the label choices for allocation-free arms.
   [Loop proofs](../../lib/native/bytes_level/bytes_level_retry_loop.hthr)
   compose plain loops and the pass of a rotated loop.
   [`retry_again_leave`](../../lib/native/bytes_level/bytes_level_retry_pass.hthr)
@@ -270,17 +278,30 @@ The local proofs separate three questions.
   any suffix. [Loop decoding](../../lib/native/bytes_level/bytes_level_retry_rotation.hthr)
   recovers both register lists and keeps the rotation and threading
   markers distinct across suffix changes.
+  [`retry_choose_loop`](../../lib/native/bytes_level/bytes_level_retry_choose_loop.hthr)
+  handles the complete dispatch in order, including rejection and
+  fallback to a plain pass. It requires agreement on success and failure
+  of the inner marked passes. For [an immediate back edge](../../lib/native/bytes_level/bytes_level_retry_owned_latch.hthr)
+  with three folded markers, `retry_owned_latch` derives the two
+  jump choices and the second emission from a successful rotation,
+  proves the exact remainder and accounts for four reserved names.
+  [Threaded passes](../../lib/native/bytes_level/bytes_level_retry_thread.hthr)
+  consisting of `Again` or `Leave` preserve both outcomes of the
+  register shuffle. Only `Again` needs the head label choice.
 
 **Open part of step 2.** Derive `RowEmissions` for every successful
-plan. This includes excluding a leading `Short` in the body, deriving
-group lengths and scan bounds from planning, and proving the entire
-rotated or threaded loop decision is stable. The ownership argument
-still needs general arm proofs for nonempty leaves, calls, shared exits
-and loops, and inclusion of their emitted targets in the near walk.
+plan. Show that body places cannot begin with `Short`, handle the two
+places used by allocation and the separate indexed-update planner,
+and derive `ThreadSteps`, `LatchSteps` and the plain pass retry for
+general loop bodies. Composition must carry the supply and inclusion
+of intermediate outputs in the near program through the walk.
 The [local tests](../../lib/_tests/native/bytes_level/bytes_level_retry_tests.hthr)
 prove the second lowering for an empty row followed by a branch with
 two selected labels and exercise a fused load and comparison with
-arbitrary following placements.
+arbitrary following placements. They also check a folded constant
+across different tails, shared-exit recognition, unmarked rejection,
+a successful latch with a failing fallback, a refused threaded shuffle
+and a loop inside a branch.
 
 The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
 cover the four boundary values, a shared target, and an example deriving

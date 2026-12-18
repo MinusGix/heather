@@ -47,10 +47,16 @@ proofs for each framed body. It derives frame requests and handles entry
 copies, result reloads, fills and empty rows.
 [`Program::retry_of_consumption`](../lib/native/bytes_level/bytes_level_retry_consume.hthr)
 reduces those proofs to consuming the planner's own body places.
-Local proofs cover three-place branch recognition, bounded fusion,
-loop markers and ordinary branch ownership. Deriving the scan bounds,
-full loop decisions and ownership invariants for every planned body
-remains open.
+[Instruction plans](../lib/native/bytes_level/bytes_level_retry_fusion_plan.hthr)
+without allocation give their own fusion bounds and exact consumption
+across changing suffixes, including inside shared exits.
+[Nested bodies](../lib/native/bytes_level/bytes_level_retry_nested.hthr)
+preserve the routine owning the labels in ordinary and loop passes.
+[Loop dispatch](../lib/native/bytes_level/bytes_level_retry_choose_loop.hthr)
+handles rejection and fallback given the inner pass proofs. These cover
+immediate rotated back edges and direct threaded `Again` and `Leave`
+passes. General inner passes, allocation,
+indexed updates and composition across all planned rows remain open.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐
