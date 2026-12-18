@@ -1,0 +1,43 @@
+// `option_pair_eq`: equality at `Option` and `Pair` is decided, it computes,
+// and a type with such fields derives its own.
+
+import bool;
+import nat;
+import option;
+import pair;
+import derive;
+import option_pair_eq;
+
+fn same_option(x, y: Option<Nat>) → Bool { x == y }
+
+theorem option_some_some(): same_option(Some(3), Some(3)) = True { refl }
+
+theorem option_some_other(): same_option(Some(3), Some(4)) = False { refl }
+
+theorem option_some_none(): same_option(Some(3), None) = False { refl }
+
+theorem option_none_none(): same_option(None, None) = True { refl }
+
+fn same_pair(x, y: Pair<Nat, Bool>) → Bool { x == y }
+
+theorem pair_same(): same_pair(Pair(2, True), Pair(2, True)) = True { refl }
+
+theorem pair_first_differs(): same_pair(Pair(2, True), Pair(3, True)) = False { refl }
+
+theorem pair_second_differs(): same_pair(Pair(2, True), Pair(2, False)) = False { refl }
+
+fn same_nested(x, y: Option<Pair<Nat, Option<Bool>>>) → Bool { x == y }
+
+theorem nested_same(): same_nested(Some(Pair(1, Some(True))), Some(Pair(1, Some(True)))) = True { refl }
+
+theorem nested_differs(): same_nested(Some(Pair(1, Some(True))), Some(Pair(1, None))) = False { refl }
+
+record Holder { first: Option<Nat>, second: Pair<Nat, Bool> }
+
+generate decidable_eq(Holder);
+
+fn same_holder(x, y: Holder) → Bool { x == y }
+
+theorem holder_same(): same_holder(Holder(Some(1), Pair(2, True)), Holder(Some(1), Pair(2, True))) = True { refl }
+
+theorem holder_differs(): same_holder(Holder(Some(1), Pair(2, True)), Holder(None, Pair(2, True))) = False { refl }

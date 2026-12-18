@@ -1,0 +1,13 @@
+// Decidable equality of `Option<A>` and `Pair<A, B>` at elements that have
+// it: `x == y` at either, and `generate decidable_eq(T);` for a type with a
+// field of either. `list` has its own (`List::list_eq_dec`); these two are
+// the generator's, which `option` and `pair` cannot import, being under it.
+
+import bool;
+import option;
+import pair;
+import derive;
+
+generate decidable_eq(λ (A: Type) => Option<A>);
+
+generate decidable_eq(λ (A: Type) (B: Type) => Pair<A, B>);
