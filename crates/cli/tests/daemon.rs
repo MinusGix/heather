@@ -380,3 +380,39 @@ fn native_snapshots_share_a_cycle_and_invalidate_on_dependency_edits() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("bogus"), "{out:?}");
 }
+
+#[test]
+fn request_timings_follow_a_miss_to_the_worker_and_reset() {
+    let env = TestEnv::new("timing");
+    let sock = env.sock_str();
+    let path = env.dir.join("requests.tsv");
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_TIMINGS", &path)
+        .args(args).output().unwrap();
+    // The file is deliberately absent. A request without a cache goes to
+    // the heavy worker, then fails before any library needs elaborating.
+    let missing = run(&["native", "owned", "--daemon", "--socket", &sock, "--run", "--arg", "str:private",
+        "missing.hthr", "read"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    std::fs::write(env.dir.join("small.hthr"), "fn id(x: Nat) -> Nat { x }").unwrap();
+    let checked = run(&["check", "--daemon", "--socket", &sock, "small.hthr"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let local = run(&["check", "--no-daemon", "small.hthr"]);
+    assert!(local.status.success(), "{local:?}");
+    let log = std::fs::read_to_string(&path).unwrap();
+    assert!(!log.contains("str:private"));
+    let rows: Vec<_> = log.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), 4, "{log}");
+    assert!(rows.iter().all(|row| row.len() == 12), "{log}");
+    assert_eq!(&rows[1][2..8], ["compile-owned", "missing.hthr", "read", "miss", "no-cache", "error"]);
+    assert!(rows[1][11].contains("sources="), "{log}");
+    assert_eq!(&rows[2][2..8], ["check", "small.hthr", "", "direct", "", "ok"]);
+    assert_eq!(&rows[3][2..8], ["check", "small.hthr", "", "local", "", "ok"]);
+    assert_eq!(&rows[3][8..10], ["0", "0"]);
+    assert_eq!(rows[1][1], rows[2][1], "the daemon recorded both requests");
+    assert_ne!(rows[2][1], rows[3][1], "the standalone invocation recorded itself");
+    for row in &rows[1..] {
+        assert!(row[8..11].iter().all(|us| us.parse::<u64>().is_ok()), "{log}");
+    }
+}

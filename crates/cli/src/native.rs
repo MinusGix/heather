@@ -420,8 +420,10 @@ pub(crate) fn load_with_support(
     match loaded_acyclic {
         Ok((s, h, b)) => Ok((s, h, b, None)),
         Err(e) if e.code() == "load/import-cycle" => {
-            let (cg, h) = loader::load_extra_then_cyclic(source, search, imports)
+            let mut scan = daemon.map(|ctx| ctx.scan_cache.lock().unwrap());
+            let (cg, h) = loader::load_extra_then_cyclic_cached(source, search, imports, scan.as_deref_mut())
                 .map_err(|e2| e2.msg)?;
+            drop(scan);
             let s = cg.graph.modules.clone();
             Ok((s, h, 0, Some(cg)))
         }
@@ -1360,6 +1362,7 @@ fn compile_in(
     // the user closure. In daemon mode the client has already forwarded its
     // own `HEATHER_LIB_DIR` as `--support-dir`, so the daemon does not read
     // its startup environment.
+    let scan_time = crate::daemon::phase("sources");
     let support = support::load_support(cwd, support_dir.as_deref(), daemon.is_none())?;
     let mut search = vec![support.root.join("std"), support.root.clone()];
     for dir in extra_search {
@@ -1394,6 +1397,8 @@ fn compile_in(
         .name
         .clone();
 
+    drop(scan_time);
+    let replay_time = crate::daemon::phase("lookup");
     // Open or fork the verdict store before loading modules so resident
     // requests reuse the daemon's parsed store and shared Merkle worlds.
     let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&cache, daemon) {
@@ -1507,10 +1512,16 @@ fn compile_in(
             let _ = writeln!(out, "certificate: {}", certificate.display());
             return Ok(());
         }
+        crate::daemon::miss("no-voucher");
+    }
+    if !program_only {
+        crate::daemon::miss(if memo_path.is_none() { "memo-disabled" } else { "no-memo" });
     }
     if vouched_only {
         return Err(FAST_LANE_MISS.into());
     }
+    drop(replay_time);
+    let imports_time = crate::daemon::phase("imports");
 
     let stdlib_dir = support
         .root
@@ -1607,6 +1618,7 @@ fn compile_in(
         )?;
         (elab, session, None)
     };
+    drop(imports_time);
     let source_name = format!("{root_name}::{function}");
     if program_only {
         let program = verified::reflect(&elab, &source_name)?;
@@ -1656,6 +1668,7 @@ fn compile_in(
     // included (§16.11). The Rust reflector stays only for what the default
     // setup does not compile yet, tests through `Bool` helpers; anything
     // else unmarked is refused, naming the marker.
+    let lower_time = crate::daemon::phase("lowering");
     let published = |member: &str| elab.qualified_global(&format!("{source_name}::{member}")).is_some();
     let mut shape = if published("runs_over") {
         // A function that stores into its span publishes its run at every
@@ -1728,6 +1741,7 @@ fn compile_in(
         (None, None) => 1,
     } };
     let proof = compiled.text;
+    drop(lower_time);
     // The root, then the program's other entries: each a function of words.
     let mut exported = vec![(symbol.to_string(), signature, compiled.entry)];
     for ((entry, at), room) in shape.entries.iter().zip(&compiled.entries).zip(&compiled.rooms) {
@@ -1772,6 +1786,7 @@ fn compile_in(
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
         write_new(&unchecked, proof.as_bytes())?;
+        let certificate_time = crate::daemon::phase("certificate-check");
         let checked = check_certificate_direct(
             &mut elab,
             &loader::Module {
@@ -1783,6 +1798,7 @@ fn compile_in(
         );
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(&elab, &certificate_module, &unchecked));
+        drop(certificate_time);
         if verified.is_ok() {
             if let Some((voucher, _)) = vouchers {
                 gate.replay_accepted(&voucher);

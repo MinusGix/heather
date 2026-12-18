@@ -240,7 +240,7 @@ fn main() -> ExitCode {
     // (exit 4), said as one.
     rails::install(args.first().map_or("", String::as_str));
     let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        heather_elab::run_on_decode_stack(move || run(args))
+        heather_elab::run_on_decode_stack(move || daemon::run_local(args, run))
     })) {
         Ok(code) => code,
         Err(payload) => return rails::panicked(payload.as_ref()),

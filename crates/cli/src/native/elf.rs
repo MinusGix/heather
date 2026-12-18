@@ -128,8 +128,10 @@ impl<'a> LazyWorld<'a> {
     ) -> Result<&mut Elaborator, String> {
         if self.loaded.is_none() {
             if self.vouched_only {
+                crate::daemon::miss("world-needed");
                 return Err(super::FAST_LANE_MISS.into());
             }
+            let _imports = crate::daemon::phase("imports");
             let elab = if let Some(graph) = self.cyclic {
                 super::load_cyclic_modules(
                     self.daemon, self.cache, self.freshness, self.kernel_workers,
@@ -320,8 +322,10 @@ pub(super) fn write_in(
     // own closure (`docs/infrastructure/module-dag-design.md`), so the closure is all this
     // loads and its images are the ones every other process wrote.
     let _ = &world;
+    let scan_time = crate::daemon::phase("sources");
     let (sources, source_hashes, base_len, cyclic_graph) =
         crate::native::load_with_support(daemon, &source, &search, IMPORTS)?;
+    drop(scan_time);
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = heather_elab::surface_module_name(
         &sources.iter().find(|m| m.path == canonical).ok_or("the source is not in its own closure")?.name,
@@ -360,6 +364,7 @@ pub(super) fn write_in(
 
     let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
     if vouched_only && (timings.is_some() || cache.is_none() || both_allocators) {
+        crate::daemon::miss("memo-disabled");
         return Err(super::FAST_LANE_MISS.into());
     }
     let (eager_loaded, run_scope) = if let Some(path) = &timings {
@@ -404,6 +409,7 @@ pub(super) fn write_in(
         vouched_only,
     };
 
+    let lower_time = crate::daemon::phase("lowering");
     let stack_key = match stack { StackFrom::System => "system", StackFrom::Segment => "segment" };
     let mut elf_answers = if both_allocators {
         answers::ElfAnswers::disabled()
@@ -941,6 +947,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
     file.extend_from_slice(&bytes);
     file.extend_from_slice(&note);
 
+    drop(lower_time);
     let cert_module = format!("{p}_certificate");
     let vouchers = timings
         .is_none()
@@ -952,6 +959,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         let _ = writeln!(err, "certificate `{cert_module}` vouched from store");
     } else {
         if world.vouched_only {
+            crate::daemon::miss("no-voucher");
             return Err(super::FAST_LANE_MISS.into());
         }
         let unchecked = certificate.with_extension("unchecked.hthr");
@@ -961,6 +969,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         write_new(&unchecked, text.as_bytes())?;
         let elab = world.ensure(err)?;
         let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
+        let certificate_time = crate::daemon::phase("certificate-check");
         let checked = super::check_certificate_direct(
             elab,
             &loader::Module {
@@ -972,6 +981,7 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         );
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(elab, &cert_module, &unchecked));
+        drop(certificate_time);
         if verified.is_ok()
             && let Some((voucher, _)) = vouchers
         {

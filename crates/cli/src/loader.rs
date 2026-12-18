@@ -238,6 +238,17 @@ pub fn load_extra_then_cyclic(
     search: &[PathBuf],
     extra: &[&str],
 ) -> Result<(CyclicGraph, Vec<[u8; 32]>), LoadError> {
+    load_extra_then_cyclic_cached(root, search, extra, None)
+}
+
+/// The tolerant retry can reuse scans from the strict walk and previous
+/// requests. Walk still checks the actual contents of every file.
+pub fn load_extra_then_cyclic_cached(
+    root: &Path,
+    search: &[PathBuf],
+    extra: &[&str],
+    resident: Option<&mut ResidentScanCache>,
+) -> Result<(CyclicGraph, Vec<[u8; 32]>), LoadError> {
     let from = root
         .canonicalize()
         .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
@@ -250,7 +261,7 @@ pub fn load_extra_then_cyclic(
         provided: &[],
         done: HashMap::new(),
         scan_cache: HashMap::new(),
-        resident: None,
+        resident,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
@@ -267,11 +278,11 @@ pub fn load_extra_then_cyclic(
         }
     }
     w.visit(&from)?;
-    let hashes: Vec<[u8; 32]> = w
-        .out
-        .iter()
-        .map(|m| heather_cache::sha256::sha256(m.src.as_bytes()))
-        .collect();
+    let hashes = if w.resident.is_some() {
+        w.src_hashes
+    } else {
+        w.out.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect()
+    };
     let at: HashMap<&str, usize> =
         w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
     let imports: Vec<Vec<usize>> =
@@ -1404,6 +1415,27 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cyclic_support_reuses_scans_and_rehashes_an_edited_dependency() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cycle-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("client.hthr");
+        let dep = dir.join("dep.hthr");
+        std::fs::write(&root, "import dep;\n").unwrap();
+        std::fs::write(dir.join("other.hthr"), "import dep;\n").unwrap();
+        let mut cache = ResidentScanCache::default();
+        for n in [1, 1, 2] {
+            std::fs::write(&dep, format!("import other;\nfn helper() → Nat {{ {n} }}\n")).unwrap();
+            let (g, hashes) = load_extra_then_cyclic_cached(&root, std::slice::from_ref(&dir), &["other"], Some(&mut cache))
+                .map_err(|e| e.msg).unwrap();
+            assert_eq!(hashes.len(), 3);
+            for (m, h) in g.graph.modules.iter().zip(hashes) {
+                assert_eq!(h, heather_cache::sha256::sha256(&std::fs::read(&m.path).unwrap()));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -26,6 +26,9 @@ use heather_cli::{expect, loader};
 
 use crate::{Opts, color, parse_check_args_in, roots_for_path, search_for_path};
 
+mod timing;
+pub(crate) use timing::{miss, phase, run_local};
+
 const MAGIC: &[u8; 5] = b"HTHD\x01";
 const REQ_CHECK: u8 = 1;
 const REQ_STATUS: u8 = 2;
@@ -2806,6 +2809,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
         .unwrap_or(4096 * 1024 * 1024);
     let fast_workers = if caller_has_tight_rlimits() { 1 } else { 2 };
     struct DaemonJob {
+        trace: Option<Box<timing::Request>>,
         req: u8,
         cwd: String,
         args: Vec<String>,
@@ -2895,7 +2899,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .name(format!("daemon-fast-{worker_id}"))
             .stack_size(4 * 1024 * 1024)
             .spawn(move || loop {
-                let job = {
+                let mut job = {
                     let (lock, cvar) = &*fast_w;
                     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
                     while st.queue.is_empty() && !st.closed {
@@ -2919,11 +2923,14 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     }
                 }
                 let _active_guard = FastActiveGuard(&fast_w);
-                let probe = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
-                }));
+                let probe = timing::measure(&mut job.trace, true, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
+                    }))
+                });
                 match probe {
                     Ok(Some((code, stdout, stderr))) => {
+                        if let Some(trace) = job.trace { trace.finish("fast", code == 0); }
                         let mut stream = job.stream;
                         *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                         let _ = write_response(&mut stream, code, &stdout, &stderr);
@@ -2936,6 +2943,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         cvar.notify_one();
                     }
                     Err(panic) => {
+                        if let Some(trace) = job.trace { trace.finish("fast", false); }
                         let mut stream = job.stream;
                         *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                         let (code, stdout, stderr) = panic_error_response(&*panic);
@@ -3015,8 +3023,12 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     active_key,
                     is_native,
                 };
-                let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, .. } = job;
-                let (code, stdout, stderr) = run_request_catching_panic(|| match req {
+                let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, mut trace, .. } = job;
+                let mut route = match req {
+                    REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_COMPILE_OWNED => "miss",
+                    _ => "direct",
+                };
+                let (code, stdout, stderr) = timing::measure(&mut trace, false, || run_request_catching_panic(|| match req {
                     REQ_CHECK => {
                         let (code, stdout, stderr, _) = state_w.run_check(
                             Path::new(&cwd),
@@ -3030,8 +3042,10 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         if retry_fast_lane
                             && let Some(resp) = state_w.try_vouched_native(req, Path::new(&cwd), &args)
                         {
+                            route = "retry-hit";
                             resp
                         } else {
+                            if retry_fast_lane { route = "retry-miss"; }
                             // Shed cached `HotCache` / older world states before starting a
                             // heavy native world load so transitions (e.g. library.rs ->
                             // native_owned.rs) never stack both working sets in RAM.
@@ -3039,7 +3053,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
                             state_w.run_native(req, Path::new(&cwd), &args)
                         }
                     }
-                });
+                }));
+                if let Some(trace) = trace { trace.finish(route, code == 0); }
                 *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 let _ = write_response(&mut stream, code, &stdout, &stderr);
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3103,6 +3118,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 }
                 let dedupe_key = native_dedupe_key(req, &cwd_str, &req_args);
                 let job = DaemonJob {
+                    trace: timing::Request::daemon(req, &req_args),
                     req,
                     cwd: cwd_str,
                     args: req_args,
