@@ -19,7 +19,11 @@ fn repo_root() -> PathBuf {
 
 /// Documents whose command lines are not today's interface: the archive,
 /// and the proposal of the interface's next shape.
-const NOT_TODAYS: &[&str] = &["docs/archive/", "docs/infrastructure/cli-design.md"];
+const NOT_TODAYS: &[&str] = &[
+    "docs/archive/",
+    "docs/infrastructure/cli-design.md",
+    "docs/infrastructure/projects-and-packaging-design.md",
+];
 
 fn documents(root: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = ["CLAUDE.md", "AGENTS.md", "README.md", "PRINCIPLES.md", "perf/CLAUDE.md"]
