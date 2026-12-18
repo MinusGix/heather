@@ -8,6 +8,7 @@ library, one at a time, through the `heather` binary the suite runs.
     scripts/bench-probes --heavy             # also the elf-cold / owned-cold cases
     scripts/bench-probes --isolate loop/clear_sevens  # one exact declaration with warm imports
     scripts/bench-probes --isolate linked/cutsat_solve  # one cold assembly and proof
+    scripts/bench-probes --isolate linked/cutsat_solve --replay-lowering  # fresh proof alone
     scripts/bench-probes --check             # compare against perf/bench/results.tsv; exit 1 if a counter grew
     scripts/bench-probes --save              # record this run's rows in perf/bench/results.tsv
     scripts/bench-probes --list              # what is in the suite, and why
@@ -206,6 +207,8 @@ def limits(cpu):
 def run(cmd, log, workers="1", isolate=None):
     """Run `cmd` under the rails; returns (exit code, CPU seconds, wall, peak_rss_kib)."""
     env = dict(os.environ, HEATHER_KERNEL_WORKERS=workers)
+    if isolate == "linked-cold":
+        env["HEATHER_READ_TRACE"] = "1"
     # The rails are `limits()`; not the workspace's default `heather` rail.
     env.setdefault("HEATHER_LIMITS", "off")
     env.pop("HEATHER_DAEMON_SOCKET", None)
@@ -408,24 +411,39 @@ def isolated_loop(case, file):
     return dict(case, kind="warm" if prefix else "only", file=str(file.resolve()))
 
 
-def linked_sample(binary, store, case, out, log):
+def linked_sample(binary, store, case, out, log, accept_stale=False):
     symbol = case["target"]
-    # A private empty store per invocation avoids copying many GiB and
-    # guarantees no previous native answer or certificate can hit.
+    replay = case.get("replay_lowering", False)
+    # Only the untrusted answer survives a sample. Always start with
+    # empty kernel verdict and certificate voucher stores.
+    saved = out / "lowering"
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         cache = Path(tmp)
+        answers = cache / "native-answers"
+        if replay:
+            if not saved.is_dir() or not any(saved.glob("owned-*.bin")):
+                sys.exit(f"{symbol}: run --isolate {case['name']} without --replay-lowering first")
+            shutil.copytree(saved, answers)
         for name in ("modules-v1", "decl-records"):
             (cache / name).symlink_to((store / name).resolve(), target_is_directory=True)
         asm = cache / f"{symbol}.s"
+        stale = ["--accept-stale-images"] if accept_stale else []
         result = run([str(binary), "native", "owned", case["file"], symbol,
                       "--symbol", symbol, "--no-daemon", "--cache-dir", str(cache),
-                      "--asm", str(asm)], log, isolate=case["kind"])
+                      "--asm", str(asm), *stale], log, isolate=case["kind"])
         if result[0] == 0:
+            lowered = "run heather_owned_probe::oc_bundle:" in log.read_text()
+            if replay == lowered:
+                sys.exit(f"{symbol}: unexpected lowering cache {'miss' if replay else 'hit'}, discard sample (see {log})")
             if asm.read_bytes() != (ROOT / "crates/linked/generated" / asm.name).read_bytes():
                 sys.exit(f"{symbol}: assembly differs from the linked file")
             cert = (cache / f"{symbol}_certificate.hthr").read_text()
             if f"{symbol}_source_sysv_entry<M>(" not in cert or "owned_end_to_end_tracked<M>(" not in cert:
                 sys.exit(f"{symbol}: incomplete certificate")
+            if not replay:
+                saved.mkdir(exist_ok=True)
+                for answer in answers.glob("owned-*.bin"):
+                    answer.replace(saved / answer.name)
         return result
 
 
@@ -477,7 +495,7 @@ def measure(binary, store, case, samples, accept_stale=False):
                 cmd = case_command(binary, probe, store, out / "elf", tsv, accept_stale=accept_stale)
                 code, cpu, wall, peak_rss_kib = run(cmd, log, isolate=case["kind"])
         elif case["kind"] == "linked-cold":
-            code, cpu, wall, peak_rss_kib = linked_sample(binary, store, case, out, log)
+            code, cpu, wall, peak_rss_kib = linked_sample(binary, store, case, out, log, accept_stale)
         else:
             code, cpu, wall, peak_rss_kib = run(case_command(binary, case, sample_store, out / "elf", tsv, accept_stale=accept_stale), log)
         if case["kind"] in ("elf-cold", "owned-cold"):
@@ -563,6 +581,7 @@ def fmt(m):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--isolate", metavar="NAME", help="one runtime or linked-cold case by exact name, one sample, existing CLI and exact image store")
+    ap.add_argument("--replay-lowering", action="store_true", help="reuse the last linked probe's untrusted lowering with a fresh proof store")
     ap.add_argument("--filter", default="", help="only cases whose name contains this")
     ap.add_argument("--samples", type=int, default=None, help="samples per case (default 3, or 1 under --fast)")
     ap.add_argument("--fast", action="store_true", help="fast inner loop: 1 sample, reuse target/cli-check-images with --accept-stale-images, no warm/copytree")
@@ -578,13 +597,19 @@ def main():
 
     listed = read_cases()
     isolated = [c for c in listed if c["kind"] in ("runtime", "linked-cold")]
+    if args.replay_lowering and not any(c["kind"] == "linked-cold" and c["name"] == args.isolate for c in isolated):
+        ap.error("--replay-lowering requires --isolate with a linked-cold case")
     if args.isolate:
         if args.filter or args.save or args.check:
             ap.error("--isolate runs one named probe without baseline changes")
         cases = [c for c in isolated if c["name"] == args.isolate]
         if not cases:
             ap.error("choose one of " + ", ".join(c["name"] for c in isolated))
-        if args.fast or args.accept_stale_images:
+        if args.replay_lowering:
+            cases[0]["replay_lowering"] = True
+            imports = "accept-stale" if args.fast or args.accept_stale_images else "exact"
+            print(f"Replaying untrusted lowering with {imports} imports and a fresh proof store", flush=True)
+        elif args.fast or args.accept_stale_images:
             if cases[0]["kind"] == "linked-cold":
                 ap.error("linked-cold requires exact images")
             print("Using --accept-stale-images for imports, rechecking the isolated loop", flush=True)

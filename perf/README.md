@@ -388,6 +388,84 @@ re-elaborated from source by a hundred tests is one row), and each test's time
 inside declarations against its time outside any (image replay, generators,
 the test's own work).
 
+### Which requests are slow?
+
+A test binary can spend most of its time waiting on the shared daemon.
+Set `HEATHER_DAEMON_TIMINGS` to an absolute TSV path before starting the
+daemon or the suite. The file also receives local runs of the same commands,
+so a single isolated case can be compared with a request under contention.
+Use a new path per experiment. Each process appends to the file.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/requests.tsv" scripts/test
+HEATHER_DAEMON_TIMINGS="$PWD/target/ranges.tsv" scripts/test --isolate heather-cli native_owned owned_range_evidence
+```
+
+Read one row per completed request, identified by start time, process,
+command, first source and native item. All durations are wall microseconds.
+Add `queue_us` (both queues), `probe_us` (initial fast worker) and
+`work_us` (heavy worker or local command) for server time. This excludes
+process startup and transport. Concurrent requests overlap.
+
+- `route` is `fast` for an answer from the initial probe, `miss` for a
+  handoff to a heavy worker, `direct` for commands without a probe, or
+  `local` for a standalone run. A duplicate waiting for another compilation
+  can report `retry-hit` or `retry-miss`. The retry counts toward `work_us`.
+- `miss` records the first known reason, e.g. `explain`, `no-answer` or
+  `certificate`. Check `status` too. A fast worker can reject a request.
+- `phases_us` lists named native phases as comma-separated `name=value`
+  pairs. Times include nested phases and accumulate across the initial
+  probe and subsequent work. For instance, `oc_bundle` is part of
+  `lowering`. Adding the phases would count that time twice.
+
+For the cold native case, combine request timing with the evaluator profile
+and the per-declaration timings. The first file includes the time spent
+getting the imports ready. The second records elaboration and kernel work.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/cutsat-requests.tsv" \
+HEATHER_TIMINGS="$PWD/target/cutsat-items.tsv" \
+HEATHER_READ_TRACE=1 HEATHER_READ_PROFILE=1 \
+scripts/bench-probes --isolate linked/cutsat_solve
+```
+
+In the probe's `run.log`, `run samples` are observations of the untrusted
+evaluator's current instruction every 4,093 steps, grouped by the definition
+that owns the code. A delayed argument belongs to the code that created it.
+Synthetic instructions with no source are omitted. These counts estimate
+where evaluation steps go. Kernel reference counts use a separate scale.
+Use `HEATHER_READ_PROFILE=all` to include short reads.
+
+To iterate on certificate generation and checking, run the cold linked
+sample above once, then reuse only its untrusted lowering.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/replay-requests.tsv" \
+HEATHER_TIMINGS="$PWD/target/replay-items.tsv" \
+scripts/bench-probes --isolate linked/cutsat_solve --replay-lowering
+```
+
+The replay starts with an empty proof store. It loads imports, regenerates
+the certificate and checks it, then compares the assembly with the linked
+file. If the lowering ran again, the sample is rejected. Refresh the
+lowering after changing the source or probe. The replay accepts
+`--accept-stale-images` for exploratory work across builds. The ordinary
+cold linked sample always requires exact imports and reruns the lowering.
+
+### Compiling several entries of one module
+
+Use `--asm-dir` with an existing directory to share import loading. The
+compiler checks each certificate in its own copy of the source environment.
+The command stops at the first error and leaves completed exports in place.
+The request timing covers the batch and names its first function.
+
+```sh
+out=$(mktemp -d)
+target/debug/heather native owned examples/owned-native/stack_arguments.hthr \
+  narrow_eight narrow_nine wide_nine wide_nineteen narrow_twenty_three \
+  --asm-dir "$out" --cache-dir target/cli-check-images --limits dev
+```
+
 ## What the report shows besides totals
 
 Every heaviest-declaration row carries the gate's **µs per evaluator step**
