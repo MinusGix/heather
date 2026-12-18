@@ -1,6 +1,6 @@
 # Performance Modeling & Verified Optimization: Next Areas
 
-Last updated: **2026-12-15**. Complements (and does not duplicate)
+Last updated: **2026-12-18**. Complements (and does not duplicate)
 [`optimizer-design.md`](optimizer-design.md) (plan-replayer architecture & pass
 interfaces), [`performance-models-design.md`](performance-models-design.md)
 (layered model design & Rung 1–4C history), and
@@ -124,6 +124,69 @@ Building directly on the pass vocabulary in
 - **Call-site specialization (`InlineWithFacts`):** Wire whole-program routing
   for specialized copies (e.g., `levenshtein::scan` called from `distance` with
   `table.len() >= 256`, and small hot helpers in `cutsat_solve` / `cc_solve`).
+
+### 3.1 Per-iteration loop overhead
+
+Tracked in `issues/owned-loop-overhead.md`, which maps each overhead in the
+`count_newlines` listing to the stage that emits it. Most of that listing
+(the 2^64 pass counter, the continue/exit flag word, `sete; test`, the
+second bounds check, `shl 56; shr 56`, the reloaded constant, the copied
+body) comes from compiling a `runtime fn` loop through FunctionIR
+(`bytes_level_from_function_ir*`, `bytes_level_counted.hthr`). An `owned fn`
+loop has none of them. Its measure is the certificate's fuel, not a
+register, and `s[i]` under `i < s.len_u64()` is an unchecked load. The same
+scan as an `owned fn` is a rotated loop of seven instructions per byte.
+
+On the `owned fn` path the remaining costs, from largest down:
+
+- **Compound tests in loops.** Reflection materializes `a && b` /
+  `a || b` in an `if` as a 0/1 flag (a cmov or setcc), then tests it again
+  with `cmp flag, 1` (`reflect_branch_with`, `MatMode::MAny`), so that the
+  arm a direct branch would reflect twice is reflected once. In a scanner
+  loop that arm is usually a bare `break`. A prototype (2026-12-18) that
+  branched directly when that arm was a bare `Ret` or `Jump` turned
+  `if !(a <= b && b <= z) { break; }` from 15 instructions per byte into
+  10, and `if b == ' ' || b == '\n' { break; }` from 15 into 9, every
+  certificate checked. It broke 37 owned linked kernels' source pins,
+  though: hand-written traces (`owned_pin_ring::ring_push_trace`) and the
+  pin generators (`pin_flat_sift`, `pin_flat_lookup`, `pin_split_lookup`,
+  `pin_auto`, `cc_solve`'s) spell a compound test as one branch on its flag.
+  So the fix belongs below the pins, on the bytes level. A structural pass
+  sinks the flag's test into the flag join's arms,
+  `Seq(Branch(c, A, B), R)` to `Branch(c, Seq(A, R), Seq(B, R))`, a
+  `BodyRunsAlike` law (`bytes_level_move.hthr`). It needs
+  `!Branch(c, A, B).has_turns()` and `c`'s id unwritten by `A`/`B`. After
+  it, each arm's flag is a known constant, so replay's `Prune` removes the
+  second test with no new rule. It copies `R`'s arms, so it is gated on
+  their size (a turn is free).
+- **A constant on a comparison's left.** `k < x`, and `x <= k` placed as
+  `!(k < x)`, load `k` (`mov r, k; cmp r, x`) because a comparison's left
+  operand is hard (`node_hard`, `File::compare_test_cmp`). The swapped test
+  `cmp x, k` taken on `BE` (unsigned) or `LE` (signed) needs one `selects`
+  proof beside `compare_selects`. The planner must keep `k` out of a
+  register only where the comparison is folded into its branch
+  (`plan_foldable`'s `last` case), since a materialized comparison still
+  wants its left operand in a register.
+- **A jump over an empty else arm.** `emit_branch_by` always emits
+  `jmp join` after the yes arm, so `if c { … }` with no else is
+  `jcc else; …; jmp join; else: join:`. About 60 linked kernels carry one.
+  The fix is a third gated form beside `CmovCode` and `SharedExit`
+  (`CmovBranch`, `bytes_level_cmov.hthr`): a flat-leaf yes arm and an
+  empty no arm, emitted as `jcc join; yes; join:`. Its proofs are the
+  `SharedExit` ones with one test and no exit arm: emits, `not_stops`, and
+  `Grows`.
+- **One unproven index tested twice.** A guarded read and a guarded write
+  of `tree[i]` test `i < len` twice (`fenwick_add`). Within one leaf the
+  second guard's bit is a known fact after the first, so replay's
+  `PruneBy` can drop it once the guard facts carry across the join.
+
+The `runtime fn` items are closed by moving the code, not by passes. A
+loop that has to stay a `runtime fn` keeps the counter until the
+translation reads the function's `decreases` measure as its loop's fuel.
+That means proving the counted loop's `CountedPass` invariant from the
+measure instead of from `2^64 - passes`, and dropping the counter register
+and its step from `loop_rounds` (`docs/native/native-one-compiler-design.md`,
+"Loops"). New linked loops should be `owned fn`s (`generated/OWNED.tsv`).
 
 ---
 
