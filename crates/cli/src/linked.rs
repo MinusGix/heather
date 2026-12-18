@@ -858,7 +858,7 @@ pub struct OwnedExport {
 pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "place_diag", "placement", "bytes_memory", "bytes_level",
     "bytes_level_routines", "bytes_level_incoming_entry", "bytes_level_scope", "bytes_level_scope_staged", "bytes_level_plan", "bytes_level_direct", "bytes_level_shared_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "bytes_level_agree", "bytes_level_replay", "bytes_level_search", "owned_plans", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
     "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
-    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
+    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract", "owned_probe"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized",
     "owned_pin_entry"];

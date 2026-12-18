@@ -53,7 +53,7 @@ Case kinds (cases.tsv `kind`):
 - `elf-cold` (heavy): `write-elf` over a fresh copy of the store each sample,
   so the certificate is kernel-checked cold, as on a fresh box.
 - `owned-cold`: `compile-owned` over a hardlinked copy of `modules-v1/` +
-  `entries-v1.tsv` (no `native-answers/`, so read-back, lowering and
+  `entries-v1.tsv` (omit `native-answers/` and `native-programs/` so read-back, lowering and
   certification run cold while `lib/` replays warm). Measures full wall/CPU
   and exact process peak RSS.
 - `cert`: the certificate `write-elf FILE SYMBOL` writes today, then `only`
@@ -263,7 +263,7 @@ def copy_store_fast(src, dst, *, include_answers=True):
         except OSError:
             shutil.copy2(s, d)
     for entry in src.iterdir():
-        if not include_answers and entry.name == "native-answers":
+        if not include_answers and entry.name in ("native-answers", "native-programs"):
             continue
         target = dst / entry.name
         if entry.is_dir():
