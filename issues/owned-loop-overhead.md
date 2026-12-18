@@ -54,7 +54,7 @@ adds, per byte:
 
 ## Next, by value
 
-1. Tables placed after the routine, read through `lea r,[rip+disp32]` with
+1. Tables placed after the routine ([[owned-table-after-routine]]), read through `lea r,[rip+disp32]` with
    the base hoisted out of the loop ([[rt-fixed-arrays-and-tables]]'s
    original layout): no taken jump per read.
 2. Turn branches pruned by replay, so `sink_flag_tests` also removes a
