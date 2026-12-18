@@ -737,9 +737,13 @@ impl DeltasMut<'_> {
     }
 
     pub(crate) fn semantic_commit_interface(&mut self, key: String, info: crate::interfaces::InterfaceInfo) {
+        self.commit_interface_entry(key, info);
+        self.refresh_delta_psi();
+    }
+
+    fn commit_interface_entry(&mut self, key: String, info: crate::interfaces::InterfaceInfo) {
         Deltas(self).record_module_event(|| DeltaEvent::Interface { key: key.clone(), info: info.clone() });
         self.interfaces.commit(key, info);
-        self.refresh_delta_psi();
     }
 
     pub(crate) fn semantic_commit_derived(&mut self, info: DerivedInst) {
@@ -1731,7 +1735,8 @@ impl DeltasMut<'_> {
             DeltaEvent::Evidence(rule) => self.semantic_commit_evidence(rule),
             DeltaEvent::Registered { ty, global } => self.semantic_commit_registered(ty, global),
             DeltaEvent::Csimp(rule) => self.semantic_commit_csimp(rule),
-            DeltaEvent::Interface { key, info } => self.semantic_commit_interface(key, info),
+            // Replay callers refresh the elaboration world after the batch.
+            DeltaEvent::Interface { key, info } => self.commit_interface_entry(key, info),
             DeltaEvent::Repr { key, name, info, monomorph, obligations } => {
                 self.semantic_commit_repr(key, name, info, monomorph, obligations);
             }

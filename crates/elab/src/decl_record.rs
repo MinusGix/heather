@@ -535,6 +535,20 @@ impl Elaborator {
         new_span_start: usize,
         dep_map: &mut dyn FnMut(usize) -> Option<usize>,
     ) -> Result<Vec<Warning>, ModuleReplayError> {
+        let warnings = self.replay_record_into_prefix(record, new_span_start, dep_map)?;
+        self.refresh_delta_psi();
+        self.memos.clear_positional();
+        Ok(warnings)
+    }
+
+    /// Extend the live gate prefix and registries. The caller publishes the
+    /// elaboration world before returning to source elaboration.
+    fn replay_record_into_prefix(
+        &mut self,
+        record: &DeclRecord,
+        new_span_start: usize,
+        dep_map: &mut dyn FnMut(usize) -> Option<usize>,
+    ) -> Result<Vec<Warning>, ModuleReplayError> {
         if self.pass.export_proofs.is_some() && !record.export_proofs_captured {
             return Err(ModuleReplayError::MetadataConflict(
                 "decl record captured without export proofs",
@@ -595,10 +609,26 @@ impl Elaborator {
         for event in events {
             DeltasMut(self).apply_module_event(event);
         }
-        self.refresh_delta_psi();
-        self.memos.clear_positional();
-
         Ok(warnings)
+    }
+
+    fn finish_scc_replay(
+        &mut self,
+        records: &[DeclRecord],
+        reexport_aliases: &[(String, String, String)],
+    ) {
+        // Relocation, event preflight and the gate use the live Ψ and names.
+        // No source is elaborated inside either SCC replay loop. Rebuild the
+        // elaborator's interface withholding policy just once, in the final
+        // scope, instead of scanning every visible interface for every item.
+        if !records.is_empty() {
+            self.refresh_delta_psi();
+            self.memos.clear_positional();
+        }
+        for (facade, origin, name) in reexport_aliases {
+            self.names.publish_reexport_alias(facade, origin, name);
+        }
+        self.names.finish_layer();
     }
 
     /// Replay a complete cached cyclic SCC (`scopes` + ordered `records`) onto
@@ -606,8 +636,11 @@ impl Elaborator {
     /// through `dep_map(record_idx, old_abs) -> Option<new_abs>` and vouching
     /// every kernel binding through the installed gate.
     ///
-    /// `reexport_edges` lists `(facade_mod, origin_mod, name)` aliases to
-    /// publish across SCC facades as records commit (or at the end of the SCC).
+    /// `dep_map` may inspect the live gate Ψ and committed names to resolve
+    /// dependencies. The source elaboration world is refreshed only at SCC
+    /// commit, so the callback must not start elaboration from this prefix.
+    /// `reexport_aliases` lists `(facade_mod, origin_mod, name)` aliases to
+    /// publish across SCC facades at the end of the SCC.
     pub fn replay_scc_records(
         &mut self,
         scopes: &[Scope],
@@ -627,22 +660,35 @@ impl Elaborator {
         }
 
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); scopes.len()];
+        let mut active = None;
+        let mut mapped = Vec::new();
         for (rec_idx, record) in records.iter().enumerate() {
             let Some(&mod_idx) = by_mod.get(record.module.as_str()) else {
                 self.restore_module_pass(checkpoint);
                 return Err(ModuleReplayError::MetadataConflict("record module not in SCC"));
             };
-            self.names.switch_scope(scopes[mod_idx].clone());
-            let mut local_map: BTreeMap<usize, usize> = BTreeMap::new();
-            for &old_abs in &record.dep_positions {
+            if active != Some(mod_idx) {
+                self.names.switch_scope(scopes[mod_idx].clone());
+                active = Some(mod_idx);
+            }
+            // The record already supplies sorted keys. Reuse a parallel
+            // value buffer, keeping lookup restricted to this record's
+            // validated dependencies even for an identity relocation.
+            mapped.clear();
+            let deps = &record.dep_positions;
+            for (i, &old_abs) in deps.iter().enumerate() {
+                if old_abs >= record.base_psi_len || (i > 0 && deps[i - 1] >= old_abs) {
+                    self.restore_module_pass(checkpoint);
+                    return Err(ModuleReplayError::DependencyIdentity);
+                }
                 let Some(new_abs) = dep_map(rec_idx, old_abs, self) else {
                     self.restore_module_pass(checkpoint);
                     return Err(ModuleReplayError::DependencyIdentity);
                 };
-                local_map.insert(old_abs, new_abs);
+                mapped.push(new_abs);
             }
-            match self.replay_decl_record(record, record.span_start, &mut |a| {
-                local_map.get(&a).copied()
+            match self.replay_record_into_prefix(record, record.span_start, &mut |a| {
+                deps.binary_search(&a).ok().map(|i| mapped[i])
             }) {
                 Ok(ws) => per_mod_warnings[mod_idx].extend(ws),
                 Err(e) => {
@@ -652,11 +698,7 @@ impl Elaborator {
             }
         }
 
-        // Publish SCC cross-module re-export aliases now that all origins are committed.
-        for (facade, origin, name) in reexport_aliases {
-            self.names.publish_reexport_alias(facade, origin, name);
-        }
-        self.names.finish_layer();
+        self.finish_scc_replay(records, reexport_aliases);
         Ok(per_mod_warnings)
     }
 
@@ -687,6 +729,7 @@ impl Elaborator {
         let mut intra_map: BTreeMap<usize, usize> = BTreeMap::new();
         let mut relocated_records: Vec<DeclRecord> = Vec::with_capacity(outcome.records.len());
 
+        let mut active = None;
         for record in &outcome.records {
             if self.pass.export_proofs.is_some() && !record.export_proofs_captured {
                 self.restore_module_pass(checkpoint);
@@ -698,7 +741,10 @@ impl Elaborator {
                 self.restore_module_pass(checkpoint);
                 return Err(ModuleReplayError::MetadataConflict("record module not in SCC"));
             };
-            self.names.switch_scope(outcome.scopes[mod_idx].clone());
+            if active != Some(mod_idx) {
+                self.names.switch_scope(outcome.scopes[mod_idx].clone());
+                active = Some(mod_idx);
+            }
             let new_base = self.psi.bindings.len();
             let relocated = match module_relocate::relocate_decl_record_parts(
                 record,
@@ -762,8 +808,6 @@ impl Elaborator {
             for event in &relocated.events {
                 DeltasMut(self).apply_module_event(event.clone());
             }
-            self.refresh_delta_psi();
-            self.memos.clear_positional();
 
             let glued_deps: Vec<usize> = record
                 .glued_deps
@@ -802,10 +846,7 @@ impl Elaborator {
             relocated_records.push(relocated_record);
         }
 
-        for (facade, origin, name) in &outcome.reexport_aliases {
-            self.names.publish_reexport_alias(facade, origin, name);
-        }
-        self.names.finish_layer();
+        self.finish_scc_replay(&outcome.records, &outcome.reexport_aliases);
         Ok(relocated_records)
     }
 }
@@ -822,6 +863,51 @@ mod tests {
     use crate::demand::DemandContext;
     use crate::demand_index::DemandIndex;
     use heather_syntax::parse_file;
+
+    #[test]
+    fn scc_replay_rolls_back_incomplete_maps_and_publishes_the_final_world() {
+        let mut original = Elaborator::with_prelude().unwrap();
+        let mut replay = original.fork();
+        let mut worker = original.fork();
+        let base = original.psi().bindings.len();
+        let outcome = original.elab_cyclic_modules_cached(&[
+            ("a", "import b;
+                fn first_step(n: Nat) -> Nat { Succ(n) }
+                fn last_step(n: Nat) -> Nat { middle_step(n) }", crate::LintProfile::Default),
+            ("b", "import a;
+                fn second_step(n: Nat) -> Nat { first_step(n) }
+                fn middle_step(n: Nat) -> Nat { second_step(n) }", crate::LintProfile::Default),
+        ], None, true).unwrap();
+
+        // Refuse a missing upstream position even on an identity replay,
+        // after earlier records have already extended Ψ and published names.
+        let mut broken = outcome.records.clone();
+        let last = broken.last_mut().unwrap();
+        assert!(last.base_psi_len > base && !last.dep_positions.is_empty());
+        last.dep_positions.clear();
+        assert!(matches!(
+            replay.replay_scc_records(&outcome.scopes, &broken, &outcome.reexport_aliases,
+                |_, pos, _| Some(pos)),
+            Err(ModuleReplayError::DependencyIdentity)
+        ));
+        assert_eq!(replay.psi().bindings.len(), base);
+        assert_eq!(replay.delta_psi.bindings.len(), base);
+        assert!(!replay.has_global("a::first_step"));
+
+        replay.replay_scc_records(&outcome.scopes, &outcome.records, &outcome.reexport_aliases,
+            |i, pos, live| {
+                assert_eq!(live.psi().bindings.len(), outcome.records[i].base_psi_len);
+                assert_eq!(live.names.module(), outcome.records[i].module.as_str());
+                Some(pos)
+            }).unwrap();
+        worker.replay_scc_from_prefix(base, &outcome).unwrap();
+        for loaded in [&mut replay, &mut worker] {
+            assert_eq!(loaded.psi(), original.psi());
+            assert_eq!(loaded.delta_psi.bindings.len(), loaded.psi().bindings.len());
+            loaded.elab_module_source("client",
+                "import a; theorem after_replay(): last_step(1) = 2 { refl }").unwrap();
+        }
+    }
 
     #[test]
     fn cached_fingerprints_match_both_lookup_modes_across_module_switches() {
