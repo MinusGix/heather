@@ -57,6 +57,21 @@ decoder and executor. In the authority order of §2 they sit with ACL2
 X86ISA and K (item 3), and their observation corpus is native differential
 evidence (item 6).
 
+### Added later: Rattle's x86 and Linux model (2026-12-18)
+
+Not part of the cache; clone at the pinned commit when needed.
+
+| Local path | Upstream/version | Role | Licence boundary |
+|---|---|---|---|
+| `models/rattle/x86-model/` | [anthropics/rattle](https://github.com/anthropics/rattle), `3237c1496bb7566637d2bacf51c67d8c984d4e56` (its only commit; "Not maintained and not accepting contributions") | Lean 4.33.1 model of whole x86-64 machines (every mode, user instructions through AVX10.2, APX and AMX, x87, paging, interrupts, VMX and SVM) and of Linux 6.18 processes on them, with what processors may vary named choice by choice for Intel and AMD server families, a proved encoder, and an interpreter that runs real binaries. Its hardware tests are not in the repository. The candidate Primary model: Minus's direction of 2026-12-18 is to adopt it as readable Heather source, with Sequent's model as a cross-check. | Apache-2.0, Anthropic PBC. A translated file stays Apache-2.0 only and is marked as changed; the opcode maps (`Decode/Map`, `Encode/Map`) carry Intel XED's notices as well. |
+
+`docs/surveys/rattle-x86-model-survey.md` has what it contains, how it
+compares with Sequent's model and Heather's own, how its second copy (in
+AnTT) was made, the licence review §2 below asks for, and a proposal for
+the adoption. The repository was read and not built. §2's policy is
+unchanged until an adoption lands; a transcribed Primary model needs its
+own amendment there.
+
 ### AMD manual links
 
 AMD moved the combined manual from the revision 4.09 URL found by its search

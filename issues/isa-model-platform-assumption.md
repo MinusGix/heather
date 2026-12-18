@@ -5,7 +5,7 @@ labels: [native,x86,arm64,semantics,design]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-11
+updated: 2026-12-18
 ---
 
 Minus's direction (2026-12-10): the models generated from Sequent's HOL4
@@ -105,3 +105,4 @@ loading) is not in Sequent's models.
 ## Log
 
 - 2026-12-11: Item 3 starts in [[x86-execute-rule-against-generated-step]] (`ADD r64, r64`), which states the simulation: a relation between the two states that compares flags only where Heather's mask says defined, and for every oracle and processor record the generated step is one `Execute` allows. Float code adds one more named assumption, MXCSR's control bits at entry ([[x86-mxcsr-entry-assumption]]). What "only what hardware guarantees" has to exclude is being collected by comparing environments directly in [[execution-environment-differences]]; its first run (QEMU against an Intel Xeon, scalar float) found the NaN choice, the denormal-operand flag, and DAZ/FTZ behaviour differing and nothing else.
+- 2026-12-18: Rattle's x86 and Linux model (anthropics/rattle, Apache-2.0, published 2026-12-17) surveyed in `docs/surveys/rattle-x86-model-survey.md`. Minus's direction the same day: adopt it "as Primary model effectively", as readable Heather source, with Sequent's generated model (and possibly others) kept as "sanity checks" and compared against it to find where the Primary model should improve; Sequent's A64 stays. This changes the role this issue gives Sequent's model on x86-64, from the assumption to a cross-check, once an adoption lands. The out-of-scope note above also changes: Rattle's `x86-user` models Linux processes, loading and signals. Nothing is transcribed yet and no issue owns the adoption; the survey's §10 is a proposal for its shape (the text, a model-agnostic evidence harness, and one flat reading of an instruction's request tree that Heather's rules, Sequent's step and hardware observations are all stated against) and its §10.5 lists what is Minus's to decide. Until then items 1 to 4 here stand as written.
