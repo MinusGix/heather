@@ -181,22 +181,55 @@ import the planner. Running the planner incurs no proof work.
   the selected flag and that both conditional and unconditional jumps
   encode the short displacement using the final offsets. This includes
   empty bodies followed by another row's short labels.
+* **Whole-program layout.** [`Program::short_layout`](../../lib/native/bytes_level/bytes_level_shorten.hthr)
+  takes only a successful lowering. Replacing every selected jump in
+  that output with its short form passes all of `Prog::laid_out`.
+  The [scan proof](../../lib/native/bytes_level/bytes_level_scan.hthr)
+  relates every incoming edge and target to the assembler's offsets.
+  The [distance proof](../../lib/std/arch/x86_64/x86_64_shorten_lands.hthr)
+  bounds the gap between every label and every instruction boundary
+  after all replacements. This covers crossing jumps, calls and any
+  existing short branches. The [displacement lemmas](../../lib/std/arch/x86_64/x86_64_relative_fit.hthr)
+  turn those bounds into the actual 8-bit and 32-bit landing checks.
 
-The remaining gap in step 2 is a whole-program argument. The scan records
-the routine that defines a label. Show that every incoming branch to a
-selected label is emitted in that same routine, and that earlier routines
-consume exactly their own rows. Then show that shortening instructions
-preserves the order of sites and labels and can only shrink the gaps
-between them. Use those bounds to discharge the final landing checks in
-[`Prog::laid_out`](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr) and
-prove the [second lowering](../../lib/native/bytes_level/bytes_level_emission.hthr)
-succeeds. A displacement computed modulo 256 alone cannot establish
-that a jump lands at its target.
+### When the second lowering succeeds
+
+Rewriting the near program gives a precise specification for a second
+walk of the source. `Program::lower_at_short_pairs` proves that the
+walk returns exactly this program given [`RetryPlan`](../../lib/native/bytes_level/bytes_level_retry.hthr).
+At each routine the frame request and save count must agree. A successful
+body emission must replay with the shortened prefix, preserve the file
+and label supply, and leave related placement suffixes. The proof handles
+routine opening and closing, guarded and plain walks, and the final
+layout check. With at least one selected label, `lower_both_shortened`
+then proves the planner takes that result. The fallback plays no role in
+the retry proof.
+
+A counterexample explains why the suffix matters. Put an `Exit` before
+an empty identity routine followed by a branch. A zero-slot delimiter
+used to appear at the front of the next row during shortening.
+`frame_moves` read this `CallSlots(0)` as a copy from RAX to RAX and
+refused because RAX was empty. The planner now puts a `Saving` tag
+before slot counts and separates adjacent empty rows with `Saving(0)`.
+[`Program::frame_moves_stop`](../../lib/native/bytes_level/bytes_level_plan_boundary.hthr)
+proves that at any planned row boundary the move scan leaves the whole
+suffix untouched, for any choice of short labels.
+
+**Open part of step 2.** Derive the local retry obligations for all
+planner outputs. In particular, show that each body reaches the intended
+boundary, and that its branch targets belong to the routine whose row
+it reads. [Ordinary branches and sequences](../../lib/native/bytes_level/bytes_level_retry_branch.hthr)
+have composition lemmas. The other emission paths, including loops,
+conditional moves and specialized fills, still need a general argument.
+`RetryBodies` lets a concrete example discharge the obligations one body
+at a time. It compares actual emissions and cannot by itself establish
+that the emitter always succeeds.
 
 The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
-cover the four boundary values, a shared target, and a program where
-falling back would change the number of short instructions from two to
-zero. Steps 3 and 4 remain open.
+cover the four boundary values, a shared target, and an example deriving
+retry success from body proofs. They also compare the actual retry with
+the specified rewrite for the `Exit` regression, guarded recursion and
+a backward loop. Steps 3 and 4 remain open.
 
 For the export step, compare against the existing certificate on small
 programs and CutSat.

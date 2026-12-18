@@ -1,0 +1,508 @@
+// A second lowering can reuse the checks on routines, frames and
+// placements from the first. Only the body emitter needs to account
+// for a different choice of jumps.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_emission;
+import bytes_level_incoming_body;
+import bytes_level_incoming_entry;
+import function_ir_lower;
+import function_ir;
+import function_ir_lower_reads;
+import x86_64_kept;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_stack_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// Opening and closing a frame never introduce a branch.
+theorem shorten_loads(pick: Nat → Bool, count: Nat): (rs: List<Gpr>) → (p: Prog) → (k: Nat) →
+    rs.loads(count, p, k).shorten(pick) = rs.loads(count, p.shorten(pick), k) {
+    match count {
+        Zero => λ _ _ _ => refl,
+        Succ(c) => λ rs p k => match rs {
+            Nil => refl,
+            Cons(r, more) => shorten_loads(pick, c, more, At(p, 0, Reload(StackLoad(r, slot_offset(k)))), k + 1),
+        },
+    }
+}
+
+theorem shorten_spills(pick: Nat → Bool, rs: List<Gpr>): (p: Prog) → (k: Nat) →
+    rs.spills(p, k).shorten(pick) = rs.spills(p.shorten(pick), k) {
+    match rs {
+        Nil => λ _ _ => refl,
+        Cons(r, more) => λ p k => {
+            let same: (slot_spill(r, k).shorten(pick) = slot_spill(r, k)) =
+                match (k + 1).leb(16) as λ b => slot_spill_by(b, r, k).shorten(pick) = slot_spill_by(b, r, k) {
+                    True => refl, False => refl,
+                };
+            trans(shorten_spills(pick, more, At(p, 0, slot_spill(r, k)), k + 1),
+                cong_fn(λ (i: Asm) => more.spills(At(p.shorten(pick), 0, i), k + 1), same))
+        },
+    }
+}
+
+theorem shorten_reloads(pick: Nat → Bool, rs: List<Gpr>): (p: Prog) → (k: Nat) →
+    rs.reloads(p, k).shorten(pick) = rs.reloads(p.shorten(pick), k) {
+    match rs {
+        Nil => λ _ _ => refl,
+        Cons(r, more) => λ p k => {
+            let same: (slot_reload(r, k).shorten(pick) = slot_reload(r, k)) =
+                match (k + 1).leb(16) as λ b => slot_reload_by(b, r, k).shorten(pick) = slot_reload_by(b, r, k) {
+                    True => refl, False => refl,
+                };
+            trans(shorten_reloads(pick, more, At(p, 0, slot_reload(r, k)), k + 1),
+                cong_fn(λ (i: Asm) => more.reloads(At(p.shorten(pick), 0, i), k + 1), same))
+        },
+    }
+}
+
+theorem shorten_opened(pick: Nat → Bool, p: Prog, k, loads, slots, saves: Nat):
+    function_opened(p, k, loads, slots, saves).shorten(pick) = function_opened(p.shorten(pick), k, loads, slots, saves) {
+    let frame = Block(frame_opening(frame_size(slots, saves)));
+    let loaded = shorten_loads(pick, loads, stack_registers(), At(p, k + 1, Block([])), 1);
+    trans(shorten_spills(pick, function_saves(saves), At(function_loaded(p, k, loads), 0, frame), slots),
+        cong_fn(λ (q: Prog) => function_saves(saves).spills(At(q, 0, frame), slots), loaded))
+}
+
+theorem shorten_closed(pick: Nat → Bool, p: Prog, moves: List<Instruction>, slots, saves: Nat):
+    function_closed(p, moves, slots, saves).shorten(pick) = function_closed(p.shorten(pick), moves, slots, saves) {
+    cong_fn(λ (q: Prog) => At(q, 0, Block(frame_closing(frame_size(slots, saves)))),
+        shorten_reloads(pick, function_saves(saves), At(p, 0, Block(moves)), slots))
+}
+// Changing an encoding leaves the register file and label supply
+// untouched. Placements need not be identical at a routine boundary.
+fn Emitted::retried(self out: Emitted, pick: Nat → Bool, rest: List<Place>) → Emitted {
+    Emitted(out.prog.shorten(pick), out.file, rest, out.names)
+}
+
+fn Retries(pick: Nat → Bool, next: Emitted → List<Place> → Type, a, b: Option<Emitted>) → Type {
+    match a {
+        None => True,
+        Some(out) => Exists<List<Place>>(λ qs => (b = Some(out.retried(pick, qs))) ∧ next(out, qs)),
+    }
+}
+
+// Compose two pieces of emission, threading the new placement suffix.
+theorem retry_bind(pick: Nat → Bool, mid, next: Emitted → List<Place> → Type, a, b: Option<Emitted>,
+    f, g: Emitted → Option<Emitted>, head: Retries(pick, mid, a, b),
+    tail: (out: Emitted) → (qs: List<Place>) → mid(out, qs) →
+        Retries(pick, next, f(out), g(out.retried(pick, qs)))):
+    Retries(pick, next, a.and_then(f), b.and_then(g)) {
+    (match a as λ x => Retries(pick, mid, x, b) → Retries(pick, next, x.and_then(f), b.and_then(g)) {
+        None => λ _ => trivial,
+        Some(out) => λ step => {
+            let ⟨qs, found, related⟩ = step;
+            j(sym(found), λ x _ => Retries(pick, next, f(out), x.and_then(g)), tail(out, qs, related))
+        },
+    })(head)
+}
+
+// Only an epilogue that actually returned an output leads to another row.
+fn Routine::after_closing(self r: Routine, next: Emitted → List<Place> → Type,
+    asked, saves, spare: Nat, out: Emitted, qs: List<Place>) → Type {
+    match r.closing(asked, saves, spare, out) { None => True, Some(done) => next(done, qs) }
+}
+
+theorem Routine::retry_closing(self r: Routine, pick: Nat → Bool, next: Emitted → List<Place> → Type,
+    asked, saves, spare: Nat, out: Emitted, qs: List<Place>):
+    r.after_closing(next, asked, saves, spare, out, qs) →
+    Retries(pick, next, r.closing(asked, saves, spare, out), r.closing(asked, saves, spare, out.retried(pick, qs))) {
+    let close = λ (body: Emitted) (result: Option<Lowered>) => match result as λ _ => Option<Emitted> {
+        None => None,
+        Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves)) {
+            False => None,
+            True => Some(Emitted(At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret), File::empty(), body.placement, body.names)),
+        },
+    };
+    match out.file.move_answers(r.outs(spare), result_registers()) as λ m =>
+        (match close(out, m) as λ _ => Type { None => True, Some(done) => next(done, qs) }) →
+        Retries(pick, next, close(out, m), close(out.retried(pick, qs), m)) {
+        None => λ _ => trivial,
+        Some(moves) => {
+            let finish = λ (body: Emitted) (ok: Bool) => match ok as λ _ => Option<Emitted> {
+                False => None,
+                True => Some(Emitted(At(function_closed(body.prog, moves.code, r.slots(asked), saves), 0, Ret), File::empty(), body.placement, body.names)),
+            };
+            match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves))
+                as λ ok =>
+                (match finish(out, ok) as λ _ => Type { None => True, Some(done) => next(done, qs) }) →
+                Retries(pick, next, finish(out, ok), finish(out.retried(pick, qs), ok)) {
+                False => λ _ => trivial,
+                True => λ related => Exists(qs, ⟨cong_fn(λ (p: Prog) => Some(Emitted(At(p, 0, Ret), File::empty(), qs, out.names)),
+                    sym(shorten_closed(pick, out.prog, moves.code, r.slots(asked), saves))), related⟩),
+            }
+        },
+    }
+}
+
+fn row_after(rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
+    k: Nat, rs: List<Routine>, out: Emitted, qs: List<Place>) → Type {
+    rows(k + 1, rs, out.prog, out.names, out.placement, qs)
+}
+
+// A local obligation for the body emitter. The two rows must request
+// the same frame. The body may consume different numbers of places,
+// provided it restores the relation at the next routine's entry.
+record RetryRows(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type) {
+    header: (k: Nat) → (r: Routine) → (rs: List<Routine>) → (prog: Prog) → (names: Nat) → (ps: List<Place>) → (qs: List<Place>) →
+        rows(k, Cons(r, rs), prog, names, ps, qs) → (r.asked(ps) = r.asked(qs)) ∧ (placement_saves(ps) = placement_saves(qs)),
+    entry: (k: Nat) → (r: Routine) → (rs: List<Routine>) → (prog: Prog) → (names: Nat) → (ps: List<Place>) → (qs: List<Place>) →
+        rows(k, Cons(r, rs), prog, names, ps, qs) → (used: List<Nat>) → r.scope() = Some(used) → (file: File) →
+        input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) = Some(file) →
+        Retries(pick, r.after_closing(row_after(rows, k, rs), r.asked(ps), placement_saves(ps), ids_past(used)),
+            r.whole(ids_past(used)).emit_entry(r.seeds(), guards(k), placement_saves(ps), r.slots(r.asked(ps)), placement_short(ps),
+                bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(r.asked(ps)), placement_saves(ps)), file, placement_body(ps), names),
+            r.whole(ids_past(used)).emit_entry(r.seeds(), guards(k), placement_saves(ps), r.slots(r.asked(ps)), placement_short(qs),
+                bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(r.asked(ps)), placement_saves(ps)).shorten(pick),
+                file, placement_body(qs), names)),
+}
+
+section(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
+    law: RetryRows(pick, bound, guards, rows)) {
+
+theorem retry_body(k: Nat, r: Routine, rs: List<Routine>, prog: Prog, names: Nat, ps, qs: List<Place>,
+    related: rows(k, Cons(r, rs), prog, names, ps, qs), used: List<Nat>, scope: r.scope() = Some(used),
+    file: File, opened: input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) = Some(file)):
+    Retries(pick, row_after(rows, k, rs),
+        r.emit_body_by(guards(k), r.asked(ps), placement_saves(ps), placement_short(ps), prog, k, bound,
+            ids_past(used), file, placement_body(ps), names),
+        r.emit_body_by(guards(k), r.asked(qs), placement_saves(qs), placement_short(qs), prog.shorten(pick), k, bound,
+            ids_past(used), file, placement_body(qs), names)) {
+    let next = row_after(rows, k, rs);
+    let saves = placement_saves(ps);
+    let slots = r.slots(r.asked(ps));
+    let spare = ids_past(used);
+    let start = function_opened(prog, k, r.loads(), slots, saves);
+    let entry = λ (xs: List<Place>) (p: Prog) =>
+        r.whole(spare).emit_entry(r.seeds(), guards(k), saves, slots, placement_short(xs), bound, spare, p, file, placement_body(xs), names);
+    let close = λ (out: Emitted) => r.closing(r.asked(ps), saves, spare, out);
+    let retried = retry_bind(pick, r.after_closing(next, r.asked(ps), saves, spare), next, entry(ps, start), entry(qs, start.shorten(pick)), close, close,
+        law.entry(k, r, rs, prog, names, ps, qs, related, used, scope, file, opened),
+        λ out tail => r.retry_closing(pick, next, r.asked(ps), saves, spare, out, tail));
+    let body = λ (p: Prog) => entry(qs, p).and_then(close);
+    let shorter = j(shorten_opened(pick, prog, k, r.loads(), slots, saves),
+        λ p _ => Retries(pick, next, entry(ps, start).and_then(close), body(p)), retried);
+    let hdr = law.header(k, r, rs, prog, names, ps, qs, related);
+    let done = λ (a: Nat) (s: Nat) => Retries(pick, next, entry(ps, start).and_then(close),
+        r.emit_body_by(guards(k), a, s, placement_short(qs), prog.shorten(pick), k, bound, spare, file, placement_body(qs), names));
+    j(hdr.left, λ a _ => done(a, placement_saves(qs)), j(hdr.right, λ s _ => done(r.asked(ps), s), shorter))
+}
+
+}
+
+theorem retry_same<A>(pick: Nat → Bool, next: Emitted → List<Place> → Type, m: Option<A>,
+    f, g: A → Option<Emitted>, step: (a: A) → m = Some(a) → Retries(pick, next, f(a), g(a))):
+    Retries(pick, next, m.and_then(f), m.and_then(g)) {
+    match m {
+        None => trivial,
+        Some(a) => step(a, refl),
+    }
+}
+
+// Scoped inputs are identical. A guarded routine gets its bound of five
+// saved registers from the first pass through the same header.
+theorem retry_guarded_routine(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type, law: RetryRows(pick, bound, guards, rows),
+    k: Nat, r: Routine, rs: List<Routine>, prog: Prog, names: Nat, ps, qs: List<Place>,
+    related: rows(k, Cons(r, rs), prog, names, ps, qs)):
+    Retries(pick, row_after(rows, k, rs),
+        r.emit_by(guards(k), prog, k, bound, ps, names),
+        r.emit_by(guards(k), prog.shorten(pick), k, bound, qs, names)) {
+    let next = row_after(rows, k, rs);
+    let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+    let emit = λ (p: Prog) (xs: List<Place>) (used: List<Nat>) (file: File) (ok: Bool) =>
+        ok.then(r.emit_body_by(guards(k), r.asked(xs), placement_saves(xs), placement_short(xs), p, k, bound, ids_past(used),
+            file, placement_body(xs), names));
+    let start = λ (p: Prog) (xs: List<Place>) (used: List<Nat>) (file: File) =>
+        emit(p, xs, used, file, placement_saves(xs).leb(5));
+    let open = λ (p: Prog) (xs: List<Place>) (used: List<Nat>) => input.and_then(start(p, xs, used));
+    let short = prog.shorten(pick);
+    retry_same(pick, next, r.scope(), open(prog, ps), open(short, qs), λ used scope =>
+        retry_same(pick, next, input, start(prog, ps, used), start(short, qs, used), λ file opened => {
+            let a = emit(prog, ps, used, file);
+            let b = emit(short, qs, used, file);
+            let few = cong_fn(λ (n: Nat) => n.leb(5), law.header(k, r, rs, prog, names, ps, qs, related).right);
+            let both: (ok: Bool) → Retries(pick, next, a(ok), b(ok)) = λ ok => match ok {
+                False => trivial,
+                True => retry_body(pick, bound, guards, rows, law, k, r, rs, prog, names, ps, qs, related, used, scope, file, opened),
+            };
+            j(few, λ ok _ => Retries(pick, next, a(placement_saves(ps).leb(5)), b(ok)), both(placement_saves(ps).leb(5)))
+        }))
+}
+
+theorem retry_plain_routine(pick: Nat → Bool, bound: Nat,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type, law: RetryRows(pick, bound, λ _ => CallGuards::none(), rows),
+    k: Nat, r: Routine, rs: List<Routine>, prog: Prog, names: Nat, ps, qs: List<Place>,
+    related: rows(k, Cons(r, rs), prog, names, ps, qs)):
+    Retries(pick, row_after(rows, k, rs), r.emit(prog, k, bound, ps, names), r.emit(prog.shorten(pick), k, bound, qs, names)) {
+    let next = row_after(rows, k, rs);
+    let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+    let emit = λ (p: Prog) (xs: List<Place>) (used: List<Nat>) (file: File) =>
+        r.emit_body(r.asked(xs), placement_saves(xs), placement_short(xs), p, k, bound, ids_past(used), file, placement_body(xs), names);
+    let short = prog.shorten(pick);
+    retry_same(pick, next, r.scope(), λ used => r.emit_in(used, prog, k, bound, ps, names),
+        λ used => r.emit_in(used, short, k, bound, qs, names), λ used scope =>
+        retry_same(pick, next, input, emit(prog, ps, used), emit(short, qs, used), λ file opened =>
+            retry_body(pick, bound, λ _ => CallGuards::none(), rows, law, k, r, rs, prog, names, ps, qs, related, used, scope, file, opened)))
+}
+
+// A successful walk may leave unused places. Program::lower discards them.
+fn no_more_rows(out: Emitted, qs: List<Place>) → Type { True }
+
+theorem retry_plain_walk(pick: Nat → Bool, bound: Nat,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type, law: RetryRows(pick, bound, λ _ => CallGuards::none(), rows),
+    routines: List<Routine>): (k: Nat) → (prog: Prog) → (names: Nat) → (ps: List<Place>) → (qs: List<Place>) →
+    rows(k, routines, prog, names, ps, qs) →
+    Retries(pick, no_more_rows, emit_routines(prog, routines, k, bound, ps, names),
+        emit_routines(prog.shorten(pick), routines, k, bound, qs, names)) {
+    match routines {
+        Nil => λ _ _ _ _ qs _ => Exists(qs, ⟨refl, trivial⟩),
+        Cons(r, rs) => λ k prog names ps qs h => {
+            let step = retry_plain_routine(pick, bound, rows, law, k, r, rs, prog, names, ps, qs, h);
+            let next = λ (o: Emitted) => emit_routines(o.prog, rs, k + 1, bound, o.placement, o.names);
+            retry_bind(pick, row_after(rows, k, rs), no_more_rows, r.emit(prog, k, bound, ps, names), r.emit(prog.shorten(pick), k, bound, qs, names),
+                next, next, step, λ o tail => retry_plain_walk(pick, bound, rows, law, rs, k + 1, o.prog, o.names, o.placement, tail))
+        },
+    }
+}
+
+// Guarded emission also adds a stop label after the last routine.
+fn retry_guards(gs: List<List<Nat>>, rooms: Nat → Nat, stop, k: Nat) → CallGuards {
+    CallGuards(guards_at(gs, k), rooms, stop, None)
+}
+
+theorem retry_guarded_walk(pick: Nat → Bool, bound: Nat, gs: List<List<Nat>>, rooms: Nat → Nat, stop: Nat,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type, law: RetryRows(pick, bound, retry_guards(gs, rooms, stop), rows),
+    routines: List<Routine>): (k: Nat) → (prog: Prog) → (names: Nat) → (ps: List<Place>) → (qs: List<Place>) →
+    rows(k, routines, prog, names, ps, qs) →
+    Retries(pick, no_more_rows, emit_routines_guarded(prog, routines, gs, rooms, stop, k, bound, ps, names),
+        emit_routines_guarded(prog.shorten(pick), routines, gs, rooms, stop, k, bound, qs, names)) {
+    match routines {
+        Nil => λ _ _ _ _ qs _ => Exists(qs, ⟨refl, trivial⟩),
+        Cons(r, rs) => λ k prog names ps qs h => {
+            let guards = retry_guards(gs, rooms, stop);
+            let step = retry_guarded_routine(pick, bound, guards, rows, law, k, r, rs, prog, names, ps, qs, h);
+            let next = λ (o: Emitted) => emit_routines_guarded(o.prog, rs, gs, rooms, stop, k + 1, bound, o.placement, o.names);
+            retry_bind(pick, row_after(rows, k, rs), no_more_rows, r.emit_by(guards(k), prog, k, bound, ps, names),
+                r.emit_by(guards(k), prog.shorten(pick), k, bound, qs, names), next, next, step,
+                λ o tail => retry_guarded_walk(pick, bound, gs, rooms, stop, rows, law, rs, k + 1, o.prog, o.names, o.placement, tail))
+        },
+    }
+}
+
+fn retry_finish(f: Prog → Prog, out: Emitted) → Option<Prog> { f(out.prog).laid_out().then(Some(f(out.prog))) }
+
+// The same finishing step applies to either code. In guarded mode it
+// appends the stop block and syscall.
+theorem retry_laid(pick: Nat → Bool, f: Prog → Prog, same: (p: Prog) → f(p.shorten(pick)) = f(p).shorten(pick),
+    a, b: Option<Emitted>, near: Prog, retry: Retries(pick, no_more_rows, a, b), laid: near.shorten(pick).laid_out() = True,
+    lowered: a.and_then(retry_finish(f)) = Some(near)):
+    b.and_then(retry_finish(f)) = Some(near.shorten(pick)) {
+    let ⟨out, found, done⟩ = Option::and_then_some(a, retry_finish(f), near, lowered);
+    let ⟨qs, attempt, _⟩ = j(found, λ x _ => Retries(pick, no_more_rows, x, b), retry);
+    let eq = Bool::then_some(f(out.prog).laid_out(), Some(f(out.prog)), near, done);
+    let code = Option::some_inj(f(out.prog), near, eq.right);
+    let final = trans(same(out.prog), cong_fn(λ (p: Prog) => p.shorten(pick), code));
+    let ready = λ (p: Prog) => p.laid_out().then(Some(p));
+    let placed: (ready(near.shorten(pick)) = Some(near.shorten(pick))) =
+        cong_fn(λ (ok: Bool) => ok.then(Some(near.shorten(pick))), laid);
+    trans(cong_fn(λ (x: Option<Emitted>) => x.and_then(retry_finish(f)), attempt), trans(cong_fn(ready, final), placed))
+}
+
+// The guards, room table and validity check are independent of placement.
+// Only one of the two row proofs is needed for any given program.
+fn Program::RetryPlan(self p: Program, pick: Nat → Bool, ps, qs: List<Place>, guarded: Bool,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type) → Type {
+    let n = p.routines.len();
+    match guarded {
+        False => RetryRows(pick, n, λ _ => CallGuards::none(), rows) ∧ rows(0, p.routines, Start, n, ps, qs),
+        True => RetryRows(pick, n, retry_guards(program_guards(p.routines), routine_rooms(p.routines), n + 1), rows) ∧
+            rows(0, p.routines, Start, n + 1, ps, qs),
+    }
+}
+
+fn Program::retry_case(self p: Program, ps: List<Place>, guarded: Bool) → Option<Prog> {
+    match guarded {
+        False => p.lower_plain(ps),
+        True => p.valid().then(p.lower_guarded(ps)),
+    }
+}
+
+theorem then_retry(ok: Bool, m, n: Option<Prog>, near, short: Prog, step: m = Some(near) → n = Some(short)):
+    ok.then(m) = Some(near) → ok.then(n) = Some(short) {
+    match ok { False => λ h => absurd(h), True => step }
+}
+
+theorem Program::retry_cases(self p: Program, pick: Nat → Bool, ps, qs: List<Place>, guarded: Bool, near: Prog,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type, laid: near.shorten(pick).laid_out() = True):
+    p.RetryPlan(pick, ps, qs, guarded, rows) → p.retry_case(ps, guarded) = Some(near) →
+    p.retry_case(qs, guarded) = Some(near.shorten(pick)) {
+    let n = p.routines.len();
+    match guarded {
+        False => λ plan => {
+            let walk = λ (xs: List<Place>) => emit_routines(Start, p.routines, 0, n, xs, n);
+            let finish = λ (q: Prog) => q;
+            let body = λ (xs: List<Place>) => walk(xs).and_then(retry_finish(finish));
+            let retried = retry_plain_walk(pick, n, rows, plan.left, p.routines, 0, Start, n, ps, qs, plan.right);
+            then_retry(p.valid(), body(ps), body(qs), near, near.shorten(pick),
+                retry_laid(pick, finish, λ _ => refl, walk(ps), walk(qs), near, retried, laid))
+        },
+        True => λ plan => {
+            let gs = program_guards(p.routines);
+            let rooms = routine_rooms(p.routines);
+            let stop = n + 1;
+            let walk = λ (xs: List<Place>) => emit_routines_guarded(Start, p.routines, gs, rooms, stop, 0, n, xs, stop);
+            let finish = λ (q: Prog) => q.stopped_at(stop);
+            let retried = retry_guarded_walk(pick, n, gs, rooms, stop, rows, plan.left, p.routines, 0, Start, stop, ps, qs, plan.right);
+            then_retry(p.valid(), p.lower_guarded(ps), p.lower_guarded(qs), near, near.shorten(pick),
+                retry_laid(pick, finish, λ _ => refl, walk(ps), walk(qs), near, retried, laid))
+        },
+    }
+}
+
+// Given layout preservation and the local body obligations, the second
+// lowering succeeds with the exact pointwise shortening of the first.
+theorem Program::lower_retry(self p: Program, ps, qs: List<Place>, near: Prog, pick: Nat → Bool,
+    lowered: p.lower(ps) = Some(near), laid: near.shorten(pick).laid_out() = True,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
+    retry: p.RetryPlan(pick, ps, qs, any_guard(program_guards(p.routines)), rows)):
+    p.lower(qs) = Some(near.shorten(pick)) {
+    let gs = program_guards(p.routines);
+    let ok = rooms_settled(p.routines, gs, routine_rooms(p.routines));
+    then_retry(ok, p.retry_case(ps, any_guard(gs)), p.retry_case(qs, any_guard(gs)), near, near.shorten(pick),
+        p.retry_cases(pick, ps, qs, any_guard(gs), near, rows, laid, retry), lowered)
+}
+
+theorem laid_of_walk(f: Prog → Prog, walk: Option<Emitted>, near: Prog, valid: Bool,
+    lowered: valid.then(walk.and_then(retry_finish(f))) = Some(near)): near.laid_out() = True {
+    let found = Bool::then_some(valid, walk.and_then(retry_finish(f)), near, lowered).right;
+    let ⟨out, _, done⟩ = Option::and_then_some(walk, retry_finish(f), near, found);
+    let eq = Bool::then_some(f(out.prog).laid_out(), Some(f(out.prog)), near, done);
+    j(Option::some_inj(f(out.prog), near, eq.right), λ p _ => p.laid_out() = True, eq.left)
+}
+
+theorem Program::laid_of_lower(self p: Program, ps: List<Place>, near: Prog, lowered: p.lower(ps) = Some(near)): near.laid_out() = True {
+    let n = p.routines.len();
+    let gs = program_guards(p.routines);
+    let rooms = routine_rooms(p.routines);
+    let ok = rooms_settled(p.routines, gs, rooms);
+    let last = Bool::then_some(ok, p.retry_case(ps, any_guard(gs)), near, lowered).right;
+    (match any_guard(gs) as λ b => p.retry_case(ps, b) = Some(near) → near.laid_out() = True {
+        False => laid_of_walk(λ q => q, emit_routines(Start, p.routines, 0, n, ps, n), near, p.valid()),
+        True => laid_of_walk(λ q => q.stopped_at(n + 1), emit_routines_guarded(Start, p.routines, gs, rooms, n + 1, 0, n, ps, n + 1), near, p.valid()),
+    })(last)
+}
+
+// For a concrete pair of placements the body obligations can also be
+// discharged one by one by reduction. Inspect only the inputs used by
+// the first walk. Introduce no second room, validity or layout check.
+fn BodyRetry(pick: Nat → Bool, next: Emitted → List<Place> → Type, a, b: Option<Emitted>) → Type {
+    match a {
+        None => True,
+        Some(out) => match b {
+            None => False,
+            Some(short) => (short = out.retried(pick, short.placement)) ∧ next(out, short.placement),
+        },
+    }
+}
+
+theorem body_retry_sound(pick: Nat → Bool, next: Emitted → List<Place> → Type, a, b: Option<Emitted>):
+    BodyRetry(pick, next, a, b) → Retries(pick, next, a, b) {
+    match a {
+        None => λ _ => trivial,
+        Some(_) => match b {
+            None => λ never => false_elim(never),
+            Some(short) => λ h => Exists(short.placement, ⟨cong_fn(λ (o: Emitted) => Some(o), h.left), h.right⟩),
+        },
+    }
+}
+
+fn Routine::retry_at(self r: Routine, pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards, k: Nat,
+    prog: Prog, names: Nat, ps, qs: List<Place>, next: Emitted → List<Place> → Type, used: List<Nat>, file: File) → Type {
+    let saves = placement_saves(ps);
+    let slots = r.slots(r.asked(ps));
+    let spare = ids_past(used);
+    let start = function_opened(prog, k, r.loads(), slots, saves);
+    let enter = λ (p: Prog) (xs: List<Place>) =>
+        r.whole(spare).emit_entry(r.seeds(), guards(k), saves, slots, placement_short(xs), bound, spare, p, file, placement_body(xs), names);
+    BodyRetry(pick, r.after_closing(next, r.asked(ps), saves, spare), enter(start, ps), enter(start.shorten(pick), qs))
+}
+
+fn retry_from(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards, routines: List<Routine>) →
+    Nat → Prog → Nat → List<Place> → List<Place> → Type {
+    match routines {
+        Nil => λ _ _ _ _ _ => True,
+        Cons(r, rs) => λ k prog names ps qs => {
+            let next = λ (out: Emitted) (tail: List<Place>) =>
+                retry_from(pick, bound, guards, rs, k + 1, out.prog, out.names, out.placement, tail);
+            let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+            ((r.asked(ps) = r.asked(qs)) ∧ (placement_saves(ps) = placement_saves(qs))) ∧
+                r.scope().All(λ used => input.All(r.retry_at(pick, bound, guards, k, prog, names, ps, qs, next, used)))
+        },
+    }
+}
+
+fn body_rows(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards, k: Nat, rs: List<Routine>) →
+    Prog → Nat → List<Place> → List<Place> → Type {
+    retry_from(pick, bound, guards, rs, k)
+}
+
+theorem retry_from_sound(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards):
+    RetryRows(pick, bound, guards, body_rows(pick, bound, guards)) {
+    RetryRows(header := λ _ _ _ _ _ _ _ h => h.left,
+        entry := λ k r rs prog names ps qs h used scope file opened => {
+            let next = row_after(body_rows(pick, bound, guards), k, rs);
+            let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+            let check = r.retry_at(pick, bound, guards, k, prog, names, ps, qs, next);
+            let held = r.scope().all_some(λ us => input.All(check(us)), used, scope, h.right);
+            let done = input.all_some(check(used), file, opened, held);
+            let saves = placement_saves(ps);
+            let slots = r.slots(r.asked(ps));
+            let spare = ids_past(used);
+            let start = function_opened(prog, k, r.loads(), slots, saves);
+            let enter = λ (p: Prog) (xs: List<Place>) =>
+                r.whole(spare).emit_entry(r.seeds(), guards(k), saves, slots, placement_short(xs), bound, spare, p, file, placement_body(xs), names);
+            body_retry_sound(pick, r.after_closing(next, r.asked(ps), saves, spare), enter(start, ps), enter(start.shorten(pick), qs), done)
+        })
+}
+fn Program::retry_policy(self p: Program, guarded: Bool) → Nat → CallGuards {
+    match guarded {
+        False => λ _ => CallGuards::none(),
+        True => retry_guards(program_guards(p.routines), routine_rooms(p.routines), p.routines.len() + 1),
+    }
+}
+
+fn Program::retry_rows(self p: Program, pick: Nat → Bool) →
+    Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type {
+    body_rows(pick, p.routines.len(), p.retry_policy(any_guard(program_guards(p.routines))))
+}
+
+fn Program::RetryBodies(self p: Program, pick: Nat → Bool, ps, qs: List<Place>) → Type {
+    let n = p.routines.len();
+    let names = match any_guard(program_guards(p.routines)) as λ _ => Nat { False => n, True => n + 1 };
+    p.retry_rows(pick, 0, p.routines, Start, names, ps, qs)
+}
+
+theorem Program::retry_plan_of_bodies(self p: Program, pick: Nat → Bool, ps, qs: List<Place>, h: p.RetryBodies(pick, ps, qs)):
+    p.RetryPlan(pick, ps, qs, any_guard(program_guards(p.routines)), p.retry_rows(pick)) {
+    let n = p.routines.len();
+    let names = λ (b: Bool) => match b as λ _ => Nat { False => n, True => n + 1 };
+    let rows = λ (b: Bool) => body_rows(pick, n, p.retry_policy(b));
+    (match any_guard(program_guards(p.routines)) as λ b =>
+        rows(b, 0, p.routines, Start, names(b), ps, qs) → p.RetryPlan(pick, ps, qs, b, rows(b)) {
+        False => λ start => ⟨retry_from_sound(pick, n, p.retry_policy(False)), start⟩,
+        True => λ start => ⟨retry_from_sound(pick, n, p.retry_policy(True)), start⟩,
+    })(h)
+}

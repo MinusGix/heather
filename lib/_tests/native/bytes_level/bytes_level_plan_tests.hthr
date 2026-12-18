@@ -45,6 +45,9 @@ import bytes_level_scope;
 import bytes_level_routines;
 import bytes_level_plan;
 import bytes_level_plan_sound;
+import bytes_level_scan;
+import bytes_level_shorten;
+import bytes_level_retry;
 import bytes_level_refusal;
 import bytes_level_routines_tests;
 import bytes_level_guard_tests;
@@ -58,6 +61,7 @@ import function_ir_lower_reads;
 import x86_64;
 import x86_64_asm;
 import x86_64_asm_runs;
+import x86_64_shorten;
 import linux_world;
 import bitvec;
 import bool;
@@ -980,6 +984,50 @@ fn short_branches(prog: Prog) → Nat {
 }
 theorem second_row_near(): empty_then_branch().lower_planned().map(short_branches) = Some(0) { refl }
 theorem second_row_short(): empty_then_branch().lower_planned_short().map(short_branches) = Some(2) { refl }
+
+// Exit and the identity routine both have empty placement rows. Exit
+// runs frame_moves, which would read an exposed CallSlots(0) delimiter
+// as a copy from the uninitialized RAX. Exercise the retry directly
+// so the near fallback cannot hide a refusal.
+fn exit_then_empty_then_branch() → Program {
+    Program(Cons(Routine([word_id(0)], Exit(0), [word_id(0)]), empty_then_branch().routines))
+}
+fn retry_code(p: Program) → Option<Prog> {
+    let parts <- p.plan_parts();
+    let near <- p.lower(placed_parts(parts, [], 0));
+    let pairs = short_pairs(near, p.routines.len(), p.floor());
+    p.lower(placed_parts(parts, pairs, 0))
+}
+theorem exit_before_empty_near(): exit_then_empty_then_branch().lower_planned().map(short_branches) = Some(0) { refl }
+theorem exit_before_empty_retry(): retry_code(exit_then_empty_then_branch()).map(short_branches) = Some(2) { refl }
+theorem exit_before_empty_short(): exit_then_empty_then_branch().lower_planned_short().map(short_branches) = Some(2) { refl }
+
+// Compare every emitted item against shortening the original program,
+// including the guarded call in rsum and the backward jump in sum_calls.
+fn shortened_near(p: Program) → Option<Prog> {
+    p.lower_planned().map(λ (near: Prog) => near.shorten(λ (t: Nat) => near.short_pick(p.routines.len(), p.floor(), t)))
+}
+theorem exit_before_empty_code(): retry_code(exit_then_empty_then_branch()) = shortened_near(exit_then_empty_then_branch()) { refl }
+theorem rsum_retry_code(): retry_code(rsum_program()) = shortened_near(rsum_program()) { refl }
+theorem sum_calls_retry_code(): retry_code(sum_calls_program()) = shortened_near(sum_calls_program()) { refl }
+
+// Discharge the retry one body at a time, then apply the general proof
+// to the assembled program. No evaluation of the final landing checks
+// on the shortened program is needed here.
+fn branch_near() → Prog { empty_then_branch().lower_planned().unwrap_or(Start) }
+fn branch_parts() → List<RoutinePlan> { empty_then_branch().plan_parts().unwrap_or([]) }
+
+theorem branch_entry_retry():
+    empty_then_branch().RetryBodies(λ t => branch_near().short_pick(2, 2, t),
+        [Folded, Into(Rax), Into(Rax)], [Saving(0), Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) {
+    ⟨⟨refl, refl⟩, ⟨refl, ⟨⟨refl, refl⟩, ⟨refl, trivial⟩⟩⟩⟩
+}
+
+theorem second_row_retry():
+    empty_then_branch().lower(placed_parts(branch_parts(), short_pairs(branch_near(), 2, 2), 0)) =
+        Some(branch_near().shorten(λ t => branch_near().short_pick(2, 2, t))) {
+    empty_then_branch().retry_of_bodies(branch_parts(), branch_near(), refl, branch_entry_retry())
+}
 
 // Updating an existing trie must descend into the chosen child, even
 // where the other child is populated. Count repeated reads exactly.

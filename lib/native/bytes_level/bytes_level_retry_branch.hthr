@@ -1,0 +1,218 @@
+// Composing the local retry obligation through the two arms of an
+// ordinary branch. Each arm receives its own register facts, and
+// the right arm starts at the suffix left by the left arm.
+import bytes_level_frame;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_incoming_body;
+import bytes_level_incoming_entry;
+import bytes_level_fill;
+import bytes_level_cmov;
+import bytes_level_retry;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn FEmitted::retried(self out: FEmitted, pick: Nat → Bool, rest: List<Place>) → FEmitted {
+    FEmitted(out.emitted.retried(pick, rest), out.frame)
+}
+
+fn FrameRetries(pick: Nat → Bool, next: FEmitted → List<Place> → Type, a, b: Option<FEmitted>) → Type {
+    match a {
+        None => True,
+        Some(out) => Exists<List<Place>>(λ qs => (b = Some(out.retried(pick, qs))) ∧ next(out, qs)),
+    }
+}
+
+theorem retry_frames(pick: Nat → Bool, mid, next: FEmitted → List<Place> → Type, a, b: Option<FEmitted>,
+    f, g: FEmitted → Option<FEmitted>, head: FrameRetries(pick, mid, a, b),
+    tail: (out: FEmitted) → (qs: List<Place>) → mid(out, qs) → FrameRetries(pick, next, f(out), g(out.retried(pick, qs)))):
+    FrameRetries(pick, next, a.and_then(f), b.and_then(g)) {
+    (match a as λ x => FrameRetries(pick, mid, x, b) → FrameRetries(pick, next, x.and_then(f), b.and_then(g)) {
+        None => λ _ => trivial,
+        Some(out) => λ step => {
+            let ⟨qs, found, related⟩ = step;
+            j(sym(found), λ x _ => FrameRetries(pick, next, f(out), x.and_then(g)), tail(out, qs, related))
+        },
+    })(head)
+}
+
+fn joined_arms(file: File, names: Nat, left, right: FEmitted) → FEmitted {
+    FEmitted(Emitted(right.emitted.prog.join_label(names + 2), left.emitted.file.meet(right.emitted.file, file.known),
+        right.emitted.placement, right.emitted.names), frame_meet(left.frame, right.frame))
+}
+
+theorem retry_branched(pick: Nat → Bool, p: Prog, test: Test, n: Nat, short: List<Nat>,
+    chosen: shorts(short, n) = pick(n)):
+    p.branched_by(test, n, False).shorten(pick) = p.shorten(pick).branched_by(test, n, shorts(short, n)) {
+    cong_fn(λ (b: Bool) => p.shorten(pick).branched_by(test, n, b), sym(chosen))
+}
+
+theorem retry_else(pick: Nat → Bool, p: Prog, n: Nat, short: List<Nat>,
+    chosen: shorts(short, n + 2) = pick(n + 2)):
+    p.else_label_by(n + 1, n + 2, False).shorten(pick) = p.shorten(pick).else_label_by(n + 1, n + 2, shorts(short, n + 2)) {
+    cong_fn(λ (b: Bool) => p.shorten(pick).else_label_by(n + 1, n + 2, b), sym(chosen))
+}
+
+// Relate two arm emitters at corresponding prefixes. The start and
+// finish predicates may describe arbitrary placement suffixes.
+fn RetryArm(pick: Nat → Bool, file: File, near, short: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    before: Nat → List<Place> → List<Place> → Type, after: FEmitted → List<Place> → Type) → Type {
+    (p: Prog) → (names: Nat) → (ps: List<Place>) → (qs: List<Place>) → before(names, ps, qs) →
+        FrameRetries(pick, after, near(p, file, ps, names), short(p.shorten(pick), file, qs, names))
+}
+
+theorem retry_branch(pick: Nat → Bool, prog: Prog, file: File, condition: Nat, ps, qs: List<Place>, names: Nat, short: List<Nat>,
+    yes, no, yes_short, no_short: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    before: Nat → List<Place> → List<Place> → Type, mid: Nat → List<Place> → List<Place> → Type, next: FEmitted → List<Place> → Type,
+    start: before(names + 2, ps, qs), cond_pick: shorts(short, names + 1) = pick(names + 1), jump_pick: shorts(short, names + 2) = pick(names + 2),
+    on_yes: RetryArm(pick, file.know(Truth(condition)), yes, yes_short, before, λ left => mid(left.emitted.names, left.emitted.placement)),
+    on_no: (left: FEmitted) → RetryArm(pick, file.know(Falsity(condition)), no, no_short, mid,
+        λ right => next(joined_arms(file, names, left, right)))):
+    FrameRetries(pick, next, emit_branch_by(yes, no, prog, file, condition, ps, names, []),
+        emit_branch_by(yes_short, no_short, prog.shorten(pick), file, condition, qs, names, short)) {
+    let yf = file.know(Truth(condition));
+    let nf = file.know(Falsity(condition));
+    let join = λ (l: FEmitted) (r: FEmitted) => Some(joined_arms(file, names, l, r));
+    let finish = λ (l: FEmitted) => no(l.emitted.prog.else_label_by(names + 1, names + 2, False), nf, l.emitted.placement, l.emitted.names).and_then(join(l));
+    let finish_short = λ (l: FEmitted) => no_short(l.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), nf,
+        l.emitted.placement, l.emitted.names).and_then(join(l));
+    let left = λ (tested: Tested(file, condition)) => yes(prog.branched_by(tested.test, names + 1, False), yf, ps, names + 2);
+    let left_short = λ (tested: Tested(file, condition)) => yes_short(prog.shorten(pick).branched_by(tested.test, names + 1, shorts(short, names + 1)),
+        yf, qs, names + 2);
+    let middle = λ (l: FEmitted) => mid(l.emitted.names, l.emitted.placement);
+    match file.branch_test(condition) as λ t => FrameRetries(pick, next,
+        t.and_then(λ tested => left(tested).and_then(finish)), t.and_then(λ tested => left_short(tested).and_then(finish_short))) {
+        None => trivial,
+        Some(tested) => {
+            let first = on_yes(prog.branched_by(tested.test, names + 1, False), names + 2, ps, qs, start);
+            let head = j(retry_branched(pick, prog, tested.test, names + 1, short, cond_pick),
+                λ p _ => FrameRetries(pick, middle, left(tested), yes_short(p, yf, qs, names + 2)), first);
+            retry_frames(pick, middle, next, left(tested), left_short(tested), finish, finish_short, head, λ l tail step => {
+                let e = l.emitted;
+                let p = e.prog.else_label_by(names + 1, names + 2, False);
+                let right = no(p, nf, e.placement, e.names);
+                let right_short = λ (q: Prog) => no_short(q, nf, tail, e.names);
+                let after = λ (r: FEmitted) => next(joined_arms(file, names, l, r));
+                let second = on_no(l, p, e.names, e.placement, tail, step);
+                let last = j(retry_else(pick, e.prog, names, short, jump_pick), λ q _ => FrameRetries(pick, after, right, right_short(q)), second);
+                let q = e.prog.shorten(pick).else_label_by(names + 1, names + 2, shorts(short, names + 2));
+                retry_frames(pick, after, next, right, right_short(q), join(l), join(l.retried(pick, tail)), last,
+                    λ r rest h => Exists(rest, ⟨refl, h⟩))
+            })
+        },
+    }
+}
+
+// The same argument applies to sequences, threading both placements,
+// the surviving registers and the live frame through the first part.
+theorem retry_seq(pick: Nat → Bool, a, b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ps, qs: List<Place>, names: Nat, mid, next: FEmitted → List<Place> → Type,
+    first: FrameRetries(pick, mid, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        a.emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)),
+    rest: (l: FEmitted) → (tail: List<Place>) → mid(l, tail) → FrameRetries(pick, next,
+        b.emit_by(g, saves, slots, [], bound, spare, l.emitted.prog, l.emitted.file, l.frame, l.emitted.placement, l.emitted.names),
+        b.emit_by(g, saves, slots, short, bound, spare, l.emitted.prog.shorten(pick), l.emitted.file, l.frame, tail, l.emitted.names))):
+    FrameRetries(pick, next, Seq(a, b).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        Seq(a, b).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)) {
+    let then_b = λ (labels: List<Nat>) (l: FEmitted) =>
+        b.emit_by(g, saves, slots, labels, bound, spare, l.emitted.prog, l.emitted.file, l.frame, l.emitted.placement, l.emitted.names);
+    retry_frames(pick, mid, next, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        a.emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names),
+        then_b([]), then_b(short), first, rest)
+}
+
+// A register-only entry has no incoming stack arguments or trailing
+// result reloads. With no fill rewrite, only the body's frame is dropped.
+theorem retry_plain_seed(pick: Nat → Bool, next: Emitted → List<Place> → Type, keep: Nat → Bool, saves, n: Nat,
+    a, b: Option<FEmitted>, retry: FrameRetries(pick, λ out => next(out.emitted), a, b)):
+    Retries(pick, next, seed_result(saves, n, SeedPlan([], keep), a), seed_result(saves, n, SeedPlan([], keep), b)) {
+    let finish = λ (x: Option<FEmitted>) => seed_result(saves, n, SeedPlan([], keep), x);
+    (match a as λ x => FrameRetries(pick, λ out => next(out.emitted), x, b) → Retries(pick, next, finish(x), finish(b)) {
+        None => λ _ => trivial,
+        Some(_) => λ step => {
+            let ⟨qs, found, related⟩ = step;
+            Exists(qs, ⟨cong_fn(finish, found), related⟩)
+        },
+    })(retry)
+}
+
+theorem retry_plain_entry(pick: Nat → Bool, next: Emitted → List<Place> → Type, body: Body, keep: Nat → Bool, g: CallGuards,
+    saves, n: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, ps, qs: List<Place>, names: Nat,
+    ordinary: recognize_fill(body, spare, file) = None,
+    retry: FrameRetries(pick, λ out => next(out.emitted),
+        body.emit_by(g, saves, n, [], bound, spare, prog, file, [], ps, names),
+        body.emit_by(g, saves, n, short, bound, spare, prog.shorten(pick), file, [], qs, names))):
+    Retries(pick, next,
+        body.emit_entry(SeedPlan([], keep), g, saves, n, [], bound, spare, prog, file, ps, names),
+        body.emit_entry(SeedPlan([], keep), g, saves, n, short, bound, spare, prog.shorten(pick), file, qs, names)) {
+    let ids = SeedPlan([], keep);
+    let a = body.emit_by(g, saves, n, [], bound, spare, prog, file, [], ps, names);
+    let b = body.emit_by(g, saves, n, short, bound, spare, prog.shorten(pick), file, [], qs, names);
+    let near = seed_result(saves, n, ids, a);
+    let after = seed_result(saves, n, ids, b);
+    match seed_fits(n, saves, file, ids) as λ ok => Retries(pick, next,
+        ok.then(lower_fill(body, spare, file, prog, near)),
+        ok.then(lower_fill(body, spare, file, prog.shorten(pick), after))) {
+        False => trivial,
+        True => {
+            let fill = λ (p: Prog) (old: Option<Emitted>) (m: Option<FillMatch(body, spare, file)>) =>
+                match m as λ _ => Option<Emitted> { None => old, Some(matched) => old.map(λ out => fill_out(p, matched.width, spare, out)) };
+            j(sym(ordinary), λ m _ => Retries(pick, next, fill(prog, near, m), fill(prog.shorten(pick), after, m)),
+                retry_plain_seed(pick, next, keep, saves, n, a, b, retry))
+        },
+    }
+}
+
+// The ordinary branch path is taken when neither placement requests a
+// conditional move. Selection may inspect the suffix, so check both.
+theorem ordinary_branch(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, condition: Nat, yes, no: Body,
+    placement: List<Place>, names: Nat, short: List<Nat>,
+    plain: cmov_branch_gated(saves, file, condition, yes, no, placement) = None):
+    choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, placement, names, short) =
+        emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short) {
+    let branch = emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short);
+    cong_fn(λ (choice: Option<CmovBranch(saves, file, condition, yes, no)>) => match choice as λ _ => Option<FEmitted> {
+        Some(m) => m.emit_by(prog, names, short).map(λ e => FEmitted(e, frame)),
+        None => branch,
+    }, plain)
+}
+
+theorem retry_ordinary_branch(pick: Nat → Bool, next: FEmitted → List<Place> → Type, prog: Prog, file: File, condition: Nat,
+    ps, qs: List<Place>, names: Nat, short: List<Nat>, saves: Nat, frame: List<Option<Nat>>, yes, no: Body,
+    yes_of, no_of, yes_short, no_short: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    plain: cmov_branch_gated(saves, file, condition, yes, no, ps) = None,
+    still: cmov_branch_gated(saves, file, condition, yes, no, qs) = None,
+    arms: FrameRetries(pick, next, emit_branch_by(yes_of, no_of, prog, file, condition, ps, names, []),
+        emit_branch_by(yes_short, no_short, prog.shorten(pick), file, condition, qs, names, short))):
+    FrameRetries(pick, next, choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, ps, names, []),
+        choose_branch(yes_short, no_short, saves, prog.shorten(pick), file, frame, condition, yes, no, qs, names, short)) {
+    let a = ordinary_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, ps, names, [], plain);
+    let b = ordinary_branch(yes_short, no_short, saves, prog.shorten(pick), file, frame, condition, yes, no, qs, names, short, still);
+    rewrite(a, b, arms)
+}
+
+// At an ordinary branch boundary, discharge the leading frame moves
+// separately. Their rows can include register-to-register copies.
+theorem branch_after_moves(yes, no: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ps: List<Place>, names, condition: Nat, moved: Moved,
+    moves: frame_moves(saves, slots, prog, file, frame, ps) = Some(moved)):
+    Body::Branch(condition, yes, no).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, ps, names) =
+    choose_branch(λ p f pl nm => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+        λ p f pl nm => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+        saves, moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short) {
+    let emit = λ (m: Moved) => choose_branch(
+        λ p f pl nm => yes.emit_by(g, saves, slots, short, bound, spare, p, f, m.frame, pl, nm),
+        λ p f pl nm => no.emit_by(g, saves, slots, short, bound, spare, p, f, m.frame, pl, nm),
+        saves, m.prog, m.file, m.frame, condition, yes, no, m.placement, names, short);
+    cong_fn(λ (x: Option<Moved>) => x.and_then(emit), moves)
+}

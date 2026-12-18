@@ -1,0 +1,116 @@
+// The planner's selection meets the assembler's range requirements at
+// every incoming jump. The argument also covers calls and old short
+// branches crossed by any number of newly shortened instructions.
+import bytes_level;
+import bytes_level_emission;
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_plan;
+import bytes_level_plan_boundary;
+import bytes_level_plan_sound;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_scan;
+import function_ir_lower;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import x86_64_shorten_lands;
+import bool;
+import list;
+import logic;
+import option;
+import pair;
+
+theorem Prog::short_pick_safe(self p: Prog, routines, floor: Nat):
+    p.ShortSafe(λ t => p.short_pick(routines, floor, t)) {
+    λ q n i => match i {
+        Jcc(cc, t) => λ at yes => p.picked_fits(routines, floor, at.witness, q, n, Jcc(cc, t),
+            Jump(prog_len(q), 6, t), at.proof, refl, yes),
+        Jmp(t) => λ at yes => p.picked_fits(routines, floor, at.witness, q, n, Jmp(t),
+            Jump(prog_len(q), 5, t), at.proof, refl, yes),
+        _ => λ _ => trivial,
+    }
+}
+
+theorem Prog::short_pick_laid_out(self p: Prog, routines, floor: Nat, laid: p.laid_out() = True):
+    p.shorten(λ t => p.short_pick(routines, floor, t)).laid_out() = True {
+    p.shorten_safe(λ t => p.short_pick(routines, floor, t), p.short_pick_safe(routines, floor), laid)
+}
+
+// Even before justifying a second walk of the source, the whole
+// shortened program satisfies the assembler's checks.
+theorem Program::short_layout(self p: Program, ps: List<Place>, near: Prog, lowered: p.lower(ps) = Some(near)):
+    near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)).laid_out() = True {
+    near.short_pick_laid_out(p.routines.len(), p.floor(), p.laid_of_lower(ps, near, lowered))
+}
+
+// The remaining obligation concerns the placement rows and the local
+// body emitter. No range, final layout or retry success premise.
+theorem Program::lower_at_short_pairs(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
+    retry: p.RetryPlan(λ t => near.short_pick(p.routines.len(), p.floor(), t),
+        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0), p.guards(), rows)):
+    p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) =
+        Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t))) {
+    let ps = placed_parts(parts, [], 0);
+    let qs = placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0);
+    p.lower_retry(ps, qs, near, λ t => near.short_pick(p.routines.len(), p.floor(), t),
+        lowered, p.short_layout(ps, near, lowered), rows, retry)
+}
+
+theorem Program::lower_both_shortened(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    planned: p.plan_parts() = Some(parts),
+    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
+    labels: short_pairs(near, p.routines.len(), p.floor()).is_empty() = False,
+    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
+    retry: p.RetryPlan(λ t => near.short_pick(p.routines.len(), p.floor(), t),
+        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0), p.guards(), rows)):
+    p.lower_both() = Some(PlanLowered(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0),
+        near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)))) {
+    let short = near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t));
+    p.lower_both_of_short(parts, near, short, planned, lowered, labels, p.lower_at_short_pairs(parts, near, lowered, rows, retry))
+}
+
+// Specialize the row relation to the concrete inputs of the near walk.
+theorem Program::retry_of_bodies(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
+    bodies: p.RetryBodies(λ t => near.short_pick(p.routines.len(), p.floor(), t),
+        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0))):
+    p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) =
+        Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t))) {
+    let pick = λ (t: Nat) => near.short_pick(p.routines.len(), p.floor(), t);
+    let ps = placed_parts(parts, [], 0);
+    let qs = placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0);
+    p.lower_at_short_pairs(parts, near, lowered, p.retry_rows(pick), p.retry_plan_of_bodies(pick, ps, qs, bodies))
+}
+
+// An Exit that has reached the next row observes no more moves on
+// either walk. Preserve the full suffix for the following routine.
+priv theorem exit_stopped(g: CallGuards, saves, slots, bound, spare, names, status: Nat, short: List<Nat>,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ps: List<Place>,
+    stop: frame_moves(saves, slots, prog, file, frame, ps) = Some(Moved(prog, file, frame, ps))):
+    Exit(status).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, ps, names) =
+        framed_as(emit_exit(prog, file, status, ps, names), frame) {
+    let finish = λ (m: Moved) => framed_as(emit_exit(m.prog, m.file, status, m.placement, names), m.frame);
+    cong_fn(λ (x: Option<Moved>) => x.and_then(finish), stop)
+}
+
+theorem Program::retry_exit(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
+    k: Nat, pairs: List<Pair<Nat, Nat>>, pick: Nat → Bool, g: CallGuards, saves, slots, bound, spare, names, status: Nat,
+    short: List<Nat>, prog: Prog, file: File, frame: List<Option<Nat>>):
+    FrameRetries(pick, λ out qs => (out.emitted.placement = placed_parts(parts.drop(k), [], k)) ∧ (qs = placed_parts(parts.drop(k), pairs, k)),
+        Exit(status).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, placed_parts(parts.drop(k), [], k), names),
+        Exit(status).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, placed_parts(parts.drop(k), pairs, k), names)) {
+    let ps = placed_parts(parts.drop(k), [], k);
+    let qs = placed_parts(parts.drop(k), pairs, k);
+    let near = exit_stopped(g, saves, slots, bound, spare, names, status, [], prog, file, frame, ps,
+        p.frame_moves_stop(parts, planned, k, [], saves, slots, prog, file, frame));
+    let retry = exit_stopped(g, saves, slots, bound, spare, names, status, short, prog.shorten(pick), file, frame, qs,
+        p.frame_moves_stop(parts, planned, k, pairs, saves, slots, prog.shorten(pick), file, frame));
+    rewrite(near, retry, match found: file.find(Held(status, Word)) {
+        None => trivial,
+        Some(_) => Exists(qs, ⟨refl, ⟨refl, refl⟩⟩),
+    })
+}

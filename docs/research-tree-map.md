@@ -39,11 +39,12 @@ checked coverage, work in progress and dependencies across both front ends.
 
 **[Proving that the compiler will work](native/proving-the-compiler-design.md)**
 proposes proving that each built-in pass succeeds on its supported inputs.
-The [branch proofs](../lib/native/bytes_level/bytes_level_plan_sound.hthr)
-show that short-jump planning preserves successful near lowering, characterize
-eligible targets in the near layout, and prove the encoding at a jump site
-given its routine's placement row. Proving that the second lowering always
-reaches those sites with displacements in range remains open.
+The [branch proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)
+show that shortening all selected jumps preserves every layout check.
+The second lowering produces exactly that program given local proofs
+about each routine's body and placement. [Row boundaries](../lib/native/bytes_level/bytes_level_plan_boundary.hthr)
+stop the move scan for all generated plans. Deriving the local proofs
+for every body emitted by the planner remains open.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐
