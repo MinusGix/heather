@@ -24,7 +24,7 @@
 //! kernel refuses.
 
 use std::collections::BTreeSet;
-use crate::native::routine::{Bd, NodeReader, Parts, St, body, children, define_body, definition, leaf_list, only_child,
+use crate::native::routine::{Bd, NodeReader, Parts, ReplayBodies, St, body, children, define_body, definition, leaf_list, only_child,
     parts_text, split_list, stage_states};
 pub(super) use crate::native::routine::{parts, PART};
 
@@ -123,6 +123,14 @@ pub(super) struct Staging {
     pub frames: Vec<u64>,
     /// Selected frames before accounting for callees.
     pub actual: Vec<u64>,
+}
+
+/// The two roots named in replay proofs can refer to the same subtree
+/// or to definitions introduced by the input. Look up both in one table.
+struct ReplayDefs {
+    prep: Option<String>,
+    mid: Option<String>,
+    defs: String,
 }
 
 /// A program with a cycle: its guards and room table as literals, and the
@@ -450,7 +458,7 @@ impl Staging {
         text: &mut String,
         p: &str,
         spec: bool,
-        meta: Option<(&[Option<(String, String)>], &[Option<(String, String)>])>,
+        meta: Option<&[ReplayDefs]>,
     ) -> Result<(), String> {
         let (prefix, tys) = if spec {
             (format!("{p}_spec"), format!("spec_tys({p}_ds())"))
@@ -475,12 +483,14 @@ impl Staging {
                         if self.preps[k].is_some() {
                             text.push_str(&format!("theorem {p}_replay_prep_{k}(): owned_plans::prep_words({p}_input_{k}(), {p}_merge(), patches := {patches}) = {p}_prep_{k}() {{ refl }}\n"));
                             if let Some(tree) = &self.replay_steps[k] {
-                                let Some((p_meta, m_meta)) = meta else { return Err(bad("replay steps")) };
-                                let (Some((p_root, p_defs)), Some((m_root, m_defs)), Some((_, p_bd, _))) = (&p_meta[k], &m_meta[k], &self.preps[k]) else {
+                                let Some(ReplayDefs { prep: Some(p_root), mid: Some(m_root), defs }) = meta.and_then(|m| m.get(k)) else {
+                                    return Err(bad("replay steps"));
+                                };
+                                let Some((_, p_bd, _)) = &self.preps[k] else {
                                     return Err(bad("replay steps"));
                                 };
                                 let hoisted_leaves = k < self.plans.len();
-                                emit_staged_replay_run(text, p, k, &plan, &rules, hoisted_leaves, p_root, p_defs, p_bd, m_root, m_defs, tree)?;
+                                emit_staged_replay_run(text, p, k, &plan, &rules, hoisted_leaves, p_root, p_bd, m_root, defs, tree)?;
                             } else {
                                 text.push_str(&format!("theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine({rules}, {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
                             }
@@ -605,10 +615,9 @@ fn emit_staged_replay_run(
     rules: &str,
     hoisted_leaves: bool,
     p_root: &str,
-    p_defs: &str,
     p_bd: &Bd,
     m_root: &str,
-    m_defs: &str,
+    defs: &str,
     tree: &ReplayTree,
 ) -> Result<(), String> {
     struct Ctx<'a> {
@@ -619,8 +628,7 @@ fn emit_staged_replay_run(
         rules: &'a str,
         hoisted_leaves: bool,
         live: String,
-        p_defs: &'a str,
-        m_defs: &'a str,
+        defs: &'a str,
         next: usize,
     }
     impl Ctx<'_> {
@@ -699,8 +707,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
                     let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let (pf, pr) = children(self.defs, p_node)?;
+                    let (mf, mr) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kn = format!("{}_rk_{}_{i}", self.p, self.k);
                     self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
@@ -719,8 +727,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 ReplayTree::BranchShaped { cond, yes_pos, yes_known, yes, no_pos, no_known, no } => {
                     if *no_pos != out_pos { return Err(bad("replay steps")); }
                     let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
+                    let (py, pn) = children(self.defs, p_node)?;
+                    let (my, mn) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let ky = format!("{}_rky_{}_{i}", self.p, self.k);
                     let kn = format!("{}_rkn_{}_{i}", self.p, self.k);
@@ -746,8 +754,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
+                    let pi = only_child(self.defs, p_node)?;
+                    let mi = only_child(self.defs, m_node)?;
                     let i = self.fresh();
                     let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (inner_end, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
@@ -779,13 +787,13 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
             }
         }
         fn emit_leaf_chunks(&mut self, p_node: &str, m_node: &str, l_in: &str, k_in: &str, data: &LeafChunksData, k_out: Option<&str>) -> Result<(String, String, String, Option<String>), String> {
-            let p_list = leaf_list(self.p_defs, p_node);
+            let p_list = leaf_list(self.defs, p_node);
             if p_list.is_empty() { return Err(bad("replay steps (leaf list)")); }
-            let m_list_name = leaf_list(self.m_defs, m_node);
+            let m_list_name = leaf_list(self.defs, m_node);
             let m_list_expr = if !m_list_name.is_empty() {
                 format!("{m_list_name}()")
             } else {
-                let def = definition(self.m_defs, m_node)?;
+                let def = definition(self.defs, m_node)?;
                 def.strip_prefix("bytes_level::Leaf(").and_then(|s| s.strip_suffix(')'))
                     .ok_or_else(|| bad("replay steps (mid leaf)"))?.to_string()
             };
@@ -793,7 +801,7 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
             let mut splits: Vec<(String, String, String)> = Vec::with_capacity(n);
             let mut cur_list = p_list.clone();
             for _ in 0..n {
-                let (h, t) = split_list(self.p_defs, &cur_list)?;
+                let (h, t) = split_list(self.defs, &cur_list)?;
                 splits.push((cur_list, h, t.clone()));
                 cur_list = t;
             }
@@ -908,8 +916,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
                     let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let (pf, pr) = children(self.defs, p_node)?;
+                    let (mf, mr) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kn = format!("{}_rk_{}_{i}", self.p, self.k);
                     self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
@@ -927,8 +935,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Branch { cond, yes, no } => {
                     let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
+                    let (py, pn) = children(self.defs, p_node)?;
+                    let (my, mn) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kwy = format!("{}_rkw_{}_{i}y", self.p, self.k);
                     let kwn = format!("{}_rkw_{}_{i}n", self.p, self.k);
@@ -950,8 +958,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
+                    let pi = only_child(self.defs, p_node)?;
+                    let mi = only_child(self.defs, m_node)?;
                     let i = self.fresh();
                     let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (end_pos, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
@@ -969,7 +977,7 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
         }
     }
     let live = if hoisted_leaves { format!("{p}_live_{k}()") } else { format!("({plan}).live") };
-    let mut ctx = Ctx { text, p, k, plan, rules, hoisted_leaves, live, p_defs, m_defs, next: 0 };
+    let mut ctx = Ctx { text, p, k, plan, rules, hoisted_leaves, live, defs, next: 0 };
     let (end_pos, root_thm) = ctx.emit(p_root, p_bd, m_root, 0, "bytes_level_replay::Known::none()", tree)?;
     let end_leaves = ctx.leaves_at(end_pos);
     ctx.text.push_str(&format!(
@@ -1105,57 +1113,31 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             defs_by_routine[k] = Some((whole, body));
         }
     }
-    let input_prefix = format!("{p}_input");
-    for (k, input) in s.inputs.iter().enumerate() {
-        if let Some((params, tree, results)) = input {
-            let (body, defs) = define_body(n, &input_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+    // Share exact body nodes across optimization passes, retaining the
+    // distinct routine declarations and each pass's checked equality.
+    let mut replay_defs = Vec::with_capacity(n);
+    for k in 0..n {
+        let mut bodies = ReplayBodies::default();
+        let mut routines = String::new();
+        let mut emit = |stage: &str, name: &str, (params, tree, results): &(String, Bd, String)| {
+            let body = bodies.define(n, &format!("{p}_{stage}"), k, tree);
+            routines.push_str(&format!("fn {p}_{name}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+            body
+        };
+        let mut stage = |name: &str, routine: &Option<(String, Bd, String)>| {
+            routine.as_ref().map(|r| emit(name, &format!("{name}_{k}"), r))
+        };
+        stage("input", &s.inputs[k]);
+        let prep = stage("prep", &s.preps[k]);
+        let mid = stage("mid", &s.mids[k]);
+        stage("post1", &s.post1s[k]);
+        stage("post2", &s.post2s[k]);
+        for (idx, routine) in s.post_chains[k].iter().enumerate() {
+            emit(&format!("post_{idx}"), &format!("post_{k}_{idx}"), routine);
         }
-    }
-    let prep_prefix = format!("{p}_prep");
-    let mut prep_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, prep) in s.preps.iter().enumerate() {
-        if let Some((params, tree, results)) = prep {
-            let (body, defs) = define_body(n, &prep_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_prep_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            prep_meta[k] = Some((body, defs));
-        }
-    }
-    let mid_prefix = format!("{p}_mid");
-    let mut mid_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, mid) in s.mids.iter().enumerate() {
-        if let Some((params, tree, results)) = mid {
-            let (body, defs) = define_body(n, &mid_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            mid_meta[k] = Some((body, defs));
-        }
-    }
-    let post1_prefix = format!("{p}_post1");
-    for (k, post1) in s.post1s.iter().enumerate() {
-        if let Some((params, tree, results)) = post1 {
-            let (body, defs) = define_body(n, &post1_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post1_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    let post2_prefix = format!("{p}_post2");
-    for (k, post2) in s.post2s.iter().enumerate() {
-        if let Some((params, tree, results)) = post2 {
-            let (body, defs) = define_body(n, &post2_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post2_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    for (k, chain) in s.post_chains.iter().enumerate() {
-        for (idx, (params, tree, results)) in chain.iter().enumerate() {
-            let pfx = format!("{p}_post_{idx}");
-            let (body, defs) = define_body(n, &pfx, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post_{k}_{idx}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
+        t.push_str(&bodies.defs);
+        t.push_str(&routines);
+        replay_defs.push(ReplayDefs { prep, mid, defs: bodies.defs });
     }
     for (k, RoutineLit { params, body: b, results, .. }) in s.routines.iter().enumerate() {
         let b = match &defs_by_routine[k] { Some((_, body)) => format!("{body}()"), None => b.clone() };
@@ -1219,7 +1201,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     } else {
         let opts_all = format!("passes := {p}_passes(), patches := {p}_patches(), table := {p}_rules()");
         t.push_str(&format!("\nfn {p}_cx() → PCx(owned::schema_tys()) {{ place_cx(owned::schema_tys(), owned::schema_strs({p}_ds()), λ _ => False, {p}_pf()) }}\n"));
-        s.placement_proofs_with(&mut t, p, false, Some((&prep_meta, &mid_meta)))?;
+        s.placement_proofs_with(&mut t, p, false, Some(&replay_defs))?;
         t.push_str(&format!("theorem {p}_place_all_{n}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({n}), {p}_plans().drop({n}), {p}_rs_{n}(), {opts_all}) {{\n    place_replay_tail_nil(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {n}, refl, refl, {opts_all})\n}}\n"));
         for k in (0..n).rev() {
             t.push_str(&format!("theorem {p}_place_all_{k}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({k}), {p}_plans().drop({k}), {p}_rs_{k}(), {opts_all}) {{\n    place_replay_tail_step(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {k}, {p}_r{k}(), {p}_rs_{}(), refl, refl, {p}_place_one_{k}(), {p}_place_all_{}(), {opts_all})\n}}\n", k + 1, k + 1));

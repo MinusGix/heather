@@ -3,6 +3,7 @@
 //! the actual program, code prefix and unconsumed placement.
 
 use super::lowered::Reader;
+use std::collections::HashMap;
 
 /// Seq parts a routine's body is stated in, at most this many
 /// instructions each: past it, a part is its own statement.
@@ -12,8 +13,28 @@ fn bad(what: &str) -> String { format!("the routine probe's {what} did not read 
 fn join(numbers: &[u64]) -> String { numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") }
 
 pub(crate) fn define_body(n: usize, p: &str, k: usize, tree: &Bd, st: Option<&Stage>) -> (String, String) {
+    define_nodes(n, p, k, tree, st, None)
+}
+
+/// One routine's replay inputs and intermediate results. The children of
+/// each definition may have been emitted by any earlier pass.
+#[derive(Default)]
+pub(crate) struct ReplayBodies {
+    names: HashMap<String, String>,
+    pub defs: String,
+}
+
+impl ReplayBodies {
+    pub(crate) fn define(&mut self, n: usize, p: &str, k: usize, tree: &Bd) -> String {
+        let (name, defs) = define_nodes(n, p, k, tree, None, Some(&mut self.names));
+        self.defs.push_str(&defs);
+        name
+    }
+}
+
+fn define_nodes(n: usize, p: &str, k: usize, tree: &Bd, st: Option<&Stage>, intern: Option<&mut HashMap<String, String>>) -> (String, String) {
     let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
-        at: &|_| String::new(), pl: &|_| String::new(), defs: String::new(), thms: String::new(), next: 0 };
+        at: &|_| String::new(), pl: &|_| String::new(), defs: String::new(), thms: String::new(), next: 0, intern };
     (staging.node_staged(tree, st), staging.defs)
 }
 
@@ -320,6 +341,9 @@ struct Gen<'a> {
     defs: String,
     thms: String,
     next: usize,
+    // Only replay may share identical nodes. Emission's stage cuts and
+    // stateful proofs depend on a node's occurrence in the tree.
+    intern: Option<&'a mut HashMap<String, String>>,
 }
 
 /// A state's inputs as a part's statement writes them.
@@ -361,6 +385,13 @@ impl Gen<'_> {
     fn node_staged(&mut self, b: &Bd, st: Option<&Stage>) -> String {
         let i = self.fresh();
         let name = format!("{}_k{}_n{i}", self.p, self.k);
+        // Check a long leaf before assigning fresh names to its chunks.
+        let long = self.intern.is_some() && matches!(b, Bd::Leaf(is) if is.len() > PART);
+        if long && let Some(names) = &mut self.intern {
+            let key = b.literal();
+            if let Some(old) = names.get(&key) { return old.clone(); }
+            names.insert(key, name.clone());
+        }
         let literal = match b {
             Bd::Seq(a, c) => {
                 let (sa, sc) = match st { Some(Stage::Seq(x, y)) => (Some(x.as_ref()), Some(y.as_ref())), _ => (None, None) };
@@ -384,6 +415,12 @@ impl Gen<'_> {
             },
             _ => b.literal(),
         };
+        // Children already have canonical names. Matching the exact node
+        // literal therefore shares unchanged subtrees in a single walk.
+        if !long && let Some(names) = &mut self.intern {
+            if let Some(old) = names.get(&literal) { return old.clone(); }
+            names.insert(literal.clone(), name.clone());
+        }
         self.defs.push_str(&format!("fn {name}() → bytes_level::Body {{ {literal} }}\n"));
         name
     }
@@ -642,7 +679,7 @@ pub(crate) fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str,
     pl: &dyn Fn(usize) -> String, rest: &str, names: u64, bound: usize, out: &str) -> Result<(String, String), String> {
     let short = format!("[{}]", join(&parts.short));
     let mut staging = Gen { p, k, g: g.to_string(), saves: parts.saves, slots: parts.slots, short, bound, spare: parts.spare, start, at, pl,
-        defs: String::new(), thms: String::new(), next: 0 };
+        defs: String::new(), thms: String::new(), next: 0, intern: None };
     // The body's definitions again (printed before the routine's literal):
     // the same names, as `Gen::node` numbers them in the same order.
     let again = staging.node_staged(&parts.whole, Some(&parts.stage));
@@ -805,6 +842,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replay_bodies_share_only_equal_subtrees_and_keep_leaf_cuts() {
+        let tree = |x: u64| Bd::Seq(
+            Box::new(Bd::Leaf(vec!["bytes_level::Offset(1, 2, 3)".to_string(); PART + 1])),
+            Box::new(Bd::Other(format!("bytes_level::Leave([{x}])"))),
+        );
+        let mut bodies = ReplayBodies::default();
+        let input = bodies.define(1, "p_input", 0, &tree(1));
+        let len = bodies.defs.len();
+        assert_eq!(bodies.define(1, "p_prep", 0, &tree(1)), input);
+        assert_eq!(bodies.defs.len(), len);
+        let mid = bodies.define(1, "p_mid", 0, &tree(2));
+        assert_ne!(input, mid);
+        let (first, rest) = children(&bodies.defs, &input).unwrap();
+        let (same, changed) = children(&bodies.defs, &mid).unwrap();
+        assert_eq!(first, same);
+        assert_ne!(rest, changed);
+        let list = leaf_list(&bodies.defs, &same);
+        let (head, tail) = split_list(&bodies.defs, &list).unwrap();
+        assert_eq!(definition(&bodies.defs, &head).unwrap().matches("Offset(").count(), PART);
+        assert_eq!(definition(&bodies.defs, &tail).unwrap().matches("Offset(").count(), 1);
+        assert_eq!(bodies.defs.matches("Offset(").count(), PART + 1);
+    }
+
+    #[test]
     fn scoper_list_shares_longest_suffix() {
         // Two scope lists: [1, 2, 3] then [4, 5, 1, 2, 3] then [6, 4, 5, 1, 2, 3].
         let nums = [3, 1, 2, 3, 5, 4, 5, 1, 2, 3, 6, 6, 4, 5, 1, 2, 3];
@@ -884,6 +945,7 @@ mod tests {
             defs: String::new(),
             thms: String::new(),
             next: 0,
+            intern: None,
         };
         let root = g.node_staged(&outer, Some(&stage));
         let x0 = In { prog: "p_k0_op()".into(), file: "p_k0_if()".into(), frame: "[]".into(), placement: "p_k0_pb()".into(), names: 1 };
