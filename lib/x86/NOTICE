@@ -1,0 +1,27 @@
+Heather's copy of the x86-64 model of Rattle
+Copyright 2026 Anthropic PBC
+
+This directory is a translation into Heather of the x86-64 model in
+x86-model/x86 of Rattle (https://github.com/anthropics/rattle), which is
+licensed under the Apache License, Version 2.0 (LICENSE in this directory).
+Rattle's own NOTICE reads:
+
+    Rattle
+    Copyright 2026 Anthropic PBC
+
+    This product includes software developed at Anthropic PBC.
+
+The files are modified: each was rewritten from Lean into Heather by the
+Heather project, and each says so at its head and names the file it was
+translated from. README.md lists every place where a translated file says
+something other than its source does.
+
+The translation, the files under evidence/, and the tests of this directory
+under lib/_tests/x86/ are Copyright 2026 The Heather Authors and are offered
+under the same license.
+
+Upstream's notices for parts of the model that are not yet translated (the
+opcode maps adapted from Intel XED, the formula shapes that follow the Cephes
+Mathematical Library, the facts taken from the sources of other systems) are
+in x86-model/x86/NOTICE of Rattle. Each is added here when the first file it
+covers is translated.

@@ -1,0 +1,124 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Bits.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// How the source's two spellings are written here. A function that makes a
+// word (`Bits.ofNat n v`, `Bits.ofFlags n bits`) is a member of `Bits` and is
+// called by that path, `Bits::ofNat(n, v)`. A function of a word (`x.bit i`,
+// `Bits.zext 64 x`) is a member of `BitVec` and is called with a dot,
+// `x.bit(i)`, `x.zext(64)`, whichever way the source wrote the call.
+// `Bits.toNat` and `Bits.toInt` are the standard library's `BitVec::toNat`
+// and `BitVec::toInt`. The operators are Heather's `+ - * % & | ⊕ ~ << >>
+// == !=` on `BitVec`; `x ++ y` is `y.concat(x)`; `x / y` is
+// `Bits::udiv(x, y)`, below. lib/_tests/x86/x86_bits_tests.hthr holds each
+// of them, and each function here, to what the Lean computes.
+
+import bool;
+import nat;
+import int;
+import list;
+import pair;
+export import bitvec;
+export import bitvec_div;
+import bitvec_resize;
+import x86::base::prelude;
+
+/// An `n`-bit word. The model uses the functions below, negation, literals such as `5#64`, and
+/// `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.
+def Bits: Nat → Type = BitVec;
+
+def Byte: Type = Bits(8);
+
+fn Bits::ofNat(n, v: Nat) → Bits(n) { BitVec::ofNat(v, n := n) }
+
+/// Lean's `/` on words, which the model uses: the quotient of the two values, and zero when `y`
+/// is zero. Heather's `/` on `BitVec` is long division, which gives all ones there, so the copy
+/// writes `Bits::udiv(x, y)` wherever the source divides words (README, departure D3). The
+/// remainders agree, and `%` is written `%`.
+// workaround: [[nat-divmod-literal-unary]]
+// Lean defines it as `ofNat n (toNat x / toNat y)`. Heather's `/` on `Nat`
+// takes a step per unit of the dividend, so that text does not evaluate at
+// machine sizes; this is the same function by the long division.
+fn Bits::udiv({n: Nat}, x, y: Bits(n)) → Bits(n) {
+    if y == Bits::ofNat(n, 0) { Bits::ofNat(n, 0) } else { x / y }
+}
+
+fn Bits::ofBool(n: Nat, b: Bool) → Bits(n) { Bits::ofNat(n, if b { 1 } else { 0 }) }
+
+fn Bits::allOnes(n: Nat) → Bits(n) { BitVec::all_ones(n := n) }
+
+fn BitVec::bit({n: Nat}, self x: Bits(n), i: Nat) → Bool { x.bit_at(i) }
+
+fn BitVec::msb({n: Nat}, self x: Bits(n)) → Bool { x.bit(n - 1) }
+
+fn Bits::ofInt(n: Nat, v: Int) → Bits(n) { BitVec::ofInt(v, n := n) }
+
+fn BitVec::ult({n: Nat}, self x, y: Bits(n)) → Bool { x.toNat() < y.toNat() }
+
+fn BitVec::ule({n: Nat}, self x, y: Bits(n)) → Bool { x.toNat() <= y.toNat() }
+
+fn BitVec::slt({n: Nat}, self x, y: Bits(n)) → Bool { x.toInt() < y.toInt() }
+
+fn BitVec::sle({n: Nat}, self x, y: Bits(n)) → Bool { x.toInt() <= y.toInt() }
+
+/// Shift right, filling with the sign bit.
+fn BitVec::sshiftRight({n: Nat}, self x: Bits(n), k: Nat) → Bits(n) { x.arithmetic_shift_right(k) }
+
+/// Zero-extend or truncate.
+fn BitVec::zext({n: Nat}, m: Nat, self x: Bits(n)) → Bits(m) { x.resize(m) }
+
+/// Sign-extend or truncate.
+fn BitVec::sext({n: Nat}, m: Nat, self x: Bits(n)) → Bits(m) { x.sresize(m) }
+
+/// The `len` bits of `x` starting at bit `lo`.
+// workaround: [[member-clash-not-settled-by-import]]
+// The standard library has a `BitVec::slice` of another shape, so this one
+// is a member of `Bits` and is called by path: `Bits::slice(x, lo, len)`.
+fn Bits::slice({n: Nat}, x: Bits(n), lo, len: Nat) → Bits(len) { (x >> lo).zext(len) }
+
+fn BitVec::field({n: Nat}, self x: Bits(n), lo, len: Nat) → Nat { Bits::slice(x, lo, len).toNat() }
+
+/// `x` with `y` written at bit `lo`.
+fn BitVec::splice({n, m: Nat}, self x: Bits(n), lo: Nat, y: Bits(m)) → Bits(n) {
+    x ⊕ ((Bits::slice(x, lo, m) ⊕ y).zext(n) << lo)
+}
+
+fn BitVec::setBit({n: Nat}, self x: Bits(n), i: Nat, b: Bool) → Bits(n) { x.splice(i, Bits::ofBool(1, b)) }
+
+/// The word with the listed bits, and zero elsewhere.
+fn Bits::ofFlags(n: Nat, bits: List<Pair<Nat, Bool>>) → Bits(n) {
+    bits.foldl(λ x p => x.setBit(p.fst, p.snd), Bits::ofNat(n, 0))
+}
+
+/// Element `i` of `x`, seen as a vector of `w`-bit elements.
+fn BitVec::lane({n: Nat}, self x: Bits(n), w, i: Nat) → Bits(w) { Bits::slice(x, w * i, w) }
+
+/// The word whose `w`-bit elements are `xs`, lowest first.
+fn Bits::ofList(n: Nat, {w: Nat}, xs: List<Bits(w)>) → Bits(n) {
+    Bits::ofNat(n, xs.foldr(λ x v => x.toNat() + 2 ^ w * v, 0))
+}
+
+fn Bits::ofLanes(n, w: Nat, f: Nat → Bits(w)) → Bits(n) { Bits::ofList(n, List::range(n / w).map(f)) }
+
+/// Little-endian bytes.
+fn BitVec::toBytes({n: Nat}, self x: Bits(n)) → List<Byte> { List::range(n / 8).map(λ i => x.lane(8, i)) }
+
+fn Bits::ofBytes(n: Nat, bs: List<Byte>) → Bits(n) { Bits::ofList(n, bs) }
+
+fn BitVec::subsetOf(self x, y: Bits(64)) → Bool { (x & ~y) == Bits::ofNat(64, 0) }
+
+fn BitVec::onePositions({n: Nat}, self x: Bits(n)) → List<Nat> { List::range(n).filter(λ i => x.bit(i)) }
+
+/// Move the low bits of `x` to the positions set in `mask`.
+fn BitVec::pdep({n: Nat}, self x, mask: Bits(n)) → Bits(n) {
+    Bits::ofFlags(n, mask.onePositions().zipIdx().map(λ p => Pair(p.fst, x.bit(p.snd))))
+}
+
+fn BitVec::pext({n: Nat}, self x, mask: Bits(n)) → Bits(n) {
+    Bits::ofList(n, mask.onePositions().map(λ i => x.lane(1, i)))
+}

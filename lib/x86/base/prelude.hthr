@@ -1,0 +1,42 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Prelude.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// The source file is "Boolean comparisons, for use in definitions": a class
+// `Compare` of orders whose tests return `Bool`, its operators `<ᵇ` and
+// `≤ᵇ`, instances at `Nat` and `Int` by `decide`, and the two lemmas that
+// read a test as its proposition. It is there because Lean's `<` is a
+// proposition. Heather reads a comparison as its decision wherever a `Bool`
+// is expected, so the copy writes `a < b` and `a <= b` for `a <ᵇ b` and
+// `a ≤ᵇ b`, and `decide_intro` / `decide_elim` (`bool`) stand for `ltb_iff`
+// and `leb_iff`. The class has no counterpart here (README, departure D1).
+//
+// What this module holds instead is the other half of the model's ground:
+// the few functions of Lean's core library the model calls that Heather's
+// standard library has under no name. Each is written to compute what
+// Lean's computes; the README's table of core functions says which Heather
+// function stands for each of the rest.
+
+import bool;
+import nat;
+import list;
+import pair;
+
+fn List::zipIdxFrom<A>(self xs: List<A>, i: Nat) → List<Pair<A, Nat>> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Cons(Pair(x, i), rest.zipIdxFrom(i + 1)),
+    }
+}
+
+/// Lean's `List.zipIdx`: each element paired with its position, from zero.
+fn List::zipIdx<A>(self xs: List<A>) → List<Pair<A, Nat>> { xs.zipIdxFrom(0) }
+
+// workaround: [[equality-test-at-deceq-type-variable]]
+/// Lean's `List.contains`: whether some element equals `a`.
+fn List::contains<A: DecEq>(self xs: List<A>, a: A) → Bool { xs.any_bit(λ b => A.eq_bit(a, b)) }

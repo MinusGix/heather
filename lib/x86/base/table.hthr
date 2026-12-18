@@ -1,0 +1,57 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Table.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// The source's `Table` has a second field, `stored`, "the same map in a form
+// that compiled code updates quickly", and definitions `fastConst`,
+// `fastSet`, `fastMap`, `fastCover` that its compiler runs in place of the
+// four below, each proved equal to the one it replaces. They change how fast
+// the Lean runs and nothing the model says, and are not copied (README,
+// departure D2); `X86/Base/Trie.lean`, which they are built on, is not
+// either.
+
+import bool;
+import nat;
+
+/// A total map: register files, memory, per-processor state.
+record Table<K, A> { lookup: K → A }
+
+fn Table::ofFn<K, A>(f: K → A) → Table<K, A> { Table(lookup := f) }
+
+fn Table::const<K, A>(a: A) → Table<K, A> { Table(lookup := λ _ => a) }
+
+fn Table::get<K, A>(self t: Table<K, A>, k: K) → A { t.lookup(k) }
+
+// workaround: [[equality-test-at-deceq-type-variable]]
+// The source writes `j == k`, here and in `get_set`.
+fn Table::set<K: DecEq, A>(self t: Table<K, A>, k: K, a: A) → Table<K, A> {
+    Table(lookup := λ j => if K.eq_bit(j, k) { a } else { t.get(j) })
+}
+
+fn Table::map<K, A, B>(self t: Table<K, A>, f: A → B) → Table<K, B> { Table(lookup := λ k => f(t.get(k))) }
+
+/// New values for `count` keys from `first` on.
+fn Table::cover<A>(self t: Table<Nat, A>, first, count: Nat, f: Nat → A) → Table<Nat, A> {
+    Table(lookup := λ k => if first <= k && k < first + count { f(k) } else { t.get(k) })
+}
+
+theorem Table::get_ofFn<K, A>(f: K → A, k: K): Table::ofFn(f).get(k) = f(k) { refl }
+
+theorem Table::get_const<K, A>(a: A, k: K): Table::const<K, A>(a).get(k) = a { refl }
+
+theorem Table::get_set<K: DecEq, A>(t: Table<K, A>, k, j: K, a: A):
+    t.set(k, a).get(j) = (if K.eq_bit(j, k) { a } else { t.get(j) }) { refl }
+
+theorem Table::get_map<K, A, B>(t: Table<K, A>, f: A → B, k: K): t.map(f).get(k) = f(t.get(k)) { refl }
+
+/// Tables with the same value at every key.
+// The source's `ext` says such tables are equal, by function extensionality.
+// Heather does not assume it, so the copy has the premise as a relation and
+// no `ext`: what the source proves equal as tables, the copy proves `Same`
+// (README, departure D4).
+fn Table::Same<K, A>(t, u: Table<K, A>) → Type { (k: K) → t.get(k) = u.get(k) }

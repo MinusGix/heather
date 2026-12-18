@@ -1,0 +1,100 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Size.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// Operand sizes, and the ranges of sizes that some operands are limited to.
+
+import bool;
+import nat;
+import derive;
+
+inductive Size { B8, B16, B32, B64 }
+
+generate decidable_eq(Size);
+
+// workaround: [[constructor-names-shared-within-module]]
+// The source's five narrower types name their cases `b8`, `b16`, `b32`,
+// `b64` as `Size` does. Here each carries its type's name.
+inductive Size16Up { Size16Up_B16, Size16Up_B32, Size16Up_B64 }
+
+generate decidable_eq(Size16Up);
+
+inductive Size32Up { Size32Up_B32, Size32Up_B64 }
+
+generate decidable_eq(Size32Up);
+
+inductive Size32Down { Size32Down_B8, Size32Down_B16, Size32Down_B32 }
+
+inductive Size16Down { Size16Down_B8, Size16Down_B16 }
+
+inductive Size16To32 { Size16To32_B16, Size16To32_B32 }
+
+generate decidable_eq(Size16To32);
+
+fn Size::bits(self s: Size) → Nat {
+    match s {
+        B8 => 8,
+        B16 => 16,
+        B32 => 32,
+        B64 => 64,
+    }
+}
+
+fn Size16Up::size(self s: Size16Up) → Size {
+    match s {
+        Size16Up_B16 => B16,
+        Size16Up_B32 => B32,
+        Size16Up_B64 => B64,
+    }
+}
+
+fn Size32Up::size(self s: Size32Up) → Size {
+    match s {
+        Size32Up_B32 => B32,
+        Size32Up_B64 => B64,
+    }
+}
+
+fn Size16Up::bits(self s: Size16Up) → Nat { s.size().bits() }
+
+fn Size32Up::bits(self s: Size32Up) → Nat { s.size().bits() }
+
+fn Size32Down::size(self s: Size32Down) → Size {
+    match s {
+        Size32Down_B8 => B8,
+        Size32Down_B16 => B16,
+        Size32Down_B32 => B32,
+    }
+}
+
+fn Size16Down::size(self s: Size16Down) → Size {
+    match s {
+        Size16Down_B8 => B8,
+        Size16Down_B16 => B16,
+    }
+}
+
+fn Size16To32::size(self s: Size16To32) → Size {
+    match s {
+        Size16To32_B16 => B16,
+        Size16To32_B32 => B32,
+    }
+}
+
+fn Size::bytes(self sz: Size) → Nat { sz.bits() / 8 }
+
+fn Size16Up::bytes(self s: Size16Up) → Nat { s.size().bytes() }
+
+fn Size32Up::bytes(self s: Size32Up) → Nat { s.size().bytes() }
+
+fn Size32Up::embed(self s: Size32Up) → Size16Up {
+    match s {
+        Size32Up_B32 => Size16Up_B32,
+        Size32Up_B64 => Size16Up_B64,
+    }
+}

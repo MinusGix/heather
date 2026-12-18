@@ -1,0 +1,19 @@
+// Copyright 2026 The Heather Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// That `import x86;` alone brings each module of the copy: one fact through
+// each of the package root's exports.
+
+import x86;
+
+theorem root_prelude(): [7, 8, 9].contains(8) = True { refl }
+
+theorem root_bits(): Bits::ofNat(8, 255).bit(7) = True { refl }
+
+theorem root_size(): B32.bits() = 32 { refl }
+
+theorem root_table(): Table::const<Nat, Nat>(3).set(5, 4).get(5) = 4 { refl }
+
+theorem root_address(): pageBytes = 4096 { refl }
+
+theorem root_lts(sys: Lts(Nat, Nat), s: Nat): Lts::Steps(sys, s, Nil, s) { Lts::Steps_nil(sys, s) }

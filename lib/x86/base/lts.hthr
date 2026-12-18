@@ -1,0 +1,102 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Lts.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// Labelled transition systems and their runs.
+//
+// The source's `Steps` and `Trace` are inductive families over a first
+// state, a list and a last state. A family here has one index, of a type
+// without parameters, so the two are stated by what they mean instead
+// (README, departure D5): `Steps` by recursion on its labels, and `Trace` as
+// the events of some `Steps`. The source's constructors are the theorems
+// `Steps_nil`, `Steps_cons`, `Trace_nil`, `Trace_event`, `Trace_silent`.
+// An inductive type cannot be declared under `Lts::` (a record can), so the
+// source's `Lts.Reachable` is this module's `Reachable`. Its type arguments
+// are written at each use, `Reachable<L, S>(sys, s, t)`, because they are
+// not found from the type of `sys`.
+// workaround: [[indexed-families]]
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+// workaround: [[type-arguments-not-inferred-through-type-former]]
+
+import logic;
+import nat;
+import list;
+import option;
+import pair;
+
+/// A step relation.
+fn Lts(Label, State: Type) → Type<1> { State → Label → State → Type }
+
+fn Lts::Steps<L, S>(sys: Lts(L, S), s: S, ls: List<L>, u: S) → Type {
+    match ls {
+        Nil => s = u,
+        Cons(l, rest) => ∃ t: S, sys(s, l, t) ∧ Lts::Steps(sys, t, rest, u),
+    }
+}
+
+theorem Lts::Steps_nil<L, S>(sys: Lts(L, S), s: S): Lts::Steps(sys, s, Nil, s) { refl }
+
+theorem Lts::Steps_cons<L, S>(sys: Lts(L, S), s, t, u: S, l: L, ls: List<L>, step: sys(s, l, t),
+    rest: Lts::Steps(sys, t, ls, u)): Lts::Steps(sys, s, Cons(l, ls), u) {
+    Exists(t, And(step, rest))
+}
+
+inductive Reachable<L, S>(sys: Lts(L, S), s: S): (u: S) → Type {
+    Start: Reachable<L, S>(sys, s, s),
+    // workaround: [[indexed-constructor-grouped-fields]]
+    // `t, u: S` is refused once the family is used below.
+    Step(t: S, u: S, l: L, before: Reachable<L, S>(sys, s, t), step: sys(t, l, u)): Reachable<L, S>(sys, s, u),
+}
+
+/// Every state reached from `s` satisfies `P`.
+fn Lts::Always<L, S>(sys: Lts(L, S), s: S, P: S → Type) → Type { (t: S) → Reachable<L, S>(sys, s, t) → P(t) }
+
+/// The events a list of labels shows, in order.
+fn Lts::events<A, E>(ls: List<Pair<A, Option<E>>>) → List<Pair<A, E>> {
+    match ls {
+        Nil => Nil,
+        Cons(l, rest) => match l.snd {
+            Some(e) => Cons(Pair(l.fst, e), Lts::events(rest)),
+            None => Lts::events(rest),
+        },
+    }
+}
+
+/// The events of a finite run, where each step has an agent and shows an event or is silent.
+fn Lts::Trace<A, E, S>(sys: Lts(Pair<A, Option<E>>, S), s: S, h: List<Pair<A, E>>, u: S) → Type {
+    ∃ ls: List<Pair<A, Option<E>>>, Lts::Steps(sys, s, ls, u) ∧ Lts::events(ls) = h
+}
+
+theorem Lts::Trace_nil<A, E, S>(sys: Lts(Pair<A, Option<E>>, S), s: S): Lts::Trace(sys, s, Nil, s) {
+    Exists(Nil, And(refl, refl))
+}
+
+theorem Lts::Trace_event<A, E, S>(sys: Lts(Pair<A, Option<E>>, S), s, t, u: S, i: A, e: E, h: List<Pair<A, E>>,
+    step: sys(s, Pair(i, Some(e)), t), rest: Lts::Trace(sys, t, h, u)): Lts::Trace(sys, s, Cons(Pair(i, e), h), u) {
+    match rest {
+        Exists(ls, both) => Exists(Cons(Pair(i, Some(e)), ls), And(Exists(t, And(step, both.left)), cong_fn(λ x => Cons(Pair(i, e), x), both.right))),
+    }
+}
+
+theorem Lts::Trace_silent<A, E, S>(sys: Lts(Pair<A, Option<E>>, S), s, t, u: S, i: A, h: List<Pair<A, E>>,
+    step: sys(s, Pair(i, None), t), rest: Lts::Trace(sys, t, h, u)): Lts::Trace(sys, s, h, u) {
+    match rest {
+        Exists(ls, both) => Exists(Cons(Pair(i, None), ls), And(Exists(t, And(step, both.left)), both.right)),
+    }
+}
+
+/// An infinite run.
+record Lts::Run<L, S>(sys: Lts(L, S)) {
+    state: Nat → S,
+    label: Nat → L,
+    step: (t: Nat) → sys(state(t), label(t), state(t + 1)),
+}
+
+/// Every step of `S` is a step of `T`.
+fn Lts::Le<L, S>(sys, other: Lts(L, S)) → Type { (s: S) → (l: L) → (t: S) → sys(s, l, t) → other(s, l, t) }

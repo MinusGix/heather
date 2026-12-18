@@ -1,0 +1,77 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project, 2026-12-18.
+// Source: x86-model/x86/lean/X86/Base/Address.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+//
+// Addresses, and values laid out in memory.
+//
+// workaround: [[alias-members-not-dot-callable]]
+// `Loc`, `Bytes` and `Contents` are names for a list and a table, and the
+// source calls their functions with a dot (`loc.place v`). Here a member of
+// such a name is called by path: `Loc::place(loc, v)`.
+
+import bool;
+import nat;
+import list;
+import pair;
+import x86::base::prelude;
+import x86::base::bits;
+import x86::base::table;
+import x86::base::size;
+
+def PAddr: Type = Nat;
+
+def pageBytes: Nat = 4096;
+
+/// The size of a cache line.
+def lineBytes: Nat = 64;
+
+/// The address of each byte of an access. Data accesses list the lowest byte first.
+def Loc: Type = List<PAddr>;
+
+/// A value as wide as a location.
+fn Loc::Value(loc: Loc) → Type { Bits(8 * loc.len()) }
+
+/// Bytes with their addresses.
+def Bytes: Type = List<Pair<PAddr, Byte>>;
+
+/// One byte of a read-modify-write.
+record ByteUpdate { addr: PAddr, old: Byte, new: Byte }
+
+def Contents: Type = Table<PAddr, Byte>;
+
+fn overlap(l, m: Loc) → Bool { l.any_bit(λ a => m.contains(a)) }
+
+fn Loc::place({n: Nat}, loc: Loc, v: Bits(n)) → Bytes { loc.zipIdx().map(λ x => Pair(x.fst, v.lane(8, x.snd))) }
+
+fn Loc::change({n: Nat}, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> {
+    loc.zipIdx().map(λ x => ByteUpdate(addr := x.fst, old := old.lane(8, x.snd), new := new.lane(8, x.snd)))
+}
+
+fn Bytes::loc(bytes: Bytes) → Loc { bytes.map(λ x => x.fst) }
+
+fn oldBytes(changes: List<ByteUpdate>) → Bytes { changes.map(λ c => Pair(c.addr, c.old)) }
+
+fn newBytes(changes: List<ByteUpdate>) → Bytes { changes.map(λ c => Pair(c.addr, c.new)) }
+
+/// The byte at `a` after writing `bytes` over `b`.
+fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte {
+    bytes.foldl(λ b x => if a == x.fst { x.snd } else { b }, b)
+}
+
+fn Contents::holds(t: Contents, bytes: Bytes) → Bool { bytes.all_bit(λ x => t.get(x.fst) == x.snd) }
+
+fn Contents::write(t: Contents, bytes: Bytes) → Contents { bytes.foldl(λ t x => t.set(x.fst, x.snd), t) }
+
+fn Contents::read(t: Contents, n: Nat, loc: Loc) → Bits(n) { Bits::ofBytes(n, loc.map(λ a => t.get(a))) }
+
+/// Bits `width - 1` to 63 are all equal, as in a linear address of `width` bits.
+fn canonicalAt(width: Nat, la: Bits(64)) → Bool {
+    (la >> (width - 1)) == Bits::ofNat(64, 0) || (~la >> (width - 1)) == Bits::ofNat(64, 0)
+}
+
+fn Size32Up::wrap(self width: Size32Up, x: Bits(64)) → Bits(64) { x.zext(width.size().bits()).zext(64) }

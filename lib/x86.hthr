@@ -1,0 +1,9 @@
+// Heather's copy of the x86-64 model of Anthropic's Rattle: what is copied
+// so far, from where, by which rules, and how it is held to its source, is
+// in lib/x86/README.md.
+export import self::base::prelude;
+export import self::base::bits;
+export import self::base::size;
+export import self::base::table;
+export import self::base::address;
+export import self::base::lts;
