@@ -1,0 +1,13 @@
+{
+  "commit": "60f3cd57d82ffcd658f9524c9368eed2bb545241",
+  "phase": "fetch",
+  "master": true,
+  "state": "running",
+  "suite": null,
+  "failed": null,
+  "failed_targets": [],
+  "reason": null,
+  "last_green": null,
+  "last_failure": null,
+  "date": "2026-12-18T08:38:49Z"
+}
