@@ -1,11 +1,13 @@
 {
   "commit": "552a514fcfca4046f0e4cf37f1884d4de6710da2",
-  "phase": "suite",
+  "phase": "bisect",
   "master": true,
-  "state": "running",
-  "suite": null,
-  "failed": null,
-  "failed_targets": [],
+  "state": "red",
+  "suite": "== suite: 5061 passed, 2 failed, 6 ignored ==",
+  "failed": 2,
+  "failed_targets": [
+    "crates/cli/tests/native_owned.rs"
+  ],
   "reason": null,
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
@@ -13,5 +15,5 @@
     "suite": "== suite: 4400 passed, 0 failed, 5 ignored =="
   },
   "last_failure": null,
-  "date": "2026-12-18T10:40:31Z"
+  "date": "2026-12-18T11:37:50Z"
 }
