@@ -148,7 +148,19 @@ On the `owned fn` path the remaining costs, from largest down:
   indexes the table is also narrowed again after `movzx`
   (`shl 56; shr 56`), and an index mask under the guard that bounds it
   (`cmp i,32; jae` then `shl 59; shr 59`) is an identity a replay rule
-  can drop from the guard's fact.
+  can drop from the guard's fact. The table stays in place today on
+  purpose: a read's proof sees only the program emitted so far
+  (`out.prog.Within(site.program)`), and an inline table needs no premise
+  about bytes elsewhere (`Site::moves_table_read`). Placing it after the
+  routine without a premise threaded through every emission theorem
+  (237 take `laid`) means a new `Asm` item, `LeaTable(dest, label,
+  entries)`, whose label `Prog::laid_out` checks names a `table_piece`
+  of exactly those entries, so `laid` itself gives the read its table.
+  Its label can be a function of the entries, which needs no emitter
+  state. That item reaches `lib/std/arch/x86_64` (assembler, layout,
+  `LabelTable`, shorten, runs), `lib/c0`, the perf models and the Rust
+  mirrors (`crates/cli/src/native/labels.rs`, `verified.rs`,
+  `export_k0.rs`, `lift_obj.rs`).
 - **Compound tests in loops.** Reflection materializes `a && b` /
   `a || b` in an `if` as a 0/1 flag (a cmov or setcc), then tests it again
   with `cmp flag, 1` (`reflect_branch_with`, `MatMode::MAny`), so that the
@@ -161,14 +173,26 @@ On the `owned fn` path the remaining costs, from largest down:
   though: hand-written traces (`owned_pin_ring::ring_push_trace`) and the
   pin generators (`pin_flat_sift`, `pin_flat_lookup`, `pin_split_lookup`,
   `pin_auto`, `cc_solve`'s) spell a compound test as one branch on its flag.
-  So the fix belongs below the pins, on the bytes level. A structural pass
-  sinks the flag's test into the flag join's arms,
-  `Seq(Branch(c, A, B), R)` to `Branch(c, Seq(A, R), Seq(B, R))`, a
-  `BodyRunsAlike` law (`bytes_level_move.hthr`). It needs
-  `!Branch(c, A, B).has_turns()` and `c`'s id unwritten by `A`/`B`. After
-  it, each arm's flag is a known constant, so replay's `Prune` removes the
-  second test with no new rule. It copies `R`'s arms, so it is gated on
-  their size (a turn is free).
+  So the fix belongs below the pins, on the bytes level. *Landed for a
+  test inside a pass:* the loop pass `sink_flag_tests`
+  (`bytes_level_sink.hthr`) moves a flag's test into the flag join's
+  arms, `Seq(Branch(c, A, B), R)` to `Branch(c, Seq(A, R), Seq(B, R))`,
+  proved as `SamePass` (runs and turns equal at every configuration). In
+  each arm the flag is then a constant, and replay's fold and `Prune` drop
+  the second test. `if a <= b && b <= z { n += 1 }` in a loop goes from
+  16 to 11 instructions per matching byte (84 to 56 bytes). The pass
+  fires only where the next branch tests a comparison of a word that
+  `first` sets from constants alone (`sink_flag_word`), so a guarded
+  read's loaded word or a 0/1 select added to a count stays where the
+  branchless pass makes it a cmov. *Still open for a test that ends a
+  pass* (`if !(a && b) { break; }`): replay keeps every branch with a
+  pass's leaf in an arm (`Body::planned`), because `SamePass`, `SimK` and
+  `EndsAlike` relate turns at every valuation while a pruned turn branch
+  is only right where its bit is the one known at the branch. Pruning it
+  needs turns related at the pass's end: `EndsAlike.same` given the
+  facts `run_simk` proves of the old run's end (`agree_known(live, post)`),
+  and `SimK`'s pruned case keeping `condition`'s fact through the taken
+  arm up to its leaf (now `Known::none()` at `Again`/`Leave`).
 - **A constant on a comparison's left.** `k < x`, and `x <= k` placed as
   `!(k < x)`, load `k` (`mov r, k; cmp r, x`) because a comparison's left
   operand is hard (`node_hard`, `File::compare_test_cmp`). The swapped test

@@ -57,9 +57,9 @@ adds, per byte:
 1. Tables placed after the routine, read through `lea r,[rip+disp32]` with
    the base hoisted out of the loop ([[rt-fixed-arrays-and-tables]]'s
    original layout): no taken jump per read.
-2. A bytes-level sink of a flag's test into its join's arms, then `Prune`
-   (`docs/native/perf-and-optimizer-next-areas.md` §3.1). Pins cannot see
-   it, so no pin changes.
+2. Turn branches pruned by replay, so `sink_flag_tests` also removes a
+   flag test that ends a pass (`if !(a && b) { break; }`); the sink itself
+   landed for tests inside a pass (`docs/native/perf-and-optimizer-next-areas.md` §3.1).
 3. A swapped compare for a constant on the left (`cmp x, k` on `BE`/`LE`).
 4. A gated "no else" branch form without the `jmp join`.
 5. A narrowing or mask a fact makes an identity (`movzx` then `shl 56; shr 56`; a mask under its guard), dropped by a replay rule.
@@ -69,3 +69,4 @@ adds, per byte:
 
 - 2026-12-18: Mapped the 7 items on master fc19428 (table above). Prototyped direct branching on `&&`/`||` in reflection when the twice-reflected arm is a bare `break`/next pass: `ident_len` 75 to 47 bytes (15 to 10 instructions per byte), `word_len` 64 to 42 (15 to 9), `fast_scan` 180 to 157, all certificates checked. Reverted: `scripts/linked --owned` refused 37 kernels' source pins (ring, slot map, robin hood and its poly rows, indexed heap, lexer escape, cc_solve), whose traces and pin generators spell a compound test as one branch on its flag. Design for the bytes-level route and the other items is in perf-and-optimizer-next-areas.md §3.1.
 - 2026-12-18: Parent session's ident_run (matchers.hthr) reproduced on fc19428: the owned path does narrow a table-indexing byte after movzx, jumps over each inline table on every read, and masks an index under its own guard. Added as Next 1 and 5.
+- 2026-12-18: Landed the loop pass `sink_flag_tests` (bytes_level_sink.hthr, registered in owned_plans): a flag's test moves into the flag join's arms, replay prunes it. `count_lower` (`if a <= b && b <= z { n += 1 }`) 84 to 56 bytes, 16 to 11 instructions per matching byte, certificate checked. Gated to a branch on a comparison of a constant-only flag: the first gate also moved static_btree's guarded reads and ran its certificate out of kernel fuel. No checked-in linked kernel changes (scripts/linked --owned: every row certified, uf_* at 12 GiB since their test module needs more than 8 GiB cold, on master as well). A test that ends a pass (`if !(a && b) { break; }`) is not pruned: replay relates turns at every valuation (see perf-and-optimizer-next-areas §3.1). Table placement needs a new Asm item through lib/std/arch and the Rust mirrors; assessed there.
