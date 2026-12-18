@@ -1,23 +1,20 @@
 //! Opt-in request timing. Measure the worker's wall time, including the
 //! initial voucher probe, separately from time waiting for a worker. A
 //! request may change threads between the two. Only the active worker
-//! installs the request's phase totals in its thread-local slot.
+//! installs the request in its thread-local slot. Native phases leave a
+//! separate event trail even if the final request summary never runs.
 
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[derive(Default)]
-struct Detail {
-    miss: Option<&'static str>,
-    phases: Vec<(&'static str, Duration)>,
-}
-
 thread_local! {
-    static ACTIVE: RefCell<Option<Detail>> = const { RefCell::new(None) };
+    static ACTIVE: RefCell<Option<Box<Request>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn miss(reason: &'static str) {
@@ -31,20 +28,45 @@ pub(crate) fn miss(reason: &'static str) {
 /// The guard measures inclusive wall time on the calling thread. No clock
 /// reads or allocation on the ordinary path.
 pub(crate) fn phase(name: &'static str) -> Option<Phase> {
-    ACTIVE.with_borrow(|slot| slot.as_ref().map(|_| Phase(name, Instant::now())))
+    start(name, None)
 }
 
-pub(crate) struct Phase(&'static str, Instant);
+// Only the event stream gets per-module detail. Keep the request summary
+// bounded even for a cold load of the whole compiler.
+pub(crate) fn import_phase(name: &'static str, module: &str) -> Option<Phase> {
+    start(name, Some(module))
+}
+
+fn start(name: &'static str, module: Option<&str>) -> Option<Phase> {
+    ACTIVE.with_borrow_mut(|slot| {
+        let t = slot.as_mut()?;
+        t.next_phase += 1;
+        let module = module.map(|m| m.replace(['\t', '\n', '\r'], " "));
+        let phase = Phase { name, module, id: t.next_phase, start: Instant::now() };
+        t.event(&phase, phase.start, "start");
+        Some(phase)
+    })
+}
+
+pub(crate) struct Phase {
+    name: &'static str,
+    module: Option<String>,
+    id: usize,
+    start: Instant,
+}
 
 impl Drop for Phase {
     fn drop(&mut self) {
-        let elapsed = self.1.elapsed();
+        let end = Instant::now();
+        let elapsed = end.duration_since(self.start);
         ACTIVE.with_borrow_mut(|slot| {
             let Some(d) = slot else { return };
-            if let Some((_, total)) = d.phases.iter_mut().find(|(name, _)| *name == self.0) {
+            d.event(self, end, "finish");
+            if self.module.is_some() { return; }
+            if let Some((_, total)) = d.phases.iter_mut().find(|(name, _)| *name == self.name) {
                 *total += elapsed;
             } else {
-                d.phases.push((self.0, elapsed));
+                d.phases.push((self.name, elapsed));
             }
         });
     }
@@ -52,23 +74,48 @@ impl Drop for Phase {
 
 const HEADER: &str = "started_unix_us\tpid\tcommand\tsource\titem\troute\tmiss\tstatus\tqueue_us\tprobe_us\twork_us\tphases_us\n";
 
-fn log() -> Option<&'static Mutex<File>> {
-    static LOG: OnceLock<Option<Mutex<File>>> = OnceLock::new();
-    LOG.get_or_init(|| {
-        let path = std::env::var_os("HEATHER_DAEMON_TIMINGS").filter(|s| !s.is_empty())?;
-        let open = || -> std::io::Result<_> {
-            let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
-            // Parallel standalone commands can create the same file.
+const PHASE_HEADER: &str = "started_unix_us\tpid\tcommand\tsource\titem\trequest_id\tphase_id\tphase\tevent\trequest_us\tphase_us\tmodule\n";
+
+fn open(path: &Path, header: &str) -> Option<Mutex<File>> {
+    let create = || -> std::io::Result<_> {
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        // Parallel standalone commands can create the same file.
+        if file.metadata()?.len() == 0 {
+            file.lock()?;
             if file.metadata()?.len() == 0 {
-                file.lock()?;
-                if file.metadata()?.len() == 0 {
-                    file.write_all(HEADER.as_bytes())?;
-                }
-                file.unlock()?;
+                file.write_all(header.as_bytes())?;
             }
-            Ok(Mutex::new(file))
-        };
-        open().map_err(|e| eprintln!("daemon timings: {path:?}: {e}")).ok()
+            file.unlock()?;
+        }
+        Ok(Mutex::new(file))
+    };
+    create().map_err(|e| eprintln!("daemon timings: {path:?}: {e}")).ok()
+}
+
+fn append(file: &Mutex<File>, line: String) {
+    // One unbuffered append per event. The process can be killed without
+    // unwinding guards, flushing a writer or returning to the worker.
+    let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = file.write_all(line.as_bytes()) {
+        eprintln!("daemon timings: {e}");
+    }
+}
+
+struct Log {
+    summary: Mutex<File>,
+    phase_path: PathBuf,
+    phases: OnceLock<Option<Mutex<File>>>,
+}
+
+fn log() -> Option<&'static Log> {
+    static LOG: OnceLock<Option<Log>> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let path = PathBuf::from(std::env::var_os("HEATHER_DAEMON_TIMINGS").filter(|s| !s.is_empty())?);
+        Some(Log {
+            summary: open(&path, HEADER)?,
+            phase_path: path.with_extension("phases.tsv"),
+            phases: OnceLock::new(),
+        })
     }).as_ref()
 }
 
@@ -94,27 +141,40 @@ fn labels(command: &str, args: &[String]) -> (String, String) {
 }
 
 pub(super) struct Request {
-    file: &'static Mutex<File>,
-    started: SystemTime,
-    command: &'static str,
-    source: String,
-    item: String,
+    log: &'static Log,
+    prefix: String,
+    id: usize,
+    next_phase: usize,
+    started: Instant,
     queued: Instant,
     queue: Duration,
     probe: Duration,
     work: Duration,
-    detail: Detail,
+    miss: Option<&'static str>,
+    phases: Vec<(&'static str, Duration)>,
 }
 
 impl Request {
     fn new(command: &'static str, args: &[String]) -> Option<Box<Self>> {
-        let file = log()?;
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let log = log()?;
         let (source, item) = labels(command, args);
+        let started = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros();
+        let prefix = format!("{started}\t{}\t{command}\t{source}\t{item}", std::process::id());
+        let now = Instant::now();
         Some(Box::new(Self {
-            file, started: SystemTime::now(), command, source, item,
-            queued: Instant::now(), queue: Duration::ZERO, probe: Duration::ZERO,
-            work: Duration::ZERO, detail: Detail::default(),
+            log, prefix, id: NEXT.fetch_add(1, Ordering::Relaxed), next_phase: 0,
+            started: now, queued: now, queue: Duration::ZERO, probe: Duration::ZERO,
+            work: Duration::ZERO, miss: None, phases: Vec::new(),
         }))
+    }
+
+    fn event(&self, phase: &Phase, now: Instant, event: &str) {
+        let log = self.log;
+        let Some(file) = log.phases.get_or_init(|| open(&log.phase_path, PHASE_HEADER)) else { return };
+        append(file, format!("{}\t{}\t{}\t{}\t{event}\t{}\t{}\t{}\n",
+            self.prefix, self.id, phase.id, phase.name, now.duration_since(self.started).as_micros(),
+            now.duration_since(phase.start).as_micros(), phase.module.as_deref().unwrap_or("")));
     }
 
     pub(super) fn daemon(req: u8, args: &[String]) -> Option<Box<Self>> {
@@ -131,32 +191,28 @@ impl Request {
     }
 
     pub(super) fn finish(self, route: &str, success: bool) {
-        let phases = self.detail.phases.iter()
+        let phases = self.phases.iter()
             .map(|(name, d)| format!("{name}={}", d.as_micros()))
             .collect::<Vec<_>>().join(",");
-        let line = format!("{}\t{}\t{}\t{}\t{}\t{route}\t{}\t{}\t{}\t{}\t{}\t{phases}\n",
-            self.started.duration_since(UNIX_EPOCH).unwrap_or_default().as_micros(),
-            std::process::id(), self.command, self.source, self.item,
-            self.detail.miss.unwrap_or(""), if success { "ok" } else { "error" },
-            self.queue.as_micros(), self.probe.as_micros(), self.work.as_micros());
-        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = file.write_all(line.as_bytes()) {
-            eprintln!("daemon timings: {e}");
-        }
+        append(&self.log.summary, format!("{}\t{route}\t{}\t{}\t{}\t{}\t{}\t{phases}\n",
+            self.prefix, self.miss.unwrap_or(""), if success { "ok" } else { "error" },
+            self.queue.as_micros(), self.probe.as_micros(), self.work.as_micros()));
     }
 }
 
 /// Both worker pools catch compiler panics inside `run` before returning.
 pub(super) fn measure<T>(trace: &mut Option<Box<Request>>, probe: bool, run: impl FnOnce() -> T) -> T {
-    let Some(t) = trace else { return run() };
+    let Some(mut t) = trace.take() else { return run() };
     let start = Instant::now();
     t.queue += start.duration_since(t.queued);
-    ACTIVE.set(Some(std::mem::take(&mut t.detail)));
+    let prior = ACTIVE.replace(Some(t));
     let result = run();
-    t.detail = ACTIVE.take().unwrap_or_default();
-    t.queued = Instant::now();
-    let elapsed = t.queued.duration_since(start);
-    if probe { t.probe += elapsed; } else { t.work += elapsed; }
+    *trace = ACTIVE.replace(prior);
+    if let Some(t) = trace {
+        t.queued = Instant::now();
+        let elapsed = t.queued.duration_since(start);
+        if probe { t.probe += elapsed; } else { t.work += elapsed; }
+    }
     result
 }
 

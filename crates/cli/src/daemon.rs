@@ -27,7 +27,7 @@ use heather_cli::{expect, loader};
 use crate::{Opts, color, parse_check_args_in, roots_for_path, search_for_path};
 
 mod timing;
-pub(crate) use timing::{miss, phase, run_local};
+pub(crate) use timing::{import_phase, miss, phase, run_local};
 
 const MAGIC: &[u8; 5] = b"HTHD\x01";
 const REQ_CHECK: u8 = 1;

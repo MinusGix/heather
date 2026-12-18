@@ -269,6 +269,7 @@ pub(crate) fn load_prefix_and_modules(
         let mut checked = 0usize;
         for idx in range {
             let (module, profile, is_bundled) = &modules[idx];
+            let _timing = crate::daemon::import_phase("module", &module.name);
             let warns = if *is_bundled {
                 check_module_to_warnings(elab, session, module, *profile, err)?
             } else {
@@ -297,6 +298,7 @@ pub(crate) fn load_prefix_and_modules(
             && !modules.iter().any(|(_, _, is_bundled)| *is_bundled);
         for idx in 0..modules.len() {
             let (module, profile, is_bundled) = &modules[idx];
+            let _timing = crate::daemon::import_phase("module", &module.name);
             let hits_before = session.hits();
             let warns = if *is_bundled {
                 check_module_to_warnings(&mut elab, &mut session, module, *profile, err)?
@@ -646,6 +648,7 @@ fn check_cyclic_modules(
         );
         for (pos, &i) in acyclic_order.iter().enumerate() {
             let m = &cyclic.graph.modules[i];
+            let _timing = crate::daemon::import_phase("module", &m.name);
             let outcome = session.check_with_imports(&mut elab, m, lint_profiles[i], Some(&acyclic_imports[pos]));
             if !outcome.errors.is_empty() {
                 let shown = m.path.display().to_string();
@@ -667,6 +670,7 @@ fn check_cyclic_modules(
         .map(|_| native_scc_keys(&cyclic.graph, &lint_profiles, &acyclic_order, &suffix));
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
     for (pos, &scc) in suffix.iter().enumerate().skip(loaded.saturating_sub(1)) {
+        let _timing = crate::daemon::import_phase("scc", &cyclic.graph.modules[scc[0]].name);
         let prefix_len = pos + 1;
         if prefix_len == suffix.len() && loaded < prefix_len {
             remember(&elab, prefix_len);
@@ -699,6 +703,7 @@ fn check_cyclic_modules(
             }
             let scc_id = SccId::compute(&specs);
             let prev_bundle = dcache.load_latest(scc_id, freshness);
+            let _elab = crate::daemon::import_phase("scc-elab", specs[0].0);
             let res = match &prev_bundle {
                 Some(prev) => {
                     let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(prev, &mut psi_index);

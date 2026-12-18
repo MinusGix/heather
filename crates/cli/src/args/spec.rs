@@ -2500,7 +2500,7 @@ pub static ENV: &[EnvVar] = &[
     var!("HEATHER_DAEMON_SOCKET", Location, Forward, "the default `--socket`"),
     var!("HEATHER_NO_DAEMON", Resources, None, "`1`: never use a resident daemon (as `--no-daemon`)"),
     var!("HEATHER_DAEMON", Resources, None, "`0`, `off` or `false`: never use a resident daemon"),
-    var!("HEATHER_DAEMON_TIMINGS", Presentation, None, "append daemon request queue, replay and work times to this TSV file (also local runs)"),
+    var!("HEATHER_DAEMON_TIMINGS", Presentation, None, "append request times to this TSV file and live native phases to <stem>.phases.tsv (also local runs)"),
     var!("HEATHER_DAEMON_WORKERS", Resources, None, "the daemon's concurrent client workers"),
     var!("HEATHER_DAEMON_MAX_WORLDS", Resources, None, "how many checked worlds the daemon keeps"),
     var!("HEATHER_DAEMON_SOFT_RSS_MB", Resources, None, "the resident size past which the daemon trims what it keeps"),

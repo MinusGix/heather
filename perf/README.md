@@ -418,6 +418,33 @@ process startup and transport. Concurrent requests overlap.
   probe and subsequent work. For instance, `oc_bundle` is part of
   `lowering`. Adding the phases would count that time twice.
 
+### Where did an interrupted native build stop?
+
+The first native phase also opens `<stem>.phases.tsv` beside the request
+file. For the first example above, run `tail -f target/requests.phases.tsv`
+to follow the build. Heather appends a `start` row before entering each
+phase and a `finish` row when it leaves, including error returns. A killed
+worker leaves completed rows and any unmatched starts on disk even when
+it never writes a request summary.
+
+Pair events by `started_unix_us`, `pid`, `request_id` and `phase_id`.
+The first five columns match the request summary. IDs distinguish repeated
+phases and concurrent requests, including a probe that changes workers.
+`request_us` measures time since the request arrived, including queueing.
+`phase_us` is zero at start and gives the inclusive duration at finish.
+If both `lowering` and `oc_bundle` remain open after a kill, the worker
+was inside `oc_bundle`. A finish alone says nothing about success. Check
+the request's `status` when available.
+
+For native import work the final column identifies the module. A
+`module` event covers an individual load. An `scc` event covers a
+dependency group, named by its first module. A nested `scc-elab`
+means whole-group replay did not answer and elaboration ran, possibly
+with declaration reuse. These events contribute no extra summary
+totals. To see the most expensive completed groups in a single run use
+`sort -k11,11nr target/requests.phases.tsv | head` and look for
+`scc` rows. Their durations include any nested work.
+
 For the cold native case, combine request timing with the evaluator profile
 and the per-declaration timings. The first file includes the time spent
 getting the imports ready. The second records elaboration and kernel work.

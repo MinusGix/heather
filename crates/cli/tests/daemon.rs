@@ -415,4 +415,64 @@ fn request_timings_follow_a_miss_to_the_worker_and_reset() {
     for row in &rows[1..] {
         assert!(row[8..11].iter().all(|us| us.parse::<u64>().is_ok()), "{log}");
     }
+    let phases = std::fs::read_to_string(path.with_extension("phases.tsv")).unwrap();
+    assert!(!phases.contains("str:private"));
+    let events: Vec<_> = phases.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect();
+    assert_eq!(events.len(), 3, "{phases}");
+    assert_eq!(&events[0][5..], ["request_id", "phase_id", "phase", "event", "request_us", "phase_us", "module"]);
+    let (start, end) = (&events[1], &events[2]);
+    assert_eq!(&start[..5], &rows[1][..5]);
+    assert_eq!(&start[..8], &end[..8]);
+    assert_eq!(&start[7..9], ["sources", "start"]);
+    assert_eq!(start[10], "0");
+    assert_eq!(end[8], "finish");
+    assert!(start[9].parse::<u64>().unwrap() <= end[9].parse::<u64>().unwrap());
+    assert_eq!(rows[1][11], format!("sources={}", end[10]));
+}
+
+#[test]
+fn interrupted_native_build_keeps_phase_start_without_a_finished_request() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    let env = TestEnv::new("interrupted");
+    let path = env.dir.join("requests.tsv");
+    let fifo = env.dir.join("blocked.hthr");
+    // The scanner visits support imports before the root. Empty files
+    // suffice since this build never reaches elaboration.
+    for module in heather_cli::linked::OWNED_IMPORTS {
+        std::fs::write(env.dir.join(format!("{module}.hthr")), "").unwrap();
+    }
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_TIMINGS", &path)
+        .args(["native", "owned", "--no-daemon", "--no-certify", "blocked.hthr", "read"])
+        .spawn().unwrap();
+    // Synchronize on the reader, independently of the trace. Keeping the
+    // writer open without sending bytes blocks the compiler inside sources.
+    let started = Instant::now();
+    let _writer = loop {
+        match std::fs::File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo) {
+            Ok(file) => break file,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) && started.elapsed() < Duration::from_secs(30) => {
+                assert_eq!(child.try_wait().unwrap(), None, "compiler exited before reading the source");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("opening the source FIFO: {e}");
+            }
+        }
+    };
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let phases = std::fs::read_to_string(path.with_extension("phases.tsv")).unwrap();
+    assert_eq!(phases.lines().count(), 2, "{phases}");
+    let row: Vec<_> = phases.lines().nth(1).unwrap().split('\t').collect();
+    assert_eq!(row[1], child.id().to_string());
+    assert_eq!(&row[2..5], ["compile-owned", "blocked.hthr", "read"]);
+    assert_eq!(&row[7..9], ["sources", "start"]);
+    assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 1);
 }
