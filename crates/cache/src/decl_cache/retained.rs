@@ -99,7 +99,7 @@ impl ResidentProof {
             reexport_aliases: outcome.reexport_aliases.clone(),
             records: outcome.records.clone(),
             dep_slots: compute_dep_slots(&outcome.records, elab, &bindings)?,
-            import_warnings: Vec::new(), proof_index: None,
+            import_warnings: Vec::new(), proof_index: None, environment: None,
         });
         *self = Self {
             prime: Some(Prime { prefix, warnings: outcome.warnings.clone() }),

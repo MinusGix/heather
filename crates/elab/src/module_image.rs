@@ -134,6 +134,9 @@ impl std::error::Error for ModuleImageDecodeError {}
 struct Writer {
     bytes: Vec<u8>,
     interface: bool,
+    /// Only the native incremental index omits plain private function
+    /// bodies. Keep the ordinary interface and snapshot encodings intact.
+    private_headers: bool,
     /// Syntax nodes written, counted at exactly the sites the reader charges
     /// its node budget, so a writer knows before publication whether the
     /// reader would refuse the image (`ModuleImageLimits::max_nodes`).
@@ -149,6 +152,7 @@ impl Default for Writer {
         Self {
             bytes: Vec::new(),
             interface: false,
+            private_headers: false,
             nodes: 0,
             share: Share::default(),
             sealed_share: Share::default(),
@@ -1967,7 +1971,10 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     w.option(decl.decreases.as_ref(), put_expr);
     w.option(decl.depth.as_ref(), put_expr);
     w.vec(&decl.unfolding, |w, name| w.string(name));
-    if w.interface && matches!(decl.kind, DeclKind::Theorem | DeclKind::Axiom) {
+    let hide_body = w.private_headers && decl.visibility == heather_syntax::Visibility::Private
+        && decl.kind == DeclKind::Fn && !decl.is_meta && !decl.is_interface && !decl.is_spec
+        && !decl.is_csimp && !decl.is_evidence && decl.elaborates.is_none();
+    if hide_body || (w.interface && matches!(decl.kind, DeclKind::Theorem | DeclKind::Axiom)) {
         // The checked kernel binding retains the statement and opacity bit.
         // The proof block is neither delta-visible nor re-lowered downstream.
         w.byte(0xff);
@@ -2482,7 +2489,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
     }
 
     fn decl(&mut self) -> Result<(String, bool, bool, Option<(usize, usize, u64)>), ModuleImageDecodeError> {
-        let _vis = get_visibility(self.r)?;
+        let visibility = get_visibility(self.r)?;
         let kind_tag = self.r.byte()?;
         let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
             0 => (false, false, false),
@@ -2491,12 +2498,14 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
             3 => (false, false, true),
             tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "declaration kind", tag }),
         };
-        self.r.bool()?;
-        self.r.bool()?;
-        self.r.bool()?; // `csimp`
-        self.r.bool()?;
-        self.r.bool()?; // `spec`
+        // Same private-header projection as put_decl, without forcing
+        // a validated lazy surface (potentially a deeply nested body).
+        let mut ordinary = !is_theorem_or_axiom;
+        for _ in 0..5 { // meta, evidence, csimp, interface, spec
+            ordinary &= !self.r.bool()?;
+        }
         self.opt(|w| {
+            ordinary = false;
             w.r.skip_string()?;
             w.r.skip_string()?;
             w.span()
@@ -2524,7 +2533,9 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         self.opt(Self::expr)?;
         self.r.skip_vec(Reader::skip_string)?;
         let mut strip_body = None;
-        if is_theorem_or_axiom && self.out.is_some() {
+        let hide_body = ordinary && visibility == heather_syntax::Visibility::Private
+            && self.out.as_ref().is_some_and(|w| w.private_headers);
+        if (is_theorem_or_axiom || hide_body) && self.out.is_some() {
             self.flush();
             // As in get_decl, stripped proof bodies have synthetic zero spans.
             let offset = std::mem::take(&mut self.r.span_offset);
@@ -3016,6 +3027,29 @@ pub(crate) fn relocate_events(
     } else {
         decode_on_own_stack(&limits, decode)
     }
+}
+
+/// The ambient part of incremental validation. Keep every registration
+/// in commit order. Plain functions contribute their entire call surface.
+/// A body observed through a dependency slot is separately checked at
+/// replay, including transitive dependencies and opened sealed proofs.
+pub fn encode_replay_environment(
+    scopes: &[Scope], aliases: &[(String, String, String)], records: &[crate::DeclRecord],
+) -> Vec<u8> {
+    let mut w = Writer { interface: true, private_headers: true, ..Writer::default() };
+    // Qualified paths are local to the declaring module and are not
+    // persisted by put_scope. Use the same projection on misses and hits.
+    w.vec(scopes, put_scope);
+    w.vec(aliases, |w, (via, origin, name)| {
+        w.string(via); w.string(origin); w.string(name);
+    });
+    w.vec(records, |w, record| {
+        w.string(&record.module);
+        w.usize(record.base_psi_len);
+        w.usize(record.extension.len());
+        w.vec(&record.events, put_event);
+    });
+    w.bytes
 }
 
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
@@ -4620,6 +4654,37 @@ mod tests {
         put_generator_reads(&mut w, records[0].generator_reads.as_deref().unwrap());
         let mut r = Reader::new(&w.bytes, ModuleImageLimits { max_sequence: 2, ..limits }).unwrap();
         assert!(matches!(get_generator_reads(&mut r), Err(ModuleImageDecodeError::SequenceTooLong)));
+    }
+
+    #[test]
+    fn replay_environment_uses_private_headers_without_decoding_bodies() {
+        let environment = |src| {
+            let mut e = Elaborator::with_prelude().unwrap();
+            let cached = e.elab_cyclic_modules_cached(
+                &[("demo", src, crate::LintProfile::Default)], None, true,
+            ).unwrap();
+            let bytes = encode_decl_records(&cached.records);
+            let decoded = decode_decl_records(&bytes, ModuleImageLimits::default()).unwrap();
+            let project = |records: &[crate::DeclRecord]| {
+                encode_replay_environment(&cached.scopes, &cached.reexport_aliases, records)
+            };
+            let expected = project(&cached.records);
+            assert_eq!(expected, project(&decoded));
+            for record in &decoded {
+                for event in &record.events {
+                    if let DeltaEvent::Global { registration, .. } = event {
+                        assert!(registration.surface.decoded.get().is_none());
+                    }
+                }
+            }
+            expected
+        };
+        let private = environment("priv fn helper(x: Nat) -> Nat { x }");
+        assert_eq!(private, environment("priv fn helper(x: Nat) -> Nat { Succ(x) }"));
+        assert_ne!(private, environment("priv fn helper(y: Nat) -> Nat { y }"));
+        assert_ne!(private, environment("fn helper(x: Nat) -> Nat { x }"));
+        assert_ne!(environment("fn helper(x: Nat) -> Nat { x }"),
+            environment("fn helper(x: Nat) -> Nat { Succ(x) }"));
     }
 
     #[test]

@@ -1190,6 +1190,7 @@ impl ModulePassMut<'_> {
                 records: Vec::new(),
                 replayed_items: 0,
                 elaborated_items: 0,
+                has_dynamic_items: false,
             });
         }
 
@@ -1970,6 +1971,12 @@ impl ModulePassMut<'_> {
             records: recorded_decls,
             replayed_items,
             elaborated_items,
+            has_dynamic_items: files.iter().any(|file| file.items.iter().any(|item| match item {
+                Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_) | Item::UseInstance(_)
+                | Item::Datarepr(_) | Item::Impl(_) => true,
+                Item::Decl(d) => d.is_meta || d.elaborates.is_some(),
+                _ => false,
+            })),
         })
     }
 

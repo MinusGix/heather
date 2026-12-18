@@ -45,8 +45,11 @@ the proof obligations for direct assembly shortening.
 [Generator read tracking](../crates/elab/src/generator_reads.rs) lets
 incremental replay reuse generated declarations across unrelated edits,
 including owned routines whose lifted loops inspect their own state types.
-The remaining import work includes replaying ordinary proofs after an
-upstream edit and sharing repeated dependency data across generators.
+The [native loader](../crates/cli/src/native.rs) also replays ordinary
+groups across unrelated private body edits. The [cache](../crates/cache/src/decl_cache.rs)
+shares repeated dependency slots across generators in each bundle.
+Even an exact repeat spends seconds loading imports. The next target is
+to avoid decoding and restoring untouched declarations for small exports.
 The nonallocating [owned compiler](../crates/cli/src/owned.rs) emits
 near fragments once, then [shortens them](../lib/native/bytes_level/bytes_level_direct.hthr)
 using a global label index. The [layout proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)

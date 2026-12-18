@@ -894,6 +894,7 @@ impl DemandTestBase {
                         records: prefix_only_records,
                         replayed_items: outcome.replayed_items,
                         elaborated_items: outcome.elaborated_items,
+                        has_dynamic_items: outcome.has_dynamic_items,
                     };
                     let _ = dcache.save_module_records(&prefix_outcome, &[], &elab, &mut psi_index);
                 }

@@ -814,12 +814,20 @@ pub(crate) fn collect_decl_dep_positions(
     for (i, b) in extension.iter().enumerate() {
         let _ = col.collect_binding(base_psi_len + i, b);
     }
-    for (i, proof) in sealed.iter().chain(export_proofs) {
-        let _ = col.collect_tm_rc(base_psi_len + *i, proof.term());
-    }
-    for (a, proof) in opened_deps {
+    // Recapture after an incremental hit needs only positions. Reuse
+    // the validator's constant offsets. Scoped indices still require
+    // the full traversal.
+    for (a, _) in opened_deps {
         col.insert_position(*a);
-        let _ = col.collect_tm_rc(*a, proof.term());
+    }
+    let own = sealed.iter().chain(export_proofs).map(|(i, proof)| (base_psi_len + *i, proof));
+    for (scope, proof) in own.chain(opened_deps.iter().map(|(a, proof)| (*a, proof))) {
+        if !matches!(crate::module_image::ImageProof::relocate_constants(proof, |p| {
+            col.insert_position(p);
+            Some(p)
+        }), Some(Ok(_))) {
+            let _ = col.collect_tm_rc(scope, proof.term());
+        }
     }
     for e in events {
         let _ = collect_event_positions(&mut col, base_psi_len, e);

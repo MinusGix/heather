@@ -270,7 +270,7 @@ pub use decl_record::{CyclicElabOutcome, DeclRecord, DeclReplayProvider};
 pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, OnlyRefused, SliceReport};
 pub use module_image::{
     ModuleImageDecodeError, ModuleImageLimits, decode_decl_records, decode_scopes,
-    encode_decl_records, encode_scopes, image_format,
+    encode_decl_records, encode_replay_environment, encode_scopes, image_format,
 };
 #[doc(hidden)]
 pub use module_image::stack_checks as module_image_stack_checks;

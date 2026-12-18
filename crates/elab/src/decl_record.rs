@@ -100,6 +100,9 @@ pub struct CyclicElabOutcome {
     pub replayed_items: usize,
     /// Number of items elaborated from source.
     pub elaborated_items: usize,
+    /// A whole-group replay across a changed import must leave dynamic
+    /// lookup and local instance directives to the demand driver.
+    pub has_dynamic_items: bool,
 }
 
 pub use crate::module_pass::ProofPrefix;

@@ -176,16 +176,59 @@ edit took 15.73 s overall, including 13.42 s for imports and 0.59 s for
 CutSat. All 47 generators replayed again. `Site::array_wide_finish`
 took 3.81 s on the first edit and replayed on the second. Two
 `generate decidable_eq` calls still ran in `bytes_level_update` and
-`bytes_level_fill`, together costing 0.68 s. The rest of the import
-time warrants a separate look at validation and relocation.
+`bytes_level_fill`, together costing 0.68 s.
 
-The new bundle contains 39,946 full-body dependency positions. Many
-generators inspect the same compiler helpers. Sharing repeated slots
-across records could reduce disk and validation costs. The first
-implementation also duplicated whole surface declarations and took
-20.11 MB. The current format relies on the existing hashes for bodies
-and parameter metadata and separately checks specification flags and
-return views.
+### What was in those 13 seconds?
+
+Only 1.46 s landed in the declaration validation timer. The edit changed
+the transitive source keys of 158 groups. In a separate instrumented run,
+151 of them reused every item, but still parsed their files, rebuilt
+registries, captured declarations and published whole bundles. Across two
+edits, 157 of the 158 bundles were byte-identical, accounting for 171 MB
+written under both the exact and latest names.
+
+The [native loader](../../crates/cli/src/native.rs) now tries the usual
+exact key first. On a miss it can find an ordinary group by its own
+sources, import edges and lint settings plus an ordered digest of earlier
+registrations, scopes and aliases. The [projection](../../crates/elab/src/module_image.rs)
+keeps the headers of plain private functions and the bodies of public
+functions. Changing a private helper that a theorem uses still invalidates
+the theorem through its dependency hashes. Every candidate goes through
+the same dependency, opened-proof, registration and kernel checks as an
+exact hit. Failure rolls back to the declaration pass. Generators, tactics,
+local instance directives and other dynamic items stay on that pass when
+the exact key misses. Older images need a first edit to populate the index.
+
+The [bundle writer](../../crates/cache/src/decl_cache.rs) shares one file
+across keys where hard links are available. It also stores repeated slots
+once per bundle, distinguishing full and opaque reads of the same position.
+CutSat's 43,013 positions use 1,977 distinct slots, reducing the bundle
+from 14.36 to 11.66 MB. During recapture, sealed proofs with only constant
+references can use their previously validated offsets.
+
+These paired dev samples changed the same private literal after priming
+both caches, with the warm settings above and fresh answers. Both produced
+identical assembly and kernel-checked certificates. Times are diagnostic
+samples under variable machine load. The timers overlap.
+
+| Warm `cs_rd` export | `4a7e0c858` | With group reuse |
+|---|---:|---:|
+| Groups entering the declaration pass | 158 | 17 |
+| Declaration lookups | 10,053 | 1,885 |
+| Sealed proofs loaded | 1,085 | 2 |
+| Parsing | 1.25 s | 0.17 s |
+| Declaration validation | 1.28 s | 0.96 s |
+| Bundle storage | 1.17 s | 0.34 s |
+| All imports | 11.56 s | 6.47 s |
+| Whole request | 13.33 s | 7.96 s |
+
+With an older cache the first edit still took 12.61 s in imports.
+Another warm edit took 7.10 s. Returning to the original exact source
+took **5.12 s** in imports with zero groups entering the declaration pass.
+Both sides of the paired run decoded 325 bundles and 21,687 records.
+The next experiment should count how many of those records a small
+export actually needs, comparing a resident prefix against lazy loading
+in a fresh process. Speeding up validation alone cannot remove that cost.
 
 ### Direct shortening experiment
 

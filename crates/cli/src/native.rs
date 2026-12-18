@@ -668,6 +668,25 @@ fn check_cyclic_modules(
     let keys = decl_cache.as_ref()
         .filter(|_| loaded <= suffix.len())
         .map(|_| native_scc_keys(&cyclic.graph, &lint_profiles, &acyclic_order, &suffix));
+    // Exact, candidate and fresh loads of the same group must contribute
+    // the same bytes to the next key. Pre-index snapshots can contribute
+    // their stronger full source key until refreshed.
+    let extend = |env: &mut Option<heather_cache::sha256::Sha256>, digest: Option<[u8; 32]>, exact: [u8; 32]| {
+        if let Some(h) = env {
+            h.update(&[u8::from(digest.is_some())]);
+            h.update(&digest.unwrap_or(exact));
+        }
+    };
+    // On a transitive source miss, a second index can find a complete
+    // candidate for ordinary declarations. Cover the whole ordered
+    // prefix, even unrelated support modules. Exact hits need no new
+    // projection. A resident prefix has no per-group trace here.
+    let mut environment = keys.as_ref().filter(|_| loaded == 0).map(|_| {
+        let mut h = heather_cache::sha256::Sha256::new();
+        h.update(b"heather/native-environment/3\0");
+        h.update(&native_batch_key(&cyclic.graph, &lint_profiles, &acyclic_order));
+        h
+    });
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
     for (pos, &scc) in suffix.iter().enumerate().skip(loaded.saturating_sub(1)) {
         let _timing = crate::daemon::import_phase("scc", &cyclic.graph.modules[scc[0]].name);
@@ -685,24 +704,43 @@ fn check_cyclic_modules(
         if let (Some(dcache), Some(keys)) = (&decl_cache, &keys) {
             use heather_cache::decl_cache::{SccCacheKey, SccId, replay_exact_scc};
             let exact_key = keys[pos];
-            if let Some(bundle) = dcache.load_exact(exact_key, freshness) {
-                if replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok() {
-                    continue;
-                }
-            } else {
-                // Reuse existing whole-world images on upgrade. Files are
-                // published by atomic rename, so an alias costs no copy.
+            if let Some(bundle) = dcache.load_exact(exact_key, freshness)
+                && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+            {
+                extend(&mut environment, bundle.environment, exact_key.0);
+                continue;
+            }
+            let candidate = environment.as_ref().map(|env| {
+                let mut key = env.clone();
+                key.update(&[2]);
+                key.update(&native_batch_key(&cyclic.graph, &lint_profiles, scc));
+                SccCacheKey(key.finish())
+            });
+            // This key never authorizes a binding. The complete dependency
+            // map, sealed openings, event preflight and kernel gate are the
+            // same as on the exact path. A mismatch rolls the group back.
+            if let Some(key) = candidate
+                && let Some(bundle) = dcache.load_exact(key, freshness)
+                && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+            {
+                extend(&mut environment, bundle.environment, exact_key.0);
+                continue;
+            }
+            let scc_id = SccId::compute(&specs);
+            let prev_bundle = dcache.load_latest(scc_id, freshness);
+            // Consult pre-closure snapshots only on upgrade. Rehashing
+            // the full world once per miss is quadratic on an edit.
+            if prev_bundle.as_ref().is_none_or(|bundle| bundle.environment.is_none()) {
                 let upstream = psi_index.world_digest(&elab);
                 let old = SccCacheKey::compute(&specs, &upstream, false, false);
                 if let Some(bundle) = dcache.load_exact(old, freshness)
                     && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
                 {
+                    extend(&mut environment, bundle.environment, exact_key.0);
                     let _ = std::fs::hard_link(dcache.exact_path(old), dcache.exact_path(exact_key));
                     continue;
                 }
             }
-            let scc_id = SccId::compute(&specs);
-            let prev_bundle = dcache.load_latest(scc_id, freshness);
             let _elab = crate::daemon::import_phase("scc-elab", specs[0].0);
             let res = match &prev_bundle {
                 Some(prev) => {
@@ -714,7 +752,19 @@ fn check_cyclic_modules(
             match res {
                 Ok(outcome) => {
                     elab.take_omega_reports();
-                    let _ = dcache.save(exact_key, scc_id, &outcome, &elab, &mut psi_index);
+                    let digest = environment.as_ref().map(|_| heather_cache::sha256::sha256(
+                        &heather_elab::encode_replay_environment(&outcome.scopes, &outcome.reexport_aliases, &outcome.records),
+                    ));
+                    extend(&mut environment, digest, exact_key.0);
+                    // A tactic may return a literal with no reference to a
+                    // private definition it inspected. Keep these groups on
+                    // the declaration path too. Ignore comments and strings.
+                    let candidate = candidate.filter(|_| !outcome.has_dynamic_items && specs.iter().all(|(_, src, _)| {
+                        !src.contains("by") || heather_syntax::lexer::lex(src).is_ok_and(|tokens|
+                            !tokens.iter().any(|t| matches!(&t.kind, heather_syntax::lexer::TokKind::Ident(n) if n == "by")))
+                    }));
+                    let _ = dcache.save_with_candidate(exact_key, scc_id, &outcome, &elab, &mut psi_index,
+                        digest.map(|hash| (hash, candidate)));
                 }
                 Err((fail_pos, e)) => {
                     let m = &cyclic.graph.modules[scc[fail_pos]];
@@ -2335,6 +2385,44 @@ mod tests {
         assert!(cache.load_latest(id, ImageFreshness::Exact).is_none());
         write("right", "import left;\nfn next(n: Nat) → Nat { n }\n");
         assert!(run().err().unwrap().contains("program.hthr"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_replays_across_private_edits_but_rechecks_actual_readers() {
+        use heather_cache::decl_cache::{DeclRecordCache, SccId};
+        let dir = std::env::temp_dir().join(format!("heather-native-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, src: &str| std::fs::write(dir.join(format!("{name}.hthr")), src).unwrap();
+        write("left", "import right;\nfn one() → Nat { next(0) }\n");
+        write("program", "import left;\nfn result() → Nat { one() }\ntheorem ok(): result() = 1 { refl }\n");
+        let run = |spare: u32, body: &str| {
+            write("right", &format!("import left;\npriv fn spare() → Nat {{ {spare} }}\n\
+                priv fn step(n: Nat) → Nat {{ {body} }}\nfn next(n: Nat) → Nat {{ step(n) }}\n"));
+            let (cg, _) = loader::load_extra_then_cyclic(
+                &dir.join("program.hthr"), std::slice::from_ref(&dir), &[],
+            ).map_err(|e| e.msg).unwrap();
+            load_cyclic_modules(None, Some(&dir), ImageFreshness::Exact, Some(1),
+                Arc::new(heather_cache::Cache::in_process()), &cg, None, &mut Vec::new())
+        };
+        run(4, "Succ(n)").unwrap();
+        let cache = DeclRecordCache::new(&dir);
+        let id = SccId::compute(&[("program", "", LintProfile::Default)]);
+        assert!(cache.load_latest(id, ImageFreshness::Exact).is_some());
+        for entry in std::fs::read_dir(dir.join("decl-records")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name().to_string_lossy().starts_with("latest-") {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        // The full transitive key changed. Only the guarded candidate can
+        // serve this program without a new capture and latest publication.
+        run(5, "Succ(n)").unwrap();
+        assert!(cache.load_latest(id, ImageFreshness::Exact).is_none());
+        // Same names, scopes and signatures again, but the private helper
+        // under the theorem's dependency has changed its result.
+        assert!(run(5, "n").err().unwrap().contains("program.hthr"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

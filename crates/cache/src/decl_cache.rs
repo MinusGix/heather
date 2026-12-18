@@ -45,6 +45,7 @@ use crate::sha256::{Sha256, hex, sha256};
 
 const MAGIC: &[u8; 8] = b"HTHSCC\0\x03";
 const WITH_IMPORT_WARNINGS: &[u8; 8] = b"HTHSCC\0\x04";
+const WITH_ENVIRONMENT: &[u8; 8] = b"HTHSCC\0\x06";
 const WITH_PROOF_INDEX: &[u8; 8] = b"HTHSCC\0\x05";
 const MAX_PROOF_INDEX: usize = 16 << 20;
 const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x02";
@@ -357,6 +358,9 @@ pub struct LoadedSccBundle {
     pub reexport_aliases: Vec<(String, String, String)>,
     pub records: Vec<DeclRecord>,
     pub dep_slots: Vec<Vec<DepSlot>>,
+    /// This group's contribution to the native replay key, covered by
+    /// the same checksum as its declarations. Absent on legacy bundles.
+    pub environment: Option<Hash>,
     // Unused-import diagnostics are emitted after all captured records.
     // Their spans belong to the whole file and must never move with an item.
     import_warnings: Vec<Vec<Warning>>,
@@ -513,6 +517,21 @@ impl DeclRecordCache {
         elab: &Elaborator,
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
+        self.save_with_candidate(exact_key, scc_id, outcome, elab, psi_index, None)
+    }
+
+    /// Optionally index the same complete snapshot under a guarded
+    /// candidate key. Dynamic items need the ordinary declaration pass
+    /// whenever the transitive source key misses.
+    pub fn save_with_candidate(
+        &self,
+        exact_key: SccCacheKey,
+        scc_id: SccId,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+        native: Option<(Hash, Option<SccCacheKey>)>,
+    ) -> std::io::Result<()> {
         let _store = stats::guard(Timer::DeclStore);
         psi_index.sync(elab);
         let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
@@ -527,16 +546,18 @@ impl DeclRecordCache {
             &outcome.warnings,
             &outcome.records,
             &dep_slots,
-            None, self.limits,
+            native.map(|(hash, _)| BundleIndex::Environment(hash)), self.limits,
         ) {
             Some(b) => b,
             None => return Ok(()),
         };
 
         std::fs::create_dir_all(&self.dir)?;
-        write_atomic(&self.exact_path(exact_key), &bytes)?;
-        write_atomic(&self.latest_path(scc_id), &bytes)?;
-        Ok(())
+        let mut paths = vec![self.exact_path(exact_key), self.latest_path(scc_id)];
+        if !outcome.has_dynamic_items && let Some((_, Some(key))) = native {
+            paths.push(self.exact_path(key));
+        }
+        publish_bundle(&paths, &bytes)
     }
 
     /// Save an exact [`CyclicElabOutcome`] under `exact_key` only (used by lazy
@@ -581,7 +602,7 @@ impl DeclRecordCache {
             &outcome.warnings,
             &outcome.records,
             dep_slots,
-            proof_index, self.limits,
+            proof_index.map(BundleIndex::Proof), self.limits,
         ) else {
             return Ok(None);
         };
@@ -1301,6 +1322,31 @@ fn compute_dep_slots(
     Some(dep_slots)
 }
 
+// Publish one immutable inode under multiple keys. Link only from
+// our private temporary file: a concurrent writer can replace a public
+// name between any two operations. Each name changes atomically.
+fn publish_bundle(paths: &[PathBuf], bytes: &[u8]) -> std::io::Result<()> {
+    let n = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let tmp = paths[0].with_extension(format!("bundle.tmp.{}.{}", std::process::id(), n));
+    let alias = tmp.with_extension(format!("{n}.link"));
+    let result = (|| {
+        std::fs::write(&tmp, bytes)?;
+        for path in paths {
+            if std::fs::hard_link(&tmp, &alias).is_ok() {
+                std::fs::rename(&alias, path)?;
+            } else {
+                write_atomic(path, bytes)?;
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(alias);
+    }
+    let _ = std::fs::remove_file(tmp);
+    result
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let n = TEMP_ID.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("hscc.tmp.{}.{}", std::process::id(), n));
@@ -1312,6 +1358,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+enum BundleIndex {
+    Proof(Hash),
+    Environment(Hash),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn encode_bundle(
     semantics: SemanticsIdentity,
@@ -1320,15 +1371,19 @@ fn encode_bundle(
     warnings: &[Vec<Warning>],
     records: &[DeclRecord],
     dep_slots: &[Vec<DepSlot>],
-    proof_index: Option<Hash>,
+    index: Option<BundleIndex>,
     limits: ModuleImageLimits,
 ) -> Option<Vec<u8>> {
     let scopes_bytes = encode_scopes(scopes);
 
     let mut out = Vec::with_capacity(scopes_bytes.len() + 256);
     let imports = warnings.iter().flatten().any(|w| w.lint == Lint::UnusedImport);
-    if let Some(hash) = proof_index {
-        out.extend_from_slice(WITH_PROOF_INDEX);
+    if let Some(index) = index {
+        let (magic, hash) = match index {
+            BundleIndex::Proof(hash) => (WITH_PROOF_INDEX, hash),
+            BundleIndex::Environment(hash) => (WITH_ENVIRONMENT, hash),
+        };
+        out.extend_from_slice(magic);
         out.extend_from_slice(&hash);
         out.push(u8::from(imports));
     } else {
@@ -1497,13 +1552,13 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
     }
     let mut r = Reader(&bytes[..body_len]);
     let magic = r.take(MAGIC.len())?;
-    let (proof_index, imports) = match magic {
-        m if m == WITH_PROOF_INDEX => {
+    let (proof_index, environment, imports) = match magic {
+        m if m == WITH_PROOF_INDEX || m == WITH_ENVIRONMENT => {
             let hash = r.take(32)?.try_into().ok()?;
             let imports = match r.take(1)?[0] { 0 => false, 1 => true, _ => return None };
-            (Some(hash), imports)
+            if m == WITH_PROOF_INDEX { (Some(hash), None, imports) } else { (None, Some(hash), imports) }
         }
-        m if m == MAGIC || m == WITH_IMPORT_WARNINGS => (None, m == WITH_IMPORT_WARNINGS),
+        m if m == MAGIC || m == WITH_IMPORT_WARNINGS => (None, None, m == WITH_IMPORT_WARNINGS),
         _ => return None,
     };
     let sem_bytes: [u8; 32] = r.take(32)?.try_into().ok()?;
@@ -1540,6 +1595,7 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
         records,
         dep_slots,
         import_warnings,
+        environment,
         proof_index,
     })
 }
