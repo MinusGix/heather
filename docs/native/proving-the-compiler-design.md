@@ -226,6 +226,17 @@ the invariant at the next row. The proof accounts for the optional
 at every planned suffix and handles [entry copies, result reloads and
 specialized fills](../../lib/native/bytes_level/bytes_level_retry_fill.hthr).
 
+[`Program::retry_of_consumption`](../../lib/native/bytes_level/bytes_level_retry_consume.hthr)
+states the obligation on the planner's body places directly. The
+[row count](../../lib/native/bytes_level/bytes_level_retry_count.hthr)
+determines which row to use. If its body does not start with `Short`,
+[`Program::decode_row`](../../lib/native/bytes_level/bytes_level_retry_decode.hthr)
+recovers the exact label list and the common body prefix, and proves
+both following rows stop the move scan. A body must consume that prefix
+and preserve the caller's invariant on the near walk. A routine with
+stack arguments can leave matching result reloads before the boundary.
+The theorem handles the reloads and restores the next row's alignment.
+
 The local proofs separate three questions.
 
 - **What can the emitter read?** [Frame moves](../../lib/native/bytes_level/bytes_level_retry_moves.hthr)
@@ -235,9 +246,17 @@ The local proofs separate three questions.
   covers ordinary and fused instructions, prefetch, indexed updates and
   allocation for unchanged placement. `Program::retry_leaf` discharges
   the stop-label condition for both guard policies.
+  [Instruction groups](../../lib/native/bytes_level/bytes_level_retry_groups.hthr)
+  consume one place per source instruction, including those skipped by
+  fusion, given a matching prefix length and a bound on each scan. A
+  final `Into` bounds all the scans for arbitrary following rows.
 - **Which jumps change?** [Label ownership](../../lib/native/bytes_level/bytes_level_retry_labels.hthr)
   connects a label occurrence after a routine entry to the short labels
   in its row. Reserved targets, including the guard stop, stay near.
+  [`Program::branch_picks`](../../lib/native/bytes_level/bytes_level_retry_owners.hthr)
+  derives the two choices read from the retry row for an ordinary
+  branch. This uses the branch's inclusion in the near program and
+  proofs that the prefix and both arms stay in the current routine.
 - **Which path does the emitter take?** [Branch proofs](../../lib/native/bytes_level/bytes_level_retry_cmov.hthr)
   handle conditional moves and both instruction walks of a shared exit
   for the same placement. Only the ordinary case needs the two arm proofs.
@@ -245,15 +264,23 @@ The local proofs separate three questions.
   compose plain loops and the pass of a rotated loop.
   [`retry_again_leave`](../../lib/native/bytes_level/bytes_level_retry_pass.hthr)
   threads different tails through a test, a back edge and an exit.
+  [Gated recognition](../../lib/native/bytes_level/bytes_level_retry_gate.hthr)
+  depends only on the first three places. `emit_planned_cmov` derives
+  emission directly from successful conditional-move planning for
+  any suffix. [Loop decoding](../../lib/native/bytes_level/bytes_level_retry_rotation.hthr)
+  recovers both register lists and keeps the rotation and threading
+  markers distinct across suffix changes.
 
-**Open part of step 2.** Derive `LocalEmissions` for every successful
-plan. Show that body placement consumption reaches the intended row
-boundary, that changing later rows preserves recognition and grouping
-decisions, and that each emitted target has the required occurrence in
-its routine. These are still hypotheses of the relevant composition
-lemmas. The [local tests](../../lib/_tests/native/bytes_level/bytes_level_retry_tests.hthr)
-instantiate the theorem for a routine with two selected labels and
-exercise different suffixes for conditional moves and a loop pass.
+**Open part of step 2.** Derive `RowEmissions` for every successful
+plan. This includes excluding a leading `Short` in the body, deriving
+group lengths and scan bounds from planning, and proving the entire
+rotated or threaded loop decision is stable. The ownership argument
+still needs general arm proofs for nonempty leaves, calls, shared exits
+and loops, and inclusion of their emitted targets in the near walk.
+The [local tests](../../lib/_tests/native/bytes_level/bytes_level_retry_tests.hthr)
+prove the second lowering for an empty row followed by a branch with
+two selected labels and exercise a fused load and comparison with
+arbitrary following placements.
 
 The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
 cover the four boundary values, a shared target, and an example deriving

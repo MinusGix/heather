@@ -44,10 +44,13 @@ show that shortening all selected jumps preserves every layout check.
 [`Program::retry_of_local`](../lib/native/bytes_level/bytes_level_retry_local.hthr)
 proves the second lowering produces exactly that program given local
 proofs for each framed body. It derives frame requests and handles entry
-copies, result reloads, fills and empty rows. Local lemmas cover leaves,
-calls, branches and loop paths. The remaining work is to prove placement
-consumption, stable recognition across different suffixes and label
-ownership for every planned body.
+copies, result reloads, fills and empty rows.
+[`Program::retry_of_consumption`](../lib/native/bytes_level/bytes_level_retry_consume.hthr)
+reduces those proofs to consuming the planner's own body places.
+Local proofs cover three-place branch recognition, bounded fusion,
+loop markers and ordinary branch ownership. Deriving the scan bounds,
+full loop decisions and ownership invariants for every planned body
+remains open.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐

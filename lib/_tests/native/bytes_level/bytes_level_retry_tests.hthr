@@ -9,6 +9,11 @@ import bytes_level_retry;
 import bytes_level_retry_branch;
 import bytes_level_retry_call;
 import bytes_level_retry_cmov;
+import bytes_level_retry_consume;
+import bytes_level_retry_decode;
+import bytes_level_retry_groups;
+import bytes_level_retry_owners;
+import bytes_level_retry_rotation;
 import bytes_level_retry_labels;
 import bytes_level_retry_local;
 import bytes_level_retry_loop;
@@ -19,6 +24,7 @@ import bytes_level_views;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_calls;
+import function_ir_lower_structured;
 import x86_64;
 import x86_64_asm;
 import x86_64_shorten;
@@ -118,3 +124,105 @@ theorem guard_retry(p: Program, guarded: p.guards() = True, near, prog: Prog, ne
         prog.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)).guarded(need, p.routines.len() + 1) {
     shorten_guard(λ t => near.short_pick(p.routines.len(), p.floor(), t), prog, need, p.routines.len() + 1, p.guard_stop_near(near, guarded))
 }
+
+// The empty first body leaves a zero-save delimiter in the retry.
+// The second body sees exactly the same three places on both walks.
+fn identity_row() → Routine { Routine([word_id(0)], Leaf([]), [word_id(0)]) }
+fn two_rows() → Program { Program([identity_row(), worker()]) }
+fn two_parts() → List<RoutinePlan> { Cons(RoutinePlan([], []), worker_plan()) }
+fn first_code() → Prog { Program([identity_row()]).lower_planned().unwrap_or(Start) }
+fn two_near() → Prog { two_rows().lower_planned().unwrap_or(Start) }
+fn two_picks(t: Nat) → Bool { two_near().short_pick(2, 2, t) }
+fn two_pairs() → List<Pair<Nat, Nat>> { [Pair(4, 1), Pair(3, 1)] }
+theorem two_targets(): short_pairs(two_near(), 2, 2) = two_pairs() { refl }
+
+fn TwoStarts(k: Nat, rs: List<Routine>, prog: Prog, names: Nat) → Type {
+    match k {
+        Zero => (rs = [identity_row(), worker()]) ∧ (prog = Start) ∧ (names = 2),
+        Succ(Zero) => (rs = [worker()]) ∧ (prog = first_code()) ∧ (names = 2),
+        Succ(Succ(_)) => rs = [],
+    }
+}
+
+fn RowCheck(k: Nat, r: Routine, rest: List<Routine>, prog: Prog, names: Nat, row: RoutinePlan) → Type {
+    let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+    let more = two_parts().drop(k + 1);
+    let check = r.emits_row(two_picks, 2, CallGuards::none(), k, prog, names, r.asked(row.header), placement_saves(row.header),
+        row, shorts_of(two_pairs(), k), placed_parts(more, [], k + 1), following(row, more, two_pairs(), k),
+        λ done => TwoStarts(k + 1, rest, done.prog, done.names));
+    (shorts_head(row.body) = []) ∧ r.scope().All(λ used => input.All(check(used)))
+}
+
+theorem identity_step(): RowCheck(0, identity_row(), [worker()], Start, 2, RoutinePlan([], [])) {
+    ⟨refl, Exists([Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)], ⟨refl, ⟨⟨refl, refl⟩, ⟨refl, ⟨refl, refl⟩⟩⟩⟩)⟩
+}
+theorem second_step(): RowCheck(1, worker(), [], first_code(), 2, RoutinePlan([], [Folded, Into(Rax), Into(Rax)])) {
+    ⟨refl, Exists([], ⟨refl, ⟨⟨refl, refl⟩, refl⟩⟩)⟩
+}
+
+theorem check_rows(k: Nat, r: Routine, rest: List<Routine>, prog: Prog, names: Nat, row: RoutinePlan):
+    TwoStarts(k, Cons(r, rest), prog, names) → two_parts().drop(k) = Cons(row, two_parts().drop(k + 1)) →
+    RowCheck(k, r, rest, prog, names, row) {
+    match k {
+        Zero => λ here part => {
+            let ⟨head, tail⟩ = List::cons_inj(r, identity_row(), rest, [worker()], here.left);
+            let planned = List::cons_inj(RoutinePlan([], []), row, worker_plan(), worker_plan(), part).left;
+            rewrite(head, tail, here.right.left, here.right.right, sym(planned), identity_step())
+        },
+        Succ(i) => match i {
+            Zero => λ here part => {
+                let ⟨head, tail⟩ = List::cons_inj(r, worker(), rest, [], here.left);
+                let planned = List::cons_inj(RoutinePlan([], [Folded, Into(Rax), Into(Rax)]), row, [], [], part).left;
+                rewrite(head, tail, here.right.left, here.right.right, sym(planned), second_step())
+            },
+            Succ(_) => λ bad _ => absurd(bad),
+        },
+    }
+}
+
+theorem two_emissions(): RowEmissions(two_picks, 2, two_rows().retry_policy(False), two_parts(), two_pairs(), TwoStarts) {
+    λ k r rest prog names here row part used scope file opened => {
+        let h = check_rows(k, r, rest, prog, names, row, here, part);
+        let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+        let more = two_parts().drop(k + 1);
+        let check = r.emits_row(two_picks, 2, CallGuards::none(), k, prog, names, r.asked(row.header), placement_saves(row.header),
+            row, shorts_of(two_pairs(), k), placed_parts(more, [], k + 1), following(row, more, two_pairs(), k),
+            λ done => TwoStarts(k + 1, rest, done.prog, done.names));
+        let held = r.scope().all_some(λ us => input.All(check(us)), used, scope, h.right);
+        ⟨h.left, input.all_some(check(used), file, opened, held)⟩
+    }
+}
+
+theorem two_retry(): two_rows().lower(placed_parts(two_parts(), two_pairs(), 0)) = Some(two_near().shorten(two_picks)) {
+    two_rows().retry_of_consumption(two_parts(), two_near(), refl, refl, TwoStarts, ⟨refl, ⟨refl, refl⟩⟩, two_emissions())
+}
+
+// Frame moves and the arm emitters preserve the current routine even
+// when the near branch has an exit on one side.
+theorem exit_arm_owner(condition, status, routines, saves, slots, bound, spare: Nat, g: CallGuards):
+    Branch(condition, Exit(status), Leaf([])).RowBody(routines, g, saves, slots, bound, spare) {
+    branch_body_rows(Exit(status), Leaf([]), condition, routines, g, saves, slots, bound, spare,
+        exit_rows(routines, g, saves, slots, bound, spare, status), empty_rows(routines, g, saves, slots, bound, spare), Inl(refl), Inl(refl))
+}
+
+// The destination stops the scan even if the next row starts with Into.
+theorem group_boundary(pick: Nat → Bool, prog: Prog, file: File, names: Nat, ps, qs: List<Place>, out: Emitted,
+    ok: emit_instrs(0, prog, file, [Load(8, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))],
+        Cons(Folded, Cons(Into(Rax), ps)), names) = Some(out)):
+    (out.placement = ps) ∧
+    (emit_instrs(0, prog.shorten(pick), file, [Load(8, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))],
+        Cons(Folded, Cons(Into(Rax), qs)), names) = Some(out.retried(pick, qs))) {
+    emit_instrs_consumes(pick, 0, prog, file, [Load(8, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))], [Folded, Into(Rax)],
+        ps, qs, names, refl, fusion_bounds_into([Folded], Rax, ps), fusion_bounds_into([Folded], Rax, qs), out, ok)
+}
+
+theorem loop_boundary(ps: List<Place>):
+    loop_gate([word_id(0)], [word_id(1)], Cons(Into(Rdi), Cons(Into(Rax), Cons(Folded, ps))),
+        leaf_marked, λ _ _ tail => Some(tail)) = Some(ps) {
+    decode_loop_gate([word_id(0)], [word_id(1)], [Rdi], [Rax], Cons(Folded, ps), leaf_marked, λ _ _ tail => Some(tail), refl, refl)
+}
+
+theorem group_emits(ps: List<Place>):
+    emit_instrs(0, Start, File::empty().write(Rdi, Some(Held(0, Word))).write(Rsi, Some(Held(1, Word))),
+        [Load(8, 2, 0), Compute(UnsignedLessThan(64, 3, 2, 1))], Cons(Folded, Cons(Into(Rax), ps)), 2)
+        .map(λ out => out.placement) = Some(ps) { refl }
