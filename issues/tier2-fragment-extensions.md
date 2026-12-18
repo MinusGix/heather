@@ -4,7 +4,7 @@ status: open
 labels: [inductives,elaboration]
 area: language
 created: 2026-10-20
-updated: 2026-10-21
+updated: 2026-12-18
 ---
 
 `docs/inductives/inductive-tier2-w-lowering.md` §1 lowers a fragment and refuses the
@@ -63,3 +63,4 @@ declined with its reason.
   falling in proportion; `scripts/perf ab` numbers are on the PR. Counts
   move by design here (the terms are smaller); verdicts do not.
 - 2026-11-05: gardener: cites a file it shares with [[kernel-coinductive-types]] (`docs/itrees/itree-core-round.md`).
+- 2026-12-18: A display case on the same lowering, filed separately: [[tier2-fold-goal-prints-w-encoding]] (an unsolved goal over a fold of a tier-2 tree prints the `W` eliminator).

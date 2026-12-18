@@ -566,6 +566,25 @@ nondeterministic by design, three facts carry such a statement down:
 - **Determinism, as now**, at Heather's level, so that the run that exists
   is the run that happens up to what the rule leaves open.
 
+Heather already has most of the vocabulary. `lib/std/itree/` has trees over
+a container of events (`Events { Cmd, Resp: Cmd → Type }`; `ITree` with
+`Ret`, `Tau`, `Vis(c, k)`, `Cut`), handlers (`ITree::interp`), and
+simulation along a map of calls under a contract (`TraceMap`,
+`Contract { valid, owes }`, `ITree::Sim`, `Program::Simulates`), where
+`valid` says which answers the environment may give. `Prog α` is such a
+tree over `(Req, Req.Ans)` that returns either an exit or a value, with no
+`Tau` and no `Cut`; a profile, and one thread's view of memory, are
+contracts. `Tac` (`lib/std/tactic/tactic.hthr`) is the same inductive
+again.
+
+Checked on 2026-12-18 with a scratch file, against a debug build at
+`fc19428`: `Prog` with its dependent answer type declares as written;
+`bind`, a reading that asks for every admitted answer (`wp`), one that
+asks for some (`Reaches`), and the embedding into `ITree` all elaborate
+and pass the kernel; a `wp` statement about a two-request program is one
+line, and its false variant is refused. The refusal is unreadable, which
+is `issues/tier2-fold-goal-prints-w-encoding.md`.
+
 The proposal is to put one small definition in the middle and state
 everything against it:
 
@@ -586,6 +605,22 @@ everything against it:
   hardware observation are both compared with the flat reading (§6), so
   pointing the comparison at another model is another map, not another
   proof architecture.
+- **Two readings, one recursion.** "Every admitted answer ends in `Q`, and
+  no leaf is an exit" is what a rule and a compiled program need, and it
+  carries simulation and definedness in one formula. "Some admitted answers
+  end in `Q`" is what an observation or another model's step needs. A trace
+  from the Lean interpreter is checked by following the tree.
+
+The universal reading is also the shape a top-level theorem should take on
+a model that is nondeterministic by design (Rattle's `Correct` has it:
+every run stays defined, ends, and satisfies the postcondition; the
+omnisemantics of Charguéraud, Chlipala, Erbsen and Gruetter is the general
+account). Heather's `Runs` proofs need not change: an existential run at
+Heather's level, with the determinism Heather already proves, gives the
+universal statement there, and the per-form lemmas carry it down. That
+bridge is one theorem, stated over any bottom model that supplies the
+per-form lemmas, so it is instantiated at the Primary model and, as a
+check, at Sequent's.
 
 ### 10.3 Floats
 
