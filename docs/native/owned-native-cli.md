@@ -164,8 +164,12 @@ For an unguarded `--asm` entry the compiler proposes a stack table
 `<p>_entry_rooms` in bytes. Each `<p>_paid_<i>` checks the corresponding
 routine against its emitted instructions. Its bound pays for the local
 frame and the largest outgoing call, including saved state and outgoing
-stack arguments. Those checks reuse the lowering's existing emission
-proofs. Both the public symbol and the source theorem use this table.
+stack arguments. [`placed_step_emitted`](../../lib/native/bytes_level/bytes_level_placed_staged.hthr)
+uses the emission proof for that routine directly. Each suffix equation
+states that `paid_emit` returns the exact final emission. From one chain
+of these equations, `paid_emit_sound` derives both the ordinary lowering's
+emission equation and the public entry's `PlacedFor` guarantee. Both the
+public symbol and the source theorem use this table.
 
 For a direct `--asm` symbol the certificate also states three theorems.
 `<p>_sysv_signature` derives the narrow argument positions and widths from
@@ -438,6 +442,25 @@ The number of statements grows with the program. A single routine's
 placement, replay, scope check and slot cap can each still require a
 whole-routine walk. A routine whose replay alone exceeds the kernel
 budget would need finer staging.
+
+For programs with more than four routines, the conservative stack
+calculation uses [`room_rows`](../../lib/native/bytes_level/bytes_level_placed_staged.hthr).
+The kernel checks blocks of up to 16 routines against their bodies. Each
+row gives the maximum frame and the unguarded calls in order, including
+each call's outgoing stack cost. A guarded call checks its budget at
+runtime. The theorem `rooms_by_rows` proves the summary produces the same
+round as the original routines for **any** incoming table. The certificate
+therefore checks the bodies once and reuses the summaries through the
+fixed-point check. The unguarded public entry still uses its separate
+table of selected frames.
+
+The same large-program path checks the exact program bytes and their
+natural-number spelling together. At each label checkpoint,
+[`byte_prefix_step`](../../lib/native/bytes_level/bytes_level_staged.hthr)
+extends the assembled prefix by one window and checks that each proposed
+number survives conversion to a byte and back. For example, spelling
+`72` as `328` gives the same low eight bits but fails this second check.
+The final byte theorem also accounts for the start code.
 
 **The specification (`lib/lang/ownership/owned_spec.hthr`,
 `spec_world.hthr`).** Built once for every program, so the certificate only

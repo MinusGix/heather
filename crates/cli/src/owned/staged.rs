@@ -158,17 +158,21 @@ fn sim_reach_round(callees: &[Vec<u64>], set: &[u64]) -> Vec<u64> {
     acc
 }
 
+// One row for each unguarded call in Body::callees order, including
+// duplicates. The summary theorem checks the order and the actual call
+// arities against the body, even if two callees would cost the same.
+fn room_calls<'a>(routines: &'a [RoutineLit], callees: &'a [u64], guards: &'a [u64]) -> impl Iterator<Item = (u64, u64)> + 'a {
+    callees.iter().copied().filter(|g| !guards.contains(g)).map(|g| {
+        let arity = routines.get(g as usize).map_or(0, |r| r.arity);
+        let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
+        (g, 24 + 8 * extra)
+    })
+}
+
 fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>], guards: &[Vec<u64>], prev: &[u64]) -> Vec<u64> {
     (0..frames.len()).map(|f| {
-        let stop = callees[f].iter()
-            .filter(|g| !guards[f].contains(g))
-            .map(|&g| {
-                // Match Body::stop_room and call_extra. Valid calls pass
-                // exactly the callee's parameter count, including repeats.
-                let arity = routines.get(g as usize).map_or(0, |r| r.arity);
-                let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
-                prev.get(g as usize).copied().unwrap_or(0).saturating_add(24 + 8 * extra)
-            })
+        let stop = room_calls(routines, &callees[f], &guards[f])
+            .map(|(g, outgoing)| prev.get(g as usize).copied().unwrap_or(0).saturating_add(outgoing))
             .max().unwrap_or(0);
         frames[f].saturating_add(stop)
     }).collect()
@@ -1227,25 +1231,38 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
         t.push_str(&format!("theorem {p}_emits_{k}(): {emit} = Some({out}) {{ {proof} }}\n"));
     }
     let last = at(emitted);
-    let final_out = format!("Some(Emitted({last}, File::empty(), {}, {}))", rests[n], names_before(n));
+    let done = format!("Emitted({last}, File::empty(), {}, {})", rests[n], names_before(n));
+    let table = format!("{p}_entry_rooms");
+    let paid = format!("paid_emit_sound({table}, {n}, {p}_rs_0(), {done}, Start, 0, {p}_ps(), {n}, {p}_paid_0())");
+    if let Some(rooms) = public {
+        if rooms.len() != n || s.cyclic.is_some() { return Err(bad("placed room table")); }
+        t.push_str(&format!("fn {table}(k: Nat) → Nat {{ room_table([{}])(k) }}\n", join(rooms)));
+    }
+    // An unguarded public entry checks emission and the selected frames
+    // together. Each suffix is an equation, so determining the statement's
+    // type never asks the elaborator to execute the remaining emissions.
     for k in (0..=n).rev() {
-        let (call, lemma) = match &s.cyclic {
-            None => (format!("emit_routines({}, {p}_rs_{k}(), {k}, {n}, {}, {})", at(if k == 0 { 0 } else { ends[k - 1] }), rests[k], names_before(k)),
-                "emit_routines_cons_of".to_string()),
-            Some(_) => (format!("emit_routines_guarded({}, {p}_rs_{k}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {})",
-                at(if k == 0 { 0 } else { ends[k - 1] }), n + 1, rests[k], names_before(k)), "emit_routines_guarded_cons_of".to_string()),
+        let before = at(if k == 0 { 0 } else { ends[k - 1] });
+        let ps = &rests[k];
+        let names = names_before(k);
+        let next = k + 1;
+        let (name, call) = match (&s.cyclic, public) {
+            (_, Some(_)) => ("paid", format!("paid_emit({table}, {n}, {p}_rs_{k}(), {before}, {k}, {ps}, {names})")),
+            (None, _) => ("emitted", format!("emit_routines({before}, {p}_rs_{k}(), {k}, {n}, {ps}, {names})")),
+            (Some(_), _) => ("emitted", format!("emit_routines_guarded({before}, {p}_rs_{k}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {ps}, {names})", n + 1)),
         };
         let proof = if k == n { "refl".to_string() } else {
-            let before = at(if k == 0 { 0 } else { ends[k - 1] });
-            let mid = format!("Emitted({}, File::empty(), {}, {})", at(ends[k]), rests[k + 1], names_before(k + 1));
-            match &s.cyclic {
-                None => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
-                    k + 1, rests[k], names_before(k), k + 1),
-                Some(_) => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
-                    k + 1, n + 1, rests[k], names_before(k), k + 1),
+            let mid = format!("Emitted({}, File::empty(), {}, {})", at(ends[k]), rests[next], names_before(next));
+            match (&s.cyclic, public) {
+                (_, Some(_)) => format!("placed_step_emitted({table}, {n}, {p}_r{k}(), {p}_rs_{next}(), {before}, {k}, {ps}, {names}, {mid}, {done}, {p}_emits_{k}(), refl, {p}_paid_{next}())"),
+                (None, _) => format!("emit_routines_cons_of({before}, {p}_r{k}(), {p}_rs_{next}(), {k}, {n}, {ps}, {names}, {mid}, {p}_emits_{k}(), Some({done}), {p}_emitted_{next}())"),
+                (Some(_), _) => format!("emit_routines_guarded_cons_of({before}, {p}_r{k}(), {p}_rs_{next}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {ps}, {names}, {mid}, {p}_emits_{k}(), Some({done}), {p}_emitted_{next}())", n + 1),
             }
         };
-        t.push_str(&format!("theorem {p}_emitted_{k}(): {call} = {final_out} {{ {proof} }}\n"));
+        t.push_str(&format!("theorem {p}_{name}_{k}(): {call} = Some({done}) {{ {proof} }}\n"));
+    }
+    if public.is_some() {
+        t.push_str(&format!("theorem {p}_emitted_0(): emit_routines(Start, {p}_rs_0(), 0, {n}, {p}_ps(), {n}) = Some({done}) {{ {paid}.left }}\n"));
     }
 
     // Validity, a routine at a time.
@@ -1362,9 +1379,21 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
             t.push_str(&format!("theorem {p}_noalloc_{k}(): routines_allocate({p}_rs_{k}()) = False {{ routines_allocate_cons_false({p}_r{k}(), {p}_rs_{}(), refl, {p}_noalloc_{}()) }}\n", k + 1, k + 1));
         }
 
-        // Stack room rounds, staged per round and per routine up to fixed point.
-        // Chain each round's list tails (`{p}_rm_{j}_{k}`) so `rooms_round_cons`
-        // theorems stay O(1) each instead of repeating O(N) suffix literals.
+        // Check frames and the unguarded call sites once, independently
+        // of the evolving budgets. Keep blocks small so the kernel never
+        // has to normalize the whole call graph in one conversion.
+        const ROOM_BLOCK: usize = 16;
+        let blocks = (0..n).step_by(ROOM_BLOCK).map(|k| (k, (k + ROOM_BLOCK).min(n)));
+        for (k, end) in blocks.clone() {
+            let rows = (k..end).map(|f| {
+                let calls = room_calls(&s.routines, &s.callees[f], &guards_vec[f])
+                    .map(|(g, outgoing)| format!("RoomCall({g}, {outgoing})")).collect::<Vec<_>>().join(", ");
+                format!("RoomRow({}, [{calls}])", s.frames[f])
+            }).collect::<Vec<_>>().join(", ");
+            t.push_str(&format!("fn {p}_rows_{k}() → List<RoomRow> {{ [{rows}] }}
+theorem {p}_rows_{k}_is(): room_rows({p}_rs_{k}(), {k}, {p}_guards()) = {p}_rows_{k}() ++ room_rows({p}_rs_{end}(), {end}, {p}_guards()) {{ refl }}
+"));
+        }
         let mut rounds: Vec<Vec<u64>> = vec![Vec::new()];
         for _ in 0..=n {
             let next = sim_rooms_round(&s.routines, &s.frames, &s.callees, &guards_vec, rounds.last().unwrap());
@@ -1375,25 +1404,29 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         t.push_str(&format!("fn {p}_rm_0() → List<Nat> {{ [] }}\n"));
         for (j, r) in rounds.iter().enumerate().skip(1) {
             t.push_str(&format!("fn {p}_rm_{j}_{n}() → List<Nat> {{ Nil }}\n"));
-            for k in (0..n).rev() {
-                t.push_str(&format!("fn {p}_rm_{j}_{k}() → List<Nat> {{ Cons({}, {p}_rm_{j}_{}()) }}\n", r[k], k + 1));
+            for (k, end) in blocks.clone().rev() {
+                let values = join(&r[k..end]);
+                t.push_str(&format!("fn {p}_rm_{j}_{k}() → List<Nat> {{ [{values}] ++ {p}_rm_{j}_{end}() }}\n"));
             }
             t.push_str(&format!("fn {p}_rm_{j}() → List<Nat> {{ {p}_rm_{j}_0() }}\n"));
         }
-        let emit_round = |t: &mut String, tag: &str, prev_fn: &str, next: &[u64], next_round: usize| {
+        let emit_round = |t: &mut String, tag: &str, prev_fn: &str, next_round: usize| {
             t.push_str(&format!("theorem {p}_rr_{tag}_{n}(): rooms_round({p}_rs_{n}(), {n}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{n}() {{ refl }}\n"));
-            for k in (0..n).rev() {
-                t.push_str(&format!("theorem {p}_rr_{tag}_{k}(): rooms_round({p}_rs_{k}(), {k}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{k}() {{\n    rooms_round_cons({p}_r{k}(), {p}_rs_{}(), {k}, {p}_guards(), room_table({prev_fn}), {}, {p}_rm_{next_round}_{}(), refl, {p}_rr_{tag}_{}())\n}}\n",
-                    k + 1, next[k], k + 1, k + 1));
+            for (k, end) in blocks.clone().rev() {
+                t.push_str(&format!("theorem {p}_rr_{tag}_{k}(): rooms_round({p}_rs_{k}(), {k}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{k}() {{
+    rooms_round_block({p}_rs_{k}(), {p}_rs_{end}(), {k}, {end}, {p}_guards(), room_table({prev_fn}),
+        {p}_rows_{k}(), {p}_rm_{next_round}_{k}(), {p}_rm_{next_round}_{end}(), {p}_rows_{k}_is(), refl, {p}_rr_{tag}_{end}())
+}}
+"));
             }
         };
         t.push_str(&format!("theorem {p}_rms_0(): rooms_rounds({p}_rs_0(), {p}_guards(), 0) = {p}_rm_0() {{ refl }}\n"));
         for j in 0..m {
-            emit_round(&mut t, &j.to_string(), &format!("{p}_rm_{j}()"), &rounds[j + 1], j + 1);
+            emit_round(&mut t, &j.to_string(), &format!("{p}_rm_{j}()"), j + 1);
             t.push_str(&format!("theorem {p}_rms_{}(): rooms_rounds({p}_rs_0(), {p}_guards(), {}) = {p}_rm_{}() {{\n    rooms_rounds_step({p}_rs_0(), {p}_guards(), {j}, {p}_rm_{j}(), {p}_rm_{}(), {p}_rms_{j}(), {p}_rr_{j}_0())\n}}\n",
                 j + 1, j + 1, j + 1, j + 1));
         }
-        emit_round(&mut t, "fix", &format!("{p}_rm_{m}()"), &rounds[m], m);
+        emit_round(&mut t, "fix", &format!("{p}_rm_{m}()"), m);
         t.push_str(&format!("theorem {p}_rooms_is_g(): rooms_rounds({p}_q().routines, {p}_guards(), {p}_q().routines.len() + 1) = {p}_rm_{m}() {{\n    rooms_rounds_fixed({p}_q().routines, {p}_guards(), {p}_rm_{m}(), {m}, {p}_rms_{m}(), {p}_rr_fix_0(), {})\n}}\n", n + 1 - m));
         t.push_str(&format!("theorem {p}_settled(): rooms_settled({p}_q().routines, program_guards({p}_q().routines), routine_rooms({p}_q().routines)) = True {{\n    rooms_settled_of({p}_rs_0(), {p}_guards(), {p}_rm_{m}(), {p}_guards_is(), {p}_rooms_is_g(), {p}_noalloc_0(), {p}_rr_fix_0(), refl)\n}}\n"));
         staged_rooms_final = Some(format!("{p}_rm_{m}()"));
@@ -1424,35 +1457,11 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         t.push_str(&format!("theorem {p}_entry_off(): asm_target({p}_code(), 0 + 1) = {eoff} {{ trans({p}_table().target_of({p}_code(), {length}, {p}_checked_{count}(), 0, trivial), refl) }}\n"));
         staged_code_len_off = Some((length, eoff));
     }
-    // Use the very same routine emissions as the main lowering proof.
-    // The tail is named so a large routine is never unfolded again.
-    if let Some(rooms) = public {
-        if rooms.len() != n || s.cyclic.is_some() { return Err(bad("placed room table")); }
-        t.push_str(&format!("fn {p}_entry_rooms(k: Nat) → Nat {{ room_table([{}])(k) }}\n", join(rooms)));
-        let mut more = "refl".to_string();
-        let table = format!("{p}_entry_rooms");
-        for k in (0..n).rev() {
-            let before = at(starts[k]);
-            let after = at(ends[k]);
-            let (ps, next_ps) = (&rests[k], &rests[k + 1]);
-            let (names, next_names) = (names_before(k), names_before(k + 1));
-            let next = k + 1;
-            let room = rooms[k];
-            t.push_str(&format!("
-theorem {p}_paid_{k}(): PlacedFor({table}, {p}_code(), {n}, {p}_rs_{k}(), {before}, {k}, {ps}, {names}) {{
-    placed_step_as({table}, {p}_code(), {n}, {p}_r{k}(), {p}_rs_{next}(), {before}, {k}, {ps}, {names},
-        {after}, {next_ps}, {next_names},
-        staged_emits({p}_q(), {k}, {p}_r{k}(), refl, {before}, {n}, {ps}, {names},
-            {after}, {next_ps}, {next_names}, {p}_emits_{k}()),
-        Nat::le_refl({room}), {more})
-}}
-"));
-            more = format!("{p}_paid_{k}()");
-        }
+    if public.is_some() {
         let no_alloc = if n <= 4 { "refl".to_string() } else { format!("{p}_noalloc_0()") };
         t.push_str(&format!("
 theorem {p}_checked_placement(): {p}_q().Placed({p}_ps(), {p}_code(), {table}) {{
-    ⟨{p}_valids_0(), ⟨{no_alloc}, ⟨{p}_laid(), {more}⟩⟩⟩
+    ⟨{p}_valids_0(), ⟨{no_alloc}, ⟨{p}_laid(), {paid}.right⟩⟩⟩
 }}
 "));
     }
@@ -1523,6 +1532,7 @@ mod tests {
         let frames = [8, 16, 32];
         let calls = [vec![1, 2], vec![2], vec![0]];
         let guards = [vec![2], vec![], vec![]];
+        assert_eq!(room_calls(&rs, &[2, 0, 1, 0, 2], &[2]).collect::<Vec<_>>(), [(0, 24), (1, 32), (0, 24)]);
         assert_eq!(sim_rooms_round(&rs, &frames, &calls, &guards, &frames),
             [8 + 32 + 16, 16 + 136 + 32, 32 + 24 + 8]);
     }

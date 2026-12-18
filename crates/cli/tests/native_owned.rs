@@ -1968,7 +1968,7 @@ fn owned_last_stack_slot_from_c() {
         // live, even when the live word occupies the very last slot.
         assert_eq!((signature.stack.entry, signature.stack.total), (8, 8), "{name}");
         assert!(cert.contains(&format!("rooms := boundary_{name}_entry_rooms")));
-        assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_as("));
+        assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_emitted("));
         assert!(cert.contains("CallSlots(1), Slot(0,"), "{name}");
         command.arg(asm);
     }
@@ -2023,7 +2023,7 @@ fn owned_calls_with_stack_arguments() {
         let body = if name == "wide_fold" { "bytes_level::Loop(" } else { "bytes_level::Call(1," };
         assert!(cert.contains(body) && cert.contains("SysvEntry<M>(") && cert.contains("_end_to_end<M>("), "{name}");
         assert!(cert.contains("SysvTracks<M>(") && cert.contains("owned_end_to_end_tracked<M>("), "{name}");
-        assert_eq!(cert.matches("placed_step_as(").count(), 2, "{name}");
+        assert_eq!(cert.matches("placed_step_emitted(").count(), 2, "{name}");
         if name == "relay_nine" {
             // Include the callee and the ninth outgoing word, even if
             // fewer slots would suffice for the outer frame in isolation.
