@@ -1,0 +1,120 @@
+// Check the retry itself. Program::lower_planned_short could hide a failed
+// second lowering by falling back to the original code.
+import bytes_level_emission;
+import bytes_level_frame;
+import bytes_level_incoming_entry;
+import bytes_level_lower;
+import bytes_level_plan;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_call;
+import bytes_level_retry_cmov;
+import bytes_level_retry_labels;
+import bytes_level_retry_local;
+import bytes_level_retry_loop;
+import bytes_level_retry_pass;
+import bytes_level_retry_rows;
+import bytes_level_scan;
+import bytes_level_views;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+fn worker() → Routine {
+    Routine([word_id(0), word_id(1)], Seq(Leaf([Compute(UnsignedLessThan(64, 2, 0, 1))]),
+        Branch(2, Leaf([Compute(Add(64, 3, 0, 1))]), Leaf([Compute(Add(64, 3, 0, 0))]))), [word_id(3)])
+}
+fn single() → Program { Program([worker()]) }
+fn first_pass() → Prog { single().lower_planned().unwrap_or(Start) }
+fn worker_plan() → List<RoutinePlan> { [RoutinePlan([], [Folded, Into(Rax), Into(Rax)])] }
+fn targets() → List<Pair<Nat, Nat>> { short_pairs(first_pass(), 1, 1) }
+fn select(t: Nat) → Bool { first_pass().short_pick(1, 1, t) }
+theorem worker_targets(): targets() = [Pair(3, 0), Pair(2, 0)] { refl }
+
+fn AtWorker(k: Nat, rs: List<Routine>, prog: Prog, names: Nat) → Type {
+    match k {
+        Zero => (rs = [worker()]) ∧ (prog = Start) ∧ (names = 1),
+        Succ(_) => rs = [],
+    }
+}
+
+fn WorkerStep(r: Routine, rest: List<Routine>, prog: Prog, names: Nat) → Type {
+    let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+    let next = row_after(AlignedRows(worker_plan(), targets(), AtWorker), 0, rest);
+    r.scope().All(λ used => input.All(r.retry_frame_at(select, 1, CallGuards::none(), 0, prog, names,
+        placed_parts(worker_plan(), [], 0), placed_parts(worker_plan(), targets(), 0), next, used)))
+}
+theorem worker_step(): WorkerStep(worker(), [], Start, 1) {
+    Exists([], ⟨refl, ⟨refl, ⟨refl, Inl(refl)⟩⟩⟩)
+}
+
+theorem worker_local(): LocalEmissions(select, 1, single().retry_policy(False), worker_plan(), targets(), AtWorker) {
+    λ k => match k {
+        Succ(_) => λ _ _ _ _ impossible => absurd(impossible),
+        Zero => λ r rest prog names here used scope file opened => {
+            let ⟨rows, code, supply⟩ = here;
+            let ⟨head, tail⟩ = List::cons_inj(r, worker(), rest, [], rows);
+            let h: WorkerStep(r, rest, prog, names) = rewrite(head, tail, code, supply, worker_step());
+            let input = input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+            let next = row_after(AlignedRows(worker_plan(), targets(), AtWorker), 0, rest);
+            let check = r.retry_frame_at(select, 1, CallGuards::none(), 0, prog, names,
+                placed_parts(worker_plan(), [], 0), placed_parts(worker_plan(), targets(), 0), next);
+            let held = r.scope().all_some(λ us => input.All(check(us)), used, scope, h);
+            input.all_some(check(used), file, opened, held)
+        },
+    }
+}
+
+theorem worker_retry(): single().lower(placed_parts(worker_plan(), targets(), 0)) = Some(first_pass().shorten(select)) {
+    single().retry_of_local(worker_plan(), first_pass(), refl, refl, AtWorker, ⟨refl, ⟨refl, refl⟩⟩, worker_local())
+}
+
+fn cmov_const_arm(value: Nat) → Body { Leaf([Compute(Const(64, 1, value))]) }
+fn cmov_bit() → File { File::empty().write(Rdi, Some(Held(0, Bit))) }
+
+theorem cmov_constants_retry(v, w: Nat,
+    yes_of, no_of, yes_short, no_short: Prog → File → List<Place> → Nat → Option<FEmitted>, pick: Nat → Bool, prog: Prog, names: Nat, short: List<Nat>, ps, qs: List<Place>, frame: List<Option<Nat>>):
+    FrameRetries(pick, λ e rest => (e.emitted.placement = ps) ∧ (rest = qs),
+        choose_branch(yes_of, no_of, 0, prog, cmov_bit(), frame, 0, cmov_const_arm(v), cmov_const_arm(w),
+            cmov_row(Rax, Into(Rcx), ps), names, []),
+        choose_branch(yes_short, no_short, 0, prog.shorten(pick), cmov_bit(), frame, 0, cmov_const_arm(v), cmov_const_arm(w),
+            cmov_row(Rax, Into(Rcx), qs), names, short)) {
+    Exists(qs, ⟨refl, ⟨refl, refl⟩⟩)
+}
+
+// The true arm jumps back to 1, the false arm falls through to 2.
+// Only the head and the branch's own target (3) are short.
+fn spin(prog: Prog, labels: List<Nat>, tail: List<Place>) → Option<FEmitted> {
+    Branch(0, Again([]), Leave([])).emit_in(CallGuards::none(), 0, 0, labels, 1, 1, prog, cmov_bit(), [],
+        Cons(Folded, Cons(Folded, tail)), 2, Some(PassEnds([], [], 1, 2, True)))
+}
+theorem spin_emits(ps: List<Place>): spin(Start, [], ps).map(λ e => e.emitted.placement) = Some(ps) { refl }
+theorem spin_retry(prog: Prog, ps, qs: List<Place>):
+    FrameRetries(shorts([1, 3]), λ e tail => (e.emitted.names = 3) ∧ RemainingPrefix(ps, qs, e.emitted.placement, tail),
+        spin(prog, [], ps), spin(prog.shorten(shorts([1, 3])), [1, 3], qs)) {
+    retry_again_leave(shorts([1, 3]), [], [], CallGuards::none(), 0, 0, 1, 1, 2, 0, PassEnds([], [], 1, 2, True),
+        [1, 3], prog, cmov_bit(), [], [], ps, qs, λ e tail => (e.emitted.names = 3) ∧ RemainingPrefix(ps, qs, e.emitted.placement, tail),
+        refl, refl, λ _ => refl, λ _ rest left same => ⟨same, Exists(rest, ⟨left, refl⟩)⟩)
+}
+
+theorem latch_retry(prog: Prog):
+    latch_entry(prog, 0, []).shorten(shorts([1, 3])) = latch_entry(prog.shorten(shorts([1, 3])), 0, [1, 3]) {
+    retry_latch_entry(shorts([1, 3]), prog, 0, [1, 3], refl)
+}
+
+// A hardwired near jump in a guard is safe even when labels in the
+// surrounding routine have been selected.
+theorem guard_retry(p: Program, guarded: p.guards() = True, near, prog: Prog, need: Nat):
+    prog.guarded(need, p.routines.len() + 1).shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)) =
+        prog.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)).guarded(need, p.routines.len() + 1) {
+    shorten_guard(λ t => near.short_pick(p.routines.len(), p.floor(), t), prog, need, p.routines.len() + 1, p.guard_stop_near(near, guarded))
+}

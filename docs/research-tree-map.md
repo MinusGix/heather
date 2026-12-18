@@ -41,10 +41,13 @@ checked coverage, work in progress and dependencies across both front ends.
 proposes proving that each built-in pass succeeds on its supported inputs.
 The [branch proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)
 show that shortening all selected jumps preserves every layout check.
-The second lowering produces exactly that program given local proofs
-about each routine's body and placement. [Row boundaries](../lib/native/bytes_level/bytes_level_plan_boundary.hthr)
-stop the move scan for all generated plans. Deriving the local proofs
-for every body emitted by the planner remains open.
+[`Program::retry_of_local`](../lib/native/bytes_level/bytes_level_retry_local.hthr)
+proves the second lowering produces exactly that program given local
+proofs for each framed body. It derives frame requests and handles entry
+copies, result reloads, fills and empty rows. Local lemmas cover leaves,
+calls, branches and loop paths. The remaining work is to prove placement
+consumption, stable recognition across different suffixes and label
+ownership for every planned body.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐

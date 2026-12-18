@@ -215,15 +215,45 @@ before slot counts and separates adjacent empty rows with `Saving(0)`.
 proves that at any planned row boundary the move scan leaves the whole
 suffix untouched, for any choice of short labels.
 
-**Open part of step 2.** Derive the local retry obligations for all
-planner outputs. In particular, show that each body reaches the intended
-boundary, and that its branch targets belong to the routine whose row
-it reads. [Ordinary branches and sequences](../../lib/native/bytes_level/bytes_level_retry_branch.hthr)
-have composition lemmas. The other emission paths, including loops,
-conditional moves and specialized fills, still need a general argument.
-`RetryBodies` lets a concrete example discharge the obligations one body
-at a time. It compares actual emissions and cannot by itself establish
-that the emitter always succeeds.
+[`Program::retry_of_local`](../../lib/native/bytes_level/bytes_level_retry_local.hthr)
+reduces the second walk to the framed body of each routine. Given a
+successful plan and near lowering, the caller supplies an invariant on
+the prefix of the **near** walk and proves `LocalEmissions` at the
+canonical pair of placement suffixes. A successful body must emit the
+shortened prefix with the same file, frame and label supply, and restore
+the invariant at the next row. The proof accounts for the optional
+`Saving(0)` delimiter itself. It derives [equal frame requests](../../lib/native/bytes_level/bytes_level_retry_request.hthr)
+at every planned suffix and handles [entry copies, result reloads and
+specialized fills](../../lib/native/bytes_level/bytes_level_retry_fill.hthr).
+
+The local proofs separate three questions.
+
+- **What can the emitter read?** [Frame moves](../../lib/native/bytes_level/bytes_level_retry_moves.hthr)
+  consume the same part of a common prefix when both tails stop the scan.
+  [Calls, system calls and exits](../../lib/native/bytes_level/bytes_level_retry_call.hthr)
+  use that relation. [Leaf emission](../../lib/native/bytes_level/bytes_level_retry_leaf.hthr)
+  covers ordinary and fused instructions, prefetch, indexed updates and
+  allocation for unchanged placement. `Program::retry_leaf` discharges
+  the stop-label condition for both guard policies.
+- **Which jumps change?** [Label ownership](../../lib/native/bytes_level/bytes_level_retry_labels.hthr)
+  connects a label occurrence after a routine entry to the short labels
+  in its row. Reserved targets, including the guard stop, stay near.
+- **Which path does the emitter take?** [Branch proofs](../../lib/native/bytes_level/bytes_level_retry_cmov.hthr)
+  handle conditional moves and both instruction walks of a shared exit
+  for the same placement. Only the ordinary case needs the two arm proofs.
+  [Loop proofs](../../lib/native/bytes_level/bytes_level_retry_loop.hthr)
+  compose plain loops and the pass of a rotated loop.
+  [`retry_again_leave`](../../lib/native/bytes_level/bytes_level_retry_pass.hthr)
+  threads different tails through a test, a back edge and an exit.
+
+**Open part of step 2.** Derive `LocalEmissions` for every successful
+plan. Show that body placement consumption reaches the intended row
+boundary, that changing later rows preserves recognition and grouping
+decisions, and that each emitted target has the required occurrence in
+its routine. These are still hypotheses of the relevant composition
+lemmas. The [local tests](../../lib/_tests/native/bytes_level/bytes_level_retry_tests.hthr)
+instantiate the theorem for a routine with two selected labels and
+exercise different suffixes for conditional moves and a loop pass.
 
 The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
 cover the four boundary values, a shared target, and an example deriving
