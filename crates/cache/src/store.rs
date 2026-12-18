@@ -146,6 +146,10 @@ pub struct Store {
     /// Sorted, deduplicated verdict keys loaded from a large base file
     /// (`>= JOURNAL_ABOVE_BYTES`). Empty for small stores.
     base_keys: Vec<Hash>,
+    /// Sorted, deduplicated verdict keys loaded from an optional read-only
+    /// toolchain cache layer (`<exe>/../share/heather/cache`). Consulted by
+    /// [`Store::contains`], never written back to disk.
+    readonly_keys: Vec<Hash>,
     pub dirty: bool,
     /// The loaded section's last-used stamp (unix seconds), when there was
     /// one: what [`Store::wants_save`] reads to keep a warm kernel from
@@ -206,6 +210,7 @@ impl Store {
             dir,
             entries: BTreeMap::new(),
             base_keys: Vec::new(),
+            readonly_keys: Vec::new(),
             dirty: false,
             used: None,
             needs_prune: false,
@@ -416,6 +421,7 @@ impl Store {
                 dir,
                 entries,
                 base_keys: Vec::new(),
+                readonly_keys: Vec::new(),
                 dirty: false,
                 used: mine.used,
                 needs_prune,
@@ -435,7 +441,30 @@ impl Store {
     }
 
     pub fn contains(&self, key: &Hash) -> bool {
-        self.entries.contains_key(key) || self.base_keys.binary_search(key).is_ok()
+        self.entries.contains_key(key)
+            || self.base_keys.binary_search(key).is_ok()
+            || self.readonly_keys.binary_search(key).is_ok()
+    }
+
+    /// Merge verdict keys from a read-only fallback store (such as a shipped
+    /// `<exe>/../share/heather/cache`) matching `kernel_semantics`. Never
+    /// modifies `dir` and never writes those keys into the writable base file.
+    pub fn add_readonly_from(&mut self, dir: &Path, kernel_semantics: &str) {
+        if let Ok(other) = Store::load(dir.to_path_buf(), kernel_semantics) {
+            let mut keys = other.all_keys();
+            if keys.is_empty() {
+                return;
+            }
+            if self.readonly_keys.is_empty() {
+                keys.sort_unstable();
+                keys.dedup();
+                self.readonly_keys = keys;
+            } else {
+                self.readonly_keys.extend(keys);
+                self.readonly_keys.sort_unstable();
+                self.readonly_keys.dedup();
+            }
+        }
     }
 
     /// Whether a save at `now` would change anything worth writing: new
@@ -893,6 +922,7 @@ fn load_from_index(
         dir: dir.to_path_buf(),
         entries: BTreeMap::new(),
         base_keys,
+        readonly_keys: Vec::new(),
         dirty: false,
         used,
         needs_prune,
@@ -993,6 +1023,7 @@ fn build_index_and_load(
             dir,
             entries: BTreeMap::new(),
             base_keys,
+            readonly_keys: Vec::new(),
             dirty: false,
             used,
             needs_prune,

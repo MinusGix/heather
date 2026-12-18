@@ -716,6 +716,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     let matches = heather_cli::args::read(vec![&heather_cli::args::spec::CHECK], args).map_err(|e| e.message)?;
     let mut files = Vec::new();
     let mut format_given = false;
+    let mut cache_explicit = false;
+    let mut no_cache = false;
     let mut source: Option<String> = None;
     let mut stdin = false;
     let mut imports: Vec<String> = Vec::new();
@@ -744,10 +746,14 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             // The daemon's client reads these; the resource rail is the
             // process's own (`limits.rs`).
             "--daemon" | "--no-daemon" | "--socket" | "--limits" => {}
-            "--cache" => opts.cache = true,
+            "--cache" => {
+                opts.cache = true;
+                cache_explicit = true;
+            }
             "--no-cache" => {
                 opts.cache = false;
                 opts.images = ImageFreshness::Exact;
+                no_cache = true;
             }
             "--json" => {
                 opts.json = true;
@@ -761,6 +767,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             "--max-output" => opts.max_output = Some(output_size(value)?),
             "--accept-stale-images" => {
                 opts.cache = true;
+                cache_explicit = true;
                 opts.images = ImageFreshness::AcceptStale;
             }
             "--kernel-workers" => match value.parse::<usize>() {
@@ -804,6 +811,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             "--cache-dir" => {
                 opts.cache_dir = PathBuf::from(value);
                 opts.cache = true;
+                cache_explicit = true;
             }
             other => return Err(format!("unknown option `{other}`")),
         }
@@ -820,8 +828,18 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     // line nor the environment does. The daemon reads the client's `cwd`
     // here, so it finds the client's workspace.
     let workspace = heather_cli::config::workspace(cwd);
+    let project = heather_cli::project::current(cwd);
+    // Standalone `heather.toml` projects (and binaries shipped with a
+    // pre-warmed `<exe>/../share/heather/cache`) read the unified cache by
+    // default unless `--no-cache` (`heather verify`) is passed.
+    if !cache_explicit && !no_cache {
+        let exe = std::env::current_exe().ok();
+        if project.is_some() || heather_cli::toolchain::discover_toolchain_cache(exe.as_deref()).is_some() {
+            opts.cache = true;
+        }
+    }
     if opts.search.is_empty() {
-        opts.search = match heather_cli::project::current(cwd) {
+        opts.search = match project {
             Some(proj) => proj.search_roots(cwd, workspace.as_ref()),
             None => heather_cli::config::default_search(cwd, workspace.as_ref()),
         };
@@ -873,6 +891,16 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
 }
 
 type PendingFixes = std::collections::BTreeMap<PathBuf, (String, Vec<heather_elab::LintFix>)>;
+
+fn collect_axiom_names(violations: &[heather_elab::AxiomReport]) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for v in violations {
+        for a in &v.axioms {
+            names.insert(a.axiom.clone());
+        }
+    }
+    names.into_iter().collect()
+}
 
 fn check(opts: &Opts, files: &[String]) -> ExitCode {
     if opts.unbuilt {
@@ -1096,7 +1124,9 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             .with_all_warnings(opts.all_warnings)
             .with_goals(opts.goals);
     let cache = opts.cache.then(|| {
-        let (c, rejected) = Cache::open(opts.cache_dir.clone());
+        let exe = std::env::current_exe().ok();
+        let ro = heather_cli::toolchain::discover_toolchain_cache(exe.as_deref());
+        let (c, rejected) = Cache::open_with_fallback(opts.cache_dir.clone(), ro);
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
             report.notice(&msg);
         }
@@ -1416,6 +1446,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             cache: cache_counts,
                             stale_images: opts.images == ImageFreshness::AcceptStale,
                             decls: Vec::new(),
+                            axioms: Vec::new(),
                         });
                         continue;
                     }
@@ -1601,12 +1632,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     root_ok = false;
                     failed = true;
                 }
-                if root_ok && opts.deny_axioms {
+                let mut axioms_used = Vec::new();
+                if root_ok {
                     let violations = elab.axiom_violations();
-                    if !violations.is_empty() {
+                    if opts.deny_axioms && !violations.is_empty() {
                         root_ok = false;
                         failed = true;
-                        for violation in violations {
+                        for violation in &violations {
                             let names = violation
                                 .axioms
                                 .iter()
@@ -1623,6 +1655,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             );
                         }
                     }
+                    axioms_used = collect_axiom_names(&violations);
                 }
                 let cache_counts = match (&cache, before) {
                     (Some(c), Some(before)) => {
@@ -1653,6 +1686,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     cache: cache_counts,
                     stale_images: opts.images == ImageFreshness::AcceptStale,
                     decls: Vec::new(),
+                    axioms: axioms_used,
                 });
                 continue;
             }
@@ -1914,6 +1948,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 cache: cache_counts,
                 stale_images: opts.images == ImageFreshness::AcceptStale,
                 decls: Vec::new(),
+                axioms: Vec::new(),
             });
             continue;
         }
@@ -2024,6 +2059,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 cache: cache_counts,
                 stale_images: opts.images == ImageFreshness::AcceptStale,
                 decls,
+                axioms: Vec::new(),
             });
             continue;
         }
@@ -2364,12 +2400,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 );
             }
         }
-        if root_ok && opts.deny_axioms {
+        let mut axioms_used = Vec::new();
+        if root_ok {
             let violations = elab.axiom_violations();
-            if !violations.is_empty() {
+            if opts.deny_axioms && !violations.is_empty() {
                 root_ok = false;
                 failed = true;
-                for violation in violations {
+                for violation in &violations {
                     let names = violation
                         .axioms
                         .iter()
@@ -2386,6 +2423,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     );
                 }
             }
+            axioms_used = collect_axiom_names(&violations);
         }
         let extra_checked = forced_kernel_checks
             .as_ref()
@@ -2423,6 +2461,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 .into_iter()
                 .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
                 .collect(),
+            axioms: axioms_used,
         });
     }
     // Dumped before the cache is saved, and unconditionally: a run that ends

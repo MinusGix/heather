@@ -88,12 +88,40 @@ pub fn shared_store(repo_root: &Path, name: &str) -> PathBuf {
     store_root(repo_root).join(name)
 }
 
-/// `heather check --cache`'s directory when no `--cache-dir` names one:
-/// `$HEATHER_CACHE_DIR/check`, else [`DEFAULT_DIR`].
+/// The unified per-user cache directory across projects and Heather versions:
+/// `$XDG_CACHE_HOME/heather`, else `$HOME/.cache/heather`.
+pub fn user_cache_dir() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|d| !d.is_empty()) {
+        let p = PathBuf::from(xdg);
+        if p.is_absolute() {
+            return Some(p.join("heather"));
+        }
+    }
+    let home = std::env::var_os("HOME").filter(|d| !d.is_empty())?;
+    Some(PathBuf::from(home).join(".cache").join("heather"))
+}
+
+/// Where [`default_dir`] came from, for `heather env`.
+pub fn default_dir_source() -> &'static str {
+    if cache_dir_env().is_some() {
+        CACHE_DIR_ENV
+    } else if std::env::var_os("XDG_CACHE_HOME").is_some_and(|d| !d.is_empty() && Path::new(&d).is_absolute()) {
+        "XDG_CACHE_HOME"
+    } else if std::env::var_os("HOME").is_some_and(|d| !d.is_empty()) {
+        "HOME/.cache/heather"
+    } else {
+        "default: .heather/cache"
+    }
+}
+
+/// `heather check --cache`'s (and default project `check`'s) directory when no
+/// `--cache-dir` names one: `$HEATHER_CACHE_DIR/check`, else the unified
+/// per-user cache (`$XDG_CACHE_HOME/heather` or `$HOME/.cache/heather`), else
+/// [`DEFAULT_DIR`].
 pub fn default_dir() -> PathBuf {
     match cache_dir_env() {
         Some(dir) => dir.join("check"),
-        None => PathBuf::from(DEFAULT_DIR),
+        None => user_cache_dir().unwrap_or_else(|| PathBuf::from(DEFAULT_DIR)),
     }
 }
 
@@ -227,10 +255,23 @@ impl Cache {
     /// had to be thrown away, the reason — which the caller is expected to
     /// print (`store::Rejected::message`).
     pub fn open(dir: PathBuf) -> (Cache, Option<store::Rejected>) {
-        let (store, why) = match Store::load(dir, KERNEL_SEMANTICS) {
+        Self::open_with_fallback(dir, None)
+    }
+
+    /// Open a writable cache at `dir`, optionally consulting a read-only
+    /// shipped toolchain cache (`<exe>/../share/heather/cache`) for
+    /// matching-kernel verdict keys. Never writes to `readonly`.
+    pub fn open_with_fallback(dir: PathBuf, readonly: Option<PathBuf>) -> (Cache, Option<store::Rejected>) {
+        let (mut store, why) = match Store::load(dir.clone(), KERNEL_SEMANTICS) {
             Ok(s) => (s, None),
             Err((s, r)) => (s, Some(r)),
         };
+        if let Some(ro) = readonly
+            && ro != dir
+            && ro.is_dir()
+        {
+            store.add_readonly_from(&ro, KERNEL_SEMANTICS);
+        }
         (Cache::over(store), why)
     }
 

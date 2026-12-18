@@ -73,6 +73,10 @@ pub(crate) struct Verdict<'a> {
     /// `not-checked`, `not-found`), which a failed module's verdict does not
     /// say by itself.
     pub decls: Vec<(String, &'static str)>,
+    /// Distinct axioms reached by proved or computing declarations in the
+    /// checked target (sorted). Always surfaced on `ok` verdicts even when
+    /// `--deny-axioms` is not set.
+    pub axioms: Vec<String>,
 }
 
 /// The cache's share of a verdict.
@@ -113,11 +117,16 @@ impl Verdict<'_> {
             0 => String::new(),
             n => format!(", {} matched", plural(n, "expected refusal", "expected refusals")),
         };
+        let axioms = if self.ok && !self.axioms.is_empty() {
+            format!(", uses {}: {}", if self.axioms.len() == 1 { "axiom" } else { "axioms" }, self.axioms.join(", "))
+        } else {
+            String::new()
+        };
         if self.only {
             // Reserved wording, like `(cache)`: a `--only` run never reads
             // as a check of the module (`docs/infrastructure/check-only-design.md` §3).
             return format!(
-                " — {} elaborated for --only, {} replayed{refusals}",
+                " — {} elaborated for --only, {} replayed{refusals}{axioms}",
                 plural(self.forced_items, "declaration", "declarations"),
                 self.replayed_items,
             );
@@ -143,17 +152,16 @@ impl Verdict<'_> {
                     extra.push_str(&format!(" ({} tactic-only skipped)", c.deferred_tactic_modules));
                 }
                 format!(
-                    " — {} kernel-checked, {} accepted from cache, {} replayed{extra}, {} replayed after an edit{refusals}",
+                    " — {} kernel-checked, {} accepted from cache, {} replayed{extra}, {} replayed after an edit{refusals}{axioms}",
                     plural(c.kernel_checked, "declaration", "declarations"),
                     c.from_cache,
                     plural(c.modules_replayed, "semantic module", "semantic modules"),
                     plural(self.replayed_items, "declaration", "declarations"),
                 )
             }
-            // A green line that leaned on directives says how many refusals
-            // it matched, so it never reads like a file where everything
-            // checked.
-            None if self.expected_refusals > 0 => format!(" — {}", &refusals[2..]),
+            // A green line that leaned on directives or axioms says so, so it
+            // never reads like a completely axiom-free, directive-free check.
+            None if !refusals.is_empty() || !axioms.is_empty() => format!(" — {}", &format!("{refusals}{axioms}")[2..]),
             None => String::new(),
         }
     }
@@ -196,6 +204,7 @@ impl Verdict<'_> {
                     json::object(&[("name", json::string(n)), ("status", json::string(st))])
                 })),
             ),
+            ("axioms", json::array(self.axioms.iter().map(|a| json::string(a)))),
             ("served_by", json::string(served_by)),
         ])
     }

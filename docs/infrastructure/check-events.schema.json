@@ -150,6 +150,11 @@
             "additionalProperties": false
           }
         },
+        "axioms": {
+          "description": "Distinct axioms reached by declarations in the checked target (sorted). Empty when axiom-free or not inspected.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "served_by": { "$ref": "#/$defs/served_by" }
       },
       "required": [

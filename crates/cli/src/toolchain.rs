@@ -74,6 +74,20 @@ pub fn installed_lib_dir(exe: Option<&Path>) -> Option<PathBuf> {
         .map(|prefix| prefix.join("share").join("heather").join("lib"))
 }
 
+/// The installed sibling read-only toolchain cache layout
+/// `<exe>/../share/heather/cache`.
+pub fn installed_cache_dir(exe: Option<&Path>) -> Option<PathBuf> {
+    exe.and_then(|p| p.parent())
+        .and_then(|bin| bin.parent())
+        .map(|prefix| prefix.join("share").join("heather").join("cache"))
+}
+
+/// Return the shipped read-only toolchain cache directory if it exists.
+pub fn discover_toolchain_cache(exe: Option<&Path>) -> Option<PathBuf> {
+    let dir = installed_cache_dir(exe)?;
+    dir.is_dir().then_some(dir)
+}
+
 /// Locate the Heather library root using the shared discovery order:
 /// 1. `HEATHER_LIB_DIR` (when `read_env` is true)
 /// 2. `<exe>/../share/heather/lib`

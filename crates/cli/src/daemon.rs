@@ -687,7 +687,9 @@ impl ResidentState {
             self.caches.lock().unwrap().insert(key.clone(), (Arc::clone(&fresh), stamp_now));
             return (key, Arc::new(fresh.fork()));
         }
-        let (c, rejected) = Cache::open(cache_dir.to_path_buf());
+        let exe = std::env::current_exe().ok();
+        let ro = heather_cli::toolchain::discover_toolchain_cache(exe.as_deref());
+        let (c, rejected) = Cache::open_with_fallback(cache_dir.to_path_buf(), ro);
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
             let _ = writeln!(err, "{msg}");
         }
@@ -1158,6 +1160,7 @@ impl ResidentState {
                                     cache: cache_counts,
                                     stale_images: opts.images == ImageFreshness::AcceptStale,
                                     decls: Vec::new(),
+axioms: Vec::new(),
                                 });
                                 continue;
                             }
@@ -1291,6 +1294,7 @@ impl ResidentState {
                                     cache: cache_counts,
                                     stale_images: opts.images == ImageFreshness::AcceptStale,
                                     decls: Vec::new(),
+axioms: Vec::new(),
                                 });
                                 continue;
                             }
@@ -1553,6 +1557,7 @@ impl ResidentState {
                             cache: cache_counts,
                             stale_images: opts.images == ImageFreshness::AcceptStale,
                             decls: Vec::new(),
+axioms: Vec::new(),
                         });
                         continue;
                     }
@@ -1818,6 +1823,7 @@ impl ResidentState {
                         cache: cache_counts,
                         stale_images: opts.images == ImageFreshness::AcceptStale,
                         decls: Vec::new(),
+axioms: Vec::new(),
                     });
                     continue;
                 }
@@ -1923,6 +1929,7 @@ impl ResidentState {
                     cache: cache_counts,
                     stale_images: opts.images == ImageFreshness::AcceptStale,
                     decls: Vec::new(),
+axioms: Vec::new(),
                 });
                 continue;
             }
@@ -2037,6 +2044,7 @@ impl ResidentState {
                     cache: cache_counts,
                     stale_images: opts.images == ImageFreshness::AcceptStale,
                     decls,
+                    axioms: Vec::new(),
                 });
                 continue;
             }
@@ -2528,6 +2536,7 @@ impl ResidentState {
                     .into_iter()
                     .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
                     .collect(),
+                axioms: Vec::new(),
             });
         }
 

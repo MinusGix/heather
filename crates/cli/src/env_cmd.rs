@@ -144,8 +144,12 @@ fn rows(cwd: &Path) -> Result<Vec<Row>, String> {
     out.push(row(
         "cache-dir",
         cache.display().to_string(),
-        if std::env::var_os("HEATHER_CACHE_DIR").is_some() { "HEATHER_CACHE_DIR" } else { "default: under the working directory" },
+        heather_cache::default_dir_source(),
     ));
+    let exe = std::env::current_exe().ok();
+    if let Some(ro) = heather_cli::toolchain::discover_toolchain_cache(exe.as_deref()) {
+        out.push(row("toolchain-cache", ro.display().to_string(), "installed layout (<exe>/../share/heather/cache)"));
+    }
 
     let socket = daemon::default_socket_path();
     let daemon_source = if std::env::var("HEATHER_DAEMON_SOCKET").is_ok_and(|v| !v.is_empty()) { "HEATHER_DAEMON_SOCKET" } else { "default" };
