@@ -138,7 +138,7 @@ fn {p}_table() → LabelTable {{ LabelTable(λ n => {p}_index_of(n), λ n => {p}
 
 /// The pass at each cut of the literal, `{p}_checked_{c}`: the program's
 /// first `c` items, `c` deep, ending where they end. `cuts` are the
-/// literal's (`emission::code`).
+/// checkpoints needed by assembly, a subset of the literal's cuts.
 pub(crate) fn layout(p: &str, offsets: &[u64], cuts: &BTreeSet<usize>) -> String {
     let mut text = String::new();
     let mut earlier = 0;
@@ -172,19 +172,33 @@ pub(crate) fn piece_cuts(pieces: &[Piece], items: usize) -> impl Iterator<Item =
 /// the kernel reads `ofNat` at a numeral as one word either way
 /// (issues/native-certificate-literal-cost.md).
 pub(crate) fn byte_pieces(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64]) -> String {
+    emit_byte_pieces(p, pieces, bytes, items, offsets, false)
+}
+
+/// The owned certificate also states the assembled bytes as naturals.
+/// Name each literal once so both proofs refer to the same list.
+pub(crate) fn byte_pieces_with_nats(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64]) -> String {
+    emit_byte_pieces(p, pieces, bytes, items, offsets, true)
+}
+
+fn emit_byte_pieces(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64], name_nats: bool) -> String {
     let mut text = String::new();
     let mut end = bytes.len();
     let length = offsets[items];
     for (c, piece) in pieces.iter().enumerate() {
         let (count, start) = (piece.count, piece.start);
-        let literal: Vec<String> = bytes[start..end].iter().map(u8::to_string).collect();
+        let mut literal = format!("[{}]", bytes[start..end].iter().map(u8::to_string).collect::<Vec<_>>().join(", "));
+        if name_nats {
+            text.push_str(&format!("fn {p}_np_{c}() → List<Nat> {{ {literal} }}\n"));
+            literal = format!("{p}_np_{c}()");
+        }
         end = start;
         let top = items - piece.back;
-        text.push_str(&format!("fn {p}_piece_{c}() → List<BitVec(8)> {{ List::map<Nat, BitVec(8)>([{}], λ (b: Nat) => @bitvec::BitVec::ofNat(8, b)) }}
+        text.push_str(&format!("fn {p}_piece_{c}() → List<BitVec(8)> {{ List::map<Nat, BitVec(8)>({literal}, λ (b: Nat) => @bitvec::BitVec::ofNat(8, b)) }}
 theorem {p}_piece_{c}_is(): asm_code_after(no_fills(), asm_labels({p}_code()), {p}_at_{top}(), {count}) = {p}_piece_{c}() {{
     trans({p}_table().piece_by({p}_code(), {length}, {p}_checked_{items}(), {p}_at_{top}(), {top}, {}, {count}, {p}_checked_{top}(), trivial), refl)
 }}
-", literal.join(", "), offsets[top]));
+", offsets[top]));
     }
     // Each piece's code up to its start, over the literal's definition there,
     // so a step walks back over its own piece only.
@@ -216,6 +230,23 @@ theorem {p}_bytes(): assemble(no_fills(), {p}_code(), []) = {p}_upto_0() {{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_piece_literals_follow_reversed_windows_with_empty_items() {
+        let lens = [2, 0, 1, 2, 0];
+        let pieces = super::super::verified::cut_pieces_capped(&lens, 256, 2);
+        let cuts = piece_cuts(&pieces, lens.len()).collect();
+        let offsets = offsets(&lens);
+        let layout = layout("p", &offsets, &cuts);
+        assert_eq!(layout.matches("theorem p_checked_").count(), 3);
+        assert!(layout.contains("checked_back(2, p_at_5(), 5, 5, trivial, p_checked_3())"));
+        let text = byte_pieces_with_nats("p", &pieces, &[7, 8, 9, 10, 11], lens.len(), &offsets);
+        for (i, literal) in ["[10, 11]", "[9]", "[7, 8]"].iter().enumerate() {
+            assert_eq!(text.matches(literal).count(), 1);
+            assert!(text.contains(&format!("fn p_np_{i}() → List<Nat> {{ {literal} }}")));
+            assert!(text.contains(&format!("List::map<Nat, BitVec(8)>(p_np_{i}(),")));
+        }
+    }
 
     #[test]
     fn table_coalesces_unnamed_runs_in_name_at() {

@@ -5,8 +5,8 @@
 use super::lowered::Reader;
 use std::collections::HashMap;
 
-/// Seq parts a routine's body is stated in, at most this many
-/// instructions each: past it, a part is its own statement.
+/// Probe granularity and the size of a replay leaf chunk. The certificate
+/// may subsequently combine small subtrees of the emission trace.
 pub(crate) const PART: usize = 16;
 
 fn bad(what: &str) -> String { format!("the routine probe's {what} did not read back") }
@@ -72,6 +72,20 @@ pub(crate) enum Bd {
 }
 
 impl Bd {
+    /// Count the preorder lists in stage_fresh, charging for both body
+    /// nodes and instructions. Stop looking as soon as a cut is necessary.
+    fn small_trace(&self, budget: &mut usize) -> Option<usize> {
+        *budget = budget.checked_sub(1)?;
+        Some(match self {
+            Bd::Seq(a, b) | Bd::Branch(_, a, b) =>
+                1 + a.small_trace(budget)? + b.small_trace(budget)?,
+            // The loop also records its initial scope before the inner body.
+            Bd::Loop { inner, .. } => 2 + inner.small_trace(budget)?,
+            Bd::Leaf(is) => { *budget = budget.checked_sub(is.len())?; 1 }
+            Bd::Other(_) => 1,
+        })
+    }
+
     pub(crate) fn literal(&self) -> String {
         match self {
             Bd::Leaf(is) => format!("bytes_level::Leaf([{}])", is.join(", ")),
@@ -255,9 +269,29 @@ fn state_of(r: &mut Reader<'_>) -> Result<(St, String), String> {
     Ok((s, frame(r)?))
 }
 
+// The probe splits at PART instructions. Combine neighboring small checks
+// when both children already have a single exit. Count control nodes as
+// well, so even a sequence of empty leaves has a bounded conversion.
+const CHECK_BUDGET: usize = 64;
+
+fn compact_stage(node: &Bd, stage: Stage) -> Stage {
+    // A sequence or a pass-ending branch leaves the right child's
+    // result. An ordinary branch has its own joined file and frame.
+    // Keep the probe's cuts at loops and adaptive instruction chunks.
+    let small = |a: &Stage, b: &Stage| {
+        let mut budget = CHECK_BUDGET;
+        matches!((a, b), (Stage::Whole(..), Stage::Whole(..))) && node.small_trace(&mut budget).is_some()
+    };
+    match stage {
+        Stage::Seq(a, b) | Stage::PassBranch(a, b) if small(&a, &b) => *b,
+        Stage::Branch(a, b, state, frame) if small(&a, &b) => Stage::Whole(state, frame),
+        other => other,
+    }
+}
+
 fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
     let tag = r.next()?;
-    Ok(match (tag, node) {
+    let part = match (tag, node) {
         (0, _) => { let (s, f) = state_of(r)?; Stage::Whole(s, f) }
         (1, Bd::Seq(a, b)) => {
             let first = stage(r, a)?;
@@ -292,7 +326,8 @@ fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
         }
         (9, _) => return Err(bad("parts (a part's emission failed)")),
         _ => return Err(bad("parts")),
-    })
+    };
+    Ok(compact_stage(node, part))
 }
 
 /// Each routine's parts (`oc_parts`), `None` where it is short.
@@ -809,27 +844,13 @@ impl Scoper<'_> {
         name
     }
 
-    /// Count the preorder lists in stage_fresh, charging for both body
-    /// nodes and instructions. Stop looking as soon as a cut is necessary.
-    fn small_trace(b: &Bd, budget: &mut usize) -> Option<usize> {
-        *budget = budget.checked_sub(1)?;
-        Some(match b {
-            Bd::Seq(a, b) | Bd::Branch(_, a, b) =>
-                1 + Self::small_trace(a, budget)? + Self::small_trace(b, budget)?,
-            // The loop also records its initial scope before the inner body.
-            Bd::Loop { inner, .. } => 2 + Self::small_trace(inner, budget)?,
-            Bd::Leaf(is) => { *budget = budget.checked_sub(is.len())?; 1 }
-            Bd::Other(_) => 1,
-        })
-    }
-
     /// The node `name` (its tree `b`) from the ids `before`: its
     /// theorem's name and its list's.
     fn node(&mut self, name: &str, b: &Bd, before: &str) -> Result<(String, String), String> {
         let after = self.list()?;
         let statement = format!("{name}().fresh({before}()) = Some({after}())");
-        let mut budget = PART;
-        if let Some(lists) = Self::small_trace(b, &mut budget) {
+        let mut budget = CHECK_BUDGET;
+        if let Some(lists) = b.small_trace(&mut budget) {
             // The root result above is checked against the entire subtree.
             // Consume its intermediate trace without emitting definitions.
             for _ in 1..lists { self.read_list()?; }
@@ -866,6 +887,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_emission_preserves_the_exit_and_the_cut_bound() {
+        let state = |items| St { items, file: format!("f{items}"), rest: 10 - items, names: items as u64 };
+        let whole = |i| Box::new(Stage::Whole(state(i), format!("frame{i}")));
+        let leaf = |n| Box::new(Bd::Leaf(vec!["instr".into(); n]));
+        let check_exit = |stage: Stage, i| {
+            let Stage::Whole(s, frame) = stage else { panic!("expected one conversion") };
+            assert_eq!((s.items, s.file, s.rest, s.names, frame),
+                (i, format!("f{i}"), 10 - i, i as u64, format!("frame{i}")));
+        };
+        let branch = Bd::Branch(0, leaf(1), leaf(1));
+        check_exit(compact_stage(&branch, Stage::PassBranch(whole(1), whole(2))), 2);
+        check_exit(compact_stage(&branch, Stage::Branch(whole(1), whole(2), state(3), "frame3".into())), 3);
+
+        // Three nodes plus the instructions. One more instruction keeps the cut.
+        let seq = |n| Bd::Seq(leaf(1), leaf(n));
+        let parts = || Stage::Seq(whole(1), whole(2));
+        check_exit(compact_stage(&seq(CHECK_BUDGET - 4), parts()), 2);
+        assert!(matches!(compact_stage(&seq(CHECK_BUDGET - 3), parts()), Stage::Seq(..)));
+        let chunk = Stage::Chunk(1, state(2), "frame2".into(), whole(3));
+        assert!(matches!(compact_stage(&seq(2), Stage::Seq(whole(1), Box::new(chunk))), Stage::Seq(..)));
+    }
+
+    #[test]
     fn small_scope_cuts_consume_exactly_the_nested_trace() {
         let tree = Bd::Loop { inputs: "[]".into(), parameters: "[]".into(), outputs: "[]".into(),
             inner: Box::new(Bd::Branch(0, Box::new(Bd::Leaf(vec![])), Box::new(Bd::Leaf(vec![])))) };
@@ -877,7 +921,7 @@ mod tests {
         assert!(!text.contains("[9]"));
         assert!(check(&trace[..7]).is_err());
         assert!(check(&[0, u64::MAX]).is_err());
-        assert!(Scoper::small_trace(&tree, &mut 3).is_none());
+        assert!(tree.small_trace(&mut 3).is_none());
     }
 
     #[test]

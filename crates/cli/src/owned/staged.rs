@@ -30,9 +30,9 @@ pub(super) use crate::native::routine::{parts, PART};
 
 use crate::native::{emission, labels, lowered::{bv_literal, Reader}, verified};
 
-/// Items between the literal's cuts at most, so the label table's pass is
-/// a stretch at a time (as `compile-x86` cuts it).
-const STRETCH: usize = 32;
+/// A piece end is both a code prefix and a label-table checkpoint.
+/// Bound the depth of both proofs even for zero-byte instructions.
+const PIECE_ITEMS: usize = 16;
 
 /// Beyond this many instructions, stage placement separately from replay.
 /// Heather can also request sharing for a shorter word patch.
@@ -1025,14 +1025,8 @@ pub(super) fn arena_state(
     t.push_str(&format!("fn {p}_q() → bytes_level::Program {{ bytes_level::Program({p}_rs_0()) }}\n"));
 
     let mp = format!("{p}_prog");
-    let pieces = verified::cut_pieces_capped(&s.lens, verified::PIECE, 16);
-    let mut cuts: BTreeSet<usize> = BTreeSet::new();
-    cuts.insert(count);
-    for k in (0..count).step_by(STRETCH) {
-        cuts.insert(k);
-    }
-    cuts.extend(labels::piece_cuts(&pieces, count));
-    cuts.remove(&0);
+    let pieces = verified::cut_pieces_capped(&s.lens, verified::PIECE, PIECE_ITEMS);
+    let cuts = labels::piece_cuts(&pieces, count).collect();
     t.push_str(&emission::code(&mp, &s.items, &cuts).replace("() → Prog {", "() → x86_64_asm::Prog {"));
     t.push_str(&labels::table(&mp, &s.items, &offsets));
     t.push_str(&labels::layout(&mp, &offsets, &cuts));
@@ -1173,12 +1167,15 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let count = items.len();
     let offsets = labels::offsets(&lens);
     if offsets[count] as usize != program_len || bytes.len() < program_len { return Err(bad("lengths")); }
-    let pieces = verified::cut_pieces_capped(&lens, verified::PIECE, 16);
+    let pieces = verified::cut_pieces_capped(&lens, verified::PIECE, PIECE_ITEMS);
     let mut cuts: BTreeSet<usize> = ends.iter().copied().collect();
     cuts.insert(emitted);
     cuts.insert(count);
-    for k in (0..count).step_by(STRETCH) { cuts.insert(k); }
-    cuts.extend(labels::piece_cuts(&pieces, count));
+    // Emission names more prefixes than byte assembly needs. Each piece
+    // spans at most 16 items, so checking the table between its endpoints
+    // already stays within the layout bound.
+    let layout_cuts: BTreeSet<_> = labels::piece_cuts(&pieces, count).collect();
+    cuts.extend(&layout_cuts);
     // A long routine's parts end where the literal is cut too.
     let starts: Vec<usize> = std::iter::once(0).chain(ends.iter().copied()).collect();
     for (k, sts) in states.iter().enumerate() { for st in sts { cuts.insert(starts[k] + st.items); } }
@@ -1264,7 +1261,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     // The layout, by a table of the labels checked a stretch at a time.
     let length = offsets[count];
     t.push_str(&labels::table(p, &items, &offsets));
-    t.push_str(&labels::layout(p, &offsets, &cuts));
+    t.push_str(&labels::layout(p, &offsets, &layout_cuts));
     t.push_str(&format!("theorem {p}_holes(): {p}_code().no_holes().IsTrue() {{ trivial }}
 theorem {p}_reads(): {p}_code().blocks_read_own().IsTrue() {{ trivial }}
 theorem {p}_laid(): {p}_code().laid_out() = True {{
@@ -1470,24 +1467,19 @@ theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({
     {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
 }}
 "));
-        let pieces_text = labels::byte_pieces(p, &pieces, &bytes[..program_len], count, &offsets)
+        let pieces_text = labels::byte_pieces_with_nats(p, &pieces, &bytes[..program_len], count, &offsets)
             .replace(&format!("theorem {p}_bytes():"), &format!("theorem {p}_code_bytes():"));
         t.push_str(&pieces_text);
         let m = pieces.len();
         let start_lit = bytes[program_len..].iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         t.push_str(&format!("fn {p}_n_0() → List<Nat> {{ [{start_lit}] }}\n"));
         t.push_str(&format!("theorem {p}_nstart(): start_code_at({plen}, {eoff}, {p}_budget()).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_0() {{ refl }}\n"));
-        let mut end = program_len;
-        for (c, piece) in pieces.iter().enumerate() {
-            let plit = bytes[piece.start..end].iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-            end = piece.start;
-            t.push_str(&format!("fn {p}_np_{c}() → List<Nat> {{ [{plit}] }}\n"));
-            t.push_str(&format!("theorem {p}_np_{c}_is(): {p}_piece_{c}().map(λ (b: BitVec(8)) => b.toNat()) = {p}_np_{c}() {{ refl }}\n"));
+        for c in 0..m {
             t.push_str(&format!("fn {p}_n_{}() → List<Nat> {{ {p}_np_{c}() ++ {p}_n_{c}() }}\n", c + 1));
         }
         t.push_str(&format!("theorem {p}_nb_{m}(): {p}_upto_{m}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{m}() = {p}_n_{m}() {{ refl }}\n"));
         for c in (0..m).rev() {
-            t.push_str(&format!("theorem {p}_nb_{c}(): {p}_upto_{c}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{c}() = {p}_n_{m}() {{\n    bytes_nat_acc_snoc({p}_upto_{}(), {p}_piece_{c}(), {p}_n_{c}(), {p}_np_{c}(), {p}_n_{m}(), {p}_np_{c}_is(), {p}_nb_{}())\n}}\n", c + 1, c + 1));
+            t.push_str(&format!("theorem {p}_nb_{c}(): {p}_upto_{c}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{c}() = {p}_n_{m}() {{\n    bytes_nat_acc_snoc({p}_upto_{}(), {p}_piece_{c}(), {p}_n_{c}(), {p}_np_{c}(), {p}_n_{m}(), refl, {p}_nb_{}())\n}}\n", c + 1, c + 1));
         }
         if bytes.len() > 256 {
             t.push_str(&format!("theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_{m}() {{
