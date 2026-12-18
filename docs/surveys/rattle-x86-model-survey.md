@@ -552,6 +552,14 @@ Later the same day, after §10 was put to Minus:
 13. **Before starting:** "step back before we start and ask what each of
     this gives us for making Heather a perfect language, aiming high, while
     being verified and using this to its fullest degree."
+14. **What the model is for.** Said after the thread had ranked the model's
+    use as a test of the language first: "I agree it provides value on
+    testing what heather can represent and so on, but fundamentally the
+    biggest value is that it gives us a very accurate model of x86-64."
+    [Reading: accuracy is the measure. The copy must lose none of it,
+    evidence that the copy is accurate ranks with the text, and Heather's
+    theorems about native code should come to rest on it. What the work
+    teaches about the language follows from doing it and is not its aim.]
 
 Not yet decided: where the copy lives and under what notice, whether the
 upstream Lean is checked in beside it or only named by commit, how much of
