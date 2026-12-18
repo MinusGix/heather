@@ -139,6 +139,7 @@ impl Project {
         };
         ast.items.iter().any(|item| match item {
             heather_syntax::ast::Item::Decl(d) => d.name == func,
+            heather_syntax::ast::Item::Prefixed(p) => p.decl.name == func,
             _ => false,
         })
     }

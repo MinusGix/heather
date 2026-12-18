@@ -890,7 +890,11 @@ fn expand_build(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec
                 }
             }
             let tail = Matches { path: vec![&spec::COMPILE_OWNED], items: rest };
-            line.extend(tail.canonical().into_iter().skip(1));
+            let tail_args: Vec<String> = tail.canonical().into_iter().skip(1).collect();
+            if !tail_args.iter().any(|a| a == "--cache" || a == "--cache-dir" || a == "--no-cache") {
+                line.push("--cache".into());
+            }
+            line.extend(tail_args);
             let shown: Vec<String> = std::iter::once("heather native owned".to_string()).chain(line[1..].iter().map(|w| shell_word(w))).collect();
             note(format!("{}: {}", path[0].name, shown.join(" ")));
             return Ok(line);

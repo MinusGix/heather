@@ -51,7 +51,7 @@ fn new_init_and_env_outside_repo() {
     assert!(out.status.success(), "{}", text(&out));
     let proj = base.join("hello");
     assert!(proj.join("heather.toml").is_file());
-    assert!(proj.join("src/main.hthr").is_file());
+    assert!(proj.join("src/app.hthr").is_file());
     assert!(proj.join(".gitignore").is_file());
 
     // 2. `heather env` shows project, matching toolchain pin, HEATHER_LIB_DIR, and XDG cache.
@@ -111,7 +111,7 @@ fn toolchain_pin_checks_and_override() {
     // Write a small pure-math file first so this pin test doesn't cold-check
     // all of `lib/lang/ownership/owned.hthr`.
     std::fs::write(
-        proj.join("src/main.hthr"),
+        proj.join("src/app.hthr"),
         "import nat;\ntheorem t(): 1 + 1 = 2 { refl }\n",
     )
     .unwrap();
@@ -137,12 +137,12 @@ fn hybrid_project_checks_verifies_and_survives_deleting_main() {
     let manifest = std::fs::read_to_string(proj.join("heather.toml")).unwrap();
     assert!(manifest.contains("[targets.main]"), "{manifest}");
     assert!(manifest.contains("optional = true"), "{manifest}");
-    assert!(std::fs::read_to_string(proj.join("src/main.hthr")).unwrap().contains("owned fn main"));
+    assert!(std::fs::read_to_string(proj.join("src/app.hthr")).unwrap().contains("owned fn main"));
 
     // Deleting `owned fn main` keeps `heather check`, `heather verify`, and
     // default `heather build` green because `[targets.main]` has `optional = true`.
     std::fs::write(
-        proj.join("src/main.hthr"),
+        proj.join("src/app.hthr"),
         "import nat;\ntheorem add_zero(n: Nat): n + 0 = n { refl }\n",
     )
     .unwrap();
@@ -181,7 +181,7 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     let proj = base.join("axproj");
 
     std::fs::write(
-        proj.join("src/main.hthr"),
+        proj.join("src/app.hthr"),
         "import nat;\naxiom seed(): Nat;\ntheorem uses_seed(): Nat { seed() }\n",
     )
     .unwrap();
@@ -193,7 +193,7 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     let chk_out = String::from_utf8_lossy(&chk.stdout);
     assert!(chk_out.contains("ok (cache)"), "{chk_out}");
     assert!(chk_out.contains("uses axiom"), "{chk_out}");
-    assert!(chk_out.contains("main::seed"), "{chk_out}");
+    assert!(chk_out.contains("app::seed"), "{chk_out}");
     assert!(xdg.join("heather").is_dir(), "expected unified cache under {}", xdg.display());
 
     let chk_warm = run_heather(&proj, &xdg, &["check", "--limits", "dev"]);
@@ -201,7 +201,7 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     let chk_warm_out = String::from_utf8_lossy(&chk_warm.stdout);
     assert!(chk_warm_out.contains("ok (cache)"), "{chk_warm_out}");
     assert!(chk_warm_out.contains("uses axiom"), "{chk_warm_out}");
-    assert!(chk_warm_out.contains("main::seed"), "{chk_warm_out}");
+    assert!(chk_warm_out.contains("app::seed"), "{chk_warm_out}");
 
     // `heather verify` is always uncached (no `(cache)` qualifier) and still prints axioms.
     let ver = run_heather(&proj, &xdg, &["verify", "--limits", "dev"]);
@@ -209,13 +209,13 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     let ver_out = String::from_utf8_lossy(&ver.stdout);
     assert!(!ver_out.contains("(cache)"), "{ver_out}");
     assert!(ver_out.contains("uses axiom"), "{ver_out}");
-    assert!(ver_out.contains("main::seed"), "{ver_out}");
+    assert!(ver_out.contains("app::seed"), "{ver_out}");
 
-    // JSON output includes `"axioms":["main::seed"]`.
+    // JSON output includes `"axioms":["app::seed"]`.
     let ver_json = run_heather(&proj, &xdg, &["verify", "--limits", "dev", "--format", "json"]);
     assert!(ver_json.status.success(), "{}", text(&ver_json));
     let json_out = String::from_utf8_lossy(&ver_json.stdout);
-    assert!(json_out.contains("\"axioms\":[\"main::seed\"]"), "{json_out}");
+    assert!(json_out.contains("\"axioms\":[\"app::seed\"]"), "{json_out}");
 
     let _ = std::fs::remove_dir_all(&base);
 }

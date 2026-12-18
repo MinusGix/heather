@@ -24,8 +24,8 @@ shift
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HEATHER_BIN="${REPO_ROOT}/target/release/heather"
 LIB_DIR="${REPO_ROOT}/lib"
-JOBS="${HEATHER_MODULE_WORKERS:-4}"
-LIMITS="${HEATHER_LIMITS:-dev,cpu=600}"
+JOBS="${HEATHER_MODULE_WORKERS:-2}"
+LIMITS="${HEATHER_LIMITS:-memory=16G,cpu=600,core=0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -56,11 +56,10 @@ ROOTS=(
 echo "Warming Heather release cache into ${OUT_DIR} (jobs=${JOBS}, limits=${LIMITS})..."
 HEATHER_LIB_DIR="${LIB_DIR}" \
 HEATHER_NO_DAEMON=1 \
+HEATHER_MODULE_WORKERS="${JOBS}" \
 "${HEATHER_BIN}" check \
   --limits "${LIMITS}" \
   --cache-dir "${OUT_DIR}" \
-  --build-jobs "${JOBS}" \
-  --build-only \
   -L "${LIB_DIR}/std" \
   -L "${LIB_DIR}" \
   "${ROOTS[@]}"

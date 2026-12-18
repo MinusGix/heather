@@ -412,6 +412,9 @@ fn run_project_build(args: &[String]) -> ExitCode {
         for a in &target.args {
             owned_args.extend(["--arg".to_string(), a.clone()]);
         }
+        if !args.iter().any(|a| a == "--cache" || a == "--cache-dir" || a == "--no-cache") {
+            owned_args.push("--cache".into());
+        }
         for extra in args {
             owned_args.push(extra.clone());
         }

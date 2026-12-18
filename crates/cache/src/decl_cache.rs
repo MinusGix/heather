@@ -928,7 +928,7 @@ impl DeclRecordCache {
             let previous = if replace {
                 None
             } else {
-                ModuleRecords::open(&path, ImageFreshness::Exact, self.limits)
+                ModuleRecords::open(&self.read_module_path(mod_name), ImageFreshness::Exact, self.limits)
             };
             if let Some(bytes) = module_records::encode(incoming, previous, replace, base, self.limits) {
                 write_atomic(&path, &bytes)?;

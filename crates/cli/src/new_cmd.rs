@@ -118,11 +118,11 @@ pub fn create(req: &Request) -> Result<String, CliError> {
         })?;
         match req.template {
             Template::Hybrid => {
-                write_if_missing(&src_dir.join("main.hthr"), HYBRID_MAIN)?;
+                write_if_missing(&src_dir.join("app.hthr"), HYBRID_MAIN)?;
                 wrote_source = true;
             }
             Template::Bin => {
-                write_if_missing(&src_dir.join("main.hthr"), BIN_MAIN)?;
+                write_if_missing(&src_dir.join("app.hthr"), BIN_MAIN)?;
                 wrote_source = true;
             }
             Template::Math => {
@@ -176,13 +176,13 @@ fn manifest_text(pkg_name: &str, mod_name: &str, heather_ver: &str, template: Te
     match template {
         Template::Hybrid => {
             out.push_str(
-                "\n# Optional default executable target. Deleting `main` in `src/main.hthr`\n\
+                "\n# Optional default executable target. Deleting `main` in `src/app.hthr`\n\
                  # (or removing this section) leaves `heather check` working cleanly.\n\
-                 [targets.main]\nentry = \"main::main\"\nkind = \"elf\"\noptional = true\n",
+                 [targets.main]\nentry = \"app::main\"\nkind = \"elf\"\noptional = true\n",
             );
         }
         Template::Bin => {
-            out.push_str("\n[targets.main]\nentry = \"main::main\"\nkind = \"elf\"\n");
+            out.push_str("\n[targets.main]\nentry = \"app::main\"\nkind = \"elf\"\n");
         }
         Template::Dropin => {
             out.push_str(&format!(

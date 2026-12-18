@@ -416,7 +416,8 @@ fn compile_in(
             (Some(scope), Some(store))
         }
         (Some(dir), None) => {
-            let (store, rejected) = heather_cache::Cache::open(dir.clone());
+            let ro = heather_cache::readonly_dir();
+            let (store, rejected) = heather_cache::Cache::open_with_fallback(dir.clone(), ro);
             if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
                 let _ = writeln!(err, "{msg}");
             }
