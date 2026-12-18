@@ -513,6 +513,9 @@ const SWEEP_STAMP: &str = ".sweep-stamp";
 #[derive(Clone)]
 pub struct ModuleImageCache {
     dir: PathBuf,
+    /// Optional read-only shipped toolchain cache (`<prefix>/share/heather/cache/modules-v1`).
+    /// Consulted on reads when absent in `dir`; never written or retimed.
+    fallback_dir: Option<PathBuf>,
     limits: ModuleImageLimits,
     retain_bytes: u64,
     sweep_interval: std::time::Duration,
@@ -520,8 +523,13 @@ pub struct ModuleImageCache {
 
 impl ModuleImageCache {
     pub fn new(cache_dir: PathBuf) -> Self {
+        let dir = cache_dir.join("modules-v1");
+        let fallback_dir = crate::readonly_dir()
+            .map(|p| p.join("modules-v1"))
+            .filter(|fb| fb != &dir);
         Self {
-            dir: cache_dir.join("modules-v1"),
+            dir,
+            fallback_dir,
             limits: ModuleImageLimits::default(),
             retain_bytes: DEFAULT_RETAIN_BYTES,
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
@@ -529,12 +537,54 @@ impl ModuleImageCache {
     }
 
     pub fn with_limits(cache_dir: PathBuf, limits: ModuleImageLimits) -> Self {
+        let dir = cache_dir.join("modules-v1");
+        let fallback_dir = crate::readonly_dir()
+            .map(|p| p.join("modules-v1"))
+            .filter(|fb| fb != &dir);
         Self {
-            dir: cache_dir.join("modules-v1"),
+            dir,
+            fallback_dir,
             limits,
             retain_bytes: DEFAULT_RETAIN_BYTES,
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
         }
+    }
+
+    /// Explicitly attach (or clear) a read-only fallback cache root (the
+    /// parent containing `modules-v1/`).
+    pub fn with_fallback(mut self, readonly_cache_dir: Option<PathBuf>) -> Self {
+        self.fallback_dir = readonly_cache_dir
+            .map(|p| p.join("modules-v1"))
+            .filter(|fb| fb != &self.dir);
+        self
+    }
+
+    /// Return `(path, is_fallback)` checking writable `self.dir` first, then
+    /// read-only `self.fallback_dir`.
+    fn read_path(&self, file_name: &str) -> (PathBuf, bool) {
+        let primary = self.dir.join(file_name);
+        if primary.exists() {
+            return (primary, false);
+        }
+        if let Some(fb) = &self.fallback_dir {
+            let secondary = fb.join(file_name);
+            if secondary.exists() {
+                return (secondary, true);
+            }
+        }
+        (primary, false)
+    }
+
+    fn read_hmi_path(&self, key: ModuleCacheKey) -> (PathBuf, bool) {
+        self.read_path(&format!("{}.hmi", hex(&key.0)))
+    }
+
+    fn read_latest_path(&self, module: &str, dependencies: &ModuleDependencyIdentity) -> PathBuf {
+        self.read_path(&format!("{}.latest", self.world_key(module, dependencies))).0
+    }
+
+    fn read_source_path(&self, source: SourceKey) -> PathBuf {
+        self.read_path(&format!("{}.src", hex(&source.0))).0
     }
 
     /// The retention budget, for a caller that wants a smaller store (or a
@@ -679,7 +729,7 @@ impl ModuleImageCache {
         source_len: usize,
         freshness: ImageFreshness,
     ) -> Result<Option<LoadedModule>, ModuleCacheError> {
-        let pointer = match std::fs::read(self.source_path(source)) {
+        let pointer = match std::fs::read(self.read_source_path(source)) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -703,7 +753,7 @@ impl ModuleImageCache {
     /// source over whatever world it was elaborated over, if the store still
     /// holds it. What `heather web-bundle` ships.
     pub fn image_for_source(&self, source: SourceKey) -> Result<Option<PathBuf>, ModuleCacheError> {
-        let pointer = match std::fs::read(self.source_path(source)) {
+        let pointer = match std::fs::read(self.read_source_path(source)) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -711,7 +761,7 @@ impl ModuleImageCache {
         let Ok(key) = <[u8; 32]>::try_from(pointer.as_slice()) else {
             return Err(ModuleCacheError::Corrupt("module source pointer has the wrong length"));
         };
-        let path = self.path(ModuleCacheKey(key));
+        let (path, _) = self.read_hmi_path(ModuleCacheKey(key));
         Ok(path.exists().then_some(path))
     }
 
@@ -745,7 +795,7 @@ impl ModuleImageCache {
     /// stand-in prefix of [`Self::load_candidate`] must be as long as.
     fn peek_world_base(&self, key: ModuleCacheKey) -> Result<Option<u64>, ModuleCacheError> {
         let mut head = [0u8; HEADER + 9];
-        let mut file = match std::fs::File::open(self.path(key)) {
+        let mut file = match std::fs::File::open(self.read_hmi_path(key).0) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -856,7 +906,7 @@ impl ModuleImageCache {
         dependency_psi: GlobalCtx,
         freshness: ImageFreshness,
     ) -> Result<Option<LoadedModule>, ModuleCacheError> {
-        let pointer = match std::fs::read(self.latest_path(module, dependencies)) {
+        let pointer = match std::fs::read(self.read_latest_path(module, dependencies)) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -891,17 +941,18 @@ impl ModuleImageCache {
         source_len: usize,
         freshness: ImageFreshness,
     ) -> Result<Option<LoadedModule>, ModuleCacheError> {
-        let path = self.path(key);
+        let (path, from_fallback) = self.read_hmi_path(key);
         let file = match std::fs::File::open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
         // Renew it for the sweep, which evicts the least recently used
-        // first. Best-effort: a store this process cannot retime still
-        // reads, and is swept by publication time as before.
+        // first. Best-effort, and skipped for read-only fallback entries.
         let file_len = file.metadata().ok().map(|m| m.len());
-        let _ = file.set_modified(std::time::SystemTime::now());
+        if !from_fallback {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
         let max_file = self.limits.max_bytes.saturating_add(HEADER + CHECKSUM);
         // A metadata preflight alone has a TOCTOU hole: the file can grow
         // before the read. Cap the read itself and reject the sentinel byte.
@@ -1037,13 +1088,15 @@ impl ModuleImageCache {
         key: ModuleCacheKey,
         source_len: usize,
     ) -> Result<Option<VouchedModule>, ModuleCacheError> {
-        let path = self.path(key);
+        let (path, from_fallback) = self.read_hmi_path(key);
         let file = match std::fs::File::open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let _ = file.set_modified(std::time::SystemTime::now());
+        if !from_fallback {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
         let max_file = self.limits.max_bytes.saturating_add(HEADER + CHECKSUM);
         let mut bytes = Vec::new();
         file.take(max_file.saturating_add(1) as u64)
@@ -1165,7 +1218,7 @@ impl ModuleImageCache {
     /// the format too ([`ModuleCacheKey::for_source`]), so this only meets
     /// an image written at its key with another section.
     pub fn recorded_interface(&self, key: ModuleCacheKey, freshness: ImageFreshness) -> Option<[u8; 32]> {
-        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut file = std::fs::File::open(self.read_hmi_path(key).0).ok()?;
         let mut head = [0u8; HEADER + 8];
         file.read_exact(&mut head).ok()?;
         if &head[..8] != MAGIC || head[8..40] != key.0 || head[HEADER..] != heather_elab::image_format()[..8] {
@@ -1183,7 +1236,7 @@ impl ModuleImageCache {
     /// only when it matches `freshness` and records zero expected refusals
     /// (`issues/lazy-closure-module-loading.md`).
     pub fn peek_clean_interface(&self, key: ModuleCacheKey, freshness: ImageFreshness) -> Option<[u8; 32]> {
-        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut file = std::fs::File::open(self.read_hmi_path(key).0).ok()?;
         let mut head = [0u8; HEADER + 8];
         file.read_exact(&mut head).ok()?;
         if &head[..8] != MAGIC || head[8..40] != key.0 || head[HEADER..] != heather_elab::image_format()[..8] {
@@ -1204,7 +1257,7 @@ impl ModuleImageCache {
     /// does not match this build, or when it records expected refusals and
     /// `allow_refusals` is false.
     pub fn peek_header(&self, key: ModuleCacheKey, allow_refusals: bool) -> Option<ImageHeader> {
-        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut file = std::fs::File::open(self.read_hmi_path(key).0).ok()?;
         let mut head = [0u8; HEADER + 8];
         file.read_exact(&mut head).ok()?;
         if &head[..8] != MAGIC
@@ -1240,7 +1293,7 @@ impl ModuleImageCache {
     /// (`docs/infrastructure/module-dag-design.md` §7). Advisory, like the lock: `false`
     /// when it cannot tell.
     pub fn being_built(&self, key: ModuleCacheKey) -> bool {
-        if self.path(key).exists() {
+        if self.read_hmi_path(key).0.exists() {
             return false;
         }
         let path = self.dir.join(format!("{}.lock", hex(&key.0)));

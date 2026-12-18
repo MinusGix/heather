@@ -468,15 +468,65 @@ pub struct LoadedSccBundle {
 #[derive(Clone)]
 pub struct DeclRecordCache {
     dir: PathBuf,
+    /// Optional read-only shipped toolchain cache (`<prefix>/share/heather/cache/decl-records`).
+    /// Consulted on reads when absent in `dir`; never written to.
+    fallback_dir: Option<PathBuf>,
     limits: ModuleImageLimits,
 }
 
 impl DeclRecordCache {
     pub fn new(cache_dir: &Path) -> Self {
+        let dir = cache_dir.join("decl-records");
+        let fallback_dir = crate::readonly_dir()
+            .map(|p| p.join("decl-records"))
+            .filter(|fb| fb != &dir);
         Self {
-            dir: cache_dir.join("decl-records"),
+            dir,
+            fallback_dir,
             limits: ModuleImageLimits::default(),
         }
+    }
+
+    /// Explicitly attach (or clear) a read-only fallback cache root (the
+    /// parent containing `decl-records/`).
+    pub fn with_fallback(mut self, readonly_cache_dir: Option<PathBuf>) -> Self {
+        self.fallback_dir = readonly_cache_dir
+            .map(|p| p.join("decl-records"))
+            .filter(|fb| fb != &self.dir);
+        self
+    }
+
+    fn read_path(&self, file_name: &str) -> PathBuf {
+        let primary = self.dir.join(file_name);
+        if primary.exists() {
+            return primary;
+        }
+        if let Some(fb) = &self.fallback_dir {
+            let secondary = fb.join(file_name);
+            if secondary.exists() {
+                return secondary;
+            }
+        }
+        primary
+    }
+
+    fn read_exact_path(&self, key: SccCacheKey) -> PathBuf {
+        self.read_path(&format!("{}.hscc", hex(&key.0)))
+    }
+
+    fn read_latest_path(&self, scc_id: SccId) -> PathBuf {
+        self.read_path(&format!("latest-{}.hscc", hex(&scc_id.0)))
+    }
+
+    fn read_module_path(&self, module: &str) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_MODULE_RECORDS);
+        h.update(module.as_bytes());
+        self.read_path(&format!("mod-{}.hscc", hex(&h.finish())))
+    }
+
+    fn read_clean_stamp_path(&self, key: ModuleCacheKey) -> PathBuf {
+        self.read_path(&format!("clean-{}.hsc", hex(&key.bytes())))
     }
 
     pub fn exact_path(&self, key: SccCacheKey) -> PathBuf {
@@ -533,7 +583,7 @@ impl DeclRecordCache {
         key: ModuleCacheKey,
         freshness: ImageFreshness,
     ) -> Option<[u8; 32]> {
-        let bytes = std::fs::read(self.clean_stamp_path(key)).ok()?;
+        let bytes = std::fs::read(self.read_clean_stamp_path(key)).ok()?;
         if bytes.len() != CLEAN_STAMP_LEN {
             return None;
         }
@@ -557,7 +607,7 @@ impl DeclRecordCache {
     /// for `module` matching `freshness` (without decoding the bundle body).
     pub fn has_module_records(&self, module: &str, freshness: ImageFreshness) -> bool {
         use std::io::Read as _;
-        let mut file = match std::fs::File::open(self.module_path(module)) {
+        let mut file = match std::fs::File::open(self.read_module_path(module)) {
             Ok(f) => f,
             Err(_) => return false,
         };
@@ -576,13 +626,19 @@ impl DeclRecordCache {
         true
     }
 
+    /// Whether an exact bundle for `key` exists in either the writable store
+    /// or its read-only fallback layer.
+    pub fn has_exact(&self, key: SccCacheKey) -> bool {
+        self.read_exact_path(key).is_file()
+    }
+
     /// Load an exact SCC bundle matching `key` and `freshness`.
     pub fn load_exact(
         &self,
         key: SccCacheKey,
         freshness: ImageFreshness,
     ) -> Option<LoadedSccBundle> {
-        let bundle = self.load_file(&self.exact_path(key))?;
+        let bundle = self.load_file(&self.read_exact_path(key))?;
         if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
             return None;
         }
@@ -597,7 +653,7 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
     ) -> Option<Option<Hash>> {
         let load = stats::guard(Timer::DeclLoad);
-        let bytes = read_bounded(&self.exact_path(key), self.limits.max_bytes)?;
+        let bytes = read_bounded(&self.read_exact_path(key), self.limits.max_bytes)?;
         if bytes.starts_with(exact_edit::MAGIC) {
             // Sparse edit reconstruction needs all of its source metadata.
             let bundle = exact_edit::decode(self, &bytes)?;
@@ -636,7 +692,7 @@ impl DeclRecordCache {
         scc_id: SccId,
         freshness: ImageFreshness,
     ) -> Option<LoadedSccBundle> {
-        let bundle = self.load_file(&self.latest_path(scc_id))?;
+        let bundle = self.load_file(&self.read_latest_path(scc_id))?;
         if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
             return None;
         }
@@ -753,7 +809,7 @@ impl DeclRecordCache {
         module: &str,
         freshness: ImageFreshness,
     ) -> Option<LoadedSccBundle> {
-        ModuleRecords::open(&self.module_path(module), freshness, self.limits)?.into_bundle(module)
+        ModuleRecords::open(&self.read_module_path(module), freshness, self.limits)?.into_bundle(module)
     }
 
     /// Persist per-module [`DeclRecord`]s captured during demand-driven
@@ -2875,6 +2931,49 @@ theorem thm_b(): Zero = Zero { thm_a() }
             err.is_err(),
             "check-mode DeclRecord bundle must NOT replay into an export-mode Elaborator"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn readonly_fallback_serves_exact_latest_stamps_and_module_records() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-decl-ro-fb-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ro_root = dir.join("ro");
+        let rw_root = dir.join("rw");
+        let specs = [
+            ("ro_a", "fn f(n: Nat) -> Nat { n }\n", LintProfile::Default),
+        ];
+        let mut elab = Elaborator::with_prelude().expect("prelude");
+        let mut psi = PsiHashIndex::new();
+        let digest = psi.world_digest(&elab);
+        let key = SccCacheKey::compute(&specs, &digest, false, false);
+        let id = SccId::compute(&specs);
+        let out = elab
+            .elab_cyclic_modules_cached(&specs, None, true)
+            .expect("elaborate");
+
+        let ro = DeclRecordCache::new(&ro_root);
+        ro.save(key, id, &out, &elab, &mut psi).expect("save ro");
+        let mod_key = ModuleCacheKey::from_bytes([0x51u8; 32]);
+        let iface = DeclRecordCache::clean_stamp_interface(mod_key);
+        ro.save_clean_module_stamp(mod_key, iface).expect("save stamp");
+        ro.save_module_records(&out, &["ro_a"], &elab, &mut psi)
+            .expect("save module records");
+
+        let rw = DeclRecordCache::new(&rw_root).with_fallback(Some(ro_root.clone()));
+        assert!(rw.has_exact(key));
+        assert!(rw.load_exact(key, ImageFreshness::Exact).is_some());
+        assert!(rw.load_latest(id, ImageFreshness::Exact).is_some());
+        assert_eq!(rw.peek_clean_module_interface(mod_key, ImageFreshness::Exact), Some(iface));
+        assert!(rw.has_module_records("ro_a", ImageFreshness::Exact));
+        assert!(rw.load_module_records("ro_a", ImageFreshness::Exact).is_some());
+        // Writable layer stays empty — reads never copy from fallback.
+        assert!(!rw_root.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

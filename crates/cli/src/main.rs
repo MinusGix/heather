@@ -172,6 +172,9 @@ fn one_malloc_arena(command: Option<&str>) {
 fn one_malloc_arena(_command: Option<&str>) {}
 
 fn main() -> ExitCode {
+    if let Some(ro) = heather_cli::toolchain::discover_toolchain_cache(std::env::current_exe().ok().as_deref()) {
+        heather_cache::set_readonly_dir(ro);
+    }
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     heather_cli::runs::set_typed(raw_args.clone());
     rails::quiet_broken_pipe();

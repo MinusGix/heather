@@ -6659,7 +6659,8 @@ fn latest_hmi_exists(
         h.update(dependency);
     }
     let name = format!("{}.latest", heather_cache::sha256::hex(&h.finish()));
-    cache_dir.join("modules-v1").join(name).exists()
+    cache_dir.join("modules-v1").join(&name).exists()
+        || heather_cache::readonly_dir().is_some_and(|ro| ro.join("modules-v1").join(&name).exists())
 }
 
 fn probe_clean_closure_detailed(
@@ -7589,7 +7590,7 @@ pub fn plan_cyclic_demand_replay(
     );
 
     if let [target] = target_indices
-        && !heather_cache::decl_cache::DeclRecordCache::new(cache_dir).exact_path(exact_key).is_file()
+        && !heather_cache::decl_cache::DeclRecordCache::new(cache_dir).has_exact(exact_key)
         && uses_generated_member(&cyclic.graph.modules[*target].src,
             cyclic.graph.imports[*target].iter().map(|&i| &cyclic.graph.modules[i]))
     {

@@ -114,6 +114,21 @@ pub fn default_dir_source() -> &'static str {
     }
 }
 
+static READONLY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Configure a process-wide read-only fallback cache directory (such as a
+/// shipped `<exe>/../share/heather/cache`). Consulted on reads by
+/// [`module_image::ModuleImageCache`], [`decl_cache::DeclRecordCache`], and
+/// [`Cache::open_with_fallback`]; never written to.
+pub fn set_readonly_dir(dir: PathBuf) {
+    let _ = READONLY_DIR.set(dir);
+}
+
+/// The configured process-wide read-only fallback cache directory, if any.
+pub fn readonly_dir() -> Option<PathBuf> {
+    READONLY_DIR.get().cloned()
+}
+
 /// `heather check --cache`'s (and default project `check`'s) directory when no
 /// `--cache-dir` names one: `$HEATHER_CACHE_DIR/check`, else the unified
 /// per-user cache (`$XDG_CACHE_HOME/heather` or `$HOME/.cache/heather`), else
