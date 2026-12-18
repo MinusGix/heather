@@ -212,17 +212,20 @@ test("a prerequisite starts first and only its readers wait for it", async () =>
   const write = process.stdout.write;
   try {
     const built = join(dir, "built");
+    const independent = join(dir, "independent");
     const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
     // The gate publishes its store only at the end; a reader that started
     // early would find it missing and fail, and an independent target runs
-    // while the gate is still going.
+    // while the gate is still going. Wait for that target's signal rather
+    // than assuming it starts within a fixed fraction of a second.
     const targets = orderTargets([
       { name: "native_cat", label: "native_cat.rs", executable: "bash", args: ["-c",
         '[[ -f "$1" ]] && printf "%s\\n" "$2"', "reader", built, summary] },
       { name: "lib_std_list", label: "lib_std_list.rs", executable: "bash", args: ["-c",
-        '[[ ! -f "$1" ]] && printf "%s\\n" "$2"', "independent", built, summary] },
+        '[[ ! -f "$1" ]] && touch "$3" && printf "%s\\n" "$2"', "independent", built, summary, independent] },
       { name: "library", label: "library.rs", executable: "bash", args: ["-c",
-        'sleep 0.5; touch "$1"; printf "%s\\n" "$2"', "gate", built, summary] },
+        'for ((i=0; i<500; i++)); do [[ -f "$3" ]] && break; sleep 0.01; done; ' +
+        '[[ -f "$3" ]] && touch "$1" && printf "%s\\n" "$2"', "gate", built, summary, independent] },
     ], new Map([["native_cat.rs", 900], ["lib_std_list.rs", 800], ["library.rs", 1]]));
     assert.deepEqual(targets.map((t) => [t.name, t.after]),
       [["library", []], ["native_cat", ["library"]], ["lib_std_list", []]]);
