@@ -42,6 +42,8 @@ pub enum Answer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SatError {
+    /// CaDiCaL literals can name at most `i32::MAX` variables.
+    TooManyVariables(u32),
     /// A literal is 0 or names a variable above `num_vars`.
     BadLiteral(i32),
     /// The solver stopped without an answer.
@@ -54,7 +56,10 @@ pub enum SatError {
 }
 
 pub fn solve(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatError> {
-    if let Some(&l) = clauses.iter().flatten().find(|&&l| l == 0 || l.unsigned_abs() > num_vars) {
+    if num_vars > i32::MAX as u32 {
+        return Err(SatError::TooManyVariables(num_vars));
+    }
+    if let Some(&l) = clauses.iter().flatten().find(|&&l| l == 0 || l == i32::MIN || l.unsigned_abs() > num_vars) {
         return Err(SatError::BadLiteral(l));
     }
     // The solver derives nothing from a clause that is already empty: the
@@ -75,9 +80,9 @@ fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>]) -> Result<Answer, SatErro
     let mut s = ffi::Session::new();
     for c in clauses {
         for &l in c {
-            s.add(l);
+            s.add(l).map_err(SatError::BadLiteral)?;
         }
-        s.add(0);
+        s.add(0).map_err(SatError::BadLiteral)?;
     }
     match s.solve() {
         10 => Ok(Answer::Satisfiable((1..=num_vars as i32).map(|v| s.val(v) > 0).collect())),

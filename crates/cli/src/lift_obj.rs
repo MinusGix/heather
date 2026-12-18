@@ -1340,21 +1340,28 @@ pub(crate) fn module_text(p: &str, symbol: &str, object: &str, object_digest: &s
     let name = |offset: usize| landed.binary_search(&offset).map_or(0, |i| i + 1);
     let returns = returns_shape(lifted);
     let mut t = String::new();
-    let _ = writeln!(t, "// `{symbol}`, lifted by `heather lift-obj` from an ELF object: an untrusted");
+    let comment_symbol = comment_text(symbol);
+    let comment_object = comment_text(object);
+    let comment_object_digest = comment_text(object_digest);
+    let comment_section = comment_text(&found.section);
+    let comment_prefix = comment_text(p);
+    let _ = writeln!(t, "// `{comment_symbol}`, lifted by `heather lift-obj` from an ELF object: an untrusted");
     let _ = writeln!(t, "// reading, checked through the model's encoder");
     let _ = writeln!(t, "// (docs/native/verified-drop-in-equivalence-design.md §3.1, stage D1).");
     let _ = writeln!(t, "//");
-    let _ = writeln!(t, "// object: {object}, sha256 {object_digest}");
-    let _ = writeln!(t, "// symbol: {symbol}, {} bytes at {:#x} of `{}`, sha256 {digest}", found.bytes.len(), found.offset, found.section);
+    let _ = writeln!(t, "// object: {comment_object}, sha256 {comment_object_digest}");
+    let _ = writeln!(t, "// symbol: {comment_symbol}, {} bytes at {:#x} of `{comment_section}`, sha256 {digest}", found.bytes.len(), found.offset);
     let _ = writeln!(t, "//");
-    let _ = writeln!(t, "// The disassembler that proposed `{p}_prog` is untrusted. `{p}_lifted` checks by");
+    let _ = writeln!(t, "// The disassembler that proposed `{comment_prefix}_prog` is untrusted. `{comment_prefix}_lifted` checks by");
     let _ = writeln!(t, "// evaluation that the encoder lays it out as exactly the symbol's bytes, so a");
-    let _ = writeln!(t, "// theorem about a `Site` of `{p}_prog` (whose residency is stated over");
+    let _ = writeln!(t, "// theorem about a `Site` of `{comment_prefix}_prog` (whose residency is stated over");
     let _ = writeln!(t, "// `assemble`) is a theorem about those bytes in memory. The premise left is");
     let _ = writeln!(t, "// that these bytes are the ones that run (the digests above pin which).");
     let _ = writeln!(t, "//");
     for &(offset, item) in &lifted.items {
-        let _ = writeln!(t, "//   {offset:#06x}  {:<26} {}", hex_bytes(&encode(item, offset)), item_text_named(item, &name));
+        let encoded = comment_text(&hex_bytes(&encode(item, offset)));
+        let item = comment_text(&item_text_named(item, &name));
+        let _ = writeln!(t, "//   {offset:#06x}  {encoded:<26} {item}");
     }
     let _ = writeln!(t, "import bitvec;\nimport list;\nimport logic;\nimport nat;\nimport option;\nimport x86_64;\nimport x86_64_block;");
     let _ = writeln!(t, "import x86_64_fetch;\nimport x86_64_data_read;\nimport x86_64_fetched_code;\nimport x86_64_store;\nimport x86_64_stack;");
@@ -1397,6 +1404,21 @@ pub(crate) fn module_text(p: &str, symbol: &str, object: &str, object_digest: &s
         let _ = writeln!(t, "// stores is reasoned about through `Wp` (linux_x86_64_wp.hthr).");
     }
     t
+}
+
+/// Keep filesystem and ELF metadata on its generated comment line. Heather
+/// source is UTF-8, so printable Unicode remains readable while every control
+/// character receives Rust's visible escape spelling.
+fn comment_text(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_control() {
+            escaped.extend(c.escape_default());
+        } else {
+            escaped.push(c);
+        }
+    }
+    escaped
 }
 
 fn returns_text(p: &str) -> String {
@@ -1455,6 +1477,21 @@ mod tests {
 
     fn lifted_text(bytes: &[u8]) -> Vec<String> {
         lift(bytes).ok().unwrap().items.iter().map(|&(_, i)| item_text(i)).collect()
+    }
+
+    #[test]
+    fn generated_comments_escape_metadata_controls() {
+        assert_eq!(comment_text("name\r\n\t"), "name\\r\\n\\t");
+        let found = Symbol { bytes: vec![0xc3], section: ".text\n theorem section_injected".into(), offset: 0, relocations: Vec::new() };
+        let lifted = lift(&found.bytes).ok().unwrap();
+        let text = module_text("safe", "symbol\n theorem symbol_injected", "object.o\r\n theorem object_injected", "digest", &found, &lifted);
+
+        assert!(text.contains("`symbol\\n theorem symbol_injected`"), "{text}");
+        assert!(text.contains("// object: object.o\\r\\n theorem object_injected, sha256 digest"), "{text}");
+        assert!(text.contains("of `.text\\n theorem section_injected`"), "{text}");
+        for injected in ["\n theorem symbol_injected", "\n theorem object_injected", "\n theorem section_injected"] {
+            assert!(!text.contains(injected), "{text}");
+        }
     }
 
     #[test]
