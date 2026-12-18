@@ -4,7 +4,7 @@ status: open
 labels: [native,x86,semantics,design]
 area: heather-in-heather
 milestone: [hih-program-logic]
-degraded-by: [constructor-names-shared-within-module, alias-members-not-dot-callable, member-clash-not-settled-by-import, nat-divmod-literal-unary, indexed-families, indexed-constructor-grouped-fields, inductive-not-declarable-under-owner-path, equality-test-at-deceq-type-variable, type-arguments-not-inferred-through-type-former]
+degraded-by: [constructor-names-shared-within-module, alias-members-not-dot-callable, member-clash-not-settled-by-import, nat-divmod-literal-unary, indexed-families, indexed-constructor-grouped-fields, inductive-not-declarable-under-owner-path, equality-test-at-deceq-type-variable, type-arguments-not-inferred-through-type-former, comparison-of-comparisons-not-read-as-bool]
 created: 2026-12-18
 updated: 2026-12-18
 ---
