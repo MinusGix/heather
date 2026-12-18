@@ -198,9 +198,14 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Vec<Options>, String> {
         certify: true,
         optimize: true,
         explain: OwnedExplain::No,
-        // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
-        search: heather_cli::config::workspace_search(cwd)
-            .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]),
+        // A project's roots + discovered Heather libraries, or workspace `[paths] search`.
+        search: {
+            let ws = heather_cli::config::workspace(cwd);
+            match heather_cli::project::current(cwd) {
+                Some(proj) => proj.search_roots(cwd, ws.as_ref()),
+                None => heather_cli::config::default_search(cwd, ws.as_ref()),
+            }
+        },
         cache: None,
         freshness: ImageFreshness::Exact,
         kernel_workers: None,
@@ -534,7 +539,7 @@ fn compile_export(
                 *world = Some(snapshot.fork());
                 return Ok(());
             }
-            let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+            let stdlib_dir = heather_cli::toolchain::stdlib_dir(cwd);
             let loaded_elab = if let Some(cg) = cyclic_graph {
                 load_cyclic_modules(
                     daemon,
@@ -779,7 +784,7 @@ fn compile_export(
                             };
                             match refusal_loaded {
                                 Ok((ref_sources, ref_hashes, ref_base)) => {
-                                    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+                                    let stdlib_dir = heather_cli::toolchain::stdlib_dir(cwd);
                                     let to_load: Vec<(loader::Module, LintProfile, bool)> = ref_sources
                                         .iter()
                                         .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
@@ -807,7 +812,7 @@ fn compile_export(
                                     }
                                 }
                                 Err(e) if e.code() == "load/import-cycle" => {
-                                    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+                                    let stdlib_dir = heather_cli::toolchain::stdlib_dir(cwd);
                                     match loader::load_extra_then_cyclic(&o.source, &o.search, &refusal_imports)
                                         .map_err(|e2| e2.msg)
                                         .and_then(|(cg, _)| {

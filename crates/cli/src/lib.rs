@@ -20,6 +20,10 @@
 pub mod args;
 // `.heather/config.toml` (docs/infrastructure/cli-design.md §5.1).
 pub mod config;
+// `heather.toml` standalone project manifest.
+pub mod project;
+// Toolchain library discovery and version pinning.
+pub mod toolchain;
 // `heather fix --diff`.
 pub mod diff;
 // `heather x`: the workspace's tasks.
@@ -33,6 +37,8 @@ pub mod export_k0;
 // so the gate reads the generator the script runs.
 pub mod linked;
 pub mod loader;
+// `heather new` and `heather init`.
+pub mod new_cmd;
 pub mod owned_image;
 // Run records: `target/heather/runs/` (docs/infrastructure/cli-design.md §6.5).
 pub mod runs;

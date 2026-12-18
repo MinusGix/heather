@@ -116,6 +116,9 @@ pub fn take(args: &mut Vec<String>) -> Result<(), CliError> {
     while i < args.len() {
         match args[i].as_str() {
             "--" => break,
+            "--ignore-toolchain" => {
+                args.remove(i);
+            }
             "-Z" | "--trace" if i + 1 < args.len() => {
                 let value = args.remove(i + 1);
                 let flag = args.remove(i);

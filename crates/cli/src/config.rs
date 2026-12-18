@@ -227,17 +227,24 @@ pub fn profile_flags(
 }
 
 /// The search path of a run in `cwd` that names no `-L`: the workspace's
-/// `[paths] search`, or else `lib/std` and `lib` under `cwd` where they
-/// exist (relative when `cwd` is `.`).
+/// `[paths] search`, or else the discovered Heather library root
+/// (`HEATHER_LIB_DIR` → `<exe>/../share/heather/lib` → sentinel-gated
+/// `<cwd>/lib`), or else `lib/std` and `lib` under `cwd` where they exist.
 pub fn default_search(cwd: &Path, workspace: Option<&Workspace>) -> Vec<PathBuf> {
-    match workspace.and_then(|w| w.search.clone()) {
-        Some(dirs) => dirs.into_iter().filter(|p| p.is_dir()).collect(),
-        None => ["lib/std", "lib"]
-            .iter()
-            .map(|dir| if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) })
-            .filter(|p| p.is_dir())
-            .collect(),
+    if let Some(dirs) = workspace.and_then(|w| w.search.clone()) {
+        return dirs.into_iter().filter(|p| p.is_dir()).collect();
     }
+    if let Some(found) = crate::toolchain::discover_lib_root(cwd, true) {
+        let roots = crate::toolchain::lib_search_roots(&found.root);
+        if !roots.is_empty() {
+            return roots;
+        }
+    }
+    ["lib/std", "lib"]
+        .iter()
+        .map(|dir| if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) })
+        .filter(|p| p.is_dir())
+        .collect()
 }
 
 /// A whole number of bytes, or of KiB, MiB, GiB or TiB with `K`, `M`, `G`

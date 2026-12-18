@@ -540,7 +540,19 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
         return Err(err);
     }
     let matches = read(path, words)?;
-    check_counts(&matches)?;
+    let ignore_toolchain = matches.items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--ignore-toolchain"))
+        || leading.iter().any(|f| f == "--ignore-toolchain");
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let project_exempt = matches.path.len() == 1
+        && matches!(matches.path[0].name, "check" | "verify" | "build" | "run")
+        && crate::project::find(&cwd).is_some();
+    if !project_exempt {
+        check_counts(&matches)?;
+    } else if let Some(max) = matches.command().max {
+        if matches.positionals().count() > max {
+            check_counts(&matches)?;
+        }
+    }
     let mut canonical = matches.canonical();
     // The binary dispatches a renamed command on its old name.
     let dispatch = spec::dispatch_name(&matches.path);
@@ -550,10 +562,19 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     // read the command first.
     let at = dispatch.len();
     canonical.splice(at..at, leading);
+    // Check toolchain version pins for project-aware commands (never for
+    // `new`, `init`, `env`, `help`, or `version`).
+    if !ignore_toolchain
+        && matches.path.len() == 1
+        && matches!(matches.path[0].name, "check" | "verify" | "build" | "run" | "goals" | "watch" | "fix" | "eval" | "obligations" | "axioms")
+    {
+        crate::project::check_active_pin(&cwd)?;
+    }
     let canonical = expand_profiles(&matches.path, canonical)?;
-    let canonical = expand_build(&matches.path, canonical)?;
-    let canonical = expand_targets(&matches.path, canonical)?;
-    Ok(Outcome::Run(expand_fix(&matches.path, canonical)))
+    let (matches_path, canonical) = expand_verify(&matches.path, canonical);
+    let canonical = expand_build(&matches_path, canonical)?;
+    let canonical = expand_targets(&matches_path, canonical)?;
+    Ok(Outcome::Run(expand_fix(&matches_path, canonical)))
 }
 
 /// `heather x`: the task list, or the line that runs one.
@@ -645,6 +666,17 @@ fn source_alone(items: &[Item], source: bool) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `verify …` is `check --no-cache …`: always checks directly against this
+/// build's kernel (axioms remain allowed unless `--deny-axioms` is passed).
+fn expand_verify(path: &[&'static Command], mut canonical: Vec<String>) -> (Vec<&'static Command>, Vec<String>) {
+    if path.len() == 1 && path[0].name == "verify" {
+        canonical.splice(0..1, ["check".to_string(), "--no-cache".to_string()]);
+        (vec![&spec::CHECK], canonical)
+    } else {
+        (path.to_vec(), canonical)
+    }
+}
+
 /// `fix …` is `check --fix …`: the line `main` dispatches.
 fn expand_fix(path: &[&'static Command], mut canonical: Vec<String>) -> Vec<String> {
     if path.len() == 1 && path[0].name == "fix" {
@@ -653,8 +685,8 @@ fn expand_fix(path: &[&'static Command], mut canonical: Vec<String>) -> Vec<Stri
     canonical
 }
 
-/// The search path a command will have: `-L`, or the workspace's, or the
-/// default.
+/// The search path a command will have: `-L`, or the project's + toolchain's,
+/// or the workspace's, or the default.
 fn search_of(items: &[Item], cwd: &std::path::Path) -> Vec<std::path::PathBuf> {
     let explicit: Vec<std::path::PathBuf> = items
         .iter()
@@ -663,11 +695,14 @@ fn search_of(items: &[Item], cwd: &std::path::Path) -> Vec<std::path::PathBuf> {
             _ => None,
         })
         .collect();
-    if explicit.is_empty() {
-        crate::config::default_search(cwd, crate::config::workspace(cwd).as_ref())
-    } else {
-        explicit
+    if !explicit.is_empty() {
+        return explicit;
     }
+    let ws = crate::config::workspace(cwd);
+    if let Some(proj) = crate::project::current(cwd) {
+        return proj.search_roots(cwd, ws.as_ref());
+    }
+    crate::config::default_search(cwd, ws.as_ref())
 }
 
 /// `build` and `run` (docs/infrastructure/cli-design.md §3) as the
@@ -682,13 +717,155 @@ fn expand_build(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec
     let running = path[0].name == "run";
     let matches = read(path.to_vec(), &canonical[1..])?;
     let cwd = std::env::current_dir().unwrap_or_default();
+    let search = search_of(&matches.items, &cwd);
+    let project = crate::project::discover(&cwd)?;
+
+    // Check whether `--` appeared before any positional (so `heather run -- 5`
+    // passes `5` as an argument to the project's default target rather than
+    // treating `5` as a target name).
+    let mut saw_double_dash_first = false;
+    for item in &matches.items {
+        match item {
+            Item::DoubleDash => {
+                saw_double_dash_first = true;
+                break;
+            }
+            Item::Positional(_) => break,
+            _ => {}
+        }
+    }
+
     let mut positionals = matches.items.iter().filter_map(|i| match i {
         Item::Positional(p) => Some(p.clone()),
         _ => None,
     });
-    let target = positionals.next().unwrap_or_default();
-    let run_args: Vec<String> = positionals.collect();
-    let (file, function) = owned_target(&target, &cwd, &search_of(&matches.items, &cwd))?;
+    let (target_word, run_args): (Option<String>, Vec<String>) = if saw_double_dash_first && running {
+        (None, positionals.collect())
+    } else {
+        (positionals.next(), positionals.collect())
+    };
+
+    // Inside a `heather.toml` project:
+    // - `heather build` (no target) builds all active `[targets.*]` (or checks `src/` if none).
+    // - `heather build <name>` / `heather run [name]` resolves a named `[targets.<name>]`.
+    if let Some(proj) = &project {
+        if !running && target_word.is_none() {
+            let mut line = vec!["project-build".to_string()];
+            for item in &matches.items {
+                if !matches!(item, Item::Positional(_) | Item::DoubleDash) {
+                    let tmp = Matches { path: path.to_vec(), items: vec![item.clone()] };
+                    line.extend(tmp.canonical().into_iter().skip(1));
+                }
+            }
+            return Ok(line);
+        }
+        let resolved_target = match &target_word {
+            None if running => {
+                let Some(t) = proj.default_run_target(&search) else {
+                    let mut err = CliError::new(
+                        "cli/unknown-target",
+                        format!("project `{}` has no active default ELF target to run", proj.name),
+                    );
+                    let active: Vec<&str> = proj.active_targets(&search).into_iter().map(|t| t.name.as_str()).collect();
+                    if !active.is_empty() {
+                        err.helps.push(format!("name one explicitly: {}", active.join(", ")));
+                    } else {
+                        err.helps.push("add a `[targets.main]` entry with `kind = \"elf\"` to `heather.toml`, or pass `file.hthr::fn`".into());
+                    }
+                    return Err(err);
+                };
+                Some(t)
+            }
+            Some(name) if !name.contains(".hthr::") && !name.contains("::") => {
+                match proj.target(name) {
+                    Some(t) => Some(t),
+                    None => {
+                        let mut err = CliError::new(
+                            "cli/unknown-target",
+                            format!("project `{}` has no target `{name}` in {}", proj.name, proj.file.display()),
+                        );
+                        let names: Vec<&str> = proj.targets.iter().map(|t| t.name.as_str()).collect();
+                        if let Some(near) = nearest(name, names.iter().copied()) {
+                            err.helps.push(format!("did you mean `{near}`?"));
+                        } else if !names.is_empty() {
+                            err.notes.push(format!("declared targets: {}", names.join(", ")));
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let Some(t) = resolved_target {
+            let (file, function) = proj.resolve_entry(t, &search).map_err(|msg| {
+                CliError::new("cli/unknown-target", msg)
+            })?;
+            let out_default = t.out.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| t.name.clone());
+            let mut line = vec!["compile-owned".to_string(), file.display().to_string(), function];
+            let has_emit = matches.items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--emit" || flag.name == "-o"));
+            if !running && !has_emit {
+                match t.kind {
+                    crate::project::TargetKind::Elf => line.extend(["--elf".to_string(), out_default.clone()]),
+                    crate::project::TargetKind::Asm => line.extend(["--asm".to_string(), format!("{out_default}.s")]),
+                }
+            }
+            if running {
+                line.push("--run".into());
+            }
+            if !t.certify && !matches.items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--no-certify")) {
+                line.push("--no-certify".into());
+            }
+            if let Some(s) = &t.stack
+                && !matches.items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--stack"))
+            {
+                line.extend(["--stack".to_string(), s.clone()]);
+            }
+            if let Some(a) = &t.arena
+                && !matches.items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--arena"))
+            {
+                line.extend(["--arena".to_string(), a.clone()]);
+            }
+            let effective_args = if !run_args.is_empty() { &run_args } else { &t.args };
+            for a in effective_args {
+                line.extend(["--arg".to_string(), a.clone()]);
+            }
+            let mut rest = Vec::new();
+            for item in &matches.items {
+                match item {
+                    Item::Flag { flag, value: Some(v) } if flag.name == "--emit" => {
+                        for kind in v.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+                            let (name, at) = match kind.split_once('=') {
+                                Some((n, p)) => (n, Some(p.to_string())),
+                                None => (kind, None),
+                            };
+                            match (name, at) {
+                                ("asm", at) => line.extend(["--asm".to_string(), at.unwrap_or_else(|| format!("{out_default}.s"))]),
+                                ("elf", at) => line.extend(["--elf".to_string(), at.unwrap_or_else(|| out_default.clone())]),
+                                ("report", None) => line.push("--report".into()),
+                                _ => return Err(CliError::new("cli/bad-value", format!("`--emit` writes no `{name}`"))),
+                            }
+                        }
+                    }
+                    Item::Flag { flag, value: Some(v) } if flag.name == "-o" => {
+                        match t.kind {
+                            crate::project::TargetKind::Elf => line.extend(["--elf".to_string(), v.clone()]),
+                            crate::project::TargetKind::Asm => line.extend(["--asm".to_string(), v.clone()]),
+                        }
+                    }
+                    Item::Positional(_) | Item::DoubleDash => {}
+                    other => rest.push(other.clone()),
+                }
+            }
+            let tail = Matches { path: vec![&spec::COMPILE_OWNED], items: rest };
+            line.extend(tail.canonical().into_iter().skip(1));
+            let shown: Vec<String> = std::iter::once("heather native owned".to_string()).chain(line[1..].iter().map(|w| shell_word(w))).collect();
+            note(format!("{}: {}", path[0].name, shown.join(" ")));
+            return Ok(line);
+        }
+    }
+
+    let target = target_word.unwrap_or_default();
+    let (file, function) = owned_target(&target, &cwd, &search)?;
     let bad = |message: String| {
         let mut err = CliError::new("cli/bad-value", message);
         err.notes.push("`--emit` takes `elf`, `asm` and `report`, each optionally `=<path>`: `--emit asm,elf=bin/gcd`".into());
@@ -819,10 +996,34 @@ fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<V
         err.helps.push("`heather fix --dry-run --diff <target>`".into());
         return Err(err);
     }
+    // Inside a `heather.toml` project, `heather check` / `heather verify` with
+    // no targets checks `src/`, and `[policy] deny-axioms = true` adds
+    // `--deny-axioms` automatically.
+    let mut expanded = false;
+    let project = crate::project::current(&cwd);
+    if path[0].name == "check"
+        && let Some(proj) = &project
+    {
+        let has_target = matches.items.iter().any(|i| matches!(i, Item::Positional(_)));
+        let exempt = flagged(&matches.items, &["-e", "--build-worker"]);
+        if !has_target && !exempt {
+            if !proj.src.is_dir() {
+                return Err(CliError::new(
+                    "cli/unknown-target",
+                    format!("project `{}` source directory `{}` does not exist", proj.name, proj.src.display()),
+                ));
+            }
+            matches.items.push(Item::Positional(proj.src.display().to_string()));
+            expanded = true;
+        }
+        if proj.deny_axioms && !flagged(&matches.items, &["--deny-axioms"]) {
+            matches.items.push(Item::Flag { flag: &spec::DENY_AXIOMS, value: None });
+            expanded = true;
+        }
+    }
     let search = search_of(&matches.items, &cwd);
     let mut items = Vec::new();
     let mut decls: Vec<(String, String)> = Vec::new();
-    let mut expanded = false;
     let mut failed_note = None;
     let mut after_dash = false;
     for item in std::mem::take(&mut matches.items) {

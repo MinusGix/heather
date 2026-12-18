@@ -249,6 +249,129 @@ fn main() -> ExitCode {
     code
 }
 
+/// Runs `heather new` or `heather init`.
+fn run_new(args: &[String], init: bool) -> ExitCode {
+    let stderr_color = color::stderr_enabled();
+    let mut dir: Option<PathBuf> = None;
+    let mut name: Option<String> = None;
+    let mut template = heather_cli::new_cmd::Template::Hybrid;
+    let mut picked: Option<&str> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--name" => match it.next() {
+                Some(v) => name = Some(v.clone()),
+                None => {
+                    eprintln!("{}: `--name` needs a value", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+            },
+            "--bin" | "--math" | "--lib" | "--dropin" => {
+                if let Some(prev) = picked {
+                    eprintln!("{}: pick one template flag (got both `{prev}` and `{arg}`)", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+                picked = Some(arg.as_str());
+                template = match arg.as_str() {
+                    "--bin" => heather_cli::new_cmd::Template::Bin,
+                    "--math" => heather_cli::new_cmd::Template::Math,
+                    "--lib" => heather_cli::new_cmd::Template::Lib,
+                    "--dropin" => heather_cli::new_cmd::Template::Dropin,
+                    _ => unreachable!(),
+                };
+            }
+            other if !other.starts_with('-') => dir = Some(PathBuf::from(other)),
+            other => {
+                eprintln!("{}: unknown option `{other}`", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let dir = dir.unwrap_or_else(|| PathBuf::from("."));
+    let req = heather_cli::new_cmd::Request { dir, name, template, init };
+    match heather_cli::new_cmd::create(&req) {
+        Ok(summary) => {
+            print!("{summary}");
+            ExitCode::SUCCESS
+        }
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), stderr_color));
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Builds every active `[targets.<name>]` in `heather.toml` (skipping deleted
+/// `optional = true` targets). If no active targets remain, checks `src/`.
+fn run_project_build(args: &[String]) -> ExitCode {
+    let stderr_color = color::stderr_enabled();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let project = match heather_cli::project::discover(&cwd) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            eprintln!("{}: no `{}` found above {}", color::error_label(stderr_color), heather_cli::project::FILE, cwd.display());
+            return ExitCode::from(2);
+        }
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), stderr_color));
+            return ExitCode::from(2);
+        }
+    };
+    let ws = heather_cli::config::workspace(&cwd);
+    let search = project.search_roots(&cwd, ws.as_ref());
+    let active = project.active_targets(&search);
+    if active.is_empty() {
+        eprintln!("build: project `{}` has no active targets; checking {}", project.name, project.src.display());
+        let mut check_args = vec![project.src.display().to_string()];
+        if project.deny_axioms {
+            check_args.push("--deny-axioms".into());
+        }
+        return match parse_check_args(&check_args) {
+            Ok((opts, files)) => check(&opts, &files),
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                ExitCode::from(2)
+            }
+        };
+    }
+    for target in active {
+        let (file, func) = match project.resolve_entry(target, &search) {
+            Ok(pair) => pair,
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        };
+        let out_default = target.out.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| target.name.clone());
+        let mut owned_args = vec![file.display().to_string(), func];
+        match target.kind {
+            heather_cli::project::TargetKind::Elf => owned_args.extend(["--elf".to_string(), out_default]),
+            heather_cli::project::TargetKind::Asm => owned_args.extend(["--asm".to_string(), format!("{out_default}.s")]),
+        }
+        if !target.certify {
+            owned_args.push("--no-certify".into());
+        }
+        if let Some(s) = &target.stack {
+            owned_args.extend(["--stack".to_string(), s.clone()]);
+        }
+        if let Some(a) = &target.arena {
+            owned_args.extend(["--arena".to_string(), a.clone()]);
+        }
+        for a in &target.args {
+            owned_args.extend(["--arg".to_string(), a.clone()]);
+        }
+        for extra in args {
+            owned_args.push(extra.clone());
+        }
+        eprintln!("build: target `{}` ({})", target.name, target.entry);
+        let code = owned::run(&owned_args);
+        if code != ExitCode::SUCCESS {
+            return code;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 /// Runs task `args[0]` of the workspace with the rest of `args`, as
 /// `sh -c '<run> "$@"'`, replacing this process.
 fn run_task(args: &[String]) -> ExitCode {
@@ -274,6 +397,9 @@ fn run_task(args: &[String]) -> ExitCode {
 fn run(args: Vec<String>) -> ExitCode {
     let stderr_color = color::stderr_enabled();
     match args.split_first() {
+        Some((cmd, rest)) if cmd == "new" => run_new(rest, false),
+        Some((cmd, rest)) if cmd == "init" => run_new(rest, true),
+        Some((cmd, rest)) if cmd == "project-build" => run_project_build(rest),
         Some((cmd, rest)) if cmd == "check" => match parse_check_args(rest) {
             Ok((opts, files)) if opts.build_worker && files.is_empty() && opts.cache => build_worker(&opts),
             Ok((opts, files)) if !files.is_empty() => check(&opts, &files),
@@ -619,6 +745,10 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             // process's own (`limits.rs`).
             "--daemon" | "--no-daemon" | "--socket" | "--limits" => {}
             "--cache" => opts.cache = true,
+            "--no-cache" => {
+                opts.cache = false;
+                opts.images = ImageFreshness::Exact;
+            }
             "--json" => {
                 opts.json = true;
                 opts.format = report::Format::Json;
@@ -691,7 +821,10 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     // here, so it finds the client's workspace.
     let workspace = heather_cli::config::workspace(cwd);
     if opts.search.is_empty() {
-        opts.search = heather_cli::config::default_search(cwd, workspace.as_ref());
+        opts.search = match heather_cli::project::current(cwd) {
+            Some(proj) => proj.search_roots(cwd, workspace.as_ref()),
+            None => heather_cli::config::default_search(cwd, workspace.as_ref()),
+        };
     }
     if opts.kernel_workers.is_none() && std::env::var_os("HEATHER_KERNEL_WORKERS").is_none() {
         opts.kernel_workers = workspace.as_ref().and_then(|w| w.defaults.kernel_workers);
@@ -1096,7 +1229,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         continue;
                     }
                 }
-                let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+                let stdlib_dir = heather_cli::toolchain::stdlib_dir(Path::new("."));
                 let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
                     .graph
                     .modules
@@ -1607,7 +1740,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // first (`docs/infrastructure/module-dag-design.md` §7): the library gate's
         // children share one store, and without this one waits on another's
         // build lock with modules of its own ready.
-        let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+        let stdlib_dir = heather_cli::toolchain::stdlib_dir(Path::new("."));
         let lint_profiles: Vec<heather_elab::LintProfile> =
             modules.iter().map(|m| m.lint_profile_with(stdlib_dir.as_deref())).collect();
         let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
@@ -2340,7 +2473,10 @@ fn explain_import_cmd(args: &[String]) -> ExitCode {
     if search.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let workspace = heather_cli::config::workspace(&cwd);
-        search = heather_cli::config::default_search(&cwd, workspace.as_ref());
+        search = match heather_cli::project::current(&cwd) {
+            Some(proj) => proj.search_roots(&cwd, workspace.as_ref()),
+            None => heather_cli::config::default_search(&cwd, workspace.as_ref()),
+        };
     }
     let file_path = Path::new(file_arg);
     let effective_search = search_for_path(file_path, &search);
@@ -2449,7 +2585,7 @@ fn check_inspection_roots(
             })?;
             let stdlib_dir = std::env::current_dir()
                 .ok()
-                .and_then(|cwd| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
+                .and_then(|cwd| heather_cli::toolchain::stdlib_dir(&cwd));
             let gate: Arc<dyn heather_elab::gate::KernelGate> =
                 Arc::new(heather_cache::Cache::in_process());
             let mut stderr = std::io::stderr();

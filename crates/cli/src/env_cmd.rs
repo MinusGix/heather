@@ -53,21 +53,55 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
 
 fn rows(cwd: &Path) -> Result<Vec<Row>, String> {
     let ws = config::discover(cwd).map_err(|e| e.message)?;
+    let proj = heather_cli::project::discover(cwd).map_err(|e| e.message)?;
+    let file_pin = heather_cli::toolchain::read_toolchain_file(cwd).map_err(|e| e.message)?;
+    let lib_root = heather_cli::toolchain::discover_lib_root(cwd, true);
     let user = config::user().map_err(|e| e.message)?;
     let ws_file = |table: &str| ws.as_ref().map(|w| format!("{} [{table}]", w.file.display())).unwrap_or_default();
     let mut out = Vec::new();
+
+    out.push(match &proj {
+        Some(p) => row("project", format!("{} ({})", p.name, p.version), p.file.display().to_string()),
+        None => row("project", "none", format!("no {} above {}", heather_cli::project::FILE, cwd.display())),
+    });
+
+    let cur_ver = heather_cli::toolchain::Version::current();
+    match (proj.as_ref().and_then(|p| p.heather.as_deref().map(|v| (p.file.as_path(), v))), file_pin.as_ref().map(|(f, v)| (f.as_path(), v.as_str()))) {
+        (None, None) => out.push(row("toolchain-pin", format!("none (running {cur_ver})"), "default")),
+        (pp, fp) => {
+            let status = match heather_cli::toolchain::check_version_pin(pp, fp, cur_ver) {
+                Ok(()) => format!("ok (running {cur_ver})"),
+                Err(e) => format!("MISMATCH: {}", e.message),
+            };
+            let src = match (pp, fp) {
+                (Some((pf, _)), Some((tf, _))) => format!("{} and {}", pf.display(), tf.display()),
+                (Some((pf, _)), None) => pf.display().to_string(),
+                (None, Some((tf, _))) => tf.display().to_string(),
+                (None, None) => unreachable!(),
+            };
+            out.push(row("toolchain-pin", status, src));
+        }
+    }
+
+    out.push(match &lib_root {
+        Some(r) => row("lib-root", r.root.display().to_string(), r.source.describe().to_string()),
+        None => row("lib-root", "none", "set HEATHER_LIB_DIR or install under <prefix>/share/heather/lib"),
+    });
 
     out.push(match &ws {
         Some(w) => row("workspace", w.root.display().to_string(), w.file.display().to_string()),
         None => row("workspace", "none", format!("no {} above {}", config::FILE, cwd.display())),
     });
 
-    let search = match ws.as_ref().and_then(|w| w.search.clone()) {
-        Some(dirs) => (dirs, ws_file("paths")),
-        None => (
-            ["lib/std", "lib"].iter().map(|d| cwd.join(d)).filter(|p| p.is_dir()).collect(),
-            "default: lib/std and lib under the working directory".to_string(),
-        ),
+    let search = match &proj {
+        Some(p) => (p.search_roots(cwd, ws.as_ref()), format!("{} + toolchain", p.file.display())),
+        None => match ws.as_ref().and_then(|w| w.search.clone()) {
+            Some(dirs) => (dirs, ws_file("paths")),
+            None => (
+                config::default_search(cwd, None),
+                lib_root.as_ref().map(|r| r.source.describe().to_string()).unwrap_or_else(|| "default: lib/std and lib under the working directory".to_string()),
+            ),
+        },
     };
     let shown: Vec<String> = search.0.iter().map(|p| p.display().to_string()).collect();
     out.push(row("search-path", if shown.is_empty() { "(empty)".into() } else { shown.join(", ") }, search.1));

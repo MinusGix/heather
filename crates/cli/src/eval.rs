@@ -110,9 +110,14 @@ fn eval_in(
     let mut kernel_workers = None;
     let mut at_type = None;
     let mut check = false;
-    // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
-    let mut search = heather_cli::config::workspace_search(cwd)
-        .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]);
+    // A project's roots + discovered Heather libraries, or workspace `[paths] search`.
+    let mut search = {
+        let ws = heather_cli::config::workspace(cwd);
+        match heather_cli::project::current(cwd) {
+            Some(proj) => proj.search_roots(cwd, ws.as_ref()),
+            None => heather_cli::config::default_search(cwd, ws.as_ref()),
+        }
+    };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -180,7 +185,7 @@ fn eval_in(
         }
     };
 
-    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+    let stdlib_dir = heather_cli::toolchain::stdlib_dir(cwd);
     let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
         .iter()
         .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))

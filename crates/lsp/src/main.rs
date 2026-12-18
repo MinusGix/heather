@@ -1006,12 +1006,28 @@ impl Server {
 
     fn search_paths(&self, path: &Path) -> Vec<PathBuf> {
         let mut paths = Vec::new();
+        let start = path.parent().unwrap_or(path);
+        if let Some(project) = heather_cli::project::current(start) {
+            let ws = heather_cli::config::workspace(start);
+            for candidate in project.search_roots(start, ws.as_ref()) {
+                if !paths.contains(&candidate) {
+                    paths.push(candidate);
+                }
+            }
+        }
         if let Some(root) = &self.root {
             // Not the root itself: the loader also searches below every
             // search directory, and below a workspace root lie build trees
             // and scratch copies of the library (docs/language/modules-design.md §3.2).
             for candidate in [root.join("lib/std"), root.join("lib")] {
                 if candidate.is_dir() && !paths.contains(&candidate) {
+                    paths.push(candidate);
+                }
+            }
+        }
+        if let Some(found) = heather_cli::toolchain::discover_lib_root(start, true) {
+            for candidate in heather_cli::toolchain::lib_search_roots(&found.root) {
+                if !paths.contains(&candidate) {
                     paths.push(candidate);
                 }
             }
@@ -1028,7 +1044,10 @@ impl Server {
         self.root
             .as_ref()
             .and_then(|root| root.join(loader::STDLIB_DIR).canonicalize().ok())
-            .or_else(|| Path::new(loader::STDLIB_DIR).canonicalize().ok())
+            .or_else(|| {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                heather_cli::toolchain::stdlib_dir(&cwd)
+            })
     }
 
     fn workspace_symbols(&self, query: &str) -> Vec<Value> {

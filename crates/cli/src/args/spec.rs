@@ -85,7 +85,20 @@ pub static TRACE: Flag = Flag {
            HEATHER_TRACE. `heather help --trace` lists them",
 };
 
-pub static GLOBAL_FLAGS: &[&Flag] = &[&LIMITS, &PROFILE, &Z, &TRACE, &HELP];
+/// `--ignore-toolchain`: run even if `heather.toml` or `heather-toolchain`
+/// pins a different Heather version.
+pub static IGNORE_TOOLCHAIN: Flag = Flag {
+    name: "--ignore-toolchain",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Advanced,
+    effect: Effect::Selects,
+    daemon: Daemon::Local,
+    help: "run even when `heather.toml` or `heather-toolchain` pins a different Heather version",
+};
+
+pub static GLOBAL_FLAGS: &[&Flag] = &[&LIMITS, &PROFILE, &Z, &TRACE, &IGNORE_TOOLCHAIN, &HELP];
 
 // ---------------------------------------------------------------------------
 // Flags shared by several commands.
@@ -112,6 +125,17 @@ pub static CACHE: Flag = Flag {
     daemon: Daemon::Forward,
     help: "use the content-addressed cache: declarations a previous run recorded as kernel-accepted \
            skip the kernel, and module images replay; the result line says so and counts what it trusted",
+};
+
+pub static NO_CACHE: Flag = Flag {
+    name: "--no-cache",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Cache,
+    effect: Effect::Presentation,
+    daemon: Daemon::Forward,
+    help: "check everything directly against this build's kernel with no cache (the default of `heather verify`)",
 };
 
 pub static CACHE_DIR: Flag = Flag {
@@ -454,7 +478,7 @@ pub static BUILD_WORKER: Flag = Flag {
 };
 
 pub static CHECK_FLAGS: &[&Flag] = &[
-    &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY,
+    &SEARCH, &CACHE, &NO_CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY,
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
     &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
@@ -2302,8 +2326,132 @@ pub static SHOW: Command = Command {
     ],
 };
 
+pub static NEW_NAME: Flag = Flag {
+    name: "--name",
+    aliases: &[],
+    arity: Arity::Value(Kind::Name, "<name>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "package name in `heather.toml` (defaults to the directory name)",
+};
+
+pub static TMPL_BIN: Flag = Flag {
+    name: "--bin",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "create an executable starter (`src/main.hthr`, required `[targets.main]`)",
+};
+
+pub static TMPL_MATH: Flag = Flag {
+    name: "--math",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "create a pure proof/math starter (`src/<name>.hthr`, no `[targets]`)",
+};
+
+pub static TMPL_LIB: Flag = Flag {
+    name: "--lib",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "create a package-root library starter (`src/<name>.hthr` + `src/<name>/helpers.hthr`)",
+};
+
+pub static TMPL_DROPIN: Flag = Flag {
+    name: "--dropin",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::None,
+    help: "create a System V `.s` drop-in export starter (`kind = \"asm\"` + spec theorem)",
+};
+
+pub static NEW: Command = Command {
+    name: "new",
+    section: Section::Check,
+    about: "create a new standalone Heather project with `heather.toml` and starter code",
+    positionals: &[Positional {
+        name: "<dir>",
+        help: "the directory to create (must not already be non-empty)",
+    }],
+    min: 1,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[&NEW_NAME, &TMPL_BIN, &TMPL_MATH, &TMPL_LIB, &TMPL_DROPIN],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather new hello",
+        "heather new my-proofs --math",
+        "heather new crc-dropin --dropin",
+    ],
+    notes: &[
+        "With no template flag, creates a hybrid starter (`src/main.hthr` with a small `owned fn main` and a theorem, and `[targets.main]` marked `optional = true` so deleting `main` keeps `heather check` working).",
+    ],
+};
+
+pub static INIT: Command = Command {
+    name: "init",
+    section: Section::Check,
+    about: "initialize a `heather.toml` project manifest in an existing directory",
+    positionals: &[Positional {
+        name: "[<dir>]",
+        help: "the directory to initialize (default: `.`)",
+    }],
+    min: 0,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[&NEW_NAME, &TMPL_BIN, &TMPL_MATH, &TMPL_LIB, &TMPL_DROPIN],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather init", "heather init --math"],
+    notes: &["Never overwrites existing `.hthr` files or an existing `heather.toml`."],
+};
+
+pub static VERIFY: Command = Command {
+    name: "verify",
+    section: Section::Check,
+    about: "check targets directly against this build's kernel with no cache",
+    positionals: &[Positional {
+        name: "[<target>...]",
+        help: "targets as for `check` (optional inside a `heather.toml` project: defaults to `src/`)",
+    }],
+    min: 1,
+    max: None,
+    min_unless: &["-e"],
+    flags: &[
+        &SEARCH, &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &MEANING_CHECK,
+        &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
+        &USE_DAEMON, &NO_DAEMON, &SOCKET, &SOURCE, &IMPORT, &ALL_WARNINGS,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather verify lib/std/data/list.hthr",
+        "heather verify --deny-axioms lib/std/data/list.hthr",
+    ],
+    notes: &[
+        "`verify` is `check --no-cache`. It allows axioms unless `--deny-axioms` is passed; both `check` and `verify` report axiom usage in their output.",
+    ],
+};
+
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &NEW, &INIT, &CHECK, &VERIFY, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &BUILD, &RUN, &NATIVE,
     &OBJ,
     &EXPORT,

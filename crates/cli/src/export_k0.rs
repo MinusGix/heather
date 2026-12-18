@@ -42,8 +42,6 @@ pub const DEFAULT_K0_FUEL: u64 = 10_000_000;
 
 const USAGE: &str = "usage: heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [--limits <spec>] [-o <file.k0|.k0b>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--max-level <n>] [--allow-refused] <path>...";
 
-const DEFAULT_LIB: &str = loader::STDLIB_DIR;
-const DEFAULT_LIB_ROOT: &str = "lib";
 
 /// A declaration in Heather's `Ψ` that the untrusted `Ψ→K0` bridge could not
 /// translate into `K0`'s layer-free fragment.
@@ -218,17 +216,9 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
     }
 
     if opts.search.is_empty() {
-        match crate::config::workspace_search(Path::new(".")) {
-            Some(dirs) => opts.search.extend(dirs.into_iter().filter(|p| p.is_dir())),
-            None => {
-                for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-                    let p = PathBuf::from(dir);
-                    if p.is_dir() {
-                        opts.search.push(p);
-                    }
-                }
-            }
-        }
+        let cwd = Path::new(".");
+        let ws = crate::config::workspace(cwd);
+        opts.search.extend(crate::config::default_search(cwd, ws.as_ref()));
     }
 
     Ok(ExportAction::Run(opts))
@@ -336,7 +326,7 @@ fn elaborate_closure(
         c
     });
 
-    let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+    let stdlib_dir = crate::toolchain::stdlib_dir(Path::new("."));
 
     match loaded {
         Loaded::Acyclic(graph) => {

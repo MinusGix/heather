@@ -11,14 +11,7 @@ use heather_cli::loader;
 
 use super::resolve_in;
 
-pub(super) const ENV_LIB_DIR: &str = "HEATHER_LIB_DIR";
-
-/// Files whose presence under `<cwd>/lib` identifies a Heather library tree
-/// (as opposed to an unrelated project's `lib/` directory).
-const CWD_SENTINELS: &[&str] = &[
-    "native/function_ir/function_ir_compile.hthr",
-    "std/core/logic.hthr",
-];
+pub(super) const ENV_LIB_DIR: &str = heather_cli::toolchain::ENV_LIB_DIR;
 
 // The proof library loaded by `compile-x86`, `reflect`, and `warm-native`:
 // source agreement, translation, machine contracts, and the shared lowering.
@@ -335,19 +328,15 @@ pub(super) fn resolve_and_load(
         let root = resolve_in(cwd, dir);
         return load_from_root(&root, ENV_LIB_DIR);
     }
-    let installed = exe
-        .and_then(|p| p.parent())
-        .and_then(|bin| bin.parent())
-        .map(|prefix| prefix.join("share").join("heather").join("lib"));
-    if let Some(dir) = &installed
-        && dir.is_dir()
-    {
-        return load_from_root(dir, "installed layout (<exe>/../share/heather/lib)");
+    if let Some(dir) = env_dir.filter(|p| !p.as_os_str().is_empty()) {
+        let root = resolve_in(cwd, dir);
+        return load_from_root(&root, ENV_LIB_DIR);
     }
+    if let Some(found) = heather_cli::toolchain::discover_lib_root_with(cwd, None, exe) {
+        return load_from_root(&found.root, found.source.describe());
+    }
+    let installed = heather_cli::toolchain::installed_lib_dir(exe);
     let cwd_lib = cwd.join("lib");
-    if cwd_lib.is_dir() && CWD_SENTINELS.iter().any(|sub| cwd_lib.join(sub).exists()) {
-        return load_from_root(&cwd_lib, "working-directory lib/");
-    }
     let mut checked = Vec::new();
     if let Some(dir) = installed {
         checked.push(dir.display().to_string());

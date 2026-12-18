@@ -430,7 +430,7 @@ pub fn run_explain_import(
         .iter()
         .position(|m| m.path.canonicalize().unwrap_or_else(|_| m.path.clone()) == canon_target)
         .ok_or_else(|| format!("no module loaded for `{}`", file.display()))?;
-    let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+    let stdlib_dir = crate::toolchain::stdlib_dir(Path::new("."));
     let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
         .graph
         .modules

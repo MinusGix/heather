@@ -1025,7 +1025,7 @@ impl ResidentState {
         };
         let mut hot_dirty = false;
 
-        let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+        let stdlib_dir = heather_cli::toolchain::stdlib_dir(cwd);
         let mut failed = false;
 
         for path in files {

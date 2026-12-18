@@ -38,10 +38,9 @@ impl Module {
     /// when `lib/native` was, and neither process could use the other's
     /// (`docs/archive/library-world-design.md` §1).
     pub fn lint_profile(&self) -> LintProfile {
-        let Ok(stdlib) = Path::new(STDLIB_DIR).canonicalize() else {
-            return LintProfile::Default;
-        };
-        self.lint_profile_with(Some(&stdlib))
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let stdlib = crate::toolchain::stdlib_dir(&cwd);
+        self.lint_profile_with(stdlib.as_deref())
     }
 
     /// [`Module::lint_profile`] using a pre-canonicalized `STDLIB_DIR` path so

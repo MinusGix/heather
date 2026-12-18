@@ -1677,7 +1677,7 @@ fn compile_in(
         .join("std")
         .canonicalize()
         .ok()
-        .or_else(|| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
+        .or_else(|| heather_cli::toolchain::stdlib_dir(cwd));
     let mut to_load: Vec<(loader::Module, LintProfile, bool)> = Vec::with_capacity(keys.len());
     for m in &support.modules {
         to_load.push((m.clone(), support_profile(m), true));
