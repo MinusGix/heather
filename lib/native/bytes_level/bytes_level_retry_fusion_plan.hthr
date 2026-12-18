@@ -1,0 +1,841 @@
+// Width of instruction plans and bounds on the emitter's lookahead.
+import bytes_level_lower;
+import bytes_level_plan;
+import bytes_level_views;
+import bytes_level_scope;
+import bytes_level_retry;
+import bytes_level_retry_groups;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+fn FusionBundle(is: List<Instr>, g: Pair<Nat, Plan>) → Type {
+    (1 <= g.fst) ∧ (g.fst <= is.len()) ∧ (g.snd.places.len() = g.fst) ∧
+        ((tail: List<Place>) → FusionBounds(g.snd.places, tail))
+}
+
+// A candidate list controls which destination is chosen. Its
+// contents cannot change the number of places consumed on success.
+priv theorem selected_bundle(is: List<Instr>, width: Nat, g: Pair<Nat, Plan>, choice: Option<Plan>):
+    choice.All(λ p => FusionBundle(is, Pair(width, p))) → choice.map(λ p => Pair(width, p)) = Some(g) → FusionBundle(is, g) {
+    match choice {
+        None => λ _ bad => absurd(bad),
+        Some(p) => λ ok same => rewrite(sym(Option::some_inj(Pair(width, p), g, same)), ok),
+    }
+}
+
+priv theorem candidates2(saves: Nat, file: File, i1, i2: Instr, free: Reads(), cands: List<Gpr>, is: List<Instr>, fits: 2 <= is.len()):
+    try_fused2_cands(saves, file, i1, i2, free, cands).All(λ p => FusionBundle(is, Pair(2, p))) {
+    match cands {
+        Nil => trivial,
+        Cons(dst, rest) => {
+            let later = candidates2(saves, file, i1, i2, free, rest, is, fits);
+            match plan_writable(file, dst, free, saves) {
+                False => later,
+                True => match emit_fused2(saves, Start, file, i1, i2, [Folded, Into(dst)], 0) {
+                    None => later,
+                    Some(_) => ⟨trivial, ⟨fits, ⟨refl, λ tail => fusion_bounds_into([Folded], dst, tail)⟩⟩⟩,
+                },
+            }
+        },
+    }
+}
+
+priv theorem bundle2({saves: Nat}, {file: File}, {i1, i2: Instr}, {free: Reads()}, {cands: List<Gpr>}, {is: List<Instr>}, g: Pair<Nat, Plan>,
+    h: try_fused2_cands(saves, file, i1, i2, free, cands).map(λ p => Pair(2, p)) = Some(g), fits: 2 <= is.len()): FusionBundle(is, g) {
+    let choice = try_fused2_cands(saves, file, i1, i2, free, cands);
+    let done = candidates2(saves, file, i1, i2, free, cands, is, fits);
+    selected_bundle(is, 2, g, choice, done, h)
+}
+
+priv theorem candidates3(saves: Nat, file: File, i1, i2, i3: Instr, free: Reads(), cands: List<Gpr>, is: List<Instr>, fits: 3 <= is.len()):
+    try_fused3_cands(saves, file, i1, i2, i3, free, cands).All(λ p => FusionBundle(is, Pair(3, p))) {
+    match cands {
+        Nil => trivial,
+        Cons(dst, rest) => {
+            let later = candidates3(saves, file, i1, i2, i3, free, rest, is, fits);
+            match plan_writable(file, dst, free, saves) {
+                False => later,
+                True => match emit_fused3(saves, Start, file, i1, i2, i3, [Folded, Folded, Into(dst)], 0) {
+                    None => later,
+                    Some(_) => ⟨trivial, ⟨fits, ⟨refl, λ tail => fusion_bounds_into([Folded, Folded], dst, tail)⟩⟩⟩,
+                },
+            }
+        },
+    }
+}
+
+priv theorem bundle3({saves: Nat}, {file: File}, {i1, i2, i3: Instr}, {free: Reads()}, {cands: List<Gpr>}, {is: List<Instr>}, g: Pair<Nat, Plan>,
+    h: try_fused3_cands(saves, file, i1, i2, i3, free, cands).map(λ p => Pair(3, p)) = Some(g), fits: 3 <= is.len()): FusionBundle(is, g) {
+    let choice = try_fused3_cands(saves, file, i1, i2, i3, free, cands);
+    let done = candidates3(saves, file, i1, i2, i3, free, cands, is, fits);
+    selected_bundle(is, 3, g, choice, done, h)
+}
+
+priv theorem candidates4(saves: Nat, file: File, i1, i2, i3, i4: Instr, free: Reads(), cands: List<Gpr>, is: List<Instr>, fits: 4 <= is.len()):
+    try_fused4_cands(saves, file, i1, i2, i3, i4, free, cands).All(λ p => FusionBundle(is, Pair(4, p))) {
+    match cands {
+        Nil => trivial,
+        Cons(dst, rest) => {
+            let later = candidates4(saves, file, i1, i2, i3, i4, free, rest, is, fits);
+            match plan_writable(file, dst, free, saves) {
+                False => later,
+                True => match emit_fused4(saves, Start, file, i1, i2, i3, i4, [Folded, Folded, Folded, Into(dst)], 0) {
+                    None => later,
+                    Some(_) => ⟨trivial, ⟨fits, ⟨refl, λ tail => fusion_bounds_into([Folded, Folded, Folded], dst, tail)⟩⟩⟩,
+                },
+            }
+        },
+    }
+}
+
+priv theorem bundle4({saves: Nat}, {file: File}, {i1, i2, i3, i4: Instr}, {free: Reads()}, {cands: List<Gpr>}, {is: List<Instr>}, g: Pair<Nat, Plan>,
+    h: try_fused4_cands(saves, file, i1, i2, i3, i4, free, cands).map(λ p => Pair(4, p)) = Some(g), fits: 4 <= is.len()): FusionBundle(is, g) {
+    let choice = try_fused4_cands(saves, file, i1, i2, i3, i4, free, cands);
+    let done = candidates4(saves, file, i1, i2, i3, i4, free, cands, is, fits);
+    selected_bundle(is, 4, g, choice, done, h)
+}
+
+priv theorem candidates5(saves: Nat, file: File, i1, i2, i3, i4, i5: Instr, free: Reads(), cands: List<Gpr>, is: List<Instr>, fits: 5 <= is.len()):
+    try_fused5_cands(saves, file, i1, i2, i3, i4, i5, free, cands).All(λ p => FusionBundle(is, Pair(5, p))) {
+    match cands {
+        Nil => trivial,
+        Cons(dst, rest) => {
+            let later = candidates5(saves, file, i1, i2, i3, i4, i5, free, rest, is, fits);
+            match plan_writable(file, dst, free, saves) {
+                False => later,
+                True => match emit_fused5(saves, Start, file, i1, i2, i3, i4, i5, [Folded, Folded, Folded, Folded, Into(dst)], 0) {
+                    None => later,
+                    Some(_) => ⟨trivial, ⟨fits, ⟨refl, λ tail => fusion_bounds_into([Folded, Folded, Folded, Folded], dst, tail)⟩⟩⟩,
+                },
+            }
+        },
+    }
+}
+
+priv theorem bundle5({saves: Nat}, {file: File}, {i1, i2, i3, i4, i5: Instr}, {free: Reads()}, {cands: List<Gpr>}, {is: List<Instr>}, g: Pair<Nat, Plan>,
+    h: try_fused5_cands(saves, file, i1, i2, i3, i4, i5, free, cands).map(λ p => Pair(5, p)) = Some(g), fits: 5 <= is.len()): FusionBundle(is, g) {
+    let choice = try_fused5_cands(saves, file, i1, i2, i3, i4, i5, free, cands);
+    let done = candidates5(saves, file, i1, i2, i3, i4, i5, free, cands, is, fits);
+    selected_bundle(is, 5, g, choice, done, h)
+}
+
+// Invert each planner's guard chain up to the successful choice.
+// No assumptions on the register order or cost policy are needed.
+priv theorem width_mem5(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_mem5(cx, file, is, afters, k, drop_framed) = Some(g) → FusionBundle(is, g) {
+    match cx.fold && (cx.policy.fuse_mem_cmp && cx.policy.fuse_carry) {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, Cons(i4, Cons(i5, tail))))) => match i1 {
+                Load(bs, loaded, _) => match bs.same(8) {
+                    False => λ bad => absurd(bad),
+                    True => match i2 {
+                        Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                            False => λ bad => absurd(bad),
+                            True => match i3 {
+                                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                                    False => λ bad => absurd(bad),
+                                    True => match double_instr_of(i4) {
+                                        None => λ bad => absurd(bad),
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(aw, _, _, _)) => match aw.same(64) {
+                                                False => λ bad => absurd(bad),
+                                                True => {
+                                                    let after = fused_after(afters, k, 5, tail);
+                                                    match !reads_has(after, loaded) && (!reads_has(after, cmp_id) && (!reads_has(after, step) && !reads_has(after, dbl.doubled))) {
+                                                        False => λ bad => absurd(bad),
+                                                        True => λ h => bundle5(g, h, trivial),
+                                                    }
+                                                },
+                                            },
+                                            _ => λ bad => absurd(bad),
+                                        },
+                                    },
+                                },
+                                _ => λ bad => absurd(bad),
+                            },
+                        },
+                        _ => λ bad => absurd(bad),
+                    },
+                },
+                _ => λ bad => absurd(bad),
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+priv theorem width_mem4(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_mem4(cx, file, is, afters, k, drop_framed) = Some(g) → FusionBundle(is, g) {
+    match cx.fold && (cx.policy.fuse_mem_cmp && cx.policy.fuse_carry) {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, Cons(i4, tail)))) => match i1 {
+                Load(bs, loaded, _) => match bs.same(8) {
+                    False => λ bad => absurd(bad),
+                    True => match i2 {
+                        Compute(UnsignedLessThan(cw, cmp_id, _, _)) => match cw.same(64) {
+                            False => λ bad => absurd(bad),
+                            True => match i3 {
+                                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                                    False => λ bad => absurd(bad),
+                                    True => match i4 {
+                                        Compute(Add(aw, _, _, _)) => match aw.same(64) {
+                                            False => λ bad => absurd(bad),
+                                            True => {
+                                                let after = fused_after(afters, k, 4, tail);
+                                                match !reads_has(after, loaded) && (!reads_has(after, cmp_id) && !reads_has(after, step)) {
+                                                    False => λ bad => absurd(bad),
+                                                    True => λ h => bundle4(g, h, trivial),
+                                                }
+                                            },
+                                        },
+                                        _ => λ bad => absurd(bad),
+                                    },
+                                },
+                                _ => λ bad => absurd(bad),
+                            },
+                        },
+                        _ => λ bad => absurd(bad),
+                    },
+                },
+                _ => λ bad => absurd(bad),
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+priv theorem width_mem2(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_mem2(cx, file, is, afters, k, drop_framed) = Some(g) → FusionBundle(is, g) {
+    match cx.fold && cx.policy.fuse_mem_cmp {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(i1, Cons(i2, tail)) => match i1 {
+                Load(bs, loaded, _) => match bs.same(8) {
+                    False => λ bad => absurd(bad),
+                    True => match i2 {
+                        Compute(node) => match compare_node_of(node) {
+                            None => λ bad => absurd(bad),
+                            Some(cmp) => match reads_has(cx.plain, cmp.output) || !tail.is_empty() {
+                                False => λ bad => absurd(bad),
+                                True => {
+                                    let after = fused_after(afters, k, 2, tail);
+                                    match !reads_has(after, loaded) {
+                                        False => λ bad => absurd(bad),
+                                        True => λ h => bundle2(g, h, trivial),
+                                    }
+                                },
+                            },
+                        },
+                        _ => λ bad => absurd(bad),
+                    },
+                },
+                _ => λ bad => absurd(bad),
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+priv theorem width_carry3(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_carry3(cx, file, is, afters, k, drop_framed) = Some(g) → FusionBundle(is, g) {
+    match cx.fold && cx.policy.fuse_carry {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(i1, Cons(i2, Cons(i3, tail))) => match i1 {
+                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                    False => λ bad => absurd(bad),
+                    True => match double_instr_of(i2) {
+                        None => λ bad => absurd(bad),
+                        Some(dbl) => match i3 {
+                            Compute(Add(aw, _, _, _)) => match aw.same(64) {
+                                False => λ bad => absurd(bad),
+                                True => {
+                                    let after = fused_after(afters, k, 3, tail);
+                                    match !reads_has(after, step) && !reads_has(after, dbl.doubled) {
+                                        False => λ bad => absurd(bad),
+                                        True => λ h => bundle3(g, h, trivial),
+                                    }
+                                },
+                            },
+                            _ => λ bad => absurd(bad),
+                        },
+                    },
+                },
+                _ => λ bad => absurd(bad),
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+priv theorem width_carry2(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    drop_framed: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_carry2(cx, file, is, afters, k, drop_framed) = Some(g) → FusionBundle(is, g) {
+    match cx.fold && cx.policy.fuse_carry {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(i1, Cons(i2, tail)) => match i1 {
+                Compute(Resize(rf, rt, step, _)) => match rf.same(1) && rt.same(64) {
+                    False => λ bad => absurd(bad),
+                    True => match i2 {
+                        Compute(Add(aw, _, _, _)) => match aw.same(64) {
+                            False => λ bad => absurd(bad),
+                            True => {
+                                let after = fused_after(afters, k, 2, tail);
+                                match !reads_has(after, step) {
+                                    False => λ bad => absurd(bad),
+                                    True => λ h => bundle2(g, h, trivial),
+                                }
+                            },
+                        },
+                        _ => λ bad => absurd(bad),
+                    },
+                },
+                _ => λ bad => absurd(bad),
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+// The optional leading compare or load adds exactly one place.
+priv fn prefix_group(g: Pair<Nat, Plan>) → Pair<Nat, Plan> {
+    Pair(1 + g.fst, Plan(Cons(Folded, g.snd.places), g.snd.file))
+}
+
+priv theorem first_bound(ps, tail: List<Place>):
+    1 <= ps.len() → FusionBounds(ps, tail) → FusionBound(ps, tail) {
+    match ps { Nil => λ bad _ => false_elim(bad), Cons(_, _) => λ _ h => h.left }
+}
+
+priv theorem extra_group(is, more: List<Instr>, size: more.len() = is.len() + 1, g: Pair<Nat, Plan>, good: FusionBundle(is, g)):
+    FusionBundle(more, prefix_group(g)) {
+    let ⟨min, max, len, bound⟩ = good;
+    let nz: (1 <= g.snd.places.len()) = rewrite(len, min);
+    let sum = Nat::add_comm(1, g.fst);
+    let positive: (1 <= 1 + g.fst) = rewrite(sum, trivial);
+    let fits: (1 + g.fst <= more.len()) = rewrite(sum, size, max);
+    let count: (g.snd.places.len() + 1 = 1 + g.fst) = rewrite(sum, len, refl);
+    ⟨positive, ⟨fits, ⟨count, λ tail => ⟨first_bound(g.snd.places, tail, nz, bound(tail)), bound(tail)⟩⟩⟩⟩
+}
+
+priv theorem prefer_group(is: List<Instr>, left, right: Option<Pair<Nat, Plan>>,
+    a: (g: Pair<Nat, Plan>) → left = Some(g) → FusionBundle(is, g),
+    b: (g: Pair<Nat, Plan>) → right = Some(g) → FusionBundle(is, g), g: Pair<Nat, Plan>):
+    (match left { Some(v) => Some(v), None => right }) = Some(g) → FusionBundle(is, g) {
+    match left { None => b(g), Some(_) => a(g) }
+}
+
+priv theorem mem_width(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), g: Pair<Nat, Plan>):
+    try_plan_mem_group(cx, file, is, afters, k, d) = Some(g) → FusionBundle(is, g) {
+    let a = try_plan_mem5(cx, file, is, afters, k, d);
+    let b = try_plan_mem4(cx, file, is, afters, k, d);
+    let c = try_plan_mem2(cx, file, is, afters, k, d);
+    prefer_group(is, a, match b { Some(p) => Some(p), None => c }, width_mem5(cx, file, is, afters, k, d),
+        prefer_group(is, b, c, width_mem4(cx, file, is, afters, k, d), width_mem2(cx, file, is, afters, k, d)), g)
+}
+
+priv theorem mem_move_width(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), selected: Pair<Nat, Plan>):
+    try_plan_mem_move(cx, file, is, afters, k, d) = Some(selected) → FusionBundle(is, selected) {
+    match cx.fold && cx.policy.fuse_mem_cmp {
+        False => λ bad => absurd(bad),
+        True => match is {
+            Cons(Load(bs, loaded, place), Cons(Compute(Move(wm, alias, src)), rest)) =>
+                match bs.same(8) && (wm.same(64) && src.same(loaded)) {
+                    False => λ bad => absurd(bad),
+                    True => {
+                        let shifted = afters.map(λ (as_: List<Reads()>) => as_.drop(1));
+                        let short = Cons(Load(8, alias, place), rest);
+                        let long = Cons(Load(bs, loaded, place), Cons(Compute(Move(wm, alias, src)), rest));
+                        match found: try_plan_mem_group(cx, file, short, shifted, k, d) {
+                            None => λ bad => absurd(bad),
+                            Some(g) => {
+                                let after = fused_after(afters, k, 1 + g.fst, long.drop(1 + g.fst));
+                                match !reads_has(after, loaded) {
+                                    False => λ bad => absurd(bad),
+                                    True => λ ok => rewrite(sym(Option::some_inj(prefix_group(g), selected, ok)),
+                                        extra_group(short, long, refl, g, mem_width(cx, file, short, shifted, k, d, g, found))),
+                                }
+                            },
+                        }
+                    },
+                },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+theorem fused_plan_width(cx: PlanCx, file: File, is: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), g: Pair<Nat, Plan>):
+    plan_fused_group(cx, file, is, afters, k, d) = Some(g) → FusionBundle(is, g) {
+    let mem = λ (xs: List<Instr>) =>
+        prefer_group(xs, try_plan_mem_move(cx, file, xs, afters, k, d), try_plan_mem_group(cx, file, xs, afters, k, d),
+            mem_move_width(cx, file, xs, afters, k, d), mem_width(cx, file, xs, afters, k, d), g);
+    let carry = λ (xs: List<Instr>) =>
+        prefer_group(xs, try_plan_carry3(cx, file, xs, afters, k, d), try_plan_carry2(cx, file, xs, afters, k, d),
+            width_carry3(cx, file, xs, afters, k, d), width_carry2(cx, file, xs, afters, k, d), g);
+    match is {
+        Cons(Load(a, b, c), more) => mem(Cons(Load(a, b, c), more)),
+        Cons(Compute(Resize(a, b, c, e)), more) => carry(Cons(Compute(Resize(a, b, c, e)), more)),
+        _ => λ bad => absurd(bad),
+    }
+}
+
+priv theorem extra_carry(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), p: Pair<Nat, Plan>):
+    (match try_plan_carry3(cx, file, rest, afters, k, d) {
+        Some(g) => Some(prefix_group(g)),
+        None => try_plan_carry2(cx, file, rest, afters, k, d).map(prefix_group),
+    }) = Some(p) → FusionBundle(Cons(i, rest), p) {
+    let next = λ (g: Pair<Nat, Plan>) (ok: FusionBundle(rest, g)) (same: Some(prefix_group(g)) = Some(p)) =>
+        rewrite(Option::some_inj(prefix_group(g), p, same), in := extra_group(rest, Cons(i, rest), refl, g, ok));
+    match a: try_plan_carry3(cx, file, rest, afters, k, d) {
+        Some(g) => next(g, width_carry3(cx, file, rest, afters, k, d, g, a)),
+        None => match b: try_plan_carry2(cx, file, rest, afters, k, d) {
+            None => λ bad => absurd(bad),
+            Some(g) => next(g, width_carry2(cx, file, rest, afters, k, d, g, b)),
+        },
+    }
+}
+
+priv theorem extra_compare(cx: PlanCx, i: Instr, rest: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), p: Pair<Nat, Plan>, check: Option<Emitted>):
+    (match check {
+        None => None,
+        Some(out) => match try_plan_carry3(cx, out.file, rest, afters, k, d) {
+            Some(g) => Some(prefix_group(g)),
+            None => try_plan_carry2(cx, out.file, rest, afters, k, d).map(prefix_group),
+        },
+    }) = Some(p) → FusionBundle(Cons(i, rest), p) {
+    match check { None => λ bad => absurd(bad), Some(out) => extra_carry(cx, out.file, i, rest, afters, k, d, p) }
+}
+
+theorem folded_carry_width(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, afters: Option<List<Reads()>>, k: Reads(),
+    d: Reads() → Reads(), p: Pair<Nat, Plan>):
+    plan_carry_cmp_fold(cx, file, i, rest, afters, k, d) = Some(p) → FusionBundle(Cons(i, rest), p) {
+    match cx.fold && cx.policy.fuse_carry {
+        False => λ bad => absurd(bad),
+        True => match i {
+            Compute(UnsignedLessThan(cw, cmp_id, a, b)) => match cw.same(64) {
+                False => λ bad => absurd(bad),
+                True => match rest {
+                    Cons(Compute(Resize(rf, rt, step, c2)), tail) => match rf.same(1) && (rt.same(64) && (c2.same(cmp_id) && !reads_has(cx.escape, cmp_id))) {
+                        False => λ bad => absurd(bad),
+                        True => {
+                            let first = Compute(UnsignedLessThan(cw, cmp_id, a, b));
+                            let more = Cons(Compute(Resize(rf, rt, step, c2)), tail);
+                            match !reads_has(fused_after(afters, k, 1, tail), cmp_id) {
+                                False => λ bad => absurd(bad),
+                                True => extra_compare(cx, first, more, afters, k, d, p, first.emit(cx.saves, Start, file, [Folded], 0)),
+                            }
+                        },
+                    },
+                    _ => λ bad => absurd(bad),
+                },
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+priv fn OnePlace(p: Plan) → Type { p.places.len() = 1 }
+
+priv theorem one_emitted(out: Option<Emitted>, place: Place):
+    out.map(λ e => Plan([place], e.file)).All(OnePlace) {
+    match out { None => trivial, Some(_) => refl }
+}
+
+priv theorem one_map<A>(out: Option<A>, file: File):
+    out.map(λ _ => Plan([Folded], file)).All(OnePlace) {
+    match out { None => trivial, Some(_) => refl }
+}
+
+priv theorem one_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>,
+    at: (r: Gpr) → plan_at(saves, file, i, after, r).All(OnePlace)):
+    plan_try(saves, file, i, after, cands).All(OnePlace) {
+    match cands {
+        Nil => trivial,
+        Cons(r, rest) => {
+            let more = one_try(saves, file, i, after, rest, at);
+            match plan_writable(file, r, after, saves) {
+                False => more,
+                True => match h: plan_at(saves, file, i, after, r) {
+                    None => more,
+                    Some(p) => plan_at(saves, file, i, after, r).all_some(OnePlace, p, h, at(r)),
+                },
+            }
+        },
+    }
+}
+
+priv theorem one_at(saves: Nat, file: File, i: Instr, after: Reads(), r: Gpr):
+    i.allocates() = False → plan_at(saves, file, i, after, r).All(OnePlace) {
+    let go = λ (instr: Instr) => one_emitted(instr.emit(saves, Start, file, [Into(r)], 0), Into(r));
+    match i {
+        Alloc(_, _, _) => λ bad => absurd(bad),
+        _ => λ _ => go(i),
+    }
+}
+
+priv theorem one_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool, plain: i.allocates() = False):
+    plan_value(cx, file, i, id, after, last).All(OnePlace) {
+    let test = plan_fold(cx, file, i, id, after, last);
+    let fold: test.All(OnePlace) = match plan_foldable(cx, i, id, after, last) {
+        False => trivial,
+        True => one_emitted(i.emit(cx.saves, Start, file, [Folded], 0), Folded),
+    };
+    match h: plan_fold(cx, file, i, id, after, last) {
+        Some(p) => test.all_some(OnePlace, p, h, fold),
+        None => one_try(cx.saves, file, i, after, plan_coalesced(cx, file, i, id, after) ++ plan_candidates(cx, id),
+            λ r => one_at(cx.saves, file, i, after, r, plain)),
+    }
+}
+
+priv theorem one_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()):
+    plan_scale(cx, file, i, id, rest, k).All(OnePlace) {
+    match rest {
+        Nil => trivial,
+        Cons(next, tail) => match next {
+            Offset(_, base, index) => match cx.fold && (index.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id)) {
+                False => trivial,
+                True => match i.emit(cx.saves, Start, file, [Folded], 0) {
+                    None => trivial,
+                    Some(out) => one_map(out.file.sum_address(base, index), out.file),
+                },
+            },
+            Compute(Add(width, _, left, right)) => {
+                let base = match left.same(id) { True => right, False => left };
+                let defer_slow_lea: Bool = cx.policy.arrival_lea &&
+                    (reads_has(cx.load_dep, base) && match scale_source(i, file) {
+                        None => False,
+                        Some(src) => !reads_has(cx.load_dep, src),
+                    });
+                match !defer_slow_lea && (cx.fold && (width.same(64) && ((left.same(id) || right.same(id)) &&
+                    !reads_has(plan_after(k, plan_instrs_reads(tail)), id)))) {
+                    False => trivial,
+                    True => match i.emit(cx.saves, Start, file, [Folded], 0) {
+                        None => trivial,
+                        Some(out) => one_map(out.file.sum_address_either(left, right), out.file),
+                    },
+                }
+            },
+            _ => trivial,
+        },
+    }
+}
+
+// Defer an address used only by the next load. The lowering checks
+// the available registers and scale at the requested access width.
+priv theorem one_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()):
+    plan_indexed(cx, file, i, id, rest, k).All(OnePlace) {
+    match rest {
+        Cons(Load(bytes, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
+            place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
+            False => trivial,
+            True => match i.emit(cx.saves, Start, file, [Folded], 0) {
+                None => trivial,
+                Some(out) => match bytes.same(1) {
+                    True => one_map(out.file.indexed_byte_at(id), out.file),
+                    False => one_map(out.file.indexed_at(id), out.file),
+                },
+            },
+        },
+        _ => trivial,
+    }
+}
+
+priv theorem one_next(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), rest: List<Instr>, k: Reads(),
+    plain: i.allocates() = False): plan_next(cx, file, i, id, after, rest, k).All(OnePlace) {
+    let folded: Option<Plan> = match i {
+        Compute(ShiftLeft(_, _, _, _)) => plan_scale(cx, file, i, id, rest, k),
+        Compute(Apply(op, width, _, _, _)) => match op {
+            Mul => match width.same(64) { True => plan_scale(cx, file, i, id, rest, k), False => None },
+            _ => None,
+        },
+        Offset(_, _, _) => plan_indexed(cx, file, i, id, rest, k),
+        _ => None,
+    };
+    let ok: folded.All(OnePlace) = match i {
+        Compute(ShiftLeft(w, o, l, r)) => one_scale(cx, file, Compute(ShiftLeft(w, o, l, r)), id, rest, k),
+        Compute(Apply(op, width, o, l, r)) => match op {
+            Mul => match width.same(64) { True => one_scale(cx, file, Compute(Apply(Mul, width, o, l, r)), id, rest, k), False => trivial },
+            _ => trivial,
+        },
+        Offset(a, b, c) => one_indexed(cx, file, Offset(a, b, c), id, rest, k),
+        _ => trivial,
+    };
+    let fallback = plan_value(cx, file, i, id, after, rest.is_empty());
+    (match folded as λ v => v.All(OnePlace) → (match v { Some(p) => Some(p), None => fallback }).All(OnePlace) {
+        None => λ _ => one_value(cx, file, i, id, after, rest.is_empty(), plain),
+        Some(_) => λ h => h,
+    })(ok)
+}
+
+// A final constant or comparison may be folded immediately before
+// another row's destination. Neither instruction can start fusion.
+// Only loads and resizes need a bound on their placement lookahead.
+fn StableGroup(i: Instr, prefix: List<Place>) → Type {
+    ((tail: List<Place>) → FusionBound(prefix, tail)) ∨ ((ps: List<Place>) → fused_arity(i, ps) = Arity1)
+}
+
+fn StableGroups(is: List<Instr>, ps: List<Place>) → Type {
+    match is {
+        Nil => True,
+        Cons(i, rest) => StableGroup(i, ps) ∧ StableGroups(rest, ps.drop(1)),
+    }
+}
+
+priv theorem extend_bound(xs, extra, tail: List<Place>):
+    ((ys: List<Place>) → FusionBound(xs, ys)) → FusionBound(xs ++ extra, tail) {
+    match xs {
+        Nil => λ bad => false_elim(bad([Folded])),
+        Cons(p, more) => match p { Folded => extend_bound(more, extra, tail), _ => λ _ => trivial },
+    }
+}
+
+priv theorem stable_prefix(ps: List<Place>):
+    ((tail: List<Place>) → FusionBounds(ps, tail)) →
+    (is: List<Instr>) → (extra: List<Place>) → StableGroups(is.drop(ps.len()), extra) → StableGroups(is, ps ++ extra) {
+    match ps {
+        Nil => λ _ is extra h => rewrite(is.drop_zero(), in := h),
+        Cons(p, more) => λ bound is extra => match is {
+            Nil => λ _ => trivial,
+            Cons(i, rest) => λ later => {
+                let first = λ (tail: List<Place>) => (bound(tail)).left;
+                let head: StableGroup(i, Cons(p, more) ++ extra) =
+                    Inl(λ tail => extend_bound(Cons(p, more), extra, tail, first));
+                let next = stable_prefix(more, λ t => (bound(t)).right, rest, extra, later);
+                ⟨head, rewrite((more ++ extra).drop_zero(), next)⟩
+            },
+        },
+    }
+}
+
+priv fn Freestanding(p: Plan) → Type { (tail: List<Place>) → FusionBounds(p.places, tail) }
+
+priv theorem register_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>,
+    plain: i.allocates() = False):
+    plan_try(saves, file, i, after, cands).All(Freestanding) {
+    let check = λ (r: Gpr) (out: Option<Emitted>) => out.map(λ e => Plan([Into(r)], e.file));
+    let check_ok: (r: Gpr) → (out: Option<Emitted>) → check(r, out).All(Freestanding) =
+        λ r out => match out { None => trivial, Some(_) => λ _ => ⟨trivial, trivial⟩ };
+    match cands {
+        Nil => trivial,
+        Cons(r, rest) => {
+            let later = register_try(saves, file, i, after, rest, plain);
+            let here = plan_at(saves, file, i, after, r);
+            let bounded: here.All(Freestanding) = match i {
+                Alloc(_, _, _) => absurd(plain),
+                _ => check_ok(r, i.emit(saves, Start, file, [Into(r)], 0)),
+            };
+            match plan_writable(file, r, after, saves) {
+                False => later,
+                True => match h: plan_at(saves, file, i, after, r) {
+                    None => later,
+                    Some(p) => here.all_some(Freestanding, p, h, bounded),
+                },
+            }
+        },
+    }
+}
+
+priv theorem bounded_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool,
+    clean: i.allocates() = False, no: plan_foldable(cx, i, id, after, last) = False):
+    plan_value(cx, file, i, id, after, last).All(Freestanding) {
+    let places = plan_coalesced(cx, file, i, id, after) ++ plan_candidates(cx, id);
+    let run = λ (b: Bool) => match b as λ _ => Option<Plan> {
+        False => None, True => i.emit(cx.saves, Start, file, [Folded], 0).map(λ out => Plan([Folded], out.file)),
+    };
+    let test = λ (folded: Option<Plan>) => match folded as λ _ => Option<Plan> {
+        Some(p) => Some(p), None => plan_try(cx.saves, file, i, after, places),
+    };
+    j(sym(no), λ b _ => test(run(b)).All(Freestanding), register_try(cx.saves, file, i, after, places, clean))
+}
+
+priv theorem not_folded(a, b: Bool): a && (b && False) = False {
+    match a { False => refl, True => match b { False => refl, True => refl } }
+}
+
+// A skip of n means that n places were already emitted by a group
+// to the left. Each subsequent instruction accounts for one place.
+priv fn Remaining(is: List<Instr>, skip: Nat, p: Plan) → Type {
+    (p.places.len() + skip = is.len()) ∧ StableGroups(is.drop(skip), p.places)
+}
+
+priv theorem concat_width(i: Instr, rest: List<Instr>, a: Plan, skip: Nat, n: a.places.len() = skip + 1,
+    join: (tail: List<Place>) → StableGroups(rest.drop(skip), tail) → StableGroups(Cons(i, rest), a.places ++ tail), b: Option<Plan>):
+    b.All(Remaining(rest, skip)) → plan_then(a, b).All(Remaining(Cons(i, rest), 0)) {
+    match b {
+        None => λ _ => trivial,
+        Some(p) => λ h => ⟨trans(a.places.len_append(p.places),
+            trans(a.places.len().add_comm(p.places.len()), rewrite(n, cong(h.left)))), join(p.places, h.right)⟩,
+    }
+}
+
+priv theorem consume_group(i: Instr, rest: List<Instr>, g: Pair<Nat, Plan>, good: FusionBundle(Cons(i, rest), g),
+    tail: Nat → Option<Plan>, more: (n: Nat) → n <= rest.len() → tail(n).All(Remaining(rest, n))):
+    plan_then(g.snd, tail(g.fst - 1)).All(Remaining(Cons(i, rest), 0)) {
+    let ⟨positive, fits, count, bound⟩ = good;
+    let width = Nat::sub_add_cancel(1, g.fst, positive);
+    let small: (g.fst - 1 + 1 <= rest.len() + 1) = rewrite(width, fits);
+    let size = trans(count, sym(width));
+    concat_width(i, rest, g.snd, g.fst - 1, size,
+        λ t h => stable_prefix(g.snd.places, bound, Cons(i, rest), t, rewrite(size, h)),
+        tail(g.fst - 1), more(g.fst - 1, small))
+}
+
+priv fn group_hint(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, k: Reads()) → Option<Pair<Nat, Plan>> {
+    match i {
+        Load(_, _, _) => plan_fused_group(cx, file, Cons(i, rest), None, k, λ r => r),
+        Compute(Resize(_, _, _, _)) => plan_fused_group(cx, file, Cons(i, rest), None, k, λ r => r),
+        Compute(UnsignedLessThan(_, _, _, _)) => plan_carry_cmp_fold(cx, file, i, rest, None, k, λ r => r),
+        _ => None,
+    }
+}
+
+priv theorem group_hint_width(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, k: Reads(), g: Pair<Nat, Plan>):
+    group_hint(cx, file, i, rest, k) = Some(g) → FusionBundle(Cons(i, rest), g) {
+    match i {
+        Load(a, b, c) => fused_plan_width(cx, file, Cons(Load(a, b, c), rest), None, k, λ r => r, g),
+        Compute(Resize(a, b, c, d)) => fused_plan_width(cx, file, Cons(Compute(Resize(a, b, c, d)), rest), None, k, λ r => r, g),
+        Compute(UnsignedLessThan(a, b, c, d)) => folded_carry_width(cx, file, Compute(UnsignedLessThan(a, b, c, d)), rest, None, k, λ r => r, g),
+        _ => λ bad => absurd(bad),
+    }
+}
+
+priv fn single_hint(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, k: Reads()) → Option<Plan> {
+    match i.binds() {
+        None => i.emit(cx.saves, Start, file, [Into(Rax)], 0).map(λ out => Plan([Into(Rax)], out.file)),
+        Some(t) => plan_next(cx, file, i, t.id, plan_after(k, plan_instrs_reads(rest)), rest, k),
+    }
+}
+
+priv theorem single_width(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, k: Reads(), clean: i.allocates() = False):
+    single_hint(cx, file, i, rest, k).All(OnePlace) {
+    match i.binds() {
+        None => one_emitted(i.emit(cx.saves, Start, file, [Into(Rax)], 0), Into(Rax)),
+        Some(t) => one_next(cx, file, i, t.id, plan_after(k, plan_instrs_reads(rest)), rest, k, clean),
+    }
+}
+
+priv theorem single_shape(cx: PlanCx, file: File, i: Instr, rest: List<Instr>, k: Reads(), p: Plan):
+    single_hint(cx, file, i, rest, k) = Some(p) →
+    Freestanding(p) ∨ ((ps: List<Place>) → fused_arity(i, ps) = Arity1) {
+    let after = plan_after(k, plan_instrs_reads(rest));
+    let bound = λ (instr: Instr) (id: Nat) (clean: instr.allocates() = False)
+        (no: plan_foldable(cx, instr, id, after, rest.is_empty()) = False)
+        (found: plan_value(cx, file, instr, id, after, rest.is_empty()) = Some(p)) =>
+            plan_value(cx, file, instr, id, after, rest.is_empty()).all_some(Freestanding, p, found,
+                bounded_value(cx, file, instr, id, after, rest.is_empty(), clean, no));
+    match i {
+        Load(bytes, out, place) => λ h => Inl(bound(Load(bytes, out, place), out, refl,
+            not_folded(cx.fold, !reads_has(cx.escape, out)), h)),
+        Compute(Resize(from, to, out, src)) => λ h => Inl(bound(Compute(Resize(from, to, out, src)), out, refl,
+            not_folded(cx.fold, !reads_has(cx.escape, out)), h)),
+        _ => λ _ => Inr(λ _ => refl),
+    }
+}
+
+priv theorem stable_one(i: Instr, rest: List<Instr>, ps, tail: List<Place>, plain: (xs: List<Place>) → fused_arity(i, xs) = Arity1):
+    ps.len() = 1 → StableGroups(rest.drop(0), tail) → StableGroups(Cons(i, rest), ps ++ tail) {
+    match ps {
+        Nil => λ bad _ => absurd(bad),
+        Cons(_, more) => match more {
+            Cons(_, end) => λ bad _ => absurd(Nat::succ_inj(end.len() + 1, 0, bad)),
+            Nil => λ _ h => ⟨Inr(plain), rewrite(tail.drop_zero(), rewrite(rest.drop_zero(), in := h))⟩,
+        },
+    }
+}
+
+priv theorem walk_width(cx: PlanCx, is: List<Instr>, k: Reads()):
+    instrs_allocate(is) = False → (file: File) → (skip: Nat) → skip <= is.len() →
+    plan_instrs_go(cx, file, is, k, skip).All(Remaining(is, skip)) {
+    match is {
+        Nil => λ _ _ skip => match skip { Zero => λ _ => ⟨refl, trivial⟩, Succ(_) => λ bad => false_elim(bad) },
+        Cons(i, rest) => λ clean file skip => {
+            let ⟨plain, later⟩ = Bool::or_false_parts(i.allocates(), instrs_allocate(rest), clean);
+            let rec = walk_width(cx, rest, k, later);
+            match skip {
+                Succ(n) => λ le => {
+                    let shift: (x: Option<Plan>) → x.All(Remaining(rest, n)) → x.All(Remaining(Cons(i, rest), n + 1)) =
+                        λ x => match x { None => λ _ => trivial, Some(_) => λ h => ⟨cong(h.left), h.right⟩ };
+                    shift(plan_instrs_go(cx, file, rest, k, n), rec(file, n, le))
+                },
+                Zero => λ _ => match group: group_hint(cx, file, i, rest, k) {
+                    Some(g) => consume_group(i, rest, g, group_hint_width(cx, file, i, rest, k, g, group),
+                        plan_instrs_go(cx, g.snd.file, rest, k), rec(g.snd.file)),
+                    None => match one: single_hint(cx, file, i, rest, k) {
+                        None => trivial,
+                        Some(p) => {
+                            let n = single_hint(cx, file, i, rest, k).all_some(OnePlace, p, one, single_width(cx, file, i, rest, k, plain));
+                            let join: (t: List<Place>) → StableGroups(rest.drop(0), t) → StableGroups(Cons(i, rest), p.places ++ t) =
+                                match single_shape(cx, file, i, rest, k, p, one) {
+                                    Inl(free) => λ t h => stable_prefix(p.places, free, Cons(i, rest), t, rewrite(n, h)),
+                                    Inr(simple) => λ t => stable_one(i, rest, p.places, t, simple, n),
+                                };
+                            concat_width(i, rest, p, 0, n, join, plan_instrs_go(cx, p.file, rest, k, 0), rec(p.file, 0, trivial))
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem plan_instrs_length(cx: PlanCx, file: File, is: List<Instr>, k: Reads(), p: Plan,
+    no_alloc: instrs_allocate(is) = False, h: plan_instrs(cx, file, is, k) = Some(p)):
+    p.places.len() = is.len() {
+    plan_instrs(cx, file, is, k).all_some(Remaining(is, 0), p, h, walk_width(cx, is, k, no_alloc, file, 0, trivial)).left
+}
+
+theorem plan_instrs_bounds(cx: PlanCx, file: File, is: List<Instr>, k: Reads(), p: Plan,
+    no_alloc: instrs_allocate(is) = False, h: plan_instrs(cx, file, is, k) = Some(p)):
+    StableGroups(is, p.places) {
+    let ok = plan_instrs(cx, file, is, k).all_some(Remaining(is, 0), p, h, walk_width(cx, is, k, no_alloc, file, 0, trivial));
+    rewrite(is.drop_zero(), in := ok.right)
+}
+
+// A successful ordinary plan suffices for both lookahead checks,
+// even if a subsequent row starts with Into or Folded.
+theorem stable_checks(is: List<Instr>, prefix, ps, qs: List<Place>):
+    StableGroups(is, prefix) → GroupChecks(is, prefix, ps, qs) {
+    match is {
+        Nil => λ _ => trivial,
+        Cons(_, rest) => λ h => ⟨match h.left {
+            Inl(bound) => Inl(⟨bound(ps), bound(qs)⟩),
+            Inr(single) => Inr(single),
+        }, stable_checks(rest, prefix.drop(1), ps, qs, h.right)⟩,
+    }
+}
+
+theorem retry_planned_instrs(pick: Nat → Bool, prog: Prog, cx: PlanCx, file: File, is: List<Instr>, k: Reads(), p: Plan,
+    no_alloc: instrs_allocate(is) = False, h: plan_instrs(cx, file, is, k) = Some(p), source: File, ps, qs: List<Place>, names: Nat):
+    Retries(pick, GroupEnd(ps, qs),
+        emit_instrs(cx.saves, prog, source, is, p.places ++ ps, names),
+        emit_instrs(cx.saves, prog.shorten(pick), source, is, p.places ++ qs, names)) {
+    let width = plan_instrs_length(cx, file, is, k, p, no_alloc, h);
+    let bounded = plan_instrs_bounds(cx, file, is, k, p, no_alloc, h);
+    let checks = stable_checks(is, p.places, ps, qs, bounded);
+    let result = retry_checked_groups_go(pick, cx.saves, ps, qs, [], is, 0, prog, source, p.places, names, width,
+        rewrite(p.places.append_nil(), checks));
+    rewrite((p.places ++ []).drop_zero(), p.places.append_nil(), in := result)
+}
