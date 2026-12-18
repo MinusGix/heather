@@ -548,6 +548,21 @@ pub fn with_machine<R: Send + 'static>(psi: &GlobalCtx, prims: &Prims, csimp: &C
 }
 
 impl Machine {
+    /// Bindings read by this machine, including both ends of computational
+    /// replacements. `codes` is already a memo of every body read, including
+    /// the definitions checked before taking a primitive fast path. Keep
+    /// the whole (small) redirect table rather than adding bookkeeping to
+    /// each erasure. A shared session accumulates reads across its runs.
+    pub fn body_reads(&self) -> Vec<usize> {
+        let mut reads: Vec<_> = self.codes.borrow().keys().copied().collect();
+        for (&from, &to) in &self.csimp {
+            reads.extend([from, to]);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        reads
+    }
+
     /// Reclaim dead external [`Thunk`] handles outside `roots` and compact the
     /// thunk/env arenas when they exceed the current compaction threshold.
     /// Updates `roots` in place so callers such as the host loop retain only
@@ -2412,7 +2427,9 @@ mod tests {
             // Large operands that would blow past 10_000 fuel if `Prim::Add`
             // were not recognized as trusted.
             let call = m.term(app(app(add_g, nat_lit(1_000_000)), nat_lit(2_000_000)));
+            assert!(m.body_reads().is_empty());
             assert_eq!(m.nat(&call), Ok(3_000_000));
+            assert_eq!(m.body_reads(), vec![0]);
             assert!(m.work.borrow().is_empty(), "work stack leaked frames after trusted()");
         })
         .unwrap();
@@ -2480,6 +2497,7 @@ mod tests {
             // Calling `3` redirects to `4` which runs as `Prim::Add`.
             let add_call = m.term(app(app(g3, nat_lit(1_000_000)), nat_lit(2_000_000)));
             assert_eq!(m.nat(&add_call), Ok(3_000_000));
+            assert_eq!(m.body_reads(), vec![0, 1, 2, 3, 4]);
         })
         .unwrap();
     }

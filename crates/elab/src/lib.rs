@@ -213,6 +213,7 @@ mod iwf_confusion;
 mod iwf_family;
 mod iwf_w;
 mod gendefs;
+mod generator_reads;
 mod generalize;
 mod readings;
 mod goal_combinators;

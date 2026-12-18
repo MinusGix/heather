@@ -92,6 +92,30 @@ impl Elaborator {
 }
 
 impl Registered<'_> {
+    /// The same ordered keys for a fresh registry read and a cached
+    /// generator's validation. The world can include unrelated modules
+    /// loaded earlier. Only the current import closure contributes.
+    /// Validation must neither issue demands nor record import uses.
+    pub(crate) fn visible_registry(&self, key: &str) -> impl Iterator<Item = &String> + Clone {
+        self.traits.registered(key).iter().filter(move |global| {
+            crate::names::split_qual(global).is_some_and(|(module, _)| self.names.reaches(module))
+        })
+    }
+
+    /// An unchanged partial table is insufficient. A fresh read could
+    /// demand a later registration and see an additional entry on retry.
+    pub(crate) fn registry_matches(&self, key: &str, expected: &[String]) -> bool {
+        let leaf = key.rsplit("::").next().unwrap_or(key);
+        if let Some(d) = &self.pass.demand
+            && let Some(&module) = d.index.by_name.get(self.names.module())
+            && d.index.registered_candidates_in_mode(module, Some(leaf), true)
+                .into_iter().any(|id| d.status(id) == crate::demand::ItemStatus::Unvisited)
+        {
+            return false;
+        }
+        self.visible_registry(key).eq(expected.iter())
+    }
+
     /// `register def` uses the ordinary value elaborator unless a generator
     /// of that name is in scope. A call as the prefix is always a generator.
     pub(crate) fn builtin_prefix(&self, generator: &Expr) -> bool {
@@ -122,6 +146,7 @@ impl Registered<'_> {
             return err(format!("`{form}` takes a name, not an expression"), arg.span);
         };
         let span = e.span;
+        crate::generator_reads::query(written);
         if form == "name_of" {
             let name = self.checked_name(cx, written).ok_or_else(|| crate::ElabError::Elab {
                 msg: format!("`name_of({written})`: `{written}` names no global here"),
@@ -138,15 +163,11 @@ impl Registered<'_> {
         let ty_leaf = key.rsplit("::").next().unwrap_or(&key);
         self.demand_with(|d, active, tac| d.check_registered(active, Some(ty_leaf), tac));
         let names_only = form == "registered_names";
-        let items: Vec<Expr> = self
-            .traits
-            .registered(&key)
-            .iter()
-            // The world can hold modules this one does not import (a gate
-            // folder's prefix): only its import closure's entries are read.
-            .filter(|global| {
-                crate::names::split_qual(global).is_some_and(|(module, _)| self.names.reaches(module))
-            })
+        let globals = self.visible_registry(&key);
+        // Even an empty list is an observation. A later registration can
+        // change a generated literal without appearing in its final term.
+        crate::generator_reads::registry(self, &key, globals.clone());
+        let items: Vec<Expr> = globals
             .inspect(|global| self.record_import_registered(global, &key))
             .map(|global| Expr {
                 kind: if names_only { ExprKind::Str(global.clone()) } else { ExprKind::Var(global.clone()) },

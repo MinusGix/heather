@@ -31,6 +31,8 @@ use crate::Elaborator;
 pub struct DeclRecord {
     /// In-memory provenance only. A lookup alone does not imply successful replay.
     pub(crate) replayed: bool,
+    /// None on legacy records or when some generator read could not be tracked.
+    pub(crate) generator_reads: Option<Arc<crate::generator_reads::Reads>>,
     /// Ordinal in a verified proof-edit base. Never persisted.
     pub(crate) replay_ordinal: Option<usize>,
     /// Canonical module name where this item lives.
@@ -45,7 +47,7 @@ pub struct DeclRecord {
     /// Ψ length immediately before this item was elaborated (`old_base`).
     pub base_psi_len: usize,
     /// Sorted unique Ψ positions `< base_psi_len` referenced by `extension`,
-    /// `sealed`, `opened_deps`, or `events`.
+    /// proofs, `glued_deps` (including generator reads), or `events`.
     pub dep_positions: Vec<usize>,
     /// Kernel bindings appended by this item (in order).
     pub extension: Vec<GlobalBinding>,
@@ -61,7 +63,8 @@ pub struct DeclRecord {
     /// Dependency sealed proofs opened during this item's elaboration (by
     /// absolute Ψ position `< base_psi_len`, ascending).
     pub opened_deps: Vec<(usize, Rc<SealedProof>)>,
-    /// Upstream withheld `interface fn` Ψ positions (`< base_psi_len`,
+    /// Full-body dependencies, including generator reads and
+    /// upstream withheld `interface fn` Ψ positions (`< base_psi_len`,
     /// ascending) whose bodies were observed by this item — either via closed
     /// gluing (`heather_kernel::withheld`) or an explicit `unfolding` clause.
     /// Any other-module `interface fn` not in this set was observed by its
@@ -109,6 +112,10 @@ pub use crate::module_pass::ProofPrefix;
 /// the position map `old_abs -> new_abs` for every slot in
 /// `record.dep_positions`.
 pub trait DeclReplayProvider {
+    /// Ordinary incremental SCC replay validates every full dependency
+    /// slot. Partial and ordered proof schedules keep their own policy.
+    fn tracks_generators(&self) -> bool { false }
+
     /// Look up a cached [`DeclRecord`] for `(module, source_slice)` that is
     /// valid in `elab`'s current world. Returns `(record, dep_map)` where
     /// `dep_map` maps every `old_abs` in `record.dep_positions` to its
@@ -244,6 +251,7 @@ impl DeclRecord {
         );
         Self {
             replayed: false,
+            generator_reads: None,
             replay_ordinal: None,
             module,
             item_name,
@@ -770,7 +778,7 @@ impl Elaborator {
                 intra_map.insert(record.base_psi_len + k, new_base + k);
             }
 
-            relocated_records.push(DeclRecord::capture(
+            let mut relocated_record = DeclRecord::capture(
                 record.module.clone(),
                 record.item_name.clone(),
                 record.source.clone(),
@@ -786,7 +794,9 @@ impl Elaborator {
                 record.static_fingerprint.clone(),
                 record.imports.clone(),
                 record.warnings.clone(),
-            ));
+            );
+            relocated_record.generator_reads = record.generator_reads.clone();
+            relocated_records.push(relocated_record);
         }
 
         for (facade, origin, name) in &outcome.reexport_aliases {

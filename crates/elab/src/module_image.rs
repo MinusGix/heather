@@ -38,7 +38,8 @@ use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, Instanc
 // Older images can omit opened proofs after a forward demand.
 const MAGIC: &[u8; 8] = b"HTHMOD\0\x35";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x06";
+const DECL_RECORDS_V6: &[u8; 8] = b"HTHDCL\0\x06";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x07";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -3394,6 +3395,18 @@ pub(crate) fn encode_interface_signature(
     w.bytes
 }
 
+/// The full dependency slot already checks the body, parameter metadata
+/// and visibility. Only these additional surface fields reach the host.
+pub(crate) fn generator_signature(surface: Option<&LazyDecl>) -> Vec<u8> {
+    let mut w = Writer { interface: true, ..Writer::default() };
+    w.option(surface, |w, surface| {
+        let decl = surface.get();
+        w.bool(decl.is_spec);
+        put_return_view(w, decl.return_view.as_ref());
+    });
+    w.bytes
+}
+
 fn put_import_use(w: &mut Writer, event: &UsageEvent) {
     match event {
         UsageEvent::Name { origin, via, name, written, listed, via_alias, in_tactic } => {
@@ -3475,11 +3488,55 @@ fn get_import_use(r: &mut Reader<'_>) -> Result<UsageEvent, ModuleImageDecodeErr
     })
 }
 
+/// Constructor order and field names can be inspected by a generator
+/// even when the returned declarations never mention the type.
+pub(crate) fn inductive_signature(info: &Inductive) -> Vec<u8> {
+    let mut w = Writer { interface: true, ..Writer::default() };
+    put_inductive(&mut w, info);
+    w.bytes
+}
+
+fn put_generator_reads(w: &mut Writer, reads: &crate::generator_reads::Reads) {
+    w.vec(&reads.names, |w, name| w.string(name));
+    for bytes in [&reads.observations, &reads.resolution] {
+        w.len(bytes.len());
+        w.bytes.extend_from_slice(bytes);
+    }
+    w.vec(&reads.types, |w, (tag, bytes)| {
+        w.u32(*tag);
+        w.len(bytes.len());
+        w.bytes.extend_from_slice(bytes);
+    });
+    w.vec(&reads.registries, |w, (key, names)| {
+        w.string(key);
+        w.vec(names, |w, name| w.string(name));
+    });
+    w.option(reads.machine.as_ref(), |w, names| w.vec(names, |w, name| w.string(name)));
+}
+
+fn get_generator_reads(r: &mut Reader<'_>) -> Result<crate::generator_reads::Reads, ModuleImageDecodeError> {
+    let names = r.vec(Reader::string)?;
+    let len = r.len()?;
+    let observations = r.take(len)?.to_vec();
+    let len = r.len()?;
+    let resolution = r.take(len)?.to_vec();
+    let types = r.vec(|r| {
+        let tag = r.u32()?;
+        let len = r.len()?;
+        Ok((tag, r.take(len)?.to_vec()))
+    })?;
+    let registries = r.vec(|r| Ok((r.string()?, r.vec(Reader::string)?)))?;
+    let machine = r.option(|r| r.vec(Reader::string))?;
+    Ok(crate::generator_reads::Reads { names, observations, resolution, types, registries, machine })
+}
+
 /// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
 /// warnings, which callers store alongside using their own lint codec).
 pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8> {
     let mut w = Writer::default();
-    w.bytes.extend_from_slice(DECL_RECORDS_MAGIC);
+    // Preserve byte identity for blocks with no generator read sets.
+    let has_reads = records.iter().any(|rec| rec.generator_reads.is_some());
+    w.bytes.extend_from_slice(if has_reads { DECL_RECORDS_MAGIC } else { DECL_RECORDS_V6 });
     w.vec(records, |w, rec| {
         w.string(&rec.module);
         w.string(&rec.item_name);
@@ -3497,6 +3554,9 @@ pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8
         w.vec(&rec.imports, put_import_use);
         w.len(rec.static_fingerprint.len());
         w.bytes.extend_from_slice(&rec.static_fingerprint);
+        if has_reads {
+            w.option(rec.generator_reads.as_deref(), put_generator_reads);
+        }
     });
     w.bytes
 }
@@ -3521,7 +3581,9 @@ fn decode_decl_records_here(
     limits: ModuleImageLimits,
 ) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
     let mut r = Reader::new(bytes, limits)?;
-    if r.take(DECL_RECORDS_MAGIC.len())? != DECL_RECORDS_MAGIC {
+    let magic = r.take(DECL_RECORDS_MAGIC.len())?;
+    let has_reads = magic == DECL_RECORDS_MAGIC;
+    if !has_reads && magic != DECL_RECORDS_V6 {
         return Err(ModuleImageDecodeError::UnsupportedFormat);
     }
     let records = r.vec(|r| {
@@ -3541,6 +3603,13 @@ fn decode_decl_records_here(
         let imports = r.vec(get_import_use)?.into();
         let fp_len = r.len()?;
         let static_fingerprint = r.take(fp_len)?.to_vec();
+        // A legacy record has no evidence, distinct from a tracked generator
+        // that read nothing.
+        let generator_reads = if has_reads {
+            r.option(get_generator_reads)?.map(std::sync::Arc::new)
+        } else {
+            None
+        };
         Ok(crate::decl_record::DeclRecord {
             replayed: false,
             replay_ordinal: None,
@@ -3558,6 +3627,7 @@ fn decode_decl_records_here(
             glued_deps,
             events,
             static_fingerprint,
+            generator_reads,
             imports,
             warnings: Vec::new(),
         })
@@ -4517,6 +4587,39 @@ mod tests {
 
         let mut r = Reader::new(&[255], ModuleImageLimits::default()).unwrap();
         assert!(matches!(get_import_use(&mut r), Err(ModuleImageDecodeError::InvalidTag { .. })));
+    }
+
+    #[test]
+    fn generator_reads_preserve_legacy_blocks_and_bound_mixed_blocks() {
+        let mut e = Elaborator::with_prelude().unwrap();
+        let src = "fn one() -> Nat { 1 }\nfn two() -> Nat { 2 }\n";
+        let mut records = e.elab_modules_on_demand(
+            &[("demo", src, crate::LintProfile::Default)], &[0], None, true,
+        ).unwrap().records;
+        let limits = ModuleImageLimits::default();
+        let old = encode_decl_records(&records);
+        assert!(old.starts_with(DECL_RECORDS_V6));
+        assert!(decode_decl_records(&old, limits).unwrap().iter().all(|r| r.generator_reads.is_none()));
+
+        records[0].generator_reads = Some(std::sync::Arc::new(crate::generator_reads::Reads {
+            names: vec!["x".into()],
+            observations: vec![3, 2, 1],
+            types: vec![(42, vec![9, 8])],
+            resolution: vec![4, 5],
+            registries: vec![("k".into(), vec!["b".into(), "a".into()])],
+            machine: Some(vec!["source".into(), "target".into()]),
+        }));
+        let bytes = encode_decl_records(&records);
+        assert!(bytes.starts_with(DECL_RECORDS_MAGIC));
+        let decoded = decode_decl_records(&bytes, limits).unwrap();
+        assert!(decoded[0].generator_reads.is_some() && decoded[1].generator_reads.is_none());
+        assert_eq!(encode_decl_records(&decoded), bytes);
+        assert!(decode_decl_records(&bytes[..bytes.len() - 1], limits).is_err());
+
+        let mut w = Writer::default();
+        put_generator_reads(&mut w, records[0].generator_reads.as_deref().unwrap());
+        let mut r = Reader::new(&w.bytes, ModuleImageLimits { max_sequence: 2, ..limits }).unwrap();
+        assert!(matches!(get_generator_reads(&mut r), Err(ModuleImageDecodeError::SequenceTooLong)));
     }
 
     #[test]

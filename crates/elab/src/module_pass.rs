@@ -2439,7 +2439,8 @@ impl ModulePassMut<'_> {
             // Resolve the directive again on edits, including forward targets.
             // Generators can inspect a sibling by name and emit a literal
             // without retaining any reference to it in the resulting term.
-            // Rerun them except in a verified, uninterrupted prefix.
+            // Outside a verified prefix require a complete generator log
+            // in addition to the provider's ordinary content validation.
             let mut missing = Vec::new();
             let generator = matches!(item, Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_));
             let lookup = provider.as_deref_mut().zip(item_slice_src.as_deref()).and_then(|(prov, src)| {
@@ -2468,7 +2469,13 @@ impl ModulePassMut<'_> {
                         prov.lookup_ordered(self, n).map(|(r, m)| (r, Some(m)))
                     }
                     Attempt::Edited | Attempt::Isolated => None,
-                    _ if generator || matches!(item, Item::UseInstance(_)) => None,
+                    _ if matches!(item, Item::UseInstance(_)) => None,
+                    Attempt::Demand if generator && prov.tracks_generators() => {
+                        let (r, map) = prov.lookup(self, &canon_names[mod_idx], src)?;
+                        r.generator_reads.as_ref()?.matches(self, &canon_names[mod_idx])
+                            .then_some((r, Some(map)))
+                    }
+                    _ if generator => None,
                     _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing)
                         .map(|(r, m)| (r, Some(m))),
                 }
@@ -2538,6 +2545,7 @@ impl ModulePassMut<'_> {
                             cached.imports.clone(),
                             replayed_warns,
                         );
+                        record.generator_reads = cached.generator_reads.clone();
                         record.replayed = true;
                         if let Attempt::Ordered(n) | Attempt::Registration(n) = attempt {
                             record.replay_ordinal = Some(n);
@@ -2852,6 +2860,8 @@ impl ModulePassMut<'_> {
                     }
                 }
             }
+            let reads = (capture_records && generator)
+                .then(|| crate::generator_reads::Recording::start(self));
             let r = match deferred_outcome {
                 Some(r) => r,
                 None => self.elab_item_at(file, rep, item, plan),
@@ -2866,6 +2876,7 @@ impl ModulePassMut<'_> {
             drop(_item_scope);
 
             if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
+                drop(reads);
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2956,7 +2967,8 @@ impl ModulePassMut<'_> {
 
             if capture_records {
                 let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
-                let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                let mut glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                let generator_reads = reads.and_then(|r| r.finish(self, &canon_names[mod_idx], &mut glued_deps));
                 let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
                             .collect();
@@ -2981,7 +2993,7 @@ impl ModulePassMut<'_> {
                 let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                 let (export_proofs, export_proofs_captured) =
                     self.collect_export_proofs_since(psi_mark);
-                recorded_decls.push(DeclRecord::capture(
+                let mut record = DeclRecord::capture(
                     canon_names[mod_idx].clone(),
                     name,
                     src_key,
@@ -2997,7 +3009,9 @@ impl ModulePassMut<'_> {
                     static_fp,
                     self.pass.import_usage.borrow_mut().drain().collect(),
                     new_warns,
-                ));
+                );
+                record.generator_reads = generator_reads;
+                recorded_decls.push(record);
             }
 
             // Publish re-export aliases for any SCC facade that re-exports this item.

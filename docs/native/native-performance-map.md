@@ -98,7 +98,7 @@ work remains, with too much concurrent load for an end-to-end speedup
 claim. They exclude the cost of rebuilding the solver after editing an
 imported tactic. That edit took 145 s in the solver group alone.
 
-### Why an upstream edit still costs minutes
+### Why an upstream edit cost minutes
 
 The solver's [native cache key](../../crates/cli/src/native.rs) includes
 the transitive source closure. Once that key changes, the
@@ -110,15 +110,82 @@ explicit `generate` blocks (8.10 s). Comparing the saved groups before
 and after the edit found a matching source and static fingerprint for
 every record and a matching name and hash for every old dependency slot.
 
-That agreement alone cannot justify reuse. A generator can inspect a
-sibling and emit a literal with no reference to the sibling. The
-incremental path deliberately skips ordinary lookup for generators,
-including prefixed declarations. A useful next experiment is to record
-the observations of **one** owned generator, including name lookup
-misses and registry reads, and validate them on the next edit. Require
-an unrelated edit to preserve reuse and an edit to a read definition
-to invalidate the generated literal. Fall back to rerunning the
-generator whenever the record is incomplete.
+A generator can inspect a sibling and emit a literal with no reference
+to the sibling. The original incremental path therefore skipped
+generators on every edit. The [read recorder](../../crates/elab/src/generator_reads.rs)
+now covers one attempted declaration, including nested generators for
+lifted loops. A suspended attempt discards its log before running the
+declaration it demanded. The recorder checks types against the world
+**on entry**. A lifted loop can inspect its own newly created state type.
+Requiring that type to exist before replay caused 12 unnecessary misses,
+worth 49 seconds in the first trial.
+
+* The elaborated call, the evaluator's body reads and the globals issued
+  by the host join the existing full-body dependency slots. Relocation
+  and hash validation apply even if the output contains only a literal.
+* A separate guard records queried names, their resolution, nominal
+  type descriptions, ordered registry entries and evaluator dispatch.
+  Adding a previously absent name or the first entry to an empty table
+  can change a result without changing any existing binding.
+* A successful replay carries the observations into the next cache
+  entry. A version 6 record has no read evidence. It still supports
+  exact replay. On an edit it needs a fresh generator run before it
+  can support incremental reuse. Unsupported host searches and kernel
+  fallback also require rerunning the generator.
+
+This applies to ordinary incremental dependency groups. The partial
+demand cache and ordered proof-edit schedules retain their separate
+rules. [Regression tests](../../crates/cache/src/decl_cache/generator_tests.rs)
+round-trip the cache and check the generated values from a new client.
+
+### Measuring generator reuse
+
+Export `cs_rd` from `cutsat_native.hthr` to exercise the whole solver
+group while keeping lowering and certificate checking small. Prime the
+cache once, then append an unused private function to the imported
+`solver_push_inv.hthr`. Give each export a fresh answer store. Collect
+`HEATHER_DAEMON_TIMINGS` for the `scc` and `imports` phases and
+`HEATHER_TIMINGS` for fresh items. Compare assembly and check the
+certificate. As a negative control, replace the body of the indirect
+helper `canonical_global_name` in `owned.hthr` with a distinctive
+`fail` and require the first generator to report it.
+
+These dev samples used warm import images and kernel verdicts,
+`--accept-stale-images`, one module worker, one kernel worker and no daemon.
+The solver source matched across the edit. The samples cover an
+incremental edit with a small export. The full 68-routine export and
+the first run to populate the read sets have different costs.
+
+| One unrelated edit | Before | With read tracking |
+|---|---:|---:|
+| Generators run again in CutSat | 47 | 0 |
+| CutSat group | 90.63 s | 0.78 s |
+| All imports, including CutSat | 109.60 s | 22.22 s |
+| Whole request | 111.81 s | 24.45 s |
+| CutSat declaration bundle | 8.56 MB | 14.36 MB |
+
+All 319 source slices and static fingerprints matched. The assembly
+was byte-identical and the changed helper failed at `cs_rd` as expected.
+The earlier 145 s trace ran under different load. Use the paired
+workload above to judge the scale of the improvement. These are single
+samples, and some checks ran concurrently. Priming the new solver group
+cost 106 s, with all 47 generators running.
+
+Changing the unused function’s literal again after saving the first
+edit took 15.73 s overall, including 13.42 s for imports and 0.59 s for
+CutSat. All 47 generators replayed again. `Site::array_wide_finish`
+took 3.81 s on the first edit and replayed on the second. Two
+`generate decidable_eq` calls still ran in `bytes_level_update` and
+`bytes_level_fill`, together costing 0.68 s. The rest of the import
+time warrants a separate look at validation and relocation.
+
+The new bundle contains 39,946 full-body dependency positions. Many
+generators inspect the same compiler helpers. Sharing repeated slots
+across records could reduce disk and validation costs. The first
+implementation also duplicated whole surface declarations and took
+20.11 MB. The current format relies on the existing hashes for bodies
+and parameter metadata and separately checks specification flags and
+return views.
 
 ### Direct shortening experiment
 
@@ -222,7 +289,7 @@ flowchart TD
     I --> I1["Count decoded, relocated and rechecked records"]
     I1 --> I3["Roll back linked class synthesis and relocate sealed constants lazily"]
     I3 --> I2["Reuse unchanged dependencies and bound disk growth"]
-    I1 --> I4["Track generator reads across edits"]
+    I1 --> I4["Track generator reads across edits · implemented"]
     I4 --> I2
     C --> C1["Group costs by generated theorem family"]
     C1 --> C3["Check frame and call summaries once for every stack-room round"]

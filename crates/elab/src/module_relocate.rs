@@ -659,30 +659,58 @@ impl NameWorld {
     /// none of this for the names a module wrote or looked up did not change
     /// how that module's names resolve.
     pub fn observations(&self, wanted: &dyn Fn(&str) -> bool) -> NameObservations {
+        let observed = self.0.observe(&|name| wanted(name.rsplit("::").next().unwrap_or(name)));
+        self.observe_names(&observed, false)
+    }
+
+    /// Compare exactly the spellings a generator queried, including
+    /// qualified lookups through a facade and previously absent names.
+    pub(crate) fn generator_observations(&self, queries: &[String]) -> NameObservations {
+        let mut wanted = std::collections::BTreeSet::new();
+        for name in queries {
+            let mut suffix = name.as_str();
+            wanted.insert(suffix);
+            while let Some((_, tail)) = suffix.split_once("::") {
+                wanted.insert(tail);
+                suffix = tail;
+            }
+        }
+        let observed = wanted.into_iter().map(|name| {
+            (name.to_owned(), self.0.observe_spelling(name))
+        }).collect();
+        self.observe_names(&observed, true)
+    }
+
+    fn observe_names(&self, observed: &BTreeMap<String, Vec<(String, String, u8)>>, generator: bool) -> NameObservations {
         let names = &self.0;
-        let observed: BTreeMap<String, Vec<(String, String, u8)>> = names.observe(&|name| {
-            wanted(name.rsplit("::").next().unwrap_or(name))
-        });
+        let mut reached = BTreeMap::new();
         let mut bytes = Vec::new();
         let mut globals = Vec::new();
         let put = |bytes: &mut Vec<u8>, s: &str| {
             bytes.extend_from_slice(&(s.len() as u64).to_le_bytes());
             bytes.extend_from_slice(s.as_bytes());
         };
-        for (name, entries) in &observed {
+        for (name, entries) in observed {
             put(&mut bytes, name);
             bytes.extend_from_slice(&(entries.len() as u64).to_le_bytes());
             for (module, origin, kind) in entries {
                 put(&mut bytes, module);
                 put(&mut bytes, origin);
                 bytes.push(*kind);
+                if generator {
+                    // A qualified lookup can lose its route through an
+                    // import while the definition stays in the world.
+                    let visible = reached.entry(module).or_insert_with(|| names.reaches(module));
+                    bytes.push(u8::from(*visible));
+                }
                 if let Some(info) = names.global(&crate::names::qkey(origin, name)) {
                     bytes.push(1);
                     globals.push(info.abs as usize);
-                    let signature = crate::module_image::encode_interface_signature(
-                        &info.params,
-                        names.surface_lazy(name),
-                    );
+                    let signature = if generator {
+                        crate::module_image::generator_signature(names.surface_lazy_in(origin, name))
+                    } else {
+                        crate::module_image::encode_interface_signature(&info.params, names.surface_lazy(name))
+                    };
                     bytes.extend_from_slice(&(signature.len() as u64).to_le_bytes());
                     bytes.extend_from_slice(&signature);
                 } else {

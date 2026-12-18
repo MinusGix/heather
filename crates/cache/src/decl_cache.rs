@@ -18,6 +18,8 @@
 
 mod edit_runs;
 mod exact_edit;
+#[cfg(test)]
+mod generator_tests;
 mod module_records;
 mod retained;
 pub use retained::RetainedCheck;
@@ -865,6 +867,10 @@ fn slice_matches_any_name(source_slice: &str, names: &BTreeSet<String>) -> bool 
 }
 
 impl DeclReplayProvider for IncrementalDeclProvider<'_> {
+    fn tracks_generators(&self) -> bool {
+        self.bundles.len() == 1 && self.skip_names.is_empty()
+    }
+
     fn lookup(
         &mut self,
         elab: &Elaborator,

@@ -135,6 +135,9 @@ impl Types {
     }
 
     pub(crate) fn by_tag(&self, tag: u32) -> Option<&Rc<Inductive>> {
+        // Ctors, Arms and field projection can inspect metadata without
+        // issuing a GlobalRef for this type (even on a refused request).
+        crate::generator_reads::inductive(tag);
         self.tables.find(BY_TAG, &tag, |layer| layer.by_tag.get(&tag))
     }
 

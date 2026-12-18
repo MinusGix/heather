@@ -420,6 +420,23 @@ struct NameEntry {
     vis: Visibility,
 }
 
+impl NameEntry {
+    fn observation(&self) -> (String, String, u8) {
+        let kind = match self.kind {
+            NameKind::Global => 0,
+            NameKind::Inductive => 1,
+            NameKind::Ctor => 2,
+            NameKind::Meta => 3,
+        };
+        let vis_bits = match self.vis {
+            Visibility::Public => 0,
+            Visibility::Package => 1,
+            Visibility::Private => 2,
+        };
+        (self.module.clone(), self.origin.clone(), kind | (vis_bits << 4))
+    }
+}
+
 /// Name → every declaration of it, across all modules elaborated so far.
 ///
 /// The tables themselves stay keyed by the qualified string `module::name`
@@ -1354,6 +1371,18 @@ impl Names {
         resolve_kinds(self, scope, name, kinds, is_ctor_of)
     }
 
+    /// An exact spelling can use the existing index. Avoid scanning
+    /// every name in the import closure once per generator.
+    pub(crate) fn observe_spelling(&self, name: &str) -> Vec<(String, String, u8)> {
+        let mut entries: Vec<_> = self.tables.candidates(NAMES, name)
+            .flat_map(|layer| layer.index.entries(name))
+            .map(NameEntry::observation)
+            .collect();
+        entries.sort();
+        entries.dedup();
+        entries
+    }
+
     /// Every name `wanted` accepts, with its entries as `(module, origin,
     /// kind)`, sorted and deduplicated: what a lookup of that name could see
     /// (`NameWorld::observations`).
@@ -1368,20 +1397,7 @@ impl Names {
                     continue;
                 }
                 let seen = out.entry(name.clone()).or_default();
-                for e in entries {
-                    let kind = match e.kind {
-                        NameKind::Global => 0,
-                        NameKind::Inductive => 1,
-                        NameKind::Ctor => 2,
-                        NameKind::Meta => 3,
-                    };
-                    let vis_bits = match e.vis {
-                        Visibility::Public => 0,
-                        Visibility::Package => 1,
-                        Visibility::Private => 2,
-                    };
-                    seen.push((e.module.clone(), e.origin.clone(), kind | (vis_bits << 4)));
-                }
+                seen.extend(entries.iter().map(NameEntry::observation));
             }
         }
         for entries in out.values_mut() {
