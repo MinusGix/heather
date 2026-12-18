@@ -1,0 +1,327 @@
+// Ownership in the three loop emitters. A threaded arm may jump
+// straight to a saved tail. The jump itself has label zero, while
+// labels introduced for fresh arms are above the routine entries.
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_views;
+import bytes_level_retry_labels;
+import bytes_level_retry_owners;
+import bytes_level_retry_loop;
+import bytes_level_retry_shared_rows;
+import bytes_level_retry_pass_rows;
+import bytes_level_retry_leaf_rows;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import function_ir_lower_structured;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem prefix_rows(routines: Nat, p, q: Prog, run: Option<FEmitted>, within: p.Within(q),
+    row: q.active_row(routines) = p.active_row(routines)):
+    run.All(RowSpan(routines, q)) → run.All(RowSpan(routines, p)) {
+    match run {
+        None => λ _ => trivial,
+        Some(_) => λ h => ⟨Prog::within_trans(within, h.left), ⟨trans(h.right.left, row), h.right.right⟩⟩,
+    }
+}
+
+priv theorem then_rows(routines: Nat, p: Prog, a: Option<FEmitted>, b: FEmitted → Option<FEmitted>,
+    first: a.All(RowSpan(routines, p)),
+    second: (out: FEmitted) → routines <= out.emitted.names → b(out).All(RowSpan(routines, out.emitted.prog))):
+    a.and_then(b).All(RowSpan(routines, p)) {
+    match a {
+        None => trivial,
+        Some(out) => prefix_rows(routines, p, out.emitted.prog, b(out), first.left, first.right.left, second(out, first.right.right)),
+    }
+}
+
+priv theorem direct_rows(routines: Nat, prog: Prog, test: Test, label: Nat, run: Option<FEmitted>):
+    run.All(RowSpan(routines, prog.branched_by(test, label, False))) → run.All(RowSpan(routines, prog)) {
+    prefix_rows(routines, prog, prog.branched_by(test, label, False), run, Exists(2, refl), refl)
+}
+
+priv theorem split_rows(routines: Nat, prog: Prog, test: Test, names: Nat, supply: routines <= names,
+    a: Option<FEmitted>, b: FEmitted → Option<FEmitted>,
+    first: a.All(RowSpan(routines, prog.branched_by(test, names + 1, False))),
+    second: (out: FEmitted) → routines <= out.emitted.names →
+        b(out).All(RowSpan(routines, At(out.emitted.prog, names + 1, Block([]))))):
+    a.and_then(b).All(RowSpan(routines, prog)) {
+    then_rows(routines, prog, a, b, direct_rows(routines, prog, test, names + 1, a, first),
+        λ out le => prefix_rows(routines, out.emitted.prog, At(out.emitted.prog, names + 1, Block([])), b(out),
+            Exists(1, refl), out.emitted.prog.keep_row(routines, names + 1, Block([]), Inr(supply)), second(out, le)))
+}
+
+fn Body::SharedRows(self body: Body, routines, saves, slots: Nat) → Type {
+    (frame: List<Option<Nat>>) → (e: PassEnds) → (tails: List<SharedTail>) →
+    RowArm(routines, λ p f ps n => body.emit_shared(saves, slots, [], p, f, frame, ps, n, e, tails))
+}
+
+priv theorem shared_split(routines, saves, slots: Nat, p: Prog, f: File, frame: List<Option<Nat>>,
+    condition: Nat, yes, no: Body, ps: List<Place>, n: Nat, e: PassEnds, ys, ns: List<SharedTail>, test: Test, other: File,
+    supply: routines <= n, left: yes.SharedRows(routines, saves, slots), right: no.SharedRows(routines, saves, slots)):
+    (yes.emit_shared(saves, slots, [], p.branched_by(test, n + 1, False), f.know(Truth(condition)), frame, ps, n + 1, e.inside(), ys)
+        .and_then(λ l => no.emit_shared(saves, slots, [], At(l.emitted.prog, n + 1, Block([])), other, frame,
+            l.emitted.placement, l.emitted.names, e, ns))).All(RowSpan(routines, p)) {
+    let q = p.branched_by(test, n + 1, False);
+    let lfile = f.know(Truth(condition));
+    let a = yes.emit_shared(saves, slots, [], q, lfile, frame, ps, n + 1, e.inside(), ys);
+    let b = λ (l: FEmitted) => no.emit_shared(saves, slots, [], At(l.emitted.prog, n + 1, Block([])), other, frame,
+        l.emitted.placement, l.emitted.names, e, ns);
+    split_rows(routines, p, test, n, supply, a, b,
+        left(frame, e.inside(), ys, q, lfile, ps, n + 1, routines.le_succ_r(n, supply)),
+        λ out le => right(frame, e, ns, At(out.emitted.prog, n + 1, Block([])), other, out.emitted.placement, out.emitted.names, le))
+}
+
+priv theorem threaded_test(routines, saves, slots: Nat, p: Prog, f: File, frame: List<Option<Nat>>,
+    condition: Nat, yes, no: Body, ps: List<Place>, n: Nat, e: PassEnds, tails: List<SharedTail>,
+    supply: routines <= n, left: yes.SharedRows(routines, saves, slots), right: no.SharedRows(routines, saves, slots)):
+    emit_shared_branch(saves, slots, [], p, f, frame, condition, yes, no, ps, n, e, tails,
+        λ q file fr pl nm ee ts => yes.emit_shared(saves, slots, [], q, file, fr, pl, nm, ee, ts),
+        λ q file fr pl nm ee ts => no.emit_shared(saves, slots, [], q, file, fr, pl, nm, ee, ts)).All(RowSpan(routines, p)) {
+    match f.branch_test(condition) {
+        None => trivial,
+        Some(tested) => match frame {
+            Cons(s, sr) => shared_split(routines, saves, slots, p, f, Cons(s, sr), condition, yes, no, ps, n, e, tails, tails,
+                tested.test, f.know(Falsity(condition)), supply, left, right),
+            Nil => match find_shared_tail(tails, no, f) {
+                Some(t) => {
+                    let q = p.branched_by(tested.test, t.label, False);
+                    let file = f.know(Truth(condition));
+                    direct_rows(routines, p, tested.test, t.label, yes.emit_shared(saves, slots, [], q, file, [], ps, n, e.inside(), tails),
+                        left([], e.inside(), tails, q, file, ps, n, supply))
+                },
+                None => match find_shared_tail(tails, yes, f) {
+                    Some(t) => {
+                        let q = p.branched_by(tested.test.negated(), t.label, False);
+                        let file = f.know(Falsity(condition));
+                        direct_rows(routines, p, tested.test.negated(), t.label, no.emit_shared(saves, slots, [], q, file, [], ps, n, e, tails),
+                            right([], e, tails, q, file, ps, n, supply))
+                    },
+                    None => match body_shares_tail(yes, no) {
+                        True => {
+                            let req = file_restrict(f, body_reads_list(no));
+                            let t = SharedTail(no, n + 1, req);
+                            shared_split(routines, saves, slots, p, f, [], condition, yes, no, ps, n, e, Cons(t, tails), tails,
+                                tested.test, req, supply, left, right)
+                        },
+                        False => shared_split(routines, saves, slots, p, f, [], condition, yes, no, ps, n, e, tails, tails,
+                            tested.test, f.know(Falsity(condition)), supply, left, right),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Latch work has no nested calls or loops. An Again emits a turn
+// with the same output registers as a fall-through Leave.
+
+priv theorem latch_rows(routines, saves, slots: Nat, body: Body):
+    (frame: List<Option<Nat>>) → (ends: Option<PassEnds>) →
+    RowArm(routines, λ p f ps n => body.emit_latch(saves, slots, [], p, f, frame, ps, n, ends)) {
+    match body {
+        Leaf(xs) => λ frame ends => match ends {
+            None => leaf_rows(routines, CallGuards::none(), saves, slots, 0, 0, xs, frame),
+            Some(_) => λ _ _ _ _ _ => trivial,
+        },
+        Seq(a, b) => λ frame ends p f ps n supply => {
+            let first = a.emit_latch(saves, slots, [], p, f, frame, ps, n, None);
+            let next = λ (out: FEmitted) => b.emit_latch(saves, slots, [], out.emitted.prog, out.emitted.file, out.frame,
+                out.emitted.placement, out.emitted.names, ends);
+            then_rows(routines, p, first, next, latch_rows(routines, saves, slots, a, frame, None, p, f, ps, n, supply),
+                λ out le => latch_rows(routines, saves, slots, b, out.frame, ends, out.emitted.prog, out.emitted.file,
+                    out.emitted.placement, out.emitted.names, le))
+        },
+        Branch(c, a, b) => λ frame ends => match ends {
+            Some(_) => λ _ _ _ _ _ => trivial,
+            None => λ p f ps n supply => {
+                let run = λ (arm: Body) (m: Moved) (q: Prog) (file: File) (xs: List<Place>) (nm: Nat) =>
+                    arm.emit_latch(saves, slots, [], q, file, m.frame, xs, nm, None);
+                let choose = λ (m: Moved) => choose_branch(run(a, m), run(b, m), saves, m.prog, m.file, m.frame, c, a, b, m.placement, n, []);
+                rows_after_moves(routines, saves, slots, p, f, frame, ps, choose,
+                    λ m => choose_branch_rows(routines, run(a, m), run(b, m), saves, m.prog, m.file, m.frame, c, a, b, m.placement, n, supply,
+                        latch_rows(routines, saves, slots, a, m.frame, None), latch_rows(routines, saves, slots, b, m.frame, None)))
+            },
+        },
+        Again(ids) => λ frame ends => match ends {
+            None => λ _ _ _ _ _ => trivial,
+            Some(e) => turn_rows(routines, saves, slots, ids, e.outs, e.out, e.last, frame),
+        },
+        _ => λ _ _ _ _ _ _ _ => trivial,
+    }
+}
+
+theorem threaded_rows(routines, saves, slots: Nat, body: Body):
+    body.SharedRows(routines, saves, slots) {
+    match body {
+        Seq(a, b) => λ frame e tails p f ps n supply => {
+            let first = a.emit_latch(saves, slots, [], p, f, frame, ps, n, None);
+            let next = λ (out: FEmitted) => b.emit_shared(saves, slots, [], out.emitted.prog, out.emitted.file, out.frame,
+                out.emitted.placement, out.emitted.names, e, tails);
+            then_rows(routines, p, first, next, latch_rows(routines, saves, slots, a, frame, None, p, f, ps, n, supply),
+                λ out le => threaded_rows(routines, saves, slots, b, out.frame, e, tails, out.emitted.prog, out.emitted.file,
+                    out.emitted.placement, out.emitted.names, le))
+        },
+        Branch(c, a, b) => λ frame e tails p f ps n supply => {
+            let next = λ (m: Moved) => emit_shared_branch(saves, slots, [], m.prog, m.file, m.frame, c, a, b, m.placement, n, e, tails,
+                λ q file fr pl nm ee ts => a.emit_shared(saves, slots, [], q, file, fr, pl, nm, ee, ts),
+                λ q file fr pl nm ee ts => b.emit_shared(saves, slots, [], q, file, fr, pl, nm, ee, ts));
+            rows_after_moves(routines, saves, slots, p, f, frame, ps, next,
+                λ m => threaded_test(routines, saves, slots, m.prog, m.file, m.frame, c, a, b, m.placement, n, e, tails, supply,
+                    threaded_rows(routines, saves, slots, a), threaded_rows(routines, saves, slots, b)))
+        },
+        Again(ids) => λ frame e _ => turn_rows(routines, saves, slots, ids, e.state, e.head, False, frame),
+        Leave(ids) => λ frame e _ => turn_rows(routines, saves, slots, ids, e.outs, e.out, e.last, frame),
+        _ => λ _ _ _ _ _ _ _ _ => trivial,
+    }
+}
+
+fn LoopSpan(routines: Nat, prog: Prog, out: Emitted) → Type {
+    RowSpan(routines, prog, FEmitted(out, []))
+}
+
+priv theorem forget_frame(routines: Nat, prog: Prog, run: Option<FEmitted>):
+    run.All(RowSpan(routines, prog)) → fe_emitted(run).All(LoopSpan(routines, prog)) {
+    match run { None => λ _ => trivial, Some(_) => λ h => h }
+}
+
+theorem falling_rows(routines, saves, slots: Nat,
+    body: Body, p: Prog, f: File, ps: List<Place>, n: Nat, regs: List<Gpr>, target: Nat, supply: routines <= n,
+    out: Emitted, ok: body.falling(saves, slots, [], p, f, ps, n, regs, target) = Some(out)):
+    LoopSpan(routines, p, out) {
+    let ends = Some(latch_ends(regs, target));
+    let rows = latch_rows(routines, saves, slots, body, [], ends, p, f, ps, n, supply);
+    let full = forget_frame(routines, p, body.emit_latch(saves, slots, [], p, f, [], ps, n, ends), rows);
+    body.falling(saves, slots, [], p, f, ps, n, regs, target).all_some(LoopSpan(routines, p), out, ok, full)
+}
+
+theorem plain_entry_row(routines: Nat, p: Prog, code: List<Instruction>, n: Nat, supply: routines <= n):
+    plain_head(p, code, n).active_row(routines) = p.active_row(routines) {
+    At(p, 0, Block(code)).keep_row(routines, n + 1, Block([]), Inr(supply))
+}
+
+// Both ordinary and threaded passes start past the entry block
+// and close at the third fresh label.
+priv theorem pass_closed_rows(routines: Nat, prog: Prog, code: List<Instruction>, n: Nat, supply: routines <= n,
+    pass: Emitted, file: File, span: LoopSpan(routines, plain_head(prog, code, n), pass)):
+    LoopSpan(routines, prog, Emitted(At(pass.prog, n + 3, Block([])), file, pass.placement, pass.names)) {
+    let head = plain_head(prog, code, n);
+    let start: prog.Within(head) = Exists(2, refl);
+    let extra = routines.le_trans(n, n + 2, supply, n.le_add_l(2));
+    let final = pass.prog.keep_row(routines, n + 3, Block([]), Inr(extra));
+    let same = trans(span.right.left, plain_entry_row(routines, prog, code, n, supply));
+    ⟨prog.within_step(pass.prog, n + 3, Block([]), Prog::within_trans(start, span.left)),
+        ⟨trans(final, same), span.right.right⟩⟩
+}
+
+priv theorem plain_rows(routines: Nat, prog: Prog, file: File, saves: Nat, inputs, parameters, outputs: List<Typed>,
+    ps: List<Place>, n: Nat, supply: routines <= n, run: Prog → File → List<Place> → PassEnds → Option<Emitted>,
+    owned: (p: Prog) → (f: File) → (xs: List<Place>) → (e: PassEnds) → run(p, f, xs, e).All(LoopSpan(routines, p))):
+    emit_loop_by(run, saves, prog, file, inputs, parameters, outputs, ps, n, []).All(LoopSpan(routines, prog)) {
+    match state_registers(ps, typed_ids(parameters).len()) {
+        None => trivial,
+        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+            None => trivial,
+            Some(outs) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => trivial,
+                Some(entry) => {
+                    let head = plain_head(prog, entry.code, n);
+                    let ends = PassEnds(taken.registers, outs.registers, n + 1, n + 3, True);
+                    let result = input_file(word_ports(typed_ids(outputs)), outs.registers);
+                    let close = loop_closed(file, saves, n, result);
+                    (match run(head, entry.head, outs.rest, ends) as λ a =>
+                        a.All(LoopSpan(routines, head)) → a.and_then(close).All(LoopSpan(routines, prog)) {
+                        None => λ _ => trivial,
+                        Some(pass) => λ span => match result {
+                            None => trivial,
+                            Some(out) => pass_closed_rows(routines, prog, entry.code, n, supply, pass,
+                                loop_keep_file(file, out, kept_order().drop(saves)), span),
+                        },
+                    })(owned(head, entry.head, outs.rest, ends))
+                },
+            },
+        },
+    }
+}
+
+priv theorem rotation_rows(routines, saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>,
+    inner: Body, outputs: List<Typed>, n: Nat, supply: routines <= n,
+    rotation: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, n, [])):
+    LoopSpan(routines, prog, rotation.emitted()) {
+    let four = routines.le_trans(n, n + 4, supply, n.le_add_l(4));
+    match rotation {
+        ThreadedPass(d) => {
+            let start = plain_head(prog, d.entry.code, n);
+            let e = PassEnds(d.state, d.outs, n + 1, n + 3, True);
+            let h = threaded_rows(routines, saves, slots, inner, [], e, [], start, d.entry.head, d.places, n + 4, four);
+            let span = inner.emit_shared(saves, slots, [], start, d.entry.head, [], d.places, n + 4, e, [])
+                .all_some(RowSpan(routines, start), d.pass, d.passed, h);
+            pass_closed_rows(routines, prog, d.entry.code, n, supply, d.pass.emitted,
+                loop_keep_file(file, d.result, kept_order().drop(saves)), span)
+        },
+        Rotated(d) => {
+            let head = d.entry.head.know(d.guard.known());
+            let setup = At(prog, 0, Block(d.entry.code));
+            let start = latch_entry(setup, n, []);
+            let test = latch_test(d.work.prog, n, d.tested.test, []);
+            let work = falling_rows(routines, saves, slots, d.guard.work, start, head.know(Truth(d.guard.bit)), d.places,
+                n + 4, d.state, n + 1, four, d.work, d.ran);
+            let leave = falling_rows(routines, saves, slots, Again(d.guard.done), test, head.know(Falsity(d.guard.bit)),
+                d.work.placement, d.work.names, d.outs, n + 3, work.right.right, d.exit, d.left);
+            let into: prog.Within(start) = Exists(3, refl);
+            let taken: d.work.prog.Within(test) = Exists(4, refl);
+            let path = Prog::within_trans(Prog::within_trans(into, work.left), Prog::within_trans(taken, leave.left));
+            let one = routines.le_succ_r(n, supply);
+            let two = routines.le_succ_r(n + 1, one);
+            let begin: (start.active_row(routines) = prog.active_row(routines)) =
+                At(setup, 0, jmp_item(False, n + 1)).keep_row(routines, n + 2, Block([]), Inr(one));
+            let checked: (test.active_row(routines) = d.work.prog.active_row(routines)) =
+                plain_entry_row(routines, d.work.prog, [], n, supply);
+            let final = d.exit.prog.keep_row(routines, n + 3, Block([]), Inr(two));
+            let row = trans(trans(final, leave.right.left), trans(checked, trans(work.right.left, begin)));
+            ⟨prog.within_step(d.exit.prog, n + 3, Block([]), path), ⟨row, leave.right.right⟩⟩
+        },
+    }
+}
+
+priv theorem restore_frame(routines: Nat, prog: Prog, frame: List<Option<Nat>>, run: Option<Emitted>):
+    run.All(LoopSpan(routines, prog)) → framed_as(run, frame).All(RowSpan(routines, prog)) {
+    match run { None => λ _ => trivial, Some(_) => λ h => h }
+}
+
+// The ordinary pass can contain arbitrarily nested loops. Its fresh
+// labels start after the four names reserved by the enclosing loop.
+theorem loop_rows(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, routines: Nat, g: CallGuards,
+    saves, slots, bound, spare: Nat,
+    pass: (s: Nat) → (n: Nat) → (e: PassEnds) → RowArm(routines, λ p f ps names => inner.emit_in(g, s, n, [], bound, spare, p, f, [], ps, names, Some(e)))):
+    Body::Loop(inputs, parameters, inner, outputs).RowBody(routines, g, saves, slots, bound, spare) {
+    λ frame p f ps names supply => {
+        let go = λ (m: Moved) => {
+            let ls = loop_saves(saves, m.placement);
+            let room = frame_room(m.frame, slots);
+            let run = pass_emitter(inner, g, ls.pass_saves, room, [], bound, spare, names);
+            choose_loop(run, room, inner, ls.pass_saves, m.prog, m.file, inputs, parameters, outputs, ls.rest, names, [])
+        };
+        rows_after_moves(routines, saves, slots, p, f, frame, ps, λ m => framed_as(go(m), m.frame), λ m => {
+            let ls = loop_saves(saves, m.placement);
+            let room = frame_room(m.frame, slots);
+            let run = pass_emitter(inner, g, ls.pass_saves, room, [], bound, spare, names);
+            let four = routines.le_trans(names, names + 4, supply, names.le_add_l(4));
+            let ordinary = plain_rows(routines, m.prog, m.file, ls.pass_saves, inputs, parameters, outputs, ls.rest, names, supply, run,
+                λ q file xs e => forget_frame(routines, q, inner.emit_in(g, ls.pass_saves, room, [], bound, spare, q, file, [], xs, names + 4, Some(e)),
+                    pass(ls.pass_saves, room, e, q, file, xs, names + 4, four)));
+            restore_frame(routines, m.prog, m.frame, go(m),
+                choose_loop_ok(run, room, inner, ls.pass_saves, m.prog, m.file, inputs, parameters, outputs, ls.rest, names, [],
+                    λ out => out.All(LoopSpan(routines, m.prog)),
+                    rotation_rows(routines, ls.pass_saves, room, m.prog, m.file, inputs, parameters, inner, outputs, names, supply), ordinary))
+        })
+    }
+}

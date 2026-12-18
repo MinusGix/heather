@@ -41,7 +41,7 @@ priv theorem loads_row(rs: List<Gpr>, routines: Nat): (count: Nat) → (prog: Pr
     }
 }
 
-priv theorem spills_row(rs: List<Gpr>, routines: Nat): (prog: Prog) → (k: Nat) →
+theorem spills_row(rs: List<Gpr>, routines: Nat): (prog: Prog) → (k: Nat) →
     rs.spills(prog, k).active_row(routines) = prog.active_row(routines) {
     match rs {
         Nil => λ _ _ => refl,
@@ -87,7 +87,7 @@ fn BranchRows(routines: Nat, prog: Prog, names: Nat, out: FEmitted) → Type {
         (shorts(shorts_of(short_pairs(near, routines, floor), k), names + 2) = near.short_pick(routines, floor, names + 2)))
 }
 
-priv theorem joined_rows(routines: Nat, prog: Prog, file: File, names: Nat, test: Test, left, right: FEmitted,
+theorem joined_rows(routines: Nat, prog: Prog, file: File, names: Nat, test: Test, left, right: FEmitted,
     supply: routines <= names,
     first: RowSpan(routines, prog.branched_by(test, names + 1, False), left),
     second: RowSpan(routines, left.emitted.prog.else_label_by(names + 1, names + 2, False), right)):
@@ -117,7 +117,7 @@ priv theorem joined_rows(routines: Nat, prog: Prog, file: File, names: Nat, test
     }⟩
 }
 
-priv theorem span_bind(p: Prog, routines: Nat, a: Option<FEmitted>, next: FEmitted → Option<FEmitted>, post: FEmitted → Type,
+theorem span_bind(p: Prog, routines: Nat, a: Option<FEmitted>, next: FEmitted → Option<FEmitted>, post: FEmitted → Type,
     run: a.All(RowSpan(routines, p)), step: (e: FEmitted) → RowSpan(routines, p, e) → next(e).All(post)):
     a.and_then(next).All(post) {
     match a { None => trivial, Some(e) => step(e, run) }
@@ -313,7 +313,7 @@ theorem move_rows(routines, saves, slots: Nat, ps: List<Place>): (p: Prog) → (
     }
 }
 
-priv theorem rows_after_moves(routines, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, ps: List<Place>,
+theorem rows_after_moves(routines, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, ps: List<Place>,
     next: Moved → Option<FEmitted>, step: (m: Moved) → next(m).All(RowSpan(routines, m.prog))):
     frame_moves(saves, slots, prog, file, frame, ps).and_then(next).All(RowSpan(routines, prog)) {
     (match frame_moves(saves, slots, prog, file, frame, ps) as λ a =>

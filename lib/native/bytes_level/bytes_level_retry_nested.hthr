@@ -1,0 +1,169 @@
+// Prove ordinary and in-pass ownership together. A sequence can put
+// any ordinary body before a pass, and a loop changes the frame sizes
+// and exit labels supplied to its inner pass.
+import bytes_level_frame;
+import bytes_level_cmov;
+import bytes_level_plan;
+import bytes_level_scan;
+import function_ir_lower_calls;
+import bytes_level_incoming_entry;
+import x86_64_asm_runs;
+import bytes_level_lower;
+import bytes_level_views;
+import bytes_level_retry_owners;
+import bytes_level_retry_pass_rows;
+import bytes_level_retry_call_rows;
+import bytes_level_retry_shared_rows;
+import bytes_level_retry_leaf_rows;
+import bytes_level_retry_loop_rows;
+import function_ir_lower;
+import x86_64_asm;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem Body::nested_rows(self body: Body, routines: Nat, g: CallGuards, bound, spare: Nat):
+    (saves: Nat) → (slots: Nat) →
+    body.RowBody(routines, g, saves, slots, bound, spare) ∧
+    ((e: PassEnds) → body.PassRows(routines, g, saves, slots, bound, spare, e)) {
+    match body {
+        Leaf(xs) => λ s n => ⟨leaf_rows(routines, g, s, n, bound, spare, xs), λ _ _ _ _ _ _ _ => trivial⟩,
+        Seq(a, b) => λ s n => {
+            let first = a.nested_rows(routines, g, bound, spare, s, n).left;
+            let second = b.nested_rows(routines, g, bound, spare, s, n);
+            ⟨sequence_rows(a, b, routines, g, s, n, bound, spare, first, second.left),
+                λ e => sequence_pass_rows(a, b, routines, g, s, n, bound, spare, e, first, second.right(e))⟩
+        },
+        Branch(c, a, b) => λ s n => {
+            let first = a.nested_rows(routines, g, bound, spare, s, n);
+            let second = b.nested_rows(routines, g, bound, spare, s, n);
+            ⟨all_branch_rows(a, b, c, routines, g, s, n, bound, spare, first.left, second.left),
+                λ e => branch_pass_rows(a, b, c, routines, g, s, n, bound, spare, e, first.right(e.inside()), second.right(e))⟩
+        },
+        Call(callee, args, results) => λ s n =>
+            ⟨call_rows(routines, g, s, n, bound, spare, callee, args, results), λ _ _ _ _ _ _ _ => trivial⟩,
+        Loop(inputs, parameters, inner, outputs) => λ s n =>
+            ⟨loop_rows(inputs, parameters, inner, outputs, routines, g, s, n, bound, spare,
+                λ pass slots e => inner.nested_rows(routines, g, bound, spare, pass, slots).right(e, [])),
+                λ _ _ _ _ _ _ _ => trivial⟩,
+        Sys(call) => λ s n => ⟨sys_rows(routines, g, s, n, bound, spare, call), λ _ _ _ _ _ _ _ => trivial⟩,
+        Exit(status) => λ s n => {
+            let exited = exit_rows(routines, g, s, n, bound, spare, status);
+            ⟨exited, λ _ => exited⟩
+        },
+        Again(next) => λ s n => ⟨λ _ _ _ _ _ _ => trivial, λ e => turn_rows(routines, s, n, next, e.state, e.head, False)⟩,
+        Leave(done) => λ s n => ⟨λ _ _ _ _ _ _ => trivial, λ e => turn_rows(routines, s, n, done, e.outs, e.out, e.last)⟩,
+    }
+}
+
+// Ownership is preserved through a complete body in either position.
+// The active routine can be read from the prefix before any number
+// of nested branches or loops.
+theorem Body::keeps_row(self body: Body, routines: Nat, g: CallGuards, saves, slots, bound, spare: Nat,
+    frame: List<Option<Nat>>, p: Prog, f: File, ps: List<Place>, names: Nat, ends: Option<PassEnds>,
+    supply: routines <= names):
+    body.emit_in(g, saves, slots, [], bound, spare, p, f, frame, ps, names, ends).All(RowSpan(routines, p)) {
+    let rows = body.nested_rows(routines, g, bound, spare, saves, slots);
+    match ends {
+        None => rows.left(frame, p, f, ps, names, supply),
+        Some(e) => rows.right(e, frame, p, f, ps, names, supply),
+    }
+}
+
+// A conditional move declares no targets. Both ordinary branches and
+// shared exits declare the two labels immediately above the supply.
+fn BranchTargets(routines: Nat, p: Prog, names: Nat, out: FEmitted) → Type {
+    (out.emitted.names = names) ∨ BranchRows(routines, p, names, out)
+}
+
+priv theorem chosen_targets(routines: Nat, left, right: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    saves: Nat, p: Prog, f: File, frame: List<Option<Nat>>, condition: Nat, a, b: Body, ps: List<Place>, n: Nat,
+    supply: routines <= n, first: RowArm(routines, left), second: RowArm(routines, right)):
+    choose_branch(left, right, saves, p, f, frame, condition, a, b, ps, n, []).All(BranchTargets(routines, p, n)) {
+    let goal = BranchTargets(routines, p, n);
+    match cmov_branch_gated(saves, f, condition, a, b, ps) {
+        None => (match emit_branch_by(left, right, p, f, condition, ps, n, []) as λ o =>
+            o.All(BranchRows(routines, p, n)) → o.All(goal) {
+                None => λ _ => trivial,
+                Some(_) => λ h => Inr(h),
+            })(branch_rows(routines, left, right, p, f, condition, ps, n, supply, first, second)),
+        Some(CmovCode(_)) => Inl(refl),
+        Some(SharedExit(d)) =>
+            (match d.emit_by(p, n, []) as λ result =>
+                result.All(λ out => BranchRows(routines, p, n, FEmitted(out, frame))) →
+                result.map(λ out => FEmitted(out, frame)).All(goal) {
+                None => λ _ => trivial,
+                Some(_) => λ h => Inr(h),
+            })(d.target_rows(routines, p, n, frame, supply)),
+    }
+}
+
+theorem nested_targets(a, b: Body, condition, routines: Nat, g: CallGuards, saves, slots, bound, spare: Nat,
+    frame: List<Option<Nat>>, p: Prog, f: File, ps: List<Place>, n: Nat, supply: routines <= n):
+    Branch(condition, a, b).emit_by(g, saves, slots, [], bound, spare, p, f, frame, ps, n).All(BranchTargets(routines, p, n)) {
+    let arm = λ (body: Body) (m: Moved) (q: Prog) (file: File) (xs: List<Place>) (names: Nat) =>
+        body.emit_by(g, saves, slots, [], bound, spare, q, file, m.frame, xs, names);
+    let run = λ (m: Moved) => choose_branch(arm(a, m), arm(b, m), saves, m.prog, m.file, m.frame, condition, a, b, m.placement, n, []);
+    let goal = BranchTargets(routines, p, n);
+    (match frame_moves(saves, slots, p, f, frame, ps) as λ x => x.All(MoveSpan(routines, p)) → x.and_then(run).All(goal) {
+        None => λ _ => trivial,
+        Some(m) => λ moved => {
+            let rows = chosen_targets(routines, arm(a, m), arm(b, m), saves, m.prog, m.file, m.frame, condition, a, b,
+                m.placement, n, supply, a.nested_rows(routines, g, bound, spare, saves, slots).left(m.frame),
+                b.nested_rows(routines, g, bound, spare, saves, slots).left(m.frame));
+            (match run(m) as λ out => out.All(BranchTargets(routines, m.prog, n)) → out.All(goal) {
+                None => λ _ => trivial,
+                Some(out) => λ chosen => match chosen {
+                    Inl(same) => Inl(same),
+                    Inr(branch) => {
+                        let ⟨span, targets⟩ = branch;
+                        let step: RowSpan(routines, p, out) = ⟨Prog::within_trans(moved.left, span.left),
+                            ⟨trans(span.right.left, moved.right), span.right.right⟩⟩;
+                        Inr(⟨step, λ near laid inside floor k row => targets(near, laid, inside, floor, k, trans(moved.right, row))⟩)
+                    },
+                },
+            })(rows)
+        },
+    })(move_rows(routines, saves, slots, ps, p, f, frame))
+}
+
+theorem nested_pass_target(a, b: Body, condition, routines: Nat, g: CallGuards, saves, slots, bound, spare: Nat, e: PassEnds,
+    frame: List<Option<Nat>>, p: Prog, f: File, ps: List<Place>, n: Nat, supply: routines <= n):
+    Branch(condition, a, b).emit_in(g, saves, slots, [], bound, spare, p, f, frame, ps, n, Some(e)).All(PassTarget(routines, p, n)) {
+    pass_target_rows(a, b, condition, routines, g, saves, slots, bound, spare, e,
+        a.nested_rows(routines, g, bound, spare, saves, slots).right(e.inside()),
+        b.nested_rows(routines, g, bound, spare, saves, slots).right(e), frame, p, f, ps, n, supply)
+}
+
+// The body before the branch and both arms can be arbitrary. Recover
+// the active row and label supply from their actual emissions. The
+// caller only needs to locate the result in the near program.
+theorem Program::after_body_picks(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    planned: p.plan_parts() = Some(parts), lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
+    k: Nat, row: RoutinePlan, rest: List<RoutinePlan>, found: parts.drop(k) = Cons(row, rest), clean: shorts_head(row.body) = [],
+    prefix: Prog, loads, slots, saves: Nat, ids: SeedPlan, g: CallGuards, spare: Nat, file: File, ps: List<Place>,
+    names: Nat, supply: p.routines.len() <= names, before, a, b: Body, condition: Nat, mid, out: FEmitted,
+    first: before.emit_by(g, saves, slots, [], p.routines.len(), spare,
+        seeded_prog(function_opened(prefix, k, loads, slots, saves), slots, saves, ids), file, seeded_frame(slots, ids), ps, names) = Some(mid),
+    second: Branch(condition, a, b).emit_by(g, saves, slots, [], p.routines.len(), spare, mid.emitted.prog, mid.emitted.file,
+        mid.frame, mid.emitted.placement, mid.emitted.names) = Some(out),
+    within: out.emitted.prog.Within(near)):
+    (out.emitted.names = mid.emitted.names) ∨
+    ((shorts(p.row_labels(parts, near, k), mid.emitted.names + 1) = near.short_pick(p.routines.len(), p.floor(), mid.emitted.names + 1)) ∧
+        (shorts(p.row_labels(parts, near, k), mid.emitted.names + 2) = near.short_pick(p.routines.len(), p.floor(), mid.emitted.names + 2))) {
+    let n = p.routines.len();
+    let start = seeded_prog(function_opened(prefix, k, loads, slots, saves), slots, saves, ids);
+    let frame = seeded_frame(slots, ids);
+    let initial = before.emit_by(g, saves, slots, [], n, spare, start, file, frame, ps, names);
+    let kept = initial.all_some(RowSpan(n, start), mid, first,
+        before.keeps_row(n, g, saves, slots, n, spare, frame, start, file, ps, names, None, supply));
+    let m = mid.emitted;
+    let branch = Branch(condition, a, b).emit_by(g, saves, slots, [], n, spare, m.prog, m.file, mid.frame, m.placement, m.names);
+    let targets = nested_targets(a, b, condition, n, g, saves, slots, n, spare, mid.frame, m.prog, m.file, m.placement, m.names, kept.right.right);
+    match branch.all_some(BranchTargets(n, m.prog, m.names), out, second, targets) {
+        Inl(same) => Inl(same),
+        Inr(rows) => Inr(p.branch_picks(parts, near, planned, lowered, k, row, rest, found, clean, prefix, loads, slots, saves,
+            ids, m.prog, m.names, out, kept.right.left, rows, within)),
+    }
+}

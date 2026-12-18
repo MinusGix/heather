@@ -1,0 +1,58 @@
+// An accepted immediate latch changes neither its register assignment
+// nor its read boundary. Its two jumps are owned by this routine, so
+// neither their choices nor the second recognition are premises.
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_views;
+import bytes_level_plan;
+import bytes_level_scan;
+import bytes_level_retry;
+import bytes_level_retry_choose_loop;
+import bytes_level_retry_labels;
+import bytes_level_retry_loop;
+import bytes_level_retry_loop_picks;
+import bytes_level_retry_latch_choice;
+import function_ir_lower;
+import function_ir_lower_structured;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem retry_owned_latch(near: Prog, routines, floor, k: Nat, guard: LoopGuard, carry: List<Typed>, immediate: guard.work = Again(carry),
+    saves, slots: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, ps, qs: List<Place>, names: Nat,
+    state, outs: List<Gpr>, width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len(),
+    d: RotatedData(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, names, []),
+    chosen: rotated_loop(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, latch_places(state, outs, ps), names, []) = Some(Rotated(d)),
+    laid: near.laid_out().IsTrue(), here: prog.active_row(routines) = k, supply: routines <= names,
+    within: Rotated(d).emitted().prog.Within(near),
+    fallback: Prog → File → List<Place> → PassEnds → Option<Emitted>):
+    (Rotated(d).emitted().placement = ps) ∧ (Rotated(d).emitted().names = names + 4) ∧
+    (choose_loop(fallback, slots, guard.pass(), saves, prog.shorten(λ t => near.short_pick(routines, floor, t)),
+        file, inputs, parameters, outputs, latch_places(state, outs, qs), names, shorts_of(short_pairs(near, routines, floor), k)) =
+        Some(Rotated(d).emitted().retried(λ t => near.short_pick(routines, floor, t), qs))) {
+    let pick = λ (t: Nat) => near.short_pick(routines, floor, t);
+    let short = shorts_of(short_pairs(near, routines, floor), k);
+    let body = guard.pass();
+    let found = Rotated(d);
+    let labels = rotation_picks(routines, saves, slots, prog, file, inputs, parameters, body, outputs, names, supply,
+        found, near, laid, within, floor, k, here);
+    let suffix = λ (tail: List<Place>) => Cons(Folded, Cons(Folded, Cons(Folded, tail)));
+    let choice = latch_again_choice(pick, guard, carry, immediate, saves, slots, short, prog, file, inputs, parameters, outputs,
+        ps, qs, names, state, outs, width, count, labels.left, labels.right.right(refl));
+    let post = LatchEnd(names, ps, qs);
+    let result = retry_choice_of_rotation(saves, slots, prog, file, inputs, parameters, body, outputs, names, short, pick,
+        post, fallback, fallback, state, outs, width, count, suffix(ps), suffix(qs), choice,
+        λ no => absurd(trans(sym(chosen), no)));
+    let first = trans(choose_rotated_loop(fallback, slots, body, saves, prog, file, inputs, parameters, outputs,
+        latch_places(state, outs, ps), names, [], found, chosen), found.pass_result());
+    let after = choose_loop(fallback, slots, body, saves, prog.shorten(pick), file, inputs, parameters, outputs, latch_places(state, outs, qs), names, short);
+    let accepted: Retries(pick, post, Some(found.emitted()), after) = rewrite(first, in := result);
+    let ⟨tail, ok, left, right, used⟩ = accepted;
+    ⟨left, ⟨used, trans(ok, cong_fn(λ (rest: List<Place>) => Some(found.emitted().retried(pick, rest)), right))⟩⟩
+}

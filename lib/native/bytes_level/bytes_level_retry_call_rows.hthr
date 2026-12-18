@@ -1,0 +1,117 @@
+// Calls can target another routine, and guards can jump to a reserved
+// stop. Neither target defines a label at the call site. Staging and
+// restoring registers likewise leave the enclosing row unchanged.
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_retry_labels;
+import bytes_level_retry_owners;
+import bytes_level_views;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_stack_runs;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem reloads_row(rs: List<Gpr>, routines: Nat): (prog: Prog) → (k: Nat) →
+    rs.reloads(prog, k).active_row(routines) = prog.active_row(routines) {
+    match rs {
+        Nil => λ _ _ => refl,
+        Cons(r, rest) => λ p k => reloads_row(rest, routines, At(p, 0, slot_reload(r, k)), k + 1),
+    }
+}
+
+theorem call_prog_row(routines: Nat, saved: List<Gpr>, prog: Prog, sources: List<Gpr>, code: List<Instruction>, callee: Nat):
+    call_prog(saved, prog, sources, code, callee).active_row(routines) = prog.active_row(routines) {
+    let opened = At(saved.spills(prog, 0), 0, Block(stack_lower(sources.len())));
+    let call = At(At(At(call_staged(saved, prog, sources), 0, Block(code)), 0, CallTo(callee + 1)), 0, Block(stack_raise(sources.len())));
+    trans(reloads_row(saved, routines, call, 0), trans(spills_row(sources, routines, opened, 0), spills_row(saved, routines, prog, 0)))
+}
+
+priv theorem staged_rows(routines: Nat, from, prog: Prog, file: File, saved: List<Gpr>, staged: File, callee: Nat, args: List<Nat>,
+    result: Nat, also: List<Nat>, ps: List<Place>, names: Nat, frame: List<Option<Nat>>, supply: routines <= names,
+    grows: from.Within(prog), same: prog.active_row(routines) = from.active_row(routines)):
+    framed_as(file.emit_call_staged(saved, staged, prog, callee, args, result, also, ps, names), frame).All(RowSpan(routines, from)) {
+    match staged.sources(args.drop(6)) {
+        None => trivial,
+        Some(sources) => match sources.len().same(args.drop(6).len()) && staged.outputs_check(word_ports(args.drop(6)), sources) {
+            False => trivial,
+            True => match staged.move_outputs(ArgumentMove::ports(staged.call_moves(args.take(6))),
+                ArgumentMove::registers(staged.call_moves(args.take(6)))) {
+                None => trivial,
+                Some(moves) => match moves.file.outputs_check(word_ports(args.take(6)), argument_registers()) &&
+                    leaves_all(moves.code, callee_saved()) {
+                    False => trivial,
+                    True => ⟨Prog::within_trans(grows, call_within(saved, prog, sources, moves.code, callee)),
+                        ⟨trans(call_prog_row(routines, saved, prog, sources, moves.code, callee), same), supply⟩⟩,
+                },
+            },
+        },
+    }
+}
+
+priv theorem more_rows(routines: Nat, from, prog: Prog, file: File, added, slots, callee: Nat, args: List<Nat>, result: Nat,
+    also: List<Nat>, ps: List<Place>, names, bound: Nat, frame: List<Option<Nat>>, supply: routines <= names,
+    grows: from.Within(prog), same: prog.active_row(routines) = from.active_row(routines)):
+    framed_as(file.emit_call_more(added, slots, prog, callee, args, result, also, ps, names, bound, [], []), frame).All(RowSpan(routines, from)) {
+    let saved = call_saves(ps);
+    match saves_ok(slots, saved) {
+        False => trivial,
+        True => match (callee + 1).leb(bound) && (args_lend([], lent_count([], callee), 0, args) && (args.drop(6).len().leb(call_stack_limit(added)) &&
+            answer_registers().take(also.len()).clear_of(saved))) {
+            False => trivial,
+            True => staged_rows(routines, from, prog, file, saved, file.write(Rsp, None), callee, args, result, also, after_saves(ps), names,
+                frame, supply, grows, same),
+        },
+    }
+}
+
+theorem frame_call_rows(routines: Nat, g: CallGuards, slots, bound, spare, callee: Nat, args, results: List<Typed>, m: Moved,
+    names: Nat, supply: routines <= names):
+    framed_as(emit_frame_call(g, slots, m, callee, args, results, spare, names, bound), m.frame).All(RowSpan(routines, m.prog)) {
+    let run = λ (p: Prog) (available: Nat) (ids: List<Nat>) =>
+        more_rows(routines, m.prog, p, m.file, call_extra(args), available, callee, ids, call_result(results, spare), call_also(results),
+            m.placement, names, bound, m.frame, supply);
+    let room = frame_room(m.frame, slots);
+    let need = g.need_for(callee, args);
+    match forwardable(g, slots, m, callee, args) {
+        True => run(m.prog, 0, typed_ids(args).take(6), m.prog.within_self(), refl),
+        False => match g.guards(callee) {
+            False => run(m.prog, room, typed_ids(args), m.prog.within_self(), refl),
+            True => match need.leb(guard_most()) {
+                False => trivial,
+                True => run(m.prog.guarded(need, g.stop), room, typed_ids(args), Exists(4, refl), refl),
+            },
+        },
+    }
+}
+
+theorem call_rows(routines: Nat, g: CallGuards, saves, slots, bound, spare, callee: Nat, args, results: List<Typed>):
+    Body::Call(callee, args, results).RowBody(routines, g, saves, slots, bound, spare) {
+    λ frame p f ps n supply => rows_after_moves(routines, saves, slots, p, f, frame, ps,
+        λ m => framed_as(emit_frame_call(g, slots, m, callee, args, results, spare, n, bound), m.frame),
+        λ m => frame_call_rows(routines, g, slots, bound, spare, callee, args, results, m, n, supply))
+}
+
+theorem sys_rows(routines: Nat, g: CallGuards, saves, slots, bound, spare: Nat, call: SysCall):
+    Body::Sys(call).RowBody(routines, g, saves, slots, bound, spare) {
+    λ frame p f ps n supply => rows_after_moves(routines, saves, slots, p, f, frame, ps,
+        λ m => framed_as(emit_sys(saves, m.prog, m.file, call, m.placement, n), m.frame),
+        λ m => match m.file.move_outputs(sys_entries(m.file, call), sys_targets(m.file, call)) {
+            None => trivial,
+            Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
+                (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) {
+                False => trivial,
+                True => ⟨Exists(3, refl), ⟨refl, supply⟩⟩,
+            },
+        })
+}
