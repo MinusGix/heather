@@ -8,12 +8,12 @@
   "failed_targets": [
     "crates/cli/tests/native_owned.rs"
   ],
-  "reason": null,
+  "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
     "date": "2026-12-08T08:53:25Z",
     "suite": "== suite: 4400 passed, 0 failed, 5 ignored =="
   },
   "last_failure": null,
-  "date": "2026-12-18T13:41:29Z"
+  "date": "2026-12-18T13:44:21Z"
 }
