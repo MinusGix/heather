@@ -1465,6 +1465,84 @@ fn get_branches(r: &mut Reader<'_>) -> Result<Branches, ModuleImageDecodeError> 
     })
 }
 
+// A probe program contains only evaluator inputs, never declarations for
+// installation in a kernel context. Share the bounded term codec across
+// all bodies, preserving the absolute positions their terms were built at.
+const PROGRAM_MAGIC: &[u8; 8] = b"HTHRUN\0\x01";
+const PROGRAM_BYTES: usize = 64 << 20;
+
+pub(crate) fn encode_program(program: &heather_run::Program, roots: &[usize]) -> Option<Vec<u8>> {
+    use crate::function_ir_source::RUN_PRIMS;
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(PROGRAM_MAGIC);
+    w.usize(program.len);
+    let mut bodies: Vec<_> = program.bodies.iter().collect();
+    bodies.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(bodies.len());
+    for (&at, (arity, body)) in bodies {
+        w.usize(at);
+        w.usize(*arity);
+        put_term(&mut w, body);
+        if w.bytes.len() > PROGRAM_BYTES { return None; }
+    }
+    let mut prims: Vec<_> = program.prims.iter().collect();
+    prims.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(prims.len());
+    for (&at, &prim) in prims {
+        w.usize(at);
+        w.byte(RUN_PRIMS.iter().position(|&(_, p)| p == prim)? as u8);
+    }
+    let mut redirects: Vec<_> = program.csimp.iter().collect();
+    redirects.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(redirects.len());
+    for (&from, &to) in redirects {
+        w.usize(from);
+        w.usize(to);
+    }
+    w.vec(roots, |w, &at| w.usize(at));
+    (w.bytes.len() <= PROGRAM_BYTES).then_some(w.bytes)
+}
+
+pub(crate) fn decode_program(bytes: &[u8]) -> Option<(heather_run::Program, Vec<usize>)> {
+    use crate::function_ir_source::RUN_PRIMS;
+    let limits = ModuleImageLimits { max_bytes: PROGRAM_BYTES, ..Default::default() };
+    decode_on_own_stack(&limits, || {
+        let bad = || ModuleImageDecodeError::InvalidStructure("sparse program");
+        let mut r = Reader::new(bytes, limits)?;
+        if r.take(PROGRAM_MAGIC.len())? != PROGRAM_MAGIC { return Err(bad()); }
+        let len = r.usize()?;
+        if len > u32::MAX as usize { return Err(bad()); }
+        let mut bodies = HashMap::new();
+        for _ in 0..r.len()? {
+            let at = r.usize()?;
+            let arity = r.len()?;
+            if at >= len || bodies.insert(at, (arity, term_rc(&mut r)?)).is_some() { return Err(bad()); }
+        }
+        let mut prims = heather_run::Prims::new();
+        for _ in 0..r.len()? {
+            let at = r.usize()?;
+            let prim = RUN_PRIMS.get(r.byte()? as usize).ok_or_else(bad)?.1;
+            if at >= len || prims.insert(at, prim).is_some() { return Err(bad()); }
+        }
+        let mut csimp = heather_run::Csimp::new();
+        for _ in 0..r.len()? {
+            let from = r.usize()?;
+            let to = r.usize()?;
+            if !bodies.contains_key(&from) || !bodies.contains_key(&to) || csimp.insert(from, to).is_some() { return Err(bad()); }
+        }
+        let count = r.len()?;
+        if !(1..=64).contains(&count) { return Err(bad()); }
+        let mut roots = Vec::with_capacity(count);
+        for _ in 0..count {
+            let at = r.usize()?;
+            if !bodies.contains_key(&at) { return Err(bad()); }
+            roots.push(at);
+        }
+        r.finish()?;
+        Ok((heather_run::Program { len, bodies, prims, csimp }, roots))
+    }).ok()
+}
+
 fn put_binding(w: &mut Writer, binding: &GlobalBinding) {
     w.nodes += 1;
     match binding {

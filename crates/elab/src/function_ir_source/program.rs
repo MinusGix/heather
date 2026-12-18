@@ -682,6 +682,7 @@ pub fn with_reads<R>(elaborator: &Elaborator, read: impl FnOnce(&Reads<'_, '_>) 
         elaborator,
         reader: Reader::new(elaborator, &arena),
         run: std::cell::OnceCell::new(),
+        completed: std::cell::RefCell::new(Some(Vec::new())),
         started: heather_kernel::stats::snapshot().eval_steps,
     })
 }
@@ -717,6 +718,7 @@ pub struct Reads<'a, 'v> {
     elaborator: &'a Elaborator,
     reader: Reader<'a, 'v>,
     run: std::cell::OnceCell<RunSession>,
+    completed: std::cell::RefCell<Option<Vec<usize>>>,
     started: u64,
 }
 
@@ -738,7 +740,36 @@ impl Reads<'_, '_> {
     /// bound on what it prints).
     pub fn numbers_up_to(&self, name: &str, cap: usize) -> Result<(Vec<u64>, bool), SourceError> {
         let session = self.run.get_or_init(|| RunSession::new(self.elaborator));
-        self.numbers_by(Some(session), name, cap)
+        let out = self.numbers_by(Some(session), name, cap);
+        let mut completed = self.completed.borrow_mut();
+        if let Some(roots) = completed.as_mut() {
+            match (cap == 1 << 20 && roots.len() < 64, &out, self.elaborator.global_abs(name)) {
+                (true, Ok((_, false)), Some(at)) => roots.push(at),
+                _ => *completed = None,
+            }
+        }
+        out
+    }
+
+    /// Only complete reads on this session's machine are replayable. Capture
+    /// their *inputs*, including bodies used to check primitive operations.
+    /// A kernel fallback, an opened proof or a different root list is a miss.
+    pub fn encode_program(&self, names: &[&str]) -> Option<Vec<u8>> {
+        if names.is_empty() || names.len() > 64 || std::env::var_os("HEATHER_READS").is_some() { return None; }
+        let roots = names.iter().map(|name| self.elaborator.global_abs(name)).collect::<Option<Vec<_>>>()?;
+        if self.completed.borrow().as_deref()? != roots.as_slice() { return None; }
+        let session = self.run.get()?.0.as_ref()?;
+        let psi = self.elaborator.psi();
+        let reads = session.run(psi.clone(), heather_run::Machine::body_reads).ok()?;
+        let mut bodies = std::collections::HashMap::with_capacity(reads.len());
+        for at in reads {
+            let heather_kernel::term::GlobalBinding::Tm { ctx, body: Some(body), .. } = psi.bindings.get(at)? else { return None; };
+            bodies.insert(at, (ctx.len(), Rc::clone(body)));
+        }
+        crate::module_image::encode_program(&heather_run::Program {
+            len: psi.bindings.len(), bodies,
+            prims: run_prims(self.elaborator), csimp: run_csimp(self.elaborator),
+        }, &roots)
     }
 
     /// [`Self::numbers_up_to`], on `session`'s machine where one is given.
@@ -764,6 +795,7 @@ impl Reads<'_, '_> {
     /// back to where the untrusted machine does not know a form, and what
     /// `HEATHER_READS=kernel` asks for (`check` runs both and compares).
     fn numbers_checked(&self, name: &str, cap: usize) -> Result<(Vec<u64>, bool), SourceError> {
+        self.completed.replace(None);
         let reader = &self.reader;
         let mut cell = reader.global(self.elaborator, name)?;
         let mut numbers = Vec::new();
@@ -782,14 +814,18 @@ impl Reads<'_, '_> {
     }
 }
 
+// Indices are part of the sparse program format. Bump its version if reordered.
+pub(crate) const RUN_PRIMS: &[(&str, heather_run::Prim)] = {
+    use heather_run::Prim;
+    &[("Nat::add", Prim::Add), ("Nat::sub", Prim::Sub), ("Nat::mul", Prim::Mul), ("Nat::max", Prim::Max), ("Nat::half", Prim::Half), ("Nat::twice", Prim::Twice), ("Nat::low_bit", Prim::LowBit),
+        ("Nat::div", Prim::Div), ("Nat::mod", Prim::Mod), ("Nat::same", Prim::Equal), ("Nat::leb", Prim::LessOrEqual), ("BitVec::odd_bit", Prim::Odd), ("Int::subNatNat", Prim::SubNatNat)]
+};
+
 /// The library's arithmetic the untrusted machine runs on machine numbers
 /// (`heather_run::Prim`): it compares each with its definition first, so a
 /// name here that means something else is only run as written.
 pub(crate) fn run_prims(elaborator: &Elaborator) -> heather_run::Prims {
-    use heather_run::Prim;
-    let named = [("Nat::add", Prim::Add), ("Nat::sub", Prim::Sub), ("Nat::mul", Prim::Mul), ("Nat::max", Prim::Max), ("Nat::half", Prim::Half), ("Nat::twice", Prim::Twice), ("Nat::low_bit", Prim::LowBit),
-        ("Nat::div", Prim::Div), ("Nat::mod", Prim::Mod), ("Nat::same", Prim::Equal), ("Nat::leb", Prim::LessOrEqual), ("BitVec::odd_bit", Prim::Odd), ("Int::subNatNat", Prim::SubNatNat)];
-    named.iter().filter_map(|(name, prim)| {
+    RUN_PRIMS.iter().filter_map(|(name, prim)| {
         Some((
             elaborator.global_abs(name)
                 .or_else(|| elaborator.global_abs(&format!("nat::{name}")))
@@ -855,6 +891,42 @@ pub fn evaluate_numbers_in(session: &RunSession, elaborator: &Elaborator, name: 
     })
 }
 
+/// Re-evaluate an authenticated input image on a fresh untrusted machine.
+/// The caller must validate the result just as for the original reads.
+pub fn run_program(bytes: &[u8]) -> Option<Vec<Vec<u64>>> {
+    if std::env::var_os("HEATHER_READS").is_some() { return None; }
+    let (program, roots) = crate::module_image::decode_program(bytes)?;
+    heather_run::run_program(program, &roots, RUN_FUEL, |machine, at| {
+        let (numbers, more) = machine_numbers(machine, at, 1 << 20)?;
+        if more { return Err(heather_run::Stuck("an implausibly long list".into())); }
+        Ok(numbers)
+    }).ok()
+}
+
+fn machine_numbers(machine: &heather_run::Machine, at: usize, cap: usize) -> Result<(Vec<u64>, bool), heather_run::Stuck> {
+    let mut cell = machine.global(at);
+    // The current tail is the only external handle this read needs.
+    // Release the global root now so collection can reclaim consumed
+    // prefixes, including the fields and children exposed by ctor.
+    machine.forget(at);
+    let mut numbers = Vec::new();
+    loop {
+        let (index, fields, children) = machine.ctor(&cell)?;
+        match (index, fields.first(), children.first()) {
+            (0, _, _) => return Ok((numbers, false)),
+            (1, Some(head), Some(tail)) => {
+                if numbers.len() >= cap { return Ok((numbers, true)); }
+                numbers.push(machine.nat(head)?);
+                cell = tail.clone();
+                if numbers.len() % 1024 == 0 {
+                    machine.maybe_compact_roots(std::slice::from_mut(&mut cell));
+                }
+            }
+            _ => return Err(heather_run::Stuck("not a list of numbers".into())),
+        }
+    }
+}
+
 /// [`Reads::numbers_up_to`] on the untrusted machine (`heather_run`): the
 /// session's where there is one, or one of its own.
 fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str, cap: usize) -> Result<(Vec<u64>, bool), heather_run::Stuck> {
@@ -863,30 +935,7 @@ fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str
     let profile = std::env::var_os("HEATHER_READ_TRACE").is_some() && std::env::var_os("HEATHER_READ_PROFILE").is_some();
     let read = move |machine: &heather_run::Machine| {
         if profile { machine.profile_start(); }
-        let read = || {
-            let mut cell = machine.global(at);
-            // The current tail is the only external handle this read needs.
-            // Release the global root now so collection can reclaim consumed
-            // prefixes, including the fields and children exposed by ctor.
-            machine.forget(at);
-            let mut numbers = Vec::new();
-            loop {
-                let (index, fields, children) = machine.ctor(&cell)?;
-                match (index, fields.first(), children.first()) {
-                    (0, _, _) => return Ok((numbers, false)),
-                    (1, Some(head), Some(tail)) => {
-                        if numbers.len() >= cap { return Ok((numbers, true)); }
-                        numbers.push(machine.nat(head)?);
-                        cell = tail.clone();
-                        if numbers.len() % 1024 == 0 {
-                            machine.maybe_compact_roots(std::slice::from_mut(&mut cell));
-                        }
-                    }
-                    _ => return Err(heather_run::Stuck("not a list of numbers".into())),
-                }
-            }
-        };
-        let out: Result<_, heather_run::Stuck> = read();
+        let out = machine_numbers(machine, at, cap);
         let out = out.map_err(|heather_run::Stuck(why)| (why, machine.last_entered()));
         (out, machine.steps(), profile.then(|| machine.profile_take()))
     };
@@ -1011,8 +1060,7 @@ mod csimp_tests {
     use super::{run_csimp, run_prims};
     use crate::Elaborator;
 
-    #[test]
-    fn list_rev_2000_passes_tight_fuel_with_csimp_and_blows_up_without() {
+    fn with_lists() -> Elaborator {
         let mut elab = Elaborator::with_prelude().expect("prelude");
         elab.elab_module_source("logic", include_str!("../../../../lib/std/core/logic.hthr")).expect("logic");
         elab.elab_module_source("bool", include_str!("../../../../lib/std/core/bool.hthr")).expect("bool");
@@ -1020,6 +1068,49 @@ mod csimp_tests {
         elab.elab_module_source("option", include_str!("../../../../lib/std/core/option.hthr")).expect("option");
         elab.elab_module_source("pair", include_str!("../../../../lib/std/core/pair.hthr")).expect("pair");
         elab.elab_module_source("list", include_str!("../../../../lib/std/data/list.hthr")).expect("list");
+        elab
+    }
+
+    #[test]
+    fn sparse_program_replays_ordered_reads_with_prims_and_csimp() {
+        if std::env::var_os("HEATHER_READS").is_some() { return; }
+        let mut elab = with_lists();
+        elab.elab_module_source(
+            "probe",
+            "import nat; import list;
+fn words(n: Nat) → List<Nat> { Cons(n + 3, Cons(n, Nil)) }
+def first_words: List<Nat> = words(8);
+def last_words: List<Nat> = first_words.rev();",
+        ).expect("probe");
+        let names = ["probe::first_words", "probe::last_words"];
+        let bytes = super::with_reads(&elab, |reads| {
+            assert_eq!(reads.numbers(names[0]).unwrap(), [11, 8]);
+            assert_eq!(reads.numbers(names[1]).unwrap(), [8, 11]);
+            assert!(reads.encode_program(&[names[1], names[0]]).is_none());
+            assert!(reads.encode_program(&names[..1]).is_none());
+            reads.encode_program(&names).unwrap()
+        });
+        assert_eq!(super::run_program(&bytes).unwrap(), [vec![11, 8], vec![8, 11]]);
+        let (mut program, roots) = crate::module_image::decode_program(&bytes).unwrap();
+        assert!(program.bodies.len() < program.len);
+        assert!(!program.csimp.is_empty());
+        let (&add, _) = program.prims.iter().find(|(_, prim)| **prim == heather_run::Prim::Add).unwrap();
+        assert!(program.bodies.remove(&add).is_some());
+        let incomplete = crate::module_image::encode_program(&program, &roots).unwrap();
+        assert!(super::run_program(&incomplete).is_none());
+        assert!(super::run_program(&bytes[..bytes.len() - 1]).is_none());
+        let mut invalid = bytes;
+        invalid[7] ^= 1;
+        assert!(super::run_program(&invalid).is_none());
+        super::with_reads(&elab, |reads| {
+            assert_eq!(reads.numbers_up_to(names[0], 1).unwrap(), (vec![11], true));
+            assert!(reads.encode_program(&names[..1]).is_none());
+        });
+    }
+
+    #[test]
+    fn list_rev_2000_passes_tight_fuel_with_csimp_and_blows_up_without() {
+        let mut elab = with_lists();
         elab.elab_module_source(
             "probe",
             "import nat; import list;

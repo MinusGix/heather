@@ -168,6 +168,21 @@ pub type Prims = HashMap<usize, Prim>;
 /// global's position in Ψ to its proved-equal replacement's position in Ψ.
 pub type Csimp = HashMap<usize, usize>;
 
+/// Inputs for replaying a sequence of reads without restoring the elaborator.
+/// Bodies are indexed by their original absolute positions, with their arities
+/// for the primitive checker. This sparse table is never a kernel context.
+pub struct Program {
+    pub len: usize,
+    pub bodies: HashMap<usize, (usize, Shared<Term>)>,
+    pub prims: Prims,
+    pub csimp: Csimp,
+}
+
+enum Definitions {
+    World(GlobalCtx),
+    Program(std::sync::Arc<Program>),
+}
+
 /// Arena index into [`Machine::code_arena`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CodeId(u32);
@@ -349,7 +364,8 @@ pub struct Machine {
     remembered: RefCell<Vec<NodeId>>,
     full_thunks: Cell<usize>,
     full_envs: Cell<usize>,
-    psi: GlobalCtx,
+    definitions: Definitions,
+    missed_body: Cell<bool>,
     prims: Prims,
     csimp: FastMap<usize, usize>,
     code_arena: RefCell<Vec<Code>>,
@@ -448,7 +464,8 @@ impl Session {
                 debug_assert_eq!(code_arena.len() - 1, APPLY_CODE_ID.0 as usize);
                 let csimp: FastMap<usize, usize> = csimp.into_iter().collect();
                 let mut machine = Machine {
-                    psi: GlobalCtx::new(Vec::new()),
+                    definitions: Definitions::World(GlobalCtx::new(Vec::new())),
+                    missed_body: Cell::new(false),
                     prims,
                     csimp,
                     code_arena: RefCell::new(code_arena),
@@ -504,13 +521,17 @@ impl Session {
     /// `run` on the machine over `psi`. Values do not leave: `run` reads
     /// what it wants out of them.
     pub fn run<R: Send + 'static>(&self, psi: GlobalCtx, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
+        self.run_in(Definitions::World(psi), run)
+    }
+
+    fn run_in<R: Send + 'static>(&self, definitions: Definitions, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
         let (answer, answered) = std::sync::mpsc::channel();
         let job: Job = Box::new(move |machine| {
             machine.handles.borrow_mut().clear();
             machine.work.borrow_mut().clear();
             machine.no_compact.set(0);
             machine.maybe_compact_roots(&mut []);
-            machine.psi = psi;
+            machine.definitions = definitions;
             machine.steps.set(0);
             machine.last.set(usize::MAX);
             machine.deep.borrow_mut().clear();
@@ -545,6 +566,24 @@ impl Drop for Session {
 /// `run` on a machine of its own over `psi`.
 pub fn with_machine<R: Send + 'static>(psi: &GlobalCtx, prims: &Prims, csimp: &Csimp, fuel: u64, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
     Session::new(prims.clone(), csimp.clone(), fuel)?.run(psi.clone(), run)
+}
+
+/// Give each root the same fuel and fresh handles as a separate session
+/// read. Never reuse memoized values between different programs.
+pub fn run_program<R: Send + 'static>(
+    program: Program, roots: &[usize], fuel: u64, read: fn(&Machine, usize) -> Res<R>,
+) -> Res<Vec<R>> {
+    let session = Session::new(program.prims.clone(), program.csimp.clone(), fuel)?;
+    let program = std::sync::Arc::new(program);
+    roots.iter().map(|&at| {
+        session.run_in(Definitions::Program(program.clone()), move |m| {
+            let result = read(m, at)?;
+            // A primitive comparison can catch Stuck and run as written.
+            // Missing input invalidates even an otherwise successful read.
+            if m.missed_body.get() { return stuck("missing program body"); }
+            Ok(result)
+        })?
+    }).collect()
 }
 
 impl Machine {
@@ -1085,7 +1124,16 @@ impl Machine {
         if let Some(&code) = self.codes.borrow().get(&at) {
             return Ok(code);
         }
-        let binding = self.psi.reference(at).and_then(|var| self.psi.lookup(var));
+        let psi = match &self.definitions {
+            Definitions::World(psi) => psi,
+            Definitions::Program(p) => {
+                let Some((_, body)) = p.bodies.get(&at) else { self.missed_body.set(true); return stuck("missing program body"); };
+                let code = self.erase(body, at);
+                self.codes.borrow_mut().insert(at, code);
+                return Ok(code);
+            }
+        };
+        let binding = psi.reference(at).and_then(|var| psi.lookup(var));
         let code = match binding {
             Some((_, GlobalBinding::Tm { body: Some(body), .. })) => self.erase(body, at),
             // A theorem whose statement carries data keeps its proof sealed
@@ -1096,7 +1144,7 @@ impl Machine {
             // proof runs where the kernel's evaluator would open it, and a
             // proof only passed along is never forced. The opening is noted
             // ([`Code::Opened`]) and reported to the caller.
-            Some((_, GlobalBinding::Tm { body: None, .. })) => match self.psi.sealed_proof(at) {
+            Some((_, GlobalBinding::Tm { body: None, .. })) => match psi.sealed_proof(at) {
                 Some(proof) => {
                     let inner = self.erase(proof, at);
                     self.alloc_code(Code::Opened(at as u32, inner))
@@ -1442,10 +1490,16 @@ impl Machine {
     /// iterative and compaction-safe.
     fn enter_written(&self, at: usize, numbers: &[u128]) -> Res<(CodeId, Env)> {
         self.last.set(at);
-        let taken = match self.psi.reference(at).and_then(|var| self.psi.lookup(var)) {
-            Some((_, GlobalBinding::Tm { ctx, .. })) => ctx.len().min(numbers.len()),
-            _ => 0,
-        };
+        let taken = match &self.definitions {
+            Definitions::World(psi) => match psi.reference(at).and_then(|var| psi.lookup(var)) {
+                Some((_, GlobalBinding::Tm { ctx, .. })) => ctx.len(),
+                _ => 0,
+            },
+            Definitions::Program(p) => p.bodies.get(&at).ok_or_else(|| {
+                self.missed_body.set(true);
+                Stuck("missing primitive body".into())
+            })?.0,
+        }.min(numbers.len());
         let mut env = Env::EMPTY;
         for &n in &numbers[..taken] {
             env = self.push_env(env, self.done_nat(n));
@@ -2002,7 +2056,11 @@ impl Machine {
     /// A closed term of Ψ (one built at Ψ's full length, as an elaborator
     /// builds a call), to be computed when read.
     pub fn term(&self, t: Term) -> Thunk {
-        let code = self.erase_built(t, self.psi.bindings.len());
+        let prefix = match &self.definitions {
+            Definitions::World(psi) => psi.bindings.len(),
+            Definitions::Program(p) => p.len,
+        };
+        let code = self.erase_built(t, prefix);
         let id = self.alloc_thunk(State::Lazy(code, Env::EMPTY));
         self.wrap_handle(id)
     }
