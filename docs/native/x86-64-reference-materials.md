@@ -68,7 +68,8 @@ Not part of the cache; clone at the pinned commit when needed.
 `docs/surveys/rattle-x86-model-survey.md` has what it contains, how it
 compares with Sequent's model and Heather's own, how its second copy (in
 AnTT) was made, the licence review §2 below asks for, and a proposal for
-the adoption. The repository was read and not built. §2's policy is
+the adoption. Its Lean builds clean with Lean 4.33.1 (2026-12-18); its
+AnTT copy was not checked. §2's policy is
 unchanged until an adoption lands; a transcribed Primary model needs its
 own amendment there.
 

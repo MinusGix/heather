@@ -13,11 +13,14 @@ so I'm thinking of adopting it".
 
 Sources: [anthropics/rattle](https://github.com/anthropics/rattle) at
 `3237c1496bb7566637d2bacf51c67d8c984d4e56` ("Initial release", 2026-12-17,
-its only commit), read on 2026-12-18; Heather at `fc19428`. The repository
-was **read, not built**: neither `lake build` nor `antt check` was run, so
-"no `sorry`, no axioms" below is a text search and the repository's own
-statement, and every claim about what its theorems prove is the
-repository's. Line counts are `wc -l` over the named trees. Paths that start
+its only commit), read on 2026-12-18; Heather at `fc19428`. The Lean was
+**built once**, on 2026-12-18 with Lean 4.33.1: `lake build` of `x86` and
+of `x86-user` both finish clean, in a few minutes on three cores. The
+twelve machine theorems of §2.5 depend on `propext`, `Classical.choice`
+and `Quot.sound` and on nothing else (`#print axioms`; `profileMonotone`
+does not use choice). `antt check` was not run, and the axioms under
+`x86-user`'s theorems were not printed. What the theorems mean is still
+the repository's account. Line counts are `wc -l` over the named trees. Paths that start
 `x86-model/`, `rattle/` or `antt/` are in that repository. The licence
 section is an engineering reading, not legal advice.
 
@@ -348,13 +351,14 @@ The definitions use a deliberately narrow Lean.
 | Inductive types and structures | about 400 and 290 | fine; structures have η |
 | Inductives that branch over a function | three: `Prog`, `Parser`, `KernelProg` | lowered through `W`; constructor cost is `issues/tier2-constructor-value-cost.md` |
 | Nested inductives | none found | Heather refuses them, so this matters |
-| `do` blocks, with nested `(← e)` | about 5,000 | `let x <- e;` over any type with a `bind` (`docs/language/sequencing-surface-design.md`); the nested form has to be hoisted or given a surface |
+| `do` blocks, with nested `(← e)` | 4,304 lines open one in `x86`'s definitions and 3,523 lines hold a nested bind; 514 and 249 in `x86-user` | `let x <- e;` and the nested `(<- e)` over any type with a `bind` (`docs/language/sequencing-surface-design.md` §3) |
+| `let mut`, `try`/`catch`, coercions, tactic blocks inside definitions | none, none, none, one `by simp`; three `for` loops and two casts | n/a |
 | Monad instances | five: `Parser`, `DecodeM`, `Prog`, `Sem`, `KernelProg` | classes and instances |
 | Record update `{ s with … }` | about 1,600 | `s with { f = v }` |
 | Word literals `n#w`, `Bits n` up to 512 | about 1,600 literals | wide numerals; `BitVec(n)` with native closed values |
 | `deriving DecidableEq` | about 120 types | `generate decidable_eq(T)` |
 | `Prop`-valued step relations and structures | about 50 and 60 | relations in `Type`, as Heather's `Execute` already is; squash where irrelevance is wanted |
-| Quotients, classical axioms | only in fast paths and two proofs | not needed for definitions |
+| Quotients, classical axioms | not in the definitions' text; every headline theorem but one rests on `Classical.choice`, as proofs by Lean's automation commonly do | not needed for definitions; the proofs are written again here without it, as the AnTT copy's were in a theory with no `Prop` |
 
 Where Heather is likely to be pushed:
 
@@ -367,8 +371,12 @@ Where Heather is likely to be pushed:
   of the smallest subnormal and round once (`Arith/Ieee`), which is the
   wall of `issues/nat-wide-evaluation.md` that Sequent's binary64 kernels
   already hit.
-- **Readability at volume.** Five thousand `do` blocks written as
-  `let x <- e;` chains read well only if the inline form has an answer.
+- **Readability and cost at volume.** The nested bind `(<- e)` exists, and
+  this is its first use several thousand times over, in one monad stacked
+  on another.
+- **Check time.** Lean elaborates and checks both libraries, proofs
+  included, in a few minutes on three cores. That is the mark for a
+  Heather copy.
 - **Proofs.** The encoder round trip needs a metaprogram or generated
   terms in every system so far.
 
@@ -526,10 +534,30 @@ thread's, not Minus's words.
 8. **The simulation should be easy to restate.** "We should also consider
    aiming for how we make the simulation easy to restate etc."
 
+Later the same day, after §10 was put to Minus:
+
+9. **The Lean is not needed as such.** "We don't need the lean precisely.
+   It might be good to vendor it, but it's a lot of extra code to bring
+   along, and we're mostly translating it anyway. Though having a proved
+   equivalence would also be neat, but that's kind of extra work that's
+   not important right now." On pinning: "I'm not sure." The build may be
+   run: "you can run the lean build."
+10. **What matters now.** "Right now what's important is getting Heather
+    stronger and able to make a first release. We should fix the various
+    gaps as we go. And if there's like issues of proofs being far too long,
+    then we can also consider those as issues to file and consider whether
+    to fix or make tools for."
+11. **The Linux model: yes.** "x86 user, yes."
+12. **Location:** "sure, I guess, not sure."
+13. **Before starting:** "step back before we start and ask what each of
+    this gives us for making Heather a perfect language, aiming high, while
+    being verified and using this to its fullest degree."
+
 Not yet decided: where the copy lives and under what notice, whether the
-upstream Lean is checked in beside it, how much of the machine beyond user
-mode is copied first, whether the Linux model is adopted with it, and what
-becomes of Heather's own `Instruction` type. §10 proposes answers.
+upstream Lean is checked in beside it or only named by commit, how much of
+the machine beyond user mode is copied first, and what becomes of
+Heather's own `Instruction` type. §10 proposes answers; points 9 to 13
+were given after it and override it where they differ.
 
 ---
 
