@@ -5,7 +5,7 @@ labels: [native,function-ir,optimizer,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5: the optimizer's passes over the bytes level (`lib/native/bytes_level/`), each proved as one statement, `Refines(p, pass(p))`: every answer of the input is an answer of the output ([[bytes-level-language]]). There is no second meaning, no definedness side condition and no bridge between forms.
@@ -125,3 +125,4 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
 
   Remaining code-generation targets in `examples/owned-native/levenshtein.hthr` include the repeated index test in `stack_fill_u64`, the guard on a byte lookup into a 256-word table, and two 64-bit complements per scanned byte. The last currently materialize all ones then XOR. A proved NOT lowering must account for the difference in flag effects. A guard elimination needs evidence of the table length at the call site since `scan` alone also accepts short tables.
 - 2026-12-12: The stronger theorem `stop_preserves_plan` in `bytes_level_replay_tests.hthr` now proves equality with the full-budget search for any round budget, including refusal, with no axioms. The Levenshtein driver also isolates setup by timing one pattern against many texts with and without a prepared table. The fixed cost of clearing and building the table dominates short inputs. Prioritize the fill loop there and the scan loop for longer texts.
+- 2026-12-18: Per-iteration loop costs and the flag-test sink: [[owned-loop-overhead]].

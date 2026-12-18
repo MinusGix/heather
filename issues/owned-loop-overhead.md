@@ -65,8 +65,37 @@ adds, per byte:
 5. A narrowing or mask a fact makes an identity (`movzx` then `shl 56; shr 56`; a mask under its guard), dropped by a replay rule.
 6. A second guard of one unproven index, pruned.
 
+## Plan: pruning a flag test that ends a pass
+
+`if !(a && b) { break; }` leaves the flag's test as the branch that ends
+the pass (`Branch(t, Leave, …Again)`). Pruning it to one arm is right only
+where the bit at the pass's end is the one known at the branch, and every
+interface now states turns at all valuations. In order, each a round:
+
+1. **Turns at a run's end.** Weaken `SamePass.turn` and `EndsAlike.same`
+   (`bytes_level_agree.hthr`) from every valuation to the end of a run:
+   for `old.run(blocks, calls, fuel, c) = Done(e)`, `new.turn(e.words) =
+   old.turn(e.words)`. `loop_pass_agrees` and `loop_alike` already hold
+   each pass's start and end, so they pass the run along. The every-valuation
+   proofs (`fuse_guards`, `sink_flag_tests`, branchless, `Body::unchanged`)
+   give the new form by instantiation, and `Body::Sim`'s loop case
+   (`merged_with_sim`) follows.
+2. **A word kept to the end.** A lemma that a region whose instructions
+   never write `id` (`instrs_write`, `bytes_level_from_function_ir_mem`)
+   runs to an end with `id`'s word unchanged, so a bit read at a branch is
+   the bit at the pass's end when the taken arm does not write it.
+3. **The prune.** Either replay's pruned case (`Body::SimK`: drop
+   `has_turns() = False` for an arm that keeps `condition`, `simk_turn`
+   taking the run's end) or a loop pass after `sink_flag_tests` that uses
+   `Known::through` and `Known::decision` on each arm's leaves
+   (`bytes_level_search`). The pass is smaller: replay's planner
+   (`Body::planned`) and its staged certificate stay as they are.
+4. **Measure** on `ident_len`, `word_len`, `fast_scan`, and the regex
+   scanners once branch claude/epic-darwin-1k89i2's break lands.
+
 ## Log
 
 - 2026-12-18: Mapped the 7 items on master fc19428 (table above). Prototyped direct branching on `&&`/`||` in reflection when the twice-reflected arm is a bare `break`/next pass: `ident_len` 75 to 47 bytes (15 to 10 instructions per byte), `word_len` 64 to 42 (15 to 9), `fast_scan` 180 to 157, all certificates checked. Reverted: `scripts/linked --owned` refused 37 kernels' source pins (ring, slot map, robin hood and its poly rows, indexed heap, lexer escape, cc_solve), whose traces and pin generators spell a compound test as one branch on its flag. Design for the bytes-level route and the other items is in perf-and-optimizer-next-areas.md §3.1.
 - 2026-12-18: Parent session's ident_run (matchers.hthr) reproduced on fc19428: the owned path does narrow a table-indexing byte after movzx, jumps over each inline table on every read, and masks an index under its own guard. Added as Next 1 and 5.
 - 2026-12-18: Landed the loop pass `sink_flag_tests` (bytes_level_sink.hthr, registered in owned_plans): a flag's test moves into the flag join's arms, replay prunes it. `count_lower` (`if a <= b && b <= z { n += 1 }`) 84 to 56 bytes, 16 to 11 instructions per matching byte, certificate checked. Gated to a branch on a comparison of a constant-only flag: the first gate also moved static_btree's guarded reads and ran its certificate out of kernel fuel. No checked-in linked kernel changes (scripts/linked --owned: every row certified, uf_* at 12 GiB since their test module needs more than 8 GiB cold, on master as well). A test that ends a pass (`if !(a && b) { break; }`) is not pruned: replay relates turns at every valuation (see perf-and-optimizer-next-areas §3.1). Table placement needs a new Asm item through lib/std/arch and the Rust mirrors; assessed there.
+- 2026-12-18: Still open: the flag test that ends a pass (plan above, several rounds), table placement ([[owned-table-after-routine]]), constant-left compares, the empty-else jump, identity narrowing and masks, and the twice-tested guard.
