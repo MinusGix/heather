@@ -274,12 +274,21 @@ fn state_of(r: &mut Reader<'_>) -> Result<(St, String), String> {
 // well, so even a sequence of empty leaves has a bounded conversion.
 const CHECK_BUDGET: usize = 64;
 
+// The count bounds a merged emission `refl` only loosely: what its
+// conversion costs depends on the program, not on the count alone. At
+// 64, the loop pass of `matchers::word_scan` (25 nodes, 29 instructions,
+// three joined branches) merged into one check that ran past the
+// kernel's default fuel, while `kernels::add_into` merged 62 under a
+// sixteenth of it. At 32 (and 48) no merged check of either matcher
+// costs more than its heaviest unmerged check.
+const EMIT_CHECK_BUDGET: usize = 32;
+
 fn compact_stage(node: &Bd, stage: Stage) -> Stage {
     // A sequence or a pass-ending branch leaves the right child's
     // result. An ordinary branch has its own joined file and frame.
     // Keep the probe's cuts at loops and adaptive instruction chunks.
     let small = |a: &Stage, b: &Stage| {
-        let mut budget = CHECK_BUDGET;
+        let mut budget = EMIT_CHECK_BUDGET;
         matches!((a, b), (Stage::Whole(..), Stage::Whole(..))) && node.small_trace(&mut budget).is_some()
     };
     match stage {
@@ -903,8 +912,8 @@ mod tests {
         // Three nodes plus the instructions. One more instruction keeps the cut.
         let seq = |n| Bd::Seq(leaf(1), leaf(n));
         let parts = || Stage::Seq(whole(1), whole(2));
-        check_exit(compact_stage(&seq(CHECK_BUDGET - 4), parts()), 2);
-        assert!(matches!(compact_stage(&seq(CHECK_BUDGET - 3), parts()), Stage::Seq(..)));
+        check_exit(compact_stage(&seq(EMIT_CHECK_BUDGET - 4), parts()), 2);
+        assert!(matches!(compact_stage(&seq(EMIT_CHECK_BUDGET - 3), parts()), Stage::Seq(..)));
         let chunk = Stage::Chunk(1, state(2), "frame2".into(), whole(3));
         assert!(matches!(compact_stage(&seq(2), Stage::Seq(whole(1), Box::new(chunk))), Stage::Seq(..)));
     }

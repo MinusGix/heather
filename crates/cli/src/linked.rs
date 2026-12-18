@@ -861,8 +861,8 @@ pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", 
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract", "owned_probe"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
     "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec", "spec_closed", "owned_optimized",
-    "owned_pin_entry"];
-pub const OWNED_SYSV_IMPORTS: &[&str] = &["bytes_level_placed", "bytes_level_placed_staged", "x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
+    "owned_pin_entry", "bytes_level_placed_staged"];
+pub const OWNED_SYSV_IMPORTS: &[&str] = &["bytes_level_placed", "x86_64_sysv", "bytes_level_sysv", "bytes_level_sysv_many", "bytes_level_sysv_sret", "bytes_level_sysv_wide",
     "bytes_level_sysv_many_frame", "bytes_level_sysv_aligned", "bytes_level_sysv_array_stack_frame", "bytes_level_sysv_guard_array_frame",
     "bytes_level_sysv_guard", "bytes_level_sysv_array", "bytes_level_sysv_array_frame", "bytes_level_sysv_view", "owned_sysv", "owned_pin_sysv", "owned_pin_framed", "owned_pin_guard", "owned_pin_array", "owned_pin_view",
     "bytes_level_sysv_guard_wide", "owned_pin_guard_wide", "bytes_level_sysv_array_stack", "owned_pin_array_stack",

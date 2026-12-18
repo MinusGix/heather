@@ -54,7 +54,7 @@ fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, func
 fn compiled_in(file: &str, function: &str, args: &[&str]) -> String {
     let out = compile_owned_in(file, function, args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{function} {args:?} ({}):\n{stdout}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{function}: {stdout}");
     stdout
 }
