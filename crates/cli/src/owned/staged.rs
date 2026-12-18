@@ -1467,20 +1467,9 @@ theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({
     {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
 }}
 "));
-        let pieces_text = labels::byte_pieces_with_nats(p, &pieces, &bytes[..program_len], count, &offsets)
-            .replace(&format!("theorem {p}_bytes():"), &format!("theorem {p}_code_bytes():"));
-        t.push_str(&pieces_text);
+        t.push_str(&labels::byte_prefixes(p, &pieces, bytes, count, &offsets));
         let m = pieces.len();
-        let start_lit = bytes[program_len..].iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-        t.push_str(&format!("fn {p}_n_0() → List<Nat> {{ [{start_lit}] }}\n"));
         t.push_str(&format!("theorem {p}_nstart(): start_code_at({plen}, {eoff}, {p}_budget()).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_0() {{ refl }}\n"));
-        for c in 0..m {
-            t.push_str(&format!("fn {p}_n_{}() → List<Nat> {{ {p}_np_{c}() ++ {p}_n_{c}() }}\n", c + 1));
-        }
-        t.push_str(&format!("theorem {p}_nb_{m}(): {p}_upto_{m}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{m}() = {p}_n_{m}() {{ refl }}\n"));
-        for c in (0..m).rev() {
-            t.push_str(&format!("theorem {p}_nb_{c}(): {p}_upto_{c}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{c}() = {p}_n_{m}() {{\n    bytes_nat_acc_snoc({p}_upto_{}(), {p}_piece_{c}(), {p}_n_{c}(), {p}_np_{c}(), {p}_n_{m}(), refl, {p}_nb_{}())\n}}\n", c + 1, c + 1));
-        }
         if bytes.len() > 256 {
             t.push_str(&format!("theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_{m}() {{
     trans(cong_fn<List<BitVec(8)>, List<Nat>>(λ c => (c ++ {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()), {p}_upto_0_is()),

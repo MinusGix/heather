@@ -1646,10 +1646,9 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
         text
     }
 
-    /// The reads: computed in one single linear-time `oc_bundle()` pass so
-    /// `place_program`, `owned_plans`, `plan_parts`, and `emit` each run once
-    /// and assembly/layout checks use a `NatMap` label table instead of the
-    /// quadratic `asm_target`/`asm_code` walks.
+    /// Emit each routine once, retaining its cut states. After layout,
+    /// shorten assembly fragments and serialize the corresponding placement
+    /// suffixes. The certificate independently checks the final fragments.
     fn probe(&self) -> String {
         let mut text = format!("import {};\n", self.root);
         for module in IMPORTS.iter().chain(&["function_ir_replay", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) { text.push_str(&format!("import {module};\n")); }
@@ -2056,20 +2055,19 @@ fn oc_replay_pack(placed: Option<bytes_level::Program>, plans: List<bytes_level_
 fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
     rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => oc_pack(r.spelled(), acc), Nil)
 }
-fn oc_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
-    match cyclic {
-        False => r.emit(Start, k, nr, placement, names),
-        True => r.emit_by(CallGuards(guards_at(guards, k), rooms, nr + 1, None), Start, k, nr, placement, names),
-    }
-}
 fn oc_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
+    placement: List<function_ir_lower::Place>, names: Nat) → List<StagedRoutine> {
     match rs {
         Nil => Nil,
-        Cons(r, rest) => match oc_emit_one(nr, cyclic, guards, rooms, r, k, placement, names) {
-            None => Nil,
-            Some(e) => Cons(e, oc_emitted_from(nr, cyclic, guards, rooms, rest, k + 1, e.placement, e.names)),
+        Cons(r, rest) => {
+            let g = match cyclic {
+                False => CallGuards::none(),
+                True => CallGuards(guards_at(guards, k), rooms, nr + 1, None),
+            };
+            match r.emit_staged(g, nr, k, placement, names, PART_LIMIT) {
+                None => Nil,
+                Some(s) => Cons(s, oc_emitted_from(nr, cyclic, guards, rooms, rest, k + 1, s.emitted.placement, s.emitted.names)),
+            }
         },
     }
 }
@@ -2080,35 +2078,15 @@ fn oc_emits_of(es: List<function_ir_lower_structured::Emitted>) → List<Nat> {
             [ls.len(), e.placement.len(), e.names, ns.len()] ++ (ls ++ (ns ++ oc_emits_of(rest))))),
     }
 }
-fn oc_guard(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, k: Nat) → CallGuards {
-    match cyclic {
-        False => CallGuards::none(),
-        True => CallGuards(guards_at(guards, k), rooms, nr + 1, None),
-    }
-}
-fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>,
-    es: List<function_ir_lower_structured::Emitted>, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
-    match rs {
+fn oc_parts_from(stages: List<StagedRoutine>, es: List<function_ir_lower_structured::Emitted>,
+    placement: List<function_ir_lower::Place>) → List<Nat> {
+    match stages {
         Nil => Nil,
-        Cons(r, rest) => match es {
+        Cons(s, rest) => match es {
             Nil => Nil,
-            Cons(e, erest) => oc_pack(
-                r.staged_parts(oc_guard(nr, cyclic, guards, rooms, k), nr, k, placement, names, PART_LIMIT),
-                oc_parts_from(nr, cyclic, guards, rooms, rest, erest, k + 1, e.placement, e.names)),
+            Cons(e, more) => oc_pack(s.parts(placement_short(placement), e.placement.len()), oc_parts_from(rest, more, e.placement)),
         },
     }
-}
-
-fn oc_prog_items(p: Prog, acc: List<Pair<Nat, Asm>>) → List<Pair<Nat, Asm>> {
-    match p { Start => acc, At(before, name, item) => oc_prog_items(before, Cons(Pair(name, item), acc)) }
-}
-
-fn oc_join_items(base: Prog, xs: List<Pair<Nat, Asm>>) → Prog {
-    match xs { Nil => base, Cons(q, rest) => oc_join_items(At(base, q.fst, q.snd), rest) }
-}
-
-fn oc_join_emitted(es: List<function_ir_lower_structured::Emitted>, acc: Prog) → Prog {
-    match es { Nil => acc, Cons(e, rest) => oc_join_emitted(rest, oc_join_items(acc, oc_prog_items(e.prog, Nil))) }
 }
 
 record OcScan { labels: NatMap<Nat>, total: Nat, ok: Bool }
@@ -2178,31 +2156,31 @@ fn oc_start_lands_fast(total_len, entry_off, budget: Nat) → Bool {
 }
 
 record OcFast {
-    ps: List<function_ir_lower::Place>,
-    emitted: List<function_ir_lower_structured::Emitted>,
-    prog: Prog,
+    code: DirectEmission,
+    stages: List<StagedRoutine>,
     items: List<Pair<Nat, Asm>>,
     scan: OcScan,
-    ok: Bool,
 }
 
 fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat,
-    ps: List<function_ir_lower::Place>, init_names: Nat) → Option<OcFast> {
-    shared(oc_emitted_from(nr, cyclic, guards, rooms, q.routines, 0, ps, init_names), λ es =>
-    match es.len().same(nr) {
+    parts: List<bytes_level_plan::RoutinePlan>) → Option<OcFast> {
+    let ps = placed_parts(parts, Nil, 0);
+    shared(oc_emitted_from(nr, cyclic, guards, rooms, q.routines, 0, ps, label_floor(nr, cyclic)), λ stages =>
+    match stages.len().same(nr) && parts.len().same(nr) {
         False => None,
-        True =>
-            shared(oc_join_emitted(es, Start), λ p0 =>
-            shared(match cyclic as λ _ => Prog { False => p0, True => p0.stopped_at(nr + 1) }, λ prog =>
-            shared(oc_prog_items(prog, Nil), λ items =>
+        True => shared(direct_emission(parts, stages.map(λ s => s.emitted), nr, cyclic), λ code =>
+            shared(prog_in_order(code.prog, Nil), λ items =>
             shared(oc_scan_items(items, 0, NatMap::empty(), True), λ sc =>
             shared(λ (name: Nat) => (nat_map_get(sc.labels, name)).unwrap_or(0), λ lbls =>
-            Some(OcFast(ps, es, prog, items, sc, sc.ok && oc_check_items(items, sc.labels, lbls, 0) && prog.blocks_read_own()))))))),
+                match sc.ok && oc_check_items(items, sc.labels, lbls, 0) && code.prog.blocks_read_own() {
+                    False => None,
+                    True => Some(OcFast(code, stages, items, sc)),
+                })))),
     })
 }
 
 fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
-    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, room_list: List<Nat>, init_names: Nat, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
+    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, room_list: List<Nat>, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
     shared(λ (name: Nat) => (nat_map_get(fast.scan.labels, name)).unwrap_or(0), λ lbls =>
     shared(lbls(1), λ entry_off =>
     shared(fast.scan.total, λ total_len =>
@@ -2215,14 +2193,14 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
             let params = oc_params_of(ds, fs);
             let start_bs = oc_start_bytes_fast(total_len, entry_off, oc_budget());
             let bytes = oc_bytes_fast(fast.items, lbls, 0, start_bs).map(λ (b: BitVec(8)) => b.toNat());
-            let places = bytes_level_shared_plan::place_codes(fast.ps);
+            let places = bytes_level_shared_plan::place_codes(fast.code.places);
             let plans_read = owned_plans::plans_numbers(plans);
             let tail: List<Nat> = match oc_certify() {
                 False => Nil,
                 True => {
                     let routines = oc_routines_of(q.routines);
-                    let emits = oc_emits_of(fast.emitted);
-                    let parts_out = oc_parts_from(nr, cyclic, guards, rooms, q.routines, fast.emitted, 0, fast.ps, init_names);
+                    let emits = oc_emits_of(fast.code.emitted);
+                    let parts_out = oc_parts_from(fast.stages, fast.code.emitted, fast.code.places);
                     let callees_out = q.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
                         shared(r.body.callees(), λ cs => Cons(cs.len(), cs) ++ acc), Nil);
                     let frames_out = q.routines.map(λ (r: bytes_level::Routine) => r.frame(r.slot_cap(), 6));
@@ -2294,23 +2272,10 @@ fn oc_bundle() → List<Nat> {
                     shared(rooms_settled(q.routines, guards, rooms), λ settled =>
                     match settled && q.valid() {
                         False => [3, oc_bool(settled), 0],
-                        True =>
-                            shared(match cyclic as λ _ => Nat { False => nr, True => nr + 1 }, λ init_names =>
-                            match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, Nil, 0), init_names) {
-                                None => [3, oc_bool(settled), 0],
-                                Some(near) =>
-                                    shared(short_pairs(near.prog, nr, init_names), λ pairs =>
-                                    match pairs.is_empty() {
-                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                        False => match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, pairs, 0), init_names) {
-                                            Some(sh) => match sh.ok {
-                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, sh),
-                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                            },
-                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                        },
-                                    }),
-                            }),
+                        True => match oc_emit_fast(q, nr, cyclic, guards, rooms, parts) {
+                            None => [3, oc_bool(settled), 0],
+                            Some(fast) => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, parts, fast),
+                        },
                     }))))),
             }),
         },

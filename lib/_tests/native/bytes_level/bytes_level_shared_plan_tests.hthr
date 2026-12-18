@@ -3,6 +3,8 @@ import bytes_level;
 import bytes_level_routines;
 import bytes_level_staged;
 import bytes_level_lower;
+import function_ir;
+import x86_64_asm;
 import function_ir_lower;
 import x86_64;
 import list;
@@ -33,3 +35,44 @@ theorem staged_sequence_scope():
 
 theorem staged_duplicate_refused():
     stage_fresh(Seq(Call(0, [], [word_id(1)]), Call(0, [], [word_id(1)])), []) = None { refl }
+
+// The owned probe retains the first emission, then writes the staged
+// proposal after the labels and the following routine's placement change.
+fn staged_branch() → Routine {
+    Routine([word_id(0), word_id(1)], Seq(Leaf([Compute(UnsignedLessThan(64, 2, 0, 1))]),
+        Branch(2, Leaf([Compute(Add(64, 3, 0, 1))]), Leaf([Compute(Add(64, 3, 0, 0))]))), [word_id(3)])
+}
+
+fn branch_places() → List<Place> { [Folded, Into(Rax), Into(Rax), Saving(1)] }
+
+fn branch_run() → Option<StagedRoutine> {
+    staged_branch().emit_staged(CallGuards::none(), 2, 0, branch_places(), 2, 1)
+}
+
+theorem staged_branch_emitted():
+    branch_run().map(λ s => s.emitted) = staged_branch().emit(Start, 0, 2, branch_places(), 2) { refl }
+
+theorem staged_branch_rebased():
+    branch_run().map(λ s => s.parts([4, 3], 2)) =
+        Some(staged_branch().staged_parts(CallGuards::none(), 2, 0,
+            [Short(4), Short(3), Folded, Into(Rax), Into(Rax), Saving(1), Short(5)], 2, 1)) { refl }
+
+// A loop with both a pass branch and cuts inside a long leaf.
+fn staged_pass() → Routine {
+    Routine([word_id(0)], Loop([word_id(0)], [word_id(1)],
+        Seq(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]),
+            Branch(5, Leave([word_id(3)]), Again([word_id(3)]))), [word_id(6)]), [word_id(6)])
+}
+
+fn pass_places() → List<Place> { [Into(Rcx), Into(Rcx), Into(Rax), Into(Rdx), Into(Rax), Into(Rsi), Folded, Folded] }
+
+fn pass_run() → Option<StagedRoutine> {
+    staged_pass().emit_staged(CallGuards::none(), 1, 0, pass_places(), 1, 2)
+}
+
+theorem staged_pass_emitted():
+    pass_run().map(λ s => s.emitted) = staged_pass().emit(Start, 0, 1, pass_places(), 1) { refl }
+
+theorem staged_pass_rebased():
+    pass_run().map(λ s => s.parts([2, 6], 0)) =
+        Some(staged_pass().staged_parts(CallGuards::none(), 1, 0, [Short(2), Short(6)] ++ pass_places(), 1, 2)) { refl }

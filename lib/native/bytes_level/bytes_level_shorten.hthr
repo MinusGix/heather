@@ -3,14 +3,20 @@
 // branches crossed by any number of newly shortened instructions.
 import bytes_level;
 import bytes_level_emission;
+import bytes_level_staged;
+import bytes_level_plan_boundary;
 import bytes_level_frame;
+import pair;
 import bytes_level_lower;
 import bytes_level_plan;
-import bytes_level_plan_boundary;
-import bytes_level_plan_sound;
-import bytes_level_retry;
-import bytes_level_retry_branch;
 import bytes_level_scan;
+import bytes_level_relax;
+import bytes_level_relax_sound;
+import bytes_level_placed_rows;
+import bytes_level_fragments;
+import bytes_level_direct;
+import function_ir_lower_structured;
+import nat;
 import function_ir_lower;
 import x86_64_asm;
 import x86_64_asm_runs;
@@ -20,7 +26,6 @@ import bool;
 import list;
 import logic;
 import option;
-import pair;
 
 theorem Prog::short_pick_safe(self p: Prog, routines, floor: Nat):
     p.ShortSafe(λ t => p.short_pick(routines, floor, t)) {
@@ -38,79 +43,108 @@ theorem Prog::short_pick_laid_out(self p: Prog, routines, floor: Nat, laid: p.la
     p.shorten_safe(λ t => p.short_pick(routines, floor, t), p.short_pick_safe(routines, floor), laid)
 }
 
-// Even before justifying a second walk of the source, the whole
-// shortened program satisfies the assembler's checks.
+priv fn layout_finish(f: Prog → Prog, out: Emitted) → Option<Prog> { f(out.prog).laid_out().then(Some(f(out.prog))) }
+
+priv fn Program::layout_case(self p: Program, ps: List<Place>, guarded: Bool) → Option<Prog> {
+    match guarded {
+        False => p.lower_plain(ps),
+        True => p.valid().then(p.lower_guarded(ps)),
+    }
+}
+
+priv theorem laid_of_walk(f: Prog → Prog, walk: Option<Emitted>, near: Prog, valid: Bool,
+    lowered: valid.then(walk.and_then(layout_finish(f))) = Some(near)): near.laid_out() = True {
+    let found = Bool::then_some(valid, walk.and_then(layout_finish(f)), near, lowered).right;
+    let ⟨out, _, done⟩ = Option::and_then_some(walk, layout_finish(f), near, found);
+    let eq = Bool::then_some(f(out.prog).laid_out(), Some(f(out.prog)), near, done);
+    rewrite(Option::some_inj(f(out.prog), near, eq.right), in := eq.left)
+}
+
+theorem Program::laid_of_lower(self p: Program, ps: List<Place>, near: Prog, lowered: p.lower(ps) = Some(near)): near.laid_out() = True {
+    let n = p.routines.len();
+    let gs = program_guards(p.routines);
+    let rooms = routine_rooms(p.routines);
+    let ok = rooms_settled(p.routines, gs, rooms);
+    let last = Bool::then_some(ok, p.layout_case(ps, any_guard(gs)), near, lowered).right;
+    (match any_guard(gs) as λ b => p.layout_case(ps, b) = Some(near) → near.laid_out() = True {
+        False => laid_of_walk(λ q => q, emit_routines(Start, p.routines, 0, n, ps, n), near, p.valid()),
+        True => laid_of_walk(λ q => q.stopped_at(n + 1), emit_routines_guarded(Start, p.routines, gs, rooms, n + 1, 0, n, ps, n + 1), near, p.valid()),
+    })(last)
+}
+
 theorem Program::short_layout(self p: Program, ps: List<Place>, near: Prog, lowered: p.lower(ps) = Some(near)):
     near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)).laid_out() = True {
     near.short_pick_laid_out(p.routines.len(), p.floor(), p.laid_of_lower(ps, near, lowered))
 }
 
-// The remaining obligation concerns the placement rows and the local
-// body emitter. No range, final layout or retry success premise.
-theorem Program::lower_at_short_pairs(self p: Program, parts: List<RoutinePlan>, near: Prog,
-    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
-    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
-    retry: p.RetryPlan(λ t => near.short_pick(p.routines.len(), p.floor(), t),
-        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0), p.guards(), rows)):
-    p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) =
-        Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t))) {
-    let ps = placed_parts(parts, [], 0);
-    let qs = placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0);
-    p.lower_retry(ps, qs, near, λ t => near.short_pick(p.routines.len(), p.floor(), t),
-        lowered, p.short_layout(ps, near, lowered), rows, retry)
+// A successful near lowering suffices. No proof of the behaviour of a
+// second walk through the source is required for the layout pass.
+theorem Program::lower_direct_of_near(self p: Program, near: Prog, lowered: p.lower_planned() = Some(near)):
+    (p.lower_direct() = Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)))) ∧
+    (near.relax(p.routines.len(), p.floor()).laid_out() = True) {
+    let n = p.routines.len();
+    let same = near.shorten_indexed(n, p.floor());
+    let ⟨ps, _, code⟩ = Option::and_then_some<List<Place>, Prog>(p.plan(), λ places => p.lower(places), near, lowered);
+    let result = cong_fn(λ (o: Option<Prog>) => o.map(λ q => q.relax(n, p.floor())), lowered);
+    ⟨trans(result, cong(same)),
+        trans(cong_fn(λ (q: Prog) => q.laid_out(), same), p.short_layout(ps, near, code))⟩
 }
 
-theorem Program::lower_both_shortened(self p: Program, parts: List<RoutinePlan>, near: Prog,
-    planned: p.plan_parts() = Some(parts),
-    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
-    labels: short_pairs(near, p.routines.len(), p.floor()).is_empty() = False,
-    rows: Nat → List<Routine> → Prog → Nat → List<Place> → List<Place> → Type,
-    retry: p.RetryPlan(λ t => near.short_pick(p.routines.len(), p.floor(), t),
-        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0), p.guards(), rows)):
-    p.lower_both() = Some(PlanLowered(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0),
-        near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)))) {
-    let short = near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t));
-    p.lower_both_of_short(parts, near, short, planned, lowered, labels, p.lower_at_short_pairs(parts, near, lowered, rows, retry))
+priv theorem fragments_relax(es: List<Emitted>, nr: Nat, cyclic: Bool, tails: List<List<Place>>, pick: Nat → Bool, count: es.len() = tails.len()):
+    fragment_program(shorten_fragments(es, tails, pick), nr, cyclic) = fragment_program(es, nr, cyclic).shorten(pick) {
+    match cyclic {
+        False => join_shortened(es, tails, pick, count),
+        True => join_shortened_stopped(es, tails, pick, nr + 1, count),
+    }
 }
 
-// Specialize the row relation to the concrete inputs of the near walk.
-theorem Program::retry_of_bodies(self p: Program, parts: List<RoutinePlan>, near: Prog,
-    lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
-    bodies: p.RetryBodies(λ t => near.short_pick(p.routines.len(), p.floor(), t),
-        placed_parts(parts, [], 0), placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0))):
-    p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) =
-        Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t))) {
-    let pick = λ (t: Nat) => near.short_pick(p.routines.len(), p.floor(), t);
-    let ps = placed_parts(parts, [], 0);
-    let qs = placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0);
-    p.lower_at_short_pairs(parts, near, lowered, p.retry_rows(pick), p.retry_plan_of_bodies(pick, ps, qs, bodies))
+// The actual per-routine pass agrees with whole-program shortening and
+// produces the exact flat placement expected by the existing checker.
+theorem direct_emission_eq(parts: List<RoutinePlan>, es: List<Emitted>, nr: Nat, cyclic: Bool, count: es.len() = parts.len()):
+    (direct_emission(parts, es, nr, cyclic).prog =
+        fragment_program(es, nr, cyclic).relax(nr, label_floor(nr, cyclic))) ∧
+    (direct_emission(parts, es, nr, cyclic).places =
+        placed_parts(parts, short_pairs(fragment_program(es, nr, cyclic), nr, label_floor(nr, cyclic)), 0)) ∧
+    (direct_emission(parts, es, nr, cyclic).emitted.len() = es.len()) {
+    let pairs = short_pairs(fragment_program(es, nr, cyclic), nr, label_floor(nr, cyclic));
+    let tails = placed_rows(parts, pairs, 0).tails;
+    let length = trans(count, sym(placed_rows_len(parts, pairs, 0)));
+    let pick = short_member(short_index(pairs));
+    ⟨fragments_relax(es, nr, cyclic, tails, pick, length),
+        ⟨placed_rows_places(parts, pairs, 0), shorten_fragments_length(es, tails, pick, length)⟩⟩
 }
 
-// An Exit that has reached the next row observes no more moves on
-// either walk. Preserve the full suffix for the following routine.
-priv theorem exit_stopped(g: CallGuards, saves, slots, bound, spare, names, status: Nat, short: List<Nat>,
-    prog: Prog, file: File, frame: List<Option<Nat>>, ps: List<Place>,
-    stop: frame_moves(saves, slots, prog, file, frame, ps) = Some(Moved(prog, file, frame, ps))):
-    Exit(status).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, ps, names) =
-        framed_as(emit_exit(prog, file, status, ps, names), frame) {
-    let finish = λ (m: Moved) => framed_as(emit_exit(m.prog, m.file, status, m.placement, names), m.frame);
-    cong_fn(λ (x: Option<Moved>) => x.and_then(finish), stop)
+theorem direct_emission_layout(parts: List<RoutinePlan>, es: List<Emitted>, nr: Nat, cyclic: Bool, count: es.len() = parts.len(),
+    laid: fragment_program(es, nr, cyclic).laid_out() = True):
+    direct_emission(parts, es, nr, cyclic).prog.laid_out() = True {
+    let near = fragment_program(es, nr, cyclic);
+    let floor = label_floor(nr, cyclic);
+    let same = trans(direct_emission_eq(parts, es, nr, cyclic, count).left, near.shorten_indexed(nr, floor));
+    trans(cong_fn(λ (q: Prog) => q.laid_out(), same), near.short_pick_laid_out(nr, floor, laid))
 }
 
-theorem Program::retry_exit(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
-    k: Nat, pairs: List<Pair<Nat, Nat>>, pick: Nat → Bool, g: CallGuards, saves, slots, bound, spare, names, status: Nat,
-    short: List<Nat>, prog: Prog, file: File, frame: List<Option<Nat>>):
-    FrameRetries(pick, λ out qs => (out.emitted.placement = placed_parts(parts.drop(k), [], k)) ∧ (qs = placed_parts(parts.drop(k), pairs, k)),
-        Exit(status).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, placed_parts(parts.drop(k), [], k), names),
-        Exit(status).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, placed_parts(parts.drop(k), pairs, k), names)) {
-    let ps = placed_parts(parts.drop(k), [], k);
-    let qs = placed_parts(parts.drop(k), pairs, k);
-    let near = exit_stopped(g, saves, slots, bound, spare, names, status, [], prog, file, frame, ps,
-        p.frame_moves_stop(parts, planned, k, [], saves, slots, prog, file, frame));
-    let retry = exit_stopped(g, saves, slots, bound, spare, names, status, short, prog.shorten(pick), file, frame, qs,
-        p.frame_moves_stop(parts, planned, k, pairs, saves, slots, prog.shorten(pick), file, frame));
-    rewrite(near, retry, match found: file.find(Held(status, Word)) {
-        None => trivial,
-        Some(_) => Exists(qs, ⟨refl, ⟨refl, refl⟩⟩),
-    })
+// A caller that exits at a routine boundary cannot consume a move
+// from the next row, including after insertion of the short labels.
+theorem Program::placed_rows_stop(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
+    pairs: List<Pair<Nat, Nat>>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>):
+    frame_moves(saves, slots, prog, file, frame, placed_rows(parts, pairs, 0).places) =
+        Some(Moved(prog, file, frame, placed_rows(parts, pairs, 0).places)) {
+    let stop = p.frame_moves_stop(parts, planned, 0, pairs, saves, slots, prog, file, frame);
+    rewrite(placed_rows_places(parts, pairs, 0), rewrite(parts.drop_zero(), in := stop))
+}
+
+// A certificate cut names an instruction boundary by index. Even a
+// jump whose width changes occupies exactly one item in the fragment.
+theorem Prog::shorten_items(self p: Prog, pick: Nat → Bool): p.items() = p.shorten(pick).items() {
+    match p {
+        Start => refl,
+        At(q, _, _) => cong(q.shorten_items(pick)),
+    }
+}
+
+theorem write_cut_shortened(p: Prog, pick: Nat → Bool, file: File, row, old, fresh: List<Place>,
+    names: Nat, frame: List<Option<Nat>>, tail: List<Nat>):
+    write_cut(FEmitted(Emitted(p, file, row ++ old, names), frame), old.len(), fresh.len(), tail) =
+        fspelled(Some(FEmitted(Emitted(p.shorten(pick), file, row ++ fresh, names), frame))) ++ tail {
+    write_cut_rebased(p, p.shorten(pick), p.shorten_items(pick), file, row, old, fresh, names, frame, tail)
 }

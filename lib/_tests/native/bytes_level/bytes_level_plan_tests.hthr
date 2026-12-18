@@ -19,7 +19,7 @@
 //   callee-saved register across the call.
 // - Several of them as one program, and a recursion (a program that
 //   guards, which saves at most five).
-// - Short jumps (`Program::lower_planned_short`) run as the near ones do.
+// - Short jumps (`Program::lower_direct`) run as the near ones do.
 // - Frame slots (bytes_level_frame): sixteen values live at once, more
 //   than the registers, spill one to the frame; a call's answer read after
 //   a later call is stored before it; and `crowd`, twenty values live
@@ -41,15 +41,16 @@
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_lower;
-import bytes_level_scope;
 import bytes_level_routines;
 import bytes_level_plan;
 import bytes_level_plan_sound;
 import bytes_level_scan;
 import bytes_level_shorten;
-import bytes_level_retry;
+import bytes_level_direct;
+import bytes_level_placed_rows;
+import bytes_level_staged;
+import bytes_level_frame;
 import bytes_level_refusal;
-import bytes_level_routines_tests;
 import bytes_level_guard_tests;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -60,7 +61,6 @@ import function_ir_lower_calls;
 import function_ir_lower_reads;
 import x86_64;
 import x86_64_asm;
-import x86_64_asm_runs;
 import x86_64_shorten;
 import linux_world;
 import bitvec;
@@ -120,7 +120,7 @@ fn ran_spilled(p: Program, f: Nat, args: List<Nat>) → Option<Nat> {
     match spill_planned(p) { None => None, Some(ps) => ran(p.lower(ps), f, args) }
 }
 
-fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned_short(), f, args) }
+fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_direct(), f, args) }
 
 // The two agree, and the meaning has an answer.
 fn agrees(p: Program, f: Nat, args: List<Nat>) → Bool {
@@ -411,6 +411,13 @@ theorem short_rejects_plus_128(): short_pairs(shared_jump_target(128, 126), 2, 2
 theorem short_rejects_minus_129(): short_pairs(shared_jump_target(127, 127), 2, 2) = [] { refl }
 theorem short_respects_floor(): short_pairs(shared_jump_target(127, 126), 2, 3) = [] { refl }
 theorem short_missing_target(): short_pairs(At(Start, 1, Jmp(3)), 1, 1) = [] { refl }
+
+// Test the assembly rewrite itself at both signed displacement limits.
+// A single out-of-range incoming edge keeps both instructions near.
+theorem relax_shared_limits(): shared_jump_target(127, 126).relax(2, 2) =
+    At(At(At(At(At(Start, 1, Ret), 2, JccShort(E, 3)), 0, Hole(0, 127)), 3, Hole(1, 126)), 0, JmpShort(3)) { refl }
+theorem relax_shared_far_forward(): shared_jump_target(128, 126).relax(2, 2) = shared_jump_target(128, 126) { refl }
+theorem relax_shared_far_back(): shared_jump_target(127, 127).relax(2, 2) = shared_jump_target(127, 127) { refl }
 
 // ---------------------------------------------------------------------------
 // 8. The lowering's refusal report, at a placement written by hand: `keep`
@@ -1011,22 +1018,41 @@ theorem exit_before_empty_code(): retry_code(exit_then_empty_then_branch()) = sh
 theorem rsum_retry_code(): retry_code(rsum_program()) = shortened_near(rsum_program()) { refl }
 theorem sum_calls_retry_code(): retry_code(sum_calls_program()) = shortened_near(sum_calls_program()) { refl }
 
-// Discharge the retry one body at a time, then apply the general proof
-// to the assembled program. No evaluation of the final landing checks
-// on the shortened program is needed here.
+// Compare the new path with an independent second lowering, including
+// a recursive program with a guard and a loop with a backward jump.
+theorem exit_direct(): exit_then_empty_then_branch().lower_direct() = retry_code(exit_then_empty_then_branch()) { refl }
+theorem rsum_direct(): rsum_program().lower_direct() = retry_code(rsum_program()) { refl }
+theorem sum_calls_direct(): sum_calls_program().lower_direct() = retry_code(sum_calls_program()) { refl }
+
 fn branch_near() → Prog { empty_then_branch().lower_planned().unwrap_or(Start) }
 fn branch_parts() → List<RoutinePlan> { empty_then_branch().plan_parts().unwrap_or([]) }
 
-theorem branch_entry_retry():
-    empty_then_branch().RetryBodies(λ t => branch_near().short_pick(2, 2, t),
-        [Folded, Into(Rax), Into(Rax)], [Saving(0), Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) {
-    ⟨⟨refl, refl⟩, ⟨refl, ⟨⟨refl, refl⟩, ⟨refl, trivial⟩⟩⟩⟩
+theorem second_row_direct():
+    empty_then_branch().lower_direct() = Some(branch_near().shorten(λ t => branch_near().short_pick(2, 2, t))) {
+    empty_then_branch().lower_direct_of_near(branch_near(), refl).left
 }
 
-theorem second_row_retry():
-    empty_then_branch().lower(placed_parts(branch_parts(), short_pairs(branch_near(), 2, 2), 0)) =
-        Some(branch_near().shorten(λ t => branch_near().short_pick(2, 2, t))) {
-    empty_then_branch().retry_of_bodies(branch_parts(), branch_near(), refl, branch_entry_retry())
+// Exercise the compiler's fragment path too. The first routine needs
+// an empty-row delimiter and a suffix that starts at the next delimiter.
+fn branch_output() → Option<DirectEmission> {
+    let rs = empty_then_branch().routines;
+    let a <- rs.nth(0);
+    let b <- rs.nth(1);
+    let x <- a.emit_staged(CallGuards::none(), 2, 0, placed_parts(branch_parts(), [], 0), 2, 16);
+    let y <- b.emit_staged(CallGuards::none(), 2, 1, x.emitted.placement, x.emitted.names, 16);
+    Some(direct_emission(branch_parts(), [x.emitted, y.emitted], 2, False))
+}
+theorem branch_code(): branch_output().map(λ out => short_branches(out.prog)) = Some(2) { refl }
+theorem branch_reference(): empty_then_branch().lower_direct() = retry_code(empty_then_branch()) { refl }
+theorem branch_rows(): branch_output().map(λ out => out.places) =
+    Some([Saving(0), Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) { refl }
+theorem branch_suffix(): branch_output().and_then(λ out => out.emitted.nth(0)).map(λ e => e.placement) =
+    Some([Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) { refl }
+
+theorem branch_moves_stop(prog: Prog, file: File, frame: List<Option<Nat>>):
+    frame_moves(0, 0, prog, file, frame, placed_rows(branch_parts(), short_pairs(branch_near(), 2, 2), 0).places) =
+        Some(Moved(prog, file, frame, placed_rows(branch_parts(), short_pairs(branch_near(), 2, 2), 0).places)) {
+    empty_then_branch().placed_rows_stop(branch_parts(), refl, short_pairs(branch_near(), 2, 2), 0, 0, prog, file, frame)
 }
 
 // Updating an existing trie must descend into the chosen child, even
