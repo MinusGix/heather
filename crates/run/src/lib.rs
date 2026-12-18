@@ -376,6 +376,8 @@ pub struct Machine {
     checked: RefCell<FastMap<usize, Option<(Val, Val)>>>,
     written: Cell<bool>,
     steps: Cell<u64>,
+    next_sample: Cell<u64>,
+    samples: RefCell<FastMap<u32, u64>>,
     fuel: Cell<u64>,
     /// The definition entered last, for a stuck run's report.
     last: Cell<usize>,
@@ -456,6 +458,8 @@ impl Session {
                     checked: RefCell::default(),
                     written: Cell::new(false),
                     steps: Cell::new(0),
+                    next_sample: Cell::new(u64::MAX),
+                    samples: RefCell::default(),
                     fuel: Cell::new(fuel),
                     last: Cell::new(usize::MAX),
                     deep: RefCell::default(),
@@ -798,6 +802,36 @@ impl Machine {
         }
     }
 
+    /// Sample the erased instruction being evaluated every 4093 steps.
+    /// This counts work in the definition that owns the code, even when a
+    /// delayed argument is forced much later by another definition.
+    pub fn profile_start(&self) {
+        self.samples.borrow_mut().clear();
+        self.next_sample.set(self.steps.get().saturating_add(4093));
+    }
+
+    #[cold]
+    fn sample(&self, code: CodeId, steps: u64) {
+        *self.samples.borrow_mut().entry(code.0).or_default() += 1;
+        self.next_sample.set(steps.saturating_add(4093));
+    }
+
+    /// Recover the global positions from the erasure memo once per read.
+    /// Synthetic apply instructions have no source definition.
+    pub fn profile_take(&self) -> Vec<(usize, u64)> {
+        self.next_sample.set(u64::MAX);
+        let samples = self.samples.take();
+        let mut counts = FastMap::default();
+        for (&(_, owner), id) in self.erased.borrow().iter() {
+            if let Some(&n) = samples.get(&id.0) {
+                *counts.entry(owner).or_insert(0u64) += n;
+            }
+        }
+        let mut rows: Vec<_> = counts.into_iter().collect();
+        rows.sort_unstable_by_key(|&(owner, count)| (std::cmp::Reverse(count), owner));
+        rows
+    }
+
     /// The steps taken so far.
     pub fn steps(&self) -> u64 {
         self.steps.get()
@@ -1131,9 +1165,10 @@ impl Machine {
     // ---- the machine ------------------------------------------------------
 
     #[inline(always)]
-    fn tick(&self) -> Res<()> {
+    fn tick(&self, code: CodeId) -> Res<()> {
         let steps = self.steps.get() + 1;
         self.steps.set(steps);
+        if steps == self.next_sample.get() { self.sample(code, steps); }
         if steps > self.fuel.get() { stuck("the run passed its step bound") } else { Ok(()) }
     }
 
@@ -1354,7 +1389,7 @@ impl Machine {
                     }
                 }
                 Step::Eval(code, env) => {
-                    try_step!(self.tick());
+                    try_step!(self.tick(code));
                     match self.code_at(code) {
                         Code::Var(i) => {
                             let node = try_step!(self.lookup(env, i));

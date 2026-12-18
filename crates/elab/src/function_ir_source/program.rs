@@ -860,7 +860,9 @@ pub fn evaluate_numbers_in(session: &RunSession, elaborator: &Elaborator, name: 
 fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str, cap: usize) -> Result<(Vec<u64>, bool), heather_run::Stuck> {
     let Some(at) = elaborator.global_abs(name) else { return Err(heather_run::Stuck(format!("`{name}` is not declared"))) };
     let started = std::time::Instant::now();
+    let profile = std::env::var_os("HEATHER_READ_TRACE").is_some() && std::env::var_os("HEATHER_READ_PROFILE").is_some();
     let read = move |machine: &heather_run::Machine| {
+        if profile { machine.profile_start(); }
         let read = || {
             let mut cell = machine.global(at);
             let mut numbers = Vec::new();
@@ -881,13 +883,22 @@ fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str
         // The answer is read out: nothing reads the list again.
         machine.forget(at);
         let out = out.map_err(|heather_run::Stuck(why)| (why, machine.last_entered()));
-        (out, machine.steps())
+        (out, machine.steps(), profile.then(|| machine.profile_take()))
     };
-    let (out, steps) = match session {
+    let (out, steps, samples) = match session {
         Some(RunSession(Some(session))) => session.run(elaborator.psi().clone(), read)?,
         Some(RunSession(None)) => return Err(heather_run::Stuck("no machine could start".into())),
         None => heather_run::with_machine(elaborator.psi(), &run_prims(elaborator), &run_csimp(elaborator), RUN_FUEL, read)?,
     };
+    if let Some(rows) = samples {
+        let total: u64 = rows.iter().map(|(_, count)| count).sum();
+        if total >= 50 || std::env::var("HEATHER_READ_PROFILE").as_deref() == Ok("all") {
+            eprintln!("profile {name}: {total} run samples (one per 4093 steps)");
+            for &(place, n) in rows.iter().take(60) {
+                eprintln!("  {n:>10}  {}", elaborator.global_name_at(place).unwrap_or_else(|| format!("#{place}")));
+            }
+        }
+    }
     let out = out.map_err(|(why, last)| heather_run::Stuck(match last.and_then(|at| NameLookup(elaborator).global_qualified_name_at(at)) {
         Some(name) => format!("{why}, in or after `{name}`"),
         None => why,
