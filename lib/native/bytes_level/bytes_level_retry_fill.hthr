@@ -1,0 +1,202 @@
+// The body starts after any copies of incoming arguments. Its result
+// may still need stack reloads, or be replaced by a recognized fill.
+// Neither operation adds a branch.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_fill;
+import bytes_level_incoming_body;
+import bytes_level_incoming_copy;
+import bytes_level_incoming_entry;
+import bytes_level_plan_boundary;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_moves;
+import function_ir_lower;
+import function_ir_lower_structured;
+import x86_64;
+import x86_64_asm;
+import x86_64_stack_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem shorten_seed_pair(pick: Nat → Bool, prog: Prog, src, dst: Nat):
+    seed_pair(prog, src, dst).shorten(pick) = seed_pair(prog.shorten(pick), src, dst) {
+    trans(shorten_spills(pick, [Rax], [Rax].reloads(prog, src), dst),
+        cong_fn(λ (p: Prog) => [Rax].spills(p, dst), shorten_reloads(pick, [Rax], prog, src)))
+}
+
+theorem shorten_seed_code(pick, keep: Nat → Bool, ids: List<Nat>): (prog: Prog) → (src, dst: Nat) →
+    seed_code(prog, src, dst, ids, keep).shorten(pick) = seed_code(prog.shorten(pick), src, dst, ids, keep) {
+    match ids {
+        Nil => λ _ _ _ => refl,
+        Cons(id, rest) => λ prog src dst => match chosen: keep(id) {
+            False => shorten_seed_code(pick, keep, rest, prog, src + 1, dst),
+            True => trans(shorten_seed_code(pick, keep, rest, seed_pair(prog, src, dst), src + 1, dst + 1),
+                cong_fn(λ (p: Prog) => seed_code(p, src + 1, dst + 1, rest, keep), shorten_seed_pair(pick, prog, src, dst))),
+        },
+    }
+}
+
+theorem shorten_seeded(pick: Nat → Bool, prog: Prog, n, saves: Nat, ids: SeedPlan):
+    seeded_prog(prog, n, saves, ids).shorten(pick) = seeded_prog(prog.shorten(pick), n, saves, ids) {
+    shorten_seed_code(pick, ids.keep, ids.incoming, prog, seed_src(n, saves), seed_dst(n, ids))
+}
+
+// The fill optimization replaces the code and file but preserves the
+// placement suffix and names. Feed the actual result to the next stage.
+fn after_fill(next: Emitted → List<Place> → Type, body: Body, spare: Nat, file: File, prog: Prog,
+    out: Emitted, qs: List<Place>) → Type {
+    match recognize_fill(body, spare, file) {
+        None => next(out, qs),
+        Some(m) => next(fill_out(prog, m.width, spare, out), qs),
+    }
+}
+
+theorem retry_fill(pick: Nat → Bool, next: Emitted → List<Place> → Type,
+    body: Body, spare: Nat, file: File, prog: Prog, a, b: Option<Emitted>):
+    Retries(pick, after_fill(next, body, spare, file, prog), a, b) →
+    Retries(pick, next, lower_fill(body, spare, file, prog, a), lower_fill(body, spare, file, prog.shorten(pick), b)) {
+    let fill = λ (p: Prog) (old: Option<Emitted>) (m: Option<FillMatch(body, spare, file)>) =>
+        match m as λ _ => Option<Emitted> { None => old, Some(f) => old.map(λ out => fill_out(p, f.width, spare, out)) };
+    let after = λ (m: Option<FillMatch(body, spare, file)>) (out: Emitted) (qs: List<Place>) =>
+        match m as λ _ => Type { None => next(out, qs), Some(f) => next(fill_out(prog, f.width, spare, out), qs) };
+    match recognize_fill(body, spare, file) as λ m => Retries(pick, after(m), a, b) →
+        Retries(pick, next, fill(prog, a, m), fill(prog.shorten(pick), b, m)) {
+        None => λ h => h,
+        Some(f) => match a {
+            None => λ _ => trivial,
+            Some(_) => λ h => {
+                let ⟨qs, found, related⟩ = h;
+                Exists(qs, ⟨cong_fn(λ (x: Option<Emitted>) => fill(prog.shorten(pick), x, Some(f)), found), related⟩)
+            },
+        },
+    }
+}
+
+// A well-formed following row cannot extend the run of result reloads.
+// The same prefix therefore serves the first and the shortened walk.
+theorem result_slots_prefix(prefix, tail: List<Place>, stopped: StopsMoves(tail)):
+    (result_slots(prefix ++ tail) = result_slots(prefix)) ∧
+    (after_result_slots(prefix ++ tail) = after_result_slots(prefix) ++ tail) {
+    match prefix {
+        Nil => {
+            (match tail as λ xs => StopsMoves(xs) → (result_slots(xs) = []) ∧ (after_result_slots(xs) = xs) {
+                Nil => λ _ => ⟨refl, refl⟩,
+                Cons(p, _) => match p {
+                    Slot(_, _, _) => λ no => false_elim(no),
+                    _ => λ _ => ⟨refl, refl⟩,
+                },
+            })(stopped)
+        },
+        Cons(p, rest) => match p {
+            Slot(a, b, c) => {
+                let step = result_slots_prefix(rest, tail, stopped);
+                ⟨List::cong_cons(Slot(a, b, c), step.left), step.right⟩
+            },
+            _ => ⟨refl, refl⟩,
+        },
+    }
+}
+
+// Only the Slot prefix belongs to the current result. Later routines
+// can have different headers and Short entries after it.
+fn after_seed(next: Emitted → List<Place> → Type, saves, n: Nat, ids: SeedPlan,
+    out: FEmitted, qs: List<Place>) → Type {
+    match ids.incoming {
+        Nil => next(out.emitted, qs),
+        Cons(_, _) => (result_slots(out.emitted.placement) = result_slots(qs)) ∧
+            ((m: Moved) → seed_tail(saves, n, ids, out) = Some(m) → next(seed_output(ids, out, m), after_result_slots(qs))),
+    }
+}
+
+// Compose the result reload, fill rewrite and the common entry checks.
+fn entry_post(next: Emitted → List<Place> → Type, body: Body, spare: Nat, file: File,
+    prog: Prog, saves, n: Nat, ids: SeedPlan) → FEmitted → List<Place> → Type {
+    after_seed(after_fill(next, body, spare, file, seeded_prog(prog, n, saves, ids)), saves, n, ids)
+}
+
+theorem retry_incoming(pick: Nat → Bool, next: Emitted → List<Place> → Type, saves, n, i: Nat, rest: List<Nat>,
+    keep: Nat → Bool, out: FEmitted, qs: List<Place>,
+    post: after_seed(next, saves, n, SeedPlan(Cons(i, rest), keep), out, qs)):
+    Retries(pick, next, seed_result(saves, n, SeedPlan(Cons(i, rest), keep), Some(out)),
+        seed_result(saves, n, SeedPlan(Cons(i, rest), keep), Some(out.retried(pick, qs)))) {
+    let ids = SeedPlan(Cons(i, rest), keep);
+    let right = out.retried(pick, qs);
+    let finish = λ (e: FEmitted) (x: Option<Moved>) => x.map(λ m => seed_output(ids, e, m));
+    let near = seed_tail(saves, n, ids, out);
+    let after = seed_tail(saves, n, ids, right);
+    (match near as λ x => near = x → Retries(pick, next, finish(out, x), finish(right, after)) {
+        None => λ _ => trivial,
+        Some(m) => λ ok => {
+            let e = out.emitted;
+            let same = cong_fn(λ (ps: List<Place>) => frame_moves(saves, n, e.prog.shorten(pick), e.file, out.frame, ps), sym(post.left));
+            let moves = shorten_frame_moves(pick, saves, n, e.prog, e.file, out.frame, result_slots(e.placement), m, ok);
+            Exists(after_result_slots(qs), ⟨cong_fn(finish(right), trans(same, moves)), post.right(m, ok)⟩)
+        },
+    })(refl)
+}
+
+theorem retry_seed_result(pick: Nat → Bool, next: Emitted → List<Place> → Type, saves, n: Nat, ids: SeedPlan,
+    a, b: Option<FEmitted>, retry: FrameRetries(pick, after_seed(next, saves, n, ids), a, b)):
+    Retries(pick, next, seed_result(saves, n, ids, a), seed_result(saves, n, ids, b)) {
+    let finish = λ (x: Option<FEmitted>) => seed_result(saves, n, ids, x);
+    (match a as λ x => FrameRetries(pick, after_seed(next, saves, n, ids), x, b) → Retries(pick, next, finish(x), finish(b)) {
+        None => λ _ => trivial,
+        Some(out) => λ h => {
+            let ⟨qs, found, related⟩ = h;
+            let result = λ (plan: SeedPlan) => Retries(pick, next, seed_result(saves, n, plan, Some(out)),
+                seed_result(saves, n, plan, Some(out.retried(pick, qs))));
+            let cases: (plan: SeedPlan) → after_seed(next, saves, n, plan, out, qs) → result(plan) =
+                λ plan => match plan {
+                    SeedPlan(xs, keep) => match xs {
+                        Nil => λ done => Exists(qs, ⟨refl, done⟩),
+                        Cons(i, rest) => λ done => retry_incoming(pick, next, saves, n, i, rest, keep, out, qs, done),
+                    },
+                };
+            j(sym(found), λ x _ => Retries(pick, next, finish(Some(out)), finish(x)), cases(ids, related))
+        },
+    })(retry)
+}
+
+theorem retry_seed_lower(pick: Nat → Bool, next: Emitted → List<Place> → Type,
+    body: Body, spare: Nat, file: File, prog: Prog, saves, n: Nat, ids: SeedPlan,
+    a, b: Option<FEmitted>, retry: FrameRetries(pick, entry_post(next, body, spare, file, prog, saves, n, ids), a, b)):
+    Retries(pick, next, seed_lower(body, spare, file, prog, n, saves, ids, a),
+        seed_lower(body, spare, file, prog.shorten(pick), n, saves, ids, b)) {
+    let near = seed_result(saves, n, ids, a);
+    let after = seed_result(saves, n, ids, b);
+    let start = seeded_prog(prog, n, saves, ids);
+    let now = seeded_prog(prog.shorten(pick), n, saves, ids);
+    match seed_fits(n, saves, file, ids) as λ ok => Retries(pick, next,
+        ok.then(lower_fill(body, spare, file, start, near)),
+        ok.then(lower_fill(body, spare, file, now, after))) {
+        False => trivial,
+        True => {
+            let step = retry_seed_result(pick, after_fill(next, body, spare, file, start), saves, n, ids, a, b, retry);
+            j(shorten_seeded(pick, prog, n, saves, ids), λ p _ => Retries(pick, next,
+                lower_fill(body, spare, file, start, near), lower_fill(body, spare, file, p, after)),
+                retry_fill(pick, next, body, spare, file, start, near, after, step))
+        },
+    }
+}
+
+theorem retry_entry(pick: Nat → Bool, next: Emitted → List<Place> → Type, body: Body, ids: SeedPlan, g: CallGuards,
+    saves, n: Nat, first, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, ps, qs: List<Place>, names: Nat,
+    retry: FrameRetries(pick, entry_post(next, body, spare, file, prog, saves, n, ids),
+        body.emit_by(g, saves, n, first, bound, spare, seeded_prog(prog, n, saves, ids), file, seeded_frame(n, ids), ps, names),
+        body.emit_by(g, saves, n, short, bound, spare, seeded_prog(prog, n, saves, ids).shorten(pick), file, seeded_frame(n, ids), qs, names))):
+    Retries(pick, next,
+        body.emit_entry(ids, g, saves, n, first, bound, spare, prog, file, ps, names),
+        body.emit_entry(ids, g, saves, n, short, bound, spare, prog.shorten(pick), file, qs, names)) {
+    let near = body.emit_by(g, saves, n, first, bound, spare, seeded_prog(prog, n, saves, ids), file, seeded_frame(n, ids), ps, names);
+    let after = λ (p: Prog) => body.emit_by(g, saves, n, short, bound, spare, p, file, seeded_frame(n, ids), qs, names);
+    let step = j(shorten_seeded(pick, prog, n, saves, ids), λ p _ =>
+        FrameRetries(pick, entry_post(next, body, spare, file, prog, saves, n, ids), near, after(p)), retry);
+    retry_seed_lower(pick, next, body, spare, file, prog, saves, n, ids,
+        near, after(seeded_prog(prog.shorten(pick), n, saves, ids)), step)
+}

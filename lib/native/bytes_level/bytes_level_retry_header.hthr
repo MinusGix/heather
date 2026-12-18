@@ -1,0 +1,116 @@
+// The planner emits saves before slots. A missing slots field leaves
+// the first body position unambiguous. An empty row gets a delimiter
+// before any following header.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_plan_finish;
+import bytes_level_plan_induct;
+import bytes_level_frame;
+import bytes_level_emission;
+import function_ir_lower;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn RoutinePlan::RowHeader(self row: RoutinePlan) → Type {
+    match row.header {
+        Nil => body_needs_header(row.body) = False,
+        Cons(Saving(_), Nil) => body_needs_header(row.body) = False,
+        Cons(Saving(_), Cons(CallSlots(_), Nil)) => True,
+        _ => False,
+    }
+}
+
+fn FirstHeader(parts: List<RoutinePlan>) → List<Place> {
+    match parts { Nil => [], Cons(r, _) => r.header }
+}
+
+fn HeaderRows(parts: List<RoutinePlan>) → Type {
+    match parts {
+        Nil => True,
+        Cons(r, rest) => r.RowHeader() ∧ (r.header = [] → r.body = [] → FirstHeader(rest) = []) ∧ HeaderRows(rest),
+    }
+}
+
+// A slot count or a marker in the body forces both header fields,
+// even if no callee-saved register was used.
+priv theorem standard_row_header(r: Routine, body: List<Place>):
+    RoutinePlan(plan_header(r, body), body).RowHeader() {
+    match used: places_saves_used(body) {
+        Zero => match need: body_needs_header(body) {
+            True => match r.body.calls() || !frame_need(body).same(0) { True => trivial, False => trivial },
+            False => match r.body.calls() || !frame_need(body).same(0) { True => trivial, False => need },
+        },
+        Succ(_) => match need: body_needs_header(body) {
+            True => match r.body.calls() || !frame_need(body).same(0) { True => trivial, False => trivial },
+            False => match r.body.calls() || !frame_need(body).same(0) { True => trivial, False => need },
+        },
+    }
+}
+
+// A following planned header is either empty or starts with Saving.
+// In the latter case separated_header supplies Saving(0) if needed.
+priv theorem separated_row_header(h, next, body: List<Place>):
+    RoutinePlan(h, []).RowHeader() → RoutinePlan(next, body).RowHeader() →
+    (RoutinePlan(separated_header(h, next), []).RowHeader() ∧ (separated_header(h, next) = [] → next = [])) {
+    match next {
+        Nil => λ row _ => ⟨row, λ _ => refl⟩,
+        Cons(place, _) => match place {
+            Saving(_) => match h {
+                Nil => λ _ _ => ⟨refl, λ no => absurd(no)⟩,
+                Cons(_, _) => λ row _ => ⟨row, λ no => absurd(no)⟩,
+            },
+            _ => λ _ bad => false_elim(bad),
+        },
+    }
+}
+
+priv theorem headers_before(row: RoutinePlan, more: List<RoutinePlan>):
+    row.RowHeader() → HeaderRows(more) → HeaderRows(row.before(more)) {
+    match more {
+        Nil => λ h _ => ⟨h, ⟨λ _ _ => refl, trivial⟩⟩,
+        Cons(next, _) => match row {
+            RoutinePlan(h, body) => match body {
+                Nil => λ a b => {
+                    let sep = separated_row_header(h, next.header, next.body, a, b.left);
+                    ⟨sep.left, ⟨λ empty _ => sep.right(empty), b⟩⟩
+                },
+                Cons(_, _) => λ a b => ⟨a, ⟨λ _ bad => absurd(bad), b⟩⟩,
+            },
+        },
+    }
+}
+
+priv theorem headers_from(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: List<List<Nat>>):
+    (k: Nat) → plan_from(rs, bound, most, policy, guards, k).parts().All(HeaderRows) {
+    match rs {
+        Nil => λ _ => trivial,
+        Cons(r, rest) => λ k => {
+            let gs = guards_at(guards, k);
+            let plan = r.plan_policy(bound, most, policy, guarded := gs);
+            let valid = r.policy_all(bound, most, policy, gs, RoutinePlan::RowHeader, λ saves spare top =>
+                r.finish_all(saves, spare, top, RoutinePlan::RowHeader, λ body => standard_row_header(r, body),
+                    λ _ _ _ => trivial));
+            match found: r.plan_policy(bound, most, policy, guarded := guards_at(guards, k)) {
+                None => trivial,
+                Some(row) => {
+                    let head = plan.all_some(RoutinePlan::RowHeader, row, found, valid);
+                    let held = headers_from(rest, bound, most, policy, guards, k + 1);
+                    match tail: plan_from(rest, bound, most, policy, guards, k + 1) {
+                        PlanFailed(_) => trivial,
+                        PlansFound(parts) => headers_before(row, parts, head, held),
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem Program::header_rows(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts)): HeaderRows(parts) {
+    let guards = program_guards(p.routines);
+    let most = match any_guard(guards) { True => 5, False => 6 };
+    let valid = headers_from(p.routines, p.routines.len(), most, MCorePolicy::zen3(), guards, 0);
+    p.plan_parts().all_some(HeaderRows, parts, planned, valid)
+}

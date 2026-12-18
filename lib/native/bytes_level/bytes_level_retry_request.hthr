@@ -1,0 +1,180 @@
+// Flattening a routine plan with short labels preserves the frame
+// request and save count read at every routine boundary.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_emission;
+import bytes_level_plan_boundary;
+import bytes_level_retry_header;
+import function_ir_lower;
+import function_ir_lower_calls;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+fn Routine::request(self r: Routine, ps: List<Place>) → Pair<Nat, Nat> {
+    Pair(r.asked(ps), placement_saves(ps))
+}
+
+priv theorem request_after_save(r: Routine, n: Nat, tail: List<Place>):
+    StopsMoves(tail) → r.request(Cons(Saving(n), tail)) = r.request([Saving(n)]) {
+    match tail {
+        Nil => λ _ => refl,
+        Cons(p, _) => match p {
+            CallSlots(_) => λ no => false_elim(no),
+            _ => λ _ => refl,
+        },
+    }
+}
+
+priv theorem request_unmarked(r: Routine, p: Place, tail: List<Place>):
+    body_needs_header([p]) = False → r.request(Cons(p, tail)) = r.request([]) {
+    match p {
+        Saving(_) => λ no => absurd(no),
+        CallSlots(_) => λ no => absurd(no),
+        _ => λ _ => refl,
+    }
+}
+
+priv theorem request_saved_body(r: Routine, n: Nat, body, tail: List<Place>):
+    body_needs_header(body) = False → StopsMoves(tail) →
+    r.request(Cons(Saving(n), body ++ tail)) = r.request([Saving(n)]) {
+    match body {
+        Nil => λ _ => request_after_save(r, n, tail),
+        Cons(p, _) => match p {
+            CallSlots(_) => λ no _ => absurd(no),
+            _ => λ _ _ => refl,
+        },
+    }
+}
+
+priv theorem bare_request(r: Routine, body, tail: List<Place>):
+    body_needs_header(body) = False → (body = [] → r.request(tail) = r.request([])) →
+    r.request(body ++ tail) = r.request([]) {
+    match body {
+        Nil => λ _ empty => empty(refl),
+        Cons(p, rest) => λ ok _ => request_unmarked(r, p, rest ++ tail, ok),
+    }
+}
+
+priv theorem near_request(r: Routine, h, body, tail: List<Place>):
+    RoutinePlan(h, body).RowHeader() → StopsMoves(tail) →
+    (h = [] → body = [] → r.request(tail) = r.request([])) →
+    r.request(RoutinePlan(h, body).placed([]) ++ tail) = r.request(h) {
+    match h {
+        Nil => λ ok _ empty => bare_request(r, body, tail, ok, empty(refl)),
+        Cons(head, rest) => match head {
+            Saving(n) => match rest {
+                Nil => λ ok stop _ => request_saved_body(r, n, body, tail, ok, stop),
+                Cons(slot, more) => match slot {
+                    CallSlots(_) => match more { Nil => λ _ _ _ => refl, Cons(_, _) => λ bad _ _ => false_elim(bad) },
+                    _ => λ bad _ _ => false_elim(bad),
+                },
+            },
+            _ => λ bad _ _ => false_elim(bad),
+        },
+    }
+}
+
+// An empty row before another run of Short tags needs two delimiters.
+// The first Saving belongs to this row and the second to its successor.
+priv theorem empty_request(r: Routine, tail: List<Place>):
+    StopsMoves(tail) → r.request(joined_short(RoutinePlan([], []), [], tail)) = r.request([]) {
+    match tail {
+        Nil => λ _ => refl,
+        Cons(p, _) => match p {
+            CallSlots(_) => λ bad => false_elim(bad),
+            _ => λ _ => refl,
+        },
+    }
+}
+
+priv theorem nonempty_request(r: Routine, h, body: List<Place>, p: Place, rest, tail: List<Place>):
+    StopsMoves(tail) →
+    ((after: List<Place>) → StopsMoves(after) → r.request(Cons(p, rest) ++ after) = r.request(h)) →
+    r.request(joined_short(RoutinePlan(h, body), Cons(p, rest), tail)) = r.request(h) {
+    match body {
+        Cons(_, _) => λ ok read => read(tail, ok),
+        Nil => match tail {
+            Nil => λ _ read => read([], trivial),
+            Cons(t, more) => match t {
+                Short(n) => λ _ read => read(Cons(Saving(0), Cons(Short(n), more)), trivial),
+                _ => λ ok read => read(Cons(t, more), ok),
+            },
+        },
+    }
+}
+
+priv theorem read_short_cons(r: Routine, head: Place, rest, body, tail: List<Place>, t: Nat, ns: List<Nat>):
+    RoutinePlan(Cons(head, rest), body).RowHeader() →
+    r.request(RoutinePlan(Cons(head, rest), body).placed(Cons(t, ns)) ++ tail) = r.request(Cons(head, rest)) {
+    match head {
+        Saving(_) => match rest {
+            Nil => λ _ => refl,
+            Cons(slot, _) => match slot { CallSlots(_) => λ _ => refl, _ => λ bad => false_elim(bad) },
+        },
+        _ => λ bad => false_elim(bad),
+    }
+}
+
+priv theorem short_request(r: Routine, h, body, tail: List<Place>, labels: List<Nat>):
+    RoutinePlan(h, body).RowHeader() → StopsMoves(tail) →
+    r.request(joined_short(RoutinePlan(h, body), RoutinePlan(h, body).placed(labels), tail)) = r.request(h) {
+    match h {
+        Nil => match labels {
+            Cons(t, ns) => λ _ stop => nonempty_request(r, [], body, Short(t), ns.map(λ n => Short(n)) ++ body, tail, stop, λ _ _ => refl),
+            Nil => match body {
+                Nil => λ _ => empty_request(r, tail),
+                Cons(p, rest) => λ ok stop => nonempty_request(r, [], Cons(p, rest), p, rest, tail, stop,
+                    λ after _ => request_unmarked(r, p, rest ++ after, ok)),
+            },
+        },
+        Cons(head, rest) => λ ok stop => {
+            nonempty_request(r, Cons(head, rest), body, head, rest ++ (labels.map(λ (n: Nat) => Short(n)) ++ body), tail, stop, λ after end => match labels {
+                Nil => near_request(r, Cons(head, rest), body, after, ok, end, λ no => absurd(no)),
+                Cons(t, ns) => read_short_cons(r, head, rest, body, after, t, ns, ok),
+            })
+        },
+    }
+}
+
+theorem placed_request(r: Routine, parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>):
+    (k: Nat) → HeaderRows(parts) → Boundaries(parts) →
+    r.request(placed_parts(parts, pairs, k)) = r.request(FirstHeader(parts)) {
+    match parts {
+        Nil => λ _ _ _ => refl,
+        Cons(row, rest) => λ k headers bounds => {
+            let stop = placed_stops(rest, pairs, k + 1, bounds.right);
+            let read = placed_request(r, rest, pairs, k + 1, headers.right.right, bounds.right);
+            match pairs {
+                Nil => near_request(r, row.header, row.body, placed_parts(rest, [], k + 1), headers.left, stop,
+                    λ empty body => trans(read, cong_fn(λ (xs: List<Place>) => r.request(xs), headers.right.left(empty, body)))),
+                Cons(_, _) => short_request(r, row.header, row.body, placed_parts(rest, pairs, k + 1), shorts_of(pairs, k), headers.left, stop),
+            }
+        },
+    }
+}
+
+theorem drop_headers(parts: List<RoutinePlan>): (k: Nat) → HeaderRows(parts) → HeaderRows(parts.drop(k)) {
+    match parts {
+        Nil => λ _ _ => trivial,
+        Cons(_, rest) => λ k => match k {
+            Zero => λ h => h,
+            Succ(i) => λ h => drop_headers(rest, i, h.right.right),
+        },
+    }
+}
+
+// Every successful plan gives the same save and frame requests on
+// both walks, for any selected labels, even for a run of empty rows.
+theorem Program::retry_header(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
+    r: Routine, k: Nat, pairs: List<Pair<Nat, Nat>>):
+    (r.asked(placed_parts(parts.drop(k), [], k)) = r.asked(placed_parts(parts.drop(k), pairs, k))) ∧
+    (placement_saves(placed_parts(parts.drop(k), [], k)) = placement_saves(placed_parts(parts.drop(k), pairs, k))) {
+    let headers = drop_headers(parts, k, p.header_rows(parts, planned));
+    let bounds = drop_boundaries(parts, k, p.plan_parts().all_some(Boundaries, parts, planned, p.plan_boundaries(MCorePolicy::zen3())));
+    let read = λ (xs: List<Pair<Nat, Nat>>) => placed_request(r, parts.drop(k), xs, k, headers, bounds);
+    let same = trans(read([]), sym(read(pairs)));
+    ⟨cong_fn(λ (v: Pair<Nat, Nat>) => v.fst, same), cong_fn(λ (v: Pair<Nat, Nat>) => v.snd, same)⟩
+}

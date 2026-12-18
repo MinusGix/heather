@@ -32,6 +32,30 @@ fn FrameRetries(pick: Nat → Bool, next: FEmitted → List<Place> → Type, a, 
     }
 }
 
+theorem retry_fe_emitted(pick: Nat → Bool, next: Emitted → List<Place> → Type, a, b: Option<FEmitted>):
+    FrameRetries(pick, λ pass => next(pass.emitted), a, b) →
+    Retries(pick, next, fe_emitted(a), fe_emitted(b)) {
+    match a {
+        None => λ _ => trivial,
+        Some(_) => λ step => {
+            let ⟨qs, found, related⟩ = step;
+            Exists(qs, ⟨cong_fn(fe_emitted, found), related⟩)
+        },
+    }
+}
+
+theorem retry_framed_as(pick: Nat → Bool, next: FEmitted → List<Place> → Type, frame: List<Option<Nat>>, a, b: Option<Emitted>):
+    Retries(pick, λ out => next(FEmitted(out, frame)), a, b) →
+    FrameRetries(pick, next, framed_as(a, frame), framed_as(b, frame)) {
+    match a {
+        None => λ _ => trivial,
+        Some(_) => λ step => {
+            let ⟨qs, found, related⟩ = step;
+            Exists(qs, ⟨cong_fn(λ (o: Option<Emitted>) => framed_as(o, frame), found), related⟩)
+        },
+    }
+}
+
 theorem retry_frames(pick: Nat → Bool, mid, next: FEmitted → List<Place> → Type, a, b: Option<FEmitted>,
     f, g: FEmitted → Option<FEmitted>, head: FrameRetries(pick, mid, a, b),
     tail: (out: FEmitted) → (qs: List<Place>) → mid(out, qs) → FrameRetries(pick, next, f(out), g(out.retried(pick, qs)))):
@@ -114,6 +138,22 @@ theorem retry_branch(pick: Nat → Bool, prog: Prog, file: File, condition: Nat,
 
 // The same argument applies to sequences, threading both placements,
 // the surviving registers and the live frame through the first part.
+theorem retry_seq_in(pick: Nat → Bool, a, b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ps, qs: List<Place>, names: Nat, ends: Option<PassEnds>, mid, next: FEmitted → List<Place> → Type,
+    first: FrameRetries(pick, mid, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        a.emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)),
+    rest: (l: FEmitted) → (tail: List<Place>) → mid(l, tail) → FrameRetries(pick, next,
+        b.emit_in(g, saves, slots, [], bound, spare, l.emitted.prog, l.emitted.file, l.frame, l.emitted.placement, l.emitted.names, ends),
+        b.emit_in(g, saves, slots, short, bound, spare, l.emitted.prog.shorten(pick), l.emitted.file, l.frame, tail, l.emitted.names, ends))):
+    FrameRetries(pick, next, Seq(a, b).emit_in(g, saves, slots, [], bound, spare, prog, file, frame, ps, names, ends),
+        Seq(a, b).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names, ends)) {
+    let then_b = λ (labels: List<Nat>) (l: FEmitted) =>
+        b.emit_in(g, saves, slots, labels, bound, spare, l.emitted.prog, l.emitted.file, l.frame, l.emitted.placement, l.emitted.names, ends);
+    retry_frames(pick, mid, next, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        a.emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names),
+        then_b([]), then_b(short), first, rest)
+}
+
 theorem retry_seq(pick: Nat → Bool, a, b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
     prog: Prog, file: File, frame: List<Option<Nat>>, ps, qs: List<Place>, names: Nat, mid, next: FEmitted → List<Place> → Type,
     first: FrameRetries(pick, mid, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
@@ -123,11 +163,7 @@ theorem retry_seq(pick: Nat → Bool, a, b: Body, g: CallGuards, saves, slots: N
         b.emit_by(g, saves, slots, short, bound, spare, l.emitted.prog.shorten(pick), l.emitted.file, l.frame, tail, l.emitted.names))):
     FrameRetries(pick, next, Seq(a, b).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
         Seq(a, b).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)) {
-    let then_b = λ (labels: List<Nat>) (l: FEmitted) =>
-        b.emit_by(g, saves, slots, labels, bound, spare, l.emitted.prog, l.emitted.file, l.frame, l.emitted.placement, l.emitted.names);
-    retry_frames(pick, mid, next, a.emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
-        a.emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names),
-        then_b([]), then_b(short), first, rest)
+    retry_seq_in(pick, a, b, g, saves, slots, short, bound, spare, prog, file, frame, ps, qs, names, None, mid, next, first, rest)
 }
 
 // A register-only entry has no incoming stack arguments or trailing

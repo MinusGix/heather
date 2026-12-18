@@ -1,0 +1,155 @@
+// Retrying a run of moves can change the program prefix and the placement
+// suffix. It consumes the same moves and preserves both file and frame.
+import bytes_level_frame;
+import bytes_level_plan_boundary;
+import function_ir_lower;
+import function_ir_lower_reads;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import x86_64_stack;
+import x86_64_stack_runs;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv fn Moved::retry_move(self m: Moved, pick: Nat → Bool, tail: List<Place>) → Moved {
+    Moved(m.prog.shorten(pick), m.file, m.frame, tail)
+}
+
+priv theorem retry_copy(pick: Nat → Bool, saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, code: Nat, ps, qs: List<Place>):
+    frame_reg_copy(saves, prog.shorten(pick), file, frame, code, qs) =
+        frame_reg_copy(saves, prog, file, frame, code, ps).map(λ m => m.retry_move(pick, qs)) {
+    match src: gpr_at(code.div(16)) {
+        None => refl,
+        Some(s) => match dst: gpr_at(code.mod(16)) {
+            None => refl,
+            Some(d) => match stored: file.at(s) {
+                None => refl,
+                Some(h) => match kind: h.kind {
+                    Word => match free: d.apart(body_kept(saves)) { True => refl, False => refl },
+                    _ => refl,
+                },
+            },
+        },
+    }
+}
+
+priv theorem retry_slot(pick: Nat → Bool, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    k: Nat, r: Gpr, load: Bool, ps, qs: List<Place>):
+    frame_step(saves, slots, prog.shorten(pick), file, frame, k, r, load, qs) =
+        frame_step(saves, slots, prog, file, frame, k, r, load, ps).map(λ m => m.retry_move(pick, qs)) {
+    match room: (k + 1).leb(slots) {
+        False => refl,
+        True => match cap: (k + 1).leb(far_slots()) {
+            False => refl,
+            True => match load {
+                False => match stored: file.at(r) {
+                    None => refl,
+                    Some(h) => match kind: h.kind {
+                        Word => {
+                            let same: (slot_spill(r, k).shorten(pick) = slot_spill(r, k)) =
+                                match (k + 1).leb(16) as λ b => slot_spill_by(b, r, k).shorten(pick) = slot_spill_by(b, r, k) {
+                                    True => refl, False => refl,
+                                };
+                            cong_fn(λ (i: Asm) => Some(Moved(At(prog.shorten(pick), 0, i), file, frame_set(frame, k, Some(h.id)), qs)), sym(same))
+                        },
+                        _ => refl,
+                    },
+                },
+                True => match stored: frame_at(frame, k) {
+                    None => refl,
+                    Some(id) => match free: r.apart(body_kept(saves)) {
+                        False => refl,
+                        True => {
+                            let same: (slot_reload(r, k).shorten(pick) = slot_reload(r, k)) =
+                                match (k + 1).leb(16) as λ b => slot_reload_by(b, r, k).shorten(pick) = slot_reload_by(b, r, k) {
+                                    True => refl, False => refl,
+                                };
+                            cong_fn(λ (i: Asm) => Some(Moved(At(prog.shorten(pick), 0, i), file.write(r, Some(Held(id, Word))), frame, qs)), sym(same))
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn MoveRetries(pick: Nat → Bool, mid: List<Place> → List<Place> → Type, a, b: Option<Moved>) → Type {
+    match a {
+        None => True,
+        Some(m) => Exists<List<Place>>(λ qs => (b = Some(Moved(m.prog.shorten(pick), m.file, m.frame, qs))) ∧ mid(m.placement, qs)),
+    }
+}
+
+// Both move forms use the same continuation, including when a move
+// fails and the first lowering has no result to preserve.
+priv theorem retry_move_step(pick: Nat → Bool, mid: List<Place> → List<Place> → Type,
+    saves, slots: Nat, ps, qs: List<Place>, a, b: Option<Moved>,
+    step: b = a.map(λ m => m.retry_move(pick, qs)),
+    rest: (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+        MoveRetries(pick, mid, frame_moves(saves, slots, prog, file, frame, ps),
+            frame_moves(saves, slots, prog.shorten(pick), file, frame, qs))):
+    MoveRetries(pick, mid,
+        a.and_then(λ m => frame_moves(saves, slots, m.prog, m.file, m.frame, ps)),
+        b.and_then(λ m => frame_moves(saves, slots, m.prog, m.file, m.frame, qs))) {
+    rewrite(step, match a {
+        None => trivial,
+        Some(m) => rest(m.prog, m.file, m.frame),
+    })
+}
+
+theorem retry_frame_moves(pick: Nat → Bool, mid: List<Place> → List<Place> → Type,
+    saves, slots: Nat, prefix, ps, qs: List<Place>, a: StopsMoves(ps), b: StopsMoves(qs),
+    related: (rest: List<Place>) → mid(rest ++ ps, rest ++ qs)):
+    (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    MoveRetries(pick, mid, frame_moves(saves, slots, prog, file, frame, prefix ++ ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, prefix ++ qs)) {
+    match prefix {
+        Nil => λ prog file frame => {
+            let left = stop_moves(ps, saves, slots, prog, file, frame, a);
+            let right = stop_moves(qs, saves, slots, prog.shorten(pick), file, frame, b);
+            rewrite(left, Exists(qs, ⟨right, related([])⟩))
+        },
+        Cons(p, rest) => λ prog file frame => {
+            let xs = rest ++ ps;
+            let ys = rest ++ qs;
+            let tail = retry_frame_moves(pick, mid, saves, slots, rest, ps, qs, a, b, related);
+            match p {
+                Slot(k, r, load) => retry_move_step(pick, mid, saves, slots, xs, ys,
+                    frame_step(saves, slots, prog, file, frame, k, r, load, xs),
+                    frame_step(saves, slots, prog.shorten(pick), file, frame, k, r, load, ys),
+                    retry_slot(pick, saves, slots, prog, file, frame, k, r, load, xs, ys), tail),
+                CallSlots(code) => retry_move_step(pick, mid, saves, slots, xs, ys,
+                    frame_reg_copy(saves, prog, file, frame, code, xs),
+                    frame_reg_copy(saves, prog.shorten(pick), file, frame, code, ys),
+                    retry_copy(pick, saves, prog, file, frame, code, xs, ys), tail),
+                _ => Exists(Cons(p, ys), ⟨refl, related(Cons(p, rest))⟩),
+            }
+        },
+    }
+}
+
+theorem frame_moves_prefix(pick: Nat → Bool, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    prefix, ps, qs: List<Place>, m: Moved, a: StopsMoves(ps), b: StopsMoves(qs),
+    ok: frame_moves(saves, slots, prog, file, frame, prefix ++ ps) = Some(m)):
+    Exists<List<Place>>(λ rest => (m.placement = rest ++ ps) ∧
+        (frame_moves(saves, slots, prog.shorten(pick), file, frame, prefix ++ qs) =
+            Some(Moved(m.prog.shorten(pick), m.file, m.frame, rest ++ qs)))) {
+    let mid: List<Place> → List<Place> → Type = λ xs ys => Exists<List<Place>>(λ rest => (xs = rest ++ ps) ∧ (ys = rest ++ qs));
+    let kept = retry_frame_moves(pick, mid, saves, slots, prefix, ps, qs, a, b,
+        λ rest => Exists(rest, ⟨refl, refl⟩), prog, file, frame);
+    let later = frame_moves(saves, slots, prog.shorten(pick), file, frame, prefix ++ qs);
+    let ⟨ys, result, rest, first, second⟩ = j(ok, λ x _ => MoveRetries(pick, mid, x, later), kept);
+    Exists(rest, ⟨first, trans(result, cong_fn(λ (tail: List<Place>) => Some(m.retry_move(pick, tail)), second))⟩)
+}
+
+theorem shorten_frame_moves(pick: Nat → Bool, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps: List<Place>, m: Moved, ok: frame_moves(saves, slots, prog, file, frame, ps) = Some(m)):
+    frame_moves(saves, slots, prog.shorten(pick), file, frame, ps) = Some(Moved(m.prog.shorten(pick), m.file, m.frame, m.placement)) {
+    let same = ps.append_nil();
+    let ⟨rest, tail, done⟩ = frame_moves_prefix(pick, saves, slots, prog, file, frame, ps, [], [], m, trivial, trivial, rewrite(same, ok));
+    rewrite(sym(same), tail, done)
+}
