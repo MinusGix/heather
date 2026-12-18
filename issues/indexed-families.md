@@ -5,7 +5,7 @@ labels: [frontend,elaboration,inductives,design]
 area: language
 milestone: [math-metatheory]
 created: 2026-07-26
-updated: 2026-09-30
+updated: 2026-12-18
 ---
 
 `inductive Vec<A> : Nat -> Ty { Nil : Vec<A>(0), Cons(n: Nat, x: A, xs: Vec<A>(n)) : Vec<A>(Succ(n)) }`
@@ -212,3 +212,4 @@ two rounds of postulated-interface tests before the decision).
 - 2026-08-10: Route 1's level-heterogeneous class defect closed — [[route1-class-level-join]] now builds every class at the family join and pins the asymmetric level fixture.
 - 2026-09-30: Route 4, extended with an output-index function, is proposed to replace route 2b: [[iwf-former]] (`docs/kernel/iwf-former-design.md`). 2b's `transp` turned out to cost UIP for `Id`, plus an open normalization question ([[sprop-strip-normalization-open]]).
 - 2026-11-05: gardener: cites a file it shares with [[conv-query-identity-env-per-gamma]] (`crates/kernel/src/conv.rs`); [[conversion-typed-eliminator-congruence]] (`crates/kernel/src/conv.rs`); [[elab-emits-normal-form-of-matched-type-argument]] (`crates/elab/src/forded.rs`); [[interval-paths-for-funext]] (`docs/kernel/sprop-design.md`); [[iwf-inversion-recursive-index]] (`docs/kernel/iwf-former-design.md`).
+- 2026-12-18: A use for multi-index: the labelled transition systems of the x86-64 model being copied ([[rattle-x86-model-adoption]]) define `Steps : State → List Label → State → Prop` as a family indexed by all three. Written with one index telescope `(s: S) → (ls: List<L>) → (u: S) → Type` the declaration is refused ("an index telescope ends in bare `Type`…"); the copy states it as a recursive function on the list instead, and `Reachable` (one index) as a family.
