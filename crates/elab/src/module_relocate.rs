@@ -200,6 +200,24 @@ impl Mover<'_> {
         }
     }
 
+    fn move_proof(&mut self, p: usize, proof: &Rc<SealedProof>, dependency: bool)
+        -> Result<Rc<SealedProof>, RelocationRefusal>
+    {
+        if let Some(moved) = crate::module_image::ImageProof::relocate_constants(proof, |a| self.abs(a)) {
+            return moved.map_err(|_| NO_COUNTERPART);
+        }
+        let term = if dependency {
+            self.dependency_tm_rc(p, proof.term())?
+        } else {
+            self.tm_rc(p, proof.term())?
+        };
+        Ok(if Rc::ptr_eq(&term, proof.term()) {
+            Rc::clone(proof)
+        } else {
+            Rc::new(SealedProof::new(term))
+        })
+    }
+
     fn binding(&mut self, p: usize, b: &GlobalBinding) -> Result<GlobalBinding, RelocationRefusal> {
         let p2 = self.scope(p)?;
         let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
@@ -364,15 +382,7 @@ impl ModuleDelta {
             } else {
                 proofs
                     .iter()
-                    .map(|(i, proof)| {
-                        let moved_tm = m.tm_rc(old_base + i, proof.term())?;
-                        let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                            Rc::clone(proof)
-                        } else {
-                            Rc::new(SealedProof::new(moved_tm))
-                        };
-                        Ok((*i, moved_proof))
-                    })
+                    .map(|(i, proof)| Ok((*i, m.move_proof(old_base + i, proof, false)?)))
                     .collect()
             }
         };
@@ -386,13 +396,7 @@ impl ModuleDelta {
             .iter()
             .map(|(a, proof)| {
                 let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
-                let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
-                let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                    Rc::clone(proof)
-                } else {
-                    Rc::new(SealedProof::new(moved_tm))
-                };
-                Ok((target_a, moved_proof))
+                Ok((target_a, m.move_proof(*a, proof, true)?))
             })
             .collect::<Result<Vec<_>, RelocationRefusal>>()?;
         let items = self
@@ -816,46 +820,15 @@ pub(crate) fn relocate_decl_record_parts(
         .enumerate()
         .map(|(i, b)| m.binding(old_base + i, b))
         .collect::<Result<Vec<_>, _>>()?;
-    let sealed = record
-        .sealed
-        .iter()
-        .map(|(i, proof)| {
-            let moved = m.tm_rc(old_base + *i, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved))
-            };
-            Ok((*i, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
-    let export_proofs = record
-        .export_proofs
-        .iter()
-        .map(|(i, proof)| {
-            let moved = m.tm_rc(old_base + *i, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved))
-            };
-            Ok((*i, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
-    let opened_deps = record
-        .opened_deps
-        .iter()
-        .map(|(a, proof)| {
-            let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
-            let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved_tm))
-            };
-            Ok((target_a, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let mut own = |(i, proof): &(usize, Rc<SealedProof>)| {
+        Ok((*i, m.move_proof(old_base + *i, proof, false)?))
+    };
+    let sealed = record.sealed.iter().map(&mut own).collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let export_proofs = record.export_proofs.iter().map(own).collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let opened_deps = record.opened_deps.iter().map(|(a, proof)| {
+        let target = m.abs(*a).ok_or(NO_COUNTERPART)?;
+        Ok((target, m.move_proof(*a, proof, true)?))
+    }).collect::<Result<Vec<_>, RelocationRefusal>>()?;
     let events = record
         .events
         .iter()

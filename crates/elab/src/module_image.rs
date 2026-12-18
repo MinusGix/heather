@@ -431,6 +431,10 @@ struct Reader<'a> {
     limits: ModuleImageLimits,
     nodes_left: u64,
     depth: u32,
+    // Scratch for get_sealed. Only the structural validator records
+    // offsets, so the index can never come from untrusted wire data.
+    proof_start: usize,
+    proof_constants: Option<Vec<u32>>,
     /// Added to every span read: a replayed declaration slice is decoded
     /// at the position its text now has in the edited source
     /// (`docs/infrastructure/declaration-slice-replay-design.md` §4). Zero for an image.
@@ -457,6 +461,8 @@ impl<'a> Reader<'a> {
             nodes_left: limits.max_nodes,
             depth: 0,
             span_offset: 0,
+            proof_start: 0,
+            proof_constants: None,
             terms: Vec::new(),
             types: Vec::new(),
             #[cfg(debug_assertions)]
@@ -3690,10 +3696,23 @@ fn skip_numeral(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
     Ok(())
 }
 
+// The wire spelling of each global is a fixed-width word. Collect
+// its offset once during validation. A de Bruijn index may depend on
+// binders inside the proof, so leave such proofs to the scoped mover.
+fn skip_global(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
+    let offset = u32::try_from(r.at - r.proof_start);
+    let var = GlobalVar::from_key(r.u32()?);
+    match (&mut r.proof_constants, offset) {
+        (Some(slots), Ok(at)) if var.is_const() => slots.push(at),
+        _ => r.proof_constants = None,
+    }
+    Ok(())
+}
+
 fn skip_base(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
     match r.byte()? {
         tag::BASE_NIL => Ok(()),
-        tag::BASE_VAR => { r.take(4)?; Ok(()) }
+        tag::BASE_VAR => skip_global(r),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "context base", tag }),
     }
 }
@@ -3711,7 +3730,7 @@ fn skip_ctx(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), 
 fn skip_subst(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
     match r.byte()? {
         tag::TAIL_EMPTY => {}
-        tag::TAIL_WK => { r.take(8)?; }
+        tag::TAIL_WK => { r.take(4)?; skip_global(r)?; }
         tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "substitution tail", tag }),
     }
     let len = r.len()?;
@@ -3757,7 +3776,7 @@ fn skip_type(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(),
         8 | 18 => { skip_level(r)?; skip_type(r, terms, types) }
         14 | 16 => { skip_level(r)?; skip_type(r, terms, types)?; skip_term(r, terms, types) }
         15 => skip_term(r, terms, types),
-        17 => { r.take(4)?; skip_subst(r, terms, types) }
+        17 => { skip_global(r)?; skip_subst(r, terms, types) }
         19 => {
             skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?;
             skip_type(r, terms, types)
@@ -3850,7 +3869,7 @@ fn skip_term(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(),
             for _ in 0..len { skip_level(r)?; }
             Ok(())
         }
-        42 => { r.take(4)?; skip_subst(r, terms, types) }
+        42 => { skip_global(r)?; skip_subst(r, terms, types) }
         44 => { skip_term(r, terms, types)?; skip_ctx(r, terms, types) }
         45 => { skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?; skip_term(r, terms, types) }
         46 => { skip_term(r, terms, types)?; skip_type(r, terms, types) }
@@ -3933,8 +3952,13 @@ fn get_sealed(r: &mut Reader<'_>) -> Result<(usize, Rc<SealedProof>), ModuleImag
     let at = r.usize()?;
     let (start, budget) = (r.at, r.nodes_left);
     let (mut terms, mut types) = (0u32, 0u32);
+    r.proof_start = start;
+    r.proof_constants = Some(Vec::new());
     skip_term(r, &mut terms, &mut types)?;
-    let image = ImageProof { bytes: r.bytes[start..r.at].into(), nodes: budget - r.nodes_left, limits: r.limits };
+    let image = ImageProof {
+        bytes: r.bytes[start..r.at].into(), nodes: budget - r.nodes_left, limits: r.limits,
+        constants: r.proof_constants.take().map(Vec::into_boxed_slice),
+    };
     Ok((at, Rc::new(SealedProof::lazy(image))))
 }
 
@@ -3942,6 +3966,7 @@ fn get_sealed(r: &mut Reader<'_>) -> Result<(usize, Rc<SealedProof>), ModuleImag
 /// its term exactly as [`put_term`] wrote them, which decoded once already
 /// when the image was read.
 pub(crate) struct ImageProof {
+    constants: Option<Box<[u32]>>,
     bytes: Box<[u8]>,
     /// The reader's node charge for the term, so re-writing the bytes keeps
     /// the writer's count the one a reader of the new image pays.
@@ -3950,6 +3975,36 @@ pub(crate) struct ImageProof {
 }
 
 impl ImageProof {
+    /// Rewrite only the constant words in a validated proof. No other
+    /// bytes change, so sharing indices, depths and node charges survive.
+    /// None selects scoped relocation. A missing counterpart is an error,
+    /// including when no client will ever open the proof.
+    pub(crate) fn relocate_constants(
+        proof: &Rc<SealedProof>, mut map: impl FnMut(usize) -> Option<usize>,
+    ) -> Option<Result<Rc<SealedProof>, ()>> {
+        let image = Self::of(proof)?;
+        let offsets = image.constants.as_ref()?;
+        let mut changed = None;
+        for &at in offsets.iter() {
+            let at = at as usize;
+            let key = u32::from_le_bytes(image.bytes[at..at + 4].try_into().unwrap());
+            let from = GlobalVar::from_key(key).as_const().expect("constant recorded by skip_global");
+            let Some(to) = map(from as usize).filter(|&p| p < 1 << 31) else {
+                return Some(Err(()));
+            };
+            if to != from as usize {
+                let bytes = changed.get_or_insert_with(|| image.bytes.clone());
+                bytes[at..at + 4].copy_from_slice(&GlobalVar::constant(to as u32).key().to_le_bytes());
+            }
+        }
+        Some(Ok(match changed {
+            None => Rc::clone(proof),
+            Some(bytes) => Rc::new(SealedProof::lazy(Self {
+                bytes, constants: image.constants.clone(), nodes: image.nodes, limits: image.limits,
+            })),
+        }))
+    }
+
     pub(crate) fn of(proof: &SealedProof) -> Option<&ImageProof> {
         proof.source()?.as_any().downcast_ref()
     }
@@ -4388,6 +4443,54 @@ pub mod stack_checks {
 mod tests {
     use super::*;
     use crate::Elaborator;
+
+    #[test]
+    fn sealed_constant_relocation_preserves_sharing_and_laziness() {
+        fn image(term: Term) -> Rc<SealedProof> {
+            let mut w = Writer::default();
+            put_sealed(&mut w, &(0, Rc::new(SealedProof::new(Rc::new(term)))));
+            let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+            let (_, proof) = get_sealed(&mut r).unwrap();
+            r.finish().unwrap();
+            proof
+        }
+        // Exercise all four global reference sites, including one in a
+        // shared subtree and a substitution length that must stay fixed.
+        let example = |g: GlobalVar| {
+            let arg = Rc::new(Term::BoxTy(Rc::new(Type::GlobalTy {
+                var: GlobalVar::constant(2),
+                subst: Box::new(LocalSubst { tail: SubstTail::Empty, terms: vec![] }),
+            })));
+            Term::CtxApp {
+                ctx: LocalCtx::ctx_var(GlobalVar::constant(1)),
+                fun: Rc::new(Term::GlobalTm {
+                    var: g,
+                    subst: LocalSubst {
+                        tail: SubstTail::Wk { len: 7, ctx_var: GlobalVar::constant(3) },
+                        terms: vec![arg.clone(), arg],
+                    },
+                }),
+            }
+        };
+        let original = example(GlobalVar::constant(0));
+        let proof = image(original.clone());
+        let same = ImageProof::relocate_constants(&proof, Some).unwrap().unwrap();
+        assert!(Rc::ptr_eq(&proof, &same));
+        for omitted in 0..4 {
+            assert!(ImageProof::relocate_constants(&proof, |a| (a != omitted).then_some(a)).unwrap().is_err());
+        }
+        let moved = ImageProof::relocate_constants(&proof, |a| Some(a + 5)).unwrap().unwrap();
+        let back = ImageProof::relocate_constants(&moved, |a| a.checked_sub(5)).unwrap().unwrap();
+        assert!(same_proof(&back, &proof));
+        assert!(proof.loaded().is_none() && moved.loaded().is_none() && back.loaded().is_none());
+        let expected = original.reindex_global(&mut |r| {
+            use heather_kernel::term::GlobalRef;
+            match r { GlobalRef::Const(a) => Some(GlobalRef::Const(a + 5)), _ => None }
+        }).unwrap();
+        assert_eq!(moved.term().as_ref(), &expected);
+        let scoped = image(example(GlobalVar::index(0)));
+        assert!(ImageProof::relocate_constants(&scoped, Some).is_none());
+    }
 
     #[test]
     fn declaration_import_uses_round_trip_and_replay_with_fresh_deduplication() {
