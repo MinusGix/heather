@@ -932,9 +932,51 @@ impl Resolution<'_> {
                         .carrier_of_ty(cx, &arg_ty, span)
                         .and_then(|c| clean_leaf(&c.key))
                 });
-            self.demand_with_ambient(|d, active, tac| {
+            if self.demand_with_ambient(|d, active, tac| {
                 d.check_instances(active, &ind.name, carrier_leaf.as_deref(), tac)
-            });
+            }) {
+                return;
+            }
+            // A carrier that is a defined proposition is also answered by an
+            // instance declared at what it unfolds to: `Decide<n < m>` by
+            // `Decide<Nat::Le(n, m)>`'s, which a candidate's conclusion meets
+            // by unfolding `Nat::Lt`. The index keys an instance by the
+            // carrier it is declared at, so that one was never asked for, and
+            // the search answered by whether some earlier goal had happened
+            // to load it (issues/instance-demand-misses-unfolded-carrier.md).
+            // Asked only here, after the search failed with nothing to wait
+            // for at the carrier as written.
+            let Type::El { tm, .. } = spelled else {
+                return;
+            };
+            let mut carrier = None;
+            let mut head = tm.as_ref();
+            while let Some((fun, arg)) = crate::spelling::app_of(head) {
+                carrier = Some(&**arg);
+                head = fun;
+            }
+            let Some(carrier) = carrier else {
+                return;
+            };
+            let mut asked = carrier_leaf;
+            for reduct in self.goal_oracle().unfold(&cx.gamma, carrier, Unfold::InstanceCarrier) {
+                let Some(leaf) = crate::traits::Classes(self)
+                    .carrier_key_of_code(&reduct)
+                    .as_deref()
+                    .and_then(clean_leaf)
+                else {
+                    continue;
+                };
+                if asked.as_deref() == Some(leaf.as_str()) {
+                    continue;
+                }
+                if self.demand_with_ambient(|d, active, tac| {
+                    d.check_instances(active, &ind.name, Some(&leaf), tac)
+                }) {
+                    return;
+                }
+                asked = Some(leaf);
+            }
         };
         // Candidates in a *stated* order — sorted by canonical name, never
         // declaration order and never `HashMap` order (design §3.1) — with

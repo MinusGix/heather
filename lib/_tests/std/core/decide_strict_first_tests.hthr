@@ -1,0 +1,27 @@
+// A strict comparison is the first decision this module asks for, and it
+// has to stay first: the file is the test.
+//
+// `Decide<n < m>` has no instance of its own. `Nat::Lt(n, m)` is
+// `Nat::Le(n + 1, m)` and the search meets `Decide<Nat::Le(n, m)>`'s
+// instance by unfolding. When imports are replayed from the cache their
+// instances are loaded as they are asked for, by the carrier each is
+// declared at, so that instance was asked for only by a goal written with
+// `<=`; a module whose first decision was `<` was refused under `--cache`
+// and accepted without it
+// (issues/instance-demand-misses-unfolded-carrier.md).
+
+import bool;
+import nat;
+import int;
+
+fn below(a, b: Nat) → Bool { a < b }
+
+theorem below_bit(a, b: Nat): below(a, b) = (a + 1).leb(b) { refl }
+theorem below_yes(): below(3, 5) = True { refl }
+theorem below_no(): below(5, 5) = False { refl }
+
+// The same at `Int`, where `Lt` is `Le` of the successor.
+fn under(a, b: Int) → Bool { a < b }
+
+theorem under_yes(): under(-3, 2) = True { refl }
+theorem under_no(): under(2, -3) = False { refl }

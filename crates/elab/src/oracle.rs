@@ -1008,6 +1008,11 @@ pub(crate) enum Unfold {
     /// One head step, which the relational walker re-enters after
     /// (relational_context/proof.rs).
     OneStep,
+    /// A class goal's carrier after its search failed, reaching the
+    /// definitions it is stated by, whose instances the demand index is
+    /// then asked for (`Resolve`'s `demand_instances_for_goal`): `n < m`
+    /// reaching `Nat::Le`.
+    InstanceCarrier,
     /// A literal's embedding reaching a global's call or a value
     /// (`Elaborator::reduced_embedding`).
     LiteralEmbedding,
@@ -1042,7 +1047,7 @@ impl Unfold {
         match self {
             Unfold::OneStep => 1,
             Unfold::RingWrapper => 4,
-            Unfold::Comparison | Unfold::IndexRead | Unfold::OpenArithmetic => 8,
+            Unfold::Comparison | Unfold::IndexRead | Unfold::OpenArithmetic | Unfold::InstanceCarrier => 8,
             Unfold::HoleComparison | Unfold::MatchedArm | Unfold::WordShape => 16,
             Unfold::InstanceBit | Unfold::LiteralEmbedding => 32,
             Unfold::Proposition | Unfold::RuleGoal | Unfold::StuckScrutinee | Unfold::NextHead | Unfold::RecursiveArm => 64,
