@@ -129,31 +129,49 @@ these examples nor the grep suite establishes general search performance.
 
 ## What to prove and optimize, in order
 
-1. **Stop on a checked dead state.** In the
-   [identifier](../../examples/owned-native/matchers.hthr) layout above,
-   rows are eight words wide. Offset 8 rejects and every transition goes
-   back to 8. Offset 24 is the extra fallback row. A test for the fallback
-   alone misses the reachable sink. Have the generator propose a row or
-   set of rows. Check that none accepts and every byte transition stays in
-   the set. By induction no remaining suffix can accept. A full matcher
-   returns zero there. A scanner returns its previous best, including a
-   possible empty match. A nonaccepting row with a path to acceptance
-   must continue. Preserve the existing length premise and the encoding
-   of zero for failure and `k + 1` for success.
+1. **Stop on a checked dead state.** Done
+   ([issue](../../issues/regex-matcher-dead-state-stop.md)). A *sink* is a
+   row that rejects and whose every column leads back to itself
+   (`Table::sink`). The generator finds the first one (`Table::find_sink`),
+   which in a checked table is the empty language's row. `name_run` and
+   `name_scan` then break on reaching its offset. The proof needs neither
+   the expression nor a closure argument over sets of rows. A sink leaves
+   the walk where it is (`Table::sink_step`, from `step_words` and the
+   row's own columns), so the stopped walk ends in the same state as the
+   whole walk (`List::for_in_stop`, for any `for` with `break`). The
+   scanner's answer also stays put at a sink that rejects
+   (`Regex::scan_stays`). `name::code` and `name::scan_code` keep their
+   statements, so every theorem stated from them is unchanged. The
+   identifier, hex and UTF-8 matchers certify with `EndToEnd` as before.
+   The generic `regex_run` and `regex_scan` still read the whole input,
+   because they have no stop offset. A generic stop would take one as a
+   parameter, with a sink premise in its theorem.
+2. **Measure the change before SIMD.** Measured. On an Intel Xeon
+   @ 2.30GHz VM, core 2, Ubuntu RE2 2023-03-01 and GCC `-O3 -march=native`,
+   three alternating runs of the same driver gave these medians. "Before"
+   is the same commit with `find_sink` answering `None`.
 
-   In [matcher.hthr](../../lib/std/text/regex/matcher.hthr) the generated
-   `name::code` currently closes by `refl`. Keep the existing walk as the
-   reference and prove the stopped walk returns the same answer. The
-   scanner's `lift_walk` compares *whole* states, but the byte counter
-   differs after an early exit. Prove equality of the returned `best`
-   field at `scan_code` instead. Reuse `Table::scan_words` and the existing
-   `scan_longest`, `scan_accepts` and `scan_maximal` statements.
-2. **Measure the change before SIMD.** Prove a bound on bytes visited for
-   this rule, at most nine on `prefix8` and one on `first_bad`. Test 64 B
-   through 1 MiB. Proposed gates on the same machine are a 1 MiB median
-   within 2× the 64 B median for each early stop, no more than 10% loss
-   on long positives across repeated runs, and all counts unchanged.
-   Investigate noisy runs before treating a miss as a regression.
+   | Embedded, median | Before | After | RE2 |
+   |---|---:|---:|---:|
+   | First byte invalid, 64 B | 109 ns | 1.7 ns | 41 ns |
+   | First byte invalid, 1 MiB | 2.25 ms | 1.7 ns | 40 ns |
+   | Prefix of 8 B, 64 B | 140 ns | 33 ns | 44 ns |
+   | Prefix of 8 B, 1 MiB | 2.44 ms | 34 ns | 44 ns |
+   | Identifier, 16 B | 28 ns | 27 ns | 54 ns |
+   | Identifier, 64 B | 109 ns | 123 ns | 122 ns |
+   | Identifier, 1 MiB | 2.24 ms | 2.36 ms | 1.37 ms |
+   | Last byte invalid, 16 B | 28 ns | 47 ns | 86 ns |
+
+   Both early-stop gates hold, and the time of an early stop no longer depends on the
+   input's length. Long positives lose 5%, within the 10% gate. The per-byte
+   compare costs most at short lengths: 13% at 64 B, and 20 ns when the stop
+   is taken on the last byte. The code grew from 2,714 to 2,728 bytes. The
+   emitted loop reads each inline table by jumping over it, narrows the
+   loaded byte twice and keeps a bounds guard that the class map's length
+   already settles. Those costs belong to the next step and to the code
+   generator, not to the stop. A bound on bytes visited is still to be
+   stated as a theorem. The stop's correctness theorem implies it for a
+   given table but does not count reads.
 3. **Improve the scalar representation.** The measured generic runner was
    128 bytes excluding tables. The 2,714-byte embedded identifier included
    a 2,048-byte class map and two copies of a 256-byte transition table.
