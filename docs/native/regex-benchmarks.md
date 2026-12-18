@@ -143,9 +143,22 @@ these examples nor the grep suite establishes general search performance.
    (`Regex::scan_stays`). `name::code` and `name::scan_code` keep their
    statements, so every theorem stated from them is unchanged. The
    identifier, hex and UTF-8 matchers certify with `EndToEnd` as before.
-   The generic `regex_run` and `regex_scan` still read the whole input,
-   because they have no stop offset. A generic stop would take one as a
-   parameter, with a sink premise in its theorem.
+   The generic routines take the stop offset as a parameter:
+   `regex_stop(classes, words, dead, s)` and
+   `regex_scan_stop(classes, words, dead, s)` answer what `regex_run` and
+   `regex_scan` do wherever a byte never leaves `dead` (and, for the scan,
+   its row rejects): `Regex::stop_run`, `Regex::scan_stop_scan`. Every
+   table has such an offset, `Table::stop_offset`: its first sink's, or
+   else the clamp row's one past the last row, which the layout makes a
+   sink too. So `Table::stop_words`, `Regex::native_stop_accepts`,
+   `Table::scan_stop_words`, `Regex::scan_stop_denotes` and
+   `Regex::scan_stop_bounds` need no premise about the table beyond the
+   ones `regex_run` and `regex_scan` already have (`Table::sink_stop_words`
+   and `Table::sink_scan_words` state them at any sink). A C caller passes
+   the offset that `heather eval --check` prints for
+   `name::table().stop_offset()`. `regex_run` and `regex_scan` stay as the
+   walks that read every byte, so their callers are unchanged. Both new
+   routines certify with `EndToEnd` and closed preconditions.
 2. **Measure the change before SIMD.** Measured. On an Intel Xeon
    @ 2.30GHz VM, core 2, Ubuntu RE2 2023-03-01 and GCC `-O3 -march=native`,
    three alternating runs of the same driver gave these medians. "Before"
@@ -169,9 +182,48 @@ these examples nor the grep suite establishes general search performance.
    emitted loop reads each inline table by jumping over it, narrows the
    loaded byte twice and keeps a bounds guard that the class map's length
    already settles. Those costs belong to the next step and to the code
-   generator, not to the stop. A bound on bytes visited is still to be
-   stated as a theorem. The stop's correctness theorem implies it for a
-   given table but does not count reads.
+   generator, not to the stop.
+
+   The generic routines, measured in one run of the script
+   ([raw CSV](../../perf/bench/regex/xeon-stop.csv)) on an Intel
+   Xeon @ 2.10GHz VM, core 2, Ubuntu RE2 2023-03-01, GCC `-O3 -march=native`. "Generic" is
+   `regex_run` and "stop" is `regex_stop`; for `prefix8` it is
+   `regex_scan_stop`, and the generic column is empty because
+   `regex_scan` is not in the driver.
+
+   | Generic, median | Generic | Stop | Embedded | RE2 |
+   |---|---:|---:|---:|---:|
+   | First byte invalid, 64 B | 94 ns | 2.5 ns | 1.9 ns | 48 ns |
+   | First byte invalid, 1 MiB | 1.96 ms | 2.5 ns | 1.9 ns | 48 ns |
+   | Prefix of 8 B, 64 B | — | 37 ns | 41 ns | 53 ns |
+   | Prefix of 8 B, 1 MiB | — | 37 ns | 40 ns | 51 ns |
+   | Identifier, 16 B | 19 ns | 31 ns | 35 ns | 64 ns |
+   | Identifier, 64 B | 93 ns | 104 ns | 137 ns | 145 ns |
+   | Identifier, 1 MiB | 1.95 ms | 2.00 ms | 2.64 ms | 1.63 ms |
+   | Restricted ref, 1 MiB | 1.53 ms | 1.57 ms | — | 1.28 ms |
+
+   Both early-stop gates hold for the generic routines too. Long
+   positives lose 2%. At 64 B the stop costs 12%, and at 16 B it costs
+   12 ns, more than one compare per byte would. The routine grew from
+   128 to 146 bytes of code; where the rest goes is for the code
+   generator's step 3.
+
+   **Bytes read.** `List::stop_count` counts the passes of a `for` with
+   `break` (`List::for_in` over `List::stop_step`), each reading one
+   element. The walk answers on that many elements what it answers on all
+   of them (`List::for_in_stop_take`), it is at most the length
+   (`List::stop_count_len`), and it is at most `k + 1` where the stop test
+   holds after the first `k + 1` elements (`List::stop_count_le`). For
+   `regex_stop` these are `Regex::stop_reads_take`, `Regex::stop_reads_len`
+   and `Regex::stop_reads_le`. `Table::stop_reads_le` and
+   `Table::sink_reads_le` state the bound by the table's own state after
+   the first `k + 1` bytes (`Table::after`). The scan makes the same passes
+   (`Regex::scan_stop_reads`, `Regex::scan_stop_take`). The probes at the
+   identifier's layout (lib/_tests/std/text/regex/regex_matcher_tests.hthr)
+   show `first_bad` reading exactly one byte and `prefix8` at most nine,
+   whatever follows. These count the Heather-level walk's passes, not
+   machine instructions. The generated `name_run` and `name_scan` run the
+   same `for_in` at their constants, so the counts are theirs too.
 3. **Improve the scalar representation.** The measured generic runner was
    128 bytes excluding tables. The 2,714-byte embedded identifier included
    a 2,048-byte class map and two copies of a 256-byte transition table.

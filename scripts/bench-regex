@@ -31,12 +31,13 @@ limits=(--cache --limits memory=16G,cpu=1500,core=0)
 
 matchers=examples/owned-native/matchers.hthr
 "$heather" native owned "${limits[@]}" --asm-dir "$out" "$matchers" ident_run ident_scan hex_run >&2
-"$heather" native owned "${limits[@]}" --asm-dir "$out" lib/std/text/regex/native.hthr regex_run >&2
+"$heather" native owned "${limits[@]}" --asm-dir "$out" lib/std/text/regex/native.hthr regex_run regex_stop >&2
+"$heather" native owned "${limits[@]}" --asm-dir "$out" lib/std/text/regex/matcher.hthr regex_scan_stop >&2
 "$heather" native owned "${limits[@]}" --asm-dir "$out" "$src/fast.hthr" fast_scan >&2
 for name in ident refname; do
     input=$matchers
     if [[ $name == refname ]]; then input=$src/routes.hthr; fi
-    for field in classes flat; do
+    for field in classes flat stop_offset; do
         "$heather" eval "${limits[@]}" "$input" "${name}::table().$field()" --check > "$out/${name}_$field.json"
     done
 done
@@ -47,7 +48,7 @@ ulimit -v 4194304
 python3 "$src/layout.py" "$out" > "$out/layout.h"
 for driver in bench grep; do
     "${CXX:-g++}" -std=c++17 -O3 -march=native -Wall -Wextra -I"$out" "${cflags[@]}" \
-        "$src/$driver.cpp" "$out"/{ident_run,ident_scan,regex_run,hex_run,fast_scan}.s \
+        "$src/$driver.cpp" "$out"/{ident_run,ident_scan,regex_run,regex_stop,regex_scan_stop,hex_run,fast_scan}.s \
         "${libs[@]}" -o "$out/$driver"
 done
 git describe --always --dirty > "$out/embedded.version"

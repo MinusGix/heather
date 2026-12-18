@@ -1,4 +1,4 @@
-"""Turn the four checked eval results into arrays for the local C++ driver."""
+"""Turn the checked eval results into arrays and stop offsets for the local C++ driver."""
 import json
 from pathlib import Path
 import sys
@@ -15,3 +15,7 @@ for name in ("ident", "refname"):
         if field == "classes" and len(words) != 256:
             raise ValueError(f"expected one entry per byte for {key}")
         print(f"constexpr uint64_t {key}[] = {{", ", ".join(map(str, words)), "};")
+    dead = json.loads((out / f"{name}_stop_offset.json").read_text())
+    if type(dead) is not int or not 0 <= dead < 2**64:
+        raise ValueError(f"expected a u64 stop offset for {name}")
+    print(f"constexpr uint64_t {name}_dead = {dead};")
