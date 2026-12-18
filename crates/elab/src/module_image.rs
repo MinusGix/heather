@@ -592,6 +592,29 @@ impl<'a> Reader<'a> {
         Ok(values)
     }
 
+    // Whole-group replay never uses the source index or the evidence
+    // needed to reuse a single item after an edit. Consume that metadata
+    // with exactly the same grammar, budgets and UTF-8 checks.
+    fn metadata_vec<T>(
+        &mut self, keep: bool, mut get: impl FnMut(&mut Self) -> Result<T, ModuleImageDecodeError>,
+    ) -> Result<Vec<T>, ModuleImageDecodeError> {
+        if keep { return self.vec(get); }
+        self.skip_vec(|r| get(r).map(drop))?;
+        Ok(Vec::new())
+    }
+
+    fn metadata_string(&mut self, keep: bool) -> Result<String, ModuleImageDecodeError> {
+        if keep { return self.string(); }
+        self.skip_string()?;
+        Ok(String::new())
+    }
+
+    fn metadata_bytes(&mut self, keep: bool) -> Result<Vec<u8>, ModuleImageDecodeError> {
+        let len = self.len()?;
+        let bytes = self.take(len)?;
+        Ok(if keep { bytes.to_vec() } else { Vec::new() })
+    }
+
     fn node<T>(
         &mut self,
         get: impl FnOnce(&mut Self) -> Result<T, ModuleImageDecodeError>,
@@ -3494,29 +3517,29 @@ fn put_import_use(w: &mut Writer, event: &UsageEvent) {
     }
 }
 
-fn get_import_use(r: &mut Reader<'_>) -> Result<UsageEvent, ModuleImageDecodeError> {
+fn get_import_use(r: &mut Reader<'_>, keep: bool) -> Result<UsageEvent, ModuleImageDecodeError> {
     Ok(match r.byte()? {
         0 => UsageEvent::Name {
-            origin: r.string()?, via: r.option(Reader::string)?,
-            name: r.string()?, written: r.string()?,
-            listed: r.option(|r| Ok((r.string()?, r.string()?)))?,
-            via_alias: r.option(Reader::string)?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, via: r.option(|r| r.metadata_string(keep))?,
+            name: r.metadata_string(keep)?, written: r.metadata_string(keep)?,
+            listed: r.option(|r| Ok((r.metadata_string(keep)?, r.metadata_string(keep)?)))?,
+            via_alias: r.option(|r| r.metadata_string(keep))?, in_tactic: r.bool()?,
         },
         1 => UsageEvent::Instance {
-            origin: r.string()?, global: r.string()?, class_key: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, class_key: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         2 => UsageEvent::Evidence {
-            origin: r.string()?, global: r.string()?, relation: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, relation: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         3 => UsageEvent::Designation {
-            origin: r.string()?, symbol: r.string()?, carrier: r.string()?,
-            op: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, symbol: r.metadata_string(keep)?, carrier: r.metadata_string(keep)?,
+            op: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         4 => UsageEvent::Registered {
-            origin: r.string()?, global: r.string()?, ty_key: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, ty_key: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         5 => UsageEvent::Feature {
-            origin: r.string()?, detail: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, detail: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "import use", tag }),
     })
@@ -3548,20 +3571,15 @@ fn put_generator_reads(w: &mut Writer, reads: &crate::generator_reads::Reads) {
     w.option(reads.machine.as_ref(), |w, names| w.vec(names, |w, name| w.string(name)));
 }
 
-fn get_generator_reads(r: &mut Reader<'_>) -> Result<crate::generator_reads::Reads, ModuleImageDecodeError> {
-    let names = r.vec(Reader::string)?;
-    let len = r.len()?;
-    let observations = r.take(len)?.to_vec();
-    let len = r.len()?;
-    let resolution = r.take(len)?.to_vec();
-    let types = r.vec(|r| {
-        let tag = r.u32()?;
-        let len = r.len()?;
-        Ok((tag, r.take(len)?.to_vec()))
-    })?;
-    let registries = r.vec(|r| Ok((r.string()?, r.vec(Reader::string)?)))?;
-    let machine = r.option(|r| r.vec(Reader::string))?;
-    Ok(crate::generator_reads::Reads { names, observations, resolution, types, registries, machine })
+fn get_generator_reads(r: &mut Reader<'_>, keep: bool) -> Result<crate::generator_reads::Reads, ModuleImageDecodeError> {
+    let names = |r: &mut Reader<'_>| r.metadata_vec(keep, |r| r.metadata_string(keep));
+    let observations_of = names(r)?;
+    let observations = r.metadata_bytes(keep)?;
+    let resolution = r.metadata_bytes(keep)?;
+    let types = r.metadata_vec(keep, |r| Ok((r.u32()?, r.metadata_bytes(keep)?)))?;
+    let registries = r.metadata_vec(keep, |r| Ok((r.metadata_string(keep)?, names(r)?)))?;
+    let machine = r.option(names)?;
+    Ok(crate::generator_reads::Reads { names: observations_of, observations, resolution, types, registries, machine })
 }
 
 /// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
@@ -3601,19 +3619,51 @@ pub fn decode_decl_records(
     bytes: &[u8],
     limits: ModuleImageLimits,
 ) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    decode_records(bytes, limits, true)
+}
+
+/// Only usable for whole-group replay. In particular the omitted source
+/// slices and generator evidence cannot enter an incremental lookup or
+/// get saved back to disk as if they were complete.
+pub struct ReplayRecords(Vec<crate::DeclRecord>);
+
+impl ReplayRecords {
+    pub fn decode(bytes: &[u8], limits: ModuleImageLimits) -> Result<Self, ModuleImageDecodeError> {
+        decode_records(bytes, limits, false).map(Self)
+    }
+
+    pub fn positions(&self) -> impl ExactSizeIterator<Item = &[usize]> {
+        self.0.iter().map(|r| r.dep_positions.as_slice())
+    }
+
+    pub fn base(&self) -> usize {
+        self.0.first().map_or(0, |r| r.base_psi_len)
+    }
+
+    pub fn replay(
+        &self, elab: &mut crate::Elaborator, scopes: &[Scope], aliases: &[(String, String, String)],
+        dep_map: impl FnMut(usize, usize, &crate::Elaborator) -> Option<usize>,
+    ) -> Result<(), crate::ModuleReplayError> {
+        elab.replay_scc_records(scopes, &self.0, aliases, dep_map).map(drop)
+    }
+}
+
+fn decode_records(
+    bytes: &[u8], limits: ModuleImageLimits, keep_metadata: bool,
+) -> Result<Vec<crate::DeclRecord>, ModuleImageDecodeError> {
     let stack = (limits.max_depth as usize)
         .saturating_mul(DECODE_FRAME_BYTES)
         .saturating_add(DECODE_BASE_BYTES);
+    let decode = || decode_decl_records_here(bytes, limits, keep_metadata);
     if stack <= DEFAULT_DECODE_STACK && HAS_DECODE_STACK.with(|c| c.get()) {
-        return decode_decl_records_here(bytes, limits);
+        return decode();
     }
-    decode_on_own_stack(&limits, || decode_decl_records_here(bytes, limits))
+    decode_on_own_stack(&limits, decode)
 }
 
 fn decode_decl_records_here(
-    bytes: &[u8],
-    limits: ModuleImageLimits,
-) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    bytes: &[u8], limits: ModuleImageLimits, keep_metadata: bool,
+) -> Result<Vec<crate::DeclRecord>, ModuleImageDecodeError> {
     let mut r = Reader::new(bytes, limits)?;
     let magic = r.take(DECL_RECORDS_MAGIC.len())?;
     let has_reads = magic == DECL_RECORDS_MAGIC;
@@ -3622,8 +3672,8 @@ fn decode_decl_records_here(
     }
     let records = r.vec(|r| {
         let module = r.string()?;
-        let item_name = r.string()?;
-        let source = r.string()?;
+        let item_name = r.metadata_string(keep_metadata)?;
+        let source = r.metadata_string(keep_metadata)?;
         let span_start = r.usize()?;
         let base_psi_len = r.usize()?;
         let dep_positions = r.vec(Reader::usize)?;
@@ -3632,15 +3682,14 @@ fn decode_decl_records_here(
         let export_proofs = r.vec(get_sealed)?;
         let export_proofs_captured = r.bool()?;
         let opened_deps = r.vec(get_sealed)?;
-        let glued_deps = r.vec(Reader::usize)?;
+        let glued_deps = r.metadata_vec(keep_metadata, Reader::usize)?;
         let events = r.vec(get_event)?;
-        let imports = r.vec(get_import_use)?.into();
-        let fp_len = r.len()?;
-        let static_fingerprint = r.take(fp_len)?.to_vec();
+        let imports = r.metadata_vec(keep_metadata, |r| get_import_use(r, keep_metadata))?.into();
+        let static_fingerprint = r.metadata_bytes(keep_metadata)?;
         // A legacy record has no evidence, distinct from a tracked generator
         // that read nothing.
         let generator_reads = if has_reads {
-            r.option(get_generator_reads)?.map(std::sync::Arc::new)
+            r.option(|r| get_generator_reads(r, keep_metadata))?.filter(|_| keep_metadata).map(std::sync::Arc::new)
         } else {
             None
         };
@@ -4612,7 +4661,7 @@ mod tests {
         let mut w = Writer::default();
         w.vec(&original, put_import_use);
         let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
-        let decoded = r.vec(get_import_use).unwrap();
+        let decoded = r.vec(|r| get_import_use(r, true)).unwrap();
         r.finish().unwrap();
         assert_eq!(decoded, original);
         usage.replay(&decoded);
@@ -4620,7 +4669,7 @@ mod tests {
         assert_eq!(usage.drain().collect::<Vec<_>>(), original);
 
         let mut r = Reader::new(&[255], ModuleImageLimits::default()).unwrap();
-        assert!(matches!(get_import_use(&mut r), Err(ModuleImageDecodeError::InvalidTag { .. })));
+        assert!(matches!(get_import_use(&mut r, true), Err(ModuleImageDecodeError::InvalidTag { .. })));
     }
 
     #[test]
@@ -4648,12 +4697,25 @@ mod tests {
         let decoded = decode_decl_records(&bytes, limits).unwrap();
         assert!(decoded[0].generator_reads.is_some() && decoded[1].generator_reads.is_none());
         assert_eq!(encode_decl_records(&decoded), bytes);
+        let replay = ReplayRecords::decode(&bytes, limits).unwrap();
+        for (record, full) in replay.0.iter().zip(&decoded) {
+            assert!(record.source.is_empty() && record.item_name.is_empty());
+            assert!(record.static_fingerprint.is_empty() && record.generator_reads.is_none());
+            assert_eq!(record.dep_positions, full.dep_positions);
+            assert_eq!(record.extension.len(), full.extension.len());
+        }
         assert!(decode_decl_records(&bytes[..bytes.len() - 1], limits).is_err());
+        assert!(ReplayRecords::decode(&bytes[..bytes.len() - 1], limits).is_err());
+        // Even discarded strings must be legal UTF-8.
+        let mut corrupt = bytes.clone();
+        let at = corrupt.windows(6).position(|s| s == b"target").unwrap();
+        corrupt[at] = 0xff;
+        assert!(matches!(ReplayRecords::decode(&corrupt, limits), Err(ModuleImageDecodeError::InvalidUtf8)));
 
         let mut w = Writer::default();
         put_generator_reads(&mut w, records[0].generator_reads.as_deref().unwrap());
         let mut r = Reader::new(&w.bytes, ModuleImageLimits { max_sequence: 2, ..limits }).unwrap();
-        assert!(matches!(get_generator_reads(&mut r), Err(ModuleImageDecodeError::SequenceTooLong)));
+        assert!(matches!(get_generator_reads(&mut r, true), Err(ModuleImageDecodeError::SequenceTooLong)));
     }
 
     #[test]

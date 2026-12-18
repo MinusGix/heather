@@ -89,6 +89,10 @@ fn reusable_dependencies(stored: &[DepSlot], incoming: &[DepSlot]) -> bool {
 /// `issues/interface-body-early-cutoff.md`).
 #[derive(Default)]
 pub struct PsiHashIndex {
+    // The inverse maps cover 0..indexed. Beyond it, either Merkle walk
+    // and either replay identity may be demanded independently.
+    lazy: bool,
+    indexed: usize,
     slots: Vec<PrefixSlot>,
     memo: DigestMemo,
     // Keep the kernel Merkle slots untouched: materializing a prefix in
@@ -107,7 +111,7 @@ pub struct PsiHashIndex {
     by_key_and_opaque_hash: BTreeMap<(String, Hash), usize>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ReplayIdentity {
     full: Option<Hash>,
     opaque: Option<Hash>,
@@ -119,10 +123,20 @@ impl PsiHashIndex {
         Self::default()
     }
 
+    /// For ordered native replay. Build the inverse maps only on a
+    /// displacement or an explicit sync (such as a world digest).
+    pub fn new_lazy() -> Self {
+        Self { lazy: true, ..Self::default() }
+    }
+
     // The binding identities are immutable at the checkpoint. Pointer
     // memos are scratch space private to the current traversal.
-    fn snapshot(&self) -> Self {
+    /// Retain with the corresponding checked semantic image only. Resume
+    /// over a fork of that same image, never an unrelated Ψ of equal size.
+    pub fn snapshot(&self) -> Self {
         Self {
+            lazy: self.lazy,
+            indexed: self.indexed,
             slots: self.slots.clone(),
             replay_hashes: self.replay_hashes.clone(),
             by_hash: self.by_hash.clone(),
@@ -134,20 +148,99 @@ impl PsiHashIndex {
         }
     }
 
-    /// Incrementally materialize full and interface-opaque Merkle hashes for
-    /// any bindings added to `elab.psi()` since the last sync, and index them
-    /// for relocation lookup.
-    pub fn sync(&mut self, elab: &Elaborator) {
+    fn grow(&mut self, elab: &Elaborator) {
         let len = elab.psi().bindings.len();
         if self.slots.len() > len {
-            // Ψ was rolled back; reset to stay consistent.
-            *self = Self::default();
+            // Discard all tentative hashes after rollback.
+            *self = Self { lazy: self.lazy, ..Self::default() };
         }
         let start = self.slots.len();
-        if start == len {
-            return;
-        }
+        if start == len { return; }
         self.slots.resize(len, PrefixSlot::Uncomputed);
+        self.replay_hashes.resize_with(len, ReplayIdentity::default);
+        // Both walks agree before the first withheld interface.
+        if self.opaque_slots.is_empty() {
+            let Some(split) = (start..len).find(|&at| elab.interface_module_at(at).is_some()) else {
+                return;
+            };
+            self.opaque_slots.extend_from_slice(&self.slots[..split]);
+        }
+        self.opaque_slots.resize(len, PrefixSlot::Uncomputed);
+    }
+
+    fn call_hash(elab: &Elaborator, key: &str) -> impl Fn(Hash) -> Hash {
+        let mut prefix = Sha256::new();
+        prefix.update(b"heather/decl-call/1\0");
+        prefix.update(&elab.decl_call_signature(key));
+        move |hash| {
+            let mut h = prefix.clone();
+            h.update(&hash);
+            h.finish()
+        }
+    }
+
+    // The caller has already grown the sparse vectors to the live Ψ.
+    fn demand_hash(&mut self, elab: &Elaborator, pos: usize, observe_body: bool) -> Option<Hash> {
+        let id = self.replay_hashes.get_mut(pos)?;
+        let opaque = !observe_body && !self.opaque_slots.is_empty();
+        let cached = if opaque { id.opaque } else { id.full };
+        if let Some(hash) = cached { return Some(hash); }
+        let raw = if opaque {
+            if self.opaque_slots[pos] == PrefixSlot::Uncomputed {
+                materialize_opaque_slots(elab.psi(), &mut self.opaque_slots, vec![pos], &mut self.opaque_memo,
+                    &|at| elab.is_assumption_at(at), &|at| elab.interface_module_at(at).is_some());
+            }
+            self.opaque_slots[pos].to_option()
+        } else {
+            if self.slots[pos] == PrefixSlot::Uncomputed {
+                materialize_slots(elab.psi(), &mut self.slots, vec![pos], &mut self.memo,
+                    &|at| elab.is_assumption_at(at));
+            }
+            self.slots[pos].to_option()
+        };
+        let raw = raw?;
+        let key = elab.global_key_at(pos);
+        let hash = match key {
+            Some(key) => Self::call_hash(elab, key)(raw),
+            None => raw,
+        };
+        id.anonymous = key.is_none();
+        if opaque { id.opaque = Some(hash); } else { id.full = Some(hash); }
+        if self.opaque_slots.is_empty() { id.opaque = Some(hash); }
+        Some(hash)
+    }
+
+    fn matches_at(&mut self, elab: &Elaborator, slot: &DepSlot, pos: usize) -> bool {
+        self.grow(elab);
+        pos < self.slots.len() && elab.global_key_at(pos) == slot.global_key.as_deref()
+            && self.demand_hash(elab, pos, slot.observe_body) == Some(slot.hash)
+    }
+
+    fn capture(&mut self, elab: &Elaborator, records: &[DeclRecord]) -> Option<Vec<Vec<DepSlot>>> {
+        if !self.lazy {
+            self.sync(elab);
+            return compute_dep_slots(records, elab, self);
+        }
+        self.grow(elab);
+        records.iter().map(|rec| {
+            collect_dep_slots(rec, elab, |pos, body| self.demand_hash(elab, pos, body))
+        }).collect()
+    }
+
+    fn resolve(&mut self, elab: &Elaborator, slot: &DepSlot, preferred: usize) -> Option<usize> {
+        if self.lazy && self.matches_at(elab, slot, preferred) {
+            return Some(preferred);
+        }
+        self.sync(elab);
+        self.find_at(slot, preferred)
+    }
+
+    /// Complete any sparse walks and index the entire prefix for relocation.
+    pub fn sync(&mut self, elab: &Elaborator) {
+        self.grow(elab);
+        let start = self.indexed;
+        let len = self.slots.len();
+        if start == len { return; }
         materialize_slots(
             elab.psi(),
             &mut self.slots,
@@ -155,23 +248,11 @@ impl PsiHashIndex {
             &mut self.memo,
             &|at| elab.is_assumption_at(at),
         );
-        // Until the first withheld interface both walks have identical
-        // domains and inputs. Split there, including when it appears in
-        // a later sync, since all subsequent hashes can depend on it.
-        let split = if self.opaque_slots.is_empty() {
-            (start..len).find(|&at| elab.interface_module_at(at).is_some()).unwrap_or(len)
-        } else {
-            start
-        };
-        if split < len {
-            if self.opaque_slots.is_empty() {
-                self.opaque_slots.extend_from_slice(&self.slots[..split]);
-            }
-            self.opaque_slots.resize(len, PrefixSlot::Uncomputed);
+        if !self.opaque_slots.is_empty() {
             materialize_opaque_slots(
                 elab.psi(),
                 &mut self.opaque_slots,
-                (split..len).collect(),
+                (start..len).collect(),
                 &mut self.opaque_memo,
                 &|at| elab.is_assumption_at(at),
                 &|at| elab.interface_module_at(at).is_some(),
@@ -180,18 +261,12 @@ impl PsiHashIndex {
         for pos in start..len {
             let key = elab.global_key_at(pos);
             let mut full = self.slots[pos].to_option();
-            let mut opaque = if pos < split { full } else { self.opaque_slots[pos].to_option() };
+            let mut opaque = if self.opaque_slots.is_empty() { full } else { self.opaque_slots[pos].to_option() };
             if let Some(k) = key {
-                let mut prefix = Sha256::new();
-                prefix.update(b"heather/decl-call/1\0");
-                prefix.update(&elab.decl_call_signature(k));
-                let with_signature = |hash: Hash| {
-                    let mut h = prefix.clone();
-                    h.update(&hash);
-                    h.finish()
-                };
-                full = full.map(with_signature);
-                opaque = if pos < split { full } else { opaque.map(with_signature) };
+                let with_signature = Self::call_hash(elab, k);
+                let same = full == opaque;
+                full = full.map(&with_signature);
+                opaque = if same { full } else { opaque.map(with_signature) };
                 if let Some(h) = full {
                     self.by_key_and_hash.entry((k.to_string(), h)).or_insert(pos);
                 }
@@ -206,8 +281,9 @@ impl PsiHashIndex {
                     self.by_opaque_hash.entry(h).or_insert(pos);
                 }
             }
-            self.replay_hashes.push(ReplayIdentity { full, opaque, anonymous: key.is_none() });
+            self.replay_hashes[pos] = ReplayIdentity { full, opaque, anonymous: key.is_none() };
         }
+        self.indexed = len;
     }
 
     /// Full replay identity of Ψ binding at `pos`, if materialized and non-poisoned.
@@ -320,16 +396,29 @@ impl SccCacheKey {
         review_lints: bool,
         meaning_check: bool,
     ) -> Self {
+        Self::compute_hashed(
+            modules.iter().map(|&(name, src, lint)| (name, sha256(src.as_bytes()), lint)),
+            upstream_world_digest, review_lints, meaning_check,
+        )
+    }
+
+    /// Same key when the loader already hashed the exact source bytes.
+    pub fn compute_hashed<'a>(
+        modules: impl ExactSizeIterator<Item = (&'a str, Hash, LintProfile)>,
+        upstream_world_digest: &Hash,
+        review_lints: bool,
+        meaning_check: bool,
+    ) -> Self {
         let mut h = Sha256::new();
         h.update(DOMAIN_EXACT_KEY);
         h.update(&image_format());
         h.update(upstream_world_digest);
         h.update(&[u8::from(review_lints), u8::from(meaning_check)]);
         h.update(&(modules.len() as u64).to_le_bytes());
-        for &(name, src, profile) in modules {
+        for (name, digest, profile) in modules {
             h.update(&(name.len() as u64).to_le_bytes());
             h.update(name.as_bytes());
-            h.update(&sha256(src.as_bytes()));
+            h.update(&digest);
             h.update(&[lint_profile_tag(profile)]);
         }
         Self(h.finish())
@@ -493,6 +582,46 @@ impl DeclRecordCache {
         Some(bundle)
     }
 
+    /// Replay a native whole-group candidate. The outer option reports
+    /// success, the inner one is absent on older snapshots. Keep the
+    /// dictionary shared and leave incremental metadata unmaterialized.
+    pub fn try_replay_exact(
+        &self, key: SccCacheKey, freshness: ImageFreshness, elab: &mut Elaborator,
+        psi_index: &mut PsiHashIndex,
+    ) -> Option<Option<Hash>> {
+        let load = stats::guard(Timer::DeclLoad);
+        let bytes = read_bounded(&self.exact_path(key), self.limits.max_bytes)?;
+        if bytes.starts_with(exact_edit::MAGIC) {
+            // Sparse edit reconstruction needs all of its source metadata.
+            let bundle = exact_edit::decode(self, &bytes)?;
+            if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
+                return None;
+            }
+            drop(load);
+            replay_exact_scc(elab, &bundle, psi_index).ok()?;
+            return Some(bundle.environment);
+        }
+        let (header, mut r) = decode_header(&bytes, self.limits)?;
+        if freshness == ImageFreshness::Exact && header.semantics != SemanticsIdentity::current() {
+            return None;
+        }
+        let records = heather_elab::ReplayRecords::decode(r.bytes()?, self.limits).ok()?;
+        let len = records.positions().len();
+        let rows = read_slot_rows(&mut r, self.limits, records.positions())?;
+        // Native replay doesn't emit import diagnostics. Still decode each
+        // list with the same bounds before publishing a single binding.
+        if r.size()? != len { return None; }
+        for _ in 0..len { read_warning_list(&mut r, self.limits)?; }
+        if !r.0.is_empty() { return None; }
+        count_bundle(len);
+        drop(load);
+        let map = replay_mapping(psi_index, records.base(), elab.psi().bindings.len(),
+            |i, j| rows.get(i, j));
+        records.replay(elab, &header.scopes, &header.reexport_aliases, map)
+            .inspect_err(|_| psi_index.sync(elab)).ok()?;
+        Some(header.environment)
+    }
+
     /// Load the latest bundle saved for `scc_id` (for incremental per-declaration
     /// replay when one file in the SCC was edited).
     pub fn load_latest(
@@ -533,8 +662,7 @@ impl DeclRecordCache {
         native: Option<(Hash, Option<SccCacheKey>)>,
     ) -> std::io::Result<()> {
         let _store = stats::guard(Timer::DeclStore);
-        psi_index.sync(elab);
-        let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
+        let Some(dep_slots) = psi_index.capture(elab, &outcome.records) else {
             // Unhashable/poisoned dep: skip persisting this bundle cleanly.
             return Ok(());
         };
@@ -781,47 +909,10 @@ pub fn replay_exact_scc(
 ) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
     let old_base = bundle.records.first().map_or(0, |r| r.base_psi_len);
     let new_base = elab.psi().bindings.len();
-    let mut record = None;
-    let mut next = 0;
-    let mut anchor = (0, 0);
+    let map = replay_mapping(psi_index, old_base, new_base,
+        |i, j| bundle.dep_slots.get(i)?.get(j));
     let replay = elab.replay_scc_records(
-        &bundle.scopes,
-        &bundle.records,
-        &bundle.reexport_aliases,
-        |rec_idx, old_abs, live_elab| {
-            let _validate = stats::guard(Timer::DeclValidate);
-            psi_index.sync(live_elab);
-            // The decoder checks that slots follow dep_positions exactly.
-            if record != Some(rec_idx) {
-                record = Some(rec_idx);
-                next = 0;
-                anchor = (0, 0);
-            }
-            let slot = bundle.dep_slots.get(rec_idx)?.get(next)?;
-            next += 1;
-            if slot.old_abs != old_abs {
-                return None;
-            }
-            if slot.global_key.is_some() {
-                let pos = psi_index.find_counterpart(slot)?;
-                anchor = (old_abs, pos);
-                return Some(pos);
-            }
-            // Identical anonymous bindings can occur repeatedly in an
-            // opened proof. An unrelated support edit may have shifted
-            // both this SCC and its imports. Try the preceding named
-            // dependency's displacement, then the SCC's. These are only
-            // hints: find_at still verifies anonymity and the full identity.
-            let shifted = old_abs.checked_add(new_base)?.checked_sub(old_base);
-            if old_abs < old_base {
-                let preferred = old_abs.checked_sub(anchor.0)?.checked_add(anchor.1)?;
-                let found = psi_index.find_at(slot, preferred)?;
-                if found == preferred {
-                    return Some(found);
-                }
-            }
-            psi_index.find_at(slot, shifted.unwrap_or(old_abs))
-        },
+        &bundle.scopes, &bundle.records, &bundle.reexport_aliases, map,
     );
     let mut warnings = replay.inspect_err(|_| {
         // replay_scc_records rolls back the elaborator on failure. Discard
@@ -833,6 +924,48 @@ pub fn replay_exact_scc(
         module.extend_from_slice(imports);
     }
     Ok(warnings)
+}
+
+fn replay_mapping<'a>(
+    psi_index: &'a mut PsiHashIndex, old_base: usize, new_base: usize,
+    slot_at: impl Fn(usize, usize) -> Option<&'a DepSlot> + 'a,
+) -> impl FnMut(usize, usize, &Elaborator) -> Option<usize> + 'a {
+    let mut record = None;
+    let mut next = 0;
+    let mut anchor = (0, 0);
+    move |rec_idx, old_abs, live_elab| {
+        let _validate = stats::guard(Timer::DeclValidate);
+        // The decoder checks that slots follow dep_positions exactly.
+        if record != Some(rec_idx) {
+            record = Some(rec_idx);
+            next = 0;
+            anchor = (0, 0);
+        }
+        let slot = slot_at(rec_idx, next)?;
+        next += 1;
+        if slot.old_abs != old_abs {
+            return None;
+        }
+        if slot.global_key.is_some() {
+            let pos = psi_index.resolve(live_elab, slot, old_abs)?;
+            anchor = (old_abs, pos);
+            return Some(pos);
+        }
+        // Identical anonymous bindings can occur repeatedly in an
+        // opened proof. An unrelated support edit may have shifted
+        // both this SCC and its imports. Try the preceding named
+        // dependency's displacement, then the SCC's. These are only
+        // hints: find_at still verifies anonymity and the full identity.
+        let shifted = old_abs.checked_add(new_base)?.checked_sub(old_base);
+        if old_abs < old_base {
+            let preferred = old_abs.checked_sub(anchor.0)?.checked_add(anchor.1)?;
+            let found = psi_index.resolve(live_elab, slot, preferred)?;
+            if found == preferred {
+                return Some(found);
+            }
+        }
+        psi_index.resolve(live_elab, slot, shifted.unwrap_or(old_abs))
+    }
 }
 
 /// Incremental and lazy-umbrella per-declaration [`DeclReplayProvider`] backed
@@ -1281,11 +1414,13 @@ fn validate_record(
     if elab.item_static_fingerprint(&rec.module, &rec.source) != rec.static_fingerprint {
         return None;
     }
-    psi_index.sync(elab);
+    if deps.is_empty() {
+        if psi_index.lazy { psi_index.grow(elab); } else { psi_index.sync(elab); }
+    }
     let mut dep_map = BTreeMap::new();
     for slot in deps {
         let preferred = moved.and_then(|positions| positions.get(&slot.old_abs)).copied().unwrap_or(slot.old_abs);
-        dep_map.insert(slot.old_abs, psi_index.find_at(slot, preferred)?);
+        dep_map.insert(slot.old_abs, psi_index.resolve(elab, slot, preferred)?);
     }
     Some(dep_map)
 }
@@ -1295,15 +1430,21 @@ fn compute_dep_slots_one(
     elab: &Elaborator,
     psi_index: &PsiHashIndex,
 ) -> Option<Vec<DepSlot>> {
+    collect_dep_slots(rec, elab, |pos, body| {
+        if body { psi_index.hash_at(pos) } else { psi_index.opaque_hash_at(pos) }
+    })
+}
+
+fn collect_dep_slots(
+    rec: &DeclRecord,
+    elab: &Elaborator,
+    mut hash_at: impl FnMut(usize, bool) -> Option<Hash>,
+) -> Option<Vec<DepSlot>> {
     let mut slots = Vec::with_capacity(rec.dep_positions.len());
     for &old_abs in &rec.dep_positions {
         let same_module = elab.global_module_at(old_abs) == Some(rec.module.as_str());
         let observe_body = same_module || rec.glued_deps.binary_search(&old_abs).is_ok();
-        let hash = if observe_body {
-            psi_index.hash_at(old_abs)?
-        } else {
-            psi_index.opaque_hash_at(old_abs)?
-        };
+        let hash = hash_at(old_abs, observe_body)?;
         let global_key = elab.global_key_at(old_abs).map(str::to_string);
         slots.push(DepSlot { old_abs, global_key, owner_hint: None, hash, observe_body });
     }
@@ -1543,6 +1684,20 @@ impl<'a> Reader<'a> {
 }
 
 fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBundle> {
+    let (mut bundle, r) = decode_header(bytes, limits)?;
+    (bundle.records, bundle.dep_slots) = decode_record_block(r.0, limits)?;
+    count_bundle(bundle.records.len());
+    Some(bundle)
+}
+
+// Count each physical decode, including the superseded records read
+// from a full snapshot when reconstructing an edit.
+fn count_bundle(len: usize) {
+    stats::count(Counter::DeclBundlesDecoded);
+    stats::count_many(Counter::DeclRecordsDecoded, len as u64);
+}
+
+fn decode_header(bytes: &[u8], limits: ModuleImageLimits) -> Option<(LoadedSccBundle, Reader<'_>)> {
     if bytes.len() < MAGIC.len() + 32 + 32 || bytes.len() > limits.max_bytes {
         return None;
     }
@@ -1583,21 +1738,10 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
             import_warnings.push(imports);
         }
     }
-    let (records, dep_slots) = decode_record_block(r.0, limits)?;
-    // Count each physical decode, including the superseded records
-    // read from a full snapshot when reconstructing an edit.
-    stats::count(Counter::DeclBundlesDecoded);
-    stats::count_many(Counter::DeclRecordsDecoded, records.len() as u64);
-    Some(LoadedSccBundle {
-        semantics,
-        scopes,
-        reexport_aliases,
-        records,
-        dep_slots,
-        import_warnings,
-        environment,
-        proof_index,
-    })
+    Some((LoadedSccBundle {
+        semantics, scopes, reexport_aliases, records: Vec::new(), dep_slots: Vec::new(),
+        import_warnings, environment, proof_index,
+    }, r))
 }
 
 fn decode_record_block(
@@ -1607,51 +1751,81 @@ fn decode_record_block(
     let mut r = Reader(body);
     let records_bytes = r.bytes()?;
     let mut records = decode_decl_records(records_bytes, limits).ok()?;
-    let dict = if r.0.starts_with(SHARED_SLOTS) {
-        r.take(SHARED_SLOTS.len())?;
-        Some(read_dep_slots(&mut r, limits)?)
-    } else {
-        if r.size()? != records.len() {
-            return None;
-        }
-        None
-    };
-    let mut budget = limits.max_bytes;
-    let mut dep_slots = Vec::with_capacity(records.len());
-    for rec in &records {
-        let slots = match &dict {
-            Some(dict) => read_shared_slots(&mut r, dict, rec.dep_positions.len(), &mut budget)?,
-            None => read_dep_slots(&mut r, limits)?,
-        };
-        if !positions_match(rec, &slots) {
-            return None;
-        }
-        dep_slots.push(slots);
-    }
+    let rows = read_slot_rows(&mut r, limits, records.iter().map(|rec| rec.dep_positions.as_slice()))?;
     read_warnings(r, &mut records, limits)?;
+    let dep_slots = match rows {
+        SlotRows::Full(slots) => slots,
+        SlotRows::Shared(dict, indices) => indices.into_iter().map(|row| {
+            row.chunks_exact(4).map(|id| dict[slot_id(id)].clone()).collect()
+        }).collect(),
+    };
     Some((records, dep_slots))
+}
+
+// Keep the bounded, validated index slices borrowed for direct replay.
+// Only the incremental provider needs independently owned rows.
+enum SlotRows<'a> {
+    Full(Vec<Vec<DepSlot>>),
+    Shared(Vec<DepSlot>, Vec<&'a [u8]>),
+}
+
+fn slot_id(id: &[u8]) -> usize {
+    u32::from_le_bytes(id.try_into().expect("four-byte dependency index")) as usize
+}
+
+impl SlotRows<'_> {
+    fn get(&self, i: usize, j: usize) -> Option<&DepSlot> {
+        match self {
+            Self::Full(rows) => rows.get(i)?.get(j),
+            Self::Shared(dict, rows) => dict.get(slot_id(rows.get(i)?.chunks_exact(4).nth(j)?)),
+        }
+    }
+}
+
+fn read_slot_rows<'a, 'b>(
+    r: &mut Reader<'a>, limits: ModuleImageLimits,
+    positions: impl ExactSizeIterator<Item = &'b [usize]>,
+) -> Option<SlotRows<'a>> {
+    if r.0.starts_with(SHARED_SLOTS) {
+        r.take(SHARED_SLOTS.len())?;
+        let dict = read_dep_slots(r, limits)?;
+        let mut budget = limits.max_bytes;
+        let mut rows = Vec::with_capacity(positions.len());
+        for row in positions {
+            rows.push(read_shared_indices(r, &dict, row, &mut budget)?);
+        }
+        Some(SlotRows::Shared(dict, rows))
+    } else {
+        if r.size()? != positions.len() { return None; }
+        let mut rows = Vec::with_capacity(positions.len());
+        for row in positions {
+            let slots = read_dep_slots(r, limits)?;
+            if !row.iter().copied().eq(slots.iter().map(|s| s.old_abs)) { return None; }
+            rows.push(slots);
+        }
+        Some(SlotRows::Full(rows))
+    }
 }
 
 fn positions_match(record: &DeclRecord, slots: &[DepSlot]) -> bool {
     record.dep_positions.iter().copied().eq(slots.iter().map(|s| s.old_abs))
 }
 
-fn read_shared_slots(
-    r: &mut Reader<'_>, dict: &[DepSlot], count: usize, budget: &mut usize,
-) -> Option<Vec<DepSlot>> {
-    let indices = r.take(count.checked_mul(4)?)?;
-    let mut slots = Vec::with_capacity(count.min(1024));
-    for bytes in indices.chunks_exact(4) {
-        let slot = dict.get(u32::from_le_bytes(bytes.try_into().ok()?) as usize)?;
+fn read_shared_indices<'a>(
+    r: &mut Reader<'a>, dict: &[DepSlot], positions: &[usize], budget: &mut usize,
+) -> Option<&'a [u8]> {
+    let indices = r.take(positions.len().checked_mul(4)?)?;
+    for (bytes, &pos) in indices.chunks_exact(4).zip(positions) {
+        let slot = dict.get(slot_id(bytes))?;
+        if slot.old_abs != pos { return None; }
         // Charge expanded bytes before cloning. Otherwise a small block
         // can reference a single very large string millions of times.
         *budget = budget.checked_sub(MIN_SLOT_BYTES)?;
         if let Some(key) = slot.global_key.as_ref().or(slot.owner_hint.as_ref()) {
             *budget = budget.checked_sub(8 + key.len())?;
         }
-        slots.push(slot.clone());
     }
-    Some(slots)
+    Some(indices)
 }
 
 fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<DepSlot>> {
@@ -1761,8 +1935,8 @@ mod tests {
             hash: [0; 32], observe_body: true }];
         let mut budget = MIN_SLOT_BYTES + 8 + 4096;
         let mut r = Reader(&[0; 8]);
-        assert_eq!(read_shared_slots(&mut r, &dict, 1, &mut budget).unwrap(), dict);
-        assert!(read_shared_slots(&mut r, &dict, 1, &mut budget).is_none());
+        assert_eq!(read_shared_indices(&mut r, &dict, &[0], &mut budget).unwrap(), &[0; 4]);
+        assert!(read_shared_indices(&mut r, &dict, &[0], &mut budget).is_none());
     }
 
     #[test]
@@ -1824,6 +1998,71 @@ mod tests {
             &|at| elab.is_assumption_at(at), &|at| elab.interface_module_at(at).is_some());
         assert_eq!(resumed.opaque_slots, independent);
         assert_ne!(resumed.slots, independent);
+    }
+
+    #[test]
+    fn lazy_replay_checks_only_the_demanded_hash_and_falls_back_on_movement() {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let prelude = elab.semantic_image();
+        let src = "interface fn inc(n: Nat) -> Nat { Succ(n) }\nfn spare() -> Nat { 0 }";
+        elab.elab_modules_on_demand(&[("dep", src, LintProfile::Default)], &[0], None, false).unwrap();
+        let position = |name| (0..elab.psi().bindings.len())
+            .find(|&i| elab.global_key_at(i) == Some(name)).unwrap();
+        let pos = position("dep::inc");
+        let spare = position("dep::spare");
+        let mut eager = PsiHashIndex::new();
+        eager.sync(&elab);
+        let mut slot = DepSlot {
+            old_abs: pos, global_key: Some("dep::inc".into()), owner_hint: None,
+            hash: eager.opaque_hash_at(pos).unwrap(), observe_body: false,
+        };
+        let mut lazy = PsiHashIndex::new_lazy();
+        assert_eq!(lazy.resolve(&elab, &slot, pos), Some(pos));
+        assert_eq!(lazy.indexed, 0);
+        assert_eq!(lazy.slots[pos], PrefixSlot::Uncomputed);
+        assert_eq!(lazy.opaque_slots[spare], PrefixSlot::Uncomputed);
+        let mut resumed = lazy.snapshot();
+        slot.observe_body = true;
+        assert!(!resumed.matches_at(&elab, &slot, pos));
+        slot.hash = eager.hash_at(pos).unwrap();
+        assert_eq!(resumed.resolve(&elab, &slot, pos), Some(pos));
+        assert_eq!(resumed.indexed, 0);
+        assert_eq!(resumed.resolve(&elab, &slot, spare), Some(pos));
+        assert_eq!(resumed.indexed, elab.psi().bindings.len());
+        assert_eq!(resumed.world_digest(&elab), eager.world_digest(&elab));
+        slot.global_key = None;
+        assert_eq!(resumed.resolve(&elab, &slot, pos), None);
+        let restored = prelude.elaborator();
+        assert_eq!(lazy.world_digest(&restored), eager.world_digest(&restored));
+        assert!(lazy.lazy);
+    }
+
+    #[test]
+    fn lazy_capture_and_incremental_replay_keep_unreferenced_bindings_cold() {
+        let specs = [("dep", "fn one() -> Nat { 1 }\nfn used() -> Nat { one() }\nfn spare() -> Nat { 2 }", LintProfile::Default)];
+        let mut cold = Elaborator::with_prelude().unwrap();
+        let out = cold.elab_cyclic_modules_cached(&specs, None, true).unwrap();
+        let spare = (0..cold.psi().bindings.len()).find(|&i| cold.global_key_at(i) == Some("dep::spare")).unwrap();
+        let mut lazy = PsiHashIndex::new_lazy();
+        let slots = lazy.capture(&cold, &out.records).unwrap();
+        assert_eq!(slots, PsiHashIndex::new().capture(&cold, &out.records).unwrap());
+        assert!(slots.iter().flatten().any(|s| s.global_key.as_deref() == Some("dep::one")));
+        assert_eq!(lazy.indexed, 0);
+        assert_eq!(lazy.slots[spare], PrefixSlot::Uncomputed);
+        let limits = ModuleImageLimits::default();
+        let bytes = encode_bundle(
+            SemanticsIdentity::current(), &out.scopes, &out.reexport_aliases,
+            &out.warnings, &out.records, &slots, None, limits,
+        ).unwrap();
+        let bundle = decode_bundle(&bytes, limits).unwrap();
+        let mut warm = Elaborator::with_prelude().unwrap();
+        let mut index = PsiHashIndex::new_lazy();
+        let mut provider = IncrementalDeclProvider::new(&bundle, &mut index);
+        let replay = warm.elab_cyclic_modules_cached(&specs, Some(&mut provider), true).unwrap();
+        assert_eq!(replay.replayed_items, out.records.len());
+        assert_eq!(index.capture(&warm, &replay.records).unwrap(), slots);
+        assert_eq!(index.indexed, 0);
+        assert_eq!(index.slots[spare], PrefixSlot::Uncomputed);
     }
 
     #[test]
@@ -1951,6 +2190,25 @@ fn later<A>(x: A) -> A { x }
         let mut loaded = cache
             .load_exact(exact_key, ImageFreshness::Exact)
             .expect("exact hit");
+        // The native projection should accept the same world, even after
+        // rolling back a checksummed snapshot with a wrong late dependency.
+        let mut native = Elaborator::with_prelude().unwrap();
+        let mut native_index = PsiHashIndex::new();
+        let prefix = native.psi().bindings.len();
+        let mut bad = loaded.dep_slots.clone();
+        bad.iter_mut().flatten().next_back().unwrap().hash[0] ^= 0x80;
+        let bytes = encode_bundle(
+            SemanticsIdentity::current(), &outcome1.scopes, &outcome1.reexport_aliases,
+            &outcome1.warnings, &outcome1.records, &bad, None, cache.limits,
+        ).unwrap();
+        let corrupt = SccCacheKey([7; 32]);
+        write_atomic(&cache.exact_path(corrupt), &bytes).unwrap();
+        assert_eq!(cache.try_replay_exact(corrupt, ImageFreshness::Exact, &mut native, &mut native_index), None);
+        assert_eq!(native.psi().bindings.len(), prefix);
+        assert_eq!(native_index.slots.len(), prefix);
+        assert_eq!(cache.try_replay_exact(exact_key, ImageFreshness::Exact, &mut native, &mut native_index), Some(None));
+        assert_eq!(native_index.world_digest(&native), psi1.world_digest(&elab1));
+
         // A rejected late dependency must also roll back the hash index.
         // Retry with a longer, unrelated prefix and check a downstream use.
         let mut moved = Elaborator::with_prelude().unwrap();
