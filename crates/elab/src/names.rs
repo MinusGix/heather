@@ -1247,6 +1247,29 @@ impl Names {
             .find(|e| e.module == module).map(|e| e.origin.as_str()))
     }
 
+    /// Batch the import usage pass's `origin(module, name) == Some(owner)`
+    /// probes. Usually only the owner itself exposes the name, so even a
+    /// long import list needs one index walk and no allocation.
+    pub(crate) fn exposes_from<'a>(
+        &'a self,
+        name: &'a str,
+        owner: &'a str,
+    ) -> impl Fn(&str) -> bool + 'a {
+        let mut entries = self.entries(name);
+        let first = entries.next();
+        let rest: Vec<_> = entries.collect();
+        move |module| {
+            let matches = |e: &NameEntry| e.origin == owner && e.module == module;
+            if rest.is_empty() {
+                return first.is_some_and(matches);
+            }
+            // Entries run oldest first. Confirm candidates with the ordinary
+            // newest-layer lookup in case a later layer shadows a facade.
+            (first.is_some_and(matches) || rest.iter().any(|e| matches(e)))
+                && self.origin(module, name) == Some(owner)
+        }
+    }
+
     /// `(origin, visibility)` of `name` as declared in or reexported by `module`.
     pub(crate) fn visibility_in(&self, module: &str, name: &str) -> Option<(&str, Visibility)> {
         note(name);
@@ -2067,6 +2090,30 @@ mod layered_tests {
         assert_eq!(noted, ["", "Nat", "map", "zeta"]);
         note("unrecorded");
         assert_eq!(take_name_lookups(), None, "nothing records after the record is taken");
+    }
+
+    #[test]
+    fn batched_import_probes_agree_with_individual_origins_across_layers() {
+        let mut names = Names::new("a");
+        names.insert_current("unique", NameKind::Global, Visibility::Public);
+        names.insert_current("shared", NameKind::Global, Visibility::Public);
+        names.publish_reexport_alias("facade", "a", "shared");
+        names.enter_scope(Scope::new("b"));
+        names.insert_current("shared", NameKind::Global, Visibility::Public);
+        names.publish_reexport_alias("facade", "b", "shared");
+        names.publish_reexport_alias("other", "a", "shared");
+
+        for world in [&names, &names.semantic_snapshot()] {
+            for name in ["unique", "shared", "missing"] {
+                for owner in ["a", "b", "facade"] {
+                    let exposes = world.exposes_from(name, owner);
+                    for module in ["a", "b", "facade", "other", "unrelated"] {
+                        assert_eq!(exposes(module), world.origin(module, name) == Some(owner),
+                            "{module}::{name} from {owner}");
+                    }
+                }
+            }
+        }
     }
 
     fn scope(module: &str, imports: &[&str]) -> Scope {
