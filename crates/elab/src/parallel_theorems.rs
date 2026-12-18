@@ -286,17 +286,7 @@ pub(crate) fn is_leaf_theorem_item(item: &Item, idx: usize, plan: &ItemPlan) -> 
     {
         return false;
     }
-    // Declarations with 2+ op-indexed constraint parameters may synthesize a
-    // merged class in `merge_linked_constraints`; let those few run serially.
-    let constraint_params = decl
-        .params
-        .iter()
-        .filter(|p| p.solver.is_some() && p.name.starts_with("#constraint"))
-        .count();
-    if constraint_params >= 2 {
-        return false;
-    }
-    true
+    !Classes::may_merge_constraints(decl)
 }
 
 /// Fast syntactic pre-filter: returns `true` if `decl.body` names any symbol

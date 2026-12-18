@@ -1681,6 +1681,42 @@ fn check_base<A>(x: A, c: MCmp<A> := infer) -> Nat { c.is_base(x) }
 theorem zero_base(): check_base<MNat>(MZero) = 1 { refl }
 "#;
 
+    // The demand for later suspends use_both after its constraints have
+    // generated a shared dictionary. Leaking that anonymous binding leaves
+    // a hole in the captured records and defeats every subsequent replay.
+    #[test]
+    fn suspended_linked_constraints_replay_without_binding_gaps() {
+        let src = r#"
+class PlusL<A>(op: A -> A -> A) { left: A }
+class PlusR<A>(op: A -> A -> A) { right: A }
+fn use_both<A: PlusL(+) + PlusR(+)>(x: A) -> A { later<A>(x) }
+fn later<A>(x: A) -> A { x }
+"#;
+        let mut cold = Elaborator::with_prelude().unwrap();
+        let mut next = cold.psi().bindings.len();
+        let specs = [("consumer", src, LintProfile::Default)];
+        let outcome = cold.elab_cyclic_modules_cached(&specs, None, true).unwrap();
+        for rec in &outcome.records {
+            assert_eq!(rec.base_psi_len, next, "gap before {}", rec.item_name);
+            next += rec.extension.len();
+        }
+        assert_eq!(next, cold.psi().bindings.len());
+
+        let mut index = PsiHashIndex::new();
+        index.sync(&cold);
+        let slots = compute_dep_slots(&outcome.records, &cold, &index).unwrap();
+        let limits = ModuleImageLimits::default();
+        let bytes = encode_bundle(
+            SemanticsIdentity::current(), &outcome.scopes, &outcome.reexport_aliases,
+            &outcome.warnings, &outcome.records, &slots, None, limits,
+        ).unwrap();
+        let bundle = decode_bundle(&bytes, limits).unwrap();
+        let mut warm = Elaborator::with_prelude().unwrap();
+        let mut replayed = PsiHashIndex::new();
+        replay_exact_scc(&mut warm, &bundle, &mut replayed).expect("exact replay");
+        assert_eq!(index.world_digest(&cold), replayed.world_digest(&warm));
+    }
+
     #[test]
     fn cyclic_scc_persists_replays_exact_and_replays_incrementally_on_edit() {
         let nonce = std::time::SystemTime::now()

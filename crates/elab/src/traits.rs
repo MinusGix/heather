@@ -2436,6 +2436,13 @@ impl Elaborator {
 }
 
 impl Classes<'_> {
+    /// Conservatively recognize declarations that can publish a merged
+    /// dictionary before checking their own body. Demand rollback and
+    /// parallel leaf scheduling must agree about this side effect.
+    pub(crate) fn may_merge_constraints(decl: &Decl) -> bool {
+        decl.params.iter().filter(|p| p.solver.is_some() && p.name.starts_with("#constraint")).nth(1).is_some()
+    }
+
     /// The registry head key of a solver parameter's carrier at a call
     /// site, read off the parameter's **written** type — `Decide<P>` with
     /// `P` a type parameter the call has already solved, or `Decide<Le(n, m)>`

@@ -20,7 +20,7 @@ use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
 use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
 use crate::resolve::ResolutionMut;
-use crate::traits::ClassesMut;
+use crate::traits::{Classes, ClassesMut};
 
 /// Which items [`ModulePassMut::elab_cyclic_modules_pass`] drives as roots.
 #[derive(Clone, Copy)]
@@ -126,13 +126,14 @@ fn proof_schedule(
 /// Simple declarations check pending demands before committing anything.
 /// Compound items can publish helpers first. So can an ordinary proof that
 /// builds a function's equations and induction principle before its body
-/// suspends. Roll those bindings back with the attempt so the successful
-/// retry captures them in its own declaration record.
+/// suspends, or synthesizes a class for linked constraints. Roll these
+/// bindings back so the retry captures them in its own record.
 fn needs_demand_checkpoint(item: &Item, rep: usize, plan: &ItemPlan) -> bool {
     plan.in_group.contains_key(&rep) || !matches!(
         item,
         Item::Decl(d)
             if d.decreases.is_none() && d.partial.is_none() && !d.is_meta
+                && !Classes::may_merge_constraints(d)
                 && !crate::loops::has_loop(d) && !Declarations::may_demand_principles(d)
     )
 }
