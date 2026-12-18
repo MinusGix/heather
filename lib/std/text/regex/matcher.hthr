@@ -214,27 +214,50 @@ theorem Regex::utf8_iff(r: Regex, P: Type, w: List<Nat>, h: P ↔ r.utf8().Denot
 //     theorem name::scan_maximal(s, short, k, klen, den): a prefix of length
 //         k that spells such values is at most what name_scan(s) names
 //
-// `name_run(s) = regex_run(name::classes(), name::words(), s)` is `refl`;
-// `name_scan`'s loop state is a record of its own, so `name::scan_code`
-// carries the walk over through `name::lift` instead. The text's names
+// Where the table has a sink, the empty language's row, both routines stop
+// on reaching it, and `name::code` (`name_run(s) = regex_run(name::classes(),
+// name::words(), s)`) and `name::scan_code` say that the stopped walks answer
+// what the whole walks do (the section "Stopping at the sink" below).
+// Without one, `name::code` is `refl`. `name_scan`'s loop state is a record
+// of its own, so `name::scan_code` carries the walk over through
+// `name::lift`. The text's names
 // resolve where the `native_matcher def` is, so its module imports `owned`
 // (whose `owned fn` the text uses), `bitvec_bounds` (`U64_MOD`),
 // `regex_longest`, `regex_utf8` and `regex_matcher`.
 
 // The lists and `name_run`.
-fn native_matcher_run_text(name: String, T: Table) → String {
+// The two lists as constants, each with the theorem that it is the
+// table's layout.
+fn native_matcher_lists_text(name: String, T: Table) → String {
     let t = name ++ "::table()";
-    let run = name ++ "_run";
     let cs = name ++ "::classes()";
     let ws = name ++ "::words()";
+    "fn " ++ cs ++ " → List<u64> { [" ++ Regex::commas(T.classes(), nat_key) ++ "] }\n"
+        ++ "fn " ++ ws ++ " → List<u64> { [" ++ Regex::commas(T.flat(), nat_key) ++ "] }\n"
+        ++ "theorem " ++ name ++ "::classes_laid(): " ++ cs ++ " = Table::class_words(" ++ t ++ ") { refl }\n"
+        ++ "theorem " ++ name ++ "::words_laid(): " ++ ws ++ " = Table::words(" ++ t ++ ") { refl }\n"
+}
+
+// What `name_run` answers, from `name::code`.
+fn native_matcher_run_native_text(name: String) → String {
+    let t = name ++ "::table()";
+    let run = name ++ "_run";
     let cls = "Table::class_words(" ++ t ++ ")";
     let wds = "Table::words(" ++ t ++ ")";
     let lid = name ++ "::classes_laid(), " ++ name ++ "::words_laid()";
-    "fn " ++ cs ++ " → List<u64> { [" ++ Regex::commas(T.classes(), nat_key) ++ "] }\n"
-        ++ "fn " ++ ws ++ " → List<u64> { [" ++ Regex::commas(T.flat(), nat_key) ++ "] }\n"
-        ++ "theorem " ++ name ++ "::classes_laid(): " ++ cs ++ " = " ++ cls ++ " { refl }\n"
-        ++ "theorem " ++ name ++ "::words_laid(): " ++ ws ++ " = " ++ wds ++ " { refl }\n"
-        ++ "owned fn " ++ run ++ "(s: List<u8>) → u64 {\n"
+    "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Utf8Of(" ++ name ++ "::term, Regex::codes(s)) {\n"
+        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ lid ++ ", s))), λ x _ => x = 1 ↔ Regex::Utf8Of("
+        ++ name ++ "::term, Regex::codes(s)), Regex::utf8_iff(" ++ name ++ "::term, regex_run(" ++ cls ++ ", " ++ wds ++ ", s) = 1, Regex::codes(s), "
+        ++ name ++ "::native(s)))\n"
+        ++ "}\n"
+}
+
+// `name_run` with no stop: `regex_run` at the constants by `refl`.
+fn native_matcher_run_text(name: String, T: Table) → String {
+    let run = name ++ "_run";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    "owned fn " ++ run ++ "(s: List<u8>) → u64 {\n"
         ++ "    let mut o: u64 = 0;\n"
         ++ "    for b in s {\n"
         ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
@@ -243,11 +266,6 @@ fn native_matcher_run_text(name: String, T: Table) → String {
         ++ "    " ++ ws ++ ".nth(o.toNat()).unwrap_or(0)\n"
         ++ "}\n"
         ++ "theorem " ++ name ++ "::code(s: List<u8>): " ++ run ++ "(s) = regex_run(" ++ cs ++ ", " ++ ws ++ ", s) { refl }\n"
-        ++ "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Utf8Of(" ++ name ++ "::term, Regex::codes(s)) {\n"
-        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ lid ++ ", s))), λ x _ => x = 1 ↔ Regex::Utf8Of("
-        ++ name ++ "::term, Regex::codes(s)), Regex::utf8_iff(" ++ name ++ "::term, regex_run(" ++ cls ++ ", " ++ wds ++ ", s) = 1, Regex::codes(s), "
-        ++ name ++ "::native(s)))\n"
-        ++ "}\n"
 }
 
 // `name_scan`.
@@ -315,9 +333,121 @@ fn native_matcher_scan_thms(name: String) → String {
         ++ "}\n"
 }
 
+// ---------------------------------------------------------------------------
+// Stopping at the sink (issues/regex-matcher-dead-state-stop.md).
+//
+// When the table has a sink, a row that rejects and leads only to itself
+// (the empty language's row), both routines stop on reaching its offset
+// `D`: `name_run` then answers 0 and `name_scan` its answer so far. A sink
+// leaves the walk where it is (`Table::sink_step`), so the stopped walk
+// ends where the whole one does (`Regex::run_stops`, `List::for_in_stop`).
+// `name::code` and `name::scan_code` then still say that each routine is
+// `regex_run` or `regex_scan` at the constants, and everything stated from
+// those is unchanged.
+
+// At the sink, the scan's answer stays.
+theorem Regex::scan_stays(cs, ws: List<u64>, d: u64, stay: (b: u8) → regex_run::step(cs, ws, d, b) = d, rej: ws.nth(d.toNat()).unwrap_or(0) = 0,
+    x: regex_scan::State, b: u8, at: (x.o == d) = True): regex_scan::step(cs, ws, x, b).best = x.best
+{
+    let e: (regex_run::step(cs, ws, x.o, b) = d) = trans(Regex::stop_stays(cs, ws, d, stay, x.o, b, at), (BitVec::eq_bit_true_iff(64, x.o, d)).mp(at));
+    let w: (ws.nth(regex_run::step(cs, ws, x.o, b).toNat()).unwrap_or(0) = 0) = rewrite(e, rej);
+    trans(regex_scan::step_best(cs, ws, x, b), rewrite(w, regex_scan::pick_rej(x.n, x.best)))
+}
+
+// The sink's facts at the constants: its offset, that it is one, that a
+// byte leaves the walk there, and that it rejects.
+fn native_matcher_sink_text(name: String, T: Table, q: Nat) → String {
+    let t = name ++ "::table()";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    let d = nat_key(q * T.width());
+    "theorem " ++ name ++ "::dead(): (" ++ d ++ ": u64) = Table::sink_word(" ++ t ++ ", " ++ nat_key(q) ++ ") { refl }\n"
+        ++ "theorem " ++ name ++ "::sink(): Table::sink(" ++ t ++ ", " ++ nat_key(q) ++ ") = True { refl }\n"
+        ++ "theorem " ++ name ++ "::stay(b: u8): regex_run::step(" ++ cs ++ ", " ++ ws ++ ", " ++ d ++ ", b) = " ++ d ++ " {\n"
+        ++ "    Table::sink_stay_at(" ++ t ++ ", " ++ name ++ "::fits(), " ++ nat_key(q) ++ ", " ++ name ++ "::sink(), " ++ cs ++ ", " ++ ws ++ ", " ++ d ++ ", "
+        ++ name ++ "::classes_laid(), " ++ name ++ "::words_laid(), " ++ name ++ "::dead(), b)\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::rejects(): " ++ ws ++ ".nth((" ++ d ++ ": u64).toNat()).unwrap_or(0) = 0 { refl }\n"
+}
+
+// `name_run`, stopping at the sink.
+fn native_matcher_run_stop_text(name: String, T: Table, q: Nat) → String {
+    let run = name ++ "_run";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    let d = nat_key(q * T.width());
+    "owned fn " ++ run ++ "(s: List<u8>) → u64 {\n"
+        ++ "    let mut o: u64 = 0;\n"
+        ++ "    for b in s {\n"
+        ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
+        ++ "        o := " ++ ws ++ ".nth((o + c).toNat()).unwrap_or(0);\n"
+        ++ "        if o == " ++ d ++ " { break; }\n"
+        ++ "    }\n"
+        ++ "    " ++ ws ++ ".nth(o.toNat()).unwrap_or(0)\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::code(s: List<u8>): " ++ run ++ "(s) = regex_run(" ++ cs ++ ", " ++ ws ++ ", s) {\n"
+        ++ "    cong_fn(λ (o: u64) => " ++ ws ++ ".nth(o.toNat()).unwrap_or(0), Regex::run_stops(" ++ cs ++ ", " ++ ws ++ ", " ++ d ++ ", "
+        ++ name ++ "::stay, s, 0))\n"
+        ++ "}\n"
+}
+
+// `name_scan`, stopping at the sink, and its walk carried over to
+// `regex_scan`'s: `name::pass` is a pass of its loop with the stop taken
+// out, and `name::stops` is the test the loop stops on.
+fn native_matcher_scan_stop_text(name: String, T: Table, q: Nat) → String {
+    let scan = name ++ "_scan";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    let d = nat_key(q * T.width());
+    let st = scan ++ "::State";
+    let step = "λ z c => regex_scan::step(" ++ cs ++ ", " ++ ws ++ ", z, c)";
+    let x0 = st ++ "(0, 0, " ++ ws ++ ".nth(0).unwrap_or(0))";
+    "owned fn " ++ scan ++ "(s: List<u8>) → u64 {\n"
+        ++ "    let mut o: u64 = 0;\n"
+        ++ "    let mut n: u64 = 0;\n"
+        ++ "    let mut best: u64 = " ++ ws ++ ".nth(0).unwrap_or(0);\n"
+        ++ "    for b in s {\n"
+        ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
+        ++ "        o := " ++ ws ++ ".nth((o + c).toNat()).unwrap_or(0);\n"
+        ++ "        n := n + 1;\n"
+        ++ "        if " ++ ws ++ ".nth(o.toNat()).unwrap_or(0) == 1 { best := n + 1; }\n"
+        ++ "        if o == " ++ d ++ " { break; }\n"
+        ++ "    }\n"
+        ++ "    best\n"
+        ++ "}\n"
+        ++ "fn " ++ name ++ "::pass(x: " ++ st ++ ", b: u8) → " ++ st ++ " {\n"
+        ++ "    let o = " ++ ws ++ ".nth((x.o + " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0)).toNat()).unwrap_or(0);\n"
+        ++ "    let n = x.n + 1;\n"
+        ++ "    " ++ st ++ "(o, n, if " ++ ws ++ ".nth(o.toNat()).unwrap_or(0) == 1 { n + 1 } else { x.best })\n"
+        ++ "}\n"
+        ++ "fn " ++ name ++ "::stops(x: " ++ st ++ ") → Bool { x.o == " ++ d ++ " }\n"
+        ++ "fn " ++ name ++ "::lift(x: " ++ st ++ ") → regex_scan::State { regex_scan::State(x.o, x.n, x.best) }\n"
+        ++ "theorem " ++ name ++ "::lift_step(x: " ++ st ++ ", b: u8): regex_scan::step(" ++ cs ++ ", " ++ ws ++ ", " ++ name ++ "::lift(x), b) = "
+        ++ name ++ "::lift(" ++ name ++ "::pass(x, b)) { refl }\n"
+        ++ "theorem " ++ name ++ "::lift_walk(s: List<u8>): (x: " ++ st ++ ") → s.foldl(" ++ step ++ ", " ++ name ++ "::lift(x)) = "
+        ++ name ++ "::lift(s.foldl(λ z c => " ++ name ++ "::pass(z, c), x)) {\n"
+        ++ "    match s {\n"
+        ++ "        Nil => λ x => refl,\n"
+        ++ "        Cons(b, t) => λ x => trans(cong_fn(λ (y: regex_scan::State) => t.foldl(" ++ step ++ ", y), " ++ name ++ "::lift_step(x, b)), "
+        ++ name ++ "::lift_walk(t, " ++ name ++ "::pass(x, b))),\n"
+        ++ "    }\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::scan_code(s: List<u8>): " ++ scan ++ "(s) = regex_scan(" ++ cs ++ ", " ++ ws ++ ", s) {\n"
+        ++ "    trans(List::for_in_stop<u8, " ++ st ++ ", " ++ st ++ ", u64>(s, " ++ name ++ "::pass, " ++ name ++ "::stops, λ (y: " ++ st ++ ") => y.best,\n"
+        ++ "            λ x b at => Regex::stop_keeps(" ++ cs ++ ", " ++ ws ++ ", " ++ d ++ ", " ++ name ++ "::stay, x.o, b, at),\n"
+        ++ "            λ x b at => Regex::scan_stays(" ++ cs ++ ", " ++ ws ++ ", " ++ d ++ ", " ++ name ++ "::stay, " ++ name ++ "::rejects(), "
+        ++ name ++ "::lift(x), b, at), " ++ x0 ++ ", " ++ x0 ++ "),\n"
+        ++ "        sym(cong_fn(λ (y: regex_scan::State) => y.best, " ++ name ++ "::lift_walk(s, " ++ x0 ++ "))))\n"
+        ++ "}\n"
+}
+
 fn native_matcher_text(name: String, T: Table) → String {
-    native_matcher_run_text(name, T) ++ native_matcher_scan_text(name) ++ native_matcher_lift_text(name)
-        ++ native_matcher_scan_thms(name)
+    match T.find_sink() {
+        None => native_matcher_lists_text(name, T) ++ native_matcher_run_text(name, T) ++ native_matcher_run_native_text(name)
+            ++ native_matcher_scan_text(name) ++ native_matcher_lift_text(name) ++ native_matcher_scan_thms(name),
+        Some(q) => native_matcher_lists_text(name, T) ++ native_matcher_sink_text(name, T, q) ++ native_matcher_run_stop_text(name, T, q)
+            ++ native_matcher_run_native_text(name) ++ native_matcher_scan_stop_text(name, T, q) ++ native_matcher_scan_thms(name),
+    }
 }
 
 fn native_matcher_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {

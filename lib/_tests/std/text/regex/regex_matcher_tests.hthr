@@ -39,6 +39,18 @@ theorem hexm_scan_none(): hexm_scan([0x21, 0x61]) = 0 { refl }
 theorem hexm_scan_empty(): hexm_scan([]) = 0 { refl }
 theorem hexm_scan_whole(): hexm_scan([0x61, 0x30]) = 3 { refl }
 
+// Both routines stop at the table's sink: row 1, at offset 6, the empty
+// language's row, which rejects and leads only to itself. After "!" no
+// suffix can match, so the loop breaks there (`Break(6)`), and the scan
+// keeps the answer it had. That each stopped walk answers what the whole
+// walk does is `hexm::code` and `hexm::scan_code`, on which every theorem
+// below rests.
+theorem hexm_sink(): hexm::table().find_sink() = Some(1) { refl }
+theorem hexm_stay(b: u8): regex_run::step(hexm::classes(), hexm::words(), 6, b) = 6 { hexm::stay(b) }
+theorem hexm_breaks(): hexm_run::step(0, 0x21) = Break(6) { refl }
+theorem hexm_goes_on(): hexm_run::step(0, 0x61) = Next(12) { refl }
+theorem hexm_scan_stops(): hexm_scan([0x61, 0x30, 0x21, 0x61, 0x62]) = 3 { refl }
+
 // The generator's scan theorems, restated: the answer is the DFA's longest
 // prefix, the prefix it names is hex, and no longer hex prefix exists.
 theorem hexm_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD): hexm_scan(s).toNat() = Dfa::longest(Table::dfa(hexm::table()), Regex::codes(s)) {
