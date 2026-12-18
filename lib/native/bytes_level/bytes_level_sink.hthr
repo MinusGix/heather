@@ -1,0 +1,492 @@
+// Sinking a test into the arms of the branch before it
+// (issues/owned-loop-overhead.md).
+//
+// Reflection gives `if a && b { … }` a 0/1 flag: a branch on `a`, in each
+// arm a constant or `b`'s branch, then a test of the flag and a branch on
+// it. In a loop's pass that second test runs every time. Here the region
+// `rest` after a branching region `first` moves into each arm of the branch
+// `first` ends in (`sink_deep`): `Seq(Branch(c, y, n), rest)` becomes
+// `Branch(c, Seq(y, rest), Seq(n, rest))`, the sequence's spine walked down.
+// In each arm the flag is then a constant the replay knows, so its fold and
+// `Prune` remove the second test with no rule of their own.
+//
+// The move runs as the original at every configuration, calls and fuel,
+// and ends a pass the same way (`SamePass`): a loop pass
+// (`bytes_level_agree::LoopPass`), registered for the owned pipeline
+// (`lib/lang/ownership/owned_plans.hthr`). It copies `rest`, so it moves only
+// a small region whose first leaves read a word `first` writes, into at
+// most four arms (`sink_wanted`). Where the code after that region ends
+// the pass, only the region moves (`sink_at`).
+//
+// The moved region holds no pass's leaf. The replay keeps every branch with
+// one in an arm, since the loop reads such a branch's bit at the pass's end
+// and the facts at the branch say nothing of that end
+// (`bytes_level_search::Body::planned`, `Body::simk_turn`). So a flag tested
+// by the branch that ends a pass (`if !(a && b) { break; }`) is left as it
+// is: moving it would copy the test and prune none.
+import bytes_level;
+import bytes_level_agree;
+import bytes_memory;
+import x86_64_call_contract;
+import function_ir;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// The gate
+
+fn sink_has(x: Nat, ys: List<Nat>) → Bool {
+    match ys { Nil => False, Cons(y, rest) => x.same(y) || sink_has(x, rest) }
+}
+
+// The words an instruction writes.
+fn sink_instr_writes(i: Instr) → List<Nat> {
+    match i {
+        Compute(node) => [node_output(node).id],
+        Load(_, output, _) => [output],
+        Offset(output, _, _) => [output],
+        _ => Nil,
+    }
+}
+
+fn sink_instrs_writes(is: List<Instr>) → List<Nat> {
+    match is { Nil => Nil, Cons(i, rest) => sink_instr_writes(i) ++ sink_instrs_writes(rest) }
+}
+
+// A region's instructions, its leaves' in turn.
+fn sink_instrs(b: Body) → List<Instr> {
+    match b {
+        Leaf(is) => is,
+        Seq(first, rest) => sink_instrs(first) ++ sink_instrs(rest),
+        Branch(_, yes, no) => sink_instrs(yes) ++ sink_instrs(no),
+        _ => Nil,
+    }
+}
+
+// The instructions among `is` that write `id`.
+fn sink_writers(is: List<Instr>, id: Nat) → List<Instr> {
+    match is {
+        Nil => Nil,
+        Cons(i, rest) => match sink_has(id, sink_instr_writes(i)) {
+            True => Cons(i, sink_writers(rest, id)),
+            False => sink_writers(rest, id),
+        },
+    }
+}
+
+// Whether `id` is a flag of the instructions `is`: written there, each time
+// by a constant or by a move from another such flag. Where a region's
+// instructions set a word only so, every path through it leaves a
+// constant the replay knows, and a test of it sunk into the arms is decided.
+fn sink_flag_word(is: List<Instr>, id, fuel: Nat) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match sink_writers(is, id) {
+            Nil => False,
+            Cons(w, more) => Cons(w, more).all_bit(λ (i: Instr) => match i {
+                Compute(node) => match node {
+                    Const(_, _, _) => True,
+                    ConstWord(_, _, _) => True,
+                    Move(_, _, source) => sink_flag_word(is, source, f),
+                    _ => False,
+                },
+                _ => False,
+            }),
+        },
+    }
+}
+
+// The comparison among `is` that writes the bit `c`, by its operands.
+fn sink_compare_reads(is: List<Instr>, c: Nat) → List<Nat> {
+    match is {
+        Nil => Nil,
+        Cons(i, rest) => match i {
+            Compute(node) => match node {
+                Equal(_, out, left, right) => match out.same(c) { True => [left, right], False => sink_compare_reads(rest, c) },
+                UnsignedLessThan(_, out, left, right) => match out.same(c) { True => [left, right], False => sink_compare_reads(rest, c) },
+                SignedLessThan(_, out, left, right) => match out.same(c) { True => [left, right], False => sink_compare_reads(rest, c) },
+                _ => sink_compare_reads(rest, c),
+            },
+            _ => sink_compare_reads(rest, c),
+        },
+    }
+}
+
+// A region's leading leaves' instructions and the bit its first branch
+// tests, where it starts with leaves and then that branch.
+record SinkTest { lead: List<Instr>, bit: Nat }
+
+fn sink_first_test(b: Body) → Option<SinkTest> {
+    match b {
+        Branch(c, _, _) => Some(SinkTest(Nil, c)),
+        Seq(first, rest) => match first {
+            Leaf(is) => sink_first_test(rest).map(λ (t: SinkTest) => SinkTest(is ++ t.lead, t.bit)),
+            Branch(c, _, _) => Some(SinkTest(Nil, c)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// Whether one of `reads` is a flag of `first`'s instructions and the
+// leading leaves after them (`lead`), which those leaves alone do not
+// make: a constant the test itself loads is not one.
+fn sink_any_flag(reads: List<Nat>, all, lead: List<Instr>) → Bool {
+    match reads {
+        Nil => False,
+        Cons(x, rest) => (sink_flag_word(all, x, 5) && !sink_flag_word(lead, x, 5)) || sink_any_flag(rest, all, lead),
+    }
+}
+
+// Whether `rest`'s first branch tests a comparison of a flag of `first`.
+fn sink_tests_flag(first, rest: Body) → Bool {
+    match sink_first_test(rest) {
+        None => False,
+        Some(t) => sink_any_flag(sink_compare_reads(t.lead, t.bit), sink_instrs(first) ++ t.lead, t.lead),
+    }
+}
+
+// Whether a region's spine ends in a branch.
+fn sink_ends_in_branch(b: Body) → Bool {
+    match b {
+        Seq(_, rest) => sink_ends_in_branch(rest),
+        Branch(_, _, _) => True,
+        _ => False,
+    }
+}
+
+fn sink_has_branch(b: Body) → Bool {
+    match b {
+        Seq(first, rest) => sink_has_branch(first) || sink_has_branch(rest),
+        Branch(_, _, _) => True,
+        _ => False,
+    }
+}
+
+// The ends a region's spine has: one, or each arm's of the branch it ends in.
+fn sink_ends(b: Body) → Nat {
+    match b {
+        Seq(_, rest) => sink_ends(rest),
+        Branch(_, yes, no) => sink_ends(yes) + sink_ends(no),
+        _ => 1,
+    }
+}
+
+// A region's instructions and nodes; a call, a loop, a system call or an
+// exit counts past any bound.
+fn sink_size(b: Body) → Nat {
+    match b {
+        Leaf(is) => is.len(),
+        Seq(first, rest) => sink_size(first) + sink_size(rest),
+        Branch(_, yes, no) => 1 + (sink_size(yes) + sink_size(no)),
+        Again(_) => 1,
+        Leave(_) => 1,
+        _ => 64,
+    }
+}
+
+// Whether a region holds a pass's leaf.
+fn sink_has_turns(b: Body) → Bool {
+    match b {
+        Seq(first, rest) => sink_has_turns(first) || sink_has_turns(rest),
+        Branch(_, yes, no) => sink_has_turns(yes) || sink_has_turns(no),
+        Again(_) => True,
+        Leave(_) => True,
+        _ => False,
+    }
+}
+
+// Whether `rest` moves into `first`'s arms: `first` ends in a branch of at
+// most four ends, and `rest`, at most sixteen instructions and nodes and no
+// pass's leaf, first branches on a comparison of a flag of `first`
+// (`sink_flag_word`): a word read for its value, such as a count a 0/1
+// select adds to, leaves the code where it is.
+fn sink_wanted(first, rest: Body) → Bool {
+    sink_ends_in_branch(first) && (sink_has_branch(rest) && !sink_has_turns(rest) &&
+        (sink_size(rest).leb(16) && (sink_ends(first).leb(4) && sink_tests_flag(first, rest))))
+}
+
+// ---------------------------------------------------------------------------
+// The move
+
+// `b` then `r`, with `r` moved down `b`'s spine into its branches' arms
+// where the gate asks.
+fn sink_deep(b, r: Body) → Body {
+    match b {
+        Leaf(is) => Seq(Leaf(is), r),
+        Seq(first, rest) => match sink_wanted(first, Seq(rest, r)) {
+            True => sink_deep(first, sink_deep(rest, r)),
+            False => Seq(first, sink_deep(rest, r)),
+        },
+        Branch(condition, yes, no) => Branch(condition, sink_deep(yes, r), sink_deep(no, r)),
+        Call(callee, arguments, results) => Seq(Call(callee, arguments, results), r),
+        Loop(inputs, parameters, inner, outputs) => Seq(Loop(inputs, parameters, inner, outputs), r),
+        Sys(call) => Seq(Sys(call), r),
+        Exit(status) => Seq(Exit(status), r),
+        Again(next) => Seq(Again(next), r),
+        Leave(done) => Seq(Leave(done), r),
+    }
+}
+
+theorem sink_deep_run(b, r: Body, blocks: Blocks, calls: Calls(), fuel: Nat): (c: Config) →
+    sink_deep(b, r).run(blocks, calls, fuel, c) = Body::run(Seq(b, r), blocks, calls, fuel, c) {
+    match b {
+        Leaf(_) => λ _ => refl,
+        Seq(first, rest) => {
+            let inner = sink_deep_run(rest, r, blocks, calls, fuel);
+            // `first` then the moved `rest`: `first`, `rest` and `r` in turn.
+            let joined: (c: Config) → (Body::run(Seq(first, sink_deep(rest, r)), blocks, calls, fuel, c) =
+                    Body::run(Seq(Seq(first, rest), r), blocks, calls, fuel, c)) =
+                λ c => trans(Ran::then_cong(first.run(blocks, calls, fuel, c), λ (m: Config) => sink_deep(rest, r).run(blocks, calls, fuel, m),
+                        λ (m: Config) => rest.run(blocks, calls, fuel, m).then(λ (n: Config) => r.run(blocks, calls, fuel, n)), inner),
+                    sym(Ran::then_assoc(first.run(blocks, calls, fuel, c), λ (m: Config) => rest.run(blocks, calls, fuel, m),
+                        λ (n: Config) => r.run(blocks, calls, fuel, n))));
+            λ c => match sink_wanted(first, Seq(rest, r)) as λ moved =>
+                (match moved { True => sink_deep(first, sink_deep(rest, r)), False => Seq(first, sink_deep(rest, r)) }).run(blocks, calls, fuel, c) =
+                    Body::run(Seq(Seq(first, rest), r), blocks, calls, fuel, c) {
+                True => trans(sink_deep_run(first, sink_deep(rest, r), blocks, calls, fuel, c), joined(c)),
+                False => joined(c),
+            }
+        },
+        Branch(condition, yes, no) => λ c => match c.locals.words(1, condition).head_bit() as λ bit =>
+            (match bit { True => sink_deep(yes, r).run(blocks, calls, fuel, c), False => sink_deep(no, r).run(blocks, calls, fuel, c) }) =
+                (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }).then(λ (m: Config) => r.run(blocks, calls, fuel, m)) {
+            True => sink_deep_run(yes, r, blocks, calls, fuel, c),
+            False => sink_deep_run(no, r, blocks, calls, fuel, c),
+        },
+        Call(_, _, _) => λ _ => refl,
+        Loop(_, _, _, _) => λ _ => refl,
+        Sys(_) => λ _ => refl,
+        Exit(_) => λ _ => refl,
+        Again(_) => λ _ => refl,
+        Leave(_) => λ _ => refl,
+    }
+}
+
+// The moved region ends a pass as `r` does, as `b` then `r` does.
+theorem sink_deep_turn(b, r: Body, w: Valuation()): sink_deep(b, r).turn(w) = r.turn(w) {
+    match b {
+        Leaf(_) => refl,
+        Seq(first, rest) => match sink_wanted(first, Seq(rest, r)) as λ moved =>
+            (match moved { True => sink_deep(first, sink_deep(rest, r)), False => Seq(first, sink_deep(rest, r)) }).turn(w) = r.turn(w) {
+            True => trans(sink_deep_turn(first, sink_deep(rest, r), w), sink_deep_turn(rest, r, w)),
+            False => sink_deep_turn(rest, r, w),
+        },
+        Branch(condition, yes, no) => match w(1, condition).head_bit() as λ bit =>
+            (match bit { True => sink_deep(yes, r).turn(w), False => sink_deep(no, r).turn(w) }) = r.turn(w) {
+            True => sink_deep_turn(yes, r, w),
+            False => sink_deep_turn(no, r, w),
+        },
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The pass
+
+// Each sequence, its parts' tests sunk first, its rest sunk into its first
+// part where the gate asks; each branch's arms. A nested loop is left to
+// its own pass (`Body::merged_with` runs the passes on every loop).
+// Where `rest` is a test and then more, the test alone may move: its first
+// part, or that part and the branch after it (a leaf computing a bit, then
+// the branch on it).
+fn sink_at_lead2(first, test, more: Body) → Body {
+    match more {
+        Seq(b, more2) => match sink_wanted(first, Seq(test, b)) {
+            True => Seq(sink_deep(first, Seq(test, b)), more2),
+            False => Seq(first, Seq(test, more)),
+        },
+        _ => Seq(first, Seq(test, more)),
+    }
+}
+
+fn sink_at_lead(first, rest: Body) → Body {
+    match rest {
+        Seq(test, more) => match sink_wanted(first, test) { True => Seq(sink_deep(first, test), more), False => sink_at_lead2(first, test, more) },
+        _ => Seq(first, rest),
+    }
+}
+
+fn sink_at(first, rest: Body) → Body {
+    match sink_wanted(first, rest) { True => sink_deep(first, rest), False => sink_at_lead(first, rest) }
+}
+
+fn Body::sink_flags(self b: Body) → Body {
+    match b {
+        Leaf(is) => Leaf(is),
+        Seq(first, rest) => sink_at(first.sink_flags(), rest.sink_flags()),
+        Branch(condition, yes, no) => Branch(condition, yes.sink_flags(), no.sink_flags()),
+        Call(callee, arguments, results) => Call(callee, arguments, results),
+        Loop(inputs, parameters, inner, outputs) => Loop(inputs, parameters, inner, outputs),
+        Sys(call) => Sys(call),
+        Exit(status) => Exit(status),
+        Again(next) => Again(next),
+        Leave(done) => Leave(done),
+    }
+}
+
+theorem sink_at_lead2_run(first, test, more: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    sink_at_lead2(first, test, more).run(blocks, calls, fuel, c) = Body::run(Seq(first, Seq(test, more)), blocks, calls, fuel, c) {
+    match more {
+        Seq(b, more2) => match sink_wanted(first, Seq(test, b)) as λ moved =>
+            (match moved { True => Seq(sink_deep(first, Seq(test, b)), more2), False => Seq(first, Seq(test, Seq(b, more2))) }).run(blocks, calls, fuel, c) =
+                Body::run(Seq(first, Seq(test, Seq(b, more2))), blocks, calls, fuel, c) {
+            True => {
+                let k2 = λ (x: Config) => more2.run(blocks, calls, fuel, x);
+                trans(cong_fn<Ran<Config>, Ran<Config>>(λ x => x.then(k2), sink_deep_run(first, Seq(test, b), blocks, calls, fuel, c)),
+                    trans(Ran::then_assoc(first.run(blocks, calls, fuel, c), λ (m: Config) => Body::run(Seq(test, b), blocks, calls, fuel, m), k2),
+                        Ran::then_cong(first.run(blocks, calls, fuel, c),
+                            λ (m: Config) => Body::run(Seq(test, b), blocks, calls, fuel, m).then(k2),
+                            λ (m: Config) => Body::run(Seq(test, Seq(b, more2)), blocks, calls, fuel, m),
+                            λ (m: Config) => Ran::then_assoc(test.run(blocks, calls, fuel, m), λ (n: Config) => b.run(blocks, calls, fuel, n), k2))))
+            },
+            False => refl,
+        },
+        Leaf(_) => refl,
+        Branch(_, _, _) => refl,
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem sink_at_lead2_turn(first, test, more: Body, w: Valuation()): sink_at_lead2(first, test, more).turn(w) = more.turn(w) {
+    match more {
+        Seq(b, more2) => match sink_wanted(first, Seq(test, b)) as λ moved =>
+            (match moved { True => Seq(sink_deep(first, Seq(test, b)), more2), False => Seq(first, Seq(test, Seq(b, more2))) }).turn(w) = more2.turn(w) {
+            True => refl,
+            False => refl,
+        },
+        Leaf(_) => refl,
+        Branch(_, _, _) => refl,
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem sink_at_lead_run(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    sink_at_lead(first, rest).run(blocks, calls, fuel, c) = Body::run(Seq(first, rest), blocks, calls, fuel, c) {
+    match rest {
+        Seq(test, more) => match sink_wanted(first, test) as λ moved =>
+            (match moved { True => Seq(sink_deep(first, test), more), False => sink_at_lead2(first, test, more) }).run(blocks, calls, fuel, c) =
+                Body::run(Seq(first, Seq(test, more)), blocks, calls, fuel, c) {
+            True => trans(cong_fn<Ran<Config>, Ran<Config>>(λ x => x.then(λ (m: Config) => more.run(blocks, calls, fuel, m)),
+                    sink_deep_run(first, test, blocks, calls, fuel, c)),
+                Ran::then_assoc(first.run(blocks, calls, fuel, c), λ (m: Config) => test.run(blocks, calls, fuel, m),
+                    λ (n: Config) => more.run(blocks, calls, fuel, n))),
+            False => sink_at_lead2_run(first, test, more, blocks, calls, fuel, c),
+        },
+        Leaf(_) => refl,
+        Branch(_, _, _) => refl,
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem sink_at_lead_turn(first, rest: Body, w: Valuation()): sink_at_lead(first, rest).turn(w) = rest.turn(w) {
+    match rest {
+        Seq(test, more) => match sink_wanted(first, test) as λ moved =>
+            (match moved { True => Seq(sink_deep(first, test), more), False => sink_at_lead2(first, test, more) }).turn(w) = more.turn(w) {
+            True => refl,
+            False => sink_at_lead2_turn(first, test, more, w),
+        },
+        Leaf(_) => refl,
+        Branch(_, _, _) => refl,
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem sink_at_run(first, rest: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config):
+    sink_at(first, rest).run(blocks, calls, fuel, c) = Body::run(Seq(first, rest), blocks, calls, fuel, c) {
+    match sink_wanted(first, rest) as λ moved =>
+        (match moved { True => sink_deep(first, rest), False => sink_at_lead(first, rest) }).run(blocks, calls, fuel, c) =
+            Body::run(Seq(first, rest), blocks, calls, fuel, c) {
+        True => sink_deep_run(first, rest, blocks, calls, fuel, c),
+        False => sink_at_lead_run(first, rest, blocks, calls, fuel, c),
+    }
+}
+
+theorem sink_at_turn(first, rest: Body, w: Valuation()): sink_at(first, rest).turn(w) = rest.turn(w) {
+    match sink_wanted(first, rest) as λ moved =>
+        (match moved { True => sink_deep(first, rest), False => sink_at_lead(first, rest) }).turn(w) = rest.turn(w) {
+        True => sink_deep_turn(first, rest, w),
+        False => sink_at_lead_turn(first, rest, w),
+    }
+}
+
+theorem Body::sink_flags_run(self b: Body, blocks: Blocks, calls: Calls(), fuel: Nat): (c: Config) →
+    b.sink_flags().run(blocks, calls, fuel, c) = b.run(blocks, calls, fuel, c) {
+    match b {
+        Leaf(_) => λ _ => refl,
+        Seq(first, rest) => {
+            let hf = first.sink_flags_run(blocks, calls, fuel);
+            let hr = rest.sink_flags_run(blocks, calls, fuel);
+            λ c => trans(sink_at_run(first.sink_flags(), rest.sink_flags(), blocks, calls, fuel, c),
+                trans(cong_fn<Ran<Config>, Ran<Config>>(λ x => x.then(λ (m: Config) => rest.sink_flags().run(blocks, calls, fuel, m)), hf(c)),
+                    Ran::then_cong(first.run(blocks, calls, fuel, c), λ (m: Config) => rest.sink_flags().run(blocks, calls, fuel, m),
+                        λ (m: Config) => rest.run(blocks, calls, fuel, m), hr)))
+        },
+        Branch(condition, yes, no) => λ c => match c.locals.words(1, condition).head_bit() as λ bit =>
+            (match bit { True => yes.sink_flags().run(blocks, calls, fuel, c), False => no.sink_flags().run(blocks, calls, fuel, c) }) =
+                (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) {
+            True => yes.sink_flags_run(blocks, calls, fuel, c),
+            False => no.sink_flags_run(blocks, calls, fuel, c),
+        },
+        Call(_, _, _) => λ _ => refl,
+        Loop(_, _, _, _) => λ _ => refl,
+        Sys(_) => λ _ => refl,
+        Exit(_) => λ _ => refl,
+        Again(_) => λ _ => refl,
+        Leave(_) => λ _ => refl,
+    }
+}
+
+theorem Body::sink_flags_turn(self b: Body, w: Valuation()): b.sink_flags().turn(w) = b.turn(w) {
+    match b {
+        Leaf(_) => refl,
+        Seq(first, rest) => trans(sink_at_turn(first.sink_flags(), rest.sink_flags(), w), rest.sink_flags_turn(w)),
+        Branch(condition, yes, no) => match w(1, condition).head_bit() as λ bit =>
+            (match bit { True => yes.sink_flags().turn(w), False => no.sink_flags().turn(w) }) =
+                (match bit { True => yes.turn(w), False => no.turn(w) }) {
+            True => yes.sink_flags_turn(w),
+            False => no.sink_flags_turn(w),
+        },
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+fn sink_edit(inner: Body) → LoopEdit(inner) {
+    LoopEdit(inner.sink_flags(), SamePass(λ blocks calls fuel c => inner.sink_flags_run(blocks, calls, fuel, c), λ w => inner.sink_flags_turn(w)))
+}
+
+register def sink_flag_tests: LoopPass = LoopPass(λ _ _ inner _ => Some(sink_edit(inner)));
