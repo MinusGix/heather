@@ -32,15 +32,21 @@ receiver whose type is (by unfolding) `BitVec(n)` that does not find them.
 
 A library commonly gives a general type a name for its own domain and hangs
 its vocabulary on that name. The x86-64 model copied from Rattle
-([[rattle-x86-model-adoption]]) does this with `Bits n := BitVec n`: every
-operation on machine words is `Bits.slice`, `Bits.zext`, `Bits.lane`, and
-its text calls them with a dot throughout (`x.lane 8 i`, `v.zext 64`). The
-copy has to write `Bits::lane(x, 8, i)` at each such call. The meaning is
-unchanged, but the text is longer and no longer reads like its source.
+([[rattle-x86-model-adoption]]) has 33 such names at the commit surveyed
+(`Loc := List PAddr`, `Bytes := List (PAddr × Byte)`,
+`Contents := Table PAddr Byte`, `PageEntry := Bits 64`, `Tlb := List Walk`,
+…), each with functions the source calls with a dot: `loc.place v`,
+`t.holds bytes`, `e.present`. The copy has to write `Loc::place(loc, v)` at
+each such call. The meaning is unchanged, but the text is longer and no
+longer reads like its source.
 
-Declaring the members on `BitVec` itself is not a way out: it would put a
-client library's names among the standard library's, where some already
-mean something else (`BitVec::bit_at` beside the model's `bit`, `msb`).
+Declaring the members on the underlying type is the other way out, and is
+what the copy does for `Bits n := BitVec n`, whose functions are operations
+on words and are called thousands of times (`fn BitVec::lane`, called
+`x.lane(8, i)`). It does not generalise: `place` is not an operation on
+lists, two names for `Bits 128` may each want a member of the same name,
+and one of the model's names (`slice`) is already a member of `BitVec` in
+the standard library ([[member-clash-not-settled-by-import]]).
 
 ## What is wanted
 
@@ -58,7 +64,8 @@ cannot be used the way a member is used.
 
 ## Until then
 
-The copy calls these functions by path, under one
+In the copy a member of an alias is called by path, under one
 `// workaround: [[alias-members-not-dot-callable]]` marker at the head of
-`lib/x86/base/bits.hthr` (the calls themselves are too many to mark one by
-one; the README of the copy states the rule).
+each file that declares one (the calls are too many to mark one by one;
+`lib/x86/README.md` states the rule), so that a script can turn
+`Loc::place(loc, v)` into `loc.place(v)` when this lands.
