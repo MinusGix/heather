@@ -252,6 +252,55 @@ fn main() -> ExitCode {
     code
 }
 
+/// Runs `heather cache status` or `heather cache prune`.
+fn run_cache(args: &[String]) -> ExitCode {
+    let stderr_color = color::stderr_enabled();
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    let rest = if args.is_empty() { &[] } else { &args[1..] };
+    let writable = heather_cache::default_dir();
+    let source = heather_cache::default_dir_source();
+    match sub {
+        "status" => {
+            let json_out = rest.iter().any(|a| a == "--json");
+            let st = heather_cli::cache_cmd::status(writable, source);
+            if json_out {
+                println!("{}", st.render_json());
+            } else {
+                print!("{}", st.render_human());
+            }
+            ExitCode::SUCCESS
+        }
+        "prune" => {
+            let mut max_age_days = 30u64;
+            let mut dry_run = false;
+            let mut it = rest.iter();
+            while let Some(arg) = it.next() {
+                match arg.as_str() {
+                    "--dry-run" => dry_run = true,
+                    "--max-age-days" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
+                        Some(n) => max_age_days = n,
+                        None => {
+                            eprintln!("{}: `--max-age-days` needs a non-negative integer", color::error_label(stderr_color));
+                            return ExitCode::from(2);
+                        }
+                    },
+                    other => {
+                        eprintln!("{}: unknown option `{other}`", color::error_label(stderr_color));
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            let report = heather_cli::cache_cmd::prune(&writable, max_age_days, dry_run);
+            print!("{}", report.render_human(&writable, max_age_days));
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!("{}: unknown `cache` subcommand `{other}` (expected `status` or `prune`)", color::error_label(stderr_color));
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Runs `heather new` or `heather init`.
 fn run_new(args: &[String], init: bool) -> ExitCode {
     let stderr_color = color::stderr_enabled();
@@ -402,6 +451,7 @@ fn run(args: Vec<String>) -> ExitCode {
     match args.split_first() {
         Some((cmd, rest)) if cmd == "new" => run_new(rest, false),
         Some((cmd, rest)) if cmd == "init" => run_new(rest, true),
+        Some((cmd, rest)) if cmd == "cache" => run_cache(rest),
         Some((cmd, rest)) if cmd == "project-build" => run_project_build(rest),
         Some((cmd, rest)) if cmd == "check" => match parse_check_args(rest) {
             Ok((opts, files)) if opts.build_worker && files.is_empty() && opts.cache => build_worker(&opts),
@@ -905,6 +955,24 @@ fn collect_axiom_names(violations: &[heather_elab::AxiomReport]) -> Vec<String> 
     names.into_iter().collect()
 }
 
+/// True when any module in `modules` declares a top-level `axiom`. Fast
+/// substring pre-filter skips parsing modules that never mention `axiom`.
+/// Used to route axiom-bearing closures through `.hmi` (which persists full
+/// provenance) so warm `heather check` never drops `uses axiom: ...`.
+fn closure_has_axiom(modules: &[loader::Module]) -> bool {
+    modules.iter().any(|m| {
+        if !m.src.contains("axiom") {
+            return false;
+        }
+        let Ok(file) = heather_syntax::parse_file(&m.src) else {
+            return true;
+        };
+        file.items.iter().any(|item| {
+            matches!(item, heather_syntax::ast::Item::Decl(d) if d.kind == heather_syntax::ast::DeclKind::Axiom)
+        })
+    })
+}
+
 fn check(opts: &Opts, files: &[String]) -> ExitCode {
     if opts.unbuilt {
         return unbuilt(opts, files);
@@ -1289,6 +1357,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     && !opts.expectations
                     && opts.only.is_none()
                     && !opts.deny_axioms
+                    && !closure_has_axiom(&cyclic.graph.modules)
                     && !opts.build_only
                     && opts.build_jobs.is_none()
                     && !opts.all_warnings
@@ -1833,6 +1902,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             && !opts.expectations
             && opts.only.is_none()
             && !opts.deny_axioms
+            && !closure_has_axiom(&modules)
             && !opts.build_only
             && opts.build_jobs.is_none()
             && !opts.all_warnings

@@ -524,6 +524,10 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     if let Some(long) = asks_for_help(path.last().unwrap(), words) {
         return Ok(print_stdout(help::command(&path, long)));
     }
+    // `heather cache` with no subcommand shows status.
+    if path.len() == 1 && path[0].name == "cache" && words.is_empty() {
+        return Ok(Outcome::Run(vec!["cache".to_string(), "status".to_string()]));
+    }
     let group = *path.last().unwrap();
     if group.is_group() {
         let subs: Vec<&str> = group.subcommands.iter().map(|c| c.name).collect();
@@ -572,6 +576,10 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     }
     let canonical = expand_profiles(&matches.path, canonical)?;
     let (matches_path, canonical) = expand_verify(&matches.path, canonical);
+    let (matches_path, canonical) = match expand_test(&matches_path, canonical, &cwd)? {
+        Err(done) => return Ok(done),
+        Ok(pair) => pair,
+    };
     let canonical = expand_build(&matches_path, canonical)?;
     let canonical = expand_targets(&matches_path, canonical)?;
     Ok(Outcome::Run(expand_fix(&matches_path, canonical)))
@@ -675,6 +683,31 @@ fn expand_verify(path: &[&'static Command], mut canonical: Vec<String>) -> (Vec<
     } else {
         (path.to_vec(), canonical)
     }
+}
+
+/// `test …` is `check --expectations …`, defaulting to the project's
+/// `tests/` directory when no target is named.
+fn expand_test(
+    path: &[&'static Command],
+    mut canonical: Vec<String>,
+    cwd: &std::path::Path,
+) -> Result<Result<(Vec<&'static Command>, Vec<String>), Outcome>, CliError> {
+    if path.len() != 1 || path[0].name != "test" {
+        return Ok(Ok((path.to_vec(), canonical)));
+    }
+    let matches = read(path.to_vec(), &canonical[1..])?;
+    let has_target = matches.positionals().next().is_some();
+    if !has_target {
+        let Some(proj) = crate::project::discover(cwd)? else {
+            return Err(CliError::new("cli/missing-argument", "`heather test` needs [<target>...] outside a `heather.toml` project".into()).of(path));
+        };
+        let Some(tests_dir) = proj.tests.filter(|p| p.is_dir()) else {
+            return Ok(Err(print_stdout(format!("test: project `{}` has no `tests/` directory\n", proj.name))));
+        };
+        canonical.push(tests_dir.display().to_string());
+    }
+    canonical.splice(0..1, ["check".to_string(), "--expectations".to_string()]);
+    Ok(Ok((vec![&spec::CHECK], canonical)))
 }
 
 /// `fix …` is `check --fix …`: the line `main` dispatches.

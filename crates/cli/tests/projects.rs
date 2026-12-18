@@ -186,7 +186,8 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     )
     .unwrap();
 
-    // `heather check` defaults to unified cache (`ok (cache)`) and prints axioms.
+    // `heather check` defaults to unified cache (`ok (cache)`) and prints axioms
+    // on both cold and warm runs.
     let chk = run_heather(&proj, &xdg, &["check", "--limits", "dev"]);
     assert!(chk.status.success(), "{}", text(&chk));
     let chk_out = String::from_utf8_lossy(&chk.stdout);
@@ -194,6 +195,13 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     assert!(chk_out.contains("uses axiom"), "{chk_out}");
     assert!(chk_out.contains("main::seed"), "{chk_out}");
     assert!(xdg.join("heather").is_dir(), "expected unified cache under {}", xdg.display());
+
+    let chk_warm = run_heather(&proj, &xdg, &["check", "--limits", "dev"]);
+    assert!(chk_warm.status.success(), "{}", text(&chk_warm));
+    let chk_warm_out = String::from_utf8_lossy(&chk_warm.stdout);
+    assert!(chk_warm_out.contains("ok (cache)"), "{chk_warm_out}");
+    assert!(chk_warm_out.contains("uses axiom"), "{chk_warm_out}");
+    assert!(chk_warm_out.contains("main::seed"), "{chk_warm_out}");
 
     // `heather verify` is always uncached (no `(cache)` qualifier) and still prints axioms.
     let ver = run_heather(&proj, &xdg, &["verify", "--limits", "dev"]);
@@ -208,6 +216,45 @@ fn project_check_caches_by_default_while_verify_is_uncached_and_both_show_axioms
     assert!(ver_json.status.success(), "{}", text(&ver_json));
     let json_out = String::from_utf8_lossy(&ver_json.stdout);
     assert!(json_out.contains("\"axioms\":[\"main::seed\"]"), "{json_out}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn cache_status_prune_and_project_test_command() {
+    let base = temp_dir("cache-and-test");
+    let xdg = base.join("xdg");
+    let out = run_heather(&base, &xdg, &["new", "tproj"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proj = base.join("tproj");
+
+    // `heather test` without `tests/` exits cleanly with a message.
+    let no_tests = run_heather(&proj, &xdg, &["test", "--limits", "dev"]);
+    assert!(no_tests.status.success(), "{}", text(&no_tests));
+    assert!(String::from_utf8_lossy(&no_tests.stdout).contains("no `tests/` directory"), "{}", text(&no_tests));
+
+    // Create `tests/basic.hthr` and run `heather test`.
+    std::fs::create_dir_all(proj.join("tests")).unwrap();
+    std::fs::write(
+        proj.join("tests/basic.hthr"),
+        "import nat;\ntheorem ok_t(): 1 + 1 = 2 { refl }\n",
+    )
+    .unwrap();
+    let t_out = run_heather(&proj, &xdg, &["test", "--limits", "dev"]);
+    assert!(t_out.status.success(), "{}", text(&t_out));
+
+    // `heather cache status` (default, subcommand, JSON) and `prune --dry-run`.
+    let st = run_heather(&proj, &xdg, &["cache"]);
+    assert!(st.status.success(), "{}", text(&st));
+    assert!(String::from_utf8_lossy(&st.stdout).contains("cache-dir"), "{}", text(&st));
+
+    let st_json = run_heather(&proj, &xdg, &["cache", "status", "--json"]);
+    assert!(st_json.status.success(), "{}", text(&st_json));
+    assert!(String::from_utf8_lossy(&st_json.stdout).contains("\"writable_dir\""), "{}", text(&st_json));
+
+    let pr = run_heather(&proj, &xdg, &["cache", "prune", "--dry-run"]);
+    assert!(pr.status.success(), "{}", text(&pr));
+    assert!(String::from_utf8_lossy(&pr.stdout).contains("cache prune"), "{}", text(&pr));
 
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -18,6 +18,8 @@
 
 // `check --expectations`' reader, here so its unit tests run with the lib.
 pub mod args;
+// `heather cache` (`status` / `prune`).
+pub mod cache_cmd;
 // `.heather/config.toml` (docs/infrastructure/cli-design.md §5.1).
 pub mod config;
 // `heather.toml` standalone project manifest.

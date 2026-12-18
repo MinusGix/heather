@@ -2450,12 +2450,96 @@ pub static VERIFY: Command = Command {
     ],
 };
 
+pub static CACHE_MAX_AGE_DAYS: Flag = Flag {
+    name: "--max-age-days",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<days>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Action,
+    daemon: Daemon::None,
+    help: "remove cache entries older than this many days (default: 30)",
+};
+
+pub static CACHE_DRY_RUN: Flag = Flag {
+    name: "--dry-run",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "report what would be removed without deleting anything",
+};
+
+pub static CACHE_STATUS: Command = Command {
+    name: "status",
+    section: Section::Service,
+    about: "show the unified cache location, read-only toolchain cache, and disk usage",
+    positionals: &[],
+    min: 0,
+    max: Some(0),
+    min_unless: &[],
+    flags: &[&JSON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather cache status", "heather cache status --json"],
+    notes: &[],
+};
+
+pub static CACHE_PRUNE: Command = Command {
+    name: "prune",
+    section: Section::Service,
+    about: "remove stale unpinned entries from the writable cache directory",
+    positionals: &[],
+    min: 0,
+    max: Some(0),
+    min_unless: &[],
+    flags: &[&CACHE_MAX_AGE_DAYS, &CACHE_DRY_RUN],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather cache prune --dry-run", "heather cache prune --max-age-days 7"],
+    notes: &["Never touches `.latest`/`.src` pointers or the read-only toolchain cache."],
+};
+
+pub static CACHE_CMD: Command = group(
+    "cache",
+    Section::Service,
+    "inspect and prune the unified cross-version cache",
+    &[&CACHE_STATUS, &CACHE_PRUNE],
+    &["heather cache status", "heather cache prune --dry-run"],
+);
+
+pub static TEST_CMD: Command = Command {
+    name: "test",
+    section: Section::Check,
+    about: "check test files with `--expectations` (defaults to `tests/` inside a project)",
+    positionals: &[Positional {
+        name: "[<target>...]",
+        help: "files or directories to check (optional inside a `heather.toml` project: defaults to `tests/`)",
+    }],
+    min: 0,
+    max: None,
+    min_unless: &[],
+    flags: &[
+        &SEARCH, &CACHE, &NO_CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK,
+        &DENY_AXIOMS, &REVIEW, &FORMAT, &CHECK_JSON, &MAX_OUTPUT,
+        &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET, &ALL_WARNINGS,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather test lib/_tests", "heather test --deny-axioms lib/_tests"],
+    notes: &[
+        "`test` is `check --expectations`. Inside a `heather.toml` project with no arguments it checks `[paths] tests` (default `tests/`).",
+    ],
+};
+
 pub static COMMANDS: &[&Command] = &[
-    &NEW, &INIT, &CHECK, &VERIFY, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &NEW, &INIT, &CHECK, &VERIFY, &TEST_CMD, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &BUILD, &RUN, &NATIVE,
     &OBJ,
     &EXPORT,
-    &DAEMON, &DEV, &X,
+    &DAEMON, &CACHE_CMD, &DEV, &X,
 ];
 
 /// A group (docs/infrastructure/cli-design.md §3): a word whose
