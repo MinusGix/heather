@@ -1,0 +1,142 @@
+// Within a loop pass, a branch emits only the conditional jump.
+// The left arm ends with an explicit transfer, so the right arm
+// starts at the next label and inherits the surrounding pass ends.
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_retry_branch;
+import bytes_level_retry_moves;
+import bytes_level_retry_turn;
+import bytes_level_views;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv fn pass_left(yes: Body, g: CallGuards, saves, slots, bound, spare, names, condition: Nat, e: PassEnds,
+    short: List<Nat>, m: Moved, tested: Tested(m.file, condition)) → Option<FEmitted> {
+    yes.emit_in(g, saves, slots, short, bound, spare, m.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+        m.file.know(Truth(condition)), m.frame, m.placement, names + 1, Some(e.inside()))
+}
+
+priv fn pass_right(no: Body, g: CallGuards, saves, slots, bound, spare, names, condition: Nat, e: PassEnds,
+    short: List<Nat>, m: Moved, left: FEmitted) → Option<FEmitted> {
+    no.emit_in(g, saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])),
+        m.file.know(Falsity(condition)), m.frame, left.emitted.placement, left.emitted.names, Some(e))
+}
+
+priv fn pass_arms(yes, no: Body, g: CallGuards, saves, slots, bound, spare, names, condition: Nat, e: PassEnds,
+    short: List<Nat>, m: Moved) → Option<FEmitted> {
+    let tested <- m.file.branch_test(condition);
+    let left <- pass_left(yes, g, saves, slots, bound, spare, names, condition, e, short, m, tested);
+    pass_right(no, g, saves, slots, bound, spare, names, condition, e, short, m, left)
+}
+
+priv theorem pass_arms_retry(pick: Nat → Bool, yes, no: Body, g: CallGuards, saves, slots, bound, spare, names, condition: Nat,
+    e: PassEnds, short: List<Nat>, m: Moved, qs: List<Place>, mid: Nat → List<Place> → List<Place> → Type,
+    next: FEmitted → List<Place> → Type, chosen: shorts(short, names + 1) = pick(names + 1),
+    on_yes: (p: Prog) → FrameRetries(pick, λ l => mid(l.emitted.names, l.emitted.placement),
+        yes.emit_in(g, saves, slots, [], bound, spare, p, m.file.know(Truth(condition)), m.frame, m.placement, names + 1, Some(e.inside())),
+        yes.emit_in(g, saves, slots, short, bound, spare, p.shorten(pick), m.file.know(Truth(condition)), m.frame, qs, names + 1, Some(e.inside()))),
+    on_no: (p: Prog) → (n: Nat) → (xs: List<Place>) → (ys: List<Place>) → mid(n, xs, ys) →
+        FrameRetries(pick, next,
+            no.emit_in(g, saves, slots, [], bound, spare, p, m.file.know(Falsity(condition)), m.frame, xs, n, Some(e)),
+            no.emit_in(g, saves, slots, short, bound, spare, p.shorten(pick), m.file.know(Falsity(condition)), m.frame, ys, n, Some(e)))):
+    FrameRetries(pick, next, pass_arms(yes, no, g, saves, slots, bound, spare, names, condition, e, [], m),
+        pass_arms(yes, no, g, saves, slots, bound, spare, names, condition, e, short, Moved(m.prog.shorten(pick), m.file, m.frame, qs))) {
+    let moved = Moved(m.prog.shorten(pick), m.file, m.frame, qs);
+    let left = pass_left(yes, g, saves, slots, bound, spare, names, condition, e, [], m);
+    let right = pass_right(no, g, saves, slots, bound, spare, names, condition, e, [], m);
+    let left_s = pass_left(yes, g, saves, slots, bound, spare, names, condition, e, short, moved);
+    let right_s = pass_right(no, g, saves, slots, bound, spare, names, condition, e, short, moved);
+    let between = λ (l: FEmitted) => mid(l.emitted.names, l.emitted.placement);
+    match m.file.branch_test(condition) as λ t => FrameRetries(pick, next,
+        t.and_then(λ test => left(test).and_then(right)), t.and_then(λ test => left_s(test).and_then(right_s))) {
+        None => trivial,
+        Some(test) => {
+            let head = j(retry_branched(pick, m.prog, test.test, names + 1, short, chosen),
+                λ p _ => FrameRetries(pick, between, left(test),
+                    yes.emit_in(g, saves, slots, short, bound, spare, p, m.file.know(Truth(condition)), m.frame, qs, names + 1, Some(e.inside()))),
+                on_yes(m.prog.branched_by(test.test, names + 1, False)));
+            retry_frames(pick, between, next, left(test), left_s(test), right, right_s, head,
+                λ l ys h => on_no(At(l.emitted.prog, names + 1, Block([])), l.emitted.names, l.emitted.placement, ys, h))
+        },
+    }
+}
+
+// The same frame and the same pre-test facts feed both arms. Only
+// the program, name supply and remaining placement flow left to right.
+theorem retry_pass_branch(pick: Nat → Bool, yes, no: Body, g: CallGuards, saves, slots, bound, spare, names, condition: Nat,
+    e: PassEnds, short: List<Nat>, prog: Prog, file: File, frame: List<Option<Nat>>, ps, qs: List<Place>,
+    before: List<Place> → List<Place> → Type, mid: Nat → List<Place> → List<Place> → Type, next: FEmitted → List<Place> → Type,
+    moves: MoveRetries(pick, before, frame_moves(saves, slots, prog, file, frame, ps), frame_moves(saves, slots, prog.shorten(pick), file, frame, qs)),
+    chosen: shorts(short, names + 1) = pick(names + 1),
+    on_yes: (m: Moved) → (tail: List<Place>) → before(m.placement, tail) → (p: Prog) →
+        FrameRetries(pick, λ l => mid(l.emitted.names, l.emitted.placement),
+            yes.emit_in(g, saves, slots, [], bound, spare, p, m.file.know(Truth(condition)), m.frame, m.placement, names + 1, Some(e.inside())),
+            yes.emit_in(g, saves, slots, short, bound, spare, p.shorten(pick), m.file.know(Truth(condition)), m.frame, tail, names + 1, Some(e.inside()))),
+    on_no: (m: Moved) → (p: Prog) → (n: Nat) → (xs: List<Place>) → (ys: List<Place>) → mid(n, xs, ys) →
+        FrameRetries(pick, next,
+            no.emit_in(g, saves, slots, [], bound, spare, p, m.file.know(Falsity(condition)), m.frame, xs, n, Some(e)),
+            no.emit_in(g, saves, slots, short, bound, spare, p.shorten(pick), m.file.know(Falsity(condition)), m.frame, ys, n, Some(e)))):
+    FrameRetries(pick, next,
+        Branch(condition, yes, no).emit_in(g, saves, slots, [], bound, spare, prog, file, frame, ps, names, Some(e)),
+        Branch(condition, yes, no).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names, Some(e))) {
+    let arms = pass_arms(yes, no, g, saves, slots, bound, spare, names, condition, e);
+    let after = frame_moves(saves, slots, prog.shorten(pick), file, frame, qs);
+    (match frame_moves(saves, slots, prog, file, frame, ps) as λ ms =>
+        MoveRetries(pick, before, ms, after) → FrameRetries(pick, next, ms.and_then(arms([])), after.and_then(arms(short))) {
+        None => λ _ => trivial,
+        Some(m) => λ h => {
+            let ⟨tail, done, related⟩ = h;
+            j(sym(done), λ x _ => FrameRetries(pick, next, arms([], m), x.and_then(arms(short))),
+                pass_arms_retry(pick, yes, no, g, saves, slots, bound, spare, names, condition, e, short, m, tail, mid, next, chosen,
+                    on_yes(m, tail, related), on_no(m)))
+        },
+    })(moves)
+}
+
+// A two-way loop test. Each arm must find a Folded marker. If a
+// move scan stops early, the unconsumed prefix travels to the next
+// arm, and ultimately to the continuation.
+fn RemainingPrefix(ps, qs, xs, ys: List<Place>) → Type {
+    Exists<List<Place>>(λ rest => (xs = rest ++ ps) ∧ (ys = rest ++ qs))
+}
+
+theorem retry_again_leave(pick: Nat → Bool, state, outs: List<Typed>, g: CallGuards,
+    saves, slots, bound, spare, names, condition: Nat, e: PassEnds, short: List<Nat>, prog: Prog, file: File,
+    frame: List<Option<Nat>>, prefix, ps, qs: List<Place>, next: FEmitted → List<Place> → Type,
+    chosen: shorts(short, names + 1) = pick(names + 1), back: shorts(short, e.head) = pick(e.head),
+    exit: e.last = False → shorts(short, e.out) = pick(e.out), step: TurnTail(next, names + 1, ps, qs)):
+    FrameRetries(pick, next,
+        Branch(condition, Again(state), Leave(outs)).emit_in(g, saves, slots, [], bound, spare, prog, file, frame,
+            prefix ++ Cons(Folded, Cons(Folded, ps)), names, Some(e)),
+        Branch(condition, Again(state), Leave(outs)).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame,
+            prefix ++ Cons(Folded, Cons(Folded, qs)), names, Some(e))) {
+    let a = Cons(Folded, ps);
+    let b = Cons(Folded, qs);
+    let first = Cons(Folded, a);
+    let second = Cons(Folded, b);
+    let before = RemainingPrefix(first, second);
+    let mid = λ (n: Nat) (xs: List<Place>) (ys: List<Place>) => (n = names + 1) ∧ RemainingPrefix(a, b, xs, ys);
+    let moves = retry_frame_moves(pick, before, saves, slots, prefix, first, second, trivial, trivial,
+        λ rest => Exists(rest, ⟨refl, refl⟩), prog, file, frame);
+    retry_pass_branch(pick, Again(state), Leave(outs), g, saves, slots, bound, spare, names, condition, e, short,
+        prog, file, frame, prefix ++ first, prefix ++ second, before, mid, next, moves, chosen,
+        λ m tail h p => {
+            let ⟨rest, xs, ys⟩ = h;
+            rewrite(xs, ys, retry_again(pick, λ l => mid(l.emitted.names, l.emitted.placement), g, saves, slots, bound, spare,
+                p, m.file.know(Truth(condition)), m.frame, state, e.inside(), rest, a, b, names + 1, short, back,
+                λ _ rem left same => ⟨same, Exists(rem, ⟨left, refl⟩)⟩))
+        },
+        λ m p n xs ys h => {
+            let ⟨same, rest, left, right⟩ = h;
+            rewrite(same, left, right, retry_leave(pick, next, g, saves, slots, bound, spare, p, m.file.know(Falsity(condition)),
+                m.frame, outs, e, rest, ps, qs, names + 1, short, exit, step))
+        })
+}

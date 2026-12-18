@@ -1,0 +1,162 @@
+// The two ends of a loop pass both shuffle registers. A final Leave
+// can fall through to the loop exit, whereas Again always jumps.
+import bytes_level_views;
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_moves;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import option;
+
+priv fn turn_code(prog: Prog, moves: Lowered, label: Nat, fall, short: Bool) → Prog {
+    let p = At(prog, 0, Block(moves.code));
+    match fall { True => p, False => At(p, 0, jmp_item(short, label)) }
+}
+
+priv theorem retry_turn_code(pick: Nat → Bool, prog: Prog, moves: Lowered, label: Nat, fall: Bool, short: List<Nat>,
+    chosen: fall = False → shorts(short, label) = pick(label)):
+    turn_code(prog.shorten(pick), moves, label, fall, shorts(short, label)) =
+    turn_code(prog, moves, label, fall, False).shorten(pick) {
+    match fall {
+        True => refl,
+        False => cong_fn(λ (b: Bool) => turn_code(prog.shorten(pick), moves, label, False, b), chosen(refl)),
+    }
+}
+
+// Register shuffling checks neither the placement suffix nor the
+// instruction offsets. The two passes therefore make the same decision.
+theorem retry_turn(pick: Nat → Bool, next: Emitted → List<Place> → Type, saves: Nat, prog: Prog, file: File,
+    ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, ps, qs: List<Place>, names: Nat, short: List<Nat>,
+    chosen: fall = False → shorts(short, label) = pick(label),
+    step: (out: Emitted) → out.placement = ps → out.names = names → next(out, qs)):
+    Retries(pick, next, emit_turn_by(saves, prog, file, ids, registers, label, fall, ps, names, []),
+        emit_turn_by(saves, prog.shorten(pick), file, ids, registers, label, fall, qs, names, short)) {
+    let ports = word_ports(typed_ids(ids));
+    let ok = λ (m: Lowered) => m.file.outputs_check(ports, registers) && leaves_all(m.code, body_kept(saves));
+    let finish = λ (m: Lowered) (p: Prog) (ps: List<Place>) (short: Bool) (good: Bool) => match good {
+        False => None,
+        True => Some(Emitted(turn_code(p, m, label, fall, short), m.file, ps, names)),
+    };
+    let near = λ (m: Lowered) => finish(m, prog, ps, False);
+    let retry = λ (m: Lowered) => finish(m, prog.shorten(pick), qs, shorts(short, label));
+    match file.move_safe(ports, registers) as λ a => Retries(pick, next,
+        a.and_then(λ m => near(m, ok(m))), a.and_then(λ m => retry(m, ok(m)))) {
+        None => trivial,
+        Some(m) => match ok(m) as λ b => Retries(pick, next, near(m, b), retry(m, b)) {
+            False => trivial,
+            True => {
+                let out = Emitted(turn_code(prog, m, label, fall, False), m.file, ps, names);
+                let same = retry_turn_code(pick, prog, m, label, fall, short, chosen);
+                Exists(qs, ⟨cong_fn(λ (p: Prog) => Some(Emitted(p, m.file, qs, names)), same), step(out, refl, refl)⟩)
+            },
+        },
+    }
+}
+
+// Folded terminates the move run. The suffix after it can still
+// contain the placement for a sibling arm before the caller's tail.
+fn TurnTail(next: FEmitted → List<Place> → Type, names: Nat, ps, qs: List<Place>) → Type {
+    (out: FEmitted) → (tail: List<Place>) → out.emitted.placement = tail ++ ps → out.emitted.names = names → next(out, tail ++ qs)
+}
+
+priv fn marked_turn(saves: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, ids: List<Typed>, registers: List<Gpr>,
+    label: Nat, fall: Bool, ps: List<Place>, names: Nat, short: List<Nat>) → Option<FEmitted> {
+    match leaf_marked(ps) {
+        None => None,
+        Some(rest) => framed_as(emit_turn_by(saves, prog, file, ids, registers, label, fall, rest, names, short), frame),
+    }
+}
+
+priv theorem retry_marked(pick: Nat → Bool, next: FEmitted → List<Place> → Type, saves: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, rest, ps, qs: List<Place>, names: Nat,
+    short: List<Nat>, chosen: fall = False → shorts(short, label) = pick(label), step: TurnTail(next, names, ps, qs)):
+    FrameRetries(pick, next,
+        marked_turn(saves, prog, file, frame, ids, registers, label, fall, rest ++ Cons(Folded, ps), names, []),
+        marked_turn(saves, prog.shorten(pick), file, frame, ids, registers, label, fall, rest ++ Cons(Folded, qs), names, short)) {
+    let go = λ (tail: List<Place>) => retry_framed_as(pick, next, frame,
+        emit_turn_by(saves, prog, file, ids, registers, label, fall, tail ++ ps, names, []),
+        emit_turn_by(saves, prog.shorten(pick), file, ids, registers, label, fall, tail ++ qs, names, short),
+        retry_turn(pick, λ out => next(FEmitted(out, frame)), saves, prog, file, ids, registers, label, fall, tail ++ ps, tail ++ qs,
+            names, short, chosen, λ out => step(FEmitted(out, frame), tail)));
+    match rest {
+        Nil => go([]),
+        Cons(place, more) => match place {
+            Folded => {
+                let run = λ (a: List<Place>) (b: List<Place>) => FrameRetries(pick, next,
+                    framed_as(emit_turn_by(saves, prog, file, ids, registers, label, fall, a, names, []), frame),
+                    framed_as(emit_turn_by(saves, prog.shorten(pick), file, ids, registers, label, fall, b, names, short), frame));
+                j(more.append_assoc([Folded], ps), λ a _ => run(a, more ++ Cons(Folded, qs)),
+                    j(more.append_assoc([Folded], qs), λ b _ => run((more ++ [Folded]) ++ ps, b), go(more ++ [Folded])))
+            },
+            _ => trivial,
+        },
+    }
+}
+
+// A common move prefix may stop early, for example at the first of
+// several Folded markers. Retry at the exact suffix the scan found.
+priv fn turn_after_moves(saves: Nat, ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, names: Nat,
+    short: List<Nat>, m: Moved) → Option<FEmitted> {
+    marked_turn(saves, m.prog, m.file, m.frame, ids, registers, label, fall, m.placement, names, short)
+}
+
+priv theorem retry_turn_moves(pick: Nat → Bool, next: FEmitted → List<Place> → Type, saves, slots: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, prefix, ps, qs: List<Place>,
+    names: Nat, short: List<Nat>, chosen: fall = False → shorts(short, label) = pick(label), step: TurnTail(next, names, ps, qs)):
+    FrameRetries(pick, next,
+        frame_moves(saves, slots, prog, file, frame, prefix ++ Cons(Folded, ps))
+            .and_then(turn_after_moves(saves, ids, registers, label, fall, names, [])),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, prefix ++ Cons(Folded, qs))
+            .and_then(turn_after_moves(saves, ids, registers, label, fall, names, short))) {
+    let near = turn_after_moves(saves, ids, registers, label, fall, names, []);
+    let retry = turn_after_moves(saves, ids, registers, label, fall, names, short);
+    let mid = λ (xs: List<Place>) (ys: List<Place>) => (p: Prog) → (f: File) → (fr: List<Option<Nat>>) →
+        FrameRetries(pick, next, near(Moved(p, f, fr, xs)), retry(Moved(p.shorten(pick), f, fr, ys)));
+    let moved = retry_frame_moves(pick, mid, saves, slots, prefix, Cons(Folded, ps), Cons(Folded, qs), trivial, trivial,
+        λ rest p f fr => retry_marked(pick, next, saves, p, f, fr, ids, registers, label, fall, rest, ps, qs, names, short, chosen, step),
+        prog, file, frame);
+    let b = frame_moves(saves, slots, prog.shorten(pick), file, frame, prefix ++ Cons(Folded, qs));
+    (match frame_moves(saves, slots, prog, file, frame, prefix ++ Cons(Folded, ps)) as λ a =>
+        MoveRetries(pick, mid, a, b) → FrameRetries(pick, next, a.and_then(near), b.and_then(retry)) {
+        None => λ _ => trivial,
+        Some(m) => λ h => {
+            let ⟨_, found, run⟩ = h;
+            j(sym(found), λ x _ => FrameRetries(pick, next, near(m), x.and_then(retry)), run(m.prog, m.file, m.frame))
+        },
+    })(moved)
+}
+
+theorem retry_again(pick: Nat → Bool, next: FEmitted → List<Place> → Type, g: CallGuards, saves, slots, bound, spare: Nat,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ids: List<Typed>, ends: PassEnds, prefix, ps, qs: List<Place>,
+    names: Nat, short: List<Nat>, chosen: shorts(short, ends.head) = pick(ends.head), step: TurnTail(next, names, ps, qs)):
+    FrameRetries(pick, next,
+        Body::Again(ids).emit_in(g, saves, slots, [], bound, spare, prog, file, frame, prefix ++ Cons(Folded, ps), names, Some(ends)),
+        Body::Again(ids).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame,
+            prefix ++ Cons(Folded, qs), names, Some(ends))) {
+    retry_turn_moves(pick, next, saves, slots, prog, file, frame, ids, ends.state, ends.head, False,
+        prefix, ps, qs, names, short, λ _ => chosen, step)
+}
+
+theorem retry_leave(pick: Nat → Bool, next: FEmitted → List<Place> → Type, g: CallGuards, saves, slots, bound, spare: Nat,
+    prog: Prog, file: File, frame: List<Option<Nat>>, ids: List<Typed>, ends: PassEnds, prefix, ps, qs: List<Place>,
+    names: Nat, short: List<Nat>, chosen: ends.last = False → shorts(short, ends.out) = pick(ends.out), step: TurnTail(next, names, ps, qs)):
+    FrameRetries(pick, next,
+        Body::Leave(ids).emit_in(g, saves, slots, [], bound, spare, prog, file, frame, prefix ++ Cons(Folded, ps), names, Some(ends)),
+        Body::Leave(ids).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame,
+            prefix ++ Cons(Folded, qs), names, Some(ends))) {
+    retry_turn_moves(pick, next, saves, slots, prog, file, frame, ids, ends.outs, ends.out, ends.last,
+        prefix, ps, qs, names, short, chosen, step)
+}

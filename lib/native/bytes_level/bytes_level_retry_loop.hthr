@@ -1,0 +1,323 @@
+// Loop emission decodes the state and output registers, opens the
+// head, emits the pass, then appends the exit and restores kept words.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_refinement;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import function_ir_lower_reads;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn loop_register_places(state, outs: List<Gpr>, tail: List<Place>) → List<Place> {
+    into_all(state) ++ (into_all(outs) ++ tail)
+}
+
+theorem take_loop_regs(rs: List<Gpr>, tail: List<Place>):
+    state_registers(into_all(rs) ++ tail, rs.len()) = Some(LoopTaken(rs, tail)) {
+    match rs {
+        Nil => refl,
+        Cons(r, rest) => cong_fn(λ (o: Option<LoopTaken>) => match o as λ _ => Option<LoopTaken> {
+            None => None,
+            Some(t) => Some(LoopTaken(Cons(r, t.registers), t.rest)),
+        }, take_loop_regs(rest, tail)),
+    }
+}
+
+fn loop_closed(file: File, saves, names: Nat, result: Option<File>, pass: Emitted) → Option<Emitted> {
+    result.map(λ out => Emitted(At(pass.prog, names + 3, Block([])), loop_keep_file(file, out, kept_order().drop(saves)),
+        pass.placement, pass.names))
+}
+
+fn loop_pass(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, prog: Prog, names: Nat, state, outs: List<Gpr>,
+    tail: List<Place>, entry: PlainEntry) → Option<Emitted> {
+    pass_of(plain_head(prog, entry.code, names), entry.head, tail, PassEnds(state, outs, names + 1, names + 3, True))
+}
+
+theorem loop_decode(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, saves: Nat, prog: Prog, file: File,
+    inputs, parameters, outputs: List<Typed>, state, outs: List<Gpr>, tail: List<Place>, names: Nat, short: List<Nat>,
+    width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len()):
+    emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, loop_register_places(state, outs, tail), names, short) =
+        file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state).and_then(λ entry =>
+            loop_pass(pass_of, prog, names, state, outs, tail, entry).and_then(
+                loop_closed(file, saves, names, input_file(word_ports(typed_ids(outputs)), outs)))) {
+    let body = λ (taken: LoopTaken) (result: LoopTaken) =>
+        file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers).and_then(λ entry =>
+            loop_pass(pass_of, prog, names, taken.registers, result.registers, result.rest, entry).and_then(
+                loop_closed(file, saves, names, input_file(word_ports(typed_ids(outputs)), result.registers))));
+    let get_out = λ (taken: LoopTaken) => state_registers(taken.rest, typed_ids(outputs).len()).and_then(body(taken));
+    let ps = loop_register_places(state, outs, tail);
+    let after = into_all(outs) ++ tail;
+    let first = trans(cong_fn(λ (n: Nat) => state_registers(ps, n), sym(width)), take_loop_regs(state, after));
+    let last = trans(cong_fn(λ (n: Nat) => state_registers(after, n), sym(count)), take_loop_regs(outs, tail));
+    trans(cong_fn(λ (o: Option<LoopTaken>) => o.and_then(get_out), first),
+        cong_fn(λ (o: Option<LoopTaken>) => o.and_then(body(LoopTaken(state, after))), last))
+}
+
+// The pass owes a suffix only when the output registers can be read.
+// This obligation allows an arbitrary continuation after the exit.
+fn after_loop(next: Emitted → List<Place> → Type, file: File, saves, names: Nat, result: Option<File>,
+    pass: Emitted, qs: List<Place>) → Type {
+    loop_closed(file, saves, names, result, pass).All(λ out => next(out, qs))
+}
+
+theorem retry_loop_closed(pick: Nat → Bool, next: Emitted → List<Place> → Type, file: File, saves, names: Nat, result: Option<File>,
+    pass: Emitted, qs: List<Place>):
+    after_loop(next, file, saves, names, result, pass, qs) → Retries(pick, next,
+        loop_closed(file, saves, names, result, pass), loop_closed(file, saves, names, result, pass.retried(pick, qs))) {
+    match result {
+        None => λ _ => trivial,
+        Some(_) => λ h => Exists(qs, ⟨refl, h⟩),
+    }
+}
+
+// Opening the loop inserts two blocks, so the shortened pass starts
+// at the same head label. All jumps to the head or exit come from
+// the pass itself, with exactly the PassEnds supplied by emit_loop_by.
+theorem retry_loop_by(pick: Nat → Bool, next: Emitted → List<Place> → Type,
+    near, retry: Prog → File → List<Place> → PassEnds → Option<Emitted>, saves: Nat, prog: Prog, file: File,
+    inputs, parameters, outputs: List<Typed>, state, outs: List<Gpr>, ps, qs: List<Place>, names: Nat, short: List<Nat>,
+    width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len(),
+    inner: (entry: PlainEntry) → file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state) = Some(entry) →
+        Retries(pick, after_loop(next, file, saves, names, input_file(word_ports(typed_ids(outputs)), outs)),
+            loop_pass(near, prog, names, state, outs, ps, entry), loop_pass(retry, prog.shorten(pick), names, state, outs, qs, entry))):
+    Retries(pick, next, emit_loop_by(near, saves, prog, file, inputs, parameters, outputs, loop_register_places(state, outs, ps), names, []),
+        emit_loop_by(retry, saves, prog.shorten(pick), file, inputs, parameters, outputs, loop_register_places(state, outs, qs), names, short)) {
+    let result = input_file(word_ports(typed_ids(outputs)), outs);
+    let mid = after_loop(next, file, saves, names, result);
+    let close = loop_closed(file, saves, names, result);
+    let a = loop_pass(near, prog, names, state, outs, ps);
+    let b = loop_pass(retry, prog.shorten(pick), names, state, outs, qs);
+    let entry = file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state);
+    let both = λ (o: Option<PlainEntry>) => Retries(pick, next, o.and_then(λ x => a(x).and_then(close)), o.and_then(λ x => b(x).and_then(close)));
+    let same: both(entry) = (match entry as λ o => entry = o → both(o) {
+        None => λ _ => trivial,
+        Some(x) => λ ok => retry_bind(pick, mid, next, a(x), b(x), close, close, inner(x, ok),
+            retry_loop_closed(pick, next, file, saves, names, result)),
+    })(refl);
+    let first = loop_decode(near, saves, prog, file, inputs, parameters, outputs, state, outs, ps, names, [], width, count);
+    let second = loop_decode(retry, saves, prog.shorten(pick), file, inputs, parameters, outputs, state, outs, qs, names, short, width, count);
+    rewrite(first, second, same)
+}
+
+// Both rotated and threaded loops require a local pass. A pass
+// containing a call, for example, must use the ordinary emitter.
+theorem nonlocal_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    placement: List<Place>, names: Nat, short: List<Nat>, calls: inner.local_pass() = False):
+    rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) = None {
+    match rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) {
+        None => refl,
+        Some(r) => match r {
+            Rotated(d) => absurd(trans(sym(calls), d.local)),
+            ThreadedPass(d) => absurd(trans(sym(calls), d.local)),
+        },
+    }
+}
+
+theorem choose_plain_loop(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,
+    saves: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>,
+    plain: rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) = None):
+    choose_loop(pass_of, slots, inner, saves, prog, file, inputs, parameters, outputs, placement, names, short) =
+        emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short) {
+    let ordinary = emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short);
+    cong_fn(λ (o: Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)>) =>
+        match o { None => ordinary, Some(r) => Some(r.emitted()) }, plain)
+}
+
+fn pass_emitter(inner: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare, names: Nat,
+    prog: Prog, file: File, ps: List<Place>, ends: PassEnds) → Option<Emitted> {
+    fe_emitted(inner.emit_in(g, saves, slots, short, bound, spare, prog, file, [], ps, names + 4, Some(ends)))
+}
+
+// Strip the frame moves and optional loop save count. Inputs and
+// outputs consume one Into each. Everything after them goes to the pass.
+theorem emit_plain_loop(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, g: CallGuards,
+    saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps: List<Place>, names: Nat, start: Prog, head: File, live: List<Option<Nat>>, rest: List<Place>, kept: Nat, places: List<Place>,
+    moved: frame_moves(saves, slots, prog, file, frame, ps) = Some(Moved(start, head, live, rest)),
+    decoded: loop_saves(saves, rest) = LoopSaves(kept, places),
+    plain: rotated_loop(kept, frame_room(live, slots), start, head, inputs, parameters, inner, outputs, places, names, short) = None):
+    Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, ps, names) =
+        framed_as(emit_loop_by(pass_emitter(inner, g, kept, frame_room(live, slots), short, bound, spare, names),
+            kept, start, head, inputs, parameters, outputs, places, names, short), live) {
+    let loop = λ (p: Prog) (f: File) (fr: List<Option<Nat>>) (ls: LoopSaves) =>
+        framed_as(choose_loop(pass_emitter(inner, g, ls.pass_saves, frame_room(fr, slots), short, bound, spare, names),
+            frame_room(fr, slots), inner, ls.pass_saves, p, f, inputs, parameters, outputs, ls.rest, names, short), fr);
+    let emit = λ (o: Option<Moved>) => o.and_then(λ m => loop(m.prog, m.file, m.frame, loop_saves(saves, m.placement)));
+    let room = frame_room(live, slots);
+    let pass = pass_emitter(inner, g, kept, room, short, bound, spare, names);
+    trans(cong_fn(emit, moved), trans(cong_fn(loop(start, head, live), decoded),
+        cong_fn(λ (o: Option<Emitted>) => framed_as(o, live),
+            choose_plain_loop(pass, room, inner, kept, start, head, inputs, parameters, outputs, places, names, short, plain))))
+}
+
+theorem retry_plain_loop(pick: Nat → Bool, next: FEmitted → List<Place> → Type,
+    inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, g: CallGuards,
+    saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps, qs: List<Place>, names: Nat, start: Prog, head: File, live: List<Option<Nat>>, rest, rest_short: List<Place>,
+    kept: Nat, state, outs: List<Gpr>, tail, tail_short: List<Place>,
+    moved: frame_moves(saves, slots, prog, file, frame, ps) = Some(Moved(start, head, live, rest)),
+    moved_short: frame_moves(saves, slots, prog.shorten(pick), file, frame, qs) = Some(Moved(start.shorten(pick), head, live, rest_short)),
+    decoded: loop_saves(saves, rest) = LoopSaves(kept, loop_register_places(state, outs, tail)),
+    decoded_short: loop_saves(saves, rest_short) = LoopSaves(kept, loop_register_places(state, outs, tail_short)),
+    width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len(),
+    plain: rotated_loop(kept, frame_room(live, slots), start, head, inputs, parameters, inner, outputs,
+        loop_register_places(state, outs, tail), names, []) = None,
+    plain_short: rotated_loop(kept, frame_room(live, slots), start.shorten(pick), head, inputs, parameters, inner, outputs,
+        loop_register_places(state, outs, tail_short), names, short) = None,
+    pass: (entry: PlainEntry) → head.plain_entry(kept, typed_ids(inputs), typed_ids(parameters), state) = Some(entry) →
+        FrameRetries(pick, λ e => after_loop(λ out => next(FEmitted(out, live)), head, kept, names,
+            input_file(word_ports(typed_ids(outputs)), outs), e.emitted),
+            inner.emit_in(g, kept, frame_room(live, slots), [], bound, spare, plain_head(start, entry.code, names), entry.head, [], tail,
+                names + 4, Some(PassEnds(state, outs, names + 1, names + 3, True))),
+            inner.emit_in(g, kept, frame_room(live, slots), short, bound, spare, plain_head(start.shorten(pick), entry.code, names), entry.head, [], tail_short,
+                names + 4, Some(PassEnds(state, outs, names + 1, names + 3, True))))):
+    FrameRetries(pick, next,
+        Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)) {
+    let room = frame_room(live, slots);
+    let near = pass_emitter(inner, g, kept, room, [], bound, spare, names);
+    let retry = pass_emitter(inner, g, kept, room, short, bound, spare, names);
+    let places = loop_register_places(state, outs, tail);
+    let places_short = loop_register_places(state, outs, tail_short);
+    let first = emit_plain_loop(inputs, parameters, inner, outputs, g, saves, slots, [], bound, spare, prog, file, frame,
+        ps, names, start, head, live, rest, kept, places, moved, decoded, plain);
+    let last = emit_plain_loop(inputs, parameters, inner, outputs, g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame,
+        qs, names, start.shorten(pick), head, live, rest_short, kept, places_short, moved_short, decoded_short, plain_short);
+    let finish = λ (out: Emitted) => next(FEmitted(out, live));
+    let mid = after_loop(finish, head, kept, names, input_file(word_ports(typed_ids(outputs)), outs));
+    let ends = Some(PassEnds(state, outs, names + 1, names + 3, True));
+    let step = retry_loop_by(pick, finish, near, retry, kept, start, head, inputs, parameters, outputs, state, outs, tail, tail_short,
+        names, short, width, count, λ entry ok => retry_fe_emitted(pick, mid,
+            inner.emit_in(g, kept, room, [], bound, spare, plain_head(start, entry.code, names), entry.head, [], tail, names + 4, ends),
+            inner.emit_in(g, kept, room, short, bound, spare, plain_head(start.shorten(pick), entry.code, names), entry.head, [], tail_short, names + 4, ends),
+            pass(entry, ok)));
+    rewrite(first, last, retry_framed_as(pick, next, live,
+        emit_loop_by(near, kept, start, head, inputs, parameters, outputs, places, names, []),
+        emit_loop_by(retry, kept, start.shorten(pick), head, inputs, parameters, outputs, places_short, names, short), step))
+}
+
+// Rotation jumps over the first work pass to the test, then branches
+// back to the work label. The two label decisions are independent.
+theorem retry_latch_entry(pick: Nat → Bool, setup: Prog, names: Nat, short: List<Nat>,
+    chosen: shorts(short, names + 1) = pick(names + 1)):
+    latch_entry(setup, names, []).shorten(pick) = latch_entry(setup.shorten(pick), names, short) {
+    cong_fn(λ (b: Bool) => At(At(setup.shorten(pick), 0, jmp_item(b, names + 1)), names + 2, Block([])), sym(chosen))
+}
+
+theorem retry_latch_test(pick: Nat → Bool, work: Prog, names: Nat, test: Test, short: List<Nat>,
+    chosen: shorts(short, names + 2) = pick(names + 2)):
+    latch_test(work, names, test, []).shorten(pick) = latch_test(work.shorten(pick), names, test, short) {
+    cong_fn(λ (b: Bool) => plain_head(work.shorten(pick), [], names).branched_by(test.negated(), names + 2, b), sym(chosen))
+}
+
+// The two emitter calls inside the rotation. Keeping them apart from
+// the recognizer lets the work arm supply the next placement and names.
+fn rotated_work(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, prog: Prog, entry: PlainEntry, places: List<Place>,
+    names: Nat, state: List<Gpr>) → Option<Emitted> {
+    guard.work.falling(saves, slots, short, latch_entry(At(prog, 0, Block(entry.code)), names, short),
+        entry.head.know(guard.known()).know(Truth(guard.bit)), places, names + 4, state, names + 1)
+}
+
+fn rotated_exit(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, entry: PlainEntry, names: Nat,
+    outs: List<Gpr>, test: Test, work: Emitted) → Option<Emitted> {
+    Body::Again(guard.done).falling(saves, slots, short, latch_test(work.prog, names, test, short),
+        entry.head.know(guard.known()).know(Falsity(guard.bit)), work.placement, work.names, outs, names + 3)
+}
+
+theorem retry_rotated_pass(pick: Nat → Bool, mid, next: Emitted → List<Place> → Type, guard: LoopGuard,
+    saves, slots: Nat, short: List<Nat>, prog: Prog, entry: PlainEntry, ps, qs: List<Place>, names: Nat, state, outs: List<Gpr>, test: Test,
+    skip: shorts(short, names + 1) = pick(names + 1), back: shorts(short, names + 2) = pick(names + 2),
+    ran: Retries(pick, mid, rotated_work(guard, saves, slots, [], prog, entry, ps, names, state),
+        guard.work.falling(saves, slots, short, latch_entry(At(prog, 0, Block(entry.code)), names, []).shorten(pick),
+            entry.head.know(guard.known()).know(Truth(guard.bit)), qs, names + 4, state, names + 1)),
+    left: (work: Emitted) → (tail: List<Place>) → mid(work, tail) → Retries(pick, next,
+        rotated_exit(guard, saves, slots, [], entry, names, outs, test, work),
+        Body::Again(guard.done).falling(saves, slots, short, latch_test(work.prog, names, test, []).shorten(pick),
+            entry.head.know(guard.known()).know(Falsity(guard.bit)), tail, work.names, outs, names + 3))):
+    Retries(pick, next,
+        rotated_work(guard, saves, slots, [], prog, entry, ps, names, state).and_then(rotated_exit(guard, saves, slots, [], entry, names, outs, test)),
+        rotated_work(guard, saves, slots, short, prog.shorten(pick), entry, qs, names, state)
+            .and_then(rotated_exit(guard, saves, slots, short, entry, names, outs, test))) {
+    let near = rotated_work(guard, saves, slots, [], prog, entry, ps, names, state);
+    let retry = rotated_work(guard, saves, slots, short, prog.shorten(pick), entry, qs, names, state);
+    let first = j(retry_latch_entry(pick, At(prog, 0, Block(entry.code)), names, short, skip), λ p _ =>
+        Retries(pick, mid, near, guard.work.falling(saves, slots, short, p,
+            entry.head.know(guard.known()).know(Truth(guard.bit)), qs, names + 4, state, names + 1)), ran);
+    let finish = rotated_exit(guard, saves, slots, [], entry, names, outs, test);
+    retry_bind(pick, mid, next, near, retry, finish, rotated_exit(guard, saves, slots, short, entry, names, outs, test),
+        first, λ work tail h => j(retry_latch_test(pick, work.prog, names, test, short, back),
+            λ p _ => Retries(pick, next, finish(work), Body::Again(guard.done).falling(saves, slots, short, p,
+                entry.head.know(guard.known()).know(Falsity(guard.bit)), tail, work.names, outs, names + 3)), left(work, tail, h)))
+}
+
+// Recover the successful emitter calls from the chosen rotation. This
+// lets a proof about the work and exit arms feed choose_loop directly.
+fn Rotation::pass_code({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)) → Option<Emitted> {
+    match r {
+        Rotated(d) => rotated_work(d.guard, saves, slots, short, prog, d.entry, d.places, names, d.state)
+            .and_then(rotated_exit(d.guard, saves, slots, short, d.entry, names, d.outs, d.tested.test))
+            .and_then(loop_closed(file, saves, names, Some(d.result))),
+        ThreadedPass(d) => fe_emitted(inner.emit_shared(saves, slots, short, plain_head(prog, d.entry.code, names), d.entry.head, [], d.places,
+            names + 4, PassEnds(d.state, d.outs, names + 1, names + 3, True), Nil)).and_then(loop_closed(file, saves, names, Some(d.result))),
+    }
+}
+
+theorem Rotation::pass_result({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)):
+    r.pass_code() = Some(r.emitted()) {
+    match r {
+        Rotated(d) => {
+            let exit = rotated_exit(d.guard, saves, slots, short, d.entry, names, d.outs, d.tested.test);
+            let close = loop_closed(file, saves, names, Some(d.result));
+            trans(cong_fn(λ (o: Option<Emitted>) => o.and_then(exit).and_then(close), d.ran),
+                cong_fn(λ (o: Option<Emitted>) => o.and_then(close), d.left))
+        },
+        ThreadedPass(d) => cong_fn(λ (o: Option<FEmitted>) =>
+            fe_emitted(o).and_then(loop_closed(file, saves, names, Some(d.result))), d.passed),
+    }
+}
+
+theorem choose_rotated_loop(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,
+    saves: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>,
+    r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short),
+    chosen: rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) = Some(r)):
+    choose_loop(pass_of, slots, inner, saves, prog, file, inputs, parameters, outputs, placement, names, short) = r.pass_code() {
+    let ordinary = emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short);
+    trans(cong_fn(λ (o: Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)>) =>
+        match o { None => ordinary, Some(rot) => Some(rot.emitted()) }, chosen), sym(r.pass_result()))
+}
+
+// The planner omits Saving when the pass uses the enclosing save
+// count. A nonempty register prefix then starts with Into and cannot
+// be mistaken for another save count.
+theorem loop_register_saves(saves: Nat, state, outs: List<Gpr>, tail: List<Place>,
+    present: state ≠ [] ∨ outs ≠ []):
+    loop_saves(saves, loop_register_places(state, outs, tail)) = LoopSaves(saves, loop_register_places(state, outs, tail)) {
+    match state {
+        Cons(_, _) => refl,
+        Nil => match outs {
+            Cons(_, _) => refl,
+            Nil => match present { Inl(h) => false_elim(h(refl)), Inr(h) => false_elim(h(refl)) },
+        },
+    }
+}
+
+theorem loop_count_saves(saves, kept: Nat, ps: List<Place>, le: kept <= saves):
+    loop_saves(saves, Cons(Saving(kept), ps)) = LoopSaves(kept, ps) {
+    j(sym(kept.leb_true(saves, le)), λ b _ =>
+        (match b { True => LoopSaves(kept, ps), False => LoopSaves(saves, Cons(Saving(kept), ps)) }) = LoopSaves(kept, ps), refl)
+}
