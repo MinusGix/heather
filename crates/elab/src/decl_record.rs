@@ -20,7 +20,7 @@ use heather_kernel::term::{GlobalBinding, SealedProof};
 
 use crate::diagnostics::Warning;
 use crate::import_usage::UsageEvent;
-use crate::module_delta::{DeltaEvent, Deltas, DeltasMut, ModuleReplayError, extend_sealed};
+use crate::module_delta::{DeltaEvent, Deltas, DeltasMut, ModuleReplayError};
 use crate::module_image::same_proof;
 use crate::module_relocate;
 use crate::names::Scope;
@@ -565,7 +565,7 @@ impl Elaborator {
         }
 
         let mut clean = true;
-        DeltasMut(self).recheck_extension(
+        let checked = DeltasMut(self).recheck_extension(
             &record.module,
             &relocated.extension,
             &relocated.sealed,
@@ -573,7 +573,7 @@ impl Elaborator {
             &mut clean,
         )?;
 
-        extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+        self.psi = checked;
         if let Some(kept) = &mut self.pass.export_proofs {
             for (k, proof) in &relocated.export_proofs {
                 if let Some(GlobalBinding::Tm { ty, body: None, .. }) = relocated.extension.get(*k) {
@@ -724,18 +724,21 @@ impl Elaborator {
                 }
             }
             let mut clean = true;
-            if let Err(e) = DeltasMut(self).recheck_extension(
+            let checked = match DeltasMut(self).recheck_extension(
                 &record.module,
                 &relocated.extension,
                 &relocated.sealed,
                 false,
                 &mut clean,
             ) {
-                self.restore_module_pass(checkpoint);
-                return Err(e);
-            }
+                Ok(checked) => checked,
+                Err(e) => {
+                    self.restore_module_pass(checkpoint);
+                    return Err(e);
+                }
+            };
 
-            extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+            self.psi = checked;
             if let Some(kept) = &mut self.pass.export_proofs {
                 for (k, proof) in &relocated.export_proofs {
                     if let Some(GlobalBinding::Tm { ty, body: None, .. }) =

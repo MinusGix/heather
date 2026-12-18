@@ -1295,7 +1295,7 @@ impl DeltasMut<'_> {
         let sealed = previous.sealed_in(slice.psi.clone());
         // Inline, whatever the pool's width: the pool holds the bodies of the
         // items elaborated around this one, and their join is the module's.
-        self.recheck_extension(&previous.module, bindings, &sealed, false, &mut true)?;
+        let checked = self.recheck_extension(&previous.module, bindings, &sealed, false, &mut true)?;
         // The item's text is unchanged but may sit elsewhere in the file:
         // every span the slice carries moves with it.
         let offset = start as i64 - slice.start as i64;
@@ -1305,7 +1305,7 @@ impl DeltasMut<'_> {
             Deltas(self).preflight_module_event(event)?;
         }
         let slice_base = self.psi.bindings.len();
-        extend_sealed(&mut self.psi, bindings, &sealed);
+        self.psi = checked;
         if let Some(kept) = &mut self.pass.export_proofs {
             for (k, proof) in previous.export_proofs_in(slice.psi.clone()) {
                 if let Some(GlobalBinding::Tm { ty, body: None, .. }) = bindings.get(k) {
@@ -1444,21 +1444,26 @@ impl Elaborator {
             return Err(ModuleReplayError::MetadataConflict("reexports"));
         }
         let gate = self.policy.gate.clone();
-        match (&gate, replay) {
-            (Some(g), Some(key)) if g.admits_replay(key) => {}
+        let checked = match (&gate, replay) {
+            (Some(g), Some(key)) if g.admits_replay(key) => None,
             _ => {
                 let mut clean = true;
-                DeltasMut(self).recheck_extension(&delta.module, &delta.extension, &delta.sealed, true, &mut clean)?;
+                let checked = DeltasMut(self).recheck_extension(&delta.module, &delta.extension, &delta.sealed, true, &mut clean)?;
                 if let (Some(g), Some(key), true) = (&gate, replay, clean) {
                     g.replay_accepted(key);
                 }
+                Some(checked)
             }
-        }
+        };
 
         let base = self.psi.bindings.len();
         let mut candidate = self.semantic_image().elaborator();
         candidate.names.enter_scope(delta.scope.clone());
-        extend_sealed(&mut candidate.psi, &delta.extension, &delta.sealed);
+        if let Some(checked) = checked {
+            candidate.psi = checked;
+        } else {
+            extend_sealed(&mut candidate.psi, &delta.extension, &delta.sealed);
+        }
         // Check every operation against the dependency world before applying
         // any of them. Some one-module commits intentionally share a logical
         // name across correlated registries; intra-delta duplicates were
@@ -1514,6 +1519,11 @@ impl DeltasMut<'_> {
     /// 2026-09-17 a replay rechecked every stored body regardless, so a warm
     /// run of an unchanged file cost more than an edited one
     /// (`issues/semantic-replay-phase-attribution.md`).
+    ///
+    /// Install the returned prefix only after the remaining preflight checks.
+    /// Recommitting the same bindings would assign fresh slot identities.
+    /// After a multi-binding record the verdict store would see a divergent
+    /// world and copy its entire hash prefix on the next lookup.
     pub(crate) fn recheck_extension(
         &mut self,
         module: &str,
@@ -1521,7 +1531,7 @@ impl DeltasMut<'_> {
         sealed: &[(usize, Rc<SealedProof>)],
         on_pool: bool,
         clean: &mut bool,
-    ) -> Result<(), ModuleReplayError> {
+    ) -> Result<crate::Shared<GlobalCtx>, ModuleReplayError> {
         let gate = self.policy.gate.clone();
         // `on_pool == false` keeps every body on this thread even at width:
         // a slice replay runs inside a module pass whose own deferred bodies
@@ -1531,8 +1541,11 @@ impl DeltasMut<'_> {
         // computes with an earlier theorem's witness needs its sealed proof
         // in the prefix: with any, take the per-binding loop below.
         if gate.is_none() && inline && sealed.is_empty() {
-            return typing::check_signature_extension(&self.psi, extension, 0, self.policy.fuel)
-                .map_err(ModuleReplayError::Kernel);
+            typing::check_signature_extension(&self.psi, extension, 0, self.policy.fuel)
+                .map_err(ModuleReplayError::Kernel)?;
+            let mut checked = self.psi.clone();
+            extend_sealed(&mut checked, extension, sealed);
+            return Ok(checked);
         }
         let mut prefix = Rc::clone(&self.psi.0);
         let mut statement = Ok(());
@@ -1686,7 +1699,7 @@ impl DeltasMut<'_> {
                 Err(_) => g.abandon(&self.psi),
             }
         }
-        verdict
+        verdict.map(|()| crate::Shared(prefix))
     }
 
     pub(crate) fn apply_module_event(&mut self, event: DeltaEvent) {
@@ -1945,6 +1958,38 @@ mod tests {
         target
             .elab_module_source("bad", "fn value() -> Nat { 0 }")
             .expect("the rejected delta exposed neither its name nor its binding");
+    }
+
+    #[test]
+    fn replay_keeps_the_binding_slots_seen_by_the_gate() {
+        use crate::gate::{GateItem, KernelGate};
+        use heather_kernel::term::GlobalMark;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct Probe(Mutex<Option<(usize, GlobalMark)>>);
+
+        impl KernelGate for Probe {
+            fn admits(&self, psi: &GlobalCtx, _: &GateItem<'_>) -> bool {
+                *self.0.lock().unwrap() = Some((psi.bindings.len(), psi.bindings.mark()));
+                false
+            }
+
+            fn accepted(&self, _: &GlobalCtx, _: &GateItem<'_>, _: &[usize], _: &[usize]) {}
+        }
+
+        let identity = ModuleDependencyIdentity::default();
+        let delta = Elaborator::new().elab_module_delta(
+            "slots", "fn first() -> Nat { 0 }\nfn second() -> Nat { 1 }", identity.clone(),
+        ).unwrap();
+        let gate = Arc::new(Probe::default());
+        let mut target = Elaborator::new();
+        let base = target.psi().bindings.len();
+        target.set_gate(gate.clone());
+        target.replay_module_delta(&delta, &identity).unwrap();
+        let (len, mark) = gate.0.lock().unwrap().take().unwrap();
+        assert!(len > base, "the second check saw the first binding");
+        assert_eq!(target.psi().bindings.common_shared_prefix(&mark), len);
     }
 
     /// The recheck of a stored suffix runs its definition bodies on the
