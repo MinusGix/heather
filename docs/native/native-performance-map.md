@@ -266,15 +266,90 @@ and worker. Probe setup alone took 0.53–0.82 s. The new daemon retained
 one base and two full snapshots after the edit, with 698–703 MiB RSS
 at the final status sample. These are small samples under variable load.
 
-**Fresh processes still pay for the world.** On disk the [replay decoder](../../crates/elab/src/module_image.rs)
+**Full world restoration.** On disk the [replay decoder](../../crates/elab/src/module_image.rs)
 validates but skips retaining incremental metadata, and the [cache](../../crates/cache/src/decl_cache.rs)
 reads shared slot indices directly. Native replay computes the requested
 full or opaque hashes and their transitive inputs on demand. A displaced
 binding falls back to a complete relocation index. The fresh-process
 control still decoded 21,687 records and caught a deliberately broken
 indirect generator helper. The timings show no clear startup win.
-The next disk experiment needs to reduce how many bindings are restored
-while preserving lookup failures, registration order and kernel checks.
+The full path now reuses scope and relocation buffers and refreshes the
+elaboration view at group boundaries. Every binding still goes through
+the gate.
+
+### Running a probe without restoring the elaborator
+
+Why 21,687? The compiler loaded the entire support and source graph to
+elaborate a generated module. Its last operation was to ask the evaluator
+for a handful of number lists. Even a caller with the certificate verdict
+already on disk paid for all 325 groups when the lists were missing.
+
+The [shared Heather code](../../lib/lang/ownership/owned_probe.hthr) now
+takes the schema, program and options through one generated call. Resolve
+rules, learners, loop passes and word passes in the **client** scope once.
+Pass the same choices through planning, replay and read-back. The shared
+code has its own checked cache entry. The standalone certificate keeps its
+own imports and never needs the probe.
+
+After a successful certified export, keep the [evaluator program](../../crates/cli/src/owned/program.rs)
+for the actual reads. It contains bodies with their arities and original
+positions, primitive assignments, computational redirects and ordered
+roots. Only the untrusted machine can use it. The verdict store must bind
+its exact bytes to the request, including the source graph, options,
+freshness and semantics. The machine runs lowering again. A missing body
+or a mismatch against the previous digest of the number lists discards
+the result. Kernel fallback or a sealed proof read prevents publication.
+Keep one revision per export and bound the directory to 128 MiB on a
+best-effort basis.
+
+The ordinary certificate path still requires its own verdict over the
+exact generated certificate or a fresh kernel check and assumption check.
+A first export, changed dependency or absent certificate verdict still
+needs the checked world. Test the distinction by moving only
+`native-answers` aside for a rerun, and **both** `native-answers` and
+`native-programs` for full probe setup. Keep verdicts and warm module
+images in place. Replace a generator helper with a failure to check that
+the source graph invalidates the saved program.
+
+**CutSat, dev binary, fresh processes.** Compared against `33a50de3b`
+on the same `cs_rd` fixture, one module and kernel worker, warm disk
+dependencies, `--accept-stale-images`, no daemon. Every export matched
+the assembly. These samples include concurrent test load.
+
+| State | Request time | Declaration records decoded |
+|---|---:|---:|
+| Previous CLI, warm certificate, answers removed | 7.01 s | 21,687 |
+| First checked export with shared probe | 7.38 s | 21,687 |
+| Warm certificate and program, answers removed, five processes | 215–546 ms, median 291 ms | 0 |
+| Answers retained after rerun | 150 ms | 0 |
+| Corrupted program, answers removed | 7.20 s | 21,752 |
+
+A negative control changed the indirect generator helper
+`canonical_global_name` to fail. The fresh process reported that failure
+and wrote no assembly. Adding an empty search directory left the program
+inputs unchanged but altered the certificate's recheck comment. That run
+reused the evaluator inputs (51 ms), restored imports (4.66 s), checked
+the new certificate (654 ms) and produced identical assembly.
+
+The saved program occupied 2.69 MiB for 952 bodies. Rerunning it took
+56–83 ms. Publishing it cost 46 ms of encoding on the first call. An
+allocating `echo_fresh` export, which lacks the ordinary cached lowering,
+took 5.66 s and then 222 and 205 ms with all caches left in place. The
+three binaries matched and echoed the same input.
+
+**Setup in isolation.** With both stores emptied on each daemon request,
+generating text and forking took microseconds, signature detection
+2–5 ms, and elaborating the former generated code 487–695 ms. Nine
+fresh probe setups with one resident daemon took 29–195 ms, median 51 ms.
+The second request was consistently slower. The shared module itself
+cost about 0.7 s once on a cache miss.
+
+Source discovery now dominates the short path. Memoizing canonical paths,
+file checks and enclosing packages **within one walk** cut a fresh
+process from 111,364 to 4,970 `readlink` calls and from 64,203 to 5,796
+`statx` calls. Every request still reads each source. Next measure the
+remaining scans and find a smaller checked environment for a genuinely
+new export. Reusing evaluator inputs alone cannot check a new certificate.
 
 ### Direct shortening experiment
 
@@ -382,8 +457,10 @@ flowchart TD
     I4 --> I2
     I2 --> I5["Restore a checked resident prefix · implemented"]
     I2 --> I6["Decode replay metadata selectively and hash on demand · implemented"]
-    I6 --> I7["Reduce bindings restored on process startup"]
-    I5 --> I8["Measure signature probes and compiler setup"]
+    I6 --> I7["Rerun from sparse evaluator inputs · implemented"]
+    I7 --> I9["Shrink the checked world for first exports"]
+    I5 --> I8["Share probe code and resolve registrations once · implemented"]
+    I8 --> I10["Reduce remaining source discovery work"]
     C --> C1["Group costs by generated theorem family"]
     C1 --> C3["Check frame and call summaries once for every stack-room round"]
     C3 --> C2["Share one proved result per routine and stage"]

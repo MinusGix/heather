@@ -51,8 +51,11 @@ shares repeated dependency slots across generators in each bundle.
 The daemon [reuses a checked prefix](native/native-performance-map.md#keeping-a-checked-native-world-resident)
 under either freshness policy, keeping strict requests isolated from
 stale snapshots. Warm CutSat repeats now skip all 325 groups. Disk replay
-loads metadata selectively and hashes dependencies on demand. Reducing
-the binding count on startup and the cost of compiler probes remain open.
+loads metadata selectively and hashes dependencies on demand. A [shared compiler probe](native/native-performance-map.md#running-a-probe-without-restoring-the-elaborator)
+resolves registrations at the client call. A fresh process can rerun
+an unchanged checked export from sparse evaluator inputs, skipping
+all declaration records. First exports and fresh certificate checks
+still need the full environment.
 The nonallocating [owned compiler](../crates/cli/src/owned.rs) emits
 near fragments once, then [shortens them](../lib/native/bytes_level/bytes_level_direct.hthr)
 using a global label index. The [layout proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)

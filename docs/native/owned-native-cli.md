@@ -59,10 +59,14 @@ and caller facts](optimizer-design.md#123-loop-invariants-and-call-arguments)
 directly from the original IR. The call specialization API is available
 to Heather passes. The CLI still compiles callees for general arguments.
 
-The probe module (`heather_owned_probe`, written by `Defs::probe`) states
-each stage's verdict, the layout, the entry's words and the bytes as
-`List<Nat>`. They are read on the untrusted evaluator
-(`function_ir_source::Reads`), as `heather eval` reads them.
+The generated `heather_owned_probe::oc_bundle` calls
+[`owned_probe::read_bundle`](../../lib/lang/ownership/owned_probe.hthr)
+with the client's schema, program and optimizer registrations.
+The untrusted evaluator reads each stage's verdict, the layout, the
+entry's words and the bytes as a single `List<Nat>`. When cached
+answers are missing, a fresh process can [rerun the evaluator](native-performance-map.md#running-a-probe-without-restoring-the-elaborator)
+from the definitions an earlier checked export used. The certificate
+still needs a kernel check or a matching certificate verdict.
 
 Where the planner or the lowering refuses, a second module reads the
 library's own report, `Program::lower_planned_refusal`
