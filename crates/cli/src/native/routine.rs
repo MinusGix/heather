@@ -750,12 +750,9 @@ pub(crate) fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str,
     Ok((format!("{made}{}", staging.thms), proof))
 }
 
-/// Routine `k`'s scope a node at a time (lib/native/bytes_level/bytes_level_scope_staged.hthr):
-/// each node of its body (`body`, its definition among `defs`, its tree
-/// `b`) a theorem `node().fresh(before()) = Some(after())` at the lists the
-/// probe read (`oc_scope`, pre-order), a leaf's by `refl` and the rest's
-/// by the lemma of its construct; then `r.scope() = Some(list())`. The
-/// definitions and theorems, the scope's list's name and that theorem's.
+/// Check small subtrees with one conversion. Larger trees still compose
+/// bounded checks with the scope lemmas. Every result list used as a cut
+/// is justified by a theorem `node().fresh(before()) = Some(after())`.
 fn scope_text(p: &str, k: usize, r: &str, defs: &str, body: &str, b: &Bd, numbers: &[u64]) -> Result<(String, String, String), String> {
     let mut sc = Scoper { p, k, defs, lists: std::collections::HashMap::new(), text: String::new(), thms: String::new(), numbers, at: 0, next: 0 };
     let start = sc.list()?;
@@ -781,13 +778,19 @@ struct Scoper<'a> {
 impl Scoper<'_> {
     fn fresh(&mut self) -> usize { self.next += 1; self.next - 1 }
 
+    fn read_list(&mut self) -> Result<&[u64], String> {
+        let count = *self.numbers.get(self.at).ok_or_else(|| bad("scope"))?;
+        let count = usize::try_from(count).map_err(|_| bad("scope"))?;
+        let ids = self.numbers[self.at + 1..].get(..count).ok_or_else(|| bad("scope"))?;
+        self.at += 1 + count;
+        Ok(ids)
+    }
+
     /// The next counted list the probe read, as a definition; its name.
     /// Shares the longest already-emitted suffix (`[prefix...] ++ prev()`)
     /// so monotonically growing scope lists stay O(N) instead of O(N^2).
     fn list(&mut self) -> Result<String, String> {
-        let count = *self.numbers.get(self.at).ok_or_else(|| bad("scope"))? as usize;
-        let ids = self.numbers.get(self.at + 1..self.at + 1 + count).ok_or_else(|| bad("scope"))?.to_vec();
-        self.at += 1 + count;
+        let ids = self.read_list()?.to_vec();
         if let Some(name) = self.lists.get(&ids) { return Ok(name.clone()); }
         let body = (1..ids.len())
             .find_map(|cut| self.lists.get(&ids[cut..]).map(|prev| format!("[{}] ++ {prev}()", join(&ids[..cut]))))
@@ -806,11 +809,32 @@ impl Scoper<'_> {
         name
     }
 
+    /// Count the preorder lists in stage_fresh, charging for both body
+    /// nodes and instructions. Stop looking as soon as a cut is necessary.
+    fn small_trace(b: &Bd, budget: &mut usize) -> Option<usize> {
+        *budget = budget.checked_sub(1)?;
+        Some(match b {
+            Bd::Seq(a, b) | Bd::Branch(_, a, b) =>
+                1 + Self::small_trace(a, budget)? + Self::small_trace(b, budget)?,
+            // The loop also records its initial scope before the inner body.
+            Bd::Loop { inner, .. } => 2 + Self::small_trace(inner, budget)?,
+            Bd::Leaf(is) => { *budget = budget.checked_sub(is.len())?; 1 }
+            Bd::Other(_) => 1,
+        })
+    }
+
     /// The node `name` (its tree `b`) from the ids `before`: its
     /// theorem's name and its list's.
     fn node(&mut self, name: &str, b: &Bd, before: &str) -> Result<(String, String), String> {
         let after = self.list()?;
         let statement = format!("{name}().fresh({before}()) = Some({after}())");
+        let mut budget = PART;
+        if let Some(lists) = Self::small_trace(b, &mut budget) {
+            // The root result above is checked against the entire subtree.
+            // Consume its intermediate trace without emitting definitions.
+            for _ in 1..lists { self.read_list()?; }
+            return Ok((self.theorem(statement, "refl".into()), after));
+        }
         let proof = match b {
             Bd::Seq(first, rest) => {
                 let (nf, nr) = children(self.defs, name)?;
@@ -840,6 +864,21 @@ impl Scoper<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_scope_cuts_consume_exactly_the_nested_trace() {
+        let tree = Bd::Loop { inputs: "[]".into(), parameters: "[]".into(), outputs: "[]".into(),
+            inner: Box::new(Bd::Branch(0, Box::new(Bd::Leaf(vec![])), Box::new(Bd::Leaf(vec![])))) };
+        // Routine start, loop result and start, branch result, two leaves.
+        let trace = [0, 1, 42, 0, 1, 9, 0, 0];
+        let check = |ids: &[u64]| scope_text("p", 0, "r", "", "b", &tree, ids);
+        let (text, _, _) = check(&trace).unwrap();
+        assert_eq!(text.matches(".fresh(").count(), 1);
+        assert!(!text.contains("[9]"));
+        assert!(check(&trace[..7]).is_err());
+        assert!(check(&[0, u64::MAX]).is_err());
+        assert!(Scoper::small_trace(&tree, &mut 3).is_none());
+    }
 
     #[test]
     fn replay_bodies_share_only_equal_subtrees_and_keep_leaf_cuts() {
