@@ -1,6 +1,6 @@
 # What should a native build pay for?
 
-**Working map · 18 December 2026 · direct shortening**
+**Working map · 18 December 2026 · dependency replay and stack-room proofs**
 
 Aim for a small edit to check only the work it changes, a fresh build to
 check each fact once, and a compiler whose built-in passes are proved to
@@ -17,6 +17,108 @@ The child stopped on signal 9 with a 300 CPU-second limit. It wrote
 no completed request row or assembly comparison. The cause and phase
 remain unknown. Separately the warm retry test checked in 4.55 s with
 11,941 cached declarations and zero new kernel checks.
+
+### What does an unchanged dependency cost?
+
+On `84554859e` two import-only CutSat probes shared warm images and
+declaration records, with separate empty answer stores, one worker of
+each kind, no daemon and `--accept-stale-images`. A deliberately absent
+export stopped each probe after imports, before lowering. These probes
+omitted the assembly adapter. Both decoded 21,306 records. The difference
+was which kernel verdicts were already available.
+
+| Seconds in the import path | Empty verdict store | Warm verdict store |
+| --- | ---: | ---: |
+| Entire import phase | 32.64 | 8.52 |
+| Record load | 1.47 | 1.52 |
+| Validation | 1.47 | 1.13 |
+| Relocation | 2.40 | 2.44 |
+| Restore, including the kernel gate | 24.01 | 0.81 |
+
+These are diagnostic samples, with other work on the machine. The four
+counters cover part of the phase. Three independent causes surfaced.
+
+* **Rechecking.** Exact replay can feed a previously elaborated binding
+  back through the kernel. The group starting at `solver_push_inv` took
+  8.75 s with fresh verdicts and 62 ms with warm ones. One deeply nested
+  search function dominated. [Splitting its branches](../../lib/std/tactic/solver_push_inv.hthr)
+  brought the isolated check of that code from about 8 s to tens of
+  milliseconds. This leaves the gate in place.
+* **Re-elaboration.** In `linarith`, `lin_one_pos` synthesized a linked
+  class, then suspended for a later declaration. Its failed attempt
+  left 152 bindings outside the recorded extensions. The next run could
+  not replay the group. [Demand checkpoints](../../crates/elab/src/module_pass.rs)
+  now cover that synthesis. A [four-declaration regression](../../crates/cache/src/decl_cache.rs)
+  checks the contiguous extensions and the world digest after round-trip
+  replay.
+* **Materialization.** Both runs loaded 2,393 sealed proofs and unfolded
+  zero. The [image validator](../../crates/elab/src/module_image.rs) now
+  records constant offsets as it checks each proof. Relocation checks
+  every target, copies bytes only on a change and preserves sharing.
+  Proofs with scoped global indices use the existing term traversal.
+  The offsets never come from disk.
+
+The [small import control](../../perf/README.md) uses the solver's imports
+and an identity routine. With a common library and warm verdict seed,
+the old and new binaries each decoded 21,368 records with no
+`scc-elab` events. In two interleaved samples each, sealed proof loads
+fell from 2,482 to **2**, with zero unfoldings and identical assembly.
+Relocation took 2.99–5.42 s before and 0.58–0.71 s after. This compares
+dev binaries with cross-build reuse enabled, under concurrent load.
+
+### Reuse proved stack-room facts
+
+The [room summary theorem](../../lib/native/bytes_level/bytes_level_placed_staged.hthr)
+works for every incoming stack-room table. Each export establishes the
+frame and ordered unguarded call list once per routine. Later rounds,
+including the fixed-point check, use just those rows. For an unguarded
+public entry, the old placement propositions also made the elaborator
+unfold emission while classifying each statement. One chain of equations
+now supplies both the emission and placement proofs via `paid_emit_sound`.
+
+| CutSat certificate family | Old declarations | New declarations | Old steps | New steps |
+| --- | ---: | ---: | ---: | ---: |
+| Stack-room rounds and summaries | 912 | 103 | 3,207,846 | 661,591 |
+| Emission suffixes and placement | 138 | 71 | 4,373,619 | 304,258 |
+
+These are item counters from the full 68-routine certificates. The
+kernel rejected isolated edits increasing a 24-byte call cost by one
+and reducing a 728-byte entry budget by one. Total declarations fell
+from 18,848 to 17,972. The assembly matched the linked file byte for
+byte. Lowering still used 746,018,995 evaluator steps.
+
+The new export took **99.8 s** with the assembly adapter, warm images,
+cross-build reuse, empty answer and verdict stores, one worker of each
+kind and no daemon. Imports took 26.8 s, lowering 28.3 s and certificate
+checking 42.9 s. A separate import-only probe with the resulting verdicts
+took 5.0 s in imports. Both decoded 21,686 records without re-elaboration.
+Fresh restore still took 18.45 s versus 0.55 s warm. Loading and
+validation together still took 2.06 s warm. These samples show where
+work remains, with too much concurrent load for an end-to-end speedup
+claim. They exclude the cost of rebuilding the solver after editing an
+imported tactic. That edit took 145 s in the solver group alone.
+
+### Why an upstream edit still costs minutes
+
+The solver's [native cache key](../../crates/cli/src/native.rs) includes
+the transitive source closure. Once that key changes, the
+[incremental path](../../crates/elab/src/module_pass.rs) considers
+individual declarations. The CutSat group had 319 records. The trace
+showed 272 lookups and exactly 47 freshly elaborated items. All 42
+`owned fn` declarations ran again (136.24 s total), along with five
+explicit `generate` blocks (8.10 s). Comparing the saved groups before
+and after the edit found a matching source and static fingerprint for
+every record and a matching name and hash for every old dependency slot.
+
+That agreement alone cannot justify reuse. A generator can inspect a
+sibling and emit a literal with no reference to the sibling. The
+incremental path deliberately skips ordinary lookup for generators,
+including prefixed declarations. A useful next experiment is to record
+the observations of **one** owned generator, including name lookup
+misses and registry reads, and validate them on the next edit. Require
+an unrelated edit to preserve reuse and an edit to a read definition
+to invalidate the generated literal. Fall back to rerunning the
+generator whenever the record is incomplete.
 
 ### Direct shortening experiment
 
@@ -46,7 +148,7 @@ direct run with warm imports and fresh answers and verdicts took
 111.6 s. Imports took 34.9 s, lowering 25.4 s and checking 49.4 s.
 The CutSat source group replayed in 1.4 s. The dependency group starting
 with `solver_push_inv` alone took 8.3 s without entering `scc-elab`.
-Profile whole-group replay before optimizing more source elaboration.
+The verdict comparison above isolates the cost within that group.
 
 The [byte generator](../../crates/cli/src/native/labels.rs) combines
 assembly and spelling in one proof per window. For the 395 CutSat
@@ -118,9 +220,13 @@ flowchart TD
     M --> C["Certificate checking"]
     M --> L["Lowering"]
     I --> I1["Count decoded, relocated and rechecked records"]
-    I1 --> I2["Reuse unchanged dependencies and bound disk growth"]
+    I1 --> I3["Roll back linked class synthesis and relocate sealed constants lazily"]
+    I3 --> I2["Reuse unchanged dependencies and bound disk growth"]
+    I1 --> I4["Track generator reads across edits"]
+    I4 --> I2
     C --> C1["Group costs by generated theorem family"]
-    C1 --> C2["Share one proved result per routine and stage"]
+    C1 --> C3["Check frame and call summaries once for every stack-room round"]
+    C3 --> C2["Share one proved result per routine and stage"]
     L --> L1["Count planner work, emission and packing separately"]
     L1 --> L2["Share computed data and remove repeated walks"]
     N["Near lowering succeeds"] --> S["Layout survives shortening · proved"]

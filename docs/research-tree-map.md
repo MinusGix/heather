@@ -48,6 +48,11 @@ using a global label index. The [layout proofs](../lib/native/bytes_level/bytes_
 connect the fragment pass to the whole-program rewrite, including guarded
 stops, and show every landing check survives. The [staged checker](../lib/native/bytes_level/bytes_level_staged.hthr)
 still verifies each export at its final placement and exact bytes.
+Its [stack-room proofs](../lib/native/bytes_level/bytes_level_placed_staged.hthr)
+check a routine's frame and ordered unguarded calls once. The same
+summary works for every incoming budget table. For unguarded public
+entries one proof chain now yields both the emission result and the
+frame bounds at the selected placements.
 Open work includes near-emitter progress, agreement of the staged
 producer with lowering, and universal acceptance of its rebased cuts.
 The two-pass library API remains available as a proved reference.

@@ -445,6 +445,55 @@ totals. To see the most expensive completed groups in a single run use
 `sort -k11,11nr target/requests.phases.tsv | head` and look for
 `scc` rows. Their durations include any nested work.
 
+An `scc` without `scc-elab` can still run the kernel. To isolate that
+cost, keep the module and declaration stores warm, use separate empty
+native-answer stores and vary only the kernel verdict store. Fix the
+binary, source, image policy and worker counts. Check that both runs
+decode the same number of records and inspect the import phase before
+comparing the certificate checks. For example, with `HEATHER_TIMINGS`
+pointing to the file below, inspect the totals with
+
+```sh
+scripts/timings target/cutsat-items.tsv --top 1 \
+  --columns 'records decoded,decl load ms,decl validate ms,decl relocate ms,decl restore ms'
+```
+
+Restore includes the kernel gate. A large fresh-versus-warm difference
+there can come from a single expensive binding in a successfully
+replayed group. A repeated `scc-elab` on unchanged source calls for a
+different check. Verify that the recorded extensions cover every new
+binding, including helpers synthesized during demand retries.
+
+For a successful small export that loads CutSat's imports without
+elaborating the solver, run from the repository root with a built CLI.
+The first invocation primes the store. The second gets the same images
+and verdicts but has to load the world again to produce an answer.
+
+```sh
+probe=$(mktemp -d "$PWD/target/imports.XXXXXX")
+grep '^import ' lib/native/solver/cutsat_native.hthr > "$probe/imports_probe.hthr"
+echo 'owned fn plain_word(x: u64) → u64 { x }' >> "$probe/imports_probe.hthr"
+for run in prime replay; do
+  cache="$probe/$run"
+  mkdir "$cache"
+  if [ "$run" = replay ]; then
+    for d in modules-v1 decl-records; do ln -s "$probe/prime/$d" "$cache/$d"; done
+    cp -R "$probe/prime"/entries-v1* "$cache/"
+  fi
+  HEATHER_KERNEL_WORKERS=1 HEATHER_MODULE_WORKERS=1 \
+  HEATHER_DAEMON_TIMINGS="$cache/requests.tsv" HEATHER_TIMINGS="$cache/items.tsv" \
+    target/debug/heather native owned "$probe/imports_probe.hthr" plain_word \
+      --asm "$cache/plain_word.s" --cache-dir "$cache" --no-daemon \
+      --limits dev,cpu=300,memory=6G || break
+done
+cmp "$probe/prime/plain_word.s" "$probe/replay/plain_word.s"
+```
+
+For fresh verdicts omit the `cp` line. Check the import phase and the
+`scc-elab` events before interpreting the results. This control covers
+the imported closure and a tiny certificate. Keep the real CutSat
+export as a separate acceptance check.
+
 For the cold native case, combine request timing with the evaluator profile
 and the per-declaration timings. The first file includes the time spent
 getting the imports ready. The second records elaboration and kernel work.
