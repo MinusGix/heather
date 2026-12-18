@@ -4,7 +4,7 @@ status: open
 labels: [testing,native,memory]
 area: infrastructure
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 A `native_owned.rs` child (`heather compile-owned`, run under the suite's
@@ -31,3 +31,7 @@ Then either have the gate build them or give the child a wider rail.
 ## Related
 - [[testing-architecture]]
 - [[owned-div-rem-and-stack-arrays]]
+
+## Log
+
+- 2026-12-18: 2026-12-18: `--build-jobs` / `--unbuilt` build nothing on closures holding the ordered_field-linarith tactic cycle, which leaves warm-ups empty: [[build-planner-tactic-cycle]].
