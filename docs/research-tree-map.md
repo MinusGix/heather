@@ -39,7 +39,11 @@ checked coverage, work in progress and dependencies across both front ends.
 
 **[Proving that the compiler will work](native/proving-the-compiler-design.md)**
 proposes proving that each built-in pass succeeds on its supported inputs.
-Branch layout and emission are the proposed first experiment.
+The [branch proofs](../lib/native/bytes_level/bytes_level_plan_sound.hthr)
+show that short-jump planning preserves successful near lowering, characterize
+eligible targets in the near layout, and prove the encoding at a jump site
+given its routine's placement row. Proving that the second lowering always
+reaches those sites with displacements in range remains open.
 
 ```text
 Heather functions → source pins → reflected owned program ─┐

@@ -158,7 +158,48 @@ of increasingly strong theorems to pursue.
    emissions. Either share the proved implementation or prove that this
    path satisfies the same contract.
 
-Compare against the existing certificate on small programs and CutSat.
+### What is proved so far
+
+The [branch proofs](../../lib/native/bytes_level/bytes_level_plan_sound.hthr)
+import the planner. Running the planner incurs no proof work.
+
+* **Success and execution.** `Program::lower_both_of_planned` proves
+  step 1 from the single premise that `lower_planned` succeeded.
+  `lower_at_plan_short` equates lowering the selected placement with
+  the program returned by `lower_planned_short`. Either choice inherits
+  the existing execution contract through `lower_planned_short_tracks`.
+* **Selection.** `short_pairs_iff` characterizes membership using the
+  near scan. The label must be above the reserved floor, belong to the
+  indicated routine according to the scan, and have at least one incoming
+  jump. Every such jump must find the label and satisfy both bounds.
+  Forward distance is measured from the end of the near instruction
+  because shortening it moves the target by the same amount. Backward
+  distance is measured from the end of the two-byte instruction.
+* **Encoding at a jump site.** `short_target_bytes` starts at the
+  owning routine's placement row, with optional saves and slots and a
+  body that does not start with `Short`. It proves that the emitter reads
+  the selected flag and that both conditional and unconditional jumps
+  encode the short displacement using the final offsets. This includes
+  empty bodies followed by another row's short labels.
+
+The remaining gap in step 2 is a whole-program argument. The scan records
+the routine that defines a label. Show that every incoming branch to a
+selected label is emitted in that same routine, and that earlier routines
+consume exactly their own rows. Then show that shortening instructions
+preserves the order of sites and labels and can only shrink the gaps
+between them. Use those bounds to discharge the final landing checks in
+[`Prog::laid_out`](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr) and
+prove the [second lowering](../../lib/native/bytes_level/bytes_level_emission.hthr)
+succeeds. A displacement computed modulo 256 alone cannot establish
+that a jump lands at its target.
+
+The [planner tests](../../lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr)
+cover the four boundary values, a shared target, and a program where
+falling back would change the number of short instructions from two to
+zero. Steps 3 and 4 remain open.
+
+For the export step, compare against the existing certificate on small
+programs and CutSat.
 Independently corrupt a branch target, placement and output byte and
 require rejection. Keep the existing public theorems and assumptions
 visible throughout the experiment.
