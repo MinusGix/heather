@@ -53,6 +53,7 @@ import bitvec;
 import list;
 import logic;
 import nat;
+import nat_map;
 import option;
 import solver_push_inv;
 
@@ -803,42 +804,63 @@ fn staged_loop_passes(passes: List<LoopPass> := registered(LoopPass)) → List<L
 
 record ScopeTrace { after: List<Nat>, out: List<Nat> }
 
-// Single-pass bottom-up scope trace: O(N) instead of re-walking `b.fresh` at every node.
-fn stage_fresh(b: Body, used: List<Nat>) → Option<ScopeTrace> {
+// Each node prefixes its own counted list and hands the remaining
+// output to its children. Concatenating completed subtree traces here
+// recopies large left branches once per ancestor.
+record ScopeBuilder { after: List<Nat>, write: List<Nat> → List<Nat> }
+
+fn write_scope(ids, tail: List<Nat>) → List<Nat> { Cons(ids.len(), ids ++ tail) }
+
+fn scope_terminal(b: Body, used: List<Nat>) → Option<ScopeBuilder> {
+    match b.fresh(used) {
+        None => None,
+        Some(after) => Some(ScopeBuilder(after, λ tail => write_scope(after, tail))),
+    }
+}
+
+fn build_scope(b: Body, used: List<Nat>) → Option<ScopeBuilder> {
     match b {
-        Seq(first, rest) => match stage_fresh(first, used) {
+        Seq(first, rest) => match build_scope(first, used) {
             None => None,
-            Some(f1) => match stage_fresh(rest, f1.after) {
+            Some(f1) => match build_scope(rest, f1.after) {
                 None => None,
-                Some(f2) => Some(ScopeTrace(f2.after, Cons(f2.after.len(), f2.after) ++ (f1.out ++ f2.out))),
+                Some(f2) => Some(ScopeBuilder(f2.after, λ tail => write_scope(f2.after, f1.write(f2.write(tail))))),
             },
         },
-        Branch(_, yes, no) => match stage_fresh(yes, used) {
+        Branch(_, yes, no) => match build_scope(yes, used) {
             None => None,
-            Some(fy) => match stage_fresh(no, used) {
+            Some(fy) => match build_scope(no, used) {
                 None => None,
-                Some(fn0) => {
-                    let after = join_ids(fy.after, fn0.after, used);
-                    Some(ScopeTrace(after, Cons(after.len(), after) ++ (fy.out ++ fn0.out)))
-                },
+                Some(fn0) => shared(join_ids(fy.after, fn0.after, used), λ after =>
+                    Some(ScopeBuilder(after, λ tail => write_scope(after, fy.write(fn0.write(tail)))))),
             },
         },
         Loop(_, ps, inner, outputs) => match fresh_ids([], typed_ids(ps)) {
             None => None,
-            Some(start) => match stage_fresh(inner, start) {
+            Some(start) => match build_scope(inner, start) {
                 None => None,
                 Some(fi) => match fresh_ids(fi.after ++ used, typed_ids(outputs)) {
                     None => None,
-                    Some(after) => Some(ScopeTrace(after, Cons(after.len(), after) ++ (Cons(start.len(), start) ++ fi.out))),
+                    Some(after) => Some(ScopeBuilder(after, λ tail => write_scope(after, write_scope(start, fi.write(tail))))),
                 },
             },
         },
-        _ => match b.fresh(used) {
-            None => None,
-            Some(after) => Some(ScopeTrace(after, Cons(after.len(), after))),
-        },
+        Leaf(xs) => scope_terminal(Leaf(xs), used),
+        Call(f, args, results) => scope_terminal(Call(f, args, results), used),
+        Sys(call) => scope_terminal(Sys(call), used),
+        Exit(status) => scope_terminal(Exit(status), used),
+        Again(next) => scope_terminal(Again(next), used),
+        Leave(done) => scope_terminal(Leave(done), used),
     }
 }
+
+fn stage_fresh(b: Body, used: List<Nat>) → Option<ScopeTrace> {
+    match build_scope(b, used) {
+        None => None,
+        Some(trace) => Some(ScopeTrace(trace.after, trace.write([]))),
+    }
+}
+
 fn stage_scope(r: Routine) → Option<ScopeTrace> {
     match fresh_ids([], typed_ids(r.parameters)) {
         None => None,

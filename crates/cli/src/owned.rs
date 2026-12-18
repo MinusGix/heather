@@ -1938,12 +1938,12 @@ fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live:
         },
         Loop(ins, ps, inner, outs) => match live.covers(bytes_level_agree::word_views(ins)) && live.covers(inner.turn_views()) {
             False => None,
-            True => {
-                let cs = bytes_level_replay::header_candidates(known, ins, ps, inner);
-                let first = bytes_level_replay::header_filter(ps, inner, cs.base, cs.step);
-                let second = bytes_level_replay::header_second(ps, inner, cs, first);
-                let hfs = bytes_level_replay::header_finish(ps, inner, cs, first, second);
-                let hk = bytes_level_replay::header_use(known, ins, ps, inner, hfs);
+            True =>
+                shared(bytes_level_replay::header_candidates(known, ins, ps, inner), λ cs =>
+                shared(bytes_level_replay::header_filter(ps, inner, cs.base, cs.step), λ first =>
+                shared(bytes_level_replay::header_second(ps, inner, cs, first), λ second =>
+                shared(bytes_level_replay::header_finish(ps, inner, cs, first, second), λ hfs =>
+                shared(bytes_level_replay::header_use(known, ins, ps, inner, hfs), λ hk =>
                 match oc_replay_tree_res(False, table, live, hk, inner, leaves) {
                     None => None,
                     Some(ri) => Some(OcReplayRes(
@@ -1951,8 +1951,7 @@ fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live:
                             oc_spell_header_facts(first, oc_spell_header_facts(second,
                             oc_spell_header_facts(hfs, oc_spell_known(hk) ++ ri.tree)))))),
                         bytes_level_replay::Shaped(bytes_level::Loop(ins, ps, ri.out.body, outs), ri.out.leaves, known.returned(outs)))),
-                }
-            },
+                }))))),
         },
         Leaf(xs) => oc_replay_leaf_chunked_res(table, live, known, xs, leaves),
         Call(f, a, o) => oc_replay_leaf_res(table, live, known, Call(f, a, o), leaves),
@@ -2055,7 +2054,7 @@ fn oc_replay_pack(placed: Option<bytes_level::Program>, plans: List<bytes_level_
 }
 
 fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
-    rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => { let s = r.spelled(); Cons(s.len(), s) ++ acc }, Nil)
+    rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => oc_pack(r.spelled(), acc), Nil)
 }
 fn oc_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
     placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
@@ -2077,11 +2076,8 @@ fn oc_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat �
 fn oc_emits_of(es: List<function_ir_lower_structured::Emitted>) → List<Nat> {
     match es {
         Nil => Nil,
-        Cons(e, rest) => {
-            let ls = asm_lens(e.prog);
-            let ns = e.prog.numbers();
-            [ls.len(), e.placement.len(), e.names, ns.len()] ++ (ls ++ (ns ++ oc_emits_of(rest)))
-        },
+        Cons(e, rest) => shared(asm_lens(e.prog), λ ls => shared(e.prog.numbers(), λ ns =>
+            [ls.len(), e.placement.len(), e.names, ns.len()] ++ (ls ++ (ns ++ oc_emits_of(rest))))),
     }
 }
 fn oc_guard(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, k: Nat) → CallGuards {
@@ -2096,10 +2092,9 @@ fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → 
         Nil => Nil,
         Cons(r, rest) => match es {
             Nil => Nil,
-            Cons(e, erest) => {
-                let p = r.staged_parts(oc_guard(nr, cyclic, guards, rooms, k), nr, k, placement, names, PART_LIMIT);
-                Cons(p.len(), p ++ oc_parts_from(nr, cyclic, guards, rooms, rest, erest, k + 1, e.placement, e.names))
-            },
+            Cons(e, erest) => oc_pack(
+                r.staged_parts(oc_guard(nr, cyclic, guards, rooms, k), nr, k, placement, names, PART_LIMIT),
+                oc_parts_from(nr, cyclic, guards, rooms, rest, erest, k + 1, e.placement, e.names)),
         },
     }
 }
