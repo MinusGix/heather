@@ -4,6 +4,10 @@
 
 [Compilation vision](../compilation-vision.md) · [Current architecture](architecture.md) · [What compiling proves today](compiler-theorem.md)
 
+The [native performance map](native-performance-map.md) compares the
+remaining retry work with an alternative that shortens the emitted
+assembly directly. Both need an execution argument at the export boundary.
+
 Suppose a change to register allocation makes the compiler reject every
 program. A theorem that says every accepted allocation is safe can still
 hold. A user who has established that their program is in the supported

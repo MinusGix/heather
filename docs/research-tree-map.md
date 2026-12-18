@@ -39,6 +39,9 @@ checked coverage, work in progress and dependencies across both front ends.
 
 **[Proving that the compiler will work](native/proving-the-compiler-design.md)**
 proposes proving that each built-in pass succeeds on its supported inputs.
+The [native performance map](native/native-performance-map.md) separates
+the costs of loading imports, lowering and checking certificates from
+the proof obligations for replacing a second emission.
 The [branch proofs](../lib/native/bytes_level/bytes_level_shorten.hthr)
 show that shortening all selected jumps preserves every layout check.
 [`Program::retry_of_local`](../lib/native/bytes_level/bytes_level_retry_local.hthr)
