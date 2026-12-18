@@ -223,20 +223,6 @@ theorem retry_latch_test(pick: Nat → Bool, work: Prog, names: Nat, test: Test,
     cong_fn(λ (b: Bool) => plain_head(work.shorten(pick), [], names).branched_by(test.negated(), names + 2, b), sym(chosen))
 }
 
-// The two emitter calls inside the rotation. Keeping them apart from
-// the recognizer lets the work arm supply the next placement and names.
-fn rotated_work(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, prog: Prog, entry: PlainEntry, places: List<Place>,
-    names: Nat, state: List<Gpr>) → Option<Emitted> {
-    guard.work.falling(saves, slots, short, latch_entry(At(prog, 0, Block(entry.code)), names, short),
-        entry.head.know(guard.known()).know(Truth(guard.bit)), places, names + 4, state, names + 1)
-}
-
-fn rotated_exit(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, entry: PlainEntry, names: Nat,
-    outs: List<Gpr>, test: Test, work: Emitted) → Option<Emitted> {
-    Body::Again(guard.done).falling(saves, slots, short, latch_test(work.prog, names, test, short),
-        entry.head.know(guard.known()).know(Falsity(guard.bit)), work.placement, work.names, outs, names + 3)
-}
-
 theorem retry_rotated_pass(pick: Nat → Bool, mid, next: Emitted → List<Place> → Type, guard: LoopGuard,
     saves, slots: Nat, short: List<Nat>, prog: Prog, entry: PlainEntry, ps, qs: List<Place>, names: Nat, state, outs: List<Gpr>, test: Test,
     skip: shorts(short, names + 1) = pick(names + 1), back: shorts(short, names + 2) = pick(names + 2),

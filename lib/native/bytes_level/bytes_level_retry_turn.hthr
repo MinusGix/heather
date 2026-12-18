@@ -36,33 +36,42 @@ priv theorem retry_turn_code(pick: Nat → Bool, prog: Prog, moves: Lowered, lab
     }
 }
 
+fn StableTurn(pick: Nat → Bool, names: Nat, ps, qs: List<Place>, a, b: Option<Emitted>) → Type {
+    (b = a.map(λ e => e.retried(pick, qs))) ∧ a.All(λ e => (e.placement = ps) ∧ (e.names = names))
+}
+
 // Register shuffling checks neither the placement suffix nor the
 // instruction offsets. The two passes therefore make the same decision.
+theorem stable_turn(pick: Nat → Bool, saves: Nat, prog: Prog, file: File,
+    ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, ps, qs: List<Place>, names: Nat, short: List<Nat>,
+    chosen: fall = False → shorts(short, label) = pick(label)):
+    StableTurn(pick, names, ps, qs, emit_turn_by(saves, prog, file, ids, registers, label, fall, ps, names, []),
+        emit_turn_by(saves, prog.shorten(pick), file, ids, registers, label, fall, qs, names, short)) {
+    let ports = word_ports(typed_ids(ids));
+    let ok = λ (m: Lowered) => m.file.outputs_check(ports, registers) && leaves_all(m.code, body_kept(saves));
+    match file.move_safe(ports, registers) {
+        None => ⟨refl, trivial⟩,
+        Some(m) => match ok(m) {
+            False => ⟨refl, trivial⟩,
+            True => {
+                let same = retry_turn_code(pick, prog, m, label, fall, short, chosen);
+                ⟨cong_fn(λ (p: Prog) => Some(Emitted(p, m.file, qs, names)), same), ⟨refl, refl⟩⟩
+            },
+        },
+    }
+}
+
 theorem retry_turn(pick: Nat → Bool, next: Emitted → List<Place> → Type, saves: Nat, prog: Prog, file: File,
     ids: List<Typed>, registers: List<Gpr>, label: Nat, fall: Bool, ps, qs: List<Place>, names: Nat, short: List<Nat>,
     chosen: fall = False → shorts(short, label) = pick(label),
     step: (out: Emitted) → out.placement = ps → out.names = names → next(out, qs)):
     Retries(pick, next, emit_turn_by(saves, prog, file, ids, registers, label, fall, ps, names, []),
         emit_turn_by(saves, prog.shorten(pick), file, ids, registers, label, fall, qs, names, short)) {
-    let ports = word_ports(typed_ids(ids));
-    let ok = λ (m: Lowered) => m.file.outputs_check(ports, registers) && leaves_all(m.code, body_kept(saves));
-    let finish = λ (m: Lowered) (p: Prog) (ps: List<Place>) (short: Bool) (good: Bool) => match good {
-        False => None,
-        True => Some(Emitted(turn_code(p, m, label, fall, short), m.file, ps, names)),
-    };
-    let near = λ (m: Lowered) => finish(m, prog, ps, False);
-    let retry = λ (m: Lowered) => finish(m, prog.shorten(pick), qs, shorts(short, label));
-    match file.move_safe(ports, registers) as λ a => Retries(pick, next,
-        a.and_then(λ m => near(m, ok(m))), a.and_then(λ m => retry(m, ok(m)))) {
+    let a = emit_turn_by(saves, prog, file, ids, registers, label, fall, ps, names, []);
+    let stable = stable_turn(pick, saves, prog, file, ids, registers, label, fall, ps, qs, names, short, chosen);
+    match a {
         None => trivial,
-        Some(m) => match ok(m) as λ b => Retries(pick, next, near(m, b), retry(m, b)) {
-            False => trivial,
-            True => {
-                let out = Emitted(turn_code(prog, m, label, fall, False), m.file, ps, names);
-                let same = retry_turn_code(pick, prog, m, label, fall, short, chosen);
-                Exists(qs, ⟨cong_fn(λ (p: Prog) => Some(Emitted(p, m.file, qs, names)), same), step(out, refl, refl)⟩)
-            },
-        },
+        Some(out) => Exists(qs, ⟨stable.left, step(out, stable.right.left, stable.right.right)⟩),
     }
 }
 

@@ -2329,89 +2329,87 @@ fn Body::rotation_candidate(self body: Body) → Bool {
     }
 }
 
+// Both specialized loop paths read the same state and output
+// registers. Their markers come immediately after the output register.
+fn loop_gate<A>(parameters, outputs: List<Typed>, placement: List<Place>, gate: List<Place> → Option<List<Place>>,
+    use: List<Gpr> → List<Gpr> → List<Place> → Option<A>) → Option<A> {
+    match state_registers(placement, typed_ids(parameters).len()) {
+        None => None,
+        Some(state) => match state_registers(state.rest, typed_ids(outputs).len()) {
+            None => None,
+            Some(outs) => match gate(outs.rest) {
+                None => None, Some(places) => use(state.registers, outs.registers, places),
+            },
+        },
+    }
+}
+
+// The two emitter calls inside the rotation. Keeping them apart from
+// the recognizer lets the work arm supply the next placement and names.
+fn rotated_work(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, prog: Prog, entry: PlainEntry, places: List<Place>,
+    names: Nat, state: List<Gpr>) → Option<Emitted> {
+    guard.work.falling(saves, slots, short, latch_entry(At(prog, 0, Block(entry.code)), names, short),
+        entry.head.know(guard.known()).know(Truth(guard.bit)), places, names + 4, state, names + 1)
+}
+
+fn rotated_exit(guard: LoopGuard, saves, slots: Nat, short: List<Nat>, entry: PlainEntry, names: Nat,
+    outs: List<Gpr>, test: Test, work: Emitted) → Option<Emitted> {
+    Body::Again(guard.done).falling(saves, slots, short, latch_test(work.prog, names, test, short),
+        entry.head.know(guard.known()).know(Falsity(guard.bit)), work.placement, work.names, outs, names + 3)
+}
+
+// Keep the equality evidence needed by Rotation alongside the values it
+// certifies, without burying the placement decision under nested matches.
+fn loop_found<A, B>(o: Option<A>, use: (x: A) → o = Some(x) → Option<B>) → Option<B> {
+    match eq: o { None => None, Some(x) => use(x, eq) }
+}
+
+fn loop_local<A>(local: Bool, use: local = True → Option<A>) → Option<A> {
+    match eq: local { False => None, True => use(eq) }
+}
+
 fn threaded_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     placement: List<Place>, names: Nat, short: List<Nat>) → Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)> {
     match inner.size().leb(96) && inner.shared_candidate() {
         False => None,
-        True => match local: inner.local_pass() {
-            False => None,
-            True => match state_registers(placement, typed_ids(parameters).len()) {
-                None => None,
-                Some(state) => match state_registers(state.rest, typed_ids(outputs).len()) {
-                    None => None,
-                    Some(outs) => match cmov_gate(outs.rest) {
-                        None => None,
-                        Some(places) => match entered: file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state.registers) {
-                            None => None,
-                            Some(entry) => match passed: inner.emit_shared(saves, slots, short, plain_head(prog, entry.code, names), entry.head, [],
-                                places, names + 4, PassEnds(state.registers, outs.registers, names + 1, names + 3, True), Nil) {
-                                None => None,
-                                Some(pass) => match result_ok: input_file(word_ports(typed_ids(outputs)), outs.registers) {
-                                    None => None,
-                                    Some(result) => Some(ThreadedPass(ThreadedData(local, state.registers, outs.registers, entry, entered, places, pass, passed,
-                                        result, result_ok))),
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
+        True => loop_local(inner.local_pass(), λ local =>
+            loop_gate(parameters, outputs, placement, cmov_gate, λ state outs places =>
+                loop_found(file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state), λ entry entered =>
+                    loop_found(inner.emit_shared(saves, slots, short, plain_head(prog, entry.code, names), entry.head, [], places, names + 4,
+                        PassEnds(state, outs, names + 1, names + 3, True), Nil), λ pass passed =>
+                        loop_found(input_file(word_ports(typed_ids(outputs)), outs), λ result result_ok =>
+                            Some(ThreadedPass(ThreadedData(local, state, outs, entry, entered, places, pass, passed, result, result_ok)))))))),
     }
+}
+
+// Rotated passes certify in one piece. Keep larger loops on the path
+// that stages the pass one part at a time. The final result check stays
+// after the work and exit arms.
+fn rotated_latch(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    placement: List<Place>, names: Nat, short: List<Nat>) → Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)> {
+    loop_shape(inner).and_then(λ picked => {
+        let guard = picked.guard;
+        match inner.size().leb(48) && guard.work.rotation_candidate() {
+            False => None,
+            True => loop_local(inner.local_pass(), λ local =>
+                loop_found(guard.work.back_ids(), λ next back =>
+                    loop_gate(parameters, outputs, placement, leaf_marked, λ state outs places =>
+                        loop_found(file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state), λ entry entered =>
+                            entry.head.know(guard.known()).branch_test(guard.bit).and_then(λ tested =>
+                                loop_found(rotated_work(guard, saves, slots, short, prog, entry, places, names, state), λ arm ran =>
+                                    loop_found(rotated_exit(guard, saves, slots, short, entry, names, outs, tested.test, arm), λ exit left =>
+                                        loop_found(input_file(word_ports(typed_ids(outputs)), outs), λ result result_ok =>
+                                            Some(Rotated(RotatedData(guard, picked.shape, local, next, back, state, outs, entry, entered,
+                                                tested, places, arm, ran, exit, left, result, result_ok))))))))))),
+        }
+    })
 }
 
 fn rotated_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     placement: List<Place>, names: Nat, short: List<Nat>) → Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)> {
     match threaded_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) {
         Some(r) => Some(r),
-        None => match loop_shape(inner) {
-            None => None,
-            Some(picked) => {
-                let guard = picked.guard;
-                let bit = guard.bit;
-                // Rotated passes certify in one piece. Keep larger loops
-                // on the path that stages the pass one part at a time.
-                match inner.size().leb(48) && guard.work.rotation_candidate() {
-                    False => None,
-                    True => match local: inner.local_pass() {
-                        False => None,
-                        True => match back: guard.work.back_ids() {
-                            None => None,
-                            Some(next) => match state_registers(placement, typed_ids(parameters).len()) {
-                                None => None,
-                                Some(state) => match state_registers(state.rest, typed_ids(outputs).len()) {
-                                    None => None,
-                                    Some(outs) => match leaf_marked(outs.rest) {
-                                        None => None,
-                                        Some(places) => match entered: file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state.registers) {
-                                            None => None,
-                                            Some(entry) => match entry.head.know(guard.known()).branch_test(bit) {
-                                                None => None,
-                                                Some(tested) => match ran: guard.work.falling(saves, slots, short,
-                                                    latch_entry(At(prog, 0, Block(entry.code)), names, short), entry.head.know(guard.known()).know(Truth(bit)),
-                                                    places, names + 4, state.registers, names + 1) {
-                                                    None => None,
-                                                    Some(arm) => match left: Body::Again(guard.done).falling(saves, slots, short,
-                                                        latch_test(arm.prog, names, tested.test, short), entry.head.know(guard.known()).know(Falsity(bit)),
-                                                        arm.placement, arm.names, outs.registers, names + 3) {
-                                                        None => None,
-                                                        Some(exit) => match result_ok: input_file(word_ports(typed_ids(outputs)), outs.registers) {
-                                                            None => None,
-                                                            Some(result) => Some(Rotated(RotatedData(guard, picked.shape, local, next, back, state.registers, outs.registers,
-                                                                entry, entered, tested, places, arm, ran, exit, left, result, result_ok))),
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                }
-            },
-        },
+        None => rotated_latch(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short),
     }
 }
 

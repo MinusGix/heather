@@ -1,0 +1,93 @@
+// A guard whose true arm simply carries the next state. The three
+// Folded tags select rotation, work and exit. No condition is imposed
+// on the suffix, and a refusal of either turn is preserved.
+import bytes_level;
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_retry;
+import bytes_level_retry_choice;
+import bytes_level_retry_latch;
+import bytes_level_retry_turn;
+import bytes_level_retry_loop;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem turn_pair(pick: Nat → Bool, names: Nat, ps, qs: List<Place>, rel: Emitted → Emitted → Type, a, b: Option<Emitted>,
+    stable: StableTurn(pick, names, ps, qs, a, b),
+    step: (out: Emitted) → out.placement = ps → out.names = names → rel(out, out.retried(pick, qs))):
+    BothLoops(rel, a, b) {
+    match a {
+        None => stable.left,
+        Some(out) => Exists(out.retried(pick, qs), ⟨stable.left, step(out, stable.right.left, stable.right.right)⟩),
+    }
+}
+
+fn LatchEnd(names: Nat, ps, qs: List<Place>, out: Emitted, tail: List<Place>) → Type {
+    (out.placement = ps) ∧ (tail = qs) ∧ (out.names = names + 4)
+}
+
+theorem latch_end(file: File, saves, names: Nat, result: Option<File>, ps, qs: List<Place>, out: Emitted,
+    left: out.placement = ps, count: out.names = names + 4):
+    after_loop(LatchEnd(names, ps, qs), file, saves, names, result, out, qs) {
+    match result { None => trivial, Some(_) => ⟨left, ⟨refl, count⟩⟩ }
+}
+
+priv fn guard_work(body: Body) → Body {
+    match body { Seq(_, Branch(_, work, _)) => work, _ => body }
+}
+
+theorem latch_again_steps(pick: Nat → Bool, guard: LoopGuard, carry: List<Typed>, immediate: guard.work = Again(carry),
+    saves, slots: Nat, short: List<Nat>, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>,
+    ps, qs: List<Place>, names: Nat, state, outs: List<Gpr>,
+    skip: shorts(short, names + 1) = pick(names + 1), back: shorts(short, names + 2) = pick(names + 2)):
+    LatchSteps(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, names, short, pick,
+        LatchEnd(names, ps, qs), state, outs, Cons(Folded, Cons(Folded, ps)), Cons(Folded, Cons(Folded, qs))) {
+    let result = input_file(word_ports(typed_ids(outputs)), outs);
+    let end = ShortPass(pick, after_loop(LatchEnd(names, ps, qs), file, saves, names, result));
+    let xs = Cons(Folded, ps);
+    let ys = Cons(Folded, qs);
+    λ shape _ e _ tested _ => {
+        let g = shape.guard;
+        let work: (g.work = Again(carry)) = trans(sym(cong_fn(guard_work, shape.shape)), immediate);
+        let near = rotated_exit(g, saves, slots, [], e, names, outs, tested.test);
+        let retry = rotated_exit(g, saves, slots, short, e, names, outs, tested.test);
+        let both = λ (a: Emitted) (b: Emitted) => BothLoops(end, near(a), retry(b));
+        turn_pair(pick, names + 4, xs, ys, both,
+            rotated_work(g, saves, slots, [], prog, e, Cons(Folded, xs), names, state),
+            rotated_work(g, saves, slots, short, prog.shorten(pick), e, Cons(Folded, ys), names, state),
+            stable_work(pick, g, carry, work, saves, slots, short, prog, e, xs, ys, names, state, skip),
+            λ middle left count =>
+                turn_pair(pick, middle.names, ps, qs, end, near(middle), retry(middle.retried(pick, ys)),
+                    stable_exit(pick, g, saves, slots, short, e, ps, qs, names, outs, tested.test, middle, left, back),
+                    λ out tail same => Exists(qs, ⟨refl, latch_end(file, saves, names, result, ps, qs, out, tail, trans(same, count))⟩)))
+    }
+}
+
+fn latch_places(state, outs: List<Gpr>, tail: List<Place>) → List<Place> {
+    loop_register_places(state, outs, Cons(Folded, Cons(Folded, Cons(Folded, tail))))
+}
+
+theorem latch_again_choice(pick: Nat → Bool, guard: LoopGuard, carry: List<Typed>, immediate: guard.work = Again(carry),
+    saves, slots: Nat, short: List<Nat>, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>,
+    ps, qs: List<Place>, names: Nat, state, outs: List<Gpr>, width: state.len() = typed_ids(parameters).len(),
+    count: outs.len() = typed_ids(outputs).len(),
+    skip: shorts(short, names + 1) = pick(names + 1), back: shorts(short, names + 2) = pick(names + 2)):
+    BothLoops(RotationPair(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, names, short, pick, LatchEnd(names, ps, qs)),
+        rotated_loop(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, latch_places(state, outs, ps), names, []),
+        rotated_loop(saves, slots, prog.shorten(pick), file, inputs, parameters, guard.pass(), outputs, latch_places(state, outs, qs), names, short)) {
+    let places = λ (tail: List<Place>) => Cons(Folded, Cons(Folded, Cons(Folded, tail)));
+    rotation_choice(saves, slots, prog, file, inputs, parameters, guard.pass(), outputs, names, short, pick, LatchEnd(names, ps, qs),
+        state, outs, width, count, places(ps), places(qs), refl,
+        Exists(Cons(Folded, Cons(Folded, qs)), ⟨refl,
+            latch_again_steps(pick, guard, carry, immediate, saves, slots, short, prog, file, inputs, parameters, outputs, ps, qs, names, state, outs, skip, back)⟩))
+}

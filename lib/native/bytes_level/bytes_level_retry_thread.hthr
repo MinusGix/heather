@@ -1,0 +1,69 @@
+// A threaded pass can end with a jump back to the head or a
+// fallthrough to the exit. Only the first reads a short label.
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_retry;
+import bytes_level_retry_choice;
+import bytes_level_retry_latch_choice;
+import bytes_level_retry_loop;
+import bytes_level_retry_turn;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir;
+import bytes_level;
+import function_ir_lower_structured;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem both_turns(pick: Nat → Bool, file: File, saves, names: Nat, result: Option<File>, ps, qs: List<Place>,
+    a, b: Option<Emitted>, same: StableTurn(pick, names + 4, ps, qs, a, b)):
+    BothLoops(λ x y => ShortPass(pick, after_loop(LatchEnd(names, ps, qs), file, saves, names, result), x.emitted, y.emitted),
+        framed_as(a, []), framed_as(b, [])) {
+    match a {
+        None => rewrite(same.left, refl),
+        Some(out) => Exists(FEmitted(out.retried(pick, qs), []), ⟨rewrite(same.left, refl),
+            Exists(qs, ⟨refl, latch_end(file, saves, names, result, ps, qs, out, same.right.left, same.right.right)⟩)⟩),
+    }
+}
+
+fn terminal_pass(ids: List<Typed>, fall: Bool) → Body {
+    match fall { False => Again(ids), True => Leave(ids) }
+}
+
+fn thread_places(state, outs: List<Gpr>, tail: List<Place>) → List<Place> {
+    loop_register_places(state, outs, Cons(Spilling(0), Cons(Folded, tail)))
+}
+
+theorem thread_terminal_choice(pick: Nat → Bool, ids: List<Typed>, fall: Bool, saves, slots: Nat, short: List<Nat>,
+    prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, ps, qs: List<Place>, names: Nat,
+    state, outs: List<Gpr>, width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len(),
+    chosen: fall = False → shorts(short, names + 1) = pick(names + 1)):
+    BothLoops(RotationPair(saves, slots, prog, file, inputs, parameters, terminal_pass(ids, fall), outputs, names, short, pick, LatchEnd(names, ps, qs)),
+        rotated_loop(saves, slots, prog, file, inputs, parameters, terminal_pass(ids, fall), outputs, thread_places(state, outs, ps), names, []),
+        rotated_loop(saves, slots, prog.shorten(pick), file, inputs, parameters, terminal_pass(ids, fall), outputs, thread_places(state, outs, qs), names, short)) {
+    let inner = terminal_pass(ids, fall);
+    let end = LatchEnd(names, ps, qs);
+    let result = input_file(word_ports(typed_ids(outputs)), outs);
+    let steps: ThreadSteps(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short, pick, end,
+        state, outs, Cons(Folded, ps), Cons(Folded, qs)) = λ entry _ => {
+        let p = plain_head(prog, entry.code, names);
+        let turn = λ (regs: List<Gpr>) (t: Nat) (last: Bool) (ok: last = False → shorts(short, t) = pick(t)) =>
+            both_turns(pick, file, saves, names, result, ps, qs,
+                emit_turn_by(saves, p, entry.head, ids, regs, t, last, ps, names + 4, []),
+                emit_turn_by(saves, p.shorten(pick), entry.head, ids, regs, t, last, qs, names + 4, short),
+                stable_turn(pick, saves, p, entry.head, ids, regs, t, last, ps, qs, names + 4, short, ok));
+        match fall {
+            False => turn(state, names + 1, False, chosen),
+            True => turn(outs, names + 3, True, λ bad => absurd(bad)),
+        }
+    };
+    let places = λ (tail: List<Place>) => Cons(Spilling(0), Cons(Folded, tail));
+    rotation_choice(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short, pick, end,
+        state, outs, width, count, places(ps), places(qs), Exists(Cons(Folded, qs), ⟨refl, steps⟩), refl)
+}

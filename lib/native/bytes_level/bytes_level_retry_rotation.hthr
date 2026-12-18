@@ -19,21 +19,6 @@ import logic;
 import nat;
 import option;
 
-// Both specialized loop paths read the same state and output
-// registers. Their markers come immediately after the output register.
-fn loop_gate<A>(parameters, outputs: List<Typed>, placement: List<Place>, gate: List<Place> → Option<List<Place>>,
-    use: List<Gpr> → List<Gpr> → List<Place> → Option<A>) → Option<A> {
-    match state_registers(placement, typed_ids(parameters).len()) {
-        None => None,
-        Some(state) => match state_registers(state.rest, typed_ids(outputs).len()) {
-            None => None,
-            Some(outs) => match gate(outs.rest) {
-                None => None, Some(places) => use(state.registers, outs.registers, places),
-            },
-        },
-    }
-}
-
 theorem decode_loop_gate<A>(parameters, outputs: List<Typed>, state, outs: List<Gpr>, tail: List<Place>,
     gate: List<Place> → Option<List<Place>>, use: List<Gpr> → List<Gpr> → List<Place> → Option<A>,
     width: state.len() = typed_ids(parameters).len(), count: outs.len() = typed_ids(outputs).len()):
