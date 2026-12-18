@@ -1,0 +1,241 @@
+// Planner and recognizer must agree on the two fragments. A source
+// arm containing a second branch cannot be the selectable exit.
+import bytes_level_cmov;
+import bytes_level_lower;
+import bytes_level_views;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem split_not_flat(b: Body):
+    (sb: SeqBranch) → split_seq_branch(b) = Some(sb) → body_flat_leaf(b) = None {
+    match b {
+        Branch(_, _, _) => λ _ _ => refl,
+        Seq(x, y) => match body_flat_leaf(x) {
+            None => λ _ bad => absurd(bad),
+            Some(xs) => match found: split_seq_branch(y) {
+                None => λ _ bad => absurd(bad),
+                Some(more) => λ _ _ => cong_fn(λ (z: Option<List<Instr>>) => z.map(λ ys => xs ++ ys), split_not_flat(y, more, found)),
+            },
+        },
+        _ => λ _ bad => absurd(bad),
+    }
+}
+
+priv theorem split_not_exit(b: Body, sb: SeqBranch, split_ok: split_seq_branch(b) = Some(sb), arm: ExitArm, exit: exit_arm_of(b) = Some(arm)): False {
+    let flat = split_not_flat(b, sb, split_ok);
+    let none: (select_arm(b) = None) = rewrite(flat, refl);
+    let no: (exit_arm_of(b) = None) = rewrite(none, refl);
+    absurd(trans(sym(no), exit))
+}
+
+priv theorem outer_exact(yes, no: Body, arm: ExitArm, sb: SeqBranch, out, other: Bool):
+    split_seq_branch(match out { True => no, False => yes }) = Some(sb) →
+    exit_arm_of(match other { True => yes, False => no }) = Some(arm) → out = other {
+    match out {
+        True => match other { True => λ _ _ => refl, False => λ a b => false_elim(split_not_exit(no, sb, a, arm, b)) },
+        False => match other { True => λ a b => false_elim(split_not_exit(yes, sb, a, arm, b)), False => λ _ _ => refl },
+    }
+}
+
+priv fn SharedExitData::Inner({saves: Nat}, {file: File}, {condition: Nat}, {yes, no: Body},
+    self d: SharedExitData(saves, file, condition, yes, no)) → Type {
+    d.inner_yes_exit = match exit_arm_of(d.n2) { None => True, Some(_) => False }
+}
+
+// Eliminate a checked choice while retaining its equation. Each
+// branch can use that proof in the dependent fields of SharedExitData.
+priv theorem on_option<A, B>(o: Option<A>, pred: B → Type, none: (o = None) → Option<B>,
+    some: (a: A) → o = Some(a) → Option<B>, left: (h: o = None) → none(h).All(pred),
+    right: (a: A) → (h: o = Some(a)) → some(a, h).All(pred)):
+    (match h: o { None => none(h), Some(a) => some(a, h) }).All(pred) {
+    let act = λ (x: Option<A>) => match x as λ y => o = y → Option<B> {
+        None => none, Some(a) => some(a),
+    };
+    (match o as λ x => (e: o = x) → act(x, e).All(pred) { None => left, Some(a) => right(a) })(refl)
+}
+
+priv theorem on_bool<B>(o: Bool, pred: B → Type, yes: (o = True) → Option<B>, right: (h: o = True) → yes(h).All(pred)):
+    (match h: o { True => yes(h), False => None }).All(pred) {
+    let act = λ (x: Bool) => match x as λ y => o = y → Option<B> { True => yes, False => λ _ => None };
+    (match o as λ x => (e: o = x) → act(x, e).All(pred) { True => right, False => λ _ => trivial })(refl)
+}
+
+// Both orientations of try_shared_exit_orient run the same arm check.
+// The no arm has priority, even when the yes arm is also selectable.
+section(saves: Nat, file: File, condition: Nat, yes, no: Body, outer: Bool,
+    t1: Tested(file, condition), dst: Gpr, apart: dst.apart(body_kept(saves)).IsTrue(),
+    arm: ExitArm, e1: exit_arm_of(match outer { True => yes, False => no }) = Some(arm),
+    a: List<Instr>, c: Nat, y, n: Body,
+    mid: split_seq_branch(match outer { True => no, False => yes }) = Some(SeqBranch(a, c, y, n)),
+    src: Option<Gpr>) {
+
+priv fn accept_inner(held: exit_src_holds(file, arm, src) = True, inner: Bool, other: ExitArm,
+    picked: exit_arm_of(match inner { True => y, False => n }) = Some(other)) →
+    Option<SharedExitData(saves, file, condition, yes, no)> {
+    let ex = match inner { True => y, False => n };
+    let tail = match inner { True => n, False => y };
+    match eq: other.same(arm) {
+        False => None,
+        True => match back: body_flat_leaf(tail) {
+            None => None,
+            Some(b) => Some(SharedExitData(outer, inner, arm, a, c, y, n, b, t1, dst, apart, src, held, [], e1, mid,
+                j(other.same_sound(arm, eq), λ x _ => exit_arm_of(ex) = Some(x), picked), back)),
+        },
+    }
+}
+
+priv theorem accept_inner_ok(held: exit_src_holds(file, arm, src) = True, inner: Bool, other: ExitArm,
+    picked: exit_arm_of(match inner { True => y, False => n }) = Some(other),
+    expected: inner = match exit_arm_of(n) { None => True, Some(_) => False }):
+    accept_inner(saves, file, condition, yes, no, outer, t1, dst, apart, arm, e1, a, c, y, n, mid, src,
+        held, inner, other, picked).All(SharedExitData::Inner) {
+    let ex = match inner { True => y, False => n };
+    let tail = match inner { True => n, False => y };
+    let build = λ (eq: other.same(arm) = True) (b: List<Instr>) (back: body_flat_leaf(tail) = Some(b)) =>
+        Some(SharedExitData(outer, inner, arm, a, c, y, n, b, t1, dst, apart, src, held, [], e1, mid,
+            j(other.same_sound(arm, eq), λ x _ => exit_arm_of(ex) = Some(x), picked), back));
+    on_bool(other.same(arm), SharedExitData::Inner,
+        λ eq => match back: body_flat_leaf(tail) { None => None, Some(b) => build(eq, b, back) },
+        λ eq => on_option(body_flat_leaf(tail), SharedExitData::Inner, λ _ => None, build(eq),
+            λ _ => trivial, λ _ _ => expected))
+}
+
+priv fn checked_inner() → Option<SharedExitData(saves, file, condition, yes, no)> {
+    let check = accept_inner(saves, file, condition, yes, no, outer, t1, dst, apart, arm, e1, a, c, y, n, mid, src);
+    match held: exit_src_holds(file, arm, src) {
+        False => None,
+        True => match back: exit_arm_of(n) {
+            Some(other) => check(held, False, other, back),
+            None => match alt: exit_arm_of(y) {
+                None => None,
+                Some(other) => check(held, True, other, alt),
+            },
+        },
+    }
+}
+
+priv theorem checked_inner_ok():
+    checked_inner(saves, file, condition, yes, no, outer, t1, dst, apart, arm, e1, a, c, y, n, mid, src).All(SharedExitData::Inner) {
+    let check = accept_inner_ok(saves, file, condition, yes, no, outer, t1, dst, apart, arm, e1, a, c, y, n, mid, src);
+    let run = accept_inner(saves, file, condition, yes, no, outer, t1, dst, apart, arm, e1, a, c, y, n, mid, src);
+    let left = λ (held: exit_src_holds(file, arm, src) = True) (_: exit_arm_of(n) = None) =>
+        match alt: exit_arm_of(y) { None => None, Some(other) => run(held, True, other, alt) };
+    on_bool(exit_src_holds(file, arm, src), SharedExitData::Inner,
+        λ held => match back: exit_arm_of(n) { Some(other) => run(held, False, other, back), None => left(held, back) },
+        λ held => on_option(exit_arm_of(n), SharedExitData::Inner, left(held), run(held, False),
+            λ back => on_option(exit_arm_of(y), SharedExitData::Inner, λ _ => None, run(held, True),
+                λ _ => trivial, λ other alt => check(held, True, other, alt, rewrite(back, refl))),
+            λ other back => check(held, False, other, back, rewrite(back, refl))))
+}
+
+}
+
+priv theorem orient_inner(saves: Nat, file: File, condition: Nat, yes, no: Body,
+    outer: Bool, t1: Tested(file, condition), dst: Gpr, apart: dst.apart(body_kept(saves)).IsTrue()):
+    try_shared_exit_orient(saves, file, condition, yes, no, outer, t1, dst, apart, []).All(SharedExitData::Inner) {
+    let e = match outer { True => yes, False => no };
+    let m = match outer { True => no, False => yes };
+    let reg = λ (arm: ExitArm) => match arm as λ _ => Option<Gpr> {
+        ExitConst(_, _) => None,
+        ExitMove(_, id) => match file.find(Held(id, Word)) { None => None, Some(f) => Some(f.register) },
+    };
+    let run = λ (arm: ExitArm) (first: exit_arm_of(e) = Some(arm)) (sb: SeqBranch) =>
+        match sb as λ s => split_seq_branch(m) = Some(s) → Option<SharedExitData(saves, file, condition, yes, no)> {
+            SeqBranch(a, c, y, n) => λ ok =>
+                checked_inner(saves, file, condition, yes, no, outer, t1, dst, apart, arm, first, a, c, y, n, ok, reg(arm)),
+        };
+    on_option(exit_arm_of(e), SharedExitData::Inner, λ _ => None,
+        λ arm first => match split_ok: split_seq_branch(m) { None => None, Some(sb) => run(arm, first, sb, split_ok) },
+        λ _ => trivial, λ arm first => on_option(split_seq_branch(m), SharedExitData::Inner, λ _ => None, run(arm, first),
+            λ _ => trivial, λ sb => match sb { SeqBranch(a, c, y, n) => λ ok =>
+                checked_inner_ok(saves, file, condition, yes, no, outer, t1, dst, apart, arm, first, a, c, y, n, ok, reg(arm)) }))
+}
+
+priv theorem oriented_choice<A>(p: A → Type, x, y: Option<A>):
+    x.All(p) → y.All(p) → (match x { None => y, Some(a) => Some(a) }).All(p) {
+    match x { None => λ _ h => h, Some(_) => λ h _ => h }
+}
+
+priv theorem for_inner(saves: Nat, file: File, condition: Nat, yes, no: Body, p: Place):
+    shared_exit_for(saves, file, condition, yes, no, p).All(SharedExitData::Inner) {
+    let run = λ (dst: Gpr) (ok: p.destination(saves) = Some(dst)) (t: Tested(file, condition)) (outer: Bool) =>
+        try_shared_exit_orient(saves, file, condition, yes, no, outer, t, dst, p.destination_apart(saves, dst, ok), []);
+    let branch = λ (dst: Gpr) (ok: p.destination(saves) = Some(dst)) (t: Tested(file, condition)) =>
+        match run(dst, ok, t, True) { None => run(dst, ok, t, False), Some(d) => Some(d) };
+    on_option(p.destination(saves), SharedExitData::Inner, λ _ => None,
+        λ dst ok => file.branch_test(condition).and_then(branch(dst, ok)), λ _ => trivial,
+        λ dst ok => match file.branch_test(condition) {
+            None => trivial,
+            Some(t) => {
+                let ap = p.destination_apart(saves, dst, ok);
+                oriented_choice(SharedExitData::Inner, run(dst, ok, t, True), run(dst, ok, t, False),
+                    orient_inner(saves, file, condition, yes, no, True, t, dst, ap),
+                    orient_inner(saves, file, condition, yes, no, False, t, dst, ap))
+            },
+        })
+}
+
+priv fn CmovBranch::Inner({saves: Nat}, {file: File}, {condition: Nat}, {yes, no: Body},
+    self m: CmovBranch(saves, file, condition, yes, no)) → Type {
+    match m { CmovCode(_) => True, SharedExit(d) => d.Inner() }
+}
+
+priv theorem code_inner(saves: Nat, file: File, condition: Nat, yes, no: Body, xs: List<Place>):
+    cmov_branch(saves, file, condition, yes, no, xs).map(λ d => CmovCode(d)).All(CmovBranch::Inner) {
+    match cmov_branch(saves, file, condition, yes, no, xs) { None => trivial, Some(_) => trivial }
+}
+
+priv theorem gate_inner(saves: Nat, file: File, condition: Nat, yes, no: Body, xs: List<Place>):
+    cmov_branch_gated(saves, file, condition, yes, no, xs).All(CmovBranch::Inner) {
+    match cmov_gate(xs) {
+        None => trivial,
+        Some(Cons(Saving(n), rest)) => match n.same(0) {
+            False => trivial,
+            True => match rest {
+                Nil => trivial,
+                Cons(p, tail) => (match shared_exit_for(saves, file, condition, yes, no, p) as λ o =>
+                    o.All(SharedExitData::Inner) → o.map(λ d => d with { rest_pl = tail }).map(λ d => SharedExit(d)).All(CmovBranch::Inner) {
+                    None => λ _ => trivial,
+                    Some(_) => λ h => h,
+                })(for_inner(saves, file, condition, yes, no, p)),
+            },
+        },
+        Some(Nil) => code_inner(saves, file, condition, yes, no, []),
+        Some(Cons(Folded, tail)) => code_inner(saves, file, condition, yes, no, Cons(Folded, tail)),
+        Some(Cons(Into(r), tail)) => code_inner(saves, file, condition, yes, no, Cons(Into(r), tail)),
+        Some(Cons(Spilling(t), tail)) => code_inner(saves, file, condition, yes, no, Cons(Spilling(t), tail)),
+        Some(Cons(CallSlots(t), tail)) => code_inner(saves, file, condition, yes, no, Cons(CallSlots(t), tail)),
+        Some(Cons(Short(t), tail)) => code_inner(saves, file, condition, yes, no, Cons(Short(t), tail)),
+        Some(Cons(Slot(k, r, w), tail)) => code_inner(saves, file, condition, yes, no, Cons(Slot(k, r, w), tail)),
+    }
+}
+
+// First recover the side containing the nested conditional, then
+// identify its arms and use the priority rule for the final fragment.
+theorem shared_matches(saves: Nat, file: File, condition: Nat, yes, no: Body, xs: List<Place>,
+    d: SharedExitData(saves, file, condition, yes, no), h: cmov_branch_gated(saves, file, condition, yes, no, xs) = Some(SharedExit(d)),
+    outer, inner: Bool, a, b: List<Instr>, c: Nat, y, n: Body,
+    mid: split_seq_branch(match outer { True => no, False => yes }) = Some(SeqBranch(a, c, y, n)),
+    choose: inner = match exit_arm_of(n) { None => True, Some(_) => False },
+    last: body_flat_leaf(match inner { True => n, False => y }) = Some(b)):
+    (a = d.a_is) ∧ (b = d.b_is) {
+    let gate = cmov_branch_gated(saves, file, condition, yes, no, xs);
+    let picked: d.Inner() = gate.all_some(CmovBranch::Inner, SharedExit(d), h, gate_inner(saves, file, condition, yes, no, xs));
+    let first = outer_exact(yes, no, d.arm, SeqBranch(a, c, y, n), outer, d.outer_yes_exit, mid, d.e1_ok);
+    let seen: (split_seq_branch(match d.outer_yes_exit { True => no, False => yes }) = Some(SeqBranch(a, c, y, n))) =
+        rewrite(sym(first), mid);
+    let eq = Option::some_inj(SeqBranch(a, c, y, n), SeqBranch(d.a_is, d.c2, d.y2, d.n2), trans(sym(seen), d.mid_ok));
+    let en: (n = d.n2) = cong_fn(λ (s: SeqBranch) => s.no, eq);
+    let ey: (y = d.y2) = cong_fn(λ (s: SeqBranch) => s.yes, eq);
+    let same: (inner = d.inner_yes_exit) = trans(choose, rewrite(en, sym(picked)));
+    let flat: (body_flat_leaf(match d.inner_yes_exit { True => d.n2, False => d.y2 }) = Some(b)) =
+        rewrite(sym(same), sym(en), sym(ey), last);
+    ⟨cong_fn(λ (s: SeqBranch) => s.prefix, eq), Option::some_inj(b, d.b_is, trans(sym(flat), d.b_ok))⟩
+}
