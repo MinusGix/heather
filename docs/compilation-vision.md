@@ -48,6 +48,8 @@ so a round can read the argument instead of re-making it.
    theorem"). Experimental producers start certifying (a checked proof per
    output) and move into the verified theorem as they stabilise: a
    lifecycle, not a fork (`in-language-certificate-emission`, 2026-08-11).
+   [Proving that the compiler will work](native/proving-the-compiler-design.md)
+   proposes how to state and prove success on a supported fragment.
 5. **No per-program hand proofs.** The native compiler is proved once
    (`docs/native/native-program-logic-design.md`). A generated, kernel-checked
    certificate per program is fine; a human writing one is not.

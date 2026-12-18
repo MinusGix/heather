@@ -37,6 +37,10 @@ natively.*
 **[Native priority graph and parallel work](native/priorities.md)** tracks
 checked coverage, work in progress and dependencies across both front ends.
 
+**[Proving that the compiler will work](native/proving-the-compiler-design.md)**
+proposes proving that each built-in pass succeeds on its supported inputs.
+Branch layout and emission are the proposed first experiment.
+
 ```text
 Heather functions → source pins → reflected owned program ─┐
 runtime fn → FunctionIR → checked translation ──────────────┴→ Program::lower → bytes → System V

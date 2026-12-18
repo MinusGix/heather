@@ -1,0 +1,195 @@
+# Proving that the compiler will work
+
+**Design proposal · 18 December 2026**
+
+[Compilation vision](../compilation-vision.md) · [Current architecture](architecture.md) · [What compiling proves today](compiler-theorem.md)
+
+Suppose a change to register allocation makes the compiler reject every
+program. A theorem that says every accepted allocation is safe can still
+hold. A user who has established that their program is in the supported
+fragment should be able to rely on a stronger promise.
+
+**For every supported input, the compiler produces code, and that code
+meets its specification.** We want this of the individual passes as well
+as of their composition. A compiler author changing the allocator should
+have to show why it will still find a legal assignment.
+
+This develops principles 3 and 4 of the [compilation vision](../compilation-vision.md).
+Checked witnesses let us use a new algorithm before we know how to prove
+it. For the compiler we ship, the long-term goal is to prove the algorithms
+themselves, all the way from the source to the emitted bytes.
+
+## Three claims worth distinguishing
+
+Consider a producer `plan`, a checker `accepts` and a specification `Legal`.
+The following are schematic propositions.
+
+| Claim | What we prove | What a caller can rely on |
+| --- | --- | --- |
+| Checker soundness | `accepts(p, a) = True → Legal(p, a)` | Any accepted plan is legal, whoever supplied it. |
+| Producer soundness | `plan(p) = Some(a) → Legal(p, a)` | Every plan this algorithm returns is legal. |
+| Success on the supported fragment | `Supported(p) → ∃ a. plan(p) = Some(a) ∧ Legal(p, a)` | Calling this algorithm on a supported program yields a legal plan. |
+
+The last claim identifies the algorithm. Proving that *some* legal plan
+exists still leaves open whether our planner finds it. Likewise, a total
+function returning an `Option` can always return `None`.
+
+Define `Supported` in terms a caller can establish independently, such as
+well-formed control flow, the instructions available on a target, and
+explicit bounds on frame size and branch reach. Defining it as “the
+planner succeeds” would make the guarantee circular. If one pass requires
+an invariant, the preceding pass must establish it or the compiler must
+expose it as an input condition.
+
+Under those conditions a library client should be able to use
+`compile(p, supported)` as a value that packages the code with its
+correctness proof. There is no failure branch for the client to handle.
+The CLI still needs to explain unsupported inputs and report operational
+failures such as running out of memory. A mathematical proof of success
+doesn't by itself give a bound on the resources needed to check the proof.
+
+There is a separate question about **execution of the resulting code**.
+The [FunctionIR compiler theorem](compiler-theorem.md#the-compilers-theorem)
+already gives a terminating machine run under its premises. One premise
+is a successful lowering. Proving that the lowering succeeds discharges
+a different obligation. Similarly, a successful compilation of a guarded
+owned program still permits the specified out-of-room stop at runtime.
+
+## A small example that already works
+
+Heather's [slot planner proof](../../lib/native/bytes_level/bytes_level_slots_check.hthr)
+has exactly the shape we want.
+
+```text
+theorem Routine::slot_plan_complete(self r: Routine): r.accepts_slots(r.slot_plan()) = True
+```
+
+The [demand analysis](../../lib/native/bytes_level/bytes_level_demands_sound.hthr)
+collects the widths each local needs. The proof shows that the indexed
+plan covers the required reads, even across branches. A caller can apply
+the theorem to an arbitrary routine. It need never rediscover coverage by
+evaluating the check on that routine.
+
+The boundary matters. This theorem establishes slot coverage. The emitter
+still has to place each operation at the requested width. That requires
+its own success theorem.
+
+## A heuristic can be a proved algorithm
+
+An allocator may choose registers by estimated cost. We can prove that
+every choice preserves the live values, that spilling makes progress, and
+that the process finishes within a stated frame bound. None of those
+proofs requires a theorem that the cost estimate predicts the fastest
+program. An inaccurate estimate should affect code quality alone.
+
+There are several useful places to draw the boundary.
+
+- **Built-in passes.** Prove their construction preserves meaning and
+  succeeds on the stated domain. Where a checker already exists, proving
+  that the producer always passes it lets us reuse its soundness theorem.
+- **Optional optimizations.** Prove that the pass returns a valid program
+  even when it finds no improvement. Give the unchanged case an explicit
+  proof. If the pass promises to remove a particular construct, it owes
+  that stronger postcondition too.
+- **External solvers and experimental plugins.** Keep the checked-witness
+  interface. To preserve the compiler's success guarantee, bound the
+  attempt and provide a proved route through refusal, timeout or invalid
+  output. A required external answer remains an explicit assumption.
+
+The fallback proves something valuable about the *whole compiler*. It
+doesn't prove that the experimental producer works. Track those two
+claims separately so a permanently failing optimization stays visible.
+
+## What a compilation should leave behind
+
+The mathematical argument for a pass belongs beside its implementation in
+Heather. The driver supplies the input and instantiates the argument. For a
+proved pass, its result can be named by the expression that computes it.
+For an external pass, the driver also supplies the choices the checker
+needs. Both routes should expose the same semantic postcondition to the
+next pass.
+
+There is still a crucial last mile. A theorem about `compile(source)`
+doesn't identify a file on disk. The export must connect the concrete
+bytes to that expression, including layout, entry adapter and any startup
+code within the claim. Preserve the [owned certificate's distinct
+claims](owned-native-cli.md#2-the-certificate) about the reflected program,
+the source agreement, the calling convention and the caller's obligations.
+An independently supplied object can still use the checker.
+
+This is where **proof by reflection** helps. Prove a theorem about a
+decision procedure once, then discharge a particular premise by computing
+on closed data. Reflection works equally well for a proved producer and
+for a proposed witness. It answers how we establish a fact about this
+output. The producer theorem answers why we can expect an output at all.
+
+Keep intermediate statements available for inspection. A failure should
+identify the pass, routine and violated condition. A successful build
+should be able to explain its choices without elaborating that explanation
+as thousands of extra declarations.
+
+## First experiment — branch layout and emission
+
+The existing [`Program::lower_both`](../../lib/native/bytes_level/bytes_level_plan.hthr)
+tries near jumps first. It then identifies labels whose incoming jumps
+appear to fit short encodings, tries lowering again and keeps the near
+version if the second lowering refuses. This gives us a concrete sequence
+of increasingly strong theorems to pursue.
+
+1. **Preserve success.** Given successful planning and near lowering,
+   show that `lower_both` returns a placement and program, and lowering
+   at *that placement* produces *that program*. The fallback suffices
+   for this claim.
+2. **Justify the choice.** Specify an eligible label independently of
+   `short_pairs`. Prove that the pass selects it and that the resulting
+   branches really use short encodings. Account for every incoming
+   edge, forward and backward displacements, and changes in instruction
+   length. Test the signed-byte boundaries −129, −128, 127 and 128 and a
+   label reached by both a nearby and a distant jump. An implementation
+   that always falls back must fail this test.
+3. **Discharge the starting premises.** State an independently recognizable
+   fragment and prove the planner and near emitter succeed on it. List
+   remaining restrictions explicitly. Extend the fragment as each
+   restriction is discharged.
+4. **Connect to export.** Reuse the [staged lowering lemmas](../../lib/native/bytes_level/bytes_level_staged.hthr)
+   to establish the emitted bytes. Check that the actual
+   [owned export path](../../crates/cli/src/owned.rs) is covered.
+   Its `oc_bundle` uses `short_pairs` but makes its own choice between
+   emissions. Either share the proved implementation or prove that this
+   path satisfies the same contract.
+
+Compare against the existing certificate on small programs and CutSat.
+Independently corrupt a branch target, placement and output byte and
+require rejection. Keep the existing public theorems and assumptions
+visible throughout the experiment.
+
+## What the performance experiment must tell us
+
+On `60f3cd57d`, one CutSat export with warm module images, fresh lowering
+and fresh proof verdicts took about 117 seconds. Certificate checking
+accounted for 55 seconds. For 17,872 bytes of program code, the driver
+generated 7.3 MB of Heather source, including 14,094 definitions and
+5,938 theorems. These are observations from one development build.
+
+An isolated experiment replaced the ownership checks for 68 functions
+with one closed proof by `refl`. The staged proof took about 3.1 seconds.
+The single proof ran out of kernel fuel. The [untrusted evaluator](../infrastructure/untrusted-evaluator-design.md)
+computed the predicate in about 166 ms. Only the staged proof established
+the result for all 68 functions in that experiment.
+
+For lowering and byte emission, aim for **400 ms** against roughly
+27 seconds of attributed work. Measure data construction, closed evaluation
+and proof checking separately. Compare fresh verdicts at the same worker
+count, record peak memory and evaluation steps, and report cache hits
+separately. A 50× improvement in the full export would also require
+addressing dependency loading and optimization.
+
+The most valuable work to remove is a computation whose answer follows
+from a general theorem, as with slot coverage. For computations that
+remain, a [compiled evaluator](../infrastructure/testing-architecture-design.md#33-needs-heather-in-heather-first)
+is a longer-term possibility. Before it can justify kernel decisions we
+need an adequacy argument connecting the closed term, its representation,
+execution and decoded answer, with an independent way to check the
+bootstrap. A compiler correctness theorem is one ingredient in that
+argument. Until then the untrusted evaluator can suggest answers and
+measure costs, and the kernel checks the evidence.

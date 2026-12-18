@@ -20,6 +20,7 @@ CLAUDE.md says when each one applies.
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).
 - `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`, `language/modules.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching/termination, and the module system.
 - `compilation-vision.md`: the settled principles of native compilation.
+- [Proving that the compiler will work](native/proving-the-compiler-design.md) proposes success guarantees for supported inputs and a first experiment in branch layout.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
