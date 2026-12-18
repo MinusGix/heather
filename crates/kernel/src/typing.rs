@@ -3479,7 +3479,7 @@ impl Tc {
         // side conditions; the expected Π was judged at `typeof(i)`, outside
         // any `box`. The two agree at p and m, where `typeof(i) = i`. At c
         // they agree unless the domain mentions a layer-p type variable
-        // (`GlobalCache::binds_prog_type`), and inside a `box` they do not:
+        // (`GlobalBindings::binds_prog_type`), and inside a `box` they do not:
         // a payload's type is a layer-p type that may hold what code may
         // not (a layer-p `U^δ`, a checked spelling), and a λ that takes its
         // domain from it unjudged puts that in code, where the recursors
@@ -3487,7 +3487,7 @@ impl Tc {
         // (`issues/checked-lambda-domain-skips-code-layer.md`). So the
         // shortcut is taken only where the presupposition is the premise.
         let presupposed_here = !env.under_box
-            && (env.layer.computes() || !env.cache.binds_prog_type(&env.psi));
+            && (env.layer.computes() || !env.psi.bindings.binds_prog_type());
         if self.mode.is_export_spell() {
             if !self.mode.is_clean_ty(dom) {
                 self.ty_check(env, dom, dom_level)?;
