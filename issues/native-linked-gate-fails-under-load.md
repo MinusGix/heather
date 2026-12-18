@@ -51,3 +51,26 @@ Not a nondeterminism in the compiler: nothing was emitted that differed from the
   This observation does not explain earlier signal 9 exits.
 - 2026-12-17: At 8a803fe10 a standalone release build of `cutsat_solve` without a cached certificate failed in `heather_owned_probe::oc_bundle` even with `HEATHER_NO_DAEMON=1 HEATHER_KERNEL_WORKERS=1 MIMALLOC_ARENA_RESERVE=65536`. With `--limits dev,cpu=900,memory=6G` the allocator requested 768 MiB at 5.3 GiB of address space. Master 505db5463 had also failed in this probe at 6 GiB, requesting 1.5 GiB with the default allocator settings. Raising only the release run's memory limit to 10 GiB produced a kernel-checked certificate and byte-identical assembly. Repeating it at 6 GiB with the same cache then passed. Reproduce with a fresh cache directory when testing allocator changes. A warm linked check can miss this peak.
 - 2026-12-17: Isolated CutSat on Linux x86-64 in a local release process at 6 GiB. Each run used the same sources, stack budget and shared module images, with empty native answers and verdicts. The previous default allocator refused a 1,536 MiB allocation in `heather_owned_probe::oc_bundle` with 2,927 MiB peak resident. That binary passed with `MIMALLOC_ARENA_RESERVE=65536` at 6,103 MiB peak mapped and with `MIMALLOC_ARENA_RESERVE=0` at 5,591 MiB. Local GNU/Linux `native owned` now defaults to zero, respecting an explicit setting. It completed at 5,623 MiB mapped and 3,245 MiB resident, with a kernel-checked certificate and byte-identical assembly. The linked gate forces this cold compile under the child limits. The separate kills under concurrent load remain open.
+- 2026-12-17: The untrusted evaluator now collects young allocations separately between
+  full collections. Delayed expressions and closures whose bodies use no
+  outer variables release their environments during collection. An isolated
+  CutSat `oc_bundle` probe returned the same 572,944 numbers in the same
+  1,226,277,254 evaluator steps. Instrumenting the arena lengths at each
+  collection showed 99 full passes previously and 42 full plus 473 young
+  passes with this change. The collector traced 170 million surviving thunk
+  cells and 125 million environment cells across those passes, down from
+  653 million and 524 million respectively. These counts exclude the old
+  prefix retained in place and the final copy back from the young queue.
+
+  The first two output cells force about 904 million steps. Inserting
+  markers in the scratch probe put about 610 million of those in
+  `oc_plan_parts`, including just 1.3 million to compute `any_guard`.
+  Sampling there points to list append and NatMap updates. Reading the
+  staged emission parts later takes another 164 million steps.
+
+  A local Linux x86-64 dev build completed `cutsat_solve` with one kernel
+  worker, the 6 GiB limit, warm module images accepted across builds and
+  empty native-answer and proof stores. The process peaked at 3,315 MiB
+  mapped and 1,688 MiB resident. The assembly matched the linked file and
+  the kernel-checked certificate matched the previous export byte for byte.
+  The concurrent linked gate remains a separate check.

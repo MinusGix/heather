@@ -345,6 +345,10 @@ const APPLY_CODE_ID: CodeId = CodeId(2);
 /// A run over one Ψ: what it erased, and the closed definitions it has
 /// evaluated, kept for the reads that follow.
 pub struct Machine {
+    tenured: Cell<LivePrefix>,
+    remembered: RefCell<Vec<NodeId>>,
+    full_thunks: Cell<usize>,
+    full_envs: Cell<usize>,
     psi: GlobalCtx,
     prims: Prims,
     csimp: FastMap<usize, usize>,
@@ -392,6 +396,18 @@ pub struct Machine {
     /// caller's thread as the kernel's own openings are
     /// (`heather_kernel::unseal`).
     opened: RefCell<std::collections::BTreeSet<usize>>,
+}
+
+// The live prefixes after a collection. New cells only point backwards
+// at allocation time. Forcing an existing thunk is the one way a prefix
+// cell can acquire a reference into the younger suffix.
+#[derive(Clone, Copy, Default)]
+struct LivePrefix {
+    thunks: usize,
+    envs: usize,
+    ih: usize,
+    big: usize,
+    rec: usize,
 }
 
 fn initial_thunks() -> Vec<State> {
@@ -449,6 +465,10 @@ impl Session {
                     work: RefCell::new(Vec::with_capacity(256)),
                     no_compact: Cell::new(0),
                     compact_floor: Cell::new(COMPACT_THRESHOLD),
+                    tenured: Cell::default(),
+                    remembered: RefCell::default(),
+                    full_thunks: Cell::new(0),
+                    full_envs: Cell::new(0),
                     next_compact_thunks: Cell::new(COMPACT_THRESHOLD),
                     next_compact_envs: Cell::new(COMPACT_THRESHOLD),
                     ih_arena: RefCell::default(),
@@ -568,19 +588,25 @@ impl Machine {
         self.handles.borrow()[t.0 as usize]
     }
 
-    /// Zero-allocation Cheney copying compaction: writes forwarding pointers
-    /// directly into `old_thunks` / `old_envs` and scans `new_thunks` /
-    /// `new_envs` linearly in place. Reclaims dead intermediate values with
-    /// zero auxiliary hash tables or worklists, tracing `handles`, `work`,
-    /// `step`, `closed`, and `checked`.
+    /// Cheney compaction. A full pass traces all roots. Between full passes
+    /// keep the previous survivors in place and evacuate only the suffix,
+    /// including anything reachable from a newly forced old thunk. Both
+    /// passes use the source cells for forwarding and the destination
+    /// vectors as queues.
     fn compact_step(&self, step: &mut Step) {
         const ENV_FORWARDED: NodeId = NodeId(u32::MAX);
 
-        let mut old_thunks = std::mem::replace(&mut *self.thunks.borrow_mut(), initial_thunks());
+        let full = self.thunk_len.get() >= self.full_thunks.get()
+            || self.env_len.get() >= self.full_envs.get();
+        let keep = if full { LivePrefix::default() } else { self.tenured.get() };
+        let mut old_thunks = std::mem::take(&mut *self.thunks.borrow_mut());
+        if full {
+            *self.thunks.borrow_mut() = initial_thunks();
+        }
         let mut old_envs = std::mem::take(&mut *self.envs.borrow_mut());
-        let old_ih = std::mem::take(&mut *self.ih_arena.borrow_mut());
-        let old_big_nats = std::mem::take(&mut *self.big_nats.borrow_mut());
-        let old_nat_rec_big = std::mem::take(&mut *self.nat_rec_big.borrow_mut());
+        let mut old_ih = std::mem::take(&mut *self.ih_arena.borrow_mut());
+        let mut old_big_nats = std::mem::take(&mut *self.big_nats.borrow_mut());
+        let mut old_nat_rec_big = std::mem::take(&mut *self.nat_rec_big.borrow_mut());
 
         for link in self.links.borrow_mut().iter_mut() {
             link.value = None;
@@ -597,36 +623,41 @@ impl Machine {
         let new_big_nats: &mut Vec<u128> = &mut new_big_nats_guard;
         let new_nat_rec_big: &mut Vec<(CodeId, Env, u128)> = &mut new_nat_rec_big_guard;
 
-        #[inline(always)]
-        fn copy_node(t: NodeId, old_thunks: &mut [State], new_thunks: &mut Vec<State>) -> NodeId {
-            if t.0 <= SMALL_NATS {
+        let copy_node = |t: NodeId, old_thunks: &mut [State], new_thunks: &mut Vec<State>| {
+            if t.0 <= SMALL_NATS || (t.0 as usize) < keep.thunks {
                 return t;
             }
             let slot = &mut old_thunks[t.0 as usize];
             if let State::Forwarded(mapped) = *slot {
                 return NodeId(mapped);
             }
-            let id = new_thunks.len() as u32;
+            let id = (keep.thunks + new_thunks.len()) as u32;
             new_thunks.push(*slot);
             *slot = State::Forwarded(id);
             NodeId(id)
-        }
+        };
 
-        #[inline(always)]
-        fn copy_env(e: Env, old_envs: &mut [EnvNode], new_envs: &mut Vec<EnvNode>) -> Env {
-            if e.0 == 0 {
-                return Env::EMPTY;
+        let copy_env = |e: Env, old_envs: &mut [EnvNode], new_envs: &mut Vec<EnvNode>| {
+            if e.0 as usize <= keep.envs {
+                return e;
             }
             let slot = &mut old_envs[(e.0 - 1) as usize];
             if slot.value == ENV_FORWARDED {
                 return slot.rest;
             }
-            let id = (new_envs.len() + 1) as u32;
+            let id = (keep.envs + new_envs.len() + 1) as u32;
             new_envs.push(*slot);
             *slot = EnvNode { value: ENV_FORWARDED, rest: Env(id) };
             Env(id)
-        }
+        };
 
+        // A closed delayed expression can otherwise keep the entire
+        // caller alive. Lambda bodies bind one argument, tree steps three.
+        // The high bit conservatively covers every local past index 62.
+        let free = self.free.borrow();
+        let capture = |c: CodeId, env: Env, depth: u32, old: &mut [EnvNode], new: &mut Vec<EnvNode>| {
+            if free[c.0 as usize] >> depth == 0 { Env::EMPTY } else { copy_env(env, old, new) }
+        };
         let remap_val = |v: Val,
                          old_thunks: &mut [State],
                          old_envs: &mut [EnvNode],
@@ -639,11 +670,12 @@ impl Machine {
                 Val::Nat(n) => Val::Nat(n),
                 Val::Unit => Val::Unit,
                 Val::BigNat(i) => {
-                    let idx = new_big_nats.len() as u32;
+                    if (i as usize) < keep.big { return v; }
+                    let idx = (keep.big + new_big_nats.len()) as u32;
                     new_big_nats.push(old_big_nats[i as usize]);
                     Val::BigNat(idx)
                 }
-                Val::Clo(c, e) => Val::Clo(c, copy_env(e, old_envs, new_envs)),
+                Val::Clo(c, e) => Val::Clo(c, capture(c, e, 1, old_envs, new_envs)),
                 Val::Pair(a, b) => Val::Pair(
                     copy_node(a, old_thunks, new_thunks),
                     copy_node(b, old_thunks, new_thunks),
@@ -655,11 +687,12 @@ impl Machine {
                     copy_node(b, old_thunks, new_thunks),
                 ),
                 Val::Ih(i) => {
+                    if (i as usize) < keep.ih { return v; }
                     let old = old_ih[i as usize];
-                    let idx = new_ih.len() as u32;
+                    let idx = (keep.ih + new_ih.len()) as u32;
                     new_ih.push(IhCell {
                         step: old.step,
-                        env: copy_env(old.env, old_envs, new_envs),
+                        env: capture(old.step, old.env, 3, old_envs, new_envs),
                         children: copy_node(old.children, old_thunks, new_thunks),
                         tree: old.tree,
                     });
@@ -678,12 +711,13 @@ impl Machine {
                            new_nat_rec_big: &mut Vec<(CodeId, Env, u128)>|
          -> State {
             match st {
-                State::Lazy(c, e) => State::Lazy(c, copy_env(e, old_envs, new_envs)),
+                State::Lazy(c, e) => State::Lazy(c, capture(c, e, 0, old_envs, new_envs)),
                 State::Closed(at) => State::Closed(at),
                 State::NatRec(c, e, n) => State::NatRec(c, copy_env(e, old_envs, new_envs), n),
                 State::NatRecBig(i) => {
+                    if (i as usize) < keep.rec { return st; }
                     let (c, e, n) = old_nat_rec_big[i as usize];
-                    let idx = new_nat_rec_big.len() as u32;
+                    let idx = (keep.rec + new_nat_rec_big.len()) as u32;
                     new_nat_rec_big.push((c, copy_env(e, old_envs, new_envs), n));
                     State::NatRecBig(idx)
                 }
@@ -761,6 +795,19 @@ impl Machine {
             }
         }
 
+        // Old thunks that were forced since the last collection are
+        // additional roots for a young collection. A full collection
+        // discovers reachable ones through the ordinary roots above.
+        if !full {
+            for &NodeId(i) in self.remembered.borrow().iter() {
+                old_thunks[i as usize] = remap_state(
+                    old_thunks[i as usize], &mut old_thunks, &mut old_envs,
+                    new_thunks, new_envs, new_ih, new_big_nats, new_nat_rec_big,
+                );
+            }
+        }
+        self.remembered.borrow_mut().clear();
+
         while scan_t < new_thunks.len() || scan_e < new_envs.len() {
             while scan_t < new_thunks.len() {
                 let st = new_thunks[scan_t];
@@ -786,13 +833,39 @@ impl Machine {
             }
         }
 
+        if !full {
+            // The old allocation can hold its prefix and all evacuated
+            // survivors. Only the young cells need to be copied back.
+            fn install<T: Copy>(old: &mut Vec<T>, prefix: usize, young: &mut Vec<T>) {
+                old.truncate(prefix);
+                old.extend_from_slice(young);
+                std::mem::swap(old, young);
+            }
+            install(&mut old_thunks, keep.thunks, new_thunks);
+            install(&mut old_envs, keep.envs, new_envs);
+            install(&mut old_ih, keep.ih, new_ih);
+            install(&mut old_big_nats, keep.big, new_big_nats);
+            install(&mut old_nat_rec_big, keep.rec, new_nat_rec_big);
+        }
         let live_thunks = new_thunks.len();
         let live_envs = new_envs.len();
         let floor = self.compact_floor.get();
         self.thunk_len.set(live_thunks);
         self.env_len.set(live_envs);
-        self.next_compact_thunks.set(live_thunks.saturating_mul(2).max(floor));
-        self.next_compact_envs.set(live_envs.saturating_mul(2).max(floor));
+        self.tenured.set(LivePrefix {
+            thunks: live_thunks, envs: live_envs, ih: new_ih.len(),
+            big: new_big_nats.len(), rec: new_nat_rec_big.len(),
+        });
+        if full {
+            self.full_thunks.set(live_thunks.saturating_mul(2).max(floor));
+            self.full_envs.set(live_envs.saturating_mul(2).max(floor));
+        }
+        // Keep the original full-collection limits. Allow a young pass
+        // halfway to the minimum full size: waiting until the floor would
+        // repeatedly trace every survivor on workloads just below it.
+        let next = |live: usize, limit: usize| live.saturating_add(floor / 2).min(limit);
+        self.next_compact_thunks.set(next(live_thunks, self.full_thunks.get()));
+        self.next_compact_envs.set(next(live_envs, self.full_envs.get()));
     }
 
     /// The position in Ψ of the definition the run entered last: where a
@@ -1569,6 +1642,9 @@ impl Machine {
                     match frame {
                         Frame::Force { node, .. } => {
                             self.thunks.borrow_mut()[node.0 as usize] = State::Done(val);
+                            if (node.0 as usize) < self.tenured.get().thunks {
+                                self.remembered.borrow_mut().push(node);
+                            }
                         }
                         Frame::AppFun { arg, env } => {
                             let arg_node = try_step!(self.delay(arg, env));
@@ -2165,6 +2241,89 @@ mod tests {
             assert_eq!(m.nat(&again), Ok(101));
         })
         .unwrap();
+    }
+
+    #[test]
+    fn young_collection_follows_a_forced_old_thunk_into_a_new_environment() {
+        with_machine(&GlobalCtx::new(vec![]), &Prims::new(), &Csimp::new(), 1_000, |m| {
+            let outer = m.term(app(lam(lam(Term::Var(LocalVar(1)))), nat_lit(1234)));
+            let collect = || m.compact_step(&mut Step::Return(Val::Unit));
+            collect();
+            let old = m.unwrap_handle(outer);
+            // Dead cells before the captured argument make both its
+            // environment and its thunk move during the young pass.
+            for n in 100..150 {
+                m.push_env(Env::EMPTY, m.done_nat(n));
+            }
+            assert!(matches!(m.force_node(old), Ok(Val::Clo(..))));
+            assert_eq!(m.remembered.borrow().len(), 1);
+            collect();
+            assert!(m.remembered.borrow().is_empty());
+            assert_eq!(m.unwrap_handle(outer).0, old.0);
+            assert_eq!(m.env_len.get(), 1);
+            collect();
+            assert_eq!(m.nat(&m.apply(&outer, &m.number(9))), Ok(1234));
+
+            // Dropping the only root lets the next full pass reclaim
+            // the prefix, including the promoted argument.
+            m.handles.borrow_mut().clear();
+            m.full_thunks.set(0);
+            collect();
+            assert_eq!(m.thunk_len.get(), initial_thunks().len());
+            assert_eq!(m.env_len.get(), 0);
+        }).unwrap();
+    }
+
+    #[test]
+    fn collection_drops_closed_environments_and_keeps_deep_captures() {
+        with_machine(&GlobalCtx::new(vec![]), &Prims::new(), &Csimp::new(), 1_000, |m| {
+            let env = m.push_env(Env::EMPTY, m.done_nat(777));
+            let closed = m.alloc_code(Code::Nat(456));
+            let lazy = m.wrap_handle(m.alloc_thunk(State::Lazy(closed, env)));
+            let id = m.alloc_code(Code::Var(0));
+            let identity = m.wrap_handle(m.alloc_thunk(State::Done(Val::Clo(id, env))));
+            m.compact_step(&mut Step::Return(Val::Unit));
+            assert_eq!(m.env_len.get(), 0);
+            assert_eq!(m.nat(&lazy), Ok(456));
+            assert_eq!(m.nat(&m.apply(&identity, &m.number(12))), Ok(12));
+
+            let mut env = m.push_env(Env::EMPTY, m.done_nat(888));
+            for _ in 0..80 { env = m.push_env(env, UNIT_NODE); }
+            let code = m.alloc_code(Code::Var(80));
+            let deep = m.wrap_handle(m.alloc_thunk(State::Lazy(code, env)));
+            m.compact_step(&mut Step::Return(Val::Unit));
+            assert_eq!(m.nat(&deep), Ok(888));
+        }).unwrap();
+    }
+
+    #[test]
+    fn young_collection_offsets_big_numbers_and_recursive_cells() {
+        with_machine(&GlobalCtx::new(vec![]), &Prims::new(), &Csimp::new(), 1_000, |m| {
+            let base = m.alloc_code(Code::Nat(0));
+            let step = m.alloc_code(Code::Var(1));
+            let pred = m.alloc_code(Code::ElimNat { base, step, scrut: base, owner: 0 });
+            let tree_step = m.alloc_code(Code::Var(0));
+            let make = |n: u128| {
+                let child = m.done_nat(n);
+                let (_, env) = m.elim_tree(Tree::Tuple, tree_step, Env::EMPTY,
+                    Val::Sup(UNIT_NODE, child)).unwrap();
+                let ih = m.wrap_handle(m.lookup(env, 0).unwrap());
+                let rec = m.wrap_handle(m.alloc_nat_rec(pred, Env::EMPTY, n));
+                (ih, rec)
+            };
+            let large = 1u128 << 90;
+            let older = make(large);
+            m.compact_step(&mut Step::Return(Val::Unit));
+            m.done_nat(large + 1); // garbage in the young suffix
+            let younger = make(large + 2);
+            m.compact_step(&mut Step::Return(Val::Unit));
+            for ((ih, rec), n) in [(older, large), (younger, large + 2)] {
+                let Val::Ih(i) = m.force_node(m.unwrap_handle(ih)).unwrap() else { panic!() };
+                let child = m.ih_arena.borrow()[i as usize].children;
+                assert_eq!(m.val_nat(m.force_node(child).unwrap()), Some(n));
+                assert_eq!(m.nat_u128(&rec), Ok(n - 1));
+            }
+        }).unwrap();
     }
 
     #[test]
