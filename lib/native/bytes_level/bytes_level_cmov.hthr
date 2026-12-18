@@ -1413,7 +1413,9 @@ fn try_cmov_add_move(saves: Nat, file: File, condition: Nat, yes, no: Body, rest
     }
 }
 
-fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement: List<Place>) →
+// Recognize only from the two places the planner assigns to the
+// select. The caller attaches the untouched suffix once on success.
+fn cmov_code_for(saves: Nat, file: File, condition: Nat, yes, no: Body, p1, p2: Place) →
     Option<CmovCodeData(saves, file, condition, yes, no)> {
     match y_is: select_arm(yes) {
         None => None,
@@ -1426,11 +1428,9 @@ fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement:
                     let n_out: (na.out() = out) = sym(ya.out().same_sound(na.out(), eq_out));
                     match file.branch_test(condition) {
                         None => None,
-                        Some(tested) => match placement {
-                            Nil => None,
-                            Cons(p1, tl) => match tl {
-                                Nil => None,
-                                Cons(p2, rest) => match d_ok: p1.destination(saves) {
+                        Some(tested) => {
+                            let rest: List<Place> = [];
+                            match d_ok: p1.destination(saves) {
                                 None => None,
                                 Some(dst) => {
                                     let apart_d = p1.destination_apart(saves, dst, d_ok);
@@ -1638,13 +1638,20 @@ fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement:
                                         })(n_is, n_out),
                                     })(y_is, refl)
                                 },
-                            },
-                            },
+                            }
                         },
                     }
                 },
             },
         },
+    }
+}
+
+fn cmov_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement: List<Place>) →
+    Option<CmovCodeData(saves, file, condition, yes, no)> {
+    match placement {
+        Cons(p1, Cons(p2, rest)) => cmov_code_for(saves, file, condition, yes, no, p1, p2).map(λ d => d with { rest = rest }),
+        _ => None,
     }
 }
 
@@ -1946,22 +1953,28 @@ fn try_shared_exit_orient(saves: Nat, file: File, condition: Nat, yes, no: Body,
     }
 }
 
+// A shared exit takes only its result place after the two tags.
+fn shared_exit_for(saves: Nat, file: File, condition: Nat, yes, no: Body, p1: Place) →
+    Option<SharedExitData(saves, file, condition, yes, no)> {
+    match d_ok: p1.destination(saves) {
+        None => None,
+        Some(dst) => match file.branch_test(condition) {
+            None => None,
+            Some(t1) => {
+                let apart_d = p1.destination_apart(saves, dst, d_ok);
+                match try_shared_exit_orient(saves, file, condition, yes, no, True, t1, dst, apart_d, []) {
+                    Some(d) => Some(d),
+                    None => try_shared_exit_orient(saves, file, condition, yes, no, False, t1, dst, apart_d, []),
+                }
+            },
+        },
+    }
+}
+
 fn shared_exit_branch(saves: Nat, file: File, condition: Nat, yes, no: Body, placement: List<Place>) →
     Option<SharedExitData(saves, file, condition, yes, no)> {
     match placement {
-        Cons(p1, rest_pl) => match d_ok: p1.destination(saves) {
-            None => None,
-            Some(dst) => match file.branch_test(condition) {
-                None => None,
-                Some(t1) => {
-                    let apart_d = p1.destination_apart(saves, dst, d_ok);
-                    match try_shared_exit_orient(saves, file, condition, yes, no, True, t1, dst, apart_d, rest_pl) {
-                        Some(d) => Some(d),
-                        None => try_shared_exit_orient(saves, file, condition, yes, no, False, t1, dst, apart_d, rest_pl),
-                    }
-                },
-            },
-        },
+        Cons(p1, rest) => shared_exit_for(saves, file, condition, yes, no, p1).map(λ d => d with { rest_pl = rest }),
         Nil => None,
     }
 }

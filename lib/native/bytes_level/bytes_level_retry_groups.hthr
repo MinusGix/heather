@@ -1,0 +1,275 @@
+// A straight-line group consumes one place per instruction, including
+// the instructions that the fused walker skips. A delimiter prevents
+// the recognizer from looking into the next part of the placement.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_retry;
+import bytes_level_retry_leaf;
+import bytes_level_retry_gate;
+import bytes_level_cmov;
+import bytes_level_frame;
+import bytes_level_retry_branch;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn StopsFusion(ps: List<Place>) → Type {
+    match ps { Cons(Folded, _) => False, Cons(Into(_), _) => False, _ => True }
+}
+
+// Recognition can only look past a run of Folded tags. If the
+// common prefix contains a destination, the tail is never inspected.
+fn FusionBound(prefix, tail: List<Place>) → Type {
+    match prefix {
+        Nil => StopsFusion(tail),
+        Cons(p, more) => match p { Folded => FusionBound(more, tail), _ => True },
+    }
+}
+
+// A group can start at any remaining instruction. A final destination
+// bounds every such read, whatever tags follow in the next routine.
+fn FusionBounds(prefix, tail: List<Place>) → Type {
+    match prefix {
+        Nil => True,
+        Cons(p, more) => FusionBound(Cons(p, more), tail) ∧ FusionBounds(more, tail),
+    }
+}
+
+priv theorem bounded_by_tail(prefix, tail: List<Place>, stop: StopsFusion(tail)): FusionBound(prefix, tail) {
+    match prefix { Nil => stop, Cons(p, more) => match p { Folded => bounded_by_tail(more, tail, stop), _ => trivial } }
+}
+
+theorem fusion_bounds_stop(prefix, tail: List<Place>, stop: StopsFusion(tail)): FusionBounds(prefix, tail) {
+    match prefix {
+        Nil => trivial,
+        Cons(p, more) => ⟨bounded_by_tail(Cons(p, more), tail, stop), fusion_bounds_stop(more, tail, stop)⟩,
+    }
+}
+
+theorem fusion_bounds_into(prefix: List<Place>, dst: Gpr, tail: List<Place>): FusionBounds(prefix ++ [Into(dst)], tail) {
+    match prefix {
+        Nil => ⟨trivial, trivial⟩,
+        Cons(p, more) => {
+            let rest = fusion_bounds_into(more, dst, tail);
+            let next: FusionBound(more ++ [Into(dst)], tail) = match more {
+                Nil => trivial,
+                Cons(_, _) => rest.left,
+            };
+            match p { Folded => ⟨next, rest⟩, _ => ⟨trivial, rest⟩ }
+        },
+    }
+}
+
+priv theorem fusion_bounds_drop(first, second, tail: List<Place>):
+    FusionBounds(first ++ second, tail) → FusionBounds(second, tail) {
+    match first {
+        Nil => λ h => h,
+        Cons(_, more) => λ h => fusion_bounds_drop(more, second, tail, h.right),
+    }
+}
+
+priv fn fusion_shape(ps: List<Place>) → FusedArity {
+    match ps {
+        Cons(Folded, Cons(Into(_), _)) => Arity2,
+        Cons(Folded, Cons(Folded, Cons(Into(_), _))) => Arity3,
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Into(_), _)))) => Arity4,
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(Into(_), _))))) => Arity5,
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(Into(_), _)))))) => Arity6,
+        _ => Arity1,
+    }
+}
+
+priv fn resize_shape(ps: List<Place>) → FusedArity {
+    match ps {
+        Cons(Folded, Cons(Into(_), _)) => Arity2,
+        Cons(Folded, Cons(Folded, Cons(Into(_), _))) => Arity3,
+        _ => Arity1,
+    }
+}
+
+priv theorem shape_stops(prefix, ps: List<Place>, stop: FusionBound(prefix, ps)):
+    (fusion_shape(prefix ++ ps) = fusion_shape(prefix)) ∧ (resize_shape(prefix ++ ps) = resize_shape(prefix)) {
+    match prefix {
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(_, _)))))) => ⟨refl, refl⟩,
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Nil))))) => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        Cons(Folded, Cons(Folded, Cons(Folded, Cons(Folded, Nil)))) => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        Cons(Folded, Cons(Folded, Cons(Folded, Nil))) => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        Cons(Folded, Cons(Folded, Nil)) => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        Cons(Folded, Nil) => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        Nil => match ps {
+            Cons(Folded, _) => false_elim(stop), Cons(Into(_), _) => false_elim(stop), _ => ⟨refl, refl⟩,
+        },
+        _ => ⟨refl, refl⟩,
+    }
+}
+
+theorem fused_arity_stops(i: Instr, prefix, ps: List<Place>, stop: FusionBound(prefix, ps)):
+    fused_arity(i, prefix ++ ps) = fused_arity(i, prefix) {
+    let same = shape_stops(prefix, ps, stop);
+    match i {
+        Compute(Resize(from, to, _, _)) => match from.same(1) && to.same(64) { False => refl, True => same.right },
+        Load(bytes, _, _) => match bytes.same(8) { False => refl, True => same.left },
+        _ => refl,
+    }
+}
+
+// A fused step leaves exactly the suffix after skip + 1 places.
+// Compute this suffix from the common prefix so it can still contain
+// the placement for the next straight-line fragment.
+fn GroupTail(ps, qs, prefix: List<Place>, skip: Nat, xs, ys: List<Place>) → Type {
+    (xs = prefix.drop(skip + 1) ++ ps) ∧ (ys = prefix.drop(skip + 1) ++ qs)
+}
+
+priv theorem no_destination(k, saves: Nat, ps: List<Place>, stop: StopsFusion(ps)): fused_place(k, saves, ps) = None {
+    match ps {
+        Nil => match k { Zero => refl, Succ(_) => refl },
+        Cons(Folded, _) => false_elim(stop),
+        Cons(Into(_), _) => false_elim(stop),
+        _ => match k { Zero => refl, Succ(_) => refl },
+    }
+}
+
+theorem fused_destination_prefix(saves: Nat, ps, qs: List<Place>, prefix: List<Place>):
+    FusionBound(prefix, ps) → (k: Nat) → DestRetries(GroupTail(ps, qs, prefix, k),
+        fused_place(k, saves, prefix ++ ps), fused_place(k, saves, prefix ++ qs)) {
+    match prefix {
+        Nil => λ stop k => rewrite(no_destination(k, saves, ps, stop), trivial),
+        Cons(p, rest) => λ stop k => match k {
+            Zero => match p.destination(saves) {
+                None => trivial,
+                Some(_) => Exists(rest ++ qs, ⟨refl, rewrite(rest.drop_zero(), ⟨refl, refl⟩)⟩),
+            },
+            Succ(n) => match eq: p {
+                Folded => fused_destination_prefix(saves, ps, qs, rest, j(eq, λ x _ => FusionBound(Cons(x, rest), ps), stop), n),
+                _ => trivial,
+            },
+        },
+    }
+}
+
+theorem retry_group_prefix(pick: Nat → Bool, saves: Nat, prog: Prog, file: File, i: Instr, rest: List<Instr>,
+    p: Place, more, ps, qs: List<Place>, names: Nat, a: FusionBound(Cons(p, more), ps), b: FusionBound(Cons(p, more), qs)):
+    GroupRetries(pick, GroupTail(ps, qs, Cons(p, more)),
+        fused_step(saves, prog, file, i, rest, Cons(p, more ++ ps), names),
+        fused_step(saves, prog.shorten(pick), file, i, rest, Cons(p, more ++ qs), names)) {
+    let prefix = Cons(p, more);
+    let rel = GroupTail(ps, qs, prefix);
+    let arity = trans(fused_arity_stops(i, prefix, ps, a), sym(fused_arity_stops(i, prefix, qs, b)));
+    retry_fused_group(pick, rel, saves, prog, file, i, rest, prefix ++ ps, prefix ++ qs, names,
+        arity, fused_destination_prefix(saves, ps, qs, prefix, a),
+        λ _ => retry_instr_cons(pick, rel(0), saves, prog, file, i, p, more ++ ps, more ++ qs, names,
+            rewrite(more.drop_zero(), ⟨refl, refl⟩)))
+}
+
+fn GroupEnd(ps, qs: List<Place>, e: Emitted, tail: List<Place>) → Type {
+    (e.placement = ps) ∧ (tail = qs)
+}
+
+// The walker advances one instruction at a time. At skip > 0 its
+// current place was consumed earlier by the head of the group.
+theorem retry_groups_go(pick: Nat → Bool, saves: Nat, ps, qs, extra: List<Place>, xs: List<Instr>):
+    (skip: Nat) → (prog: Prog) → (file: File) → (prefix: List<Place>) → (names: Nat) → prefix.len() = xs.len() →
+    FusionBounds(prefix ++ extra, ps) → FusionBounds(prefix ++ extra, qs) →
+    Retries(pick, GroupEnd(extra ++ ps, extra ++ qs),
+        emit_instrs_go(saves, skip, prog, file, xs, (prefix ++ extra).drop(skip) ++ ps, names),
+        emit_instrs_go(saves, skip, prog.shorten(pick), file, xs, (prefix ++ extra).drop(skip) ++ qs, names)) {
+    match xs {
+        Nil => λ skip _ _ prefix _ len _ _ => match skip {
+            Succ(_) => trivial,
+            Zero => match prefix {
+                Nil => rewrite(extra.drop_zero(), Exists(extra ++ qs, ⟨refl, ⟨refl, refl⟩⟩)),
+                Cons(_, _) => absurd(len),
+            },
+        },
+        Cons(i, rest) => λ skip prog file prefix names len => match prefix {
+            Nil => λ _ _ => absurd(len),
+            Cons(p, more) => λ a b => {
+                let size = Nat::succ_inj(more.len(), rest.len(), len);
+                let follow = retry_groups_go(pick, saves, ps, qs, extra, rest);
+                match skip {
+                    Succ(k) => follow(k, prog, file, more, names, size, a.right, b.right),
+                    Zero => {
+                        let go = λ (st: FusedStepped) =>
+                            emit_instrs_go(saves, st.skip, st.emitted.prog, st.emitted.file, rest, st.emitted.placement, st.emitted.names);
+                        let rel = GroupTail(ps, qs, Cons(p, more ++ extra));
+                        let near = fused_step(saves, prog, file, i, rest, Cons(p, (more ++ extra) ++ ps), names);
+                        let retry = fused_step(saves, prog.shorten(pick), file, i, rest, Cons(p, (more ++ extra) ++ qs), names);
+                        (match near as λ v => GroupRetries(pick, rel, v, retry) →
+                            Retries(pick, GroupEnd(extra ++ ps, extra ++ qs), v.and_then(go), retry.and_then(go)) {
+                            None => λ _ => trivial,
+                            Some(st) => λ h => {
+                                let ⟨tail, done, first, second⟩ = h;
+                                rewrite(done, first, second, follow(st.skip, st.emitted.prog, st.emitted.file, more, st.emitted.names, size, a.right, b.right))
+                            },
+                        })(retry_group_prefix(pick, saves, prog, file, i, rest, p, more ++ extra, ps, qs, names, a.left, b.left))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem retry_groups(pick: Nat → Bool, saves: Nat, prog: Prog, file: File, xs: List<Instr>, prefix, extra, ps, qs: List<Place>,
+    names: Nat, len: prefix.len() = xs.len(), a: FusionBounds(prefix ++ extra, ps), b: FusionBounds(prefix ++ extra, qs)):
+    Retries(pick, GroupEnd(extra ++ ps, extra ++ qs), emit_instrs(saves, prog, file, xs, (prefix ++ extra) ++ ps, names),
+        emit_instrs(saves, prog.shorten(pick), file, xs, (prefix ++ extra) ++ qs, names)) {
+    rewrite(sym((prefix ++ extra).drop_zero()), retry_groups_go(pick, saves, ps, qs, extra, xs, 0, prog, file, prefix, names, len, a, b))
+}
+
+// A shared exit consumes its three gate places, then one place per
+// instruction in each fragment. The first recognizer can look into
+// the second fragment. One bound on their concatenation suffices.
+theorem retry_shared_groups(pick: Nat → Bool, prog: Prog, file: File, condition: Nat,
+    xs, first, second, ps, qs: List<Place>, names: Nat, short: List<Nat>, saves: Nat, frame: List<Option<Nat>>, yes, no: Body,
+    yes_of, no_of, yes_short, no_short: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    d: SharedExitData(saves, file, condition, yes, no),
+    found: cmov_branch_gated(saves, file, condition, yes, no, xs) = Some(SharedExit(d)),
+    rest: xs.drop(3) = (first ++ second) ++ ps, len1: first.len() = d.a_is.len(), len2: second.len() = d.b_is.len(),
+    a: FusionBounds(first ++ second, ps), b: FusionBounds(first ++ second, qs),
+    cond: shorts(short, names + 1) = pick(names + 1), jump: shorts(short, names + 2) = pick(names + 2)):
+    FrameRetries(pick, λ e => GroupEnd(ps, qs, e.emitted),
+        choose_branch(yes_of, no_of, saves, prog, file, frame, condition, yes, no, xs, names, []),
+        choose_branch(yes_short, no_short, saves, prog.shorten(pick), file, frame, condition, yes, no,
+            xs.take(3) ++ ((first ++ second) ++ qs), names, short)) {
+    let from = λ (places: List<Place>) (xs: List<Place>) (ys: List<Place>) =>
+        (xs = places ++ ps) ∧ (ys = places ++ qs);
+    retry_gate_shared(pick, λ e => GroupEnd(ps, qs, e.emitted), prog, file, condition, xs, (first ++ second) ++ qs,
+        names, short, saves, frame, yes, no, yes_of, no_of, yes_short, no_short, d, found, from(first ++ second),
+        from(second), ⟨rest, refl⟩, cond, jump,
+        λ p f n xs ys h => rewrite(h.left, h.right, retry_groups(pick, saves, p, f, d.a_is, first, second, ps, qs, n, len1, a, b)),
+        λ _ p f n xs ys h => rewrite(h.left, h.right, sym(second.append_nil()),
+            retry_groups(pick, saves, p, f, d.b_is, second, [], ps, qs, n, len2,
+                rewrite(second.append_nil(), fusion_bounds_drop(first, second, ps, a)),
+                rewrite(second.append_nil(), fusion_bounds_drop(first, second, qs, b)))))
+}
+
+theorem emit_instrs_consumes(pick: Nat → Bool, saves: Nat, prog: Prog, file: File, xs: List<Instr>, prefix, ps, qs: List<Place>,
+    names: Nat, len: prefix.len() = xs.len(), a: FusionBounds(prefix, ps), b: FusionBounds(prefix, qs), out: Emitted,
+    ok: emit_instrs(saves, prog, file, xs, prefix ++ ps, names) = Some(out)):
+    (out.placement = ps) ∧
+    (emit_instrs(saves, prog.shorten(pick), file, xs, prefix ++ qs, names) = Some(out.retried(pick, qs))) {
+    let retry = emit_instrs(saves, prog.shorten(pick), file, xs, prefix ++ qs, names);
+    let proof: Retries(pick, GroupEnd(ps, qs), Some(out), retry) =
+        rewrite(sym(ok), sym(prefix.append_nil()), retry_groups(pick, saves, prog, file, xs, prefix, [], ps, qs, names, len,
+            rewrite(prefix.append_nil(), a), rewrite(prefix.append_nil(), b)));
+    let ⟨tail, done, consumed, same⟩ = proof;
+    ⟨consumed, trans(done, cong_fn(λ (ys: List<Place>) => Some(out.retried(pick, ys)), same))⟩
+}

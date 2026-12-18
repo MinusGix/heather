@@ -33,24 +33,36 @@ import logic;
 import nat;
 import option;
 
-fn StepRetries(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, a, b: Option<FusedStepped>) → Type {
+// The skip-indexed relation lets a client count consumed places even
+// when a single step emits a whole group of instructions.
+fn GroupRetries(pick: Nat → Bool, rel: Nat → List<Place> → List<Place> → Type, a, b: Option<FusedStepped>) → Type {
     match a {
         None => True,
         Some(st) => Exists<List<Place>>(λ qs => (b = Some(FusedStepped(st.skip, st.emitted.retried(pick, qs)))) ∧
-            rel(st.emitted.placement, qs)),
+            rel(st.skip, st.emitted.placement, qs)),
     }
 }
 
-theorem retry_step_of(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, skip: Nat, a, b: Option<Emitted>,
-    same: Retries(pick, λ e => rel(e.placement), a, b)):
-    StepRetries(pick, rel, step_of(skip, a), step_of(skip, b)) {
-    (match a as λ x => Retries(pick, λ e => rel(e.placement), x, b) → StepRetries(pick, rel, step_of(skip, x), step_of(skip, b)) {
+fn StepRetries(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, a, b: Option<FusedStepped>) → Type {
+    GroupRetries(pick, λ _ => rel, a, b)
+}
+
+priv theorem retry_group_of(pick: Nat → Bool, rel: Nat → List<Place> → List<Place> → Type, skip: Nat, a, b: Option<Emitted>,
+    same: Retries(pick, λ e => rel(skip, e.placement), a, b)):
+    GroupRetries(pick, rel, step_of(skip, a), step_of(skip, b)) {
+    (match a as λ x => Retries(pick, λ e => rel(skip, e.placement), x, b) → GroupRetries(pick, rel, step_of(skip, x), step_of(skip, b)) {
         None => λ _ => trivial,
         Some(_) => λ retry => {
             let ⟨qs, done, related⟩ = retry;
             Exists(qs, ⟨cong_fn(λ (x: Option<Emitted>) => step_of(skip, x), done), related⟩)
         },
     })(same)
+}
+
+theorem retry_step_of(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, skip: Nat, a, b: Option<Emitted>,
+    same: Retries(pick, λ e => rel(e.placement), a, b)):
+    StepRetries(pick, rel, step_of(skip, a), step_of(skip, b)) {
+    retry_group_of(pick, λ _ => rel, skip, a, b, same)
 }
 
 // Fused groups consume the destination and leave the rest of the
@@ -319,29 +331,29 @@ fn DestRetries(rel: List<Place> → List<Place> → Type, a, b: Option<FusedPlac
     }
 }
 
-section(pick: Nat → Bool, rel: List<Place> → List<Place> → Type) {
+section(pick: Nat → Bool, rel: Nat → List<Place> → List<Place> → Type) {
 
 priv theorem retry_at_dest(k: Nat, a, b: Option<FusedPlace>, emit, again: FusedPlace → Option<Emitted>,
-    dest: DestRetries(rel, a, b),
-    body: (fp: FusedPlace) → (qs: List<Place>) → rel(fp.later, qs) →
-        Retries(pick, λ e => rel(e.placement), emit(fp), again(FusedPlace(fp.dst, qs)))):
-    StepRetries(pick, rel, step_of(k, a.and_then(emit)), step_of(k, b.and_then(again))) {
-    (match a as λ x => DestRetries(rel, x, b) →
-        StepRetries(pick, rel, step_of(k, x.and_then(emit)), step_of(k, b.and_then(again))) {
+    dest: DestRetries(rel(k), a, b),
+    body: (fp: FusedPlace) → (qs: List<Place>) → rel(k, fp.later, qs) →
+        Retries(pick, λ e => rel(k, e.placement), emit(fp), again(FusedPlace(fp.dst, qs)))):
+    GroupRetries(pick, rel, step_of(k, a.and_then(emit)), step_of(k, b.and_then(again))) {
+    (match a as λ x => DestRetries(rel(k), x, b) →
+        GroupRetries(pick, rel, step_of(k, x.and_then(emit)), step_of(k, b.and_then(again))) {
         None => λ _ => trivial,
         Some(fp) => λ ok => {
             let ⟨qs, same, related⟩ = ok;
-            rewrite(same, retry_step_of(pick, rel, k, emit(fp), again(FusedPlace(fp.dst, qs)), body(fp, qs, related)))
+            rewrite(same, retry_group_of(pick, rel, k, emit(fp), again(FusedPlace(fp.dst, qs)), body(fp, qs, related)))
         },
     })(dest)
 }
 
-theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<Instr>, ps, qs: List<Place>, names: Nat,
+theorem retry_fused_group(saves: Nat, p: Prog, file: File, i: Instr, rest: List<Instr>, ps, qs: List<Place>, names: Nat,
     arity: fused_arity(i, ps) = fused_arity(i, qs),
-    dest: (k: Nat) → DestRetries(rel, fused_place(k, saves, ps), fused_place(k, saves, qs)),
-    single: fused_arity(i, ps) = Arity1 → Retries(pick, λ e => rel(e.placement),
+    dest: (k: Nat) → DestRetries(rel(k), fused_place(k, saves, ps), fused_place(k, saves, qs)),
+    single: fused_arity(i, ps) = Arity1 → Retries(pick, λ e => rel(0, e.placement),
         i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names))):
-    StepRetries(pick, rel, fused_step(saves, p, file, i, rest, ps, names),
+    GroupRetries(pick, rel, fused_step(saves, p, file, i, rest, ps, names),
         fused_step(saves, p.shorten(pick), file, i, rest, qs, names)) {
     let by_arity = λ (prog: Prog) (placement: List<Place>) (a: FusedArity) => match a {
         Arity1 => step_of(0, i.emit(saves, prog, file, placement, names)),
@@ -366,16 +378,16 @@ theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<I
             _ => None,
         },
     };
-    let both = λ (a: FusedArity) => StepRetries(pick, rel, by_arity(p, ps, a), by_arity(p.shorten(pick), qs, a));
+    let both = λ (a: FusedArity) => GroupRetries(pick, rel, by_arity(p, ps, a), by_arity(p.shorten(pick), qs, a));
     let step = (match fused_arity(i, ps) as λ a => fused_arity(i, ps) = a → both(a) {
         Arity1 => λ l =>
-            retry_step_of(pick, rel, 0, i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names), single(l)),
+            retry_group_of(pick, rel, 0, i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names), single(l)),
         Arity2 => λ _ => match rest {
             Cons(i2, _) =>
                 retry_at_dest(pick, rel, 1, fused_place(1, saves, ps), fused_place(1, saves, qs),
                     λ fp => emit_fused2_at(saves, p, file, i, i2, fp.dst, fp.later, names),
                     λ fp => emit_fused2_at(saves, p.shorten(pick), file, i, i2, fp.dst, fp.later, names), dest(1),
-                    λ fp tail ok => retry_fused2_at(pick, rel, saves, p, file, i, i2, fp.dst, fp.later, tail, names, ok)),
+                    λ fp tail ok => retry_fused2_at(pick, rel(1), saves, p, file, i, i2, fp.dst, fp.later, tail, names, ok)),
             _ => trivial,
         },
         Arity3 => λ _ => match rest {
@@ -383,7 +395,7 @@ theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<I
                 retry_at_dest(pick, rel, 2, fused_place(2, saves, ps), fused_place(2, saves, qs),
                     λ fp => emit_fused3_at(saves, p, file, i, i2, i3, fp.dst, fp.later, names),
                     λ fp => emit_fused3_at(saves, p.shorten(pick), file, i, i2, i3, fp.dst, fp.later, names), dest(2),
-                    λ fp tail ok => retry_fused3_at(pick, rel, saves, p, file, i, i2, i3, fp.dst, fp.later, tail, names, ok)),
+                    λ fp tail ok => retry_fused3_at(pick, rel(2), saves, p, file, i, i2, i3, fp.dst, fp.later, tail, names, ok)),
             _ => trivial,
         },
         Arity4 => λ _ => match rest {
@@ -391,7 +403,7 @@ theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<I
                 retry_at_dest(pick, rel, 3, fused_place(3, saves, ps), fused_place(3, saves, qs),
                     λ fp => emit_fused4_at(saves, p, file, i, i2, i3, i4, fp.dst, fp.later, names),
                     λ fp => emit_fused4_at(saves, p.shorten(pick), file, i, i2, i3, i4, fp.dst, fp.later, names), dest(3),
-                    λ fp tail ok => retry_fused4_at(pick, rel, saves, p, file, i, i2, i3, i4, fp.dst, fp.later, tail, names, ok)),
+                    λ fp tail ok => retry_fused4_at(pick, rel(3), saves, p, file, i, i2, i3, i4, fp.dst, fp.later, tail, names, ok)),
             _ => trivial,
         },
         Arity5 => λ _ => match rest {
@@ -399,7 +411,7 @@ theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<I
                 retry_at_dest(pick, rel, 4, fused_place(4, saves, ps), fused_place(4, saves, qs),
                     λ fp => emit_fused5_at(saves, p, file, i, i2, i3, i4, i5, fp.dst, fp.later, names),
                     λ fp => emit_fused5_at(saves, p.shorten(pick), file, i, i2, i3, i4, i5, fp.dst, fp.later, names), dest(4),
-                    λ fp tail ok => retry_fused5_at(pick, rel, saves, p, file, i, i2, i3, i4, i5, fp.dst, fp.later, tail, names, ok)),
+                    λ fp tail ok => retry_fused5_at(pick, rel(4), saves, p, file, i, i2, i3, i4, i5, fp.dst, fp.later, tail, names, ok)),
             _ => trivial,
         },
         Arity6 => λ _ => match rest {
@@ -407,11 +419,25 @@ theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<I
                 retry_at_dest(pick, rel, 5, fused_place(5, saves, ps), fused_place(5, saves, qs),
                     λ fp => emit_fused6_at(saves, p, file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, names),
                     λ fp => emit_fused6_at(saves, p.shorten(pick), file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, names), dest(5),
-                    λ fp tail ok => retry_fused6_at(pick, rel, saves, p, file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, tail, names, ok)),
+                    λ fp tail ok => retry_fused6_at(pick, rel(5), saves, p, file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, tail, names, ok)),
             _ => trivial,
         },
     })(refl);
-    j(arity, λ a _ => StepRetries(pick, rel, by_arity(p, ps, fused_arity(i, ps)), by_arity(p.shorten(pick), qs, a)), step)
+    j(arity, λ a _ => GroupRetries(pick, rel, by_arity(p, ps, fused_arity(i, ps)), by_arity(p.shorten(pick), qs, a)), step)
+}
+
+}
+
+section(pick: Nat → Bool, rel: List<Place> → List<Place> → Type) {
+
+theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<Instr>, ps, qs: List<Place>, names: Nat,
+    arity: fused_arity(i, ps) = fused_arity(i, qs),
+    dest: (k: Nat) → DestRetries(rel, fused_place(k, saves, ps), fused_place(k, saves, qs)),
+    single: fused_arity(i, ps) = Arity1 → Retries(pick, λ e => rel(e.placement),
+        i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names))):
+    StepRetries(pick, rel, fused_step(saves, p, file, i, rest, ps, names),
+        fused_step(saves, p.shorten(pick), file, i, rest, qs, names)) {
+    retry_fused_group(pick, λ _ => rel, saves, p, file, i, rest, ps, qs, names, arity, dest, single)
 }
 
 }
