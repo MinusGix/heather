@@ -34,12 +34,33 @@ fn text(out: &Output) -> String {
 /// `function` of `file` compiled to `<dir>/<function>.s`, its certificate
 /// kernel-checked through `EndToEnd`, then assembled to `<function>.o`.
 fn object(dir: &Path, file: &str, function: &str, declaration: &str) -> PathBuf {
-    let assembly = dir.join(format!("{function}.s"));
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-        .args(["compile-owned", file, function, "--asm", assembly.to_str().unwrap()])
+        .args(["compile-owned", file, function, "--asm"]).arg(dir.join(format!("{function}.s")))
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
+    assert!(out.status.success(), "{function}: {}", text(&out));
+    assemble(dir, function, declaration, &text(&out))
+}
+
+fn objects<const N: usize>(dir: &Path, file: &str, exports: [(&str, &str); N]) -> [PathBuf; N] {
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["compile-owned", file]).args(exports.map(|(name, _)| name)).arg("--asm-dir").arg(dir)
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
     let said = text(&out);
-    assert!(out.status.success(), "{function}: {said}");
+    assert!(out.status.success(), "{file}: {said}");
+    // Check each report independently so a neighboring export cannot
+    // satisfy the certificate or C signature assertions.
+    let mut reports = said.split("export ").skip(1);
+    let paths = exports.map(|(name, declaration)| {
+        let report = reports.next().expect("missing export report");
+        assert_eq!(report.lines().next(), Some(name), "{said}");
+        assemble(dir, name, declaration, report)
+    });
+    assert!(reports.next().is_none(), "{said}");
+    paths
+}
+
+fn assemble(dir: &Path, function: &str, declaration: &str, said: &str) -> PathBuf {
+    let assembly = dir.join(format!("{function}.s"));
     assert!(said.contains("kernel-checked") && said.contains("`EndToEnd` at them") && said.contains(declaration), "{function}: {said}");
     let object = dir.join(format!("{function}.o"));
     let out = Command::new("as").arg(&assembly).arg("-o").arg(&object).output().unwrap();
@@ -173,11 +194,15 @@ fn has_stos(assembly: &str, wide: bool) -> bool {
 fn owned_bulk_fills_respect_count_and_word_width() {
     let dir = scratch("fill");
     let file = "lib/lang/ownership/owned_stack.hthr";
-    let d = object(&dir, file, "stack_fill_u32", "void stack_fill_u32(uint32_t *w, uint64_t w_len, uint32_t v);");
-    let q = object(&dir, file, "stack_fill_u64", "void stack_fill_u64(uint64_t *w, uint64_t w_len, uint64_t v);");
+    let [d, q] = objects(&dir, file, [
+        ("stack_fill_u32", "void stack_fill_u32(uint32_t *w, uint64_t w_len, uint32_t v);"),
+        ("stack_fill_u64", "void stack_fill_u64(uint64_t *w, uint64_t w_len, uint64_t v);"),
+    ]);
     let variants = "lib/_tests/lang/ownership/owned_fill_tests.hthr";
-    let counted = object(&dir, variants, "while_fill", "void while_fill(uint64_t *w, uint64_t w_len, uint64_t v);");
-    let local = object(&dir, variants, "local_fill", "void local_fill(uint32_t *w, uint64_t w_len, uint32_t v);");
+    let [counted, local] = objects(&dir, variants, [
+        ("while_fill", "void while_fill(uint64_t *w, uint64_t w_len, uint64_t v);"),
+        ("local_fill", "void local_fill(uint32_t *w, uint64_t w_len, uint32_t v);"),
+    ]);
     for (name, wide) in [("stack_fill_u32", false), ("stack_fill_u64", true), ("while_fill", true), ("local_fill", false)] {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(has_stos(&assembly, wide), "{assembly}");
@@ -291,14 +316,13 @@ fn levenshtein_minimum_and_native_byte_distances() {
     assert!(out.status.success() && text(&out).contains("distance_optimal: no axioms"), "{}", text(&out));
 
     let dir = scratch("levenshtein");
-    let fast = object(&dir, "examples/owned-native/levenshtein.hthr", "distance",
-        "uint64_t distance(const uint8_t *pattern, uint64_t pattern_len, const uint8_t *text, uint64_t text_len);");
+    let [fast, masks, scan] = objects(&dir, "examples/owned-native/levenshtein.hthr", [
+        ("distance", "uint64_t distance(const uint8_t *pattern, uint64_t pattern_len, const uint8_t *text, uint64_t text_len);"),
+        ("masks", "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);"),
+        ("scan", "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);"),
+    ]);
     let row = object(&dir, "examples/owned-native/levenshtein_row.hthr", "row_distance",
         "uint64_t row_distance(const uint8_t *pattern, uint64_t pattern_len, const uint8_t *text, uint64_t text_len);");
-    let masks = object(&dir, "examples/owned-native/levenshtein.hthr", "masks",
-        "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);");
-    let scan = object(&dir, "examples/owned-native/levenshtein.hthr", "scan",
-        "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);");
     // One dispatch and two loop tests. Only the fallback still needs
     // the fused table guard. The fast arm must justify pruning it.
     let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();

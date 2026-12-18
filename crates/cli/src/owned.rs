@@ -71,7 +71,7 @@ const DEFAULT_BUDGET: u64 = 1 << 20;
 /// (issues/owned-io-fresh-buffers.md, Stage 5).
 const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all|json]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [<function>... --asm-dir <dir>] [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all|json]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnedExplain {
@@ -85,7 +85,10 @@ pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    match compile_in(&cwd, args, None, false, color::stdout_enabled(), &mut stdout, &mut stderr) {
+    let result = heather_elab::stats::with_env_timings("compile-owned", || {
+        compile_in(&cwd, args, None, false, color::stdout_enabled(), &mut stdout, &mut stderr)
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
             eprintln!("{error}");
@@ -148,6 +151,7 @@ pub(crate) fn try_vouched_in_daemon(
     owned_daemon_response(res, out, err)
 }
 
+#[derive(Clone)]
 struct Options {
     source: PathBuf,
     function: String,
@@ -168,7 +172,8 @@ struct Options {
     kernel_workers: Option<usize>,
 }
 
-fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
+fn options_in(cwd: &Path, args: &[String]) -> Result<Vec<Options>, String> {
+    let mut asm_dir = None;
     let mut positional = Vec::new();
     let mut o = Options {
         source: PathBuf::new(),
@@ -199,6 +204,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--socket" => { let _ = it.next(); }
             _ if arg.starts_with("--socket=") => {}
             "--elf" => o.elf = Some(resolve_in(cwd, Path::new(&value()?))),
+            "--asm-dir" => asm_dir = Some(resolve_in(cwd, Path::new(&value()?))),
             "--asm" | "-o" => o.asm = Some(resolve_in(cwd, Path::new(&value()?))),
             "--symbol" => o.symbol = Some(value()?),
             "--stack" => o.budget = value()?.parse().ok().filter(|&n: &u64| n >= 8).ok_or("--stack needs a number of bytes, at least 8")?,
@@ -221,16 +227,41 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             _ => positional.push(arg.clone()),
         }
     }
-    let [source, function] = &positional[..] else { return Err(USAGE.into()) };
-    o.source = resolve_in(cwd, Path::new(source));
-    o.function = function.clone();
-    if !function.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')) {
-        return Err(format!("`{function}` is not a function's name"));
+    let [source, functions @ ..] = &positional[..] else { return Err(USAGE.into()) };
+    if functions.is_empty() || (functions.len() > 1 && asm_dir.is_none()) {
+        return Err(USAGE.into());
     }
+    if let Some(dir) = &asm_dir {
+        if o.asm.is_some() || o.elf.is_some() || o.run || o.symbol.is_some() || !o.certify || o.explain != OwnedExplain::No {
+            return Err("--asm-dir writes certified assembly only. Omit --asm, --elf, --run, --symbol, --no-certify and --explain-optimizer".into());
+        }
+        if !dir.is_dir() { return Err(format!("--asm-dir expects an existing directory: {}", dir.display())); }
+    }
+    o.source = resolve_in(cwd, Path::new(source));
     if (!o.args.is_empty() || o.harness == Harness::Report) && o.elf.is_none() && !o.run {
         return Err("--arg and --report are for the ELF: name it with --elf (or --run it)".into());
     }
-    Ok(o)
+    // Reject collisions before the first export writes anything.
+    let mut symbols = std::collections::HashSet::new();
+    functions.iter().map(|function| {
+        if !function.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')) {
+            return Err(format!("`{function}` is not a function's name"));
+        }
+        let mut export = o.clone();
+        export.function = function.clone();
+        if let Some(dir) = &asm_dir {
+            let symbol = function.replace("::", "_");
+            if !valid_symbol(&symbol) { return Err(format!("`{symbol}` is not an assembly symbol")); }
+            if !symbols.insert(symbol.clone()) { return Err(format!("duplicate export `{symbol}`")); }
+            export.asm = Some(dir.join(format!("{symbol}.s")));
+        }
+        Ok(export)
+    }).collect()
+}
+
+fn valid_symbol(symbol: &str) -> bool {
+    symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 struct CachedOwned {
@@ -336,22 +367,35 @@ fn compile_in(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
-    let o = options_in(cwd, args)?;
+    let exports = options_in(cwd, args)?;
+    let o = &exports[0];
+    // A fast-lane probe cannot write a partial batch before handing a
+    // later miss to a worker. Execute a multi-export request exactly once.
+    if vouched_only && exports.len() > 1 {
+        crate::daemon::miss("batch");
+        return Err(crate::native::FAST_LANE_MISS.into());
+    }
     // Rendering the explanation needs the client's registrations, even
     // when a cached certificate can be accepted without loading the world.
     let explaining = o.explain != OwnedExplain::No && o.optimize;
     let json_explain = o.explain == OwnedExplain::Json;
+    if !o.certify || o.cache.is_none() || explaining {
+        crate::daemon::miss(if explaining { "explain" } else if !o.certify { "no-certify" } else { "no-cache" });
+    }
     if vouched_only && (!o.certify || o.cache.is_none() || explaining || json_explain) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if o.certify && o.asm.is_some() { imports.extend_from_slice(SYSV_IMPORTS); }
     if explaining { imports.push("owned_explain"); }
+    let scan = crate::daemon::phase("sources");
     let (sources, source_hashes, base_len, cyclic_graph) =
         crate::native::load_with_support(daemon, &o.source, &o.search, &imports)?;
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
+    drop(scan);
+    let lookup = crate::daemon::phase("lookup");
     let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&o.cache, daemon) {
         (Some(dir), Some(d)) => {
             let (scope, store) = (d.open_cache)(dir, err);
@@ -371,21 +415,61 @@ fn compile_in(
         (None, Some(d)) => Arc::new(d.in_process_cache.fork()),
         (None, None) => Arc::new(heather_cache::Cache::in_process()),
     };
+    let keys: Vec<(String, [u8; 32])> = sources
+        .iter()
+        .zip(source_hashes.iter())
+        .map(|(m, &h)| (m.name.clone(), h))
+        .collect();
+
+    drop(lookup);
+    let inputs = ExportInputs { cwd, daemon, root, sources: &sources, keys: &keys, base_len, cyclic_graph: cyclic_graph.as_ref(),
+        cache_scope: &cache_scope, gate: &gate, verdicts: &verdicts, use_color, vouched_only };
+    let mut base = None;
+    for o in &exports {
+        if exports.len() > 1 { let _ = writeln!(out, "export {}", o.function); }
+        compile_export(&inputs, o, (exports.len() > 1).then_some(&mut base), out, err)?;
+    }
+    Ok(())
+}
+
+/// All functions in an assembly batch see the same immutable inputs.
+/// Cache lookups, generated certificates and kernel verdicts are per export.
+struct ExportInputs<'a> {
+    cwd: &'a Path,
+    daemon: Option<&'a NativeDaemonCtx<'a>>,
+    root: &'a loader::Module,
+    sources: &'a [loader::Module],
+    keys: &'a [(String, [u8; 32])],
+    base_len: usize,
+    cyclic_graph: Option<&'a loader::CyclicGraph>,
+    cache_scope: &'a Option<PathBuf>,
+    gate: &'a Arc<dyn heather_elab::gate::KernelGate>,
+    verdicts: &'a Option<Arc<heather_cache::Cache>>,
+    use_color: bool,
+    vouched_only: bool,
+}
+
+fn compile_export(
+    inputs: &ExportInputs<'_>,
+    o: &Options,
+    mut base: Option<&mut Option<Elaborator>>,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    let ExportInputs { cwd, daemon, root, sources, keys, base_len, cyclic_graph, cache_scope, gate,
+        verdicts, use_color, vouched_only } = *inputs;
+    let explaining = o.explain != OwnedExplain::No && o.optimize;
+    let json_explain = o.explain == OwnedExplain::Json;
+    let lookup = crate::daemon::phase("lookup");
     let save = |verdicts: &Option<Arc<heather_cache::Cache>>, err: &mut dyn std::io::Write| {
         if let Some(store) = verdicts {
-            if let (Some(d), Some(dir), Some(scope)) = (daemon, &o.cache, &cache_scope) {
+            if let (Some(d), Some(dir), Some(scope)) = (daemon, &o.cache, cache_scope) {
                 (d.save_cache)(dir, scope, store, err);
             } else if let Err(e) = store.save() {
                 let _ = writeln!(err, "cache: could not write verdicts: {e}");
             }
         }
     };
-
-    let keys: Vec<(String, [u8; 32])> = sources
-        .iter()
-        .zip(source_hashes.iter())
-        .map(|(m, &h)| (m.name.clone(), h))
-        .collect();
 
     let root_surface = heather_elab::surface_module_name(&root.name);
     let f_key = format!("{}::{}", root.name, o.function);
@@ -411,22 +495,31 @@ fn compile_in(
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
     let replay = if o.certify && cached.is_some() { ProofFlags::read(&answers) } else { None };
+    drop(lookup);
+    if replay.is_none() {
+        crate::daemon::miss(if cached.is_none() { "no-answer" } else { "proof-flags" });
+    }
     if vouched_only && replay.is_none() {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let mut world: Option<heather_elab::Elaborator> = None;
-    let load_world = |world: &mut Option<heather_elab::Elaborator>,
+    let mut load_world = |world: &mut Option<heather_elab::Elaborator>,
                       err: &mut dyn std::io::Write|
      -> Result<(), String> {
+        let _imports = crate::daemon::phase("imports");
         if world.is_none() {
+            if let Some(Some(snapshot)) = base.as_deref() {
+                *world = Some(snapshot.fork());
+                return Ok(());
+            }
             let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-            let loaded_elab = if let Some(cg) = &cyclic_graph {
+            let loaded_elab = if let Some(cg) = cyclic_graph {
                 load_cyclic_modules(
                     daemon,
                     o.cache.as_deref(),
                     o.freshness,
                     o.kernel_workers,
-                    Arc::clone(&gate),
+                    Arc::clone(gate),
                     cg,
                     stdlib_dir.as_deref(),
                     err,
@@ -439,21 +532,26 @@ fn compile_in(
                 load_prefix_and_modules(
                     daemon,
                     o.cache.as_deref(),
-                    &cache_scope,
+                    cache_scope,
                     o.freshness,
                     o.kernel_workers,
-                    Arc::clone(&gate),
+                    Arc::clone(gate),
                     &to_load,
-                    &keys,
+                    keys,
                     base_len,
                     err,
                 )
                 .map(|(elab, _)| elab)
             };
             match loaded_elab {
-                Ok(elab) => *world = Some(elab),
+                Ok(elab) => {
+                    // Snapshot before introducing any probe or certificate
+                    // names. An export must never see a sibling's proof.
+                    if let Some(snapshot) = base.as_deref_mut() { *snapshot = Some(elab.fork()); }
+                    *world = Some(elab);
+                }
                 Err(e) => {
-                    save(&verdicts, err);
+                    save(verdicts, err);
                     return Err(e);
                 }
             }
@@ -485,6 +583,7 @@ fn compile_in(
             }
             None => {
                 let elab = world.as_mut().unwrap();
+                let probe_setup = crate::daemon::phase("probe-setup");
                 // The function's published program: `<name>::program` where it has
                 // loops, else its one function. Short-circuit absent names in
                 // O(1) via `has_global` before forking the elaborator to type-check
@@ -512,6 +611,8 @@ fn compile_in(
                 let mut probe_elab = elab.fork();
                 probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
                 let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
+                drop(probe_setup);
+                let _lowering = crate::daemon::phase("lowering");
                 let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
                     let stack = if has_stack { reads.numbers(&format!("{f_key}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
                     answers.record("oc_stack", stack.clone());
@@ -520,7 +621,9 @@ fn compile_in(
                     let pnames_raw = if has_pnames { reads.numbers(&format!("{f_key}::pnames")).map_err(|e| format!("reading `{f}::pnames`: {e}"))? } else { Vec::new() };
                     answers.record("oc_pnames", pnames_raw.clone());
                     let eff_names = decode_pnames(&pnames_raw).or_else(|| names.clone());
+                    let read_bundle = crate::daemon::phase("oc_bundle");
                     let bundle = read(reads, "oc_bundle")?;
+                    drop(read_bundle);
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
                     let mut pos = 1usize;
                     let take = |pos: &mut usize, what: &str| -> Result<Vec<u64>, String> {
@@ -658,10 +761,10 @@ fn compile_in(
                                     match load_prefix_and_modules(
                                         daemon,
                                         o.cache.as_deref(),
-                                        &cache_scope,
+                                        cache_scope,
                                         o.freshness,
                                         o.kernel_workers,
-                                        Arc::clone(&gate),
+                                        Arc::clone(gate),
                                         &to_load,
                                         &ref_keys,
                                         ref_base,
@@ -682,7 +785,7 @@ fn compile_in(
                                                 o.cache.as_deref(),
                                                 o.freshness,
                                                 o.kernel_workers,
-                                                Arc::clone(&gate),
+                                                Arc::clone(gate),
                                                 &cg,
                                                 stdlib_dir.as_deref(),
                                                 err,
@@ -698,7 +801,7 @@ fn compile_in(
                         } else {
                             String::new()
                         };
-                        save(&verdicts, err);
+                        save(verdicts, err);
                         return Err(said + &report);
                     }
                 };
@@ -709,6 +812,7 @@ fn compile_in(
     // A closed SpecTotal precondition and a proof about calls of the
     // source are independent. The certificate checks both claims again
     // unless the complete certificate already has a matching voucher.
+    let prepare = crate::daemon::phase("adapter");
     let proof = if !o.certify {
         SourceProof::Reflected
     } else if let Some(flags) = replay {
@@ -749,7 +853,7 @@ fn compile_in(
     let asm = match &o.asm {
         None => None,
         Some(path) => {
-            if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if !valid_symbol(&symbol) {
                 return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
             }
             let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
@@ -767,13 +871,17 @@ fn compile_in(
             Some((path, &symbol, declaration, adapter))
         }
     };
+    drop(prepare);
+    let generate = crate::daemon::phase("certificate-gen");
     let certificate_text = if o.certify {
         let pin = (proof != SourceProof::Reflected).then_some((f.as_str(), proof == SourceProof::PinnedWithPres));
         let adapter = asm.as_ref().map(|(_, _, _, adapter)| adapter);
         defs.certificate(&prefix, &lowered, &signature, &recheck, adapter, pin)?
     } else { String::new() };
-    let vouchers = o.certify.then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
+    let vouchers = o.certify.then(|| crate::native::cert_voucher_keys(o.freshness, keys, &cert_module_name, &certificate_text));
     let cert_vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
+    drop(generate);
+    if !cert_vouched { crate::daemon::miss("certificate"); }
     if vouched_only && !cert_vouched {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
@@ -798,6 +906,7 @@ fn compile_in(
 
     if explaining {
         load_world(&mut world, err)?;
+        let _explanation = crate::daemon::phase("optimizer-report");
         let detail = matches!(o.explain, OwnedExplain::All | OwnedExplain::Json);
         let (report, stage_bytes) = optimizer_report_with_stages(&mut world.as_ref().unwrap().fork(), &defs, detail)?;
         let final_rep = perf_obj::analyze_bytes(&root_surface, &o.function, prog_bytes, &explain_profile, explain_misp_rate);
@@ -879,25 +988,27 @@ fn compile_in(
                 path: unchecked.clone(),
                 src: certificate_text.clone(),
             };
+            let check = crate::daemon::phase("certificate-check");
             let accepted = crate::native::check_certificate_direct(
                 elab,
                 &cert_module,
                 LintProfile::Default,
             );
             if let Err(e) = accepted {
-                save(&verdicts, err);
+                save(verdicts, err);
                 return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{e}",
                     unchecked.display()));
             }
             if let Err(e) = crate::native::refuse_assumptions(elab, &cert_module_name, &unchecked) {
-                save(&verdicts, err);
+                save(verdicts, err);
                 return Err(e);
             }
+            drop(check);
             if let Some(path) = certificate_path.as_ref() { let _ = std::fs::remove_file(path.with_extension("unchecked")); }
             if let Some(voucher) = cert_voucher {
                 gate.replay_accepted(&voucher);
             }
-            save(&verdicts, err);
+            save(verdicts, err);
             let _ = answers.save();
         }
         let claims = if defs.allocates {
@@ -919,7 +1030,7 @@ fn compile_in(
             let _ = writeln!(out, "{}", source_claim.as_deref().unwrap_or("source: reflected program only"));
         }
     } else {
-        save(&verdicts, err);
+        save(verdicts, err);
         if !json_explain {
             let _ = writeln!(out, "certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
         }
@@ -1001,6 +1112,7 @@ fn compile_in(
     };
 
     if o.run {
+        let _execution = crate::daemon::phase("execute");
         let (path, args) = built.unwrap();
         let output = std::process::Command::new(&path).output().map_err(|e| format!("running {}: {e}", path.display()))?;
         if o.elf.is_none() { let _ = std::fs::remove_file(&path); }
@@ -1564,6 +1676,7 @@ fn oc_lower(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Opt
 fn oc_lower_started(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Started> {{\n\
     match q.allocates() {{ True => q.lower_started_arena(oc_arena(), ps, 0, oc_budget()), False => q.lower_started(ps, 0, oc_budget()) }}\n\
 }}\n"));
+        text.push_str(include_str!("owned_probe.hthr"));
         text.push_str(r#"
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
 fn oc_pack(xs, rest: List<Nat>) → List<Nat> { Cons(xs.len(), xs ++ rest) }
@@ -2094,7 +2207,7 @@ fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<Lis
 }
 
 fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
-    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, init_names: Nat, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
+    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, room_list: List<Nat>, init_names: Nat, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
     shared(λ (name: Nat) => (nat_map_get(fast.scan.labels, name)).unwrap_or(0), λ lbls =>
     shared(lbls(1), λ entry_off =>
     shared(fast.scan.total, λ total_len =>
@@ -2125,7 +2238,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                             shared(asm_lens(sp), λ sls =>
                             oc_pack(Cons(sls.len(), sls ++ sp.numbers()),
                                 oc_pack(guards.foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil),
-                                    oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
+                                    oc_pack(room_list, Nil))))),
                     };
                     shared(oc_replay_pack(placed, plans), λ rp =>
                     oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post1s, oc_pack(rp.post2s, oc_pack(rp.post2_starts, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, oc_pack(actual, cyc_tail)))))))))))))))
@@ -2176,13 +2289,13 @@ fn oc_bundle() → List<Nat> {
                         },
                     }))),
             },
-            False => match q.plan_parts() {
+            False => shared(oc_guards(q.routines), λ guards => match oc_plan_parts(q, guards) {
                 None => Cons(2, q.plan_fail() ++ oc_arities(q.routines)),
                 Some(parts) =>
                     shared(q.routines.len(), λ nr =>
-                    shared(program_guards(q.routines), λ guards =>
                     shared(any_guard(guards), λ cyclic =>
-                    shared(room_table(rooms_rounds(q.routines, guards, nr + 1)), λ rooms =>
+                    shared(oc_rooms_rounds(q.routines, guards, nr + 1), λ room_list =>
+                    shared(room_table(room_list), λ rooms =>
                     shared(rooms_settled(q.routines, guards, rooms), λ settled =>
                     match settled && q.valid() {
                         False => [3, oc_bool(settled), 0],
@@ -2193,18 +2306,18 @@ fn oc_bundle() → List<Nat> {
                                 Some(near) =>
                                     shared(short_pairs(near.prog, nr, init_names), λ pairs =>
                                     match pairs.is_empty() {
-                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
+                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                         False => match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, pairs, 0), init_names) {
                                             Some(sh) => match sh.ok {
-                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, sh),
-                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
+                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, sh),
+                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                             },
-                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
+                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, room_list, init_names, parts, near), False => [3, oc_bool(settled), 0] },
                                         },
                                     }),
                             }),
                     }))))),
-            },
+            }),
         },
     }))))
 }
@@ -2804,6 +2917,27 @@ fn source_params(src: &str, name: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_validates_all_export_names_before_compiling() {
+        let cwd = std::env::current_dir().unwrap();
+        let parse = |args: &str| options_in(&cwd, &args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let exports = parse("file.hthr f T::g --asm-dir .").unwrap();
+        assert_eq!(exports.len(), 2);
+        assert!(exports[0].asm.as_ref().unwrap().ends_with("f.s"));
+        assert!(exports[1].asm.as_ref().unwrap().ends_with("T_g.s"));
+        for bad in [
+            "file.hthr f g --asm both.s",
+            "file.hthr f f --asm-dir .",
+            "file.hthr T::g T_g --asm-dir .",
+            "file.hthr f ../escape --asm-dir .",
+            "file.hthr f g --asm-dir . --symbol one",
+            "file.hthr f g --asm-dir . --no-certify",
+            "file.hthr f g --asm-dir . --run",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parameter_names_are_read_off_the_source() {

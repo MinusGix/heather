@@ -1697,7 +1697,12 @@ fn owned_range_evidence() {
     let dir = scratch("ranges");
     let check = |name: &str, inputs: &[&str], answer: u64, uses: usize, prunes: usize| {
         let asm = dir.join(format!("{name}.s"));
-        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap(), "--explain-optimizer"];
+        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap()];
+        // Asking for the search history reruns the optimizer even with a
+        // checked certificate. Only these two cases inspect the explanation.
+        if matches!(name, "high_byte_sum" | "below_256") {
+            args.push("--explain-optimizer");
+        }
         for input in inputs { args.extend(["--arg", *input]); }
         let out = compiled_in("examples/owned-native/own_ranges.hthr", name, &args);
         assert!(out.contains(&format!("ran: answer [{answer}]")), "{out}");
@@ -1854,15 +1859,21 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
 fn owned_stack_arguments_from_c() {
     let dir = scratch("stack-arguments");
     let mut objects = Vec::new();
-    for (function, contract) in [
+    let exports = [
         ("narrow_eight", "SysvManyEntry"),
         ("narrow_nine", "SysvManyEntry"),
         ("wide_nine", "SysvEntry"),
         ("wide_nineteen", "SysvEntry"),
         ("narrow_twenty_three", "SysvManyEntry"),
-    ] {
+    ];
+    let args = exports.iter().skip(1).map(|&(name, _)| name)
+        .chain(["--asm-dir", dir.to_str().unwrap()]).collect::<Vec<_>>();
+    let batch = compiled_in("examples/owned-native/stack_arguments.hthr", exports[0].0, &args);
+    for (function, contract) in exports {
         let asm = dir.join(format!("{function}.s"));
-        let stdout = compiled_in("examples/owned-native/stack_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
+        let (_, rest) = batch.split_once(&format!("export {function}\n")).unwrap();
+        let stdout = rest.split("\nexport ").next().unwrap();
+        assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
         let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
         if function == "narrow_nine" {
             assert!(stdout.contains("source: public System V entry"), "{stdout}");

@@ -1105,18 +1105,29 @@ pub static OWNED_EXPLAIN_OPTIMIZER: Flag = Flag {
     help: "show applied optimizer passes, pass-impact waterfall, and hotspots (`=all` adds rejected candidates; `=json` prints `heather.perf.explain.v1` JSON)",
 };
 
+pub static OWNED_ASM_DIR: Flag = Flag {
+    name: "--asm-dir",
+    aliases: &[],
+    arity: Arity::Value(Kind::Dir, "<dir>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Output,
+    daemon: Daemon::Forward,
+    help: "write assembly and a separate checked certificate per function in an existing directory. Additional function names share the source and imports. Stops at the first error, keeping completed exports",
+};
+
 pub static COMPILE_OWNED: Command = Command {
     name: "owned",
     section: Section::Native,
     about: "the compiler under `build` and `run`, with all of its options (executable, assembly, report, stack and arena sizes, symbol name)",
     positionals: &[
         Positional { name: "<file.hthr>", help: "the module that declares the function" },
-        Positional { name: "<function>", help: "the `owned fn`" },
+        Positional { name: "<function>", help: "the `owned fn`, or one or more names with --asm-dir" },
     ],
     min: 2,
-    max: Some(2),
+    max: None,
     min_unless: &[],
-    flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &OWNED_EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&OWNED_ELF, &OWNED_ASM, &OWNED_ASM_DIR, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &OWNED_EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
     examples: &["heather native owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
@@ -2489,6 +2500,7 @@ pub static ENV: &[EnvVar] = &[
     var!("HEATHER_DAEMON_SOCKET", Location, Forward, "the default `--socket`"),
     var!("HEATHER_NO_DAEMON", Resources, None, "`1`: never use a resident daemon (as `--no-daemon`)"),
     var!("HEATHER_DAEMON", Resources, None, "`0`, `off` or `false`: never use a resident daemon"),
+    var!("HEATHER_DAEMON_TIMINGS", Presentation, None, "append daemon request queue, replay and work times to this TSV file (also local runs)"),
     var!("HEATHER_DAEMON_WORKERS", Resources, None, "the daemon's concurrent client workers"),
     var!("HEATHER_DAEMON_MAX_WORLDS", Resources, None, "how many checked worlds the daemon keeps"),
     var!("HEATHER_DAEMON_SOFT_RSS_MB", Resources, None, "the resident size past which the daemon trims what it keeps"),
