@@ -20,10 +20,10 @@ int main() {
         size_t n = s.size();
         auto full = RE2::FullMatch(s, id);
         auto scan = prefix(id, s);
-        check(ident_run(p, n) == full && ident_generic(p, n) == full, "ident", n);
-        check(ident_scan(p, n) == scan && fast_scan(p, n) == scan, "scan", n);
+        check(ident_run(p, n) == full && ident_generic(p, n) == full && ident_generic_stop(p, n) == full, "ident", n);
+        check(ident_scan(p, n) == scan && fast_scan(p, n) == scan && ident_generic_scan(p, n) == scan, "scan", n);
         check(hex_run(p, n) == RE2::FullMatch(s, hex), "hex", n);
-        check(refname_run(p, n) == RE2::FullMatch(s, ref), "refname", n);
+        check(refname_run(p, n) == RE2::FullMatch(s, ref) && refname_stop(p, n) == refname_run(p, n), "refname", n);
     };
     for (int i = 0; i < 256; ++i) {
         string byte(1, static_cast<char>(i));
@@ -51,12 +51,14 @@ int main() {
             auto p = bytes(s);
             if (test == "prefix8") {
                 measure(test, "embedded", n, [&]{ return ident_scan(p, n); }, false);
+                measure(test, "generic stop", n, [&]{ return ident_generic_scan(p, n); }, false);
                 measure(test, "handwritten", n, [&]{ return fast_scan(p, n); }, false);
                 measure(test, "RE2", n, [&]{ return prefix(id, s); }, false);
             } else {
                 bool throughput = test != "first_bad";
                 measure(test, "embedded", n, [&]{ return ident_run(p, n); }, throughput);
                 measure(test, "generic", n, [&]{ return ident_generic(p, n); }, throughput);
+                measure(test, "generic stop", n, [&]{ return ident_generic_stop(p, n); }, throughput);
                 measure(test, "handwritten", n, [&]{ return fast_scan(p, n) == n + 1; }, throughput);
                 measure(test, "RE2", n, [&]{ return RE2::FullMatch(s, id); }, throughput);
             }
@@ -66,6 +68,7 @@ int main() {
         valid.replace(0, 11, "refs/heads/");
         verify(valid);
         measure("ref", "generic", n, [&]{ return refname_run(bytes(valid), n); });
+        measure("ref", "generic stop", n, [&]{ return refname_stop(bytes(valid), n); });
         measure("ref", "RE2", n, [&]{ return RE2::FullMatch(valid, ref); });
     }
 }

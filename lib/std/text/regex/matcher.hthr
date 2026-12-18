@@ -461,3 +461,152 @@ fn native_matcher(name: String, source: String) → Tac<List<Decl>> {
         Some(r) => native_matcher_found(name, source, r, r.utf8().table(1000)),
     }
 }
+
+// ---------------------------------------------------------------------------
+// The generic scan that stops.
+//
+// `regex_scan_stop(classes, words, dead, s)` is `regex_scan` with the stop
+// the generated `name_scan` has, at an offset the caller passes: where a
+// byte never leaves `dead` and its row rejects, it answers what
+// `regex_scan` does (`Regex::scan_stop_scan`). At a table, `Table::stop_word`
+// is such an offset, and so is a sink's. `regex_scan` stays as the scan
+// that reads every byte. It reads as many bytes as `regex_stop` does
+// (`Regex::scan_stop_reads`).
+
+owned fn regex_scan_stop(classes: List<u64>, words: List<u64>, dead: u64, s: List<u8>) → u64 {
+    let mut o: u64 = 0;
+    let mut n: u64 = 0;
+    let mut best: u64 = words.nth(0).unwrap_or(0);
+    for b in s {
+        let c: u64 = classes.nth(b.as_u64().toNat()).unwrap_or(0);
+        o := words.nth((o + c).toNat()).unwrap_or(0);
+        n := n + 1;
+        if words.nth(o.toNat()).unwrap_or(0) == 1 { best := n + 1; }
+        if o == dead { break; }
+    }
+    best
+}
+
+// Its precondition in closed form, as for `regex_scan`.
+theorem regex_scan_stop_pres_total():
+    SpecTotal(spec_tys(regex_scan_stop::schema), spec_strs(regex_scan_stop::schema), owned::program_fns(regex_scan_stop::program), spec_dflt(regex_scan_stop::schema))
+{
+    let fs = owned::program_fns(regex_scan_stop::program);
+    auto_spec_total(regex_scan_stop::schema, fs, auto_infer_ranks(fs), refl, refl, refl)
+}
+
+// A pass of its loop with the stop taken out, its start, and its walk
+// carried over to `regex_scan`'s.
+fn regex_scan_stop::pass(cs, ws: List<u64>, x: regex_scan_stop::State, b: u8) → regex_scan_stop::State {
+    let o = ws.nth((x.o + cs.nth(b.as_u64().toNat()).unwrap_or(0)).toNat()).unwrap_or(0);
+    let n = x.n + 1;
+    regex_scan_stop::State(o, n, if ws.nth(o.toNat()).unwrap_or(0) == 1 { n + 1 } else { x.best })
+}
+
+fn regex_scan_stop::start(ws: List<u64>) → regex_scan_stop::State { regex_scan_stop::State(0, 0, ws.nth(0).unwrap_or(0)) }
+
+fn regex_scan_stop::lift(x: regex_scan_stop::State) → regex_scan::State { regex_scan::State(x.o, x.n, x.best) }
+
+theorem regex_scan_stop::lift_walk(cs, ws: List<u64>, s: List<u8>): (x: regex_scan_stop::State) →
+    s.foldl(λ z c => regex_scan::step(cs, ws, z, c), regex_scan_stop::lift(x)) = regex_scan_stop::lift(s.foldl(λ z c => regex_scan_stop::pass(cs, ws, z, c), x))
+{
+    match s {
+        Nil => λ x => refl,
+        Cons(b, t) => λ x => {
+            let e: (regex_scan::step(cs, ws, regex_scan_stop::lift(x), b) = regex_scan_stop::lift(regex_scan_stop::pass(cs, ws, x, b))) = refl;
+            trans(cong_fn(λ (y: regex_scan::State) => t.foldl(λ z c => regex_scan::step(cs, ws, z, c), y), e),
+                regex_scan_stop::lift_walk(cs, ws, t, regex_scan_stop::pass(cs, ws, x, b)))
+        },
+    }
+}
+
+// Where a byte leaves the walk at `d` and `d`'s row rejects, the stopping
+// scan answers what the whole scan does.
+theorem Regex::scan_stop_scan(cs, ws: List<u64>, d: u64, stay: (b: u8) → regex_run::step(cs, ws, d, b) = d, rej: ws.nth(d.toNat()).unwrap_or(0) = 0, s: List<u8>):
+    regex_scan_stop(cs, ws, d, s) = regex_scan(cs, ws, s)
+{
+    let x0 = regex_scan_stop::start(ws);
+    trans(List::for_in_stop<u8, regex_scan_stop::State, regex_scan_stop::State, u64>(s, λ x b => regex_scan_stop::pass(cs, ws, x, b), λ x => x.o == d,
+            λ (y: regex_scan_stop::State) => y.best,
+            λ x b at => Regex::stop_keeps(cs, ws, d, stay, x.o, b, at),
+            λ x b at => Regex::scan_stays(cs, ws, d, stay, rej, regex_scan_stop::lift(x), b, at), x0, x0),
+        sym(cong_fn(λ (y: regex_scan::State) => y.best, regex_scan_stop::lift_walk(cs, ws, s, x0))))
+}
+
+// At a table: the longest accepted prefix, at its stop offset or a sink's.
+theorem Table::scan_stop_words(self T: Table, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD):
+    regex_scan_stop(T.class_words(), T.words(), T.stop_word(), s).toNat() = T.dfa().longest(Regex::codes(s))
+{
+    rewrite Regex::scan_stop_scan(T.class_words(), T.words(), T.stop_word(), λ b => T.stop_stays(fits, b), T.stop_rejects(fits), s);
+    T.scan_words(fits, s, short)
+}
+
+theorem Table::sink_scan_words(self T: Table, fits: T.Fits(), q: Nat, sk: T.sink(q) = True, s: List<u8>, short: s.len() + 2 < U64_MOD):
+    regex_scan_stop(T.class_words(), T.words(), T.sink_word(q), s).toNat() = T.dfa().longest(Regex::codes(s))
+{
+    rewrite Regex::scan_stop_scan(T.class_words(), T.words(), T.sink_word(q), λ b => T.sink_step(fits, q, sk, b), T.sink_rejects(fits, q, sk), s);
+    T.scan_words(fits, s, short)
+}
+
+// With the table's check: the prefix the stopping scan names is in the
+// language, and every prefix in the language is at most that long.
+theorem Regex::scan_stop_denotes(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD,
+    k: Nat, e: regex_scan_stop(T.class_words(), T.words(), T.stop_word(), s).toNat() = k + 1): r.Denotes(Regex::codes(s).take(k))
+{
+    T.longest_denotes(r, ok, Regex::codes(s), k, trans(sym(T.scan_stop_words(fits, s, short)), e))
+}
+
+theorem Regex::scan_stop_bounds(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD,
+    k: Nat, klen: k <= s.len(), den: r.Denotes(Regex::codes(s).take(k))): k + 1 <= regex_scan_stop(T.class_words(), T.words(), T.stop_word(), s).toNat()
+{
+    rewrite(T.scan_stop_words(fits, s, short), T.longest_bounds(r, ok, Regex::codes(s), k, Regex::scan_len(s, k, klen), den))
+}
+
+// The passes a stopping walk makes are the same through a projection that
+// the step and the stop test commute with: one pass, by what `p` says
+// after it ...
+theorem List::stop_count_through_by<A, S, U>(a: A, t: List<A>, f: S → A → S, p: S → Bool, g: U → A → U, q: U → Bool, h: S → U, x: S,
+    hf: (x: S) → (a: A) → h(f(x, a)) = g(h(x), a), hp: (x: S) → p(x) = q(h(x)),
+    ih: t.stop_count(f, p, f(x, a)) = t.stop_count(g, q, h(f(x, a)))): (c: Bool) → p(f(x, a)) = c →
+    Cons(a, t).stop_count(f, p, x) = Cons(a, t).stop_count(g, q, h(x))
+{
+    let e: (p(f(x, a)) = q(g(h(x), a))) = trans(hp(f(x, a)), cong_fn(q, hf(x, a)));
+    λ c => match c {
+        True => λ hc => trans(List::stop_count_hit(a, t, f, p, x, hc), sym(List::stop_count_hit(a, t, g, q, h(x), trans(sym(e), hc)))),
+        False => λ hc => {
+            let tail: (t.stop_count(g, q, h(f(x, a))) = t.stop_count(g, q, g(h(x), a))) = cong_fn(λ (u: U) => t.stop_count(g, q, u), hf(x, a));
+            trans(List::stop_count_cons(a, t, f, p, x, hc),
+                trans(cong_fn(λ (m: Nat) => m + 1, trans(ih, tail)), sym(List::stop_count_cons(a, t, g, q, h(x), trans(sym(e), hc)))))
+        },
+    }
+}
+
+// ... and all of them.
+theorem List::stop_count_through<A, S, U>(self xs: List<A>, f: S → A → S, p: S → Bool, g: U → A → U, q: U → Bool, h: S → U,
+    hf: (x: S) → (a: A) → h(f(x, a)) = g(h(x), a), hp: (x: S) → p(x) = q(h(x))): (x: S) → xs.stop_count(f, p, x) = xs.stop_count(g, q, h(x))
+{
+    match xs {
+        Nil => λ x => refl,
+        Cons(a, t) => λ x => List::stop_count_through_by(a, t, f, p, g, q, h, x, hf, hp, t.stop_count_through(f, p, g, q, h, hf, hp, f(x, a)), p(f(x, a)), refl),
+    }
+}
+
+// `regex_scan_stop`'s passes, each reading one byte ...
+fn Regex::scan_stop_count(cs, ws: List<u64>, d: u64, s: List<u8>) → Nat {
+    s.stop_count(λ x b => regex_scan_stop::pass(cs, ws, x, b), λ x => x.o == d, regex_scan_stop::start(ws))
+}
+
+// ... are `regex_stop`'s, so every bound on those holds of them ...
+theorem Regex::scan_stop_reads(cs, ws: List<u64>, d: u64, s: List<u8>): Regex::scan_stop_count(cs, ws, d, s) = Regex::stop_reads(cs, ws, d, s) {
+    s.stop_count_through(λ x b => regex_scan_stop::pass(cs, ws, x, b), λ x => x.o == d, λ x b => regex_run::step(cs, ws, x, b), λ x => x == d,
+        λ (y: regex_scan_stop::State) => y.o, λ x b => refl, λ x => refl, regex_scan_stop::start(ws))
+}
+
+// ... and it answers on the bytes it reads what it answers on all of them.
+theorem Regex::scan_stop_take(cs, ws: List<u64>, d: u64, s: List<u8>):
+    regex_scan_stop(cs, ws, d, s) = regex_scan_stop(cs, ws, d, s.take(Regex::scan_stop_count(cs, ws, d, s)))
+{
+    let x0 = regex_scan_stop::start(ws);
+    cong_fn(λ (r: ForStep<regex_scan_stop::State, regex_scan_stop::State>) => r.state(x0).best,
+        List::for_in_stop_take<u8, regex_scan_stop::State, regex_scan_stop::State>(s, λ x b => regex_scan_stop::pass(cs, ws, x, b), λ x => x.o == d, x0))
+}

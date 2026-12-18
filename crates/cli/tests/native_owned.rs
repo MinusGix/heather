@@ -27,6 +27,7 @@ const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
 const REGEX_NATIVE: &str = "lib/std/text/regex/native.hthr";
 const MATCHERS: &str = "examples/owned-native/matchers.hthr";
+const REGEX_MATCHER: &str = "lib/std/text/regex/matcher.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -1237,7 +1238,10 @@ int main(int argc, char **argv) {
 // prints, the kernel having decided each printed list is the layout
 // (examples/owned-native/matchers.hthr), and checked against C matchers
 // written by hand on random strings over an alphabet that crosses every
-// class, the empty string and a byte above 127 included.
+// class, the empty string and a byte above 127 included. The routines that
+// stop (`regex_stop`, and `regex_scan_stop` in matcher.hthr) take each
+// table's stop offset, printed the same way (`Table::stop_offset`), and
+// answer as `regex_run` and a handwritten longest-prefix scan do.
 #[test]
 fn owned_regex_run_matches_checked_tables_from_c() {
     let dir = scratch("regex");
@@ -1247,6 +1251,15 @@ fn owned_regex_run_matches_checked_tables_from_c() {
     assert!(stdout.contains(declaration), "{stdout}");
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# precondition: closed (`regex_native_regex_run_pres_total`"), "{text}");
+    let stops = [("regex_stop", REGEX_NATIVE, "regex_native"), ("regex_scan_stop", REGEX_MATCHER, "regex_matcher")].map(|(name, file, module)| {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        let text = std::fs::read_to_string(&assembly).unwrap();
+        assert!(text.contains(&format!("# precondition: closed (`{module}_{name}_pres_total`")), "{text}");
+        assembly
+    });
     let layout = |term: &str| -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
             .args(["eval", MATCHERS, term, "--check"]).args(heather_cli::showcase::native_image_args())
@@ -1261,12 +1274,16 @@ fn owned_regex_run_matches_checked_tables_from_c() {
     };
     let (hex_classes, hex_words) = (layout("hex::table().classes()"), layout("hex::table().flat()"));
     let (ident_classes, ident_words) = (layout("ident::table().classes()"), layout("ident::table().flat()"));
+    let (hex_dead, ident_dead) = (layout("hex::table().stop_offset()"), layout("ident::table().stop_offset()"));
     let driver = dir.join("main.c");
     std::fs::write(&driver, format!(r#"
 #include <stdint.h>
 #include <stdio.h>
 #include <stddef.h>
 uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+uint64_t regex_stop(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);
+uint64_t regex_scan_stop(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);
+static const uint64_t hex_dead = {hex_dead}, ident_dead = {ident_dead};
 static const uint64_t hex_classes[] = {{{hex_classes}}};
 static const uint64_t hex_words[] = {{{hex_words}}};
 static const uint64_t ident_classes[] = {{{ident_classes}}};
@@ -1285,6 +1302,18 @@ static uint64_t ident_ref(const uint8_t *s, size_t n) {{
     for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
     return 1;
 }}
+// The longest prefix in the language: 0 for none, `k + 1` for `k` bytes.
+static uint64_t hex_scan_ref(const uint8_t *s, size_t n) {{
+    size_t k = 0;
+    while (k < n && is_hex(s[k])) ++k;
+    return k == 0 ? 0 : k + 1;
+}}
+static uint64_t ident_scan_ref(const uint8_t *s, size_t n) {{
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    size_t k = 1;
+    while (k < n && (is_lower(s[k]) || (s[k] >= '0' && s[k] <= '9') || s[k] == '_')) ++k;
+    return k + 1;
+}}
 
 static uint64_t state = 1;
 static uint64_t next(void) {{ state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }}
@@ -1301,6 +1330,10 @@ int main(void) {{
         uint64_t d = regex_run(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), buf, n);
         if (h != hex_ref(buf, n)) {{ printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }}
         if (d != ident_ref(buf, n)) {{ printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }}
+        if (regex_stop(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), hex_dead, buf, n) != h
+            || regex_stop(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), ident_dead, buf, n) != d) {{ printf("regex_stop: %u bytes\n", (unsigned)n); return 6; }}
+        if (regex_scan_stop(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), hex_dead, buf, n) != hex_scan_ref(buf, n)
+            || regex_scan_stop(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), ident_dead, buf, n) != ident_scan_ref(buf, n)) {{ printf("regex_scan_stop: %u bytes\n", (unsigned)n); return 7; }}
         hex_hits += (unsigned)h;
         ident_hits += (unsigned)d;
     }}
@@ -1311,7 +1344,7 @@ int main(void) {{
 }}
 "#)).unwrap();
     let binary = dir.join("main");
-    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).arg("-o").arg(&binary)
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).args(&stops).arg("-o").arg(&binary)
         .output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let out = Command::new(&binary).output().unwrap();
