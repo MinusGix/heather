@@ -3030,12 +3030,15 @@ fn body_needs_header(body: List<Place>) → Bool {
 fn plan_header(r: Routine, body: List<Place>) → List<Place> {
     let used = places_saves_used(body);
     let need_hdr = body_needs_header(body);
+    // CallSlots also encodes a copy in the preceding routine's
+    // frame_moves. A Saving tag stops that walk at the row boundary.
+    let needs_slots = r.body.calls() || !frame_need(body).same(0);
     let saving: List<Place> = match used {
-        Zero => match need_hdr { True => [Saving(0)], False => Nil },
+        Zero => match need_hdr || needs_slots { True => [Saving(0)], False => Nil },
         Succ(m) => [Saving(m + 1)],
     };
     // A routine that spills sizes its frame whether or not it calls.
-    let slots: List<Place> = match r.body.calls() || !frame_need(body).same(0) {
+    let slots: List<Place> = match needs_slots {
         True => [CallSlots(places_spills_used(body).max(frame_need(body)))],
         False => match need_hdr { True => [CallSlots(0)], False => Nil },
     };
@@ -3257,11 +3260,12 @@ inductive Planning {
 
 // Flattening rows must not turn the next worker's header into the
 // current worker's frame request. Only an empty row needs a delimiter,
-// and only just before a header. CallSlots(0) encodes the same frame.
+// and only just before a header. Each row consumes at most one Saving.
+// Also handle a hand-written next header which omits the save count.
 fn separated_header(row, next: List<Place>) → List<Place> {
     match next {
-        Cons(Saving(_), _) => match row { Nil => [CallSlots(0)], _ => row },
-        Cons(CallSlots(_), _) => match row { Nil => [CallSlots(0)], _ => row },
+        Cons(Saving(_), _) => match row { Nil => [Saving(0)], _ => row },
+        Cons(CallSlots(_), _) => match row { Nil => [Saving(0), CallSlots(0)], _ => row },
         _ => row,
     }
 }
@@ -3397,7 +3401,10 @@ fn shorts_of(pairs: List<Pair<Nat, Nat>>, k: Nat) → List<Nat> {
 
 // Short labels are selected after the near-jump plan. An empty body
 // cannot delimit two runs of Short, so give the next such row its own
-// zero-save header. Protect that header from an empty row as above.
+// zero-save header. Repeat that delimiter through empty rows. A new
+// CallSlots(0) here would also spell a register copy to frame_moves at
+// the end of the preceding routine. Saving stops that walk, and each
+// routine consumes at most one Saving from the run.
 fn joined_short(row: RoutinePlan, here, tail: List<Place>) → List<Place> {
     match row.body {
         Cons(_, _) => here ++ tail,
