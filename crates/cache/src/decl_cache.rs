@@ -62,7 +62,7 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 /// the declaration observed its body (`observe_body = true` uses full Merkle
 /// hashes; `observe_body = false` uses withheld-interface-opaque Merkle hashes
 /// so edits to another module's `interface fn` body keep the hash unchanged).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DepSlot {
     pub old_abs: usize,
     pub global_key: Option<String>,
@@ -1375,25 +1375,18 @@ fn encode_record_block(
     limits: ModuleImageLimits,
 ) -> Option<()> {
     put_bytes(out, &encode_decl_records(records));
-    // Dep slots per record
-    out.extend_from_slice(&(dep_slots.len() as u64).to_le_bytes());
-    for slots in dep_slots {
-        out.extend_from_slice(&(slots.len() as u64).to_le_bytes());
-        for s in slots {
-            out.extend_from_slice(&(s.old_abs as u64).to_le_bytes());
-            match (&s.global_key, &s.owner_hint) {
-                (Some(k), _) => {
-                    out.push(1);
-                    put_str(out, k);
-                }
-                (None, Some(owner)) => {
-                    out.push(2);
-                    put_str(out, owner);
-                }
-                (None, None) => out.push(0),
+    if dep_slots.len() != records.len()
+        || records.iter().zip(dep_slots).any(|(rec, slots)| !positions_match(rec, slots))
+    {
+        return None;
+    }
+    if !put_shared_slots(out, dep_slots, limits) {
+        out.extend_from_slice(&(dep_slots.len() as u64).to_le_bytes());
+        for slots in dep_slots {
+            out.extend_from_slice(&(slots.len() as u64).to_le_bytes());
+            for slot in slots {
+                put_dep_slot(out, slot);
             }
-            out.extend_from_slice(&s.hash);
-            out.push(u8::from(s.observe_body));
         }
     }
 
@@ -1404,6 +1397,63 @@ fn encode_record_block(
     }
 
     Some(())
+}
+
+// In place of the legacy row count, an impossible count tags a dictionary
+// followed by one u32 index per dependency, in record.dep_positions order.
+// Single-record payloads keep the old format so the demand cache can still
+// validate their slots without decoding any terms.
+const SHARED_SLOTS: &[u8; 8] = b"HTHDEP\0\x01";
+const MIN_SLOT_BYTES: usize = 8 + 1 + 32 + 1;
+
+fn put_dep_slot(out: &mut Vec<u8>, s: &DepSlot) {
+    out.extend_from_slice(&(s.old_abs as u64).to_le_bytes());
+    match (&s.global_key, &s.owner_hint) {
+        (Some(k), _) => {
+            out.push(1);
+            put_str(out, k);
+        }
+        (None, Some(owner)) => {
+            out.push(2);
+            put_str(out, owner);
+        }
+        (None, None) => out.push(0),
+    }
+    out.extend_from_slice(&s.hash);
+    out.push(u8::from(s.observe_body));
+}
+
+fn put_shared_slots(out: &mut Vec<u8>, rows: &[Vec<DepSlot>], limits: ModuleImageLimits) -> bool {
+    if rows.len() < 2 {
+        return false;
+    }
+    // Assign IDs in first-use order, independent of the hash table's seed.
+    // One position can have distinct full and interface-opaque identities.
+    let mut ids = std::collections::HashMap::new();
+    let mut unique = Vec::new();
+    let mut refs = Vec::new();
+    for slot in rows.iter().flatten() {
+        let id = ids.entry(slot).or_insert_with(|| {
+            unique.push(slot);
+            unique.len() - 1
+        });
+        refs.push(*id);
+    }
+    // The size of the smallest slot gives a lower bound on savings.
+    if unique.len() > limits.max_sequence || unique.len() > u32::MAX as usize
+        || (refs.len() - unique.len()) * MIN_SLOT_BYTES <= refs.len() * 4 + 8
+    {
+        return false;
+    }
+    out.extend_from_slice(SHARED_SLOTS);
+    out.extend_from_slice(&(unique.len() as u64).to_le_bytes());
+    for slot in unique {
+        put_dep_slot(out, slot);
+    }
+    for id in refs {
+        out.extend_from_slice(&(id as u32).to_le_bytes());
+    }
+    true
 }
 
 fn put_warnings(out: &mut Vec<u8>, warnings: &[Warning], limits: ModuleImageLimits) -> Option<()> {
@@ -1501,12 +1551,22 @@ fn decode_record_block(
     let mut r = Reader(body);
     let records_bytes = r.bytes()?;
     let mut records = decode_decl_records(records_bytes, limits).ok()?;
-    if r.size()? != records.len() {
-        return None;
-    }
+    let dict = if r.0.starts_with(SHARED_SLOTS) {
+        r.take(SHARED_SLOTS.len())?;
+        Some(read_dep_slots(&mut r, limits)?)
+    } else {
+        if r.size()? != records.len() {
+            return None;
+        }
+        None
+    };
+    let mut budget = limits.max_bytes;
     let mut dep_slots = Vec::with_capacity(records.len());
     for rec in &records {
-        let slots = read_dep_slots(&mut r, limits)?;
+        let slots = match &dict {
+            Some(dict) => read_shared_slots(&mut r, dict, rec.dep_positions.len(), &mut budget)?,
+            None => read_dep_slots(&mut r, limits)?,
+        };
         if !positions_match(rec, &slots) {
             return None;
         }
@@ -1520,9 +1580,27 @@ fn positions_match(record: &DeclRecord, slots: &[DepSlot]) -> bool {
     record.dep_positions.iter().copied().eq(slots.iter().map(|s| s.old_abs))
 }
 
+fn read_shared_slots(
+    r: &mut Reader<'_>, dict: &[DepSlot], count: usize, budget: &mut usize,
+) -> Option<Vec<DepSlot>> {
+    let indices = r.take(count.checked_mul(4)?)?;
+    let mut slots = Vec::with_capacity(count.min(1024));
+    for bytes in indices.chunks_exact(4) {
+        let slot = dict.get(u32::from_le_bytes(bytes.try_into().ok()?) as usize)?;
+        // Charge expanded bytes before cloning. Otherwise a small block
+        // can reference a single very large string millions of times.
+        *budget = budget.checked_sub(MIN_SLOT_BYTES)?;
+        if let Some(key) = slot.global_key.as_ref().or(slot.owner_hint.as_ref()) {
+            *budget = budget.checked_sub(8 + key.len())?;
+        }
+        slots.push(slot.clone());
+    }
+    Some(slots)
+}
+
 fn read_dep_slots(r: &mut Reader<'_>, limits: ModuleImageLimits) -> Option<Vec<DepSlot>> {
     let n = r.size()?;
-    if n > limits.max_sequence || n > r.0.len() / 42 {
+    if n > limits.max_sequence || n > r.0.len() / MIN_SLOT_BYTES {
         return None;
     }
     let mut slots = Vec::with_capacity(n.min(1024));
@@ -1572,6 +1650,64 @@ fn read_warnings(mut r: Reader<'_>, records: &mut [DeclRecord], limits: ModuleIm
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_slots_preserve_modes_positions_and_legacy_blocks() {
+        let limits = ModuleImageLimits::default();
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut rec = elab.elab_modules_on_demand(
+            &[("demo", "fn one() -> Nat { 1 }", LintProfile::Default)], &[0], None, true,
+        ).unwrap().records.pop().unwrap();
+        rec.dep_positions = vec![0, 1, 2];
+        let row = vec![
+            DepSlot { old_abs: 0, global_key: Some("m::g".into()), owner_hint: None, hash: [1; 32], observe_body: false },
+            DepSlot { old_abs: 1, global_key: None, owner_hint: Some("owner".into()), hash: [2; 32], observe_body: false },
+            DepSlot { old_abs: 2, global_key: None, owner_hint: None, hash: [3; 32], observe_body: true },
+        ];
+        let records = vec![rec; 4];
+        let mut rows = vec![row; 4];
+        rows[1][0].observe_body = true;
+        rows[2][0].hash = [4; 32];
+        rows[3][1].owner_hint = Some("other".into());
+        let encode = |n| {
+            let mut bytes = Vec::new();
+            encode_record_block(&mut bytes, &records[..n], &rows[..n], limits).unwrap();
+            bytes
+        };
+        let single = encode(1);
+        let mut r = Reader(&single);
+        r.bytes().unwrap();
+        assert_eq!(r.size(), Some(1));
+        assert_eq!(decode_record_block(&single, limits).unwrap().1, rows[..1]);
+
+        let bytes = encode(4);
+        assert_eq!(bytes, encode(4));
+        assert_eq!(decode_record_block(&bytes, limits).unwrap().1, rows);
+        let mut r = Reader(&bytes);
+        r.bytes().unwrap();
+        assert_eq!(r.take(8), Some(SHARED_SLOTS.as_slice()));
+        let dict = read_dep_slots(&mut r, limits).unwrap();
+        assert_eq!(dict.len(), 6);
+        let first = bytes.len() - r.0.len();
+        // A valid index for the wrong position and an out-of-range index
+        // must both miss, even in a block with otherwise intact payloads.
+        for id in [1u32, 6] {
+            let mut bad = bytes.clone();
+            bad[first..first + 4].copy_from_slice(&id.to_le_bytes());
+            assert!(decode_record_block(&bad, limits).is_none());
+        }
+        assert!(decode_record_block(&bytes[..first + 3], limits).is_none());
+    }
+
+    #[test]
+    fn shared_slot_expansion_has_a_cumulative_byte_limit() {
+        let dict = [DepSlot { old_abs: 0, global_key: Some("x".repeat(4096)), owner_hint: None,
+            hash: [0; 32], observe_body: true }];
+        let mut budget = MIN_SLOT_BYTES + 8 + 4096;
+        let mut r = Reader(&[0; 8]);
+        assert_eq!(read_shared_slots(&mut r, &dict, 1, &mut budget).unwrap(), dict);
+        assert!(read_shared_slots(&mut r, &dict, 1, &mut budget).is_none());
+    }
 
     #[test]
     fn world_digest_matches_the_original_stream_across_extension_snapshot_and_rollback() {
