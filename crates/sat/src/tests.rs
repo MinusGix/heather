@@ -103,6 +103,16 @@ fn a_literal_outside_the_variables_is_refused() {
 }
 
 #[test]
+fn values_outside_cadicals_domain_are_refused() {
+    assert_eq!(solve(i32::MAX as u32, &[vec![i32::MIN]]), Err(SatError::BadLiteral(i32::MIN)));
+
+    let too_many = i32::MAX as u32 + 1;
+    let (v, cs) = parse_dimacs("p cnf 2147483648 1\n-2147483648 0\n").expect("the DIMACS syntax parses");
+    assert_eq!((v, &cs), (too_many, &vec![vec![i32::MIN]]));
+    assert_eq!(solve(v, &cs), Err(SatError::TooManyVariables(too_many)));
+}
+
+#[test]
 fn dimacs_round_trips() {
     let (v, cs) = parse_dimacs("c pigeons\np cnf 2 3\n1 2 0\n-1 0 -2\n0\n").expect("parses");
     assert_eq!((v, cs), (2, vec![vec![1, 2], vec![-1], vec![-2]]));
