@@ -787,7 +787,7 @@ impl Reads<'_, '_> {
 /// name here that means something else is only run as written.
 pub(crate) fn run_prims(elaborator: &Elaborator) -> heather_run::Prims {
     use heather_run::Prim;
-    let named = [("Nat::add", Prim::Add), ("Nat::sub", Prim::Sub), ("Nat::mul", Prim::Mul), ("Nat::half", Prim::Half), ("Nat::twice", Prim::Twice), ("Nat::low_bit", Prim::LowBit),
+    let named = [("Nat::add", Prim::Add), ("Nat::sub", Prim::Sub), ("Nat::mul", Prim::Mul), ("Nat::max", Prim::Max), ("Nat::half", Prim::Half), ("Nat::twice", Prim::Twice), ("Nat::low_bit", Prim::LowBit),
         ("Nat::div", Prim::Div), ("Nat::mod", Prim::Mod), ("Nat::same", Prim::Equal), ("Nat::leb", Prim::LessOrEqual), ("BitVec::odd_bit", Prim::Odd), ("Int::subNatNat", Prim::SubNatNat)];
     named.iter().filter_map(|(name, prim)| {
         Some((
@@ -865,6 +865,10 @@ fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str
         if profile { machine.profile_start(); }
         let read = || {
             let mut cell = machine.global(at);
+            // The current tail is the only external handle this read needs.
+            // Release the global root now so collection can reclaim consumed
+            // prefixes, including the fields and children exposed by ctor.
+            machine.forget(at);
             let mut numbers = Vec::new();
             loop {
                 let (index, fields, children) = machine.ctor(&cell)?;
@@ -874,14 +878,15 @@ fn run_numbers(session: Option<&RunSession>, elaborator: &Elaborator, name: &str
                         if numbers.len() >= cap { return Ok((numbers, true)); }
                         numbers.push(machine.nat(head)?);
                         cell = tail.clone();
+                        if numbers.len() % 1024 == 0 {
+                            machine.maybe_compact_roots(std::slice::from_mut(&mut cell));
+                        }
                     }
                     _ => return Err(heather_run::Stuck("not a list of numbers".into())),
                 }
             }
         };
         let out: Result<_, heather_run::Stuck> = read();
-        // The answer is read out: nothing reads the list again.
-        machine.forget(at);
         let out = out.map_err(|heather_run::Stuck(why)| (why, machine.last_entered()));
         (out, machine.steps(), profile.then(|| machine.profile_take()))
     };

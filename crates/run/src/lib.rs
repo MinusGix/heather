@@ -349,6 +349,8 @@ pub struct Machine {
     prims: Prims,
     csimp: FastMap<usize, usize>,
     code_arena: RefCell<Vec<Code>>,
+    // Free locals of each erased instruction. A set bit may overestimate.
+    free: RefCell<Vec<u64>>,
     code_args: RefCell<Vec<CodeId>>,
     code_big_nats: RefCell<Vec<u128>>,
     links: RefCell<Vec<LinkEntry>>,
@@ -434,6 +436,7 @@ impl Session {
                     prims,
                     csimp,
                     code_arena: RefCell::new(code_arena),
+                    free: RefCell::new(vec![2, 1, 3]), // Var(1), Var(0), their application
                     code_args: RefCell::default(),
                     code_big_nats: RefCell::default(),
                     links: RefCell::default(),
@@ -845,8 +848,31 @@ impl Machine {
 
     // ---- arenas -----------------------------------------------------------
 
-    #[inline(always)]
+    /// Record the free variables once, bottom up, after erasure. Bit 63
+    /// represents every index >= 63. Sign extension keeps that unknown
+    /// tail set even under an arbitrary number of nested binders.
     fn alloc_code(&self, code: Code) -> CodeId {
+        let mut free = self.free.borrow_mut();
+        let fv = |c: CodeId| free[c.0 as usize];
+        let under = |c, n: u32| ((fv(c) as i64) >> n) as u64;
+        let mask = match code {
+            Code::Var(i) => 1u64 << i.min(63),
+            Code::Unit | Code::Stuck(_) | Code::Global0(..) | Code::Nat(_) | Code::BigNat(_) => 0,
+            Code::Lam(c) => under(c, 1),
+            Code::Succ(c) | Code::Fst(c) | Code::Snd(c) | Code::Inl(c) | Code::Inr(c)
+            | Code::Global1(_, c, _) | Code::Opened(_, c) | Code::Prim1 { a0: c, .. } => fv(c),
+            Code::App(a, b) | Code::Pair(a, b) | Code::Sup(a, b) | Code::Global2(_, a, b, _)
+            | Code::Prim2 { a0: a, a1: b, .. } => fv(a) | fv(b),
+            Code::GlobalN { args_start, args_len, .. } => {
+                let start = args_start as usize;
+                self.code_args.borrow()[start..start + args_len as usize].iter().fold(0, |m, &arg| m | fv(arg))
+            }
+            Code::Let { bound, body } => fv(bound) | under(body, 1),
+            Code::Case { left, right, scrut } => fv(scrut) | under(left, 1) | under(right, 1),
+            Code::ElimNat { base, step, scrut, .. } => fv(scrut) | fv(base) | under(step, 2),
+            Code::Elim { step, scrut, .. } => fv(scrut) | under(step, 3),
+        };
+        free.push(mask);
         let mut arena = self.code_arena.borrow_mut();
         let id = arena.len() as u32;
         arena.push(code);
@@ -1292,9 +1318,17 @@ impl Machine {
             return Ok((base, env));
         }
         let prev = n - 1;
-        let rec = self.alloc_nat_rec(node, env, prev);
+        let rec = if self.uses_ih(step) { self.alloc_nat_rec(node, env, prev) } else { UNIT_NODE };
         let next_env = self.push_env2(env, self.done_nat(prev), rec);
         Ok((step, next_env))
+    }
+
+    /// Plain pattern matches have no recursive use. Keep their de Bruijn
+    /// layout with the existing unit node, without capturing a recursive
+    /// environment for every projection.
+    #[inline]
+    fn uses_ih(&self, step: CodeId) -> bool {
+        self.free.borrow()[step.0 as usize] & 1 != 0
     }
 
     /// The step of a tree's eliminator at `scrut`, and the environment it
@@ -1302,6 +1336,9 @@ impl Machine {
     #[inline]
     fn elim_tree(&self, tree: Tree, step: CodeId, env: Env, scrut: Val) -> Res<(CodeId, Env)> {
         let Val::Sup(label, children) = scrut else { return met("a tree", scrut) };
+        if !self.uses_ih(step) {
+            return Ok((step, self.push_env3(env, label, children, UNIT_NODE)));
+        }
         let ih_idx = {
             let mut ih = self.ih_arena.borrow_mut();
             let idx = ih.len() as u32;
@@ -1675,7 +1712,7 @@ impl Machine {
                                 step = Step::Eval(nat_base, env);
                             } else {
                                 let prev = n - 1;
-                                let rec = self.alloc_nat_rec(node, env, prev);
+                                let rec = if self.uses_ih(nat_step) { self.alloc_nat_rec(node, env, prev) } else { UNIT_NODE };
                                 let next_env = self.push_env2(env, self.done_nat(prev), rec);
                                 step = Step::Eval(nat_step, next_env);
                             }
@@ -2019,6 +2056,30 @@ mod tests {
             cod: rty(Type::Nat),
             arg: rt(arg),
         }
+    }
+
+    #[test]
+    fn projection_skips_recursion_but_nested_uses_keep_it() {
+        with_machine(&GlobalCtx::new(vec![]), &Prims::new(), &Csimp::new(), 100, |m| {
+            let tree = Val::Sup(UNIT_NODE, UNIT_NODE);
+            let label = m.alloc_code(Code::Var(2));
+            m.elim_tree(Tree::Tuple, label, Env(0), tree).unwrap();
+            assert!(m.ih_arena.borrow().is_empty());
+
+            // The recursive result occurs under a case arm, a lambda and
+            // the three binders of a nested tree step.
+            let var = m.alloc_code(Code::Var(5));
+            let unit = m.alloc_code(Code::Unit);
+            let inner = m.alloc_code(Code::Elim { tree: Tree::Tuple, step: var, scrut: unit, owner: 0 });
+            let arm = m.alloc_code(Code::Lam(inner));
+            let outer = m.alloc_code(Code::Case { left: arm, right: unit, scrut: unit });
+            m.elim_tree(Tree::Tuple, outer, Env(0), tree).unwrap();
+            assert_eq!(m.ih_arena.borrow().len(), 1);
+
+            let mut deep = m.alloc_code(Code::Var(90));
+            for _ in 0..90 { deep = m.alloc_code(Code::Lam(deep)); }
+            assert!(m.uses_ih(deep));
+        }).unwrap();
     }
 
     #[test]
