@@ -452,6 +452,25 @@ lowering after changing the source or probe. The replay accepts
 `--accept-stale-images` for exploratory work across builds. The ordinary
 cold linked sample always requires exact imports and reruns the lowering.
 
+### Isolating the native optimizer's demand pass
+
+Each move in this fixture depends on the previous one. Only the last result
+is requested, so the demand travels back one move per pass. The reference
+walk and incremental search must return the same ordered list of views.
+
+```sh
+for expr in 'ordered_agreement(96)' 'reference_count(96)' 'search_count(96)'
+do
+  HEATHER_READ_TRACE=1 target/debug/heather eval --no-daemon \
+    --cache-dir target/cli-check-images perf/bench/fixtures/native_demands.hthr "$expr"
+done
+```
+
+Expect `True`, `97` and `97`. Compare the evaluator's `run` step counts
+for the two count queries. The agreement query runs both algorithms.
+Changing the chain length exposes scaling independently of placement,
+assembly emission and certificate generation.
+
 ### Compiling several entries of one module
 
 Use `--asm-dir` with an existing directory to share import loading. The
@@ -463,7 +482,7 @@ The request timing covers the batch and names its first function.
 out=$(mktemp -d)
 target/debug/heather native owned examples/owned-native/stack_arguments.hthr \
   narrow_eight narrow_nine wide_nine wide_nineteen narrow_twenty_three \
-  --asm-dir "$out" --cache-dir target/cli-check-images --limits dev
+  --asm-dir "$out" --cache-dir target/cli-check-images
 ```
 
 ## What the report shows besides totals
