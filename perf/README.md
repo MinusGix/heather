@@ -471,6 +471,25 @@ for the two count queries. The agreement query runs both algorithms.
 Changing the chain length exposes scaling independently of placement,
 assembly emission and certificate generation.
 
+### Isolating the native planner's suffix reads
+
+Each call reads the same id, and the final exit reads it once more.
+This keeps the trie depth fixed and exposes repeated suffix walks.
+The probe forces the count and the call-crossing test for every row.
+
+```sh
+for n in 64 128 256 512
+do
+  HEATHER_READ_TRACE=1 target/debug/heather eval --no-daemon \
+    --cache-dir target/cli-check-images perf/bench/fixtures/native_plan_suffixes.hthr "suffix_count($n)"
+done
+```
+
+Expect `2209`, `8513`, `33409` and `132353`. The answer sums the live
+counts from 1 through `n + 1` and adds `n` crossings. Doubling the chain
+should roughly double the evaluator's `run` step count. Projecting both
+fields of an unshared recursive result can make the work quadratic.
+
 ### Compiling several entries of one module
 
 Use `--asm-dir` with an existing directory to share import loading. The

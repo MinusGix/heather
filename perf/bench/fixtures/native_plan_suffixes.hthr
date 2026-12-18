@@ -1,0 +1,28 @@
+// Isolate the planner's backwards liveness pass. All calls read the
+// same id so the trie depth stays fixed as the chain grows.
+import bytes_level;
+import bytes_level_plan;
+import function_ir_lower_structured;
+import list;
+import nat;
+import nat_map;
+import pair;
+import bool;
+
+fn call_chain(n: Nat) → Body {
+    match n { Zero => Exit(0), Succ(i) => Seq(Call(0, [word_id(0)], []), call_chain(i)) }
+}
+
+// Force the live count and the crossing test in every suffix.
+fn row_count(row: SeqReads) → Nat {
+    reads_count(row.live, 0) + match reads_has(row.calls, 0) { True => 1, False => 0 }
+}
+
+fn remaining_count(rows: List<SeqReads>) → Nat {
+    match rows { Nil => 0, Cons(row, more) => row_count(row) + remaining_count(more) }
+}
+
+fn suffix_count(n: Nat) → Nat {
+    let end = SeqReads(reads_from([]), reads_from([]), reads_from([]));
+    shared(seq_reads(call_chain(n), end), λ rows => row_count(rows.fst) + remaining_count(rows.snd))
+}
