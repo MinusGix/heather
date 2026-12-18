@@ -756,19 +756,56 @@ pub fn replay_exact_scc(
     bundle: &LoadedSccBundle,
     psi_index: &mut PsiHashIndex,
 ) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
-    let mut warnings = elab.replay_scc_records(
+    let old_base = bundle.records.first().map_or(0, |r| r.base_psi_len);
+    let new_base = elab.psi().bindings.len();
+    let mut record = None;
+    let mut next = 0;
+    let mut anchor = (0, 0);
+    let replay = elab.replay_scc_records(
         &bundle.scopes,
         &bundle.records,
         &bundle.reexport_aliases,
         |rec_idx, old_abs, live_elab| {
             let _validate = stats::guard(Timer::DeclValidate);
             psi_index.sync(live_elab);
-            let slot = bundle.dep_slots[rec_idx]
-                .iter()
-                .find(|s| s.old_abs == old_abs)?;
-            psi_index.find_counterpart(slot)
+            // The decoder checks that slots follow dep_positions exactly.
+            if record != Some(rec_idx) {
+                record = Some(rec_idx);
+                next = 0;
+                anchor = (0, 0);
+            }
+            let slot = bundle.dep_slots.get(rec_idx)?.get(next)?;
+            next += 1;
+            if slot.old_abs != old_abs {
+                return None;
+            }
+            if slot.global_key.is_some() {
+                let pos = psi_index.find_counterpart(slot)?;
+                anchor = (old_abs, pos);
+                return Some(pos);
+            }
+            // Identical anonymous bindings can occur repeatedly in an
+            // opened proof. An unrelated support edit may have shifted
+            // both this SCC and its imports. Try the preceding named
+            // dependency's displacement, then the SCC's. These are only
+            // hints: find_at still verifies anonymity and the full identity.
+            let shifted = old_abs.checked_add(new_base)?.checked_sub(old_base);
+            if old_abs < old_base {
+                let preferred = old_abs.checked_sub(anchor.0)?.checked_add(anchor.1)?;
+                let found = psi_index.find_at(slot, preferred)?;
+                if found == preferred {
+                    return Some(found);
+                }
+            }
+            psi_index.find_at(slot, shifted.unwrap_or(old_abs))
         },
-    )?;
+    );
+    let mut warnings = replay.inspect_err(|_| {
+        // replay_scc_records rolls back the elaborator on failure. Discard
+        // hashes of tentative records before fresh elaboration can refill
+        // those positions.
+        psi_index.sync(elab);
+    })?;
     for (module, imports) in warnings.iter_mut().zip(&bundle.import_warnings) {
         module.extend_from_slice(imports);
     }
@@ -1677,9 +1714,26 @@ theorem zero_base(): check_base<MNat>(MZero) = 1 { refl }
             .expect("save bundle");
 
         // 2. Warm exact hit: replay the entire SCC with zero parsing/elaboration.
-        let loaded = cache
+        let mut loaded = cache
             .load_exact(exact_key, ImageFreshness::Exact)
             .expect("exact hit");
+        // A rejected late dependency must also roll back the hash index.
+        // Retry with a longer, unrelated prefix and check a downstream use.
+        let mut moved = Elaborator::with_prelude().unwrap();
+        moved.elab_module_source("extra", "fn extra() -> Nat { 42 }").unwrap();
+        let base = moved.psi().bindings.len();
+        let mut index = PsiHashIndex::new();
+        let last = loaded.dep_slots.iter().rposition(|deps| !deps.is_empty()).unwrap();
+        let deps = std::mem::take(&mut loaded.dep_slots[last]);
+        assert!(replay_exact_scc(&mut moved, &loaded, &mut index).is_err());
+        assert_eq!(moved.psi().bindings.len(), base);
+        assert_eq!(index.slots.len(), base);
+        loaded.dep_slots[last] = deps;
+        replay_exact_scc(&mut moved, &loaded, &mut index).expect("relocated replay");
+        moved.elab_module_source("client",
+            "import m_nat;\nimport m_list;\ntheorem ok(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+        ).expect("client over relocated SCC");
+
         let mut elab2 = Elaborator::with_prelude().expect("prelude");
         let mut psi2 = PsiHashIndex::new();
         let warns2 = replay_exact_scc(&mut elab2, &loaded, &mut psi2).expect("exact replay");
