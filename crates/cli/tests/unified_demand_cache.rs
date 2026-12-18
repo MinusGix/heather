@@ -220,6 +220,48 @@ fn cyclic_replay_restores_an_inline_record_before_field_projection() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// `issues/instance-demand-misses-generated-instance.md`: the instances a
+// `generate` writes have no row in the instance index, so a first decision
+// that misses its instance has to demand the import's `generate` items.
+#[test]
+fn first_use_of_an_imported_generated_instance_is_demanded() {
+    let root = scratch_dir("generated-instance");
+    let cache = root.join("cache");
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
+    std::fs::write(root.join("leaf.hthr"),
+        "import bool;\n\
+         import derive;\n\
+         inductive Vendor { Intel, Amd }\n\
+         generate decidable_eq(Vendor);\n").unwrap();
+    // The comparison is the client's first and only use of the instance.
+    std::fs::write(root.join("client.hthr"),
+        "import bool;\n\
+         import leaf;\n\
+         fn same(a: Vendor, b: Vendor) → Bool { a == b }\n\
+         theorem same_intel(): same(Intel, Intel) = True { refl }\n\
+         theorem differ(): same(Intel, Amd) = False { refl }\n").unwrap();
+
+    let check = |file| run_check(&root, &cache, &["-L", lib, "-L", "."], file);
+    let leaf = check("leaf.hthr");
+    assert!(leaf.status.success(), "{leaf:?}");
+    let cold = check("client.hthr");
+    assert!(cold.status.success(), "{cold:?}");
+    let warm = check("client.hthr");
+    assert!(warm.status.success(), "{warm:?}");
+
+    // The demand does not make the comparison decidable at a type without one.
+    std::fs::write(root.join("client.hthr"),
+        "import bool;\n\
+         import leaf;\n\
+         inductive Plain { One, Two }\n\
+         fn same(a: Plain, b: Plain) → Bool { a == b }\n").unwrap();
+    let refused = check("client.hthr");
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("it has no `Decide` instance"),
+        "{refused:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");

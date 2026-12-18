@@ -978,6 +978,12 @@ impl Resolution<'_> {
                 asked = Some(leaf);
             }
         };
+        // No `instance` item answers the goal. A `generate` item in scope may
+        // declare the instance, which the index cannot tell from its syntax:
+        // those are run if this declaration fails, as after a name miss.
+        let demand_generators_for_goal = || {
+            self.demand_with_ambient(|d, active, tac| d.check_instance_generators(active, tac));
+        };
         // Candidates in a *stated* order — sorted by canonical name, never
         // declaration order and never `HashMap` order (design §3.1) — with
         // the instances keyed at the goal carrier's own head first, when the
@@ -991,6 +997,7 @@ impl Resolution<'_> {
                 return Some(t);
             }
             demand_instances_for_goal();
+            demand_generators_for_goal();
             tr.push(line(
                 depth,
                 "no-instance",
@@ -1119,6 +1126,7 @@ impl Resolution<'_> {
             return Some(t);
         }
         demand_instances_for_goal();
+        demand_generators_for_goal();
         None
     }
 

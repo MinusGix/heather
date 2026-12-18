@@ -474,6 +474,38 @@ impl DemandContext {
         }
     }
 
+    /// Record the `Item::Generate` hooks in scope after an instance search
+    /// that no `instance` item answered. A generator may declare the instance
+    /// (`generate decidable_eq(T);`), and its syntax does not say which, so the
+    /// index keys none to it. Buffered as a name miss's are
+    /// ([`Self::check_generators`]): they run only if the item then fails
+    /// (issues/instance-demand-misses-generated-instance.md).
+    pub(crate) fn check_instance_generators(&self, active_module: &str, include_tactics: bool) -> bool {
+        if self.is_paused() {
+            return false;
+        }
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        let mut gens = self.pending_generators.borrow_mut();
+        let mut added = false;
+        for (m, module) in self.index.modules.iter().enumerate() {
+            if module.generators.is_empty() || !(m == in_mod || self.index.closure_contains(in_mod, m, include_tactics)) {
+                continue;
+            }
+            for &id in &module.generators {
+                if self.status(id) == ItemStatus::Unvisited && !gens.contains(&id) {
+                    gens.push(id);
+                    added = true;
+                }
+            }
+        }
+        added
+    }
+
     fn lookup_in_index(
         &self,
         in_mod: usize,
@@ -847,6 +879,20 @@ generate make_extra();
                 assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 2 }]);
             }
             other => panic!("expected generator demand on item failure, got {other:?}"),
+        }
+
+        // An instance search that found no `instance` item buffers them too:
+        // `generate decidable_eq(T);` declares one the index cannot key.
+        assert!(!ctx.check_instances("m", "DecEq", Some("T"), false));
+        assert!(ctx.check_instance_generators("m", false));
+        assert!(!ctx.has_pending());
+        assert!(ctx.take_pending_after(false).is_none());
+        assert!(ctx.check_instance_generators("m", false));
+        match ctx.take_pending_after(true) {
+            Some(DemandNeed::Items(ids)) => {
+                assert_eq!(ids, vec![ItemId { module_idx: 0, item_idx: 2 }]);
+            }
+            other => panic!("expected generator demand after an instance miss, got {other:?}"),
         }
 
         // Targeted demands take precedence over buffered generators.
