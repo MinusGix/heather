@@ -1,0 +1,64 @@
+// Delimiters can change a row's header but never the number of rows.
+// This keeps the routine and placement walks at the same index.
+import bytes_level;
+import bytes_level_emission;
+import bytes_level_plan;
+import function_ir_lower;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+priv theorem count_before(row: RoutinePlan, more: List<RoutinePlan>):
+    row.before(more).len() = more.len() + 1 {
+    match more {
+        Nil => refl,
+        Cons(_, _) => match row.body { Nil => refl, Cons(_, _) => refl },
+    }
+}
+
+priv theorem count_from(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: List<List<Nat>>):
+    (k: Nat) → plan_from(rs, bound, most, policy, guards, k).parts().All(λ rows => rows.len() = rs.len()) {
+    match rs {
+        Nil => λ _ => refl,
+        Cons(r, rest) => λ k => match found: r.plan_policy(bound, most, policy, guarded := guards_at(guards, k)) {
+            None => trivial,
+            Some(row) => {
+                let held = count_from(rest, bound, most, policy, guards, k + 1);
+                match tail: plan_from(rest, bound, most, policy, guards, k + 1) {
+                    PlanFailed(_) => trivial,
+                    PlansFound(more) => {
+                        let result = plan_from(rest, bound, most, policy, guards, k + 1);
+                        let eq: (more.len() = rest.len()) = result.parts().all_some(λ rows => rows.len() = rest.len(),
+                            more, cong_fn(Planning::parts, tail), held);
+                        trans(count_before(row, more), cong(eq))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem Program::plan_count(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts)):
+    parts.len() = p.routines.len() {
+    let guards = program_guards(p.routines);
+    let most = match any_guard(guards) { True => 5, False => 6 };
+    let counts = count_from(p.routines, p.routines.len(), most, MCorePolicy::zen3(), guards, 0);
+    p.plan_parts().all_some(λ rows => rows.len() = p.routines.len(), parts, planned, counts)
+}
+
+theorem next_parts(parts: List<RoutinePlan>, k: Nat, row: RoutinePlan, more: List<RoutinePlan>, at: parts.drop(k) = Cons(row, more)):
+    parts.drop(k + 1) = more {
+    trans(parts.drop_succ(k), trans(cong_fn(λ (xs: List<RoutinePlan>) => xs.drop(1), at), more.drop_zero()))
+}
+
+theorem row_at(parts: List<RoutinePlan>, k: Nat, rs: List<Routine>, r: Routine, h: parts.len() = (Cons(r, rs)).len() + k):
+    Exists<RoutinePlan>(λ row => parts.drop(k) = Cons(row, parts.drop(k + 1))) {
+    let remaining: (parts.drop(k).len() = rs.len() + 1) =
+        trans(parts.len_drop(k), trans(cong_fn(λ (n: Nat) => n - k, h), (Cons(r, rs)).len().add_sub_cancel(k)));
+    match at: parts.drop(k) {
+        Nil => absurd(trans(sym(cong_fn(λ (xs: List<RoutinePlan>) => xs.len(), at)), remaining)),
+        Cons(row, more) => Exists(row, List::cong_cons(row, sym(next_parts(parts, k, row, more, at)))),
+    }
+}

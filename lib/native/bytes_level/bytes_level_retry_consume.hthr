@@ -1,0 +1,268 @@
+// A body ends at the next planned row. With incoming stack arguments
+// it may instead leave a run of result reloads immediately before it.
+// Closing, fill substitution and entry processing preserve this fact.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_emission;
+import bytes_level_fill;
+import bytes_level_frame;
+import bytes_level_incoming_body;
+import bytes_level_incoming_entry;
+import bytes_level_plan;
+import bytes_level_plan_boundary;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_count;
+import bytes_level_retry_decode;
+import bytes_level_retry_fill;
+import bytes_level_retry_local;
+import bytes_level_retry_rows;
+import bytes_level_retry_header;
+import bytes_level_retry_request;
+import bytes_level_scan;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import function_ir_lower_structured;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+fn Consumed(ids: SeedPlan, ps, qs, xs, ys: List<Place>) → Type {
+    match ids.incoming {
+        Nil => (xs = ps) ∧ (ys = qs),
+        Cons(_, _) => (result_slots(xs) = result_slots(ys)) ∧ (after_result_slots(xs) = ps) ∧ (after_result_slots(ys) = qs),
+    }
+}
+
+priv theorem result_boundary(ps: List<Place>): StopsMoves(ps) → (result_slots(ps) = []) ∧ (after_result_slots(ps) = ps) {
+    match ps {
+        Nil => λ _ => ⟨refl, refl⟩,
+        Cons(p, _) => match p { Slot(_, _, _) => λ bad => false_elim(bad), _ => λ _ => ⟨refl, refl⟩ },
+    }
+}
+
+theorem consume_all(ids: SeedPlan, ps, qs: List<Place>, a: StopsMoves(ps), b: StopsMoves(qs)):
+    Consumed(ids, ps, qs, ps, qs) {
+    match ids.incoming {
+        Nil => ⟨refl, refl⟩,
+        Cons(_, _) => {
+            let left = result_boundary(ps, a);
+            let right = result_boundary(qs, b);
+            ⟨trans(left.left, sym(right.left)), ⟨left.right, right.right⟩⟩
+        },
+    }
+}
+
+theorem consume_reloads(i: Nat, incoming: List<Nat>, keep: Nat → Bool, slots, ps, qs: List<Place>,
+    a: StopsMoves(ps), b: StopsMoves(qs)):
+    result_slots(slots) = slots → Consumed(SeedPlan(Cons(i, incoming), keep), ps, qs, slots ++ ps, slots ++ qs) {
+    match slots {
+        Nil => λ _ => consume_all(SeedPlan(Cons(i, incoming), keep), ps, qs, a, b),
+        Cons(p, rest) => match p {
+            Slot(k, r, load) => λ eq => {
+                let hd = Slot(k, r, load);
+                let tail = List::cons_inj(hd, hd, result_slots(rest), rest, eq).right;
+                let ⟨same, near, retry⟩ = consume_reloads(i, incoming, keep, rest, ps, qs, a, b, tail);
+                ⟨List::cong_cons(hd, same), ⟨near, retry⟩⟩
+            },
+            _ => λ bad => absurd(bad),
+        },
+    }
+}
+
+section(ps, qs: List<Place>, next: Emitted → List<Place> → Type, ready: Emitted → Type,
+    close: (done: Emitted) → ready(done) → done.placement = ps → next(done, qs),
+    r: Routine, asked, saves, spare: Nat) {
+
+priv theorem consumed_close(out: Emitted, ys: List<Place>):
+    r.after_closing(λ done _ => ready(done), asked, saves, spare, out, ys) →
+    out.placement = ps → ys = qs → r.after_closing(next, asked, saves, spare, out, ys) {
+    let finish = λ (result: Option<Lowered>) => match result as λ _ => Option<Emitted> {
+        None => None,
+        Some(m) => match m.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(m.code, body_kept(saves)) {
+            False => None,
+            True => Some(Emitted(At(function_closed(out.prog, m.code, r.slots(asked), saves), 0, Ret), File::empty(), out.placement, out.names)),
+        },
+    };
+    let goal = λ (result: Option<Emitted>) =>
+        (match result as λ _ => Type { None => True, Some(done) => ready(done) }) →
+        out.placement = ps → ys = qs → (match result as λ _ => Type { None => True, Some(done) => next(done, ys) });
+    match out.file.move_answers(r.outs(spare), result_registers()) as λ moves => goal(finish(moves)) {
+        None => λ _ _ _ => trivial,
+        Some(m) => match m.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(m.code, body_kept(saves)) as λ ok => goal(match ok as λ _ => Option<Emitted> {
+            False => None,
+            True => Some(Emitted(At(function_closed(out.prog, m.code, r.slots(asked), saves), 0, Ret), File::empty(), out.placement, out.names)),
+        }) {
+            False => λ _ _ _ => trivial,
+            True => λ ok left right => {
+                let done = Emitted(At(function_closed(out.prog, m.code, r.slots(asked), saves), 0, Ret), File::empty(), out.placement, out.names);
+                rewrite(right, close(done, ok, left))
+            },
+        },
+    }
+}
+
+priv theorem consumed_fill(body: Body, file: File, prog: Prog, out: Emitted, ys: List<Place>):
+    after_fill(r.after_closing(λ done _ => ready(done), asked, saves, spare), body, spare, file, prog, out, ys) →
+    out.placement = ps → ys = qs →
+    after_fill(r.after_closing(next, asked, saves, spare), body, spare, file, prog, out, ys) {
+    let check = λ (pass: Emitted → List<Place> → Type) (found: Option<FillMatch(body, spare, file)>) =>
+        match found as λ _ => Type {
+            None => r.after_closing(pass, asked, saves, spare, out, ys),
+            Some(m) => r.after_closing(pass, asked, saves, spare, fill_out(prog, m.width, spare, out), ys),
+        };
+    match recognize_fill(body, spare, file) as λ found => check(λ done _ => ready(done), found) →
+        out.placement = ps → ys = qs → check(next, found) {
+        None => consumed_close(ps, qs, next, ready, close, r, asked, saves, spare, out, ys),
+        Some(m) => consumed_close(ps, qs, next, ready, close, r, asked, saves, spare, fill_out(prog, m.width, spare, out), ys),
+    }
+}
+
+theorem consumed_entry(body: Body, file: File, prog: Prog, n: Nat, ids: SeedPlan, out: FEmitted, ys: List<Place>):
+    Consumed(ids, ps, qs, out.emitted.placement, ys) →
+    entry_post(r.after_closing(λ done _ => ready(done), asked, saves, spare), body, spare, file, prog, saves, n, ids, out, ys) →
+    entry_post(r.after_closing(next, asked, saves, spare), body, spare, file, prog, saves, n, ids, out, ys) {
+    let fill = λ (seed: SeedPlan) => consumed_fill(ps, qs, next, ready, close, r, asked, saves, spare, body, file, seeded_prog(prog, n, saves, seed));
+    match ids {
+        SeedPlan(incoming, keep) => match incoming {
+            Nil => λ ends h => fill(SeedPlan([], keep), out.emitted, ys, h, ends.left, ends.right),
+            Cons(i, more) => λ ends h => ⟨ends.left, λ m found =>
+                fill(SeedPlan(Cons(i, more), keep), seed_output(SeedPlan(Cons(i, more), keep), out, m), after_result_slots(ys),
+                    h.right(m, found), ends.right.left, ends.right.right)⟩,
+        },
+    }
+}
+
+}
+
+theorem strengthen_frames(pick: Nat → Bool, a, b: Option<FEmitted>, before, after: FEmitted → List<Place> → Type,
+    step: (out: FEmitted) → (ys: List<Place>) → before(out, ys) → after(out, ys)):
+    FrameRetries(pick, before, a, b) → FrameRetries(pick, after, a, b) {
+    match a {
+        None => λ _ => trivial,
+        Some(out) => λ h => {
+            let ⟨ys, ok, done⟩ = h;
+            Exists(ys, ⟨ok, step(out, ys, done)⟩)
+        },
+    }
+}
+
+// State the local obligation on the planner's own body, with the
+// entry header removed and only this routine's labels visible.
+fn Routine::emits_row(self r: Routine, pick: Nat → Bool, bound: Nat, g: CallGuards, k: Nat, prog: Prog, names: Nat,
+    asked, saves: Nat, row: RoutinePlan, labels: List<Nat>, ps, qs: List<Place>, ready: Emitted → Type,
+    used: List<Nat>, file: File) → Type {
+    let slots = r.slots(asked);
+    let spare = ids_past(used);
+    let body = r.whole(spare);
+    let start = function_opened(prog, k, r.loads(), slots, saves);
+    let seeded = seeded_prog(start, slots, saves, r.seeds());
+    let frame = seeded_frame(slots, r.seeds());
+    let post = entry_post(r.after_closing(λ done _ => ready(done), asked, saves, spare), body, spare, file, start, saves, slots, r.seeds());
+    FrameRetries(pick, λ out tail => Consumed(r.seeds(), ps, qs, out.emitted.placement, tail) ∧ post(out, tail),
+        body.emit_by(g, saves, slots, [], bound, spare, seeded, file, frame, row.body ++ ps, names),
+        body.emit_by(g, saves, slots, labels, bound, spare, seeded.shorten(pick), file, frame, row.body ++ qs, names))
+}
+
+theorem Routine::frame_of_row(self r: Routine, pick: Nat → Bool, bound: Nat, g: CallGuards, k: Nat, prog: Prog, names: Nat,
+    row: RoutinePlan, labels: List<Nat>, xs, ys, ps, qs: List<Place>, ready: Emitted → Type, next: Emitted → List<Place> → Type,
+    used: List<Nat>, file: File, left: ReadsRow(xs, [], row.body ++ ps), right: ReadsRow(ys, labels, row.body ++ qs),
+    close: (done: Emitted) → ready(done) → done.placement = ps → next(done, qs),
+    emitted: r.emits_row(pick, bound, g, k, prog, names, r.asked(xs), placement_saves(xs), row, labels, ps, qs, ready, used, file)):
+    r.retry_frame_at(pick, bound, g, k, prog, names, xs, ys, next, used, file) {
+    let asked = r.asked(xs);
+    let saves = placement_saves(xs);
+    let slots = r.slots(asked);
+    let spare = ids_past(used);
+    let body = r.whole(spare);
+    let start = function_opened(prog, k, r.loads(), slots, saves);
+    let seeded = seeded_prog(start, slots, saves, r.seeds());
+    let frame = seeded_frame(slots, r.seeds());
+    let post = λ (cont: Emitted → List<Place> → Type) =>
+        entry_post(r.after_closing(cont, asked, saves, spare), body, spare, file, start, saves, slots, r.seeds());
+    let before = λ (out: FEmitted) (ys: List<Place>) =>
+        Consumed(r.seeds(), ps, qs, out.emitted.placement, ys) ∧ post(λ done _ => ready(done), out, ys);
+    let run = λ (p: Prog) (ns: List<Nat>) (places: List<Place>) =>
+        body.emit_by(g, saves, slots, ns, bound, spare, p, file, frame, places, names);
+    let h = strengthen_frames(pick, run(seeded, [], row.body ++ ps), run(seeded.shorten(pick), labels, row.body ++ qs),
+        before, post(next), λ out tail ok =>
+            consumed_entry(ps, qs, next, ready, close, r, asked, saves, spare, body, file, start, slots, r.seeds(), out, tail, ok.left, ok.right),
+        emitted);
+    let goal = λ (a: List<Nat>) (b: List<Nat>) (u: List<Place>) (v: List<Place>) =>
+        FrameRetries(pick, post(next), run(seeded, a, u), run(seeded.shorten(pick), b, v));
+    j(sym(left.left), λ a _ => goal(a, placement_short(ys), placement_body(xs), placement_body(ys)),
+        j(sym(right.left), λ b _ => goal([], b, placement_body(xs), placement_body(ys)),
+            j(sym(left.right), λ u _ => goal([], labels, u, placement_body(ys)),
+                j(sym(right.right), λ v _ => goal([], labels, row.body ++ ps, v), h))))
+}
+
+// Keep the invariant about reachable prefixes independent of the row
+// count and of the exact delimiters between adjacent routines.
+fn Counted(parts: List<RoutinePlan>, at: Nat → List<Routine> → Prog → Nat → Type,
+    k: Nat, rs: List<Routine>, prog: Prog, names: Nat) → Type {
+    (parts.len() = rs.len() + k) ∧ at(k, rs, prog, names)
+}
+
+fn RowEmissions(pick: Nat → Bool, bound: Nat, guards: Nat → CallGuards, parts: List<RoutinePlan>,
+    pairs: List<Pair<Nat, Nat>>, at: Nat → List<Routine> → Prog → Nat → Type) → Type {
+    (k: Nat) → (r: Routine) → (rest: List<Routine>) → (prog: Prog) → (names: Nat) →
+    at(k, Cons(r, rest), prog, names) → (row: RoutinePlan) → parts.drop(k) = Cons(row, parts.drop(k + 1)) →
+    (used: List<Nat>) → r.scope() = Some(used) → (file: File) →
+    input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers()) = Some(file) →
+    (shorts_head(row.body) = []) ∧
+    r.emits_row(pick, bound, guards(k), k, prog, names, r.asked(row.header), placement_saves(row.header),
+        row, shorts_of(pairs, k), placed_parts(parts.drop(k + 1), [], k + 1), following(row, parts.drop(k + 1), pairs, k),
+        λ done => at(k + 1, rest, done.prog, done.names), used, file)
+}
+
+theorem Program::local_of_rows(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
+    pick: Nat → Bool, pairs: List<Pair<Nat, Nat>>, at: Nat → List<Routine> → Prog → Nat → Type,
+    rows: RowEmissions(pick, p.routines.len(), p.retry_policy(p.guards()), parts, pairs, at)):
+    LocalEmissions(pick, p.routines.len(), p.retry_policy(p.guards()), parts, pairs, Counted(parts, at)) {
+    λ k r rest prog names here used scope file opened => {
+        let ⟨count, reached⟩ = here;
+        let ⟨row, found⟩ = row_at(parts, k, rest, r, count);
+        let more = parts.drop(k + 1);
+        let ⟨clean, ok⟩ = rows(k, r, rest, prog, names, reached, row, found, used, scope, file, opened);
+        let xs = placed_parts(parts.drop(k), [], k);
+        let ys = placed_parts(parts.drop(k), pairs, k);
+        let ps = placed_parts(more, [], k + 1);
+        let qs = following(row, more, pairs, k);
+        let read = p.decode_row(parts, planned, row, more, k, found, clean);
+        let headers = drop_headers(parts, k, p.header_rows(parts, planned));
+        let all = p.plan_parts().all_some(Boundaries, parts, planned, p.plan_boundaries(MCorePolicy::zen3()));
+        let request = trans(placed_request(r, parts.drop(k), [], k, headers, drop_boundaries(parts, k, all)),
+            cong_fn(λ (rs: List<RoutinePlan>) => r.request(FirstHeader(rs)), found));
+        let ready = λ (done: Emitted) => at(k + 1, rest, done.prog, done.names);
+        let next = row_after(AlignedRows(parts, pairs, Counted(parts, at)), k, rest);
+        let g = p.retry_policy(p.guards(), k);
+        let step = λ (req: Pair<Nat, Nat>) => r.emits_row(pick, p.routines.len(), g, k, prog, names,
+            req.fst, req.snd, row, shorts_of(pairs, k), ps, qs, ready, used, file);
+        let shorter: (parts.len() = rest.len() + (k + 1)) = trans(count, rest.len().add_succ_left(k));
+        r.frame_of_row(pick, p.routines.len(), g, k, prog, names, row, shorts_of(pairs, k), xs, ys, ps, qs, ready, next,
+            used, file, read([]).left, read(pairs).left,
+            λ _ done left => ⟨⟨shorter, done⟩, ⟨left, following_aligned(row, more, pairs, k)⟩⟩,
+            j(sym(request), λ req _ => step(req), ok))
+    }
+}
+
+theorem Program::retry_of_consumption(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    planned: p.plan_parts() = Some(parts), lowered: p.lower(placed_parts(parts, [], 0)) = Some(near),
+    at: Nat → List<Routine> → Prog → Nat → Type, start: at(0, p.routines, Start, p.floor()),
+    rows: RowEmissions(λ t => near.short_pick(p.routines.len(), p.floor(), t), p.routines.len(),
+        p.retry_policy(p.guards()), parts, short_pairs(near, p.routines.len(), p.floor()), at)):
+    p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) =
+        Some(near.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t))) {
+    let pick = λ (t: Nat) => near.short_pick(p.routines.len(), p.floor(), t);
+    let pairs = short_pairs(near, p.routines.len(), p.floor());
+    p.retry_of_local(parts, near, planned, lowered, Counted(parts, at), ⟨p.plan_count(parts, planned), start⟩,
+        p.local_of_rows(parts, planned, pick, pairs, at, rows))
+}
