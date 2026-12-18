@@ -25,6 +25,7 @@
 import bool;
 import nat;
 import list;
+import option;
 import pair;
 
 fn List::zipIdxFrom<A>(self xs: List<A>, i: Nat) → List<Pair<A, Nat>> {
@@ -40,3 +41,6 @@ fn List::zipIdx<A>(self xs: List<A>) → List<Pair<A, Nat>> { xs.zipIdxFrom(0) }
 // workaround: [[equality-test-at-deceq-type-variable]]
 /// Lean's `List.contains`: whether some element equals `a`.
 fn List::contains<A: DecEq>(self xs: List<A>, a: A) → Bool { xs.any_bit(λ b => A.eq_bit(a, b)) }
+
+/// Lean's `List.getD`: the element at position `i`, or `d` past the end.
+fn List::getD<A>(self xs: List<A>, i: Nat, d: A) → A { xs.nth(i).unwrap_or(d) }

@@ -156,7 +156,7 @@ def operatorRows : List String :=
   ++ number "shr" ((cross small counts).map fun ((n, v), k) =>
     (s!"({hw n v} >> {k}).toNat()", toString ((Bits.ofNat n v) >>> k).toNat))
   ++ number "append" ((cross small [(0, 0), (1, 1), (8, 0x5A), (64, 0xFFFFFFFFFFFFFFFF)]).map fun ((n, a), (m, b)) =>
-    (s!"{hw m b}.concat({hw n a}).toNat()", toString ((Bits.ofNat n a) ++ (Bits.ofNat m b)).toNat))
+    (s!"Bits::append({hw n a}, {hw m b}).toNat()", toString ((Bits.ofNat n a) ++ (Bits.ofNat m b)).toNat))
   ++ number "beq" (operands.map fun ((n, a), (_, b)) =>
     (s!"({hw n a} == {hw n b})", hbool ((Bits.ofNat n a) == (Bits.ofNat n b))))
   ++ number "bne" (operands.map fun ((n, a), (_, b)) =>

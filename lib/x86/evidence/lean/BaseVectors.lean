@@ -133,6 +133,8 @@ def coreRows : List String :=
       (s!"({hnats xs}: List<Nat>).zipIdx()", hlist (xs.zipIdx.map fun p => s!"Pair({p.1}, {p.2})")))
   ++ number "contains" ((cross [[], [5], [5, 6, 7]] [5, 7, 8]).map fun ((xs : List Nat), a) =>
       (s!"({hnats xs}: List<Nat>).contains({a})", hbool (xs.contains a)))
+  ++ number "getD" ((cross [[], [5], [5, 6, 7]] [0, 1, 2, 3]).map fun ((xs : List Nat), i) =>
+      (s!"({hnats xs}: List<Nat>).getD({i}, 9)", toString (xs.getD i 9)))
   ++ number "nat_div" ((cross [0, 1, 7, 64, 255] [0, 1, 2, 8, 300]).map fun ((a : Nat), (b : Nat)) =>
       (s!"({a}: Nat) / {b}", toString (a / b)))
   ++ number "nat_mod" ((cross [0, 1, 7, 64, 255] [0, 1, 2, 8, 300]).map fun ((a : Nat), (b : Nat)) =>

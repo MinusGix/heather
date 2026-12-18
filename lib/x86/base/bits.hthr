@@ -14,8 +14,8 @@
 // `x.bit(i)`, `x.zext(64)`, whichever way the source wrote the call.
 // `Bits.toNat` and `Bits.toInt` are the standard library's `BitVec::toNat`
 // and `BitVec::toInt`. The operators are Heather's `+ - * % & | ⊕ ~ << >>
-// == !=` on `BitVec`; `x ++ y` is `y.concat(x)`; `x / y` is
-// `Bits::udiv(x, y)`, below. lib/_tests/x86/x86_bits_tests.hthr holds each
+// == !=` on `BitVec`; `x ++ y` is `Bits::append(x, y)`, which the `x86`
+// package (and no other) writes `x ++ y`; `x / y` is `Bits::udiv(x, y)`. lib/_tests/x86/x86_bits_tests.hthr holds each
 // of them, and each function here, to what the Lean computes.
 
 import bool;
@@ -47,6 +47,12 @@ fn Bits::ofNat(n, v: Nat) → Bits(n) { BitVec::ofNat(v, n := n) }
 fn Bits::udiv({n: Nat}, x, y: Bits(n)) → Bits(n) {
     if y == Bits::ofNat(n, 0) { Bits::ofNat(n, 0) } else { x / y }
 }
+
+/// Lean's `x ++ y` at words: `x` above `y`. The standard library's `lo.concat(hi)` takes them
+/// the other way about.
+fn Bits::append({n, m: Nat}, x: Bits(n), y: Bits(m)) → Bits(n + m) { y.concat(x) }
+
+pkg designation ++ at BitVec(n) := Bits::append
 
 fn Bits::ofBool(n: Nat, b: Bool) → Bits(n) { Bits::ofNat(n, if b { 1 } else { 0 }) }
 
