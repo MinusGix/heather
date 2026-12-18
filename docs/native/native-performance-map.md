@@ -226,9 +226,55 @@ With an older cache the first edit still took 12.61 s in imports.
 Another warm edit took 7.10 s. Returning to the original exact source
 took **5.12 s** in imports with zero groups entering the declaration pass.
 Both sides of the paired run decoded 325 bundles and 21,687 records.
-The next experiment should count how many of those records a small
-export actually needs, comparing a resident prefix against lazy loading
-in a fresh process. Speeding up validation alone cannot remove that cost.
+
+### Keeping a checked native world resident
+
+The earlier 5.12 s repeat ran in a fresh process. In a separate test,
+even a long-lived daemon visited all 325 groups again. Cyclic snapshots
+were enabled only for exact freshness, so the cross-build experiment
+with `--accept-stale-images` retained zero native worlds. Exact freshness
+already supported resident snapshots.
+
+The [daemon loader](../../crates/cli/src/native.rs) now keeps a checked
+dependency prefix and a full snapshot in the bounded native cache under
+both policies. A strict request can only take a strict snapshot. The
+[source loader](../../crates/cli/src/loader.rs) resolves support roots,
+checks directory changes and compares file contents before reusing a
+graph. The resident key covers cache scope, source hashes, lint profiles,
+ordered edges and group boundaries. A hit restores the checked state
+under the current request's gate. A changed leaf can resume the dependency
+hashes and registration digest with the matching prefix. A failed leaf
+never enters the cache.
+
+For each dev binary, start a new daemon with a private socket, warm
+import images and verdicts, one worker of each kind, and the same
+cross-build policy. Export `cs_rd` four times, moving `native-answers`
+aside after **every** export. Append a trailing comment to the solver
+before the third request. Check that the daemon PID stays fixed, every
+trace says `no-answer` and all assembly matches. The first export and
+the edit checked certificates, while the repeats reused their verdicts.
+
+| Import time | `cc9d42495` | Two runs bracketing the baseline | Groups visited after change |
+|---|---:|---:|---:|
+| Start with warm disk | 5.14 s | 4.98–5.31 s | 325 |
+| Repeat | 5.60 s | 3.20–3.24 ms | 0 |
+| Edit solver comment | 6.52 s | 433–535 ms | 1 |
+| Repeat edited source | 5.89 s | 3.47–3.66 ms | 0 |
+
+Repeat requests took **0.77–1.31 s** including the voucher probe, queue
+and worker. Probe setup alone took 0.53–0.82 s. The new daemon retained
+one base and two full snapshots after the edit, with 698–703 MiB RSS
+at the final status sample. These are small samples under variable load.
+
+**Fresh processes still pay for the world.** On disk the [replay decoder](../../crates/elab/src/module_image.rs)
+validates but skips retaining incremental metadata, and the [cache](../../crates/cache/src/decl_cache.rs)
+reads shared slot indices directly. Native replay computes the requested
+full or opaque hashes and their transitive inputs on demand. A displaced
+binding falls back to a complete relocation index. The fresh-process
+control still decoded 21,687 records and caught a deliberately broken
+indirect generator helper. The timings show no clear startup win.
+The next disk experiment needs to reduce how many bindings are restored
+while preserving lookup failures, registration order and kernel checks.
 
 ### Direct shortening experiment
 
@@ -334,6 +380,10 @@ flowchart TD
     I3 --> I2["Reuse unchanged dependencies and bound disk growth"]
     I1 --> I4["Track generator reads across edits · implemented"]
     I4 --> I2
+    I2 --> I5["Restore a checked resident prefix · implemented"]
+    I2 --> I6["Decode replay metadata selectively and hash on demand · implemented"]
+    I6 --> I7["Reduce bindings restored on process startup"]
+    I5 --> I8["Measure signature probes and compiler setup"]
     C --> C1["Group costs by generated theorem family"]
     C1 --> C3["Check frame and call summaries once for every stack-room round"]
     C3 --> C2["Share one proved result per routine and stage"]

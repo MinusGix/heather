@@ -2431,6 +2431,7 @@ impl ResidentState {
                         {
                             semantic.trim_states(4, false);
                             let deps_snap = crate::native::NativeWorldSnapshot {
+                                cyclic: None,
                                 cache_scope: cache_scope.clone(),
                                 freshness: opts.images,
                                 modules: keys[..n - 1].to_vec(),

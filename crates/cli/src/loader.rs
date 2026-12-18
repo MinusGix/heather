@@ -181,6 +181,40 @@ pub fn load_providing_cached(
     Ok((w.out, hashes))
 }
 
+/// Resolve support roots in the client's context on every request. The
+/// same ordered roots can reuse the checker's validated graph, including
+/// the strict walk's decision to retry with cycles. A source comparison
+/// still runs for every file, even if its size and mtime are unchanged.
+pub fn load_resident_with_support(
+    root: &Path, search: &[PathBuf], extra: &[&str], resident: &mut ResidentScanCache,
+) -> Result<(Vec<Module>, Vec<[u8; 32]>, usize, Option<CyclicGraph>), LoadError> {
+    let from = root.canonicalize()
+        .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
+    let none = HashMap::new();
+    let mut resolver = walk_cached(&[], search, &none, None, false)?;
+    let mut paths = Vec::with_capacity(extra.len());
+    for module in extra {
+        let path = resolver.resolve(module, &from)
+            .map_err(|e| match e { Unresolved::Missing(e) | Unresolved::Refused(e) => e })?;
+        paths.push(path.canonicalize()
+            .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", path.display()), &path))?);
+    }
+    let roots: Vec<_> = paths.iter().map(PathBuf::as_path).chain([from.as_path()]).collect();
+    match load_check_graph_cached(&roots, search, resident)? {
+        CheckGraph::Acyclic(g) => {
+            // Each root follows all its dependencies, including when a
+            // later support root was already visited by an earlier one.
+            let base = g.graph.modules.iter().rposition(|m| paths.contains(&m.path))
+                .map_or(0, |i| i + 1);
+            Ok((g.graph.modules.clone(), g.src_hashes.clone(), base, None))
+        }
+        CheckGraph::Cyclic(g) => {
+            let hashes = g.graph.modules.iter().map(|m| resident.source_hash(m)).collect();
+            Ok((g.graph.modules.clone(), hashes, 0, Some((*g).clone())))
+        }
+    }
+}
+
 /// Load the modules named by `extra` (and their closures) FIRST, then `root`
 /// (and any remaining modules in its closure), returning `(modules, src_hashes,
 /// extra_prefix_len)`. Because `extra` is independent of `root`, every caller
@@ -434,6 +468,15 @@ pub fn load_cyclic_graph_with_overlays(
 pub struct ResidentScanCache {
     files: HashMap<PathBuf, CachedSource>,
     graphs: HashMap<(Vec<PathBuf>, Vec<PathBuf>), ResidentGraph>,
+}
+
+impl ResidentScanCache {
+    /// A different request may have changed this path since discovery.
+    /// Match the actual bytes, including for files supplied by the caller.
+    pub fn source_hash(&self, m: &Module) -> [u8; 32] {
+        self.files.get(&m.path).filter(|f| f.src == m.src)
+            .map_or_else(|| heather_cache::sha256::sha256(m.src.as_bytes()), |f| f.src_hash)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -1415,6 +1458,49 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resident_support_tracks_root_order_sibling_resolution_and_cycles() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-support-{}", std::process::id()));
+        let lib = dir.join("lib");
+        let src = dir.join("src");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let root = src.join("client.hthr");
+        let a = lib.join("a.hthr");
+        let b = lib.join("b.hthr");
+        std::fs::write(&root, "import a;\n").unwrap();
+        std::fs::write(&a, "import b;\n").unwrap();
+        std::fs::write(&b, "fn number() → Nat { 1 }\n").unwrap();
+        let mut cache = ResidentScanCache::default();
+        let mut load = |extra: &[&str]| {
+            let search = std::slice::from_ref(&lib);
+            let (modules, hashes, base, cyclic) = load_resident_with_support(&root, search, extra, &mut cache)
+                .map_err(|e| e.msg).unwrap();
+            let (expected, keys, prefix) = if let Some(graph) = &cyclic {
+                let (fresh, keys) = load_extra_then_cyclic(&root, search, extra).map_err(|e| e.msg).unwrap();
+                assert_eq!(graph.graph.imports, fresh.graph.imports);
+                assert_eq!(graph.sccs, fresh.sccs);
+                (fresh.graph.modules, keys, 0)
+            } else {
+                load_extra_then_cached(&root, search, extra, None).map_err(|e| e.msg).unwrap()
+            };
+            assert_eq!(hashes, keys);
+            assert_eq!(base, prefix);
+            let paths = |ms: Vec<Module>| ms.into_iter().map(|m| m.path).collect::<Vec<_>>();
+            assert_eq!(paths(modules), paths(expected));
+            cyclic.is_some()
+        };
+        assert!(!load(&["a", "b"]));
+        assert!(!load(&["b", "a"]));
+        std::fs::write(&b, "import a;\nfn number() → Nat { 1 }\n").unwrap();
+        assert!(load(&["a"]));
+        std::fs::write(&b, "import a;\nfn number() → Nat { 2 }\n").unwrap();
+        assert!(load(&["a"]));
+        std::fs::write(src.join("a.hthr"), "fn local() → Nat { 3 }\n").unwrap();
+        assert!(!load(&["a"]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

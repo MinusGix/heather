@@ -26,12 +26,20 @@ pub(crate) mod verified;
 /// An immutable, `Send + Sync` snapshot of an `Elaborator` + `SemanticSession`
 /// after loading an ordered prefix of `(module_name, sha256(src))` modules.
 pub(crate) struct NativeWorldSnapshot {
+    pub(crate) cyclic: Option<Box<CyclicPrefix>>,
     pub(crate) cache_scope: Option<PathBuf>,
     pub(crate) freshness: ImageFreshness,
     pub(crate) modules: Vec<(String, [u8; 32])>,
     pub(crate) image: Arc<SemanticImage>,
     pub(crate) session: SessionSnapshot,
     pub(crate) warnings: Vec<(usize, Vec<heather_elab::Warning>)>,
+}
+
+// The checked dependencies and their replay identities travel together.
+// No pointer memo, generator state or request-specific gate survives.
+pub(crate) struct CyclicPrefix {
+    bindings: heather_cache::decl_cache::PsiHashIndex,
+    environment: Option<heather_cache::sha256::Sha256>,
 }
 
 /// Two-tier bounded LRU cache of resident native module-world prefix snapshots
@@ -349,6 +357,7 @@ pub(crate) fn load_prefix_and_modules(
             };
             check_range(&mut elab, &mut session, prefix_len..base_len, &mut snap_warnings, err)?;
             let base_snap = NativeWorldSnapshot {
+                cyclic: None,
                 cache_scope: cache_scope.clone(),
                 freshness,
                 modules: keys[..base_len].to_vec(),
@@ -378,6 +387,7 @@ pub(crate) fn load_prefix_and_modules(
     if deps_len > base_len && prefix_len < deps_len {
         check_range(&mut elab, &mut session, prefix_len..deps_len, &mut snap_warnings, err)?;
         let deps_snap = NativeWorldSnapshot {
+            cyclic: None,
             cache_scope: cache_scope.clone(),
             freshness,
             modules: keys[..deps_len].to_vec(),
@@ -392,6 +402,7 @@ pub(crate) fn load_prefix_and_modules(
     if prefix_len < modules.len() {
         check_range(&mut elab, &mut session, prefix_len..modules.len(), &mut snap_warnings, err)?;
         let full_snap = NativeWorldSnapshot {
+            cyclic: None,
             cache_scope: cache_scope.clone(),
             freshness,
             modules: keys.to_vec(),
@@ -404,28 +415,21 @@ pub(crate) fn load_prefix_and_modules(
     Ok((elab, session))
 }
 
-/// Load support modules before a command's source. Only a DAG has a
-/// reusable prefix. A cycle needs the whole graph for SCC elaboration.
+/// Load support before the client. Cycles also need the graph for SCC replay.
 pub(crate) fn load_with_support(
     daemon: Option<&NativeDaemonCtx<'_>>,
     source: &Path,
     search: &[PathBuf],
     imports: &[&str],
 ) -> Result<(Vec<loader::Module>, Vec<[u8; 32]>, usize, Option<loader::CyclicGraph>), String> {
-    let loaded_acyclic = match daemon {
-        Some(d) => {
-            let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(source, search, imports, Some(&mut scan))
-        }
-        None => loader::load_extra_then_cached(source, search, imports, None),
-    };
-    match loaded_acyclic {
+    if let Some(ctx) = daemon {
+        return loader::load_resident_with_support(source, search, imports, &mut ctx.scan_cache.lock().unwrap())
+            .map_err(|e| e.msg);
+    }
+    match loader::load_extra_then_cached(source, search, imports, None) {
         Ok((s, h, b)) => Ok((s, h, b, None)),
         Err(e) if e.code() == "load/import-cycle" => {
-            let mut scan = daemon.map(|ctx| ctx.scan_cache.lock().unwrap());
-            let (cg, h) = loader::load_extra_then_cyclic_cached(source, search, imports, scan.as_deref_mut())
-                .map_err(|e2| e2.msg)?;
-            drop(scan);
+            let (cg, h) = loader::load_extra_then_cyclic(source, search, imports).map_err(|e| e.msg)?;
             let s = cg.graph.modules.clone();
             Ok((s, h, 0, Some(cg)))
         }
@@ -472,13 +476,11 @@ pub(crate) fn load_cyclic_modules(
 fn native_batch_key(
     graph: &loader::Graph,
     profiles: &[LintProfile],
+    sources: &[[u8; 32]],
     batch: &[usize],
 ) -> [u8; 32] {
     let mut edges = heather_cache::sha256::Sha256::new();
-    let mut specs = Vec::with_capacity(batch.len());
     for &i in batch {
-        let m = &graph.modules[i];
-        specs.push((m.name.as_str(), m.src.as_str(), profiles[i]));
         // Indices can move when a sibling has other imports.
         edges.update(&(graph.imports[i].len() as u64).to_le_bytes());
         for &d in &graph.imports[i] {
@@ -487,7 +489,8 @@ fn native_batch_key(
             edges.update(dep.as_bytes());
         }
     }
-    heather_cache::decl_cache::SccCacheKey::compute(&specs, &edges.finish(), false, false).0
+    let specs = batch.iter().map(|&i| (graph.modules[i].name.as_str(), sources[i], profiles[i]));
+    heather_cache::decl_cache::SccCacheKey::compute_hashed(specs, &edges.finish(), false, false).0
 }
 
 // Compiler support and the user's source share an elaborator. Only the
@@ -498,22 +501,18 @@ fn native_batch_key(
 // that edit. Keep the actual order and SCC boundaries for registrations.
 fn native_scc_keys(
     graph: &loader::Graph,
-    profiles: &[LintProfile],
     acyclic: &[usize],
     suffix: &[&[usize]],
+    batches: &[[u8; 32]],
+    skip: usize,
+    batch_key: impl Fn(&[usize]) -> [u8; 32],
 ) -> Vec<heather_cache::decl_cache::SccCacheKey> {
     use heather_cache::{decl_cache::SccCacheKey, sha256::Sha256};
 
-    // Hash each module's text once, even for a long chain of imports.
-    let prefix: Vec<_> = acyclic.iter()
-        .map(|&i| native_batch_key(graph, profiles, &[i]))
-        .collect();
-    let batches: Vec<_> = suffix.iter()
-        .map(|scc| native_batch_key(graph, profiles, scc))
-        .collect();
+    let prefix: Vec<_> = acyclic.iter().map(|&i| batch_key(&[i])).collect();
     let mut seen = vec![false; graph.modules.len()];
     let mut pending = Vec::new();
-    suffix.iter().enumerate().map(|(pos, scc)| {
+    suffix.iter().enumerate().skip(skip).map(|(pos, scc)| {
         seen.fill(false);
         pending.extend_from_slice(scc);
         while let Some(i) = pending.pop() {
@@ -530,7 +529,7 @@ fn native_scc_keys(
                 h.update(digest);
             }
         }
-        for (members, digest) in suffix[..=pos].iter().zip(&batches) {
+        for (members, digest) in suffix[..=pos].iter().zip(batches) {
             if seen[members[0]] {
                 h.update(&[1]);
                 h.update(digest);
@@ -560,37 +559,70 @@ fn check_cyclic_modules(
         .filter(|scc| scc.len() != 1 || !is_acyclic[scc[0]])
         .map(Vec::as_slice)
         .collect();
-    let resident = daemon.zip(cache_dir)
-        .filter(|_| freshness == ImageFreshness::Exact && std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_none())
-        .map(|(ctx, dir)| {
+    let hashes = cache_dir.map(|_| {
+        let files = daemon.map(|ctx| ctx.scan_cache.lock().unwrap());
+        cyclic.graph.modules.iter().map(|m| match &files {
+            Some(cache) => cache.source_hash(m),
+            None => heather_cache::sha256::sha256(m.src.as_bytes()),
+        }).collect::<Vec<_>>()
+    }).unwrap_or_default();
+    let batch_key = |indices: &[usize]| native_batch_key(&cyclic.graph, &lint_profiles, &hashes, indices);
+    let mut batches = Vec::new();
+    let prefix = cache_dir.map(|_| {
+        batches.extend(suffix.iter().map(|scc| batch_key(scc)));
+        batch_key(&acyclic_order)
+    });
+    let resident = daemon.zip(cache_dir).zip(prefix)
+        .filter(|_| std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_none())
+        .map(|((ctx, dir), prefix)| {
             let scope = Some(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
-            let batch = |indices: &[usize], tag: &str| {
-                (tag.to_owned(), native_batch_key(&cyclic.graph, &lint_profiles, indices))
-            };
-            let keys: Vec<_> = std::iter::once(batch(&acyclic_order, "\0prefix"))
-                .chain(suffix.iter().map(|scc| batch(scc, "\0scc")))
+            let keys: Vec<_> = std::iter::once(("\0prefix".into(), prefix))
+                .chain(batches.iter().map(|&hash| ("\0scc".into(), hash)))
                 .collect();
             (ctx, scope, keys)
         });
-    let mut loaded = 0;
-    if let Some((ctx, scope, keys)) = &resident
-        && let Some((len, snap)) = ctx.worlds.lock().unwrap().find_longest_prefix(scope, freshness, keys)
+    let lookup = || resident.as_ref().and_then(|(ctx, scope, keys)| {
+        ctx.worlds.lock().unwrap().find_longest_prefix(scope, freshness, keys)
+    });
+    let mut hit = lookup();
+    // Only a missing shared prefix needs a builder. A concurrent request
+    // can restore the published base even while the first leaf is checking.
+    let mut building = None;
+    if let Some((ctx, _, _)) = &resident
+        && hit.as_ref().is_none_or(|(len, _)| *len < suffix.len())
     {
-        let mut restored = snap.image.elaborator();
-        restored.set_kernel_workers(elab.kernel_workers());
-        restored.set_theorem_workers(elab.theorem_workers());
-        if let Some(gate) = elab.gate() {
-            restored.set_gate(gate);
+        building = Some(ctx.base_lock.lock().unwrap());
+        hit = lookup();
+    }
+    let mut loaded = 0;
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new_lazy();
+    let mut environment = None;
+    if let Some((len, snap)) = hit {
+        let _timing = crate::daemon::phase("resident-restore");
+        elab.return_to(&snap.image);
+        if len == 1 + suffix.len() {
+            return Ok(elab);
         }
-        elab = restored;
         loaded = len;
+        if let Some(prefix) = &snap.cyclic {
+            psi_index = prefix.bindings.snapshot();
+            environment = prefix.environment.clone();
+        }
+        if len >= suffix.len() {
+            drop(building.take());
+        }
     }
     // Remember the dependency closure for sibling files, and the complete
     // world for the next export from this same file. Both use the existing
     // bounded tiers and store invalidation. No session survives the batch.
-    let remember = |elab: &Elaborator, len: usize| {
+    let remember = |elab: &Elaborator, len: usize, index: &heather_cache::decl_cache::PsiHashIndex,
+                    environment: &Option<heather_cache::sha256::Sha256>| {
         if let Some((ctx, scope, keys)) = &resident {
             let snap = NativeWorldSnapshot {
+                cyclic: (len < keys.len()).then(|| Box::new(CyclicPrefix {
+                    bindings: index.snapshot(),
+                    environment: environment.clone(),
+                })),
                 cache_scope: scope.clone(),
                 freshness,
                 modules: keys[..len].to_vec(),
@@ -665,9 +697,9 @@ fn check_cyclic_modules(
     }
 
     let decl_cache = cache_dir.map(heather_cache::decl_cache::DeclRecordCache::new);
+    let skip = loaded.saturating_sub(1);
     let keys = decl_cache.as_ref()
-        .filter(|_| loaded <= suffix.len())
-        .map(|_| native_scc_keys(&cyclic.graph, &lint_profiles, &acyclic_order, &suffix));
+        .map(|_| native_scc_keys(&cyclic.graph, &acyclic_order, &suffix, &batches, skip, batch_key));
     // Exact, candidate and fresh loads of the same group must contribute
     // the same bytes to the next key. Pre-index snapshots can contribute
     // their stronger full source key until refreshed.
@@ -680,19 +712,19 @@ fn check_cyclic_modules(
     // On a transitive source miss, a second index can find a complete
     // candidate for ordinary declarations. Cover the whole ordered
     // prefix, even unrelated support modules. Exact hits need no new
-    // projection. A resident prefix has no per-group trace here.
-    let mut environment = keys.as_ref().filter(|_| loaded == 0).map(|_| {
+    // projection. A dependency snapshot carries this digest across edits.
+    if let Some(prefix) = prefix && loaded == 0 {
         let mut h = heather_cache::sha256::Sha256::new();
         h.update(b"heather/native-environment/3\0");
-        h.update(&native_batch_key(&cyclic.graph, &lint_profiles, &acyclic_order));
-        h
-    });
-    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
-    for (pos, &scc) in suffix.iter().enumerate().skip(loaded.saturating_sub(1)) {
+        h.update(&prefix);
+        environment = Some(h);
+    }
+    for (pos, &scc) in suffix.iter().enumerate().skip(skip) {
         let _timing = crate::daemon::import_phase("scc", &cyclic.graph.modules[scc[0]].name);
         let prefix_len = pos + 1;
         if prefix_len == suffix.len() && loaded < prefix_len {
-            remember(&elab, prefix_len);
+            remember(&elab, prefix_len, &psi_index, &environment);
+            drop(building.take());
         }
         let specs: Vec<(&str, &str, LintProfile)> = scc
             .iter()
@@ -702,41 +734,38 @@ fn check_cyclic_modules(
             })
             .collect();
         if let (Some(dcache), Some(keys)) = (&decl_cache, &keys) {
-            use heather_cache::decl_cache::{SccCacheKey, SccId, replay_exact_scc};
-            let exact_key = keys[pos];
-            if let Some(bundle) = dcache.load_exact(exact_key, freshness)
-                && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+            use heather_cache::decl_cache::{SccCacheKey, SccId};
+            let exact_key = keys[pos - skip];
+            if let Some(digest) = dcache.try_replay_exact(exact_key, freshness, &mut elab, &mut psi_index)
             {
-                extend(&mut environment, bundle.environment, exact_key.0);
+                extend(&mut environment, digest, exact_key.0);
                 continue;
             }
             let candidate = environment.as_ref().map(|env| {
                 let mut key = env.clone();
                 key.update(&[2]);
-                key.update(&native_batch_key(&cyclic.graph, &lint_profiles, scc));
+                key.update(&batches[pos]);
                 SccCacheKey(key.finish())
             });
             // This key never authorizes a binding. The complete dependency
             // map, sealed openings, event preflight and kernel gate are the
             // same as on the exact path. A mismatch rolls the group back.
             if let Some(key) = candidate
-                && let Some(bundle) = dcache.load_exact(key, freshness)
-                && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+                && let Some(digest) = dcache.try_replay_exact(key, freshness, &mut elab, &mut psi_index)
             {
-                extend(&mut environment, bundle.environment, exact_key.0);
+                extend(&mut environment, digest, exact_key.0);
                 continue;
             }
             let scc_id = SccId::compute(&specs);
             let prev_bundle = dcache.load_latest(scc_id, freshness);
             // Consult pre-closure snapshots only on upgrade. Rehashing
             // the full world once per miss is quadratic on an edit.
-            if prev_bundle.as_ref().is_none_or(|bundle| bundle.environment.is_none()) {
+            if loaded == 0 && prev_bundle.as_ref().is_none_or(|bundle| bundle.environment.is_none()) {
                 let upstream = psi_index.world_digest(&elab);
                 let old = SccCacheKey::compute(&specs, &upstream, false, false);
-                if let Some(bundle) = dcache.load_exact(old, freshness)
-                    && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+                if let Some(digest) = dcache.try_replay_exact(old, freshness, &mut elab, &mut psi_index)
                 {
-                    extend(&mut environment, bundle.environment, exact_key.0);
+                    extend(&mut environment, digest, exact_key.0);
                     let _ = std::fs::hard_link(dcache.exact_path(old), dcache.exact_path(exact_key));
                     continue;
                 }
@@ -785,7 +814,7 @@ fn check_cyclic_modules(
         }
     }
     if loaded < 1 + suffix.len() {
-        remember(&elab, 1 + suffix.len());
+        remember(&elab, 1 + suffix.len(), &psi_index, &environment);
     }
     Ok(elab)
 }
@@ -2298,6 +2327,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_resident_cycles_resume_only_the_matching_checked_prefix() {
+        use heather_cache::module_image::ImageFreshness::{AcceptStale, Exact};
+        if std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_some() { return; }
+        let dir = std::env::temp_dir().join(format!("heather-native-resident-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let write = |name: &str, src: &str| std::fs::write(dir.join(format!("{name}.hthr")), src).unwrap();
+        write("left", "import right;\nfn one() → Nat { next(0) }\n");
+        write("right", "import left;\nfn next(n: Nat) → Nat { Succ(n) }\n");
+        write("client", "import left;\ntheorem ok(): one() = 1 { refl }\n");
+        let ctx = NativeDaemonCtx {
+            prelude_image: &Arc::new(Elaborator::with_prelude().unwrap().semantic_image()),
+            scan_cache: &Mutex::default(),
+            worlds: &Mutex::default(),
+            base_lock: &Mutex::new(()),
+            open_cache: &|_, _| unreachable!(),
+            save_cache: &|_, _, _, _| unreachable!(),
+            in_process_cache: &heather_cache::Cache::in_process(),
+            shared_deltas: &Arc::new(SharedDeltaCache::new()),
+        };
+        let run = |policy| {
+            let (_, _, _, graph) = load_with_support(Some(&ctx), &dir.join("client.hthr"),
+                std::slice::from_ref(&dir), &["left"]).unwrap();
+            load_cyclic_modules(Some(&ctx), Some(&dir), policy, Some(1),
+                Arc::new(ctx.in_process_cache.fork()), &graph.unwrap(), None, &mut Vec::new())
+        };
+        run(AcceptStale).unwrap();
+        let (base, full) = {
+            let mut worlds = ctx.worlds.lock().unwrap();
+            let full = Arc::clone(&worlds.fulls[0]);
+            let base = Arc::clone(&worlds.bases[0]);
+            assert!(base.cyclic.is_some());
+            assert!(worlds.find_longest_prefix(&Some(dir.clone()), Exact, &full.modules).is_none());
+            assert!(worlds.find_longest_prefix(&None, AcceptStale, &full.modules).is_none());
+            (base, full)
+        };
+        // An exact resident hit must neither replay nor republish the leaf.
+        std::fs::rename(dir.join("decl-records"), dir.join("saved")).unwrap();
+        run(AcceptStale).unwrap();
+        assert!(!dir.join("decl-records").exists());
+        assert!(Arc::ptr_eq(&ctx.worlds.lock().unwrap().fulls[0], &full));
+        write("client", "import left;\ntheorem again(): one() = 1 { refl }\n");
+        run(AcceptStale).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("decl-records")).unwrap()
+            .flatten().filter(|e| e.file_name().to_string_lossy().starts_with("latest-")).count(), 1);
+        assert!(Arc::ptr_eq(&ctx.worlds.lock().unwrap().bases[0], &base));
+        // Same import graph, changed transitive input. A failed edit can
+        // publish its checked dependencies but never the failed client.
+        write("right", "import left;\nfn next(n: Nat) → Nat { n }\n");
+        assert!(run(AcceptStale).err().unwrap().contains("client.hthr"));
+        let mut worlds = ctx.worlds.lock().unwrap();
+        assert_eq!(worlds.fulls.len(), 2);
+        worlds.invalidate_scope(&Some(dir.clone()));
+        assert_eq!(worlds.stats(), (0, 0, 0, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn native_batch_keys_bind_the_source_profile_and_import_edges() {
         let mut graph = loader::Graph {
             modules: ["a", "b", "c"].map(|name| loader::Module {
@@ -2307,7 +2395,10 @@ mod tests {
             raw_imports: vec![Vec::new(); 3],
         };
         let mut profiles = [LintProfile::Default; 3];
-        let key = |g: &loader::Graph, p: &[LintProfile]| native_batch_key(g, p, &[0, 1]);
+        let key = |g: &loader::Graph, p: &[LintProfile]| {
+            let hashes: Vec<_> = g.modules.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect();
+            native_batch_key(g, p, &hashes, &[0, 1])
+        };
         let original = key(&graph, &profiles);
         graph.modules[2].src.push('x');
         assert_eq!(original, key(&graph, &profiles));
@@ -2332,7 +2423,13 @@ mod tests {
         };
         let profiles = [LintProfile::Default; 6];
         let keys = |g: &loader::Graph, order: &[usize]| {
-            native_scc_keys(g, &profiles, order, &[&[2, 3], &[4], &[5]])
+            let hashes: Vec<_> = g.modules.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect();
+            let batch = |ids: &[usize]| native_batch_key(g, &profiles, &hashes, ids);
+            let suffix: &[&[usize]] = &[&[2, 3], &[4], &[5]];
+            let batches = suffix.iter().map(|s| batch(s)).collect::<Vec<_>>();
+            let all = native_scc_keys(g, order, suffix, &batches, 0, batch);
+            assert_eq!(all[2..], native_scc_keys(g, order, suffix, &batches, 2, batch));
+            all
         };
         let original = keys(&graph, &[0, 1]);
         assert_ne!(original[2], keys(&graph, &[1, 0])[2]);
