@@ -1,6 +1,6 @@
 ---
 title: native_matcher refuses refname with unsupported constructor Cons
-status: open
+status: closed
 labels: [native,compiler,dsl]
 area: heather-in-heather
 milestone: [nh-front]
