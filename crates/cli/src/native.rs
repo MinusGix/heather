@@ -471,8 +471,7 @@ fn native_batch_key(
     graph: &loader::Graph,
     profiles: &[LintProfile],
     batch: &[usize],
-    tag: &str,
-) -> (String, [u8; 32]) {
+) -> [u8; 32] {
     let mut edges = heather_cache::sha256::Sha256::new();
     let mut specs = Vec::with_capacity(batch.len());
     for &i in batch {
@@ -486,8 +485,57 @@ fn native_batch_key(
             edges.update(dep.as_bytes());
         }
     }
-    let key = heather_cache::decl_cache::SccCacheKey::compute(&specs, &edges.finish(), false, false);
-    (tag.to_owned(), key.0)
+    heather_cache::decl_cache::SccCacheKey::compute(&specs, &edges.finish(), false, false).0
+}
+
+// Compiler support and the user's source share an elaborator. Only the
+// ordered import closure of an SCC is visible to its generators, including
+// qualified paths and implicit common (both recorded by the loader).
+// Hash *all* those sources: a generator can inspect a definition without
+// retaining any reference to it in its output. Dep slots alone would miss
+// that edit. Keep the actual order and SCC boundaries for registrations.
+fn native_scc_keys(
+    graph: &loader::Graph,
+    profiles: &[LintProfile],
+    acyclic: &[usize],
+    suffix: &[&[usize]],
+) -> Vec<heather_cache::decl_cache::SccCacheKey> {
+    use heather_cache::{decl_cache::SccCacheKey, sha256::Sha256};
+
+    // Hash each module's text once, even for a long chain of imports.
+    let prefix: Vec<_> = acyclic.iter()
+        .map(|&i| native_batch_key(graph, profiles, &[i]))
+        .collect();
+    let batches: Vec<_> = suffix.iter()
+        .map(|scc| native_batch_key(graph, profiles, scc))
+        .collect();
+    let mut seen = vec![false; graph.modules.len()];
+    let mut pending = Vec::new();
+    suffix.iter().enumerate().map(|(pos, scc)| {
+        seen.fill(false);
+        pending.extend_from_slice(scc);
+        while let Some(i) = pending.pop() {
+            if !seen[i] {
+                seen[i] = true;
+                pending.extend_from_slice(&graph.imports[i]);
+            }
+        }
+        let mut h = Sha256::new();
+        h.update(b"heather/native-scc/1\0");
+        for (&i, digest) in acyclic.iter().zip(&prefix) {
+            if seen[i] {
+                h.update(&[0]);
+                h.update(digest);
+            }
+        }
+        for (members, digest) in suffix[..=pos].iter().zip(&batches) {
+            if seen[members[0]] {
+                h.update(&[1]);
+                h.update(digest);
+            }
+        }
+        SccCacheKey(h.finish())
+    }).collect()
 }
 
 fn check_cyclic_modules(
@@ -508,12 +556,15 @@ fn check_cyclic_modules(
     let (is_acyclic, acyclic_order) = heather_cli::semantic::cyclic_acyclic_prefix(cyclic);
     let suffix: Vec<_> = cyclic.sccs.iter()
         .filter(|scc| scc.len() != 1 || !is_acyclic[scc[0]])
+        .map(Vec::as_slice)
         .collect();
     let resident = daemon.zip(cache_dir)
         .filter(|_| freshness == ImageFreshness::Exact && std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_none())
         .map(|(ctx, dir)| {
             let scope = Some(dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
-            let batch = |indices: &[usize], tag| native_batch_key(&cyclic.graph, &lint_profiles, indices, tag);
+            let batch = |indices: &[usize], tag: &str| {
+                (tag.to_owned(), native_batch_key(&cyclic.graph, &lint_profiles, indices))
+            };
             let keys: Vec<_> = std::iter::once(batch(&acyclic_order, "\0prefix"))
                 .chain(suffix.iter().map(|scc| batch(scc, "\0scc")))
                 .collect();
@@ -611,6 +662,9 @@ fn check_cyclic_modules(
     }
 
     let decl_cache = cache_dir.map(heather_cache::decl_cache::DeclRecordCache::new);
+    let keys = decl_cache.as_ref()
+        .filter(|_| loaded <= suffix.len())
+        .map(|_| native_scc_keys(&cyclic.graph, &lint_profiles, &acyclic_order, &suffix));
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
     for (pos, &scc) in suffix.iter().enumerate().skip(loaded.saturating_sub(1)) {
         let prefix_len = pos + 1;
@@ -624,15 +678,26 @@ fn check_cyclic_modules(
                 (m.name.as_str(), m.src.as_str(), lint_profiles[i])
             })
             .collect();
-        if let Some(dcache) = &decl_cache {
-            let upstream = psi_index.world_digest(&elab);
-            let exact_key = heather_cache::decl_cache::SccCacheKey::compute(&specs, &upstream, false, false);
-            let scc_id = heather_cache::decl_cache::SccId::compute(&specs);
-            if let Some(bundle) = dcache.load_exact(exact_key, freshness)
-                && heather_cache::decl_cache::replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
-            {
-                continue;
+        if let (Some(dcache), Some(keys)) = (&decl_cache, &keys) {
+            use heather_cache::decl_cache::{SccCacheKey, SccId, replay_exact_scc};
+            let exact_key = keys[pos];
+            if let Some(bundle) = dcache.load_exact(exact_key, freshness) {
+                if replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok() {
+                    continue;
+                }
+            } else {
+                // Reuse existing whole-world images on upgrade. Files are
+                // published by atomic rename, so an alias costs no copy.
+                let upstream = psi_index.world_digest(&elab);
+                let old = SccCacheKey::compute(&specs, &upstream, false, false);
+                if let Some(bundle) = dcache.load_exact(old, freshness)
+                    && replay_exact_scc(&mut elab, &bundle, &mut psi_index).is_ok()
+                {
+                    let _ = std::fs::hard_link(dcache.exact_path(old), dcache.exact_path(exact_key));
+                    continue;
+                }
             }
+            let scc_id = SccId::compute(&specs);
             let prev_bundle = dcache.load_latest(scc_id, freshness);
             let res = match &prev_bundle {
                 Some(prev) => {
@@ -2187,7 +2252,7 @@ mod tests {
             raw_imports: vec![Vec::new(); 3],
         };
         let mut profiles = [LintProfile::Default; 3];
-        let key = |g: &loader::Graph, p: &[LintProfile]| native_batch_key(g, p, &[0, 1], "\0scc");
+        let key = |g: &loader::Graph, p: &[LintProfile]| native_batch_key(g, p, &[0, 1]);
         let original = key(&graph, &profiles);
         graph.modules[2].src.push('x');
         assert_eq!(original, key(&graph, &profiles));
@@ -2199,6 +2264,73 @@ mod tests {
         graph.imports[0].push(1);
         profiles[0] = LintProfile::Stdlib;
         assert_ne!(original, key(&graph, &profiles));
+    }
+
+    #[test]
+    fn native_scc_keys_follow_transitive_inputs_in_load_order() {
+        let mut graph = loader::Graph {
+            modules: ["a", "b", "left", "right", "support", "user"].map(|name| loader::Module {
+                name: name.into(), path: PathBuf::new(), src: String::new(),
+            }).to_vec(),
+            imports: vec![vec![], vec![], vec![0, 3], vec![1, 2], vec![2], vec![2]],
+            raw_imports: vec![Vec::new(); 6],
+        };
+        let profiles = [LintProfile::Default; 6];
+        let keys = |g: &loader::Graph, order: &[usize]| {
+            native_scc_keys(g, &profiles, order, &[&[2, 3], &[4], &[5]])
+        };
+        let original = keys(&graph, &[0, 1]);
+        assert_ne!(original[2], keys(&graph, &[1, 0])[2]);
+        graph.modules[4].src.push('x');
+        let support = keys(&graph, &[0, 1]);
+        assert_ne!(original[1], support[1]);
+        assert_eq!(original[2], support[2]);
+        // A generator in user might read b through right without any
+        // reference to b surviving in the generated declaration.
+        graph.modules[1].src.push('x');
+        assert_ne!(original[2], keys(&graph, &[0, 1])[2]);
+        graph.modules[1].src.clear();
+        graph.imports[5].push(4);
+        assert_ne!(original[2], keys(&graph, &[0, 1])[2]);
+    }
+
+    #[test]
+    fn native_scc_reuses_source_across_support_edits_but_checks_import_edits() {
+        use heather_cache::decl_cache::{DeclRecordCache, SccId};
+        let dir = std::env::temp_dir().join(format!("heather-native-scc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, src: &str| std::fs::write(dir.join(format!("{name}.hthr")), src).unwrap();
+        write("left", "import right;\nfn one() → Nat { next(0) }\n");
+        write("right", "import left;\nfn next(n: Nat) → Nat { Succ(n) }\n");
+        write("support", "import left;\nfn extra() → Nat { one() }\n");
+        write("program", "import left;\nfn result() → Nat { one() }\ntheorem ok(): result() = 1 { refl }\n");
+        let run = || {
+            let (cg, _) = loader::load_extra_then_cyclic(
+                &dir.join("program.hthr"), std::slice::from_ref(&dir), &["support"],
+            ).map_err(|e| e.msg).unwrap();
+            load_cyclic_modules(None, Some(&dir), ImageFreshness::Exact, Some(1),
+                Arc::new(heather_cache::Cache::in_process()), &cg, None, &mut Vec::new())
+        };
+        run().unwrap();
+        // Fresh or incremental elaboration publishes latest. Leave only
+        // exact bundles so a silent fallback would recreate this file.
+        let cache = DeclRecordCache::new(&dir);
+        let id = SccId::compute(&[("program", "", LintProfile::Default)]);
+        assert!(cache.load_latest(id, ImageFreshness::Exact).is_some());
+        for entry in std::fs::read_dir(dir.join("decl-records")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_name().to_string_lossy().starts_with("latest-") {
+                std::fs::remove_file(entry.path()).unwrap();
+            }
+        }
+        write("support", "import left;\nfn extra() → Nat { one() }\nfn more() → Nat { 42 }\n");
+        run().unwrap().elab_module_source("client",
+            "import program;\ntheorem valid(): result() = 1 { refl }\n").unwrap();
+        assert!(cache.load_latest(id, ImageFreshness::Exact).is_none());
+        write("right", "import left;\nfn next(n: Nat) → Nat { n }\n");
+        assert!(run().err().unwrap().contains("program.hthr"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // The exported label is defined exactly once, wherever the entry
