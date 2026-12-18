@@ -34,6 +34,11 @@ use crate::native::{emission, labels, lowered::{bv_literal, Reader}, verified};
 /// Bound the depth of both proofs even for zero-byte instructions.
 const PIECE_ITEMS: usize = 16;
 
+/// Past this many bytes of code, the certificate states the bytes as
+/// naturals a prefix at a time (`labels::byte_prefixes`) rather than by one
+/// `refl` over them all.
+const BYTES_ONCE: usize = 4096;
+
 /// Beyond this many instructions, stage placement separately from replay.
 /// Heather can also request sharing for a shorter word patch.
 pub(super) const REPLAY_LIMIT: usize = 96;
@@ -1451,6 +1456,12 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
 }}
 ", stop = n + 1, rest = rests[n])),
         }
+    }
+    // The code's length and entry, for the bytes a prefix at a time: a
+    // program of many routines, or one whose code (a constant table's, say)
+    // is past what one `refl` over its bytes can evaluate
+    // (issues/native-matcher-unsupported-cons.md).
+    if staged_rooms_final.is_some() || program_len > BYTES_ONCE {
         let entry_idx = items.iter().position(|(name, _)| *name == 1).ok_or_else(|| bad("entry label"))?;
         let eoff = offsets[entry_idx];
         t.push_str(&format!("theorem {p}_code_len(): prog_len({p}_code()) = {length} {{ {p}_table().checked_len({p}_code(), {count}, {length}, {p}_checked_{count}()) }}\n"));
@@ -1466,16 +1477,20 @@ theorem {p}_checked_placement(): {p}_q().Placed({p}_ps(), {p}_code(), {table}) {
 "));
     }
     t.push_str(&format!("fn {p}_started() → Started {{ Started({p}_code(), start_code({p}_code(), 0, {p}_budget())) }}\n"));
-    if let (Some(rm_final), Some((plen, eoff))) = (staged_rooms_final, staged_code_len_off) {
-        t.push_str(&format!("theorem {p}_fits(): start_fits({p}_q(), {p}_code(), 0, {p}_budget()) = True {{
+    match (&staged_rooms_final, staged_code_len_off) {
+        (Some(rm_final), Some((plen, eoff))) => t.push_str(&format!("theorem {p}_fits(): start_fits({p}_q(), {p}_code(), 0, {p}_budget()) = True {{
     start_fits_of({p}_q(), {p}_code(), 0, {p}_budget(), {plen}, {eoff}, room_table({rm_final}),
         {p}_code_len(), {p}_entry_off(), routine_rooms_eq({p}_rs_0(), {p}_guards(), {rm_final}, {p}_guards_is(), {p}_rooms_is_g()),
         eq_true_of_is_true({p}_code().no_holes(), {p}_holes()), refl)
 }}
-theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{
+")),
+        _ => t.push_str(&format!("theorem {p}_fits(): start_fits({p}_q(), {p}_code(), 0, {p}_budget()) = True {{ refl }}\n")),
+    }
+    t.push_str(&format!("theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{
     {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
 }}
 "));
+    if let Some((plen, eoff)) = staged_code_len_off {
         t.push_str(&labels::byte_prefixes(p, &pieces, bytes, count, &offsets));
         let m = pieces.len();
         t.push_str(&format!("theorem {p}_nstart(): start_code_at({plen}, {eoff}, {p}_budget()).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_0() {{ refl }}\n"));
@@ -1498,11 +1513,6 @@ theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({
 "));
         }
     } else {
-        t.push_str(&format!("theorem {p}_fits(): start_fits({p}_q(), {p}_code(), 0, {p}_budget()) = True {{ refl }}
-theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{
-    {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
-}}
-"));
         // The bytes, a piece at a time, then the start's after them.
         let pieces_text = labels::byte_pieces(p, &pieces, &bytes[..program_len], count, &offsets)
             .replace(&format!("theorem {p}_bytes():"), &format!("theorem {p}_code_bytes():"));

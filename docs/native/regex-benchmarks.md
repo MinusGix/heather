@@ -225,13 +225,20 @@ addresses captures and match selection. Heather's proposed contribution is
 an embeddable, competitively timed lexer with a checkable choice of rule and
 span across multiple generated implementations.
 
-### 🔴 ALSO FAILING ON MASTER
+### Embedded tables past 256 words
 
-Partial warm-cache check on `fc19428d3360` — one generation refusal,
-also present at `cc9d42495737`.
-Changing `native_regex` in [routes.hthr](../../perf/bench/regex/routes.hthr)
-to `native_matcher` failed with `unsupported constructor Cons` for
-`refname_run`. The generic path succeeded. Track embedded coverage separately.
+At `fc19428d3360` and `cc9d42495737`, `native_matcher def refname` (the
+expression in [routes.hthr](../../perf/bench/regex/routes.hthr)) was
+refused with `unsupported constructor Cons`: its word table is 340
+entries, and a list literal past 256 elements is not a `Cons` spine the
+table reader could walk. Fixed together with the two limits behind it:
+a table past 256 entries is now laid out as pieces of 256, so that no
+one certificate declaration evaluates more than one piece, and the bytes
+of a program past 4 KiB are stated a prefix at a time
+([issue](../../issues/native-matcher-unsupported-cons.md)). `refname_run`
+and `refname_scan` (10.4 KB of code each) certify, and
+[matchers.hthr](../../examples/owned-native/matchers.hthr) declares
+them. The benchmark still measures `refname` on the generic route.
 
 Historically at `cc9d42495737`, two cold attempts hit the CPU cap and four cached attempts
 reached the address-space cap. The benchmark uses one kernel worker and

@@ -1371,11 +1371,7 @@ fn emit_table_read(saves: Nat, prog: Prog, file: File, table: TableLeaf, placeme
 }
 
 theorem table_read_within(prog: Prog, base: SibBase, index: SibIndex, entries: List<Nat>): prog.Within(table_read_prog(prog, base, index, entries)) {
-    let p1 = At(prog, 0, table_lea(base.gpr()));
-    let p2 = At(p1, 0, table_jump(8 * entries.len()));
-    let p3 = At(p2, 0, table_piece(entries));
-    prog.within_step(p3, 0, asm_indexed_load(table_read_load(base, index)),
-        prog.within_step(p2, 0, table_piece(entries), prog.within_step(p1, 0, table_jump(8 * entries.len()), prog.within_then(0, table_lea(base.gpr())))))
+    table_read_prog_within(prog, base, index, entries)
 }
 
 // The read meets the node's meaning at any clause, touching no memory: the

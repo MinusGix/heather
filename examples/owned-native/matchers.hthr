@@ -50,10 +50,14 @@ import regex::matcher;
 // `hex_scan(s)` reading the same constants: the longest prefix of `s` that
 // spells a match, 0 for none and its length plus one otherwise
 // (lib/std/text/regex/matcher.hthr). An ASCII expression's table is
-// the same as over bytes; `word` reaches past ASCII.
+// the same as over bytes; `word` reaches past ASCII. `refname`'s rows take
+// 340 words, past the 256 a list literal spells out and a table piece
+// holds: the code lays them out as two pieces
+// (issues/native-matcher-unsupported-cons.md).
 native_matcher def hex = "[0-9a-f]+";
 native_matcher def ident = "[a-z_][a-z0-9_]*";
 native_matcher def word = "[a-zé€]+";
+native_matcher def refname = "refs/(heads|tags)/[a-z0-9_/]+";
 
 // What `hex::native` says, restated: given `hex`'s table, the native code
 // answers 1 exactly on the byte strings `[0-9a-f]+`'s translation denotes.

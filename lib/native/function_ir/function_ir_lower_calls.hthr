@@ -2054,14 +2054,7 @@ theorem File::load_from_grows(self file: File, saves: Nat, prog: Prog, load: Loa
 // The code of a table read grows the program it follows.
 theorem table_within(prog: Prog, code: List<Instruction>, base: SibBase, index: SibIndex, entries: List<Nat>):
     prog.Within(table_read_prog(At(prog, 0, Block(code)), base, index, entries)) {
-    let formed = At(prog, 0, Block(code));
-    let p1 = At(formed, 0, table_lea(base.gpr()));
-    let p2 = At(p1, 0, table_jump(8 * entries.len()));
-    let p3 = At(p2, 0, table_piece(entries));
-    prog.within_step(p3, 0, asm_indexed_load(table_read_load(base, index)),
-        prog.within_step(p2, 0, table_piece(entries),
-            prog.within_step(p1, 0, table_jump(8 * entries.len()),
-                prog.within_step(formed, 0, table_lea(base.gpr()), prog.within_then(0, Block(code))))))
+    Prog::within_trans(prog.within_then(0, Block(code)), table_read_prog_within(At(prog, 0, Block(code)), base, index, entries))
 }
 
 theorem Lowered::table_with_grows(self lowered: Lowered, saves: Nat, prog: Prog, table: TableLeaf, base: SibBase, index: SibIndex,
@@ -2897,9 +2890,6 @@ theorem table_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().
             lowered.file.write(base.gpr(), Some(Held(table.output, Word))), placement, names)) {
     let entries = table.entries;
     let formed = At(prog, 0, Block(lowered.code));
-    let p1 = At(formed, 0, table_lea(base.gpr()));
-    let p2 = At(p1, 0, table_jump(8 * entries.len()));
-    let p3 = At(p2, 0, table_piece(entries));
     let out_file = lowered.file.write(base.gpr(), Some(Held(table.output, Word)));
     let framed = λ (g: Gprs) (m: M) => Kept(body_kept(saves), s0.gprs, g) ∧ stack.Wrote(d, s0.memory, m);
     let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ facts) ∧ framed(g, m);
@@ -2907,10 +2897,7 @@ theorem table_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().
     let post = λ (g: Gprs) (m: M) => out_file.Represents(values, g) ∧ framed(g, m);
     ⟨table_within(prog, lowered.code, base, index, entries),
      λ within => {
-        let in3 = p3.within_before(0, asm_indexed_load(table_read_load(base, index)), site.program, within);
-        let in2 = p2.within_before(0, table_piece(entries), site.program, in3);
-        let in1 = p1.within_before(0, table_jump(8 * entries.len()), site.program, in2);
-        let formed_in = formed.within_before(0, table_lea(base.gpr()), site.program, in1);
+        let formed_in = Prog::within_trans(table_read_prog_within(formed, base, index, entries), within);
         site.moves_trans(stack.writes, prog_len(prog), prog_len(formed), prog_len(table_read_prog(formed, base, index, entries)),
             λ (s: MachineState<M>) => pre(s.gprs, s.memory), λ (s: MachineState<M>) => mid(s.gprs, s.memory),
             λ (t: MachineState<M>) => post(t.gprs, t.memory),

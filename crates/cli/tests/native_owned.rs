@@ -1412,6 +1412,77 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A matcher whose table is past 256 words (`native_matcher def refname`,
+// 340): the words are read from a long literal, laid out as two table
+// pieces, and its certificate states its bytes a prefix at a time
+// (issues/native-matcher-unsupported-cons.md). `refname_run` and
+// `refname_scan` agree with a C matcher written by hand.
+#[test]
+fn owned_native_matcher_with_a_long_table() {
+    let dir = scratch("refname");
+    let mut objects = Vec::new();
+    for name in ["refname_run", "refname_scan"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stddef.h>
+uint64_t refname_run(const uint8_t *s, uint64_t s_len);
+uint64_t refname_scan(const uint8_t *s, uint64_t s_len);
+
+static int is_tail(uint8_t b) { return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '/'; }
+// The longest prefix matching refs/(heads|tags)/[a-z0-9_/]+, 0 for none.
+static size_t longest(const uint8_t *s, size_t n) {
+    size_t head;
+    if (n >= 11 && memcmp(s, "refs/heads/", 11) == 0) head = 11;
+    else if (n >= 10 && memcmp(s, "refs/tags/", 10) == 0) head = 10;
+    else return 0;
+    size_t m = head;
+    while (m < n && is_tail(s[m])) ++m;
+    return m > head ? m : 0;
+}
+
+static uint64_t state = 1;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const char *stems[] = { "refs/heads/", "refs/tags/", "refs/head/", "refs/", "refs/tagsx", "" };
+    static const uint8_t alphabet[] = "az09_/-A.\xff";
+    uint8_t buf[32];
+    unsigned whole = 0, partial = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        const char *stem = stems[next() % 6];
+        size_t k = strlen(stem), n = k + next() % 8;
+        memcpy(buf, stem, k);
+        for (size_t i = k; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        size_t m = longest(buf, n);
+        uint64_t r = refname_run(buf, n), c = refname_scan(buf, n);
+        if (r != (uint64_t)(m != 0 && m == n)) { printf("run: %.*s answered %lu\n", (int)n, (const char *)buf, (unsigned long)r); return 3; }
+        if (c != (m == 0 ? 0 : m + 1)) { printf("scan: %.*s answered %lu\n", (int)n, (const char *)buf, (unsigned long)c); return 4; }
+        whole += (unsigned)r;
+        partial += (m != 0 && m < n);
+    }
+    if (whole < 1000 || partial < 1000) { printf("matches %u, partial prefixes %u\n", whole, partial); return 5; }
+    printf("refname agrees with C: %u matches, %u partial prefixes\n", whole, partial);
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // A UTF-8 matcher (`native_matcher def word = "[a-zé€]+"`): `word_run`
 // and `word_scan` agree with a strict C decoder (overlong forms, surrogates
 // and cut sequences rejected) on strings built from whole, cut and invalid
