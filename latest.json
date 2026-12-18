@@ -2,16 +2,16 @@
   "commit": "60f3cd57d82ffcd658f9524c9368eed2bb545241",
   "phase": "suite",
   "master": true,
-  "state": "running",
+  "state": "incomplete",
   "suite": null,
   "failed": null,
   "failed_targets": [],
-  "reason": null,
+  "reason": "Sentinel stopped in suite. KeyboardInterrupt SIGTERM",
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
     "date": "2026-12-08T08:53:25Z",
     "suite": "== suite: 4400 passed, 0 failed, 5 ignored =="
   },
   "last_failure": null,
-  "date": "2026-12-18T08:41:32Z"
+  "date": "2026-12-18T10:38:49Z"
 }
