@@ -49,6 +49,57 @@ import logic;
 import nat;
 import option;
 
+// Incremental form of routine_views for untrusted plan discovery. A
+// producer has already propagated all widths it saw in the previous
+// pass. Only the new prefix of the view list can contribute anything
+// else. Keep that prefix in the same order as the original walk, so
+// different producers of the same id see the same demands as before.
+//
+// recent starts with the previous pass's additions and grows during
+// this pass. added contains just this pass's additions for the next one.
+// The certificate still checks the chosen views and every edit by replay.
+record DemandRound { all: List<View>, recent: List<View>, added: List<View> }
+
+fn demand_add(s: DemandRound, more: List<View>) → DemandRound {
+    match more {
+        Nil => s,
+        Cons(v, tail) => match views_have(s.all, v.width, v.id) {
+            True => demand_add(s, tail),
+            False => demand_add(DemandRound(Cons(v, s.all), Cons(v, s.recent), Cons(v, s.added)), tail),
+        },
+    }
+}
+
+fn recent_wants(n: Node, id: Nat, vs: List<View>) → List<View> {
+    match vs {
+        Nil => Nil,
+        Cons(v, tail) => match v.id.same(id) {
+            True => node_demands(n, v.width) ++ recent_wants(n, id, tail),
+            False => recent_wants(n, id, tail),
+        },
+    }
+}
+
+fn demand_pass(ns: List<Node>, s: DemandRound) → DemandRound {
+    match ns {
+        Nil => s,
+        Cons(n, rest) => demand_pass(rest, demand_add(s, recent_wants(n, node_output(n).id, s.recent))),
+    }
+}
+
+fn demand_rounds(ns: List<Node>, vs, recent: List<View>, fuel: Nat) → List<View> {
+    match fuel {
+        Zero => vs,
+        Succ(k) => shared(demand_pass(ns, DemandRound(vs, recent, [])), λ s =>
+            match s.added { Nil => vs, Cons(_, _) => demand_rounds(ns, s.all, s.added, k) }),
+    }
+}
+
+fn search_views(r: Routine) → List<View> {
+    shared(r.body.nodes(), λ ns => shared(r.read_roots(), λ roots =>
+        shared(views_add(Nil, roots), λ vs => demand_rounds(ns, vs, vs, demand_limit(ns, roots) + 1))))
+}
+
 // Compare the ordered inputs to Live::indexed. Different orders may cost
 // an extra round, but a hit always gives exactly the same plan.
 fn same_views(xs, ys: List<View>) → Bool {
@@ -532,7 +583,7 @@ fn routine_plan_at(table: List<Rule>, choices: Tables, r: Routine, live: Live, e
 // A forwarding temporary is local to its edit. Only reads of original
 // bindings feed back into the next replay of the original routine.
 fn original_views(r, after: Routine) → List<View> {
-    shared(scratch_base(r), λ base => routine_views(after).filter(λ v => (v.id + 1).leb(base)))
+    shared(scratch_base(r), λ base => search_views(after).filter(λ v => (v.id + 1).leb(base)))
 }
 
 // Recompute liveness after each accepted plan: a fold or a forward
@@ -557,7 +608,7 @@ fn routine_rounds(table: List<Rule>, choices: Tables, r: Routine, entry: Known, 
 }
 
 fn routine_plan(table: List<Rule>, choices: Tables, r: Routine, entry: Known := Known::none()) → RoutinePlan {
-    shared(routine_views(r), λ views => shared(routine_plan_at(table, choices, r, Live::indexed(views), entry := entry),
+    shared(search_views(r), λ views => shared(routine_plan_at(table, choices, r, Live::indexed(views), entry := entry),
         λ first => routine_rounds(table, choices, r, entry, views, first, first, 3)))
 }
 
