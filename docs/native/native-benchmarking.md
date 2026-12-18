@@ -16,6 +16,9 @@ against Rust baselines ([Data structures](#data-structures)). Owning issue:
 
 For the [Levenshtein and CRC32 comparison](#levenshtein-and-crc32)
 against C and system zlib, run `scripts/bench-native --kernels`.
+For cross-library workloads, run [`scripts/bench-regex`](regex-benchmarks.md)
+against RE2 and optionally rebar, or [`scripts/bench-pack`](git-packs.md)
+for CRC table reuse and reference inflation on local Git packs.
 The linked benchmark modes run separately.
 
 ```

@@ -1,0 +1,224 @@
+# Compiled regexes and lexers
+
+**First release goal** — Give a caller with a fixed token grammar a native
+library that returns the winning rule and byte span, with a checked explanation
+of why that rule wins. Start with one anchored rule. Make the cost of scanning
+an identifier depend on its length and delimiter, even when the caller hands
+over the rest of a large file. The first useful test is an eight-byte token
+at the front of a megabyte.
+
+## Run the comparisons
+
+From the Heather root on Linux x86-64, use the repository's Rust toolchain,
+Python 3, a GNU-compatible C++17 compiler and the RE2 development package
+(including its Abseil headers where applicable). The checked generation step
+can take several minutes on a cold cache. The benchmark times the generated
+machine code. A debug build of the CLI is fine.
+
+```sh
+cargo build --locked -p heather-cli --bin heather
+scripts/bench-regex > target/regex.csv
+```
+
+[The script](../../scripts/bench-regex) accepts `HEATHER`, `CXX` and an optional
+`CPU` number for pinning the timed process. It uses pkg-config when available.
+For a nonstandard install set `RE2_CFLAGS`, `RE2_LIBS` and `RE2_VERSION`.
+Check the exit status before using a CSV. Inspect the assembly, certificates,
+checked table data and runner under `target/bench-regex/`. Run the built
+`bench` again for repeated measurements of those exact bytes. Regenerate
+after source or toolchain changes.
+
+| Row | Operation | Engines |
+|---|---|---|
+| `valid`, `first_bad`, `last_bad` | Full match of `[a-z_][a-z0-9_]*`, with zero or one `!` | Embedded, generic, handwritten, RE2 |
+| `prefix8` | Longest prefix of that language, with `!` at offset 8 | Embedded, handwritten, anchored RE2 |
+| `hex` | Full match of `[0-9a-f]+` | Embedded, RE2 |
+| `ref` | Full match of `refs/(heads\|tags)/[a-z0-9_/]+` | Generic, RE2 |
+
+The [driver](../../perf/bench/regex/bench.cpp) checks answers on 20,000
+deterministic strings, each byte alone and after `_`, and the timed inputs.
+A greedy RE2 match at the start has the desired prefix semantics for this
+identifier. Ordered alternation in general can choose a shorter match.
+The [handwritten Heather loop](../../perf/bench/regex/fast.hthr) is a
+diagnostic. It has no regex equivalence theorem. The restricted ref-shaped
+expression exercises alternation. Git has its own
+[ref rules](https://git-scm.com/docs/git-check-ref-format).
+
+The timer calibrates on warm buffers and reports the median, second-lowest
+and second-highest ns per call from nine batches. MB/s uses decimal bytes
+and is omitted for early rejections and short prefixes. Never divide an
+unread suffix by the scan time. Compare latency on short inputs, including
+the public API cost. Record the CPU, affinity, compiler and library versions,
+revision and raw CSV. Repeat on the same core before attributing small
+differences to an optimization. Measure generation time and code/data bytes
+separately.
+
+### Run with rebar
+
+[rebar](https://github.com/BurntSushi/rebar) can compare multiple engines
+on the same haystack and verify an independent expected count. Build its CLI
+in a separate checkout with `cargo build --release --locked` and put that
+checkout's `target/release` on PATH. The commands below use its
+[custom suite interface](https://github.com/BurntSushi/rebar/blob/463d00f31887e84c38467805b9e3122c314b9521/BYOB.md)
+after running `scripts/bench-regex`.
+
+```sh
+suite=target/bench-regex/rebar
+rebar measure -d "$suite" -t
+rebar measure -d "$suite" > target/regex-rebar.csv
+rebar cmp target/regex-rebar.csv
+```
+
+The [runner](../../perf/bench/regex/grep.cpp) accepts the
+[KLV protocol](https://github.com/BurntSushi/rebar/blob/463d00f31887e84c38467805b9e3122c314b9521/KLV.md)
+for the **grep** model. It counts matching lines, including line splitting
+in every timing. The three local adapters use the same C++ line loop.
+They accept one case-sensitive, anchored, preselected byte pattern each
+run. RE2 uses its full-match API. Heather selects a routine or checked table
+built ahead of time. Unsupported patterns, flags and models fail explicitly.
+No pattern compilation is timed. Results cover this local suite only.
+
+* [Three fixed cases](../../perf/bench/regex/rebar/definitions/lines.toml)
+  cover identifiers, hex, restricted refs, CRLF, empty lines and a final
+  unterminated line.
+* [The source case](../../perf/bench/regex/source.py) extracts ASCII word
+  runs from `lib/lang/lexer/*.hthr`, including comments, with repetitions
+  preserved. Python computes the expected count. At `fc19428d3360`, 32,382
+  of 41,363 candidates matched. Save the emitted haystack hash with results.
+  This measures classification of already separated candidates. The cost of
+  finding token boundaries needs its own end-to-end measurement.
+
+For broader rebar coverage, select supported patterns from the upstream
+suite before tuning. Publish exclusions and generation failures. Add
+`count` and `count-spans` only with specified unanchored search, match
+priority, non-overlap and empty-match advancement. Use `compile` to measure
+from pattern to executable artifact with separate cold and cached numbers.
+Capture positions and Unicode modes need their own contracts.
+
+## Starting evidence
+
+[Warm medians](../../perf/bench/regex/epyc.csv) from the script on
+`fc19428d3360` plus these benchmark files, AMD EPYC 9V74 VM, vCPU 3,
+GCC 14.2 `-O3 -march=native`, Debian RE2 20240702. A dash means the path
+was unavailable. The emitted identifier, hex and generic assembly was
+unchanged from the earlier exploratory run on `cc9d42495737`.
+
+| Case | Embedded | Generic | RE2 | Handwritten Heather |
+|---|---:|---:|---:|---:|
+| Identifier, 16 B | 34 ns | 18 ns | 79 ns | 32 ns |
+| Identifier, 64 B | 133 ns | 96 ns | 176 ns | 124 ns |
+| Identifier, 1 MiB | 418 MB/s | 529 MB/s | 592 MB/s | 231 MB/s |
+| Restricted ref, 1 MiB | — | 513 MB/s | 635 MB/s | — |
+| First byte invalid, 1 MiB | 2.64 ms | 1.86 ms | 62 ns | 3 ns |
+| Prefix of 8 B, 1 MiB | 3.09 ms | — | 80 ns | 21 ns |
+
+[rebar 463d00f results](../../perf/bench/regex/epyc-rebar.csv) from the
+same build and CPU, with the default measurement and warmup budgets.
+The version suffix `-dirty` records these benchmark and documentation
+edits. The SHA-256 of the source haystack was
+`fc0bb631aaf1d8b533015fde24940d7ad43b229c2f73039680674fb3728870e2`.
+
+| Grep, median per haystack | Embedded | Generic | RE2 FullMatch |
+|---|---:|---:|---:|
+| Fixed identifier lines | 305 µs | 210 µs | 960 µs |
+| Source words | 677 µs | 607 µs | 1,550 µs |
+
+Short calls look promising. The handwritten loop also shows the danger of
+optimizing only for short prefixes. It loses on long positives. Neither
+these examples nor the grep suite establishes general search performance.
+
+## What to prove and optimize, in order
+
+1. **Stop on a checked dead state.** In the
+   [identifier](../../examples/owned-native/matchers.hthr) layout above,
+   rows are eight words wide. Offset 8 rejects and every transition goes
+   back to 8. Offset 24 is the extra fallback row. A test for the fallback
+   alone misses the reachable sink. Have the generator propose a row or
+   set of rows. Check that none accepts and every byte transition stays in
+   the set. By induction no remaining suffix can accept. A full matcher
+   returns zero there. A scanner returns its previous best, including a
+   possible empty match. A nonaccepting row with a path to acceptance
+   must continue. Preserve the existing length premise and the encoding
+   of zero for failure and `k + 1` for success.
+
+   In [matcher.hthr](../../lib/std/text/regex/matcher.hthr) the generated
+   `name::code` currently closes by `refl`. Keep the existing walk as the
+   reference and prove the stopped walk returns the same answer. The
+   scanner's `lift_walk` compares *whole* states, but the byte counter
+   differs after an early exit. Prove equality of the returned `best`
+   field at `scan_code` instead. Reuse `Table::scan_words` and the existing
+   `scan_longest`, `scan_accepts` and `scan_maximal` statements.
+2. **Measure the change before SIMD.** Prove a bound on bytes visited for
+   this rule, at most nine on `prefix8` and one on `first_bad`. Test 64 B
+   through 1 MiB. Proposed gates on the same machine are a 1 MiB median
+   within 2× the 64 B median for each early stop, no more than 10% loss
+   on long positives across repeated runs, and all counts unchanged.
+   Investigate noisy runs before treating a miss as a regression.
+3. **Improve the scalar representation.** The measured generic runner was
+   128 bytes excluding tables. The 2,714-byte embedded identifier included
+   a 2,048-byte class map and two copies of a 256-byte transition table.
+   Try shared read-only tables, narrower entries with a checked fit proof
+   and removal of redundant narrowing after range guards. Measure each
+   independently. Aim first for embedded throughput within 10% of generic,
+   then parity with RE2 on the positive cases. Keep a generic fallback
+   when specialization or a size budget fails.
+4. **Make a lexer someone can use.** Check one automaton for an ordered
+   rule set. Return the longest span and earliest rule on ties. Reject
+   zero-width token rules or prove progress. Compare complete streams of
+   token kinds, spans and errors on real files. Heather's
+   [existing lexer](../../lib/lang/lexer/lexer_scan.hthr) already distinguishes
+   DEAD, hard FAIL and end of input. The regex measurement says nothing
+   about its speed. Preserve those distinctions before claiming a drop-in
+   replacement. A long live path followed by fallback to a short token can
+   still cause quadratic rescanning. Bound backup or demonstrate a separate
+   linear algorithm. A second client could be an ordered CI path policy
+   with explicit byte semantics and include/exclude precedence.
+5. **Vectorize a justified operation.** Start with a self-loop over a byte
+   class. Find the first failing lane, preserve the last accept, and handle
+   short tails without overreading. Check the instruction semantics, feature
+   dispatch and scalar fallback against the same theorem. A literal filter
+   needs a no-false-negatives proof. Track
+   [vector support](../../issues/native-vector-instructions.md) separately.
+
+### Proof boundary and prior work
+
+The [table checker](../../lib/std/text/regex/table.hthr) validates proposed
+DFAs. [Generic execution](../../lib/std/text/regex/native.hthr) relates the
+word walk to the checked language. [Generated matchers](../../lib/std/text/regex/matcher.hthr)
+also expose longest-prefix theorems. [UTF-8 translation](../../lib/std/text/regex/utf8.hthr)
+connects scalar expressions to bytes. These facts make it possible to change
+a representation without changing what the public rule means.
+
+Keep source-level results separate from what the CLI reports for each emitted
+routine. The exploratory certificates covered the reflected program.
+The generic runner had a closed reflected precondition on well-coded inputs.
+Embedded routines and probes had caller obligations. Before claiming a linked
+library proof, establish [source agreement](owned-native-cli.md#agreement-with-the-heather-source),
+discharge the ABI and memory premises and check the linked code and table
+bytes. Checked evaluation of the lists does not verify the Python conversion
+or the C++ caller.
+
+[HOL4](https://github.com/HOL-Theorem-Prover/HOL/tree/01abca4c9a7ebc9bb974dcc0f73d76e405606f40/examples/formal-languages/regular)
+already has proof-producing derivative construction.
+[CakeML grep](https://github.com/CakeML/cakeml/blob/7babc3d091ea644e651f0b3835c7a2d336ac306c/examples/compilation/x64/proofs/grepProofScript.sml)
+reaches x64 for a whole program.
+[lean-regex](https://github.com/pandaman64/lean-regex#formal-verification)
+addresses captures and match selection. Heather's proposed contribution is
+an embeddable, competitively timed lexer with a checkable choice of rule and
+span across multiple generated implementations.
+
+### 🔴 ALSO FAILING ON MASTER
+
+Partial warm-cache check on `fc19428d3360` — one generation refusal,
+also present at `cc9d42495737`.
+Changing `native_regex` in [routes.hthr](../../perf/bench/regex/routes.hthr)
+to `native_matcher` failed with `unsupported constructor Cons` for
+`refname_run`. The generic path succeeded. Track embedded coverage separately.
+
+Historically at `cc9d42495737`, two cold attempts hit the CPU cap and four cached attempts
+reached the address-space cap. The benchmark uses one kernel worker and
+larger generation budgets. These were resource stops, separate from the
+one unsupported pattern.
+
+For a second application of reusable, checked byte operations, see
+[Git packs and DEFLATE](git-packs.md).
