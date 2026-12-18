@@ -1,0 +1,277 @@
+// Calls in the second lowering. The call, the stores around it and
+// a system call are unchanged. The only branch is the guard's jump
+// to the stop label, which lies in the reserved range.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_moves;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_kept;
+import x86_64_memory_contract;
+import x86_64_stack_runs;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+theorem shorten_call(pick: Nat → Bool, p: Prog, saved, sources: List<Gpr>, moves: List<Instruction>, callee: Nat):
+    call_prog(saved, p, sources, moves, callee).shorten(pick) = call_prog(saved, p.shorten(pick), sources, moves, callee) {
+    let opened = At(saved.spills(p, 0), 0, Block(stack_lower(sources.len())));
+    let staged = trans(shorten_spills(pick, sources, opened, 0),
+        cong_fn(λ (q: Prog) => sources.spills(At(q, 0, Block(stack_lower(sources.len()))), 0), shorten_spills(pick, saved, p, 0)));
+    let call = λ (q: Prog) => At(At(At(q, 0, Block(moves)), 0, CallTo(callee + 1)), 0, Block(stack_raise(sources.len())));
+    trans(shorten_reloads(pick, saved, call(call_staged(saved, p, sources)), 0),
+        cong_fn(λ (q: Prog) => saved.reloads(call(q), 0), staged))
+}
+
+theorem shorten_guard(pick: Nat → Bool, p: Prog, need, stop: Nat, reserved: pick(stop) = False):
+    p.guarded(need, stop).shorten(pick) = p.shorten(pick).guarded(need, stop) {
+    cong_fn(λ (b: Bool) => At(At(p.shorten(pick), 0, Block([guard_lower()])).branched_by(guard_test(need), stop, b),
+        0, Block([guard_raise()])), reserved)
+}
+
+priv theorem retry_staged(pick: Nat → Bool, next: List<Place> → List<Place> → Type,
+    file: File, saved: List<Gpr>, staged: File, prog: Prog, callee: Nat, args: List<Nat>, result: Nat,
+    also: List<Nat>, ps, qs: List<Place>, names: Nat, rest: next(ps, qs)):
+    Retries(pick, λ out => next(out.placement),
+        file.emit_call_staged(saved, staged, prog, callee, args, result, also, ps, names),
+        file.emit_call_staged(saved, staged, prog.shorten(pick), callee, args, result, also, qs, names)) {
+    match staged.sources(args.drop(6)) {
+        None => trivial,
+        Some(sources) => match sources.len().same(args.drop(6).len()) && staged.outputs_check(word_ports(args.drop(6)), sources) {
+            False => trivial,
+            True => match staged.move_outputs(ArgumentMove::ports(staged.call_moves(args.take(6))),
+                ArgumentMove::registers(staged.call_moves(args.take(6)))) {
+                None => trivial,
+                Some(moves) => match moves.file.outputs_check(word_ports(args.take(6)), argument_registers()) &&
+                    leaves_all(moves.code, callee_saved()) {
+                    False => trivial,
+                    True => Exists(qs, ⟨cong_fn(λ (q: Prog) => Some(Emitted(q, file.called(saved, result, also), qs, names)),
+                        sym(shorten_call(pick, prog, saved, sources, moves.code, callee))), rest⟩),
+                },
+            },
+        },
+    }
+}
+
+priv theorem retry_budget(pick: Nat → Bool, next: List<Place> → List<Place> → Type, file: File, added: Nat,
+    saved: List<Gpr>, prog: Prog, callee: Nat, args: List<Nat>, result: Nat, also: List<Nat>,
+    ps, qs: List<Place>, names, bound: Nat, rest: next(ps, qs)):
+    Retries(pick, λ out => next(out.placement),
+        file.emit_call_saving_more(added, saved, prog, callee, args, result, also, ps, names, bound, [], []),
+        file.emit_call_saving_more(added, saved, prog.shorten(pick), callee, args, result, also, qs, names, bound, [], [])) {
+    match (callee + 1).leb(bound) && (args_lend([], lent_count([], callee), 0, args) && (args.drop(6).len().leb(call_stack_limit(added)) &&
+        answer_registers().take(also.len()).clear_of(saved))) {
+        False => trivial,
+        True => retry_staged(pick, next, file, saved, file.write(Rsp, None), prog, callee, args, result, also, ps, qs, names, rest),
+    }
+}
+
+// The call consumes only the spill mask. The remaining placements
+// may differ at the next routine's header.
+theorem retry_call_more(pick: Nat → Bool, next: List<Place> → List<Place> → Type, file: File, added, slots: Nat,
+    prog: Prog, callee: Nat, args: List<Nat>, result: Nat, also: List<Nat>, ps, qs: List<Place>, names, bound: Nat,
+    saves: call_saves(ps) = call_saves(qs), rest: next(after_saves(ps), after_saves(qs))):
+    Retries(pick, λ out => next(out.placement), file.emit_call_more(added, slots, prog, callee, args, result, also, ps, names, bound, [], []),
+        file.emit_call_more(added, slots, prog.shorten(pick), callee, args, result, also, qs, names, bound, [], [])) {
+    let call = λ (saved: List<Gpr>) (p: Prog) (pl: List<Place>) => match saves_ok(slots, saved) {
+        False => None,
+        True => file.emit_call_saving_more(added, saved, p, callee, args, result, also, pl, names, bound, [], []),
+    };
+    let same: Retries(pick, λ out => next(out.placement), call(call_saves(ps), prog, after_saves(ps)),
+        call(call_saves(ps), prog.shorten(pick), after_saves(qs))) = match saves_ok(slots, call_saves(ps)) {
+            False => trivial,
+            True => retry_budget(pick, next, file, added, call_saves(ps), prog, callee, args, result, also, after_saves(ps),
+                after_saves(qs), names, bound, rest),
+        };
+    j(saves, λ saved _ => Retries(pick, λ out => next(out.placement), call(call_saves(ps), prog, after_saves(ps)),
+        call(saved, prog.shorten(pick), after_saves(qs))), same)
+}
+
+theorem retry_call_by(pick: Nat → Bool, next: List<Place> → List<Place> → Type, g: CallGuards, slots: Nat,
+    prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>, spare: Nat, ps, qs: List<Place>, names, bound: Nat,
+    reserved: g.guards(callee) = True → pick(g.stop) = False,
+    saves: call_saves(ps) = call_saves(qs), rest: next(after_saves(ps), after_saves(qs))):
+    Retries(pick, λ out => next(out.placement),
+        emit_call_by(g, slots, prog, file, callee, arguments, results, spare, ps, names, bound),
+        emit_call_by(g, slots, prog.shorten(pick), file, callee, arguments, results, spare, qs, names, bound)) {
+    let call = λ (p: Prog) (pl: List<Place>) => file.emit_call_more(call_extra(arguments), slots, p, callee,
+        typed_ids(arguments), call_result(results, spare), call_also(results), pl, names, bound, [], []);
+    let retry = λ (p: Prog) => retry_call_more(pick, next, file, call_extra(arguments), slots, p, callee, typed_ids(arguments),
+        call_result(results, spare), call_also(results), ps, qs, names, bound, saves, rest);
+    let need = g.need_for(callee, arguments);
+    let allowed = need.leb(guard_most());
+    let code = λ (b: Bool) (fits: Bool) (p: Prog) (pl: List<Place>) => match b {
+        False => call(p, pl),
+        True => match fits { False => None, True => call(p.guarded(need, g.stop), pl) },
+    };
+    let result = λ (b: Bool) (fits: Bool) => Retries(pick, λ out => next(out.placement), code(b, fits, prog, ps),
+        code(b, fits, prog.shorten(pick), qs));
+    match guarded: g.guards(callee) as λ b => result(b, allowed) {
+        False => retry(prog),
+        True => match allowed as λ fits => result(True, fits) {
+            False => trivial,
+            True => {
+                let before = prog.guarded(need, g.stop);
+                j(shorten_guard(pick, prog, need, g.stop, reserved(guarded)),
+                    λ p _ => Retries(pick, λ out => next(out.placement), call(before, ps), call(p, qs)), retry(before))
+            },
+        },
+    }
+}
+
+// Forwarded arguments need no new stack area. The forwarding test
+// uses the frame and guard membership, both fixed by the first pass.
+theorem retry_frame_call(pick: Nat → Bool, next: List<Place> → List<Place> → Type, g: CallGuards, slots: Nat,
+    m: Moved, qs: List<Place>, callee: Nat, arguments, results: List<Typed>, spare, names, bound: Nat,
+    reserved: g.guards(callee) = True → pick(g.stop) = False,
+    saves: call_saves(m.placement) = call_saves(qs), rest: next(after_saves(m.placement), after_saves(qs))):
+    Retries(pick, λ out => next(out.placement), emit_frame_call(g, slots, m, callee, arguments, results, spare, names, bound),
+        emit_frame_call(g, slots, Moved(m.prog.shorten(pick), m.file, m.frame, qs), callee, arguments, results, spare, names, bound)) {
+    match forwardable(g, slots, m, callee, arguments) {
+        True => retry_call_more(pick, next, m.file, call_extra(arguments), 0, m.prog, callee, typed_ids(arguments).take(6),
+            call_result(results, spare), call_also(results), m.placement, qs, names, bound, saves, rest),
+        False => retry_call_by(pick, next, g, frame_room(m.frame, slots), m.prog, m.file, callee, arguments, results, spare,
+            m.placement, qs, names, bound, reserved, saves, rest),
+    }
+}
+
+theorem retry_emit_sys(pick: Nat → Bool, next: List<Place> → List<Place> → Type, saves: Nat, prog: Prog, file: File,
+    call: SysCall, ps, qs: List<Place>, names: Nat, rest: next(ps, qs)):
+    Retries(pick, λ out => next(out.placement), emit_sys(saves, prog, file, call, ps, names),
+        emit_sys(saves, prog.shorten(pick), file, call, qs, names)) {
+    match file.move_outputs(sys_entries(file, call), sys_targets(file, call)) {
+        None => trivial,
+        Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
+            (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) {
+            False => trivial,
+            True => Exists(qs, ⟨refl, rest⟩),
+        },
+    }
+}
+
+// Lift an instruction sequence after the moves at the head of the
+// placement. None on the first pass carries no obligation.
+theorem retry_after_moves(pick: Nat → Bool, mid, next: List<Place> → List<Place> → Type,
+    a, b: Option<Moved>, emit: Moved → Option<Emitted>, head: MoveRetries(pick, mid, a, b),
+    step: (m: Moved) → (qs: List<Place>) → mid(m.placement, qs) →
+        Retries(pick, λ out => next(out.placement), emit(m), emit(Moved(m.prog.shorten(pick), m.file, m.frame, qs)))):
+    FrameRetries(pick, λ out => next(out.emitted.placement), a.and_then(λ m => framed_as(emit(m), m.frame)),
+        b.and_then(λ m => framed_as(emit(m), m.frame))) {
+    let after = λ (m: Moved) => framed_as(emit(m), m.frame);
+    let result = λ (u: Option<Moved>) (v: Option<Moved>) =>
+        FrameRetries(pick, λ out => next(out.emitted.placement), u.and_then(after), v.and_then(after));
+    (match a as λ x => MoveRetries(pick, mid, x, b) → result(x, b) {
+        None => λ _ => trivial,
+        Some(m) => λ h => {
+            let ⟨qs, eq, linked⟩ = h;
+            let moved = Moved(m.prog.shorten(pick), m.file, m.frame, qs);
+            j(sym(eq), λ v _ => result(Some(m), v), retry_framed_as(pick, λ out => next(out.emitted.placement),
+                m.frame, emit(m), emit(moved), step(m, qs, linked)))
+        },
+    })(head)
+}
+
+fn CallTails(next: List<Place> → List<Place> → Type, ps, qs: List<Place>) → Type {
+    (call_saves(ps) = call_saves(qs)) ∧ next(after_saves(ps), after_saves(qs))
+}
+
+theorem retry_call(pick: Nat → Bool, next: List<Place> → List<Place> → Type,
+    g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps, qs: List<Place>, names, callee: Nat, arguments, results: List<Typed>,
+    reserved: g.guards(callee) = True → pick(g.stop) = False,
+    head: MoveRetries(pick, CallTails(next), frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs))):
+    FrameRetries(pick, λ out => next(out.emitted.placement),
+        Body::Call(callee, arguments, results).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        Body::Call(callee, arguments, results).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)) {
+    retry_after_moves(pick, CallTails(next), next, frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs),
+        λ m => emit_frame_call(g, slots, m, callee, arguments, results, spare, names, bound), head,
+        λ m tail linked => retry_frame_call(pick, next, g, slots, m, tail, callee, arguments, results, spare, names, bound,
+            reserved, linked.left, linked.right))
+}
+
+theorem retry_sys(pick: Nat → Bool, next: List<Place> → List<Place> → Type,
+    g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps, qs: List<Place>, names: Nat, call: SysCall,
+    head: MoveRetries(pick, next, frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs))):
+    FrameRetries(pick, λ out => next(out.emitted.placement),
+        Body::Sys(call).emit_by(g, saves, slots, [], bound, spare, prog, file, frame, ps, names),
+        Body::Sys(call).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names)) {
+    retry_after_moves(pick, next, next, frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs),
+        λ m => emit_sys(saves, m.prog, m.file, call, m.placement, names), head,
+        λ m tail linked => retry_emit_sys(pick, next, saves, m.prog, m.file, call, m.placement, tail, names, linked))
+}
+
+theorem retry_emit_exit(pick: Nat → Bool, next: List<Place> → List<Place> → Type, prog: Prog, file: File,
+    status: Nat, ps, qs: List<Place>, names: Nat, rest: next(ps, qs)):
+    Retries(pick, λ out => next(out.placement), emit_exit(prog, file, status, ps, names),
+        emit_exit(prog.shorten(pick), file, status, qs, names)) {
+    match file.find(Held(status, Word)) {
+        None => trivial,
+        Some(_) => Exists(qs, ⟨refl, rest⟩),
+    }
+}
+
+theorem retry_exit(pick: Nat → Bool, next: List<Place> → List<Place> → Type,
+    g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    ps, qs: List<Place>, names, status: Nat, ends: Option<PassEnds>,
+    head: MoveRetries(pick, next, frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs))):
+    FrameRetries(pick, λ out => next(out.emitted.placement),
+        Body::Exit(status).emit_in(g, saves, slots, [], bound, spare, prog, file, frame, ps, names, ends),
+        Body::Exit(status).emit_in(g, saves, slots, short, bound, spare, prog.shorten(pick), file, frame, qs, names, ends)) {
+    retry_after_moves(pick, next, next, frame_moves(saves, slots, prog, file, frame, ps),
+        frame_moves(saves, slots, prog.shorten(pick), file, frame, qs),
+        λ m => emit_exit(m.prog, m.file, status, m.placement, names), head,
+        λ m tail linked => retry_emit_exit(pick, next, m.prog, m.file, status, m.placement, tail, names, linked))
+}
+
+// The planner places Spilling(mask) after the moves of a call. This
+// marker ends frame_moves even when one of the two suffixes starts
+// with a move for a later instruction.
+theorem call_tail_prefix(next: List<Place> → List<Place> → Type, mask: Nat, ps, qs: List<Place>,
+    step: (tail: List<Place>) → next(tail ++ ps, tail ++ qs), rest: List<Place>):
+    CallTails(next, rest ++ Cons(Spilling(mask), ps), rest ++ Cons(Spilling(mask), qs)) {
+    let keep: (xs: List<Place>) → next(xs ++ Cons(Spilling(mask), ps), xs ++ Cons(Spilling(mask), qs)) =
+        λ xs => rewrite(sym(xs.append_assoc([Spilling(mask)], ps)), sym(xs.append_assoc([Spilling(mask)], qs)), step(xs ++ [Spilling(mask)]));
+    match rest {
+        Nil => ⟨refl, step([])⟩,
+        Cons(place, more) => match place {
+            Spilling(_) => ⟨refl, keep(more)⟩,
+            _ => ⟨refl, keep(Cons(place, more))⟩,
+        },
+    }
+}
+
+theorem retry_call_prefix(pick: Nat → Bool, next: List<Place> → List<Place> → Type,
+    g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    prefix: List<Place>, mask: Nat, ps, qs: List<Place>, names, callee: Nat, arguments, results: List<Typed>,
+    reserved: g.guards(callee) = True → pick(g.stop) = False,
+    step: (tail: List<Place>) → next(tail ++ ps, tail ++ qs)):
+    FrameRetries(pick, λ out => next(out.emitted.placement),
+        Body::Call(callee, arguments, results).emit_by(g, saves, slots, [], bound, spare, prog,
+            file, frame, prefix ++ Cons(Spilling(mask), ps), names),
+        Body::Call(callee, arguments, results).emit_by(g, saves, slots, short, bound, spare, prog.shorten(pick),
+            file, frame, prefix ++ Cons(Spilling(mask), qs), names)) {
+    let xs = Cons(Spilling(mask), ps);
+    let ys = Cons(Spilling(mask), qs);
+    let head = retry_frame_moves(pick, CallTails(next), saves, slots, prefix, xs, ys, trivial, trivial,
+        call_tail_prefix(next, mask, ps, qs, step), prog, file, frame);
+    retry_call(pick, next, g, saves, slots, short, bound, spare, prog, file, frame, prefix ++ xs, prefix ++ ys,
+        names, callee, arguments, results, reserved, head)
+}

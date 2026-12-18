@@ -1,0 +1,782 @@
+// A framed leaf consumes leading moves and one instruction group at a
+// time. Both passes must consume the same group, including its skipped
+// tail, but can leave different placements for the rest of the body.
+import bytes_level;
+import bytes_level_frame;
+import bytes_level_lower;
+import bytes_level_alloc;
+import bytes_level_prefetch;
+import bytes_level_retry;
+import bytes_level_retry_branch;
+import bytes_level_retry_moves;
+import bytes_level_retry_labels;
+import bytes_level_plan;
+import bytes_level_scan;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_reads;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_block;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import x86_64_shorten;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn StepRetries(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, a, b: Option<FusedStepped>) → Type {
+    match a {
+        None => True,
+        Some(st) => Exists<List<Place>>(λ qs => (b = Some(FusedStepped(st.skip, st.emitted.retried(pick, qs)))) ∧
+            rel(st.emitted.placement, qs)),
+    }
+}
+
+theorem retry_step_of(pick: Nat → Bool, rel: List<Place> → List<Place> → Type, skip: Nat, a, b: Option<Emitted>,
+    same: Retries(pick, λ e => rel(e.placement), a, b)):
+    StepRetries(pick, rel, step_of(skip, a), step_of(skip, b)) {
+    (match a as λ x => Retries(pick, λ e => rel(e.placement), x, b) → StepRetries(pick, rel, step_of(skip, x), step_of(skip, b)) {
+        None => λ _ => trivial,
+        Some(_) => λ retry => {
+            let ⟨qs, done, related⟩ = retry;
+            Exists(qs, ⟨cong_fn(λ (x: Option<Emitted>) => step_of(skip, x), done), related⟩)
+        },
+    })(same)
+}
+
+// Fused groups consume the destination and leave the rest of the
+// placement untouched. All their code is straight-line, including a
+// comparison through a plain or indexed address.
+theorem retry_of_code(pick: Nat → Bool, code: List<Instruction>):
+    Asm::of_code(code) = Asm::of_code(code).shorten(pick) {
+    let it = λ (b: Bool) => match b { True => Block(code), False => Guarded(code) };
+    match no_divides(code) as λ b => it(b) = it(b).shorten(pick) { True => refl, False => refl }
+}
+
+section(pick: Nat → Bool, rel: List<Place> → List<Place> → Type) {
+
+theorem retry_lowered_checked(saves: Nat, prog: Prog, lowered: Option<Lowered>, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_lowered_checked(saves, prog, lowered, later, names),
+        emit_lowered_checked(saves, prog.shorten(pick), lowered, tail, names)) {
+    match lowered {
+        None => trivial,
+        Some(l) => match leaves_all(l.code, body_kept(saves)) {
+            False => trivial,
+            True => Exists(tail, ⟨cong_fn(λ (item: Asm) => Some(Emitted(At(prog.shorten(pick), 0, item), l.file, tail, names)), retry_of_code(pick, l.code)), related⟩),
+        },
+    }
+}
+
+theorem retry_fused2_at(saves: Nat, prog: Prog, file: File, i1, i2: Instr, dst: Gpr, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_fused2_at(saves, prog, file, i1, i2, dst, later, names),
+        emit_fused2_at(saves, prog.shorten(pick), file, i1, i2, dst, tail, names)) {
+    match i1 {
+        Compute(Resize(from, to, step, cond)) => match from.eq_dec(1) {
+            Inr(_) => trivial,
+            Inl(_) => match to.eq_dec(64) {
+                Inr(_) => trivial,
+                Inl(_) => match i2 {
+                    Compute(Add(w, out, l, r)) => match w.eq_dec(64) {
+                        Inr(_) => trivial,
+                        Inl(_) => retry_lowered_checked(pick, rel, saves, prog, file.lower_carry2(dst, step, cond, out, l, r), later, tail, names, related),
+                    },
+                    _ => trivial,
+                },
+            },
+        },
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
+            Inr(_) => trivial,
+            Inl(_) => match i2 {
+                Compute(node) => match compare_node_of(node) {
+                    None => trivial,
+                    Some(cmp) => match dst.low_byte() {
+                        None => trivial,
+                        Some(low) => match file.word_cmp_addr(place) {
+                            None => trivial,
+                            Some(addr) => match file.word_cmp_side(loaded, cmp.left, cmp.right) {
+                                None => trivial,
+                                Some(_) => match leaves_all([MovRI32(low_byte_gpr(low), BitVec::zero()), cmp.op.instruction(low)], body_kept(saves)) {
+                                    False => trivial,
+                                    True => match addr {
+                                        PlainCmpAddr(_, _) => Exists(tail, ⟨refl, related⟩),
+                                        IndexedCmpAddr(_) => Exists(tail, ⟨refl, related⟩),
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                _ => trivial,
+            },
+        },
+        _ => trivial,
+    }
+}
+
+theorem retry_fused3_at(saves: Nat, prog: Prog, file: File, i1, i2, i3: Instr, dst: Gpr, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_fused3_at(saves, prog, file, i1, i2, i3, dst, later, names),
+        emit_fused3_at(saves, prog.shorten(pick), file, i1, i2, i3, dst, tail, names)) {
+    match i1 {
+        Compute(Resize(from, to, step, cond)) => match from.eq_dec(1) {
+            Inr(_) => trivial,
+            Inl(_) => match to.eq_dec(64) {
+                Inr(_) => trivial,
+                Inl(_) => match double_instr_of(i2) {
+                    None => trivial,
+                    Some(dbl) => match i3 {
+                        Compute(Add(w, out, l, r)) => match w.eq_dec(64) {
+                            Inr(_) => trivial,
+                            Inl(_) => retry_lowered_checked(pick, rel, saves, prog,
+                                file.lower_carry3_double(dst, step, cond, dbl.doubled, dbl.x, out, l, r), later, tail, names, related),
+                        },
+                        _ => trivial,
+                    },
+                },
+            },
+        },
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
+            Inr(_) => trivial,
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
+                        Inr(_) => trivial,
+                        Inl(_) => retry_fused2_at(pick, rel, saves, prog, file, Load(8, alias, place), i3, dst, later, tail, names, related),
+                    },
+                },
+                _ => trivial,
+            },
+        },
+        _ => trivial,
+    }
+}
+
+theorem retry_fused4_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4: Instr, dst: Gpr, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_fused4_at(saves, prog, file, i1, i2, i3, i4, dst, later, names),
+        emit_fused4_at(saves, prog.shorten(pick), file, i1, i2, i3, i4, dst, tail, names)) {
+    match i1 {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
+            Inr(_) => trivial,
+            Inl(_) => match i2 {
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match to.eq_dec(64) {
+                                Inr(_) => trivial,
+                                Inl(_) => match cond2.eq_dec(cond) {
+                                    Inr(_) => trivial,
+                                    Inl(_) => match i4 {
+                                        Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                            Inr(_) => trivial,
+                                            Inl(_) => match add_step_of(step, out, al, ar) {
+                                                None => trivial,
+                                                Some(as_) => match file.word_cmp_addr(place) {
+                                                    None => trivial,
+                                                    Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                        None => trivial,
+                                                        Some(_) => match file.carry_tail_kind(as_.acc) {
+                                                            None => trivial,
+                                                            Some(tk) => match leaves_all(tk.code(dst), body_kept(saves)) {
+                                                                False => trivial,
+                                                                True => match addr {
+                                                                    PlainCmpAddr(_, _) => Exists(tail, ⟨refl, related⟩),
+                                                                    IndexedCmpAddr(_) => Exists(tail, ⟨refl, related⟩),
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                        _ => trivial,
+                                    },
+                                },
+                            },
+                        },
+                        _ => trivial,
+                    },
+                },
+                _ => trivial,
+            },
+        },
+        _ => trivial,
+    }
+}
+
+theorem retry_fused5_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5: Instr, dst: Gpr, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_fused5_at(saves, prog, file, i1, i2, i3, i4, i5, dst, later, names),
+        emit_fused5_at(saves, prog.shorten(pick), file, i1, i2, i3, i4, i5, dst, tail, names)) {
+    match i1 {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
+            Inr(_) => trivial,
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
+                        Inr(_) => trivial,
+                        Inl(_) => retry_fused4_at(pick, rel, saves, prog, file, Load(8, alias, place), i3, i4, i5, dst, later, tail, names, related),
+                    },
+                },
+                Compute(UnsignedLessThan(wc, cond, cl, cr)) => match wc.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match i3 {
+                        Compute(Resize(from, to, step, cond2)) => match from.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match to.eq_dec(64) {
+                                Inr(_) => trivial,
+                                Inl(_) => match cond2.eq_dec(cond) {
+                                    Inr(_) => trivial,
+                                    Inl(_) => match double_instr_of(i4) {
+                                        None => trivial,
+                                        Some(dbl) => match i5 {
+                                            Compute(Add(wa, out, al, ar)) => match wa.eq_dec(64) {
+                                                Inr(_) => trivial,
+                                                Inl(_) => match add_step_of(step, out, al, ar) {
+                                                    None => trivial,
+                                                    Some(as_) => match as_.acc.eq_dec(dbl.doubled) {
+                                                        Inr(_) => trivial,
+                                                        Inl(_) => match file.word_cmp_addr(place) {
+                                                            None => trivial,
+                                                            Some(addr) => match file.word_cmp_side(loaded, cl, cr) {
+                                                                None => trivial,
+                                                                Some(_) => match file.find(Held(dbl.x, Word)) {
+                                                                    None => trivial,
+                                                                    Some(fx) => match leaves_all(carry_tail_double(dst, fx.register), body_kept(saves)) {
+                                                                        False => trivial,
+                                                                        True => match addr {
+                                                                            PlainCmpAddr(_, _) => Exists(tail, ⟨refl, related⟩),
+                                                                            IndexedCmpAddr(_) => Exists(tail, ⟨refl, related⟩),
+                                                                        },
+                                                                    },
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                            _ => trivial,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                        _ => trivial,
+                    },
+                },
+                _ => trivial,
+            },
+        },
+        _ => trivial,
+    }
+}
+
+theorem retry_fused6_at(saves: Nat, prog: Prog, file: File, i1, i2, i3, i4, i5, i6: Instr, dst: Gpr, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement),
+        emit_fused6_at(saves, prog, file, i1, i2, i3, i4, i5, i6, dst, later, names),
+        emit_fused6_at(saves, prog.shorten(pick), file, i1, i2, i3, i4, i5, i6, dst, tail, names)) {
+    match i1 {
+        Load(bytes, loaded, place) => match bytes.eq_dec(8) {
+            Inr(_) => trivial,
+            Inl(_) => match i2 {
+                Compute(Move(wm, alias, src)) => match wm.eq_dec(64) {
+                    Inr(_) => trivial,
+                    Inl(_) => match src.eq_dec(loaded) {
+                        Inr(_) => trivial,
+                        Inl(_) => retry_fused5_at(pick, rel, saves, prog, file, Load(8, alias, place), i3, i4, i5, i6, dst, later, tail, names, related),
+                    },
+                },
+                _ => trivial,
+            },
+        },
+        _ => trivial,
+    }
+}
+
+}
+
+// The retry may change what follows a fused destination, but must
+// still select the original destination and leave related suffixes.
+fn DestRetries(rel: List<Place> → List<Place> → Type, a, b: Option<FusedPlace>) → Type {
+    match a {
+        None => True,
+        Some(fp) => Exists<List<Place>>(λ qs => (b = Some(FusedPlace(fp.dst, qs))) ∧ rel(fp.later, qs)),
+    }
+}
+
+section(pick: Nat → Bool, rel: List<Place> → List<Place> → Type) {
+
+priv theorem retry_at_dest(k: Nat, a, b: Option<FusedPlace>, emit, again: FusedPlace → Option<Emitted>,
+    dest: DestRetries(rel, a, b),
+    body: (fp: FusedPlace) → (qs: List<Place>) → rel(fp.later, qs) →
+        Retries(pick, λ e => rel(e.placement), emit(fp), again(FusedPlace(fp.dst, qs)))):
+    StepRetries(pick, rel, step_of(k, a.and_then(emit)), step_of(k, b.and_then(again))) {
+    (match a as λ x => DestRetries(rel, x, b) →
+        StepRetries(pick, rel, step_of(k, x.and_then(emit)), step_of(k, b.and_then(again))) {
+        None => λ _ => trivial,
+        Some(fp) => λ ok => {
+            let ⟨qs, same, related⟩ = ok;
+            rewrite(same, retry_step_of(pick, rel, k, emit(fp), again(FusedPlace(fp.dst, qs)), body(fp, qs, related)))
+        },
+    })(dest)
+}
+
+theorem retry_fused_step(saves: Nat, p: Prog, file: File, i: Instr, rest: List<Instr>, ps, qs: List<Place>, names: Nat,
+    arity: fused_arity(i, ps) = fused_arity(i, qs),
+    dest: (k: Nat) → DestRetries(rel, fused_place(k, saves, ps), fused_place(k, saves, qs)),
+    single: fused_arity(i, ps) = Arity1 → Retries(pick, λ e => rel(e.placement),
+        i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names))):
+    StepRetries(pick, rel, fused_step(saves, p, file, i, rest, ps, names),
+        fused_step(saves, p.shorten(pick), file, i, rest, qs, names)) {
+    let by_arity = λ (prog: Prog) (placement: List<Place>) (a: FusedArity) => match a {
+        Arity1 => step_of(0, i.emit(saves, prog, file, placement, names)),
+        Arity2 => match rest {
+            Nil => None,
+            Cons(i2, _) => step_of(1, emit_fused2(saves, prog, file, i, i2, placement, names)),
+        },
+        Arity3 => match rest {
+            Cons(i2, Cons(i3, _)) => step_of(2, emit_fused3(saves, prog, file, i, i2, i3, placement, names)),
+            _ => None,
+        },
+        Arity4 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, _))) => step_of(3, emit_fused4(saves, prog, file, i, i2, i3, i4, placement, names)),
+            _ => None,
+        },
+        Arity5 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, _)))) => step_of(4, emit_fused5(saves, prog, file, i, i2, i3, i4, i5, placement, names)),
+            _ => None,
+        },
+        Arity6 => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, Cons(i6, _))))) => step_of(5, emit_fused6(saves, prog, file, i, i2, i3, i4, i5, i6, placement, names)),
+            _ => None,
+        },
+    };
+    let both = λ (a: FusedArity) => StepRetries(pick, rel, by_arity(p, ps, a), by_arity(p.shorten(pick), qs, a));
+    let step = (match fused_arity(i, ps) as λ a => fused_arity(i, ps) = a → both(a) {
+        Arity1 => λ l =>
+            retry_step_of(pick, rel, 0, i.emit(saves, p, file, ps, names), i.emit(saves, p.shorten(pick), file, qs, names), single(l)),
+        Arity2 => λ _ => match rest {
+            Cons(i2, _) =>
+                retry_at_dest(pick, rel, 1, fused_place(1, saves, ps), fused_place(1, saves, qs),
+                    λ fp => emit_fused2_at(saves, p, file, i, i2, fp.dst, fp.later, names),
+                    λ fp => emit_fused2_at(saves, p.shorten(pick), file, i, i2, fp.dst, fp.later, names), dest(1),
+                    λ fp tail ok => retry_fused2_at(pick, rel, saves, p, file, i, i2, fp.dst, fp.later, tail, names, ok)),
+            _ => trivial,
+        },
+        Arity3 => λ _ => match rest {
+            Cons(i2, Cons(i3, _)) =>
+                retry_at_dest(pick, rel, 2, fused_place(2, saves, ps), fused_place(2, saves, qs),
+                    λ fp => emit_fused3_at(saves, p, file, i, i2, i3, fp.dst, fp.later, names),
+                    λ fp => emit_fused3_at(saves, p.shorten(pick), file, i, i2, i3, fp.dst, fp.later, names), dest(2),
+                    λ fp tail ok => retry_fused3_at(pick, rel, saves, p, file, i, i2, i3, fp.dst, fp.later, tail, names, ok)),
+            _ => trivial,
+        },
+        Arity4 => λ _ => match rest {
+            Cons(i2, Cons(i3, Cons(i4, _))) =>
+                retry_at_dest(pick, rel, 3, fused_place(3, saves, ps), fused_place(3, saves, qs),
+                    λ fp => emit_fused4_at(saves, p, file, i, i2, i3, i4, fp.dst, fp.later, names),
+                    λ fp => emit_fused4_at(saves, p.shorten(pick), file, i, i2, i3, i4, fp.dst, fp.later, names), dest(3),
+                    λ fp tail ok => retry_fused4_at(pick, rel, saves, p, file, i, i2, i3, i4, fp.dst, fp.later, tail, names, ok)),
+            _ => trivial,
+        },
+        Arity5 => λ _ => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, _)))) =>
+                retry_at_dest(pick, rel, 4, fused_place(4, saves, ps), fused_place(4, saves, qs),
+                    λ fp => emit_fused5_at(saves, p, file, i, i2, i3, i4, i5, fp.dst, fp.later, names),
+                    λ fp => emit_fused5_at(saves, p.shorten(pick), file, i, i2, i3, i4, i5, fp.dst, fp.later, names), dest(4),
+                    λ fp tail ok => retry_fused5_at(pick, rel, saves, p, file, i, i2, i3, i4, i5, fp.dst, fp.later, tail, names, ok)),
+            _ => trivial,
+        },
+        Arity6 => λ _ => match rest {
+            Cons(i2, Cons(i3, Cons(i4, Cons(i5, Cons(i6, _))))) =>
+                retry_at_dest(pick, rel, 5, fused_place(5, saves, ps), fused_place(5, saves, qs),
+                    λ fp => emit_fused6_at(saves, p, file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, names),
+                    λ fp => emit_fused6_at(saves, p.shorten(pick), file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, names), dest(5),
+                    λ fp tail ok => retry_fused6_at(pick, rel, saves, p, file, i, i2, i3, i4, i5, i6, fp.dst, fp.later, tail, names, ok)),
+            _ => trivial,
+        },
+    })(refl);
+    j(arity, λ a _ => StepRetries(pick, rel, by_arity(p, ps, fused_arity(i, ps)), by_arity(p.shorten(pick), qs, a)), step)
+}
+
+}
+
+// A single successful instruction consumes exactly one place. In
+// particular, lowering a singleton node cannot inspect later placements.
+section(pick: Nat → Bool, rel: List<Place> → List<Place> → Type) {
+
+priv theorem retry_load(prog: Prog, file: File, output, place: Nat, destination, base: Gpr, bytes: Nat, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_load(prog, file, output, place, destination, base, bytes, later, names),
+        emit_load(prog.shorten(pick), file, output, place, destination, base, bytes, tail, names)) {
+    match bytes.same(1) {
+        True => Exists(tail, ⟨refl, related⟩),
+        False => match bytes.same(2) {
+            True => Exists(tail, ⟨refl, related⟩),
+            False => match bytes.same(4) {
+                True => Exists(tail, ⟨refl, related⟩),
+                False => match bytes.same(8) { True => Exists(tail, ⟨refl, related⟩), False => trivial },
+            },
+        },
+    }
+}
+
+priv theorem retry_store(prog: Prog, file: File, base, source: Gpr, bytes: Nat, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_store(prog, file, base, source, bytes, later, names),
+        emit_store(prog.shorten(pick), file, base, source, bytes, tail, names)) {
+    match store_base_plain(base) {
+        False => trivial,
+        True => match bytes.same(1) {
+            True => Exists(tail, ⟨refl, related⟩),
+            False => match bytes.same(2) {
+                True => Exists(tail, ⟨refl, related⟩),
+                False => match bytes.same(4) {
+                    True => Exists(tail, ⟨refl, related⟩),
+                    False => match bytes.same(8) { True => Exists(tail, ⟨refl, related⟩), False => trivial },
+                },
+            },
+        },
+    }
+}
+
+priv theorem retry_table(saves: Nat, prog: Prog, file: File, table: TableLeaf, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_table_read(saves, prog, file, table, Cons(p, later), names),
+        emit_table_read(saves, prog.shorten(pick), file, table, Cons(p, tail), names)) {
+    match p.destination(saves) {
+        None => trivial,
+        Some(destination) => match destination.sib_base() {
+            None => trivial,
+            Some(base) => match file.find(Held(table.index, Narrow(table.bits))) {
+                None => trivial,
+                Some(found) => match found.register.sib_index() {
+                    None => trivial,
+                    Some(index) => match file.found_at(Held(table.index, Narrow(table.bits)), index.gpr()) {
+                        None => trivial,
+                        Some(_) => match table.fits() && (!base.gpr().same(index.gpr()) && base.gpr().apart(body_kept(saves))) {
+                            False => trivial,
+                            True => Exists(tail, ⟨refl, related⟩),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+priv theorem retry_word(saves: Nat, prog: Prog, file: File, node: Node, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_word_nodes(saves, prog, file, [node], Cons(p, later), names),
+        emit_word_nodes(saves, prog.shorten(pick), file, [node], Cons(p, tail), names)) {
+    match node.lower_checked(p, file) {
+        None => trivial,
+        Some(first) => retry_lowered_checked(pick, rel, saves, prog, first.then_option(Some(Lowered([], first.file))), later, tail, names, related),
+    }
+}
+
+priv theorem retry_load_at(saves: Nat, prog: Prog, file: File, output, place, bytes: Nat, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_load_at(saves, prog, file, output, place, bytes, Cons(p, later), names),
+        emit_load_at(saves, prog.shorten(pick), file, output, place, bytes, Cons(p, tail), names)) {
+    match p.destination(saves) {
+        None => trivial,
+        Some(destination) => match file.find(Held(place, Word)) {
+            None => match bytes.eq_dec(8) {
+                Inr(_) => match bytes.eq_dec(1) {
+                    Inr(_) => trivial,
+                    Inl(_) => match file.indexed_byte_at(place) {
+                        None => trivial,
+                        Some(_) => Exists(tail, ⟨refl, related⟩),
+                    },
+                },
+                Inl(_) => match file.indexed_at(place) {
+                    None => trivial,
+                    Some(_) => Exists(tail, ⟨refl, related⟩),
+                },
+            },
+            Some(found) => retry_load(pick, rel, prog, file, output, place, destination, found.register, bytes, later, tail, names, related),
+        },
+    }
+}
+
+priv theorem retry_store_at(prog: Prog, file: File, place, value, bytes: Nat, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_store_at(prog, file, place, value, bytes, Cons(p, later), names),
+        emit_store_at(prog.shorten(pick), file, place, value, bytes, Cons(p, tail), names)) {
+    match file.find(Held(place, Word)) {
+        None => trivial,
+        Some(base) => match file.find(Held(value, Word)) {
+            None => trivial,
+            Some(source) => retry_store(pick, rel, prog, file, base.register, source.register, bytes, later, tail, names, related),
+        },
+    }
+}
+
+priv theorem retry_load_ref_at(saves: Nat, prog: Prog, file: File, output, place: Nat, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_load_ref_at(saves, prog, file, output, place, Cons(p, later), names),
+        emit_load_ref_at(saves, prog.shorten(pick), file, output, place, Cons(p, tail), names)) {
+    match p.destination(saves) {
+        None => trivial,
+        Some(_) => match file.find(Held(place, Word)) {
+            None => trivial,
+            Some(_) => Exists(tail, ⟨refl, related⟩),
+        },
+    }
+}
+
+priv theorem retry_store_ref_at(prog: Prog, file: File, place, value: Nat, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), emit_store_ref_at(prog, file, place, value, Cons(p, later), names),
+        emit_store_ref_at(prog.shorten(pick), file, place, value, Cons(p, tail), names)) {
+    match file.find(Held(place, Word)) {
+        None => trivial,
+        Some(base) => match file.find(Held(value, Word)) {
+            None => trivial,
+            Some(_) => match store_base_plain(base.register) {
+                False => trivial,
+                True => Exists(tail, ⟨refl, related⟩),
+            },
+        },
+    }
+}
+
+theorem retry_instr_cons(saves: Nat, prog: Prog, file: File, instr: Instr, p: Place, later, tail: List<Place>, names: Nat, related: rel(later, tail)):
+    Retries(pick, λ e => rel(e.placement), instr.emit(saves, prog, file, Cons(p, later), names),
+        instr.emit(saves, prog.shorten(pick), file, Cons(p, tail), names)) {
+    match instr {
+        Compute(node) => {
+            let run = λ (q: Prog) (ps: List<Place>) (t: Option<TableLeaf>) => match t {
+                None => emit_word_nodes(saves, q, file, [node], Cons(p, ps), names),
+                Some(table) => emit_table_read(saves, q, file, table, Cons(p, ps), names),
+            };
+            match node.as_table() as λ t => Retries(pick, λ e => rel(e.placement), run(prog, later, t), run(prog.shorten(pick), tail, t)) {
+                None => retry_word(pick, rel, saves, prog, file, node, p, later, tail, names, related),
+                Some(table) => retry_table(pick, rel, saves, prog, file, table, p, later, tail, names, related),
+            }
+        },
+        Load(bytes, output, place) => retry_load_at(pick, rel, saves, prog, file, output, place, bytes, p, later, tail, names, related),
+        Store(bytes, place, value) => retry_store_at(pick, rel, prog, file, place, value, bytes, p, later, tail, names, related),
+        LoadRef(output, place) => retry_load_ref_at(pick, rel, saves, prog, file, output, place, p, later, tail, names, related),
+        StoreRef(place, value) => retry_store_ref_at(pick, rel, prog, file, place, value, p, later, tail, names, related),
+        Offset(output, place, amount) => retry_word(pick, rel, saves, prog, file, Add(64, output, place, amount), p, later, tail, names, related),
+        Copy(_, _, _) => trivial,
+        Alloc(_, _, _) => trivial,
+    }
+}
+
+theorem retry_instr_nil(saves: Nat, prog: Prog, file: File, instr: Instr, qs: List<Place>, names: Nat):
+    Retries(pick, λ e => rel(e.placement), instr.emit(saves, prog, file, [], names),
+        instr.emit(saves, prog.shorten(pick), file, qs, names)) {
+    match instr {
+        Compute(node) => match node.as_table() { None => trivial, Some(_) => trivial },
+        _ => trivial,
+    }
+}
+
+}
+
+// This common case needs no assumptions about either the instructions
+// or the placement. It also discharges retry at any identical suffix of
+// a pair of placements related by a reflexive relation.
+theorem retry_fused_step_same(pick: Nat → Bool, rel: List<Place> → List<Place> → Type,
+    saves: Nat, prog: Prog, file: File, i: Instr, rest: List<Instr>, ps: List<Place>, names: Nat,
+    same: (tail: List<Place>) → rel(tail, tail)):
+    StepRetries(pick, rel, fused_step(saves, prog, file, i, rest, ps, names),
+        fused_step(saves, prog.shorten(pick), file, i, rest, ps, names)) {
+    retry_fused_step(pick, rel, saves, prog, file, i, rest, ps, ps, names, refl,
+        λ k => match fused_place(k, saves, ps) as λ x => DestRetries(rel, x, x) {
+            None => trivial,
+            Some(fp) => Exists(fp.later, ⟨refl, same(fp.later)⟩),
+        },
+        λ _ => match ps {
+            Nil => retry_instr_nil(pick, rel, saves, prog, file, i, [], names),
+            Cons(p, tail) => retry_instr_cons(pick, rel, saves, prog, file, i, p, tail, tail, names, same(tail)),
+        })
+}
+
+// The instruction emitter sees the placements left by frame_moves.
+// Its own suffix is ready to start the next group of moves.
+record RetryLeafSteps(pick: Nat → Bool, saves, slots: Nat, rel, ready: List<Place> → List<Place> → Type) {
+    moves: (p: Prog) → (file: File) → (frame: List<Option<Nat>>) → (ps: List<Place>) → (qs: List<Place>) →
+        rel(ps, qs) → MoveRetries(pick, ready, frame_moves(saves, slots, p, file, frame, ps),
+            frame_moves(saves, slots, p.shorten(pick), file, frame, qs)),
+    step: (p: Prog) → (file: File) → (i: Instr) → (rest: List<Instr>) → (ps: List<Place>) → (qs: List<Place>) → (names: Nat) →
+        ready(ps, qs) → StepRetries(pick, rel, fused_step(saves, p, file, i, rest, ps, names),
+            fused_step(saves, p.shorten(pick), file, i, rest, qs, names)),
+}
+
+section(pick: Nat → Bool, saves, slots: Nat, rel, ready: List<Place> → List<Place> → Type, law: RetryLeafSteps(pick, saves, slots, rel, ready)) {
+
+theorem retry_framed_go(xs: List<Instr>): (skip: Nat) → (p: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    (ps: List<Place>) → (qs: List<Place>) → (names: Nat) → rel(ps, qs) →
+    FrameRetries(pick, λ e => rel(e.emitted.placement), emit_framed_go(saves, slots, skip, p, file, frame, xs, ps, names),
+        emit_framed_go(saves, slots, skip, p.shorten(pick), file, frame, xs, qs, names)) {
+    match xs {
+        Nil => λ skip p file frame ps qs names related => match skip {
+            Zero => Exists(qs, ⟨refl, related⟩),
+            Succ(_) => trivial,
+        },
+        Cons(i, rest) => λ skip p file frame ps qs names related => match skip {
+            Succ(k) => retry_framed_go(pick, saves, slots, rel, ready, law, rest, k, p, file, frame, ps, qs, names, related),
+            Zero => {
+                let next = λ (e: FEmitted) => rel(e.emitted.placement);
+                let go = λ (f: List<Option<Nat>>) (st: FusedStepped) =>
+                    emit_framed_go(saves, slots, st.skip, st.emitted.prog, st.emitted.file, f, rest, st.emitted.placement, st.emitted.names);
+                let emit = λ (m: Moved) => fused_step(saves, m.prog, m.file, i, rest, m.placement, names).and_then(go(m.frame));
+                let b = frame_moves(saves, slots, p.shorten(pick), file, frame, qs);
+                (match frame_moves(saves, slots, p, file, frame, ps) as λ a =>
+                    MoveRetries(pick, ready, a, b) → FrameRetries(pick, next, a.and_then(emit), b.and_then(emit)) {
+                    None => λ _ => trivial,
+                    Some(m) => λ moved => {
+                        let ⟨ts, found, ok⟩ = moved;
+                        let s = fused_step(saves, m.prog.shorten(pick), m.file, i, rest, ts, names);
+                        let after = go(m.frame);
+                        let same = (match fused_step(saves, m.prog, m.file, i, rest, m.placement, names) as λ t =>
+                            StepRetries(pick, rel, t, s) → FrameRetries(pick, next, t.and_then(after), s.and_then(after)) {
+                            None => λ _ => trivial,
+                            Some(st) => λ step => {
+                                let ⟨us, did, tail⟩ = step;
+                                j(sym(did), λ y _ => FrameRetries(pick, next, after(st), y.and_then(after)),
+                                    retry_framed_go(pick, saves, slots, rel, ready, law, rest, st.skip, st.emitted.prog, st.emitted.file, m.frame,
+                                        st.emitted.placement, us, st.emitted.names, tail))
+                            },
+                        })(law.step(m.prog, m.file, i, rest, m.placement, ts, names, ok));
+                        j(sym(found), λ x _ => FrameRetries(pick, next, emit(m), x.and_then(emit)), same)
+                    },
+                })(law.moves(p, file, frame, ps, qs, related))
+            },
+        },
+    }
+}
+
+theorem retry_framed_instrs(xs: List<Instr>, p: Prog, file: File, frame: List<Option<Nat>>,
+    ps, qs: List<Place>, names: Nat, related: rel(ps, qs)):
+    FrameRetries(pick, λ e => rel(e.emitted.placement), emit_framed_instrs(saves, slots, p, file, frame, xs, ps, names),
+        emit_framed_instrs(saves, slots, p.shorten(pick), file, frame, xs, qs, names)) {
+    retry_framed_go(pick, saves, slots, rel, ready, law, xs, 0, p, file, frame, ps, qs, names, related)
+}
+
+}
+
+theorem retry_leaf_steps_same(pick: Nat → Bool, saves, slots: Nat):
+    RetryLeafSteps(pick, saves, slots, λ ps qs => ps = qs, λ ps qs => ps = qs) {
+    let eq = λ (ps: List<Place>) (qs: List<Place>) => ps = qs;
+    RetryLeafSteps(
+        λ prog file frame ps qs same => rewrite(sym(same), sym(ps.append_nil()),
+            retry_frame_moves(pick, eq, saves, slots, ps, [], [], trivial, trivial, λ _ => refl, prog, file, frame)),
+        λ prog file i rest ps qs names same => rewrite(sym(same),
+            retry_fused_step_same(pick, eq, saves, prog, file, i, rest, ps, names, λ _ => refl)))
+}
+
+theorem shorten_framed_instrs(pick: Nat → Bool, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    xs: List<Instr>, ps: List<Place>, names: Nat, out: FEmitted,
+    ok: emit_framed_instrs(saves, slots, prog, file, frame, xs, ps, names) = Some(out)):
+    emit_framed_instrs(saves, slots, prog.shorten(pick), file, frame, xs, ps, names) =
+        Some(out.retried(pick, out.emitted.placement)) {
+    let eq = λ (a: List<Place>) (b: List<Place>) => a = b;
+    let b = emit_framed_instrs(saves, slots, prog.shorten(pick), file, frame, xs, ps, names);
+    let same = retry_framed_instrs(pick, saves, slots, eq, eq, retry_leaf_steps_same(pick, saves, slots), xs, prog, file, frame, ps, ps, names, refl);
+    let ⟨tail, again, related⟩ = j(ok, λ a _ => FrameRetries(pick, λ e => eq(e.emitted.placement), a, b), same);
+    rewrite(related, again)
+}
+
+// Indexed updates and the two prefetch forms prepend straight-line
+// instructions. The retry then starts at exactly the same instruction
+// and placement suffix as in the original pass.
+theorem retry_plain_leaf_fast(pick: Nat → Bool, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    xs: List<Instr>, ps: List<Place>, names: Nat):
+    FrameRetries(pick, λ e qs => e.emitted.placement = qs, emit_plain_leaf_fast(saves, slots, prog, file, frame, xs, ps, names),
+        emit_plain_leaf_fast(saves, slots, prog.shorten(pick), file, frame, xs, ps, names)) {
+    let eq = λ (a: List<Place>) (b: List<Place>) => a = b;
+    let go = λ (p: Prog) (f: File) (ys: List<Instr>) (qs: List<Place>) =>
+        retry_framed_instrs(pick, saves, slots, eq, eq, retry_leaf_steps_same(pick, saves, slots), ys, p, f, frame, qs, qs, names, refl);
+    match is_double_folded(ps) {
+        False => go(prog, file, xs, ps),
+        True => match selected_update(xs, file, ps) {
+            Some(m) => go(At(prog, 0, asm_indexed_or(m.op)), file, m.tail, ps.drop(8)),
+            None => match selected_prefetch(saves, xs, file, ps) {
+                Some(m) => go(m.prog(prog), m.out_file(), m.tail, ps.drop(3)),
+                None => match selected_prefetch_only(saves, xs, file, ps) {
+                    Some(m) => go(m.prog(prog), file, xs, ps),
+                    None => go(prog, file, xs, ps),
+                },
+            },
+        },
+    }
+}
+
+// The arena overflow check emits a near jump to the stop label even
+// during a retry. No other part of the allocation reads a label.
+theorem retry_alloc_bumped(pick: Nat → Bool, prog: Prog, code: AllocCode, stop: Nat, near: pick(stop) = False):
+    prog.shorten(pick).alloc_bumped(code, stop) = prog.alloc_bumped(code, stop).shorten(pick) {
+    let after = λ (p: Prog) => {
+        let added = At(p, 0, Block([AddRR(code.out, code.length)]));
+        let headed = At(added, 0, Block([MovRI(code.temp, code.head)]));
+        let stored = At(headed, 0, asm_word_store(WordStore(code.temp, code.out)));
+        At(stored, 0, Block([SubRR(code.out, code.length)]))
+    };
+    cong_fn(after, sym(retry_branched(pick, prog.alloc_roomed(code), code.test(), stop, [], sym(near))))
+}
+
+theorem retry_alloc(pick: Nat → Bool, g: CallGuards, saves: Nat, prog: Prog, file: File,
+    output, length, fill: Nat, ps: List<Place>, names: Nat, near: pick(g.stop) = False):
+    Retries(pick, λ e qs => e.placement = qs, emit_alloc(g, saves, prog, file, output, length, fill, ps, names),
+        emit_alloc(g, saves, prog.shorten(pick), file, output, length, fill, ps, names)) {
+    match g.arena {
+        None => trivial,
+        Some(code) => match alloc_at(saves, file, length, fill, code, ps) {
+            None => trivial,
+            Some(at) => Exists(at.later, ⟨cong_fn(λ (q: Prog) => Some(Emitted(q, alloc_file(file, at.code, output), at.later, names)),
+                retry_alloc_bumped(pick, prog, at.code, g.stop, near)), refl⟩),
+        },
+    }
+}
+
+theorem retry_leaf_by(pick: Nat → Bool, g: CallGuards, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    xs: List<Instr>, ps: List<Place>, names: Nat, near: pick(g.stop) = False):
+    FrameRetries(pick, λ e qs => e.emitted.placement = qs, emit_leaf_by(g, saves, slots, prog, file, frame, xs, ps, names),
+        emit_leaf_by(g, saves, slots, prog.shorten(pick), file, frame, xs, ps, names)) {
+    let eq = λ (e: FEmitted) (qs: List<Place>) => e.emitted.placement = qs;
+    match leaf_alloc(xs) as λ found => FrameRetries(pick, eq,
+        emit_leaf_with(g, saves, slots, prog, file, frame, xs, found, ps, names),
+        emit_leaf_with(g, saves, slots, prog.shorten(pick), file, frame, xs, found, ps, names)) {
+        None => retry_plain_leaf_fast(pick, saves, slots, prog, file, frame, xs, ps, names),
+        Some(a) => {
+            let alloc = λ (m: Moved) => emit_alloc(g, saves, m.prog, m.file, a.output, a.length, a.fill, m.placement, names);
+            let go = λ (m: Moved) => framed_as(alloc(m), m.frame);
+            let b = frame_moves(saves, slots, prog.shorten(pick), file, frame, ps);
+            (match frame_moves(saves, slots, prog, file, frame, ps) as λ x =>
+                frame_moves(saves, slots, prog, file, frame, ps) = x → FrameRetries(pick, eq, x.and_then(go), b.and_then(go)) {
+                None => λ _ => trivial,
+                Some(m) => λ ok => {
+                    let again = emit_alloc(g, saves, m.prog.shorten(pick), m.file, a.output, a.length, a.fill, m.placement, names);
+                    let same = retry_alloc(pick, g, saves, m.prog, m.file, a.output, a.length, a.fill, m.placement, names, near);
+                    j(sym(shorten_frame_moves(pick, saves, slots, prog, file, frame, ps, m, ok)),
+                        λ y _ => FrameRetries(pick, eq, go(m), y.and_then(go)),
+                        retry_framed_as(pick, eq, m.frame, alloc(m), again, same))
+                },
+            })(refl)
+        },
+    }
+}
+
+// A leaf sees no local branch labels. For a planned routine the only
+// possible jump to check is the stop, which the policy reserves.
+theorem Program::retry_leaf(self p: Program, near: Prog, k, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    xs: List<Instr>, ps: List<Place>, names: Nat):
+    FrameRetries(λ t => near.short_pick(p.routines.len(), p.floor(), t), λ e qs => e.emitted.placement = qs,
+        emit_leaf_by(p.retry_policy(p.guards(), k), saves, slots, prog, file, frame, xs, ps, names),
+        emit_leaf_by(p.retry_policy(p.guards(), k), saves, slots,
+            prog.shorten(λ t => near.short_pick(p.routines.len(), p.floor(), t)), file, frame, xs, ps, names)) {
+    retry_leaf_by(λ t => near.short_pick(p.routines.len(), p.floor(), t), p.retry_policy(p.guards(), k),
+        saves, slots, prog, file, frame, xs, ps, names, p.retry_stop(near, k))
+}
