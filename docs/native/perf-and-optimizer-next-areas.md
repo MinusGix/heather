@@ -139,6 +139,16 @@ scan as an `owned fn` is a rotated loop of seven instructions per byte.
 
 On the `owned fn` path the remaining costs, from largest down:
 
+- **Constant tables in loops.** A table read (`Stmt::Table`,
+  `table_read_prog`) emits its entries inline: `lea r,[rip+5]; jmp past;
+  <entries>; mov r,[r+i*8]`, a taken jump on every read. Placing a
+  routine's tables after its code and reading them through
+  `lea r,[rip+disp32]`, its base hoisted out of the loop, removes the jump
+  (`issues/rt-fixed-arrays-and-tables.md`'s first layout). The byte that
+  indexes the table is also narrowed again after `movzx`
+  (`shl 56; shr 56`), and an index mask under the guard that bounds it
+  (`cmp i,32; jae` then `shl 59; shr 59`) is an identity a replay rule
+  can drop from the guard's fact.
 - **Compound tests in loops.** Reflection materializes `a && b` /
   `a || b` in an `if` as a 0/1 flag (a cmov or setcc), then tests it again
   with `cmp flag, 1` (`reflect_branch_with`, `MatMode::MAny`), so that the

@@ -38,15 +38,34 @@ G:         cmp rcx,rsi; jb L
 Measured on master fc19428 with `heather native owned --asm` over probes
 (`ident_len`, `word_len`, `fast_scan`, `sum64`, `count_nl`).
 
+## Table walks (`examples/owned-native/matchers.hthr` `ident_run`)
+
+A `for` over a byte table read through a constant table (`Stmt::Table`)
+adds, per byte:
+
+- `movzx r8, byte [..]` then `shl r8,56; shr r8,56` (item 5 is not
+  runtime-only: a byte that indexes a table is narrowed again);
+- each table read `lea r9,[rip+5]; jmp past_table; <entries>; mov r9,[r9+r8*8]`
+  (`table_read_prog`), so every read takes a jump over its own inline
+  data (twice per byte in `ident_run`);
+- a guard `cmp rcx,0x20; jae` on the words index, then the mask
+  `shl rcx,59; shr rcx,59` that the guard already makes an identity;
+- `jmp` to the next instruction.
+
 ## Next, by value
 
-1. A bytes-level sink of a flag's test into its join's arms, then `Prune`
+1. Tables placed after the routine, read through `lea r,[rip+disp32]` with
+   the base hoisted out of the loop ([[rt-fixed-arrays-and-tables]]'s
+   original layout): no taken jump per read.
+2. A bytes-level sink of a flag's test into its join's arms, then `Prune`
    (`docs/native/perf-and-optimizer-next-areas.md` §3.1). Pins cannot see
    it, so no pin changes.
-2. A swapped compare for a constant on the left (`cmp x, k` on `BE`/`LE`).
-3. A gated "no else" branch form without the `jmp join`.
-4. A second guard of one unproven index, pruned.
+3. A swapped compare for a constant on the left (`cmp x, k` on `BE`/`LE`).
+4. A gated "no else" branch form without the `jmp join`.
+5. A narrowing or mask a fact makes an identity (`movzx` then `shl 56; shr 56`; a mask under its guard), dropped by a replay rule.
+6. A second guard of one unproven index, pruned.
 
 ## Log
 
 - 2026-12-18: Mapped the 7 items on master fc19428 (table above). Prototyped direct branching on `&&`/`||` in reflection when the twice-reflected arm is a bare `break`/next pass: `ident_len` 75 to 47 bytes (15 to 10 instructions per byte), `word_len` 64 to 42 (15 to 9), `fast_scan` 180 to 157, all certificates checked. Reverted: `scripts/linked --owned` refused 37 kernels' source pins (ring, slot map, robin hood and its poly rows, indexed heap, lexer escape, cc_solve), whose traces and pin generators spell a compound test as one branch on its flag. Design for the bytes-level route and the other items is in perf-and-optimizer-next-areas.md §3.1.
+- 2026-12-18: Parent session's ident_run (matchers.hthr) reproduced on fc19428: the owned path does narrow a table-indexing byte after movzx, jumps over each inline table on every read, and masks an index under its own guard. Added as Next 1 and 5.
