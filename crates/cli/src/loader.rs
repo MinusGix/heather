@@ -161,6 +161,7 @@ pub fn load_providing_cached(
         overlays: &none,
         provided,
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -237,6 +238,7 @@ pub fn load_extra_then_cached(
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -294,6 +296,7 @@ pub fn load_extra_then_cyclic_cached(
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -698,6 +701,7 @@ fn walk_cached<'a>(
         overlays,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -734,6 +738,7 @@ struct Walk<'a> {
     /// Canonical path → cached [`ScannedSource`] so `reaches` never re-reads
     /// or re-scans a file already read.
     scan_cache: HashMap<PathBuf, ScannedSource>,
+    paths: WalkPaths,
     /// Optional cross-run resident source/scan cache.
     resident: Option<&'a mut ResidentScanCache>,
     /// The DFS path, for the cycle report.
@@ -760,10 +765,43 @@ struct Walk<'a> {
     allow_cycles: bool,
 }
 
+/// Many import edges reach the same handful of directories. Resolve each
+/// spelling once per walk, including during prelude discovery. Nothing here
+/// survives into another request or substitutes for reading source bytes.
+#[derive(Default)]
+struct WalkPaths {
+    canonical: HashMap<std::ffi::OsString, PathBuf>,
+    packages: HashMap<PathBuf, Option<(PathBuf, String)>>,
+    files: HashMap<std::ffi::OsString, bool>,
+}
+
+impl WalkPaths {
+    fn canonical(&mut self, path: &Path) -> std::io::Result<PathBuf> {
+        if let Some(p) = self.canonical.get(path.as_os_str()) { return Ok(p.clone()); }
+        let p = path.canonicalize()?;
+        self.canonical.insert(path.as_os_str().to_owned(), p.clone());
+        Ok(p)
+    }
+
+    fn package(&mut self, path: &Path) -> Option<(PathBuf, String)> {
+        let dir = path.parent()?;
+        if let Some(pkg) = self.packages.get(dir) { return pkg.clone(); }
+        let pkg = package_root_for(path);
+        self.packages.insert(dir.to_owned(), pkg.clone());
+        pkg
+    }
+
+    fn is_file(&mut self, path: &Path) -> bool {
+        if let Some(&v) = self.files.get(path.as_os_str()) { return v; }
+        let v = path.is_file();
+        self.files.insert(path.as_os_str().to_owned(), v);
+        v
+    }
+}
+
 impl Walk<'_> {
     fn visit(&mut self, path: &Path) -> Result<(), LoadError> {
-        let canon = path
-            .canonicalize()
+        let canon = self.paths.canonical(path)
             .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", path.display()), path))?;
         if self.done.contains_key(&canon) {
             return Ok(());
@@ -917,7 +955,7 @@ impl Walk<'_> {
         let dep_names: Vec<String> = imports
             .into_iter()
             .map(|(dep_name, dep)| {
-                let dep_canon = dep.canonicalize().expect("visited");
+                let dep_canon = self.paths.canonical(&dep).expect("visited");
                 self.done
                     .get(&dep_canon)
                     .cloned()
@@ -950,7 +988,7 @@ impl Walk<'_> {
         let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         let mut todo = vec![path.to_path_buf()];
         while let Some(next) = todo.pop() {
-            let Ok(canon) = next.canonicalize() else { continue };
+            let Ok(canon) = self.paths.canonical(&next) else { continue };
             if canon == from || self.stack.iter().any(|(p, _)| *p == canon) {
                 return true;
             }
@@ -1052,6 +1090,7 @@ impl Walk<'_> {
                         overlays: self.overlays,
                         provided: self.provided,
                         done: HashMap::new(),
+                        paths: std::mem::take(&mut self.paths),
                         scan_cache: std::mem::take(&mut self.scan_cache),
                         resident: self.resident.take(),
                         stack: Vec::new(),
@@ -1069,6 +1108,7 @@ impl Walk<'_> {
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
                     self.below_dirs = inner.below_dirs;
+                    self.paths = inner.paths;
                     self.scan_cache = inner.scan_cache;
                     self.resident = inner.resident;
                     res?;
@@ -1098,9 +1138,9 @@ impl Walk<'_> {
     fn resolve(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
         let canon_mod = heather_elab::canonical_module_name(module);
         if let Some((root, tail)) = canon_mod.split_once('/') {
-            let root_file = if from.is_file() && module_name(from).ok().as_deref() == Some(root) {
+            let root_file = if self.paths.is_file(from) && module_name(from).ok().as_deref() == Some(root) {
                 from.to_path_buf()
-            } else if let Some((pkg_file, pkg_name)) = package_root_for(from)
+            } else if let Some((pkg_file, pkg_name)) = self.paths.package(from)
                 && pkg_name == root
             {
                 pkg_file
@@ -1119,7 +1159,7 @@ impl Walk<'_> {
                 sub.push(seg);
             }
             sub.push(format!("{}.hthr", segments[segments.len() - 1]));
-            if sub.is_file() {
+            if self.paths.is_file(&sub) {
                 return Ok(sub);
             }
             return Err(Unresolved::Missing(LoadError::at(
@@ -1137,7 +1177,7 @@ impl Walk<'_> {
 
     fn resolve_single(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
         let file = format!("{module}.hthr");
-        let enclosing = if from.as_os_str().is_empty() { None } else { package_root_for(from) };
+        let enclosing = if from.as_os_str().is_empty() { None } else { self.paths.package(from) };
         if let Some((pkg_file, pkg_name)) = &enclosing
             && pkg_name == module
         {
@@ -1147,7 +1187,7 @@ impl Walk<'_> {
             && let Some(dir) = from.parent()
         {
             let p = dir.join(&file);
-            if p.is_file() {
+            if self.paths.is_file(&p) {
                 return Ok(p);
             }
         }
@@ -1155,7 +1195,7 @@ impl Walk<'_> {
             .search
             .iter()
             .map(|d| d.join(&file))
-            .filter(|p| p.is_file() && !in_package_tree(p))
+            .filter(|p| self.paths.is_file(p) && self.paths.package(p).is_none())
             .collect();
         if hits.is_empty() {
             if self.below_files.is_none() {
@@ -1234,6 +1274,7 @@ pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> 
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident: None,
         stack: Vec::new(),
