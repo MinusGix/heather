@@ -32,8 +32,13 @@ impl Arena {
         if !recursive {
             return Ok(Some(value));
         }
-        let mut next = self.put(Rec(rec))?;
-        next = self.apply(next, &args[..prefix])?;
+        // Keep the existing corecursor applied to its parameters, state
+        // type and steps. Only the indices and seed change on observation.
+        let mut next = target;
+        for _ in 0..=arity {
+            let App(f, _) = self.get(next) else { return Err("observation arity") };
+            next = f;
+        }
         if arity != 0 {
             let mut input = args[..params].to_vec();
             input.extend_from_slice(&args[prefix..prefix + arity]);

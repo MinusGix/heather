@@ -16,6 +16,9 @@ including generated recursors. The optional `Module::reference` converts
 ordinary declarations for differential tests. Checking and storage never
 construct a reference environment or Arc expressions.
 
+Parameter defaults are unsupported. `extend_with` rejects an entire AST
+containing any default before checking or publishing its first declaration.
+
 ## Supported fragment
 
 - Monomorphic positional calls, typed lambdas, implicit pattern assignment,
@@ -43,6 +46,8 @@ construct a reference environment or Arc expressions.
   hypothesis uses its recursive field's member, indices and value. Supply
   IHs after the fields or with `with (...)`. Struct projections lower to
   checked recursors.
+- Bare field names bind unless they name a constructor of the field's
+  normalized type. Bare IH names always bind.
 - Nested patterns use first-match order. A row with no test in the chosen
   column follows every constructor. Each source arm must be selected at
   least once. With an inferred motive and a single Nat index on a single

@@ -96,7 +96,6 @@ pub struct Module {
     families: HashMap<u32, Family>,
     recursors: HashMap<u32, u32>,
     observations: HashMap<u32, (u32, bool)>,
-    constructors: std::collections::HashSet<String>,
     instances: Trie,
 }
 impl Default for Module {
@@ -119,7 +118,6 @@ impl Default for Module {
             families: HashMap::new(),
             recursors: HashMap::new(),
             observations: HashMap::new(),
-            constructors: Default::default(),
             instances: Trie::default(),
         }
     }
@@ -158,6 +156,7 @@ impl Module {
     }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
+        ensure(ast.defaults.is_empty(), "parameter defaults are unsupported")?;
         if ast.roots.len() > 1 {
             self.names.short.reserve(ast.roots.len());
         }
