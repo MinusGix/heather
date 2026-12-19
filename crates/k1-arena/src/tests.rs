@@ -236,3 +236,32 @@ fn snapshot_word_budget() {
     assert_eq!(fuel.tick(), Err(k1::Error::Fuel));
     assert_eq!(copy.encode(id).unwrap(), bytes);
 }
+
+#[test]
+fn flat_and_interned_replay_share_atom_depth_and_fuel() {
+    use k1::{
+        Decl,
+        wire::{Limits, encode},
+    };
+    let limits = Limits::default();
+    let mut body = Const(0, vec![]).expr();
+    for _ in 0..159 {
+        body = Succ(body).expr();
+    }
+    let bytes = encode(&[
+        Decl::Axiom { univ_params: 0, ty: Nat.expr() },
+        Decl::Def { univ_params: 0, ty: Nat.expr(), body, reducible: true },
+    ]).unwrap();
+    assert_eq!(replay(&bytes, limits), replay_with_interning(&bytes, limits, true));
+    assert_eq!(replay(&bytes, limits).unwrap(), (2, 1));
+
+    let tiny = encode(&[Decl::Def {
+        univ_params: 0,
+        ty: Nat.expr(),
+        body: Zero.expr(),
+        reducible: true,
+    }]).unwrap();
+    let tight = Limits { fuel: 4, ..limits };
+    assert_eq!(replay(&tiny, tight), replay_with_interning(&tiny, tight, true));
+    assert_eq!(replay(&tiny, tight).unwrap(), (1, 0));
+}

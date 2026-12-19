@@ -305,7 +305,7 @@ impl Checker<'_> {
     fn equal(&mut self, x: E, y: E, ty: E) -> Result<bool> {
         self.f.enter()?;
         self.f.tick()?;
-        let r = if x == y {
+        let r = if self.same_atom(x, y) {
             true
         } else {
             let t = self.whnf(ty)?;
@@ -351,9 +351,23 @@ impl Checker<'_> {
         self.f.leave();
         Ok(r)
     }
+    fn same_atom(&self, x: E, y: E) -> bool {
+        if x == y {
+            return true;
+        }
+        let (p, q) = (self.db.node(x), self.db.node(y));
+        if p.tag != q.tag || p.tag.arity() != 0 {
+            return false;
+        }
+        if p.tag == Const {
+            p.operands[0] == q.operands[0] && self.db.arguments(p) == self.db.arguments(q)
+        } else {
+            p == q
+        }
+    }
     fn rigid_inner(&mut self, x: E, y: E) -> Result<bool> {
         self.f.tick()?;
-        if x == y || self.converted.contains(&(x, y)) {
+        if self.same_atom(x, y) || self.converted.contains(&(x, y)) {
             return Ok(true);
         }
         let l = self.whnf(x)?;
