@@ -252,7 +252,8 @@ fn shape(a: &Ast<'_>, id: ExprId) -> String {
 #[test]
 fn angle_argument_boundaries() {
     for (expr, expected) in [
-        ("f(a<b, c>(d))", "Call(f [Lt(a, b), Gt(c, Group(d))])"),
+        ("f(a<b, c>(d))", "Call(f [Call(Generic(a [b, c]) [d])])"),
+        ("f(a < b, c > (d))", "Call(f [Lt(a, b), Gt(c, Group(d))])"),
         ("f(a::<b, c>(d))", "Call(f [Call(Scoped(a [b, c]) [d])])"),
         ("a<b, c>(d)", "Call(Generic(a [b, c]) [d])"),
         ("a<b>(c)", "Call(Generic(a [b]) [c])"),

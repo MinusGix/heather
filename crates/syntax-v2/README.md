@@ -96,18 +96,14 @@ The formatter canonicalizes equality to `==`, bindings to `:=` and typed
 Option C recognizes an adjacent `<` after a path, universe application or
 projection. It scans up to 64 tokens including the opener for a matching
 `>`, balancing nested angles, parentheses and brackets. A following name,
-literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec`, `by` or `|` favors
+literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec` or `by` favors
 comparison. Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
 so `List<Option<Nat>>` nests two applications.
 
-A following `(` normally starts a call, as in `a<b>(c)`. Inside parentheses
-or a universe argument list, a comma at the outer level of the candidate
-angles followed by a close and call makes the surrounding list take priority.
-Thus `f(a<b, c>(d))` has two comparisons as arguments. Outside such a list
-`a<b, c>(d)` is a generic call. Commas inside nested angles, parentheses or
-brackets do not count. Use `f(a::<b, c>(d))` to pass one generic call.
+A following `(` starts a call, as in `a<b>(c)` and `f(a<b, c>(d))` (matching
+real multi-parameter nested generic calls like `squash_map<B, C>(squash_map<A, B>(q, f), g)`).
 Explicit `::<` bypasses the scan and its limit. Space before `<` forces
-comparison, as in `a < b > (c)`.
+comparison, as in `a < b > (c)` and `f(a < b, c > (d))`.
 
 Run `cargo test --release -p heather-syntax-v2 --lib angle_cost -- --ignored --nocapture`
 to compare parenthesized types and `::<` (B) against adjacent angles (C).

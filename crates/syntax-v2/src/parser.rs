@@ -461,15 +461,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         false
     }
 
-    fn generic_start(&mut self, lhs: ExprId, in_list: bool) -> bool {
+    fn generic_start(&mut self, lhs: ExprId) -> bool {
         if self.kind() == Scope { return self.ast[TokId(self.pos.0+1)].kind == Lt; }
         ANGLES && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Universes(..) | Expr::Project(..))
-            && self.angles(in_list)
+            && self.angles()
     }
 
     // Adjacent '<' only. Reject a following operand (a<b>c), and stop
     // after a fixed token budget even for a chain of unmatched openers.
-    fn angles(&mut self, in_list: bool) -> bool {
+    fn angles(&mut self) -> bool {
         let i = self.pos.0 as usize;
         let ts = &self.ast.tokens;
         if ts[i-1].span.end != ts[i].span.start { return false; }
@@ -483,7 +483,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let mut depth = 0;
         let mut parens = 0;
         let mut brackets = 0;
-        let mut comma = false;
         let mut saw_close = false;
         for (j,t) in ts.iter().enumerate().take(end).skip(i) {
             match t.kind {
@@ -493,21 +492,16 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     depth -= 1;
                     if depth == 0 {
                         if parens != 0 || brackets != 0 { return false; }
-                        return match ts[j+1].kind {
+                        return !matches!(ts[j+1].kind,
                             Ident | Nat | Str | Sort | Hole | At | Minus | Bang |
-                            Match | If | Corec | By | Pipe => false,
-                            // In f(a<b, c>(d)), preserve the two arguments.
-                            LParen => !(in_list && comma),
-                            _ => true,
-                        };
+                            Match | If | Corec | By);
                     }
                 }
                 LParen => parens += 1,
                 RParen if parens > 0 => parens -= 1,
                 LBracket => brackets += 1,
                 RBracket if brackets > 0 => brackets -= 1,
-                Comma => comma |= depth == 1 && parens == 0 && brackets == 0,
-                Ident | Nat | Sort | Hole | Scope | Dot | Arrow | Question | Plus => {}
+                Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus => {}
                 _ => return false,
             }
         }
@@ -563,7 +557,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             loop {
                 let start = self.ast[lhs].span.start;
                 match self.kind() {
-                    Scope | Lt if self.generic_start(lhs, delimiters > 0) => {
+                    Scope | Lt if self.generic_start(lhs) => {
                         let scoped = self.eat(Scope);
                         self.bump();
                         angles += 1;

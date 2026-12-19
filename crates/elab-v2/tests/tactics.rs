@@ -274,12 +274,12 @@ fn omega_after_nominal_blocks_and_opaque_proofs() {
         theorem prior: id(0) == 0 = Refl();
     ").unwrap();
     let before = m.env().len();
-    let src = "theorem gap(x: Nat, h: 2 * x == 1): Empty = by omega;";
+    let src = "theorem bad(x: Nat, h: 2 * x == 4): Empty = by omega;";
     let e = m.extend(&parse_file(src)).unwrap_err();
     assert_eq!(&src[e.span], "by omega", "{e:?}");
-    assert!(e.message.contains("integer gap"), "{e:?}");
     assert_eq!(m.env().len(), before);
     m.extend(&parse_file("
+        theorem parity(x: Nat, h: 2 * x == 1): Empty = by omega;
         theorem ok(xs: Stream(Nat), x: Nat, h: Lt(x,3)): Le(Add(x,1),3) = by omega;
     ")).unwrap();
     assert!(matches!(m.env().decl(m.lookup("prior").unwrap()).unwrap().kind,heather_k1::Kind::Opaque));

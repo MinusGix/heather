@@ -3,6 +3,10 @@
 // This adapter can go away once omega exposes install_with or declarations.
 
 use heather_k1::{self as k1, Decl, Expr, LevelExpr, Node::*};
+type Result<T> = k1::Result<T>;
+#[allow(dead_code, non_upper_case_globals)]
+const Overflow: k1::Error = k1::Error::Fuel;
+#[allow(dead_code)]
 #[path = "../../k1-omega/src/laws.rs"]
 mod laws;
 
@@ -12,6 +16,9 @@ impl Env<'_> {
         let ids = self.0.add(d, fuel)?;
         self.1.push(d.clone());
         Ok(ids)
+    }
+    fn decl(&self, id: u32) -> k1::Result<&k1::Entry> {
+        self.0.decl(id)
     }
 }
 

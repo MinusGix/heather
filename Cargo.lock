@@ -166,6 +166,7 @@ name = "heather-elab-v2"
 version = "0.0.1"
 dependencies = [
  "heather-k1",
+ "heather-k1-omega",
  "heather-k1-tactics",
  "heather-syntax-v2",
 ]
