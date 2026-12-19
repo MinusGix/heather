@@ -68,8 +68,14 @@ static inline Value k1_proj(Arena *a, Value x, size_t field, unsigned depth) {
     return step;
 }
 
-static inline Value k1_fold(Arena *a, Value x, size_t first, Code arms[], size_t n, Slot *env, unsigned depth) {
+static inline Value k1_fold(Arena *a, Value x, size_t first, Code arms[], size_t n, Slot *env, unsigned depth, Code resume) {
     if (!enter(a, &depth)) return (Value){0};
+    if (resume && x.kind == CLOSURE) {
+        Slot *s = reserve(a, 1);
+        if (!s) return (Value){0};
+        *s = (Slot){x, env, 0};
+        return (Value){.kind=CLOSURE, .items=s, .code=resume};
+    }
     if (x.kind != DATA || x.number < first || x.number - first >= n) {
         a->fault = BAD_VALUE;
         return (Value){0};
@@ -79,7 +85,7 @@ static inline Value k1_fold(Arena *a, Value x, size_t first, Code arms[], size_t
         f = apply(a, f, x.items[i].value, depth);
     for (size_t i = 0; i < x.length && !a->fault; ++i) {
         if (x.items[i].recursive) {
-            Value ih = k1_fold(a, x.items[i].value, first, arms, n, env, depth);
+            Value ih = k1_fold(a, x.items[i].value, first, arms, n, env, depth, resume);
             f = apply(a, f, ih, depth);
         }
     }

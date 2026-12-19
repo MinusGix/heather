@@ -101,6 +101,7 @@ impl Emitter {
             Fold {
                 first,
                 arms,
+                has_telescope,
                 target,
             } => {
                 // An erased proof binder may expose a trap. Evaluate only
@@ -121,7 +122,24 @@ impl Emitter {
                 } else {
                     format!("(Code[]){{{}}}", names.join(", "))
                 };
-                format!("k1_fold(a, {t}, {first}, {args}, {}, env, depth)", names.len())
+                let n = names.len();
+                // Recreate the arm table on resumption. A returned IH may
+                // outlive the stack frame containing the original table.
+                let resume = if *has_telescope {
+                    let name = format!("resume_{v}");
+                    writeln!(self.out, "
+static Value {name}(Arena *a, Slot *env, unsigned depth) {{
+    if (!enter(a, &depth)) return (Value){{0}};
+    Slot *child = env->outer;
+    Value x = apply(a, child->value, env->value, depth);
+    if (a->fault) return (Value){{0}};
+    return k1_fold(a, x, {first}, {args}, {n}, child->outer, depth, {name});
+}}").unwrap();
+                    name
+                } else {
+                    "NULL".into()
+                };
+                format!("k1_fold(a, {t}, {first}, {args}, {n}, env, depth, {resume})")
             }
             Iter { base, step, count } => {
                 let base = self.expr(base, b);

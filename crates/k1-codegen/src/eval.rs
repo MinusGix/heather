@@ -9,6 +9,8 @@ pub enum Value<'a> {
     Corec(Rc<[Self]>),
     Data(usize, Rc<[Self]>, &'a [usize]),
     Closure(&'a Ir, Rc<[Self]>),
+    /// Fold environment followed by the function producing a recursive child.
+    Deferred(usize, &'a [Ir], Rc<[Self]>),
 }
 
 // Iteration can build a long chain even at constant evaluation depth.
@@ -20,7 +22,8 @@ impl Drop for Value<'_> {
                 Value::Pair(xs)
                 | Value::Corec(xs)
                 | Value::Data(_, xs, _)
-                | Value::Closure(_, xs) => xs,
+                | Value::Closure(_, xs)
+                | Value::Deferred(_, _, xs) => xs,
                 _ => return,
             };
             if let Some(children) = Rc::get_mut(xs) {
@@ -62,6 +65,13 @@ impl Machine {
     }
 
     fn call<'a>(&mut self, f: Value<'a>, x: Value<'a>) -> Result<Value<'a>> {
+        if let Value::Deferred(first, arms, captured) = &f {
+            let (child, env) = captured.split_last().ok_or(Error::InvalidIr)?;
+            return self.frame(|m| {
+                let next = m.call(child.clone(), x)?;
+                m.fold(&next, *first, arms, env)
+            });
+        }
         let Value::Closure(body, env) = &f else {
             return Err(Error::InvalidIr);
         };
@@ -87,6 +97,13 @@ impl Machine {
         arms: &'a [Ir],
         env: &[Value<'a>],
     ) -> Result<Value<'a>> {
+        // A recursive telescope yields a curried IH. Resume after each
+        // live argument until the child actually produces a constructor.
+        if matches!(v, Value::Closure(..) | Value::Deferred(..)) {
+            let mut captured = env.to_vec();
+            captured.push(v.clone());
+            return Ok(Value::Deferred(first, arms, captured.into()));
+        }
         let Value::Data(tag, xs, rec) = v else {
             return Err(Error::InvalidIr);
         };
@@ -160,6 +177,7 @@ impl Machine {
                 first,
                 arms,
                 target,
+                ..
             } => {
                 let target = self.eval(target, env)?;
                 self.fold(&target, *first, arms, env)?

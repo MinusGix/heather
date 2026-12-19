@@ -64,6 +64,7 @@ pub enum Ir {
     Fold {
         first: usize,
         arms: Vec<Ir>,
+        has_telescope: bool,
         target: Term,
     },
     Iter {
@@ -489,10 +490,7 @@ impl Lower<'_> {
                     let mut kept = vec![];
                     let mut recursive = vec![];
                     for (field, x) in fields.iter().zip(&args[params..]) {
-                        if let FieldDecl::Rec { tele, .. } = field {
-                            if !tele.is_empty() {
-                                return Err(Error::Unsupported("recursive telescope"));
-                            }
+                        if let FieldDecl::Rec { .. } = field {
                             recursive.push(kept.len());
                         }
                         if self.live(&self.ty(x)?)? {
@@ -517,10 +515,14 @@ impl Lower<'_> {
                     }
                     // Constructors immediately precede the block's recursors.
                     let mut start = *prefix;
+                    let mut has_telescope = false;
                     for i in (0..*first).rev() {
-                        let Kind::Ctor { minor, .. } = self.env.decl(i)?.kind else {
+                        let Kind::Ctor { minor, ref fields, .. } = self.env.decl(i)?.kind else {
                             break;
                         };
+                        has_telescope |= fields.iter().any(|field| {
+                            matches!(field, FieldDecl::Rec { tele, .. } if !tele.is_empty())
+                        });
                         start = minor;
                     }
                     for m in &args[*params..start] {
@@ -532,6 +534,7 @@ impl Lower<'_> {
                     }
                     let fold = Ir::Fold {
                         first: start,
+                        has_telescope,
                         arms,
                         target: self.term(&args[pos])?,
                     };
