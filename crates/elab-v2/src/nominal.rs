@@ -451,6 +451,8 @@ impl<'m> Elab<'m> {
                     }
                     (name,ps.as_deref().unwrap_or_default())
                 }
+                Pattern::Nat(_) if !matches!(**ty,Nat) =>
+                    return Err(err("numeric pattern requires Nat").at(node.span)),
                 Pattern::Nat(n) if term::natural(self.ast[*n]).map_err(|e|e.at(node.span))?==0 => ("Zero",&[][..]),
                 _ => return Err(err("expected constructor pattern").at(node.span)),
             };
