@@ -335,6 +335,21 @@ well, which proves nothing but would show a difference: 73 agree with the
 Lean, none differs, and on the other 93 (the floating point, and VMCB
 words written at high offsets) it runs out of fuel too.
 
+The third batch holds 192 more (`x86_sampled_general_tests`). 12 wait on
+division: an access crossing a cache line, a port's alignment, and the
+64-bit rotates, shifts and bit tests at a count of 4095, which reduce the
+count modulo the width. 180 wait on wide bit-vector work: the AES S-box,
+rounds and key schedule, the GF(2⁸) inverse and the affine maps over it,
+carry-less multiplication and reduction, CRC32C, and page frames retyped
+at the PAT's last lane. On the GF(2⁸) inverse the kernel gives up from the
+sixth of its seven rounds, after about an eighth of its step budget
+(`issues/bitvec-rotates-and-wide-ops.md`). The evaluator agrees with the
+Lean on 181 of the 192 and differs on none. On four inverses it runs out
+of memory. The seven retyped frames have no Boolean equality to ask, and
+it runs out of fuel computing them. The kernel's own refusal of each of
+these used to call the claim "likely false"; it now says that it ran out
+of fuel (`issues/fuel-note-calls-true-claim-likely-false.md`).
+
 To regenerate (Lean 4.33.1, the toolchain upstream pins), in a checkout of
 upstream at the commit above:
 
