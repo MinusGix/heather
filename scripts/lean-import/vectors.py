@@ -13,6 +13,9 @@ already carries its type's, as `FloatException_Invalid`; a structure's
 `mk` as the type's name), a definition by the importer's path rule
 (`Feature::sse3`). A constructor the importer has
 not named yet is an error, not a guess.
+
+Given a file of theorems that Heather cannot decide yet, each with the issue that keeps it
+from doing so, the pass prints those as comments naming the issue (`block`).
 """
 import json
 import os
@@ -51,7 +54,35 @@ def main():
         sys.exit('vectors.py: the importer has named no constructor ' + ', '.join(sorted(missing)))
     if '⟦' in text:
         sys.exit('vectors.py: a name is left that is neither ⟦c:…⟧ nor ⟦d:…⟧')
+    if len(sys.argv) > 1:
+        text = block(text, sys.argv[1])
     sys.stdout.write(text)
+
+
+def block(text, path):
+    """The theorems that `path` lists, each with the issue that keeps Heather from deciding it
+    (`<theorem>\t<issue>` a line, `#` for a comment), as comments that name the issue: the
+    result Lean computed stays in the file, unchecked, until the issue is closed."""
+    if not os.path.exists(path):
+        return text
+    held = {}
+    for line in open(path):
+        line = line.split('#', 1)[0].strip()
+        if line:
+            name, issue = line.split('\t')
+            held[name] = issue
+    seen = set()
+    out = []
+    for line in text.splitlines(keepends=True):
+        m = re.match(r'theorem (\w+)\(', line)
+        if m and m.group(1) in held:
+            seen.add(m.group(1))
+            line = f'// blocked by [[{held[m.group(1)]}]]: {line}'
+        out.append(line)
+    stale = sorted(set(held) - seen)
+    if stale:
+        sys.exit(f'vectors.py: {path} lists theorems the generator no longer prints: {stale[:8]}')
+    return ''.join(out)
 
 
 if __name__ == '__main__':

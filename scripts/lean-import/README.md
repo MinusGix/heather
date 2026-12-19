@@ -106,6 +106,21 @@ a constructor with no name recorded is an error.
 scripts/lean-import/vectors.sh <rattle>/x86-model/x86/lean lib/x86/evidence/lean/ConfigStateVectors.lean lib/_tests/x86/x86_state_tests.hthr state
 ```
 
+A theorem Heather's kernel cannot decide yet (it runs out of fuel, or
+the gap is a filed issue) is listed with that issue in
+`lib/x86/evidence/blocked/<test module>.tsv`, one `<theorem>\t<issue>` a
+line, and `vectors.py` prints it as `// blocked by [[issue]]: theorem …`:
+the result Lean computed stays in the file, unchecked, until the issue is
+closed and the line is taken off. A listed theorem the generator no longer
+prints is an error, so the list cannot go stale unseen.
+
+**`ModuleVectors.lean`** is the generator for any module: given Lean
+module names, it asks every definition in them at sampled arguments
+(`lib/x86/README.md` §5 says which) and prints the value Lean reduces each
+call to, and on stderr the definitions it left out, with the reason. Its
+header in the printed module lists the modules, which is what to give it
+again.
+
 `ConfigStateVectors.lean` has three small pieces of Lean metaprogramming
 that later generators can copy: `ctors% T` (the constructors of `T` that
 take no arguments, so a table is asked at every entry), `constsOf% T`
