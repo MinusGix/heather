@@ -74,6 +74,7 @@ pub type Path = Vec<Name>;
 #[derive(Debug)]
 pub struct Decl {
     pub public: bool,
+    pub instance: bool,
     pub item: Item,
 }
 

@@ -47,7 +47,7 @@ impl LevelExpr {
     pub fn succ(&self) -> Result<Self> {
         self.add(1)
     }
-    fn add(&self, k: u64) -> Result<Self> {
+    pub fn add(&self, k: u64) -> Result<Self> {
         let constant = self.constant.checked_add(k).ok_or(Error::Overflow)?;
         Ok(Self {
             constant,

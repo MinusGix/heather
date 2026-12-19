@@ -1,0 +1,221 @@
+use heather_elab_v2::{elaborate, Module};
+use heather_k1::{Node::*, Kind};
+
+fn good(src: &str) -> Module {
+    elaborate(src).unwrap_or_else(|e| panic!("{} at {:?} ({:?})",&src[e.span.start as usize..e.span.end as usize], e.span,e.message))
+}
+
+#[test]
+fn data() {
+    let m = good(include_str!("data.hthr"));
+    assert!(matches!(m.env().decl(m.lookup("appendNil").unwrap()).unwrap().kind,Kind::Opaque));
+}
+
+#[test]
+fn polymorphism() {
+    good(r#"
+        fn id.[u](implicit A: Sort(u), x: A) -> A { x }
+        fn Record() -> Sort(1) { Sigma(|A: Sort| A) }
+        fn make() -> Record { (Nat, 3) }
+        theorem first(): make.0 == Nat = Refl();
+        theorem second(): make.1 == 3 = Refl();
+        theorem named(): id(x=7, A=Nat) == @id.[0](Nat, 7) = Refl();
+        theorem high(): id(Nat) == Nat = Refl();
+        fn apply(f: Pi(|A: Sort| A -> A)) -> Nat { f(Nat, 4) }
+        theorem beta(): apply(@id.[0]) == 4 = Refl();
+        fn higher.[u,v](A: Sort(u), B: Sort(v)) -> Sort(max(u,v)) { A -> B }
+    "#);
+}
+
+#[test]
+fn indexed() {
+    good(r#"
+        inductive Vec(A: Sort): Nat -> Sort {
+            VNil: Vec(A, 0),
+            VCons(n: Nat, x: A, tail: Vec(A, n)): Vec(A, Succ(n))
+        }
+        fn size(n: Nat, v: Vec(Nat,n)) -> Nat {
+            match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
+        }
+        theorem index(): size(1,VCons(0,2,VNil)) == 1 = Refl();
+        fn rebuild(n: Nat, v: Vec(Nat,n)) -> Vec(Nat,n) {
+            match v { VNil => VNil, VCons(k,x,_,ih) => VCons(k,x,ih) }
+        }
+    "#);
+}
+
+#[test]
+fn mutual() {
+    good(r#"
+        mutual {
+            inductive Expr() { Lit, Seq(s: Stmt) }
+            inductive Stmt() { Print(e: Expr) }
+        }
+        fn depth(e: Expr) -> Nat {
+            match e { Lit => 0, Seq(_, ih) => Succ(ih), Print(_, ih) => Succ(ih) }
+        }
+        theorem nested(): depth(Seq(Print(Lit))) == 2 = Refl();
+    "#);
+}
+
+#[test]
+fn stream() {
+    let m = good(r#"
+        coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+        fn from(n: Nat) -> Stream(Nat) {
+            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+        }
+        fn observe(n: Nat) -> Nat { from(n).tail.tail.head }
+        theorem open(n: Nat): observe(n) == Succ(Succ(n)) = Refl();
+    "#);
+    let f = Const(m.lookup("observe").unwrap(),vec![]).expr();
+    assert!(m.env().def_eq(0,&f.app(NatLit(5).expr()),&NatLit(7).expr(),1000000).unwrap());
+}
+
+#[test]
+fn instances() {
+    good(r#"
+        inductive Default(A: Sort) { Mk(x: A) }
+        inductive Box(A: Sort) { Wrap(x: A) }
+        inst fn natDefault() -> Default(Nat) { Mk(9) }
+        inst fn boxed(implicit A: Sort, inst d: Default(A)) -> Default(Box(A)) {
+            match d { Mk(x) => Mk(Wrap(x)) }
+        }
+        inst axiom cycle(inst d: Default(Nat)): Default(Nat);
+        fn get(implicit A: Sort, inst d: Default(A)) -> A { match d { Mk(x) => x } }
+        fn nine() -> Nat { get() }
+        theorem chosen(): nine == 9 = Refl();
+        fn boxedNat() -> Box(Nat) { get() }
+        theorem wrapped(): boxedNat == Wrap(9) = Refl();
+        fn local(inst d: Default(Nat)) -> Nat { get() }
+        theorem override(): local(d=Mk(3)) == 3 = Refl();
+    "#);
+}
+
+#[test]
+fn k0_lookup() {
+    // K0-style de Bruijn environments with holes. Recurse into the tail
+    // before supplying the smaller index to the induction hypothesis.
+    good(r#"
+        inductive Slot() { Hole, Bound(level: Nat) }
+        inductive Ctx() { Nil, Push(x: Slot, xs: Ctx) }
+        fn lookup(env: Ctx) -> Nat -> Slot {
+            match env {
+                Nil => |i: Nat| Hole,
+                Push(x, _, ih) => |i: Nat| match i { Zero => x, Succ(j) => ih(j) },
+            }
+        }
+        theorem weaken(env: Ctx, x: Slot, i: Nat):
+            lookup(Push(x, env), Succ(i)) == lookup(env, i) = Refl();
+        theorem skip(): lookup(Push(Hole, Push(Bound(4), Nil)), 1) == Bound(4) = Refl();
+    "#);
+}
+
+#[test]
+fn strict_and_squash() {
+    good(r#"
+        theorem strict(n: Nat): SEq(Nat,n,n) = SRefl(n);
+        fn packed(n: Nat) -> Squash(Nat) { MkSquash(n) }
+        fn mapSq(x: Squash(Nat)) -> Squash(Nat) {
+            ElimSquash(|z: Squash(Nat)| Nat, |k: Nat| MkSquash(Succ(k)), x)
+        }
+        fn absurd(x: Empty) -> Unit { ElimEmpty(|e: Empty| Unit, x) }
+        fn unpack(x: Squash(Empty)) -> Empty { UnsquashEmpty(x) }
+    "#);
+}
+
+fn bad(src: &str, why: &str) {
+    let e = elaborate(src).unwrap_err();
+    assert!(e.span.end > e.span.start && e.message.contains(why),"{src}: {e:?}");
+}
+
+#[test]
+fn refusals() {
+    bad("fn wrong() -> Nat { () }","mismatch");
+    bad("fn missing() -> Nat { _ }","unsolved hole");
+    bad("axiom missing(): Sort(_);","unsolved universe");
+    bad("inductive Bad() { mk(f: Bad -> Nat) }","InvalidBlock");
+    bad("inductive I(): Nat -> Sort { bad: I(()) }","mismatch");
+    bad("fn loop(n: Nat) -> Nat { loop(n) }","direct child");
+    bad("coinductive S() { tail: S } fn bad(n: Nat) -> S { corec S n { tail => |k: Nat| () } }","mismatch");
+    bad("theorem K(x: Nat, p: x == x): p == Refl(x) = Refl();","mismatch");
+    bad("theorem K(x: Nat, p: x == x): p == Refl(x) = J(|y: Nat, q: x == x| q == Refl(x), Refl(), p);","mismatch");
+}
+
+#[test]
+fn failure_is_atomic() {
+    let mut m = good("axiom a(): Nat;");
+    let ast = heather_syntax_v2::parse_file("inductive Bad() { mk(f: Bad -> Nat) }");
+    assert!(m.extend(&ast).is_err());
+    assert_eq!(m.env().len(),1);
+    assert_eq!(m.lookup("mk"),None);
+    m.extend(&heather_syntax_v2::parse_file("fn mk() -> Nat { a }")).unwrap();
+    assert_eq!(m.lookup("mk"),Some(1));
+}
+
+#[test]
+fn open_corec_stops_at_the_constructor() {
+    let m = good(r#"
+        coinductive Tick() { next: Tick }
+        axiom start(): Nat;
+        fn ticks() -> Tick { corec Tick start { next => |n: Nat| Succ(n) } }
+        fn later() -> Tick { ticks.next.next }
+    "#);
+    let later = Const(m.lookup("later").unwrap(),vec![]).expr();
+    let result = m.env().whnf(0,&later,100000).unwrap();
+    let (head,args) = result.spine();
+    let Const(id,_) = **head else { panic!("expected neutral corecursor") };
+    assert!(matches!(m.env().decl(id).unwrap().kind,Kind::Corec { .. }));
+    assert_eq!(args.len(),3);
+    assert!(matches!(&**args.last().unwrap(),App(..) | Succ(_)));
+}
+
+#[test]
+fn premise_growth_and_incomplete_candidates_backtrack() {
+    good(r#"
+        inductive D(A: Sort) { Mk(x: A) }
+        inductive Box(A: Sort) { Wrap(x: A) }
+        inst fn base() -> D(Nat) { Mk(0) }
+        inst axiom growing(implicit A: Sort, inst d: D(Box(A))): D(A);
+        inst axiom incomplete(implicit A: Sort): D(Nat);
+        fn read(inst d: D(Nat)) -> Nat { match d { Mk(x) => x } }
+        theorem fallback(): read() == 0 = Refl();
+    "#);
+}
+
+#[test]
+fn diagnostics_and_opacity() {
+    let src = "fn α() -> Nat { _ }";
+    let e = elaborate(src).unwrap_err();
+    assert_eq!(&src[e.span],"_");
+    assert!(e.message.contains("Nat"));
+    bad("theorem hidden(): Nat = 0; theorem leak(): hidden == 0 = Refl();","mismatch");
+    bad("fn id(implicit A: Sort, x: A) -> A { x } fn bad() -> Unit { id(1) }","mismatch");
+    bad("inductive X() { C } fn f() -> X { Y::C }","unknown qualified");
+    bad("fn f(n: Nat) -> Nat { match n { Zero => 0 } }","missing arm");
+}
+
+#[test]
+fn dependent_pairs_and_universes() {
+    good(r#"
+        fn fst.[u](A: Sort(u), p: Sigma(|x: A| x == x)) -> A { p.fst }
+        fn pack(n: Nat) -> Sigma(|x: Nat| x == x) { (n, Refl()) }
+        theorem proj(n: Nat): fst(Nat, pack(n)) == n = Refl();
+        theorem snd(n: Nat): pack(n).snd == Refl(n) = Refl();
+        fn constant.[u](implicit A: Sort(u), x: A, y: Nat) -> A { x }
+        theorem same(): constant(1,2) == constant(1,3) = Refl();
+        fn annotation(x: _) -> Nat { x }
+    "#);
+}
+
+#[test]
+fn computed_function_type_under_a_binder() {
+    good(r#"
+        fn Select(A: Sort, n: Nat) -> Sort {
+            match n { Zero => A -> A, Succ(_) => A }
+        }
+        fn useIt(A: Sort, f: Select(A, 0), x: A) -> A { f(x) }
+        fn ignoreLevel.[u]() -> Nat { 0 }
+        theorem independent(): ignoreLevel.[0] == ignoreLevel.[1] = Refl();
+    "#);
+}

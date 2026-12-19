@@ -38,7 +38,7 @@ pub fn parse_file(source: &str) -> Ast<'_> {
                 if p.pos == start {
                     p.bump();
                 }
-                while !matches!(p.kind(), Import | Pub | Fn | Theorem | Axiom |
+                while !matches!(p.kind(), Import | Pub | Inst | Fn | Theorem | Axiom |
                     Inductive | Coinductive | Mutual | Eof)
                 {
                     p.bump();
@@ -150,6 +150,10 @@ impl<'s> Parser<'s> {
     fn declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         let start = self.start();
         let public = self.eat(Pub);
+        let instance = self.eat(Inst);
+        if instance && !matches!(self.kind(), Fn | Theorem | Axiom) {
+            return self.error("instance function, theorem or axiom");
+        }
         let item = match self.kind() {
             Import if !public && imports => {
                 self.bump();
@@ -183,7 +187,7 @@ impl<'s> Parser<'s> {
             _ => return self.error("declaration"),
         };
         let id = DeclId(self.ast.decls.len() as u32);
-        self.ast.decls.push(self.node(start, Decl { public, item }));
+        self.ast.decls.push(self.node(start, Decl { public, instance, item }));
         Ok(id)
     }
 

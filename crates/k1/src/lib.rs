@@ -35,8 +35,8 @@ mod reduce;
 pub mod wire;
 use LevelExpr as L;
 use Node::*;
-pub use expr::{Expr, Node};
-use expr::{Fuel, var};
+pub use expr::{Expr, Fuel, Node};
+use expr::var;
 pub use level::LevelExpr;
 pub use nominal::*;
 
@@ -173,7 +173,16 @@ impl Env {
     }
     /// Only reduce checked inputs.
     pub fn whnf(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {
+        self.whnf_in(universes, &[], e, fuel)
+    }
+    /// Checked weak-head reduction under an outermost-first local telescope.
+    /// Local assumptions are temporary and cannot introduce global entries.
+    pub fn whnf_in(&self, universes: u16, ctx: &[Expr], e: &Expr, fuel: u64) -> Result<Expr> {
         let mut c = self.checker(universes, fuel);
+        for domain in ctx {
+            c.sort(domain)?;
+            c.ctx.push(domain.clone());
+        }
         c.infer(e)?;
         c.whnf(e)
     }
