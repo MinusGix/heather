@@ -477,7 +477,9 @@ and `half`'s course-of-values window is a permutation iterated by
 exponentiation. A cost the calculus itself charges that no class covers
 (`div`'s state machine, an `Int`-valued fold) is answered in the library
 by a definition whose reduction cost matches its meaning, or by
-reflection, never by a kernel case for that definition — and what is not
+reflection, never by a kernel case for that definition (`Nat::div` and
+`Nat::mod` are binary long division, a step a bit of the dividend, for
+this reason: `issues/nat-divmod-literal-unary.md`) — and what is not
 accelerated is refused with `OutOfFuel`, never a process abort.
 
 **Numbers written a piece at a time** (2026-11-10,

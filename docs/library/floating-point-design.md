@@ -732,8 +732,11 @@ coarser than the grid. Sign symmetry is `Format::rounds_neg`:
 `RoundsTo(F, mode.conj(), -x, r) → RoundsTo(F, mode, x, -r)`. An exact zero
 rounds to `+0`; a negative value that rounds to zero gives `-0`.
 
-**Cost.** `round_rat` evaluates through `Nat::divmod`, whose cost is linear
-in the quotient, so literal `round_rat` tests stay on E2M1-sized values;
+**Cost.** `round_rat` evaluated through `Nat::divmod`, whose cost was then
+linear in the dividend, so literal `round_rat` tests stayed on E2M1-sized
+values (it divides by `Nat::ldiv` since the issue below closed, and `/` and
+`%` are long division themselves since 2026-12-19,
+`issues/nat-divmod-literal-unary.md`);
 `round_dyadic` and `round_h` evaluate through the kernel's accelerated
 `half`, `leb` and `le_dec`, so E5M2 and E4M3 overflow cases compute by
 `refl`. A decision that used `Nat::eq_dec` was not accelerated then and ran

@@ -46,6 +46,20 @@ theorem div_symbols(): 17 / 5 = 3 ∧ 17 % 5 = 2 ∧ 17 / 0 = 0 ∧ 17 % 0 = 17 
 }
 theorem div_symbols_open(a, b: Nat): a / b = a.div(b) ∧ a % b = a.mod(b) { And(refl, refl) }
 
+// `/` and `%` are long division, a step a bit of the dividend
+// (issues/nat-divmod-literal-unary.md): a machine word and its mask, and a
+// dividend of 133 bits, by `refl`. Counting the quotient out a unit at a
+// time ran each of these out of kernel fuel. The negative controls compute
+// the same quotients and refuse a neighbouring answer.
+theorem mod_word(): 4294967295 % Nat::pow(2, 32) = 4294967295 { refl }
+theorem div_word(): 18446744073709551615 / Nat::pow(2, 32) = 4294967295 { refl }
+theorem div_wide(): (Nat::pow(10, 40) + 7) / 3 = 3333333333333333333333333333333333333335 { refl }
+theorem mod_wide(): (Nat::pow(10, 40) + 7) % 3 = 2 { refl }
+theorem mod_word_not(): 4294967295 % Nat::pow(2, 32) ≠ 4294967294 { Nat::ne_of_same(4294967295 % Nat::pow(2, 32), 4294967294, refl) }
+theorem div_wide_not(): (Nat::pow(10, 40) + 7) / 3 ≠ 3333333333333333333333333333333333333334 {
+    Nat::ne_of_same((Nat::pow(10, 40) + 7) / 3, 3333333333333333333333333333333333333334, refl)
+}
+
 // A counter written a piece at a time is compared as the number it spells
 // (`issues/succ-chain-numbers-fold-unary.md`). Each walk compares its
 // counter at every step: a comparison that read the counter a successor at

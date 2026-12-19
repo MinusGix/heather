@@ -228,9 +228,11 @@ bridge lemmas; find them before proving new ones).
 
 ### 5.2 Encoding: bits, not division
 
-`nat::div`/`mod` are unary in the dividend (`divmod` recurses on `n`), so a
-digit split of `0x10FFFF` would cost a million steps. UTF-8 is bit
-shuffling, and `bitvec` already has the pieces with their laws:
+When this was written `nat::div`/`mod` were unary in the dividend (`divmod`
+recursed on `n`), so a digit split of `0x10FFFF` would have cost a million
+steps; they are binary long division since 2026-12-19
+(`issues/nat-divmod-literal-unary.md`), a step a bit. UTF-8 is bit
+shuffling all the same, and `bitvec` already has the pieces with their laws:
 `concat(n, m, lo, hi) : BitVec(m + n)` (low bits first), `split(n, m, x)`,
 `split_concat_low`/`split_concat_high`/`concat_split`, and `ofNat(n, x)`
 bounded by the width. Bit index 0 is the least significant bit, so a

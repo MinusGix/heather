@@ -197,6 +197,16 @@ theorem Nat::mul_comm(self x, y: Nat): x * y = y * x {
     }
 }
 
+theorem Nat::add_mul_distr(self a, b, c: Nat): (a + b) * c = a * c + b * c {
+    calc {
+        (a + b) * c
+            = c * (a + b)   := (a + b).mul_comm(c),
+            = c * a + c * b := c.mul_add_distr(a, b),
+            = a * c + c * b := prelude::cong(c.mul_comm(a)),
+            = a * c + b * c := prelude::cong(c.mul_comm(b)),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The order, stated PROPOSITIONALLY (docs/library/nat-order-design.md §1). `<=` is
 // surface notation for a call to `Le` and `<` for a call to `Lt`
@@ -508,48 +518,13 @@ fn Nat::le_dec(self n, m: Nat) → n <= m ∨ ¬(n <= m) {
     }
 }
 
-// Quotient and remainder are computed together while scanning the numerator.
-// The state for `k + 1` increments the remainder from the state for `k`,
-// carrying into the quotient exactly when it reaches a positive divisor.
-// Thus termination is ordinary immediate-predecessor recursion, with no
-// runtime fuel and no division-specific termination exception.
+// A quotient and a remainder, computed together (`Nat::divmod`, with the
+// halving it is built on, after the order's kit below).
 inductive DivMod { MkDivMod(quotient: Nat, remainder: Nat) }
 
-fn Nat::divmod_step(divisor_pred: Nat, state: DivMod) → DivMod {
-    match state {
-        MkDivMod(quotient, remainder) =>
-            match (divisor_pred + 1).le_dec(remainder + 1) {
-                Inl(_) => MkDivMod(quotient + 1, 0),
-                Inr(_) => MkDivMod(quotient, remainder + 1),
-            },
-    }
-}
-
-fn Nat::divmod(self n: Nat) → Nat → DivMod {
-    match n {
-        Zero => λ divisor => MkDivMod(0, 0),
-        Succ(k) => λ divisor => match divisor {
-            Zero => MkDivMod(0, k + 1),
-            Succ(d) => Nat::divmod_step(d, k.divmod(d + 1)),
-        },
-    }
-}
-
-fn Nat::div(self n: Nat, divisor: Nat) → Nat {
-    match n.divmod(divisor) { MkDivMod(quotient, _) => quotient }
-}
-
-fn Nat::mod(self n: Nat, divisor: Nat) → Nat {
-    match n.divmod(divisor) { MkDivMod(_, remainder) => remainder }
-}
-
-// Floor division and its remainder, with `n / 0 = 0` and `n % 0 = n`.
-designation / at Nat := Nat::div
-designation % at Nat := Nat::mod
-
-// The computation above maintains both Euclidean facts in one state.  The
-// second field records either the zero-divisor convention (`divisor <= 0`) or
-// the strict remainder bound.
+// The two Euclidean facts a division state certifies. The second records
+// either the zero-divisor convention (`divisor <= 0`) or the strict
+// remainder bound.
 fn DivMod::Spec(n, divisor: Nat, state: DivMod) → Type {
     match state {
         MkDivMod(quotient, remainder) =>
@@ -731,115 +706,6 @@ theorem Nat::lt_of_not_le(n: Nat): (m: Nat) → ¬(m <= n) → n < m {
         },
     }
 }
-
-// Correctness follows the shared state, just like computation does.  Keeping
-// the step lemma separate gives its dependent match the precise state it
-// consumes and avoids duplicating quotient/remainder reasoning at the public
-// projections.
-theorem Nat::divmod_step_spec(n, divisor_pred: Nat, state: DivMod,
-                         h: DivMod::Spec(n, divisor_pred + 1, state)):
-    DivMod::Spec(n + 1, divisor_pred + 1, Nat::divmod_step(divisor_pred, state))
-{
-    match state as λ s =>
-        DivMod::Spec(n, divisor_pred + 1, s) →
-        DivMod::Spec(n + 1, divisor_pred + 1, Nat::divmod_step(divisor_pred, s))
-    {
-        MkDivMod(quotient, remainder) => λ spec => match spec {
-            And(reconstruct, alternatives) => match alternatives {
-                Inl(impossible) => false_elim(impossible),
-                Inr(bounded) =>
-                    match (divisor_pred + 1).le_dec(remainder + 1) {
-                        Inl(carry) => And(
-                            calc {
-                                (quotient + 1) * (divisor_pred + 1)
-                                    = divisor_pred + 1 + quotient * (divisor_pred + 1) :=
-                                        quotient.mul_succ_left(divisor_pred + 1),
-                                    = quotient * (divisor_pred + 1) + (divisor_pred + 1) :=
-                                        (divisor_pred + 1).add_comm(quotient * (divisor_pred + 1)),
-                                    = quotient * (divisor_pred + 1) + (remainder + 1) :=
-                                        Nat::cong(
-                                            λ (x: Nat) =>
-                                                quotient * (divisor_pred + 1) + (x + 1),
-                                            divisor_pred.le_antisym(remainder, carry, bounded)),
-                                    = quotient * (divisor_pred + 1) + remainder + 1 := refl,
-                                    = n + 1 := Nat::cong_succ(reconstruct),
-                            },
-                            Inr(trivial),
-                        ),
-                        Inr(no_carry) => And(
-                            Nat::cong_succ(reconstruct),
-                            Inr(remainder.lt_of_not_le(divisor_pred, no_carry)),
-                        ),
-                    },
-            },
-        },
-    }(h)
-}
-
-theorem Nat::divmod_spec(n: Nat): (divisor: Nat) →
-    DivMod::Spec(n, divisor, n.divmod(divisor))
-{
-    match n {
-        Zero => λ divisor => match divisor {
-            Zero => And(refl, Inl(trivial)),
-            Succ(d) => And((d + 1).mul_left_zero(), Inr(trivial)),
-        },
-        Succ(k, ih) => λ divisor => match divisor {
-            Zero => And(Nat::cong_succ(k.add_left_zero()), Inl(trivial)),
-            Succ(d) => Nat::divmod_step_spec(k, d, k.divmod(d + 1), ih(d + 1)),
-        },
-    }
-}
-
-// Public Euclidean laws.  Both projections below destruct the one shared
-// state, so their `div` and `mod` occurrences are definitionally the same
-// quotient and remainder certified by `divmod_spec`.
-theorem Nat::div_mul_add_mod(self n, divisor: Nat):
-    n.div(divisor) * divisor + n.mod(divisor) = n
-{
-    match n.divmod(divisor) as λ state =>
-        DivMod::Spec(n, divisor, state) →
-        match state as λ _ => Type {
-            MkDivMod(quotient, remainder) =>
-                quotient * divisor + remainder = n,
-        }
-    {
-        MkDivMod(_, _) => λ spec => spec.left,
-    }(Nat::divmod_spec(n, divisor))
-}
-
-theorem Nat::mod_lt(self n: Nat, divisor: Pos<Nat>):
-    n.mod(divisor) < divisor
-{
-    match divisor as λ d => 0 < d → n.mod(d) < d {
-        Zero => λ impossible => false_elim(impossible),
-        Succ(d) => λ _ =>
-            match n.divmod(d + 1) as λ state =>
-                DivMod::Spec(n, d + 1, state) →
-                match state as λ _ => Type {
-                    MkDivMod(_, remainder) => remainder < d + 1,
-                }
-            {
-                MkDivMod(_, _) => λ spec => match spec.right {
-                    Inl(impossible) => false_elim(impossible),
-                    Inr(bounded) => bounded,
-                },
-            }(n.divmod_spec(d + 1)),
-    }(divisor_pos)
-}
-
-theorem Nat::div_zero(self n: Nat): n.div(0) = 0 {
-    match n { Zero => refl, Succ(_) => refl }
-}
-
-theorem Nat::mod_zero(self n: Nat): n.mod(0) = n {
-    match n { Zero => refl, Succ(_) => refl }
-}
-
-// Divisibility follows the executable Euclidean semantics directly. Keeping
-// it definitionally equal to a zero-remainder proposition lets arithmetic
-// automation consume positive and negated uses without an existential witness.
-fn Nat::Divides(self divisor, n: Nat) → Type { n.mod(divisor) = 0 }
 
 // ---------------------------------------------------------------------------
 // The two no-confusion facts proved by RECURSION rather than by `inj`/`absurd`.
@@ -1144,20 +1010,323 @@ theorem Nat::scaled_le(self a, b, r, s, n: Nat, h: a <= b, q: r < s): a * n + r 
 }
 
 // ---------------------------------------------------------------------------
+// Halving, the step of the long division below: `⌊n/2⌋` by recursion two at
+// a time, which the kernel runs over a numeral as one iterated permutation
+// (`crates/kernel/DESIGN.md`, acceleration policy).
+
+fn Nat::half(self n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(k) => match k { Zero => 0, Succ(l) => l.half() + 1 },
+    }
+}
+
+theorem Nat::half_le(self n: Nat): n.half() <= n {
+    match n {
+        Zero => trivial,
+        Succ(k) => match k { Zero => trivial, Succ(l) => l.half().le_succ_r(l, l.half_le()) },
+    }
+}
+
+// Halving loses at most one: `2·⌊n/2⌋ <= n <= 2·⌊n/2⌋ + 1`.
+theorem Nat::half_add_le(self n: Nat): n.half() + n.half() <= n {
+    match n {
+        Zero => trivial,
+        Succ(k) => match k {
+            Zero => trivial,
+            Succ(l) => {
+                let ih: (l.half() + l.half() <= l) = l.half_add_le();
+                j(sym(l.half().add_succ_left(l.half())), λ y _ => y <= l + 1, ih)
+            },
+        },
+    }
+}
+
+theorem Nat::le_succ_half_add(self n: Nat): n <= n.half() + n.half() + 1 {
+    match n {
+        Zero => trivial,
+        Succ(k) => match k {
+            Zero => trivial,
+            Succ(l) => {
+                let ih: (l <= l.half() + l.half() + 1) = l.le_succ_half_add();
+                j(sym(l.half().add_succ_left(l.half())), λ y _ => l <= y, ih)
+            },
+        },
+    }
+}
+
+theorem Nat::half_succ_le(self k: Nat): (k + 1).half() <= k { match k { Zero => trivial, Succ(l) => l.half_le() } }
+
+theorem Nat::mul_two(self n: Nat): n * 2 = n + n { Nat::cong(λ (w: Nat) => w + n, n.add_left_zero()) }
+
+// ---------------------------------------------------------------------------
+// Division. `/` and `%` are the quotient and remainder of binary long
+// division: `ldiv` divides `⌊n/2⌋` first and doubles, one halving, one
+// multiplication, one subtraction and one comparison per bit of the
+// dividend, each of which the kernel evaluates on numerals directly, so a
+// `b`-bit dividend costs `b` steps and `refl` divides machine-sized and
+// wider literals at once. Counting the quotient out a unit at a time had
+// cost the dividend itself, and the kernel accelerates no division state
+// machine (`crates/kernel/DESIGN.md`, acceleration policy;
+// issues/nat-divmod-literal-unary.md). The numerator itself is the fuel, and
+// the recursion stops when the numerator reaches zero.
+
+fn DivMod::quot(self s: DivMod) → Nat { match s { MkDivMod(q, _) => q } }
+
+fn DivMod::rem(self s: DivMod) → Nat { match s { MkDivMod(_, r) => r } }
+
+// The next bit of the quotient: `r` is what is left of `n` after twice the
+// quotient so far.
+fn Nat::ldiv_pick(d, q, r: Nat, c: d <= r ∨ ¬(d <= r)) → DivMod {
+    match c { Inl(_) => MkDivMod(q * 2 + 1, r - d), Inr(_) => MkDivMod(q * 2, r) }
+}
+
+// The bit halving drops: `n = 2·h + bit` when `h = ⌊n/2⌋`.
+fn Nat::ldiv_bit(n, h: Nat) → Nat { match (h + h + 1).le_dec(n) { Inl(_) => 1, Inr(_) => 0 } }
+
+// The low bit, by recursion two at a time as `half` is: the kernel runs a
+// numeral through it in a few steps, where `n - 2·⌊n/2⌋` (`low_bit_sub`)
+// paid for a halving, a product and a difference.
+fn Nat::low_bit(self n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(k) => match k { Zero => 1, Succ(l) => l.low_bit() },
+    }
+}
+
+// The low bit is what halving leaves: `n - 2·⌊n/2⌋`.
+theorem Nat::low_bit_sub(self n: Nat): n.low_bit() = n - n.half() * 2 {
+    match n {
+        Zero => refl,
+        Succ(k) => match k {
+            Zero => refl,
+            Succ(l) => {
+                let h = l.half();
+                let two: ((h + 1) * 2 = h * 2 + 2) = trans((h + 1).mul_two(), trans(h.add_succ_left(h + 1), Nat::cong(λ (w: Nat) => w + 2, sym(h.mul_two()))));
+                trans(l.low_bit_sub(), Nat::cong(λ (w: Nat) => (l + 2) - w, sym(two)))
+            },
+        },
+    }
+}
+
+// The remainder is doubled as `r * 2`, never `r + r`: a sum of a value with
+// itself stays a composed run whose later comparison walks every fragment,
+// which ran a 1050-bit division out of fuel (issues/nat-wide-evaluation.md).
+fn Nat::ldiv_step(n, d: Nat, s: DivMod) → DivMod {
+    match s {
+        MkDivMod(q, r) => Nat::ldiv_pick(d, q, r * 2 + n.low_bit(), d.le_decb(r * 2 + n.low_bit())),
+    }
+}
+
+fn Nat::ldiv_fuel(self n, d, fuel: Nat) → DivMod {
+    match fuel {
+        Zero => MkDivMod(0, n),
+        Succ(f) => match n {
+            Zero => MkDivMod(0, 0),
+            Succ(k) => Nat::ldiv_step(k + 1, d, (k + 1).half().ldiv_fuel(d, f)),
+        },
+    }
+}
+
+fn Nat::ldiv(self n, d: Nat) → DivMod { n.ldiv_fuel(d, n) }
+
+// Floor division and its remainder, with `n / 0 = 0` and `n % 0 = n`. A
+// zero dividend is answered before the divisor is read, so `0 / d` and
+// `0 % d` are `0` at an open divisor too.
+fn Nat::divmod(self n, divisor: Nat) → DivMod {
+    match n {
+        Zero => MkDivMod(0, 0),
+        Succ(_) => match divisor {
+            Zero => MkDivMod(0, n),
+            Succ(_) => n.ldiv(divisor),
+        },
+    }
+}
+
+fn Nat::div(self n: Nat, divisor: Nat) → Nat {
+    match n.divmod(divisor) { MkDivMod(quotient, _) => quotient }
+}
+
+fn Nat::mod(self n: Nat, divisor: Nat) → Nat {
+    match n.divmod(divisor) { MkDivMod(_, remainder) => remainder }
+}
+
+designation / at Nat := Nat::div
+designation % at Nat := Nat::mod
+
+// `ldiv` meets the specification at every divisor, a halving at a time:
+// the state for `⌊n/2⌋` doubles and takes in the bit halving dropped.
+
+theorem Nat::ldiv_bit_parts(self n: Nat): (n.half() + n.half()) + Nat::ldiv_bit(n, n.half()) = n ∧ Nat::ldiv_bit(n, n.half()) <= 1 {
+    match (n.half() + n.half() + 1).le_dec(n) {
+        Inl(le) => And((n.half() + n.half() + 1).le_antisym(n, le, n.le_succ_half_add()), trivial),
+        Inr(nle) => And((n.half() + n.half()).le_antisym(n, n.half_add_le(), Nat::lt_of_not_le(n, n.half() + n.half() + 1, nle)), trivial),
+    }
+}
+
+theorem Nat::low_bit_eq(self n: Nat): n.low_bit() = Nat::ldiv_bit(n, n.half()) {
+    let parts = n.ldiv_bit_parts();
+    let b = Nat::ldiv_bit(n, n.half());
+    let h2 = n.half() * 2;
+    calc {
+        n.low_bit()
+            = n - h2 := n.low_bit_sub(),
+            = ((n.half() + n.half()) + b) - h2 := Nat::cong(λ (x: Nat) => x - h2, sym(parts.left)),
+            = (h2 + b) - h2 := Nat::cong(λ (x: Nat) => (x + b) - h2, sym(n.half().mul_two())),
+            = (b + h2) - h2 := Nat::cong(λ (x: Nat) => x - h2, h2.add_comm(b)),
+            = b := b.add_sub_cancel(h2),
+    }
+}
+
+theorem Nat::ldiv_pick_spec(n, d, q, r: Nat, c: d <= r ∨ ¬(d <= r), parts: (q * d + q * d) + r = n, bound: d <= 0 ∨ r < d + d):
+    DivMod::Spec(n, d, Nat::ldiv_pick(d, q, r, c))
+{
+    let dbl: ((q * 2) * d = q * d + q * d) = trans(Nat::cong(λ (x: Nat) => x * d, q.mul_two()), q.add_mul_distr(q, d));
+    match c {
+        Inl(le) => {
+            let back: ((r - d) + d = r) = d.sub_add_cancel(r, le);
+            let sum = calc {
+                (q * 2 + 1) * d + (r - d)
+                    = (d + (q * 2) * d) + (r - d) := Nat::cong(λ (x: Nat) => x + (r - d), (q * 2).mul_succ_left(d)),
+                    = ((q * 2) * d + d) + (r - d) := Nat::cong(λ (x: Nat) => x + (r - d), d.add_comm((q * 2) * d)),
+                    = (q * 2) * d + (d + (r - d)) := ((q * 2) * d).add_assoc(d, r - d),
+                    = (q * 2) * d + ((r - d) + d) := Nat::cong(λ (x: Nat) => (q * 2) * d + x, d.add_comm(r - d)),
+                    = (q * 2) * d + r := Nat::cong(λ (x: Nat) => (q * 2) * d + x, back),
+                    = (q * d + q * d) + r := Nat::cong(λ (x: Nat) => x + r, dbl),
+                    = n := parts,
+            };
+            let lower: (d <= 0 ∨ r - d < d) = match bound {
+                Inl(zero) => Inl(zero),
+                Inr(lt) => {
+                    let shifted: ((r - d) + d + 1 <= d + d) = j(sym(back), λ y _ => y + 1 <= d + d, lt);
+                    Inr(d.le_of_add_le_add_r(r - d + 1, d, j(sym((r - d).add_succ_left(d)), λ y _ => y <= d + d, shifted)))
+                },
+            };
+            And(sum, lower)
+        },
+        Inr(nle) => And(trans(Nat::cong(λ (x: Nat) => x + r, dbl), parts),
+            match bound { Inl(zero) => Inl(zero), Inr(_) => Inr(Nat::lt_of_not_le(r, d, nle)) }),
+    }
+}
+
+theorem Nat::ldiv_step_spec(n, d: Nat, s: DivMod, h: DivMod::Spec(n.half(), d, s)): DivMod::Spec(n, d, Nat::ldiv_step(n, d, s)) {
+    let bits = n.ldiv_bit_parts();
+    let b = Nat::ldiv_bit(n, n.half());
+    match s as λ ss => DivMod::Spec(n.half(), d, ss) → DivMod::Spec(n, d, Nat::ldiv_step(n, d, ss)) {
+        MkDivMod(q, r0) => λ (sp: (q * d + r0 = n.half()) ∧ (d <= 0 ∨ r0 < d)) => {
+            let parts = calc {
+                (q * d + q * d) + ((r0 + r0) + b)
+                    = ((q * d + q * d) + (r0 + r0)) + b := sym((q * d + q * d).add_assoc(r0 + r0, b)),
+                    = ((q * d + r0) + (q * d + r0)) + b := Nat::cong(λ (x: Nat) => x + b, (q * d).add_swap_middle(q * d, r0, r0)),
+                    = (n.half() + n.half()) + b := Nat::cong(λ (x: Nat) => (x + x) + b, sp.left),
+                    = n := bits.left,
+            };
+            let bound: (d <= 0 ∨ (r0 + r0) + b < d + d) = match sp.right {
+                Inl(zero) => Inl(zero),
+                Inr(lt) => {
+                    let low: ((r0 + r0) + b <= r0 + r0 + 1) = (r0 + r0).add_le_mono_l(b, 1, bits.right);
+                    let two: (r0 + 1 + (r0 + 1) <= d + d) = (r0 + 1).add_le_mono(d, r0 + 1, d, lt, lt);
+                    let top: (r0 + r0 + 2 <= d + d) = j(Nat::cong_succ(r0.add_succ_left(r0)), λ y _ => y <= d + d, two);
+                    Inr(((r0 + r0) + b + 1).le_trans(r0 + r0 + 2, d + d, low, top))
+                },
+            };
+            let e: (r0 * 2 + n.low_bit() = (r0 + r0) + b) =
+                trans(Nat::cong(λ (x: Nat) => x + n.low_bit(), r0.mul_two()), Nat::cong(λ (x: Nat) => (r0 + r0) + x, n.low_bit_eq()));
+            Nat::ldiv_pick_spec(n, d, q, r0 * 2 + n.low_bit(), d.le_decb(r0 * 2 + n.low_bit()),
+                j(sym(e), λ y _ => (q * d + q * d) + y = n, parts), j(sym(e), λ y _ => d <= 0 ∨ y < d + d, bound))
+        },
+    }(h)
+}
+
+theorem Nat::ldiv_fuel_spec(self fuel: Nat): (n, d: Nat) → n <= fuel → DivMod::Spec(n, d, n.ldiv_fuel(d, fuel)) {
+    match fuel {
+        Zero => λ n d le => And(trans(Nat::cong(λ (x: Nat) => x + n, d.mul_left_zero()), n.add_left_zero()),
+            match n as λ m => m <= 0 → (d <= 0 ∨ m < d) {
+                Zero => λ _ => match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) },
+                Succ(_) => λ bad => false_elim(bad),
+            }(le)),
+        Succ(f, ih) => λ n d => match n {
+            Zero => λ _ => And(d.mul_left_zero(), match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) }),
+            Succ(k) => λ le => Nat::ldiv_step_spec(k + 1, d, (k + 1).half().ldiv_fuel(d, f),
+                ih((k + 1).half(), d, (k + 1).half().le_trans(k, f, k.half_succ_le(), le))),
+        },
+    }
+}
+
+theorem Nat::ldiv_spec(self n, d: Nat): DivMod::Spec(n, d, n.ldiv(d)) { n.ldiv_fuel_spec(n, d, n.le_refl()) }
+
+// Nothing divided by anything is nothing, remainder nothing.
+theorem DivMod::spec_zero(d: Nat): DivMod::Spec(0, d, MkDivMod(0, 0)) {
+    And(d.mul_left_zero(), match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) })
+}
+
+theorem Nat::divmod_spec(n: Nat): (divisor: Nat) →
+    DivMod::Spec(n, divisor, n.divmod(divisor))
+{
+    match n {
+        Zero => λ divisor => DivMod::spec_zero(divisor),
+        Succ(k) => λ divisor => match divisor {
+            Zero => And(Nat::cong_succ(k.add_left_zero()), Inl(trivial)),
+            Succ(d) => (k + 1).ldiv_spec(d + 1),
+        },
+    }
+}
+
+// Public Euclidean laws.  Both projections below destruct the one shared
+// state, so their `div` and `mod` occurrences are definitionally the same
+// quotient and remainder certified by `divmod_spec`.
+theorem Nat::div_mul_add_mod(self n, divisor: Nat):
+    n.div(divisor) * divisor + n.mod(divisor) = n
+{
+    match n.divmod(divisor) as λ state =>
+        DivMod::Spec(n, divisor, state) →
+        match state as λ _ => Type {
+            MkDivMod(quotient, remainder) =>
+                quotient * divisor + remainder = n,
+        }
+    {
+        MkDivMod(_, _) => λ spec => spec.left,
+    }(Nat::divmod_spec(n, divisor))
+}
+
+theorem Nat::mod_lt(self n: Nat, divisor: Pos<Nat>):
+    n.mod(divisor) < divisor
+{
+    match divisor as λ d => 0 < d → n.mod(d) < d {
+        Zero => λ impossible => false_elim(impossible),
+        Succ(d) => λ _ =>
+            match n.divmod(d + 1) as λ state =>
+                DivMod::Spec(n, d + 1, state) →
+                match state as λ _ => Type {
+                    MkDivMod(_, remainder) => remainder < d + 1,
+                }
+            {
+                MkDivMod(_, _) => λ spec => match spec.right {
+                    Inl(impossible) => false_elim(impossible),
+                    Inr(bounded) => bounded,
+                },
+            }(n.divmod_spec(d + 1)),
+    }(divisor_pos)
+}
+
+theorem Nat::div_zero(self n: Nat): n.div(0) = 0 {
+    match n { Zero => refl, Succ(_) => refl }
+}
+
+theorem Nat::mod_zero(self n: Nat): n.mod(0) = n {
+    match n { Zero => refl, Succ(_) => refl }
+}
+
+// Divisibility follows the executable Euclidean semantics directly. Keeping
+// it definitionally equal to a zero-remainder proposition lets arithmetic
+// automation consume positive and negated uses without an existential witness.
+fn Nat::Divides(self divisor, n: Nat) → Type { n.mod(divisor) = 0 }
+
+// ---------------------------------------------------------------------------
 // The division kit. Everything here is `div_mod_unique` read at a
 // decomposition it names, so a proof about digits or place values cites a
 // lemma instead of asking `omega` to expand every `div` and `mod` into a
 // quotient, a remainder and their bounds (issues/nat-div-mod-lemma-kit.md).
-
-theorem Nat::add_mul_distr(self a, b, c: Nat): (a + b) * c = a * c + b * c {
-    calc {
-        (a + b) * c
-            = c * (a + b)   := (a + b).mul_comm(c),
-            = c * a + c * b := c.mul_add_distr(a, b),
-            = a * c + c * b := prelude::cong(c.mul_comm(a)),
-            = a * c + b * c := prelude::cong(c.mul_comm(b)),
-    }
-}
 
 theorem Nat::add_left_cancel(self k, n, m: Nat, h: k + n = k + m): n = m {
     n.le_antisym(m,
@@ -1912,13 +2081,6 @@ theorem Nat::fact_le_succ(self n: Nat): n.fact() <= (n + 1).fact() {
 
 // ---------------------------------------------------------------------------
 
-fn Nat::half(self n: Nat) → Nat {
-    match n {
-        Zero => 0,
-        Succ(k) => match k { Zero => 0, Succ(l) => l.half() + 1 },
-    }
-}
-
 fn Nat::Even(n: Nat) → Type {
     match n {
         Zero => True,
@@ -1936,13 +2098,6 @@ fn Nat::Odd(n: Nat) → Type {
 // TODO: nat not even zero
 // TODO: nat odd zero
 
-theorem Nat::half_le(self n: Nat): n.half() <= n {
-    match n {
-        Zero => trivial,
-        Succ(k) => match k { Zero => trivial, Succ(l) => l.half().le_succ_r(l, l.half_le()) },
-    }
-}
-
 theorem Nat::half_double(self n: Nat): (n + n).half() = n {
     match n {
         Zero => refl,
@@ -1952,35 +2107,6 @@ theorem Nat::half_double(self n: Nat): (n + n).half() = n {
             Nat::cong_succ(l.half_double()),
     }
 }
-
-// Halving loses at most one: `2·⌊n/2⌋ <= n <= 2·⌊n/2⌋ + 1`.
-theorem Nat::half_add_le(self n: Nat): n.half() + n.half() <= n {
-    match n {
-        Zero => trivial,
-        Succ(k) => match k {
-            Zero => trivial,
-            Succ(l) => {
-                let ih: (l.half() + l.half() <= l) = l.half_add_le();
-                j(sym(l.half().add_succ_left(l.half())), λ y _ => y <= l + 1, ih)
-            },
-        },
-    }
-}
-
-theorem Nat::le_succ_half_add(self n: Nat): n <= n.half() + n.half() + 1 {
-    match n {
-        Zero => trivial,
-        Succ(k) => match k {
-            Zero => trivial,
-            Succ(l) => {
-                let ih: (l <= l.half() + l.half() + 1) = l.le_succ_half_add();
-                j(sym(l.half().add_succ_left(l.half())), λ y _ => l <= y, ih)
-            },
-        },
-    }
-}
-
-theorem Nat::mul_two(self n: Nat): n * 2 = n + n { Nat::cong(λ (w: Nat) => w + n, n.add_left_zero()) }
 
 theorem Nat::pow_two_succ_add(k: Nat): Nat::pow(2, k + 1) = Nat::pow(2, k) + Nat::pow(2, k) {
     Nat::pow(2, k).mul_two()
@@ -2155,78 +2281,6 @@ fn Nat::even_dec(self n: Nat) → Nat::Even(n) ∨ ¬Nat::Even(n) {
 
 instance(n: Nat) Decide<Nat::Even(n)> { dec := Nat::even_dec(n), bit := or_bit(Nat::even_dec(n)), reflects := or_bit_reflects(Nat::even_dec(n)) }
 
-// ---------------------------------------------------------------------------
-// Binary long division. `divmod` counts the quotient out one unit at a time,
-// so under evaluation it costs the quotient itself; the kernel does not
-// accelerate its state machine (`crates/kernel/DESIGN.md`, acceleration
-// policy). `ldiv` divides `⌊n/2⌋` first and doubles: one halving, one
-// multiplication, one subtraction and one comparison per quotient bit, each
-// of which the kernel evaluates on numerals directly, so a quotient of `b`
-// bits costs `b` steps. Its result is `divmod`'s at every positive divisor
-// (`ldiv_div`, `ldiv_mod`); the numerator itself is the fuel, and the
-// recursion stops when the numerator reaches zero.
-
-fn DivMod::quot(self s: DivMod) → Nat { match s { MkDivMod(q, _) => q } }
-
-fn DivMod::rem(self s: DivMod) → Nat { match s { MkDivMod(_, r) => r } }
-
-// The next bit of the quotient: `r` is what is left of `n` after twice the
-// quotient so far.
-fn Nat::ldiv_pick(d, q, r: Nat, c: d <= r ∨ ¬(d <= r)) → DivMod {
-    match c { Inl(_) => MkDivMod(q * 2 + 1, r - d), Inr(_) => MkDivMod(q * 2, r) }
-}
-
-// The bit halving drops: `n = 2·h + bit` when `h = ⌊n/2⌋`.
-fn Nat::ldiv_bit(n, h: Nat) → Nat { match (h + h + 1).le_dec(n) { Inl(_) => 1, Inr(_) => 0 } }
-
-// The low bit, by recursion two at a time as `half` is: the kernel runs a
-// numeral through it in a few steps, where `n - 2·⌊n/2⌋` (`low_bit_sub`)
-// paid for a halving, a product and a difference.
-fn Nat::low_bit(self n: Nat) → Nat {
-    match n {
-        Zero => 0,
-        Succ(k) => match k { Zero => 1, Succ(l) => l.low_bit() },
-    }
-}
-
-// The low bit is what halving leaves: `n - 2·⌊n/2⌋`.
-theorem Nat::low_bit_sub(self n: Nat): n.low_bit() = n - n.half() * 2 {
-    match n {
-        Zero => refl,
-        Succ(k) => match k {
-            Zero => refl,
-            Succ(l) => {
-                let h = l.half();
-                let two: ((h + 1) * 2 = h * 2 + 2) = trans((h + 1).mul_two(), trans(h.add_succ_left(h + 1), Nat::cong(λ (w: Nat) => w + 2, sym(h.mul_two()))));
-                trans(l.low_bit_sub(), Nat::cong(λ (w: Nat) => (l + 2) - w, sym(two)))
-            },
-        },
-    }
-}
-
-// The remainder is doubled as `r * 2`, never `r + r`: a sum of a value with
-// itself stays a composed run whose later comparison walks every fragment,
-// which ran a 1050-bit division out of fuel (issues/nat-wide-evaluation.md).
-fn Nat::ldiv_step(n, d: Nat, s: DivMod) → DivMod {
-    match s {
-        MkDivMod(q, r) => Nat::ldiv_pick(d, q, r * 2 + n.low_bit(), d.le_decb(r * 2 + n.low_bit())),
-    }
-}
-
-fn Nat::ldiv_fuel(self n, d, fuel: Nat) → DivMod {
-    match fuel {
-        Zero => MkDivMod(0, n),
-        Succ(f) => match n {
-            Zero => MkDivMod(0, 0),
-            Succ(k) => Nat::ldiv_step(k + 1, d, (k + 1).half().ldiv_fuel(d, f)),
-        },
-    }
-}
-
-fn Nat::ldiv(self n, d: Nat) → DivMod { n.ldiv_fuel(d, n) }
-
-theorem Nat::half_succ_le(self k: Nat): (k + 1).half() <= k { match k { Zero => trivial, Succ(l) => l.half_le() } }
-
 // `2^j - 1`, the number with `j` one bits. Every `n` is at most the ones of
 // its width, `n < 2^width(n)`, read without a subtraction: a halving loses at
 // most one, and one more digit doubles the ones and adds one.
@@ -2250,58 +2304,6 @@ theorem Nat::le_ones_width_fuel(self fuel: Nat): (n: Nat) → n <= fuel → n <=
 }
 
 theorem Nat::le_ones_width(self n: Nat): n <= n.width().ones() { n.le_ones_width_fuel(n, n.le_refl()) }
-
-theorem Nat::ldiv_bit_parts(self n: Nat): (n.half() + n.half()) + Nat::ldiv_bit(n, n.half()) = n ∧ Nat::ldiv_bit(n, n.half()) <= 1 {
-    match (n.half() + n.half() + 1).le_dec(n) {
-        Inl(le) => And((n.half() + n.half() + 1).le_antisym(n, le, n.le_succ_half_add()), trivial),
-        Inr(nle) => And((n.half() + n.half()).le_antisym(n, n.half_add_le(), Nat::lt_of_not_le(n, n.half() + n.half() + 1, nle)), trivial),
-    }
-}
-
-theorem Nat::low_bit_eq(self n: Nat): n.low_bit() = Nat::ldiv_bit(n, n.half()) {
-    let parts = n.ldiv_bit_parts();
-    let b = Nat::ldiv_bit(n, n.half());
-    let h2 = n.half() * 2;
-    calc {
-        n.low_bit()
-            = n - h2 := n.low_bit_sub(),
-            = ((n.half() + n.half()) + b) - h2 := Nat::cong(λ (x: Nat) => x - h2, sym(parts.left)),
-            = (h2 + b) - h2 := Nat::cong(λ (x: Nat) => (x + b) - h2, sym(n.half().mul_two())),
-            = (b + h2) - h2 := Nat::cong(λ (x: Nat) => x - h2, h2.add_comm(b)),
-            = b := b.add_sub_cancel(h2),
-    }
-}
-
-theorem Nat::ldiv_pick_spec(n, d, q, r: Nat, c: d <= r ∨ ¬(d <= r), parts: (q * d + q * d) + r = n, bound: d <= 0 ∨ r < d + d):
-    DivMod::Spec(n, d, Nat::ldiv_pick(d, q, r, c))
-{
-    let dbl: ((q * 2) * d = q * d + q * d) = trans(Nat::cong(λ (x: Nat) => x * d, q.mul_two()), q.add_mul_distr(q, d));
-    match c {
-        Inl(le) => {
-            let back: ((r - d) + d = r) = d.sub_add_cancel(r, le);
-            let sum = calc {
-                (q * 2 + 1) * d + (r - d)
-                    = (d + (q * 2) * d) + (r - d) := Nat::cong(λ (x: Nat) => x + (r - d), (q * 2).mul_succ_left(d)),
-                    = ((q * 2) * d + d) + (r - d) := Nat::cong(λ (x: Nat) => x + (r - d), d.add_comm((q * 2) * d)),
-                    = (q * 2) * d + (d + (r - d)) := ((q * 2) * d).add_assoc(d, r - d),
-                    = (q * 2) * d + ((r - d) + d) := Nat::cong(λ (x: Nat) => (q * 2) * d + x, d.add_comm(r - d)),
-                    = (q * 2) * d + r := Nat::cong(λ (x: Nat) => (q * 2) * d + x, back),
-                    = (q * d + q * d) + r := Nat::cong(λ (x: Nat) => x + r, dbl),
-                    = n := parts,
-            };
-            let lower: (d <= 0 ∨ r - d < d) = match bound {
-                Inl(zero) => Inl(zero),
-                Inr(lt) => {
-                    let shifted: ((r - d) + d + 1 <= d + d) = j(sym(back), λ y _ => y + 1 <= d + d, lt);
-                    Inr(d.le_of_add_le_add_r(r - d + 1, d, j(sym((r - d).add_succ_left(d)), λ y _ => y <= d + d, shifted)))
-                },
-            };
-            And(sum, lower)
-        },
-        Inr(nle) => And(trans(Nat::cong(λ (x: Nat) => x + r, dbl), parts),
-            match bound { Inl(zero) => Inl(zero), Inr(_) => Inr(Nat::lt_of_not_le(r, d, nle)) }),
-    }
-}
 
 // Long division one binary digit at a time, read off a word
 // (`BitVec::division_step`, lib/std/bitvec/bitvec_div.hthr): the dividend
@@ -2371,11 +2373,6 @@ theorem Nat::shr_eq_div(self k: Nat): (n: Nat) → n.shr(k) = n.div(Nat::pow(2, 
                 = n.div(Nat::pow(2, i) * 2) := n.div_div(Nat::pow(2, i), 2),
         },
     }
-}
-
-// Nothing divided by anything is nothing, remainder nothing.
-theorem DivMod::spec_zero(d: Nat): DivMod::Spec(0, d, MkDivMod(0, 0)) {
-    And(d.mul_left_zero(), match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) })
 }
 
 // The remainder is at most the dividend, whatever the divisor.
@@ -2473,52 +2470,6 @@ theorem DivMod::digit_take(a, d, q, r: Nat, b: Bool, sp: DivMod::Spec(a, d, MkDi
         sym(trans(Nat::add_succ_left(0, q.twice()), Nat::cong_succ(trans(q.twice().add_left_zero(), trans(q.twice_add_self(), sym(q.mul_two()))))));
     j(digit, λ y _ => DivMod::Spec(Nat::of_bit(b) + a.twice(), d, MkDivMod(y, t - d)), picked)
 }
-
-theorem Nat::ldiv_step_spec(n, d: Nat, s: DivMod, h: DivMod::Spec(n.half(), d, s)): DivMod::Spec(n, d, Nat::ldiv_step(n, d, s)) {
-    let bits = n.ldiv_bit_parts();
-    let b = Nat::ldiv_bit(n, n.half());
-    match s as λ ss => DivMod::Spec(n.half(), d, ss) → DivMod::Spec(n, d, Nat::ldiv_step(n, d, ss)) {
-        MkDivMod(q, r0) => λ (sp: (q * d + r0 = n.half()) ∧ (d <= 0 ∨ r0 < d)) => {
-            let parts = calc {
-                (q * d + q * d) + ((r0 + r0) + b)
-                    = ((q * d + q * d) + (r0 + r0)) + b := sym((q * d + q * d).add_assoc(r0 + r0, b)),
-                    = ((q * d + r0) + (q * d + r0)) + b := Nat::cong(λ (x: Nat) => x + b, (q * d).add_swap_middle(q * d, r0, r0)),
-                    = (n.half() + n.half()) + b := Nat::cong(λ (x: Nat) => (x + x) + b, sp.left),
-                    = n := bits.left,
-            };
-            let bound: (d <= 0 ∨ (r0 + r0) + b < d + d) = match sp.right {
-                Inl(zero) => Inl(zero),
-                Inr(lt) => {
-                    let low: ((r0 + r0) + b <= r0 + r0 + 1) = (r0 + r0).add_le_mono_l(b, 1, bits.right);
-                    let two: (r0 + 1 + (r0 + 1) <= d + d) = (r0 + 1).add_le_mono(d, r0 + 1, d, lt, lt);
-                    let top: (r0 + r0 + 2 <= d + d) = j(Nat::cong_succ(r0.add_succ_left(r0)), λ y _ => y <= d + d, two);
-                    Inr(((r0 + r0) + b + 1).le_trans(r0 + r0 + 2, d + d, low, top))
-                },
-            };
-            let e: (r0 * 2 + n.low_bit() = (r0 + r0) + b) =
-                trans(Nat::cong(λ (x: Nat) => x + n.low_bit(), r0.mul_two()), Nat::cong(λ (x: Nat) => (r0 + r0) + x, n.low_bit_eq()));
-            Nat::ldiv_pick_spec(n, d, q, r0 * 2 + n.low_bit(), d.le_decb(r0 * 2 + n.low_bit()),
-                j(sym(e), λ y _ => (q * d + q * d) + y = n, parts), j(sym(e), λ y _ => d <= 0 ∨ y < d + d, bound))
-        },
-    }(h)
-}
-
-theorem Nat::ldiv_fuel_spec(self fuel: Nat): (n, d: Nat) → n <= fuel → DivMod::Spec(n, d, n.ldiv_fuel(d, fuel)) {
-    match fuel {
-        Zero => λ n d le => And(trans(Nat::cong(λ (x: Nat) => x + n, d.mul_left_zero()), n.add_left_zero()),
-            match n as λ m => m <= 0 → (d <= 0 ∨ m < d) {
-                Zero => λ _ => match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) },
-                Succ(_) => λ bad => false_elim(bad),
-            }(le)),
-        Succ(f, ih) => λ n d => match n {
-            Zero => λ _ => And(d.mul_left_zero(), match d { Zero => Inl(trivial), Succ(_) => Inr(trivial) }),
-            Succ(k) => λ le => Nat::ldiv_step_spec(k + 1, d, (k + 1).half().ldiv_fuel(d, f),
-                ih((k + 1).half(), d, (k + 1).half().le_trans(k, f, k.half_succ_le(), le))),
-        },
-    }
-}
-
-theorem Nat::ldiv_spec(self n, d: Nat): DivMod::Spec(n, d, n.ldiv(d)) { n.ldiv_fuel_spec(n, d, n.le_refl()) }
 
 // Fuel bounds the quotient's width, not the numerator's: when `n < d · 2^k`,
 // `k` halvings leave less than `d`, so `k` steps divide. A caller that knows

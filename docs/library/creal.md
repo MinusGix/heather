@@ -923,7 +923,8 @@ searches lost their p for real leaves. `intervals` reads real leaves at
   sums, read at `start + (n + 1) + width(scale)`. The tail bound is restated
   at 2^-(n+1).
 - **`Int::divmod`.** It runs on `Nat::ldiv` (long division) instead of the
-  unary `Nat::div`. The 64-bit floors run out of fuel otherwise. The quotient
+  then unary `Nat::div` (itself long division since 2026-12-19,
+  `issues/nat-divmod-literal-unary.md`). The 64-bit floors run out of fuel otherwise. The quotient
   and remainder lemmas are restated on `ldiv_spec`.
 - **`intervals` on inverses.** An inverse reaches the tree as
   `RInv(a, x, h)` with the call's own apartness proof.
