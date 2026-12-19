@@ -2553,11 +2553,24 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
             // measure is a verdict (x86_64_asm), `True` at a literal's
             // bytes, so the literal is the lowering's piece whichever
             // lemma measured that one.
+            // A constant table's piece (whole words, eight or more) is
+            // `table_piece` of its words, the emitter's own term: stated
+            // as bytes, the routine's emission theorem evaluated every
+            // table's bytes, which a 512-word table ran out of fuel at,
+            // where the pieces' own theorems take a table chunk each
+            // (`table_chunks`, issues/native-matcher-unsupported-cons.md).
             13 => {
                 let len = take()?;
-                let mut bytes = Vec::new();
-                for _ in 0..len { bytes.push(word(8, take()?)); }
-                let list = bytes.iter().rev().fold("Nil".to_string(), |rest, b| format!("Cons({b}, {rest})"));
+                let mut values = Vec::new();
+                for _ in 0..len { values.push(take()?); }
+                if values.len() >= 64 && values.len() % 8 == 0 && values.iter().all(|&b| b < 256) {
+                    let entries = values.chunks(8)
+                        .map(|c| c.iter().rev().fold(0u64, |n, &b| n << 8 | b).to_string())
+                        .collect::<Vec<_>>().join(", ");
+                    items.push((name, format!("x86_64_stack_runs::table_piece([{entries}])")));
+                    continue;
+                }
+                let list = values.iter().rev().fold("Nil".to_string(), |rest, &b| format!("Cons({}, {rest})", word(8, b)));
                 format!("Piece({list}, {len}, trivial)")
             }
             _ => return Err("the lowering emitted an item the compiler does not state".into()),

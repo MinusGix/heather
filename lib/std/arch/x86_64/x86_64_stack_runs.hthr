@@ -847,9 +847,136 @@ fn table_lea(destination: Gpr) → Asm {
 fn table_jump(length: Nat) → Asm { Asm::piece(near_control_bytes(JumpNear(BitVec::ofNat(length))), 5, refl) }
 fn table_piece(entries: List<Nat>) → Asm { Asm::piece(table_bytes(entries), 8 * entries.len(), table_bytes_length(entries)) }
 fn table_read_load(base: SibBase, index: SibIndex) → IndexedWordLoad { IndexedWordLoad(destination := base.gpr(), base := base, index := index) }
+
+// A table past 256 entries is laid out as pieces of 256 entries each, the
+// last the rest: the bytes are the same, but a certificate states its code
+// an item at a time, and one item's bytes are evaluated in one
+// declaration, which a table of 512 words ran out of fuel at
+// (issues/native-matcher-unsupported-cons.md). A shorter table is one piece.
+fn table_chunks_by(fuel: Nat, entries: List<Nat>) → List<List<Nat>> {
+    match fuel {
+        Zero => [entries],
+        Succ(f) => match entries.len().leb(256) {
+            True => [entries],
+            False => Cons(entries.take(256), table_chunks_by(f, entries.drop(256))),
+        },
+    }
+}
+fn table_chunks(entries: List<Nat>) → List<List<Nat>> { table_chunks_by(entries.len(), entries) }
+fn table_pieces(prog: Prog, chunks: List<List<Nat>>) → Prog {
+    match chunks { Nil => prog, Cons(chunk, rest) => table_pieces(At(prog, 0, table_piece(chunk)), rest) }
+}
+fn chunks_bytes(chunks: List<List<Nat>>) → List<BitVec(8)> {
+    match chunks { Nil => [], Cons(chunk, rest) => table_bytes(chunk) ++ chunks_bytes(rest) }
+}
+
 fn table_read_prog(prog: Prog, base: SibBase, index: SibIndex, entries: List<Nat>) → Prog {
-    At(At(At(At(prog, 0, table_lea(base.gpr())), 0, table_jump(8 * entries.len())), 0, table_piece(entries)), 0,
+    At(table_pieces(At(At(prog, 0, table_lea(base.gpr())), 0, table_jump(8 * entries.len())), table_chunks(entries)), 0,
         asm_indexed_load(table_read_load(base, index)))
+}
+
+theorem table_bytes_append(xs: List<Nat>): (ys: List<Nat>) → table_bytes(xs ++ ys) = table_bytes(xs) ++ table_bytes(ys) {
+    match xs {
+        Nil => λ ys => refl,
+        Cons(entry, rest) => λ ys => trans(
+            cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ t => word_bytes(BitVec::ofNat(entry, n := 64)) ++ t, table_bytes_append(rest, ys)),
+            sym(List::append_assoc(word_bytes(BitVec::ofNat(entry, n := 64)), table_bytes(rest), table_bytes(ys)))),
+    }
+}
+
+theorem chunks_bytes_by(fuel: Nat): (entries: List<Nat>) → chunks_bytes(table_chunks_by(fuel, entries)) = table_bytes(entries) {
+    match fuel {
+        Zero => λ entries => List::append_nil(table_bytes(entries)),
+        Succ(f) => λ entries => match h: entries.len().leb(256) {
+            True => List::append_nil(table_bytes(entries)),
+            False => trans(
+                cong_fn<List<BitVec(8)>, List<BitVec(8)>>(λ t => table_bytes(entries.take(256)) ++ t, chunks_bytes_by(f, entries.drop(256))),
+                trans(sym(table_bytes_append(entries.take(256), entries.drop(256))),
+                    cong_fn<List<Nat>, List<BitVec(8)>>(λ xs => table_bytes(xs), entries.take_append_drop(256)))),
+        },
+    }
+}
+
+theorem chunks_bytes_table(entries: List<Nat>): chunks_bytes(table_chunks(entries)) = table_bytes(entries) {
+    chunks_bytes_by(entries.len(), entries)
+}
+
+theorem table_pieces_back(chunks: List<List<Nat>>): (prog: Prog) → asm_back(table_pieces(prog, chunks), chunks.len()) = prog {
+    match chunks {
+        Nil => λ prog => refl,
+        Cons(chunk, rest) => λ prog => {
+            let whole = table_pieces(At(prog, 0, table_piece(chunk)), rest);
+            trans(cong_fn<Nat, Prog>(λ q => asm_back(whole, q), sym(one_add(rest.len()))),
+                trans(sym(asm_back_back(rest.len(), whole, 1)),
+                    cong_fn<Prog, Prog>(λ q => asm_back(q, 1), table_pieces_back(rest, At(prog, 0, table_piece(chunk))))))
+        },
+    }
+}
+
+theorem table_pieces_len(chunks: List<List<Nat>>): (prog: Prog) → prog_len(table_pieces(prog, chunks)) = prog_len(prog) + chunks_bytes(chunks).len() {
+    match chunks {
+        Nil => λ prog => refl,
+        Cons(chunk, rest) => λ prog => {
+            let inner: (prog_len(table_pieces(prog, Cons(chunk, rest))) = prog_len(At(prog, 0, table_piece(chunk))) + chunks_bytes(rest).len()) =
+                table_pieces_len(rest, At(prog, 0, table_piece(chunk)));
+            let step: (prog_len(At(prog, 0, table_piece(chunk))) = prog_len(prog) + 8 * chunk.len()) = refl;
+            let joined: (chunks_bytes(Cons(chunk, rest)).len() = table_bytes(chunk).len() + chunks_bytes(rest).len()) =
+                List::len_append(table_bytes(chunk), chunks_bytes(rest));
+            let measured = table_bytes_length(chunk);
+            omega(inner, step, joined, measured)
+        },
+    }
+}
+
+theorem table_read_prog_len(prog: Prog, base: SibBase, index: SibIndex, entries: List<Nat>):
+    prog_len(table_pieces(At(At(prog, 0, table_lea(base.gpr())), 0, table_jump(8 * entries.len())), table_chunks(entries))) =
+        (prog_len(prog) + 12) + 8 * entries.len() {
+    let with_jump = At(At(prog, 0, table_lea(base.gpr())), 0, table_jump(8 * entries.len()));
+    let inner: (prog_len(table_pieces(with_jump, table_chunks(entries))) = prog_len(with_jump) + chunks_bytes(table_chunks(entries)).len()) =
+        table_pieces_len(table_chunks(entries), with_jump);
+    let jumped: (prog_len(with_jump) = prog_len(prog) + 12) = refl;
+    let same: (chunks_bytes(table_chunks(entries)).len() = table_bytes(entries).len()) =
+        cong_fn<List<BitVec(8)>, Nat>(λ bs => bs.len(), chunks_bytes_table(entries));
+    let measured = table_bytes_length(entries);
+    omega(inner, jumped, same, measured)
+}
+
+theorem Prog::within_table_pieces(self prog: Prog, chunks: List<List<Nat>>): prog.Within(table_pieces(prog, chunks)) {
+    Exists(chunks.len(), table_pieces_back(chunks, prog))
+}
+
+// The program a table read follows is within it.
+theorem table_read_prog_within(prog: Prog, base: SibBase, index: SibIndex, entries: List<Nat>):
+    prog.Within(table_read_prog(prog, base, index, entries)) {
+    let with_lea = At(prog, 0, table_lea(base.gpr()));
+    let with_jump = At(with_lea, 0, table_jump(8 * entries.len()));
+    let pieces = table_pieces(with_jump, table_chunks(entries));
+    prog.within_step(pieces, 0, asm_indexed_load(table_read_load(base, index)),
+        Prog::within_trans(prog.within_step(with_lea, 0, table_jump(8 * entries.len()), prog.within_then(0, table_lea(base.gpr()))),
+            with_jump.within_table_pieces(table_chunks(entries))))
+}
+
+// The pieces at a label are resident, one after the other, where the
+// program before them ends.
+theorem Site::pieces_resident<M>(self site: Site<M>, fits: FillsFit(site.program, no_fills()), memory: M,
+    resident: site.Resident(memory), k: Nat, chunks: List<List<Nat>>):
+    (prog: Prog) → asm_back(site.program, k) = table_pieces(prog, chunks) →
+    CodeResident(site.fetch, memory, chunks_bytes(chunks), next_rip(site.origin, prog_len(prog))) {
+    match chunks {
+        Nil => λ prog at => trivial,
+        Cons(chunk, rest) => λ prog at => {
+            let with_piece = At(prog, 0, table_piece(chunk));
+            let later = site.pieces_resident(fits, memory, resident, k, rest, with_piece, at);
+            let at_piece: (asm_back(site.program, rest.len() + k) = with_piece) =
+                trans(sym(asm_back_back(k, site.program, rest.len())),
+                    trans(cong_fn<Prog, Prog>(λ q => asm_back(q, rest.len()), at), table_pieces_back(rest, with_piece)));
+            let first = site.item_resident(fits, memory, resident, rest.len() + k, prog, 0, table_piece(chunk), at_piece);
+            let moved = rewrite(sym(rip_compose(site.origin, prog_len(prog), table_bytes(chunk).len())),
+                in := j(cong_fn<Nat, Nat>(λ l => prog_len(prog) + l, sym(table_bytes_length(chunk))),
+                    λ n _ => CodeResident(site.fetch, memory, chunks_bytes(rest), next_rip(site.origin, n)), later));
+            resident_join(site.fetch, memory, table_bytes(chunk), chunks_bytes(rest), next_rip(site.origin, prog_len(prog)), first, moved)
+        },
+    }
 }
 
 // The table read at a label: from registers `g` whose index register holds
@@ -877,11 +1004,16 @@ theorem Site::moves_table_read<M>(self site: Site<M>, writes: ByteWrites<M>, sta
         let load = table_read_load(base, index);
         let with_lea = At(prog, 0, table_lea(d));
         let with_jump = At(with_lea, 0, table_jump(8 * n));
-        let with_table = At(with_jump, 0, table_piece(entries));
-        let back = λ (j: Nat) => trans(sym(asm_back_back(k, site.program, j)), cong_fn<Prog, Prog>(λ q => asm_back(q, j), at));
-        let at_lea: (asm_back(site.program, 3 + k) = with_lea) = back(3);
-        let at_jump: (asm_back(site.program, 2 + k) = with_jump) = back(2);
-        let at_table: (asm_back(site.program, 1 + k) = with_table) = back(1);
+        let chunks = table_chunks(entries);
+        let m = chunks.len();
+        let with_table = table_pieces(with_jump, chunks);
+        let at_table: (asm_back(site.program, 1 + k) = with_table) =
+            trans(sym(asm_back_back(k, site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at));
+        let at_jump: (asm_back(site.program, m + (1 + k)) = with_jump) =
+            trans(sym(asm_back_back(1 + k, site.program, m)),
+                trans(cong_fn<Prog, Prog>(λ q => asm_back(q, m), at_table), table_pieces_back(chunks, with_jump)));
+        let at_lea: (asm_back(site.program, 1 + (m + (1 + k))) = with_lea) =
+            trans(sym(asm_back_back(m + (1 + k), site.program, 1)), cong_fn<Prog, Prog>(λ q => asm_back(q, 1), at_jump));
         // The LEA: the table's address, 5 past its end.
         let s1 = lea_rip_after(lea, s0);
         let five: (BitVec::ofNat(5, n := 32).sign_extend(32).toNat() = 5) = refl;
@@ -889,12 +1021,12 @@ theorem Site::moves_table_read<M>(self site: Site<M>, writes: ByteWrites<M>, sta
             trans(cong_fn<BitVec(64), BitVec(64)>(λ a => near_branch_target(a, 7, BitVec::ofNat(5)), here),
                 jumps_forward(site.origin, p, 7, BitVec::ofNat(5), p + 12, omega(five)));
         let one: FetchedStep(site.fetch, site.data, s0, s1) = Exists(EmitLeaRip(lea),
-            ⟨site.item_fetched(fits, s0, resident, 3 + k, prog, 0, table_lea(d), at_lea, here), refl⟩);
+            ⟨site.item_fetched(fits, s0, resident, 1 + (m + (1 + k)), prog, 0, table_lea(d), at_lea, here), refl⟩);
         let here1: (s1.rip = next_rip(site.origin, p + 7)) = site.rip_after(s0, p, 7, here);
         // The jump over the table.
         let s2 = execute_near_control(control, s1);
         let two: FetchedStep(site.fetch, site.data, s1, s2) = Exists(EmitNear(control),
-            ⟨site.item_fetched(fits, s1, resident, 2 + k, with_lea, 0, table_jump(8 * n), at_jump, here1), ⟨refl, refl⟩⟩);
+            ⟨site.item_fetched(fits, s1, resident, m + (1 + k), with_lea, 0, table_jump(8 * n), at_jump, here1), ⟨refl, refl⟩⟩);
         let here2: (s2.rip = next_rip(site.origin, (p + 12) + 8 * n)) =
             trans(cong_fn<BitVec(64), BitVec(64)>(λ a => near_branch_target(a, 5, BitVec::ofNat(8 * n)), here1),
                 jumps_forward(site.origin, p + 7, 5, BitVec::ofNat(8 * n), (p + 12) + 8 * n, omega(jump)));
@@ -902,7 +1034,10 @@ theorem Site::moves_table_read<M>(self site: Site<M>, writes: ByteWrites<M>, sta
         let g = s0.gprs;
         let got = step(g, s0.memory, holds);
         let i = read_gpr(index.gpr(), g).toNat();
-        let table_at = site.item_resident(fits, s0.memory, resident, 1 + k, with_jump, 0, table_piece(entries), at_table);
+        let table_at: CodeResident(site.fetch, s0.memory, table_bytes(entries), next_rip(site.origin, p + 12)) =
+            rewrite(chunks_bytes_table(entries), in := site.pieces_resident(fits, s0.memory, resident, 1 + k, chunks, with_jump, at_table));
+        let ends: (prog_len(with_table) = (p + 12) + 8 * n) = table_read_prog_len(prog, base, index, entries);
+        let here_load: (s2.rip = next_rip(site.origin, prog_len(with_table))) = trans(here2, rip_count(site.origin, sym(ends)));
         let word = stack.table_word_at(s0.memory, entries, i, next_rip(site.origin, p + 12), table_at, got.left);
         let base_at: (read_gpr(d, s2.gprs) = next_rip(site.origin, p + 12)) =
             trans(read_gpr_after_write(d, near_branch_target(s0.rip, 7, BitVec::ofNat(5)), g), address);
@@ -916,7 +1051,7 @@ theorem Site::moves_table_read<M>(self site: Site<M>, writes: ByteWrites<M>, sta
             indexed_address_at(load, s2.gprs, next_rip(site.origin, p + 12), i, base_at, index_at, small);
         let s3 = indexed_word_load_after(load, table_word(entries, i), s2);
         let three: FetchedStep(site.fetch, site.data, s2, s3) = Exists(EmitIndexedWordLoad(load),
-            ⟨site.item_fetched(fits, s2, resident, k, with_table, 0, asm_indexed_load(load), at, here2),
+            ⟨site.item_fetched(fits, s2, resident, k, with_table, 0, asm_indexed_load(load), at, here_load),
              Exists(table_word(entries, i), IndexedWordLoadStep(
                 canonical := j(sym(at_address), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), word.left),
                 present := j(sym(at_address), λ a _ => read_word(site.data, s0.memory, a) = Some(table_word(entries, i)), word.right),
@@ -927,7 +1062,7 @@ theorem Site::moves_table_read<M>(self site: Site<M>, writes: ByteWrites<M>, sta
                 machine_steps_of_fetched(site.fetch, site.data, writes, s1, s2, fetched_steps_one(site.fetch, site.data, s1, s2, two)),
                 machine_steps_of_fetched(site.fetch, site.data, writes, s2, s3, fetched_steps_one(site.fetch, site.data, s2, s3, three))));
         let rewritten = j(sym(address), λ a _ => post(write_gpr(d, table_word(entries, i), write_gpr(d, a, g)), s0.memory), got.right);
-        Exists(s3, ⟨steps, ⟨site.rip_after(s2, (p + 12) + 8 * n, 4, here2), ⟨resident, rewritten⟩⟩⟩)
+        Exists(s3, ⟨steps, ⟨site.rip_after(s2, prog_len(with_table), 4, here_load), ⟨resident, rewritten⟩⟩⟩)
     }
 }
 

@@ -11,10 +11,11 @@ import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
-// Register default LoopPass (`bytes_level_guards`) and WordPass
+// Register default LoopPass (`bytes_level_guards`, `bytes_level_sink`) and WordPass
 // (`bytes_level_polarity`) entries read via `registered(...)`.
 import bytes_level_guards;
 import bytes_level_polarity;
+import bytes_level_sink;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
 import bytes_level_licm;

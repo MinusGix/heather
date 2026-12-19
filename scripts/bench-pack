@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# CRC cost per zlib stream in local test packs. See docs/native/git-packs.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=target/bench-pack
+src=perf/bench/pack
+heather=${HEATHER:-target/debug/heather}
+if [[ $# != 0 || ! -x $heather ]]; then
+    echo "Usage: [CPU=N] [HEATHER=path] scripts/bench-pack > results.csv" >&2
+    echo "Build the CLI first with cargo build --locked -p heather-cli --bin heather" >&2
+    exit 1
+fi
+read -ra libs <<< "${LIBDEFLATE_LIBS:--ldeflate}"
+# Discover missing development packages before expensive cold generation.
+(
+    ulimit -c 0
+    ulimit -t 60
+    ulimit -v 4194304
+    "${CXX:-g++}" -std=c++17 -x c++ - "${libs[@]}" -lz -o /dev/null <<'CPP'
+#include <libdeflate.h>
+#include <zlib.h>
+int main() { return crc32_z(0, nullptr, 0) != libdeflate_crc32(0, nullptr, 0); }
+CPP
+)
+
+mkdir -p "$out"
+export MIMALLOC_ARENA_RESERVE=0 HEATHER_KERNEL_WORKERS=1
+for fn in crc32 crc_table crc_update; do
+    "$heather" native owned --cache --limits memory=16G,cpu=1500,core=0 \
+        examples/owned-native/crc.hthr "$fn" --symbol "opt_$fn" --asm "$out/$fn.s" >&2
+done
+
+ulimit -c 0
+ulimit -t 480
+ulimit -v 4194304
+"${CXX:-g++}" -std=c++17 -O3 -march=native -Wall -Wextra "$src/bench.cpp" \
+    "$out"/{crc32,crc_table,crc_update}.s "${libs[@]}" -lz -o "$out/bench"
+git --version >&2
+python3 "$src/corpus.py" "$out"
+runner=()
+if [[ -n ${CPU:-} ]]; then runner=(taskset -c "$CPU"); fi
+exec "${runner[@]}" "$out/bench" "$out/snapshot.bin" "$out/history.bin"

@@ -1,0 +1,23 @@
+[[bench]]
+name = "ident"
+model = "grep"
+regex = '^[a-z_][a-z0-9_]*$'
+haystack = { contents = "hello\n9bad\r\n_0\r\nlong_identifier_123\n\nx!\n", repeat = 4096 }
+count = 12288
+engines = ["heather/embedded", "heather/generic", "re2/fullmatch"]
+
+[[bench]]
+name = "hex"
+model = "grep"
+regex = '^[0-9a-f]+$'
+haystack = { contents = "deadbeef\n0001\nABCD\n012g\n1234\n", repeat = 4096 }
+count = 12288
+engines = ["heather/embedded", "re2/fullmatch"]
+
+[[bench]]
+name = "ref"
+model = "grep"
+regex = '^refs/(heads|tags)/[a-z0-9_/]+$'
+haystack = "refs/heads/main\nrefs/tags/\nrefs/heads/dev_2\nrefs/tags/v1"
+count = 3
+engines = ["heather/generic", "re2/fullmatch"]

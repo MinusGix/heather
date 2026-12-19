@@ -5812,16 +5812,32 @@ fn rec_seq_update(go: REnv → Handle → Tac<ReflectedVal>, rx: ReflectedVal, g
 // with `T` a global naming a closed list of `u64` literals reads the
 // entries laid out in the code (`Stmt::Table`), not a parameter's memory.
 
-// A table entry: a `BitVec` literal (`ofNat(k)`, `zero`), unreduced.
+// A table entry: a `BitVec` literal (`ofNat(k)`, `zero`), unreduced; any
+// other closed entry is asked for the numeral of its `toNat`. That is the
+// case past the head of a long literal (over 256 entries), whose rest stays
+// a fold over one vector node, so that its entries come back as reads out
+// of that vector, not as the literals they elaborated to
+// (issues/native-matcher-unsupported-cons.md).
 fn table_word(h: Handle) → Tac<Option<Nat>> {
     view(h).bind(λ v => match v {
         HLit(n) => pure(Some(n)),
         HGlobal(_, name, args) => match str_same(base_name(name), "ofNat") {
             True => match args { Cons(nh, _) => nat_of_handle(80, nh), Nil => pure(None) },
-            False => match str_same(base_name(name), "zero") { True => pure(Some(0)), False => pure(None) },
+            False => match str_same(base_name(name), "zero") { True => pure(Some(0)), False => table_word_numeral(h) },
         },
-        _ => pure(None),
+        _ => table_word_numeral(h),
     })
+}
+
+fn table_word_numeral(h: Handle) → Tac<Option<Nat>> {
+    let ct <- resolve("bitvec::BitVec::toNat");
+    match ct {
+        Refused(_) => pure(None),
+        Accepted(to_nat) => {
+            let cn <- numeral(App(App(Hd(to_nat), NatLit(64)), Hd(h)));
+            match cn { Refused(_) => pure(None), Accepted(n) => pure(Some(n)) }
+        },
+    }
 }
 
 // A closed list of literals, its spine read by `whnf`: at most `fuel` long.

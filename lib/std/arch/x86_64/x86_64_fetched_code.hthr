@@ -496,6 +496,24 @@ theorem resident_split_at<M>(fetch: FetchAccess<M>, memory: M, prefix, tail: Lis
     let parts = resident_split(fetch, memory, prefix, tail, next_rip(origin, offset), resident);
     ⟨parts.left, j(rip_compose(origin, offset, prefix.len()), λ address _ => CodeResident(fetch, memory, tail, address), parts.right)⟩
 }
+
+// `resident_split` backwards: two resident spans, the second where the
+// first ends, are one.
+theorem resident_join<M>(fetch: FetchAccess<M>, memory: M, prefix, tail: List<BitVec(8)>):
+    (start: BitVec(64)) → CodeResident(fetch, memory, prefix, start) →
+    CodeResident(fetch, memory, tail, next_rip(start, prefix.len())) →
+    CodeResident(fetch, memory, prefix ++ tail, start) {
+    match prefix {
+        Nil => λ start _ resident => resident,
+        Cons(_, rest) => λ start first second => {
+            let moved = j(sym(trans(BitVec::iterate_increment_compose(64, start, 1, rest.len()),
+                    BitVec::cong_iterate_increment_count(64, start, one_add(rest.len())))),
+                λ address _ => CodeResident(fetch, memory, tail, address), second);
+            ⟨first.left, ⟨first.right.left, ⟨first.right.right.left,
+                resident_join(fetch, memory, rest, tail, next_rip(start, 1), first.right.right.right, moved)⟩⟩⟩
+        },
+    }
+}
 // TEST of a register with itself sets ZF exactly when its value is zero: the
 // test a loop over syscall returns makes of RAX.
 theorem test_self_zero(n: Nat): (x: BitVec(n)) → x.toNat() = 0 → is_zero_bits(n, x.band(x)) = True {

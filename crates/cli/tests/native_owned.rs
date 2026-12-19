@@ -27,6 +27,7 @@ const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
 const REGEX_NATIVE: &str = "lib/std/text/regex/native.hthr";
 const MATCHERS: &str = "examples/owned-native/matchers.hthr";
+const REGEX_MATCHER: &str = "lib/std/text/regex/matcher.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -54,7 +55,7 @@ fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, func
 fn compiled_in(file: &str, function: &str, args: &[&str]) -> String {
     let out = compile_owned_in(file, function, args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{function} {args:?} ({}):\n{stdout}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{function}: {stdout}");
     stdout
 }
@@ -1237,7 +1238,10 @@ int main(int argc, char **argv) {
 // prints, the kernel having decided each printed list is the layout
 // (examples/owned-native/matchers.hthr), and checked against C matchers
 // written by hand on random strings over an alphabet that crosses every
-// class, the empty string and a byte above 127 included.
+// class, the empty string and a byte above 127 included. The routines that
+// stop (`regex_stop`, and `regex_scan_stop` in matcher.hthr) take each
+// table's stop offset, printed the same way (`Table::stop_offset`), and
+// answer as `regex_run` and a handwritten longest-prefix scan do.
 #[test]
 fn owned_regex_run_matches_checked_tables_from_c() {
     let dir = scratch("regex");
@@ -1247,6 +1251,15 @@ fn owned_regex_run_matches_checked_tables_from_c() {
     assert!(stdout.contains(declaration), "{stdout}");
     let text = std::fs::read_to_string(&assembly).unwrap();
     assert!(text.contains("# precondition: closed (`regex_native_regex_run_pres_total`"), "{text}");
+    let stops = [("regex_stop", REGEX_NATIVE, "regex_native"), ("regex_scan_stop", REGEX_MATCHER, "regex_matcher")].map(|(name, file, module)| {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(file, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        let text = std::fs::read_to_string(&assembly).unwrap();
+        assert!(text.contains(&format!("# precondition: closed (`{module}_{name}_pres_total`")), "{text}");
+        assembly
+    });
     let layout = |term: &str| -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
             .args(["eval", MATCHERS, term, "--check"]).args(heather_cli::showcase::native_image_args())
@@ -1261,12 +1274,16 @@ fn owned_regex_run_matches_checked_tables_from_c() {
     };
     let (hex_classes, hex_words) = (layout("hex::table().classes()"), layout("hex::table().flat()"));
     let (ident_classes, ident_words) = (layout("ident::table().classes()"), layout("ident::table().flat()"));
+    let (hex_dead, ident_dead) = (layout("hex::table().stop_offset()"), layout("ident::table().stop_offset()"));
     let driver = dir.join("main.c");
     std::fs::write(&driver, format!(r#"
 #include <stdint.h>
 #include <stdio.h>
 #include <stddef.h>
 uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+uint64_t regex_stop(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);
+uint64_t regex_scan_stop(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, uint64_t dead, const uint8_t *s, uint64_t s_len);
+static const uint64_t hex_dead = {hex_dead}, ident_dead = {ident_dead};
 static const uint64_t hex_classes[] = {{{hex_classes}}};
 static const uint64_t hex_words[] = {{{hex_words}}};
 static const uint64_t ident_classes[] = {{{ident_classes}}};
@@ -1285,6 +1302,18 @@ static uint64_t ident_ref(const uint8_t *s, size_t n) {{
     for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
     return 1;
 }}
+// The longest prefix in the language: 0 for none, `k + 1` for `k` bytes.
+static uint64_t hex_scan_ref(const uint8_t *s, size_t n) {{
+    size_t k = 0;
+    while (k < n && is_hex(s[k])) ++k;
+    return k == 0 ? 0 : k + 1;
+}}
+static uint64_t ident_scan_ref(const uint8_t *s, size_t n) {{
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    size_t k = 1;
+    while (k < n && (is_lower(s[k]) || (s[k] >= '0' && s[k] <= '9') || s[k] == '_')) ++k;
+    return k + 1;
+}}
 
 static uint64_t state = 1;
 static uint64_t next(void) {{ state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }}
@@ -1301,6 +1330,10 @@ int main(void) {{
         uint64_t d = regex_run(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), buf, n);
         if (h != hex_ref(buf, n)) {{ printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }}
         if (d != ident_ref(buf, n)) {{ printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }}
+        if (regex_stop(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), hex_dead, buf, n) != h
+            || regex_stop(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), ident_dead, buf, n) != d) {{ printf("regex_stop: %u bytes\n", (unsigned)n); return 6; }}
+        if (regex_scan_stop(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), hex_dead, buf, n) != hex_scan_ref(buf, n)
+            || regex_scan_stop(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), ident_dead, buf, n) != ident_scan_ref(buf, n)) {{ printf("regex_scan_stop: %u bytes\n", (unsigned)n); return 7; }}
         hex_hits += (unsigned)h;
         ident_hits += (unsigned)d;
     }}
@@ -1311,7 +1344,7 @@ int main(void) {{
 }}
 "#)).unwrap();
     let binary = dir.join("main");
-    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).arg("-o").arg(&binary)
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).args(&stops).arg("-o").arg(&binary)
         .output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let out = Command::new(&binary).output().unwrap();
@@ -1400,6 +1433,77 @@ int main(void) {
         return 5;
     }
     printf("matchers agree with C: %u and %u matches, %u partial prefixes\n", hex_hits, ident_hits, partial);
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A matcher whose table is past 256 words (`native_matcher def refname`,
+// 340): the words are read from a long literal, laid out as two table
+// pieces, and its certificate states its bytes a prefix at a time
+// (issues/native-matcher-unsupported-cons.md). `refname_run` and
+// `refname_scan` agree with a C matcher written by hand.
+#[test]
+fn owned_native_matcher_with_a_long_table() {
+    let dir = scratch("refname");
+    let mut objects = Vec::new();
+    for name in ["refname_run", "refname_scan"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stddef.h>
+uint64_t refname_run(const uint8_t *s, uint64_t s_len);
+uint64_t refname_scan(const uint8_t *s, uint64_t s_len);
+
+static int is_tail(uint8_t b) { return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '/'; }
+// The longest prefix matching refs/(heads|tags)/[a-z0-9_/]+, 0 for none.
+static size_t longest(const uint8_t *s, size_t n) {
+    size_t head;
+    if (n >= 11 && memcmp(s, "refs/heads/", 11) == 0) head = 11;
+    else if (n >= 10 && memcmp(s, "refs/tags/", 10) == 0) head = 10;
+    else return 0;
+    size_t m = head;
+    while (m < n && is_tail(s[m])) ++m;
+    return m > head ? m : 0;
+}
+
+static uint64_t state = 1;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const char *stems[] = { "refs/heads/", "refs/tags/", "refs/head/", "refs/", "refs/tagsx", "" };
+    static const uint8_t alphabet[] = "az09_/-A.\xff";
+    uint8_t buf[32];
+    unsigned whole = 0, partial = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        const char *stem = stems[next() % 6];
+        size_t k = strlen(stem), n = k + next() % 8;
+        memcpy(buf, stem, k);
+        for (size_t i = k; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        size_t m = longest(buf, n);
+        uint64_t r = refname_run(buf, n), c = refname_scan(buf, n);
+        if (r != (uint64_t)(m != 0 && m == n)) { printf("run: %.*s answered %lu\n", (int)n, (const char *)buf, (unsigned long)r); return 3; }
+        if (c != (m == 0 ? 0 : m + 1)) { printf("scan: %.*s answered %lu\n", (int)n, (const char *)buf, (unsigned long)c); return 4; }
+        whole += (unsigned)r;
+        partial += (m != 0 && m < n);
+    }
+    if (whole < 1000 || partial < 1000) { printf("matches %u, partial prefixes %u\n", whole, partial); return 5; }
+    printf("refname agrees with C: %u matches, %u partial prefixes\n", whole, partial);
     return 0;
 }
 "#).unwrap();

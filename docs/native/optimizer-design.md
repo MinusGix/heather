@@ -1815,6 +1815,22 @@ The [tests](../../lib/_tests/native/bytes_level/bytes_level_guards_tests.hthr)
 also exercise a load overwriting the index and a miss changing the
 length. Either invalidation makes the pass decline.
 
+**Moving a flag's test.** [`sink_flag_tests`](../../lib/native/bytes_level/bytes_level_sink.hthr)
+is the second standard pass. Reflection gives `if a && b { … }` a 0/1
+flag set in each arm of a branch and tested after it. The pass moves
+that test into the arms, `Seq(Branch(c, A, B), R)` to
+`Branch(c, Seq(A, R), Seq(B, R))`, walking the sequence's spine down
+through nested branches. Its `SamePass` is two inductions over the body:
+a sequence is `Ran::then`'s associativity, and a branch reads its bit
+before either arm. In each arm the flag is then a constant, so the
+word plan's fold and `Prune` delete the test. The pass fires only
+where the next branch tests a comparison of a word that the branch sets
+from constants alone. The moved test must hold no pass's leaf, because
+the plan keeps such branches (the turn is read at the pass's end, see
+[the next areas](perf-and-optimizer-next-areas.md#31-per-iteration-loop-overhead)).
+The [tests](../../lib/_tests/native/bytes_level/bytes_level_sink_tests.hthr)
+pin where it fires and where it declines.
+
 **Scheduling.** A general `LoopPass` receives inputs, parameters, the
 merged inner body and outputs. [Merging](../../lib/native/bytes_level/bytes_level_search.hthr)
 visits nested loops first. Each registered function gets one turn, in

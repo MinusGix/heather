@@ -39,6 +39,18 @@ theorem hexm_scan_none(): hexm_scan([0x21, 0x61]) = 0 { refl }
 theorem hexm_scan_empty(): hexm_scan([]) = 0 { refl }
 theorem hexm_scan_whole(): hexm_scan([0x61, 0x30]) = 3 { refl }
 
+// Both routines stop at the table's sink: row 1, at offset 6, the empty
+// language's row, which rejects and leads only to itself. After "!" no
+// suffix can match, so the loop breaks there (`Break(6)`), and the scan
+// keeps the answer it had. That each stopped walk answers what the whole
+// walk does is `hexm::code` and `hexm::scan_code`, on which every theorem
+// below rests.
+theorem hexm_sink(): hexm::table().find_sink() = Some(1) { refl }
+theorem hexm_stay(b: u8): regex_run::step(hexm::classes(), hexm::words(), 6, b) = 6 { hexm::stay(b) }
+theorem hexm_breaks(): hexm_run::step(0, 0x21) = Break(6) { refl }
+theorem hexm_goes_on(): hexm_run::step(0, 0x61) = Next(12) { refl }
+theorem hexm_scan_stops(): hexm_scan([0x61, 0x30, 0x21, 0x61, 0x62]) = 3 { refl }
+
 // The generator's scan theorems, restated: the answer is the DFA's longest
 // prefix, the prefix it names is hex, and no longer hex prefix exists.
 theorem hexm_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD): hexm_scan(s).toNat() = Dfa::longest(Table::dfa(hexm::table()), Regex::codes(s)) {
@@ -68,3 +80,58 @@ theorem word8_scan_cut(): word8_scan([0x61, 0xE2, 0x82]) = 2 { refl }
 
 theorem word8_native(s: List<u8>): word8_run(s) = 1 ↔ word8::term.Utf8Of(Regex::codes(s)) { word8::run_native(s) }
 theorem word8_scan_checked(): owned::check_prog_ok(word8_scan::schema, word8_scan::program, [True, True]) = True { word8_scan::checked }
+
+// The generic routines that stop (`regex_stop`, `regex_scan_stop`), at an
+// identifier's layout, and how many bytes they read
+// (docs/native/regex-benchmarks.md step 2). Its sink is row 1, at offset 8,
+// which is also `Table::stop_offset`.
+native_matcher def identm = "[a-z_][a-z0-9_]*";
+
+theorem identm_dead(): identm::table().find_sink() = Some(1) { refl }
+theorem identm_stop_offset(): identm::table().stop_offset() = 8 { refl }
+
+// They answer what `regex_run` and `regex_scan` do at the sink's offset.
+theorem identm_stop(s: List<u8>): regex_stop(identm::classes(), identm::words(), 8, s) = identm_run(s) {
+    trans(Regex::stop_run(identm::classes(), identm::words(), 8, identm::stay, s), sym(identm::code(s)))
+}
+
+theorem identm_scan_stop(s: List<u8>): regex_scan_stop(identm::classes(), identm::words(), 8, s) = identm_scan(s) {
+    trans(Regex::scan_stop_scan(identm::classes(), identm::words(), 8, identm::stay, identm::rejects(), s), sym(identm::scan_code(s)))
+}
+
+// `first_bad`: a first byte that cannot start an identifier lands on the
+// sink, so the walk reads that byte and no other, whatever follows.
+theorem identm_first_bad(t: List<u8>): Regex::stop_reads(identm::classes(), identm::words(), 8, Cons(0x21, t)) = 1 { refl }
+
+// `prefix8`: eight identifier bytes and then `!`. The walk is at the sink
+// after nine bytes, so it reads at most nine, whatever follows; the scan
+// reads as many.
+fn identm_prefix8(t: List<u8>) → List<u8> { let w: List<u8> = [0x61, 0x62, 0x63, 0x64, 0x5F, 0x30, 0x39, 0x7A]; w ++ Cons(0x21, t) }
+
+// The first nine bytes, whatever follows (`t.take(0)` is `Nil` by a lemma,
+// not by evaluation).
+theorem identm_prefix8_nine(t: List<u8>): identm_prefix8(t).take(8 + 1) = identm_prefix8(Nil) {
+    cong_fn(λ (u: List<u8>) => identm_prefix8(u), t.take_zero())
+}
+
+theorem identm_prefix8_reads(t: List<u8>): Regex::stop_reads(identm::classes(), identm::words(), 8, identm_prefix8(t)) <= 9 {
+    let hit: ((List::foldl<u8, u64>(identm_prefix8(Nil), λ x b => regex_run::step(identm::classes(), identm::words(), x, b), 0) == 8) = True) = refl;
+    Regex::stop_reads_le(identm::classes(), identm::words(), 8, identm_prefix8(t), 8, rewrite(sym(identm_prefix8_nine(t)), in := hit))
+}
+
+theorem identm_prefix8_scan_reads(t: List<u8>): Regex::scan_stop_count(identm::classes(), identm::words(), 8, identm_prefix8(t)) <= 9 {
+    rewrite Regex::scan_stop_reads(identm::classes(), identm::words(), 8, identm_prefix8(t));
+    identm_prefix8_reads(t)
+}
+
+// The answers on what they read: no match, and the longest prefix is 8
+// bytes (answered as 9).
+theorem identm_prefix8_run(t: List<u8>): regex_stop(identm::classes(), identm::words(), 8, identm_prefix8(t)) = 0 { refl }
+theorem identm_prefix8_scan(t: List<u8>): regex_scan_stop(identm::classes(), identm::words(), 8, identm_prefix8(t)) = 9 { refl }
+
+// The same bound at the table: its state after the first nine bytes is the
+// sink.
+theorem identm_prefix8_table(t: List<u8>): Regex::stop_reads(Table::class_words(identm::table()), Table::words(identm::table()), Table::sink_word(identm::table(), 1), identm_prefix8(t)) <= 9 {
+    let hit: (Table::after(identm::table(), 0, identm_prefix8(Nil)) = 1) = refl;
+    Table::sink_reads_le(identm::table(), identm::fits(), 1, identm::sink(), identm_prefix8(t), 8, rewrite(sym(identm_prefix8_nine(t)), in := hit))
+}
