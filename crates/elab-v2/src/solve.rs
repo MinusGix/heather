@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::RefCell;
 
 // Open terms use a disjoint suffix of K1 IDs as temporary slots. Each term
 // slot is a closed function applied to its creation telescope. Consequently
@@ -16,7 +17,9 @@ impl<T> Slot<T> {
 struct Meta {
     slot: Slot<E>,
     ty: E,
-    arity: usize,
+    // Both type and solution are open in these domains. Materialize
+    // the closed signature only when synthesis requests the bare head.
+    domains: Vec<E>,
 }
 struct Equation { keys: Vec<Key>, left: E, right: E, span: Span }
 #[derive(Default)]
@@ -26,6 +29,10 @@ pub(super) struct MetaStore {
     trail: Vec<Key>,
     queue: Vec<Option<Equation>>,
     cursor: usize,
+    // Values are valid only for the current assignment generation.
+    cache: RefCell<HashMap<E,E>>,
+    rigid: usize,
+    subst: RefCell<Vec<L>>,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Mark { terms: usize, levels: usize, trail_len: usize, queue: usize }
@@ -59,6 +66,8 @@ impl MetaStore {
             trail_len: self.trail.len(), queue: self.queue.len() }
     }
     pub(super) fn rollback(&mut self, m: Mark) {
+        self.cache.get_mut().clear();
+        self.subst.get_mut().clear();
         while self.trail.len() > m.trail_len {
             match self.trail.pop().unwrap() {
                 Key::Term(i) => self.terms[i].slot.solution = None,
@@ -86,16 +95,11 @@ impl MetaStore {
             Key::Level(i) => &mut self.levels[i].watchers,
         }
     }
-    pub(super) fn finish(&self, module: &Module) -> Result<()> {
+    pub(super) fn finish(&self, module: &Module, work: &mut Fuel) -> Result<()> {
         for t in &self.terms {
             if t.slot.solution.is_none() {
-                let ty = self.walk(&t.ty, &mut Fuel::new(WORK))?;
-                let mut expected = &ty;
-                for _ in 0..t.arity {
-                    let Pi(_,body) = &**expected else { unreachable!() };
-                    expected = body;
-                }
-                return Err(err(format!("unsolved hole, expected {}",brief(module,expected))).at(t.slot.span))
+                let expected = self.walk(&t.ty, work)?;
+                return Err(err(format!("unsolved hole, expected {}",brief(module,&expected))).at(t.slot.span))
             }
         }
         for l in &self.levels {
@@ -110,27 +114,54 @@ impl MetaStore {
         let i = (!id) as usize;
         (i < self.terms.len()).then_some(i)
     }
+    fn level_id(&self, p: u16) -> Option<usize> {
+        (p as usize).checked_sub(self.rigid).filter(|&i| i < self.levels.len())
+    }
     fn level(&self, l: &L) -> k::Result<L> {
-        let mut out = L::constant(l.floor());
-        for &(p, offset) in l.offsets() {
-            let Some(sol) = self.levels.get((!p) as usize).and_then(|s| s.solution.as_ref()) else {
-                out = out.max(&L::param(p).add(offset)?);
-                continue
-            };
-            out = out.max(&self.level(sol)?.add(offset)?);
+        self.resolve(l,0)
+    }
+    // Compact IDs let K1 merge all offsets in one radix substitution.
+    // Start with identity and memoize each solved parameter on demand.
+    fn resolve(&self, l: &L, depth: usize) -> k::Result<L> {
+        if depth >= MAX_DEPTH { return Err(k::Error::Depth) }
+        let mut changed = false;
+        for &(p,_) in l.offsets() {
+            let Some(i) = self.level_id(p) else { continue };
+            let Some(sol) = &self.levels[i].solution else { continue };
+            if let [(_,offset)] = l.offsets() && *offset == l.floor() {
+                return self.resolve(sol,depth+1)?.add(*offset)
+            }
+            changed = true;
+            let mut table = self.subst.borrow_mut();
+            let start = table.len();
+            table.extend((start..self.rigid+self.levels.len()).map(|j| L::param(j as u16)));
+            if table[p as usize].offsets() == [(p,0)] {
+                drop(table);
+                let value = self.resolve(sol,depth+1)?;
+                self.subst.borrow_mut()[p as usize] = value;
+            }
         }
-        Ok(out)
+        if changed { l.subst(&self.subst.borrow()) } else { Ok(l.clone()) }
     }
     fn walk(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
+        if matches!(**e, Var(_) | Nat | NatLit(_) | Zero) { return Ok(e.clone()) }
+        if let Some(t) = self.cache.borrow().get(e) { return Ok(t.clone()) }
         fuel.enter()?;
+        let result = self.walk_inner(e,fuel);
+        fuel.leave();
+        result
+    }
+    fn walk_inner(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
         fuel.tick()?;
         // Visit a spine once. Substituting the whole creation telescope also
         // avoids repeatedly shifting the arguments of a wide contextual hole.
-        let (head, args) = e.spine();
+        let (head, mut args) = e.spine();
         let result = if let Const(id, _) = **head && let Some(i) = self.meta(id)
             && let Some(sol) = &self.terms[i].slot.solution {
             let mut body = sol;
-            let mut used = 0;
+            let mut used = self.terms[i].domains.len();
+            // Contextual holes are always created fully applied.
+            if used > args.len() { return Err(k::Error::Mismatch) }
             while used < args.len() && let Lam(_, b) = &**body {
                 used += 1;
                 body = b;
@@ -138,11 +169,16 @@ impl MetaStore {
             let r = fuel.replace(body, &args[..used], 0, 0)?;
             self.walk(&r.apps(args.into_iter().skip(used)), fuel)?
         } else {
-            let mut r = head.map(&mut (self, &mut *fuel), |(me, f), x, _| me.walk(x, f), |(me, _), l| me.level(l))?.expr();
-            for x in args { r = r.app(self.walk(&x, fuel)?); }
-            r
+            let node = head.map(&mut (self, &mut *fuel), |(me, f), x, _| me.walk(x, f), |(me, _), l| me.level(l))?;
+            let mut changed = node != **head;
+            for x in &mut args {
+                let v = self.walk(x, fuel)?;
+                changed |= v != *x;
+                *x = v;
+            }
+            if changed { node.expr().apps(args) } else { e.clone() }
         };
-        fuel.leave();
+        self.cache.borrow_mut().insert(e.clone(), result.clone());
         Ok(result)
     }
 }
@@ -150,8 +186,9 @@ impl Elab<'_> {
     pub(super) fn fresh_level(&mut self, span: Span) -> Result<L> {
         let i = self.metas.levels.len();
         if i + self.univs.len() >= u16::MAX as usize { return Err(err("too many levels")) }
+        self.metas.rigid = self.univs.len();
         self.metas.levels.push(Slot::new(span));
-        Ok(L::param(!(i as u16)))
+        Ok(L::param((self.univs.len()+i) as u16))
     }
     pub(super) fn fresh(&mut self, span: Span, ty: E) -> Result<E> {
         let i = self.metas.terms.len();
@@ -160,26 +197,31 @@ impl Elab<'_> {
         }
         let arity = self.ctx.len();
         self.metas.terms.push(Meta { slot: Slot::new(span),
-            ty: bind(&self.ctx.types, ty, false), arity });
+            ty, domains: self.ctx.types.clone() });
         Ok(Const(!(i as u32), vec![]).expr().apps((0..arity).rev().map(var)))
     }
     pub(super) fn zonk(&self, t: &E) -> Result<E> {
         if self.metas.trail.is_empty() { return Ok(t.clone()) }
-        Ok(self.metas.walk(t, &mut Fuel::new(WORK))?)
+        Ok(self.metas.walk(t, &mut self.work.borrow_mut())?)
     }
     pub(super) fn level_zonk(&self, l: &L) -> Result<L> { Ok(self.metas.level(l)?) }
     pub(super) fn signature(&self, id: u32, ls: &[L]) -> Result<E> {
-        if let Some(i) = self.metas.meta(id) { return Ok(self.metas.terms[i].ty.clone()) }
+        if let Some(i) = self.metas.meta(id) {
+            let m = &self.metas.terms[i];
+            return Ok(bind(&m.domains,m.ty.clone(),false))
+        }
         if let Some(i) = (id as usize).checked_sub(self.module.env.len()) {
             return self.pending.signatures.get(i).cloned().ok_or_else(|| err("unknown family"))
         }
-        levels(&self.module.env.decl(id)?.ty, ls)
+        Ok(self.work.borrow_mut().levels(&self.module.env.decl(id)?.ty, ls)?)
     }
     fn delta(&self, t: &E) -> Result<Option<E>> {
         let (head, args) = t.spine();
         if let Const(id, ls) = &**head && let Ok(entry) = self.module.env.decl(*id)
             && let Kind::Def(body) = &entry.kind {
-            return Ok(Some(levels(body, ls)?.apps(args)))
+            let mut work = self.work.borrow_mut();
+            work.tick()?;
+            return Ok(Some(work.levels(body, ls)?.apps(args)))
         }
         Ok(None)
     }
@@ -188,9 +230,16 @@ impl Elab<'_> {
         loop {
             let (h,args) = t.spine();
             match &**h {
-                Lam(_,b) if !args.is_empty() => t = sub(b,&args[0])?.apps(args.into_iter().skip(1)),
+                Lam(_,b) if !args.is_empty() => {
+                    let mut work = self.work.borrow_mut();
+                    work.tick()?;
+                    t = work.sub(b,&args[0])?.apps(args.into_iter().skip(1));
+                }
                 Fst(p) | Snd(p) => {
-                    let pair = self.whnf(p)?;
+                    self.enter()?;
+                    let pair = self.whnf(p);
+                    self.depth.set(self.depth.get()-1);
+                    let pair = pair?;
                     let Pair(_,a,b) = &*pair else { break };
                     t = if matches!(&**h,Fst(_)) { a } else { b }.apps(args);
                 }
@@ -198,6 +247,42 @@ impl Elab<'_> {
             }
         }
         Ok(t)
+    }
+    // K1 takes a fuel allowance by value. Reserve each attempt up front
+    // and retry only exhaustion, so small calls leave room for later ones.
+    fn kernel<T>(&self, f: impl Fn(u64) -> k::Result<T>) -> Result<T> {
+        let mut allowance = 256;
+        loop {
+            self.work.borrow_mut().charge(allowance)?;
+            match f(allowance as u64) {
+                Err(k::Error::Fuel) => allowance *= 2,
+                r => return Ok(r?),
+            }
+        }
+    }
+    // Keep indices stable by replacing unused assumptions with Nat. Mark
+    // dependencies backwards so a used domain retains all its own locals.
+    fn kernel_ctx(&self, terms: &[&E]) -> Result<Vec<E>> {
+        fn mark(e: &E, used: &mut [bool], depth: u32) -> k::Result<()> {
+            if e.loose_bvars() <= depth as u64 { return Ok(()) }
+            if let Var(i) = **e {
+                let level = used.len().checked_sub((i-depth) as usize+1).ok_or(k::Error::Unbound(i))?;
+                used[level] = true;
+            } else {
+                e.map(&mut (), |_,t,d| { mark(t,used,depth+d)?; Ok(t.clone()) }, |_,l| Ok(l.clone()))?;
+            }
+            Ok(())
+        }
+        let mut used = vec![false;self.ctx.len()];
+        for t in terms { mark(t,&mut used,0)? }
+        let mut ctx = vec![Nat.expr();used.len()];
+        for i in (0..used.len()).rev() {
+            if used[i] {
+                ctx[i] = self.zonk(&self.ctx.types[i])?;
+                mark(&ctx[i],&mut used[..i],0)?;
+            }
+        }
+        Ok(ctx)
     }
     pub(super) fn whnf(&self, e: &E) -> Result<E> {
         let mut t = self.beta(e)?;
@@ -210,12 +295,13 @@ impl Elab<'_> {
             _ => false,
         };
         if reduces {
-            let ctx = self.ctx.types.iter().map(|a| self.zonk(a)).collect::<Result<Vec<_>>>()?;
-            return Ok(self.module.env.whnf_in(self.univs.len() as u16, &ctx, &t, WORK)?)
+            let ctx = self.kernel_ctx(&[&t])?;
+            return self.kernel(|n| self.module.env.whnf_in(self.univs.len() as u16, &ctx, &t, n))
         }
         Ok(t)
     }
     pub(super) fn pi(&self, t: &E) -> Result<(E,E)> {
+        if let Pi(a,b) = &**t { return Ok((a.clone(), b.clone())) }
         if let Pi(a,b) = &*self.whnf(t)? { Ok((a.clone(), b.clone())) }
         else { Err(err(format!("expected Pi, got {t:?}"))) }
     }
@@ -225,7 +311,7 @@ impl Elab<'_> {
         Ok(match &**t {
             Var(i) => {
                 let j = self.ctx.len().checked_sub(*i as usize+1).ok_or_else(|| err("escaping variable"))?;
-                self.ctx.get(j)?.1
+                self.local(j)?.1
             }
             Const(i,ls) => self.signature(*i,ls)?,
             Sort(l) => Sort(l.succ()?).expr(),
@@ -235,7 +321,7 @@ impl Elab<'_> {
             Triv(l) => Unit(l.clone()).expr(),
             App(f,x) => {
                 let ft = self.type_of(f)?;
-                sub(&self.pi(&ft)?.1,x)?
+                self.sub(&self.pi(&ft)?.1,x)?
             }
             Pi(a,b) | Sigma(a,b) | Lam(a,b) => {
                 let n = self.ctx.len();
@@ -250,7 +336,7 @@ impl Elab<'_> {
             Fst(p) | Snd(p) => {
                 let pt = self.type_of(p)?;
                 let Sigma(a,b) = &*self.whnf(&pt)? else { return Err(err("expected Sigma")) };
-                if matches!(&**t,Fst(_)) { a.clone() } else { sub(b,&Fst(p.clone()).expr())? }
+                if matches!(&**t,Fst(_)) { a.clone() } else { self.sub(b,&Fst(p.clone()).expr())? }
             }
             Id(a,..) | SEq(a,..) | Squash(a) => Sort(self.sort_of(a)?).expr(),
             Refl(a,x) => Id(a.clone(),x.clone(),x.clone()).expr(),
@@ -287,21 +373,21 @@ impl Elab<'_> {
     }
     fn assign(&mut self, i: usize, args: &[E], rhs: &E, span: Span) -> Result<bool> {
         let meta = &self.metas.terms[i];
-        if args.len() < meta.arity { return Ok(false) }
-        let mut vars = vec![];
-        for arg in args {
+        let arity = meta.domains.len();
+        if args.len() < arity { return Ok(false) }
+        let mut vars = HashMap::with_capacity(args.len());
+        for (i,arg) in args.iter().rev().enumerate() {
             let Var(x) = **arg else { return Ok(false) };
-            if vars.contains(&x) { return Ok(false) }
-            vars.push(x);
+            if vars.insert(x,i as u32).is_some() { return Ok(false) }
         }
         // Invert the pattern substitution. The result is closed once wrapped
         // in the formal telescope. Check occurs after instantiating solutions.
-        fn invert(t: &E, id: u32, vars: &[u32], d: u32) -> k::Result<E> {
+        fn invert(t: &E, id: u32, vars: &HashMap<u32,u32>, d: u32) -> k::Result<E> {
             match &**t {
                 Const(j,_) if *j == id => Err(k::Error::Mismatch),
                 Var(j) if *j >= d => {
-                    let x = vars.iter().rev().position(|v| *v == j-d).ok_or(k::Error::Unbound(*j))?;
-                    Ok(Var(d+x as u32).expr())
+                    let x = vars.get(&(j-d)).ok_or(k::Error::Unbound(*j))?;
+                    Ok(Var(d+x).expr())
                 }
                 _ => Ok(t.map(&mut (), |_, e, n| invert(e, id, vars, d + n), |_, l| Ok(l.clone()))?.expr()),
             }
@@ -310,24 +396,36 @@ impl Elab<'_> {
             k::Error::Mismatch => err("occurs check failed"),
             _ => err("variable escapes hole scope"),
         })?;
+        // The creation telescope has already been checked. Synthesize the
+        // inverted body in its formal context, including any extra binders.
         let mut expected = meta.ty.clone();
-        let mut dom = vec![];
-        for _ in args {
-            let (a,b) = self.pi(&expected)?;
-            dom.push(a);
-            expected = b;
-        }
-        let sol = bind(&dom, body, true);
-        let target = meta.ty.clone();
-        let got = self.type_of(&sol)?;
-        self.unify(&got,&target,span)?;
+        let generation = self.metas.trail.len();
+        let mut formal = Context::default();
+        for a in &meta.domains { formal.push(None,a.clone()); }
+        let saved = std::mem::replace(&mut self.ctx,formal);
+        let checked = (|| {
+            for _ in &args[arity..] {
+                let (a,b) = self.pi(&expected)?;
+                self.ctx.push(None,a);
+                expected = b;
+            }
+            let got = self.type_of(&body)?;
+            self.unify(&got,&expected,span)
+        })();
+        let formal = std::mem::replace(&mut self.ctx,saved);
+        checked?;
+        let sol = bind(&formal.types[arity..],body,true);
+        let close = |t| bind(&formal.types[..arity],t,true);
         if let Some(previous) = self.metas.terms[i].slot.solution.clone() {
-            self.unify(&sol, &previous, span)?;
+            self.unify(&close(sol), &close(previous), span)?;
             return Ok(true)
         }
         // Type unification may itself have solved dependencies of the RHS.
-        let sol = self.zonk(&sol)?;
-        invert(&sol, !(i as u32), &[], 0).map_err(|_| err("cyclic assignment"))?;
+        if args.len() != arity || generation != self.metas.trail.len() {
+            let checked = self.zonk(&close(sol.clone()))?;
+            invert(&checked, !(i as u32), &HashMap::new(), 0).map_err(|_| err("cyclic assignment"))?;
+        }
+        self.metas.cache.get_mut().clear();
         self.metas.terms[i].slot.solution = Some(sol);
         self.metas.trail.push(Key::Term(i));
         Ok(true)
@@ -345,8 +443,7 @@ impl Elab<'_> {
                 Ok(t.clone())
             }, |(_, ls), l| {
                 for &(p, _) in l.offsets() {
-                    let i = (!p) as usize;
-                    if i < store.levels.len() { ls.push(Key::Level(i)); }
+                    if let Some(i) = store.level_id(p) { ls.push(Key::Level(i)); }
                 }
                 Ok(l.clone())
             })?;
@@ -385,44 +482,57 @@ impl Elab<'_> {
         if a == b { return Ok(()) }
         for (x,y) in [(&a,&b),(&b,&a)] {
             if let [(p,n)] = x.offsets() && *n == x.floor()
-                && let Some(slot) = self.metas.levels.get_mut((!*p) as usize) {
+                && let Some(i) = self.metas.level_id(*p) {
                 if y.offsets().iter().any(|(q,_)| q == p) { continue }
-                let mut sol = L::constant(y.floor().checked_sub(*n).ok_or_else(||err("level mismatch"))?);
-                for &(q,j) in y.offsets() {
-                    sol = sol.max(&L::param(q).add(j.checked_sub(*n).ok_or_else(||err("level mismatch"))?)?);
-                }
-                slot.solution = Some(sol);
-                self.metas.trail.push(Key::Level((!*p) as usize));
+                let Some(floor) = y.floor().checked_sub(*n) else { continue };
+                if y.offsets().iter().any(|(_,j)| j < n) { continue }
+                let sol = if *n == 0 { y.clone() } else {
+                    y.offsets().iter().try_fold(L::constant(floor), |v,&(q,j)|
+                        L::param(q).add(j-n).map(|x| v.max(&x)))?
+                };
+                self.metas.levels[i].solution = Some(sol);
+                self.metas.cache.get_mut().clear();
+                self.metas.subst.get_mut().clear();
+                self.metas.trail.push(Key::Level(i));
                 return Ok(())
             }
         }
         for &(p,_) in a.offsets().iter().chain(b.offsets()) {
-            if (!p) as usize >= self.metas.levels.len() { continue }
+            if self.metas.level_id(p).is_none() { continue }
             return self.postpone(&Sort(a).expr(), &Sort(b).expr(), span)
         }
         Err(err("universe mismatch"))
     }
+    fn enter(&self) -> Result<()> {
+        self.work.borrow_mut().tick()?;
+        if self.depth.get() >= MAX_DEPTH { return Err(k::Error::Depth.into()) }
+        self.depth.set(self.depth.get()+1);
+        Ok(())
+    }
     pub(super) fn unify(&mut self, a: &E, b: &E, span: Span) -> Result<()> {
-        self.compare(a,b,span).map_err(|e| e.at(span))
+        self.enter()?;
+        let result = self.compare(a,b,span).map_err(|e| e.at(span));
+        self.depth.set(self.depth.get()-1);
+        result
     }
     fn compare(&mut self, a: &E, b: &E, span: Span) -> Result<()> {
         if a == b { return Ok(()) }
         let a = self.beta(a)?;
         let b = self.beta(b)?;
         if a == b { return Ok(()) }
-        let mut blocked = false;
-        // Orient flex-flex towards the smaller scope.
-        let arity = |t: &E| self.flex(t).map_or(0, |(_, args)| args.len());
-        let sides = if arity(&a) < arity(&b) { [(&b, &a), (&a, &b)] }
-            else { [(&a, &b), (&b, &a)] };
-        for (x, y) in sides {
-            if let Some((i,args)) = self.flex(x) {
-                if self.flex(y).is_none_or(|(j,_)| j != i)
-                    && self.assign(i,&args,y,span)? { return Ok(()) }
-                blocked = true;
+        // Orient flex-flex towards the smaller scope. Inspect each spine once.
+        let (left,right) = (self.flex(&a),self.flex(&b));
+        if left.is_some() || right.is_some() {
+            if let (Some((i,_)),Some((j,_))) = (&left,&right) && i==j {
+                return self.postpone(&a,&b,span)
             }
+            let mut sides = [(left,&b),(right,&a)];
+            sides.sort_by_key(|(x,_)| std::cmp::Reverse(x.as_ref().map_or(0,|(_,args)|args.len())));
+            for (side,y) in sides {
+                if let Some((i,args)) = side && self.assign(i,&args,y,span)? { return Ok(()) }
+            }
+            return self.postpone(&a,&b,span)
         }
-        if blocked { return self.postpone(&a, &b, span) }
         match (&*a,&*b) {
             (Pi(t,x),Pi(u,y)) | (Sigma(t,x),Sigma(u,y)) | (Lam(t,x),Lam(u,y)) => {
                 self.unify(t,u,span)?;
@@ -456,7 +566,7 @@ impl Elab<'_> {
             (Succ(x),NatLit(n)) | (NatLit(n),Succ(x)) if *n>0 =>
                 return self.unify(x,&NatLit(n-1).expr(),span),
             (Zero,NatLit(0)) | (NatLit(0),Zero) => return Ok(()),
-            (ElimNat(..) | J(..) | ElimSquash(..), _) => {}
+            (ElimNat(..) | J(..) | ElimSquash(..) | MkSquash(..), _) => {}
             _ if std::mem::discriminant(&*a)==std::mem::discriminant(&*b) => {
                 let children = |t: &E| -> k::Result<Vec<E>> {
                     let mut v = vec![];
@@ -465,8 +575,10 @@ impl Elab<'_> {
                 };
                 let xs = children(&a)?;
                 if !xs.is_empty() {
-                    for (x,y) in xs.iter().zip(children(&b)?) { self.unify(x,&y,span)? }
-                    return Ok(())
+                    let mark = self.metas.mark();
+                    let result = xs.iter().zip(children(&b)?).try_for_each(|(x,y)| self.unify(x,&y,span));
+                    if result.is_ok() { return Ok(()) }
+                    self.metas.rollback(mark);
                 }
             }
             _ => {}
@@ -481,8 +593,10 @@ impl Elab<'_> {
         }
         // Ground iota, eta and proof irrelevance use the reference conversion
         // rules, closing over the local telescope (no pending declarations).
-        let close = |t| self.zonk(&bind(&self.ctx.types,t,true));
-        if self.module.env.def_eq(self.univs.len() as u16,&close(a.clone())?,&close(b.clone())?,WORK)? {
+        let ctx = self.kernel_ctx(&[&a,&b])?;
+        let left = bind(&ctx,a.clone(),true);
+        let right = bind(&ctx,b.clone(),true);
+        if self.kernel(|n| self.module.env.def_eq(self.univs.len() as u16,&left,&right,n))? {
             Ok(())
         } else { Err(err(format!("type mismatch: expected {}, found {}",brief(self.module,&b),brief(self.module,&a)))) }
     }
@@ -537,7 +651,7 @@ mod tests {
         assert_eq!(el.metas.queue.len(), 1);
         el.unify(&x, &var(0), AT)?;
         el.drain()?;
-        el.metas.finish(el.module)?;
+        el.finish()?;
         assert_eq!(el.zonk(&f.app(Zero.expr()))?, Zero.expr());
         Ok(())
     }
@@ -554,7 +668,11 @@ mod tests {
         el.unify(&f.app(m.clone()), &Zero.expr(), AT)?;
         el.unify(&m, &Zero.expr(), AT)?;
         el.unify_level(&l, &L::constant(2), AT)?;
+        assert_eq!(el.zonk(&m)?,Zero.expr());
+        let combined = l.max(&L::constant(1));
+        assert_eq!(el.level_zonk(&combined)?,L::constant(2));
         el.metas.rollback(mark);
+        assert_eq!(el.level_zonk(&combined)?,combined);
         assert!(el.metas.terms[0].slot.watchers.is_empty());
         assert_eq!(el.metas.terms.len(), 1);
         assert_eq!(el.level_zonk(&l)?, l);
@@ -562,7 +680,36 @@ mod tests {
         el.unify(&m, &NatLit(4).expr(), AT)?;
         el.unify_level(&l, &L::constant(1), AT)?;
         el.drain()?;
-        el.metas.finish(el.module)
+        el.finish()
+    }
+
+    #[test]
+    fn exponential_whnf_runs_out_of_fuel() -> Result<()> {
+        let mut src = String::from("fn d0(A: Sort) -> Sort { A }");
+        for i in 0..30 {
+            src.push_str(&format!("fn d{}(A: Sort) -> Sort {{ d{i}(d{i}(A)) }}",i+1));
+        }
+        let module = elaborate(&src)?;
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        *el.work.get_mut() = Fuel::new(1000);
+        let t = Const(module.lookup("d30").unwrap(),vec![]).expr().app(Nat.expr());
+        assert!(el.whnf(&t).unwrap_err().message.contains("Fuel"));
+        Ok(())
+    }
+
+    #[test]
+    fn reductions_share_fuel_across_snapshots() -> Result<()> {
+        let module = elaborate("fn id(n: Nat) -> Nat { n }")?;
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        *el.work.get_mut() = Fuel::new(3); // delta, beta, substitution
+        let call = Const(module.lookup("id").unwrap(),vec![]).expr().app(Zero.expr());
+        let mark = el.metas.mark();
+        assert_eq!(el.whnf(&call)?,Zero.expr());
+        el.metas.rollback(mark);
+        assert!(el.whnf(&call).unwrap_err().message.contains("Fuel"));
+        Ok(())
     }
 
     #[test]

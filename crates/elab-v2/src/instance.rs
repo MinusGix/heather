@@ -1,31 +1,84 @@
 use super::*;
 
+#[derive(Debug, Eq, PartialEq, Hash)]
+pub(super) enum Head { Literal(u64), Nat, Nominal(u32) }
+
+// Discriminate on the first class argument only when both heads are
+// rigid. Reducible aliases, projections, variables and holes may match anything.
+pub(super) fn key(env: &k::Env, goal: &E) -> Option<Head> {
+    let (class,args) = goal.spine();
+    let Const(id,_) = **class else { return None };
+    if !matches!(env.decl(id).ok()?.kind,Kind::Axiom | Kind::Opaque | Kind::Ind | Kind::CoInd) {
+        return None
+    }
+    match &**args.first()?.spine().0 {
+        Zero => Some(Head::Literal(0)),
+        NatLit(n) => Some(Head::Literal(*n)),
+        Nat => Some(Head::Nat),
+        Const(i,_) if matches!(env.decl(*i).ok()?.kind,Kind::Ind | Kind::CoInd | Kind::Ctor { .. })
+            => Some(Head::Nominal(*i)),
+        _ => None,
+    }
+}
+
+#[derive(Default,Debug)]
+pub(super) struct Bucket {
+    names: Vec<String>,
+    rigid: HashMap<Head,Vec<usize>>,
+    fallback: Vec<usize>,
+}
+impl Bucket {
+    pub(super) fn insert(&mut self, name: String, key: Option<Head>) {
+        let ids = match key {
+            Some(k) => self.rigid.entry(k).or_default(),
+            None => &mut self.fallback,
+        };
+        ids.push(self.names.len());
+        self.names.push(name);
+    }
+    fn candidates(&self, key: Option<Head>) -> impl Iterator<Item=&String> {
+        let mut all = (0..self.names.len()).rev();
+        let mut exact = key.as_ref().and_then(|k| self.rigid.get(k))
+            .into_iter().flatten().rev().peekable();
+        let mut other = self.fallback.iter().rev().peekable();
+        std::iter::from_fn(move || {
+            let i = if key.is_none() { all.next()? }
+                else if exact.peek() > other.peek() { *exact.next()? }
+                else { *other.next()? };
+            Some(&self.names[i])
+        })
+    }
+}
+
 impl Elab<'_> {
     pub(super) fn solve_instance(&mut self, hole: &E, ty: &E, span: Span) -> Result<()> {
         let goal = self.beta(ty)?;
         // Repeated class heads must decrease. Exact-goal cycle detection alone
         // misses rules that grow C(A) into C(Box(A)) indefinitely.
-        if let Some(parent) = self.searching.iter().rev().find(|t| constant(t) == constant(&goal))
-            && size(&goal)? >= size(parent)? {
+        let head = constant(&goal);
+        let n = size(&goal)?;
+        if let Some((_,parent)) = self.searching.iter().rev().find(|(h,_)| *h == head)
+            && n >= *parent {
             return Err(err("non-decreasing instance search"))
         }
-        self.searching.push(goal.clone());
-        let result = self.search(hole,&goal,span);
+        self.searching.push((head,n));
+        let result = self.search(hole,&goal,head,span);
         self.searching.pop();
         result
     }
-    fn search(&mut self, hole: &E, goal: &E, span: Span) -> Result<()> {
+    fn search(&mut self, hole: &E, goal: &E, head: Option<u32>, span: Span) -> Result<()> {
         for i in (0..self.ctx.instances.len()).rev() {
-            let (v,t) = self.ctx.get(self.ctx.instances[i])?;
+            let (v,t) = self.local(self.ctx.instances[i])?;
             let m = self.metas.mark();
-            if self.unify(&t,goal,span).is_ok() && !self.metas.blocked(m) {
-                return self.unify(hole,&v,span)
+            if self.unify(&t,goal,span).is_ok() && self.unify(hole,&v,span).is_ok()
+                && self.metas.complete(m) {
+                return Ok(())
             }
             self.metas.rollback(m);
         }
-        let head = constant(goal).ok_or_else(||err("expected class head"))?;
+        let head = head.ok_or_else(||err("expected class head"))?;
         if let Some(bucket) = self.module.instances.get(&head) {
-            for name in bucket.iter().rev() {
+            for name in bucket.candidates(key(&self.module.env,goal)) {
                 let g = &self.module.names[name];
                 let mark = self.metas.mark();
                 if self.candidate(g,hole,goal,span).is_ok() && self.metas.complete(mark) {
@@ -45,7 +98,7 @@ impl Elab<'_> {
             let (a,b) = self.pi(&ty)?;
             let x = self.fresh(span,a.clone())?;
             if p.mode==Mode::Inst { premises.push((x.clone(),a)); }
-            ty = sub(&b,&x)?;
+            ty = self.sub(&b,&x)?;
             v = v.app(x);
         }
         let mark = self.metas.mark();

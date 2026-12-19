@@ -155,7 +155,7 @@ impl Elab<'_> {
         Ok(FieldDecl::Plain(t.clone()))
     }
     fn apply_known(&self, term: &mut E, ty: &mut E, arg: E) -> Result<()> {
-        *ty = sub(&self.pi(ty)?.1,&arg)?;
+        *ty = self.sub(&self.pi(ty)?.1,&arg)?;
         *term = term.app(arg);
         Ok(())
     }
@@ -164,7 +164,7 @@ impl Elab<'_> {
         if let Sigma(a,b) = &*t {
             return match field {
                 "0"|"fst" => Ok((Fst(x).expr(),a.clone())),
-                "1"|"snd" => Ok((Snd(x.clone()).expr(),sub(b,&Fst(x).expr())?)),
+                "1"|"snd" => Ok((Snd(x.clone()).expr(),self.sub(b,&Fst(x).expr())?)),
                 _ => Err(err("unknown Sigma projection")),
             }
         }
@@ -195,11 +195,12 @@ impl Elab<'_> {
         for a in params { self.apply_known(&mut term,&mut ty,a.clone())? }
         // Lift the inferred seed type to a constant family over the index telescope.
         let (dom,_) = strip_pi(self.pi(&ty)?.0);
-        let state = bind(&dom,up(&state,dom.len())?,true);
+        let state = bind(&dom,self.up(&state,dom.len())?,true);
         self.apply_known(&mut term,&mut ty,state)?;
         if fields.len()!=f.fields.len() { return Err(err("wrong number of corec steps")) }
+        let steps: HashMap<_,_> = fields.iter().map(|s| (self.ast[s.kind.name.kind],s)).collect();
         for name in &f.fields {
-            let step = fields.iter().find(|s| self.ast[s.kind.name.kind]==name)
+            let step = steps.get(name.as_str())
                 .ok_or_else(||err(format!("missing step {name}")))?;
             let v = self.check(step.kind.value,&self.pi(&ty)?.0)?;
             self.apply_known(&mut term,&mut ty,v)?;
@@ -213,6 +214,7 @@ impl Elab<'_> {
                             arms: &[Node<Arm>], expected: &E, span: Span) -> Result<E> {
         let (x,ty) = self.infer(scrut)?;
         let ty = self.whnf(&ty)?;
+        let defining = (self.defining == Some(scrut)).then_some(&x);
         let mut cases = HashMap::new();
         for arm in arms {
             let (name,ps) = match &self.ast[arm.kind.pat].kind {
@@ -237,9 +239,9 @@ impl Elab<'_> {
             let base = self.check(z,&m.app(Zero.expr()))?;
             let (ps,s) = take(&mut cases,"Succ")?;
             if !cases.is_empty() { return Err(err("unexpected arm")) }
-            let step_ty = Pi(Nat.expr(),Pi(up(&m,1)?.app(var(0)),
-                up(&m,2)?.app(Succ(var(1)).expr())).expr()).expr();
-            let step = self.minor(&x, ps, s, step_ty, 1, &[Some(0)])?;
+            let step_ty = Pi(Nat.expr(),Pi(self.up(&m,1)?.app(var(0)),
+                self.up(&m,2)?.app(Succ(var(1)).expr())).expr()).expr();
+            let step = self.minor(defining, ps, s, step_ty, 1, &[Some(0)])?;
             self.unify(&m.app(x.clone()),expected,span)?;
             return Ok(ElimNat(m,base,step,x).expr())
         }
@@ -270,7 +272,7 @@ impl Elab<'_> {
             } else {
                 let (dom,_) = strip_pi(goal);
                 if j==*id { motive(&dom,&targets,expected)? }
-                else { bind(&dom,up(expected,dom.len())?,true) }
+                else { bind(&dom,self.up(expected,dom.len())?,true) }
             };
             self.apply_known(&mut term,&mut ty,m)?;
         }
@@ -285,7 +287,7 @@ impl Elab<'_> {
                     let direct = tele.is_empty() && family.first + u32::from(*member) == *id;
                     Some(direct.then_some(i))
                 }).collect();
-                let minor = self.minor(&x, ps, b, self.pi(&ty)?.0, fields.len(), &children)?;
+                let minor = self.minor(defining, ps, b, self.pi(&ty)?.0, fields.len(), &children)?;
                 self.apply_known(&mut term,&mut ty,minor)?;
             }
         }
@@ -294,7 +296,7 @@ impl Elab<'_> {
         self.unify(&ty,expected,span)?;
         Ok(term)
     }
-    fn minor(&mut self, x: &E, ps: &[s::PatId], body: Idx, mut ty: E, fields: usize,
+    fn minor(&mut self, x: Option<&E>, ps: &[s::PatId], body: Idx, mut ty: E, fields: usize,
              children: &[Option<usize>]) -> Result<E> {
         let n = self.ctx.len();
         let width = fields+children.len();
@@ -311,10 +313,10 @@ impl Elab<'_> {
             ty=b;
         }
         let mark = self.recursion.len();
-        if let Var(i) = **x {
+        if let Some(Var(i)) = x.map(|t| &**t) {
             for (j,&child) in children.iter().enumerate() {
                 if let Some(child) = child {
-                    self.recursion.push((n - 1 - i as usize, n + child, n + fields + j));
+                    self.recursion.push((n - 1 - *i as usize, n + child, n + fields + j));
                 }
             }
         }

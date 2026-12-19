@@ -9,6 +9,7 @@ mod nominal;
 mod instance;
 
 const WORK: u64 = 10_000_000;
+const MAX_DEPTH: usize = 64;
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
@@ -34,9 +35,6 @@ fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
     dom.iter().rev().fold(body, |b, a| ctor(a.clone(), b).expr())
 }
-fn sub(body: &E, arg: &E) -> Result<E> { Ok(Fuel::new(WORK).sub(body, arg)?) }
-fn up(t: &E, n: usize) -> Result<E> { Ok(Fuel::new(WORK).shift(t, n, 0)?) }
-fn levels(t: &E, ls: &[L]) -> Result<E> { Ok(Fuel::new(WORK).levels(t, ls)?) }
 fn constant(e: &E) -> Option<u32> {
     if let Const(i, _) = **e.spine().0 { Some(i) } else { None }
 }
@@ -52,7 +50,7 @@ pub struct Module {
     env: k::Env,
     names: HashMap<String, Global>,
     families: HashMap<u32, nominal::Family>,
-    instances: HashMap<u32, Vec<String>>,
+    instances: HashMap<u32, instance::Bucket>,
 }
 pub fn elaborate(src: &str) -> Result<Module> {
     let mut module = Module::default();
@@ -86,14 +84,14 @@ impl Module {
             };
             while let Pi(_, b) = &**ty { ty = b }
             Some((constant(ty).ok_or_else(|| err("instance needs a nominal head"))?,
-                name.to_owned()))
+                name.to_owned(), instance::key(&self.env, ty)))
         } else { None };
         // Env::add invokes check_decl once, then publishes the entire range.
         self.env.add(&decl, WORK)?;
         for (sym, global) in names { self.names.insert(ast[sym].to_owned(), global); }
         self.families.extend(families);
-        if let Some((head, name)) = instance {
-            self.instances.entry(head).or_default().push(name);
+        if let Some((head, name, key)) = instance {
+            self.instances.entry(head).or_default().insert(name,key);
         }
         Ok(())
     }
@@ -128,10 +126,6 @@ impl Context {
         }
     }
     fn local(&self, sym: SymId) -> Option<usize> { self.index.get(&sym)?.last().copied() }
-    fn get(&self, level: usize) -> Result<(E,E)> {
-        let i = self.len() - 1 - level;
-        Ok((var(i), up(&self.types[level], i+1)?))
-    }
 }
 
 struct Elab<'a> {
@@ -143,13 +137,27 @@ struct Elab<'a> {
     metas: solve::MetaStore,
     function: Option<&'a s::Header>,
     recursion: Vec<(usize, usize, usize)>, // scrutinee, child and IH levels
-    searching: Vec<E>,
+    defining: Option<Idx>,
+    searching: Vec<(Option<u32>, usize)>,
+    work: std::cell::RefCell<Fuel>,
+    depth: std::cell::Cell<usize>,
 }
 impl<'a> Elab<'a> {
     fn new(module: &'a Module, ast: &'a s::Ast<'a>) -> Self {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
             univs: HashMap::new(), metas: solve::MetaStore::default(),
-            function: None, recursion: vec![], searching: vec![] }
+            work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
+            defining: None, function: None, recursion: vec![], searching: vec![] }
+    }
+    fn sub(&self, body: &E, arg: &E) -> Result<E> {
+        Ok(self.work.borrow_mut().sub(body,arg)?)
+    }
+    fn up(&self, t: &E, n: usize) -> Result<E> {
+        Ok(self.work.borrow_mut().shift(t,n,0)?)
+    }
+    fn local(&self, level: usize) -> Result<(E,E)> {
+        let i = self.ctx.len() - 1 - level;
+        Ok((var(i), self.up(&self.ctx.types[level], i+1)?))
     }
     // Constructors have a short name in this flat module. A qualifier
     // additionally asserts which family the checked constructor returns.
@@ -207,7 +215,7 @@ impl<'a> Elab<'a> {
     }
     fn finish(&mut self) -> Result<()> {
         self.drain()?;
-        self.metas.finish(self.module)
+        self.metas.finish(self.module, &mut self.work.borrow_mut())
     }
     fn declaration(&mut self, root: s::DeclId) -> Result<Decl> {
         let item = &self.ast[root].kind.item;
@@ -222,6 +230,15 @@ impl<'a> Elab<'a> {
         let params = self.telescope(&h.params)?;
         let result = self.ty(result)?.0;
         self.function = Some(h);
+        // Only the whole body defines the recursive fold.
+        self.defining = body.and_then(|mut i| loop {
+            match &self.ast[i].kind {
+                X::Group(b) => i = *b,
+                X::Block(ss, Some(b)) if ss.is_empty() => i = *b,
+                X::Match(x, None, _) => break Some(*x),
+                _ => break None,
+            }
+        });
         let body = body.map(|b| self.check(b, &result)).transpose()?;
         self.publish(h.name, self.module.env.len() as u32, self.parameters(&h.params))?;
         self.finish()?;

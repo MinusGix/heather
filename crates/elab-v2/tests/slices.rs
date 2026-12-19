@@ -254,3 +254,72 @@ fn computed_function_type_under_a_binder() {
         theorem independent(): ignoreLevel.[0] == ignoreLevel.[1] = Refl();
     "#);
 }
+
+#[test]
+fn recursive_calls_require_the_defining_fold() {
+    bad("fn f(n: Nat) -> Nat { Succ(match n { Zero => 0, Succ(k) => f(k) }) }","direct child");
+    bad("fn f(n: Nat, p: n == 0) -> Nat { match n { Zero => 0, Succ(k) => f(k,p) } }","mismatch");
+    good(r#"
+        fn f(n: Nat) -> Nat { Succ(match n { Zero => 0, Succ(k,ih) => Succ(ih) }) }
+        theorem nested: f(2) == 3 = Refl();
+    "#);
+}
+
+#[test]
+fn exponential_conversion_is_bounded() {
+    let mut src = String::from("fn d0(A: Sort) -> Sort { A }\n");
+    for i in 0..30 {
+        src.push_str(&format!("fn d{}(A: Sort) -> Sort {{ d{i}(d{i}(A)) }}\n",i+1));
+    }
+    src.push_str("fn result() -> d30(Nat) { 0 }");
+    bad(&src,"Depth");
+}
+
+#[test]
+fn squash_uses_typed_conversion() {
+    good("theorem sq: MkSquash(0) == MkSquash(1) = Refl();");
+}
+
+#[test]
+fn reverse_level_orientation() {
+    good(r#"
+        axiom high.[u](): Sort(u+1);
+        axiom need.[v](A: Sort(v), B: Sort(v)): Nat;
+        fn ok() -> Nat { need(high(), Sort(1)) }
+    "#);
+}
+
+#[test]
+fn local_instance_value_backtracks() {
+    good(r#"
+        axiom D(): Sort;
+        axiom Indexed(d: D): Sort;
+        axiom read(inst d: D): Indexed(d);
+        fn older(inst a: D, inst b: D) -> Indexed(a) { read() }
+    "#);
+}
+
+#[test]
+fn open_reduction_ignores_unrelated_holes() {
+    good(r#"
+        fn Select(A: Sort, n: Nat) -> Sort {
+            match n { Zero => A -> A, Succ(_) => A }
+        }
+        fn useIt(A: Sort, f: Select(A, 0), x: _) -> A { f(x) }
+    "#);
+}
+
+#[test]
+fn rigid_and_fallback_instances_merge_newest_first() {
+    good(r#"
+        inductive D(n: Nat) { Mk(x: Nat) }
+        inst fn exact() -> D(0) { Mk(1) }
+        inst fn generic(implicit n: Nat) -> D(n) { Mk(2) }
+        fn read(inst d: D(0)) -> Nat { match d { Mk(x) => x } }
+        fn first() -> Nat { read() }
+        theorem fallback: first == 2 = Refl();
+        inst fn newer() -> D(0) { Mk(3) }
+        fn second() -> Nat { read() }
+        theorem rigid: second == 3 = Refl();
+    "#);
+}

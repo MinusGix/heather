@@ -47,7 +47,10 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   induction hypotheses in recursive field order. This exposes mutual folds
   without recursive global definitions. Variable indices and the target are
   abstracted from the expected type. Other members get constant motives.
-  A direct recursive call can use a child and unchanged parameters.
+  Implicit recursive calls require an unannotated match as the whole
+  function body. Pass a direct child and keep all other arguments unchanged.
+  Their types must still agree after substitution. Use explicit induction
+  hypotheses for nested folds and custom motives.
 - Supply a motive after `:` to control abstraction, for example
   `match v : |k: Nat, w: Vec(Nat,k)| Vec(Nat,k) { ... }`. Bind the
   indices in order, then the scrutinee. For a mutual block give one motive
@@ -62,25 +65,31 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   may change indices. The seed type stays constant across indices.
 - `inst fn`, `inst theorem` and `inst axiom` register a candidate by the
   head constant of its conclusion. Local instance binders take precedence,
-  then newer candidates in that bucket. After matching the conclusion,
+  then newer candidates in that bucket. For a rigid first argument, search
+  merges matching heads with generic candidates in declaration order,
+  newest first. Flexible goals scan the whole bucket. After matching the conclusion,
   only `inst` premises trigger recursive search. Revisiting a class requires
   a structurally smaller goal. This conservative rule can reject same-size
   conversions. Unresolved candidate arguments cause backtracking.
 
 ## Implementation notes
 
-The meta store reserves unused high constant and level IDs within a
-declaration. A term slot is a function of its creation telescope applied
+Temporary constant IDs descend from the maximum. Temporary level IDs
+follow the declaration’s universe parameters. A term slot is a function of its creation telescope applied
 to the corresponding variables. Substitution therefore handles weakening
 and instantiation without changing global offsets. The store inverts
 distinct-variable spines and checks scope, occurs and type before writing.
 A snapshot consists of vector lengths. Failed attempts unwind solutions,
 new slots and watch registrations. Blocked equations are closed over their
 context and retried from the assignment trail outside speculation.
+Assignments and rollback invalidate cached substitutions.
 
 Conversion tries shared heads first. On mismatch it unfolds transparent
-heads in descending global ID order, which respects dependency order. K1 handles ground conversion and checked
-reduction of eliminators in context. Its fuel and depth limits still apply.
+heads in descending global ID order, which respects dependency order.
+Each declaration shares a reduction and conversion budget across all
+attempts, with a separate depth limit of 64. K1 handles ground conversion
+and checked eliminator reduction. Unused local domains become Nat for
+these checks so unrelated holes stay out of K1 without changing indices.
 After solving, every declaration is zonked and `Env::add` runs
 `Env::check_decl` before publishing any names.
 
