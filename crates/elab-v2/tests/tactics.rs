@@ -332,6 +332,37 @@ fn omega_match_arithmetic_branches() {
 }
 
 #[test]
+fn omega_drops_obsolete_sort_dependency() {
+    elaborate("
+        fn demo -> Nat {
+            let N: Sort := Nat;
+            let x: N := 0;
+            have h: x == x := by omega;
+            x
+        }
+    ").unwrap();
+}
+
+#[test]
+fn omega_rejects_referenced_sort_dependency() {
+    let src = "axiom size: Sort -> Nat;
+        theorem bad(N: Sort, h: size(N) == 0): 0 == 0 = by omega;";
+    let e = Module::default().extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span], "by omega");
+    assert!(e.message.contains("unsupported goal or hypothesis"), "{e:?}");
+}
+
+#[test]
+fn omega_reduces_match_on_computed_arithmetic() {
+    elaborate("
+        fn Pick(n: Nat) -> Sort {
+            match n { Zero => Empty, Succ(k) => k == 0 }
+        }
+        theorem computed: Pick(Add(Add(0, 0), 1)) = by omega;
+    ").unwrap();
+}
+
+#[test]
 fn omega_let_have_reducible_aliases() {
     elaborate("
         fn Number() -> Sort { Nat }

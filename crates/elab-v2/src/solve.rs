@@ -380,6 +380,23 @@ struct Synthesis {
     binder_reads: usize,
     types: HashMap<(*const k::Node,usize),E>,
 }
+#[derive(Clone, Copy)]
+pub(super) enum Reduction<'a> {
+    Beta,
+    Whnf,
+    Omega(&'a heather_k1_omega::NatArithLemmas),
+}
+
+impl Reduction<'_> {
+    fn unfolds(self, id: u32, scrutinee: bool) -> bool {
+        match self {
+            Self::Beta => scrutinee,
+            Self::Whnf => true,
+            Self::Omega(laws) => ![laws.le,laws.lt,laws.add,laws.mul].contains(&id),
+        }
+    }
+}
+
 impl Elab<'_> {
     pub(super) fn fresh_level(&mut self, span: Span) -> Result<L> {
         self.named_level(span,None)
@@ -446,16 +463,22 @@ impl Elab<'_> {
         self.unfold(head)?.map(|body| self.reapply(&body,stack)).transpose()
     }
     pub(super) fn beta(&self, e: &E) -> Result<E> {
-        self.reduce(e,self.ctx.len(),|_|false)
+        self.reduce(e,self.ctx.len(),Reduction::Beta)
     }
     // Telescope domains are scoped over the preceding locals only.
-    pub(super) fn reduce(&self, e: &E, locals: usize, unfold: impl Fn(u32) -> bool) -> Result<E> {
+    pub(super) fn reduce(&self, e: &E, locals: usize, mode: Reduction<'_>) -> Result<E> {
         let mut t = self.zonk(e)?;
         let mut stack = vec![];
-        // As in K1, suspend eliminators on the heap. A scrutinee always
-        // unfolds definitions, even when the outer call only requests beta.
+        // Suspend eliminators and arithmetic probes on the same heap stack.
+        // Bound speculative arithmetic work separately from ordinary iota.
+        let mut probes = 64;
         const MAX_PENDING: usize = 4096;
-        let mut pending = vec![];
+        struct Frame {
+            head: E,
+            args: Vec<E>,
+            probe: bool,
+        }
+        let mut pending: Vec<Frame> = vec![];
         'reduce: loop {
             let h = self.collect_args(&t,&mut stack)?;
             t = match &**h {
@@ -475,20 +498,40 @@ impl Elab<'_> {
                     }
                     self.zonk(&cache.as_ref().unwrap().1)?
                 }
-                Const(id,_) if (unfold(*id) || !pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
+                Const(id,_) if mode.unfolds(*id,!pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
                 _ => {
-                    if let Some(target) = self.scrutinee(h,&stack) {
+                    // Add recurses on its first argument. Only probe it for a
+                    // Nat match. Mul is sealed, so it cannot expose a constructor.
+                    let probe = matches!((mode,&**h), (Reduction::Omega(laws),Const(id,_))
+                        if *id == laws.add)
+                        && probes > 0 && stack.len() == 2
+                        && pending.last().is_some_and(|f| f.probe || matches!(*f.head,ElimNat(..)));
+                    let target = if probe {
+                        probes -= 1;
+                        stack.last()
+                    } else { self.scrutinee(h,&stack) };
+                    if let Some(target) = target {
                         self.work.borrow_mut().tick()?;
                         if pending.len() >= MAX_PENDING { return Err(k::Error::Depth.into()) }
                         let next = self.zonk(target)?;
-                        pending.push((h.clone(),std::mem::take(&mut stack)));
+                        pending.push(Frame { head:h.clone(), args:std::mem::take(&mut stack), probe });
                         next
                     } else {
                         let mut head = h.clone();
                         loop {
                             let scrut = self.reapply(&head,stack)?;
                             let Some(frame) = pending.pop() else { return Ok(scrut) };
-                            (head,stack) = frame;
+                            head = frame.head;
+                            stack = frame.args;
+                            if frame.probe {
+                                if matches!(*scrut,Zero | Succ(_) | NatLit(_))
+                                    && let Some(body) = self.unfold(&head)? {
+                                    *stack.last_mut().unwrap() = scrut;
+                                    t = body;
+                                    continue 'reduce
+                                }
+                                continue
+                            }
                             if let Some((value,used)) = self.iota(&head,&stack,&scrut)? {
                                 self.work.borrow_mut().tick()?;
                                 stack.truncate(stack.len()-used);
@@ -525,9 +568,12 @@ impl Elab<'_> {
         })?;
         Ok(())
     }
-    pub(super) fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
+    pub(super) fn tactic_ctx(&self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
+        self.tactic_ctx_in(goal,proofs,&self.ctx.types)
+    }
+    pub(super) fn tactic_ctx_in(&self, goal: &E, proofs: &[E], domains: &[E]) -> Result<(Vec<E>,u16)> {
         let mut terms: Vec<_> = std::iter::once(goal).chain(proofs).collect();
-        let ctx = self.kernel_ctx(&terms,false)?;
+        let ctx = self.kernel_ctx(&terms,domains,false)?;
         terms.extend(&ctx);
         // Treat open header levels as rigid only in the tactic kernel. Keep
         // their slot indices so final zonking also substitutes into the proof.
@@ -549,8 +595,8 @@ impl Elab<'_> {
     // dependencies backwards so a used domain retains all its own locals.
     // Conversion substitutes definitions, so retain values in those slots
     // instead of domains. Tactics expect an ordinary type telescope.
-    fn kernel_ctx(&self, terms: &[&E], unfold: bool) -> Result<Vec<E>> {
-        let mut used = vec![false;self.ctx.len()];
+    fn kernel_ctx(&self, terms: &[&E], domains: &[E], unfold: bool) -> Result<Vec<E>> {
+        let mut used = vec![false;domains.len()];
         for t in terms { self.mark_locals(t,&mut used)? }
         let mut ctx = vec![Nat.expr();used.len()];
         for i in (0..used.len()).rev() {
@@ -558,14 +604,14 @@ impl Elab<'_> {
                 ctx[i] = if unfold && let Some(def) = self.ctx.definitions.get(&i) {
                     def.used.set(true);
                     self.zonk(&def.value)?
-                } else { self.zonk(&self.ctx.types[i])? };
+                } else { self.zonk(&domains[i])? };
                 self.mark_locals(&ctx[i],&mut used[..i])?;
             }
         }
         Ok(ctx)
     }
     pub(super) fn whnf(&self, e: &E) -> Result<E> {
-        self.reduce(e,self.ctx.len(),|_|true)
+        self.reduce(e,self.ctx.len(),Reduction::Whnf)
     }
     pub(super) fn pi(&self, t: &E) -> Result<(E,E)> {
         if let Pi(a,b) = &**t { return Ok((a.clone(), b.clone())) }
@@ -739,7 +785,7 @@ impl Elab<'_> {
         self.metas.trail.push(Key::Term(i));
         Ok(true)
     }
-    fn dependencies(&mut self, terms: &[&E]) -> Result<Vec<Key>> {
+    fn dependencies(&self, terms: &[&E]) -> Result<Vec<Key>> {
         fn collect(store: &MetaStore, walk: &mut Walk<'_,()>, e: &E, keys: &mut HashSet<Key>) -> k::Result<()> {
             walk.visit(e,0,|w| {
                 if let Const(id, _) = **e && let Some(i) = store.meta(id) {
@@ -759,7 +805,8 @@ impl Elab<'_> {
             })
         }
         let mut keys = HashSet::new();
-        let mut walk = Walk::new(self.work.get_mut());
+        let mut fuel = self.work.borrow_mut();
+        let mut walk = Walk::new(&mut fuel);
         for t in terms { collect(&self.metas,&mut walk,t,&mut keys)? }
         Ok(keys.into_iter().collect())
     }
@@ -1006,7 +1053,7 @@ impl Elab<'_> {
         }
         // Ground iota, eta and proof irrelevance use the reference conversion
         // rules, closing over the local telescope (no pending declarations).
-        let ctx = self.kernel_ctx(&[&a,&b],true)?;
+        let ctx = self.kernel_ctx(&[&a,&b],&self.ctx.types,true)?;
         // Close from the inside out. Substitution reaches occurrences under
         // binders (including later domains) and exposes earlier aliases.
         let close = |mut body: E| -> Result<E> {

@@ -53,19 +53,19 @@ impl Elab<'_> {
         let laws = self.module.omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
         // arithmetic constants that the producer recognizes syntactically.
-        let unfold = |id| ![laws.le,laws.lt,laws.add,laws.mul].contains(&id);
+        let mode = solve::Reduction::Omega(laws);
         let reduce = |t:&E,level| -> Result<E> {
-            let t = self.reduce(t,level,unfold)?;
+            let t = self.reduce(t,level,mode)?;
             // Equality also requires a syntactic Nat carrier.
             if let Id(a,x,y) = &*t && !matches!(**a,Nat)
-                && matches!(*self.reduce(a,level,unfold)?,Nat) {
+                && matches!(*self.reduce(a,level,mode)?,Nat) {
                 return Ok(Id(Nat.expr(),x.clone(),y.clone()).expr())
             }
             Ok(t)
         };
         let goal = &reduce(goal,self.ctx.len())?;
         // Include arithmetic assumptions even when their proofs are absent
-        // from the goal. tactic_ctx retains their dependencies at stable indices.
+        // from the goal. Close over the same reduced domains the producer sees.
         let mut hyps = Vec::new();
         let mut domains = Vec::new();
         for (level,t) in self.ctx.types.iter().enumerate() {
@@ -79,11 +79,7 @@ impl Elab<'_> {
             if arithmetic { hyps.push(var(self.ctx.len()-1-level)) }
             domains.push(t);
         }
-        let (mut ctx,_) = self.tactic_ctx(goal,&hyps)?;
-        for (ty,reduced) in ctx.iter_mut().zip(domains) {
-            // Keep Nat placeholders for unused slots.
-            if !matches!(**ty,Nat) { *ty = reduced }
-        }
+        let (ctx,_) = self.tactic_ctx_in(goal,&hyps,&domains)?;
         let decl = laws.prove(&ctx,goal,WORK).map_err(|e| match e {
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
@@ -121,4 +117,30 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> bool {
         if let X::Call(f,_) = ast[i].kind { i = f }
         matches!(&ast[i].kind,X::Path(p) if p.len()==1 && ast[p[0].kind]=="omega")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn omega_protects_stuck_add_but_reduces_nat_matches() -> Result<()> {
+        let mut module = Module::default();
+        let laws = heather_k1_omega::NatArithLemmas::install(&mut module.env)?;
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        el.ctx.push(None,Nat.expr());
+        let add = |x,y| Const(laws.add,vec![]).expr().apps([x,y]);
+        let case = |t| ElimNat(Lam(Nat.expr(),Nat.expr()).expr(),Zero.expr(),
+            Lam(Nat.expr(),Lam(Nat.expr(),NatLit(7).expr()).expr()).expr(),t).expr();
+        let mut expensive = var(0);
+        for _ in 0..128 { expensive = Succ(expensive).expr() }
+        let stuck = case(add(var(0),expensive));
+        let mode = solve::Reduction::Omega(&laws);
+        *el.work.get_mut() = Fuel::new(12);
+        assert_eq!(el.reduce(&stuck,1,mode)?,stuck);
+        *el.work.get_mut() = Fuel::new(1000);
+        assert_eq!(el.reduce(&case(add(Zero.expr(),NatLit(1).expr())),1,mode)?,NatLit(7).expr());
+        Ok(())
+    }
 }
