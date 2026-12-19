@@ -13,11 +13,12 @@ Quick reference for launching, monitoring, reviewing, and taking over **Codex Cl
   mkdir -p target/codex-logs
   codex exec --cloud \
     --env e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb \
-    -m gpt-6.3-astra -c model_reasoning_effort=high \
+    -m gpt-6.3-astra \
     --json -o target/codex-logs/<name>.last.md \
-    "$(cat <brief-file>)" \
+    - < <brief-file> \
     > target/codex-logs/<name>.jsonl
   ```
+  *(Note: `--cloud` rejects local `-c model_reasoning_effort=...` overrides — use the cloud/model default, or pass `-c` only on local `codex exec` runs.)*
 - **Browse / take over sessions interactively:**
   ```bash
   codex agents

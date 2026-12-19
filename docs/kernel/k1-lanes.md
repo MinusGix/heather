@@ -19,11 +19,11 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
   ```bash
   codex exec --cloud \
     --env e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb \
-    -m gpt-6.3-astra -c model_reasoning_effort=high \
-    --json -o target/k1-logs/<lane>.last.md "$(cat <brief-file>)" \
+    -m gpt-6.3-astra \
+    --json -o target/k1-logs/<lane>.last.md - < <brief-file> \
     > target/k1-logs/<lane>.jsonl
   ```
-  *(Use `-c model_reasoning_effort=medium` for smaller/focused fixes or Lane D cleanups.)*
+  *(Note: `--cloud` rejects local `-c model_reasoning_effort=...` overrides.)*
 - **Take over / resume / send follow-ups:**
   - `codex agents` — browse all sessions interactively.
   - `codex exec resume <SESSION_ID> "<follow-up>"` — continue a session.
@@ -33,8 +33,8 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
   ```bash
   codex exec --cloud \
     --env e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb \
-    -m gpt-6.3-astra -c model_reasoning_effort=high \
-    --json -o target/k1-logs/review-<lane>.last.md "$(cat <review-brief>)"
+    -m gpt-6.3-astra \
+    --json -o target/k1-logs/review-<lane>.last.md - < <review-brief>
   ```
 
 ---
@@ -43,8 +43,8 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 
 | Lane | Branch | Scope | Target LOC | Session ID | Status | Fresh Review |
 |---|---|---|---|---|---|---|
-| **A — `K1-ref`** | `k1/ref` | `crates/k1` (zero deps, zero accel, `LevelExpr`, `IndBlock`, `CoIndDecl`, wire format, negative controls) | ≤ 4–5k | — | ready (push base branch first) | pending |
-| **B — `syntax-v2`** | `k1/syntax-v2` | `crates/syntax-v2` (LL(1) + Pratt parser, flat arena AST, interner, zero `\0` sentinels, error recovery) | ≤ 2.5k | — | ready (push base branch first) | pending |
+| **A — `K1-ref`** | `k1/ref` | `crates/k1` (zero deps, zero accel, `LevelExpr`, `IndBlock`, `CoIndDecl`, wire format, negative controls) | ≤ 4–5k | `6b2678ea-3ad8-83e9-9a40-e4977c7190fa` | running (launched from `9a01f71eb`) | pending |
+| **B — `syntax-v2`** | `k1/syntax-v2` | `crates/syntax-v2` (LL(1) + Pratt parser, flat arena AST, interner, zero `\0` sentinels, error recovery) | ≤ 2.5k | `6b2678fe-7ed4-83e9-af28-a5ffae0da0f9` | running (launched from `9a01f71eb`) | pending |
 | **C — `elab-v2`** | `k1/elab-v2` | `crates/elab-v2` (decl-scoped metas, undo trail, lazy-δ unifier, head-indexed instances, thin slice benchmark) | ≤ 5–7k | — | waiting on A + B initial ASTs | pending |
 | **D — current repo wins** | `perf/elab-quick-wins` | Surgical speed/clarity fixes on today's Heather (`ring.rs::local_edge_law` reparsing, `host.rs` persistent worker, throwaway double-elabs in `known_guards.rs`/`checking.rs`) | tiny diff | — | optional parallel lane | pending |
 
