@@ -346,7 +346,11 @@ const _: () = {
 
 /// The stack a run is first asked for, halved while the process cannot have
 /// it (an address-space limit counts a stack whole) down to [`LEAST_STACK`].
-const STACK: usize = 1 << 30;
+///
+/// Sized conservatively so concurrent theorem/module workers each hosting a
+/// [`Session`] do not saturate an 8 GiB `RLIMIT_AS` rail with unused stack
+/// reservations (8 × 1 GiB left no address space for ordinary allocations).
+const STACK: usize = 64 << 20;
 const LEAST_STACK: usize = 32 << 20;
 
 /// The stack one level of nesting is allowed for: several times the frames
