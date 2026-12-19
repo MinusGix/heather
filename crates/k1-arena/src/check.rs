@@ -29,12 +29,10 @@ impl Arena {
         Checker {
             base: self.prefix.len(),
             nat_types: self.nat_types,
+            ctx: std::mem::take(&mut self.context),
             db: self,
             params,
             f: fuel,
-            ctx: vec![],
-            inferred: HashMap::new(),
-            converted: HashSet::new(),
         }
     }
     /// Publish only after checking both type and body. Only Def unfolds.
@@ -83,9 +81,6 @@ struct Checker<'a> {
     params: u16,
     f: Fuel,
     ctx: Vec<E>,
-    // Only closed judgments are independent of the local telescope.
-    inferred: HashMap<E, E>,
-    converted: HashSet<(E, E)>,
 }
 impl Checker<'_> {
     fn under<T>(&mut self, dom: E, k: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -112,7 +107,7 @@ impl Checker<'_> {
     }
     fn sort(&mut self, e: E) -> Result<L> {
         let id = self.sort_id(e)?;
-        self.db.export_level(id.0, &mut self.f)
+        self.db.level_ref(id.0, &mut self.f).cloned()
     }
     fn check(&mut self, e: E, t: E) -> Result<()> {
         let got = self.infer(e)?;
@@ -134,20 +129,21 @@ impl Checker<'_> {
     }
     fn infer(&mut self, e: E) -> Result<E> {
         self.f.tick()?;
-        if let Some(&ty) = self.inferred.get(&e) {
+        // Only closed judgments are independent of the local telescope.
+        let n = self.db.node(e);
+        let cache = n.loose_bvars == 0 && n.tag.arity() > 0;
+        if cache && let Some(&ty) = self.db.inferred.get(&e) {
             return Ok(ty);
         }
         self.f.enter()?;
-        let ty = self.infer_inner(e)?;
+        let ty = self.infer_inner(n)?;
         self.f.leave();
-        let n = self.db.node(e);
-        if n.loose_bvars == 0 && n.tag.arity() > 0 {
-            self.inferred.insert(e, ty);
+        if cache {
+            self.db.inferred.insert(e, ty);
         }
         Ok(ty)
     }
-    fn infer_inner(&mut self, e: E) -> Result<E> {
-        let n = self.db.node(e);
+    fn infer_inner(&mut self, n: Node) -> Result<E> {
         let [a, b, c, d] = n.operands.map(E);
         Ok(match n.tag {
             Var => {
@@ -166,7 +162,7 @@ impl Checker<'_> {
                 match n.tag {
                     Sort => self.universe(l.succ()?)?,
                     Triv => self.db.push(Unit, n.operands, &[])?,
-                    _ => self.universe(l)?,
+                    _ => self.db.at_level(Sort, LevelId(a.0))?,
                 }
             }
             Pi | Sigma => {
@@ -367,7 +363,7 @@ impl Checker<'_> {
     }
     fn rigid_inner(&mut self, x: E, y: E) -> Result<bool> {
         self.f.tick()?;
-        if self.same_atom(x, y) || self.converted.contains(&(x, y)) {
+        if self.same_atom(x, y) || self.db.converted.contains(&(x, y)) {
             return Ok(true);
         }
         let l = self.whnf(x)?;
@@ -436,7 +432,7 @@ impl Checker<'_> {
             && self.db.node(y).loose_bvars == 0
             && p.tag.arity() > 0
         {
-            self.converted.insert((x, y));
+            self.db.converted.insert((x, y));
         }
         Ok(ok)
     }

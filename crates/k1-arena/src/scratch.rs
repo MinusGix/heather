@@ -38,6 +38,18 @@ impl Arena {
         let result = run(&mut checker);
         let used_nat = checker.nat_types.is_some();
         *fuel = checker.f;
+        // Invalidate every judgment before scratch IDs can be reused,
+        // including on error and the no-scratch fast return.
+        self.context = checker.ctx;
+        reset(&mut self.context, 0);
+        self.inferred.clear();
+        self.converted.clear();
+        if self.inferred.capacity() > 256 {
+            self.inferred = HashMap::new();
+        }
+        if self.converted.capacity() > 256 {
+            self.converted = HashSet::new();
+        }
         let result = result.and_then(|value| {
             for entry in &self.prefix[base..] {
                 if entry.ty.0 as usize >= self.nodes.len()
@@ -119,11 +131,11 @@ impl Arena {
                         fuel.charge(self.arguments(n).len())?;
                         self.arguments(n)
                             .iter()
-                            .map(|&l| self.export_level(l, fuel))
+                            .map(|&l| self.level_ref(l, fuel).cloned())
                             .collect::<Result<_>>()?
                     }
                     Sort | Unit | Empty | SEmpty | Triv => {
-                        vec![self.export_level(n.operands[0], fuel)?]
+                        vec![self.level_ref(n.operands[0], fuel)?.clone()]
                     }
                     _ => vec![],
                 };
@@ -165,11 +177,13 @@ impl Arena {
         }
     }
     fn promote(&mut self, base: usize, start: usize, live: Vec<Live>) -> Result<()> {
-        let mut moved = HashMap::<E, E>::new();
+        // Live is reverse topological. Only scratch IDs need remapping.
+        let len = live.first().map_or(0, |(e, ..)| e.0 as usize - start + 1);
+        let mut moved: Vec<Option<E>> = vec![None; len];
         for (old, mut n, ls) in live.into_iter().rev() {
             for x in &mut n.operands[..n.tag.arity()] {
                 if *x as usize >= start {
-                    *x = moved[&E(*x)].0;
+                    *x = moved[*x as usize - start].ok_or(Error::InvalidBlock)?.0;
                 }
             }
             let args: Vec<_> = ls
@@ -179,11 +193,11 @@ impl Arena {
             if n.tag != Const && !args.is_empty() {
                 n.operands[0] = args[0];
             }
-            moved.insert(old, self.push(n.tag, n.operands, &args)?);
+            moved[old.0 as usize - start] = Some(self.push(n.tag, n.operands, &args)?);
         }
         for entry in &mut self.prefix[base..] {
             if entry.ty.0 as usize >= start {
-                entry.ty = *moved.get(&entry.ty).ok_or(Error::InvalidBlock)?;
+                entry.ty = moved[entry.ty.0 as usize - start].ok_or(Error::InvalidBlock)?;
                 if entry.ty.0 as usize >= self.nodes.len() {
                     return Err(Error::InvalidBlock);
                 }

@@ -707,7 +707,7 @@ impl Checker<'_> {
             .db
             .arguments(head)
             .iter()
-            .map(|&l| Self::level(self.db, self.params, l, &mut self.f))
+            .map(|&l| Self::level(self.db, self.params, l, &mut self.f).cloned())
             .collect::<Result<Vec<_>>>()?;
         let mut memo = HashMap::new();
         let mut replace = |c: &mut Self, t: E, cut: usize| {

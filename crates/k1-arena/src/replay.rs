@@ -15,6 +15,7 @@ pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
 /// Select expression interning explicitly for a complete wire replay.
 pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
     let mut db = Arena::new(intern);
+    db.skip_hashes = !intern;
     let mut r = Reader::new(bytes, limits, &mut db, None)?;
     let mut fuel = Fuel::new(limits.fuel);
     let mut axioms = 0;

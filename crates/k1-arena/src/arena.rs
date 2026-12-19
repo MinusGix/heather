@@ -74,6 +74,32 @@ const _: () = {
     assert!(size_of::<Row>() == 16);
 };
 
+// Most substitutions touch only a few open nodes. Keep their memo local,
+// retaining a hash table for large DAGs so lookup stays bounded on spines.
+type RewriteKey = (ExprId, u32, Option<u32>);
+struct RewriteMemo {
+    small: [(RewriteKey, ExprId); 8],
+    len: usize,
+    spill: HashMap<RewriteKey, ExprId>,
+}
+impl RewriteMemo {
+    fn get(&self, key: RewriteKey) -> Option<ExprId> {
+        self.small[..self.len]
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|&(_, v)| v)
+            .or_else(|| self.spill.get(&key).copied())
+    }
+    fn insert(&mut self, key: RewriteKey, value: ExprId) {
+        if self.len < self.small.len() {
+            self.small[self.len] = (key, value);
+            self.len += 1;
+        } else {
+            self.spill.insert(key, value);
+        }
+    }
+}
+
 enum Probe {
     Level(u64),
     Expr(u64),
@@ -83,10 +109,16 @@ enum Probe {
 pub struct Arena {
     nodes: Vec<Node>,
     prefix: Vec<check::Entry>,
+    // Empty between transactions. Keep small allocations across declarations.
+    context: Vec<ExprId>,
+    inferred: HashMap<ExprId, ExprId>,
+    converted: HashSet<(ExprId, ExprId)>,
     nat_types: Option<(ExprId, ExprId)>,
     kinds: HashMap<u32, check::Kind>,
     // Exact probe keys inserted during a checker transaction.
     undo: Option<Vec<Probe>>,
+    // Private flat replay never exposes structural_hash or uses equal.
+    skip_hashes: bool,
     hashes: Vec<u64>,
     levels: Vec<k1::LevelExpr>,
     // Aggregate offset count in the K1A1 wire format.
@@ -173,24 +205,29 @@ impl Arena {
         &self.args[start as usize..][..len as usize]
     }
     fn push(&mut self, tag: Tag, mut a: Row, args: &[u32]) -> Result<ExprId> {
-        let mut h = DefaultHasher::new();
-        tag.hash(&mut h);
-        let mut loose = 0;
-        if tag == Const {
-            a[0].hash(&mut h);
-            args.hash(&mut h);
-        } else if tag.arity() == 0 {
-            a.hash(&mut h);
-            if tag == Var {
-                loose = a[0] + 1;
-            }
-        }
-        for (i, &x) in a[..tag.arity()].iter().enumerate() {
+        let mut loose = if tag == Var { a[0] + 1 } else { 0 };
+        let children = &a[..tag.arity()];
+        for (i, &x) in children.iter().enumerate() {
             let child = self.nodes.get(x as usize).ok_or(Error::InvalidBlock)?;
-            self.hashes[x as usize].hash(&mut h);
             loose = loose.max(child.loose_bvars.saturating_sub(tag.binds(i)));
         }
-        let hash = h.finish();
+        let hash = if self.skip_hashes {
+            0
+        } else {
+            let mut h = DefaultHasher::new();
+            tag.hash(&mut h);
+            if tag == Const {
+                a[0].hash(&mut h);
+                args.hash(&mut h);
+            } else if children.is_empty() {
+                a.hash(&mut h);
+            } else {
+                for &x in children {
+                    self.hashes[x as usize].hash(&mut h);
+                }
+            }
+            h.finish()
+        };
         let mut key = hash;
         // Probe past collisions. Earlier interned children and levels
         // already have canonical IDs, so exact operand checks suffice.
@@ -220,7 +257,9 @@ impl Arena {
             loose_bvars: loose,
             operands: a,
         });
-        self.hashes.push(hash);
+        if !self.skip_hashes {
+            self.hashes.push(hash);
+        }
         if let Some(index) = &mut self.intern {
             index.insert(key, id);
             if let Some(log) = &mut self.undo {
@@ -271,6 +310,11 @@ impl Arena {
         if by == 0 || self.node(id).loose_bvars <= cut {
             return Ok(id);
         }
+        let n = self.node(id);
+        if n.tag == Var {
+            fuel.tick()?;
+            return self.var(n.operands[0].checked_add(by).ok_or(Error::Overflow)?);
+        }
         self.rewrite(id, cut, Some(by), &[], fuel)
     }
     pub fn subst(&mut self, id: ExprId, arg: ExprId) -> Result<ExprId> {
@@ -299,11 +343,15 @@ impl Arena {
         fuel: &mut Fuel,
     ) -> Result<ExprId> {
         let root = (id, cut, shift);
-        let mut done = HashMap::new();
+        let mut done = RewriteMemo {
+            small: [(root, id); 8],
+            len: 0,
+            spill: HashMap::new(),
+        };
         let count = word(args.len())?;
         let mut todo = vec![(root, false)];
         while let Some(&(key @ (x, d, op), visited)) = todo.last() {
-            if done.contains_key(&key) {
+            if !visited && done.get(key).is_some() {
                 todo.pop();
                 continue;
             }
@@ -321,7 +369,7 @@ impl Arena {
                     None if i - d >= count => self.var(i - count)?,
                     None => {
                         let lift = (args[args.len() - 1 - (i - d) as usize], 0, Some(d));
-                        let Some(&v) = done.get(&lift) else {
+                        let Some(v) = done.get(lift) else {
                             todo.push((lift, false));
                             continue;
                         };
@@ -332,7 +380,11 @@ impl Arena {
                 let mut ready = true;
                 for (i, v) in n.operands[..n.tag.arity()].iter_mut().enumerate() {
                     let child = (ExprId(*v), d + n.tag.binds(i), op);
-                    if let Some(&ExprId(y)) = done.get(&child) {
+                    // Closed children cost no fuel and need no memo entry.
+                    if self.node(child.0).loose_bvars <= child.1 {
+                        continue;
+                    }
+                    if let Some(ExprId(y)) = done.get(child) {
                         *v = y;
                     } else {
                         ready = false;
@@ -344,10 +396,13 @@ impl Arena {
                 }
                 self.push(n.tag, n.operands, &[])?
             };
+            if key == root {
+                return Ok(out);
+            }
             done.insert(key, out);
             todo.pop();
         }
-        Ok(done[&root])
+        unreachable!("root is the last rewrite frame")
     }
 }
 
