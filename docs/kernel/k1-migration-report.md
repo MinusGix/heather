@@ -97,6 +97,104 @@ A dash means that stage was unreachable. Paths are relative to `lib/std/`.
   `type mismatch: expected Var(5), found Var(4)`. Applying squash_unique,
   itself proved by reflexivity, checked both. These are elaboration diagnostics.
 
+## Wave 2 real-check results
+
+At base `e9fb11acd`, **13 new modules or slices** bring the two waves to
+**20 represented modules, 1,439 physical LOC, 263 source declarations and
+130 theorems**. Both waves have zero axioms and zero `sorry`. These counts
+measure the checked fixtures, including local dependencies and proved helpers.
+Partial ports cover the operations and laws named below. The original files
+in `lib/std/` are unchanged.
+
+### Recheck of the original 20
+
+Run `cargo build --bin heather-k1`, then use the Wave 1 `--input ... --check
+--k1 target/debug/heather-k1` command for each path in the first-diagnostics
+table. Before hand edits, **13/20 parse**, up from 4/20. Erased still checks
+directly. No candidate reaches a legacy tactic call before its first failure.
+
+* Nine reach `load imported prefixes before elaboration` (previously three).
+  These are Option/Result, Relation Function, Set Ops, BitVec Rotate,
+  Certified Lookup, Linux x86-64 Entry, Galois, x86-64 Shorten and ITree Deep.
+* Three reach other elaboration errors. Pair needs `j` at 14:17, Location
+  has an unreachable named argument at 37:5 and Logic needs `Type` at 42:11.
+* Seven still stop in parsing. Nucleus reaches a record literal (34:11),
+  Tree List Set Transfer reaches `++` (13:52), Footprint Frame reaches
+  `[C; k]` (42:65), ELF64 reaches a hexadecimal literal (23:19), Linux
+  Trees Sim reaches `⟨…⟩` (42:36), Store Graph reaches a parameter default
+  (36:69) and Tree reaches `apply trans` (106:19).
+
+### Checked ports
+
+The 50-candidate table has 31 direct consumers of `nat`, 28 of `list`,
+20 of `bool` and 19 of `option`. The test loads Bool before Nat for
+`of_bit`, then reuses the checked prefixes. Run
+`cargo test -p heather-k1-corpus --test wave2` to parse each fixture,
+elaborate and commit its declarations through K1, and wire-replay the
+combined stream in a fresh environment.
+
+| Source under `lib/std/` | Fixture under `crates/k1-corpus/wave2/` | LOC | Decls | Theorems | Checked scope |
+|---|---|---:|---:|---:|---|
+| `core/bool.hthr` | `bool.hthr` | 51 | 15 | 9 | Boolean operations, select, conjunction and disjunction laws |
+| `num/nat.hthr` | `nat.hthr` | 51 | 21 | 17 | Congruence, linear arithmetic, order and recursive order decision |
+| `core/option.hthr` | `option.hthr` | 53 | 14 | 5 | Map, bind, fallback, tests, negation and bind extensionality |
+| `data/list.hthr` | `list.hthr` | 79 | 16 | 9 | Dependent eliminator, append laws, length, drop and range |
+| `core/result.hthr` | `result.hthr` | 27 | 8 | 2 | Operations and fold equations, omitting carrier instances |
+| `data/set/set_ops.hthr` | `set_ops.hthr` | 27 | 5 | 0 | All three entries plus String and Char with propositional Unicode bounds |
+| `data/tree.hthr` | `tree.hthr` | 83 | 13 | 5 | Fold, elimination, certified pass soundness and computation up to fusion |
+| `algebra/galois.hthr` | `galois.hthr` | 121 | 15 | 11 | All ten laws including analysis soundness, plus iteration lemma and explicit order fields |
+| `locale/nucleus.hthr` | `nucleus.hthr` | 89 | 9 | 1 | Frame construction, inclusion and closure equivalence with explicit frame records |
+| `parser/core.hthr` | `parser_core.hthr` | 103 | 19 | 2 | Cursors, replies, parser, observation and cached suffix through cached_rest |
+| `parser/combinators.hthr` | `parser_combinators.hthr` | 96 | 16 | 2 | Through before, including dependent bind, both map laws and commitment helpers |
+| `parser/primitives.hthr` | `parser_primitives.hthr` | 48 | 8 | 0 | Failure, recognition, token, EOF and complete |
+| `data/bit_tree.hthr` | `bit_tree.hthr` | 19 | 5 | 5 | Five arithmetic lemmas for 64-way indexing and packing |
+| **Wave 2** | | **847** | **164** | **68** | **0 axioms, 0 sorry** |
+
+The first `by omega` in Nat installs 57 additional declarations, including
+50 opaque proofs. Thus Nat emits 78 declarations and 67 opaque proofs.
+Three more test-only theorems run the parser on a singleton, empty input
+and trailing input, checking success, retryable failure and committed
+failure respectively. The full replay covers **224 declarations and 121
+opaque proofs**. The test rejects axioms throughout, including the
+arithmetic prefix. Each fixture contributes only once.
+
+The fixtures contain 21 `by omega` proofs and five `by rw(...)` proofs.
+All five Bit Tree statements retain their original arithmetic bounds and
+replace explicit `omega(...)` calls. Nat congruence and the three List
+congruences replace `rewrite(p, refl)`. The converter now recognizes this
+single-name closing form, strips grouped receivers such as `self a, b: Bool`
+and accepts the two supported tactic spellings in the scan. It leaves
+general rewrites and explicit omega argument lists for review. The
+self-test passed and converting twice was byte-stable on all 1,816
+`.hthr` files under `lib/`. The lexical tables below are Wave 1 snapshots.
+
+### Highest-impact elab-v2 gaps
+
+1. **Import loading and dependency order.** Nine standalone probes stop
+   here. A loader that checks each dependency once and exposes its names
+   would replace the manual ordering in `tests/wave2.rs`. Even `¬` needs
+   `Not` in scope. Option supplies the definition over `Empty`.
+2. **Expected types and universe inference.** List append associativity
+   and Option bind extensionality failed in the base arm at `Refl()`
+   with variable mismatches. Explicit `Sort` bounds resolved both.
+   Galois likewise needed small carriers to return a small proposition.
+   Parser `bindD` reported `variable escapes hole scope` at `MkDep`
+   until the enclosing bind and map received explicit type arguments.
+   Nat's negative decision branch needed explicit `Inr` arguments to
+   check its lambda. These are useful small regression cases for inference.
+3. **Arithmetic setup and reduction.** A standalone List check reported
+   `Nat Add requires omega arithmetic`. After installation, `len(xs) + 1`
+   still failed by reflexivity against `Succ(len(xs))`. The port uses
+   `Succ` for length and cursor advance. Successor order decisions also
+   needed explicit lifting and cancellation proofs. Installing operations
+   independently of the first tactic and exposing computation lemmas would
+   help clients that only need arithmetic in types.
+4. **Record and method elaboration.** Location's named constructor arguments,
+   the qualified calls in Option and List, and the explicit dictionaries in
+   Nucleus and Galois show where constructor, receiver and inherited field
+   resolution would remove hand edits. Record literal syntax is a separate
+   parser dependency.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
@@ -213,7 +311,7 @@ The last column lists direct imports outside the wave. Provide or port these bef
 
 ## Subsequent waves
 
-1. Port shared foundations such as `bool`, `nat`, `option`, `list` and `bitvec` in dependency order wherever the first wave needs them. Prioritize proof support for direct `omega` and `rewrite`. Recheck consumers after each dependency lands.
+1. Extend the checked foundation slices as consumers need them. Prioritize import loading, then BitVec and ITree. Recheck consumers after each dependency lands.
 2. Take the remaining clean standard modules, including tactic infrastructure once its APIs are available. Address instances, definitions and monadic binds, then rescan the blocked standard modules.
 3. Migrate `kernel_model` and the clean portions of `lang` and `c0` as imports resolve. Defer native ownership, mutation and loops to a dedicated pass. Use matching tests throughout and review negative fixtures separately.
 

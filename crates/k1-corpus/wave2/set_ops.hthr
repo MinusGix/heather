@@ -1,0 +1,27 @@
+// String and Char from std/text, writing the scalar bounds as propositions.
+struct Char {
+    code: Nat,
+    bound: code < 1114112,
+    outside_surrogates: Or::<code < 55296, 57344 <= code>,
+}
+struct String { chars: List<Char> }
+
+// A Boolean spelling of list membership by name, its law (a `SetBitLaw`, by
+// `name_of`), whether the law reads the negation, and `implicits`, the
+// implicit parameters the function and its law both open with (an element
+// type, say), which the tactic leaves to inference; the law takes nothing
+// else.
+struct SetBitEntry { op: String, law: String, negated: Bool, implicits: Nat }
+
+// A Boolean spelling of a relation between two sets (`a.within(b)`,
+// `disjoint(xs, ys)`) by name, with its two laws by `name_of`: `elim(a, b,
+// h: f(a, b).IsTrue())` proves a function type the tactic reads at each
+// element (an inclusion, or one whose conclusion is a non-membership or a
+// spelling), and `intro(a, b, h)` proves `f(a, b).IsTrue()` from that same
+// function type. `implicits` is as for `SetBitEntry`.
+struct SetRelEntry { op: String, elim: String, intro: String, implicits: Nat }
+
+// A Boolean spelling of equality between two elements by name, its law (a
+// `SetEqLaw`, by `name_of`), whether the law reads the negation, and the
+// implicit parameters, as for `SetBitEntry`.
+struct SetEqEntry { op: String, law: String, negated: Bool, implicits: Nat }

@@ -1,0 +1,89 @@
+// Inherited frame fields from locale/frame, made explicit.
+struct Frame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, sup: (I: Sort) → (I → A) → A) {
+    le_refl: (x: A) → le(x, x),
+    le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z),
+    meet_le_l: (x, y: A) → le(meet(x, y), x),
+    meet_le_r: (x, y: A) → le(meet(x, y), y),
+    le_meet: (x, y, z: A) → le(z, x) → le(z, y) → le(z, meet(x, y)),
+    top: A,
+    le_top: (x: A) → le(x, top),
+    le_sup: (I: Sort) → (f: I → A) → (i: I) → le(f(i), sup(I, f)),
+    sup_le: (I: Sort) → (f: I → A) → (z: A) → ((i: I) → le(f(i), z)) → le(sup(I, f), z),
+    meet_sup_le: (x: A) → (I: Sort) → (f: I → A) → le(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i)))),
+}
+
+struct And<P, Q> { left: P, right: Q }
+
+struct FrameHom<A: Sort(1), B: Sort(1)>(map: A → B,
+        le_a: A → A → Sort, meet_a: A → A → A, top_a: A, sup_a: (I: Sort) → (I → A) → A,
+        le_b: B → B → Sort, meet_b: B → B → B, top_b: B, sup_b: (I: Sort) → (I → B) → B) {
+    map_mono: (x, y: A) → le_a(x, y) → le_b(map(x), map(y)),
+    map_meet: (x, y: A) → le_b(meet_b(map(x), map(y)), map(meet_a(x, y))),
+    map_top: le_b(top_b, map(top_a)),
+    map_sup: (I: Sort, f: I → A) → le_b(map(sup_a(I, f)), sup_b(I, λ i => map(f(i)))),
+}
+
+struct LocaleMap<X: Sort(1), Y: Sort(1)>(
+        le_x: X → X → Sort, meet_x: X → X → X, top_x: X, sup_x: (I: Sort) → (I → X) → X,
+        le_y: Y → Y → Sort, meet_y: Y → Y → Y, top_y: Y, sup_y: (I: Sort) → (I → Y) → Y) {
+    inv: Y → X,
+    hom: FrameHom<Y, X>(inv, le_y, meet_y, top_y, sup_y, le_x, meet_x, top_x, sup_x),
+}
+
+struct Nucleus<A: Sort(1)>(le: A → A → Sort, meet: A → A → A, c: A → A) {
+    mono: (x, y: A) → le(x, y) → le(c(x), c(y)),
+    infl: (x: A) → le(x, c(x)),
+    idem: (x: A) → le(c(c(x)), c(x)),
+    meet_le: (x, y: A) → le(meet(c(x), c(y)), c(meet(x, y))),
+}
+
+// The sublocale's order: below the closure.
+fn NucleusLe<A: Sort(1)>(le: A → A → Sort, c: A → A) → A → A → Sort { λ x y => le(x, c(y)) }
+
+// The opens of the sublocale: the same carrier, meets and joins, at the
+// nucleus's order.
+namespace Nucleus { fn frame<A: Sort(1)>(le: A → A → Sort, meet: A → A → A,
+        sup: (I: Sort) → (I → A) → A, fr: Frame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c))
+    → Frame<A>(NucleusLe(le, c), meet, sup)
+{
+    MkFrame(
+        n.infl,
+        λ x y z (h1: le(x, c(y))) (h2: le(y, c(z))) =>
+            fr.le_trans(x, c(y), c(z), h1, fr.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))),
+        λ x y => fr.le_trans(meet(x, y), x, c(x), fr.meet_le_l(x, y), n.infl(x)),
+        λ x y => fr.le_trans(meet(x, y), y, c(y), fr.meet_le_r(x, y), n.infl(y)),
+        λ x y z (hx: le(z, c(x))) (hy: le(z, c(y))) =>
+            fr.le_trans(z, meet(c(x), c(y)), c(meet(x, y)), fr.le_meet(c(x), c(y), z, hx, hy), n.meet_le(x, y)),
+        fr.top,
+        λ x => fr.le_trans(x, fr.top, c(fr.top), fr.le_top(x), n.infl(fr.top)),
+        λ I f i => fr.le_trans(f(i), sup(I, f), c(sup(I, f)), fr.le_sup(I, f, i), n.infl(sup(I, f))),
+        λ I f z h => fr.sup_le(I, f, c(z), h),
+        λ x I f => fr.le_trans(meet(x, sup(I, f)), sup(I, λ i => meet(x, f(i))),
+            c(sup(I, λ i => meet(x, f(i)))), fr.meet_sup_le(x, I, f), n.infl(sup(I, λ i => meet(x, f(i))))),
+    )
+} }
+
+// The sublocale's inclusion: a map of locales from the sublocale into the
+// whole, whose inverse image is the identity on opens. That the identity is
+// a frame homomorphism into the coarser order is the whole content of the
+// nucleus laws.
+namespace Nucleus { fn inclusion<A: Sort(1)>(le: A → A → Sort, meet: A → A → A,
+        sup: (I: Sort) → (I → A) → A, fr: Frame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c))
+    → LocaleMap<A, A>(NucleusLe(le, c), meet, fr.top, sup, le, meet, fr.top, sup)
+{
+    MkLocaleMap(λ x => x, MkFrameHom(
+        λ x y h => fr.le_trans(x, y, c(y), h, n.infl(y)),
+        λ x y => n.infl(meet(x, y)),
+        n.infl(fr.top),
+        λ I f => n.infl(sup(I, λ i => f(i)))))
+} }
+
+// In the sublocale every open is the same as its closure: each is below the
+// other at the sublocale's order. So the closure is the reflection of an
+// open into the fixed points, and the preorder is the fixed-point frame.
+namespace Nucleus { theorem closure_same<A: Sort(1)>(le: A → A → Sort, meet: A → A → A,
+        le_refl: (x: A) → le(x, x), le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z), c: A → A,
+        n: Nucleus<A>(le, meet, c), x: A): And::<NucleusLe(le, c, x, c(x)), NucleusLe(le, c, c(x), x)>
+{
+    MkAnd(le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), le_refl(c(x)))
+} }
