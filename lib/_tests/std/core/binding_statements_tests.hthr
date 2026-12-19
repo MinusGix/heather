@@ -132,6 +132,20 @@ theorem traverse_all(): nats(1, 2, 3).traverse(pred_opt) = Some([0, 1, 2]) { ref
 theorem traverse_fails(): nats(1, 0, 3).traverse(pred_opt) = None { refl }
 theorem or_fail_accepted(): Tac::Pure(Accepted(3)).or_fail("p: ") = Tac::Pure(3) { refl }
 
+// A nested bind inside an ascription, or inside a record update, is lowered
+// like one anywhere else in the expression: before, the walk passed over both
+// and left the marker to be refused as an unbound name.
+fn ascribed_bind(c: Option<Bool>) → Option<Nat> {
+    let m <- (if <- c { Pointed::ret(1) } else { Pointed::ret(2) }: Option<Nat>);
+    Some(m)
+}
+theorem ascribed_bind_some(): ascribed_bind(Some(True)) = Some(1) { refl }
+fn updated_bind(p: Pair<Nat, Nat>, x: Option<Nat>) → Option<Pair<Nat, Nat>> {
+    Some(p with { fst = <- x })
+}
+theorem updated_bind_some(): updated_bind(Pair(1, 2), Some(7)) = Some(Pair(7, 2)) { refl }
+theorem updated_bind_none(): updated_bind(Pair(1, 2), None) = None { refl }
+
 // Refusals, each naming its reason.
 
 // expect-error: a statement here discards a pure value

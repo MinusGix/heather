@@ -203,6 +203,8 @@ fn children(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         ExprKind::RecordLit { tyargs, fields, .. } => {
             for t in tyargs { ty_children(t,f); } for a in fields { f(&mut a.expr); }
         }
+        ExprKind::RecordUpdate { base, fields } => { f(base); for a in fields { f(&mut a.expr); } }
+        ExprKind::Ascribe { expr, ty } => { f(expr); ty_children(ty,f); }
         ExprKind::Block(b) => {
             for s in &mut b.stmts {
                 match s {
@@ -260,6 +262,8 @@ fn visit(e: &Expr, f: &mut impl FnMut(&Expr)) {
         ExprKind::RecordLit { tyargs, fields, .. } => {
             for t in tyargs { ty_visit(t,f); } for a in fields { f(&a.expr); }
         }
+        ExprKind::RecordUpdate { base, fields } => { f(base); for a in fields { f(&a.expr); } }
+        ExprKind::Ascribe { expr, ty } => { f(expr); ty_visit(ty,f); }
         ExprKind::Block(b) => {
             for s in & b.stmts {
                 match s {
@@ -321,6 +325,7 @@ impl Lower {
         match &e.kind {
             ExprKind::TyApp { args, .. } => for t in args { reject_type(t)?; },
             ExprKind::RecordLit { tyargs, .. } => for t in tyargs { reject_type(t)?; },
+            ExprKind::Ascribe { ty, .. } => reject_type(ty)?,
             _ => {}
         }
         if self.p.marker(&e) {
@@ -390,7 +395,8 @@ impl Lower {
                 self.cps(*scrut,&s,cont)
             }
             ExprKind::App { .. } | ExprKind::Dot { .. } | ExprKind::Index { .. } | ExprKind::Slice { .. }
-            | ExprKind::CollectionLit(_) | ExprKind::RecordLit { .. } | ExprKind::TyApp { .. } => {
+            | ExprKind::CollectionLit(_) | ExprKind::RecordLit { .. } | ExprKind::TyApp { .. }
+            | ExprKind::RecordUpdate { .. } | ExprKind::Ascribe { .. } => {
                 let mut e = e;
                 // Extract expression children in written order, preserving the
                 // original application (and its expected-type inference).
