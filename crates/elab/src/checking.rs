@@ -638,13 +638,13 @@ impl Checking<'_> {
             return Ok(t.clone());
         }
         if capture_slots && has_free_slots(e) {
-            match self.probe(|| self.elab_check_skel_slots(cx, e, expected, lvl, hint, skel, false)) {
-                Ok(_) => {
-                    // Every slot found a smaller function-typed checking
-                    // position. Repeat on the real elaborator; the probe's
-                    // state is deliberately discarded.
-                    return self.elab_check_skel_slots(cx, e, expected, lvl, hint, skel, false);
-                }
+            let direct = self.probe_unless(|| {
+                let result = self.elab_check_skel_slots(cx, e, expected, lvl, hint, skel, false);
+                let keep = result.is_ok();
+                (result, keep)
+            });
+            match direct {
+                Ok(term) => return Ok(term),
                 Err(ElabError::ArgSlotEscape { span }) => {
                     if !matches!(self.whnf(cx, expected, span)?, Type::Pi { .. }) {
                         return Err(ElabError::ArgSlotEscape { span });

@@ -104,7 +104,10 @@ impl Tested<'_> {
 
     /// `e` checked at `expected`, or `None` when it does not check.
     fn checked(&self, cx: &Cx, e: &Expr, expected: &Type, lvl: &Level) -> Option<Term> {
-        self.probe(|| self.elab_check(cx, e, expected, lvl).is_ok()).then(|| self.elab_check(cx, e, expected, lvl).ok()).flatten()
+        self.probe_unless(|| match self.elab_check(cx, e, expected, lvl) {
+            Ok(value) => (Some(value), true),
+            Err(_) => (None, false),
+        })
     }
 
     /// The facts the guards in scope give, innermost name first.
@@ -206,7 +209,10 @@ impl Tested<'_> {
 
     /// `e` inferred, or `None` when it does not infer.
     fn inferred(&self, cx: &Cx, e: &Expr) -> Option<(Term, Type, Level)> {
-        self.probe(|| self.elab_infer(cx, e).is_ok()).then(|| self.elab_infer(cx, e).ok()).flatten()
+        self.probe_unless(|| match self.elab_infer(cx, e) {
+            Ok(value) => (Some(value), true),
+            Err(_) => (None, false),
+        })
     }
 
     /// A proof of `goal`, the guard `bit.IsTrue()`, from `facts`: one of its
