@@ -1,0 +1,239 @@
+use super::*;
+
+/// Print complete roots in source order, discarding trivia and failed declarations.
+pub fn format_ast(ast: &Ast<'_>) -> String {
+    let mut p = Printer { ast, out: String::new(), indent: 0 };
+    for &id in &ast.roots {
+        p.decl(id);
+        p.text("\n");
+    }
+    p.out
+}
+
+struct Printer<'a> {
+    ast: &'a Ast<'a>,
+    out: String,
+    indent: usize,
+}
+
+impl Printer<'_> {
+    fn text(&mut self, s: &str) { self.out.push_str(s); }
+    fn name(&mut self, n: Name) { self.text(self.ast[n.kind]); }
+
+    fn line(&mut self) {
+        self.text("\n");
+        for _ in 0..self.indent { self.text("    "); }
+    }
+
+    fn braces(&mut self, body: impl FnOnce(&mut Self)) {
+        self.text("{");
+        let start = self.out.len();
+        self.indent += 1;
+        body(self);
+        self.indent -= 1;
+        if self.out.len() != start { self.line(); }
+        self.text("}");
+    }
+
+    fn list<T>(&mut self, xs: &[T], sep: &str, print: impl Fn(&mut Self, &T)) {
+        for (i, x) in xs.iter().enumerate() {
+            if i != 0 { self.text(sep); }
+            print(self, x);
+        }
+    }
+
+    fn path(&mut self, path: &Path) { self.list(path, "::", |p, &n| p.name(n)); }
+
+    fn annotation(&mut self, ty: Option<ExprId>) {
+        if let Some(t) = ty { self.text(": "); self.expr(t); }
+    }
+
+    fn params(&mut self, params: &[Node<Param>], lambda: bool) {
+        if params.is_empty() { return; }
+        self.text(if lambda { "|" } else { "(" });
+        self.list(params, ", ", |p, n| {
+            p.text(match n.kind.mode {
+                Mode::Explicit => "", Mode::Implicit => "implicit ",
+                Mode::Inst => "inst ", Mode::Mut => "mut ",
+            });
+            p.name(n.kind.name);
+            p.annotation(Some(n.kind.ty));
+        });
+        self.text(if lambda { "| " } else { ")" });
+    }
+
+    fn header(&mut self, keyword: &str, h: &Header) {
+        self.text(keyword);
+        self.name(h.name);
+        if !h.universes.is_empty() {
+            self.text(".[");
+            self.list(&h.universes, ", ", |p, &n| p.name(n));
+            self.text("]");
+        }
+        self.params(&h.params, false);
+    }
+
+    fn decl(&mut self, id: DeclId) {
+        use Item::*;
+        let d = &self.ast[id].kind;
+        if d.public { self.text("pub "); }
+        if d.instance { self.text("inst "); }
+        match &d.item {
+            Import(path) => { self.text("import "); self.path(path); self.text(";"); }
+            Fn(h, ty, body) => {
+                self.header("fn ", h); self.text(" -> "); self.expr(*ty);
+                self.text(" "); self.expr(*body);
+            }
+            Theorem(h, ty, proof) => {
+                self.header("theorem ", h); self.annotation(Some(*ty));
+                self.text(" = "); self.expr(*proof); self.text(";");
+            }
+            Axiom(h, ty) => { self.header("axiom ", h); self.annotation(Some(*ty)); self.text(";"); }
+            Inductive(h, ty, ctors) => {
+                self.header("inductive ", h); self.annotation(*ty); self.text(" ");
+                self.braces(|p| for c in ctors {
+                    p.line(); p.name(c.kind.name); p.params(&c.kind.params, false);
+                    p.annotation(c.kind.result); p.text(",");
+                });
+            }
+            Coinductive(h, ty, fs) => {
+                self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
+            }
+            Mutual(ids) => {
+                self.text("mutual ");
+                self.braces(|p| for &id in ids { p.line(); p.decl(id); });
+            }
+        }
+    }
+
+    fn fields(&mut self, fs: &[Node<Field>], sep: &str) {
+        self.text(" ");
+        self.braces(|p| for f in fs {
+            p.line(); p.name(f.kind.name); p.text(sep); p.expr(f.kind.value); p.text(",");
+        });
+    }
+
+    fn pattern(&mut self, id: PatId) {
+        use Pattern::*;
+        let args = match &self.ast[id].kind {
+            Wild => { self.text("_"); return; }
+            Nat(s) => { self.text(self.ast[*s]); return; }
+            Path(path, args) => { self.path(path); args.as_ref() }
+            Tuple(xs) => Some(xs),
+        };
+        if let Some(xs) = args {
+            self.text("("); self.list(xs, ", ", |p, &x| p.pattern(x)); self.text(")");
+        }
+    }
+
+    fn capture(&mut self, n: Name) { self.text(" |"); self.name(n); self.text("|"); }
+
+    fn stmt(&mut self, id: StmtId) {
+        use Stmt::*;
+        match self.ast[id].kind {
+            Bind { binding, name, ty, value } => {
+                self.text(match binding {
+                    Binding::Let => "let ", Binding::Var => "var ", Binding::Const => "const ",
+                });
+                self.name(name); self.annotation(ty); self.text(" = "); self.expr(value);
+            }
+            Assign(x, y) => { self.expr(x); self.text(" = "); self.expr(y); }
+            Eval(x) => self.expr(x),
+            Return(x) => {
+                self.text("return");
+                if let Some(x) = x { self.text(" "); self.expr(x); }
+            }
+            While(x, body) => {
+                self.text("while "); self.expr(x); self.text(" "); self.expr(body); return;
+            }
+            For { iter, capture, body } => {
+                self.text("for "); self.expr(iter); self.capture(capture);
+                self.text(" "); self.expr(body); return;
+            }
+        }
+        self.text(";");
+    }
+
+    // Group nodes already record every precedence override. Mirror the parser's
+    // explicit stack for unbounded Pratt chains, recursing only on guarded forms.
+    fn expr(&mut self, id: ExprId) {
+        use Expr::*;
+        enum Part<'a> { E(ExprId), S(&'a str) }
+        use Part::*;
+        let mut todo = vec![E(id)];
+        while let Some(part) = todo.pop() {
+            let id = match part { E(x) => x, S(s) => { self.text(s); continue; } };
+            let mark = todo.len();
+            match &self.ast[id].kind {
+                Path(path) => self.path(path),
+                Nat(s) | Str(s) => self.text(self.ast[*s]),
+                Hole(None) => self.text("_"),
+                Hole(Some(n)) => { self.text("?"); self.name(*n); }
+                Sort(None) => self.text("Sort"),
+                Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
+                Group(x) => todo.extend([S("("), E(*x), S(")")]),
+                Tuple(xs) | Universes(_, xs) => {
+                    if let Universes(f, _) = self.ast[id].kind {
+                        todo.extend([E(f), S(".[")]);
+                    } else { self.text("("); }
+                    for (i, &x) in xs.iter().enumerate() {
+                        if i > 0 { todo.push(S(", ")); }
+                        todo.push(E(x));
+                    }
+                    todo.push(S(match self.ast[id].kind {
+                        Universes(..) => "]", _ if xs.len() == 1 => ",)", _ => ")",
+                    }));
+                }
+                Unary(op, x) => {
+                    self.text(match op {
+                        crate::Unary::Neg => "-", crate::Unary::Not => "!", crate::Unary::Explicit => "@",
+                    });
+                    todo.push(E(*x));
+                }
+                Binary(op, l, r) => todo.extend([E(*l), S(operator(*op)), E(*r)]),
+                Project(x, n) => todo.extend([E(*x), S("."), S(self.ast[n.kind])]),
+                Try(x) => todo.extend([E(*x), S("?")]),
+                Call(f, args) => {
+                    todo.extend([E(*f), S("(")]);
+                    for (i, a) in args.iter().enumerate() {
+                        if i > 0 { todo.push(S(", ")); }
+                        if let Some(n) = a.kind.name { todo.extend([S(self.ast[n.kind]), S(" = ")]); }
+                        todo.push(E(a.kind.value));
+                    }
+                    todo.push(S(")"));
+                }
+                Lambda(ps, x) => { self.params(ps, true); self.expr(*x); }
+                By(x) => { self.text("by "); self.expr(*x); }
+                If { cond, capture, yes, no } => {
+                    self.text("if "); self.expr(*cond);
+                    if let Some(n) = capture { self.capture(*n); }
+                    self.text(" "); self.expr(*yes); self.text(" else "); self.expr(*no);
+                }
+                Corec { target, init, fields } => {
+                    self.text("corec "); self.path(target); self.text(" "); self.expr(*init);
+                    self.fields(fields, " => ");
+                }
+                Match(x, motive, arms) => {
+                    self.text("match "); self.expr(*x); self.annotation(*motive); self.text(" ");
+                    self.braces(|p| for a in arms {
+                        p.line(); p.pattern(a.kind.pat); p.text(" => "); p.expr(a.kind.body); p.text(",");
+                    });
+                }
+                Block(stmts, tail) => self.braces(|p| {
+                    for &s in stmts { p.line(); p.stmt(s); }
+                    if let Some(x) = tail { p.line(); p.expr(*x); }
+                }),
+            }
+            todo[mark..].reverse();
+        }
+    }
+}
+
+fn operator(op: Binary) -> &'static str {
+    use Binary::*;
+    match op {
+        Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ",
+        Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
+        Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
+    }
+}

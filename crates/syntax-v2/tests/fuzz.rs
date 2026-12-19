@@ -1,0 +1,177 @@
+use heather_syntax_v2::*;
+
+// Validate every span before erasing locations for structural comparisons.
+fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
+    fn node<'a, T>(src: &str, n: &'a mut Node<T>) -> &'a mut T {
+        assert!(!src[n.span].is_empty());
+        n.span = Span { start: 0, end: 0 };
+        &mut n.kind
+    }
+    let name = |n: &mut Name| {
+        assert_eq!(&src[n.span], a.symbols[n.kind.0 as usize]);
+        node(src, n);
+    };
+    let params = |ps: &mut Vec<Node<Param>>| for p in ps { name(&mut node(src, p).name); };
+    let fields = |fs: &mut Vec<Node<Field>>| for f in fs { name(&mut node(src, f).name); };
+    for t in &a.tokens {
+        let text = &src[t.span];
+        if t.kind == Kind::Ident { assert!(!text.contains('\0')); }
+    }
+    assert!(a.symbols.iter().all(|s| s.starts_with('"') || !s.contains('\0')));
+    for e in &a.errors { let _ = &src[e.span]; }
+    for d in &mut a.decls {
+        let h = match &mut node(src, d).item {
+            Item::Import(path) => { path.iter_mut().for_each(name); continue; }
+            Item::Mutual(_) => continue,
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) => h,
+            Item::Inductive(h, _, cs) => {
+                for c in cs {
+                    let c = node(src, c);
+                    name(&mut c.name); params(&mut c.params);
+                }
+                h
+            }
+            Item::Coinductive(h, _, fs) => { fields(fs); h }
+        };
+        name(&mut h.name); params(&mut h.params);
+        h.universes.iter_mut().for_each(name);
+    }
+    for e in &mut a.exprs {
+        use Expr::*;
+        match node(src, e) {
+            Path(path) => path.iter_mut().for_each(name),
+            Hole(Some(n)) | Project(_, n) | If { capture: Some(n), .. } => name(n),
+            Lambda(ps, _) => params(ps),
+            Call(_, args) => for arg in args {
+                if let Some(n) = &mut node(src, arg).name { name(n); }
+            },
+            Corec { target, fields: fs, .. } => { target.iter_mut().for_each(name); fields(fs); }
+            Match(_, _, arms) => for arm in arms { node(src, arm); },
+            _ => {}
+        }
+    }
+    for s in &mut a.stmts {
+        match node(src, s) {
+            Stmt::Bind { name: n, .. } | Stmt::For { capture: n, .. } => name(n),
+            _ => {}
+        }
+    }
+    for p in &mut a.patterns {
+        if let Pattern::Path(path, _) = node(src, p) { path.iter_mut().for_each(name); }
+    }
+    a
+}
+
+fn round_trip(src: &str, a: Ast<'_>) {
+    assert!(a.errors.is_empty(), "{src} {:?}", a.errors);
+    let printed = format_ast(&a);
+    let b = parse_file(&printed);
+    assert!(b.errors.is_empty(), "{printed} {:?}", b.errors);
+    assert_eq!(printed, format_ast(&b));
+    let (a, b) = (checked(src, a), checked(&printed, b));
+    assert_eq!(a.roots, b.roots);
+    assert_eq!(a.symbols, b.symbols);
+    assert_eq!(a.decls, b.decls);
+    assert_eq!(a.exprs, b.exprs);
+    assert_eq!(a.stmts, b.stmts);
+    assert_eq!(a.patterns, b.patterns);
+}
+
+#[test]
+fn grammar() {
+    let a = parse_file("fn id() → T { // comment\n (x,) }");
+    assert_eq!(format_ast(&a), "fn id -> T {\n    (x,)\n}\n");
+    for src in [include_str!("module.htr"), r#"
+        // optional headers, separators and trailing commas
+        pub inst axiom a(): Sort;
+        inst theorem b: P = p;
+        inst fn f.[u,v,](x: T,) → U {
+            if x {} else { return; };
+            match x : |y: T| P(y) {
+                (A(), B::C(0, _), (z,)) => @m::f.[u,v,](a = ?n, ()).field?.0,
+                _ => (x,),
+            }
+        }
+        pub coinductive C: Sort { a: T; b: U }
+        pub mutual { inductive T { a() b(x: T): T } }
+        axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;
+        axiom q: (x || y && z, x != y, x <= y, x >= y, |x: T| |y: T| x, a-(b-c));
+    "#] { round_trip(src, parse_file(src)); }
+    let deep = format!("axiom x: {}a{};", "f(".repeat(20_000), ")".repeat(20_000));
+    round_trip(&deep, parse_file(&deep));
+}
+
+fn stress(src: &str) {
+    let a = parse_file(src);
+    assert!(a.errors.len() + a.roots.len() < a.tokens.len());
+    match parse_decl(src) {
+        Ok(one) => { checked(src, one); assert_eq!(a.roots.len(), 1); }
+        Err(e) => { let _ = &src[e.span]; assert!(!a.errors.is_empty() || a.roots.len() != 1); }
+    }
+    if a.errors.is_empty() { round_trip(src, a); } else { checked(src, a); }
+    // End any comment/string and force synchronization before a known root.
+    let src = format!("{src}\n$\naxiom recovered: T;");
+    let a = parse_file(&src);
+    assert_eq!(&src.as_str()[a[*a.roots.last().unwrap()].span], "axiom recovered: T;");
+    checked(&src, a);
+}
+
+#[test]
+fn deterministic() {
+    let mut seed = 0xace5_1257u32;
+    let mut pick = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % n
+    };
+    let atoms = ["α", "?x", "_", "a::b", "123", "\"a\0b\"", "@f.[u](x)", "Sort(0)"];
+    let junk = ['(', '}', '[', '|', '=', '"', '\0', '/', 'λ', '🦀', '\n'];
+    for i in 0..2000 {
+        let mut e = atoms[pick(atoms.len())].to_string();
+        for _ in 0..pick(8) {
+            let x = atoms[pick(atoms.len())];
+            e = match pick(6) {
+                0 => format!("({e},)"),
+                1 => format!("g({e}, z = {x})?"),
+                2 => format!("match {x} {{ _ => {e}, }}"),
+                3 => format!("if {x} {{ {e} }} else {{ {x} }}"),
+                4 => format!("!({e})"),
+                _ => format!("{x} + {e} * {x}"),
+            };
+        }
+        let mut src = format!("fn f{i}(x: T) -> T {{ {e} }}");
+        assert!(parse_decl(&src).is_ok());
+        stress(&src);
+        let at = src.floor_char_boundary(pick(src.len()));
+        stress(&src[..at]);
+        src.insert(at, junk[pick(junk.len())]);
+        stress(&src);
+        let noise: String = (0..pick(128)).map(|_| {
+            if pick(2) == 0 { junk[pick(junk.len())] }
+            else { char::from_u32(pick(0x110000) as u32).unwrap_or('!') }
+        }).collect();
+        stress(&noise);
+        let open = ["(", "f(", "f.[", "{", "if ", "|x: ", "match x { C(", "by {"];
+        stress(&format!("axiom t: {}x;", open[pick(open.len())].repeat(1 + pick(150))));
+    }
+}
+
+#[test]
+fn recovery_scales() {
+    use std::time::{Duration, Instant};
+    // Take the best of three to tolerate scheduling noise. A quadratic
+    // rescan would take ~1024x as long for 32x as many broken declarations.
+    let measure = |n| {
+        let src = "fn bad -> T { f(\naxiom ok: T;\n".repeat(n);
+        (0..3).map(|_| {
+            let start = Instant::now();
+            let a = parse_file(&src);
+            assert_eq!((a.errors.len(), a.roots.len()), (n, n));
+            start.elapsed()
+        }).min().unwrap()
+    };
+    let small = measure(1024);
+    let large = measure(32768);
+    assert!(large < small * 128 + Duration::from_millis(50), "{small:?} -> {large:?}");
+}

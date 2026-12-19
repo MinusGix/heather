@@ -7,6 +7,11 @@ offset for file diagnostics. Each parse owns independent IDs and borrows
 spellings from the source. Use `roots` for source order since `decls` also
 contains mutual members.
 
+`format_ast(&ast)` prints the surviving roots with four-space indentation,
+omitting comments and empty parameter lists. It retains literal spellings,
+explicit groups, singleton tuple commas and empty argument lists. Reparse
+the output for fresh spans.
+
 ```rust
 use heather_syntax_v2::{parse_decl, Item, Expr};
 let src = "axiom id.[u](implicit T: Sort(u)): T -> T;";

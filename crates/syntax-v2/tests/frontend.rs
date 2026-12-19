@@ -20,38 +20,7 @@ fn optional_headers_and_motives() {
     assert!(!parse_file("fn f -> Nat { match x : }").errors.is_empty());
 }
 
-const MODULE: &str = r#"
-import std::base;
-pub inductive List.[u](implicit A: Sort(u)): Sort(u) {
-    nil: List(A),
-    cons(x: A, xs: List(A)): List(A);
-}
-fn length.[u](implicit A: Sort(u), xs: List(A)) -> Nat {
-    match xs {
-        List::nil => 0,
-        List::cons(_, rest) => 1 + length(rest),
-    }
-}
-mutual {
-    inductive Even() { zero succ(n: Odd) }
-    inductive Odd() { succ(n: Even) }
-}
-coinductive Stream(A: Sort(0)) { head: A, tail: Stream(A) }
-fn count(n: Nat) -> Stream(Nat) {
-    corec Stream n { head => |s: Nat| s, tail => |s: Nat| s + 1 }
-}
-axiom refl.[u](implicit T: Sort(u), x: T): x == x;
-theorem ex(inst i: C): length(List::nil) == 0 = by { exact(@refl.[0](Nat, 0)); };
-theorem captured(x: Nat): P(x) { if (x > 0) |h| { f(h) } else { ?zero } }
-fn demo(mut x: Nat) -> Nat {
-    const α: Nat = 2;
-    var y = x;
-    let s = "fn \"ignored\"";
-    while y < α { y = y + 1; }
-    for range(y) |i| { log(s, i); }
-    return (g(y)?, _).0;
-}
-"#;
+const MODULE: &str = include_str!("module.htr");
 
 #[test]
 fn independent_declarations() {
