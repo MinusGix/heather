@@ -5,7 +5,7 @@ labels: [eval,bitvec]
 area: infrastructure
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-19
 ---
 
 Found by [[regex-dfa-compiler]] (2026-12-12), getting a table's layout out
@@ -39,3 +39,7 @@ and convert outside.
   thunks, and force each element's argument once.
 - A regression probe in `crates/cli/tests/eval.rs` at a computed list of a
   few dozen words.
+
+## Log
+
+- 2026-12-19: Another case, from the x86 model ([[x86-model-copy-evidence]]): with `import x86;` and a dialect `base(m, fs)` restating upstream's `Encode.baseline`, `heather eval … 'decodeBytes(base(Mode::Long64, []), [Bits::ofNat(8, 0x90)])'` says "evaluation ran out of fuel" after a few seconds, while `match decodeBytes(…) { Some(_) => 1, None => 0 }` answers 1 and the kernel decides `decodeBytes(…48 01 C8…) = Some(addRaxRcx)` by `refl` in 1.8 s. So the value is cheap and printing it is not. Not established that the cause is the same `ofNat` re-forcing as above; the decoded value holds words (`Bits`) in its operands. Also: `Shown::whnf` (`crates/elab/src/shown.rs`) reports every reduction failure as "ran out of fuel"; here it was the reducer's `OutOfFuel`, but the message cannot say which step.

@@ -392,7 +392,13 @@ field read at bit 4095: a shift by k places is k shifts of one); the
 evaluator agrees with the Lean on all three. So the tables are held to the
 source only by the printer's rules and the kernel's check. Decoding
 strings of bytes on both sides, under a processor model built on both, is
-the comparison they need, and is next.
+the comparison they need, and is next. It is in reach: with upstream's
+`Encode.baseline` processor (long mode, no features) restated in Heather,
+the kernel decides by `refl` that `48 01 C8` decodes to `add rax, rcx`,
+upstream's own example, in about two seconds, nearly all of it
+elaboration. `heather eval` decodes as well, but runs out of its budget
+printing a decoded instruction, so such rows are to be stated as
+equalities, not printed.
 
 To regenerate (Lean 4.33.1, the toolchain upstream pins), in a checkout of
 upstream at the commit above:
