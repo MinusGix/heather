@@ -29,6 +29,30 @@ pub(super) struct MetaStore {
 }
 #[derive(Clone, Copy)]
 pub(super) struct Mark { terms: usize, levels: usize, trail_len: usize, queue: usize }
+// Bound diagnostics even for deeply nested kernel terms.
+fn brief(module: &Module, t: &E) -> String {
+    use std::fmt::{self, Write};
+    struct Limit(String);
+    impl Write for Limit {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            if self.0.len() + s.len() > 64 { return Err(fmt::Error) }
+            self.0.push_str(s);
+            Ok(())
+        }
+    }
+    match &**t {
+        Const(id,_) => if let Some((name,_)) = module.names.iter().find(|(_,g)| g.id==*id) {
+            return name.clone()
+        },
+        Unit(l) if *l==L::zero() => return "Unit".into(),
+        Sort(l) if *l==L::zero() => return "Sort".into(),
+        _ => {}
+    }
+    let mut out = Limit(String::new());
+    if write!(out,"{t:?}").is_err() { out.0.push('…') }
+    out.0
+}
+
 impl MetaStore {
     pub(super) fn mark(&self) -> Mark {
         Mark { terms: self.terms.len(), levels: self.levels.len(),
@@ -62,11 +86,16 @@ impl MetaStore {
             Key::Level(i) => &mut self.levels[i].watchers,
         }
     }
-    pub(super) fn finish(&self) -> Result<()> {
+    pub(super) fn finish(&self, module: &Module) -> Result<()> {
         for t in &self.terms {
             if t.slot.solution.is_none() {
                 let ty = self.walk(&t.ty, &mut Fuel::new(WORK))?;
-                return Err(err(format!("unsolved hole, expected {ty:?}")).at(t.slot.span))
+                let mut expected = &ty;
+                for _ in 0..t.arity {
+                    let Pi(_,body) = &**expected else { unreachable!() };
+                    expected = body;
+                }
+                return Err(err(format!("unsolved hole, expected {}",brief(module,expected))).at(t.slot.span))
             }
         }
         for l in &self.levels {
@@ -444,15 +473,18 @@ impl Elab<'_> {
         }
         // Later globals can depend on earlier ones only. Unfold one transparent
         // head at a time. Opaque proofs and axioms never participate.
-        let (x,y) = if constant(&a) >= constant(&b) { (&a,&b) } else { (&b,&a) };
-        if let Some(t) = self.delta(x)? { return self.unify(&t,y,span) }
-        if let Some(t) = self.delta(y)? { return self.unify(x,&t,span) }
+        let left_first = constant(&a) >= constant(&b);
+        for left in [left_first,!left_first] {
+            if left {
+                if let Some(t) = self.delta(&a)? { return self.unify(&t,&b,span) }
+            } else if let Some(t) = self.delta(&b)? { return self.unify(&a,&t,span) }
+        }
         // Ground iota, eta and proof irrelevance use the reference conversion
         // rules, closing over the local telescope (no pending declarations).
         let close = |t| self.zonk(&bind(&self.ctx.types,t,true));
         if self.module.env.def_eq(self.univs.len() as u16,&close(a.clone())?,&close(b.clone())?,WORK)? {
             Ok(())
-        } else { Err(err(format!("type mismatch: {a:?} vs {b:?}"))) }
+        } else { Err(err(format!("type mismatch: expected {}, found {}",brief(self.module,&b),brief(self.module,&a)))) }
     }
 }
 
@@ -505,7 +537,7 @@ mod tests {
         assert_eq!(el.metas.queue.len(), 1);
         el.unify(&x, &var(0), AT)?;
         el.drain()?;
-        el.metas.finish()?;
+        el.metas.finish(el.module)?;
         assert_eq!(el.zonk(&f.app(Zero.expr()))?, Zero.expr());
         Ok(())
     }
@@ -530,7 +562,7 @@ mod tests {
         el.unify(&m, &NatLit(4).expr(), AT)?;
         el.unify_level(&l, &L::constant(1), AT)?;
         el.drain()?;
-        el.metas.finish()
+        el.metas.finish(el.module)
     }
 
     #[test]

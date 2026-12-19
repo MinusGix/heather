@@ -143,6 +143,10 @@ impl<'s> Parser<'s> {
         Ok(self.node(start, Param { mode, name, ty }))
     }
 
+    fn params(&mut self) -> Parsed<Vec<Node<Param>>> {
+        if self.eat(LParen) { self.list(RParen, Self::param) } else { Ok(Vec::new()) }
+    }
+
     fn annotation(&mut self) -> Parsed<Option<ExprId>> {
         if self.eat(Colon) { Ok(Some(self.expr()?)) } else { Ok(None) }
     }
@@ -180,8 +184,7 @@ impl<'s> Parser<'s> {
                     if self.kind() == RBracket { return self.error("universe name"); }
                     self.list(RBracket, Self::name)?
                 } else { Vec::new() };
-                self.need(LParen, "(")?;
-                let params = self.list(RParen, Self::param)?;
+                let params = self.params()?;
                 self.item(head, Header { name, universes, params })?
             }
             _ => return self.error("declaration"),
@@ -219,9 +222,7 @@ impl<'s> Parser<'s> {
                 while !self.eat(RBrace) {
                     let start = self.start();
                     let name = self.name()?;
-                    let params = if self.eat(LParen) {
-                        self.list(RParen, Self::param)?
-                    } else { Vec::new() };
+                    let params = self.params()?;
                     let result = self.annotation()?;
                     ctors.push(self.node(start, Ctor { name, params, result }));
                     self.separator();
@@ -455,8 +456,9 @@ impl Parser<'_> {
             Match => {
                 self.bump();
                 let scrutinee = self.expr()?;
+                let motive = self.annotation()?;
                 self.need(LBrace, "{")?;
-                Expr::Match(scrutinee, self.list(RBrace, Self::arm)?)
+                Expr::Match(scrutinee, motive, self.list(RBrace, Self::arm)?)
             }
             Corec => {
                 self.bump();

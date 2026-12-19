@@ -13,7 +13,7 @@ let m = elaborate("
     fn get(implicit A: Sort, x: Option(A), d: A) -> A {
         match x { None => d, Some(v) => v }
     }
-    theorem example(): get(Some(7), 0) == 7 = Refl();
+    theorem example: get(Some(7), 0) == 7 = Refl();
 ").unwrap();
 assert!(m.lookup("example").is_some());
 ```
@@ -48,10 +48,18 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   without recursive global definitions. Variable indices and the target are
   abstracted from the expected type. Other members get constant motives.
   A direct recursive call can use a child and unchanged parameters.
+- Supply a motive after `:` to control abstraction, for example
+  `match v : |k: Nat, w: Vec(Nat,k)| Vec(Nat,k) { ... }`. Bind the
+  indices in order, then the scrutinee. For a mutual block give one motive
+  per member in declaration order, as in
+  `match e : (|x: Expr| Expr, |s: Stmt| Stmt) { ... }`.
+  The applied motive must agree with the expected result type.
 - `corec Stream n { head => |s: Nat| s, tail => |s: Nat| Succ(s) }` checks
   each step against K1's generated signature, with state inferred from
-  the seed. Observations use `.head` and `.tail`. Indexed state families
-  would need more syntax. This version supports unindexed corecursion.
+  the seed. Observations use `.head` and `.tail`. For indexed codata,
+  the expected type supplies the initial indices. Each step takes all
+  indices before the state, as in `|i: Nat, s: A| s`. Recursive observations
+  may change indices. The seed type stays constant across indices.
 - `inst fn`, `inst theorem` and `inst axiom` register a candidate by the
   head constant of its conclusion. Local instance binders take precedence,
   then newer candidates in that bucket. After matching the conclusion,

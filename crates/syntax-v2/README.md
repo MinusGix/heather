@@ -39,7 +39,7 @@ item      = "inst"? "fn" header "->" expr block
           | "mutual" "{" inductive+ "}"
 inductive = "inductive" header annotation? "{" (ctor sep?)* "}"
 ctor      = name params? annotation?
-header    = name ("." "[" some(name) "]")? params
+header    = name ("." "[" some(name) "]")? params?
 params    = "(" list(param) ")"
 param     = ("implicit" | "inst" | "mut")? name ":" expr
 annotation = ":" expr
@@ -49,7 +49,7 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "Sort" ("(" expr ")")? | "(" list(expr) ")"
           | "|" some(param) "|" expr
           | "if" expr capture? block "else" block
-          | "match" expr "{" list(arm) "}"
+          | "match" expr annotation? "{" list(arm) "}"
           | "corec" path expr "{" (name "=>" expr sep?)* "}"
           | block | "by" block
 capture   = "|" name "|"
@@ -82,6 +82,10 @@ postfix              left to right on an atom
 
 ## Elaboration boundary
 
+- A zero-parameter header may omit `()`. Both `fn f -> Nat` and
+  `fn f() -> Nat` produce an empty parameter list.
+- `match x : |y: Nat| y == y { ... }` stores the optional motive as an
+  expression ID between the scrutinee and arms.
 - `@f.[u](T, x)` applies universes to the explicit path, then calls it.
   Universe arguments and sort levels are ordinary expression IDs.
 - `by { exact(p); }` holds an ordinary block. Captures, patterns, assignments,

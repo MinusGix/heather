@@ -94,6 +94,8 @@ impl Elab<'_> {
                     }
                 }
                 Item::Coinductive(_,_,fs) => {
+                    // K1 checks observations under both parameters and indices.
+                    for t in &members[i].indices { self.ctx.push(None,t.clone()); }
                     let mut fields = vec![];
                     let mut seen = HashSet::new();
                     for f in fs {
@@ -184,13 +186,17 @@ impl Elab<'_> {
             return Err(err("wrong corec target"))
         }
         let f = &self.module.families[id];
-        if args.len()!=f.params { return Err(err("indexed corec needs an explicit state family")) }
+        let (params,indices) = args.split_at_checked(f.params).ok_or_else(||err("missing codata parameters"))?;
         let (init,state) = self.infer(init)?;
         let mut ls = us.clone();
         ls.push(self.sort_of(&state)?);
         let mut ty = self.signature(f.elim,&ls)?;
         let mut term = Const(f.elim,ls).expr();
-        for a in args.into_iter().chain([state]) { self.apply_known(&mut term,&mut ty,a)? }
+        for a in params { self.apply_known(&mut term,&mut ty,a.clone())? }
+        // Lift the inferred seed type to a constant family over the index telescope.
+        let (dom,_) = strip_pi(self.pi(&ty)?.0);
+        let state = bind(&dom,up(&state,dom.len())?,true);
+        self.apply_known(&mut term,&mut ty,state)?;
         if fields.len()!=f.fields.len() { return Err(err("wrong number of corec steps")) }
         for name in &f.fields {
             let step = fields.iter().find(|s| self.ast[s.kind.name.kind]==name)
@@ -198,11 +204,13 @@ impl Elab<'_> {
             let v = self.check(step.kind.value,&self.pi(&ty)?.0)?;
             self.apply_known(&mut term,&mut ty,v)?;
         }
+        for a in indices { self.apply_known(&mut term,&mut ty,a.clone())? }
         self.apply_known(&mut term,&mut ty,init)?;
         self.unify(&ty,expected,span)?;
         Ok(term)
     }
-    pub(super) fn match_term(&mut self, scrut: Idx, arms: &[Node<Arm>], expected: &E, span: Span) -> Result<E> {
+    pub(super) fn match_term(&mut self, scrut: Idx, annotation: Option<Idx>,
+                            arms: &[Node<Arm>], expected: &E, span: Span) -> Result<E> {
         let (x,ty) = self.infer(scrut)?;
         let ty = self.whnf(&ty)?;
         let mut cases = HashMap::new();
@@ -220,7 +228,10 @@ impl Elab<'_> {
         let take = |cases: &mut HashMap<_,_>, name: &str| cases.remove(name)
             .ok_or_else(||err(format!("missing arm {name}")));
         if matches!(&*ty,Nat) {
-            let m = motive(&[Nat.expr()],std::slice::from_ref(&x),expected)?;
+            let m = if let Some(i) = annotation {
+                let sort = Sort(self.sort_of(expected)?).expr();
+                self.check(i,&Pi(Nat.expr(),sort).expr())?
+            } else { motive(&[Nat.expr()],std::slice::from_ref(&x),expected)? };
             let (ps,z) = take(&mut cases,"Zero")?;
             if !ps.is_empty() { return Err(err("Zero takes no arguments")) }
             let base = self.check(z,&m.app(Zero.expr()))?;
@@ -244,10 +255,23 @@ impl Elab<'_> {
         let mut targets = args[family.params..].to_vec();
         targets.push(x.clone());
         let members = family.first..family.first+family.count as u32;
-        for j in members.clone() {
-            let (dom,_) = strip_pi(self.pi(&ty)?.0);
-            let m = if j==*id { motive(&dom,&targets,expected)? }
-                else { bind(&dom,up(expected,dom.len())?,true) };
+        let motives = match &annotation {
+            Some(i) => match &self.ast[*i].kind {
+                X::Tuple(ms) if ms.len()==family.count => ms.as_slice(),
+                _ if family.count==1 => std::slice::from_ref(i),
+                _ => return Err(err("expected one motive per mutual member").at(self.ast[*i].span)),
+            },
+            None => &[],
+        };
+        for (index,j) in members.clone().enumerate() {
+            let goal = self.pi(&ty)?.0;
+            let m = if let Some(&i) = motives.get(index) {
+                self.check(i,&goal)?
+            } else {
+                let (dom,_) = strip_pi(goal);
+                if j==*id { motive(&dom,&targets,expected)? }
+                else { bind(&dom,up(expected,dom.len())?,true) }
+            };
             self.apply_known(&mut term,&mut ty,m)?;
         }
         for j in members {
