@@ -43,9 +43,9 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 
 | Lane | Branch | Scope | Target LOC | Session ID | Status | Fresh Review |
 |---|---|---|---|---|---|---|
-| **A — `K1-ref`** | `k1/ref` | `crates/k1` (zero deps, zero accel, `LevelExpr`, `IndBlock`, `CoIndDecl`, wire format, negative controls) | ≤ 4–5k | `6b2678ea-3ad8-83e9-9a40-e4977c7190fa` | running (launched from `9a01f71eb`) | pending |
-| **B — `syntax-v2`** | `k1/syntax-v2` | `crates/syntax-v2` (LL(1) + Pratt parser, flat arena AST, interner, zero `\0` sentinels, error recovery) | ≤ 2.5k | `6b2678fe-7ed4-83e9-af28-a5ffae0da0f9` | running (launched from `9a01f71eb`) | pending |
-| **C — `elab-v2`** | `k1/elab-v2` | `crates/elab-v2` (decl-scoped metas, undo trail, lazy-δ unifier, head-indexed instances, thin slice benchmark) | ≤ 5–7k | — | waiting on A + B initial ASTs | pending |
+| **A — `K1-ref`** | `k1/ref` | `crates/k1` (zero deps, zero accel, `LevelExpr`, `IndBlock`, `CoIndDecl`, wire format, negative controls) | ≤ 4–5k | `6b2678ea-3ad8-83e9-9a40-e4977c7190fa` | **done** (`18063c18c`, 2,473 LOC total / 1,793 prod, 25/25 pass, clippy clean) | recommended next (kernel soundness) |
+| **B — `syntax-v2`** | `k1/syntax-v2` | `crates/syntax-v2` (LL(1) + Pratt parser, flat arena AST, interner, zero `\0` sentinels, error recovery) | ≤ 2.5k | `6b2678fe-7ed4-83e9-af28-a5ffae0da0f9` | **done** (`e37a2a243`, 1,077 Rust LOC / 841 prod, 12.36 MB/s, 11/11 pass, clippy clean) | spot-checked clean |
+| **C — `elab-v2`** | `k1/elab-v2` | `crates/elab-v2` (decl-scoped metas, undo trail, lazy-δ unifier, head-indexed instances, thin slice benchmark) | ≤ 5–7k | — | **unblocked** (A + B both pushed!) | pending |
 | **D — current repo wins** | `perf/elab-quick-wins` | Surgical speed/clarity fixes on today's Heather (`ring.rs::local_edge_law` reparsing, `host.rs` persistent worker, throwaway double-elabs in `known_guards.rs`/`checking.rs`) | tiny diff | — | optional parallel lane | pending |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
