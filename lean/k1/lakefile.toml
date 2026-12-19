@@ -1,0 +1,6 @@
+name = "k1"
+defaultTargets = ["K1"]
+
+[[lean_lib]]
+name = "K1"
+roots = ["K1.Level", "K1.Syntax"]
