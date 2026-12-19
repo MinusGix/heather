@@ -1,30 +1,17 @@
 {
   "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
-  "phase": "suite",
+  "phase": "publish",
   "master": true,
   "state": "running",
-  "suite": null,
-  "failed": null,
+  "suite": "== suite: 5108 passed, 0 failed, 6 ignored ==",
+  "failed": 0,
   "failed_targets": [],
   "reason": null,
   "last_green": {
-    "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
-    "date": "2026-12-08T08:53:25Z",
-    "suite": "== suite: 4400 passed, 0 failed, 5 ignored =="
+    "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
+    "date": "2026-12-19T12:51:54Z",
+    "suite": "== suite: 5108 passed, 0 failed, 6 ignored =="
   },
-  "last_failure": {
-    "commit": "a7aa46b70a82442dde9446338bcd784b53597e8f",
-    "phase": "bisect",
-    "master": true,
-    "state": "red",
-    "suite": "== suite: 5105 passed, 2 failed, 6 ignored ==",
-    "failed": 2,
-    "failed_targets": [
-      "crates/cli/tests/check.rs",
-      "crates/elab/tests/telescope_roles_compile.rs"
-    ],
-    "reason": null,
-    "date": "2026-12-19T12:19:59Z"
-  },
-  "date": "2026-12-19T12:40:56Z"
+  "last_failure": null,
+  "date": "2026-12-19T12:51:54Z"
 }
