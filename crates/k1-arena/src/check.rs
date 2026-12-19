@@ -1,0 +1,404 @@
+//! Layer-free K1. The checked prefix belongs to its arena and is never
+//! serialized by expression snapshots. Fuel counts checker steps, not bytes
+//! or the individual nodes visited by iterative arena rewrites.
+use super::*;
+use ExprId as E;
+use k1::{Error, Fuel, LevelExpr as L, Result};
+#[path = "reduce.rs"]
+mod reduce;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Decl {
+    Axiom(E),
+    Def(E, E),
+    Theorem(E, E),
+}
+pub(super) struct Entry {
+    params: u16,
+    ty: E,
+    body: Option<E>,
+}
+
+impl Arena {
+    fn checker(&mut self, params: u16, fuel: u64) -> Checker<'_> {
+        Checker {
+            db: self,
+            params,
+            f: Fuel::new(fuel),
+            ctx: vec![],
+            inferred: HashMap::new(),
+            converted: HashSet::new(),
+        }
+    }
+    /// Publish only after checking both type and body. Only Def unfolds.
+    pub fn add(&mut self, params: u16, decl: Decl, fuel: u64) -> Result<u32> {
+        let id = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
+        id.checked_add(1).ok_or(Error::Overflow)?;
+        let mut c = self.checker(params, fuel);
+        let ty = match decl {
+            Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
+        };
+        c.sort(ty)?;
+        let mut body = None;
+        if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
+            c.check(b, ty)?;
+            if matches!(decl, Decl::Def(..)) {
+                body = Some(b)
+            }
+        }
+        self.prefix.push(Entry { params, ty, body });
+        Ok(id)
+    }
+    /// Infer both terms before comparing at their common type.
+    pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
+        let mut c = self.checker(params, fuel);
+        let ty = c.infer(a)?;
+        c.check(b, ty)?;
+        c.equal(a, b, ty)
+    }
+}
+
+struct Checker<'a> {
+    db: &'a mut Arena,
+    params: u16,
+    f: Fuel,
+    ctx: Vec<E>,
+    // Only closed judgments are independent of the local telescope.
+    inferred: HashMap<E, E>,
+    converted: HashSet<(E, E)>,
+}
+impl Checker<'_> {
+    fn under<T>(&mut self, dom: E, k: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.ctx.push(dom);
+        let r = k(self);
+        self.ctx.pop();
+        r
+    }
+    fn head(&mut self, e: E) -> Result<E> {
+        let t = self.infer(e)?;
+        self.whnf(t)
+    }
+    fn expect(&self, e: E, tag: Tag) -> Result<[E; 4]> {
+        let n = self.db.view(e);
+        if n.tag != tag {
+            return Err(Error::Mismatch);
+        }
+        Ok(n.operands.map(E))
+    }
+    fn sort(&mut self, e: E) -> Result<L> {
+        let t = self.head(e)?;
+        let [E(l), ..] = self.expect(t, Sort)?;
+        Ok(self.db.export_level(l))
+    }
+    fn check(&mut self, e: E, t: E) -> Result<()> {
+        let got = self.infer(e)?;
+        if self.rigid(got, t)? {
+            Ok(())
+        } else {
+            Err(Error::Mismatch)
+        }
+    }
+    fn fresh_app(&mut self, m: E) -> Result<E> {
+        let f = self.lift(m, 1)?;
+        let x = self.db.var(0).unwrap();
+        Ok(self.db.make(App, &[f, x]))
+    }
+    fn family(&mut self, m: E, t: E) -> Result<()> {
+        let app = self.fresh_app(m)?;
+        self.under(t, |c| c.sort(app))?;
+        Ok(())
+    }
+    fn infer(&mut self, e: E) -> Result<E> {
+        self.f.tick()?;
+        if let Some(&ty) = self.inferred.get(&e) {
+            return Ok(ty);
+        }
+        self.f.enter()?;
+        let ty = self.infer_inner(e)?;
+        self.f.leave();
+        let n = self.db.view(e);
+        if n.loose_bvars == 0 && n.tag.arity() > 0 {
+            self.inferred.insert(e, ty);
+        }
+        Ok(ty)
+    }
+    fn infer_inner(&mut self, e: E) -> Result<E> {
+        let n = self.db.view(e);
+        let [a, b, c, d] = n.operands.map(E);
+        Ok(match n.tag {
+            Var => {
+                let i = a.0;
+                let t = *self
+                    .ctx
+                    .iter()
+                    .rev()
+                    .nth(i as usize)
+                    .ok_or(Error::Unbound(i))?;
+                self.lift(t, i + 1)?
+            }
+            Const => self.constant(n, false)?.ok_or(Error::Unknown(a.0))?,
+            Sort | Unit | Empty | SEmpty | Triv => {
+                let l = self.level(a.0)?;
+                match n.tag {
+                    Sort => self.universe(l.succ()?),
+                    Triv => self.db.push(Unit, n.operands, &[]),
+                    _ => self.universe(l),
+                }
+            }
+            Pi | Sigma => {
+                let l = self.sort(a)?;
+                let r = self.under(a, |k| k.sort(b))?;
+                self.universe(l.max(&r))
+            }
+            Lam => {
+                self.sort(a)?;
+                let t = self.under(a, |k| k.infer(b))?;
+                self.db.make(Pi, &[a, t])
+            }
+            App => {
+                let t = self.head(a)?;
+                let [dom, cod, ..] = self.expect(t, Pi)?;
+                self.check(b, dom)?;
+                self.sub(cod, b)?
+            }
+            Pair => {
+                self.sort(a)?;
+                let t = self.whnf(a)?;
+                let [dom, cod, ..] = self.expect(t, Sigma)?;
+                self.check(b, dom)?;
+                let u = self.sub(cod, b)?;
+                self.check(c, u)?;
+                a
+            }
+            Fst | Snd => {
+                let t = self.head(a)?;
+                let [dom, cod, ..] = self.expect(t, Sigma)?;
+                if n.tag == Fst {
+                    dom
+                } else {
+                    let x = self.db.make(Fst, &[a]);
+                    self.sub(cod, x)?
+                }
+            }
+            ElimEmpty | ElimSEmpty => {
+                let t = self.head(b)?;
+                self.expect(t, if n.tag == ElimEmpty { Empty } else { SEmpty })?;
+                self.family(a, t)?;
+                self.db.make(App, &[a, b])
+            }
+            Id | SEq => {
+                let l = self.sort(a)?;
+                self.check(b, a)?;
+                self.check(c, a)?;
+                self.universe(l)
+            }
+            Refl | SRefl => {
+                self.sort(a)?;
+                self.check(b, a)?;
+                self.db
+                    .make(if n.tag == Refl { Id } else { SEq }, &[a, b, b])
+            }
+            J => {
+                let ty = self.head(c)?;
+                let [t, x, y, _] = self.expect(ty, Id)?;
+                // Both endpoint and path must vary, even for a loop.
+                self.under(t, |k| {
+                    let u = k.lift(t, 1)?;
+                    let z = k.lift(x, 1)?;
+                    let v = k.db.var(0).unwrap();
+                    let path = k.db.make(Id, &[u, z, v]);
+                    let m = k.fresh_app(a)?;
+                    k.family(m, path)
+                })?;
+                let r = self.db.make(Refl, &[t, x]);
+                let base = self.apps(a, x, r);
+                self.check(b, base)?;
+                self.apps(a, y, c)
+            }
+            Squash => {
+                let l = self.sort(a)?;
+                self.universe(l)
+            }
+            MkSquash => {
+                self.sort(a)?;
+                self.check(b, a)?;
+                self.db.make(Squash, &[a])
+            }
+            ElimSquash => {
+                let ty = self.head(c)?;
+                let [t, ..] = self.expect(ty, Squash)?;
+                self.family(a, ty)?;
+                let u = self.lift(t, 1)?;
+                let x = self.db.var(0).unwrap();
+                let packed = self.db.make(MkSquash, &[u, x]);
+                let m = self.lift(a, 1)?;
+                let cod = self.squashed_app(m, packed);
+                let branch = self.db.make(Pi, &[t, cod]);
+                self.check(b, branch)?;
+                self.squashed_app(a, c)
+            }
+            UnsquashEmpty => {
+                let ty = self.head(a)?;
+                let [t, ..] = self.expect(ty, Squash)?;
+                let u = self.whnf(t)?;
+                self.expect(u, Empty)?;
+                u
+            }
+            Nat => self.nat_types().1,
+            Zero | NatLit => self.nat_types().0,
+            Succ => {
+                let t = self.nat_types().0;
+                self.check(a, t)?;
+                t
+            }
+            ElimNat => {
+                let t = self.nat_types().0;
+                self.family(a, t)?;
+                let zero = self.db.make(Zero, &[]);
+                let base = self.db.make(App, &[a, zero]);
+                self.check(b, base)?;
+                let ih = self.fresh_app(a)?;
+                let m = self.lift(a, 2)?;
+                let v = self.db.var(1).unwrap();
+                let next = self.db.make(Succ, &[v]);
+                let cod = self.db.make(App, &[m, next]);
+                let step = self.db.make(Pi, &[ih, cod]);
+                let ty = self.db.make(Pi, &[t, step]);
+                self.check(c, ty)?;
+                self.check(d, t)?;
+                self.db.make(App, &[a, d])
+            }
+        })
+    }
+    fn apps(&mut self, f: E, x: E, y: E) -> E {
+        let fx = self.db.make(App, &[f, x]);
+        self.db.make(App, &[fx, y])
+    }
+    fn squashed_app(&mut self, f: E, x: E) -> E {
+        let fx = self.db.make(App, &[f, x]);
+        self.db.make(Squash, &[fx])
+    }
+    fn equal(&mut self, x: E, y: E, ty: E) -> Result<bool> {
+        self.f.enter()?;
+        self.f.tick()?;
+        let r = if x == y {
+            true
+        } else {
+            let t = self.whnf(ty)?;
+            let n = self.db.view(t);
+            let [dom, cod, ..] = n.operands.map(E);
+            match n.tag {
+                Unit | Empty | SEq | SEmpty | Squash => true,
+                Pi => {
+                    let l = self.fresh_app(x)?;
+                    let r = self.fresh_app(y)?;
+                    self.under(dom, |k| k.equal(l, r, cod))?
+                }
+                Sigma => {
+                    let a = self.db.make(Fst, &[x]);
+                    let b = self.db.make(Fst, &[y]);
+                    if !self.equal(a, b, dom)? {
+                        false
+                    } else {
+                        let t = self.sub(cod, a)?;
+                        let l = self.db.make(Snd, &[x]);
+                        let r = self.db.make(Snd, &[y]);
+                        self.equal(l, r, t)?
+                    }
+                }
+                _ => self.rigid_inner(x, y)?,
+            }
+        };
+        self.f.leave();
+        Ok(r)
+    }
+    fn term(&mut self, x: E, y: E) -> Result<bool> {
+        let t = self.infer(x)?;
+        self.equal(x, y, t)
+    }
+    fn same_family(&mut self, x: E, y: E) -> Result<bool> {
+        let t = self.infer(x)?;
+        let u = self.infer(y)?;
+        Ok(self.rigid(t, u)? && self.equal(x, y, t)?)
+    }
+    fn rigid(&mut self, x: E, y: E) -> Result<bool> {
+        self.f.enter()?;
+        let r = self.rigid_inner(x, y)?;
+        self.f.leave();
+        Ok(r)
+    }
+    fn rigid_inner(&mut self, x: E, y: E) -> Result<bool> {
+        self.f.tick()?;
+        if x == y || self.converted.contains(&(x, y)) {
+            return Ok(true);
+        }
+        let l = self.whnf(x)?;
+        let r = self.whnf(y)?;
+        let (p, q) = (self.db.view(l), self.db.view(r));
+        let [a, b, c, d] = p.operands.map(E);
+        let [u, v, w, z] = q.operands.map(E);
+        let ok = match (p.tag, q.tag) {
+            (Const, Const) => a == u && self.db.arguments(p) == self.db.arguments(q),
+            (Pi, Pi) | (Sigma, Sigma) => self.rigid(a, u)? && self.under(a, |k| k.rigid(b, v))?,
+            // Establish a common neutral head before using argument irrelevance.
+            (App, App) => {
+                let (mut f, mut g) = (l, r);
+                let mut args = vec![];
+                while let (Ok([h, i, ..]), Ok([j, k, ..])) =
+                    (self.expect(f, App), self.expect(g, App))
+                {
+                    args.push((i, k));
+                    (f, g) = (h, j);
+                }
+                if !self.rigid(f, g)? {
+                    return Ok(false);
+                }
+                for (i, j) in args.into_iter().rev() {
+                    if !self.term(i, j)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Fst, Fst) | (Snd, Snd) | (Succ, Succ) | (Squash, Squash) => self.rigid(a, u)?,
+            (Id, Id) | (SEq, SEq) => {
+                self.rigid(a, u)? && self.equal(b, v, a)? && self.equal(c, w, a)?
+            }
+            (Refl, Refl) => self.rigid(a, u)? && self.equal(b, v, a)?,
+            (ElimEmpty, ElimEmpty) | (ElimSEmpty, ElimSEmpty) => {
+                self.same_family(a, u)? && self.term(b, v)?
+            }
+            (UnsquashEmpty, UnsquashEmpty) => true,
+            (J, J) => self.same_family(a, u)? && self.term(c, w)? && self.term(b, v)?,
+            (Zero, NatLit) => wide(u.0, v.0) == 0,
+            (NatLit, Zero) => wide(a.0, b.0) == 0,
+            (Succ, NatLit) | (NatLit, Succ) => {
+                let (s, n) = if p.tag == Succ {
+                    (a, wide(u.0, v.0))
+                } else {
+                    (u, wide(a.0, b.0))
+                };
+                if n == 0 {
+                    return Ok(false);
+                }
+                let pred = self.db.literal(n - 1);
+                self.rigid(s, pred)?
+            }
+            (ElimNat, ElimNat) => {
+                self.same_family(a, u)?
+                    && self.term(b, v)?
+                    && self.term(c, w)?
+                    && self.rigid(d, z)?
+            }
+            _ => p.tag.arity() == 0 && p == q,
+        };
+        if ok
+            && self.db.view(x).loose_bvars == 0
+            && self.db.view(y).loose_bvars == 0
+            && p.tag.arity() > 0
+        {
+            self.converted.insert((x, y));
+        }
+        Ok(ok)
+    }
+}
