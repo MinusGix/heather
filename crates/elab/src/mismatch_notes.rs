@@ -416,11 +416,8 @@ impl MismatchNotes<'_> {
                             let (a, b) = differing_middle(&got, &want)
                                 .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())?;
                             let has_ellipsis = a.trim() == "…" || b.trim() == "…";
-                            let msg = format!(
-                                "Deciding whether this, of type `{got}`, has the type `{want}` expected here, \
-                                 which differs at `{a}` against `{b}`: the claim is likely false"
-                            );
-                            Some((msg, has_ellipsis))
+                            let asked = format!("Deciding whether this, of type `{got}`, has the type `{want}` expected here");
+                            Some((fuel_message(&asked, &got, a, b), has_ellipsis))
                         });
                     match spelled {
                         Some((msg, false)) => {
@@ -473,11 +470,8 @@ impl MismatchNotes<'_> {
                             let (a, b) = differing_middle(&lhs_s, &rhs_s)
                                 .filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty())?;
                             let has_ellipsis = a.trim() == "…" || b.trim() == "…";
-                            let msg = format!(
-                                "Deciding whether `{lhs_s}` equals `{rhs_s}`, \
-                                 which differs at `{a}` against `{b}`: the claim is likely false"
-                            );
-                            Some((msg, has_ellipsis))
+                            let asked = format!("Deciding whether `{lhs_s}` equals `{rhs_s}`");
+                            Some((fuel_message(&asked, &lhs_s, a, b), has_ellipsis))
                         });
                     match spelled {
                         Some((msg, false)) => {
@@ -699,6 +693,29 @@ impl MismatchNotes<'_> {
 /// suffix, widened to whole words, so `ofNat(99)` against `ofNat(100)` is
 /// `99` against `100` and not `9` against `10`. `None` when they are the
 /// same.
+/// The verdict clause of an out-of-fuel note whose sides share a head and
+/// differ inside it (`digest([…, 99])` against `digest([…, 100])`). Equal
+/// such sides are usually decided at once, so these are likely different.
+pub(crate) const FUEL_LIKELY_FALSE: &str = ": the claim is likely false";
+
+/// The verdict clause of an out-of-fuel note whose sides differ from their
+/// first word (`crossesLine(4095, 0)` against `False`). One side is a
+/// computation the fuel did not finish, which says nothing about the claim
+/// (issues/fuel-note-calls-true-claim-likely-false.md).
+pub(crate) const FUEL_NO_VERDICT: &str = " ran out of fuel before the two sides met, which is no verdict on the claim";
+
+/// An out-of-fuel note: what was `asked`, then where the sides differ and
+/// that the claim is likely false, or only that the fuel ran out. `a` must be
+/// a slice of `left`, as [`differing_middle`] returns it.
+fn fuel_message(asked: &str, left: &str, a: &str, b: &str) -> String {
+    let shared_head = (a.as_ptr() as usize) > (left.as_ptr() as usize);
+    if shared_head {
+        format!("{asked}, which differs at `{a}` against `{b}`{FUEL_LIKELY_FALSE}")
+    } else {
+        format!("{asked}{FUEL_NO_VERDICT}")
+    }
+}
+
 fn differing_middle<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
     if a == b {
         return None;
@@ -726,6 +743,28 @@ mod differing_middle_tests {
         assert_eq!(differing_middle("g(abc, x)", "g(abd, x)"), Some(("abc", "abd")));
         assert_eq!(differing_middle("same", "same"), None);
         assert_eq!(differing_middle("ab", "abab"), Some(("ab", "abab")));
+    }
+
+    #[test]
+    fn only_a_difference_under_a_shared_head_is_called_likely_false() {
+        let note = |left: &str, right: &str| {
+            let (a, b) = differing_middle(left, right).unwrap();
+            super::fuel_message("Asked", left, a, b)
+        };
+        assert_eq!(
+            note("digest([97, 99])", "digest([97, 100])"),
+            "Asked, which differs at `99` against `100`: the claim is likely false"
+        );
+        assert_eq!(
+            note("crossesLine(4095, 0)", "False"),
+            "Asked ran out of fuel before the two sides met, which is no verdict on the claim"
+        );
+        // A suffix in common is no shared head: the left is still a call
+        // the fuel did not finish.
+        assert_eq!(
+            note("rounds(6, ofNat(8, 2))", "ofNat(8, 179)"),
+            "Asked ran out of fuel before the two sides met, which is no verdict on the claim"
+        );
     }
 }
 

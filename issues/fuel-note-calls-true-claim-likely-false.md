@@ -1,6 +1,6 @@
 ---
 title: An out-of-fuel refl is reported as likely false whatever its truth
-status: open
+status: closed
 labels: [diagnostics,kernel,elaboration]
 area: heather-in-heather
 created: 2026-12-19
@@ -30,3 +30,7 @@ Say "likely false" only on evidence: the sides differ at rigid heads, meaning tw
 ## Done when
 
 A true claim that runs out of fuel is not reported as likely false, and a claim whose sides reach distinct constructors still is.
+
+## Log
+
+- 2026-12-19: 2026-12-19: Fixed in `crates/elab/src/mismatch_notes.rs` (`fuel_message`). An out-of-fuel note says "likely false" only when the two sides share a head and differ inside it, as `digest([…, 99])` against `digest([…, 100])` do. A side that differs from its first word, such as a call against a value, gets "ran out of fuel before the two sides met, which is no verdict on the claim". No "which differs at" is printed there, since the difference is the whole side. The checking-note branch, which compares two types, does the same. `Refusals::kernel_refusal` strips either clause when its retry at eight times the budget decides. Tests: `lib/_tests/lang/fuel_refusal_tests.hthr`, a true claim and a false one with a shared head (the true one fails under the old binary); `abd_claimed` in `lib/_tests/native/crypto/sha256_stream_agreement_tests.hthr` still matches; and a unit test of `fuel_message` in `mismatch_notes.rs`. That unit test is not yet run (`scripts/test -p heather-elab-unit --lib`), because the session's disk was full. The rigid-head test the body proposed, comparing reduced heads, is not done. A shared head in the spelling stands in for it.

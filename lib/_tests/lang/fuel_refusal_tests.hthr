@@ -1,0 +1,21 @@
+// What a refusal says of a `refl` the kernel runs out of fuel on. Out of
+// fuel is no verdict, so a claim one side of which is a computation the
+// fuel did not finish is called neither true nor false; a claim whose sides
+// share a head and differ inside it is called likely false
+// (issues/fuel-note-calls-true-claim-likely-false.md). Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md
+// §4.5).
+import nat;
+
+fn twice(n: Nat) → Nat { n + n }
+
+// True, and out of fuel because `%` on a literal runs a successor at a
+// time (issues/nat-divmod-literal-unary.md); the x86 copy's vectors met it
+// as `Sem.crossesLine(4095, 0) = False`. Once that issue is fixed this
+// theorem checks, and the case needs another claim the fuel cannot finish.
+// expect-error: Deciding whether `4294967297 % 4294967296` equals `1` ran out of fuel before the two sides met, which is no verdict on the claim
+theorem true_but_out_of_fuel(): 4294967297 % 4294967296 = 1 { refl }
+
+// False, the two sides one argument apart under one call.
+// expect-error: which differs at `4294967297` against `4294967298`: the claim is likely false
+theorem false_under_shared_head(): twice(4294967297 % 4294967296) = twice(4294967298 % 4294967296) { refl }

@@ -75,8 +75,10 @@ impl Refusals<'_> {
         // dictionary was filled) is refused for the levels before any
         // conversion is asked, and the note recorded at the argument says why
         // (issues/applied-field-source-spelling-level-mismatch.md).
-        // Out of fuel is no verdict on the claim, but where the claim is
-        // likely false is still worth saying, at the site.
+        // Out of fuel is no verdict on the claim, but the site is worth
+        // naming, and so is a claim whose sides share a head and differ
+        // inside it, which is likely false
+        // (issues/fuel-note-calls-true-claim-likely-false.md).
         if matches!(e, TypeError::OutOfFuel)
             && let Some((note, at)) = MismatchNotes(self).fuel_note(span)
         {
@@ -215,7 +217,11 @@ impl Refusals<'_> {
                 span,
                 err,
                 note: Some(match note {
-                    Some(note) => format!("{}; {said}", note.replace(": the claim is likely false", "")),
+                    Some(note) => format!(
+                        "{}; {said}",
+                        note.replace(crate::mismatch_notes::FUEL_LIKELY_FALSE, "")
+                            .replace(crate::mismatch_notes::FUEL_NO_VERDICT, "")
+                    ),
                     None => said,
                 }),
                 site,
