@@ -65,7 +65,7 @@ impl<'a> Elab<'a> {
                 let t = expected.ok_or_else(||err("pair needs a Sigma annotation"))?;
                 let Sigma(a,b) = &*self.whnf(t)? else { return Err(err("expected Sigma")) };
                 let x = self.check(xs[0],a)?;
-                let y = self.check(xs[1],&sub(b,&x)?)?;
+                let y = self.check(xs[1],&self.sub(b,&x)?)?;
                 return checked(Pair(t.clone(),x,y).expr())
             }
             X::Tuple(xs) if xs.is_empty() => {
@@ -101,7 +101,7 @@ impl<'a> Elab<'a> {
             X::Binary(Binary::Arrow,a,b) => {
                 let (a,l) = self.ty(*a)?;
                 let (b,r) = self.ty(*b)?;
-                (Pi(a,up(&b,1)?).expr(),Sort(l.max(&r)).expr())
+                (Pi(a,self.up(&b,1)?).expr(),Sort(l.max(&r)).expr())
             }
             X::Binary(Binary::Eq,a,b) => {
                 let (x,t) = self.infer(*a)?;
@@ -132,7 +132,7 @@ impl<'a> Elab<'a> {
             self.ctx.push(Some(name.kind),t.clone());
             bindings.push((t,v));
         }
-        let want = expected.map(|x|up(x,bindings.len())).transpose()?;
+        let want = expected.map(|x|self.up(x,bindings.len())).transpose()?;
         let (mut t,mut u) = if let Some(b) = body { self.elaborate(b,want.as_ref())? }
         else {
             let a = Unit(L::zero()).expr();
@@ -141,7 +141,7 @@ impl<'a> Elab<'a> {
         };
         for (a,v) in bindings.into_iter().rev() {
             t = Lam(a,t).expr().app(v.clone());
-            u = sub(&u,&v)?;
+            u = self.sub(&u,&v)?;
         }
         Ok((t,u))
     }
@@ -160,7 +160,7 @@ impl<'a> Elab<'a> {
             let name = self.ast[sym];
             if p.len() == 1 && let Some(i) = self.ctx.local(sym) {
                 if ls.is_some() { return Err(err("local cannot take universes")) }
-                self.ctx.get(i)?
+                self.local(i)?
             } else if let Some(g) = self.module.names.get(name)
                 .or_else(||self.pending.names.get(&sym)) {
                 let id = g.id;
@@ -208,14 +208,14 @@ impl<'a> Elab<'a> {
                 m
             };
             term = term.app(x.clone());
-            ty = sub(&b,&x)?;
+            ty = self.sub(&b,&x)?;
         }
         if !named.is_empty() { return Err(err("unknown or unreachable named argument")) }
         for i in pos {
             let (a,b) = self.pi(&ty)?;
             let x = self.check(i,&a)?;
             term = term.app(x.clone());
-            ty = sub(&b,&x)?;
+            ty = self.sub(&b,&x)?;
         }
         if !obligations.is_empty() {
             if let Some(t) = expected { self.unify(&ty,t,span)? }
@@ -243,7 +243,18 @@ impl<'a> Elab<'a> {
                 arg.kind.name.is_none() && path.len() == 1
                     && self.ctx.local(path[0].kind) == Some(wanted)
             });
-            if matches && used_child && actual.next().is_none() { return self.ctx.get(ih) }
+            if matches && used_child && actual.next().is_none() {
+                // Check every argument, including omitted implicits, in the
+                // telescope instantiated with the child in place of the parent.
+                let mut values = Vec::new();
+                for (i,p) in params.iter().enumerate() {
+                    let (v,ty) = self.local(if i == scrut { child } else { i })?;
+                    let want = self.work.borrow_mut().replace(&self.ctx.types[i],&values,0,0)?;
+                    self.unify(&ty,&want,p.span)?;
+                    values.push(v);
+                }
+                return self.local(ih)
+            }
         }
         Err(err("recursive call must use a direct child and unchanged parameters"))
     }
@@ -302,7 +313,7 @@ impl<'a> Elab<'a> {
             ("J",[m,b,p]) => {
                 let (p,pt) = self.infer(*p)?;
                 let Id(t,x,_) = &*self.whnf(&pt)? else { return Err(err("expected Id proof")) };
-                let path = Id(up(t,1)?,up(x,1)?,var(0)).expr();
+                let path = Id(self.up(t,1)?,self.up(x,1)?,var(0)).expr();
                 let sort = Sort(self.fresh_level(span)?).expr();
                 let family = Pi(t.clone(),Pi(path,sort).expr()).expr();
                 let m = self.check(*m,&family)?;
@@ -323,7 +334,7 @@ impl<'a> Elab<'a> {
                 let Squash(a) = &*self.whnf(&t)? else { return Err(err("expected Squash")) };
                 let ty = Pi(t,Sort(self.fresh_level(span)?).expr()).expr();
                 let m = self.check(*m,&ty)?;
-                let out = Squash(up(&m,1)?.app(MkSquash(up(a,1)?,var(0)).expr())).expr();
+                let out = Squash(self.up(&m,1)?.app(MkSquash(self.up(a,1)?,var(0)).expr())).expr();
                 ElimSquash(m,self.check(*b,&Pi(a.clone(),out).expr())?,p)
             }
             ("UnsquashEmpty",[p]) => {
