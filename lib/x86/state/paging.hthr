@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Paging.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+
+//! The registers that address translation reads. SDM 3A 5.1, APM 2 5.1.
+
+import bitvec;
+import bool;
+import option;
+export import x86::state::control;
+export import x86::state::guest_space;
+import x86::base::bits;
+
+record Paging {
+    cr0: Cr0,
+    cr3: Cr3,
+    cr4: Cr4,
+    efer: Efer,
+    pat: Bits(64),
+    pkru: Bits(32),
+    pkrs: Bits(32),
+    inGuest: Bool,
+    guest: GuestSpace,
+}
+
+/// Paging of 32-bit addresses through 8-byte entries.
+fn Paging::usesPae(self r: Paging) → Bool { r.cr0.pg && r.cr4.pae && !r.efer.lma }
+
+/// The current address space.
+fn Paging::pcid(self r: Paging) → Bits(12) { if r.cr4.pcide { r.cr3.low } else { Bits::ofNat(12, 0) } }
+
+/// The index of the memory type of the root page table.
+fn Paging::rootType(self r: Paging) → Nat { if r.cr4.pcide || r.usesPae() { 0 } else { r.cr3.cacheBits().toNat() } }
+
+fn Paging::space(self r: Paging) → Option<GuestSpace> { if r.inGuest { Some(r.guest) } else { None } }
+
+fn Paging::nested(self r: Paging) → Option<NestedPaging> { r.space().and_then(λ v => v.nested) }
+
+fn Paging::usesNpt(self r: Paging) → Bool {
+    {
+        let v = r.nested();
+        match v {
+            Some(w) => match w {
+                Npt(_, _) => True,
+                _ => False,
+            },
+            _ => False,
+        }
+    }
+}

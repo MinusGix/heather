@@ -1,0 +1,286 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Interrupt.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+// workaround: [[match-on-several-values]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! An interrupt transfers control to a handler chosen by its vector. Exceptions are raised by the
+//! running instruction; the others come from INT n, INT3, INTO, a system call under FRED, or outside.
+//! SDM 3A 7.15, APM 2 8.2.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import option;
+import pair;
+export import x86::state::regs;
+export import x86::state::translation;
+import x86::base::bits;
+import x86::base::prelude;
+
+inductive ErrorIndex { ErrorIndex_None, ErrorIndex_Segment(s: Selector), ErrorIndex_Gate(vector: Bits(8)) }
+
+/// What a protection fault reports. SDM 3A 7.13, APM 2 8.4.1.
+record ErrorCode {
+    index: ErrorIndex,
+    /// Raised while delivering anything but a `software` interrupt.
+    external: Bool,
+}
+
+def ErrorCode::zero: ErrorCode = ErrorCode(ErrorIndex_None, False);
+
+fn ErrorCode::toBits(self c: ErrorCode) → Bits(64) {
+    Bits::ofBool(64, c.external) | {
+        let v = c.index;
+        match v {
+            ErrorIndex_None => Bits::ofNat(64, 0),
+            ErrorIndex_Segment(s) => (s with { rpl = Bits::ofNat(2, 0) }).toBits().zext(64),
+            ErrorIndex_Gate(vector) => (vector ++ Bits::ofNat(3, 2)).zext(64),
+        }
+    }
+}
+
+/// What a control-protection fault reports.
+inductive ControlFault { NearReturn, FarReturn, Endbranch, Rstorssp, Setssbsy }
+
+fn ControlFault::toBits(self controlFault: ControlFault) → Bits(64) {
+    match controlFault {
+        NearReturn => Bits::ofNat(64, 1),
+        FarReturn => Bits::ofNat(64, 2),
+        Endbranch => Bits::ofNat(64, 3),
+        Rstorssp => Bits::ofNat(64, 4),
+        Setssbsy => Bits::ofNat(64, 5),
+    }
+}
+
+/// `memory` is a data or port breakpoint, or a bus lock.
+inductive DebugCause {
+    DebugCause_SingleStep,
+    DebugCause_Memory,
+    DebugCause_RegisterAccess,
+    DebugCause_TaskSwitch,
+    DebugCause_Int1,
+    DebugCause_Code(hits: Bits(4)),
+}
+
+fn DebugCause::isTrap(self debugCause: DebugCause) → Bool {
+    match debugCause {
+        DebugCause_SingleStep => True,
+        DebugCause_Memory => True,
+        DebugCause_TaskSwitch => True,
+        _ => False,
+    }
+}
+
+fn DebugCause::record(dr6: Dr6, others: Bits(4), self debugCause: DebugCause) → Dr6 {
+    match debugCause {
+        DebugCause_SingleStep => dr6 with { hits = others, bs = True },
+        DebugCause_RegisterAccess => dr6 with { hits = others, bd = True },
+        DebugCause_TaskSwitch => dr6 with { hits = others, bt = True },
+        DebugCause_Code(hits) => dr6 with { hits = others | hits },
+        DebugCause_Memory => dr6 with { hits = others },
+        DebugCause_Int1 => dr6 with { hits = others },
+    }
+}
+
+inductive Exception {
+    Exception_DivideError,
+    Exception_Debug(cause: DebugCause),
+    Exception_BoundRange,
+    Exception_InvalidOpcode,
+    Exception_DeviceNotAvailable,
+    /// The kernel has disabled these register components; delivered as #NM.
+    Exception_Xfd(components: Bits(64)),
+    Exception_DoubleFault,
+    Exception_InvalidTss(code: ErrorCode),
+    Exception_SegmentNotPresent(code: ErrorCode),
+    Exception_StackFault(code: ErrorCode),
+    Exception_GeneralProtection(code: ErrorCode),
+    Exception_PageFault(address: Bits(64), access: Access, cause: PageFaultCause),
+    Exception_X87Error,
+    Exception_AlignmentCheck(external: Bool),
+    Exception_SimdError,
+    /// A refusal by the host's page tables that the guest handles. SDM 3C 28.5.8.
+    Exception_Virtualization,
+    Exception_ControlProtection(cause: ControlFault),
+}
+
+fn Exception::vector(self exception: Exception) → Bits(8) {
+    match exception {
+        Exception_DivideError => Bits::ofNat(8, 0),
+        Exception_Debug(_) => Bits::ofNat(8, 1),
+        Exception_BoundRange => Bits::ofNat(8, 5),
+        Exception_InvalidOpcode => Bits::ofNat(8, 6),
+        Exception_DeviceNotAvailable => Bits::ofNat(8, 7),
+        Exception_Xfd(_) => Bits::ofNat(8, 7),
+        Exception_DoubleFault => Bits::ofNat(8, 8),
+        Exception_InvalidTss(_) => Bits::ofNat(8, 10),
+        Exception_SegmentNotPresent(_) => Bits::ofNat(8, 11),
+        Exception_StackFault(_) => Bits::ofNat(8, 12),
+        Exception_GeneralProtection(_) => Bits::ofNat(8, 13),
+        Exception_PageFault(_, _, _) => Bits::ofNat(8, 14),
+        Exception_X87Error => Bits::ofNat(8, 16),
+        Exception_AlignmentCheck(_) => Bits::ofNat(8, 17),
+        Exception_SimdError => Bits::ofNat(8, 19),
+        Exception_Virtualization => Bits::ofNat(8, 20),
+        Exception_ControlProtection(_) => Bits::ofNat(8, 21),
+    }
+}
+
+fn Exception::withExternal(external: Bool, self e: Exception) → Exception {
+    match e {
+        Exception_InvalidTss(c) => Exception_InvalidTss(c with { external = external }),
+        Exception_SegmentNotPresent(c) => Exception_SegmentNotPresent(c with { external = external }),
+        Exception_StackFault(c) => Exception_StackFault(c with { external = external }),
+        Exception_GeneralProtection(c) => Exception_GeneralProtection(c with { external = external }),
+        Exception_AlignmentCheck(_) => Exception_AlignmentCheck(external),
+        _ => e,
+    }
+}
+
+/// An invalid-task or protection fault, as a protection fault that has no index.
+fn Exception::withoutIndex(self e: Exception) → Exception {
+    match e {
+        Exception_InvalidTss(c) => Exception_GeneralProtection(c with { index = ErrorIndex_None }),
+        Exception_GeneralProtection(c) => Exception_GeneralProtection(c with { index = ErrorIndex_None }),
+        _ => e,
+    }
+}
+
+/// The fault for a segment that a task-state segment names.
+fn Exception::inTask(self e: Exception) → Exception {
+    match e {
+        Exception_GeneralProtection(c) => Exception_InvalidTss(c),
+        _ => e,
+    }
+}
+
+fn Exception::protectionIndex(self exception: Exception) → Option<ErrorIndex> {
+    match exception {
+        Exception_GeneralProtection(c) => Some(c.index),
+        _ => None,
+    }
+}
+
+fn Exception::isNestedPageFault(self exception: Exception) → Bool {
+    match exception {
+        Exception_PageFault(_, _, v) => match v {
+            PageFaultCause_Nested(_) => True,
+            _ => False,
+        },
+        _ => False,
+    }
+}
+
+/// Two faults leave their cause in a register.
+fn Exception::report(r: Regs, self exception: Exception) → Regs {
+    match exception {
+        Exception_PageFault(address, _, _) => r with { cr2 = address },
+        Exception_Xfd(components) => r with { xfdErr = components },
+        _ => r,
+    }
+}
+
+/// SDM 3A Table 7-4, APM 2 Table 8-2.
+fn ExceptionClass::ofVector(vector: Nat) → ExceptionClass {
+    if [0, 10, 11, 12, 13, 21, 29, 30].contains(vector) {
+        Contributory
+    } else if [14, 20].contains(vector) {
+        PageFault
+    } else if vector == 8 {
+        DoubleFault
+    } else {
+        Benign
+    }
+}
+
+fn Exception::exceptionClass(self e: Exception) → ExceptionClass { ExceptionClass::ofVector(e.vector().toNat()) }
+
+/// What to deliver when `e` is raised during a delivery of the given class; `none` shuts the
+/// processor down. SDM 3A 7.15 (vector 8), APM 2 8.2.9.
+fn Exception::escalate(self e: Exception, during: ExceptionClass) → Option<Exception> {
+    {
+        let v = e.exceptionClass();
+        match Pair(during, v) {
+            Pair(Benign, _) => Some(e),
+            Pair(_, Benign) => Some(e),
+            Pair(Contributory, PageFault) => Some(e),
+            Pair(DoubleFault, _) => None,
+            Pair(_, _) => Some(Exception_DoubleFault),
+        }
+    }
+}
+
+inductive SoftwareKind {
+    /// INT n.
+    SoftwareKind_Interrupt,
+    /// INT3 and INTO.
+    SoftwareKind_Trap,
+    /// SYSCALL and SYSENTER, with FRED.
+    SoftwareKind_SystemCall,
+}
+
+/// `int1` is what Intel calls a privileged software exception.
+inductive InjectedKind { InjectedKind_Exception, InjectedKind_Int1, InjectedKind_Nmi, InjectedKind_Software }
+
+generate decidable_eq(InjectedKind);
+
+/// An event that a host gives its guest. It changes no other register.
+record Injected { kind: InjectedKind, vector: Bits(8), errorCode: Option<Bits(32)>, exceptionClass: ExceptionClass }
+
+inductive Interrupt {
+    Interrupt_Exception(e: Exception),
+    Interrupt_Software(kind: SoftwareKind, vector: Bits(8)),
+    Interrupt_External(vector: Bits(8)),
+    Interrupt_Nmi(sources: Bits(16)),
+    Interrupt_Injected(x: Injected),
+}
+
+fn Interrupt::vector(self interrupt: Interrupt) → Bits(8) {
+    match interrupt {
+        Interrupt_Exception(e) => e.vector(),
+        Interrupt_Software(_, vector) => vector,
+        Interrupt_External(vector) => vector,
+        Interrupt_Injected(x) => x.vector,
+        Interrupt_Nmi(_) => Bits::ofNat(8, 2),
+    }
+}
+
+fn Interrupt::isSoftware(self interrupt: Interrupt) → Bool {
+    match interrupt {
+        Interrupt_Software(_, _) => True,
+        Interrupt_Injected(x) => x.kind == InjectedKind_Software,
+        _ => False,
+    }
+}
+
+fn Interrupt::isNmi(self interrupt: Interrupt) → Bool {
+    match interrupt {
+        Interrupt_Nmi(_) => True,
+        _ => False,
+    }
+}
+
+fn Interrupt::exceptionClass(self interrupt: Interrupt) → ExceptionClass {
+    match interrupt {
+        Interrupt_Exception(e) => e.exceptionClass(),
+        Interrupt_Injected(x) => x.exceptionClass,
+        Interrupt_Software(_, _) => Benign,
+        Interrupt_External(_) => Benign,
+        Interrupt_Nmi(_) => Benign,
+    }
+}
+
+fn Regs::notifiedBy(self r: Regs, interrupt: Interrupt) → Bool {
+    match interrupt {
+        Interrupt_External(vector) => r.cr4.uintr && r.efer.lma && vector == r.uintr.uinv,
+        _ => False,
+    }
+}

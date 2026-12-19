@@ -1,0 +1,205 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Translation.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Programs use linear (virtual) addresses. Translation maps one to a physical address or
+//! refuses with a page fault. Processors cache translations until told to invalidate them.
+
+import bool;
+import derive;
+import list;
+import option;
+import option_pair_eq;
+import pair;
+export import x86::config::config;
+export import x86::base::size;
+export import x86::state::guest_space;
+import x86::base::bits;
+
+inductive AccessKind { Read, Write, Execute, ShadowRead, ShadowWrite }
+
+generate decidable_eq(AccessKind);
+
+inductive Privilege {
+    User,
+    /// With the AC flag set, CR4.SMAP does not keep its data accesses from user pages.
+    Supervisor(ac: Bool),
+    /// A supervisor access the processor makes for itself, such as to a descriptor table.
+    Implicit,
+}
+
+generate decidable_eq(Privilege);
+
+record Access {
+    kind: AccessKind,
+    privilege: Privilege,
+    /// The width at which the addresses of its bytes wrap.
+    width: Size32Up,
+}
+
+generate decidable_eq(Access);
+
+/// An ordinary write needs a dirty page. A shadow-stack page is dirty already.
+fn Access::needsDirty(self a: Access) → Bool { a.kind == Write }
+
+fn Access::isFetch(self a: Access) → Bool { a.kind == Execute }
+
+fn Access::isShadow(self a: Access) → Bool { a.kind == ShadowRead || a.kind == ShadowWrite }
+
+fn Access::stores(self a: Access) → Bool { a.kind == Write || a.kind == ShadowWrite }
+
+fn Access::isUser(self a: Access) → Bool { a.privilege == User }
+
+/// An address to translate.
+inductive Lookup { Linear(la: Bits(64), acc: Access), Physical(a: PAddr, kind: AccessKind) }
+
+fn Lookup::linear_opt(self lookup: Lookup) → Option<Pair<Bits(64), Access>> {
+    match lookup {
+        Linear(la, acc) => Some(Pair(la, acc)),
+        Physical(_, _) => None,
+    }
+}
+
+/// Why a guest-physical address is used.
+inductive GuestAccessKind {
+    /// It is the translation of a linear address, whose page has these permissions in the guest.
+    GuestAccessKind_Page(user: Bool, writable: Bool, executable: Bool),
+    /// As `page`, in a large page and with no second table.
+    GuestAccessKind_LargePage,
+    /// It holds an entry of the guest's page tables.
+    GuestAccessKind_Table,
+    /// No linear address is involved.
+    GuestAccessKind_Direct,
+}
+
+generate decidable_eq(GuestAccessKind);
+
+record GuestAccess {
+    address: PAddr,
+    access: Access,
+    purpose: GuestAccessKind,
+    /// The memory type that the guest asks for, as a PAT value.
+    type: Byte,
+}
+
+generate decidable_eq(GuestAccess);
+
+inductive NestedFaultCause {
+    NestedFaultCause_NotPresent,
+    NestedFaultCause_Misconfigured,
+    NestedFaultCause_Permissions,
+    /// A flag must be set, and the log of dirty pages is full.
+    NestedFaultCause_LogFull,
+    /// A misplaced table, or a misplaced or unflushed controller page: stuck.
+    NestedFaultCause_Misplaced,
+    /// The access is allowed, but is to the page of the guest's interrupt controller.
+    NestedFaultCause_ApicPage,
+    /// The instruction has used up the time that the host allows.
+    NestedFaultCause_TimedOut,
+}
+
+generate decidable_eq(NestedFaultCause);
+
+/// A refusal by the second page table. SDM 3C 30.2.1, APM 2 15.25.6.
+record NestedFault {
+    target: GuestAccess,
+    cause: NestedFaultCause,
+    /// What every entry read allows. `user` is Intel's right to execute user pages.
+    readable: Bool,
+    /// What every entry read allows. `user` is Intel's right to execute user pages.
+    writable: Bool,
+    /// What every entry read allows. `user` is Intel's right to execute user pages.
+    executable: Bool,
+    /// What every entry read allows. `user` is Intel's right to execute user pages.
+    user: Bool,
+    /// The page is marked for the kernel's shadow stacks.
+    shadow: Bool,
+    /// Bit 63 of the last entry read, if any.
+    suppressVe: Option<Bool>,
+}
+
+generate decidable_eq(NestedFault);
+
+inductive PageFaultCause {
+    PageFaultCause_NotPresent,
+    PageFaultCause_ReservedBit,
+    PageFaultCause_Permissions,
+    PageFaultCause_ProtectionKey,
+    PageFaultCause_NotEnclave,
+    /// By the host's tables for a guest. It unwinds like a page fault and then exits.
+    PageFaultCause_Nested(fault: NestedFault),
+}
+
+generate decidable_eq(PageFaultCause);
+
+inductive Translation { Translation_Ok(a: PAddr), Translation_PageFault(cause: PageFaultCause), Translation_Unmodelled }
+
+/// A set of ASIDs, or on Intel VPIDs. The host has 0.
+inductive Asids { All, AllButZero, Only(asid: Bits(32)) }
+
+generate decidable_eq(Asids);
+
+fn Asids::has(asid: Bits(32), self asids: Asids) → Bool {
+    match asids {
+        All => True,
+        AllButZero => asid != Bits::ofNat(32, 0),
+        Only(x) => x == asid,
+    }
+}
+
+/// What a flush does to a guest that has a second page table.
+inductive NestedReach { Nothing, GuestTables, BothTables }
+
+generate decidable_eq(NestedReach);
+
+/// What to drop in address spaces chosen by ASID. `none` matches everything.
+record TlbFlush {
+    /// Addresses whose pages go, and addresses whose cached tables go.
+    pages: Option<List<Bits(64)>>,
+    /// Addresses whose pages go, and addresses whose cached tables go.
+    tables: Option<List<Bits(64)>>,
+    pcid: Option<Bits(12)>,
+    globals: Bool,
+    /// Whether 4 MiB pages go.
+    widePages: Bool,
+    asids: Asids,
+    nested: NestedReach,
+}
+
+generate decidable_eq(TlbFlush);
+
+/// A change to the cached translations.
+inductive TlbOp {
+    /// One address of the current context (address space), even if its page is global.
+    Invlpg(la: Bits(64)),
+    /// One address of a context, unless its page is global.
+    InvpcidAddress(pcid: Bits(12), la: Bits(64)),
+    /// One context, except global pages.
+    InvpcidContext(pcid: Bits(12)),
+    Flush(f: TlbFlush),
+    DropAllButGlobal,
+    DropAll,
+    /// Lookups that failed, or that used an entry not yet marked accessed.
+    DropFailedWalks,
+    /// Copies of the top entries of PAE paging, which the operations above keep.
+    DropPdptes,
+    /// Adds copies of the top entries, as they were loaded.
+    AddPdptes(top: List<Bits(64)>),
+    /// Adds copies that follow the new EFER.NXE and PAT register.
+    NewControls,
+    /// What a page fault drops when it is raised.
+    Faulted(la: Bits(64), acc: Access),
+    /// All that came from one EPT root, or from any.
+    Invept(root: Option<PAddr>),
+    /// A guest starts to run: `dropFailedWalks` and `dropPdptes`. Its other walks then follow the
+    /// controls and the APIC page that it enters with.
+    VmEntry,
+    /// What is held does not refuse this use again.
+    Settle(site: GuestUse),
+}

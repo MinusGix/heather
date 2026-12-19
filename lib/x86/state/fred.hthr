@@ -1,0 +1,59 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Fred.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Flexible return and event delivery (FRED) enters a 64-bit kernel without the interrupt
+//! descriptor table. The kernel has four stack levels and sets the least level for each event. SDM 3A
+//! 8.2.
+
+import bool;
+export import x86::base::bits;
+export import x86::base::table;
+
+def StackLevel: Type = Bits(2);
+
+record FredConfig {
+    /// The stack in use.
+    level: StackLevel,
+    /// A delivery that stays on the current stack skips one shadow-stack slot.
+    skipsSlot: Bool,
+    /// It also skips this many 64-byte lines of the stack.
+    skippedLines: Bits(3),
+    /// For external interrupts of kernel code.
+    interruptLevel: StackLevel,
+    handlerPage: Bits(52),
+}
+
+fn FredConfig::toBits(self c: FredConfig) → Bits(64) {
+    c.handlerPage ++ Bits::ofNat(1, 0) ++ c.interruptLevel ++ c.skippedLines ++ Bits::ofNat(2, 0) ++ Bits::ofBool(1,
+        c.skipsSlot) ++ Bits::ofNat(1, 0) ++ c.level
+}
+
+fn FredConfig::ofBits(x: Bits(64)) → FredConfig {
+    FredConfig(level := Bits::slice(x, 0, 2), skipsSlot := x.bit(3), skippedLines := Bits::slice(x, 6, 3),
+        interruptLevel := Bits::slice(x, 9, 2), handlerPage := Bits::slice(x, 12, 52))
+}
+
+record Fred {
+    config: FredConfig,
+    /// A stack level for each of the first 32 vectors.
+    stklvls: Bits(64),
+    rsp: Table<StackLevel, Bits(64)>,
+    /// For stack levels 1 to 3. Level 0 uses the one saved for privilege level 0.
+    ssp1: Bits(64),
+    /// For stack levels 1 to 3. Level 0 uses the one saved for privilege level 0.
+    ssp2: Bits(64),
+    /// For stack levels 1 to 3. Level 0 uses the one saved for privilege level 0.
+    ssp3: Bits(64),
+}
+
+def Fred::initial: Fred =
+    Fred(FredConfig::ofBits(Bits::ofNat(64, 0)), Bits::ofNat(64, 0), Table::const(Bits::ofNat(64, 0)),
+    Bits::ofNat(64, 0), Bits::ofNat(64, 0), Bits::ofNat(64, 0));
+
+fn Fred::atLevel(self f: Fred, level: StackLevel) → Fred { f with { config = f.config with { level = level } } }

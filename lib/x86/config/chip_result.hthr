@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Config/ChipResult.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Results that the manuals only bound, leave undefined or give in two ways.
+
+inductive ChipResult {
+    Rcp,
+    Rsqrt,
+    Rcp14,
+    Rsqrt14,
+    RcpBf16,
+    RsqrtBf16,
+    Sin,
+    Cos,
+    Tan,
+    Atan,
+    Exp2m1,
+    Log2,
+    Log2p1,
+    PairedSin,
+    PairedCos,
+    /// The x87 functions are only as accurate as promised. SDM 1 8.3.10, APM 1 6.4.5.1.
+    LooseFunctions,
+    /// An FP8 tile product keeps a denormal old result. ISE TDPBF8PS against 3.2.
+    TileSumKeepsDenormal,
+    /// A BF16 result is flushed if it is tiny before rounding. AVX10.2 ch. 7 is silent.
+    Bf16FlushesEarly,
+    /// A BF16 denormal has the significand of a power of two. AVX10.2 7.8.
+    Bf16DenormalScaled,
+    /// BF16 infinity reduces to NaN. AVX10.2 7.13.
+    Bf16InfinityInvalid,
+    /// An infinite BF16 power does not override a quiet NaN. AVX10.2 7.16.
+    Bf16ScaleKeepsNan,
+    /// Saturation to BF8 spares infinity. AVX10.2 3.2.2 against 9.1.
+    Bf8SparesInfinity,
+    /// Saturation to HF8 spares infinity. AVX10.2 3.2.2 against 9.1.
+    Hf8SparesInfinity,
+    /// The biases of a conversion to FP8 are adjacent bytes. AVX10.2 9.3.
+    BiasesAdjacent,
+    /// A denormal takes no bias. AVX10.2 3.2.2 against 9.3.
+    BiasSkipsDenormal,
+    Logic,
+    Mul,
+    Imul,
+    Div,
+    Idiv,
+    Shl,
+    Shr,
+    Sar,
+    Rol,
+    Ror,
+    Rcl,
+    Rcr,
+    Shld,
+    Shrd,
+    BitTest,
+    Bsf,
+    Bsr,
+    Tzcnt,
+    Lzcnt,
+    Blsi,
+    Blsmsk,
+    Blsr,
+    Andn,
+    Bextr,
+    Bzhi,
+    Aaa,
+    Aas,
+    Daa,
+    Das,
+    Aam,
+    Aad,
+    ControlMove,
+    ModeChange,
+    RealVerw,
+    RolImm,
+    RorImm,
+    LongShld,
+    LongShrd,
+    Bswap16,
+    Extrq,
+    Insertq,
+    FailedRandom,
+    LeafBeyond,
+    BadDecimal,
+    RemainderStep,
+    DotNan,
+}

@@ -1,0 +1,108 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/GuestSpace.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! The address space of a guest: the ASID of its cached translations and the second page table, if
+//! any, which maps the guest's physical addresses to real ones. SDM 3C 31.1 and 31.3, APM 2 15.16 and
+//! 15.25.
+
+import bool;
+import derive;
+import list;
+import option;
+import option_pair_eq;
+export import x86::base::bits;
+
+/// The host's paging controls, as they were at entry.
+record HostPaging { lma: Bool, la57: Bool, pae: Bool, pse: Bool, nxe: Bool, cd: Bool, pat: Bits(64) }
+
+generate decidable_eq(HostPaging);
+
+fn HostPaging::sameMode(self a: HostPaging, b: HostPaging) → Bool {
+    a.lma == b.lma && a.la57 == b.la57 && a.pae == b.pae
+}
+
+record EptControls {
+    /// From the EPT pointer: five levels, accessed and dirty flags, checks of the kernel's shadow
+    /// stacks, and write-back tables.
+    fiveLevels: Bool,
+    /// From the EPT pointer: five levels, accessed and dirty flags, checks of the kernel's shadow
+    /// stacks, and write-back tables.
+    accessedDirty: Bool,
+    /// From the EPT pointer: five levels, accessed and dirty flags, checks of the kernel's shadow
+    /// stacks, and write-back tables.
+    shadowStacks: Bool,
+    /// From the EPT pointer: five levels, accessed and dirty flags, checks of the kernel's shadow
+    /// stacks, and write-back tables.
+    writeBack: Bool,
+    /// Separate execute permissions for user and kernel pages.
+    modeBased: Bool,
+    /// A separate permission to set flags in the guest's tables.
+    pagingWrite: Bool,
+    /// What the processor supports.
+    executeOnly: Bool,
+    /// What the processor supports.
+    pages2m: Bool,
+    /// What the processor supports.
+    pages1g: Bool,
+}
+
+generate decidable_eq(EptControls);
+
+record NptControls {
+    /// Read-only guest page tables (ROGPT), the guest-mode execute trap (GMET), which stops the
+    /// kernel from running user pages, and checks of supervisor shadow stacks (SSS).
+    rogpt: Bool,
+    /// Read-only guest page tables (ROGPT), the guest-mode execute trap (GMET), which stops the
+    /// kernel from running user pages, and checks of supervisor shadow stacks (SSS).
+    gmet: Bool,
+    /// Read-only guest page tables (ROGPT), the guest-mode execute trap (GMET), which stops the
+    /// kernel from running user pages, and checks of supervisor shadow stacks (SSS).
+    sss: Bool,
+}
+
+generate decidable_eq(NptControls);
+
+/// The second page table.
+inductive NestedPaging { Ept(root: Nat, controls: EptControls), Npt(cr3: Bits(64), controls: NptControls) }
+
+generate decidable_eq(NestedPaging);
+
+/// One use of a guest-physical page: by whom, through which linear page, and whether for code.
+record GuestUse { asid: Bits(32), eptRoot: Option<Nat>, pcid: Bits(12), linear: Option<Nat>, code: Bool, frame: Nat }
+
+generate decidable_eq(GuestUse);
+
+/// The page that stands for a guest's interrupt controller, by its number before or after the
+/// second table. SDM 3C 32.4, APM 2 15.29.3.
+inductive ApicPage { Guest(frame: Nat, backing: Nat), Host(frame: Nat) }
+
+generate decidable_eq(ApicPage);
+
+record GuestSpace {
+    /// The ASID, or on Intel the VPID.
+    asid: Bits(32),
+    nested: Option<NestedPaging>,
+    host: HostPaging,
+    /// The top entries of PAE paging as last loaded, under EPT.
+    pdptes: List<Bits(64)>,
+    /// How many pages may still be logged as dirty, counted at entry, if they are logged.
+    logRoom: Option<Nat>,
+    /// The use that the second table refused, until the exit is over.
+    refused: Option<GuestUse>,
+    apicPage: Option<ApicPage>,
+    /// Walks made under other ASIDs may miss `apicPage` too.
+    sharesMisses: Bool,
+}
+
+generate decidable_eq(GuestSpace);
+
+def GuestSpace::blank: GuestSpace =
+    GuestSpace(asid := Bits::ofNat(32, 0), nested := None,
+    host := HostPaging(False, False, False, False, False, False, Bits::ofNat(64, 0)), pdptes := Nil, logRoom := None,
+    refused := None, apicPage := None, sharesMisses := False);

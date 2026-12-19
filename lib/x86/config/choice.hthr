@@ -1,0 +1,1067 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Config/Choice.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Behaviours that some processors show and others need not. `Chip/Standing` says which do. A case
+//! that the code leaves open without asking a choice is open in every profile. See docs/MEMORY.md and
+//! docs/CLAIM.md.
+
+export import x86::config::chip_result;
+
+inductive Choice {
+    /// An undefined flag or result is any value, not the processor's function of the inputs.
+    Free(f: ChipResult),
+    /// A load combines bytes from its own buffer with bytes from memory. APM 2 7.2.
+    PartialForwarding,
+    /// Non-temporal stores pass, and are passed by, other stores. SDM 3A 11.2.2, APM 2 Table 7-4.
+    NonTemporalStoresReorder,
+    /// Stores of one string instruction pass each other. SDM 3A 11.2.4.1.
+    StringStoresReorder,
+    /// A string element, or a byte of VPCOMPRESSB, is stored or copied again. SDM 3A 11.2.4.1.
+    RepeatedStores,
+    /// Setting a flag in a page table or descriptor does not wait for older stores.
+    /// SDM 3A 11.1.2.1, APM 2 7.5.1.
+    MarkKeepsBuffer,
+    /// An update of posted interrupts, a virtual APIC or leased memory does not wait for older
+    /// stores. Marking a segment's descriptor this way also needs `markKeepsBuffer`.
+    PostingKeepsBuffer,
+    /// A page walk misses its own processor's buffered stores. SDM 3A 11.1.2.2, APM 2 7.3.1.
+    WalkSkipsBuffer,
+    /// A data access faults on an entry that its own buffered store replaces. APM 2 5.5.3.
+    FaultSkipsBuffer,
+    /// A walk sets a flag in an entry while the processor's store to that entry is buffered.
+    MarkPassesStore,
+    /// The dirty flag is set in a step of its own, before the write. SDM 3A 5.8.
+    DirtyMarkedApart,
+    /// The step of `dirtyMarkedApart` marks an entry that no longer permits the write. SDM 3A 5.8.
+    RefusingEntryMarked,
+    /// A stale translation denies an access the tables now allow. SDM 3A 5.10.4.3.
+    SpuriousPageFault,
+    /// A fetch faults on a walk made any time since serializing. SDM 3A 5.10.4.3.
+    EarlyWalkFault,
+    /// A load runs before the page walk of an older access. APM 2 5.4.2.
+    LoadPassesWalk,
+    /// Code is copied early and run later, but not after newer code has run. SDM 3A 11.1.3, APM 2
+    /// 7.6.1.
+    StaleCode,
+    /// Code that another agent changed runs out of order, or is stuck. SDM 3A 11.1.3.
+    PatchUndefined,
+    /// Code fetched early under `staleCode` is kept when its own processor changes it; running it
+    /// may be stuck until it jumps or serializes. SDM 3A 11.1.3, 14.6.
+    StaleOwnCode,
+    /// Running code that its own non-temporal stores wrote may be stuck until it serializes.
+    /// SDM 1 10.4.6.2, 3A 14.3.1, APM 2 7.5.2.
+    StreamedCodeMissed,
+    /// Translations are dropped for INVLPGB before the issuer's stores land. APM 3 INVLPGB.
+    InvlpgbPassesIssuer,
+    /// Translations are dropped for INVLPGB while accesses still use them. APM 3 TLBSYNC.
+    InvlpgbSplits,
+    /// A processor ends its part of another's INVLPGB before its own stores reach memory.
+    /// APM 3 TLBSYNC.
+    InvlpgbPassesTarget,
+    /// A processor keeps prefetched code when it ends its part of an INVLPGB. APM 3 INVLPGB.
+    InvlpgbKeepsCode,
+    /// INVLPGB for one context does not wait for a processor in another. APM 3 TLBSYNC.
+    InvlpgbSkipsBystander,
+    /// INVLPGB does not wait for a processor under another ASID than the one named, or for a guest in
+    /// another context.
+    InvlpgbSkipsOtherAsid,
+    /// INVLPGB of a 32-bit or 16-bit address drops nothing if RAX sets any of bits 56 to 52,
+    /// against APM 3 INVLPGB.
+    InvlpgbSeesHighBits,
+    /// INIT and startup signals pass older signals, and a startup signal may never arrive.
+    /// SDM 3A 13.6.1 and 13.7.
+    StartupUnordered,
+    /// A startup signal that arrives before INIT is taken is lost. SDM 3A 13.6.1.
+    StartupLost,
+    /// A misaligned access of up to 8 bytes tears inside a cache line. APM 2 7.3.2.
+    TearInLine,
+    /// With AVX, an aligned 16-byte access tears unless it is an aligned move. SDM 3A 11.1.1.
+    TearAligned16,
+    /// An access neither manual calls atomic is made in pieces. SDM 3A 11.2.3.1.
+    TearUnpromised,
+    /// An element of a repeated string instruction is not atomic. APM 1 3.9.1.3.
+    StringElementTears,
+    /// An element of a gather or scatter is not atomic. SDM 3A 11.2.3.1, APM 1 3.9.1.3.
+    GatherElementTears,
+    /// A torn access is cut inside a cache line too, not only where lines end. Without this,
+    /// `tearAligned16` has no effect, nor has `tearInLine` on loads. SDM 3A 11.1.1.
+    TearInsideLine,
+    /// A torn store is cut in the middle of a cache line.
+    StoreTearsMidLine,
+    /// A torn move that starts at a multiple of 8 is cut into bytes, not 8 at a time.
+    /// SDM 3A 11.1.1.
+    TearInsideWord,
+    /// A torn lane, or a torn access that `tearInsideWord` does not cover, is cut into bytes, not at
+    /// multiples of 8. SDM 3A 11.2.3.1.
+    TearIntoBytes,
+    /// Independent accesses of one instruction happen in any order, apart from those under
+    /// `loadsReorder` and `storesReorder`, and a scatter skips a lane that later lanes overwrite.
+    /// SDM 3A 11.2.3.1, 2 VPSCATTERDD.
+    AccessesReorder,
+    /// The pieces, lanes, rows or parts of one operand, the frames that ENTER, POPA, IRET and a far
+    /// RET read, and the operands of CMPS other than a repeated CMPSB are loaded in any order. A far
+    /// offset, a gate's second half or a task's stack pointer may be loaded after its turn, and the
+    /// reserved words of a save area's header out of turn. See also `readingAhead`.
+    LoadsReorder,
+    /// The pieces, lanes or rows of one operand, and the fields of FSAVE and FSTENV, are stored in
+    /// any order.
+    StoresReorder,
+    /// Of two reordered accesses, the later one faults before the earlier one is done. SDM 3A 7.9.
+    LaterFaultFirst,
+    /// BOUND, POPA and operands accessed in two steps check and access their parts in any order.
+    PartOrderFree,
+    /// Overlapping lanes of a scatter are stored in any order. APM 4 1.3.3.
+    ScatterOverlapReorders,
+    /// Loads of one string instruction pass each other. SDM 3A 11.2.3.1, APM 2 7.2.
+    StringLoadsReorder,
+    /// A non-temporal load passes older loads. Memory keeps no old values, so it returns any value.
+    /// APM 4 MOVNTDQA.
+    NonTemporalLoadsReorder,
+    /// A broadcast element is loaded once per lane. SDM 1 15.6.3, APM 2 7.4.3.
+    RepeatedLoads,
+    /// Vector arithmetic loads its operand again after checking it. APM 2 7.4.3.
+    FloatOperandReloaded,
+    /// A store wider than 8 bytes, or to a save area, that is made in pieces is made twice. APM 2
+    /// 7.4.3.
+    WideStoresRepeat,
+    /// A 128-bit VEX masked store writes lane 0 and starts over. APM 2 7.4.3.
+    MaskedStoreRestarts,
+    /// Some stores of an instruction are made before it faults. SDM 3A 11.1.1.
+    PartialStoreOnFault,
+    /// A torn wide move stores some pieces before it translates others. SDM 3A 11.1.1.
+    TornMoveTranslatesLate,
+    /// The pieces of a torn wide load use separate translations. SDM 3A 11.1.1, APM 2 5.5.3.
+    TornLoadTranslatesLate,
+    /// The store of an unlocked read-modify-write is translated again. SDM 3A 5.10.2.2.
+    RmwTranslatesTwice,
+    /// The second cache line of an access is translated on its own. Neither manual says.
+    LinesTranslatedApart,
+    /// An access across pages translates each of them a second time.
+    PagesTranslatedTwice,
+    /// Fetch, clock reads and APIC writes pass MFENCE. SDM 2 MFENCE and RDTSC, 3A 13.12.3.
+    MfenceOrdersDataOnly,
+    /// CLFLUSH does not order stores to other lines. APM 3 CLFLUSH.
+    ClflushOrdersNothing,
+    /// MOV to CR8 does not serialize. SDM 3A 11.3.
+    Cr8WriteKeepsBuffer,
+    /// LMSW does not serialize. APM 2 7.6.4.
+    LmswKeepsBuffer,
+    /// MOV to CR3 loads the top PAE entries before older stores land, against SDM 3A 11.3. A VMX
+    /// exit that loads them does not wait for those stores.
+    PdptesPassStores,
+    /// WRPKRU does not wait for older stores. SDM 2 WRPKRU.
+    WrpkruKeepsBuffer,
+    /// A write to an APIC register does not wait for older stores. SDM 3A 13.12.3, APM 2 7.6.4.
+    ApicWriteKeepsBuffer,
+    /// WRMSR to a segment base does not serialize. APM 3 Appendix E.
+    SegmentBaseWriteKeepsBuffer,
+    /// Entering a handler, except for a page fault, does not wait for buffered stores, as SDM 2A says
+    /// of INT n, against 3A 14.10.
+    DeliveryKeepsBuffer,
+    /// Entering the handler of a page fault does not wait for buffered stores, against
+    /// SDM 3A 14.10.
+    PageFaultKeepsBuffer,
+    /// Delivering an interrupt does not discard prefetched code or wait for the stores of its frame.
+    /// SDM 3A 11.3 does not list it.
+    InterruptKeepsPrefetch,
+    /// An offset must be canonical before the FS or GS base is added. APM 2 1.1.3 against 4.5.3.
+    OffsetCheckedBeforeBase,
+    /// The base of FS, GS or a system table must be canonical for a 64-bit address.
+    BaseChecked64,
+    /// The base of FS, GS or a system table must be canonical for a 32-bit address too.
+    /// AMD erratum 1372.
+    BaseChecked32,
+    /// An access past the last address raises #GP if its FS or GS base and offset are negative.
+    BasedWrapFaults,
+    /// The address of the last byte is checked on its own. Intel erratum SRF41.
+    LastByteChecked,
+    /// An operand whose end is out of range faults before its start is checked. SDM 3A 7.9.
+    EndFaultsFirst,
+    /// An access through a null SS raises #GP. APM 2 4.5.1.
+    NullSsRaisesGp,
+    /// A tagged address in SS raises #GP. AMD erratum 1453.
+    TaggedSsRaisesGp,
+    /// With AMD's address tags on, every segment prefix counts in 64-bit code. APM 2 2.5.2.
+    TaggedPrefixesCount,
+    /// The address of a page fault has any value in place of AMD's tag. APM 2 5.10.3.
+    FaultTagFree,
+    /// An access may pass the end of a 4 GB segment. SDM 3A 6.3.
+    LargestLimitWraps,
+    /// A data access past 4 GB wraps in a segment whose base is not zero.
+    BasedLimitWraps,
+    /// Any tail of an operand past the end of the address range wraps or not, and lanes or halves get
+    /// their own address or not.
+    WrapFree,
+    /// The upper half of a 256-bit operand or a 512-bit load has its own address and checks.
+    UpperHalfApart,
+    /// The upper half of a 512-bit store has its own address and checks. AMD erratum 1469.
+    WideStoreHalvesApart,
+    /// An XSAVE area or an aligned 512-bit store without a mask faults first if the upper half of
+    /// its first 64 bytes wraps at 4 GB.
+    AlignedWrapFaults,
+    /// Some EVEX instructions misread RSP. AMD erratum 1513.
+    EvexMisreadsRsp,
+    /// An operand that must be aligned reports a segment fault first.
+    SegmentBeforeAlignment,
+    /// In 64-bit mode a bad end of a small operand faults before its alignment.
+    EndBeforeAlignment,
+    /// The segment of the first active lane is checked before alignment.
+    FirstLaneBeforeAlignment,
+    /// Alignment checking covers vectors. SDM 3A 7.15.
+    VectorAlignmentChecked,
+    /// Alignment checking wants a vector aligned to more than 16 bytes.
+    WideAlignmentChecked,
+    /// Alignment checking covers masked operands. APM 4 3.2.2.
+    MaskedAlignmentChecked,
+    /// Alignment checking wants a masked operand aligned to more than its lane.
+    MaskedWholeAligned,
+    /// Alignment checking covers MASKMOVQ and MASKMOVDQU. SDM 2 MASKMOVQ.
+    MaskmovAlignmentChecked,
+    /// An aligned move with no active lane checks alignment. SDM 2A 2.8.1, APM 4 MOVAPS.
+    IdleMoveAligned,
+    /// Alignment checking refuses FNSAVE and FRSTOR. SDM 3A 7.15.
+    X87AreaAlignmentChecked,
+    /// A misaligned save area raises #AC if checking is on. SDM 2 FXSAVE.
+    AreaAlignmentChecked,
+    /// CMPccXADD needs alignment. APX 4.2.9 against SDM 2A 2.6.2.
+    CmpccxaddAligned,
+    /// MOVDIR64B needs an aligned offset. SDM 2 MOVDIR64B.
+    Movdir64bOffsetAligned,
+    /// MOVDIR64B checks the alignment of its destination before it loads.
+    Movdir64bAlignmentFirst,
+    /// A misaligned lock inside a line counts as a bus lock. APM 2 7.3.3.
+    MisalignedBusLock,
+    /// Invalid bytes are fetched up to any length that an instruction could have. APM 2 Table 8-9.
+    InvalidLengthFree,
+    /// Without AVX-512, bytes that start like EVEX are fetched to the length of BOUND.
+    EvexReadAsBound,
+    /// UD0 (SDM 2 UD) and UD1 (APM 3 UD0) may raise #UD before their operand is fetched.
+    UdSkipsOperand,
+    /// An instruction that is too long fetches more bytes before it faults. Intel erratum SPR60.
+    OverlongFetchesOn,
+    /// An instruction that is too long fetches its sixteenth byte before it faults.
+    OverlongFetchesNext,
+    /// VEX.L set on a scalar instruction is unpredictable, here #UD. SDM 2 ADDSS.
+    ScalarVexLength,
+    /// F3 90 with REX.B, where vendors differ, raises #UD. SDM 2A 2.1.1, APM 3 1.2.6.
+    PauseWithRexInvalid,
+    /// A reserved immediate bit of CMPPS raises #UD. SDM 2 CMPPS.
+    CmppsImmediate,
+    /// A reserved immediate bit of ROUNDPS raises #UD. SDM 2 and APM 4 ROUNDPS.
+    RoundImmediate,
+    /// A reserved immediate bit of VPCMP raises #UD. SDM 2C and APM 4 VPCMPD.
+    VpcmpImmediate,
+    /// A reserved immediate bit of VGETMANT raises #UD. SDM 2C VGETMANTPD.
+    VgetmantImmediate,
+    /// A reserved immediate bit of VRANGE raises #UD. SDM 2C VRANGEPD.
+    RangeImmediate,
+    /// A reserved immediate bit of VMINMAX raises #UD. AVX10.2 11.2.
+    MinmaxImmediate,
+    /// EVEX zeroing without a mask is ignored. AMD erratum 1339.
+    ZeroingIgnored,
+    /// The EVEX broadcast bit on a register is ignored. AMD erratum 1339.
+    BroadcastIgnored,
+    /// Instructions on masks, non-temporal stores and stores of one lane ignore EVEX zeroing.
+    /// VPMOVM2D, VPMOVM2Q, VPMOVD2M and VPMOVQ2M ignore the broadcast bit. AMD erratum 1339 has
+    /// all but the instructions on masks and non-temporal stores.
+    StoreEvexBitIgnored,
+    /// Outside 64-bit mode the fifth bit of a vector number is ignored. AMD erratum 1339.
+    HighVectorIgnored,
+    /// The fourth bit of a mask number is ignored. AMD erratum 1332.
+    HighMaskIgnored,
+    /// The fifth bit of a mask or tile number is ignored. APX 3.1.2.3.3.
+    ApxMaskIgnored,
+    /// Outside 64-bit mode VZEROUPPER ignores the top bit of `vvvv`.
+    VzeroupperField,
+    /// A move from a tile row ignores X.
+    TileRowField,
+    /// VCOMX ignores the length bits. AVX10.2 8.1.
+    ComxLength,
+    /// An MSR instruction with an immediate ignores EVEX.W. APX 6.49.
+    MsrImmediateW,
+    /// HRESET ignores its ModRM byte. SDM 2A HRESET.
+    HresetOperand,
+    /// A stray 66, F2 or F3 prefix on `0F 01` is ignored unless another choice names the form.
+    SystemPrefixIgnored,
+    /// A stray prefix on CLAC, STAC or an SVM instruction other than STGI and SKINIT is ignored.
+    KernelPrefixIgnored,
+    /// A stray prefix on MONITOR, MWAIT, MONITORX or MWAITX is ignored.
+    WaitPrefixIgnored,
+    /// A stray prefix on XGETBV or XSETBV is ignored.
+    XcrPrefixIgnored,
+    /// A stray prefix on RDPKRU or WRPKRU is ignored.
+    PkruPrefixIgnored,
+    /// A stray prefix on CLZERO is ignored.
+    ClzeroPrefixIgnored,
+    /// A stray prefix on RDPRU is ignored.
+    RdpruPrefixIgnored,
+    /// MOVBE runs with both 66 and REX.W. SDM 2A 2.2.1.2.
+    MovbeTwoSizes,
+    /// VERW runs with LOCK.
+    LockedVerw,
+    /// LOCK is ignored on RMPUPDATE outside 64-bit mode.
+    LockedRmpupdate,
+    /// A move of CR8 runs with both LOCK and REX.R. APM 3 MOV CRn.
+    LockedCr8WithRex,
+    /// CLWB runs under VEX or EVEX.
+    ClwbUnderVex,
+    /// VPERMQ and VPERMPD run with W clear.
+    VpermqWithoutW,
+    /// Outside 64-bit mode VPEXTRD and VPINSRD run with W set. APM 4 VPEXTRD.
+    LaneMoveWithW,
+    /// A register above 15 names a tile row. APX 3.1.2.3.3 against ISE 3.6.
+    TileRowHighRegister,
+    /// Truncation of BF16 accepts an embedded mode. AVX10.2 12.1 lists none.
+    Bf16TruncationQuiet,
+    /// SKINIT runs if only the SVM lock is listed. The fault list of APM 3 SKINIT against its
+    /// pseudocode.
+    SkinitWithSvmLock,
+    /// TDCALL is decoded in a virtual machine.
+    TdcallInGuest,
+    /// OF after SAR by more than one need not be clear.
+    SarFreesOverflow,
+    /// A shift of memory by zero does not store. Neither manual says.
+    ShiftByZeroSkipsStore,
+    /// ZF is undefined after a bit test. APM 3 BT.
+    BitTestFreesZero,
+    /// A bit test accesses only the byte that holds the bit. SDM 2 BT.
+    BitTestByteAccess,
+    /// BSF and BSR of zero clear the upper half of their destination. SDM 2A BSF, note 1.
+    ZeroScanClearsUpperHalf,
+    /// BSF and BSR change only ZF. SDM 2A BSF, note 2.
+    ScanKeepsFlags,
+    /// AAS tests all of AL. APM 3 AAS.
+    AasTestsByte,
+    /// AAA and AAS carry nothing from AL into AH. APM 3 AAA, AAS.
+    DigitsApart,
+    /// CMOV skips its load when the condition is false. APM 3 CMOVcc.
+    CmovSkipsLoad,
+    /// A CMPXCHG that fails writes its register back. SDM 2 CMPXCHG.
+    FailedCmpxchgWrites,
+    /// An unlocked update that reads no flag sets its flags before its store faults.
+    FlagsBeforeStore,
+    /// PREFETCHW marks its page dirty.
+    PrefetchwMarks,
+    /// POP to memory from a 16-bit stack addresses its operand with a stack pointer that carries past
+    /// 16 bits. SDM 3B 25.31.1.
+    NarrowPopCarries,
+    /// ENTER on a 16-bit stack carries into the upper bits of the frame pointer.
+    NarrowStackCarries,
+    /// POPA does not read the saved stack pointer. SDM 2 POPA.
+    PopaSkipsSlot,
+    /// ENTER, PUSHA and a far CALL check and store one slot after another.
+    WordsPushedInOrder,
+    /// A CALL to a bad target checks its stack slot first.
+    BadCallChecksStack,
+    /// A near CALL to a bad target pushes before it faults.
+    BadCallPushes,
+    /// A taken conditional branch that ends its code segment raises #GP. AMD erratum 1499.
+    LastBranchFaults,
+    /// REP MOVS that overwrites its source through another mapping stores any value.
+    AliasedCopyUndefined,
+    /// A repeated string instruction goes on after it is overwritten.
+    RepOutlivesCode,
+    /// REP with 32-bit addresses first clears upper halves: RCX, and pointers of MOVS and STOS.
+    RepClearsUpper,
+    /// REP with 32-bit addresses clears the upper halves of pointers of LODS, CMPS and SCAS.
+    RepLoadClearsUpper,
+    /// REP with 32-bit addresses clears upper halves for INS and OUTS.
+    RepPortClearsUpper,
+    /// REP MOVS raises #GP in place of #SS.
+    RepMovsRaisesGp,
+    /// The target of REP MOVS faults before its source.
+    RepTargetFaultsFirst,
+    /// REP MOVS and STOS check the next target as for a load, or the last element again.
+    RepProbesTarget,
+    /// CMPS, other than REPE CMPSB, checks the operand at RDI first.
+    CmpsChecksRdiFirst,
+    /// REPE CMPSB checks the operand at RDI first.
+    RepeCmpsbChecksRdiFirst,
+    /// An interrupted comparison of strings shows the flags it began with. SDM 2B REPE.
+    SuspendShowsOldFlags,
+    /// A comparison of strings stopped by a single step shows the flags it began with.
+    StepShowsOldFlags,
+    /// The operand of INS or OUTS faults before permission is checked. APM 2 8.5.
+    PortOperandFirst,
+    /// With a count of zero, REP INS or OUTS does nothing. SDM 2 REP, APM 3 1.2.6.
+    EmptyPortRepIdle,
+    /// A port map that starts at E000H or above is refused. SDM 1 20.5.2.
+    HighPortMapRefused,
+    /// One half of a 256-bit dot product faults before the other adds. AMD erratum 1288.
+    VdppsHalvesApart,
+    /// An SSE instruction of several steps sets its status flags, and then starts again.
+    LegacyFormRestarts,
+    /// VREDUCE flushes only a masked underflow. SDM 1 10.2.3.3.
+    ReduceKeepsDenormal,
+    /// VFIXUPIMM treats exceptions as masked. SDM 2C VFIXUPIMMPD.
+    FixupNeverFaults,
+    /// With denormals read as zero, VSCALEF misses one range of underflows.
+    ScaleLosesUnderflow,
+    /// A fine estimate of a power of two need not be exact. APM 4 VRCP14PD.
+    EstimateOnlyBounded,
+    /// Half-precision estimates flush denormal operands and results. APM 4 VRCPPH.
+    HalfEstimateFlushes,
+    /// VCVTPS2PH checks its store before it records exceptions. SDM 3A 7.9.
+    HalfStoreFaultsFirst,
+    /// A 16-bit overflow or underflow that faults raises, or not, what it would if masked. SDM 2
+    /// VCVTPS2PH.
+    HalfFaultFlagsFree,
+    /// VCVT2PS2PHX treats exceptions as masked. AVX10.2 9.2.
+    Vcvt2ps2phxNeverFaults,
+    /// VPCMPESTRI and VPCMPESTRM ignore VEX.W. APM 4 VPCMPESTRI.
+    PcmpstrLengthNarrow,
+    /// A text comparison sets its flags, and then faults on the operand it has read.
+    PcmpstrFlagsBeforeFault,
+    /// A 256-bit VMOVDDUP reads only the lanes it uses.
+    VmovddupReadsLess,
+    /// An SSE instruction reads only the half of its operand that it uses. SDM 2 UNPCKLPS.
+    UnpackReadsHalf,
+    /// Outside 64-bit mode the unused half of an SSE operand must be in the segment.
+    HalfReadChecksWhole,
+    /// A masked shift of words reads its inactive lanes. SDM 2 PSLLW.
+    WordShiftReadsAll,
+    /// VCVT2PS2PHX reads its inactive lanes. AVX10.2 9.2.
+    Vcvt2ps2phxReadsAll,
+    /// An unselected lane of a masked access is translated. SDM 2 VMASKMOV, APM 2 5.4.2.
+    UnselectedLaneTranslated,
+    /// An unselected lane of a VEX masked move faults. APM 4 VMASKMOVPS.
+    MaskedLaneFault,
+    /// A masked access is first tried without its mask.
+    MaskedTriedWhole,
+    /// A compress or VEX masked store is first tried without its mask too, and a masked operand has
+    /// one address and matches breakpoints as a whole.
+    MaskedMadeWhole,
+    /// A masked access reports any of its bytes that faults.
+    MaskedFaultAnywhere,
+    /// A masked access checks both ends against the segment before any page.
+    MaskedRangeFirst,
+    /// A masked store first checks its first and last active byte.
+    MaskedStoreProbesEnds,
+    /// A compress with no mask stores as if under a full mask.
+    CompressStoresLanes,
+    /// MASKMOVQ and MASKMOVDQU check unselected bytes. SDM 2 MASKMOVQ.
+    MaskmovChecksAll,
+    /// MASKMOVQ and MASKMOVDQU check their operand as 8-byte accesses.
+    MaskmovHalvesChecked,
+    /// MASKMOVDQU checks its upper half first.
+    MaskmovUpperFirst,
+    /// After some progress the fault of a gather, scatter or tile move waits for the next attempt.
+    GatherDefersFault,
+    /// A gather, scatter or tile move tries lanes or rows above a fault.
+    LaterLanesTried,
+    /// A tile load or store stops between rows for an interrupt.
+    TileStopsForInterrupt,
+    /// A gather or scatter that faults clears the mask below the fault.
+    GatherClearsLowerMask,
+    /// A gather that faults rewrites every lane of the mask as all ones or zero.
+    GatherTidiesMask,
+    /// A gather that faults rewrites the selected lanes of the mask and clears the rest.
+    GatherTidiesUsedMask,
+    /// A gather or scatter that faults clears the unused bits of its mask register.
+    OpmaskTidied,
+    /// A gather that faults clears the unused part of its destination or mask.
+    GatherClearsUnused,
+    /// A gather that faults clears its vector mask above the vector length.
+    GatherCutsMask,
+    /// A VEX gather that faults after progress clears its destination above the vector length.
+    VexGatherCutsResult,
+    /// An EVEX gather that faults after progress clears its destination above the vector length.
+    EvexGatherCutsResult,
+    /// A gather that faults at once clears its destination above the vector length.
+    IdleGatherCutsResult,
+    /// Under `avxMayNeedSse`, VEX forms need SSE enabled. APM 4 VPERMD, VTESTPS.
+    VexNeedsSse,
+    /// Under `avxMayNeedSse`, AVX-512 forms need SSE enabled. APM 4 3.2.1.
+    EvexNeedsSse,
+    /// Under `avxMayNeedSse`, VLDMXCSR and VSTMXCSR ignore CR0.EM.
+    VexMxcsrIgnoresEm,
+    /// VLDMXCSR and VSTMXCSR are invalid while XCR0 disables AVX. APM 4 LDMXCSR.
+    VexMxcsrNeedsAvx,
+    /// MASKMOVQ needs CR4.OSFXSR. APM 5 MASKMOVQ.
+    MaskmovqNeedsSse,
+    /// With CR4.OSFXSR clear, FXSAVE and FXRSTOR move the SSE registers, or leave out MXCSR. SDM 2A
+    /// FXSAVE.
+    FxsaveWithoutSseFree,
+    /// An instruction that names a register twice first faults for disabled state.
+    RepeatCheckedLast,
+    /// An x87 function gives any result outside its domain.
+    OutsideDomainFree,
+    /// FSCALE by zero and a remainder by infinity can underflow. SDM 2 FSCALE, FPREM, FPREM1.
+    IdentityUnderflows,
+    /// A partial remainder need not clear the quotient bits. SDM 2 FPREM, FPREM1.
+    PartialQuotientFree,
+    /// Precision control 1 is reserved, so any is used. SDM 1 8.1.5.2, APM 1 6.2.3.2.
+    ReservedPrecision,
+    /// Condition codes that an x87 instruction does not set are undefined. SDM 2 and APM 5 FADD.
+    UnsetCodesFree,
+    /// FCOMI keeps OF, SF and AF. APM 1 6.5.
+    FcomiKeepsFlags,
+    /// FCOMI clears C1. SDM 2 FCOMI, APM 5 FUCOMI.
+    FcomiClearsC1,
+    /// A stopped x87 comparison reports no outcome. SDM 2 FCOM, APM 1 6.8.6.2.
+    StoppedCompareSilent,
+    /// FLD does not push a denormal whose exception is unmasked. APM 1 6.8.6.2.
+    DenormalLoadStops,
+    /// An x87 store that an exception stops still checks its address.
+    StoppedStoreChecked,
+    /// An x87 instruction on registers loses the data pointer. SDM 1 8.1.8, APM 2 11.5.10.
+    DataPointerLost,
+    /// With CR0.NE clear, MMX raises #MF instead of waiting, and a single-step trap that a load of SS
+    /// held back comes first.
+    ErrorSignalFree,
+    /// An interrupt that STI or a load of SS delays is taken before #MF.
+    X87ErrorEndsDelay,
+    /// CVTPI2PS from memory uses the MMX unit. SDM 2 and APM 5 CVTPI2PS.
+    Cvtpi2psEntersMmx,
+    /// CVTPI2PD from memory uses the MMX unit. APM 5 CVTPI2PD.
+    Cvtpi2pdEntersMmx,
+    /// An MMX load resets the x87 stack top, and then faults on an operand it has found.
+    MmxResetsTopFirst,
+    /// An MMX store that faults keeps the x87 stack top. SDM 3A 7.5.
+    MmxFaultKeepsTop,
+    /// A MASKMOVQ that faults keeps the x87 state. SDM 3A 7.5, APM 2 8.1.2.
+    MaskmovqFaultKeepsX87,
+    /// A save area and its header are checked in any order, except by XSAVES and XRSTORS.
+    AreaChecksFree,
+    /// XSAVES and XRSTORS check their area in any order.
+    SupervisorAreaChecksFree,
+    /// An x87 or FXSAVE area faults at its two ends first.
+    AreaEndsChecked,
+    /// FXSAVE and FXRSTOR first check a 4-byte access at the start of the area.
+    LegacyAreaStartChecked,
+    /// The XSAVE family first checks a 4-byte access at the start of the area.
+    AreaStartChecked,
+    /// XRSTOR checks the last 40 bytes of a standard header. APM 4 XRSTOR.
+    HeaderTailChecked,
+    /// FXRSTOR and XRSTOR check MXCSR first, or in field order.
+    MxcsrCheckFree,
+    /// A save of x87 state skips its reserved bytes, or writes anything there.
+    /// SDM 1 8.1.10 and 10.5.1, APM 2 11.4.
+    SavePaddingFree,
+    /// XRSTOR and XRSTORS fault for state that XFD disables before they check header and area.
+    XfdCheckedFirst,
+    /// A field of a save area just past the end of the address range is accessed with the one before,
+    /// so it does not wrap.
+    AreaFieldsJoined,
+    /// A restore without tile data that faults resets fields that it was to load.
+    FaultResetsFields,
+    /// Restoring 32-bit x87 pointers in 64-bit mode clears the selectors. APM 2 11.5.10.
+    RestoreClearsSelectors,
+    /// Restoring 64-bit x87 pointers keeps all their bits. APM 2 11.5.10.
+    RestoreKeepsPointers,
+    /// A restore keeps 57 bits of an x87 pointer without five-level paging.
+    PointersWide,
+    /// A save stores zero for the upper half of the x87 data pointer, as may happen after an x87
+    /// memory operand outside 64-bit mode.
+    DataPointerCut,
+    /// A null selector keeps the old base. APM 2 4.5.1 and 4.5.3.
+    NullSelectorKeepsBase,
+    /// A segment that a transfer makes null keeps the old base.
+    DroppedSegmentKeepsBase,
+    /// In protected user code a selector on the stack uses its whole slot.
+    /// SDM 2 POP, PUSH, RET, IRET.
+    SelectorFillsSlot,
+    /// Outside protected user code a selector on the stack uses its whole slot.
+    KernelSelectorFillsSlot,
+    /// Marking a segment as accessed checks, and may write, all eight bytes of its descriptor.
+    DescriptorCheckedWhole,
+    /// Marking a descriptor that crosses a cache line traps as a bus lock. SDM 3B 20.3.1.6.
+    MarkLocksBus,
+    /// The local table is refused while its selector is null. APM 3 INT.
+    NullLdtrRefused,
+    /// The second half of a descriptor at the last index is read from entry 0.
+    TableIndexWraps,
+    /// A descriptor at a refused address faults where it would count as missing.
+    RefusedProbeFaults,
+    /// LAR leaves bits 19:16 undefined. SDM 2 LAR.
+    LarFreesLimit,
+    /// LAR does not check the second entry of a descriptor. SDM 2 LAR.
+    LarSkipsSecondEntry,
+    /// In compatibility mode LAR and LSL need the second entry inside the table.
+    LarLslSecondEntryInLimit,
+    /// LLDT and LTR read two entries throughout long mode. SDM 3A 3.5.2.
+    LldtLtrReadTwoEntries,
+    /// ARPL refuses a read-only segment even if it writes nothing. SDM 2 and APM 3 ARPL.
+    ArplNeedsWritable,
+    /// Delivery, gates and system instructions read and check their tables and operands in any order,
+    /// and a descriptor is used as it was when marked.
+    SystemChecksReorder,
+    /// A fault for a bad stack or a refused table entry names a selector or nothing, and one for a
+    /// task slot is #TS or #GP.
+    ErrorCodeFree,
+    /// The upper halves of registers may be lost in code that cannot name them.
+    UpperHalvesLost,
+    /// The upper halves may be lost while long mode is off.
+    LegacyUpperHalvesLost,
+    /// After INIT the upper halves of RAX to RDI hold any value. SDM 3A Table 12-1 omits them.
+    InitUpperHalvesFree,
+    /// Turning long mode off loses the registers that only 64-bit code can name. SDM 1 3.4.1.1.
+    PagingOffLosesRegisters,
+    /// A narrow stack or a change of code width keeps the upper half of RSP where chips clear it, or
+    /// clears it where they keep it.
+    UpperRspFree,
+    /// Leaving narrower code for 64-bit code or a host clears the upper half of RSP.
+    UpperRspDropped,
+    /// A return to a 16-bit stack loads more than SP. SDM 2 RET, IRET.
+    ReturnLoadsWideStack,
+    /// A gate to a 16-bit stack loads more than SP. SDM 2 and APM 3 CALL, INT.
+    GateLoadsWideStack,
+    /// A far target is checked before it is cut. SDM 2 JMP, RET, IRET.
+    FarTargetWhole,
+    /// A target in narrower code of the same level, and the stack pointer of SYSEXIT, must be
+    /// canonical.
+    NarrowTargetCanonical,
+    /// A target in narrower code of an outer level must be canonical.
+    OuterTargetCanonical,
+    /// A far CALL pushes in the old mode, unless through a gate. SDM 2 CALL.
+    FarCallPushesFirst,
+    /// A call gate checks its target before it finds the new stack.
+    GateTargetCheckedFirst,
+    /// A gate obeys or ignores AC when it pushes, and under `gateCopiesAsCallee` reads parameters
+    /// with other rights.
+    GateRightsFree,
+    /// A far RET reads the outer stack before the code descriptor.
+    OuterStackReadFirst,
+    /// IRET and a far RET read, check and release their frame in any order.
+    FrameFaultsReorder,
+    /// A far RET cuts the length that it releases to the width of the old stack.
+    ReleasedLengthCut,
+    /// A return to an outer level makes null a segment that the 8086 modes left usable under a null
+    /// selector. SDM 2A IRET, APM 3 RET (Far).
+    ReturnDropsNull,
+    /// A return to an outer level makes such a segment unusable and keeps its selector.
+    ReturnDisablesNull,
+    /// Delivery and call gates check and store one slot at a time from the top, then the target.
+    FramePushedInOrder,
+    /// Delivery need not pad a selector with zeros.
+    FramePaddingFree,
+    /// Delivery checks the stack pointer as well as the slots of the frame.
+    StackTopChecked,
+    /// A fault for a non-canonical handler stack is not marked as external. APM 3 INT.
+    BadStackInternal,
+    /// A double fault saves another address than that of the faulting instruction.
+    DoubleFaultFrameFree,
+    /// A page fault's fetch bit is undefined unless EFER.NXE is set. APM 2 8.4.2.
+    FetchBitNeedsNxe,
+    /// A load of SS just after STI delays interrupts. SDM 3A 7.8.3.
+    MovSsShadowAfterSti,
+    /// A load of SS just after another delays interrupts. SDM 3A 7.8.3.
+    MovSsShadowAfterMovSs,
+    /// STI delays nothing if an NMI is pending. SDM 2 STI, APM 3 STI.
+    NmiAfterSti,
+    /// The FRED frame of an NMI omits the delay after STI. SDM 3A 8.3.2.1 against 8.3.5.
+    FredDropsStiDelay,
+    /// Changing the busy bit of a task checks, and may write, all eight bytes of its descriptor.
+    TaskCheckedWhole,
+    /// A task switch departs from what chips do where the manuals are open: what it saves, the
+    /// bits that a slot lacks, CR3, NT, VM, DR7.LE, the least limit and single steps.
+    TaskEffectsFree,
+    /// A stack selector in a task is read with its whole slot. APM 3 2.5.3.
+    TaskSelectorFillsSlot,
+    /// IRET to a task that is refused raises #GP. SDM 2 IRET.
+    TaskIretRaisesGp,
+    /// Long mode refuses a 16-bit task, or one that was never loaded.
+    NarrowTaskRefused,
+    /// In a 16-bit task INT n obeys a redirection map, ignores it or faults. SDM 3A 10.6.
+    NarrowTaskMapFree,
+    /// A pending virtual interrupt faults under the CR4 bit for the mode. SDM 3B 23.3.2, 23.4.
+    VipFaults,
+    /// A pending virtual interrupt faults in virtual-8086 mode under CR4.PVI alone.
+    PviCoversV86,
+    /// A pending virtual interrupt faults outside virtual-8086 mode under CR4.VME alone.
+    VmeCoversProtectedMode,
+    /// POPF that loads VIF keeps TF, against APM 3 POPF.
+    VifPopfKeepsTf,
+    /// IRET that loads VIF keeps TF. The SDM is silent.
+    VifIretKeepsTf,
+    /// A POPF, IRET or handler refused to virtual-8086 code makes or skips its stack reads and its
+    /// accessed mark before it faults.
+    V86RefusalsReorder,
+    /// A redirected INT n reads its vector as an explicit access, at user or kernel level.
+    V86VectorReadFree,
+    /// An interrupt from virtual-8086 mode need not keep segment bases. SDM 2 INT n.
+    LeavingV86DropsBase,
+    /// IRET to virtual-8086 mode refuses an offset above 16 bits. SDM 2A IRET.
+    WideV86TargetRefused,
+    /// IRET to virtual-8086 mode reads data selectors as words or as whole slots.
+    V86SlotsFree,
+    /// IRET inside virtual-8086 mode clears RF.
+    V86IretClearsRf,
+    /// A near CALL stores to its two stacks in any order. A near RET or INCSSP may report the fault
+    /// of its second load first.
+    ShadowOrderFree,
+    /// A near RET checks its target as soon as it pops it.
+    ReturnTargetCheckedFirst,
+    /// A 16-bit CALL saves all of EIP on the shadow stack, against SDM 2A CALL.
+    ShadowSavesWholeIp,
+    /// Delivery starts on the shadow stack before it pushes. APM 3 INT.
+    ShadowFrameFirst,
+    /// A frame on the shadow stack is checked and stored one slot at a time, downwards.
+    ShadowFramePushedInOrder,
+    /// The lowest slot of a shadow frame is checked before the token is taken.
+    ShadowSlotCheckedFirst,
+    /// A shadow stack that is already aligned to 8 is padded with four zero bytes. SDM 2A CALL.
+    ShadowPaddedAlways,
+    /// A shadow frame cuts the return address to the size of the pushes.
+    ShadowReturnCut,
+    /// Gates and far returns use all 64 bits of a shadow stack pointer, against SDM 2A CALL.
+    FarShadowWhole,
+    /// Only in long mode does a return refuse a shadow stack above 4 GB. APM 3 RET, IRET.
+    HighShadowOnReturn,
+    /// In long mode a far JMP need not refuse a shadow stack above 4 GB. APM 3 JMP.
+    HighShadowOnJump,
+    /// A token above a frame must end an aligned block of 32 bytes. SDM 1 18.2.3.
+    TokenBlockChecked,
+    /// A token with no frame must end an aligned block of 32 bytes. Intel erratum ADL036.
+    BareTokenBlockChecked,
+    /// The token of a task must end an aligned block of 32 bytes.
+    TaskTokenBlockChecked,
+    /// The alignment check of user code applies to its shadow stack.
+    ShadowAlignmentChecked,
+    /// WRSS checks alignment before the address of the first byte.
+    WrssAlignedFirst,
+    /// RSTORSSP checks alignment before the address of the first byte.
+    RstorsspAlignedFirst,
+    /// WRUSS checks alignment before the address of the first byte.
+    WrussAlignedFirst,
+    /// CLRSSBSY checks alignment before the address of the first byte.
+    ClrssbsyAlignedFirst,
+    /// CLRSSBSY keeps the shadow stack if the token is invalid. APM 3 CLRSSBSY.
+    ClrssbsyKeepsStack,
+    /// SAVEPREVSSP checks the mode bit. APM 3 SAVEPREVSSP.
+    SaveprevsspChecksMode,
+    /// RDSSP runs in the 8086 modes. SDM 2B RDSSP.
+    RdsspIn8086Mode,
+    /// A direct far transfer is not tracked. SDM 1 18.3 against 2A JMP.
+    DirectFarUntracked,
+    /// A missing ENDBR faults before an instruction that is too long.
+    EndbranchBeforeLength,
+    /// The kernel's read of the legacy map ignores the AC flag. SDM 1 18.3.6.
+    LegacyMapIgnoresAc,
+    /// SYSENTER from virtual-8086 mode copies the user's tracker if the kernel's tracking is off,
+    /// against SDM 1 Table 18-1.
+    SysenterCopiesTracker,
+    /// With transactions disabled, XBEGIN resets the branch tracker. SDM 1 18.3.7.1.
+    XbeginResetsTracker,
+    /// With transactions disabled, no single-step trap follows XBEGIN. SDM 1 17.3.7.
+    XbeginSkipsStep,
+    /// XTEST finds itself inside a lock that XACQUIRE elided.
+    LockElided,
+    /// Debug traps do not follow and report exactly the accesses to watched bytes, and the trap on a
+    /// task switch saves RF as 1.
+    DebugTrapsInexact,
+    /// Debug traps are inexact even for an unrepeated instruction on data, and unselected lanes match
+    /// or not.
+    PlainTrapsInexact,
+    /// Debug traps are inexact even for system instructions and delivery.
+    SystemTrapsInexact,
+    /// Outside long mode a breakpoint of length 8 matches as on either vendor.
+    LongBreakpointFree,
+    /// A code breakpoint with a length is undefined, so stuck. SDM 3B 20.2.4, APM 2 13.1.1.
+    LongCodeBreakpoint,
+    /// A port breakpoint without CR4.DE is undefined, so stuck. SDM 3B 20.2.4, APM 2 13.1.1.
+    DisabledPortBreakpoint,
+    /// DR6 names any breakpoints, though no access came near watched bytes.
+    TrapReportFree,
+    /// A debug exception also reports disabled breakpoints that match. SDM 3B 20.2.3.
+    DisabledSlotsReported,
+    /// A trap also reports a code breakpoint on the next instruction, unless RF is set.
+    NextBreakpointReported,
+    /// A debug exception keeps the hits that an earlier one left in DR6. SDM 3B 20.2.3.
+    OldHitsKept,
+    /// INT1 keeps the hits that an earlier debug exception left in DR6.
+    Int1KeepsHits,
+    /// INT1 leaves a debug control as it was.
+    Int1KeepsControls,
+    /// A debug exception without a bus lock sets bit 11 of DR6 to 1, against SDM 3B 20.2.3.
+    DebugSetsBusLockBit,
+    /// DR6 and DR7 keep or reset their bits for transactions and bus locks.
+    DebugBitsFree,
+    /// Stepping on branches, and recording them, counts those not taken. APM 2 13.1.6.
+    UntakenBranchTraps,
+    /// With a held trap, stepping on branches counts one that is not taken.
+    UntakenBranchTrapsIfHeld,
+    /// Stepping on branches traps on entering a handler, or miscounts a system call or its return.
+    /// APM 2 13.1.6.
+    KernelBranchStepFree,
+    /// HLT halts although TF is set.
+    SteppedHaltStops,
+    /// MWAIT waits although TF is set.
+    SteppedWaitStops,
+    /// MWAIT or MWAITX leaves RF set, loses its single step, and may put off a trap that is held.
+    WaitSkipsDebug,
+    /// A single-step trap held back by a load of SS follows INT or SYSCALL into the handler.
+    HeldStepTraps,
+    /// A trap held by STI is taken, and one held by a load of SS survives a fault or a second
+    /// load.
+    HeldTrapFree,
+    /// A load of SS does not hold back a code breakpoint.
+    BreakpointAfterMovSs,
+    /// A debug exception need not save RF as it is.
+    TrapResumeFlagFree,
+    /// RF stays clear when an instruction stops part-way, against APM 2 3.1.6.
+    SuspendKeepsRf,
+    /// An INS or OUTS that stops part-way sets RF even under `suspendKeepsRf`.
+    PortSuspendSetsRf,
+    /// Some faults save RF as 0, such as a double fault, a #GP or one in a switch of tasks.
+    FaultClearsRf,
+    /// The fault for a guarded debug register saves RF as 0.
+    GdFaultClearsRf,
+    /// CR0 need not keep its unused low bits. APM 2 3.1.1, APM 3 MOV CRn.
+    Cr0DropsUnused,
+    /// CR3 need not keep its unused low bits. SDM 3A 5.5.2, APM 2 3.1.2.
+    Cr3DropsUnused,
+    /// Outside 64-bit mode SMSW defines only 16 bits. SDM 2 SMSW.
+    SmswFreesUpperHalf,
+    /// Bad top entries of PAE paging are refused where they need not be.
+    PdptesRefused,
+    /// Changing CR0.WP or CR4.CET loads the top entries of PAE paging. APM 3 MOV CRn.
+    WriteProtectLoadsPdptes,
+    /// Cached translations outlast a change of CR4.PSE or EFER.NXE, and the setting of CR4.SMEP.
+    /// SDM 3A 5.10.4.1 flushes only for the last, APM 2 5.5.3 only for the first.
+    ControlsKeepTlb,
+    /// Cached translations outlast the setting of CR4.PKE or CR0.PG. SDM 3A 5.10.4.1 against
+    /// APM 2 5.5.3.
+    KeysKeepTlb,
+    /// Switching paging is stuck unless the code keeps its address. SDM 3A 12.8.5, APM 2 14.6.
+    PagingSwitchNeedsIdentity,
+    /// CR4.LA57 can change in long mode, which is not modelled. APM 2 3.1.3.
+    La57Changes,
+    /// SYSCALL does not check its entry point. APM 3 SYSCALL.
+    SyscallUnchecked,
+    /// SYSENTER_CS keeps 16 bits. APM 2 6.1.2.
+    SysenterCsNarrow,
+    /// A write to the reserved half of STAR faults, and of FMASK faults or is kept. SDM 3A 6.8.8.
+    SyscallMsrHalfCounts,
+    /// MONITOR and MWAIT run outside the kernel. APM 3 MONITOR.
+    UserMonitor,
+    /// MONITOR accepts an execute-only CS. The fault list of SDM 2 MONITOR against its text.
+    MonitorWatchesCode,
+    /// MWAIT and MWAITX ignore the upper half of RCX. APM 3 MWAIT, MWAITX.
+    MwaitIgnoresUpperRcx,
+    /// RDPRU changes CF and clears the other flags. APM 3 RDPRU.
+    RdpruSetsFlags,
+    /// A page fault of CLZERO names the addressed byte. APM 3 CLZERO.
+    ClzeroFaultsInLine,
+    /// ENQCMD and ENQCMDS check their destination before they read the command.
+    EnqcmdTargetFirst,
+    /// PVALIDATE checks its page outside an encrypted guest too. APM 3 PVALIDATE.
+    PvalidateChecksPage,
+    /// RSM outside the kernel raises #GP, not #UD.
+    RsmChecksLevel,
+    /// A write-only MSR may accept reserved bits, against SDM 2D WRMSR.
+    CommandBitsUnchecked,
+    /// After INIT, CR8 reads as before, and a write of that value is lost, against APM 2 14.1.3.
+    InitKeepsCr8,
+    /// INIT keeps XCR0 or the breakpoint masks. APM 2 14.1.3.
+    InitKeepsControls,
+    /// Outside guests, INIT goes before a single-step trap. SDM 3A 7.9, APM 2 8.5.
+    InitBeforeStep,
+    /// A command to lower INIT is sent as INIT. SDM 3A 13.6.1.
+    InitLowered,
+    /// A disabled APIC unmasks LINT0 and LINT1, against APM 2 16.3.1.
+    PinsLoseMask,
+    /// A signalled vector goes before a later, higher one of its class, against APM 2 16.6.4.
+    EarlierVectorFirst,
+    /// A read of TPR or PPR passes a MOV to CR8. SDM 3A 13.8.6.1.
+    TprReadPassesCr8,
+    /// The APIC may show a refused message or a bad address at any time. APM 2 16.4.6.
+    ApicErrorsFree,
+    /// The APIC departs from what AMD chips do with doubtful bits, commands about a level, a request
+    /// to itself while disabled, and the low half of PPR.
+    ApicCornersFree,
+    /// The deadline timer interrupts as it is armed, or expires early. Intel erratum SPR124.
+    DeadlineWriteInterrupts,
+    /// A timer count of 1 reads as 2, 0 or negative, and a write to the divisor wraps it, against
+    /// SDM 3A 13.5.4.
+    LastCountFree,
+    /// Entering a guest does not wait for buffered stores. SDM 3A 11.3 and APM 2 7.6.4 do not list
+    /// entries as serializing.
+    EntryKeepsBuffer,
+    /// A VMX exit under a VPID does not wait for buffered stores, nor does INIT in an SVM guest.
+    ExitKeepsBuffer,
+    /// Entering a guest, leaving one on Intel, or a switch of EPT by VMFUNC keeps prefetched code.
+    GuestSwitchKeepsPrefetch,
+    /// After a nested fault, the address still reaches its old page. SDM 3C 31.4.3.1 spares global
+    /// pages of other contexts; the APM is silent.
+    NestedFaultKeepsPage,
+    /// An exit from narrower code loses the upper halves of registers, and a VMX entry into such
+    /// code loses that of RSP. SDM 1 3.4.1.1 and 3C 29.3.2.3, APM 1 3.1.2.4.
+    ExitLosesUpperHalves,
+    /// An entry or exit that ends long mode loses the registers that only 64-bit code can name.
+    /// SDM 1 3.4.1.1; the APM is silent.
+    SwitchLosesRegisters,
+    /// Which doubtful states VMRUN refuses, and small effects of entering, running and leaving a
+    /// guest, need not be the usual ones (docs/GUESTS.md).
+    SvmEffectsFree,
+    /// A VMCB with reserved bits or contradictory state is undefined, so stuck. APM 2 15.12.3 and
+    /// Appendix B.
+    OddVmcb,
+    /// 32-bit code in virtual-8086 mode is stuck. APM 2 Table 1-1, against 15.5.1.
+    WideV86Code,
+    /// VMRUN and #VMEXIT check the top entries of PAE paging. APM 2 15.5.1 and 15.6.
+    VmrunChecksPdptes,
+    /// VMRUN may use the fields of VMSAVE in the host save area. APM 2 15.5.1.
+    WholeSaveArea,
+    /// An undefined clean bit covers the fields that have no bit. APM 2 15.15.3.
+    SpareCleanBitsCount,
+    /// The interrupt shadow that VMRUN loads acts as after MOV SS. APM 2 15.21.5.
+    GuestInterruptShadowHoldsTraps,
+    /// An event that VMRUN delivers does not run in the host's interrupt shadow. APM 2 15.21.5.
+    HostShadowEnds,
+    /// A refused VMRUN writes state back like any exit. APM 2 15.5.1.
+    RefusedVmrunSaves,
+    /// A refused VMRUN may or may not have loaded the guest's CR2 and DR6, and entered or left long
+    /// mode.
+    RefusedVmrunLoadsFree,
+    /// A refused VMRUN that saves nothing keeps the cached copy of the VMCB. APM 2 15.15.
+    RefusedVmrunKeepsCopy,
+    /// Memory faults of MONITOR precede its intercept, and the intercepts of INVLPGB precede #UD.
+    /// APM 2 15.9.
+    InterceptOrder,
+    /// A move of DR4 or DR5 is intercepted as one of DR6 or DR7.
+    DebugAliasResolved,
+    /// The count of PAUSE instructions may restart, or end one early. APM 2 15.9 and 15.14.4.
+    PauseCountLoose,
+    /// A virtual event that is held back stops the exit for an idle HLT. APM 2 15.9.
+    HeldEventNotIdle,
+    /// With virtual NMIs, IRET may or may not unblock physical ones. APM 2 15.21.10.
+    IretHostNmisFree,
+    /// Small parts of VMRUN and of its exits are free (docs/GUESTS.md).
+    SvmReportsFree,
+    /// An exit for INVPCID need not report its operands.
+    InvpcidReportFree,
+    /// Every data fault records the bytes that the guest could run. APM 2 15.8.4.
+    ExitFetchesCode,
+    /// An exit for a shutdown may save any state. APM 2 15.14.3.
+    ShutdownLosesGuest,
+    /// A null segment may be saved in a VMCB other than as it was, without attributes, or cleared.
+    NullSegmentSavedFree,
+    /// #VMEXIT reads the host's descriptors again. APM 2 15.6.
+    ExitReadsDescriptors,
+    /// An exit for #DB leaves the branch controls of DEBUGCTL set. APM 2 15.12.
+    DebugExitKeepsControls,
+    /// An exit after a fault saves RF as that fault would push it.
+    ExitSetsRf,
+    /// An exit for a task switch saves RF as delivery would push it.
+    TaskExitSetsRf,
+    /// An exit for INT1 saves RF as it was before the instruction.
+    Int1ExitKeepsRf,
+    /// INVLPGA misses a guest with nested paging. Linux 7.2, `svm_flush_tlb_gva`.
+    InvlpgaSparesNested,
+    /// A host that changes a guest's paging controls must flush, or is stuck. APM 2 15.16.
+    ControlsNeedFlush,
+    /// A host that changes a guest's CR0.WP must flush, or is stuck. APM 2 15.16.
+    WriteProtectNeedsFlush,
+    /// Any nested fault may be marked as a fetch if the host's tables cannot forbid code.
+    /// APM 2 8.4.2 and 15.25.6.
+    NestedFetchMarked,
+    /// A kernel access that nested paging refuses under GMET or SSS is reported as a user access.
+    /// AMD errata 1218 and 1244.
+    TrappedFetchLooksUser,
+    /// An absent or reserved nested entry does not report its mark for SSS.
+    AbsentEntryUnmarked,
+    /// A processor that has run another virtual processor of the guest needs a flush under xAVIC,
+    /// or is stuck. APM 2 15.29.4.3.
+    ApicPageIgnoresAsid,
+    /// Where the APM leaves AVIC open, it need not act as docs/GUESTS.md lists.
+    AvicFree,
+    /// Reserved values in AVIC, and debug traps at its exits, are stuck.
+    OddAvic,
+    /// With x2AVIC, an incomplete logical IPI reports the target's number, not its place in the
+    /// cluster plus a quarter of the cluster's number, rounded down.
+    IpiIndexCountsCluster,
+    /// Wrong controls for the size of addresses count as wrong host state. SDM 3C 29.2.4.
+    SizesAreHostState,
+    /// A VM entry does not check the upper half of the secondary exit controls, against
+    /// SDM 3C 29.2.1.2.
+    ExitControlsNarrow,
+    /// A VM entry checks RIP against the widest addresses, not the guest's. SDM 3C 29.3.1.4.
+    GuestRipWide,
+    /// A VM entry extends the top bit of a bounds directory's address over the equal bits above.
+    /// Intel erratum CML063.
+    BoundsBaseUnchecked,
+    /// A VM entry that fails has loaded valid state, or written VPPR. SDM 3C 29.3.
+    FailedEntryLoads,
+    /// A VM entry, even one that fails, clears the upper bytes of VTPR. SDM 3C 29.2.1.1.
+    EntryTrimsTpr,
+    /// A missing MSR in a list to load shuts the processor down. Intel erratum CML028.
+    MissingListedMsrFatal,
+    /// Lists refuse MSRs 900H to FFFH like those of the APIC. SDM 3A 13.12.4.
+    ListsRefusePastApic,
+    /// An injected NMI blocks the next one without virtual NMIs. SDM 3C 29.6.1.
+    InjectedNmiBlocks,
+    /// An injected exception 21 counts towards a double fault. SDM 3A Table 7-4.
+    InjectedControlFaultCounts,
+    /// A software interrupt injected after MOV SS takes a pending step into its handler.
+    /// SDM 3C 29.7.3.
+    InjectedIntSteps,
+    /// A VMCS that is active at VMXOFF may be written at any later time, so stuck. SDM 3C 27.11.1.
+    UnclearedVmcsLingers,
+    /// A VM exit goes before #NM. SDM 3C 28.1.1.
+    ExitBeforeDeviceFault,
+    /// Task-state segments fault before the exit for a task switch. SDM 3C 28.4.2.
+    TaskFaultsBeforeExit,
+    /// STI and MOV SS do not delay exits for interrupts, NMIs and INIT, and STI need not delay the
+    /// exit for an NMI window. SDM 3C 28.4.1, and 3D Appendix C against 3C 28.2.
+    ExitsIgnoreInterruptShadow,
+    /// An INIT sent to a guest that waits for its start exits afterwards. SDM 3C 28.2.
+    ParkedInitKept,
+    /// WBINVD with the prefix F2 exits as WBNOINVD.
+    WbinvdHeedsRepne,
+    /// The controls for INVPCID and VPID act although their field is not active, which is stuck.
+    /// Intel errata HSD99 and BDM102.
+    InactiveControlsAct,
+    /// Undefined bits in what a VMX exit reports are free.
+    VmxReportsFree,
+    /// Undefined bits in exits for a full log or a time-out are free, and either VMCS
+    /// notes the error of an access to a shadow VMCS.
+    VmxOptionsReportFree,
+    /// Fields that a VMX exit does not use hold anything, not zero or their old value.
+    IdleExitFieldsFree,
+    /// INS and OUTS report no address for an unusable segment in 64-bit mode. SDM 3C 30.2.1.
+    UnusableHidesAddress,
+    /// Exits from compatibility mode report only 32 bits of an address. SDM 3C 30.2.1.
+    ExitAddressNarrow,
+    /// An exit after MOV SS need not save the delayed single step. SDM 3C 30.3.4.
+    ExitDropsHeldStep,
+    /// A VMX preemption timer of 1 never expires. Intel erratum SPR61.
+    TimerOfOneStalls,
+    /// The preemption timer may lose less than its conversion to ticks of the crystal clock drops.
+    TimerLossFree,
+    /// After a write to the time-stamp counter, the preemption timer counts when bit `timerRate` of
+    /// the new value changes. SDM 3C 28.5.1.
+    TimerFollowsCounter,
+    /// Any slow instruction or delivery times out, not only exceptions and restarts. SDM 3C 28.2.
+    InstructionTimesOut,
+    /// An instruction timeout loses the state of the guest. SDM 3C 30.2.1.
+    TimeoutLosesGuest,
+    /// An instruction timeout does not report the event being delivered. SDM 3C 30.2.4.
+    TimeoutLosesEvent,
+    /// With RDTSC exiting, RDMSR does not scale the counter and may not offset it. SDM 3C 27.6.5.
+    TscMsrUnscaled,
+    /// An SVM guest with a scaled counter reads anything from TSC_ADJUST.
+    ScaledAdjustFree,
+    /// A violation on a guest's table gives #VE although the entry suppresses it. Intel erratum
+    /// SKX84.
+    SuppressIgnored,
+    /// EPT lookups cached under another VPID miss the APIC-access page. SDM 3C 32.4.5.
+    ApicPageMissed,
+    /// PPR reaches the virtual-APIC page before the exit, and RDMSR also gives the four bytes above
+    /// it. SDM 3C 32.1.3 and 32.5.
+    VirtualPprInPage,
+    /// After a virtual notification of user interrupts, the next request waits for a later
+    /// evaluation. SDM 3C 32.2.3.
+    NotificationHidesRequest,
+    /// Stack and system instructions and deliveries exit on the APIC-access page where a move would
+    /// not, or pass where they touch nothing. SDM 3C 32.4.4.
+    ApicExitsOptional,
+    /// A shadowed MOV to CR8 writes four bytes. SDM 3C 32.3.
+    VirtualTprNarrow,
+}

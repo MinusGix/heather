@@ -1,0 +1,257 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Apic.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[constructor-names-shared-within-module]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Each processor has an interrupt controller (APIC). It collects interrupts from devices, other
+//! processors and its own timer as a set of requested vectors. A vector's priority class is its top
+//! four bits. Its registers are MSRs in x2APIC mode. In xAPIC mode they are device memory, which is
+//! not modelled.
+//! SDM 3A 13.5, 13.8 and 13.12, APM 2 16.4, 16.6 and 16.11.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import option;
+import pair;
+export import x86::base::bits;
+export import x86::base::table;
+import x86::base::prelude;
+
+/// The sender of a `level` interrupt is told when software ends it.
+inductive Trigger { Edge, Level }
+
+generate decidable_eq(Trigger);
+
+inductive ApicSignal {
+    ApicSignal_Fixed(vector: Bits(8), trigger: Trigger),
+    /// From an external controller, past the priority rules.
+    ApicSignal_ExtInt(vector: Bits(8)),
+    /// The vector only tells sources apart.
+    ApicSignal_Nmi(vector: Bits(8)),
+    ApicSignal_Init,
+    /// Start running at this page.
+    ApicSignal_Sipi(page: Bits(8)),
+    /// The timer's pending interrupt, if any, is requested.
+    ApicSignal_Timer,
+    /// Asks an AMD guest to look at its virtual controller. APM 2 15.29.8.2.
+    ApicSignal_Doorbell,
+}
+
+generate decidable_eq(ApicSignal);
+
+/// The signals that start a processor.
+fn ApicSignal::boots(self apicSignal: ApicSignal) → Bool {
+    match apicSignal {
+        ApicSignal_Init => True,
+        ApicSignal_Sipi(_) => True,
+        ApicSignal_Fixed(_, _) => False,
+        ApicSignal_ExtInt(_) => False,
+        ApicSignal_Nmi(_) => False,
+        ApicSignal_Timer => False,
+        ApicSignal_Doorbell => False,
+    }
+}
+
+inductive Destination {
+    One(apicId: Bits(32)),
+    /// A group of 16 processors, and a set of its members.
+    Cluster(logical: Bits(32)),
+    All,
+    AllBut(apicId: Bits(32)),
+}
+
+/// A cluster number above one member bit.
+fn logicalId(apicId: Bits(32)) → Bits(32) { Bits::slice(apicId, 4, 16) ++ (Bits::ofNat(16, 1) << apicId.field(0, 4)) }
+
+fn Destination::includes(apicId: Bits(32), self destination: Destination) → Bool {
+    match destination {
+        One(i) => i == apicId,
+        Cluster(d) => Bits::slice(d, 16, 16) == Bits::slice(apicId, 4, 16) && d.bit(apicId.field(0, 4)),
+        All => True,
+        AllBut(i) => i != apicId,
+    }
+}
+
+record ApicMessage { signal: ApicSignal, dest: Destination }
+
+inductive Countdown { Counting(periodic: Bool, initial: Bits(32), current: Bits(32)), Deadline(time: Bits(64)) }
+
+record Timer { countdown: Countdown, vector: Bits(8), masked: Bool }
+
+/// Intel's timer that makes a guest exit, set by the processor's clock. SDM 3C 28.5.1.
+inductive PreemptionTimer { Stopped, Expired, Due(time: Nat) }
+
+generate decidable_eq(PreemptionTimer);
+
+/// The timers of a processor. Each takes its own steps.
+inductive TimerKind { TimerKind_Apic, TimerKind_Preemption }
+
+/// Sources of interrupts next to the processor. They act as devices.
+inductive LvtSource {
+    Thermal,
+    Counters,
+    Lint0,
+    Lint1,
+    Error,
+    /// Intel: hardware errors that were corrected.
+    Cmci,
+    /// AMD: further sources.
+    Extended(n: Bits(3)),
+}
+
+generate decidable_eq(LvtSource);
+
+inductive DeliveryMode {
+    DeliveryMode_Fixed,
+    DeliveryMode_Lowest,
+    DeliveryMode_Smi,
+    DeliveryMode_Reserved,
+    DeliveryMode_Nmi,
+    DeliveryMode_Init,
+    DeliveryMode_Sipi,
+    DeliveryMode_ExtInt,
+}
+
+generate decidable_eq(DeliveryMode);
+
+/// Bits 8 to 10 of a command or of the entry for a source.
+fn DeliveryMode::of({n: Nat}, x: Bits(n)) → DeliveryMode {
+    [DeliveryMode_Fixed, DeliveryMode_Lowest, DeliveryMode_Smi, DeliveryMode_Reserved, DeliveryMode_Nmi,
+        DeliveryMode_Init, DeliveryMode_Sipi, DeliveryMode_ExtInt].getD(x.field(8, 3), DeliveryMode_Reserved)
+}
+
+fn DeliveryMode::toBits(self deliveryMode: DeliveryMode) → Bits(3) {
+    match deliveryMode {
+        DeliveryMode_Fixed => Bits::ofNat(3, 0),
+        DeliveryMode_Lowest => Bits::ofNat(3, 1),
+        DeliveryMode_Smi => Bits::ofNat(3, 2),
+        DeliveryMode_Reserved => Bits::ofNat(3, 3),
+        DeliveryMode_Nmi => Bits::ofNat(3, 4),
+        DeliveryMode_Init => Bits::ofNat(3, 5),
+        DeliveryMode_Sipi => Bits::ofNat(3, 6),
+        DeliveryMode_ExtInt => Bits::ofNat(3, 7),
+    }
+}
+
+/// How a source interrupts. SDM 3A 13.5.1, APM 2 16.4.
+record LvtEntry {
+    vector: Bits(8),
+    mode: DeliveryMode,
+    masked: Bool,
+    /// How a pin is sensed; stored only.
+    activeLow: Bool,
+    /// How a pin is sensed; stored only.
+    levelSensed: Bool,
+}
+
+fn LvtEntry::toBits(self e: LvtEntry) → Bits(64) {
+    let switches = Bits::ofFlags(64, [Pair(13, e.activeLow), Pair(15, e.levelSensed), Pair(16, e.masked)]);
+    switches.splice(0, e.vector).splice(8, e.mode.toBits())
+}
+
+fn LvtEntry::ofBits(x: Bits(64)) → LvtEntry {
+    LvtEntry(vector := Bits::slice(x, 0, 8), mode := DeliveryMode::of(x), masked := x.bit(16), activeLow := x.bit(13),
+        levelSensed := x.bit(15))
+}
+
+def LvtEntry::initial: LvtEntry =
+    LvtEntry(vector := Bits::ofNat(8, 0), mode := DeliveryMode_Fixed, masked := True, activeLow := False,
+    levelSensed := False);
+
+inductive ApicError { NotAccepted, LowestRefused, SentIllegal, ReceivedIllegal }
+
+/// The position in the error register.
+fn ApicError::bit(self apicError: ApicError) → Nat {
+    match apicError {
+        NotAccepted => 2,
+        LowestRefused => 4,
+        SentIllegal => 5,
+        ReceivedIllegal => 6,
+    }
+}
+
+def VectorSet: Type = Bits(256);
+
+fn VectorSet::highest(x: VectorSet) → Option<Bits(8)> {
+    if x == Bits::ofNat(256, 0) { None } else { Some(Bits::ofNat(8, x.toNat().log2())) }
+}
+
+fn priorityClass(vector: Bits(8)) → Bits(4) { Bits::slice(vector, 4, 4) }
+
+/// The controller refuses the lowest class.
+fn legalVector(vector: Bits(8)) → Bool { priorityClass(vector) != Bits::ofNat(4, 0) }
+
+/// `offered`, `priorityRaced`, `priorityReset`, `priorityMoved` and `timerEarly` are not registers:
+/// they record history that decides which outcomes are open.
+record Apic {
+    /// Waiting to be taken by the processor.
+    irr: VectorSet,
+    /// Taken by the processor and not yet ended by software.
+    isr: VectorSet,
+    /// Last requested with a `level` trigger.
+    tmr: VectorSet,
+    /// Next in line, whatever the task priority, when another request came. Serving a request
+    /// clears the set.
+    offered: VectorSet,
+    extIntPending: Option<Bits(8)>,
+    nmiPending: Bool,
+    initPending: Bool,
+    /// The sources seen since the last non-maskable interrupt was taken. SDM 3A 7.7.3.
+    nmiSources: Bits(16),
+    /// The last startup signal since INIT arrived.
+    sipiVector: Option<Bits(8)>,
+    /// After INIT this processor boots at once; the others wait for a startup signal.
+    bsp: Bool,
+    x2Mode: Bool,
+    /// Bit 8 of the spurious-vector register.
+    enabled: Bool,
+    spuriousVector: Bits(8),
+    /// The low half of the priority register, which has no effect; CR8 is the high half.
+    subPriority: Bits(4),
+    /// A new priority masked the interrupt being signalled, or INIT dropped it.
+    priorityRaced: Bool,
+    /// The priority has not been written since INIT.
+    priorityReset: Bool,
+    /// A write through CR8 may still be on its way to the priority register.
+    priorityMoved: Bool,
+    /// Devices are not told when a `level` interrupt ends.
+    suppressEoiBroadcast: Bool,
+    timer: Timer,
+    /// How long before the written deadline the timer is due.
+    timerEarly: Bits(64),
+    /// The vector of a timer interrupt on its way.
+    timerPending: Option<Bits(8)>,
+    preemptionTimer: PreemptionTimer,
+    doorbell: Bool,
+    /// How each local source interrupts.
+    lvt: Table<LvtSource, LvtEntry>,
+    /// The errors since the error register was last written, and those it shows.
+    newErrors: Bits(8),
+    /// The errors since the error register was last written, and those it shows.
+    esr: Bits(8),
+    /// The timer's rate; stored only.
+    divider: Bits(4),
+    /// A hint for lowest-priority delivery; stored only.
+    focusOff: Bool,
+}
+
+/// Enabled and in x2APIC mode, with nothing pending and the timer stopped.
+def Apic::idle: Apic =
+    Apic(irr := Bits::ofNat(256, 0), isr := Bits::ofNat(256, 0), tmr := Bits::ofNat(256, 0),
+    offered := Bits::ofNat(256, 0), nmiPending := False, extIntPending := None, initPending := False,
+    sipiVector := None, bsp := False, x2Mode := True, enabled := True, spuriousVector := Bits::ofNat(8, 0xFF),
+    subPriority := Bits::ofNat(4, 0), priorityRaced := False, priorityReset := False, priorityMoved := False,
+    nmiSources := Bits::ofNat(16, 0),
+    timer := Timer(countdown := Counting(False, Bits::ofNat(32, 0), Bits::ofNat(32, 0)), vector := Bits::ofNat(8, 0),
+    masked := True), timerEarly := Bits::ofNat(64, 0), timerPending := None, preemptionTimer := Stopped,
+    doorbell := False, lvt := Table::const(LvtEntry::initial), newErrors := Bits::ofNat(8, 0), esr := Bits::ofNat(8, 0),
+    suppressEoiBroadcast := False, divider := Bits::ofNat(4, 0), focusOff := False);

@@ -1,0 +1,323 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Regs.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! The registers of one logical processor.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import option;
+export import x86::base::address;
+export import x86::state::cet;
+export import x86::state::debug;
+export import x86::state::fred;
+export import x86::state::paging;
+export import x86::state::x87;
+export import x86::state::tiles;
+export import x86::state::uintr;
+export import x86::state::segment;
+export import x86::base::size;
+export import x86::state::virt;
+export import x86::base::table;
+import x86::base::bits;
+import x86::base::prelude;
+
+inductive Gpr {
+    Rax,
+    Rcx,
+    Rdx,
+    Rbx,
+    Rsp,
+    Rbp,
+    Rsi,
+    Rdi,
+    R8,
+    R9,
+    R10,
+    R11,
+    R12,
+    R13,
+    R14,
+    R15,
+    R16,
+    R17,
+    R18,
+    R19,
+    R20,
+    R21,
+    R22,
+    R23,
+    R24,
+    R25,
+    R26,
+    R27,
+    R28,
+    R29,
+    R30,
+    R31,
+}
+
+generate decidable_eq(Gpr);
+
+fn Gpr::ofBits(x: Bits(5)) → Gpr {
+    [Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17, R18, R19, R20, R21, R22,
+        R23, R24, R25, R26, R27, R28, R29, R30, R31].getD(x.toNat(), Rax)
+}
+
+fn Gpr::ofNumber(n: Nat) → Gpr { Gpr::ofBits(Bits::ofNat(5, n)) }
+
+fn Gpr::number(self gpr: Gpr) → Nat {
+    match gpr {
+        Rax => 0,
+        Rcx => 1,
+        Rdx => 2,
+        Rbx => 3,
+        Rsp => 4,
+        Rbp => 5,
+        Rsi => 6,
+        Rdi => 7,
+        R8 => 8,
+        R9 => 9,
+        R10 => 10,
+        R11 => 11,
+        R12 => 12,
+        R13 => 13,
+        R14 => 14,
+        R15 => 15,
+        R16 => 16,
+        R17 => 17,
+        R18 => 18,
+        R19 => 19,
+        R20 => 20,
+        R21 => 21,
+        R22 => 22,
+        R23 => 23,
+        R24 => 24,
+        R25 => 25,
+        R26 => 26,
+        R27 => 27,
+        R28 => 28,
+        R29 => 29,
+        R30 => 30,
+        R31 => 31,
+    }
+}
+
+/// A vector register number.
+def VReg: Type = Bits(5);
+
+/// A mask register.
+record KReg { number: Bits(3) }
+
+generate decidable_eq(KReg);
+
+/// An MMX register: the low 64 bits of the x87 register with the same physical number.
+record MReg { number: Bits(3) }
+
+inductive Seg { Es, Cs, Ss, Ds, Fs, Gs }
+
+generate decidable_eq(Seg);
+
+def Seg::all: List<Seg> = [Es, Cs, Ss, Ds, Fs, Gs];
+
+fn Seg::number(self s: Seg) → Nat { Seg::all.idxOf(s) }
+
+/// The registers that instructions change at every privilege level. SDM 1 3.2.
+record UserRegs {
+    gpr: Table<Gpr, Bits(64)>,
+    rip: Bits(64),
+    flags: Flags,
+    /// The rest of RFLAGS, of which user code can change only some bits.
+    systemFlags: SystemFlags,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    es: Segment,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    cs: Segment,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    ss: Segment,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    ds: Segment,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    fs: Segment,
+    /// The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    gs: Segment,
+    vec: Table<VReg, Bits(512)>,
+    mask: Table<KReg, Bits(64)>,
+    x87: X87,
+    mxcsr: Mxcsr,
+    tiles: Tiles,
+    /// Rights that user code can withdraw from groups of pages.
+    pkru: Bits(32),
+    /// The top of the shadow stack.
+    ssp: Bits(64),
+}
+
+/// The kernel's registers. User code changes them only by changing level, switching tasks
+/// or taking an interrupt, except for the tracker in `cet` and the enable flag in `uintr`.
+record SystemRegs {
+    /// The local descriptor table and the task-state segment.
+    ldtr: SystemSegment,
+    tr: Tss,
+    /// The global descriptor table and the interrupt descriptor table.
+    gdtr: TableRegister,
+    idtr: TableRegister,
+    /// The privilege level: 0 is the kernel, 3 is user code.
+    cpl: Bits(2),
+    cr0: Cr0,
+    /// Where the most recent page fault struck.
+    cr2: Bits(64),
+    cr3: Cr3,
+    cr4: Cr4,
+    /// Interrupts whose priority class is this or lower wait.
+    cr8: Bits(4),
+    xcr0: Xcr0,
+    /// The kernel's own state components that XSAVES may save.
+    xss: Bits(64),
+    /// State components whose use faults, and those behind the last such fault. SDM 1 13.14.
+    xfd: Bits(64),
+    /// State components whose use faults, and those behind the last such fault. SDM 1 13.14.
+    xfdErr: Bits(64),
+    efer: Efer,
+    debug: Debug,
+    /// The selectors that SYSCALL and SYSRET load.
+    star: Star,
+    /// The entry points of SYSCALL from 64-bit and from 32-bit code.
+    lstar: Bits(64),
+    cstar: Bits(64),
+    /// The flags that SYSCALL clears.
+    fmask: Bits(64),
+    /// The base that SWAPGS exchanges with that of GS.
+    kernelGsBase: Bits(64),
+    sysenter: Sysenter,
+    /// A number the kernel gives this processor, which user code can read.
+    tscAux: Bits(32),
+    /// What the time-stamp counter adds to the processor's clock.
+    tscAdjust: Bits(64),
+    /// The table of memory types that page entries index.
+    pat: Bits(64),
+    /// As `pkru`, for the kernel's pages.
+    pkrs: Bits(32),
+    /// The name of the running process in commands to devices; bit 31 says that it is valid.
+    pasid: Bits(64),
+    /// The address of the bitmap that grants MSRs to user code; bit 0 enables it.
+    userMsrCtl: Bits(64),
+    cet: Cet,
+    fred: Fred,
+    uintr: Uintr,
+    virt: Virt,
+}
+
+/// The instruction that holds back interrupts until the next one completes. SDM 2 STI and MOV.
+inductive InterruptShadow { InterruptShadow_None, InterruptShadow_Sti, InterruptShadow_MovSs }
+
+generate decidable_eq(InterruptShadow);
+
+/// A copy of the registers that XSAVE manages. Of `gpr`, only R16 to R31 count. SDM 1 13.5,
+/// APX 3.1.4.3.3.
+record XsaveState {
+    gpr: Table<Gpr, Bits(64)>,
+    vec: Table<VReg, Bits(512)>,
+    mask: Table<KReg, Bits(64)>,
+    x87: X87,
+    mxcsr: Mxcsr,
+    tiles: Tiles,
+    pkru: Bits(32),
+    pasid: Bits(64),
+    cet: Cet,
+    uintr: Uintr,
+}
+
+/// What the processor remembers of the last XRSTOR or XRSTORS. SDM 1 13.6.
+record XrstorInfo {
+    /// Who ran it.
+    cpl: Bits(2),
+    inGuest: Bool,
+    address: Bits(64),
+    /// The layout word of the area, and the components that a save to it may skip. The upper half of
+    /// `components` lists them for code outside 64-bit mode, which saves fewer registers.
+    xcompBv: Bits(64),
+    /// The layout word of the area, and the components that a save to it may skip. The upper half of
+    /// `components` lists them for code outside 64-bit mode, which saves fewer registers.
+    components: Bits(64),
+    result: XsaveState,
+}
+
+/// The classes of interrupt that decide what a fault during a delivery turns into.
+inductive ExceptionClass { Benign, Contributory, PageFault, DoubleFault }
+
+generate decidable_eq(ExceptionClass);
+
+/// What the processor remembers outside the registers that instructions name.
+record HiddenRegs {
+    interruptShadow: InterruptShadow,
+    /// NMIs wait until the handler of the last one returns.
+    nmiBlocked: Bool,
+    /// A debug trap is owed for a breakpoint.
+    breakpointDue: PendingBreakpoint,
+    /// A debug trap is owed for a bus lock.
+    busLockDue: Bool,
+    /// The class of the interrupt being delivered, until its delivery ends.
+    delivering: Option<ExceptionClass>,
+    xrstorInfo: Option<XrstorInfo>,
+    /// The line of memory that MONITOR watches, or nothing.
+    monitored: Loc,
+}
+
+def HiddenRegs::initial: HiddenRegs =
+    HiddenRegs(interruptShadow := InterruptShadow_None, nmiBlocked := False, breakpointDue := No, busLockDue := False,
+    delivering := None, xrstorInfo := None, monitored := Nil);
+
+/// The state an instruction computes on. A fault restores it.
+record Regs extends UserRegs, SystemRegs, HiddenRegs {}
+
+fn Regs::rflags(self r: Regs) → Bits(64) { r.flags.toBits() | r.systemFlags.toBits() }
+
+/// The time-stamp counter when the clock shows `time`. SDM 3B 20.17.3.
+fn Regs::timeStamp(self r: Regs, time: Nat) → Bits(64) { Bits::ofNat(64, time) + r.tscAdjust }
+
+/// What a deadline is compared with: the counter, which may wrap, until the clock outgrows 64
+/// bits. From then on every deadline is past, so none is missed forever.
+fn Regs::timerTime(self r: Regs, time: Nat) → Nat { if time < 2 ^ 64 { r.timeStamp(time).toNat() } else { time } }
+
+fn Regs::pasidValid(self r: Regs) → Bool { r.pasid.bit(31) }
+
+fn Regs::userMsrsEnabled(self r: Regs) → Bool { r.userMsrCtl.bit(0) }
+
+fn Regs::segment(self r: Regs, seg: Seg) → Segment {
+    match seg {
+        Es => r.es,
+        Cs => r.cs,
+        Ss => r.ss,
+        Ds => r.ds,
+        Fs => r.fs,
+        Gs => r.gs,
+    }
+}
+
+fn Regs::setSegment(self r: Regs, seg: Seg, x: Segment) → Regs {
+    match seg {
+        Es => r with { es = x },
+        Cs => r with { cs = x },
+        Ss => r with { ss = x },
+        Ds => r with { ds = x },
+        Fs => r with { fs = x },
+        Gs => r with { gs = x },
+    }
+}
+
+fn Regs::xsaveState(self r: Regs) → XsaveState {
+    XsaveState(r.gpr, r.vec, r.mask, r.x87, r.mxcsr, r.tiles, r.pkru, r.pasid, r.cet, r.uintr)
+}
+
+fn Regs::withXsaveState(self r: Regs, m: XsaveState) → Regs {
+    r with { gpr = m.gpr, vec = m.vec, mask = m.mask, x87 = m.x87, mxcsr = m.mxcsr, tiles = m.tiles, pkru = m.pkru,
+        pasid = m.pasid, cet = m.cet, uintr = m.uintr }
+}

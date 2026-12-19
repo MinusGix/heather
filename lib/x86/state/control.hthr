@@ -1,0 +1,255 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Control.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Registers made of named bits, under the manuals' names. The `Flags` are carry, parity,
+//! auxiliary carry, zero, sign, overflow and direction. Where `ofBits` is partial, it is `none` when
+//! a bit that is not modelled is set.
+
+import bool;
+import list;
+import option;
+import pair;
+export import x86::base::bits;
+
+/// The bits of RFLAGS that ordinary instructions compute and test.
+record Flags { cf: Bool, pf: Bool, af: Bool, zf: Bool, sf: Bool, of: Bool, df: Bool }
+
+fn Flags::toBits(self f: Flags) → Bits(64) {
+    Bits::ofFlags(64,
+        [Pair(0, f.cf), Pair(2, f.pf), Pair(4, f.af), Pair(6, f.zf), Pair(7, f.sf), Pair(10, f.df), Pair(11, f.of)])
+}
+
+fn Flags::ofBits(x: Bits(64)) → Flags {
+    Flags(cf := x.bit(0), pf := x.bit(2), af := x.bit(4), zf := x.bit(6), sf := x.bit(7), of := x.bit(11),
+        df := x.bit(10))
+}
+
+inductive Flag { Cf, Pf, Af, Zf, Sf, Of }
+
+fn Flags::get(self f: Flags, flag: Flag) → Bool {
+    match flag {
+        Cf => f.cf,
+        Pf => f.pf,
+        Af => f.af,
+        Zf => f.zf,
+        Sf => f.sf,
+        Of => f.of,
+    }
+}
+
+fn Flags::set(self f: Flags, b: Bool, flag: Flag) → Flags {
+    match flag {
+        Cf => f with { cf = b },
+        Pf => f with { pf = b },
+        Af => f with { af = b },
+        Zf => f with { zf = b },
+        Sf => f with { sf = b },
+        Of => f with { of = b },
+    }
+}
+
+/// Set `flag` to `b` and clear the other arithmetic flags.
+fn Flags::only(flag: Flag, b: Bool, self f: Flags) → Flags {
+    (Flags::ofBits(Bits::ofNat(64, 0)) with { df = f.df }).set(b, flag)
+}
+
+/// The bits of RFLAGS that control traps, interrupts and checks. `ie` is IF.
+record SystemFlags {
+    tf: Bool,
+    ie: Bool,
+    nt: Bool,
+    rf: Bool,
+    vm: Bool,
+    ac: Bool,
+    vif: Bool,
+    vip: Bool,
+    id: Bool,
+    iopl: Bits(2),
+}
+
+fn SystemFlags::toBits(self f: SystemFlags) → Bits(64) {
+    Bits::ofFlags(64,
+        [Pair(1, True), Pair(8, f.tf), Pair(9, f.ie), Pair(12, f.iopl.bit(0)), Pair(13, f.iopl.bit(1)), Pair(14, f.nt),
+        Pair(16, f.rf), Pair(17, f.vm), Pair(18, f.ac), Pair(19, f.vif), Pair(20, f.vip), Pair(21, f.id)])
+}
+
+fn SystemFlags::ofBits(x: Bits(64)) → SystemFlags {
+    SystemFlags(tf := x.bit(8), ie := x.bit(9), nt := x.bit(14), rf := x.bit(16), vm := x.bit(17), ac := x.bit(18),
+        vif := x.bit(19), vip := x.bit(20), id := x.bit(21), iopl := Bits::slice(x, 12, 2))
+}
+
+/// Protection, paging and caching switches. SDM 3A 2.5, APM 2 3.1.1.
+record Cr0 {
+    pe: Bool,
+    mp: Bool,
+    em: Bool,
+    ts: Bool,
+    ne: Bool,
+    wp: Bool,
+    am: Bool,
+    nw: Bool,
+    cd: Bool,
+    pg: Bool,
+    /// Unused bits that a write left set.
+    spare: Bits(64),
+}
+
+def Cr0::unused: Bits(64) = Bits::ofNat(64, 0x1FFAFFC0);
+
+fn Cr0::toBits(self c: Cr0) → Bits(64) {
+    c.spare & Cr0::unused | Bits::ofFlags(64,
+        [Pair(0, c.pe), Pair(1, c.mp), Pair(2, c.em), Pair(3, c.ts), Pair(4, True), Pair(5, c.ne), Pair(16, c.wp),
+        Pair(18, c.am), Pair(29, c.nw), Pair(30, c.cd), Pair(31, c.pg)])
+}
+
+fn Cr0::ofBits(x: Bits(64)) → Cr0 {
+    Cr0(pe := x.bit(0), mp := x.bit(1), em := x.bit(2), ts := x.bit(3), ne := x.bit(5), wp := x.bit(16),
+        am := x.bit(18), nw := x.bit(29), cd := x.bit(30), pg := x.bit(31), spare := Bits::ofNat(64, 0))
+}
+
+/// The root of the page tables. `low` is the context identifier when CR4.PCIDE is set,
+/// and holds cache controls otherwise. SDM 3A 5.5.2, APM 2 5.3.2.
+record Cr3 {
+    low: Bits(12),
+    frame: Bits(40),
+    /// Addresses in the lower half carry a tag from bit 57 or 48.
+    lamU57: Bool,
+    /// Addresses in the lower half carry a tag from bit 57 or 48.
+    lamU48: Bool,
+}
+
+fn Cr3::toBits(self c: Cr3) → Bits(64) {
+    (c.frame ++ c.low).zext(64) | Bits::ofFlags(64, [Pair(61, c.lamU57), Pair(62, c.lamU48)])
+}
+
+fn Cr3::ofBits(x: Bits(64)) → Cr3 {
+    Cr3(low := Bits::slice(x, 0, 12), frame := Bits::slice(x, 12, 40), lamU57 := x.bit(61), lamU48 := x.bit(62))
+}
+
+fn Cr3::cacheBits(self c: Cr3) → Bits(2) { Bits::slice(c.low, 3, 2) }
+
+/// Switches for later extensions. SDM 3A 2.5, APM 2 3.1.3.
+record Cr4 {
+    vme: Bool,
+    pvi: Bool,
+    tsd: Bool,
+    de: Bool,
+    pse: Bool,
+    pae: Bool,
+    mce: Bool,
+    pge: Bool,
+    pce: Bool,
+    osfxsr: Bool,
+    osxmmexcpt: Bool,
+    umip: Bool,
+    la57: Bool,
+    vmxe: Bool,
+    smxe: Bool,
+    fsgsbase: Bool,
+    pcide: Bool,
+    osxsave: Bool,
+    kl: Bool,
+    smep: Bool,
+    smap: Bool,
+    pke: Bool,
+    cet: Bool,
+    pks: Bool,
+    uintr: Bool,
+    lass: Bool,
+    lamSup: Bool,
+    fred: Bool,
+}
+
+fn Cr4::toBits(self c: Cr4) → Bits(64) {
+    Bits::ofFlags(64,
+        [Pair(0, c.vme), Pair(1, c.pvi), Pair(2, c.tsd), Pair(3, c.de), Pair(4, c.pse), Pair(5, c.pae), Pair(6, c.mce),
+        Pair(7, c.pge), Pair(8, c.pce), Pair(9, c.osfxsr), Pair(10, c.osxmmexcpt), Pair(11, c.umip), Pair(12, c.la57),
+        Pair(13, c.vmxe), Pair(14, c.smxe), Pair(16, c.fsgsbase), Pair(17, c.pcide), Pair(18, c.osxsave),
+        Pair(19, c.kl), Pair(20, c.smep), Pair(21, c.smap), Pair(22, c.pke), Pair(23, c.cet), Pair(24, c.pks),
+        Pair(25, c.uintr), Pair(27, c.lass), Pair(28, c.lamSup), Pair(32, c.fred)])
+}
+
+fn Cr4::ofBits(x: Bits(64)) → Cr4 {
+    Cr4(vme := x.bit(0), pvi := x.bit(1), tsd := x.bit(2), de := x.bit(3), pse := x.bit(4), pae := x.bit(5),
+        mce := x.bit(6), pge := x.bit(7), pce := x.bit(8), osfxsr := x.bit(9), osxmmexcpt := x.bit(10),
+        umip := x.bit(11), la57 := x.bit(12), vmxe := x.bit(13), smxe := x.bit(14), fsgsbase := x.bit(16),
+        pcide := x.bit(17), osxsave := x.bit(18), kl := x.bit(19), smep := x.bit(20), smap := x.bit(21),
+        pke := x.bit(22), cet := x.bit(23), pks := x.bit(24), uintr := x.bit(25), lass := x.bit(27),
+        lamSup := x.bit(28), fred := x.bit(32))
+}
+
+/// The width of linear addresses in long mode.
+fn Cr4::linearBits(self c: Cr4) → Nat { if c.la57 { 57 } else { 48 } }
+
+/// Switches for 64-bit mode and AMD's extensions. SDM 3A 2.2.1, APM 2 3.1.7.
+record Efer {
+    sce: Bool,
+    lme: Bool,
+    lma: Bool,
+    nxe: Bool,
+    svme: Bool,
+    ffxsr: Bool,
+    tce: Bool,
+    intwb: Bool,
+    uaie: Bool,
+    aibrse: Bool,
+    enhancedTlbi: Bool,
+}
+
+fn Efer::toBits(self c: Efer) → Bits(64) {
+    Bits::ofFlags(64,
+        [Pair(0, c.sce), Pair(8, c.lme), Pair(10, c.lma), Pair(11, c.nxe), Pair(12, c.svme), Pair(14, c.ffxsr),
+        Pair(15, c.tce), Pair(18, c.intwb), Pair(20, c.uaie), Pair(21, c.aibrse), Pair(24, c.enhancedTlbi)])
+}
+
+/// Ignores the bits that are not modelled.
+fn Efer::known(x: Bits(64)) → Efer {
+    Efer(sce := x.bit(0), lme := x.bit(8), lma := x.bit(10), nxe := x.bit(11), svme := x.bit(12), ffxsr := x.bit(14),
+        tce := x.bit(15), intwb := x.bit(18), uaie := x.bit(20), aibrse := x.bit(21), enhancedTlbi := x.bit(24))
+}
+
+def Efer::initial: Efer = Efer::known(Bits::ofNat(64, 0));
+
+/// `none` if a bit that is not modelled is set, such as the retired LMSLE and MCOMMIT.
+fn Efer::ofBits(x: Bits(64)) → Option<Efer> { if Efer::known(x).toBits() == x { Some(Efer::known(x)) } else { None } }
+
+/// Which groups of registers are enabled. SDM 3A 2.6.
+record Xcr0 {
+    x87: Bool,
+    sse: Bool,
+    avx: Bool,
+    bndregs: Bool,
+    bndcsr: Bool,
+    opmask: Bool,
+    zmmHi256: Bool,
+    hi16Zmm: Bool,
+    pkru: Bool,
+    tilecfg: Bool,
+    tiledata: Bool,
+    apx: Bool,
+}
+
+fn Xcr0::toBits(self c: Xcr0) → Bits(64) {
+    Bits::ofFlags(64,
+        [Pair(0, c.x87), Pair(1, c.sse), Pair(2, c.avx), Pair(3, c.bndregs), Pair(4, c.bndcsr), Pair(5, c.opmask),
+        Pair(6, c.zmmHi256), Pair(7, c.hi16Zmm), Pair(9, c.pkru), Pair(17, c.tilecfg), Pair(18, c.tiledata),
+        Pair(19, c.apx)])
+}
+
+fn Xcr0::ofBits(x: Bits(64)) → Option<Xcr0> {
+    let c: Xcr0 = Xcr0(x87 := x.bit(0), sse := x.bit(1), avx := x.bit(2), bndregs := x.bit(3), bndcsr := x.bit(4),
+        opmask := x.bit(5), zmmHi256 := x.bit(6), hi16Zmm := x.bit(7), pkru := x.bit(9), tilecfg := x.bit(17),
+        tiledata := x.bit(18), apx := x.bit(19));
+    if c.toBits() == x { Some(c) } else { None }
+}
+
+fn Xcr0::consistent(self x: Xcr0) → Bool {
+    x.x87 && (x.sse || !x.avx) && x.bndregs == x.bndcsr && (x.avx || !x.opmask) && x.opmask == x.zmmHi256 && x.opmask ==
+        x.hi16Zmm && x.tilecfg == x.tiledata
+}

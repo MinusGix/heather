@@ -1,0 +1,93 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Config/Profile.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! A profile says which choices a machine never, sometimes or always shows.
+
+import bool;
+export import x86::config::choice;
+
+/// How often a machine shows a choice where it could.
+inductive Policy { Never, May, Always }
+
+fn Policy::admits(self policy: Policy, shown: Bool) → Bool {
+    match policy {
+        Never => !shown,
+        May => True,
+        Always => shown,
+    }
+}
+
+/// The `wish`, if the policy admits it, and otherwise its opposite.
+fn Policy::pick(self x: Policy, wish: Bool) → Bool { if x.admits(wish) { wish } else { !wish } }
+
+/// When a machine shows each choice. Rules that ask `allows` treat `always` as `may`.
+def Profile: Type = Choice → Policy;
+
+fn Profile::allows(p: Profile, d: Choice) → Bool { p(d).admits(True) }
+
+/// No `Choice` is shown, but as `AccessLog.trapFirst` says. Chips always show a few, so this is no
+/// real processor.
+def Profile::strict: Profile = λ _ => Never;
+
+/// Every `Choice` may show. Most `Quirk`s follow each processor's vendor, so this is not the union
+/// of the two vendors' machines.
+def Profile::all: Profile = λ _ => May;
+
+/// Assumes debug traps are exact, which neither vendor promises.
+fn Profile::withExactTraps(p: Profile) → Profile {
+    λ d => match d {
+        DebugTrapsInexact => Never,
+        PlainTrapsInexact => Never,
+        SystemTrapsInexact => Never,
+        TrapReportFree => Never,
+        LongBreakpointFree => Never,
+        DisabledSlotsReported => Never,
+        TrapResumeFlagFree => Never,
+        ExitDropsHeldStep => Never,
+        _ => p(d),
+    }
+}
+
+/// Assumes that fetched code is current, but for code read ahead, if no processor starts with
+/// prefetched code (docs/MEMORY.md 34, 37, 38).
+fn Profile::withCurrentCode(p: Profile) → Profile {
+    λ d => match d {
+        StaleCode => Never,
+        StaleOwnCode => Never,
+        StreamedCodeMissed => Never,
+        _ => p(d),
+    }
+}
+
+/// Assumes INVLPGB ends only after buffered stores and drops fetched code on the processors it
+/// concerns. AMD promises only part of it.
+fn Profile::withOrderedShootdowns(p: Profile) → Profile {
+    λ d => match d {
+        InvlpgbPassesIssuer => Never,
+        InvlpgbPassesTarget => Never,
+        InvlpgbKeepsCode => Never,
+        _ => p(d),
+    }
+}
+
+/// Assumes that INIT and startup signals arrive after older signals and are not dropped on the way,
+/// which neither vendor promises. INIT may still pass a startup signal. On AMD it also assumes that no
+/// message is refused and no APIC address is bad.
+fn Profile::withOrderedStartup(p: Profile) → Profile {
+    λ d => match d {
+        StartupUnordered => Never,
+        ApicErrorsFree => Never,
+        _ => p(d),
+    }
+}
+
+fn Profile::Le(p: Profile, q: Profile) → Type {
+    (d: Choice) → (shown: Bool) → p(d).admits(shown) = True → q(d).admits(shown) = True
+}

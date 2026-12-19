@@ -1,0 +1,134 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Machine/Prog.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! The free monad over `Req`, with early exits. An instruction that loads from `loc` and returns
+//! the value is `ask (.load loc) fun v => ret v`. The machine answers one request per step, so other
+//! processors can run between any two requests of an instruction.
+
+import bool;
+import derive;
+import list;
+import logic;
+import option;
+export import x86::state::interrupt;
+export import x86::machine::request;
+
+/// What the model leaves out at a stuck state: an encoding, a kind of memory or caching, a system
+/// feature, or running code that changed after it was fetched.
+inductive Unmodelled {
+    Unmodelled_Instruction,
+    Unmodelled_Memory,
+    Unmodelled_System,
+    Unmodelled_StaleCode,
+    /// A host misused the structures that control its guest.
+    Unmodelled_ControlBlock,
+}
+
+generate decidable_eq(Unmodelled);
+
+/// Why a processor runs nothing.
+inductive Stop {
+    /// It waits for an interrupt.
+    Halted,
+    /// As `halted`, but it may resume at any time. `masked` asks to wake on an interrupt that IF
+    /// holds back (`Processor.wakeDue`).
+    Waiting(masked: Bool),
+    Shutdown,
+    /// After INIT, it waits for a startup signal.
+    WaitForSipi,
+}
+
+/// How a computation ends early. The saved registers stay.
+inductive Exit {
+    Exit_Raise(e: Exception),
+    Exit_Stop(s: Stop),
+    /// Go on from the saved registers, as a switch between host and guest does.
+    Exit_Resume,
+    /// The model makes no claim about what the processor does next.
+    Exit_Stuck(reason: Unmodelled),
+}
+
+/// A computation that interacts with the machine through requests.
+inductive Prog<A> { Prog_Ret(a: A), Prog_Exit(x: Exit), Prog_Ask(q: Req, k: Req::Ans(q) → Prog<A>) }
+
+fn Prog::bind<A, B>(self prog: Prog<A>, f: A → Prog<B>) → Prog<B> {
+    match prog {
+        Prog_Ret(a) => f(a),
+        Prog_Exit(x) => Prog_Exit(x),
+        Prog_Ask(q, k) => Prog_Ask(q, λ a => Prog::bind(k(a), f)),
+    }
+}
+
+instance Bind<Prog> { bind := Prog::bind }
+
+instance Pointed<Prog> { pure := λ {A} a => Prog_Ret(a) }
+
+fn Prog::request(q: Req) → Prog<Req::Ans(q)> { Prog_Ask(q, Prog_Ret) }
+
+fn Prog::anyUpTo(bound: Nat) → Prog<Nat> { if bound == 0 { Pointed::ret(0) } else { Prog::request(Req_Any(bound)) } }
+
+def Prog::anyBool: Prog<Bool> =
+    {
+        let v <- Prog::anyUpTo(1);
+        Pointed::ret((v != 0: Bool))
+    };
+
+fn Prog::shows(d: Choice) → Prog<Bool> { Prog::request(Req_Choice(d)) }
+
+/// `shows d` if it `matters`, and otherwise false without asking.
+fn Prog::showsIf(d: Choice, matters: Bool) → Prog<Bool> { if matters { Prog::shows(d) } else { Pointed::ret(False) } }
+
+fn Prog::mapM<A, B>(f: A → Prog<B>, xs: List<A>) → Prog<List<B>> {
+    match xs {
+        Nil => Pointed::ret(Nil),
+        Cons(a, rest) => {
+            let b <- f(a);
+            let bs <- Prog::mapM(f, rest);
+            Pointed::ret(Cons(b, bs))
+        },
+    }
+}
+
+fn Prog::forM<A>(f: A → Prog<True>, xs: List<A>) → Prog<True> {
+    match xs {
+        Nil => Pointed::ret(trivial),
+        Cons(a, rest) => {
+            f(a);
+            Prog::forM(f, rest)
+        },
+    }
+}
+
+/// Return a fault instead of raising it.
+fn Prog::attempt<A>(self prog: Prog<A>) → Prog<Or<Exception, A>> {
+    match prog {
+        Prog_Ret(a) => Prog_Ret(Inr(a)),
+        Prog_Exit(x) => match x {
+            Exit_Raise(e) => Prog_Ret(Inl(e)),
+            _ => Prog_Exit(x),
+        },
+        Prog_Ask(q, k) => Prog_Ask(q, λ a => Prog::attempt(k(a))),
+    }
+}
+
+/// `none` if the tree faults or is stuck.
+fn Prog::toOption<A>(self prog: Prog<A>) → Prog<Option<A>> {
+    match prog {
+        Prog_Ret(a) => Prog_Ret(Some(a)),
+        Prog_Exit(x) => match x {
+            Exit_Raise(_) => Prog_Ret(None),
+            Exit_Stuck(_) => Prog_Ret(None),
+            _ => Prog_Exit(x),
+        },
+        Prog_Ask(q, k) => Prog_Ask(q, λ a => Prog::toOption(k(a))),
+    }
+}

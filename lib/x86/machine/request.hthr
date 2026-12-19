@@ -1,0 +1,133 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Machine/Request.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! The effect signature of instructions: the operations and the type each one returns. `add [x], 1`
+//! asks at least `translate`, `load`, `store`; with LOCK, `translate`, `rmw`.
+
+import bool;
+import list;
+import option;
+export import x86::machine::guest::guest_notice;
+export import x86::state::apic;
+export import x86::state::regs;
+export import x86::base::size;
+export import x86::machine::memory;
+export import x86::state::translation;
+
+record Port { number: Bits(16), width: Size32Down }
+
+fn Port::Value(self port: Port) → Type { Bits(port.width.size().bits()) }
+
+/// Requests that the platform answers.
+inductive PlatformReq {
+    /// Ask every processor to drop translations.
+    Invlpgb(f: TlbFlush),
+    /// Whether a shootdown that this processor asked for is still pending.
+    Tlbsync,
+    ReadMsr(index: Bits(32)),
+    WriteMsr(index: Bits(32), v: Bits(64)),
+    /// Interrupt other processors.
+    Ipi(m: ApicMessage),
+    /// Tell devices that a level-triggered interrupt has ended.
+    Eoi(vector: Bits(8)),
+    PortIn(port: Port),
+    PortOut(port: Port, v: Port::Value(port)),
+    /// Draw from the random number generator.
+    Random,
+    Clock,
+}
+
+/// `readMsr` answers `none` when the platform holds no value; `random` answers `none` when no
+/// number is ready.
+fn PlatformReq::Ans(self platformReq: PlatformReq) → Type {
+    match platformReq {
+        Invlpgb(_) => True,
+        WriteMsr(_, _) => True,
+        Ipi(_) => True,
+        Eoi(_) => True,
+        PortOut(_, _) => True,
+        Tlbsync => Bool,
+        ReadMsr(_) => Option<Bits(64)>,
+        Random => Option<Bits(64)>,
+        PortIn(port) => Port::Value(port),
+        Clock => Nat,
+    }
+}
+
+/// Requests for virtual machines that write nothing.
+inductive VirtReq {
+    /// Asked only by guests, which may exit here instead.
+    Notify(x: GuestNotice),
+    /// Whether a physical address is ordinary memory. Bytes read ahead there may then be loaded
+    /// (`EarlyRead.claimControl`).
+    IsRam(a: PAddr),
+    /// Whether translations made in another paging mode are cached for this guest.
+    Unflushed,
+    /// Whether any translation is cached under a guest's ASID.
+    Caches(asid: Bits(32)),
+    /// The pages logged as dirty since the entry.
+    Logged,
+}
+
+fn VirtReq::Ans(self virtReq: VirtReq) → Type {
+    match virtReq {
+        Notify(_) => True,
+        IsRam(_) => Bool,
+        Unflushed => Bool,
+        Caches(_) => Bool,
+        Logged => List<PAddr>,
+    }
+}
+
+/// What an instruction may ask of the rest of the machine. Each request is one step.
+inductive Req {
+    /// Any number up to `bound`.
+    Req_Any(bound: Nat),
+    /// Whether to behave as `d` describes. The profile says which answers it admits.
+    Req_Choice(d: Choice),
+    Req_Translate(la: Bits(64), acc: Access),
+    /// Translate a guest-physical address.
+    Req_TranslatePhysical(a: PAddr, kind: AccessKind),
+    /// The code at `loc`, in that order, read at once. `none` if it fails on an outdated copy.
+    Req_Fetch(loc: Loc),
+    Req_Load(loc: Loc),
+    Req_Store(kind: StoreKind, bytes: Bytes),
+    /// An atomic read-modify-write. Answers the old value.
+    Req_Rmw(who: RmwKind, loc: Loc, f: Loc::Value(loc) → Loc::Value(loc)),
+    Req_Fence(f: Fence),
+    /// Change the registers that a fault restores.
+    Req_Persist(f: Regs → Regs),
+    Req_ChangeTlb(v: TlbOp),
+    Req_ReadApic,
+    Req_WriteApic(f: Apic → Apic),
+    Req_Platform(q: PlatformReq),
+    Req_Virt(q: VirtReq),
+}
+
+/// The type of the answer to each request.
+fn Req::Ans(self req: Req) → Type {
+    match req {
+        Req_Any(_) => Nat,
+        Req_Choice(_) => Bool,
+        Req_Translate(_, _) => Translation,
+        Req_TranslatePhysical(_, _) => Translation,
+        Req_Fetch(_) => Option<List<Byte>>,
+        Req_Load(loc) => Loc::Value(loc),
+        Req_Rmw(_, loc, _) => Loc::Value(loc),
+        Req_Store(_, _) => True,
+        Req_Fence(_) => True,
+        Req_Persist(_) => True,
+        Req_ChangeTlb(_) => True,
+        Req_WriteApic(_) => True,
+        Req_ReadApic => Apic,
+        Req_Platform(q) => PlatformReq::Ans(q),
+        Req_Virt(q) => VirtReq::Ans(q),
+    }
+}

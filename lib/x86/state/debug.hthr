@@ -1,0 +1,155 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Debug.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Debug registers: four breakpoints on linear addresses or ports, and the reasons for the last
+//! debug exception. SDM 3B 20.2 and 20.4.1, APM 2 13.1.1 and 13.1.7.
+
+import bool;
+import derive;
+import list;
+import pair;
+export import x86::base::bits;
+export import x86::base::table;
+import x86::base::prelude;
+
+record Dr6 {
+    hits: Bits(4),
+    /// Cleared when a bus lock traps.
+    noBusLock: Bool,
+    /// A guarded debug register was accessed.
+    bd: Bool,
+    /// A single step ended.
+    bs: Bool,
+    /// A task whose TSS has the T bit set was entered.
+    bt: Bool,
+    /// Cleared when the exception came inside a transaction.
+    noTransaction: Bool,
+}
+
+/// Most unused bits read as one.
+fn Dr6::toBits(self d: Dr6) → Bits(64) {
+    Bits::ofNat(64, 0xFFFE07F0) | d.hits.zext(64) | Bits::ofFlags(64,
+        [Pair(11, d.noBusLock), Pair(13, d.bd), Pair(14, d.bs), Pair(15, d.bt), Pair(16, d.noTransaction)])
+}
+
+fn Dr6::ofBits(x: Bits(64)) → Dr6 {
+    Dr6(hits := Bits::slice(x, 0, 4), noBusLock := x.bit(11), bd := x.bit(13), bs := x.bit(14), bt := x.bit(15),
+        noTransaction := x.bit(16))
+}
+
+record Dr7 {
+    /// Two bits for each breakpoint.
+    enables: Bits(8),
+    /// A fifth pair, which has no effect.
+    exact: Bits(2),
+    /// Breakpoints inside transactions are reported.
+    rtm: Bool,
+    /// Any access to a debug register faults.
+    gd: Bool,
+    /// A kind and a length for each breakpoint.
+    conditions: Bits(16),
+}
+
+fn Dr7::toBits(self d: Dr7) → Bits(64) {
+    let middle = Bits::ofFlags(6, [Pair(0, True), Pair(1, d.rtm), Pair(3, d.gd)]);
+    (d.conditions ++ middle ++ d.exact ++ d.enables).zext(64)
+}
+
+fn Dr7::ofBits(x: Bits(64)) → Dr7 {
+    Dr7(enables := Bits::slice(x, 0, 8), exact := Bits::slice(x, 8, 2), rtm := x.bit(11), gd := x.bit(13),
+        conditions := Bits::slice(x, 16, 16))
+}
+
+/// The low bit of each pair holds for one task. Clear it in the first `pairs`.
+fn Dr7::clearLocal(self d: Dr7, pairs: Nat) → Dr7 {
+    Dr7::ofBits(d.toBits() & ~Bits::ofFlags(64, List::range(pairs).map(λ v => Pair(2 * v, True))))
+}
+
+inductive BreakpointKind { BreakpointKind_Off, BreakpointKind_Code, BreakpointKind_Memory, BreakpointKind_Port }
+
+generate decidable_eq(BreakpointKind);
+
+fn Dr7::kind(self d: Dr7, i: Nat) → BreakpointKind {
+    let condition = d.conditions.lane(4, i);
+    if d.enables.lane(2, i) == Bits::ofNat(2, 0) {
+        BreakpointKind_Off
+    } else if condition.bit(0) {
+        BreakpointKind_Memory
+    } else if condition.bit(1) {
+        BreakpointKind_Port
+    } else {
+        BreakpointKind_Code
+    }
+}
+
+fn Dr7::enabled(self d: Dr7) → Bits(4) {
+    Bits::ofFlags(4, List::range(4).map(λ i => Pair(i, (d.kind(i) != BreakpointKind_Off: Bool))))
+}
+
+/// The watched bytes, by the two length bits.
+fn Dr7::length(self d: Dr7, i: Nat) → Nat { [1, 2, 8, 4].getD(d.conditions.field(4 * i + 2, 2), 1) }
+
+fn Dr7::watchesReads(self d: Dr7, i: Nat) → Bool { d.conditions.bit(4 * i + 1) }
+
+/// Whether a trap for memory or port breakpoints is due.
+inductive PendingBreakpoint {
+    No,
+    Perhaps,
+    /// Due, but the hits are forgotten.
+    Unnamed,
+    Matched(hits: Bits(4)),
+}
+
+generate decidable_eq(PendingBreakpoint);
+
+fn PendingBreakpoint::hits(self pendingBreakpoint: PendingBreakpoint) → Bits(4) {
+    match pendingBreakpoint {
+        Matched(hits) => hits,
+        _ => Bits::ofNat(4, 0),
+    }
+}
+
+/// The debug-control MSR.
+record DebugCtl {
+    /// The last branches are recorded.
+    lbr: Bool,
+    /// The trap flag steps to the next branch, not the next instruction.
+    btf: Bool,
+    /// Locking the bus outside the kernel traps.
+    bld: Bool,
+    /// Bits 3 to 63, which are kept but have no effect here.
+    stored: Bits(61),
+}
+
+fn DebugCtl::toBits(self c: DebugCtl) → Bits(64) {
+    c.stored ++ Bits::ofFlags(3, [Pair(0, c.lbr), Pair(1, c.btf), Pair(2, c.bld)])
+}
+
+fn DebugCtl::ofBits(x: Bits(64)) → DebugCtl {
+    DebugCtl(lbr := x.bit(0), btf := x.bit(1), bld := x.bit(2), stored := Bits::slice(x, 3, 61))
+}
+
+fn DebugCtl::afterDebugException(self c: DebugCtl) → DebugCtl { c with { lbr = False, btf = False } }
+
+record Debug {
+    address: Table<Bits(2), Bits(64)>,
+    dr6: Dr6,
+    dr7: Dr7,
+    /// Address bits that AMD leaves out of the comparison.
+    mask: Table<Bits(2), Bits(32)>,
+    debugCtl: DebugCtl,
+}
+
+def Debug::initial: Debug =
+    Debug(address := Table::const(Bits::ofNat(64, 0)), dr7 := Dr7::ofBits(Bits::ofNat(64, 0)),
+    mask := Table::const(Bits::ofNat(32, 0)), debugCtl := DebugCtl::ofBits(Bits::ofNat(64, 0)),
+    dr6 := Dr6::ofBits(Bits::ofNat(64, 0)) with { noBusLock = True, noTransaction = True });
+
+fn Debug::watching(self d: Debug, w: BreakpointKind) → List<Nat> { List::range(4).filter(λ i => d.dr7.kind(i) == w) }

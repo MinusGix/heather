@@ -1,0 +1,74 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Cet.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Control-flow enforcement (CET). A shadow stack is a protected copy of the return addresses.
+//! Branch tracking makes indirect jumps land on an ENDBR instruction. SDM 1 18, APM 2 18.
+
+import bool;
+import derive;
+import list;
+import pair;
+export import x86::base::bits;
+export import x86::base::table;
+
+inductive Tracker {
+    Idle,
+    /// The next instruction must be ENDBR.
+    Waiting,
+    /// Near branches are not tracked until ENDBR or a far transfer.
+    Suppressed,
+}
+
+generate decidable_eq(Tracker);
+
+record CetControl {
+    /// Calls and returns use the shadow stack.
+    shStkEn: Bool,
+    /// WRSS may write the shadow stack.
+    wrShStkEn: Bool,
+    /// Indirect branches must land on ENDBR.
+    endbrEn: Bool,
+    /// Pages marked in the legacy map may be entered anywhere.
+    legIwEn: Bool,
+    /// A prefix may exempt a branch.
+    noTrackEn: Bool,
+    /// Entering a legacy page does not suppress tracking.
+    suppressDis: Bool,
+    tracker: Tracker,
+    /// The page at which a map with one bit for each page of code starts.
+    legacyMap: Bits(52),
+}
+
+fn CetControl::toBits(self e: CetControl) → Bits(64) {
+    e.legacyMap ++ Bits::ofFlags(12,
+        [Pair(0, e.shStkEn), Pair(1, e.wrShStkEn), Pair(2, e.endbrEn), Pair(3, e.legIwEn), Pair(4, e.noTrackEn),
+        Pair(5, e.suppressDis), Pair(10, (e.tracker == Suppressed: Bool)), Pair(11, (e.tracker == Waiting: Bool))])
+}
+
+fn CetControl::ofBits(x: Bits(64)) → CetControl {
+    CetControl(shStkEn := x.bit(0), wrShStkEn := x.bit(1), endbrEn := x.bit(2), legIwEn := x.bit(3),
+        noTrackEn := x.bit(4), suppressDis := x.bit(5),
+        tracker := if x.bit(11) { Waiting } else if x.bit(10) { Suppressed } else { Idle },
+        legacyMap := Bits::slice(x, 12, 52))
+}
+
+record Cet {
+    user: CetControl,
+    kernel: CetControl,
+    /// The shadow stack to enter each privilege level with.
+    plSsp: Table<Bits(2), Bits(64)>,
+    /// The address of a table with a shadow stack for each dedicated interrupt stack.
+    isstAddr: Bits(64),
+}
+
+def Cet::initial: Cet =
+    Cet(CetControl::ofBits(Bits::ofNat(64, 0)), CetControl::ofBits(Bits::ofNat(64, 0)),
+    Table::const(Bits::ofNat(64, 0)), Bits::ofNat(64, 0));
+
+fn Cet::save(self c: Cet, level: Bits(2), ssp: Bits(64)) → Cet { c with { plSsp = c.plSsp.set(level, ssp) } }

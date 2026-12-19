@@ -1,0 +1,154 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/SvmExit.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! What an SVM exit reports, and the exit codes, which also number the intercepts.
+//! APM 2 15.6, 15.7 and Appendix C.
+
+import bitvec;
+import list;
+import option;
+export import x86::base::bits;
+
+/// What an exit reports. `none` is a value the manual leaves open, or no next instruction.
+record SvmExit {
+    code: Nat,
+    info1: Option<Bits(64)>,
+    info2: Option<Bits(64)>,
+    nextRip: Option<Bits(64)>,
+    /// The bytes at the guest's instruction pointer.
+    bytes: List<Byte>,
+}
+
+fn SvmExit::plain(code: Nat) → SvmExit { SvmExit(code, None, None, None, Nil) }
+
+fn SvmExit::crRead(cr: Nat) → Nat { cr }
+
+fn SvmExit::crWrite(cr: Nat) → Nat { 0x10 + cr }
+
+fn SvmExit::drRead(dr: Nat) → Nat { 0x20 + dr }
+
+fn SvmExit::drWrite(dr: Nat) → Nat { 0x30 + dr }
+
+fn SvmExit::exception(vector: Bits(8)) → Nat { 0x40 + vector.toNat() }
+
+def SvmExit::intr: Nat = 0x60;
+
+def SvmExit::nmi: Nat = 0x61;
+
+def SvmExit::smi: Nat = 0x62;
+
+def SvmExit::init: Nat = 0x63;
+
+def SvmExit::vintr: Nat = 0x64;
+
+def SvmExit::cr0Selective: Nat = 0x65;
+
+def SvmExit::idtrRead: Nat = 0x66;
+
+def SvmExit::gdtrRead: Nat = 0x67;
+
+def SvmExit::ldtrRead: Nat = 0x68;
+
+def SvmExit::trRead: Nat = 0x69;
+
+def SvmExit::idtrWrite: Nat = 0x6A;
+
+def SvmExit::gdtrWrite: Nat = 0x6B;
+
+def SvmExit::ldtrWrite: Nat = 0x6C;
+
+def SvmExit::trWrite: Nat = 0x6D;
+
+def SvmExit::rdtsc: Nat = 0x6E;
+
+def SvmExit::rdpmc: Nat = 0x6F;
+
+def SvmExit::pushf: Nat = 0x70;
+
+def SvmExit::popf: Nat = 0x71;
+
+def SvmExit::cpuid: Nat = 0x72;
+
+def SvmExit::rsm: Nat = 0x73;
+
+def SvmExit::iret: Nat = 0x74;
+
+def SvmExit::swint: Nat = 0x75;
+
+def SvmExit::invd: Nat = 0x76;
+
+def SvmExit::pause: Nat = 0x77;
+
+def SvmExit::hlt: Nat = 0x78;
+
+def SvmExit::invlpg: Nat = 0x79;
+
+def SvmExit::invlpga: Nat = 0x7A;
+
+def SvmExit::ioio: Nat = 0x7B;
+
+def SvmExit::msr: Nat = 0x7C;
+
+def SvmExit::taskSwitch: Nat = 0x7D;
+
+def SvmExit::ferrFreeze: Nat = 0x7E;
+
+def SvmExit::shutdown: Nat = 0x7F;
+
+def SvmExit::vmrun: Nat = 0x80;
+
+def SvmExit::vmmcall: Nat = 0x81;
+
+def SvmExit::vmload: Nat = 0x82;
+
+def SvmExit::vmsave: Nat = 0x83;
+
+def SvmExit::stgi: Nat = 0x84;
+
+def SvmExit::clgi: Nat = 0x85;
+
+def SvmExit::skinit: Nat = 0x86;
+
+def SvmExit::rdtscp: Nat = 0x87;
+
+def SvmExit::icebp: Nat = 0x88;
+
+def SvmExit::wbinvd: Nat = 0x89;
+
+def SvmExit::monitor: Nat = 0x8A;
+
+def SvmExit::mwait: Nat = 0x8B;
+
+def SvmExit::mwaitArmed: Nat = 0x8C;
+
+def SvmExit::xsetbv: Nat = 0x8D;
+
+def SvmExit::rdpru: Nat = 0x8E;
+
+def SvmExit::invlpgb: Nat = 0xA0;
+
+def SvmExit::invlpgbIllegal: Nat = 0xA1;
+
+def SvmExit::invpcid: Nat = 0xA2;
+
+def SvmExit::tlbsync: Nat = 0xA4;
+
+def SvmExit::busLock: Nat = 0xA5;
+
+def SvmExit::idleHlt: Nat = 0xA6;
+
+def SvmExit::nestedFault: Nat = 0x400;
+
+def SvmExit::incompleteIpi: Nat = 0x401;
+
+def SvmExit::noAcceleration: Nat = 0x402;
+
+def SvmExit::pmlFull: Nat = 0x407;
+
+def SvmExit::invalid: Nat = 2 ^ 64 - 1;

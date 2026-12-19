@@ -1,0 +1,99 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Mxcsr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! MXCSR controls vector floating point. An exception sets a sticky flag; it also faults unless
+//! it is masked. SDM 1 10.2.3, APM 1 4.2.2.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import pair;
+export import x86::base::bits;
+export import x86::base::table;
+import x86::base::prelude;
+
+inductive FloatException { Invalid, Denormal, ZeroDivide, Overflow, Underflow, Inexact }
+
+generate decidable_eq(FloatException);
+
+def FloatExceptions: Type = Table<FloatException, Bool>;
+
+def FloatException::all: List<FloatException> = [Invalid, Denormal, ZeroDivide, Overflow, Underflow, Inexact];
+
+/// Each exception with its bit position.
+def FloatException::positions: List<Pair<FloatException, Nat>> = FloatException::all.zipIdx();
+
+fn FloatExceptions::toBits(s: FloatExceptions) → Bits(6) {
+    Bits::ofFlags(6, FloatException::positions.map(λ p => Pair(p.snd, s.get(p.fst))))
+}
+
+fn FloatExceptions::ofBits(x: Bits(6)) → FloatExceptions {
+    FloatException::positions.foldl(λ s p => s.set(p.fst, x.bit(p.snd)), Table::const(False))
+}
+
+fn FloatExceptions::adding(s: FloatExceptions, es: List<FloatException>) → FloatExceptions {
+    es.foldl(λ t e => t.set(e, True), s)
+}
+
+inductive RoundMode { Nearest, Down, Up, TowardZero }
+
+generate decidable_eq(RoundMode);
+
+fn RoundMode::toBits(self roundMode: RoundMode) → Bits(2) {
+    match roundMode {
+        Nearest => Bits::ofNat(2, 0),
+        Down => Bits::ofNat(2, 1),
+        Up => Bits::ofNat(2, 2),
+        TowardZero => Bits::ofNat(2, 3),
+    }
+}
+
+fn RoundMode::ofBits(x: Bits(2)) → RoundMode { [Nearest, Down, Up].getD(x.toNat(), TowardZero) }
+
+record Mxcsr {
+    raised: FloatExceptions,
+    masked: FloatExceptions,
+    mode: RoundMode,
+    denormalsAreZero: Bool,
+    flushToZero: Bool,
+    /// SSE arithmetic accepts misaligned operands. APM 1 4.3.2.
+    allowsMisaligned: Bool,
+}
+
+fn Mxcsr::toBits(self m: Mxcsr) → Bits(32) {
+    let switches = Bits::ofFlags(32,
+        [Pair(6, m.denormalsAreZero), Pair(15, m.flushToZero), Pair(17, m.allowsMisaligned)]);
+    switches.splice(0, FloatExceptions::toBits(m.raised)).splice(7, FloatExceptions::toBits(m.masked)).splice(13,
+        m.mode.toBits())
+}
+
+fn Mxcsr::ofBits(x: Bits(32)) → Mxcsr {
+    Mxcsr(raised := FloatExceptions::ofBits(Bits::slice(x, 0, 6)),
+        masked := FloatExceptions::ofBits(Bits::slice(x, 7, 6)), mode := RoundMode::ofBits(Bits::slice(x, 13, 2)),
+        denormalsAreZero := x.bit(6), flushToZero := x.bit(15), allowsMisaligned := x.bit(17))
+}
+
+fn Mxcsr::allMasked(self m: Mxcsr) → Mxcsr { m with { masked = Table::const(True) } }
+
+fn Mxcsr::flagging(self m: Mxcsr, es: List<FloatException>) → Mxcsr {
+    m with { raised = FloatExceptions::adding(m.raised, es) }
+}
+
+/// The value after reset: everything masked, round to nearest.
+def Mxcsr::initial: Mxcsr =
+    Mxcsr(raised := Table::const(False), masked := Table::const(True), mode := Nearest, denormalsAreZero := False,
+    flushToZero := False, allowsMisaligned := False);
+
+/// What bfloat16 instructions use in place of MXCSR.
+def Mxcsr::flushing: Mxcsr = Mxcsr::initial with { denormalsAreZero = True, flushToZero = True };
+
+/// Raised by the operands, before anything is rounded.
+fn FloatException::isEarly(self e: FloatException) → Bool { [Invalid, Denormal, ZeroDivide].contains(e) }

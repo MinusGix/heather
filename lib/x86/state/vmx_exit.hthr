@@ -1,0 +1,174 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/VmxExit.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! What a VMX exit reports, and the numbers of exit reasons. SDM 3C 27, 3D Appendix C.
+
+import list;
+import option;
+export import x86::config::vmx;
+
+/// What an exit reports. `none` is a value the manual leaves open.
+record VmxExit {
+    code: Nat,
+    qualification: Option<Bits(64)>,
+    linear: Option<Bits(64)>,
+    /// The event that exits, with its error code in the upper half.
+    event: Option<Bits(64)>,
+    nextRip: Option<Bits(64)>,
+    /// Fields that get another value than the usual one.
+    details: VmcsFields,
+}
+
+fn VmxExit::plain(code: Nat) → VmxExit { VmxExit(code, None, None, None, None, Nil) }
+
+fn VmxExit::qualified(code: Nat, info: Bits(64)) → VmxExit { VmxExit::plain(code) with { qualification = Some(info) } }
+
+def VmxExit::exception: Nat = 0;
+
+def VmxExit::interrupt: Nat = 1;
+
+def VmxExit::tripleFault: Nat = 2;
+
+def VmxExit::init: Nat = 3;
+
+def VmxExit::sipi: Nat = 4;
+
+def VmxExit::interruptWindow: Nat = 7;
+
+def VmxExit::nmiWindow: Nat = 8;
+
+def VmxExit::taskSwitch: Nat = 9;
+
+def VmxExit::cpuid: Nat = 10;
+
+def VmxExit::getsec: Nat = 11;
+
+def VmxExit::hlt: Nat = 12;
+
+def VmxExit::invd: Nat = 13;
+
+def VmxExit::invlpg: Nat = 14;
+
+def VmxExit::rdpmc: Nat = 15;
+
+def VmxExit::rdtsc: Nat = 16;
+
+def VmxExit::vmcall: Nat = 18;
+
+def VmxExit::vmclear: Nat = 19;
+
+def VmxExit::vmlaunch: Nat = 20;
+
+def VmxExit::vmptrld: Nat = 21;
+
+def VmxExit::vmptrst: Nat = 22;
+
+def VmxExit::vmread: Nat = 23;
+
+def VmxExit::vmresume: Nat = 24;
+
+def VmxExit::vmwrite: Nat = 25;
+
+def VmxExit::vmxoff: Nat = 26;
+
+def VmxExit::vmxon: Nat = 27;
+
+def VmxExit::controlReg: Nat = 28;
+
+def VmxExit::debugReg: Nat = 29;
+
+def VmxExit::io: Nat = 30;
+
+def VmxExit::rdmsr: Nat = 31;
+
+def VmxExit::wrmsr: Nat = 32;
+
+def VmxExit::invalidGuest: Nat = 33;
+
+def VmxExit::msrLoading: Nat = 34;
+
+def VmxExit::mwait: Nat = 36;
+
+def VmxExit::monitorTrap: Nat = 37;
+
+def VmxExit::monitor: Nat = 39;
+
+def VmxExit::pause: Nat = 40;
+
+def VmxExit::tprThreshold: Nat = 43;
+
+def VmxExit::apicAccess: Nat = 44;
+
+def VmxExit::virtualizedEoi: Nat = 45;
+
+def VmxExit::tableRegister: Nat = 46;
+
+def VmxExit::systemSegment: Nat = 47;
+
+def VmxExit::eptViolation: Nat = 48;
+
+def VmxExit::eptMisconfigured: Nat = 49;
+
+def VmxExit::invept: Nat = 50;
+
+def VmxExit::rdtscp: Nat = 51;
+
+def VmxExit::preemption: Nat = 52;
+
+def VmxExit::invvpid: Nat = 53;
+
+def VmxExit::wbinvd: Nat = 54;
+
+def VmxExit::xsetbv: Nat = 55;
+
+def VmxExit::apicWrite: Nat = 56;
+
+def VmxExit::rdrand: Nat = 57;
+
+def VmxExit::invpcid: Nat = 58;
+
+def VmxExit::vmfunc: Nat = 59;
+
+def VmxExit::encls: Nat = 60;
+
+def VmxExit::rdseed: Nat = 61;
+
+def VmxExit::logFull: Nat = 62;
+
+def VmxExit::xsaves: Nat = 63;
+
+def VmxExit::xrstors: Nat = 64;
+
+def VmxExit::pconfig: Nat = 65;
+
+def VmxExit::umwait: Nat = 67;
+
+def VmxExit::tpause: Nat = 68;
+
+def VmxExit::loadiwkey: Nat = 69;
+
+def VmxExit::busLock: Nat = 74;
+
+def VmxExit::instructionTimeout: Nat = 75;
+
+def VmxExit::seamcall: Nat = 76;
+
+def VmxExit::tdcall: Nat = 77;
+
+def VmxExit::rdmsrlist: Nat = 78;
+
+def VmxExit::wrmsrlist: Nat = 79;
+
+def VmxExit::urdmsr: Nat = 80;
+
+def VmxExit::uwrmsr: Nat = 81;
+
+def VmxExit::rdmsrImm: Nat = 84;
+
+def VmxExit::wrmsrnsImm: Nat = 85;

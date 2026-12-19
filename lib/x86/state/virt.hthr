@@ -1,0 +1,132 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Virt.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! A host runs a guest under a control structure in memory: Intel's VMCS or AMD's VMCB. It holds
+//! the guest's registers and lists the events that return to the host, which are called exits.
+//! SDM 3C 26 and 27, APM 2 15.5.
+
+import bool;
+import list;
+import option;
+import pair;
+export import x86::state::guest_space;
+export import x86::state::svm_exit;
+export import x86::state::svm_state;
+export import x86::state::vmx_state;
+
+inductive VirtMode {
+    /// Neither a guest nor in VMX operation. An AMD host is bare.
+    VirtMode_Bare,
+    VirtMode_VmxRoot(x: VmxRoot),
+    VirtMode_VmxGuest(g: VmxGuest),
+    /// A failed exit stops the processor until a reset. SDM 3C 30.7.
+    VirtMode_VmxAborted,
+    VirtMode_SvmGuest(g: SvmGuest),
+}
+
+/// Memory within one page that software must leave alone for now: an active VMCS, the VMXON
+/// region, AMD's host save area, or a VMCB, bitmap, list, log or virtual APIC register in use.
+record Lease {
+    start: PAddr,
+    size: Nat,
+    /// The processor may write anything there.
+    occupied: Bool,
+    /// Some of the bytes, as the processor last saw them.
+    seen: Bytes,
+}
+
+fn Lease::admits(self x: Lease, a: PAddr) → Bool { x.occupied && x.start <= a && a < x.start + x.size }
+
+fn Lease::afterWrite(self x: Lease, y: ByteUpdate) → Lease {
+    if x.admits(y.addr) { x with { seen = [Pair(y.addr, y.new)] } } else { x }
+}
+
+fn Lease::brokenBy(self x: Lease, bytes: Bytes) → Bool { Bytes::loc(x.seen) == Bytes::loc(bytes) && x.seen != bytes }
+
+/// What a host adds to the FRED frame of an event that it injects. SDM 3C 29.6.1.
+record InjectedData { data: Bits(64), nestedException: Bool }
+
+record Virt {
+    mode: VirtMode,
+    /// AMD's global interrupt flag.
+    gif: Bool,
+    leases: List<Lease>,
+    /// Each VMCB as its last exit under each ASID left it, latest first. INIT on the host keeps
+    /// them. APM 2 15.15.
+    vmcbCache: List<Pair<PAddr, Vmcb>>,
+    /// The virtual processors entered since their guest was last flushed. INIT keeps them.
+    entered: List<AvicPages>,
+    /// The processor tried to enter a guest before the run began. An entry under EPT, or any on AMD,
+    /// is stuck until it has flushed all that it cached from second tables and, on AMD, has been told
+    /// the address of the save area again. INIT keeps these.
+    pastUnknown: Bool,
+    /// The processor tried to enter a guest before the run began. An entry under EPT, or any on AMD,
+    /// is stuck until it has flushed all that it cached from second tables and, on AMD, has been told
+    /// the address of the save area again. INIT keeps these.
+    saveAreaUnknown: Bool,
+    injected: Option<InjectedData>,
+    /// AMD's records of the last branch and the one before an interrupt, as far as known.
+    branches: List<Bits(64)>,
+    /// The address space, in a guest.
+    space: GuestSpace,
+}
+
+def Virt::initial: Virt =
+    Virt(mode := VirtMode_Bare, gif := True, leases := Nil, vmcbCache := Nil, entered := Nil, pastUnknown := False,
+    saveAreaUnknown := False, injected := None, branches := Nil, space := GuestSpace::blank);
+
+fn Virt::isBare(self v: Virt) → Bool {
+    {
+        let w = v.mode;
+        match w {
+            VirtMode_Bare => True,
+            _ => False,
+        }
+    }
+}
+
+fn Virt::inSvmGuest(self v: Virt) → Bool {
+    {
+        let w = v.mode;
+        match w {
+            VirtMode_SvmGuest(_) => True,
+            _ => False,
+        }
+    }
+}
+
+fn Virt::inVmxGuest(self v: Virt) → Bool {
+    {
+        let w = v.mode;
+        match w {
+            VirtMode_VmxGuest(_) => True,
+            _ => False,
+        }
+    }
+}
+
+fn Virt::inGuest(self v: Virt) → Bool {
+    {
+        let w = v.mode;
+        match w {
+            VirtMode_VmxGuest(_) => True,
+            VirtMode_SvmGuest(_) => True,
+            _ => False,
+        }
+    }
+}
+
+fn Virt::afterInit(self v: Virt) → Virt {
+    Virt::initial with { vmcbCache = if v.inGuest() { Nil } else { v.vmcbCache }, entered = v.entered,
+        pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown }
+}
+
+inductive VmExit { Vmx(x: VmxExit), Svm(x: SvmExit) }

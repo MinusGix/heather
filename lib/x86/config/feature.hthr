@@ -1,0 +1,534 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Config/Feature.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! The CPUID instruction reports what a processor implements, one bit per feature.
+
+import bool;
+import derive;
+export import x86::base::bits;
+
+record CpuidResult { eax: Bits(32), ebx: Bits(32), ecx: Bits(32), edx: Bits(32) }
+
+inductive CpuidReg { Eax, Ebx, Ecx, Edx }
+
+generate decidable_eq(CpuidReg);
+
+fn CpuidResult::get(self r: CpuidResult, cpuidReg: CpuidReg) → Bits(32) {
+    match cpuidReg {
+        Eax => r.eax,
+        Ebx => r.ebx,
+        Ecx => r.ecx,
+        Edx => r.edx,
+    }
+}
+
+/// A feature is the CPUID bit that reports it.
+record Feature { leaf: Nat, subleaf: Nat, reg: CpuidReg, bit: Nat }
+
+generate decidable_eq(Feature);
+
+def Feature::sse3: Feature = Feature(1, 0, Ecx, 0);
+
+def Feature::pclmulqdq: Feature = Feature(1, 0, Ecx, 1);
+
+def Feature::monitor: Feature = Feature(1, 0, Ecx, 3);
+
+def Feature::vmx: Feature = Feature(1, 0, Ecx, 5);
+
+def Feature::smx: Feature = Feature(1, 0, Ecx, 6);
+
+def Feature::speedStep: Feature = Feature(1, 0, Ecx, 7);
+
+def Feature::ssse3: Feature = Feature(1, 0, Ecx, 9);
+
+def Feature::fma: Feature = Feature(1, 0, Ecx, 12);
+
+def Feature::cmpxchg16b: Feature = Feature(1, 0, Ecx, 13);
+
+def Feature::xtpr: Feature = Feature(1, 0, Ecx, 14);
+
+def Feature::pcid: Feature = Feature(1, 0, Ecx, 17);
+
+def Feature::sse41: Feature = Feature(1, 0, Ecx, 19);
+
+def Feature::sse42: Feature = Feature(1, 0, Ecx, 20);
+
+def Feature::x2apic: Feature = Feature(1, 0, Ecx, 21);
+
+def Feature::movbe: Feature = Feature(1, 0, Ecx, 22);
+
+def Feature::popcnt: Feature = Feature(1, 0, Ecx, 23);
+
+def Feature::tscDeadline: Feature = Feature(1, 0, Ecx, 24);
+
+def Feature::aes: Feature = Feature(1, 0, Ecx, 25);
+
+def Feature::xsave: Feature = Feature(1, 0, Ecx, 26);
+
+def Feature::osxsave: Feature = Feature(1, 0, Ecx, 27);
+
+def Feature::avx: Feature = Feature(1, 0, Ecx, 28);
+
+def Feature::f16c: Feature = Feature(1, 0, Ecx, 29);
+
+def Feature::rdrand: Feature = Feature(1, 0, Ecx, 30);
+
+def Feature::hypervisor: Feature = Feature(1, 0, Ecx, 31);
+
+def Feature::fpu: Feature = Feature(1, 0, Edx, 0);
+
+def Feature::debugExtensions: Feature = Feature(1, 0, Edx, 2);
+
+def Feature::pse: Feature = Feature(1, 0, Edx, 3);
+
+def Feature::tsc: Feature = Feature(1, 0, Edx, 4);
+
+def Feature::msr: Feature = Feature(1, 0, Edx, 5);
+
+def Feature::pae: Feature = Feature(1, 0, Edx, 6);
+
+def Feature::cmpxchg8b: Feature = Feature(1, 0, Edx, 8);
+
+def Feature::apic: Feature = Feature(1, 0, Edx, 9);
+
+def Feature::sep: Feature = Feature(1, 0, Edx, 11);
+
+def Feature::globalPages: Feature = Feature(1, 0, Edx, 13);
+
+def Feature::cmov: Feature = Feature(1, 0, Edx, 15);
+
+def Feature::pat: Feature = Feature(1, 0, Edx, 16);
+
+def Feature::pse36: Feature = Feature(1, 0, Edx, 17);
+
+def Feature::clflush: Feature = Feature(1, 0, Edx, 19);
+
+def Feature::mmx: Feature = Feature(1, 0, Edx, 23);
+
+def Feature::fxsave: Feature = Feature(1, 0, Edx, 24);
+
+def Feature::sse: Feature = Feature(1, 0, Edx, 25);
+
+def Feature::sse2: Feature = Feature(1, 0, Edx, 26);
+
+def Feature::thermalMonitor: Feature = Feature(1, 0, Edx, 29);
+
+def Feature::maskedWake: Feature = Feature(5, 0, Ecx, 1);
+
+def Feature::monitorlessWait: Feature = Feature(5, 0, Ecx, 3);
+
+def Feature::turbo: Feature = Feature(6, 0, Eax, 1);
+
+def Feature::fsgsbase: Feature = Feature(7, 0, Ebx, 0);
+
+def Feature::tscAdjust: Feature = Feature(7, 0, Ebx, 1);
+
+def Feature::sgxPresent: Feature = Feature(7, 0, Ebx, 2);
+
+def Feature::bmi1: Feature = Feature(7, 0, Ebx, 3);
+
+def Feature::hle: Feature = Feature(7, 0, Ebx, 4);
+
+def Feature::avx2: Feature = Feature(7, 0, Ebx, 5);
+
+def Feature::x87DataOnException: Feature = Feature(7, 0, Ebx, 6);
+
+def Feature::smep: Feature = Feature(7, 0, Ebx, 7);
+
+def Feature::bmi2: Feature = Feature(7, 0, Ebx, 8);
+
+def Feature::invpcid: Feature = Feature(7, 0, Ebx, 10);
+
+def Feature::rtm: Feature = Feature(7, 0, Ebx, 11);
+
+def Feature::x87NoSelectors: Feature = Feature(7, 0, Ebx, 13);
+
+def Feature::avx512f: Feature = Feature(7, 0, Ebx, 16);
+
+def Feature::avx512dq: Feature = Feature(7, 0, Ebx, 17);
+
+def Feature::rdseed: Feature = Feature(7, 0, Ebx, 18);
+
+def Feature::adx: Feature = Feature(7, 0, Ebx, 19);
+
+def Feature::smap: Feature = Feature(7, 0, Ebx, 20);
+
+def Feature::avx512ifma: Feature = Feature(7, 0, Ebx, 21);
+
+def Feature::clflushopt: Feature = Feature(7, 0, Ebx, 23);
+
+def Feature::clwb: Feature = Feature(7, 0, Ebx, 24);
+
+def Feature::avx512pf: Feature = Feature(7, 0, Ebx, 26);
+
+def Feature::avx512er: Feature = Feature(7, 0, Ebx, 27);
+
+def Feature::avx512cd: Feature = Feature(7, 0, Ebx, 28);
+
+def Feature::sha: Feature = Feature(7, 0, Ebx, 29);
+
+def Feature::avx512bw: Feature = Feature(7, 0, Ebx, 30);
+
+def Feature::avx512vl: Feature = Feature(7, 0, Ebx, 31);
+
+def Feature::avx512vbmi: Feature = Feature(7, 0, Ecx, 1);
+
+def Feature::umip: Feature = Feature(7, 0, Ecx, 2);
+
+def Feature::pku: Feature = Feature(7, 0, Ecx, 3);
+
+def Feature::ospke: Feature = Feature(7, 0, Ecx, 4);
+
+def Feature::waitpkg: Feature = Feature(7, 0, Ecx, 5);
+
+def Feature::avx512vbmi2: Feature = Feature(7, 0, Ecx, 6);
+
+def Feature::cetSs: Feature = Feature(7, 0, Ecx, 7);
+
+def Feature::gfni: Feature = Feature(7, 0, Ecx, 8);
+
+def Feature::vaes: Feature = Feature(7, 0, Ecx, 9);
+
+def Feature::vpclmulqdq: Feature = Feature(7, 0, Ecx, 10);
+
+def Feature::avx512vnni: Feature = Feature(7, 0, Ecx, 11);
+
+def Feature::avx512bitalg: Feature = Feature(7, 0, Ecx, 12);
+
+def Feature::avx512vpopcntdq: Feature = Feature(7, 0, Ecx, 14);
+
+def Feature::la57: Feature = Feature(7, 0, Ecx, 16);
+
+def Feature::rdpid: Feature = Feature(7, 0, Ecx, 22);
+
+def Feature::keyLocker: Feature = Feature(7, 0, Ecx, 23);
+
+def Feature::busLockDetect: Feature = Feature(7, 0, Ecx, 24);
+
+def Feature::cldemote: Feature = Feature(7, 0, Ecx, 25);
+
+def Feature::movdiri: Feature = Feature(7, 0, Ecx, 27);
+
+def Feature::movdir64b: Feature = Feature(7, 0, Ecx, 28);
+
+def Feature::enqcmd: Feature = Feature(7, 0, Ecx, 29);
+
+def Feature::pks: Feature = Feature(7, 0, Ecx, 31);
+
+def Feature::avx512x4vnniw: Feature = Feature(7, 0, Edx, 2);
+
+def Feature::avx512x4fmaps: Feature = Feature(7, 0, Edx, 3);
+
+def Feature::uintr: Feature = Feature(7, 0, Edx, 5);
+
+def Feature::avx512vp2intersect: Feature = Feature(7, 0, Edx, 8);
+
+def Feature::rtmAlwaysAborts: Feature = Feature(7, 0, Edx, 11);
+
+def Feature::serialize: Feature = Feature(7, 0, Edx, 14);
+
+def Feature::hybrid: Feature = Feature(7, 0, Edx, 15);
+
+def Feature::tsxLdtrk: Feature = Feature(7, 0, Edx, 16);
+
+def Feature::pconfig: Feature = Feature(7, 0, Edx, 18);
+
+def Feature::cetIbt: Feature = Feature(7, 0, Edx, 20);
+
+def Feature::amxBf16: Feature = Feature(7, 0, Edx, 22);
+
+def Feature::avx512fp16: Feature = Feature(7, 0, Edx, 23);
+
+def Feature::amxTile: Feature = Feature(7, 0, Edx, 24);
+
+def Feature::amxInt8: Feature = Feature(7, 0, Edx, 25);
+
+def Feature::ibrs: Feature = Feature(7, 0, Edx, 26);
+
+def Feature::stibp: Feature = Feature(7, 0, Edx, 27);
+
+def Feature::ssbd: Feature = Feature(7, 0, Edx, 31);
+
+def Feature::sha512: Feature = Feature(7, 1, Eax, 0);
+
+def Feature::sm3: Feature = Feature(7, 1, Eax, 1);
+
+def Feature::sm4: Feature = Feature(7, 1, Eax, 2);
+
+def Feature::raoInt: Feature = Feature(7, 1, Eax, 3);
+
+def Feature::avxVnni: Feature = Feature(7, 1, Eax, 4);
+
+def Feature::avx512bf16: Feature = Feature(7, 1, Eax, 5);
+
+def Feature::lass: Feature = Feature(7, 1, Eax, 6);
+
+def Feature::cmpccxadd: Feature = Feature(7, 1, Eax, 7);
+
+def Feature::fred: Feature = Feature(7, 1, Eax, 17);
+
+def Feature::lkgs: Feature = Feature(7, 1, Eax, 18);
+
+def Feature::wrmsrns: Feature = Feature(7, 1, Eax, 19);
+
+def Feature::nmiSource: Feature = Feature(7, 1, Eax, 20);
+
+def Feature::amxFp16: Feature = Feature(7, 1, Eax, 21);
+
+def Feature::hreset: Feature = Feature(7, 1, Eax, 22);
+
+def Feature::avxIfma: Feature = Feature(7, 1, Eax, 23);
+
+def Feature::lam: Feature = Feature(7, 1, Eax, 26);
+
+def Feature::msrlist: Feature = Feature(7, 1, Eax, 27);
+
+def Feature::movrs: Feature = Feature(7, 1, Eax, 31);
+
+def Feature::pbndkb: Feature = Feature(7, 1, Ebx, 1);
+
+def Feature::msrImm: Feature = Feature(7, 1, Ecx, 5);
+
+def Feature::avxVnniInt8: Feature = Feature(7, 1, Edx, 4);
+
+def Feature::avxNeConvert: Feature = Feature(7, 1, Edx, 5);
+
+def Feature::amxComplex: Feature = Feature(7, 1, Edx, 8);
+
+def Feature::avxVnniInt16: Feature = Feature(7, 1, Edx, 10);
+
+def Feature::userMsr: Feature = Feature(7, 1, Edx, 15);
+
+def Feature::uiretUif: Feature = Feature(7, 1, Edx, 17);
+
+def Feature::avx10: Feature = Feature(7, 1, Edx, 19);
+
+def Feature::apx: Feature = Feature(7, 1, Edx, 21);
+
+def Feature::mwait: Feature = Feature(7, 1, Edx, 23);
+
+def Feature::psfd: Feature = Feature(7, 2, Edx, 0);
+
+def Feature::ipredCtrl: Feature = Feature(7, 2, Edx, 1);
+
+def Feature::rrsbaCtrl: Feature = Feature(7, 2, Edx, 2);
+
+def Feature::ddpdU: Feature = Feature(7, 2, Edx, 3);
+
+def Feature::bhiCtrl: Feature = Feature(7, 2, Edx, 4);
+
+def Feature::xsaveopt: Feature = Feature(0xD, 1, Eax, 0);
+
+def Feature::xsavec: Feature = Feature(0xD, 1, Eax, 1);
+
+def Feature::xgetbvInUse: Feature = Feature(0xD, 1, Eax, 2);
+
+def Feature::xsaves: Feature = Feature(0xD, 1, Eax, 3);
+
+def Feature::xfd: Feature = Feature(0xD, 1, Eax, 4);
+
+def Feature::sgx: Feature = Feature(0x12, 0, Eax, 0);
+
+def Feature::ptwrite: Feature = Feature(0x14, 0, Ebx, 4);
+
+def Feature::aesKeyLocker: Feature = Feature(0x19, 0, Ebx, 0);
+
+def Feature::amxFp8: Feature = Feature(0x1E, 1, Eax, 4);
+
+def Feature::amxAvx512: Feature = Feature(0x1E, 1, Eax, 7);
+
+def Feature::amxMovrs: Feature = Feature(0x1E, 1, Eax, 8);
+
+/// Bit 1 of the AVX10 version, which is set for version 2.
+def Feature::avx10v2: Feature = Feature(0x24, 0, Ebx, 1);
+
+def Feature::avx10Aux: Feature = Feature(0x24, 1, Ecx, 2);
+
+/// Conditional instructions, new destinations and flag suppression.
+def Feature::apxNciNddNf: Feature = Feature(0x29, 0, Ebx, 0);
+
+def Feature::lahf: Feature = Feature(0x80000001, 0, Ecx, 0);
+
+def Feature::svm: Feature = Feature(0x80000001, 0, Ecx, 2);
+
+def Feature::altMovCr8: Feature = Feature(0x80000001, 0, Ecx, 4);
+
+def Feature::lzcnt: Feature = Feature(0x80000001, 0, Ecx, 5);
+
+def Feature::sse4a: Feature = Feature(0x80000001, 0, Ecx, 6);
+
+def Feature::misalignedSse: Feature = Feature(0x80000001, 0, Ecx, 7);
+
+def Feature::xop: Feature = Feature(0x80000001, 0, Ecx, 11);
+
+def Feature::skinit: Feature = Feature(0x80000001, 0, Ecx, 12);
+
+def Feature::lwp: Feature = Feature(0x80000001, 0, Ecx, 15);
+
+def Feature::fma4: Feature = Feature(0x80000001, 0, Ecx, 16);
+
+def Feature::tce: Feature = Feature(0x80000001, 0, Ecx, 17);
+
+def Feature::tbm: Feature = Feature(0x80000001, 0, Ecx, 21);
+
+def Feature::perfctrCore: Feature = Feature(0x80000001, 0, Ecx, 23);
+
+def Feature::northbridgeCounters: Feature = Feature(0x80000001, 0, Ecx, 24);
+
+def Feature::breakpointMasks: Feature = Feature(0x80000001, 0, Ecx, 26);
+
+def Feature::cacheCounters: Feature = Feature(0x80000001, 0, Ecx, 28);
+
+def Feature::monitorx: Feature = Feature(0x80000001, 0, Ecx, 29);
+
+def Feature::wideBreakpointMasks: Feature = Feature(0x80000001, 0, Ecx, 30);
+
+def Feature::syscall: Feature = Feature(0x80000001, 0, Edx, 11);
+
+def Feature::nx: Feature = Feature(0x80000001, 0, Edx, 20);
+
+def Feature::mmxExt: Feature = Feature(0x80000001, 0, Edx, 22);
+
+def Feature::fastFxsave: Feature = Feature(0x80000001, 0, Edx, 25);
+
+def Feature::page1gb: Feature = Feature(0x80000001, 0, Edx, 26);
+
+def Feature::rdtscp: Feature = Feature(0x80000001, 0, Edx, 27);
+
+def Feature::longMode: Feature = Feature(0x80000001, 0, Edx, 29);
+
+def Feature::amd3dNow: Feature = Feature(0x80000001, 0, Edx, 31);
+
+def Feature::clzero: Feature = Feature(0x80000008, 0, Ebx, 0);
+
+def Feature::retiredCounter: Feature = Feature(0x80000008, 0, Ebx, 1);
+
+def Feature::x87PointersZeroed: Feature = Feature(0x80000008, 0, Ebx, 2);
+
+def Feature::invlpgb: Feature = Feature(0x80000008, 0, Ebx, 3);
+
+def Feature::rdpru: Feature = Feature(0x80000008, 0, Ebx, 4);
+
+def Feature::mcommit: Feature = Feature(0x80000008, 0, Ebx, 8);
+
+def Feature::wbnoinvd: Feature = Feature(0x80000008, 0, Ebx, 9);
+
+def Feature::amdIbpb: Feature = Feature(0x80000008, 0, Ebx, 12);
+
+def Feature::interruptibleWbinvd: Feature = Feature(0x80000008, 0, Ebx, 13);
+
+def Feature::amdIbrs: Feature = Feature(0x80000008, 0, Ebx, 14);
+
+def Feature::amdStibp: Feature = Feature(0x80000008, 0, Ebx, 15);
+
+def Feature::noLongModeLimits: Feature = Feature(0x80000008, 0, Ebx, 20);
+
+def Feature::invlpgbNested: Feature = Feature(0x80000008, 0, Ebx, 21);
+
+def Feature::amdSsbd: Feature = Feature(0x80000008, 0, Ebx, 24);
+
+def Feature::amdPsfd: Feature = Feature(0x80000008, 0, Ebx, 28);
+
+def Feature::pml: Feature = Feature(0x8000000A, 0, Ecx, 4);
+
+def Feature::enhancedTlbi: Feature = Feature(0x8000000A, 0, Ecx, 5);
+
+def Feature::x2avicExtended: Feature = Feature(0x8000000A, 0, Ecx, 6);
+
+def Feature::nestedPaging: Feature = Feature(0x8000000A, 0, Edx, 0);
+
+def Feature::lbrVirt: Feature = Feature(0x8000000A, 0, Edx, 1);
+
+def Feature::svmLock: Feature = Feature(0x8000000A, 0, Edx, 2);
+
+def Feature::nrips: Feature = Feature(0x8000000A, 0, Edx, 3);
+
+def Feature::tscRatio: Feature = Feature(0x8000000A, 0, Edx, 4);
+
+def Feature::vmcbClean: Feature = Feature(0x8000000A, 0, Edx, 5);
+
+def Feature::flushByAsid: Feature = Feature(0x8000000A, 0, Edx, 6);
+
+def Feature::decodeAssists: Feature = Feature(0x8000000A, 0, Edx, 7);
+
+def Feature::pmcVirt: Feature = Feature(0x8000000A, 0, Edx, 8);
+
+def Feature::pauseFilter: Feature = Feature(0x8000000A, 0, Edx, 10);
+
+def Feature::pauseThreshold: Feature = Feature(0x8000000A, 0, Edx, 12);
+
+def Feature::avic: Feature = Feature(0x8000000A, 0, Edx, 13);
+
+def Feature::vmsaveVirt: Feature = Feature(0x8000000A, 0, Edx, 15);
+
+def Feature::vgif: Feature = Feature(0x8000000A, 0, Edx, 16);
+
+def Feature::gmet: Feature = Feature(0x8000000A, 0, Edx, 17);
+
+def Feature::x2avic: Feature = Feature(0x8000000A, 0, Edx, 18);
+
+def Feature::sssCheck: Feature = Feature(0x8000000A, 0, Edx, 19);
+
+def Feature::specCtrlVirt: Feature = Feature(0x8000000A, 0, Edx, 20);
+
+def Feature::rogpt: Feature = Feature(0x8000000A, 0, Edx, 21);
+
+def Feature::tlbiControl: Feature = Feature(0x8000000A, 0, Edx, 24);
+
+def Feature::vnmi: Feature = Feature(0x8000000A, 0, Edx, 25);
+
+def Feature::ibsVirt: Feature = Feature(0x8000000A, 0, Edx, 26);
+
+def Feature::avicExtendedLvt: Feature = Feature(0x8000000A, 0, Edx, 27);
+
+def Feature::vmcbAddressCheck: Feature = Feature(0x8000000A, 0, Edx, 28);
+
+def Feature::busLockThreshold: Feature = Feature(0x8000000A, 0, Edx, 29);
+
+def Feature::idleHltIntercept: Feature = Feature(0x8000000A, 0, Edx, 30);
+
+def Feature::sev: Feature = Feature(0x8000001F, 0, Eax, 1);
+
+def Feature::sevEs: Feature = Feature(0x8000001F, 0, Eax, 3);
+
+def Feature::snp: Feature = Feature(0x8000001F, 0, Eax, 4);
+
+def Feature::rmpquery: Feature = Feature(0x8000001F, 0, Eax, 6);
+
+def Feature::transparentEncryption: Feature = Feature(0x8000001F, 0, Eax, 16);
+
+def Feature::rmpread: Feature = Feature(0x8000001F, 0, Eax, 21);
+
+def Feature::nullSelectorClearsBase: Feature = Feature(0x80000021, 0, Eax, 6);
+
+def Feature::upperAddressIgnore: Feature = Feature(0x80000021, 0, Eax, 7);
+
+def Feature::automaticIbrs: Feature = Feature(0x80000021, 0, Eax, 8);
+
+def Feature::cpuidFaulting: Feature = Feature(0x80000021, 0, Eax, 17);
+
+def Feature::avx512Bmm: Feature = Feature(0x80000021, 0, Eax, 23);
+
+def Feature::eraps: Feature = Feature(0x80000021, 0, Eax, 24);
+
+def Feature::sbpb: Feature = Feature(0x80000021, 0, Eax, 27);
+
+def Feature::lbrStack: Feature = Feature(0x80000022, 0, Eax, 1);
+
+fn CpuidResult::without(self r: CpuidResult, f: Feature) → CpuidResult {
+    {
+        let v = f.reg;
+        match v {
+            Eax => r with { eax = r.eax.setBit(f.bit, False) },
+            Ebx => r with { ebx = r.ebx.setBit(f.bit, False) },
+            Ecx => r with { ecx = r.ecx.setBit(f.bit, False) },
+            Edx => r with { edx = r.edx.setBit(f.bit, False) },
+        }
+    }
+}

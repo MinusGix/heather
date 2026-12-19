@@ -1,0 +1,88 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Interleave.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Orders and interleavings of requests.
+
+import bool;
+import list;
+import pair;
+export import x86::machine::prog;
+import x86::base::prelude;
+
+/// Whether to reorder `xs`, asked only if it has two elements or more.
+fn Prog::reorders<A>(d: Choice, xs: List<A>) → Prog<Bool> {
+    if xs.len() <= 1 { Pointed::ret(False) } else { Prog::shows(d) }
+}
+
+/// Any order in which an element moves ahead of an earlier one only if it `passes` it.
+fn Prog::reorder<A>(passes: (later: A) → (earlier: A) → Bool, xs: List<A>) → Prog<List<A>> {
+    match xs {
+        Nil => Pointed::ret(Nil),
+        Cons(a, rest) => {
+            let later <- Prog::reorder(passes, rest);
+            let i <- Prog::anyUpTo(later.takeWhile(λ v => passes(v, a)).len());
+            Pointed::ret(later.take(i) ++ Cons(a, later.drop(i)))
+        },
+    }
+}
+
+fn Prog::permute<A>(xs: List<A>) → Prog<List<A>> { Prog::reorder(λ _ _ => True, xs) }
+
+/// Any permutation under `d`, otherwise the list itself.
+fn Prog::shuffle<A>(d: Choice, xs: List<A>) → Prog<List<A>> {
+    if <- Prog::reorders(d, xs) { Prog::permute(xs) } else { Pointed::ret(xs) }
+}
+
+/// Issue any number of the given tree's requests, then hand the rest to `resume`. An exit may
+/// instead end the result at once.
+fn Prog::overtake<B, C>(resume: Prog<B> → Prog<C>, self prog: Prog<B>) → Prog<C> {
+    match prog {
+        Prog_Ask(q, k) => {
+            let v <- Prog::anyBool;
+            match v {
+                False => resume(Prog_Ask(q, k)),
+                True => Prog_Ask(q, λ a => Prog::overtake(resume, k(a))),
+            }
+        },
+        Prog_Ret(b) => resume(Prog_Ret(b)),
+        Prog_Exit(x) => {
+            if <- Prog::anyBool { Prog_Exit(x) } else { resume(Prog_Exit(x)) }
+        },
+    }
+}
+
+/// Every interleaving of two trees' requests.
+fn Prog::interleave<A, B>(self prog: Prog<A>, u: Prog<B>) → Prog<Pair<A, B>> {
+    match prog {
+        Prog_Ask(q, k) => Prog::overtake(λ rest => Prog_Ask(q, λ a => Prog::interleave(k(a), rest)), u),
+        Prog_Ret(a) => {
+            Pointed::ret(Pair(a, <- u))
+        },
+        Prog_Exit(x) => Prog::overtake(λ _ => Prog_Exit(x), u),
+    }
+}
+
+fn Prog::interleaveAll<A>(xs: List<Prog<A>>) → Prog<List<A>> {
+    match xs {
+        Nil => Pointed::ret(Nil),
+        Cons(t, rest) => {
+            let x <- Prog::interleave(t, Prog::interleaveAll(rest));
+            Pointed::ret(Cons(x.fst, x.snd))
+        },
+    }
+}
+
+/// Any interleaving under `d`, otherwise in sequence.
+fn Prog::parAll<A>(d: Choice, ts: List<Prog<A>>) → Prog<List<A>> {
+    if <- Prog::reorders(d, ts) { Prog::interleaveAll(ts) } else { Prog::mapM(λ t => t, ts) }
+}
+
+fn Prog::par<A, B>(d: Choice, self t: Prog<A>, u: Prog<B>) → Prog<Pair<A, B>> {
+    if <- Prog::shows(d) { Prog::interleave(t, u) } else { Pointed::ret(Pair(<- t, <- u)) }
+}
