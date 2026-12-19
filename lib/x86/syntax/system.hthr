@@ -1,0 +1,195 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Syntax/System.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[constructor-names-shared-within-module]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Saved state and system instructions.
+
+import bool;
+import derive;
+export import x86::syntax::general;
+
+/// All but `xsave` may skip state that is initial. `xsaveopt` may skip state unchanged since it
+/// was restored, `xsavec` packs the area, and `xsaves`, for the kernel, does both.
+inductive SaveOp { Xsave, Xsaveopt, Xsavec, Xsaves }
+
+generate decidable_eq(SaveOp);
+
+inductive RestoreOp { Xrstor, Xrstors }
+
+generate decidable_eq(RestoreOp);
+
+/// `pointers` is the width of the two x87 pointers in memory. EDX:EAX selects the groups of
+/// registers that `xsave` and `xrstor` act on.
+inductive StateInstr {
+    StateInstr_Ldmxcsr(src: Address),
+    StateInstr_Vldmxcsr(src: Address),
+    StateInstr_Stmxcsr(dst: Address),
+    StateInstr_Vstmxcsr(dst: Address),
+    StateInstr_Vzeroupper,
+    StateInstr_Vzeroall,
+    StateInstr_Emms,
+    StateInstr_Fxsave(pointers: Size32Up, dst: Address),
+    StateInstr_Fxrstor(pointers: Size32Up, src: Address),
+    StateInstr_Xsave(op: SaveOp, pointers: Size32Up, dst: Address),
+    StateInstr_Xrstor(op: RestoreOp, pointers: Size32Up, src: Address),
+    StateInstr_Xgetbv,
+    StateInstr_Xsetbv,
+}
+
+inductive RandomOp { Rdrand, Rdseed }
+
+inductive SystemInstr {
+    Cpuid,
+    Rdtsc,
+    Rdtscp,
+    Rdpmc,
+    Rdpru,
+    Rdpkru,
+    Wrpkru,
+    Rdpid(dst: Gpr),
+    Random(op: RandomOp, size: Size16Up, dst: Gpr),
+    Smsw(dst: RegMem16),
+    Sgdt(size: Size16Up, dst: Address),
+    Sidt(size: Size16Up, dst: Address),
+    Sldt(dst: RegMem16),
+    Str(dst: RegMem16),
+    Urdmsr(dst: Gpr, index: RegImm(B64)),
+    Uwrmsr(index: RegImm(B64), src: Gpr),
+    Ptwrite(size: Size32Up, src: RegMem(size.size())),
+    Rsm,
+}
+
+inductive Privileged {
+    Privileged_Sysret(size: Size32Up),
+    Privileged_Sysexit(size: Size32Up),
+    Privileged_Erets,
+    Privileged_Eretu,
+    Privileged_Swapgs,
+    Privileged_Clac,
+    Privileged_Stac,
+    Privileged_Hlt,
+    Privileged_MovToCr(cr: ControlReg, src: Gpr),
+    Privileged_MovFromCr(dst: Gpr, cr: ControlReg),
+    Privileged_MovToDr(dr: Bits(3), src: Gpr),
+    Privileged_MovFromDr(dst: Gpr, dr: Bits(3)),
+    Privileged_Lmsw(src: RegMem(B16)),
+    Privileged_Clts,
+    Privileged_Rdmsr,
+    Privileged_Wrmsr,
+    Privileged_Wrmsrns,
+    Privileged_Rdmsrlist,
+    Privileged_Wrmsrlist,
+    Privileged_RdmsrImm(dst: Gpr, index: Bits(32)),
+    Privileged_WrmsrnsImm(index: Bits(32), src: Gpr),
+    Privileged_Lgdt(size: Size16Up, src: Address),
+    Privileged_Lidt(size: Size16Up, src: Address),
+    Privileged_Lldt(selector: RegMem(B16)),
+    Privileged_Ltr(selector: RegMem(B16)),
+    Privileged_Lkgs(selector: RegMem(B16)),
+    Privileged_Invlpg(target: Address),
+    Privileged_Invlpga(addressSize: Size16Up),
+    Privileged_Invlpgb(addressSize: Size16Up),
+    Privileged_Tlbsync,
+    Privileged_Invpcid(kind: Gpr, descriptor: Address),
+    Privileged_Invd,
+    Privileged_Wbinvd,
+    Privileged_Wbnoinvd,
+    Privileged_RepneWbinvd,
+    Privileged_Hreset,
+}
+
+inductive WaitInstr {
+    Monitor(seg: Seg, addressSize: Size16Up),
+    Monitorx(seg: Seg, addressSize: Size16Up),
+    Umonitor(seg: Seg, addressSize: Size16Up, address: Gpr),
+    Mwait,
+    Mwaitx,
+    Tpause(control: Gpr),
+    Umwait(control: Gpr),
+}
+
+inductive TsxInstr { Xbegin(offset: Bits(64)), Xabort(reason: Bits(8)), Xend, Xtest, Xsusldtrk, Xresldtrk }
+
+inductive CetInstr {
+    Endbr32,
+    Endbr64,
+    Rdssp(size: Size32Up, dst: Gpr),
+    Incssp(size: Size32Up, count: Gpr),
+    Rstorssp(token: Address),
+    Saveprevssp,
+    Wrss(size: Size32Up, dst: Address, src: Gpr),
+    Wruss(size: Size32Up, dst: Address, src: Gpr),
+    Setssbsy,
+    Clrssbsy(token: Address),
+}
+
+inductive UintrInstr { Clui, Stui, Testui, Uiret, Senduipi(index: Gpr) }
+
+/// A `pointer` holds the physical address of a page.
+inductive VmxOp {
+    Vmxon(pointer: Address),
+    Vmclear(pointer: Address),
+    Vmptrld(pointer: Address),
+    Vmptrst(dst: Address),
+    Vmread(size: Size32Up, dst: RegMem(size.size()), field: Gpr),
+    Vmwrite(size: Size32Up, field: Gpr, src: RegMem(size.size())),
+    Invept(kind: Gpr, descriptor: Address),
+    Invvpid(kind: Gpr, descriptor: Address),
+    Vmxoff,
+    Vmlaunch,
+    Vmresume,
+    Vmcall,
+    Vmfunc,
+    Enclv,
+    Seamcall,
+    Seamops,
+    Seamret,
+}
+
+/// VMRUN, VMLOAD and VMSAVE find the VMCB's physical address in RAX.
+inductive SvmOp {
+    Vmrun(addressSize: Size16Up),
+    Vmload(addressSize: Size16Up),
+    Vmsave(addressSize: Size16Up),
+    Vmmcall,
+    Stgi,
+    Clgi,
+    Skinit,
+}
+
+/// Instructions on the table of page owners.
+inductive SnpOp { Rmpadjust, Rmpquery, Rmpread, Rmpupdate, Psmash }
+
+inductive KeyLockerOp {
+    Loadiwkey(first: VReg, second: VReg),
+    Encodekey128,
+    Encodekey256,
+    Aesenc128kl,
+    Aesdec128kl,
+    Aesenc256kl,
+    Aesdec256kl,
+    Aesencwide128kl,
+    Aesdecwide128kl,
+    Aesencwide256kl,
+    Aesdecwide256kl,
+}
+
+/// `snp` and `keyLocker` omit the operands that are never used.
+inductive Confidential {
+    Encls,
+    Enclu,
+    Getsec,
+    Pconfig,
+    Pbndkb,
+    Tdcall,
+    Snp(op: SnpOp),
+    Pvalidate(seg: Seg, addressSize: Size16Up),
+    KeyLocker(op: KeyLockerOp),
+}

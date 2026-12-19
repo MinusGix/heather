@@ -20,8 +20,30 @@ The translation, the files under evidence/, and the tests of this directory
 under lib/_tests/x86/ are Copyright 2026 The Heather Authors and are offered
 under the same license.
 
-Upstream's notices for parts of the model that are not yet translated (the
-opcode maps adapted from Intel XED, the formula shapes that follow the Cephes
-Mathematical Library, the facts taken from the sources of other systems) are
-in x86-model/x86/NOTICE of Rattle. Each is added here when the first file it
-covers is translated.
+The opcode maps, decode/map/*.hthr, are translated from Rattle's
+x86-model/x86/lean/X86/Decode/Map, of which upstream's NOTICE says:
+
+    The opcode maps in X86/Decode/Map and X86/Encode/Map were adapted from
+    the data files of Intel XED v2024.05.20, Copyright (c) 2016-2024 Intel
+    Corporation, licensed under the Apache License, Version 2.0
+    (../third_party/xed/LICENSE). They are modified: the encodings were
+    filtered, regrouped, extended and rewritten in Lean and AnTT. One fact
+    (bf16Sae in X86/Decode/SimdField) is from XED v2026.07.15, Copyright (c)
+    2026 Intel Corporation.
+
+XED's licence is the Apache License, Version 2.0, the same terms as
+LICENSE in this directory. Each of those files keeps the copyright and
+licence notices of its source, and decode/simd_field.hthr holds the
+translation of bf16Sae.
+
+Upstream's NOTICE also says, of facts throughout the model, some of them
+in files translated here (config/choice.hthr cites Linux):
+
+    Some facts about chips, errata and what hypervisors assume are from the
+    source of Linux with KVM, Xen and kvm-unit-tests (GPL-2.0), VirtualBox
+    (GPL-3.0), illumos (CDDL), and FreeBSD, NetBSD and OpenBSD (BSD
+    licenses). The documents in docs name the project at many of them.
+
+Its notice for the formula shapes of X86/Chip/AmdFunctions, which follow
+the Cephes Mathematical Library, is in x86-model/x86/NOTICE of Rattle and
+is added here when that file is translated.

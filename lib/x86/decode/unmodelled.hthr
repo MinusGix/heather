@@ -1,0 +1,68 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Unmodelled.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[fn-recursion-means-the-function]]
+
+//! Opcodes that may belong to extensions the model omits.
+
+import bool;
+import list;
+export import x86::decode::head;
+import x86::base::prelude;
+
+def Decode_xeonPhiFeatures: List<Feature> =
+    [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps];
+
+/// Retired extensions.
+def Decode_retiredFeatures: List<Feature> =
+    [Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow] ++ Decode_xeonPhiFeatures;
+
+/// Where retired extensions had opcodes: the XOP prefix, 3DNow!, VEX map 3 (FMA4 and XOP) and EVEX
+/// map 2 (Xeon Phi).
+fn Decode_Head::amongOmitted(self h: Decode_Head, c: CpuModel) → Bool {
+    {
+        let w = h.encoding;
+        match w {
+            Legacy => [0x8F, 0x0F0E, 0x0F0F].contains(h.opcodeKey()),
+            Vex => h.map == 3,
+            Evex => h.map == 2 && Decode_xeonPhiFeatures.any_bit(λ v => c.has(v)),
+        }
+    }
+}
+
+/// The span of AMD's FMA4 opcodes, with the string comparisons that lie inside it.
+fn Decode_Head::amongFma4(self h: Decode_Head) → Bool { 0x0F3A5C <= h.opcodeKey() && h.opcodeKey() <= 0x0F3A7F }
+
+/// Whether the processor may give this opcode a meaning that the model omits. Those without
+/// CLFLUSHOPT may ignore prefixes that later select other forms of `0F AE`.
+fn Decode_Head::mayBeOmitted(self h: Decode_Head, c: CpuModel) → Bool {
+    c.hasLaterAvx10() || Decode_retiredFeatures.any_bit(λ v => c.has(v)) && h.amongOmitted(c) || c.hidesFma4() &&
+        h.encoding != Evex && h.amongFma4() || !c.has(Feature::clflushopt) && h.opcodeKey() == 0x0FAE
+}
+
+/// Rejected bytes may be valid in an extension that the model omits.
+fn Decode_unlessOmitted<A>(omits: Bool, p: Decode_Parser<A>) → Decode_Parser<A> {
+    match p {
+        Parser_Invalid => if omits { Parser_Unmodelled } else { Parser_Invalid },
+        Parser_MayReject(d, rest) => Parser_MayReject(d, Decode_unlessOmitted(omits, rest)),
+        Parser_Reserved(d, rest) => Parser_Reserved(d, Decode_unlessOmitted(omits, rest)),
+        Parser_Next(k) => Parser_Next(λ b => Decode_unlessOmitted(omits, k(b))),
+        Parser_Ret(a) => {
+            let p: Decode_Parser<A> = Parser_Ret(a);
+            p
+        },
+        Parser_TooLong => {
+            let p: Decode_Parser<A> = Parser_TooLong;
+            p
+        },
+        Parser_Unmodelled => {
+            let p: Decode_Parser<A> = Parser_Unmodelled;
+            p
+        },
+    }
+}

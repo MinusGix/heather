@@ -1,0 +1,9 @@
+# Theorems of lib/_tests/x86/x86_sampled_decode_tests.hthr that the kernel runs out of
+# fuel on, each with the issue that would let it decide them. scripts/lean-import/vectors.sh
+# prints them as comments; the result Lean computed stays in the file. A row is removed when
+# its issue is closed.
+
+# a shift by k places is k one-bit shifts, each as long as the word: a field read at bit 4095
+Decode_inverted_10	bitvec-rotates-and-wide-ops
+Decode_inverted_20	bitvec-rotates-and-wide-ops
+Decode_inverted_23	bitvec-rotates-and-wide-ops

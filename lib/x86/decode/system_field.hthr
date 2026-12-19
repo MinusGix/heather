@@ -1,0 +1,80 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/SystemField.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Readers that only a few x87 and system instructions use.
+
+import list;
+import pair;
+export import x86::decode::field;
+export import x86::syntax::instr;
+import x86::base::bits;
+import x86::base::prelude;
+
+def Decode_stackPos: Decode_DecodeM(StackPos) = { Pointed::ret(StackPos(<- Decode_Field_threeBits(0))) };
+
+def Decode_x87Opcode: Decode_DecodeM(Bits(11)) =
+    {
+        Pointed::ret((<- Decode_DecodeM::head).opcode.zext(3) ++ (<- Decode_DecodeM::modrm))
+    };
+
+def Decode_x87Layout: Decode_DecodeM(X87Layout) =
+    {
+        let v <- Decode_DecodeM::opSize;
+        Pointed::ret(if v == Size16Up_B16 { X87Layout::B16 } else { X87Layout::B32 })
+    };
+
+/// Outside 64-bit mode, some AMD processors ignore the top bit of `vvvv` here.
+def Decode_zeroUpper: Decode_DecodeM(StateInstr) =
+    {
+        let v <- Decode_DecodeM::head;
+        if v.vvvv == 8 && !(<- Decode_DecodeM::in64BitMode) {
+            Decode_DecodeM::amdMayIgnore(VzeroupperField, PrefixField_Vvvv)
+        } else {
+            Pointed::ret(trivial)
+        };
+        Pointed::ret(StateInstr_Vzeroupper)
+    };
+
+/// LOCK can stand in for REX.R. APM 3 MOV CRn.
+def Decode_controlNumber: Decode_DecodeM(Nat) =
+    {
+        if (<- Decode_DecodeM::head).lock && (<- Decode_DecodeM::has(Feature::altMovCr8)) {
+            Decode_DecodeM::consume(PrefixField_Lock);
+            let v <- Decode_DecodeM::head;
+            Decode_DecodeM::mayRejectUnless(LockedCr8WithRex, v.r == 0);
+            Pointed::ret(Decode_regOf(<- Decode_DecodeM::modrm) + 8)
+        } else {
+            Decode_Field_regNumber
+        }
+    };
+
+def Decode_controlReg: Decode_DecodeM(ControlReg) =
+    {
+        Decode_DecodeM::orInvalid([Pair(0, ControlReg_Cr0), Pair(2, ControlReg_Cr2), Pair(3, ControlReg_Cr3),
+            Pair(4, ControlReg_Cr4), Pair(8, ControlReg_Cr8)].lookup(<- Decode_controlNumber))
+    };
+
+def Decode_debugReg: Decode_DecodeM(Bits(3)) = Decode_Field_belowEight(Decode_Field_regNumber);
+
+/// APX 6.49 and 6.71 neither allow nor refuse EVEX.W.
+def Decode_checkMsrImmW: Decode_DecodeM(True) =
+    {
+        let v <- Decode_DecodeM::head;
+        let u <- Decode_DecodeM::head;
+        Decode_DecodeM::require(!v.w || u.encoding == Encoding::Evex);
+        Decode_DecodeM::mayRejectUnless(MsrImmediateW, !(<- Decode_DecodeM::head).w)
+    };
+
+def Decode_modeSize: Decode_DecodeM(Size32Up) =
+    {
+        Pointed::ret(if <- Decode_DecodeM::in64BitMode { Size32Up_B64 } else { Size32Up_B32 })
+    };

@@ -1,0 +1,102 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Syntax/X87Instr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! x87 instructions.
+
+import option;
+export import x86::syntax::simd;
+
+/// The memory formats that arithmetic accepts.
+inductive ShortFormat { Single, Double, Int16, Int32 }
+
+inductive X87Format { Short(format: ShortFormat), Extended, Int64, Bcd }
+
+/// The operand that an instruction names, beside the implied top of the stack.
+inductive StMem<Format> { StMem_Reg(i: StackPos), StMem_Mem(format: Format, a: Address) }
+
+inductive Pop { Pop_Keep, Pop_Pop }
+
+/// `fsubr` and `fdivr` swap the operands.
+inductive X87Op { Fadd, Fmul, Fsub, Fsubr, Fdiv, Fdivr }
+
+inductive X87Constant { Fldz, Fld1, Fldpi, Fldl2t, Fldl2e, Fldlg2, Fldln2 }
+
+/// The quotient of FPREM is truncated, and that of FPREM1 rounded to nearest.
+inductive FpremOp { Fprem, Fprem1 }
+
+/// The flag conditions that FCMOV tests. `unordered` is PF.
+inductive X87Cond { Below, Equal, BelowOrEqual, Unordered, NotBelow, NotEqual, NotBelowOrEqual, NotUnordered }
+
+inductive Trigonometric { Fsin, Fcos, Fsincos, Fptan }
+
+/// Instructions that work on the stack.
+inductive X87Numeric {
+    /// FLD, FILD and FBLD.
+    X87Numeric_Fld(src: StMem<X87Format>),
+    X87Numeric_FldConst(c: X87Constant),
+    /// FST and FIST.
+    X87Numeric_Fst(dst: StMem<ShortFormat>),
+    /// FSTP, FISTP and FBSTP.
+    X87Numeric_Fstp(dst: StMem<X87Format>),
+    /// An alias of FSTP that accepts an empty stack.
+    X87Numeric_Fstpnce(dst: StackPos),
+    X87Numeric_Fisttp(size: Size16Up, dst: Address),
+    X87Numeric_Fxch(other: StackPos),
+    X87Numeric_Fcmov(cond: X87Cond, src: StackPos),
+    X87Numeric_ArithSt0(op: X87Op, src: StMem<ShortFormat>),
+    X87Numeric_ArithSti(op: X87Op, dst: StackPos, after: Pop),
+    /// FCOM, FICOM and their popping forms.
+    X87Numeric_Fcom(src: StMem<ShortFormat>, after: Pop),
+    X87Numeric_Fucom(src: StackPos, after: Pop),
+    /// FCOMPP and FUCOMPP.
+    X87Numeric_Fcompp(kind: CompareKind),
+    /// FCOMI and FUCOMI.
+    X87Numeric_Fcomi(kind: CompareKind, src: StackPos, after: Pop),
+    X87Numeric_Fprem(op: FpremOp),
+    X87Numeric_Trigonometric(op: Trigonometric),
+    X87Numeric_Ffree(target: StackPos, after: Pop),
+    X87Numeric_Ftst,
+    X87Numeric_Fxam,
+    X87Numeric_Fabs,
+    X87Numeric_Fchs,
+    X87Numeric_Fsqrt,
+    X87Numeric_Frndint,
+    X87Numeric_Fscale,
+    X87Numeric_Fxtract,
+    X87Numeric_F2xm1,
+    X87Numeric_Fyl2x,
+    X87Numeric_Fyl2xp1,
+    X87Numeric_Fpatan,
+    X87Numeric_Fincstp,
+    X87Numeric_Fdecstp,
+    X87Numeric_Fnop,
+}
+
+/// The width of each field of a saved environment.
+inductive X87Layout { B16, B32 }
+
+inductive X87Instr {
+    /// `opcode` is the encoding, which the unit records for exception handlers.
+    Numeric(opcode: Bits(11), i: X87Numeric),
+    Fldcw(src: Address),
+    Fnstcw(dst: Address),
+    /// To AX if no address is given.
+    Fnstsw(dst: Option<Address>),
+    Fldenv(layout: X87Layout, src: Address),
+    Fnstenv(layout: X87Layout, dst: Address),
+    Frstor(layout: X87Layout, src: Address),
+    Fnsave(layout: X87Layout, dst: Address),
+    Fninit,
+    Fnclex,
+    Fwait,
+    Feni,
+    Fdisi,
+    Fsetpm,
+}

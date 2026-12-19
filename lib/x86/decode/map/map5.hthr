@@ -1,0 +1,649 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+// Modified by Anthropic, 2026-12-13
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Map/Map5.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! VEX and EVEX map 5.
+//!
+//! Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+
+import list;
+export import x86::decode::line;
+export import x86::decode::simd_field;
+
+def Decode_row051x: List<Decode_Line> =
+    [Decode_given([When_Register],
+    Decode_vector(PF3, 0x0510, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMove(MovScalar(Size16Up_B16,
+            <- Decode_Field_merged(Decode_Field_masking, Decode_Field_vecReg, Decode_Field_vecRm))),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Memory],
+    Decode_vector(PF3, 0x0510, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMove(MovScalarLoad(Size16Up_B16, <- Decode_scalarForm(Decode_Field_masking),
+            <- Decode_Field_vecReg, <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Register],
+    Decode_vector(PF3, 0x0511, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMove(MovScalar(Size16Up_B16,
+            <- Decode_Field_merged(Decode_Field_masking, Decode_Field_vecRm, Decode_Field_vecReg))),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Memory],
+    Decode_vector(PF3, 0x0511, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMove(MovScalarStore(Size16Up_B16, <- Decode_scalarForm(Decode_Field_mergeMask),
+            <- Decode_DecodeM::mem, <- Decode_Field_vecReg)), M := Decode_DecodeM)
+    })),
+    Decode_vector(Np, 0x0518, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_BiasedToFp8(Hf8, NotFinite,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0518, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfToFp8(Hf8, NotFinite,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x0518, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfPairToFp8(Hf8, NotFinite,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x051B, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_BiasedToFp8(Hf8, Largest,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x051B, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfToFp8(Hf8, Largest,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x051B, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfPairToFp8(Hf8, Largest,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x051D, [Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Scalar(IeeePrecision_Single, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x051D, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_Float(IeeePrecision_Single, IeeePrecision_Half),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x051E, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_HalfMem)],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Vcvthf82ph(<- Decode_Field_unary(Decode_Field_vecMem))),
+            M := Decode_DecodeM)
+    })];
+
+def Decode_row052x: List<Decode_Line> =
+    [Decode_vector(PF3, 0x052A,
+    [Decode_evexScalar([Feature::avx512fp16], Size32, TupleType_Bytes(4)),
+    Decode_evexScalar([Feature::avx512fp16], Size64, TupleType_Bytes(8))],
+    { Pointed::ret(Instr_SimdConvert(<- Decode_convertFromGpr(Signed, IeeePrecision_Half)), M := Decode_DecodeM) }),
+    Decode_vector(PF3, 0x052C, [Decode_evexScalar([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGpr(Fraction_Truncated, IeeePrecision_Half, Signed,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_scalarSource(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x052D, [Decode_evexScalar([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGpr(Fraction_Rounded, IeeePrecision_Half, Signed,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_scalarSource(Decode_Field_er))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x052E, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Comis(Quiet, Precision_Half, <- Decode_Field_vecReg,
+            <- Decode_Field_scalarSource(Decode_Field_sae))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x052E, [Decode_evexWhen(When_Avx10v2, W0, TupleType_Bytes(2))],
+    {
+        Decode_checkComxLength;
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Vcomx(Quiet, IeeePrecision_Half, <- Decode_Field_vecReg,
+            <- Decode_Field_floatScalar(Decode_Field_sae))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x052F, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Comis(Signaling, Precision_Half, <- Decode_Field_vecReg,
+            <- Decode_Field_scalarSource(Decode_Field_sae))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x052F, [Decode_evexWhen(When_Avx10v2, W0, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Comis(Signaling, Precision_Bfloat16, <- Decode_Field_vecReg,
+            <- Decode_Field_scalarSource(Decode_Field_noEr))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x052F, [Decode_evexWhen(When_Avx10v2, W0, TupleType_Bytes(2))],
+    {
+        Decode_checkComxLength;
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Vcomx(Signaling, IeeePrecision_Half, <- Decode_Field_vecReg,
+            <- Decode_Field_floatScalar(Decode_Field_sae))), M := Decode_DecodeM)
+    })];
+
+def Decode_row055x: List<Decode_Line> =
+    [Decode_vector(Np, 0x0551, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_SqrtPacked(Precision_Half,
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x0551,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_SqrtPacked(Precision_Bfloat16,
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0551, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_SqrtScalar(IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x0558, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Add, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x0558,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Add, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0558, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(Add, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x0559, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(FloatOp::Mul, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x0559,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(FloatOp::Mul, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0559, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(FloatOp::Mul, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055A, [Decode_evex([Feature::avx512fp16], W0, TupleType_Quarter(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_Float(IeeePrecision_Half, IeeePrecision_Double),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x055A, [Decode_evex([Feature::avx512fp16], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_Float(IeeePrecision_Double, IeeePrecision_Half),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055A, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Scalar(IeeePrecision_Half, IeeePrecision_Double,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x055A, [Decode_evexScalar([Feature::avx512fp16], W1, TupleType_Bytes(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Scalar(IeeePrecision_Double, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055B, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Signed, Size16Up_B32, IeeePrecision_Half),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055B, [Decode_evex([Feature::avx512fp16], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Signed, Size16Up_B64, IeeePrecision_Half),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x055B, [Decode_evex([Feature::avx512fp16], W0, TupleType_Half(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half, Signed,
+            Size16Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055B, [Decode_evex([Feature::avx512fp16], W0, TupleType_Half(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Signed, Size16Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Sub, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x055C,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Sub, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055C, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(Sub, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055D, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Min, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x055D,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Min, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055D, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(Min, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055E, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(FloatOp::Div, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x055E,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(FloatOp::Div, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055E, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(FloatOp::Div, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x055F, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Max, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(P66, 0x055F,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Packed(Max, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x055F, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_Scalar(Max, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_sae)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row056x: List<Decode_Line> =
+    [Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x0568, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Half, Signed),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x0568, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Single,
+            Signed), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(PF2, 0x0568, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Bfloat16,
+            Signed), <- Decode_Field_unary(Decode_Field_floatSource(Decode_bf16Sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x0569, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Half, Signed),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x0569, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Single, Signed),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(PF2, 0x0569, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Bfloat16,
+            Signed), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_noEr)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056A, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Half,
+            Unsigned), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056A, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Single,
+            Unsigned), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(PF2, 0x056A, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Truncated, Precision_Bfloat16,
+            Unsigned), <- Decode_Field_unary(Decode_Field_floatSource(Decode_bf16Sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056B, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Half, Unsigned),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056B, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Single,
+            Unsigned), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(PF2, 0x056B, [Decode_evex([Feature::avx10], W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToByte(Fraction_Rounded, Precision_Bfloat16,
+            Unsigned), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_noEr)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056C, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Single, Unsigned,
+            Size32Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056C, [Decode_evex([Feature::avx10], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Double, Unsigned,
+            Size32Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056C, [Decode_evex([Feature::avx10], W0, TupleType_Half(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Single, Unsigned,
+            Size32Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056C, [Decode_evex([Feature::avx10], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Double, Unsigned,
+            Size32Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_vector(PF3, 0x056C, [Decode_evexWhen(When_Avx10v2, Wig, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGprSaturated(SsePrecision_Single, Unsigned,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_floatScalar(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x056C, [Decode_evexWhen(When_Avx10v2, Wig, TupleType_Bytes(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGprSaturated(SsePrecision_Double, Unsigned,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_floatScalar(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056D, [Decode_evex([Feature::avx10], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Single, Signed,
+            Size32Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(Np, 0x056D, [Decode_evex([Feature::avx10], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Double, Signed,
+            Size32Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056D, [Decode_evex([Feature::avx10], W0, TupleType_Half(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Single, Signed,
+            Size32Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Avx10v2],
+    Decode_vector(P66, 0x056D, [Decode_evex([Feature::avx10], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToSaturated(SsePrecision_Double, Signed,
+            Size32Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })),
+    Decode_vector(PF3, 0x056D, [Decode_evexWhen(When_Avx10v2, Wig, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGprSaturated(SsePrecision_Single, Signed,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_floatScalar(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x056D, [Decode_evexWhen(When_Avx10v2, Wig, TupleType_Bytes(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGprSaturated(SsePrecision_Double, Signed,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_floatScalar(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x056E, [Decode_evex128([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdMove(MovFromInt(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_vecReg,
+            <- Decode_Field_gprMem)), M := Decode_DecodeM)
+    }),
+    Decode_given([When_Register],
+    Decode_vector(PF3, 0x056E, [Decode_needing(When_Avx10v2, Decode_evex128(Nil, W0, TupleType_Bytes(2)))],
+    {
+        Pointed::ret(Instr_SimdMove(MovLowest(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_vecReg,
+            <- Decode_Field_vecRm)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Memory],
+    Decode_vector(PF3, 0x056E, [Decode_needing(When_Avx10v2, Decode_evex128(Nil, W0, TupleType_Bytes(2)))],
+    {
+        Pointed::ret(Instr_SimdMove(MovFromInt(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_vecReg,
+            <- Decode_Field_gprMem)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF3, 0x056F, [Decode_evex([Feature::avx10, Feature::movrs], W0, TupleType_FullMem)],
+    {
+        Pointed::ret(Instr_SimdMove(Vmovrs(Size::B32, <- Decode_DecodeM::length, <- Decode_Field_masking,
+            <- Decode_Field_vecReg, <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF3, 0x056F, [Decode_evex([Feature::avx10, Feature::movrs], W1, TupleType_FullMem)],
+    {
+        Pointed::ret(Instr_SimdMove(Vmovrs(Size::B64, <- Decode_DecodeM::length, <- Decode_Field_masking,
+            <- Decode_Field_vecReg, <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF2, 0x056F, [Decode_evex([Feature::avx10, Feature::movrs], W0, TupleType_FullMem)],
+    {
+        Pointed::ret(Instr_SimdMove(Vmovrs(Size::B8, <- Decode_DecodeM::length, <- Decode_Field_masking,
+            <- Decode_Field_vecReg, <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF2, 0x056F, [Decode_evex([Feature::avx10, Feature::movrs], W1, TupleType_FullMem)],
+    {
+        Pointed::ret(Instr_SimdMove(Vmovrs(Size::B16, <- Decode_DecodeM::length, <- Decode_Field_masking,
+            <- Decode_Field_vecReg, <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    }))];
+
+def Decode_row057x: List<Decode_Line> =
+    [Decode_vector(Np, 0x0574, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_BiasedToFp8(Bf8, Largest,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0574, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfToFp8(Bf8, Largest,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x0574, [Decode_evexWhen(When_Avx10Aux, W0, TupleType_Full(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_HalfPairToFp8(Bf8, Largest,
+            <- Decode_Field_packed(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x0578, [Decode_evex([Feature::avx512fp16], W0, TupleType_Half(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Unsigned, Size16Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0578, [Decode_evex([Feature::avx512fp16], W0, TupleType_Quarter(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Unsigned, Size16Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0578, [Decode_evexScalar([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGpr(Fraction_Truncated, IeeePrecision_Half, Unsigned,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_scalarSource(Decode_Field_sae))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x0579, [Decode_evex([Feature::avx512fp16], W0, TupleType_Half(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half,
+            Unsigned, Size16Up_B32), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0579, [Decode_evex([Feature::avx512fp16], W0, TupleType_Quarter(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half,
+            Unsigned, Size16Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0579, [Decode_evexScalar([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_ToGpr(Fraction_Rounded, IeeePrecision_Half, Unsigned,
+            <- Decode_DecodeM::opSize32or64, <- Decode_Field_regGpr, <- Decode_Field_scalarSource(Decode_Field_er))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x057A, [Decode_evex([Feature::avx512fp16], W0, TupleType_Quarter(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Signed, Size16Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x057A, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Unsigned, Size16Up_B32,
+            IeeePrecision_Half), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x057A, [Decode_evex([Feature::avx512fp16], W1, TupleType_Full(8))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Unsigned, Size16Up_B64,
+            IeeePrecision_Half), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x057B, [Decode_evex([Feature::avx512fp16], W0, TupleType_Quarter(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half, Signed,
+            Size16Up_B64), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x057B,
+    [Decode_evexScalar([Feature::avx512fp16], Size32, TupleType_Bytes(4)),
+    Decode_evexScalar([Feature::avx512fp16], Size64, TupleType_Bytes(8))],
+    { Pointed::ret(Instr_SimdConvert(<- Decode_convertFromGpr(Unsigned, IeeePrecision_Half)), M := Decode_DecodeM) }),
+    Decode_vector(Np, 0x057C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Unsigned, Size16Up_B16), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x057C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Truncated, IeeePrecision_Half,
+            Signed, Size16Up_B16), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(Np, 0x057D, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half,
+            Unsigned, Size16Up_B16), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x057D, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_ToInt(Fraction_Rounded, IeeePrecision_Half, Signed,
+            Size16Up_B16), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x057D, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Signed, Size16Up_B16, IeeePrecision_Half),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x057D, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_FromInt(Unsigned, Size16Up_B16,
+            IeeePrecision_Half), <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_er)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x057E, [Decode_evex128([Feature::avx512fp16], Wig, TupleType_Bytes(2))],
+    {
+        Pointed::ret(Instr_SimdMove(MovToInt(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_gprMem,
+            <- Decode_Field_vecReg)), M := Decode_DecodeM)
+    }),
+    Decode_given([When_Register],
+    Decode_vector(PF3, 0x057E, [Decode_needing(When_Avx10v2, Decode_evex128(Nil, W0, TupleType_Bytes(2)))],
+    {
+        Pointed::ret(Instr_SimdMove(MovLowest(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_vecRm,
+            <- Decode_Field_vecReg)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Memory],
+    Decode_vector(PF3, 0x057E, [Decode_needing(When_Avx10v2, Decode_evex128(Nil, W0, TupleType_Bytes(2)))],
+    {
+        Pointed::ret(Instr_SimdMove(MovToInt(<- Decode_Field_encoding, Size16Up_B16, <- Decode_Field_gprMem,
+            <- Decode_Field_vecReg)), M := Decode_DecodeM)
+    }))];
+
+def Decode_row05Fx: List<Decode_Line> =
+    [Decode_given([When_Only64],
+    Decode_vector(Np, 0x05FD, [Decode_vex128([Feature::amxFp8], W0)],
+    {
+        Pointed::ret(Instr_Amx(MultiplyAdd(Fp8(Bf8, Bf8), <- Decode_tileReg, <- Decode_tileRm, <- Decode_vvvvTile)),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(P66, 0x05FD, [Decode_vex128([Feature::amxFp8], W0)],
+    {
+        Pointed::ret(Instr_Amx(MultiplyAdd(Fp8(Hf8, Hf8), <- Decode_tileReg, <- Decode_tileRm, <- Decode_vvvvTile)),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF3, 0x05FD, [Decode_vex128([Feature::amxFp8], W0)],
+    {
+        Pointed::ret(Instr_Amx(MultiplyAdd(Fp8(Hf8, Bf8), <- Decode_tileReg, <- Decode_tileRm, <- Decode_vvvvTile)),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Only64],
+    Decode_vector(PF2, 0x05FD, [Decode_vex128([Feature::amxFp8], W0)],
+    {
+        Pointed::ret(Instr_Amx(MultiplyAdd(Fp8(Bf8, Hf8), <- Decode_tileReg, <- Decode_tileRm, <- Decode_vvvvTile)),
+            M := Decode_DecodeM)
+    }))];
+
+def Decode_map5Lines: List<Decode_Line> =
+    ((((Decode_row051x ++ Decode_row052x) ++ Decode_row055x) ++ Decode_row056x) ++ Decode_row057x) ++ Decode_row05Fx;

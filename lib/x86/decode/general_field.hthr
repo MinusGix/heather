@@ -1,0 +1,156 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/GeneralField.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[bound-call-type-argument-fixed-by-later-use]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[implicit-constructor-fields]]
+// workaround: [[match-on-several-values]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Readers that only a few general-purpose instructions use.
+
+import bitvec;
+import list;
+import option;
+import pair;
+export import x86::decode::field;
+export import x86::syntax::general;
+import x86::base::prelude;
+
+fn Decode_halfOf(size16Up: Size16Up) → Size32Down {
+    match size16Up {
+        Size16Up_B16 => Size32Down_B8,
+        Size16Up_B32 => Size32Down_B16,
+        Size16Up_B64 => Size32Down_B32,
+    }
+}
+
+/// The register form, which only EVEX has, swaps into the `rm` register.
+fn Decode_movbeStore(sz: Size16Up) → Decode_DecodeM(Move) {
+    let src <- Decode_Field_regGpr;
+    Decode_DecodeM::regOrMem({
+        Pointed::ret(Move_MovbeLoad(sz, <- Decode_Field_rmGpr, RegMem_Reg(Low(sz.size(), src))), M := Decode_DecodeM)
+    }, λ v => Move_MovbeStore(sz, v, src))
+}
+
+/// In map 4 ND and NF select one of four moves. APX 3.1.3.2.2.
+fn Decode_promotedMove(c: Cond, sz: Size16Up) → Decode_DecodeM(Move) {
+    let r <- Decode_Field_regGpr;
+    let w <- Decode_Field_nd;
+    let u <- Decode_Field_nf;
+    match Pair(w, u) {
+        Pair(False, False) => Pointed::ret(Move_Cfcmovcc(c, sz, ToReg(r, <- Decode_Field_rm(sz := sz.size())))),
+        Pair(False, True) => {
+            let toReg = {
+                Pointed::ret(ToReg(<- Decode_Field_rmGpr, RegMem_Reg(Low(sz.size(), r))), M := Decode_DecodeM)
+            };
+            Pointed::ret(Move_Cfcmovcc(c, sz, <- Decode_DecodeM::regOrMem(toReg, λ v => ToMem(v, r))))
+        },
+        Pair(True, False) => Pointed::ret(Move_Cmovcc(c, sz, Into(<- Decode_Field_vvvvGpr, r),
+            <- Decode_Field_rm(sz := sz.size()))),
+        Pair(True, True) => Pointed::ret(Move_Cfcmovcc(c, sz,
+            Select(<- Decode_Field_vvvvGpr, r, <- Decode_Field_rm(sz := sz.size())))),
+    }
+}
+
+/// Memory is always locked, so the prefix changes nothing.
+fn Decode_exchanged({sz: Size}) → Decode_DecodeM(RegMem(sz)) {
+    if <- Decode_DecodeM::isRegister {
+        Decode_Field_rm
+    } else {
+        Decode_DecodeM::consume(PrefixField_Lock);
+        Decode_Field_rm
+    }
+}
+
+/// Two registers other than RSP. APX 3.1.3.1.1.
+def Decode_registerPair: Decode_DecodeM(Pair<Gpr, Gpr>) =
+    {
+        Decode_DecodeM::consume(PrefixField_Nd);
+        let first <- Decode_Field_vvvvGpr;
+        let second <- Decode_Field_rmGpr;
+        Decode_DecodeM::require((<- Decode_DecodeM::head).nd && first != Rsp && second != Rsp);
+        Pointed::ret(Pair(first, second))
+    };
+
+/// `vvvv` holds the default flags value (dfv); its fifth bit and the mask hold the condition.
+/// APX 3.1.3.2.1.
+def Decode_dfv: Decode_DecodeM(Guard) =
+    {
+        Decode_DecodeM::consume(PrefixField_Aaa);
+        let v = ~Bits::ofNat(5, <- Decode_Field_vvvvNumber);
+        let code = 8 * v.field(4, 1) + (<- Decode_DecodeM::head).aaa.toNat();
+        let premise = [Pair(10, SourceCond_Always),
+            Pair(11, SourceCond_Never)].lookup(code).unwrap_or(SourceCond_Cond(Decode_Field_condOf(code)));
+        Pointed::ret(Guard(premise, v.bit(3), v.bit(2), v.bit(1), v.bit(0)))
+    };
+
+fn Decode_multiplyBy(factor: (sz: Size) → Decode_DecodeM(Bits(sz.bits())), sz: Size16Up) → Decode_DecodeM(Arithmetic) {
+    if (<- Decode_Field_nd) && sz == Size16Up_B16 {
+        Pointed::ret(Arithmetic_Imulzu(<- Decode_Field_regGpr, <- Decode_Field_rm(sz := B16), <- factor(B16),
+            <- Decode_Field_flagEffect))
+    } else {
+        Pointed::ret(Arithmetic_ImulImm(sz, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := sz.size()),
+            <- factor(sz.size()), <- Decode_Field_flagEffect))
+    }
+}
+
+fn Decode_bitIndex({sz: Size}) → Decode_DecodeM(RegImm(sz)) {
+    Decode_Field_immSource({ Pointed::ret((<- Decode_Field_imm8).zext(sz.bits()), M := Decode_DecodeM) })
+}
+
+def Decode_setOrSetzu: Decode_DecodeM(BitOps) =
+    {
+        if (<- Decode_Field_nd) && (<- Decode_DecodeM::isRegister) {
+            Pointed::ret(Setzucc(<- Decode_Field_cond, <- Decode_Field_rmGpr))
+        } else {
+            Pointed::ret(Setcc(<- Decode_Field_cond, <- Decode_Field_rm(sz := B8)))
+        }
+    };
+
+/// Prefix 3E exempts a branch unless another prefix selects the segment. SDM 1 18.3.1.
+def Decode_tracking: Decode_DecodeM(Tracking) =
+    {
+        let v <- Decode_DecodeM::head;
+        let w <- Decode_DecodeM::dataSeg;
+        Pointed::ret(if v.prefix3E && w == Seg::Ds { NoTrack } else { Tracked })
+    };
+
+fn Decode_farConstant(sz: Size) → Decode_DecodeM(FarPointer(sz)) {
+    let offset <- Decode_Field_unsigned(sz.bits());
+    Pointed::ret(Imm(<- Decode_Field_unsigned(16), offset))
+}
+
+def Decode_rep: Decode_DecodeM(Rep) = { Pointed::ret((<- Decode_DecodeM::head).rep) };
+
+/// REPNE repeats like REP where nothing is compared.
+def Decode_times: Decode_DecodeM(Times) =
+    {
+        let v <- Decode_rep;
+        Pointed::ret(if v == Rep_None { Once } else { Counted })
+    };
+
+def Decode_portSize: Decode_DecodeM(Size32Down) =
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(if sz == B8 { Size32Down_B8 } else if sz == B16 { Size32Down_B16 } else { Size32Down_B32 })
+    };
+
+def Decode_loadableSeg: Decode_DecodeM(LoadableSeg) =
+    {
+        Decode_DecodeM::orInvalid([Pair(0, LoadableSeg::Es), Pair(2, LoadableSeg::Ss), Pair(3, LoadableSeg::Ds),
+            Pair(4, LoadableSeg::Fs), Pair(5, LoadableSeg::Gs)].lookup(Decode_regOf(<- Decode_DecodeM::modrm)))
+    };
+
+def Decode_segReg: Decode_DecodeM(Seg) =
+    {
+        Decode_DecodeM::orInvalid([Seg::Es, Cs, Seg::Ss, Seg::Ds, Seg::Fs,
+            Seg::Gs].nth(Decode_regOf(<- Decode_DecodeM::modrm)))
+    };

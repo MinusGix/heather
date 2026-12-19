@@ -1,0 +1,554 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Field.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[bound-call-type-argument-fixed-by-later-use]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[implicit-constructor-fields]]
+// workaround: [[nested-bind-refused-under-comparison]]
+
+//! Readers for the operand types. `reg` and `rm` are the two fields of the ModRM byte, and `vvvv`
+//! is the register named in a VEX or EVEX prefix.
+
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import pair;
+export import x86::decode::decode_m;
+export import x86::syntax::general;
+import x86::base::bits;
+import x86::base::prelude;
+
+def Decode_Field_regNumber: Decode_DecodeM(Nat) =
+    {
+        Pointed::ret(Decode_regOf(<- Decode_DecodeM::modrm) + (<- Decode_DecodeM::head).r)
+    };
+
+def Decode_Field_rmNumber: Decode_DecodeM(Nat) =
+    {
+        Pointed::ret(Decode_rmOf(<- Decode_DecodeM::modrm) + (<- Decode_DecodeM::head).b)
+    };
+
+def Decode_Field_opcodeNumber: Decode_DecodeM(Nat) =
+    {
+        Pointed::ret((<- Decode_DecodeM::head).opcode.field(0, 3) + (<- Decode_DecodeM::head).b)
+    };
+
+fn Decode_Field_reachable(n: Nat) → Decode_DecodeM(Nat) {
+    Pointed::ret(if <- Decode_DecodeM::in64BitMode { n } else { n % 8 })
+}
+
+def Decode_Field_vvvvNumber: Decode_DecodeM(Nat) =
+    {
+        Decode_DecodeM::consume(PrefixField_Vvvv);
+        Decode_DecodeM::consume(PrefixField_V4);
+        Decode_Field_reachable((<- Decode_DecodeM::head).vvvv + (<- Decode_DecodeM::head).v4)
+    };
+
+fn Decode_Field_registerOnly(number: Decode_DecodeM(Nat)) → Decode_DecodeM(Nat) {
+    Decode_DecodeM::require(<- Decode_DecodeM::isRegister);
+    number
+}
+
+def Decode_Field_opSize16or32: Decode_DecodeM(Size16To32) =
+    {
+        let v <- Decode_DecodeM::opSize;
+        Pointed::ret(if v == Size16Up_B16 { Size16To32_B16 } else { Size16To32_B32 })
+    };
+
+fn Decode_Field_gpr(number: Decode_DecodeM(Nat)) → Decode_DecodeM(Gpr) {
+    let n <- number;
+    Decode_DecodeM::require(n < 16 || (<- Decode_DecodeM::dialect).apx());
+    Pointed::ret(Gpr::ofNumber(n))
+}
+
+/// Byte registers 4 to 7 without REX are the high bytes.
+fn Decode_Field_register(sz: Size, number: Decode_DecodeM(Nat)) → Decode_DecodeM(Reg(sz)) {
+    match sz {
+        B8 => {
+            let n <- number;
+            let highBytes: List<Pair<Nat, HighByte>> = [Pair(4, Ah), Pair(5, Ch), Pair(6, Dh), Pair(7, Bh)];
+            let high = if (<- Decode_DecodeM::head).rex { None } else { highBytes.lookup(n) };
+            Pointed::ret(high.map(High).unwrap_or(Low(B8, Gpr::ofNumber(n))))
+        },
+        _ => {
+            let v <- Decode_Field_gpr(number);
+            Pointed::ret(Low(sz, v))
+        },
+    }
+}
+
+fn Decode_Field_reg({sz: Size}) → Decode_DecodeM(Reg(sz)) { Decode_Field_register(sz, Decode_Field_regNumber) }
+
+def Decode_Field_regGpr: Decode_DecodeM(Gpr) = Decode_Field_gpr(Decode_Field_regNumber);
+
+def Decode_Field_rmGpr: Decode_DecodeM(Gpr) = Decode_Field_gpr(Decode_Field_rmNumber);
+
+def Decode_Field_opcodeGpr: Decode_DecodeM(Gpr) = Decode_Field_gpr(Decode_Field_opcodeNumber);
+
+def Decode_Field_vvvvGpr: Decode_DecodeM(Gpr) = Decode_Field_gpr(Decode_Field_vvvvNumber);
+
+fn Decode_Field_rmReg({sz: Size}) → Decode_DecodeM(Reg(sz)) {
+    Decode_Field_register(sz, Decode_Field_registerOnly(Decode_Field_rmNumber))
+}
+
+fn Decode_Field_opcodeReg({sz: Size}) → Decode_DecodeM(Reg(sz)) { Decode_Field_register(sz, Decode_Field_opcodeNumber) }
+
+fn Decode_Field_rm({sz: Size}) → Decode_DecodeM(RegMem(sz)) {
+    Decode_DecodeM::regOrMem({ Pointed::ret(RegMem_Reg(<- Decode_Field_rmReg(sz := sz)), M := Decode_DecodeM) },
+        RegMem_Mem)
+}
+
+fn Decode_Field_rmSource({sz: Size}) → Decode_DecodeM(RegMemImm(sz)) {
+    Decode_DecodeM::regOrMem({ Pointed::ret(RegMemImm_Reg(<- Decode_Field_rmReg(sz := sz)), M := Decode_DecodeM) },
+        RegMemImm_Mem)
+}
+
+def Decode_Field_regMem16: Decode_DecodeM(RegMem16) =
+    Decode_DecodeM::regOrMem({
+        Pointed::ret(RegMem16_Reg(<- Decode_DecodeM::opSize, <- Decode_Field_rmGpr), M := Decode_DecodeM)
+    }, RegMem16_Mem);
+
+/// With EVEX.X set, AMD may misread RSP. AMD erratum 1513.
+def Decode_Field_vectorGpr: Decode_DecodeM(GprMem) =
+    {
+        let g <- Decode_Field_gpr(Decode_Field_registerOnly(Decode_Field_rmNumber));
+        let h <- Decode_DecodeM::head;
+        Pointed::ret(if g == Rsp && h.encoding == Evex && h.x != 0 && (<- Decode_DecodeM::amd) {
+            GprMem_AnyRsp
+        } else {
+            GprMem_Reg(g)
+        })
+    };
+
+def Decode_Field_gprMem: Decode_DecodeM(GprMem) = Decode_DecodeM::regOrMem(Decode_Field_vectorGpr, GprMem_Mem);
+
+fn Decode_Field_unsigned(n: Nat) → Decode_DecodeM(Bits(n)) {
+    Pointed::ret((<- Decode_DecodeM::parse(Decode_Parser::unsigned(n))).zext(n))
+}
+
+def Decode_Field_imm8: Decode_DecodeM(Bits(8)) = Decode_Field_unsigned(8);
+
+/// An immediate byte whose bits from `used` up are reserved.
+fn Decode_Field_controlByte(d: Choice, used: Nat) → Decode_DecodeM(Byte) {
+    let b <- Decode_Field_imm8;
+    Decode_DecodeM::reservedIf(d, b >> used != Bits::ofNat(8, 0));
+    Pointed::ret(b)
+}
+
+/// At most four bytes, sign-extended.
+fn Decode_Field_signedFor(sz: Size) → Decode_DecodeM(Bits(64)) {
+    Decode_DecodeM::parse(Decode_Parser::signed(sz.bits().min(32)))
+}
+
+fn Decode_Field_imm(sz: Size) → Decode_DecodeM(Bits(sz.bits())) {
+    Pointed::ret((<- Decode_Field_signedFor(sz)).zext(sz.bits()))
+}
+
+fn Decode_Field_signedImm8(sz: Size) → Decode_DecodeM(Bits(sz.bits())) {
+    Pointed::ret((<- Decode_Field_signedFor(B8)).zext(sz.bits()))
+}
+
+fn Decode_Field_regSource({sz: Size}) → Decode_DecodeM(RegImm(sz)) {
+    Pointed::ret(RegImm_Reg(<- Decode_Field_reg(sz := sz)))
+}
+
+fn Decode_Field_immSource({sz: Size}, v: Decode_DecodeM(Bits(sz.bits()))) → Decode_DecodeM(RegImm(sz)) {
+    Pointed::ret(RegImm_Imm(<- v))
+}
+
+fn Decode_Field_fullImm({sz: Size}) → Decode_DecodeM(RegImm(sz)) { Decode_Field_immSource(Decode_Field_imm(sz)) }
+
+/// One byte, sign-extended.
+fn Decode_Field_byteImm({sz: Size}) → Decode_DecodeM(RegImm(sz)) { Decode_Field_immSource(Decode_Field_signedImm8(sz)) }
+
+fn Decode_Field_asSource({sz: Size}, regImm: RegImm(sz)) → RegMemImm(sz) {
+    match regImm {
+        RegImm_Reg(r) => RegMemImm_Reg(r),
+        RegImm_Imm(v) => RegMemImm_Imm(v),
+    }
+}
+
+def Decode_Field_lock: Decode_DecodeM(Lock) =
+    {
+        Decode_DecodeM::consume(PrefixField_Lock);
+        Pointed::ret(if (<- Decode_DecodeM::head).lock { Locked } else { Unlocked })
+    };
+
+fn Decode_Field_rmwDest({sz: Size}) → Decode_DecodeM(RmwDest(sz)) {
+    if <- Decode_DecodeM::isRegister {
+        Pointed::ret(RmwDest_Reg(<- Decode_Field_rmReg(sz := sz)))
+    } else {
+        Pointed::ret(RmwDest_Mem(<- Decode_Field_lock, <- Decode_DecodeM::mem))
+    }
+}
+
+fn Decode_Field_rmOperands({sz: Size}, right: Decode_DecodeM(RegImm(sz))) → Decode_DecodeM(TwoOperands(sz)) {
+    if <- Decode_DecodeM::isRegister {
+        Pointed::ret(TwoOperands_Reg(<- Decode_Field_rmReg(sz := sz), Decode_Field_asSource(<- right)))
+    } else {
+        Pointed::ret(TwoOperands_Mem(<- Decode_DecodeM::mem, <- right))
+    }
+}
+
+fn Decode_Field_inPlace({sz: Size}, twoOperands: TwoOperands(sz)) → Decode_DecodeM(RmwOperands(sz)) {
+    match twoOperands {
+        TwoOperands_Reg(dst, src) => Pointed::ret(RmwOperands_Reg(dst, src)),
+        TwoOperands_Mem(dst, src) => {
+            Pointed::ret(RmwOperands_Mem(<- Decode_Field_lock, dst, src))
+        },
+    }
+}
+
+fn Decode_Field_rmwOperands({sz: Size}, right: Decode_DecodeM(RegImm(sz))) → Decode_DecodeM(RmwOperands(sz)) {
+    Decode_Field_inPlace(<- Decode_Field_rmOperands(right))
+}
+
+/// The operand bytes are read and dropped.
+fn Decode_Field_ignoringOperand<A>(x: A) → Decode_DecodeM(A) {
+    Decode_DecodeM::skipOperand;
+    Pointed::ret(x)
+}
+
+fn Decode_Field_condOf(code: Nat) → Cond {
+    [Cond_Overflow, Cond_NoOverflow, Cond_Below, Cond_AboveOrEqual, Cond_Equal, Cond_NotEqual, Cond_BelowOrEqual,
+        Cond_Above, Cond_Negative, Cond_NonNegative, Cond_ParityEven, Cond_ParityOdd, Cond_Less, Cond_GreaterOrEqual,
+        Cond_LessOrEqual].getD(code, Cond_Greater)
+}
+
+def Decode_Field_cond: Decode_DecodeM(Cond) =
+    {
+        Pointed::ret(Decode_Field_condOf((<- Decode_DecodeM::head).opcode.field(0, 4)))
+    };
+
+fn Decode_Field_apxBit(f: Decode_PrefixField, on: Bool) → Decode_DecodeM(Bool) {
+    if on {
+        Decode_DecodeM::require(<- Decode_DecodeM::has(Feature::apxNciNddNf));
+        Decode_DecodeM::consume(f);
+        Pointed::ret(True)
+    } else {
+        Pointed::ret(False)
+    }
+}
+
+def Decode_Field_nd: Decode_DecodeM(Bool) = { Decode_Field_apxBit(PrefixField_Nd, (<- Decode_DecodeM::head).nd) };
+
+/// The top bit of the mask field.
+def Decode_Field_nf: Decode_DecodeM(Bool) =
+    {
+        let v <- Decode_DecodeM::head;
+        Decode_Field_apxBit(PrefixField_Aaa, v.aaa == Bits::ofNat(3, 4))
+    };
+
+def Decode_Field_flagEffect: Decode_DecodeM(FlagEffect) = { Pointed::ret(if <- Decode_Field_nf { Keep } else { Set }) };
+
+fn Decode_Field_ndd<A>({sz: Size}, same: Decode_DecodeM(A)) → Decode_DecodeM(Ndd<A, RegMem(sz)>) {
+    if <- Decode_Field_nd {
+        Pointed::ret(Into(<- Decode_Field_vvvvGpr, <- Decode_Field_rm(sz := sz)))
+    } else {
+        Pointed::ret(InPlace(<- same))
+    }
+}
+
+def Decode_Field_gprDest: Decode_DecodeM(Ndd<Gpr, Gpr>) =
+    {
+        if <- Decode_Field_nd {
+            Pointed::ret(Into(<- Decode_Field_vvvvGpr, <- Decode_Field_regGpr))
+        } else {
+            Pointed::ret(InPlace(<- Decode_Field_regGpr))
+        }
+    };
+
+fn Decode_Field_nddOperands({sz: Size}, operands: TwoOperands(sz)) → Decode_DecodeM(Ndd<RmwOperands(sz),
+    TwoOperands(sz)>) {
+        if <- Decode_Field_nd {
+            Pointed::ret(Into(<- Decode_Field_vvvvGpr, operands))
+        } else {
+            Pointed::ret(InPlace(<- Decode_Field_inPlace(operands)))
+        }
+    }
+
+fn Decode_Field_vec(number: Decode_DecodeM(Nat)) → Decode_DecodeM(VReg) { Pointed::ret(Bits::ofNat(5, <- number)) }
+
+/// REX2 does not reach the upper vector registers.
+def Decode_Field_vecReg: Decode_DecodeM(VReg) =
+    Decode_Field_vec({
+        Pointed::ret((<- Decode_Field_regNumber) % (if (<- Decode_DecodeM::head).rex2 { 16 } else { 32 }),
+            M := Decode_DecodeM)
+    });
+
+def Decode_Field_vvvvVec: Decode_DecodeM(VReg) = Decode_Field_vec(Decode_Field_vvvvNumber);
+
+/// A register named by the high half of an immediate byte (/is4).
+def Decode_Field_is4: Decode_DecodeM(VReg) =
+    Decode_Field_vec({ Decode_Field_reachable((<- Decode_Field_imm8).field(4, 4)) });
+
+/// EVEX.X is the fifth bit, not the B4 of APX. APX 3.1.2.3.3.
+def Decode_Field_vecRm: Decode_DecodeM(VReg) =
+    Decode_Field_vec(Decode_Field_registerOnly({
+        let h <- Decode_DecodeM::head;
+        Pointed::ret((<- Decode_Field_rmNumber) % 16 + (if h.encoding == Evex { 2 * h.x } else { 0 }),
+            M := Decode_DecodeM)
+    }));
+
+def Decode_Field_vecMem: Decode_DecodeM(VecMem) =
+    Decode_DecodeM::regOrMem({ Pointed::ret(VecMem_Reg(<- Decode_Field_vecRm), M := Decode_DecodeM) }, VecMem_Mem);
+
+fn Decode_Field_threeBits(lo: Nat) → Decode_DecodeM(Bits(3)) {
+    Pointed::ret(Bits::slice(<- Decode_DecodeM::modrm, lo, 3))
+}
+
+def Decode_Field_mmxReg: Decode_DecodeM(MReg) = { Pointed::ret(MReg(<- Decode_Field_threeBits(3))) };
+
+def Decode_Field_mmxRm: Decode_DecodeM(MReg) =
+    {
+        Decode_DecodeM::require(<- Decode_DecodeM::isRegister);
+        Pointed::ret(MReg(<- Decode_Field_threeBits(0)))
+    };
+
+def Decode_Field_mmxMem: Decode_DecodeM(MmxMem) =
+    Decode_DecodeM::regOrMem({ Pointed::ret(MmxMem_Reg(MReg(<- Decode_Field_threeBits(0))), M := Decode_DecodeM) },
+    MmxMem_Mem);
+
+/// In VEX some AMD processors ignore the fourth bit. AMD erratum 1332.
+fn Decode_Field_belowEight(number: Decode_DecodeM(Nat)) → Decode_DecodeM(Bits(3)) {
+    let n <- number;
+    let v <- Decode_DecodeM::head;
+    Decode_DecodeM::require(n < 8 || v.encoding == Vex && (<- Decode_DecodeM::amd));
+    Decode_DecodeM::mayRejectUnless(HighMaskIgnored, n < 8);
+    Pointed::ret(Bits::ofNat(3, n))
+}
+
+/// With APX the fifth bit is invalid or ignored. APX 3.1.2.3.3.
+def Decode_Field_maskOrTileReg: Decode_DecodeM(Bits(3)) =
+    {
+        let n <- Decode_Field_regNumber;
+        let low <- Decode_Field_belowEight(Pointed::ret(if (<- Decode_DecodeM::dialect).apx() { n % 16 } else { n }));
+        Decode_DecodeM::mayRejectUnless(ApxMaskIgnored, n < 16);
+        Pointed::ret(low)
+    };
+
+def Decode_Field_maskReg: Decode_DecodeM(KReg) = { Pointed::ret(KReg(<- Decode_Field_maskOrTileReg)) };
+
+def Decode_Field_vvvvMask: Decode_DecodeM(KReg) =
+    {
+        Pointed::ret(KReg(<- Decode_Field_belowEight(Decode_Field_vvvvNumber)))
+    };
+
+def Decode_Field_maskRm: Decode_DecodeM(KReg) =
+    {
+        Pointed::ret(KReg(<- Decode_Field_belowEight(Decode_Field_registerOnly({
+            Pointed::ret(Decode_rmOf(<- Decode_DecodeM::modrm), M := Decode_DecodeM)
+        }))))
+    };
+
+/// A field of zero means no mask.
+def Decode_Field_maskField: Decode_DecodeM(Option<Writemask>) =
+    {
+        Decode_DecodeM::consume(PrefixField_Aaa);
+        let masks: List<Pair<Nat, Writemask>> = [Pair(1, K1), Pair(2, K2), Pair(3, K3), Pair(4, K4), Pair(5, K5),
+            Pair(6, K6), Pair(7, K7)];
+        Pointed::ret(masks.lookup((<- Decode_DecodeM::head).aaa.toNat()))
+    };
+
+def Decode_Field_mergeMask: Decode_DecodeM(Option<Writemask>) =
+    {
+        Decode_DecodeM::require(!(<- Decode_DecodeM::head).z);
+        Decode_Field_maskField
+    };
+
+/// Zeroing needs a mask register.
+def Decode_Field_masking: Decode_DecodeM(Masking) =
+    {
+        if (<- Decode_DecodeM::head).z {
+            Decode_DecodeM::consume(PrefixField_Z);
+            Pointed::ret(Masking_Zero(<- Decode_DecodeM::orInvalid(<- Decode_Field_maskField)))
+        } else {
+            Pointed::ret((<- Decode_Field_maskField).map(Masking_Merge).unwrap_or(Masking_None))
+        }
+    };
+
+fn Decode_Field_memOrBroadcast<A>(whole: Address → A, lane: Address → A) → Decode_DecodeM(A) {
+    let d <- Decode_DecodeM::state;
+    if d.head.evexB && Decode_DecodeM::broadcastBytes(d.tuple).is_some() {
+        Decode_DecodeM::consume(PrefixField_EvexB);
+        Pointed::ret(lane(<- Decode_DecodeM::mem))
+    } else {
+        Pointed::ret(whole(<- Decode_DecodeM::mem))
+    }
+}
+
+def Decode_Field_vecSource: Decode_DecodeM(VecSource) =
+    {
+        if <- Decode_DecodeM::isRegister {
+            Pointed::ret(VecSource_Reg(<- Decode_Field_vecRm))
+        } else {
+            Decode_Field_memOrBroadcast(VecSource_Mem, VecSource_Broadcast)
+        }
+    };
+
+fn Decode_Field_embedded(meaning: RoundMode → Rounding) → Decode_DecodeM(Rounding) {
+    if <- Decode_DecodeM::hasEmbeddedRounding {
+        Decode_DecodeM::consume(PrefixField_EvexB);
+        Pointed::ret(meaning(RoundMode::ofBits((<- Decode_DecodeM::head).ll)))
+    } else {
+        Pointed::ret(Rounding_Mxcsr)
+    }
+}
+
+/// EVEX.b may select embedded rounding ({er}).
+def Decode_Field_er: Decode_DecodeM(Rounding) = Decode_Field_embedded(Rounding_Static);
+
+/// EVEX.b may suppress all exceptions ({sae}).
+def Decode_Field_sae: Decode_DecodeM(Rounding) = Decode_Field_embedded(λ _ => Rounding_Sae);
+
+/// For a conversion of 32-bit integers to doubles, which is exact: the mode is ignored.
+def Decode_Field_ignoredEr: Decode_DecodeM(Rounding) = Decode_Field_embedded(λ _ => Rounding_Mxcsr);
+
+def Decode_Field_noEr: Decode_DecodeM(Rounding) = Pointed::ret(Rounding_Mxcsr);
+
+/// The mode in an immediate byte; bit 2 defers to MXCSR.
+fn Decode_Field_modeIn(b: Byte) → Option<RoundMode> {
+    if b.bit(2) { None } else { Some(RoundMode::ofBits(Bits::slice(b, 0, 2))) }
+}
+
+fn Decode_Field_floatSource(rounding: Decode_DecodeM(Rounding)) → Decode_DecodeM(FloatSource) {
+    if <- Decode_DecodeM::isRegister {
+        Pointed::ret(FloatSource_Reg(<- rounding, <- Decode_Field_vecRm))
+    } else {
+        Decode_Field_memOrBroadcast(FloatSource_Mem, FloatSource_Broadcast)
+    }
+}
+
+fn Decode_Field_floatScalar(rounding: Decode_DecodeM(Rounding)) → Decode_DecodeM(FloatScalar) {
+    Decode_DecodeM::regOrMem({ Pointed::ret(FloatScalar_Reg(<- rounding, <- Decode_Field_vecRm), M := Decode_DecodeM) },
+        FloatScalar_Mem)
+}
+
+def Decode_Field_encoding: Decode_DecodeM(Encoding) = { Pointed::ret((<- Decode_DecodeM::head).encoding) };
+
+fn Decode_Field_byEncoding<A>(legacy: Decode_DecodeM(A), vex: Decode_DecodeM(A),
+    evex: Decode_DecodeM(A)) → Decode_DecodeM(A) {
+        let v = (<- Decode_DecodeM::head).encoding;
+        match v {
+            Legacy => legacy,
+            Vex => vex,
+            Evex => evex,
+        }
+    }
+
+fn Decode_Field_form<A>(mask: Decode_DecodeM(A)) → Decode_DecodeM(VecForm<A>) {
+    Decode_Field_byEncoding(Pointed::ret(VecForm_Legacy),
+        { Pointed::ret(VecForm_Vex(<- Decode_DecodeM::vexLength), M := Decode_DecodeM) },
+        { Pointed::ret(VecForm_Evex(<- Decode_DecodeM::length, <- mask), M := Decode_DecodeM) })
+}
+
+fn Decode_Field_unary<A>(last: Decode_DecodeM(A)) → Decode_DecodeM(Unary<A>) {
+    Decode_Field_byEncoding({
+        Pointed::ret(Unary_Legacy(<- Decode_Field_vecReg, <- Decode_Field_vecMem), M := Decode_DecodeM)
+    },
+        {
+            Pointed::ret(Unary_Vex(<- Decode_DecodeM::vexLength, <- Decode_Field_vecReg, <- Decode_Field_vecMem),
+                M := Decode_DecodeM)
+        },
+        {
+            Pointed::ret(Unary_Evex(<- Decode_DecodeM::length, <- Decode_Field_masking, <- Decode_Field_vecReg,
+                <- last), M := Decode_DecodeM)
+        })
+}
+
+fn Decode_Field_packed<A>(last: Decode_DecodeM(A)) → Decode_DecodeM(Packed<A>) {
+    Decode_Field_byEncoding({
+        Pointed::ret(Packed_Legacy(<- Decode_Field_vecReg, <- Decode_Field_vecMem), M := Decode_DecodeM)
+    },
+        {
+            Pointed::ret(Packed_Vex(<- Decode_DecodeM::vexLength, <- Decode_Field_vecReg, <- Decode_Field_vvvvVec,
+                <- Decode_Field_vecMem), M := Decode_DecodeM)
+        },
+        {
+            Pointed::ret(Packed_Evex(<- Decode_DecodeM::length, <- Decode_Field_masking, <- Decode_Field_vecReg,
+                <- Decode_Field_vvvvVec, <- last), M := Decode_DecodeM)
+        })
+}
+
+def Decode_Field_unmasked: Decode_DecodeM(Unmasked) =
+    Decode_Field_byEncoding({
+        Pointed::ret(Unmasked_Legacy(<- Decode_Field_vecReg, <- Decode_Field_vecMem), M := Decode_DecodeM)
+    },
+    {
+        Pointed::ret(Unmasked_Vex(<- Decode_DecodeM::vexLength, <- Decode_Field_vecReg, <- Decode_Field_vvvvVec,
+            <- Decode_Field_vecMem), M := Decode_DecodeM)
+    },
+    {
+        Pointed::ret(Unmasked_Evex(<- Decode_DecodeM::length, <- Decode_Field_vecReg, <- Decode_Field_vvvvVec,
+            <- Decode_Field_vecMem), M := Decode_DecodeM)
+    });
+
+fn Decode_Field_scalarSource(rounding: Decode_DecodeM(Rounding)) → Decode_DecodeM(ScalarSource) {
+    Decode_Field_byEncoding({ Pointed::ret(ScalarSource_Legacy(<- Decode_Field_vecMem), M := Decode_DecodeM) },
+        { Pointed::ret(ScalarSource_Vex(<- Decode_Field_vecMem), M := Decode_DecodeM) },
+        { Pointed::ret(ScalarSource_Evex(<- Decode_Field_floatScalar(rounding)), M := Decode_DecodeM) })
+}
+
+fn Decode_Field_scalar<A>(last: Decode_DecodeM(A)) → Decode_DecodeM(Scalar<A>) {
+    Decode_Field_byEncoding({
+        Pointed::ret(Scalar_Legacy(<- Decode_Field_vecReg, <- Decode_Field_vecMem), M := Decode_DecodeM)
+    },
+        {
+            Pointed::ret(Scalar_Vex(<- Decode_Field_vecReg, <- Decode_Field_vvvvVec, <- Decode_Field_vecMem),
+                M := Decode_DecodeM)
+        },
+        {
+            Pointed::ret(Scalar_Evex(<- Decode_Field_masking, <- Decode_Field_vecReg, <- Decode_Field_vvvvVec, <- last),
+                M := Decode_DecodeM)
+        })
+}
+
+def Decode_Field_vecDest: Decode_DecodeM(VecDest) =
+    {
+        if <- Decode_DecodeM::isRegister {
+            Pointed::ret(VecDest_Reg(<- Decode_Field_form(Decode_Field_masking), <- Decode_Field_vecRm,
+                <- Decode_Field_vecReg))
+        } else {
+            Pointed::ret(VecDest_Mem(<- Decode_Field_form(Decode_Field_mergeMask), <- Decode_DecodeM::mem,
+                <- Decode_Field_vecReg))
+        }
+    };
+
+fn Decode_Field_maskOperands<A>(last: Decode_DecodeM(A)) → Decode_DecodeM(MaskOperands<A>) {
+    Pointed::ret(MaskOperands(<- Decode_DecodeM::length, <- Decode_Field_mergeMask, <- Decode_Field_maskReg,
+        <- Decode_Field_vvvvVec, <- last))
+}
+
+fn Decode_Field_merged<A, B>(mask: Decode_DecodeM(A), dst: Decode_DecodeM(VReg),
+    src: Decode_DecodeM(B)) → Decode_DecodeM(Merged<A, B>) {
+        Decode_Field_byEncoding({ Pointed::ret(Merged_Legacy(<- dst, <- src), M := Decode_DecodeM) },
+            { Pointed::ret(Merged_Vex(<- dst, <- Decode_Field_vvvvVec, <- src), M := Decode_DecodeM) },
+            { Pointed::ret(Merged_Evex(<- mask, <- dst, <- Decode_Field_vvvvVec, <- src), M := Decode_DecodeM) })
+    }
+
+fn Decode_Field_mergeInto<B>(src: Decode_DecodeM(B)) → Decode_DecodeM(Merged<True, B>) {
+    Decode_Field_merged(Pointed::ret(trivial), Decode_Field_vecReg, src)
+}
+
+def Decode_Field_isMmx: Decode_DecodeM(Bool) =
+    {
+        let v <- Decode_DecodeM::head;
+        let w <- Decode_DecodeM::head;
+        Pointed::ret(v.encoding == Legacy && w.mandatory() == Np)
+    };
+
+fn Decode_Field_orMmx<A>(operands: Decode_DecodeM(A)) → Decode_DecodeM(OrMmx<A>) {
+    if <- Decode_Field_isMmx {
+        Pointed::ret(Mmx(<- Decode_Field_mmxReg, <- Decode_Field_mmxMem))
+    } else {
+        Pointed::ret(Vec(<- operands))
+    }
+}

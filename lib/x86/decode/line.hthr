@@ -1,0 +1,316 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Line.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+// workaround: [[type-and-constructor-of-one-name]]
+// workaround: [[type-under-owner-declared-later]]
+
+//! An opcode map is a list of lines. A line names opcodes as the manuals write them (`0x0F38F9`),
+//! the conditions that select it, and how to read the instruction. The first line that fits is used.
+//! Comments give the mnemonics; PADDB also stands for VPADDB.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+export import x86::decode::decode_m;
+export import x86::syntax::instr;
+import x86::base::prelude;
+
+inductive Decode_WBit {
+    Wig,
+    W0,
+    W1,
+    /// W is ignored outside 64-bit mode.
+    Size32,
+    Size64,
+}
+
+generate decidable_eq(Decode_WBit);
+
+inductive Decode_When {
+    When_Mandatory(p: Decode_MandatoryPrefix),
+    /// Neither F2 nor F3.
+    When_NoRep,
+    When_W(bit: Decode_WBit),
+    When_RexB,
+    When_Locked,
+    When_Rex2,
+    When_NoRex2,
+    When_Apx,
+    /// The `reg` field extends the opcode.
+    When_Digit(n: Nat),
+    /// The whole ModRM byte extends the opcode.
+    When_Modrm(byte: Nat),
+    When_Register,
+    When_Memory,
+    When_Only64,
+    When_Not64,
+    When_LengthIn(lengths: List<Length>),
+    When_Has(f: Feature),
+    /// The feature is needed for vectors shorter than 512 bits.
+    When_HasUnless512(f: Feature),
+    When_Avx10v2,
+    /// The part of AVX10.2 that also has a feature of its own.
+    When_Avx10Aux,
+    When_Amd,
+    When_Intel,
+}
+
+generate decidable_eq(Decode_When);
+
+fn Decode_WBit::holds(self wBit: Decode_WBit) → Decode_DecodeM(Bool) {
+    match wBit {
+        Wig => Pointed::ret(True),
+        W0 => {
+            Pointed::ret(!(<- Decode_DecodeM::head).w)
+        },
+        W1 => {
+            Pointed::ret((<- Decode_DecodeM::head).w)
+        },
+        Size32 => {
+            Pointed::ret(!(<- Decode_DecodeM::operand64))
+        },
+        Size64 => Decode_DecodeM::operand64,
+    }
+}
+
+fn Decode_When::holds(self when: Decode_When) → Decode_DecodeM(Bool) {
+    match when {
+        When_Mandatory(p) => {
+            let v <- Decode_DecodeM::head;
+            Pointed::ret((v.mandatory() == p: Bool))
+        },
+        When_NoRep => {
+            let u <- Decode_DecodeM::head;
+            Pointed::ret((u.rep == Rep_None: Bool))
+        },
+        When_W(bit) => bit.holds(),
+        When_RexB => {
+            let z <- Decode_DecodeM::head;
+            Pointed::ret((z.b != 0: Bool))
+        },
+        When_Locked => {
+            Pointed::ret((<- Decode_DecodeM::head).lock)
+        },
+        When_Rex2 => {
+            Pointed::ret((<- Decode_DecodeM::head).rex2)
+        },
+        When_NoRex2 => {
+            Pointed::ret(!(<- Decode_DecodeM::head).rex2)
+        },
+        When_Apx => {
+            Pointed::ret((<- Decode_DecodeM::dialect).apx())
+        },
+        When_Digit(n) => {
+            let y <- Decode_DecodeM::modrm;
+            Pointed::ret((Decode_regOf(y) == n: Bool))
+        },
+        When_Modrm(byte) => {
+            let x <- Decode_DecodeM::modrm;
+            Pointed::ret((x.toNat() == byte: Bool))
+        },
+        When_Register => Decode_DecodeM::isRegister,
+        When_Memory => {
+            Pointed::ret(!(<- Decode_DecodeM::isRegister))
+        },
+        When_Only64 => Decode_DecodeM::in64BitMode,
+        When_Not64 => {
+            Pointed::ret(!(<- Decode_DecodeM::in64BitMode))
+        },
+        When_LengthIn(lengths) => {
+            Pointed::ret(lengths.map(Length::code).contains(<- Decode_DecodeM::lengthCode))
+        },
+        When_Has(f) => Decode_DecodeM::has(f),
+        When_HasUnless512(f) => {
+            let v1 <- Decode_DecodeM::lengthCode;
+            Pointed::ret(v1 == 2 || (<- Decode_DecodeM::has(f)))
+        },
+        When_Avx10v2 => {
+            let v2 <- Decode_DecodeM::dialect;
+            Pointed::ret((2 <= v2.cpu.avx10Version(): Bool))
+        },
+        When_Avx10Aux => {
+            let cpu = (<- Decode_DecodeM::dialect).cpu;
+            Pointed::ret(2 <= cpu.avx10Version() || cpu.has(Feature::avx10) && cpu.has(Feature::avx10Aux))
+        },
+        When_Amd => Decode_DecodeM::amd,
+        When_Intel => {
+            Pointed::ret(!(<- Decode_DecodeM::amd))
+        },
+    }
+}
+
+/// One encoding of a line.
+record Decode_Variant { encoding: Encoding, conditions: List<Decode_When>, tuple: Decode_TupleType }
+
+/// The `count` opcodes from `first`, their encodings and how their operands are read.
+record Decode_Line { first: Nat, count: Nat, variants: List<Decode_Variant>, read: Decode_DecodeM(Instr) }
+
+fn Decode_given(conditions: List<Decode_When>, l: Decode_Line) → Decode_Line {
+    l with { variants = l.variants.map(λ (v: Decode_Variant) => v with { conditions = conditions ++ v.conditions }) }
+}
+
+/// A line that only some processors accept, or that the manuals leave open.
+fn Decode_lenient(d: Choice, l: Decode_Line) → Decode_Line {
+    l with { read = {
+        Decode_DecodeM::mayReject(d);
+        l.read
+    } }
+}
+
+/// A line that processors accept, though a manual reserves it.
+fn Decode_reserved(d: Choice, l: Decode_Line) → Decode_Line {
+    l with { read = {
+        Decode_DecodeM::reservedIf(d, True);
+        l.read
+    } }
+}
+
+fn Decode_ops(first: Nat, count: Nat, conditions: List<Decode_When>, read: Decode_DecodeM(Instr)) → Decode_Line {
+    Decode_Line(first, count, [Decode_Variant(Encoding::Legacy, conditions, Decode_TupleType::unscaled)], read)
+}
+
+fn Decode_op(code: Nat) → List<Decode_When> → Decode_DecodeM(Instr) → Decode_Line { λ v w => Decode_ops(code, 1, v, w) }
+
+/// Legacy instructions in EVEX map 4. APX 3.1.5.
+fn Decode_map4(first: Nat, count: Nat, conditions: List<Decode_When>, read: Decode_DecodeM(Instr)) → Decode_Line {
+    Decode_Line(first, count,
+        [Decode_Variant(Encoding::Evex, Cons(When_LengthIn([Length_V128]), conditions), Decode_TupleType::unscaled)],
+        read)
+}
+
+/// The form in map 4 of a one-byte or 0F opcode. It takes no F2 or F3.
+fn Decode_promoted(first: Nat, count: Nat, conditions: List<Decode_When>) → Decode_DecodeM(Instr) → Decode_Line {
+    λ v => Decode_map4(first, count, Cons(When_NoRep, Cons(When_Has(Feature::apxNciNddNf), conditions)), v)
+}
+
+def Decode_Encodings: Type = Decode_MandatoryPrefix → List<Decode_Variant>;
+
+fn Decode_vectors(p: Decode_MandatoryPrefix, first: Nat, count: Nat, encodings: List<Decode_Encodings>,
+    read: Decode_DecodeM(Instr)) → Decode_Line {
+        Decode_Line(first, count, encodings.flatMap(λ e => e(p)), read)
+    }
+
+fn Decode_vector(p: Decode_MandatoryPrefix, code: Nat) → List<Decode_Encodings> → Decode_DecodeM(Instr) → Decode_Line {
+    λ v w => Decode_vectors(p, code, 1, v, w)
+}
+
+fn Decode_variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: Decode_WBit,
+    t: Decode_TupleType) → Decode_Encodings {
+        λ p => [Decode_Variant(e, [When_Mandatory(p), When_W(bit), When_LengthIn(lengths)] ++ needs.map(When_Has), t)]
+    }
+
+fn Decode_sse(needs: List<Feature>) → Decode_Encodings {
+    Decode_variant(Encoding::Legacy, [Length_V128], needs, Wig, Decode_TupleType::unscaled)
+}
+
+/// The MMX form has no prefix, whatever the line says.
+fn Decode_mmx(needs: List<Feature>) → Decode_Encodings { λ _ => Decode_sse(needs, Np) }
+
+/// The MMX forms that came with SSE need it or AMD's extensions to MMX. APM 5 PAVGB.
+def Decode_mmxOfSse: Decode_Encodings = λ p => Decode_mmx([Feature::sse], p) ++ Decode_mmx([Feature::mmxExt], p);
+
+fn Decode_vex128(needs: List<Feature>, bit: Decode_WBit) → Decode_Encodings {
+    Decode_variant(Encoding::Vex, [Length_V128], needs, bit, Decode_TupleType::unscaled)
+}
+
+fn Decode_vex256(needs: List<Feature>, bit: Decode_WBit) → Decode_Encodings {
+    Decode_variant(Encoding::Vex, [Length_V256], needs, bit, Decode_TupleType::unscaled)
+}
+
+fn Decode_vex(needs: List<Feature>, bit: Decode_WBit) → Decode_Encodings {
+    Decode_variant(Encoding::Vex, [Length_V128, Length_V256], needs, bit, Decode_TupleType::unscaled)
+}
+
+/// AVX at 128 bits, AVX2 at 256.
+fn Decode_vexInt(bit: Decode_WBit) → Decode_Encodings {
+    λ p => Decode_vex128([Feature::avx], bit, p) ++ Decode_vex256([Feature::avx2], bit, p)
+}
+
+fn Decode_needing(c: Decode_When, e: Decode_Encodings) → Decode_Encodings {
+    λ p => e(p).map(λ (v: Decode_Variant) => v with { conditions = v.conditions ++ [c] })
+}
+
+/// A VEX instruction that APX also encodes with EVEX.
+fn Decode_vexOrApx(needs: List<Feature>, bit: Decode_WBit) → Decode_Encodings {
+    λ p => Decode_vex128(needs, bit, p) ++ Decode_needing(When_Apx,
+        Decode_variant(Encoding::Evex, [Length_V128], needs, bit, Decode_TupleType::unscaled), p)
+}
+
+/// Needs AVX-512F as well.
+fn Decode_evexAt(lengths: List<Length>, needs: List<Feature>) → Decode_WBit → Decode_TupleType → Decode_Encodings {
+    λ v w => Decode_variant(Encoding::Evex, lengths, Cons(Feature::avx512f, needs), v, w)
+}
+
+def Decode_evex128: List<Feature> → Decode_WBit → Decode_TupleType → Decode_Encodings =
+    λ v w u => Decode_evexAt([Length_V128], v, w, u);
+
+def Decode_evex512: List<Feature> → Decode_WBit → Decode_TupleType → Decode_Encodings =
+    λ v w u => Decode_evexAt([Length_V512], v, w, u);
+
+def Decode_evexScalar: List<Feature> → Decode_WBit → Decode_TupleType → Decode_Encodings =
+    λ v w u => Decode_evexAt([Length_V128, Length_V256, Length_V512], v, w, u);
+
+def Decode_withVl: Decode_Encodings → Decode_Encodings = λ v => Decode_needing(When_HasUnless512(Feature::avx512vl), v);
+
+fn Decode_evexWhen(c: Decode_When, bit: Decode_WBit, t: Decode_TupleType) → Decode_Encodings {
+    Decode_needing(c, Decode_variant(Encoding::Evex, [Length_V128, Length_V256, Length_V512], Nil, bit, t))
+}
+
+fn Decode_evex(needs: List<Feature>, bit: Decode_WBit, t: Decode_TupleType) → Decode_Encodings {
+    Decode_withVl(Decode_evexAt([Length_V128, Length_V256, Length_V512], needs, bit, t))
+}
+
+fn Decode_evex256Up(needs: List<Feature>, bit: Decode_WBit, t: Decode_TupleType) → Decode_Encodings {
+    Decode_withVl(Decode_evexAt([Length_V256, Length_V512], needs, bit, t))
+}
+
+def Decode_vexAvx: Decode_Encodings = Decode_vex([Feature::avx], Wig);
+
+def Decode_vexAvx128: Decode_Encodings = Decode_vex128([Feature::avx], Wig);
+
+def Decode_evexBw: Decode_Encodings = Decode_evex([Feature::avx512bw], Wig, TupleType_FullMem);
+
+def Decode_evex16: Decode_Encodings = Decode_evex([Feature::avx512fp16], W0, TupleType_Full(2));
+
+def Decode_evex32: Decode_Encodings = Decode_evex(Nil, W0, TupleType_Full(4));
+
+def Decode_evex64: Decode_Encodings = Decode_evex(Nil, W1, TupleType_Full(8));
+
+def Decode_evexScalar16: Decode_Encodings = Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(2));
+
+def Decode_evexScalar32: Decode_Encodings = Decode_evexScalar(Nil, W0, TupleType_Bytes(4));
+
+def Decode_evexScalar64: Decode_Encodings = Decode_evexScalar(Nil, W1, TupleType_Bytes(8));
+
+/// A BF16 instruction of AVX10.2. It has no embedded rounding.
+fn Decode_bfloat16Op(p: Decode_MandatoryPrefix, code: Nat, read: Decode_DecodeM(Instr)) → Decode_Line {
+    Decode_vector(p, code, [Decode_evexWhen(When_Avx10v2, W0, TupleType_Full(2))],
+        {
+            Decode_DecodeM::require(!(<- Decode_DecodeM::hasEmbeddedRounding));
+            read
+        })
+}
+
+def Decode_sinceMmx: Decode_Encodings =
+    λ p => (Decode_mmx([Feature::mmx], p) ++ Decode_sse([Feature::sse2], p)) ++ Decode_vexInt(Wig, p);
+
+def Decode_sinceSse1: Decode_Encodings =
+    λ p => (Decode_mmxOfSse(p) ++ Decode_sse([Feature::sse2], p)) ++ Decode_vexInt(Wig, p);
+
+def Decode_sinceSse2: Decode_Encodings =
+    λ p => (Decode_mmx([Feature::mmx, Feature::sse2], p) ++ Decode_sse([Feature::sse2], p)) ++ Decode_vexInt(Wig, p);
+
+def Decode_sinceSsse3: Decode_Encodings =
+    λ p => (Decode_mmx([Feature::mmx, Feature::ssse3], p) ++ Decode_sse([Feature::ssse3], p)) ++ Decode_vexInt(Wig, p);
+
+def Decode_sinceSse41: Decode_Encodings = λ p => Decode_sse([Feature::sse41], p) ++ Decode_vexInt(Wig, p);

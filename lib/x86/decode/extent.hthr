@@ -1,0 +1,204 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Extent.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[recursion-rebound-parameter-name]]
+
+//! How many bytes a processor fetches before it finds that the bytes are invalid. The length
+//! follows from the mode, the vendor, the prefixes, the opcode, ModRM and SIB.
+
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import pair;
+export import x86::decode::decode_m;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn Decode_Extent_among(c: Nat, ranges: List<Pair<Nat, Nat>>) → Bool { ranges.any_bit(λ r => r.fst <= c && c <= r.snd) }
+
+fn Decode_Extent_skip(n: Nat) → Decode_DecodeM(True) {
+    Decode_DecodeM::parse(Decode_Parser::bytes(n).bind(λ _ => Parser_Ret(trivial)))
+}
+
+/// A constant has at most four bytes.
+fn Decode_Extent_skipConstant(size: Size16Up) → Decode_DecodeM(True) { Decode_Extent_skip(4.min(size.bits() / 8)) }
+
+/// F6 and F7 are TEST, B8 to BF load a full-width constant, A0 to A3 take an address, E8 and E9
+/// an offset, and 9A and EA a far pointer.
+fn Decode_Extent_oneByteConstant(c: Nat) → Decode_DecodeM(True) {
+    let tests: Bool <- if Decode_Extent_among(c, [Pair(0xF6, 0xF7)]) {
+        let v <- Decode_DecodeM::modrm;
+        Pointed::ret((v.field(4, 2) == 0: Bool))
+    } else {
+        Pointed::ret(False)
+    };
+    let accumulator = c < 0x40 && Decode_Extent_among(c % 8, [Pair(4, 5)]);
+    let sized = tests || accumulator || Decode_Extent_among(c, [Pair(0x80, 0x81), Pair(0xA8, 0xA9), Pair(0xC6, 0xC7)]);
+    let oneMore = Decode_Extent_among(c,
+        [Pair(0x6A, 0x6B), Pair(0x70, 0x7F), Pair(0x82, 0x83), Pair(0xB0, 0xB7), Pair(0xC0, 0xC1), Pair(0xCD, 0xCD),
+        Pair(0xD4, 0xD5), Pair(0xE0, 0xE7), Pair(0xEB, 0xEB)]);
+    if oneMore || sized && c % 2 == 0 {
+        Decode_Extent_skip(1)
+    } else if sized || Decode_Extent_among(c, [Pair(0x68, 0x69)]) {
+        Decode_Extent_skipConstant(<- Decode_DecodeM::opSize)
+    } else if Decode_Extent_among(c, [Pair(0xB8, 0xBF)]) {
+        Decode_Extent_skip((<- Decode_DecodeM::opSize).size().bits() / 8)
+    } else if Decode_Extent_among(c, [Pair(0xA0, 0xA3)]) {
+        Decode_Extent_skip((<- Decode_DecodeM::addressSize).size().bits() / 8)
+    } else if Decode_Extent_among(c, [Pair(0xE8, 0xE9)]) {
+        Decode_Extent_skipConstant(<- Decode_DecodeM::branchOpSize)
+    } else if c == 0x9A || c == 0xEA {
+        Decode_Extent_skipConstant(<- Decode_DecodeM::opSize);
+        Decode_Extent_skip(2)
+    } else {
+        Decode_Extent_skip([Pair(0xC2, 2), Pair(0xC8, 3), Pair(0xCA, 2)].lookup(c).unwrap_or(0))
+    }
+}
+
+/// What follows 8F and the byte that names the map. Zen counts a constant only in map 10.
+def Decode_Extent_xop: Decode_DecodeM(True) =
+    {
+        let map = (<- Decode_DecodeM::modrm).field(0, 5);
+        Decode_DecodeM::changeHead(λ h => h with { modrm = None });
+        Decode_Extent_skip(2);
+        Decode_DecodeM::skipOperand;
+        Decode_Extent_skip(if map == 10 { 4 } else { 0 })
+    };
+
+fn Decode_Extent_oneByte(c: Nat) → Decode_DecodeM(True) {
+    let operand = c < 0x40 && c % 8 < 4 || Decode_Extent_among(c,
+        [Pair(0x62, 0x63), Pair(0x69, 0x69), Pair(0x6B, 0x6B), Pair(0x80, 0x8F), Pair(0xC0, 0xC1), Pair(0xC4, 0xC7),
+        Pair(0xD0, 0xD3), Pair(0xD8, 0xDF), Pair(0xF6, 0xF7), Pair(0xFE, 0xFF)]);
+    let isXop: Bool <- if c == 0x8F {
+        let v <- Decode_DecodeM::modrm;
+        Pointed::ret((Decode_regOf(v) != 0: Bool))
+    } else {
+        Pointed::ret(False)
+    };
+    if isXop && (<- Decode_DecodeM::amd) && !(<- Decode_DecodeM::head).rex {
+        Decode_Extent_xop
+    } else if operand { Decode_DecodeM::skipOperand } else { Pointed::ret(trivial) };
+    Decode_Extent_oneByteConstant(c)
+}
+
+def Decode_Extent_branchOffset: Decode_DecodeM(True) =
+    {
+        let v <- Decode_DecodeM::head;
+        if v.encoding == Legacy {
+            Decode_Extent_skipConstant(<- Decode_DecodeM::branchOpSize)
+        } else {
+            let w <- Decode_DecodeM::dialect;
+            Decode_Extent_skip(if w.mode.codeSize() == Size16Up_B16 && !(<- Decode_DecodeM::amd) { 2 } else { 4 })
+        }
+    };
+
+/// 20 to 23 move control and debug registers, 70 to 73 shuffle and shift, and 80 to 8F branch.
+fn Decode_Extent_twoByte(c: Nat) → Decode_DecodeM(True) {
+    let v <- Decode_DecodeM::amd;
+    let w <- Decode_DecodeM::head;
+    let sse4a = v && w.encoding != Evex;
+    let unused: Bool = if <- Decode_DecodeM::amd { [0xA6, 0xA7, 0xB9, 0xFF].contains(c) } else { c == 0x0F };
+    let bare = Decode_Extent_among(c,
+        [Pair(0x04, 0x0C), Pair(0x0E, 0x0E), Pair(0x24, 0x27), Pair(0x30, 0x3F), Pair(0x77, 0x77), Pair(0xA0, 0xA2),
+        Pair(0xA8, 0xAA), Pair(0xC8, 0xCF)]);
+    let oneMore = Decode_Extent_among(c, [Pair(0x70, 0x73), Pair(0xC4, 0xC6)]) || [0x0F, 0xA4, 0xAC, 0xBA,
+        0xC2].contains(c);
+    if bare || unused || sse4a && Decode_Extent_among(c, [Pair(0x7A, 0x7B)]) {
+        Pointed::ret(trivial)
+    } else if Decode_Extent_among(c, [Pair(0x20, 0x23)]) {
+        Decode_Extent_skip(1)
+    } else if Decode_Extent_among(c, [Pair(0x80, 0x8F)]) {
+        Decode_Extent_branchOffset
+    } else {
+        Decode_DecodeM::skipOperand;
+        Decode_Extent_skip(if sse4a && c == 0x78 { 2 } else if oneMore { 1 } else { 0 })
+    }
+}
+
+/// The opcode of map 1, 2 or 3 and what follows it.
+fn Decode_Extent_inMap(map: Nat) → Decode_DecodeM(True) {
+    let c <- Decode_DecodeM::parse(Decode_Parser::byte);
+    if map == 1 {
+        Decode_Extent_twoByte(c.toNat())
+    } else {
+        Decode_DecodeM::skipOperand;
+        Decode_Extent_skip(map - 2)
+    }
+}
+
+def Decode_Extent_escaped: Decode_DecodeM(True) =
+    {
+        let c <- Decode_DecodeM::parse(Decode_Parser::byte);
+        let third = c == Bits::ofNat(8, 0x38) || c == Bits::ofNat(8, 0x3A) || c.field(3, 5) == 7 &&
+            !(<- Decode_DecodeM::amd);
+        if third { Decode_Extent_inMap(2 + c.field(1, 1)) } else { Decode_Extent_twoByte(c.toNat()) }
+    };
+
+/// The map after C4, C5 or 62 and the byte `p`, or 0 if they are read as LES, LDS or BOUND.
+/// AMD reads an unknown map like map 2. The bytes of VEX and EVEX count also in the 8086 modes,
+/// where `Head.vector` rejects them.
+fn Decode_Extent_vectorMap(c: Nat, p: Byte) → Decode_DecodeM(Nat) {
+    let named = if c == 0xC5 { 1 } else { p.field(0, 2) };
+    let legacy = !(<- Decode_DecodeM::in64BitMode) && Decode_modOf(p) != 3 || (<- Decode_DecodeM::amd) &&
+        (<- Decode_DecodeM::head).rex;
+    let unknown = (<- Decode_DecodeM::amd) && (named == 0 || c == 0xC4 && p.field(2, 3) != 0);
+    Pointed::ret(if legacy { 0 } else if unknown { 2 } else { named })
+}
+
+/// EVEX without AVX-512 is covered only with `asBound`, which reads 62 as BOUND.
+fn Decode_Extent_escapedVector(asBound: Bool, c: Nat) → Decode_DecodeM(True) {
+    let map <- Decode_Extent_vectorMap(c, <- Decode_DecodeM::modrm);
+    if map == 0 || c == 0x62 && asBound {
+        Decode_Extent_oneByte(c)
+    } else if c == 0x62 && !(<- Decode_DecodeM::has(Feature::avx512f)) {
+        Decode_DecodeM::unmodelled
+    } else {
+        Decode_DecodeM::changeHead(λ h => h with { encoding = if c == 0x62 { Evex } else { Vex }, modrm = None });
+        Decode_Extent_skip([Pair(0xC4, 1), Pair(0x62, 2)].lookup(c).unwrap_or(0));
+        Decode_Extent_inMap(map)
+    }
+}
+
+fn Decode_Extent_prefixed(asBound: Bool, left: Nat) → Decode_DecodeM(True) {
+    match left {
+        Zero => Decode_DecodeM::parse(Parser_TooLong),
+        Succ(left2) => {
+            let c <- Decode_DecodeM::parse(Decode_Parser::byte);
+            let v = Decode_Head::withPrefix(<- Decode_DecodeM::dialect, <- Decode_DecodeM::head, c);
+            match v {
+                Some(h) => {
+                    Decode_DecodeM::changeHead(λ _ => h);
+                    Decode_Extent_prefixed(asBound, left2)
+                },
+                None => if [0x62, 0xC4, 0xC5].contains(c.toNat()) {
+                    Decode_Extent_escapedVector(asBound, c.toNat())
+                } else if c == Bits::ofNat(8, 0x0F) { Decode_Extent_escaped } else { Decode_Extent_oneByte(c.toNat()) },
+            }
+        },
+    }
+}
+
+/// Reads exactly the bytes of one instruction, valid or not. It gives `unmodelled` for EVEX without
+/// AVX-512 unless `asBound`.
+fn Decode_invalidLength(d: Decode_Dialect, asBound: Bool) → Decode_Parser<True> {
+    Decode_Extent_prefixed(asBound, Decode_maxLength,
+        Decode_DecodeState(d, Decode_Head::empty, Decode_TupleType::unscaled, None,
+        Nil)).bind(λ _ => Parser_Ret(trivial)).upTo(Decode_maxLength)
+}
+
+/// Give the parser a byte, if it wants one.
+fn Decode_Parser::step(self p: Decode_Parser<True>, b: Byte) → Decode_Parser<True> {
+    match p {
+        Parser_Next(k) => k(b),
+        _ => p,
+    }
+}

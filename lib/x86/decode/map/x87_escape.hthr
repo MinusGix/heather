@@ -1,0 +1,371 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+// Modified by Anthropic, 2026-12-13
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Map/X87Escape.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! The x87 escapes D8 to DF. Some register forms are undocumented aliases. SDM 2D A.5.
+//!
+//! Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+
+import list;
+export import x86::decode::line;
+export import x86::decode::system_field;
+
+/// The x87 unit records the opcode of this instruction; it does not for control instructions.
+fn Decode_x87Op(code: Nat, conditions: List<Decode_When>, read: Decode_DecodeM(X87Numeric)) → Decode_Line {
+    Decode_op(code, conditions, { Pointed::ret(Instr_X87(Numeric(<- Decode_x87Opcode, <- read)), M := Decode_DecodeM) })
+}
+
+def Decode_rowD8: List<Decode_Line> =
+    [Decode_x87Op(0xD8, [When_Memory, When_Digit(0)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fadd, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(1)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fmul, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(2)],
+    {
+        Pointed::ret(X87Numeric_Fcom(StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem), Pop_Keep),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(3)],
+    {
+        Pointed::ret(X87Numeric_Fcom(StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem), Pop_Pop),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(4)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fsub, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(5)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fsubr, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(6)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fdiv, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Memory, When_Digit(7)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fdivr, StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fadd, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fmul, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Reg(<- Decode_stackPos), Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Reg(<- Decode_stackPos), Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(4)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsub, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(5)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsubr, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(6)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdiv, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD8, [When_Register, When_Digit(7)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdivr, StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) })];
+
+def Decode_rowD9: List<Decode_Line> =
+    [Decode_x87Op(0xD9, [When_Memory, When_Digit(0)],
+    {
+        Pointed::ret(X87Numeric_Fld(StMem_Mem(Short(ShortFormat::Single), <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xD9, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fst(StMem_Mem(ShortFormat::Single, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD9, [When_Memory, When_Digit(3)],
+    {
+        Pointed::ret(X87Numeric_Fstp(StMem_Mem(Short(ShortFormat::Single), <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_op(0xD9, [When_Memory, When_Digit(4)],
+    { Pointed::ret(Instr_X87(Fldenv(<- Decode_x87Layout, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_op(0xD9, [When_Memory, When_Digit(5)],
+    { Pointed::ret(Instr_X87(Fldcw(<- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_op(0xD9, [When_Memory, When_Digit(6)],
+    { Pointed::ret(Instr_X87(Fnstenv(<- Decode_x87Layout, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_op(0xD9, [When_Memory, When_Digit(7)],
+    { Pointed::ret(Instr_X87(Fnstcw(<- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD9, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD9, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_Fxch(<- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD9, [When_Modrm(0xD0)], Pointed::ret(X87Numeric_Fnop)),
+    Decode_x87Op(0xD9, [When_Register, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fstpnce(<- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xD9, [When_Modrm(0xE0)], Pointed::ret(X87Numeric_Fchs)),
+    Decode_x87Op(0xD9, [When_Modrm(0xE1)], Pointed::ret(X87Numeric_Fabs)),
+    Decode_x87Op(0xD9, [When_Modrm(0xE4)], Pointed::ret(X87Numeric_Ftst)),
+    Decode_x87Op(0xD9, [When_Modrm(0xE5)], Pointed::ret(X87Numeric_Fxam)),
+    Decode_x87Op(0xD9, [When_Modrm(0xE8)], Pointed::ret(X87Numeric_FldConst(Fld1))),
+    Decode_x87Op(0xD9, [When_Modrm(0xE9)], Pointed::ret(X87Numeric_FldConst(Fldl2t))),
+    Decode_x87Op(0xD9, [When_Modrm(0xEA)], Pointed::ret(X87Numeric_FldConst(Fldl2e))),
+    Decode_x87Op(0xD9, [When_Modrm(0xEB)], Pointed::ret(X87Numeric_FldConst(Fldpi))),
+    Decode_x87Op(0xD9, [When_Modrm(0xEC)], Pointed::ret(X87Numeric_FldConst(Fldlg2))),
+    Decode_x87Op(0xD9, [When_Modrm(0xED)], Pointed::ret(X87Numeric_FldConst(Fldln2))),
+    Decode_x87Op(0xD9, [When_Modrm(0xEE)], Pointed::ret(X87Numeric_FldConst(Fldz))),
+    Decode_x87Op(0xD9, [When_Modrm(0xF0)], Pointed::ret(X87Numeric_F2xm1)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF1)], Pointed::ret(X87Numeric_Fyl2x)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF2)], Pointed::ret(X87Numeric_Trigonometric(Fptan))),
+    Decode_x87Op(0xD9, [When_Modrm(0xF3)], Pointed::ret(X87Numeric_Fpatan)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF4)], Pointed::ret(X87Numeric_Fxtract)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF5)], Pointed::ret(X87Numeric_Fprem(Fprem1))),
+    Decode_x87Op(0xD9, [When_Modrm(0xF6)], Pointed::ret(X87Numeric_Fdecstp)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF7)], Pointed::ret(X87Numeric_Fincstp)),
+    Decode_x87Op(0xD9, [When_Modrm(0xF8)], Pointed::ret(X87Numeric_Fprem(Fprem))),
+    Decode_x87Op(0xD9, [When_Modrm(0xF9)], Pointed::ret(X87Numeric_Fyl2xp1)),
+    Decode_x87Op(0xD9, [When_Modrm(0xFA)], Pointed::ret(X87Numeric_Fsqrt)),
+    Decode_x87Op(0xD9, [When_Modrm(0xFB)], Pointed::ret(X87Numeric_Trigonometric(Fsincos))),
+    Decode_x87Op(0xD9, [When_Modrm(0xFC)], Pointed::ret(X87Numeric_Frndint)),
+    Decode_x87Op(0xD9, [When_Modrm(0xFD)], Pointed::ret(X87Numeric_Fscale)),
+    Decode_x87Op(0xD9, [When_Modrm(0xFE)], Pointed::ret(X87Numeric_Trigonometric(Fsin))),
+    Decode_x87Op(0xD9, [When_Modrm(0xFF)], Pointed::ret(X87Numeric_Trigonometric(Fcos)))];
+
+def Decode_rowDA: List<Decode_Line> =
+    [Decode_x87Op(0xDA, [When_Memory, When_Digit(0)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fadd, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(1)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fmul, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Mem(Int32, <- Decode_DecodeM::mem), Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Mem(Int32, <- Decode_DecodeM::mem), Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(4)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsub, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(5)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsubr, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(6)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdiv, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Memory, When_Digit(7)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdivr, StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Register, When_Digit(0), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(X87Cond::Below, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Register, When_Digit(1), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(X87Cond::Equal, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Register, When_Digit(2), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(X87Cond::BelowOrEqual, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Register, When_Digit(3), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(Unordered, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDA, [When_Modrm(0xE9)], Pointed::ret(X87Numeric_Fcompp(Quiet)))];
+
+def Decode_rowDB: List<Decode_Line> =
+    [Decode_x87Op(0xDB, [When_Memory, When_Digit(0)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Mem(Short(Int32), <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Memory, When_Digit(1), When_Has(Feature::sse3)],
+    { Pointed::ret(X87Numeric_Fisttp(Size16Up_B32, <- Decode_DecodeM::mem), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fst(StMem_Mem(Int32, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Memory, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Mem(Short(Int32), <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Memory, When_Digit(5)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Mem(Extended, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Memory, When_Digit(7)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Mem(Extended, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(0), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(NotBelow, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(1), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(X87Cond::NotEqual, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(2), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(NotBelowOrEqual, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(3), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcmov(NotUnordered, <- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_op(0xDB, [When_Modrm(0xE0)], Pointed::ret(Instr_X87(Feni))),
+    Decode_op(0xDB, [When_Modrm(0xE1)], Pointed::ret(Instr_X87(Fdisi))),
+    Decode_op(0xDB, [When_Modrm(0xE2)], Pointed::ret(Instr_X87(Fnclex))),
+    Decode_op(0xDB, [When_Modrm(0xE3)], Pointed::ret(Instr_X87(Fninit))),
+    Decode_op(0xDB, [When_Modrm(0xE4)], Pointed::ret(Instr_X87(Fsetpm))),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(5), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcomi(Quiet, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDB, [When_Register, When_Digit(6), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcomi(Signaling, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) })];
+
+def Decode_rowDC: List<Decode_Line> =
+    [Decode_x87Op(0xDC, [When_Memory, When_Digit(0)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fadd, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(1)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fmul, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(2)],
+    {
+        Pointed::ret(X87Numeric_Fcom(StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem), Pop_Keep),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(3)],
+    {
+        Pointed::ret(X87Numeric_Fcom(StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem), Pop_Pop),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(4)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fsub, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(5)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fsubr, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(6)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fdiv, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Memory, When_Digit(7)],
+    {
+        Pointed::ret(X87Numeric_ArithSt0(Fdivr, StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_ArithSti(Fadd, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_ArithSti(Fmul, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Reg(<- Decode_stackPos), Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Reg(<- Decode_stackPos), Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(4)],
+    { Pointed::ret(X87Numeric_ArithSti(Fsubr, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(5)],
+    { Pointed::ret(X87Numeric_ArithSti(Fsub, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(6)],
+    { Pointed::ret(X87Numeric_ArithSti(Fdivr, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDC, [When_Register, When_Digit(7)],
+    { Pointed::ret(X87Numeric_ArithSti(Fdiv, <- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) })];
+
+def Decode_rowDD: List<Decode_Line> =
+    [Decode_x87Op(0xDD, [When_Memory, When_Digit(0)],
+    {
+        Pointed::ret(X87Numeric_Fld(StMem_Mem(Short(ShortFormat::Double), <- Decode_DecodeM::mem)), M := Decode_DecodeM)
+    }),
+    Decode_x87Op(0xDD, [When_Memory, When_Digit(1), When_Has(Feature::sse3)],
+    { Pointed::ret(X87Numeric_Fisttp(Size16Up_B64, <- Decode_DecodeM::mem), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fst(StMem_Mem(ShortFormat::Double, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Memory, When_Digit(3)],
+    {
+        Pointed::ret(X87Numeric_Fstp(StMem_Mem(Short(ShortFormat::Double), <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_op(0xDD, [When_Memory, When_Digit(4)],
+    { Pointed::ret(Instr_X87(Frstor(<- Decode_x87Layout, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_op(0xDD, [When_Memory, When_Digit(6)],
+    { Pointed::ret(Instr_X87(Fnsave(<- Decode_x87Layout, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_op(0xDD, [When_Memory, When_Digit(7)],
+    { Pointed::ret(Instr_X87(Fnstsw(Some(<- Decode_DecodeM::mem))), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_Ffree(<- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_Fxch(<- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fst(StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(4)],
+    { Pointed::ret(X87Numeric_Fucom(<- Decode_stackPos, Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDD, [When_Register, When_Digit(5)],
+    { Pointed::ret(X87Numeric_Fucom(<- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) })];
+
+def Decode_rowDE: List<Decode_Line> =
+    [Decode_x87Op(0xDE, [When_Memory, When_Digit(0)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fadd, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(1)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fmul, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Mem(Int16, <- Decode_DecodeM::mem), Pop_Keep), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Mem(Int16, <- Decode_DecodeM::mem), Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(4)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsub, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(5)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fsubr, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(6)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdiv, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Memory, When_Digit(7)],
+    { Pointed::ret(X87Numeric_ArithSt0(Fdivr, StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_ArithSti(Fadd, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_ArithSti(Fmul, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fcom(StMem_Reg(<- Decode_stackPos), Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Modrm(0xD9)], Pointed::ret(X87Numeric_Fcompp(Signaling))),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(4)],
+    { Pointed::ret(X87Numeric_ArithSti(Fsubr, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(5)],
+    { Pointed::ret(X87Numeric_ArithSti(Fsub, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(6)],
+    { Pointed::ret(X87Numeric_ArithSti(Fdivr, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDE, [When_Register, When_Digit(7)],
+    { Pointed::ret(X87Numeric_ArithSti(Fdiv, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) })];
+
+def Decode_rowDF: List<Decode_Line> =
+    [Decode_x87Op(0xDF, [When_Memory, When_Digit(0)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Mem(Short(Int16), <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(1), When_Has(Feature::sse3)],
+    { Pointed::ret(X87Numeric_Fisttp(Size16Up_B16, <- Decode_DecodeM::mem), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fst(StMem_Mem(Int16, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Mem(Short(Int16), <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(4)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Mem(Bcd, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(5)],
+    { Pointed::ret(X87Numeric_Fld(StMem_Mem(Int64, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(6)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Mem(Bcd, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Memory, When_Digit(7)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Mem(Int64, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(0)],
+    { Pointed::ret(X87Numeric_Ffree(<- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(1)],
+    { Pointed::ret(X87Numeric_Fxch(<- Decode_stackPos), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(2)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(3)],
+    { Pointed::ret(X87Numeric_Fstp(StMem_Reg(<- Decode_stackPos)), M := Decode_DecodeM) }),
+    Decode_op(0xDF, [When_Modrm(0xE0)], Pointed::ret(Instr_X87(Fnstsw(None)))),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(5), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcomi(Quiet, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) }),
+    Decode_x87Op(0xDF, [When_Register, When_Digit(6), When_Has(Feature::cmov), When_Has(Feature::fpu)],
+    { Pointed::ret(X87Numeric_Fcomi(Signaling, <- Decode_stackPos, Pop_Pop), M := Decode_DecodeM) })];
+
+def Decode_x87EscapeLines: List<Decode_Line> =
+    ((((((Decode_rowD8 ++ Decode_rowD9) ++ Decode_rowDA) ++ Decode_rowDB) ++ Decode_rowDC) ++ Decode_rowDD) ++
+    Decode_rowDE) ++ Decode_rowDF;

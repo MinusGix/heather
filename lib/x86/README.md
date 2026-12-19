@@ -12,7 +12,9 @@ rest on a model of the processor that was measured against processors.
   what was copied.
 - **Licence:** Apache-2.0, upstream's (`LICENSE`, `NOTICE`). The rest of
   Heather is MIT OR Apache-2.0; this directory and its tests are Apache-2.0
-  only.
+  only. Each printed file begins with its source's own copyright and
+  licence lines: Anthropic's, or for the opcode maps, which upstream
+  adapted from Intel XED's data, Intel's (`NOTICE`).
 - **The rule of the copy:** it says what the source says. Every choice a
   processor makes, every fault, every stuck state and every assumption of
   the source is carried over. A place where a file here says something
@@ -25,7 +27,9 @@ rest proofs about them. They are copied in the order they depend on each
 other. A file here has the path of its source in lower case with `_`
 between words (`X86/Base/Bits.lean` is `base/bits.hthr`, module
 `x86::base::bits`; `X86/State/GuestSpace.lean` is
-`state/guest_space.hthr`), the same declarations in the same order, the
+`state/guest_space.hthr`; an opcode map's bytes stay whole, so
+`X86/Decode/Map/Map0F38.lean` is `decode/map/map_0f38.hthr`), the same
+declarations in the same order, the
 same names, and the authors' comments. A module imports what its source
 imports, and passes on (`export import`) what its source passes on.
 
@@ -52,8 +56,9 @@ by hand: a correction is a change to a rule, and the file is printed again.
 | `syntax/operand`, `arith/lanes`, `arith/ieee`, `chip/chip`, `chip/covered`, `decode/parser`, `delivery/event_kind`, `msr/xsave_offsets`, `theory/ex86` | the same under `X86/` | printed by rule; sampled results (§5) |
 | `sem/`: `fault`, `bus_lock`, `segmentation`, `access`, `control_flow`, `registers`, `stack`, `breakpoint`, `segment_load`, `progress`; `machine/walk`, `delivery/tss`, `syntax/general`, `syntax/simd`, `arith/scalar`, `arith/crypto/`: `words`, `polynomial`, `aes`, `galois` | the same under `X86/` | printed by rule; sampled results (§5), 192 held |
 | `insn/read_write`, `insn/general/`: `arithmetic`, `bit_ops`, `branch`, `cache_instr`, `decimal`, `exchange`, `flag_change`, `move`, `port_instr`, `segment_instr`, `shift`, `stack_instr`, `string_instr` | `X86/Insn/ReadWrite.lean`, `X86/Insn/General/*.lean` | printed by rule; sampled results (§5): their meanings are computations in `Sem`, which the sampler does not take |
+| `syntax/`: `system`, `x87_instr`, `instr`; `decode/`: `head`, `decode_m`, `line`, `field`, `general_field`, `system_field`, `simd_field`, `unmodelled`, `decoder`, `encodable`, `extent`; `decode/map/`: `one_byte`, `x87_escape`, `map_0f`, `map_0f38`, `map_0f3a`, `map4`, `map5`, `map6`, `map7` | the same under `X86/` | printed by rule; sampled results of their small functions (§5), 3 held. No string of bytes is decoded on both sides yet |
 
-That is 91 of the 351. The first 39: the words and tables, the
+That is 114 of the 351. The first 39: the words and tables, the
 configuration of a processor, its registers and other state, the memory
 system, the requests an instruction makes of the rest of the machine, the
 tree of requests an instruction's meaning is (`Prog`), and the monad
@@ -75,8 +80,19 @@ Galois fields of the crypto instructions, the reading and writing of
 operands (`Insn/ReadWrite`), and thirteen files of instructions under
 `Insn/General`: arithmetic, decimal adjustment, bit operations, moves,
 exchanges, the stack, strings, ports, segment registers, shifts, branches,
-flags and caches. None of these 85 printed files has a theorem in its
-source; all of their declarations are printed, none left as a comment.
+flags and caches. The next 23 are the decoder: the syntax of the system
+and x87 instructions and of an instruction whole (`Syntax/Instr`), the
+prefixes and opcode byte (`Decode/Head`), the monad that reads what
+follows the opcode (`Decode/DecodeM`), the lines of an opcode map and the
+readers of their operands (`Decode/Line`, `Decode/Field` and the general,
+system and SIMD fields), the nine maps themselves (`Decode/Map/`: the
+one-byte map, the x87 escapes, `0F`, `0F38`, `0F3A` and the maps of APX
+and AVX10, 4 to 7), the opcodes of extensions the model leaves out
+(`Decode/Unmodelled`), the decoder (`Decode/Decoder`), the decoder as a
+function of bytes (`Decode/Encodable`), and how many bytes a processor
+fetches before it finds bytes invalid (`Decode/Extent`). None of these
+108 printed files has a theorem in its source; all of their declarations
+are printed, none left as a comment.
 
 Not copied: `X86/Base/Trie.lean` (D2). Held back: `X86/Virt/Vmx/Refused.lean`,
 whose `readsFirst` recurses through a request's continuation after a
@@ -84,9 +100,13 @@ whose `readsFirst` recurses through a request's continuation after a
 (`issues/recursion-through-refined-function-field.md`); it prints, and is
 copied when that is fixed. Only `X86/Virt/Vmx/GuestInsn.lean` imports it.
 
-Next, in order: the run loop (the 27 files `Exec/Run` needs that are not
-yet here), the decoder (23), then the rest of `Insn/`, `Arith/` and
-`Exec/`.
+Next, in order: `Fetch`, which reads an instruction's bytes through the
+memory system and needs nothing more; then what `Cycle` needs, which
+fetches, decodes and runs one instruction: 100 files besides itself, most of
+the rest of `Insn/` (49), `Msr/` (21), `Arith/` (12) and `Delivery/` (8);
+then the run loop, the 26 files `Exec/Run` needs (the machine, its MMU,
+TLBs, timers and routing of a guest's accesses), of which `Cycle` shares
+6. `Base/Trie` is left out of each count.
 
 ## 2. How Lean is written in Heather
 
@@ -115,6 +135,8 @@ yet here), the decoder (23), then the rest of `Insn/`, `Arith/` and
 | a type of data with one index, `inductive Reg : Size → Type \| low {sz} (r : Gpr) : Reg sz \| high (r : HighByte) : Reg .b8` | a family: `inductive Reg: (size: Size) → Type { Low(sz: Size, r: Gpr): Reg(sz), High(r: HighByte): Reg(B8) }` |
 | a constructor's implicit argument (`{sz : Size}` above) | a field like the others: where the source leaves it out, the value Lean found is written (`Low(B32, Rax)`), and in a pattern `_` (`issues/implicit-constructor-fields.md`) |
 | `_` in a term, for a value Lean works out | the value Lean found (`old.zext(8 * loc.len())`) (`issues/term-hole-argument.md`) |
+| `let x := [a, b]` | `let x: List<T> = [a, b];`, the type from Lean: a list literal is read only against a type it is expected at |
+| `xs[i]?` on a list | `xs.nth(i)` |
 | `match a, b with`; a row that names the whole value; `p \| q` | a match on `Pair(a, b)`; `_` with a `let` in the arm; a row for each alternative |
 | `match q, v with` where the type of `v` names `q` (`v : q.Ans`) | a match on `q`, and in each of its arms a match on `v`, whose type is known there; a row that takes any `q` is in each arm after the rows before it |
 | a `match` on a value of a family whose index another argument's type names (`writeReg (r : Reg sz) (v : Bits sz.bits)`) | the other arguments taken by each arm, as in Lean's equation compiler: `let go: Bits(sz.bits()) → Sem(True) = match r { Low(sz, g) => λ v => …, … }; go(v)`. Matching does not yet refine those arguments' types (`issues/indexed-match-leaves-index-typed-locals.md`) |
@@ -135,8 +157,11 @@ yet here), the decoder (23), then the rest of `Insn/`, `Arith/` and
 | a local named `split`, `match`, `fun`, `if` or `Type` | `splits`, `matched`, `func`, `iff`, `ty`: Heather's grammar keeps those words, and no binder may take them (`docs/language/let-and-blocks-design.md` §5.2) |
 | `f (x := a) b` | `f(b, a)`: each argument in its parameter's place |
 | a call whose type parameters only the expected type fixes, where the result is written with an alias (`ex86Memory p : MemorySystem π …`) | the type arguments Lean found, written: `ex86Memory<P>(p)` (`issues/type-function-result-hides-type-argument.md`) |
+| a call bound by `←` whose implicit arguments only a later use fixes (`.reg (← rmReg)`, `(← form invalid)`) | the arguments Lean found, written, a value by name and a type in angle brackets: `RegMem_Reg(<- Decode_Field_rmReg(sz := sz))`, `Decode_Field_form<False>(invalid)` (`issues/bound-call-type-argument-fixed-by-later-use.md`) |
+| such an argument that names another `(← e)` of the statement (`.reg (← opSizeOrByte)` with `rmReg` beside it) | that action bound by name first, `let v <- opSizeOrByte; … rmReg(sz := v)` |
+| `f a b` where `f`'s result is a function under an alias (`sse needs .np`, with `sse : List Feature → Encodings` and `Encodings := MandatoryPrefix → List Variant`) | one call, `Decode_sse(needs, Np)` |
 | `Lts.Steps`, `Lts.Trace` | the functions `Lts::Steps`, `Lts::Trace` of `base/lts.hthr`, whose type parameters are in another order (D5) |
-| `Unit`, `()`, `Sum α β`, `.inl`, `.inr` | `True`, `trivial`, `Or<A, B>`, `Inl`, `Inr` |
+| `Unit`, `()`, `Empty`, `Sum α β`, `.inl`, `.inr` | `True`, `trivial`, `False` (with `import logic;`: without it `False` is `Bool`'s constructor), `Or<A, B>`, `Inl`, `Inr` |
 | `do`, `let x ← e`, `(← e)`, `pure e`, `return e` | a block, `let x <- e;`, `(<- e)`, `Pointed::ret(e)` |
 | a `do` block that is an argument, `attempt (do …)` | a block of its own, whose `Pointed::ret` names what it is a computation in: `Pointed::ret(e, M := Sem)` |
 | `(← e)` under a comparison, or in one branch of an `if` that is a term | bound by name ahead of the statement, with those that run before it |
@@ -291,6 +316,7 @@ What is held so far:
 | `x86_sampled_machine_tests` | `ModuleVectors.lean` | 745, and 6 held | `machine/`, `sem/`, `delivery/`, `msr/`, `theory/` |
 | `x86_sampled_insn_tests` | `ModuleVectors.lean` | 901, and 80 held | `syntax/`, `arith/`, `decode/` |
 | `x86_sampled_general_tests` | `ModuleVectors.lean` | 1,876, and 192 held | the third batch: `sem/`, `machine/walk`, `delivery/tss`, `syntax/`, `arith/`, `insn/` |
+| `x86_sampled_decode_tests` | `ModuleVectors.lean` | 162, and 3 held | the decoder: `syntax/`, `decode/` |
 
 For `config/` every feature is held to its CPUID leaf, register and bit
 (243), every quirk to its vendor and its choice (2 × 93), and each of the
@@ -350,6 +376,24 @@ it runs out of fuel computing them. The kernel's own refusal of each of
 these used to call the claim "likely false"; it now says that it ran out
 of fuel (`issues/fuel-note-calls-true-claim-likely-false.md`).
 
+The decoder's batch is the least held by its vectors so far. The sampler
+asks only what takes data: the fields of a ModRM byte, REX and the
+mandatory prefixes, the inverted fields of the VEX and EVEX prefixes
+(`inverted`), the condition, comparison predicate and rounding mode an
+opcode or immediate names, the half of a lane an immediate selects, the
+size of an EVEX memory operand and its displacement's scale, the default
+segment, the features of the extensions the model leaves out, and the
+zeroing choice of each kind of instruction (162 results). It leaves out
+387 definitions: those that take a `Dialect` (which holds a whole
+`CpuModel`), the decoder's state or the parser, and those whose value is a
+reader rather than data, which are the opcode maps' lines and the decoder
+itself. 3 more are held on `bitvec-rotates-and-wide-ops` (`inverted` at a
+field read at bit 4095: a shift by k places is k shifts of one); the
+evaluator agrees with the Lean on all three. So the tables are held to the
+source only by the printer's rules and the kernel's check. Decoding
+strings of bytes on both sides, under a processor model built on both, is
+the comparison they need, and is next.
+
 To regenerate (Lean 4.33.1, the toolchain upstream pins), in a checkout of
 upstream at the commit above:
 
@@ -400,13 +444,14 @@ Heather: a `match` with overlapping arms ran another arm's body
 (`issues/shared-arm-body-shadowed-by-inner-level.md`, fixed). No rule of
 the printer and no reading of the file would have found it.
 
-Not yet compared: the memory system's relations, and `Prog` and `Sem`,
+Not yet compared: the decoding of strings of bytes (above); the memory
+system's relations, and `Prog` and `Sem`,
 which are to be run on small programs against scripted answers; the
 functions of a whole register file or a processor model (`Regs`,
 `CpuModel`, the APIC's tables), which need one built on both sides; and
 the 166 held rows above.
 
-Later, once instructions decode: the hardware observations of Sequent's
+Later, once decoding is compared: the hardware observations of Sequent's
 x86-hol replayed against the copy (`issues/x86-hol-observation-replay.md`),
 and the model's tables written by script.
 
@@ -445,6 +490,8 @@ marker, so that the spelling can be turned back when the gap closes.
 | A recursion is read differently when an arm rebinds a parameter's name | `recursion-rebound-parameter-name` | `Succ(left2)` in `Decode_Parser::upTo` |
 | A self-call through a function field after a `match` on the field's index is refused | `recursion-through-refined-function-field` | `Virt/Vmx/Refused` held back (§1) |
 | A type argument is not inferred through a result type written with an alias | `type-function-result-hides-type-argument` | `ex86Memory<P>(p)` |
+| A bound call's implicit arguments are settled before a later use can fix them | `bound-call-type-argument-fixed-by-later-use` | `Decode_Field_rmReg(sz := sz)`, `Decode_Field_form<False>(invalid)`: about 360 in the decoder |
+| A type declaration nothing in its module uses is not checked | `unused-type-declaration-unchecked` | none needed; it let `syntax/simd` be committed with a bare `False` (Bool's constructor) in 15 fields, found a batch later |
 | A record that extends another cannot set the part it extends as one value | `record-parent-part-not-written-whole` | the part's fields, each read from the value |
 | Matching a family's value does not refine the types of other locals that name its index | `indexed-match-leaves-index-typed-locals` | the convoy (§2) in `insn/read_write` |
 | A type under an owner's name can have no members | `nested-type-has-no-members` | `Sem_Breakpoint`, `Sem_AccessLog` |

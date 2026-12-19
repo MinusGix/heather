@@ -1,0 +1,284 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Head.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+// workaround: [[recursion-rebound-parameter-name]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+// workaround: [[type-under-owner-declared-later]]
+
+//! Prefixes and the opcode byte. SDM 2A 2.1 to 2.3 and 2.7, APM 3 ch. 1, APX 3.1.2.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import option;
+import pair;
+export import x86::config::quirk;
+export import x86::syntax::operand;
+export import x86::decode::parser;
+export import x86::state::mode;
+import x86::base::bits;
+import x86::base::prelude;
+
+/// What the meaning of bytes depends on.
+record Decode_Dialect {
+    cpu: CpuModel,
+    mode: Mode,
+    /// CR4 and XCR0 enable APX. APX 3.1.4.2.1.
+    apxEnabled: Bool,
+    /// 64-bit code obeys every segment prefix.
+    allSegments: Bool,
+}
+
+fn Decode_Dialect::is64Bit(self d: Decode_Dialect) → Bool { d.mode.is64Bit() }
+
+fn Decode_Dialect::apx(self d: Decode_Dialect) → Bool { d.apxEnabled && d.is64Bit() && d.cpu.has(Feature::apx) }
+
+/// A prefix that selects among the instructions of an opcode.
+inductive Decode_MandatoryPrefix { Np, P66, PF3, PF2 }
+
+generate decidable_eq(Decode_MandatoryPrefix);
+
+fn Decode_MandatoryPrefix::ofBits(x: Bits(2)) → Decode_MandatoryPrefix { [Np, P66, PF3].getD(x.toNat(), PF2) }
+
+record Decode_Head {
+    lock: Bool,
+    prefix66: Bool,
+    prefix67: Bool,
+    prefix3E: Bool,
+    rep: Rep,
+    seg: Option<Seg>,
+    encoding: Encoding,
+    /// REX, or a prefix of APX that stands in for it.
+    rex: Bool,
+    rex2: Bool,
+    w: Bool,
+    /// Parts of register numbers, each already in its place.
+    r: Nat,
+    /// Parts of register numbers, each already in its place.
+    x: Nat,
+    /// Parts of register numbers, each already in its place.
+    b: Nat,
+    /// Parts of register numbers, each already in its place.
+    x4: Nat,
+    /// Parts of register numbers, each already in its place.
+    vvvv: Nat,
+    /// Parts of register numbers, each already in its place.
+    v4: Nat,
+    /// The prefix that VEX or EVEX stands in for.
+    pp: Decode_MandatoryPrefix,
+    ll: Bits(2),
+    aaa: Bits(3),
+    z: Bool,
+    /// Broadcast from memory, or rounding control on registers.
+    evexB: Bool,
+    nd: Bool,
+    /// Maps 1 to 3 are the escapes 0F, 0F 38 and 0F 3A.
+    map: Nat,
+    opcode: Byte,
+    /// The ModRM byte, once read.
+    modrm: Option<Byte>,
+}
+
+def Decode_Head::empty: Decode_Head =
+    Decode_Head(lock := False, prefix66 := False, prefix67 := False, prefix3E := False, rep := Rep_None, seg := None,
+    encoding := Legacy, rex := False, rex2 := False, w := False, r := 0, x := 0, b := 0, x4 := 0, vvvv := 0, v4 := 0,
+    pp := Np, ll := Bits::ofNat(2, 0), aaa := Bits::ofNat(3, 0), z := False, evexB := False, nd := False, map := 0,
+    opcode := Bits::ofNat(8, 0), modrm := None);
+
+fn Decode_modOf(m: Byte) → Nat { m.field(6, 2) }
+
+fn Decode_regOf(m: Byte) → Nat { m.field(3, 3) }
+
+fn Decode_rmOf(m: Byte) → Nat { m.field(0, 3) }
+
+/// The opcode with its escape bytes, or its map number: `0x0F38F9`, `0x05AE`.
+fn Decode_Head::opcodeKey(self h: Decode_Head) → Nat {
+    256 * [0, 0x0F, 0x0F38, 0x0F3A].getD(h.map, h.map) + h.opcode.toNat()
+}
+
+fn Decode_Head::mandatory(self h: Decode_Head) → Decode_MandatoryPrefix {
+    {
+        let v = h.rep;
+        match v {
+            Rep_Rep => PF3,
+            Rep_Repne => PF2,
+            Rep_None => if h.prefix66 { P66 } else { h.pp },
+        }
+    }
+}
+
+fn Decode_Head::withRex(self h: Decode_Head, c: Byte) → Decode_Head {
+    h with { rex = c.bit(6), w = c.bit(3), r = 8 * c.field(2, 1), x = 8 * c.field(1, 1), b = 8 * c.field(0, 1) }
+}
+
+/// A REX prefix counts only directly before the opcode, so any other prefix clears it.
+fn Decode_Head::withPrefix(d: Decode_Dialect, self h: Decode_Head, c: Byte) → Option<Decode_Head> {
+    let plain = h.withRex(Bits::ofNat(8, 0));
+    let legacySeg: Seg → Decode_Head = λ (s: Seg) => if d.is64Bit() && !d.allSegments {
+        plain
+    } else {
+        plain with { seg = Some(s) }
+    };
+    if d.is64Bit() && c.field(4, 4) == 4 {
+        Some(h.withRex(c))
+    } else {
+        [Pair(Bits::ofNat(8, 0xF0), plain with { lock = True }),
+            Pair(Bits::ofNat(8, 0xF2), plain with { rep = Rep_Repne }),
+            Pair(Bits::ofNat(8, 0xF3), plain with { rep = Rep_Rep }),
+            Pair(Bits::ofNat(8, 0x66), plain with { prefix66 = True }),
+            Pair(Bits::ofNat(8, 0x67), plain with { prefix67 = True }),
+            Pair(Bits::ofNat(8, 0x64), plain with { seg = Some(Seg::Fs) }),
+            Pair(Bits::ofNat(8, 0x65), plain with { seg = Some(Seg::Gs) }),
+            Pair(Bits::ofNat(8, 0x26), legacySeg(Seg::Es)), Pair(Bits::ofNat(8, 0x2E), legacySeg(Cs)),
+            Pair(Bits::ofNat(8, 0x36), legacySeg(Seg::Ss)),
+            Pair(Bits::ofNat(8, 0x3E), legacySeg(Seg::Ds) with { prefix3E = True })].lookup(c)
+    }
+}
+
+/// After REX2 the byte 0F and six rows of 16 opcodes are reserved, except for JMPABS.
+fn Decode_Head::allowsRex2(self h: Decode_Head) → Bool {
+    let reservedRows: List<Nat> = [0x4, 0x7, 0xA, 0xE, 0x0F3, 0x0F8];
+    h.opcodeKey() == 0xA1 || h.opcode != Bits::ofNat(8, 0x0F) && !reservedRows.contains(h.opcodeKey() / 16)
+}
+
+fn Decode_Head::rex2From(self h: Decode_Head) → Decode_Parser<Decode_Head> {
+    Decode_Parser::require(!h.rex);
+    let p <- Decode_Parser::byte;
+    let low = h.withRex(p);
+    let full = low with { rex = True, rex2 = True, map = p.field(7, 1), r = low.r + 16 * p.field(6, 1),
+        x4 = 16 * p.field(5, 1), b = low.b + 16 * p.field(4, 1), opcode = <- Decode_Parser::byte };
+    Decode_Parser::require(full.allowsRex2());
+    Pointed::ret(full)
+}
+
+fn Decode_inverted(c: Byte, lo: Nat, len: Nat) → Nat { (~c).field(lo, len) }
+
+fn Decode_Head::vex2(self h: Decode_Head, p: Byte) → Decode_Parser<Decode_Head> {
+    Pointed::ret(h with { encoding = Vex, map = 1, r = 8 * Decode_inverted(p, 7, 1), vvvv = Decode_inverted(p, 3, 4),
+        ll = Bits::slice(p, 2, 1).zext(2), pp = Decode_MandatoryPrefix::ofBits(Bits::slice(p, 0, 2)),
+        opcode = <- Decode_Parser::byte })
+}
+
+/// The fields three-byte VEX and EVEX share.
+fn Decode_Head::withPayload(d: Decode_Dialect, self h: Decode_Head, p: Byte, q: Byte) → Decode_Head {
+    h with { r = 8 * Decode_inverted(p, 7, 1), x = 8 * Decode_inverted(p, 6, 1),
+        b = if d.is64Bit() { 8 * Decode_inverted(p, 5, 1) } else { 0 }, w = q.bit(7), vvvv = Decode_inverted(q, 3, 4),
+        pp = Decode_MandatoryPrefix::ofBits(Bits::slice(q, 0, 2)) }
+}
+
+/// The maps that VEX, or EVEX without APX, may name.
+def Decode_vectorMaps: List<Nat> = [1, 2, 3, 5, 6, 7];
+
+fn Decode_Head::vex3(d: Decode_Dialect, self h: Decode_Head, p: Byte) → Decode_Parser<Decode_Head> {
+    Decode_Parser::require(Decode_vectorMaps.contains(p.field(0, 5)));
+    let q <- Decode_Parser::byte;
+    Pointed::ret(h.withPayload(d, p, q) with { encoding = Vex, map = p.field(0, 5), ll = Bits::slice(q, 2, 1).zext(2),
+        opcode = <- Decode_Parser::byte })
+}
+
+fn Decode_MandatoryPrefix::rep(self mandatoryPrefix: Decode_MandatoryPrefix) → Rep {
+    match mandatoryPrefix {
+        PF3 => Rep_Rep,
+        PF2 => Rep_Repne,
+        Np => Rep_None,
+        P66 => Rep_None,
+    }
+}
+
+/// Map 4 holds legacy instructions, for which EVEX stands in for REX and the other prefixes.
+fn Decode_Head::asLegacy(self h: Decode_Head) → Decode_Head {
+    h with { rex = True, prefix66 = h.pp == P66, rep = h.pp.rep(), nd = h.evexB, evexB = False }
+}
+
+fn Decode_Head::evex(d: Decode_Dialect, self h: Decode_Head, p: Byte) → Decode_Parser<Decode_Head> {
+    Decode_Parser::require(d.apx() || d.cpu.has(Feature::avx512f) && Decode_vectorMaps.contains(p.field(0, 4)));
+    let q <- Decode_Parser::byte;
+    let z <- Decode_Parser::byte;
+    let base = h.withPayload(d, p, q);
+    Decode_Parser::require(d.apx() || q.bit(2));
+    let full = base with { encoding = Evex, map = p.field(0, 3),
+        r = if d.is64Bit() { base.r + 16 * Decode_inverted(p, 4, 1) } else { 0 }, x4 = 16 * Decode_inverted(q, 2, 1),
+        b = base.b + 16 * p.field(3, 1), v4 = 16 * Decode_inverted(z, 3, 1), z = z.bit(7), ll = Bits::slice(z, 5, 2),
+        evexB = z.bit(4), aaa = Bits::slice(z, 0, 3), opcode = <- Decode_Parser::byte };
+    Pointed::ret(if full.map == 4 { full.asLegacy() } else { full })
+}
+
+/// Processors that hide FMA4 run some instructions of VEX map 3 despite an invalid prefix.
+fn Decode_rejectPrefix(cpu: CpuModel, c: Byte, p: Byte) → Decode_Parser<True> {
+    if cpu.hidesFma4() && c == Bits::ofNat(8, 0xC4) && p.field(0, 5) == 3 { Parser_Unmodelled } else { Parser_Invalid }
+}
+
+fn Decode_Head::vexOrEvex(d: Decode_Dialect, self h: Decode_Head, c: Byte, p: Byte) → Decode_Parser<Decode_Head> {
+    if h.rex || h.prefix66 || h.lock || h.rep != Rep_None {
+        Decode_rejectPrefix(d.cpu, c, p)
+    } else {
+        Pointed::ret(trivial)
+    };
+    if c == Bits::ofNat(8, 0xC5) { h.vex2(p) } else if c == Bits::ofNat(8, 0xC4) { h.vex3(d, p) } else { h.evex(d, p) }
+}
+
+/// C4, C5 and 62 start VEX or EVEX. Outside 64-bit mode they are LES, LDS and BOUND, unless the
+/// next byte starts with 11. In a mode without VEX, only CLWB may then run.
+fn Decode_Head::vector(d: Decode_Dialect, self h: Decode_Head, c: Byte) → Decode_Parser<Decode_Head> {
+    let p <- Decode_Parser::byte;
+    if d.is64Bit() || d.mode.hasVex() && Decode_modOf(p) == 3 {
+        h.vexOrEvex(d, c, p)
+    } else if Decode_modOf(p) == 3 {
+        Parser_MayReject(ClwbUnderVex,
+            {
+                let v <- h.vexOrEvex(d, c, p);
+                Decode_Parser::require(v.opcodeKey() == 0x0FAE && v.pp == P66);
+                Pointed::ret(v, M := Decode_Parser)
+            })
+    } else {
+        Pointed::ret(h with { opcode = c, modrm = Some(p) })
+    }
+}
+
+fn Decode_Head::escape(self h: Decode_Head) → Decode_Parser<Decode_Head> {
+    let c <- Decode_Parser::byte;
+    if c == Bits::ofNat(8, 0x38) {
+        Pointed::ret(h with { map = 2, opcode = <- Decode_Parser::byte })
+    } else if c == Bits::ofNat(8, 0x3A) {
+        Pointed::ret(h with { map = 3, opcode = <- Decode_Parser::byte })
+    } else {
+        Pointed::ret(h with { map = 1, opcode = c })
+    }
+}
+
+fn Decode_Head::opcodeFrom(d: Decode_Dialect, self h: Decode_Head, c: Byte) → Decode_Parser<Decode_Head> {
+    if c == Bits::ofNat(8, 0xC4) || c == Bits::ofNat(8, 0xC5) || c == Bits::ofNat(8, 0x62) {
+        h.vector(d, c)
+    } else if c == Bits::ofNat(8, 0xD5) && d.apx() {
+        h.rex2From()
+    } else if c == Bits::ofNat(8, 0x0F) {
+        h.escape()
+    } else {
+        Pointed::ret(h with { opcode = c })
+    }
+}
+
+/// The most bytes an instruction may have.
+def Decode_maxLength: Nat = 15;
+
+fn Decode_Head::parse(d: Decode_Dialect, left: Nat, self h: Decode_Head) → Decode_Parser<Decode_Head> {
+    match left {
+        Zero => Parser_TooLong,
+        Succ(left2) => {
+            let c <- Decode_Parser::byte;
+            let v = h.withPrefix(d, c);
+            match v {
+                Some(h_1) => Decode_Head::parse(d, left2, h_1),
+                None => h.opcodeFrom(d, c),
+            }
+        },
+    }
+}

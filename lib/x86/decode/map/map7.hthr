@@ -1,0 +1,64 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+// Modified by Anthropic, 2026-12-13
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Map/Map7.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[carrier-not-read-from-open-expected-type]]
+
+//! VEX and EVEX map 7.
+//!
+//! Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+
+import list;
+export import x86::decode::line;
+export import x86::decode::system_field;
+
+def Decode_map7Lines: List<Decode_Line> =
+    [Decode_given([When_Register, When_Digit(0), When_Only64],
+    Decode_vector(PF3, 0x07F6, [Decode_vexOrApx([Feature::msrImm], Wig)],
+    {
+        Decode_checkMsrImmW;
+        let src <- Decode_Field_rmGpr;
+        Pointed::ret(Instr_Privileged(Privileged_WrmsrnsImm(<- Decode_Field_unsigned(32), src)), M := Decode_DecodeM)
+    })),
+    Decode_given([When_Register, When_Digit(0), When_Only64],
+    Decode_vector(PF2, 0x07F6, [Decode_vexOrApx([Feature::msrImm], Wig)],
+    {
+        Decode_checkMsrImmW;
+        Pointed::ret(Instr_Privileged(Privileged_RdmsrImm(<- Decode_Field_rmGpr, <- Decode_Field_unsigned(32))),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Register, When_Digit(0), When_Only64],
+    Decode_vector(PF3, 0x07F8, [Decode_vexOrApx([Feature::userMsr], W0)],
+    {
+        let src <- Decode_Field_rmGpr;
+        Pointed::ret(Instr_System(Uwrmsr(RegImm_Imm((<- Decode_Field_unsigned(32)).zext(64)), src)),
+            M := Decode_DecodeM)
+    })),
+    Decode_given([When_Register, When_Digit(0), When_Only64],
+    Decode_vector(PF2, 0x07F8, [Decode_vexOrApx([Feature::userMsr], W0)],
+    {
+        Pointed::ret(Instr_System(Urdmsr(<- Decode_Field_rmGpr, RegImm_Imm((<- Decode_Field_unsigned(32)).zext(64)))),
+            M := Decode_DecodeM)
+    }))];

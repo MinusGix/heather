@@ -1,0 +1,698 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+// Modified by Anthropic, 2026-12-13
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Map/Map4.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[bound-call-type-argument-fixed-by-later-use]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! EVEX map 4: legacy instructions with the features of APX. APX 3.1.5.
+//!
+//! Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+
+import list;
+export import x86::decode::line;
+export import x86::decode::general_field;
+import x86::base::bits;
+
+def Decode_row040x: List<Decode_Line> =
+    [Decode_promoted(0x0400, 2, Nil,
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Add, v,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := v)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0402, 2, Nil,
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Add, w,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := w),
+            <- Decode_Field_rmSource(sz := w))), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0408, 2, Nil,
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Or, u,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := u)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x040A, 2, Nil,
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Or, z,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := z),
+            <- Decode_Field_rmSource(sz := z))), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    })];
+
+def Decode_row041x: List<Decode_Line> =
+    [Decode_promoted(0x0410, 2, Nil,
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Adc, v,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := v)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0412, 2, Nil,
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Adc, w,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := w),
+            <- Decode_Field_rmSource(sz := w))))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0418, 2, Nil,
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Sbb, u,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := u)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x041A, 2, Nil,
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Sbb, z,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := z),
+            <- Decode_Field_rmSource(sz := z))))), M := Decode_DecodeM)
+    })];
+
+def Decode_row042x: List<Decode_Line> =
+    [Decode_promoted(0x0420, 2, Nil,
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_And, v,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := v)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0422, 2, Nil,
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_And, w,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := w),
+            <- Decode_Field_rmSource(sz := w))), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0424, 1, Nil,
+    {
+        let u <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Shift(Shift_DoubleShift(Left, u,
+            <- Decode_Field_ndd<RegMem(u.size())>(Decode_Field_rm, sz := u.size()), <- Decode_Field_regGpr,
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0428, 2, Nil,
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Sub, z,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := z)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x042A, 2, Nil,
+    {
+        let y <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Sub, y,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := y),
+            <- Decode_Field_rmSource(sz := y))), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x042C, 1, Nil,
+    {
+        let x <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Shift(Shift_DoubleShift(Right, x,
+            <- Decode_Field_ndd<RegMem(x.size())>(Decode_Field_rm, sz := x.size()), <- Decode_Field_regGpr,
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    })];
+
+def Decode_row043x: List<Decode_Line> =
+    [Decode_promoted(0x0430, 2, Nil,
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Xor, w,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_regSource, sz := w)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0432, 2, Nil,
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Xor, u,
+            <- Decode_Field_nddOperands(TwoOperands_Reg(<- Decode_Field_reg(sz := u),
+            <- Decode_Field_rmSource(sz := u))), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0438, 2, Nil,
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let v <- Decode_Field_rmOperands(Decode_Field_regSource, sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ccmp(<- Decode_dfv, sz, v)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x043A, 2, Nil,
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let left <- Decode_Field_reg(sz := sz);
+        let right <- Decode_Field_rmSource(sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ccmp(<- Decode_dfv, sz, TwoOperands_Reg(left, right))),
+            M := Decode_DecodeM)
+    })];
+
+def Decode_row044x: List<Decode_Line> =
+    [Decode_promoted(0x0440, 16, Nil,
+    {
+        Pointed::ret(Instr_Move(<- Decode_promotedMove(<- Decode_Field_cond, <- Decode_DecodeM::opSize)),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x0440, 16, [When_Mandatory(PF2), When_Has(Feature::apxNciNddNf)],
+    { Pointed::ret(Instr_BitOps(<- Decode_setOrSetzu), M := Decode_DecodeM) })];
+
+def Decode_row046x: List<Decode_Line> =
+    [Decode_map4(0x0460, 1, [When_NoRep, When_Has(Feature::movbe)],
+    {
+        let v <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Move(Move_MovbeLoad(v, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := v.size()))),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x0461, 1, [When_NoRep, When_Has(Feature::movbe)],
+    { Pointed::ret(Instr_Move(<- Decode_movbeStore(<- Decode_DecodeM::opSize)), M := Decode_DecodeM) }),
+    Decode_map4(0x0465, 1, [When_Mandatory(P66), When_Memory, When_Has(Feature::cetSs)],
+    {
+        Pointed::ret(Instr_Cet(Wruss(<- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem, <- Decode_Field_regGpr)),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x0466, 1, [When_Mandatory(P66), When_Has(Feature::adx)],
+    {
+        let w <- Decode_DecodeM::opSize32or64;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Adx(Adcx, w, <- Decode_Field_gprDest,
+            <- Decode_Field_rm(sz := w.size()))), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x0466, 1, [When_Mandatory(PF3), When_Has(Feature::adx)],
+    {
+        let u <- Decode_DecodeM::opSize32or64;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Adx(Adox, u, <- Decode_Field_gprDest,
+            <- Decode_Field_rm(sz := u.size()))), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x0466, 1, [When_Mandatory(Np), When_Memory, When_Has(Feature::cetSs)],
+    {
+        Pointed::ret(Instr_Cet(Wrss(<- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem, <- Decode_Field_regGpr)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0469, 1, Nil,
+    {
+        Pointed::ret(Instr_Arithmetic(<- Decode_multiplyBy(Decode_Field_imm, <- Decode_DecodeM::opSize)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x046B, 1, Nil,
+    {
+        Pointed::ret(Instr_Arithmetic(<- Decode_multiplyBy(Decode_Field_signedImm8, <- Decode_DecodeM::opSize)),
+            M := Decode_DecodeM)
+    })];
+
+def Decode_row048x: List<Decode_Line> =
+    [Decode_promoted(0x0480, 2, [When_Digit(0)],
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Add, u,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := u)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(1)],
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Or, z,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := z)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(2)],
+    {
+        let y <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Adc, y,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := y)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(3)],
+    {
+        let x <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Sbb, x,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := x)))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(4)],
+    {
+        let v1 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_And, v1,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := v1)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(5)],
+    {
+        let v2 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Sub, v2,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := v2)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(6)],
+    {
+        let v3 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Xor, v3,
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_fullImm, sz := v3)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0480, 2, [When_Digit(7)],
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let v <- Decode_Field_rmOperands(Decode_Field_fullImm, sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ccmp(<- Decode_dfv, sz, v)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(0)],
+    {
+        let v4 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Add, v4.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v4.size())),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(1)],
+    {
+        let v5 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Or, v5.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v5.size())),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(2)],
+    {
+        let v6 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Adc, v6.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v6.size())))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(3)],
+    {
+        let v7 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_WithCarry(Sbb, v7.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v7.size())))),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(4)],
+    {
+        let v8 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_And, v8.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v8.size())),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(5)],
+    {
+        let v9 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Sub, v9.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v9.size())),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(6)],
+    {
+        let v10 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Alu(AluOp_Xor, v10.size(),
+            <- Decode_Field_nddOperands(<- Decode_Field_rmOperands(Decode_Field_byteImm, sz := v10.size())),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0483, 1, [When_Digit(7)],
+    {
+        let sz <- Decode_DecodeM::opSize;
+        let v <- Decode_Field_rmOperands(Decode_Field_byteImm, sz := sz.size());
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ccmp(<- Decode_dfv, sz.size(), v)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0484, 2, Nil,
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let left <- Decode_Field_rm(sz := sz);
+        let right <- Decode_Field_regSource(sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ctest(<- Decode_dfv, sz, left, right)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x0488, 1, [When_Has(Feature::popcnt)],
+    {
+        let v11 <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_BitOps(Popcnt(v11, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := v11.size()),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x048A, 1, [When_Only64, When_NoRep, When_W(W0), When_Has(Feature::movrs)],
+    {
+        let v12 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Move(Move_Movrs(v12, <- Decode_Field_reg(sz := v12), <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x048B, 1, [When_Only64, When_NoRep, When_Has(Feature::movrs)],
+    {
+        let v13 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Move(Move_Movrs(v13, <- Decode_Field_reg(sz := v13), <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_given([When_Mandatory(Np), When_Register, When_Digit(0)],
+    Decode_map4(0x048F, 1, Nil,
+    {
+        let (first, second) <- Decode_registerPair;
+        Decode_DecodeM::require(first != second);
+        Pointed::ret(Instr_Stack(StackInstr_Pop2(first, second)), M := Decode_DecodeM)
+    }))];
+
+def Decode_row04Ax: List<Decode_Line> =
+    [Decode_promoted(0x04A5, 1, Nil,
+    {
+        let v <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Shift(Shift_DoubleShift(Left, v,
+            <- Decode_Field_ndd<RegMem(v.size())>(Decode_Field_rm, sz := v.size()), <- Decode_Field_regGpr,
+            ShiftCount_Cl, <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04AD, 1, Nil,
+    {
+        let w <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Shift(Shift_DoubleShift(Right, w,
+            <- Decode_Field_ndd<RegMem(w.size())>(Decode_Field_rm, sz := w.size()), <- Decode_Field_regGpr,
+            ShiftCount_Cl, <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04AF, 1, Nil,
+    {
+        let u <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Imul(u, <- Decode_Field_gprDest, <- Decode_Field_rm(sz := u.size()),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    })];
+
+def Decode_row04Cx: List<Decode_Line> =
+    [Decode_promoted(0x04C0, 2, [When_Digit(0)],
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Rol, v, <- Decode_Field_ndd<RegMem(v)>(Decode_Field_rm, sz := v),
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(1)],
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Ror, w, <- Decode_Field_ndd<RegMem(w)>(Decode_Field_rm, sz := w),
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(2)],
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Left, u, <- Decode_Field_ndd<RegMem(u)>(Decode_Field_rm, sz := u),
+            ShiftCount_Imm(<- Decode_Field_imm8))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(3)],
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Right, z, <- Decode_Field_ndd<RegMem(z)>(Decode_Field_rm, sz := z),
+            ShiftCount_Imm(<- Decode_Field_imm8))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(4)],
+    {
+        let y <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, y, <- Decode_Field_ndd<RegMem(y)>(Decode_Field_rm, sz := y),
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(5)],
+    {
+        let x <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shr, x, <- Decode_Field_ndd<RegMem(x)>(Decode_Field_rm, sz := x),
+            ShiftCount_Imm(<- Decode_Field_imm8), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(6)],
+    {
+        let v1 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, v1,
+            <- Decode_Field_ndd<RegMem(v1)>(Decode_Field_rm, sz := v1), ShiftCount_Imm(<- Decode_Field_imm8),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04C0, 2, [When_Digit(7)],
+    {
+        let v2 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Sar, v2,
+            <- Decode_Field_ndd<RegMem(v2)>(Decode_Field_rm, sz := v2), ShiftCount_Imm(<- Decode_Field_imm8),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    })];
+
+def Decode_row04Dx: List<Decode_Line> =
+    [Decode_promoted(0x04D0, 2, [When_Digit(0)],
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Rol, v, <- Decode_Field_ndd<RegMem(v)>(Decode_Field_rm, sz := v),
+            ShiftCount_Imm(Bits::ofNat(8, 1)), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(1)],
+    {
+        let w <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Ror, w, <- Decode_Field_ndd<RegMem(w)>(Decode_Field_rm, sz := w),
+            ShiftCount_Imm(Bits::ofNat(8, 1)), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(2)],
+    {
+        let u <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Left, u, <- Decode_Field_ndd<RegMem(u)>(Decode_Field_rm, sz := u),
+            ShiftCount_Imm(Bits::ofNat(8, 1)))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(3)],
+    {
+        let z <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Right, z, <- Decode_Field_ndd<RegMem(z)>(Decode_Field_rm, sz := z),
+            ShiftCount_Imm(Bits::ofNat(8, 1)))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(4)],
+    {
+        let y <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, y, <- Decode_Field_ndd<RegMem(y)>(Decode_Field_rm, sz := y),
+            ShiftCount_Imm(Bits::ofNat(8, 1)), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(5)],
+    {
+        let x <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shr, x, <- Decode_Field_ndd<RegMem(x)>(Decode_Field_rm, sz := x),
+            ShiftCount_Imm(Bits::ofNat(8, 1)), <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(6)],
+    {
+        let v1 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, v1,
+            <- Decode_Field_ndd<RegMem(v1)>(Decode_Field_rm, sz := v1), ShiftCount_Imm(Bits::ofNat(8, 1)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D0, 2, [When_Digit(7)],
+    {
+        let v2 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Sar, v2,
+            <- Decode_Field_ndd<RegMem(v2)>(Decode_Field_rm, sz := v2), ShiftCount_Imm(Bits::ofNat(8, 1)),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(0)],
+    {
+        let v3 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Rol, v3,
+            <- Decode_Field_ndd<RegMem(v3)>(Decode_Field_rm, sz := v3), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(1)],
+    {
+        let v4 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Ror, v4,
+            <- Decode_Field_ndd<RegMem(v4)>(Decode_Field_rm, sz := v4), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(2)],
+    {
+        let v5 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Left, v5, <- Decode_Field_ndd<RegMem(v5)>(Decode_Field_rm, sz := v5),
+            ShiftCount_Cl)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(3)],
+    {
+        let v6 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_CarryRotate(Right, v6,
+            <- Decode_Field_ndd<RegMem(v6)>(Decode_Field_rm, sz := v6), ShiftCount_Cl)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(4)],
+    {
+        let v7 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, v7,
+            <- Decode_Field_ndd<RegMem(v7)>(Decode_Field_rm, sz := v7), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(5)],
+    {
+        let v8 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shr, v8,
+            <- Decode_Field_ndd<RegMem(v8)>(Decode_Field_rm, sz := v8), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(6)],
+    {
+        let v9 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Shl, v9,
+            <- Decode_Field_ndd<RegMem(v9)>(Decode_Field_rm, sz := v9), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04D2, 2, [When_Digit(7)],
+    {
+        let v10 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Shift(Shift_Shift(ShiftOp::Sar, v10,
+            <- Decode_Field_ndd<RegMem(v10)>(Decode_Field_rm, sz := v10), ShiftCount_Cl, <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    })];
+
+def Decode_row04Fx: List<Decode_Line> =
+    [Decode_map4(0x04F0, 2, [When_NoRep, When_Has(Feature::sse42)],
+    {
+        let v <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_BitOps(Crc32(v, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := v))), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F0, 1, [When_Mandatory(PF3), When_Has(Feature::vmx), When_Memory],
+    { Pointed::ret(Instr_Vmx(Invept(<- Decode_Field_regGpr, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_map4(0x04F1, 1, [When_Mandatory(PF3), When_Has(Feature::vmx), When_Memory],
+    { Pointed::ret(Instr_Vmx(Invvpid(<- Decode_Field_regGpr, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_map4(0x04F2, 1, [When_Mandatory(PF3), When_Memory, When_Has(Feature::invpcid)],
+    {
+        Pointed::ret(Instr_Privileged(Privileged_Invpcid(<- Decode_Field_regGpr, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F4, 1, [When_Has(Feature::bmi1)],
+    {
+        let u <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_BitOps(CountZeros(Half_Low, u, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := u.size()),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F5, 1, [When_Has(Feature::lzcnt)],
+    {
+        let z <- Decode_DecodeM::opSize;
+        Pointed::ret(Instr_BitOps(CountZeros(Half_High, z, <- Decode_Field_regGpr, <- Decode_Field_rm(sz := z.size()),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(0)],
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let left <- Decode_Field_rm(sz := sz);
+        let right <- Decode_Field_fullImm(sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ctest(<- Decode_dfv, sz, left, right)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(1)],
+    {
+        let sz <- Decode_DecodeM::opSizeOrByte;
+        let left <- Decode_Field_rm(sz := sz);
+        let right <- Decode_Field_fullImm(sz := sz);
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Ctest(<- Decode_dfv, sz, left, right)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(2)],
+    {
+        let y <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Not(y,
+            <- Decode_Field_ndd<RmwDest(y)>(Decode_Field_rmwDest, sz := y))), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(3)],
+    {
+        let x <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Unary(Neg, x,
+            <- Decode_Field_ndd<RmwDest(x)>(Decode_Field_rmwDest, sz := x), <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(4)],
+    {
+        let v1 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Mul(Unsigned, v1, <- Decode_Field_rm(sz := v1),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(5)],
+    {
+        let v2 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Mul(Signed, v2, <- Decode_Field_rm(sz := v2),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(6)],
+    {
+        let v3 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Div(Unsigned, v3, <- Decode_Field_rm(sz := v3),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04F6, 2, [When_Digit(7)],
+    {
+        let v4 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Div(Signed, v4, <- Decode_Field_rm(sz := v4),
+            <- Decode_Field_flagEffect)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F8, 1, [When_Mandatory(P66), When_Has(Feature::movdir64b)],
+    { Pointed::ret(Instr_Move(Move_Movdir64b(<- Decode_Field_regGpr, <- Decode_DecodeM::mem)), M := Decode_DecodeM) }),
+    Decode_map4(0x04F8, 1, [When_Mandatory(PF2), When_Memory, When_Has(Feature::enqcmd)],
+    {
+        Pointed::ret(Instr_Move(Move_Enqcmd(Enqcmd, <- Decode_Field_regGpr, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F8, 1, [When_Mandatory(PF3), When_Memory, When_Has(Feature::enqcmd)],
+    {
+        Pointed::ret(Instr_Move(Move_Enqcmd(Enqcmds, <- Decode_Field_regGpr, <- Decode_DecodeM::mem)),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F8, 1, [When_Only64, When_Mandatory(PF2), When_W(W0), When_Register, When_Has(Feature::userMsr)],
+    {
+        Pointed::ret(Instr_System(Urdmsr(<- Decode_Field_rmGpr, <- Decode_Field_regSource(sz := Size::B64))),
+            M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F8, 1, [When_Only64, When_Mandatory(PF3), When_W(W0), When_Register, When_Has(Feature::userMsr)],
+    {
+        let src <- Decode_Field_rmGpr;
+        Pointed::ret(Instr_System(Uwrmsr(<- Decode_Field_regSource(sz := Size::B64), src)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04F9, 1, [When_Mandatory(Np), When_Has(Feature::movdiri)],
+    {
+        Pointed::ret(Instr_Move(Move_Movdiri(<- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem,
+            <- Decode_Field_regGpr)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04FC, 1, [When_Mandatory(Np), When_Has(Feature::raoInt)],
+    {
+        Pointed::ret(Instr_Exchange(Rao(Aadd, <- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem,
+            <- Decode_Field_regGpr)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04FC, 1, [When_Mandatory(P66), When_Has(Feature::raoInt)],
+    {
+        Pointed::ret(Instr_Exchange(Rao(Aand, <- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem,
+            <- Decode_Field_regGpr)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04FC, 1, [When_Mandatory(PF2), When_Has(Feature::raoInt)],
+    {
+        Pointed::ret(Instr_Exchange(Rao(Aor, <- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem,
+            <- Decode_Field_regGpr)), M := Decode_DecodeM)
+    }),
+    Decode_map4(0x04FC, 1, [When_Mandatory(PF3), When_Has(Feature::raoInt)],
+    {
+        Pointed::ret(Instr_Exchange(Rao(Axor, <- Decode_DecodeM::opSize32or64, <- Decode_DecodeM::mem,
+            <- Decode_Field_regGpr)), M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04FE, 2, [When_Digit(0)],
+    {
+        let v5 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Unary(Inc, v5,
+            <- Decode_Field_ndd<RmwDest(v5)>(Decode_Field_rmwDest, sz := v5), <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_promoted(0x04FE, 2, [When_Digit(1)],
+    {
+        let v6 <- Decode_DecodeM::opSizeOrByte;
+        Pointed::ret(Instr_Arithmetic(Arithmetic_Unary(Dec, v6,
+            <- Decode_Field_ndd<RmwDest(v6)>(Decode_Field_rmwDest, sz := v6), <- Decode_Field_flagEffect)),
+            M := Decode_DecodeM)
+    }),
+    Decode_given([When_Mandatory(Np), When_Register, When_Digit(6)],
+    Decode_map4(0x04FF, 1, Nil,
+    {
+        let (first, second) <- Decode_registerPair;
+        Pointed::ret(Instr_Stack(StackInstr_Push2(first, second)), M := Decode_DecodeM)
+    }))];
+
+def Decode_map4Lines: List<Decode_Line> =
+    (((((((((Decode_row040x ++ Decode_row041x) ++ Decode_row042x) ++ Decode_row043x) ++ Decode_row044x) ++
+    Decode_row046x) ++ Decode_row048x) ++ Decode_row04Ax) ++ Decode_row04Cx) ++ Decode_row04Dx) ++ Decode_row04Fx;

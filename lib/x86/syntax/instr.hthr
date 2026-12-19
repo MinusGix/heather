@@ -1,0 +1,90 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Syntax/Instr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Every instruction the model decodes; a few only fault or get stuck. `add eax, [rbx]` is
+//! `Instr.arithmetic (.alu .add .b32 (.inPlace (.reg (.low .rax) (.mem address))) .set)`. A constructor
+//! is named by its mnemonic, by the stem that its mnemonics share, or in plain words. Its meaning is
+//! one case of its family's `run`, after `Instr.dispatch` checks that its registers are enabled.
+
+export import x86::syntax::system;
+export import x86::syntax::x87_instr;
+
+inductive Instr {
+    /// Data transfer, NOP and UD2.
+    Instr_Move(i: Move),
+    /// Exchange, compare-and-exchange and atomic updates.
+    Instr_Exchange(i: Exchange),
+    /// Pushes, pops and stack frames.
+    Instr_Stack(i: StackInstr),
+    /// Binary and decimal arithmetic, logic and comparison.
+    Instr_Arithmetic(i: Arithmetic),
+    /// Shifts and rotates.
+    Instr_Shift(i: Shift),
+    /// Bit tests, scans, counts and fields, SETcc and CRC32.
+    Instr_BitOps(i: BitOps),
+    /// Near jumps, calls and returns.
+    Instr_Branch(i: Branch),
+    /// Far transfers, software interrupts and system calls.
+    Instr_Far(i: FarInstr),
+    /// String instructions.
+    Instr_String(i: StringInstr),
+    /// Input and output.
+    Instr_Port(i: PortInstr),
+    /// Flag control.
+    Instr_Flag(i: FlagInstr),
+    /// Segment registers and descriptors.
+    Instr_Segment(i: SegmentInstr),
+    /// Fences, cache control and PAUSE.
+    Instr_Cache(i: CacheInstr),
+    /// x87 instructions.
+    Instr_X87(i: X87Instr),
+    /// MMX moves.
+    Instr_MmxMove(i: MmxMove),
+    /// Vector moves, widening and narrowing, gathers and scatters.
+    Instr_SimdMove(i: SimdMove),
+    /// Integer arithmetic and logic on lanes.
+    Instr_SimdInt(i: SimdInt),
+    /// Comparison of integer lanes and strings.
+    Instr_SimdCompare(i: SimdCompare),
+    /// Rearranging lanes.
+    Instr_SimdShuffle(i: SimdShuffle),
+    /// Mask registers.
+    Instr_Opmask(i: Opmask),
+    /// Floating-point arithmetic and comparison.
+    Instr_SimdFloat(i: SimdFloat),
+    /// Rounding, scaling, decomposition, selection, classification and estimates of floats.
+    Instr_SimdMath(i: SimdMath),
+    /// Conversion between number formats.
+    Instr_SimdConvert(i: SimdConvert),
+    /// Cryptography.
+    Instr_Crypto(i: Crypto),
+    /// AMX tiles.
+    Instr_Amx(i: Amx),
+    /// Managing x87 and vector state.
+    Instr_State(i: StateInstr),
+    /// CPUID, clocks, counters, random numbers, system registers open to user code, PTWRITE, RSM.
+    Instr_System(i: SystemInstr),
+    /// Instructions that run only at privilege level 0.
+    Instr_Privileged(i: Privileged),
+    /// Waiting for a store, an interrupt or a time.
+    Instr_Wait(i: WaitInstr),
+    /// Transactions.
+    Instr_Tsx(i: TsxInstr),
+    /// Control-flow enforcement.
+    Instr_Cet(i: CetInstr),
+    /// User interrupts.
+    Instr_Uintr(i: UintrInstr),
+    /// Instructions of VMX, Intel's virtual-machine extension.
+    Instr_Vmx(i: VmxOp),
+    /// Instructions of SVM, AMD's virtual-machine extension.
+    Instr_Svm(i: SvmOp),
+    /// Enclaves, trusted launch, memory encryption and wrapped keys.
+    Instr_Confidential(i: Confidential),
+}

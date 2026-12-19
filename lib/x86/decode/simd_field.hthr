@@ -1,0 +1,244 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/SimdField.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[implicit-constructor-fields]]
+// workaround: [[match-on-several-values]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Readers that only a few vector, mask and tile instructions use.
+
+import list;
+import pair;
+export import x86::decode::field;
+export import x86::syntax::simd;
+import x86::base::bits;
+import x86::base::prelude;
+
+/// Bits 1:0 give equal, less, at most, or unordered. Bit 2 negates that, bit 3 flips the
+/// answer for unordered operands, and bit 4 flips the test. SDM 2 CMPPD.
+fn FloatPredicate::ofByte(k: Byte) → FloatPredicate {
+    let less: Bool = k.bit(0) != k.bit(1);
+    FloatPredicate(less := less != k.bit(2), equal := k.bit(0) == k.bit(2), greater := k.bit(2),
+        unordered := (k.bit(0) && k.bit(1)) != (k.bit(2) != k.bit(3)),
+        kind := if less != k.bit(4) { Signaling } else { Quiet })
+}
+
+fn Decode_scalarForm<A>(mask: Decode_DecodeM(A)) → Decode_DecodeM(ScalarForm<A>) {
+    Decode_Field_byEncoding(Pointed::ret(ScalarForm_Legacy), Pointed::ret(ScalarForm_Vex),
+        { Pointed::ret(ScalarForm_Evex(<- mask), M := Decode_DecodeM) })
+}
+
+def Decode_imm6: Decode_DecodeM(Bits(6)) = { Pointed::ret((<- Decode_Field_imm8).zext(6)) };
+
+def Decode_neededMask: Decode_DecodeM(Writemask) = { Decode_DecodeM::orInvalid(<- Decode_Field_mergeMask) };
+
+def Decode_shifted: Decode_DecodeM(Shifted) =
+    {
+        if <- Decode_Field_isMmx {
+            Pointed::ret(Shifted::Mmx(<- Decode_Field_mmxRm))
+        } else {
+            Decode_Field_byEncoding({ Pointed::ret(Shifted::Legacy(<- Decode_Field_vecRm), M := Decode_DecodeM) },
+                {
+                    Pointed::ret(Shifted::Vex(<- Decode_DecodeM::vexLength, <- Decode_Field_vvvvVec,
+                        <- Decode_Field_vecRm), M := Decode_DecodeM)
+                },
+                {
+                    Pointed::ret(Shifted::Evex(<- Decode_DecodeM::length, <- Decode_Field_masking,
+                        <- Decode_Field_vvvvVec, <- Decode_Field_vecSource), M := Decode_DecodeM)
+                })
+        }
+    };
+
+/// `tests` are the predicates for immediates 0 to 6; 7 is always true.
+fn Decode_intPredicate(tests: List<IntPredicate>) → Decode_DecodeM(IntPredicate) {
+    Pointed::ret(tests.getD((<- Decode_Field_controlByte(VpcmpImmediate, 3)).field(0, 3), IntPredicate::Always))
+}
+
+def Decode_signedPredicate: Decode_DecodeM(IntPredicate) =
+    Decode_intPredicate([Equal, Less, LessOrEqual, IntPredicate::Never, NotEqual, GreaterOrEqual, Greater]);
+
+def Decode_unsignedPredicate: Decode_DecodeM(IntPredicate) =
+    Decode_intPredicate([Equal, Below, BelowOrEqual, IntPredicate::Never, NotEqual, AboveOrEqual, Above]);
+
+def Decode_maskPair: Decode_DecodeM(Bits(2)) = { Pointed::ret(Bits::slice((<- Decode_Field_maskReg).number, 1, 2)) };
+
+/// The control byte. SDM 2B 4.1.
+fn Decode_strControl(length: StrLength, ifClear: StrOutput, ifSet: StrOutput) → Decode_DecodeM(StrCompare) {
+    let c <- Decode_Field_imm8;
+    let sign = if c.bit(1) { Signed } else { Unsigned };
+    Pointed::ret(StrCompare(char := if c.bit(0) { Size16Down_B16 } else { Size16Down_B8 }, length := length,
+        aggregation := Decode_DecodeM::byTwoBits(c, 2, EqualAny, Ranges(sign), EqualEach, EqualOrdered),
+        polarity := Decode_DecodeM::byTwoBits(c, 4, Positive, Negative, Positive, MaskedNegative),
+        output := if c.bit(6) { ifSet } else { ifClear }))
+}
+
+def Decode_shiftedUnmasked: Decode_DecodeM(Shifted) =
+    Decode_Field_byEncoding({ Pointed::ret(Shifted::Legacy(<- Decode_Field_vecRm), M := Decode_DecodeM) },
+    {
+        Pointed::ret(Shifted::Vex(<- Decode_DecodeM::vexLength, <- Decode_Field_vvvvVec, <- Decode_Field_vecRm),
+            M := Decode_DecodeM)
+    },
+    {
+        Pointed::ret(Shifted::Evex(<- Decode_DecodeM::length, Masking_None, <- Decode_Field_vvvvVec,
+            <- Decode_Field_vecSource), M := Decode_DecodeM)
+    });
+
+def Decode_gprToMask: Decode_DecodeM(MaskMove) =
+    {
+        Pointed::ret(FromGpr(<- Decode_Field_maskReg,
+            <- Decode_Field_gpr(Decode_Field_registerOnly(Decode_Field_rmNumber))))
+    };
+
+def Decode_intoMask: Decode_DecodeM(MaskMove) =
+    {
+        let dst <- Decode_Field_maskReg;
+        Decode_DecodeM::regOrMem({ Pointed::ret(Copy(dst, <- Decode_Field_maskRm), M := Decode_DecodeM) }, FromMem(dst))
+    };
+
+/// SSE has only the first eight predicates.
+def Decode_floatPredicate: Decode_DecodeM(FloatPredicate) =
+    {
+        let v <- Decode_DecodeM::head;
+        if v.encoding == Encoding::Legacy {
+            Pointed::ret(FloatPredicate::ofByte((<- Decode_Field_controlByte(CmppsImmediate, 3)) & Bits::ofNat(8, 7)))
+        } else {
+            Pointed::ret(FloatPredicate::ofByte(<- Decode_Field_controlByte(CmppsImmediate, 5)))
+        }
+    };
+
+/// AVX10.2 8.1 calls the length bits both ignored and reserved.
+def Decode_checkComxLength: Decode_DecodeM(True) =
+    {
+        let v <- Decode_DecodeM::head;
+        Decode_DecodeM::mayRejectUnless(ComxLength, v.ll == Bits::ofNat(2, 0))
+    };
+
+/// ROUND reserves the high four bits, and BF16 ignores the low four.
+fn Decode_grid(precision: Precision) → Decode_DecodeM(RoundGrid) {
+    match precision {
+        Precision_Bfloat16 => {
+            Pointed::ret(RoundGrid(Bits::slice(<- Decode_Field_imm8, 4, 4), Some(Nearest), Inexact::Suppressed))
+        },
+        _ => {
+            let v <- Decode_DecodeM::head;
+            let scales: Bool = v.encoding == Encoding::Evex;
+            let b <- Decode_Field_controlByte(RoundImmediate, if scales { 8 } else { 4 });
+            Pointed::ret(RoundGrid(places := if scales { Bits::slice(b, 4, 4) } else { Bits::ofNat(4, 0) },
+                mode := Decode_Field_modeIn(b), inexact := if b.bit(3) { Inexact::Suppressed } else { Reported }))
+        },
+    }
+}
+
+def Decode_getmantOp: Decode_DecodeM(FloatUnaryOp) =
+    {
+        let b <- Decode_Field_controlByte(VgetmantImmediate, 4);
+        Pointed::ret(Getmant(Decode_DecodeM::byTwoBits(b, 0, OneToTwo, HalfToTwo, HalfToOne, AroundOne),
+            if b.bit(2) { Cleared } else { Kept }, if b.bit(3) { Invalid } else { Allowed }))
+    };
+
+fn Decode_selection(d: Choice, used: Nat,
+    build: RangeOp → RangeSign → NanRule → FloatBinaryOp) → Decode_DecodeM(FloatBinaryOp) {
+        let b <- Decode_Field_controlByte(d, used);
+        Pointed::ret(build(Decode_DecodeM::byTwoBits(b, 0, RangeOp_Min, RangeOp_Max, RangeOp_MinAbs, RangeOp_MaxAbs),
+            Decode_DecodeM::byTwoBits(b, 2, RangeSign_Left, RangeSign_Selected, RangeSign_Positive, RangeSign_Negative),
+            if b.bit(4) { Number } else { Nan }))
+    }
+
+def Decode_rangeOp: Decode_DecodeM(FloatBinaryOp) = Decode_selection(RangeImmediate, 4, λ o sign _ => Range(o, sign));
+
+def Decode_minmaxOp: Decode_DecodeM(FloatBinaryOp) = Decode_selection(MinmaxImmediate, 5, Minmax);
+
+/// Truncation of BF16 may accept {sae}, though AVX10.2 12.1 lists no such form.
+def Decode_bf16Sae: Decode_DecodeM(Rounding) =
+    {
+        Decode_DecodeM::mayRejectUnless(Bf16TruncationQuiet, !(<- Decode_DecodeM::hasEmbeddedRounding));
+        Decode_Field_sae
+    };
+
+fn Decode_fromGprRounding(size32Up: Size32Up, ieeePrecision: IeeePrecision) → Decode_DecodeM(Rounding) {
+    match Pair(size32Up, ieeePrecision) {
+        Pair(Size32Up_B32, IeeePrecision_Double) => Decode_Field_ignoredEr,
+        Pair(_, _) => Decode_Field_er,
+    }
+}
+
+fn Decode_convertFromGpr(sign: Sign, dst: IeeePrecision) → Decode_DecodeM(SimdConvert) {
+    let sz <- Decode_DecodeM::opSize32or64;
+    let v <- Decode_fromGprRounding(sz, dst);
+    match v {
+        Rounding_Static(mode) => Pointed::ret(SimdConvert_FromGprStatic(sign, sz, dst, mode, <- Decode_Field_vecReg,
+            <- Decode_Field_vvvvVec, <- Decode_Field_vectorGpr)),
+        _ => Pointed::ret(SimdConvert_FromGpr(sign, sz, dst, <- Decode_Field_mergeInto(Decode_Field_gprMem))),
+    }
+}
+
+def Decode_convertToHalves: Decode_DecodeM(SimdConvert) =
+    {
+        let v <- Decode_Field_sae;
+        match v {
+            Rounding_Sae => Pointed::ret(SimdConvert_Vcvtps2phSae(<- Decode_Field_masking, <- Decode_Field_vecRm,
+                <- Decode_Field_vecReg, Decode_Field_modeIn(<- Decode_Field_imm8))),
+            _ => Pointed::ret(SimdConvert_Vcvtps2ph(<- Decode_Field_vecDest,
+                Decode_Field_modeIn(<- Decode_Field_imm8))),
+        }
+    };
+
+def Decode_sha1Stage: Decode_DecodeM(Sha1Stage) =
+    {
+        Pointed::ret(Decode_DecodeM::byTwoBits(<- Decode_Field_imm8, 0, First, Second, Third, Fourth))
+    };
+
+fn Decode_halfAt(control: Byte, i: Nat) → Half { if control.bit(i) { Half_High } else { Half_Low } }
+
+def Decode_tileReg: Decode_DecodeM(TReg) = { Pointed::ret(TReg(<- Decode_Field_maskOrTileReg)) };
+
+def Decode_tileRm: Decode_DecodeM(TReg) =
+    {
+        Pointed::ret(TReg(<- Decode_Field_belowEight(Decode_Field_registerOnly(Decode_Field_rmNumber))))
+    };
+
+def Decode_vvvvTile: Decode_DecodeM(TReg) = { Pointed::ret(TReg(<- Decode_Field_belowEight(Decode_Field_vvvvNumber))) };
+
+/// The index register of a SIB address is the stride.
+def Decode_tileAddress: Decode_DecodeM(TileAddress) =
+    {
+        let v <- Decode_DecodeM::modrm;
+        Decode_DecodeM::require(Decode_rmOf(v) == 4);
+        let a <- Decode_DecodeM::mem;
+        let w = a.origin;
+        match w {
+            AddrOrigin_Regs(base, stride) => Pointed::ret(TileAddress(a.seg, base, stride, a.disp, a.addressSize)),
+            AddrOrigin_Rip => Decode_DecodeM::invalid,
+        }
+    };
+
+/// No manual says whether EVEX's `x` bit extends a tile number.
+def Decode_evexTileRm: Decode_DecodeM(TReg) =
+    {
+        let src <- Decode_Field_belowEight(Decode_Field_registerOnly({
+            Pointed::ret((<- Decode_Field_rmNumber) % 16, M := Decode_DecodeM)
+        }));
+        let v <- Decode_DecodeM::head;
+        Decode_DecodeM::mayRejectUnless(TileRowField, v.x == 0);
+        Pointed::ret(TReg(src))
+    };
+
+/// ISE 3.6 rejects registers above 15, and APX 3.1.2.3.3 allows them.
+def Decode_rowInReg: Decode_DecodeM(RegImm(Size::B32)) =
+    {
+        let r <- Decode_Field_vvvvGpr;
+        let v <- Decode_DecodeM::head;
+        Decode_DecodeM::mayRejectUnless(TileRowHighRegister, v.v4 == 0);
+        Pointed::ret(RegImm_Reg(Low(Size::B32, r)))
+    };
+
+def Decode_rowInImm: Decode_DecodeM(RegImm(Size::B32)) =
+    Decode_Field_immSource({ Pointed::ret((<- Decode_Field_imm8).zext(32), M := Decode_DecodeM) });

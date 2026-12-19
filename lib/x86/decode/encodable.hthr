@@ -1,0 +1,21 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Encodable.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! The decoder as a function of bytes. Not every `Instr` has an encoding.
+
+import list;
+import option;
+export import x86::decode::decoder;
+
+/// The instruction that exactly these bytes surely encode.
+fn decodeBytes(d: Decode_Dialect, bytes: List<Byte>) → Option<Instr> { decode(d).run(bytes) }
+
+/// Some bytes encode `i` on every processor with this dialect. A processor may also run
+/// instructions whose only encodings depend on a choice.
+fn Instr::Encodable(d: Decode_Dialect, self i: Instr) → Type { ∃ bytes: List<Byte>, decodeBytes(d, bytes) = Some(i) }

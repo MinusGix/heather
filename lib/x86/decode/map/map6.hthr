@@ -1,0 +1,387 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+//   Licensed under the Apache License, Version 2.0 (the "License");
+//   you may not use this file except in compliance with the License.
+//   You may obtain a copy of the License at
+//
+//       http://www.apache.org/licenses/LICENSE-2.0
+//
+//   Unless required by applicable law or agreed to in writing, software
+//   distributed under the License is distributed on an "AS IS" BASIS,
+//   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+//   See the License for the specific language governing permissions and
+//   limitations under the License.
+// Modified by Anthropic, 2026-12-13
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Map/Map6.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! EVEX map 6.
+//!
+//! Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+
+import list;
+export import x86::decode::line;
+export import x86::decode::field;
+
+def Decode_row061x: List<Decode_Line> =
+    [Decode_vector(Np, 0x0613, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Scalar(IeeePrecision_Half, IeeePrecision_Single,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0613, [Decode_evex([Feature::avx512fp16], W0, TupleType_Half(2))],
+    {
+        Pointed::ret(Instr_SimdConvert(SimdConvert_Packed(Conversion_Float(IeeePrecision_Half, IeeePrecision_Single),
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row062x: List<Decode_Line> =
+    [Decode_bfloat16Op(Np, 0x062C,
+    {
+        Pointed::ret(Instr_SimdMath(BinaryPacked(Scalef, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x062C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdMath(BinaryPacked(Scalef, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x062D, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMath(BinaryScalar(Scalef, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row064x: List<Decode_Line> =
+    [Decode_bfloat16Op(Np, 0x0642,
+    {
+        Pointed::ret(Instr_SimdMath(UnaryPacked(Getexp, Precision_Bfloat16,
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0642, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdMath(UnaryPacked(Getexp, Precision_Half,
+            <- Decode_Field_unary(Decode_Field_floatSource(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0643, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMath(UnaryScalar(Getexp, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_sae)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x064C,
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimatePacked(EstimateOp::Rcp, Precision_Bfloat16,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x064C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimatePacked(EstimateOp::Rcp, Precision_Half,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x064D, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimateScalar(EstimateOp::Rcp, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_vecMem))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x064E,
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimatePacked(EstimateOp::Rsqrt, Precision_Bfloat16,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x064E, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimatePacked(EstimateOp::Rsqrt, Precision_Half,
+            <- Decode_Field_unary(Decode_Field_vecSource))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x064F, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdMath(FineEstimateScalar(EstimateOp::Rsqrt, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_vecMem))), M := Decode_DecodeM)
+    })];
+
+def Decode_row065x: List<Decode_Line> =
+    [Decode_vector(PF3, 0x0656, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexPacked(Vfmaddc,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x0656, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexPacked(Vfcmaddc,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x0657, [Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexScalar(Vfmaddc,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x0657, [Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexScalar(Vfcmaddc,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row068x: List<Decode_Line> =
+    [Decode_vector(Np, 0x0680, [Decode_evex256Up([Feature::avx512Bmm], W0, TupleType_FullMem)],
+    { Pointed::ret(Instr_SimdInt(SimdInt_Vbmac(BitSum_Or, <- Decode_Field_unmasked)), M := Decode_DecodeM) }),
+    Decode_vector(Np, 0x0680, [Decode_evex256Up([Feature::avx512Bmm], W1, TupleType_FullMem)],
+    { Pointed::ret(Instr_SimdInt(SimdInt_Vbmac(BitSum_Xor, <- Decode_Field_unmasked)), M := Decode_DecodeM) }),
+    Decode_vector(Np, 0x0681, [Decode_evex([Feature::avx512Bmm], W0, TupleType_FullMem)],
+    {
+        Pointed::ret(Instr_SimdInt(SimdInt_Unary(Vbitrev, Size::B8,
+            Vec(<- Decode_Field_unary(Decode_Field_vecSource)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row069x: List<Decode_Line> =
+    [Decode_vector(P66, 0x0696, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmaddsub, O132, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0697, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmsubadd, O132, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x0698,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O132, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0698, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O132, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x0699, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmadd, O132, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x069A,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O132, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069A, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O132, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069B, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmsub, O132, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x069C,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O132, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069C, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O132, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069D, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmadd, O132, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x069E,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O132, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069E, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O132, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x069F, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmsub, O132, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row06Ax: List<Decode_Line> =
+    [Decode_vector(P66, 0x06A6, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmaddsub, O213, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06A7, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmsubadd, O213, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06A8,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O213, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06A8, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O213, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06A9, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmadd, O213, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06AA,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O213, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AA, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O213, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AB, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmsub, O213, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06AC,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O213, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AC, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O213, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AD, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmadd, O213, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06AE,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O213, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AE, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O213, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06AF, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmsub, O213, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row06Bx: List<Decode_Line> =
+    [Decode_vector(P66, 0x06B6, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmaddsub, O231, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06B7, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaAlternating(Fmsubadd, O231, IeeePrecision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06B8,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O231, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06B8, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmadd, O231, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06B9, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmadd, O231, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06BA,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O231, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BA, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fmsub, O231, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BB, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fmsub, O231, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06BC,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O231, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BC, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmadd, O231, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BD, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmadd, O231, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_bfloat16Op(Np, 0x06BE,
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O231, Precision_Bfloat16,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BE, [Decode_evex16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaPacked(Fnmsub, O231, Precision_Half,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(P66, 0x06BF, [Decode_evexScalar16],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_FmaScalar(Fnmsub, O231, IeeePrecision_Half,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_row06Dx: List<Decode_Line> =
+    [Decode_vector(PF3, 0x06D6, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexPacked(Vfmulc,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x06D6, [Decode_evex([Feature::avx512fp16], W0, TupleType_Full(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexPacked(Vfcmulc,
+            <- Decode_Field_packed(Decode_Field_floatSource(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF3, 0x06D7, [Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexScalar(Vfmulc,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    }),
+    Decode_vector(PF2, 0x06D7, [Decode_evexScalar([Feature::avx512fp16], W0, TupleType_Bytes(4))],
+    {
+        Pointed::ret(Instr_SimdFloat(SimdFloat_ComplexScalar(Vfcmulc,
+            <- Decode_Field_scalar(Decode_Field_floatScalar(Decode_Field_er)))), M := Decode_DecodeM)
+    })];
+
+def Decode_map6Lines: List<Decode_Line> =
+    (((((((Decode_row061x ++ Decode_row062x) ++ Decode_row064x) ++ Decode_row065x) ++ Decode_row068x) ++
+    Decode_row069x) ++ Decode_row06Ax) ++ Decode_row06Bx) ++ Decode_row06Dx;

@@ -1,0 +1,245 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Decoder.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! From bytes to an instruction: `48 01 C8` is `add rax, rcx`.
+//! Bytes that fit no line are invalid, unless some processors run them or they may belong to an
+//! extension that the model omits.
+
+import bitvec;
+import bool;
+import list;
+import option;
+import pair;
+export import x86::decode::map::one_byte;
+export import x86::decode::map::x87_escape;
+export import x86::decode::map::map_0f;
+export import x86::decode::map::map_0f38;
+export import x86::decode::map::map_0f3a;
+export import x86::decode::map::map4;
+export import x86::decode::map::map5;
+export import x86::decode::map::map6;
+export import x86::decode::map::map7;
+export import x86::decode::unmodelled;
+import x86::base::bits;
+import x86::base::prelude;
+
+def Decode_lines: List<Decode_Line> =
+    (((((((Decode_oneByteLines ++ Decode_x87EscapeLines) ++ Decode_map0FLines) ++ Decode_map0F38Lines) ++
+    Decode_map0F3ALines) ++ Decode_map4Lines) ++ Decode_map5Lines) ++ Decode_map6Lines) ++ Decode_map7Lines;
+
+/// The lines that can fit each opcode byte.
+def Decode_linesByByte: List<List<Decode_Line>> =
+    List::range(256).map(λ byte => Decode_lines.filter(λ l => l.first % 256 <= byte && byte < l.first % 256 + l.count));
+
+fn Decode_candidates(h: Decode_Head, ls: List<Decode_Line>) → List<Pair<Decode_Variant, Decode_DecodeM(Instr)>> {
+    let escape = h.opcodeKey() / 256;
+    ls.filter(λ l => l.first / 256 == escape).flatMap(λ l => l.variants.filter(λ w => w.encoding ==
+        h.encoding).map(λ v => Pair(v, l.read)))
+}
+
+fn Decode_allHold(xs: List<Decode_When>) → Decode_DecodeM(Bool) {
+    match xs {
+        Nil => Pointed::ret(True),
+        Cons(c, rest) => {
+            let v <- c.holds();
+            match v {
+                True => Decode_allHold(rest),
+                False => Pointed::ret(False),
+            }
+        },
+    }
+}
+
+/// The choice under which zeroing is ignored.
+fn Decode_zeroingChoice(instr: Instr) → Choice {
+    match instr {
+        Instr_Opmask(_) => StoreEvexBitIgnored,
+        Instr_SimdCompare(_) => StoreEvexBitIgnored,
+        Instr_SimdShuffle(SimdShuffle_Vpshufbitqmb(_)) => StoreEvexBitIgnored,
+        Instr_SimdMove(MovHalfStore(_, _, _, _, _)) => StoreEvexBitIgnored,
+        Instr_SimdMove(Movntdq(_, _, _)) => StoreEvexBitIgnored,
+        Instr_SimdMove(Movntp(_, _, _, _)) => StoreEvexBitIgnored,
+        Instr_SimdMove(Pextr(_, _, GprMem_Mem(_), _, _)) => StoreEvexBitIgnored,
+        Instr_SimdMove(Extractps(_, GprMem_Mem(_), _, _)) => StoreEvexBitIgnored,
+        Instr_SimdMove(MovToInt(_, _, GprMem_Mem(_), _)) => StoreEvexBitIgnored,
+        _ => ZeroingIgnored,
+    }
+}
+
+/// Every prefix field that is set was used. Some AMD processors ignore zeroing if the instruction
+/// takes no mask. AMD erratum 1339.
+fn Decode_allUsed(i: Instr) → Decode_DecodeM(True) {
+    let unused = (<- Decode_DecodeM::state).unused;
+    if unused == [PrefixField_Z] {
+        Decode_DecodeM::amdMayIgnore(Decode_zeroingChoice(i), PrefixField_Z)
+    } else {
+        Decode_DecodeM::require(unused.isEmpty())
+    }
+}
+
+fn Decode_firstFit(xs: List<Pair<Decode_Variant, Decode_DecodeM(Instr)>>) → Decode_DecodeM(Instr) {
+    match xs {
+        Nil => Decode_DecodeM::invalid,
+        Cons(u, rest) => match u {
+            Pair(v, read) => {
+                let w <- Decode_allHold(v.conditions);
+                match w {
+                    False => Decode_firstFit(rest),
+                    True => {
+                        Decode_DecodeM::change(λ d => d with { tuple = v.tuple });
+                        let i <- read;
+                        Decode_allUsed(i);
+                        Pointed::ret(i)
+                    },
+                }
+            },
+        },
+    }
+}
+
+def Decode_byLine: Decode_DecodeM(Instr) =
+    {
+        let h <- Decode_DecodeM::head;
+        Decode_firstFit(Decode_candidates(h, Decode_linesByByte.getD(h.opcode.toNat(), Nil)))
+    };
+
+/// Outside 64-bit mode the fifth bit of `vvvv` or of a vector index is invalid or ignored.
+def Decode_checkHighRegister: Decode_DecodeM(True) =
+    {
+        let v <- Decode_DecodeM::in64BitMode;
+        let w <- Decode_DecodeM::head;
+        if v || w.v4 == 0 {
+            Pointed::ret(trivial)
+        } else {
+            Decode_DecodeM::amdMayIgnore(HighVectorIgnored, PrefixField_V4);
+            Decode_DecodeM::changeHead(λ h => h with { v4 = 0 })
+        }
+    };
+
+/// The line, but fitting only a register operand.
+fn Decode_onRegister(x: Pair<Decode_Variant, Decode_DecodeM(Instr)>) → Pair<Decode_Variant, Decode_DecodeM(Instr)> {
+    Pair(x.fst with { conditions = x.fst.conditions ++ [When_Register] }, x.snd)
+}
+
+/// AMD may ignore the broadcast bit on a register. AMD erratum 1339.
+def Decode_withoutBroadcast: Decode_DecodeM(Instr) =
+    {
+        Decode_DecodeM::consume(PrefixField_EvexB);
+        Decode_DecodeM::changeHead(λ h => h with { evexB = False });
+        let h <- Decode_DecodeM::head;
+        let i <- Decode_firstFit(Decode_candidates(h,
+            Decode_linesByByte.getD(h.opcode.toNat(), Nil)).map(Decode_onRegister));
+        Decode_DecodeM::require(Decode_DecodeM::broadcastBytes((<- Decode_DecodeM::state).tuple).is_some());
+        Pointed::ret(i)
+    };
+
+/// AMD may ignore a 66, F2 or F3 prefix that selects no form of `0F 01`.
+def Decode_withoutPrefix: Decode_DecodeM(Instr) =
+    {
+        let v <- Decode_DecodeM::head;
+        let w <- Decode_DecodeM::head;
+        Decode_DecodeM::require(v.opcodeKey() == 0x0F01 && w.mandatory() != Np);
+        Decode_DecodeM::changeHead(λ h => h with { prefix66 = False, rep = Rep_None });
+        Decode_byLine
+    };
+
+/// The choice under which `onSomeAmd` applies.
+def Decode_amdChoice: Decode_DecodeM(Choice) =
+    {
+        let h <- Decode_DecodeM::head;
+        if h.evexB {
+            let movesMask = h.pp == PF3 && [0x0F3838, 0x0F3839].contains(h.opcodeKey());
+            Pointed::ret(if movesMask { StoreEvexBitIgnored } else { BroadcastIgnored })
+        } else if h.opcodeKey() == 0x0F01 {
+            let own: List<Pair<List<Nat>, Choice>> = [Pair([0xCA, 0xCB, 0xD8, 0xD9, 0xDA, 0xDB, 0xDD, 0xDF],
+                KernelPrefixIgnored), Pair([0xC8, 0xC9, 0xFA, 0xFB], WaitPrefixIgnored),
+                Pair([0xD0, 0xD1], XcrPrefixIgnored), Pair([0xEE, 0xEF], PkruPrefixIgnored),
+                Pair([0xFC], ClzeroPrefixIgnored), Pair([0xFD], RdpruPrefixIgnored)];
+            let m = (<- Decode_DecodeM::modrm).toNat();
+            Pointed::ret(own.find(λ w => w.fst.contains(m)).map(λ v => v.snd).unwrap_or(SystemPrefixIgnored))
+        } else {
+            Pointed::ret(SystemPrefixIgnored)
+        }
+    };
+
+def Decode_onSomeAmd: Decode_DecodeM(Instr) =
+    {
+        Decode_DecodeM::require(<- Decode_DecodeM::amd);
+        if (<- Decode_DecodeM::head).evexB { Decode_withoutBroadcast } else { Decode_withoutPrefix }
+    };
+
+/// CLWB under VEX or EVEX, which stands in for 66 and REX. Its other fields are ignored.
+def Decode_onSomeIntel: Decode_DecodeM(Instr) =
+    {
+        let v <- Decode_DecodeM::head;
+        let w <- Decode_DecodeM::head;
+        Decode_DecodeM::require(v.opcodeKey() == 0x0FAE && w.pp == P66);
+        Decode_DecodeM::require(<- Decode_allHold([When_Intel, When_Has(Feature::clwb), When_Digit(6)]));
+        Pointed::ret(Instr_Cache(Clwb(<- Decode_DecodeM::mem)))
+    };
+
+/// VEX.L is set on a scalar floating-point instruction of map 0F, other than an estimate.
+fn Decode_Head::isLongScalar(self h: Decode_Head) → Bool {
+    let scalar: List<Nat> = if h.pp.rep() == Rep_None {
+        [0x2E, 0x2F]
+    } else {
+        [0x10, 0x11, 0x2A, 0x2C, 0x2D, 0x51, 0x58, 0x59, 0x5A, 0x5C, 0x5D, 0x5E, 0x5F, 0xC2]
+    };
+    h.encoding == Encoding::Vex && h.map == 1 && h.ll != Bits::ofNat(2, 0) && scalar.contains(h.opcode.toNat())
+}
+
+def Decode_decodeLenient: Decode_DecodeM(Instr) =
+    {
+        let checked = {
+            Decode_checkHighRegister;
+            Decode_DecodeM::orLenient(<- Decode_amdChoice, Decode_byLine, Decode_onSomeAmd)
+        };
+        let i <- Decode_DecodeM::orLenient(ClwbUnderVex, checked, Decode_onSomeIntel);
+        Decode_DecodeM::reservedIf(ScalarVexLength, (<- Decode_DecodeM::head).isLongScalar());
+        Pointed::ret(i)
+    };
+
+fn Decode_Head::setFields(self h: Decode_Head) → List<Decode_PrefixField> {
+    [Pair(PrefixField_Lock, h.lock), Pair(PrefixField_X4, h.x4 != 0 && !h.rex2),
+        Pair(PrefixField_Vvvv, (h.vvvv != 0: Bool)), Pair(PrefixField_V4, (h.v4 != 0: Bool)),
+        Pair(PrefixField_Aaa, (h.aaa != Bits::ofNat(3, 0): Bool)), Pair(PrefixField_Z, h.z),
+        Pair(PrefixField_EvexB, h.evexB),
+        Pair(PrefixField_Nd, h.nd)].filterMap(λ (x: Pair<Decode_PrefixField, Bool>) => if x.snd {
+            Some(x.fst)
+        } else {
+            None
+        })
+}
+
+/// UD1 and UD0 act as UD2 with an operand.
+fn Decode_Head::isUdWithOperand(self h: Decode_Head) → Bool {
+    h.encoding == Encoding::Legacy && [0x0FB9, 0x0FFF].contains(h.opcodeKey())
+}
+
+fn Decode_afterHead(d: Decode_Dialect, h: Decode_Head) → Decode_Parser<Instr> {
+    if h.isUdWithOperand() {
+        Parser_Reserved(UdSkipsOperand,
+            Decode_DecodeM::skipOperand(Decode_DecodeState(d, h, Decode_TupleType::unscaled, None,
+            Nil)).bind(λ _ => Parser_Ret(Instr_Move(Move_Ud2))))
+    } else {
+        Decode_unlessOmitted(h.mayBeOmitted(d.cpu),
+            Decode_decodeLenient(Decode_DecodeState(d, h, Decode_TupleType::unscaled, None,
+            h.setFields()))).bind(λ x => Parser_Ret(x.fst))
+    }
+}
+
+fn decode(d: Decode_Dialect) → Decode_Parser<Instr> {
+    let start = Decode_unlessOmitted(d.cpu.hasLaterAvx10(),
+        Decode_Head::parse(d, Decode_maxLength, Decode_Head::empty));
+    start.bind(λ v => Decode_afterHead(d, v)).upTo(Decode_maxLength)
+}

@@ -13,6 +13,7 @@
 //! Instructions on vector, mask and tile registers.
 
 import bool;
+import logic;
 import option;
 export import x86::syntax::general;
 

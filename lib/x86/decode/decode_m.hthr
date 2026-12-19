@@ -1,0 +1,401 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/DecodeM.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+// workaround: [[match-on-several-values]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+// workaround: [[type-and-constructor-of-one-name]]
+// workaround: [[type-under-owner-declared-later]]
+
+//! Reading what follows the opcode. The ModRM byte and the address it starts are read when first
+//! needed. A prefix field that no operand uses must be clear.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import option;
+import pair;
+export import x86::config::quirk;
+export import x86::decode::head;
+import x86::base::bits;
+import x86::base::prelude;
+
+inductive Decode_PrefixField {
+    PrefixField_Lock,
+    PrefixField_X4,
+    PrefixField_Vvvv,
+    PrefixField_V4,
+    PrefixField_Aaa,
+    PrefixField_Z,
+    PrefixField_EvexB,
+    PrefixField_Nd,
+}
+
+generate decidable_eq(Decode_PrefixField);
+
+/// The size of an EVEX memory operand, which scales a one-byte displacement. SDM 2A 2.7.5.
+inductive Decode_TupleType {
+    /// All, half or a quarter of the vector, or one broadcast lane.
+    TupleType_Full(laneBytes: Nat),
+    TupleType_Half(laneBytes: Nat),
+    TupleType_Quarter(laneBytes: Nat),
+    /// A part of the vector, with no broadcast.
+    TupleType_FullMem,
+    TupleType_HalfMem,
+    TupleType_QuarterMem,
+    TupleType_EighthMem,
+    TupleType_Bytes(n: Nat),
+    /// The whole vector, but 8 bytes at 128 bits.
+    TupleType_Movddup,
+}
+
+generate decidable_eq(Decode_TupleType);
+
+/// The displacement is not scaled.
+def Decode_TupleType::unscaled: Decode_TupleType = TupleType_Bytes(1);
+
+/// The parts of an address. The index may number a general or a vector register.
+record Decode_ModrmAddress { ripRelative: Bool, base: Option<Gpr>, index: Option<Nat>, scale: Scale, disp: Bits(64) }
+
+record Decode_DecodeState {
+    dialect: Decode_Dialect,
+    head: Decode_Head,
+    tuple: Decode_TupleType,
+    address: Option<Decode_ModrmAddress>,
+    unused: List<Decode_PrefixField>,
+}
+
+fn Decode_DecodeM(A: Type) → Type { Decode_DecodeState → Decode_Parser<Pair<A, Decode_DecodeState>> }
+
+instance Bind<Decode_DecodeM> { bind := λ {A} {B} m f => λ d => m(d).bind(λ x => f(x.fst, x.snd)) }
+
+instance Pointed<Decode_DecodeM> { pure := λ {A} a => λ d => Parser_Ret(Pair(a, d)) }
+
+def Decode_DecodeM::state: Decode_DecodeM(Decode_DecodeState) = λ d => Parser_Ret(Pair(d, d));
+
+fn Decode_DecodeM::change(f: Decode_DecodeState → Decode_DecodeState) → Decode_DecodeM(True) {
+    λ d => Parser_Ret(Pair(trivial, f(d)))
+}
+
+fn Decode_DecodeM::parse<A>(p: Decode_Parser<A>) → Decode_DecodeM(A) { λ d => p.bind(λ a => Parser_Ret(Pair(a, d))) }
+
+fn Decode_DecodeM::invalid<A>() → Decode_DecodeM(A) { Decode_DecodeM::parse(Parser_Invalid) }
+
+fn Decode_DecodeM::unmodelled<A>() → Decode_DecodeM(A) { Decode_DecodeM::parse(Parser_Unmodelled) }
+
+fn Decode_DecodeM::mayReject(d: Choice) → Decode_DecodeM(True) {
+    Decode_DecodeM::parse(Parser_MayReject(d, Parser_Ret(trivial)))
+}
+
+fn Decode_DecodeM::orLenient<A>(d: Choice, strict: Decode_DecodeM(A), lenient: Decode_DecodeM(A)) → Decode_DecodeM(A) {
+    λ s => strict(s).orLenient(d, lenient(s))
+}
+
+def Decode_DecodeM::head: Decode_DecodeM(Decode_Head) = { Pointed::ret((<- Decode_DecodeM::state).head) };
+
+def Decode_DecodeM::dialect: Decode_DecodeM(Decode_Dialect) = { Pointed::ret((<- Decode_DecodeM::state).dialect) };
+
+def Decode_DecodeM::in64BitMode: Decode_DecodeM(Bool) = { Pointed::ret((<- Decode_DecodeM::dialect).is64Bit()) };
+
+def Decode_DecodeM::amd: Decode_DecodeM(Bool) =
+    {
+        Pointed::ret((<- Decode_DecodeM::dialect).cpu.hasQuirk(AmdEncodings))
+    };
+
+fn Decode_DecodeM::has(f: Feature) → Decode_DecodeM(Bool) { Pointed::ret((<- Decode_DecodeM::dialect).cpu.has(f)) }
+
+fn Decode_DecodeM::consume(f: Decode_PrefixField) → Decode_DecodeM(True) {
+    Decode_DecodeM::change(λ d => d with { unused = d.unused.filter(λ v => v != f) })
+}
+
+fn Decode_DecodeM::changeHead(f: Decode_Head → Decode_Head) → Decode_DecodeM(True) {
+    Decode_DecodeM::change(λ d => d with { head = f(d.head) })
+}
+
+def Decode_DecodeM::modrm: Decode_DecodeM(Byte) =
+    {
+        let v = (<- Decode_DecodeM::head).modrm;
+        match v {
+            Some(m) => Pointed::ret(m),
+            None => {
+                let m <- Decode_DecodeM::parse(Decode_Parser::byte);
+                Decode_DecodeM::changeHead(λ h => h with { modrm = Some(m) });
+                Pointed::ret(m)
+            },
+        }
+    };
+
+def Decode_DecodeM::isRegister: Decode_DecodeM(Bool) =
+    {
+        let v <- Decode_DecodeM::modrm;
+        Pointed::ret((Decode_modOf(v) == 3: Bool))
+    };
+
+/// EVEX's `b` bit on a register operand turns the length bits into a rounding mode.
+def Decode_DecodeM::hasEmbeddedRounding: Decode_DecodeM(Bool) =
+    {
+        if (<- Decode_DecodeM::head).evexB { Decode_DecodeM::isRegister } else { Pointed::ret(False) }
+    };
+
+fn Decode_DecodeM::require(ok: Bool) → Decode_DecodeM(True) {
+    if ok { Pointed::ret(trivial) } else { Decode_DecodeM::invalid }
+}
+
+/// A rule that processors that show `d` do not enforce.
+fn Decode_DecodeM::mayRejectUnless(d: Choice, ok: Bool) → Decode_DecodeM(True) {
+    if ok { Pointed::ret(trivial) } else { Decode_DecodeM::mayReject(d) }
+}
+
+fn Decode_DecodeM::reservedIf(d: Choice, b: Bool) → Decode_DecodeM(True) {
+    if b { Decode_DecodeM::parse(Parser_Reserved(d, Parser_Ret(trivial))) } else { Pointed::ret(trivial) }
+}
+
+/// Some AMD processors ignore the field, although it is set.
+fn Decode_DecodeM::amdMayIgnore(d: Choice, f: Decode_PrefixField) → Decode_DecodeM(True) {
+    Decode_DecodeM::require(<- Decode_DecodeM::amd);
+    Decode_DecodeM::mayReject(d);
+    Decode_DecodeM::consume(f)
+}
+
+fn Decode_DecodeM::orInvalid<A>(o: Option<A>) → Decode_DecodeM(A) {
+    match o {
+        Some(a) => Pointed::ret(a),
+        None => Decode_DecodeM::invalid,
+    }
+}
+
+/// `a`, `b`, `c` or `d`, chosen by the two bits of `x` that start at bit `lo`.
+fn Decode_DecodeM::byTwoBits<A>(x: Byte, lo: Nat, a: A, b: A, c: A, d: A) → A { [a, b, c].getD(x.field(lo, 2), d) }
+
+def Decode_DecodeM::addressSize: Decode_DecodeM(Size16Up) =
+    {
+        let v = (<- Decode_DecodeM::head).prefix67;
+        let w = (<- Decode_DecodeM::dialect).mode.codeSize();
+        match Pair(v, w) {
+            Pair(False, sz) => Pointed::ret(sz),
+            Pair(True, Size16Up_B32) => Pointed::ret(Size16Up_B16),
+            Pair(True, _) => Pointed::ret(Size16Up_B32),
+        }
+    };
+
+def Decode_DecodeM::operand64: Decode_DecodeM(Bool) =
+    {
+        Pointed::ret((<- Decode_DecodeM::in64BitMode) && (<- Decode_DecodeM::head).w)
+    };
+
+def Decode_DecodeM::opSize: Decode_DecodeM(Size16Up) =
+    {
+        let v <- Decode_DecodeM::dialect;
+        let w <- Decode_DecodeM::head;
+        let narrow: Bool = (v.mode.codeSize() == Size16Up_B16) != w.prefix66;
+        Pointed::ret(if <- Decode_DecodeM::operand64 {
+            Size16Up_B64
+        } else if narrow {
+            Size16Up_B16
+        } else {
+            Size16Up_B32
+        })
+    };
+
+/// The low opcode bit picks between a byte and `opSize`. EVEX has no size prefix for a byte.
+def Decode_DecodeM::opSizeOrByte: Decode_DecodeM(Size) =
+    {
+        let h <- Decode_DecodeM::head;
+        if h.opcode.bit(0) {
+            Pointed::ret((<- Decode_DecodeM::opSize).size())
+        } else {
+            Decode_DecodeM::require(h.encoding == Legacy || !h.prefix66);
+            Pointed::ret(B8)
+        }
+    };
+
+def Decode_DecodeM::opSize32or64: Decode_DecodeM(Size32Up) =
+    {
+        Pointed::ret(if <- Decode_DecodeM::operand64 { Size32Up_B64 } else { Size32Up_B32 })
+    };
+
+def Decode_DecodeM::tableOpSize: Decode_DecodeM(Size16Up) =
+    {
+        if <- Decode_DecodeM::in64BitMode { Pointed::ret(Size16Up_B64) } else { Decode_DecodeM::opSize }
+    };
+
+def Decode_DecodeM::stackOpSize: Decode_DecodeM(Size16Up) =
+    {
+        let sz <- Decode_DecodeM::opSize;
+        Pointed::ret(if (<- Decode_DecodeM::in64BitMode) && sz == Size16Up_B32 { Size16Up_B64 } else { sz })
+    };
+
+/// Only AMD obeys the 66 prefix on near branches in 64-bit mode. APM 3 1.2.2.
+def Decode_DecodeM::branchOpSize: Decode_DecodeM(Size16Up) =
+    {
+        if (<- Decode_DecodeM::in64BitMode) && !(<- Decode_DecodeM::amd) {
+            Pointed::ret(Size16Up_B64)
+        } else {
+            Decode_DecodeM::stackOpSize
+        }
+    };
+
+def Decode_DecodeM::lengthCode: Decode_DecodeM(Nat) =
+    {
+        if <- Decode_DecodeM::hasEmbeddedRounding {
+            Pointed::ret(2)
+        } else {
+            Pointed::ret((<- Decode_DecodeM::head).ll.toNat())
+        }
+    };
+
+def Decode_DecodeM::length: Decode_DecodeM(Length) =
+    {
+        Pointed::ret([Length_V128, Length_V256].getD(<- Decode_DecodeM::lengthCode, Length_V512))
+    };
+
+def Decode_DecodeM::vexLength: Decode_DecodeM(VexLength) =
+    {
+        let v <- Decode_DecodeM::lengthCode;
+        Pointed::ret(if v == 0 { V128 } else { V256 })
+    };
+
+fn Decode_DecodeM::broadcastBytes(tupleType: Decode_TupleType) → Option<Nat> {
+    match tupleType {
+        TupleType_Full(lane) => Some(lane),
+        TupleType_Half(lane) => Some(lane),
+        TupleType_Quarter(lane) => Some(lane),
+        _ => None,
+    }
+}
+
+fn Decode_DecodeM::operandBytes(vector: Nat, tupleType: Decode_TupleType) → Nat {
+    match tupleType {
+        TupleType_Full(_) => vector,
+        TupleType_FullMem => vector,
+        TupleType_Half(_) => vector / 2,
+        TupleType_HalfMem => vector / 2,
+        TupleType_Quarter(_) => vector / 4,
+        TupleType_QuarterMem => vector / 4,
+        TupleType_EighthMem => vector / 8,
+        TupleType_Bytes(n) => n,
+        TupleType_Movddup => if vector == 16 { 8 } else { vector },
+    }
+}
+
+/// What a one-byte displacement is multiplied by.
+fn Decode_DecodeM::dispScale(h: Decode_Head, t: Decode_TupleType) → Nat {
+    let whole = Decode_DecodeM::operandBytes(16 * 2 ^ h.ll.toNat(), t);
+    if h.evexB { Decode_DecodeM::broadcastBytes(t).unwrap_or(whole) } else { whole }
+}
+
+fn Decode_DecodeM::displacement(noBase: Bool, bits: Nat) → Decode_DecodeM(Bits(64)) {
+    let d <- Decode_DecodeM::state;
+    let scale = Decode_DecodeM::dispScale(d.head, d.tuple);
+    let form = Decode_modOf(<- Decode_DecodeM::modrm);
+    if form == 1 {
+        Pointed::ret((<- Decode_DecodeM::parse(Decode_Parser::signed(8))) * Bits::ofNat(64, scale))
+    } else {
+        Decode_DecodeM::parse(Decode_Parser::signed(if noBase || form == 2 { bits } else { 0 }))
+    }
+}
+
+def Decode_DecodeM::modrmAddress16: Decode_DecodeM(Decode_ModrmAddress) =
+    {
+        let rm = Decode_rmOf(<- Decode_DecodeM::modrm);
+        let v <- Decode_DecodeM::modrm;
+        let noBase = Decode_modOf(v) == 0 && rm == 6;
+        let base = [Rbx, Rbx, Rbp, Rbp, Rsi, Rdi, Rbp, Rbx].nth(rm);
+        let siOrDi = [6, 7, 6, 7].nth(rm);
+        Pointed::ret(Decode_ModrmAddress(False, if noBase { None } else { base }, siOrDi, X1,
+            <- Decode_DecodeM::displacement(noBase, 16)))
+    };
+
+def Decode_DecodeM::modrmAddress32: Decode_DecodeM(Decode_ModrmAddress) =
+    {
+        let h <- Decode_DecodeM::head;
+        let v <- Decode_DecodeM::modrm;
+        let hasSib: Bool = Decode_rmOf(v) == 4;
+        let sib: Byte <- if hasSib { Decode_DecodeM::parse(Decode_Parser::byte) } else { Decode_DecodeM::modrm };
+        let w <- Decode_DecodeM::modrm;
+        let noBase = Decode_modOf(w) == 0 && sib.field(0, 3) == 5;
+        Pointed::ret(Decode_ModrmAddress(ripRelative := noBase && (<- Decode_DecodeM::in64BitMode) && !hasSib,
+            base := if noBase { None } else { Some(Gpr::ofNumber(sib.field(0, 3) + h.b)) },
+            index := if hasSib { Some(sib.field(3, 3) + h.x) } else { None },
+            scale := Decode_DecodeM::byTwoBits(sib, 6, X1, X2, X4, X8),
+            disp := <- Decode_DecodeM::displacement(noBase, 32)))
+    };
+
+def Decode_DecodeM::modrmAddress: Decode_DecodeM(Decode_ModrmAddress) =
+    {
+        let w = (<- Decode_DecodeM::state).address;
+        match w {
+            Some(m) => Pointed::ret(m),
+            None => {
+                Decode_DecodeM::require(!(<- Decode_DecodeM::isRegister));
+                Decode_DecodeM::consume(PrefixField_X4);
+                let v <- Decode_DecodeM::addressSize;
+                let m: Decode_ModrmAddress <- if v == Size16Up_B16 {
+                    Decode_DecodeM::modrmAddress16
+                } else {
+                    Decode_DecodeM::modrmAddress32
+                };
+                Decode_DecodeM::change(λ d => d with { address = Some(m) });
+                Pointed::ret(m)
+            },
+        }
+    };
+
+fn Decode_DecodeM::usualSeg(base: Option<Gpr>) → Seg {
+    if base == Some(Rsp) || base == Some(Rbp) { Seg::Ss } else { Seg::Ds }
+}
+
+fn Decode_DecodeM::segFor(base: Option<Gpr>) → Decode_DecodeM(Seg) {
+    Pointed::ret((<- Decode_DecodeM::head).seg.unwrap_or(Decode_DecodeM::usualSeg(base)))
+}
+
+def Decode_DecodeM::dataSeg: Decode_DecodeM(Seg) = Decode_DecodeM::segFor(None);
+
+/// The number of the stack pointer means no index.
+def Decode_DecodeM::mem: Decode_DecodeM(Address) =
+    {
+        let m <- Decode_DecodeM::modrmAddress;
+        let high = (<- Decode_DecodeM::head).x4;
+        let index = m.index.and_then(λ n => if Gpr::ofNumber(n + high) == Rsp {
+            None
+        } else {
+            Some(Index(Gpr::ofNumber(n + high), m.scale))
+        });
+        Pointed::ret(Address(<- Decode_DecodeM::segFor(m.base),
+            if m.ripRelative { AddrOrigin_Rip } else { AddrOrigin_Regs(m.base, index) }, m.disp,
+            <- Decode_DecodeM::addressSize))
+    };
+
+def Decode_DecodeM::vsib: Decode_DecodeM(Vsib) =
+    {
+        let v <- Decode_DecodeM::addressSize;
+        let w <- Decode_DecodeM::modrm;
+        Decode_DecodeM::require(v != Size16Up_B16 && Decode_rmOf(w) == 4);
+        let m <- Decode_DecodeM::modrmAddress;
+        Decode_DecodeM::consume(PrefixField_V4);
+        let index = Bits::ofNat(5, m.index.unwrap_or(0) + (<- Decode_DecodeM::head).v4);
+        Pointed::ret(Vsib(<- Decode_DecodeM::segFor(m.base), m.base, index, m.scale, m.disp,
+            <- Decode_DecodeM::addressSize))
+    };
+
+/// An address given as a bare constant.
+def Decode_DecodeM::moffs: Decode_DecodeM(Address) =
+    {
+        let sz <- Decode_DecodeM::addressSize;
+        Pointed::ret(Address(<- Decode_DecodeM::dataSeg, AddrOrigin_Regs(None, None),
+            <- Decode_DecodeM::parse(Decode_Parser::signed(sz.bits())), sz))
+    };
+
+fn Decode_DecodeM::regOrMem<A>(register: Decode_DecodeM(A), memory: Address → A) → Decode_DecodeM(A) {
+    if <- Decode_DecodeM::isRegister { register } else { Pointed::ret(memory(<- Decode_DecodeM::mem)) }
+}
+
+def Decode_DecodeM::skipOperand: Decode_DecodeM(True) = Decode_DecodeM::regOrMem(Pointed::ret(trivial), λ _ => trivial);
