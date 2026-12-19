@@ -1,11 +1,12 @@
 use super::*;
 use heather_k1_store as store;
-use std::{fs::File, io::{Read, Write}, path::PathBuf,
+use std::{fs::File, io::{Cursor, Read, Seek, Write}, path::PathBuf,
     sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
 
 #[derive(Debug)]
 struct Body {
     location: Option<store::BodyRef>,
+    signature: std::ops::Range<usize>,
     decoded: OnceLock<Decl>,
 }
 
@@ -18,6 +19,8 @@ pub struct Segment {
     slots: Vec<Symbol>,
     rows: Vec<Signature>,
     interface: Hash,
+    // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
+    signatures: Vec<u8>,
     bodies: Vec<Body>,
 }
 
@@ -45,7 +48,7 @@ impl Segment {
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
         let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        let bytes = b.read(&mut file)?;
+        let bytes = b.read(&mut *file)?;
         let decl = decode_one(&bytes)?;
         let sig = &self.rows[i];
         match &decl {
@@ -59,7 +62,7 @@ impl Segment {
 }
 
 impl Body {
-    fn read(&self, file: &mut File) -> Result<Vec<u8>> {
+    fn read(&self, file: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
         self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read(file)
     }
 }
@@ -129,6 +132,17 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     result
 }
 
+fn read_segment(file: &mut File) -> Result<Vec<u8>> {
+    file.rewind()?;
+    // Bound allocation even for a damaged or concurrently grown file.
+    let size = file.metadata()?.len();
+    if size > MAX_BYTES { return Err(invalid("segment size")) }
+    let mut bytes = Vec::with_capacity(size as usize + 1);
+    file.take(size + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size { return Err(invalid("segment changed")) }
+    Ok(bytes)
+}
+
 pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
     slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<Vec<Decl>>)
     -> Result<(Segment, bool)>
@@ -147,12 +161,7 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
     let path = dir.join(format!("{hex}.k1s"));
     let open = || -> Result<_> {
         let mut file = File::open(&path)?;
-        // Bound allocation even for a damaged or concurrently grown file.
-        let size = file.metadata()?.len();
-        if size > MAX_BYTES { return Err(invalid("segment size")) }
-        let mut bytes = Vec::with_capacity(size as usize + 1);
-        Read::by_ref(&mut file).take(size + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != size { return Err(invalid("segment changed")) }
+        let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         if db.len() != unit.rows.len() + 1 { return Err(invalid("row count")) }
         let header = db.get(0).unwrap();
@@ -162,6 +171,7 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         let mut exported = Sha256::new();
         exported.update(&context);
         let mut rows = Vec::with_capacity(unit.rows.len());
+        let mut signatures = Vec::new();
         let mut bodies = Vec::with_capacity(unit.rows.len());
         for (i, (name, tag, facts)) in unit.rows.iter().enumerate() {
             let entry = db.get(i + 1).unwrap();
@@ -182,12 +192,15 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
             if *tag == 1 { exported.update(&value) }
             rows.push(Signature { name: name.clone(), univ_params, ty, interface,
                 unfolding: (*tag == 1).then_some(value), proof: (*tag == 2).then_some(value) });
-            bodies.push(Body { location, decoded: OnceLock::new() });
+            let start = signatures.len();
+            signatures.extend_from_slice(data);
+            let signature = start..signatures.len();
+            bodies.push(Body { location, signature, decoded: OnceLock::new() });
         }
-        Ok((file, rows, bodies, exported.finish()))
+        Ok((file, rows, signatures, bodies, exported.finish()))
     };
     let mut checked = false;
-    let (file, rows, bodies, interface) = match open() {
+    let (file, rows, signatures, bodies, interface) = match open() {
         Ok(hit) => hit,
         Err(_) => {
             checked = true;
@@ -198,56 +211,142 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         }
     };
     Ok((Segment { path, file: Mutex::new(file), dependencies, imports: unit.imports.clone(),
-        slots, rows, interface, bodies }, checked))
+        slots, rows, interface, signatures, bodies }, checked))
+}
+
+struct ReplayRow<'a> {
+    sig: &'a Signature,
+    signature: &'a [u8],
+    body: Option<&'a [u8]>,
+    slots: &'a [u32],
+    identity: bool,
 }
 
 impl Build {
-    /// Check a segment in its linked namespace, with fuel per declaration.
-    /// Imported theorems contribute only their signatures. Local proofs and
-    /// transparent bodies are read from the pinned file without filling OnceLock.
+    /// Verify every declaration once, including opaque proofs, with fresh fuel
+    /// per declaration. Replay reads pinned K1DB bytes directly into a flat
+    /// arena. It neither constructs k1 expressions nor populates body caches.
+    /// Source elaboration and loading the Build's public signatures are separate.
+    pub fn verify_project_arena(&self, fuel: u64) -> Result<()> {
+        self.verify_arena(None, fuel)
+    }
+
+    /// Check one segment in its linked namespace. Imported theorems contribute
+    /// only their signatures. Local proofs and transparent bodies are checked.
     pub fn verify_segment_arena(&self, name: &str, fuel: u64) -> Result<()> {
+        self.verify_arena(Some(name), fuel)
+    }
+
+    fn verify_arena(&self, target: Option<&str>, fuel: u64) -> Result<()> {
         use k1_arena::{Arena, check::Decl as Local};
 
-        let segment = |key: &str| self.modules.get(key).ok_or_else(|| invalid(("missing", key)));
-        let target = segment(name)?;
-        let ids: HashMap<_, _> = target.slots.iter().enumerate()
-            .map(|(i, s)| ((s.module.as_str(), s.name.as_str()), i as u32)).collect();
-        let mut db = Arena::new(true);
-        for module in target.dependencies.iter().map(String::as_str).chain([name]) {
-            let owner = segment(module)?;
-            let slots = owner.slots.iter().map(|s| {
-                ids.get(&(s.module.as_str(), s.name.as_str())).copied().ok_or_else(|| invalid(s))
-            }).collect::<Result<Vec<_>>>()?;
-            for (sig, body) in owner.rows.iter().zip(&owner.bodies) {
-                // Reuse the wire relocation path for already loaded signatures.
-                let params = sig.univ_params;
-                let bytes = wire::encode(&[Decl::Axiom {
-                    univ_params: params, ty: sig.ty.clone(),
-                }]).map_err(invalid)?;
-                let (_, Local::Axiom(ty)) = db.decode_local(&bytes, &slots).map_err(invalid)?
-                    else { return Err(invalid("signature")) };
-                let decl = if sig.reducible() || (module == name && sig.is_theorem()) {
-                    let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
-                    let bytes = body.read(&mut file)?;
-                    drop(file);
-                    let (arity, d) = db.decode_local(&bytes, &slots).map_err(invalid)?;
-                    let actual = match d {
-                        Local::Def(t, _) if sig.reducible() => t,
-                        Local::Theorem(t, _) if sig.is_theorem() => t,
-                        _ => return Err(invalid("body kind")),
-                    };
-                    if arity != params || !db.equal(actual, ty) {
-                        return Err(invalid("body signature"))
-                    }
-                    d
-                } else {
-                    Local::Axiom(ty)
+        let mut db = Arena::new(false);
+        self.replay(target, |row| {
+            let ReplayRow { sig, signature, body, slots, .. } = row;
+            let (params, Local::Axiom(ty)) = db.decode_local(signature, slots).map_err(invalid)?
+                else { return Err(invalid("signature")) };
+            let decl = if let Some(bytes) = body {
+                let (arity, d) = db.decode_local(bytes, slots).map_err(invalid)?;
+                let actual = match d {
+                    Local::Def(t, _) if sig.reducible() => t,
+                    Local::Theorem(t, _) if sig.is_theorem() => t,
+                    _ => return Err(invalid("body kind")),
                 };
-                let id = db.add(params, decl, fuel).map_err(invalid)?;
-                if ids.get(&(module, sig.name.as_str())) != Some(&id) {
-                    return Err(invalid("declaration order"))
+                if arity != params || !db.equal(actual, ty) {
+                    return Err(invalid("body signature"))
                 }
+                d
+            } else {
+                Local::Axiom(ty)
+            };
+            db.add(params, decl, fuel).map_err(invalid)
+        })
+    }
+
+    /// Reference replay of the same pinned declarations using the k1 kernel.
+    /// Fuel costs differ between kernels.
+    pub fn verify_project_k1(&self, fuel: u64) -> Result<()> {
+        let mut env = k::Env::default();
+        self.replay(None, |row| {
+            let ReplayRow { sig, signature, body, slots, identity } = row;
+            let Decl::Axiom { univ_params, ty } = decode_one(signature)?
+                else { return Err(invalid("signature")) };
+            let link = |e: Expr| {
+                if identity { return Ok(e) }
+                remap(&e, |id| {
+                    slots.get(id as usize).copied().ok_or(k::Error::Unknown(id))
+                })
+            };
+            let decl = if let Some(bytes) = body {
+                let Decl::Def { univ_params: arity, ty: actual, body, reducible } = decode_one(bytes)?
+                    else { return Err(invalid("body kind")) };
+                if arity != univ_params || ty != actual || reducible != sig.reducible() {
+                    return Err(invalid("body signature"))
+                }
+                Decl::Def { univ_params, ty: link(ty)?, body: link(body)?, reducible }
+            } else {
+                Decl::Axiom { univ_params, ty: link(ty)? }
+            };
+            Ok(env.add(&decl, fuel).map_err(invalid)?.start)
+        })
+    }
+
+    fn replay(&self, target: Option<&str>,
+        mut add: impl FnMut(ReplayRow<'_>) -> Result<u32>) -> Result<()>
+    {
+        let segment = |name: &str| self.modules.get(name).ok_or_else(|| invalid(("missing", name)));
+        let order: Vec<_> = if let Some(name) = target {
+            segment(name)?.dependencies.iter().map(String::as_str).chain([name]).collect()
+        } else {
+            self.batches.iter().flatten().map(String::as_str).collect()
+        };
+        // Each module occupies one contiguous range. Rebuild each owner's
+        // local numbering from those ranges, even when sibling order differs.
+        let mut ranges = HashMap::<&str, std::ops::Range<u32>>::new();
+        let mut next = 0u32;
+        for name in order {
+            let owner = segment(name)?;
+            let end = next.checked_add(u32::try_from(owner.rows.len()).map_err(invalid)?)
+                .ok_or_else(|| invalid("too many declarations"))?;
+            let mut slots = Vec::with_capacity(owner.slots.len());
+            if ranges.insert(name, next..end).is_some() {
+                return Err(invalid(("duplicate module", name)))
             }
+            let mut symbols = owner.slots.iter();
+            for dep in owner.dependencies.iter().map(String::as_str).chain([name]) {
+                let range = ranges.get(dep).ok_or_else(|| invalid(("missing dependency", dep)))?;
+                // Build.modules is public. A substituted segment of equal
+                // length must not silently change a pinned symbol's meaning.
+                for row in &segment(dep)?.rows {
+                    if !symbols.next().is_some_and(|s| s.module == dep && s.name == row.name) {
+                        return Err(invalid(("slot mismatch", dep, &row.name)))
+                    }
+                }
+                slots.extend(range.clone());
+            }
+            if symbols.next().is_some() { return Err(invalid(("extra slots", name))) }
+            let identity = slots.iter().copied().eq(0..end);
+            let local = target.is_none_or(|t| t == name);
+            let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
+            // A full pass needs every body. Amortize file seeks across a
+            // segment while still checking each originally pinned BodyRef.
+            // Imported segments keep sparse reads to skip opaque proofs.
+            let mut snapshot = local.then(|| read_segment(&mut file).map(Cursor::new)).transpose()?;
+            for (sig, body) in owner.rows.iter().zip(&owner.bodies) {
+                let bytes = match &mut snapshot {
+                    Some(data) if body.location.is_some() => Some(body.read(data)?),
+                    None if sig.reducible() => Some(body.read(&mut *file)?),
+                    _ => None,
+                };
+                let signature = &owner.signatures[body.signature.clone()];
+                let id = add(ReplayRow { sig, signature, body: bytes.as_deref(), slots: &slots, identity })
+                    .map_err(|e| invalid((name, &sig.name, e)))?;
+                if id != next { return Err(invalid("declaration order")) }
+                next += 1;
+            }
+        }
+        if target.is_none() && ranges.len() != self.modules.len() {
+            return Err(invalid("incomplete project"))
         }
         Ok(())
     }

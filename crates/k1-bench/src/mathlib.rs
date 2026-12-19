@@ -264,7 +264,11 @@ fn project(rows: &mut Vec<Row>, n: usize) {
     let cache = Cache(dir);
     let mut interface = None;
     let mut proof = None;
-    for (name, misses) in [("math.cold", 10), ("math.warm", 0), ("math.opaque", 1)] {
+    for (name, misses, reference, arena) in [
+        ("math.cold", 10, "math.cold.k1", "math.cold.arena"),
+        ("math.warm", 0, "math.warm.k1", "math.warm.arena"),
+        ("math.opaque", 1, "math.opaque.k1", "math.opaque.arena"),
+    ] {
         if misses == 1 {
             files[0].1 = files[0].1.replacen("Nat = 0;", "Nat = 1;", 1);
         }
@@ -291,6 +295,15 @@ fn project(rows: &mut Vec<Row>, n: usize) {
         if misses == 1 {
             assert!(build.checked.contains("unit0"));
         }
+
+        // Both kernels replay the same pinned snapshot without warming body caches.
+        let start = Instant::now();
+        build.verify_project_k1(10_000_000).unwrap();
+        record(rows, reference, n, n, start);
+        let start = Instant::now();
+        build.verify_project_arena(10_000_000).unwrap();
+        record(rows, arena, n, n, start);
+        assert!(build.modules.values().all(|s| s.decoded_bodies() == 0));
     }
 }
 
@@ -305,5 +318,5 @@ pub fn run(rows: &mut Vec<Row>, n: usize, table: usize) {
 fn small_project() {
     let mut rows = vec![];
     run(&mut rows, 100, 16);
-    assert_eq!(rows.len(), 15);
+    assert_eq!(rows.len(), 21);
 }
