@@ -30,8 +30,8 @@ pub mod store;
 use merkle::{Hash, PrefixSlot};
 use store::Store;
 
-/// A fingerprint of the kernel's source, computed by `build.rs` over
-/// `crates/kernel/src` and compiled in.
+/// A fingerprint of the kernel, verdict gate and Merkle key computation,
+/// computed by `build.rs` and compiled in.
 ///
 /// This is v1's **kernel-semantics fingerprint** (`docs/infrastructure/cache-v1-design.md`
 /// §6). It is deliberately conservative — a comment in the kernel invalidates
@@ -257,8 +257,8 @@ struct PrefixState {
     mark: Option<heather_kernel::term::GlobalMark>,
     /// The open questions: identities computed by [`PrefixState::identify`] for
     /// declarations `admits` has been asked about and `accepted` has not yet
-    /// answered, keyed by the Ψ length they were asked at, then by name and
-    /// opacity.
+    /// answered. Each bucket at n belongs to the first n bindings of
+    /// `mark`; changing that prefix invalidates the bucket.
     open: BTreeMap<usize, Vec<OpenQuestion>>,
     /// Prefixes of other Ψs this gate was asked about lately, most recent
     /// last, each with the mark of the Ψ it describes in full.
@@ -274,6 +274,7 @@ struct PrefixState {
 const KEPT_WORLDS: usize = 8;
 
 struct OpenQuestion {
+    withheld: Option<heather_kernel::rc::Rc<heather_kernel::term::Withheld>>,
     name: String,
     opaque: bool,
     lands_in_psi: bool,
@@ -477,6 +478,12 @@ impl PrefixState {
             None => 0,
         };
         if common < self.prefix.len() {
+            // Discard work against the previous Ψ *before* looking up a
+            // longer saved prefix. A perfect hit for the incoming Ψ does
+            // not make the outgoing Ψ's open questions valid there.
+            self.open.split_off(&(common + 1));
+            self.pending = None;
+            self.statement = None;
             // Another Ψ: resume the kept prefix that shares the most with it,
             // and keep this one for the switch back.
             let best = self
@@ -538,18 +545,12 @@ impl PrefixState {
                 self.has_assumptions = false;
                 self.pending = None;
                 self.statement = None;
-                self.open.split_off(&(c + 1));
                 self.digests.clear();
                 common = c;
             }
         }
         if common < self.prefix.len() {
             self.prefix.truncate(common);
-            self.pending = None;
-            self.statement = None;
-            // A question asked past the common part was asked about another
-            // Ψ's declaration.
-            self.open.split_off(&(common + 1));
             self.digests.clear();
         }
         // Extend lazily: bindings past `common` start as `Uncomputed` and are
@@ -646,8 +647,14 @@ impl PrefixState {
         }
         let at = psi.bindings.len();
         if let Some(q) = self.open.get(&at).and_then(|qs| {
+            // This fast path runs before sync. Equal syntax at the same
+            // depth can refer to different definitions on another fork.
+            if psi.bindings.common_shared_prefix(self.mark.as_ref()?) != at {
+                return None;
+            }
             qs.iter().find(|q| {
-                q.opaque == item.opaque
+                q.withheld == psi.withheld
+                    && q.opaque == item.opaque
                     && q.name == item.name
                     && q.layer == item.layer
                     && q.level == *item.level
@@ -700,6 +707,7 @@ impl PrefixState {
         self.newly_materialized += mat2;
         self.maybe_publish_shared(psi, shared);
         self.open.entry(at).or_default().push(OpenQuestion {
+            withheld: psi.withheld.clone(),
             name: item.name.to_string(),
             opaque: item.opaque,
             lands_in_psi: item.lands_in_psi,

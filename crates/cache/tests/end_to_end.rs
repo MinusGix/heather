@@ -1220,6 +1220,65 @@ fn forks_sharing_a_gate_keep_only_the_prefix_they_share() {
     assert_eq!(c.checked, 0, "every declaration of the first text is vouched for");
 }
 
+/// Interleave two callers of the same gate. Their declarations look identical
+/// but the global read at slot zero has a different meaning in each caller.
+#[test]
+fn open_questions_cannot_transfer_verdicts_between_worlds() {
+    use heather_elab::gate::{GateItem, KernelGate};
+    use heather_kernel::layer::Layer;
+    use heather_kernel::level::Level;
+    use heather_kernel::rc::Rc;
+    use heather_kernel::term::{
+        GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, SubstTail, Term, Type, Withheld,
+    };
+
+    let level = Level::constant(0);
+    let world = |body| GlobalCtx::new(vec![GlobalBinding::Tm {
+        ctx: LocalCtx::nil(),
+        layer: Layer::Code,
+        ty: Rc::new(Type::Nat),
+        level: level.clone(),
+        body: Some(Rc::new(body)),
+    }]).with_consts(1);
+    let first = world(Term::TmNat);
+    let second = world(Term::TmUnit { level: level.clone() });
+    let read = GateItem {
+        name: "read",
+        ctx: &LocalCtx::nil(),
+        ty: &Type::Nat,
+        level: &level,
+        body: &Term::GlobalTm {
+            var: GlobalVar::constant(0),
+            subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] },
+        },
+        opaque: false,
+        layer: Layer::Code,
+        lands_in_psi: true,
+    };
+    let mut boundary = Withheld::new();
+    boundary.insert(0, 1);
+    let withheld = first.withholding(Some(Rc::new(boundary)));
+    for (case, other, resume) in [
+        ("direct", &second, false),
+        ("resumed", &second, true),
+        ("withheld", &withheld, false),
+    ] {
+        let cache = Cache::over(Store::empty("unused".into()));
+        if resume {
+            cache.admits_statement(other, &read.binding());
+        }
+        assert!(!cache.admits(&first, &read));
+        if resume {
+            // Resume a retained prefix while the first question is still open.
+            cache.admits_statement(other, &read.binding());
+        }
+        assert!(!cache.admits(other, &read));
+        cache.accepted(other, &read, &[], &[]);
+        assert!(!cache.admits(&first, &read), "{case}: vouched for an unchecked dependency");
+        assert!(cache.admits(other, &read), "{case}: lost the checked verdict");
+    }
+}
+
 /// The same rule at the gate interface, where a Ψ that diverges from the
 /// last one and is already longer than the hashed prefix can be built
 /// directly: before 2026-10-29 the gate trusted the prefix for any Ψ at

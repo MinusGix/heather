@@ -305,10 +305,11 @@ v1 is rung 1: an entry says "some run of this kernel accepted a declaration
 with this key", and a hit believes it. Two things follow, and both are stated
 here rather than discovered later.
 
-**The kernel-semantics fingerprint.** An entry is meaningful only against the
-kernel that produced it. v1's fingerprint is a SHA-256 over the *source text of
-`crates/kernel/src`*, computed by `crates/cache/build.rs` at build time and
-compiled in. It is deliberately conservative: a comment change in the kernel
+**The kernel-semantics fingerprint.** A verdict depends on both the kernel
+that checked it and the gate that associated it with a key. At build time
+`crates/cache/build.rs` hashes the source text of `crates/kernel/src`,
+`crates/cache/src/lib.rs` and `crates/cache/src/merkle.rs` with SHA-256.
+The fingerprint is deliberately conservative. Even a comment change in the kernel
 invalidates the cache. That is the right direction to err, and it makes
 "a changed kernel invalidates loudly" a property of the build rather than of
 someone remembering to bump a constant — which is the failure mode a

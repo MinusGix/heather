@@ -1,4 +1,4 @@
-//! Compile in a fingerprint of the kernel's source.
+//! Compile in a fingerprint of the kernel and the verdict gate.
 //!
 //! `docs/infrastructure/cache-v1-design.md` §6: a cache entry is meaningful only against the
 //! kernel that produced it, so every entry must be invalidated when that
@@ -26,12 +26,18 @@ mod sha256;
 use sha256::{Sha256, hex};
 
 fn main() {
-    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    let crates = Path::new(&manifest).join("..");
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let crates = manifest.join("..");
     let kernel = source_root(&crates, "kernel");
+    // The gate chooses which kernel verdict to record and reuse. A repaired
+    // gate must never trust a verdict saved under a different world's key.
+    let gate = manifest.join("src/lib.rs");
+    let merkle = manifest.join("src/merkle.rs");
+    println!("cargo:rerun-if-changed={}", gate.display());
+    println!("cargo:rerun-if-changed={}", merkle.display());
     println!(
         "cargo:rustc-env=HEATHER_KERNEL_SEMANTICS={}",
-        hex(&fingerprint(&[("kernel", &kernel)], &[]))
+        hex(&fingerprint(&[("kernel", &kernel)], &[("gate", &gate), ("merkle", &merkle)]))
     );
 
     // Persistent module images depend on frontend decisions as well as the
