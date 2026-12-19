@@ -1,19 +1,29 @@
 {
-  "commit": "552a514fcfca4046f0e4cf37f1884d4de6710da2",
-  "phase": "audit",
+  "commit": "a7aa46b70a82442dde9446338bcd784b53597e8f",
+  "phase": "fetch",
   "master": true,
-  "state": "red",
-  "suite": "== suite: 5061 passed, 2 failed, 6 ignored ==",
-  "failed": 2,
-  "failed_targets": [
-    "crates/cli/tests/native_owned.rs"
-  ],
-  "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
+  "state": "running",
+  "suite": null,
+  "failed": null,
+  "failed_targets": [],
+  "reason": null,
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
     "date": "2026-12-08T08:53:25Z",
     "suite": "== suite: 4400 passed, 0 failed, 5 ignored =="
   },
-  "last_failure": null,
-  "date": "2026-12-18T13:44:21Z"
+  "last_failure": {
+    "commit": "552a514fcfca4046f0e4cf37f1884d4de6710da2",
+    "phase": "audit",
+    "master": true,
+    "state": "red",
+    "suite": "== suite: 5061 passed, 2 failed, 6 ignored ==",
+    "failed": 2,
+    "failed_targets": [
+      "crates/cli/tests/native_owned.rs"
+    ],
+    "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
+    "date": "2026-12-18T13:44:21Z"
+  },
+  "date": "2026-12-19T11:47:40Z"
 }
