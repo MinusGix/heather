@@ -5,9 +5,9 @@ Paths are data. Lean equality compares parallel paths (the Id fibres are discret
 Composition is written in traversal order. -/
 namespace K1.Gpd
 
-structure Groupoid where
-  Obj : Type
-  Id : Obj → Obj → Type
+structure Groupoid.{u} where
+  Obj : Type u
+  Id : Obj → Obj → Type u
   refl (x : Obj) : Id x x
   symm {x y : Obj} : Id x y → Id y x
   trans {x y z : Obj} : Id x y → Id y z → Id x z
@@ -142,7 +142,7 @@ end BZ2
 
 variable {H L : Groupoid}
 
-structure Functor (G H : Groupoid) where
+structure Functor (G : Groupoid) (H : Groupoid) where
   obj : G.Obj → H.Obj
   map {x y} : G.Id x y → H.Id (obj x) (obj y)
   map_id (x) : map (G.refl x) = H.refl (obj x)
@@ -157,15 +157,15 @@ def Functor.id (G : Groupoid) : G ⥤ G where
   map_id _ := rfl
   map_comp _ _ := rfl
 
-def Functor.comp (F : G ⥤ H) (D : H ⥤ L) : G ⥤ L where
+def Functor.comp {G : Groupoid} {H : Groupoid} {L : Groupoid} (F : G ⥤ H) (D : H ⥤ L) : G ⥤ L where
   obj x := D.obj (F.obj x)
   map p := D.map (F.map p)
   map_id x := by rw [F.map_id, D.map_id]
   map_comp p q := by rw [F.map_comp, D.map_comp]
 
 /-- Strict transport laws compare whole functors, including their arrow maps. -/
-structure GpdFam (G : Groupoid) where
-  fibre : G.Obj → Groupoid
+structure GpdFam.{u,v} (G : Groupoid.{u}) where
+  fibre : G.Obj → Groupoid.{v}
   transport {x y} : G.Id x y → (fibre x ⥤ fibre y)
   map_id (x) : transport (G.refl x) = Functor.id (fibre x)
   map_comp {x y z} (p : G.Id x y) (q : G.Id y z) :
@@ -173,7 +173,7 @@ structure GpdFam (G : Groupoid) where
 
 namespace GpdFam
 
-def reindex (A : GpdFam H) (F : G ⥤ H) : GpdFam G where
+def reindex {G : Groupoid} {H : Groupoid} (A : GpdFam H) (F : G ⥤ H) : GpdFam G where
   fibre x := A.fibre (F.obj x)
   transport p := A.transport (F.map p)
   map_id x := by rw [F.map_id, A.map_id]
@@ -656,7 +656,7 @@ private theorem undo {x y z : G.Obj} (p : G.Id x y) (q : G.Id y z) :
   generalize G.symm (G.trans p q) = r at *
   calc
     _ = G.trans (G.trans r (G.trans p q)) (G.trans (G.symm q) (G.symm p)) := by
-      simp only [G.assoc, ← G.assoc q, G.cancel, G.left, G.right]
+      rw [G.assoc, G.assoc p, ← G.assoc q, G.cancel, G.left, G.cancel, G.right]
     _ = _ := by rw [e, G.left]
 
 private theorem mapInv (F : G ⥤ H) (p : G.Id x y) :
@@ -694,7 +694,7 @@ private theorem conjMul {D E T : Groupoid} {a b : D.Obj} {c d : E.Obj} {l m : T.
   cases e
   cases h
   cases k
-  simp only [conj, Functor.comp, undo, K.map_comp, mapInv, T.assoc]
+  simp only [conj, Functor.comp, undo, Functor.map_comp, mapInv, Groupoid.assoc]
 
 variable (A)
 def pathsAt (a : A.Section) : Family A.ext where
@@ -873,7 +873,7 @@ private theorem cartNat (p : G.Id x y) {u v : (A.fibre x).Obj} (i : (A.fibre x).
   apply HEq.trans _ (A.vertRight (A.cart p u).2 _).symm
   exact heq_of_eq (((A.fibre y).right _).trans ((A.fibre y).left _).symm)
 
-private theorem sigEq {D : Type} {T : D → Type} {a b : D} {i : T a} {j : T b}
+private theorem sigEq {D : Type _} {T : D → Type _} {a b : D} {i : T a} {j : T b}
     (h : Sigma.mk a i = Sigma.mk b j) : HEq i j := by cases h; rfl
 
 private theorem cartId (u : (A.fibre x).Obj) :
@@ -1436,7 +1436,7 @@ private theorem evUnique {u v : A.ext.Obj} (f : A.ext.Id u v)
   have j := congrArg (fun k => A.ext.trans k (A.ext.symm (A.ret f.1 v.2))) l
   change A.ext.trans (A.ext.trans _ _) _ =
     A.ext.trans (A.ext.trans (A.vert i) (A.ret f.1 v.2)) _ at j
-  simp only [A.ext.assoc, A.ext.cancel, A.ext.right] at j
+  simp only [Groupoid.assoc, Groupoid.cancel, Groupoid.right] at j
   unfold ev
   rw [A.vertInj j]
 
@@ -1459,7 +1459,7 @@ private def evalFunctor : A.ext ⥤ T.ext where
           A.ext.assoc (A.ret _ _), A.factorRet, ← A.ext.assoc, A.factorRet]))
     unfold ev
     rw [A.vMul, T.ext.assoc, ← T.ext.assoc (A.V _ _ ((A.rev _).map _)), A.vr]
-    simp only [T.ext.assoc]
+    simp only [Groupoid.assoc]
 
 private def evPath {u v : A.ext.Obj} (f : A.ext.Id u v) :
     T.PathOver f (A.pt T s u).2 (A.pt T s v).2 :=
@@ -1558,7 +1558,7 @@ theorem lam_subst (F : H ⥤ G) :
     exact natH b rfl (heq_of_eq (mapInv (A.lift F) ((A.reindex F).cart (H.symm p) u)).symm)
   exact aux _ (mapInv F p).symm
 
-private theorem pairH {X : Type} {D E : X → Type} {f : Sigma D} {g : Sigma E}
+private theorem pairH {X : Type _} {D E : X → Type _} {f : Sigma D} {g : Sigma E}
     (e : D = E) (h : f.1 = g.1) (d : HEq f.2 g.2) : HEq f g := by
   cases e
   exact heq_of_eq (Sigma.ext h d)
@@ -1596,3 +1596,146 @@ theorem projections_subst (r : (A.SigmaTy T).Section) (F : H ⥤ G)
     ((A.fst T r).reindex F) ((A.snd T r).reindex F)).symm⟩
 
 end K1.Gpd.GpdFam
+
+namespace K1.Gpd.Univ
+
+/-! The core of small groupoids. Strict inverses make transport strictly
+functorial. Both the forward and inverse functors are data. -/
+structure Iso (A B : Groupoid.{0}) : Type 1 where
+  hom : A ⥤ B
+  inv : B ⥤ A
+  left : hom.comp inv = Functor.id A
+  right : inv.comp hom = Functor.id B
+
+namespace Iso
+variable {A B C : Groupoid.{0}}
+
+def id (A : Groupoid.{0}) : Iso A A :=
+  ⟨Functor.id A, Functor.id A, rfl, rfl⟩
+
+def symm (f : Iso A B) : Iso B A := ⟨f.inv, f.hom, f.right, f.left⟩
+
+private theorem cancel (f : Iso A B) (g : Iso B C) :
+    (f.hom.comp g.hom).comp (g.inv.comp f.inv) = Functor.id A := by
+  change (f.hom.comp (g.hom.comp g.inv)).comp f.inv = _
+  rw [g.left]
+  exact f.left
+
+def comp (f : Iso A B) (g : Iso B C) : Iso A C :=
+  ⟨f.hom.comp g.hom, g.inv.comp f.inv, cancel f g, cancel g.symm f.symm⟩
+
+private theorem ext {f g : Iso A B} (e : f.hom = g.hom) : f = g := by
+  have h : f.inv = g.inv := calc
+    _ = f.inv.comp (Functor.id A) := rfl
+    _ = f.inv.comp (g.hom.comp g.inv) := by rw [g.left]
+    _ = (f.inv.comp f.hom).comp g.inv := by rw [e]; rfl
+    _ = _ := by rw [f.right]; rfl
+  cases f
+  cases g
+  cases e
+  cases h
+  rfl
+
+end Iso
+
+def U : Groupoid.{1} where
+  Obj := Groupoid.{0}
+  Id := Iso
+  refl := Iso.id
+  symm := Iso.symm
+  trans := Iso.comp
+  left _ := rfl
+  right _ := rfl
+  assoc _ _ _ := rfl
+  cancel f := Iso.ext f.left
+  cancel' f := Iso.ext f.right
+
+def El : GpdFam.{1,0} U where
+  fibre A := A
+  transport f := f.hom
+  map_id _ := rfl
+  map_comp _ _ := rfl
+
+universe u
+variable {G : Groupoid.{u}}
+
+/-- Transport along the reverse path supplies the inverse without choice. -/
+def classify (A : GpdFam.{u,0} G) : G ⥤ U where
+  obj := A.fibre
+  map p := ⟨A.transport p, A.transport (G.symm p),
+    by rw [← A.map_comp, G.cancel, A.map_id],
+    by rw [← A.map_comp, G.cancel', A.map_id]⟩
+  map_id x := Iso.ext (A.map_id x)
+  map_comp p q := Iso.ext (A.map_comp p q)
+
+abbrev decode (c : G ⥤ U) := El.reindex c
+
+theorem decode_classify (A : GpdFam.{u,0} G) : decode (classify A) = A := rfl
+
+private theorem code_ext {o : G.Obj → U.Obj}
+    {f g : ∀ {x y}, G.Id x y → U.Id (o x) (o y)}
+    {i j k l} (h : ∀ {x y} (p : G.Id x y), (f p).hom = (g p).hom) :
+    (Functor.mk o f i j : G ⥤ U) = Functor.mk o g k l := by
+  have e : @f = @g := by
+    funext x y p
+    exact Iso.ext (h p)
+  cases e
+  rfl
+
+theorem classify_subst (A : GpdFam.{u,0} G) {H : Groupoid} (F : H ⥤ G) :
+    classify (A.reindex F) = F.comp (classify A) :=
+  code_ext fun _ => rfl
+
+theorem classify_decode (c : G ⥤ U) : classify (decode c) = c :=
+  code_ext fun _ => rfl
+
+variable (c : G ⥤ U) (d : (decode c).ext ⥤ U) (a : (decode c).Section)
+
+def codeSigma := classify ((decode c).SigmaTy (decode d))
+def codePi := classify ((decode c).PiTy (decode d))
+def codeId := classify ((decode c).Id a)
+
+theorem decode_Sigma : decode (codeSigma c d) = (decode c).SigmaTy (decode d) := rfl
+theorem decode_Pi : decode (codePi c d) = (decode c).PiTy (decode d) := rfl
+theorem decode_Id : decode (codeId c a) = (decode c).Id a := rfl
+
+def codeEmpty : U.Obj := discrete Empty
+def codeTriv : U.Obj := discrete Unit
+def codeNat : U.Obj := discrete Nat
+def codeBZ2 : U.Obj := BZ2.B
+
+theorem decode_Empty : El.fibre codeEmpty = discrete Empty := rfl
+theorem decode_Triv : El.fibre codeTriv = discrete Unit := rfl
+theorem decode_Nat : El.fibre codeNat = discrete Nat := rfl
+theorem decode_BZ2 : El.fibre codeBZ2 = BZ2.B := rfl
+
+open BZ2
+
+/-- The swap acts on the discrete two-path groupoid, not on BZ₂ itself. -/
+theorem swap_ne_id : (classify P).map loop ≠ U.refl ((classify P).obj b) :=
+  fun e => loop_ne_refl (congrArg (fun f : Iso (P.fibre b) (P.fibre b) => f.hom.obj refl) e)
+
+/-- The constant code at BZ₂ decodes definitionally to constantB. -/
+def bz : B ⥤ U where
+  obj _ := codeBZ2
+  map _ := U.refl codeBZ2
+  map_id _ := rfl
+  map_comp _ _ := rfl
+
+abbrev decodedLoops := ((decode bz).Id diagonal).reindex ((decode bz).diag diagonal)
+
+def recoverLoop := (decode bz).depJ diagonal
+  (((decode bz).Id diagonal).reindex ((decode bz).Id diagonal).proj)
+  ((decode bz).refl diagonal)
+
+theorem depJ_loop : recoverLoop.val loopPoint = loop := rfl
+
+theorem no_K : ¬ (∀ p : (decodedLoops.fibre b).Obj,
+    Nonempty ((decodedLoops.fibre b).Id p refl)) :=
+  fun h => (h (recoverLoop.val loopPoint)).elim fun e => loop_ne_refl e.down
+
+theorem no_UIP : ¬ (∀ p q : (decodedLoops.fibre b).Obj,
+    Nonempty ((decodedLoops.fibre b).Id p q)) :=
+  fun h => no_K fun p => h p _
+
+end K1.Gpd.Univ
