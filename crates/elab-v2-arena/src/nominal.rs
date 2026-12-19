@@ -467,8 +467,8 @@ impl Elab<'_, '_> {
             .collect::<Result<_>>()
     }
 
-    // Only the field's own constructors compete with bare binders. The
-    // fast path already knows the carrier. IHs bypass this test entirely.
+    // Only the field's own constructors compete with bare binders once
+    // the carrier is known. IHs bypass this test entirely.
     fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
         let builtin = matches!(name, "Zero" | "Succ");
         if self.a.get(ty) == Nat { return Ok(builtin) }
@@ -480,10 +480,16 @@ impl Elab<'_, '_> {
             self.a.tick(d)?;
             ty = f;
         }
-        let Global(id) = self.a.get(ty) else { return Ok(false) };
-        let Some(family) = self.module.families.get(&id) else { return Ok(false) };
-        Ok(ctor.is_some_and(|ctor|
-            ctor >= family.first_ctor && ctor - family.first_ctor < family.ctors.len() as u32))
+        let owns_ctor = |family: &Family| ctor.is_some_and(|ctor|
+            ctor >= family.first_ctor && ctor - family.first_ctor < family.ctors.len() as u32);
+        match self.a.get(ty) {
+            Global(id) => Ok(self.module.families.get(&id).is_some_and(owns_ctor)),
+            // Checking the body could solve this meta after the matrix
+            // has already counted the binder as covering every constructor.
+            Meta(_) if builtin || self.module.families.values().any(owns_ctor) =>
+                Err("ambiguous constructor pattern: specify the field type or rename the binder"),
+            _ => Ok(false),
+        }
     }
 
     pub(super) fn cases(
