@@ -202,8 +202,13 @@ impl MetaStore {
         if changed { l.subst_metered(&self.subst.borrow().table,fuel) } else { Ok(l.clone()) }
     }
     fn walk(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
-        if matches!(**e, Var(_) | Nat | NatLit(_) | Zero) { return Ok(e.clone()) }
-        if let Some(t) = self.cache.borrow().get(&std::ptr::from_ref(&**e)) { return Ok(t.result.clone()) }
+        Ok(self.walk_flag(e,fuel)?.0)
+    }
+    fn walk_flag(&self, e: &E, fuel: &mut Fuel) -> k::Result<(E,bool)> {
+        if matches!(**e, Var(_) | Nat | NatLit(_) | Zero) { return Ok((e.clone(),true)) }
+        if let Some(t) = self.cache.borrow().get(&std::ptr::from_ref(&**e)) {
+            return Ok((t.result.clone(),t.ordinary_app))
+        }
         fuel.enter()?;
         let result = self.walk_inner(e,fuel);
         fuel.leave();
@@ -214,29 +219,26 @@ impl MetaStore {
             _input: e.clone(), result: result.clone(), ordinary_app,
         });
     }
-    fn solved_head(&self, mut e: &E, fuel: &mut Fuel) -> k::Result<bool> {
-        while let App(f,_) = &**e {
-            fuel.tick()?;
-            e = f;
-        }
-        Ok(matches!(**e, Const(id,_) if self.meta(id).is_some_and(|i| self.terms[i].slot.solution.is_some())))
+    fn ordinary_cached(&self, e: &E) -> bool {
+        self.cache.borrow().get(&std::ptr::from_ref(&**e)).is_some_and(|v| v.ordinary_app)
     }
-    fn walk_inner(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
+    fn walk_inner(&self, e: &E, fuel: &mut Fuel) -> k::Result<(E,bool)> {
         fuel.tick()?;
-        // A solved hole can consume extra arguments with its leading lambdas.
-        // Only ordinary applications (or prefixes past all consumable lambdas
-        // and solved heads) can be reused as opaque prefixes.
+        // `ordinary_app == true` means appending another argument to `e`
+        // yields `App(walk(e), walk(arg))` (no solved-meta lambda can consume it).
         let mut head = e;
         let mut spine = vec![];
         while let App(f,x) = &**head {
-            if self.cache.borrow().get(&std::ptr::from_ref(&**head)).is_some_and(|v| v.ordinary_app) {
+            if self.ordinary_cached(head) {
                 break
             }
             fuel.tick()?;
             spine.push((head,f,x));
             head = f;
         }
-        let result = if let Const(id, _) = **head && let Some(i) = self.meta(id)
+        let mut ordinary = true;
+        let result = if !self.ordinary_cached(head)
+            && let Const(id, _) = **head && let Some(i) = self.meta(id)
             && let Some(sol) = &self.terms[i].slot.solution {
             let spine: Vec<_> = spine.into_iter().rev().collect();
             let mut body = sol;
@@ -255,7 +257,13 @@ impl MetaStore {
                 && let Some(i2) = self.meta(id2)
                 && let Some(sol2) = &self.terms[i2].slot.solution
             {
+                if self.ordinary_cached(&r) { break }
                 fuel.tick()?;
+                // Bare alias chains reuse walk_flag on the next meta when no args
+                // are consumed, so intermediate alias nodes are memoized too.
+                if self.terms[i2].domains.is_empty() && !matches!(&**sol2, Lam(_, _)) {
+                    break
+                }
                 let mut b2 = sol2;
                 let d2 = self.terms[i2].domains.len();
                 if used + d2 > spine.len() { return Err(k::Error::Mismatch) }
@@ -269,12 +277,21 @@ impl MetaStore {
                 r = fuel.replace(b2, &args2, 0, 0)?;
                 body_is_lam = matches!(&**b2, Lam(_, _));
             }
-            if !body_is_lam && !self.solved_head(&r, fuel)? {
-                let mut result = self.walk(&r, fuel)?;
+            let (r_val, r_ord) = if !body_is_lam {
+                self.walk_flag(&r, fuel)?
+            } else {
+                (r.clone(), false)
+            };
+            if !body_is_lam && r_ord {
+                let mut result = r_val;
                 if used > 0 {
                     self.remember(spine[used-1].0, &result, true);
                 } else if spine.is_empty() {
-                    self.remember(e, &result, false);
+                    let head_ord = self.terms[i].domains.is_empty();
+                    self.remember(e, &result, head_ord);
+                    return Ok((result, head_ord))
+                } else {
+                    self.remember(head, &result, true);
                 }
                 for (app, _, x) in &spine[used..] {
                     fuel.tick()?;
@@ -282,10 +299,15 @@ impl MetaStore {
                     result = result.app(v);
                     self.remember(app, &result, true);
                 }
-                return Ok(result)
+                return Ok((result, true))
             }
-            let rest = spine.into_iter().skip(used).map(|(_,_,x)| x.clone());
-            self.walk(&r.apps(rest), fuel)?
+            ordinary = false;
+            if used == spine.len() {
+                if body_is_lam { self.walk(&r, fuel)? } else { r_val }
+            } else {
+                let rest = spine.into_iter().skip(used).map(|(_,_,x)| x.clone());
+                self.walk(&r.apps(rest), fuel)?
+            }
         } else if !spine.is_empty() {
             let mut result = self.walk(head,fuel)?;
             for (app,f,x) in spine.into_iter().rev() {
@@ -296,7 +318,7 @@ impl MetaStore {
                 } else { result.app(v) };
                 self.remember(app,&result,true);
             }
-            return Ok(result)
+            return Ok((result,true))
         } else {
             let mut changed = false;
             let node = head.map(&mut (&mut *fuel,&mut changed), |(f,c),x,_| {
@@ -310,8 +332,8 @@ impl MetaStore {
             })?;
             if changed { node.expr() } else { head.clone() }
         };
-        self.remember(e,&result,false);
-        Ok(result)
+        self.remember(e,&result,ordinary);
+        Ok((result,ordinary))
     }
 }
 #[derive(Default)]
@@ -999,18 +1021,27 @@ mod tests {
 
     #[test]
     fn zonk_reuses_solved_neutral_and_alias_prefixes() -> Result<()> {
-        for aliased in [false,true] {
+        // Direct neutral, one-hop alias, and applied solved head (?m1 := App(?m2, x), ?m2 := f).
+        for mode in 0..3 {
             let module = Module::default();
             let ast = s::Ast::default();
             let mut el = Elab::new(&module,&ast);
             let u = el.fresh_level(AT)?;
             el.unify_level(&u,&L::zero(),AT)?;
             let m = el.fresh(AT,Nat.expr())?;
-            let head = if aliased {
-                let m2 = el.fresh(AT,Nat.expr())?;
-                el.metas.terms[1].slot.solution = Some(var(0));
-                m2
-            } else { var(0) };
+            let head = match mode {
+                0 => var(0),
+                1 => {
+                    let m2 = el.fresh(AT,Nat.expr())?;
+                    el.metas.terms[1].slot.solution = Some(var(0));
+                    m2
+                }
+                _ => {
+                    let m2 = el.fresh(AT,Nat.expr())?;
+                    el.metas.terms[1].slot.solution = Some(var(0));
+                    m2.app(NatLit(7).expr())
+                }
+            };
             el.metas.terms[0].slot.solution = Some(head);
             el.metas.cache.borrow_mut().clear();
             *el.work.get_mut() = Fuel::new(100_000);
@@ -1025,6 +1056,37 @@ mod tests {
                 let z = el.zonk(p)?;
                 assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
             }
+        }
+        // Bare alias chain memoization (?m0 := ?m1 := ... := ?mN := var(0)).
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let n = 40;
+        let metas: Vec<_> = (0..n).map(|_| el.fresh(AT,Nat.expr())).collect::<Result<_>>()?;
+        for i in 0..n-1 {
+            el.metas.terms[i].slot.solution = Some(metas[i+1].clone());
+        }
+        el.metas.terms[n-1].slot.solution = Some(var(0));
+        *el.work.get_mut() = Fuel::new(1_000);
+        for m in &metas {
+            assert_eq!(el.metas.walk(m,&mut el.work.borrow_mut())?,var(0));
+        }
+        // Repeated identity-meta applications to increasingly long neutral prefixes.
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let idm = el.fresh(AT,nat_fn())?;
+        el.unify(&idm,&Lam(Nat.expr(),var(0)).expr(),AT)?;
+        let mut prefix = var(0);
+        let mut apps = vec![];
+        for _ in 0..500 {
+            prefix = prefix.app(NatLit(1).expr());
+            apps.push(idm.app(prefix.clone()));
+        }
+        *el.work.get_mut() = Fuel::new(20_000);
+        for a in apps.iter().rev() {
+            let z = el.zonk(a)?;
+            assert!(matches!(&*z,App(_,x) if **x==NatLit(1)));
         }
         Ok(())
     }
@@ -1045,19 +1107,28 @@ mod tests {
         let p3 = p2.app(c.clone());
         // Partial application stays non-ordinary so p2 can still feed the second lambda.
         assert_eq!(el.zonk(&p1)?,Lam(Nat.expr(),a.clone()).expr());
+        assert!(!el.metas.ordinary_cached(&p1));
         assert_eq!(el.zonk(&p2)?,a.clone());
+        assert!(el.metas.ordinary_cached(&p2));
         assert_eq!(el.zonk(&p3)?,a.app(c.clone()));
-        // Nested solved lambda inside a lambda body must also keep consuming arguments.
+        assert!(el.metas.ordinary_cached(&p3));
+        // Deferred nested solved meta: assign m2 := λx. m3 BEFORE solving m3 := λy. y.
         let m2 = el.fresh(AT,Pi(Nat.expr(),nat_fn()).expr())?;
         let m3 = el.fresh(AT,nat_fn())?;
-        el.unify(&m3,&Lam(Nat.expr(),var(0)).expr(),AT)?;
-        el.unify(&m2,&Lam(Nat.expr(),m3.clone()).expr(),AT)?;
+        let m2_i = el.metas.meta(match *m2 { Const(id,_) => id, _ => unreachable!() }).unwrap();
+        let m3_i = el.metas.meta(match *m3 { Const(id,_) => id, _ => unreachable!() }).unwrap();
+        el.metas.terms[m2_i].slot.solution = Some(Lam(Nat.expr(),m3.clone()).expr());
+        el.metas.terms[m3_i].slot.solution = Some(Lam(Nat.expr(),var(0)).expr());
+        el.metas.cache.borrow_mut().clear();
         let q1 = m2.app(a.clone());
         let q2 = q1.app(b.clone());
         let q3 = q2.app(c.clone());
         assert_eq!(el.zonk(&q1)?,Lam(Nat.expr(),var(0)).expr());
+        assert!(!el.metas.ordinary_cached(&q1));
         assert_eq!(el.zonk(&q2)?,b);
+        assert!(el.metas.ordinary_cached(&q2));
         assert_eq!(el.zonk(&q3)?,NatLit(2).expr().app(c));
+        assert!(el.metas.ordinary_cached(&q3));
         Ok(())
     }
 
