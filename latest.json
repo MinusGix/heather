@@ -1,11 +1,14 @@
 {
   "commit": "a7aa46b70a82442dde9446338bcd784b53597e8f",
-  "phase": "suite",
+  "phase": "bisect",
   "master": true,
-  "state": "running",
-  "suite": null,
-  "failed": null,
-  "failed_targets": [],
+  "state": "red",
+  "suite": "== suite: 5105 passed, 2 failed, 6 ignored ==",
+  "failed": 2,
+  "failed_targets": [
+    "crates/cli/tests/check.rs",
+    "crates/elab/tests/telescope_roles_compile.rs"
+  ],
   "reason": null,
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
@@ -25,5 +28,5 @@
     "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
     "date": "2026-12-18T13:44:21Z"
   },
-  "date": "2026-12-19T12:08:02Z"
+  "date": "2026-12-19T12:19:59Z"
 }
