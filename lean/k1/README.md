@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All nine modules
-use only Lean and Std. The audit lists all 123 explicitly named public theorems.
+use only Lean and Std. The audit lists all 137 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 123 public theorems are checked without admitted proofs or project axioms.
+All 137 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -44,6 +44,9 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 | K1.Gpd | `J_refl`, `seq_irrel` |
 | K1.Gpd.BZ2 | `J_loop`, `two_paths`, `loop_ne_refl`, `no_K`, `no_UIP`, `no_strict_transport` |
+| K1.Gpd.GpdFam | `reindex_id`, `reindex_comp`, `J_refl` |
+| K1.Gpd.GpdFam.Hom | `left`, `right`, `assoc`, `map_id`, `map_comp`, `reindex_id`, `reindex_comp` |
+| K1.Gpd.BZ2 | `swap`, `gpd_J_loop`, `gpd_no_K`, `gpd_no_UIP` |
 
 ## Groupoid fragment
 
@@ -83,11 +86,75 @@ theorem no_strict_transport :
         B.trans (f y e) q = f z e'
 ```
 
-This establishes a semantic counterexample in the fragment. Independence
-for K1 still needs groupoid-valued families, substitution and J over
-varying contexts, universes containing a witness, the remaining formers
-and globals, and soundness of typing and conversion. One must also connect
-a syntactic UIP statement to the counterexample. See the
+### Groupoid-valued families
+
+A `GpdFam G` assigns a small groupoid to each object. Transport along a base
+arrow is a functor. The laws `map_id` and `map_comp` compare entire functors.
+Composition is in traversal order. Strict natural transformations (`Hom`)
+form the arrows between families. Precomposition acts contravariantly on
+both families and arrows, with all the following laws holding by reduction.
+
+```lean
+variable {G H L : Groupoid} {a : G.Obj}
+namespace GpdFam
+theorem reindex_id (A : GpdFam G) : A.reindex (Functor.id G) = A
+theorem reindex_comp (A : GpdFam L) (F : G ⥤ H) (D : H ⥤ L) :
+    A.reindex (F.comp D) = (A.reindex D).reindex F
+
+namespace Hom
+variable {A B C E : GpdFam G}
+theorem left (f : Hom A B) : (id A).comp f = f
+theorem right (f : Hom A B) : f.comp (id B) = f
+theorem assoc (f : Hom A B) (g : Hom B C) (h : Hom C E) :
+    (f.comp g).comp h = f.comp (g.comp h)
+theorem map_id (A : GpdFam G) (F : H ⥤ G) :
+    (id A).reindex F = id (A.reindex F)
+theorem map_comp (f : Hom A B) (g : Hom B C) (F : H ⥤ G) :
+    (f.comp g).reindex F = (f.reindex F).comp (g.reindex F)
+theorem reindex_id (f : Hom A B) : f.reindex (Functor.id G) = f
+theorem reindex_comp (f : Hom A B) (F : H ⥤ G) (D : L ⥤ H) :
+    f.reindex (D.comp F) = (f.reindex F).reindex D
+end Hom
+end GpdFam
+```
+
+A pathover from u to v along p is an arrow from the transport of u to v
+in the target fibre. `overComp` first aligns the source using `map_comp`,
+then transports the first arrow and composes with the second. A section
+chooses pathovers respecting `overId` and `overComp`. `Section.reindex`
+pulls back this data. The groupoid `GpdFam.pi` has these sections as objects
+and pointwise arrows satisfying the naturality squares as morphisms.
+For example, `BZ2.diagonal` over the constant B family sends loop to loop.
+
+`GpdFam.J` allows any such family over the based path context. It transports
+c along the radial arrow and derives coherent pathovers from strict
+naturality. The `Family.toGpd` lift uses discrete groupoids with
+arrows `PLift (x = y)`. In particular `BZ2.P` is `(paths b).toGpd`.
+Here the negative statements rule out even mere existence of fibre arrows.
+
+```lean
+namespace GpdFam
+theorem J_refl (M : GpdFam (based (G := G) a)) (c : (M.fibre (base a)).Obj) :
+    (J M c).val (base a) = c
+end GpdFam
+
+namespace BZ2
+theorem swap :
+    (P.transport loop).obj refl = loop ∧ (P.transport loop).obj loop = refl
+theorem gpd_J_loop :
+    (GpdFam.J (a := b) (P.reindex (projection (paths b))) refl).val ⟨b, loop⟩ = loop
+theorem gpd_no_K : ¬ (∀ p : (P.fibre b).Obj, Nonempty ((P.fibre b).Id p refl))
+theorem gpd_no_UIP :
+    ¬ (∀ p q : (P.fibre b).Obj, Nonempty ((P.fibre b).Id p q))
+end BZ2
+```
+
+This counterexample is semantic. Full K1 independence still needs context
+extension for general groupoid fibres, identity types and J stable under
+substitution in varying contexts, and context-dependent Pi and Sigma rules.
+It also needs universes containing the witness, the other type formers,
+globals, soundness of typing and conversion, and an interpretation of the
+syntactic K or UIP statement yielding the refuted fibre arrows. See the
 [groupoid argument](../../docs/kernel/no-uip-model.md).
 
 ## Reading the judgments
