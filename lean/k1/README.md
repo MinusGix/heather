@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All twelve modules
-use only Lean and Std. The audit lists all 244 explicitly named public theorems.
+use only Lean and Std. The audit lists all 260 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 244 public theorems are checked without admitted proofs or project axioms.
+All 260 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,13 +26,14 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 134 | 70 | 13 |
+| `propext`, `Quot.sound` | 150 | 86 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 128 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All eleven new theorems use exactly `propext` and
-`Quot.sound`. The 25 additions between the 208- and 233-theorem audits use
-exactly `propext` and `Quot.sound`. Of the preceding 33 results in `K1.GpdBase` and `K1.GpdInterp`,
+The 144 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 16 additions since the 244-theorem audit use exactly
+`propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
+The 36 additions between the 208- and 244-theorem audits use the same pair.
+Of the preceding 33 results in `K1.GpdBase` and `K1.GpdInterp`,
 7 use no axioms, 3 use only `Quot.sound`, 3 use only `propext` and 20 use both.
 
 In the original `K1.Gpd` module, the five comprehension
@@ -85,6 +86,9 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp | `nat_step_type`, `nat_sound`, `nat_zero`, `nat_succ`, `nat_lit_succ`, `empty_sound` |
 | K1.Gpd.Interp.Core.Dependent | `endpoint_sound`, `change_sound`, `move_coherent` |
 | K1.Gpd.Interp.Core.Full | `hasType`, `convert`, `ofDenotes` |
+| K1.Gpd.Interp.Core.Dependent | `Change.subst`, `move_reindex` |
+| K1.Gpd.Interp.Core.Full | `small_level`, `emptyRec`, `natRec`, `pathRec`, `weaken`, `subst`, `subst_hasType`, `fresh_app`, `beta`, `recover_var` |
+| K1.Gpd.Interp.Test | `no_k_full`, `no_uip_full`, `no_k_function`, `no_uip_function` |
 | K1.Gpd.Interp.Test | `specialize_k`, `specialize_uip`, `exclude_k`, `exclude_uip` |
 
 ## Groupoid fragment
@@ -812,8 +816,9 @@ accepts any two interpreted sections of the same family. Refl and the
 J, Nat and Empty eliminators return terms in the same graph, so motives,
 branches and scrutinees can contain eliminators. The result types are the
 specialized motives. The rules require raw K1 conversion paths for branch
-and result types and a typing premise for the J binder. `Core.sound`
-discharges these premises for the syntax above. `Full.ofDenotes` embeds
+and result types and a typing premise for the J binder. The derived rules
+`Full.emptyRec`, `Full.natRec` and `Full.pathRec` discharge all of these
+premises for recursive `Full` inputs. `Core.sound` uses these rules directly. `Full.ofDenotes` embeds
 the old graph and `Full.hasType` forgets the semantic indices.
 
 `Endpoint` generates comparisons by reflexivity, literal zero and successor,
@@ -825,13 +830,41 @@ paths together with section or family equalities. `Full.convert` transports
 the section with heterogeneous equality to the original. A checked example
 changes both endpoints of Id from literal zero to Zero.
 
-### Closed schemas and the eleven new statements
+### Substitution and reconstruction
+
+`Full.weaken` and `Full.subst` preserve the whole graph. For a term,
+`Meaning.pull F (.tm A a)` gives `.tm (A.reindex F) (a.reindex F)`.
+As in `denotes_subst`, `Realizes` asks for `Denotes` at each source slot.
+This matters for the embedded witnesses of `Dependent.Change`.
+`Change.subst` reindexes comparisons. `move_reindex` also permits an
+independently derived comparison between the reindexed families.
+
+For raw typing, `Full.subst_hasType` permits **Full** images at every slot.
+The proof checks images under arbitrary extra context prefixes and composes
+replacements. It can therefore instantiate a motive after substituting the
+ambient context. It rebuilds the typed β steps for Empty, Nat and J.
+`Full.small_level` fixes the level of the Empty motive. No general
+substitution lemma for `Conv` is assumed. `Full.beta` uses this argument
+with an arbitrary interpreted body and argument.
+
+`Full.recover_var` starts with a raw variable judgment in an interpreted
+context. It reconstructs the original semantic slot and isolates the final
+type comparison as `TypeMatch`. It does not transport along an arbitrary
+raw comparison.
+
+### Closed schemas and theorem statements
 
 `kSchema` quantifies over A : Sort 0, x : A and p : Id A x x and asserts
 Id (Id A x x) p (Refl A x). `uipSchema` quantifies over A, x, y and parallel
 paths p and q from x to y and asserts their identity. Specialization uses
 K1 typing directly. UIP takes x as the second endpoint before introducing
-p and q. Coverage may return a different term, such as a normal form.
+p and q. The two exclusions now ask for coverage only on that particular
+specialization of f. The output may be a different term, such as a normal
+form. The left disjunct accepts the old syntax-only certificate. The right
+accepts a `Full` term at any type connected to the goal by `Change`.
+At the goal itself use `.same k_type` or `.same uip_type`. The function
+refutations stop at `points`, after identifying the UIP endpoints and
+before supplying any loops.
 
 The level calculation used in conversion follows directly from the
 definition of level maximum.
@@ -842,6 +875,7 @@ theorem max_zero_zero : Level.zero.max .zero = .zero
 end K1.Level
 
 namespace K1.Gpd.Interp
+open GpdFam
 namespace Core
 variable {Γ : Scope} {D : Signature} {T S e : Expr} {A B : Small Γ} {m : Meaning Γ}
 namespace Dependent
@@ -853,6 +887,14 @@ theorem change_sound (h : Change D Γ T A S B) :
 
 theorem move_coherent (h : Change D Γ T A S B) (a : A.Section) :
     HEq (move h a) a
+
+variable {Δ : Scope} {F : Δ.ctx ⥤ Γ.ctx}
+theorem Change.subst (h : Change D Γ T A S B) {args} (ρ : Realizes D Γ Δ F args) :
+    Change D Δ (T.subst args) (A.reindex F) (S.subst args) (B.reindex F)
+
+theorem move_reindex {U V} (h : Change D Γ T A S B)
+    (k : Change D Δ U (A.reindex F) V (B.reindex F)) (a : A.Section) :
+    (move h a).reindex F = move k (a.reindex F)
 end Dependent
 open Dependent
 
@@ -863,6 +905,65 @@ theorem Full.convert {A B : Small Γ} {a : A.Section} {S}
     ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a
 
 theorem Full.ofDenotes (h : Denotes D Γ e T m) : Full D Γ e T m
+
+theorem Full.small_level {u} {A : Small Γ} (h : Full D Γ e (.Sort u) (.ty A)) :
+    u = Level.zero
+
+section
+variable {M z s n p x y : Expr} {u : Level}
+theorem Full.emptyRec {C : GpdFam.{1,0} (emptyTy Γ.ctx).ext}
+    {a : (emptyTy Γ.ctx).Section} (v : Valid D .zero)
+    (hm : Full D (extend Γ (.Empty .zero) (emptyTy Γ.ctx)) M (.Sort u) (.ty C))
+    (he : Full D Γ e (.Empty .zero) (.tm _ a)) :
+    Full D Γ (.ElimEmpty (.Lam (.Empty .zero) M) e) (M.subst [e])
+      (.tm _ (GpdFam.absurd C a))
+
+theorem Full.natRec {C : GpdFam.{1,0} (natTy Γ.ctx).ext}
+    {b : (atNat C (GpdFam.lit Γ.ctx 0)).Section} {t : (StepTy C).Section}
+    {k : (natTy Γ.ctx).Section}
+    (hm : Full D (natScope Γ) M (.Sort .zero) (.ty C))
+    (hz : Full D Γ z (M.subst [.Zero]) (.tm _ b))
+    (hs : Full D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hn : Full D Γ n .Nat (.tm _ k)) :
+    Full D Γ (.ElimNat (.Lam .Nat M) z (stepTerm M s) n) (M.subst [n])
+      (.tm _ (GpdFam.elimNat C b t k))
+
+theorem Full.pathRec {A : Small Γ} {a b : A.Section} {r : (pathTy A a b).Section}
+    {C : GpdFam.{1,0} (A.Id a).ext} {c : (C.reindex (A.introId a)).Section}
+    (ht : Full D Γ T (.Sort u) (.ty A)) (hx : Full D Γ x T (.tm A a))
+    (hm : Full D (telescope Γ T x A a) M (.Sort .zero) (.ty C))
+    (hz : Full D Γ z (specialize M x (.Refl T x)) (.tm _ c))
+    (hy : Full D Γ y T (.tm A b)) (hp : Full D Γ p (.Id T x y) (.tm _ r)) :
+    Full D Γ (.J (motive T x M) z p) (specialize M y p) (.tm _ (runJ C c b r))
+end
+
+section
+variable {Δ : Scope}
+theorem Full.weaken {S} (h : Full D Γ e S m) :
+    Full D (extend Γ T A) (e.shift 1 0) (S.shift 1 0) (m.pull A.proj)
+
+theorem Full.subst (h : Full D Γ e T m)
+    {args} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Realizes D Γ Δ F args) :
+    Full D Δ (e.subst args) (T.subst args) (m.pull F)
+
+theorem Full.subst_hasType (h : Full D Γ e T m) {args : List Expr}
+    {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    HasType D Δ.raw (e.subst args) (T.subst args)
+
+theorem Full.fresh_app {f} {B : GpdFam.{1,0} A.ext} {g : (A.PiTy B).Section}
+    (hf : Full D Γ f (.Pi T S) (.tm _ g)) :
+    Full D (extend Γ T A) (fresh f) S (.tm B (A.unlam B g))
+
+theorem Full.beta {x u} {B : GpdFam.{1,0} A.ext} {b : B.Section} {a : A.Section}
+    (ht : Full D Γ T (.Sort u) (.ty A))
+    (he : Full D (extend Γ T A) e S (.tm B b)) (hx : Full D Γ x T (.tm A a)) :
+    Conv D Γ.raw (S.subst [x]) (.App (.Lam T e) x) (e.subst [x])
+
+theorem Full.recover_var {i} (ctx : Context D Γ) (h : HasType D Γ.raw (.Var i) T) :
+    ∃ S m, Full D Γ (.Var i) S m ∧ TypeMatch D Γ.raw S T
+end
 end Core
 namespace Test
 open Core
@@ -874,14 +975,36 @@ theorem specialize_k (h : HasType D [] f kSchema) :
 theorem specialize_uip (h : HasType D [] f uipSchema) :
     HasType D twice.raw (fresh (atLoops f)) uipGoal
 
+theorem no_k_full (e : Expr) :
+    ¬ ∃ a : KFam.Section, Full D loops e kGoal (.tm KFam a)
+
+theorem no_uip_full (e : Expr) :
+    ¬ ∃ a : UIPFam.Section, Full D twice e uipGoal (.tm UIPFam a)
+
+abbrev loopDomain := Expr.Id (.Var 1) (.Var 0) (.Var 0)
+abbrev nextDomain := Expr.Id (.Var 2) (.Var 1) (.Var 1)
+
+theorem no_k_function (e : Expr) :
+    ¬ ∃ g : (L.PiTy KFam).Section,
+      Full D points e (.Pi loopDomain kGoal) (.tm _ g)
+
+theorem no_uip_function (e : Expr) :
+    ¬ ∃ g : (L.PiTy ((L.reindex L.proj).PiTy UIPFam)).Section,
+      Full D points e (.Pi loopDomain (.Pi nextDomain uipGoal)) (.tm _ g)
+
+def Covers (D : Signature) (Γ : Scope) (e T : Expr) (A : Small Γ) :=
+  ∃ (S : Expr) (B : Small Γ) (b : B.Section), Full D Γ e S (.tm B b) ∧ Dependent.Change D Γ S B T A
+
 theorem exclude_k
-    (cover : ∀ e, HasType D loops.raw e kGoal →
-      ∃ t, Deriv kNames.raw (Given kNames) t (.atom (.eq false true))) :
+    (cover : HasType D loops.raw (fresh (fresh (fresh f))) kGoal →
+      ∃ t, Deriv kNames.raw (Given kNames) t (.atom (.eq false true)) ∨
+        Covers D loops t kGoal KFam) :
     ¬ HasType D [] f kSchema
 
 theorem exclude_uip
-    (cover : ∀ e, HasType D twice.raw e uipGoal →
-      ∃ t, Deriv uipNames.raw (Given uipNames) t (.atom (.eq .left .right))) :
+    (cover : HasType D twice.raw (fresh (atLoops f)) uipGoal →
+      ∃ t, Deriv uipNames.raw (Given uipNames) t (.atom (.eq .left .right)) ∨
+        Covers D twice t uipGoal UIPFam) :
     ¬ HasType D [] f uipSchema
 end Test
 end K1.Gpd.Interp
@@ -889,19 +1012,21 @@ end K1.Gpd.Interp
 
 ### Remaining work on independence
 
-The unconditional syntax-only refutations cover `Core.Deriv`. The closed
-`HasType` exclusions still assume coverage of the corresponding open
-judgment. No such coverage theorem has been proved. Arbitrary signatures
-can declare an inhabitant, so an unrestricted result needs an empty
-or suitably sound signature.
+The unconditional syntax-only refutations cover `Core.Deriv`. The new
+`Full` refutations require the canonical semantic families shown above.
+A term indexed by an unknown family does not supply that identification.
+The two closed `HasType` results remain conditional. A proof for an empty
+or suitably sound signature must still turn the specialized raw judgment
+into one of the two certificates. Arbitrary signatures can declare
+inhabitants of the schemas.
 
-General dependent Π, Σ, Id and dependent motives are available in the
-semantically indexed graph. Reconstructing those indices from arbitrary
-syntax remains open. Next steps include extending substitution from
-`Denotes` to `Full` and proving coherence for independent derivations
-and arbitrary `Conv` paths, including forcing positions and domain changes.
-General contexts, levels, large types, globals, strict equality and squash
-also need a sound interpretation.
+The next step is reconstructing compatible indices across applications
+and projections and interpreting the final `TypeMatch` from inversion.
+Coherence for arbitrary `Conv` paths, forcing positions, domain changes
+and independent typing derivations remains open. Graph-valued substitution
+with unrestricted `Full` images would also need to handle the `Denotes`
+premises inside `Change`. General contexts, levels, large types, globals,
+strict equality and squash still need a sound interpretation.
 
 ## Reading the judgments
 

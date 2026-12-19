@@ -1154,7 +1154,6 @@ inductive Full (D : Signature) : (Γ : Scope) → Expr → Expr → Meaning Γ �
       Full D Γ (.J (motive T x M) z p) (specialize M y p)
         (.tm _ (runJ C c b r))
 
-
 private inductive Checked (D : Signature) (G : Ctx) (e : Expr) : Expr → Prop where
   | direct : Direct D G e T → Checked D G e T
   | change : Direct D G e U → Conv D G (.Sort .zero) U T → Checked D G e T
@@ -1170,38 +1169,6 @@ private theorem Checked.castTy {G S} (h : Checked D G e T) (k : Conv D G (.Sort 
   cases h with
   | direct d => exact .change d k
   | change d c => exact .change d (c.trans k)
-
-private theorem checkFull (h : Full D Γ e T m) : Checked D Γ.raw e T := by
-  induction h with
-  | var h => exact .direct (.var (lookup h))
-  | sort h => exact .direct (.sort h)
-  | unit h => exact .direct (.unit h)
-  | empty h => exact .direct (.empty h)
-  | triv h => exact .direct (.triv h)
-  | nat => exact .direct (.nat)
-  | zero => exact .direct (.zero)
-  | lit => exact .direct (.natLit)
-  | succ _ ih => exact .direct (.succ ih.raw)
-  | pi _ _ a b => exact .direct (.pi a.raw b.raw)
-  | sigma _ _ a b => exact .direct (.sigma a.raw b.raw)
-  | lam _ _ a b => exact .direct (.lam a.raw b.raw)
-  | app _ _ f x => exact .direct (.app f.raw x.raw)
-  | pair _ _ _ t x y => exact .direct (.pair t.raw (.nil t.raw) x.raw y.raw)
-  | fst _ p => exact .direct (.fst p.raw)
-  | snd _ p => exact .direct (.snd p.raw)
-  | id _ _ _ t x y => exact .direct (.id t.raw x.raw y.raw)
-  | refl _ _ t x => exact .direct (.refl t.raw x.raw)
-  | change c _ ih => exact ih.castTy (change_sound c).1
-  | elimEmpty v _ conv _ m e =>
-    exact .change (.elimEmpty e.raw (.direct (.freshApp (.direct (.lam (.direct (.empty v)) m.raw))))) conv
-  | elimNat _ _ _ _ cz cs cn m z s n =>
-    exact .change (.elimNat (.direct (.freshApp (.direct (.lam (.direct .nat) m.raw))))
-      (z.castTy cz).raw (.change (.lam (.direct .nat) (.direct (.lam m.raw s.raw))) cs) n.raw) cn
-  | j _ _ _ _ _ _ it cz cp t _ m z _ p =>
-    have f := HasType.direct (Direct.lam t.raw (.direct (.lam it m.raw)))
-    exact .change (.j p.raw .intro (.direct (.freshApp (.direct (.freshApp f)))) (z.castTy cz).raw) cp
-
-theorem Full.hasType (h : Full D Γ e T m) : HasType D Γ.raw e T := (checkFull h).raw
 
 theorem Full.convert {A B : Small Γ} {a : A.Section} {S}
     (h : Full D Γ e T (.tm A a)) (c : Change D Γ T A S B) :
@@ -1228,6 +1195,759 @@ theorem Full.ofDenotes (h : Denotes D Γ e T m) : Full D Γ e T m := by
   | snd _ p => exact .snd p
   | id _ _ _ t a b => exact .id t a b
   | refl _ _ t a => exact .refl t a
+
+/- Motive computations instantiate a binder after ambient substitution.
+Allow compositions of replacements, checking each variable image under
+arbitrary prefixes so that lifting needs no structural axiom for HasType. -/
+namespace Stability
+
+private abbrev Map := Nat → Nat → Expr
+
+private def compose (f g : Map) : Map := fun d i => (f d i).mapVars g d
+
+private theorem composite (f g : Map) (e : Expr) (d : Nat) :
+    e.mapVars (compose f g) d = (e.mapVars f d).mapVars g d := by
+  induction e generalizing d <;> simp only [Expr.mapVars, *] <;> rfl
+
+private def rep (l : List Expr) (u : Nat) : Map := fun d i => (Expr.Var i).replace l u d
+
+private def offset (f : Map) (c : Nat) : Map := fun d => f (d+c)
+
+private theorem offsetAct (f : Map) (c : Nat) (e : Expr) (d : Nat) :
+    e.mapVars (offset f c) d = e.mapVars f (d+c) := by
+  induction e generalizing d <;> simp only [Expr.mapVars, *, Nat.add_right_comm _ 1 c] <;> rfl
+
+private inductive Maps : Map → Prop where
+  | offset : Maps f → ∀ c, Maps (offset f c)
+  | base (l u) : Maps (rep l u)
+  | comp : Maps f → Maps g → Maps (compose f g)
+
+private structure Sub where
+  f : Map
+  ok : Maps f
+  cut : Nat
+
+private abbrev act (σ : Sub) (e : Expr) := e.mapVars σ.f σ.cut
+private def up (σ : Sub) : Sub := {σ with cut := σ.cut + 1}
+
+private theorem fixed (σ : Sub) (i : Nat) (h : i < σ.cut) : act σ (.Var i) = .Var i := by
+  obtain ⟨f,hf,c⟩ := σ
+  change i < c at h
+  change (Expr.Var i).mapVars f c = _
+  induction hf generalizing c with
+  | offset _ n ih => rw [offsetAct]; exact ih _ (by omega)
+  | base => simp [Expr.mapVars, rep, Expr.replace, h]
+  | comp _ _ a b => rw [composite, a c h, b c h]
+
+private theorem liftShift (σ : Sub) (e : Expr) (d : Nat) :
+    (e.shift 1 d).mapVars σ.f (d + σ.cut + 1) =
+    (e.mapVars σ.f (d + σ.cut)).shift 1 d := by
+  obtain ⟨f,hf,c⟩ := σ
+  change (e.shift 1 d).mapVars f (d+c+1) = (e.mapVars f (d+c)).shift 1 d
+  induction hf generalizing e c with
+  | offset _ n ih =>
+    rw [offsetAct, offsetAct, show d+c+1+n = d+(c+n)+1 by omega, Nat.add_assoc d c n]
+    exact ih _ _
+  | base l u => exact push e l u c d
+  | comp _ _ a b => rw [composite, a, b, composite]
+
+private theorem liftSub (σ : Sub) (e x : Expr) (d : Nat) :
+    (e.subst [x] d).mapVars σ.f (d + σ.cut) =
+    (e.mapVars σ.f (d + σ.cut + 1)).subst [act σ x] d := by
+  obtain ⟨f,hf,c⟩ := σ
+  change (e.subst [x] d).mapVars f (d+c) = (e.mapVars f (d+c+1)).subst [x.mapVars f c] d
+  induction hf generalizing e x c with
+  | offset _ n ih =>
+    rw [offsetAct, offsetAct, offsetAct, show d+c+1+n = d+(c+n)+1 by omega, Nat.add_assoc d c n]
+    exact ih _ _ _
+  | base l u => exact commute e x l u c d
+  | comp _ _ a b => rw [composite, a, b, composite, composite]
+
+private theorem pushAct (σ : Sub) (e : Expr) :
+    act (up σ) (e.shift 1 0) = (act σ e).shift 1 0 := by
+  simpa only [Nat.zero_add] using liftShift σ e 0
+
+private theorem subAct (σ : Sub) (e x : Expr) :
+    act σ (e.subst [x]) = (act (up σ) e).subst [act σ x] := by
+  simpa only [Nat.zero_add] using liftSub σ e x 0
+
+private theorem bindAct (σ : Sub) (T x : Expr) :
+    act (up σ) (jBinder T x) = jBinder (act σ T) (act σ x) := by
+  change Expr.Id (act (up σ) (T.shift 1 0)) (act (up σ) (x.shift 1 0))
+    (act (up σ) (.Var 0)) = _
+  rw [pushAct, pushAct, fixed _ _ (Nat.zero_lt_succ _)]
+  rfl
+
+private theorem specAct (σ : Sub) (M y p : Expr) :
+    act σ (specialize M y p) = specialize (act (up (up σ)) M) (act σ y) (act σ p) := by
+  unfold specialize
+  rw [subAct]
+  have k := liftSub σ M y 1
+  rw [Nat.add_comm 1] at k
+  exact congrArg (fun e => Expr.subst e [act σ p]) k
+
+private theorem stepAct (σ : Sub) (M : Expr) :
+    act (up (up σ)) (stepResult M) = stepResult (act (up σ) M) := by
+  unfold stepResult
+  rw [subAct]
+  have k (τ : Sub) (e : Expr) := liftShift τ e 1
+  have w (τ : Sub) (e : Expr) :
+      act (up (up τ)) (e.shift 1 1) = (act (up τ) e).shift 1 1 := by
+    simpa only [Nat.add_comm 1] using k τ e
+  rw [← shifts M 1 0 1 (by omega), ← shifts (act (up σ) M) 1 0 1 (by omega),
+    Nat.add_zero, w, w]
+  have h := fixed (up (up σ)) 1 (by simp [up])
+  exact congrArg (fun x => Expr.subst _ [Expr.Succ x]) h
+
+variable {G : Ctx} {σ : Sub} {A : Small Γ} {S x : Expr}
+
+private def Persistent (D : Signature) (G : Ctx) (e T : Expr) :=
+  ∀ P : Ctx, Checked D (P ++ G) (e.shift P.length 0) (T.shift P.length 0)
+
+private theorem now (h : Persistent D G e T) : Checked D G e T := by
+  simpa only [List.nil_append, List.length_nil, Expr.shift_zero] using h []
+
+private theorem later (h : Persistent D G e T) :
+    Persistent D (S :: G) (e.shift 1 0) (T.shift 1 0) := by
+  have add (x : Expr) (n : Nat) : (x.shift 1 0).shift n 0 = x.shift (n+1) 0 := by
+    induction n with
+    | zero => rw [Expr.shift_zero]
+    | succ n ih => rw [← shifts _ n 0 0 (by omega), ih, shifts _ (n+1) 0 0 (by omega)]
+  intro P
+  rw [add, add]
+  simpa only [List.append_assoc, List.singleton_append, List.length_append, List.length_cons,
+    List.length_nil] using h (P ++ [S])
+
+private theorem persistVar {i} (h : G[i]? = some T) :
+    Persistent D G (.Var i) (T.shift (i+1) 0) := by
+  intro P
+  have aux (n : Nat) : (T.shift (i+1) 0).shift n 0 = T.shift (i+n+1) 0 := by
+    induction n with
+    | zero => rw [Expr.shift_zero]
+    | succ n ih => rw [← shifts _ n 0 0 (by omega), ih, shifts _ _ 0 0 (by omega), Nat.add_succ]; rfl
+  rw [aux]
+  apply Checked.direct
+  change Direct _ _ (.Var (i + P.length)) _
+  apply Direct.var
+  rw [Nat.add_comm, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+  exact h
+private def Env (D : Signature) (Γ : Scope) (G : Ctx) (σ : Sub) :=
+  ∀ {i S m}, Slot Γ i S m → Persistent D G (act σ (.Var i)) (act σ (S.shift (i+1) 0))
+
+private theorem liftEnv (ρ : Env D Γ G σ) :
+    Env D (extend Γ T A) (act σ T :: G) (up σ) := by
+  intro i S m h
+  apply slotCases h (fun i S _ => Persistent D (act σ T :: G)
+    (act (up σ) (.Var i)) (act (up σ) (S.shift (i+1) 0)))
+  · rw [fixed _ _ (Nat.zero_lt_succ _), pushAct]
+    exact persistVar rfl
+  · intro j R n hn
+    rw [← shifts R (j+1) 0 0 (by omega), pushAct,
+      show Expr.Var (j+1) = (Expr.Var j).shift 1 0 from rfl, pushAct]
+    exact later (ρ hn)
+
+private def after (σ : Sub) (l : List Expr) (u : Nat) : Sub :=
+  ⟨_, .comp (.offset σ.ok σ.cut) (.base l u), 0⟩
+
+private theorem afterAct (σ : Sub) (l : List Expr) (u : Nat) (e : Expr) :
+    act (after σ l u) e = (act σ e).replace l u 0 := by
+  unfold act after
+  rw [composite, offsetAct, Nat.zero_add]
+  rfl
+
+private theorem instEnv (ρ : Env D Γ G σ) (a : Persistent D G x (act σ T)) :
+    Env D (extend Γ T A) G (after (up σ) [x] 0) := by
+  intro i S m h
+  apply slotCases h (fun i S _ => Persistent D G
+    (act (after (up σ) [x] 0) (.Var i)) (act (after (up σ) [x] 0) (S.shift (i+1) 0)))
+  · rw [afterAct, afterAct, fixed _ _ (Nat.zero_lt_succ _), pushAct]
+    change Persistent _ _ (x.shift 0 0) (((act σ T).shift 1 0).subst [x])
+    rw [Expr.shift_zero, cancelShift _ _ 0 0 0 (by omega), Expr.shift_zero]
+    exact a
+  · intro j R n hn
+    have drop (e : Expr) : act (after (up σ) [x] 0) (e.shift 1 0) = act σ e := by
+      rw [afterAct, pushAct]
+      exact (cancelShift _ x 0 0 0 (by omega)).trans (Expr.shift_zero ..)
+    rw [← shifts R (j+1) 0 0 (by omega), show Expr.Var (j+1) = (Expr.Var j).shift 1 0 from rfl,
+      drop, drop]
+    exact ρ hn
+
+private theorem prefixEnv (ρ : Env D Γ G σ) (P : Ctx) :
+    Env D Γ (P ++ G) (after σ [] P.length) := by
+  intro i S m h
+  rw [afterAct, afterAct, emptyReplace, emptyReplace]
+  induction P with
+  | nil => simp only [List.length_nil, Expr.shift_zero, List.nil_append]; exact ρ h
+  | cons s p ih =>
+    rw [List.length_cons, ← shifts _ p.length 0 0 (by omega),
+      ← shifts (act σ (S.shift (i+1) 0)) p.length 0 0 (by omega)]
+    exact later ih
+
+/-- A raw derivation can be replayed after any composition with typed images. -/
+private def Good (D : Signature) (Γ : Scope) (e T : Expr) :=
+  ∀ {G σ}, Env D Γ G σ → Checked D G (act σ e) (act σ T)
+
+private theorem persist (h : Good D Γ e T) (ρ : Env D Γ G σ) :
+    Persistent D G (act σ e) (act σ T) := by
+  intro P
+  have k := h (prefixEnv ρ P)
+  rw [afterAct, afterAct, emptyReplace, emptyReplace] at k
+  exact k
+
+private theorem instantiate (h : Good D (extend Γ T A) e S) (ρ : Env D Γ G σ)
+    (a : Persistent D G x (act σ T)) :
+    Checked D G ((act (up σ) e).subst [x]) ((act (up σ) S).subst [x]) := by
+  have k := h (instEnv ρ a)
+  rw [afterAct, afterAct] at k
+  exact k
+
+private theorem simple (h : Denotes D Γ e T m) : Good D Γ e T := by
+  induction h <;> intro G σ ρ
+  case var h => exact now (ρ h)
+  case sort h => exact .direct (.sort h)
+  case unit h => exact .direct (.unit h)
+  case empty h => exact .direct (.empty h)
+  case triv h => exact .direct (.triv h)
+  case nat => exact .direct .nat
+  case zero => exact .direct .zero
+  case lit => exact .direct .natLit
+  case succ n => exact .direct (.succ (n ρ).raw)
+  case pi a b => exact .direct (.pi (a ρ).raw (b (liftEnv ρ)).raw)
+  case sigma a b => exact .direct (.sigma (a ρ).raw (b (liftEnv ρ)).raw)
+  case lam a b => exact .direct (.lam (a ρ).raw (b (liftEnv ρ)).raw)
+  case app f a => rw [subAct]; exact .direct (.app (f ρ).raw (a ρ).raw)
+  case pair t a b =>
+    have k := b ρ
+    rw [subAct] at k
+    exact .direct (.pair (t ρ).raw (.nil (t ρ).raw) (a ρ).raw k.raw)
+  case fst p => exact .direct (.fst (p ρ).raw)
+  case snd p => rw [subAct]; exact .direct (.snd (p ρ).raw)
+  case id t a b => exact .direct (.id (t ρ).raw (a ρ).raw (b ρ).raw)
+  case refl t a => exact .direct (.refl (t ρ).raw (a ρ).raw)
+
+private theorem endpoint {a b y} (h : Endpoint D Γ T A x a y b) (ρ : Env D Γ G σ) :
+    Conv D G (act σ T) (act σ x) (act σ y) := by
+  induction h with
+  | same d => exact .nil (simple d ρ).raw
+  | zero => exact .link (.direct .natLit) .litZero (.nil (.direct .zero))
+  | litSucc => exact .link (.direct .natLit) .litSucc (.nil (.direct (.succ (.direct .natLit))))
+  | beta t e x =>
+    rw [subAct, subAct]
+    exact .link (.direct (.app (.direct (.lam (simple t ρ).raw (simple e (liftEnv ρ)).raw))
+      (simple x ρ).raw)) (.compute .beta)
+      (.nil (instantiate (simple e) ρ (persist (simple x) ρ)).raw)
+  | sym _ ih => exact ih.symm
+  | chain _ _ l r => exact l.trans r
+
+private theorem changePath {B} (h : Change D Γ T A S B) (ρ : Env D Γ G σ) :
+    Conv D G (.Sort .zero) (act σ T) (act σ S) := by
+  induction h generalizing G σ with
+  | same d => exact .nil (simple d ρ).raw
+  | beta t e x =>
+    rw [subAct]
+    exact .link (.direct (.app (.direct (.lam (simple t ρ).raw (simple e (liftEnv ρ)).raw))
+      (simple x ρ).raw)) (.compute .beta)
+      (.nil (instantiate (simple e) ρ (persist (simple x) ρ)).raw)
+  | id t x y =>
+    have p := endpoint x ρ
+    have q := endpoint y ρ
+    exact .link (.direct (.id (simple t ρ).raw p.left q.left))
+      (.id (.nil (simple t ρ).raw) p q) (.nil (.direct (.id (simple t ρ).raw p.right q.right)))
+  | pi t _ ih =>
+    have k := ih (liftEnv ρ)
+    rw [← Level.max_zero_zero]
+    exact .link (.direct (.pi (simple t ρ).raw k.left)) (.pi (.nil (simple t ρ).raw) k)
+      (.nil (.direct (.pi (simple t ρ).raw k.right)))
+  | sigma t _ ih =>
+    have k := ih (liftEnv ρ)
+    rw [← Level.max_zero_zero]
+    exact .link (.direct (.sigma (simple t ρ).raw k.left)) (.sigma (.nil (simple t ρ).raw) k)
+      (.nil (.direct (.sigma (simple t ρ).raw k.right)))
+  | sym _ ih => exact (ih ρ).symm
+  | chain _ _ l r => exact (l ρ).trans (r ρ)
+
+variable {M y p : Expr} {u : Level}
+
+private theorem appPath (hm : Good D (extend Γ T A) M (.Sort .zero)) (ρ : Env D Γ G σ)
+    (ht : HasType D G (act σ T) (.Sort u)) (a : Persistent D G x (act σ T)) :
+    Conv D G (.Sort .zero) (.App (.Lam (act σ T) (act (up σ) M)) x)
+      ((act (up σ) M).subst [x]) :=
+  .link (.direct (.app (.direct (.lam ht (hm (liftEnv ρ)).raw)) (now a).raw))
+    (.compute .beta) (.nil (instantiate hm ρ a).raw)
+
+private theorem raisedMotive (hm : Good D (natScope Γ) M (.Sort .zero))
+    (ρ : Env D Γ G σ) (E : Expr) :
+    HasType D (.Nat :: E :: .Nat :: G) ((act (up σ) M).shift 2 1) (.Sort .zero) := by
+  have k := (hm (liftEnv (prefixEnv ρ [E,.Nat]))).raw
+  have w : act (up (after σ [] 2)) M = (act (up σ) M).shift 2 1 := by
+    change M.mapVars (compose (offset σ.f σ.cut) (rep [] 2)) 1 = _
+    rw [composite, offsetAct, Nat.add_comm 1]
+    exact emptyReplace _ 2 1
+  change HasType _ _ (act (up (after σ [] 2)) M) (.Sort .zero) at k
+  rwa [w] at k
+
+private theorem natPath (hm : Good D (natScope Γ) M (.Sort .zero)) (ρ : Env D Γ G σ) :
+    let N := act (up σ) M
+    Conv D G (.Sort (Level.zero.max (.max .zero .zero)))
+      (.Pi .Nat (.Pi N (stepResult N))) (natStep (.Lam .Nat N)) := by
+  intro N
+  have m : HasType D (.Nat :: G) N (.Sort .zero) := (hm (liftEnv ρ)).raw
+  have hf : HasType D (.Nat :: G) (fresh (.Lam .Nat N)) (.Sort .zero) :=
+    .direct (.freshApp (.direct (.lam (.direct .nat) m)))
+  have arg : Persistent D (N :: .Nat :: G) (.Succ (.Var 1)) .Nat := by
+    intro P
+    have v : Persistent D (N :: .Nat :: G) (.Var 1) .Nat :=
+      persistVar (T := .Nat) rfl
+    exact .direct (.succ (v P).raw)
+  have h₁ : HasType D (N :: .Nat :: G) (stepResult N) (.Sort .zero) := by
+    have h := (instantiate hm (prefixEnv ρ [N,.Nat]) arg).raw
+    change HasType _ _ ((M.mapVars (compose (offset σ.f σ.cut) (rep [] 2)) 1).subst [_]) _ at h
+    rw [composite, offsetAct, Nat.add_comm 1] at h
+    have w (e : Expr) : e.mapVars (rep [] 2) 1 = e.shift 2 1 := emptyReplace _ _ _
+    rw [w] at h
+    exact h
+  have app (E : Expr) : HasType D (E :: .Nat :: G)
+      (.App ((Expr.Lam .Nat N).shift 2 0) (.Succ (.Var 1))) (.Sort .zero) :=
+    .direct (.app (.direct (.lam (.direct .nat) (raisedMotive hm ρ E)))
+      (.direct (.succ (.direct (.var (A := .Nat) rfl)))))
+  have he : Step D (fresh (.Lam .Nat N)) N := by
+    have h : Step D (fresh (.Lam .Nat N)) ((N.shift 1 1).subst [.Var 0]) := .beta
+    rwa [freshDrop] at h
+  have inner : Conv D (.Nat :: G) (.Sort (Level.zero.max .zero)) (.Pi N (stepResult N))
+      (.Pi (fresh (.Lam .Nat N)) (.App ((Expr.Lam .Nat N).shift 2 0) (.Succ (.Var 1)))) :=
+    .link (.direct (.pi m h₁))
+      (.pi (.back m (.compute he) (.nil hf)) (.back h₁ (.compute .beta) (.nil (app N))))
+      (.nil (.direct (.pi hf (app _))))
+  exact .link (.direct (.pi (.direct .nat) inner.left)) (.pi (.nil (.direct .nat)) inner)
+    (.nil (.direct (.pi (.direct .nat) inner.right)))
+
+private theorem binderType (ht : Good D Γ T (.Sort u)) (hx : Good D Γ x T)
+    (ρ : Env D Γ G σ) :
+    HasType D (act σ T :: G) (jBinder (act σ T) (act σ x)) (.Sort u) :=
+  .direct (.id (now (later (persist ht ρ))).raw (now (later (persist hx ρ))).raw
+    (.direct (.var rfl)))
+
+private theorem jPath {a : A.Section}
+    (ht : Good D Γ T (.Sort u)) (hx : Good D Γ x T)
+    (hm : Good D (telescope Γ T x A a) M (.Sort .zero)) (ρ : Env D Γ G σ)
+    (hy : Persistent D G y (act σ T))
+    (hp : Persistent D G p (.Id (act σ T) (act σ x) y)) :
+    let N := act (up (up σ)) M
+    Conv D G (.Sort .zero) (specialize N y p)
+      (.App (.App (motive (act σ T) (act σ x) N) y) p) := by
+  intro N
+  have k := (hm (liftEnv (liftEnv ρ))).raw
+  change HasType D (act (up σ) (jBinder T x) :: act σ T :: G) N (.Sort .zero) at k
+  rw [bindAct] at k
+  have f := HasType.direct (Direct.lam (ht ρ).raw (.direct (.lam (binderType ht hx ρ) k)))
+  let τ := after (up σ) [y] 0
+  have r : Env D (extend Γ T A) G τ := instEnv ρ hy
+  have b : act τ (jBinder T x) = .Id (act σ T) (act σ x) y := by
+    unfold τ
+    rw [afterAct, bindAct]
+    exact binderAt ..
+  have w : act (up τ) M = N.subst [y] 1 := by
+    change M.mapVars (compose (offset σ.f (σ.cut+1)) (rep [y] 0)) 1 = _
+    rw [composite, offsetAct, Nat.add_comm 1]
+    rfl
+  have hl := (hm (liftEnv r)).raw
+  rw [b,w] at hl
+  have hr := (instantiate hm r (x := p) (by rw [b]; exact hp)).raw
+  rw [w] at hr
+  have hi := HasType.direct (Direct.id (ht ρ).raw (hx ρ).raw (now hy).raw)
+  have mid : HasType D G (.App ((Expr.Lam (jBinder (act σ T) (act σ x)) N).subst [y]) p)
+      (.Sort .zero) := by
+    change HasType _ _ (.App (.Lam ((jBinder _ _).subst [y]) (N.subst [y] 1)) p) _
+    rw [binderAt]
+    exact .direct (.app (.direct (.lam hi hl)) (now hp).raw)
+  have g : HasType D G (.App (motive (act σ T) (act σ x) N) y)
+      (.Pi (.Id (act σ T) (act σ x) y) (.Sort .zero)) := by
+    rw [← binderAt]
+    exact .direct (.app f (now hy).raw)
+  exact .back hr (.compute .beta)
+    (.back mid (.compute (.appFn .beta)) (.nil (.direct (.app g (now hp).raw))))
+
+private theorem motiveAct (σ : Sub) (T x M : Expr) :
+    act σ (motive T x M) = motive (act σ T) (act σ x) (act (up (up σ)) M) := by
+  change Expr.Lam _ (.Lam (act (up σ) (jBinder T x)) _) = _
+  rw [bindAct]
+  rfl
+
+private def SmallSort (m : Meaning Γ) (T : Expr) : Prop :=
+  match m with
+  | .ty _ => T = .Sort .zero
+  | _ => True
+
+private theorem slotSort {i} (h : Slot Γ i T m) : SmallSort m T := by
+  induction h with
+  | here => trivial
+  | code => rfl
+  | @there _ _ _ n _ _ _ ih | @underSort _ _ _ n _ ih => cases n <;> exact ih
+
+private theorem smallSort (h : Full D Γ e T m) : SmallSort m T := by
+  induction h <;> try trivial
+  case var h =>
+    have k := slotSort h
+    rename_i G i S n
+    cases n <;> try trivial
+    change _ = Expr.Sort .zero at k
+    rw [k]
+    rfl
+  case pi a b | sigma a b =>
+    simp only [SmallSort, Expr.Sort.injEq] at a b ⊢
+    rw [a,b,Level.max_zero_zero]
+
+/-- Rebuild the eliminator comparisons from the induction hypotheses.
+No stability assumption is made about the supplied Conv paths. -/
+private theorem full (h : Full D Γ e T m) : Good D Γ e T := by
+  induction h <;> intro G σ ρ
+  case var h => exact now (ρ h)
+  case sort h => exact .direct (.sort h)
+  case unit h => exact .direct (.unit h)
+  case empty h => exact .direct (.empty h)
+  case triv h => exact .direct (.triv h)
+  case nat => exact .direct .nat
+  case zero => exact .direct .zero
+  case lit => exact .direct .natLit
+  case succ n => exact .direct (.succ (n ρ).raw)
+  case pi a b => exact .direct (.pi (a ρ).raw (b (liftEnv ρ)).raw)
+  case sigma a b => exact .direct (.sigma (a ρ).raw (b (liftEnv ρ)).raw)
+  case lam a b => exact .direct (.lam (a ρ).raw (b (liftEnv ρ)).raw)
+  case app f a => rw [subAct]; exact .direct (.app (f ρ).raw (a ρ).raw)
+  case pair t a b =>
+    have k := b ρ
+    rw [subAct] at k
+    exact .direct (.pair (t ρ).raw (.nil (t ρ).raw) (a ρ).raw k.raw)
+  case fst p => exact .direct (.fst (p ρ).raw)
+  case snd p => rw [subAct]; exact .direct (.snd (p ρ).raw)
+  case id t a b => exact .direct (.id (t ρ).raw (a ρ).raw (b ρ).raw)
+  case refl t a => exact .direct (.refl (t ρ).raw (a ρ).raw)
+  case change c _ ih => exact (ih ρ).castTy (changePath c ρ)
+  case elimEmpty v hm _ _ m e =>
+    have lev := smallSort hm
+    simp only [SmallSort, Expr.Sort.injEq] at lev
+    cases lev
+    rw [subAct]
+    exact .change (.elimEmpty (e ρ).raw (.direct (.freshApp
+      (.direct (.lam (.direct (.empty v)) (m (liftEnv ρ)).raw)))))
+      (appPath m ρ (.direct (.empty v)) (persist e ρ))
+  case elimNat m z s n =>
+    have b := z ρ
+    have t := s (liftEnv (liftEnv ρ))
+    rw [stepAct] at t
+    rw [subAct] at b ⊢
+    have k := (m (liftEnv ρ)).raw
+    exact .change (.elimNat (.direct (.freshApp (.direct (.lam (.direct .nat) k))))
+      (b.castTy (appPath m ρ (.direct .nat) (x := .Zero) (fun _ => .direct .zero)).symm).raw
+      (.change (.lam (.direct .nat) (.direct (.lam k t.raw))) (natPath m ρ)) (n ρ).raw)
+      (appPath m ρ (.direct .nat) (persist n ρ))
+  case j t x m z y p =>
+    have k := (m (liftEnv (liftEnv ρ))).raw
+    rw [bindAct] at k
+    have f := HasType.direct (Direct.lam (t ρ).raw (.direct (.lam (binderType t x ρ) k)))
+    have b := z ρ
+    rw [specAct] at b ⊢
+    change Checked _ _ (.J (act σ (motive _ _ _)) _ _) _
+    rw [motiveAct]
+    exact .change (.j (p ρ).raw .intro (.direct (.freshApp (.direct (.freshApp f))))
+      (b.castTy (jPath t x m ρ (persist x ρ) (fun P =>
+        .direct (.refl (persist t ρ P).raw (persist x ρ P).raw)))).raw)
+      (jPath t x m ρ (persist y ρ) (persist p ρ)).symm
+
+private def identity : Sub := ⟨_, .base [] 0, 0⟩
+
+private theorem unchanged (e : Expr) : act identity e = e :=
+  (emptyReplace e 0 0).trans (Expr.shift_zero ..)
+
+private theorem identityEnv : Env D Γ Γ.raw identity := by
+  intro i S m h
+  rw [unchanged, unchanged]
+  exact persistVar (lookup h)
+
+private theorem persistentFull (h : Full D Γ e T m) : Persistent D Γ.raw e T := by
+  have k := persist (full h) identityEnv
+  rw [unchanged, unchanged] at k
+  exact k
+
+variable {Δ : Scope} {F : Δ.ctx ⥤ Γ.ctx} {l : List Expr} {u' c : Nat}
+
+private def replacement (l : List Expr) (n c : Nat) : Sub := ⟨_, .base l n, c⟩
+
+private theorem endTransfer {a b} (h : Endpoint D Γ T A x a y b)
+    (w : l ≠ [] → Weak D) (ρ : Images D Γ Δ F l u' c) :
+    Endpoint D Δ (T.replace l u' c) (A.reindex F)
+      (x.replace l u' c) (a.reindex F) (y.replace l u' c) (b.reindex F) := by
+  induction h with
+  | same d => exact .same (transfer d w ρ)
+  | zero => exact .zero
+  | litSucc => exact .litSucc
+  | beta t e x =>
+    rw [single, single, app_lam]
+    have k := Endpoint.beta (transfer t w ρ) (transfer e w (under w ρ)) (transfer x w ρ)
+    rw [app_lam] at k
+    exact k
+  | sym _ ih => exact .sym ih
+  | chain _ _ a b => exact .chain a b
+
+private theorem changeTransfer {B} (h : Change D Γ T A S B)
+    (w : l ≠ [] → Weak D) (ρ : Images D Γ Δ F l u' c) :
+    Change D Δ (T.replace l u' c) (A.reindex F) (S.replace l u' c) (B.reindex F) := by
+  induction h generalizing Δ c with
+  | same d => exact .same (transfer d w ρ)
+  | beta t s x =>
+    rw [single]
+    exact .beta (transfer t w ρ) (transfer s w (under w ρ)) (transfer x w ρ)
+  | id t x y =>
+    exact .id (transfer t w ρ) (endTransfer x w ρ) (endTransfer y w ρ)
+  | pi t _ ih =>
+    rw [Pi_subst, Pi_subst]
+    exact .pi (transfer t w ρ) (ih (under w ρ))
+  | sigma t _ ih =>
+    rw [Sigma_subst, Sigma_subst]
+    exact .sigma (transfer t w ρ) (ih (under w ρ))
+  | sym _ ih => exact .sym (ih ρ)
+  | chain _ _ a b => exact .chain (a ρ) (b ρ)
+
+private theorem unchangedUp (d : Nat) (e : Expr) :
+    e.mapVars identity.f d = e := (emptyReplace e 0 d).trans (Expr.shift_zero ..)
+
+end Stability
+open Stability
+
+namespace Dependent
+variable {Δ : Scope} {A B : Small Γ} {S : Expr} {F : Δ.ctx ⥤ Γ.ctx}
+
+theorem Change.subst (h : Change D Γ T A S B) {args} (ρ : Realizes D Γ Δ F args) :
+    Change D Δ (T.subst args) (A.reindex F) (S.subst args) (B.reindex F) :=
+  changeTransfer h (fun _ _ _ _ _ _ _ b => Interp.weaken b) ρ
+
+/-- The comparison in the target may have been derived independently. -/
+theorem move_reindex {U V} (h : Change D Γ T A S B)
+    (k : Change D Δ U (A.reindex F) V (B.reindex F)) (a : A.Section) :
+    (move h a).reindex F = move k (a.reindex F) := by
+  have aux {P Q : Small Γ} (p : P = Q) (x : P.Section) (y : Q.Section) (e : HEq x y) :
+      HEq (x.reindex F) (y.reindex F) := by cases p; cases e; rfl
+  exact eq_of_heq ((aux (change_sound h).2.symm _ _ (move_coherent h a)).trans
+    (move_coherent k _).symm)
+
+end Dependent
+
+theorem Full.hasType (h : Full D Γ e T m) : HasType D Γ.raw e T :=
+  (now (persistentFull h)).raw
+
+theorem Full.small_level {u} {A : Small Γ} (h : Full D Γ e (.Sort u) (.ty A)) :
+    u = Level.zero := Expr.Sort.inj (smallSort h)
+
+section
+variable {M z s n p x y : Expr} {u : Level}
+
+theorem Full.emptyRec {C : GpdFam.{1,0} (emptyTy Γ.ctx).ext}
+    {a : (emptyTy Γ.ctx).Section} (v : Valid D .zero)
+    (hm : Full D (extend Γ (.Empty .zero) (emptyTy Γ.ctx)) M (.Sort u) (.ty C))
+    (he : Full D Γ e (.Empty .zero) (.tm _ a)) :
+    Full D Γ (.ElimEmpty (.Lam (.Empty .zero) M) e) (M.subst [e])
+      (.tm _ (GpdFam.absurd C a)) := by
+  cases hm.small_level
+  apply Full.elimEmpty v hm _ he
+  have k := appPath (full hm) identityEnv (.direct (.empty v)) (persistentFull he)
+  have w : act (up identity) M = M := unchangedUp 1 M
+  rwa [w] at k
+
+theorem Full.natRec {C : GpdFam.{1,0} (natTy Γ.ctx).ext}
+    {b : (atNat C (GpdFam.lit Γ.ctx 0)).Section} {t : (StepTy C).Section}
+    {k : (natTy Γ.ctx).Section}
+    (hm : Full D (natScope Γ) M (.Sort .zero) (.ty C))
+    (hz : Full D Γ z (M.subst [.Zero]) (.tm _ b))
+    (hs : Full D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hn : Full D Γ n .Nat (.tm _ k)) :
+    Full D Γ (.ElimNat (.Lam .Nat M) z (stepTerm M s) n) (M.subst [n])
+      (.tm _ (GpdFam.elimNat C b t k)) := by
+  have w : act (up identity) M = M := unchangedUp 1 M
+  have a := appPath (full hm) identityEnv (.direct .nat) (x := .Zero) (fun _ => .direct .zero)
+  have r := appPath (full hm) identityEnv (.direct .nat) (persistentFull hn)
+  have q := natPath (full hm) identityEnv
+  simp only [w] at a r q
+  exact .elimNat hm hz hs hn a.symm q r
+
+theorem Full.pathRec {A : Small Γ} {a b : A.Section} {r : (pathTy A a b).Section}
+    {C : GpdFam.{1,0} (A.Id a).ext} {c : (C.reindex (A.introId a)).Section}
+    (ht : Full D Γ T (.Sort u) (.ty A)) (hx : Full D Γ x T (.tm A a))
+    (hm : Full D (telescope Γ T x A a) M (.Sort .zero) (.ty C))
+    (hz : Full D Γ z (specialize M x (.Refl T x)) (.tm _ c))
+    (hy : Full D Γ y T (.tm A b)) (hp : Full D Γ p (.Id T x y) (.tm _ r)) :
+    Full D Γ (.J (motive T x M) z p) (specialize M y p) (.tm _ (runJ C c b r)) := by
+  have w : act (up (up identity)) M = M := unchangedUp 2 M
+  have it := binderType (full ht) (full hx) identityEnv
+  have q := jPath (full ht) (full hx) (full hm) identityEnv (persist (full hy) identityEnv)
+    (persist (full hp) identityEnv)
+  have zc := jPath (full ht) (full hx) (full hm) identityEnv (persist (full hx) identityEnv)
+    (persist (full (Full.refl ht hx)) identityEnv)
+  simp only [w, unchanged] at it q zc
+  exact .j ht hx hm hz hy hp it zc q.symm
+
+end
+namespace Stability
+variable {Δ : Scope} {A : Small Γ}
+/-- Reindex the graph, using the derived rules for all three eliminators. -/
+private theorem transferFull {e m} (h : Full D Γ e T m)
+    {l u' c} {F : Δ.ctx ⥤ Γ.ctx} (w : l ≠ [] → Weak D) (ρ : Images D Γ Δ F l u' c) :
+    Full D Δ (e.replace l u' c) (T.replace l u' c) (m.pull F) := by
+  induction h generalizing Δ c with
+  | var h => exact .ofDenotes (ρ h)
+  | sort h => exact .sort h
+  | unit h => exact .unit h
+  | triv h => exact .triv h
+  | empty h => exact .empty h
+  | nat => exact .nat
+  | zero => exact .zero
+  | lit => exact .lit
+  | succ _ ih => exact .succ (ih ρ)
+  | id _ _ _ a x y => exact .id (a ρ) (x ρ) (y ρ)
+  | refl _ _ a x => exact .refl (a ρ) (x ρ)
+  | pi _ _ a b =>
+    simp only [Meaning.pull, Pi_subst]
+    exact .pi (a ρ) (b (under w ρ))
+  | sigma _ _ a b =>
+    simp only [Meaning.pull, Sigma_subst]
+    exact .sigma (a ρ) (b (under w ρ))
+  | lam _ _ a b =>
+    simp only [Meaning.pull]
+    rw [moveTm (Pi_subst ..) (lam_subst ..)]
+    exact .lam (a ρ) (b (under w ρ))
+  | @app f T S x G A B g a _ _ fn arg =>
+    obtain ⟨t,ht⟩ := recast (Pi_subst A B F) (g.reindex F)
+    have hf := fn ρ
+    simp only [Meaning.pull] at hf ⊢
+    rw [moveTm (Pi_subst A B F) ht] at hf
+    rw [single, app_subst A B g a F t ht]
+    exact .app hf (arg ρ)
+  | pair _ _ _ p a b =>
+    have hp := p ρ
+    have hb := b ρ
+    simp only [Meaning.pull, Sigma_subst, single] at hp hb ⊢
+    rw [moveTm (Sigma_subst ..) (pack_subst ..)]
+    exact .pair hp (a ρ) hb
+  | @fst p T S G A B r _ ih | @snd p T S G A B r _ ih =>
+    obtain ⟨t,ht⟩ := recast (Sigma_subst A B F) (r.reindex F)
+    have hp := ih ρ
+    simp only [Meaning.pull] at hp ⊢
+    rw [moveTm (Sigma_subst A B F) ht] at hp
+    obtain ⟨e,q⟩ := projections_subst A B r F t ht
+    first
+    | rw [e]; exact .fst hp
+    | rw [single]; erw [moveTm (congrArg (fun z => (B.reindex (A.lift F)).reindex
+        ((A.reindex F).diag z)) e) q]; exact .snd hp
+
+  | change h _ ih =>
+    have k := changeTransfer h w ρ
+    simp only [Meaning.pull]
+    rw [move_reindex h k]
+    exact .change k (ih ρ)
+  | elimEmpty v _ _ _ m e =>
+    rw [single]
+    exact .emptyRec v (m (under w ρ)) (e ρ)
+  | elimNat _ _ _ _ _ _ _ m z s n =>
+    have b := z ρ
+    have t := s (under w (under w ρ))
+    rw [single] at b ⊢
+    have eq (M : Expr) : (stepResult M).replace l u' (c+1+1) =
+        stepResult (M.replace l u' (c+1)) := stepAct (replacement l u' c) M
+    rw [eq] at t
+    simp only [Meaning.pull, elimNat_subst]
+    exact .natRec (m (under w ρ)) b t (n ρ)
+  | @j T u x M z y p G A a b r C d _ _ _ _ _ _ _ _ _ ht hx hm hz hy hp =>
+    have t := hm (under w (under w ρ))
+    have h := hz ρ
+    have be : (jBinder T x).replace l u' (c+1) =
+        jBinder (T.replace l u' c) (x.replace l u' c) := bindAct (replacement l u' c) T x
+    have se (y p : Expr) : (specialize M y p).replace l u' c =
+        specialize (M.replace l u' (c+1+1)) (y.replace l u' c) (p.replace l u' c) :=
+      specAct (replacement l u' c) M y p
+    have me : (Expr.J (motive T x M) z p).replace l u' c =
+        .J (motive (T.replace l u' c) (x.replace l u' c) (M.replace l u' (c+1+1)))
+          (z.replace l u' c) (p.replace l u' c) :=
+      congrArg (fun m => Expr.J m (z.replace l u' c) (p.replace l u' c)) (motiveAct (replacement l u' c) T x M)
+    rw [be] at t
+    rw [se] at h
+    rw [me,se]
+    simp only [Meaning.pull]
+    rw [(j_subst (T := T) (x := x) (M := M) (z := z) (p := p) (args := [])
+      (A := A) (a := a) (b := b) (r := r) (C := C) (c := d) F).2]
+    exact .pathRec (ht ρ) (hx ρ) t h (hy ρ) (hp ρ)
+
+end Stability
+
+section
+variable {Δ : Scope} {A : Small Γ} {S : Expr}
+
+theorem Full.weaken {S} (h : Full D Γ e S m) :
+    Full D (extend Γ T A) (e.shift 1 0) (S.shift 1 0) (m.pull A.proj) := by
+  rw [← emptyReplace, ← emptyReplace]
+  apply transferFull h (fun g => False.elim (g rfl))
+  intro i S m h
+  rw [emptyReplace, emptyReplace]
+  exact shiftSlot h
+
+theorem Full.subst (h : Full D Γ e T m)
+    {args} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Realizes D Γ Δ F args) :
+    Full D Δ (e.subst args) (T.subst args) (m.pull F) :=
+  transferFull h (fun _ _ _ _ _ _ _ b => Interp.weaken b) ρ
+
+/-- For raw typing, even the images may contain arbitrary Full eliminators. -/
+theorem Full.subst_hasType (h : Full D Γ e T m) {args : List Expr}
+    {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    HasType D Δ.raw (e.subst args) (T.subst args) :=
+  (full h (σ := replacement args 0 0) (fun a => persistentFull (ρ a))).raw
+
+theorem Full.fresh_app {f} {B : GpdFam.{1,0} A.ext} {g : (A.PiTy B).Section}
+    (hf : Full D Γ f (.Pi T S) (.tm _ g)) :
+    Full D (extend Γ T A) (fresh f) S (.tm B (A.unlam B g)) := by
+  have h := hf.weaken (T := T) (A := A)
+  have eq := A.lam_subst B (A.unlam B g) A.proj
+  rw [lam_eta] at eq
+  simp only [Meaning.pull] at h
+  rw [moveTm (Pi_subst A B A.proj) eq] at h
+  have k := Full.app (T := T.shift 1 0) (S := S.shift 1 1) h (.var .here)
+  rw [freshDrop, app_lam] at k
+  exact k
+
+theorem Full.beta {x u} {B : GpdFam.{1,0} A.ext} {b : B.Section} {a : A.Section}
+    (ht : Full D Γ T (.Sort u) (.ty A))
+    (he : Full D (extend Γ T A) e S (.tm B b)) (hx : Full D Γ x T (.tm A a)) :
+    Conv D Γ.raw (S.subst [x]) (.App (.Lam T e) x) (e.subst [x]) := by
+  have k := (instantiate (full he) identityEnv (persist (full hx) identityEnv)).raw
+  have w (z : Expr) : act (up identity) z = z := unchangedUp 1 z
+  rw [w,w,unchanged] at k
+  exact .link (Full.app (.lam ht he) hx).hasType (.compute .beta) (.nil k)
+
+end
+
+/-- Inversion reconstructs the slot meaning before any final type change. -/
+theorem Full.recover_var {i} (ctx : Context D Γ) (h : HasType D Γ.raw (.Var i) T) :
+    ∃ S m, Full D Γ (.Var i) S m ∧ TypeMatch D Γ.raw S T := by
+  have slots : ∀ {i R}, Γ.raw[i]? = some R → ∃ n, Slot Γ i R n := by
+    clear h
+    induction ctx with
+    | nil => simp [nil]
+    | sort _ _ ih =>
+      intro j R hj
+      cases j with
+      | zero => simp [bindSort] at hj; subst R; exact ⟨_, .code⟩
+      | succ j => obtain ⟨_,k⟩ := ih (i := j) hj; exact ⟨_, .underSort k⟩
+    | snoc _ _ ih =>
+      intro j R hj
+      cases j with
+      | zero => simp [extend] at hj; subst R; exact ⟨_, .here⟩
+      | succ j => obtain ⟨_,k⟩ := ih (i := j) hj; exact ⟨_, .there k⟩
+  obtain ⟨_, d, c⟩ := h.invert
+  generalize eq : Γ.raw = G at d
+  cases d with
+  | var k =>
+    subst G
+    obtain ⟨_,s⟩ := slots k
+    exact ⟨_,_,.var s,c⟩
 
 end Core
 
@@ -1389,13 +2109,6 @@ private theorem constantStep (S : Expr) :
   rw [← shifts _ 1 0 1 (by omega), shifts S 1 1 0 (by omega),
     shifts S 2 1 0 (by omega), cancelShift S _ 2 0 0 (by omega), shifts S 1 0 0 (by omega)]
 
-private theorem constBeta {B : Small Γ} {S x}
-    (ht : HasType D Γ.raw T (.Sort .zero)) (hb : Denotes D Γ S (.Sort .zero) (.ty B))
-    (hx : HasType D Γ.raw x T) (A : Small Γ) :
-    Conv D Γ.raw (.Sort .zero) (.App (.Lam T (S.shift 1 0)) x) ((S.shift 1 0).subst [x]) :=
-  .link (.direct (.app (.direct (.lam ht (typed (weaken (T := T) (A := A) hb)))) hx))
-    (.compute .beta) (.nil (by rw [dropArg]; exact typed hb))
-
 private theorem selfAt (T x : Expr) : (selfId T).subst [x] = .Id T x x := by
   change Expr.Id ((T.shift 1 0).subst [x]) (x.shift 0 0) (x.shift 0 0) = _
   rw [dropArg, Expr.shift_zero]
@@ -1451,23 +2164,19 @@ theorem sound {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
     have u := smallFormation h b
     have p := Full.app (B := selfFam (a.den V)) (S := selfId (a.raw X)) hg (.ofDenotes hv)
     rw [selfAt] at p
-    have it := Denotes.id (weaken (T := a.raw X) (A := a.den V) t) (weaken hv) (.var .here)
     let C := ((b.den V).reindex (a.den V).proj).reindex ((a.den V).Id v).proj
     have m : Denotes D (telescope Γ (a.raw X) x (a.den V) v)
         ((b.raw X).shift 2 0) (.Sort .zero) (.ty C) := by
       rw [← shifts _ 1 0 0 (by omega)]
       exact weaken (weaken u)
-    have d := Full.j (Γ := Γ) (A := a.den V) (a := v) (c := w) (C := C) (z := z) (.ofDenotes t) (.ofDenotes hv) (.ofDenotes m)
-      (by rw [constantJ]; exact hw) (.ofDenotes hv) p (typed it)
-      (jConv t hv m hv (.refl t hv))
-      (jConvRaw t hv m hv p.hasType (by rw [constantJ]; exact typed u)).symm
+    have d := Full.pathRec (Γ := Γ) (A := a.den V) (a := v) (c := w) (C := C) (z := z) (.ofDenotes t) (.ofDenotes hv) (.ofDenotes m)
+      (by rw [constantJ]; exact hw) (.ofDenotes hv) p
     rw [constantJ] at d
     exact ⟨_,d⟩
   | escape b _ ih =>
     obtain ⟨v,hv⟩ := ih h
     have t := smallFormation h b
-    have k := Full.elimEmpty h.valid (.ofDenotes (weaken t))
-      (constBeta (.direct (.empty h.valid)) t hv.hasType (emptyTy Γ.ctx)) hv
+    have k := Full.emptyRec h.valid (.ofDenotes (weaken t)) hv
     rw [dropArg] at k
     exact ⟨_,k⟩
   | @iterate X R z b s n _ _ _ iz istn inat =>
@@ -1486,11 +2195,9 @@ theorem sound {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
     obtain ⟨w,hw⟩ := q
     have t := smallFormation h b
     have m := weaken (A := natTy Γ.ctx) (T := .Nat) t
-    have d := Full.elimNat (Γ := Γ) (C := (b.den V).reindex (natTy Γ.ctx).proj)
+    have d := Full.natRec (Γ := Γ) (C := (b.den V).reindex (natTy Γ.ctx).proj)
       (z := z) (s := s) (b := v) (t := w) (.ofDenotes m)
       (by rw [dropArg]; exact hv) (by rw [constantStep]; exact hw) hk
-      (constBeta (.direct .nat) t (.direct .zero) (natTy Γ.ctx)).symm (stepConv m)
-      (constBeta (.direct .nat) t hk.hasType (natTy Γ.ctx))
     rw [dropArg] at d
     exact ⟨_,d⟩
   | zero => exact ⟨_, .zero⟩

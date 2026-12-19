@@ -29,22 +29,56 @@ theorem specialize_uip (h : HasType D [] f uipSchema) :
 
 open Core
 
-/-- Coverage can return a different term, for example a normal form. -/
+/-- The family is fixed, but the term and signature are arbitrary. -/
+theorem no_k_full (e : Expr) :
+    ¬ ∃ a : KFam.Section, Full D loops e kGoal (.tm KFam a) := by
+  rintro ⟨a,_⟩
+  exact no_k_section ⟨a⟩
+
+theorem no_uip_full (e : Expr) :
+    ¬ ∃ a : UIPFam.Section, Full D twice e uipGoal (.tm UIPFam a) := by
+  rintro ⟨a,_⟩
+  exact no_uip_section ⟨a⟩
+
+abbrev loopDomain := Expr.Id (.Var 1) (.Var 0) (.Var 0)
+abbrev nextDomain := Expr.Id (.Var 2) (.Var 1) (.Var 1)
+
+/-- Stop before applying the candidate to the generic loop(s). -/
+theorem no_k_function (e : Expr) :
+    ¬ ∃ g : (L.PiTy KFam).Section,
+      Full D points e (.Pi loopDomain kGoal) (.tm _ g) := by
+  rintro ⟨_,h⟩
+  exact no_k_full (D := D) (fresh e) ⟨_,h.fresh_app⟩
+
+theorem no_uip_function (e : Expr) :
+    ¬ ∃ g : (L.PiTy ((L.reindex L.proj).PiTy UIPFam)).Section,
+      Full D points e (.Pi loopDomain (.Pi nextDomain uipGoal)) (.tm _ g) := by
+  rintro ⟨_,h⟩
+  exact no_uip_full (D := D) (fresh (fresh e)) ⟨_,h.fresh_app.fresh_app⟩
+
+/-- A term may be returned at a different type with a coherent comparison. -/
+def Covers (D : Signature) (Γ : Scope) (e T : Expr) (A : Small Γ) :=
+  ∃ (S : Expr) (B : Small Γ) (b : B.Section), Full D Γ e S (.tm B b) ∧ Dependent.Change D Γ S B T A
+
 theorem exclude_k
-    (cover : ∀ e, HasType D loops.raw e kGoal →
-      ∃ t, Deriv kNames.raw (Given kNames) t (.atom (.eq false true))) :
+    (cover : HasType D loops.raw (fresh (fresh (fresh f))) kGoal →
+      ∃ t, Deriv kNames.raw (Given kNames) t (.atom (.eq false true)) ∨
+        Covers D loops t kGoal KFam) :
     ¬ HasType D [] f kSchema := by
   intro h
-  obtain ⟨t,d⟩ := cover _ (specialize_k h)
-  exact no_k_deriv t d
+  obtain ⟨t,d | ⟨_,_,_,ht,c⟩⟩ := cover (specialize_k h)
+  · exact no_k_deriv t d
+  · exact no_k_full (D := D) t ⟨_,.change c ht⟩
 
 theorem exclude_uip
-    (cover : ∀ e, HasType D twice.raw e uipGoal →
-      ∃ t, Deriv uipNames.raw (Given uipNames) t (.atom (.eq .left .right))) :
+    (cover : HasType D twice.raw (fresh (atLoops f)) uipGoal →
+      ∃ t, Deriv uipNames.raw (Given uipNames) t (.atom (.eq .left .right)) ∨
+        Covers D twice t uipGoal UIPFam) :
     ¬ HasType D [] f uipSchema := by
   intro h
-  obtain ⟨t,d⟩ := cover _ (specialize_uip h)
-  exact no_uip_deriv t d
+  obtain ⟨t,d | ⟨_,_,_,ht,c⟩⟩ := cover (specialize_uip h)
+  · exact no_uip_deriv t d
+  · exact no_uip_full (D := D) t ⟨_,.change c ht⟩
 
 -- Check a nested J / Nat computation with a dependent pair as the counter.
 example : Deriv kNames.raw (Given kNames)
