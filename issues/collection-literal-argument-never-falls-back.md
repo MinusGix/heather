@@ -39,3 +39,4 @@ because of `9`. An empty literal names no item and still waits.
 ## Log
 
 - 2026-12-19: Fixed: a list literal with an item falls back to a list of its first item's type when nothing else in its call settles its parameter's type; lib/_tests/lang/collection_literal_fallback_tests.hthr.
+- 2026-12-19: 2026-12-19: The whole-library check found one more consequence. `List::insertion_sort((<=), [3, 1, 2, 1])` in `lib/_tests/std/data/sorting_tests.hthr` was refused because the section had no carrier. It now takes its carrier from the list's fallback and checks, so `sort_section_first` is a theorem rather than an expected refusal.

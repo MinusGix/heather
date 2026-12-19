@@ -95,7 +95,7 @@ theorem sort_bytes_section(xs: List<u8>): xs.SortedPerm((<=), xs.insertion_sort(
 }
 theorem sorted_bytes_section(xs, out: List<u8>, h: xs.SortedPerm((<=), out)): xs.SortedPerm(BitVec::unsigned_le, out) { h }
 
-// Placed before the list, the symbol has no carrier yet (the receiver
-// spelling above gives it one), the same as the unparenthesised `<=`.
-// expect-error: is not pinned here
+// Placed before the list, the symbol takes its carrier from the list: a
+// literal that alone types the parameter falls back to a list of naturals
+// (issues/collection-literal-argument-never-falls-back.md).
 theorem sort_section_first(): List::insertion_sort((<=), [3, 1, 2, 1]) = [1, 1, 2, 3] { refl }
