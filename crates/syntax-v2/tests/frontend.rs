@@ -304,12 +304,17 @@ fn namespace_recovery_balances_failed_item() {
 fn theorem_equality_and_legacy_proofs() {
     for rhs in [
         "x",
+        "Frame { x: v }",
+        "Wrap<A> { inner: Frame { x: v } }",
+        "f(Frame { x: Frame { x: v } })",
+        "[T; n]",
+        "⟨[T; n], x⟩",
         "match x { Zero => 0, Succ(n) => Succ(n) }",
         "if x { x } else { x }",
         "corec Stream x { head => x }",
         "{ let y := x; y }",
     ] {
-        for body in ["{ Refl() }", "= Refl();"] {
+        for body in ["{ Refl() }", "= Refl();", ":= Refl();"] {
             let src = format!("theorem t(x: Nat): x = {rhs} {body}");
             let a = clean(&src);
             let Item::Theorem(_, goal, proof) = a[a.roots[0]].kind.item else { panic!() };
@@ -318,7 +323,7 @@ fn theorem_equality_and_legacy_proofs() {
             assert_eq!(&src.as_str()[a[r].span], rhs);
             let call = match a[proof].kind {
                 Expr::Block(ref stmts, Some(e)) if stmts.is_empty() && body.starts_with('{') => e,
-                _ if body.starts_with('=') => proof,
+                _ if body.ends_with(';') => proof,
                 _ => panic!("{src}"),
             };
             assert_eq!(shape(&a, call), "Call(Refl [])");

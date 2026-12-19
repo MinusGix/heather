@@ -474,6 +474,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         self.nested(|p| p.pratt(Context::Type))
     }
 
+    fn record_fields(tokens: &[Token]) -> bool {
+        matches!(tokens, [Token { kind: LBrace, .. }, Token { kind: Ident, .. },
+            Token { kind: Colon, .. }, ..])
+    }
+
     // Only the first ambiguous '=' needs a scan. Never cross a statement,
     // proof body or declaration boundary.
     fn equality(&self, context: Context) -> bool {
@@ -490,17 +495,18 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         // Skip its bodies before looking for a separate proof delimiter.
         let mut pending = usize::from(rest[0].kind == LBrace);
         let mut braces = 0usize;
-        for t in rest {
+        for (i, t) in rest.iter().enumerate() {
             match t.kind {
                 Eof | Namespace | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Import => return false,
                 LBrace if braces > 0 => braces += 1,
                 RBrace if braces > 0 => braces -= 1,
                 _ if braces > 0 => {}
-                LParen | LBracket => depth += 1,
-                RParen | RBracket => depth = depth.saturating_sub(1),
+                LParen | LBracket | LAngle => depth += 1,
+                RParen | RBracket | RAngle => depth = depth.saturating_sub(1),
                 If if goal => pending += 2,
                 Match | Corec if goal => pending += 1,
+                LBrace if goal && Self::record_fields(&rest[i..]) => braces = 1,
                 LBrace if pending > 0 => {
                     pending -= 1;
                     braces = 1;
@@ -509,7 +515,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Assign if depth == 0 && goal => return true,
                 Define => return true,
                 LBrace => return depth == 0 && goal,
-                Semi | RBrace | Let | Var | Const => return false,
+                Semi if depth == 0 => return false,
+                RBrace | Let | Var | Const => return false,
                 _ => {}
             }
         }
@@ -539,6 +546,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let mut depth = 0;
         let mut parens = 0;
         let mut brackets = 0;
+        let mut constructors = 0;
         let mut saw_close = false;
         for (j,t) in ts.iter().enumerate().take(end).skip(i) {
             match t.kind {
@@ -547,19 +555,21 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     saw_close = true;
                     depth -= 1;
                     if depth == 0 {
-                        if parens != 0 || brackets != 0 { return false; }
+                        if parens != 0 || brackets != 0 || constructors != 0 { return false; }
                         return !matches!(ts[j+1].kind,
                             Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
-                            Match | If | Corec | By);
+                            Match | If | Corec | By | LAngle);
                     }
                 }
                 LParen => parens += 1,
                 RParen if parens > 0 => parens -= 1,
                 LBracket => brackets += 1,
                 RBracket if brackets > 0 => brackets -= 1,
+                LAngle => constructors += 1,
+                RAngle if constructors > 0 => constructors -= 1,
                 Semi if brackets > 0 => {}
                 Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus |
-                Not | Squash | Assign | Eq => {}
+                Not | Squash | Assign | Eq | Approx | Concat => {}
                 _ => return false,
             }
         }
@@ -699,8 +709,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 match self.kind() {
                     LBrace if context != Context::Fields
                         && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Generic(..))
-                        && self.ast[TokId(self.pos.0+1)].kind == Ident
-                        && self.ast[TokId(self.pos.0+2)].kind == Colon =>
+                        && Self::record_fields(&self.ast.tokens[self.pos.0 as usize..]) =>
                     {
                         self.bump();
                         let args = self.list(RBrace, |p| {

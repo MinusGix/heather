@@ -104,3 +104,29 @@ fn malformed_surface_forms_recover_at_next_declaration() {
         assert_eq!(format_ast(&ast), "axiom good: T;\n");
     }
 }
+
+#[test]
+fn generic_arguments_accept_surface_operators_and_constructors() {
+    for (surface, core) in [
+        ("F<A ≈ B>", "F<Same(A, B)>"),
+        ("F<x ++ y>", "F<Concat(x, y)>"),
+        ("F<⟨a, b⟩>", "F<AnonCtor(a, b)>"),
+        ("F<⟨G<A>, ⟨b, c⟩⟩>", "F<AnonCtor(G<A>, AnonCtor(b, c))>"),
+    ] {
+        let src = format!("axiom t: {surface};");
+        let ast = parse_decl(&src).unwrap();
+        assert_eq!(format_ast(&ast), format!("axiom t: {core};\n"));
+    }
+}
+
+#[test]
+fn comparisons_respect_anonymous_constructor_boundaries() {
+    for expr in ["a<⟨b > c, d⟩", "⟨a<b, c⟩ > d", "a<b>⟨c, d⟩"] {
+        let src = format!("axiom t: {expr};");
+        let ast = parse_decl(&src).unwrap();
+        assert!(!ast.exprs.iter().any(|e| matches!(e.kind, Expr::Generic(..))), "{expr}");
+    }
+    for expr in ["F<⟨a, b>", "F<a, b⟩>"] {
+        assert!(parse_decl(&format!("axiom t: {expr};")).is_err(), "{expr}");
+    }
+}
