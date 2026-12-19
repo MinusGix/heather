@@ -2597,6 +2597,23 @@ impl Inference<'_> {
                     level: element_level.clone(),
                     tm: Rc::new(element),
                 };
+                // The element type as the expected type spells it, where one of
+                // its arguments is it: the normal form unfolds a type function
+                // (`List<Sem(Nat)>`'s element to the Π `Sem(Nat)` stands for),
+                // and an element `Pointed::ret(n)` then has no carrier to find
+                // (issues/collection-literal-element-unfolds-type-function.md).
+                let element_ty = match expected {
+                    Type::El { tm, .. } => {
+                        let (_, args) = crate::spelling::app_spine(tm);
+                        args.iter()
+                            .rev()
+                            .map(|a| Type::El { level: element_level.clone(), tm: Rc::clone(a) })
+                            .find(|spelled| *spelled == element_ty
+                                || self.conv_types(cx, spelled, &element_ty, &element_level))
+                            .unwrap_or(element_ty)
+                    }
+                    _ => element_ty,
+                };
 
                 let (from, from_ty, _) =
                     self.project_field(cx, &ind, &goal, dict, from_field, span)?;

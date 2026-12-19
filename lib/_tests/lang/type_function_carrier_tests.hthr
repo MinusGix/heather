@@ -1,0 +1,58 @@
+// A carrier that is a type function (`fn Reader(A: Type) → Type`), not a
+// declared generic type, reaches `Pointed::ret`'s `M` only through the
+// application `Reader(Nat)` as written. Two places used to lose it before the
+// item was checked: a list literal's element type, read off the normal form
+// (issues/collection-literal-element-unfolds-type-function.md), and a
+// constructor's child argument whose type came off a callee's statement,
+// which the constructor did not recognize as its own family
+// (issues/constructor-child-type-read-only-inline.md). Both were met in the
+// x86-64 model's `Sem` (lib/x86/insn/general/stack_instr.hthr).
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat; import list;
+
+fn Reader(A: Type) → Type { Nat → A }
+
+instance Pointed<Reader> { pure := λ {A} a => λ _ => a }
+
+fn runAll(xs: List<Reader(Nat)>, k: Nat) → List<Nat> { xs.map(λ r => r(k)) }
+
+fn asked() → Reader(Nat) { λ k => k }
+
+// A literal at a list of the carrier: each item finds `M := Reader`.
+fn one(n: Nat) → List<Reader(Nat)> { [Pointed::ret(n)] }
+fn two(n: Nat) → List<Reader(Nat)> { [Pointed::ret(n), asked()] }
+
+theorem one_runs(n, k: Nat): runAll(one(n), k) = [n] { refl }
+theorem two_runs(n, k: Nat): runAll(two(n), k) = [n, k] { refl }
+
+// The same literal at a declared generic type was already read so.
+fn someOne(n: Nat) → List<Option<Nat>> { [Pointed::ret(n)] }
+theorem some_one(n: Nat): someOne(n) = [Some(n)] { refl }
+
+// A constructor whose tail is a call's result: the tail's type is the
+// family, and it fixes the head's type.
+fn same<T>(xs: List<T>) → List<T> { xs }
+
+fn pushed(n: Nat, xs: List<Reader(Nat)>) → List<Reader(Nat)> {
+    let ys = Cons(Pointed::ret(n), same(xs));
+    ys
+}
+theorem pushed_runs(n, k: Nat): runAll(pushed(n, [asked()]), k) = [n, k] { refl }
+
+fn pushedMapped(n: Nat, xs: List<Reader(Nat)>) → List<Reader(Nat)> {
+    let ys = xs.map(λ r => r);
+    Cons(Pointed::ret(n), ys) ++ xs
+}
+theorem pushed_mapped_runs(n, k: Nat): runAll(pushedMapped(n, [asked()]), k) = [n, k, k] { refl }
+
+fn someFront(n: Nat, xs: List<Option<Nat>>) → List<Option<Nat>> {
+    let ys = Cons(Pointed::ret(n), same(xs));
+    ys
+}
+theorem some_front(n: Nat): someFront(n, [None]) = [Some(n), None] { refl }
+
+// With nothing to fix the element, the head's own refusal is still the one
+// reported.
+// expect-error: needs the type constructor `M`
+fn nothing_fixes(n: Nat) → Nat { let ys = Cons(Pointed::ret(n), Nil); 0 }

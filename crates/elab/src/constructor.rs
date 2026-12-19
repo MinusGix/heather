@@ -1140,6 +1140,12 @@ impl Constructors<'_> {
             } else {
                 (ty, lvl)
             };
+            // A child whose type came off a callee's statement is spelled
+            // `El(app(D#tycode_fn^δ; ā))` (`Cons(Pointed::ret(b), f(xs))`),
+            // and `tag_of` reads only the inline encoding: read the
+            // registry's inline copy, as a parameter's own type already is
+            // (issues/constructor-child-type-read-only-inline.md).
+            let ty = self.unspell_here(&ty).unwrap_or(ty);
             if self.tag_of(&ty)?.tag != ind.tag {
                 return None;
             }
