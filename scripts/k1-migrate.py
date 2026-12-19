@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Read-only legacy Heather surface scan, or convert one file to K1 syntax."""
+"""Scan legacy Heather, or convert and optionally K1-check one file."""
 import argparse
 from collections import Counter, defaultdict
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 # Keep offsets and newlines stable. A literal remains an opaque expression token.
 TRIVIA = re.compile(
     r"//[^\n]*|/\*.*?(?:\*/|\Z)"
     r'|"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n|\Z))'
-    r"|'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n|\Z))", re.S)
+    r"|(?<![\w'])'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n|\Z))", re.S)
 WORDS = """let have record inductive while for mut mutual calc by class instance
     codata owned runtime generate register designation datarepr partial meta
     section evidence spec rule laid interface def export priv require within
@@ -101,10 +103,58 @@ def nested(code, header):
             stack.pop()
 
 
+def surface_edits(source, code):
+    """Use masked offsets, removing only tokens and literal horizontal spaces."""
+    for m in re.finditer(r"(?<![\w.:'?])refl\b(?!['(])", code):
+        if re.search(r"\b(?:fn|theorem|let|have|def)\s+$", code[max(0, m.start()-80):m.start()]):
+            continue
+        if not re.match(r"\s*:", code[m.end():m.end()+32]):
+            yield m.start(), m.end(), "Refl()"
+    for m in re.finditer(r"\bself(?=\s+\w+\s*:)", code):
+        yield m.start(), m.end() + int(source[m.end()] == " "), ""
+
+    # Leave inferred binders for review because v2 needs an explicit domain.
+    for m in re.finditer(r"λ\s*(\()\s*\w+\s*:[^(){};]+?(\))\s*(=>)", code):
+        yield m.start(), m.start()+1 + int(source[m.start()+1] == " "), ""
+        yield m.start(1), m.end(1), "|"
+        yield m.start(2), m.end(2), "|"
+        yield m.start(3) - int(source[m.start(3)-1] == " "), m.end(3), ""
+
+    # Wrap a qualified declaration in a namespace, keeping references intact.
+    # Walk balanced groups so implicit parameters and inner matches don't
+    # terminate the declaration.
+    header = r"(?m)^(fn|theorem)\s+(\w+)(::)(\w+)\b(?!::)"
+    for m in re.finditer(header, code):
+        stack = []
+        for tok in PUNCT.finditer(code, m.end()):
+            t = tok[0]
+            if t in CLOSE:
+                stack.append(CLOSE[t])
+            elif t in CLOSE.values():
+                if not stack or stack.pop() != t:
+                    break
+            if not stack and t in ("}", ";"):
+                yield m.start(1), m.end(1), "namespace"
+                yield m.start(3), m.end(3), " { " + m[1] + " "
+                yield tok.end(), tok.end(), " }"
+                break
+
+    # Simple theorem statements only. In a call, x = y may be a named
+    # argument, so don't globally replace == in expression position.
+    simple = (r"\btheorem\s+(?:\w+::)?\w+(?:<[\w, ]+>)?(?:\([^();{}]*\))?\s*:\s*"
+              r"\w+(?:\s*(==|=)\s*\w+)?\s*(=(?![=>]))\s*"
+              r"\w+(?:\([^;{}]*\))?\s*(;)")
+    for m in re.finditer(simple, code):
+        if m[1] == "==":
+            yield m.start(1), m.end(1), "="
+        yield m.start(2), m.end(2), "{"
+        yield m.start(3), m.end(3), " }"
+
+
 def convert(source):
-    # Theorem expression and block forms, binders and equality already match.
     code = TRIVIA.sub(mask, source)
-    edits = []
+    edits = list(surface_edits(source, code))
+    constructors = set()
     hits = defaultdict(set)
     tactic_pos = -1
     last = 0
@@ -147,6 +197,10 @@ def convert(source):
                 complex_field = re.search(r"[{|]|:=|\b(?:constructor|inductive|record|where)\b", fields)
                 if close >= 0 and simple and not complex_field:
                     edits.append((i, end, "struct"))
+                    # With no value parameters, R(args) is a constructor or
+                    # pattern. The type itself is written R or R<T>.
+                    if "(" not in header[0]:
+                        constructors.add(header[1])
                     continue
             word = "complex record"
         elif word == "by":
@@ -157,6 +211,11 @@ def convert(source):
         elif word in ("<-", "←"):
             word = "monadic bind"
         hits[word].add(line)
+
+    if constructors:
+        names = "|".join(sorted(constructors))
+        for call in re.finditer(r"(?<![\w.:'?])(?:" + names + r")(?=\()", code):
+            edits.append((call.start(), call.start(), "Mk"))
 
     pieces = []
     cursor = 0
@@ -210,15 +269,27 @@ def diagnostics(path, hits):
 def self_test():
     unchanged = [
         "fn f<A>({x: A}, a, b: Nat) -> A { x }",
-        "theorem same(a: Nat): a = a = refl;",
         "have h: a = b := proof;",
         "let f := λ have b => have;",
-        "theorem same(a: Nat): a = a { refl }",
+        "theorem same(a: Nat): a = a { Refl() }",
         'let s := "by omega // let x = 2; \\"record\\""; // while',
         "/* calc\nrecord R { x: T } */ let c := '=';",
         "import tactic for tactics; fn g(have: T, by: Nat) { have }",
     ]
     cases = [
+        ("theorem same(a: Nat): a == a = refl;", "theorem same(a: Nat): a = a { Refl() }"),
+        ("fn Box::id<A>(self x: Box<A>) → Box<A> { x }",
+         "namespace Box { fn id<A>(x: Box<A>) → Box<A> { x } }"),
+        ('let s = "refl == λ"; // refl', 'let s := "refl == λ"; // refl'),
+        ("λ (x: List<Nat>) => x", "|x: List<Nat>| x"),
+        ("let x' = a; let y' = b;", "let x' := a; let y' := b;"),
+        ("theorem N::t(): T = pf;", "namespace N { theorem t(): T { pf } }"),
+        ("λ /*refl*/ (x: T) => x", "/*refl*/ |x: T| x"),
+        ("fn id<A>(x: List<A>) → List<A> { x }", "fn id<A>(x: List<A>) → List<A> { x }"),
+        ("record R<A> { x: A } fn f<A>(x: A) → R<A> { R(x) }",
+         "struct R<A> { x: A } fn f<A>(x: A) → R<A> { MkR(x) }"),
+        ("record D(n: Nat) { x: Nat } fn f(n: Nat) → D(n) { D(n) }",
+         "struct D(n: Nat) { x: Nat } fn f(n: Nat) → D(n) { D(n) }"),
         ("record Choice { A, B }", "record Choice { A, B }"),
         ("have h: Eq<x = y> = pf;", "have h: Eq<x = y> := pf;"),
         ("let x=1;", "let x := 1;"),
@@ -251,16 +322,32 @@ def main():
     mode.add_argument("--input", type=Path)
     mode.add_argument("--scan", type=Path)
     mode.add_argument("--self-test", action="store_true")
+    p.add_argument("--check", action="store_true",
+                   help="run heather-k1 check on converted input (diagnostics on stderr)")
+    p.add_argument("--k1", default="heather-k1", help="path to the K1 CLI")
     p.add_argument("--out", type=Path)
     p.add_argument("--report", action="store_true", help="summarize scan instead of listing locations")
     args = p.parse_args()
-    if (args.out and not args.input) or (args.report and not args.scan):
-        p.error("--out requires --input and --report requires --scan")
+    if ((args.out or args.check) and not args.input) or (args.report and not args.scan):
+        p.error("--out/--check require --input and --report requires --scan")
     if args.self_test:
         self_test()
     elif args.input:
         output, hits, _ = convert(args.input.read_bytes().decode())
         diagnostics(args.input, hits)
+        if args.check:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / args.input.name
+                path.write_bytes(output.encode())
+                try:
+                    result = subprocess.run([args.k1, "check", str(path)],
+                                            capture_output=True, text=True)
+                except OSError as e:
+                    p.error(str(e))
+                message = (result.stdout + result.stderr).replace(str(path), str(args.input))
+                sys.stderr.write(message)
+                if result.returncode:
+                    sys.exit(result.returncode)
         if args.out:
             if args.out.exists() and args.out.samefile(args.input):
                 p.error("refusing to overwrite input")
