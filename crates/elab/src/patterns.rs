@@ -102,6 +102,16 @@ struct PatCol {
 /// census that §5 needs.
 struct Compile {
     next: usize,
+    /// The number this compilation's first placeholder takes ([`slot`]). A
+    /// shared body is parked in an alias under its placeholder's name (§5.2),
+    /// and this pass runs again on every level it emits (§9) with that alias
+    /// in scope, so an inner run that counted from zero would park its own
+    /// shared body under the outer run's name and every reference to the
+    /// outer body below it would read the inner one: an arm would silently
+    /// get another arm's body
+    /// (issues/shared-arm-body-shadowed-by-inner-level.md). Each run starts
+    /// past every placeholder in scope, as the column names do.
+    base: usize,
     /// The form the *written* match was spelled as, carried so that a
     /// generated inner level names it rather than saying `match` at a block
     /// whose text says `split` (issues/diagnostics-name-the-written-form.md).
@@ -165,9 +175,15 @@ fn unreachable_msg(a: &Arm, before: &[Arm], form: MatchForm) -> String {
 
 /// The placeholder a leaf carries until §5 decides between sharing and
 /// copying. Unspellable, so it can only ever refer to what this module put
-/// there.
-fn slot(body: usize) -> String {
-    format!("#arm{body}")
+/// there. `number` is the arm's index past its compilation's
+/// [`Compile::base`].
+fn slot(number: usize) -> String {
+    format!("#arm{number}")
+}
+
+/// The number of a placeholder's name, [`slot`]'s inverse.
+fn slot_number(name: &str) -> Option<usize> {
+    name.strip_prefix("#arm").and_then(|d| d.parse::<usize>().ok())
 }
 
 /// Pattern elaboration's part of the elaborator.
@@ -287,10 +303,14 @@ impl Patterns<'_> {
         for a in &arms {
             pat_names(&a.binders, &mut bump);
         }
+        // The same for the placeholders: an enclosing run's shared bodies are
+        // aliases in scope here, and this run's must not take their names.
+        let base = cx.aliases.iter().filter_map(|a| slot_number(&a.name)).map(|k| k + 1).max().unwrap_or(0);
         let mut st = Compile {
             form,
             generated,
             next,
+            base,
             uses: vec![0; arms.len()],
             binding: vec![false; arms.len()],
             synthetic,
@@ -679,7 +699,7 @@ impl Patterns<'_> {
                 if r.pats.iter().any(|p| p.name() != "_") {
                     st.binding[r.body] = true;
                 }
-                (r.pats.clone(), placeholder(r.body, arms[r.body].body.span))
+                (r.pats.clone(), placeholder(st.base + r.body, arms[r.body].body.span))
             } else {
                 let cols: Vec<String> = (0..arity).map(|_| st.fresh()).collect();
                 let body = self.compile(st, arms, &cols, sub, span)?;
@@ -862,13 +882,13 @@ impl Patterns<'_> {
             }
         }
         if stmts.is_empty() {
-            return placeholder(r.body, span);
+            return placeholder(st.base + r.body, span);
         }
         st.binding[r.body] = true;
         Expr {
             kind: ExprKind::Block(Box::new(Block {
                 stmts,
-                result: Box::new(placeholder(r.body, span)),
+                result: Box::new(placeholder(st.base + r.body, span)),
                 ons: vec![],
                 span,
             })),
@@ -930,7 +950,7 @@ impl Patterns<'_> {
                         let t = self.elab_check(&cx2, &a.body, result, mlvl)?;
                         cx2.aliases.push(Rc::new(Alias {
                             skel: None,
-                            name: slot(i),
+                            name: slot(st.base + i),
                             depth: cx2.names.len(),
                             term: Rc::new(t),
                             ty: result.clone(),
@@ -964,7 +984,7 @@ impl Patterns<'_> {
                 }
             }
         }
-        let out = out.into_iter().map(|a| fill_arm(a, &bodies)).collect();
+        let out = out.into_iter().map(|a| fill_arm(a, st.base, &bodies)).collect();
         Ok((cx2, out))
     }
 
@@ -1522,9 +1542,9 @@ fn wild(span: Span) -> Pat {
     }
 }
 
-fn placeholder(body: usize, span: Span) -> Expr {
+fn placeholder(number: usize, span: Span) -> Expr {
     Expr {
-        kind: ExprKind::Var(slot(body)),
+        kind: ExprKind::Var(slot(number)),
         span,
     }
 }
@@ -1542,20 +1562,22 @@ fn let_alias(name: &str, col: &str, span: Span) -> Stmt {
     }
 }
 
-/// Substitute the settled bodies for their placeholders. Only the node shapes
-/// this module generates are walked — a placeholder cannot occur anywhere
-/// else, since its name is unspellable.
-fn fill_arm(a: Arm, bodies: &[Option<Expr>]) -> Arm {
+/// Substitute the settled bodies for their placeholders, which are numbered
+/// from `base`. Only the node shapes this module generates are walked — a
+/// placeholder cannot occur anywhere else, since its name is unspellable. A
+/// placeholder numbered below `base` is an enclosing compilation's shared
+/// body and stays the reference to it.
+fn fill_arm(a: Arm, base: usize, bodies: &[Option<Expr>]) -> Arm {
     Arm {
-        body: fill(a.body, bodies),
+        body: fill(a.body, base, bodies),
         ..a
     }
 }
 
-fn fill(e: Expr, bodies: &[Option<Expr>]) -> Expr {
+fn fill(e: Expr, base: usize, bodies: &[Option<Expr>]) -> Expr {
     match e.kind {
         ExprKind::Var(ref n) => {
-            let Some(i) = n.strip_prefix("#arm").and_then(|d| d.parse::<usize>().ok()) else {
+            let Some(i) = slot_number(n).and_then(|k| k.checked_sub(base)) else {
                 return e;
             };
             match bodies.get(i).and_then(|b| b.clone()) {
@@ -1575,7 +1597,7 @@ fn fill(e: Expr, bodies: &[Option<Expr>]) -> Expr {
             Expr {
                 kind: ExprKind::Block(Box::new(Block {
                     stmts,
-                    result: Box::new(fill(*result, bodies)),
+                    result: Box::new(fill(*result, base, bodies)),
                     ons,
                     span,
                 })),
@@ -1597,7 +1619,7 @@ fn fill(e: Expr, bodies: &[Option<Expr>]) -> Expr {
                 scrut,
                 eqbind,
                 motive,
-                arms: arms.into_iter().map(|a| fill_arm(a, bodies)).collect(),
+                arms: arms.into_iter().map(|a| fill_arm(a, base, bodies)).collect(),
                 test: test.clone(),
             },
             span: e.span,

@@ -1,0 +1,172 @@
+// A deep `match` whose arms overlap takes the first arm that matches, at
+// every value (docs/language/matching/nested-match-patterns-design.md §3.3).
+// The pattern compiler emits one nested `match` per column and shares a
+// body that lands in several leaves; an inner level used to park its own
+// shared body under the outer level's name, and an arm then ran another
+// arm's body (issues/shared-arm-body-shadowed-by-inner-level.md): `two`
+// below gave 4 at `(D, A)` and 5 at `(C, A)`, where the second arm gives 2.
+// Each function is stated at every value of its scrutinee. Tests, not
+// library: nothing imports this module.
+import pair;
+
+inductive K { A, B, C, D }
+
+// The second arm is shared by the `D` level and the `_` level, each of which shares a body of its own.
+fn two(x: K, y: K) → Nat {
+    match Pair(x, y) {
+        Pair(A, _) => 1,
+        Pair(_, A) => 2,
+        Pair(D, _) => 4,
+        Pair(_, _) => 5,
+    }
+}
+
+theorem two_aa(): two(A, A) = 1 { refl }
+theorem two_ab(): two(A, B) = 1 { refl }
+theorem two_ac(): two(A, C) = 1 { refl }
+theorem two_ad(): two(A, D) = 1 { refl }
+theorem two_ba(): two(B, A) = 2 { refl }
+theorem two_bb(): two(B, B) = 5 { refl }
+theorem two_bc(): two(B, C) = 5 { refl }
+theorem two_bd(): two(B, D) = 5 { refl }
+theorem two_ca(): two(C, A) = 2 { refl }
+theorem two_cb(): two(C, B) = 5 { refl }
+theorem two_cc(): two(C, C) = 5 { refl }
+theorem two_cd(): two(C, D) = 5 { refl }
+theorem two_da(): two(D, A) = 2 { refl }
+theorem two_db(): two(D, B) = 4 { refl }
+theorem two_dc(): two(D, C) = 4 { refl }
+theorem two_dd(): two(D, D) = 4 { refl }
+
+// The same with an arm that names both columns.
+fn three(x: K, y: K) → Nat {
+    match Pair(x, y) {
+        Pair(A, _) => 1,
+        Pair(_, A) => 2,
+        Pair(B, C) => 3,
+        Pair(_, _) => 5,
+    }
+}
+
+theorem three_aa(): three(A, A) = 1 { refl }
+theorem three_ab(): three(A, B) = 1 { refl }
+theorem three_ac(): three(A, C) = 1 { refl }
+theorem three_ad(): three(A, D) = 1 { refl }
+theorem three_ba(): three(B, A) = 2 { refl }
+theorem three_bb(): three(B, B) = 5 { refl }
+theorem three_bc(): three(B, C) = 3 { refl }
+theorem three_bd(): three(B, D) = 5 { refl }
+theorem three_ca(): three(C, A) = 2 { refl }
+theorem three_cb(): three(C, B) = 5 { refl }
+theorem three_cc(): three(C, C) = 5 { refl }
+theorem three_cd(): three(C, D) = 5 { refl }
+theorem three_da(): three(D, A) = 2 { refl }
+theorem three_db(): three(D, B) = 5 { refl }
+theorem three_dc(): three(D, C) = 5 { refl }
+theorem three_dd(): three(D, D) = 5 { refl }
+
+// All five shapes together.
+fn five(x: K, y: K) → Nat {
+    match Pair(x, y) {
+        Pair(A, _) => 1,
+        Pair(_, A) => 2,
+        Pair(B, C) => 3,
+        Pair(D, _) => 4,
+        Pair(_, _) => 5,
+    }
+}
+
+theorem five_aa(): five(A, A) = 1 { refl }
+theorem five_ab(): five(A, B) = 1 { refl }
+theorem five_ac(): five(A, C) = 1 { refl }
+theorem five_ad(): five(A, D) = 1 { refl }
+theorem five_ba(): five(B, A) = 2 { refl }
+theorem five_bb(): five(B, B) = 5 { refl }
+theorem five_bc(): five(B, C) = 3 { refl }
+theorem five_bd(): five(B, D) = 5 { refl }
+theorem five_ca(): five(C, A) = 2 { refl }
+theorem five_cb(): five(C, B) = 5 { refl }
+theorem five_cc(): five(C, C) = 5 { refl }
+theorem five_cd(): five(C, D) = 5 { refl }
+theorem five_da(): five(D, A) = 2 { refl }
+theorem five_db(): five(D, B) = 4 { refl }
+theorem five_dc(): five(D, C) = 4 { refl }
+theorem five_dd(): five(D, D) = 4 { refl }
+
+// Three columns, so a shared body crosses two generated levels.
+fn deep(x: K, y: K, z: K) → Nat {
+    match Pair(x, Pair(y, z)) {
+        Pair(A, Pair(_, _)) => 1,
+        Pair(_, Pair(A, _)) => 2,
+        Pair(_, Pair(_, A)) => 3,
+        Pair(B, Pair(B, _)) => 4,
+        Pair(_, Pair(C, C)) => 5,
+        Pair(D, Pair(_, D)) => 6,
+        Pair(_, Pair(_, _)) => 7,
+    }
+}
+
+theorem deep_aaa(): deep(A, A, A) = 1 { refl }
+theorem deep_aab(): deep(A, A, B) = 1 { refl }
+theorem deep_aac(): deep(A, A, C) = 1 { refl }
+theorem deep_aad(): deep(A, A, D) = 1 { refl }
+theorem deep_aba(): deep(A, B, A) = 1 { refl }
+theorem deep_abb(): deep(A, B, B) = 1 { refl }
+theorem deep_abc(): deep(A, B, C) = 1 { refl }
+theorem deep_abd(): deep(A, B, D) = 1 { refl }
+theorem deep_aca(): deep(A, C, A) = 1 { refl }
+theorem deep_acb(): deep(A, C, B) = 1 { refl }
+theorem deep_acc(): deep(A, C, C) = 1 { refl }
+theorem deep_acd(): deep(A, C, D) = 1 { refl }
+theorem deep_ada(): deep(A, D, A) = 1 { refl }
+theorem deep_adb(): deep(A, D, B) = 1 { refl }
+theorem deep_adc(): deep(A, D, C) = 1 { refl }
+theorem deep_add(): deep(A, D, D) = 1 { refl }
+theorem deep_baa(): deep(B, A, A) = 2 { refl }
+theorem deep_bab(): deep(B, A, B) = 2 { refl }
+theorem deep_bac(): deep(B, A, C) = 2 { refl }
+theorem deep_bad(): deep(B, A, D) = 2 { refl }
+theorem deep_bba(): deep(B, B, A) = 3 { refl }
+theorem deep_bbb(): deep(B, B, B) = 4 { refl }
+theorem deep_bbc(): deep(B, B, C) = 4 { refl }
+theorem deep_bbd(): deep(B, B, D) = 4 { refl }
+theorem deep_bca(): deep(B, C, A) = 3 { refl }
+theorem deep_bcb(): deep(B, C, B) = 7 { refl }
+theorem deep_bcc(): deep(B, C, C) = 5 { refl }
+theorem deep_bcd(): deep(B, C, D) = 7 { refl }
+theorem deep_bda(): deep(B, D, A) = 3 { refl }
+theorem deep_bdb(): deep(B, D, B) = 7 { refl }
+theorem deep_bdc(): deep(B, D, C) = 7 { refl }
+theorem deep_bdd(): deep(B, D, D) = 7 { refl }
+theorem deep_caa(): deep(C, A, A) = 2 { refl }
+theorem deep_cab(): deep(C, A, B) = 2 { refl }
+theorem deep_cac(): deep(C, A, C) = 2 { refl }
+theorem deep_cad(): deep(C, A, D) = 2 { refl }
+theorem deep_cba(): deep(C, B, A) = 3 { refl }
+theorem deep_cbb(): deep(C, B, B) = 7 { refl }
+theorem deep_cbc(): deep(C, B, C) = 7 { refl }
+theorem deep_cbd(): deep(C, B, D) = 7 { refl }
+theorem deep_cca(): deep(C, C, A) = 3 { refl }
+theorem deep_ccb(): deep(C, C, B) = 7 { refl }
+theorem deep_ccc(): deep(C, C, C) = 5 { refl }
+theorem deep_ccd(): deep(C, C, D) = 7 { refl }
+theorem deep_cda(): deep(C, D, A) = 3 { refl }
+theorem deep_cdb(): deep(C, D, B) = 7 { refl }
+theorem deep_cdc(): deep(C, D, C) = 7 { refl }
+theorem deep_cdd(): deep(C, D, D) = 7 { refl }
+theorem deep_daa(): deep(D, A, A) = 2 { refl }
+theorem deep_dab(): deep(D, A, B) = 2 { refl }
+theorem deep_dac(): deep(D, A, C) = 2 { refl }
+theorem deep_dad(): deep(D, A, D) = 2 { refl }
+theorem deep_dba(): deep(D, B, A) = 3 { refl }
+theorem deep_dbb(): deep(D, B, B) = 7 { refl }
+theorem deep_dbc(): deep(D, B, C) = 7 { refl }
+theorem deep_dbd(): deep(D, B, D) = 6 { refl }
+theorem deep_dca(): deep(D, C, A) = 3 { refl }
+theorem deep_dcb(): deep(D, C, B) = 7 { refl }
+theorem deep_dcc(): deep(D, C, C) = 5 { refl }
+theorem deep_dcd(): deep(D, C, D) = 6 { refl }
+theorem deep_dda(): deep(D, D, A) = 3 { refl }
+theorem deep_ddb(): deep(D, D, B) = 7 { refl }
+theorem deep_ddc(): deep(D, D, C) = 7 { refl }
+theorem deep_ddd(): deep(D, D, D) = 6 { refl }
