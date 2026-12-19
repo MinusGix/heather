@@ -338,3 +338,98 @@ impl Simp<'_> {
         Ok(proof)
     }
 }
+
+impl Simp<'_> {
+    fn check_step(
+        &self,
+        step: usize,
+        from: &Expr,
+        to: &Expr,
+        p: &Expr,
+    ) -> std::result::Result<(), ProofError> {
+        let ty = self.whnf(&self.infer(p)?)?;
+        let Id(_, x, y) = &*ty else {
+            return Err(Error::Expected("equality proof").into());
+        };
+        if !self.convertible(from, x)? {
+            return Err(ProofError::Gap {
+                step,
+                expected: from.clone(),
+                actual: x.clone(),
+            });
+        }
+        if !self.convertible(to, y)? {
+            return Err(ProofError::Endpoint {
+                step,
+                expected: to.clone(),
+                actual: y.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Compose (next endpoint, proof) pairs in order, checking both ends
+    /// up to kernel conversion. An empty calculation proves reflexivity.
+    pub fn chain_eq(&self, start: &Expr, steps: &[(Expr, Expr)]) -> Proof {
+        let ty = self.infer(start)?;
+        let mut current = start;
+        let mut path = None;
+        for (i, (next, p)) in steps.iter().enumerate() {
+            self.infer(next)?;
+            self.check_step(i, current, next, p)?;
+            path = Some(match path {
+                None => p.clone(),
+                Some(q) => trans(
+                    ty.clone(),
+                    start.clone(),
+                    current.clone(),
+                    next.clone(),
+                    q,
+                    p.clone(),
+                )?,
+            });
+            current = next;
+        }
+        let proof = path.unwrap_or_else(|| refl(ty.clone(), start.clone()));
+        self.check(Id(ty, start.clone(), current.clone()).expr(), proof.clone())?;
+        Ok(proof)
+    }
+
+    /// For equal heads, supply one path per syntactically differing argument,
+    /// left to right. Each changed position must admit a nondependent context.
+    /// Errors use argument indices, including unchanged positions.
+    pub fn congr_args(&self, goal: &Expr, proofs: &[Expr]) -> Proof {
+        self.infer(goal)?;
+        let Id(ty, lhs, rhs) = &**goal else {
+            return Err(Error::Expected("Id").into());
+        };
+        let (head, mut args) = lhs.spine();
+        let (other, targets) = rhs.spine();
+        if head != other || args.len() != targets.len() {
+            return Err(Error::Expected("same head and arity").into());
+        }
+        let mut paths = proofs.iter();
+        let mut proof = refl(ty.clone(), lhs.clone());
+        for (i, y) in targets.into_iter().enumerate() {
+            let x = &args[i];
+            if x == &y {
+                continue;
+            }
+            let p = paths.next().ok_or(Error::Expected("argument proof"))?;
+            self.check_step(i, x, &y, p)?;
+            // J extends the existing path directly, with one hole at i.
+            let mut call = lift(head, 1)?;
+            for (j, a) in args.iter().enumerate() {
+                call = call.app(if i == j { Var(0).expr() } else { lift(a, 1)? });
+            }
+            let end = Id(lift(ty, 1)?, lift(lhs, 1)?, call).expr();
+            proof = eliminate(self.infer(x)?, x.clone(), end, proof, p.clone())?;
+            args[i] = y;
+        }
+        if paths.next().is_some() {
+            return Err(Error::Expected("no extra argument proofs").into());
+        }
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+}

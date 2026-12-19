@@ -529,3 +529,310 @@ fn expose_stops_after_one_visible_constructor() {
         Err(Error::Expected("reducible definition"))
     );
 }
+
+fn close_proof(env: &mut Env, ctx: &[Expr], goal: Expr, proof: Expr) -> Expr {
+    let ty = ctx.iter().rev().fold(goal, |b, a| pi(a.clone(), b));
+    let body = ctx.iter().rev().fold(proof, |b, a| lam(a.clone(), b));
+    c(def(env, ty, body))
+}
+
+#[test]
+fn checked_calculation() {
+    let mut env = arithmetic();
+    let x = v(0);
+    let y = add(z(), x.clone());
+    let start = add(z(), y.clone());
+    let p = c(3).app(y.clone());
+    let q = c(3).app(x.clone());
+    let ctx = [n()];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let steps = [(y.clone(), p.clone()), (x.clone(), q.clone())];
+    let path = simp.chain_eq(&start, &steps).unwrap();
+    assert_eq!(
+        path,
+        trans(
+            n(),
+            start.clone(),
+            y.clone(),
+            x.clone(),
+            p.clone(),
+            q.clone()
+        )
+        .unwrap()
+    );
+    assert!(matches!(
+        simp.chain_eq(&start, &[steps[0].clone(), (y.clone(), p)]),
+        Err(ProofError::Gap { step: 1, .. })
+    ));
+    assert!(matches!(
+        simp.chain_eq(&start, &[steps[0].clone(), (y, q)]),
+        Err(ProofError::Endpoint { step: 1, .. })
+    ));
+    let empty = simp.chain_eq(&x, &[]).unwrap();
+    assert_eq!(empty, refl(n(), x.clone()));
+    close_proof(&mut env, &ctx, eq(start, x.clone()), path);
+    close_proof(&mut env, &ctx, eq(x.clone(), x), empty);
+}
+
+#[test]
+fn sparse_congruence() {
+    let mut env = arithmetic();
+    let ctx = [pi(n(), pi(n(), pi(n(), n()))), n(), n()];
+    let lhs = v(2).apps([add(z(), v(0)), v(1), add(z(), v(1))]);
+    let rhs = v(2).apps([v(0), v(1), v(1)]);
+    let goal = eq(lhs, rhs.clone());
+    let same = eq(rhs.clone(), rhs.clone());
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let p = c(3).app(v(0));
+    let q = c(3).app(v(1));
+    assert!(matches!(
+        simp.congr_args(&goal, &[p.clone(), p.clone()]),
+        Err(ProofError::Gap { step: 2, .. })
+    ));
+    assert!(simp.congr_args(&goal, &[]).is_err());
+    let path = simp.congr_args(&goal, &[p, q]).unwrap();
+    let id = simp.congr_args(&same, &[]).unwrap();
+    assert_eq!(id, refl(n(), rhs));
+    close_proof(&mut env, &ctx, goal, path);
+    close_proof(&mut env, &ctx, same, id);
+}
+
+// Prove a law by induction on the last argument. The step sees
+// parameters, predecessor, then induction hypothesis.
+fn induction(env: &mut Env, params: usize, law: Expr, base: Expr, step: Expr) -> Expr {
+    let weaken = |e| k1::Fuel::new(100000).shift(&e, 1, 0).unwrap();
+    let proof = ElimNat(
+        weaken(lam(n(), law.clone())),
+        weaken(base),
+        weaken(lam(n(), lam(law.clone(), step))),
+        v(0),
+    )
+    .expr();
+    close_proof(env, &vec![n(); params + 1], law, proof)
+}
+
+fn mul(x: Expr, y: Expr) -> Expr {
+    c(4).apps([x, y])
+}
+
+fn semiring(env: &mut Env) -> NatLemmas {
+    let body = ElimNat(
+        lam(n(), n()),
+        z(),
+        lam(n(), lam(n(), add(v(0), v(3)))),
+        v(0),
+    )
+    .expr();
+    assert_eq!(def(env, pi(n(), pi(n(), n())), lam(n(), lam(n(), body))), 4);
+    let mul_zero = close_proof(env, &[n()], eq(mul(v(0), z()), z()), refl(n(), z()));
+    let rhs = add(mul(v(1), v(0)), v(1));
+    let mul_succ = close_proof(
+        env,
+        &[n(), n()],
+        eq(mul(v(1), s(v(0))), rhs.clone()),
+        refl(n(), rhs),
+    );
+
+    let succ_ih = |x, y| cong(n(), n(), lam(n(), s(v(0))), x, y, v(0)).unwrap();
+    let succ_add = induction(
+        env,
+        1,
+        eq(add(s(v(1)), v(0)), s(add(v(1), v(0)))),
+        refl(n(), s(v(0))),
+        succ_ih(add(s(v(2)), v(1)), s(add(v(2), v(1)))),
+    );
+    let rev = |x, y, p| sym(n(), x, y, p).unwrap();
+    let join = |x, y, z, p, q| trans(n(), x, y, z, p, q).unwrap();
+    let (a, b) = (v(2), v(1));
+    let add_comm = induction(
+        env,
+        1,
+        eq(add(v(1), v(0)), add(v(0), v(1))),
+        rev(add(z(), v(0)), v(0), c(3).app(v(0))),
+        join(
+            s(add(a.clone(), b.clone())),
+            s(add(b.clone(), a.clone())),
+            add(s(b.clone()), a.clone()),
+            succ_ih(add(v(2), v(1)), add(v(1), v(2))),
+            rev(
+                add(s(v(1)), v(2)),
+                s(add(v(1), v(2))),
+                succ_add.apps([v(1), v(2)]),
+            ),
+        ),
+    );
+    let add_assoc = induction(
+        env,
+        2,
+        eq(add(add(v(2), v(1)), v(0)), add(v(2), add(v(1), v(0)))),
+        refl(n(), add(v(1), v(0))),
+        succ_ih(add(add(v(3), v(2)), v(1)), add(v(3), add(v(2), v(1)))),
+    );
+    let zero_mul = induction(env, 0, eq(mul(z(), v(0)), z()), refl(n(), z()), v(0));
+
+    // S(a)*S(b) reduces to S(a)*b + S(a). Swap b and a under S.
+    let ab = mul(v(2), v(1));
+    let left = add(add(ab.clone(), v(1)), v(2));
+    let right = add(add(ab.clone(), v(2)), v(1));
+    let swap = join(
+        left.clone(),
+        add(ab.clone(), add(v(1), v(2))),
+        right.clone(),
+        add_assoc.apps([ab.clone(), v(1), v(2)]),
+        join(
+            add(ab.clone(), add(v(1), v(2))),
+            add(ab.clone(), add(v(2), v(1))),
+            right.clone(),
+            cong(
+                n(),
+                n(),
+                c(0).app(ab.clone()),
+                add(v(1), v(2)),
+                add(v(2), v(1)),
+                add_comm.apps([v(1), v(2)]),
+            )
+            .unwrap(),
+            rev(
+                right.clone(),
+                add(ab.clone(), add(v(2), v(1))),
+                add_assoc.apps([ab.clone(), v(2), v(1)]),
+            ),
+        ),
+    );
+    let under_add = |x, y, t| cong(n(), n(), lam(n(), add(v(0), t)), x, y, v(0)).unwrap();
+    let succ_mul = induction(
+        env,
+        1,
+        eq(mul(s(v(1)), v(0)), add(mul(v(1), v(0)), v(0))),
+        refl(n(), z()),
+        join(
+            add(mul(s(v(2)), v(1)), s(v(2))),
+            s(left.clone()),
+            s(right.clone()),
+            under_add(mul(s(v(2)), v(1)), add(ab.clone(), v(1)), s(v(3))),
+            cong(n(), n(), lam(n(), s(v(0))), left, right, swap).unwrap(),
+        ),
+    );
+    let mul_comm = induction(
+        env,
+        1,
+        eq(mul(v(1), v(0)), mul(v(0), v(1))),
+        rev(mul(z(), v(0)), z(), zero_mul.app(v(0))),
+        join(
+            add(ab.clone(), v(2)),
+            add(mul(v(1), v(2)), v(2)),
+            mul(s(v(1)), v(2)),
+            under_add(ab, mul(v(1), v(2)), v(3)),
+            rev(
+                mul(s(v(1)), v(2)),
+                add(mul(v(1), v(2)), v(2)),
+                succ_mul.apps([v(1), v(2)]),
+            ),
+        ),
+    );
+    let x = mul(v(3), add(v(2), v(1)));
+    let y = add(mul(v(3), v(2)), mul(v(3), v(1)));
+    let left_distrib = induction(
+        env,
+        2,
+        eq(
+            mul(v(2), add(v(1), v(0))),
+            add(mul(v(2), v(1)), mul(v(2), v(0))),
+        ),
+        refl(n(), mul(v(1), v(0))),
+        join(
+            add(x.clone(), v(3)),
+            add(y.clone(), v(3)),
+            add(mul(v(3), v(2)), add(mul(v(3), v(1)), v(3))),
+            under_add(x, y, v(4)),
+            add_assoc.apps([mul(v(3), v(2)), mul(v(3), v(1)), v(3)]),
+        ),
+    );
+    let x = mul(mul(v(3), v(2)), v(1));
+    let y = mul(v(3), mul(v(2), v(1)));
+    let t = mul(v(3), v(2));
+    let end = mul(v(3), add(mul(v(2), v(1)), v(2)));
+    let mul_assoc = induction(
+        env,
+        2,
+        eq(mul(mul(v(2), v(1)), v(0)), mul(v(2), mul(v(1), v(0)))),
+        refl(n(), z()),
+        join(
+            add(x.clone(), t.clone()),
+            add(y.clone(), t.clone()),
+            end.clone(),
+            under_add(x, y.clone(), mul(v(4), v(3))),
+            rev(
+                end,
+                add(y, t),
+                left_distrib.apps([v(3), mul(v(2), v(1)), v(2)]),
+            ),
+        ),
+    );
+    NatLemmas {
+        add: 0,
+        mul: 4,
+        add_zero: c(1),
+        zero_add: c(3),
+        add_succ: c(2),
+        add_assoc,
+        add_comm,
+        mul_zero,
+        mul_succ,
+        mul_assoc,
+        mul_comm,
+        left_distrib,
+    }
+}
+
+#[test]
+fn checked_polynomials() {
+    let mut env = arithmetic();
+    let laws = semiring(&mut env);
+    let ctx = [n(), n(), n(), n()];
+    let (a, b, c, d) = (|| v(3), || v(2), || v(1), || v(0));
+    for goal in [
+        eq(
+            mul(add(a(), b()), add(c(), d())),
+            add(
+                add(add(mul(c(), b()), mul(a(), d())), mul(b(), d())),
+                mul(a(), c()),
+            ),
+        ),
+        eq(add(a(), add(b(), z())), add(b(), a())),
+        eq(mul(NatLit(2).expr(), a()), add(a(), a())),
+        eq(mul(mul(a(), b()), c()), mul(c(), mul(b(), a()))),
+        eq(add(mul(z(), a()), mul(b(), NatLit(1).expr())), b()),
+        eq(mul(s(NatLit(1).expr()), a()), add(a(), a())),
+        eq(
+            mul(add(a(), b()), add(a(), b())),
+            add(
+                add(mul(a(), a()), mul(b(), b())),
+                mul(NatLit(2).expr(), mul(a(), b())),
+            ),
+        ),
+        eq(s(a()), add(NatLit(1).expr(), a())),
+    ] {
+        let proof = Simp::in_context(&env, 0, &ctx)
+            .nat_ring(&goal, &laws)
+            .unwrap();
+        close_proof(&mut env, &ctx, goal, proof);
+    }
+    let simp = Simp::in_context(&env, 0, &ctx);
+    assert_eq!(
+        simp.nat_ring(&eq(add(a(), b()), mul(a(), b())), &laws),
+        Err(Error::Mismatch)
+    );
+    assert_eq!(
+        simp.nat_ring(&eq(NatLit(u64::MAX).expr(), a()), &laws),
+        Err(Error::Fuel)
+    );
+    let bad = NatLemmas {
+        add_comm: refl(n(), z()),
+        ..laws
+    };
+    assert!(
+        simp.nat_ring(&eq(add(a(), b()), add(b(), a())), &bad)
+            .is_err()
+    );
+}
