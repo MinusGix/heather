@@ -1,5 +1,6 @@
 use super::{Module, Result, ensure};
 use Node::*;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ExprId(u32);
@@ -66,8 +67,7 @@ pub(super) struct Arena {
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
     stack: Vec<ExprId>,
-    // Reuse the temporary permutation and domains across pattern solutions.
-    pattern: (Vec<u32>, Vec<ExprId>),
+    domains: Vec<ExprId>,
     pub levels: super::levels::Levels,
     waiting: Vec<Equation>,
     watches: Vec<Watch>,
@@ -195,10 +195,7 @@ impl Arena {
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
-                Op::Invert(xs) => Var(cut
-                    + xs.iter()
-                        .position(|&j| j == i - cut)
-                        .ok_or("scope escape")? as u32),
+                Op::Invert(xs) => Var(cut + xs.get(&(i - cut)).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
                     None => i.checked_add(vars.len() as u32).ok_or("index overflow")?,
@@ -299,26 +296,27 @@ impl Arena {
         self.walk(x, 0, 0, Op::Zonk)
     }
 
-    fn assign(&mut self, mut x: ExprId, rhs: ExprId) -> Result<bool> {
-        let (mut vars, mut domains) = std::mem::take(&mut self.pattern);
-        vars.clear();
+    fn assign(&mut self, module: &Module, mut x: ExprId, rhs: ExprId) -> Result<bool> {
+        // The outermost argument becomes de Bruijn index zero.
+        let mut vars = HashMap::new();
+        let mut domains = std::mem::take(&mut self.domains);
         domains.clear();
         while let App(f, a) = self.get(x) {
+            self.tick(0)?;
             let Var(i) = self.get(a) else {
                 return Ok(false);
             };
-            if vars.contains(&i) {
+            if vars.insert(i, vars.len() as u32).is_some() {
                 return Ok(false);
             }
-            vars.push(i);
             x = f;
         }
         let Meta(m) = self.get(x) else {
             return Ok(false);
         };
         let mut ty = self.slots[m.0 as usize].ty;
-        for _ in &vars {
-            let t = self.zonk(ty)?;
+        for _ in 0..vars.len() {
+            let t = self.whnf(module, ty, 0)?;
             let Pi(a, b) = self.get(t) else {
                 return Err("meta arity");
             };
@@ -329,7 +327,7 @@ impl Arena {
         for &a in domains.iter().rev() {
             body = self.put(Lam(a, body))?;
         }
-        self.pattern = (vars, domains);
+        self.domains = domains;
         // Both the RHS and Pi domains were zonked before abstraction.
         // Check the actual candidate, including every new binder annotation.
         self.occurs(m, body)?;
@@ -449,7 +447,9 @@ impl Arena {
             if self.same(a, b)? {
                 return Ok(());
             }
-        } else if (left.is_some() && self.assign(a, b)?) || (right.is_some() && self.assign(b, a)?) {
+        } else if (left.is_some() && self.assign(module, a, b)?)
+            || (right.is_some() && self.assign(module, b, a)?)
+        {
             return Ok(());
         }
         if left.or(right).is_some() {
@@ -516,7 +516,7 @@ impl Arena {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
-    Invert(&'a [u32]),
+    Invert(&'a HashMap<u32, u32>),
     Abstract(&'a [Option<u32>]),
     Zonk,
 }
@@ -660,6 +660,56 @@ mod tests {
         a.unify(m, one)?;
         assert_eq!(a.zonk(m)?, one);
         assert!(a.finish().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn alias_after_first_domain_rolls_back() -> Result<()> {
+        let mut module = Module::default();
+        let ast = heather_syntax_v2::parse_file("fn Endo -> Sort { Nat -> Nat }");
+        module.extend_with(&ast, drop)?;
+        let mut a = Arena::default();
+        a.reset();
+        let nat = a.put(Nat)?;
+        let endo = a.put(Global(0))?;
+        let ty = a.put(Pi(nat, endo))?;
+        let f = a.fresh(&[], ty)?;
+        let x = a.put(Var(1))?;
+        let y = a.put(Var(0))?;
+        let fx = a.put(App(f, x))?;
+        let fxy = a.put(App(fx, y))?;
+        let lhs = a.put(Id(nat, fxy, x))?;
+        let rhs = a.put(Id(nat, y, y))?;
+        let before = a.nodes.len();
+        assert_eq!(a.attempt(&module, lhs, rhs, false), Err("type mismatch"));
+        assert_eq!(a.nodes.len(), before);
+        assert_eq!(a.zonk(f)?, f);
+        a.attempt(&module, fxy, x, false)?;
+        let result = a.whnf(&module, fxy, 0)?;
+        assert_eq!(a.get(result), Var(1));
+        Ok(())
+    }
+
+    #[test]
+    fn pattern_spine_charges_each_argument() -> Result<()> {
+        let module = Module::default();
+        let mut a = Arena::default();
+        a.reset();
+        let n = a.put(Nat)?;
+        let m = a.fresh(&[], n)?;
+        let v = a.put(Var(4095))?;
+        let mut spine = a.put(App(m, v))?;
+        for i in 0..4096 {
+            let x = a.put(Var(i))?;
+            spine = a.put(App(spine, x))?;
+        }
+        // The duplicate is the last argument visited, next to the head.
+        a.levels.fuel = 4096;
+        assert_eq!(a.assign(&module, spine, v), Err("fuel"));
+        a.levels.fuel = 4097;
+        assert!(!a.assign(&module, spine, v)?);
+        assert_eq!(a.levels.fuel, 0);
+        assert_eq!(a.zonk(m)?, m);
         Ok(())
     }
 

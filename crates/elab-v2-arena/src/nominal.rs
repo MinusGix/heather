@@ -145,7 +145,9 @@ impl Module {
             if block.members.is_empty() {
                 block.params = params;
             } else {
-                ensure(block.params == params, "different mutual parameters")?;
+                ensure(block.params.len() == params.len()
+                    && block.params.iter().zip(params).all(|(&x, y)| self.db.equal(x, y)),
+                    "different mutual parameters")?;
             }
             block.members.push(decl);
             metadata.push((name, modes, shapes, projections));
@@ -256,7 +258,7 @@ impl Module {
                     X::Call(f, _) => f,
                     _ => i,
                 };
-                if let Some(&(member, arity)) = el.name(head).and_then(|n| targets.get(n)) {
+                if let Some(&(member, arity)) = el.family_head(head).and_then(|n| targets.get(n)) {
                     let xs = el.family_indices(i, h, arity)?;
                     ensure(co || projections.is_empty(), "recursive struct")?;
                     children.push((domains.len(), member));
@@ -280,7 +282,7 @@ impl Module {
                         X::Call(f, _) => f,
                         _ => i,
                     };
-                    ensure(el.name(head) == Some(name), "wrong constructor result")?;
+                    ensure(el.family_head(head) == Some(name), "wrong constructor result")?;
                     el.family_indices(i, h, count)?
                 }
                 None if count == 0 || co => vec![],
@@ -434,6 +436,14 @@ impl Arena {
     }
 }
 impl Elab<'_, '_> {
+    // A constructor telescope has no let bindings. Parameters and earlier
+    // fields shadow block names in both recursive fields and explicit results.
+    fn family_head(&self, head: Index) -> Option<&str> {
+        let X::Path(path) = &self.ast[head].kind else { return None };
+        let name = self.name(head)?;
+        self.local(path[0].kind).is_none().then_some(name)
+    }
+
     fn family_indices(&mut self, i: Index, h: &s::Header, n: usize) -> Result<Vec<E>> {
         let args = match &self.ast[i].kind {
             X::Call(_, args) => args.as_slice(),
@@ -456,6 +466,14 @@ impl Elab<'_, '_> {
             .map(|a| self.infer(a.kind.value, 0).map(|x| x.0))
             .collect::<Result<_>>()
     }
+    fn pattern_binder(&self, pat: s::PatId) -> Option<SymId> {
+        let Pattern::Path(path, None) = &self.ast[pat].kind else { return None };
+        let [p] = path.as_slice() else { return None };
+        let name = self.ast[p.kind];
+        (!matches!(name, "Zero" | "Succ") && !self.module.constructors.contains(name))
+            .then_some(p.kind)
+    }
+
     pub(super) fn cases(
         &mut self, scrutinee: Index, arms: &[s::Node<s::Arm>], annotation: Option<Index>,
         expected: Option<E>, d: usize,
@@ -475,15 +493,13 @@ impl Elab<'_, '_> {
             && zp.len() == 1 && self.ast[zp[0].kind] == "Zero"
             && let Pattern::Path(sp, Some(ps)) = &self.ast[s.kind.pat].kind
             && sp.len() == 1 && self.ast[sp[0].kind] == "Succ" && ps.len() == 1
-            && let Pattern::Path(p, None) = &self.ast[ps[0]].kind
-            && p.len() == 1 && self.ast[p[0].kind] != "Zero"
-            && !self.module.constructors.contains(self.ast[p[0].kind])
+            && let Some(pred) = self.pattern_binder(ps[0])
         {
             let base = self.check(z.kind.body, goal, d)?;
             let motive = self.a.put(Lam(ty, goal))?;
             let k = self.a.put(Var(0))?;
             let ih = self.a.put(App(motive, k))?;
-            self.ctx.push((Some(p[0].kind), ty));
+            self.ctx.push((Some(pred), ty));
             self.ctx.push((None, ih));
             let step = self.check(s.kind.body, goal, d)?;
             self.ctx.truncate(self.ctx.len() - 2);
@@ -765,10 +781,8 @@ impl Elab<'_, '_> {
                 self.a.tick(d)?;
                 match &self.ast[p].kind {
                     Pattern::Wild => continue,
-                    Pattern::Path(path, args) if path.len() == 1 => {
-                        let sym = path[0].kind;
-                        let name = self.ast[sym];
-                        if args.is_none() && name != "Zero" && !self.module.constructors.contains(name) {
+                    Pattern::Path(path, _) if path.len() == 1 => {
+                        if let Some(sym) = self.pattern_binder(p) {
                             row.bindings.push((start + i, sym));
                         } else {
                             ensure(i < fields, "expected IH binder")?;

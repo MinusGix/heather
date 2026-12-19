@@ -71,16 +71,17 @@ impl Arena {
             Sort(i) => {
                 let value = self.levels.closed(i)?;
                 let l = db.intern_level(&value).map_err(|_| "level")?;
-                let before = db.nodes().len();
-                let result = db.at_level(T::Sort, l);
-                if value.floor() > 1 && db.nodes().len() > before {
-                    module
-                        .levels
-                        .push((db.nodes()[before].operands[0], value.floor()));
+                let sort = db.at_level(T::Sort, l).map_err(|_| "arena overflow")?;
+                // Levels remain interned even though Sort nodes do not.
+                if value.floor() > 1 {
+                    let id = db.view(sort).unwrap().operands[0];
+                    if module.levels.last().is_none_or(|&(last, _)| last < id) {
+                        module.levels.push((id, value.floor()));
+                    }
                 }
-                result
+                Ok(sort)
             }
-            Nat => make!(Nat),
+            Nat => Ok(module.nat),
             Zero => make!(Zero),
             Lit(i) => db.literal(i),
             Succ(a) => make!(Succ, a),
@@ -120,4 +121,14 @@ fn repeated_rejections_keep_inputs_flat_and_slots_dense() {
         assert_eq!(m.arena().decl_type(i).unwrap(), nat);
         assert_eq!(m.arena().nodes(), nodes);
     }
+}
+
+#[test]
+fn repeated_sorts_keep_level_lookup_ordered() {
+    let mut m = Module::default();
+    let ast = s::parse_file("axiom A: Sort(7); axiom B: Sort(3); axiom C: Sort(7);
+        fn reuse -> Sort(3) { B }");
+    m.extend_with(&ast, drop).unwrap();
+    assert_eq!(m.levels.len(), 2);
+    assert!(m.levels[0].0 < m.levels[1].0);
 }

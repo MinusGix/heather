@@ -631,3 +631,45 @@ fn conversion_observes_only_the_requested_field() {
         assert_eq!(run(&format!("{src} {bad}")), Err("type mismatch"), "{bad}");
     }
 }
+
+#[test]
+fn mutual_fields_shadow_family_names() {
+    assert_eq!(run("mutual { inductive T { C(F: Nat, x: F) } inductive F { D } }"),
+               Err("expected type"));
+    run("mutual { inductive T(F: Sort) { C(x: F) } inductive F(A: Sort) { D } }
+         fn wrap -> T(Nat) { C(0) }").unwrap();
+}
+
+#[test]
+fn higher_order_assignment_unfolds_endo() {
+    run("fn Endo -> Sort { Nat -> Nat }
+         axiom choose(implicit f: Endo, g: Pi(|n: Nat| f(n) == n)): Nat;
+         fn ok -> Nat { choose(|n: Nat| Refl(n)) }").unwrap();
+}
+
+#[test]
+fn nat_predecessor_cannot_bind_constructor() {
+    for pat in ["T", "Succ", "Succ(a,b,c)", "Zero(a)"] {
+        let src = format!("inductive B {{ T, F }}
+            fn bad(n: Nat) -> Nat {{ match n {{ Zero => 0, Succ({pat}) => 1 }} }}");
+        assert!(run(&src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn nat_match_succ_first() {
+    run("fn pred(n: Nat) -> Nat { match n { Succ(k) => k, Zero => 0 } }
+         theorem base: pred(0) == 0 = Refl();
+         theorem step: pred(8) == 7 = Refl();").unwrap();
+}
+
+#[test]
+fn nat_literal_radices_and_overflow() {
+    run("theorem hex: 0xF_f == 255 = Refl();
+         theorem bin: 0b1010_0101 == 165 = Refl();
+         theorem oct: 0o7_77 == 511 = Refl();
+         theorem maxNat: 0XFFFF_FFFF_FFFF_FFFF == 18_446_744_073_709_551_615 = Refl();").unwrap();
+    for n in ["0x1_0000_0000_0000_0000", "18_446_744_073_709_551_616"] {
+        assert_eq!(run(&format!("fn bad -> Nat {{ {n} }}")), Err("Nat literal overflow"));
+    }
+}

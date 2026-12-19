@@ -210,7 +210,7 @@ impl Elab<'_, '_> {
     pub(super) fn level(&mut self, i: Index, d: usize) -> Result<u32> {
         self.a.tick(d)?;
         let number = |x: Index| match self.ast[x].kind {
-            X::Nat(n) => self.ast[n].parse().map_err(|_| "bad universe"),
+            X::Nat(n) => natural(self.ast[n]),
             _ => Err("expected level offset"),
         };
         match &self.ast[i].kind {

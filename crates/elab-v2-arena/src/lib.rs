@@ -21,6 +21,30 @@ fn ensure(ok: bool, error: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(error) }
 }
 
+fn natural(text: &str) -> Result<u64> {
+    let (base, digits) = match text.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, &text[2..]),
+        [b'0', b'b' | b'B', ..] => (2, &text[2..]),
+        [b'0', b'o' | b'O', ..] => (8, &text[2..]),
+        _ => (10, text),
+    };
+    let mut value = 0u64;
+    let mut digit = false;
+    for c in digits.chars() {
+        if c == '_' && digit {
+            digit = false;
+            continue;
+        }
+        let n = c.to_digit(base).ok_or("bad natural")?;
+        value = value.checked_mul(base.into())
+            .and_then(|v| v.checked_add(n.into()))
+            .ok_or("Nat literal overflow")?;
+        digit = true;
+    }
+    ensure(digit, "bad natural")?;
+    Ok(value)
+}
+
 const GAS: u64 = 10_000_000;
 #[derive(Debug, Clone)]
 pub enum Checked {
@@ -61,6 +85,7 @@ impl Names {
 
 pub struct Module {
     db: k1_arena::Arena,
+    nat: k1_arena::ExprId,
     names: Names,
     modes: HashMap<u32, Vec<Mode>>,
     // Higher constant Sort inputs in allocation order (level ID, value).
@@ -76,11 +101,15 @@ pub struct Module {
 }
 impl Default for Module {
     fn default() -> Self {
-        let mut db = k1_arena::Arena::new(true);
+        // Generated signatures are mostly unique. Avoid indexing and logging
+        // their nodes twice (kernel scratch, then signature promotion).
+        let mut db = k1_arena::Arena::new(false);
         for i in 0..2 {
             db.intern_level(&k::LevelExpr::constant(i)).unwrap();
         }
         Self {
+            // Share the common Nat leaf across declarations and checkpoints.
+            nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             db,
             names: Names::default(),
             modes: HashMap::new(),
@@ -428,7 +457,7 @@ impl Elab<'_, '_> {
                 let l = self.level(*i, d)?;
                 (Sort(l), Sort(self.a.levels.add(l, 1)?))
             }
-            X::Nat(n) => (Lit(self.ast[*n].parse().map_err(|_| "bad natural")?), Nat),
+            X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
             X::Binary(Binary::Arrow, a, b) => {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
@@ -462,6 +491,10 @@ impl Elab<'_, '_> {
             None
         }
     }
+    fn local(&self, sym: SymId) -> Option<(usize, E)> {
+        self.ctx.iter().rev().enumerate()
+            .find_map(|(i, &(name, ty))| (name == Some(sym)).then_some((i, ty)))
+    }
     fn call(&mut self, h: Index, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
         ensure(
             args.iter().all(|a| a.kind.name.is_none()),
@@ -470,18 +503,13 @@ impl Elab<'_, '_> {
         let (mut x, mut t, modes) = if let X::Path(p) = &self.ast[h].kind {
             let name = self.name(h).ok_or("expected simple path")?;
             let sym = p[0].kind;
-            let local = self
-                .ctx
-                .iter()
-                .rev()
-                .enumerate()
-                .find(|(_, p)| p.0 == Some(sym));
+            let local = self.local(sym);
             if let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == sym)
                 && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
             {
                 let lift = (self.ctx.len() - depth) as u32;
                 (self.a.shift(v, lift)?, self.a.shift(ty, lift)?, &[][..])
-            } else if let Some((i, &(_, a))) = local {
+            } else if let Some((i, a)) = local {
                 (
                     self.a.put(Var(i as u32))?,
                     self.a.shift(a, i as u32 + 1)?,
