@@ -84,7 +84,7 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 | **AK — `elab-friction-and-trie`** | `k1/elab-friction-and-trie` (merged) | `crates/elab-v2`: retain local `let` defs, split recursive over-application, **instance discrimination trie (2,560 diamond: 877.9 → 1.56 ms, 564.3×!)** | +249/−53 | — | **merged** (`bf6fb1abd`, 77/77 + clippy clean) | — |
 | **AL — `tactics-ergo`** | `k1/tactics-ergo` (merged) | `crates/k1-tactics`: `finite_cases`, `frame`, `expose`, `rewrite_exact` + `ProofError` (zero deps, `#![forbid(unsafe_code)]`) | +781/−16 | — | **merged** (`171b85054`, 10/10 + clippy clean) | — |
 | **AM — `codegen-proto`** | `k1/codegen-proto` (merged) | New `crates/k1-codegen`: erasure + `K1-IR` + interpreter + C99 backend (`no_std`, no GC, GCC `-Werror` clean, **29/29 3-way oracle**) | 1,156 | — | **merged** (`9ed6f3467`, 9/9 + clippy clean) | — |
-| **AN — `lean-model-globals`** | `k1/lean-model-globals` | `lean/k1/`: `SigValid` + global `Const`/δ soundness & consistency (stretch: `List`/`W`/`M`) | Lean 4 | — | running (`task-1001`) | — |
+| **AN — `lean-model-globals`** | `k1/lean-model-globals` (merged) | `lean/k1/`: `SigValid` + `Const`/δ soundness & consistency + **`streamSet` final coalgebra in `ZFSet.{4}`** (**102/102 thms, 0 sorry, 0 warnings**) | +351/−68 | — | **merged** (`83a9342a9`, `lake clean && lake build` green) | — |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
 
