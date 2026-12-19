@@ -1,0 +1,183 @@
+#![doc = include_str!("../README.md")]
+
+mod lex;
+mod parser;
+pub use lex::{Token, Kind, lex};
+pub use parser::{parse_decl, parse_file};
+
+use std::ops::Index;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Index<Span> for str {
+    type Output = str;
+    fn index(&self, s: Span) -> &str {
+        &self[s.start as usize..s.end as usize]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Node<T> {
+    pub span: Span,
+    pub kind: T,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error {
+    pub span: Span,
+    pub expected: &'static str,
+    pub found: Kind,
+}
+
+/// Only roots are top-level. Mutual members have their own DeclIds.
+/// Symbols borrow the input. No name resolution or desugaring occurs here.
+#[derive(Debug, Default)]
+pub struct Ast<'s> {
+    pub roots: Vec<DeclId>,
+    pub errors: Vec<Error>,
+    pub symbols: Vec<&'s str>,
+    pub tokens: Vec<Token>,
+    pub decls: Vec<Node<Decl>>,
+    pub exprs: Vec<Node<Expr>>,
+    pub stmts: Vec<Node<Stmt>>,
+    pub patterns: Vec<Node<Pattern>>,
+}
+
+macro_rules! index {
+    ($id:ident, $field:ident, $ty:ty) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $id(pub u32);
+
+        impl<'s> Index<$id> for Ast<'s> {
+            type Output = $ty;
+            fn index(&self, id: $id) -> &Self::Output {
+                &self.$field[id.0 as usize]
+            }
+        }
+    };
+}
+
+index!(SymId, symbols, &'s str);
+index!(TokId, tokens, Token);
+index!(ExprId, exprs, Node<Expr>);
+index!(StmtId, stmts, Node<Stmt>);
+index!(PatId, patterns, Node<Pattern>);
+index!(DeclId, decls, Node<Decl>);
+
+pub type Name = Node<SymId>;
+pub type Path = Vec<Name>;
+
+#[derive(Debug)]
+pub struct Decl {
+    pub public: bool,
+    pub item: Item,
+}
+
+#[derive(Debug)]
+pub enum Item {
+    Import(Path),
+    Fn(Header, ExprId, ExprId),
+    Theorem(Header, ExprId, ExprId),
+    Axiom(Header, ExprId),
+    Inductive(Header, Option<ExprId>, Vec<Node<Ctor>>),
+    Coinductive(Header, Option<ExprId>, Vec<Node<Field>>),
+    Mutual(Vec<DeclId>),
+}
+
+#[derive(Debug)]
+pub struct Header {
+    pub name: Name,
+    pub universes: Vec<Name>,
+    pub params: Vec<Node<Param>>,
+}
+
+#[derive(Debug)]
+pub struct Ctor {
+    pub name: Name,
+    pub params: Vec<Node<Param>>,
+    pub result: Option<ExprId>,
+}
+
+#[derive(Debug)]
+pub struct Field {
+    pub name: Name,
+    pub value: ExprId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { Explicit, Implicit, Inst, Mut }
+
+#[derive(Debug)]
+pub struct Param {
+    pub mode: Mode,
+    pub name: Name,
+    pub ty: ExprId,
+}
+
+#[derive(Debug)]
+pub struct Arg {
+    pub name: Option<Name>,
+    pub value: ExprId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unary { Neg, Not, Explicit }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binary {
+    Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
+}
+
+#[derive(Debug)]
+pub enum Expr {
+    Path(Path),
+    Nat(SymId),
+    Str(SymId),
+    Hole(Option<Name>),
+    Sort(Option<ExprId>),
+    Group(ExprId),
+    Tuple(Vec<ExprId>),
+    Lambda(Vec<Node<Param>>, ExprId),
+    Unary(Unary, ExprId),
+    Binary(Binary, ExprId, ExprId),
+    Call(ExprId, Vec<Node<Arg>>),
+    Universes(ExprId, Vec<ExprId>),
+    Project(ExprId, Name),
+    Try(ExprId),
+    If { cond: ExprId, capture: Option<Name>, yes: ExprId, no: ExprId },
+    Match(ExprId, Vec<Node<Arm>>),
+    Corec { target: Path, init: ExprId, fields: Vec<Node<Field>> },
+    Block(Vec<StmtId>, Option<ExprId>),
+    By(ExprId),
+}
+
+#[derive(Debug)]
+pub struct Arm {
+    pub pat: PatId,
+    pub body: ExprId,
+}
+
+#[derive(Debug)]
+pub enum Pattern {
+    Wild,
+    Nat(SymId),
+    Path(Path, Option<Vec<PatId>>),
+    Tuple(Vec<PatId>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binding { Let, Const, Var }
+
+#[derive(Debug)]
+pub enum Stmt {
+    Bind { binding: Binding, name: Name, ty: Option<ExprId>, value: ExprId },
+    Assign(ExprId, ExprId),
+    Return(Option<ExprId>),
+    While(ExprId, ExprId),
+    For { iter: ExprId, capture: Name, body: ExprId },
+    Eval(ExprId),
+}
