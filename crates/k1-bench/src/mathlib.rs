@@ -1,9 +1,18 @@
-use super::{Row, kernel, modules, tactics};
+use super::{Row, kernel, modules};
 use heather_elab_v2::{Module, elaborate};
-use heather_k1::{Node::*, wire};
+use heather_k1::{Decl, Node::*, wire};
+use heather_k1_store as store;
+use heather_k1_tactics as tactics;
+use std::hint::black_box;
 use std::{fmt::Write, fs, path::PathBuf, time::Instant};
 
-fn record(rows: &mut Vec<Row>, name: &'static str, size: usize, decls: usize, start: Instant) {
+fn record<'a>(
+    rows: &'a mut Vec<Row>,
+    name: &'static str,
+    size: usize,
+    decls: usize,
+    start: Instant,
+) -> &'a mut Row {
     rows.push(Row {
         name,
         size,
@@ -13,6 +22,7 @@ fn record(rows: &mut Vec<Row>, name: &'static str, size: usize, decls: usize, st
         peak_kib: kernel::memory_kib("VmHWM:"),
         ..Row::default()
     });
+    rows.last_mut().unwrap()
 }
 
 fn single(rows: &mut Vec<Row>, n: usize) {
@@ -35,17 +45,30 @@ fn single(rows: &mut Vec<Row>, n: usize) {
         .unwrap();
     }
     let start = Instant::now();
+    let ast = heather_syntax_v2::parse_file(&src);
+    let parse = record(rows, "math.parse", n, n, start);
+    parse.bytes = src.len();
+    let parse_us = parse.us;
+
+    let start = Instant::now();
     let mut decls = Vec::with_capacity(n);
     let mut module = Module::default();
-    module
-        .extend_with(&heather_syntax_v2::parse_file(&src), |d| decls.push(d))
-        .unwrap();
-    record(rows, "math.single", n, n, start);
-    rows.last_mut().unwrap().bytes = src.len();
+    module.extend_with(&ast, |d| decls.push(d)).unwrap();
+    let elab_us = record(rows, "math.elab", n, n, start).us;
+    let start = Instant::now();
+    drop(ast);
+    // Preserve the original total including AST destruction, excluding RSS sampling.
+    let total = record(rows, "math.single", n, n, start);
+    total.us += parse_us + elab_us;
+    total.bytes = src.len();
     assert_eq!(module.env().len(), n);
     drop(module);
     drop(src);
+
+    let start = Instant::now();
     let bytes = wire::encode(&decls).unwrap();
+    record(rows, "math.encode", n, n, start).bytes = bytes.len();
+    let segment = pack(&decls);
     drop(decls);
     let start = Instant::now();
     // The 100k file exceeds the default million-node cap.
@@ -55,9 +78,84 @@ fn single(rows: &mut Vec<Row>, n: usize) {
         ..Default::default()
     };
     let env = wire::replay(&bytes, limits).unwrap();
-    record(rows, "math.replay", n, n, start);
-    rows.last_mut().unwrap().bytes = bytes.len();
+    record(rows, "math.replay", n, n, start).bytes = bytes.len();
     assert_eq!(env.len(), n);
+    drop(env);
+    let start = Instant::now();
+    let (count, _) = k1_arena::replay(&bytes, limits).unwrap();
+    record(rows, "math.arena", n, n, start).bytes = bytes.len();
+    assert_eq!(count, n);
+    drop(bytes);
+    reload(rows, n, &segment);
+}
+
+// Wire has no standalone expression codec. Use a one-axiom envelope for
+// each expression so types and bodies can be decoded independently.
+fn pack(decls: &[Decl]) -> Vec<u8> {
+    let expr = |univ_params, ty| wire::encode(&[Decl::Axiom { univ_params, ty }]).unwrap();
+    let parts: Vec<_> = decls
+        .iter()
+        .map(|d| match d {
+            Decl::Axiom { univ_params, ty } => (0, 0, expr(*univ_params, ty.clone()), vec![]),
+            Decl::Def {
+                univ_params,
+                ty,
+                body,
+                reducible,
+            } => (
+                1,
+                u16::from(*reducible),
+                expr(*univ_params, ty.clone()),
+                expr(*univ_params, body.clone()),
+            ),
+            _ => unreachable!("single generates only axioms and definitions"),
+        })
+        .collect();
+    let entries: Vec<_> = parts
+        .iter()
+        .map(|&(kind, flags, ref interface, ref body)| store::Decl {
+            kind,
+            flags,
+            interface,
+            body,
+        })
+        .collect();
+    store::encode(&entries).unwrap()
+}
+
+fn reload(rows: &mut Vec<Row>, n: usize, bytes: &[u8]) {
+    let mut seed = 42u64;
+    let ids: Vec<_> = (0..1000)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize % n
+        })
+        .collect();
+    let start = Instant::now();
+    let db = store::Segment::open(black_box(bytes)).unwrap();
+    record(rows, "store.open", n, n, start);
+    assert_eq!(db.len(), n);
+    let start = Instant::now();
+    for &id in &ids {
+        let d = db.get(id).unwrap();
+        black_box((d.interface().unwrap(), d.body().unwrap()));
+    }
+    record(rows, "store.lookup", n, ids.len(), start);
+
+    let decode = |id| {
+        let d = db.get(id).unwrap();
+        let ty = wire::decode(d.interface().unwrap()).unwrap();
+        let body = d.body().unwrap();
+        (ty, (!body.is_empty()).then(|| wire::decode(body).unwrap()))
+    };
+    let start = Instant::now();
+    let selected: Vec<_> = ids.into_iter().map(decode).collect();
+    record(rows, "store.decode1k", n, selected.len(), start);
+    drop(black_box(selected));
+    let start = Instant::now();
+    let all: Vec<_> = (0..n).map(decode).collect();
+    record(rows, "store.decodeAll", n, n, start).bytes = bytes.len();
+    drop(black_box(all));
 }
 
 fn dispatch(rows: &mut Vec<Row>, n: usize) {
@@ -207,5 +305,5 @@ pub fn run(rows: &mut Vec<Row>, n: usize, table: usize) {
 fn small_project() {
     let mut rows = vec![];
     run(&mut rows, 100, 16);
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 15);
 }

@@ -1,0 +1,221 @@
+//! K1DB v1. All integers little endian. Header: magic, u32 version, count,
+//! file length, u64 directory checksum. Dense zero-based IDs index rows of
+//! three absolute u32 offsets (interface, body, end), u16 kind and flags,
+//! then two u64 FNV-1a content hashes (interface, body). Payloads are packed
+//! in ID order. Checksums detect corruption, never establish trust.
+#![forbid(unsafe_code)]
+
+const HEADER: usize = 24;
+const ROW: usize = 32;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Header,
+    Bounds,
+    Checksum,
+    TooLarge,
+}
+
+pub struct Decl<'a> {
+    pub kind: u16,
+    pub flags: u16,
+    pub interface: &'a [u8],
+    pub body: &'a [u8],
+}
+
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+fn directory_end(count: usize) -> Option<usize> {
+    count.checked_mul(ROW)?.checked_add(HEADER)
+}
+
+pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
+    let start = directory_end(decls.len()).ok_or(Error::TooLarge)?;
+    let len = decls
+        .iter()
+        .try_fold(start, |pos, d| {
+            pos.checked_add(d.interface.len())?
+                .checked_add(d.body.len())
+        })
+        .ok_or(Error::TooLarge)?;
+    let size = u32::try_from(len).map_err(|_| Error::TooLarge)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).map_err(|_| Error::TooLarge)?;
+    out.extend(b"K1DB");
+    out.extend(1u32.to_le_bytes());
+    out.extend((decls.len() as u32).to_le_bytes());
+    out.extend(size.to_le_bytes());
+    out.resize(HEADER, 0);
+    let mut pos = start;
+    for d in decls {
+        let body = pos + d.interface.len();
+        let end = body + d.body.len();
+        for offset in [pos, body, end] {
+            out.extend((offset as u32).to_le_bytes());
+        }
+        out.extend(d.kind.to_le_bytes());
+        out.extend(d.flags.to_le_bytes());
+        out.extend(hash(d.interface).to_le_bytes());
+        out.extend(hash(d.body).to_le_bytes());
+        pos = end;
+    }
+    let checksum = hash(&out[HEADER..]);
+    out[16..HEADER].copy_from_slice(&checksum.to_le_bytes());
+    for d in decls {
+        out.extend_from_slice(d.interface);
+        out.extend_from_slice(d.body);
+    }
+    Ok(out)
+}
+
+// Only used with fixed field positions in complete headers or rows.
+fn field<const N: usize>(bytes: &[u8], pos: usize) -> [u8; N] {
+    bytes[pos..pos + N].try_into().unwrap()
+}
+
+fn offset(bytes: &[u8], pos: usize) -> usize {
+    u32::from_le_bytes(field(bytes, pos)) as usize
+}
+
+pub struct Segment<'a> {
+    bytes: &'a [u8],
+    directory: &'a [u8],
+}
+
+impl<'a> Segment<'a> {
+    /// Validate all ranges and directory metadata without touching payloads.
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.len() < HEADER || &bytes[..4] != b"K1DB" || offset(bytes, 4) != 1 {
+            return Err(Error::Header);
+        }
+        let mut next = directory_end(offset(bytes, 8)).ok_or(Error::Bounds)?;
+        if offset(bytes, 12) != bytes.len() || next > bytes.len() {
+            return Err(Error::Bounds);
+        }
+        let directory = &bytes[HEADER..next];
+        if hash(directory) != u64::from_le_bytes(field(bytes, 16)) {
+            return Err(Error::Checksum);
+        }
+        for row in directory.as_chunks::<ROW>().0 {
+            let (start, body, end) = (offset(row, 0), offset(row, 4), offset(row, 8));
+            if start != next || start > body || body > end || end > bytes.len() {
+                return Err(Error::Bounds);
+            }
+            next = end;
+        }
+        if next != bytes.len() {
+            return Err(Error::Bounds);
+        }
+        Ok(Self { bytes, directory })
+    }
+
+    pub fn len(&self) -> usize {
+        self.directory.len() / ROW
+    }
+    pub fn is_empty(&self) -> bool {
+        self.directory.is_empty()
+    }
+
+    pub fn get(&self, id: usize) -> Option<Entry<'a>> {
+        if id >= self.len() {
+            return None;
+        }
+        let row = &self.directory[id * ROW..][..ROW];
+        let body = offset(row, 4);
+        Some(Entry {
+            kind: u16::from_le_bytes(field(row, 12)),
+            flags: u16::from_le_bytes(field(row, 14)),
+            interface: &self.bytes[offset(row, 0)..body],
+            body: &self.bytes[body..offset(row, 8)],
+            interface_hash: u64::from_le_bytes(field(row, 16)),
+            body_hash: u64::from_le_bytes(field(row, 24)),
+        })
+    }
+}
+
+pub struct Entry<'a> {
+    pub kind: u16,
+    pub flags: u16,
+    interface: &'a [u8],
+    body: &'a [u8],
+    interface_hash: u64,
+    body_hash: u64,
+}
+
+impl<'a> Entry<'a> {
+    pub fn content_hash(&self) -> (u64, u64) {
+        (self.interface_hash, self.body_hash)
+    }
+    pub fn interface(&self) -> Result<&'a [u8], Error> {
+        checked(self.interface, self.interface_hash)
+    }
+    pub fn body(&self) -> Result<&'a [u8], Error> {
+        checked(self.body, self.body_hash)
+    }
+}
+
+fn checked(bytes: &[u8], expected: u64) -> Result<&[u8], Error> {
+    if hash(bytes) == expected {
+        Ok(bytes)
+    } else {
+        Err(Error::Checksum)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_round_trip() {
+        let ids: Vec<_> = (0..10_000u32).map(u32::to_le_bytes).collect();
+        let decls: Vec<_> = ids
+            .iter()
+            .map(|body| Decl {
+                kind: 1,
+                flags: 2,
+                interface: b"type",
+                body,
+            })
+            .collect();
+        let mut bytes = encode(&decls).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        let db = Segment::open(&bytes).unwrap();
+        assert_eq!(db.len(), 10_000);
+        assert!(db.get(usize::MAX).is_none());
+        let entry = db.get(7432).unwrap();
+        assert_eq!((entry.kind, entry.flags), (1, 2));
+        assert_eq!(entry.body().unwrap(), ids[7432]);
+        let last = db.get(9999).unwrap();
+        assert_eq!(last.interface().unwrap(), b"type");
+        assert_eq!(last.body(), Err(Error::Checksum));
+    }
+
+    #[test]
+    fn malformed() {
+        assert!(Segment::open(&encode(&[]).unwrap()).unwrap().is_empty());
+        let mut bytes = encode(&[Decl {
+            kind: 0,
+            flags: 0,
+            interface: b"x",
+            body: b"",
+        }])
+        .unwrap();
+        for end in 0..bytes.len() {
+            assert!(Segment::open(&bytes[..end]).is_err());
+        }
+        for i in 0..HEADER + ROW {
+            bytes[i] ^= 1;
+            assert!(Segment::open(&bytes).is_err());
+            bytes[i] ^= 1;
+        }
+        bytes[HEADER + 4..HEADER + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        let sum = hash(&bytes[HEADER..HEADER + ROW]);
+        bytes[16..HEADER].copy_from_slice(&sum.to_le_bytes());
+        assert!(matches!(Segment::open(&bytes), Err(Error::Bounds)));
+    }
+}

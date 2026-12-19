@@ -5,17 +5,10 @@ mod frontend;
 mod kernel;
 mod mathlib;
 
-// Direct Cargo dependencies would require a workspace lockfile change.
-// Keep these source imports out of recursive rustfmt traversal.
-extern crate heather_k1 as k1;
 #[rustfmt::skip]
 #[allow(dead_code)]
 #[path = "../../k1-modules/src/lib.rs"]
 mod modules;
-#[rustfmt::skip]
-#[allow(dead_code)]
-#[path = "../../k1-tactics/src/lib.rs"]
-mod tactics;
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
