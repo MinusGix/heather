@@ -37,7 +37,8 @@ pub(super) struct MetaStore {
     queue: Vec<Option<Constraint>>,
     cursor: usize,
     // Values are valid only for the current assignment generation.
-    cache: RefCell<HashMap<E,E>>,
+    // Retain the input so its address cannot be recycled between walks.
+    cache: RefCell<HashMap<*const k::Node,(E,E)>>,
     rigid: usize,
     subst: RefCell<Substitution>,
 }
@@ -195,7 +196,7 @@ impl MetaStore {
     }
     fn walk(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
         if matches!(**e, Var(_) | Nat | NatLit(_) | Zero) { return Ok(e.clone()) }
-        if let Some(t) = self.cache.borrow().get(e) { return Ok(t.clone()) }
+        if let Some((_,t)) = self.cache.borrow().get(&std::ptr::from_ref(&**e)) { return Ok(t.clone()) }
         fuel.enter()?;
         let result = self.walk_inner(e,fuel);
         fuel.leave();
@@ -219,18 +220,32 @@ impl MetaStore {
             let r = fuel.replace(body, &args[..used], 0, 0)?;
             self.walk(&r.apps(args.into_iter().skip(used)), fuel)?
         } else {
-            let node = head.map(&mut (self, &mut *fuel), |(me, f), x, _| me.walk(x, f), |(me, f), l| me.resolve(l,0,f))?;
-            let mut changed = node != **head;
+            let mut changed = false;
+            let node = head.map(&mut (&mut *fuel,&mut changed), |(f,c),x,_| {
+                let y = self.walk(x,f)?;
+                **c |= !std::ptr::eq(&**x,&*y);
+                Ok(y)
+            }, |(f,c),l| {
+                let r = self.resolve(l,0,f)?;
+                **c |= r != *l;
+                Ok(r)
+            })?;
             for x in &mut args {
                 let v = self.walk(x, fuel)?;
-                changed |= v != *x;
+                changed |= !std::ptr::eq(&*v,&**x);
                 *x = v;
             }
             if changed { node.expr().apps(args) } else { e.clone() }
         };
-        self.cache.borrow_mut().insert(e.clone(), result.clone());
+        self.cache.borrow_mut().insert(std::ptr::from_ref(&**e), (e.clone(),result.clone()));
         Ok(result)
     }
+}
+#[derive(Default)]
+struct Synthesis {
+    base: usize,
+    binder_reads: usize,
+    types: HashMap<(*const k::Node,usize),E>,
 }
 impl Elab<'_> {
     pub(super) fn fresh_level(&mut self, span: Span) -> Result<L> {
@@ -291,15 +306,10 @@ impl Elab<'_> {
                     work.tick()?;
                     t = work.sub(b,&args[0])?.apps(args.into_iter().skip(1));
                 }
-                Fst(p) | Snd(p) => {
-                    self.enter()?;
-                    let pair = self.whnf(p);
-                    self.depth.set(self.depth.get()-1);
-                    let pair = pair?;
-                    let Pair(_,a,b) = &*pair else { break };
-                    t = if matches!(&**h,Fst(_)) { a } else { b }.apps(args);
+                _ => match self.iota(h,&args)? {
+                    Some((value,used)) => t = value.apps(args.into_iter().skip(used)),
+                    None => break,
                 }
-                _ => break,
             }
         }
         Ok(t)
@@ -344,39 +354,33 @@ impl Elab<'_> {
     pub(super) fn whnf(&self, e: &E) -> Result<E> {
         let mut t = self.beta(e)?;
         while let Some(next) = self.delta(&t)? { t = self.beta(&next)? }
-        let (head, _) = t.spine();
-        let reduces = match &**head {
-            ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => true,
-            Const(id, _) => self.module.env.decl(*id).is_ok_and(|g|
-                matches!(g.kind, Kind::Rec { .. } | Kind::Proj { .. })),
-            _ => false,
-        };
-        if reduces {
-            let ctx = self.kernel_ctx(&[&t])?;
-            return self.kernel(|n| self.module.env.whnf_in(self.univs.len() as u16, &ctx, &t, n))
-        }
         Ok(t)
     }
     pub(super) fn pi(&self, t: &E) -> Result<(E,E)> {
         if let Pi(a,b) = &**t { return Ok((a.clone(), b.clone())) }
         if let Pi(a,b) = &*self.whnf(t)? { Ok((a.clone(), b.clone())) }
-        else { Err(err(format!("expected Pi, got {t:?}"))) }
+        else { Err(err(format!("expected Pi, got {}",brief(self.module,t)))) }
     }
     // Type synthesis for already elaborated subterms. Surface constructors
     // check their operands before constructing these nodes.
     pub(super) fn type_of(&mut self, t: &E) -> Result<E> {
-        self.synth(t,&mut HashMap::new())
+        let mut cache = Synthesis { base: self.ctx.len(), ..Default::default() };
+        self.synth(t,&mut cache)
     }
-    // Inversion preserves sharing. Rechecking both halves of a shared Pi
-    // must preserve it too. Only closed types are independent of the context.
-    fn synth(&mut self, t: &E, cache: &mut HashMap<*const k::Node,E>) -> Result<E> {
+    // At a fixed depth the original telescope is immutable. A subtree that
+    // reads a binder introduced during synthesis may distinguish sibling
+    // environments at that depth, so never cache such a result.
+    fn synth(&mut self, t: &E, cache: &mut Synthesis) -> Result<E> {
         self.work.get_mut().tick()?;
-        let shared = t.loose_bvars()==0 && matches!(&**t,Pi(..) | Sigma(..));
-        let key = std::ptr::from_ref(&**t);
-        if shared && let Some(ty) = cache.get(&key) { return Ok(ty.clone()) }
+        let shared = matches!(&**t,Pi(..) | Sigma(..));
+        let depth = if t.loose_bvars()==0 { 0 } else { self.ctx.len() };
+        let key = (std::ptr::from_ref(&**t),depth);
+        if shared && let Some(ty) = cache.types.get(&key) { return Ok(ty.clone()) }
+        let reads = cache.binder_reads;
         let ty = match &**t {
             Var(i) => {
                 let j = self.ctx.len().checked_sub(*i as usize+1).ok_or_else(|| err("escaping variable"))?;
+                if j >= cache.base { cache.binder_reads += 1 }
                 self.local(j)?.1
             }
             Const(i,ls) => self.signature(*i,ls)?,
@@ -427,7 +431,9 @@ impl Elab<'_> {
                 m.app(y.clone()).app(p.clone())
             }
         };
-        if shared { cache.insert(key,ty.clone()); }
+        if shared && (t.loose_bvars()==0 || reads==cache.binder_reads) {
+            cache.types.insert(key,ty.clone());
+        }
         Ok(ty)
     }
     pub(super) fn sort_of(&mut self, t: &E) -> Result<L> {
@@ -437,7 +443,7 @@ impl Elab<'_> {
     pub(super) fn as_sort(&self, t: &E) -> Result<L> {
         match &*self.whnf(t)? {
             Sort(l) => Ok(l.clone()),
-            _ => Err(err(format!("expected a type, got term of type {t:?}"))),
+            _ => Err(err(format!("expected a type, got term of type {}",brief(self.module,t)))),
         }
     }
     fn flex(&self, t: &E) -> Option<(usize,Vec<E>)> {
@@ -593,12 +599,15 @@ impl Elab<'_> {
         let b = self.level_zonk(b)?;
         if a == b { return Ok(()) }
         for (x,y) in [(&a,&b),(&b,&a)] {
-            if let [(p,n)] = x.offsets() && *n == x.floor()
+            // If y strictly dominates both the floor and the only offset
+            // of x, no valuation of p can make the two sides equal.
+            if let [(p,n)] = x.offsets()
                 && let Some(i) = self.metas.level_id(*p) {
                 if let Some((_,k)) = y.offsets().iter().find(|(q,_)| q == p) {
-                    if k > n { return Err(err("positive universe cycle").at(span)) }
+                    if k > n && y.floor() > x.floor() { return Err(err("positive universe cycle").at(span)) }
                     continue
                 }
+                if *n != x.floor() { continue }
                 let Some(floor) = y.floor().checked_sub(*n) else { continue };
                 if y.offsets().iter().any(|(_,j)| j < n) { continue }
                 let sol = if *n == 0 { y.clone() } else {
@@ -629,7 +638,7 @@ impl Elab<'_> {
         }
         Err(err("universe mismatch"))
     }
-    fn enter(&self) -> Result<()> {
+    pub(super) fn enter(&self) -> Result<()> {
         self.work.borrow_mut().tick()?;
         if self.depth.get() >= MAX_DEPTH { return Err(k::Error::Depth.into()) }
         self.depth.set(self.depth.get()+1);
@@ -641,11 +650,50 @@ impl Elab<'_> {
         self.depth.set(self.depth.get()-1);
         result
     }
+    // Compare each pair of allocations once. Both roots stay alive throughout.
+    pub(super) fn same(&self, a: &E, b: &E) -> Result<bool> {
+        let mut fuel = self.work.borrow_mut();
+        let mut todo = vec![(a,b)];
+        let mut seen = HashSet::new();
+        while let Some((x,y)) = todo.pop() {
+            fuel.tick()?;
+            let pair = (std::ptr::from_ref(&**x),std::ptr::from_ref(&**y));
+            if pair.0 == pair.1 || !seen.insert(pair) { continue }
+            match (&**x,&**y) {
+                (Nat,Nat) | (Zero,Zero) => {}
+                (Var(i),Var(j)) if i==j => {}
+                (NatLit(i),NatLit(j)) if i==j => {}
+                (Const(i,us),Const(j,vs)) if i==j && us.len()==vs.len() => {
+                    for (u,v) in us.iter().zip(vs) {
+                        fuel.charge(1+u.offsets().len()+v.offsets().len())?;
+                        if u!=v { return Ok(false) }
+                    }
+                }
+                (Sort(u),Sort(v)) | (Unit(u),Unit(v)) | (Triv(u),Triv(v)) |
+                (Empty(u),Empty(v)) | (SEmpty(u),SEmpty(v)) => {
+                    fuel.charge(u.offsets().len()+v.offsets().len())?;
+                    if u!=v { return Ok(false) }
+                }
+                (Fst(a),Fst(b)) | (Snd(a),Snd(b)) | (Succ(a),Succ(b)) |
+                (Squash(a),Squash(b)) | (UnsquashEmpty(a),UnsquashEmpty(b)) => todo.push((a,b)),
+                (Pi(a,b),Pi(c,d)) | (Sigma(a,b),Sigma(c,d)) | (Lam(a,b),Lam(c,d)) |
+                (App(a,b),App(c,d)) | (Refl(a,b),Refl(c,d)) | (SRefl(a,b),SRefl(c,d)) |
+                (MkSquash(a,b),MkSquash(c,d)) | (ElimEmpty(a,b),ElimEmpty(c,d)) |
+                (ElimSEmpty(a,b),ElimSEmpty(c,d)) => todo.extend([(a,c),(b,d)]),
+                (Pair(a,b,c),Pair(d,e,f)) | (Id(a,b,c),Id(d,e,f)) | (SEq(a,b,c),SEq(d,e,f)) |
+                (J(a,b,c),J(d,e,f)) | (ElimSquash(a,b,c),ElimSquash(d,e,f)) =>
+                    todo.extend([(a,d),(b,e),(c,f)]),
+                (ElimNat(a,b,c,d),ElimNat(e,f,g,h)) => todo.extend([(a,e),(b,f),(c,g),(d,h)]),
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
     fn compare(&mut self, a: &E, b: &E, span: Span) -> Result<()> {
-        if a == b { return Ok(()) }
+        if self.same(a,b)? { return Ok(()) }
         let a = self.beta(a)?;
         let b = self.beta(b)?;
-        if a == b { return Ok(()) }
+        if self.same(&a,&b)? { return Ok(()) }
         // Orient flex-flex towards the smaller scope. Inspect each spine once.
         let (left,right) = (self.flex(&a),self.flex(&b));
         if left.is_some() || right.is_some() {
@@ -683,7 +731,7 @@ impl Elab<'_> {
             (App(..),App(..)) => {
                 let (h,xs) = a.spine();
                 let (g,ys) = b.spine();
-                if xs.len()==ys.len() && (h==g || matches!((&**h,&**g),(Const(i,_),Const(j,_)) if i==j)) {
+                if xs.len()==ys.len() && (self.same(h,g)? || matches!((&**h,&**g),(Const(i,_),Const(j,_)) if i==j)) {
                     let mark = self.metas.mark();
                     let attempt = self.unify(h,g,span).and_then(|_| {
                         for (x,y) in xs.iter().zip(ys) { self.unify(x,&y,span)? }
@@ -727,12 +775,11 @@ impl Elab<'_> {
         let ctx = self.kernel_ctx(&[&a,&b])?;
         let left = bind(&ctx,a.clone(),true);
         let right = bind(&ctx,b.clone(),true);
-        if self.metas.trail.len() < self.metas.terms.len()+self.metas.levels.len() {
-            let keys = self.dependencies(&[&left,&right])?;
-            if !keys.is_empty() {
-                self.watch(&a,&b,span,keys);
-                return Ok(())
-            }
+        // Check the retained domains along with both zonked terms.
+        let keys = self.dependencies(&[&left,&right])?;
+        if !keys.is_empty() {
+            self.watch(&a,&b,span,keys);
+            return Ok(())
         }
         if self.kernel(|n| self.module.env.def_eq(self.univs.len() as u16,&left,&right,n))? {
             Ok(())
@@ -746,6 +793,118 @@ mod tests {
 
     const AT: Span = Span { start: 1, end: 2 };
     fn nat_fn() -> E { Pi(Nat.expr(), Nat.expr()).expr() }
+
+    #[test]
+    fn whnf_with_open_levels_and_domains() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let u = el.fresh_level(AT)?;
+        let ty = Unit(u.clone()).expr();
+        el.ctx.push(None,ty.clone());
+        let step = Lam(Nat.expr(),Lam(ty.clone(),var(0)).expr()).expr();
+        for n in [Zero.expr(),Succ(Zero.expr()).expr(),NatLit(2).expr()] {
+            let t = ElimNat(Lam(Nat.expr(),ty.clone()).expr(),var(0),step.clone(),n).expr();
+            assert_eq!(el.whnf(&t)?,var(0));
+        }
+        el.unify(&var(0),&Triv(L::zero()).expr(),AT)?;
+        assert_eq!(el.metas.levels[0].watchers,vec![0]);
+        Ok(())
+    }
+
+    #[test]
+    fn projection_of_open_corecursor() -> Result<()> {
+        let module = elaborate(r#"
+            coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+            fn repeat(A: Sort, x: A) -> Stream(A) {
+                corec Stream x { head => |s: A| s, tail => |s: A| s }
+            }
+            fn observe(A: Sort, x: A) -> A { repeat(A,x).tail.head }
+        "#)?;
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let m = el.fresh(AT,Nat.expr())?;
+        let t = Const(module.lookup("observe").unwrap(),vec![]).expr().app(Nat.expr()).app(m.clone());
+        assert_eq!(el.whnf(&t)?,m);
+        Ok(())
+    }
+
+    fn tower(mut t: E, ctor: fn(E,E) -> k::Node) -> E {
+        for _ in 0..40 { t = ctor(t.clone(),t).expr() }
+        t
+    }
+
+    #[test]
+    fn independent_shared_dags_compare_and_zonk() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        *el.work.get_mut() = Fuel::new(1000);
+        let a = tower(Nat.expr(),Pi);
+        let b = tower(Nat.expr(),Pi);
+        el.unify(&a,&b,AT)?;
+        let u = el.fresh_level(AT)?;
+        el.unify_level(&u,&L::zero(),AT)?;
+        el.zonk(&a)?;
+        el.zonk(&b)?;
+        Ok(())
+    }
+
+    #[test]
+    fn open_tower_and_distinct_sibling_contexts() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let sort = Sort(L::zero()).expr();
+        for _ in 0..41 { el.ctx.push(None,sort.clone()); }
+        for ctor in [Pi,Sigma] {
+            assert_eq!(el.type_of(&tower(var(40),ctor))?,sort);
+        }
+        // The same open Pi is a type under A : Sort, invalid under n : Nat.
+        let shared = Pi(var(0),Nat.expr()).expr();
+        let good = Pi(sort,shared.clone()).expr();
+        // Pad the domain branch so both visits occur two binders down.
+        let bad = Pi(Nat.expr(),Pi(Nat.expr(),shared).expr()).expr();
+        assert!(el.type_of(&Pi(bad,good).expr()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_diagnostics_are_bounded() {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let el = Elab::new(&module,&ast);
+        let t = tower(Nat.expr(),Sigma);
+        for e in [el.pi(&t).unwrap_err(),el.as_sort(&t).unwrap_err()] {
+            assert!(e.message.len()<120 && e.message.ends_with('…'));
+        }
+    }
+
+    #[test]
+    fn distinct_class_heads_stop_at_depth() -> Result<()> {
+        let mut src = String::from("axiom C0(): Sort;");
+        for i in 1..=2*MAX_DEPTH {
+            src.push_str(&format!("axiom C{i}(): Sort; inst axiom step{i}(inst x: C{i}): C{};",i-1));
+        }
+        let module = elaborate(&src)?;
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let goal = Const(module.lookup("C0").unwrap(),vec![]).expr();
+        let hole = el.fresh(AT,goal.clone())?;
+        let e = el.solve_instance(&hole,&goal,AT).unwrap_err();
+        assert_eq!(e.kernel,Some(k::Error::Depth));
+        assert_eq!(el.depth.get(),0);
+        assert!(el.searching.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn motive_uses_rightmost_duplicate() -> Result<()> {
+        let mut fuel = Fuel::new(100);
+        let body = nominal::motive(&mut fuel,&[],&[var(2),var(2),var(0)],&var(2))?;
+        assert_eq!(body,var(1));
+        Ok(())
+    }
 
     #[test]
     fn preferred_local_exhausts_fuel() -> Result<()> {
@@ -863,6 +1022,10 @@ mod tests {
         let v = el.fresh_level(AT)?;
         for impossible in [u.succ()?,u.succ()?.max(&v)] {
             assert!(el.unify_level(&impossible,&u,AT).unwrap_err().message.contains("cycle"));
+        }
+        let mixed = u.max(&L::constant(1));
+        for bigger in [u.add(2)?,mixed.succ()?] {
+            assert!(el.unify_level(&mixed,&bigger,AT).unwrap_err().message.contains("cycle"));
         }
         assert!(el.metas.queue.is_empty());
         el.unify_level(&u,&u.max(&L::constant(1)),AT)?;

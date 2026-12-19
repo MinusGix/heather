@@ -4,6 +4,7 @@ use heather_syntax_v2::{self as s, Expr as X, ExprId as Idx, SymId, Span, Mode, 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 mod solve;
+mod reduce;
 mod term;
 mod nominal;
 mod instance;
@@ -190,7 +191,7 @@ struct Elab<'a> {
     recursion: Vec<(usize, usize, usize)>, // scrutinee, child and IH levels
     defining: Option<Idx>,
     recursive: bool,
-    searching: Vec<(Option<u32>, E)>,
+    searching: HashMap<Option<u32>, E>,
     work: std::cell::RefCell<Fuel>,
     depth: std::cell::Cell<usize>,
 }
@@ -199,7 +200,7 @@ impl<'a> Elab<'a> {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
-            defining: None, recursive: false, function: None, recursion: vec![], searching: vec![] }
+            defining: None, recursive: false, function: None, recursion: vec![], searching: HashMap::new() }
     }
     fn sub(&self, body: &E, arg: &E) -> Result<E> {
         Ok(self.work.borrow_mut().sub(body,arg)?)

@@ -407,3 +407,21 @@ fn instance_waits_for_later_argument() {
     assert_eq!(&src.as_str()[e.span], "zero");
     assert!(e.message.contains("unsolved hole for `A`"), "{e:?}");
 }
+
+#[test]
+fn open_function_types_reduce_before_lambda_checking() {
+    good(r#"
+        fn Select(A: Sort, n: Nat) -> Sort {
+            match n { Zero => A -> A, Succ(_) => A }
+        }
+        axiom consume(implicit A: Sort, f: Select(A, 0)): Nat;
+        fn test() -> Nat { consume(|x: Nat| x) }
+
+        inductive Choice() { Left, Right }
+        fn Pick(A: Sort, c: Choice) -> Sort {
+            match c { Left => A -> A, Right => A }
+        }
+        axiom choose(implicit A: Sort, f: Pick(A, Left)): Nat;
+        fn testChoice() -> Nat { choose(|x: Nat| x) }
+    "#);
+}

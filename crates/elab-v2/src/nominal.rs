@@ -47,7 +47,10 @@ impl Elab<'_> {
             }
             if i!=0 {
                 self.ctx.pop_to(0);
-                if self.telescope(&hd.params)? != params { return Err(err("different mutual parameters")) }
+                let other = self.telescope(&hd.params)?;
+                for (a,b) in other.iter().zip(&params) {
+                    if !self.same(a,b)? { return Err(err("different mutual parameters")) }
+                }
             }
             let result = if let Some(t) = annotation { self.ty(t)?.0 } else { Sort(L::zero()).expr() };
             let (indices,sort) = strip_pi(result.clone());
@@ -139,7 +142,7 @@ impl Elab<'_> {
         let (h,args) = t.spine();
         let n = self.ctx.len()+extra;
         if !matches!(&**h,Const(id,_) if *id==family) || args.len()<p ||
-            (0..p).any(|i| args[i]!=var(n-1-i)) {
+            (0..p).any(|i| !matches!(*args[i],Var(j) if j as usize==n-1-i)) {
             return Err(err("wrong family or nonuniform parameters"))
         }
         Ok(args[p..].to_vec())
@@ -345,11 +348,16 @@ impl Elab<'_> {
 // Abstract variable indices and the target simultaneously. Non-variable
 // scrutinees use a constant motive, avoiding guesses about occurrences.
 pub(super) fn motive(fuel: &mut Fuel, dom: &[E], targets: &[E], expected: &E) -> Result<E> {
+    fuel.charge(targets.len())?;
+    let mut positions = HashMap::new();
+    for (j,t) in targets.iter().rev().enumerate() {
+        if let Var(i) = **t { positions.entry(i).or_insert(j as u32); }
+    }
     let body = Walk::new(fuel).map(expected,0,&mut |t,d| {
         if t.loose_bvars() <= u64::from(d) { return Ok(Some(t.clone())) }
         if let Var(i) = **t {
-            let j = targets.iter().rev().position(|x|matches!(&**x,Var(k) if *k==i-d));
-            return Ok(Some(Var(j.map_or(i+targets.len() as u32,|j| d+j as u32)).expr()))
+            let j = positions.get(&(i-d));
+            return Ok(Some(Var(j.map_or(i+targets.len() as u32,|j| d+j)).expr()))
         }
         Ok(None)
     })?;
