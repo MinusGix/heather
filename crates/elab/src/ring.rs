@@ -404,12 +404,14 @@ fn equation(elab: &Elaborator, cx: &Cx, ty: &Type) -> Option<Equation> {
     let Type::Id { level, ty, lhs, rhs } = ty else {
         return None;
     };
-    let carrier = if matches!(**ty, Type::Nat) || elab.display_type(cx, ty) == "Nat" {
+    let carrier = if matches!(**ty, Type::Nat) {
         Carrier::Nat
-    } else if elab.display_type(cx, ty) == "Int" {
-        Carrier::Int
     } else {
-        return None;
+        match elab.display_type(cx, ty).as_str() {
+            "Nat" => Carrier::Nat,
+            "Int" => Carrier::Int,
+            _ => return None,
+        }
     };
     Some(Equation {
         carrier,
