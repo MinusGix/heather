@@ -1,15 +1,20 @@
 fn add(n: Nat, m: Nat) -> Nat {
     match n { 0 => m, Succ(k) => Succ(add(k, m)) }
 }
-theorem sum(): add(2, 3) == 5 = Refl();
+theorem sum: add(2, 3) == 5 = Refl();
+
+theorem cong(implicit A: Sort, implicit B: Sort, f: A -> B,
+             implicit x: A, implicit y: A, p: x == y): f(x) == f(y) =
+    J(|z: A, q: x == z| f(x) == f(z), Refl(), p);
+
 theorem addZero(n: Nat): add(n, 0) == n {
     match n {
         Zero => Refl(),
-        Succ(k, ih) => J(|y: Nat, p: add(k, 0) == y| Succ(add(k, 0)) == Succ(y), Refl(), ih),
+        Succ(_, ih) => cong(|n: Nat| Succ(n), ih),
     }
 }
 
-inductive Bool() { False, True }
+inductive Bool { False, True }
 fn flip(b: Bool) -> Bool { match b { True => False, False => True } }
 theorem involution(b: Bool): flip(flip(b)) == b {
     match b { False => Refl(), True => Refl() }
@@ -19,7 +24,7 @@ inductive Option(A: Sort) { None, Some(x: A) }
 fn get(implicit A: Sort, x: Option(A), d: A) -> A {
     match x { None => d, Some(v) => v }
 }
-theorem getSome(): get(Some(7), 0) == 7 = Refl();
+theorem getSome: get(Some(7), 0) == 7 = Refl();
 
 inductive List.[u](implicit A: Sort(u)): Sort(u) { Nil, Cons(x: A, xs: List(A)) }
 fn append.[u](implicit A: Sort(u), xs: List(A), ys: List(A)) -> List(A) {
@@ -31,16 +36,13 @@ fn length.[u](implicit A: Sort(u), xs: List(A)) -> Nat {
 fn map.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs: List(A)) -> List(B) {
     match xs { Nil => Nil, Cons(x, _, ih) => Cons(f(x), ih) }
 }
-fn sample() -> List(Nat) { Cons(1, Cons(2, Nil)) }
-theorem mapLength(): length(map(|n: Nat| Succ(n), sample)) == 2 = Refl();
-theorem appendLength(): length(append(sample, sample)) == 4 = Refl();
+fn sample -> List(Nat) { Cons(1, Cons(2, Nil)) }
+theorem mapLength: length(map(|n: Nat| Succ(n), sample)) == 2 = Refl();
+theorem appendLength: length(append(sample, sample)) == 4 = Refl();
 theorem appendNil(xs: List(Nat)): append(xs, Nil) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, tail, ih) => J(
-            |ys: List(Nat), p: append(tail, Nil) == ys|
-                Cons(x, append(tail, Nil)) == Cons(x, ys),
-            Refl(), ih),
+        Cons(x, _, ih) => cong(|ys: List(Nat)| Cons(x, ys), ih),
     }
 }
 
@@ -48,10 +50,7 @@ theorem lengthMap(f: Nat -> Nat, xs: List(Nat)):
     length(map(f, xs)) == length(xs) {
     match xs {
         Nil => Refl(),
-        Cons(_, tail, ih) => J(
-            |n: Nat, p: length(map(f, tail)) == n|
-                Succ(length(map(f, tail))) == Succ(n),
-            Refl(), ih),
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih),
     }
 }
 
@@ -59,9 +58,6 @@ theorem lengthAppend(xs: List(Nat), ys: List(Nat)):
     length(append(xs, ys)) == add(length(xs), length(ys)) {
     match xs {
         Nil => Refl(),
-        Cons(_, tail, ih) => J(
-            |n: Nat, p: length(append(tail, ys)) == n|
-                Succ(length(append(tail, ys))) == Succ(n),
-            Refl(), ih),
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih),
     }
 }

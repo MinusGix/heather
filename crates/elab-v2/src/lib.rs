@@ -207,7 +207,7 @@ impl<'a> Elab<'a> {
     }
     fn finish(&mut self) -> Result<()> {
         self.drain()?;
-        self.metas.finish()
+        self.metas.finish(self.module)
     }
     fn declaration(&mut self, root: s::DeclId) -> Result<Decl> {
         let item = &self.ast[root].kind.item;

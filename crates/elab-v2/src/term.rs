@@ -53,9 +53,9 @@ impl<'a> Elab<'a> {
                 let Some(t) = expected else { return Err(err("hole needs an expected type")) };
                 return checked(self.fresh(span,t.clone())?)
             }
-            X::Match(x,arms) => {
+            X::Match(x,motive,arms) => {
                 let t = expected.ok_or_else(||err("match needs an expected type"))?;
-                return checked(self.match_term(*x,arms,t,span)?)
+                return checked(self.match_term(*x,*motive,arms,t,span)?)
             }
             X::Corec { target, init, fields } => {
                 let t = expected.ok_or_else(||err("corec needs an expected type"))?;
@@ -178,7 +178,7 @@ impl<'a> Elab<'a> {
                 return self.recursive_call(args)
             } else {
                 if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
-                return self.primitive(name,ls,args,span,expected)
+                return self.primitive(name,ls,args,span,expected).map_err(|e|e.at(self.ast[h].span))
             }
         } else {
             if ls.is_some() || explicit { return Err(err("expected global")) }
@@ -203,7 +203,7 @@ impl<'a> Elab<'a> {
             let (a,b) = self.pi(&ty)?;
             let x = if let Some(i) = input { self.check(i,&a)? }
             else {
-                let m = self.fresh(span,a.clone())?;
+                let m = self.fresh(self.ast[h].span,a.clone())?;
                 if p.mode==Mode::Inst { obligations.push((m.clone(),a)); }
                 m
             };
@@ -332,7 +332,10 @@ impl<'a> Elab<'a> {
                     UnsquashEmpty(p)
                 } else { return Err(err("expected Squash(Empty)")) }
             }
-            _ => return Err(err(format!("unknown name or invalid arguments for {name}"))),
+            ("Nat"|"Zero"|"Succ"|"Unit"|"Triv"|"Empty"|"SEmpty"|"Squash"|"Pi"|"Sigma"|
+             "Id"|"SEq"|"J"|"ElimEmpty"|"ElimSEmpty"|"ElimSquash"|"UnsquashEmpty",_) =>
+                return Err(err(format!("wrong number of arguments for `{name}`"))),
+            _ => return Err(err(format!("unknown name `{name}`"))),
         }.expr();
         let ty = self.type_of(&term)?;
         Ok((term,ty))

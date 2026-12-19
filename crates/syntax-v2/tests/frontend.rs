@@ -6,6 +6,20 @@ fn clean(source: &str) -> Ast<'_> {
     ast
 }
 
+#[test]
+fn optional_headers_and_motives() {
+    let src = "inductive B { F, T } axiom x: B; fn f -> B { match x : |y: B| B { F => T, T => F } }";
+    let ast = clean(src);
+    let Item::Fn(h, ..) = &ast[ast.roots[2]].kind.item else { panic!() };
+    assert!(h.params.is_empty());
+    let m = ast.exprs.iter().find_map(|e| match e.kind {
+        Expr::Match(_,m,_) => m,
+        _ => None,
+    }).unwrap();
+    assert_eq!(&src[ast[m].span],"|y: B| B");
+    assert!(!parse_file("fn f -> Nat { match x : }").errors.is_empty());
+}
+
 const MODULE: &str = r#"
 import std::base;
 pub inductive List.[u](implicit A: Sort(u)): Sort(u) {
@@ -78,7 +92,7 @@ fn spans_and_interning() {
         check(e.span);
         match &e.kind {
             Expr::Call(_, args) => args.iter().for_each(|a| check(a.span)),
-            Expr::Match(_, arms) => arms.iter().for_each(|a| check(a.span)),
+            Expr::Match(_, _, arms) => arms.iter().for_each(|a| check(a.span)),
             Expr::Corec { fields, .. } => fields.iter().for_each(|f| check(f.span)),
             Expr::Path(path) => for n in path { assert_eq!(a[n.kind], &MODULE[n.span]); },
             _ => {}

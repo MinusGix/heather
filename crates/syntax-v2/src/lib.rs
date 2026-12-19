@@ -150,7 +150,7 @@ pub enum Expr {
     Project(ExprId, Name),
     Try(ExprId),
     If { cond: ExprId, capture: Option<Name>, yes: ExprId, no: ExprId },
-    Match(ExprId, Vec<Node<Arm>>),
+    Match(ExprId, Option<ExprId>, Vec<Node<Arm>>),
     Corec { target: Path, init: ExprId, fields: Vec<Node<Field>> },
     Block(Vec<StmtId>, Option<ExprId>),
     By(ExprId),

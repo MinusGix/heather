@@ -37,6 +37,11 @@ fn indexed() {
         fn size(n: Nat, v: Vec(Nat,n)) -> Nat {
             match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
         }
+        fn singleton(x: Nat) -> Vec(Nat,1) {
+            match VCons(0,x,VNil) : |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
+                VNil => VNil, VCons(k,y,_,ih) => VCons(k,y,ih)
+            }
+        }
         theorem index(): size(1,VCons(0,2,VNil)) == 1 = Refl();
         fn rebuild(n: Nat, v: Vec(Nat,n)) -> Vec(Nat,n) {
             match v { VNil => VNil, VCons(k,x,_,ih) => VCons(k,x,ih) }
@@ -54,8 +59,30 @@ fn mutual() {
         fn depth(e: Expr) -> Nat {
             match e { Lit => 0, Seq(_, ih) => Succ(ih), Print(_, ih) => Succ(ih) }
         }
+        fn copy(e: Expr) -> Expr {
+            match e : (|x: Expr| Expr, |s: Stmt| Stmt) {
+                Lit => Lit, Seq(_, ih) => Seq(ih), Print(_, ih) => Print(ih)
+            }
+        }
         theorem nested(): depth(Seq(Print(Lit))) == 2 = Refl();
     "#);
+}
+
+#[test]
+fn ergonomics() {
+    good(r#"
+        theorem same(n: Nat): Succ(n) == Succ(n) {
+            match Succ(n) : |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
+        }
+        coinductive Tick(A: Sort): Nat -> Sort { value: A, next: Tick(A, 1) }
+        fn ticks(A: Sort, x: A) -> Tick(A, 0) {
+            corec Tick x { value => |i: Nat, s: A| s, next => |i: Nat, s: A| s }
+        }
+        fn later -> Tick(Nat, 1) { ticks(Nat, 7).next }
+        theorem observe: later.value == 7 = Refl();
+    "#);
+    bad("fn f -> Nat { match 0 : |n: Nat| Unit { Zero => (), Succ(k) => () } }","mismatch");
+    bad("coinductive T: Nat -> Sort { x: Nat } fn f -> T(0) { corec T 0 { x => |s: Nat| s } }","mismatch");
 }
 
 #[test]
@@ -185,10 +212,18 @@ fn premise_growth_and_incomplete_candidates_backtrack() {
 
 #[test]
 fn diagnostics_and_opacity() {
-    let src = "fn α() -> Nat { _ }";
-    let e = elaborate(src).unwrap_err();
-    assert_eq!(&src[e.span],"_");
-    assert!(e.message.contains("Nat"));
+    for (src,token,message) in [
+        ("fn α(x: Nat) -> Nat { _ }","_","unsolved hole, expected Nat"),
+        ("fn α -> Nat { missing(1) }","missing","unknown name `missing`"),
+        ("fn α -> Nat { Succ() }","Succ","wrong number of arguments for `Succ`"),
+        ("fn α -> Nat { Succ(()) }","()","type mismatch: expected Nat, found Unit"),
+        ("inductive B { C } fn α -> B { 0 }","0","type mismatch: expected B, found Nat"),
+        ("axiom f(implicit A: Sort, n: Nat): Nat; fn α -> Nat { f(1) }","f","unsolved hole, expected Sort"),
+    ] {
+        let e = elaborate(src).unwrap_err();
+        assert_eq!(&src[e.span],token);
+        assert_eq!(e.message,message);
+    }
     bad("theorem hidden(): Nat = 0; theorem leak(): hidden == 0 = Refl();","mismatch");
     bad("fn id(implicit A: Sort, x: A) -> A { x } fn bad() -> Unit { id(1) }","mismatch");
     bad("inductive X() { C } fn f() -> X { Y::C }","unknown qualified");
