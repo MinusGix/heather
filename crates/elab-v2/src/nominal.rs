@@ -481,6 +481,30 @@ impl<'m> Elab<'m> {
         Ok((value,if infer { self.zonk(&result)? } else { result }))
     }
 
+    // Inspect the minor premises before choosing a motive. Keep the
+    // ordinary motive when no constructor is ruled out (in particular
+    // when an index is a neutral field of the constructor).
+    fn impossible_minors(&mut self, ty: &E, case: &NatCase, impossible: &mut [bool]) -> Result<()> {
+        let n = self.ctx.len();
+        let (motive,mut rest) = self.pi(ty)?;
+        self.ctx.push(None,motive);
+        let result = impossible.iter_mut().try_for_each(|skip| {
+            let (minor,next) = self.pi(&rest)?;
+            let (dom,result) = strip_pi(minor.clone());
+            let base = self.ctx.len();
+            for t in dom { self.ctx.push(None,t) }
+            let other = nat_case(&self.whnf(&result.spine().1[0])?);
+            *skip = matches!((case,other), (NatCase::Zero,Some(NatCase::Succ(_)))
+                | (NatCase::Succ(_),Some(NatCase::Zero)));
+            self.ctx.pop_to(base);
+            self.ctx.push(None,minor);
+            rest = next;
+            Ok(())
+        });
+        self.ctx.pop_to(n);
+        result
+    }
+
     fn column(&mut self, mut column: Column<'_>, x: E, ty: E, expected: &E, span: Span) -> Result<E> {
         let ty = self.whnf(&ty)?;
         let mut branches = self.branches(&ty,&column)?;
@@ -540,11 +564,14 @@ impl<'m> Elab<'m> {
             },
             None => &[],
         };
-        // With a missing arm, split one rigid Nat index in the motive.
-        // The opposite case returns Unit at the very same universe.
+        // Feasibility depends on this column's index alone. A row without
+        // a test here was copied to every branch, even under a named outer
+        // pattern. Discard impossible branches before any row can be used.
+        let mut impossible = vec![false;branches.len()];
         let split = if annotation.is_none() && family.count==1 && targets.len()==2
-            && branches.iter().any(|b| b.rows.is_empty() || b.rows.iter().all(|r| matches!(self.ast[r.arm.kind.pat].kind,Pattern::Wild))) {
-            nat_case(&self.whnf(&targets[0])?)
+            && let Some(case) = nat_case(&self.whnf(&targets[0])?) {
+            self.impossible_minors(&ty,&case,&mut impossible)?;
+            impossible.contains(&true).then_some(case)
         } else { None };
         for (index,j) in members.clone().enumerate() {
             let goal = self.pi(&ty)?.0;
@@ -560,19 +587,8 @@ impl<'m> Elab<'m> {
             self.apply_known(&mut term,&mut ty,m)?;
         }
         let mut minors = vec![];
-        for branch in &mut branches {
+        for (branch,impossible) in branches.iter_mut().zip(impossible) {
             let minor_ty = self.pi(&ty)?.0;
-            // Test the constructor index before expanding a wildcard.
-            let impossible = if let Some(case) = &split {
-                let (dom,result) = strip_pi(minor_ty.clone());
-                let indices = result.spine().1;
-                let n = self.ctx.len();
-                for t in dom { self.ctx.push(None,t) }
-                let other = nat_case(&self.whnf(&indices[0])?);
-                self.ctx.pop_to(n);
-                matches!((case,other), (NatCase::Zero,Some(NatCase::Succ(_)))
-                    | (NatCase::Succ(_),Some(NatCase::Zero)))
-            } else { false };
             let minor = if impossible {
                 bind(&strip_pi(minor_ty).0,Triv(level.clone()).expr(),true)
             } else {
