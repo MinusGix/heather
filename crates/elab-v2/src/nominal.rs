@@ -27,6 +27,47 @@ fn strip_pi(mut t: E) -> (Vec<E>,E) {
     }
     (dom,t)
 }
+impl Module {
+    // Recover a block only for the first omega preflight. The checked family
+    // signatures contain the telescope, and K1 retains the field shapes.
+    pub(super) fn nominal_block(&self, first: u32) -> k::Result<Decl> {
+        let family = &self.families[&first];
+        let entry = self.env.decl(first)?;
+        let univ_params = entry.univ_params;
+        let p = family.params;
+        let (mut params, _) = strip_pi(entry.ty.clone());
+        params.truncate(p);
+        let mut members = Vec::new();
+        for id in first..first+family.count as u32 {
+            let f = &self.families[&id];
+            let (mut domains, result) = strip_pi(self.env.decl(id)?.ty.clone());
+            let indices = domains.split_off(p);
+            let Sort(sort) = &*result else { return Err(k::Error::InvalidBlock) };
+            let sort = sort.clone();
+            if matches!(entry.kind,Kind::CoInd) {
+                let mut fields = Vec::new();
+                for proj in first+1..f.elim {
+                    let Kind::Proj { shape,.. } = &self.env.decl(proj)?.kind else {
+                        return Err(k::Error::InvalidBlock)
+                    };
+                    fields.push(shape.clone());
+                }
+                return Ok(Decl::CoInd(k::CoIndDecl { univ_params,params,indices,sort,fields }))
+            }
+            let mut ctors = Vec::new();
+            for &(_,ctor) in &f.ctors {
+                let c = self.env.decl(ctor)?;
+                let Kind::Ctor { fields,.. } = &c.kind else { return Err(k::Error::InvalidBlock) };
+                let (_,target) = strip_pi(c.ty.clone());
+                let result_indices = target.spine().1.split_off(p);
+                ctors.push(CtorDecl { fields:fields.clone(),result_indices });
+            }
+            members.push(IndDecl { indices,sort,ctors });
+        }
+        Ok(Decl::IndBlock(k::IndBlock { univ_params,params,members }))
+    }
+}
+
 impl Elab<'_> {
     pub(super) fn nominal(&mut self, roots: &[s::DeclId]) -> Result<Decl> {
         let first = self.module.env.len() as u32;

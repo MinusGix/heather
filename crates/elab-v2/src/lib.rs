@@ -6,6 +6,8 @@ use std::sync::Arc;
 mod solve;
 mod reduce;
 mod term;
+mod omega;
+mod record;
 mod nominal;
 mod instance;
 
@@ -94,6 +96,7 @@ struct Global { id: u32, params: Arc<[Parameter]> }
 #[derive(Debug, Default)]
 pub struct Module {
     env: k::Env,
+    omega: Option<heather_k1_omega::NatArithLemmas>,
     names: HashMap<String, Global>,
     families: HashMap<u32, nominal::Family>,
     instances: HashMap<u32, instance::Bucket>,
@@ -125,12 +128,18 @@ impl Module {
             if let Item::Namespace(name, members) = &ast[root].kind.item {
                 self.items(ast, members, &format!("{scope}{}::", ast[name.kind]), accept)?;
             } else {
-                accept(self.commit(ast, root, scope).map_err(|e| e.at(ast[root].span))?);
+                let span = ast[root].span;
+                let result = self.commit(ast,root,scope,None);
+                let decl = if result.is_err() && self.omega.is_none() && omega::requested(ast,span) {
+                    self.commit_omega(ast,root,scope,accept)
+                } else { result }.map_err(|e|e.at(span))?;
+                accept(decl);
             }
         }
         Ok(())
     }
-    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str) -> Result<Decl> {
+    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str,
+              installation: Option<(&mut k::Env, &[Decl])>) -> Result<Decl> {
         let mut el = Elab::new(self, ast);
         el.scope = scope;
         let decl = el.declaration(root).map_err(|e| el.metas.diagnostic(e, self, el.work.get_mut()))?;
@@ -148,8 +157,15 @@ impl Module {
             Some((constant(ty).ok_or_else(|| err("instance needs a nominal head"))?,
                 format!("{scope}{name}"), instance::key(&self.env, ty)))
         } else { None };
-        // Env::add invokes check_decl once, then publishes the entire range.
-        self.env.add(&decl, WORK)?;
+        if let Some((original,laws)) = installation {
+            // Preflight the complete declaration before changing the original
+            // prefix. K1 sees identical IDs, types and computation rules there.
+            self.env.check_decl(&decl,WORK)?;
+            for d in laws { original.add(d,WORK)?; }
+            original.add(&decl,WORK)?;
+        } else {
+            self.env.add(&decl,WORK)?;
+        }
         self.names.extend(names);
         self.families.extend(families);
         if let Some((head, name, key)) = instance {
