@@ -1,5 +1,11 @@
 # Three ports against def72bcab
 
+**Update from the tactic integration based on a320f2f34.** The observations
+below describe the original ports. The current files exercise local definitions,
+recursive result arguments and [all four proof producers](../elab-v2/README.md#equality-proofs).
+Ripple exposes the indexed folds directly. In isort, tally's explicit motive
+keeps the predicate fixed so the recursive call matches the induction hypothesis.
+
 The worst cost was making a fact visible twice. The kernel can check the
 unfolded equation, yet the simplifier needs a second statement spelling out
 the reduction. A local name can save typing in a program and lose the very

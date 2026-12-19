@@ -95,28 +95,20 @@ fn equal(a: Nat) -> Nat -> Bool {
 }
 fn bump(b: Bool, n: Nat) -> Nat { match b { False => n, True => Succ(n) } }
 fn tally(p: Nat -> Bool, xs: List) -> Nat {
-    match xs { Nil => 0, Cons(h, _, ih) => bump(p(h), ih) }
+    match xs : |ys: List| Nat { Nil => 0, Cons(h, _, ih) => bump(p(h), ih) }
 }
 fn count(a: Nat, xs: List) -> Nat { tally(equal(a), xs) }
 fn length(xs: List) -> Nat { tally(|a: Nat| True, xs) }
 
 theorem bump_comm(a: Bool, b: Bool, n: Nat): bump(a, bump(b, n)) == bump(b, bump(a, n)) {
-    match a {
-        False => Refl(),
-        True => match b { False => Refl(), True => Refl() }
-    }
+    by { finite_cases(a, b) }
 }
-theorem after_count(p: Nat -> Bool, x: Nat, h: Nat, t: List,
-    ih: tally(p, insert(x, t)) == bump(p(x), tally(p, t))):
-    bump(p(h), tally(p, insert(x, t))) == bump(p(x), bump(p(h), tally(p, t))) =
-    by { simp(ih, bump_comm(p(h), p(x), tally(p, t))) };
-
 theorem tally_place(p: Nat -> Bool, x: Nat, h: Nat, t: List, o: Order(x, h),
     ih: tally(p, insert(x, t)) == bump(p(x), tally(p, t))):
     tally(p, place(x, h, t, insert(x, t), o)) == bump(p(x), tally(p, Cons(h, t))) {
     match o {
         Before(_) => Refl(),
-        After(_) => after_count(p, x, h, t, ih)
+        After(_) => by { expose((place, tally), ih, bump_comm(p(h), p(x), tally(p, t))) }
     }
 }
 theorem tally_insert(p: Nat -> Bool, x: Nat, xs: List):
@@ -126,14 +118,10 @@ theorem tally_insert(p: Nat -> Bool, x: Nat, xs: List):
         Cons(h, t, ih) => tally_place(p, x, h, t, compare(x, h), ih)
     }
 }
-theorem tally_step(p: Nat -> Bool, h: Nat, t: List, ih: tally(p, isort(t)) == tally(p, t)):
-    tally(p, insert(h, isort(t))) == bump(p(h), tally(p, t)) =
-    by { simp(tally_insert, ih) };
-
 theorem tally_isort(p: Nat -> Bool, xs: List): tally(p, isort(xs)) == tally(p, xs) {
     match xs {
         Nil => Refl(),
-        Cons(h, t, ih) => tally_step(p, h, t, ih)
+        Cons(h, t, ih) => by { expose((isort, tally), tally_insert, ih) }
     }
 }
 theorem count_isort(xs: List, a: Nat): count(a, isort(xs)) == count(a, xs) =

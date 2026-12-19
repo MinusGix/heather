@@ -7,7 +7,7 @@ fn write(implicit W: Sort, d: Nat, r: Regs(W), v: W) -> Regs(W) {
         Zero => |j: Nat| match j { Zero => v, Succ(i) => r(Succ(i)) },
         Succ(k) => |j: Nat| match j {
             Zero => r(0),
-            Succ(i) => write(k, shift(r), v)(i)
+            Succ(i) => write(k, shift(r), v, i)
         }
     }
 }
@@ -34,10 +34,8 @@ theorem weaken(d: Nat): Pi(|j: Nat| lower(d, j) -> lower(Succ(d), j)) {
         }
     }
 }
-// Give simp a constant-headed read even when r is a local function.
-fn get(implicit W: Sort, r: Regs(W), j: Nat) -> W { r(j) }
 fn RegsBelowEq(implicit W: Sort, d: Nat, r: Regs(W), s: Regs(W)) -> Sort {
-    Pi(|j: Nat| lower(d, j) -> get(r, j) == get(s, j))
+    Pi(|j: Nat| lower(d, j) -> r(j) == s(j))
 }
 theorem write_below(implicit W: Sort, d: Nat, v: W):
     Pi(|s: Regs(W)| RegsBelowEq(d, write(d, s, v), s)) {
@@ -103,29 +101,22 @@ fn run(implicit W: Sort, h: Regs(W), cmd: FCmd(W)) -> Regs(W) -> Regs(W) {
     }
 }
 
-theorem trans(implicit W: Sort, implicit a: W, implicit b: W, implicit c: W,
-    p: a == b, q: b == c): a == c = J(|z: W, u: b == z| a == z, p, q);
-
 fn Result(implicit W: Sort, d: Nat, r: Regs(W), s: Regs(W), v: W) -> Sort {
-    Sigma(|p: get(s, d) == v| RegsBelowEq(d, s, r))
+    Sigma(|p: s(d) == v| RegsBelowEq(d, s, r))
 }
 theorem store(implicit W: Sort, d: Nat, r: Regs(W), v: W): Result(d, r, write(d, r, v), v) =
     (read_write(d, r, v), write_below(d, v, r));
 
 theorem finish(implicit W: Sort, d: Nat, r: Regs(W), s: Regs(W), v: W, w: W,
     p: RegsBelowEq(d, s, r), q: v == w): Result(d, r, write(d, s, v), w) =
-    (trans(read_write(d, s, v), q),
-     |j: Nat, lt: lower(d, j)| trans(write_below(d, v, s, j, lt), p(j, lt)));
-
-theorem chain(implicit W: Sort, d: Nat, r: Regs(W), s: Regs(W), u: Regs(W),
-    p: RegsBelowEq(d, s, r), q: RegsBelowEq(Succ(d), u, s)): RegsBelowEq(d, u, r) =
-    |j: Nat, lt: lower(d, j)| trans(q(j, weaken(d, j, lt)), p(j, lt));
+    (by { rewrite_exact(read_write(d, s, v), q) },
+     |j: Nat, lt: lower(d, j)| by { rewrite_exact(write_below(d, v, s, j, lt), p(j, lt)) });
 
 theorem sound_bin(implicit W: Sort, d: Nat, r: Regs(W), s: Regs(W), u: Regs(W),
     op: W -> W -> W, a: W, b: W, p: Result(d, r, s, a), q: Result(Succ(d), s, u, b)):
-    Result(d, r, write(d, u, op(get(u, d), get(u, Succ(d)))), op(a, b)) =
-    finish(d, r, u, op(get(u, d), get(u, Succ(d))), op(a, b), chain(d, r, s, u, p.1, q.1),
-        by { simp(q.1(d, previous(d)), p.0, q.0) });
+    Result(d, r, write(d, u, op(u(d), u(Succ(d)))), op(a, b)) =
+    finish(d, r, u, op(u(d), u(Succ(d))), op(a, b), by { frame(previous, weaken, p, q) },
+        by { frame(previous, weaken, p, q) });
 
 theorem sound_select(implicit W: Sort, d: Nat, r: Regs(W),
     implicit s: Regs(W), implicit u: Regs(W), implicit v: Regs(W), implicit z: Regs(W),
@@ -135,17 +126,10 @@ theorem sound_select(implicit W: Sort, d: Nat, r: Regs(W),
     Result(d, r, write(d, z, test(z(d), z(Succ(d)), z(Succ(Succ(d))), z(Succ(Succ(Succ(d)))))),
         test(a, b, t, f)) =
     finish(d, r, z,
-        test(get(z, d), get(z, Succ(d)), get(z, Succ(Succ(d))), get(z, Succ(Succ(Succ(d))))),
+        test(z(d), z(Succ(d)), z(Succ(Succ(d))), z(Succ(Succ(Succ(d))))),
         test(a, b, t, f),
-        chain(d, r, s, z, pa.1,
-            chain(Succ(d), s, u, z, pb.1, chain(Succ(Succ(d)), u, v, z, pt.1, pf.1))),
-        by { simp(
-            pf.1(d, weaken(Succ(Succ(d)), d, weaken(Succ(d), d, previous(d)))),
-            pf.1(Succ(d), weaken(Succ(Succ(d)), Succ(d), previous(Succ(d)))),
-            pf.1(Succ(Succ(d)), previous(Succ(Succ(d)))),
-            pt.1(d, weaken(Succ(d), d, previous(d))),
-            pt.1(Succ(d), previous(Succ(d))),
-            pb.1(d, previous(d)), pa.0, pb.0, pt.0, pf.0) });
+        by { frame(previous, weaken, pa, pb, pt, pf) },
+        by { frame(previous, weaken, pa, pb, pt, pf) });
 
 fn execute(implicit W: Sort, h: Regs(W), e: HExpr(W), d: Nat, r: Regs(W)) -> Regs(W) {
     run(h, compile_hexpr(e, d), r)
@@ -156,20 +140,24 @@ theorem sound_hexpr(implicit W: Sort, h: Regs(W), e: HExpr(W), d: Nat, r: Regs(W
     match e {
         HConst(v) => store(d, r, v),
         HVar(k) => store(d, r, h(k)),
-        HLoad(read, a) =>
-            finish(d, r, execute(h, a, d, r), read(get(execute(h, a, d, r), d)), read(eval(h, a)),
-                sound_hexpr(h, a, d, r).1, by { simp(sound_hexpr(h, a, d, r).0) }),
-        HBin(op, l, x) =>
-            sound_bin(d, r, execute(h, l, d, r),
-                execute(h, x, Succ(d), execute(h, l, d, r)), op, eval(h, l), eval(h, x),
-                sound_hexpr(h, l, d, r), sound_hexpr(h, x, Succ(d), execute(h, l, d, r))),
-        HSelect(test, a, b, t, f) =>
+        HLoad(read, a) => {
+            let p = sound_hexpr(h, a, d, r);
+            finish(d, r, execute(h, a, d, r), read(execute(h, a, d, r, d)), read(eval(h, a)),
+                p.1, by { rewrite_exact(p.0) })
+        },
+        HBin(op, l, x) => {
+            let s = execute(h, l, d, r);
+            sound_bin(d, r, s, execute(h, x, Succ(d), s), op, eval(h, l), eval(h, x),
+                sound_hexpr(h, l, d, r), sound_hexpr(h, x, Succ(d), s))
+        },
+        HSelect(test, a, b, t, f) => {
+            let s = execute(h, a, d, r);
+            let u = execute(h, b, Succ(d), s);
+            let v = execute(h, t, Succ(Succ(d)), u);
             sound_select(d, r, test, eval(h, a), eval(h, b), eval(h, t), eval(h, f),
-                sound_hexpr(h, a, d, r),
-                sound_hexpr(h, b, Succ(d), execute(h, a, d, r)),
-                sound_hexpr(h, t, Succ(Succ(d)), execute(h, b, Succ(d), execute(h, a, d, r))),
-                sound_hexpr(h, f, Succ(Succ(Succ(d))), execute(h, t, Succ(Succ(d)),
-                    execute(h, b, Succ(d), execute(h, a, d, r)))))
+                sound_hexpr(h, a, d, r), sound_hexpr(h, b, Succ(d), s),
+                sound_hexpr(h, t, Succ(Succ(d)), u), sound_hexpr(h, f, Succ(Succ(Succ(d))), v))
+        }
     }
 }
 

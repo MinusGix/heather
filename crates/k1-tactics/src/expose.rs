@@ -17,7 +17,7 @@ fn beta(mut e: Expr, fuel: &mut Fuel) -> Result<Expr> {
 
 impl Simp<'_> {
     /// Expose one layer of named reducible definitions at existing application
-    /// sites, inside out. Supports Nat and ordinary first-order inductive folds.
+    /// sites, inside out. Supports Nat and indexed first-order inductive folds.
     /// Newly generated terms (including recursive calls) are never revisited.
     /// The budget counts simp rewrites. Expansion has its own shared kernel Fuel.
     pub fn expose(&mut self, goal: &Expr, names: &[u32], budget: usize) -> Result<Expr> {
@@ -63,13 +63,25 @@ impl Simp<'_> {
         };
         let def = fuel.levels(body, ls)?;
         let unfolded = beta(def.apps(args.iter().cloned()), fuel)?;
-        // Keep the surface name on recursive tails when the final argument
-        // is the scrutinee and the expanded call is exactly the recursive IH.
-        let tail = |x: &Expr, t: &Expr, ih: Expr, fuel: &mut Fuel| -> Result<Expr> {
-            if let Some((last, front)) = args.split_last()
+        // Keep the surface name on recursive tails only if re-expansion gives
+        // exactly the IH. Exclude arguments applied to the fold result.
+        let tail = |x: &Expr,
+                    t: &Expr,
+                    indices: &[Expr],
+                    suffix: usize,
+                    ih: Expr,
+                    fuel: &mut Fuel|
+         -> Result<Expr> {
+            if let Some(n) = args.len().checked_sub(suffix)
+                && let Some((last, front)) = args[..n].split_last()
                 && last == t
+                && front.len() >= indices.len()
             {
-                let sub = front.iter().cloned().chain([x.clone()]);
+                let sub = front[..front.len() - indices.len()]
+                    .iter()
+                    .chain(indices)
+                    .cloned()
+                    .chain([x.clone()]);
                 if beta(def.apps(sub.clone()), fuel)? == ih {
                     return Ok(h.apps(sub));
                 }
@@ -87,7 +99,7 @@ impl Simp<'_> {
                         _ => unreachable!(),
                     };
                     let ih = ElimNat(m.clone(), z.clone(), s.clone(), x.clone()).expr();
-                    s.apps([x.clone(), tail(&x, t, ih, fuel)?])
+                    s.apps([x.clone(), tail(&x, t, &[], spine.len(), ih, fuel)?])
                 }
                 _ => return Ok(call),
             };
@@ -105,14 +117,12 @@ impl Simp<'_> {
         else {
             return Ok(unfolded);
         };
-        if indices != 0 {
-            return Ok(call);
-        }
-        let Some(t) = spine.get(prefix) else {
+        let major = prefix + indices;
+        let Some(t) = spine.get(major) else {
             return Ok(call);
         };
         let (ctor, values) = t.spine();
-        let Const(id, _) = &**ctor else {
+        let Const(id, levels) = &**ctor else {
             return Ok(call);
         };
         let Kind::Ctor {
@@ -127,20 +137,30 @@ impl Simp<'_> {
             return Ok(call);
         }
         let mut branch = spine[*minor].apps(values[params..].iter().cloned());
-        for (field, x) in fields.iter().zip(&values[params..]) {
+        for (j, field) in fields.iter().enumerate() {
             if let FieldDecl::Rec {
                 tele,
                 indices,
                 member,
             } = field
             {
-                if !tele.is_empty() || !indices.is_empty() || *member != 0 {
+                if !tele.is_empty() || *member != 0 {
                     return Ok(call);
                 }
-                let ih = head.apps(spine[..prefix].iter().cloned()).app(x.clone());
-                branch = branch.app(tail(x, t, ih, fuel)?);
+                // Recursive field indices see parameters and earlier fields.
+                let before = params + j;
+                let x = &values[before];
+                let mut child = Vec::new();
+                for index in indices {
+                    let index = fuel.levels(index, levels)?;
+                    child.push(fuel.replace(&index, &values[..before], 0, 0)?);
+                }
+                let ih = head
+                    .apps(spine[..prefix].iter().chain(&child).cloned())
+                    .app(x.clone());
+                branch = branch.app(tail(x, t, &child, spine.len() - major - 1, ih, fuel)?);
             }
         }
-        beta(branch.apps(spine[prefix + 1..].iter().cloned()), fuel)
+        beta(branch.apps(spine[major + 1..].iter().cloned()), fuel)
     }
 }

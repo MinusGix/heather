@@ -29,7 +29,7 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
 - Functions are transparent. Theorems are opaque. Axioms are assumptions.
   This prototype has one flat namespace per module. Constructor names must
   be unique even when used with a family qualifier. Imports, visibility
-  enforcement, tactics and imperative syntax are outside this slice.
+  enforcement and imperative syntax are outside this slice.
 - `Sort` means `Sort(0)`. Level expressions support parameters, constants,
   constant offsets, binary `max` and holes. Use `@id.[u](A, x)` to supply
   all arguments. Named arguments fill header slots before positional ones.
@@ -129,6 +129,19 @@ universe explicitly and leaves all term parameters for pattern matching.
 The left side must have a global constant head and bind every remaining
 parameter. Rules run left to right on both endpoints, outermost first,
 with a shared limit of 64 rewrites. Unrestricted commutativity can loop.
+
+Other single-call proofs use the same block syntax.
+
+- `by { finite_cases(a, b, c) }` splits local two-constructor enumerations
+  in order and reports the first assignment that fails reduction.
+- `by { rewrite_exact(p, q) }` uses each equality once on the left endpoint,
+  at the first exact occurrence. Local function heads work here.
+- `by { expose(f, rule) }` or `by { expose((f, g), rule1, rule2) }` opens one
+  layer of the named definitions inside out, then runs simp. Rules are optional.
+- `by { frame(previous, weaken, p, q) }` takes the two lower-bound lemmas
+  and one or more consecutive Result proofs. It proves reads from the
+  final state or preservation below the starting destination. For preservation
+  the arguments may also be direct preservation proofs.
 
 The elaborator resolves the goal, rules and relevant local types before
 passing core expressions to `heather_k1_tactics::Simp`. It checks the

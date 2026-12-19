@@ -40,3 +40,59 @@ fn failures_locate_the_call_or_rule_and_preserve_the_prefix() {
     m.extend(&parse_file("theorem result: a == b = by { simp(ab) };"))
         .unwrap();
 }
+
+#[test]
+fn producer_errors_point_to_the_failing_argument_or_goal() {
+    let mut m = elaborate(
+        "
+        inductive Bool { False, True }
+        axiom lower: Nat -> Nat -> Sort;
+        axiom previous: Pi(|d: Nat| lower(Succ(d), d));
+        axiom weaken: Pi(|d: Nat, j: Nat| lower(d, j) -> lower(Succ(d), j));
+        fn Below(d: Nat, r: Nat -> Nat, s: Nat -> Nat) -> Sort {
+            Pi(|j: Nat| lower(d, j) -> s(j) == r(j))
+        }
+    ",
+    )
+    .unwrap();
+    for (goal, call, blame, reason) in [
+        ("a == b", "finite_cases(a, b)", "", "a = False, b = True"),
+        ("a == a", "finite_cases(a, a)", "a", "duplicate"),
+        ("d == d", "finite_cases(d)", "d", "two-constructor"),
+        ("a == a", "finite_cases(True)", "True", "local variable"),
+        (
+            "a == a",
+            "expose(previous)",
+            "previous",
+            "reducible definition",
+        ),
+        ("a == b", "expose(Below)", "", "could not prove"),
+        ("b == a", "rewrite_exact(eq)", "eq", "no match"),
+        ("a == a", "rewrite_exact(eq)", "", "endpoint mismatch"),
+        (
+            "Below(d, r, t)",
+            "frame(previous, weaken, p, gap)",
+            "gap",
+            "destination gap",
+        ),
+        (
+            "Below(d, r, t)",
+            "frame(previous, weaken, p, wrong)",
+            "wrong",
+            "endpoint mismatch",
+        ),
+    ] {
+        let block = format!("by {{ {call} }}");
+        let src = format!(
+            "theorem bad(a: Bool, b: Bool, eq: a == b, d: Nat,
+            r: Nat -> Nat, s: Nat -> Nat, t: Nat -> Nat,
+            p: Below(d, r, s), gap: Below(Succ(Succ(d)), s, t),
+            wrong: Below(Succ(d), r, t)): {goal} = {block};"
+        );
+        let e = m.extend(&parse_file(&src)).unwrap_err();
+        let expected = if blame.is_empty() { &block } else { blame };
+        assert_eq!(&src.as_str()[e.span], expected, "{call} {e:?}");
+        assert!(e.message.contains(reason), "{call} {e:?}");
+        assert!(m.lookup("bad").is_none());
+    }
+}

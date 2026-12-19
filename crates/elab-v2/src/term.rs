@@ -1,5 +1,6 @@
 use super::*;
 use s::{Binary, Arg};
+use heather_k1_tactics::{ProofError, Simp};
 
 impl<'a> Elab<'a> {
     fn hole_name(&self, name: Option<s::Name>) -> Option<Arc<str>> {
@@ -52,16 +53,13 @@ impl<'a> Elab<'a> {
         let pair = match &self.ast[i].kind {
             X::By(block) => {
                 let goal = expected.ok_or_else(||err("tactic needs an expected type"))?;
-                let X::Block(stmts,Some(call)) = &self.ast[*block].kind else {
-                    return Err(err("expected by { simp(...) }"))
-                };
-                let X::Call(h,args) = &self.ast[*call].kind else {
-                    return Err(err("expected simp(...)"))
-                };
-                if !stmts.is_empty() || self.ident(*h)!=Some("simp") {
-                    return Err(err("expected by { simp(...) }"))
+                if let X::Block(stmts,Some(call)) = &self.ast[*block].kind
+                    && stmts.is_empty()
+                    && let X::Call(h,args) = &self.ast[*call].kind
+                    && let Some(name) = self.ident(*h) {
+                    return checked(self.tactic(name,goal,args)?)
                 }
-                return checked(self.simp(goal,args)?)
+                return Err(err("expected one tactic call in by block"))
             }
             X::Group(t) => return self.elaborate(*t,expected),
             X::Block(stmts,body) => return self.block(stmts,*body,expected),
@@ -140,28 +138,107 @@ impl<'a> Elab<'a> {
         if let Some(t) = expected { self.unify(&pair.1,t,span)? }
         Ok(pair)
     }
-    fn simp(&mut self, expected: &E, args: &[Node<Arg>]) -> Result<E> {
-        let mut proofs = Vec::new();
-        for arg in args {
-            if arg.kind.name.is_some() { return Err(err("expected positional rule").at(arg.span)) }
-            proofs.push(self.infer(arg.kind.value)?.0);
+    fn tactic(&mut self, name: &str, expected: &E, args: &[Node<Arg>]) -> Result<E> {
+        if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
+            return Err(err("expected positional argument").at(a.span))
         }
+        // Fold names denote declarations, without implicit argument insertion.
+        let mut folds = vec![];
+        let args = match name {
+            "expose" => {
+                let Some((first,rest)) = args.split_first() else { return Err(err("expected fold names")) };
+                let xs = match &self.ast[first.kind.value].kind {
+                    X::Tuple(xs) if !xs.is_empty() => xs.as_slice(),
+                    _ => std::slice::from_ref(&first.kind.value),
+                };
+                for &x in xs {
+                    let id = self.ident(x).and_then(|n|self.module.lookup(n))
+                        .filter(|&id|matches!(self.module.env().decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
+                        .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
+                    folds.push(id);
+                }
+                rest
+            }
+            "simp"|"finite_cases"|"rewrite_exact"|"frame" => args,
+            _ => return Err(err(format!("unknown tactic `{name}`"))),
+        };
+        let mut proofs = Vec::new();
+        for arg in args { proofs.push(self.infer(arg.kind.value)?.0) }
         let goal = self.zonk(expected)?;
+        // Match branches can leave the motive applied to a constructor.
+        let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
         let ctx = self.tactic_ctx(&goal,&proofs)?;
-        let mut simp = heather_k1_tactics::Simp::in_context(self.module.env(),self.univs.len() as u16,&ctx);
-        for (proof,arg) in proofs.into_iter().zip(args) {
-            simp.insert_proof(proof).map_err(|e|Error::from(e).at(arg.span))?;
+        let mut simp = Simp::in_context(self.module.env(),self.univs.len() as u16,&ctx);
+        let mut steps = args;
+        let result = match name {
+            "finite_cases" => {
+                let mut vars = vec![];
+                for (p,a) in proofs.iter().zip(args) {
+                    let Var(i) = **p else { return Err(err("expected local variable").at(a.span)) };
+                    vars.push(i);
+                }
+                simp.finite_cases(&goal,&vars)
+            }
+            "frame" => {
+                if proofs.len() < 3 {
+                    return Err(err("expected frame(previous, weaken, results...)"))
+                };
+                steps = &args[2..];
+                simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
+            }
+            "rewrite_exact" => simp.rewrite_exact(&goal,&proofs),
+            _ => {
+                for (proof,arg) in proofs.iter().zip(args) {
+                    simp.insert_proof(proof.clone()).map_err(|e|Error::from(e).at(arg.span))?;
+                }
+                if name=="simp" { simp.simp_eq(&goal,64) }
+                else { simp.expose(&goal,&folds,64) }.map_err(ProofError::from)
+            }
+        };
+        result.map_err(|e|self.tactic_error(name,steps,&proofs,e))
+    }
+    fn tactic_error(&self, name: &str, steps: &[Node<Arg>], proofs: &[E], e: ProofError) -> Error {
+        let show = |t:&E| solve::brief(self.module,t);
+        let at = |step:usize, msg:String| {
+            let mut e = err(format!("{name} {msg}"));
+            if let Some(a) = steps.get(step) { e = e.at(a.span) }
+            e
+        };
+        match e {
+            ProofError::Kernel(k) => {
+                let mut e = Error::from(k);
+                e.message = match e.kernel {
+                    Some(k::Error::Mismatch) => format!("{name} could not prove the equality"),
+                    Some(k::Error::Fuel) => format!("{name} exhausted its rewrite or kernel budget"),
+                    _ => format!("{name} failed: {}",e.message),
+                };
+                e
+            }
+            ProofError::NotBinary(i) | ProofError::Duplicate(i) => {
+                let step = proofs.iter().rposition(|p|matches!(**p,Var(j) if i==j))
+                    .unwrap_or(steps.len());
+                at(step,if matches!(e,ProofError::Duplicate(_)) { "duplicate variable" }
+                    else { "expected a two-constructor enumeration" }.into())
+            }
+            ProofError::Counterexample(xs) if xs.is_empty() => err("finite_cases needs a split to prove this goal"),
+            ProofError::Counterexample(xs) => {
+                let values = xs.iter().map(|(i,x)| {
+                    let local = self.ctx.names[self.ctx.len()-1-*i as usize];
+                    format!("{} = {}",local.map_or("_",|n|self.ast[n]),show(x))
+                }).collect::<Vec<_>>().join(", ");
+                err(format!("finite_cases failed for {values}"))
+            }
+            ProofError::Gap { step,expected,actual } =>
+                at(step,format!("destination gap, expected {}, got {}",show(&expected),show(&actual))),
+            ProofError::Endpoint { step,expected,actual } =>
+                at(step,format!("endpoint mismatch, expected {}, got {}",show(&expected),show(&actual))),
+            // Frame rewrite indices count generated paths, not Result arguments.
+            ProofError::NoMatch { lhs,.. } if name=="frame" =>
+                err(format!("frame could not find register read {}",show(&lhs))),
+            ProofError::NoMatch { step,lhs } =>
+                at(step,format!("no match for {} at rewrite {}",show(&lhs),step+1)),
         }
-        simp.simp_eq(&goal,64).map_err(|e| {
-            let mut error = Error::from(e);
-            error.message = match error.kernel {
-                Some(k::Error::Mismatch) => "simp could not prove the equality".into(),
-                Some(k::Error::Fuel) => "simp exhausted its rewrite or kernel budget".into(),
-                _ => format!("simp failed: {}",error.message),
-            };
-            error
-        })
     }
 
     fn block(&mut self, stmts: &[s::StmtId], body: Option<Idx>, expected: Option<&E>) -> Result<(E,E)> {

@@ -56,9 +56,9 @@ corpus!(vec_indexed, 20);
 corpus!(c0_mini, 16);
 corpus!(codata_itree, 16);
 corpus!(instances, 31);
-corpus!(registers, 30);
-corpus!(ripple, 32);
-corpus!(isort, 33);
+corpus!(registers, 27);
+corpus!(ripple, 30);
+corpus!(isort, 31);
 
 #[test]
 fn rejects_out_of_bounds() {
