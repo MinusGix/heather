@@ -1,0 +1,121 @@
+// Only the order fields used below are needed from PartialOrderRel.
+struct OrderLaws<A>(S, L: A → A → Sort) {
+    refl: (x: A) → L(x, x),
+    trans: (x, y, z: A) → L(x, y) → L(y, z) → L(x, z),
+    antisymm: (x, y: A) → L(x, y) → L(y, x) → S(x, y),
+}
+
+struct Iff<P, Q> { mp: P → Q, mpr: Q → P }
+
+// The iteration dependency from algebra/fixpoint.
+fn iterate<A>(n: Nat, f: A → A, x: A) → A {
+    match n { Zero => x, Succ(m) => f(iterate(m, f, x)) }
+}
+
+theorem iterate_le_prefix<A>(S, L: A → A → Sort, pa: OrderLaws<A>(S, L),
+    f: A → A, mono: (x, y: A) → L(x, y) → L(f(x), f(y)),
+    x, b: A, above: L(x, b), pre: L(f(b), b), n: Nat): L(iterate(n, f, x), b)
+{
+    match n {
+        Zero => above,
+        Succ(m) with (ih) => pa.trans(f(iterate(m, f, x)), f(b), b, mono(iterate(m, f, x), b, ih), pre),
+    }
+}
+
+fn Galois<A: Sort, B: Sort>(LA: A → A → Sort, LB: B → B → Sort, l: A → B, u: B → A) → Sort {
+    (a: A) → (b: B) → Iff::<LB(l(a), b), LA(a, u(b))>
+}
+
+namespace Galois { theorem unit<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), a: A): LA(a, u(l(a)))
+{
+    g(a, l(a)).mp(pb.refl(l(a)))
+} }
+
+namespace Galois { theorem counit<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), b: B): LB(l(u(b)), b)
+{
+    g(u(b), b).mpr(pa.refl(u(b)))
+} }
+
+namespace Galois { theorem lower_mono<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), a, a2: A, h: LA(a, a2)): LB(l(a), l(a2))
+{
+    g(a, l(a2)).mpr(pa.trans(a, a2, u(l(a2)), h, Galois::unit(SA, LA, SB, LB, pa, pb, l, u, g, a2)))
+} }
+
+namespace Galois { theorem upper_mono<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), b, b2: B, h: LB(b, b2)): LA(u(b), u(b2))
+{
+    g(u(b), b2).mp(pb.trans(l(u(b)), b, b2, Galois::counit(SA, LA, SB, LB, pa, pb, l, u, g, b), h))
+} }
+
+// `u ∘ l` is a closure: above the identity (`unit`), monotone, idempotent.
+namespace Galois { theorem closure_mono<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), a, a2: A, h: LA(a, a2)): LA(u(l(a)), u(l(a2)))
+{
+    Galois::upper_mono(SA, LA, SB, LB, pa, pb, l, u, g, l(a), l(a2), Galois::lower_mono(SA, LA, SB, LB, pa, pb, l, u, g, a, a2, h))
+} }
+
+namespace Galois { theorem closure_idem<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), a: A): SA(u(l(u(l(a)))), u(l(a)))
+{
+    pa.antisymm(u(l(u(l(a)))), u(l(a)),
+        Galois::upper_mono(SA, LA, SB, LB, pa, pb, l, u, g, l(u(l(a))), l(a), Galois::counit(SA, LA, SB, LB, pa, pb, l, u, g, l(a))),
+        Galois::unit(SA, LA, SB, LB, pa, pb, l, u, g, u(l(a))))
+} }
+
+// `l ∘ u ∘ l` is `l`, and `u ∘ l ∘ u` is `u`.
+namespace Galois { theorem lower_upper_lower<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), a: A): SB(l(u(l(a))), l(a))
+{
+    pb.antisymm(l(u(l(a))), l(a), Galois::counit(SA, LA, SB, LB, pa, pb, l, u, g, l(a)),
+        Galois::lower_mono(SA, LA, SB, LB, pa, pb, l, u, g, a, u(l(a)), Galois::unit(SA, LA, SB, LB, pa, pb, l, u, g, a)))
+} }
+
+namespace Galois { theorem upper_lower_upper<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u), b: B): SA(u(l(u(b))), u(b))
+{
+    pa.antisymm(u(l(u(b))), u(b),
+        Galois::upper_mono(SA, LA, SB, LB, pa, pb, l, u, g, l(u(b)), b, Galois::counit(SA, LA, SB, LB, pa, pb, l, u, g, b)),
+        Galois::unit(SA, LA, SB, LB, pa, pb, l, u, g, u(b)))
+} }
+
+// ---------------------------------------------------------------------------
+// A sound analysis. `f` is the concrete step and `fs` the abstract one.
+
+// With a bare concretisation: `fs` over-approximates `f` at each abstract
+// point, `b` is a checked abstract pre-fixpoint, and the start is covered;
+// then every iterate is covered.
+namespace Galois { theorem concretisation_sound<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    gamma: B → A, gamma_mono: (b, b2: B) → LB(b, b2) → LA(gamma(b), gamma(b2)),
+    f: A → A, mono: (x, y: A) → LA(x, y) → LA(f(x), f(y)), fs: B → B,
+    local: (b: B) → LA(f(gamma(b)), gamma(fs(b))),
+    b: B, pre: LB(fs(b), b), x: A, above: LA(x, gamma(b)), n: Nat): LA(iterate(n, f, x), gamma(b))
+{
+    iterate_le_prefix(SA, LA, pa, f, mono, x, gamma(b), above,
+        pa.trans(f(gamma(b)), gamma(fs(b)), gamma(b), local(b), gamma_mono(fs(b), b, pre)), n)
+} }
+
+// With a connection: local soundness is `l(f(u(b))) ≤ fs(b)`, and the
+// conclusion is on the abstract side.
+namespace Galois { theorem analysis_sound<A: Sort, B: Sort>(SA, LA: A → A → Sort, SB, LB: B → B → Sort,
+    pa: OrderLaws<A>(SA, LA), pb: OrderLaws<B>(SB, LB),
+    l: A → B, u: B → A, g: Galois(LA, LB, l, u),
+    f: A → A, mono: (x, y: A) → LA(x, y) → LA(f(x), f(y)), fs: B → B,
+    local: (b: B) → LB(l(f(u(b))), fs(b)),
+    b: B, pre: LB(fs(b), b), x: A, above: LB(l(x), b), n: Nat): LB(l(iterate(n, f, x)), b)
+{
+    g(iterate(n, f, x), b).mpr(Galois::concretisation_sound(SA, LA, SB, LB, pa, pb, u,
+        λ b1 b2 h => Galois::upper_mono(SA, LA, SB, LB, pa, pb, l, u, g, b1, b2, h), f, mono, fs,
+        λ b1 => g(f(u(b1)), fs(b1)).mp(local(b1)), b, pre, x, g(x, b).mp(above), n))
+} }

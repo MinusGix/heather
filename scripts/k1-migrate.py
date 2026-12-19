@@ -110,10 +110,10 @@ def surface_edits(source, code):
             continue
         if not re.match(r"\s*:", code[m.end():m.end()+32]):
             yield m.start(), m.end(), "Refl()"
-    for m in re.finditer(r"\bself(?=\s+\w+\s*:)", code):
+    for m in re.finditer(r"\bself(?=\s+\w+(?:\s*,\s*\w+)*\s*:)", code):
         yield m.start(), m.end() + int(source[m.end()] == " "), ""
 
-    # Leave inferred binders for review because v2 needs an explicit domain.
+    # Inferred binders already parse. Normalize the single typed form.
     for m in re.finditer(r"λ\s*(\()\s*\w+\s*:[^(){};]+?(\))\s*(=>)", code):
         yield m.start(), m.start()+1 + int(source[m.start()+1] == " "), ""
         yield m.start(1), m.end(1), "|"
@@ -153,6 +153,9 @@ def surface_edits(source, code):
 
 def convert(source):
     code = TRIVIA.sub(mask, source)
+    # A single local equality followed by reflexivity is a closing rw.
+    # Restrict this to whole blocks and preserve trivia outside the call.
+    closing = re.compile(r"rewrite\([ \t]*([^\W\d]\w*)[ \t]*,[ \t]*refl[ \t]*\)(?=\s*})")
     edits = list(surface_edits(source, code))
     constructors = set()
     hits = defaultdict(set)
@@ -168,6 +171,11 @@ def convert(source):
             continue
         if i == tactic_pos:
             continue
+        if word == "rewrite":
+            call = closing.match(source, i)
+            if call and code[:i].rstrip().endswith("{"):
+                edits.append((i, call.end(), f"by rw({call[1]})"))
+                continue
         if word in ("omega", "linarith"):
             if re.search(r"\b(?:import|fn|theorem|def)\s+$", code[max(0, i-80):i]):
                 continue
@@ -207,6 +215,9 @@ def convert(source):
             tactic = NAME.match(code, end)
             if tactic:
                 tactic_pos = tactic.start(1)
+                if tactic[1] == "omega" or (tactic[1] == "rw" and
+                                             code[tactic.end():].lstrip().startswith("(")):
+                    continue
                 word += " " + tactic[1]
         elif word in ("<-", "←"):
             word = "monadic bind"
@@ -271,6 +282,7 @@ def self_test():
         "fn f<A>({x: A}, a, b: Nat) -> A { x }",
         "have h: a = b := proof;",
         "let f := λ have b => have;",
+        "{ by omega }", "{ by rw(p) }",
         "theorem same(a: Nat): a = a { Refl() }",
         'let s := "by omega // let x = 2; \\"record\\""; // while',
         "/* calc\nrecord R { x: T } */ let c := '=';",
@@ -278,6 +290,8 @@ def self_test():
     ]
     cases = [
         ("theorem same(a: Nat): a == a = refl;", "theorem same(a: Nat): a = a { Refl() }"),
+        ("{ rewrite(p, refl) }", "{ by rw(p) }"),
+        ("fn merge(self a, b: T) → T { a }", "fn merge(a, b: T) → T { a }"),
         ("fn Box::id<A>(self x: Box<A>) → Box<A> { x }",
          "namespace Box { fn id<A>(x: Box<A>) → Box<A> { x } }"),
         ('let s = "refl == λ"; // refl', 'let s := "refl == λ"; // refl'),
@@ -311,8 +325,10 @@ def self_test():
               'record R extends Base { x: T }\n' + "; ".join("by " + t for t in tactics))
     expected = {"while": {3}, "mut": {3}, "for": {4}, "nested inductive": {5},
                 "mutual": {6}, "calc": {6}, "complex record": {7}}
-    expected.update({"by " + t: {8} for t in tactics})
+    expected.update({"by " + t: {8} for t in tactics if t != "omega"})
     assert convert(sample)[1] == expected
+    assert convert("{ rewrite(p, refl) }")[1] == {}
+    assert convert("{ rewrite(p, q, refl) }")[1] == {"rewrite": {1}}
     print("self-test passed")
 
 

@@ -1,0 +1,103 @@
+struct Pair<A, B> { fst: A, snd: B }
+
+// A position bounded by, and indexed by, the particular source being parsed.
+struct Cursor<T>(source: List<T>) {
+    // Value parameters alone are not generative nominal indices. This
+    // endpoint-bearing field prevents equal-length sources from collapsing.
+    identity: source = source,
+    offset: Nat,
+    within: offset <= List::len(source),
+}
+
+// Start at offset zero, with the entire source remaining.
+namespace Cursor { fn start<T>(source: List<T>) → Cursor<T>(source) {
+    MkCursor(Refl(), 0, Nat::nonneg(List::len(source)))
+} }
+
+// Return the source suffix beginning at this cursor.
+fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> {
+    List::drop(source, c.offset)
+}
+
+// Step one token forwards using evidence that this cursor is not at the end.
+namespace Cursor { fn advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < List::len(source)) → Cursor<T>(source) {
+    MkCursor(Refl(), Succ(c.offset), room)
+} }
+
+// A parsed value and ending cursor, with evidence that parsing moved forwards or stayed put.
+struct Success<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) {
+    value: A,
+    end: Cursor<T>(source),
+    forward: begin.offset <= end.offset,
+}
+
+// Whether an enclosing choice may try its other branch after this failure.
+inductive Retry { Retryable, Committed }
+
+// A diagnostic position and expected-token codes, with a separate retry decision.
+struct Failure<T>(source: List<T>) {
+    at: Cursor<T>(source),
+    expected: List<Nat>,
+    retry: Retry,
+}
+
+// A source-independent diagnostic suitable for reporting to a caller.
+struct ErrorView { offset: Nat, expected: List<Nat>, retry: Retry }
+
+// Either a success measured from begin, or a failure somewhere in the same source.
+fn Reply<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) → Sort {
+    Result<Success<T, A>(source, begin), Failure<T>(source)>
+}
+
+// Project a failure to its reportable offset, expectations, and retry status.
+namespace Failure { fn error_view<T>(source: List<T>, error: Failure<T>(source)) → ErrorView {
+    MkErrorView(error.at.offset, error.expected, error.retry)
+} }
+
+// A parser that can start at any valid cursor over any source of tokens T.
+struct Parser<T, A> {
+    run: (source: List<T>) → (begin: Cursor<T>(source)) → Reply<T, A>(source, begin),
+}
+
+// Parse from the start and report the value or diagnostic; trailing input is allowed.
+// Use complete(p,expected) before run when the whole input must be consumed.
+namespace Parser { fn run_start<T: Sort, A: Sort>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
+    match p.run(source, Cursor::start(source)) {
+        Ok(s) => Ok(s.value),
+        Err(e) => Err(Failure::error_view(source, e))
+    }
+} }
+
+// Transform the reply
+namespace Parser { fn transform<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → Reply<T, A>(source, begin) → Reply<T, B>(source, begin)) → Parser<T, B> {
+    MkParser(λ source begin => f(source, begin, p.run(source, begin)))
+} }
+
+// Equality observes the result and position, not the forward witness.
+fn observe<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), r: Reply<T, A>(source, begin)) → Result<Pair<A, Nat>, ErrorView> {
+    match r {
+        Ok(s) => Ok(MkPair(s.value, s.end.offset)),
+        Err(e) => Err(Failure::error_view(source, e))
+    }
+}
+
+// The initial cursor's remainder is the original source, including open lists.
+theorem initial_rest<T>(source: List<T>): rest(source, Cursor::start(source)) = source {
+    match source { Nil => Refl(), Cons(_, _) => Refl() }
+}
+
+// A stored remainder with evidence that it agrees with the source and cursor.
+struct CachedCursor<T>(source: List<T>) {
+    cursor: Cursor<T>(source),
+    suffix: List<T>,
+    coherent: suffix = rest(source, cursor),
+}
+
+// Store the current suffix together with its equality to rest(source,c).
+fn cache<T>(source: List<T>, c: Cursor<T>(source)) → CachedCursor<T>(source) {
+    MkCachedCursor(c, rest(source, c), Refl())
+}
+
+// Recover the coherence proof relating a cached suffix to its source cursor.
+theorem cached_rest<T>(source: List<T>, c: CachedCursor<T>(source)):
+    c.suffix = rest(source, c.cursor) { c.coherent }

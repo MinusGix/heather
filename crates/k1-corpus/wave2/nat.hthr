@@ -1,0 +1,51 @@
+// Addition, order and congruence from num/nat. Use K1's arithmetic operations.
+namespace Nat {
+    theorem cong(f: Nat → Nat, a, b: Nat, p: a = b): f(a) = f(b) { by rw(p) }
+
+    theorem add_left_zero(x: Nat): 0 + x = x { by omega }
+    theorem add_succ_left(a, b: Nat): a + 1 + b = a + b + 1 { by omega }
+
+    fn of_bit(b: Bool) → Nat { match b { False => 0, True => 1 } }
+
+    theorem add_assoc(x, y, z: Nat): (x + y) + z = x + (y + z) { by omega }
+    theorem add_comm(x, y: Nat): x + y = y + x { by omega }
+    theorem add_left_comm(a, b, c: Nat): a + (b + c) = b + (a + c) { by omega }
+    theorem add_swap_middle(a, b, c, d: Nat):
+        (a + b) + (c + d) = (a + c) + (b + d) { by omega }
+
+    theorem mul_left_zero(x: Nat): 0 * x = 0 { by omega }
+    theorem mul_left_one(x: Nat): 1 * x = x { by omega }
+    theorem nonneg(m: Nat): 0 <= m { by omega }
+    theorem le_refl(n: Nat): n <= n { by omega }
+    theorem le_trans(n, m, k: Nat, p: n <= m, q: m <= k): n <= k { by omega }
+    theorem le_antisym(n, m: Nat, p: n <= m, q: m <= n): n = m { by omega }
+}
+
+inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+
+namespace Nat {
+    theorem le_succ_r(n, m: Nat, p: n <= m): n <= Succ(m) { by omega }
+    theorem succ_not_le_zero(n: Nat, p: Succ(n) <= 0): Empty { by omega }
+
+    theorem lift_le(n, m: Nat, p: n <= m): Succ(n) <= Succ(m) { by omega }
+    theorem lower_le(n, m: Nat, p: Succ(n) <= Succ(m)): n <= m { by omega }
+
+    fn lift_dec(n, m: Nat, d: Or::<n <= m, (n <= m) → Empty>) →
+        Or::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>
+    {
+        match d {
+            Inl(p) => Inl(lift_le(n, m, p)),
+            Inr(q) => Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(|h: Succ(n) <= Succ(m)| q(lower_le(n, m, h))),
+        }
+    }
+
+    fn le_dec(n, m: Nat) → Or::<n <= m, (n <= m) → Empty> {
+        match n generalizing (m) {
+            Zero => Inl(nonneg(m)),
+            Succ(k) with (ih) => match m {
+                Zero => Inr(succ_not_le_zero(k)),
+                Succ(j) => lift_dec(k, j, ih(j)),
+            },
+        }
+    }
+}
