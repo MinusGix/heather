@@ -253,29 +253,56 @@ impl MetaStore {
             let args: Vec<_> = spine.iter().take(used).map(|(_,_,x)| (*x).clone()).collect();
             let mut r = fuel.replace(body, &args, 0, 0)?;
             let mut body_is_lam = matches!(&**body, Lam(_, _));
-            while !body_is_lam && let Const(id2, _) = *r
-                && let Some(i2) = self.meta(id2)
-                && let Some(sol2) = &self.terms[i2].slot.solution
-            {
+            let mut extra: Vec<E> = vec![];
+            let mut aliases: Vec<E> = vec![];
+            let mut alias_chain = self.terms[i].domains.is_empty() && !body_is_lam;
+            while !body_is_lam {
+                // If `r` is already cached as ordinary, it cannot consume any args.
                 if self.ordinary_cached(&r) { break }
-                fuel.tick()?;
-                // Bare alias chains reuse walk_flag on the next meta when no args
-                // are consumed, so intermediate alias nodes are memoized too.
-                if self.terms[i2].domains.is_empty() && !matches!(&**sol2, Lam(_, _)) {
-                    break
+                let mut r_args = vec![];
+                let mut cur = &r;
+                while let App(f, x) = &**cur {
+                    if self.ordinary_cached(cur) { break }
+                    fuel.tick()?;
+                    r_args.push(x.clone());
+                    cur = f;
                 }
-                let mut b2 = sol2;
+                if self.ordinary_cached(cur) { break }
+                let Const(id2, _) = **cur else { break };
+                let Some(i2) = self.meta(id2) else { break };
+                let Some(sol2) = &self.terms[i2].slot.solution else { break };
+                fuel.tick()?;
                 let d2 = self.terms[i2].domains.len();
-                if used + d2 > spine.len() { return Err(k::Error::Mismatch) }
+                let is_bare = alias_chain && extra.is_empty() && r_args.is_empty()
+                    && d2 == 0 && !matches!(&**sol2, Lam(_, _));
+                if is_bare {
+                    aliases.push(r.clone());
+                } else {
+                    alias_chain = false;
+                }
+                extra.extend(r_args);
+                let avail = extra.len() + (spine.len() - used);
+                if d2 > avail { return Err(k::Error::Mismatch) }
+                let mut b2 = sol2;
                 let mut take = d2;
-                while used + take < spine.len() && let Lam(_, b) = &**b2 {
+                while take < avail && let Lam(_, b) = &**b2 {
                     take += 1;
                     b2 = b;
                 }
-                let args2: Vec<_> = spine[used..used+take].iter().map(|(_,_,x)| (*x).clone()).collect();
-                used += take;
+                let mut args2 = Vec::with_capacity(take);
+                while args2.len() < take && let Some(a) = extra.pop() {
+                    args2.push(a);
+                }
+                let rem = take - args2.len();
+                if rem > 0 {
+                    args2.extend(spine[used..used+rem].iter().map(|(_,_,x)| (*x).clone()));
+                    used += rem;
+                }
                 r = fuel.replace(b2, &args2, 0, 0)?;
                 body_is_lam = matches!(&**b2, Lam(_, _));
+            }
+            if !extra.is_empty() {
+                r = r.apps(extra.into_iter().rev());
             }
             let (r_val, r_ord) = if !body_is_lam {
                 self.walk_flag(&r, fuel)?
@@ -284,6 +311,9 @@ impl MetaStore {
             };
             if !body_is_lam && r_ord {
                 let mut result = r_val;
+                for a in &aliases {
+                    self.remember(a, &result, true);
+                }
                 if used > 0 {
                     self.remember(spine[used-1].0, &result, true);
                 } else if spine.is_empty() {
@@ -302,12 +332,16 @@ impl MetaStore {
                 return Ok((result, true))
             }
             ordinary = false;
-            if used == spine.len() {
+            let res = if used == spine.len() {
                 if body_is_lam { self.walk(&r, fuel)? } else { r_val }
             } else {
                 let rest = spine.into_iter().skip(used).map(|(_,_,x)| x.clone());
                 self.walk(&r.apps(rest), fuel)?
+            };
+            for a in &aliases {
+                self.remember(a, &res, false);
             }
+            res
         } else if !spine.is_empty() {
             let mut result = self.walk(head,fuel)?;
             for (app,f,x) in spine.into_iter().rev() {
@@ -1057,18 +1091,47 @@ mod tests {
                 assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
             }
         }
-        // Bare alias chain memoization (?m0 := ?m1 := ... := ?mN := var(0)).
+        // Indirect lambda saturation (?m1 := App(?m2, x), ?m2 := λx y. var(0)).
         let module = Module::default();
         let ast = s::Ast::default();
         let mut el = Elab::new(&module,&ast);
-        let n = 40;
+        let u = el.fresh_level(AT)?;
+        el.unify_level(&u,&L::zero(),AT)?;
+        let m1 = el.fresh(AT,Nat.expr())?;
+        let m2 = el.fresh(AT,Pi(Nat.expr(),nat_fn()).expr())?;
+        el.metas.terms[1].slot.solution = Some(Lam(Nat.expr(),Lam(Nat.expr(),var(2)).expr()).expr());
+        el.metas.terms[0].slot.solution = Some(m2.app(NatLit(7).expr()));
+        el.metas.cache.borrow_mut().clear();
+        *el.work.get_mut() = Fuel::new(100_000);
+        let mut prefix = m1;
+        let arg = Unit(u).expr();
+        let mut prefixes = vec![];
+        for _ in 0..10_000 {
+            prefix = prefix.app(arg.clone());
+            prefixes.push(prefix.clone());
+        }
+        for (idx, p) in prefixes.iter().enumerate().rev() {
+            let z = el.zonk(p)?;
+            if idx == 0 {
+                assert_eq!(z,var(0));
+            } else {
+                assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
+            }
+        }
+        // Bare alias chain memoization beyond MAX_DEPTH (?m0 := ?m1 := ... := ?mN := var(0)).
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let n = 200;
         let metas: Vec<_> = (0..n).map(|_| el.fresh(AT,Nat.expr())).collect::<Result<_>>()?;
         for i in 0..n-1 {
             el.metas.terms[i].slot.solution = Some(metas[i+1].clone());
         }
         el.metas.terms[n-1].slot.solution = Some(var(0));
         *el.work.get_mut() = Fuel::new(1_000);
+        assert_eq!(el.metas.walk(&metas[0],&mut el.work.borrow_mut())?,var(0));
         for m in &metas {
+            assert!(el.metas.ordinary_cached(m));
             assert_eq!(el.metas.walk(m,&mut el.work.borrow_mut())?,var(0));
         }
         // Repeated identity-meta applications to increasingly long neutral prefixes.
