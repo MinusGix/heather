@@ -6,6 +6,8 @@
 //! Use [Simp::finite_cases] for truth tables, [Simp::frame] for register
 //! preservation, [Simp::expose] for fold equations and [Simp::rewrite_exact]
 //! for ordered local paths. Each checks its output before returning it.
+//! [Simp::calc] chains equality and Nat order. [Simp::linarith_chain]
+//! combines weighted Nat bounds using [NatOrder].
 //! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
 //! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
 //! [Simp::rw] selects occurrences across both endpoints. [Simp::unfold_eq]
@@ -15,10 +17,14 @@
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
 
+mod calc;
 mod expose;
+mod order;
 mod producers;
 mod ring;
 mod rw;
+pub use calc::{CalcRel, CalcStep};
+pub use order::NatOrder;
 pub use producers::ProofError;
 pub use ring::NatLemmas;
 pub use rw::RwStep;
