@@ -401,6 +401,8 @@ impl<'a> Elab<'a> {
                 err(format!("frame could not find register read {}",show(&lhs))),
             ProofError::NoMatch { step,lhs } =>
                 at(step,format!("no match for {} at rewrite {}",show(&lhs),step+1)),
+            ProofError::Rewrite { step,residual,occurrence } =>
+                at(step,format!("rewrite step {} left residual {} (occurrence {})",step+1,show(&residual),occurrence)),
         }
     }
 
