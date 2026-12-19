@@ -86,6 +86,13 @@ impl Work<'_> {
         Ok(out)
     }
     pub(super) fn solve(&mut self, bs: &[Bound], depth: u32) -> Result<Expr> {
+        // Keep the inexpensive Farkas path for rational contradictions.
+        match self.eliminate(bs, depth, false, false) {
+            Err(Unproved(None)) => self.eliminate(bs, depth, true, true),
+            result => result,
+        }
+    }
+    fn eliminate(&mut self, bs: &[Bound], depth: u32, cuts: bool, split: bool) -> Result<Expr> {
         let mut vars = BTreeSet::new();
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
@@ -118,6 +125,12 @@ impl Work<'_> {
                 b: v(i),
                 p: c(self.l.nonneg).app(v(i)),
             });
+        }
+        let original = inputs.len();
+        if cuts {
+            for row in &mut rows {
+                self.cut(row, &mut inputs, original)?;
+            }
         }
         let mut history = Vec::new();
         loop {
@@ -163,7 +176,11 @@ impl Work<'_> {
                         if keep.len() >= 8192 {
                             return Err(Fuel);
                         }
-                        keep.push(Row { lin, weights });
+                        let mut row = Row { lin, weights };
+                        if cuts {
+                            self.cut(&mut row, &mut inputs, original)?;
+                        }
+                        keep.push(row);
                     }
                 }
             }
@@ -202,6 +219,23 @@ impl Work<'_> {
                 }
             }
             if lower > upper {
+                // Fix one fractional interval by splitting at its floor.
+                // Both children rerun elimination with cuts, without further
+                // splits. In particular 2*x+3*y=1 needs x<=0 or 1<=x.
+                if split && upper >= 0 {
+                    let k = literal(upper)?;
+                    let mut next = self.under(bs)?;
+                    let x = v(i.checked_add(1).ok_or(Overflow)?);
+                    next.push(Bound { a: s(k.clone()), b: x.clone(), p: v(0) });
+                    let high = self.eliminate(&next, depth + 1, true, false)?;
+                    next.pop();
+                    next.push(Bound { a: x, b: k.clone(), p: v(0) });
+                    let low = self.eliminate(&next, depth + 1, true, false)?;
+                    let lt = c(self.l.le).apps([s(k.clone()), v(i)]);
+                    let le = c(self.l.le).apps([v(i), k.clone()]);
+                    let bound = c(self.l.total).apps([k, v(i), lam(lt, high)]);
+                    return Ok(lam(le, low).app(bound));
+                }
                 return Err(Unproved(None));
             }
             model.insert(i, lower);
@@ -209,5 +243,63 @@ impl Work<'_> {
         Err(Unproved(Some(
             model.into_iter().map(|(i, x)| (i - depth, x)).collect(),
         )))
+    }
+
+    // If g divides all variable coefficients, replace g*L+c <= 0 by
+    // L+ceil(c/g) <= 0. Its strict opposite, scaled by g and added to
+    // the source, leaves c mod g > 0. Exact rows need no rounding.
+    fn cut(&mut self, row: &mut Row, inputs: &mut Vec<Bound>, original: usize) -> Result<()> {
+        let mut g = 0;
+        for &k in row.lin.coeff.values() {
+            g = gcd(g, k.checked_abs().ok_or(Overflow)?);
+        }
+        if g <= 1 || row.lin.constant.rem_euclid(g) == 0 {
+            return Ok(());
+        }
+        if inputs.len() - original >= 32 {
+            return Err(Fuel);
+        }
+        let gap = row.lin.constant.rem_euclid(g);
+        row.lin.constant = plus(row.lin.constant.div_euclid(g), 1)?;
+        for k in row.lin.coeff.values_mut() {
+            *k /= g;
+        }
+        let mut a = z();
+        let mut b = z();
+        let mut append = |k: i128, x: Option<u32>| -> Result<()> {
+            let dst = if k > 0 { &mut a } else { &mut b };
+            let mag = k.checked_abs().ok_or(Overflow)?;
+            let t = match x {
+                None => literal(mag)?,
+                Some(i) if mag == 1 => v(i),
+                Some(i) => c(self.l.mul).apps([literal(mag)?, v(i)]),
+            };
+            *dst = if matches!(**dst, Zero) { t } else { c(self.l.add).apps([t, dst.clone()]) };
+            Ok(())
+        };
+        if row.lin.constant != 0 {
+            append(row.lin.constant, None)?;
+        }
+        for (&i, &k) in &row.lin.coeff {
+            append(k, Some(i))?;
+        }
+        let mut shifted = Vec::new();
+        let mut weights = Map::new();
+        for (&i, &k) in &row.weights {
+            weights.insert(shifted.len() as u32, k);
+            shifted.extend(self.under(std::slice::from_ref(&inputs[i as usize]))?);
+        }
+        weights.insert(shifted.len() as u32, g);
+        shifted.push(Bound {
+            a: s(self.f.shift(&b, 1, 0)?),
+            b: self.f.shift(&a, 1, 0)?,
+            p: v(0),
+        });
+        let contradiction = self.replay(&shifted, &weights, gap)?;
+        let p = c(self.l.total).apps([b.clone(), a.clone(),
+            lam(c(self.l.le).apps([s(b.clone()), a.clone()]), contradiction)]);
+        row.weights = Map::from([(inputs.len() as u32, 1)]);
+        inputs.push(Bound { a, b, p });
+        Ok(())
     }
 }

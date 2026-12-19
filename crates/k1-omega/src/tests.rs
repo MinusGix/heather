@@ -40,7 +40,7 @@ impl Fixture {
         let d = self.l.prove(&ctx, &g, FUEL)?;
         let solve = now.elapsed();
         let now = Instant::now();
-        self.env.add(&d, FUEL).unwrap();
+        self.env.add(&d, FUEL)?;
         Ok((solve, now.elapsed()))
     }
 }
@@ -229,13 +229,12 @@ reject!(
     bot(),
     Unproved(Some(_))
 );
-reject!(
+check!(
     fractional,
     t,
     1,
     [eq(t.m(lit(2), v(0)), lit(1))],
-    bot(),
-    Unproved(None)
+    bot()
 );
 reject!(nonlinear, t, 2, [], eq(t.m(v(0), v(1)), z()), Nonlinear);
 reject!(unknown, t, 1, [], eq(c(900), v(0)), Unsupported);
@@ -329,3 +328,66 @@ fn bad_law_rejected() {
     assert_eq!(len, t.env.len());
 }
 reject!(unbound, t, 0, [], eq(v(0), v(0)), Unsupported);
+
+reject!(even_sat, t, 1, [eq(t.m(lit(2), v(0)), lit(4))], bot(), Unproved(Some(_)));
+reject!(offset_sat, t, 2, [eq(t.m(lit(2), v(0)), t.add(t.m(lit(2), v(1)), lit(2)))],
+    bot(), Unproved(Some(_)));
+check!(strict_half, t, 1, [t.lt(t.m(lit(2), v(0)), lit(3))], t.le(v(0), lit(1)));
+check!(split_parity, t, 2, [ne(v(0), z()), eq(t.m(lit(2), v(0)), s(t.m(lit(2), v(1))))], bot());
+// Eliminating x from x+y=3 and x=y produces 2*y=3.
+check!(projected_cut, t, 2, [eq(t.add(v(0), v(1)), lit(3)), eq(v(0), v(1))], bot());
+
+#[test]
+fn benchmark_integer() {
+    let mut t = Fixture::new();
+    let (mut solve, mut check) = (Duration::ZERO, Duration::ZERO);
+    for (a, b) in [
+        (t.m(lit(2), v(0)), lit(1)),
+        (t.m(lit(2), v(0)), s(t.m(lit(2), v(1)))),
+        (t.add(t.m(lit(3), v(0)), t.m(lit(6), v(1))), lit(4)),
+        (t.add(t.m(lit(2), v(0)), t.m(lit(2), v(1))), lit(5)),
+        (s(t.add(v(0), v(0))), t.add(v(1), v(1))),
+    ] {
+        let (p, q) = t.run(2, &[], ne(a, b)).unwrap();
+        solve += p;
+        check += q;
+    }
+    eprintln!("5 integer contradictions, solve + emit {solve:?}, Env::add {check:?}");
+}
+
+#[test]
+fn benchmark_large() {
+    let mut t = Fixture::new();
+    let (mut solve, mut check) = (Duration::ZERO, Duration::ZERO);
+    for (hs, goal) in [
+        (vec![eq(t.add(t.m(lit(200), v(0)), t.m(lit(300), v(1))), lit(1))], bot()),
+        (vec![t.le(lit(500), s(t.m(lit(2), v(0))))], t.le(lit(250), v(0))),
+        (vec![t.le(v(0), lit(100))], t.le(v(0), lit(1000))),
+        (vec![t.le(v(0), lit(1000)), t.lt(lit(1000), v(0))], bot()),
+        (vec![t.le(v(0), lit(10000))], t.lt(v(0), lit(10001))),
+    ] {
+        let (p, q) = t.run(2, &hs, goal).unwrap();
+        solve += p;
+        check += q;
+    }
+    eprintln!("5 large bounds, solve + emit {solve:?}, Env::add {check:?}");
+}
+
+check!(large_coefficient, t, 1, [], ne(t.m(lit(10000), v(0)), lit(1)));
+check!(large_weight, t, 1, [t.le(v(0), lit(1))], t.le(t.m(v(0), lit(1000)), lit(1000)));
+check!(factor_sum, t, 1, [], eq(t.add(t.m(lit(200), v(0)), t.m(lit(300), v(0))),
+    t.m(lit(500), v(0))));
+check!(zero_factor, t, 2, [], eq(t.m(t.m(z(), v(0)), v(1)), z()));
+reject!(large_sat, t, 2, [eq(t.add(t.m(lit(200), v(0)), t.m(lit(300), v(1))), lit(1000))],
+    bot(), Unproved(_));
+
+check!(split_interval, t, 2, [eq(t.add(t.m(lit(2), v(0)), t.m(lit(3), v(1))), lit(1))], bot());
+reject!(split_sat, t, 2, [eq(t.add(t.m(lit(2), v(0)), t.m(lit(3), v(1))), lit(3))],
+    bot(), Unproved(Some(_)));
+
+#[test]
+fn cut_budget() {
+    let mut t = Fixture::new();
+    let hs = vec![eq(t.m(lit(2), v(0)), lit(1)); 17];
+    assert_eq!(t.run(1, &hs, bot()), Err(Fuel));
+}

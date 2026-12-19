@@ -1,9 +1,11 @@
-//! Replay a Farkas vector by summing inequalities and normalizing both
-//! endpoints to successors of a sorted, right-associated sum of variables.
-//! Unary expansion is bounded independently of the search budget.
+//! Replay weighted sums using checked scaling and distributivity.
+//! Only the number of distinct variables limits a normal form's depth.
 use super::*;
+use laws::Aux;
 
-const LIMIT: usize = 64;
+const MAX_TERMS: usize = 64;
+// A single rewrite can allocate several paths and dozens of applications.
+const REWRITE_COST: usize = 128;
 struct Path {
     from: Expr,
     to: Expr,
@@ -28,6 +30,9 @@ impl Path {
     fn back(self, l: &NatArithLemmas) -> Expr {
         c(l.sym).apps([self.from, self.to, self.p])
     }
+    fn reverse(self, l: &NatArithLemmas) -> Self {
+        Self { from: self.to.clone(), to: self.from.clone(), p: self.back(l) }
+    }
     fn succ(self, l: &NatArithLemmas) -> Self {
         let p = c(l.succ_cong).apps([self.from.clone(), self.to.clone(), self.p]);
         Self {
@@ -46,156 +51,175 @@ impl Path {
         }
     }
 }
-fn numeral(t: &Expr) -> Option<usize> {
-    let mut u = t;
-    let mut count = 0;
-    while let Succ(x) = &**u {
-        count += 1;
-        u = x;
+fn number(t: &Expr) -> Option<i128> {
+    match **t {
+        NatLit(k) => Some(k.into()),
+        Zero => Some(0),
+        _ => None,
     }
-    matches!(**u, Zero).then_some(count)
+}
+fn head(t: &Expr) -> Result<(i128, u32)> {
+    let (_, k, x) = split(t).ok_or(Unsupported)?;
+    let Var(i) = **x else { return Err(Unsupported) };
+    Ok((number(k).ok_or(Unsupported)?, i))
 }
 impl Work<'_> {
     fn add(&self, x: &Expr, y: &Expr) -> Expr {
         c(self.l.add).apps([x.clone(), y.clone()])
     }
+    fn mul(&self, x: &Expr, y: &Expr) -> Expr {
+        c(self.l.mul).apps([x.clone(), y.clone()])
+    }
+    // Normal forms are sorted sums k*x + (... + constant). Closed
+    // arithmetic on NatLit is checked by conversion, never trusted.
     fn merge(&mut self, x: &Expr, y: &Expr, d: usize) -> Result<Path> {
-        self.f.tick()?;
-        if d > LIMIT {
+        self.f.charge(REWRITE_COST)?;
+        if d > MAX_TERMS {
             return Err(Fuel);
         }
         let l = self.l;
         let from = self.add(x, y);
-        match (&**x, &**y) {
-            (Zero, _) => {
-                return Ok(Path {
-                    from,
-                    ..Path::same(y.clone())
-                });
-            }
-            (_, Zero) => {
-                return Ok(Path {
-                    from,
-                    to: x.clone(),
-                    p: c(l.add_zero).app(x.clone()),
-                });
-            }
-            (Succ(a), _) => {
-                return Ok(Path {
-                    from,
-                    ..self.merge(a, y, d + 1)?.succ(l)
-                });
-            }
-            (_, Succ(b)) => {
-                let step = Path {
-                    from,
-                    to: s(self.add(x, b)),
-                    p: c(l.add_succ).apps([b.clone(), x.clone()]),
-                };
-                return Ok(step.then(l, self.merge(x, b, d + 1)?.succ(l)));
-            }
-            _ => {}
+        if number(x) == Some(0) {
+            return Ok(Path { from, ..Path::same(y.clone()) });
         }
-        let (_, a, b) = split(x).ok_or(Unsupported)?;
-        let (_, h, t) = split(y).ok_or(Unsupported)?;
-        let (Var(i), Var(j)) = (&**a, &**h) else {
-            return Err(Unsupported);
-        };
-        let (head, tail, p) = if i <= j {
-            (
-                a,
-                self.merge(b, y, d + 1)?,
-                c(l.assoc).apps([b.clone(), y.clone(), a.clone()]),
-            )
+        if number(y) == Some(0) {
+            return Ok(Path { from, to: x.clone(), p: c(l.add_zero).app(x.clone()) });
+        }
+        if let (Some(i), Some(j)) = (number(x), number(y)) {
+            return Ok(Path { from, ..Path::same(literal(i + j)?) });
+        }
+        let first = |t: &Expr| split(t).map(|(_, h, _)| head(h)).transpose();
+        let left = first(x)?;
+        let right = first(y)?;
+        // (k*x + b) + (w*x + t) = (k+w)*x + (b+t).
+        if let (Some((k, i)), Some((w, j))) = (left, right)
+            && i == j
+        {
+            let (_, a, b) = split(x).ok_or(Unsupported)?;
+            let (_, h, t) = split(y).ok_or(Unsupported)?;
+            let tail = self.merge(b, t, d + 1)?;
+            let pair = self.add(a, h);
+            let rest = self.add(b, t);
+            let step = Path {
+                from, to: self.add(a, &self.add(b, y)),
+                p: c(l.assoc).apps([b.clone(), y.clone(), a.clone()]),
+            };
+            let swap = Path {
+                from: self.add(b, y), to: self.add(h, &rest),
+                p: c(l.swap).apps([b.clone(), h.clone(), t.clone()]),
+            };
+            let step = step.then(l, Path::binary(l.add, l.add_cong, Path::same(a.clone()), swap));
+            let join = Path {
+                from: self.add(&pair, &rest), to: step.to.clone(),
+                p: c(l.assoc).apps([h.clone(), rest, a.clone()]),
+            };
+            let step = step.then(l, join.reverse(l));
+            let combine = Path {
+                from: self.mul(&self.add(&literal(k)?, &literal(w)?), &v(i)), to: pair,
+                p: l.aux(Aux::Distrib)?.apps([literal(w)?, v(i), literal(k)?]),
+            };
+            let closed = Path { from: self.add(&literal(k)?, &literal(w)?), ..Path::same(literal(k + w)?) };
+            let reduced = Path::binary(l.mul, l.mul_cong, closed, Path::same(v(i)));
+            let sum = combine.reverse(l).then(l, reduced);
+            return Ok(step.then(l, Path::binary(l.add, l.add_cong, sum, tail)));
+        }
+        let take_left = right.is_none()
+            || matches!((left, right), (Some((_, i)), Some((_, j))) if i < j);
+        let (h, tail, p) = if take_left {
+            let (_, a, b) = split(x).ok_or(Unsupported)?;
+            (a, self.merge(b, y, d + 1)?, c(l.assoc).apps([b.clone(), y.clone(), a.clone()]))
         } else {
-            (
-                h,
-                self.merge(x, t, d + 1)?,
-                c(l.swap).apps([x.clone(), h.clone(), t.clone()]),
-            )
+            let (_, h, t) = split(y).ok_or(Unsupported)?;
+            (h, self.merge(x, t, d + 1)?, c(l.swap).apps([x.clone(), h.clone(), t.clone()]))
         };
-        let step = Path {
-            from,
-            to: self.add(head, &tail.from),
-            p,
-        };
-        Ok(step.then(
-            l,
-            Path::binary(l.add, l.add_cong, Path::same(head.clone()), tail),
-        ))
+        let step = Path { from, to: self.add(h, &tail.from), p };
+        Ok(step.then(l, Path::binary(l.add, l.add_cong, Path::same(h.clone()), tail)))
     }
-    fn normalize(&mut self, t: &Expr, d: usize) -> Result<(Path, usize)> {
-        self.f.tick()?;
+    fn scale(&mut self, k: i128, x: &Expr, d: usize) -> Result<Path> {
+        self.f.charge(REWRITE_COST)?;
+        if d > MAX_TERMS {
+            return Err(Fuel);
+        }
+        let l = self.l;
+        let f = literal(k)?;
+        let from = self.mul(&f, x);
+        if k == 0 {
+            return Ok(Path { from, to: z(), p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
+        }
+        if k == 1 {
+            return Ok(Path { from, to: x.clone(), p: l.aux(Aux::MulOne)?.app(x.clone()) });
+        }
+        if let Some(w) = number(x) {
+            if w == 1 {
+                let commute = Path {
+                    from, to: self.mul(x, &f),
+                    p: c(l.mul_comm).apps([x.clone(), f.clone()]),
+                };
+                let one = Path { from: commute.to.clone(), to: f.clone(), p: l.aux(Aux::MulOne)?.app(f) };
+                return Ok(commute.then(l, one));
+            }
+            if w == 0 {
+                return Ok(Path { from, to: z(), p: l.aux(Aux::MulZero)?.app(f) });
+            }
+            return Ok(Path { from, to: literal(k * w)?, p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
+        }
+        let (_, h, t) = split(x).ok_or(Unsupported)?;
+        let (w, i) = head(h)?;
+        let factor = Path {
+            from: self.mul(&self.mul(&f, &literal(w)?), &v(i)), to: self.mul(&f, h),
+            p: l.aux(Aux::Product)?.apps([literal(w)?, v(i), f.clone()]),
+        };
+        let closed = self.scale(k, &literal(w)?, d + 1)?;
+        let reduced = Path::binary(l.mul, l.mul_cong, closed, Path::same(v(i)));
+        let step = Path {
+            from, to: self.add(&factor.to, &self.mul(&f, t)),
+            p: l.aux(Aux::Spread)?.apps([f, h.clone(), t.clone()]),
+        };
+        Ok(step.then(l, Path::binary(l.add, l.add_cong, factor.reverse(l).then(l, reduced), self.scale(k, t, d + 1)?)))
+    }
+    fn normalize(&mut self, t: &Expr, d: usize) -> Result<Path> {
+        self.f.charge(REWRITE_COST)?;
         if d > 80 {
             return Err(Fuel);
         }
         let l = self.l;
-        let from = t.clone();
         match &**t {
-            Zero => Ok((Path::same(z()), 0)),
-            NatLit(k) => {
-                if *k > LIMIT as u64 {
-                    return Err(Fuel);
-                }
-                self.f.charge(*k as usize)?;
-                let to = (0..*k).fold(z(), |x, _| s(x));
-                Ok((
-                    Path {
-                        from,
-                        ..Path::same(to)
-                    },
-                    *k as usize,
-                ))
-            }
+            Zero => Ok(Path::same(z())),
+            NatLit(k) => Ok(Path::same(literal((*k).into())?)),
             Var(_) => {
-                let to = self.add(t, &z());
-                let p = c(l.sym).apps([to.clone(), from.clone(), c(l.add_zero).app(from.clone())]);
-                Ok((Path { from, to, p }, 1))
+                let h = self.mul(&literal(1)?, t);
+                let p = Path { from: h.clone(), to: t.clone(), p: l.aux(Aux::MulOne)?.app(t.clone()) };
+                let q = Path { from: self.add(&h, &z()), to: h.clone(), p: c(l.add_zero).app(h) };
+                Ok(q.then(l, p).reverse(l))
             }
             Succ(x) => {
-                let (a, size) = self.normalize(x, d + 1)?;
-                if size >= LIMIT {
-                    return Err(Fuel);
-                }
-                Ok((a.succ(l), size + 1))
+                let a = self.normalize(x, d + 1)?;
+                let end = self.merge(&literal(1)?, &a.to, 0)?;
+                Ok(a.succ(l).then(l, end))
             }
             _ => {
                 let (id, x, y) = split(t).ok_or(Unsupported)?;
-                let (a, u) = self.normalize(x, d + 1)?;
-                let (b, w) = self.normalize(y, d + 1)?;
+                let a = self.normalize(x, d + 1)?;
+                let b = self.normalize(y, d + 1)?;
                 if id == l.add {
-                    if u + w > LIMIT {
-                        return Err(Fuel);
-                    }
                     let end = self.merge(&a.to, &b.to, 0)?;
-                    return Ok((Path::binary(id, l.add_cong, a, b).then(l, end), u + w));
-                }
-                if u * w > LIMIT {
-                    return Err(Fuel);
+                    return Ok(Path::binary(id, l.add_cong, a, b).then(l, end));
                 }
                 let mut path = Path::binary(id, l.mul_cong, a, b);
                 let (_, left, right) = split(&path.to).ok_or(Unsupported)?;
-                let (count, term) = if let Some(k) = numeral(left) {
-                    (k, right.clone())
+                let end = if let Some(k) = number(left) {
+                    self.scale(k, right, 0)?
                 } else {
-                    let k = numeral(right).ok_or(Nonlinear)?;
-                    let term = left.clone();
+                    let k = number(right).ok_or(Nonlinear)?;
+                    let end = self.scale(k, left, 0)?;
                     let swap = Path {
-                        from: path.to.clone(),
-                        to: c(id).apps([right.clone(), left.clone()]),
+                        from: path.to.clone(), to: end.from.clone(),
                         p: c(l.mul_comm).apps([right.clone(), left.clone()]),
                     };
                     path = path.then(l, swap);
-                    (k, term)
+                    end
                 };
-                // Definitional reduction of k * term exposes k copies of term.
-                let mut acc = Path::same(z());
-                for _ in 0..count {
-                    let tail = self.merge(&term, &acc.to, 0)?;
-                    acc = Path::binary(l.add, l.add_cong, Path::same(term.clone()), acc)
-                        .then(l, tail);
-                }
-                Ok((path.then(l, acc), u * w))
+                Ok(path.then(l, end))
             }
         }
     }
@@ -208,11 +232,17 @@ impl Work<'_> {
         let l = self.l;
         let mut level = Vec::new();
         for (&i, &k) in weights {
-            if k > (LIMIT - level.len()) as i128 {
-                return Err(Fuel);
-            }
-            self.f.charge(k as usize)?;
-            level.extend(std::iter::repeat_n(inputs[i as usize].clone(), k as usize));
+            self.f.tick()?;
+            let x = &inputs[i as usize];
+            level.push(if k == 1 {
+                x.clone()
+            } else {
+                let f = literal(k)?;
+                Bound {
+                    a: self.mul(&f, &x.a), b: self.mul(&f, &x.b),
+                    p: l.aux(Aux::Scale)?.apps([x.a.clone(), x.b.clone(), f, x.p.clone()]),
+                }
+            });
         }
         // Balanced sums keep kernel recursion shallow even on long chains.
         while level.len() > 1 {
@@ -232,24 +262,18 @@ impl Work<'_> {
             level = next;
         }
         let b = level.pop().ok_or(Unsupported)?;
-        let (left, _) = self.normalize(&b.a, 0)?;
-        let (right, _) = self.normalize(&b.b, 0)?;
-        let mut rhs = right.to.clone();
-        let lhs = left.to.clone();
-        let mut p = c(l.cast).apps([
-            lhs.clone(),
-            rhs.clone(),
-            b.a,
-            b.b,
-            left.back(l),
-            right.back(l),
-            b.p,
-        ]);
-        for _ in 1..gap {
-            self.f.tick()?;
-            p = c(l.weaken).apps([lhs.clone(), rhs.clone(), p]);
-            rhs = s(rhs);
-        }
-        Ok(c(l.absurd).apps([rhs, p]))
+        let left = self.normalize(&b.a, 0)?;
+        let (rhs, p) = if gap == 1 {
+            (b.b, b.p)
+        } else {
+            let extra = literal(gap.checked_sub(1).ok_or(Overflow)?)?;
+            (self.add(&extra, &b.b), l.aux(Aux::Pad)?.apps([b.a.clone(), b.b, extra, b.p]))
+        };
+        let right = self.normalize(&s(rhs.clone()), 0)?;
+
+        let equality = right.then(l, left.reverse(l));
+        let bad = c(l.cast).apps([s(rhs.clone()), rhs.clone(), b.a, rhs.clone(),
+            equality.p, refl(rhs.clone()), p]);
+        Ok(c(l.absurd).apps([rhs, bad]))
     }
 }
