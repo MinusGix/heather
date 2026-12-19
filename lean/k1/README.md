@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All eight modules
-use only Lean and Std. The audit lists all 102 explicitly named public theorems.
+use only Lean and Std. The audit lists all 108 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -17,7 +17,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 102 public theorems are checked without admitted proofs or project axioms.
+All 108 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -32,7 +32,8 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Conv | `pi`, `sigma`, `id`, `seq`, `squash`, `succ`, `fst`, `snd`, `pi_eta`, `sigma_eta` |
 | K1.Model.ZFSet | 25 set membership, closure, computation and extensionality lemmas |
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
-| K1.Model | `SigValid.env` |
+| K1.Model.ZFSet | `list_nil`, `list_cons`, `listSet_mem_ULevel`, `list_initial` |
+| K1.Model | `eval_substLevel`, `poly_def_valid`, `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
@@ -141,7 +142,7 @@ The bound applies throughout, including conversion and declaration premises.
 ### Global declarations
 
 `SigValid` starts with an empty table and a fixed number of ambient level
-parameters. Each extension installs slot `n` after checking it against the
+parameters. The `SigValid.add` rule checks slot `n` against the
 first `n` slots. For **every** list of valid levels of the declared arity,
 the instantiated type must be closed, refer only to older slots
 (`Nominal.Raw`) and have a sort in the bounded judgment. The `Entry`
@@ -161,11 +162,29 @@ irrelevant. `Direct.const` and `Step.delta` use the original `InstanceOf`
 check. The examples in `Model.lean` install all three kinds at arity one
 and derive a typed δ path after a further extension.
 
-This is a per-instance specification of the existing lookup functions.
-Values are indexed by syntactic level lists. Uniform generation from a
-single schematic declaration, preservation by level substitution and
-validation of Rust tables remain open. A family that needs a sort rule
-above the bound at any valid instance fails the specification.
+### Schematic transparent definitions
+
+`eval_substLevel` holds for every expression, environment and total level
+substitution σ. Evaluating the substituted syntax amounts to interpreting
+parameter i by `(σ i).eval v` and looking up each global at
+`ls.map (·.subst σ)`. Keeping the same global table on unmodified argument
+lists would fail for arbitrary syntax-indexed values.
+
+`SigValid.of_schematic` installs a transparent definition after any valid
+prefix. One `Scheme k ty e` proves that both expressions are closed with
+k level parameters and no globals, and gives formation and typing proofs
+for arbitrary numeric valuations in the empty global signature. No typing
+proof over lists of actual level expressions is required. `instantiate`
+uses zero-based arguments with zero for missing slots. `poly_def_valid`
+proves semantic formation at a rank ≤ 3, membership and δ agreement for
+every list, even across different environments. Lookup still checks arity
+and validity. The Unit example installs all instances with one proof.
+
+The valuation quantifier retains the bounded sort rule. For example,
+`poly_id` requires a small level and cannot by itself supply this scheme.
+Syntactic preservation of typing by level substitution, schematic use of
+earlier globals, schematic axioms and opaque proofs, and validation of
+Rust tables remain open. The per-instance rule remains available.
 
 ### Local rules and interpretation
 
@@ -186,6 +205,23 @@ pairs and Nat uses an injective encoding of Lean naturals. Both empties
 denote the empty set. Id and SEq denote a singleton exactly on equality,
 and Squash denotes a singleton exactly on nonemptiness. This model
 validates UIP and does not establish independence or head injectivity.
+
+### Finite lists
+
+`listSet A` collects finite lists of representatives of elements of A.
+`list_nil` and `list_cons` type the empty set and ordered pair constructors.
+`listSet_mem_ULevel` preserves each supported rank, including rank zero.
+For any set family B, base z in B(nil) and step s taking a head, tail and
+recursive result to the corresponding cons fiber, `list_initial` gives a
+unique graph f in `piSet (listSet A) B`. Its `IsListRec` equations are
+
+* `appSet f emptySet = z`
+* `appSet f (pairSet a t) = s a t (appSet f t)` for a in A and t in `listSet A`.
+
+Constant B and a step ignoring t give initiality for 1 + A × X. The step
+and family are Lean functions on sets. The result does not interpret
+general inductive blocks or connect `Nominal.list_positive` to a generated
+recursor, typing rule or syntactic ι step.
 
 ### Streams
 
