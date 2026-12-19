@@ -1078,86 +1078,11 @@ theorem move_coherent (h : Change D Γ T A S B) (a : A.Section) :
 end Dependent
 open Dependent
 
-/-- Recursive extension of the simple core. Semantic indices record the
-chosen fibre and section at every node. Motive conversions are raw K1 paths. -/
-inductive Full (D : Signature) : (Γ : Scope) → Expr → Expr → Meaning Γ → Prop where
-  | var : Slot Γ i S m → Full D Γ (.Var i) (S.shift (i+1) 0) m
-  | sort : Valid D .zero → Full D Γ (.Sort .zero) (.Sort Level.zero.succ) (.sort (sortFam Γ))
-  | unit : Valid D .zero → Full D Γ (.Unit .zero) (.Sort .zero) (.ty (unitTy Γ.ctx))
-  | empty : Valid D .zero → Full D Γ (.Empty .zero) (.Sort .zero) (.ty (emptyTy Γ.ctx))
-  | triv : Valid D .zero → Full D Γ (.Triv .zero) (.Unit .zero) (.tm _ (triv Γ.ctx))
-  | nat : Full D Γ .Nat (.Sort .zero) (.ty (natTy Γ.ctx))
-  | zero : Full D Γ .Zero .Nat (.tm _ (lit Γ.ctx 0))
-  | lit : Full D Γ (.NatLit k) .Nat (.tm _ (lit Γ.ctx k))
-  | succ : Full D Γ n .Nat (.tm (natTy Γ.ctx) t) →
-      Full D Γ (.Succ n) .Nat (.tm _ (succ t))
-  | pi : Full D Γ T (.Sort u) (.ty A) →
-      Full D (extend Γ T A) S (.Sort v) (.ty B) →
-      Full D Γ (.Pi T S) (.Sort (u.max v)) (.ty (A.PiTy B))
-  | sigma : Full D Γ T (.Sort u) (.ty A) →
-      Full D (extend Γ T A) S (.Sort v) (.ty B) →
-      Full D Γ (.Sigma T S) (.Sort (u.max v)) (.ty (A.SigmaTy B))
-  | lam : Full D Γ T (.Sort u) (.ty A) →
-      Full D (extend Γ T A) e S (.tm B b) →
-      Full D Γ (.Lam T e) (.Pi T S) (.tm _ (A.lam B b))
-  | app {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
-      {g : (A.PiTy B).Section} {a : A.Section} : Full D Γ f (.Pi T S) (.tm (A.PiTy B) g) → Full D Γ x T (.tm A a) →
-      Full D Γ (.App f x) (S.subst [x]) (.tm _ (A.app B g a))
-  | pair {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
-      {a : A.Section} {b : (B.reindex (A.diag a)).Section} : Full D Γ (.Sigma T S) (.Sort u) (.ty (A.SigmaTy B)) →
-      Full D Γ x T (.tm A a) → Full D Γ y (S.subst [x]) (.tm (B.reindex (A.diag a)) b) →
-      Full D Γ (.Pair (.Sigma T S) x y) (.Sigma T S) (.tm _ (A.pack B a b))
-  | fst {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
-      {r : (A.SigmaTy B).Section} : Full D Γ p (.Sigma T S) (.tm (A.SigmaTy B) r) →
-      Full D Γ (.Fst p) T (.tm A (A.fst B r))
-  | snd {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
-      {r : (A.SigmaTy B).Section} : Full D Γ p (.Sigma T S) (.tm (A.SigmaTy B) r) →
-      Full D Γ (.Snd p) (S.subst [.Fst p]) (.tm _ (A.snd B r))
-  | id : Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
-      Full D Γ y T (.tm A b) → Full D Γ (.Id T x y) (.Sort u) (.ty (pathTy A a b))
-  | refl : Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
-      Full D Γ (.Refl T x) (.Id T x x) (.tm _ (A.refl a))
-
-  | change {Γ : Scope} {A B : Small Γ} {a : A.Section} (h : Change D Γ T A S B) :
-      Full D Γ e T (.tm A a) → Full D Γ e S (.tm B (move h a))
-  | elimEmpty {Γ : Scope} {C : GpdFam.{1,0} (emptyTy Γ.ctx).ext}
-      {a : (emptyTy Γ.ctx).Section} :
-      Valid D .zero →
-      Full D (extend Γ (.Empty .zero) (emptyTy Γ.ctx)) M (.Sort v) (.ty C) →
-      Conv D Γ.raw (.Sort .zero) (.App (.Lam (.Empty .zero) M) e) (M.subst [e]) →
-      Full D Γ e (.Empty .zero) (.tm _ a) →
-      Full D Γ (.ElimEmpty (.Lam (.Empty .zero) M) e) (M.subst [e])
-        (.tm _ (GpdFam.absurd C a))
-  | elimNat {Γ : Scope} {C : GpdFam.{1,0} (natTy Γ.ctx).ext}
-      {b : (atNat C (lit Γ.ctx 0)).Section} {t : (StepTy C).Section}
-      {k : (natTy Γ.ctx).Section} :
-      Full D (natScope Γ) M (.Sort .zero) (.ty C) →
-      Full D Γ z (M.subst [.Zero]) (.tm _ b) →
-      Full D (stepScope Γ M C) s (stepResult M) (.tm _ t) →
-      Full D Γ n .Nat (.tm _ k) →
-      Conv D Γ.raw (.Sort .zero) (M.subst [.Zero]) (.App (.Lam .Nat M) .Zero) →
-      Conv D Γ.raw (.Sort (Level.zero.max (.max .zero .zero)))
-        (.Pi .Nat (.Pi M (stepResult M))) (natStep (.Lam .Nat M)) →
-      Conv D Γ.raw (.Sort .zero) (.App (.Lam .Nat M) n) (M.subst [n]) →
-      Full D Γ (.ElimNat (.Lam .Nat M) z (stepTerm M s) n) (M.subst [n])
-        (.tm _ (GpdFam.elimNat C b t k))
-  | j {Γ : Scope} {A : Small Γ} {a b : A.Section} {r : (pathTy A a b).Section}
-      {C : GpdFam.{1,0} (A.Id a).ext} {c : (C.reindex (A.introId a)).Section} :
-      Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
-      Full D (telescope Γ T x A a) M (.Sort .zero) (.ty C) →
-      Full D Γ z (specialize M x (.Refl T x)) (.tm _ c) →
-      Full D Γ y T (.tm A b) → Full D Γ p (.Id T x y) (.tm _ r) →
-      HasType D (T :: Γ.raw) (jBinder T x) (.Sort u) →
-      Conv D Γ.raw (.Sort .zero) (specialize M x (.Refl T x))
-        (.App (.App (motive T x M) x) (.Refl T x)) →
-      Conv D Γ.raw (.Sort .zero) (.App (.App (motive T x M) y) p) (specialize M y p) →
-      Full D Γ (.J (motive T x M) z p) (specialize M y p)
-        (.tm _ (runJ C c b r))
-
 private inductive Checked (D : Signature) (G : Ctx) (e : Expr) : Expr → Prop where
   | direct : Direct D G e T → Checked D G e T
   | change : Direct D G e U → Conv D G (.Sort .zero) U T → Checked D G e T
 
+section
 variable {D : Signature} {Γ : Scope} {e T : Expr} {m : Meaning Γ}
 private theorem Checked.raw {G} (h : Checked D G e T) : HasType D G e T := by
   cases h with
@@ -1169,32 +1094,6 @@ private theorem Checked.castTy {G S} (h : Checked D G e T) (k : Conv D G (.Sort 
   cases h with
   | direct d => exact .change d k
   | change d c => exact .change d (c.trans k)
-
-theorem Full.convert {A B : Small Γ} {a : A.Section} {S}
-    (h : Full D Γ e T (.tm A a)) (c : Change D Γ T A S B) :
-    ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a :=
-  ⟨move c a, .change c h, move_coherent c a⟩
-
-theorem Full.ofDenotes (h : Denotes D Γ e T m) : Full D Γ e T m := by
-  induction h with
-  | var h => exact .var h
-  | sort h => exact .sort h
-  | unit h => exact .unit h
-  | empty h => exact .empty h
-  | triv h => exact .triv h
-  | nat => exact .nat
-  | zero => exact .zero
-  | lit => exact .lit
-  | succ _ n => exact .succ n
-  | pi _ _ a b => exact .pi a b
-  | sigma _ _ a b => exact .sigma a b
-  | lam _ _ a b => exact .lam a b
-  | app _ _ a b => exact .app a b
-  | pair _ _ _ t a b => exact .pair t a b
-  | fst _ p => exact .fst p
-  | snd _ p => exact .snd p
-  | id _ _ _ t a b => exact .id t a b
-  | refl _ _ t a => exact .refl t a
 
 /- Motive computations instantiate a binder after ambient substitution.
 Allow compositions of replacements, checking each variable image under
@@ -1333,6 +1232,124 @@ private theorem persistVar {i} (h : G[i]? = some T) :
   exact h
 private def Env (D : Signature) (Γ : Scope) (G : Ctx) (σ : Sub) :=
   ∀ {i S m}, Slot Γ i S m → Persistent D G (act σ (.Var i)) (act σ (S.shift (i+1) 0))
+
+end Stability
+end
+open Stability
+
+/-- A comparison that survives every persistent assignment of the slots. -/
+def StableConv (D : Signature) (Γ : Scope) (T x y : Expr) :=
+  ∀ {G σ}, Env D Γ G σ → Conv D G (act σ T) (act σ x) (act σ y)
+
+/-- Recursive extension of the simple core. Semantic indices record the
+chosen fibre and section at every node. Motive conversions are raw K1 paths. -/
+inductive Full (D : Signature) : (Γ : Scope) → Expr → Expr → Meaning Γ → Prop where
+  | var : Slot Γ i S m → Full D Γ (.Var i) (S.shift (i+1) 0) m
+  | sort : Valid D .zero → Full D Γ (.Sort .zero) (.Sort Level.zero.succ) (.sort (sortFam Γ))
+  | unit : Valid D .zero → Full D Γ (.Unit .zero) (.Sort .zero) (.ty (unitTy Γ.ctx))
+  | empty : Valid D .zero → Full D Γ (.Empty .zero) (.Sort .zero) (.ty (emptyTy Γ.ctx))
+  | triv : Valid D .zero → Full D Γ (.Triv .zero) (.Unit .zero) (.tm _ (triv Γ.ctx))
+  | nat : Full D Γ .Nat (.Sort .zero) (.ty (natTy Γ.ctx))
+  | zero : Full D Γ .Zero .Nat (.tm _ (lit Γ.ctx 0))
+  | lit : Full D Γ (.NatLit k) .Nat (.tm _ (lit Γ.ctx k))
+  | succ : Full D Γ n .Nat (.tm (natTy Γ.ctx) t) →
+      Full D Γ (.Succ n) .Nat (.tm _ (succ t))
+  | pi : Full D Γ T (.Sort u) (.ty A) →
+      Full D (extend Γ T A) S (.Sort v) (.ty B) →
+      Full D Γ (.Pi T S) (.Sort (u.max v)) (.ty (A.PiTy B))
+  | sigma : Full D Γ T (.Sort u) (.ty A) →
+      Full D (extend Γ T A) S (.Sort v) (.ty B) →
+      Full D Γ (.Sigma T S) (.Sort (u.max v)) (.ty (A.SigmaTy B))
+  | lam : Full D Γ T (.Sort u) (.ty A) →
+      Full D (extend Γ T A) e S (.tm B b) →
+      Full D Γ (.Lam T e) (.Pi T S) (.tm _ (A.lam B b))
+  | app {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
+      {g : (A.PiTy B).Section} {a : A.Section} : Full D Γ f (.Pi T S) (.tm (A.PiTy B) g) → Full D Γ x T (.tm A a) →
+      Full D Γ (.App f x) (S.subst [x]) (.tm _ (A.app B g a))
+  | pair {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
+      {a : A.Section} {b : (B.reindex (A.diag a)).Section} : Full D Γ (.Sigma T S) (.Sort u) (.ty (A.SigmaTy B)) →
+      Full D Γ x T (.tm A a) → Full D Γ y (S.subst [x]) (.tm (B.reindex (A.diag a)) b) →
+      Full D Γ (.Pair (.Sigma T S) x y) (.Sigma T S) (.tm _ (A.pack B a b))
+  | fst {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
+      {r : (A.SigmaTy B).Section} : Full D Γ p (.Sigma T S) (.tm (A.SigmaTy B) r) →
+      Full D Γ (.Fst p) T (.tm A (A.fst B r))
+  | snd {Γ : Scope} {A : Small Γ} {B : GpdFam.{1,0} A.ext}
+      {r : (A.SigmaTy B).Section} : Full D Γ p (.Sigma T S) (.tm (A.SigmaTy B) r) →
+      Full D Γ (.Snd p) (S.subst [.Fst p]) (.tm _ (A.snd B r))
+  | id : Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
+      Full D Γ y T (.tm A b) → Full D Γ (.Id T x y) (.Sort u) (.ty (pathTy A a b))
+  | refl : Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
+      Full D Γ (.Refl T x) (.Id T x x) (.tm _ (A.refl a))
+
+  | change {Γ : Scope} {A B : Small Γ} {a : A.Section} (h : Change D Γ T A S B) :
+      Full D Γ e T (.tm A a) → Full D Γ e S (.tm B (move h a))
+  | elimEmpty {Γ : Scope} {C : GpdFam.{1,0} (emptyTy Γ.ctx).ext}
+      {a : (emptyTy Γ.ctx).Section} :
+      Valid D .zero →
+      Full D (extend Γ (.Empty .zero) (emptyTy Γ.ctx)) M (.Sort v) (.ty C) →
+      Conv D Γ.raw (.Sort .zero) (.App (.Lam (.Empty .zero) M) e) (M.subst [e]) →
+      Full D Γ e (.Empty .zero) (.tm _ a) →
+      Full D Γ (.ElimEmpty (.Lam (.Empty .zero) M) e) (M.subst [e])
+        (.tm _ (GpdFam.absurd C a))
+  | elimNat {Γ : Scope} {C : GpdFam.{1,0} (natTy Γ.ctx).ext}
+      {b : (atNat C (lit Γ.ctx 0)).Section} {t : (StepTy C).Section}
+      {k : (natTy Γ.ctx).Section} :
+      Full D (natScope Γ) M (.Sort .zero) (.ty C) →
+      Full D Γ z (M.subst [.Zero]) (.tm _ b) →
+      Full D (stepScope Γ M C) s (stepResult M) (.tm _ t) →
+      Full D Γ n .Nat (.tm _ k) →
+      Conv D Γ.raw (.Sort .zero) (M.subst [.Zero]) (.App (.Lam .Nat M) .Zero) →
+      Conv D Γ.raw (.Sort (Level.zero.max (.max .zero .zero)))
+        (.Pi .Nat (.Pi M (stepResult M))) (natStep (.Lam .Nat M)) →
+      Conv D Γ.raw (.Sort .zero) (.App (.Lam .Nat M) n) (M.subst [n]) →
+      Full D Γ (.ElimNat (.Lam .Nat M) z (stepTerm M s) n) (M.subst [n])
+        (.tm _ (GpdFam.elimNat C b t k))
+  | j {Γ : Scope} {A : Small Γ} {a b : A.Section} {r : (pathTy A a b).Section}
+      {C : GpdFam.{1,0} (A.Id a).ext} {c : (C.reindex (A.introId a)).Section} :
+      Full D Γ T (.Sort u) (.ty A) → Full D Γ x T (.tm A a) →
+      Full D (telescope Γ T x A a) M (.Sort .zero) (.ty C) →
+      Full D Γ z (specialize M x (.Refl T x)) (.tm _ c) →
+      Full D Γ y T (.tm A b) → Full D Γ p (.Id T x y) (.tm _ r) →
+      HasType D (T :: Γ.raw) (jBinder T x) (.Sort u) →
+      Conv D Γ.raw (.Sort .zero) (specialize M x (.Refl T x))
+        (.App (.App (motive T x M) x) (.Refl T x)) →
+      Conv D Γ.raw (.Sort .zero) (.App (.App (motive T x M) y) p) (specialize M y p) →
+      Full D Γ (.J (motive T x M) z p) (specialize M y p)
+        (.tm _ (runJ C c b r))
+  | cast {Γ : Scope} {A : Small Γ} {a : A.Section} :
+      StableConv D Γ (.Sort .zero) T S →
+      Full D Γ e T (.tm A a) → Full D Γ e S (.tm A a)
+
+variable {D : Signature} {Γ : Scope} {e T : Expr} {m : Meaning Γ}
+
+theorem Full.convert {A B : Small Γ} {a : A.Section} {S}
+    (h : Full D Γ e T (.tm A a)) (c : Change D Γ T A S B) :
+    ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a :=
+  ⟨move c a, .change c h, move_coherent c a⟩
+
+theorem Full.ofDenotes (h : Denotes D Γ e T m) : Full D Γ e T m := by
+  induction h with
+  | var h => exact .var h
+  | sort h => exact .sort h
+  | unit h => exact .unit h
+  | empty h => exact .empty h
+  | triv h => exact .triv h
+  | nat => exact .nat
+  | zero => exact .zero
+  | lit => exact .lit
+  | succ _ n => exact .succ n
+  | pi _ _ a b => exact .pi a b
+  | sigma _ _ a b => exact .sigma a b
+  | lam _ _ a b => exact .lam a b
+  | app _ _ a b => exact .app a b
+  | pair _ _ _ t a b => exact .pair t a b
+  | fst _ p => exact .fst p
+  | snd _ p => exact .snd p
+  | id _ _ _ t a b => exact .id t a b
+  | refl _ _ t a => exact .refl t a
+
+namespace Stability
+variable {G : Ctx} {σ : Sub} {A : Small Γ} {S x : Expr}
 
 private theorem liftEnv (ρ : Env D Γ G σ) :
     Env D (extend Γ T A) (act σ T :: G) (up σ) := by
@@ -1622,6 +1639,7 @@ private theorem full (h : Full D Γ e T m) : Good D Γ e T := by
   case snd p => rw [subAct]; exact .direct (.snd (p ρ).raw)
   case id t a b => exact .direct (.id (t ρ).raw (a ρ).raw (b ρ).raw)
   case refl t a => exact .direct (.refl (t ρ).raw (a ρ).raw)
+  case cast c _ ih => exact (ih ρ).castTy (c ρ)
   case change c _ ih => exact (ih ρ).castTy (changePath c ρ)
   case elimEmpty v hm _ _ m e =>
     have lev := smallSort hm
@@ -1788,12 +1806,70 @@ theorem Full.pathRec {A : Small Γ} {a b : A.Section} {r : (pathTy A a b).Sectio
 end
 namespace Stability
 variable {Δ : Scope} {A : Small Γ}
+private def GraphImages (D : Signature) (Γ Δ : Scope) (F : Δ.ctx ⥤ Γ.ctx)
+    (l : List Expr) (u c : Nat) :=
+  ∀ {i S m}, Slot Γ i S m → Full D Δ ((Expr.Var i).replace l u c)
+    ((S.shift (i+1) 0).replace l u c) (m.pull F)
+
+private def GraphWeak (D : Signature) :=
+  ∀ {Γ : Scope} {T : Expr} {A : Small Γ} {e S m}, Full D Γ e S m →
+    Full D (extend Γ T A) (e.shift 1 0) (S.shift 1 0) (m.pull A.proj)
+
+private theorem underGraph {F : Δ.ctx ⥤ Γ.ctx} {l u c}
+    (ρ : GraphImages D Γ Δ F l u c) (w : GraphWeak D) :
+    GraphImages D (extend Γ T A) (extend Δ (T.replace l u c) (A.reindex F)) (A.lift F) l u (c+1) := by
+  intro i S m h
+  apply slotCases h (fun i S m => Full D (extend Δ (T.replace l u c) (A.reindex F)) ((Expr.Var i).replace l u (c+1))
+    ((S.shift (i+1) 0).replace l u (c+1)) (Meaning.pull (Γ := extend Γ T A) (A.lift F) m))
+  · rw [pushOne, show (Expr.Var 0).replace l u (c+1) = .Var 0 by simp [Expr.replace, Expr.mapVars]]
+    exact .var .here
+  · intro j R n hn
+    rw [← shifts R (j+1) 0 0 (by omega), pushOne,
+      show Expr.Var (j+1) = (Expr.Var j).shift 1 0 from rfl, pushOne]
+    have b := ρ hn
+    have eq : Meaning.pull (Γ := extend Γ T A) (A.lift F) (n.pull A.proj) =
+        Meaning.pull (Γ := Δ) (Δ := extend Δ (T.replace l u c) (A.reindex F))
+          (A.reindex F).proj (n.pull (Δ := Δ) F) := by cases n <;> rfl
+    rw [eq]
+    exact w b
+
+/-- Bootstrap weakening with simple images. After weakening is proved,
+all graph images can be lifted, even for an empty replacement list. -/
+private def Assignment (D : Signature) (Γ Δ : Scope) (F : Δ.ctx ⥤ Γ.ctx)
+    (l : List Expr) (u c : Nat) :=
+  GraphImages D Γ Δ F l u c ∧ (Images D Γ Δ F l u c ∨ GraphWeak D)
+
+
+private theorem liftAssignment {F : Δ.ctx ⥤ Γ.ctx} {l u c}
+    (ρ : Assignment D Γ Δ F l u c) :
+    Assignment D (extend Γ T A) (extend Δ (T.replace l u c) (A.reindex F)) (A.lift F) l u (c+1) := by
+  rcases ρ.2 with h | w
+  · have k : Images D (extend Γ T A) (extend Δ (T.replace l u c) (A.reindex F)) (A.lift F) l u (c+1) :=
+      under (fun _ _ _ _ _ _ _ b => Interp.weaken b) h
+    exact ⟨fun a => .ofDenotes (k a), Or.inl k⟩
+  · exact ⟨underGraph ρ.1 w, Or.inr w⟩
+
+private theorem stableTransfer {F : Δ.ctx ⥤ Γ.ctx} {l u c x y}
+    (h : StableConv D Γ T x y) (ρ : Assignment D Γ Δ F l u c) :
+    StableConv D Δ (T.replace l u c) (x.replace l u c) (y.replace l u c) := by
+  intro G σ r
+  let τ : Sub := ⟨_, .comp (.offset (.base l u) c) (.offset σ.ok σ.cut), 0⟩
+  have eq (z : Expr) : act τ z = act σ (z.replace l u c) := by
+    unfold act τ
+    simp only [composite, offsetAct, Nat.zero_add]
+    rfl
+  rw [← eq, ← eq, ← eq]
+  apply h
+  intro i S m a
+  rw [eq, eq]
+  exact persist (full (ρ.1 a)) r
+
 /-- Reindex the graph, using the derived rules for all three eliminators. -/
 private theorem transferFull {e m} (h : Full D Γ e T m)
-    {l u' c} {F : Δ.ctx ⥤ Γ.ctx} (w : l ≠ [] → Weak D) (ρ : Images D Γ Δ F l u' c) :
+    {l u' c} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Assignment D Γ Δ F l u' c) :
     Full D Δ (e.replace l u' c) (T.replace l u' c) (m.pull F) := by
   induction h generalizing Δ c with
-  | var h => exact .ofDenotes (ρ h)
+  | var h => exact ρ.1 h
   | sort h => exact .sort h
   | unit h => exact .unit h
   | triv h => exact .triv h
@@ -1806,14 +1882,14 @@ private theorem transferFull {e m} (h : Full D Γ e T m)
   | refl _ _ a x => exact .refl (a ρ) (x ρ)
   | pi _ _ a b =>
     simp only [Meaning.pull, Pi_subst]
-    exact .pi (a ρ) (b (under w ρ))
+    exact .pi (a ρ) (b (liftAssignment ρ))
   | sigma _ _ a b =>
     simp only [Meaning.pull, Sigma_subst]
-    exact .sigma (a ρ) (b (under w ρ))
+    exact .sigma (a ρ) (b (liftAssignment ρ))
   | lam _ _ a b =>
     simp only [Meaning.pull]
     rw [moveTm (Pi_subst ..) (lam_subst ..)]
-    exact .lam (a ρ) (b (under w ρ))
+    exact .lam (a ρ) (b (liftAssignment ρ))
   | @app f T S x G A B g a _ _ fn arg =>
     obtain ⟨t,ht⟩ := recast (Pi_subst A B F) (g.reindex F)
     have hf := fn ρ
@@ -1838,25 +1914,28 @@ private theorem transferFull {e m} (h : Full D Γ e T m)
     | rw [single]; erw [moveTm (congrArg (fun z => (B.reindex (A.lift F)).reindex
         ((A.reindex F).diag z)) e) q]; exact .snd hp
 
-  | change h _ ih =>
-    have k := changeTransfer h w ρ
-    simp only [Meaning.pull]
-    rw [move_reindex h k]
-    exact .change k (ih ρ)
+  | cast h _ ih => exact .cast (stableTransfer h ρ) (ih ρ)
+  | @change T S e G A B a h _ ih =>
+    have k : StableConv D G (.Sort .zero) T S := fun r => changePath h r
+    have eq := change_sound h |>.2
+    subst B
+    have q : move h a = a := eq_of_heq (move_coherent h a)
+    rw [q]
+    exact .cast (stableTransfer k ρ) (ih ρ)
   | elimEmpty v _ _ _ m e =>
     rw [single]
-    exact .emptyRec v (m (under w ρ)) (e ρ)
+    exact .emptyRec v (m (liftAssignment ρ)) (e ρ)
   | elimNat _ _ _ _ _ _ _ m z s n =>
     have b := z ρ
-    have t := s (under w (under w ρ))
+    have t := s (liftAssignment (liftAssignment ρ))
     rw [single] at b ⊢
     have eq (M : Expr) : (stepResult M).replace l u' (c+1+1) =
         stepResult (M.replace l u' (c+1)) := stepAct (replacement l u' c) M
     rw [eq] at t
     simp only [Meaning.pull, elimNat_subst]
-    exact .natRec (m (under w ρ)) b t (n ρ)
+    exact .natRec (m (liftAssignment ρ)) b t (n ρ)
   | @j T u x M z y p G A a b r C d _ _ _ _ _ _ _ _ _ ht hx hm hz hy hp =>
-    have t := hm (under w (under w ρ))
+    have t := hm (liftAssignment (liftAssignment ρ))
     have h := hz ρ
     have be : (jBinder T x).replace l u' (c+1) =
         jBinder (T.replace l u' c) (x.replace l u' c) := bindAct (replacement l u' c) T x
@@ -1883,15 +1962,24 @@ variable {Δ : Scope} {A : Small Γ} {S : Expr}
 theorem Full.weaken {S} (h : Full D Γ e S m) :
     Full D (extend Γ T A) (e.shift 1 0) (S.shift 1 0) (m.pull A.proj) := by
   rw [← emptyReplace, ← emptyReplace]
-  apply transferFull h (fun g => False.elim (g rfl))
-  intro i S m h
-  rw [emptyReplace, emptyReplace]
-  exact shiftSlot h
+  apply transferFull h
+  have k : Images D Γ (extend Γ T A) A.proj [] 1 0 := by
+    intro i S m h
+    rw [emptyReplace, emptyReplace]
+    exact shiftSlot h
+  exact ⟨fun a => .ofDenotes (k a), Or.inl k⟩
+
+/-- Simultaneous substitution with arbitrary graph-valued images. -/
+theorem Full.substFull (h : Full D Γ e T m) {args : List Expr} {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    Full D Δ (e.subst args) (T.subst args) (m.pull F) := by
+  exact transferFull h ⟨ρ, Or.inr (fun b => Full.weaken b)⟩
 
 theorem Full.subst (h : Full D Γ e T m)
     {args} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Realizes D Γ Δ F args) :
     Full D Δ (e.subst args) (T.subst args) (m.pull F) :=
-  transferFull h (fun _ _ _ _ _ _ _ b => Interp.weaken b) ρ
+  h.substFull (F := F) (fun a => .ofDenotes (ρ a))
 
 /-- For raw typing, even the images may contain arbitrary Full eliminators. -/
 theorem Full.subst_hasType (h : Full D Γ e T m) {args : List Expr}
@@ -1922,6 +2010,257 @@ theorem Full.beta {x u} {B : GpdFam.{1,0} A.ext} {b : B.Section} {a : A.Section}
   rw [w,w,unchanged] at k
   exact .link (Full.app (.lam ht he) hx).hasType (.compute .beta) (.nil k)
 
+/-- Instantiate an arbitrary graph, including a type or a converted term. -/
+theorem Full.instantiate {x} {a : A.Section} {n : Meaning (extend Γ T A)}
+    (body : Full D (extend Γ T A) e S n) (arg : Full D Γ x T (.tm A a)) :
+    Full D Γ (e.subst [x]) (S.subst [x]) (n.pull (A.diag a)) := by
+  apply body.substFull
+  intro i R m h
+  apply slotCases h (fun i R m => Full D Γ ((Expr.Var i).subst [x])
+    ((R.shift (i+1) 0).subst [x]) (Meaning.pull (Γ := extend Γ T A) (A.diag a) m))
+  · rw [cancelShift T x 0 0 0 (by omega), Expr.shift_zero]
+    change Full D Γ (x.shift 0 0) T (.tm A a)
+    rw [Expr.shift_zero]
+    exact arg
+  · intro j R n hn
+    rw [cancelShift R x (j+1) 0 0 (by omega),
+      show (Expr.Var (j+1)).subst [x] = .Var j by simp [Expr.subst, Expr.replace, Expr.mapVars]]
+    have eq : Meaning.pull (Γ := extend Γ T A) (Δ := Γ) (A.diag a) (n.pull A.proj) = n :=
+      by cases n <;> rfl
+    rw [eq]
+    exact .var hn
+
+variable {x y z : Expr} {a b c : A.Section}
+
+theorem StableConv.raw (h : StableConv D Γ T x y) : Conv D Γ.raw T x y := by
+  have k := h identityEnv
+  rwa [unchanged, unchanged, unchanged] at k
+
+theorem StableConv.substFull (h : StableConv D Γ T x y) {args : List Expr} {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    StableConv D Δ (T.subst args) (x.subst args) (y.subst args) :=
+  stableTransfer (F := F) h ⟨ρ, Or.inr (fun b => Full.weaken b)⟩
+
+/-- Lift a raw zigzag without choosing interpretations for its intermediate
+vertices. Each typed edge must preserve membership in the same fibre in
+both directions. The final vertex supplies stable reflexivity. -/
+theorem StableConv.ofConv {I : Type _} (R : Expr → I → Prop)
+    (edge : ∀ {v w}, HasType D Γ.raw v T → HasType D Γ.raw w T → Edge D Γ.raw T v w →
+      StableConv D Γ T v w ∧ ∀ i, R v i ↔ R w i)
+    (h : Conv D Γ.raw T x y) (base : StableConv D Γ T y y) :
+    StableConv D Γ T x y ∧ ∀ i, R x i ↔ R y i := by
+  let P (G : Ctx) (U v w : Expr) := G = Γ.raw → U = T → StableConv D Γ T w w →
+    StableConv D Γ T v w ∧ ∀ i, R v i ↔ R w i
+  have step {G U v w z} (a : HasType D G v U)
+      (e : Edge D G U v w ∨ Edge D G U w v) (k : Conv D G U w z)
+      (ih : P G U w z) : P G U v z := by
+    intro g u b
+    subst G U
+    obtain ⟨s,t⟩ := ih rfl rfl b
+    cases e with
+    | inl l =>
+      obtain ⟨p,q⟩ := edge a k.left l
+      exact ⟨fun r => (p r).trans (s r), fun i => (q i).trans (t i)⟩
+    | inr l =>
+      obtain ⟨p,q⟩ := edge k.left a l
+      exact ⟨fun r => (p r).symm.trans (s r), fun i => (q i).symm.trans (t i)⟩
+  suffices p : P Γ.raw T x y from p rfl rfl base
+  apply Conv.rec (motive_1 := fun _ _ _ _ => True) (motive_2 := fun _ _ _ _ => True)
+    (motive_3 := fun G U v w _ => P G U v w) (motive_4 := fun _ _ _ _ _ => True) (t := h)
+  all_goals intros
+  all_goals first | trivial | exact fun _ _ b => ⟨b, fun _ => Iff.rfl⟩ |
+    apply step <;> first | assumption | left; assumption | right; assumption
+
+namespace Dependent
+
+/-- Stable comparisons extend the original computation graphs to Full inputs. -/
+def EqualTerm (D : Signature) (Γ : Scope) (T : Expr) (A : Small Γ)
+    (x : Expr) (a : A.Section) (y : Expr) (b : A.Section) :=
+  StableConv D Γ T x y ∧ a = b
+
+def EqualType (D : Signature) (Γ : Scope) (T : Expr) (A : Small Γ) (S : Expr) (B : Small Γ) :=
+  StableConv D Γ (.Sort .zero) T S ∧ A = B
+
+theorem Endpoint.stable (h : Endpoint D Γ T A x a y b) : EqualTerm D Γ T A x a y b :=
+  ⟨fun r => endpoint h r, (endpoint_sound h).2⟩
+
+theorem Change.stable {B} (h : Change D Γ T A S B) : EqualType D Γ T A S B :=
+  ⟨fun r => changePath h r, (change_sound h).2⟩
+
+theorem EqualType.convert {B} (h : EqualType D Γ T A S B) (d : Full D Γ e T (.tm A a)) :
+    ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a := by
+  obtain ⟨k,rfl⟩ := h
+  exact ⟨_,.cast k d, HEq.rfl⟩
+
+theorem EqualType.symm {B} (h : EqualType D Γ T A S B) : EqualType D Γ S B T A :=
+  ⟨fun r => (h.1 r).symm, h.2.symm⟩
+
+theorem EqualType.trans {B U C} (h : EqualType D Γ T A S B) (k : EqualType D Γ S B U C) :
+    EqualType D Γ T A U C := ⟨fun r => (h.1 r).trans (k.1 r), h.2.trans k.2⟩
+
+theorem EqualType.beta {B : GpdFam.{1,0} A.ext} (t : Full D Γ T (.Sort .zero) (.ty A))
+    (body : Full D (extend Γ T A) S (.Sort .zero) (.ty B)) (arg : Full D Γ x T (.tm A a)) :
+    EqualType D Γ (.App (.Lam T S) x) (B.reindex (A.diag a))
+      (S.subst [x]) (B.reindex (A.diag a)) := by
+  refine ⟨?_,rfl⟩
+  intro G σ r
+  rw [subAct]
+  exact .link (.direct (.app (.direct (.lam (full t r).raw (full body (liftEnv r)).raw))
+    (full arg r).raw)) (.compute .beta)
+    (.nil (instantiate (full body) r (persist (full arg) r)).raw)
+
+theorem EqualType.pi {U B C} (h : EqualType D (extend Γ T A) S B U C)
+    (t : Full D Γ T (.Sort .zero) (.ty A)) :
+    EqualType D Γ (.Pi T S) (A.PiTy B) (.Pi T U) (A.PiTy C) := by
+  refine ⟨?_, congrArg _ h.2⟩
+  intro G σ r
+  have k := h.1 (liftEnv r)
+  have u := (full t r).raw
+  change Conv D G (.Sort .zero) _ _
+  rw [← Level.max_zero_zero]
+  exact .link (.direct (.pi u k.left)) (.pi (.nil u) k) (.nil (.direct (.pi u k.right)))
+
+theorem EqualType.sigma {U B C} (h : EqualType D (extend Γ T A) S B U C)
+    (t : Full D Γ T (.Sort .zero) (.ty A)) :
+    EqualType D Γ (.Sigma T S) (A.SigmaTy B) (.Sigma T U) (A.SigmaTy C) := by
+  refine ⟨?_, congrArg _ h.2⟩
+  intro G σ r
+  have k := h.1 (liftEnv r)
+  have u := (full t r).raw
+  change Conv D G (.Sort .zero) _ _
+  rw [← Level.max_zero_zero]
+  exact .link (.direct (.sigma u k.left)) (.sigma (.nil u) k) (.nil (.direct (.sigma u k.right)))
+
+/-- Both domains may change syntax. The right codomain must typecheck
+under the new binder, independently of the comparison under the old one. -/
+theorem EqualType.piDomain {R U B C} (d : EqualType D Γ T A R A)
+    (h : EqualType D (extend Γ T A) S B U C)
+    (r : Full D (extend Γ R A) U (.Sort .zero) (.ty C)) :
+    EqualType D Γ (.Pi T S) (A.PiTy B) (.Pi R U) (A.PiTy C) := by
+  refine ⟨?_, congrArg _ h.2⟩
+  intro G σ ρ
+  change Conv D G (.Sort .zero) _ _
+  rw [← Level.max_zero_zero]
+  exact Conv.pi (d.1 ρ) (h.1 (liftEnv ρ)) (full r (liftEnv ρ)).raw
+
+/-- Both domains may change syntax. The right codomain must typecheck
+under the new binder, independently of the comparison under the old one. -/
+theorem EqualType.sigmaDomain {R U B C} (d : EqualType D Γ T A R A)
+    (h : EqualType D (extend Γ T A) S B U C)
+    (r : Full D (extend Γ R A) U (.Sort .zero) (.ty C)) :
+    EqualType D Γ (.Sigma T S) (A.SigmaTy B) (.Sigma R U) (A.SigmaTy C) := by
+  refine ⟨?_, congrArg _ h.2⟩
+  intro G σ ρ
+  change Conv D G (.Sort .zero) _ _
+  rw [← Level.max_zero_zero]
+  exact Conv.sigma (d.1 ρ) (h.1 (liftEnv ρ)) (full r (liftEnv ρ)).raw
+
+theorem EqualTerm.same (d : Full D Γ x T (.tm A a)) : EqualTerm D Γ T A x a x a :=
+  ⟨fun r => .nil (full d r).raw, rfl⟩
+
+theorem EqualTerm.symm (h : EqualTerm D Γ T A x a y b) : EqualTerm D Γ T A y b x a :=
+  ⟨fun r => (h.1 r).symm, h.2.symm⟩
+
+theorem EqualTerm.trans (h : EqualTerm D Γ T A x a y b) (k : EqualTerm D Γ T A y b z c) :
+    EqualTerm D Γ T A x a z c := ⟨fun r => (h.1 r).trans (k.1 r), h.2.trans k.2⟩
+
+theorem EqualTerm.succ (h : EqualTerm D Γ .Nat (natTy Γ.ctx) x p y q) :
+    EqualTerm D Γ .Nat (natTy Γ.ctx) (.Succ x) (succ p) (.Succ y) (succ q) :=
+  ⟨fun r => .link (.direct (.succ (h.1 r).left)) (.succ (h.1 r))
+    (.nil (.direct (.succ (h.1 r).right))), congrArg _ h.2⟩
+
+theorem EqualType.id {w d} (t : Full D Γ T (.Sort .zero) (.ty A))
+    (h : EqualTerm D Γ T A x a y b) (k : EqualTerm D Γ T A z c w d) :
+    EqualType D Γ (.Id T x z) (pathTy A a c) (.Id T y w) (pathTy A b d) := by
+  refine ⟨?_, by rw [h.2,k.2]⟩
+  intro G σ r
+  have u := (full t r).raw
+  exact .link (.direct (.id u (h.1 r).left (k.1 r).left))
+    (.id (.nil u) (h.1 r) (k.1 r)) (.nil (.direct (.id u (h.1 r).right (k.1 r).right)))
+
+variable {B : GpdFam.{1,0} A.ext} {f g : Expr} {p q : (A.PiTy B).Section}
+
+theorem EqualTerm.beta {u} {v : B.Section} (t : Full D Γ T (.Sort u) (.ty A))
+    (body : Full D (extend Γ T A) e S (.tm B v)) (arg : Full D Γ x T (.tm A a)) :
+    EqualTerm D Γ (S.subst [x]) (B.reindex (A.diag a))
+      (.App (.Lam T e) x) (A.app B (A.lam B v) a) (e.subst [x]) (v.reindex (A.diag a)) :=
+  ⟨fun r => .link (full (Full.app (.lam t body) arg) r).raw
+    (by rw [subAct _ e]; exact .compute .beta) (.nil (full (body.instantiate arg) r).raw), app_lam ..⟩
+
+theorem EqualTerm.app (h : EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q)
+    (arg : Full D Γ x T (.tm A a)) :
+    EqualTerm D Γ (S.subst [x]) (B.reindex (A.diag a)) (.App f x) (A.app B p a)
+      (.App g x) (A.app B q a) := by
+  refine ⟨?_, by rw [h.2]⟩
+  intro G σ r
+  rw [subAct]
+  have u := (full arg r).raw
+  exact .link (.direct (.app (h.1 r).left u)) (.app (h.1 r) (.nil u))
+    (.nil (.direct (.app (h.1 r).right u)))
+
+theorem EqualTerm.piEta (l : Full D Γ f (.Pi T S) (.tm (A.PiTy B) p))
+    (r : Full D Γ g (.Pi T S) (.tm (A.PiTy B) q))
+    (h : EqualTerm D (extend Γ T A) S B (fresh f) (A.unlam B p) (fresh g) (A.unlam B q)) :
+    EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q := by
+  refine ⟨?_, by rw [← A.lam_eta B p, h.2, A.lam_eta]⟩
+  intro G σ ρ
+  have eq (v : Expr) : act (up σ) (fresh v) = fresh (act σ v) := by
+    change Expr.App (act (up σ) (v.shift 1 0)) (act (up σ) (.Var 0)) = _
+    rw [pushAct, fixed _ _ (by simp [up])]
+    rfl
+  have k := h.1 (liftEnv ρ)
+  rw [eq, eq] at k
+  exact .link (full l ρ).raw (.piEta k) (.nil (full r ρ).raw)
+
+variable {s t : (A.SigmaTy B).Section}
+
+theorem EqualTerm.fst (h : EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t) :
+    EqualTerm D Γ T A (.Fst f) (A.fst B s) (.Fst g) (A.fst B t) :=
+  ⟨fun ρ => .link (.direct (.fst (h.1 ρ).left)) (.fst (h.1 ρ))
+    (.nil (.direct (.fst (h.1 ρ).right))), by rw [h.2]⟩
+
+theorem EqualTerm.appArg (h : EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q)
+    (k : EqualTerm D Γ T A x a y b)
+    (u : StableConv D Γ (.Sort .zero) (S.subst [y]) (S.subst [x]))
+    (r : Full D Γ g (.Pi T S) (.tm (A.PiTy B) q)) (v : Full D Γ y T (.tm A b)) :
+    StableConv D Γ (S.subst [x]) (.App f x) (.App g y) ∧
+      HEq (A.app B p a) (A.app B q b) := by
+  refine ⟨?_, by rw [h.2,k.2]⟩
+  intro G σ ρ
+  have right := ((full (Full.app r v) ρ).castTy (u ρ)).raw
+  rw [subAct] at right ⊢
+  exact .link (.direct (.app (h.1 ρ).left (k.1 ρ).left))
+    (.app (h.1 ρ) (k.1 ρ)) (.nil right)
+
+theorem EqualTerm.snd (h : EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t)
+    (u : StableConv D Γ (.Sort .zero) (S.subst [.Fst g]) (S.subst [.Fst f]))
+    (r : Full D Γ g (.Sigma T S) (.tm (A.SigmaTy B) t)) :
+    StableConv D Γ (S.subst [.Fst f]) (.Snd f) (.Snd g) ∧ HEq (A.snd B s) (A.snd B t) := by
+  refine ⟨?_, by rw [h.2]⟩
+  intro G σ ρ
+  have right := ((full (Full.snd r) ρ).castTy (u ρ)).raw
+  rw [subAct] at right ⊢
+  exact .link (.direct (.snd (h.1 ρ).left)) (.snd (h.1 ρ)) (.nil right)
+
+theorem EqualTerm.sigmaEta (l : Full D Γ f (.Sigma T S) (.tm (A.SigmaTy B) s))
+    (r : Full D Γ g (.Sigma T S) (.tm (A.SigmaTy B) t))
+    (h : EqualTerm D Γ T A (.Fst f) (A.fst B s) (.Fst g) (A.fst B t))
+    (k : StableConv D Γ (S.subst [.Fst f]) (.Snd f) (.Snd g))
+    (e : HEq (A.snd B s) (A.snd B t)) :
+    EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t := by
+  refine ⟨?_, ?_⟩
+  · intro G σ ρ
+    have u := k ρ
+    rw [subAct] at u
+    exact .link (full l ρ).raw (.sigmaEta (h.1 ρ) u) (.nil (full r ρ).raw)
+  · have aux {a b : A.Section} {v : (B.reindex (A.diag a)).Section}
+        {w : (B.reindex (A.diag b)).Section} (i : a = b) (j : HEq v w) :
+        A.pack B a v = A.pack B b w := by cases i; cases j; rfl
+    simpa only [pack_eta] using aux h.2 e
+
+end Dependent
+
 end
 
 /-- Inversion reconstructs the slot meaning before any final type change. -/
@@ -1948,6 +2287,194 @@ theorem Full.recover_var {i} (ctx : Context D Γ) (h : HasType D Γ.raw (.Var i)
     subst G
     obtain ⟨_,s⟩ := slots k
     exact ⟨_,_,.var s,c⟩
+
+section
+
+/-- The output of inversion, before interpreting the last comparison. -/
+def Recovered (D : Signature) (Γ : Scope) (e T : Expr) :=
+  ∃ U m, Full D Γ e U m ∧ TypeMatch D Γ.raw U T
+
+/-- Index obligations only. No graph for a child is required as input. -/
+def CodeAt (D : Signature) (Γ : Scope) (e : Expr) (u : Level) (P : Small Γ → Prop) :=
+  ∀ {U m}, Full D Γ e U m → TypeMatch D Γ.raw U (.Sort u) →
+    U = .Sort u ∧ ∃ A, m = .ty A ∧ P A
+
+def TermAt (D : Signature) (Γ : Scope) (e T : Expr) (P : (A : Small Γ) → A.Section → Prop) :=
+  ∀ {U m}, Full D Γ e U m → TypeMatch D Γ.raw U T →
+    (U = T ∨ StableConv D Γ (.Sort .zero) U T) ∧ ∃ A a, m = .tm A a ∧ P A a
+
+def InFamily (D : Signature) (Γ : Scope) (e T : Expr) (A : Small Γ) :=
+  TermAt D Γ e T (fun B _ => B = A)
+
+private theorem code {u P} (h : Recovered D Γ e (.Sort u)) (k : CodeAt D Γ e u P) :
+    ∃ A, Full D Γ e (.Sort u) (.ty A) ∧ P A := by
+  obtain ⟨_,_,d,c⟩ := h
+  obtain ⟨rfl,A,rfl,p⟩ := k d c
+  exact ⟨_,d,p⟩
+
+private theorem term {P} (h : Recovered D Γ e T) (k : TermAt D Γ e T P) :
+    ∃ A a, Full D Γ e T (.tm A a) ∧ P A a := by
+  obtain ⟨_,_,d,c⟩ := h
+  obtain ⟨u,A,a,rfl,p⟩ := k d c
+  refine ⟨_,_,?_,p⟩
+  cases u with
+  | inl eq => rw [← eq]; exact d
+  | inr s => exact .cast s d
+
+private theorem sectionAt {A} (h : Recovered D Γ e T) (k : InFamily D Γ e T A) :
+    ∃ a, Full D Γ e T (.tm A a) := by
+  obtain ⟨_,_,d,rfl⟩ := term h k
+  exact ⟨_,d⟩
+
+end
+
+def SumAt (D : Signature) (Γ : Scope) (p : Expr) :=
+  ∀ T S, TermAt D Γ p (.Sigma T S) (fun C _ => ∃ (A : Small Γ) (B : GpdFam.{1,0} A.ext), C = A.SigmaTy B)
+
+end Core
+
+namespace Core
+/-- A syntax tree annotated only with local compatibility obligations.
+The binder form of application needs ordinary application premises.
+For a pair, realign the component typings with the annotated sum. -/
+inductive Ready (D : Signature) : Scope → Expr → Prop where
+  | var : Context D Γ → Ready D Γ (.Var i)
+  | nat : Ready D Γ .Nat
+  | zero : Ready D Γ .Zero
+  | lit : Ready D Γ (.NatLit n)
+  | pi : Ready D Γ T → (∀ {u A}, Full D Γ T (.Sort u) (.ty A) → Ready D (extend Γ T A) S) →
+      (∀ u, CodeAt D Γ T u fun A => ∀ v, CodeAt D (extend Γ T A) S v (fun _ => True)) →
+      Ready D Γ (.Pi T S)
+  | sigma : Ready D Γ T → (∀ {u A}, Full D Γ T (.Sort u) (.ty A) → Ready D (extend Γ T A) S) →
+      (∀ u, CodeAt D Γ T u fun A => ∀ v, CodeAt D (extend Γ T A) S v (fun _ => True)) →
+      Ready D Γ (.Sigma T S)
+  | lam : Ready D Γ T → (∀ {u A}, Full D Γ T (.Sort u) (.ty A) → Ready D (extend Γ T A) e) →
+      (∀ u, CodeAt D Γ T u fun A => ∀ S, TermAt D (extend Γ T A) e S (fun _ _ => True)) →
+      Ready D Γ (.Lam T e)
+  | app : Ready D Γ f → Ready D Γ x →
+      (∀ T S, TermAt D Γ f (.Pi T S) fun C _ =>
+        ∃ (A : Small Γ) (B : GpdFam.{1,0} A.ext), C = A.PiTy B ∧ InFamily D Γ x T A) →
+      (∀ {G} {g T S : Expr}, Γ.raw = T :: G → f = g.shift 1 0 → x = .Var 0 →
+        HasType D G g (.Pi T S) → HasType D Γ.raw f (.Pi (T.shift 1 0) (S.shift 1 1))) →
+      Ready D Γ (.App f x)
+  | pair : Ready D Γ R → Ready D Γ x → Ready D Γ y →
+      (∀ {u T S}, Conv D Γ.raw (.Sort u) R (.Sigma T S) →
+        HasType D Γ.raw x T → HasType D Γ.raw y (S.subst [x]) →
+        ∃ P Q, R = .Sigma P Q ∧ HasType D Γ.raw x P ∧ HasType D Γ.raw y (Q.subst [x]) ∧
+        CodeAt D Γ R u fun C => ∃ (A : Small Γ) (B : GpdFam.{1,0} A.ext), C = A.SigmaTy B ∧
+          TermAt D Γ x P fun E a => ∃ b : A.Section, E = A ∧ HEq a b ∧
+            InFamily D Γ y (Q.subst [x]) (B.reindex (A.diag b))) →
+      Ready D Γ (.Pair R x y)
+  | fst : Ready D Γ p → SumAt D Γ p → Ready D Γ (.Fst p)
+  | snd : Ready D Γ p → SumAt D Γ p → Ready D Γ (.Snd p)
+  | id : Ready D Γ T → Ready D Γ x → Ready D Γ y →
+      (∀ u, CodeAt D Γ T u fun A => InFamily D Γ x T A ∧ InFamily D Γ y T A) →
+      Ready D Γ (.Id T x y)
+  | refl : Ready D Γ T → Ready D Γ x → (∀ u, CodeAt D Γ T u (InFamily D Γ x T)) →
+      Ready D Γ (.Refl T x)
+
+
+variable {D : Signature} {Γ : Scope} {e T : Expr}
+
+theorem Full.recover (r : Ready D Γ e) (h : HasType D Γ.raw e T) :
+    Recovered D Γ e T := by
+  induction r generalizing T with
+  | var ctx => exact recover_var ctx h
+  | nat => exact ⟨_,_,.nat,nat_inv h⟩
+  | zero =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d
+    subst H
+    exact ⟨_,_,.zero,c⟩
+  | lit =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d
+    subst H
+    exact ⟨_,_,.lit,c⟩
+  | pi _ _ k a b =>
+    obtain ⟨_,_,l,r,c⟩ := pi_inv h
+    obtain ⟨_,t,w⟩ := code (a l) (k _)
+    obtain ⟨_,s,_⟩ := code (b t r) (w _)
+    exact ⟨_,_,.pi t s,c⟩
+  | sigma _ _ k a b =>
+    obtain ⟨_,_,l,r,c⟩ := sigma_inv h
+    obtain ⟨_,t,w⟩ := code (a l) (k _)
+    obtain ⟨_,s,_⟩ := code (b t r) (w _)
+    exact ⟨_,_,.sigma t s,c⟩
+  | lam _ _ k a b =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d with
+    | lam l r =>
+      subst H
+      obtain ⟨_,t,w⟩ := code (a l) (k _)
+      obtain ⟨_,_,s,_⟩ := term (b t r) (w _)
+      exact ⟨_,_,.lam t s,c⟩
+  | @app G f x _ _ k shift fn arg =>
+    obtain ⟨U,d,c⟩ := h.invert
+    have ordinary : ∃ A B, HasType D G.raw f (.Pi A B) ∧ HasType D G.raw x A ∧ U = B.subst [x] := by
+      generalize eq : G.raw = H at d
+      cases d with
+      | app l r => subst H; exact ⟨_,_,l,r,rfl⟩
+      | @freshApp H g A B l =>
+        rw [← eq]
+        refine ⟨_,_,shift eq rfl rfl l,?_,?_⟩
+        · rw [eq]; exact .direct (.var (A := A) rfl)
+        · exact (freshDrop U).symm
+    obtain ⟨_,_,l,r,rfl⟩ := ordinary
+    obtain ⟨_,_,t,_,_,rfl,w⟩ := term (fn l) (k _ _)
+    obtain ⟨_,s⟩ := sectionAt (arg r) w
+    exact ⟨_,_,.app t s,c⟩
+  | pair _ _ _ k ty a b =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d with
+    | pair l p r s =>
+      subst H
+      obtain ⟨_,_,rfl,r,s,w⟩ := k p r s
+      obtain ⟨_,t,_,_,rfl,v⟩ := code (ty l) w
+      obtain ⟨_,_,i,_,eq,j,z⟩ := term (a r) v
+      cases eq
+      cases j
+      obtain ⟨_,y⟩ := sectionAt (b s) z
+      exact ⟨_,_,.pair t i y,c⟩
+  | fst _ k a =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d with
+    | fst l =>
+      subst H
+      obtain ⟨_,_,t,_,_,rfl⟩ := term (a l) (k _ _)
+      exact ⟨_,_,.fst t,c⟩
+  | snd _ k a =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d with
+    | snd l =>
+      subst H
+      obtain ⟨_,_,t,_,_,rfl⟩ := term (a l) (k _ _)
+      exact ⟨_,_,.snd t,c⟩
+  | id _ _ _ k ty a b =>
+    obtain ⟨_,l,r,s,c⟩ := id_inv h
+    obtain ⟨_,t,v,w⟩ := code (ty l) (k _)
+    obtain ⟨_,i⟩ := sectionAt (a r) v
+    obtain ⟨_,j⟩ := sectionAt (b s) w
+    exact ⟨_,_,.id t i j,c⟩
+  | refl _ _ k ty a =>
+    obtain ⟨_,d,c⟩ := h.invert
+    generalize eq : Scope.raw _ = H at d
+    cases d with
+    | refl l r =>
+      subst H
+      obtain ⟨_,t,v⟩ := code (ty l) (k _)
+      obtain ⟨_,i⟩ := sectionAt (a r) v
+      exact ⟨_,_,.refl t i,c⟩
+
+theorem Full.recoverAt {A} (r : Ready D Γ e) (h : HasType D Γ.raw e T)
+    (k : InFamily D Γ e T A) : ∃ a, Full D Γ e T (.tm A a) :=
+  sectionAt (recover r h) k
 
 end Core
 

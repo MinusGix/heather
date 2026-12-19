@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All twelve modules
-use only Lean and Std. The audit lists all 260 explicitly named public theorems.
+use only Lean and Std. The audit lists all 291 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 260 public theorems are checked without admitted proofs or project axioms.
+All 291 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 150 | 86 | 13 |
+| `propext`, `Quot.sound` | 181 | 117 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 144 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 16 additions since the 244-theorem audit use exactly
+The 175 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 31 additions since the 260-theorem audit use exactly
+`propext` and `Quot.sound`. The 16 additions between the 244- and 260-theorem audits use exactly
 `propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
 The 36 additions between the 208- and 244-theorem audits use the same pair.
 Of the preceding 33 results in `K1.GpdBase` and `K1.GpdInterp`,
@@ -90,6 +91,12 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp.Core.Full | `small_level`, `emptyRec`, `natRec`, `pathRec`, `weaken`, `subst`, `subst_hasType`, `fresh_app`, `beta`, `recover_var` |
 | K1.Gpd.Interp.Test | `no_k_full`, `no_uip_full`, `no_k_function`, `no_uip_function` |
 | K1.Gpd.Interp.Test | `specialize_k`, `specialize_uip`, `exclude_k`, `exclude_uip` |
+| K1.Gpd.Interp.Core.Full | `substFull`, `instantiate`, `recover`, `recoverAt` |
+| K1.Gpd.Interp.Core.StableConv | `raw`, `substFull`, `ofConv` |
+| K1.Gpd.Interp.Core.Dependent | `Endpoint.stable`, `Change.stable` |
+| K1.Gpd.Interp.Core.Dependent.EqualType | `convert`, `symm`, `trans`, `beta`, `pi`, `sigma`, `piDomain`, `sigmaDomain`, `id` |
+| K1.Gpd.Interp.Core.Dependent.EqualTerm | `same`, `symm`, `trans`, `succ`, `beta`, `app`, `piEta`, `fst`, `appArg`, `snd`, `sigmaEta` |
+| K1.Gpd.Interp.Test | `exclude_k_ready`, `exclude_uip_ready` |
 
 ## Groupoid fragment
 
@@ -834,10 +841,30 @@ changes both endpoints of Id from literal zero to Zero.
 
 `Full.weaken` and `Full.subst` preserve the whole graph. For a term,
 `Meaning.pull F (.tm A a)` gives `.tm (A.reindex F) (a.reindex F)`.
-As in `denotes_subst`, `Realizes` asks for `Denotes` at each source slot.
-This matters for the embedded witnesses of `Dependent.Change`.
-`Change.subst` reindexes comparisons. `move_reindex` also permits an
-independently derived comparison between the reindexed families.
+`Full.subst` retains its `Realizes` interface. The stronger
+`Full.substFull` accepts arbitrary `Full` images, including eliminators and
+converted terms. `Full.instantiate` specializes it to one binder. The
+example in `GpdFull` substitutes an Empty elimination into the endpoint
+evidence for a conversion of Refl.
+
+The proof first derives weakening using the old slot images. It then
+lifts arbitrary graph images under binders using that weakening.
+`Change.subst` still takes `Denotes` images. For arbitrary images, the proof
+extracts equality of the families and a `StableConv` path from `Change`.
+Such a path gives a raw comparison after every composed replacement whose
+slot images stay typed under extra context prefixes. `Full.cast` reuses
+the very same family and section along a stable small type conversion.
+`StableConv.substFull` composes the assignments.
+
+`EqualTerm` pairs stability with section equality and `EqualType` pairs it
+with family equality. The rules include β on full inputs, Π and Σ η,
+and congruences. A change of domain syntax requires the same semantic
+domain and a right codomain checked in the new context. Dependent
+argument change and second projection need a stable comparison of the
+result types. Σ η takes heterogeneous equality of the second projections.
+`StableConv.ofConv` handles finite raw paths in either direction for any
+indexed relation R given a proof that each typed edge is stable and
+preserves R both ways, plus stable reflexivity at the end.
 
 For raw typing, `Full.subst_hasType` permits **Full** images at every slot.
 The proof checks images under arbitrary extra context prefixes and composes
@@ -851,6 +878,21 @@ with an arbitrary interpreted body and argument.
 context. It reconstructs the original semantic slot and isolates the final
 type comparison as `TypeMatch`. It does not transport along an arbitrary
 raw comparison.
+
+`Full.recover` recursively inverts `HasType` for a `Ready` tree. It
+returns `Recovered`, namely a graph at some U and a `TypeMatch` from U
+to the requested type. The tree covers variables in interpreted contexts,
+Nat, Zero, literals, Π, Σ, λ, application, pairs, both projections, Id
+and Refl. `CodeAt` requires the recovered sort and a type meaning.
+`TermAt` requires a term meaning and either literal type agreement or a
+stable small comparison. Their predicates specify local constraints,
+including the Π or Σ shape and alignment of arguments with the domain.
+The fresh application case needs typing of the shifted function and
+a pair needs a syntactic sum annotation and component typings at that
+sum, even if the raw comparison chose a different sum.
+`Full.recoverAt` uses `InFamily` to fix the final family. The two
+`exclude_*_ready` results accept a typed representative with these
+obligations after specialization.
 
 ### Closed schemas and theorem statements
 
@@ -1010,23 +1052,153 @@ end Test
 end K1.Gpd.Interp
 ```
 
+### New theorem statements since 260
+
+These signatures use the implicit section variables of the source files.
+The comparison rules live in `Core.Dependent`, the final two results in
+`Test`, and the other results in `Core`.
+
+```lean
+theorem Full.substFull (h : Full D Γ e T m) {args : List Expr} {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    Full D Δ (e.subst args) (T.subst args) (m.pull F)
+
+theorem Full.instantiate {x} {a : A.Section} {n : Meaning (extend Γ T A)}
+    (body : Full D (extend Γ T A) e S n) (arg : Full D Γ x T (.tm A a)) :
+    Full D Γ (e.subst [x]) (S.subst [x]) (n.pull (A.diag a))
+
+theorem StableConv.raw (h : StableConv D Γ T x y) : Conv D Γ.raw T x y
+
+theorem StableConv.substFull (h : StableConv D Γ T x y) {args : List Expr} {F : Δ.ctx ⥤ Γ.ctx}
+    (ρ : ∀ {i S n}, Slot Γ i S n →
+      Full D Δ ((Expr.Var i).subst args) ((S.shift (i+1) 0).subst args) (n.pull F)) :
+    StableConv D Δ (T.subst args) (x.subst args) (y.subst args)
+
+theorem StableConv.ofConv {I : Type _} (R : Expr → I → Prop)
+    (edge : ∀ {v w}, HasType D Γ.raw v T → HasType D Γ.raw w T → Edge D Γ.raw T v w →
+      StableConv D Γ T v w ∧ ∀ i, R v i ↔ R w i)
+    (h : Conv D Γ.raw T x y) (base : StableConv D Γ T y y) :
+    StableConv D Γ T x y ∧ ∀ i, R x i ↔ R y i
+
+theorem Endpoint.stable (h : Endpoint D Γ T A x a y b) : EqualTerm D Γ T A x a y b
+
+theorem Change.stable {B} (h : Change D Γ T A S B) : EqualType D Γ T A S B
+
+theorem EqualType.convert {B} (h : EqualType D Γ T A S B) (d : Full D Γ e T (.tm A a)) :
+    ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a
+
+theorem EqualType.symm {B} (h : EqualType D Γ T A S B) : EqualType D Γ S B T A
+
+theorem EqualType.trans {B U C} (h : EqualType D Γ T A S B) (k : EqualType D Γ S B U C) :
+    EqualType D Γ T A U C
+
+theorem EqualType.beta {B : GpdFam.{1,0} A.ext} (t : Full D Γ T (.Sort .zero) (.ty A))
+    (body : Full D (extend Γ T A) S (.Sort .zero) (.ty B)) (arg : Full D Γ x T (.tm A a)) :
+    EqualType D Γ (.App (.Lam T S) x) (B.reindex (A.diag a))
+      (S.subst [x]) (B.reindex (A.diag a))
+
+theorem EqualType.pi {U B C} (h : EqualType D (extend Γ T A) S B U C)
+    (t : Full D Γ T (.Sort .zero) (.ty A)) :
+    EqualType D Γ (.Pi T S) (A.PiTy B) (.Pi T U) (A.PiTy C)
+
+theorem EqualType.sigma {U B C} (h : EqualType D (extend Γ T A) S B U C)
+    (t : Full D Γ T (.Sort .zero) (.ty A)) :
+    EqualType D Γ (.Sigma T S) (A.SigmaTy B) (.Sigma T U) (A.SigmaTy C)
+
+theorem EqualType.piDomain {R U B C} (d : EqualType D Γ T A R A)
+    (h : EqualType D (extend Γ T A) S B U C)
+    (r : Full D (extend Γ R A) U (.Sort .zero) (.ty C)) :
+    EqualType D Γ (.Pi T S) (A.PiTy B) (.Pi R U) (A.PiTy C)
+
+theorem EqualType.sigmaDomain {R U B C} (d : EqualType D Γ T A R A)
+    (h : EqualType D (extend Γ T A) S B U C)
+    (r : Full D (extend Γ R A) U (.Sort .zero) (.ty C)) :
+    EqualType D Γ (.Sigma T S) (A.SigmaTy B) (.Sigma R U) (A.SigmaTy C)
+
+theorem EqualTerm.same (d : Full D Γ x T (.tm A a)) : EqualTerm D Γ T A x a x a
+
+theorem EqualTerm.symm (h : EqualTerm D Γ T A x a y b) : EqualTerm D Γ T A y b x a
+
+theorem EqualTerm.trans (h : EqualTerm D Γ T A x a y b) (k : EqualTerm D Γ T A y b z c) :
+    EqualTerm D Γ T A x a z c
+
+theorem EqualTerm.succ (h : EqualTerm D Γ .Nat (natTy Γ.ctx) x p y q) :
+    EqualTerm D Γ .Nat (natTy Γ.ctx) (.Succ x) (succ p) (.Succ y) (succ q)
+
+theorem EqualType.id {w d} (t : Full D Γ T (.Sort .zero) (.ty A))
+    (h : EqualTerm D Γ T A x a y b) (k : EqualTerm D Γ T A z c w d) :
+    EqualType D Γ (.Id T x z) (pathTy A a c) (.Id T y w) (pathTy A b d)
+
+theorem EqualTerm.beta {u} {v : B.Section} (t : Full D Γ T (.Sort u) (.ty A))
+    (body : Full D (extend Γ T A) e S (.tm B v)) (arg : Full D Γ x T (.tm A a)) :
+    EqualTerm D Γ (S.subst [x]) (B.reindex (A.diag a))
+      (.App (.Lam T e) x) (A.app B (A.lam B v) a) (e.subst [x]) (v.reindex (A.diag a))
+
+theorem EqualTerm.app (h : EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q)
+    (arg : Full D Γ x T (.tm A a)) :
+    EqualTerm D Γ (S.subst [x]) (B.reindex (A.diag a)) (.App f x) (A.app B p a)
+      (.App g x) (A.app B q a)
+
+theorem EqualTerm.piEta (l : Full D Γ f (.Pi T S) (.tm (A.PiTy B) p))
+    (r : Full D Γ g (.Pi T S) (.tm (A.PiTy B) q))
+    (h : EqualTerm D (extend Γ T A) S B (fresh f) (A.unlam B p) (fresh g) (A.unlam B q)) :
+    EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q
+
+theorem EqualTerm.fst (h : EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t) :
+    EqualTerm D Γ T A (.Fst f) (A.fst B s) (.Fst g) (A.fst B t)
+
+theorem EqualTerm.appArg (h : EqualTerm D Γ (.Pi T S) (A.PiTy B) f p g q)
+    (k : EqualTerm D Γ T A x a y b)
+    (u : StableConv D Γ (.Sort .zero) (S.subst [y]) (S.subst [x]))
+    (r : Full D Γ g (.Pi T S) (.tm (A.PiTy B) q)) (v : Full D Γ y T (.tm A b)) :
+    StableConv D Γ (S.subst [x]) (.App f x) (.App g y) ∧
+      HEq (A.app B p a) (A.app B q b)
+
+theorem EqualTerm.snd (h : EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t)
+    (u : StableConv D Γ (.Sort .zero) (S.subst [.Fst g]) (S.subst [.Fst f]))
+    (r : Full D Γ g (.Sigma T S) (.tm (A.SigmaTy B) t)) :
+    StableConv D Γ (S.subst [.Fst f]) (.Snd f) (.Snd g) ∧ HEq (A.snd B s) (A.snd B t)
+
+theorem EqualTerm.sigmaEta (l : Full D Γ f (.Sigma T S) (.tm (A.SigmaTy B) s))
+    (r : Full D Γ g (.Sigma T S) (.tm (A.SigmaTy B) t))
+    (h : EqualTerm D Γ T A (.Fst f) (A.fst B s) (.Fst g) (A.fst B t))
+    (k : StableConv D Γ (S.subst [.Fst f]) (.Snd f) (.Snd g))
+    (e : HEq (A.snd B s) (A.snd B t)) :
+    EqualTerm D Γ (.Sigma T S) (A.SigmaTy B) f s g t
+
+theorem Full.recover (r : Ready D Γ e) (h : HasType D Γ.raw e T) :
+    Recovered D Γ e T
+
+theorem Full.recoverAt {A} (r : Ready D Γ e) (h : HasType D Γ.raw e T)
+    (k : InFamily D Γ e T A) : ∃ a, Full D Γ e T (.tm A a)
+
+theorem exclude_k_ready
+    (reduce : HasType D loops.raw (fresh (fresh (fresh f))) kGoal →
+      ∃ t, HasType D loops.raw t kGoal ∧ Ready D loops t ∧ InFamily D loops t kGoal KFam) :
+    ¬ HasType D [] f kSchema
+
+theorem exclude_uip_ready
+    (reduce : HasType D twice.raw (fresh (atLoops f)) uipGoal →
+      ∃ t, HasType D twice.raw t uipGoal ∧ Ready D twice t ∧ InFamily D twice t uipGoal UIPFam) :
+    ¬ HasType D [] f uipSchema
+```
+
 ### Remaining work on independence
 
-The unconditional syntax-only refutations cover `Core.Deriv`. The new
-`Full` refutations require the canonical semantic families shown above.
-A term indexed by an unknown family does not supply that identification.
-The two closed `HasType` results remain conditional. A proof for an empty
-or suitably sound signature must still turn the specialized raw judgment
-into one of the two certificates. Arbitrary signatures can declare
+The unconditional syntax-only refutations cover `Core.Deriv`. The
+`Full` refutations still need the canonical semantic families. The closed
+`HasType` results are conditional. Arbitrary signatures can declare
 inhabitants of the schemas.
 
-The next step is reconstructing compatible indices across applications
-and projections and interpreting the final `TypeMatch` from inversion.
-Coherence for arbitrary `Conv` paths, forcing positions, domain changes
-and independent typing derivations remains open. Graph-valued substitution
-with unrestricted `Full` images would also need to handle the `Denotes`
-premises inside `Change`. General contexts, levels, large types, globals,
-strict equality and squash still need a sound interpretation.
+For an empty or suitably sound signature, one still needs to produce a
+covered representative from each specialized raw judgment. In particular,
+`Ready` and `InFamily` do not follow here from raw typing. A general proof
+must align independently reconstructed meanings, handle noncanonical
+annotations and fresh application, and interpret the last `TypeMatch`.
+The edge premise of `StableConv.ofConv` remains open for unrestricted
+`Edge`, including forcing positions. General contexts, levels, large
+types, globals, strict equality and squash still need a sound interpretation.
 
 ## Reading the judgments
 

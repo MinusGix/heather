@@ -80,6 +80,39 @@ theorem exclude_uip
   · exact no_uip_deriv t d
   · exact no_uip_full (D := D) t ⟨_,.change c ht⟩
 
+/-- Coverage can be factored into raw typing of a representative, local
+reconstruction obligations and alignment at the goal. -/
+theorem exclude_k_ready
+    (reduce : HasType D loops.raw (fresh (fresh (fresh f))) kGoal →
+      ∃ t, HasType D loops.raw t kGoal ∧ Ready D loops t ∧ InFamily D loops t kGoal KFam) :
+    ¬ HasType D [] f kSchema := by
+  intro h
+  obtain ⟨t,d,r,k⟩ := reduce (specialize_k h)
+  exact no_k_full (D := D) t (Full.recoverAt r d k)
+
+theorem exclude_uip_ready
+    (reduce : HasType D twice.raw (fresh (atLoops f)) uipGoal →
+      ∃ t, HasType D twice.raw t uipGoal ∧ Ready D twice t ∧ InFamily D twice t uipGoal UIPFam) :
+    ¬ HasType D [] f uipSchema := by
+  intro h
+  obtain ⟨t,d,r,k⟩ := reduce (specialize_uip h)
+  exact no_uip_full (D := D) t (Full.recoverAt r d k)
+
+-- The substituted variable occurs in the endpoint evidence of a conversion.
+-- The replacement is an eliminator, outside Denotes.
+example {Γ : Scope} {e : Expr} {a : (emptyTy Γ.ctx).Section} (v : Valid D .zero)
+    (d : Full D Γ e (.Empty .zero) (.tm _ a)) :
+    ∃ m, Full D Γ (.Refl .Nat (.ElimEmpty (.Lam (.Empty .zero) .Nat) e))
+      (.Id .Nat (.ElimEmpty (.Lam (.Empty .zero) .Nat) e)
+        (.ElimEmpty (.Lam (.Empty .zero) .Nat) e)) m := by
+  have arg := Full.emptyRec v (.nat) d
+  have x : Denotes D (extend Γ .Nat (natTy Γ.ctx)) (.Var 0) .Nat
+      (.tm _ (natTy Γ.ctx).var) := .var .here
+  have body := Full.change (.id .nat (.same x) (.same x)) (.refl .nat (.var .here))
+  have result := body.instantiate arg
+  simp only [Expr.subst, Expr.replace, Expr.mapVars, Expr.shift_zero] at result
+  exact ⟨_,result⟩
+
 -- Check a nested J / Nat computation with a dependent pair as the counter.
 example : Deriv kNames.raw (Given kNames)
     (.J (motive kNames.type kNames.pt .Nat)
