@@ -1,0 +1,15 @@
+[package]
+name = "heather-k1-arena"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "k1_arena"
+
+[dependencies]
+k1 = { package = "heather-k1", path = "../k1" }
+
+[lints]
+workspace = true

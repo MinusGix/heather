@@ -184,6 +184,13 @@ name = "heather-k1"
 version = "0.0.1"
 
 [[package]]
+name = "heather-k1-arena"
+version = "0.0.1"
+dependencies = [
+ "heather-k1",
+]
+
+[[package]]
 name = "heather-k1-bench"
 version = "0.0.1"
 dependencies = [
