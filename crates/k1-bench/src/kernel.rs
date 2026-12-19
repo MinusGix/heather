@@ -72,19 +72,23 @@ fn levels(s: &mut Suite, n: usize) {
     s.bench("level.subst", n, subst);
 }
 
-fn roundtrip(s: &mut Suite) {
-    let decls: Vec<_> = (0..128)
+pub(super) fn definitions(n: usize) -> Vec<Decl> {
+    (0..n)
         .map(|i| Decl::Def {
             univ_params: 0,
             ty: Nat.expr(),
             body: if i == 0 {
                 Zero.expr()
             } else {
-                Succ(constant(i - 1)).expr()
+                Succ(constant((i - 1) as u32)).expr()
             },
             reducible: true,
         })
-        .collect();
+        .collect()
+}
+
+fn roundtrip(s: &mut Suite) {
+    let decls = definitions(128);
     let bytes = wire::encode(&decls).unwrap();
     assert_eq!(wire::decode(&bytes).unwrap(), decls);
     // replay decodes internally, so each round trip parses the bytes once.
@@ -147,7 +151,7 @@ pub fn run(s: &mut Suite) {
 
 // Each corpus file has its own Const namespace. Time a batch of independent
 // replays of identical bytes, excluding parsing, elaboration and encoding.
-fn corpus_replay(s: &mut Suite) {
+pub(super) fn corpus() -> (usize, Vec<(Vec<u8>, usize)>) {
     let sources = [
         include_str!("../../k1-corpus/corpus/c0_mini.hthr"),
         include_str!("../../k1-corpus/corpus/codata_itree.hthr"),
@@ -167,6 +171,11 @@ fn corpus_replay(s: &mut Suite) {
         count += decls.len();
         inputs.push((wire::encode(&decls).unwrap(), module.env().len()));
     }
+    (count, inputs)
+}
+
+fn corpus_replay(s: &mut Suite) {
+    let (count, inputs) = corpus();
     for (name, arena) in [("k1.replay", false), ("k1-arena.replay", true)] {
         let row = s.bench(name, count, || {
             for (bytes, expected) in &inputs {

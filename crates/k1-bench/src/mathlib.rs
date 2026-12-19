@@ -212,7 +212,7 @@ fn rewrite(rows: &mut Vec<Row>, n: usize) {
     record(rows, "math.simp", n, 0, start);
 }
 
-struct Cache(PathBuf);
+pub(super) struct Cache(pub(super) PathBuf);
 impl Drop for Cache {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

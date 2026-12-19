@@ -1,7 +1,7 @@
 # K1 scaling benchmarks
 
 Run from the workspace root on an idle machine. Compare the same build profile,
-CPU and mode across revisions. No external dependencies or input files.
+CPU and mode across revisions. Unified reads the checked-in Wave files from `crates/k1-corpus/`.
 
 ```sh
 cargo run --release -p heather-k1-bench -- --quick
@@ -38,6 +38,52 @@ prefix). The smoke test runs one pass without performance thresholds.
   retention and earlier workloads. It is blank (JSON null) without Linux procfs.
 
 JSON is an array keyed by case and size. Unused throughput rates are zero.
+
+## Unified release comparison
+
+```sh
+cargo run --release -p heather-k1-bench -- --unified
+```
+
+Each row runs in a fresh process. Times are independent medians after one
+discarded warmup. Peak RSS is the Linux process high-water mark across setup,
+warmup and measurements (— when unavailable). Throughput uses decimal MB
+and unrounded elapsed times. The compiler version comes from `rustc -V`.
+
+- Both kernels replay the same wire format for successor chains and six real
+  corpus files. The parent encodes synthetic definitions outside the worker.
+- Parsing includes AST destruction. Wave files are read before timing.
+- Both elaborators check pre-parsed zero-argument functions returning zero.
+  Rollback times include rejecting a false equality and restoring the module.
+  The harness checks that no declaration was published and the size is unchanged.
+- Each diamond has a base, 98 arms and a join. Only `build_file` is timed.
+  Warm and opaque-edit runs prime a fresh cache first. The edit changes only
+  the base proof. All three phases verify the project after timing.
+- Omega uses 100 weighted bounds. The two times sum the per-problem costs
+  of proof generation and kernel admission separately within each sample.
+
+### Live release run on master `b59efe0ce` with the benchmark changes
+
+**K1 unified** · AMD EPYC 9V74 80-Core Processor · rustc 1.100.1 (20ddd0171 2026-11-25) · 1 warmup, median of 3
+
+| Component | Workload | Time (ms) | Throughput | Peak RSS (MiB) | Additional measurement |
+|---|---|---:|---:|---:|---|
+| k1 | 10000 defs | 11.462 | 872428 decls/s | 6.7 | — |
+| k1-arena | 10000 defs | 5.348 | 1869719 decls/s | 3.5 | — |
+| k1 | 100000 defs | 95.562 | 1046446 decls/s | 54.2 | — |
+| k1-arena | 100000 defs | 21.608 | 4627933 decls/s | 17.5 | — |
+| k1 | Corpus (132 decls) | 63.378 | 2083 decls/s | 3.3 | — |
+| k1-arena | Corpus (132 decls) | 57.219 | 2307 decls/s | 4.3 | — |
+| syntax-v2 | 10000 functions | 20.688 | 17.35 MB/s | 13.0 | — |
+| syntax-v2 | Wave 1+2 (20 files) | 1.990 | 31.96 MB/s | 2.4 | — |
+| elab-v2 | 10000 functions | 28.115 | 355680 decls/s | 12.4 | Rollback 25748 ns |
+| elab-v2-arena | 10000 functions | 7.432 | 1345573 decls/s | 7.6 | Rollback 12018 ns |
+| elab-v2 | 100000 functions | 286.730 | 348760 decls/s | 98.0 | Rollback 26760 ns |
+| elab-v2-arena | 100000 functions | 93.401 | 1070654 decls/s | 55.3 | Rollback 14992 ns |
+| k1-modules | 100 files, cold | 277.817 | — | 3.7 | 100 rebuilt |
+| k1-modules | 100 files, warm | 74.677 | — | 4.4 | 0 rebuilt |
+| k1-modules | 100 files, opaque edit | 38.358 | — | 4.0 | 1 rebuilt |
+| k1-omega | 100 solve + emit | 9.350 | — | 2.7 | Kernel check 257.107 ms |
 
 ## Interdependent workloads
 
