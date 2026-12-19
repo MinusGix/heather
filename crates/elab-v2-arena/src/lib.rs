@@ -1,11 +1,16 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, monomorphic elaboration experiment.
 mod bridge;
+mod instance;
+mod nominal;
 mod solve;
-use heather_k1::{self as k, Decl};
+use heather_k1 as k;
 use heather_syntax_v2::{
     self as s, Binary, Expr as X, ExprId as Index, Item, Mode, Pattern, SymId,
 };
+use instance::Trie;
+use k1_arena::check::{Decl, IndBlock};
+use nominal::Family;
 use solve::{Arena, ExprId as E, Node::*};
 use std::collections::HashMap;
 
@@ -14,16 +19,59 @@ fn ensure(ok: bool, error: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(error) }
 }
 
-#[derive(Default)]
+const GAS: u64 = 10_000_000;
+#[derive(Debug)]
+pub enum Checked {
+    Term(Decl),
+    Block(IndBlock),
+}
 pub struct Module {
-    env: k::Env,
+    db: k1_arena::Arena,
     names: HashMap<String, (u32, Vec<Mode>)>,
+    families: HashMap<u32, Family>,
+    instances: Trie,
+}
+impl Default for Module {
+    fn default() -> Self {
+        let mut db = k1_arena::Arena::new(true);
+        for i in 0..2 {
+            db.intern_level(&k::LevelExpr::constant(i)).unwrap();
+        }
+        Self {
+            db,
+            names: HashMap::new(),
+            families: HashMap::new(),
+            instances: Trie::default(),
+        }
+    }
 }
 impl Module {
-    pub fn env(&self) -> &k::Env {
-        &self.env
+    pub fn arena(&self) -> &k1_arena::Arena {
+        &self.db
     }
-    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Decl)) -> Result<()> {
+    pub fn len(&self) -> usize {
+        self.names.len() + self.families.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+    /// Optional reference representation for differential tests.
+    pub fn reference(&self, decl: Decl) -> k::Decl {
+        let export = |x| self.db.export(x).expect("checked root");
+        match decl {
+            Decl::Def(t, b) | Decl::Theorem(t, b) => k::Decl::Def {
+                univ_params: 0,
+                ty: export(t),
+                body: export(b),
+                reducible: matches!(decl, Decl::Def(..)),
+            },
+            Decl::Axiom(t) => k::Decl::Axiom {
+                univ_params: 0,
+                ty: export(t),
+            },
+        }
+    }
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
         let mut arena = Arena::default();
         let mut ctx = vec![];
@@ -33,6 +81,11 @@ impl Module {
             ctx.clear();
             memo.clear();
             let item = &ast[root].kind.item;
+            if matches!(item, Item::Inductive(..) | Item::Struct(..)) {
+                ensure(!ast[root].kind.instance, "instance block")?;
+                accept(Checked::Block(self.block(ast, item, &mut arena, &mut ctx)?));
+                continue;
+            }
             let (h, t, b) = match item {
                 Item::Fn(h, t, b) | Item::Theorem(h, t, b) => (h, *t, Some(*b)),
                 Item::Axiom(h, t) => (h, *t, None),
@@ -40,19 +93,31 @@ impl Module {
             };
             let name = ast[h.name.kind];
             ensure(!self.names.contains_key(name), "duplicate global")?;
-            ensure(
-                !ast[root].kind.instance && h.universes.is_empty(),
-                "unsupported header",
-            )?;
+            ensure(h.universes.is_empty(), "unsupported header")?;
             let mut el = Elab {
                 ast,
                 module: self,
                 a: &mut arena,
                 ctx: &mut ctx,
+                lets: vec![],
+                pending: vec![],
+                locals: vec![],
             };
             el.params(&h.params, 0)?;
             let (mut ty, _) = el.ty(t, 0)?;
+            let instance = ast[root].kind.instance;
             let mut body = b.map(|i| el.check(i, ty, 0)).transpose()?;
+            el.resolve()?;
+            let key = if instance {
+                ensure(
+                    h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
+                    "explicit instance argument",
+                )?;
+                let t = el.a.zonk(ty)?;
+                Some(el.a.key(t)?)
+            } else {
+                None
+            };
             for &(_, dom) in ctx.iter().rev() {
                 ty = arena.put(Pi(dom, ty))?;
                 if let Some(x) = body {
@@ -61,27 +126,28 @@ impl Module {
             }
             arena.finish()?;
             let ty = arena.zonk(ty)?;
-            let ty = arena.export(ty, &mut memo, 0)?;
+            let ty = arena.export(&mut self.db, ty, &mut memo, 0)?;
             let decl = if let Some(body) = body {
                 let body = arena.zonk(body)?;
-                Decl::Def {
-                    univ_params: 0,
-                    ty,
-                    body: arena.export(body, &mut memo, 0)?,
-                    reducible: matches!(item, Item::Fn(..)),
+                let body = arena.export(&mut self.db, body, &mut memo, 0)?;
+                if matches!(item, Item::Fn(..)) {
+                    Decl::Def(ty, body)
+                } else {
+                    Decl::Theorem(ty, body)
                 }
             } else {
-                Decl::Axiom { univ_params: 0, ty }
+                Decl::Axiom(ty)
             };
-            let id = self.env.len().try_into().map_err(|_| "global overflow")?;
-            self.env
-                .add(&decl, 10_000_000)
+            let id = self
+                .db
+                .add(0, decl, GAS)
                 .map_err(|_| "K1 rejected declaration")?;
-            self.names.insert(
-                name.to_owned(),
-                (id, h.params.iter().map(|p| p.kind.mode).collect()),
-            );
-            accept(decl);
+            let modes: Vec<_> = h.params.iter().map(|p| p.kind.mode).collect();
+            if let Some(key) = key {
+                self.instances.insert(key, id, modes.clone())
+            }
+            self.names.insert(name.to_owned(), (id, modes));
+            accept(Checked::Term(decl));
         }
         Ok(())
     }
@@ -91,6 +157,9 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     a: &'b mut Arena,
+    lets: Vec<(SymId, usize, E, E)>,
+    pending: Vec<instance::Goal>,
+    locals: Vec<usize>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl Elab<'_, '_> {
@@ -101,11 +170,14 @@ impl Elab<'_, '_> {
         for p in ps {
             let name = Some(p.kind.name.kind);
             ensure(
-                matches!(p.kind.mode, Mode::Explicit | Mode::Implicit)
+                matches!(p.kind.mode, Mode::Explicit | Mode::Implicit | Mode::Inst)
                     && !self.ctx[start..].iter().any(|x| x.0 == name),
                 "bad parameter",
             )?;
             let (a, l) = self.ty(p.kind.ty, d + 1)?;
+            if p.kind.mode == Mode::Inst {
+                self.locals.push(self.ctx.len())
+            }
             self.ctx.push((name, a));
             level = level.max(l);
         }
@@ -123,7 +195,7 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
             X::Group(x) => return self.check(*x, t, d + 1),
-            X::Block(ss, Some(x)) if ss.is_empty() => return self.check(*x, t, d + 1),
+            X::Block(ss, Some(x)) => return Ok(self.local_block(ss, *x, Some(t), d + 1)?.0),
             X::Call(h, args) if args.is_empty() && self.name(*h) == Some("Refl") => {
                 let goal = self.a.zonk(t)?;
                 let Id(a, x, _) = self.a.get(goal) else {
@@ -136,13 +208,67 @@ impl Elab<'_, '_> {
             _ => (),
         }
         let (x, u) = self.infer(i, d + 1)?;
-        self.a.unify(u, t)?;
+        // An explicit reflexivity proof can have convertible endpoints
+        // (e.g. a projection of a constructed record). Check its carrier
+        // here and leave endpoint reduction to the kernel.
+        let comparison = self.a.unify(u, t);
+        if let Refl(carrier, _) = self.a.get(x)
+            && let Id(expected, _, _) = self.a.get(t)
+            && let Err("type mismatch") = comparison
+        {
+            self.a.unify(carrier, expected)?;
+        } else {
+            comparison?;
+        }
         Ok(x)
     }
 
+    fn local_block(
+        &mut self,
+        ss: &[s::StmtId],
+        tail: Index,
+        goal: Option<E>,
+        d: usize,
+    ) -> Result<(E, E)> {
+        let start = self.lets.len();
+        for &stmt in ss {
+            let s::Stmt::Bind {
+                binding: s::Binding::Let,
+                ref name,
+                ty,
+                value,
+            } = self.ast[stmt].kind
+            else {
+                return Err("expected let");
+            };
+            let (v, t) = if let Some(ty) = ty {
+                let t = self.ty(ty, d)?.0;
+                (self.check(value, t, d)?, t)
+            } else {
+                self.infer(value, d)?
+            };
+            self.lets.push((name.kind, self.ctx.len(), v, t));
+        }
+        let (mut x, t) = if let Some(t) = goal {
+            (self.check(tail, t, d)?, t)
+        } else {
+            self.infer(tail, d)?
+        };
+        // References share the value directly. Keep every binding checkable,
+        // including unused annotations and proofs whose conversion is deferred.
+        for (_, _, v, ty) in self.lets.drain(start..).rev() {
+            let body = self.a.shift(x, 1)?;
+            let f = self.a.put(Lam(ty, body))?;
+            x = self.a.put(App(f, v))?;
+        }
+        Ok((x, t))
+    }
     fn nat_case(&mut self, x: Index, arms: &[s::Node<s::Arm>], t: E, d: usize) -> Result<E> {
-        let nat = self.a.put(Nat)?;
-        let x = self.check(x, nat, d)?;
+        let (x, ty) = self.infer(x, d)?;
+        let nat = self.a.zonk(ty)?;
+        if self.a.get(nat) != Nat {
+            return self.cases(x, nat, arms, t, d);
+        }
         let [z, s] = arms else {
             return Err("expected two arms");
         };
@@ -185,7 +311,8 @@ impl Elab<'_, '_> {
         let d = d + 1;
         let (x, t) = match &self.ast[i].kind {
             X::Group(x) => return self.infer(*x, d),
-            X::Block(ss, Some(x)) if ss.is_empty() => return self.infer(*x, d),
+            X::Block(ss, Some(x)) => return self.local_block(ss, *x, None, d),
+            X::Project(x, f) => return self.project(*x, self.ast[f.kind], d),
             X::Sort(None) => (Sort(0), Sort(1)),
             X::Nat(n) => (Lit(self.ast[*n].parse().map_err(|_| "bad natural")?), Nat),
             X::Binary(Binary::Arrow, a, b) => {
@@ -206,6 +333,7 @@ impl Elab<'_, '_> {
                     x = self.a.put(Lam(a, x))?;
                     t = self.a.put(Pi(a, t))?;
                 }
+                self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);
                 return Ok((x, t));
             }
@@ -232,23 +360,32 @@ impl Elab<'_, '_> {
         let (mut x, mut t, modes) = if let X::Path(p) = &self.ast[h].kind {
             let name = self.name(h).ok_or("expected simple path")?;
             let sym = p[0].kind;
-            if let Some((i, &(_, a))) = self
+            let local = self
                 .ctx
                 .iter()
                 .rev()
                 .enumerate()
-                .find(|(_, p)| p.0 == Some(sym))
+                .find(|(_, p)| p.0 == Some(sym));
+            if let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == sym)
+                && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
             {
+                let lift = (self.ctx.len() - depth) as u32;
+                (self.a.shift(v, lift)?, self.a.shift(ty, lift)?, &[][..])
+            } else if let Some((i, &(_, a))) = local {
                 (
                     self.a.put(Var(i as u32))?,
                     self.a.shift(a, i as u32 + 1)?,
                     &[][..],
                 )
             } else if let Some((id, modes)) = self.module.names.get(name) {
-                let ty = &self.module.env.decl(*id).map_err(|_| "invalid global")?.ty;
+                let ty = self
+                    .module
+                    .db
+                    .decl_type(*id)
+                    .map_err(|_| "invalid global")?;
                 (
                     self.a.put(Global(*id))?,
-                    self.a.import(ty, 0)?,
+                    self.a.import(&self.module.db, ty, 0)?,
                     modes.as_slice(),
                 )
             } else {
@@ -284,6 +421,7 @@ impl Elab<'_, '_> {
                         for &(_, a) in self.ctx[n..].iter().rev() {
                             t = self.a.put(Pi(a, t))?;
                         }
+                        self.locals.retain(|&i| i < n);
                         self.ctx.truncate(n);
                         return Ok((t, self.a.put(Sort(l.max(r)))?));
                     }
@@ -308,7 +446,9 @@ impl Elab<'_, '_> {
             let Pi(a, b) = self.a.get(head) else {
                 return Err("expected function");
             };
-            let arg = if mode == Mode::Implicit {
+            let arg = if mode == Mode::Inst {
+                self.defer(a)?
+            } else if mode == Mode::Implicit {
                 self.a.fresh(self.ctx, a)?
             } else {
                 self.check(args.next().unwrap().kind.value, a, d)?

@@ -15,6 +15,7 @@ pub(super) struct MetaId(u32);
 pub(super) enum Node {
     Var(u32),
     Global(u32),
+    Rec(u32),
     Meta(MetaId),
     Sort(u64),
     Nat,
@@ -59,6 +60,9 @@ impl Arena {
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0));
         self.fuel = 1_000_000;
+    }
+    pub fn solved_since(&self, mark: &Mark) -> bool {
+        self.slots[mark.1..].iter().all(|s| s.solution.is_some())
     }
     pub fn finish(&self) -> Result<()> {
         ensure(self.slots.len() == self.trail.len(), "unsolved implicit")
@@ -108,11 +112,15 @@ impl Arena {
         {
             return Ok(*y);
         }
+        if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
+            return self.spine(x, d);
+        }
         let original = self.get(x);
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
             Var(i) if i >= cut => match op {
                 Op::Shift(n) => Var(i.checked_add(n).ok_or("index overflow")?),
+                Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
                 Op::Invert(_, xs) => Var(cut
@@ -123,9 +131,6 @@ impl Arena {
             },
             Meta(m) => match op {
                 Op::Invert(id, _) if id == m => return Err("occurs check"),
-                Op::Zonk if let Some(y) = self.slots[m.0 as usize].solution => {
-                    return self.walk(y, 0, d + 1, op);
-                }
                 _ => Meta(m),
             },
             Pi(a, b) => Pi(go(a, cut)?, go(b, cut + 1)?),
@@ -137,28 +142,60 @@ impl Arena {
             Elim(a, b, c, e) => Elim(go(a, cut)?, go(b, cut)?, go(c, cut)?, go(e, cut)?),
             n => n,
         };
-        let zonk = matches!(op, Op::Zonk);
-        let y = if zonk
-            && let App(f, a) = node
-            // Preserve source redexes. Contract lambdas exposed by solving.
-            && let App(head, _) = original
-            && !matches!(self.get(head), Lam(..))
-            && let Lam(_, body) = self.get(f)
-        {
-            let r = self.walk(body, 0, d + 1, Op::Sub(a))?;
-            self.walk(r, 0, d + 1, op)?
-        } else if self.get(x) == node {
-            x
-        } else {
-            self.put(node)?
+        let y = if original == node { x } else { self.put(node)? };
+        if matches!(op, Op::Zonk) {
+            self.remember(x, y)
+        }
+        Ok(y)
+    }
+    fn remember(&mut self, x: ExprId, y: ExprId) {
+        self.normal.resize(self.nodes.len(), None);
+        self.normal[x.index()] = Some(y);
+        self.normal[y.index()] = Some(y);
+    }
+    // Follow both kinds of function edge on one explicit stack. Cache a
+    // bare solution before consuming any of its caller's arguments.
+    fn spine(&mut self, mut x: ExprId, d: usize) -> Result<ExprId> {
+        let mut stack = vec![];
+        let mut y = loop {
+            self.tick(d)?;
+            if let Some(Some(y)) = self.normal.get(x.index()) {
+                break *y;
+            }
+            let next = match self.get(x) {
+                App(f, _) => f,
+                Meta(m) => match self.slots[m.0 as usize].solution {
+                    Some(v) => v,
+                    None => break x,
+                },
+                _ => break self.walk(x, 0, d, Op::Zonk)?,
+            };
+            stack.push(x);
+            x = next;
         };
-        if zonk {
-            self.normal.resize(self.nodes.len(), None);
-            self.normal[x.0 as usize] = Some(y);
+        self.remember(x, y);
+        while let Some(id) = stack.pop() {
+            if let App(f, arg) = self.get(id) {
+                let a = self.walk(arg, 0, d + 1, Op::Zonk)?;
+                y = if let Lam(_, body) = self.get(y)
+                    && !matches!(self.get(f), Lam(..))
+                {
+                    let r = self.walk(body, 0, d + 1, Op::Sub(a))?;
+                    self.walk(r, 0, d + 1, Op::Zonk)?
+                } else if f == y && a == arg {
+                    id
+                } else {
+                    self.put(App(y, a))?
+                };
+            }
+            self.remember(id, y);
         }
         Ok(y)
     }
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
+        if n == 0 {
+            return Ok(x);
+        }
         self.walk(x, 0, 0, Op::Shift(n))
     }
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
@@ -317,5 +354,104 @@ mod tests {
         let repeated = a.sub(applied, v)?;
         assert!(a.unify(repeated, v).is_err());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod scaling {
+    use super::*;
+
+    fn prefixes(n: usize, kind: u8) -> Result<(usize, usize)> {
+        let mut a = Arena::default();
+        a.reset();
+        let nat = a.put(Nat)?;
+        let f = a.put(Global(0))?;
+        let arg = a.put(Lit(8))?;
+        let m = a.fresh(&[], nat)?;
+        let other = a.fresh(&[], nat)?;
+        let v = a.put(Var(0))?;
+        let identity = a.put(Lam(nat, v))?;
+        let mut p = match kind {
+            0 | 3 => f,
+            1 => {
+                a.unify(m, f)?;
+                m
+            }
+            2 => {
+                // m := other 7, other := λx y. f
+                let seven = a.put(Lit(7))?;
+                let partial = a.put(App(other, seven))?;
+                a.unify(m, partial)?;
+                let inner = a.put(Lam(nat, f))?;
+                let outer = a.put(Lam(nat, inner))?;
+                a.unify(other, outer)?;
+                m
+            }
+            _ => unreachable!(),
+        };
+        if kind == 3 {
+            a.unify(m, identity)?
+        }
+        let mut inputs = Vec::new();
+        for _ in 0..n {
+            p = a.put(App(p, arg))?;
+            inputs.push(if kind == 3 { a.put(App(m, p))? } else { p });
+        }
+        let before = a.fuel;
+        let mut previous = None;
+        for (i, &x) in inputs.iter().enumerate().rev() {
+            let z = a.zonk(x)?;
+            if let Some(parent) = previous {
+                assert_eq!(a.get(parent), App(z, arg))
+            }
+            if i == 0 {
+                if kind == 2 {
+                    assert_eq!(z, f)
+                } else {
+                    assert_eq!(a.get(z), App(f, arg))
+                }
+            }
+            previous = Some(z);
+        }
+        Ok((before - a.fuel, a.nodes.len() + a.normal.len()))
+    }
+    #[test]
+    fn descending_shared_spines_are_linear() -> Result<()> {
+        for kind in 0..4 {
+            let (work, space) = prefixes(10000, kind)?;
+            let (twice, larger) = prefixes(20000, kind)?;
+            assert!(
+                work < 100_000 && twice * 10 <= work * 22,
+                "kind {kind}: {work}/{twice}"
+            );
+            assert!(larger * 10 <= space * 22);
+        }
+        Ok(())
+    }
+    #[test]
+    fn bare_aliases_do_not_capture_arguments() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let n = a.put(Nat)?;
+        let ty = a.put(Pi(n, n))?;
+        let chain = (0..=200)
+            .map(|_| a.fresh(&[], ty))
+            .collect::<Result<Vec<_>>>()?;
+        for pair in chain.windows(2) {
+            a.unify(pair[0], pair[1])?
+        }
+        let v = a.put(Var(0))?;
+        let lam = a.put(Lam(n, v))?;
+        a.unify(chain[200], lam)?;
+        a.fuel = 1000;
+        for i in [7, 8] {
+            let arg = a.put(Lit(i))?;
+            let app = a.put(App(chain[0], arg))?;
+            assert_eq!(a.zonk(app)?, arg);
+            for &m in &chain {
+                assert_eq!(a.zonk(m)?, lam)
+            }
+        }
+        a.finish()
     }
 }

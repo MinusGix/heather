@@ -1,68 +1,94 @@
-# Declaration-local elaboration spike
+# Declaration-local elaboration, stage 1
 
-This sibling crate uses the syntax-v2 AST and the same K1 checker and
-declaration sink as elab-v2. Only the boundary imports and exports K1
-expressions. The open representation is a vector of nodes with u32 edges.
-Each metavariable is a direct slot closed over the local telescope. Its
-arguments are applications, so substitution also acts on those arguments.
-Assignment inverts a distinct-variable spine and abstracts the result.
-Zonking memoizes by expression index. Assignment and rollback discard the
-memo before further reads. Failed comparisons undo tentative assignments.
-No syntax node owns its children.
+The open builder owns a flat vector of nodes and direct metavariable slots.
+Each declaration (including a whole inductive block) resets that scratch.
+After solving, only reachable roots are copied to an interning
+`k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. Its
+`add` and `add_ind` transactions discard checker scratch and promote
+generated signatures. Failed declarations publish no names, instances,
+signatures or callbacks. Caller-supplied nodes precede the kernel checkpoint
+and can remain allocated after rejection.
 
-Only K1-checked declarations enter the module or callback. The spike
-delegates checking inferred implicit domains and Refl endpoint conversion
-to K1 at publication. It handles monomorphic declarations, positional
-calls, typed lambdas and a two-arm Nat match with constant motive.
-It has bounded recursive traversals, structural unification and no
-deferred constraints, universe inference, general conversion, typeclass
-search, tactics or general match compiler. The binary equality shorthand
-assumes a small carrier. Invalid terms can fail late and valid programs
-outside the fragment can fail early.
+`Module::extend_with` passes `Checked::Term` or `Checked::Block` to the
+sink. Keep IDs with their owning module. `Module::len` counts kernel slots,
+including generated recursors. The optional `Module::reference` converts
+ordinary declarations for differential tests. Checking and storage never
+construct a reference environment or Arc expressions.
 
-## Single-file experiment
+## Supported fragment
 
-Base `4a80210c7`, Linux AMD EPYC 9V74, Cargo 1.100.1, release profile.
-The generator copies `k1-bench/src/mathlib.rs::single` including both
-ancestor references, Nat elimination and implicit identity calls.
-The separate verify run compared every K1 declaration structurally,
-including bodies and reducibility, with zero differences at both sizes.
+- Monomorphic positional calls, typed lambdas, implicit pattern assignment,
+  Nat elimination and equality. Local lets share their values under
+  binders. A lambda application keeps even unused annotations and proofs
+  subject to kernel checking.
+- One small unindexed inductive per block, uniform parameters, direct
+  recursive fields, exhaustive flat constructor matches with field
+  binders or wildcards, and structs with dependent projections. Projections
+  lower to recursors with earlier observations substituted into the motive.
+- Instance arguments are resolved after ordinary constraints, with saved
+  locals first. A flat trie indexes the class and up to seven argument
+  heads. A heap merges matching leaves newest first. Failed candidates
+  roll back assignments and allocations. Repeated classes must decrease.
+- Zonking follows function and solution edges iteratively, memoizing each
+  bare alias before applying arguments. Assignment and rollback invalidate
+  the ID memo. Tests query all prefixes in descending order at 10k and 20k
+  and bound growth of fuel and node/memo counts by 2.2×. A separate
+  200-hop test checks saturation with two different arguments.
 
-Each row reports independent medians from five fresh processes with a
-warm build and alternating order. The clock covers `math.elab` including
-module construction, checking and collecting declarations. It excludes
-source generation, parsing, RSS sampling and destruction. Peak and live
-RSS are Linux VmHWM and VmRSS in KiB immediately after elaboration with
-source, AST, module and declarations live. These are process totals.
+Stage 2 needs universe inference, general conversion and deferred
+constraints, indexed/mutual families, nested patterns, recursive function
+lowering, tactics and corpus parity. Recursor motives here live in Sort 0.
+The iterative spine guarantee covers zonking. Other traversals, including
+signature import and root copying, still have depth and fuel limits.
+Instance search has no module graph or shared subgoal cache.
 
-| Decls | Engine | ms | decls/s | Peak KiB | Live KiB |
+## Release measurements
+
+Linux AMD EPYC 9V74, Cargo 1.100.1. Independent medians of five fresh
+processes per size and engine, interleaved on the same host. Prior uses
+the unchanged sources and example from `d54ceff46` built separately
+against the same dependencies. Both arena runs matched all reference
+declarations structurally at both sizes in separate verify processes.
+
+| Decls | Engine | Wall ms | Decls/s | Peak KiB | Retained KiB |
 |---:|---|---:|---:|---:|---:|
-| 10,000 | elab-v2 | 180.950 | 55,264 | 44,640 | 44,640 |
-| 10,000 | arena | 75.650 | 132,188 | 44,292 | 44,292 |
-| 100,000 | elab-v2 | 1,813.183 | 55,152 | 428,444 | 428,444 |
-| 100,000 | arena | 773.543 | 129,275 | 428,152 | 428,152 |
+| 10,000 | elab-v2 | 177.275 | 56,410 | 44,704 | 44,704 |
+| 10,000 | prior arena + k1::Env | 71.993 | 138,902 | 44,280 | 44,280 |
+| 10,000 | direct arena | 90.931 | 109,974 | 33,716 | 33,716 |
+| 100,000 | elab-v2 | 1,957.946 | 51,074 | 428,524 | 428,524 |
+| 100,000 | prior arena + k1::Env | 817.754 | 122,286 | 428,164 | 428,164 |
+| 100,000 | direct arena | 1,053.730 | 94,901 | 302,344 | 302,344 |
 
-Reproduce from the repository root with
+Wall time includes module construction, elaboration, checking and collecting
+declarations. Generation, parsing, RSS sampling and destruction are excluded.
+Peak and retained are Linux VmHWM and VmRSS immediately after elaboration,
+with source, AST, module and declarations live. At 100k the direct backend
+saved 29.4% of process RSS against the prior arena at 28.9% more wall time.
+Frontend coverage and checking work differ between engines.
+
+The shared-head benchmark registers 10k instances of Leaf(0,i), then times
+10k query declarations. The diamond goes through Top(i) to Left(i) and
+Right(i), each requiring Leaf(0,i). Setup and parsing are excluded.
+Five-run medians were 34.543 ms (289,495 queries/s) and 145.442 ms
+(68,756 queries/s), respectively.
+
+Run from this crate. The lockfile override keeps the workspace lockfile
+unchanged while the new dependency is confined to this crate.
 
 ```sh
+mkdir -p target
+cp ../../Cargo.lock target/Cargo.lock
+export CARGO_RESOLVER_LOCKFILE_PATH="$PWD/target/Cargo.lock"
+export CARGO_TARGET_DIR="$PWD/target"
+cargo test -p heather-elab-v2-arena
+cargo clippy -p heather-elab-v2-arena --all-targets -- -D warnings
 cargo build --release -p heather-elab-v2-arena --example single
 for n in 10000 100000; do
-  target/release/examples/single verify "$n"
-  for mode in old new new old old new new old old new; do
+  for mode in verify old new; do
     target/release/examples/single "$mode" "$n"
   done
 done
+for mode in shared diamond; do
+  target/release/examples/single "$mode" 10000
+done
 ```
-
-Physical Rust lines including comments and blank lines total 854.
-The frontend has 321, the K1 bridge 58 and the arena plus solver 249
-before the test module. Unit and integration tests add 145 and the
-benchmark adds 81. At this base elab-v2/src has 3,544 lines, including
-1,613 in solve.rs (990 before tests).
-
-The 2.39× and 2.34× speedups justify a staged port. RSS is essentially
-flat. This experiment changes both representation and how much work the
-frontend performs, especially for matches, implicit checking and conversion.
-It cannot attribute the gain to storage alone. Before a full migration,
-compare equivalent solver features on the corpus, include invalid inputs,
-and test long shared application spines beyond this spike's depth limit.
