@@ -8,7 +8,13 @@ use k1::{LevelExpr, wire::Limits};
 /// Check a complete K1 wire file, returning (published entries, axioms).
 /// The fuel budget spans the file. Operation costs are checker-specific.
 pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
-    let mut db = Arena::new(true);
+    // Wire references already share nodes. Avoid indexing every scratch node.
+    replay_with_interning(bytes, limits, false)
+}
+
+/// Select expression interning explicitly for a complete wire replay.
+pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
+    let mut db = Arena::new(intern);
     let mut r = Reader::new(bytes, limits, &mut db, None)?;
     let mut fuel = Fuel::new(limits.fuel);
     let mut axioms = 0;

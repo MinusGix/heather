@@ -88,3 +88,32 @@ pub fn run(mode: &str, case: &str) {
         });
     }
 }
+
+pub fn replay(case: &str) {
+    let n = case.split_once('-').unwrap().1.parse().unwrap();
+    let bytes = wire::encode(&inputs(case, n)).unwrap();
+    let limits = wire::Limits {
+        fuel: GAS,
+        ..Default::default()
+    };
+    let run = |intern| k1_arena::replay_with_interning(black_box(&bytes), limits, intern).unwrap();
+    let expected = run(false);
+    assert_eq!(run(true), expected);
+    let mut samples = [Vec::with_capacity(11), Vec::with_capacity(11)];
+    for i in 0..11 {
+        for intern in [i % 2 == 0, i % 2 != 0] {
+            let start = Instant::now();
+            let result = run(intern);
+            samples[intern as usize].push(start.elapsed());
+            assert_eq!(result, expected);
+        }
+    }
+    let [flat, interned] = samples.map(|mut times| {
+        times.sort_unstable();
+        times[5]
+    });
+    println!(
+        "wire replay {case} ({} bytes, median of 11) flat {flat:?}, interned {interned:?}",
+        bytes.len()
+    );
+}

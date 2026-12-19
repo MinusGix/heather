@@ -64,18 +64,18 @@ fn all_formers() {
             let (15, check::Decl::Axiom(decoded)) = db.decode_local(&bytes, &slots).unwrap() else {
                 panic!("wrong declaration")
             };
-            assert_eq!(db.export(decoded), e);
+            assert_eq!(db.export(decoded).unwrap(), e);
             let x = db.import(&e).unwrap();
-            assert_eq!(db.view(x).loose_bvars as u64, e.loose_bvars());
-            let bytes = db.encode(x);
+            assert_eq!(db.view(x).unwrap().loose_bvars as u64, e.loose_bvars());
+            let bytes = db.encode(x).unwrap();
             let (copy, y) = Arena::decode(&bytes).unwrap();
-            assert_eq!(copy.encode(y), bytes);
-            assert_eq!(copy.export(y), e);
+            assert_eq!(copy.encode(y).unwrap(), bytes);
+            assert_eq!(copy.export(y).unwrap(), e);
             let mut f = Fuel::new(10000);
             let s = db.shift(x, 3, 0).unwrap();
-            assert_eq!(db.export(s), f.shift(&e, 3, 0).unwrap());
+            assert_eq!(db.export(s).unwrap(), f.shift(&e, 3, 0).unwrap());
             let t = db.subst(x, v).unwrap();
-            assert_eq!(db.export(t), f.sub(&e, &arg).unwrap());
+            assert_eq!(db.export(t).unwrap(), f.sub(&e, &arg).unwrap());
         }
     }
 }
@@ -92,8 +92,8 @@ fn deep() {
     assert!(db.equal(x, z));
     let zero = db.make(Tag::Zero, &[]).unwrap();
     let closed = db.subst(x, zero).unwrap();
-    assert_eq!(db.view(closed).loose_bvars, 0);
-    let copy = db.import(&db.export(closed)).unwrap();
+    assert_eq!(db.view(closed).unwrap().loose_bvars, 0);
+    let copy = db.import(&db.export(closed).unwrap()).unwrap();
     assert!(db.equal(copy, closed));
     assert!(db.var(u32::MAX).is_err());
     assert!(db.shift(x, u32::MAX, 0).is_err());
@@ -123,7 +123,7 @@ fn malformed() {
     let x = db
         .import(&Succ(Const(1, vec![LevelExpr::param(0)]).expr()).expr())
         .unwrap();
-    let bytes = db.encode(x);
+    let bytes = db.encode(x).unwrap();
     for i in 0..bytes.len() {
         assert!(Arena::decode(&bytes[..i]).is_none());
     }
@@ -199,4 +199,40 @@ fn replay_limits_and_framing() {
         replay(&two, Limits { fuel, ..limits }),
         Err(Error::Fuel)
     ));
+}
+
+#[test]
+fn foreign_roots_are_rejected_before_fast_paths() {
+    let mut other = Arena::default();
+    other.literal(0).unwrap();
+    let bad = other.literal(1).unwrap();
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let local = db.literal(1).unwrap();
+        assert_eq!(db.view(bad), None);
+        assert_eq!(db.structural_hash(bad), None);
+        assert!(!db.equal(bad, bad));
+        assert!(!db.equal(local, bad));
+        assert!(!db.equal(bad, local));
+        assert_eq!(db.export(bad), Err(k1::Error::InvalidBlock));
+        assert_eq!(db.encode(bad), Err(k1::Error::InvalidBlock));
+    }
+}
+
+#[test]
+fn snapshot_word_budget() {
+    let mut db = Arena::default();
+    let root = db
+        .import(&Const(0, vec![LevelExpr::param(0); 128]).expr())
+        .unwrap();
+    let bytes = db.encode(root).unwrap();
+    let words = (bytes.len() / 4) as u64;
+    assert!(matches!(
+        Arena::decode_metered(&bytes, &mut Fuel::new(words - 1)),
+        Err(k1::Error::Fuel)
+    ));
+    let mut fuel = Fuel::new(words);
+    let (copy, id) = Arena::decode_metered(&bytes, &mut fuel).unwrap();
+    assert_eq!(fuel.tick(), Err(k1::Error::Fuel));
+    assert_eq!(copy.encode(id).unwrap(), bytes);
 }

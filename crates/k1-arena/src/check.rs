@@ -99,7 +99,7 @@ impl Checker<'_> {
         self.whnf(t)
     }
     fn expect(&self, e: E, tag: Tag) -> Result<[E; 4]> {
-        let n = self.db.view(e);
+        let n = self.db.node(e);
         if n.tag != tag {
             return Err(Error::Mismatch);
         }
@@ -140,14 +140,14 @@ impl Checker<'_> {
         self.f.enter()?;
         let ty = self.infer_inner(e)?;
         self.f.leave();
-        let n = self.db.view(e);
+        let n = self.db.node(e);
         if n.loose_bvars == 0 && n.tag.arity() > 0 {
             self.inferred.insert(e, ty);
         }
         Ok(ty)
     }
     fn infer_inner(&mut self, e: E) -> Result<E> {
-        let n = self.db.view(e);
+        let n = self.db.node(e);
         let [a, b, c, d] = n.operands.map(E);
         Ok(match n.tag {
             Var => {
@@ -309,7 +309,7 @@ impl Checker<'_> {
             true
         } else {
             let t = self.whnf(ty)?;
-            let n = self.db.view(t);
+            let n = self.db.node(t);
             let [dom, cod, ..] = n.operands.map(E);
             match n.tag {
                 Unit | Empty | SEq | SEmpty | Squash => true,
@@ -358,7 +358,7 @@ impl Checker<'_> {
         }
         let l = self.whnf(x)?;
         let r = self.whnf(y)?;
-        let (p, q) = (self.db.view(l), self.db.view(r));
+        let (p, q) = (self.db.node(l), self.db.node(r));
         let [a, b, c, d] = p.operands.map(E);
         let [u, v, w, z] = q.operands.map(E);
         let ok = match (p.tag, q.tag) {
@@ -371,6 +371,7 @@ impl Checker<'_> {
                 while let (Ok([h, i, ..]), Ok([j, k, ..])) =
                     (self.expect(f, App), self.expect(g, App))
                 {
+                    self.f.tick()?;
                     args.push((i, k));
                     (f, g) = (h, j);
                 }
@@ -417,8 +418,8 @@ impl Checker<'_> {
             _ => p.tag.arity() == 0 && p == q,
         };
         if ok
-            && self.db.view(x).loose_bvars == 0
-            && self.db.view(y).loose_bvars == 0
+            && self.db.node(x).loose_bvars == 0
+            && self.db.node(y).loose_bvars == 0
             && p.tag.arity() > 0
         {
             self.converted.insert((x, y));

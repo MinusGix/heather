@@ -60,7 +60,7 @@ impl Checker<'_> {
         }
         self.f.enter()?;
         self.f.tick()?;
-        let mut n = self.db.view(e);
+        let mut n = self.db.node(e);
         let mut ls = vec![];
         match n.tag {
             Const => {
@@ -95,7 +95,7 @@ impl Checker<'_> {
         self.f.enter()?;
         // Already-normal leaves need no application stack. Keep the same
         // depth check and head step as the general reduction loop.
-        if self.db.view(e).tag.arity() == 0 && self.db.view(e).tag != Const {
+        if self.db.node(e).tag.arity() == 0 && self.db.node(e).tag != Const {
             self.f.tick()?;
             self.f.leave();
             return Ok(e);
@@ -103,7 +103,7 @@ impl Checker<'_> {
         let mut stack = vec![];
         loop {
             self.f.tick()?;
-            let n = self.db.view(e);
+            let n = self.db.node(e);
             let [a, b, c, d] = n.operands.map(E);
             e = match n.tag {
                 App => {
@@ -114,7 +114,14 @@ impl Checker<'_> {
                 Const => {
                     if let Some(body) = self.constant(n, true)? {
                         body
+                    } else if !matches!(
+                        self.db.kinds.get(&n.operands[0]),
+                        Some(nominal::Kind::Rec { .. } | nominal::Kind::Proj { .. })
+                    ) {
+                        break;
                     } else {
+                        // Prepay the reversals and drain, including retained arguments.
+                        self.f.charge(stack.len())?;
                         stack.reverse();
                         let Some((v, used)) = self.iota(n, &stack)? else {
                             stack.reverse();
@@ -134,7 +141,7 @@ impl Checker<'_> {
                 }
                 J => {
                     let p = self.whnf(c)?;
-                    if self.db.view(p).tag != Refl {
+                    if self.db.node(p).tag != Refl {
                         break;
                     }
                     b
@@ -152,7 +159,7 @@ impl Checker<'_> {
                 }
                 ElimNat => {
                     let t = self.whnf(d)?;
-                    let s = self.db.view(t);
+                    let s = self.db.node(t);
                     let [lo, hi, ..] = s.operands;
                     let pred = match s.tag {
                         Zero => {

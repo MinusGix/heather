@@ -79,13 +79,19 @@ pub(in crate::arena) enum Kind {
 }
 
 impl Arena {
-    fn validate_fields(&self, fields: &[FieldDecl]) -> Result<()> {
+    fn validate_external(&self, ids: &[E], fuel: &mut Fuel) -> Result<()> {
+        fuel.charge(ids.len())?;
+        self.validate_ids(ids)
+    }
+
+    fn validate_fields(&self, fields: &[FieldDecl], fuel: &mut Fuel) -> Result<()> {
+        fuel.charge(fields.len())?;
         for field in fields {
             match field {
                 FieldDecl::Plain(t) => self.validate_ids(&[*t])?,
                 FieldDecl::Rec { tele, indices, .. } => {
-                    self.validate_ids(tele)?;
-                    self.validate_ids(indices)?;
+                    self.validate_external(tele, fuel)?;
+                    self.validate_external(indices, fuel)?;
                 }
             }
         }
@@ -101,12 +107,14 @@ impl Arena {
         b: &IndBlock,
         fuel: &mut Fuel,
     ) -> Result<std::ops::Range<u32>> {
-        self.validate_ids(&b.params)?;
+        self.validate_external(&b.params, fuel)?;
+        fuel.charge(b.members.len())?;
         for member in &b.members {
-            self.validate_ids(&member.indices)?;
+            self.validate_external(&member.indices, fuel)?;
+            fuel.charge(member.ctors.len())?;
             for ctor in &member.ctors {
-                self.validate_fields(&ctor.fields)?;
-                self.validate_ids(&ctor.result_indices)?;
+                self.validate_fields(&ctor.fields, fuel)?;
+                self.validate_external(&ctor.result_indices, fuel)?;
             }
         }
         self.transaction_metered(b.univ_params, fuel, |c| {
@@ -125,9 +133,9 @@ impl Arena {
         b: &CoIndDecl,
         fuel: &mut Fuel,
     ) -> Result<std::ops::Range<u32>> {
-        self.validate_ids(&b.params)?;
-        self.validate_ids(&b.indices)?;
-        self.validate_fields(&b.fields)?;
+        self.validate_external(&b.params, fuel)?;
+        self.validate_external(&b.indices, fuel)?;
+        self.validate_fields(&b.fields, fuel)?;
         self.transaction_metered(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.coind(b)?;
@@ -225,7 +233,7 @@ impl Checker<'_> {
     }
     fn raw_inner(&mut self, e: &E, forbidden: &[usize], depth: usize) -> Result<()> {
         self.f.tick()?;
-        let node = self.db.view(*e);
+        let node = self.db.node(*e);
         let i = node.operands[0];
         match node.tag {
             Const if i as usize >= self.base => return Err(Error::InvalidBlock),
@@ -602,7 +610,7 @@ impl Checker<'_> {
             h = f;
         }
         values.reverse();
-        let head = self.db.view(h);
+        let head = self.db.node(h);
         if head.tag != Const {
             return Ok(None);
         }

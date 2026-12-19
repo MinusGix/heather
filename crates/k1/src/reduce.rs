@@ -19,9 +19,14 @@ impl Checker<'_> {
                 }
                 Lam(_, body) if !stack.is_empty() => self.f.sub(body, &stack.pop().unwrap())?,
                 Const(i, ls) => {
-                    if let Kind::Def(body) = &self.env.lookup(&self.pending, *i)?.kind {
+                    let kind = &self.env.lookup(&self.pending, *i)?.kind;
+                    if let Kind::Def(body) = kind {
                         self.f.levels(body, ls)?
+                    } else if !matches!(kind, Kind::Rec { .. } | Kind::Proj { .. }) {
+                        break;
                     } else {
+                        // Prepay the reversals and drain, including retained arguments.
+                        self.f.charge(stack.len())?;
                         stack.reverse();
                         let Some((v, used)) = self.iota(*i, ls, &stack)? else {
                             return Ok(cur.apps(stack));
@@ -195,4 +200,34 @@ impl Fuel {
         let value = self.shift(child, n, 0)?.apps((0..n).rev().map(var));
         Ok(nominal::bind(&domains, body.app(value), true))
     }
+}
+
+#[test]
+fn repeated_iota_pays_for_retained_arguments() {
+    let mut env = Env::default();
+    let block = Decl::IndBlock(IndBlock {
+        univ_params: 0,
+        params: vec![],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: L::zero(),
+            ctors: vec![CtorDecl {
+                fields: vec![],
+                result_indices: vec![],
+            }],
+        }],
+    });
+    env.add(&block, 100_000).unwrap();
+    // Exercise reduction directly so type inference cannot exhaust the budget first.
+    let head = (0..16).fold(Zero.expr(), |minor, _| {
+        Const(2, vec![L::zero()])
+            .expr()
+            .apps([Nat.expr(), minor, Const(1, vec![]).expr()])
+    });
+    let term = head.apps(vec![Zero.expr(); 64]);
+    assert_eq!(env.checker(0, 400).whnf(&term), Err(Error::Fuel));
+    assert_eq!(
+        env.checker(0, 10_000).whnf(&term),
+        Ok(Zero.expr().apps(vec![Zero.expr(); 64]))
+    );
 }

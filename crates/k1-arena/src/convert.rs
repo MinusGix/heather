@@ -69,11 +69,12 @@ macro_rules! conversions {
                 }
                 Ok(ids[&std::ptr::from_ref(&**root)])
             }
-            pub fn export(&self, root: ExprId) -> Expr {
+            pub fn export(&self, root: ExprId) -> Result<Expr> {
+                self.validate_ids(&[root])?;
                 let mut built = HashMap::<ExprId, Expr>::new();
                 let mut stack = vec![root];
                 while let Some(&x) = stack.last() {
-                    let n = self.view(x);
+                    let n = self.node(x);
                     if let Some(y) = n.children().find(|y| !built.contains_key(y)) {
                         stack.push(y); continue;
                     }
@@ -91,7 +92,7 @@ macro_rules! conversions {
                     built.insert(x, k.expr());
                     stack.pop();
                 }
-                built.remove(&root).unwrap()
+                Ok(built.remove(&root).unwrap())
             }
         }
     }

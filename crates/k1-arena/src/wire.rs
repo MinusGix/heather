@@ -12,7 +12,8 @@ fn row<const N: usize>(bytes: &mut &[u8]) -> [u32; N] {
 }
 
 impl Arena {
-    pub fn encode(&self, root: ExprId) -> Vec<u8> {
+    pub fn encode(&self, root: ExprId) -> Result<Vec<u8>> {
+        self.validate_ids(&[root])?;
         let mut out = b"K1A1".to_vec();
         out.reserve(
             20 + 16 * (self.offsets as usize + self.levels.len())
@@ -50,11 +51,22 @@ impl Arena {
             write(n.loose_bvars);
             n.operands.into_iter().for_each(&mut write);
         }
-        out
+        Ok(out)
     }
     /// Preserve IDs, including duplicates. Recompute hashes and verify
     /// loose bounds before returning a non-interning arena.
-    pub fn decode(mut bytes: &[u8]) -> Option<(Self, ExprId)> {
+    pub fn decode(bytes: &[u8]) -> Option<(Self, ExprId)> {
+        Self::decode_metered(bytes, &mut Fuel::new(u64::MAX)).ok()
+    }
+
+    /// Charge one unit per wire word before allocating any tables.
+    /// Offsets and arguments are contiguous, and level merging has at most 16 passes.
+    pub fn decode_metered(bytes: &[u8], fuel: &mut Fuel) -> Result<(Self, ExprId)> {
+        fuel.charge(bytes.len().div_ceil(4))?;
+        Self::decode_snapshot(bytes).ok_or(Error::Wire)
+    }
+
+    fn decode_snapshot(mut bytes: &[u8]) -> Option<(Self, ExprId)> {
         if bytes.len() < 24 || &bytes[..4] != b"K1A1" {
             return None;
         }
@@ -110,7 +122,7 @@ impl Arena {
                 return None;
             }
             let id = db.push(tag, data, ls).ok()?;
-            if db.view(id).loose_bvars != loose {
+            if db.node(id).loose_bvars != loose {
                 return None;
             }
         }

@@ -100,7 +100,7 @@ impl Env {
                 for id in ids.clone() {
                     let entry = self.0.decl(id).unwrap();
                     assert_eq!(db.prefix[id as usize].params, entry.univ_params);
-                    assert_eq!(db.export(db.decl_type(id).unwrap()), entry.ty);
+                    assert_eq!(db.export(db.decl_type(id).unwrap()).unwrap(), entry.ty);
                 }
             }
         }
@@ -113,7 +113,7 @@ impl Env {
             assert_eq!(
                 db.transaction(u, gas, |c| {
                     let ty = c.infer(x)?;
-                    Ok(c.db.export(ty))
+                    c.db.export(ty)
                 }),
                 expected
             );
@@ -127,7 +127,7 @@ impl Env {
             assert_eq!(
                 db.transaction(u, gas, |c| {
                     let y = c.whnf(x)?;
-                    Ok(c.db.export(y))
+                    c.db.export(y)
                 }),
                 expected
             );
@@ -139,9 +139,9 @@ impl Env {
         for db in &mut self.1 {
             let a = db.import(x).unwrap();
             let b = db.import(y).unwrap();
-            let snapshot = db.encode(a);
+            let snapshot = db.encode(a).unwrap();
             assert_eq!(db.def_eq(u, a, b, gas), expected);
-            assert_eq!(db.encode(a), snapshot);
+            assert_eq!(db.encode(a).unwrap(), snapshot);
         }
         expected
     }
@@ -701,12 +701,12 @@ fn exhaustion_leaves_no_partial_signatures() {
         let mut db = Arena::new(true);
         let root = db.literal(0).unwrap();
         assert_eq!(insert(&mut db, &d, 0), Err(Error::Fuel));
-        let snapshot = db.encode(root);
+        let snapshot = db.encode(root).unwrap();
         for gas in 1..=GAS {
             match insert(&mut db, &d, gas) {
                 Err(Error::Fuel) => {
                     assert!(db.prefix.is_empty() && db.kinds.is_empty());
-                    assert_eq!(db.encode(root), snapshot);
+                    assert_eq!(db.encode(root).unwrap(), snapshot);
                 }
                 Ok(ids) => {
                     assert_eq!(ids, 0..4);
@@ -731,12 +731,12 @@ fn elim_nat_releases_scratch_on_success_and_failure() {
         let t = db.import(&ty).unwrap();
         let proof = db.import(&Refl(nat(), zero()).expr()).unwrap();
         let decl = Flat::Def(t, proof);
-        let before = db.encode(t);
+        let before = db.encode(t).unwrap();
         assert_eq!(db.add(0, decl, 10_000), Err(Error::Fuel));
-        assert_eq!(db.encode(t), before);
+        assert_eq!(db.encode(t).unwrap(), before);
         for i in 1..=2 {
             assert_eq!(db.add(0, decl, GAS), Ok(i));
-            assert_eq!(db.encode(t), before);
+            assert_eq!(db.encode(t).unwrap(), before);
             assert!(db.nodes.capacity() <= 4096);
             assert!(db.hashes.capacity() <= 4096);
         }
@@ -749,13 +749,13 @@ fn declaration_cannot_capture_scratch_unit() {
     let ty = db
         .import(&lam(Unit(z()).expr(), ty()).app(Triv(z()).expr()))
         .unwrap();
-    let before = db.encode(ty);
+    let before = db.encode(ty).unwrap();
     // Checking the lambda allocates two sorts and a Pi. Inferring Triv
     // then allocates a Unit which would check against the reduced Sort.
     let guessed = crate::arena::ExprId(db.nodes.len() as u32 + 3);
     db.transaction(0, GAS, |c| {
         c.sort(ty)?;
-        assert_eq!(c.db.export(guessed), Unit(z()).expr());
+        assert_eq!(c.db.export(guessed).unwrap(), Unit(z()).expr());
         c.check(guessed, ty)
     })
     .unwrap();
@@ -768,7 +768,7 @@ fn declaration_cannot_capture_scratch_unit() {
     }
     assert_eq!(db.def_eq(0, ty, guessed, GAS), Err(Error::InvalidBlock));
     assert!(db.prefix.is_empty());
-    assert_eq!(db.encode(ty), before);
+    assert_eq!(db.encode(ty).unwrap(), before);
 }
 
 #[test]
@@ -801,8 +801,10 @@ fn nested_nominal_ids_checked_before_inference() {
             sort: z(),
             fields: vec![field],
         };
-        assert_eq!(db.add_ind(&b, 0), Err(Error::InvalidBlock));
-        assert_eq!(db.add_coind(&co, 0), Err(Error::InvalidBlock));
+        assert_eq!(db.add_ind(&b, 5), Err(Error::Fuel));
+        assert_eq!(db.add_coind(&co, 3), Err(Error::Fuel));
+        assert_eq!(db.add_ind(&b, GAS), Err(Error::InvalidBlock));
+        assert_eq!(db.add_coind(&co, GAS), Err(Error::InvalidBlock));
         assert!(db.prefix.is_empty());
     }
 }
@@ -822,7 +824,7 @@ fn undersaturated_targets_are_stuck_in_whnf() {
             let root = db.import(&term).unwrap();
             let result = db.transaction(0, GAS, |c| {
                 let out = c.whnf(root)?;
-                Ok(c.db.export(out))
+                c.db.export(out)
             });
             assert_eq!(result, Ok(term));
         }
@@ -843,12 +845,12 @@ fn large_canonical_level_is_metered_and_round_trips() {
     for intern in [false, true] {
         let mut db = Arena::new(intern);
         let x = db.import(&Unit(l.clone()).expr()).unwrap();
-        let bytes = db.encode(x);
+        let bytes = db.encode(x).unwrap();
         let (copy, id) = Arena::decode(&bytes).unwrap();
-        assert_eq!(copy.encode(id), bytes);
-        assert_eq!(copy.export(id), Unit(l.clone()).expr());
+        assert_eq!(copy.encode(id).unwrap(), bytes);
+        assert_eq!(copy.export(id).unwrap(), Unit(l.clone()).expr());
         assert_eq!(db.add(N, Flat::Axiom(x), N.into()), Err(Error::Fuel));
-        assert_eq!(db.encode(x), bytes);
+        assert_eq!(db.encode(x).unwrap(), bytes);
         assert_eq!(db.add(N, Flat::Axiom(x), 4 * u64::from(N)), Ok(0));
         // Exhaust precisely while saving a generated signature.
         let result = db.transaction(N, 1, |c| {
@@ -862,7 +864,7 @@ fn large_canonical_level_is_metered_and_round_trips() {
         });
         assert_eq!(result, Err(Error::Fuel));
         assert_eq!(db.prefix.len(), 1);
-        assert_eq!(db.encode(x), bytes);
+        assert_eq!(db.encode(x).unwrap(), bytes);
     }
 }
 
@@ -874,11 +876,33 @@ fn beta_exhaustion_rolls_back() {
     for intern in [false, true] {
         let mut db = Arena::new(intern);
         let root = db.import(&term).unwrap();
-        let before = db.encode(root);
+        let before = db.encode(root).unwrap();
         assert_eq!(
             db.transaction(0, 40, |c| c.whnf(root).map(|_| ())),
             Err(Error::Fuel)
         );
-        assert_eq!(db.encode(root), before);
+        assert_eq!(db.encode(root).unwrap(), before);
     }
+}
+
+#[test]
+fn neutral_spine_collection_costs_fuel() {
+    let mut db = Arena::default();
+    let spine = |head: Expr| head.apps(vec![zero(); 64]);
+    let x = db.import(&spine(nat())).unwrap();
+    let y = db.import(&spine(zero())).unwrap();
+    // Both heads normalize in 130 steps. Distinct heads skip argument comparison.
+    assert_eq!(db.transaction(0, 150, |c| c.rigid(x, y)), Err(Error::Fuel));
+    assert_eq!(db.transaction(0, GAS, |c| c.rigid(x, y)), Ok(false));
+}
+
+#[test]
+fn repeated_iota_pays_for_retained_arguments() {
+    let mut db = Arena::default();
+    insert(&mut db, &block(vec![member(vec![ctor(vec![])])]), GAS).unwrap();
+    let head = (0..16).fold(zero(), |minor, _| poly(2).apps([nat(), minor, con(1)]));
+    let root = db.import(&head.apps(vec![zero(); 64])).unwrap();
+    assert_eq!(db.transaction(0, 400, |c| c.whnf(root)), Err(Error::Fuel));
+    db.transaction(0, GAS, |c| c.whnf(root).map(|_| ()))
+        .unwrap();
 }

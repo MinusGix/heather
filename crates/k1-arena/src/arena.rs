@@ -7,11 +7,11 @@ use std::{
 pub mod check;
 #[path = "convert.rs"]
 mod convert;
-#[path = "wire.rs"]
-mod wire;
 #[path = "replay.rs"]
 mod replay;
-pub use replay::replay;
+#[path = "wire.rs"]
+mod wire;
+pub use replay::{replay, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -123,11 +123,16 @@ impl Arena {
         }
         Ok(())
     }
-    pub fn view(&self, id: ExprId) -> Node {
+    /// IDs are local indices. A foreign in-range index aliases a local node.
+    pub fn view(&self, id: ExprId) -> Option<Node> {
+        self.nodes.get(id.0 as usize).copied()
+    }
+    // Only for validated roots and their arena-owned descendants.
+    fn node(&self, id: ExprId) -> Node {
         self.nodes[id.0 as usize]
     }
-    pub fn structural_hash(&self, id: ExprId) -> u64 {
-        self.hashes[id.0 as usize]
+    pub fn structural_hash(&self, id: ExprId) -> Option<u64> {
+        self.hashes.get(id.0 as usize).copied()
     }
     pub fn literal(&mut self, n: u64) -> Result<ExprId> {
         self.push(NatLit, [n as u32, (n >> 32) as u32, 0, 0], &[])
@@ -191,7 +196,7 @@ impl Arena {
         // already have canonical IDs, so exact operand checks suffice.
         if let Some(index) = &self.intern {
             while let Some(&id) = index.get(&key) {
-                let n = self.view(id);
+                let n = self.node(id);
                 if n.tag == tag
                     && if tag == Const {
                         n.operands[0] == a[0] && self.arguments(n) == args
@@ -225,6 +230,9 @@ impl Arena {
         Ok(id)
     }
     pub fn equal(&self, a: ExprId, b: ExprId) -> bool {
+        if self.validate_ids(&[a, b]).is_err() {
+            return false;
+        }
         if a == b || self.intern.is_some() {
             return a == b;
         }
@@ -234,7 +242,7 @@ impl Arena {
             if x == y || !seen.insert((x, y)) {
                 continue;
             }
-            let (l, r) = (self.view(x), self.view(y));
+            let (l, r) = (self.node(x), self.node(y));
             if l.tag != r.tag || self.structural_hash(x) != self.structural_hash(y) {
                 return false;
             }
@@ -260,7 +268,7 @@ impl Arena {
         fuel: &mut Fuel,
     ) -> Result<ExprId> {
         self.validate_ids(&[id])?;
-        if by == 0 || self.view(id).loose_bvars <= cut {
+        if by == 0 || self.node(id).loose_bvars <= cut {
             return Ok(id);
         }
         self.rewrite(id, cut, Some(by), &[], fuel)
@@ -270,7 +278,7 @@ impl Arena {
     }
     pub fn subst_metered(&mut self, id: ExprId, arg: ExprId, fuel: &mut Fuel) -> Result<ExprId> {
         self.validate_ids(&[id, arg])?;
-        let n = self.view(id);
+        let n = self.node(id);
         if n.loose_bvars == 0 {
             return Ok(id);
         }
@@ -299,7 +307,7 @@ impl Arena {
                 todo.pop();
                 continue;
             }
-            let mut n = self.view(x);
+            let mut n = self.node(x);
             if !visited && n.loose_bvars > d && op != Some(0) {
                 fuel.tick()?;
                 todo.last_mut().unwrap().1 = true;
@@ -349,7 +357,7 @@ fn hash_collisions() {
     let x = db.var(0).unwrap();
     let mut other = Arena::default();
     let y = other.var(1).unwrap();
-    let hash = other.structural_hash(y);
+    let hash = other.structural_hash(y).unwrap();
     db.intern.as_mut().unwrap().insert(hash, x);
     let y = db.var(1).unwrap();
     assert_ne!(x, y);
@@ -405,13 +413,13 @@ fn metered_open_rewrites() {
             let expected = Fuel::new(gas).shift(&e, 1, 0);
             assert_eq!(
                 db.shift_metered(x, 1, 0, &mut Fuel::new(gas))
-                    .map(|id| db.export(id)),
+                    .and_then(|id| db.export(id)),
                 expected
             );
-            let expected = Fuel::new(gas).sub(&e, &db.export(v));
+            let expected = Fuel::new(gas).sub(&e, &db.export(v).unwrap());
             assert_eq!(
                 db.subst_metered(x, v, &mut Fuel::new(gas))
-                    .map(|id| db.export(id)),
+                    .and_then(|id| db.export(id)),
                 expected
             );
         }

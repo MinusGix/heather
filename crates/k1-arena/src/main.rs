@@ -86,7 +86,7 @@ fn compare(mode: &str) {
         let root = db.import(&tree).unwrap();
         print!("{mode} wire ");
         measure(10, || {
-            let bytes = db.encode(root);
+            let bytes = db.encode(root).unwrap();
             black_box(Arena::decode(&bytes).unwrap());
             bytes.len()
         });
@@ -102,6 +102,7 @@ fn main() {
             size_of::<Node>()
         );
         for case in bench::CASES {
+            bench::replay(case);
             for mode in ["k1", "arena"] {
                 assert!(
                     Command::new(env::current_exe().unwrap())
@@ -125,6 +126,9 @@ fn main() {
         }
     } else if let [_, mode, case] = args.as_slice() {
         if bench::CASES.contains(&case.as_str()) {
+            if mode == "replay" {
+                return bench::replay(case);
+            }
             return bench::run(mode, case);
         }
         if case == "compare" {
