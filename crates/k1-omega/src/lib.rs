@@ -6,10 +6,16 @@
 //! constant. Relations are Id Nat, Le, Lt and Pi (Id Nat a b) (Empty 0).
 //! Use Empty 0 as the goal for contradiction.
 //!
-//! Elimination uses the rational relaxation after replacing strict bounds
-//! with successor bounds. It can miss integer-only contradictions such as
-//! 2*x = 1. Fuel also covers structural limits, including 128 binders,
-//! 8192 projected rows, and 64 summands or unary units in proof replay.
+//! Strict bounds use successors. If rational elimination leaves a
+//! fractional witness, retry with checked GCD cuts on input and projected
+//! rows, then split at one fractional bound. This remains incomplete
+//! for general integer linear arithmetic.
+//! Replay uses NatLit factors and inductive scaling lemmas. Kernel
+//! conversion of closed arithmetic can still take linear time.
+//! Limits include 128 binders, 8192 projected rows per stage, 32 cuts,
+//! 64 distinct variables per normalized sum and replay literals up to
+//! 1,000,000. Search spends at most ten million fuel units even when
+//! given a larger budget. Resource exhaustion returns [OmegaError::Fuel].
 //!
 //! ```
 //! use heather_k1_omega::NatArithLemmas;
@@ -29,6 +35,14 @@ use OmegaError::*;
 pub use laws::NatArithLemmas;
 use std::collections::BTreeMap;
 
+fn literal(k: i128) -> Result<Expr> {
+    let k = u64::try_from(k).map_err(|_| Overflow)?;
+    // k1 computes closed Nat operations by successor reduction.
+    if k > 1_000_000 {
+        return Err(Fuel);
+    }
+    Ok(NatLit(k).expr())
+}
 fn n() -> Expr {
     Nat.expr()
 }
@@ -217,13 +231,13 @@ impl NatArithLemmas {
 
     /// Produce a closed definition over an outermost-first telescope of Nat
     /// variables and arithmetic hypotheses. Supply checked operation/law IDs
-    /// with the signatures and computation rules of [Self::install]. The caller
+    /// from [Self::install], including its private replay block after lt. The caller
     /// must submit the returned declaration to [Env::add] before using it.
     pub fn prove(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
         let mut w = Work {
             l: self,
             ctx,
-            f: k1::Fuel::new(fuel),
+            f: k1::Fuel::new(fuel.min(10_000_000)),
         };
         if ctx.len() > 128 {
             return Err(Fuel);

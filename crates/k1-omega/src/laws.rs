@@ -3,9 +3,10 @@
 //! (S a)*b = b + a*b. Lt a b reduces to Le (S a) b.
 use super::*;
 
-/// Absolute IDs of closed monomorphic constants. Addition and multiplication
-/// compute on their first argument: 0+y = y, S x+y = S(x+y), 0*y = 0,
-/// S x*y = y+x*y. Lt x y computes to Le (S x) y.
+/// Absolute IDs of closed monomorphic constants. Addition computes on
+/// its first argument and Lt x y computes to Le (S x) y. Multiplication
+/// and Le are propositionally equal to their recursive definitions.
+/// Use the installed laws for these operations instead of unfolding them.
 ///
 /// The theorem arguments below are in application order. All letters
 /// denote Nat terms, equality is Id Nat, and false is Empty 0.
@@ -56,6 +57,17 @@ pub struct NatArithLemmas {
     pub antisymm: u32,
 }
 
+// Keep the public record unchanged. Private replay lemmas occupy a
+// checked contiguous block after lt in every installation.
+pub(super) enum Aux {
+    EvalMul = 1, MulOne, MulZero, Distrib, Spread, Product, Scale, Pad,
+}
+impl NatArithLemmas {
+    pub(super) fn aux(&self, law: Aux) -> Result<Expr> {
+        Ok(c(self.lt.checked_add(law as u32).ok_or(Overflow)?))
+    }
+}
+
 fn universe() -> Expr {
     Sort(LevelExpr::zero()).expr()
 }
@@ -103,6 +115,40 @@ fn induction(env: &mut Env, params: usize, m: Expr, base: Expr, step: Expr) -> k
         .expr(),
         false,
     )
+}
+
+// k1 compares equalities by reducing their endpoints. On open terms
+// like 1000*x and Le 1000 x this unfolds a recursor under each of 1000
+// stuck eliminators. Package the operation with a path to its definition
+// and transport the checked laws along that path, keeping conversion flat.
+struct Sealed {
+    raw: u32,
+    op: u32,
+    path: Expr,
+}
+impl Sealed {
+    fn new(env: &mut Env, raw: u32) -> k1::Result<Self> {
+        let ty = env.decl(raw)?.ty.clone();
+        let pair = Sigma(ty.clone(), Id(ty.clone(), c(raw), v(0)).expr()).expr();
+        let body = Pair(pair.clone(), c(raw), Refl(ty.clone(), c(raw)).expr()).expr();
+        let pkg = def(env, &[], pair, body, false)?;
+        let op = def(env, &[], ty, Fst(c(pkg)).expr(), true)?;
+        Ok(Self { raw, op, path: Snd(c(pkg)).expr() })
+    }
+    fn lift(&self, env: &mut Env, law: u32) -> k1::Result<u32> {
+        fn replace(t: &Expr, raw: u32, depth: u32) -> k1::Result<Expr> {
+            if matches!(&**t, Const(id, _) if *id == raw) {
+                return Ok(v(depth));
+            }
+            Ok(t.map(&mut (), |_, e, d| replace(e, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
+        }
+        let ty = env.decl(self.raw)?.ty.clone();
+        let family = replace(&env.decl(law)?.ty, self.raw, 0)?;
+        let target = k1::Fuel::new(10000).sub(&family, &c(self.op))?;
+        let motive = lam(ty.clone(), lam(Id(ty, c(self.raw), v(0)).expr(),
+            k1::Fuel::new(10000).shift(&family, 1, 0)?));
+        def(env, &[], target, J(motive, c(law), self.path.clone()).expr(), false)
+    }
 }
 
 impl NatArithLemmas {
@@ -283,7 +329,7 @@ impl NatArithLemmas {
             true,
         )?;
         let l = |x, y| c(le).apps([x, y]);
-        let lt = def(env, &two, universe(), l(s(v(1)), v(0)), true)?;
+
         let nonneg = def(env, &[n()], l(z(), v(0)), triv(), false)?;
         let lr = induction(env, 0, l(v(0), v(0)), triv(), v(0))?;
         let of_eq = def(
@@ -423,29 +469,103 @@ impl NatArithLemmas {
                 ),
             ),
         )?;
+        // Induct once for arbitrary multipliers. Replay instantiates these
+        // laws with NatLit arguments, including the certificate weights.
+        let scale = induction(
+            env, 2,
+            pi(l(v(2), v(1)), l(m(v(1), v(3)), m(v(1), v(2)))),
+            lam(l(v(1), v(0)), triv()),
+            lam(l(v(3), v(2)), c(sum).apps([
+                m(v(2), v(4)), m(v(2), v(3)), v(4), v(3), v(0), v(1).app(v(0)),
+            ])),
+        )?;
+        let distrib = induction(
+            env, 2,
+            eq(m(a(v(0), v(2)), v(1)), a(m(v(0), v(1)), m(v(2), v(1)))),
+            refl(m(v(1), v(0))),
+            chain(
+                a(v(2), m(a(v(1), v(3)), v(2))),
+                a(v(2), a(m(v(1), v(2)), m(v(3), v(2)))),
+                a(a(v(2), m(v(1), v(2))), m(v(3), v(2))),
+                right(v(2), m(a(v(1), v(3)), v(2)), a(m(v(1), v(2)), m(v(3), v(2))), v(0)),
+                rev(a(a(v(2), m(v(1), v(2))), m(v(3), v(2))),
+                    a(v(2), a(m(v(1), v(2)), m(v(3), v(2)))),
+                    c(assoc).apps([m(v(1), v(2)), m(v(3), v(2)), v(2)])),
+            ),
+        )?;
+        let spread = def(
+            env, &three,
+            eq(m(v(2), a(v(1), v(0))), a(m(v(2), v(1)), m(v(2), v(0)))),
+            chain(
+                m(v(2), a(v(1), v(0))), m(a(v(1), v(0)), v(2)),
+                a(m(v(2), v(1)), m(v(2), v(0))),
+                c(mul_comm).apps([a(v(1), v(0)), v(2)]),
+                chain(
+                    m(a(v(1), v(0)), v(2)), a(m(v(1), v(2)), m(v(0), v(2))),
+                    a(m(v(2), v(1)), m(v(2), v(0))),
+                    c(distrib).apps([v(0), v(2), v(1)]),
+                    c(add_cong).apps([m(v(1), v(2)), m(v(0), v(2)), m(v(2), v(1)), m(v(2), v(0)),
+                        c(mul_comm).apps([v(2), v(1)]), c(mul_comm).apps([v(2), v(0)])]),
+                ),
+            ), false,
+        )?;
+        let product = induction(
+            env, 2,
+            eq(m(m(v(0), v(2)), v(1)), m(v(0), m(v(2), v(1)))),
+            refl(z()),
+            chain(
+                m(a(v(3), m(v(1), v(3))), v(2)),
+                a(m(v(3), v(2)), m(m(v(1), v(3)), v(2))),
+                a(m(v(3), v(2)), m(v(1), m(v(3), v(2)))),
+                c(distrib).apps([m(v(1), v(3)), v(2), v(3)]),
+                right(m(v(3), v(2)), m(m(v(1), v(3)), v(2)), m(v(1), m(v(3), v(2))), v(0)),
+            ),
+        )?;
+        let raw_mul = def(env, &[], env.decl(mul)?.ty.clone(), c(mul), true)?;
+        let eval = def(env, &two, eq(m(v(1), v(0)), c(raw_mul).apps([v(1), v(0)])),
+            refl(m(v(1), v(0))), false)?;
+        let one = def(env, &[n()], eq(m(s(z()), v(0)), v(0)), c(add_zero).app(v(0)), false)?;
+        let mult = Sealed::new(env, mul)?;
+        let order = Sealed::new(env, le)?;
+        let scale = mult.lift(env, scale)?;
+        let lt = def(env, &two, universe(), c(order.op).apps([s(v(1)), v(0)]), true)?;
+        for (law, id) in [
+            (Aux::EvalMul, mult.lift(env, eval)?),
+            (Aux::MulOne, mult.lift(env, one)?),
+            (Aux::MulZero, mult.lift(env, mz)?),
+            (Aux::Distrib, mult.lift(env, distrib)?),
+            (Aux::Spread, mult.lift(env, spread)?),
+            (Aux::Product, mult.lift(env, product)?),
+            (Aux::Scale, order.lift(env, scale)?),
+            (Aux::Pad, order.lift(env, pad)?),
+        ] {
+            if lt.checked_add(law as u32) != Some(id) {
+                return Err(k1::Error::Mismatch);
+            }
+        }
         Ok(Self {
+            mul: mult.op,
+            le: order.op,
             add,
-            mul,
-            le,
             lt,
             sym,
             trans,
             add_cong,
-            mul_cong,
             succ_cong,
             assoc,
             swap,
             add_succ,
             add_zero,
-            mul_comm,
-            nonneg,
-            of_eq,
-            sum,
-            cast,
-            weaken,
-            absurd,
-            total,
-            antisymm,
+            mul_cong: mult.lift(env, mul_cong)?,
+            mul_comm: mult.lift(env, mul_comm)?,
+            nonneg: order.lift(env, nonneg)?,
+            of_eq: order.lift(env, of_eq)?,
+            sum: order.lift(env, sum)?,
+            cast: order.lift(env, cast)?,
+            weaken: order.lift(env, weaken)?,
+            absurd: order.lift(env, absurd)?,
+            total: order.lift(env, total)?,
+            antisymm: order.lift(env, antisymm)?,
         })
     }
 }
