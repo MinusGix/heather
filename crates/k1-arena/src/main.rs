@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod bench;
 use k1::{Decl, Expr, Node as K, wire};
 use k1_arena::{Arena, Node, Tag};
 use std::{env, hint::black_box, process::Command, time::Instant};
@@ -100,6 +101,17 @@ fn main() {
             size_of::<Expr>(),
             size_of::<Node>()
         );
+        for case in bench::CASES {
+            for mode in ["k1", "arena"] {
+                assert!(
+                    Command::new(env::current_exe().unwrap())
+                        .args([mode, case])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        }
         for mode in ["arc", "flat", "intern"] {
             for case in ["100000", "1000000", "compare"] {
                 assert!(
@@ -112,6 +124,9 @@ fn main() {
             }
         }
     } else if let [_, mode, case] = args.as_slice() {
+        if bench::CASES.contains(&case.as_str()) {
+            return bench::run(mode, case);
+        }
         if case == "compare" {
             return compare(mode);
         }

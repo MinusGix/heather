@@ -36,7 +36,7 @@ impl Arena {
             .collect();
         self.level(l.floor(), &rows)
     }
-    fn export_level(&self, id: u32) -> LevelExpr {
+    pub(super) fn export_level(&self, id: u32) -> LevelExpr {
         let [a, b, ..] = self.levels[id as usize];
         let mut l = LevelExpr::constant(wide(a, b));
         for &[p, _, lo, hi] in self.offsets_of(LevelId(id)) {
@@ -63,12 +63,12 @@ macro_rules! conversions {
                             let args: Vec<_> = ls.iter().map(|l| self.intern_level(l).0).collect();
                             self.push(Const, [*i, 0, 0, 0], &args)
                         }
-                        K::NatLit(n) => self.push(NatLit, [*n as u32, (*n >> 32) as u32, 0, 0], &[]),
+                        K::NatLit(n) => self.literal(*n),
                         K::Zero => self.make(Zero, &[]),
                         K::Nat => self.make(Nat, &[]),
                         $(K::$simple(l) => {
                             let id = self.intern_level(l);
-                            self.push($simple, [id.0, 0, 0, 0], &[])
+                            self.at_level($simple, id)
                         },)*
                         $(K::$tag($($v),+) => {
                             $(let Some(&$v) = ids.get(&std::ptr::from_ref(&**$v)) else {

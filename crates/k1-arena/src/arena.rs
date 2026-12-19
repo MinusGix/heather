@@ -2,6 +2,8 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
+#[path = "check.rs"]
+pub mod check;
 #[path = "convert.rs"]
 mod convert;
 #[path = "wire.rs"]
@@ -71,6 +73,8 @@ const _: () = {
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
+    prefix: Vec<check::Entry>,
+    nat_types: Option<(ExprId, ExprId)>,
     hashes: Vec<u64>,
     levels: Vec<Row>,
     offsets: Vec<Row>,
@@ -100,6 +104,18 @@ impl Arena {
     }
     pub fn structural_hash(&self, id: ExprId) -> u64 {
         self.hashes[id.0 as usize]
+    }
+    pub fn literal(&mut self, n: u64) -> ExprId {
+        self.push(NatLit, [n as u32, (n >> 32) as u32, 0, 0], &[])
+    }
+    /// Construct a universe-indexed leaf using an arena-local level.
+    pub fn at_level(&mut self, tag: Tag, l: LevelId) -> ExprId {
+        assert!(matches!(tag, Sort | Unit | Triv | Empty | SEmpty));
+        self.push(tag, [l.0, 0, 0, 0], &[])
+    }
+    pub fn constant(&mut self, id: u32, levels: &[LevelId]) -> ExprId {
+        let args: Vec<_> = levels.iter().map(|l| l.0).collect();
+        self.push(Const, [id, 0, 0, 0], &args)
     }
     pub fn var(&mut self, i: u32) -> Option<ExprId> {
         i.checked_add(1)?;
@@ -200,9 +216,19 @@ impl Arena {
         true
     }
     pub fn shift(&mut self, id: ExprId, by: u32, cut: u32) -> Option<ExprId> {
+        if by == 0 || self.view(id).loose_bvars <= cut {
+            return Some(id);
+        }
         self.rewrite(id, cut, Some(by), id)
     }
     pub fn subst(&mut self, id: ExprId, arg: ExprId) -> Option<ExprId> {
+        let n = self.view(id);
+        if n.loose_bvars == 0 {
+            return Some(id);
+        }
+        if n.tag == Var && n.operands[0] == 0 {
+            return Some(arg);
+        }
         self.rewrite(id, 0, None, arg)
     }
     // None substitutes at cut. Lifting an open argument schedules a
