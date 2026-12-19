@@ -1,4 +1,4 @@
-use super::{Result, ensure};
+use super::{Module, Result, ensure};
 use Node::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +66,8 @@ pub(super) struct Arena {
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
     stack: Vec<ExprId>,
+    // Reuse the temporary permutation and domains across pattern solutions.
+    pattern: (Vec<u32>, Vec<ExprId>),
     pub levels: super::levels::Levels,
     waiting: Vec<Equation>,
     watches: Vec<Watch>,
@@ -109,6 +111,9 @@ impl Arena {
     }
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
+        self.nodes.reserve(16);
+        // Canonical closed atoms share their zonk and export entries.
+        self.nodes.extend([Nat, Sort(0)]);
         self.levels.reset();
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
@@ -128,7 +133,13 @@ impl Arena {
     pub fn get(&self, x: ExprId) -> Node {
         self.nodes[x.0 as usize]
     }
+    #[inline]
     pub fn put(&mut self, node: Node) -> Result<ExprId> {
+        match node {
+            Nat => return Ok(ExprId(0)),
+            Sort(0) => return Ok(ExprId(1)),
+            _ => (),
+        }
         let id = ExprId(
             self.nodes
                 .len()
@@ -256,13 +267,17 @@ impl Arena {
         Ok(y)
     }
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
-        if n == 0 {
+        if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Zero | Global(_)) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Shift(n))
     }
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
-        self.walk(x, 0, 0, Op::Sub(a))
+        match self.get(x) {
+            Nat | Sort(_) | Lit(_) | Zero | Global(_) => Ok(x),
+            Var(0) => Ok(a),
+            _ => self.walk(x, 0, 0, Op::Sub(a)),
+        }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
         if self.trail.is_empty() {
@@ -272,7 +287,9 @@ impl Arena {
     }
 
     fn assign(&mut self, mut x: ExprId, rhs: ExprId) -> Result<bool> {
-        let mut vars = vec![];
+        let (mut vars, mut domains) = std::mem::take(&mut self.pattern);
+        vars.clear();
+        domains.clear();
         while let App(f, a) = self.get(x) {
             let Var(i) = self.get(a) else {
                 return Ok(false);
@@ -287,7 +304,6 @@ impl Arena {
             return Ok(false);
         };
         let mut ty = self.slots[m.0 as usize].ty;
-        let mut domains = vec![];
         for _ in &vars {
             let t = self.zonk(ty)?;
             let Pi(a, b) = self.get(t) else {
@@ -297,9 +313,10 @@ impl Arena {
             ty = b;
         }
         let mut body = self.walk(rhs, 0, 0, Op::Invert(&vars))?;
-        for a in domains.into_iter().rev() {
+        for &a in domains.iter().rev() {
             body = self.put(Lam(a, body))?;
         }
+        self.pattern = (vars, domains);
         // Both the RHS and Pi domains were zonked before abstraction.
         // Check the actual candidate, including every new binder annotation.
         self.occurs(m, body)?;
@@ -315,14 +332,21 @@ impl Arena {
         ) {
             return Ok(());
         }
-        let mut todo = vec![x];
-        while let Some(e) = todo.pop() {
+        let start = self.stack.len();
+        self.stack.push(x);
+        let result = self.check_occurs(m, start);
+        self.stack.truncate(start);
+        result
+    }
+    fn check_occurs(&mut self, m: MetaId, start: usize) -> Result<()> {
+        while self.stack.len() > start {
             self.tick(0)?;
+            let e = self.stack.pop().unwrap();
             if let Meta(id) = self.get(e) {
                 ensure(id != m, "occurs check")?;
-                todo.extend(self.slots[id.0 as usize].solution);
+                self.stack.extend(self.slots[id.0 as usize].solution);
             } else {
-                todo.extend(self.get(e).children());
+                self.stack.extend(self.get(e).children());
             }
         }
         Ok(())
@@ -354,18 +378,20 @@ impl Arena {
             None
         }
     }
+    #[cfg(test)]
     pub fn constrain(&mut self, a: ExprId, b: ExprId) -> Result<()> {
-        self.attempt(a, b, true)
+        self.attempt(&Module::default(), a, b, true)
     }
+    #[cfg(test)]
     pub fn unify(&mut self, a: ExprId, b: ExprId) -> Result<()> {
-        self.attempt(a, b, false)
+        self.attempt(&Module::default(), a, b, false)
     }
-    fn attempt(&mut self, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
+    pub fn attempt(&mut self, module: &Module, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
         if self.get(a) == self.get(b) {
             return Ok(());
         }
         let mark = self.mark();
-        let result = self.compare(a, b, 0, defer).and_then(|_| {
+        let result = self.compare(module, a, b, 0, defer).and_then(|_| {
             // The assignment trail doubles as a FIFO wake queue. Retiring
             // before retry prevents duplicate delivery through other edges.
             let mut cursor = mark.2;
@@ -381,7 +407,7 @@ impl Arena {
                         eq.active = false;
                         self.retired.push(j);
                         let (a, b) = (eq.lhs, eq.rhs);
-                        self.compare(a, b, 0, true)?;
+                        self.compare(module, a, b, 0, true)?;
                     }
                 }
             }
@@ -392,10 +418,13 @@ impl Arena {
         }
         result
     }
-    fn compare(&mut self, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
+    fn compare(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
         self.tick(d)?;
-        let a = self.zonk(a)?;
-        let b = self.zonk(b)?;
+        if self.get(a) == self.get(b) {
+            return Ok(());
+        }
+        let a = self.whnf(module, a, d)?;
+        let b = self.whnf(module, b, d)?;
         let pair = (self.get(a), self.get(b));
         if pair.0 == pair.1 {
             return Ok(());
@@ -438,12 +467,12 @@ impl Arena {
             }
             return Ok(());
         }
-        let mut eq = |x, y| self.compare(x, y, d + 1, defer);
+        let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);
         match pair {
             (Sort(l), Sort(r)) => self.levels.unify(l, r),
             (Succ(x), Lit(i)) | (Lit(i), Succ(x)) if i > 0 => {
                 let y = self.put(Lit(i - 1))?;
-                self.compare(x, y, d + 1, defer)
+                self.compare(module, x, y, d + 1, defer)
             }
             (Pi(a, b), Pi(x, y))
             | (Lam(a, b), Lam(x, y))
@@ -451,6 +480,12 @@ impl Arena {
             | (Refl(a, b), Refl(x, y)) => {
                 eq(a, x)?;
                 eq(b, y)
+            }
+            (Elim(a, b, c, e), Elim(w, x, y, z)) => {
+                eq(a, w)?;
+                eq(b, x)?;
+                eq(c, y)?;
+                eq(e, z)
             }
             (Succ(a), Succ(x)) => eq(a, x),
             (Id(a, b, c), Id(x, y, z)) => {

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, monomorphic elaboration experiment.
 mod bridge;
+mod conversion;
 mod instance;
 mod levels;
 mod nominal;
@@ -27,15 +28,49 @@ pub enum Checked {
     Block(IndBlock),
     Coind(Box<CoIndDecl>),
 }
+// Keep common global names inline to offset the cost of retaining Def
+// roots for conversion. The length byte distinguishes all byte strings.
+#[derive(Default)]
+struct Names {
+    short: HashMap<[u8; 12], u32>,
+    long: HashMap<Box<str>, u32>,
+}
+impl Names {
+    fn inline(name: &str) -> Option<[u8; 12]> {
+        let mut key = [0; 12];
+        if name.len() >= key.len() {
+            return None;
+        }
+        key[..name.len()].copy_from_slice(name.as_bytes());
+        key[11] = name.len() as u8;
+        Some(key)
+    }
+    fn get(&self, name: &str) -> Option<&u32> {
+        match Self::inline(name) {
+            Some(key) => self.short.get(&key),
+            None => self.long.get(name),
+        }
+    }
+    fn insert(&mut self, name: &str, id: u32) {
+        match Self::inline(name) {
+            Some(key) => self.short.insert(key, id),
+            None => self.long.insert(name.into(), id),
+        };
+    }
+}
+
 pub struct Module {
     db: k1_arena::Arena,
-    names: HashMap<Box<str>, u32>,
+    names: Names,
     modes: HashMap<u32, Vec<Mode>>,
     // Higher constant Sort inputs in allocation order (level ID, value).
     // Generated recursor levels may leave gaps in the kernel ID space.
     levels: Vec<(u32, u64)>,
     count: usize,
+    definitions: Vec<Option<k1_arena::ExprId>>,
     families: HashMap<u32, Family>,
+    recursors: HashMap<u32, u32>,
+    constructors: std::collections::HashSet<String>,
     instances: Trie,
 }
 impl Default for Module {
@@ -46,11 +81,14 @@ impl Default for Module {
         }
         Self {
             db,
-            names: HashMap::new(),
+            names: Names::default(),
             modes: HashMap::new(),
             levels: vec![],
             count: 0,
+            definitions: vec![],
             families: HashMap::new(),
+            recursors: HashMap::new(),
+            constructors: Default::default(),
             instances: Trie::default(),
         }
     }
@@ -63,7 +101,7 @@ impl Module {
         self.count
     }
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty()
+        self.count == 0
     }
     /// Optional reference representation for differential tests.
     pub fn reference(&self, decl: Decl) -> k::Decl {
@@ -82,17 +120,19 @@ impl Module {
         }
     }
     fn register(&mut self, name: &str, id: u32, modes: Vec<Mode>) {
-        self.names.insert(name.into(), id);
+        self.names.insert(name, id);
         if !modes.is_empty() {
             self.modes.insert(id, modes);
         }
     }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
-        self.names.reserve(ast.roots.len());
+        if ast.roots.len() > 1 {
+            self.names.short.reserve(ast.roots.len());
+        }
         let mut arena = Arena::default();
         let mut ctx = vec![];
-        let mut memo = vec![];
+        let mut memo = Vec::with_capacity(16);
         for &root in &ast.roots {
             arena.reset();
             ctx.clear();
@@ -100,7 +140,7 @@ impl Module {
             let item = &ast[root].kind.item;
             if matches!(
                 item,
-                Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
+                Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
             ) {
                 ensure(!ast[root].kind.instance, "instance block")?;
                 let levels = self.levels.len();
@@ -118,7 +158,7 @@ impl Module {
                 _ => return Err("unsupported declaration"),
             };
             let name = ast[h.name.kind];
-            ensure(!self.names.contains_key(name), "duplicate global")?;
+            ensure(self.names.get(name).is_none(), "duplicate global")?;
             ensure(h.universes.is_empty(), "unsupported header")?;
             let mut el = Elab {
                 ast,
@@ -140,7 +180,7 @@ impl Module {
                     "explicit instance argument",
                 )?;
                 let t = el.a.zonk(ty)?;
-                Some(el.a.key(t)?)
+                Some(el.a.key(self, t)?)
             } else {
                 None
             };
@@ -175,6 +215,10 @@ impl Module {
                 "K1 rejected declaration"
             })?;
             self.count = id as usize + 1;
+            if let Decl::Def(_, body) = decl {
+                self.definitions.resize(id as usize, None);
+                self.definitions.push(Some(body));
+            }
             let modes: Vec<_> =
                 if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                     h.params.iter().map(|p| p.kind.mode).collect()
@@ -223,7 +267,7 @@ impl Elab<'_, '_> {
     }
     fn ty(&mut self, i: Index, d: usize) -> Result<(E, u32)> {
         let (x, t) = self.infer(i, d + 1)?;
-        let t = self.a.zonk(t)?;
+        let t = self.a.whnf(self.module, t, d)?;
         let Sort(l) = self.a.get(t) else {
             return Err("expected type");
         };
@@ -235,7 +279,7 @@ impl Elab<'_, '_> {
             X::Group(x) => return self.check(*x, t, d + 1),
             X::Block(ss, Some(x)) => return Ok(self.local_block(ss, *x, Some(t), d + 1)?.0),
             X::Call(h, args) if args.is_empty() && self.name(*h) == Some("Refl") => {
-                let goal = self.a.zonk(t)?;
+                let goal = self.a.whnf(self.module, t, d)?;
                 let Id(a, x, _) = self.a.get(goal) else {
                     return Err("expected equality");
                 };
@@ -254,12 +298,12 @@ impl Elab<'_, '_> {
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
         // here and leave endpoint reduction to the kernel.
-        let comparison = self.a.constrain(u, t);
+        let comparison = self.a.attempt(self.module, u, t, true);
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && let Err("type mismatch") = comparison
         {
-            self.a.constrain(carrier, expected)?;
+            self.a.attempt(self.module, carrier, expected, true)?;
         } else {
             comparison?;
         }
@@ -308,12 +352,12 @@ impl Elab<'_, '_> {
     }
     fn nat_case(&mut self, x: Index, arms: &[s::Node<s::Arm>], t: E, d: usize) -> Result<E> {
         let (x, ty) = self.infer(x, d)?;
-        let nat = self.a.zonk(ty)?;
+        let nat = self.a.whnf(self.module, ty, d)?;
         if self.a.get(nat) != Nat {
             return self.cases(x, nat, arms, t, d);
         }
         let [z, s] = arms else {
-            return Err("expected two arms");
+            return self.cases(x, nat, arms, t, d);
         };
         let Pattern::Path(zp, None) = &self.ast[z.kind.pat].kind else {
             return Err("expected Zero");
@@ -332,9 +376,12 @@ impl Elab<'_, '_> {
             "bad Nat arms",
         )?;
         let Pattern::Path(p, None) = &self.ast[ps[0]].kind else {
-            return Err("expected binder");
+            return self.cases(x, nat, arms, t, d);
         };
         ensure(p.len() == 1, "expected binder")?;
+        if self.ast[p[0].kind] == "Zero" {
+            return self.cases(x, nat, arms, t, d);
+        }
         let base = self.check(z.kind.body, t, d)?;
         let lifted = self.a.shift(t, 1)?;
         let motive = self.a.put(Lam(nat, lifted))?;
@@ -353,10 +400,7 @@ impl Elab<'_, '_> {
     // carrier gets its sort from the head signature instantiated at its spine.
     fn carrier_level(&mut self, t: E, d: usize) -> Result<u32> {
         self.a.tick(d)?;
-        let t = match self.a.get(t) {
-            App(..) | Meta(_) => self.a.zonk(t)?,
-            _ => t,
-        };
+        let t = self.a.whnf(self.module, t, d)?;
         match self.a.get(t) {
             Nat => Ok(0),
             Sort(l) => self.a.levels.add(l, 1),
@@ -370,7 +414,7 @@ impl Elab<'_, '_> {
             }
             _ => {
                 let ty = self.neutral_type(t, d + 1)?;
-                let ty = self.a.zonk(ty)?;
+                let ty = self.a.whnf(self.module, ty, d)?;
                 match self.a.get(ty) {
                     Sort(l) => Ok(l),
                     _ => Err("expected type"),
@@ -390,9 +434,10 @@ impl Elab<'_, '_> {
                 self.a.import(self.module, ty, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),
+            Elim(motive, _, _, x) => self.a.put(App(motive, x)),
             App(f, x) => {
                 let ty = self.neutral_type(f, d + 1)?;
-                let ty = self.a.zonk(ty)?;
+                let ty = self.a.whnf(self.module, ty, d)?;
                 let Pi(_, b) = self.a.get(ty) else { return Err("expected function") };
                 self.a.sub(b, x)
             }
@@ -539,7 +584,7 @@ impl Elab<'_, '_> {
             if mode == Mode::Explicit && args.len() == 0 {
                 break;
             }
-            let head = self.a.zonk(t)?;
+            let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else {
                 return Err("expected function");
             };

@@ -171,11 +171,17 @@ impl Levels {
         for (lhs, rhs) in [(&a, &b), (&b, &a)] {
             if lhs.const_only() {
                 ensure(rhs.floor() <= lhs.floor(), "universe mismatch")?;
-                if lhs.floor() == 0 {
-                    for &(m, _) in rhs.offsets() {
+                // Each summand must fit the bound. Tight offsets force
+                // zero even when other, looser summands remain blocked.
+                let mut tight = 0;
+                for &(m, k) in rhs.offsets() {
+                    if k == lhs.floor() {
                         self.assign(m, L::zero());
+                        tight += 1;
                     }
-                    return Ok(true);
+                }
+                if tight != 0 {
+                    return Ok(tight == rhs.offsets().len());
                 }
             }
             let &[(m, k)] = lhs.offsets() else { continue };

@@ -1,4 +1,4 @@
-# Declaration-local elaboration, stage 2
+# Declaration-local elaboration, stage 3
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
@@ -24,16 +24,26 @@ construct a reference environment or Arc expressions.
   subject to kernel checking.
 - Universe holes in `Sort(_)` and `Sort(?u)`, natural offsets and binary
   `max`. Level equality isolates a single hole plus offset and checks for
-  cycles after substitution. Export requires closed levels.
+  cycles after substitution. Against a constant bound, each variable
+  whose offset reaches the bound must be zero. Export requires closed levels.
+- Checking and unification use metered head reduction for transparent
+  definitions, beta redexes, Nat elimination and inductive recursors.
+  Theorems stay opaque. Conversion leaves original terms intact for K1.
 - Pattern solutions pass an occurs check including abstracted domains.
   Equal spines of the same hole need no assignment. Blocked non-pattern
   equations watch their term holes, including those in arguments. The
   assignment trail drives retries. Backtracking undoes watches, retired
   equations and both kinds of assignments.
-- One small inductive per block with uniform parameters, arrow indices,
-  explicit indexed constructor results and direct recursive fields.
-  Flat matches support wildcards and optional trailing induction hypotheses
-  with a constant motive. Struct projections lower to checked recursors.
+- Small mutual inductives share a parameter telescope and support arrow
+  indices, explicit indexed results and direct recursive fields. A match
+  supplies arms for every constructor across the block and uses the same
+  constant result type for each member. Optional induction hypotheses
+  follow the fields in recursive field order. Struct projections lower to
+  checked recursors.
+- Nested constructor patterns compile to further recursors. Each split
+  requires an exhaustive set of constructors in a common column. Fields
+  can be ignored with wildcards. Overlapping or fallthrough patterns are
+  unsupported.
 - Small coinductive families with independent observations, direct
   recursion, projections and goal-directed `corec`. State types are
   independent of the indices. K1 checks the steps in declaration order.
@@ -50,12 +60,31 @@ construct a reference environment or Arc expressions.
 ## Stage 3 gaps
 
 Universe-polymorphic headers and instantiation, general max constraints,
-general conversion, dependent match motives, mutual families, nested
-patterns, recursive function lowering, tactics and corpus parity remain
+dependent match motives, general pattern matrices, coinductive conversion,
+recursive function lowering, tactics and corpus parity remain
 open. Recursor motives and corecursor states live in Sort 0.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
+
+## Stage 3 release measurements
+
+Seven interleaved fresh processes per build, size and timing mode on the
+same Linux host, pinned to CPU 2. The baseline was built at `e9fb11acd`.
+Release `single verify` matched all declarations at both sizes. Values
+are independent medians. Rollback measures a failed extension, including
+elaboration and kernel rejection, using the median of 11 attempts per
+process. It excludes setup of the committed prefix.
+
+| Decls | Build | Wall ms | Peak KiB | Retained KiB | Rollback ns |
+|---:|---|---:|---:|---:|---:|
+| 10,000 | Master | 121.582 | 33,952 | 33,452 | 1,222 |
+| 10,000 | Stage 3 | 115.092 | 33,308 | 33,308 | 1,131 |
+| 100,000 | Master | 1,677.562 | 301,412 | 301,412 | 1,202 |
+| 100,000 | Stage 3 | 1,679.489 | 300,920 | 300,920 | 1,122 |
+
+At 100k the wall medians differed by 0.11%. Individual runs ranged from
+1.50 to 2.32 seconds on master and 1.40 to 1.76 seconds on Stage 3.
 
 ## Stage 2 release measurements
 
@@ -114,7 +143,7 @@ cargo test -p heather-elab-v2-arena
 cargo clippy -p heather-elab-v2-arena --all-targets -- -D warnings
 cargo build --release -p heather-elab-v2-arena --example single
 for n in 10000 100000; do
-  for mode in verify old new; do
+  for mode in verify old new rollback; do
     target/release/examples/single "$mode" "$n"
   done
 done

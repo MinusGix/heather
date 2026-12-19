@@ -360,3 +360,117 @@ fn late_rejection_matches_uninterrupted_module() {
         assert_eq!(m.arena().decl_type(i).unwrap(), expected);
     }
 }
+
+#[test]
+fn beta_dependent_carrier_and_signature() {
+    run("axiom get(F: Nat -> Sort): F(0);
+         fn proposition -> Sort { get(|n: Nat| Nat) == get(|n: Nat| Nat) }
+         axiom useF(F: Nat -> Sort(1)): F(0);
+         axiom elem: useF(|n: Nat| Nat -> Sort, 0);
+         fn prop2 -> Sort { elem == elem }").unwrap();
+}
+
+#[test]
+fn shifted_zero_max() {
+    run("fn forced(A: Sort(max(?u + 1, ?v + 1))) -> Sort(1) { A }").unwrap();
+    assert_eq!(run("fn bad(A: Sort(max(?u + 2, ?v + 1))) -> Sort(1) { A }"),
+               Err("universe mismatch"));
+}
+
+#[test]
+fn conversion_under_applications_and_binders() {
+    run("fn N -> Sort { Nat }
+         fn Fun -> Sort { N -> N }
+         fn apply(f: Fun) -> Nat { f(0) }
+         fn pred(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => k } }
+         axiom P(n: Nat): Sort;
+         fn cast(x: P(pred(2))) -> P(1) { x }
+         fn beta(x: P((|n: Nat| n)(1))) -> P(1) { x }
+         fn arrow(f: Nat -> P(pred(0))) -> Nat -> P(0) { f }").unwrap();
+    assert!(run("fn N -> Sort { Nat } fn bad(x: N) -> Sort { x }").is_err());
+}
+
+#[test]
+fn mutual_induction_and_iota() {
+    run("mutual {
+            inductive Tree(A: Sort) { Node(x: A, f: Forest(A)) }
+            inductive Forest(A: Sort) { Empty, More(t: Tree(A), f: Forest(A)) }
+         }
+         fn size(t: Tree(Nat)) -> Nat {
+            match t { Empty => 0, Node(_, _, ih) => Succ(ih), More(_, _, a, _) => a }
+         }
+         fn count(f: Forest(Nat)) -> Nat {
+            match f { Empty => 0, Node(_, _, ih) => Succ(ih), More(_, _, a, _) => a }
+         }
+         axiom P(n: Nat): Sort;
+         fn cast(x: P(size(Node(0, More(Node(1, Empty), Empty))))) -> P(2) { x }
+         fn cast2(x: P(count(More(Node(1, Empty), Empty)))) -> P(1) { x }").unwrap();
+}
+
+#[test]
+fn mutual_failure_is_atomic() {
+    let mut m = Module::default();
+    for src in [
+        "mutual { inductive T { C(f: F) } inductive F { C } }",
+        "mutual { inductive T { C(f: F) } inductive F { D(x: Sort) } }",
+        "mutual { inductive T(A: Sort) { C } inductive F { D } }",
+    ] {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty());
+        assert!(m.extend_with(&ast, |_| panic!()).is_err());
+        assert!(m.is_empty());
+    }
+    m.extend_with(&parse_file("mutual { inductive T { C(f: F) } inductive F { D } }"),
+        |d| assert!(matches!(d, heather_elab_v2_arena::Checked::Block(b) if b.members.len() == 2))).unwrap();
+    assert_eq!(m.len(), 6);
+}
+
+#[test]
+fn nested_constructors() {
+    run("inductive List(A: Sort) { Nil, Cons(x: A, xs: List(A)) }
+         fn second(xs: List(Nat)) -> Nat {
+             match xs { Nil => 0, Cons(x, Nil) => x, Cons(_, Cons(y, _)) => y }
+         }
+         axiom P(n: Nat): Sort;
+         fn cast(x: P(second(Cons(1, Cons(2, Nil))))) -> P(2) { x }
+         fn two(n: Nat) -> Nat {
+             match n { Zero => 0, Succ(Zero) => 0, Succ(Succ(k)) => k }
+         }
+         inductive B { T, F }
+         inductive Pair { Both(x: B, y: B) }
+         fn both(p: Pair) -> Nat {
+             match p { Both(T,T) => 1, Both(T,F) => 0, Both(F,_) => 0 }
+         }
+         fn other(p: Pair) -> Nat {
+             match p { Both(T,T) => 1, Both(F,T) => 0, Both(_,F) => 0 }
+         }").unwrap();
+    for arms in ["W(T) => 0", "W(F) => 1, W(F) => 0", "W(T) => 0, W(_) => 1"] {
+        assert!(run(&format!("inductive B {{ T, F }} inductive Box {{ W(b: B) }}
+             fn bad(x: Box) -> Nat {{ match x {{ {arms} }} }}")).is_err());
+    }
+}
+
+#[test]
+fn indexed_iota_and_instance_conversion() {
+    run("inductive V: Nat -> Sort {
+             Nil: V(0), Push(n: Nat, tail: V(n)): V(Succ(n))
+         }
+         fn len(n: Nat, v: V(n)) -> Nat {
+             match v { Nil => 0, Push(_, _, ih) => Succ(ih) }
+         }
+         axiom P(n: Nat): Sort;
+         fn cast(x: P(len(1, Push(0, Nil)))) -> P(1) { x }
+         fn N -> Sort { Nat }
+         axiom C(A: Sort): Sort;
+         inst axiom cn: C(N);
+         axiom read(inst c: C(Nat)): Nat;
+         fn longNameForConversion -> Nat { read() }
+         fn reuse -> Nat { longNameForConversion }").unwrap();
+}
+
+#[test]
+fn conversion_keeps_theorems_opaque() {
+    assert_eq!(run("theorem hidden: Nat = 0;
+                    axiom P(n: Nat): Sort;
+                    fn cast(x: P(hidden)) -> P(0) { x }"), Err("type mismatch"));
+}

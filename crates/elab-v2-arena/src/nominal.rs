@@ -1,20 +1,51 @@
-//! Single-member, small, indexed inductives. Struct projections are
+//! Small, indexed inductives. Struct projections are
 //! applications of the same checked recursor used for constructor matches.
 use super::*;
 use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
 
 enum Field {
     Plain(E),
-    Recursive(Vec<E>),
+    Recursive(u16, Vec<E>),
 }
 
 pub(super) struct Family {
     rec: u32,
     indices: usize,
     co: bool,
-    ctors: Vec<(String, usize, usize)>, // name, fields, direct children
+    first: u32,
+    members: u32,
+    first_ctor: u32,
+    ctors: Vec<Shape>,
     projections: Vec<String>,
 }
+// Keep patterns flat. A column is an absolute context position, so
+// introducing another minor never requires lifting the other columns.
+struct Row {
+    pat: s::PatId,
+    body: Index,
+    columns: Vec<(usize, s::PatId)>,
+}
+
+struct Shape {
+    name: String,
+    fields: usize,
+    // Field position and destination member for each IH.
+    children: Vec<(usize, u16)>,
+}
+
+struct Header<'a> {
+    item: &'a Item,
+    h: &'a s::Header,
+    indices: Vec<Index>,
+}
+
+struct Lowered {
+    params: Vec<k1_arena::ExprId>,
+    decl: IndDecl,
+    shapes: Vec<Shape>,
+    projections: Vec<String>,
+}
+
 impl Module {
     pub(super) fn block(
         &mut self,
@@ -23,26 +54,118 @@ impl Module {
         a: &mut Arena,
         ctx: &mut Vec<(Option<SymId>, E)>,
     ) -> Result<Checked> {
-        let (h, sort) = match item {
-            Item::Inductive(h, t, _) | Item::Struct(h, t, _) | Item::Coinductive(h, t, _) => (h, t),
-            _ => unreachable!(),
-        };
-        let co = matches!(item, Item::Coinductive(..));
-        ensure(h.universes.is_empty(), "unsupported universes")?;
-        let mut index_syntax = vec![];
-        let mut tail = *sort;
-        while let Some(i) = tail {
-            match ast[i].kind {
-                X::Sort(None) => break,
-                X::Binary(Binary::Arrow, a, b) if !matches!(item, Item::Struct(..)) => {
-                    index_syntax.push(a);
-                    tail = Some(b)
+        let items = match item {
+            Item::Mutual(ids) => {
+                ensure(!ids.is_empty() && ids.len() <= u16::MAX as usize, "block size")?;
+                let mut items = vec![];
+                for &id in ids {
+                    let decl = &ast[id].kind;
+                    ensure(!decl.instance && matches!(decl.item, Item::Inductive(..)),
+                           "expected mutual inductive")?;
+                    items.push(&decl.item);
                 }
-                _ => return Err("expected small family"),
+                items
             }
+            _ => vec![item],
+        };
+        let mut headers = vec![];
+        let mut targets = HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in items {
+            let (h, sort) = match item {
+                Item::Inductive(h, t, _) | Item::Struct(h, t, _) | Item::Coinductive(h, t, _) => (h, t),
+                _ => unreachable!(),
+            };
+            ensure(h.universes.is_empty(), "unsupported universes")?;
+            let mut index_syntax = vec![];
+            let mut tail = *sort;
+            while let Some(i) = tail {
+                match ast[i].kind {
+                    X::Sort(None) => break,
+                    X::Binary(Binary::Arrow, a, b) if !matches!(item, Item::Struct(..)) => {
+                        index_syntax.push(a);
+                        tail = Some(b)
+                    }
+                    _ => return Err("expected small family"),
+                }
+            }
+            let name = ast[h.name.kind];
+            ensure(seen.insert(name.to_owned()), "duplicate family")?;
+            targets.insert(name, (headers.len() as u16, index_syntax.len()));
+            headers.push(Header { item, h, indices: index_syntax });
         }
+        let mut block = IndBlock { univ_params: 0, params: vec![], members: vec![] };
+        let mut metadata = vec![];
+        let co = matches!(item, Item::Coinductive(..));
+        for header in headers {
+            let h = header.h;
+            ctx.clear();
+            let name = ast[h.name.kind];
+            let modes = h.params.iter().map(|x| x.kind.mode).collect::<Vec<_>>();
+            let Lowered { params, mut decl, shapes, projections } =
+                self.lower_member(ast, header, &targets, a, ctx)?;
+            for shape in &shapes {
+                ensure(co || seen.insert(shape.name.clone()), "duplicate constructor")?;
+            }
+            ensure(self.names.get(name).is_none() &&
+                   (co || shapes.iter().all(|c| self.names.get(&c.name).is_none())),
+                   "duplicate global")?;
+            if co {
+                let block = Box::new(CoIndDecl {
+                    univ_params: 0, params, indices: decl.indices, sort: decl.sort,
+                    fields: decl.ctors.pop().unwrap().fields,
+                });
+                let range = self.db.add_coind(&block, GAS).map_err(|_| "K1 rejected coinductive")?;
+                self.count = range.end as usize;
+                self.register(name, range.start, modes);
+                self.families.insert(range.start, Family {
+                    rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    co, first: range.start, members: 1, first_ctor: range.start + 1,
+                });
+                return Ok(Checked::Coind(block));
+            }
+            if block.members.is_empty() {
+                block.params = params;
+            } else {
+                ensure(block.params == params, "different mutual parameters")?;
+            }
+            block.members.push(decl);
+            metadata.push((name, modes, shapes, projections));
+        }
+        let range = self.db.add_ind(&block, GAS).map_err(|_| "K1 rejected block")?;
+        self.count = range.end as usize;
+        // K1 allocates families, then all constructors, then recursors.
+        let members = block.members.len() as u32;
+        let mut ctor = range.start + members;
+        for (i, (name, modes, ctors, projections)) in metadata.into_iter().enumerate() {
+            let id = range.start + i as u32;
+            let rec = range.end - members + i as u32;
+            self.register(name, id, modes);
+            let first_ctor = ctor;
+            for shape in &ctors {
+                self.constructors.insert(shape.name.clone());
+                self.register(&shape.name, ctor, vec![Mode::Implicit; block.params.len()]);
+                ctor += 1;
+            }
+            self.recursors.insert(rec, id);
+            self.families.insert(id, Family {
+                rec, ctors, projections, indices: block.members[i].indices.len(),
+                co, first: range.start, members, first_ctor,
+            });
+        }
+        Ok(Checked::Block(block))
+    }
+
+    fn lower_member(
+        &mut self,
+        ast: &s::Ast<'_>,
+        Header { item, h, indices: index_syntax }: Header<'_>,
+        targets: &HashMap<&str, (u16, usize)>,
+        a: &mut Arena,
+        ctx: &mut Vec<(Option<SymId>, E)>,
+    ) -> Result<Lowered> {
         let name = ast[h.name.kind];
-        let mut seen = std::collections::HashSet::from([name.to_owned()]);
+        let co = matches!(item, Item::Coinductive(..));
         let mut projections = vec![];
         let mut specs = vec![];
         match item {
@@ -103,24 +226,28 @@ impl Module {
         let mut shapes = vec![];
         let mut ctors = vec![];
         for (ctor, result, fields) in specs {
-            ensure(co || seen.insert(ctor.clone()), "duplicate constructor")?;
             let mut field_names = std::collections::HashSet::new();
             let mut domains = vec![];
-            let mut rec = 0;
+            let mut children = vec![];
             for (sym, i) in fields {
                 ensure(
                     el.ctx.len() < 64 && field_names.insert(sym),
                     "duplicate or excessive fields",
                 )?;
-                if let Some(xs) = el.family_indices(i, h, count)? {
+                let head = match el.ast[i].kind {
+                    X::Call(f, _) => f,
+                    _ => i,
+                };
+                if let Some(&(member, arity)) = el.name(head).and_then(|n| targets.get(n)) {
+                    let xs = el.family_indices(i, h, arity)?;
                     ensure(co || projections.is_empty(), "recursive struct")?;
-                    rec += 1;
+                    children.push((domains.len(), member));
                     if !co {
                         // K1 rejects any later dependence on recursive fields.
                         let placeholder = el.a.put(Nat)?;
                         el.ctx.push((Some(sym), placeholder));
                     }
-                    domains.push(Field::Recursive(xs));
+                    domains.push(Field::Recursive(member, xs));
                 } else {
                     let t = el.ty(i, 0)?.0;
                     if !co {
@@ -130,20 +257,21 @@ impl Module {
                 }
             }
             let result = match result {
-                Some(i) => el
-                    .family_indices(i, h, count)?
-                    .ok_or("wrong constructor result")?,
+                Some(i) => {
+                    let head = match el.ast[i].kind {
+                        X::Call(f, _) => f,
+                        _ => i,
+                    };
+                    ensure(el.name(head) == Some(name), "wrong constructor result")?;
+                    el.family_indices(i, h, count)?
+                }
                 None if count == 0 || co => vec![],
                 None => return Err("missing result indices"),
             };
-            shapes.push((ctor, domains.len(), rec));
+            shapes.push(Shape { name: ctor, fields: domains.len(), children });
             ctors.push((domains, result));
             el.ctx.truncate(p);
         }
-        ensure(
-            seen.iter().all(|s| !self.names.contains_key(s.as_str())),
-            "duplicate global",
-        )?;
         el.resolve()?;
         a.finish()?;
         let mut memo = vec![];
@@ -162,8 +290,8 @@ impl Module {
             for t in fields {
                 fs.push(match t {
                     Field::Plain(t) => FieldDecl::Plain(export(t)?),
-                    Field::Recursive(xs) => FieldDecl::Rec {
-                        member: 0,
+                    Field::Recursive(member, xs) => FieldDecl::Rec {
+                        member,
                         tele: vec![],
                         indices: xs.into_iter().map(&mut export).collect::<Result<_>>()?,
                     },
@@ -174,69 +302,10 @@ impl Module {
                 result_indices: result.into_iter().map(&mut export).collect::<Result<_>>()?,
             });
         }
-        if co {
-            let block = Box::new(CoIndDecl {
-                univ_params: 0,
-                params,
-                indices,
-                sort: k::LevelExpr::zero(),
-                fields: out.pop().unwrap().fields,
-            });
-            let range = self
-                .db
-                .add_coind(&block, GAS)
-                .map_err(|_| "K1 rejected coinductive")?;
-            self.count = range.end as usize;
-            self.register(
-                name,
-                range.start,
-                h.params.iter().map(|x| x.kind.mode).collect(),
-            );
-            self.families.insert(
-                range.start,
-                Family {
-                    rec: range.end - 1,
-                    ctors: vec![],
-                    projections,
-                    indices: count,
-                    co,
-                },
-            );
-            return Ok(Checked::Coind(block));
-        }
-        let block = IndBlock {
-            univ_params: 0,
-            params,
-            members: vec![IndDecl {
-                indices,
-                sort: k::LevelExpr::constant(0),
-                ctors: out,
-            }],
-        };
-        let range = self
-            .db
-            .add_ind(&block, GAS)
-            .map_err(|_| "K1 rejected block")?;
-        self.count = range.end as usize;
-        self.register(
-            name,
-            range.start,
-            h.params.iter().map(|x| x.kind.mode).collect(),
-        );
-        for (id, (ctor, _, _)) in (range.start + 1..).zip(&shapes) {
-            self.register(ctor, id, vec![Mode::Implicit; p]);
-        }
-        self.families.insert(
-            range.start,
-            Family {
-                ctors: shapes,
-                indices: count,
-                co,
-                rec: range.end - 1,
-                projections,
-            },
-        );
-        Ok(Checked::Block(block))
+        Ok(Lowered {
+            params, shapes, projections,
+            decl: IndDecl { indices, sort: k::LevelExpr::zero(), ctors: out },
+        })
     }
 }
 
@@ -250,11 +319,53 @@ impl Arena {
         args.reverse();
         (self.get(e), args)
     }
-    fn apply(&mut self, mut f: E, args: &[E]) -> Result<E> {
+    pub(super) fn apply(&mut self, mut f: E, args: &[E]) -> Result<E> {
+        self.levels.charge(args.len())?;
         for &x in args {
             f = self.put(App(f, x))?
         }
         Ok(f)
+    }
+    // The argument stack is reversed. Consume the saturated prefix only,
+    // leaving applications of the result for the head reduction loop.
+    pub(super) fn iota(
+        &mut self, module: &Module, rec: u32, stack: &mut Vec<E>, d: usize,
+    ) -> Result<Option<E>> {
+        let Some(&id) = module.recursors.get(&rec) else { return Ok(None) };
+        let family = &module.families[&id];
+        let first_rec = module.families[&family.first].rec;
+        let first_ctor = family.first + family.members;
+        let params = module.modes.get(&id).map_or(0, Vec::len);
+        let minors = params + family.members as usize;
+        let prefix = minors + (first_rec - first_ctor) as usize;
+        let arity = prefix + family.indices + 1;
+        let Some(extra) = stack.len().checked_sub(arity) else { return Ok(None) };
+        let target = self.whnf(module, stack[extra], d + 1)?;
+        let (Global(ctor), args) = self.head_args(target) else { return Ok(None) };
+        let Some(shape) = ctor.checked_sub(family.first_ctor)
+            .and_then(|i| family.ctors.get(i as usize)) else { return Ok(None) };
+        ensure(args.len() == params + shape.fields, "constructor arity")?;
+        stack[extra..].reverse();
+        let inputs = &stack[extra..];
+        let minor = inputs[minors + (ctor - first_ctor) as usize];
+        let fields = &args[params..];
+        let mut value = self.apply(minor, fields)?;
+        for &(pos, member) in &shape.children {
+            let child = &module.families[&(family.first + member as u32)];
+            let ih = self.put(Rec(child.rec))?;
+            let mut ih = self.apply(ih, &inputs[..prefix])?;
+            if child.indices != 0 {
+                let ty = self.fields(module, ctor, &args[..params + pos])?;
+                let Pi(dom, _) = self.get(ty) else { return Err("missing field") };
+                let (_, spine) = self.head_args(dom);
+                ensure(spine.len() == params + child.indices, "child indices")?;
+                ih = self.apply(ih, &spine[params..])?;
+            }
+            let ih = self.put(App(ih, fields[pos]))?;
+            value = self.put(App(value, ih))?;
+        }
+        stack.truncate(extra);
+        Ok(Some(value))
     }
     fn index_domains(
         &mut self,
@@ -305,15 +416,12 @@ impl Arena {
     }
 }
 impl Elab<'_, '_> {
-    fn family_indices(&mut self, i: Index, h: &s::Header, n: usize) -> Result<Option<Vec<E>>> {
-        let (f, args) = match &self.ast[i].kind {
-            X::Call(f, args) => (*f, args.as_slice()),
-            X::Path(_) => (i, &[][..]),
-            _ => return Ok(None),
+    fn family_indices(&mut self, i: Index, h: &s::Header, n: usize) -> Result<Vec<E>> {
+        let args = match &self.ast[i].kind {
+            X::Call(_, args) => args.as_slice(),
+            X::Path(_) => &[][..],
+            _ => return Err("expected family"),
         };
-        if self.name(f) != Some(self.ast[h.name.kind]) {
-            return Ok(None);
-        }
         ensure(
             args.len() == h.params.len() + n && args.iter().all(|a| a.kind.name.is_none()),
             "family arity",
@@ -329,7 +437,6 @@ impl Elab<'_, '_> {
             .iter()
             .map(|a| self.infer(a.kind.value, 0).map(|x| x.0))
             .collect::<Result<_>>()
-            .map(Some)
     }
     pub(super) fn cases(
         &mut self,
@@ -339,6 +446,41 @@ impl Elab<'_, '_> {
         goal: E,
         d: usize,
     ) -> Result<E> {
+        let mut rows = vec![];
+        for arm in arms {
+            ensure(arm.kind.ih.is_none(), "unsupported pattern")?;
+            rows.push(Row { pat: arm.kind.pat, body: arm.kind.body, columns: vec![] });
+        }
+        self.split(x, ty, rows, goal, d)
+    }
+
+    fn split(&mut self, x: E, ty: E, rows: Vec<Row>, goal: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let mut groups = HashMap::<_, Vec<Row>>::new();
+        for row in rows {
+            self.a.tick(d)?;
+            let Pattern::Path(path, _) = &self.ast[row.pat].kind else {
+                return Err("expected constructor");
+            };
+            ensure(path.len() == 1, "unsupported pattern")?;
+            groups.entry(self.ast[path[0].kind]).or_default().push(row);
+        }
+        if self.a.get(ty) == Nat {
+            let zero = groups.remove("Zero").ok_or("missing Zero")?;
+            let succ = groups.remove("Succ").ok_or("missing Succ")?;
+            ensure(groups.is_empty(), "extra arm")?;
+            let base = self.branch(zero, 0, 0, goal, d + 1)?;
+            let lifted = self.a.shift(goal, 1)?;
+            let motive = self.a.put(Lam(ty, lifted))?;
+            self.ctx.push((None, ty));
+            self.ctx.push((None, lifted));
+            let expected = self.a.shift(goal, 2)?;
+            let step = self.branch(succ, 1, 1, expected, d + 1)?;
+            self.ctx.truncate(self.ctx.len() - 2);
+            let step = self.a.put(Lam(lifted, step))?;
+            let step = self.a.put(Lam(ty, step))?;
+            return self.a.put(Elim(motive, base, step, x));
+        }
         let (Global(id), args) = self.a.head_args(ty) else {
             return Err("expected inductive");
         };
@@ -347,89 +489,112 @@ impl Elab<'_, '_> {
             !family.co && args.len() >= family.indices,
             "expected inductive",
         )?;
-        ensure(arms.len() == family.ctors.len(), "incomplete match")?;
         let (params, indices) = args.split_at(args.len() - family.indices);
-        let n = family.indices as u32;
-        let body = self.a.shift(goal, n + 1)?;
-        let mut r = if n == 0 {
-            self.a.recursor(family.rec, params, ty, body)?
-        } else {
-            let domains = self
-                .a
-                .index_domains(self.module, id, params, family.indices)?;
-            let f = self.a.put(Global(id))?;
+        let rec = self.a.put(Rec(family.rec))?;
+        let mut r = self.a.apply(rec, params)?;
+        let members = family.first..family.first + family.members;
+        // One constant motive per member, all returning the same goal.
+        for member in members.clone() {
+            let count = self.module.families[&member].indices;
+            let domains = self.a.index_domains(self.module, member, params, count)?;
+            let f = self.a.put(Global(member))?;
             let target = self.a.apply(f, params)?;
-            let mut target = self.a.shift(target, n)?;
-            for i in (0..n).rev() {
+            let mut target = self.a.shift(target, count as u32)?;
+            for i in (0..count as u32).rev() {
                 let x = self.a.put(Var(i))?;
                 target = self.a.put(App(target, x))?;
             }
+            let body = self.a.shift(goal, count as u32 + 1)?;
             let motive = self.a.put(Lam(target, body))?;
             let motive = self.a.bind(&domains, motive)?;
-            let rec = self.a.put(Rec(family.rec))?;
-            let rec = self.a.apply(rec, params)?;
-            self.a.put(App(rec, motive))?
-        };
-        let mut by_name = HashMap::new();
-        for arm in arms {
-            let Pattern::Path(path, ps) = &self.ast[arm.kind.pat].kind else {
-                return Err("expected constructor");
-            };
-            ensure(
-                path.len() == 1 && arm.kind.ih.is_none(),
-                "unsupported pattern",
-            )?;
-            ensure(
-                by_name
-                    .insert(
-                        self.ast[path[0].kind],
-                        (ps.as_deref().unwrap_or_default(), arm.kind.body),
-                    )
-                    .is_none(),
-                "duplicate arm",
-            )?;
+            r = self.a.put(App(r, motive))?;
         }
-        for (ctor, (name, n, ih)) in (id + 1..).zip(&family.ctors) {
-            let (ps, b) = by_name.remove(name.as_str()).ok_or("missing arm")?;
-            ensure(ps.len() == *n || ps.len() == n + ih, "pattern arity")?;
+        let constructors = members.flat_map(|member| {
+            let f = &self.module.families[&member];
+            (f.first_ctor..).zip(&f.ctors)
+        });
+        for (ctor, shape) in constructors {
+            let (name, n, ih) = (&shape.name, shape.fields, shape.children.len());
+            let rows = groups.remove(name.as_str()).ok_or("missing arm")?;
             let start = self.ctx.len();
             let mut t = self.a.fields(self.module, ctor, params)?;
-            for &pat in &ps[..*n] {
-                let binder = match &self.ast[pat].kind {
-                    Pattern::Wild => None,
-                    Pattern::Path(p, None) if p.len() == 1 => Some(p[0].kind),
-                    _ => return Err("expected binder"),
-                };
-                ensure(
-                    binder.is_none() || !self.ctx[start..].iter().any(|x| x.0 == binder),
-                    "duplicate binder",
-                )?;
-                let Pi(dom, cod) = self.a.get(t) else {
-                    return Err("missing field");
-                };
-                self.ctx.push((binder, dom));
+            for _ in 0..n {
+                let Pi(dom, cod) = self.a.get(t) else { return Err("missing field") };
+                self.ctx.push((None, dom));
                 t = cod;
             }
-            for i in 0..*ih {
-                let name = match ps.get(n + i).map(|&pat| &self.ast[pat].kind) {
-                    None | Some(Pattern::Wild) => None,
-                    Some(Pattern::Path(p, None)) if p.len() == 1 => Some(p[0].kind),
-                    _ => return Err("expected IH binder"),
-                };
-                ensure(
-                    name.is_none() || !self.ctx[start..].iter().any(|x| x.0 == name),
-                    "duplicate binder",
-                )?;
-                self.ctx.push((name, self.a.shift(goal, (n + i) as u32)?))
+            for i in 0..ih {
+                self.ctx.push((None, self.a.shift(goal, (n + i) as u32)?))
             }
             let expected = self.a.shift(goal, (n + ih) as u32)?;
-            let minor = self.check(b, expected, d)?;
+            let minor = self.branch(rows, n, ih, expected, d + 1)?;
             let minor = self.a.bind(&self.ctx[start..], minor)?;
             self.ctx.truncate(start);
             r = self.a.put(App(r, minor))?;
         }
+        ensure(groups.is_empty(), "extra arm")?;
         let r = self.a.apply(r, indices)?;
         self.a.put(App(r, x))
+    }
+
+    fn branch(&mut self, mut rows: Vec<Row>, fields: usize, ih: usize, goal: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let start = self.ctx.len() - fields - ih;
+        // Split only a column scrutinized by every row. This makes
+        // disjoint matches independent of source order without copying
+        // wildcard rows into potentially many branches.
+        let mut splits = HashMap::<usize, usize>::new();
+        for row in &mut rows {
+            let Pattern::Path(_, ps) = &self.ast[row.pat].kind else { return Err("pattern") };
+            let ps = ps.as_deref().unwrap_or_default();
+            ensure(ps.len() == fields || ps.len() == fields + ih, "pattern arity")?;
+            row.columns.extend((start..).zip(ps.iter().copied()));
+            for &(pos, pat) in &row.columns {
+                self.a.tick(d)?;
+                let constructor = match &self.ast[pat].kind {
+                    Pattern::Wild => false,
+                    Pattern::Path(_, Some(_)) => true,
+                    Pattern::Path(path, None) if path.len() == 1 => {
+                        let name = self.ast[path[0].kind];
+                        name == "Zero" || self.module.constructors.contains(name)
+                    }
+                    _ => return Err("expected binder or constructor"),
+                };
+                if constructor {
+                    ensure(pos < start + fields, "expected IH binder")?;
+                    *splits.entry(pos).or_default() += 1;
+                }
+            }
+        }
+        if !splits.is_empty() {
+            let pos = splits.into_iter()
+                .filter_map(|(pos, count)| (count == rows.len()).then_some(pos))
+                .min().ok_or("overlapping or unsupported patterns")?;
+            for row in &mut rows {
+                let i = row.columns.iter().position(|c| c.0 == pos).ok_or("missing pattern")?;
+                row.pat = row.columns.swap_remove(i).1;
+            }
+            let offset = (self.ctx.len() - pos) as u32;
+            let x = self.a.put(Var(offset - 1))?;
+            let ty = self.a.shift(self.ctx[pos].1, offset)?;
+            let ty = self.a.whnf(self.module, ty, d)?;
+            return self.split(x, ty, rows, goal, d);
+        }
+        ensure(rows.len() == 1, "duplicate arm")?;
+        let row = rows.pop().unwrap();
+        let mut names = std::collections::HashSet::new();
+        for &(pos, pat) in &row.columns {
+            if let Pattern::Path(path, _) = &self.ast[pat].kind {
+                let name = path[0].kind;
+                ensure(names.insert(name), "duplicate binder")?;
+                self.ctx[pos].0 = Some(name);
+            }
+        }
+        let value = self.check(row.body, goal, d)?;
+        for (pos, _) in row.columns {
+            self.ctx[pos].0 = None;
+        }
+        Ok(value)
     }
 
     pub(super) fn corec(
@@ -440,7 +605,7 @@ impl Elab<'_, '_> {
         goal: E,
         d: usize,
     ) -> Result<E> {
-        let goal = self.a.zonk(goal)?;
+        let goal = self.a.whnf(self.module, goal, d)?;
         let (Global(id), args) = self.a.head_args(goal) else {
             return Err("expected coinductive");
         };
@@ -477,7 +642,7 @@ impl Elab<'_, '_> {
     }
     pub(super) fn project(&mut self, i: Index, name: &str, d: usize) -> Result<(E, E)> {
         let (x, ty) = self.infer(i, d)?;
-        let ty = self.a.zonk(ty)?;
+        let ty = self.a.whnf(self.module, ty, d)?;
         let (Global(id), args) = self.a.head_args(ty) else {
             return Err("expected struct");
         };
