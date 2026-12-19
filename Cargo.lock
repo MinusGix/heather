@@ -227,6 +227,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-k1-tactics"
+version = "0.0.1"
+dependencies = [
+ "heather-k1",
+]
+
+[[package]]
 name = "heather-kernel"
 version = "0.0.1"
 dependencies = [
