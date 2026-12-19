@@ -214,10 +214,18 @@ impl MetaStore {
             _input: e.clone(), result: result.clone(), ordinary_app,
         });
     }
+    fn solved_head(&self, mut e: &E, fuel: &mut Fuel) -> k::Result<bool> {
+        while let App(f,_) = &**e {
+            fuel.tick()?;
+            e = f;
+        }
+        Ok(matches!(**e, Const(id,_) if self.meta(id).is_some_and(|i| self.terms[i].slot.solution.is_some())))
+    }
     fn walk_inner(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
         fuel.tick()?;
         // A solved hole can consume extra arguments with its leading lambdas.
-        // Only ordinary applications can be reused as opaque prefixes.
+        // Only ordinary applications (or prefixes past all consumable lambdas
+        // and solved heads) can be reused as opaque prefixes.
         let mut head = e;
         let mut spine = vec![];
         while let App(f,x) = &**head {
@@ -230,6 +238,7 @@ impl MetaStore {
         }
         let result = if let Const(id, _) = **head && let Some(i) = self.meta(id)
             && let Some(sol) = &self.terms[i].slot.solution {
+            let spine: Vec<_> = spine.into_iter().rev().collect();
             let mut body = sol;
             let mut used = self.terms[i].domains.len();
             // Substitute the creation telescope in one pass, never partially.
@@ -239,9 +248,44 @@ impl MetaStore {
                 body = b;
             }
             fuel.charge(spine.len())?;
-            let args: Vec<_> = spine.into_iter().rev().map(|(_,_,x)| x.clone()).collect();
-            let r = fuel.replace(body, &args[..used], 0, 0)?;
-            self.walk(&r.apps(args.into_iter().skip(used)), fuel)?
+            let args: Vec<_> = spine.iter().take(used).map(|(_,_,x)| (*x).clone()).collect();
+            let mut r = fuel.replace(body, &args, 0, 0)?;
+            let mut body_is_lam = matches!(&**body, Lam(_, _));
+            while !body_is_lam && let Const(id2, _) = *r
+                && let Some(i2) = self.meta(id2)
+                && let Some(sol2) = &self.terms[i2].slot.solution
+            {
+                fuel.tick()?;
+                let mut b2 = sol2;
+                let d2 = self.terms[i2].domains.len();
+                if used + d2 > spine.len() { return Err(k::Error::Mismatch) }
+                let mut take = d2;
+                while used + take < spine.len() && let Lam(_, b) = &**b2 {
+                    take += 1;
+                    b2 = b;
+                }
+                let args2: Vec<_> = spine[used..used+take].iter().map(|(_,_,x)| (*x).clone()).collect();
+                used += take;
+                r = fuel.replace(b2, &args2, 0, 0)?;
+                body_is_lam = matches!(&**b2, Lam(_, _));
+            }
+            if !body_is_lam && !self.solved_head(&r, fuel)? {
+                let mut result = self.walk(&r, fuel)?;
+                if used > 0 {
+                    self.remember(spine[used-1].0, &result, true);
+                } else if spine.is_empty() {
+                    self.remember(e, &result, false);
+                }
+                for (app, _, x) in &spine[used..] {
+                    fuel.tick()?;
+                    let v = self.walk(x, fuel)?;
+                    result = result.app(v);
+                    self.remember(app, &result, true);
+                }
+                return Ok(result)
+            }
+            let rest = spine.into_iter().skip(used).map(|(_,_,x)| x.clone());
+            self.walk(&r.apps(rest), fuel)?
         } else if !spine.is_empty() {
             let mut result = self.walk(head,fuel)?;
             for (app,f,x) in spine.into_iter().rev() {
@@ -950,6 +994,70 @@ mod tests {
             let z = el.zonk(p)?;
             assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn zonk_reuses_solved_neutral_and_alias_prefixes() -> Result<()> {
+        for aliased in [false,true] {
+            let module = Module::default();
+            let ast = s::Ast::default();
+            let mut el = Elab::new(&module,&ast);
+            let u = el.fresh_level(AT)?;
+            el.unify_level(&u,&L::zero(),AT)?;
+            let m = el.fresh(AT,Nat.expr())?;
+            let head = if aliased {
+                let m2 = el.fresh(AT,Nat.expr())?;
+                el.metas.terms[1].slot.solution = Some(var(0));
+                m2
+            } else { var(0) };
+            el.metas.terms[0].slot.solution = Some(head);
+            el.metas.cache.borrow_mut().clear();
+            *el.work.get_mut() = Fuel::new(100_000);
+            let mut prefix = m;
+            let arg = Unit(u).expr();
+            let mut prefixes = vec![];
+            for _ in 0..10_000 {
+                prefix = prefix.app(arg.clone());
+                prefixes.push(prefix.clone());
+            }
+            for p in prefixes.iter().rev() {
+                let z = el.zonk(p)?;
+                assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zonk_preserves_solved_lambda_saturation_and_caches_past_it() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let m = el.fresh(AT,Pi(Nat.expr(),nat_fn()).expr())?;
+        let sol = Lam(Nat.expr(),Lam(Nat.expr(),var(1)).expr()).expr();
+        el.unify(&m,&sol,AT)?;
+        let a = NatLit(1).expr();
+        let b = NatLit(2).expr();
+        let c = NatLit(3).expr();
+        let p1 = m.app(a.clone());
+        let p2 = p1.app(b.clone());
+        let p3 = p2.app(c.clone());
+        // Partial application stays non-ordinary so p2 can still feed the second lambda.
+        assert_eq!(el.zonk(&p1)?,Lam(Nat.expr(),a.clone()).expr());
+        assert_eq!(el.zonk(&p2)?,a.clone());
+        assert_eq!(el.zonk(&p3)?,a.app(c.clone()));
+        // Nested solved lambda inside a lambda body must also keep consuming arguments.
+        let m2 = el.fresh(AT,Pi(Nat.expr(),nat_fn()).expr())?;
+        let m3 = el.fresh(AT,nat_fn())?;
+        el.unify(&m3,&Lam(Nat.expr(),var(0)).expr(),AT)?;
+        el.unify(&m2,&Lam(Nat.expr(),m3.clone()).expr(),AT)?;
+        let q1 = m2.app(a.clone());
+        let q2 = q1.app(b.clone());
+        let q3 = q2.app(c.clone());
+        assert_eq!(el.zonk(&q1)?,Lam(Nat.expr(),var(0)).expr());
+        assert_eq!(el.zonk(&q2)?,b);
+        assert_eq!(el.zonk(&q3)?,NatLit(2).expr().app(c));
         Ok(())
     }
 
