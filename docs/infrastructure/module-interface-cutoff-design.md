@@ -152,12 +152,19 @@ per module is appended: `module`, then `same` (identical image bytes),
 cutoff declined, with the reason), or `diverged` (the cutoff let the move
 through and the elaboration disagrees with it: the cutoff lied).
 
-`scripts/sentinel` runs it nightly: the library at the last green commit and
-at the current one are checked into one fresh store by the current compiler,
-the second with the audit on, so every module the stale lanes would have
-moved across that day's edits is compared with its elaboration. The report
-gives the verdict counts and names any diverged module.
-`scripts/sentinel audit [REV]` runs the same comparison by hand.
+`scripts/sentinel` runs the audit nightly. `scripts/sentinel audit` runs it
+locally without fetching or publishing. Both use the current compiler and
+a fresh store. The first pass checks a copy of the library with an extra
+theorem at the start of `logic`. This shifts global indices in its importers
+even when no library source has changed. The second pass checks the
+unmodified checkout and compares eligible relocated module images with
+fresh elaboration. A divergence fails the audit. A controlled run with
+no comparisons is incomplete.
+
+For a historical comparison, `scripts/sentinel audit REV` uses the library
+at `REV` in the first pass instead. That library must still check with the
+current compiler. A revision with no eligible dependency changes may give
+zero comparisons. Each pass uses its own library root and search paths.
 
 `HEATHER_RELOCATION_DEBUG=1` prints why each module was not moved (no
 candidate, no world record, the digest that differed, the refusal), and

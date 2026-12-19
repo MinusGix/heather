@@ -35,6 +35,7 @@ class SentinelTest(unittest.TestCase):
         stack.enter_context(patch.object(s, "git", side_effect=self.git))
         stack.enter_context(patch.object(s, "fetch_manifest", return_value=PREVIOUS))
         stack.enter_context(patch.object(s, "seed", return_value=1))
+        self.audit_report = s.audit_report
         self.audit = stack.enter_context(patch.object(s, "audit_report", return_value=(0, "Audit done.")))
         stack.enter_context(patch.object(s, "push_status", side_effect=self.save))
         self.publish = stack.enter_context(patch.object(s, "publish", return_value=True))
@@ -146,8 +147,40 @@ class SentinelTest(unittest.TestCase):
         with patch.object(s, "run_suite", return_value=(0, GREEN)):
             self.assertEqual(s.run(), 0)
         self.publish.assert_called_once()
+        self.audit.assert_called_once_with(None)
         self.assertEqual(self.latest()["last_green"]["commit"], HEAD)
         self.assertEqual([d["phase"] for d in self.remote if d["state"] == "green"], ["done"])
+
+    def test_audit_requires_a_comparison_for_the_controlled_edit(self):
+        counts = dict.fromkeys(s.AUDIT_VERDICTS, 0)
+        counts["refused"] = 1
+        with patch.object(s, "relocation_audit", return_value=(counts, [])):
+            self.assertEqual(self.audit_report(None)[0], 2)
+            counts["same"] = 1
+            self.assertEqual(self.audit_report(None)[0], 0)
+        with patch.object(s, "relocation_audit", return_value=(counts, ["bool"])):
+            self.assertEqual(self.audit_report(None)[0], 1)
+
+    def test_audit_isolates_library_roots_but_shares_images(self):
+        logic = s.ROOT / "lib/std/core/logic.hthr"
+        logic.parent.mkdir(parents=True)
+        logic.write_text("original")
+        with patch.object(s.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertIsNotNone(s.relocation_audit(None))
+        work = s.OUT / "relocation-audit"
+        self.assertEqual(logic.read_text(), "original")
+        shifted = (work / "old/lib/std/core/logic.hthr").read_text()
+        self.assertTrue(shifted.startswith("theorem sentinel_shift") and shifted.endswith("original"))
+        old, new = [c for c in run.call_args_list if c.args[0][1] == "check"]
+        for call, lib in [(old, work / "old/lib"), (new, s.ROOT / "lib")]:
+            cmd = call.args[0]
+            self.assertEqual([cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-L"],
+                             [str(lib / "std"), str(lib)])
+            self.assertEqual(call.kwargs["env"]["HEATHER_LIB_DIR"], str(lib))
+            self.assertEqual(cmd[cmd.index("--cache-dir") + 1], str(work / "images"))
+        self.assertNotIn("HEATHER_RELOCATION_AUDIT", old.kwargs["env"])
+        self.assertEqual(new.kwargs["env"]["HEATHER_RELOCATION_AUDIT"], str(work / "audit.tsv"))
 
     def test_failed_audit_keeps_suite_evidence(self):
         self.audit.return_value = (2, "check failed")

@@ -9,7 +9,7 @@ suite uses the exact image policy. A fresh box can still seed images.
     scripts/sentinel run --local  # suite only, no fetch, publication or bisect
     scripts/sentinel seed DIR     # unpack the latest published image stores
     scripts/sentinel refresh      # publish this checkout's images, no suite
-    scripts/sentinel audit [REV]  # the early cutoff's audit from REV's library
+    scripts/sentinel audit [REV]  # audit a controlled edit or compare with REV
 
 `run` checkpoints target/sentinel/{report.md,latest.json} before the suite
 and before follow-up work. Exit 0 green, 1 red, 2 incomplete. A clean
@@ -45,7 +45,7 @@ the images are of. It does nothing while the published images are younger
 than REFRESH_MIN_AGE_H hours (`--force` publishes anyway), and `--dry-run`
 builds the archive and reports its size without pushing.
 
-Either way, the library is checked once at the last green run's commit and
+The library is checked once with an extra declaration in a copy of logic and
 once here, by this commit's compiler and into one image store, with the
 relocation audit on (docs/infrastructure/module-interface-cutoff-design.md §5): every
 module the stale lanes would have moved onto the new world rather than
@@ -388,7 +388,7 @@ AUDIT_VERDICTS = ("same", "same-interface", "refused", "diverged")
 
 
 def relocation_audit(base):
-    """Check `lib/std` as of commit `base`, then as of the working tree, into
+    """Check a shifted copy of `lib/std` (or commit `base`), then the working tree, in
     one fresh image store with the relocation audit on; returns the verdict
     counts and the diverged modules, or None when a check failed. The second
     check runs the exact policy: each module is elaborated, and the audit
@@ -396,25 +396,36 @@ def relocation_audit(base):
     world, when the cutoff lets it, and compares the two."""
     work = OUT / "relocation-audit"
     shutil.rmtree(work, ignore_errors=True)
-    (work / "old").mkdir(parents=True)
-    archive = subprocess.run(["git", "archive", base, "lib"], cwd=ROOT, stdout=subprocess.PIPE)
-    if archive.returncode != 0:
-        return None
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-        tar.extractall(work / "old")
+    old = work / "old"
+    old.mkdir(parents=True)
+    if base is None:
+        # Shift global indices even on a day with no library edits. Never
+        # require an older tactic protocol to run under today's compiler.
+        shutil.copytree(ROOT / "lib", old / "lib")
+        logic = old / "lib/std/core/logic.hthr"
+        logic.write_bytes(b"theorem sentinel_shift(n: Nat): n = n { refl }\n" + logic.read_bytes())
+    else:
+        archive = subprocess.run(["git", "archive", base, "lib"], cwd=ROOT, stdout=subprocess.PIPE)
+        if archive.returncode != 0:
+            return None
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(old)
     if subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-cli"], cwd=ROOT).returncode != 0:
         return None
     audit = work / "audit.tsv"
     # Capped like every heather run (CLAUDE.md); the CPU rail counts all
     # eight kernel workers.
-    def check(lib, env):
+    def check(std, env):
+        # The workspace defaults always point at the live checkout. Keep
+        # import resolution and the stdlib lint profile on the same revision.
+        env = dict(env, HEATHER_LIB_DIR=str(std.parent))
         cmd = ["target/release/heather", "check", "--limits", "dev,cpu=7200", "--cache",
-               "--cache-dir", str(work / "images"), str(lib)]
+               "--cache-dir", str(work / "images"), "-L", str(std), "-L", str(std.parent), str(std)]
         with open(work / "check.log", "a") as log:
             return subprocess.run(cmd, cwd=ROOT, env=env, stdout=log,
                                   stderr=subprocess.STDOUT).returncode == 0
     env = {k: v for k, v in os.environ.items() if k != "HEATHER_RELOCATION_AUDIT"}
-    if not check(work / "old" / "lib" / "std", env):
+    if not check(old / "lib" / "std", env):
         return None
     if not check(ROOT / "lib" / "std", dict(env, HEATHER_RELOCATION_AUDIT=str(audit))):
         return None
@@ -429,16 +440,19 @@ def relocation_audit(base):
 
 
 def audit_report(base):
+    label = f"from {base[:12]}" if base else "with shifted logic"
     result = relocation_audit(base)
     if result is None:
-        return 2, f"Relocation audit from {base[:12]}: a library check failed (`target/sentinel/relocation-audit/check.log`)."
+        return 2, f"Relocation audit {label}: a library check failed (`target/sentinel/relocation-audit/check.log`)."
     counts, diverged = result
-    line = (f"Relocation audit from {base[:12]}: "
+    line = (f"Relocation audit {label}: "
             + ", ".join(f"{counts[v]} {v}" for v in AUDIT_VERDICTS) + ".")
     if diverged:
         line += (f" **The early cutoff moved {len(diverged)} module(s) its elaboration does not reproduce:** "
                  + ", ".join(f"`{m}`" for m in diverged)
                  + ". The stale lanes replay a wrong world for these; see `target/sentinel/relocation-audit/audit.tsv`.")
+    if base is None and not diverged and not (counts["same"] or counts["same-interface"]):
+        return 2, line + " No relocated module was compared."
     return (1 if diverged else 0), line
 
 
@@ -588,12 +602,11 @@ class Run:
             if any(f" {t}: " in f" {row}" for t in self.data["failed_targets"] for row in near):
                 self.notes += ["", "A failing target at its CPU rail can blame the first cold probe. "
                                "Check that the identified merge can reach the target."]
-        if previous:
-            self.checkpoint("audit")
-            status, message = audit_report(previous["commit"])
-            self.notes += ["", message]
-            if status:
-                raise RuntimeError("Relocation audit failed" if status == 2 else "Relocation audit found divergence")
+        self.checkpoint("audit")
+        status, message = audit_report(None)
+        self.notes += ["", message]
+        if status:
+            raise RuntimeError("Relocation audit failed" if status == 2 else "Relocation audit found divergence")
         if green:
             self.data.update(state="green", last_failure=None)
         if not self.checkpoint("done"):
@@ -733,12 +746,9 @@ def main(argv):
     if argv[:1] == ["seed"] and len(argv) == 2:
         return seed(argv[1])
     if argv[:1] == ["audit"] and len(argv) <= 2:
-        base = argv[1] if len(argv) == 2 else (fetch_manifest() or {}).get("commit")
-        if base is None:
-            print("sentinel: no green run on record; name a commit", file=sys.stderr)
-            return 64
+        base = git("rev-parse", argv[1]) if len(argv) == 2 else None
         OUT.mkdir(parents=True, exist_ok=True)
-        status, message = audit_report(git("rev-parse", base))
+        status, message = audit_report(base)
         print(message)
         return status
     print(__doc__, file=sys.stderr)
