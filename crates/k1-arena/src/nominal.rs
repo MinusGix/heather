@@ -79,8 +79,28 @@ pub(in crate::arena) enum Kind {
 }
 
 impl Arena {
+    fn validate_fields(&self, fields: &[FieldDecl]) -> Result<()> {
+        for field in fields {
+            match field {
+                FieldDecl::Plain(t) => self.validate_ids(&[*t])?,
+                FieldDecl::Rec { tele, indices, .. } => {
+                    self.validate_ids(tele)?;
+                    self.validate_ids(indices)?;
+                }
+            }
+        }
+        Ok(())
+    }
     /// Check the entire mutual block atomically and return its absolute ID range.
     pub fn add_ind(&mut self, b: &IndBlock, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.validate_ids(&b.params)?;
+        for member in &b.members {
+            self.validate_ids(&member.indices)?;
+            for ctor in &member.ctors {
+                self.validate_fields(&ctor.fields)?;
+                self.validate_ids(&ctor.result_indices)?;
+            }
+        }
         self.transaction(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.ind(b)?;
@@ -89,6 +109,9 @@ impl Arena {
     }
     /// Publish the family, projections and corecursor together on success.
     pub fn add_coind(&mut self, b: &CoIndDecl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.validate_ids(&b.params)?;
+        self.validate_ids(&b.indices)?;
+        self.validate_fields(&b.fields)?;
         self.transaction(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.coind(b)?;
@@ -119,42 +142,47 @@ impl Checker<'_> {
         });
         Ok(())
     }
-    fn global(&mut self, id: u32, u: u16) -> E {
-        let ls: Vec<_> = (0..u).map(|p| self.db.intern_level(&L::param(p))).collect();
+    fn global(&mut self, id: u32, u: u16) -> Result<E> {
+        self.f.charge(u as usize)?;
+        let ls: Vec<_> = (0..u)
+            .map(|p| self.db.intern_level(&L::param(p)))
+            .collect::<Result<_>>()?;
         self.db.constant(id, &ls)
     }
     fn shift(&mut self, t: E, n: usize, cut: usize) -> Result<E> {
-        self.db.shift(t, word(n), word(cut)).ok_or(Error::Overflow)
+        self.db.shift_metered(t, word(n)?, word(cut)?, &mut self.f)
     }
     fn rebase(&mut self, t: E, depth: usize, insert: usize, at: usize, later: usize) -> Result<E> {
         let t = self.shift(t, insert, at + depth)?;
         self.shift(t, later, depth)
     }
-    fn variable(&mut self, n: usize) -> E {
-        self.db.var(word(n)).unwrap()
+    fn variable(&mut self, n: usize) -> Result<E> {
+        self.db.var(word(n)?)
     }
-    fn apply_vars(&mut self, f: E, n: usize, start: usize, len: usize) -> E {
-        (start..start + len).fold(f, |f, i| {
-            let x = self.variable(n - 1 - i);
+    fn apply_vars(&mut self, f: E, n: usize, start: usize, len: usize) -> Result<E> {
+        (start..start + len).try_fold(f, |f, i| {
+            let x = self.variable(n - 1 - i)?;
             self.app(f, x)
         })
     }
-    fn app(&mut self, f: E, x: E) -> E {
+    fn app(&mut self, f: E, x: E) -> Result<E> {
+        self.f.tick()?;
         self.db.make(App, &[f, x])
     }
-    fn apply(&mut self, f: E, xs: &[E]) -> E {
-        xs.iter().fold(f, |f, &x| self.app(f, x))
+    fn apply(&mut self, f: E, xs: &[E]) -> Result<E> {
+        xs.iter().try_fold(f, |f, &x| self.app(f, x))
     }
-    fn bind(&mut self, tag: Tag, tele: &[E], body: E) -> E {
+    fn bind(&mut self, tag: Tag, tele: &[E], body: E) -> Result<E> {
+        self.f.charge(tele.len())?;
         tele.iter()
             .rev()
-            .fold(body, |b, &t| self.db.make(tag, &[t, b]))
+            .try_fold(body, |b, &t| self.db.make(tag, &[t, b]))
     }
-    fn pi(&mut self, tele: &[E], body: E) -> E {
+    fn pi(&mut self, tele: &[E], body: E) -> Result<E> {
         self.bind(Pi, tele, body)
     }
-    fn signature_ty(&mut self, params: &[E], indices: &[E], body: E) -> E {
-        let ty = self.pi(indices, body);
+    fn signature_ty(&mut self, params: &[E], indices: &[E], body: E) -> Result<E> {
+        let ty = self.pi(indices, body)?;
         self.pi(params, ty)
     }
 }
@@ -193,11 +221,11 @@ impl Checker<'_> {
             }
             Const => {
                 for &l in self.db.arguments(node) {
-                    self.level(l)?;
+                    Self::level(self.db, self.params, l, &mut self.f)?;
                 }
             }
             Sort | Unit | Empty | SEmpty | Triv => {
-                self.level(i)?;
+                Self::level(self.db, self.params, i, &mut self.f)?;
             }
             _ => {}
         }
@@ -238,7 +266,7 @@ impl Checker<'_> {
         Ok(())
     }
     fn signature(&mut self, ty: E, kind: Kind) -> Result<()> {
-        self.sort(ty)?;
+        self.sort_id(ty)?;
         self.push(ty, kind)
     }
     fn field_ty(&mut self, field: &FieldDecl, base: u32, p: usize, n: usize) -> Result<E> {
@@ -249,14 +277,15 @@ impl Checker<'_> {
                 tele,
                 indices,
             } => {
-                let family = self.global(id(base, *member as usize)?, self.params);
-                let family = self.apply_vars(family, n + tele.len(), 0, p);
-                let ty = self.apply(family, indices);
-                self.pi(tele, ty)
+                let family = self.global(id(base, *member as usize)?, self.params)?;
+                let family = self.apply_vars(family, n + tele.len(), 0, p)?;
+                let ty = self.apply(family, indices)?;
+                self.pi(tele, ty)?
             }
         })
     }
     fn small(&mut self, ty: &E, sort: &L) -> Result<()> {
+        self.f.charge(sort.offsets().len())?;
         if self.sort(*ty)?.is_leq(sort) {
             Ok(())
         } else {
@@ -265,7 +294,7 @@ impl Checker<'_> {
     }
     fn extend_ctx(&mut self, tele: &[E]) -> Result<()> {
         for t in tele {
-            self.sort(*t)?;
+            self.sort_id(*t)?;
             self.ctx.push(*t)
         }
         Ok(())
@@ -309,8 +338,9 @@ impl Checker<'_> {
         // Check closed signatures only after every member passes its bound.
         let params = std::mem::take(&mut self.ctx);
         for d in &b.members {
-            let sort = self.universe(d.sort.clone());
-            let ty = self.signature_ty(&b.params, &d.indices, sort);
+            self.f.charge(d.sort.offsets().len())?;
+            let sort = self.universe(d.sort.clone())?;
+            let ty = self.signature_ty(&b.params, &d.indices, sort)?;
             self.signature(ty, Kind::Ind)?;
         }
         let first = id(self.next()?, count)?;
@@ -337,12 +367,12 @@ impl Checker<'_> {
                     self.ctx.push(ty);
                     fields.push(ty);
                 }
-                let family = self.global(id(base, i)?, b.univ_params);
-                let family = self.apply_vars(family, self.ctx.len(), 0, p);
-                let ty = self.apply(family, &ctor.result_indices);
-                self.sort(ty)?;
+                let family = self.global(id(base, i)?, b.univ_params)?;
+                let family = self.apply_vars(family, self.ctx.len(), 0, p)?;
+                let ty = self.apply(family, &ctor.result_indices)?;
+                self.sort_id(ty)?;
                 self.ctx.truncate(p);
-                let ty = self.signature_ty(&b.params, &fields, ty);
+                let ty = self.signature_ty(&b.params, &fields, ty)?;
                 self.push(
                     ty,
                     Kind::Ctor {
@@ -363,10 +393,10 @@ impl Checker<'_> {
         let mut targets = vec![];
         for (i, d) in b.members.iter().enumerate() {
             let n = p + d.indices.len();
-            let family = self.global(id(base, i)?, b.univ_params);
-            let target = self.apply_vars(family, n, 0, n);
-            let sort = self.universe(L::param(b.univ_params));
-            let motive = self.signature_ty(&d.indices, &[target], sort);
+            let family = self.global(id(base, i)?, b.univ_params)?;
+            let target = self.apply_vars(family, n, 0, n)?;
+            let sort = self.universe(L::param(b.univ_params))?;
+            let motive = self.signature_ty(&d.indices, &[target], sort)?;
             prefix.push(self.shift(motive, i, 0)?);
             targets.push(target);
         }
@@ -391,42 +421,42 @@ impl Checker<'_> {
                         domains.push(self.rebase(*t, a, m, r, later)?)
                     }
                     let n = args.len() + tele.len();
-                    let mut ih = self.variable(n + m - 1 - *member as usize);
+                    let mut ih = self.variable(n + m - 1 - *member as usize)?;
                     for t in indices {
                         let x = self.rebase(*t, tele.len(), m, r, later)?;
-                        ih = self.app(ih, x);
+                        ih = self.app(ih, x)?;
                     }
-                    let child = self.variable(n - 1 - r);
-                    let child = self.apply_vars(child, n, args.len(), tele.len());
-                    let body = self.app(ih, child);
-                    args.push(self.pi(&domains, body));
+                    let child = self.variable(n - 1 - r)?;
+                    let child = self.apply_vars(child, n, args.len(), tele.len())?;
+                    let body = self.app(ih, child)?;
+                    args.push(self.pi(&domains, body)?);
                 }
             }
             let n = p + m + args.len();
-            let value = self.global(id(base, m + j)?, b.univ_params);
-            let value = self.apply_vars(value, n, 0, p);
-            let value = self.apply_vars(value, n, p + m, k);
-            let mut result = self.variable(args.len() + m - 1 - member);
+            let value = self.global(id(base, m + j)?, b.univ_params)?;
+            let value = self.apply_vars(value, n, 0, p)?;
+            let value = self.apply_vars(value, n, p + m, k)?;
+            let mut result = self.variable(args.len() + m - 1 - member)?;
             for t in &ctor.result_indices {
                 let x = self.rebase(*t, 0, m, k, args.len() - k)?;
-                result = self.app(result, x);
+                result = self.app(result, x)?;
             }
-            let body = self.app(result, value);
-            let minor = self.pi(&args, body);
+            let body = self.app(result, value)?;
+            let minor = self.pi(&args, body)?;
             prefix.push(self.shift(minor, j, 0)?);
         }
         self.extend_ctx(&prefix)?;
         for (i, d) in b.members.iter().enumerate() {
             let r = d.indices.len();
-            let result = self.variable(r + count + m - i);
-            let result = self.apply_vars(result, r + 1, 0, r + 1);
+            let result = self.variable(r + count + m - i)?;
+            let result = self.apply_vars(result, r + 1, 0, r + 1)?;
             let mut tail = vec![];
             for (j, t) in d.indices.iter().chain([&targets[i]]).enumerate() {
                 tail.push(self.shift(*t, m + count, j)?)
             }
-            let tail = self.pi(&tail, result);
-            self.sort(tail)?;
-            let ty = self.pi(&prefix, tail);
+            let tail = self.pi(&tail, result)?;
+            self.sort_id(tail)?;
+            let ty = self.pi(&prefix, tail)?;
             self.push(
                 ty,
                 Kind::Rec {
@@ -457,11 +487,12 @@ impl Checker<'_> {
         self.extend_ctx(&b.params)?;
         self.extend_indices(&b.indices, &b.sort)?;
         let ctx = std::mem::take(&mut self.ctx);
-        let sort = self.universe(b.sort.clone());
-        let ty = self.signature_ty(&b.params, &b.indices, sort);
+        self.f.charge(b.sort.offsets().len())?;
+        let sort = self.universe(b.sort.clone())?;
+        let ty = self.signature_ty(&b.params, &b.indices, sort)?;
         self.signature(ty, Kind::CoInd)?;
-        let family = self.global(base, b.univ_params);
-        let target = self.apply_vars(family, n, 0, n);
+        let family = self.global(base, b.univ_params)?;
+        let target = self.apply_vars(family, n, 0, n)?;
         self.ctx = ctx;
         for (j, field) in b.fields.iter().enumerate() {
             if let FieldDecl::Rec {
@@ -474,8 +505,8 @@ impl Checker<'_> {
             let ty = self.field_ty(field, base, p, n)?;
             self.small(&ty, &b.sort)?;
             let cod = self.shift(ty, 1, 0)?;
-            let proj = self.pi(&[target], cod);
-            let ty = self.signature_ty(&b.params, &b.indices, proj);
+            let proj = self.pi(&[target], cod)?;
+            let ty = self.signature_ty(&b.params, &b.indices, proj)?;
             self.push(
                 ty,
                 Kind::Proj {
@@ -489,15 +520,15 @@ impl Checker<'_> {
         self.ctx.clear();
         self.params = b.univ_params.checked_add(1).ok_or(Error::Overflow)?;
         let mut prefix = b.params.clone();
-        let sort = self.universe(L::param(b.univ_params));
-        prefix.push(self.pi(&b.indices, sort));
+        let sort = self.universe(L::param(b.univ_params))?;
+        prefix.push(self.pi(&b.indices, sort)?);
         // Build (indices, state) once in the context of params and S.
         let mut inputs = vec![];
         for (j, t) in b.indices.iter().enumerate() {
             inputs.push(self.shift(*t, 1, j)?)
         }
-        let state = self.variable(r);
-        inputs.push(self.apply_vars(state, r, 0, r));
+        let state = self.variable(r)?;
+        inputs.push(self.apply_vars(state, r, 0, r)?);
         for (j, field) in b.fields.iter().enumerate() {
             let cod = match field {
                 FieldDecl::Plain(t) => self.rebase(*t, 0, 1, r, 1)?,
@@ -506,22 +537,22 @@ impl Checker<'_> {
                     for (i, t) in tele.iter().enumerate() {
                         domains.push(self.rebase(*t, i, 1, r, 1)?)
                     }
-                    let mut state = self.variable(r + 1 + tele.len());
+                    let mut state = self.variable(r + 1 + tele.len())?;
                     for t in indices {
                         let x = self.rebase(*t, tele.len(), 1, r, 1)?;
-                        state = self.app(state, x)
+                        state = self.app(state, x)?
                     }
-                    self.pi(&domains, state)
+                    self.pi(&domains, state)?
                 }
             };
-            let step = self.pi(&inputs, cod);
+            let step = self.pi(&inputs, cod)?;
             prefix.push(self.shift(step, j, 0)?);
         }
         let target = self.shift(target, 1, r)?;
         let target = self.shift(target, 1, 0)?;
-        let tail = self.pi(&inputs, target);
+        let tail = self.pi(&inputs, target)?;
         let tail = self.shift(tail, b.fields.len(), 0)?;
-        let ty = self.pi(&prefix, tail);
+        let ty = self.pi(&prefix, tail)?;
         self.signature(
             ty,
             Kind::Corec {
@@ -550,6 +581,7 @@ impl Checker<'_> {
         let mut h = self.whnf(t)?;
         let mut values = vec![];
         while let Ok([f, x, ..]) = self.expect(h, App) {
+            self.f.tick()?;
             values.push(x);
             h = f;
         }
@@ -569,13 +601,18 @@ impl Checker<'_> {
                 }),
                 Some(&Kind::Corec { params, fields }),
             ) if corec == i => {
+                // pos counts parameters and indices. Corec also takes the
+                // state family, one step per field and an initial state.
+                if values.len() != pos + fields + 2 {
+                    return Ok(None);
+                }
                 let shape = shape.clone();
                 let prefix = params + 1 + fields;
-                let step = self.apply(values[params + 1 + field], &values[prefix..]);
+                let step = self.apply(values[params + 1 + field], &values[prefix..])?;
                 if let FieldDecl::Rec { tele, indices, .. } = shape {
                     let mut actual = values[..params].to_vec();
                     actual.extend_from_slice(&values[prefix..values.len() - 1]);
-                    let builder = self.apply(h, &values[..prefix]);
+                    let builder = self.apply(h, &values[..prefix])?;
                     self.recursive(&tele, &indices, &actual, elim, builder, step)?
                 } else {
                     step
@@ -594,8 +631,11 @@ impl Checker<'_> {
                     ref fields,
                 }),
             ) if rec == id => {
+                if values.len() != params + fields.len() {
+                    return Ok(None);
+                }
                 let fields = fields.clone();
-                let mut result = self.apply(args[minor], &values[params..]);
+                let mut result = self.apply(args[minor], &values[params..])?;
                 for (j, field) in fields.iter().enumerate() {
                     if let FieldDecl::Rec {
                         member,
@@ -603,11 +643,12 @@ impl Checker<'_> {
                         indices,
                     } = field
                     {
+                        self.f.charge(self.db.arguments(elim).len())?;
                         let ls = self.db.arguments(elim).to_vec();
-                        let rec = self
-                            .db
-                            .push(Const, [first + u32::from(*member), 0, 0, 0], &ls);
-                        let builder = self.apply(rec, &args[..prefix]);
+                        let rec =
+                            self.db
+                                .push(Const, [first + u32::from(*member), 0, 0, 0], &ls)?;
+                        let builder = self.apply(rec, &args[..prefix])?;
                         let before = params + j;
                         let ih = self.recursive(
                             tele,
@@ -617,7 +658,7 @@ impl Checker<'_> {
                             builder,
                             values[before],
                         )?;
-                        result = self.app(result, ih);
+                        result = self.app(result, ih)?;
                     }
                 }
                 result
@@ -642,13 +683,12 @@ impl Checker<'_> {
             .db
             .arguments(head)
             .iter()
-            .map(|&l| self.level(l))
+            .map(|&l| Self::level(self.db, self.params, l, &mut self.f))
             .collect::<Result<Vec<_>>>()?;
         let mut memo = HashMap::new();
         let mut replace = |c: &mut Self, t: E, cut: usize| {
             let t = c.instantiate(t, &levels, &mut memo)?;
-            c.db.rewrite(t, word(cut), None, actual)
-                .ok_or(Error::Overflow)
+            c.db.rewrite(t, word(cut)?, None, actual, &mut c.f)
         };
         let n = tele.len();
         let mut domains = vec![];
@@ -658,11 +698,11 @@ impl Checker<'_> {
         let mut body = self.shift(builder, n, 0)?;
         for &t in indices {
             let x = replace(self, t, n)?;
-            body = self.app(body, x);
+            body = self.app(body, x)?;
         }
         let child = self.shift(child, n, 0)?;
-        let value = self.apply_vars(child, n, 0, n);
-        let body = self.app(body, value);
-        Ok(self.bind(Lam, &domains, body))
+        let value = self.apply_vars(child, n, 0, n)?;
+        let body = self.app(body, value)?;
+        self.bind(Lam, &domains, body)
     }
 }

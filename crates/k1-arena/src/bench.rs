@@ -65,8 +65,10 @@ pub fn run(mode: &str, case: &str) {
     } else {
         let mut db = Arena::default();
         let flat: Vec<_> = if case.starts_with("defs") {
-            let t = db.make(Tag::Nat, &[]);
-            (0..n).map(|i| Flat::Def(t, db.literal(i))).collect()
+            let t = db.make(Tag::Nat, &[]).unwrap();
+            (0..n)
+                .map(|i| Flat::Def(t, db.literal(i).unwrap()))
+                .collect()
         } else {
             inputs(case, n)
                 .into_iter()

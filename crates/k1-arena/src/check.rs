@@ -1,9 +1,9 @@
 //! K1 declaration checking. The checked prefix belongs to its arena and is never
-//! serialized by expression snapshots. Fuel counts checker steps, not bytes
-//! or the individual nodes visited by iterative arena rewrites.
+//! serialized by expression snapshots. Fuel includes open-node rewrites
+//! and canonical level traversal.
 use super::*;
 use ExprId as E;
-use k1::{Error, Fuel, LevelExpr as L, Result};
+use k1::LevelExpr as L;
 #[path = "nominal.rs"]
 mod nominal;
 pub use nominal::*;
@@ -41,11 +41,15 @@ impl Arena {
     pub fn add(&mut self, params: u16, decl: Decl, fuel: u64) -> Result<u32> {
         let id = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
         id.checked_add(1).ok_or(Error::Overflow)?;
+        let ty = match decl {
+            Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
+        };
+        self.validate_ids(&[ty])?;
+        if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
+            self.validate_ids(&[b])?;
+        }
         self.transaction(params, fuel, |c| {
-            let ty = match decl {
-                Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
-            };
-            c.sort(ty)?;
+            c.sort_id(ty)?;
             let mut body = None;
             if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
                 c.check(b, ty)?;
@@ -59,6 +63,7 @@ impl Arena {
     }
     /// Infer both terms before comparing at their common type.
     pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
+        self.validate_ids(&[a, b])?;
         self.transaction(params, fuel, |c| {
             let ty = c.infer(a)?;
             c.check(b, ty)?;
@@ -96,10 +101,14 @@ impl Checker<'_> {
         }
         Ok(n.operands.map(E))
     }
-    fn sort(&mut self, e: E) -> Result<L> {
+    fn sort_id(&mut self, e: E) -> Result<LevelId> {
         let t = self.head(e)?;
         let [E(l), ..] = self.expect(t, Sort)?;
-        Ok(self.db.export_level(l))
+        Ok(LevelId(l))
+    }
+    fn sort(&mut self, e: E) -> Result<L> {
+        let id = self.sort_id(e)?;
+        self.db.export_level(id.0, &mut self.f)
     }
     fn check(&mut self, e: E, t: E) -> Result<()> {
         let got = self.infer(e)?;
@@ -111,12 +120,12 @@ impl Checker<'_> {
     }
     fn fresh_app(&mut self, m: E) -> Result<E> {
         let f = self.lift(m, 1)?;
-        let x = self.db.var(0).unwrap();
-        Ok(self.db.make(App, &[f, x]))
+        let x = self.db.var(0)?;
+        self.db.make(App, &[f, x])
     }
     fn family(&mut self, m: E, t: E) -> Result<()> {
         let app = self.fresh_app(m)?;
-        self.under(t, |c| c.sort(app))?;
+        self.under(t, |c| c.sort_id(app))?;
         Ok(())
     }
     fn infer(&mut self, e: E) -> Result<E> {
@@ -149,22 +158,22 @@ impl Checker<'_> {
             }
             Const => self.constant(n, false)?.ok_or(Error::Unknown(a.0))?,
             Sort | Unit | Empty | SEmpty | Triv => {
-                let l = self.level(a.0)?;
+                let l = Self::level(self.db, self.params, a.0, &mut self.f)?;
                 match n.tag {
-                    Sort => self.universe(l.succ()?),
-                    Triv => self.db.push(Unit, n.operands, &[]),
-                    _ => self.universe(l),
+                    Sort => self.universe(l.succ()?)?,
+                    Triv => self.db.push(Unit, n.operands, &[])?,
+                    _ => self.universe(l)?,
                 }
             }
             Pi | Sigma => {
                 let l = self.sort(a)?;
                 let r = self.under(a, |k| k.sort(b))?;
-                self.universe(l.max(&r))
+                self.universe(l.max(&r))?
             }
             Lam => {
-                self.sort(a)?;
+                self.sort_id(a)?;
                 let t = self.under(a, |k| k.infer(b))?;
-                self.db.make(Pi, &[a, t])
+                self.db.make(Pi, &[a, t])?
             }
             App => {
                 let t = self.head(a)?;
@@ -173,7 +182,7 @@ impl Checker<'_> {
                 self.sub(cod, b)?
             }
             Pair => {
-                self.sort(a)?;
+                self.sort_id(a)?;
                 let t = self.whnf(a)?;
                 let [dom, cod, ..] = self.expect(t, Sigma)?;
                 self.check(b, dom)?;
@@ -187,7 +196,7 @@ impl Checker<'_> {
                 if n.tag == Fst {
                     dom
                 } else {
-                    let x = self.db.make(Fst, &[a]);
+                    let x = self.db.make(Fst, &[a])?;
                     self.sub(cod, x)?
                 }
             }
@@ -195,19 +204,19 @@ impl Checker<'_> {
                 let t = self.head(b)?;
                 self.expect(t, if n.tag == ElimEmpty { Empty } else { SEmpty })?;
                 self.family(a, t)?;
-                self.db.make(App, &[a, b])
+                self.db.make(App, &[a, b])?
             }
             Id | SEq => {
                 let l = self.sort(a)?;
                 self.check(b, a)?;
                 self.check(c, a)?;
-                self.universe(l)
+                self.universe(l)?
             }
             Refl | SRefl => {
-                self.sort(a)?;
+                self.sort_id(a)?;
                 self.check(b, a)?;
                 self.db
-                    .make(if n.tag == Refl { Id } else { SEq }, &[a, b, b])
+                    .make(if n.tag == Refl { Id } else { SEq }, &[a, b, b])?
             }
             J => {
                 let ty = self.head(c)?;
@@ -216,37 +225,37 @@ impl Checker<'_> {
                 self.under(t, |k| {
                     let u = k.lift(t, 1)?;
                     let z = k.lift(x, 1)?;
-                    let v = k.db.var(0).unwrap();
-                    let path = k.db.make(Id, &[u, z, v]);
+                    let v = k.db.var(0)?;
+                    let path = k.db.make(Id, &[u, z, v])?;
                     let m = k.fresh_app(a)?;
                     k.family(m, path)
                 })?;
-                let r = self.db.make(Refl, &[t, x]);
-                let base = self.apps(a, x, r);
+                let r = self.db.make(Refl, &[t, x])?;
+                let base = self.apps(a, x, r)?;
                 self.check(b, base)?;
-                self.apps(a, y, c)
+                self.apps(a, y, c)?
             }
             Squash => {
                 let l = self.sort(a)?;
-                self.universe(l)
+                self.universe(l)?
             }
             MkSquash => {
-                self.sort(a)?;
+                self.sort_id(a)?;
                 self.check(b, a)?;
-                self.db.make(Squash, &[a])
+                self.db.make(Squash, &[a])?
             }
             ElimSquash => {
                 let ty = self.head(c)?;
                 let [t, ..] = self.expect(ty, Squash)?;
                 self.family(a, ty)?;
                 let u = self.lift(t, 1)?;
-                let x = self.db.var(0).unwrap();
-                let packed = self.db.make(MkSquash, &[u, x]);
+                let x = self.db.var(0)?;
+                let packed = self.db.make(MkSquash, &[u, x])?;
                 let m = self.lift(a, 1)?;
-                let cod = self.squashed_app(m, packed);
-                let branch = self.db.make(Pi, &[t, cod]);
+                let cod = self.squashed_app(m, packed)?;
+                let branch = self.db.make(Pi, &[t, cod])?;
                 self.check(b, branch)?;
-                self.squashed_app(a, c)
+                self.squashed_app(a, c)?
             }
             UnsquashEmpty => {
                 let ty = self.head(a)?;
@@ -255,38 +264,38 @@ impl Checker<'_> {
                 self.expect(u, Empty)?;
                 u
             }
-            Nat => self.nat_types().1,
-            Zero | NatLit => self.nat_types().0,
+            Nat => self.nat_types()?.1,
+            Zero | NatLit => self.nat_types()?.0,
             Succ => {
-                let t = self.nat_types().0;
+                let t = self.nat_types()?.0;
                 self.check(a, t)?;
                 t
             }
             ElimNat => {
-                let t = self.nat_types().0;
+                let t = self.nat_types()?.0;
                 self.family(a, t)?;
-                let zero = self.db.make(Zero, &[]);
-                let base = self.db.make(App, &[a, zero]);
+                let zero = self.db.make(Zero, &[])?;
+                let base = self.db.make(App, &[a, zero])?;
                 self.check(b, base)?;
                 let ih = self.fresh_app(a)?;
                 let m = self.lift(a, 2)?;
-                let v = self.db.var(1).unwrap();
-                let next = self.db.make(Succ, &[v]);
-                let cod = self.db.make(App, &[m, next]);
-                let step = self.db.make(Pi, &[ih, cod]);
-                let ty = self.db.make(Pi, &[t, step]);
+                let v = self.db.var(1)?;
+                let next = self.db.make(Succ, &[v])?;
+                let cod = self.db.make(App, &[m, next])?;
+                let step = self.db.make(Pi, &[ih, cod])?;
+                let ty = self.db.make(Pi, &[t, step])?;
                 self.check(c, ty)?;
                 self.check(d, t)?;
-                self.db.make(App, &[a, d])
+                self.db.make(App, &[a, d])?
             }
         })
     }
-    fn apps(&mut self, f: E, x: E, y: E) -> E {
-        let fx = self.db.make(App, &[f, x]);
+    fn apps(&mut self, f: E, x: E, y: E) -> Result<E> {
+        let fx = self.db.make(App, &[f, x])?;
         self.db.make(App, &[fx, y])
     }
-    fn squashed_app(&mut self, f: E, x: E) -> E {
-        let fx = self.db.make(App, &[f, x]);
+    fn squashed_app(&mut self, f: E, x: E) -> Result<E> {
+        let fx = self.db.make(App, &[f, x])?;
         self.db.make(Squash, &[fx])
     }
     fn equal(&mut self, x: E, y: E, ty: E) -> Result<bool> {
@@ -306,14 +315,14 @@ impl Checker<'_> {
                     self.under(dom, |k| k.equal(l, r, cod))?
                 }
                 Sigma => {
-                    let a = self.db.make(Fst, &[x]);
-                    let b = self.db.make(Fst, &[y]);
+                    let a = self.db.make(Fst, &[x])?;
+                    let b = self.db.make(Fst, &[y])?;
                     if !self.equal(a, b, dom)? {
                         false
                     } else {
                         let t = self.sub(cod, a)?;
-                        let l = self.db.make(Snd, &[x]);
-                        let r = self.db.make(Snd, &[y]);
+                        let l = self.db.make(Snd, &[x])?;
+                        let r = self.db.make(Snd, &[y])?;
                         self.equal(l, r, t)?
                     }
                 }
@@ -392,7 +401,7 @@ impl Checker<'_> {
                 if n == 0 {
                     return Ok(false);
                 }
-                let pred = self.db.literal(n - 1);
+                let pred = self.db.literal(n - 1)?;
                 self.rigid(s, pred)?
             }
             (ElimNat, ElimNat) => {

@@ -255,9 +255,9 @@ fn depth_and_fuel_do_not_publish() {
     use k1_arena::Tag;
     use k1_arena::check::Decl as D;
     let mut db = Arena::new(true);
-    let n = db.make(Tag::Nat, &[]);
-    let z = db.literal(0);
-    let deep = (0..200).fold(z, |x, _| db.make(Tag::Succ, &[x]));
+    let n = db.make(Tag::Nat, &[]).unwrap();
+    let z = db.literal(0).unwrap();
+    let deep = (0..200).fold(z, |x, _| db.make(Tag::Succ, &[x]).unwrap());
     assert_eq!(db.add(0, D::Def(n, deep), GAS), Err(k1::Error::Depth));
     assert_eq!(db.add(0, D::Def(n, z), 0), Err(k1::Error::Fuel));
     assert_eq!(db.add(0, D::Def(n, z), GAS), Ok(0));
