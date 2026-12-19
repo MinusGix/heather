@@ -5,7 +5,7 @@ labels: [native,x86,semantics,testing]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 The copy of Rattle's x86-64 model ([[rattle-x86-model-adoption]]) is worth
@@ -54,3 +54,7 @@ Three sources, each catching what the others miss:
 A proved equivalence between the Lean and the copy. Minus (2026-12-18):
 "having a proved equivalence would also be neat, but that's kind of extra
 work that's not important right now."
+
+## Log
+
+- 2026-12-19: `config/` and the registers of `state/` are compared: 6,643 results the Lean computed (`lib/_tests/x86/x86_config_tests.hthr`, 3,252; `x86_state_tests.hthr`, 3,391; generator `lib/x86/evidence/lean/ConfigStateVectors.lean`, run by `scripts/lean-import/vectors.sh`). Every feature is held to its CPUID leaf, register and bit, every quirk to its vendor and choice, each profile assumption is asked at all 555 choices, and each register with a bit layout is read from a word of each single bit and written back. The generator takes the copy's names from the importer (`vectors.py`), lists a type's constructors and a type's definitions by Lean metaprogram (`ctors%`, `constsOf%`), and prints values with arguments as Heather expressions (`derive_h`), so a table is compared whole. All of `config/` held on the first run. 22 of the state results did not: `Exception::escalate`, printed arm for arm from its source, differed at 22 of 88 inputs because Heather's `match` ran another arm's body ([[shared-arm-body-shadowed-by-inner-level]], fixed). Not yet compared: `machine/`, `sem/`, and the state records that hold tables or guest state (`Regs`, `Virt`, `Apic`, VMX, SVM).

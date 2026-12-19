@@ -42,8 +42,8 @@ by hand: a correction is a change to a rule, and the file is printed again.
 | `base/table.hthr` | `X86/Base/Table.lean` | `x86_base_tests` (`table_*`); see D2, D4 |
 | `base/address.hthr` | `X86/Base/Address.lean` | `x86_base_tests` (`overlap_*` to `wrap_*`) |
 | `base/lts.hthr` | `X86/Base/Lts.lean` | nothing computes; read against the source. See D5 |
-| `config/`: `feature`, `chip_result`, `choice`, `profile`, `vmx`, `config`, `quirk` | `X86/Config/*.lean` | printed by rule; no vectors yet (§5) |
-| `state/`: `cet`, `debug`, `fred`, `control`, `guest_space`, `paging`, `mxcsr`, `x87`, `tiles`, `uintr`, `segment`, `svm_exit`, `svm_state`, `vmx_exit`, `vmx_state`, `virt`, `regs`, `translation`, `interrupt`, `apic` | `X86/State/*.lean` | printed by rule; no vectors yet (§5) |
+| `config/`: `feature`, `chip_result`, `choice`, `profile`, `vmx`, `config`, `quirk` | `X86/Config/*.lean` | printed by rule; 3,252 results the Lean computed (§5) |
+| `state/`: `cet`, `debug`, `fred`, `control`, `guest_space`, `paging`, `mxcsr`, `x87`, `tiles`, `uintr`, `segment`, `svm_exit`, `svm_state`, `vmx_exit`, `vmx_state`, `virt`, `regs`, `translation`, `interrupt`, `apic` | `X86/State/*.lean` | printed by rule; 3,391 results the Lean computed, for the registers, exceptions, segments and tiles (§5) |
 | `machine/guest/guest_notice.hthr`, `machine/memory.hthr`, `machine/request.hthr`, `machine/prog.hthr` | the same under `X86/Machine/` | printed by rule; see D8, D9 |
 | `sem/interleave.hthr`, `sem/sem.hthr` | `X86/Sem/Interleave.lean`, `X86/Sem/Sem.lean` | printed by rule |
 
@@ -220,6 +220,27 @@ sign bit alone, all ones, shifts by the width and past it, division by
 zero, positions past the end, and a fixed pseudo-random sequence so that
 the operators also meet operands nobody chose.
 
+What is held so far:
+
+| Test module | Generator | Results | Of |
+|---|---|---|---|
+| `x86_bits_tests` | `BitsVectors.lean` | 2,003 | `base/bits` |
+| `x86_base_tests` | `BaseVectors.lean` | 658 | `base/{size,table,address,prelude}` |
+| `x86_config_tests` | `ConfigStateVectors.lean config` | 3,252 | `config/` |
+| `x86_state_tests` | `ConfigStateVectors.lean state` | 3,391 | `state/` |
+
+For `config/` every feature is held to its CPUID leaf, register and bit
+(243), every quirk to its vendor and its choice (2 × 93), and each of the
+four assumptions about a profile is asked at every one of the 555 choices.
+For `state/` each register that has a bit layout is read from a word and
+written back, at a word of no bits, of all, of each bit alone and of a few
+nobody chose (`Flags`, `SystemFlags`, `Cr0`, `Cr3`, `Cr4`, `Efer`, `Xcr0`,
+`Dr6`, `Dr7`, `DebugCtl`, `Mxcsr`, `X87Control`, the x87 status and tag
+words, `Selector`, `Star`, `CetControl`, `FredConfig`, `LvtEntry`), so every
+bit position meets a word in which it alone is set; the functions on
+exceptions, interrupts, segments, accesses, tiles and the APIC's
+destinations are asked at values of each constructor.
+
 To regenerate (Lean 4.33.1, the toolchain upstream pins), in a checkout of
 upstream at the commit above:
 
@@ -235,16 +256,39 @@ lake env lean --run <heather>/lib/x86/evidence/lean/BitsVectors.lean > <heather>
 lake env lean --run <heather>/lib/x86/evidence/lean/BaseVectors.lean > <heather>/lib/_tests/x86/x86_base_tests.hthr
 ```
 
+The generators for the printed files do not restate the copy's names. They
+print the Lean name of each constructor and definition, and
+`scripts/lean-import/vectors.sh` writes the importer's spelling in its
+place (`scripts/lean-import/README.md`):
+
+```bash
+scripts/lean-import/vectors.sh <upstream>/x86-model/x86/lean lib/x86/evidence/lean/ConfigStateVectors.lean lib/_tests/x86/x86_config_tests.hthr config
+```
+
+```bash
+scripts/lean-import/vectors.sh <upstream>/x86-model/x86/lean lib/x86/evidence/lean/ConfigStateVectors.lean lib/_tests/x86/x86_state_tests.hthr state
+```
+
 The files printed by `scripts/lean-import` are held to their source in
 another way as well: the printer reads the names, types and implicit
 arguments from Lean's own elaboration and applies one rule to each form, so
 a file is wrong only where a rule is, and a wrong rule is wrong everywhere
 it applies, where the kernel or a vector meets it. Each batch is checked by
-the kernel with and without the cache. That is not yet a comparison of
-results: for `config/`, `state/`, `machine/` and `sem/` no vector has been
-computed so far. Next are the state records (each register's `ofBits` and
-`toBits` both ways, the tables' lookups), then `Prog` and `Sem` run on
-small programs against scripted answers.
+the kernel with and without the cache.
+
+The kernel's check is not a comparison of results, and the first comparison
+showed why. All of `config/` held at once. In `state/`, 22 of the 3,391
+results did not: `Exception::escalate`, whose text was the source's arm for
+arm, gave a different answer at 22 of its 88 inputs. The fault was in
+Heather: a `match` with overlapping arms ran another arm's body
+(`issues/shared-arm-body-shadowed-by-inner-level.md`, fixed). No rule of
+the printer and no reading of the file would have found it.
+
+Not yet compared: `machine/` and `sem/` (the memory system is a relation;
+`Prog` and `Sem` are to be run on small programs against scripted answers),
+and in `state/` the records that hold tables or guest state (`Regs`,
+`Virt`, `Apic`, the VMX and SVM state), whose functions need a whole
+register file to be built on both sides.
 
 Later, once instructions decode: the hardware observations of Sequent's
 x86-hol replayed against the copy (`issues/x86-hol-observation-replay.md`),
@@ -278,6 +322,7 @@ marker, so that the spelling can be turned back when the gap closes.
 | A comparison under a generic parameter is read as a proposition | `comparison-of-comparisons-not-read-as-bool` | `(a != b: Bool)` |
 | `Pointed::ret` in a block argument cannot find what it is a computation in | `carrier-not-read-from-open-expected-type` | `Pointed::ret(e, M := Sem)` |
 | `generate decidable_eq` needs the user's module to import `bool` | `generated-decidable-eq-needs-bool-imported` | the import |
+| A `match` with overlapping arms ran another arm's body, silently | `shared-arm-body-shadowed-by-inner-level` | fixed; found by the vectors (§5) |
 | A comparison inside a call's arguments was refused on the right of `=` | `comparison-refused-in-arguments-after-equals` | fixed |
 | An instance made by `generate` was not found on first use under the cache | `instance-demand-misses-generated-instance` | fixed |
 | `a < b` decided or not by the state of the cache | `instance-demand-misses-unfolded-carrier` | fixed |

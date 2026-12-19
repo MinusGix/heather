@@ -241,6 +241,20 @@ def snake(s):
     return re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', s).lower()
 
 
+def heather_path(names, cname):
+    """A model constant's Heather path: `X86.Dr7.kind` -> `Dr7::kind`."""
+    if cname in NAME_OVERRIDES:
+        return NAME_OVERRIDES[cname]
+    parts = cname.split('.')
+    for k in range(len(parts), 1, -1):
+        renamed = names.get('type:' + '.'.join(parts[:k]))
+        if renamed:
+            return '::'.join([renamed] + [local_name(p) for p in parts[k:]])
+    if parts[0] == 'X86':
+        parts = parts[1:]
+    return '::'.join(local_name(p) for p in parts)
+
+
 def module_path(lean_module):
     return '::'.join(snake(p) for p in lean_module.split('.'))
 
@@ -532,17 +546,7 @@ class Module:
         return raw
 
     def hpath(self, cname):
-        """A model constant's Heather path: `X86.Dr7.kind` -> `Dr7::kind`."""
-        if cname in NAME_OVERRIDES:
-            return NAME_OVERRIDES[cname]
-        parts = cname.split('.')
-        for k in range(len(parts), 1, -1):
-            renamed = self.names.get('type:' + '.'.join(parts[:k]))
-            if renamed:
-                return '::'.join([renamed] + [local_name(p) for p in parts[k:]])
-        if parts[0] == 'X86':
-            parts = parts[1:]
-        return '::'.join(local_name(p) for p in parts)
+        return heather_path(self.names, cname)
 
     def ctor_name(self, cname):
         if cname in CORE_CTORS:

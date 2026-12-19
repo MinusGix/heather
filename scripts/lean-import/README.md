@@ -77,6 +77,37 @@ A new module is then added to `lib/x86.hthr`, and `scripts/fmt --check
 lib/x86` and `heather check --cache --review` are run on it; the printer's
 output is already in the formatter's form.
 
+## Comparing results with the Lean
+
+The kernel's check shows that what was printed is well typed, not that it
+computes what the source computes. For that the generators under
+`lib/x86/evidence/lean/` evaluate the Lean definitions on chosen inputs and
+print the results as Heather theorems about the copy
+(`lib/x86/README.md` §5). A generator for printed modules does not restate
+the copy's names. It prints the Lean name, `⟦c:X86.Quirk.amdApic⟧` for a
+constructor and `⟦d:X86.Feature.sse3⟧` for a definition, and
+**`vectors.py`** writes the spelling this importer gave it, from
+`names.json` and the same path rule `translate.py` uses. A constructor is
+written `Type::Ctor`, so the test module need not know which types share a
+name; a constructor with no name recorded is an error.
+
+**`vectors.sh`** runs a generator, the name pass and `scripts/fmt`:
+
+```bash
+scripts/lean-import/vectors.sh <rattle>/x86-model/x86/lean lib/x86/evidence/lean/ConfigStateVectors.lean lib/_tests/x86/x86_state_tests.hthr state
+```
+
+`ConfigStateVectors.lean` has three small pieces of Lean metaprogramming
+that later generators can copy: `ctors% T` (the constructors of `T` that
+take no arguments, so a table is asked at every entry), `constsOf% T`
+(every definition `T.x : T`, so every feature is compared, not a chosen
+few), and `derive_h T` (a value of `T` as the Heather expression for it,
+constructor by constructor, so a function can be asked at values with
+arguments and its result compared as a value).
+
+A batch is not done when it checks. It is done when its results are
+compared, or the README says which are not.
+
 ## What is kept between runs
 
 | File | What it holds | Written by |
@@ -123,6 +154,11 @@ the spelling can be turned back by script when the gap closes.
   the rule where the table says its kind lives, print the module again,
   and check. `python3 scripts/lean-import/translate.py <dump> <source>`
   alone prints to stdout.
+- **A result differs from the Lean.** Read the printed function against
+  its source first. If the text is the source's, the fault is below the
+  printer: the first such case was Heather's own `match`
+  (`issues/shared-arm-body-shadowed-by-inner-level.md`). Reduce it to a
+  function of a few lines outside the model, file it, and fix it there.
 - **A rule prints something Heather refuses.** The check is the test of
   every rule: a rule is right when what it prints checks and reads as its
   source. Three rules were wrong in ways found only because the check
