@@ -42,14 +42,14 @@ by hand: a correction is a change to a rule, and the file is printed again.
 | `base/table.hthr` | `X86/Base/Table.lean` | `x86_base_tests` (`table_*`); see D2, D4 |
 | `base/address.hthr` | `X86/Base/Address.lean` | `x86_base_tests` (`overlap_*` to `wrap_*`) |
 | `base/lts.hthr` | `X86/Base/Lts.lean` | nothing computes; read against the source. See D5 |
-| `config/`: `feature`, `chip_result`, `choice`, `profile`, `vmx`, `config`, `quirk` | `X86/Config/*.lean` | printed by rule; 3,252 results the Lean computed (§5) |
+| `config/`: `feature`, `chip_result`, `choice`, `profile`, `vmx`, `config`, `quirk` | `X86/Config/*.lean` | printed by rule; 3,252 results the Lean computed, and sampled results (§5) |
 | `state/`: `cet`, `debug`, `fred`, `control`, `guest_space`, `paging`, `mxcsr`, `x87`, `tiles`, `uintr`, `segment`, `svm_exit`, `svm_state`, `vmx_exit`, `vmx_state`, `virt`, `regs`, `translation`, `interrupt`, `apic` | `X86/State/*.lean` | printed by rule; 3,391 results the Lean computed, for the registers, exceptions, segments and tiles (§5) |
-| `state/`: `mode`, `descriptor`, `vmcb`, `vmcs` | `X86/State/*.lean` | printed by rule; nothing compared yet |
-| `machine/guest/guest_notice.hthr`, `machine/memory.hthr`, `machine/request.hthr`, `machine/prog.hthr` | the same under `X86/Machine/` | printed by rule; see D8, D9 |
-| `machine/`: `page_entry`, `apic_rules`, `guest/arrival`, `guest/tlb_flush` | the same under `X86/Machine/` | printed by rule; nothing compared yet |
-| `sem/interleave.hthr`, `sem/sem.hthr` | `X86/Sem/Interleave.lean`, `X86/Sem/Sem.lean` | printed by rule |
-| `sem/order.hthr`, `sem/physical.hthr` | `X86/Sem/Order.lean`, `X86/Sem/Physical.lean` | printed by rule; nothing compared yet |
-| `syntax/operand`, `arith/lanes`, `arith/ieee`, `chip/chip`, `chip/covered`, `decode/parser`, `delivery/event_kind`, `msr/xsave_offsets`, `theory/ex86` | the same under `X86/` | printed by rule; nothing compared yet |
+| `state/`: `mode`, `descriptor`, `vmcb`, `vmcs` | `X86/State/*.lean` | printed by rule; sampled results (§5) |
+| `machine/guest/guest_notice.hthr`, `machine/memory.hthr`, `machine/request.hthr`, `machine/prog.hthr` | the same under `X86/Machine/` | printed by rule; see D8, D9; sampled results (§5) |
+| `machine/`: `page_entry`, `apic_rules`, `guest/arrival`, `guest/tlb_flush` | the same under `X86/Machine/` | printed by rule; sampled results (§5) |
+| `sem/interleave.hthr`, `sem/sem.hthr` | `X86/Sem/Interleave.lean`, `X86/Sem/Sem.lean` | printed by rule; sampled results (§5) |
+| `sem/order.hthr`, `sem/physical.hthr` | `X86/Sem/Order.lean`, `X86/Sem/Physical.lean` | printed by rule; sampled results (§5) |
+| `syntax/operand`, `arith/lanes`, `arith/ieee`, `chip/chip`, `chip/covered`, `decode/parser`, `delivery/event_kind`, `msr/xsave_offsets`, `theory/ex86` | the same under `X86/` | printed by rule; sampled results (§5) |
 
 That is 58 of the 351. The first 39: the words and tables, the
 configuration of a processor, its registers and other state, the memory
@@ -266,6 +266,9 @@ What is held so far:
 | `x86_base_tests` | `BaseVectors.lean` | 658 | `base/{size,table,address,prelude}` |
 | `x86_config_tests` | `ConfigStateVectors.lean config` | 3,252 | `config/` |
 | `x86_state_tests` | `ConfigStateVectors.lean state` | 3,391 | `state/` |
+| `x86_sampled_state_tests` | `ModuleVectors.lean` | 2,735, and 80 held | `config/`, `chip/`, `state/` |
+| `x86_sampled_machine_tests` | `ModuleVectors.lean` | 745, and 6 held | `machine/`, `sem/`, `delivery/`, `msr/`, `theory/` |
+| `x86_sampled_insn_tests` | `ModuleVectors.lean` | 901, and 80 held | `syntax/`, `arith/`, `decode/` |
 
 For `config/` every feature is held to its CPUID leaf, register and bit
 (243), every quirk to its vendor and its choice (2 × 93), and each of the
@@ -278,6 +281,35 @@ words, `Selector`, `Star`, `CetControl`, `FredConfig`, `LvtEntry`), so every
 bit position meets a word in which it alone is set; the functions on
 exceptions, interrupts, segments, accesses, tiles and the APIC's
 destinations are asked at values of each constructor.
+
+`ModuleVectors.lean` is not written for one file: given modules of the
+model, it asks every definition in them at sampled arguments and prints
+the value Lean reduces each call to. It samples numbers, Booleans,
+integers, words (no bits, one, all, the sign bit, every other, two chosen
+by no one; widths 8 to 64 where the width is an argument), the model's
+enumerations and named values, and its other types built from samples of
+their fields, two levels down. A definition is left out, and counted, when
+an argument is a type, a function or a record that holds one (`Regs`,
+`CpuModel`, `Sem.Env`), or when its value is not data: 332 of the
+definitions so far, listed by the generator with the reason. Words wider
+than 256 bits are sampled only at values of 64 bits, so the high fields
+of a VMCB are not compared: a field read from a 16384-bit literal of full
+size takes the kernel minutes
+(`issues/bitvector-literal-entry-cost.md`).
+
+A result Heather's kernel cannot decide yet is not dropped. It stays in
+the test module as a comment that names the issue in the way
+(`// blocked by [[nat-divmod-literal-unary]]: theorem …`), listed in
+`evidence/blocked/<test module>.tsv`, and becomes a theorem again when the
+issue is closed and the row is taken off the list. Of the 166 held now,
+100 wait on division of naturals (the floating point of `arith/ieee`
+divides throughout; the VMCS field codes, lane positions and alignment
+take remainders) and 66 on shifts by hundreds of places in a 16384-bit
+word or 16 thousand in a 16-bit one (`issues/bitvec-rotates-and-wide-ops.md`).
+Heather's untrusted evaluator (`heather eval`) was asked each of them as
+well, which proves nothing but would show a difference: 73 agree with the
+Lean, none differs, and on the other 93 (the floating point, and VMCB
+words written at high offsets) it runs out of fuel too.
 
 To regenerate (Lean 4.33.1, the toolchain upstream pins), in a checkout of
 upstream at the commit above:
@@ -307,6 +339,13 @@ scripts/lean-import/vectors.sh <upstream>/x86-model/x86/lean lib/x86/evidence/le
 scripts/lean-import/vectors.sh <upstream>/x86-model/x86/lean lib/x86/evidence/lean/ConfigStateVectors.lean lib/_tests/x86/x86_state_tests.hthr state
 ```
 
+and each `x86_sampled_*_tests` with `ModuleVectors.lean` and the modules
+its header lists:
+
+```bash
+scripts/lean-import/vectors.sh <upstream>/x86-model/x86/lean lib/x86/evidence/lean/ModuleVectors.lean lib/_tests/x86/x86_sampled_machine_tests.hthr X86.Machine.Guest.GuestNotice X86.Machine.Memory …
+```
+
 The files printed by `scripts/lean-import` are held to their source in
 another way as well: the printer reads the names, types and implicit
 arguments from Lean's own elaboration and applies one rule to each form, so
@@ -322,11 +361,11 @@ Heather: a `match` with overlapping arms ran another arm's body
 (`issues/shared-arm-body-shadowed-by-inner-level.md`, fixed). No rule of
 the printer and no reading of the file would have found it.
 
-Not yet compared: `machine/` and `sem/` (the memory system is a relation;
-`Prog` and `Sem` are to be run on small programs against scripted answers),
-and in `state/` the records that hold tables or guest state (`Regs`,
-`Virt`, `Apic`, the VMX and SVM state), whose functions need a whole
-register file to be built on both sides.
+Not yet compared: the memory system's relations, and `Prog` and `Sem`,
+which are to be run on small programs against scripted answers; the
+functions of a whole register file or a processor model (`Regs`,
+`CpuModel`, the APIC's tables), which need one built on both sides; and
+the 166 held rows above.
 
 Later, once instructions decode: the hardware observations of Sequent's
 x86-hol replayed against the copy (`issues/x86-hol-observation-replay.md`),

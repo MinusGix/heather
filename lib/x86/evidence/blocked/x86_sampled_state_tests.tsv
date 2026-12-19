@@ -1,0 +1,88 @@
+# Theorems of lib/_tests/x86/x86_sampled_state_tests.hthr that the kernel runs out of
+# fuel on, each with the issue that would let it decide them. scripts/lean-import/vectors.sh
+# prints them as comments; the result Lean computed stays in the file. A row is removed when
+# its issue is closed.
+
+# a shift by k places is k one-bit shifts, each as long as the word
+Dr7_kind_23	bitvec-rotates-and-wide-ops
+Dr7_length_19	bitvec-rotates-and-wide-ops
+Dr7_length_23	bitvec-rotates-and-wide-ops
+Vmcb_control_23	bitvec-rotates-and-wide-ops
+Vmcb_flag_23	bitvec-rotates-and-wide-ops
+Vmcb_intercepts_23	bitvec-rotates-and-wide-ops
+Vmcb_lastApic_0	bitvec-rotates-and-wide-ops
+Vmcb_lastApic_1	bitvec-rotates-and-wide-ops
+Vmcb_lastApic_2	bitvec-rotates-and-wide-ops
+Vmcb_lastApic_3	bitvec-rotates-and-wide-ops
+Vmcb_logIndex_0	bitvec-rotates-and-wide-ops
+Vmcb_logIndex_1	bitvec-rotates-and-wide-ops
+Vmcb_logIndex_2	bitvec-rotates-and-wide-ops
+Vmcb_logIndex_3	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_0	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_1	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_2	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_3	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_4	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_5	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_6	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_7	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_8	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_9	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_10	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_11	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_12	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_13	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_14	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_15	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_16	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_17	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_18	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_19	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_20	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_21	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_22	bitvec-rotates-and-wide-ops
+Vmcb_setFlag_23	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_0	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_1	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_2	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_3	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_4	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_5	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_6	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_7	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_8	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_9	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_10	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_11	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_12	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_13	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_14	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_15	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_16	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_17	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_18	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_19	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_20	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_21	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_22	bitvec-rotates-and-wide-ops
+Vmcb_setVTpr_23	bitvec-rotates-and-wide-ops
+Vmcb_word_5	bitvec-rotates-and-wide-ops
+Vmcb_word_11	bitvec-rotates-and-wide-ops
+Vmcb_word_17	bitvec-rotates-and-wide-ops
+Vmcb_word_23	bitvec-rotates-and-wide-ops
+
+# `/` and `%` on `Nat` take a step per unit of the dividend
+Vmcb_frame_5	nat-divmod-literal-unary
+Vmcb_frame_11	nat-divmod-literal-unary
+Vmcb_frame_12	nat-divmod-literal-unary
+Vmcb_frame_13	nat-divmod-literal-unary
+Vmcb_frame_17	nat-divmod-literal-unary
+Vmcb_frame_18	nat-divmod-literal-unary
+Vmcb_frame_19	nat-divmod-literal-unary
+Vmcb_frame_23	nat-divmod-literal-unary
+Vmcs_hasUpperHalf_17	nat-divmod-literal-unary
+Vmcs_holdsGuest_17	nat-divmod-literal-unary
+Vmcs_reportsExit_17	nat-divmod-literal-unary
+Vmcs_typeCode_17	nat-divmod-literal-unary
+Vmcs_width_17	nat-divmod-literal-unary
+Vmcs_widthCode_17	nat-divmod-literal-unary

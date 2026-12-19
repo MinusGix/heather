@@ -1,0 +1,12 @@
+# Theorems of lib/_tests/x86/x86_sampled_machine_tests.hthr that the kernel runs out of
+# fuel on, each with the issue that would let it decide them. scripts/lean-import/vectors.sh
+# prints them as comments; the result Lean computed stays in the file. A row is removed when
+# its issue is closed.
+
+# `/` and `%` on `Nat` take a step per unit of the dividend
+Physical_aligned_22	nat-divmod-literal-unary
+Physical_aligned_23	nat-divmod-literal-unary
+Physical_lineOffset_17	nat-divmod-literal-unary
+Physical_within_9	nat-divmod-literal-unary
+Physical_within_18	nat-divmod-literal-unary
+Physical_within_23	nat-divmod-literal-unary
