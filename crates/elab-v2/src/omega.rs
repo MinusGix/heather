@@ -26,7 +26,7 @@ impl Module {
     pub(super) fn commit_omega(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str,
                                accept: &mut impl FnMut(Decl)) -> Result<Decl> {
         let mut staged = self.preflight()?;
-        let (laws, decls) = record::install(&mut staged).map_err(|e| {
+        let (laws, decls) = heather_k1_omega::NatArithLemmas::install_with_decls(&mut staged).map_err(|e| {
             let mut error = Error::from(e);
             error.message = format!("omega failed to install Nat arithmetic: {}",error.message);
             error

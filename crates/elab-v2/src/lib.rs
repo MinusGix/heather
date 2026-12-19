@@ -7,7 +7,6 @@ mod solve;
 mod reduce;
 mod term;
 mod omega;
-mod record;
 mod nominal;
 mod instance;
 
