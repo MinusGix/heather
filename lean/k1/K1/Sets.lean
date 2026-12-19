@@ -695,5 +695,68 @@ theorem sigmaSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {A : ZFSet.{4}} {B : ZFSet.
   · exact mem_U2.mpr (dep_mem_ULevel_aux.{2, 4} ulift_sigmaSet.{2, 4} (mem_U2.mp hA) (fun a ha => mem_U2.mp (hB a ha)))
   · exact mem_U3.mpr (dep_mem_ULevel_aux.{3, 4} ulift_sigmaSet.{3, 4} (mem_U3.mp hA) (fun a ha => mem_U3.mp (hB a ha)))
 
+/-! Streams as the final coalgebra for X ↦ A × X. -/
+noncomputable section
+
+def streamSet (A : ZFSet.{4}) := piSet natSet (fun _ => A)
+
+def headSet (s : ZFSet.{4}) := appSet s (natOfNat 0)
+
+def tailSet (s : ZFSet.{4}) := lamSet natSet (fun i => appSet s (succSet i))
+
+theorem streamSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {A : ZFSet.{4}}
+    (ha : A ∈' ULevel l) : streamSet A ∈' ULevel l :=
+  piSet_mem_ULevel hl (ULevel_sub (Nat.zero_le l) hl natSet_mem_U0) (fun _ _ => ha)
+
+theorem stream_destruct {A s : ZFSet.{4}} (hs : s ∈' streamSet A) :
+    headSet s ∈' A ∧ tailSet s ∈' streamSet A := by
+  refine ⟨appSet_mem hs (mem_natSet.mpr ⟨0,rfl⟩), lamSet_mem_piSet ?_⟩
+  intro i hi
+  obtain ⟨n,rfl⟩ := mem_natSet.mp hi
+  exact appSet_mem hs (mem_natSet.mpr ⟨n+1,rfl⟩)
+
+def IsUnfold {S : Type u} (A : ZFSet.{4}) (out : S → ZFSet.{4}) (next : S → S)
+    (f : S → ZFSet.{4}) :=
+  ∀ x, f x ∈' streamSet A ∧ headSet (f x) = out x ∧ tailSet (f x) = f (next x)
+
+theorem stream_final {S : Type u} {A : ZFSet.{4}} (out : S → ZFSet.{4}) (next : S → S)
+    (ho : ∀ x, out x ∈' A) :
+    ∃ f, IsUnfold A out next f ∧ ∀ g, IsUnfold A out next g → g = f := by
+  let run : Nat → S → ZFSet.{4} := Nat.rec out (fun _ prev x => prev (next x))
+  let f := fun x => lamSet natSet (fun i => run (toNatSet i) x)
+  have atNat (x : S) (n : Nat) : appSet (f x) (natOfNat n) = run n x := by
+    unfold f
+    rw [appSet_lamSet (mem_natSet.mpr ⟨n,rfl⟩), toNatSet_natOfNat]
+  have mem (x : S) : f x ∈' streamSet A := by
+    apply lamSet_mem_piSet
+    intro i _
+    suffices ∀ n, run n x ∈' A from this (toNatSet i)
+    intro n
+    induction n generalizing x with
+    | zero => exact ho x
+    | succ n ih => exact ih (next x)
+  refine ⟨f, ?_, ?_⟩
+  · intro x
+    refine ⟨mem x, atNat x 0, piSet_eta (stream_destruct (mem x)).2 (mem (next x)) ?_⟩
+    intro i hi
+    unfold tailSet
+    rw [appSet_lamSet hi]
+    obtain ⟨n,rfl⟩ := mem_natSet.mp hi
+    exact (atNat x (n+1)).trans (atNat (next x) n).symm
+  · intro g hg
+    funext x
+    apply piSet_eta (hg x).1 (mem x)
+    intro i hi
+    obtain ⟨n,rfl⟩ := mem_natSet.mp hi
+    clear hi
+    rw [atNat]
+    induction n generalizing x with
+    | zero => exact (hg x).2.1
+    | succ n ih =>
+      have step := ih (next x)
+      rw [← (hg x).2.2, tailSet, appSet_lamSet (mem_natSet.mpr ⟨n,rfl⟩)] at step
+      exact step
+
+end
 end ZFSet
 end K1.Model

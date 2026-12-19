@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All eight modules
-use only Lean and Std. The audit lists all 98 explicitly named public theorems.
+use only Lean and Std. The audit lists all 102 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -17,7 +17,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 98 public theorems are checked without admitted proofs or project axioms.
+All 102 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -31,6 +31,8 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Conv | `left`, `right`, `refl`, `symm`, `trans`, `equivalence`, `single` |
 | K1.Conv | `pi`, `sigma`, `id`, `seq`, `squash`, `succ`, `fst`, `snd`, `pi_eta`, `sigma_eta` |
 | K1.Model.ZFSet | 25 set membership, closure, computation and extensionality lemmas |
+| K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
+| K1.Model | `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
@@ -122,19 +124,50 @@ sides canonical. Level substitution takes a total parameter assignment.
 substitution takes outermost-first arguments and lifts them under binders.
 
 The original judgments are unbounded. Global lookup supplies instantiated
-types and transparent bodies at checked arity. Signature validation, sharing,
+types and transparent bodies at checked arity. Executable signature validation, sharing,
 Rust's sorted scan, radix table, machine bounds and fuel remain open.
 See the [K1 proof plan](../../docs/kernel/k1-metatheory.md).
 
 ## Bounded consistency
 
-`K1.Model.consistent v d l e` proves `¬ K1.Model.HasType v d [] e (.Empty l)`
-for every assignment `v : Nat → Nat`, signature `d`, level `l` and term `e`.
-The proof uses no signature assumptions. The modeled judgments omit
-constant lookup and delta. They keep the original level validity checks.
+`K1.Model.consistent ok l e` proves `¬ K1.Model.HasType v d [] e (.Empty l)`
+given `ok : SigValid v n d γ`. Here `v : Nat → Nat` interprets level parameters
+and `γ : Nat → List Level → ZFSet.{4}` interprets global instances. Both
+typing and conversion use the same tables throughout a derivation.
 The sort rule requires `u.eval v ≤ 2` so its successor fits in U₃.
-All universe lookups use `min (u.eval v) 3`, which preserves max.
-The bound applies throughout the derivation, including conversion premises.
+Universe lookups use `min (u.eval v) 3`, which preserves max.
+The bound applies throughout, including conversion and declaration premises.
+
+### Global declarations
+
+`SigValid` starts with an empty table and a fixed number of ambient level
+parameters. Each extension installs slot `n` after checking it against the
+first `n` slots. For **every** list of valid levels of the declared arity,
+the instantiated type must be closed, refer only to older slots
+(`Nominal.Raw`) and have a sort in the bounded judgment. The `Entry`
+evidence for that instance determines the interpretation.
+
+* An axiom requires a semantic inhabitant of the interpreted type. An
+  axiom of Empty cannot pass this check.
+* A transparent definition requires a closed term of the declared type
+  in the old prefix. Its denotation supplies the value and δ exposes the term.
+* An opaque theorem has the same typing and scope requirements. Its proof
+  supplies the value and lookup exposes no body.
+
+`SigValid.env` proves membership and agreement with any exposed body in
+every local environment. The induction allows arbitrary future globals
+that agree on the prefix. Closedness makes the choice of local environment
+irrelevant. `Direct.const` and `Step.delta` use the original `InstanceOf`
+check. The examples in `Model.lean` install all three kinds at arity one
+and derive a typed δ path after a further extension.
+
+This is a per-instance specification of the existing lookup functions.
+Values are indexed by syntactic level lists. Uniform generation from a
+single schematic declaration, preservation by level substitution and
+validation of Rust tables remain open. A family that needs a sort rule
+above the bound at any valid instance fails the specification.
+
+### Local rules and interpretation
 
 The modeled computation rules require typing of the beta argument at the
 lambda domain and of the successor predecessor at Nat. Squash computation
@@ -153,6 +186,15 @@ pairs and Nat uses an injective encoding of Lean naturals. Both empties
 denote the empty set. Id and SEq denote a singleton exactly on equality,
 and Squash denotes a singleton exactly on nonemptiness. This model
 validates UIP and does not establish independence or head injectivity.
+
+### Streams
+
+The separate stream section of `K1.Sets` models streams over A as graphs
+from the natural numbers to A. It proves closure at each supported rank,
+typed head and tail, and a unique unfold satisfying both observation
+equations for any Lean state type and transition with outputs in A.
+Connecting this finality result to nominal checking, syntax and projection
+reduction remains open.
 
 ## Nominal declarations
 

@@ -1,9 +1,10 @@
 import K1.Conv
+import K1.Nominal
 import K1.Sets
 
 namespace K1.Model
 
-/- The constant-free subcalculus at a fixed level assignment. The only
+/- The bounded calculus at a fixed level assignment. The only
 universe-producing successor rule stops at U₃. Other lookups saturate
 at U₃, preserving max. Erasure below forgets these restrictions. -/
 mutual
@@ -13,6 +14,7 @@ inductive HasType (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr →
 
 inductive Direct (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
   | var : G[i]? = some A → Direct ν D G (.Var i) (A.shift (i+1) 0)
+  | const : InstanceOf D i ls → Direct ν D G (.Const i ls) (D.typeAt i ls)
   | sort : Valid D u → u.eval ν ≤ 2 → Direct ν D G (.Sort u) (.Sort u.succ)
   | pi : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
       Direct ν D G (.Pi A B) (.Sort (u.max v))
@@ -113,6 +115,7 @@ inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Ex
 
 /-- Computation with the local typing premises needed at redexes. -/
 inductive Step (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
+  | delta : InstanceOf D i ls → D.bodyAt i ls = some e → Step ν D G (.Const i ls) e
   | beta : HasType ν D G x A → Step ν D G (.App (.Lam A b) x) (b.subst [x])
   | fst : Step ν D G (.Fst (.Pair T a b)) a
   | snd : Step ν D G (.Snd (.Pair T a b)) b
@@ -147,6 +150,7 @@ theorem Conv.erase (h : Conv ν D G A x y) : K1.Conv D G A x y := by
   · intros; apply K1.HasType.direct <;> assumption
   · intros; apply K1.HasType.change <;> assumption
   · intros; apply K1.Direct.var <;> assumption
+  · intros; apply K1.Direct.const <;> assumption
   · intros; apply K1.Direct.sort <;> assumption
   · intros; apply K1.Direct.pi <;> assumption
   · intros; apply K1.Direct.sigma <;> assumption
@@ -204,6 +208,7 @@ theorem Conv.erase (h : Conv ν D G A x y) : K1.Conv D G A x y := by
   · intros; apply K1.Edge.elimSEmpty <;> assumption
   · intros; apply K1.Edge.j <;> assumption
   · intros; apply K1.Edge.elimNat <;> assumption
+  · intros; apply K1.Step.delta <;> assumption
   · intros; apply K1.Step.beta <;> assumption
   · intros; apply K1.Step.fst <;> assumption
   · intros; apply K1.Step.snd <;> assumption
@@ -241,6 +246,9 @@ noncomputable section
 
 abbrev V := ZFSet.{4}
 abbrev Env := Nat → V
+abbrev Globals := Nat → List Level → V
+
+variable {γ : Globals}
 
 def push (a : V) (ρ : Env) : Env
   | 0 => a
@@ -250,34 +258,35 @@ def drop (n : Nat) (ρ : Env) : Env := fun i => ρ (i+n)
 
 def rank (v : Nat → Nat) (l : Level) := min (l.eval v) 3
 
-def eval (v : Nat → Nat) (ρ : Env) : Expr → V
+def eval (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → V
   | .Var i => ρ i
+  | .Const i ls => γ i ls
   | .Sort u => ULevel (rank v u)
-  | .Pi a b => piSet (eval v ρ a) (fun x => eval v (push x ρ) b)
-  | .Sigma a b => sigmaSet (eval v ρ a) (fun x => eval v (push x ρ) b)
-  | .Lam a b => lamSet (eval v ρ a) (fun x => eval v (push x ρ) b)
-  | .App f a => appSet (eval v ρ f) (eval v ρ a)
-  | .Pair _ a b => pairSet (eval v ρ a) (eval v ρ b)
-  | .Fst p => fstSet (eval v ρ p)
-  | .Snd p => sndSet (eval v ρ p)
+  | .Pi a b => piSet (eval v γ ρ a) (fun x => eval v γ (push x ρ) b)
+  | .Sigma a b => sigmaSet (eval v γ ρ a) (fun x => eval v γ (push x ρ) b)
+  | .Lam a b => lamSet (eval v γ ρ a) (fun x => eval v γ (push x ρ) b)
+  | .App f a => appSet (eval v γ ρ f) (eval v γ ρ a)
+  | .Pair _ a b => pairSet (eval v γ ρ a) (eval v γ ρ b)
+  | .Fst p => fstSet (eval v γ ρ p)
+  | .Snd p => sndSet (eval v γ ρ p)
   | .Unit _ => unitSet
-  | .Id _ a b | .SEq _ a b => idSet (eval v ρ a) (eval v ρ b)
-  | .J _ b _ => eval v ρ b
-  | .Squash a => squashSet (eval v ρ a)
+  | .Id _ a b | .SEq _ a b => idSet (eval v γ ρ a) (eval v γ ρ b)
+  | .J _ b _ => eval v γ ρ b
+  | .Squash a => squashSet (eval v γ ρ a)
   | .Nat => natSet
   | .Zero => natOfNat 0
   | .NatLit n => natOfNat n
-  | .Succ n => succSet (eval v ρ n)
-  | .ElimNat _ b s n => elimNatSet (eval v ρ b)
-      (fun i ih => appSet (appSet (eval v ρ s) i) ih) (eval v ρ n)
-  | .Empty _ | .SEmpty _ | .Const .. | .ElimEmpty .. | .ElimSEmpty .. | .UnsquashEmpty _ => emptySet
+  | .Succ n => succSet (eval v γ ρ n)
+  | .ElimNat _ b s n => elimNatSet (eval v γ ρ b)
+      (fun i ih => appSet (appSet (eval v γ ρ s) i) ih) (eval v γ ρ n)
+  | .Empty _ | .SEmpty _ | .ElimEmpty .. | .ElimSEmpty .. | .UnsquashEmpty _ => emptySet
   | .Triv _ | .Refl .. | .SRefl .. | .MkSquash .. | .ElimSquash .. => unitVal
 
 private theorem map_eval (f : Nat → Nat → Expr) (R : Nat → Env → Env → Prop)
-    (var : ∀ c ρ σ, R c ρ σ → ∀ i, eval ν ρ (f c i) = σ i)
+    (var : ∀ c ρ σ, R c ρ σ → ∀ i, eval ν γ ρ (f c i) = σ i)
     (ext : ∀ c ρ σ, R c ρ σ → ∀ a, R (c+1) (push a ρ) (push a σ))
     (e : Expr) (c : Nat) (ρ σ : Env) (h : R c ρ σ) :
-    eval ν ρ (e.mapVars f c) = eval ν σ e := by
+    eval ν γ ρ (e.mapVars f c) = eval ν γ σ e := by
   induction e generalizing c ρ σ with
   | Var i => exact var c ρ σ h i
   | _ =>
@@ -297,7 +306,7 @@ private theorem map_eval (f : Nat → Nat → Expr) (R : Nat → Env → Env →
         exact congrArg _ (i c ρ σ h)
 
 private theorem shift_eval (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
-    eval v ρ (e.shift n 0) = eval v (drop n ρ) e := by
+    eval v γ ρ (e.shift n 0) = eval v γ (drop n ρ) e := by
   apply map_eval _ (fun c r s => ∀ i, s i = r (if i < c then i else i+n))
   · intro c r s h i
     rw [h]; split <;> rfl
@@ -308,9 +317,9 @@ private theorem shift_eval (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
   · intro i; simp [drop]
 
 private theorem subst_eval (v : Nat → Nat) (ρ : Env) (e a : Expr) :
-    eval v ρ (e.subst [a]) = eval v (push (eval v ρ a) ρ) e := by
+    eval v γ ρ (e.subst [a]) = eval v γ (push (eval v γ ρ a) ρ) e := by
   apply map_eval _ (fun c r s =>
-    s c = eval v (drop c r) a ∧ ∀ i, i ≠ c → s i = r (if i < c then i else i-1))
+    s c = eval v γ (drop c r) a ∧ ∀ i, i ≠ c → s i = r (if i < c then i else i-1))
   · intro c r s h i
     by_cases hi : i = c
     · subst i; simp [h.1, shift_eval]
@@ -336,12 +345,12 @@ private theorem subst_eval (v : Nat → Nat) (ρ : Env) (e a : Expr) :
     · intro i hi; cases i <;> simp_all [push]
 
 
-def Sat (v : Nat → Nat) : Ctx → Env → Prop
+def Sat (v : Nat → Nat) (γ : Globals) : Ctx → Env → Prop
   | [], _ => True
-  | a :: g, ρ => Sat v g (drop 1 ρ) ∧ ρ 0 ∈' eval v (drop 1 ρ) a
+  | a :: g, ρ => Sat v γ g (drop 1 ρ) ∧ ρ 0 ∈' eval v γ (drop 1 ρ) a
 
-private theorem lookup {ρ : Env} {i : Nat} (h : Sat ν G ρ) (hi : G[i]? = some A) :
-    ρ i ∈' eval ν (drop (i+1) ρ) A := by
+private theorem lookup {ρ : Env} {i : Nat} (h : Sat ν γ G ρ) (hi : G[i]? = some A) :
+    ρ i ∈' eval ν γ (drop (i+1) ρ) A := by
   induction G generalizing ρ i with
   | nil => simp at hi
   | cons a g ih =>
@@ -350,26 +359,26 @@ private theorem lookup {ρ : Env} {i : Nat} (h : Sat ν G ρ) (hi : G[i]? = some
     | zero => cases hi; exact h.2
     | succ i => exact ih (ρ := drop 1 ρ) (i := i) h.1 hi
 
-private theorem extend {ρ : Env} {a : V} (h : Sat ν G ρ) (ha : a ∈' eval ν ρ A) :
-    Sat ν (A :: G) (push a ρ) := by
+private theorem extend {ρ : Env} {a : V} (h : Sat ν γ G ρ) (ha : a ∈' eval ν γ ρ A) :
+    Sat ν γ (A :: G) (push a ρ) := by
   rw [Sat]; exact ⟨h, ha⟩
 
 private theorem fresh_eval (v : Nat → Nat) (ρ : Env) (f : Expr) :
-    eval v ρ (fresh f) = appSet (eval v (drop 1 ρ) f) (ρ 0) := by
+    eval v γ ρ (fresh f) = appSet (eval v γ (drop 1 ρ) f) (ρ 0) := by
   simp only [fresh, eval, shift_eval]
 
 private theorem branch {ρ : Env} {a : V} {b m : Expr}
-    (hb : eval ν ρ b ∈' eval ν ρ (squashBranch A m))
-    (ha : a ∈' eval ν ρ A) :
-    appSet (eval ν ρ b) a ∈' squashSet (appSet (eval ν ρ m) unitVal) := by
+    (hb : eval ν γ ρ b ∈' eval ν γ ρ (squashBranch A m))
+    (ha : a ∈' eval ν γ ρ A) :
+    appSet (eval ν γ ρ b) a ∈' squashSet (appSet (eval ν γ ρ m) unitVal) := by
   simp only [squashBranch, eval, shift_eval] at hb
   exact appSet_mem hb ha
 
 private theorem nat_elim {ρ : Env} {b s m n : Expr}
-    (hb : eval ν ρ b ∈' eval ν ρ (.App m .Zero))
-    (hs : eval ν ρ s ∈' eval ν ρ (natStep m))
-    (hn : eval ν ρ n ∈' natSet) :
-    eval ν ρ (.ElimNat m b s n) ∈' eval ν ρ (.App m n) := by
+    (hb : eval ν γ ρ b ∈' eval ν γ ρ (.App m .Zero))
+    (hs : eval ν γ ρ s ∈' eval ν γ ρ (natStep m))
+    (hn : eval ν γ ρ n ∈' natSet) :
+    eval ν γ ρ (.ElimNat m b s n) ∈' eval ν γ ρ (.App m n) := by
   simp only [natStep, fresh_eval, eval, shift_eval] at hs
   obtain ⟨i, hi⟩ := mem_natSet.mp hn
   simp only [eval, hi]
@@ -388,27 +397,33 @@ private theorem left_le (v : Nat → Nat) (u w : Level) : rank v u ≤ rank v (u
 private theorem right_le (v : Nat → Nat) (u w : Level) : rank v w ≤ rank v (u.max w) := by
   simp only [rank, Level.eval_max]; omega
 
-private def Typed (v : Nat → Nat) (g : Ctx) (e t : Expr) :=
-  ∀ ρ, Sat v g ρ → eval v ρ e ∈' eval v ρ t
+private def Typed (v : Nat → Nat) (γ : Globals) (g : Ctx) (e t : Expr) :=
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ e ∈' eval v γ ρ t
 
-private def Equal (v : Nat → Nat) (g : Ctx) (a b : Expr) :=
-  ∀ ρ, Sat v g ρ → eval v ρ a = eval v ρ b
+private def Equal (v : Nat → Nat) (γ : Globals) (g : Ctx) (a b : Expr) :=
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ a = eval v γ ρ b
 
-private def Related (v : Nat → Nat) (g : Ctx) (t a b : Expr) :=
-  ∀ ρ, Sat v g ρ → eval v ρ a ∈' eval v ρ t ∧ eval v ρ a = eval v ρ b
+private def Related (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t ∧ eval v γ ρ a = eval v γ ρ b
 
-private def Compatible (v : Nat → Nat) (g : Ctx) (t a b : Expr) :=
-  ∀ ρ, Sat v g ρ → eval v ρ a ∈' eval v ρ t → eval v ρ b ∈' eval v ρ t →
-    eval v ρ a = eval v ρ b
+private def Compatible (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t → eval v γ ρ b ∈' eval v γ ρ t →
+    eval v γ ρ a = eval v γ ρ b
+
+/-- The semantic interface used by the mutual induction, including under binders. -/
+def EnvValid (v : Nat → Nat) (d : Signature) (g : Globals) :=
+  ∀ {i ls}, InstanceOf d i ls → ∀ ρ : Env,
+    g i ls ∈' eval v g ρ (d.typeAt i ls) ∧
+    ∀ {e}, d.bodyAt i ls = some e → g i ls = eval v g ρ e
 
 set_option maxHeartbeats 3000000 in
-private theorem fundamental (h : Conv ν D G A x y) : Related ν G A x y := by
+private theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related ν γ G A x y := by
   apply Conv.rec
-    (motive_1 := fun g e t _ => Typed ν g e t)
-    (motive_2 := fun g e t _ => Typed ν g e t)
-    (motive_3 := fun g t a b _ => Related ν g t a b)
-    (motive_4 := fun g t a b _ => Compatible ν g t a b)
-    (motive_5 := fun g a b _ => Equal ν g a b) (t := h)
+    (motive_1 := fun g e t _ => Typed ν γ g e t)
+    (motive_2 := fun g e t _ => Typed ν γ g e t)
+    (motive_3 := fun g t a b _ => Related ν γ g t a b)
+    (motive_4 := fun g t a b _ => Compatible ν γ g t a b)
+    (motive_5 := fun g a b _ => Equal ν γ g a b) (t := h)
   all_goals intros
   · assumption
   · rename_i d c
@@ -417,6 +432,8 @@ private theorem fundamental (h : Conv ν D G A x y) : Related ν G A x y := by
   · rename_i i a hi
     intro ρ hρ
     rw [eval, shift_eval]; exact lookup hρ hi
+  · rename_i hi
+    exact fun ρ _ => (ok hi ρ).1
   · rename_i u _ _ hu
     intro ρ _
     simp only [eval, rank, Level.eval_succ, Nat.min_eq_left (show u.eval ν ≤ 3 by omega),
@@ -589,6 +606,8 @@ private theorem fundamental (h : Conv ν D G A x y) : Related ν G A x y := by
   · rename_i b s n
     intro ρ hρ _ _; simp only [eval, (b ρ hρ).2, (s ρ hρ).2, (n ρ hρ).2]
   -- Head contractions and forcing frames.
+  · rename_i hi hb
+    exact fun ρ _ => (ok hi ρ).2 hb
   · rename_i a
     intro ρ hρ
     simp only [eval, subst_eval]
@@ -620,16 +639,175 @@ private theorem fundamental (h : Conv ν D G A x y) : Related ν G A x y := by
   · rename_i n
     intro ρ hρ; simp only [eval, n ρ hρ]
 
-theorem Conv.sound (h : Conv ν D G A x y) (ρ : Env) (hρ : Sat ν G ρ) :
-    eval ν ρ x = eval ν ρ y := (fundamental h ρ hρ).2
+/-- Restricting the local and global environments to the scope of an
+expression suffices. In particular adding a fresh global preserves old values. -/
+private theorem eval_raw {p : Nominal.Prefix} {n : Nat} {bad : List Nat}
+    {δ : Globals} {ρ σ : Env} (h : Nominal.Raw p n bad x)
+    (globals : ∀ i, i < p.base → γ i = δ i) (locals : ∀ i, i < n → ρ i = σ i) :
+    eval ν γ ρ x = eval ν δ σ x := by
+  induction x generalizing n bad ρ σ <;> simp only [Nominal.Raw, eval] at *
+  all_goals first
+    | exact locals _ h.1
+    | rw [globals _ h.1]
+    | rename_i _ _ a b
+      rw [a h.1 locals]
+      apply congrArg
+      funext z
+      apply b h.2
+      intro i hi
+      cases i with
+      | zero => rfl
+      | succ i => exact locals i (Nat.lt_of_succ_lt_succ hi)
+    | rename_i _ _ _ _ a b c d
+      rw [b h.2.1 locals, c h.2.2.1 locals, d h.2.2.2 locals]
+    | rename_i _ _ _ a b c
+      simp only [a h.1 locals, b h.2.1 locals, c h.2.2 locals]
+    | rename_i _ _ a b
+      simp only [a h.1 locals, b h.2 locals]
+    | rename_i _ a
+      rw [a h locals]
 
-theorem HasType.sound (h : HasType ν D G x A) (ρ : Env) (hρ : Sat ν G ρ) :
-    eval ν ρ x ∈' eval ν ρ A := (fundamental (.nil h) ρ hρ).1
+/-- Add slot n. The validity derivation supplies the fresh index. -/
+def declare (d : Signature) (n arity : Nat) (ty : List Level → Expr)
+    (body : List Level → Option Expr) : Signature where
+  universes := d.universes
+  arity i := if i = n then some arity else d.arity i
+  typeAt i := if i = n then ty else d.typeAt i
+  bodyAt i := if i = n then body else d.bodyAt i
 
-theorem consistent (v : Nat → Nat) (d : Signature) (l : Level) (e : Expr) :
-    ¬ HasType v d [] e (.Empty l) := by
+def bindGlobal (g : Globals) (n : Nat) (value : List Level → V) : Globals :=
+  fun i => if i = n then value else g i
+
+def ClosedAt (d : Signature) (n : Nat) (e : Expr) :=
+  Nominal.Raw ⟨n, d.universes⟩ 0 [] e
+
+def baseEnv : Env := fun _ => emptySet
+
+/-- Only a definition exports its checked term as a reduction rule. -/
+inductive Entry (v : Nat → Nat) (d : Signature) (g : Globals) (n : Nat) (ty : Expr) :
+    Option Expr → V → Prop where
+  | axiomVal : a ∈' eval v g baseEnv ty → Entry v d g n ty none a
+  | definition : ClosedAt d n e → HasType v d [] e ty →
+      Entry v d g n ty (some e) (eval v g baseEnv e)
+  | opaqueProof : ClosedAt d n e → HasType v d [] e ty →
+      Entry v d g n ty none (eval v g baseEnv e)
+
+/-- Check each actual instance in the old prefix before extending both tables. -/
+inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop where
+  | empty (levels : Nat) :
+      SigValid v 0 ⟨levels, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+        (fun _ _ => emptySet)
+  | add {n k : Nat} {d : Signature} {g : Globals} {ty : List Level → Expr}
+      {body : List Level → Option Expr} {value : List Level → V} :
+      SigValid v n d g →
+      (∀ ls : List Level, ls.length = k → (∀ l ∈ ls, Valid d l) →
+        ClosedAt d n (ty ls) ∧ (∃ u, HasType v d [] (ty ls) (.Sort u)) ∧
+        Entry v d g n (ty ls) (body ls) (value ls)) →
+      SigValid v (n+1) (declare d n k ty body) (bindGlobal g n value)
+
+variable {n : Nat}
+
+-- Quantify over future extensions so old entries need no rechecking.
+private theorem valid_extension (h : SigValid ν n D γ) :
+    ∀ δ : Globals, (∀ i, i < n → γ i = δ i) → EnvValid ν D δ := by
+  induction h with
+  | empty =>
+    intro δ _ i ls hi
+    cases hi.1
+  | @add n k d g ty body value _ check ih =>
+    intro δ agree i ls hi ρ
+    have old : ∀ j, j < n → g j = δ j := by
+      intro j hj
+      simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
+    by_cases eq : i = n
+    · subst i
+      have len : ls.length = k := by
+        simpa [declare] using hi.1.symm
+      obtain ⟨ht, _, entry⟩ := check ls len hi.2
+      have atN : δ n = value := by simpa [bindGlobal] using (agree n (by omega)).symm
+      have stable : ∀ {e}, ClosedAt d n e → eval ν g baseEnv e = eval ν δ ρ e :=
+        fun raw => eval_raw raw old (by simp)
+      have typed : ∀ {e}, HasType ν d [] e (ty ls) →
+          eval ν g baseEnv e ∈' eval ν g baseEnv (ty ls) :=
+        fun t => (fundamental (ih g (fun _ _ => rfl)) (.nil t) baseEnv trivial).1
+      simp only [declare, if_true, atN, ← stable ht]
+      generalize body ls = b, value ls = a at entry ⊢
+      cases entry with
+      | axiomVal ha => exact ⟨ha, by simp⟩
+      | opaqueProof _ t => exact ⟨typed t, by simp⟩
+      | definition raw t =>
+        refine ⟨typed t, ?_⟩
+        intro e he
+        cases he
+        exact stable raw
+    · have inst : InstanceOf d i ls := ⟨by simpa [declare, eq] using hi.1, hi.2⟩
+      simpa only [declare, if_neg eq] using ih δ old inst ρ
+
+theorem SigValid.env (h : SigValid ν n D γ) : EnvValid ν D γ :=
+  valid_extension h γ (fun _ _ => rfl)
+
+theorem Conv.sound (h : Conv ν D G A x y) (ok : SigValid ν n D γ)
+    (ρ : Env) (hρ : Sat ν γ G ρ) : eval ν γ ρ x = eval ν γ ρ y :=
+  (fundamental ok.env h ρ hρ).2
+
+theorem HasType.sound (h : HasType ν D G x A) (ok : SigValid ν n D γ)
+    (ρ : Env) (hρ : Sat ν γ G ρ) : eval ν γ ρ x ∈' eval ν γ ρ A :=
+  (fundamental ok.env (.nil h) ρ hρ).1
+
+theorem consistent (ok : SigValid ν n D γ) (l : Level) (e : Expr) :
+    ¬ HasType ν D [] e (.Empty l) := by
   intro h
-  exact mem_emptySet (h.sound (fun _ => emptySet) (by rw [Sat]; trivial))
+  exact mem_emptySet (h.sound ok baseEnv trivial)
+
+-- A one-parameter axiom, a transparent alias and an opaque proof.
+-- The alias still unfolds after the proof is installed.
+private def unitTy (ls : List Level) := Expr.Unit (ls.headD .zero)
+
+private def units : Signature :=
+  declare ⟨1, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+    0 1 unitTy (fun _ => none)
+
+private def aliasSig : Signature :=
+  declare units 1 1 unitTy (fun ls => some (.Const 0 ls))
+
+private def proofSig : Signature :=
+  declare aliasSig 2 1 unitTy (fun _ => none)
+
+private theorem unit_instance {ls : List Level} (len : ls.length = 1)
+    (good : ∀ l ∈ ls, Valid D l) :
+    ClosedAt D n (unitTy ls) ∧ ∃ u, HasType ν D [] (unitTy ls) (.Sort u) := by
+  match ls with
+  | [u] =>
+    have hu := good u (by simp)
+    exact ⟨hu, u, .direct (.unit hu)⟩
+  | [] | _ :: _ :: _ => simp at len
+
+example (v : Nat → Nat) : ∃ g, SigValid v 3 proofSig g := by
+  let g := bindGlobal (fun _ _ => emptySet) 0 (fun _ => unitVal)
+  have first : SigValid v 1 units g := by
+    apply SigValid.add (.empty 1)
+    intro ls len good
+    obtain ⟨raw, ty⟩ := unit_instance (ν := v) (n := 0) len good
+    exact ⟨raw, ty, .axiomVal (mem_unitSet.mpr rfl)⟩
+  have second : SigValid v 2 aliasSig (bindGlobal g 1 (fun ls => g 0 ls)) := by
+    apply SigValid.add first
+    intro ls len good
+    obtain ⟨raw, ty⟩ := unit_instance (ν := v) (n := 1) len good
+    exact ⟨raw, ty, .definition (e := .Const 0 ls) ⟨by decide, good⟩
+      (.direct (.const ⟨by rw [len]; rfl, good⟩))⟩
+  refine ⟨bindGlobal (bindGlobal g 1 (fun ls => g 0 ls)) 2 (fun ls => g 0 ls), ?_⟩
+  apply SigValid.add second
+  intro ls len good
+  obtain ⟨raw, ty⟩ := unit_instance (ν := v) (n := 2) len good
+  exact ⟨raw, ty, .opaqueProof (e := .Const 1 ls) ⟨by decide, good⟩
+    (.direct (.const ⟨by rw [len]; rfl, good⟩))⟩
+
+example (v : Nat → Nat) (u : Level) (hu : Valid proofSig u) :
+    Conv v proofSig G (.Unit u) (.Const 1 [u]) (.Const 0 [u]) := by
+  have inst (i : Nat) (h : proofSig.arity i = some 1) : InstanceOf proofSig i [u] :=
+    ⟨h, by simpa using hu⟩
+  exact .link (.direct (.const (inst 1 rfl))) (.compute (.delta (inst 1 rfl) rfl))
+    (.nil (.direct (.const (inst 0 rfl))))
 
 end
 end K1.Model
