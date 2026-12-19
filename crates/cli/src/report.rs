@@ -92,6 +92,10 @@ pub(crate) struct CacheCounts {
     pub resident: usize,
     /// Tactic-only modules skipped via header peek.
     pub deferred_tactic_modules: usize,
+    /// True when every cache hit for this verdict came from the read-only
+    /// shipped toolchain cache (`<exe>/../share/heather/cache`), with no hits
+    /// from the writable user cache.
+    pub stdlib_cache: bool,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -100,14 +104,16 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 
 impl Verdict<'_> {
     /// The status word and its qualifier, as the `ok` line opens: `ok`,
-    /// `ok (cache)`, `ok (only)`, `FAILED`. The bare `ok` is reserved for an
-    /// unqualified full check, which is why a gate can demand it.
+    /// `ok (stdlib cache)`, `ok (cache)`, `ok (only)`, `FAILED`. The bare `ok`
+    /// is reserved for an unqualified full check, which is why a gate can
+    /// demand it.
     pub(crate) fn headline(&self) -> &'static str {
-        match (self.ok, self.only, self.cache.is_some()) {
+        match (self.ok, self.only, &self.cache) {
             (false, _, _) => "FAILED",
             (true, true, _) => "ok (only)",
-            (true, false, true) => "ok (cache)",
-            (true, false, false) => "ok",
+            (true, false, Some(c)) if c.stdlib_cache => "ok (stdlib cache)",
+            (true, false, Some(_)) => "ok (cache)",
+            (true, false, None) => "ok",
         }
     }
 
@@ -1089,6 +1095,7 @@ mod tests {
             vouched_whole: 1,
             resident: 0,
             deferred_tactic_modules: 0,
+            stdlib_cache: false,
         }));
         assert_eq!(
             v.human_line(false),

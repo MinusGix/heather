@@ -2461,6 +2461,17 @@ pub static CACHE_MAX_AGE_DAYS: Flag = Flag {
     help: "remove cache entries older than this many days (default: 30)",
 };
 
+pub static CACHE_MAX_SIZE: Flag = Flag {
+    name: "--max-size",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<size>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Action,
+    daemon: Daemon::None,
+    help: "after age pruning, evict oldest unpinned entries until total size is at most <size> (e.g. 500MiB, 2GiB)",
+};
+
 pub static CACHE_DRY_RUN: Flag = Flag {
     name: "--dry-run",
     aliases: &[],
@@ -2495,10 +2506,10 @@ pub static CACHE_PRUNE: Command = Command {
     min: 0,
     max: Some(0),
     min_unless: &[],
-    flags: &[&CACHE_MAX_AGE_DAYS, &CACHE_DRY_RUN],
+    flags: &[&CACHE_MAX_AGE_DAYS, &CACHE_MAX_SIZE, &CACHE_DRY_RUN],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather cache prune --dry-run", "heather cache prune --max-age-days 7"],
+    examples: &["heather cache prune --dry-run", "heather cache prune --max-age-days 7", "heather cache prune --max-size 1GiB"],
     notes: &["Never touches `.latest`/`.src` pointers or the read-only toolchain cache."],
 };
 

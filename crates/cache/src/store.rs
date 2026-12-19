@@ -441,9 +441,15 @@ impl Store {
     }
 
     pub fn contains(&self, key: &Hash) -> bool {
-        self.entries.contains_key(key)
-            || self.base_keys.binary_search(key).is_ok()
-            || self.readonly_keys.binary_search(key).is_ok()
+        if self.entries.contains_key(key) || self.base_keys.binary_search(key).is_ok() {
+            crate::record_primary_hit();
+            return true;
+        }
+        if self.readonly_keys.binary_search(key).is_ok() {
+            crate::record_readonly_hit();
+            return true;
+        }
+        false
     }
 
     /// Merge verdict keys from a read-only fallback store (such as a shipped

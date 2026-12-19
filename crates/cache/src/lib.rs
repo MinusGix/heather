@@ -115,6 +115,34 @@ pub fn default_dir_source() -> &'static str {
 }
 
 static READONLY_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static PRIMARY_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static READONLY_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Reset per-target hit-source counters (primary writable cache vs read-only
+/// shipped toolchain cache).
+pub fn reset_hit_sources() {
+    PRIMARY_HITS.store(0, std::sync::atomic::Ordering::Relaxed);
+    READONLY_HITS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Record a cache hit served by the writable primary cache.
+pub fn record_primary_hit() {
+    PRIMARY_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Record a cache hit served by the read-only shipped toolchain cache.
+pub fn record_readonly_hit() {
+    READONLY_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns `(primary_hits, readonly_hits)` since the last
+/// [`reset_hit_sources`] call.
+pub fn hit_sources() -> (u64, u64) {
+    (
+        PRIMARY_HITS.load(std::sync::atomic::Ordering::Relaxed),
+        READONLY_HITS.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
 
 /// Configure a process-wide read-only fallback cache directory (such as a
 /// shipped `<exe>/../share/heather/cache`). Consulted on reads by

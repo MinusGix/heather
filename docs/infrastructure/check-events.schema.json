@@ -87,7 +87,7 @@
         "event": { "const": "verdict" },
         "path": { "type": "string" },
         "status": { "enum": ["ok", "failed"] },
-        "headline": { "description": "The verdict as a person reads its first words.", "enum": ["ok", "ok (cache)", "ok (only)", "FAILED"] },
+        "headline": { "description": "The verdict as a person reads its first words.", "enum": ["ok", "ok (stdlib cache)", "ok (cache)", "ok (only)", "FAILED"] },
         "line": { "description": "The verdict line as the short format prints it.", "type": "string" },
         "only": { "description": "Only the named declarations were elaborated (`--only`, a declaration target): nothing is said of the module.", "type": "boolean" },
         "forced_items": { "$ref": "#/$defs/count" },

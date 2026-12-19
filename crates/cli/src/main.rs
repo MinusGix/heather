@@ -252,6 +252,21 @@ fn main() -> ExitCode {
     code
 }
 
+fn stdlib_cache_only(
+    before: Option<(u64, u64)>,
+    from_cache: usize,
+    modules_replayed: usize,
+    replayed_items: usize,
+) -> bool {
+    let Some((b_rw, b_ro)) = before else {
+        return false;
+    };
+    let (rw, ro) = heather_cache::hit_sources();
+    let d_rw = rw.saturating_sub(b_rw);
+    let d_ro = ro.saturating_sub(b_ro);
+    d_ro > 0 && d_rw == 0 && (from_cache > 0 || modules_replayed > 0 || replayed_items > 0)
+}
+
 /// Runs `heather cache status` or `heather cache prune`.
 fn run_cache(args: &[String]) -> ExitCode {
     let stderr_color = color::stderr_enabled();
@@ -272,6 +287,7 @@ fn run_cache(args: &[String]) -> ExitCode {
         }
         "prune" => {
             let mut max_age_days = 30u64;
+            let mut max_size: Option<u64> = None;
             let mut dry_run = false;
             let mut it = rest.iter();
             while let Some(arg) = it.next() {
@@ -284,14 +300,27 @@ fn run_cache(args: &[String]) -> ExitCode {
                             return ExitCode::from(2);
                         }
                     },
+                    "--max-size" => match it.next() {
+                        Some(v) => match heather_cli::config::parse_size(v) {
+                            Ok(n) => max_size = Some(n),
+                            Err(msg) => {
+                                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                                return ExitCode::from(2);
+                            }
+                        },
+                        None => {
+                            eprintln!("{}: `--max-size` needs a size (e.g. `500MiB`, `2GiB`)", color::error_label(stderr_color));
+                            return ExitCode::from(2);
+                        }
+                    },
                     other => {
                         eprintln!("{}: unknown option `{other}`", color::error_label(stderr_color));
                         return ExitCode::from(2);
                     }
                 }
             }
-            let report = heather_cli::cache_cmd::prune(&writable, max_age_days, dry_run);
-            print!("{}", report.render_human(&writable, max_age_days));
+            let report = heather_cli::cache_cmd::prune_with_max_size(&writable, max_age_days, max_size, dry_run);
+            print!("{}", report.render_human(&writable, max_age_days, max_size));
             ExitCode::SUCCESS
         }
         other => {
@@ -1249,6 +1278,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             c.begin_run();
             elab.set_gate(Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>);
         }
+        let before_sources = cache.as_ref().map(|_| heather_cache::hit_sources());
         let before = cache.as_ref().map(|c| {
             // Each root is a fresh Ψ, so the cache's view of it restarts too;
             // the recorded entries, being content-addressed, do not.
@@ -1503,6 +1533,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                     vouched_whole: n.replay_hits,
                                     resident: 0,
                                     deferred_tactic_modules,
+                                    stdlib_cache: stdlib_cache_only(before_sources, n.hits, modules_replayed, replayed_items),
                                 })
                             }
                             _ => None,
@@ -1743,6 +1774,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             vouched_whole: n.replay_hits,
                             resident: 0,
                             deferred_tactic_modules: 0,
+                            stdlib_cache: stdlib_cache_only(before_sources, n.hits, modules_replayed, replayed_items),
                         })
                     }
                     _ => None,
@@ -2006,6 +2038,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         vouched_whole: n.replay_hits,
                         resident: 0,
                         deferred_tactic_modules,
+                        stdlib_cache: stdlib_cache_only(before_sources, n.hits, modules_replayed, replayed_items),
                     })
                 }
                 _ => None,
@@ -2117,6 +2150,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         vouched_whole: n.replay_hits,
                         resident: 0,
                         deferred_tactic_modules: 0,
+                        stdlib_cache: stdlib_cache_only(before_sources, n.hits, 0, replayed_items),
                     })
                 }
                 _ => None,
@@ -2515,6 +2549,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     vouched_whole: n.replay_hits,
                     resident: 0,
                     deferred_tactic_modules: semantic.deferred_tactic_modules(),
+                    stdlib_cache: stdlib_cache_only(before_sources, n.hits, semantic.hits(), semantic.replayed_items()),
                 })
             }
             _ => None,

@@ -14,7 +14,7 @@ pub(super) struct Prime {
 
 impl DeclRecordCache {
     pub(super) fn read_original(&self, base: exact_edit::Base) -> Option<Arc<LoadedSccBundle>> {
-        let bytes = read_bounded(&self.exact_path(base.key), self.limits.max_bytes)?;
+        let bytes = read_bounded(&self.read_exact_path(base.key), self.limits.max_bytes)?;
         if !bytes.ends_with(&base.checksum) { return None; }
         let bundle = decode_bundle(&bytes, self.limits)?;
         (bundle.semantics == SemanticsIdentity::current()).then(|| Arc::new(bundle))
@@ -30,11 +30,11 @@ impl ResidentProof {
     ) -> Option<RetainedCheck> {
         let (module, src, _) = modules[target];
         let load = stats::guard(Timer::DeclLoad);
-        let hint = read_bounded(&cache.module_path(module).with_extension("proof"), (4 << 20) + 64)?;
+        let hint = read_bounded(&cache.read_module_sidecar(module, "proof"), (4 << 20) + 64)?;
         let mut reader = Reader(&hint);
         let base = exact_edit::Base::read(&mut reader)?;
         if base.key != key || reader.0 != src.as_bytes() { return None; }
-        let meta = cache.exact_path(key).metadata().ok()?;
+        let meta = cache.read_exact_path(key).metadata().ok()?;
         let stamp = Some((meta.modified().ok()?, meta.len()));
         let bundle = cache.read_original(base)?;
         drop(load);
@@ -55,7 +55,7 @@ impl ResidentProof {
         // replacement or corrupt image costs only a normal preparation.
         let image = full.proof_index.and_then(|expected| {
             let _load = stats::guard(Timer::DeclLoad);
-            let path = cache.module_path(modules[target].0).with_extension("demand");
+            let path = cache.read_module_sidecar(modules[target].0, "demand");
             let mut bytes = read_bounded(&path, MAX_PROOF_INDEX)?;
             let payload = bytes.strip_suffix(&edit.base.checksum[..])?;
             if proof_index_hash(modules, payload) != expected { return None; }

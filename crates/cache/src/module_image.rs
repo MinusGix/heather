@@ -564,11 +564,13 @@ impl ModuleImageCache {
     fn read_path(&self, file_name: &str) -> (PathBuf, bool) {
         let primary = self.dir.join(file_name);
         if primary.exists() {
+            crate::record_primary_hit();
             return (primary, false);
         }
         if let Some(fb) = &self.fallback_dir {
             let secondary = fb.join(file_name);
             if secondary.exists() {
+                crate::record_readonly_hit();
                 return (secondary, true);
             }
         }

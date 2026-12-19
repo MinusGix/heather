@@ -165,9 +165,9 @@ deny-axioms = false        # stricter-only project policy; CI may pass --deny-ax
 # Optional build outputs. A pure math/proof project may omit [targets] entirely.
 # Each target names an entry point (`module::fn`) and artifact kind.
 [targets.main]
-entry = "main::main"
+entry = "app::main"
 kind = "elf"               # "elf" (default) or "asm" (System V .s + certificate)
-optional = true            # if user deletes `main::main` / `src/main.hthr`, check still passes (see §6.2)
+optional = true            # if user deletes `app::main` / `src/app.hthr`, check still passes (see §6.2)
 # args = ["zeros:4096"]    # optional compile-time owned-fn ABI args
 # stack = "1MiB"           # optional stack budget
 # arena = "16MiB"          # optional arena budget
@@ -217,7 +217,7 @@ hello/
   heather.toml
   .gitignore               # ignores target/ and .heather/
   src/
-    main.hthr              # small `owned fn main` + proved theorem about it
+    app.hthr               # small `owned fn main` + proved theorem about it
 ```
 
 Why `src/` instead of putting `.hthr` files at the repo root:
@@ -227,7 +227,9 @@ Why `src/` instead of putting `.hthr` files at the repo root:
 - Matches Rust's mental model with zero surprise.
 - Supports **seamless growth** with Heather's existing package-root rule
   ([module-paths-design.md](../language/module-paths-design.md)):
-  - Start with one flat file: `src/main.hthr`.
+  - Start with one flat file: `src/app.hthr` (`owned fn main` cannot live in a
+    module named `main`, because its generated `main::schema` companion would
+    read as a member of module `main`).
   - Add helper modules under `src/` directly (`src/util.hthr`), or group the
     project under a package root (`src/hello.hthr` + `src/hello/...`) with zero
     manifest rewrite and zero change to `heather check`.
@@ -243,24 +245,24 @@ choice paralysis required up front:
   via `heather build` / `heather run`).
 - A small `theorem` proving a property about it (or a pure helper it calls), so
   the project is immediately a live proof workspace too.
-- Default `[targets.main]` configured to compile `main::main`.
+- Default `[targets.main]` configured to compile `app::main`.
 
 **Deleting `main` must be painless.** Many users will immediately run
-`heather new my-proofs`, delete `owned fn main` (or replace `src/main.hthr`
+`heather new my-proofs`, delete `owned fn main` (or replace `src/app.hthr`
 with math modules), and run `heather check` / `heather build`. Three ways to
 handle that cleanly:
 
 1. **`optional = true` on the generated `[targets.main]`** (shown in §5):
-   - If `main::main` exists, `heather build` compiles it and `heather run` runs it.
-   - If `main::main` (or `src/main.hthr`) was deleted, `heather check` simply
+   - If `app::main` exists, `heather build` compiles it and `heather run` runs it.
+   - If `app::main` (or `src/app.hthr`) was deleted, `heather check` simply
      checks the remaining modules under `src/`, and `heather build` notes that
      no active targets exist instead of failing with a confusing missing-entry
      error (while an explicit `heather build main` still reports that
-     `main::main` was not found).
+     `app::main` was not found).
 2. **Or convention-based implicit target** (if no `[targets]` section is
-   written at all, auto-detect `main::main` when present, like Cargo's
+   written at all, auto-detect `app::main` when present, like Cargo's
    `src/main.rs` auto-discovery).
-3. **Recommendation:** auto-discover `main::main` when `[targets]` is absent
+3. **Recommendation:** auto-discover `app::main` when `[targets]` is absent
    *or* generate explicit `[targets.main]` with `optional = true`. Wait —
    explicit `optional = true` is more visible and self-documenting (users see
    immediately how to add a second binary or switch `kind = "asm"`), while
@@ -270,9 +272,9 @@ handle that cleanly:
 offer lightweight template flags (`--bin`, `--math`, `--lib`, `--dropin`) for
 users who already know the shape they want:
 
-- default (no flag): hybrid `src/main.hthr` (`owned fn main` + theorem) with
+- default (no flag): hybrid `src/app.hthr` (`owned fn main` + theorem) with
   `optional = true` on `[targets.main]`.
-- `--bin`: executable-oriented `src/main.hthr` + `[targets.main]`.
+- `--bin`: executable-oriented `src/app.hthr` + `[targets.main]`.
 - `--math`: pure proof workspace (`src/<name>.hthr`, no `[targets]`).
 - `--lib`: package-root library (`src/<name>.hthr` + `src/<name>/`, no
   `[targets]`).
@@ -558,21 +560,21 @@ All new commands register in `crates/cli/src/args/spec.rs` (so `--help`,
 
 ## 12. Phased Implementation Plan
 
-### Phase 1 — Standalone Projects (minimum vertical slice)
+### Phase 1 — Standalone Projects (implemented)
 
 1. **Shared toolchain lib resolver** (`HEATHER_LIB_DIR` → `<exe>/../share/heather/lib` → workspace config → sentinel-gated `./lib`), wired into `config.rs`, `env_cmd.rs`, `loader.rs` (`lint_profile`), `native/support.rs`, and `crates/lsp`.
 2. **`crates/cli/src/project.rs`:** parse `heather.toml` and optional `heather-toolchain` (reusing `config.rs`'s TOML parser), implement discovery + precedence + mismatch diagnostics.
-3. **`heather new` template flags (`--bin`, `--math`, `--lib`, `--dropin`)** alongside the zero-flag hybrid starter (`src/main.hthr` with `owned fn main` + theorem, `optional = true` on `[targets.main]`).
+3. **`heather new` template flags (`--bin`, `--math`, `--lib`, `--dropin`)** alongside the zero-flag hybrid starter (`src/app.hthr` with `owned fn main` + theorem, `optional = true` on `[targets.main]`).
 4. **Project-aware `check`, `verify`, `build`, `run`, `env`:** resolve default targets from `heather.toml`, keep ad-hoc single-file commands intact, clearly report cache and axiom usage in `check`/`verify`, and add clear flat-stem collision diagnostics.
 5. **End-to-end test outside the repo:** create a project in a fresh temp dir with `HEATHER_LIB_DIR` (and simulated `<prefix>/bin/heather` + `<prefix>/share/heather/lib`), run `heather new`, `heather check`, `heather build`, `heather run`, delete `main`, confirm `heather check` still succeeds.
 
-### Phase 2 — Fast First Run and Release Bundle
+### Phase 2 — Fast First Run and Release Bundle (implemented except v0.1 version bump)
 
-1. Release packaging layout: `<prefix>/bin/heather`, `<prefix>/share/heather/lib/`, `<prefix>/share/heather/cache/` (pre-warmed read-only `DeclRecordCache` built by the release binary).
+1. Release packaging layout: `scripts/package-release` + `scripts/warm-release-cache` stage `<prefix>/bin/heather`, `<prefix>/share/heather/lib/` (copied, no symlinks), and `<prefix>/share/heather/cache/` (pre-warmed read-only `DeclRecordCache` + `modules-v1/` + `entries-v1.tsv`). `scripts/warm-release-cache` also checks a tiny `owned fn` stub so `owned`'s `mod-*.hscc` records carry the `elab_modules_on_demand` `static_fingerprint` format (cutting first-run `heather check` on `heather new hello` from ~66s / 328 decls to **~3.1s / 3 decls**). `owned_probe.hthr` (the verified native compiler pipeline used on first `heather run`) is not warmed by default to keep the bundle compact (~383 MiB unpacked, ~63 MiB `.tar.gz`).
 2. Unified cross-version writable cache (`$XDG_CACHE_HOME/heather/`) layered above read-only toolchain stdlib cache (`<exe>/../share/heather/cache/`), with default cache-on `heather check` printing always-visible assurance headlines (`ok (stdlib cache)` / `ok (cache)` / `ok`) and any axioms reached.
-3. Cache pruning/GC command for the shared cross-version cache store.
+3. Cache inspection and pruning (`heather cache status [--json]`, `heather cache prune [--max-age-days <n>] [--max-size <size>] [--dry-run]`).
 4. `heather test` (checking `tests/` with `--expectations` and optional native target checks).
-5. Align `workspace.package.version` with the v0.1 release tag.
+5. Align `workspace.package.version` with the v0.1 release tag (deferred until v0.1 cut).
 
 ### Phase 3 — Multi-Package, Foreign Code, and Ecosystem Polish
 

@@ -5,10 +5,12 @@
 //!   where it came from), any read-only shipped toolchain cache, and file/byte
 //!   counts for each store (`entries-v1.tsv`, `entries-v1.d/`, `modules-v1/`,
 //!   `decl-records/`).
-//! - `heather cache prune [--max-age-days <n>] [--dry-run]` removes stale files
-//!   older than `<n>` days (default 30) from the writable cache only. Never
-//!   touches `.latest` / `.src` pointers or images named by `.latest`, and
-//!   never writes to the read-only toolchain cache.
+//! - `heather cache prune [--max-age-days <n>] [--max-size <size>] [--dry-run]`
+//!   removes stale files older than `<n>` days (default 30) from the writable
+//!   cache only, and if `--max-size` is set, evicts oldest unpinned entries
+//!   until the writable cache is at or below that byte budget. Never touches
+//!   `.latest` / `.src` pointers or images named by `.latest`, and never
+//!   writes to the read-only toolchain cache.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -143,12 +145,22 @@ pub struct PruneReport {
 }
 
 impl PruneReport {
-    pub fn render_human(&self, dir: &Path, max_age_days: u64) -> String {
+    pub fn render_human(&self, dir: &Path, max_age_days: u64, max_size: Option<u64>) -> String {
         let verb = if self.dry_run { "would remove" } else { "removed" };
+        let limit = match max_size {
+            Some(sz) => format!(
+                "older than {max_age_days} day{}, max size {}",
+                if max_age_days == 1 { "" } else { "s" },
+                fmt_bytes(sz),
+            ),
+            None => format!(
+                "older than {max_age_days} day{}",
+                if max_age_days == 1 { "" } else { "s" },
+            ),
+        };
         format!(
-            "cache prune ({}, older than {max_age_days} day{}): {verb} {} file{} ({}), kept {}\n",
+            "cache prune ({}, {limit}): {verb} {} file{} ({}), kept {}\n",
             dir.display(),
-            if max_age_days == 1 { "" } else { "s" },
             self.removed_files,
             if self.removed_files == 1 { "" } else { "s" },
             fmt_bytes(self.removed_bytes),
@@ -157,15 +169,40 @@ impl PruneReport {
     }
 }
 
-/// Prune files older than `max_age_days` from `modules-v1/` and
+/// Prune files older than `max_age_days` (and, if `max_size` is given, oldest
+/// unpinned entries above that byte budget) from `modules-v1/` and
 /// `decl-records/` inside `writable_dir`. Preserves `.latest`/`.src` pointers
 /// and any `.hmi` named by a `.latest` pointer.
 pub fn prune(writable_dir: &Path, max_age_days: u64, dry_run: bool) -> PruneReport {
-    prune_at(writable_dir, Duration::from_secs(max_age_days.saturating_mul(86_400)), SystemTime::now(), dry_run)
+    prune_with_max_size(writable_dir, max_age_days, None, dry_run)
 }
 
-pub fn prune_at(writable_dir: &Path, max_age: Duration, now: SystemTime, dry_run: bool) -> PruneReport {
+pub fn prune_with_max_size(
+    writable_dir: &Path,
+    max_age_days: u64,
+    max_size: Option<u64>,
+    dry_run: bool,
+) -> PruneReport {
+    prune_at(
+        writable_dir,
+        Duration::from_secs(max_age_days.saturating_mul(86_400)),
+        max_size,
+        SystemTime::now(),
+        dry_run,
+    )
+}
+
+pub fn prune_at(
+    writable_dir: &Path,
+    max_age: Duration,
+    max_size: Option<u64>,
+    now: SystemTime,
+    dry_run: bool,
+) -> PruneReport {
     let mut report = PruneReport { dry_run, ..Default::default() };
+    let mut candidates: Vec<(SystemTime, String, PathBuf, u64)> = Vec::new();
+    let mut total_bytes: u64 = measure_file(writable_dir, "entries-v1.tsv").bytes
+        .saturating_add(measure_dir(writable_dir, "entries-v1.d").bytes);
 
     // 1. Prune `modules-v1/`, pinning `.latest` pointers and their targets.
     let mods_dir = writable_dir.join("modules-v1");
@@ -184,29 +221,68 @@ pub fn prune_at(writable_dir: &Path, max_age: Duration, now: SystemTime, dry_run
                 }
             }
         }
-        prune_dir(&mods_dir, max_age, now, dry_run, &mut report, |name| {
-            name.ends_with(".latest")
-                || name.ends_with(".src")
-                || name.starts_with('.')
-                || pinned.contains(name)
-        });
+        prune_dir(
+            &mods_dir,
+            max_age,
+            now,
+            dry_run,
+            &mut report,
+            &mut candidates,
+            &mut total_bytes,
+            |name| {
+                name.ends_with(".latest")
+                    || name.ends_with(".src")
+                    || name.starts_with('.')
+                    || pinned.contains(name)
+            },
+        );
     }
 
     // 2. Prune `decl-records/`.
     let decl_dir = writable_dir.join("decl-records");
     if decl_dir.is_dir() {
-        prune_dir(&decl_dir, max_age, now, dry_run, &mut report, |name| name.starts_with('.'));
+        prune_dir(
+            &decl_dir,
+            max_age,
+            now,
+            dry_run,
+            &mut report,
+            &mut candidates,
+            &mut total_bytes,
+            |name| name.starts_with('.'),
+        );
+    }
+
+    // 3. Enforce `--max-size` by evicting oldest unpinned entries first.
+    if let Some(limit) = max_size
+        && total_bytes > limit
+    {
+        candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, _, path, len) in candidates {
+            if total_bytes <= limit {
+                break;
+            }
+            if dry_run || std::fs::remove_file(&path).is_ok() {
+                total_bytes = total_bytes.saturating_sub(len);
+                report.removed_files += 1;
+                report.removed_bytes = report.removed_bytes.saturating_add(len);
+                report.kept_files = report.kept_files.saturating_sub(1);
+            }
+        }
     }
 
     report
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prune_dir(
     dir: &Path,
     max_age: Duration,
     now: SystemTime,
     dry_run: bool,
     report: &mut PruneReport,
+    candidates: &mut Vec<(SystemTime, String, PathBuf, u64)>,
+    total_bytes: &mut u64,
     keep: impl Fn(&str) -> bool,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -216,26 +292,28 @@ fn prune_dir(
         if !meta.is_file() {
             continue;
         }
+        let len = meta.len();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if keep(&name_str) {
+            *total_bytes = total_bytes.saturating_add(len);
             report.kept_files += 1;
             continue;
         }
-        let age = meta
-            .modified()
-            .ok()
-            .and_then(|mtime| now.duration_since(mtime).ok())
-            .unwrap_or(Duration::ZERO);
+        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        let age = now.duration_since(mtime).unwrap_or(Duration::ZERO);
         if age >= max_age {
             if dry_run || std::fs::remove_file(&path).is_ok() {
                 report.removed_files += 1;
-                report.removed_bytes = report.removed_bytes.saturating_add(meta.len());
+                report.removed_bytes = report.removed_bytes.saturating_add(len);
             } else {
+                *total_bytes = total_bytes.saturating_add(len);
                 report.kept_files += 1;
             }
         } else {
+            *total_bytes = total_bytes.saturating_add(len);
             report.kept_files += 1;
+            candidates.push((mtime, name_str.into_owned(), path, len));
         }
     }
 }
@@ -281,17 +359,51 @@ mod tests {
 
         // `now` far in the future so everything unpinned is eligible for pruning.
         let future = SystemTime::now() + Duration::from_secs(60 * 86_400);
-        let dry = prune_at(&dir, Duration::from_secs(30 * 86_400), future, true);
+        let dry = prune_at(&dir, Duration::from_secs(30 * 86_400), None, future, true);
         assert_eq!(dry.removed_files, 2);
         assert_eq!(dry.removed_bytes, 800);
         assert!(mods.join("old.hmi").is_file());
 
-        let real = prune_at(&dir, Duration::from_secs(30 * 86_400), future, false);
+        // Size cap evicts oldest unpinned entries even when age limit does not.
+        let sized_dry = prune_at(&dir, Duration::from_secs(365 * 86_400), Some(600), SystemTime::now(), true);
+        assert!(sized_dry.removed_files >= 1);
+        assert!(mods.join(&pinned_name).is_file());
+
+        let real = prune_at(&dir, Duration::from_secs(30 * 86_400), None, future, false);
         assert_eq!(real.removed_files, 2);
         assert!(!mods.join("old.hmi").is_file());
         assert!(!decls.join("old.hscc").is_file());
         assert!(mods.join(&pinned_name).is_file(), "pinned image must survive prune");
         assert!(mods.join("a.latest").is_file(), ".latest pointer must survive prune");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_max_size_evicts_oldest_first_and_keeps_pinned() {
+        let nonce = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-cache-size-{nonce}"));
+        let mods = dir.join("modules-v1");
+        let decls = dir.join("decl-records");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&decls).unwrap();
+
+        let pinned_key = [0x22u8; 32];
+        let pinned_name = format!("{}.hmi", heather_cache::sha256::hex(&pinned_key));
+        std::fs::write(mods.join("p.latest"), pinned_key).unwrap();
+        std::fs::write(mods.join(&pinned_name), vec![1u8; 100]).unwrap();
+        std::fs::write(decls.join("a.hscc"), vec![2u8; 300]).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        std::fs::write(decls.join("b.hscc"), vec![3u8; 300]).unwrap();
+
+        // Total is 32 + 100 + 300 + 300 = 732. Limit to 500 -> must drop oldest (`a.hscc`).
+        let rep = prune_at(&dir, Duration::from_secs(365 * 86_400), Some(500), SystemTime::now(), false);
+        assert_eq!(rep.removed_files, 1);
+        assert_eq!(rep.removed_bytes, 300);
+        assert!(!decls.join("a.hscc").is_file());
+        assert!(decls.join("b.hscc").is_file());
+        assert!(mods.join(&pinned_name).is_file());
+        assert!(mods.join("p.latest").is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

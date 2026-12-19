@@ -499,11 +499,13 @@ impl DeclRecordCache {
     fn read_path(&self, file_name: &str) -> PathBuf {
         let primary = self.dir.join(file_name);
         if primary.exists() {
+            crate::record_primary_hit();
             return primary;
         }
         if let Some(fb) = &self.fallback_dir {
             let secondary = fb.join(file_name);
             if secondary.exists() {
+                crate::record_readonly_hit();
                 return secondary;
             }
         }
@@ -519,10 +521,14 @@ impl DeclRecordCache {
     }
 
     fn read_module_path(&self, module: &str) -> PathBuf {
+        self.read_module_sidecar(module, "hscc")
+    }
+
+    fn read_module_sidecar(&self, module: &str, ext: &str) -> PathBuf {
         let mut h = Sha256::new();
         h.update(DOMAIN_MODULE_RECORDS);
         h.update(module.as_bytes());
-        self.read_path(&format!("mod-{}.hscc", hex(&h.finish())))
+        self.read_path(&format!("mod-{}.{ext}", hex(&h.finish())))
     }
 
     fn read_clean_stamp_path(&self, key: ModuleCacheKey) -> PathBuf {
@@ -1215,7 +1221,7 @@ impl<'a> DemandDeclProvider<'a> {
         }
         self.proof_inputs = Some((modules, target));
         let _load = stats::guard(Timer::DeclLoad);
-        let path = self.cache.module_path(module).with_extension("proof");
+        let path = self.cache.read_module_sidecar(module, "proof");
         let hint = read_bounded(&path, LIMIT + 64)?;
         let mut reader = Reader(&hint);
         let base = exact_edit::Base::read(&mut reader)?;
@@ -1228,7 +1234,7 @@ impl<'a> DemandDeclProvider<'a> {
         });
         let original = std::str::from_utf8(reader.0).ok()?;
         let (start, shift) = identify(original, base.key, local)?;
-        let path = self.cache.exact_path(base.key);
+        let path = self.cache.read_exact_path(base.key);
         let stamp = self.resident.as_ref().and_then(|_| {
             let m = path.metadata().ok()?;
             Some((m.modified().ok()?, m.len()))
@@ -1428,7 +1434,7 @@ impl DeclReplayProvider for DemandDeclProvider<'_> {
         }
         if !self.loaded.contains_key(module) {
             let loaded = ModuleRecords::open(
-                &self.cache.module_path(module), self.freshness, self.cache.limits,
+                &self.cache.read_module_path(module), self.freshness, self.cache.limits,
             );
             self.loaded.insert(module.to_owned(), loaded);
         }

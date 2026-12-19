@@ -169,7 +169,7 @@ pub(super) fn decode(cache: &DeclRecordCache, bytes: &[u8]) -> Option<LoadedSccB
     let runs = r.bytes()?;
     let mut edit = decode_bundle(r.0, cache.limits)?;
     let original = super::read_bounded(
-        &cache.exact_path(base.key), cache.limits.max_bytes.checked_sub(bytes.len())?,
+        &cache.read_exact_path(base.key), cache.limits.max_bytes.checked_sub(bytes.len())?,
     )?;
     // decode_bundle accepts only a full snapshot and verifies its checksum.
     if !original.ends_with(&base.checksum) {

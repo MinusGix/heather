@@ -1149,6 +1149,7 @@ impl ResidentState {
                                     vouched_whole: 0,
                                     resident,
                                     deferred_tactic_modules: entry.deferred_tactic_modules,
+                                    stdlib_cache: false,
                                 });
                                 report.verdict(&crate::report::Verdict {
                                     path,
@@ -1280,6 +1281,7 @@ axioms: Vec::new(),
                                             vouched_whole: n.replay_hits,
                                             resident: 0,
                                             deferred_tactic_modules,
+                                            stdlib_cache: false,
                                         })
                                     }
                                     _ => None,
@@ -1539,6 +1541,7 @@ axioms: Vec::new(),
                                     vouched_whole: n.replay_hits,
                                     resident: 0,
                                     deferred_tactic_modules: 0,
+                                    stdlib_cache: false,
                                 })
                             }
                             _ => None,
@@ -1812,6 +1815,7 @@ axioms: Vec::new(),
                         vouched_whole: 0,
                         resident,
                         deferred_tactic_modules: entry.deferred_tactic_modules,
+                        stdlib_cache: false,
                     });
                     report.verdict(&crate::report::Verdict {
                         path,
@@ -1915,6 +1919,7 @@ axioms: Vec::new(),
                             vouched_whole: n.replay_hits,
                             resident: 0,
                             deferred_tactic_modules,
+                            stdlib_cache: false,
                         })
                     }
                     _ => None,
@@ -2030,6 +2035,7 @@ axioms: Vec::new(),
                             vouched_whole: n.replay_hits,
                             resident: 0,
                             deferred_tactic_modules: 0,
+                            stdlib_cache: false,
                         })
                     }
                     _ => None,
@@ -2518,6 +2524,7 @@ axioms: Vec::new(),
                         vouched_whole: n.replay_hits,
                         resident: semantic.hot_hits(),
                         deferred_tactic_modules: semantic.deferred_tactic_modules(),
+                        stdlib_cache: false,
                     })
                 }
                 _ => None,
