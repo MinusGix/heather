@@ -353,10 +353,10 @@ const _: () = {
 const STACK: usize = 64 << 20;
 const LEAST_STACK: usize = 32 << 20;
 
-/// The stack one level of nesting is allowed for: several times the frames
-/// a level takes, since a value dropped at the end unwinds through its
-/// components the same way.
-const LEVEL: usize = 2048;
+/// `eval_drive` stores pending continuations in a heap vector. Keep the
+/// original limit of 524,288 frames independent of the thread's stack
+/// reservation, including when a session starts with a smaller stack.
+const MAX_FRAMES: usize = 1 << 19;
 
 /// Pre-allocated `Code::App(Var(1), Var(0))` used by [`Machine::apply`].
 const APPLY_CODE_ID: CodeId = CodeId(2);
@@ -410,8 +410,6 @@ pub struct Machine {
     /// Past half the nesting allowed: how often each definition was the
     /// last entered as the run nested further.
     deep: RefCell<FastMap<usize, u32>>,
-    /// How deep a run nests before it answers [`Stuck`].
-    deepest: u32,
     /// The positions of the sealed proofs this run opened, reported to the
     /// caller's thread as the kernel's own openings are
     /// (`heather_kernel::unseal`).
@@ -507,7 +505,6 @@ impl Session {
                     fuel: Cell::new(fuel),
                     last: Cell::new(usize::MAX),
                     deep: RefCell::default(),
-                    deepest: (stack / LEVEL) as u32,
                     opened: RefCell::default(),
                 };
                 for job in queue {
@@ -1404,11 +1401,11 @@ impl Machine {
     #[inline(always)]
     fn push_frame(&self, frame: Frame) -> Res<()> {
         let mut work = self.work.borrow_mut();
-        let depth = work.len() as u32;
-        if depth >= self.deepest {
+        let depth = work.len();
+        if depth >= MAX_FRAMES {
             return stuck("the run nested too deeply");
         }
-        if depth >= self.deepest / 2 {
+        if depth >= MAX_FRAMES / 2 {
             *self.deep.borrow_mut().entry(self.last.get()).or_default() += 1;
         }
         work.push(frame);
@@ -2209,6 +2206,21 @@ mod tests {
             cod: rty(Type::Nat),
             arg: rt(arg),
         }
+    }
+
+    #[test]
+    fn deep_continuations_use_the_work_vector() {
+        with_machine(&GlobalCtx::new(vec![]), &Prims::new(), &Csimp::new(), 500_000, |m| {
+            // A large owned lowering can exceed 32,768 pending frames.
+            // Build the code iteratively so neither erasure nor drop recurses.
+            let mut code = m.alloc_code(Code::Nat(0));
+            for _ in 0..40_000 {
+                code = m.alloc_code(Code::Succ(code));
+            }
+            let t = m.wrap_handle(m.alloc_thunk(State::Lazy(code, Env::EMPTY)));
+            assert_eq!(m.nat(&t), Ok(40_000));
+            assert!(m.work.borrow().is_empty());
+        }).unwrap();
     }
 
     #[test]
