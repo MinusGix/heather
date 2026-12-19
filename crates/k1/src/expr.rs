@@ -112,7 +112,7 @@ use Node::*;
 
 impl Node {
     /// Single binder map for scope checks and simultaneous substitutions.
-    pub(crate) fn map<C>(
+    pub fn map<C>(
         &self,
         ctx: &mut C,
         mut visit: impl FnMut(&mut C, &Expr, u32) -> Result<Expr>,
@@ -220,7 +220,7 @@ pub(crate) fn var(i: usize) -> Expr {
 // Keep a separate nesting bound for recursive Rust walks. In particular,
 // a cheap chain of neutral eliminators can be deep even with ample gas.
 pub(crate) const MAX_DEPTH: usize = 160;
-pub(crate) struct Fuel {
+pub struct Fuel {
     pub(super) remaining: u64,
     depth: usize,
 }

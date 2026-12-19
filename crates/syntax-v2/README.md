@@ -31,9 +31,9 @@ and `//` line comments separate tokens. Newlines otherwise have no role.
 ```text
 file      = ("import" path ";")* ("pub"? item)*
 path      = name ("::" name)*
-item      = "fn" header "->" expr block
-          | "theorem" header ":" expr ("=" expr ";" | block)
-          | "axiom" header ":" expr ";"
+item      = "inst"? "fn" header "->" expr block
+          | "inst"? "theorem" header ":" expr ("=" expr ";" | block)
+          | "inst"? "axiom" header ":" expr ";"
           | inductive
           | "coinductive" header annotation? "{" (name ":" expr sep?)* "}"
           | "mutual" "{" inductive+ "}"

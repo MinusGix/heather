@@ -1,0 +1,83 @@
+# Heather elaboration v2
+
+`elaborate(source)` parses one file and returns a checked `Module`.
+`Module::extend(&ast)` handles further files with independent symbol tables.
+It rejects parse errors before starting and commits one root at a time.
+On a type error the earlier prefix is still usable. Use `lookup` and
+`env` for the absolute K1 IDs and their checked signatures.
+
+```rust
+use heather_elab_v2::elaborate;
+let m = elaborate("
+    inductive Option(A: Sort) { None, Some(x: A) }
+    fn get(implicit A: Sort, x: Option(A), d: A) -> A {
+        match x { None => d, Some(v) => v }
+    }
+    theorem example(): get(Some(7), 0) == 7 = Refl();
+").unwrap();
+assert!(m.lookup("example").is_some());
+```
+
+See [the data module](tests/data.hthr) for induction and polymorphic map,
+and [the integration tests](tests/slices.rs) for the remaining thin slices.
+
+## Surface conventions
+
+- Functions are transparent. Theorems are opaque. Axioms are assumptions.
+  This prototype has one flat namespace per module. Constructor names must
+  be unique even when used with a family qualifier. Imports, visibility
+  enforcement, tactics and imperative syntax are outside this slice.
+- `Sort` means `Sort(0)`. Level expressions support parameters, constants,
+  constant offsets, binary `max` and holes. Use `@id.[u](A, x)` to supply
+  all arguments. Named arguments fill header slots before positional ones.
+  Each hole is fresh, including a named hole.
+- Use `Pi(|x: A| B)`, `Sigma(|x: A| B)`, `(x, y)` in checking position,
+  and `.0` or `.1`. The pair keeps its full expected type. Use `x == y`
+  for `Id`, `Refl()` with an expected equality, or `Refl(x)` to infer one.
+  `J(m, base, path)` checks a motive over a fresh endpoint **and** path.
+  The other primitive forms follow the K1 node names and argument order.
+- Family applications spell uniform parameters explicitly. Constructors
+  infer them. Write indices after the colon, as in
+  `inductive Vec(A: Sort): Nat -> Sort`. An indexed constructor needs an
+  explicit result. Mutual headers share the parameter telescope. Only
+  uniform occurrences at the end of a field telescope become recursive
+  fields. K1 enforces positivity and independence of recursive children.
+- A match needs an expected type. Use one flat arm per constructor, across
+  the entire block. A pattern binds constructor fields, then optionally all
+  induction hypotheses in recursive field order. This exposes mutual folds
+  without recursive global definitions. Variable indices and the target are
+  abstracted from the expected type. Other members get constant motives.
+  A direct recursive call can use a child and unchanged parameters.
+- `corec Stream n { head => |s: Nat| s, tail => |s: Nat| Succ(s) }` checks
+  each step against K1's generated signature, with state inferred from
+  the seed. Observations use `.head` and `.tail`. Indexed state families
+  would need more syntax. This version supports unindexed corecursion.
+- `inst fn`, `inst theorem` and `inst axiom` register a candidate by the
+  head constant of its conclusion. Local instance binders take precedence,
+  then newer candidates in that bucket. After matching the conclusion,
+  only `inst` premises trigger recursive search. Revisiting a class requires
+  a structurally smaller goal. This conservative rule can reject same-size
+  conversions. Unresolved candidate arguments cause backtracking.
+
+## Implementation notes
+
+The meta store reserves unused high constant and level IDs within a
+declaration. A term slot is a function of its creation telescope applied
+to the corresponding variables. Substitution therefore handles weakening
+and instantiation without changing global offsets. The store inverts
+distinct-variable spines and checks scope, occurs and type before writing.
+A snapshot consists of vector lengths. Failed attempts unwind solutions,
+new slots and watch registrations. Blocked equations are closed over their
+context and retried from the assignment trail outside speculation.
+
+Conversion tries shared heads first. On mismatch it unfolds transparent
+heads in descending global ID order, which respects dependency order. K1 handles ground conversion and checked
+reduction of eliminators in context. Its fuel and depth limits still apply.
+After solving, every declaration is zonked and `Env::add` runs
+`Env::check_decl` before publishing any names.
+
+The next useful measurement is allocation and rechecking cost on large
+dependent telescopes. In particular, K1 checks the local telescope when
+reducing an open eliminator, and ground conversion closes both sides under
+lambdas. The small fixtures do not establish million-declaration performance.
+Like K1-ref, use external process and stack limits for adversarial inputs.

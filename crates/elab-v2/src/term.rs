@@ -1,0 +1,340 @@
+use super::*;
+use s::{Binary, Arg};
+
+impl<'a> Elab<'a> {
+    pub(super) fn level(&mut self, i: Idx) -> Result<L> {
+        let n = &self.ast[i];
+        match &n.kind {
+            X::Group(x) => self.level(*x),
+            X::Hole(_) => self.fresh_level(n.span),
+            X::Nat(x) => Ok(L::constant(self.ast[*x].parse().map_err(|_|err("bad level"))?)),
+            X::Path(p) if p.len()==1 => self.univs.get(&p[0].kind).copied()
+                .map(L::param).ok_or_else(||err("unknown level").at(n.span)),
+            X::Binary(Binary::Add,a,b) => {
+                let x = self.level(*a)?;
+                let y = self.level(*b)?;
+                if y.const_only() { Ok(x.add(y.floor())?) } else { Err(err("expected constant offset")) }
+            }
+            X::Call(f,args) if self.ident(*f)==Some("max") && args.len()==2 =>
+                Ok(self.level(args[0].kind.value)?.max(&self.level(args[1].kind.value)?)),
+            _ => Err(err("invalid universe level").at(n.span)),
+        }
+    }
+    fn ident(&self, i: Idx) -> Option<&'a str> {
+        if let X::Path(p) = &self.ast[i].kind && p.len()==1 { Some(self.ast[p[0].kind]) }
+        else { None }
+    }
+    pub(super) fn ty(&mut self, i: Idx) -> Result<(E,L)> {
+        if let X::Hole(_) = self.ast[i].kind {
+            let span = self.ast[i].span;
+            let l = self.fresh_level(span)?;
+            return Ok((self.fresh(span,Sort(l.clone()).expr())?,l))
+        }
+        let (t,u) = self.infer(i)?;
+        Ok((t,self.as_sort(&u).map_err(|e|e.at(self.ast[i].span))?))
+    }
+    pub(super) fn check(&mut self, i: Idx, expected: &E) -> Result<E> {
+        self.elaborate(i,Some(expected)).map(|p|p.0)
+    }
+    pub(super) fn infer(&mut self, i: Idx) -> Result<(E,E)> { self.elaborate(i,None) }
+    fn elaborate(&mut self, i: Idx, expected: Option<&E>) -> Result<(E,E)> {
+        let n = self.ctx.len();
+        let result = self.inner(i, expected);
+        self.ctx.pop_to(n);
+        result.map_err(|e|e.at(self.ast[i].span))
+    }
+    fn inner(&mut self, i: Idx, expected: Option<&E>) -> Result<(E,E)> {
+        let span = self.ast[i].span;
+        let checked = |t:E| Ok((t,expected.unwrap().clone()));
+        let pair = match &self.ast[i].kind {
+            X::Group(t) => return self.elaborate(*t,expected),
+            X::Block(stmts,body) => return self.block(stmts,*body,expected),
+            X::Hole(_) => {
+                let Some(t) = expected else { return Err(err("hole needs an expected type")) };
+                return checked(self.fresh(span,t.clone())?)
+            }
+            X::Match(x,arms) => {
+                let t = expected.ok_or_else(||err("match needs an expected type"))?;
+                return checked(self.match_term(*x,arms,t,span)?)
+            }
+            X::Corec { target, init, fields } => {
+                let t = expected.ok_or_else(||err("corec needs an expected type"))?;
+                return checked(self.corec(target,*init,fields,t,span)?)
+            }
+            X::Tuple(xs) if xs.len()==2 => {
+                let t = expected.ok_or_else(||err("pair needs a Sigma annotation"))?;
+                let Sigma(a,b) = &*self.whnf(t)? else { return Err(err("expected Sigma")) };
+                let x = self.check(xs[0],a)?;
+                let y = self.check(xs[1],&sub(b,&x)?)?;
+                return checked(Pair(t.clone(),x,y).expr())
+            }
+            X::Tuple(xs) if xs.is_empty() => {
+                let l = match expected {
+                    Some(t) => match &*self.whnf(t)? { Unit(l) => l.clone(), _ => L::zero() },
+                    None => L::zero(),
+                };
+                (Triv(l.clone()).expr(), Unit(l).expr())
+            }
+            X::Lambda(ps,body) => {
+                let mut dom = vec![];
+                let mut want = expected.cloned();
+                for p in ps {
+                    let pi = want.as_ref().map(|t| self.pi(t)).transpose()?;
+                    let a = if let Some((a,b)) = pi {
+                        let level = self.sort_of(&a)?;
+                        let ann = self.check(p.kind.ty,&Sort(level).expr())?;
+                        self.unify(&ann,&a,p.span)?;
+                        want = Some(b);
+                        a
+                    } else { self.ty(p.kind.ty)?.0 };
+                    self.push_param(&p.kind,a.clone())?;
+                    dom.push(a);
+                }
+                let (b,u) = self.elaborate(*body,want.as_ref())?;
+                return Ok((bind(&dom,b,true),bind(&dom,u,false)))
+            }
+            X::Sort(x) => {
+                let l = x.map(|x|self.level(x)).transpose()?.unwrap_or_default();
+                (Sort(l.clone()).expr(),Sort(l.succ()?).expr())
+            }
+            X::Nat(x) => (NatLit(self.ast[*x].parse().map_err(|_|err("natural overflow"))?).expr(),Nat.expr()),
+            X::Binary(Binary::Arrow,a,b) => {
+                let (a,l) = self.ty(*a)?;
+                let (b,r) = self.ty(*b)?;
+                (Pi(a,up(&b,1)?).expr(),Sort(l.max(&r)).expr())
+            }
+            X::Binary(Binary::Eq,a,b) => {
+                let (x,t) = self.infer(*a)?;
+                let y = self.check(*b,&t)?;
+                (Id(t.clone(),x,y).expr(),Sort(self.sort_of(&t)?).expr())
+            }
+            X::Project(x,name) => {
+                let (x,t) = self.infer(*x)?;
+                self.project(x,&t,self.ast[name.kind])?
+            }
+            X::Call(h,args) => self.call(*h,args,span,expected)?,
+            X::Path(_) | X::Unary(s::Unary::Explicit,_) | X::Universes(..) =>
+                self.call(i,&[],span,expected)?,
+            _ => return Err(err("unsupported expression")),
+        };
+        if let Some(t) = expected { self.unify(&pair.1,t,span)? }
+        Ok(pair)
+    }
+    fn block(&mut self, stmts: &[s::StmtId], body: Option<Idx>, expected: Option<&E>) -> Result<(E,E)> {
+        let mut bindings = vec![];
+        for stmt in stmts {
+            let s::Stmt::Bind { binding: s::Binding::Let | s::Binding::Const, name, ty, value }
+                = self.ast[*stmt].kind else { return Err(err("expected let binding").at(self.ast[*stmt].span)) };
+            let (v,t) = if let Some(i) = ty {
+                let a = self.ty(i)?.0;
+                (self.check(value,&a)?,a)
+            } else { self.infer(value)? };
+            self.ctx.push(Some(name.kind),t.clone());
+            bindings.push((t,v));
+        }
+        let want = expected.map(|x|up(x,bindings.len())).transpose()?;
+        let (mut t,mut u) = if let Some(b) = body { self.elaborate(b,want.as_ref())? }
+        else {
+            let a = Unit(L::zero()).expr();
+            if let Some(w) = want { self.unify(&a,&w,Span {start:0,end:0})? }
+            (Triv(L::zero()).expr(),a)
+        };
+        for (a,v) in bindings.into_iter().rev() {
+            t = Lam(a,t).expr().app(v.clone());
+            u = sub(&u,&v)?;
+        }
+        Ok((t,u))
+    }
+    fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
+        let mut ls = None;
+        if let X::Universes(f,us) = &self.ast[h].kind {
+            ls = Some(us.iter().map(|i|self.level(*i)).collect::<Result<Vec<_>>>()?);
+            h = *f;
+        }
+        let explicit = if let X::Unary(s::Unary::Explicit,f) = self.ast[h].kind {
+            h=f; true
+        } else { false };
+        let mut params = Arc::default();
+        let (mut term,mut ty) = if let X::Path(p) = &self.ast[h].kind {
+            let sym = self.path(p)?;
+            let name = self.ast[sym];
+            if p.len() == 1 && let Some(i) = self.ctx.local(sym) {
+                if ls.is_some() { return Err(err("local cannot take universes")) }
+                self.ctx.get(i)?
+            } else if let Some(g) = self.module.names.get(name)
+                .or_else(||self.pending.names.get(&sym)) {
+                let id = g.id;
+                params = g.params.clone();
+                let us = if let Ok(entry) = self.module.env.decl(id) {
+                    self.arguments(entry.univ_params,ls,span)?
+                } else {
+                    let us: Vec<_> = (0..self.univs.len() as u16).map(L::param).collect();
+                    if ls.is_some_and(|x|x!=us) { return Err(err("nonuniform recursive universes")) }
+                    us
+                };
+                (Const(id,us.clone()).expr(),self.signature(id,&us)?)
+            } else if self.function.is_some_and(|h| h.name.kind == sym) {
+                if ls.is_some() { return Err(err("recursive calls inherit universes")) }
+                return self.recursive_call(args)
+            } else {
+                if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
+                return self.primitive(name,ls,args,span,expected)
+            }
+        } else {
+            if ls.is_some() || explicit { return Err(err("expected global")) }
+            self.infer(h)?
+        };
+        let mut named = HashMap::new();
+        let mut positional = vec![];
+        for arg in args {
+            if let Some(n) = arg.kind.name {
+                if named.insert(self.ast[n.kind],arg.kind.value).is_some() {
+                    return Err(err("duplicate argument").at(n.span))
+                }
+            } else { positional.push(arg.kind.value) }
+        }
+        let mut pos = positional.into_iter();
+        let mut obligations = vec![];
+        for p in params.iter() {
+            let input = named.remove(p.name.as_str()).or_else(|| {
+                if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
+            });
+            if input.is_none() && (explicit || p.mode==Mode::Explicit) { break }
+            let (a,b) = self.pi(&ty)?;
+            let x = if let Some(i) = input { self.check(i,&a)? }
+            else {
+                let m = self.fresh(span,a.clone())?;
+                if p.mode==Mode::Inst { obligations.push((m.clone(),a)); }
+                m
+            };
+            term = term.app(x.clone());
+            ty = sub(&b,&x)?;
+        }
+        if !named.is_empty() { return Err(err("unknown or unreachable named argument")) }
+        for i in pos {
+            let (a,b) = self.pi(&ty)?;
+            let x = self.check(i,&a)?;
+            term = term.app(x.clone());
+            ty = sub(&b,&x)?;
+        }
+        if !obligations.is_empty() {
+            if let Some(t) = expected { self.unify(&ty,t,span)? }
+            for (m,t) in obligations { self.solve_instance(&m,&t,span)? }
+        }
+        Ok((term,ty))
+    }
+    pub(super) fn arguments(&mut self, n: u16, supplied: Option<Vec<L>>, span: Span) -> Result<Vec<L>> {
+        if let Some(ls) = supplied {
+            if ls.len()!=n as usize { return Err(err("universe arity mismatch")) }
+            Ok(ls)
+        } else { (0..n).map(|_|self.fresh_level(span)).collect() }
+    }
+    fn recursive_call(&mut self, args: &[Node<Arg>]) -> Result<(E,E)> {
+        let params = &self.function.unwrap().params;
+        let all = args.len() == params.len();
+        for &(scrut, child, ih) in self.recursion.iter().rev() {
+            let mut actual = args.iter();
+            let mut used_child = false;
+            let matches = params.iter().enumerate().all(|(i, p)| {
+                if !all && p.kind.mode != Mode::Explicit { return true }
+                let Some(arg) = actual.next() else { return false };
+                let X::Path(path) = &self.ast[arg.kind.value].kind else { return false };
+                let wanted = if i == scrut { used_child = true; child } else { i };
+                arg.kind.name.is_none() && path.len() == 1
+                    && self.ctx.local(path[0].kind) == Some(wanted)
+            });
+            if matches && used_child && actual.next().is_none() { return self.ctx.get(ih) }
+        }
+        Err(err("recursive call must use a direct child and unchanged parameters"))
+    }
+    fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
+                 span: Span, expected: Option<&E>) -> Result<(E,E)> {
+        let xs: Vec<_> = args.iter().map(|a|a.kind.value).collect();
+        let level = match (name,ls.as_deref()) {
+            (_,None) => L::zero(),
+            ("Unit"|"Empty"|"SEmpty"|"Triv",Some([l])) => l.clone(),
+            _ => return Err(err("unexpected universe arguments")),
+        };
+        let term = match (name,xs.as_slice()) {
+            ("Nat",[]) => Nat,
+            ("Zero",[]) => Zero,
+            ("Succ",[i]) => Succ(self.check(*i,&Nat.expr())?),
+            ("Unit",[]) => Unit(level),
+            ("Triv",[]) => Triv(level),
+            ("Empty",[]) => Empty(level),
+            ("SEmpty",[]) => SEmpty(level),
+            ("Squash",[i]) => Squash(self.ty(*i)?.0),
+            ("Pi"|"Sigma",[i]) => {
+                let X::Lambda(ps,b) = &self.ast[*i].kind else { return Err(err("expected family lambda")) };
+                let dom = self.telescope(ps)?;
+                let (mut t,mut l) = self.ty(*b)?;
+                for a in dom.into_iter().rev() {
+                    self.ctx.pop_to(self.ctx.len()-1);
+                    l = l.max(&self.sort_of(&a)?);
+                    t = if name=="Pi" { Pi(a,t) } else { Sigma(a,t) }.expr();
+                }
+                return Ok((t,Sort(l).expr()))
+            }
+            ("Id"|"SEq",[t,x,y]) => {
+                let t = self.ty(*t)?.0;
+                let a = self.check(*x,&t)?;
+                let b = self.check(*y,&t)?;
+                if name=="Id" { Id(t,a,b) } else { SEq(t,a,b) }
+            }
+            ("Refl"|"SRefl"|"MkSquash",_) => {
+                let (a,t) = match xs.as_slice() {
+                    [t,x] => {
+                        let t = self.ty(*t)?.0;
+                        (self.check(*x,&t)?,t)
+                    }
+                    [x] => self.infer(*x)?,
+                    [] => {
+                        let t = expected.ok_or_else(||err("missing equality type"))?;
+                        match (&*self.whnf(t)?,name) {
+                            (Id(t,x,_),"Refl") | (SEq(t,x,_),"SRefl") => (x.clone(),t.clone()),
+                            _ => return Err(err("expected equality")),
+                        }
+                    }
+                    _ => return Err(err("wrong constructor arity")),
+                };
+                match name { "Refl"=>Refl(t,a), "SRefl"=>SRefl(t,a), _=>MkSquash(t,a) }
+            }
+            ("J",[m,b,p]) => {
+                let (p,pt) = self.infer(*p)?;
+                let Id(t,x,_) = &*self.whnf(&pt)? else { return Err(err("expected Id proof")) };
+                let path = Id(up(t,1)?,up(x,1)?,var(0)).expr();
+                let sort = Sort(self.fresh_level(span)?).expr();
+                let family = Pi(t.clone(),Pi(path,sort).expr()).expr();
+                let m = self.check(*m,&family)?;
+                let base = m.app(x.clone()).app(Refl(t.clone(),x.clone()).expr());
+                J(m,self.check(*b,&base)?,p)
+            }
+            ("ElimEmpty"|"ElimSEmpty",[m,x]) => {
+                let (x,t) = self.infer(*x)?;
+                if !matches!((name,&*self.whnf(&t)?),("ElimEmpty",Empty(_))|("ElimSEmpty",SEmpty(_))) {
+                    return Err(err("expected empty type"))
+                }
+                let ty = Pi(t,Sort(self.fresh_level(span)?).expr()).expr();
+                let m = self.check(*m,&ty)?;
+                if name=="ElimEmpty" { ElimEmpty(m,x) } else { ElimSEmpty(m,x) }
+            }
+            ("ElimSquash",[m,b,p]) => {
+                let (p,t) = self.infer(*p)?;
+                let Squash(a) = &*self.whnf(&t)? else { return Err(err("expected Squash")) };
+                let ty = Pi(t,Sort(self.fresh_level(span)?).expr()).expr();
+                let m = self.check(*m,&ty)?;
+                let out = Squash(up(&m,1)?.app(MkSquash(up(a,1)?,var(0)).expr())).expr();
+                ElimSquash(m,self.check(*b,&Pi(a.clone(),out).expr())?,p)
+            }
+            ("UnsquashEmpty",[p]) => {
+                let (p,t) = self.infer(*p)?;
+                if let Squash(a) = &*self.whnf(&t)? && matches!(&*self.whnf(a)?,Empty(_)) {
+                    UnsquashEmpty(p)
+                } else { return Err(err("expected Squash(Empty)")) }
+            }
+            _ => return Err(err(format!("unknown name or invalid arguments for {name}"))),
+        }.expr();
+        let ty = self.type_of(&term)?;
+        Ok((term,ty))
+    }
+}
