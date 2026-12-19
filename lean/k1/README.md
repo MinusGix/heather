@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All nine modules
-use only Lean and Std. The audit lists all 137 explicitly named public theorems.
+use only Lean and Std. The audit lists all 161 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,8 +18,20 @@ lake clean && lake build
 
 ## Proof status
 
-All 137 public theorems are checked without admitted proofs or project axioms.
-The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
+All 161 public theorems are checked without admitted proofs or project axioms.
+The Lean 4.19.0 audit gives these exact dependency sets.
+
+| Axioms | All public theorems | New groupoid theorems |
+| --- | ---: | ---: |
+| None | 26 | 5 |
+| `Quot.sound` | 10 | 6 |
+| `propext` | 3 | 0 |
+| `propext`, `Quot.sound` | 76 | 13 |
+| `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 |
+
+The five comprehension laws use no axioms. The six sum laws use only
+`Quot.sound`. The new identity, BZ2 and product results use `propext` and
+`Quot.sound`.
 
 | Namespace | Checked public theorems |
 | --- | --- |
@@ -47,6 +59,11 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Gpd.GpdFam | `reindex_id`, `reindex_comp`, `J_refl` |
 | K1.Gpd.GpdFam.Hom | `left`, `right`, `assoc`, `map_id`, `map_comp`, `reindex_id`, `reindex_comp` |
 | K1.Gpd.BZ2 | `swap`, `gpd_J_loop`, `gpd_no_K`, `gpd_no_UIP` |
+| K1.Gpd.GpdFam | `pair_proj`, `pair_var`, `pair_eta`, `pair_subst`, `weaken_subst` |
+| K1.Gpd.GpdFam | `depJ_refl`, `Id_subst`, `refl_subst`, `depJ_subst` |
+| K1.Gpd.BZ2 | `ctx_J_loop`, `ctx_no_K`, `ctx_no_UIP` |
+| K1.Gpd.GpdFam | `Sigma_subst`, `fst_pack`, `snd_pack`, `pack_eta`, `pack_subst`, `projections_subst` |
+| K1.Gpd.GpdFam | `Pi_subst`, `unlam_lam`, `app_lam`, `lam_eta`, `lam_subst`, `app_subst` |
 
 ## Groupoid fragment
 
@@ -149,13 +166,139 @@ theorem gpd_no_UIP :
 end BZ2
 ```
 
-This counterexample is semantic. Full K1 independence still needs context
-extension for general groupoid fibres, identity types and J stable under
-substitution in varying contexts, and context-dependent Pi and Sigma rules.
-It also needs universes containing the witness, the other type formers,
-globals, soundness of typing and conversion, and an interpretation of the
-syntactic K or UIP statement yielding the refuted fibre arrows. See the
-[groupoid argument](../../docs/kernel/no-uip-model.md).
+### Comprehension and dependent elimination
+
+The next 24 theorems bring the groupoid module to 46 public theorems.
+In `GpdFam`, `A.ext` has objects (γ, u) and arrows (p, i), where i is
+a pathover along p. The projection forgets the second component. The
+generic term `A.var` retains it. Pairing with the identity substitution
+gives `A.diag a`, and `A.lift F` substitutes under the last binder.
+
+```lean
+namespace GpdFam
+variable {G H L : Groupoid} (A : GpdFam G)
+theorem pair_proj (F : H ⥤ G) (a : (A.reindex F).Section) :
+    (A.pair F a).comp A.proj = F
+theorem pair_var (F : H ⥤ G) (a : (A.reindex F).Section) :
+    A.var.reindex (A.pair F a) = a
+theorem pair_eta (D : H ⥤ A.ext) :
+    A.pair (D.comp A.proj) (A.var.reindex D) = D
+theorem pair_subst (F : H ⥤ G) (a : (A.reindex F).Section) (D : L ⥤ H) :
+    D.comp (A.pair F a) = A.pair (D.comp F) (a.reindex D)
+theorem weaken_subst (B : GpdFam G) (a : A.Section) :
+    (B.reindex A.proj).reindex (A.diag a) = B
+```
+
+For any section a, `A.Id a` over Γ.A has the discrete groupoid of arrows
+from a(γ) to the new endpoint. For two free endpoints use a = A.var in
+the weakened family. Transport moves both endpoints by conjugation.
+The context `(A.Id a).ext` binds the endpoint and the path together.
+The natural arrow `ray` goes from the reflexivity case to each such pair.
+Transporting an arbitrary section along it gives `depJ`. Computation and
+substitution compare whole sections, including their chosen arrows.
+
+```lean
+variable (a : A.Section)
+theorem depJ_refl (M : GpdFam (A.Id a).ext) (c : (M.reindex (A.introId a)).Section) :
+    (A.depJ a M c).reindex (A.introId a) = c
+theorem Id_subst (F : H ⥤ G) :
+    (A.Id a).reindex (A.lift F) = (A.reindex F).Id (a.reindex F)
+theorem refl_subst (F : H ⥤ G) :
+    (A.refl a).reindex F = (A.reindex F).refl (a.reindex F)
+theorem depJ_subst (M : GpdFam (A.Id a).ext) (c : (M.reindex (A.introId a)).Section)
+    (F : H ⥤ G) :
+    (A.depJ a M c).reindex (A.liftId a F) =
+      (A.reindex F).depJ (a.reindex F) (M.reindex (A.liftId a F)) (c.reindex F)
+end GpdFam
+```
+
+In `BZ2`, `loops` pulls the identity family of the diagonal section back
+to equal endpoints. The motive of `recover` is the identity family weakened
+over the path binder. Evaluating this instance of `depJ` at `loopPoint`
+recovers the nonidentity Boolean arrow by computation. Even mere existence
+of an arrow from this result to the reflexivity case is impossible.
+
+```lean
+namespace BZ2
+theorem ctx_J_loop : recover.val loopPoint = loop
+theorem ctx_no_K : ¬ (∀ p : (loops.fibre b).Obj,
+    Nonempty ((loops.fibre b).Id p (recover.val ((constantB.introId diagonal).obj b))))
+theorem ctx_no_UIP : ¬ (∀ p q : (loops.fibre b).Obj,
+    Nonempty ((loops.fibre b).Id p q))
+end BZ2
+```
+
+### Dependent sums and products
+
+For B over Γ.A, restrict B along the inclusion of each fibre of A.
+`SigmaTy` takes the extension of that restriction. Transport uses the
+lift of a base arrow with identity fibre component. Factoring the
+diagonal through this lift gives pairing and the dependent projection.
+
+```lean
+namespace GpdFam
+variable {G H : Groupoid} (A : GpdFam G) (B : GpdFam A.ext)
+theorem Sigma_subst (F : H ⥤ G) :
+    (A.SigmaTy B).reindex F = (A.reindex F).SigmaTy (B.reindex (A.lift F))
+variable (a : A.Section)
+theorem fst_pack (b : (B.reindex (A.diag a)).Section) :
+    A.fst B (A.pack B a b) = a
+theorem snd_pack (b : (B.reindex (A.diag a)).Section) :
+    A.snd B (A.pack B a b) = b
+variable (s : (A.SigmaTy B).Section)
+theorem pack_eta : A.pack B (A.fst B s) (A.snd B s) = s
+end GpdFam
+```
+
+`PiTy` takes the section groupoid `pi` of the restriction. Transport
+precomposes with inverse transport in A and then transports in the
+codomain. To evaluate on an arrow, factor it into a vertical arrow
+and a lift with prescribed target. The modification square makes this
+factorization compatible with composition. Evaluation at the generic
+variable (`unlam`) and abstraction are inverse on sections.
+
+The equalities of substituted families are propositional. Heterogeneous
+equality (`HEq`) compares terms across those equalities. In the last two
+rules t is the reindexed section transported along the corresponding family
+equality. Equality induction supplies e for this choice.
+
+```lean
+namespace GpdFam
+variable {G H : Groupoid} (A : GpdFam G) (T : GpdFam A.ext)
+variable (b : T.Section) (s : (A.PiTy T).Section)
+theorem Pi_subst (F : H ⥤ G) :
+    (A.PiTy T).reindex F = (A.reindex F).PiTy (T.reindex (A.lift F))
+theorem unlam_lam : A.unlam T (A.lam T b) = b
+theorem app_lam (a : A.Section) :
+    A.app T (A.lam T b) a = b.reindex (A.diag a)
+theorem lam_eta : A.lam T (A.unlam T s) = s
+theorem lam_subst (F : H ⥤ G) :
+    HEq ((A.lam T b).reindex F)
+      ((A.reindex F).lam (T.reindex (A.lift F)) (b.reindex (A.lift F)))
+theorem pack_subst (a : A.Section) (c : (T.reindex (A.diag a)).Section) (F : H ⥤ G) :
+    HEq ((A.pack T a c).reindex F)
+      ((A.reindex F).pack (T.reindex (A.lift F)) (a.reindex F) (c.reindex F))
+theorem app_subst (a : A.Section) (F : H ⥤ G)
+    (t : ((A.reindex F).PiTy (T.reindex (A.lift F))).Section) (e : HEq (s.reindex F) t) :
+    (A.app T s a).reindex F =
+      (A.reindex F).app (T.reindex (A.lift F)) t (a.reindex F)
+theorem projections_subst (r : (A.SigmaTy T).Section) (F : H ⥤ G)
+    (t : ((A.reindex F).SigmaTy (T.reindex (A.lift F))).Section) (e : HEq (r.reindex F) t) :
+    (A.fst T r).reindex F = (A.reindex F).fst (T.reindex (A.lift F)) t ∧
+    HEq ((A.snd T r).reindex F) ((A.reindex F).snd (T.reindex (A.lift F)) t)
+end GpdFam
+```
+
+### Remaining work on independence
+
+The counterexample is semantic. Full K1 independence still needs
+universes containing the witness and closed under the required formers,
+interpretations of the remaining type formers and globals, and a
+translation of contexts, substitutions and terms. Prove soundness of
+typing, conversion and computation for that translation. In particular,
+connect the syntactic J telescope and its substitution rules to `depJ`,
+and show that a syntactic K or UIP term would supply the refuted fibre
+arrows. See the [groupoid argument](../../docs/kernel/no-uip-model.md).
 
 ## Reading the judgments
 
