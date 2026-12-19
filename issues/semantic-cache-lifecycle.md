@@ -4,7 +4,7 @@ status: open
 labels: [tooling,caching,performance,robustness,cli]
 area: infrastructure
 created: 2026-08-30
-updated: 2026-08-30
+updated: 2026-12-19
 ---
 
 Semantic images are content-addressed and atomically published, so stale
@@ -31,3 +31,6 @@ Serious editor, test and compiler use needs bounded, observable housekeeping.
 - **[[resident-accepted-semantic-worlds]]** owns in-memory lifetime; this
   issue is persistent storage only.
 
+## Log
+
+- 2026-12-19: 2026-12-19: The verdict store grew without bound, the per-declaration `decl-records/` beside `modules-v1/`, and it stopped a round. One day of agent work on the x86 copy left `target/cli-check-images` at 17 GB: 13 GB in 22,793 `decl-records` files and 3.6 GB in `modules-v1`. That spent the cloud session's disk allowance. Every write then failed, including the whole-library exact sweep the round needed after an elaborator edit. Rerun with 3 GB free, the sweep published about 1,260 new record files, about 1.4 GB, in its first four minutes, so it could not finish. Only the old records could make room, and nothing but deleting files by hand removes them. A bound, or a command that drops the records no current build can reach, would have let the sweep run.
