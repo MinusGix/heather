@@ -1,0 +1,149 @@
+// lib/lang/list_algos.hthr and lib/std/data/sorting.hthr.
+// A comparison carries the proof needed in the corresponding branch.
+inductive List { Nil, Cons(h: Nat, t: List) }
+inductive Le: Nat -> Nat -> Sort {
+    Base(n: Nat): Le(0, n),
+    Step(i: Nat, j: Nat, p: Le(i, j)): Le(Succ(i), Succ(j))
+}
+inductive Order(x: Nat, y: Nat) {
+    Before(p: Le(x, y)),
+    After(p: Le(y, x))
+}
+fn lift(i: Nat, j: Nat, o: Order(i, j)) -> Order(Succ(i), Succ(j)) {
+    match o {
+        Before(p) => Before(Step(i, j, p)),
+        After(p) => After(Step(j, i, p))
+    }
+}
+fn compare(x: Nat) -> Pi(|y: Nat| Order(x, y)) {
+    match x {
+        Zero => |y: Nat| Before(Base(y)),
+        Succ(i, ih) => |y: Nat| match y {
+            Zero => After(Base(Succ(i))),
+            Succ(j) => lift(i, j, ih(j))
+        }
+    }
+}
+
+fn LeHead(x: Nat, xs: List) -> Sort {
+    match xs { Nil => Unit, Cons(h, _) => Le(x, h) }
+}
+fn Sorted(xs: List) -> Sort {
+    match xs {
+        Nil => Unit,
+        Cons(h, t, ih) => Sigma(|p: LeHead(h, t)| ih)
+    }
+}
+fn place(x: Nat, h: Nat, t: List, rest: List, o: Order(x, h)) -> List {
+    match o {
+        Before(_) => Cons(x, Cons(h, t)),
+        After(_) => Cons(h, rest)
+    }
+}
+fn insert(x: Nat, xs: List) -> List {
+    match xs {
+        Nil => Cons(x, Nil),
+        Cons(h, t, ih) => place(x, h, t, ih, compare(x, h))
+    }
+}
+fn isort(xs: List) -> List {
+    match xs { Nil => Nil, Cons(h, _, ih) => insert(h, ih) }
+}
+
+theorem head_place(a: Nat, x: Nat, h: Nat, t: List, rest: List, o: Order(x, h),
+    ax: Le(a, x), ah: Le(a, h)): LeHead(a, place(x, h, t, rest, o)) {
+    match o { Before(_) => ax, After(_) => ah }
+}
+theorem le_head_insert(a: Nat, x: Nat, t: List):
+    Le(a, x) -> LeHead(a, t) -> LeHead(a, insert(x, t)) {
+    match t {
+        Nil => |ax: Le(a, x), p: Unit| ax,
+        Cons(h, r) => |ax: Le(a, x), ah: Le(a, h)|
+            head_place(a, x, h, r, insert(x, r), compare(x, h), ax, ah)
+    }
+}
+theorem place_sorted(x: Nat, h: Nat, t: List, o: Order(x, h),
+    hs: Sorted(Cons(h, t)), ih: Sorted(t) -> Sorted(insert(x, t))):
+    Sorted(place(x, h, t, insert(x, t), o)) {
+    match o {
+        Before(p) => (p, hs),
+        After(p) => (le_head_insert(h, x, t, p, hs.0), ih(hs.1))
+    }
+}
+theorem insert_sorted(x: Nat, xs: List): Sorted(xs) -> Sorted(insert(x, xs)) {
+    match xs {
+        Nil => |p: Unit| ((), ()),
+        Cons(h, t, ih) => |hs: Sorted(Cons(h, t))|
+            place_sorted(x, h, t, compare(x, h), hs, ih)
+    }
+}
+theorem isort_sorted(xs: List): Sorted(isort(xs)) {
+    match xs {
+        Nil => (),
+        Cons(h, t, ih) => insert_sorted(h, isort(t), ih)
+    }
+}
+
+// Generalize occurrences to every Boolean predicate. The constant
+// predicate gives length, and structural equality gives multiplicity.
+inductive Bool { False, True }
+fn equal(a: Nat) -> Nat -> Bool {
+    match a {
+        Zero => |b: Nat| match b { Zero => True, Succ(_) => False },
+        Succ(_, ih) => |b: Nat| match b { Zero => False, Succ(j) => ih(j) }
+    }
+}
+fn bump(b: Bool, n: Nat) -> Nat { match b { False => n, True => Succ(n) } }
+fn tally(p: Nat -> Bool, xs: List) -> Nat {
+    match xs { Nil => 0, Cons(h, _, ih) => bump(p(h), ih) }
+}
+fn count(a: Nat, xs: List) -> Nat { tally(equal(a), xs) }
+fn length(xs: List) -> Nat { tally(|a: Nat| True, xs) }
+
+theorem bump_comm(a: Bool, b: Bool, n: Nat): bump(a, bump(b, n)) == bump(b, bump(a, n)) {
+    match a {
+        False => Refl(),
+        True => match b { False => Refl(), True => Refl() }
+    }
+}
+theorem after_count(p: Nat -> Bool, x: Nat, h: Nat, t: List,
+    ih: tally(p, insert(x, t)) == bump(p(x), tally(p, t))):
+    bump(p(h), tally(p, insert(x, t))) == bump(p(x), bump(p(h), tally(p, t))) =
+    by { simp(ih, bump_comm(p(h), p(x), tally(p, t))) };
+
+theorem tally_place(p: Nat -> Bool, x: Nat, h: Nat, t: List, o: Order(x, h),
+    ih: tally(p, insert(x, t)) == bump(p(x), tally(p, t))):
+    tally(p, place(x, h, t, insert(x, t), o)) == bump(p(x), tally(p, Cons(h, t))) {
+    match o {
+        Before(_) => Refl(),
+        After(_) => after_count(p, x, h, t, ih)
+    }
+}
+theorem tally_insert(p: Nat -> Bool, x: Nat, xs: List):
+    tally(p, insert(x, xs)) == bump(p(x), tally(p, xs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(h, t, ih) => tally_place(p, x, h, t, compare(x, h), ih)
+    }
+}
+theorem tally_step(p: Nat -> Bool, h: Nat, t: List, ih: tally(p, isort(t)) == tally(p, t)):
+    tally(p, insert(h, isort(t))) == bump(p(h), tally(p, t)) =
+    by { simp(tally_insert, ih) };
+
+theorem tally_isort(p: Nat -> Bool, xs: List): tally(p, isort(xs)) == tally(p, xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(h, t, ih) => tally_step(p, h, t, ih)
+    }
+}
+theorem count_isort(xs: List, a: Nat): count(a, isort(xs)) == count(a, xs) =
+    tally_isort(equal(a), xs);
+theorem len_isort(xs: List): length(isort(xs)) == length(xs) =
+    tally_isort(|a: Nat| True, xs);
+theorem isort_correct(xs: List):
+    Sigma(|s: Sorted(isort(xs))| Pi(|a: Nat| count(a, isort(xs)) == count(a, xs))) =
+    (isort_sorted(xs), |a: Nat| count_isort(xs, a));
+
+fn sample -> List { Cons(3, Cons(0, Cons(2, Cons(3, Cons(1, Nil))))) }
+theorem duplicates: isort(sample) == Cons(0, Cons(1, Cons(2, Cons(3, Cons(3, Nil))))) = Refl();
+theorem threes: count(3, isort(sample)) == 2 = Refl();
