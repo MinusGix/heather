@@ -70,11 +70,19 @@ const _: () = {
     assert!(size_of::<Row>() == 16);
 };
 
+enum Probe {
+    Level(u64),
+    Expr(u64),
+}
+
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
     prefix: Vec<check::Entry>,
     nat_types: Option<(ExprId, ExprId)>,
+    kinds: HashMap<u32, check::Kind>,
+    // Exact probe keys inserted during a checker transaction.
+    undo: Option<Vec<Probe>>,
     hashes: Vec<u64>,
     levels: Vec<Row>,
     offsets: Vec<Row>,
@@ -187,6 +195,9 @@ impl Arena {
         self.hashes.push(hash);
         if let Some(index) = &mut self.intern {
             index.insert(key, id);
+            if let Some(log) = &mut self.undo {
+                log.push(Probe::Expr(key));
+            }
         }
         id
     }
@@ -219,7 +230,7 @@ impl Arena {
         if by == 0 || self.view(id).loose_bvars <= cut {
             return Some(id);
         }
-        self.rewrite(id, cut, Some(by), id)
+        self.rewrite(id, cut, Some(by), &[])
     }
     pub fn subst(&mut self, id: ExprId, arg: ExprId) -> Option<ExprId> {
         let n = self.view(id);
@@ -229,11 +240,17 @@ impl Arena {
         if n.tag == Var && n.operands[0] == 0 {
             return Some(arg);
         }
-        self.rewrite(id, 0, None, arg)
+        self.rewrite(id, 0, None, &[arg])
     }
     // None substitutes at cut. Lifting an open argument schedules a
     // shift on the same worklist, sharing results at equal depths.
-    fn rewrite(&mut self, id: ExprId, cut: u32, shift: Option<u32>, arg: ExprId) -> Option<ExprId> {
+    fn rewrite(
+        &mut self,
+        id: ExprId,
+        cut: u32,
+        shift: Option<u32>,
+        args: &[ExprId],
+    ) -> Option<ExprId> {
         let root = (id, cut, shift);
         let mut done = HashMap::new();
         let mut todo = vec![root];
@@ -249,9 +266,9 @@ impl Arena {
                 let i = n.operands[0];
                 match op {
                     Some(k) => self.var(i.checked_add(k)?)?,
-                    None if i > d => self.var(i - 1)?,
+                    None if i - d >= word(args.len()) => self.var(i - word(args.len()))?,
                     None => {
-                        let lift = (arg, 0, Some(d));
+                        let lift = (args[args.len() - 1 - (i - d) as usize], 0, Some(d));
                         let Some(&v) = done.get(&lift) else {
                             todo.push(lift);
                             continue;

@@ -1,6 +1,13 @@
 //! Universe instantiation and weak-head reduction on flat nodes.
 use super::*;
 
+impl Arena {
+    pub(super) fn make_nat_types(&mut self) -> (E, E) {
+        let zero = self.intern_level(&L::zero());
+        (self.make(Nat, &[]), self.at_level(Sort, zero))
+    }
+}
+
 impl Checker<'_> {
     pub(super) fn lift(&mut self, x: E, n: u32) -> Result<E> {
         self.db.shift(x, n, 0).ok_or(Error::Overflow)
@@ -10,11 +17,11 @@ impl Checker<'_> {
     }
     // Reuse the two closed types across declarations even in flat mode.
     pub(super) fn nat_types(&mut self) -> (E, E) {
-        if let Some(ids) = self.db.nat_types {
+        if let Some(ids) = self.nat_types {
             return ids;
         }
-        let ids = (self.db.make(Nat, &[]), self.universe(L::zero()));
-        self.db.nat_types = Some(ids);
+        let ids = self.db.make_nat_types();
+        self.nat_types = Some(ids);
         ids
     }
     pub(super) fn universe(&mut self, l: L) -> E {
@@ -46,7 +53,7 @@ impl Checker<'_> {
         root.map(|e| self.instantiate(e, &args, &mut HashMap::new()))
             .transpose()
     }
-    fn instantiate(&mut self, e: E, args: &[L], memo: &mut HashMap<E, E>) -> Result<E> {
+    pub(super) fn instantiate(&mut self, e: E, args: &[L], memo: &mut HashMap<E, E>) -> Result<E> {
         if let Some(&v) = memo.get(&e) {
             return Ok(v);
         }
@@ -91,10 +98,18 @@ impl Checker<'_> {
                 }
                 Lam if !stack.is_empty() => self.sub(b, stack.pop().unwrap())?,
                 Const => {
-                    let Some(body) = self.constant(n, true)? else {
-                        break;
-                    };
-                    body
+                    if let Some(body) = self.constant(n, true)? {
+                        body
+                    } else {
+                        stack.reverse();
+                        let Some((v, used)) = self.iota(n, &stack)? else {
+                            stack.reverse();
+                            break;
+                        };
+                        stack.drain(..used);
+                        stack.reverse();
+                        v
+                    }
                 }
                 Fst | Snd => {
                     let p = self.whnf(a)?;

@@ -26,6 +26,9 @@ impl Arena {
         ]);
         self.offsets.extend_from_slice(rows);
         self.level_ids.insert(key, id);
+        if let Some(log) = &mut self.undo {
+            log.push(Probe::Level(key));
+        }
         id
     }
     pub fn intern_level(&mut self, l: &LevelExpr) -> LevelId {

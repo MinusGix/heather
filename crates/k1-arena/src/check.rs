@@ -1,11 +1,16 @@
-//! Layer-free K1. The checked prefix belongs to its arena and is never
+//! K1 declaration checking. The checked prefix belongs to its arena and is never
 //! serialized by expression snapshots. Fuel counts checker steps, not bytes
 //! or the individual nodes visited by iterative arena rewrites.
 use super::*;
 use ExprId as E;
 use k1::{Error, Fuel, LevelExpr as L, Result};
+#[path = "nominal.rs"]
+mod nominal;
+pub use nominal::*;
 #[path = "reduce.rs"]
 mod reduce;
+#[path = "scratch.rs"]
+mod scratch;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {
@@ -22,6 +27,8 @@ pub(super) struct Entry {
 impl Arena {
     fn checker(&mut self, params: u16, fuel: u64) -> Checker<'_> {
         Checker {
+            base: self.prefix.len(),
+            nat_types: self.nat_types,
             db: self,
             params,
             f: Fuel::new(fuel),
@@ -34,31 +41,35 @@ impl Arena {
     pub fn add(&mut self, params: u16, decl: Decl, fuel: u64) -> Result<u32> {
         let id = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
         id.checked_add(1).ok_or(Error::Overflow)?;
-        let mut c = self.checker(params, fuel);
-        let ty = match decl {
-            Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
-        };
-        c.sort(ty)?;
-        let mut body = None;
-        if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
-            c.check(b, ty)?;
-            if matches!(decl, Decl::Def(..)) {
-                body = Some(b)
+        self.transaction(params, fuel, |c| {
+            let ty = match decl {
+                Decl::Axiom(t) | Decl::Def(t, _) | Decl::Theorem(t, _) => t,
+            };
+            c.sort(ty)?;
+            let mut body = None;
+            if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
+                c.check(b, ty)?;
+                if matches!(decl, Decl::Def(..)) {
+                    body = Some(b)
+                }
             }
-        }
-        self.prefix.push(Entry { params, ty, body });
-        Ok(id)
+            c.db.prefix.push(Entry { params, ty, body });
+            Ok(id)
+        })
     }
     /// Infer both terms before comparing at their common type.
     pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
-        let mut c = self.checker(params, fuel);
-        let ty = c.infer(a)?;
-        c.check(b, ty)?;
-        c.equal(a, b, ty)
+        self.transaction(params, fuel, |c| {
+            let ty = c.infer(a)?;
+            c.check(b, ty)?;
+            c.equal(a, b, ty)
+        })
     }
 }
 
 struct Checker<'a> {
+    base: usize,
+    nat_types: Option<(E, E)>,
     db: &'a mut Arena,
     params: u16,
     f: Fuel,
@@ -402,3 +413,7 @@ impl Checker<'_> {
         Ok(ok)
     }
 }
+
+#[cfg(test)]
+#[path = "nominal_tests.rs"]
+mod nominal_tests;
