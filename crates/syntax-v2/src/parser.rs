@@ -45,6 +45,7 @@ pub fn parse_file(source: &str) -> Ast<'_> {
                 }
             }
         }
+        debug_assert!(p.pos.0 > start.0);
     }
     p.ast
 }
@@ -59,8 +60,18 @@ struct Parser<'s> {
 
 impl<'s> Parser<'s> {
     fn new(source: &'s str) -> Self {
-        let ast = Ast { tokens: lex(source), ..Ast::default() };
-        Self { source, ast, intern: HashMap::new(), pos: TokId(0), depth: 0 }
+        let tokens = lex(source);
+        // Typical flat files have ~6 expressions and one fresh name per 15 tokens.
+        // Bound the hint for huge runs of junk or deeply nested input.
+        let n = tokens.len().min(1 << 18);
+        let items = n / 14;
+        let ast = Ast {
+            exprs: Vec::with_capacity(n / 5 * 2),
+            decls: Vec::with_capacity(items),
+            tokens, ..Ast::default()
+        };
+        Self { source, ast, intern: HashMap::with_capacity(items),
+            pos: TokId(0), depth: 0 }
     }
 
     fn kind(&self) -> Kind { self.ast[self.pos].kind }
@@ -121,7 +132,7 @@ impl<'s> Parser<'s> {
     }
 
     fn list<T>(&mut self, close: Kind, parse: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(usize::from(self.kind() != close));
         while !self.eat(close) {
             items.push(parse(self)?);
             if self.eat(close) { break; }
@@ -344,7 +355,7 @@ impl Parser<'_> {
                     LParen => {
                         self.bump();
                         if !self.eat(RParen) {
-                            stack.push(Frame::Call(lhs, Vec::new(), None));
+                            stack.push(Frame::Call(lhs, Vec::with_capacity(1), None));
                             continue 'operand;
                         }
                         lhs = self.push(start, Expr::Call(lhs, Vec::new()));

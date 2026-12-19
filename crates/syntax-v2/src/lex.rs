@@ -41,7 +41,8 @@ fn take(chars: &mut std::str::Chars<'_>, c: char) -> bool {
 /// Sources must fit in a u32 byte offset.
 pub fn lex(source: &str) -> Vec<Token> {
     assert!(u32::try_from(source.len()).is_ok(), "source exceeds 4 GiB - 1");
-    let mut tokens = Vec::new();
+    // Cap speculative allocation for long comments and literals.
+    let mut tokens = Vec::with_capacity((source.len() / 2).min(1 << 18) + 1);
     let mut chars = source.chars();
     let offset = |rest: &str| (source.len() - rest.len()) as u32;
     while let Some(c) = chars.next() {
@@ -55,15 +56,13 @@ pub fn lex(source: &str) -> Vec<Token> {
                 continue;
             }
             c if c.is_alphabetic() || c == '_' => {
-                while chars.as_str().starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '\'') {
-                    chars.next();
-                }
+                chars = chars.as_str().trim_start_matches(|c: char| {
+                    c.is_alphanumeric() || c == '_' || c == '\''
+                }).chars();
                 word(&source[start as usize..offset(chars.as_str()) as usize])
             }
             '0'..='9' => {
-                while chars.as_str().starts_with(|c: char| c.is_ascii_digit()) {
-                    chars.next();
-                }
+                chars = chars.as_str().trim_start_matches(|c: char| c.is_ascii_digit()).chars();
                 Nat
             }
             '"' => {

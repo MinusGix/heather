@@ -1,7 +1,9 @@
 #![doc = include_str!("../README.md")]
 
+mod fmt;
 mod lex;
 mod parser;
+pub use fmt::format_ast;
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file};
 
@@ -71,14 +73,14 @@ index!(DeclId, decls, Node<Decl>);
 pub type Name = Node<SymId>;
 pub type Path = Vec<Name>;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Decl {
     pub public: bool,
     pub instance: bool,
     pub item: Item,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Item {
     Import(Path),
     Fn(Header, ExprId, ExprId),
@@ -89,21 +91,21 @@ pub enum Item {
     Mutual(Vec<DeclId>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Header {
     pub name: Name,
     pub universes: Vec<Name>,
     pub params: Vec<Node<Param>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Ctor {
     pub name: Name,
     pub params: Vec<Node<Param>>,
     pub result: Option<ExprId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: Name,
     pub value: ExprId,
@@ -112,14 +114,14 @@ pub struct Field {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode { Explicit, Implicit, Inst, Mut }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Param {
     pub mode: Mode,
     pub name: Name,
     pub ty: ExprId,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Arg {
     pub name: Option<Name>,
     pub value: ExprId,
@@ -133,7 +135,7 @@ pub enum Binary {
     Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Expr {
     Path(Path),
     Nat(SymId),
@@ -156,13 +158,13 @@ pub enum Expr {
     By(ExprId),
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Arm {
     pub pat: PatId,
     pub body: ExprId,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Pattern {
     Wild,
     Nat(SymId),
@@ -173,7 +175,7 @@ pub enum Pattern {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binding { Let, Const, Var }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
     Bind { binding: Binding, name: Name, ty: Option<ExprId>, value: ExprId },
     Assign(ExprId, ExprId),
