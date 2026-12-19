@@ -1,6 +1,6 @@
 //! K1 v1. Little endian, u32 counts and backward node IDs, u8 tags.
 //! Magic, flat node table, declaration vector. Only source declarations
-//! cross this boundary. Replay through Env::add to reconstruct trusted rules.
+//! cross this boundary. Use [replay] to reconstruct trusted rules.
 use super::*;
 use crate::expr::MAX_DEPTH;
 use std::collections::HashMap;
@@ -12,7 +12,29 @@ struct Writer {
     depth: usize,
     nesting: usize,
 }
+/// Aggregate budgets for one file. Vector elements include offsets and declarations.
+/// Fuel is shared by all declarations during replay.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub nodes: u32,
+    pub elements: u32,
+    pub offsets: u32,
+    pub declarations: u32,
+    pub fuel: u64,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            nodes: 1_000_000,
+            elements: 2_000_000,
+            offsets: 1_000_000,
+            declarations: 100_000,
+            fuel: 100_000_000,
+        }
+    }
+}
 struct Reader<'a> {
+    limits: Limits,
     data: &'a [u8],
     nodes: Vec<(Expr, usize)>,
     depth: usize,
@@ -63,6 +85,7 @@ impl<T: Codec> Codec for Vec<T> {
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
         let n = u32::read(r)?;
+        r.limits.elements = r.limits.elements.checked_sub(n).ok_or(Error::Wire)?;
         let mut out = vec![];
         for _ in 0..n {
             out.push(T::read(r)?)
@@ -76,6 +99,7 @@ impl Codec for (u16, u64) {
         self.1.write(w)
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
+        r.limits.offsets = r.limits.offsets.checked_sub(1).ok_or(Error::Wire)?;
         Ok((u16::read(r)?, u64::read(r)?))
     }
 }
@@ -260,6 +284,7 @@ impl Codec for Decl {
         }
     }
     fn read(r: &mut Reader<'_>) -> Result<Self> {
+        r.limits.declarations = r.limits.declarations.checked_sub(1).ok_or(Error::Wire)?;
         Ok(match u8::read(r)? {
             0 => Self::Axiom {
                 univ_params: u16::read(r)?,
@@ -298,13 +323,35 @@ pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
     bytes.extend(w.data);
     Ok(bytes)
 }
+/// Parse under default structural limits. The result remains untrusted,
+/// including universe arities, positivity and typing. Use [replay] to check it.
 pub fn decode(bytes: &[u8]) -> Result<Vec<Decl>> {
+    parse(bytes, Limits::default())
+}
+
+/// Check the entire file in order, returning no partial environment on error.
+/// Explicit axioms remain assumptions.
+pub fn replay(bytes: &[u8], limits: Limits) -> Result<Env> {
+    let mut env = Env::default();
+    let mut fuel = limits.fuel;
+    for decl in parse(bytes, limits)? {
+        env.add_metered(&decl, &mut fuel)?;
+    }
+    Ok(env)
+}
+
+fn parse(bytes: &[u8], limits: Limits) -> Result<Vec<Decl>> {
     let mut r = Reader {
+        limits,
         data: bytes.strip_prefix(MAGIC).ok_or(Error::Wire)?,
         nodes: vec![],
         depth: 0,
     };
-    for _ in 0..u32::read(&mut r)? {
+    let count = u32::read(&mut r)?;
+    if count > limits.nodes {
+        return Err(Error::Wire);
+    }
+    for _ in 0..count {
         r.depth = 1;
         let node = Node::read(&mut r)?;
         if r.depth > MAX_DEPTH {

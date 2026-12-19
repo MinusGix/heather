@@ -96,18 +96,23 @@ impl Checker<'_> {
         self.f.tick()?;
         match &**e {
             Const(i, _) if *i as usize >= self.env.len() => return Err(Error::InvalidBlock),
-            Var(i) if *i as usize >= depth && forbidden.contains(&(*i as usize + 1 - depth)) => {
+            Var(i)
+                if (*i as usize)
+                    .checked_sub(depth)
+                    .is_some_and(|j| forbidden.contains(&j)) =>
+            {
                 return Err(Error::InvalidBlock);
             }
             _ => {}
         }
         let u = self.universes;
         e.map(
-            |a, d| {
-                self.raw(a, forbidden, depth + d as usize)?;
+            self,
+            |c, a, d| {
+                c.raw(a, forbidden, depth + d as usize)?;
                 Ok(a.clone())
             },
-            |l| {
+            |_, l| {
                 l.validate(u)?;
                 Ok(l.clone())
             },
@@ -136,7 +141,7 @@ impl Checker<'_> {
                     *i += 1
                 }
                 if matches!(field, FieldDecl::Rec { .. }) {
-                    forbidden.push(1)
+                    forbidden.push(0)
                 }
             }
         }
@@ -181,6 +186,9 @@ impl Checker<'_> {
         }
         Ok(())
     }
+    // Both nominal forms allow large uniform parameters (e.g. List) and
+    // large indices. Only fields must be small. Requiring index_sort <= sort
+    // would restrict which families can be declared, independently of parameters.
     pub(super) fn ind(&mut self, b: &IndBlock) -> Result<()> {
         width(b.params.len())?;
         self.universes = b.univ_params;
@@ -311,6 +319,7 @@ impl Checker<'_> {
             let minor = pi(&args, result.app(value));
             prefix.push(self.f.shift(&minor, j, 0)?);
         }
+        self.extend_ctx(&prefix)?;
         for (i, d) in b.members.iter().enumerate() {
             let r = d.indices.len();
             let result = var(r + 1 + count + m - 1 - i).apps(vars(r + 1, 0, r + 1));
@@ -318,8 +327,10 @@ impl Checker<'_> {
             for (j, t) in d.indices.iter().chain([&targets[i]]).enumerate() {
                 tail.push(self.f.shift(t, m + count, j)?)
             }
-            self.signature(
-                pi(&prefix, pi(&tail, result)),
+            let tail = pi(&tail, result);
+            self.sort(&tail)?;
+            self.push(
+                pi(&prefix, tail),
                 Kind::Rec {
                     first,
                     params: p,
@@ -328,6 +339,7 @@ impl Checker<'_> {
                 },
             )?;
         }
+        self.ctx.clear();
         Ok(())
     }
 

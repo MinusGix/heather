@@ -477,16 +477,23 @@ fn indexed_observation_with_a_function_telescope() {
 
 #[test]
 fn fuel_failure_is_atomic_even_during_signature_generation() {
-    let mut env = Env::default();
-    let d = vec_decl();
-    for gas in 0..100 {
-        assert_eq!(env.add(&d, gas), Err(Error::Fuel));
-        assert!(env.is_empty());
+    for d in [vec_decl(), stream(vec![Plain(nat()), rec(0)])] {
+        let mut env = Env::default();
+        for gas in 0..=GAS {
+            match env.add(&d, gas) {
+                Err(Error::Fuel) => assert!(env.is_empty()),
+                Ok(ids) => {
+                    assert_eq!(ids, 0..4);
+                    break;
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        assert_eq!(env.len(), 4);
+        assert_eq!(env.add(&def(nat(), zero()), 1), Err(Error::Fuel));
+        assert_eq!(env.len(), 4);
+        assert_eq!(env.infer(0, &con(4), GAS), Err(Error::Unknown(4)));
     }
-    assert_eq!(env.add(&d, GAS), Ok(0..4));
-    assert_eq!(env.add(&def(nat(), zero()), 1), Err(Error::Fuel));
-    assert_eq!(env.len(), 4);
-    assert_eq!(env.infer(0, &con(4), GAS), Err(Error::Unknown(4)));
 }
 
 #[test]
@@ -500,10 +507,7 @@ fn flat_wire_round_trip_replay_and_malformed_inputs() {
     let bytes = wire::encode(&ds).unwrap();
     let decoded = wire::decode(&bytes).unwrap();
     assert_eq!(decoded, ds);
-    let mut env = Env::default();
-    for d in decoded {
-        add(&mut env, d)
-    }
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     eq(&env, con(9), con(8));
     for end in 0..bytes.len() {
         assert!(wire::decode(&bytes[..end]).is_err())
@@ -669,4 +673,333 @@ fn strict_empty_elimination_and_unsquashing() {
     add(&mut env, def(nat(), strict_absurd));
     let packed = MkSquash(empty, con(0)).expr();
     assert_eq!(env.whnf(0, &UnsquashEmpty(packed).expr(), GAS), Ok(con(0)));
+}
+
+fn unit() -> Expr {
+    Unit(z()).expr()
+}
+
+fn triangle(t: Expr, h: Expr) {
+    let mut env = Env::default();
+    add(&mut env, axiom(t.clone()));
+    add(&mut env, axiom(t));
+    let terms = [con(0), con(1), h];
+    for a in &terms {
+        for b in &terms {
+            eq(&env, a.clone(), b.clone())
+        }
+    }
+}
+
+#[test]
+fn unit_function_eta_transitive() {
+    triangle(pi(nat(), unit()), lam(nat(), Triv(z()).expr()));
+}
+
+#[test]
+fn sigma_unit_eta_transitive() {
+    let t = Sigma(unit(), unit()).expr();
+    triangle(
+        t.clone(),
+        Pair(t, Triv(z()).expr(), Triv(z()).expr()).expr(),
+    );
+}
+
+#[test]
+fn nested_eta_irrelevance() {
+    let t = Sigma(pi(nat(), unit()), unit()).expr();
+    let pair = Pair(t.clone(), lam(nat(), Triv(z()).expr()), Triv(z()).expr()).expr();
+    triangle(pi(nat(), t), lam(nat(), pair));
+}
+
+#[test]
+fn dependent_beta_preserves_checking() {
+    let mut env = Env::default();
+    let t = pi(nat(), unit());
+    add(&mut env, axiom(t.clone()));
+    add(&mut env, axiom(t.clone()));
+    add(&mut env, axiom(pi(t, ty())));
+    let p = |a| con(2).app(a);
+    add(&mut env, axiom(p(con(0))));
+    let redex = lam(p(lam(nat(), Triv(z()).expr())), var(0)).app(con(3));
+    add(&mut env, def(p(con(1)), redex.clone()));
+    let reduct = env.whnf(0, &redex, GAS).unwrap();
+    assert_eq!(reduct, con(3));
+    add(&mut env, def(p(con(1)), reduct));
+}
+
+#[test]
+fn conversion_equivalence_small_terms() {
+    for cod in [unit(), nat()] {
+        let mut env = Env::default();
+        let t = pi(nat(), cod.clone());
+        add(&mut env, axiom(t.clone()));
+        add(&mut env, axiom(t.clone()));
+        let mut terms = vec![
+            con(0),
+            con(1),
+            lam(
+                nat(),
+                if cod == nat() {
+                    zero()
+                } else {
+                    Triv(z()).expr()
+                },
+            ),
+        ];
+        for e in terms.clone() {
+            terms.push(lam(nat(), e.app(var(0))));
+            terms.push(lam(t.clone(), var(0)).app(e));
+        }
+        let same = |a, b| env.def_eq(0, a, b, GAS).unwrap();
+        for a in &terms {
+            assert!(same(a, a));
+            for b in &terms {
+                assert_eq!(same(a, b), same(b, a));
+                for c in &terms {
+                    assert!(!same(a, b) || !same(b, c) || same(a, c));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn relevant_neutrals_remain_distinct() {
+    let mut env = Env::default();
+    add(&mut env, stream(vec![Plain(unit())]));
+    for t in [pi(nat(), nat()), Sigma(nat(), unit()).expr(), con(0)] {
+        let id = env.len() as u32;
+        add(&mut env, axiom(t.clone()));
+        add(&mut env, axiom(t));
+        assert_eq!(env.def_eq(0, &con(id), &con(id + 1), GAS), Ok(false));
+    }
+}
+
+#[test]
+fn linear_neutral_spine() {
+    let mut env = Env::default();
+    let n = 100;
+    add(&mut env, axiom((0..n).fold(nat(), |t, _| pi(nat(), t))));
+    let spine = |x| con(0).apps(vec![x; n]);
+    // Isolate conversion from the cost of checking both terms.
+    let mut c = env.checker(0, 10 * n as u64);
+    assert_eq!(c.equal(&spine(zero()), &spine(lit(0)), &nat()), Ok(true));
+}
+
+#[test]
+fn nat_accumulator_cleanup() {
+    // Iterate (rec, x) -> rec (succ x) in the WHNF loop.
+    let env = Env::default();
+    let t = pi(nat(), nat());
+    let step = lam(nat(), lam(t.clone(), lam(nat(), var(1).app(succ(var(0))))));
+    let n = 30_000;
+    let run = |body, gas| {
+        env.whnf(
+            0,
+            &ElimNat(
+                lam(nat(), t.clone()),
+                lam(nat(), body),
+                step.clone(),
+                lit(n),
+            )
+            .expr()
+            .app(zero()),
+            gas,
+        )
+    };
+    let result = run(var(0), 10 * GAS).unwrap();
+    let mut head = &result;
+    for _ in 0..n {
+        let Succ(x) = &**head else { panic!() };
+        head = x;
+    }
+    assert_eq!(*head, zero());
+    drop(result);
+    assert_eq!(run(lit(7), 10 * GAS).unwrap(), lit(7));
+    assert!(matches!(run(var(0), 300_000), Err(Error::Fuel)));
+}
+
+#[test]
+fn wide_level_substitution() {
+    for n in [32u16, 256, 1024] {
+        let source = L {
+            constant: 0,
+            params: (0..n).map(|i| (i, 0)).collect(),
+        };
+        let ids: Vec<_> = (0..n).map(L::param).collect();
+        assert_eq!(source.subst(&ids).unwrap(), source);
+        let overlap: Vec<_> = (0..n)
+            .map(|i| L::param(i).max(&L::param((i + 1) % n)))
+            .collect();
+        assert_eq!(source.subst(&overlap).unwrap(), source);
+        let collision: Vec<_> = (0..n)
+            .map(|i| L {
+                constant: i.into(),
+                params: vec![(60000, i.into())],
+            })
+            .collect();
+        assert_eq!(source.subst(&collision).unwrap(), collision[n as usize - 1]);
+        let term = Sort(source.clone()).expr();
+        let cost = 1 + 3 * u64::from(n);
+        assert_eq!(Fuel::new(cost).levels(&term, &ids), Ok(term.clone()));
+        assert_eq!(Fuel::new(cost - 1).levels(&term, &ids), Err(Error::Fuel));
+        assert_eq!(
+            Fuel::new(20).levels(&Sort(L::param(0)).expr(), &[source]),
+            Err(Error::Fuel)
+        );
+    }
+}
+
+#[test]
+fn numeric_level_substitution() {
+    fn eval(l: &L, v: &[u64]) -> u64 {
+        l.offsets()
+            .iter()
+            .fold(l.floor(), |a, &(i, k)| a.max(v[i as usize] + k))
+    }
+    let p = L::param(0);
+    let q = L::param(1);
+    let levels = [
+        z(),
+        L::constant(3),
+        p.clone(),
+        q.clone(),
+        p.succ().unwrap().max(&q),
+    ];
+    for l in &levels {
+        for a in &levels {
+            for b in &levels {
+                let result = l.subst(&[a.clone(), b.clone()]).unwrap();
+                for v in [[0, 0], [1, 7], [9, 2]] {
+                    assert_eq!(eval(&result, &v), eval(l, &[eval(a, &v), eval(b, &v)]));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn wire_limits_and_replay() {
+    use wire::{Limits, encode, replay};
+    let decl = Decl::Axiom {
+        univ_params: 1,
+        ty: Unit(L::param(0)).expr(),
+    };
+    let bytes = encode(&[decl.clone(), decl]).unwrap();
+    let limits = Limits {
+        nodes: 1,
+        elements: 3,
+        offsets: 1,
+        declarations: 2,
+        fuel: 4,
+    };
+    assert_eq!(replay(&bytes, limits).unwrap().len(), 2);
+    for small in [
+        Limits { nodes: 0, ..limits },
+        Limits {
+            elements: 2,
+            ..limits
+        },
+        Limits {
+            offsets: 0,
+            ..limits
+        },
+        Limits {
+            declarations: 1,
+            ..limits
+        },
+    ] {
+        assert!(matches!(replay(&bytes, small), Err(Error::Wire)));
+    }
+    assert!(matches!(
+        replay(&bytes, Limits { fuel: 3, ..limits }),
+        Err(Error::Fuel)
+    ));
+    for (decl, error) in [
+        (axiom(Unit(L::param(0)).expr()), Error::Level),
+        (def(nat(), Triv(z()).expr()), Error::Mismatch),
+        (
+            block(vec![member(vec![ctor(vec![Plain(pi(con(0), nat()))])])]),
+            Error::InvalidBlock,
+        ),
+    ] {
+        let bytes = encode(&[decl]).unwrap();
+        assert!(wire::decode(&bytes).is_ok());
+        assert_eq!(replay(&bytes, Limits::default()).unwrap_err(), error);
+    }
+}
+
+#[test]
+fn wire_bad_headers_tags_counts_and_offsets() {
+    let bytes = wire::encode(&[axiom(nat())]).unwrap();
+    for i in [0, 3, 8, 13] {
+        let mut bad = bytes.clone();
+        bad[i] = 255;
+        assert_eq!(wire::decode(&bad), Err(Error::Wire));
+    }
+    for i in [4, 9] {
+        let mut bad = bytes.clone();
+        bad[i..i + 4].copy_from_slice(&2u32.to_le_bytes());
+        assert!(wire::decode(&bad).is_err());
+    }
+    for params in [vec![(0, 0), (0, 0)], vec![(1, 0), (0, 0)]] {
+        let bytes = wire::encode(&[axiom(
+            Sort(L {
+                constant: 0,
+                params,
+            })
+            .expr(),
+        )])
+        .unwrap();
+        assert_eq!(wire::decode(&bytes), Err(Error::Level));
+    }
+}
+
+#[test]
+fn wire_shared_dag_depth() {
+    // Both children point back to the same node. Check longest path without unfolding.
+    let n = expr::MAX_DEPTH as u32;
+    for count in [n, n + 1] {
+        let mut bytes = b"K1\0\x01".to_vec();
+        bytes.extend(count.to_le_bytes());
+        bytes.push(25);
+        for i in 0..count - 1 {
+            bytes.push(5);
+            bytes.extend(i.to_le_bytes());
+            bytes.extend(i.to_le_bytes());
+        }
+        bytes.extend(0u32.to_le_bytes());
+        assert_eq!(wire::decode(&bytes).is_ok(), count == n);
+    }
+}
+
+#[test]
+fn large_parameters_and_indices_are_allowed() {
+    let mut env = Env::default();
+    add(
+        &mut env,
+        Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![ty()],
+            members: vec![IndDecl {
+                indices: vec![ty()],
+                ..member(vec![])
+            }],
+        }),
+    );
+    add(
+        &mut env,
+        Decl::CoInd(CoIndDecl {
+            univ_params: 0,
+            params: vec![ty()],
+            indices: vec![ty()],
+            sort: z(),
+            fields: vec![Plain(nat())],
+        }),
+    );
+    assert_eq!(
+        env.infer(0, &Var(u32::MAX).expr(), GAS),
+        Err(Error::Unbound(u32::MAX))
+    );
 }

@@ -19,8 +19,8 @@ impl Checker<'_> {
                 }
                 Lam(_, body) if !stack.is_empty() => self.f.sub(body, &stack.pop().unwrap())?,
                 Const(i, ls) => {
-                    if let Kind::Def(body) = &self.entry(*i)?.kind {
-                        self.f.levels(&body.clone(), ls)?
+                    if let Kind::Def(body) = &self.env.lookup(&self.pending, *i)?.kind {
+                        self.f.levels(body, ls)?
                     } else {
                         stack.reverse();
                         let Some((v, used)) = self.iota(*i, ls, &stack)? else {
@@ -78,7 +78,7 @@ impl Checker<'_> {
 
     /// Only saturated eliminators can fire. No rule for a bare Corec.
     fn iota(&mut self, id: u32, ls: &[L], args: &[Expr]) -> Result<Option<(Expr, usize)>> {
-        let (pos, projection) = match self.entry(id)?.kind {
+        let (pos, projection) = match self.env.lookup(&self.pending, id)?.kind {
             Kind::Rec {
                 prefix, indices, ..
             } => (prefix + indices, false),
@@ -99,11 +99,11 @@ impl Checker<'_> {
                 field,
                 ref shape,
                 ..
-            } = self.entry(id)?.kind
+            } = self.env.lookup(&self.pending, id)?.kind
             else {
                 unreachable!()
             };
-            let Kind::Corec { params, fields } = self.entry(*i)?.kind else {
+            let Kind::Corec { params, fields } = self.env.lookup(&self.pending, *i)?.kind else {
                 return Ok(None);
             };
             if corec != *i {
@@ -111,11 +111,12 @@ impl Checker<'_> {
             }
             let prefix = params + 1 + fields;
             let step = values[params + 1 + field].apps(values[prefix..].iter().cloned());
-            if let FieldDecl::Rec { tele, indices, .. } = shape.clone() {
+            if let FieldDecl::Rec { tele, indices, .. } = shape {
                 let mut actual = values[..params].to_vec();
                 actual.extend_from_slice(&values[prefix..values.len() - 1]);
                 let builder = h.apps(values[..prefix].iter().cloned());
-                self.recursive(&tele, &indices, &actual, ls, &builder, &step)?
+                self.f
+                    .recursive(tele, indices, &actual, ls, &builder, &step)?
             } else {
                 step
             }
@@ -125,7 +126,7 @@ impl Checker<'_> {
                 params,
                 prefix,
                 ..
-            } = self.entry(id)?.kind
+            } = self.env.lookup(&self.pending, id)?.kind
             else {
                 unreachable!()
             };
@@ -133,7 +134,7 @@ impl Checker<'_> {
                 rec,
                 minor,
                 ref fields,
-            } = self.entry(*i)?.kind
+            } = self.env.lookup(&self.pending, *i)?.kind
             else {
                 return Ok(None);
             };
@@ -141,7 +142,7 @@ impl Checker<'_> {
                 return Ok(None);
             }
             let mut result = args[minor].apps(values[params..].iter().cloned());
-            for (j, field) in fields.clone().iter().enumerate() {
+            for (j, field) in fields.iter().enumerate() {
                 if let FieldDecl::Rec {
                     member,
                     tele,
@@ -152,7 +153,7 @@ impl Checker<'_> {
                         .expr()
                         .apps(args[..prefix].iter().cloned());
                     let before = params + j;
-                    let ih = self.recursive(
+                    let ih = self.f.recursive(
                         tele,
                         indices,
                         &values[..before],
@@ -167,7 +168,8 @@ impl Checker<'_> {
         };
         Ok(Some((value, pos + 1)))
     }
-
+}
+impl Fuel {
     // For both IHs and recursive observations, build
     // λ xs. builder (indices xs) (child xs), preserving dependent domains.
     fn recursive(
@@ -182,15 +184,15 @@ impl Checker<'_> {
         let n = tele.len();
         let mut domains = vec![];
         for (j, t) in tele.iter().enumerate() {
-            let t = self.f.levels(t, levels)?;
-            domains.push(self.f.replace(&t, actual, 0, j)?)
+            let t = self.levels(t, levels)?;
+            domains.push(self.replace(&t, actual, 0, j)?)
         }
-        let mut body = self.f.shift(builder, n, 0)?;
+        let mut body = self.shift(builder, n, 0)?;
         for t in indices {
-            let t = self.f.levels(t, levels)?;
-            body = body.app(self.f.replace(&t, actual, 0, n)?)
+            let t = self.levels(t, levels)?;
+            body = body.app(self.replace(&t, actual, 0, n)?)
         }
-        let value = self.f.shift(child, n, 0)?.apps((0..n).rev().map(var));
+        let value = self.shift(child, n, 0)?.apps((0..n).rev().map(var));
         Ok(nominal::bind(&domains, body.app(value), true))
     }
 }
