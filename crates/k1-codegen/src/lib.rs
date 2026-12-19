@@ -3,7 +3,9 @@
 //! An error (including one in a strict, unused argument) is inconclusive.
 //! Direct type applications specialize before erasure. Proof domains disappear
 //! only because live transports must reduce on Refl. Nominal data, including
-//! nominal proofs, always retain their tag. Saturate constructors and recursors.
+//! nominal proofs, always retain their tag. Saturate constructors, recursors,
+//! projections and corecursors. Corecursors require a live state type.
+//! Only projection runs a step. As elsewhere, indices and state are strict.
 //! Intended for small terms with bounded recursion and sufficient host stack.
 #![forbid(unsafe_code)]
 
@@ -18,7 +20,6 @@ pub enum Error {
     Kernel(heather_k1::Error),
     Axiom(u32),
     Opaque(u32),
-    Coinduction(u32),
     Unsupported(&'static str),
     Overflow,
     InvalidIr,
@@ -44,6 +45,10 @@ pub enum Ir {
     Lam(Term),
     Call(Term, Term),
     Pair(Vec<Ir>),
+    /// A shared table of suspended steps, then live indices and state.
+    Corec(Vec<Ir>),
+    /// Force one table entry and apply it to the current inputs.
+    Proj(Term, usize),
     Field(Term, usize),
     Pack {
         tag: usize,
@@ -88,9 +93,6 @@ pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
             match &entry.kind {
                 Kind::Axiom => return Err(Error::Axiom(i)),
                 Kind::Opaque => return Err(Error::Opaque(i)),
-                Kind::CoInd | Kind::Corec { .. } | Kind::Proj { .. } => {
-                    return Err(Error::Coinduction(i));
-                }
                 Kind::Def(body) => pending.push(body.clone()),
                 _ => {}
             }
@@ -149,7 +151,7 @@ impl Lower<'_> {
         match &**ty {
             Sort(_) | Squash(_) | SEq(..) | Id(..) => Ok(false),
             Nat | Unit(_) | Pi(..) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
-            _ if matches!(&**ty.spine().0, Const(id,_) if matches!(self.env.decl(*id)?.kind,Kind::Ind)) => {
+            _ if matches!(&**ty.spine().0, Const(id,_) if matches!(self.env.decl(*id)?.kind,Kind::Ind | Kind::CoInd)) => {
                 Ok(true)
             }
             _ => Err(Error::Unsupported("dynamic type")),
@@ -238,18 +240,115 @@ impl Lower<'_> {
                 self.live.pop();
                 if keep { Ir::Lam(body) } else { *body }
             }
-            App(..) | Const(..) => self.spine(e)?,
+            App(..) | Const(..) => self.spine(e, &ty)?,
             _ => return Err(Error::Unsupported("absurd elimination")),
         })
     }
 
-    fn spine(&mut self, e: &Expr) -> Result<Ir> {
+    fn successor(
+        &mut self,
+        target: &Expr,
+        args: &[Expr],
+        levels: &[heather_k1::LevelExpr],
+        field: usize,
+        tele: &[Expr],
+        indices: &[Expr],
+    ) -> Result<Ir> {
+        // Bind the target once. Under the telescope, reuse its
+        // table and compute fresh indices and a successor state.
+        let ty = self.ty(target)?;
+        self.ctx.push(ty);
+        self.live.push(true);
+        let mut actual = Vec::new();
+        for arg in args {
+            actual.push(self.fuel.shift(arg, 1, 0)?);
+        }
+        for (j, domain) in tele.iter().enumerate() {
+            let t = self.fuel.levels(domain, levels)?;
+            let t = self.fuel.replace(&t, &actual, 0, j)?;
+            let keep = self.live(&self.head(&t)?)?;
+            self.ctx.push(t);
+            self.live.push(keep);
+        }
+        let mask = &self.live[self.live.len() - tele.len()..];
+        let arity = mask.iter().filter(|x| **x).count();
+        let local = || Box::new(Ir::Local(arity));
+        let mut slots = vec![Ir::Field(local(), 0)];
+        for index in indices {
+            let t = self.fuel.levels(index, levels)?;
+            let t = self.fuel.replace(&t, &actual, 0, tele.len())?;
+            if self.live(&self.ty(&t)?)? {
+                slots.push(*self.term(&t)?);
+            }
+        }
+        let mut state = Ir::Proj(local(), field);
+        for i in (0..arity).rev() {
+            state = Ir::Call(Box::new(state), Box::new(Ir::Local(i)));
+        }
+        slots.push(state);
+        let mut body = Ir::Corec(slots);
+        for _ in 0..arity {
+            body = Ir::Lam(Box::new(body));
+        }
+        self.ctx.truncate(self.ctx.len() - 1 - tele.len());
+        self.live.truncate(self.ctx.len());
+        Ok(body)
+    }
+
+    fn spine(&mut self, e: &Expr, ty: &Expr) -> Result<Ir> {
         let (h, args) = e.spine();
         if let Const(id, levels) = &**h {
             match &self.env.decl(*id)?.kind {
                 Kind::Def(body) => {
                     let body = self.fuel.levels(body, levels)?;
                     return Ok(*self.term(&body.apps(args))?);
+                }
+                Kind::Corec { params, fields } => {
+                    let start = params + 1;
+                    let end = start + fields;
+                    if matches!(**ty, Pi(..)) {
+                        return Err(Error::Unsupported("partial corecursor"));
+                    }
+                    let inputs = &args[end..];
+                    let (state, indices) = inputs.split_last().ok_or(Error::InvalidIr)?;
+                    if !self.live(&self.ty(state)?)? {
+                        return Err(Error::Unsupported("erased corecursor state"));
+                    }
+                    // Suspend even the expression producing the step function.
+                    let mut table = Vec::new();
+                    for step in &args[start..end] {
+                        let body = self.fuel.shift(step, 1, 0)?;
+                        let thunk = Lam(Unit(heather_k1::LevelExpr::zero()).expr(), body).expr();
+                        table.push(*self.term(&thunk)?);
+                    }
+                    let mut slots = vec![Ir::Pair(table)];
+                    for input in indices {
+                        if self.live(&self.ty(input)?)? {
+                            slots.push(*self.term(input)?);
+                        }
+                    }
+                    slots.push(*self.term(state)?);
+                    return Ok(Ir::Corec(slots));
+                }
+                Kind::Proj {
+                    target,
+                    field,
+                    shape,
+                    ..
+                } => {
+                    let Some(x) = args.get(*target) else {
+                        return Err(Error::Unsupported("partial projection"));
+                    };
+                    let source = self.term(x)?;
+                    let result = match shape {
+                        FieldDecl::Plain(_) => Ir::Proj(source, *field),
+                        FieldDecl::Rec { tele, indices, .. } => {
+                            let body =
+                                self.successor(x, &args[..*target], levels, *field, tele, indices)?;
+                            Ir::Let(source, Box::new(body))
+                        }
+                    };
+                    return self.apply(result, &args[target + 1..]);
                 }
                 Kind::Ctor { rec, minor, fields } => {
                     let Kind::Rec { params, .. } = self.env.decl(*rec)?.kind else {

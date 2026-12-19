@@ -6,6 +6,7 @@ pub enum Value<'a> {
     Unit,
     Nat(u64),
     Pair(Rc<[Self]>),
+    Corec(Rc<[Self]>),
     Data(usize, Rc<[Self]>, &'a [usize]),
     Closure(&'a Ir, Rc<[Self]>),
 }
@@ -73,8 +74,22 @@ impl Machine {
                 self.call(f, x)?
             }
             Pair(xs) => Value::Pair(self.many(xs, env)?),
+            Corec(xs) => Value::Corec(self.many(xs, env)?),
+            Proj(p, i) => {
+                let Value::Corec(xs) = self.eval(p, env)? else {
+                    return Err(Error::InvalidIr);
+                };
+                let [Value::Pair(table), inputs @ ..] = &*xs else {
+                    return Err(Error::InvalidIr);
+                };
+                let mut step = self.call(table[*i].clone(), Value::Unit)?;
+                for input in inputs {
+                    step = self.call(step, input.clone())?;
+                }
+                step
+            }
             Field(p, i) => {
-                let Value::Pair(xs) = self.eval(p, env)? else {
+                let (Value::Pair(xs) | Value::Corec(xs)) = self.eval(p, env)? else {
                     return Err(Error::InvalidIr);
                 };
                 xs[*i].clone()

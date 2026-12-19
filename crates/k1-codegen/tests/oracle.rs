@@ -60,6 +60,7 @@ fn kernel(env: &Env, e: &Expr) -> String {
         Zero => "0".into(),
         Succ(x) => (kernel(env, x).parse::<u64>().unwrap() + 1).to_string(),
         Triv(_) => "()".into(),
+        Pair(_, x, y) => format!("({},{})", kernel(env, x), kernel(env, y)),
         _ => {
             let (h, args) = w.spine();
             let Const(i, _) = **h else { panic!("{w:?}") };
@@ -83,6 +84,7 @@ fn kernel(env: &Env, e: &Expr) -> String {
 fn observe(x: &Value<'_>) -> String {
     match x {
         Value::Unit => "()".into(),
+        Value::Pair(xs) => format!("({},{})", observe(&xs[0]), observe(&xs[1])),
         Value::Nat(i) => i.to_string(),
         Value::Data(tag, xs, _) => format!(
             "{tag}[{}]",
@@ -93,12 +95,16 @@ fn observe(x: &Value<'_>) -> String {
 }
 
 const DRIVER: &str = r#"
+#include "runtime.h"
+Value k1_run(Arena *);
 #include <stdio.h>
 #include <inttypes.h>
 static void show(Value x) {
     if (x.kind == UNIT) printf("()");
     else if (x.kind == NAT) printf("%" PRIu64, x.number);
-    else if (x.kind == DATA) {
+    else if (x.kind == PAIR) {
+        putchar('('); show(x.items[0].value); putchar(','); show(x.items[1].value); putchar(')');
+    } else if (x.kind == DATA) {
         printf("%" PRIu64 "[", x.number);
         for (size_t i = 0; i < x.length; ++i) {
             if (i) putchar(',');
@@ -132,12 +138,57 @@ fn compiled(src: String, capacity: usize, expected: &str) {
         ID.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("test.c"), src + DRIVER).unwrap();
+    fs::write(dir.join("test.c"), DRIVER).unwrap();
+    fs::write(dir.join("runtime.h"), include_str!("../src/runtime.h")).unwrap();
+    fs::write(dir.join("program.c"), src).unwrap();
     assert!(
         Command::new(cc)
             .current_dir(&dir)
             .args([
-                "-std=c99", "-Wall", "-Wextra", "-Werror", "test.c", "-o", "test"
+                "-std=c99",
+                "-ffreestanding",
+                "-fno-builtin",
+                "-nostdlib",
+                "-c",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "program.c"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    match Command::new("nm")
+        .current_dir(&dir)
+        .args(["-g", "program.o"])
+        .output()
+    {
+        Ok(out) => {
+            assert!(out.status.success());
+            let symbols = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(
+                symbols.split_whitespace().skip(1).collect::<Vec<_>>(),
+                ["T", "k1_run"],
+                "{symbols}"
+            );
+            eprintln!("nm -g program.o: {}", symbols.trim());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("nm unavailable"),
+        Err(e) => panic!("{e}"),
+    }
+    assert!(
+        Command::new(cc)
+            .current_dir(&dir)
+            .args([
+                "-std=c99",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "test.c",
+                "program.o",
+                "-o",
+                "test"
             ])
             .arg(format!("-DCAPACITY={capacity}"))
             .status()
@@ -451,7 +502,10 @@ fn unsupported() {
         FUEL,
     )
     .unwrap();
-    assert_eq!(erase(&env, &c(1)).unwrap_err(), Error::Coinduction(1));
+    assert!(matches!(
+        erase(&env, &c(1)).unwrap().ir(),
+        heather_k1_codegen::Ir::Unit
+    ));
 
     let env = block(vec![], vec![vec![], vec![]]);
     let dynamic = Const(3, vec![L::constant(1)]).expr().apps([
@@ -496,3 +550,123 @@ fn indexed() {
     let target = c(1).apps([k.clone(), Refl(Nat.expr(), k.clone()).expr()]);
     oracle(&env, rec(2).apps([motive, step, succ(k), target]), "6");
 }
+
+#[test]
+fn streams() {
+    let env = &mut Env::default();
+    env.add(
+        &Decl::CoInd(heather_k1::CoIndDecl {
+            univ_params: 0,
+            params: generic(),
+            indices: vec![],
+            sort: L::zero(),
+            fields: vec![
+                Plain(v(0)),
+                Rec {
+                    member: 0,
+                    tele: vec![],
+                    indices: vec![],
+                },
+            ],
+        }),
+        FUEL,
+    )
+    .unwrap();
+    let stream = c(0).app(Nat.expr());
+    let head = c(1).app(Nat.expr());
+    let tail = c(2).app(Nat.expr());
+    let build = rec(3).app(Nat.expr());
+    let nats = define(
+        env,
+        fun(build.apps([Nat.expr(), fun(v(0)), fun(succ(v(0))), v(0)])),
+    );
+    let nth = define(
+        env,
+        fun(lam(
+            stream.clone(),
+            head.app(
+                ElimNat(
+                    fun(stream.clone()),
+                    v(0),
+                    fun(lam(stream.clone(), tail.app(v(0)))),
+                    v(1),
+                )
+                .expr(),
+            ),
+        )),
+    );
+    let map = define(
+        env,
+        lam(
+            Pi(Nat.expr(), Nat.expr()).expr(),
+            lam(
+                stream.clone(),
+                build.apps([
+                    stream.clone(),
+                    lam(stream.clone(), v(2).app(head.app(v(0)))),
+                    lam(stream.clone(), tail.app(v(0))),
+                    v(0),
+                ]),
+            ),
+        ),
+    );
+    let xs = nats.app(n(5));
+    oracle(env, head.app(xs.clone()), "5");
+    oracle(env, head.app(tail.app(xs.clone())), "6");
+    oracle(env, nth.apps([n(12), xs.clone()]), "17");
+    oracle(
+        env,
+        nth.apps([n(8), map.apps([fun(succ(succ(v(0)))), xs])]),
+        "15",
+    );
+    // Evaluating the expression that produces the unused tail step would overflow.
+    let bad = fun(fun(v(0))).app(succ(n(u64::MAX)));
+    let lazy = build.apps([Nat.expr(), fun(v(0)), bad, n(7)]);
+    oracle(env, head.app(lazy.clone()), "7");
+    let forced = erase(env, &tail.app(lazy)).unwrap();
+    assert!(matches!(forced.run(FUEL), Err(Error::Overflow)));
+    compiled(forced.c99(), 8192, "fault 2");
+}
+
+#[test]
+fn indexed_branching_stream() {
+    let env = &mut Env::default();
+    env.add(
+        &Decl::CoInd(heather_k1::CoIndDecl {
+            univ_params: 0,
+            params: vec![],
+            indices: vec![Nat.expr()],
+            sort: L::zero(),
+            fields: vec![
+                Plain(Nat.expr()),
+                Rec {
+                    member: 0,
+                    tele: vec![Nat.expr()],
+                    indices: vec![succ(v(1))],
+                },
+                Plain(Nat.expr()),
+            ],
+        }),
+        FUEL,
+    )
+    .unwrap();
+    let tree = rec(4).apps([
+        fun(Nat.expr()),
+        fun(fun(v(1))),
+        fun(fun(fun(v(0)))),
+        fun(fun(v(0))),
+        n(4),
+        n(8),
+    ]);
+    let (builder, args) = tree.spine();
+    let partial = builder.apps(args[..args.len() - 1].iter().cloned());
+    assert_eq!(
+        erase(env, &partial).unwrap_err(),
+        Error::Unsupported("partial corecursor")
+    );
+    let child = c(2).apps([n(4), tree, n(23)]);
+    oracle(env, c(1).apps([n(5), child.clone()]), "5");
+    oracle(env, c(3).apps([n(5), child]), "23");
+}
+
+mod corpus;
