@@ -2,6 +2,28 @@ use super::*;
 use s::{Binary, Arg};
 use heather_k1_tactics::{NatLemmas, ProofError, RwStep, Simp};
 
+// syntax-v2 preserves the source spelling, including separators.
+pub(super) fn natural(text: &str) -> Result<u64> {
+    let (base,digits) = match text.as_bytes() {
+        [b'0',b'x' | b'X',..] => (16,&text[2..]),
+        [b'0',b'o' | b'O',..] => (8,&text[2..]),
+        [b'0',b'b' | b'B',..] => (2,&text[2..]),
+        _ => (10,text),
+    };
+    let invalid = || err(format!("invalid base-{base} Nat literal `{text}`"));
+    let mut value = 0u64;
+    let mut digit = false;
+    for c in digits.chars() {
+        if c=='_' && digit { digit = false; continue }
+        let d = c.to_digit(base).ok_or_else(invalid)?;
+        value = value.checked_mul(base.into()).and_then(|n|n.checked_add(d.into()))
+            .ok_or_else(||err(format!("Nat literal overflow: `{text}` exceeds {}",u64::MAX)))?;
+        digit = true;
+    }
+    if !digit { return Err(invalid()) }
+    Ok(value)
+}
+
 impl<'a> Elab<'a> {
     fn hole_name(&self, name: Option<s::Name>) -> Option<Arc<str>> {
         name.map(|n| format!("?{}",self.ast[n.kind]).into())
@@ -11,7 +33,7 @@ impl<'a> Elab<'a> {
         match &n.kind {
             X::Group(x) => self.level(*x),
             X::Hole(name) => self.named_level(n.span,self.hole_name(*name)),
-            X::Nat(x) => Ok(L::constant(self.ast[*x].parse().map_err(|_|err("bad level"))?)),
+            X::Nat(x) => Ok(L::constant(natural(self.ast[*x]).map_err(|e|e.at(n.span))?)),
             X::Path(p) if p.len()==1 => self.univs.get(&p[0].kind).copied()
                 .map(L::param).ok_or_else(||err("unknown level").at(n.span)),
             X::Binary(Binary::Add,a,b) => {
@@ -105,9 +127,13 @@ impl<'a> Elab<'a> {
                 for p in ps {
                     let pi = want.as_ref().map(|t| self.pi(t)).transpose()?;
                     let a = if let Some((a,b)) = pi {
-                        let level = self.sort_of(&a)?;
-                        let ann = self.check(p.kind.ty,&Sort(level).expr())?;
-                        self.unify(&ann,&a,p.span)?;
+                        // An omitted annotation already has a domain. Creating
+                        // a hole here loses information under dependent binders.
+                        if !matches!(self.ast[p.kind.ty].kind,X::Hole(None)) {
+                            let level = self.sort_of(&a)?;
+                            let ann = self.check(p.kind.ty,&Sort(level).expr())?;
+                            self.unify(&ann,&a,p.span)?;
+                        }
                         want = Some(b);
                         a
                     } else { self.ty(p.kind.ty)?.0 };
@@ -121,7 +147,7 @@ impl<'a> Elab<'a> {
                 let l = x.map(|x|self.level(x)).transpose()?.unwrap_or_default();
                 (Sort(l.clone()).expr(),Sort(l.succ()?).expr())
             }
-            X::Nat(x) => (NatLit(self.ast[*x].parse().map_err(|_|err("natural overflow"))?).expr(),Nat.expr()),
+            X::Nat(x) => (NatLit(natural(self.ast[*x])?).expr(),Nat.expr()),
             X::Binary(Binary::Arrow,a,b) => {
                 let (a,l) = self.ty(*a)?;
                 let (b,r) = self.ty(*b)?;
@@ -147,9 +173,9 @@ impl<'a> Elab<'a> {
                 let (x,t) = self.infer(*x)?;
                 self.project(x,&t,self.ast[name.kind])?
             }
-            X::Call(h,args) => self.call(*h,args,span,expected)?,
+            X::Call(h,args) => self.call(*h,args,span,expected,true)?,
             X::Generic(..) | X::Path(_) | X::Unary(s::Unary::Explicit,_) | X::Universes(..) =>
-                self.call(i,&[],span,expected)?,
+                self.call(i,&[],span,expected,false)?,
             _ => return Err(err("unsupported expression")),
         };
         if let Some(t) = expected { self.unify(&pair.1,t,span)? }
@@ -193,7 +219,7 @@ impl<'a> Elab<'a> {
                     X::Tuple(xs) if xs.len()==2 => {
                         let n = &self.ast[xs[1]];
                         let X::Nat(i) = n.kind else { return Err(err("expected occurrence index").at(n.span)) };
-                        (xs[0],Some(self.ast[i].parse().map_err(|_|err("bad occurrence index").at(n.span))?))
+                        (xs[0],Some(natural(self.ast[i]).map_err(|e|e.at(n.span))?.try_into().map_err(|_|err("bad occurrence index").at(n.span))?))
                     }
                     _ => (a.kind.value,None),
                 };
@@ -498,7 +524,7 @@ impl<'a> Elab<'a> {
         }
         Ok((t,u))
     }
-    fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
+    fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>, call: bool) -> Result<(E,E)> {
         // Explicit type arguments occupy just the leading slots. Later
         // implicit parameters and instances still use ordinary insertion.
         let combined;
@@ -518,6 +544,7 @@ impl<'a> Elab<'a> {
         let explicit = if let X::Unary(s::Unary::Explicit,f) = self.ast[h].kind {
             h=f; true
         } else { false };
+        let mut uniform = vec![];
         let mut params = Arc::default();
         let (mut term,mut ty) = if let X::Path(p) = &self.ast[h].kind {
             let sym = p.last().unwrap().kind;
@@ -539,6 +566,10 @@ impl<'a> Elab<'a> {
                 let id = g.id;
                 params = g.params.clone();
                 let us = if let Ok(entry) = self.module.env.decl(id) {
+                    if !explicit && !args.is_empty() && matches!(entry.kind,Kind::Ctor { .. })
+                        && let Some(goal) = expected {
+                        uniform = self.constructor_parameters(id,goal)?;
+                    }
                     self.arguments(entry.univ_params,ls,span)?
                 } else {
                     let us: Vec<_> = (0..self.univs.len() as u16).map(L::param).collect();
@@ -547,6 +578,13 @@ impl<'a> Elab<'a> {
                 };
                 (Const(id,us.clone()).expr(),self.signature(id,&us)?)
             } else {
+                let syntax = match name {
+                    "Concat" => Some("++"), "Vec" => Some("[T; n]"), "AnonCtor" => Some("⟨…⟩"),
+                    "Same" => Some("≈"), "Not" => Some("¬"), _ => None,
+                };
+                if let Some(form) = syntax {
+                    return Err(err(format!("unknown name `{name}`: define `{name}` in scope to use `{form}`")).at(self.ast[h].span))
+                }
                 if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
                 return self.primitive(name,ls,args,span,expected).map_err(|e|e.at(self.ast[h].span))
             }
@@ -573,11 +611,19 @@ impl<'a> Elab<'a> {
             let input = named.remove(p.name.as_ref()).or_else(|| {
                 if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
             });
-            if input.is_none() && (explicit || p.mode==Mode::Explicit) { break }
+            let default = p.default.as_ref().filter(|_|call);
+            if input.is_none() && default.is_none() && (explicit || p.mode==Mode::Explicit) { break }
             let (a,b) = self.pi(&ty)?;
             let x = if let Some(i) = input { self.check(i,&a)? }
-            else {
+            else if let Some(value) = default {
+                let (head,prior) = term.spine();
+                let Const(_,levels) = &**head else { return Err(err("default requires a global function")) };
+                let fuel = self.work.get_mut();
+                let value = fuel.levels(value,levels)?;
+                fuel.replace(&value,&prior,0,0)?
+            } else {
                 let m = self.named_term(self.ast[h].span,a.clone(),Some(p.name.clone()))?;
+                if let Some(value) = uniform.get(i) { self.unify(&m,value,span)? }
                 if p.mode==Mode::Inst { obligations.push((m.clone(),a)); }
                 m
             };
@@ -652,7 +698,6 @@ impl<'a> Elab<'a> {
     fn recursive_application(&mut self, args: &[Node<Arg>], all: bool, span: Span) -> Result<(E,E)> {
         let header = self.function.unwrap();
         let params = &header.params;
-        let arity = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit).count();
         let invalid = || {
             let names = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit)
                 .map(|p| self.ast[p.kind.name.kind]).collect::<Vec<_>>().join(", ");
@@ -661,14 +706,24 @@ impl<'a> Elab<'a> {
                 self.ast[header.name.kind])).at(span)
         };
         let parent = self.recursion.first().ok_or_else(invalid)?.parent;
-        let mut actual = args.iter();
+        let mut named = HashMap::new();
+        let mut actual = args.iter().filter(|a|a.kind.name.is_none());
+        for a in args {
+            if let Some(n) = a.kind.name && named.insert(n.kind,a.kind.value).is_some() {
+                return Err(err("duplicate argument").at(n.span))
+            }
+        }
         let mut values = Vec::new();
         for (i,p) in params.iter().enumerate() {
             let want = self.work.borrow_mut().replace(&self.ctx.types[i],&values,0,0)?;
-            let arg = if all || p.kind.mode==Mode::Explicit {
-                let a = actual.next().ok_or_else(invalid)?;
-                if a.kind.name.is_some() { return Err(invalid()) }
-                self.check(a.kind.value,&want)?
+            let arg = if let Some(value) = named.remove(&p.kind.name.kind) {
+                self.check(value,&want)?
+            } else if all || p.kind.mode==Mode::Explicit {
+                if let Some(a) = actual.next() {
+                    self.check(a.kind.value,&want)?
+                } else if let Some(value) = self.defaults.get(&p.kind.ty) {
+                    self.work.get_mut().replace(value,&values,0,0)?
+                } else { return Err(invalid()) }
             } else {
                 let (a,t) = self.local(i)?;
                 self.unify(&t,&want,p.span)?;
@@ -686,10 +741,8 @@ impl<'a> Elab<'a> {
         let (mut v,mut ty) = self.local(child.ih)?;
         for &i in &self.varied { self.apply_known(&mut v,&mut ty,values[i].clone())? }
         self.recursive = true;
-        if let Some(a) = args[arity..].iter().find(|a|a.kind.name.is_some()) {
-            return Err(err("unexpected named argument").at(a.span))
-        }
-        self.positional(v,ty,args[arity..].iter().map(|a|a.kind.value))
+        if !named.is_empty() { return Err(err("unexpected named argument").at(span)) }
+        self.positional(v,ty,actual.map(|a|a.kind.value))
     }
     fn nat_operation(&mut self, name: &str, a: Idx, b: Idx) -> Result<(E,E)> {
         let laws = self.module.omega.as_ref()

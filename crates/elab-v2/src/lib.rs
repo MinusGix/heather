@@ -87,7 +87,12 @@ fn constant(e: &E) -> Option<u32> {
 }
 
 #[derive(Clone, Debug)]
-struct Parameter { name: Arc<str>, mode: Mode }
+struct Parameter {
+    name: Arc<str>,
+    mode: Mode,
+    // Open only over earlier parameters, in declaration order.
+    default: Option<E>,
+}
 #[derive(Debug)]
 struct Global { id: u32, params: Arc<[Parameter]> }
 
@@ -117,6 +122,9 @@ impl Module {
     /// remains committed and has already been passed to `accept`.
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Decl)) -> Result<()> {
         if let Some(e) = ast.errors.first() {
+            if e.found==s::Kind::Invalid {
+                return Err(err(format!("invalid token (check literal digits and separators), expected {}",e.expected)).at(e.span))
+            }
             return Err(err(format!("expected {}, found {:?}", e.expected, e.found)).at(e.span))
         }
         self.items(ast, &ast.roots, "", &mut accept)
@@ -234,6 +242,7 @@ struct Elab<'a> {
     generic_levels: HashMap<SymId,L>,
     reserved: usize,
     metas: solve::MetaStore,
+    defaults: HashMap<Idx,E>,
     function: Option<&'a s::Header>,
     recursion: Vec<Child>,
     varied: Vec<usize>, // independent parameter levels, in telescope order
@@ -249,7 +258,7 @@ impl<'a> Elab<'a> {
             scope: "", generic_levels: HashMap::new(), reserved: 0,
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
-            defining: None, recursive: false, varied: vec![], function: None, recursion: vec![], searching: HashMap::new() }
+            defining: None, recursive: false, defaults: HashMap::new(), varied: vec![], function: None, recursion: vec![], searching: HashMap::new() }
     }
     fn sub(&self, body: &E, arg: &E) -> Result<E> {
         Ok(self.work.borrow_mut().sub(body,arg)?)
@@ -324,11 +333,32 @@ impl<'a> Elab<'a> {
             }
         }
         self.finish()?;
+        if !self.defaults.is_empty() {
+            // Mutual members share the same prefix. Constructors infer their
+            // uniform arguments and have no explicit defaults of their own.
+            let mut names = std::mem::take(&mut self.pending.names);
+            for g in names.values_mut() {
+                for (i,p) in Arc::make_mut(&mut g.params).iter_mut().enumerate() {
+                    if let Some(value) = &mut p.default {
+                        *value = self.zonk(value)?;
+                        // Check unused defaults too, without installing helper declarations.
+                        let prefix = &self.ctx.types[..i];
+                        self.module.env.check_decl(&Decl::Def {
+                            univ_params: count, reducible:true,
+                            ty: self.zonk(&bind(prefix,self.ctx.types[i].clone(),false))?,
+                            body: self.zonk(&bind(prefix,value.clone(),true))?,
+                        },WORK).map_err(|e|Error::from(e).at(h.params[i].span))?;
+                    }
+                }
+            }
+            self.pending.names = names;
+        }
         Ok(count)
     }
     fn parameters(&self, params: &[Node<Param>]) -> Vec<Parameter> {
         params.iter().map(|p| Parameter {
-            name: self.ast[p.kind.name.kind].into(), mode: p.kind.mode
+            name: self.ast[p.kind.name.kind].into(), mode: p.kind.mode,
+            default: self.defaults.get(&p.kind.ty).cloned()
         }).collect()
     }
     fn publish(&mut self, name: s::Name, id: u32, params: Vec<Parameter>) -> Result<()> {
@@ -357,6 +387,13 @@ impl<'a> Elab<'a> {
                 Sort(self.generic_levels.get(&p.kind.name.kind)
                     .ok_or_else(||err("different mutual parameters"))?.clone()).expr()
             } else { self.ty(p.kind.ty)?.0 };
+            // The parser appends defaults in increasing type-expression ID order.
+            // Check before introducing this binder or publishing the function.
+            if let Ok(j) = self.ast.defaults.binary_search_by_key(&p.kind.ty.0, |(ty,_)|ty.0) {
+                let value = self.ast.defaults[j].1;
+                let checked = self.check(value,&t)?;
+                self.defaults.insert(p.kind.ty,checked);
+            }
             self.push_param(&p.kind, t)?;
         }
         Ok(self.ctx.types[start..].to_vec())
