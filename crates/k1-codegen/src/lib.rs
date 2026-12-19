@@ -157,6 +157,16 @@ impl Lower<'_> {
             _ if matches!(&**ty.spine().0, Const(id,_) if matches!(self.env.decl(*id)?.kind,Kind::Ind | Kind::CoInd)) => {
                 Ok(true)
             }
+            // Indexed matches such as BitVec.head use Unit at zero and a
+            // data type at successors. Both occupy one live Value slot.
+            ElimNat(_, base, step, _)
+                if matches!(**base, Unit(_))
+                    && let Lam(_, inner) = &**step
+                    && let Lam(_, body) = &**inner
+                    && matches!(&**body.spine().0, Const(id, _) if matches!(self.env.decl(*id)?.kind, Kind::Ind)) =>
+            {
+                Ok(true)
+            }
             _ => Err(Error::Unsupported("dynamic type")),
         }
     }
