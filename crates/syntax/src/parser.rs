@@ -3533,7 +3533,7 @@ impl Parser {
             if matches!(self.peek(), TokKind::LParen) {
                 self.bump();
                 while !matches!(self.peek(), TokKind::RParen) {
-                    index.push(self.with_record_lit(false, |p| p.expr())?);
+                    index.push(self.in_bracket(|p| p.expr())?);
                     if !matches!(self.peek(), TokKind::Comma) {
                         break;
                     }
@@ -7341,6 +7341,15 @@ impl Parser {
         r
     }
 
+    /// Run `f` inside a bracket: an argument list, an index, a list or record
+    /// literal, a record update, a splice. A `{` there cannot be a block and a
+    /// `=` there cannot be the enclosing context's punctuation, so both
+    /// restrictions lift, as [`Parser::no_eq`] says they do inside any bracket
+    /// (issues/comparison-refused-in-arguments-after-equals.md).
+    fn in_bracket<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.with_eq(false, |p| p.with_record_lit(false, f))
+    }
+
     /// Read a binding's annotation: [`Self::ty`] with `=` suppressed but the
     /// other relations kept ([`Parser::annotation_rel`]), so the binder `=`
     /// ends it and `let k: a <= b = h;` needs no parentheses.
@@ -7826,18 +7835,18 @@ impl Parser {
                             let hi = if matches!(self.peek(), TokKind::RBracket) {
                                 None
                             } else {
-                                Some(Box::new(self.with_record_lit(false, |p| p.expr())?))
+                                Some(Box::new(self.in_bracket(|p| p.expr())?))
                             };
                             Ok((None, hi, true))
                         } else {
-                            let first = self.with_record_lit(false, |p| p.expr())?;
+                            let first = self.in_bracket(|p| p.expr())?;
                             if matches!(self.peek(), TokKind::Dot) && matches!(self.nth(1), TokKind::Dot) {
                                 self.bump();
                                 self.bump();
                                 let hi = if matches!(self.peek(), TokKind::RBracket) {
                                     None
                                 } else {
-                                    Some(Box::new(self.with_record_lit(false, |p| p.expr())?))
+                                    Some(Box::new(self.in_bracket(|p| p.expr())?))
                                 };
                                 Ok((Some(Box::new(first)), hi, true))
                             } else {
@@ -8170,7 +8179,7 @@ impl Parser {
             let start = self.bump().span;
             if matches!(self.peek(), TokKind::LBrace) {
                 self.bump();
-                let e = self.with_record_lit(false, |p| p.expr())?;
+                let e = self.in_bracket(|p| p.expr())?;
                 let end = self.expect(&TokKind::RBrace, "`}` to close `${…}`")?;
                 return Ok(Expr { kind: ExprKind::Splice(Box::new(e)), span: start.join(end) });
             }
@@ -8227,7 +8236,7 @@ impl Parser {
         // or expected-universe retry can reinterpret a malformed literal.
         if matches!(self.peek(), TokKind::LBracket) {
             let open = self.bump().span;
-            return self.with_record_lit(false, |p| {
+            return self.in_bracket(|p| {
                 let mut elems = Vec::new();
                 if !matches!(p.peek(), TokKind::RBracket) {
                     let first = p.expr()?;
@@ -8501,7 +8510,7 @@ impl Parser {
     fn call_args(&mut self) -> R<(Vec<Expr>, Vec<NamedArg>, Span)> {
         // Inside brackets a `{` cannot be a block, so the record-literal
         // restriction lifts here (and in every other bracketed context).
-        self.with_record_lit(false, |p| {
+        self.in_bracket(|p| {
             let mut args = Vec::new();
             let mut named: Vec<NamedArg> = Vec::new();
             while !matches!(p.peek(), TokKind::RParen) {
@@ -8615,7 +8624,7 @@ impl Parser {
     /// or missing field is reported, since only it knows the declaration.
     fn record_lit(&mut self, name: String, tyargs: Vec<Ty>, head: Span) -> R<Expr> {
         self.expect(&TokKind::LBrace, "`{` (record literal)")?;
-        self.with_record_lit(false, |p| {
+        self.in_bracket(|p| {
             let mut fields = Vec::new();
             while !matches!(p.peek(), TokKind::RBrace) {
                 let (fname, fsp) = p.ident("record field name")?;
@@ -8646,7 +8655,7 @@ impl Parser {
     /// fields exist is the elaborator's to say, which knows the record.
     fn record_update(&mut self, base: Expr) -> R<Expr> {
         self.expect(&TokKind::LBrace, "`{` (record update)")?;
-        self.with_record_lit(false, |p| {
+        self.in_bracket(|p| {
             let mut fields = Vec::new();
             while !matches!(p.peek(), TokKind::RBrace) {
                 // `.. := t` — close every kept field that no longer fits by
@@ -11457,6 +11466,29 @@ mod tests {
     fn a_parenthesis_reopens_the_comparison_rung() {
         assert!(parse_file("theorem t(): a = (b = c) { refl }").is_ok());
         assert!(parse_file("fn f(n: Nat) -> Nat { calc { (a = b) = c := p } }").is_ok());
+    }
+
+    /// Every bracket reopens the rung, not the parenthesis alone: the right
+    /// side of an equation may call a function on a test, index by one, list
+    /// one, or update a record with one
+    /// (issues/comparison-refused-in-arguments-after-equals.md).
+    #[test]
+    fn every_bracket_reopens_the_comparison_rung() {
+        for src in [
+            "theorem t(): x = f(a && b == c) { refl }",
+            "theorem t(): x = f(a == b, c < d) { refl }",
+            "theorem t(): x = f(n := a == b) { refl }",
+            "theorem t(): x = [a == b, c] { refl }",
+            "theorem t(): x = r with { flag = a == b } { refl }",
+            "theorem t(): x = m.land(i.isProcessor() && who == Lock, ys).noteWrites(i) { refl }",
+            "fn f(n: Nat) -> Nat { let p: x = g(a == b) = h; n }",
+            "fn f(n: Nat) -> Nat { calc { g(a = b) = c := p } }",
+        ] {
+            if let Err(e) = parse_file(src) { panic!("{src}: {}", e.msg) }
+        }
+        // Negative control: outside a bracket the rung is still closed.
+        let e = parse_file("theorem t(): x = a && b == c { refl }").expect_err("a chain");
+        assert!(e.msg.contains("comparisons do not chain"), "{}", e.msg);
     }
 
     /// A trailing `=` after a completed comparison is now always a chain: the
