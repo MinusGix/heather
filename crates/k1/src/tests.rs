@@ -975,7 +975,7 @@ fn wire_shared_dag_depth() {
 }
 
 #[test]
-fn large_parameters_and_indices_are_allowed() {
+fn large_uniform_parameters_allow_small_dependent_indices() {
     let mut env = Env::default();
     add(
         &mut env,
@@ -983,7 +983,7 @@ fn large_parameters_and_indices_are_allowed() {
             univ_params: 0,
             params: vec![ty()],
             members: vec![IndDecl {
-                indices: vec![ty()],
+                indices: vec![var(0)],
                 ..member(vec![])
             }],
         }),
@@ -993,11 +993,92 @@ fn large_parameters_and_indices_are_allowed() {
         Decl::CoInd(CoIndDecl {
             univ_params: 0,
             params: vec![ty()],
-            indices: vec![ty()],
+            indices: vec![var(0)],
             sort: z(),
             fields: vec![Plain(nat())],
         }),
     );
+}
+
+fn reject_large_index(d: Decl) {
+    let mut env = Env::default();
+    add(&mut env, axiom(nat()));
+    assert_eq!(env.add(&d, GAS), Err(Error::Level));
+    assert_eq!(env.len(), 1);
+    assert_eq!(env.infer(0, &con(0), GAS), Ok(nat()));
+}
+
+#[test]
+fn empty_inductive_rejects_large_index() {
+    reject_large_index(block(vec![IndDecl {
+        indices: vec![ty()],
+        ..member(vec![])
+    }]));
+}
+
+#[test]
+fn second_index_depends_on_first_and_parameter() {
+    // (P : Nat -> Sort 1) (n : Nat) (x : P n)
+    let family = |sort| {
+        Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![pi(nat(), Sort(L::constant(1)).expr())],
+            members: vec![IndDecl {
+                indices: vec![nat(), var(1).app(var(0))],
+                sort,
+                ctors: vec![],
+            }],
+        })
+    };
+    add(&mut Env::default(), family(L::constant(1)));
+    reject_large_index(family(z()));
+}
+
+#[test]
+fn mutual_index_bound_uses_each_member_sort_atomically() {
+    let indexed = |sort| IndDecl {
+        indices: vec![ty()],
+        sort,
+        ctors: vec![],
+    };
+    reject_large_index(block(vec![indexed(L::constant(1)), indexed(z())]));
+}
+
+#[test]
+fn coinductive_rejects_large_index() {
+    reject_large_index(Decl::CoInd(CoIndDecl {
+        univ_params: 0,
+        params: vec![],
+        indices: vec![ty()],
+        sort: z(),
+        fields: vec![Plain(nat())],
+    }));
+}
+
+#[test]
+fn incomparable_index_and_family_levels_are_rejected() {
+    let params = vec![Sort(L::param(0)).expr()];
+    reject_large_index(Decl::IndBlock(IndBlock {
+        univ_params: 2,
+        params: params.clone(),
+        members: vec![IndDecl {
+            indices: vec![var(0)],
+            sort: L::param(1),
+            ctors: vec![],
+        }],
+    }));
+    reject_large_index(Decl::CoInd(CoIndDecl {
+        univ_params: 2,
+        params,
+        indices: vec![var(0)],
+        sort: L::param(1),
+        fields: vec![],
+    }));
+}
+
+#[test]
+fn maximal_variable_is_unbound() {
+    let env = Env::default();
     assert_eq!(
         env.infer(0, &Var(u32::MAX).expr(), GAS),
         Err(Error::Unbound(u32::MAX))

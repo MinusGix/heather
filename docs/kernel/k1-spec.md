@@ -87,7 +87,7 @@ pub enum Decl {
   - Each `IndDecl` has `indices: Vec<Ty>`, `sort: LevelExpr`, `ctors: Vec<CtorDecl>`.
   - Each `CtorDecl` has `fields: Vec<FieldDecl>` (each field either non-recursive or recursive at `(member_idx, rec_args_tele, index_args)`), `result_indices: Vec<Expr>`.
   - **Strict positivity check (tiny, crystal clear):** recursive occurrences of any member `Ind_j` appear ONLY in the final codomain of a `Pi`-telescope inside a constructor field (never to the left of an arrow, never inside an index, never nested inside another inductive in v1).
-  - **Universe check (predicative, no impredicative `Prop`):** every non-recursive field's type lives at some `l_f ≤ sort` (check `is_leq`), every parameter is shared uniformly across the block.
+  - **Universe check (predicative):** Uniform parameters are shared across the block and need only be well formed. For each member, every field type and every index domain must have level `≤ member.sort`. Check each index domain under the parameters and preceding indices.
   - **Elimination rule (`Rec_i`):** eliminates into any motive sort `l_m` (arbitrary universe — **no K**: motive abstracts over indices and target `t : Ind_i(p⃗, idx⃗)`). ι-reduction fires **only** when the target is headed by `Ctor_{i,c}(p⃗, f⃗)`.
   - **No nested inductives in v1, no IR/II, no UIP/K.**
 - **`CoIndDecl { univ_params: u16, params: Vec<Ty>, indices: Vec<Ty>, sort: LevelExpr, fields: Vec<CoFieldDecl> }`**:
@@ -97,7 +97,7 @@ pub enum Decl {
     `Proj_f(p⃗, idx⃗, Corec(S, steps, idx⃗, s)) ⇝ step_f(idx⃗, s)` (with recursive state positions wrapped back in `Corec(S, steps, ...)`).
     - **Crucial:** `Corec` NEVER reduces on its own — **only under `Proj_f`**. That guarantees decidable weak-head normalization and completely removes any need for a syntactic guardedness checker!
   - **No η** for `CoIndDecl` (two `CoInd` terms are convertible only if they reduce to identical `Corec`s or equal neutrals).
-  - **Universe check:** each field type lives at `l_f ≤ sort` (predicative; `S` is a parameter to `Corec`, NOT stored in `CoIndDecl`).
+  - **Universe check (predicative):** Uniform parameters need only be well formed. Every field type and every index domain must have level `≤ sort`. Check each index domain under the parameters and preceding indices. The state family `S` is a parameter to `Corec` and is never stored in `CoIndDecl`.
 
 *(Note: verify `IndBlock` + `CoIndDecl` carefully in `ZFSet` & `Gpd` before claiming full formal parity: strictly-positive predicative indexed mutual inductives are initial algebras, negative indexed `CoIndDecl`s are Petersson–Synek final coalgebras `M` flattened into records; zero increase in strength.)*
 
@@ -113,7 +113,7 @@ pub enum Decl {
   - Non-predicative universe violation rejected (`field : Sort(l+1)` inside `Sort(l)`).
   - `Corec` does NOT unfold without `Proj_f` (infinite coinductive stream check terminates cleanly).
   - `SEq` has no `transp` into `Type`.
-  - K1 fails closed on fuel, depth or universe arithmetic beyond `u64::MAX`. Both nominal forms allow large uniform parameters and large indices. Imposing `index_sort <= sort` would restrict indices separately from parameters.
+  - K1 fails closed on fuel, depth or universe arithmetic beyond `u64::MAX`. Both nominal forms check all index bounds with `is_leq` before staging any signatures. Incomparable levels fail the check.
   - Fuel exhaustion NEVER admits a declaration as checked (sound skip/poison, matching `K0`).
 - **Mathlib × 100 readiness check:**
   - `Env` stores `Vec<Decl>` indexed by `u32` (O(1) lookup).
