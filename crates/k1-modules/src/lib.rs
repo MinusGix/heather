@@ -182,7 +182,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Invalidate cached elaborations that used eager instance selection.
-    let mut context = b"K1S1/elab2".to_vec();
+    let mut context = b"K1DB/modules1/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {

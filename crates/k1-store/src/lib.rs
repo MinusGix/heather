@@ -131,6 +131,7 @@ impl<'a> Segment<'a> {
             flags: u16::from_le_bytes(field(row, 14)),
             interface: &self.bytes[offset(row, 0)..body],
             body: &self.bytes[body..offset(row, 8)],
+            body_offset: body as u32,
             interface_hash: u64::from_le_bytes(field(row, 16)),
             body_hash: u64::from_le_bytes(field(row, 24)),
         })
@@ -144,9 +145,20 @@ pub struct Entry<'a> {
     body: &'a [u8],
     interface_hash: u64,
     body_hash: u64,
+    body_offset: u32,
 }
 
 impl<'a> Entry<'a> {
+    /// Validate now and retain only the location for later file-backed reads.
+    pub fn body_ref(&self) -> Result<Option<BodyRef>, Error> {
+        let bytes = self.body()?;
+        Ok((!bytes.is_empty()).then_some(BodyRef {
+            offset: self.body_offset,
+            len: bytes.len() as u32,
+            checksum: self.body_hash,
+        }))
+    }
+
     pub fn content_hash(&self) -> (u64, u64) {
         (self.interface_hash, self.body_hash)
     }
@@ -155,6 +167,28 @@ impl<'a> Entry<'a> {
     }
     pub fn body(&self) -> Result<&'a [u8], Error> {
         checked(self.body, self.body_hash)
+    }
+}
+
+/// A nonempty body in the same file that was opened as a segment.
+#[derive(Debug)]
+pub struct BodyRef {
+    offset: u32,
+    len: u32,
+    checksum: u64,
+}
+
+impl BodyRef {
+    pub fn read(
+        &self,
+        file: &mut (impl std::io::Read + std::io::Seek),
+    ) -> std::io::Result<Vec<u8>> {
+        use std::io::{ErrorKind, SeekFrom};
+        file.seek(SeekFrom::Start(self.offset.into()))?;
+        let mut bytes = vec![0; self.len as usize];
+        file.read_exact(&mut bytes)?;
+        checked(&bytes, self.checksum).map_err(|_| ErrorKind::InvalidData)?;
+        Ok(bytes)
     }
 }
 
@@ -193,6 +227,34 @@ mod tests {
         let last = db.get(9999).unwrap();
         assert_eq!(last.interface().unwrap(), b"type");
         assert_eq!(last.body(), Err(Error::Checksum));
+    }
+
+    #[test]
+    fn pinned_body_checks_later_reads() {
+        let bytes = encode(&[
+            Decl {
+                kind: 0,
+                flags: 0,
+                interface: b"x",
+                body: b"",
+            },
+            Decl {
+                kind: 1,
+                flags: 0,
+                interface: b"y",
+                body: b"abc",
+            },
+        ])
+        .unwrap();
+        let db = Segment::open(&bytes).unwrap();
+        assert!(db.get(0).unwrap().body_ref().unwrap().is_none());
+        let body = db.get(1).unwrap().body_ref().unwrap().unwrap();
+        let mut file = std::io::Cursor::new(bytes);
+        assert_eq!(body.read(&mut file).unwrap(), b"abc");
+        *file.get_mut().last_mut().unwrap() ^= 1;
+        assert!(body.read(&mut file).is_err());
+        file.get_mut().pop();
+        assert!(body.read(&mut file).is_err());
     }
 
     #[test]
