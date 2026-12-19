@@ -1,0 +1,53 @@
+import bool;
+import logic;
+
+inductive Option<A> { None, Some(v: A) }
+
+namespace Option { fn map<A, B>(o: Option<A>, f: A → B) → Option<B> {
+    match o {
+        None => None,
+        Some(v) => Some(f(v)),
+    }
+} }
+
+namespace Option { fn and_then<A, B>(o: Option<A>, f: A → Option<B>) → Option<B> {
+    match o {
+        None => None,
+        Some(v) => f(v),
+    }
+} }
+namespace Option { fn unwrap_or<A>(o: Option<A>, d: A) → A {
+    match o { Some(v) => v, None => d }
+} }
+
+namespace Option { theorem unwrap_or_some<A>(o: Option<A>, v, d: A, eq: o = Some(v)): Option::unwrap_or(o, d) = v {
+    by rw(eq)
+} }
+
+namespace Option { theorem unwrap_or_of_some<A>(x, d: A): Option::unwrap_or(Some(x), d) = x { Refl() } }
+namespace Option { theorem unwrap_or_of_none<A>(d: A): Option::unwrap_or(None<A>, d) = d { Refl() } }
+
+// Whether an option holds a value (Rust's `is_some`/`is_none`), and whether
+// it holds one that `f` accepts (`is_some_and`).
+namespace Option { fn is_some<A>(o: Option<A>) → Bool {
+    match o { None => False, Some(_) => True }
+} }
+
+namespace Option { fn IsSome<A>(o: Option<A>) → Sort {
+    match o { Some(_) => Unit, None => Empty }
+} }
+namespace Option { theorem not_is_some_of_eq_none<A>(o: Option<A>, eq: o = None): ¬Option::IsSome(o) {
+    λ h => J(|x: Option<A>, p: o == x| Option::IsSome(x), h, eq)
+} }
+
+namespace Option { fn is_none<A>(o: Option<A>) → Bool {
+    match o { None => True, Some(_) => False }
+} }
+
+namespace Option { fn is_some_and<A>(o: Option<A>, f: A → Bool) → Bool {
+    match o { None => False, Some(a) => f(a) }
+} }
+
+namespace Option { theorem and_then_ext<A: Sort, B: Sort>(f, g: A → Option<B>, same: (v: A) → f(v) = g(v), o: Option<A>): Option::and_then(o, f) = Option::and_then(o, g) {
+    match o { None => Refl(), Some(v) => same(v) }
+} }

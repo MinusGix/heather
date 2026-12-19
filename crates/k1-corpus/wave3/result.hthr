@@ -1,0 +1,27 @@
+inductive Result<A, E> { Ok(value: A), Err(error: E) }
+
+namespace Result { fn map<A, B, E>(r: Result<A, E>, f: A → B) → Result<B, E> {
+    match r { Ok(value) => Ok(f(value)), Err(error) => Err(error) }
+} }
+
+namespace Result { fn and_then<A, B, E>(r: Result<A, E>, f: A → Result<B, E>) → Result<B, E> {
+    match r { Ok(value) => f(value), Err(error) => Err(error) }
+} }
+
+namespace Result { fn map_err<A, E, F>(r: Result<A, E>, f: E → F) → Result<A, F> {
+    match r { Ok(value) => Ok(value), Err(error) => Err(f(error)) }
+} }
+
+namespace Result { fn unwrap_or<A, E>(r: Result<A, E>, fallback: A) → A {
+    match r { Ok(value) => value, Err(_) => fallback }
+} }
+
+namespace Result { fn fold<A, E, B>(r: Result<A, E>, success: A → B, failure: E → B) → B {
+    match r { Ok(value) => success(value), Err(error) => failure(error) }
+} }
+
+namespace Result { theorem fold_ok<A, E, B>(value: A, success: A → B, failure: E → B):
+    Result::fold(Ok<A, E>(value), success, failure) = success(value) { Refl() } }
+
+namespace Result { theorem fold_err<A, E, B>(error: E, success: A → B, failure: E → B):
+    Result::fold(Err<A, E>(error), success, failure) = failure(error) { Refl() } }

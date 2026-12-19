@@ -1,0 +1,20 @@
+// GraphNode avoids the Tree constructor Node in the shared namespace.
+import store;
+import list;
+import option;
+
+struct GraphNode { value: Nat, next: List<Key> }
+
+namespace GraphNode {
+    fn bumped(n: GraphNode) → GraphNode { MkGraphNode(n.value + 1, n.next) }
+}
+
+namespace Graph {
+    fn edge(s: Store<GraphNode>, a: Key, i: Nat) → Option<Key> {
+        Option::and_then(Store::get(s, a), λ n => List::nth(n.next, i))
+    }
+
+    fn follow(s: Store<GraphNode>, a: Key, i: Nat) → Option<GraphNode> {
+        Option::and_then(edge(s, a, i), λ k => Store::get(s, k))
+    }
+}

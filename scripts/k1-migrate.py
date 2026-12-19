@@ -340,12 +340,16 @@ def main():
     mode.add_argument("--self-test", action="store_true")
     p.add_argument("--check", action="store_true",
                    help="run heather-k1 check on converted input (diagnostics on stderr)")
+    p.add_argument("--root", type=Path,
+                   help="resolve bare imports against already ported modules during --check")
     p.add_argument("--k1", default="heather-k1", help="path to the K1 CLI")
     p.add_argument("--out", type=Path)
     p.add_argument("--report", action="store_true", help="summarize scan instead of listing locations")
     args = p.parse_args()
     if ((args.out or args.check) and not args.input) or (args.report and not args.scan):
         p.error("--out/--check require --input and --report requires --scan")
+    if args.root and not args.check:
+        p.error("--root requires --check")
     if args.self_test:
         self_test()
     elif args.input:
@@ -356,7 +360,8 @@ def main():
                 path = Path(tmp) / args.input.name
                 path.write_bytes(output.encode())
                 try:
-                    result = subprocess.run([args.k1, "check", str(path)],
+                    root = ["--root", str(args.root)] if args.root else []
+                    result = subprocess.run([args.k1, "check", *root, str(path)],
                                             capture_output=True, text=True)
                 except OSError as e:
                     p.error(str(e))

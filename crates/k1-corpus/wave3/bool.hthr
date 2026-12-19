@@ -1,0 +1,51 @@
+inductive Bool { False, True }
+
+namespace Bool { fn not(b: Bool) → Bool { match b { False => True, True => False } } }
+
+namespace Bool { fn and(a, b: Bool) → Bool { match a { False => False, True => b } } }
+
+namespace Bool { fn or(a, b: Bool) → Bool { match a { False => b, True => True } } }
+
+namespace Bool { fn xor(a, b: Bool) → Bool { match a { False => b, True => Bool::not(b) } } }
+
+// `yes` when `c`, else `no`: a choice written as a call, so that a proof can
+// rewrite `c` in it (a `match` written twice elaborates to two terms).
+namespace Bool { fn select<A>(c: Bool, yes: A, no: A) → A { match c { False => no, True => yes } } }
+
+namespace Bool { theorem and_assoc(a, b, c: Bool): Bool::and(Bool::and(a, b), c) = Bool::and(a, Bool::and(b, c)) {
+    match a { False => Refl(), True => Refl() }
+} }
+
+namespace Bool { theorem and_true_l(a: Bool): Bool::and(True, a) = a { Refl() } }
+
+namespace Bool { theorem and_true_r(a: Bool): Bool::and(a, True) = a {
+    match a { False => Refl(), True => Refl() }
+} }
+
+namespace Bool { theorem and_comm(a, b: Bool): Bool::and(a, b) = Bool::and(b, a) {
+    match a {
+        False => match b { False => Refl(), True => Refl() },
+        True => match b { False => Refl(), True => Refl() },
+    }
+} }
+
+namespace Bool { theorem and_false_r(a: Bool): Bool::and(a, False) = False {
+    match a { False => Refl(), True => Refl() }
+} }
+
+namespace Bool { theorem or_assoc(a, b, c: Bool): Bool::or(Bool::or(a, b), c) = Bool::or(a, Bool::or(b, c)) {
+    match a { False => Refl(), True => Refl() }
+} }
+
+namespace Bool { theorem or_false_l(a: Bool): Bool::or(False, a) = a { Refl() } }
+
+namespace Bool { theorem or_false_r(a: Bool): Bool::or(a, False) = a {
+    match a { False => Refl(), True => Refl() }
+} }
+
+namespace Bool { theorem or_comm(a, b: Bool): Bool::or(a, b) = Bool::or(b, a) {
+    match a {
+        False => match b { False => Refl(), True => Refl() },
+        True => match b { False => Refl(), True => Refl() },
+    }
+} }
