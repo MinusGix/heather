@@ -1,0 +1,126 @@
+// lib/std/bitvec/bitvec.hthr, LSB first. Fuse the two ripples
+// into one traversal parameterized by the outgoing flag function.
+inductive Bool { False, True }
+inductive BitVec: Nat -> Sort {
+    Nil: BitVec(0),
+    Cons(n: Nat, bit: Bool, rest: BitVec(n)): BitVec(Succ(n))
+}
+
+fn inv(a: Bool) -> Bool { match a { False => True, True => False } }
+fn both(a: Bool, b: Bool) -> Bool { match a { False => False, True => b } }
+fn either(a: Bool, b: Bool) -> Bool { match a { False => b, True => True } }
+fn xor(a: Bool, b: Bool) -> Bool { match a { False => b, True => inv(b) } }
+
+fn sum_bit(a: Bool, b: Bool, c: Bool) -> Bool { xor(a, xor(b, c)) }
+fn carry_majority(a: Bool, b: Bool, c: Bool) -> Bool {
+    either(both(a, b), either(both(a, c), both(b, c)))
+}
+fn borrow_next(a: Bool, b: Bool, c: Bool) -> Bool {
+    either(both(inv(a), b), both(inv(xor(a, b)), c))
+}
+fn head(implicit n: Nat, x: BitVec(Succ(n))) -> Bool {
+    match x { Cons(_, b, _) => b }
+}
+fn tail(implicit n: Nat, x: BitVec(Succ(n))) -> BitVec(n) {
+    match x { Cons(_, _, t) => t }
+}
+
+fn ripple(flag: Bool -> Bool -> Bool -> Bool, implicit n: Nat, x: BitVec(n)) ->
+    BitVec(n) -> Bool -> BitVec(n) {
+    match x {
+        Nil => |y: BitVec(0), c: Bool| Nil,
+        Cons(k, a, _, ih) => |y: BitVec(Succ(k)), c: Bool|
+            Cons(k, sum_bit(a, head(y), c), ih(tail(y), flag(a, head(y), c)))
+    }
+}
+fn add_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> BitVec(n) {
+    ripple(carry_majority, x, y, c)
+}
+fn sub_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> BitVec(n) {
+    ripple(borrow_next, x, y, c)
+}
+fn add(implicit n: Nat, x: BitVec(n), y: BitVec(n)) -> BitVec(n) { add_bits(x, y, False) }
+fn sub(implicit n: Nat, x: BitVec(n), y: BitVec(n)) -> BitVec(n) { sub_bits(x, y, False) }
+
+// Undoing one column must reconstruct both the digit and the flag.
+theorem digit(a: Bool, b: Bool, c: Bool): sum_bit(sum_bit(a, b, c), b, c) == a {
+    match a {
+        False => match b {
+            False => match c { False => Refl(), True => Refl() },
+            True => match c { False => Refl(), True => Refl() }
+        },
+        True => match b {
+            False => match c { False => Refl(), True => Refl() },
+            True => match c { False => Refl(), True => Refl() }
+        }
+    }
+}
+theorem flag_eq(a: Bool, b: Bool, c: Bool):
+    borrow_next(sum_bit(a, b, c), b, c) == carry_majority(a, b, c) {
+    match a {
+        False => match b {
+            False => match c { False => Refl(), True => Refl() },
+            True => match c { False => Refl(), True => Refl() }
+        },
+        True => match b {
+            False => match c { False => Refl(), True => Refl() },
+            True => match c { False => Refl(), True => Refl() }
+        }
+    }
+}
+
+theorem undo_column(n: Nat, a: Bool, b: Bool, c: Bool, x: BitVec(n), y: BitVec(n),
+    ih: sub_bits(add_bits(x, y, carry_majority(a, b, c)), y, carry_majority(a, b, c)) == x):
+    Cons(n, sum_bit(sum_bit(a, b, c), b, c),
+        sub_bits(add_bits(x, y, carry_majority(a, b, c)), y, borrow_next(sum_bit(a, b, c), b, c))) ==
+    Cons(n, a, x) = by { simp(digit, flag_eq, ih) };
+
+theorem undo(implicit n: Nat, x: BitVec(n)):
+    Pi(|y: BitVec(n), c: Bool| sub_bits(add_bits(x, y, c), y, c) == x) {
+    match x {
+        Nil => |y: BitVec(0), c: Bool| Refl(),
+        Cons(k, a, t, ih) => |y: BitVec(Succ(k)), c: Bool|
+            undo_column(k, a, head(y), c, t, tail(y), ih(tail(y), carry_majority(a, head(y), c)))
+    }
+}
+theorem add_sub_cancel(implicit n: Nat, x: BitVec(n), y: BitVec(n)):
+    sub(add(x, y), y) == x = undo(x, y, False);
+
+// The high flag discarded by modular arithmetic remains observable.
+fn outgoing(flag: Bool -> Bool -> Bool -> Bool, implicit n: Nat, x: BitVec(n)) ->
+    BitVec(n) -> Bool -> Bool {
+    match x {
+        Nil => |y: BitVec(0), c: Bool| c,
+        Cons(k, a, _, ih) => |y: BitVec(Succ(k)), c: Bool|
+            ih(tail(y), flag(a, head(y), c))
+    }
+}
+fn carry_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> Bool {
+    outgoing(carry_majority, x, y, c)
+}
+fn borrow_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> Bool {
+    outgoing(borrow_next, x, y, c)
+}
+theorem flag_step(n: Nat, a: Bool, b: Bool, c: Bool, x: BitVec(n), y: BitVec(n),
+    ih: borrow_bits(add_bits(x, y, carry_majority(a, b, c)), y, carry_majority(a, b, c)) ==
+        carry_bits(x, y, carry_majority(a, b, c))):
+    borrow_bits(add_bits(x, y, carry_majority(a, b, c)), y, borrow_next(sum_bit(a, b, c), b, c)) ==
+        carry_bits(x, y, carry_majority(a, b, c)) = by { simp(flag_eq, ih) };
+
+theorem borrow_after_add(implicit n: Nat, x: BitVec(n)):
+    Pi(|y: BitVec(n), c: Bool| borrow_bits(add_bits(x, y, c), y, c) == carry_bits(x, y, c)) {
+    match x {
+        Nil => |y: BitVec(0), c: Bool| Refl(),
+        Cons(k, a, t, ih) => |y: BitVec(Succ(k)), c: Bool|
+            flag_step(k, a, head(y), c, t, tail(y), ih(tail(y), carry_majority(a, head(y), c)))
+    }
+}
+
+fn repeat_bit(n: Nat, b: Bool) -> BitVec(n) {
+    match n { Zero => Nil, Succ(k, ih) => Cons(k, b, ih) }
+}
+fn one -> BitVec(8) { Cons(7, True, repeat_bit(7, False)) }
+theorem wrap: add(repeat_bit(8, True), one) == repeat_bit(8, False) = Refl();
+theorem overflow: carry_bits(repeat_bit(8, True), one, False) == True = Refl();
+theorem underflow: sub(repeat_bit(8, False), one) == repeat_bit(8, True) = Refl();
+theorem empty_carry: carry_bits(Nil, Nil, True) == True = Refl();
