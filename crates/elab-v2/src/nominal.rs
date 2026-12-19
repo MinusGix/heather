@@ -9,7 +9,8 @@ pub(super) struct Family {
     params: usize,
     elim: u32,
     pub(super) ctors: Vec<(String, u32)>,
-    fields: Vec<String>,
+    pub(super) owner: String,
+    pub(super) fields: Vec<String>,
     direct_fold: bool,
 }
 
@@ -134,7 +135,8 @@ impl Elab<'_> {
         }
         for (i,&r) in roots.iter().enumerate() {
             let id = first+i as u32;
-            let mut family = Family {first,count,params:p,elim:rec+i as u32,ctors:vec![],fields:vec![],direct_fold:false};
+            let owner = format!("{}{}",self.scope,self.ast[header(&self.ast[r].kind.item).0.name.kind]);
+            let mut family = Family {owner,first,count,params:p,elim:rec+i as u32,ctors:vec![],fields:vec![],direct_fold:false};
             match &self.ast[r].kind.item {
                 item @ (Item::Inductive(..) | Item::Struct(..)) => {
                     let generated;

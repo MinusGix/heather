@@ -141,6 +141,10 @@ mod tests {
         assert_eq!(el.reduce(&stuck,1,mode)?,stuck);
         *el.work.get_mut() = Fuel::new(1000);
         assert_eq!(el.reduce(&case(add(Zero.expr(),NatLit(1).expr())),1,mode)?,NatLit(7).expr());
+        let mut nested = Zero.expr();
+        for _ in 0..65 { nested = add(nested,Zero.expr()); }
+        *el.work.get_mut() = Fuel::new(100_000);
+        assert!(el.reduce(&case(nested),1,mode).unwrap_err().is_resource_error());
         Ok(())
     }
 }
