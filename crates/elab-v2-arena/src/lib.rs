@@ -350,6 +350,67 @@ impl Elab<'_, '_> {
         let step = self.a.put(Lam(nat, step))?;
         self.a.put(Elim(motive, base, step, x))
     }
+    // Recover the universe of an already elaborated carrier. A neutral
+    // carrier gets its sort from the head signature instantiated at its spine.
+    fn carrier_level(&mut self, t: E, d: usize) -> Result<u32> {
+        self.a.tick(d)?;
+        let t = match self.a.get(t) {
+            App(..) | Meta(_) => self.a.zonk(t)?,
+            _ => t,
+        };
+        match self.a.get(t) {
+            Nat => Ok(0),
+            Sort(l) => self.a.levels.add(l, 1),
+            Id(a, ..) => self.carrier_level(a, d + 1),
+            Pi(a, b) => {
+                let l = self.carrier_level(a, d + 1)?;
+                self.ctx.push((None, a));
+                let r = self.carrier_level(b, d + 1);
+                self.ctx.pop();
+                self.a.levels.max(l, r?)
+            }
+            _ => {
+                let ty = self.neutral_type(t, d + 1)?;
+                let ty = self.a.zonk(ty)?;
+                match self.a.get(ty) {
+                    Sort(l) => Ok(l),
+                    _ => Err("expected type"),
+                }
+            }
+        }
+    }
+    fn neutral_type(&mut self, t: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        match self.a.get(t) {
+            Var(i) => {
+                let (_, ty) = self.ctx.iter().rev().nth(i as usize).ok_or("scope")?;
+                self.a.shift(*ty, i + 1)
+            }
+            Global(id) => {
+                let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
+                self.a.import(self.module, ty, d)
+            }
+            Meta(m) => Ok(self.a.meta_type(m)),
+            App(f, x) => {
+                let ty = self.neutral_type(f, d + 1)?;
+                let ty = self.a.zonk(ty)?;
+                let Pi(_, b) = self.a.get(ty) else { return Err("expected function") };
+                self.a.sub(b, x)
+            }
+            _ => Err("expected type"),
+        }
+    }
+    fn identity(&mut self, carrier: Option<Index>, x: Index, y: Index, d: usize) -> Result<(E, E)> {
+        let (a, x, l) = if let Some(i) = carrier {
+            let (a, l) = self.ty(i, d)?;
+            (a, self.check(x, a, d)?, l)
+        } else {
+            let (x, a) = self.infer(x, d)?;
+            (a, x, self.carrier_level(a, d)?)
+        };
+        let y = self.check(y, a, d)?;
+        Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(l))?))
+    }
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
         let d = d + 1;
@@ -368,11 +429,7 @@ impl Elab<'_, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
-            X::Binary(Binary::Eq, a, b) => {
-                let (a, t) = self.infer(*a, d)?;
-                let b = self.check(*b, t, d)?;
-                (Id(t, a, b), Sort(0))
-            }
+            X::Binary(Binary::Eq, a, b) => return self.identity(None, *a, *b, d),
             X::Lambda(ps, b) => {
                 let n = self.ctx.len();
                 self.params(ps, d)?;
@@ -445,15 +502,7 @@ impl Elab<'_, '_> {
                         (Succ(self.check(a.kind.value, n, d)?), Nat)
                     }
                     ("Id", [a, b, c]) => {
-                        let (a, l) = self.ty(a.kind.value, d)?;
-                        (
-                            Id(
-                                a,
-                                self.check(b.kind.value, a, d)?,
-                                self.check(c.kind.value, a, d)?,
-                            ),
-                            Sort(l),
-                        )
+                        return self.identity(Some(a.kind.value), b.kind.value, c.kind.value, d);
                     }
                     ("Refl", [a]) => {
                         let (x, t) = self.infer(a.kind.value, d)?;

@@ -310,3 +310,22 @@ fn later_argument_wakes_nonpattern() {
         .is_err()
     );
 }
+
+#[test]
+fn equality_uses_carrier_universe() {
+    run("fn proposition -> Sort(1) { Nat == Nat }
+         fn inferred -> Sort(_) { Nat == Nat }
+         fn explicit -> Sort(1) { Id(Sort, Nat, Nat) }
+         fn bound(A: Sort(2), x: A) -> Sort(2) { x == x }
+         axiom F(x: Nat): Sort(2);
+         fn applied(x: F(0)) -> Sort(2) { x == x }
+         fn functions(f: Nat -> Sort) -> Sort(1) { f == f }").unwrap();
+}
+
+#[test]
+fn level_constraints_wake_across_arguments() {
+    run("fn forced(A: Sort(max(?u, ?v))) -> Sort { A }
+         fn later(g: Sort(?u) -> Sort(2) -> Nat, A: Sort(max(?u, 1)), B: Sort(?u)) -> Nat {
+             g(A, B)
+         }").unwrap();
+}
