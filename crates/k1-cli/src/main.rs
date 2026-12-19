@@ -1,0 +1,224 @@
+use heather_k1::{Env, Error, Kind, wire};
+use heather_syntax_v2::{self as syntax, Ast, Item, Span};
+use std::{env, fs, process::ExitCode, time::Instant};
+
+#[allow(dead_code)]
+mod capture {
+    include!(concat!(env!("OUT_DIR"), "/capture.rs"));
+}
+
+const HELP: &str = "Usage:
+  heather-k1 check <file.hthr> [--wire-out <out.k1>]
+  heather-k1 fmt <file.hthr> [--check|--write]
+  heather-k1 wire <file.hthr> -o <out.k1>
+  heather-k1 replay <file.k1> [--fuel <N>]
+  heather-k1 parse <file.hthr>
+
+Formatting discards comments. Replay fuel defaults to 100000000.";
+
+enum Command<'a> {
+    Check(Option<&'a str>),
+    Format(FormatMode),
+    Replay(wire::Limits),
+    Parse,
+}
+
+enum FormatMode {
+    Print,
+    Check,
+    Write,
+}
+
+fn main() -> ExitCode {
+    let Ok(args) = env::args_os()
+        .skip(1)
+        .map(|s| s.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        eprintln!("expected UTF-8 arguments");
+        return ExitCode::FAILURE;
+    };
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[&str]) -> Result<(), String> {
+    use Command::*;
+    let (path, command) = match *args {
+        ["--help" | "-h"] => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        ["parse", file] => (file, Parse),
+        ["check", file] => (file, Check(None)),
+        ["check", file, "--wire-out", out] | ["wire", file, "-o", out] => (file, Check(Some(out))),
+        ["fmt", file] => (file, Format(FormatMode::Print)),
+        ["fmt", file, "--write"] => (file, Format(FormatMode::Write)),
+        ["fmt", file, "--check"] => (file, Format(FormatMode::Check)),
+        ["replay", file] => (file, Replay(wire::Limits::default())),
+        ["replay", file, "--fuel", n] => (
+            file,
+            Replay(wire::Limits {
+                fuel: n
+                    .parse()
+                    .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?,
+                ..Default::default()
+            }),
+        ),
+        _ => return Err(HELP.into()),
+    };
+    let start = Instant::now();
+    if let Replay(limits) = command {
+        return replay(path, limits, start);
+    }
+    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    if source.len() > u32::MAX as usize {
+        return Err(format!("{path}: source exceeds 32-bit span limit"));
+    }
+    let ast = syntax::parse_file(&source);
+    if matches!(command, Parse) {
+        println!(
+            "{path}: {} roots, {} errors, {} tokens, {} bytes ({:.2} ms)",
+            ast.roots.len(),
+            ast.errors.len(),
+            ast.tokens.len(),
+            source.len(),
+            ms(start)
+        );
+    }
+    if let Some(e) = ast.errors.first() {
+        let message = format!("expected {}, found {:?}", e.expected, e.found);
+        return Err(diagnostic(path, &source, e.span, &message));
+    }
+    match command {
+        Format(mode) => format_file(path, &source, &ast, mode),
+        Check(out) => check(path, &source, &ast, out, start),
+        Parse => Ok(()),
+        Replay(_) => unreachable!(),
+    }
+}
+
+fn ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
+    let start = source.floor_char_boundary(span.start as usize);
+    let before = &source[..start];
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let prefix = before.rsplit('\n').next().unwrap();
+    let col = prefix.chars().count() + 1;
+    let text = source[start - prefix.len()..].lines().next().unwrap_or("");
+    let pad: String = prefix
+        .chars()
+        .map(|c| if c == '\t' { c } else { ' ' })
+        .collect();
+    let end = source.floor_char_boundary(span.end as usize).max(start);
+    let width = source[start..end]
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .count()
+        .max(1);
+    format!(
+        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}",
+        "^".repeat(width)
+    )
+}
+
+fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
+    fs::write(path, bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+fn format_file(path: &str, source: &str, ast: &Ast<'_>, mode: FormatMode) -> Result<(), String> {
+    let formatted = syntax::format_ast(ast);
+    match mode {
+        FormatMode::Print => print!("{formatted}"),
+        FormatMode::Check if formatted != source => {
+            return Err(format!("{path}: needs formatting"));
+        }
+        FormatMode::Write if formatted != source => write(path, formatted.as_bytes())?,
+        _ => {}
+    }
+    Ok(())
+}
+
+fn check(
+    path: &str,
+    source: &str,
+    ast: &Ast<'_>,
+    out: Option<&str>,
+    start: Instant,
+) -> Result<(), String> {
+    if let Some(out) = out {
+        if let Ok(target) = fs::canonicalize(out)
+            && fs::canonicalize(path).is_ok_and(|input| input == target)
+        {
+            return Err(format!("{out}: wire output would overwrite the source"));
+        }
+        let mut module = capture::Module::default();
+        module
+            .extend(ast)
+            .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
+        let bytes = wire::encode(&module.decls)
+            .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
+        write(out, &bytes)?;
+        println!("wrote {out} ({} bytes)", bytes.len());
+    } else {
+        heather_elab_v2::Module::default()
+            .extend(ast)
+            .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
+    }
+    println!(
+        "{path}: checked {} declarations ({:.2} ms)",
+        ast.roots.len(),
+        ms(start)
+    );
+    let axioms: Vec<_> = ast
+        .roots
+        .iter()
+        .filter_map(|&id| match &ast[id].kind.item {
+            Item::Axiom(h, _) => Some(ast[h.name.kind]),
+            _ => None,
+        })
+        .collect();
+    if !axioms.is_empty() {
+        println!("axioms: {}", axioms.join(", "));
+    }
+    Ok(())
+}
+
+fn replay(path: &str, limits: wire::Limits, start: Instant) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let env = wire::replay(&bytes, limits).map_err(|e| {
+        let reason = match e {
+            Error::Fuel => format!("fuel exhausted (limit {})", limits.fuel),
+            Error::Wire => "malformed wire data or size limit exceeded".into(),
+            _ => format!("kernel rejected declaration: {e:?}"),
+        };
+        format!("{path}: replay failed: {reason}")
+    })?;
+    println!(
+        "{path}: replayed {} entries ({:.2} ms)",
+        env.len(),
+        ms(start)
+    );
+    let axioms = count_axioms(&env);
+    if axioms > 0 {
+        println!("axioms: {axioms}");
+    }
+    Ok(())
+}
+
+fn count_axioms(env: &Env) -> usize {
+    (0..env.len() as u32)
+        .filter(|&id| matches!(env.decl(id).unwrap().kind, Kind::Axiom))
+        .count()
+}

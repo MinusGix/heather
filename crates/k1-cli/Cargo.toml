@@ -1,0 +1,18 @@
+[package]
+name = "heather-k1-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+heather-k1 = { path = "../k1" }
+heather-syntax-v2 = { path = "../syntax-v2" }
+heather-elab-v2 = { path = "../elab-v2" }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "heather-k1"
+path = "src/main.rs"
