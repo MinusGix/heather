@@ -156,20 +156,39 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn push(&mut self, start: u32, kind: Expr) -> ExprId {
+        self.push_node(self.node(start, kind))
+    }
+
+    fn push_node(&mut self, node: Node<Expr>) -> ExprId {
         let id = ExprId(self.ast.exprs.len() as u32);
-        self.ast.exprs.push(self.node(start, kind));
+        self.ast.exprs.push(node);
         id
     }
 
     fn symbol(&mut self) -> Name {
         let span = self.bump().span;
-        let text = &self.source[span];
+        self.intern_name(span, &self.source[span])
+    }
+
+    fn intern_name(&mut self, span: Span, text: &'s str) -> Name {
         let kind = *self.intern.entry(text).or_insert_with(|| {
             let id = SymId(self.ast.symbols.len() as u32);
             self.ast.symbols.push(text);
             id
         });
         Node { span, kind }
+    }
+
+    fn head(&mut self, span: Span, text: &'static str) -> ExprId {
+        let name = self.intern_name(span, text);
+        self.push_node(Node { span, kind: Expr::Path(vec![name]) })
+    }
+
+    fn call(&mut self, start: u32, f: ExprId, values: &[ExprId]) -> ExprId {
+        let args = values.iter().map(|&value| Node {
+            span: self.ast[value].span, kind: Arg { name: None, value },
+        }).collect();
+        self.push(start, Expr::Call(f, args))
     }
 
     fn name(&mut self) -> Parsed<Name> {
@@ -204,19 +223,38 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 else if self.eat(Inst) { Mode::Inst }
                 else if self.eat(Mut) { Mode::Mut }
                 else { Mode::Explicit };
-            let first = self.name()?;
+            let binder = |p: &mut Self| {
+                if close == Pipe && p.kind() == Hole { Ok(p.symbol()) } else { p.name() }
+            };
+            let first = binder(self)?;
             let mut rest = Vec::new();
-            while self.eat(Comma) { rest.push(self.name()?); }
+            while self.eat(Comma) { rest.push(binder(self)?); }
+            let names = std::iter::once(first).chain(rest);
+            if close == Pipe && self.kind() == Pipe && mode == Mode::Explicit {
+                for name in names { self.inferred_param(params, name); }
+                continue;
+            }
             self.need(Colon, "shared parameter type after `:`")?;
             let ty = self.type_expr()?;
+            if self.kind() == Define {
+                return self.error("parameter without a default (defaults are unsupported)");
+            }
             if braced { self.need(RBrace, "}")?; }
-            for name in std::iter::once(first).chain(rest) {
+            for name in names {
                 params.push(self.node(start, Param { generic:false, braced, mode, name, ty }));
             }
             if self.eat(close) { break; }
             self.need(Comma, "comma or closing delimiter")?;
         }
         Ok(())
+    }
+
+    fn inferred_param(&mut self, params: &mut Vec<Node<Param>>, name: Name) {
+        let span = name.span;
+        let ty = self.push_node(Node { span, kind: Expr::Hole(None) });
+        params.push(Node { span, kind: Param {
+            generic: false, braced: false, mode: Mode::Explicit, name, ty,
+        } });
     }
 
     fn params(&mut self, header: bool) -> Parsed<Vec<Node<Param>>> {
@@ -390,6 +428,8 @@ fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
 // long arrows and prefixes all use constant native stack space.
 enum Frame {
     Prefix(u32, Unary),
+    Not(ExprId),
+    Binder(u32, Vec<Node<Param>>, Option<ExprId>),
     Infix(ExprId, Binary, u8),
     Parens(u32, Vec<ExprId>),
     Call(ExprId, Vec<Node<Arg>>, Option<Name>),
@@ -463,7 +503,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
     fn generic_start(&mut self, lhs: ExprId) -> bool {
         if self.kind() == Scope { return self.ast[TokId(self.pos.0+1)].kind == Lt; }
-        ANGLES && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Universes(..) | Expr::Project(..))
+        ANGLES && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Universes(..) |
+            Expr::Unary(Unary::Explicit, _) | Expr::Project(..))
             && self.angles()
     }
 
@@ -493,7 +534,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if depth == 0 {
                         if parens != 0 || brackets != 0 { return false; }
                         return !matches!(ts[j+1].kind,
-                            Ident | Nat | Str | Sort | Hole | At | Minus | Bang |
+                            Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By);
                     }
                 }
@@ -501,12 +542,35 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 RParen if parens > 0 => parens -= 1,
                 LBracket => brackets += 1,
                 RBracket if brackets > 0 => brackets -= 1,
-                Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus => {}
+                Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Not | Squash => {}
                 _ => return false,
             }
         }
         if !saw_close { self.no_gt_end = end; }
         false
+    }
+
+    // Inspect only a flat name prefix, never the type or the arrow body.
+    fn binder_start(&self, offset: usize) -> bool {
+        let mut ts = self.ast.tokens[self.pos.0 as usize + offset..].iter().take(64);
+        while let Some(Token { kind: Ident, .. }) = ts.next() {
+            match ts.next().map(|t| t.kind) {
+                Some(Colon) => return true,
+                Some(Comma) => {}
+                _ => break,
+            }
+        }
+        false
+    }
+
+    // Keep λ usable as an ordinary identifier, including calls like λ(x).
+    fn lambda_start(&self) -> bool {
+        if &self.source[self.ast[self.pos].span] != "λ" { return false; }
+        match self.ast[TokId(self.pos.0+1)].kind {
+            Ident | Hole => true,
+            LParen => self.binder_start(2),
+            _ => false,
+        }
     }
 
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
@@ -521,8 +585,23 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     stack.push(Frame::Prefix(start, op));
                     continue;
                 }
+                Not => {
+                    let span = self.bump().span;
+                    stack.push(Frame::Not(self.head(span, "Not")));
+                    continue;
+                }
                 LParen => {
-                    self.bump();
+                    let span = self.bump().span;
+                    if self.binder_start(0) {
+                        let mut params = Vec::new();
+                        self.param_list(RParen, &mut params)?;
+                        let pi = if self.eat(Turnstile) { None } else {
+                            self.need(Arrow, "-> after dependent binder")?;
+                            Some(self.head(span, "Pi"))
+                        };
+                        stack.push(Frame::Binder(start, params, pi));
+                        continue;
+                    }
                     if !self.eat(RParen) {
                         delimiters += 1;
                         stack.push(Frame::Parens(start, Vec::new()));
@@ -539,12 +618,28 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     }
                     self.push(start, Expr::Sort(None))
                 }
+                Ident if self.lambda_start() => {
+                    self.bump();
+                    let mut params = Vec::new();
+                    while self.kind() != FatArrow {
+                        if self.eat(LParen) {
+                            if self.kind() == RParen { return self.error("lambda parameter"); }
+                            self.param_list(RParen, &mut params)?;
+                        } else if matches!(self.kind(), Ident | Hole) {
+                            let name = self.symbol();
+                            self.inferred_param(&mut params, name);
+                        } else { return self.error("lambda parameter or =>"); }
+                    }
+                    self.bump();
+                    let body = self.type_expr()?;
+                    self.push(start, Expr::Lambda(params, body))
+                }
                 Ident => {
                     let path = self.path()?;
                     // Named arguments take priority inside calls.
                     if let (Some(Frame::Call(_, _, slot @ None)), [name]) =
                         (stack.last_mut(), path.as_slice())
-                        && self.eat(Assign)
+                        && (self.eat(Assign) || self.eat(Define))
                     {
                         *slot = Some(*name);
                         continue;
@@ -596,6 +691,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
                 let min = match stack.last() {
                     Some(Frame::Prefix(..)) => 8,
+                    Some(Frame::Not(_)) => 5,
                     Some(Frame::Infix(_, _, power)) => *power,
                     _ => 0,
                 };
@@ -619,6 +715,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
                 lhs = match stack.pop() {
                     None => return Ok(lhs),
+                    Some(Frame::Not(f)) => self.call(self.ast[f].span.start, f, &[lhs]),
+                    Some(Frame::Binder(at, params, pi)) => {
+                        let family = self.push(at, Expr::Lambda(params, lhs));
+                        if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
+                    }
                     Some(Frame::Prefix(at, op)) => self.push(at, Expr::Unary(op, lhs)),
                     Some(Frame::Infix(x, op, _)) =>
                         self.push(self.ast[x].span.start, Expr::Binary(op, x, lhs)),
@@ -628,11 +729,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         self.push(at, Expr::Sort(Some(lhs)))
                     }
                     Some(Frame::Parens(at, mut xs)) => {
-                        if self.kind() == Colon && xs.is_empty()
-                            && matches!(&self.ast[lhs].kind, Expr::Path(path) if path.len() == 1)
-                        {
-                            return self.error("`Pi(|x: Nat| ...)` for a dependent function type");
-                        }
                         let comma = self.eat(Comma);
                         xs.push(lhs);
                         if comma && self.kind() != RParen {
@@ -683,6 +779,26 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn atom(&mut self) -> Parsed<ExprId> {
         let start = self.start();
         let kind = match self.kind() {
+            Squash => {
+                let span = self.bump().span;
+                let f = self.head(span, "Squash");
+                let ty = self.type_expr()?;
+                self.need(Squash, "closing ∥")?;
+                return Ok(self.call(start, f, &[ty]));
+            }
+            LBracket => {
+                let open = self.bump().span;
+                let items = self.list(RBracket, Self::expr)?;
+                let close = self.ast[TokId(self.pos.0 - 1)].span;
+                if items.is_empty() { return Ok(self.head(self.node(start, ()).span, "Nil")); }
+                let mut tail = self.head(close, "Nil");
+                for (i, item) in items.into_iter().enumerate().rev() {
+                    let span = if i == 0 { open } else { self.ast[item].span };
+                    let f = self.head(span, "Cons");
+                    tail = self.call(span.start, f, &[item, tail]);
+                }
+                return Ok(tail);
+            }
             Nat => Expr::Nat(self.symbol().kind),
             Str => Expr::Str(self.symbol().kind),
             Hole => { self.bump(); Expr::Hole(None) }
@@ -699,7 +815,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if self.kind() == Pipe { return self.error("lambda parameter"); }
                 let mut params = Vec::new();
                 self.param_list(Pipe, &mut params)?;
-                Expr::Lambda(params, self.expr()?)
+                Expr::Lambda(params, self.type_expr()?)
             }
             If => {
                 self.bump();
@@ -718,7 +834,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if self.kind() == RParen { return self.error("local name"); }
                     self.list(RParen, Self::name)?
                 } else { Vec::new() };
-                let motive = self.annotation()?;
+                let motive = if self.keyword("as") { Some(self.type_expr()?) } else { self.annotation()? };
                 self.need(LBrace, "{")?;
                 Expr::Match(scrutinee, generalizing, motive, self.list(RBrace, Self::arm)?)
             }
@@ -772,7 +888,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Some(self.list(RParen, Self::pattern)?)
         } else { None };
         self.need(FatArrow, "=>")?;
-        let body = self.expr()?;
+        // An arm is a single expression, so '=' here cannot start an assignment.
+        let body = self.type_expr()?;
         Ok(self.node(start, Arm { pat, ih, body }))
     }
 

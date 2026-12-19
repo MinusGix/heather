@@ -4,7 +4,7 @@
 source order. `parse_decl(&str) -> Result<Ast, Error>` accepts exactly one
 import or declaration. Its offsets start at zero, so add the slice's base
 offset for file diagnostics. Each parse owns independent IDs and borrows
-spellings from the source. Use `roots` for source order since `decls` also
+source spellings except for generated names described below. Use `roots` for source order since `decls` also
 contains mutual and namespace members.
 
 `format_ast(&ast)` prints the surviving roots with four-space indentation,
@@ -53,9 +53,12 @@ sep       = "," | ";"
 
 atom      = path | "@" path | number | string | "_" | "?" name
           | "Sort" ("(" expr ")")? | "(" list(expr) ")"
-          | "|" some(param) "|" expr
+          | "|" (param ",")* (param | some(name)) "|" expr
+          | "λ" (name | "_" | params)+ "=>" expr
+          | params ("->" | "→" | "⊢") expr
+          | "[" list(expr) "]" | "∥" expr "∥"
           | "if" expr capture? block "else" block
-          | "match" expr ("generalizing" "(" some(name) ")")? annotation? "{" list(arm) "}"
+          | "match" expr ("generalizing" "(" some(name) ")")? (annotation | "as" expr)? "{" list(arm) "}"
           | "corec" path expr "{" (name "=>" expr sep?)* "}"
           | block | "by" (block | name ("(" list(expr) ")")?)
 capture   = "|" name "|"
@@ -63,7 +66,7 @@ arm       = pattern ("with" "(" list(pattern) ")")? "=>" expr
 pattern   = "_" | number | path ("(" list(pattern) ")")? | "(" list(pattern) ")"
 postfix   = "(" list(arg) ")" | "::"? "<" some(expr) ">"
           | "." (name | number | "[" some(expr) "]") | "?"
-arg       = (name "=")? expr
+arg       = (name ("=" | ":="))? expr
 
 block     = "{" stmt* expr? "}"
 stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
@@ -71,6 +74,18 @@ stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
           | "return" expr? ";" | expr ("=" expr)? ";"
           | "while" expr block | "for" expr capture block
 ```
+
+A parenthesized prefix of names and commas with a colon in the first
+64 tokens inside the parentheses introduces binders. The parser lowers
+`(x, y: T) → U` to `Pi(|x, y: T| U)` and `(x: T) ⊢ e` to `|x: T| e`.
+Each omitted lambda type gets its own `_`. Declaration parameters still
+require types and cannot have defaults.
+
+`[a, b]` becomes `Cons(a, Cons(b, Nil))`, `[]` becomes `Nil`, and
+`∥A∥` becomes `Squash(A)`. Prefix `¬` includes comparisons in its
+operand, so `¬a = b ∧ P` means `Not(a == b) && P` in a type.
+Generated names refer to the corresponding syntax by span. Their symbol
+text gives the canonical spelling used by the formatter.
 
 Expression precedence increases down the table. Binary operators associate
 left except for arrows. A lambda body consumes a full expression. Use
@@ -93,7 +108,7 @@ for the theorem body or `:=` for the binding to disambiguate the equality.
 The formatter canonicalizes equality to `==`, bindings to `:=` and typed
 `have` to `let`. Named call arguments still take precedence inside calls.
 
-Option C recognizes an adjacent `<` after a path, universe application or
+Option C recognizes an adjacent `<` after a path (including `@f`), universe application or
 projection. It scans up to 64 tokens including the opener for a matching
 `>`, balancing nested angles, parentheses and brackets. A following name,
 literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec` or `by` favors
