@@ -1,0 +1,252 @@
+// Bijective base two. A positive number is 2q+1 or 2q+2, so the
+// recursive argument is floor((n-1)/2). No representation has leading zeros.
+inductive Void {}
+inductive Le: Nat -> Nat -> Sort {
+    Same(i: Nat): Le(i, i),
+    More(i: Nat, j: Nat, p: Le(i, j)): Le(i, Succ(j))
+}
+fn Lt(j: Nat, n: Nat) -> Sort {
+    match n { Zero => Void, Succ(k) => Le(j, k) }
+}
+
+// Specialize transition.Acc to Nat but leave the relation abstract.
+inductive Acc(r: Nat -> Nat -> Sort): Nat -> Sort {
+    Intro(i: Nat, children: Pi(|j: Nat, p: r(j, i)| Acc(r, j))): Acc(r, i)
+}
+fn Below(r: Nat -> Nat -> Sort, P: Nat -> Sort, i: Nat) -> Sort {
+    Pi(|j: Nat, p: r(j, i)| P(j))
+}
+fn down(r: Nat -> Nat -> Sort, i: Nat, a: Acc(r, i)) ->
+    Below(r, Acc(r), i) {
+    match a { Intro(_, children) => children }
+}
+fn restrict(j: Nat, n: Nat, p: Le(j, n)) -> Acc(Lt, n) -> Acc(Lt, j) {
+    match p {
+        Same(i) => |a: Acc(Lt, i)| a,
+        More(i, k, _, ih) => |a: Acc(Lt, Succ(k))| ih(down(Lt, Succ(k), a, k, Same(k)))
+    }
+}
+fn wellFounded(n: Nat) -> Acc(Lt, n) {
+    match n {
+        Zero => @Intro(Lt, 0, |j: Nat, p: Void| match p {}),
+        Succ(k, ih) => @Intro(Lt, Succ(k), |j: Nat, p: Le(j, k)| restrict(j, k, p, ih))
+    }
+}
+fn foldAcc(r: Nat -> Nat -> Sort, P: Nat -> Sort,
+    step: Pi(|i: Nat| Below(r, P, i) -> P(i)), n: Nat, a: Acc(r, n)) -> P(n) {
+    match a { Intro(i, _, ih) => step(i, ih) }
+}
+fn strong(P: Nat -> Sort, step: Pi(|i: Nat| Below(Lt, P, i) -> P(i)), n: Nat) -> P(n) {
+    foldAcc(Lt, P, step, n, wellFounded(n))
+}
+
+fn twice(n: Nat) -> Nat {
+    match n { Zero => 0, Succ(_, ih) => Succ(Succ(ih)) }
+}
+inductive Half: Nat -> Sort {
+    Even(q: Nat): Half(twice(q)),
+    Odd(q: Nat): Half(Succ(twice(q)))
+}
+fn advance(n: Nat, h: Half(n)) -> Half(Succ(n)) {
+    match h {
+        Even(q) => Odd(q),
+        Odd(q) => Even(Succ(q))
+    }
+}
+fn split(n: Nat) -> Half(n) {
+    match n { Zero => Even(0), Succ(k, ih) => advance(k, ih) }
+}
+fn shift(i: Nat, j: Nat, p: Le(i, j)) -> Le(Succ(i), Succ(j)) {
+    match p {
+        Same(k) => Same(Succ(k)),
+        More(a, b, _, ih) => More(Succ(a), Succ(b), ih)
+    }
+}
+fn bound(q: Nat) -> Le(q, twice(q)) {
+    match q {
+        Zero => Same(0),
+        Succ(k, ih) => More(Succ(k), Succ(twice(k)), shift(k, twice(k), ih))
+    }
+}
+
+inductive Bits {
+    End,
+    One(rest: Bits),
+    Two(rest: Bits)
+}
+fn value(b: Bits) -> Nat {
+    match b {
+        End => 0,
+        One(_, ih) => Succ(twice(ih)),
+        Two(_, ih) => Succ(Succ(twice(ih)))
+    }
+}
+fn Code(n: Nat) -> Sort {
+    Sigma(|b: Bits| value(b) == n)
+}
+theorem doubleEq(implicit x: Nat, implicit y: Nat, p: x == y):
+    twice(x) == twice(y) =
+    J(|z: Nat, e: x == z| twice(x) == twice(z), Refl(), p);
+theorem incEq(implicit x: Nat, implicit y: Nat, p: x == y):
+    Succ(x) == Succ(y) =
+    J(|z: Nat, e: x == z| Succ(x) == Succ(z), Refl(), p);
+
+fn prependOne(q: Nat, c: Code(q)) -> Code(Succ(twice(q))) {
+    (One(c.0), incEq(doubleEq(c.1)))
+}
+fn prependTwo(q: Nat, c: Code(q)) -> Code(Succ(Succ(twice(q)))) {
+    (Two(c.0), incEq(incEq(doubleEq(c.1))))
+}
+// Generalize the table over the refined index before inspecting the digit.
+fn emit(n: Nat, h: Half(n)) -> Below(Lt, Code, Succ(n)) -> Code(Succ(n)) {
+    match h {
+        Even(q) => |rec: Below(Lt, Code, Succ(twice(q)))|
+            prependOne(q, rec(q, bound(q))),
+        Odd(q) => |rec: Below(Lt, Code, Succ(Succ(twice(q))))|
+            prependTwo(q, rec(q, More(q, twice(q), bound(q))))
+    }
+}
+fn digitStep(n: Nat) -> Below(Lt, Code, n) -> Code(n) {
+    match n {
+        Zero => |rec: Below(Lt, Code, 0)| (End, Refl()),
+        Succ(k) => emit(k, split(k))
+    }
+}
+fn encode(n: Nat) -> Bits { strong(Code, digitStep, n).0 }
+theorem roundTrip(n: Nat): value(encode(n)) == n =
+    strong(Code, digitStep, n).1;
+theorem thirteen: encode(13) == One(Two(Two(End))) = Refl();
+
+// Independent specification by counting. This gives a left inverse without
+// ever comparing accessibility witnesses or equality proofs inside Code.
+fn bump(b: Bits) -> Bits {
+    match b {
+        End => One(End),
+        One(t) => Two(t),
+        Two(_, ih) => One(ih)
+    }
+}
+fn count(n: Nat) -> Bits {
+    match n { Zero => End, Succ(_, ih) => bump(ih) }
+}
+theorem mapBits(f: Bits -> Bits, implicit x: Bits, implicit y: Bits,
+    p: x == y): f(x) == f(y) =
+    J(|z: Bits, e: x == z| f(x) == f(z), Refl(), p);
+theorem mapCount(implicit i: Nat, implicit j: Nat, p: i == j):
+    count(i) == count(j) =
+    J(|k: Nat, e: i == k| count(i) == count(k), Refl(), p);
+theorem reverseEq(implicit x: Bits, implicit y: Bits, p: x == y): y == x =
+    J(|z: Bits, e: x == z| z == x, Refl(), p);
+theorem chain(implicit x: Bits, implicit y: Bits, implicit z: Bits,
+    p: x == y, q: y == z): x == z =
+    J(|w: Bits, e: y == w| x == w, p, q);
+
+theorem countOne(n: Nat): count(Succ(twice(n))) == One(count(n)) {
+    match n {
+        Zero => Refl(),
+        Succ(_, ih) => mapBits(bump, mapBits(bump, ih))
+    }
+}
+theorem countTwo(n: Nat): count(Succ(Succ(twice(n)))) == Two(count(n)) =
+    mapBits(bump, countOne(n));
+theorem canonical(b: Bits): count(value(b)) == b {
+    match b {
+        End => Refl(),
+        One(t, ih) => chain(countOne(value(t)), mapBits(One, ih)),
+        Two(t, ih) => chain(countTwo(value(t)), mapBits(Two, ih))
+    }
+}
+theorem unique(a: Bits, b: Bits, p: value(a) == value(b)): a == b =
+    chain(reverseEq(canonical(a)), chain(mapCount(p), canonical(b)));
+theorem inverse(b: Bits): encode(value(b)) == b =
+    unique(encode(value(b)), b, roundTrip(value(b)));
+theorem agrees(n: Nat): encode(n) == count(n) =
+    chain(reverseEq(canonical(encode(n))), mapCount(roundTrip(n)));
+theorem succCode(n: Nat): encode(Succ(n)) == bump(encode(n)) =
+    chain(agrees(Succ(n)), mapBits(bump, reverseEq(agrees(n))));
+theorem independent(n: Nat, a: Acc(Lt, n)):
+    foldAcc(Lt, Code, digitStep, n, a).0 == encode(n) =
+    chain(reverseEq(canonical(foldAcc(Lt, Code, digitStep, n, a).0)),
+        chain(mapCount(foldAcc(Lt, Code, digitStep, n, a).1), reverseEq(agrees(n))));
+
+// Addition operates directly on the digits. The four column sums are
+// 2, 3, 3 and 4. Carry by incrementing the already computed high part.
+fn plus(x: Nat, y: Nat) -> Nat {
+    match x { Zero => y, Succ(_, ih) => Succ(ih) }
+}
+fn sum(a: Bits) -> Bits -> Bits {
+    match a {
+        End => |b: Bits| b,
+        One(x, ih) => |b: Bits| match b {
+            End => One(x),
+            One(y) => Two(ih(y)),
+            Two(y) => One(bump(ih(y)))
+        },
+        Two(x, ih) => |b: Bits| match b {
+            End => Two(x),
+            One(y) => One(bump(ih(y))),
+            Two(y) => Two(bump(ih(y)))
+        }
+    }
+}
+theorem thenNat(implicit x: Nat, implicit y: Nat, implicit z: Nat,
+    p: x == y, q: y == z): x == z =
+    J(|w: Nat, e: y == w| x == w, p, q);
+theorem flipNat(implicit x: Nat, implicit y: Nat, p: x == y): y == x =
+    J(|w: Nat, e: x == w| w == x, Refl(), p);
+theorem plusZero(x: Nat): plus(x, 0) == x {
+    match x { Zero => Refl(), Succ(_, ih) => incEq(ih) }
+}
+theorem plusSucc(x: Nat, y: Nat): plus(x, Succ(y)) == Succ(plus(x, y)) {
+    match x { Zero => Refl(), Succ(_, ih) => incEq(ih) }
+}
+theorem distribute(x: Nat, y: Nat): plus(twice(x), twice(y)) == twice(plus(x, y)) {
+    match x { Zero => Refl(), Succ(_, ih) => incEq(incEq(ih)) }
+}
+theorem carry(b: Bits): value(bump(b)) == Succ(value(b)) {
+    match b {
+        End => Refl(),
+        One(_) => Refl(),
+        Two(_, ih) => incEq(doubleEq(ih))
+    }
+}
+theorem column(x: Bits, y: Bits, z: Bits, ih: value(z) == plus(value(x), value(y))):
+    twice(value(z)) == plus(twice(value(x)), twice(value(y))) =
+    thenNat(doubleEq(ih), flipNat(distribute(value(x), value(y))));
+theorem sumSound(a: Bits): Pi(|b: Bits| value(sum(a, b)) == plus(value(a), value(b))) {
+    match a {
+        End => |b: Bits| Refl(),
+        One(x, ih) => |b: Bits| match b {
+            End => flipNat(plusZero(value(One(x)))),
+            One(y) => incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
+                flipNat(plusSucc(twice(value(x)), twice(value(y)))))),
+            Two(y) => incEq(thenNat(doubleEq(carry(sum(x, y))),
+                thenNat(incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
+                flipNat(plusSucc(twice(value(x)), twice(value(y)))))),
+                flipNat(plusSucc(twice(value(x)), Succ(twice(value(y))))))))
+        },
+        Two(x, ih) => |b: Bits| match b {
+            End => flipNat(plusZero(value(Two(x)))),
+            One(y) => incEq(thenNat(doubleEq(carry(sum(x, y))),
+                incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
+                flipNat(plusSucc(twice(value(x)), twice(value(y)))))))),
+            Two(y) => incEq(incEq(thenNat(doubleEq(carry(sum(x, y))),
+                thenNat(incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
+                flipNat(plusSucc(twice(value(x)), twice(value(y)))))),
+                flipNat(plusSucc(twice(value(x)), Succ(twice(value(y)))))))))
+        }
+    }
+}
+
+theorem sumCanonical(a: Bits, b: Bits):
+    sum(a, b) == encode(plus(value(a), value(b))) =
+    unique(sum(a, b), encode(plus(value(a), value(b))),
+        thenNat(sumSound(a, b), flipNat(roundTrip(plus(value(a), value(b))))));
+theorem encodePlus(x: Nat, y: Nat):
+    sum(encode(x), encode(y)) == encode(plus(x, y)) {
+    let p: plus(value(encode(x)), value(encode(y))) == plus(x, y) =
+        by { rewrite_exact(roundTrip(x), roundTrip(y)) };
+    unique(sum(encode(x), encode(y)), encode(plus(x, y)),
+        thenNat(sumSound(encode(x), encode(y)), thenNat(p, flipNat(roundTrip(plus(x, y))))))
+}
+theorem fiveDigits: encode(31) == One(One(One(One(One(End))))) = Refl();

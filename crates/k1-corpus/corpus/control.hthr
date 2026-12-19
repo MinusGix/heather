@@ -1,0 +1,284 @@
+// Structured subset of c0_high. A local file is total. Binary primitives
+// are arbitrary pure functions on naturals, including user-defined ones.
+inductive Flag { No, Yes }
+fn eqIndex(i: Nat) -> Nat -> Flag {
+    match i {
+        Zero => |j: Nat| match j { Zero => Yes, Succ(_) => No },
+        Succ(_, ih) => |j: Nat| match j { Zero => No, Succ(k) => ih(k) }
+    }
+}
+fn write(s: Nat -> Nat, dst: Nat, v: Nat, i: Nat) -> Nat {
+    match eqIndex(dst, i) { No => s(i), Yes => v }
+}
+inductive Expr {
+    Lit(v: Nat),
+    Get(i: Nat),
+    Bin(op: Nat -> Nat -> Nat, x: Expr, y: Expr)
+}
+fn eval(e: Expr) -> (Nat -> Nat) -> Nat {
+    match e {
+        Lit(v) => |s: Nat -> Nat| v,
+        Get(i) => |s: Nat -> Nat| s(i),
+        Bin(op, _, _, a, b) => |s: Nat -> Nat| op(a(s), b(s))
+    }
+}
+inductive Cmd {
+    Nop,
+    Set(i: Nat, e: Expr),
+    Seq(a: Cmd, b: Cmd),
+    IfNz(e: Expr, a: Cmd, b: Cmd),
+    WhileNz(e: Expr, a: Cmd)
+}
+inductive Result { Timeout, Done(s: Nat -> Nat) }
+fn bind(r: Result, k: (Nat -> Nat) -> Result) -> Result {
+    match r { Timeout => Timeout, Done(s) => k(s) }
+}
+fn branch(v: Nat, a: Result, b: Result) -> Result {
+    match v { Zero => b, Succ(_) => a }
+}
+// Each loop may take at most fuel back edges per invocation. Testing
+// the guard is free, even at zero. Nested loops have their own budget.
+fn iteration(e: Expr, body: (Nat -> Nat) -> Result, fuel: Nat) ->
+    (Nat -> Nat) -> Result {
+    match fuel {
+        Zero => |s: Nat -> Nat| branch(eval(e, s), Timeout, Done(s)),
+        Succ(_, next) => |s: Nat -> Nat|
+            branch(eval(e, s), bind(body(s), next), Done(s))
+    }
+}
+fn run(c: Cmd) -> Nat -> (Nat -> Nat) -> Result {
+    match c {
+        Nop => |f: Nat, s: Nat -> Nat| Done(s),
+        Set(i, e) => |f: Nat, s: Nat -> Nat| Done(write(s, i, eval(e, s))),
+        Seq(_, _, a, b) => |f: Nat, s: Nat -> Nat| bind(a(f, s), b(f)),
+        IfNz(e, _, _, a, b) => |f: Nat, s: Nat -> Nat|
+            branch(eval(e, s), a(f, s), b(f, s)),
+        WhileNz(e, _, a) => |f: Nat| iteration(e, a(f), f)
+    }
+}
+
+// Smart constructors. Keep open operations, but consume both constants
+// when bottom-up traversal has exposed them.
+fn literalLeft(op: Nat -> Nat -> Nat, v: Nat, y: Expr) -> Expr {
+    match y {
+        Lit(w) => Lit(op(v, w)),
+        Get(i) => Bin(op, Lit(v), Get(i)),
+        Bin(g, a, b) => Bin(op, Lit(v), Bin(g, a, b))
+    }
+}
+fn binary(op: Nat -> Nat -> Nat, x: Expr, y: Expr) -> Expr {
+    match x {
+        Lit(v) => literalLeft(op, v, y),
+        Get(i) => Bin(op, Get(i), y),
+        Bin(g, a, b) => Bin(op, Bin(g, a, b), y)
+    }
+}
+fn fold(e: Expr) -> Expr {
+    match e {
+        Lit(v) => Lit(v),
+        Get(i) => Get(i),
+        Bin(op, _, _, a, b) => binary(op, a, b)
+    }
+}
+theorem leftSound(op: Nat -> Nat -> Nat, v: Nat, y: Expr, s: Nat -> Nat):
+    eval(literalLeft(op, v, y), s) == op(v, eval(y, s)) {
+    match y { Lit(_) => Refl(), Get(_) => Refl(), Bin(_, _, _) => Refl() }
+}
+theorem binarySound(op: Nat -> Nat -> Nat, x: Expr, y: Expr, s: Nat -> Nat):
+    eval(binary(op, x, y), s) == op(eval(x, s), eval(y, s)) {
+    match x {
+        Lit(v) => leftSound(op, v, y, s),
+        Get(_) => Refl(),
+        Bin(_, _, _) => Refl()
+    }
+}
+theorem trans(A: Sort, implicit x: A, implicit y: A, implicit z: A,
+    p: x == y, q: y == z): x == z =
+    J(|w: A, e: y == w| x == w, p, q);
+theorem congr(A: Sort, B: Sort, g: A -> B, implicit x: A, implicit y: A, p: x == y):
+    g(x) == g(y) =
+    J(|w: A, e: x == w| g(x) == g(w), Refl(), p);
+theorem foldSound(e: Expr, s: Nat -> Nat): eval(fold(e), s) == eval(e, s) {
+    match e {
+        Lit(_) => Refl(),
+        Get(_) => Refl(),
+        Bin(op, x, y, a, b) => trans(Nat, binarySound(op, fold(x), fold(y), s),
+            trans(Nat, congr(Nat, Nat, |v: Nat| op(v, eval(fold(y), s)), a),
+                congr(Nat, Nat, op(eval(x, s)), b)))
+    }
+}
+
+// Only pointwise agreement is available. In particular the two continuations
+// of a bind need never be equal as functions.
+fn Same(a: Cmd, b: Cmd) -> Sort {
+    Pi(|f: Nat, s: Nat -> Nat| run(a, f, s) == run(b, f, s))
+}
+theorem bindRight(r: Result, a: (Nat -> Nat) -> Result, b: (Nat -> Nat) -> Result,
+    h: Pi(|s: Nat -> Nat| a(s) == b(s))): bind(r, a) == bind(r, b) {
+    match r { Timeout => Refl(), Done(s) => h(s) }
+}
+theorem bindBoth(r: Result, t: Result, p: r == t,
+    a: (Nat -> Nat) -> Result, b: (Nat -> Nat) -> Result,
+    h: Pi(|s: Nat -> Nat| a(s) == b(s))): bind(r, a) == bind(t, b) =
+    trans(Result, congr(Result, Result, |v: Result| bind(v, a), p),
+        bindRight(t, a, b, h));
+theorem seqCong(a: Cmd, b: Cmd, c: Cmd, d: Cmd, p: Same(a, c), q: Same(b, d)):
+    Same(Seq(a, b), Seq(c, d)) =
+    |f: Nat, s: Nat -> Nat| bindBoth(run(a, f, s), run(c, f, s), p(f, s),
+        run(b, f), run(d, f), q(f));
+theorem branchCong(v: Nat, w: Nat, h: v == w,
+    a: Result, b: Result, c: Result, d: Result, p: a == c, q: b == d):
+    branch(v, a, b) == branch(w, c, d) =
+    by { rewrite_exact(h, p, q) };
+theorem ifCong(e: Expr, a: Cmd, b: Cmd, c: Cmd, d: Cmd, p: Same(a, c), q: Same(b, d)):
+    Same(IfNz(fold(e), a, b), IfNz(e, c, d)) =
+    |f: Nat, s: Nat -> Nat| branchCong(eval(fold(e), s), eval(e, s), foldSound(e, s),
+        run(a, f, s), run(b, f, s), run(c, f, s), run(d, f, s), p(f, s), q(f, s));
+
+// Keep the outer budget fixed. Induction decreases only the remaining
+// back edges. The store must be quantified after that induction.
+theorem iterCong(e: Expr, a: Cmd, b: Cmd, p: Same(a, b), f: Nat, k: Nat):
+    Pi(|s: Nat -> Nat|
+        iteration(fold(e), run(a, f), k, s) == iteration(e, run(b, f), k, s)) {
+    match k {
+        Zero => |s: Nat -> Nat|
+            congr(Nat, Result, |v: Nat| branch(v, Timeout, Done(s)), foldSound(e, s)),
+        Succ(j, ih) => |s: Nat -> Nat| {
+            let left = iteration(fold(e), run(a, f), j);
+            let right = iteration(e, run(b, f), j);
+            branchCong(eval(fold(e), s), eval(e, s), foldSound(e, s),
+                bind(run(a, f, s), left), Done(s),
+                bind(run(b, f, s), right), Done(s),
+                bindBoth(run(a, f, s), run(b, f, s), p(f, s), left, right, ih), Refl())
+        }
+    }
+}
+theorem whileCong(e: Expr, a: Cmd, b: Cmd, p: Same(a, b)):
+    Same(WhileNz(fold(e), a), WhileNz(e, b)) =
+    |f: Nat| iterCong(e, a, b, p, f, f);
+
+fn choose(v: Nat, a: Cmd, b: Cmd) -> Cmd {
+    match v { Zero => b, Succ(_) => a }
+}
+fn simplifyIf(e: Expr, a: Cmd, b: Cmd) -> Cmd {
+    match e {
+        Lit(v) => choose(v, a, b),
+        Get(i) => IfNz(Get(i), a, b),
+        Bin(op, x, y) => IfNz(Bin(op, x, y), a, b)
+    }
+}
+fn constantLoop(v: Nat, a: Cmd) -> Cmd {
+    match v { Zero => Nop, Succ(k) => WhileNz(Lit(Succ(k)), a) }
+}
+fn simplifyLoop(e: Expr, a: Cmd) -> Cmd {
+    match e {
+        Lit(v) => constantLoop(v, a),
+        Get(i) => WhileNz(Get(i), a),
+        Bin(op, x, y) => WhileNz(Bin(op, x, y), a)
+    }
+}
+fn join(a: Cmd, b: Cmd) -> Cmd {
+    match a {
+        Nop => b,
+        Set(i, e) => Seq(Set(i, e), b),
+        Seq(x, y) => Seq(Seq(x, y), b),
+        IfNz(e, x, y) => Seq(IfNz(e, x, y), b),
+        WhileNz(e, x) => Seq(WhileNz(e, x), b)
+    }
+}
+fn optimize(c: Cmd) -> Cmd {
+    match c {
+        Nop => Nop,
+        Set(i, e) => Set(i, fold(e)),
+        Seq(_, _, a, b) => join(a, b),
+        IfNz(e, _, _, a, b) => simplifyIf(fold(e), a, b),
+        WhileNz(e, _, a) => simplifyLoop(fold(e), a)
+    }
+}
+theorem unchanged(c: Cmd): Same(c, c) = |f: Nat, s: Nat -> Nat| Refl();
+theorem combine(a: Cmd, b: Cmd, c: Cmd, p: Same(a, b), q: Same(b, c)): Same(a, c) =
+    |f: Nat, s: Nat -> Nat| trans(Result, p(f, s), q(f, s));
+theorem chooseSound(v: Nat, a: Cmd, b: Cmd): Same(choose(v, a, b), IfNz(Lit(v), a, b)) {
+    match v { Zero => unchanged(b), Succ(_) => unchanged(a) }
+}
+theorem ifSound(e: Expr, a: Cmd, b: Cmd): Same(simplifyIf(e, a, b), IfNz(e, a, b)) {
+    match e {
+        Lit(v) => chooseSound(v, a, b),
+        Get(i) => unchanged(IfNz(Get(i), a, b)),
+        Bin(op, x, y) => unchanged(IfNz(Bin(op, x, y), a, b))
+    }
+}
+theorem never(a: Cmd, f: Nat, s: Nat -> Nat):
+    run(Nop, f, s) == run(WhileNz(Lit(0), a), f, s) {
+    match f { Zero => Refl(), Succ(_) => Refl() }
+}
+theorem constantSound(v: Nat, a: Cmd): Same(constantLoop(v, a), WhileNz(Lit(v), a)) {
+    match v {
+        Zero => never(a),
+        Succ(k) => unchanged(WhileNz(Lit(Succ(k)), a))
+    }
+}
+theorem loopSound(e: Expr, a: Cmd): Same(simplifyLoop(e, a), WhileNz(e, a)) {
+    match e {
+        Lit(v) => constantSound(v, a),
+        Get(i) => unchanged(WhileNz(Get(i), a)),
+        Bin(op, x, y) => unchanged(WhileNz(Bin(op, x, y), a))
+    }
+}
+theorem joinSound(a: Cmd, b: Cmd): Same(join(a, b), Seq(a, b)) {
+    match a {
+        Nop => unchanged(b),
+        Set(i, e) => unchanged(Seq(Set(i, e), b)),
+        Seq(x, y) => unchanged(Seq(Seq(x, y), b)),
+        IfNz(e, x, y) => unchanged(Seq(IfNz(e, x, y), b)),
+        WhileNz(e, x) => unchanged(Seq(WhileNz(e, x), b))
+    }
+}
+theorem preservation(c: Cmd): Same(optimize(c), c) {
+    match c {
+        Nop => unchanged(Nop),
+        Set(i, e) => |f: Nat, s: Nat -> Nat|
+            congr(Nat, Result, |v: Nat| Done(write(s, i, v)), foldSound(e, s)),
+        Seq(x, y, p, q) =>
+            combine(join(optimize(x), optimize(y)), Seq(optimize(x), optimize(y)), Seq(x, y),
+                joinSound(optimize(x), optimize(y)),
+                seqCong(optimize(x), optimize(y), x, y, p, q)),
+        IfNz(e, x, y, p, q) =>
+            combine(simplifyIf(fold(e), optimize(x), optimize(y)),
+                IfNz(fold(e), optimize(x), optimize(y)), IfNz(e, x, y),
+                ifSound(fold(e), optimize(x), optimize(y)),
+                ifCong(e, optimize(x), optimize(y), x, y, p, q)),
+        WhileNz(e, x, p) =>
+            combine(simplifyLoop(fold(e), optimize(x)), WhileNz(fold(e), optimize(x)),
+                WhileNz(e, x), loopSound(fold(e), optimize(x)), whileCong(e, optimize(x), x, p))
+    }
+}
+
+// Executable regression. The live loop decrements slot zero and counts
+// trips in slot one. Both discarded branches would diverge if executed.
+fn add(a: Nat, b: Nat) -> Nat {
+    match a { Zero => b, Succ(_, ih) => Succ(ih) }
+}
+fn minusOne(a: Nat, ignored: Nat) -> Nat {
+    match a { Zero => 0, Succ(k) => k }
+}
+fn spin -> Cmd { WhileNz(Lit(1), Nop) }
+fn body -> Cmd {
+    Seq(Set(1, Bin(add, Get(1), Lit(1))), Set(0, Bin(minusOne, Get(0), Lit(0))))
+}
+fn program -> Cmd {
+    Seq(WhileNz(Bin(minusOne, Lit(1), Lit(0)), spin),
+        Seq(Set(0, Bin(add, Lit(1), Lit(2))),
+            WhileNz(Get(0), IfNz(Bin(add, Lit(0), Lit(1)), body, spin))))
+}
+fn initial(i: Nat) -> Nat { 0 }
+fn observe(r: Result, i: Nat) -> Nat {
+    match r { Timeout => 0, Done(s) => s(i) }
+}
+theorem optimizedShape:
+    optimize(program) == Seq(Set(0, Lit(3)), WhileNz(Get(0), body)) = Refl();
+theorem exhausted: run(program, 2, initial) == Timeout = Refl();
+theorem enough: observe(run(optimize(program), 3, initial), 1) == 3 = Refl();
+theorem alwaysTimesOut(f: Nat, s: Nat -> Nat): run(spin, f, s) == Timeout {
+    match f { Zero => Refl(), Succ(_, ih) => ih }
+}
