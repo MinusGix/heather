@@ -2,6 +2,7 @@
 //! Declaration-local, monomorphic elaboration experiment.
 mod bridge;
 mod instance;
+mod levels;
 mod nominal;
 mod solve;
 use heather_k1 as k;
@@ -9,7 +10,7 @@ use heather_syntax_v2::{
     self as s, Binary, Expr as X, ExprId as Index, Item, Mode, Pattern, SymId,
 };
 use instance::Trie;
-use k1_arena::check::{Decl, IndBlock};
+use k1_arena::check::{CoIndDecl, Decl, IndBlock};
 use nominal::Family;
 use solve::{Arena, ExprId as E, Node::*};
 use std::collections::HashMap;
@@ -20,14 +21,22 @@ fn ensure(ok: bool, error: &'static str) -> Result<()> {
 }
 
 const GAS: u64 = 10_000_000;
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Checked {
     Term(Decl),
     Block(IndBlock),
+    Coind(Box<CoIndDecl>),
 }
 pub struct Module {
     db: k1_arena::Arena,
-    names: HashMap<String, (u32, Vec<Mode>)>,
+    names: HashMap<Box<str>, u32>,
+    modes: HashMap<u32, Vec<Mode>>,
+    // Higher constant Sort inputs in allocation order (level ID, value, node).
+    // Generated recursor levels may leave gaps in the kernel ID space.
+    levels: Vec<(u32, u64, usize)>,
+    journal: Vec<(u32, bridge::Entry)>,
+    committed: usize,
+    count: usize,
     families: HashMap<u32, Family>,
     instances: Trie,
 }
@@ -40,6 +49,11 @@ impl Default for Module {
         Self {
             db,
             names: HashMap::new(),
+            modes: HashMap::new(),
+            levels: vec![],
+            journal: vec![],
+            committed: 0,
+            count: 0,
             families: HashMap::new(),
             instances: Trie::default(),
         }
@@ -50,7 +64,7 @@ impl Module {
         &self.db
     }
     pub fn len(&self) -> usize {
-        self.names.len() + self.families.len()
+        self.count
     }
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
@@ -71,8 +85,23 @@ impl Module {
             },
         }
     }
-    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
+    fn register(&mut self, name: &str, id: u32, modes: Vec<Mode>) {
+        self.names.insert(name.into(), id);
+        if !modes.is_empty() {
+            self.modes.insert(id, modes);
+        }
+    }
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> Result<()> {
+        let result = self.extend_inner(ast, accept);
+        if result.is_err() && self.db.nodes().len() != self.committed {
+            self.restore();
+        }
+        result
+    }
+    fn extend_inner(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
+        self.names.reserve(ast.roots.len());
+        self.journal.reserve(ast.roots.len());
         let mut arena = Arena::default();
         let mut ctx = vec![];
         let mut memo = vec![];
@@ -81,9 +110,12 @@ impl Module {
             ctx.clear();
             memo.clear();
             let item = &ast[root].kind.item;
-            if matches!(item, Item::Inductive(..) | Item::Struct(..)) {
+            if matches!(
+                item,
+                Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
+            ) {
                 ensure(!ast[root].kind.instance, "instance block")?;
-                accept(Checked::Block(self.block(ast, item, &mut arena, &mut ctx)?));
+                accept(self.block(ast, item, &mut arena, &mut ctx)?);
                 continue;
             }
             let (h, t, b) = match item {
@@ -126,10 +158,10 @@ impl Module {
             }
             arena.finish()?;
             let ty = arena.zonk(ty)?;
-            let ty = arena.export(&mut self.db, ty, &mut memo, 0)?;
+            let ty = arena.export(self, ty, &mut memo, 0)?;
             let decl = if let Some(body) = body {
                 let body = arena.zonk(body)?;
-                let body = arena.export(&mut self.db, body, &mut memo, 0)?;
+                let body = arena.export(self, body, &mut memo, 0)?;
                 if matches!(item, Item::Fn(..)) {
                     Decl::Def(ty, body)
                 } else {
@@ -138,15 +170,22 @@ impl Module {
             } else {
                 Decl::Axiom(ty)
             };
+            let end = self.db.nodes().len() as u32;
             let id = self
                 .db
                 .add(0, decl, GAS)
                 .map_err(|_| "K1 rejected declaration")?;
-            let modes: Vec<_> = h.params.iter().map(|p| p.kind.mode).collect();
+            self.record(end, bridge::Entry::Term(decl), id + 1);
+            let modes: Vec<_> =
+                if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
+                    h.params.iter().map(|p| p.kind.mode).collect()
+                } else {
+                    vec![]
+                };
             if let Some(key) = key {
                 self.instances.insert(key, id, modes.clone())
             }
-            self.names.insert(name.to_owned(), (id, modes));
+            self.register(name, id, modes);
             accept(Checked::Term(decl));
         }
         Ok(())
@@ -163,7 +202,7 @@ struct Elab<'a, 'b> {
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl Elab<'_, '_> {
-    fn params(&mut self, ps: &[s::Node<s::Param>], d: usize) -> Result<u64> {
+    fn params(&mut self, ps: &[s::Node<s::Param>], d: usize) -> Result<u32> {
         let start = self.ctx.len();
         ensure(start + ps.len() < 64, "telescope too long")?;
         let mut level = 0;
@@ -179,11 +218,11 @@ impl Elab<'_, '_> {
                 self.locals.push(self.ctx.len())
             }
             self.ctx.push((name, a));
-            level = level.max(l);
+            level = self.a.levels.max(level, l)?;
         }
         Ok(level)
     }
-    fn ty(&mut self, i: Index, d: usize) -> Result<(E, u64)> {
+    fn ty(&mut self, i: Index, d: usize) -> Result<(E, u32)> {
         let (x, t) = self.infer(i, d + 1)?;
         let t = self.a.zonk(t)?;
         let Sort(l) = self.a.get(t) else {
@@ -204,6 +243,11 @@ impl Elab<'_, '_> {
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
             }
+            X::Corec {
+                target,
+                init,
+                fields,
+            } => return self.corec(target, *init, fields, t, d + 1),
             X::Match(x, n, None, arms) if n.is_empty() => return self.nat_case(*x, arms, t, d + 1),
             _ => (),
         }
@@ -211,12 +255,12 @@ impl Elab<'_, '_> {
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
         // here and leave endpoint reduction to the kernel.
-        let comparison = self.a.unify(u, t);
+        let comparison = self.a.constrain(u, t);
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && let Err("type mismatch") = comparison
         {
-            self.a.unify(carrier, expected)?;
+            self.a.constrain(carrier, expected)?;
         } else {
             comparison?;
         }
@@ -314,11 +358,15 @@ impl Elab<'_, '_> {
             X::Block(ss, Some(x)) => return self.local_block(ss, *x, None, d),
             X::Project(x, f) => return self.project(*x, self.ast[f.kind], d),
             X::Sort(None) => (Sort(0), Sort(1)),
+            X::Sort(Some(i)) => {
+                let l = self.level(*i, d)?;
+                (Sort(l), Sort(self.a.levels.add(l, 1)?))
+            }
             X::Nat(n) => (Lit(self.ast[*n].parse().map_err(|_| "bad natural")?), Nat),
             X::Binary(Binary::Arrow, a, b) => {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
-                (Pi(a, self.a.shift(b, 1)?), Sort(l.max(r)))
+                (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
             X::Binary(Binary::Eq, a, b) => {
                 let (a, t) = self.infer(*a, d)?;
@@ -377,7 +425,7 @@ impl Elab<'_, '_> {
                     self.a.shift(a, i as u32 + 1)?,
                     &[][..],
                 )
-            } else if let Some((id, modes)) = self.module.names.get(name) {
+            } else if let Some(id) = self.module.names.get(name) {
                 let ty = self
                     .module
                     .db
@@ -385,8 +433,8 @@ impl Elab<'_, '_> {
                     .map_err(|_| "invalid global")?;
                 (
                     self.a.put(Global(*id))?,
-                    self.a.import(&self.module.db, ty, 0)?,
-                    modes.as_slice(),
+                    self.a.import(self.module, ty, 0)?,
+                    self.module.modes.get(id).map_or(&[][..], Vec::as_slice),
                 )
             } else {
                 let (x, t) = match (name, args) {
@@ -423,7 +471,8 @@ impl Elab<'_, '_> {
                         }
                         self.locals.retain(|&i| i < n);
                         self.ctx.truncate(n);
-                        return Ok((t, self.a.put(Sort(l.max(r)))?));
+                        let level = self.a.levels.max(l, r)?;
+                        return Ok((t, self.a.put(Sort(level))?));
                     }
                     _ => return Err("unknown primitive or wrong arity"),
                 };

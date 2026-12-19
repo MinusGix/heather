@@ -17,7 +17,7 @@ pub(super) enum Node {
     Global(u32),
     Rec(u32),
     Meta(MetaId),
-    Sort(u64),
+    Sort(u32),
     Nat,
     Zero,
     Lit(u64),
@@ -30,9 +30,34 @@ pub(super) enum Node {
     Elim(ExprId, ExprId, ExprId, ExprId),
 }
 
+impl Node {
+    fn children(self) -> impl Iterator<Item = ExprId> {
+        let (xs, n) = match self {
+            Succ(x) => ([x; 4], 1),
+            Pi(x, y) | Lam(x, y) | App(x, y) | Refl(x, y) => ([x, y, y, y], 2),
+            Id(x, y, z) => ([x, y, z, z], 3),
+            Elim(x, y, z, w) => ([x, y, z, w], 4),
+            Var(_) | Global(_) | Rec(_) | Meta(_) | Sort(_) | Nat | Zero | Lit(_) => {
+                ([ExprId(0); 4], 0)
+            }
+        };
+        xs.into_iter().take(n)
+    }
+}
 struct Slot {
     ty: ExprId,
     solution: Option<ExprId>,
+    watch: Option<usize>,
+}
+struct Equation {
+    lhs: ExprId,
+    rhs: ExprId,
+    active: bool,
+}
+struct Watch {
+    meta: MetaId,
+    equation: usize,
+    previous: Option<usize>,
 }
 #[derive(Default)]
 pub(super) struct Arena {
@@ -40,16 +65,42 @@ pub(super) struct Arena {
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
+    stack: Vec<ExprId>,
     fuel: usize,
+    pub levels: super::levels::Levels,
+    waiting: Vec<Equation>,
+    watches: Vec<Watch>,
+    retired: Vec<usize>,
 }
 
-pub(super) struct Mark(usize, usize, usize);
+pub(super) struct Mark(
+    usize,
+    usize,
+    usize,
+    super::levels::Mark,
+    (usize, usize, usize),
+);
 
 impl Arena {
     pub fn mark(&self) -> Mark {
-        Mark(self.nodes.len(), self.slots.len(), self.trail.len())
+        Mark(
+            self.nodes.len(),
+            self.slots.len(),
+            self.trail.len(),
+            self.levels.mark(),
+            (self.waiting.len(), self.watches.len(), self.retired.len()),
+        )
     }
-    pub fn rollback(&mut self, Mark(n, s, t): Mark) {
+    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting): Mark) {
+        self.levels.rollback(levels);
+        let (eq, edges, done) = waiting;
+        for i in self.retired.drain(done..) {
+            self.waiting[i].active = true
+        }
+        for edge in self.watches.drain(edges..).rev() {
+            self.slots[edge.meta.0 as usize].watch = edge.previous;
+        }
+        self.waiting.truncate(eq);
         for id in self.trail.drain(t..).rev() {
             self.slots[id.0 as usize].solution = None;
         }
@@ -58,13 +109,19 @@ impl Arena {
         self.normal.clear();
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
+        self.levels.reset();
         self.fuel = 1_000_000;
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
     }
     pub fn finish(&self) -> Result<()> {
+        self.levels.finish()?;
+        ensure(
+            self.waiting.len() == self.retired.len(),
+            "blocked conversion",
+        )?;
         ensure(self.slots.len() == self.trail.len(), "unsolved implicit")
     }
     pub fn get(&self, x: ExprId) -> Node {
@@ -95,7 +152,11 @@ impl Arena {
             ty = self.put(Pi(a, ty))?;
         }
         let m = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
-        self.slots.push(Slot { ty, solution: None });
+        self.slots.push(Slot {
+            ty,
+            solution: None,
+            watch: None,
+        });
         let mut x = self.put(Meta(m))?;
         for i in (0..ctx.len()).rev() {
             let v = self.put(Var(i as u32))?;
@@ -123,15 +184,11 @@ impl Arena {
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
-                Op::Invert(_, xs) => Var(cut
+                Op::Invert(xs) => Var(cut
                     + xs.iter()
                         .position(|&j| j == i - cut)
                         .ok_or("scope escape")? as u32),
                 Op::Zonk => Var(i),
-            },
-            Meta(m) => match op {
-                Op::Invert(id, _) if id == m => return Err("occurs check"),
-                _ => Meta(m),
             },
             Pi(a, b) => Pi(go(a, cut)?, go(b, cut + 1)?),
             Lam(a, b) => Lam(go(a, cut)?, go(b, cut + 1)?),
@@ -155,8 +212,13 @@ impl Arena {
     }
     // Follow both kinds of function edge on one explicit stack. Cache a
     // bare solution before consuming any of its caller's arguments.
-    fn spine(&mut self, mut x: ExprId, d: usize) -> Result<ExprId> {
-        let mut stack = vec![];
+    fn spine(&mut self, x: ExprId, d: usize) -> Result<ExprId> {
+        let start = self.stack.len();
+        let result = self.reduce_spine(x, d, start);
+        self.stack.truncate(start);
+        result
+    }
+    fn reduce_spine(&mut self, mut x: ExprId, d: usize, start: usize) -> Result<ExprId> {
         let mut y = loop {
             self.tick(d)?;
             if let Some(Some(y)) = self.normal.get(x.index()) {
@@ -170,11 +232,12 @@ impl Arena {
                 },
                 _ => break self.walk(x, 0, d, Op::Zonk)?,
             };
-            stack.push(x);
+            self.stack.push(x);
             x = next;
         };
         self.remember(x, y);
-        while let Some(id) = stack.pop() {
+        while self.stack.len() > start {
+            let id = self.stack.pop().unwrap();
             if let App(f, arg) = self.get(id) {
                 let a = self.walk(arg, 0, d + 1, Op::Zonk)?;
                 y = if let Lam(_, body) = self.get(y)
@@ -202,6 +265,9 @@ impl Arena {
         self.walk(x, 0, 0, Op::Sub(a))
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
+        if self.trail.is_empty() {
+            return Ok(x);
+        }
         self.walk(x, 0, 0, Op::Zonk)
     }
 
@@ -230,33 +296,153 @@ impl Arena {
             domains.push(a);
             ty = b;
         }
-        let mut body = self.walk(rhs, 0, 0, Op::Invert(m, &vars))?;
+        let mut body = self.walk(rhs, 0, 0, Op::Invert(&vars))?;
         for a in domains.into_iter().rev() {
             body = self.put(Lam(a, body))?;
         }
+        // Both the RHS and Pi domains were zonked before abstraction.
+        // Check the actual candidate, including every new binder annotation.
+        self.occurs(m, body)?;
         self.slots[m.0 as usize].solution = Some(body);
         self.trail.push(m);
         self.normal.clear();
         Ok(true)
     }
+    fn occurs(&mut self, m: MetaId, x: ExprId) -> Result<()> {
+        if matches!(
+            self.get(x),
+            Nat | Sort(_) | Var(_) | Global(_) | Lit(_) | Zero
+        ) {
+            return Ok(());
+        }
+        let mut todo = vec![x];
+        while let Some(e) = todo.pop() {
+            self.tick(0)?;
+            if let Meta(id) = self.get(e) {
+                ensure(id != m, "occurs check")?;
+                todo.extend(self.slots[id.0 as usize].solution);
+            } else {
+                todo.extend(self.get(e).children());
+            }
+        }
+        Ok(())
+    }
+    fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+        let mut todo = vec![(a, b)];
+        while let Some((x, y)) = todo.pop() {
+            self.tick(0)?;
+            let (x, y) = (self.get(x), self.get(y));
+            if x == y {
+                continue;
+            }
+            if std::mem::discriminant(&x) != std::mem::discriminant(&y)
+                || x.children().next().is_none()
+            {
+                return Ok(false);
+            }
+            todo.extend(x.children().zip(y.children()));
+        }
+        Ok(true)
+    }
+    fn flex(&self, mut e: ExprId) -> Option<MetaId> {
+        while let App(f, _) = self.get(e) {
+            e = f
+        }
+        if let Meta(m) = self.get(e) {
+            Some(m)
+        } else {
+            None
+        }
+    }
+    pub fn constrain(&mut self, a: ExprId, b: ExprId) -> Result<()> {
+        self.attempt(a, b, true)
+    }
     pub fn unify(&mut self, a: ExprId, b: ExprId) -> Result<()> {
+        self.attempt(a, b, false)
+    }
+    fn attempt(&mut self, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
+        if self.get(a) == self.get(b) {
+            return Ok(());
+        }
         let mark = self.mark();
-        let result = self.compare(a, b, 0);
+        let result = self.compare(a, b, 0, defer).and_then(|_| {
+            // The assignment trail doubles as a FIFO wake queue. Retiring
+            // before retry prevents duplicate delivery through other edges.
+            let mut cursor = mark.2;
+            while cursor < self.trail.len() && self.waiting.len() != self.retired.len() {
+                let mut edge = self.slots[self.trail[cursor].0 as usize].watch;
+                cursor += 1;
+                while let Some(i) = edge {
+                    self.tick(0)?;
+                    edge = self.watches[i].previous;
+                    let j = self.watches[i].equation;
+                    let eq = &mut self.waiting[j];
+                    if eq.active {
+                        eq.active = false;
+                        self.retired.push(j);
+                        let (a, b) = (eq.lhs, eq.rhs);
+                        self.compare(a, b, 0, true)?;
+                    }
+                }
+            }
+            Ok(())
+        });
         if result.is_err() {
             self.rollback(mark)
         }
         result
     }
-    fn compare(&mut self, a: ExprId, b: ExprId, d: usize) -> Result<()> {
+    fn compare(&mut self, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
         self.tick(d)?;
         let a = self.zonk(a)?;
         let b = self.zonk(b)?;
         let pair = (self.get(a), self.get(b));
-        if pair.0 == pair.1 || self.assign(a, b)? || self.assign(b, a)? {
+        if pair.0 == pair.1 {
             return Ok(());
         }
-        let mut eq = |x, y| self.compare(x, y, d + 1);
+        let left = self.flex(a);
+        let right = self.flex(b);
+        if left.is_some() && left == right && self.same(a, b)? {
+            return Ok(());
+        }
+        if (left.is_some() && self.assign(a, b)?) || (right.is_some() && self.assign(b, a)?) {
+            return Ok(());
+        }
+        if left.or(right).is_some() {
+            ensure(defer, "non-pattern")?;
+            let equation = self.waiting.len();
+            self.waiting.push(Equation {
+                lhs: a,
+                rhs: b,
+                active: true,
+            });
+            // An argument can become a pattern variable before the head
+            // itself is assigned, so watch the whole zonked equation.
+            let mut todo = vec![a, b];
+            while let Some(x) = todo.pop() {
+                self.tick(0)?;
+                if let Meta(meta) = self.get(x) {
+                    let previous = self.slots[meta.0 as usize]
+                        .watch
+                        .replace(self.watches.len());
+                    self.watches.push(Watch {
+                        meta,
+                        equation,
+                        previous,
+                    });
+                } else {
+                    todo.extend(self.get(x).children())
+                }
+            }
+            return Ok(());
+        }
+        let mut eq = |x, y| self.compare(x, y, d + 1, defer);
         match pair {
+            (Sort(l), Sort(r)) => self.levels.unify(l, r),
+            (Succ(x), Lit(i)) | (Lit(i), Succ(x)) if i > 0 => {
+                let y = self.put(Lit(i - 1))?;
+                self.compare(x, y, d + 1, defer)
+            }
             (Pi(a, b), Pi(x, y))
             | (Lam(a, b), Lam(x, y))
             | (App(a, b), App(x, y))
@@ -280,13 +466,80 @@ impl Arena {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
-    Invert(MetaId, &'a [u32]),
+    Invert(&'a [u32]),
     Zonk,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn occurs_in_abstracted_domain_rolls_back() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let sort = a.put(Sort(0))?;
+        let nat = a.put(Nat)?;
+        let zero = a.put(Zero)?;
+        let ty = a.fresh(&[], sort)?;
+        let arrow = a.put(Pi(ty, nat))?;
+        let f = a.fresh(&[], arrow)?;
+        let g = a.fresh(&[], ty)?;
+        let fg = a.put(App(f, g))?;
+        let domain = a.put(Id(nat, fg, zero))?;
+        a.unify(ty, domain)?;
+        let x = a.put(Var(0))?;
+        let fx = a.put(App(f, x))?;
+        let before = a.nodes.len();
+        assert_eq!(a.unify(fx, zero), Err("occurs check"));
+        assert_eq!(before, a.nodes.len());
+        assert_eq!(a.zonk(f)?, f);
+        assert_eq!(a.zonk(ty)?, domain);
+        assert_eq!(a.zonk(fx)?, fx);
+        Ok(())
+    }
+
+    #[test]
+    fn reflexive_flex_spines_with_distinct_ids() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let nat = a.put(Nat)?;
+        let ty = a.put(Pi(nat, nat))?;
+        let f = a.fresh(&[], ty)?;
+        let x = a.put(Var(0))?;
+        let y = a.put(Var(0))?;
+        let lhs = a.put(App(f, x))?;
+        let rhs = a.put(App(f, y))?;
+        assert_ne!(x, y);
+        assert_ne!(lhs, rhs);
+        a.unify(lhs, rhs)?;
+        assert_eq!(a.zonk(f)?, f);
+        Ok(())
+    }
+
+    #[test]
+    fn wake_failure_and_backtracking_restore_watches() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let n = a.put(Nat)?;
+        let ty = a.put(Pi(n, n))?;
+        let f = a.fresh(&[], ty)?;
+        let z = a.put(Zero)?;
+        let one = a.put(Lit(1))?;
+        let fz = a.put(App(f, z))?;
+        let wrong = a.put(Lam(n, one))?;
+        let right = a.put(Lam(n, z))?;
+        a.constrain(fz, z)?;
+        assert_eq!(a.finish(), Err("blocked conversion"));
+        let mark = a.mark();
+        a.unify(f, right)?;
+        a.finish()?;
+        a.rollback(mark);
+        assert_eq!(a.unify(f, wrong), Err("type mismatch"));
+        assert_eq!(a.zonk(f)?, f);
+        a.unify(f, right)?;
+        a.finish()
+    }
 
     #[test]
     fn permutation_alias_and_saturation() -> Result<()> {

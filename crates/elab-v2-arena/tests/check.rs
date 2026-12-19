@@ -204,3 +204,109 @@ fn diamond_with_shared_leaf() {
          fn query -> Nat { read(1) }")
     .unwrap();
 }
+
+#[test]
+fn indexed_vector() {
+    run("inductive Vec(A: Sort): Nat -> Sort {
+            VNil: Vec(A, 0),
+            VCons(n: Nat, x: A, tail: Vec(A, n)): Vec(A, Succ(n))
+        }
+        fn size(n: Nat, v: Vec(Nat,n)) -> Nat {
+            match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
+        }
+        theorem index(): size(1,VCons(0,2,VNil)) == 1 = Refl();")
+    .unwrap();
+    for bad in [
+        "inductive V: Nat -> Sort { Nil: V(Nat) }",
+        "inductive V: Nat -> Sort { Nil: V(0) } fn bad -> V(1) { Nil }",
+        "inductive V(A: Sort): Nat -> Sort { Nil: V(Nat,0) }",
+    ] {
+        assert!(run(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn observations() {
+    run("coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+        fn from(n: Nat) -> Stream(Nat) {
+            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+        }
+        fn observe(n: Nat) -> Nat { from(n).tail.tail.head }
+        theorem open(n: Nat): observe(n) == Succ(Succ(n)) = Refl();
+        coinductive Tick(A: Sort): Nat -> Sort { value: A, next: Tick(A, 1) }
+        fn ticks(A: Sort, x: A) -> Tick(A, 0) {
+            corec Tick x { value => |i: Nat, s: A| s, next => |i: Nat, s: A| s }
+        }
+        fn later -> Tick(Nat, 1) { ticks(Nat, 7).next }
+        theorem observeTick: later.value == 7 = Refl();")
+    .unwrap();
+    assert!(
+        run("coinductive T: Nat -> Sort { x: Nat } fn f -> T(0) { corec T 0 { x => |s: Nat| s } }")
+            .is_err()
+    );
+}
+
+#[test]
+fn level_inference() {
+    run("fn small -> Sort(_) { Nat }
+         fn large -> Sort(?u + 1) { Sort(2) }
+         fn again -> Sort(3) { large }
+         fn shared(A: Sort(?u)) -> Sort(1) { A }")
+    .unwrap();
+    assert_eq!(run("axiom missing: Sort(_);"), Err("unsolved universe"));
+    assert_eq!(
+        run("fn cycle(A: Sort(?u)) -> Sort(?u + 1) { A }"),
+        Err("universe cycle")
+    );
+}
+
+#[test]
+fn kernel_input_rollback_keeps_ids() {
+    let mut m = Module::default();
+    let mut prefix = vec![];
+    m.extend_with(
+        &parse_file(
+            "axiom high: Sort(7); struct P { x: Nat }
+        coinductive T { head: Nat, tail: T }
+        fn ticks -> T { corec T 0 { head => |k: Nat| k, tail => |k: Nat| Succ(k) } }
+        theorem ok: ticks.tail.head == 1 = Refl();",
+        ),
+        |d| prefix.push(d),
+    )
+    .unwrap();
+    let before = m.arena().nodes().to_vec();
+    for bad in [
+        "theorem bad: 123 == 456 = Refl();",
+        "inductive Bad { Mk(x: Sort(5)) }",
+        "coinductive Bad { x: Sort(4) }",
+    ] {
+        assert!(m.extend_with(&parse_file(bad), |_| panic!()).is_err());
+        assert_eq!(before, m.arena().nodes());
+    }
+    for checked in prefix {
+        if let heather_elab_v2_arena::Checked::Term(t) = checked {
+            m.reference(t);
+        }
+    }
+    m.extend_with(
+        &parse_file("fn reuse -> Sort(7) { high } theorem good: MkP(8).x == 8 = Refl();"),
+        drop,
+    )
+    .unwrap();
+}
+
+#[test]
+fn later_argument_wakes_nonpattern() {
+    run(
+        "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(|n: Nat| F(n))): Nat;
+         fn ok -> Nat { choose(0, |n: Nat| n) }",
+    )
+    .unwrap();
+    assert!(
+        run(
+            "axiom choose(implicit F: Nat -> Sort, x: F(0), g: Pi(|n: Nat| F(n))): Nat;
+         fn bad -> Nat { choose(Nat, |n: Nat| n) }"
+        )
+        .is_err()
+    );
+}
