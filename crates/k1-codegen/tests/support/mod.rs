@@ -77,7 +77,7 @@ static void show(Value x) {
     } else printf("unexpected");
 }
 int main(void) {
-    static Slot slots[8192];
+    static Slot slots[CAPACITY ? CAPACITY : 1];
     Arena arena = {slots, CAPACITY, OK};
     Value result = k1_run(&arena);
     if (arena.fault) printf("fault %d", arena.fault);
@@ -155,7 +155,7 @@ pub fn check_c(cc: &str, src: String, capacity: usize, expected: Option<&str>) {
         target_pointer_width = "64"
     ))]
     if let Some(n) = expected.and_then(|s| s.parse::<u64>().ok()) {
-        standalone(cc, &dir, n);
+        standalone(cc, &dir, n, capacity);
     }
     let mut hosted = Command::new(cc);
     hosted
@@ -218,15 +218,15 @@ pub fn oracle(env: &Env, e: Expr, expected: &str) {
     target_arch = "x86_64",
     target_pointer_width = "64"
 ))]
-fn standalone(cc: &str, dir: &std::path::Path, expected: u64) {
+fn standalone(cc: &str, dir: &std::path::Path, expected: u64, capacity: usize) {
     fs::write(
         dir.join("start.c"),
         r#"
 #include "runtime.h"
 Value k1_run(Arena *);
 int check(void) {
-    static Slot slots[8192];
-    Arena arena = {slots, 8192, OK};
+    static Slot slots[CAPACITY ? CAPACITY : 1];
+    Arena arena = {slots, CAPACITY, OK};
     Value result = k1_run(&arena);
     return arena.fault || result.kind != NAT || result.number != EXPECTED;
 }
@@ -252,6 +252,7 @@ __asm__(".text\n.globl _start\n_start:\n"
             "-o",
             "standalone",
         ])
+        .arg(format!("-DCAPACITY={capacity}"))
         .arg(format!("-DEXPECTED=UINT64_C({expected})"))
         .output()
         .unwrap();

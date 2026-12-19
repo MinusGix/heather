@@ -9,7 +9,7 @@ impl Program {
             out: include_str!("runtime.h").into(),
             next: 0,
         };
-        gen_c.function("Value k1_run(Arena *a)", self.ir(), true);
+        gen_c.function(None, self.ir(), false);
         gen_c.out
     }
 }
@@ -20,16 +20,36 @@ struct Emitter {
 }
 
 impl Emitter {
-    fn function(&mut self, sig: &str, e: &Ir, root: bool) {
+    fn function(&mut self, name: Option<&str>, e: &Ir, closure: bool) {
         let mut body = String::new();
-        if root {
+        let sig = if let Some(name) = name {
+            format!("static Value {name}(Arena *a, Slot *env, unsigned depth)")
+        } else {
             body.push_str("    Slot *env = NULL;\n");
             writeln!(body, "    unsigned depth = {};", super::FRAME_LIMIT).unwrap();
-        }
+            "Value k1_run(Arena *a)".into()
+        };
         body.push_str("    if (!enter(a, &depth)) return (Value){0};\n");
         body.push_str("    (void)env;\n");
-        let result = self.expr(e, &mut body);
-        writeln!(self.out, "\n{sig} {{\n{body}    return {result};\n}}").unwrap();
+        if let (true, Some(name), Ir::Call(f, x)) = (closure, name, e) {
+            // Iter and Fold can build chains of closures with the same
+            // code but different captures. Evaluate both operands against
+            // the old env. Never overwrite a slot an escaping closure owns.
+            body.push_str("    for (;;) {\n");
+            let f = self.expr(f, &mut body);
+            let x = self.expr(x, &mut body);
+            writeln!(body, "    if ({f}.kind != CLOSURE || {f}.code != {name})
+        return apply(a, {f}, {x}, depth);
+    env = reserve(a, 1);
+    if (!env) return (Value){{0}};
+    *env = (Slot){{{x}, {f}.items, 0}};
+    continue;
+    }}").unwrap();
+        } else {
+            let result = self.expr(e, &mut body);
+            writeln!(body, "    return {result};").unwrap();
+        }
+        writeln!(self.out, "\n{sig} {{\n{body}}}").unwrap();
     }
 
     // Sequence every effect in its own statement: C argument order is unspecified.
@@ -49,11 +69,7 @@ impl Emitter {
             }
             Lam(body) | Let(_, body) => {
                 let name = format!("fn_{v}");
-                self.function(
-                    &format!("static Value {name}(Arena *a, Slot *env, unsigned depth)"),
-                    body,
-                    false,
-                );
+                self.function(Some(&name), body, matches!(e, Lam(_)));
                 if let Let(x, _) = e {
                     let x = self.expr(x, b);
                     // A returned closure may retain this binding past the call.
@@ -109,11 +125,7 @@ impl Emitter {
                 let mut names = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
                     let name = format!("arm_{v}_{i}");
-                    self.function(
-                        &format!("static Value {name}(Arena *a, Slot *env, unsigned depth)"),
-                        arm,
-                        false,
-                    );
+                    self.function(Some(&name), arm, false);
                     names.push(name);
                 }
                 let t = self.expr(target, b);

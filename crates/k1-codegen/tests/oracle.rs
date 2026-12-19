@@ -166,6 +166,28 @@ fn depth_fault(env: &Env, e: Expr) {
 }
 
 #[test]
+fn self_tail_call() {
+    // Same closure code at every step, but the next IH lives in its
+    // captures. The final identity closure is a different code pointer.
+    let env = Env::default();
+    let run = |count| {
+        chain(
+            Pi(Nat.expr(), Nat.expr()).expr(),
+            fun(v(0)),
+            fun(v(1).app(succ(v(0)))),
+            count,
+        )
+        .app(n(0))
+    };
+    oracle(&env, run(32), "32");
+    let p = erase(&env, &run(100_000)).unwrap();
+    assert!(matches!(p.run(FUEL), Err(Error::DepthLimit)));
+    // Two slots per iteration, one per accumulator call, one for identity.
+    support::compiled_with("gcc", p.c99(), 300_001, "100000");
+    support::compiled_with("gcc", p.c99(), 300_000, "fault 1");
+}
+
+#[test]
 fn closure_depth() {
     let env = Env::default();
     let run = |count| {

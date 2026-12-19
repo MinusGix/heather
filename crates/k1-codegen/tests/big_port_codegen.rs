@@ -16,15 +16,33 @@ macro_rules! corpus {
     };
 }
 
-const CASES: &[(&str, &str, &str, u64)] = &[
-    ("control", corpus!(control), "observe(run(optimize(program), 3, initial), 1)", 3),
-    ("binary", corpus!(binary), "value(encode(13))", 13),
-    ("rose", corpus!(rose), "fold(Nat, Nat, |n, a: Nat| Succ(a), 0, |a, b: Nat| match a { Zero => b, Succ(_, ih) => Succ(ih) }).0(fast(plug(middle, leaf(9))))", 6),
-    ("deque", corpus!(deque), "match model(run(edits, empty(Nat))) { Nil => 0, Cons(x, _) => x }", 3),
-    ("tail", "fn go(n: Nat) -> Nat -> Nat {
+type Case = (&'static str, &'static str, &'static str, u64);
+
+macro_rules! cases {
+    ($(($name:ident, $src:expr, $call:expr, $expected:literal)),* $(,)?) => {
+        const CASES: &[Case] = &[$((stringify!($name), $src, $call, $expected)),*];
+
+        $(
+            #[test]
+            fn $name() {
+                check((stringify!($name), $src, $call, $expected), false);
+            }
+        )*
+    };
+}
+
+cases! {
+    (control, corpus!(control), "observe(run(optimize(program), 3, initial), 1)", 3),
+    (binary, corpus!(binary), "value(encode(13))", 13),
+    (rose, corpus!(rose),
+        "fold(Nat, Nat, |n, a: Nat| Succ(a), 0,
+              |a, b: Nat| match a { Zero => b, Succ(_, ih) => Succ(ih) })
+            .0(fast(plug(middle, leaf(9))))", 6),
+    (deque, corpus!(deque), "match model(run(edits, empty(Nat))) { Nil => 0, Cons(x, _) => x }", 3),
+    (tail, "fn go(n: Nat) -> Nat -> Nat {
         match n { Zero => |x: Nat| x, Succ(_, ih) => |x: Nat| ih(Succ(x)) }
     }", "go(96, 0)", 96),
-    ("list", concat!(corpus!(deque), "
+    (list, concat!(corpus!(deque), "
         fn build(n: Nat) -> List(Nat) {
             match n { Zero => Nil, Succ(k, ih) => Cons(k, ih) }
         }
@@ -34,10 +52,29 @@ const CASES: &[(&str, &str, &str, u64)] = &[
                 Cons(_, _) with (ih) => |x: Nat| ih(Succ(x))
             }
         }"), "length(build(80), 0)", 80),
-];
+}
 
-fn check(i: usize, bench: bool) {
-    let (name, src, call, expected) = CASES[i];
+#[test]
+fn deque_long_script() {
+    check((
+        "deque_long_script",
+        concat!(corpus!(deque), "
+            fn script(n: Nat) -> List(Edit(Nat)) {
+                match n { Zero => Nil, Succ(k, ih) => Cons(Prepend(k), ih) }
+            }"),
+        "match model(run(script(48), empty(Nat))) {
+            Nil => 0, Cons(_, _) with (ih) => Succ(ih)
+        }",
+        48,
+    ), false);
+}
+
+#[test]
+fn binary_five_digits() {
+    check(("binary_five_digits", corpus!(binary), "value(encode(31))", 31), false);
+}
+
+fn check((name, src, call, expected): Case, bench: bool) {
     let mut m = Module::default();
     let mut decls = vec![];
     let source = format!("{src}\nfn answer -> Nat {{ {call} }}");
@@ -51,30 +88,23 @@ fn check(i: usize, bench: bool) {
     if bench {
         let dir = std::env::temp_dir().join(format!("k1-big-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
-        let stats = timing::runtime(&dir, m.env(), &e, &p, &p.c99(), expected);
-        eprintln!("{name} {stats:?}");
+        let (text, object, k, ir, c) = timing::runtime(&dir, m.env(), &e, &p, &p.c99(), expected);
+        println!("{name} {object} {text} {k:.6} {ir:.6} {c:.6}");
         std::fs::remove_dir_all(dir).unwrap();
     } else {
         support::compiled_with("gcc", p.c99(), 8192, &expected.to_string());
     }
 }
 
-#[test]
-fn control() { check(0, false); }
-#[test]
-fn binary() { check(1, false); }
-#[test]
-fn rose() { check(2, false); }
-#[test]
-fn deque() { check(3, false); }
-#[test]
-fn tail() { check(4, false); }
-
-#[test]
-fn list() { check(5, false); }
-
+// cargo test --release -p heather-k1-codegen --test big_port_codegen -- --ignored --nocapture
 #[test]
 #[ignore = "release benchmark"]
 fn benchmark() {
-    for i in 0..CASES.len() { check(i, true); }
+    if cfg!(debug_assertions) {
+        panic!("use --release");
+    }
+    println!("case object_bytes text_bytes k1_us IR_us C_us");
+    for &case in CASES {
+        check(case, true);
+    }
 }
