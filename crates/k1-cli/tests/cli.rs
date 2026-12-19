@@ -167,3 +167,101 @@ fn replay_nominal_and_axiom_counts() {
     assert_eq!(reference.split(" (").next(), arena.split(" (").next());
     assert!(arena.contains("axioms: 1"));
 }
+
+struct Project(std::path::PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("k1-cli-{}-{name}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn put(&self, name: &str, source: &str) -> String {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, source).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn diamond_with_namespaces_and_relative_aliases() {
+    let p = Project::new("diamond");
+    let base = p.put("lib/base.hthr", "namespace Shared {
+        inductive Boxed { Wrap(n: Nat) }
+        fn make(n: Nat) -> Boxed { Wrap(n) }
+    }");
+    p.put("lib/left.hthr", "import self::base;
+        namespace Left { fn value -> Shared::Boxed { Shared::make(1) } }");
+    p.put("lib/sub/right.hthr", "import super::base;
+        namespace Right { fn pass(x: Shared::Boxed) -> Shared::Boxed { x } }");
+    let entry = p.put("bin/app.hthr", "import lib::left; import lib::sub::right; import lib::base;
+        fn result -> Shared::Boxed { Right::pass(Left::value) }");
+    let root = p.0.to_str().unwrap();
+    let wire = p.0.join("project.k1");
+    let out = wire.to_str().unwrap();
+    let summary = run(&["check", "--root", root, &entry, "--wire-out", out], true);
+    assert!(summary.contains("in 4 files"), "{summary}");
+    assert_eq!(wire::decode(&fs::read(out).unwrap()).unwrap().len(), 5);
+    run(&["replay", out], true);
+    assert!(run(&["check", "--root", root, &entry, "--wire-out", &base], false)
+        .contains("overwrite"));
+}
+
+#[test]
+fn import_errors_point_to_the_responsible_edge() {
+    let p = Project::new("errors");
+    let entry = p.put("app.hthr", "import a;");
+    p.put("a.hthr", "import b;");
+    p.put("b.hthr", "\n  import no::such;");
+    let missing = run(&["check", &entry], false);
+    assert!(missing.contains("b.hthr:2:3") && missing.contains("no::such")
+        && missing.contains("no/such.hthr") && missing.contains("^^"), "{missing}");
+    p.put("b.hthr", "import a;");
+    let cycle = run(&["check", &entry], false);
+    assert!(cycle.contains("b.hthr:1:1") && cycle.contains("cycle: a -> b -> a"), "{cycle}");
+    p.put("b.hthr", "import super::outside;");
+    assert!(run(&["check", &entry], false).contains("escapes root"));
+    p.put("b.hthr", "fn broken -> Nat { unknown }");
+    assert!(run(&["check", &entry], false).contains("b.hthr:1:"));
+}
+
+#[test]
+fn wave_two_project() {
+    let p = Project::new("wave2");
+    let mut entry = String::new();
+    for (name, imports) in [
+        ("bool", ""),
+        ("nat", "import bool;"),
+        ("option", "import bool;"),
+        ("list", "import nat; import option;"),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../k1-corpus/wave2").join(format!("{name}.hthr"));
+        let body = fs::read_to_string(path).unwrap();
+        entry = p.put(&format!("{name}.hthr"), &format!("{imports}\n{body}"));
+    }
+    assert!(run(&["check", &entry], true).contains("in 4 files"));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_aliases_share_a_module_and_cannot_escape_root() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new("aliases");
+    let entry = p.put("src/app.hthr", "import base; import alias;");
+    let base = p.put("src/base.hthr", "fn one -> Nat { 1 }");
+    symlink(base, p.0.join("src/alias.hthr")).unwrap();
+    assert!(run(&["check", &entry], true).contains("checked 1 declarations in 2 files"));
+    let outside = p.put("outside.hthr", "fn outside -> Nat { 2 }");
+    symlink(outside, p.0.join("src/link.hthr")).unwrap();
+    p.put("src/app.hthr", "import link;");
+    assert!(run(&["check", &entry], false).contains("escapes root"));
+}

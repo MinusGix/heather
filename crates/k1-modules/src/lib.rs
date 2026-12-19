@@ -5,6 +5,7 @@ use heather_elab_v2::Module;
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
+pub mod files;
 mod sha;
 mod storage;
 use sha::{Sha256, digest};
@@ -211,10 +212,30 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
         let unit = Unit::parse(src).map_err(|e| invalid((name, e)))?;
         if project.insert(name.into(), unit).is_some() { return Err(invalid(("duplicate", name))) }
     }
+    build_project(cache, &project)
+}
+
+/// Build the reachable fn/theorem/axiom subset with persistent K1DB segments.
+/// Keep the number of import roots intact even when aliases coalesce.
+pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Build> {
+    let files = files::discover(entry, root, fs::read_to_string(entry)?)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut project = Project::new();
+    for file in &files {
+        let mut unit = Unit::parse(&file.text).map_err(|e| invalid((&file.path, e)))?;
+        unit.imports.clone_from(&file.imports);
+        if project.insert(file.name.clone(), unit).is_some() {
+            return Err(invalid(("duplicate module", &file.path)))
+        }
+    }
+    build_project(cache, &project)
+}
+
+fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
-    for (name, unit) in &project {
+    for (name, unit) in project {
         if unit.imports.is_empty() { ready.push(name.clone()) }
         pending.insert(name.as_str(), unit.imports.len());
         for dep in &unit.imports {
@@ -243,7 +264,7 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
         for chunk in batch.chunks(width) {
             let jobs = thread::scope(|scope| {
                 let handles: Vec<_> = chunk.iter().map(|name| scope.spawn(|| {
-                    build_one(name, &project, &result.modules, &dir)
+                    build_one(name, project, &result.modules, &dir)
                 })).collect();
                 handles.into_iter().map(|h| h.join()).collect::<Vec<_>>()
             });

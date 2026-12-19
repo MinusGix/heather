@@ -1,18 +1,24 @@
+// Share discovery without changing the workspace dependency graph.
+#[path = "../../k1-modules/src/files.rs"]
+mod files;
+use files::diagnostic;
 use heather_k1::{Env, Error, Kind, wire};
-use heather_syntax_v2::{self as syntax, Ast, Item, Span};
+use heather_syntax_v2::{self as syntax, Ast, Item};
 use std::{env, fs, process::ExitCode, time::Instant};
 
 const HELP: &str = "Usage:
-  heather-k1 check <file.hthr> [--wire-out <out.k1>]
+  heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
   heather-k1 wire <file.hthr> -o <out.k1>
   heather-k1 replay <file.k1w> [--arena] [--fuel <N>]
   heather-k1 parse <file.hthr>
 
+Imports resolve from --root (default: the entry directory). Use self:: or
+super:: for relative paths. Namespaces are explicit in the source.
 Formatting discards comments. Replay fuel defaults to 100000000.";
 
 enum Command<'a> {
-    Check(Option<&'a str>),
+    Check(Option<&'a str>, Option<&'a str>),
     Format(FormatMode),
     Replay(wire::Limits, bool),
     Parse,
@@ -51,8 +57,11 @@ fn run(args: &[&str]) -> Result<(), String> {
             return Ok(());
         }
         ["parse", file] => (file, Parse),
-        ["check", file] => (file, Check(None)),
-        ["check", file, "--wire-out", out] | ["wire", file, "-o", out] => (file, Check(Some(out))),
+        ["check", "--root", root, file] => (file, Check(Some(root), None)),
+        ["check", "--root", root, file, "--wire-out", out] => (file, Check(Some(root), Some(out))),
+        ["check", "--root"] => return Err(HELP.into()),
+        ["check", file] => (file, Check(None, None)),
+        ["check", file, "--wire-out", out] | ["wire", file, "-o", out] => (file, Check(None, Some(out))),
         ["fmt", file] => (file, Format(FormatMode::Print)),
         ["fmt", file, "--write"] => (file, Format(FormatMode::Write)),
         ["fmt", file, "--check"] => (file, Format(FormatMode::Check)),
@@ -101,7 +110,12 @@ fn run(args: &[&str]) -> Result<(), String> {
     }
     match command {
         Format(mode) => format_file(path, &source, &ast, mode),
-        Check(out) => check(path, &source, &ast, out, start),
+        Check(root, out) => {
+            if ast.roots.iter().any(|&id| matches!(ast[id].kind.item, Item::Import(_))) {
+                return check_project(path, root, source, out, start);
+            }
+            check(path, &source, &ast, out, start)
+        }
         Parse => Ok(()),
         Replay(..) => unreachable!(),
     }
@@ -109,31 +123,6 @@ fn run(args: &[&str]) -> Result<(), String> {
 
 fn ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
-}
-
-fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
-    let start = source.floor_char_boundary(span.start as usize);
-    let before = &source[..start];
-    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
-    let prefix = before.rsplit('\n').next().unwrap();
-    let col = prefix.chars().count() + 1;
-    let text = source[start - prefix.len()..].lines().next().unwrap_or("");
-    let pad: String = prefix
-        .chars()
-        .map(|c| if c == '\t' { c } else { ' ' })
-        .collect();
-    let end = source.floor_char_boundary(span.end as usize).max(start);
-    let width = source[start..end]
-        .lines()
-        .next()
-        .unwrap_or("")
-        .chars()
-        .count()
-        .max(1);
-    format!(
-        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}",
-        "^".repeat(width)
-    )
 }
 
 fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -149,6 +138,55 @@ fn format_file(path: &str, source: &str, ast: &Ast<'_>, mode: FormatMode) -> Res
         }
         FormatMode::Write if formatted != source => write(path, formatted.as_bytes())?,
         _ => {}
+    }
+    Ok(())
+}
+
+fn write_wire(path: &str, out: &str, decls: &[heather_k1::Decl]) -> Result<(), String> {
+    let bytes = wire::encode(decls).map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
+    write(out, &bytes)?;
+    println!("wrote {out} ({} bytes)", bytes.len());
+    Ok(())
+}
+
+fn check_project(
+    path: &str,
+    root: Option<&str>,
+    source: String,
+    out: Option<&str>,
+    start: Instant,
+) -> Result<(), String> {
+    let files = files::discover(path.as_ref(), root.map(AsRef::as_ref), source)?;
+    if let Some(out) = out
+        && let Ok(target) = fs::canonicalize(out)
+        && files.iter().any(|file| file.path == target)
+    {
+        return Err(format!("{out}: wire output would overwrite the source"));
+    }
+    let mut module = heather_elab_v2::Module::default();
+    let mut decls = Vec::new();
+    let mut axioms = Vec::new();
+    let mut count = 0;
+    for file in &files {
+        let mut ast = syntax::parse_file(&file.text);
+        ast.roots.drain(..file.imports.len());
+
+        for decl in &ast.decls {
+            if let Item::Axiom(h, _) = &decl.kind.item {
+                axioms.push(ast[h.name.kind]);
+            }
+        }
+        module.extend_with(&ast, |decl| {
+            count += 1;
+            if out.is_some() { decls.push(decl) }
+        }).map_err(|e| diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message))?;
+    }
+    if let Some(out) = out {
+        write_wire(path, out, &decls)?;
+    }
+    println!("{path}: checked {count} declarations in {} files ({:.2} ms)", files.len(), ms(start));
+    if !axioms.is_empty() {
+        println!("axioms: {}", axioms.join(", "));
     }
     Ok(())
 }
@@ -170,10 +208,7 @@ fn check(
         heather_elab_v2::Module::default()
             .extend_with(ast, |decl| decls.push(decl))
             .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
-        let bytes =
-            wire::encode(&decls).map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
-        write(out, &bytes)?;
-        println!("wrote {out} ({} bytes)", bytes.len());
+        write_wire(path, out, &decls)?;
     } else {
         heather_elab_v2::Module::default()
             .extend(ast)

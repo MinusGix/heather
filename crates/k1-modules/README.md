@@ -1,0 +1,35 @@
+# Checking a file graph
+
+```sh
+heather-k1 check [--root <dir>] <entry.hthr> [--wire-out <out.k1>]
+```
+
+The entry is a filesystem path relative to the working directory or absolute.
+The import root defaults to its containing directory. With `--root lib`,
+`import std::core::bool;` selects `lib/std/core/bool.hthr`. Use `self::foo`
+for a sibling or `super::foo` for a file one directory up. Imports must
+stay under the root after symlink resolution.
+
+Discovery visits reachable files in source-order depth-first postorder.
+The CLI extends one elab-v2 module per project. A shared dependency is
+checked once and appears once in the output wire stream. All earlier
+declarations are visible, including those of earlier siblings. Declare
+`namespace Foo { ... }` to use `Foo::name`. Paths do not introduce namespaces.
+
+## Incremental builds
+
+For the existing flat fn, theorem and axiom subset, call
+`heather_k1_modules::build_file(cache, entry, root)`. It uses the same
+discovery and resolves relative names before the K1DB batch build.
+`Build::checked` lists segment misses. The builder replays dependency
+signatures and transparent definitions into each missing module's context.
+Opaque proof changes with unchanged interfaces leave consumer segments valid.
+Use a trusted local cache. The CLI checks from source on each invocation
+and supports the full elab-v2 declaration set.
+
+Run `cargo run --release -p heather-k1-modules --example multi_file` on Linux.
+Each diamond has a base, N−2 independent arms and one entry, with two
+declarations per file. Each fresh process measures discovery and segment
+build followed by full K1 replay. Throughput uses all replayed declarations
+and total time. Peak RSS comes from VmHWM. Cold starts with an empty segment
+cache, warm retains it, and edit changes only the base theorem proof.

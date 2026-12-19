@@ -264,3 +264,27 @@ fn project_kernels_agree_on_checked_and_ill_typed_wire() {
         assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     }
 }
+
+#[test]
+fn filesystem_diamond_reuses_opaque_interfaces() {
+    let c = Cache::new();
+    let entry = c.0.join("app.hthr");
+    fs::create_dir(c.0.join("lib")).unwrap();
+    fs::write(&entry, "import lib::left; import lib::right;
+        fn both(x: Nat) -> Nat { left(right(x)) }").unwrap();
+    for side in ["left", "right"] {
+        fs::write(c.0.join(format!("lib/{side}.hthr")), format!(
+            "import self::base; fn {side}(x: Nat) -> Nat {{ step(x) }}")).unwrap();
+    }
+    let base = c.0.join("lib/base.hthr");
+    fs::write(&base, CORE).unwrap();
+    let check = || heather_k1_modules::build_file(&c.0, &entry, None).unwrap();
+    let cold = check();
+    checked(&cold, &["lib::base", "lib::left", "lib::right", "app"]);
+    cold.verify_project_k1(10_000_000).unwrap();
+    checked(&check(), &[]);
+    fs::write(base, CORE.replace("Refl(1)", "Refl(step(1))")).unwrap();
+    let edit = check();
+    checked(&edit, &["lib::base"]);
+    edit.verify_project_k1(10_000_000).unwrap();
+}
