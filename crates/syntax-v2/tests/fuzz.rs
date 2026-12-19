@@ -22,6 +22,7 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
     for d in &mut a.decls {
         let h = match &mut node(src, d).item {
             Item::Import(path) => { path.iter_mut().for_each(name); continue; }
+            Item::Namespace(n, _) => { name(n); continue; }
             Item::Mutual(_) => continue,
             Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) => h,
             Item::Inductive(h, _, cs) => {
@@ -42,7 +43,7 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
             Path(path) => path.iter_mut().for_each(name),
             Hole(Some(n)) | Project(_, n) | If { capture: Some(n), .. } => name(n),
             Lambda(ps, _) => params(ps),
-            Call(_, args) => for arg in args {
+            Generic(_, args, _) | Call(_, args) => for arg in args {
                 if let Some(n) = &mut node(src, arg).name { name(n); }
             },
             Corec { target, fields: fs, .. } => { target.iter_mut().for_each(name); fields(fs); }
@@ -85,6 +86,10 @@ fn grammar() {
     let a = parse_file("fn id() → T { // comment\n (x,) }");
     assert_eq!(format_ast(&a), "fn id -> T {\n    (x,)\n}\n");
     for src in [include_str!("module.htr"), r#"
+        namespace Foo { namespace Bar {
+            fn id<A, B: Sort>({x, y: A}, a, b: B) -> List<Option<A>> { f<A>(x) }
+            theorem t(x: Nat): x = x { have h: x = x := Refl(); let y := x; by simp(h) }
+        } }
         // optional headers, separators and trailing commas
         pub inst axiom a(): Sort;
         inst theorem b: P = p;
@@ -119,7 +124,11 @@ fn stress(src: &str) {
     // End any comment/string and force synchronization before a known root.
     let src = format!("{src}\n$\naxiom recovered: T;");
     let a = parse_file(&src);
-    assert_eq!(&src.as_str()[a[*a.roots.last().unwrap()].span], "axiom recovered: T;");
+    let mut last = *a.roots.last().unwrap();
+    while let Item::Namespace(_, members) = &a[last].kind.item {
+        last = *members.last().unwrap();
+    }
+    assert_eq!(&src.as_str()[a[last].span], "axiom recovered: T;");
     checked(&src, a);
 }
 
@@ -132,8 +141,8 @@ fn deterministic() {
         seed ^= seed << 5;
         seed as usize % n
     };
-    let atoms = ["α", "?x", "_", "a::b", "123", "\"a\0b\"", "@f.[u](x)", "Sort(0)"];
-    let junk = ['(', '}', '[', '|', '=', '"', '\0', '/', 'λ', '🦀', '\n'];
+    let atoms = ["f<Option<Nat>>(x)", "by omega", "by rw(x)", "α", "?x", "_", "a::b", "123", "\"a\0b\"", "@f.[u](x)", "Sort(0)"];
+    let junk = ['<', '>', ':', ',', '(', '}', '[', '|', '=', '"', '\0', '/', 'λ', '🦀', '\n'];
     for i in 0..2000 {
         let mut e = atoms[pick(atoms.len())].to_string();
         for _ in 0..pick(8) {
@@ -147,7 +156,9 @@ fn deterministic() {
                 _ => format!("{x} + {e} * {x}"),
             };
         }
-        let mut src = format!("fn f{i}(x: T) -> T {{ {e} }}");
+        let mut src = if i % 3 == 0 {
+            format!("namespace M {{ fn f{i}<A>({{a, b: A}}, x, y: Nat) -> A {{ have h: x = x := Refl(); {e} }} }}")
+        } else { format!("fn f{i}(x: T) -> T {{ {e} }}") };
         assert!(parse_decl(&src).is_ok());
         stress(&src);
         let at = src.floor_char_boundary(pick(src.len()));
@@ -159,7 +170,7 @@ fn deterministic() {
             else { char::from_u32(pick(0x110000) as u32).unwrap_or('!') }
         }).collect();
         stress(&noise);
-        let open = ["(", "f(", "f.[", "{", "if ", "|x: ", "match x { C(", "by {"];
+        let open = ["namespace N {", "a<", "by simp(", "(", "f(", "f.[", "{", "if ", "|x: ", "match x { C(", "by {"];
         stress(&format!("axiom t: {}x;", open[pick(open.len())].repeat(1 + pick(150))));
     }
 }
@@ -181,4 +192,18 @@ fn recovery_scales() {
     let small = measure(1024);
     let large = measure(32768);
     assert!(large < small * 128 + Duration::from_millis(50), "{small:?} -> {large:?}");
+}
+
+#[test]
+fn adversarial_angles() {
+    for s in ["a<b>c", "a<b && c<d", "a < b > (c)", "a<b>c && f<Option<Nat>>(x)",
+              "List<Nat> -> Map<K, V>", "f::<A>(x)", "x < (y < z)"] {
+        let src = format!("axiom t: {s};");
+        round_trip(&src, parse_file(&src));
+    }
+    let src = format!("axiom t: {}z{};", "a < (".repeat(20_000), ")".repeat(20_000));
+    round_trip(&src, parse_file(&src));
+    let src = format!("axiom t: {}; axiom ok: T;", "a<".repeat(50_000));
+    let ast = parse_file(&src);
+    assert_eq!((ast.errors.len(),ast.roots.len()), (1,1));
 }

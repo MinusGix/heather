@@ -5,7 +5,7 @@ source order. `parse_decl(&str) -> Result<Ast, Error>` accepts exactly one
 import or declaration. Its offsets start at zero, so add the slice's base
 offset for file diagnostics. Each parse owns independent IDs and borrows
 spellings from the source. Use `roots` for source order since `decls` also
-contains mutual members.
+contains mutual and namespace members.
 
 `format_ast(&ast)` prints the surviving roots with four-space indentation,
 omitting comments and empty parameter lists. It retains literal spellings,
@@ -28,7 +28,7 @@ assert_eq!(&src[ast[*ty].span], "T -> T");
 entry. Both allow a trailing comma. Names begin with a Unicode alphabetic
 character or underscore and continue with alphanumerics, underscores or
 apostrophes. A lone underscore is a hole. Keywords include the literal
-words below plus reserved `where`. `with` and `generalizing` are contextual. Numbers are unsigned decimal
+words below plus reserved `where`. `have`, `with` and `generalizing` are contextual. Numbers are unsigned decimal
 digits. Strings retain their quotes and escapes, with backslash quoting
 the next character. Raw line breaks end a malformed string. Whitespace
 and `//` line comments separate tokens. Newlines otherwise have no role.
@@ -37,16 +37,17 @@ and `//` line comments separate tokens. Newlines otherwise have no role.
 file      = ("import" path ";")* ("pub"? item)*
 path      = name ("::" name)*
 item      = "inst"? "fn" header "->" expr block
-          | "inst"? "theorem" header ":" expr ("=" expr ";" | block)
+          | "inst"? "theorem" header ":" expr (("=" | ":=") expr ";" | block)
           | "inst"? "axiom" header ":" expr ";"
           | inductive
           | ("struct" | "coinductive") header annotation? "{" (name ":" expr sep?)* "}"
+          | "namespace" name "{" ("pub"? item)* "}"
           | "mutual" "{" inductive+ "}"
 inductive = "inductive" header annotation? "{" (ctor sep?)* "}"
 ctor      = name params? annotation?
-header    = name ("." "[" some(name) "]")? params?
+header    = name ("." "[" some(name) "]")? ("<" some(name annotation?) ">")? params?
 params    = "(" list(param) ")"
-param     = ("implicit" | "inst" | "mut")? name ":" expr
+param     = ("implicit" | "inst" | "mut")? some(name) ":" expr | "{" some(name) ":" expr "}"
 annotation = ":" expr
 sep       = "," | ";"
 
@@ -56,15 +57,17 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "if" expr capture? block "else" block
           | "match" expr ("generalizing" "(" some(name) ")")? annotation? "{" list(arm) "}"
           | "corec" path expr "{" (name "=>" expr sep?)* "}"
-          | block | "by" block
+          | block | "by" (block | name ("(" list(expr) ")")?)
 capture   = "|" name "|"
 arm       = pattern ("with" "(" list(pattern) ")")? "=>" expr
 pattern   = "_" | number | path ("(" list(pattern) ")")? | "(" list(pattern) ")"
-postfix   = "(" list(arg) ")" | "." (name | number | "[" some(expr) "]") | "?"
+postfix   = "(" list(arg) ")" | "::"? "<" some(expr) ">"
+          | "." (name | number | "[" some(expr) "]") | "?"
 arg       = (name "=")? expr
 
 block     = "{" stmt* expr? "}"
-stmt      = ("let" | "const" | "var") name annotation? "=" expr ";"
+stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
+          | "have" name ":" expr ("=" | ":=") expr ";"
           | "return" expr? ";" | expr ("=" expr)? ";"
           | "while" expr block | "for" expr capture block
 ```
@@ -84,6 +87,24 @@ left except for arrows. A lambda body consumes a full expression. Use
 - !                  prefix
 postfix              left to right on an atom
 ```
+
+In types and goals, `=` has the same precedence as `==`. Use a block
+for the theorem body or `:=` for the binding to disambiguate the equality.
+The formatter canonicalizes equality to `==`, bindings to `:=` and typed
+`have` to `let`. Named call arguments still take precedence inside calls.
+
+Generic applications require an adjacent opener, as in `f<Option<Nat>>(x)`.
+A scan checks at most 64 tokens for a balanced close and rejects a following
+operand such as the final name in `a<b>c`. Write `a < b > (c)` for comparisons
+and `f::<A>(x)` for an explicit application without the lookahead limit.
+The lexer emits two closing tokens for `>>`.
+
+Run `cargo test --release -p heather-syntax-v2 --lib angle_cost -- --ignored --nocapture`
+to compare parenthesized types and `::<` (B) against adjacent angles (C).
+The same parser is compiled twice with lookahead disabled for B. Each
+row reports median lexing and parsing time across ten alternating runs
+after two warmups per variant. Source generation and AST destruction are
+excluded. Throughput uses decimal MB and each input's actual byte length.
 
 ## Elaboration boundary
 

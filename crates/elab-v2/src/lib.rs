@@ -109,20 +109,30 @@ impl Module {
     pub fn extend(&mut self, ast: &s::Ast<'_>) -> Result<()> {
         self.extend_with(ast, drop)
     }
-    /// Like `extend`, yielding each accepted root in order, including opaque
+    /// Like `extend`, yielding each accepted declaration in order across
+    /// namespace boundaries, including opaque
     /// proof bodies and whole mutual blocks. On error the accepted prefix
     /// remains committed and has already been passed to `accept`.
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Decl)) -> Result<()> {
         if let Some(e) = ast.errors.first() {
             return Err(err(format!("expected {}, found {:?}", e.expected, e.found)).at(e.span))
         }
-        for &root in &ast.roots {
-            accept(self.commit(ast, root).map_err(|e| e.at(ast[root].span))?);
+        self.items(ast, &ast.roots, "", &mut accept)
+    }
+    fn items(&mut self, ast: &s::Ast<'_>, roots: &[s::DeclId], scope: &str,
+             accept: &mut impl FnMut(Decl)) -> Result<()> {
+        for &root in roots {
+            if let Item::Namespace(name, members) = &ast[root].kind.item {
+                self.items(ast, members, &format!("{scope}{}::", ast[name.kind]), accept)?;
+            } else {
+                accept(self.commit(ast, root, scope).map_err(|e| e.at(ast[root].span))?);
+            }
         }
         Ok(())
     }
-    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<Decl> {
+    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str) -> Result<Decl> {
         let mut el = Elab::new(self, ast);
+        el.scope = scope;
         let decl = el.declaration(root).map_err(|e| el.metas.diagnostic(e, self, el.work.get_mut()))?;
         let Pending { names, families, .. } = el.pending;
         let instance = if ast[root].kind.instance {
@@ -136,7 +146,7 @@ impl Module {
             };
             while let Pi(_, b) = &**ty { ty = b }
             Some((constant(ty).ok_or_else(|| err("instance needs a nominal head"))?,
-                name.to_owned(), instance::key(&self.env, ty)))
+                format!("{scope}{name}"), instance::key(&self.env, ty)))
         } else { None };
         // Env::add invokes check_decl once, then publishes the entire range.
         self.env.add(&decl, WORK)?;
@@ -204,7 +214,11 @@ struct Elab<'a> {
     module: &'a Module,
     pending: Pending,
     ctx: Context,
+    scope: &'a str,
     univs: HashMap<SymId, u16>,
+    generic_levels: HashMap<SymId,L>,
+    reserved: usize,
+    generalized: u16,
     metas: solve::MetaStore,
     function: Option<&'a s::Header>,
     recursion: Vec<Child>,
@@ -218,6 +232,7 @@ struct Elab<'a> {
 impl<'a> Elab<'a> {
     fn new(module: &'a Module, ast: &'a s::Ast<'a>) -> Self {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
+            scope: "", generic_levels: HashMap::new(), reserved: 0, generalized: 0,
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
             defining: None, recursive: false, varied: vec![], function: None, recursion: vec![], searching: HashMap::new() }
@@ -232,30 +247,73 @@ impl<'a> Elab<'a> {
         let i = self.ctx.len() - 1 - level;
         Ok((var(i), self.up(&self.ctx.types[level], i+1)?))
     }
-    // Constructors have a short name in this flat module. A qualifier
-    // additionally asserts which family the checked constructor returns.
-    fn path(&self, path: &[s::Name]) -> Result<SymId> {
-        match path {
-            [name] => Ok(name.kind),
-            [family, name] => {
-                let owner = self.module.lookup(self.ast[family.kind])
-                    .and_then(|id| self.module.families.get(&id));
-                if owner.is_some_and(|f| f.ctors.iter().any(|(n, _)| n == self.ast[name.kind])) {
-                    Ok(name.kind)
-                } else { Err(err("unknown qualified constructor").at(name.span)) }
+    fn global(&self, name: &str) -> Option<&Global> {
+        self.pending.names.get(name).or_else(|| self.module.names.get(name))
+    }
+    // Try each lexical prefix, then the root. A family qualifier additionally
+    // asserts ownership of a constructor in that family's namespace.
+    fn resolve(&self, name: &str) -> Option<&Global> {
+        let mut scope = self.scope;
+        loop {
+            let full = if scope.is_empty() { std::borrow::Cow::Borrowed(name) }
+                else { std::borrow::Cow::Owned(format!("{scope}{name}")) };
+            if let Some(g) = self.global(&full) { return Some(g) }
+            if let Some((owner,ctor)) = full.rsplit_once("::")
+                && let Some(g) = self.global(owner)
+                && let Some(f) = self.module.families.get(&g.id)
+                && let Some((_,id)) = f.ctors.iter().find(|(n,_)| n == ctor) {
+                let key = owner.rsplit_once("::").map_or_else(||ctor.to_owned(),
+                    |(parent,_)|format!("{parent}::{ctor}"));
+                return self.global(&key).filter(|g| g.id == *id)
             }
-            _ => Err(err("expected a local, global or constructor")),
+            if scope.is_empty() { return None }
+            scope = scope[..scope.len()-2].rfind("::").map_or("",|i|&scope[..i+2]);
         }
     }
-    fn universes(&mut self, h: &s::Header) -> Result<u16> {
+    fn path(&self, path: &[s::Name]) -> Result<Option<&Global>> {
+        if let [n] = path { return Ok(self.resolve(self.ast[n.kind])) }
+        let name = path.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        self.resolve(&name).map(Some).ok_or_else(||err("unknown qualified name").at(path[0].span))
+    }
+    fn rigid(&self) -> usize { self.univs.len() + self.reserved }
+    fn universes(&mut self, h: &s::Header) -> Result<()> {
         self.univs.clear();
-        let n = u16::try_from(h.universes.len()).map_err(|_| err("too many universes"))?;
+        self.reserved = h.params.iter().filter(|p| matches!(self.ast[p.kind.ty].kind,X::InferredSort)).count();
+        u16::try_from(h.universes.len() + self.reserved).map_err(|_| err("too many universes"))?;
         for (i, u) in h.universes.iter().enumerate() {
             if self.univs.insert(u.kind, i as u16).is_some() {
                 return Err(err("duplicate universe").at(u.span))
             }
         }
-        Ok(n)
+        for p in &h.params {
+            if matches!(self.ast[p.kind.ty].kind,X::InferredSort) {
+                let level = self.fresh_level(p.span)?;
+                self.generic_levels.insert(p.kind.name.kind,level);
+            }
+        }
+        Ok(())
+    }
+    // Only generalize still-open header levels. Explicit holes elsewhere
+    // remain errors. Reserved rigid slots keep meta IDs disjoint throughout.
+    fn generalize_levels(&mut self, h: &s::Header) -> Result<()> {
+        if self.generic_levels.is_empty() { return Ok(()) }
+        self.drain()?;
+        for p in &h.params {
+            if let Some(l) = self.generic_levels.get(&p.kind.name.kind) {
+                let l = self.level_zonk(l)?;
+                if let [(id,0)] = l.offsets() && usize::from(*id) >= self.rigid() {
+                    let n = self.univs.len() as u16 + self.generalized;
+                    self.unify_level(&l,&L::param(n),p.span)?;
+                    self.generalized += 1;
+                }
+            }
+        }
+        Ok(())
+    }
+    fn finish_header(&mut self, h: &s::Header) -> Result<u16> {
+        self.generalize_levels(h)?;
+        self.finish()?;
+        Ok(self.univs.len() as u16 + self.generalized)
     }
     fn parameters(&self, params: &[Node<Param>]) -> Vec<Parameter> {
         params.iter().map(|p| Parameter {
@@ -266,6 +324,7 @@ impl<'a> Elab<'a> {
         self.publish_as(self.ast[name.kind].to_owned(),name.span,id,params)
     }
     fn publish_as(&mut self, name: String, span: Span, id: u32, params: Vec<Parameter>) -> Result<()> {
+        let name = format!("{}{name}",self.scope);
         if self.module.names.contains_key(&name) || self.pending.names.contains_key(&name) {
             return Err(err("duplicate global").at(span))
         }
@@ -283,7 +342,10 @@ impl<'a> Elab<'a> {
         let mut seen = HashSet::new();
         for p in params {
             if !seen.insert(p.kind.name.kind) { return Err(err("duplicate parameter").at(p.span)) }
-            let t = self.ty(p.kind.ty)?.0;
+            let t = if matches!(self.ast[p.kind.ty].kind,X::InferredSort) {
+                Sort(self.generic_levels.get(&p.kind.name.kind)
+                    .ok_or_else(||err("different mutual parameters"))?.clone()).expr()
+            } else { self.ty(p.kind.ty)?.0 };
             self.push_param(&p.kind, t)?;
         }
         Ok(self.ctx.types[start..].to_vec())
@@ -299,9 +361,10 @@ impl<'a> Elab<'a> {
             Item::Axiom(h,t) => (h,*t,None),
             Item::Struct(..) | Item::Inductive(..) | Item::Coinductive(..) => return self.nominal(&[root]),
             Item::Mutual(ds) => return self.nominal(ds),
+            Item::Namespace(..) => unreachable!(),
             Item::Import(_) => return Err(err("load imported prefixes before elaboration")),
         };
-        let univ_params = self.universes(h)?;
+        self.universes(h)?;
         let params = self.telescope(&h.params)?;
         let result = self.ty(result)?.0;
         self.function = Some(h);
@@ -316,7 +379,7 @@ impl<'a> Elab<'a> {
         });
         let body = body.map(|b| self.check(b, &result)).transpose()?;
         self.publish(h.name, self.module.env.len() as u32, self.parameters(&h.params))?;
-        self.finish()?;
+        let univ_params = self.finish_header(h)?;
         let ty = self.zonk(&bind(&params, result, false))?;
         Ok(if let Some(b) = body {
             Decl::Def { univ_params, ty, body: self.zonk(&bind(&params,b,true))?,

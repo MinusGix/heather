@@ -386,10 +386,10 @@ impl Elab<'_> {
     }
     pub(super) fn named_level(&mut self, span: Span, name: Option<Arc<str>>) -> Result<L> {
         let i = self.metas.levels.len();
-        if i + self.univs.len() >= u16::MAX as usize { return Err(err("too many levels")) }
-        self.metas.rigid = self.univs.len();
+        if i + self.rigid() >= u16::MAX as usize { return Err(err("too many levels")) }
+        self.metas.rigid = self.rigid();
         self.metas.levels.push(Slot::new(span,name));
-        Ok(L::param((self.univs.len()+i) as u16))
+        Ok(L::param((self.rigid()+i) as u16))
     }
     pub(super) fn fresh(&mut self, span: Span, ty: E) -> Result<E> {
         self.named_term(span,ty,None)
@@ -804,7 +804,7 @@ impl Elab<'_> {
         }
         Ok(())
     }
-    fn unify_level(&mut self, a: &L, b: &L, span: Span) -> Result<()> {
+    pub(super) fn unify_level(&mut self, a: &L, b: &L, span: Span) -> Result<()> {
         let a = self.level_zonk(a)?;
         let b = self.level_zonk(b)?;
         if a == b { return Ok(()) }
@@ -1013,7 +1013,7 @@ impl Elab<'_> {
             self.watch(&a,&b,span,keys);
             return Ok(())
         }
-        if self.kernel(|n| self.module.env.def_eq(self.univs.len() as u16,&left,&right,n))? {
+        if self.kernel(|n| self.module.env.def_eq(self.rigid() as u16,&left,&right,n))? {
             Ok(())
         } else { Err(err(format!("type mismatch: expected {}, found {}",brief(self.module,&b),brief(self.module,&a)))) }
     }
