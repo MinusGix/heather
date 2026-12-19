@@ -4,5 +4,11 @@
     "date": "2026-12-17T18:50:38Z",
     "failed": 34,
     "summary": "32 tests reproduced by name, 1 matching CutSat allocation failure and 1 warm-cache record projection failure in calc_parser"
+  },
+  {
+    "commit": "fc19428d33606e6cd23b9c0001c92b87f855ddbc",
+    "date": "2026-12-18T20:56:00Z",
+    "failed": 9,
+    "summary": "native_owned.rs on unmodified master: 7 failed. Four were refused certificates with `unknown type RoomRow` (fixed by b14a90ce2), owned_native_utf8_matcher_agrees_with_a_decoder ran out of kernel fuel on word_scan (also at 552a514; fixed by f62cd83ff), and owned_bit_counts_compile_certify_and_run and owned_calls_with_stack_arguments failed intermittently with no diagnostic (issues/native-owned-cold-images-oom.md). Two more, in a --pr run of claude/native-owned-master-failures, are on code paths those commits do not change: library.rs every_library_module_checks (lib/_tests/native/bytes_level/bytes_level_levels_tests.hthr:41 `proposed`, conv/mismatch) and native_program.rs an_empty_worker_does_not_take_the_callers_header (empty_branch certificate lacks CallSlots(0) with master's routine.rs too)."
   }
 ]
