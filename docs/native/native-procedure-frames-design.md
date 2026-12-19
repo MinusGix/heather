@@ -709,7 +709,9 @@ the source's own terms.
   sound; the least gain makes it exact (`uneven_left`: a cycle of 40 and
   56 bytes a level at 296 bytes for six levels, 4,800,048 for 100,001).
   The quotient and remainder are by long division (`Nat::ldiv`), since
-  `Nat::div` counts its quotient out one at a time; the cost no longer
+  `Nat::div` then counted its quotient out one at a time (it is long
+  division itself since 2026-12-19,
+  `issues/nat-divmod-literal-unary.md`); the cost no longer
   depends on the number of levels asked for.
 - **What the source means within the levels.** `Source::within(args,
   counted, k)` is the source's runs that nest at most `k` of the calls
