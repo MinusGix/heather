@@ -43,7 +43,12 @@ const CPU_WARN_FRACTION = 0.5;
 // once the optimizer searched by default, the 2026-11-16 and 2026-11-17
 // master reds, and past it with the stage that puts new words
 // (issues/optimizer-search-compile-cost.md).
-export const CPU_RAIL_OVERRIDES = new Map([["native_cat", 900], ["native_tools", 900], ["native_linked", 900]]);
+// The library gate checks whole folders. Downstream of an import cycle
+// --build-jobs leaves the folder child to check the closure itself.
+// lib/native used 972 CPU-s even with part of that closure cached.
+export const CPU_RAIL_OVERRIDES = new Map([
+  ["native_cat", 900], ["native_tools", 900], ["native_linked", 900], ["library", 1800],
+]);
 export function cpuRail(name) { return CPU_RAIL_OVERRIDES.get(name) ?? CPU_RAIL_SECONDS; }
 
 // The exact suite took 9,995 s on a four-core host after a prelude change.

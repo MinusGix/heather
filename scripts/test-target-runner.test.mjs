@@ -337,10 +337,11 @@ test("the limited wrapper hands the child its extra environment", async () => {
   assert.match(run.output, /^1$/m);
 });
 
-test("the native write-elf gates run under their own CPU rail, every other target under the default", async () => {
+test("native tools and the library gate have bounded per-target CPU limits", async () => {
   assert.equal(cpuRail("native_tools"), 900);
   assert.equal(cpuRail("native_cat"), 900);
-  assert.equal(cpuRail("library"), 300);
+  assert.equal(cpuRail("library"), 1800);
+  assert.equal(cpuRail("library_sweep"), 300);
   const run = await collect(limitedCommand("bash", ["-c", "ulimit -t"], {}, cpuRail("native_tools")));
   assert.match(run.output, /^900$/m);
   const plain = await collect(limitedCommand("bash", ["-c", "ulimit -t"]));

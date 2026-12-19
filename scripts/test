@@ -416,19 +416,20 @@ parser_warmup() {
 # (docs/infrastructure/module-dag-design.md), so `write-elf` replays what the gate built;
 # cold, it would have to build its closure itself, most of the library, which
 # no one process does under the rail. So the warmup is
-# the gate: one child per folder, three at a time, each well inside the
-# rail. In the stale lanes the gate replays with their trade, as `write-elf`
+# the gate: one child per folder, with the same CPU limit as the full
+# gate. In the stale lanes the gate replays with their trade, as `write-elf`
 # then does. Only a focused run of a native target warms it here: an
 # unfiltered run's parallel phase starts the gate first and holds those
 # targets until `heather check --unbuilt` finds lib/native's and
 # lib/_tests/native's closures built, or the gate has finished
 # (`PREREQUISITES` in run-test-targets.mjs), so the gate runs once, beside
 # the targets that do not read its store.
+library_cpu_seconds=1800 # CPU_RAIL_OVERRIDES in run-test-targets.mjs
 cli_images_warmup() {
   cargo test "${WARMUP_FLAGS[@]}" -p heather-cli --test library --no-run --quiet
   (
     ulimit -v 6291456
-    ulimit -t 300
+    ulimit -t "$library_cpu_seconds"
     cargo test "${WARMUP_FLAGS[@]}" -p heather-cli --test library -- --exact every_library_module_checks --format terse > /dev/null
   ) || echo "cli image warmup did not finish; the library gate reports why"
 }
@@ -569,9 +570,10 @@ rm -f "$manifest"
 # deeper than 2 MiB allows. 8 MiB is comfortable; the cap above still bounds
 # total address space.
 ulimit -v 6291456
-# The native write-elf gates take the runner's longer rail (CPU_RAIL_OVERRIDES
-# in run-test-targets.mjs, issues/native-sort-gate-rail.md) here too.
-if [[ "$requested" == *"--test native_cat"* ]] || [[ "$requested" == *"--test native_tools"* ]] || [[ "$requested" == *"--test native_linked"* ]]; then
+# Mirror the runner's per-target overrides for focused and isolated tests.
+if [[ "$requested" =~ --test[=\ ]library\  ]]; then
+  ulimit -t "$library_cpu_seconds"
+elif [[ "$requested" == *"--test native_cat"* ]] || [[ "$requested" == *"--test native_tools"* ]] || [[ "$requested" == *"--test native_linked"* ]]; then
   ulimit -t 900
 else
   ulimit -t 300

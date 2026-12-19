@@ -299,6 +299,9 @@ fn every_library_module_checks() {
     let stale = std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale");
     let images_flags = |cmd: &mut Command| {
         cmd.current_dir(&root);
+        // The queue already parallelizes folders. Keep each child's module
+        // scheduler serial too, including the cyclic part of the closure.
+        cmd.args(["--kernel-workers", "1"]);
         cmd.env("HEATHER_KERNEL_WORKERS", "1");
         cmd.arg("--cache").arg("--cache-dir").arg(showcase::cli_check_images());
         cmd.arg("--expectations");
