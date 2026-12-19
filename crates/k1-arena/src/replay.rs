@@ -1,0 +1,229 @@
+//! K1 v1 declaration wire (distinct from the K1A1 arena snapshot).
+//! The node table is topological. Keep wire indices separate from arena
+//! IDs so decoding also works after imports and with interning enabled.
+use super::*;
+use check::{CoIndDecl, CtorDecl, Decl, FieldDecl, IndBlock, IndDecl};
+use k1::{LevelExpr, wire::Limits};
+
+/// Check a complete K1 wire file, returning (published entries, axioms).
+/// The fuel budget spans the file. Operation costs are checker-specific.
+pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
+    let mut db = Arena::new(true);
+    let mut r = Reader::new(bytes, limits, &mut db, None)?;
+    let mut fuel = Fuel::new(limits.fuel);
+    let mut axioms = 0;
+    for _ in 0..r.declarations()? {
+        match r.decl()? {
+            Item::Simple(params, d) => {
+                axioms += usize::from(matches!(d, Decl::Axiom(_)));
+                db.add_metered(params, d, &mut fuel)?;
+            }
+            Item::Ind(b) => {
+                db.add_ind_metered(&b, &mut fuel)?;
+            }
+            Item::CoInd(b) => {
+                db.add_coind_metered(&b, &mut fuel)?;
+            }
+        }
+    }
+    r.finish()?;
+    Ok((db.prefix.len(), axioms))
+}
+
+impl Arena {
+    /// Decode one untrusted module declaration, relocating Const IDs through
+    /// the owner's slot map. Call add after checking the pinned signature.
+    pub fn decode_local(&mut self, bytes: &[u8], slots: &[u32]) -> Result<(u16, Decl)> {
+        let mut r = Reader::new(bytes, Limits::default(), self, Some(slots))?;
+        if r.declarations()? != 1 {
+            return Err(Error::Wire);
+        }
+        let Item::Simple(params, d) = r.decl()? else {
+            return Err(Error::Wire);
+        };
+        r.finish()?;
+        Ok((params, d))
+    }
+}
+
+enum Item {
+    Simple(u16, Decl),
+    Ind(IndBlock),
+    CoInd(CoIndDecl),
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    limits: Limits,
+    nodes: Vec<(ExprId, u8)>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, slots: Option<&[u32]>) -> Result<Self> {
+        let mut r = Self {
+            data: bytes.strip_prefix(b"K1\0\x01").ok_or(Error::Wire)?,
+            limits,
+            nodes: Vec::new(),
+        };
+        let count = r.u32()?;
+        if count > limits.nodes {
+            return Err(Error::Wire);
+        }
+        for _ in 0..count {
+            // Tag::ALL follows the K1 v1 discriminants.
+            let tag = *Tag::ALL.get(r.byte()? as usize).ok_or(Error::Wire)?;
+            let mut depth = 1;
+            let id = match tag {
+                Var => db.var(r.u32()?)?,
+                NatLit => db.literal(r.u64()?)?,
+                Const => {
+                    let mut id = r.u32()?;
+                    if let Some(map) = slots {
+                        id = *map.get(id as usize).ok_or(Error::Unknown(id))?;
+                    }
+                    let args = r.list(|r| Ok(db.intern_level(&r.level()?)?.0))?;
+                    db.push(Const, [id, 0, 0, 0], &args)?
+                }
+                Sort | Unit | Triv | Empty | SEmpty => {
+                    let level = db.intern_level(&r.level()?)?;
+                    db.at_level(tag, level)?
+                }
+                _ => {
+                    let mut row = [0; 4];
+                    for slot in &mut row[..tag.arity()] {
+                        let (child, d) = r.reference()?;
+                        depth = depth.max(d + 1);
+                        *slot = child.0;
+                    }
+                    // Match k1::expr::MAX_DEPTH, including unreachable nodes.
+                    if depth > 160 {
+                        return Err(Error::Wire);
+                    }
+                    db.push(tag, row, &[])?
+                }
+            };
+            r.nodes.push((id, depth));
+        }
+        Ok(r)
+    }
+
+    fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let (value, tail) = self.data.split_first_chunk().ok_or(Error::Wire)?;
+        self.data = tail;
+        Ok(*value)
+    }
+    fn byte(&mut self) -> Result<u8> {
+        Ok(self.take::<1>()?[0])
+    }
+    fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.take()?))
+    }
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take()?))
+    }
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take()?))
+    }
+    fn finish(self) -> Result<()> {
+        if self.data.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Wire)
+        }
+    }
+    fn count(&mut self) -> Result<u32> {
+        let n = self.u32()?;
+        self.limits.elements = self.limits.elements.checked_sub(n).ok_or(Error::Wire)?;
+        Ok(n)
+    }
+    fn list<T>(&mut self, mut read: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+        let mut out = Vec::new();
+        for _ in 0..self.count()? {
+            out.push(read(self)?);
+        }
+        Ok(out)
+    }
+    fn level(&mut self) -> Result<LevelExpr> {
+        let floor = self.u64()?;
+        let mut last = None;
+        let rows = self.list(|r| {
+            r.limits.offsets = r.limits.offsets.checked_sub(1).ok_or(Error::Wire)?;
+            let p = r.u16()?;
+            let k = r.u64()?;
+            if p == u16::MAX || k > floor || last.is_some_and(|prev| prev >= p) {
+                return Err(Error::Level);
+            }
+            last = Some(p);
+            Ok([u32::from(p), 0, k as u32, (k >> 32) as u32])
+        })?;
+        wire::decode_level(&rows, floor).ok_or(Error::Level)
+    }
+    fn reference(&mut self) -> Result<(ExprId, u8)> {
+        let id = self.u32()?;
+        self.nodes.get(id as usize).copied().ok_or(Error::Wire)
+    }
+    fn expr(&mut self) -> Result<ExprId> {
+        Ok(self.reference()?.0)
+    }
+    fn fields(&mut self) -> Result<Vec<FieldDecl>> {
+        self.list(|r| match r.byte()? {
+            0 => Ok(FieldDecl::Plain(r.expr()?)),
+            1 => Ok(FieldDecl::Rec {
+                member: r.u16()?,
+                tele: r.list(Self::expr)?,
+                indices: r.list(Self::expr)?,
+            }),
+            _ => Err(Error::Wire),
+        })
+    }
+    fn declarations(&mut self) -> Result<u32> {
+        let n = self.count()?;
+        if n > self.limits.declarations {
+            return Err(Error::Wire);
+        }
+        Ok(n)
+    }
+    fn decl(&mut self) -> Result<Item> {
+        let tag = self.byte()?;
+        let univ_params = self.u16()?;
+        Ok(match tag {
+            0 => Item::Simple(univ_params, Decl::Axiom(self.expr()?)),
+            1 => {
+                let ty = self.expr()?;
+                let body = self.expr()?;
+                Item::Simple(
+                    univ_params,
+                    match self.byte()? {
+                        0 => Decl::Theorem(ty, body),
+                        1 => Decl::Def(ty, body),
+                        _ => return Err(Error::Wire),
+                    },
+                )
+            }
+            2 => Item::Ind(IndBlock {
+                univ_params,
+                params: self.list(Self::expr)?,
+                members: self.list(|r| {
+                    Ok(IndDecl {
+                        indices: r.list(Self::expr)?,
+                        sort: r.level()?,
+                        ctors: r.list(|r| {
+                            Ok(CtorDecl {
+                                fields: r.fields()?,
+                                result_indices: r.list(Self::expr)?,
+                            })
+                        })?,
+                    })
+                })?,
+            }),
+            3 => Item::CoInd(CoIndDecl {
+                univ_params,
+                params: self.list(Self::expr)?,
+                indices: self.list(Self::expr)?,
+                sort: self.level()?,
+                fields: self.fields()?,
+            }),
+            _ => return Err(Error::Wire),
+        })
+    }
+}

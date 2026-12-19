@@ -93,6 +93,14 @@ impl Arena {
     }
     /// Check the entire mutual block atomically and return its absolute ID range.
     pub fn add_ind(&mut self, b: &IndBlock, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.add_ind_metered(b, &mut Fuel::new(fuel))
+    }
+
+    pub(crate) fn add_ind_metered(
+        &mut self,
+        b: &IndBlock,
+        fuel: &mut Fuel,
+    ) -> Result<std::ops::Range<u32>> {
         self.validate_ids(&b.params)?;
         for member in &b.members {
             self.validate_ids(&member.indices)?;
@@ -101,7 +109,7 @@ impl Arena {
                 self.validate_ids(&ctor.result_indices)?;
             }
         }
-        self.transaction(b.univ_params, fuel, |c| {
+        self.transaction_metered(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.ind(b)?;
             Ok(start..c.next()?)
@@ -109,10 +117,18 @@ impl Arena {
     }
     /// Publish the family, projections and corecursor together on success.
     pub fn add_coind(&mut self, b: &CoIndDecl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.add_coind_metered(b, &mut Fuel::new(fuel))
+    }
+
+    pub(crate) fn add_coind_metered(
+        &mut self,
+        b: &CoIndDecl,
+        fuel: &mut Fuel,
+    ) -> Result<std::ops::Range<u32>> {
         self.validate_ids(&b.params)?;
         self.validate_ids(&b.indices)?;
         self.validate_fields(&b.fields)?;
-        self.transaction(b.univ_params, fuel, |c| {
+        self.transaction_metered(b.univ_params, fuel, |c| {
             let start = c.next()?;
             c.coind(b)?;
             Ok(start..c.next()?)

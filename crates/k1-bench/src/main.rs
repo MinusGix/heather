@@ -157,7 +157,7 @@ fn main() {
 #[test]
 fn smoke() {
     let rows = Suite::run(1, false);
-    assert_eq!(rows.len(), 32);
+    assert_eq!(rows.len(), 34);
     assert_eq!(rows.last().unwrap().size, 100_000);
     assert!(rows.iter().all(|r| r.us.is_finite() && r.us > 0.));
 }

@@ -19,16 +19,25 @@ impl Arena {
         fuel: u64,
         run: impl FnOnce(&mut Checker<'_>) -> Result<T>,
     ) -> Result<T> {
+        self.transaction_metered(params, &mut Fuel::new(fuel), run)
+    }
+
+    pub(super) fn transaction_metered<T>(
+        &mut self,
+        params: u16,
+        fuel: &mut Fuel,
+        run: impl FnOnce(&mut Checker<'_>) -> Result<T>,
+    ) -> Result<T> {
         let base = self.prefix.len();
         let start = self.nodes.len();
         let levels = self.levels.len();
         let offsets = self.offsets;
         let args = self.args.len();
         self.undo = Some(Vec::new());
-        let mut checker = self.checker(params, fuel);
+        let mut checker = self.checker(params, std::mem::replace(fuel, Fuel::new(0)));
         let result = run(&mut checker);
         let used_nat = checker.nat_types.is_some();
-        let mut fuel = checker.f;
+        *fuel = checker.f;
         let result = result.and_then(|value| {
             for entry in &self.prefix[base..] {
                 if entry.ty.0 as usize >= self.nodes.len()
@@ -45,7 +54,7 @@ impl Arena {
             return result;
         }
         let live = if result.is_ok() {
-            self.live(base, start, &mut fuel)
+            self.live(base, start, fuel)
         } else {
             Ok(vec![])
         };

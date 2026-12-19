@@ -135,8 +135,49 @@ pub fn run(s: &mut Suite) {
         levels(s, n);
     }
     roundtrip(s);
+    corpus_replay(s);
     for n in [16, 64] {
         observe(s, n);
     }
     prefix(s);
+}
+
+// Each corpus file has its own Const namespace. Time a batch of independent
+// replays of identical bytes, excluding parsing, elaboration and encoding.
+fn corpus_replay(s: &mut Suite) {
+    let sources = [
+        include_str!("../../k1-corpus/corpus/c0_mini.hthr"),
+        include_str!("../../k1-corpus/corpus/codata_itree.hthr"),
+        include_str!("../../k1-corpus/corpus/instances.hthr"),
+        include_str!("../../k1-corpus/corpus/list_option.hthr"),
+        include_str!("../../k1-corpus/corpus/nat_arith.hthr"),
+        include_str!("../../k1-corpus/corpus/vec_indexed.hthr"),
+    ];
+    let mut count = 0;
+    let mut inputs = Vec::new();
+    for source in sources {
+        let ast = heather_syntax_v2::parse_file(source);
+        assert!(ast.errors.is_empty());
+        let mut module = heather_elab_v2::Module::default();
+        let mut decls = Vec::new();
+        module.extend_with(&ast, |d| decls.push(d)).unwrap();
+        count += decls.len();
+        inputs.push((wire::encode(&decls).unwrap(), module.env().len()));
+    }
+    for (name, arena) in [("k1.replay", false), ("k1-arena.replay", true)] {
+        let row = s.bench(name, count, || {
+            for (bytes, expected) in &inputs {
+                let limits = wire::Limits::default();
+                let entries = if arena {
+                    k1_arena::replay(black_box(bytes), limits).unwrap().0
+                } else {
+                    wire::replay(black_box(bytes), limits).unwrap().len()
+                };
+                assert_eq!(entries, *expected);
+            }
+        });
+        row.bytes = inputs.iter().map(|(bytes, _)| bytes.len()).sum();
+        row.decls = count;
+        row.rss_kib = rss_kib();
+    }
 }

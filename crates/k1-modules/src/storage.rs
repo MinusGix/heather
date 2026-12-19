@@ -46,10 +46,7 @@ impl Segment {
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
         let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
-        file.seek(SeekFrom::Start(b.offset))?;
-        let mut bytes = vec![0; b.len];
-        file.read_exact(&mut bytes)?;
-        if digest(&bytes) != b.checksum { return Err(invalid("body checksum")) }
+        let bytes = b.read(&mut file)?;
         let decl = decode_one(&bytes)?;
         let sig = &self.rows[i];
         match &decl {
@@ -59,6 +56,16 @@ impl Segment {
             _ => return Err(invalid("body signature")),
         }
         Ok(Some(b.decoded.get_or_init(|| decl)))
+    }
+}
+
+impl Body {
+    fn read(&self, file: &mut File) -> Result<Vec<u8>> {
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut bytes = vec![0; self.len];
+        file.read_exact(&mut bytes)?;
+        if digest(&bytes) != self.checksum { return Err(invalid("body checksum")) }
+        Ok(bytes)
     }
 }
 
@@ -218,4 +225,56 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
     };
     Ok((Segment { path, file: Mutex::new(file), dependencies, imports: unit.imports.clone(),
         slots, rows, interface, bodies }, checked))
+}
+
+impl Build {
+    /// Check a segment in its linked namespace, with fuel per declaration.
+    /// Imported theorems contribute only their signatures. Local proofs and
+    /// transparent bodies are read from the pinned file without filling OnceLock.
+    pub fn verify_segment_arena(&self, name: &str, fuel: u64) -> Result<()> {
+        use k1_arena::{Arena, check::Decl as Local};
+
+        let segment = |key: &str| self.modules.get(key).ok_or_else(|| invalid(("missing", key)));
+        let target = segment(name)?;
+        let ids: HashMap<_, _> = target.slots.iter().enumerate()
+            .map(|(i, s)| ((s.module.as_str(), s.name.as_str()), i as u32)).collect();
+        let mut db = Arena::new(true);
+        for module in target.dependencies.iter().map(String::as_str).chain([name]) {
+            let owner = segment(module)?;
+            let slots = owner.slots.iter().map(|s| {
+                ids.get(&(s.module.as_str(), s.name.as_str())).copied().ok_or_else(|| invalid(s))
+            }).collect::<Result<Vec<_>>>()?;
+            for (sig, body) in owner.rows.iter().zip(&owner.bodies) {
+                // Reuse the wire relocation path for already loaded signatures.
+                let params = sig.univ_params;
+                let bytes = wire::encode(&[Decl::Axiom {
+                    univ_params: params, ty: sig.ty.clone(),
+                }]).map_err(invalid)?;
+                let (_, Local::Axiom(ty)) = db.decode_local(&bytes, &slots).map_err(invalid)?
+                    else { return Err(invalid("signature")) };
+                let decl = if sig.reducible() || (module == name && sig.is_theorem()) {
+                    let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
+                    let bytes = body.read(&mut file)?;
+                    drop(file);
+                    let (arity, d) = db.decode_local(&bytes, &slots).map_err(invalid)?;
+                    let actual = match d {
+                        Local::Def(t, _) if sig.reducible() => t,
+                        Local::Theorem(t, _) if sig.is_theorem() => t,
+                        _ => return Err(invalid("body kind")),
+                    };
+                    if arity != params || !db.equal(actual, ty) {
+                        return Err(invalid("body signature"))
+                    }
+                    d
+                } else {
+                    Local::Axiom(ty)
+                };
+                let id = db.add(params, decl, fuel).map_err(invalid)?;
+                if ids.get(&(module, sig.name.as_str())) != Some(&id) {
+                    return Err(invalid("declaration order"))
+                }
+            }
+        }
+        Ok(())
+    }
 }

@@ -29,6 +29,10 @@ prefix). The smoke test runs one pass without performance thresholds.
 - Spine and projection use public def_eq, including type checks. Size counts
   arguments or tail observations. Level substitution reverses the parameters.
   Wire encodes a chain of definitions and replays it, including decoding.
+- `k1.replay` and `k1-arena.replay` time one batch of six independent K1
+  wire files embedded from the K1 corpus. Parsing, elaboration and encoding
+  happen before timing. Size counts source declarations across all files.
+  RSS samples the whole process after each case and includes earlier workloads.
 - Append measures each interval since the previous size, normalized to 1,000
   declarations per operation. Axioms share a Nat type. RSS includes allocator
   retention and earlier workloads. It is blank (JSON null) without Linux procfs.

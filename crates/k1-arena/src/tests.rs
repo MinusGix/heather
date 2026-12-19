@@ -55,6 +55,16 @@ fn all_formers() {
         let v = db.import(&arg).unwrap();
         for node in cases {
             let e = Lam(d.clone(), node.expr()).expr();
+            let bytes = k1::wire::encode(&[k1::Decl::Axiom {
+                univ_params: 15,
+                ty: e.clone(),
+            }])
+            .unwrap();
+            let slots: Vec<_> = (0..12).collect();
+            let (15, check::Decl::Axiom(decoded)) = db.decode_local(&bytes, &slots).unwrap() else {
+                panic!("wrong declaration")
+            };
+            assert_eq!(db.export(decoded), e);
             let x = db.import(&e).unwrap();
             assert_eq!(db.view(x).loose_bvars as u64, e.loose_bvars());
             let bytes = db.encode(x);
@@ -141,4 +151,52 @@ fn malformed() {
     let mut extra = bytes;
     extra.push(0);
     assert!(Arena::decode(&extra).is_none());
+}
+
+#[test]
+fn replay_limits_and_framing() {
+    use k1::{
+        Decl, Error,
+        wire::{Limits, encode},
+    };
+    let axiom = Decl::Axiom {
+        univ_params: 1,
+        ty: Sort(LevelExpr::param(0)).expr(),
+    };
+    let bytes = encode(std::slice::from_ref(&axiom)).unwrap();
+    let limits = Limits::default();
+    assert_eq!(replay(&bytes, limits).unwrap(), (1, 1));
+    for end in 0..bytes.len() {
+        assert!(matches!(replay(&bytes[..end], limits), Err(Error::Wire)));
+    }
+    for small in [
+        Limits { nodes: 0, ..limits },
+        Limits {
+            declarations: 0,
+            ..limits
+        },
+        Limits {
+            elements: 1,
+            ..limits
+        },
+        Limits {
+            offsets: 0,
+            ..limits
+        },
+    ] {
+        assert!(matches!(replay(&bytes, small), Err(Error::Wire)));
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(matches!(replay(&trailing, limits), Err(Error::Wire)));
+
+    // Find the exact cost of one axiom, independent of checker tuning.
+    let fuel = (1..100)
+        .find(|&fuel| replay(&bytes, Limits { fuel, ..limits }).is_ok())
+        .unwrap();
+    let two = encode(&[axiom.clone(), axiom]).unwrap();
+    assert!(matches!(
+        replay(&two, Limits { fuel, ..limits }),
+        Err(Error::Fuel)
+    ));
 }
