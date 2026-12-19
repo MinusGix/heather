@@ -1,0 +1,138 @@
+# `scripts/lean-import`: Heather from Lean's own reading of a Lean module
+
+The x86-64 model copied into `lib/x86` is 414 Lean files. Copying them by
+hand loses accuracy in small ways, and no reader would find the losses.
+This directory prints the Heather from what Lean itself understood of each
+file, by fixed rules, so that the copy says what the source says and any
+place it does not is a rule one can read.
+
+`lib/x86/README.md` is the reader's side: how each Lean form is written in
+Heather (§2 there), what stands for each function of Lean's core library
+(§3), and the departures (§4). This file is the importer's side: how to run
+it, what it keeps between runs, and how to change it.
+
+## How it works
+
+1. **`Dump.lean`** runs inside Lean on one module of the model. For each
+   command of the file it writes the syntax tree, and beside it what the
+   elaborator found: for every term the constant it resolved to, its type
+   and the type expected of it, and the signature of every constant named.
+   The result is one JSON file for each module.
+2. **`model_types.py`** reads all the dumps and writes
+   `model-types.json`, the names of the model's types. A constructor that
+   would be spelled as one of them is renamed where its type is declared
+   (`issues/type-and-constructor-of-one-name.md`), and that has to be known
+   before the first module is printed.
+3. **`translate.py`** prints one Heather module from one dump. It does not
+   parse Lean and does not guess what a name means: which function a dotted
+   name is, which arguments are implicit, what type a `fun` has, all come
+   from the dump.
+4. **`check.sh`** has Heather's kernel check what was printed.
+
+A form with no rule is not approximated. The declaration is printed as a
+`// TODO(lean-import): …` comment holding the Lean source, and counted in
+the report on stderr; a module is done when that count is zero. A theorem
+is printed as a `// THEOREM(lean-import)` comment holding its statement,
+since its proof has to be made afresh in Heather.
+
+## Running it
+
+Lean 4.33.1 (the toolchain upstream pins; `lake` on `PATH`), in a checkout
+of upstream at the commit `lib/x86/README.md` names, built once:
+
+```bash
+cd <rattle>/x86-model/x86/lean && lake build X86
+```
+
+Dump the modules (paths under `X86/`, without `.lean`), then the type
+names:
+
+```bash
+scripts/lean-import/dump.sh <rattle>/x86-model/x86/lean <json dir> State/Cet State/Debug
+```
+
+```bash
+python3 scripts/lean-import/model_types.py <json dir>
+```
+
+Print them into `lib/`, in the order they import each other, and check:
+
+```bash
+scripts/lean-import/run.sh <rattle>/x86-model/x86/lean <json dir> lib State/Cet State/Debug
+```
+
+```bash
+scripts/lean-import/check.sh lib state/cet state/debug
+```
+
+`check.sh` checks under `--cache`. A name can be resolved differently with
+and without it (`issues/same-name-resolved-differently-under-cache.md`), so
+a batch is also checked once without:
+
+```bash
+target/release/heather check --limits dev,cpu=900 lib/x86.hthr
+```
+
+A new module is then added to `lib/x86.hthr`, and `scripts/fmt --check
+lib/x86` and `heather check --cache --review` are run on it; the printer's
+output is already in the formatter's form.
+
+## What is kept between runs
+
+| File | What it holds | Written by |
+|---|---|---|
+| `names.json` | The Heather name of every constructor printed so far; `type:` the name of a type that had to be renamed (`Sem.Env` is `Sem_Env`); `large:` the aliases that are one universe up because they mention `Prop`; `module:` the Lean module that declares each type | `translate.py`, a module at a time, in order |
+| `model-types.json` | The names of the model's types | `model_types.py` |
+| `overrides/<Lean module>.hthr` | Declarations written by hand for that module: `//@ replace <Lean name>` … `//@ end`, `//@ omit <Lean name>`, and `//@ header` … `//@ end` for lines of its header | by hand; none so far |
+
+`names.json` is why modules are printed in import order: a module's
+constructors are named when it is printed, and later modules look the names
+up. Printing one module again is safe once those it imports are in the
+file.
+
+## The rules, by where they live
+
+`translate.py` is one class. A term's rule is the method named for its
+syntax kind (`t_Term_app`, `t_Term_match`, `t_Term_do`); a command's is
+`d_…`. Each rule that answers to something Heather lacks adds the issue's
+name to the module's header as a `// workaround: [[issue]]` marker, so that
+the spelling can be turned back by script when the gap closes.
+
+| Lean | Rule | Where |
+|---|---|---|
+| a constructor | its name with a capital; `Type_Ctor` for every constructor of a type one of whose names a type of the model, a standard type, or an earlier constructor of the module has; `Type::Ctor` at a use where two types in scope share the name | `assign_ctor_names`, `sharers`, `ctor_name` |
+| a core function (`List.map`, `BitVec.toNat`) | the table `CORE`: a member called with a dot, a path, or a template | `core_call` |
+| a model function `X86.A.f x` | `x.f()` where Heather can call it with a dot, else `A::f(x)` | `model_call` |
+| named arguments | put in their parameters' places | `place_named` |
+| `structure`, `{ s with … }` | `record`, `s with { … }` (a nested field as a nested update) | `with_update` |
+| `inductive` with indices | indices as parameters, an equation for each in every constructor | `relation` |
+| `[DecidableEq π]` on a type | the equality test as the type's first value parameter | `unbound` |
+| `match` on several values, whole-value names, or-patterns | a pair; `_` and a `let`; a row for each alternative | `match_build`, `match_rows` |
+| a deep pattern in a recursive function | a match inside the constructor's arm | `flat_arms` |
+| `do`, `←`, `return`, `if`/`match` in `do` | a block with `let x <- e;`, `(<- e)`, `Pointed::ret(…)` | `do_seq`, `do_element`, `hoist` |
+| a `do` block that is an argument | a block of its own, with `M := <carrier>` on its `Pointed::ret` | `t_Term_do`, `carrier_arg` |
+| `instance : Monad M` | `instance Bind<M>` and `instance Pointed<M>` | `d_instance` |
+| `variable`, `section`, `namespace` | binders added to the declarations that use them | `variable_binders` |
+| `def f : A → B \| p => e` | a function of the arguments matched | `equations` |
+| `deriving DecidableEq` | `generate decidable_eq(T);` | `deriving` |
+| an alias of a type that mentions `Prop` | `→ Type<1>` | `large` |
+
+## Changing it
+
+- **A form has no rule.** The report names it and the declaration. Add
+  the rule where the table says its kind lives, print the module again,
+  and check. `python3 scripts/lean-import/translate.py <dump> <source>`
+  alone prints to stdout.
+- **A rule prints something Heather refuses.** The check is the test of
+  every rule: a rule is right when what it prints checks and reads as its
+  source. Three rules were wrong in ways found only because the check
+  refused their output (a named argument put in the wrong place; a nested
+  `do` whose actions ran in the block outside it; a self-reference printed
+  as a pattern variable), so no batch is taken on reading alone.
+- **Heather cannot say it.** File the gap (`scripts/issue new`), print the
+  nearest thing under a marker, and record the departure in
+  `lib/x86/README.md` §4 if the module then says something its source does
+  not.
+- **One declaration needs a hand.** Write it in
+  `overrides/<Lean module>.hthr`, where it replaces what the printer would
+  print, and say why in `lib/x86/README.md` §4.
