@@ -1,6 +1,6 @@
 {
   "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
-  "phase": "fetch",
+  "phase": "suite",
   "master": true,
   "state": "running",
   "suite": null,
@@ -26,5 +26,5 @@
     "reason": null,
     "date": "2026-12-19T12:19:59Z"
   },
-  "date": "2026-12-19T12:34:23Z"
+  "date": "2026-12-19T12:40:56Z"
 }
