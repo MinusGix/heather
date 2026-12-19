@@ -1,12 +1,12 @@
 {
-  "commit": "a7aa46b70a82442dde9446338bcd784b53597e8f",
-  "phase": "done",
+  "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
+  "phase": "fetch",
   "master": true,
-  "state": "incomplete",
+  "state": "running",
   "suite": null,
   "failed": null,
   "failed_targets": [],
-  "reason": "Missing or incomplete suite summary (exit 1)",
+  "reason": null,
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
     "date": "2026-12-08T08:53:25Z",
@@ -26,5 +26,5 @@
     "reason": null,
     "date": "2026-12-19T12:19:59Z"
   },
-  "date": "2026-12-19T12:29:09Z"
+  "date": "2026-12-19T12:34:23Z"
 }
