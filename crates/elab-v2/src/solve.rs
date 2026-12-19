@@ -25,7 +25,7 @@ struct Meta {
     domains: Vec<E>,
 }
 enum Goal {
-    Equal(E, E),
+    Equal(E, E, Box<Context>),
     Instance { hole: E, ty: E, context: Box<Context> },
 }
 struct Constraint { keys: Vec<Key>, goal: Goal, span: Span }
@@ -459,6 +459,17 @@ impl Elab<'_> {
                     work.tick()?;
                     work.sub(b,&stack.pop().unwrap())?
                 }
+                Var(i) if let Some(level) = self.ctx.len().checked_sub(*i as usize + 1)
+                    && let Some(def) = self.ctx.definitions.get(&level) => {
+                    def.used.set(true);
+                    self.work.borrow_mut().tick()?;
+                    let by = *i as usize + 1;
+                    let mut cache = def.lifted.borrow_mut();
+                    if cache.as_ref().is_none_or(|(n,_)| *n != by) {
+                        *cache = Some((by,self.up(&def.value,by)?));
+                    }
+                    self.zonk(&cache.as_ref().unwrap().1)?
+                }
                 Const(..) if unfold && let Some(body) = self.unfold(h)? => body,
                 _ => match self.iota(h,&stack)? {
                     Some((value,used)) => {
@@ -723,8 +734,7 @@ impl Elab<'_> {
         Ok(())
     }
     fn watch(&mut self, a: &E, b: &E, span: Span, keys: Vec<Key>) {
-        let close = |t: &E| bind(&self.ctx.types, t.clone(), true);
-        self.enqueue(Goal::Equal(close(a), close(b)), span, keys);
+        self.enqueue(Goal::Equal(a.clone(), b.clone(), Box::new(self.ctx.clone())), span, keys);
     }
     // Search needs the original local instances even after leaving a binder.
     pub(super) fn defer_instance(&mut self, hole: &E, ty: &E, span: Span) -> Result<bool> {
@@ -740,6 +750,8 @@ impl Elab<'_> {
         Ok(false)
     }
     fn enqueue(&mut self, goal: Goal, span: Span, keys: Vec<Key>) {
+        // A delayed conversion can unfold a definition after its block closes.
+        for def in self.ctx.definitions.values() { def.used.set(true) }
         let id = self.metas.queue.len();
         for &key in &keys { self.metas.watchers(key).push(id); }
         self.metas.queue.push(Some(Constraint { keys, goal, span }));
@@ -752,7 +764,10 @@ impl Elab<'_> {
                 if let Some(Constraint { goal, span, .. }) = self.metas.queue[i].take() {
                     let saved = std::mem::take(&mut self.ctx);
                     let result = match goal {
-                        Goal::Equal(a,b) => self.unify(&a,&b,span),
+                        Goal::Equal(a,b,context) => {
+                            self.ctx = *context;
+                            self.unify(&a,&b,span)
+                        }
                         Goal::Instance { hole, ty, context } => {
                             self.ctx = *context;
                             self.solve_instance(&hole,&ty,span).map_err(|e| e.at(span))

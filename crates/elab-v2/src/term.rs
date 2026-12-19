@@ -70,8 +70,7 @@ impl<'a> Elab<'a> {
                 return checked(self.named_term(span,t.clone(),self.hole_name(*name))?)
             }
             X::Match(x,motive,arms) => {
-                let t = expected.ok_or_else(||err("match needs an expected type"))?;
-                return checked(self.match_term(*x,*motive,arms,t,span)?)
+                return self.match_term(*x,*motive,arms,expected,span)
             }
             X::Corec { target, init, fields } => {
                 let t = expected.ok_or_else(||err("corec needs an expected type"))?;
@@ -167,15 +166,24 @@ impl<'a> Elab<'a> {
 
     fn block(&mut self, stmts: &[s::StmtId], body: Option<Idx>, expected: Option<&E>) -> Result<(E,E)> {
         let mut bindings = vec![];
-        for stmt in stmts {
+        for (index, stmt) in stmts.iter().enumerate() {
             let s::Stmt::Bind { binding: s::Binding::Let | s::Binding::Const, name, ty, value }
                 = self.ast[*stmt].kind else { return Err(err("expected let binding").at(self.ast[*stmt].span)) };
             let (v,t) = if let Some(i) = ty {
                 let a = self.ty(i)?.0;
                 (self.check(value,&a)?,a)
+            } else if index + 1 == stmts.len()
+                && body.is_some_and(|b| self.ident(b) == Some(self.ast[name.kind]))
+                && let Some(goal) = expected {
+                let a = self.up(goal, index)?;
+                (self.check(value,&a)?,a)
             } else { self.infer(value)? };
+            let level = self.ctx.len();
+            self.ctx.definitions.insert(level, LocalDef {
+                value: v, lifted: Default::default(), used: Default::default(),
+            });
             self.ctx.push(Some(name.kind),t.clone());
-            bindings.push((t,v));
+            bindings.push((level,t));
         }
         let want = expected.map(|x|self.up(x,bindings.len())).transpose()?;
         let (mut t,mut u) = if let Some(b) = body { self.elaborate(b,want.as_ref())? }
@@ -184,13 +192,15 @@ impl<'a> Elab<'a> {
             if let Some(w) = want { self.unify(&a,&w,Span {start:0,end:0})? }
             (Triv(L::zero()).expr(),a)
         };
-        for (a,v) in bindings.into_iter().rev() {
-            t = Lam(a,t).expr().app(v.clone());
+        for (level,a) in bindings.into_iter().rev() {
+            let LocalDef { value: v, used, .. } = self.ctx.definitions.remove(&level).unwrap();
+            // Specialize only when the body relied on the local equation.
+            t = if used.get() { self.sub(&t,&v)? } else { Lam(a,t).expr().app(v.clone()) };
             u = self.sub(&u,&v)?;
         }
         Ok((t,u))
     }
-    fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
+    fn call(&mut self, mut h: Idx, mut args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
         let mut ls = None;
         if let X::Universes(f,us) = &self.ast[h].kind {
             ls = Some(us.iter().map(|i|self.level(*i)).collect::<Result<Vec<_>>>()?);
@@ -227,7 +237,9 @@ impl<'a> Elab<'a> {
                 (Const(id,us.clone()).expr(),self.signature(id,&us)?)
             } else if self.function.is_some_and(|h| h.name.kind == sym) {
                 if ls.is_some() { return Err(err("recursive calls inherit universes")) }
-                return self.recursive_call(args)
+                let (v,t,used) = self.recursive_call(args,explicit,span)?;
+                args = &args[used..];
+                (v,t)
             } else {
                 if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
                 return self.primitive(name,ls,args,span,expected).map_err(|e|e.at(self.ast[h].span))
@@ -281,10 +293,26 @@ impl<'a> Elab<'a> {
             Ok(ls)
         } else { (0..n).map(|_|self.fresh_level(span)).collect() }
     }
-    fn recursive_call(&mut self, args: &[Node<Arg>]) -> Result<(E,E)> {
-        let params = &self.function.unwrap().params;
-        let all = args.len() == params.len();
-        let invalid = || err("recursive call must use a direct child and preserve fixed parameters");
+    fn recursive_call(&mut self, args: &[Node<Arg>], explicit: bool, span: Span) -> Result<(E,E,usize)> {
+        let header = self.function.unwrap();
+        let params = &header.params;
+        // Preserve full calls spelling out the fixed implicit locals. Argument
+        // count alone cannot distinguish them from arguments to the result.
+        let all = explicit || (args.len() >= params.len() && params.iter().zip(args).enumerate().all(|(i,(p,a))| {
+            if p.kind.mode == Mode::Explicit { return true }
+            let mut arg = a.kind.value;
+            while let X::Group(inner) = self.ast[arg].kind { arg = inner }
+            matches!(&self.ast[arg].kind, X::Path(path)
+                if path.len()==1 && self.ctx.local(path[0].kind)==Some(i))
+        }));
+        let arity = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit).count();
+        let invalid = || {
+            let names = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit)
+                .map(|p| self.ast[p.kind.name.kind]).collect::<Vec<_>>().join(", ");
+            err(format!("recursive call must use a direct child and preserve fixed parameters. \
+                Expected recursive telescope {}({names}) before result arguments",
+                self.ast[header.name.kind])).at(span)
+        };
         let parent = self.recursion.first().ok_or_else(invalid)?.parent;
         let mut actual = args.iter();
         let mut values = Vec::new();
@@ -305,14 +333,13 @@ impl<'a> Elab<'a> {
             }
             values.push(arg);
         }
-        if actual.next().is_some() { return Err(invalid()) }
         let Var(j) = *values[parent] else { return Err(invalid()) };
         let child = self.recursion.iter().find(|c| c.field==self.ctx.len()-1-j as usize)
             .ok_or_else(invalid)?;
         let (mut v,mut ty) = self.local(child.ih)?;
         for &i in &self.varied { self.apply_known(&mut v,&mut ty,values[i].clone())? }
         self.recursive = true;
-        Ok((v,ty))
+        Ok((v,ty,arity))
     }
     fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
                  span: Span, expected: Option<&E>) -> Result<(E,E)> {

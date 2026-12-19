@@ -459,3 +459,95 @@ fn open_function_types_reduce_before_lambda_checking() {
         fn testChoice() -> Nat { choose(|x: Nat| x) }
     "#);
 }
+
+#[test]
+fn local_equations_survive_conversion() {
+    good(r#"
+        theorem alias(x: Nat): x == x { let y = x; Refl(y) }
+        theorem chain(x: Nat): x == x {
+            let y = x;
+            let z = y;
+            let y = Succ(z);
+            let p: y == Succ(x) = Refl(y);
+            Refl(z)
+        }
+        theorem arms(x: Nat): x == x {
+            match x {
+                Zero => { let y = 0; Refl(y) },
+                Succ(i) => { let y = Succ(i); Refl(y) }
+            }
+        }
+        theorem under(x: Nat): Pi(|i: Nat| x == x) {
+            let y = x;
+            |i: Nat| Refl(y)
+        }
+    "#);
+    bad("theorem wrong(x: Nat): x == x { let y = Succ(x); Refl(y) }", "mismatch");
+}
+
+#[test]
+fn match_lets_check_and_synthesize() {
+    good(r#"
+        fn pred(x: Nat) -> Nat {
+            let y = match x { Zero => 0, Succ(i) => i };
+            y
+        }
+        fn step(x: Nat) -> Nat {
+            let y = match x { Zero => 0, Succ(i) => i };
+            Succ(y)
+        }
+        theorem compute: pred(3) == step(2) = Refl();
+        theorem expected(x: Nat): x == x {
+            let y = match x { Zero => Refl(), Succ(i) => Refl() };
+            y
+        }
+    "#);
+    bad("fn wrong(x: Nat) -> Nat { let y = match x { Zero => 0, Succ(i) => () }; Succ(y) }", "mismatch");
+}
+
+#[test]
+fn recursive_header_then_result_arguments() {
+    good(r#"
+        fn Regs(W: Sort) -> Sort { Nat -> W }
+        fn shift(implicit W: Sort, r: Regs(W)) -> Regs(W) { |j: Nat| r(Succ(j)) }
+        fn write(implicit W: Sort, d: Nat, r: Regs(W), v: W) -> Regs(W) {
+            match d {
+                Zero => |j: Nat| match j { Zero => v, Succ(i) => r(Succ(i)) },
+                Succ(k) => |j: Nat| match j {
+                    Zero => r(0),
+                    Succ(i) => write(k, shift(r), v, i)
+                }
+            }
+        }
+        theorem read: write(2, |j: Nat| j, 7, 2) == 7 = Refl();
+        fn repeat(n: Nat) -> Nat -> Nat -> Nat {
+            match n { Zero => |a: Nat, b: Nat| a, Succ(i) => |a: Nat, b: Nat| repeat(i,b,a) }
+        }
+        theorem swapped: repeat(3,4,5) == 5 = Refl();
+    "#);
+    let src = "fn f(n: Nat) -> Nat { match n { Zero => 0, Succ(i) => f(f(i)) } }";
+    let e = elaborate(src).unwrap_err();
+    assert_eq!(&src[e.span], "f(f(i))");
+    assert!(e.message.contains("direct child") && e.message.contains("recursive telescope f(n)"));
+    bad("fn f(n: Nat) -> Nat -> Nat { match n { Zero => |x: Nat| x, Succ(i) => |x: Nat| f(n,x) } }", "direct child");
+}
+
+#[test]
+fn instance_trie_merges_across_positions_and_backtracks() {
+    good(r#"
+        inductive D(a: Nat, b: Nat) { Mk(x: Nat) }
+        axiom Missing(): Sort;
+        inst fn exact() -> D(1,2) { Mk(1) }
+        inst fn last(implicit b: Nat) -> D(1,b) { Mk(2) }
+        inst fn first(implicit a: Nat) -> D(a,2) { Mk(3) }
+        inst axiom blocked(inst m: Missing): D(1,2);
+        fn read(inst d: D(1,2)) -> Nat { match d { Mk(x) => x } }
+        fn before() -> Nat { read() }
+        theorem newest: before == 3 = Refl();
+        inst fn newer() -> D(1,2) { Mk(4) }
+        fn two() -> Nat { 2 }
+        fn via_alias(inst d: D(1,two)) -> Nat { match d { Mk(x) => x } }
+        fn after() -> Nat { via_alias() }
+        theorem precise: after == 4 = Refl();
+    "#);
+}

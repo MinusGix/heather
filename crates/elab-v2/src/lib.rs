@@ -155,12 +155,23 @@ struct Pending {
     signatures: Vec<E>,
     families: Vec<(u32, nominal::Family)>,
 }
+#[derive(Clone)]
+struct LocalDef {
+    value: E,
+    // Cache the weakening, never a zonked result that could go stale on rollback.
+    lifted: std::cell::RefCell<Option<(usize,E)>>,
+    used: std::cell::Cell<bool>,
+}
+
 #[derive(Default, Clone)]
 struct Context {
     types: Vec<E>,
     names: Vec<Option<SymId>>,
     index: HashMap<SymId, Vec<usize>>,
     instances: Vec<usize>,
+    // Values live in the prefix before their binder. Track conversion use
+    // because K1 checks a lambda body with an opaque parameter.
+    definitions: HashMap<usize, LocalDef>,
 }
 impl Context {
     fn len(&self) -> usize { self.types.len() }
@@ -173,6 +184,7 @@ impl Context {
     fn pop_to(&mut self, n: usize) {
         while self.len() > n {
             self.types.pop();
+            self.definitions.remove(&self.len());
             if let Some(s) = self.names.pop().unwrap() { self.index.get_mut(&s).unwrap().pop(); }
             if self.instances.last() == Some(&self.len()) { self.instances.pop(); }
         }
