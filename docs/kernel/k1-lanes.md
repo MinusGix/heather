@@ -60,7 +60,7 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 | **N — `real-slice`** | `k1/real-slice` (merged) | New `crates/k1-corpus`: 428 LOC, 128 decls, 56 thms, 0 axioms + `NOTES.md` | 428 .hthr | `6b26a16c-8258-83ea-9366-7965965000cf` | **merged** (`26a6ed3f4`, 7/7 pass + wire/fmt round-trip) | — |
 | **Review — `elab-v2-fixes`** | read-only | Fresh audit of `a32e1be53` (`elab-v2`) | read-only | `6b26a17a-2af4-83ea-95ae-1f25aae860c4` | **done** (C1 `Zero => n`, H1/H2, M1–M3 → Lane P) | — |
 | **O — `k1-modules`** | `k1/modules` (merged) | New `crates/k1-modules`: `K1S1` segments, opaque cutoff 0/3 downstream, parallel DAG | 804 | `6b26a18a-2668-83ea-9990-e711bd57d0fc` | **merged** (`1e1d6d8e5`, 7/7 pass, clippy clean) | — |
-| **P — `elab-v2-round2`** | `k1/elab-v2-round2` | `crates/elab-v2`: fix C1, H1/H2, M1–M3 from fresh review | compact | `6b26a298-3bd4-83e9-a63f-32e1eaabc0e3` | running (launched from `6b85478c7`) | pending |
+| **P — `elab-v2-round2`** | `k1/elab-v2-round2` (merged) | `crates/elab-v2` + 1-line `k1` (`pub subst_metered`): fix C1, H1/H2, M1–M3 | +453/−125 | `6b26a298-3bd4-83e9-a63f-32e1eaabc0e3` | **merged** (`6793450f8`, 102/102 + 140/140 stack green!) | clean |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
 
