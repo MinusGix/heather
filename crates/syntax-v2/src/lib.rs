@@ -36,7 +36,8 @@ pub struct Error {
 }
 
 /// Only roots are top-level. Mutual members have their own DeclIds.
-/// Symbols borrow the input. No name resolution or desugaring occurs here.
+/// Symbols borrow the input except for desugared heads (Pi, Cons, Nil,
+/// Not and Squash), whose spans point to the corresponding source syntax.
 #[derive(Debug, Default)]
 pub struct Ast<'s> {
     pub roots: Vec<DeclId>,

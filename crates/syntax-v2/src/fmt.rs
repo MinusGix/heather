@@ -233,7 +233,7 @@ impl Printer<'_> {
                     }
                     todo.push(S(if generic { ">" } else { ")" }));
                 }
-                Lambda(ps, x) => { self.params(ps, true); self.expr(*x); }
+                Lambda(ps, x) => { self.params(ps, true); todo.push(E(*x)); }
                 By(x) => { self.text("by "); self.expr(*x); }
                 If { cond, capture, yes, no } => {
                     self.text("if "); self.expr(*cond);
