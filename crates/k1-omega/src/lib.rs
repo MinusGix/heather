@@ -13,6 +13,7 @@
 //! Replay uses NatLit factors and inductive scaling lemmas. Kernel
 //! conversion of closed arithmetic can still take linear time.
 //! Limits include 128 binders, 8192 projected rows per stage, 32 cuts,
+//! 256 refutation nodes per proof, disequality depth up to 24,
 //! 64 distinct variables per normalized sum and replay literals up to
 //! 1,000,000. Search spends at most ten million fuel units even when
 //! given a larger budget. Resource exhaustion returns [OmegaError::Fuel].
@@ -32,7 +33,7 @@ mod replay;
 mod solver;
 
 use OmegaError::*;
-pub use laws::NatArithLemmas;
+pub use laws::{NatArithIds, NatArithLemmas};
 use std::collections::BTreeMap;
 
 fn literal(k: i128) -> Result<Expr> {
@@ -98,10 +99,13 @@ impl From<k1::Error> for OmegaError {
     }
 }
 type Result<T> = std::result::Result<T, OmegaError>;
+// Shared by both directions of equality and every disequality branch.
+const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
     l: &'a NatArithLemmas,
     ctx: &'a [Expr],
     f: k1::Fuel,
+    remaining: usize,
 }
 #[derive(Clone)]
 struct Bound {
@@ -209,14 +213,22 @@ impl Work<'_> {
         if depth > 24 {
             return Err(Fuel);
         }
-        if let Some((h, rest)) = ne.split_first() {
-            return Ok(h.p.app(self.equal(bs, rest, &h.a, &h.b, depth)?));
+        self.remaining = self.remaining.checked_sub(1).ok_or(Fuel)?;
+        // Try the linear solver, including its integer retries, before
+        // committing to either strict alternative. Only a concrete model
+        // establishes satisfiability. Preserve an unresolved integer gap.
+        match (self.solve(bs, depth), ne.split_first()) {
+            (Err(Unproved(Some(_))), Some((h, rest))) => {
+                Ok(h.p.app(self.equal(bs, rest, &h.a, &h.b, depth)?))
+            }
+            (result, _) => result,
         }
-        self.solve(bs, depth)
     }
 }
 impl NatArithLemmas {
-    /// Submit the proof to the kernel and return its constant ID. Search
+    /// Check the installed block against the destination before search, then
+    /// submit the proof and return its ID. Missing or substituted entries
+    /// (including same-type axioms) return [OmegaError::Kernel]. Search
     /// and kernel checking each receive the specified fuel allowance.
     pub fn prove_and_add(
         &self,
@@ -225,17 +237,30 @@ impl NatArithLemmas {
         goal: &Expr,
         fuel: u64,
     ) -> Result<u32> {
+        self.verify(env)?;
         let decl = self.prove(ctx, goal, fuel)?;
         Ok(env.add(&decl, fuel)?.start)
     }
 
     /// Produce a closed definition over an outermost-first telescope of Nat
-    /// variables and arithmetic hypotheses. Supply checked operation/law IDs
-    /// from [Self::install], including its private replay block after lt. The caller
-    /// must submit the returned declaration to [Env::add] before using it.
+    /// variables and arithmetic hypotheses using the immutable installed IDs.
+    /// This method has no destination environment. Submit the result to [Env::add]
+    /// only where the block was installed or replayed at the same IDs. Use
+    /// [Self::prove_and_add] to check the destination automatically.
     pub fn prove(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
+        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS)
+    }
+
+    fn prove_with_limit(
+        &self,
+        ctx: &[Expr],
+        goal: &Expr,
+        fuel: u64,
+        remaining: usize,
+    ) -> Result<Decl> {
         let mut w = Work {
             l: self,
+            remaining,
             ctx,
             f: k1::Fuel::new(fuel.min(10_000_000)),
         };

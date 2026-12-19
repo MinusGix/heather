@@ -32,7 +32,7 @@ use super::*;
 /// antisymm x y        : x<=y -> y<=x -> x=y
 /// ```
 #[derive(Clone, Debug)]
-pub struct NatArithLemmas {
+pub struct NatArithIds {
     pub add: u32,
     pub mul: u32,
     pub le: u32,
@@ -57,8 +57,37 @@ pub struct NatArithLemmas {
     pub antisymm: u32,
 }
 
-// Keep the public record unchanged. Private replay lemmas occupy a
-// checked contiguous block after lt in every installation.
+/// Installed laws. Field reads such as `laws.add` use [NatArithIds] through
+/// shared dereferencing. Only the installer can construct a proof handle.
+///
+/// ```compile_fail
+/// use heather_k1_omega::NatArithLemmas;
+/// fn substitute(mut laws: NatArithLemmas, axiom: u32) {
+///     laws.absurd = axiom;
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct NatArithLemmas {
+    ids: NatArithIds,
+    block: std::sync::Arc<[ExpectedDef]>,
+}
+
+// All installed definitions are monomorphic. Keep only what K1 exposes.
+#[derive(Debug)]
+struct ExpectedDef {
+    ty: Expr,
+    body: Option<Expr>,
+}
+
+impl std::ops::Deref for NatArithLemmas {
+    type Target = NatArithIds;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ids
+    }
+}
+
+// Private replay lemmas occupy a checked contiguous block after lt.
 pub(super) enum Aux {
     EvalMul = 1, MulOne, MulZero, Distrib, Spread, Product, Scale, Pad,
 }
@@ -83,21 +112,28 @@ fn subst(start: Expr, end: Expr, base: Expr, p: Expr) -> k1::Result<Expr> {
     let path = eq(f.shift(&start, 1, 0)?, v(0));
     Ok(J(lam(n(), lam(path, f.shift(&end, 1, 0)?)), base, p).expr())
 }
-fn def(env: &mut Env, ctx: &[Expr], ty: Expr, body: Expr, reducible: bool) -> k1::Result<u32> {
-    Ok(env
-        .add(
-            &Decl::Def {
-                univ_params: 0,
-                ty: bind(ctx, ty, pi),
-                body: bind(ctx, body, lam),
-                reducible,
-            },
-            1_000_000,
-        )?
-        .start)
+fn def(env: &mut Installer<'_>, ctx: &[Expr], ty: Expr, body: Expr, reducible: bool) -> k1::Result<u32> {
+    let ty = bind(ctx, ty, pi);
+    let body = bind(ctx, body, lam);
+    env.block.push(ExpectedDef {
+        ty: ty.clone(),
+        body: reducible.then(|| body.clone()),
+    });
+    let decl = Decl::Def { univ_params: 0, ty, body, reducible };
+    let id = env.kernel.add(&decl, 1_000_000)?.start;
+    if let Some(decls) = &mut env.decls {
+        decls.push(decl);
+    }
+    Ok(id)
+}
+
+struct Installer<'a> {
+    kernel: &'a mut Env,
+    block: Vec<ExpectedDef>,
+    decls: Option<&'a mut Vec<Decl>>,
 }
 // Last argument is the induction variable, following fixed Nat parameters.
-fn induction(env: &mut Env, params: usize, m: Expr, base: Expr, step: Expr) -> k1::Result<u32> {
+fn induction(env: &mut Installer<'_>, params: usize, m: Expr, base: Expr, step: Expr) -> k1::Result<u32> {
     // Insert the scrutinee binder outside the recursor's three branches.
     let mut f = k1::Fuel::new(10000);
     let motive = lam(n(), m.clone());
@@ -127,23 +163,23 @@ struct Sealed {
     path: Expr,
 }
 impl Sealed {
-    fn new(env: &mut Env, raw: u32) -> k1::Result<Self> {
-        let ty = env.decl(raw)?.ty.clone();
+    fn new(env: &mut Installer<'_>, raw: u32) -> k1::Result<Self> {
+        let ty = env.kernel.decl(raw)?.ty.clone();
         let pair = Sigma(ty.clone(), Id(ty.clone(), c(raw), v(0)).expr()).expr();
         let body = Pair(pair.clone(), c(raw), Refl(ty.clone(), c(raw)).expr()).expr();
         let pkg = def(env, &[], pair, body, false)?;
         let op = def(env, &[], ty, Fst(c(pkg)).expr(), true)?;
         Ok(Self { raw, op, path: Snd(c(pkg)).expr() })
     }
-    fn lift(&self, env: &mut Env, law: u32) -> k1::Result<u32> {
+    fn lift(&self, env: &mut Installer<'_>, law: u32) -> k1::Result<u32> {
         fn replace(t: &Expr, raw: u32, depth: u32) -> k1::Result<Expr> {
             if matches!(&**t, Const(id, _) if *id == raw) {
                 return Ok(v(depth));
             }
             Ok(t.map(&mut (), |_, e, d| replace(e, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
         }
-        let ty = env.decl(self.raw)?.ty.clone();
-        let family = replace(&env.decl(law)?.ty, self.raw, 0)?;
+        let ty = env.kernel.decl(self.raw)?.ty.clone();
+        let family = replace(&env.kernel.decl(law)?.ty, self.raw, 0)?;
         let target = k1::Fuel::new(10000).sub(&family, &c(self.op))?;
         let motive = lam(ty.clone(), lam(Id(ty, c(self.raw), v(0)).expr(),
             k1::Fuel::new(10000).shift(&family, 1, 0)?));
@@ -152,8 +188,46 @@ impl Sealed {
 }
 
 impl NatArithLemmas {
-    /// Append definitions and proofs to an environment, without assumptions.
+    /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
+        Self::append(env, None)
+    }
+
+    fn append(env: &mut Env, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
+        let mut dst = Installer { kernel: env, block: Vec::new(), decls };
+        let ids = NatArithIds::build(&mut dst)?;
+        Ok(Self { ids, block: dst.block.into() })
+    }
+
+    /// Also return every installed definition in insertion order, including
+    /// private auxiliaries and opaque bodies. Replay at the same prefix length
+    /// with [Env::add] to reuse the handle. Both installers append incrementally.
+    pub fn install_with_decls(env: &mut Env) -> k1::Result<(Self, Vec<Decl>)> {
+        let mut decls = Vec::new();
+        let laws = Self::append(env, Some(&mut decls))?;
+        Ok((laws, decls))
+    }
+
+    // Addition is the first definition. Compare the entire block, including
+    // dependencies. K1 erases opaque bodies but distinguishes them from axioms.
+    pub(super) fn verify(&self, env: &Env) -> k1::Result<()> {
+        for (offset, decl) in self.block.iter().enumerate() {
+            let entry = env.decl(self.add + offset as u32)?;
+            let matches_body = match (&entry.kind, &decl.body) {
+                (k1::Kind::Def(actual), Some(body)) => actual == body,
+                (k1::Kind::Opaque, None) => true,
+                _ => false,
+            };
+            if !matches_body || entry.univ_params != 0 || entry.ty != decl.ty {
+                return Err(k1::Error::Mismatch);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl NatArithIds {
+    fn build(env: &mut Installer<'_>) -> k1::Result<Self> {
         let two = [n(), n()];
         let three = [n(), n(), n()];
         let add = def(env, &two, n(), rec(n(), v(0), s(v(0)), v(1)), true)?;
@@ -358,7 +432,7 @@ impl NatArithLemmas {
         )?;
         let absurd = induction(env, 0, pi(l(s(v(0)), v(0)), bot()), lam(bot(), v(0)), v(0))?;
         // Simultaneous induction: handle (0,b), (S a,0), then reuse IH a b.
-        let diagonal = |env: &mut Env,
+        let diagonal = |env: &mut Installer<'_>,
                         property: &dyn Fn(Expr, Expr) -> Expr,
                         zero: Expr,
                         boundary: Expr,
@@ -521,7 +595,7 @@ impl NatArithLemmas {
                 right(m(v(3), v(2)), m(m(v(1), v(3)), v(2)), m(v(1), m(v(3), v(2))), v(0)),
             ),
         )?;
-        let raw_mul = def(env, &[], env.decl(mul)?.ty.clone(), c(mul), true)?;
+        let raw_mul = def(env, &[], env.kernel.decl(mul)?.ty.clone(), c(mul), true)?;
         let eval = def(env, &two, eq(m(v(1), v(0)), c(raw_mul).apps([v(1), v(0)])),
             refl(m(v(1), v(0))), false)?;
         let one = def(env, &[n()], eq(m(s(z()), v(0)), v(0)), c(add_zero).app(v(0)), false)?;
