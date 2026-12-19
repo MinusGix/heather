@@ -98,6 +98,11 @@ pub fn compiled(src: String, capacity: usize, expected: &str) {
 }
 
 pub fn compiled_with(cc: &str, src: String, capacity: usize, expected: &str) {
+    check_c(cc, src, capacity, Some(expected));
+}
+
+// None expects GCC's x86-64 trap instruction (SIGILL).
+pub fn check_c(cc: &str, src: String, capacity: usize, expected: Option<&str>) {
     static ID: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "k1-{}-{}",
@@ -149,7 +154,7 @@ pub fn compiled_with(cc: &str, src: String, capacity: usize, expected: &str) {
         target_arch = "x86_64",
         target_pointer_width = "64"
     ))]
-    if let Ok(n) = expected.parse::<u64>() {
+    if let Some(n) = expected.and_then(|s| s.parse::<u64>().ok()) {
         standalone(cc, &dir, n);
     }
     let mut hosted = Command::new(cc);
@@ -178,6 +183,12 @@ pub fn compiled_with(cc: &str, src: String, capacity: usize, expected: &str) {
     );
     let out = Command::new(dir.join("test")).output().unwrap();
     fs::remove_dir_all(dir).unwrap();
+    let Some(expected) = expected else {
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&out.status), Some(4));
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+        return;
+    };
     assert!(
         out.status.success(),
         "{}",

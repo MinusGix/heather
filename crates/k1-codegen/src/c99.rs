@@ -38,6 +38,7 @@ impl Emitter {
         self.next += 1;
         let v = format!("v{}", self.next);
         let rhs = match e {
+            Trap => "k1_trap()".into(),
             Unit => "(Value){0}".into(),
             Nat(n) => format!("(Value){{.kind=NAT, .number=UINT64_C({n})}}"),
             Local(i) => format!("env{}->value", "->outer".repeat(*i)),
@@ -102,14 +103,25 @@ impl Emitter {
                 arms,
                 target,
             } => {
-                let names = arms.iter().map(|x| self.expr(x, b)).collect::<Vec<_>>();
+                // An erased proof binder may expose a trap. Evaluate only
+                // the selected arm, in the original lexical environment.
+                let mut names = Vec::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    let name = format!("arm_{v}_{i}");
+                    self.function(
+                        &format!("static Value {name}(Arena *a, Slot *env, unsigned depth)"),
+                        arm,
+                        false,
+                    );
+                    names.push(name);
+                }
                 let t = self.expr(target, b);
                 let args = if names.is_empty() {
                     "NULL".into()
                 } else {
-                    format!("(Value[]){{{}}}", names.join(", "))
+                    format!("(Code[]){{{}}}", names.join(", "))
                 };
-                format!("k1_fold(a, {t}, {first}, {args}, {}, depth)", names.len())
+                format!("k1_fold(a, {t}, {first}, {args}, {}, env, depth)", names.len())
             }
             Iter { base, step, count } => {
                 let base = self.expr(base, b);

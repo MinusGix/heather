@@ -70,25 +70,33 @@ impl Machine {
         self.eval(body, &locals)
     }
 
-    fn fold<'a>(&mut self, v: &Value<'a>, first: usize, arms: &[Value<'a>]) -> Result<Value<'a>> {
-        self.frame(|m| m.fold_inner(v, first, arms))
+    fn fold<'a>(
+        &mut self,
+        v: &Value<'a>,
+        first: usize,
+        arms: &'a [Ir],
+        env: &[Value<'a>],
+    ) -> Result<Value<'a>> {
+        self.frame(|m| m.fold_inner(v, first, arms, env))
     }
 
     fn fold_inner<'a>(
         &mut self,
         v: &Value<'a>,
         first: usize,
-        arms: &[Value<'a>],
+        arms: &'a [Ir],
+        env: &[Value<'a>],
     ) -> Result<Value<'a>> {
         let Value::Data(tag, xs, rec) = v else {
             return Err(Error::InvalidIr);
         };
-        let mut f = arms.get(tag - first).ok_or(Error::InvalidIr)?.clone();
+        let arm = arms.get(tag - first).ok_or(Error::InvalidIr)?;
+        let mut f = self.eval(arm, env)?;
         for x in xs.iter() {
             f = self.call(f, x.clone())?
         }
         for &i in *rec {
-            let ih = self.fold(&xs[i], first, arms)?;
+            let ih = self.fold(&xs[i], first, arms, env)?;
             f = self.call(f, ih)?;
         }
         Ok(f)
@@ -101,6 +109,7 @@ impl Machine {
     fn eval_inner<'a>(&mut self, e: &'a Ir, env: &[Value<'a>]) -> Result<Value<'a>> {
         use Ir::*;
         Ok(match e {
+            Trap => return Err(Error::Trap),
             Unit => Value::Unit,
             Nat(n) => Value::Nat(*n),
             Local(i) => env[env.len() - 1 - i].clone(),
@@ -152,9 +161,8 @@ impl Machine {
                 arms,
                 target,
             } => {
-                let arms = self.many(arms, env)?;
                 let target = self.eval(target, env)?;
-                self.fold(&target, *first, &arms)?
+                self.fold(&target, *first, arms, env)?
             }
             Iter { base, step, count } => {
                 let mut acc = self.eval(base, env)?;

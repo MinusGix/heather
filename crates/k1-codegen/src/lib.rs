@@ -2,7 +2,8 @@
 //! the spec's verified object format. Both engines check every Nat successor.
 //! An error (including one in a strict, unused argument) is inconclusive.
 //! Direct type applications specialize before erasure. Proof domains disappear
-//! only because live transports must reduce on Refl. Nominal data, including
+//! when transports reduce on Refl or sealed order evidence is irrelevant.
+//! Empty elimination traps if reached. Nominal data, including
 //! nominal proofs, always retain their tag. Saturate constructors, recursors,
 //! projections and corecursors. Corecursors require a live state type.
 //! Only projection runs a step. As elsewhere, indices and state are strict.
@@ -22,6 +23,7 @@ pub enum Error {
     Axiom(u32),
     Opaque(u32),
     Unsupported(&'static str),
+    Trap,
     Overflow,
     DepthLimit,
     InvalidIr,
@@ -36,9 +38,11 @@ type Result<T> = std::result::Result<T, Error>;
 type Term = Box<Ir>;
 
 /// Locals count live binders from the inside. Tags are K1 minor slots
-/// within a block. A fold applies the selected arm to fields then IHs.
+/// within a block. A fold evaluates only the selected arm, then applies
+/// it to fields and induction hypotheses.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ir {
+    Trap,
     Unit,
     Nat(u64),
     Succ(Term),
@@ -160,6 +164,29 @@ fn type_family(mut ty: &Expr) -> bool {
     matches!(**ty, Sort(_))
 }
 
+// K1 order recurses on both Nats, returning only Unit or Empty.
+fn order(ty: &Expr) -> bool {
+    if let App(f, _) = &**ty
+        && let ElimNat(_, base, step, _) = &**f
+        && let Lam(_, zero) = &**base
+        && matches!(**zero, Unit(_))
+        && let Lam(_, ih) = &**step
+        && let Lam(_, inner) = &**ih
+        && let Lam(_, body) = &**inner
+        && let ElimNat(_, stop, next, n) = &**body
+        && matches!(**n, Var(0))
+        && matches!(**stop, Empty(_))
+        && let Lam(_, rec) = &**next
+        && let Lam(_, call) = &**rec
+        && let App(g, pred) = &**call
+        && matches!(**g, Var(3))
+        && matches!(**pred, Var(1))
+    {
+        return true;
+    }
+    false
+}
+
 impl Lower<'_> {
     fn head(&self, e: &Expr) -> Result<Expr> {
         Ok(self.env.whnf_in(0, &self.ctx, e, BUDGET)?)
@@ -183,14 +210,56 @@ impl Lower<'_> {
         self.head(&ty)
     }
 
+    // Omega seals order as fst(pkg) with a public path raw = fst(pkg).
+    // Check the raw family at generic arguments, never unfold the opaque
+    // package or its laws. Unlike raw Unit/Empty, the sealed predicate
+    // cannot reduce to a live type at a particular pair of indices.
+    fn sealed_order(&self, ty: &Expr) -> Result<bool> {
+        if let App(f, _) = &**ty
+            && let App(op, _) = &**f
+            && let Fst(pkg) = &**op
+            && let Const(id, levels) = &**pkg
+            && levels.is_empty()
+            && matches!(self.env.decl(*id)?.kind, Kind::Opaque)
+            && let Sigma(_, path) = &*self.env.decl(*id)?.ty
+            && let Id(_, raw, x) = &**path
+            && matches!(**x, Var(0))
+            && let Const(i, ls) = &**raw
+            && ls.is_empty()
+            && let Kind::Def(body) = &self.env.decl(*i)?.kind
+            && let Lam(_, inner) = &**body
+            && let Lam(_, result) = &**inner
+        {
+            return Ok(order(result));
+        }
+        Ok(false)
+    }
+
+    fn nominal(&self, ty: &Expr) -> Result<bool> {
+        Ok(matches!(&**ty.spine().0, Const(id, _)
+            if matches!(self.env.decl(*id)?.kind, Kind::Ind | Kind::CoInd)))
+    }
+
     // Never guess a layout for a type family stuck on runtime data.
     fn live(&self, ty: &Expr) -> Result<bool> {
         match &**ty {
             Sort(_) | Squash(_) | SEq(..) | Id(..) => Ok(false),
-            Nat | Unit(_) | Pi(..) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
-            _ if matches!(&**ty.spine().0, Const(id,_) if matches!(self.env.decl(*id)?.kind,Kind::Ind | Kind::CoInd)) => {
-                Ok(true)
+            Pi(a, b) if self.sealed_order(&self.head(a)?)? => {
+                let mut ctx = self.ctx.clone();
+                ctx.push(a.clone());
+                let result = self.env.whnf_in(0, &ctx, b, BUDGET)?;
+                // A refutation carries no data. Reject a stuck codomain
+                // that might become Empty after substituting an index.
+                match &*result {
+                    Empty(_) => Ok(false),
+                    Sort(_) | Squash(_) | SEq(..) | Id(..) | Nat | Unit(_)
+                    | Pi(..) | Sigma(..) | SEmpty(_) => Ok(true),
+                    _ if self.nominal(&result)? || self.sealed_order(&result)? => Ok(true),
+                    _ => Err(Error::Unsupported("dynamic type")),
+                }
             }
+            Nat | Unit(_) | Pi(..) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
+            _ if self.nominal(ty)? => Ok(true),
             // Indexed matches such as BitVec.head use Unit at zero and a
             // data type at successors. Both occupy one live Value slot.
             ElimNat(_, base, step, _)
@@ -201,22 +270,8 @@ impl Lower<'_> {
             {
                 Ok(true)
             }
-            // K1 order recurses on both Nats. Its only possible results
-            // are Unit and Empty, both live. Check the exact recursive step.
-            App(f, _) if let ElimNat(_, base, step, _) = &**f
-                && let Lam(_, zero) = &**base
-                && matches!(**zero, Unit(_))
-                && let Lam(_, ih) = &**step
-                && let Lam(_, inner) = &**ih
-                && let Lam(_, body) = &**inner
-                && let ElimNat(_, stop, next, n) = &**body
-                && matches!(**n, Var(0))
-                && matches!(**stop, Empty(_))
-                && let Lam(_, rec) = &**next
-                && let Lam(_, call) = &**rec
-                && let App(g, pred) = &**call
-                && matches!(**g, Var(3))
-                && matches!(**pred, Var(1)) => Ok(true),
+            _ if order(ty) => Ok(true),
+            _ if self.sealed_order(ty)? => Ok(false),
             _ => Err(Error::Unsupported("dynamic type")),
         }
     }
@@ -303,8 +358,18 @@ impl Lower<'_> {
                 self.live.pop();
                 if keep { Ir::Lam(body) } else { *body }
             }
-            App(..) | Const(..) => self.spine(e, &ty)?,
-            _ => return Err(Error::Unsupported("absurd elimination")),
+            App(..) | Const(..) => {
+                let ir = self.spine(e, &ty)?;
+                // Applying an erased refutation cannot produce a value.
+                if matches!(*ty, Empty(_)) { Ir::Trap } else { ir }
+            }
+            ElimEmpty(_, evidence) | ElimSEmpty(_, evidence) => {
+                // Still reject live opaque dependencies of the contradiction.
+                self.term(evidence)?;
+                Ir::Trap
+            }
+            UnsquashEmpty(_) => Ir::Trap,
+            _ => return Err(Error::Unsupported("live term")),
         })
     }
 
