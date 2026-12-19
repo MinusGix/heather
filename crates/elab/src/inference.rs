@@ -272,6 +272,24 @@ impl Inference<'_> {
         Some(Expr { kind: call, span: e.span })
     }
 
+    /// A collection literal that nothing in its call gives a container
+    /// falls back to a list of its first item's type, as a numeral falls
+    /// back to `Nat` (issues/collection-literal-argument-never-falls-back.md):
+    /// in `transfer(o, [x])` with `transfer({n: Nat}, o: Order, ms:
+    /// List<Move(n)>)`, only the literal can say what `n` is, and it is
+    /// checking-only, so it waited for `n` for ever. The literal ascribed
+    /// so, for the call's last resort, when every other argument has had
+    /// its turn; `None` for any other expression, an empty literal (it
+    /// names no item type) and a module without `List`.
+    pub(crate) fn list_fallback(&self, e: &Expr) -> Option<Expr> {
+        let ExprKind::CollectionLit(items) = &e.kind else { return None };
+        let first = items.first()?;
+        self.lookup_inductive("List")?;
+        let at = |kind| Ty { kind, span: e.span };
+        let list = at(TyKind::Named { name: "List".into(), args: vec![at(TyKind::TypeOf(Box::new(first.clone())))] });
+        Some(Expr { kind: ExprKind::Ascribe { expr: Box::new(e.clone()), ty: Box::new(list) }, span: e.span })
+    }
+
     /// `xs.at(i)` and `xs.put(i, v)` on a list at a word index (`xs[i]`,
     /// `xs[i] := v` with `i: u64`; issues/owned-u64-indexing-auto-bounds.md):
     /// a list's index is a `Nat`, so the read is the proven

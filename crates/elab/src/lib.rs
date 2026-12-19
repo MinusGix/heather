@@ -1714,13 +1714,21 @@ impl application::ImplicitApplicationElab for Elaborator {
         // end of a block checks as it would without the bind.
         let continuation = matches!(&argument.kind, ExprKind::Lam { binders, .. }
             if binders.len() == 1 && binders[0].name.starts_with("#bind"));
+        // A non-empty collection literal is checking-only (its container is
+        // the position's), and falls back to a list when nothing else names
+        // one (`Inference::list_fallback`).
+        let collection = matches!(&argument.kind, ExprKind::CollectionLit(items) if !items.is_empty());
         application::ArgumentClass {
             checking_only: annotated_lambda || literal || continuation || AppUnify(self).is_checking_only(cx, argument),
-            fallback_infer: annotated_lambda || literal || continuation || AppUnify(self).deferral_can_fall_back(cx, argument),
+            fallback_infer: annotated_lambda || literal || continuation || collection
+                || AppUnify(self).deferral_can_fall_back(cx, argument),
         }
     }
 
     fn infer_application_argument(&self, cx: &Cx, argument: &Expr) -> R<(Term, Type, Level)> {
+        if let Some(list) = inference::Inference(self).list_fallback(argument) {
+            return self.elab_infer(cx, &list);
+        }
         self.elab_infer(cx, argument)
     }
 

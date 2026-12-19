@@ -1,0 +1,38 @@
+// A collection literal names no container: at a call it waits for the
+// parameter's type and is checked there. When nothing else in the call
+// settles that type, a literal with an item falls back to a list of its
+// first item's type, as a numeral falls back to `Nat`
+// (issues/collection-literal-argument-never-falls-back.md). Met in the x86-64
+// model's `Sem.transfer(…, [move])`, where only the list can say the width.
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat; import list; import bitvec;
+
+record Move(n: Nat) { value: BitVec(n), dst: Nat }
+
+fn moves({n: Nat}, ms: List<Move(n)>) → Nat { n + ms.len() }
+
+// Only the literal mentions `n`: it is read as `List<Move(4)>`.
+theorem one_move_fixes_width(m: Move(4)): moves([m]) = 5 { refl }
+theorem two_moves_fix_width(m, k: Move(2)): moves([m, k]) = 4 { refl }
+
+// An item that is itself a call, and the literal under a λ whose binder
+// the call's own type gives.
+fn mk({n: Nat}, x: Move(n)) → Move(n) { x }
+theorem called_item(m: Move(7)): moves([mk(m)]) = 8 { refl }
+fn each({n: Nat}, xs: List<Move(n)>) → List<Nat> { xs.map(λ m => moves([m])) }
+theorem each_counts(m: Move(3)): each([m, m]) = [4, 4] { refl }
+
+// A later argument still settles the container first: here the literal is
+// checked as `List<Nat>` because `y` is a `Nat`, never inferred.
+fn firstOr<A>(xs: List<A>, y: A) → A {
+    match xs {
+        Cons(x, _) => x,
+        Nil => y,
+    }
+}
+theorem later_argument_wins(): firstOr([1, 2], 9) = 1 { refl }
+
+// An empty literal names no item, so nothing falls back.
+// expect-error: was deferred
+fn no_item() → Nat { moves([]) }
