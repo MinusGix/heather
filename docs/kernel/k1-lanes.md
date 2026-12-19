@@ -63,7 +63,8 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 | **P — `elab-v2-round2`** | `k1/elab-v2-round2` (merged) | `crates/elab-v2` + 1-line `k1` (`pub subst_metered`): fix C1, H1/H2, M1–M3 | +453/−125 | `6b26a298-3bd4-83e9-a63f-32e1eaabc0e3` | **merged** (`6793450f8`, 102/102 + 140/140 stack green!) | audited (`6b26a8d2-...`, R1–R7 → Lane T) |
 | **Q — `api-unify`** | `k1/api-unify` (merged) | `Module::extend_with` (deletes `k1-cli/build.rs`, `k1-corpus` 4.1× faster!) + hole errors + deferred instances | −72 net | `6b26a7ad-34b8-83e9-993e-9edf3fb540de` | **merged** (`2371d4764`, 127/127 + clippy clean) | — |
 | **R — `arena-proto`** | `k1/arena-proto` (merged) | New `crates/k1-arena`: 24 B flat `ExprId(u32)`, 43× faster drop, −59% RSS, 715× DAG eq, 5.6× wire | 783 | `6b26a7bb-cca4-83ea-bb24-39bad11f80d5` | **merged** (`6ebfaddff`, 5/5 + clippy clean) | — |
-| **S — `lean-start`** | `k1/lean-start` | New `lean/k1/`: `K1/Level.lean` + `K1/Syntax.lean` + `lakefile.toml` following `k1-metatheory.md` | Lean 4 | `6b26a8c2-e508-83ea-96d2-f924a85550ee` | running (launched from `ac76cf9ad`) | — |
+| **S — `lean-start`** | `k1/lean-start` (merged) | `lean/k1/`: Lean 4.19.0 `K1.Level` + `K1.Syntax`, **26 checked theorems, 0 sorry** | 449 Lean | `6b26a8c2-e508-83ea-96d2-f924a85550ee` | **merged** (`9cb6ed5c9`, `lake build` + axioms clean) | — |
+| **T — `elab-v2-round3`** | `k1/elab-v2-round3` | `crates/elab-v2`: fix R1–R7 (WHNF groundness, pair-memo eq, instance depth, open synth, `brief`, motive map, mixed-floor cycles) | compact | `6b26aa17-8e50-83e9-bed2-4094140a90f9` | running (launched from `60d01ec48`) | pending |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
 
