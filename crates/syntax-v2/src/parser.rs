@@ -513,7 +513,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 By | If | Match | Corec => return false,
                 Assign if depth == 0 && goal => return true,
-                Define => return true,
+                Define if depth == 0 => return true,
                 LBrace => return depth == 0 && goal,
                 Semi if depth == 0 => return false,
                 RBrace | Let | Var | Const => return false,
@@ -536,37 +536,46 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let i = self.pos.0 as usize;
         let ts = &self.ast.tokens;
         if ts[i-1].span.end != ts[i].span.start { return false; }
-        let end = ts.len().min(i + 128);
+        const BUDGET: usize = 128;
+        let end = ts.len().min(i + BUDGET);
         // Monotone token cursor: extend a known '>'-free window only by
         // its new suffix. No parse results or per-position tables.
         if i < self.no_gt_end && !ts[self.no_gt_end..end].iter().any(|t| t.kind == Gt) {
             self.no_gt_end = end;
             return false;
         }
-        let mut depth = 0;
-        let mut parens = 0;
+        // Each delimiter has its own count of possible generic openers.
+        // Leaving it discards unmatched '<' comparisons in that expression.
+        let mut levels = [(Eof, 0u8); BUDGET];
+        let mut level = 0;
         let mut brackets = 0;
-        let mut constructors = 0;
         let mut saw_close = false;
         for (j,t) in ts.iter().enumerate().take(end).skip(i) {
             match t.kind {
-                Lt => depth += 1,
+                Lt => levels[level].1 += 1,
                 Gt => {
                     saw_close = true;
-                    depth -= 1;
-                    if depth == 0 {
-                        if parens != 0 || brackets != 0 || constructors != 0 { return false; }
+                    if levels[level].1 == 0 { continue; }
+                    levels[level].1 -= 1;
+                    if level == 0 && levels[level].1 == 0 {
                         return !matches!(ts[j+1].kind,
                             Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By | LAngle);
                     }
                 }
-                LParen => parens += 1,
-                RParen if parens > 0 => parens -= 1,
-                LBracket => brackets += 1,
-                RBracket if brackets > 0 => brackets -= 1,
-                LAngle => constructors += 1,
-                RAngle if constructors > 0 => constructors -= 1,
+                LParen | LBracket | LAngle => {
+                    level += 1;
+                    let close = match t.kind {
+                        LParen => RParen,
+                        LBracket => { brackets += 1; RBracket }
+                        _ => RAngle,
+                    };
+                    levels[level] = (close, 0);
+                }
+                RParen | RBracket | RAngle if t.kind == levels[level].0 => {
+                    if t.kind == RBracket { brackets -= 1; }
+                    level -= 1;
+                }
                 Semi if brackets > 0 => {}
                 Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus |
                 Not | Squash | Assign | Eq | Approx | Concat => {}
@@ -614,7 +623,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
-        let mut angles = 0;
+        let mut angle_depths = Vec::new();
         let mut delimiters = 0usize;
         let mut stack = Vec::new();
         'operand: loop {
@@ -725,7 +734,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Scope | Lt if self.generic_start(lhs) => {
                         let scoped = self.eat(Scope);
                         self.bump();
-                        angles += 1;
+                        angle_depths.push(delimiters);
                         stack.push(Frame::Angles(lhs, Vec::with_capacity(1), scoped));
                         continue 'operand;
                     }
@@ -766,9 +775,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     _ => 0,
                 };
                 let k = match self.kind() {
-                    Gt if angles > 0 || context == Context::Bound => Eof,
+                    Gt if angle_depths.last() == Some(&delimiters) || context == Context::Bound => Eof,
                     Assign if min > 5 => Assign,
-                    Assign if angles > 0 => Eq,
+                    Assign if !angle_depths.is_empty() => Eq,
                     Assign if delimiters > 0 && context != Context::Value => Eq,
                     Assign if self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
@@ -841,7 +850,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             continue 'operand;
                         }
                         self.need(Gt, ">")?;
-                        angles -= 1;
+                        angle_depths.pop();
                         self.push(self.ast[f].span.start, Expr::Generic(f,args,scoped))
                     }
                     Some(Frame::Levels(f, mut levels)) => {

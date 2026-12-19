@@ -130,3 +130,42 @@ fn comparisons_respect_anonymous_constructor_boundaries() {
         assert!(parse_decl(&format!("axiom t: {expr};")).is_err(), "{expr}");
     }
 }
+
+#[test]
+fn theorem_proof_delimiters_ignore_nested_named_arguments() {
+    for (src, goal, proof) in [
+        ("theorem t: P = prove([T; n], witness := x);", "P", "prove([T; n], witness := x)"),
+        ("theorem t: x = [T; n] := p;", "x = [T; n]", "p"),
+    ] {
+        let ast = parse_decl(src).unwrap();
+        let Item::Theorem(_, ty, body) = ast[ast.roots[0]].kind.item else { panic!() };
+        assert_eq!(&src[ast[ty].span], goal);
+        assert_eq!(&src[ast[body].span], proof);
+    }
+}
+
+#[test]
+fn generic_closers_respect_nested_comparisons() {
+    for arg in ["⟨a > b, c⟩", "⟨a < b, c⟩", "⟨a<b, c⟩", "(a > b)", "[a > b; n]",
+                "⟨G<A>, (a > b)⟩"] {
+        let src = format!("axiom t: F<{arg}>;");
+        let ast = parse_decl(&src).unwrap();
+        let Item::Axiom(_, ty) = ast[ast.roots[0]].kind.item else { panic!() };
+        let Expr::Generic(_, args, false) = &ast[ty].kind else { panic!("{src}") };
+        assert_eq!(args.len(), 1);
+        assert_eq!(&src.as_str()[ast[args[0].kind.value].span], arg);
+    }
+}
+
+#[test]
+fn unclosed_generics_do_not_borrow_constructor_comparisons() {
+    for expr in ["F<⟨a > b, c⟩", "F<⟨a < b, c⟩"] {
+        // Without a final '>', the outer '<' is itself a comparison.
+        let src = format!("axiom t: {expr};");
+        let ast = parse_decl(&src).unwrap();
+        assert!(!ast.exprs.iter().any(|e| matches!(e.kind, Expr::Generic(..))), "{expr}");
+    }
+    for expr in ["F<⟨a > b, c>", "F<⟨a < b, c>", "F::<⟨a > b, c⟩", "F::<⟨a < b, c⟩"] {
+        assert!(parse_decl(&format!("axiom t: {expr};")).is_err(), "{expr}");
+    }
+}
