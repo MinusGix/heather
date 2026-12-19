@@ -4,8 +4,6 @@
 
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
-#[path = "support/replay.rs"]
-mod replay;
 mod support;
 #[path = "support/timing.rs"]
 mod timing;
@@ -75,6 +73,7 @@ const CASES: &[(&str, u64)] = &[
     ("remaining", 5),
     ("certified", 20),
     ("failure_size", 2),
+    ("parse_tree", 3),
     ("project", 159),
 ];
 
@@ -131,28 +130,17 @@ fn root(m: &Module, name: &str) -> Expr {
 #[test]
 fn connected() {
     let (m, decls) = load();
-    let parse = root(&m, "parse_tree");
-    assert_eq!(support::kernel(m.env(), &parse), "3");
-    // The normal declaration audit preserves opacity. Even opening the
-    // checked proofs as in Wave 2 encounters an unsupported ElimEmpty.
-    assert_eq!(
-        erase_decls(&decls, &parse).unwrap_err(),
-        Error::Unsupported("dynamic type")
-    );
-    let env = replay::transparent(decls, &m);
-    assert_eq!(
-        erase(&env, &parse).unwrap_err(),
-        Error::Unsupported("absurd elimination")
-    );
     for &(name, expected) in CASES {
         eprintln!("{name}");
         let e = root(&m, name);
         assert_eq!(support::kernel(m.env(), &e), expected.to_string());
-        let checked = match name {
-            "certified" | "failure_size" | "project" => &env,
-            _ => m.env(),
+        let p = match name {
+            "certified" | "failure_size" | "parse_tree" | "project" => {
+                assert!(matches!(erase(m.env(), &e), Err(Error::Opaque(_))));
+                erase_decls(&decls, &e).unwrap()
+            }
+            _ => erase(m.env(), &e).unwrap(),
         };
-        let p = erase(checked, &e).unwrap();
         let src = p.c99();
         if name == "certified" {
             let plain = erase(m.env(), &root(&m, "bits")).unwrap();
@@ -178,9 +166,8 @@ fn release() {
     let compile = || {
         let start = std::time::Instant::now();
         let (m, decls) = load();
-        let env = replay::transparent(decls, &m);
         let e = root(&m, "project");
-        let p = erase(&env, &e).unwrap();
+        let p = erase_decls(&decls, &e).unwrap();
         let src = p.c99();
         (start.elapsed().as_secs_f64() * 1000., m, e, p, src)
     };

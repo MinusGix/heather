@@ -1,6 +1,6 @@
 //! cargo test --release -p heather-k1-codegen --test wave2_codegen -- --ignored --nocapture
-use super::{CASES, Case, load, root, transparent, timing::{median, runtime}};
-use heather_k1_codegen::erase;
+use super::{CASES, Case, load, root, timing::{median, runtime}};
+use heather_k1_codegen::erase_decls;
 use std::{fs, path::Path, time::Instant};
 
 const LOOKUP: Case = Case {
@@ -18,8 +18,7 @@ fn measure(case: &Case, dir: &Path) {
         let start = Instant::now();
         let (m, decls) = load(case);
         let e = root(&m, "answer");
-        let replay = (case.name == "parser_combinators").then(|| transparent(decls, &m));
-        let p = erase(replay.as_ref().unwrap_or(m.env()), &e).unwrap();
+        let p = erase_decls(&decls, &e).unwrap();
         let src = p.c99();
         (start.elapsed().as_secs_f64() * 1000.0, m, e, p, src)
     };

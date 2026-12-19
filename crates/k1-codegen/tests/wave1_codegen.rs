@@ -133,8 +133,13 @@ fn logic() {
          fn impossible(q: Squash(Empty)) -> Nat {
              ElimEmpty(|e: Empty| Nat, UnsquashEmpty(q))
          }
+         fn safe(x: Or::<Nat, Squash(Empty)>) -> Nat {
+             match x { Inl(n) => n, Inr(q) => impossible(q) }
+         }
+         fn reachable -> Nat { safe(Inl(3)) }
          fn recovered -> Nat { Squash::recover_with(proof, Inl(5)) }",
         &[
+            ("reachable", "3"),
             ("left", "6"),
             ("right", "4"),
             ("payload", "3"),
@@ -145,13 +150,13 @@ fn logic() {
     let lower = |name| erase(m.env(), &root(&m, name));
     assert!(matches!(lower("proof").unwrap().ir(), Ir::Unit));
     assert_eq!(lower("keep").unwrap().c99(), lower("plain").unwrap().c99());
-    // Empty evidence under Squash disappears. A live elimination still needs
-    // an impossibility proof before codegen can remove the control-flow edge.
     assert!(matches!(lower("hidden").unwrap().ir(), Ir::Unit));
-    assert_eq!(
-        lower("impossible").unwrap_err(),
-        Error::Unsupported("absurd elimination")
-    );
+    // Erasing the proof binder exposes a trap, mocking entry without evidence.
+    let impossible = lower("impossible").unwrap();
+    assert_eq!(impossible.ir(), &Ir::Trap);
+    assert_eq!(impossible.run(support::FUEL).unwrap_err(), Error::Trap);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    support::check_c("gcc", impossible.c99(), 8192, None);
     // Even the untaken refutation branch must pass the opaque dependency audit.
     assert_eq!(
         lower("recovered").unwrap_err(),

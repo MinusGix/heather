@@ -21,6 +21,8 @@ struct Value {
 };
 struct Slot { Value value; Slot *outer; int recursive; };
 
+static inline Value k1_trap(void) { __builtin_trap(); }
+
 /* Pass the remaining budget by value so siblings and loop iterations reuse it. */
 static inline int enter(Arena *a, unsigned *depth) {
     if (!*depth) {
@@ -66,18 +68,18 @@ static inline Value k1_proj(Arena *a, Value x, size_t field, unsigned depth) {
     return step;
 }
 
-static inline Value k1_fold(Arena *a, Value x, size_t first, Value arms[], size_t n, unsigned depth) {
+static inline Value k1_fold(Arena *a, Value x, size_t first, Code arms[], size_t n, Slot *env, unsigned depth) {
     if (!enter(a, &depth)) return (Value){0};
     if (x.kind != DATA || x.number < first || x.number - first >= n) {
         a->fault = BAD_VALUE;
         return (Value){0};
     }
-    Value f = arms[x.number - first];
+    Value f = arms[x.number - first](a, env, depth);
     for (size_t i = 0; i < x.length && !a->fault; ++i)
         f = apply(a, f, x.items[i].value, depth);
     for (size_t i = 0; i < x.length && !a->fault; ++i) {
         if (x.items[i].recursive) {
-            Value ih = k1_fold(a, x.items[i].value, first, arms, n, depth);
+            Value ih = k1_fold(a, x.items[i].value, first, arms, n, env, depth);
             f = apply(a, f, ih, depth);
         }
     }

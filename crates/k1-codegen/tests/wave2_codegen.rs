@@ -169,10 +169,6 @@ fn root(m: &Module, name: &str) -> Expr {
     Const(m.lookup(name).unwrap(), vec![]).expr()
 }
 
-#[path = "support/replay.rs"]
-mod replay;
-use replay::transparent;
-
 fn load(case: &Case) -> (Module, Vec<Decl>) {
     let mut m = Module::default();
     let mut decls = vec![];
@@ -207,27 +203,23 @@ fn check(case: &Case) {
     }
     if case.name == "bit_tree" || case.name.starts_with("parser") {
         assert!(matches!(erase(m.env(), &e), Err(Error::Opaque(_))));
+        let p = erase_decls(&decls, &e).unwrap();
         if case.name == "bit_tree" {
-            let p = erase_decls(&decls, &e).unwrap();
             let plain = erase(m.env(), &root(&m, "packed")).unwrap();
             assert_eq!(p.ir(), plain.ir());
             assert_eq!(p.c99(), plain.c99());
-            assert_eq!(support::kernel(m.env(), &e), case.expected);
-            assert!(matches!(p.run(support::FUEL).unwrap(), Value::Nat(131)));
-            support::compiled(p.c99(), 8192, case.expected);
-        } else {
-            assert_eq!(support::kernel(m.env(), &e), case.expected);
-            let env = transparent(decls, &m);
-            support::oracle(&env, e, case.expected);
-            if case.name == "parser_primitives" {
-                let token = root(&m, "complete_token");
-                assert_eq!(support::kernel(m.env(), &token), "3");
-                assert!(matches!(erase(m.env(), &token), Err(Error::Opaque(_))));
-                assert_eq!(
-                    erase(&env, &token).unwrap_err(),
-                    Error::Unsupported("absurd elimination")
-                );
-            }
+        }
+        assert_eq!(support::kernel(m.env(), &e), case.expected);
+        let expected = case.expected.parse::<u64>().unwrap();
+        assert!(matches!(p.run(support::FUEL).unwrap(), Value::Nat(n) if n == expected));
+        support::compiled(p.c99(), 8192, case.expected);
+        if case.name == "parser_primitives" {
+            let token = root(&m, "complete_token");
+            assert_eq!(support::kernel(m.env(), &token), "3");
+            assert!(matches!(erase(m.env(), &token), Err(Error::Opaque(_))));
+            let p = erase_decls(&decls, &token).unwrap();
+            assert!(matches!(p.run(support::FUEL).unwrap(), Value::Nat(3)));
+            support::compiled_with("gcc", p.c99(), 8192, "3");
         }
     } else {
         support::oracle(m.env(), e, case.expected);
@@ -251,6 +243,17 @@ fn replay_audits_hidden_axioms_and_rejects_live_opaque_calls() {
         erase_decls(&[live], &Const(0, vec![]).expr()).unwrap_err(),
         Error::Opaque(0)
     );
+    // A contradiction does not license unfolding an opaque function.
+    let empty = Empty(heather_k1::LevelExpr::zero()).expr();
+    let id = opaque(
+        Pi(empty.clone(), empty.clone()).expr(),
+        Lam(empty.clone(), Var(0).expr()).expr(),
+    );
+    let motive = Lam(empty.clone(), Nat.expr()).expr();
+    let evidence = Const(0, vec![]).expr().app(Var(0).expr());
+    let absurd = Lam(empty, ElimEmpty(motive, evidence).expr()).expr();
+    assert_eq!(erase_decls(&[id], &absurd).unwrap_err(), Error::Opaque(0));
+
     let eq = Id(Nat.expr(), Zero.expr(), Zero.expr()).expr();
     let axiom = Decl::Axiom {
         univ_params: 0,
