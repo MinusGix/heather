@@ -288,3 +288,38 @@ fn filesystem_diamond_reuses_opaque_interfaces() {
     checked(&edit, &["lib::base"]);
     edit.verify_project_k1(10_000_000).unwrap();
 }
+
+#[test]
+fn default_edit_rebuilds_caller_like_cold_build() {
+    use heather_k1::Node::{Const, NatLit};
+
+    let cache = Cache::new();
+    let cold = Cache::new();
+    let project = |dir: &Cache, pick: &str| build(&dir.0, &[
+        ("a", pick),
+        ("b", "import a; fn answer -> Nat { pick() }"),
+    ]).unwrap();
+    let answer = |build: &Build| {
+        let mut env = Env::default();
+        for (module, name) in [("a", "pick"), ("b", "answer")] {
+            let seg = &build.modules[module];
+            let id = seg.id(module, name).unwrap();
+            env.add(seg.body(id).unwrap().unwrap(), 10_000).unwrap();
+        }
+        let id = build.modules["b"].id("b", "answer").unwrap();
+        env.whnf(0, &Const(id, vec![]).expr(), 10_000).unwrap()
+    };
+
+    let first = project(&cache, "fn pick(x: Nat := 1) -> Nat { x }");
+    assert_eq!(answer(&first), NatLit(1).expr());
+    checked(&project(&cache, "fn pick(x: Nat := // default\n 1) -> Nat { x }"), &[]);
+
+    let edited = "fn pick(x: Nat := 2) -> Nat { x }";
+    let warm = project(&cache, edited);
+    checked(&warm, &["a", "b"]);
+    let fresh = project(&cold, edited);
+    assert_eq!(answer(&warm), NatLit(2).expr());
+    assert_eq!(answer(&warm), answer(&fresh));
+    assert_eq!(warm.modules["b"].interface(), fresh.modules["b"].interface());
+    checked(&project(&cache, edited), &[]);
+}

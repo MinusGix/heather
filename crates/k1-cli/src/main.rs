@@ -4,7 +4,7 @@ mod files;
 use files::diagnostic;
 use heather_k1::{Env, Error, Kind, wire};
 use heather_syntax_v2::{self as syntax, Ast, Item};
-use std::{env, fs, process::ExitCode, time::Instant};
+use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Instant};
 
 const HELP: &str = "Usage:
   heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
@@ -142,9 +142,55 @@ fn format_file(path: &str, source: &str, ast: &Ast<'_>, mode: FormatMode) -> Res
     Ok(())
 }
 
+fn check_output<'a>(out: &str, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
+    let target = match fs::metadata(out) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("{out}: {e}")),
+    };
+    for path in sources {
+        let source = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        #[cfg(unix)]
+        let aliases = {
+            use std::os::unix::fs::MetadataExt;
+            (source.dev(), source.ino()) == (target.dev(), target.ino())
+        };
+        // Without portable file IDs, conservatively reject identical copies too.
+        #[cfg(not(unix))]
+        let aliases = source.len() == target.len()
+            && fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?
+                == fs::read(out).map_err(|e| format!("{out}: {e}"))?;
+        if aliases {
+            return Err(format!("{out}: wire output would overwrite the source"));
+        }
+    }
+    Ok(())
+}
+
+fn publish_wire(out: &Path, bytes: &[u8]) -> io::Result<()> {
+    for attempt in 0..100 {
+        let temp = out.with_file_name(format!(".k1-{}-{attempt}.tmp", std::process::id()));
+        if temp == out { continue }
+        let mut file = match fs::File::create_new(&temp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = file.write_all(bytes);
+        drop(file);
+        // Only replace the directory entry, even if out changed after check_output.
+        let result = result.and_then(|()| fs::rename(&temp, out));
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        return result;
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no available wire temporary file"))
+}
+
 fn write_wire(path: &str, out: &str, decls: &[heather_k1::Decl]) -> Result<(), String> {
     let bytes = wire::encode(decls).map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
-    write(out, &bytes)?;
+    publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
     println!("wrote {out} ({} bytes)", bytes.len());
     Ok(())
 }
@@ -157,11 +203,8 @@ fn check_project(
     start: Instant,
 ) -> Result<(), String> {
     let files = files::discover(path.as_ref(), root.map(AsRef::as_ref), source)?;
-    if let Some(out) = out
-        && let Ok(target) = fs::canonicalize(out)
-        && files.iter().any(|file| file.path == target)
-    {
-        return Err(format!("{out}: wire output would overwrite the source"));
+    if let Some(out) = out {
+        check_output(out, files.iter().map(|file| file.path.as_path()))?;
     }
     let mut module = heather_elab_v2::Module::default();
     let mut decls = Vec::new();
@@ -199,11 +242,7 @@ fn check(
     start: Instant,
 ) -> Result<(), String> {
     if let Some(out) = out {
-        if let Ok(target) = fs::canonicalize(out)
-            && fs::canonicalize(path).is_ok_and(|input| input == target)
-        {
-            return Err(format!("{out}: wire output would overwrite the source"));
-        }
+        check_output(out, std::iter::once(Path::new(path)))?;
         let mut decls = Vec::new();
         heather_elab_v2::Module::default()
             .extend_with(ast, |decl| decls.push(decl))

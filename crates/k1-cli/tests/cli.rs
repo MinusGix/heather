@@ -265,3 +265,32 @@ fn symlink_aliases_share_a_module_and_cannot_escape_root() {
     p.put("src/app.hthr", "import link;");
     assert!(run(&["check", &entry], false).contains("escapes root"));
 }
+
+#[test]
+fn wire_refuses_hard_link_to_import_or_entry() {
+    let p = Project::new("hard-link");
+    let src = "fn one -> Nat { 1 }";
+    let base = p.put("base.hthr", src);
+    let entry = p.put("app.hthr", "import base; fn answer -> Nat { one }");
+    let alias = p.0.join("alias.k1");
+    fs::hard_link(&base, &alias).unwrap();
+    let out = alias.to_str().unwrap();
+    for input in [&entry, &base] {
+        assert!(run(&["check", input, "--wire-out", out], false).contains("overwrite"));
+        assert_eq!(fs::read_to_string(&base).unwrap(), src);
+        assert_eq!(fs::read_to_string(out).unwrap(), src);
+    }
+}
+
+#[test]
+fn wire_atomically_replaces_existing_output() {
+    let p = Project::new("atomic");
+    let entry = p.put("app.hthr", "fn one -> Nat { 1 }");
+    let out = p.put("old.k1", "previous output");
+    let old = p.0.join("previous.k1");
+    fs::hard_link(&out, &old).unwrap();
+    run(&["wire", &entry, "-o", &out], true);
+    assert_eq!(fs::read_to_string(old).unwrap(), "previous output");
+    run(&["replay", &out], true);
+    assert_eq!(fs::read_dir(&p.0).unwrap().count(), 3);
+}

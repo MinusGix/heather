@@ -67,6 +67,7 @@ impl<'a> Unit<'a> {
         let mut imports = Vec::new();
         let mut rows = Vec::new();
         let mut tokens = Vec::new();
+        let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let mut stream = ast.tokens.iter().peekable();
         for &id in &ast.roots {
             let decl = &ast[id];
@@ -87,6 +88,20 @@ impl<'a> Unit<'a> {
             for p in &h.params {
                 facts.push(p.kind.mode as u8);
                 field(&mut facts, ast[p.kind.name.kind].as_bytes());
+                // Callers insert omitted arguments. Hash token boundaries and spelling,
+                // independent of trivia, source offsets and parser-local expression IDs.
+                if let Some(&value) = defaults.get(&p.kind.ty) {
+                    facts.push(1);
+                    let span = ast[value].span;
+                    let start = ast.tokens.partition_point(|t| t.span.start < span.start);
+                    let mut expr = Vec::new();
+                    for t in ast.tokens[start..].iter().take_while(|t| t.span.start < span.end) {
+                        field(&mut expr, source[t.span].as_bytes());
+                    }
+                    field(&mut facts, &expr);
+                } else {
+                    facts.push(0);
+                }
             }
             rows.push((ast[h.name.kind].to_owned(), tag, digest(&facts)));
         }
@@ -182,8 +197,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Invalidate cached elaborations that used eager instance selection.
-    let mut context = b"K1DB/modules1/elab2".to_vec();
+    // Version 2 includes parameter defaults in exported frontend facts.
+    let mut context = b"K1DB/modules2/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
