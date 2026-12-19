@@ -77,6 +77,9 @@ impl Walk<'_,E> {
     }
 }
 
+// A mut parameter is passed by value like any other explicit argument.
+fn explicit_param(mode: Mode) -> bool { matches!(mode, Mode::Explicit | Mode::Mut) }
+
 fn var(i: usize) -> E { Var(i as u32).expr() }
 fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
@@ -373,12 +376,12 @@ impl<'a> Elab<'a> {
         Ok(())
     }
     fn push_param(&mut self, p: &Param, ty: E) -> Result<()> {
-        if p.mode == Mode::Mut { return Err(err("mutable parameters unsupported").at(p.name.span)) }
+        if p.mode == Mode::Mut { return Err(err("mut parameters are only supported on fn declarations").at(p.name.span)) }
         if p.mode == Mode::Inst { self.ctx.instances.push(self.ctx.len()); }
         self.ctx.push(Some(p.name.kind), ty);
         Ok(())
     }
-    fn telescope(&mut self, params: &[Node<Param>]) -> Result<Vec<E>> {
+    fn telescope(&mut self, params: &[Node<Param>], is_fn: bool) -> Result<Vec<E>> {
         let start = self.ctx.len();
         let mut seen = HashSet::new();
         for p in params {
@@ -394,7 +397,8 @@ impl<'a> Elab<'a> {
                 let checked = self.check(value,&t)?;
                 self.defaults.insert(p.kind.ty,checked);
             }
-            self.push_param(&p.kind, t)?;
+            if is_fn && p.kind.mode==Mode::Mut { self.ctx.push(Some(p.kind.name.kind),t) }
+            else { self.push_param(&p.kind,t)? }
         }
         Ok(self.ctx.types[start..].to_vec())
     }
@@ -413,7 +417,7 @@ impl<'a> Elab<'a> {
             Item::Import(_) => return Err(err("load imported prefixes before elaboration")),
         };
         self.universes(h)?;
-        let params = self.telescope(&h.params)?;
+        let params = self.telescope(&h.params,matches!(item,Item::Fn(..)))?;
         let result = self.ty(result)?.0;
         self.function = Some(h);
         // Only the whole body defines the recursive fold.
@@ -425,7 +429,7 @@ impl<'a> Elab<'a> {
                 _ => break None,
             }
         });
-        let body = body.map(|b| self.check(b, &result)).transpose()?;
+        let body = body.map(|b| self.check_body(b,&result,&h.params)).transpose()?;
         self.publish(h.name, self.module.env.len() as u32, self.parameters(&h.params))?;
         let univ_params = self.finish_header(h)?;
         let ty = self.zonk(&bind(&params, result, false))?;
