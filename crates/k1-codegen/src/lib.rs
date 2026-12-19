@@ -6,7 +6,8 @@
 //! nominal proofs, always retain their tag. Saturate constructors, recursors,
 //! projections and corecursors. Corecursors require a live state type.
 //! Only projection runs a step. As elsewhere, indices and state are strict.
-//! Intended for small terms with bounded recursion and sufficient host stack.
+//! Execution limits nested frames in both engines. The interpreter also counts
+//! expression traversal, which C inlines. Compilation still expects small terms.
 #![forbid(unsafe_code)]
 
 mod c99;
@@ -22,6 +23,7 @@ pub enum Error {
     Opaque(u32),
     Unsupported(&'static str),
     Overflow,
+    DepthLimit,
     InvalidIr,
 }
 
@@ -76,6 +78,7 @@ impl Program {
     }
 }
 
+const FRAME_LIMIT: usize = 128;
 const BUDGET: u64 = 10_000_000;
 
 /// Check the closed root and audit dependencies even under erased nodes.

@@ -24,8 +24,10 @@ impl Emitter {
         let mut body = String::new();
         if root {
             body.push_str("    Slot *env = NULL;\n");
+            writeln!(body, "    unsigned depth = {};", super::FRAME_LIMIT).unwrap();
         }
-        body.push_str("    (void)a; (void)env;\n");
+        body.push_str("    if (!enter(a, &depth)) return (Value){0};\n");
+        body.push_str("    (void)env;\n");
         let result = self.expr(e, &mut body);
         writeln!(self.out, "\n{sig} {{\n{body}    return {result};\n}}").unwrap();
     }
@@ -47,7 +49,7 @@ impl Emitter {
             Lam(body) | Let(_, body) => {
                 let name = format!("fn_{v}");
                 self.function(
-                    &format!("static Value {name}(Arena *a, Slot *env)"),
+                    &format!("static Value {name}(Arena *a, Slot *env, unsigned depth)"),
                     body,
                     false,
                 );
@@ -57,7 +59,7 @@ impl Emitter {
                     writeln!(b, "    Slot *s_{v} = reserve(a, 1);").unwrap();
                     writeln!(b, "    if (!s_{v}) return (Value){{0}};").unwrap();
                     writeln!(b, "    *s_{v} = (Slot){{{x}, env, 0}};").unwrap();
-                    format!("{name}(a, s_{v})")
+                    format!("{name}(a, s_{v}, depth)")
                 } else {
                     format!("(Value){{.kind=CLOSURE, .items=env, .code={name}}}")
                 }
@@ -65,10 +67,10 @@ impl Emitter {
             Call(f, x) => {
                 let f = self.expr(f, b);
                 let x = self.expr(x, b);
-                format!("apply(a, {f}, {x})")
+                format!("apply(a, {f}, {x}, depth)")
             }
             Field(p, i) => format!("{}.items[{i}].value", self.expr(p, b)),
-            Proj(p, i) => format!("k1_proj(a, {}, {i})", self.expr(p, b)),
+            Proj(p, i) => format!("k1_proj(a, {}, {i}, depth)", self.expr(p, b)),
             Corec(fields) | Pair(fields) | Pack { fields, .. } => {
                 let (kind, tag, rec) = match e {
                     Pack { tag, recursive, .. } => ("DATA", *tag, recursive.as_slice()),
@@ -107,13 +109,13 @@ impl Emitter {
                 } else {
                     format!("(Value[]){{{}}}", names.join(", "))
                 };
-                format!("k1_fold(a, {t}, {first}, {args}, {})", names.len())
+                format!("k1_fold(a, {t}, {first}, {args}, {}, depth)", names.len())
             }
             Iter { base, step, count } => {
                 let base = self.expr(base, b);
                 let step = self.expr(step, b);
                 let count = self.expr(count, b);
-                format!("k1_iter(a, {base}, {step}, {count})")
+                format!("k1_iter(a, {base}, {step}, {count}, depth)")
             }
         };
         writeln!(b, "    Value {v} = {rhs};").unwrap();

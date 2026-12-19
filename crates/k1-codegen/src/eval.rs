@@ -11,21 +11,58 @@ pub enum Value<'a> {
     Closure(&'a Ir, Rc<[Self]>),
 }
 
-impl Program {
-    pub fn run(&self, fuel: u64) -> Result<Value<'_>> {
-        Machine(fuel).eval(self.ir(), &[])
+// Iteration can build a long chain even at constant evaluation depth.
+// Detach uniquely owned children before Rc drops the slice recursively.
+impl Drop for Value<'_> {
+    fn drop(&mut self) {
+        fn detach<'a>(v: &mut Value<'a>, pending: &mut Vec<Value<'a>>) {
+            let xs = match v {
+                Value::Pair(xs)
+                | Value::Corec(xs)
+                | Value::Data(_, xs, _)
+                | Value::Closure(_, xs) => xs,
+                _ => return,
+            };
+            if let Some(children) = Rc::get_mut(xs) {
+                for child in children {
+                    if !matches!(child, Value::Unit | Value::Nat(_)) {
+                        pending.push(std::mem::replace(child, Value::Unit));
+                    }
+                }
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut v) = pending.pop() {
+            detach(&mut v, &mut pending);
+        }
     }
 }
 
-struct Machine(u64);
+impl Program {
+    pub fn run(&self, fuel: u64) -> Result<Value<'_>> {
+        Machine { fuel, depth: 0 }.eval(self.ir(), &[])
+    }
+}
+
+struct Machine {
+    fuel: u64,
+    depth: usize,
+}
 impl Machine {
-    fn tick(&mut self) -> Result<()> {
-        self.0 = self.0.checked_sub(1).ok_or(heather_k1::Error::Fuel)?;
-        Ok(())
+    fn frame<T>(&mut self, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= super::FRAME_LIMIT {
+            return Err(Error::DepthLimit);
+        }
+        self.fuel = self.fuel.checked_sub(1).ok_or(heather_k1::Error::Fuel)?;
+        self.depth += 1;
+        let result = run(self);
+        self.depth -= 1;
+        result
     }
 
     fn call<'a>(&mut self, f: Value<'a>, x: Value<'a>) -> Result<Value<'a>> {
-        let Value::Closure(body, env) = f else {
+        let Value::Closure(body, env) = &f else {
             return Err(Error::InvalidIr);
         };
         let mut locals = env.to_vec();
@@ -34,7 +71,15 @@ impl Machine {
     }
 
     fn fold<'a>(&mut self, v: &Value<'a>, first: usize, arms: &[Value<'a>]) -> Result<Value<'a>> {
-        self.tick()?;
+        self.frame(|m| m.fold_inner(v, first, arms))
+    }
+
+    fn fold_inner<'a>(
+        &mut self,
+        v: &Value<'a>,
+        first: usize,
+        arms: &[Value<'a>],
+    ) -> Result<Value<'a>> {
         let Value::Data(tag, xs, rec) = v else {
             return Err(Error::InvalidIr);
         };
@@ -50,7 +95,10 @@ impl Machine {
     }
 
     fn eval<'a>(&mut self, e: &'a Ir, env: &[Value<'a>]) -> Result<Value<'a>> {
-        self.tick()?;
+        self.frame(|m| m.eval_inner(e, env))
+    }
+
+    fn eval_inner<'a>(&mut self, e: &'a Ir, env: &[Value<'a>]) -> Result<Value<'a>> {
         use Ir::*;
         Ok(match e {
             Unit => Value::Unit,
@@ -76,10 +124,10 @@ impl Machine {
             Pair(xs) => Value::Pair(self.many(xs, env)?),
             Corec(xs) => Value::Corec(self.many(xs, env)?),
             Proj(p, i) => {
-                let Value::Corec(xs) = self.eval(p, env)? else {
+                let Value::Corec(xs) = &self.eval(p, env)? else {
                     return Err(Error::InvalidIr);
                 };
-                let [Value::Pair(table), inputs @ ..] = &*xs else {
+                let [Value::Pair(table), inputs @ ..] = &**xs else {
                     return Err(Error::InvalidIr);
                 };
                 let mut step = self.call(table[*i].clone(), Value::Unit)?;
@@ -89,7 +137,7 @@ impl Machine {
                 step
             }
             Field(p, i) => {
-                let (Value::Pair(xs) | Value::Corec(xs)) = self.eval(p, env)? else {
+                let (Value::Pair(xs) | Value::Corec(xs)) = &self.eval(p, env)? else {
                     return Err(Error::InvalidIr);
                 };
                 xs[*i].clone()
