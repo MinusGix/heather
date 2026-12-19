@@ -1,6 +1,6 @@
 use super::*;
 use s::{Binary, Arg};
-use heather_k1_tactics::{NatLemmas, ProofError, Simp};
+use heather_k1_tactics::{NatLemmas, ProofError, RwStep, Simp};
 
 impl<'a> Elab<'a> {
     fn hole_name(&self, name: Option<s::Name>) -> Option<Arc<str>> {
@@ -59,11 +59,10 @@ impl<'a> Elab<'a> {
                 };
                 let (h,args) = match &self.ast[call].kind {
                     X::Call(h,args) => (*h,args.as_slice()),
-                    _ if call == *block => (call,&[][..]),
+                    X::Path(_) => (call,&[][..]),
                     _ => return Err(err("expected one tactic call in by block")),
                 };
                 if let Some(name) = self.ident(h) {
-                    let name = if name == "rw" { "rewrite_exact" } else { name };
                     return checked(self.tactic(name,goal,args)?)
                 }
                 return Err(err("expected one tactic call in by block"))
@@ -133,6 +132,17 @@ impl<'a> Elab<'a> {
                 let y = self.check(*b,&t)?;
                 (Id(t.clone(),x,y).expr(),Sort(self.sort_of(&t)?).expr())
             }
+            X::Binary(Binary::Ne,a,b) => {
+                let x = self.check(*a,&Nat.expr())?;
+                let y = self.check(*b,&Nat.expr())?;
+                (Pi(Id(Nat.expr(),x,y).expr(),Empty(L::zero()).expr()).expr(),Sort(L::zero()).expr())
+            }
+            X::Binary(op @ (Binary::Add|Binary::Mul|Binary::Lt|Binary::Le),a,b) => {
+                let name = match op {
+                    Binary::Add => "Add", Binary::Mul => "Mul", Binary::Lt => "Lt", _ => "Le",
+                };
+                self.nat_operation(name,*a,*b)?
+            }
             X::Project(x,name) => {
                 let (x,t) = self.infer(*x)?;
                 self.project(x,&t,self.ast[name.kind])?
@@ -152,7 +162,7 @@ impl<'a> Elab<'a> {
         // Fold names denote declarations, without implicit argument insertion.
         let mut folds = vec![];
         let args = match name {
-            "expose" => {
+            "expose"|"unfold_eq" => {
                 let Some((first,rest)) = args.split_first() else { return Err(err("expected fold names")) };
                 let xs = match &self.ast[first.kind.value].kind {
                     X::Tuple(xs) if !xs.is_empty() => xs.as_slice(),
@@ -164,12 +174,38 @@ impl<'a> Elab<'a> {
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);
                 }
+                if name=="unfold_eq" && !rest.is_empty() {
+                    return Err(err("expected unfold_eq(name) or unfold_eq((names...))").at(rest[0].span))
+                }
                 rest
             }
+            "ext_pi"|"omega" if !args.is_empty() =>
+                return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
+            "ext_pi"|"ext_sigma"|"omega"|"rw"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
-        let mut proofs = if name=="nat_ring" {
+        let mut options = Vec::new();
+        let mut proofs = if name=="rw" {
+            let mut proofs = Vec::new();
+            for a in args {
+                let (mut rule,occ) = match &self.ast[a.kind.value].kind {
+                    X::Tuple(xs) if xs.len()==2 => {
+                        let n = &self.ast[xs[1]];
+                        let X::Nat(i) = n.kind else { return Err(err("expected occurrence index").at(n.span)) };
+                        (xs[0],Some(self.ast[i].parse().map_err(|_|err("bad occurrence index").at(n.span))?))
+                    }
+                    _ => (a.kind.value,None),
+                };
+                let reverse = if let X::Unary(s::Unary::Neg,p) = self.ast[rule].kind {
+                    rule = p;
+                    true
+                } else { false };
+                options.push((reverse,occ));
+                proofs.push(self.infer(rule)?.0);
+            }
+            proofs
+        } else if name=="nat_ring" {
             self.ring_arguments(args)?
         } else {
             args.iter().map(|a|self.infer(a.kind.value).map(|p|p.0)).collect::<Result<Vec<_>>>()?
@@ -177,6 +213,7 @@ impl<'a> Elab<'a> {
         // The tactic kernel needs a closed universe telescope.
         if let Some(h) = self.function { self.generalize_levels(h)? }
         let goal = self.zonk(expected)?;
+        if name=="omega" { return self.omega(&goal) }
         // Match branches can leave the motive applied to a constructor.
         let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
@@ -257,6 +294,24 @@ impl<'a> Elab<'a> {
                 steps = &args[2..];
                 simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
             }
+            "rw" => {
+                let rules = proofs.iter().zip(options).map(|(proof,(reverse,occ))|
+                    RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
+                simp.rw(&goal,&rules)
+            }
+            "ext_pi" => simp.ext_pi(&goal).map_err(ProofError::from),
+            "ext_sigma" => {
+                let [first,second] = proofs.as_slice() else {
+                    return Err(err("expected ext_sigma(first, second)"))
+                };
+                simp.ext_sigma(&goal,first,second).map_err(ProofError::from)
+            }
+            "unfold_eq" => {
+                let Id(_,left,right) = &*goal else { return Err(err("unfold_eq needs an equality")) };
+                simp.unfold_eq(left,&folds,folds.len()).and_then(|(end,p)| {
+                    if simp.convertible(&end,right)? { Ok(p) } else { Err(k::Error::Mismatch) }
+                }).map_err(ProofError::from)
+            }
             "rewrite_exact" => simp.rewrite_exact(&goal,&proofs),
             _ => {
                 for (proof,arg) in proofs.iter().zip(args) {
@@ -318,7 +373,7 @@ impl<'a> Elab<'a> {
         }
         Ok(terms)
     }
-    fn tactic_term(&self, t:&E) -> String {
+    pub(super) fn tactic_term(&self, t:&E) -> String {
         fn render(el:&Elab<'_>, t:&E, budget:&mut usize) -> String {
             if *budget==0 { return "…".into() }
             *budget-=1;
@@ -327,6 +382,7 @@ impl<'a> Elab<'a> {
                     el.ctx.names[el.ctx.len()-1-*i as usize].map_or_else(
                         ||solve::brief(el.module,t),|n|el.ast[n].to_string()),
                 NatLit(n) => n.to_string(),
+                Id(_,x,y) => format!("{} == {}",render(el,x,budget),render(el,y,budget)),
                 Lam(..) => "λ…".into(),
                 ElimNat(..) => "ElimNat(…)".into(),
                 Const(i,_) if matches!(el.module.env.decl(*i).map(|d|&d.kind),Ok(Kind::Rec { .. })) =>
@@ -635,6 +691,20 @@ impl<'a> Elab<'a> {
         }
         self.positional(v,ty,args[arity..].iter().map(|a|a.kind.value))
     }
+    fn nat_operation(&mut self, name: &str, a: Idx, b: Idx) -> Result<(E,E)> {
+        let laws = self.module.omega.as_ref()
+            .ok_or_else(||err(format!("Nat {name} requires omega arithmetic")))?;
+        let (id,ty) = match name {
+            "Add" => (laws.add,Nat.expr()),
+            "Mul" => (laws.mul,Nat.expr()),
+            "Lt" => (laws.lt,Sort(L::zero()).expr()),
+            "Le" => (laws.le,Sort(L::zero()).expr()),
+            _ => unreachable!(),
+        };
+        let x = self.check(a,&Nat.expr())?;
+        let y = self.check(b,&Nat.expr())?;
+        Ok((Const(id,vec![]).expr().apps([x,y]),ty))
+    }
     fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
                  span: Span, expected: Option<&E>) -> Result<(E,E)> {
         let xs: Vec<_> = args.iter().map(|a|a.kind.value).collect();
@@ -644,6 +714,7 @@ impl<'a> Elab<'a> {
             _ => return Err(err("unexpected universe arguments")),
         };
         let term = match (name,xs.as_slice()) {
+            ("Add"|"Mul"|"Lt"|"Le",[a,b]) => return self.nat_operation(name,*a,*b),
             ("Nat",[]) => Nat,
             ("Zero",[]) => Zero,
             ("Succ",[i]) => Succ(self.check(*i,&Nat.expr())?),

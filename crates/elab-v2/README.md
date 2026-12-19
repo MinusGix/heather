@@ -138,8 +138,6 @@ Like K1-ref, use external process and stack limits for adversarial inputs.
 
 In a position with an expected equality, write `by { simp(rule1, rule2) }`
 or `by simp(rule1, rule2)`. A bare `by simp` takes no arguments.
-`by rw(p)` calls `rewrite_exact`. Parsing a tactic name does not register
-a solver. In particular, this version has no `omega` producer.
 Each argument is a proof term. Use a theorem name for a first-order
 pattern, an application for a specialization, or a local equality for an
 exact rewrite. For example, `by { simp(@length_rev.[u]) }` gives the
@@ -148,7 +146,17 @@ The left side must have a global constant head and bind every remaining
 parameter. Rules run left to right on both endpoints, outermost first,
 with a shared limit of 64 rewrites. Unrestricted commutativity can loop.
 
-Other single-call proofs use the same block syntax.
+Other single-call proofs accept both `by tactic(...)` and `by { tactic(...) }`.
+
+- `by rw(p, -q, (r, 1))` rewrites once per step, then closes by conversion.
+  Use `-p` for reverse, `(p, n)` or `(-p, n)` for a zero-based occurrence
+  in preorder across the left then right endpoint. The default is zero.
+  A quantified rule can infer parameters from the selected occurrence.
+- `by { unfold_eq(f) }` unfolds the left head once and checks conversion
+  to the right. `unfold_eq((f, g))` takes two head steps with either name.
+- `by { ext_pi }` checks function equality by conversion, including eta.
+  `by { ext_sigma(p, q) }` takes a path between first projections and a
+  path from the transported second projection to its target.
 
 - `by { chain_eq(x, (y, p), (z, q)) }` checks each endpoint in order.
   Here `p` proves `x == y` and `q` proves `y == z`. Use `chain_eq(x)` for reflexivity.
@@ -175,3 +183,19 @@ Other single-call proofs use the same block syntax.
 The elaborator resolves the goal, rules and relevant local types before
 passing core expressions to `heather_k1_tactics::Simp`. It checks the
 returned proof as part of the enclosing declaration like any other body.
+
+## Linear Nat arithmetic
+
+`by omega` and `by { omega }` use local arithmetic hypotheses automatically.
+For example, `theorem lt(x, y: Nat, h: x <= y): x < y + 1 = by omega;`.
+Use K1's primitive `Nat`, equality, `!=` (equality implies `Empty`), `<`,
+`<=`, `+` and multiplication by a closed constant. `Empty` requests a
+contradiction. The arithmetic operations also have the spellings `Lt`,
+`Le`, `Add` and `Mul` when no local or global declaration shadows them.
+
+The first declaration using omega installs checked definitions and proofs
+before that declaration, including in the `extend_with` stream. The first
+call preflights the existing prefix so a failed proof publishes nothing.
+Later calls reuse the same IDs. The operations are available from that
+declaration onward. The solver uses rational relaxation and can miss
+integer contradictions such as `2 * x == 1`. Proof size and fuel are bounded.

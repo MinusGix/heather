@@ -177,3 +177,110 @@ fn polynomial_goals_and_operations() {
         assert!(e.message.contains(reason), "{e:?}");
     }
 }
+
+#[test]
+fn omega_installs_once_and_replays_with_the_prefix() {
+    let mut m = Module::default();
+    let mut decls = vec![];
+    for src in [
+        "axiom a: Nat; theorem prior: a == a = Refl();",
+        "theorem concrete: 2 + 3 <= 6 = by omega;",
+        "theorem strict(x, y: Nat, h: x <= y): x < y + 1 = by { omega };
+         theorem unequal(x, y: Nat, h: x < y): x != y = by omega;
+         theorem equal(x, y: Nat, h: x <= y, k: y <= x): x == y = by omega;
+         theorem twice(x: Nat): 2 * x == x + x = by omega;
+         theorem clash(x, y: Nat, h: x != y, k: x == y): Empty = by omega;",
+    ] {
+        m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
+        assert_eq!(m.env().len(), decls.len());
+    }
+    assert_eq!(m.lookup("prior"), Some(1));
+    // Compare the recorded library with the public installer at the same offset.
+    let mut installed = heather_k1::Env::default();
+    for d in &decls[..2] { installed.add(d, 10_000_000).unwrap(); }
+    heather_k1_omega::NatArithLemmas::install(&mut installed).unwrap();
+    assert_eq!(m.lookup("concrete"), Some(installed.len() as u32));
+    for i in 2..installed.len() as u32 {
+        let original = installed.decl(i).unwrap();
+        let recorded = m.env().decl(i).unwrap();
+        assert_eq!(original.ty, recorded.ty);
+        match (&original.kind, &recorded.kind) {
+            (heather_k1::Kind::Opaque, heather_k1::Kind::Opaque) => {}
+            (heather_k1::Kind::Def(a), heather_k1::Kind::Def(b)) => assert_eq!(a, b),
+            _ => panic!("unexpected arithmetic declaration {i}"),
+        }
+    }
+    assert_eq!(m.lookup("clash").unwrap(), m.lookup("concrete").unwrap()+5);
+    assert_eq!(wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap().len(), m.env().len());
+}
+
+#[test]
+fn omega_failures_are_atomic_and_located() {
+    let mut m = elaborate("axiom prefix: Nat;").unwrap();
+    for (goal, reason) in [
+        ("x < x", "counterexample"),
+        ("Unit", "unsupported"),
+        ("x * x == 2", "nonlinear"),
+        ("1 == 2", "counterexample"),
+        ("0 <= 18446744073709551615", "fuel"),
+        ("18446744073709551615 * 18446744073709551615 == 0", "overflow"),
+    ] {
+        let src = format!("theorem bad(x: Nat): {goal} = by {{ omega }};");
+        let e = m.extend_with(&parse_file(&src), |_| panic!("published failed proof")).unwrap_err();
+        assert_eq!(&src.as_str()[e.span], "by { omega }", "{e:?}");
+        assert!(e.message.contains(reason), "{e:?}");
+        assert_eq!(e.is_resource_error(), matches!(reason,"fuel"|"overflow"));
+        assert_eq!(m.env().len(), 1);
+        assert_eq!(m.lookup("bad"), None);
+    }
+    m.extend(&parse_file("theorem bad(x: Nat): x < Succ(x) = by omega;")).unwrap();
+}
+
+#[test]
+fn rw_selects_direction_and_occurrence_and_reports_residuals() {
+    let mut m = elaborate("
+        axiom f: Nat -> Nat -> Nat;
+        axiom left: Pi(|x: Nat| f(x, 0) == x);
+        theorem pattern(x: Nat): f(x, 0) == x = by rw(left);
+        theorem back(x, y: Nat, p: x == y): y == x = by { rw(-p) };
+        theorem many(x, y, z: Nat, p: x == y, q: z == y): x == z = by rw(p, -q);
+        theorem second(x, y: Nat, p: x == y): f(x,x) == f(x,y) = by rw((p, 1));
+        theorem reverse(x, y: Nat, p: x == y): f(y,y) == f(y,x) = by rw((-p, 1));
+    ").unwrap();
+    let src = "theorem bad(x, y: Nat, p: x == y): x == y = by { rw(p, (-p, 2)) };";
+    let e = m.extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span], "(-p, 2)", "{e:?}");
+    assert_eq!(e.message, "rw rewrite step 2 left residual y == y (occurrence 2)");
+}
+
+#[test]
+fn by_unfold_and_extensionality() {
+    elaborate("
+        fn inc(x: Nat) -> Nat { Succ(x) }
+        theorem expand(x: Nat): inc(x) == Succ(x) = by { unfold_eq(inc) };
+        theorem eta(f: Nat -> Nat): f == (|x: Nat| f(x)) = by { ext_pi };
+        theorem pair(x, y, z: Nat, h: y == z): (x,y) == (x,z) = by { ext_sigma(Refl(x), h) };
+    ").unwrap();
+}
+
+#[test]
+fn omega_after_nominal_blocks_and_opaque_proofs() {
+    let mut m = elaborate("
+        inductive Vec(A: Sort): Nat -> Sort {
+            nil: Vec(A,0), cons(n: Nat, x: A, xs: Vec(A,n)): Vec(A,Succ(n))
+        }
+        coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+        fn id(x: Nat) -> Nat { x }
+        theorem prior: id(0) == 0 = Refl();
+    ").unwrap();
+    let before = m.env().len();
+    let src = "theorem gap(x: Nat, h: 2 * x == 1): Empty = by omega;";
+    let e = m.extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span], "by omega", "{e:?}");
+    assert!(e.message.contains("integer gap"), "{e:?}");
+    assert_eq!(m.env().len(), before);
+    m.extend(&parse_file("
+        theorem ok(xs: Stream(Nat), x: Nat, h: Lt(x,3)): Le(Add(x,1),3) = by omega;
+    ")).unwrap();
+    assert!(matches!(m.env().decl(m.lookup("prior").unwrap()).unwrap().kind,heather_k1::Kind::Opaque));
+}
