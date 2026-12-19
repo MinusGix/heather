@@ -186,9 +186,15 @@ impl Checker<'_> {
         }
         Ok(())
     }
-    // Both nominal forms allow large uniform parameters (e.g. List) and
-    // large indices. Only fields must be small. Requiring index_sort <= sort
-    // would restrict which families can be declared, independently of parameters.
+    // Uniform parameters need only be well formed. Each index domain must
+    // be small in the context of those parameters and all preceding indices.
+    fn extend_indices(&mut self, indices: &[Expr], sort: &L) -> Result<()> {
+        for t in indices {
+            self.small(t, sort)?;
+            self.ctx.push(t.clone())
+        }
+        Ok(())
+    }
     pub(super) fn ind(&mut self, b: &IndBlock) -> Result<()> {
         width(b.params.len())?;
         self.universes = b.univ_params;
@@ -203,6 +209,7 @@ impl Checker<'_> {
         }
         let count = b.members.iter().map(|d| d.ctors.len()).sum::<usize>();
         width(p + m + count)?;
+        self.extend_ctx(&b.params)?;
         for d in &b.members {
             width(d.indices.len())?;
             self.f.tick()?;
@@ -212,13 +219,19 @@ impl Checker<'_> {
             for ctor in &d.ctors {
                 self.raw_fields(&ctor.fields, &ctor.result_indices, false)?
             }
+            self.extend_indices(&d.indices, &d.sort)?;
+            self.ctx.truncate(p);
+        }
+        // Check closed signatures only after every member passes its bound.
+        let params = std::mem::take(&mut self.ctx);
+        for d in &b.members {
             self.signature(
                 pi(&b.params, pi(&d.indices, Sort(d.sort.clone()).expr())),
                 Kind::Ind,
             )?;
         }
         let first = id(self.next()?, count)?;
-        self.extend_ctx(&b.params)?;
+        self.ctx = params;
         let mut constructors = vec![];
         for (i, d) in b.members.iter().enumerate() {
             for ctor in &d.ctors {
@@ -356,13 +369,15 @@ impl Checker<'_> {
             self.raw(t, &[], 0)?
         }
         self.raw_fields(&b.fields, &[], true)?;
+        self.extend_ctx(&b.params)?;
+        self.extend_indices(&b.indices, &b.sort)?;
+        let ctx = std::mem::take(&mut self.ctx);
         self.signature(
             pi(&b.params, pi(&b.indices, Sort(b.sort.clone()).expr())),
             Kind::CoInd,
         )?;
         let target = head(base, b.univ_params).apps(vars(n, 0, n));
-        self.extend_ctx(&b.params)?;
-        self.extend_ctx(&b.indices)?;
+        self.ctx = ctx;
         for (j, field) in b.fields.iter().enumerate() {
             if let FieldDecl::Rec {
                 member, indices, ..
