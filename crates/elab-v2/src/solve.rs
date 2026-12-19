@@ -279,6 +279,7 @@ impl MetaStore {
                     aliases.push(r.clone());
                 } else {
                     alias_chain = false;
+                    aliases.clear();
                 }
                 extra.extend(r_args);
                 let avail = extra.len() + (spine.len() - used);
@@ -332,14 +333,17 @@ impl MetaStore {
                 return Ok((result, true))
             }
             ordinary = false;
+            let bare_aliases = alias_chain && used == 0 && spine.is_empty();
             let res = if used == spine.len() {
                 if body_is_lam { self.walk(&r, fuel)? } else { r_val }
             } else {
                 let rest = spine.into_iter().skip(used).map(|(_,_,x)| x.clone());
                 self.walk(&r.apps(rest), fuel)?
             };
-            for a in &aliases {
-                self.remember(a, &res, false);
+            if bare_aliases {
+                for a in &aliases {
+                    self.remember(a, &res, false);
+                }
             }
             res
         } else if !spine.is_empty() {
@@ -1118,6 +1122,34 @@ mod tests {
                 assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
             }
         }
+        // Indirect lambda saturation argument ordering:
+        // (?m1 := App(?m2, 7), ?m2 := λx y. x  vs  λx y. y).
+        for pick_first in [true, false] {
+            let module = Module::default();
+            let ast = s::Ast::default();
+            let mut el = Elab::new(&module,&ast);
+            let m1 = el.fresh(AT,nat_fn())?;
+            let m2 = el.fresh(AT,Pi(Nat.expr(),nat_fn()).expr())?;
+            let body = if pick_first { var(1) } else { var(0) };
+            el.metas.terms[1].slot.solution = Some(Lam(Nat.expr(),Lam(Nat.expr(),body).expr()).expr());
+            el.metas.terms[0].slot.solution = Some(m2.app(NatLit(7).expr()));
+            let want = if pick_first { NatLit(7).expr() } else { NatLit(8).expr() };
+            assert_eq!(el.metas.walk(&m1.app(NatLit(8).expr()),&mut el.work.borrow_mut())?,want);
+        }
+        // Bare alias followed by a lambda must never poison intermediate alias caches.
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let a = el.fresh(AT,nat_fn())?;
+        let b = el.fresh(AT,nat_fn())?;
+        let c = el.fresh(AT,nat_fn())?;
+        el.metas.terms[0].slot.solution = Some(b.clone());
+        el.metas.terms[1].slot.solution = Some(c.clone());
+        el.metas.terms[2].slot.solution = Some(Lam(Nat.expr(),var(0)).expr());
+        assert_eq!(el.metas.walk(&a.app(NatLit(7).expr()),&mut el.work.borrow_mut())?,NatLit(7).expr());
+        assert_eq!(el.metas.walk(&a.app(NatLit(8).expr()),&mut el.work.borrow_mut())?,NatLit(8).expr());
+        assert!(!el.metas.ordinary_cached(&b));
+        assert!(!el.metas.ordinary_cached(&c));
         // Bare alias chain memoization beyond MAX_DEPTH (?m0 := ?m1 := ... := ?mN := var(0)).
         let module = Module::default();
         let ast = s::Ast::default();
