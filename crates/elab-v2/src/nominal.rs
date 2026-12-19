@@ -69,6 +69,19 @@ impl Module {
 }
 
 impl Elab<'_> {
+    // A minor premise often presents the expected family behind an
+    // applied motive. Only uniform parameters are known before checking
+    // constructor fields. Indices still have to agree after application.
+    pub(super) fn constructor_parameters(&self, ctor: u32, goal: &E) -> Result<Vec<E>> {
+        let goal = self.beta(goal)?;
+        let (head,mut args) = goal.spine();
+        if let Const(id,_) = &**head && let Some(f) = self.module.families.get(id)
+            && f.ctors.iter().any(|(_,c)|*c==ctor) {
+            args.truncate(f.params);
+            return Ok(args)
+        }
+        Ok(vec![])
+    }
     pub(super) fn nominal(&mut self, roots: &[s::DeclId]) -> Result<Decl> {
         let first = self.module.env.len() as u32;
         let count = roots.len();
@@ -151,7 +164,7 @@ impl Elab<'_> {
                         self.ctx.pop_to(p);
                         members[i].ctors.push(CtorDecl {fields,result_indices});
                         let mut ps = self.parameters(&h.params);
-                        for a in &mut ps { a.mode = Mode::Implicit }
+                        for a in &mut ps { a.mode = Mode::Implicit; a.default = None; }
                         ps.extend(self.parameters(&c.kind.params));
                         let name = self.ast[c.kind.name.kind];
                         let name = if matches!(item,Item::Struct(..)) { format!("Mk{name}") } else { name.to_owned() };
@@ -438,7 +451,7 @@ impl<'m> Elab<'m> {
                     }
                     (name,ps.as_deref().unwrap_or_default())
                 }
-                Pattern::Nat(n) if self.ast[*n]=="0" => ("Zero",&[][..]),
+                Pattern::Nat(n) if term::natural(self.ast[*n]).map_err(|e|e.at(node.span))?==0 => ("Zero",&[][..]),
                 _ => return Err(err("expected constructor pattern").at(node.span)),
             };
             let index = positions.get(name).ok_or_else(||err(format!("unexpected arm {name}")).at(node.span))?;

@@ -35,6 +35,19 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   Open header levels become universe parameters. `<A: Sort>` fixes the
   level to zero. Supply a leading argument with `id<Nat>(0)` or infer it
   with `id(0)`. `{a, b: Nat}` introduces two implicit parameters.
+- A single explicit header parameter can have a default, as in
+  `fn pick(x: Nat, y: Nat := x) -> Nat { y }`. The default sees earlier
+  parameters and globals in the declaration scope. Calls fill omitted slots
+  after matching named and positional arguments. Use `pick(2)` to supply
+  the default, or `pick(2, y := 4)` to override it. A bare function name
+  retains its explicit parameters. Constructors still infer uniform parameters.
+- Nat literals accept decimal, hexadecimal (`0x`), octal (`0o`) and binary
+  (`0b`) digits with optional separators between digits. Each literal must
+  fit the K1 unsigned 64-bit literal representation.
+- An expected function type supplies the domains of `|x, y| body`, including
+  inside dependent match arms. The surface forms `++`, `[T; n]`, `⟨…⟩`,
+  `≈` and `¬` call the in-scope names `Concat`, `Vec`, `AnonCtor`, `Same`
+  and `Not` respectively.
 - `Sort` means `Sort(0)`. Level expressions support parameters, constants,
   constant offsets, binary `max` and holes. Use `@id.[u](A, x)` to supply
   all arguments. Named arguments fill header slots before positional ones.
@@ -199,3 +212,13 @@ call preflights the existing prefix so a failed proof publishes nothing.
 Later calls reuse the same IDs. The operations are available from that
 declaration onward. The solver uses rational relaxation and can miss
 integer contradictions such as `2 * x == 1`. Proof size and fuel are bounded.
+
+## Release benchmark
+
+Run `cargo run --release -p heather-elab-v2 --example waves` from the checkout.
+Append `-- synthetic` for 10,000 independent Nat definitions. The example
+loads source text once and measures parsing, elaboration, K1 admission and
+module teardown. It reports the median of 30 runs after one warmup and the
+process high-water RSS on Linux. Wave 1 uses independent modules. Wave 2
+shares a module in dependency order. Throughput counts 263 source declarations.
+The timed work includes the 57 arithmetic declarations installed by omega.

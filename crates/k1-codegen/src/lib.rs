@@ -13,8 +13,8 @@
 mod c99;
 mod eval;
 pub use eval::Value;
-use heather_k1::{Env, Expr, FieldDecl, Fuel, Kind, Node::*};
-use std::collections::HashSet;
+use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -37,7 +37,7 @@ type Term = Box<Ir>;
 
 /// Locals count live binders from the inside. Tags are K1 minor slots
 /// within a block. A fold applies the selected arm to fields then IHs.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Ir {
     Unit,
     Nat(u64),
@@ -83,6 +83,30 @@ const BUDGET: u64 = 10_000_000;
 
 /// Check the closed root and audit dependencies even under erased nodes.
 pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
+    audited(env, root, &HashMap::new())
+}
+
+/// Replay checked declarations without changing reducibility. Unlike an Env,
+/// the stream supplies bodies for auditing opaque dependencies under erased
+/// terms. A live opaque call is still rejected.
+pub fn erase_decls(decls: &[Decl], root: &Expr) -> Result<Program> {
+    let mut env = Env::default();
+    let mut bodies = HashMap::new();
+    for decl in decls {
+        let ids = env.add(decl, BUDGET)?;
+        if let Decl::Def {
+            reducible: false,
+            body,
+            ..
+        } = decl
+        {
+            bodies.insert(ids.start, body.clone());
+        }
+    }
+    audited(&env, root, &bodies)
+}
+
+fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Program> {
     env.infer(0, root, BUDGET)?;
     let mut pending = vec![root.clone()];
     let mut seen = HashSet::new();
@@ -95,7 +119,7 @@ pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
             pending.push(entry.ty.clone());
             match &entry.kind {
                 Kind::Axiom => return Err(Error::Axiom(i)),
-                Kind::Opaque => return Err(Error::Opaque(i)),
+                Kind::Opaque => pending.push(bodies.get(&i).ok_or(Error::Opaque(i))?.clone()),
                 Kind::Def(body) => pending.push(body.clone()),
                 _ => {}
             }
@@ -177,6 +201,22 @@ impl Lower<'_> {
             {
                 Ok(true)
             }
+            // K1 order recurses on both Nats. Its only possible results
+            // are Unit and Empty, both live. Check the exact recursive step.
+            App(f, _) if let ElimNat(_, base, step, _) = &**f
+                && let Lam(_, zero) = &**base
+                && matches!(**zero, Unit(_))
+                && let Lam(_, ih) = &**step
+                && let Lam(_, inner) = &**ih
+                && let Lam(_, body) = &**inner
+                && let ElimNat(_, stop, next, n) = &**body
+                && matches!(**n, Var(0))
+                && matches!(**stop, Empty(_))
+                && let Lam(_, rec) = &**next
+                && let Lam(_, call) = &**rec
+                && let App(g, pred) = &**call
+                && matches!(**g, Var(3))
+                && matches!(**pred, Var(1)) => Ok(true),
             _ => Err(Error::Unsupported("dynamic type")),
         }
     }
@@ -322,6 +362,7 @@ impl Lower<'_> {
         let (h, args) = e.spine();
         if let Const(id, levels) = &**h {
             match &self.env.decl(*id)?.kind {
+                Kind::Opaque => return Err(Error::Opaque(*id)),
                 Kind::Def(body) => {
                     let body = self.fuel.levels(body, levels)?;
                     return Ok(*self.term(&body.apps(args))?);

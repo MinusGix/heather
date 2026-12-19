@@ -1,4 +1,4 @@
-# Declaration-local elaboration, stage 3
+# Declaration-local elaboration, stage 4
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
@@ -35,18 +35,24 @@ construct a reference environment or Arc expressions.
   assignment trail drives retries. Backtracking undoes watches, retired
   equations and both kinds of assignments.
 - Small mutual inductives share a parameter telescope and support arrow
-  indices, explicit indexed results and direct recursive fields. A match
-  supplies arms for every constructor across the block and uses the same
-  constant result type for each member. Optional induction hypotheses
-  follow the fields in recursive field order. Struct projections lower to
+  indices, explicit indexed results and direct recursive fields. Matches
+  accept explicit motives (a tuple for mutual blocks) or abstract variable
+  indices and the scrutinee from the expected type. Each induction
+  hypothesis uses its recursive field's member, indices and value. Supply
+  IHs after the fields or with `with (...)`. Struct projections lower to
   checked recursors.
-- Nested constructor patterns compile to further recursors. Each split
-  requires an exhaustive set of constructors in a common column. Fields
-  can be ignored with wildcards. Overlapping or fallthrough patterns are
-  unsupported.
-- Small coinductive families with independent observations, direct
-  recursion, projections and goal-directed `corec`. State types are
-  independent of the indices. K1 checks the steps in declaration order.
+- Nested patterns use first-match order. A row with no test in the chosen
+  column follows every constructor. Each source arm must be selected at
+  least once. With an inferred motive and a single Nat index on a single
+  member, a Zero/Succ clash rules out a constructor. The generated
+  motive returns Nat in impossible cases so K1 can check a Zero minor.
+  Unknown indices still require coverage.
+- Small coinductive families have independent observations and direct
+  recursion. Step types use the chosen index-independent state and the
+  checked field signatures. Conversion reduces saturated projections of
+  matching corecursors. A recursive observation constructs a suspended
+  corecursor at the declared next indices. Bare corecursors never unfold
+  and conversion does not use coinductive eta.
 - Instance arguments are resolved after ordinary constraints, with saved
   locals first. A flat trie indexes the class and up to seven argument
   heads. A heap merges matching leaves newest first. Failed candidates
@@ -57,15 +63,60 @@ construct a reference environment or Arc expressions.
   and bound growth of fuel and node/memo counts by 2.2×. A separate
   200-hop test checks saturation with two different arguments.
 
-## Stage 3 gaps
+## Stage 4 limits
 
 Universe-polymorphic headers and instantiation, general max constraints,
-dependent match motives, general pattern matrices, coinductive conversion,
-recursive function lowering, tactics and corpus parity remain
-open. Recursor motives and corecursor states live in Sort 0.
+match generalization, recursive function lowering, tactics and corpus
+parity remain open. Index discrimination is limited to the outer Nat
+constructor. Non-variable scrutinees need explicit motives for dependency. Recursor motives and corecursor states live in Sort 0.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
+
+## Stage 4 release measurements
+
+Seven interleaved rounds of fresh release processes on one AMD EPYC 9V74
+host, pinned to CPU 2 with Rust 1.100.1. Master is `6b6f712c0`. The
+elab-v2 engine is from the same revision. Values are independent medians.
+`single verify` matched every declaration at both sizes. Wall time includes
+module creation, elaboration, checking and collection. Peak RSS uses
+Linux VmHWM with source and AST live. Failed declaration time is the
+median of 11 rejected extensions per process after prefix construction.
+It includes elaboration and rejection. The arena rollback cost is
+independent of prefix size for this fixed rejected declaration.
+
+| Decls | Build | Wall ms | Decls/s | Peak KiB | Failed decl ns |
+|---:|---|---:|---:|---:|---:|
+| 10,000 | Master | 93.856 | 106,546 | 33,320 | 1,132 |
+| 10,000 | Stage 4 | 102.527 | 97,535 | 33,348 | 1,132 |
+| 10,000 | elab-v2 | 201.550 | 49,615 | 45,608 | 4,266 |
+| 100,000 | Master | 1,264.374 | 79,091 | 301,368 | 1,122 |
+| 100,000 | Stage 4 | 1,270.309 | 78,721 | 300,960 | 1,112 |
+| 100,000 | elab-v2 | 2,304.370 | 43,396 | 436,500 | 4,376 |
+
+Feature workloads use 5,000 declarations each. Cells show ms and decls/s.
+Master rejected the dependent match and projection cast in smoke tests.
+
+| Workload | Master | Stage 4 | elab-v2 |
+|---|---:|---:|---:|
+| Nested match | 32.337 / 154,622 | 36.965 / 135,264 | 69.371 / 72,076 |
+| Nested dependent match | unsupported | 58.677 / 85,213 | 120.629 / 41,449 |
+| Mutual IndBlock | 176.909 / 28,263 | 187.301 / 26,695 | 85.771 / 58,295 |
+| Stream projections | 20.496 / 243,949 | 22.595 / 221,284 | 37.217 / 134,349 |
+| Stream projection conversion | unsupported | 42.631 / 117,286 | 56.667 / 88,235 |
+
+A mutual block counts as one accepted declaration. The two stream
+workloads alternate corecursor definitions with readers or dependent
+casts. Feature setup and parsing are outside the timer. Stage 4 took
+0.47% longer than master at 100k and 9.24% longer at 10k. Mutual blocks
+were the slowest feature relative to elab-v2.
+
+To reproduce, build the master `single` and the new `features` harness
+against the master crate, saving the executables as `master-single` and
+`master-features` in the release examples directory. Build both examples
+on Stage 4 with `cargo build --release --examples -p heather-elab-v2-arena`.
+From this crate run `taskset -c 2 python3 examples/medians.py ../../target/release/examples`
+or pass the corresponding directory under CARGO_TARGET_DIR.
 
 ## Stage 3 release measurements
 
@@ -143,7 +194,7 @@ cargo test -p heather-elab-v2-arena
 cargo clippy -p heather-elab-v2-arena --all-targets -- -D warnings
 cargo build --release -p heather-elab-v2-arena --example single
 for n in 10000 100000; do
-  for mode in verify old new rollback; do
+  for mode in verify old new rollback old-rollback; do
     target/release/examples/single "$mode" "$n"
   done
 done

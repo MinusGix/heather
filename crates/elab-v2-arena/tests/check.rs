@@ -444,7 +444,7 @@ fn nested_constructors() {
          fn other(p: Pair) -> Nat {
              match p { Both(T,T) => 1, Both(F,T) => 0, Both(_,F) => 0 }
          }").unwrap();
-    for arms in ["W(T) => 0", "W(F) => 1, W(F) => 0", "W(T) => 0, W(_) => 1"] {
+    for arms in ["W(T) => 0", "W(F) => 1, W(F) => 0", "W(_) => 0, W(T) => 1"] {
         assert!(run(&format!("inductive B {{ T, F }} inductive Box {{ W(b: B) }}
              fn bad(x: Box) -> Nat {{ match x {{ {arms} }} }}")).is_err());
     }
@@ -473,4 +473,161 @@ fn conversion_keeps_theorems_opaque() {
     assert_eq!(run("theorem hidden: Nat = 0;
                     axiom P(n: Nat): Sort;
                     fn cast(x: P(hidden)) -> P(0) { x }"), Err("type mismatch"));
+}
+
+const VEC: &str = "inductive Vec(A: Sort): Nat -> Sort {
+    Nil: Vec(A, 0), Cons(k: Nat, x: A, xs: Vec(A,k)): Vec(A, Succ(k))
+}";
+
+#[test]
+fn dependent_vectors_and_impossible_minors() {
+    run(&format!("{VEC}{}", r#"
+        fn head(A: Sort, n: Nat, v: Vec(A,Succ(n))) -> A {
+            match v { Cons(_, x, _) => x }
+        }
+        fn tail(A: Sort, n: Nat, v: Vec(A,Succ(n))) -> Vec(A,n) {
+            match v { Cons(_, _, xs) => xs }
+        }
+        fn copy(n: Nat, v: Vec(Nat,n)) -> Vec(Nat,n) {
+            match v { Nil => Nil, Cons(k,x,_) with (ih) => Cons(k,x,ih) }
+        }
+        fn singleton(x: Nat) -> Vec(Nat,1) {
+            match Cons(0,x,Nil) : |n: Nat, v: Vec(Nat,n)| Vec(Nat,n) {
+                Nil => Nil, Cons(k,y,_,ih) => Cons(k,y,ih)
+            }
+        }
+        theorem first: head(Nat,0,copy(1,singleton(7))) == 7 = Refl();
+        theorem rest: tail(Nat,0,singleton(7)) == Nil = Refl();
+    "#)).unwrap();
+    for bad in [
+        "fn f(n: Nat, v: Vec(Nat,n)) -> Nat { match v { Nil => 0 } }",
+        "fn f(n: Nat, v: Vec(Nat,n)) -> Vec(Nat,n) {
+            match v { Nil => Nil, Cons(_,_,xs) => xs }
+        }",
+        "fn f(n: Nat, v: Vec(Nat,Succ(n))) -> Nat { match v { Nil => 0 } }",
+    ] {
+        assert!(run(&format!("{VEC} {bad}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn explicit_and_inferred_motives() {
+    run("axiom P(n: Nat): Sort;
+         axiom base: P(0);
+         axiom next(k: Nat, ih: P(k)): P(Succ(k));
+         fn induction(n: Nat) -> P(n) {
+             match n { Zero => base, Succ(k) with (ih) => next(k,ih) }
+         }
+         theorem explicit(n: Nat): Succ(n) == Succ(n) {
+             match Succ(n) : |k: Nat| k == k { Zero => Refl(), Succ(k) => Refl() }
+         }
+         fn inferred(n: Nat) -> P(n) {
+             let v = match n : |k: Nat| P(k) { Zero => base, Succ(k,ih) => next(k,ih) };
+             v
+         }
+         fn inferConstant(n: Nat) -> Nat {
+             let v = match n { Zero => 1, Succ(k) => k };
+             v
+         }
+         inductive B { T, F }
+         theorem byCases(b: B): b == b {
+             match b { T => Refl(T), F => Refl(F) }
+         }
+         fn under(b: B) -> Nat -> b == b {
+             match b { T => |n: Nat| Refl(T), F => |n: Nat| Refl(F) }
+         }
+         mutual { inductive E { L, Seq(s: S) } inductive S { Print(e: E) } }
+         fn copy(e: E) -> E {
+             match e : (|x: E| E, |s: S| S) {
+                 L => L, Seq(_, ih) => Seq(ih), Print(_, ih) => Print(ih)
+             }
+         }").unwrap();
+    for bad in [
+        "fn f(n: Nat) -> Nat { match n : |k: Nat| k == k { _ => Refl() } }",
+        "fn f(n: Nat) -> n == n { match n : |k: Nat| k == k { Zero => Refl(), Succ(_) => 0 } }",
+        "fn f(n: Nat) -> n == n { match n { Zero => Refl(), Succ(k,ih) => ih } }",
+    ] {
+        assert!(run(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn ordered_fallthrough_and_nested_coverage() {
+    run("inductive List { Nil, Cons(x: Nat, xs: List) }
+         inductive Box { Wrap(xs: List) }
+         fn empty(b: Box) -> Nat { match b { Wrap(Nil) => 1, Wrap(_) => 0 } }
+         fn pick(xs: List) -> Nat {
+             match xs { Cons(h, Nil) => h, Cons(Succ(i), Cons(_, _)) => i, _ => 0 }
+         }
+         theorem a: empty(Wrap(Nil)) == 1 = Refl();
+         theorem b: empty(Wrap(Cons(1,Nil))) == 0 = Refl();
+         theorem c: pick(Cons(7,Nil)) == 7 = Refl();
+         theorem d: pick(Cons(7,Cons(0,Nil))) == 6 = Refl();
+         theorem e: pick(Cons(0,Cons(0,Nil))) == 0 = Refl();
+         fn pred2(n: Nat) -> Nat { match n { Succ(Succ(k)) => k, _ => 0 } }
+         theorem two: pred2(6) == 4 = Refl();").unwrap();
+    for arms in ["Zero => 0, Succ(_) => 1, _ => 2", "_ => 0, Zero => 1",
+                 "Succ(Zero) => 1, _ => Nat"] {
+        assert!(run(&format!("fn f(n: Nat) -> Nat {{ match n {{ {arms} }} }}")).is_err());
+    }
+}
+
+#[test]
+fn indexed_wildcards_track_use_across_all_splits() {
+    let src = "inductive V: Nat -> Sort { Nil: V(0), One: V(Succ(0)) }
+        inductive Box { Wrap(v: V(0)) }
+        fn f(b: Box) -> Nat { match b { Wrap(Nil) => 0, Wrap(_) => 1 } }";
+    for pat in ["Wrap(_)", "Wrap(One)", "_"] {
+        assert_eq!(run(&src.replace("Wrap(_)", pat)), Err("duplicate arm or unreachable pattern"));
+    }
+    run(&src.replace(", Wrap(_) => 1", "")).unwrap();
+    run(&src.replace("One: V(Succ(0))", "One: V(0)")).unwrap();
+    run("inductive D: Nat -> Sort { Mk(i: Nat): D(i) }
+         fn get(x: D(0)) -> Nat { match x { Mk(i) => i } }").unwrap();
+    let mixed = "inductive D: Nat -> Sort { Z: D(0), S: D(1), Mk(i: Nat): D(i) }
+        fn get(x: D(0)) -> Nat { match x { Z => 1, _ => 2 } }
+        fn next(x: D(1)) -> Nat { match x { S => 3, Mk(i) => i } }
+        theorem zero: get(Mk(0)) == 2 = Refl();
+        theorem one: next(Mk(1)) == 1 = Refl();";
+    run(mixed).unwrap();
+    assert_eq!(run(&mixed.replace(", _ => 2", "")), Err("missing arm"));
+    assert_eq!(run(&mixed.replace("_ => 2", "_ => Nat")), Err("type mismatch"));
+    assert!(run("inductive D: Nat -> Sort { Mk(i: Nat): D(i) }
+         fn get(x: D(0)) -> Nat { match x {} }").is_err());
+}
+
+#[test]
+fn conversion_observes_only_the_requested_field() {
+    let src = "coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+        fn from(n: Nat) -> Stream(Nat) {
+            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+        }
+        axiom P(i: Nat): Sort;";
+    run(&format!("{src} {}", "
+        fn cast(n: Nat, x: P(from(n).tail.tail.head)) -> P(Succ(Succ(n))) { x }
+        coinductive Tick(A: Sort): Nat -> Sort { value: Nat, next: Tick(A, 1), data: A }
+        fn ticks(n: Nat) -> Tick(Nat,0) {
+            corec Tick n { value => |i: Nat, s: Nat| i, next => |i: Nat, s: Nat| Succ(s),
+                           data => |i: Nat, s: Nat| s }
+        }
+        fn index(x: P(ticks(3).next.value)) -> P(1) { x }
+        fn state(x: P(ticks(3).next.data)) -> P(4) { x }
+        fn neutral(s: Stream(Nat), x: P(s.head)) -> P(s.head) { x }
+        coinductive Reader { read: Nat -> Nat }
+        fn reader -> Reader {
+            corec Reader 0 { read => |s: Nat| |n: Nat| Succ(n) }
+        }
+        fn applied(n: Nat, x: P(reader.read(n))) -> P(Succ(n)) { x }")).unwrap();
+    for bad in [
+        "fn cast(n: Nat, x: P(from(n).tail.head)) -> P(n) { x }",
+        "fn bad -> Stream(Nat) { corec Stream 0 { head => |s: Nat| Nat, tail => |s: Nat| s } }",
+        "fn bad -> Stream(Nat) { corec Stream 0 { head => |s: Nat| s, tail => |s: Nat| Nat } }",
+        "fn eta(s: Stream(Nat)) -> Stream(Nat) {
+             corec Stream s { head => |x: Stream(Nat)| x.head, tail => |x: Stream(Nat)| x.tail }
+         }
+         axiom Q(s: Stream(Nat)): Sort;
+         fn bad(s: Stream(Nat), x: Q(eta(s))) -> Q(s) { x }",
+    ] {
+        assert_eq!(run(&format!("{src} {bad}")), Err("type mismatch"), "{bad}");
+    }
 }
