@@ -329,3 +329,34 @@ fn level_constraints_wake_across_arguments() {
              g(A, B)
          }").unwrap();
 }
+
+#[test]
+fn late_rejection_matches_uninterrupted_module() {
+    let prefix: String = (0..1024)
+        .map(|i| format!("fn v{i} -> Nat {{ {i} }}\n"))
+        .collect();
+    let mut clean = Module::default();
+    clean.extend_with(&parse_file(&prefix), drop).unwrap();
+    let mut m = Module::default();
+    let batch = prefix + "theorem retry: v1023 == 4096 = Refl();";
+    let mut seen = 0;
+    let result = m.extend_with(&parse_file(&batch), |_| seen += 1);
+    assert_eq!(result, Err("K1 rejected declaration"));
+    assert_eq!((seen, m.len()), (1024, 1024));
+    assert!(m.arena().decl_type(1024).is_err());
+    assert_eq!(m.arena().nodes(), clean.arena().nodes());
+
+    let next = parse_file("fn retry -> Nat { v512 }
+        theorem first: v0 == 0 = Refl();
+        theorem last: v1023 == 1023 = Refl();
+        theorem middle: retry == 512 = Refl();");
+    for module in [&mut m, &mut clean] {
+        module.extend_with(&next, drop).unwrap();
+        assert_eq!(module.len(), 1028);
+    }
+    assert_eq!(m.arena().nodes(), clean.arena().nodes());
+    for i in 0..1028 {
+        let expected = clean.arena().decl_type(i).unwrap();
+        assert_eq!(m.arena().decl_type(i).unwrap(), expected);
+    }
+}

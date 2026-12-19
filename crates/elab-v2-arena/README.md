@@ -3,13 +3,12 @@
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
 After solving, only reachable roots are copied to an interning
-`k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. Its
-`add`, `add_ind` and `add_coind` transactions discard checker scratch and promote
-generated signatures. Failed declarations publish no names, instances,
-signatures or callbacks. The kernel checkpoint follows input export.
-If a rejected declaration added nodes, the module replays its journal of
-committed roots and blocks in allocation order, preserving published IDs.
-This recovery costs a prefix recheck and temporarily holds two arenas.
+`k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. The
+module checkpoints before exporting inputs. On rejection, `add_checked`
+rewinds terms automatically. Export and block errors rewind explicitly.
+The module also truncates its level table. Recovery is constant in the
+committed prefix and removes only newly interned inputs. Failed declarations
+publish no names, instances, signatures or callbacks.
 
 `Module::extend_with` passes `Checked::Term`, `Checked::Block` or `Checked::Coind` to the
 sink. Keep IDs with their owning module. `Module::len` counts kernel slots,
