@@ -3,9 +3,16 @@
 //! Check standalone builders against the intended type with [Env::add] or
 //! [Env::check_decl]. J infers its final endpoint from the supplied proof.
 //! [Simp] checks goals under a local telescope against its borrowed kernel prefix.
+//! Use [Simp::finite_cases] for truth tables, [Simp::frame] for register
+//! preservation, [Simp::expose] for fold equations and [Simp::rewrite_exact]
+//! for ordered local paths. Each checks its output before returning it.
 
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
+
+mod expose;
+mod producers;
+pub use producers::ProofError;
 
 const FUEL: u64 = 1_000_000;
 
@@ -104,6 +111,12 @@ pub struct Simp<'a> {
     ctx: &'a [Expr],
     rules: HashMap<u32, Vec<Rule>>,
     attempts: usize,
+}
+
+struct Exact {
+    lhs: Expr,
+    rhs: Expr,
+    proof: Expr,
 }
 
 type Step = (Expr, Expr); // new endpoint and path to it
@@ -205,16 +218,25 @@ impl<'a> Simp<'a> {
         Ok(())
     }
 
-    fn step(&mut self, e: &Expr, work: &mut Fuel) -> Result<Option<Step>> {
+    fn step(&mut self, e: &Expr, work: &mut Fuel, exact: Option<&Exact>) -> Result<Option<Step>> {
         work.tick()?;
         work.enter()?;
-        let result = self.step_inner(e, work);
+        let result = self.step_inner(e, work, exact);
         work.leave();
         result
     }
 
-    fn step_inner(&mut self, e: &Expr, work: &mut Fuel) -> Result<Option<Step>> {
-        if let Some(bucket) = head(e).and_then(|i| self.rules.get(&i)) {
+    fn step_inner(
+        &mut self,
+        e: &Expr,
+        work: &mut Fuel,
+        exact: Option<&Exact>,
+    ) -> Result<Option<Step>> {
+        if let Some(rule) = exact {
+            if e == &rule.lhs {
+                return Ok(Some((rule.rhs.clone(), rule.proof.clone())));
+            }
+        } else if let Some(bucket) = head(e).and_then(|i| self.rules.get(&i)) {
             for rule in bucket {
                 work.tick()?;
                 self.attempts += 1;
@@ -229,17 +251,17 @@ impl<'a> Simp<'a> {
         // Lift one step through a nondependent context, including partial applications.
         let (x, y, path, context, next) = match &**e {
             App(f, a) => {
-                if let Some((g, p)) = self.step(f, work)? {
+                if let Some((g, p)) = self.step(f, work, exact)? {
                     let apply = Lam(self.infer(f)?, Var(0).expr().app(lift(a, 1)?)).expr();
                     (f, g.clone(), p, apply, g.app(a.clone()))
-                } else if let Some((b, p)) = self.step(a, work)? {
+                } else if let Some((b, p)) = self.step(a, work, exact)? {
                     (a, b.clone(), p, f.clone(), f.app(b))
                 } else {
                     return Ok(None);
                 }
             }
             Succ(a) => {
-                let Some((b, p)) = self.step(a, work)? else {
+                let Some((b, p)) = self.step(a, work, exact)? else {
                     return Ok(None);
                 };
                 (
@@ -265,7 +287,7 @@ impl<'a> Simp<'a> {
     ) -> Result<Step> {
         let mut x = start.clone();
         let mut path = refl(ty.clone(), x.clone());
-        while let Some((y, p)) = self.step(&x, work)? {
+        while let Some((y, p)) = self.step(&x, work, None)? {
             *budget = budget.checked_sub(1).ok_or(Error::Fuel)?;
             path = trans(ty.clone(), start.clone(), x, y.clone(), path, p)?;
             x = y;
@@ -285,12 +307,7 @@ impl<'a> Simp<'a> {
         let mut work = Fuel::new(FUEL);
         let (a, p) = self.normalize(t, l, &mut budget, &mut work)?;
         let (b, q) = self.normalize(t, r, &mut budget, &mut work)?;
-        if !self.env.def_eq(
-            self.universes,
-            &bind(self.ctx, Lam, a.clone()),
-            &bind(self.ctx, Lam, b.clone()),
-            FUEL,
-        )? {
+        if !self.convertible(&a, &b)? {
             return Err(Error::Mismatch);
         }
         let back = sym(t.clone(), r.clone(), b, q)?;

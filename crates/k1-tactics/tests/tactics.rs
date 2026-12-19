@@ -207,8 +207,7 @@ fn invalid_rules_goals_and_cycles() {
     assert_eq!(simp.simp_eq(&goal, 1000), Err(Error::Fuel));
 }
 
-#[test]
-fn length_of_append_nil() {
+fn lists() -> Env {
     let mut env = Env::default();
     // List Nat, nil, cons, recursor.
     let ctor = |fields| CtorDecl {
@@ -241,6 +240,14 @@ fn length_of_append_nil() {
     def(&mut env, pi(l(), pi(l(), l())), lam(l(), lam(l(), append)));
     let step = lam(n(), lam(l(), lam(n(), s(v(0)))));
     def(&mut env, pi(l(), n()), rec.apps([lam(l(), n()), z(), step]));
+    env
+}
+
+#[test]
+fn length_of_append_nil() {
+    let mut env = lists();
+    let l = || c(0);
+    let cons = |x, xs| c(2).apps([x, xs]);
     let len = |xs| c(5).app(xs);
     let app = |xs| c(4).apps([c(1), xs]);
     let xs = assume(&mut env, l());
@@ -266,4 +273,259 @@ fn length_of_append_nil() {
     let goal = eq(len(app(cons(a, xs.clone()))), s(len(xs)));
     let proof = simp.simp_eq(&goal, 2).unwrap();
     def(&mut env, goal, proof);
+}
+
+#[test]
+fn three_bit_truth_table() {
+    let mut env = Env::default();
+    let ctor = CtorDecl {
+        fields: vec![],
+        result_indices: vec![],
+    };
+    declare(
+        &mut env,
+        Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![],
+            members: vec![IndDecl {
+                indices: vec![],
+                sort: LevelExpr::zero(),
+                ctors: vec![ctor.clone(), ctor],
+            }],
+        }),
+    );
+    let b = || c(0);
+    let rec = Const(3, vec![LevelExpr::zero()]).expr();
+    def(
+        &mut env,
+        pi(b(), pi(b(), b())),
+        lam(b(), lam(b(), rec.apps([lam(b(), b()), c(1), v(0), v(1)]))),
+    );
+    let and = |x, y| c(4).apps([x, y]);
+    let left = and(and(v(2), v(1)), v(0));
+    let right = and(v(2), and(v(1), v(0)));
+    let goal = Id(b(), left.clone(), right).expr();
+    let ctx = [b(), b(), b()];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let vars = [2, 0, 1];
+    let proof = simp.finite_cases(&goal, &vars).unwrap();
+    fn leaves(tree: &Expr) -> usize {
+        if matches!(&**tree, Refl(..)) {
+            return 1;
+        }
+        let (h, args) = tree.spine();
+        assert!(matches!(&**h, Const(3, _)));
+        leaves(&args[1]) + leaves(&args[2])
+    }
+    assert_eq!(leaves(&proof), 8);
+    let bad = Id(b(), left, and(v(2), v(0))).expr();
+    assert_eq!(
+        simp.finite_cases(&bad, &vars),
+        Err(ProofError::Counterexample(vec![
+            (2, c(2)),
+            (0, c(2)),
+            (1, c(1))
+        ]))
+    );
+    assert_eq!(
+        simp.finite_cases(&goal, &[0, 0]),
+        Err(ProofError::Duplicate(0))
+    );
+    def(
+        &mut env,
+        pi(b(), pi(b(), pi(b(), goal))),
+        lam(b(), lam(b(), lam(b(), proof))),
+    );
+}
+
+fn bounds(env: &mut Env) -> (Expr, Expr, Expr) {
+    let lower = assume(env, pi(n(), pi(n(), Sort(LevelExpr::zero()).expr())));
+    let lt = |d, j| lower.apps([d, j]);
+    let previous = assume(env, pi(n(), lt(s(v(0)), v(0))));
+    let weaken = assume(env, pi(n(), pi(n(), pi(lt(v(1), v(0)), lt(s(v(2)), v(1))))));
+    (lower, previous, weaken)
+}
+
+#[test]
+fn exact_local_register_projection() {
+    let mut env = arithmetic();
+    let (lower, previous, _) = bounds(&mut env);
+    let regs = || pi(n(), n());
+    // r, u, d, q : Result(Succ(d), r, u, 0)
+    let q = Sigma(
+        eq(v(1).app(s(v(0))), z()),
+        pi(
+            n(),
+            pi(
+                lower.apps([s(v(2)), v(0)]),
+                eq(v(4).app(v(1)), v(5).app(v(1))),
+            ),
+        ),
+    )
+    .expr();
+    let ctx = [regs(), regs(), n(), q];
+    let path = Snd(v(0)).expr().apps([v(1), previous.app(v(1))]);
+    let pair = |x, y| add(x, s(y));
+    let goal = eq(
+        pair(v(2).app(s(v(1))), v(2).app(v(1))),
+        pair(z(), v(3).app(v(1))),
+    );
+    let mut simp = Simp::in_context(&env, 0, &ctx);
+    assert!(simp.insert_proof(path.clone()).is_err());
+    let wrong = eq(v(2).app(s(v(1))), z());
+    assert_eq!(
+        simp.rewrite_exact(&wrong, std::slice::from_ref(&path)),
+        Err(ProofError::NoMatch {
+            step: 0,
+            lhs: v(2).app(v(1))
+        })
+    );
+    let proof = simp
+        .rewrite_exact(&goal, &[path, Fst(v(0)).expr()])
+        .unwrap();
+    assert_eq!(simp.simp_eq(&goal, 10), Err(Error::Mismatch));
+    let close = |ctor: fn(Expr, Expr) -> k1::Node, e| {
+        ctx.iter().rev().fold(e, |b, a| ctor(a.clone(), b).expr())
+    };
+    def(&mut env, close(Pi, goal), close(Lam, proof));
+}
+
+#[test]
+fn four_results_and_frame_errors() {
+    let mut env = arithmetic();
+    let (lower, previous, weaken) = bounds(&mut env);
+    let states: Vec<_> = (0..5).map(|_| assume(&mut env, pi(n(), n()))).collect();
+    let d = [z(), s(z()), s(s(z())), s(s(s(z())))];
+    let below = |i: usize, a: usize, b: usize| {
+        pi(
+            n(),
+            pi(
+                lower.apps([d[i].clone(), v(0)]),
+                eq(states[a].app(v(1)), states[b].app(v(1))),
+            ),
+        )
+    };
+    let result = |i: usize, from: usize| {
+        Sigma(
+            eq(states[i + 1].app(d[i].clone()), d[i].clone()),
+            below(i, i + 1, from),
+        )
+        .expr()
+    };
+    let results: Vec<_> = (0..4).map(|i| assume(&mut env, result(i, i))).collect();
+    let broken = assume(&mut env, result(1, 0));
+    let goal = eq(
+        d.iter()
+            .map(|j| states[4].app(j.clone()))
+            .reduce(add)
+            .unwrap(),
+        d.iter().cloned().reduce(add).unwrap(),
+    );
+    let preservation = below(0, 4, 0);
+    let mut simp = Simp::new(&env);
+    assert!(matches!(
+        simp.frame(
+            &goal,
+            &[results[0].clone(), results[2].clone()],
+            &previous,
+            &weaken
+        ),
+        Err(ProofError::Gap { step: 1, .. })
+    ));
+    assert!(matches!(
+        simp.frame(&goal, &[results[0].clone(), broken], &previous, &weaken),
+        Err(ProofError::Endpoint { step: 1, .. })
+    ));
+    let proof = simp.frame(&goal, &results, &previous, &weaken).unwrap();
+    let chain = simp
+        .frame(&preservation, &results, &previous, &weaken)
+        .unwrap();
+    let paths: Vec<_> = results.iter().map(|p| Snd(p.clone()).expr()).collect();
+    let direct = simp
+        .frame(&preservation, &paths, &previous, &weaken)
+        .unwrap();
+    assert!(matches!(
+        simp.frame(&preservation, &paths[1..], &previous, &weaken),
+        Err(ProofError::Gap { step: 0, .. })
+    ));
+    def(&mut env, goal, proof);
+    def(&mut env, preservation.clone(), direct);
+    def(&mut env, preservation, chain);
+}
+
+#[test]
+fn expose_both_nat_folds_but_keep_open_tails() {
+    let mut env = arithmetic();
+    let ctx = [n(), n(), eq(add(z(), v(1)), add(z(), v(0)))];
+    let mut simp = Simp::in_context(&env, 0, &ctx);
+    simp.insert_proof(v(0)).unwrap();
+    let goal = eq(add(z(), s(v(2))), add(z(), s(v(1))));
+    assert_eq!(simp.simp_eq(&goal, 1), Err(Error::Mismatch));
+    assert_eq!(simp.expose(&goal, &[0], 0), Err(Error::Fuel));
+    let proof = simp.expose(&goal, &[0], 1).unwrap();
+    let open = eq(add(z(), v(2)), add(z(), v(1)));
+    let open_proof = simp.expose(&open, &[0], 1).unwrap();
+    for (ty, p) in [(goal, proof), (open, open_proof)] {
+        def(
+            &mut env,
+            pi(n(), pi(n(), pi(ctx[2].clone(), ty))),
+            lam(n(), lam(n(), lam(ctx[2].clone(), p))),
+        );
+    }
+}
+
+#[test]
+fn expose_nested_list_folds_for_generic_rule_and_local_ih() {
+    let mut env = lists();
+    let l = || c(0);
+    let len = |xs| c(5).app(xs);
+    let insert = assume(&mut env, pi(n(), pi(l(), l())));
+    let law = assume(
+        &mut env,
+        pi(
+            n(),
+            pi(l(), eq(len(insert.apps([v(1), v(0)])), s(len(v(0))))),
+        ),
+    );
+    let rec = Const(3, vec![LevelExpr::zero()]).expr();
+    let step = lam(n(), lam(l(), lam(l(), insert.apps([v(2), v(0)]))));
+    let sort = c(def(
+        &mut env,
+        pi(l(), l()),
+        rec.apps([lam(l(), l()), c(1), step]),
+    ));
+    let ctx = [l(), eq(len(sort.app(v(0))), len(v(0)))];
+    let xs = c(2).apps([z(), v(1)]);
+    let goal = eq(len(sort.app(xs.clone())), len(xs));
+    let mut simp = Simp::in_context(&env, 0, &ctx);
+    simp.insert_proof(law).unwrap();
+    simp.insert_proof(v(0)).unwrap();
+    assert_eq!(simp.simp_eq(&goal, 2), Err(Error::Mismatch));
+    assert_eq!(simp.expose(&goal, &[5], 2), Err(Error::Mismatch));
+    let Const(id, _) = *sort else { unreachable!() };
+    let proof = simp.expose(&goal, &[id, 5], 2).unwrap();
+    def(
+        &mut env,
+        pi(l(), pi(ctx[1].clone(), goal)),
+        lam(l(), lam(ctx[1].clone(), proof)),
+    );
+}
+
+#[test]
+fn expose_stops_after_one_visible_constructor() {
+    let mut env = arithmetic();
+    let a = assume(&mut env, n());
+    let b = assume(&mut env, n());
+    let fold = |x| add(z(), s(x));
+    // This rule disappears if exposure also consumes the inner successor.
+    let law = assume(&mut env, eq(fold(a.clone()), b.clone()));
+    let goal = eq(fold(s(a)), s(b));
+    let mut simp = Simp::new(&env);
+    simp.insert_proof(law).unwrap();
+    let proof = simp.expose(&goal, &[0], 1).unwrap();
+    def(&mut env, goal, proof);
+    assert_eq!(
+        Simp::new(&env).expose(&eq(z(), z()), &[4], 1),
+        Err(Error::Expected("reducible definition"))
+    );
 }

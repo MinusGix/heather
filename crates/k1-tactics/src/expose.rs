@@ -1,0 +1,146 @@
+use super::*;
+use k1::{FieldDecl, Kind};
+
+// Contract only head lambdas. In particular, do not whnf the selected
+// minor: its head may be the next fold, or a named function simp needs.
+fn beta(mut e: Expr, fuel: &mut Fuel) -> Result<Expr> {
+    loop {
+        fuel.tick()?;
+        let (h, args) = e.spine();
+        let (Lam(_, body), Some((a, rest))) = (&**h, args.split_first()) else {
+            return Ok(e);
+        };
+        fuel.charge(args.len())?;
+        e = fuel.sub(body, a)?.apps(rest.iter().cloned());
+    }
+}
+
+impl Simp<'_> {
+    /// Expose one layer of named reducible definitions at existing application
+    /// sites, inside out. Supports Nat and ordinary first-order inductive folds.
+    /// Newly generated terms (including recursive calls) are never revisited.
+    /// The budget counts simp rewrites. Expansion has its own shared kernel Fuel.
+    pub fn expose(&mut self, goal: &Expr, names: &[u32], budget: usize) -> Result<Expr> {
+        self.infer(goal)?;
+        let Id(t, l, r) = &**goal else {
+            return Err(Error::Expected("Id"));
+        };
+        for id in names {
+            if !matches!(self.env.decl(*id)?.kind, Kind::Def(_)) {
+                return Err(Error::Expected("reducible definition"));
+            }
+        }
+        let mut fuel = Fuel::new(FUEL);
+        let left = self.expand(l, names, &mut fuel)?;
+        let right = self.expand(r, names, &mut fuel)?;
+        let proof = self.simp_eq(&Id(t.clone(), left, right).expr(), budget)?;
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+
+    fn expand(&self, e: &Expr, names: &[u32], fuel: &mut Fuel) -> Result<Expr> {
+        fuel.enter()?;
+        fuel.tick()?;
+        let (h, mut args) = e.spine();
+        for arg in &mut args {
+            *arg = self.expand(arg, names, fuel)?;
+        }
+        fuel.leave();
+        if let Succ(a) = &**h {
+            fuel.enter()?;
+            let a = self.expand(a, names, fuel)?;
+            fuel.leave();
+            return Ok(Succ(a).expr());
+        }
+        let call = h.apps(args.iter().cloned());
+        let Const(id, ls) = &**h else { return Ok(call) };
+        fuel.charge(names.len())?;
+        if !names.contains(id) {
+            return Ok(call);
+        }
+        let Kind::Def(body) = &self.env.decl(*id)?.kind else {
+            unreachable!()
+        };
+        let def = fuel.levels(body, ls)?;
+        let unfolded = beta(def.apps(args.iter().cloned()), fuel)?;
+        // Keep the surface name on recursive tails when the final argument
+        // is the scrutinee and the expanded call is exactly the recursive IH.
+        let tail = |x: &Expr, t: &Expr, ih: Expr, fuel: &mut Fuel| -> Result<Expr> {
+            if let Some((last, front)) = args.split_last()
+                && last == t
+            {
+                let sub = front.iter().cloned().chain([x.clone()]);
+                if beta(def.apps(sub.clone()), fuel)? == ih {
+                    return Ok(h.apps(sub));
+                }
+            }
+            Ok(ih)
+        };
+        let (head, spine) = unfolded.spine();
+        if let ElimNat(m, z, s, t) = &**head {
+            let branch = match &**t {
+                Zero | NatLit(0) => z.clone(),
+                Succ(_) | NatLit(_) => {
+                    let x = match &**t {
+                        Succ(x) => x.clone(),
+                        NatLit(i) => NatLit(i - 1).expr(),
+                        _ => unreachable!(),
+                    };
+                    let ih = ElimNat(m.clone(), z.clone(), s.clone(), x.clone()).expr();
+                    s.apps([x.clone(), tail(&x, t, ih, fuel)?])
+                }
+                _ => return Ok(call),
+            };
+            return beta(branch.apps(spine), fuel);
+        }
+        let Const(rec, _) = &**head else {
+            return Ok(unfolded);
+        };
+        let Kind::Rec {
+            params,
+            prefix,
+            indices,
+            ..
+        } = self.env.decl(*rec)?.kind
+        else {
+            return Ok(unfolded);
+        };
+        if indices != 0 {
+            return Ok(call);
+        }
+        let Some(t) = spine.get(prefix) else {
+            return Ok(call);
+        };
+        let (ctor, values) = t.spine();
+        let Const(id, _) = &**ctor else {
+            return Ok(call);
+        };
+        let Kind::Ctor {
+            rec: r,
+            minor,
+            fields,
+        } = &self.env.decl(*id)?.kind
+        else {
+            return Ok(call);
+        };
+        if r != rec || values.len() != params + fields.len() {
+            return Ok(call);
+        }
+        let mut branch = spine[*minor].apps(values[params..].iter().cloned());
+        for (field, x) in fields.iter().zip(&values[params..]) {
+            if let FieldDecl::Rec {
+                tele,
+                indices,
+                member,
+            } = field
+            {
+                if !tele.is_empty() || !indices.is_empty() || *member != 0 {
+                    return Ok(call);
+                }
+                let ih = head.apps(spine[..prefix].iter().cloned()).app(x.clone());
+                branch = branch.app(tail(x, t, ih, fuel)?);
+            }
+        }
+        beta(branch.apps(spine[prefix + 1..].iter().cloned()), fuel)
+    }
+}
