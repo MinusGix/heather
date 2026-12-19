@@ -248,6 +248,11 @@ pub(crate) trait ImplicitApplicationElab: ExplicitArgElab {
 
     fn infer_application_argument(&self, cx: &Cx, argument: &Expr) -> R<(Term, Type, Level)>;
 
+    /// The written type of a λ argument's first binder, and its level,
+    /// elaborated where the call is: what the λ says its parameter's domain
+    /// is before its body is looked at ([`propagate_expected`]).
+    fn written_binder_type(&self, _cx: &Cx, _argument: &Expr) -> Option<(Type, Level)> { None }
+
     /// The other readings of a name that elaborated to `term`
     /// (`readings.rs`): each a term and its type.
     fn argument_readings(&self, _cx: &Cx, _term: &Term) -> Vec<(Term, Type)> { Vec::new() }
@@ -550,6 +555,12 @@ pub(crate) fn retry_obligations(
 /// for its result (a spill) or too few is not read either. The slots the
 /// call holds back from unification (a solver's implicit, an argument that
 /// will be checked) are held back here too.
+///
+/// A later argument that waits and is a λ whose first binder's type is
+/// written says that type is its parameter's domain, as a later local's type
+/// says its own: `Bind::seq(if c { … } else { … }, λ (x: T) => …)`, which
+/// `let x: T <- if c { … } else { … };` lowers to, checks the `if` at `M(T)`
+/// with `M` read off the expected type (issues/annotated-bind-not-checked-at-carrier.md).
 #[allow(clippy::too_many_arguments)]
 fn propagate_expected(
     elab: &impl ImplicitApplicationElab,
@@ -581,13 +592,18 @@ fn propagate_expected(
         Unknown,
     }
     let mut takes = Vec::with_capacity(rest_mask.len());
+    // The written type of a waiting λ's first binder, beside its take.
+    let mut written = Vec::with_capacity(rest_mask.len());
     for (i, &implicit) in rest_mask.iter().enumerate() {
         if implicit {
             let solver = params.get(first_param + i).is_some_and(|p| p.solver.is_some());
             takes.push(Take::Slot(solver));
+            written.push(None);
         } else {
             let Some(arg) = rest_args.next() else { return false };
-            takes.push(if waits(arg) {
+            let waiting = waits(arg);
+            written.push(if waiting { elab.written_binder_type(cx, arg) } else { None });
+            takes.push(if waiting {
                 Take::Slot(true)
             } else if let ExprKind::Var(name) = &arg.kind
                 && (cx.names.contains(name) || cx.aliases.iter_inner().any(|alias| alias.name == *name))
@@ -603,8 +619,9 @@ fn propagate_expected(
         return false;
     }
     // The result past the remaining parameters, the slots' domains, the
-    // held slots, and each local argument's domain beside its type.
-    type Walked = (Type, Level, Vec<Type>, Vec<usize>, Vec<(Type, Type, Level)>);
+    // held slots, each local argument's domain beside its type, and each
+    // waiting λ's parameter type beside its first binder's written type.
+    type Walked = (Type, Level, Vec<Type>, Vec<usize>, Vec<(Type, Type, Level)>, Vec<(Type, Type, Level)>);
     let walk = |stand_in: u64| -> Option<Walked> {
         let stand_in = Rc::new(Term::NatLit(stand_in.into()));
         let mut ty = Rc::clone(cod);
@@ -614,9 +631,10 @@ fn propagate_expected(
         let mut doms = meta_doms.to_vec();
         let mut held = Vec::new();
         let mut locals = Vec::new();
+        let mut lambdas = Vec::new();
         let mut slot = next_meta;
         let mut level = cod_level.clone();
-        for take in &takes {
+        for (take, written) in takes.iter().zip(&written) {
             if !matches!(&*ty, Type::Pi { .. }) {
                 if !pending.is_empty() {
                     ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
@@ -633,6 +651,9 @@ fn propagate_expected(
             level = cod_level.clone();
             let argument = match take {
                 Take::Slot(hold) => {
+                    if let Some((ty, level)) = written {
+                        lambdas.push(((*dom).clone(), ty.clone(), level.clone()));
+                    }
                     doms.push((*dom).clone());
                     if *hold { held.push(slot as usize); }
                     slot += 1;
@@ -650,11 +671,16 @@ fn propagate_expected(
         if !pending.is_empty() {
             ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
         }
-        Some(((*ty).clone(), level, doms, held, locals))
+        Some(((*ty).clone(), level, doms, held, locals, lambdas))
     };
-    let Some((result, level, doms, held, locals)) = walk(u64::MAX - 1) else { return false };
-    let Some((other, _, other_doms, _, other_locals)) = walk(u64::MAX - 2) else { return false };
-    if result != other || doms != other_doms || locals != other_locals || !slots_bare(cx, &result, n, sols) {
+    let Some((result, level, doms, held, locals, lambdas)) = walk(u64::MAX - 1) else { return false };
+    let Some((other, _, other_doms, _, other_locals, other_lambdas)) = walk(u64::MAX - 2) else { return false };
+    if result != other
+        || doms != other_doms
+        || locals != other_locals
+        || lambdas != other_lambdas
+        || !slots_bare(cx, &result, n, sols)
+    {
         return false;
     }
     let before = sols.to_vec();
@@ -670,6 +696,23 @@ fn propagate_expected(
     for (dom, got, level) in &locals {
         elab.unify_application_argument_type(cx, dom, got, n, sols, &doms, Guesses::Postpone(owed.postponed()), span);
         if !zonked(dom, n, sols).is_some_and(|dom| elab.result_agrees(cx, &dom, got, level)) {
+            learned = false;
+            break;
+        }
+    }
+    // A waiting λ's written binder type is its parameter's domain, read the
+    // same way and kept on the same terms.
+    for (parameter, got, level) in lambdas.iter().take_while(|_| learned) {
+        let Ok(parameter) = elab.whnf_for_application(cx, parameter, n, span) else {
+            learned = false;
+            break;
+        };
+        let Type::Pi { dom: binder, .. } = &parameter else {
+            learned = false;
+            break;
+        };
+        elab.unify_application_argument_type(cx, binder, got, n, sols, &doms, Guesses::Postpone(owed.postponed()), span);
+        if !zonked(binder, n, sols).is_some_and(|binder| elab.result_agrees(cx, &binder, got, level)) {
             learned = false;
             break;
         }
@@ -712,12 +755,25 @@ fn has_free_slot(e: &Expr) -> bool {
 /// `a = mk(b)` says `?c` is `mk(b)`, but `BitVec(?m + ?n)` against
 /// `BitVec(63 + 1)` does not say `?n` is `1`, though unifying the sums
 /// pairwise would conclude it and the conversion would agree.
+///
+/// A slot applied to such terms, a carrier's `?M(?B)`, is read as its
+/// constructor and arguments: `Sem(Loc)` says `?M` is `Sem` and `?B` is
+/// `Loc`, the reading `Bind::seq`'s carrier is defined by
+/// (`crates/elab/src/prelude.hthr`).
 fn slots_bare(cx: &Cx, result: &Type, n: u32, sols: &[Sol]) -> bool {
-    let term = |t: &Term| {
-        zonked_tm(t, n, sols).is_some()
-            || matches!(t, Term::GlobalTm { var, subst }
-                if var.innermost(n).is_some() && *subst == LocalSubst::id(&cx.gamma))
-    };
+    fn bare(cx: &Cx, t: &Term, n: u32, sols: &[Sol]) -> bool {
+        if zonked_tm(t, n, sols).is_some() {
+            return true;
+        }
+        let slot = |t: &Term| matches!(t, Term::GlobalTm { var, subst }
+            if var.innermost(n).is_some() && *subst == LocalSubst::id(&cx.gamma));
+        if slot(t) {
+            return true;
+        }
+        let (head, args) = crate::spelling::app_spine(t);
+        !args.is_empty() && slot(head) && args.iter().all(|a| bare(cx, a, n, sols))
+    }
+    let term = |t: &Term| bare(cx, t, n, sols);
     fn ty(t: &Type, term: &dyn Fn(&Term) -> bool, n: u32, sols: &[Sol]) -> bool {
         match t {
             Type::Id { ty: of, lhs, rhs, .. } => ty(of, term, n, sols) && term(lhs) && term(rhs),

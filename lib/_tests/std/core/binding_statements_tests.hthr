@@ -132,6 +132,31 @@ theorem traverse_all(): nats(1, 2, 3).traverse(pred_opt) = Some([0, 1, 2]) { ref
 theorem traverse_fails(): nats(1, 0, 3).traverse(pred_opt) = None { refl }
 theorem or_fail_accepted(): Tac::Pure(Accepted(3)).or_fail("p: ") = Tac::Pure(3) { refl }
 
+// An annotated binder says what the bound computation gives: `let x: T <- e;`
+// checks `e` at the block's carrier applied to `T`, so a computation that only
+// checks, an `if` or `match` whose arms are made pure, is bound
+// (issues/annotated-bind-not-checked-at-carrier.md). At a literal condition, at a
+// neutral one, at a `match`, and with a nested bind in the `if`'s condition.
+fn pick_bound(c: Bool, n: Nat) → Option<Nat> {
+    let m: Nat <- if c { Pointed::ret(n) } else { Pointed::ret(0) };
+    Pointed::ret(m + 1)
+}
+theorem pick_bound_true(): pick_bound(True, 4) = Some(5) { refl }
+theorem pick_bound_false(): pick_bound(False, 4) = Some(1) { refl }
+theorem pick_bound_unfolds(c: Bool, n: Nat):
+    pick_bound(c, n) = (if c { Some(n) } else { Some(0) }).and_then(λ m => Some(m + 1)) { refl }
+fn match_bound(o: Option<Nat>) → Option<Nat> {
+    let m: Nat <- match o { Some(v) => Pointed::ret(v + 1), None => Pointed::ret(0) };
+    Some(m)
+}
+theorem match_bound_some(): match_bound(Some(2)) = Some(3) { refl }
+fn condition_bound(c: Option<Bool>) → Option<Nat> {
+    let m: Nat <- if <- c { Pointed::ret(1) } else { Pointed::ret(2) };
+    Some(m)
+}
+theorem condition_bound_some(): condition_bound(Some(False)) = Some(2) { refl }
+theorem condition_bound_none(): condition_bound(None) = None { refl }
+
 // A nested bind inside an ascription, or inside a record update, is lowered
 // like one anywhere else in the expression: before, the walk passed over both
 // and left the marker to be refused as an unbound name.
@@ -171,4 +196,11 @@ fn no_instance(xs: List<Nat>) → List<Nat> {
 fn other_carrier(x: Option<Nat>, xs: List<Nat>) → List<Nat> {
     let a <- x;
     xs
+}
+
+// Unannotated, nothing says what the `if` gives: its arms only check.
+// expect-error: `if` in inference position needs a motive
+fn unannotated_bound(c: Bool, n: Nat) → Option<Nat> {
+    let m <- if c { Pointed::ret(n) } else { Pointed::ret(0) };
+    Some(m)
 }

@@ -1724,6 +1724,12 @@ impl application::ImplicitApplicationElab for Elaborator {
         self.elab_infer(cx, argument)
     }
 
+    fn written_binder_type(&self, cx: &Cx, argument: &Expr) -> Option<(Type, Level)> {
+        let ExprKind::Lam { binders, .. } = &argument.kind else { return None };
+        let binder = binders.first().filter(|b| !b.implicit)?;
+        self.elab_ty(cx, binder.ty.as_ref()?).ok()
+    }
+
     fn argument_readings(&self, cx: &Cx, term: &Term) -> Vec<(Term, Type)> {
         let mut readings = readings::Readings(self).written(cx, term);
         readings.extend(readings::Readings(self).equation(cx, term));
