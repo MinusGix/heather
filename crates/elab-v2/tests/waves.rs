@@ -13,6 +13,55 @@ fn exact_natural_spellings() {
 }
 
 #[test]
+fn numeric_patterns_reject_nominal_zero() {
+    for literal in ["0", "0x0", "1"] {
+        for (ty, arms) in [
+            ("Flag", format!("{literal} => 1, Other => 2")),
+            ("Boxed", format!("Wrap({literal}) => 1, Wrap(Other) => 2")),
+        ] {
+            let src = format!(r#"
+                inductive Flag {{ Zero, Other }}
+                inductive Boxed {{ Wrap(value: Flag) }}
+                fn classify(x: {ty}) -> Nat {{ match x {{ {arms} }} }}
+            "#);
+            let e = elaborate(&src).unwrap_err();
+            assert_eq!(&src.as_str()[e.span], literal);
+            assert!(e.message.contains("numeric pattern requires Nat"), "{e:?}");
+        }
+    }
+}
+
+#[test]
+fn nominal_zero_patterns_still_match() {
+    elaborate(r#"
+        inductive Flag { Zero, Other }
+        fn classify(x: Flag) -> Nat { match x { Zero => 1, Other => 2 } }
+        fn qualified(x: Flag) -> Nat { match x { Flag::Zero => 1, Flag::Other => 2 } }
+    "#).unwrap();
+}
+
+#[test]
+fn numeric_patterns_accept_nat_and_alias_fields() {
+    elaborate(r#"
+        fn local_alias(x: Nat) -> Nat {
+            let N: Sort := Nat;
+            let n: N := x;
+            match n { 0x0 => 1, Succ(k) => k }
+        }
+    "#).unwrap();
+    for ty in ["Nat", "Number"] {
+        elaborate(&format!(r#"
+            fn Number -> Sort {{ Nat }}
+            inductive Boxed {{ Wrap(value: {ty}) }}
+            fn classify(n: {ty}) -> Nat {{ match n {{ 0x0 => 1, Succ(k) => k }} }}
+            fn nested(x: Boxed) -> Nat {{
+                match x {{ Wrap(0x0) => 1, Wrap(Succ(k)) => k }}
+            }}
+        "#)).unwrap();
+    }
+}
+
+#[test]
 fn bad_naturals_point_to_literal() {
     for (literal, message) in [
         ("0x_1", "invalid"), ("0o8", "invalid"), ("0b102", "invalid"), ("10_", "invalid"),
