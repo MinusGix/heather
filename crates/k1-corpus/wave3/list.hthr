@@ -1,0 +1,91 @@
+import nat;
+import option;
+
+inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+
+struct ListElim<A>(P: List<A> → Sort) {
+    nil: P(Nil),
+    cons: (head: A) → (tail: List<A>) → P(tail) → P(Cons(head, tail)),
+}
+
+namespace List {
+    fn list_elim<A>(P: List<A> → Sort, alg: ListElim<A>(P), xs: List<A>) → P(xs) {
+        match xs {
+            Nil => alg.nil,
+            Cons(head, tail) => alg.cons(head, tail, list_elim(P, alg, tail)),
+        }
+    }
+
+    theorem list_elim_nil<A>(P: List<A> → Sort, alg: ListElim<A>(P)):
+        List::list_elim(P, alg, Nil) = alg.nil { Refl() }
+
+    theorem list_elim_cons<A>(P: List<A> → Sort, alg: ListElim<A>(P), head: A, tail: List<A>):
+        List::list_elim(P, alg, Cons(head, tail)) =
+            alg.cons(head, tail, List::list_elim(P, alg, tail)) { Refl() }
+
+    fn append<A>(xs, ys: List<A>) → List<A> {
+        match xs {
+            Nil => ys,
+            Cons(h, t) => Cons(h, append(t, ys)),
+        }
+    }
+
+    theorem cong_cons<A>(h: A, a, b: List<A>, p: a = b):
+        Cons(h, a) = Cons(h, b) { by rw(p) }
+
+    theorem cong_append_l<A>(a, b, zs: List<A>, p: a = b):
+        append(a, zs) = append(b, zs) { by rw(p) }
+
+    theorem cong_append_r<A>(xs, a, b: List<A>, p: a = b):
+        append(xs, a) = append(xs, b) { by rw(p) }
+
+    theorem append_nil<A>(xs: List<A>): append(xs, []) = xs {
+        match xs {
+            Nil => Refl(),
+            Cons(h, t) with (ih) => cong_cons(h, append(t, []), t, ih),
+        }
+    }
+
+    theorem append_assoc<A: Sort>(xs, ys, zs: List<A>):
+        append(append(xs, ys), zs) = append(xs, append(ys, zs))
+    {
+        match xs {
+            Nil => Refl(),
+            Cons(h, t) with (ih) =>
+                cong_cons(h, append(append(t, ys), zs), append(t, append(ys, zs)), ih),
+        }
+    }
+
+    fn len<A>(xs: List<A>) → Nat {
+        match xs { Nil => 0, Cons(_, t) => Succ(len(t)) }
+    }
+
+    theorem len_nil<A>(): len(Nil<A>) = 0 { Refl() }
+    theorem len_cons<A>(x: A, xs: List<A>): len(Cons(x, xs)) = Succ(len(xs)) { Refl() }
+
+    fn drop<A>(xs: List<A>, n: Nat) → List<A> {
+        match xs generalizing (n) {
+            Nil => Nil,
+            Cons(h, t) with (ih) => match n {
+                Zero => Cons(h, t),
+                Succ(k) => ih(k),
+            },
+        }
+    }
+
+    fn range(n: Nat) → List<Nat> {
+        match n {
+            Zero => [],
+            Succ(k) => append(range(k), [k]),
+        }
+    }
+}
+
+namespace List {
+    fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
+        match xs generalizing (i) {
+            Nil => None,
+            Cons(h, t) with (ih) => match i { Zero => Some(h), Succ(k) => ih(k) },
+        }
+    }
+}

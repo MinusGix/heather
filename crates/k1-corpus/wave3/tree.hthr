@@ -1,0 +1,89 @@
+import nat;
+
+inductive Tree<A> { Leaf(value: A), Node(left: Tree<A>, right: Tree<A>) }
+
+struct TreeAlg<A, B> {
+    leaf: A → B,
+    node: B → B → B,
+}
+
+// The dependent algebra: each constructor-local result lives in a potentially
+// different type selected by `P`, and the Node clause receives both original
+// subtrees beside their two induction results.
+struct TreeElim<A>(P: Tree<A> → Sort) {
+    leaf: (value: A) → P(Leaf(value)),
+    node: (left: Tree<A>) → (right: Tree<A>) →
+        P(left) → P(right) → P(Node<A>(left, right)),
+}
+
+fn tree_fold<A, B>(alg: TreeAlg<A, B>, tree: Tree<A>) → B {
+    match tree {
+        Leaf(value) => alg.leaf(value),
+        Node(left, right) => alg.node(tree_fold(alg, left), tree_fold(alg, right)),
+    }
+}
+
+fn tree_elim<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), tree: Tree<A>) → P(tree) {
+    match tree {
+        Leaf(value) => alg.leaf(value),
+        Node(left, right) =>
+            alg.node(left, right, tree_elim(P, alg, left), tree_elim(P, alg, right)),
+    }
+}
+
+// A certified pass packages a structural algebra with one preservation law
+// per constructor. The relation is deliberately arbitrary: equality,
+// semantics, a cost invariant, or a refinement can all occupy `R`. The global
+// induction is written once here; pass authors fill only `leaf` and `node`.
+struct TreePassLaws<A>(R: Tree<A> → Tree<A> → Sort, alg: TreeAlg<A, Tree<A>>) {
+    leaf: (value: A) → R(Leaf(value), alg.leaf(value)),
+    node: (left, left_r: Tree<A>) → R(left, left_r) →
+        (right, right_r: Tree<A>) → R(right, right_r) →
+        R(Node(left, right), alg.node(left_r, right_r)),
+}
+
+struct CertifiedTreePass<A>(R: Tree<A> → Tree<A> → Sort) {
+    alg: TreeAlg<A, Tree<A>>,
+    laws: TreePassLaws<A>(R, alg),
+}
+
+fn run_tree_pass<A>(R: Tree<A> → Tree<A> → Sort,
+    pass: CertifiedTreePass<A>(R), tree: Tree<A>) → Tree<A>
+{
+    tree_fold(pass.alg, tree)
+}
+
+theorem tree_pass_sound<A>(R: Tree<A> → Tree<A> → Sort,
+    pass: CertifiedTreePass<A>(R), tree: Tree<A>):
+    R(tree, run_tree_pass(R, pass, tree))
+{
+    match tree {
+        Leaf(value) => pass.laws.leaf(value),
+        Node(left, right) =>
+            pass.laws.node(
+                left, run_tree_pass(R, pass, left), tree_pass_sound(R, pass, left),
+                right, run_tree_pass(R, pass, right), tree_pass_sound(R, pass, right)),
+    }
+}
+
+theorem tree_elim_leaf<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P), value: A):
+    tree_elim(P, alg, Leaf(value)) = alg.leaf(value)
+{ Refl() }
+
+theorem tree_elim_node<A>(P: Tree<A> → Sort, alg: TreeElim<A>(P),
+    left, right: Tree<A>):
+    tree_elim(P, alg, Node(left, right)) =
+        alg.node(left, right, tree_elim(P, alg, left), tree_elim(P, alg, right))
+{ Refl() }
+
+theorem tree_fold_leaf<A, B>(alg: TreeAlg<A, B>, value: A):
+    tree_fold(alg, Leaf(value)) = alg.leaf(value)
+{ Refl() }
+
+theorem tree_fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>):
+    tree_fold(alg, Node(left, right)) = alg.node(tree_fold(alg, left), tree_fold(alg, right))
+{ Refl() }
+
+fn tree_size<A>(tree: Tree<A>) → Nat {
+    tree_fold(MkTreeAlg<A, Nat>(λ a => 1, λ left right => left + right + 1), tree)
+}

@@ -1,0 +1,54 @@
+import parser_combinators;
+import list;
+import nat;
+import option;
+import result;
+
+// Fail retryably at begin with the supplied expected-token codes.
+fn fail_at<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → Reply<T, A>(source, begin) {
+    Err(MkFailure(begin, expected, Retryable))
+}
+
+// Always fail retryably at the current cursor with one expected-token code.
+fn fail<T: Sort, A: Sort>(expected: Nat) → Parser<T, A> {
+    MkParser(λ source begin => fail_at(source, begin, [expected]))
+}
+
+// Try pick on the next token; Some consumes one token and None fails retryably.
+fn recognize_at<T: Sort, A: Sort>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)) → Reply<T, A>(source, begin) {
+    match Nat::le_dec(Succ(begin.offset), List::len(source)) {
+        Inl(room) => match rest(source, begin) {
+            Nil => fail_at(source, begin, [expected]),
+            Cons(head, _) => match pick(head) {
+                None => fail_at(source, begin, [expected]),
+                Some(value) => Ok(MkSuccess(value, Cursor::advance(source, begin, room),
+                    Nat::le_succ_r(begin.offset, begin.offset, Nat::le_refl(begin.offset)))),
+            },
+        },
+        Inr(_) => fail_at(source, begin, [expected]),
+    }
+}
+
+// Recognize and transform one token using pick, reporting expected if no token is accepted.
+// For example, a digit picker returns Some(n) for a digit token and None for punctuation.
+fn recognize<T: Sort, A: Sort>(pick: T → Option<A>, expected: Nat) → Parser<T, A> {
+    MkParser(λ source begin => recognize_at(pick, expected, source, begin))
+}
+
+// Accept any single token; expected is a diagnostic code, not the token to match.
+fn token<T: Sort>(expected: Nat) → Parser<T, T> { recognize(|t: T| Some(t), expected) }
+
+// Succeed with zero exactly when the remainder is empty; otherwise fail retryably.
+fn eof_at<T: Sort>(expected: Nat, source: List<T>, begin: Cursor<T>(source)) → Reply<T, Nat>(source, begin) {
+    match rest(source, begin) {
+        Nil => pure_at(source, begin, 0),
+        Cons(_, _) => fail_at(source, begin, [expected])
+    }
+}
+
+// Check end-of-input without consuming, returning zero on success.
+fn eof<T: Sort>(expected: Nat) → Parser<T, Nat> { MkParser(λ source begin => eof_at(expected, source, begin)) }
+
+// Require p to consume the whole remainder, retaining its value.
+// For example, complete(number,expected_end) rejects a number followed by extra tokens.
+fn complete<T: Sort, A: Sort>(p: Parser<T, A>, expected: Nat) → Parser<T, A> { before(p, eof<T>(expected)) }

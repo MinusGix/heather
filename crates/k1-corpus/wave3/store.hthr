@@ -1,0 +1,32 @@
+// Read-only operations from data/store.
+import bool;
+import nat;
+import list;
+import option;
+
+inductive Slot<V> { Live(gen: Nat, value: V), Free(gen: Nat) }
+struct Key { index: Nat, gen: Nat }
+struct Store<V> { slots: List<Slot<V>> }
+
+namespace Slot {
+    fn gen<V>(s: Slot<V>) → Nat { match s { Live(g, _) => g, Free(g) => g } }
+
+    fn holds<V>(s: Slot<V>, g: Nat) → Bool {
+        match s { Live(h, _) => Nat::same(h, g), Free(_) => False }
+    }
+
+    fn answer<V>(s: Slot<V>, g: Nat) → Option<V> {
+        match s {
+            Live(h, v) => Bool::select(Nat::same(h, g), Some(v), None<V>),
+            Free(_) => None,
+        }
+    }
+}
+
+namespace Store {
+    fn empty<V>() → Store<V> { MkStore(Nil) }
+
+    fn get<V>(s: Store<V>, k: Key) → Option<V> {
+        Option::and_then(List::nth(s.slots, k.index), λ sl => Slot::answer(sl, k.gen))
+    }
+}

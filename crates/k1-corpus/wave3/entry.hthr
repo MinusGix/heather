@@ -1,0 +1,26 @@
+import store_graph;
+import certified_lookup;
+import option_result;
+import tree;
+import parser_primitives;
+
+theorem parse_leaf: Parser::run_start(complete(token<Tree<Nat>>(7), 8), [Leaf(3)]) =
+    Ok<Tree<Nat>, ErrorView>(Leaf(3)) { Refl() }
+
+// The second edge names the same slot with a stale generation.
+fn sample_graph(value: Nat := 0x2a) → Store<GraphNode> {
+    MkStore([Live(0, MkGraphNode(3, [MkKey(1, 1), MkKey(1, 0)])),
+             Live(1, MkGraphNode(value, []))])
+}
+
+theorem live_edge: Option::ok_or(Graph::follow(sample_graph(), MkKey(0, 0), 0), 7) =
+    Ok<GraphNode, Nat>(MkGraphNode(0b101010, [])) { Refl() }
+
+theorem stale_edge: Option::ok_or(Graph::follow(sample_graph(), MkKey(0, 0), 1), 7) =
+    Err<GraphNode, Nat>(0o7) { Refl() }
+
+theorem missing_key<K, V>(Valid: K → V → Sort,
+    equal: Pi(|left, right: K| Or::<left == right, left == right → Empty>),
+    query: K, error: Nat):
+    Option::ok_or(lookup(Valid, equal, query, []), error) = Err<V, Nat>(error)
+{ Option::ok_or_none<V, Nat>(error) }

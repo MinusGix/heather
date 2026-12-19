@@ -195,6 +195,111 @@ self-test passed and converting twice was byte-stable on all 1,816
    resolution would remove hand edits. Record literal syntax is a separate
    parser dependency.
 
+## Wave 3 multi-file results
+
+At base `955bf1120`, one entry reaches **16 files, 828 physical lines,
+164 source declarations and 62 theorems**, with **0 axioms and 0 sorry**.
+Fifteen files port standard-library code or slices. The sixteenth supplies
+four integration theorems and one example graph. These counts overlap
+earlier waves. Imports, namespaces and generated proofs are excluded from
+the source declaration count.
+
+### Checked project
+
+The table gives the loader's postorder and every direct import. Names omit
+`.hthr` under `crates/k1-corpus/wave3/`. Both `store_graph` and
+`certified_lookup` import `list` directly from the entry's two branches.
+The loader emits that dependency once.
+
+| Module | Imports | LOC | Decls | Theorems |
+|---|---|---:|---:|---:|
+| bool | — | 51 | 15 | 9 |
+| logic | — | 3 | 2 | 0 |
+| nat | bool, logic | 61 | 21 | 17 |
+| option | bool, logic | 53 | 13 | 5 |
+| list | nat, option | 91 | 17 | 9 |
+| store | bool, nat, list, option | 32 | 8 | 0 |
+| store_graph | store, list, option | 20 | 4 | 0 |
+| certified_lookup | logic, list, option | 80 | 9 | 4 |
+| result | — | 27 | 8 | 2 |
+| option_result | option, result | 15 | 3 | 2 |
+| tree | nat | 89 | 14 | 5 |
+| pair | — | 18 | 3 | 1 |
+| parser_core | list, nat, result, pair | 106 | 18 | 2 |
+| parser_combinators | parser_core, list, nat, option, result | 102 | 16 | 2 |
+| parser_primitives | parser_combinators, list, nat, option, result | 54 | 8 | 0 |
+| entry | store_graph, certified_lookup, option_result, tree, parser_primitives | 26 | 5 | 4 |
+
+The Wave 1 Pair, Option/Result and Certified Lookup ports now share types
+with the Wave 2 foundations and parser slices. Logic supplies Or and Not.
+Certified Lookup retains `lookup_sound`. Tree adds `tree_size` to the
+previous fold and certified pass slice. Store and Store Graph cover slot
+generation checks, partial reads, node increment, edge and follow. They
+use the new `Nat::same` and `List::nth` ports. `GraphNode` avoids a collision
+with Tree's `Node`. Store mutation and its sharing laws remain outside this
+slice. The entry checks parsing a leaf, missing lookup as an error, and
+live versus stale edges into one slot. It exercises an omitted default
+(`0x2a`), binary and octal literals, and inferred lambda parameters in
+the imported operations.
+
+```sh
+cargo build --bin heather-k1
+w=crates/k1-corpus/wave3
+k=target/debug/heather-k1
+"$k" check --root "$w" "$w/entry.hthr" --wire-out /tmp/wave3.k1w
+"$k" replay /tmp/wave3.k1w
+cargo test -p heather-k1-corpus --test wave3 -- --nocapture
+```
+
+One debug CLI run took **4,630.18 ms** for fresh discovery, elaboration,
+checking and writing 277,372 bytes, then **4,227.22 ms** for replay in
+another process. Both used fresh environments with no module cache.
+The OS file cache was warm. The first omega invocation adds 57 declarations
+including 50 opaque proofs, yielding **221 wire declarations, 112 opaque
+proofs** and **279 replayed environment entries** including generated
+entries. The test shares `k1-modules/src/files.rs` with the CLI, checks
+per-file counts and rejects axioms in both the stream and replay environment.
+
+### Mechanical checks before hand edits
+
+Run the following for each path in the original 20-file diagnostics table
+and the 50-candidate table below. The original 20 are a subset of the 50.
+Only the entry is mechanically converted. The new `--root` flag supplies
+already ported dependencies for bare imports. The temporary entry stays
+outside the project, so this does not reproduce sibling-relative imports.
+
+```sh
+f=lib/std/data/certified_lookup.hthr
+python3 scripts/k1-migrate.py --input "$f" --check --k1 "$k" >/dev/null
+python3 scripts/k1-migrate.py --input "$f" --check --k1 "$k" --root "$w" >/dev/null
+```
+
+| Entries | Parsed | Missing import | Elaboration failed | Passed K1 |
+|---|---:|---:|---:|---:|
+| Original 20, standalone | 20/20 | 16 | 3 | 1/20 |
+| Original 20, Wave 3 root | 20/20 | 13 | 6 | 1/20 |
+| All 50, standalone | 33/50 | 29 | 3 | 1/50 |
+| All 50, Wave 3 root | 33/50 | 25 | 7 | 1/50 |
+
+Only `core/erased.hthr` passed mechanically. With the root, four more
+entries reached elaboration. The seven first elaboration diagnostics were:
+
+* Unknown `Type` in Logic 42:11, Certified Lookup 9:44 and Tree 22:33.
+  The ports use `Sort` where appropriate.
+* Unknown observation in Option/Result 14:58 (`Some(v).ok_or(e)`) and
+  Parser Core 15:23 (`source.len()`). The ports use namespace calls.
+* Unknown `j` in Pair 14:17. The port supplies an explicit motive to `J`.
+* Unknown or unreachable named argument in Location 37:5. The earlier
+  port uses `MkLocation` with named fields.
+
+Of the other 42 failures, 17 stopped in parsing (including grouped imports
+in Parser Combinators and Primitives) and 25 stopped at missing modules.
+For example, ELF64 and Rotate need BitVec, Linux Entry needs x86_64,
+Linux Trees Sim needs linux_calls, Footprint Frame needs omega and Store
+Graph first needs when. These results do not establish whether those
+entries elaborate. Receiver resolution and legacy universe spelling are
+the most frequent observed elaboration gaps.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
