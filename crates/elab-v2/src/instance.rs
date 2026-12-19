@@ -52,20 +52,27 @@ impl Bucket {
 
 impl Elab<'_> {
     pub(super) fn solve_instance(&mut self, hole: &E, ty: &E, span: Span) -> Result<()> {
+        self.enter().map_err(|e| e.at(span))?;
+        let result = self.solve_goal(hole,ty,span);
+        self.depth.set(self.depth.get()-1);
+        result
+    }
+    fn solve_goal(&mut self, hole: &E, ty: &E, span: Span) -> Result<()> {
         let goal = self.beta(ty)?;
         if self.defer_instance(hole,&goal,span)? { return Ok(()) }
         // Repeated class heads must decrease. Exact-goal cycle detection alone
         // misses rules that grow C(A) into C(Box(A)) indefinitely.
         let head = constant(&goal);
-        if let Some((_,parent)) = self.searching.iter().rev().find(|(h,_)| *h == head) {
+        if let Some(parent) = self.searching.get(&head) {
             let mut walk = Walk::new(self.work.get_mut());
             if size(&goal,&mut walk)? >= size(parent,&mut walk)? {
                 return Err(err("non-decreasing instance search"))
             }
         }
-        self.searching.push((head,goal.clone()));
+        let parent = self.searching.insert(head,goal.clone());
         let result = self.search(hole,&goal,head,span);
-        self.searching.pop();
+        if let Some(old) = parent { self.searching.insert(head,old); }
+        else { self.searching.remove(&head); }
         result
     }
     fn search(&mut self, hole: &E, goal: &E, head: Option<u32>, span: Span) -> Result<()> {

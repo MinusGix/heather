@@ -95,14 +95,14 @@ Assignments and rollback invalidate cached substitutions.
 Conversion tries shared heads first. On mismatch it unfolds transparent
 heads in descending global ID order, which respects dependency order.
 Each declaration shares a reduction and conversion budget across all
-attempts, with a separate depth limit of 64. K1 handles ground conversion
-and checked eliminator reduction. Unused local domains become Nat for
-these checks so unrelated holes stay out of K1 without changing indices.
+attempts, with a separate depth limit of 64. The elaborator reduces open
+eliminators locally. Before calling K1 for conversion, it checks both
+terms and retained domains for holes. It replaces unused local domains
+with Nat to preserve indices while excluding unrelated holes.
 After solving, every declaration is zonked and `Env::add` runs
 `Env::check_decl` before publishing any names.
 
 The next useful measurement is allocation and rechecking cost on large
-dependent telescopes. In particular, K1 checks the local telescope when
-reducing an open eliminator, and ground conversion closes both sides under
+dependent telescopes. Ground conversion closes both sides under
 lambdas. The small fixtures do not establish million-declaration performance.
 Like K1-ref, use external process and stack limits for adversarial inputs.
