@@ -1,0 +1,320 @@
+//! K1 v1. Little endian, u32 counts and backward node IDs, u8 tags.
+//! Magic, flat node table, declaration vector. Only source declarations
+//! cross this boundary. Replay through Env::add to reconstruct trusted rules.
+use super::*;
+use crate::expr::MAX_DEPTH;
+use std::collections::HashMap;
+
+struct Writer {
+    data: Vec<u8>,
+    nodes: Vec<u8>,
+    ids: HashMap<*const Node, (u32, usize)>,
+    depth: usize,
+    nesting: usize,
+}
+struct Reader<'a> {
+    data: &'a [u8],
+    nodes: Vec<(Expr, usize)>,
+    depth: usize,
+}
+trait Codec: Sized {
+    fn write(&self, w: &mut Writer) -> Result<()>;
+    fn read(r: &mut Reader<'_>) -> Result<Self>;
+}
+
+macro_rules! integer {
+    ($($t:ty),*) => {$(
+        impl Codec for $t {
+            fn write(&self, w: &mut Writer) -> Result<()> {
+                w.data.extend(self.to_le_bytes());
+                Ok(())
+            }
+            fn read(r: &mut Reader<'_>) -> Result<Self> {
+                let (bytes, rest) = r.data.split_at_checked(size_of::<Self>()).ok_or(Error::Wire)?;
+                r.data = rest;
+                Ok(Self::from_le_bytes(bytes.try_into().unwrap()))
+            }
+        }
+    )*}
+}
+integer!(u8, u16, u32, u64);
+impl Codec for bool {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        (*self as u8).write(w)
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        match u8::read(r)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Error::Wire),
+        }
+    }
+}
+fn write_slice<T: Codec>(xs: &[T], w: &mut Writer) -> Result<()> {
+    u32::try_from(xs.len()).map_err(|_| Error::Wire)?.write(w)?;
+    for x in xs {
+        x.write(w)?
+    }
+    Ok(())
+}
+impl<T: Codec> Codec for Vec<T> {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        write_slice(self, w)
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let n = u32::read(r)?;
+        let mut out = vec![];
+        for _ in 0..n {
+            out.push(T::read(r)?)
+        }
+        Ok(out)
+    }
+}
+impl Codec for (u16, u64) {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        self.0.write(w)?;
+        self.1.write(w)
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Ok((u16::read(r)?, u64::read(r)?))
+    }
+}
+impl Codec for L {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        self.constant.write(w)?;
+        self.params.write(w)
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let l = L {
+            constant: u64::read(r)?,
+            params: Vec::read(r)?,
+        };
+        l.validate(u16::MAX)?;
+        Ok(l)
+    }
+}
+
+impl Codec for Expr {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        let key = std::ptr::from_ref(&**self);
+        let (id, depth) = if let Some(&pair) = w.ids.get(&key) {
+            pair
+        } else {
+            let outer = std::mem::take(&mut w.data);
+            let previous = std::mem::replace(&mut w.depth, 1);
+            if w.nesting >= MAX_DEPTH {
+                return Err(Error::Depth);
+            }
+            w.nesting += 1;
+            (**self).write(w)?;
+            w.nesting -= 1;
+            let depth = std::mem::replace(&mut w.depth, previous);
+            if depth > MAX_DEPTH {
+                return Err(Error::Wire);
+            }
+            w.nodes.append(&mut w.data);
+            w.data = outer;
+            let id = w.ids.len().try_into().map_err(|_| Error::Wire)?;
+            w.ids.insert(key, (id, depth));
+            (id, depth)
+        };
+        w.depth = w.depth.max(depth + 1);
+        id.write(w)
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let id = u32::read(r)?;
+        let (e, d) = r.nodes.get(id as usize).ok_or(Error::Wire)?;
+        r.depth = r.depth.max(d + 1);
+        Ok(e.clone())
+    }
+}
+
+// Keep the two directions of the format in sync. Field types are inferred
+// from the enum, and adding a variant requires assigning it a tag here.
+macro_rules! nodes {
+    ($($tag:literal => $name:ident $(($($field:ident),+))?),+ $(,)?) => {
+        impl Codec for Node {
+            fn write(&self, w: &mut Writer) -> Result<()> {
+                match self {
+                    $(Self::$name $(($($field),+))? => {
+                        ($tag as u8).write(w)?;
+                        $($($field.write(w)?;)+)?
+                    })+
+                }
+                Ok(())
+            }
+            fn read(r: &mut Reader<'_>) -> Result<Self> {
+                Ok(match u8::read(r)? {
+                    $($tag => {
+                        $($(let $field = Codec::read(r)?;)+)?
+                        Self::$name $(($($field),+))?
+                    },)+
+                    _ => return Err(Error::Wire)
+                })
+            }
+        }
+    }
+}
+nodes! {
+    0 => Var(i), 1 => Const(i,l), 2 => Sort(l), 3 => Pi(a,b), 4 => Lam(a,b), 5 => App(a,b),
+    6 => Sigma(a,b), 7 => Pair(t,a,b), 8 => Fst(p), 9 => Snd(p), 10 => Unit(l), 11 => Triv(l),
+    12 => Empty(l), 13 => ElimEmpty(m,t), 14 => Id(t,a,b), 15 => Refl(t,x), 16 => J(m,b,p),
+    17 => SEq(t,a,b), 18 => SRefl(t,x), 19 => SEmpty(l), 20 => ElimSEmpty(m,t),
+    21 => Squash(t), 22 => MkSquash(t,x), 23 => ElimSquash(m,b,p), 24 => UnsquashEmpty(t),
+    25 => Nat,26 => Zero,27 => Succ(t), 28 => NatLit(n), 29 => ElimNat(m,b,s,t)
+}
+macro_rules! record {
+    ($name:ident { $($field:ident),+ }) => {
+        impl Codec for $name {
+            fn write(&self, w: &mut Writer) -> Result<()> {
+                $(self.$field.write(w)?;)+
+                Ok(())
+            }
+            fn read(r: &mut Reader<'_>) -> Result<Self> {
+                Ok(Self { $($field: Codec::read(r)?),+ })
+            }
+        }
+    }
+}
+record!(IndBlock {
+    univ_params,
+    params,
+    members
+});
+record!(IndDecl {
+    indices,
+    sort,
+    ctors
+});
+record!(CtorDecl {
+    fields,
+    result_indices
+});
+record!(CoIndDecl {
+    univ_params,
+    params,
+    indices,
+    sort,
+    fields
+});
+
+impl Codec for FieldDecl {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        match self {
+            Self::Plain(t) => {
+                0u8.write(w)?;
+                t.write(w)
+            }
+            Self::Rec {
+                member,
+                tele,
+                indices,
+            } => {
+                1u8.write(w)?;
+                member.write(w)?;
+                tele.write(w)?;
+                indices.write(w)
+            }
+        }
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Ok(match u8::read(r)? {
+            0 => Self::Plain(Expr::read(r)?),
+            1 => Self::Rec {
+                member: u16::read(r)?,
+                tele: Vec::read(r)?,
+                indices: Vec::read(r)?,
+            },
+            _ => return Err(Error::Wire),
+        })
+    }
+}
+impl Codec for Decl {
+    fn write(&self, w: &mut Writer) -> Result<()> {
+        match self {
+            Self::Axiom { univ_params, ty } => {
+                0u8.write(w)?;
+                univ_params.write(w)?;
+                ty.write(w)
+            }
+            Self::Def {
+                univ_params,
+                ty,
+                body,
+                reducible,
+            } => {
+                1u8.write(w)?;
+                univ_params.write(w)?;
+                ty.write(w)?;
+                body.write(w)?;
+                reducible.write(w)
+            }
+            Self::IndBlock(b) => {
+                2u8.write(w)?;
+                b.write(w)
+            }
+            Self::CoInd(b) => {
+                3u8.write(w)?;
+                b.write(w)
+            }
+        }
+    }
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        Ok(match u8::read(r)? {
+            0 => Self::Axiom {
+                univ_params: u16::read(r)?,
+                ty: Expr::read(r)?,
+            },
+            1 => Self::Def {
+                univ_params: u16::read(r)?,
+                ty: Expr::read(r)?,
+                body: Expr::read(r)?,
+                reducible: bool::read(r)?,
+            },
+            2 => Self::IndBlock(IndBlock::read(r)?),
+            3 => Self::CoInd(CoIndDecl::read(r)?),
+            _ => return Err(Error::Wire),
+        })
+    }
+}
+
+const MAGIC: &[u8] = b"K1\0\x01";
+pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
+    let mut w = Writer {
+        data: vec![],
+        nodes: vec![],
+        ids: HashMap::new(),
+        nesting: 0,
+        depth: 0,
+    };
+    write_slice(decls, &mut w)?;
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend(
+        u32::try_from(w.ids.len())
+            .map_err(|_| Error::Wire)?
+            .to_le_bytes(),
+    );
+    bytes.extend(w.nodes);
+    bytes.extend(w.data);
+    Ok(bytes)
+}
+pub fn decode(bytes: &[u8]) -> Result<Vec<Decl>> {
+    let mut r = Reader {
+        data: bytes.strip_prefix(MAGIC).ok_or(Error::Wire)?,
+        nodes: vec![],
+        depth: 0,
+    };
+    for _ in 0..u32::read(&mut r)? {
+        r.depth = 1;
+        let node = Node::read(&mut r)?;
+        if r.depth > MAX_DEPTH {
+            return Err(Error::Wire);
+        }
+        r.nodes.push((node.expr(), r.depth));
+    }
+    let decls = Vec::read(&mut r)?;
+    if !r.data.is_empty() {
+        return Err(Error::Wire);
+    }
+    Ok(decls)
+}

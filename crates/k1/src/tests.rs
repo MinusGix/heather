@@ -1,0 +1,672 @@
+use super::*;
+use FieldDecl::*;
+const GAS: u64 = 1_000_000;
+fn z() -> L {
+    L::zero()
+}
+fn nat() -> Expr {
+    Nat.expr()
+}
+fn zero() -> Expr {
+    Zero.expr()
+}
+fn succ(x: Expr) -> Expr {
+    Succ(x).expr()
+}
+fn lit(n: u64) -> Expr {
+    NatLit(n).expr()
+}
+fn ty() -> Expr {
+    Sort(z()).expr()
+}
+fn con(i: u32) -> Expr {
+    Const(i, vec![]).expr()
+}
+fn poly(i: u32) -> Expr {
+    Const(i, vec![z()]).expr()
+}
+fn lam(a: Expr, b: Expr) -> Expr {
+    Lam(a, b).expr()
+}
+fn pi(a: Expr, b: Expr) -> Expr {
+    Pi(a, b).expr()
+}
+fn axiom(t: Expr) -> Decl {
+    Decl::Axiom {
+        univ_params: 0,
+        ty: t,
+    }
+}
+fn def(t: Expr, x: Expr) -> Decl {
+    Decl::Def {
+        univ_params: 0,
+        ty: t,
+        body: x,
+        reducible: true,
+    }
+}
+fn eq(env: &Env, a: Expr, b: Expr) {
+    assert_eq!(env.def_eq(0, &a, &b, GAS), Ok(true))
+}
+fn add(env: &mut Env, d: Decl) {
+    env.add(&d, GAS).unwrap();
+}
+fn ctor(fields: Vec<FieldDecl>) -> CtorDecl {
+    CtorDecl {
+        fields,
+        result_indices: vec![],
+    }
+}
+fn rec(member: u16) -> FieldDecl {
+    Rec {
+        member,
+        tele: vec![],
+        indices: vec![],
+    }
+}
+fn member(ctors: Vec<CtorDecl>) -> IndDecl {
+    IndDecl {
+        indices: vec![],
+        sort: z(),
+        ctors,
+    }
+}
+fn block(members: Vec<IndDecl>) -> Decl {
+    Decl::IndBlock(IndBlock {
+        univ_params: 0,
+        params: vec![],
+        members,
+    })
+}
+fn stream(fields: Vec<FieldDecl>) -> Decl {
+    Decl::CoInd(CoIndDecl {
+        univ_params: 0,
+        params: vec![],
+        indices: vec![],
+        sort: z(),
+        fields,
+    })
+}
+
+#[test]
+fn canonical_floors_and_offsets() {
+    let p = L::param(0);
+    let q = L::param(1);
+    let one = L::constant(1);
+    let two = L::constant(2);
+    let p1 = p.succ().unwrap();
+    let p2 = p1.succ().unwrap();
+    assert!(one.max(&p).is_leq(&z().max(&p1)));
+    assert!(!p1.is_leq(&one.max(&p)));
+    assert_eq!(two.max(&p2), z().max(&p2));
+    assert!(!two.is_leq(&p1));
+    assert!(!p.is_leq(&q));
+    let l = q.max(&p2).max(&p1);
+    assert_eq!(l.offsets(), &[(0, 2), (1, 0)]);
+    assert_eq!(
+        l.subst(&[q.clone(), p]).unwrap(),
+        q.succ().unwrap().succ().unwrap().max(&L::param(0))
+    );
+    assert_eq!(L::constant(u64::MAX).succ(), Err(Error::Overflow));
+    assert_eq!(p1.subst(&[L::constant(u64::MAX)]), Err(Error::Overflow));
+    assert_eq!(p1.subst(&[]), Err(Error::Level));
+}
+
+#[test]
+fn polymorphic_identity_and_absolute_globals() {
+    let mut env = Env::default();
+    let u = Sort(L::param(0)).expr();
+    add(
+        &mut env,
+        Decl::Def {
+            univ_params: 1,
+            ty: pi(u.clone(), pi(var(0), var(1))),
+            body: lam(u, lam(var(0), var(0))),
+            reducible: true,
+        },
+    );
+    let term = poly(0).app(nat()).app(lit(8));
+    for _ in 0..1000 {
+        add(&mut env, axiom(nat()))
+    }
+    eq(&env, term.clone(), lit(8));
+    assert_eq!(term.loose_bvars(), 0);
+    assert_eq!(env.infer(0, &con(0), GAS), Err(Error::Level));
+    assert_eq!(
+        env.infer(0, &Const(0, vec![L::param(0)]).expr(), GAS),
+        Err(Error::Level)
+    );
+    assert_eq!(env.infer(0, &var(0), GAS), Err(Error::Unbound(0)));
+    assert!(
+        env.check_decl(&def(Sort(L::constant(1)).expr(), nat()), GAS)
+            .is_err()
+    );
+    assert!(env.check_decl(&def(ty(), ty()), GAS).is_err());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| env.check_decl(&def(nat(), term.clone()), GAS).unwrap());
+        }
+    });
+}
+
+#[test]
+fn substitution_avoids_capture_and_preserves_metadata() {
+    let mut f = Fuel::new(GAS);
+    let body = lam(nat(), var(1));
+    assert_eq!(body.loose_bvars(), 1);
+    assert_eq!(f.sub(&body, &var(1)).unwrap(), lam(nat(), var(2)));
+    assert_eq!(f.shift(&var(u32::MAX as usize), 1, 0), Err(Error::Overflow));
+    assert_eq!(Fuel::new(0).sub(&body, &var(1)), Err(Error::Fuel));
+    assert_eq!(Fuel::new(0).shift(&con(7), 2, 0), Ok(con(7)));
+}
+
+#[test]
+fn eta_for_functions_pairs_and_unit() {
+    let mut env = Env::default();
+    add(&mut env, axiom(pi(nat(), nat())));
+    eq(&env, con(0), lam(nat(), con(0).app(var(0))));
+    let sig = Sigma(ty(), var(0)).expr();
+    add(&mut env, axiom(sig.clone()));
+    eq(
+        &env,
+        con(1),
+        Pair(sig.clone(), Fst(con(1)).expr(), Snd(con(1)).expr()).expr(),
+    );
+    eq(&env, Snd(Pair(sig, nat(), lit(7)).expr()).expr(), lit(7));
+    add(&mut env, axiom(Unit(z()).expr()));
+    eq(&env, con(2), Triv(z()).expr());
+}
+
+#[test]
+fn nat_elimination_and_literal_spelling() {
+    let env = Env::default();
+    let step = lam(nat(), lam(nat(), succ(succ(var(0)))));
+    eq(
+        &env,
+        ElimNat(lam(nat(), nat()), zero(), step, lit(3)).expr(),
+        lit(6),
+    );
+    eq(&env, succ(lit(u64::MAX - 1)), lit(u64::MAX));
+    assert_eq!(env.def_eq(0, &zero(), &lit(1), GAS), Ok(false));
+}
+
+#[test]
+fn j_abstracts_the_endpoint_no_k_or_uip() {
+    let mut env = Env::default();
+    // Abstract A and a, with a neutral loop p. K would turn p into refl.
+    add(&mut env, axiom(ty()));
+    add(&mut env, axiom(con(0)));
+    let loops = Id(con(0), con(1), con(1)).expr();
+    add(&mut env, axiom(loops.clone()));
+    let refl = Refl(con(0), con(1)).expr();
+    let family = lam(con(0), lam(Id(con(0), con(1), var(0)).expr(), nat()));
+    eq(&env, J(family, zero(), refl.clone()).expr(), zero());
+    assert_eq!(env.def_eq(0, &refl, &con(2), GAS), Ok(false));
+    let fixed = lam(
+        con(0),
+        lam(
+            loops.clone(),
+            Id(loops.clone(), refl.clone(), var(0)).expr(),
+        ),
+    );
+    let attempt = J(fixed, Refl(loops.clone(), refl.clone()).expr(), con(2)).expr();
+    assert_eq!(
+        env.add(&def(Id(loops, refl, con(2)).expr(), attempt), GAS),
+        Err(Error::Mismatch)
+    );
+}
+
+#[test]
+fn strict_proofs_are_irrelevant_without_transport() {
+    let mut env = Env::default();
+    let s = SEq(nat(), zero(), zero()).expr();
+    add(&mut env, axiom(s));
+    eq(&env, con(0), SRefl(nat(), zero()).expr());
+    let m = lam(nat(), lam(Id(nat(), zero(), var(0)).expr(), nat()));
+    assert_eq!(
+        env.infer(0, &J(m, zero(), con(0)).expr(), GAS),
+        Err(Error::Expected("Id"))
+    );
+    let sq = Squash(nat()).expr();
+    let packed = MkSquash(nat(), zero()).expr();
+    eq(&env, packed.clone(), MkSquash(nat(), lit(2)).expr());
+    let family = lam(sq, nat());
+    let bad = ElimSquash(family.clone(), lam(nat(), var(0)), packed.clone()).expr();
+    assert_eq!(env.infer(0, &bad, GAS), Err(Error::Mismatch));
+    let good = ElimSquash(
+        family,
+        lam(nat(), MkSquash(nat(), var(0)).expr()),
+        packed.clone(),
+    )
+    .expr();
+    assert_eq!(env.whnf(0, &good, GAS), Ok(packed.clone()));
+    assert!(env.infer(0, &UnsquashEmpty(packed).expr(), GAS).is_err());
+}
+
+#[test]
+fn opaque_theorems_still_check_and_do_not_unfold() {
+    let mut env = Env::default();
+    let opaque = |body| Decl::Def {
+        univ_params: 0,
+        ty: nat(),
+        body,
+        reducible: false,
+    };
+    assert!(env.add(&opaque(nat()), GAS).is_err());
+    add(&mut env, opaque(zero()));
+    assert_eq!(env.whnf(0, &con(0), GAS), Ok(con(0)));
+    assert_eq!(env.def_eq(0, &con(0), &zero(), GAS), Ok(false));
+}
+
+#[test]
+fn negative_and_nested_occurrences_are_rejected() {
+    let env = Env::default();
+    for field in [
+        Plain(pi(con(0), Empty(z()).expr())),
+        Plain(pi(pi(con(0), nat()), nat())),
+        Plain(Squash(con(0)).expr()),
+        Rec {
+            member: 0,
+            tele: vec![pi(con(0), nat())],
+            indices: vec![],
+        },
+        Rec {
+            member: 0,
+            tele: vec![con(0)],
+            indices: vec![],
+        },
+    ] {
+        for d in [
+            block(vec![member(vec![ctor(vec![field.clone()])])]),
+            stream(vec![field.clone()]),
+        ] {
+            assert_eq!(env.check_decl(&d, GAS).unwrap_err(), Error::InvalidBlock)
+        }
+    }
+    let mutual = block(vec![
+        member(vec![ctor(vec![Plain(pi(con(1), nat()))])]),
+        member(vec![]),
+    ]);
+    assert_eq!(
+        env.check_decl(&mutual, GAS).unwrap_err(),
+        Error::InvalidBlock
+    );
+}
+
+#[test]
+fn predicativity_includes_recursive_domains_and_mutual_members() {
+    let env = Env::default();
+    for field in [
+        Plain(ty()),
+        Plain(Sort(L::constant(1)).expr()),
+        Rec {
+            member: 0,
+            tele: vec![ty()],
+            indices: vec![],
+        },
+    ] {
+        for d in [
+            block(vec![member(vec![ctor(vec![field.clone()])])]),
+            stream(vec![field.clone()]),
+        ] {
+            assert_eq!(env.check_decl(&d, GAS).unwrap_err(), Error::Level);
+        }
+    }
+    let mut big = member(vec![]);
+    big.sort = L::constant(1);
+    assert_eq!(
+        env.check_decl(&block(vec![member(vec![ctor(vec![rec(1)])]), big]), GAS)
+            .unwrap_err(),
+        Error::Level
+    );
+}
+
+#[test]
+fn mutual_iota_selects_the_sibling_recursor() {
+    let mut env = Env::default();
+    // Even, Odd, zero, evenSucc, oddSucc, recEven, recOdd.
+    add(
+        &mut env,
+        block(vec![
+            member(vec![ctor(vec![]), ctor(vec![rec(1)])]),
+            member(vec![ctor(vec![rec(0)])]),
+        ]),
+    );
+    let step = |i| lam(con(i), lam(nat(), succ(var(0))));
+    let two = con(3).app(con(4).app(con(2)));
+    let count = poly(5).apps([
+        lam(con(0), nat()),
+        lam(con(1), nat()),
+        zero(),
+        step(1),
+        step(0),
+        two,
+    ]);
+    eq(&env, count, lit(2));
+}
+
+fn vec_decl() -> Decl {
+    Decl::IndBlock(IndBlock {
+        univ_params: 1,
+        params: vec![Sort(L::param(0)).expr()],
+        members: vec![IndDecl {
+            indices: vec![nat()],
+            sort: L::param(0),
+            ctors: vec![
+                CtorDecl {
+                    fields: vec![],
+                    result_indices: vec![zero()],
+                },
+                CtorDecl {
+                    fields: vec![
+                        Plain(nat()),
+                        Plain(var(1)),
+                        Rec {
+                            member: 0,
+                            tele: vec![],
+                            indices: vec![var(1)],
+                        },
+                    ],
+                    result_indices: vec![succ(var(2))],
+                },
+            ],
+        }],
+    })
+}
+
+#[test]
+fn indexed_polymorphic_vec_length() {
+    let mut env = Env::default();
+    add(&mut env, vec_decl());
+    let vec = poly(0).app(nat());
+    let nil = poly(1).app(nat());
+    let cons = poly(2).app(nat());
+    let singleton = cons.apps([zero(), lit(7), nil.clone()]);
+    assert!(
+        env.infer(0, &cons.apps([lit(1), lit(7), nil]), GAS)
+            .is_err()
+    );
+    let m = lam(nat(), lam(vec.app(var(0)), nat()));
+    let s = lam(
+        nat(),
+        lam(nat(), lam(vec.app(var(1)), lam(nat(), succ(var(0))))),
+    );
+    let rec = Const(3, vec![z(), z()]).expr().apps([nat(), m, zero(), s]);
+    eq(&env, rec.app(lit(1)).app(singleton.clone()), lit(1));
+    assert_eq!(
+        env.infer(0, &rec.app(zero()).app(singleton), GAS),
+        Err(Error::Mismatch)
+    );
+}
+
+#[test]
+fn infinitary_tree_ih_is_a_function() {
+    let mut env = Env::default();
+    let branch = Rec {
+        member: 0,
+        tele: vec![nat()],
+        indices: vec![],
+    };
+    add(
+        &mut env,
+        block(vec![member(vec![ctor(vec![]), ctor(vec![branch])])]),
+    );
+    let tree = con(2).app(lam(nat(), con(1)));
+    let step = lam(
+        pi(nat(), con(0)),
+        lam(pi(nat(), nat()), succ(var(0).app(zero()))),
+    );
+    eq(
+        &env,
+        poly(3).apps([lam(con(0), nat()), zero(), step, tree]),
+        lit(1),
+    );
+}
+
+#[test]
+fn stream_observations_only_no_eta_or_open_unfolding() {
+    let mut env = Env::default();
+    add(&mut env, stream(vec![Plain(nat()), rec(0)]));
+    let builder = poly(3).apps([nat(), lam(nat(), var(0)), lam(nat(), succ(var(0)))]);
+    let open = lam(nat(), builder.app(var(0)));
+    assert_eq!(env.whnf(0, &open, 500), Ok(open));
+    add(&mut env, axiom(nat()));
+    let neutral = builder.app(con(4));
+    assert_eq!(env.whnf(0, &neutral, 500), Ok(neutral.clone()));
+    eq(&env, con(1).app(con(2).app(neutral)), succ(con(4)));
+    let start = builder.app(zero());
+    eq(
+        &env,
+        con(1).app(con(2).app(con(2).app(start.clone()))),
+        lit(2),
+    );
+    let copy = poly(3).apps([con(0), con(1), con(2), start.clone()]);
+    assert_eq!(env.def_eq(0, &start, &copy, GAS), Ok(false));
+}
+
+#[test]
+fn indexed_observation_with_a_function_telescope() {
+    let mut env = Env::default();
+    add(
+        &mut env,
+        Decl::CoInd(CoIndDecl {
+            univ_params: 0,
+            params: vec![ty()],
+            indices: vec![nat()],
+            sort: z(),
+            fields: vec![
+                Plain(var(1)),
+                Rec {
+                    member: 0,
+                    tele: vec![nat()],
+                    indices: vec![succ(var(0))],
+                },
+            ],
+        }),
+    );
+    let builder = poly(3).apps([
+        nat(),
+        lam(nat(), nat()),
+        lam(nat(), lam(nat(), var(0))),
+        lam(nat(), lam(nat(), lam(nat(), succ(var(1))))),
+    ]);
+    let root = builder.app(zero()).app(lit(4));
+    let next = con(2).apps([nat(), zero(), root, lit(8)]);
+    eq(&env, con(1).apps([nat(), lit(9), next]), lit(5));
+}
+
+#[test]
+fn fuel_failure_is_atomic_even_during_signature_generation() {
+    let mut env = Env::default();
+    let d = vec_decl();
+    for gas in 0..100 {
+        assert_eq!(env.add(&d, gas), Err(Error::Fuel));
+        assert!(env.is_empty());
+    }
+    assert_eq!(env.add(&d, GAS), Ok(0..4));
+    assert_eq!(env.add(&def(nat(), zero()), 1), Err(Error::Fuel));
+    assert_eq!(env.len(), 4);
+    assert_eq!(env.infer(0, &con(4), GAS), Err(Error::Unknown(4)));
+}
+
+#[test]
+fn flat_wire_round_trip_replay_and_malformed_inputs() {
+    let ds = [
+        vec_decl(),
+        stream(vec![Plain(nat()), rec(0)]),
+        axiom(nat()),
+        def(nat(), con(8)),
+    ];
+    let bytes = wire::encode(&ds).unwrap();
+    let decoded = wire::decode(&bytes).unwrap();
+    assert_eq!(decoded, ds);
+    let mut env = Env::default();
+    for d in decoded {
+        add(&mut env, d)
+    }
+    eq(&env, con(9), con(8));
+    for end in 0..bytes.len() {
+        assert!(wire::decode(&bytes[..end]).is_err())
+    }
+    let mut extra = bytes;
+    extra.push(0);
+    assert!(wire::decode(&extra).is_err());
+    // First node cannot reference itself.
+    assert!(wire::decode(b"K1\0\x01\x01\0\0\0\x09\0\0\0\0\0\0\0\0").is_err());
+}
+
+#[test]
+fn nominal_equality_also_requires_a_variable_endpoint() {
+    // Eq A a : A -> Type with one constructor at index a.
+    let mut env = Env::default();
+    add(
+        &mut env,
+        Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![ty(), var(0)],
+            members: vec![IndDecl {
+                indices: vec![var(1)],
+                sort: z(),
+                ctors: vec![CtorDecl {
+                    fields: vec![],
+                    result_indices: vec![var(0)],
+                }],
+            }],
+        }),
+    );
+    let family = con(0).apps([nat(), zero()]);
+    let refl = con(1).apps([nat(), zero()]);
+    let rec = poly(2).apps([nat(), zero()]);
+    let motive = lam(nat(), lam(family.app(var(0)), nat()));
+    eq(
+        &env,
+        rec.apps([motive, lit(42), zero(), refl.clone()]),
+        lit(42),
+    );
+    let loops = family.app(zero());
+    add(&mut env, axiom(loops.clone()));
+    let k = lam(
+        nat(),
+        lam(
+            loops.clone(),
+            Id(loops.clone(), refl.clone(), var(0)).expr(),
+        ),
+    );
+    let bad = rec.apps([k, Refl(loops, refl).expr(), zero(), con(3)]);
+    assert_eq!(env.infer(0, &bad, GAS), Err(Error::Mismatch));
+}
+
+#[test]
+fn checked_list_length_and_computation_lemma() {
+    let mut env = Env::default();
+    add(
+        &mut env,
+        Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![ty()],
+            members: vec![member(vec![
+                ctor(vec![]),
+                ctor(vec![Plain(var(0)), rec(0)]),
+            ])],
+        }),
+    );
+    let list = |a| con(0).app(a);
+    let length_ty = pi(ty(), pi(list(var(0)), nat()));
+    let motive = lam(list(var(0)), nat());
+    let step = lam(var(0), lam(list(var(1)), lam(nat(), succ(var(0)))));
+    let length = lam(ty(), poly(3).apps([var(0), motive, zero(), step]));
+    add(&mut env, def(length_ty, length));
+    let xs = con(2).apps([nat(), lit(17), con(1).app(nat())]);
+    let lhs = con(4).apps([nat(), xs]);
+    add(
+        &mut env,
+        def(Id(nat(), lhs, lit(1)).expr(), Refl(nat(), lit(1)).expr()),
+    );
+}
+
+#[test]
+fn large_elimination_and_saturated_spine_with_extra_arguments() {
+    let mut env = Env::default();
+    add(
+        &mut env,
+        block(vec![member(vec![ctor(vec![]), ctor(vec![])])]),
+    );
+    let rec = Const(3, vec![L::constant(1)]).expr();
+    eq(
+        &env,
+        rec.apps([lam(con(0), ty()), nat(), Unit(z()).expr(), con(1)]),
+        nat(),
+    );
+    let f = poly(3).apps([
+        lam(con(0), pi(nat(), nat())),
+        lam(nat(), zero()),
+        lam(nat(), var(0)),
+        con(2),
+    ]);
+    eq(&env, f.app(lit(12)), lit(12));
+}
+
+#[test]
+fn recursive_child_cannot_be_inspected_by_a_later_field_or_index() {
+    let mut env = Env::default();
+    let dependent = Plain(Id(nat(), var(0), zero()).expr());
+    let d = block(vec![member(vec![ctor(vec![rec(0), dependent])])]);
+    assert_eq!(env.add(&d, GAS), Err(Error::InvalidBlock));
+    let d = block(vec![IndDecl {
+        indices: vec![nat()],
+        sort: z(),
+        ctors: vec![CtorDecl {
+            fields: vec![Rec {
+                member: 0,
+                tele: vec![],
+                indices: vec![zero()],
+            }],
+            result_indices: vec![var(0)],
+        }],
+    }]);
+    assert_eq!(env.add(&d, GAS), Err(Error::InvalidBlock));
+    assert!(env.is_empty());
+}
+
+#[test]
+fn out_of_scope_indices_and_future_ids_do_not_publish_a_partial_block() {
+    let mut env = Env::default();
+    let d = block(vec![IndDecl {
+        indices: vec![nat()],
+        sort: z(),
+        ctors: vec![CtorDecl {
+            fields: vec![],
+            result_indices: vec![var(0)],
+        }],
+    }]);
+    assert_eq!(env.add(&d, GAS), Err(Error::Unbound(0)));
+    let d = stream(vec![Plain(nat()), Plain(con(1))]);
+    assert_eq!(env.add(&d, GAS), Err(Error::InvalidBlock));
+    assert_eq!(env.add(&def(nat(), con(0)), GAS), Err(Error::Unknown(0)));
+    assert!(env.is_empty());
+}
+
+#[test]
+fn depth_is_independent_of_fuel() {
+    let mut env = Env::default();
+    let deep = (0..200).fold(zero(), |x, _| succ(x));
+    assert_eq!(env.add(&def(nat(), deep), GAS), Err(Error::Depth));
+    let wide = block(vec![member(vec![ctor(vec![]); 500])]);
+    assert_eq!(env.add(&wide, GAS), Err(Error::Depth));
+    assert!(env.is_empty())
+}
+
+#[test]
+fn strict_empty_elimination_and_unsquashing() {
+    let mut env = Env::default();
+    let empty = Empty(z()).expr();
+    let strict = SEmpty(z()).expr();
+    add(&mut env, axiom(empty.clone()));
+    add(&mut env, axiom(strict.clone()));
+    let absurd = ElimEmpty(lam(empty.clone(), nat()), con(0)).expr();
+    let strict_absurd = ElimSEmpty(lam(strict, nat()), con(1)).expr();
+    add(&mut env, def(nat(), absurd));
+    add(&mut env, def(nat(), strict_absurd));
+    let packed = MkSquash(empty, con(0)).expr();
+    assert_eq!(env.whnf(0, &UnsquashEmpty(packed).expr(), GAS), Ok(con(0)));
+}

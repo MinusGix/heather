@@ -1,0 +1,226 @@
+#![forbid(unsafe_code)]
+//! K1 reference kernel. Declaration inputs are untrusted, including wire data.
+//! Axioms are explicit assumptions. Use opaque definitions for checked theorems.
+//! Like other recursive reference implementations, use external stack and
+//! memory limits for adversarial inputs. Fuel is a work counter, not a byte cap.
+//! A walk is limited to 160 nested calls. Generated telescope widths and
+//! serialized term depths are bounded too. Depth and fuel failures both
+//! discard the whole pending declaration.
+//!
+//! # Building declarations
+//!
+//! Local variables count outwards from zero. Global IDs are absolute offsets
+//! in the checked prefix. Use the range returned by [Env::add] to populate
+//! the elaborator's name table. All nominal heads are [Node::Const].
+//!
+//! ```
+//! use heather_k1::{Decl, Env, Node::*};
+//! let mut env = Env::default();
+//! let identity = Decl::Def {
+//!     univ_params: 0,
+//!     ty: Pi(Nat.expr(), Nat.expr()).expr(),
+//!     body: Lam(Nat.expr(), Var(0).expr()).expr(),
+//!     reducible: true,
+//! };
+//! let ids = env.add(&identity, 1000)?;
+//! let term = Const(ids.start, vec![]).expr().app(NatLit(3).expr());
+//! assert_eq!(env.whnf(0, &term, 1000)?, NatLit(3).expr());
+//! # Ok::<(), heather_k1::Error>(())
+//! ```
+mod check;
+mod expr;
+mod level;
+mod nominal;
+mod reduce;
+pub mod wire;
+use LevelExpr as L;
+use Node::*;
+pub use expr::{Expr, Node};
+use expr::{Fuel, var};
+pub use level::LevelExpr;
+pub use nominal::*;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Fuel,
+    Depth,
+    Overflow,
+    Level,
+    Unknown(u32),
+    Unbound(u32),
+    Mismatch,
+    Expected(&'static str),
+    InvalidBlock,
+    Wire,
+}
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decl {
+    Def {
+        univ_params: u16,
+        ty: Expr,
+        body: Expr,
+        reducible: bool,
+    },
+    Axiom {
+        univ_params: u16,
+        ty: Expr,
+    },
+    IndBlock(IndBlock),
+    CoInd(CoIndDecl),
+}
+
+/// Checked entries cannot be inserted directly.
+#[derive(Debug)]
+pub struct Entry {
+    pub univ_params: u16,
+    pub ty: Expr,
+    pub kind: Kind,
+}
+#[derive(Debug)]
+pub enum Kind {
+    Axiom,
+    Opaque,
+    Def(Expr),
+    Ind,
+    CoInd,
+    Ctor {
+        rec: u32,
+        minor: usize,
+        fields: Vec<FieldDecl>,
+    },
+    Rec {
+        first: u32,
+        params: usize,
+        prefix: usize,
+        indices: usize,
+    },
+    Corec {
+        params: usize,
+        fields: usize,
+    },
+    Proj {
+        corec: u32,
+        target: usize,
+        field: usize,
+        shape: FieldDecl,
+    },
+}
+
+#[derive(Default, Debug)]
+pub struct Env(Vec<Entry>);
+impl Env {
+    pub fn decl(&self, id: u32) -> Result<&Entry> {
+        self.0.get(id as usize).ok_or(Error::Unknown(id))
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    fn checker(&self, universes: u16, fuel: u64) -> Checker<'_> {
+        Checker {
+            env: self,
+            pending: vec![],
+            ctx: vec![],
+            universes,
+            f: Fuel::new(fuel),
+        }
+    }
+    /// Checks against this immutable prefix without publishing anything.
+    pub fn check_decl(&self, d: &Decl, fuel: u64) -> Result<Vec<Entry>> {
+        let mut c = self.checker(0, fuel);
+        match d {
+            Decl::Def {
+                univ_params,
+                ty,
+                body,
+                reducible,
+            } => {
+                c.universes = *univ_params;
+                c.sort(ty)?;
+                c.check(body, ty)?;
+                c.push(
+                    ty.clone(),
+                    if *reducible {
+                        Kind::Def(body.clone())
+                    } else {
+                        Kind::Opaque
+                    },
+                )?;
+            }
+            Decl::Axiom { univ_params, ty } => {
+                c.universes = *univ_params;
+                c.sort(ty)?;
+                c.push(ty.clone(), Kind::Axiom)?;
+            }
+            Decl::IndBlock(b) => c.ind(b)?,
+            Decl::CoInd(b) => c.coind(b)?,
+        }
+        Ok(c.pending)
+    }
+    /// Atomic even on exhaustion. Returns the range of assigned absolute IDs.
+    pub fn add(&mut self, d: &Decl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        let start = self.len() as u32;
+        let entries = self.check_decl(d, fuel)?;
+        self.0.extend(entries);
+        Ok(start..self.len() as u32)
+    }
+    pub fn infer(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {
+        self.checker(universes, fuel).infer(e)
+    }
+    /// Only reduce checked inputs.
+    pub fn whnf(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {
+        let mut c = self.checker(universes, fuel);
+        c.infer(e)?;
+        c.whnf(e)
+    }
+    pub fn def_eq(&self, universes: u16, a: &Expr, b: &Expr, fuel: u64) -> Result<bool> {
+        let mut c = self.checker(universes, fuel);
+        let t = c.infer(a)?;
+        c.check(b, &t)?;
+        c.equal(a, b, &t)
+    }
+}
+
+struct Checker<'a> {
+    env: &'a Env,
+    pending: Vec<Entry>,
+    ctx: Vec<Expr>,
+    universes: u16,
+    f: Fuel,
+}
+impl Checker<'_> {
+    fn entry(&self, id: u32) -> Result<&Entry> {
+        if let Some(i) = (id as usize).checked_sub(self.env.len()) {
+            self.pending.get(i).ok_or(Error::Unknown(id))
+        } else {
+            self.env.decl(id)
+        }
+    }
+    fn next(&self) -> Result<u32> {
+        (self.env.len() + self.pending.len())
+            .try_into()
+            .map_err(|_| Error::Overflow)
+    }
+    fn push(&mut self, ty: Expr, kind: Kind) -> Result<()> {
+        self.next()?.checked_add(1).ok_or(Error::Overflow)?;
+        self.pending.push(Entry {
+            univ_params: self.universes,
+            ty,
+            kind,
+        });
+        Ok(())
+    }
+    fn under<T>(&mut self, ty: &Expr, k: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.ctx.push(ty.clone());
+        let result = k(self);
+        self.ctx.pop();
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests;
