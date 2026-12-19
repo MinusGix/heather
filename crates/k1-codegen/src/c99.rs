@@ -68,9 +68,11 @@ impl Emitter {
                 format!("apply(a, {f}, {x})")
             }
             Field(p, i) => format!("{}.items[{i}].value", self.expr(p, b)),
-            Pair(fields) | Pack { fields, .. } => {
+            Proj(p, i) => format!("k1_proj(a, {}, {i})", self.expr(p, b)),
+            Corec(fields) | Pair(fields) | Pack { fields, .. } => {
                 let (kind, tag, rec) = match e {
                     Pack { tag, recursive, .. } => ("DATA", *tag, recursive.as_slice()),
+                    Corec(_) => ("COREC", 0, &[][..]),
                     _ => ("PAIR", 0, &[][..]),
                 };
                 let n = fields.len();
@@ -115,7 +117,7 @@ impl Emitter {
             }
         };
         writeln!(b, "    Value {v} = {rhs};").unwrap();
-        if matches!(e, Let(..) | Call(..) | Fold { .. } | Iter { .. }) {
+        if matches!(e, Let(..) | Proj(..) | Call(..) | Fold { .. } | Iter { .. }) {
             b.push_str("    if (a->fault) return (Value){0};\n");
         }
         v
