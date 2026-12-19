@@ -8,6 +8,9 @@
 //! for ordered local paths. Each checks its output before returning it.
 //! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
 //! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
+//! [Simp::rw] selects occurrences across both endpoints. [Simp::unfold_eq]
+//! expands named heads. [Simp::ext_sigma] and [Simp::ext_pi] prove pair
+//! and function equality respectively.
 
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
@@ -15,8 +18,10 @@ use std::collections::HashMap;
 mod expose;
 mod producers;
 mod ring;
-pub use ring::NatLemmas;
+mod rw;
 pub use producers::ProofError;
+pub use ring::NatLemmas;
+pub use rw::RwStep;
 
 const FUEL: u64 = 1_000_000;
 
@@ -166,7 +171,8 @@ impl<'a> Simp<'a> {
         let inferred = if matches!(*inferred, Id(..) | Pi(..)) {
             inferred
         } else {
-            self.env.whnf_in(self.universes, self.ctx, &inferred, FUEL)?
+            self.env
+                .whnf_in(self.universes, self.ctx, &inferred, FUEL)?
         };
         let mut ty = &inferred;
         let mut params = vec![];

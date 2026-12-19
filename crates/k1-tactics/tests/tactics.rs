@@ -836,3 +836,226 @@ fn checked_polynomials() {
             .is_err()
     );
 }
+
+fn rw_step(proof: Expr) -> RwStep {
+    RwStep {
+        proof,
+        reverse: false,
+        occ: None,
+    }
+}
+
+#[test]
+fn rw_order_occurrence_and_residual() {
+    let mut env = arithmetic();
+    let ctx = [n(), n(), eq(v(1), v(0))];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let (a, b) = (v(2), v(1));
+    let start = add(a.clone(), a.clone());
+    let middle = add(a.clone(), b.clone());
+    let goal = eq(start.clone(), add(b.clone(), b.clone()));
+    let second = RwStep {
+        occ: Some(1),
+        ..rw_step(v(0))
+    };
+    let reverse = RwStep {
+        reverse: true,
+        ..rw_step(v(0))
+    };
+    assert_eq!(
+        simp.rw(
+            &goal,
+            &[
+                second.clone(),
+                RwStep {
+                    occ: Some(1),
+                    ..rw_step(v(0))
+                }
+            ]
+        ),
+        Err(ProofError::Rewrite {
+            step: 1,
+            residual: eq(middle.clone(), add(b.clone(), b.clone())),
+            occurrence: 1
+        })
+    );
+    let proof = simp.rw(&goal, &[second.clone(), rw_step(v(0))]).unwrap();
+    let rev = eq(middle.clone(), start.clone());
+    let back = simp.rw(&rev, &[reverse]).unwrap();
+    let rhs = eq(middle, start);
+    let right = simp
+        .rw(
+            &rhs,
+            &[RwStep {
+                occ: Some(2),
+                ..second
+            }],
+        )
+        .unwrap();
+    let trivial = eq(add(a.clone(), z()), a);
+    let id = simp.rw(&trivial, &[]).unwrap();
+    assert!(matches!(*id, Refl(..)));
+    for (g, p) in [(goal, proof), (rev, back), (rhs, right), (trivial, id)] {
+        close_proof(&mut env, &ctx, g, p);
+    }
+}
+
+#[test]
+fn rw_variable_head_under_binders() {
+    let mut env = arithmetic();
+    // f, x, h : forall y, f y = x
+    let ctx = [pi(n(), n()), n(), pi(n(), eq(v(2).app(v(0)), v(1)))];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let f = v(3).app(v(2));
+    let fun = Id(
+        pi(n(), n()),
+        lam(n(), add(v(0), f.clone())),
+        lam(n(), add(v(0), v(2))),
+    )
+    .expr();
+    let ty = Id(
+        Sort(LevelExpr::zero()).expr(),
+        pi(n(), eq(f, v(0))),
+        pi(n(), eq(v(2), v(0))),
+    )
+    .expr();
+    let p = simp.rw(&fun, &[rw_step(v(0))]).unwrap();
+    let q = simp.rw(&ty, &[rw_step(v(0).app(v(1)))]).unwrap();
+    let pointwise = Id(pi(n(), n()), lam(n(), v(3).app(v(0))), lam(n(), v(2))).expr();
+    assert!(simp.rw(&pointwise, &[rw_step(v(0))]).is_err());
+    assert!(simp.ext_pi(&pointwise).is_err());
+    let eta = Id(pi(n(), n()), lam(n(), v(3).app(v(0))), v(2)).expr();
+    let r = simp.ext_pi(&eta).unwrap();
+    let compute = Id(pi(n(), n()), lam(n(), add(v(0), z())), lam(n(), v(0))).expr();
+    let t = simp.rw(&compute, &[rw_step(c(1))]).unwrap();
+    for (g, path) in [(fun, p), (ty, q), (eta, r), (compute, t)] {
+        close_proof(&mut env, &ctx, g, path);
+    }
+}
+
+#[test]
+fn rw_polymorphic_and_reverse_pattern() {
+    let mut env = arithmetic();
+    let sort = Sort(LevelExpr::param(0)).expr();
+    let id = declare(
+        &mut env,
+        Decl::Def {
+            univ_params: 1,
+            ty: pi(sort.clone(), pi(v(0), v(1))),
+            body: lam(sort.clone(), lam(v(0), v(0))),
+            reducible: true,
+        },
+    );
+    let call = |level, ty, x| Const(id, vec![level]).expr().apps([ty, x]);
+    let law = declare(
+        &mut env,
+        Decl::Def {
+            univ_params: 1,
+            ty: pi(
+                sort.clone(),
+                pi(
+                    v(0),
+                    Id(v(1), call(LevelExpr::param(0), v(1), v(0)), v(0)).expr(),
+                ),
+            ),
+            body: lam(sort, lam(v(0), refl(v(1), v(0)))),
+            reducible: false,
+        },
+    );
+    let proof = Const(law, vec![LevelExpr::zero()]).expr();
+    let ctx = [n()];
+    let goal = eq(call(LevelExpr::zero(), n(), v(0)), v(0));
+    for rule in [proof.clone(), proof.app(n())] {
+        let p = Simp::in_context(&env, 0, &ctx)
+            .rw(&goal, &[rw_step(rule)])
+            .unwrap();
+        close_proof(&mut env, &ctx, goal.clone(), p);
+    }
+    let goal = eq(v(0), add(z(), v(0)));
+    let p = Simp::in_context(&env, 0, &ctx)
+        .rw(
+            &goal,
+            &[RwStep {
+                reverse: true,
+                ..rw_step(c(3))
+            }],
+        )
+        .unwrap();
+    close_proof(&mut env, &ctx, goal, p);
+}
+
+#[test]
+fn unfold_exact_heads() {
+    let mut env = Env::default();
+    let ty = pi(n(), n());
+    let f = def(&mut env, ty.clone(), lam(n(), s(v(0))));
+    let g = def(&mut env, ty.clone(), c(f));
+    let opaque = declare(
+        &mut env,
+        Decl::Def {
+            univ_params: 0,
+            ty,
+            body: c(g),
+            reducible: false,
+        },
+    );
+    let start = c(g).app(z());
+    let simp = Simp::new(&env);
+    assert!(simp.unfold_eq(&start, &[f], 1).is_err());
+    assert!(simp.unfold_eq(&start, &[f, g], 3).is_err());
+    assert!(simp.unfold_eq(&c(opaque), &[opaque], 1).is_err());
+    assert_eq!(simp.unfold_eq(&start, &[99], 1), Err(Error::Unknown(99)));
+    for (i, expected) in [start.clone(), c(f).app(z()), s(z())]
+        .into_iter()
+        .enumerate()
+    {
+        let (end, p) = Simp::new(&env).unfold_eq(&start, &[g, f], i).unwrap();
+        assert_eq!(end, expected);
+        def(&mut env, eq(start.clone(), end), p);
+    }
+}
+
+#[test]
+fn sigma_ext_by_dependent_transport() {
+    let mut env = Env::default();
+    let fiber = |x: Expr| eq(x.clone(), x);
+    let sigma = Sigma(n(), fiber(v(0))).expr();
+    let fst = |i| Fst(v(i)).expr();
+    let snd = |i| Snd(v(i)).expr();
+    let moved = rewrite_eq(n(), fst(2), fst(1), v(0), lam(n(), fiber(v(0))), snd(2)).unwrap();
+    let ctx = [
+        sigma.clone(),
+        sigma.clone(),
+        eq(fst(1), fst(0)),
+        Id(fiber(fst(1)), moved, snd(1)).expr(),
+    ];
+    let goal = Id(sigma, v(3), v(2)).expr();
+    let simp = Simp::in_context(&env, 0, &ctx);
+    assert!(simp.ext_sigma(&goal, &v(1), &v(1)).is_err());
+    let proof = simp.ext_sigma(&goal, &v(1), &v(0)).unwrap();
+    close_proof(&mut env, &ctx, goal, proof);
+}
+
+#[test]
+fn rw_steps_see_the_previous_result() {
+    let mut env = Env::default();
+    // a, b, c, h : a = b, k : c = b
+    let ctx = [n(), n(), n(), eq(v(2), v(1)), eq(v(1), v(2))];
+    let goal = eq(s(v(4)), s(v(2)));
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let forward = rw_step(v(1));
+    let backward = RwStep {
+        reverse: true,
+        ..rw_step(v(0))
+    };
+    assert_eq!(
+        simp.rw(&goal, &[backward.clone(), forward.clone()]),
+        Err(ProofError::Rewrite {
+            step: 0,
+            residual: goal.clone(),
+            occurrence: 0
+        })
+    );
+    let path = simp.rw(&goal, &[forward, backward]).unwrap();
+    close_proof(&mut env, &ctx, goal, path);
+}

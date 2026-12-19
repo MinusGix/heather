@@ -16,6 +16,38 @@ fn beta(mut e: Expr, fuel: &mut Fuel) -> Result<Expr> {
 }
 
 impl Simp<'_> {
+    /// Unfold exactly `steps` reducible heads from `names`, contracting head
+    /// lambdas after each step. Returns the endpoint and a proof from `start`.
+    pub fn unfold_eq(&self, start: &Expr, names: &[u32], steps: usize) -> Result<(Expr, Expr)> {
+        let ty = self.infer(start)?;
+        let mut fuel = Fuel::new(FUEL);
+        for id in names {
+            fuel.tick()?;
+            if !matches!(self.env.decl(*id)?.kind, Kind::Def(_)) {
+                return Err(Error::Expected("reducible definition"));
+            }
+        }
+        let mut end = start.clone();
+        for _ in 0..steps {
+            fuel.tick()?;
+            let (head, args) = end.spine();
+            fuel.charge(names.len())?;
+            let Const(id, levels) = &**head else {
+                return Err(Error::Expected("definition at head"));
+            };
+            if !names.contains(id) {
+                return Err(Error::Expected("selected definition at head"));
+            }
+            let Kind::Def(body) = &self.env.decl(*id)?.kind else {
+                unreachable!()
+            };
+            end = beta(fuel.levels(body, levels)?.apps(args), &mut fuel)?;
+        }
+        let proof = refl(ty.clone(), start.clone());
+        self.check(Id(ty, start.clone(), end.clone()).expr(), proof.clone())?;
+        Ok((end, proof))
+    }
+
     /// Expose one layer of named reducible definitions at existing application
     /// sites, inside out. Supports Nat and indexed first-order inductive folds.
     /// Newly generated terms (including recursive calls) are never revisited.

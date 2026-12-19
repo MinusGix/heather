@@ -19,6 +19,11 @@ pub enum ProofError {
         expected: Expr,
         actual: Expr,
     },
+    Rewrite {
+        step: usize,
+        residual: Expr,
+        occurrence: usize,
+    },
     NoMatch {
         step: usize,
         lhs: Expr,
@@ -44,7 +49,7 @@ impl Simp<'_> {
         )
     }
 
-    fn whnf(&self, e: &Expr) -> Result<Expr> {
+    pub(super) fn whnf(&self, e: &Expr) -> Result<Expr> {
         self.env.whnf_in(self.universes, self.ctx, e, FUEL)
     }
 
@@ -431,6 +436,68 @@ impl Simp<'_> {
         if paths.next().is_some() {
             return Err(Error::Expected("no extra argument proofs").into());
         }
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+}
+
+impl Simp<'_> {
+    /// Close function equality by kernel conversion (including eta) alone.
+    pub fn ext_pi(&self, goal: &Expr) -> Result<Expr> {
+        let Id(ty, f, _) = &**goal else {
+            return Err(Error::Expected("Id"));
+        };
+        if !matches!(*self.whnf(ty)?, Pi(..)) {
+            return Err(Error::Expected("Pi"));
+        }
+        let proof = refl(ty.clone(), f.clone());
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+
+    /// For p, q : Sigma A B, supply h : p.1 = q.1 and a path from
+    /// transport B h p.2 to q.2 (transport as in [rewrite_eq]).
+    pub fn ext_sigma(&self, goal: &Expr, first: &Expr, second: &Expr) -> Result<Expr> {
+        self.infer(goal)?;
+        let Id(ty, p, q) = &**goal else {
+            return Err(Error::Expected("Id"));
+        };
+        let Sigma(a, b) = &*self.whnf(ty)? else {
+            return Err(Error::Expected("Sigma"));
+        };
+        let x = Fst(p.clone()).expr();
+        let y = Fst(q.clone()).expr();
+        let family = Lam(a.clone(), b.clone()).expr();
+        let transport = |depth, end, path| {
+            rewrite_eq(
+                lift(a, depth)?,
+                lift(&x, depth)?,
+                end,
+                path,
+                lift(&family, depth)?,
+                lift(&Snd(p.clone()).expr(), depth)?,
+            )
+        };
+
+        // Induct on h with motive (y, h) ↦ p = (y, transport B h p.2).
+        // At reflexivity the pair contracts to p by Sigma eta.
+        let path_ty = Id(lift(a, 1)?, lift(&x, 1)?, Var(0).expr()).expr();
+        let pair = Pair(
+            lift(ty, 2)?,
+            Var(1).expr(),
+            transport(2, Var(1).expr(), Var(0).expr())?,
+        )
+        .expr();
+        let conclusion = Id(lift(ty, 2)?, lift(p, 2)?, pair).expr();
+        let motive = Lam(a.clone(), Lam(path_ty, conclusion).expr()).expr();
+        let base = refl(ty.clone(), p.clone());
+        let along = J(motive, base, first.clone()).expr();
+
+        // Now vary only the second component in the fixed fiber B(q.1).
+        let moved = transport(0, y.clone(), first.clone())?;
+        let pair = Pair(lift(ty, 1)?, lift(&y, 1)?, Var(0).expr()).expr();
+        let end = Id(lift(ty, 1)?, lift(p, 1)?, pair).expr();
+        let proof = eliminate(family.app(y), moved, end, along, second.clone())?;
         self.check(goal.clone(), proof.clone())?;
         Ok(proof)
     }
