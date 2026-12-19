@@ -198,6 +198,15 @@ fn has_process_scoped_env() -> bool {
         .any(|k| std::env::var_os(k).is_some_and(|v| !(k == "HEATHER_LIMITS" && v.to_str().is_some_and(|v| v.trim() == "off"))))
 }
 
+/// The daemon may have inherited a different HEATHER_CACHE_DIR, XDG_CACHE_HOME
+/// or HOME. Resolve the default in the client, keeping explicit paths intact.
+fn forward_cache_dir(forwarded: &mut Vec<String>, has_cache: bool, has_cache_dir: bool) {
+    if has_cache && !has_cache_dir {
+        forwarded.push("--cache-dir".to_string());
+        forwarded.push(heather_cache::default_dir().display().to_string());
+    }
+}
+
 /// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so
 /// `heather check` (defaulting to the resident daemon), `heather daemon status`,
 /// and `heather daemon stop` never pay Linux's double-`exec()` startup cost.
@@ -314,11 +323,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
     }
     // Forward client env overrides that `parse_check_args_in` would otherwise
     // read from the daemon's own environment.
-    if has_cache && !has_cache_dir && std::env::var_os("HEATHER_CACHE_DIR").is_some() {
-        let dir = heather_cache::default_dir();
-        forwarded.push("--cache-dir".to_string());
-        forwarded.push(dir.display().to_string());
-    }
+    forward_cache_dir(&mut forwarded, has_cache, has_cache_dir);
     if !has_kernel_workers
         && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
         && kw.parse::<usize>().is_ok_and(|n| n > 0)
@@ -402,7 +407,6 @@ fn try_native_client_fast_path(command: &str, req: u8, rest: &[String]) -> Optio
             has_timings = true;
         }
         if a == "--" {
-            forwarded.extend(rest[i..].iter().cloned());
             break;
         }
         let takes_next = heather_cli::args::takes_value(command, a);
@@ -422,11 +426,7 @@ fn try_native_client_fast_path(command: &str, req: u8, rest: &[String]) -> Optio
     if no_daemon || (!explicit_daemon && (has_timings || has_process_scoped_env())) {
         return None;
     }
-    if has_cache && !has_cache_dir && std::env::var_os("HEATHER_CACHE_DIR").is_some() {
-        let dir = heather_cache::default_dir();
-        forwarded.push("--cache-dir".to_string());
-        forwarded.push(dir.display().to_string());
-    }
+    forward_cache_dir(&mut forwarded, has_cache, has_cache_dir);
     if !has_kernel_workers
         && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
         && kw.parse::<usize>().is_ok_and(|n| n > 0)
@@ -444,6 +444,8 @@ fn try_native_client_fast_path(command: &str, req: u8, rest: &[String]) -> Optio
         forwarded.push("--support-dir".to_string());
         forwarded.push(dir);
     }
+    // Forwarded options must precede `--` and its positional arguments.
+    forwarded.extend_from_slice(&rest[i..]);
     let has_socket = socket.is_some();
     let sock = socket.unwrap_or_else(default_socket_path);
     let is_suite_sock = std::env::var_os("HEATHER_SUITE_DAEMON_SOCKET")

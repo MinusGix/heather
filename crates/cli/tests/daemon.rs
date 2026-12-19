@@ -190,6 +190,37 @@ fn daemon_lifecycle_warm_hits_edits_and_dependency_invalidation() {
 }
 
 #[test]
+fn daemon_uses_each_clients_cache_directory() {
+    let env = TestEnv::new("cache-dir");
+    std::fs::write(env.dir.join("solo.hthr"), "theorem id_nat(n: Nat): n = n { refl }\n").unwrap();
+    let run = |cmd: &str, args: &[&str], xdg: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&env.dir)
+            .args([cmd, "--daemon", "--socket", &env.sock_str(), "--cache"])
+            .args(args)
+            .env_remove("HEATHER_CACHE_DIR")
+            .env("XDG_CACHE_HOME", xdg)
+            .env("HOME", env.dir.join("home"))
+            .output()
+            .expect("run daemon client");
+        assert!(out.status.success(), "{cmd}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+
+    // The daemon inherits only its first client's environment.
+    run("check", &["solo.hthr"], &env.dir.join("first"));
+    assert!(env.dir.join("first/heather").is_dir());
+    run("check", &["solo.hthr"], &env.dir.join("second"));
+    assert!(env.dir.join("second/heather").is_dir());
+    run("check", &["--cache-dir", "explicit", "solo.hthr"], &env.dir.join("unused"));
+    assert!(env.dir.join("explicit").is_dir());
+    assert!(!env.dir.join("unused").exists());
+    // Relative XDG roots are ignored. Eval uses the native client path.
+    let stdlib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std");
+    run("eval", &["-L", stdlib, "solo.hthr", "--", "Zero"], Path::new("relative"));
+    assert!(env.dir.join("home/.cache/heather").is_dir());
+}
+
+#[test]
 fn check_uses_daemon_by_default_and_no_daemon_opts_out() {
     let env = TestEnv::new("default");
     let sock = env.sock_str();
