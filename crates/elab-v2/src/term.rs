@@ -1,3 +1,4 @@
+mod block;
 use super::*;
 use s::{Binary, Arg};
 use heather_k1_tactics::{NatLemmas, ProofError, RwStep, Simp};
@@ -90,7 +91,7 @@ impl<'a> Elab<'a> {
                 return Err(err("expected one tactic call in by block"))
             }
             X::Group(t) => return self.elaborate(*t,expected),
-            X::Block(stmts,body) => return self.block(stmts,*body,expected),
+            X::Block(stmts,body) => return self.block(stmts,*body,expected,vec![]),
             X::Hole(name) => {
                 let Some(t) = expected else { return Err(err("hole needs an expected type")) };
                 return checked(self.named_term(span,t.clone(),self.hole_name(*name))?)
@@ -488,42 +489,6 @@ impl<'a> Elab<'a> {
         }
     }
 
-    fn block(&mut self, stmts: &[s::StmtId], body: Option<Idx>, expected: Option<&E>) -> Result<(E,E)> {
-        let mut bindings = vec![];
-        for (index, stmt) in stmts.iter().enumerate() {
-            let s::Stmt::Bind { binding: s::Binding::Let | s::Binding::Const, name, ty, value }
-                = self.ast[*stmt].kind else { return Err(err("expected let binding").at(self.ast[*stmt].span)) };
-            let (v,t) = if let Some(i) = ty {
-                let a = self.ty(i)?.0;
-                (self.check(value,&a)?,a)
-            } else if index + 1 == stmts.len()
-                && body.is_some_and(|b| self.ident(b) == Some(self.ast[name.kind]))
-                && let Some(goal) = expected {
-                let a = self.up(goal, index)?;
-                (self.check(value,&a)?,a)
-            } else { self.infer(value)? };
-            let level = self.ctx.len();
-            self.ctx.definitions.insert(level, LocalDef {
-                value: v, lifted: Default::default(), used: Default::default(),
-            });
-            self.ctx.push(Some(name.kind),t.clone());
-            bindings.push((level,t));
-        }
-        let want = expected.map(|x|self.up(x,bindings.len())).transpose()?;
-        let (mut t,mut u) = if let Some(b) = body { self.elaborate(b,want.as_ref())? }
-        else {
-            let a = Unit(L::zero()).expr();
-            if let Some(w) = want { self.unify(&a,&w,Span {start:0,end:0})? }
-            (Triv(L::zero()).expr(),a)
-        };
-        for (level,a) in bindings.into_iter().rev() {
-            let LocalDef { value: v, used, .. } = self.ctx.definitions.remove(&level).unwrap();
-            // Specialize only when the body relied on the local equation.
-            t = if used.get() { self.sub(&t,&v)? } else { Lam(a,t).expr().app(v.clone()) };
-            u = self.sub(&u,&v)?;
-        }
-        Ok((t,u))
-    }
     fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>, call: bool) -> Result<(E,E)> {
         // Explicit type arguments occupy just the leading slots. Later
         // implicit parameters and instances still use ordinary insertion.
@@ -642,7 +607,7 @@ impl<'a> Elab<'a> {
                 return Err(err("duplicate argument").at(span))
             }
             let explicit = explicit || i < angle_count;
-            if i >= angle_count && p.mode==Mode::Explicit
+            if i >= angle_count && explicit_param(p.mode)
                 && let Some((v,t,site)) = receiver.take() {
                 if named.contains_key(p.name.as_ref()) { return Err(err("duplicate receiver").at(span)) }
                 let (a,b) = self.pi(&ty)?;
@@ -652,10 +617,10 @@ impl<'a> Elab<'a> {
                 continue
             }
             let input = named.remove(p.name.as_ref()).or_else(|| {
-                if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
+                if explicit || explicit_param(p.mode) { pos.next() } else { None }
             });
             let default = p.default.as_ref().filter(|_|call);
-            if input.is_none() && default.is_none() && (explicit || p.mode==Mode::Explicit) { break }
+            if input.is_none() && default.is_none() && (explicit || explicit_param(p.mode)) { break }
             let (a,b) = self.pi(&ty)?;
             let x = if let Some(i) = input { self.check(i,&a)? }
             else if let Some(value) = default {
@@ -703,13 +668,13 @@ impl<'a> Elab<'a> {
         // Preserve full calls spelling out the fixed implicit locals. Argument
         // count alone cannot distinguish them from arguments to the result.
         let all = explicit || (args.len() >= params.len() && params.iter().zip(args).enumerate().all(|(i,(p,a))| {
-            if p.kind.mode == Mode::Explicit { return true }
+            if explicit_param(p.kind.mode) { return true }
             let mut arg = a.kind.value;
             while let X::Group(inner) = self.ast[arg].kind { arg = inner }
             matches!(&self.ast[arg].kind, X::Path(path)
                 if path.len()==1 && self.ctx.local(path[0].kind)==Some(i))
         }));
-        if all && !explicit && params.iter().any(|p| p.kind.mode!=Mode::Explicit) {
+        if all && !explicit && params.iter().any(|p| !explicit_param(p.kind.mode)) {
             let mark = self.metas.mark();
             let recursive = self.recursive;
             let children = self.recursion.len();
@@ -743,7 +708,7 @@ impl<'a> Elab<'a> {
         let header = self.function.unwrap();
         let params = &header.params;
         let invalid = || {
-            let names = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit)
+            let names = params.iter().filter(|p| all || explicit_param(p.kind.mode))
                 .map(|p| self.ast[p.kind.name.kind]).collect::<Vec<_>>().join(", ");
             err(format!("recursive call must use a direct child and preserve fixed parameters. \
                 Expected recursive telescope {}({names}) before result arguments",
@@ -762,7 +727,7 @@ impl<'a> Elab<'a> {
             let want = self.work.borrow_mut().replace(&self.ctx.types[i],&values,0,0)?;
             let arg = if let Some(value) = named.remove(&p.kind.name.kind) {
                 self.check(value,&want)?
-            } else if all || p.kind.mode==Mode::Explicit {
+            } else if all || explicit_param(p.kind.mode) {
                 if let Some(a) = actual.next() {
                     self.check(a.kind.value,&want)?
                 } else if let Some(value) = self.defaults.get(&p.kind.ty) {
@@ -851,7 +816,7 @@ impl<'a> Elab<'a> {
             ("Squash",[i]) => Squash(self.ty(*i)?.0),
             ("Pi"|"Sigma",[i]) => {
                 let X::Lambda(ps,b) = &self.ast[*i].kind else { return Err(err("expected family lambda")) };
-                let dom = self.telescope(ps)?;
+                let dom = self.telescope(ps,false)?;
                 let (mut t,mut l) = self.ty(*b)?;
                 for a in dom.into_iter().rev() {
                     self.ctx.pop_to(self.ctx.len()-1);

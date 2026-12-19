@@ -88,7 +88,7 @@ impl Elab<'_> {
         let count = roots.len();
         let (h,_) = header(&self.ast[roots[0]].kind.item);
         self.universes(h)?;
-        let params = self.telescope(&h.params)?;
+        let params = self.telescope(&h.params,false)?;
         let p = params.len();
         let mut members = vec![];
         let mut next = first + count as u32;
@@ -103,7 +103,7 @@ impl Elab<'_> {
             }
             if i!=0 {
                 self.ctx.pop_to(0);
-                let other = self.telescope(&hd.params)?;
+                let other = self.telescope(&hd.params,false)?;
                 for (a,b) in other.iter().zip(&params) {
                     if !self.same(a,b)? { return Err(err("different mutual parameters")) }
                 }
@@ -350,7 +350,7 @@ impl Elab<'_> {
         let mut used = vec![false;n];
         let mut dom = vec![];
         for (j,p) in self.function.unwrap().params.iter().enumerate() {
-            if fixed[j] || p.kind.mode!=Mode::Explicit { continue }
+            if fixed[j] || !explicit_param(p.kind.mode) { continue }
             let (v,t) = self.local(j)?;
             used[parent] = false;
             self.mark_locals(&t,&mut used)?;
@@ -806,4 +806,36 @@ fn abstract_vars(fuel: &mut Fuel, targets: &[E], expected: &E) -> Result<E> {
         Ok(None)
     })?;
     Ok(body)
+}
+
+// Specialize a user-declared Bool or List eliminator to a constant motive.
+// Check constructor shapes before assuming the order of the step binders.
+impl Elab<'_> {
+    pub(super) fn state_elim(&mut self, ty: &E, result: &E, list: bool) -> Result<(E,bool,Option<E>)> {
+        let (name,base,step) = if list { ("List","Nil","Cons") } else { ("Bool","False","True") };
+        let invalid = || err(format!("expected {name} with constructors {base} and {step}"));
+        let (h,args) = ty.spine();
+        let Const(id,us) = &**h else { return Err(invalid()) };
+        let f = self.module.families.get(id).ok_or_else(invalid)?;
+        if f.owner.rsplit("::").next()!=Some(name) || f.count!=1 || args.len()!=f.params
+            || f.ctors.len()!=2 { return Err(invalid()) }
+        if !f.ctors.iter().any(|(ctor,_)|ctor==base) || !f.ctors.iter().any(|(ctor,_)|ctor==step) {
+            return Err(invalid())
+        }
+        let mut element = None;
+        for (ctor,cid) in &f.ctors {
+            let Kind::Ctor { fields,.. } = &self.module.env.decl(*cid)?.kind else { return Err(invalid()) };
+            if list && ctor==step {
+                if !matches!(fields.as_slice(),[FieldDecl::Plain(_),FieldDecl::Rec { .. }])
+                    || !f.direct_fold { return Err(invalid()) }
+                let mut signature = self.signature(*cid,us)?;
+                for a in &args { signature = self.sub(&self.pi(&signature)?.1,a)? }
+                element = Some(self.pi(&signature)?.0);
+            } else if !fields.is_empty() { return Err(invalid()) }
+        }
+        let mut levels = us.clone();
+        levels.push(self.sort_of(result)?);
+        let motive = Lam(ty.clone(),self.up(result,1)?).expr();
+        Ok((Const(f.elim,levels).expr().apps(args).app(motive),f.ctors[0].0==base,element))
+    }
 }

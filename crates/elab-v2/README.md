@@ -32,8 +32,8 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
 - Functions are transparent. Theorems are opaque. Axioms are assumptions.
   Nested `namespace Foo { ... }` blocks publish names as `Foo::name`.
   Lookup tries locals, the current namespace, enclosing namespaces and
-  finally the root. Constructor names must be unique in their namespace. Imports, visibility
-  enforcement and imperative syntax are outside this slice.
+  finally the root. Constructor names must be unique in their namespace. Imports and
+  visibility enforcement are outside this slice.
 - `fn id<A>(x: A) -> A { x }` gives `A` an implicit type `Sort(?u)`.
   Open header levels become universe parameters. `<A: Sort>` fixes the
   level to zero. Supply a leading argument with `id<Nat>(0)` or infer it
@@ -208,6 +208,42 @@ Other single-call proofs accept both `by tactic(...)` and `by { tactic(...) }`.
 The elaborator resolves the goal, rules and relevant local types before
 passing core expressions to `heather_k1_tactics::Simp`. It checks the
 returned proof as part of the enclosing declaration like any other body.
+
+## Local state and structural loops
+
+```text
+fn advance(mut x: Nat, n: Nat) -> Nat {
+    for n |i| { x = Succ(x); }
+    x
+}
+```
+
+`var x: T := init;` can omit the type. Each assignment to a simple local
+name checks against its original type and introduces an immutable binding.
+Earlier values stay available to expressions that captured them. A `mut`
+parameter of a `fn` is an explicit argument passed by value. Use the block's
+tail expression to return the updated value. There is no caller write-back,
+reference mutation or early `return`.
+
+Statement blocks pass visible mutable locals as one value, a nested Sigma
+tuple or Unit for empty state. Branch and loop locals stay inside their
+block. A shadowing binding hides the outer name. Ordinary subexpressions
+and closures cannot assign to enclosing state.
+
+- `if b { x = a; } else { x = c; };` uses the eliminator of a declared
+  `inductive Bool { False, True }`. Both branches produce the same state
+  type. The semicolon makes this a statement. Captures and value-producing
+  conditionals are unsupported. Nat comparisons produce propositions,
+  so they cannot serve as Bool conditions.
+- `for n |i| { ... }` on Nat uses `ElimNat` with indices from zero up to
+  but excluding `n`. A declared non-indexed, non-mutual `List` with
+  `Nil` and `Cons(head, tail)` (one plain field and a direct recursive
+  tail) uses its generated eliminator at type `State -> State`. The head
+  updates state before the tail, preserving source order. Both loops
+  evaluate the iterator expression in the incoming scope.
+- Every `while` is rejected at its statement span. The parsed form has
+  no explicit fuel or measure and the elaborator does not infer one.
+  Use a structural `for` with a known bound instead.
 
 ## Linear Nat arithmetic
 
