@@ -64,8 +64,11 @@ fn a_check_keeps_its_whole_event_stream_whatever_it_printed() {
     assert_eq!(ids.len(), 1, "{ids:?}");
     let run = dir.join("target/heather/runs").join(&ids[0]);
     let cmd = std::fs::read_to_string(run.join("cmd.json")).unwrap();
-    assert!(cmd.contains("\"argv\":[\"check\",\"--format\",\"short\",\"bad.hthr\",\"good.hthr\"]"), "{cmd}");
-    assert!(cmd.contains("\"settings\":[{\"name\":\"workspace\""), "the settings it ran under: {cmd}");
+    let cmd: serde_json::Value = serde_json::from_str(&cmd).unwrap();
+    assert_eq!(cmd["argv"], serde_json::json!(["check", "--format", "short", "bad.hthr", "good.hthr"]));
+    let workspace = cmd["settings"].as_array().unwrap().iter().find(|s| s["name"] == "workspace")
+        .expect("the recorded workspace setting");
+    assert_eq!(workspace["value"], dir.canonicalize().unwrap().to_str().unwrap());
     let end = std::fs::read_to_string(run.join("end.json")).unwrap();
     assert!(end.starts_with("{\"exit\":1,\"code\":null,"), "{end}");
     // The record is JSON whatever the format: three diagnostics, two
