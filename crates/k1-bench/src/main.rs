@@ -1,0 +1,163 @@
+//! Run with cargo run --release -p heather-k1-bench -- --full [--json].
+//! Quick and full cover the same sizes. Million extends the live prefix.
+//! Use a quiet machine and compare like profiles. RSS is process-wide.
+mod frontend;
+mod kernel;
+
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Row {
+    name: &'static str,
+    size: usize,
+    us: f64,
+    bytes: usize,
+    decls: usize,
+    nodes: usize,
+    rss_kib: Option<usize>,
+}
+
+impl Row {
+    fn rates(&self) -> [f64; 3] {
+        [
+            self.bytes as f64 / self.us,
+            self.decls as f64 * 1e6 / self.us,
+            self.nodes as f64 * 1e6 / self.us,
+        ]
+    }
+}
+
+struct Suite {
+    samples: usize,
+    million: bool,
+    rows: Vec<Row>,
+}
+
+impl Suite {
+    // Calibrate once, then use the median batch mean. Black-box results
+    // before dropping them. The smoke run executes each closure just once.
+    fn bench<T>(&mut self, name: &'static str, size: usize, mut op: impl FnMut() -> T) -> &mut Row {
+        let mut times = Vec::new();
+        let mut reps = 1;
+        if self.samples > 1 {
+            loop {
+                let start = Instant::now();
+                for _ in 0..reps {
+                    black_box(op());
+                }
+                if start.elapsed() >= Duration::from_millis(3) {
+                    break;
+                }
+                reps *= 2;
+            }
+        }
+        for _ in 0..self.samples {
+            let start = Instant::now();
+            for _ in 0..reps {
+                black_box(op());
+            }
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        let us = times[self.samples / 2].as_secs_f64() * 1e6 / reps as f64;
+        self.rows.push(Row {
+            name,
+            size,
+            us,
+            ..Row::default()
+        });
+        self.rows.last_mut().unwrap()
+    }
+
+    fn run(samples: usize, million: bool) -> Vec<Row> {
+        let mut suite = Self {
+            samples,
+            million,
+            rows: vec![],
+        };
+        frontend::run(&mut suite);
+        kernel::run(&mut suite);
+        suite.rows
+    }
+}
+
+fn report(rows: &[Row], json: bool) {
+    if json {
+        println!("[");
+    } else {
+        println!(
+            "{:<22} {:>8} {:>12} {:>9} {:>11} {:>12} {:>10} {:>9}",
+            "case", "size", "us/op", "MB/s", "decls/s", "nodes/s", "ms/1k", "RSS MiB"
+        );
+    }
+    for (i, row) in rows.iter().enumerate() {
+        let Row {
+            name,
+            size,
+            us,
+            rss_kib,
+            ..
+        } = *row;
+        let [mb, decls, nodes] = row.rates();
+        let batch = (name == "append").then_some(us / 1000.);
+        if json {
+            // Case names are fixed ASCII identifiers.
+            let rss = rss_kib.map_or("null".into(), |v| v.to_string());
+            let ms = batch.map_or("null".into(), |v| v.to_string());
+            let sep = if i + 1 == rows.len() { "" } else { "," };
+            println!(
+                r#"  {{"case":"{name}","size":{size},"us_per_op":{us},"mb_s":{mb},"decls_s":{decls},"nodes_s":{nodes},"ms_per_1k":{ms},"rss_kib":{rss}}}{sep}"#
+            );
+        } else {
+            let rate = |x: f64| {
+                if x > 0. {
+                    format!("{x:.0}")
+                } else {
+                    String::new()
+                }
+            };
+            let ms = batch.map_or(String::new(), |v| format!("{v:.3}"));
+            let rss = rss_kib.map_or(String::new(), |v| format!("{:.1}", v as f64 / 1024.));
+            println!(
+                "{name:<22} {size:>8} {us:>12.3} {:>9} {:>11} {:>12} {ms:>10} {rss:>9}",
+                rate(mb),
+                rate(decls),
+                rate(nodes)
+            );
+        }
+    }
+    if json {
+        println!("]");
+    }
+}
+
+fn main() {
+    let mut mode = None;
+    let mut json = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--quick" | "--full" | "--million" if mode.is_none() => mode = Some(arg),
+            "--json" => json = true,
+            _ => {
+                eprintln!("usage: heather-k1-bench [--quick|--full|--million] [--json]");
+                std::process::exit(if arg == "--help" { 0 } else { 2 });
+            }
+        }
+    }
+    let million = mode.as_deref() == Some("--million");
+    let samples = if matches!(mode.as_deref(), None | Some("--quick")) {
+        3
+    } else {
+        11
+    };
+    report(&Suite::run(samples, million), json);
+}
+
+#[test]
+fn smoke() {
+    let rows = Suite::run(1, false);
+    assert_eq!(rows.len(), 32);
+    assert_eq!(rows.last().unwrap().size, 100_000);
+    assert!(rows.iter().all(|r| r.us.is_finite() && r.us > 0.));
+}
