@@ -1,19 +1,22 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. The four modules use only
-Lean and Std. The audit lists all 50 explicitly named public theorems in
-source order, including the 18 in Level and Syntax.
+Run these commands here with Lean 4.19.0 and Bash. All seven modules
+use only Lean and Std. The audit lists all 94 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
-{ echo 'import K1.Conv'
-  awk '/^namespace / {ns=ns $2 "."} /^end / {sub($2 "\\.$","",ns)} /^theorem / {print "#print axioms " ns $2}' K1/{Level,Syntax,Typing,Conv}.lean
+{ echo 'import K1.Model'
+  echo 'import K1.Nominal'
+  awk '/^namespace / {ns=ns $2 "."}
+       /^end / {sub($2 "\\.$","",ns)}
+       /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 50 public theorems are checked without admitted proofs or project axioms.
+All 94 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -26,6 +29,11 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1 | `trivialFn_typed`, `unit_beta`, `natLit_eq_iterSucc`, `unit_functions`, `unit_triangle`, `unit_pairs`, `Check.unit_functions` |
 | K1.Conv | `left`, `right`, `refl`, `symm`, `trans`, `equivalence`, `single` |
 | K1.Conv | `pi`, `sigma`, `id`, `seq`, `squash`, `succ`, `fst`, `snd`, `pi_eta`, `sigma_eta` |
+| K1.Model.ZFSet | 25 set membership, closure, computation and extensionality lemmas |
+| K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
+| K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
+| K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
+| K1.Nominal | `independent`, `list_positive`, `vec_positive`, `only_proj` |
 
 ## Reading the judgments
 
@@ -61,7 +69,51 @@ sides canonical. Level substitution takes a total parameter assignment.
 `looseBvars_sound` characterizes scoping in both directions. Expression
 substitution takes outermost-first arguments and lifts them under binders.
 
-This is the unbounded model in the [K1 proof plan](../../docs/kernel/k1-metatheory.md).
-Global lookup supplies instantiated types and transparent bodies at checked
-arity. Signature validation, nominal rules, sharing, Rust's sorted scan,
-radix table, machine bounds and fuel remain outside this model.
+The original judgments are unbounded. Global lookup supplies instantiated
+types and transparent bodies at checked arity. Signature validation, sharing,
+Rust's sorted scan, radix table, machine bounds and fuel remain open.
+See the [K1 proof plan](../../docs/kernel/k1-metatheory.md).
+
+## Bounded consistency
+
+`K1.Model.consistent v d l e` proves `¬ K1.Model.HasType v d [] e (.Empty l)`
+for every assignment `v : Nat → Nat`, signature `d`, level `l` and term `e`.
+The proof uses no signature assumptions. The modeled judgments omit
+constant lookup and delta. They keep the original level validity checks.
+The sort rule requires `u.eval v ≤ 2` so its successor fits in U₃.
+All universe lookups use `min (u.eval v) 3`, which preserves max.
+The bound applies throughout the derivation, including conversion premises.
+
+The modeled computation rules require typing of the beta argument at the
+lambda domain and of the successor predecessor at Nat. Squash computation
+requires the witness at the constructor domain and the branch at
+`squashBranch A m`. Unpacking requires the witness at an Empty type.
+These premises apply under forcing frames too. The erasure theorems
+embed both judgments into `K1.Typing`. The converse and consistency for
+unrestricted `K1.HasType` remain open.
+
+`K1.Sets` adapts the pure set library in sections 1–2 of
+[K0 consistency](../../crates/core-kernel/lean/CoreKernel/Spec/Consistency.lean)
+to Nat ranks and Lean 4.19.0. U₀ through U₃ live in `ZFSet.{4}`.
+In every satisfying environment, typing gives set membership and conversion
+gives equality of denotations. Functions are graphs, pairs are ordered
+pairs and Nat uses an injective encoding of Lean naturals. Both empties
+denote the empty set. Id and SEq denote a singleton exactly on equality,
+and Squash denotes a singleton exactly on nonemptiness. This model
+validates UIP and does not establish independence or head injectivity.
+
+## Nominal declarations
+
+`K1.Nominal.Positive` and `CoPositive` check declaration structure with
+the old prefix size and universe arity supplied by `Prefix`. Domain and
+field annotations supply the inferred sorts. Checking those annotations,
+typing indices and validating the generated signatures remain separate.
+Parameters have no smallness bound. Index domains and fields do.
+Only `Rec` supplies a recursive codomain. `fieldTy` inserts the parameters
+in order. Recursive children stay forbidden in later domains and indices.
+Coinductive observations share only parameters and indices.
+
+`observe` models one projection on a decoded producer. `only_proj` requires
+an in-range field and step for every successful observation. Decoding,
+ID checks and the link to Rust reduction remain open. The consistency
+theorem covers the non-nominal core alone.

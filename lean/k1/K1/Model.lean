@@ -1,0 +1,635 @@
+import K1.Conv
+import K1.Sets
+
+namespace K1.Model
+
+/- The constant-free subcalculus at a fixed level assignment. The only
+universe-producing successor rule stops at U₃. Other lookups saturate
+at U₃, preserving max. Erasure below forgets these restrictions. -/
+mutual
+inductive HasType (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
+  | direct : Direct ν D G e A → HasType ν D G e A
+  | change : Direct ν D G e A → Conv ν D G (.Sort u) A B → HasType ν D G e B
+
+inductive Direct (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
+  | var : G[i]? = some A → Direct ν D G (.Var i) (A.shift (i+1) 0)
+  | sort : Valid D u → u.eval ν ≤ 2 → Direct ν D G (.Sort u) (.Sort u.succ)
+  | pi : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
+      Direct ν D G (.Pi A B) (.Sort (u.max v))
+  | sigma : HasType ν D G A (.Sort u) → HasType ν D (A :: G) B (.Sort v) →
+      Direct ν D G (.Sigma A B) (.Sort (u.max v))
+  | lam : HasType ν D G A (.Sort u) → HasType ν D (A :: G) b B →
+      Direct ν D G (.Lam A b) (.Pi A B)
+  /-- Binder form of application (weakening and applying to the newest variable). -/
+  | freshApp : HasType ν D G f (.Pi A B) → Direct ν D (A :: G) (fresh f) B
+  | app : HasType ν D G f (.Pi A B) → HasType ν D G a A → Direct ν D G (.App f a) (B.subst [a])
+  | pair : HasType ν D G T (.Sort u) → Conv ν D G (.Sort u) T (.Sigma A B) →
+      HasType ν D G a A → HasType ν D G b (B.subst [a]) → Direct ν D G (.Pair T a b) T
+  | fst : HasType ν D G p (.Sigma A B) → Direct ν D G (.Fst p) A
+  | snd : HasType ν D G p (.Sigma A B) → Direct ν D G (.Snd p) (B.subst [.Fst p])
+  | unit : Valid D u → Direct ν D G (.Unit u) (.Sort u)
+  | triv : Valid D u → Direct ν D G (.Triv u) (.Unit u)
+  | empty : Valid D u → Direct ν D G (.Empty u) (.Sort u)
+  | elimEmpty : HasType ν D G t (.Empty u) → HasType ν D (.Empty u :: G) (fresh m) (.Sort v) →
+      Direct ν D G (.ElimEmpty m t) (.App m t)
+  | id : HasType ν D G A (.Sort u) → HasType ν D G x A → HasType ν D G y A →
+      Direct ν D G (.Id A x y) (.Sort u)
+  | refl : HasType ν D G A (.Sort u) → HasType ν D G x A →
+      Direct ν D G (.Refl A x) (.Id A x x)
+  | j : HasType ν D G p (.Id A x y) → JScope G A x H →
+      HasType ν D H (fresh (fresh m)) (.Sort v) →
+      HasType ν D G b (.App (.App m x) (.Refl A x)) →
+      Direct ν D G (.J m b p) (.App (.App m y) p)
+  | seq : HasType ν D G A (.Sort u) → HasType ν D G x A → HasType ν D G y A →
+      Direct ν D G (.SEq A x y) (.Sort u)
+  | srefl : HasType ν D G A (.Sort u) → HasType ν D G x A →
+      Direct ν D G (.SRefl A x) (.SEq A x x)
+  | sempty : Valid D u → Direct ν D G (.SEmpty u) (.Sort u)
+  | elimSEmpty : HasType ν D G t (.SEmpty u) → HasType ν D (.SEmpty u :: G) (fresh m) (.Sort v) →
+      Direct ν D G (.ElimSEmpty m t) (.App m t)
+  | squash : HasType ν D G A (.Sort u) → Direct ν D G (.Squash A) (.Sort u)
+  | mkSquash : HasType ν D G A (.Sort u) → HasType ν D G a A →
+      Direct ν D G (.MkSquash A a) (.Squash A)
+  | elimSquash : HasType ν D G p (.Squash A) → HasType ν D (.Squash A :: G) (fresh m) (.Sort v) →
+      HasType ν D G b (squashBranch A m) → Direct ν D G (.ElimSquash m b p) (.Squash (.App m p))
+  | unsquashEmpty : HasType ν D G p (.Squash (.Empty u)) →
+      Direct ν D G (.UnsquashEmpty p) (.Empty u)
+  | nat : Direct ν D G .Nat (.Sort .zero)
+  | zero : Direct ν D G .Zero .Nat
+  | succ : HasType ν D G n .Nat → Direct ν D G (.Succ n) .Nat
+  | natLit : Direct ν D G (.NatLit n) .Nat
+  | elimNat : HasType ν D (.Nat :: G) (fresh m) (.Sort v) → HasType ν D G b (.App m .Zero) →
+      HasType ν D G s (natStep m) → HasType ν D G n .Nat → Direct ν D G (.ElimNat m b s n) (.App m n)
+
+/-- Finite paths. A link can traverse an elementary comparison either way.
+The index order is signature, context, common type, left, right. -/
+inductive Conv (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Expr → Prop where
+  | nil : HasType ν D G a A → Conv ν D G A a a
+  | back : HasType ν D G a A → Edge ν D G A b a →
+      Conv ν D G A b c → Conv ν D G A a c
+  | link : HasType ν D G a A → Edge ν D G A a b →
+      Conv ν D G A b c → Conv ν D G A a c
+
+/-- Elementary comparisons. Only a typed link admits them to conversion. -/
+inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Expr → Prop where
+  | compute : Step ν D G a b → Edge ν D G T a b
+  | change : Conv ν D G (.Sort u) A B → Conv ν D G A x y → Edge ν D G B x y
+  | unit : Edge ν D G (.Unit u) x y
+  | empty : Edge ν D G (.Empty u) x y
+  | sempty : Edge ν D G (.SEmpty u) x y
+  | seqProof : Edge ν D G (.SEq A a b) x y
+  | packed : Edge ν D G (.Squash A) x y
+  | piEta : Conv ν D (A :: G) B (fresh f) (fresh g) → Edge ν D G (.Pi A B) f g
+  | sigmaEta : Conv ν D G A (.Fst p) (.Fst q) →
+      Conv ν D G (B.subst [.Fst p]) (.Snd p) (.Snd q) → Edge ν D G (.Sigma A B) p q
+  | litZero : Edge ν D G .Nat (.NatLit 0) .Zero
+  | litSucc : Edge ν D G .Nat (.NatLit (n+1)) (.Succ (.NatLit n))
+  | pi : Conv ν D G (.Sort u) A C → Conv ν D (A :: G) (.Sort v) B E →
+      Edge ν D G (.Sort (u.max v)) (.Pi A B) (.Pi C E)
+  | sigma : Conv ν D G (.Sort u) A C → Conv ν D (A :: G) (.Sort v) B E →
+      Edge ν D G (.Sort (u.max v)) (.Sigma A B) (.Sigma C E)
+  | id : Conv ν D G (.Sort u) A C → Conv ν D G A x z → Conv ν D G A y w →
+      Edge ν D G (.Sort u) (.Id A x y) (.Id C z w)
+  | seq : Conv ν D G (.Sort u) A C → Conv ν D G A x z → Conv ν D G A y w →
+      Edge ν D G (.Sort u) (.SEq A x y) (.SEq C z w)
+  | squash : Conv ν D G (.Sort u) A C → Edge ν D G (.Sort u) (.Squash A) (.Squash C)
+  | succ : Conv ν D G .Nat x y → Edge ν D G .Nat (.Succ x) (.Succ y)
+  | fst : Conv ν D G (.Sigma A B) p q → Edge ν D G A (.Fst p) (.Fst q)
+  | snd : Conv ν D G (.Sigma A B) p q → Edge ν D G (B.subst [.Fst p]) (.Snd p) (.Snd q)
+  | app : Conv ν D G (.Pi A B) f g → Conv ν D G A x y →
+      Edge ν D G (B.subst [x]) (.App f x) (.App g y)
+  | refl : Conv ν D G (.Sort u) A C → Conv ν D G A x y →
+      Edge ν D G (.Id A x x) (.Refl A x) (.Refl C y)
+  | elimEmpty : Conv ν D G F m n → Conv ν D G (.Empty u) x y →
+      Edge ν D G (.App m x) (.ElimEmpty m x) (.ElimEmpty n y)
+  | elimSEmpty : Conv ν D G F m n → Conv ν D G (.SEmpty u) x y →
+      Edge ν D G (.App m x) (.ElimSEmpty m x) (.ElimSEmpty n y)
+  | j : Conv ν D G F m n → Conv ν D G (.Id A x y) p q →
+      Conv ν D G (.App (.App m x) (.Refl A x)) b c →
+      Edge ν D G (.App (.App m y) p) (.J m b p) (.J n c q)
+  | elimNat : Conv ν D G F m n → Conv ν D G (.App m .Zero) b c →
+      Conv ν D G (natStep m) s r → Conv ν D G .Nat x y →
+      Edge ν D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
+
+/-- Computation with the local typing premises needed at redexes. -/
+inductive Step (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
+  | beta : HasType ν D G x A → Step ν D G (.App (.Lam A b) x) (b.subst [x])
+  | fst : Step ν D G (.Fst (.Pair T a b)) a
+  | snd : Step ν D G (.Snd (.Pair T a b)) b
+  | j : Step ν D G (.J m b (.Refl A x)) b
+  | squash : HasType ν D G x A → HasType ν D G b (squashBranch A m) → Step ν D G (.ElimSquash m b (.MkSquash A x)) (.App b x)
+  | unpack : HasType ν D G x (.Empty u) → Step ν D G (.UnsquashEmpty (.MkSquash A x)) x
+  | zero : Step ν D G (.ElimNat m b s .Zero) b
+  | litZero : Step ν D G (.ElimNat m b s (.NatLit 0)) b
+  | succ : HasType ν D G n .Nat → Step ν D G (.ElimNat m b s (.Succ n)) (.App (.App s n) (.ElimNat m b s n))
+  | litSucc : Step ν D G (.ElimNat m b s (.NatLit (n+1)))
+      (.App (.App s (.NatLit n)) (.ElimNat m b s (.NatLit n)))
+  | appFn : Step ν D G f g → Step ν D G (.App f a) (.App g a)
+  | fstArg : Step ν D G p q → Step ν D G (.Fst p) (.Fst q)
+  | sndArg : Step ν D G p q → Step ν D G (.Snd p) (.Snd q)
+  | path : Step ν D G p q → Step ν D G (.J m b p) (.J m b q)
+  | packed : Step ν D G p q → Step ν D G (.ElimSquash m b p) (.ElimSquash m b q)
+  | inner : Step ν D G p q → Step ν D G (.UnsquashEmpty p) (.UnsquashEmpty q)
+  | target : Step ν D G p q → Step ν D G (.ElimNat m b s p) (.ElimNat m b s q)
+
+end
+
+variable {ν : Nat → Nat} {D : Signature} {G : Ctx} {A x y : Expr}
+
+set_option maxHeartbeats 1000000 in
+theorem Conv.erase (h : Conv ν D G A x y) : K1.Conv D G A x y := by
+  apply Conv.rec
+    (motive_1 := fun g e t _ => K1.HasType D g e t)
+    (motive_2 := fun g e t _ => K1.Direct D g e t)
+    (motive_3 := fun g t a b _ => K1.Conv D g t a b)
+    (motive_4 := fun g t a b _ => K1.Edge D g t a b)
+    (motive_5 := fun _ a b _ => K1.Step D a b) (t := h)
+  · intros; apply K1.HasType.direct <;> assumption
+  · intros; apply K1.HasType.change <;> assumption
+  · intros; apply K1.Direct.var <;> assumption
+  · intros; apply K1.Direct.sort <;> assumption
+  · intros; apply K1.Direct.pi <;> assumption
+  · intros; apply K1.Direct.sigma <;> assumption
+  · intros; apply K1.Direct.lam <;> assumption
+  · intros; apply K1.Direct.freshApp <;> assumption
+  · intros; apply K1.Direct.app <;> assumption
+  · intros; apply K1.Direct.pair <;> assumption
+  · intros; apply K1.Direct.fst <;> assumption
+  · intros; apply K1.Direct.snd <;> assumption
+  · intros; apply K1.Direct.unit <;> assumption
+  · intros; apply K1.Direct.triv <;> assumption
+  · intros; apply K1.Direct.empty <;> assumption
+  · intros; apply K1.Direct.elimEmpty <;> assumption
+  · intros; apply K1.Direct.id <;> assumption
+  · intros; apply K1.Direct.refl <;> assumption
+  · intros; apply K1.Direct.j <;> assumption
+  · intros; apply K1.Direct.seq <;> assumption
+  · intros; apply K1.Direct.srefl <;> assumption
+  · intros; apply K1.Direct.sempty <;> assumption
+  · intros; apply K1.Direct.elimSEmpty <;> assumption
+  · intros; apply K1.Direct.squash <;> assumption
+  · intros; apply K1.Direct.mkSquash <;> assumption
+  · intros; apply K1.Direct.elimSquash <;> assumption
+  · intros; apply K1.Direct.unsquashEmpty <;> assumption
+  · intros; apply K1.Direct.nat <;> assumption
+  · intros; apply K1.Direct.zero <;> assumption
+  · intros; apply K1.Direct.succ <;> assumption
+  · intros; apply K1.Direct.natLit <;> assumption
+  · intros; apply K1.Direct.elimNat <;> assumption
+  · intros; apply K1.Conv.nil <;> assumption
+  · intros; apply K1.Conv.back <;> assumption
+  · intros; apply K1.Conv.link <;> assumption
+  · intros; apply K1.Edge.compute <;> assumption
+  · intros; apply K1.Edge.change <;> assumption
+  · intros; apply K1.Edge.unit <;> assumption
+  · intros; apply K1.Edge.empty <;> assumption
+  · intros; apply K1.Edge.sempty <;> assumption
+  · intros; apply K1.Edge.seqProof <;> assumption
+  · intros; apply K1.Edge.packed <;> assumption
+  · intros; apply K1.Edge.piEta <;> assumption
+  · intros; apply K1.Edge.sigmaEta <;> assumption
+  · intros; apply K1.Edge.litZero <;> assumption
+  · intros; apply K1.Edge.litSucc <;> assumption
+  · intros; apply K1.Edge.pi <;> assumption
+  · intros; apply K1.Edge.sigma <;> assumption
+  · intros; apply K1.Edge.id <;> assumption
+  · intros; apply K1.Edge.seq <;> assumption
+  · intros; apply K1.Edge.squash <;> assumption
+  · intros; apply K1.Edge.succ <;> assumption
+  · intros; apply K1.Edge.fst <;> assumption
+  · intros; apply K1.Edge.snd <;> assumption
+  · intros; apply K1.Edge.app <;> assumption
+  · intros; apply K1.Edge.refl <;> assumption
+  · intros; apply K1.Edge.elimEmpty <;> assumption
+  · intros; apply K1.Edge.elimSEmpty <;> assumption
+  · intros; apply K1.Edge.j <;> assumption
+  · intros; apply K1.Edge.elimNat <;> assumption
+  · intros; apply K1.Step.beta <;> assumption
+  · intros; apply K1.Step.fst <;> assumption
+  · intros; apply K1.Step.snd <;> assumption
+  · intros; apply K1.Step.j <;> assumption
+  · intros; apply K1.Step.squash <;> assumption
+  · intros; apply K1.Step.unpack <;> assumption
+  · intros; apply K1.Step.zero <;> assumption
+  · intros; apply K1.Step.litZero <;> assumption
+  · intros; apply K1.Step.succ <;> assumption
+  · intros; apply K1.Step.litSucc <;> assumption
+  · intros; apply K1.Step.appFn <;> assumption
+  · intros; apply K1.Step.fstArg <;> assumption
+  · intros; apply K1.Step.sndArg <;> assumption
+  · intros; apply K1.Step.path <;> assumption
+  · intros; apply K1.Step.packed <;> assumption
+  · intros; apply K1.Step.inner <;> assumption
+  · intros; apply K1.Step.target <;> assumption
+
+theorem HasType.erase (h : HasType ν D G x A) : K1.HasType D G x A :=
+  (Conv.erase (.nil h)).left
+
+/-- A closed polymorphic identity, with an actual universe as its domain. -/
+theorem poly_id {u : Level} (hu : Valid D u) (small : u.eval ν ≤ 2) :
+    HasType ν D [] (.Lam (.Sort u) (.Lam (.Var 0) (.Var 0)))
+      (.Pi (.Sort u) (.Pi (.Var 0) (.Var 1))) := by
+  apply HasType.direct
+  apply Direct.lam (.direct (.sort hu small))
+  apply HasType.direct
+  apply Direct.lam (u := u)
+  · exact .direct (.var (A := .Sort u) rfl)
+  · exact .direct (.var (A := .Var 0) rfl)
+
+open ZFSet
+noncomputable section
+
+abbrev V := ZFSet.{4}
+abbrev Env := Nat → V
+
+def push (a : V) (ρ : Env) : Env
+  | 0 => a
+  | i+1 => ρ i
+
+def drop (n : Nat) (ρ : Env) : Env := fun i => ρ (i+n)
+
+def rank (v : Nat → Nat) (l : Level) := min (l.eval v) 3
+
+def eval (v : Nat → Nat) (ρ : Env) : Expr → V
+  | .Var i => ρ i
+  | .Sort u => ULevel (rank v u)
+  | .Pi a b => piSet (eval v ρ a) (fun x => eval v (push x ρ) b)
+  | .Sigma a b => sigmaSet (eval v ρ a) (fun x => eval v (push x ρ) b)
+  | .Lam a b => lamSet (eval v ρ a) (fun x => eval v (push x ρ) b)
+  | .App f a => appSet (eval v ρ f) (eval v ρ a)
+  | .Pair _ a b => pairSet (eval v ρ a) (eval v ρ b)
+  | .Fst p => fstSet (eval v ρ p)
+  | .Snd p => sndSet (eval v ρ p)
+  | .Unit _ => unitSet
+  | .Id _ a b | .SEq _ a b => idSet (eval v ρ a) (eval v ρ b)
+  | .J _ b _ => eval v ρ b
+  | .Squash a => squashSet (eval v ρ a)
+  | .Nat => natSet
+  | .Zero => natOfNat 0
+  | .NatLit n => natOfNat n
+  | .Succ n => succSet (eval v ρ n)
+  | .ElimNat _ b s n => elimNatSet (eval v ρ b)
+      (fun i ih => appSet (appSet (eval v ρ s) i) ih) (eval v ρ n)
+  | .Empty _ | .SEmpty _ | .Const .. | .ElimEmpty .. | .ElimSEmpty .. | .UnsquashEmpty _ => emptySet
+  | .Triv _ | .Refl .. | .SRefl .. | .MkSquash .. | .ElimSquash .. => unitVal
+
+private theorem map_eval (f : Nat → Nat → Expr) (R : Nat → Env → Env → Prop)
+    (var : ∀ c ρ σ, R c ρ σ → ∀ i, eval ν ρ (f c i) = σ i)
+    (ext : ∀ c ρ σ, R c ρ σ → ∀ a, R (c+1) (push a ρ) (push a σ))
+    (e : Expr) (c : Nat) (ρ σ : Env) (h : R c ρ σ) :
+    eval ν ρ (e.mapVars f c) = eval ν σ e := by
+  induction e generalizing c ρ σ with
+  | Var i => exact var c ρ σ h i
+  | _ =>
+    simp only [Expr.mapVars, eval]
+    all_goals
+      first
+      | rename_i _ _ ih jh
+        rw [ih c ρ σ h]
+        exact congrArg _ (funext fun a => jh _ _ _ (ext c ρ σ h a))
+      | rename_i i j k l
+        simp only [j c ρ σ h, k c ρ σ h, l c ρ σ h]
+      | rename_i i j k
+        simp only [j c ρ σ h, k c ρ σ h]
+      | rename_i i j
+        simp only [i c ρ σ h, j c ρ σ h]
+      | rename_i i
+        exact congrArg _ (i c ρ σ h)
+
+private theorem shift_eval (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
+    eval v ρ (e.shift n 0) = eval v (drop n ρ) e := by
+  apply map_eval _ (fun c r s => ∀ i, s i = r (if i < c then i else i+n))
+  · intro c r s h i
+    rw [h]; split <;> rfl
+  · intro c r s h a i
+    cases i with
+    | zero => simp [push]
+    | succ i => simp [push, Nat.succ_add, h, apply_ite r]; split <;> rfl
+  · intro i; simp [drop]
+
+private theorem subst_eval (v : Nat → Nat) (ρ : Env) (e a : Expr) :
+    eval v ρ (e.subst [a]) = eval v (push (eval v ρ a) ρ) e := by
+  apply map_eval _ (fun c r s =>
+    s c = eval v (drop c r) a ∧ ∀ i, i ≠ c → s i = r (if i < c then i else i-1))
+  · intro c r s h i
+    by_cases hi : i = c
+    · subst i; simp [h.1, shift_eval]
+    · rw [h.2 i hi]
+      by_cases lt : i < c
+      · simp [lt, eval]
+      · have ge : ¬ i - c < 1 := by omega
+        simp [lt, ge, eval]
+  · intro c r s h b
+    constructor
+    · exact h.1
+    · intro i hi
+      cases i with
+      | zero => simp [push]
+      | succ i =>
+        simp only [push, Nat.succ_lt_succ_iff, Nat.succ_sub_one]
+        rw [h.2 i (by omega)]
+        split
+        · rfl
+        · cases i <;> first | rfl | omega
+  · constructor
+    · rfl
+    · intro i hi; cases i <;> simp_all [push]
+
+
+def Sat (v : Nat → Nat) : Ctx → Env → Prop
+  | [], _ => True
+  | a :: g, ρ => Sat v g (drop 1 ρ) ∧ ρ 0 ∈' eval v (drop 1 ρ) a
+
+private theorem lookup {ρ : Env} {i : Nat} (h : Sat ν G ρ) (hi : G[i]? = some A) :
+    ρ i ∈' eval ν (drop (i+1) ρ) A := by
+  induction G generalizing ρ i with
+  | nil => simp at hi
+  | cons a g ih =>
+    rw [Sat] at h
+    cases i with
+    | zero => cases hi; exact h.2
+    | succ i => exact ih (ρ := drop 1 ρ) (i := i) h.1 hi
+
+private theorem extend {ρ : Env} {a : V} (h : Sat ν G ρ) (ha : a ∈' eval ν ρ A) :
+    Sat ν (A :: G) (push a ρ) := by
+  rw [Sat]; exact ⟨h, ha⟩
+
+private theorem fresh_eval (v : Nat → Nat) (ρ : Env) (f : Expr) :
+    eval v ρ (fresh f) = appSet (eval v (drop 1 ρ) f) (ρ 0) := by
+  simp only [fresh, eval, shift_eval]
+
+private theorem branch {ρ : Env} {a : V} {b m : Expr}
+    (hb : eval ν ρ b ∈' eval ν ρ (squashBranch A m))
+    (ha : a ∈' eval ν ρ A) :
+    appSet (eval ν ρ b) a ∈' squashSet (appSet (eval ν ρ m) unitVal) := by
+  simp only [squashBranch, eval, shift_eval] at hb
+  exact appSet_mem hb ha
+
+private theorem nat_elim {ρ : Env} {b s m n : Expr}
+    (hb : eval ν ρ b ∈' eval ν ρ (.App m .Zero))
+    (hs : eval ν ρ s ∈' eval ν ρ (natStep m))
+    (hn : eval ν ρ n ∈' natSet) :
+    eval ν ρ (.ElimNat m b s n) ∈' eval ν ρ (.App m n) := by
+  simp only [natStep, fresh_eval, eval, shift_eval] at hs
+  obtain ⟨i, hi⟩ := mem_natSet.mp hn
+  simp only [eval, hi]
+  clear hi
+  induction i with
+  | zero => rw [elimNatSet_zero]; exact hb
+  | succ i ih =>
+    rw [natOfNat, elimNatSet_succ]
+    exact appSet_mem (appSet_mem hs (mem_natSet.mpr ⟨i,rfl⟩)) ih
+
+private theorem bound (v : Nat → Nat) (u : Level) : rank v u ≤ 3 := Nat.min_le_right _ _
+
+private theorem left_le (v : Nat → Nat) (u w : Level) : rank v u ≤ rank v (u.max w) := by
+  simp only [rank, Level.eval_max]; omega
+
+private theorem right_le (v : Nat → Nat) (u w : Level) : rank v w ≤ rank v (u.max w) := by
+  simp only [rank, Level.eval_max]; omega
+
+private def Typed (v : Nat → Nat) (g : Ctx) (e t : Expr) :=
+  ∀ ρ, Sat v g ρ → eval v ρ e ∈' eval v ρ t
+
+private def Equal (v : Nat → Nat) (g : Ctx) (a b : Expr) :=
+  ∀ ρ, Sat v g ρ → eval v ρ a = eval v ρ b
+
+private def Related (v : Nat → Nat) (g : Ctx) (t a b : Expr) :=
+  ∀ ρ, Sat v g ρ → eval v ρ a ∈' eval v ρ t ∧ eval v ρ a = eval v ρ b
+
+private def Compatible (v : Nat → Nat) (g : Ctx) (t a b : Expr) :=
+  ∀ ρ, Sat v g ρ → eval v ρ a ∈' eval v ρ t → eval v ρ b ∈' eval v ρ t →
+    eval v ρ a = eval v ρ b
+
+set_option maxHeartbeats 3000000 in
+private theorem fundamental (h : Conv ν D G A x y) : Related ν G A x y := by
+  apply Conv.rec
+    (motive_1 := fun g e t _ => Typed ν g e t)
+    (motive_2 := fun g e t _ => Typed ν g e t)
+    (motive_3 := fun g t a b _ => Related ν g t a b)
+    (motive_4 := fun g t a b _ => Compatible ν g t a b)
+    (motive_5 := fun g a b _ => Equal ν g a b) (t := h)
+  all_goals intros
+  · assumption
+  · rename_i d c
+    intro ρ hρ
+    rw [← (c ρ hρ).2]; exact d ρ hρ
+  · rename_i i a hi
+    intro ρ hρ
+    rw [eval, shift_eval]; exact lookup hρ hi
+  · rename_i u _ _ hu
+    intro ρ _
+    simp only [eval, rank, Level.eval_succ, Nat.min_eq_left (show u.eval ν ≤ 3 by omega),
+      Nat.min_eq_left (show u.eval ν + 1 ≤ 3 by omega)]
+    exact ULevel_succ_mem hu
+  · rename_i u _ v _ _ a b
+    intro ρ hρ
+    simp only [eval]
+    exact piSet_mem_ULevel (bound _ _)
+      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ))
+      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)))
+  · rename_i u _ v _ _ a b
+    intro ρ hρ
+    simp only [eval]
+    exact sigmaSet_mem_ULevel (bound _ _)
+      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ))
+      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)))
+  · rename_i body
+    intro ρ hρ
+    simp only [eval]
+    exact lamSet_mem_piSet fun z hz => body _ (extend hρ hz)
+  · rename_i f
+    intro ρ hρ
+    rw [Sat] at hρ
+    rw [fresh_eval]
+    have hf := f _ hρ.1
+    rw [eval] at hf
+    have eq : push (ρ 0) (drop 1 ρ) = ρ := by funext i; cases i <;> rfl
+    simpa only [eq] using appSet_mem hf hρ.2
+  · rename_i f a
+    intro ρ hρ
+    rw [eval, subst_eval]
+    have hf := f ρ hρ
+    rw [eval] at hf
+    exact appSet_mem hf (a ρ hρ)
+  · rename_i c a b
+    intro ρ hρ
+    rw [(c ρ hρ).2, eval, eval]
+    have hb := b ρ hρ
+    rw [subst_eval] at hb
+    exact mem_sigmaSet.mpr ⟨_, a ρ hρ, _, hb, rfl⟩
+  · rename_i p
+    intro ρ hρ
+    have hp := p ρ hρ
+    rw [eval] at hp
+    obtain ⟨_, ha, _, _, eq⟩ := mem_sigmaSet.mp hp
+    rw [eval, eq, fstSet_pairSet]; exact ha
+  · rename_i p
+    intro ρ hρ
+    have hp := p ρ hρ
+    rw [eval] at hp
+    obtain ⟨_, _, _, hb, eq⟩ := mem_sigmaSet.mp hp
+    rw [eval, subst_eval, eval, eq, fstSet_pairSet, sndSet_pairSet]; exact hb
+  · intro ρ _; exact unitSet_mem_ULevel (bound _ _)
+  · intro ρ _; exact mem_unitSet.mpr rfl
+  · intro ρ _; exact emptySet_mem_ULevel (bound _ _)
+  · rename_i t _
+    intro ρ hρ; exact (mem_emptySet (t ρ hρ)).elim
+  · intro ρ _; exact idSet_mem_ULevel (bound _ _) _ _
+  · intro ρ _; exact mem_idSet.mpr ⟨rfl,rfl⟩
+  · rename_i p _ b
+    intro ρ hρ
+    have hp := p ρ hρ
+    rw [eval] at hp
+    obtain ⟨he, hp'⟩ := mem_idSet.mp hp
+    simp only [eval, ← he, hp']
+    exact b ρ hρ
+  · intro ρ _; exact idSet_mem_ULevel (bound _ _) _ _
+  · intro ρ _; exact mem_idSet.mpr ⟨rfl,rfl⟩
+  · intro ρ _; exact emptySet_mem_ULevel (bound _ _)
+  · rename_i t _
+    intro ρ hρ; exact (mem_emptySet (t ρ hρ)).elim
+  · intro ρ _; exact squashSet_mem_ULevel (bound _ _) _
+  · rename_i a
+    intro ρ hρ; exact mem_squashSet.mpr ⟨⟨_, a ρ hρ⟩,rfl⟩
+  · rename_i p _ b
+    intro ρ hρ
+    have hp := p ρ hρ
+    rw [eval] at hp
+    obtain ⟨⟨z,hz⟩,eq⟩ := mem_squashSet.mp hp
+    simp only [eval, eq]
+    exact mem_squashSet.mpr ⟨(mem_squashSet.mp (branch (b ρ hρ) hz)).1,rfl⟩
+  · rename_i p
+    intro ρ hρ
+    have hp := p ρ hρ
+    simp only [eval, mem_squashSet] at hp
+    obtain ⟨⟨_,ha⟩,_⟩ := hp
+    exact (mem_emptySet ha).elim
+  · intro ρ _; exact natSet_mem_U0
+  · intro ρ _; exact mem_natSet.mpr ⟨0,rfl⟩
+  · rename_i n
+    intro ρ hρ
+    obtain ⟨i,eq⟩ := mem_natSet.mp (n ρ hρ)
+    exact mem_natSet.mpr ⟨i+1, by rw [eval, eq]; rfl⟩
+  · rename_i i
+    intro ρ _; exact mem_natSet.mpr ⟨i,rfl⟩
+  · rename_i b s n
+    intro ρ hρ; exact nat_elim (b ρ hρ) (s ρ hρ) (n ρ hρ)
+  -- Paths retain membership at their left endpoint.
+  · rename_i a
+    exact fun ρ hρ => ⟨a ρ hρ, rfl⟩
+  · rename_i a e c
+    intro ρ hρ
+    obtain ⟨hb,eq⟩ := c ρ hρ
+    exact ⟨a ρ hρ, (e ρ hρ hb (a ρ hρ)).symm.trans eq⟩
+  · rename_i a e c
+    intro ρ hρ
+    obtain ⟨hb,eq⟩ := c ρ hρ
+    exact ⟨a ρ hρ, (e ρ hρ (a ρ hρ) hb).trans eq⟩
+  -- Edges use membership of both vertices for eta and irrelevance.
+  · rename_i step
+    exact fun ρ hρ _ _ => step ρ hρ
+  · rename_i c
+    exact fun ρ hρ _ _ => (c ρ hρ).2
+  · intro ρ _ a b; exact (mem_unitSet.mp a).trans (mem_unitSet.mp b).symm
+  · intro ρ _ a _; exact (mem_emptySet a).elim
+  · intro ρ _ a _; exact (mem_emptySet a).elim
+  · intro ρ _ a b
+    rw [eval] at a b
+    exact (mem_idSet.mp a).2.trans (mem_idSet.mp b).2.symm
+  · intro ρ _ a b
+    rw [eval] at a b
+    exact (mem_squashSet.mp a).2.trans (mem_squashSet.mp b).2.symm
+  · rename_i c
+    intro ρ hρ a b
+    rw [eval] at a b
+    apply piSet_eta a b
+    intro z hz
+    have eq := (c _ (extend hρ hz)).2
+    rw [fresh_eval, fresh_eval] at eq
+    exact eq
+  · rename_i p q
+    intro ρ hρ a b
+    rw [eval] at a b
+    obtain ⟨_,_,_,_,ea⟩ := mem_sigmaSet.mp a
+    obtain ⟨_,_,_,_,eb⟩ := mem_sigmaSet.mp b
+    have ep := (p ρ hρ).2
+    have eq := (q ρ hρ).2
+    simp only [eval, ea, eb, fstSet_pairSet, sndSet_pairSet] at ep eq
+    rw [ea, eb, ep, eq]
+  · intro ρ _ _ _; rfl
+  · intro ρ _ _ _; rfl
+  · rename_i a b
+    intro ρ hρ _ _
+    simp only [eval]
+    exact piSet_congr (a ρ hρ).2 fun z hz => (b _ (extend hρ hz)).2
+  · rename_i a b
+    intro ρ hρ _ _
+    simp only [eval]
+    exact sigmaSet_congr (a ρ hρ).2 fun z hz => (b _ (extend hρ hz)).2
+  · rename_i a b
+    intro ρ hρ _ _; simp only [eval, (a ρ hρ).2, (b ρ hρ).2]
+  · rename_i a b
+    intro ρ hρ _ _; simp only [eval, (a ρ hρ).2, (b ρ hρ).2]
+  · rename_i a
+    intro ρ hρ _ _; exact congrArg squashSet (a ρ hρ).2
+  · rename_i a
+    intro ρ hρ _ _; exact congrArg succSet (a ρ hρ).2
+  · rename_i a
+    intro ρ hρ _ _; exact congrArg fstSet (a ρ hρ).2
+  · rename_i a
+    intro ρ hρ _ _; exact congrArg sndSet (a ρ hρ).2
+  · rename_i a b
+    intro ρ hρ _ _; simp only [eval, (a ρ hρ).2, (b ρ hρ).2]
+  · intro ρ _ _ _; rfl
+  · intro ρ _ _ _; rfl
+  · intro ρ _ _ _; rfl
+  · rename_i b
+    intro ρ hρ _ _; exact (b ρ hρ).2
+  · rename_i b s n
+    intro ρ hρ _ _; simp only [eval, (b ρ hρ).2, (s ρ hρ).2, (n ρ hρ).2]
+  -- Head contractions and forcing frames.
+  · rename_i a
+    intro ρ hρ
+    simp only [eval, subst_eval]
+    exact appSet_lamSet (a ρ hρ)
+  · intro ρ _; exact fstSet_pairSet _ _
+  · intro ρ _; exact sndSet_pairSet _ _
+  · intro ρ _; rfl
+  · rename_i a b
+    intro ρ hρ
+    exact (mem_squashSet.mp (branch (b ρ hρ) (a ρ hρ))).2.symm
+  · rename_i a
+    intro ρ hρ; exact (mem_emptySet (a ρ hρ)).elim
+  · intro ρ _; simp only [eval, elimNatSet_zero]
+  · intro ρ _; simp only [eval, elimNatSet_zero]
+  · rename_i n
+    intro ρ hρ
+    obtain ⟨i,eq⟩ := mem_natSet.mp (n ρ hρ)
+    simp only [eval, eq, elimNatSet_succ]
+  · intro ρ _; simp only [eval, natOfNat, elimNatSet_succ]
+  · rename_i f
+    intro ρ hρ; simp only [eval, f ρ hρ]
+  · rename_i p
+    intro ρ hρ; exact congrArg fstSet (p ρ hρ)
+  · rename_i p
+    intro ρ hρ; exact congrArg sndSet (p ρ hρ)
+  · intro ρ _; rfl
+  · intro ρ _; rfl
+  · intro ρ _; rfl
+  · rename_i n
+    intro ρ hρ; simp only [eval, n ρ hρ]
+
+theorem Conv.sound (h : Conv ν D G A x y) (ρ : Env) (hρ : Sat ν G ρ) :
+    eval ν ρ x = eval ν ρ y := (fundamental h ρ hρ).2
+
+theorem HasType.sound (h : HasType ν D G x A) (ρ : Env) (hρ : Sat ν G ρ) :
+    eval ν ρ x ∈' eval ν ρ A := (fundamental (.nil h) ρ hρ).1
+
+theorem consistent (v : Nat → Nat) (d : Signature) (l : Level) (e : Expr) :
+    ¬ HasType v d [] e (.Empty l) := by
+  intro h
+  exact mem_emptySet (h.sound (fun _ => emptySet) (by rw [Sat]; trivial))
+
+end
+end K1.Model
