@@ -132,21 +132,18 @@ fn sink_first_test(b: Body) → Option<SinkTest> {
     }
 }
 
-// Whether one of `reads` is a flag of `first`'s instructions and the
-// leading leaves after them (`lead`), which those leaves alone do not
-// make: a constant the test itself loads is not one.
-fn sink_any_flag(reads: List<Nat>, all, lead: List<Instr>) → Bool {
-    match reads {
-        Nil => False,
-        Cons(x, rest) => (sink_flag_word(all, x, 5) && !sink_flag_word(lead, x, 5)) || sink_any_flag(rest, all, lead),
-    }
+// Both operands need constant writers for replay to fold the comparison.
+// At least one must depend on the preceding region. Otherwise the leading
+// leaves can decide the comparison without copying it into the arms.
+fn sink_flag_comparison(reads: List<Nat>, all, lead: List<Instr>) → Bool {
+    reads.all_bit(λ x => sink_flag_word(all, x, 5)) && !reads.all_bit(λ x => sink_flag_word(lead, x, 5))
 }
 
 // Whether `rest`'s first branch tests a comparison of a flag of `first`.
 fn sink_tests_flag(first, rest: Body) → Bool {
     match sink_first_test(rest) {
         None => False,
-        Some(t) => sink_any_flag(sink_compare_reads(t.lead, t.bit), sink_instrs(first) ++ t.lead, t.lead),
+        Some(t) => sink_flag_comparison(sink_compare_reads(t.lead, t.bit), sink_instrs(first) ++ t.lead, t.lead),
     }
 }
 

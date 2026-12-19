@@ -44,6 +44,12 @@ fn on_other() → Body { Seq(Leaf([Compute(Const(64, 8, 1)), Compute(Equal(64, 9
 
 theorem keeps_an_unrelated_test(): Seq(flag(), on_other()).sink_flags() = Seq(flag(), on_other()) { refl }
 
+// Comparing the result of a select with an input still needs the comparison
+// in both arms. Keep the select available to the branchless pass.
+fn compare_input() → Body { Seq(Leaf([Compute(Equal(64, 9, 6, 4))]), on_flag()) }
+
+theorem keeps_a_comparison_with_an_input(): Seq(flag(), compare_input()).sink_flags() = Seq(flag(), compare_input()) { refl }
+
 // A word one arm loads (a guarded read) is no flag: comparing it after the
 // branch is left there, where the branchless pass can make it a select.
 fn guarded_read() → Body { Branch(1, Leaf([Load(64, 6, 2)]), Leaf([Compute(Const(64, 6, 0))])) }
