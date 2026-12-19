@@ -692,6 +692,43 @@ fn nested_patterns_use_normalized_field_carrier() {
 }
 
 #[test]
+fn unresolved_field_rejects_constructor_names() {
+    for name in ["Zero", "Succ", "Off"] {
+        let src = format!("inductive Flag {{ Off, On }}
+            inductive Box(A: Sort) {{ Wrap(x: A) }}
+            axiom mystery(implicit A: Sort): Box(A);
+            fn bad -> Nat {{ match mystery() {{ Wrap({name}) => {name} }} }}");
+        assert_eq!(run(&src),
+                   Err("ambiguous constructor pattern: specify the field type or rename the binder"),
+                   "{name}");
+    }
+}
+
+#[test]
+fn unresolved_field_infers_binder_type() {
+    run("inductive Box(A: Sort) { Wrap(x: A) }
+         axiom mystery(implicit A: Sort): Box(A);
+         axiom other: Nat;
+         fn unwrap -> Nat { match mystery() { Wrap(x) => x } }
+         fn shadow -> Nat { match mystery() { Wrap(other) => other } }").unwrap();
+}
+
+#[test]
+fn boxed_nat_binds_unrelated_constructor() {
+    run("inductive Flag { Off, On }
+         inductive Box(A: Sort) { Wrap(x: A) }
+         fn unwrap(b: Box(Nat)) -> Nat { match b { Wrap(Off) => Off } }
+         theorem check: unwrap(Wrap(7)) == 7 = Refl();").unwrap();
+}
+
+#[test]
+fn boxed_nat_zero_requires_succ() {
+    assert_eq!(run("inductive Box(A: Sort) { Wrap(x: A) }
+         fn bad(b: Box(Nat)) -> Nat { match b { Wrap(Zero) => 0 } }"),
+               Err("missing arm"));
+}
+
+#[test]
 fn ih_names_always_bind() {
     run("inductive Flag { Off, On }
          fn f(n: Nat) -> Nat { match n { Zero => 1, Succ(_,Zero) => Zero } }
