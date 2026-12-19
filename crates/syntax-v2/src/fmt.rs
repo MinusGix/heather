@@ -2,7 +2,8 @@ use super::*;
 
 /// Print complete roots in source order, discarding trivia and failed declarations.
 pub fn format_ast(ast: &Ast<'_>) -> String {
-    let mut p = Printer { ast, out: String::new(), indent: 0 };
+    let defaults = ast.defaults.iter().copied().collect();
+    let mut p = Printer { ast, defaults, out: String::new(), indent: 0 };
     for &id in &ast.roots {
         p.decl(id);
         p.text("\n");
@@ -12,6 +13,7 @@ pub fn format_ast(ast: &Ast<'_>) -> String {
 
 struct Printer<'a> {
     ast: &'a Ast<'a>,
+    defaults: std::collections::HashMap<ExprId, ExprId>,
     out: String,
     indent: usize,
 }
@@ -62,6 +64,10 @@ impl Printer<'_> {
             self.name(n.kind.name);
             if params.get(i+1).is_none_or(|next| next.kind.ty != n.kind.ty) {
                 self.annotation(Some(n.kind.ty));
+                if let Some(&value) = self.defaults.get(&n.kind.ty) {
+                    self.text(" := ");
+                    self.expr(value);
+                }
                 if n.kind.braced { self.text("}"); }
             }
         }

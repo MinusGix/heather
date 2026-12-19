@@ -67,6 +67,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         while self.kind() != Eof && !(namespace && self.kind() == RBrace) {
             let start = self.pos;
             let a = &self.ast;
+            let defaults = a.defaults.len();
             let sizes = (a.decls.len(), a.exprs.len(), a.stmts.len(), a.patterns.len());
             match self.declaration(imports) {
                 Ok(id) => {
@@ -75,6 +76,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 }
                 Err(error) => {
                     self.ast.errors.push(error);
+                    self.ast.defaults.truncate(defaults);
                     self.ast.decls.truncate(sizes.0);
                     self.ast.exprs.truncate(sizes.1);
                     self.ast.stmts.truncate(sizes.2);
@@ -215,7 +217,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(items)
     }
 
-    fn param_list(&mut self, close: Kind, params: &mut Vec<Node<Param>>) -> Parsed<()> {
+    fn param_list(&mut self, close: Kind, header: bool, params: &mut Vec<Node<Param>>) -> Parsed<()> {
         while !self.eat(close) {
             let start = self.start();
             let braced = self.eat(LBrace);
@@ -229,6 +231,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             let first = binder(self)?;
             let mut rest = Vec::new();
             while self.eat(Comma) { rest.push(binder(self)?); }
+            let grouped = !rest.is_empty();
             let names = std::iter::once(first).chain(rest);
             if close == Pipe && self.kind() == Pipe && mode == Mode::Explicit {
                 for name in names { self.inferred_param(params, name); }
@@ -237,7 +240,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.need(Colon, "shared parameter type after `:`")?;
             let ty = self.type_expr()?;
             if self.kind() == Define {
-                return self.error("parameter without a default (defaults are unsupported)");
+                if !header || mode != Mode::Explicit || grouped {
+                    return self.error("default only on a single explicit declaration parameter");
+                }
+                self.bump();
+                let value = self.expr()?;
+                self.ast.defaults.push((ty, value));
             }
             if braced { self.need(RBrace, "}")?; }
             for name in names {
@@ -274,7 +282,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if self.eat(Gt) { break; }
             }
         }
-        if self.eat(LParen) { self.param_list(RParen, &mut params)?; }
+        if self.eat(LParen) { self.param_list(RParen, header, &mut params)?; }
         Ok(params)
     }
 
@@ -367,7 +375,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 }
             }
             Inductive => {
-                let sort = self.annotation()?;
+                let sort = self.field_sort()?;
                 self.need(LBrace, "{")?;
                 let mut ctors = Vec::new();
                 while !self.eat(RBrace) {
@@ -380,10 +388,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 }
                 Item::Inductive(header, sort, ctors)
             }
-            Struct => Item::Struct(header, self.annotation()?, self.fields(Colon)?),
-            Coinductive => Item::Coinductive(header, self.annotation()?, self.fields(Colon)?),
+            Struct => Item::Struct(header, self.field_sort()?, self.fields(Colon)?),
+            Coinductive => Item::Coinductive(header, self.field_sort()?, self.fields(Colon)?),
             _ => unreachable!(),
         })
+    }
+
+    // In a declaration sort, `T { x: ... }` introduces members.
+    fn field_sort(&mut self) -> Parsed<Option<ExprId>> {
+        if self.eat(Colon) { self.nested(|p| p.pratt(Context::Fields)).map(Some) }
+        else { Ok(None) }
     }
 
     fn separator(&mut self) {
@@ -431,6 +445,7 @@ enum Frame {
     Not(ExprId),
     Binder(u32, Vec<Node<Param>>, Option<ExprId>),
     Infix(ExprId, Binary, u8),
+    Operator(ExprId, ExprId, u8),
     Parens(u32, Vec<ExprId>),
     Call(ExprId, Vec<Node<Arg>>, Option<Name>),
     Angles(ExprId, Vec<Node<Arg>>, bool),
@@ -439,7 +454,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { Value, Type, Bound, Goal, Binding }
+enum Context { Value, Type, Fields, Bound, Goal, Binding }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Guard residual recursion through control forms, blocks and patterns.
@@ -464,7 +479,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn equality(&self, context: Context) -> bool {
         match context {
             Context::Value => return false,
-            Context::Type | Context::Bound => return true,
+            Context::Type | Context::Fields | Context::Bound => return true,
             _ => {}
         }
         let rest = &self.ast.tokens[self.pos.0 as usize + 1..];
@@ -514,7 +529,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let i = self.pos.0 as usize;
         let ts = &self.ast.tokens;
         if ts[i-1].span.end != ts[i].span.start { return false; }
-        let end = ts.len().min(i + 64);
+        let end = ts.len().min(i + 128);
         // Monotone token cursor: extend a known '>'-free window only by
         // its new suffix. No parse results or per-position tables.
         if i < self.no_gt_end && !ts[self.no_gt_end..end].iter().any(|t| t.kind == Gt) {
@@ -542,7 +557,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 RParen if parens > 0 => parens -= 1,
                 LBracket => brackets += 1,
                 RBracket if brackets > 0 => brackets -= 1,
-                Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Not | Squash => {}
+                Semi if brackets > 0 => {}
+                Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus |
+                Not | Squash | Assign | Eq => {}
                 _ => return false,
             }
         }
@@ -573,6 +590,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         }
     }
 
+    fn lambda_binders(&mut self, params: &mut Vec<Node<Param>>) -> Parsed<()> {
+        while matches!(self.kind(), LParen | Ident | Hole) {
+            if self.eat(LParen) {
+                if self.kind() == RParen { return self.error("lambda parameter"); }
+                self.param_list(RParen, false, params)?;
+            } else {
+                let name = self.symbol();
+                self.inferred_param(params, name);
+            }
+        }
+        Ok(())
+    }
+
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
         let mut angles = 0;
         let mut delimiters = 0usize;
@@ -594,8 +624,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let span = self.bump().span;
                     if self.binder_start(0) {
                         let mut params = Vec::new();
-                        self.param_list(RParen, &mut params)?;
-                        let pi = if self.eat(Turnstile) { None } else {
+                        self.param_list(RParen, false, &mut params)?;
+                        // Only a single group can introduce a Pi domain.
+                        let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
+                            self.lambda_binders(&mut params)?;
+                            self.need(Turnstile, "⊢ after proof binders")?;
+                            None
+                        } else {
                             self.need(Arrow, "-> after dependent binder")?;
                             Some(self.head(span, "Pi"))
                         };
@@ -618,19 +653,29 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     }
                     self.push(start, Expr::Sort(None))
                 }
+                // Only adjacent words start this form. Keep apply(x) and
+                // the bare name apply available as ordinary expressions.
+                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident
+                    && matches!(self.ast[TokId(self.pos.0+2)].kind, Scope | Semi)
+                    && self.keyword("apply") =>
+                {
+                    let at = self.start();
+                    let path = self.path()?;
+                    let f = self.push(at, Expr::Path(path));
+                    self.need(Semi, "; after apply target")?;
+                    let mut args = Vec::new();
+                    while self.keyword("give") {
+                        args.push(self.expr()?);
+                        self.need(Semi, "; after give argument")?;
+                    }
+                    args.push(self.type_expr()?);
+                    self.call(start, f, &args)
+                }
                 Ident if self.lambda_start() => {
                     self.bump();
                     let mut params = Vec::new();
-                    while self.kind() != FatArrow {
-                        if self.eat(LParen) {
-                            if self.kind() == RParen { return self.error("lambda parameter"); }
-                            self.param_list(RParen, &mut params)?;
-                        } else if matches!(self.kind(), Ident | Hole) {
-                            let name = self.symbol();
-                            self.inferred_param(&mut params, name);
-                        } else { return self.error("lambda parameter or =>"); }
-                    }
-                    self.bump();
+                    self.lambda_binders(&mut params)?;
+                    self.need(FatArrow, "=> after lambda parameters")?;
                     let body = self.type_expr()?;
                     self.push(start, Expr::Lambda(params, body))
                 }
@@ -652,6 +697,22 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             loop {
                 let start = self.ast[lhs].span.start;
                 match self.kind() {
+                    LBrace if context != Context::Fields
+                        && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Generic(..))
+                        && self.ast[TokId(self.pos.0+1)].kind == Ident
+                        && self.ast[TokId(self.pos.0+2)].kind == Colon =>
+                    {
+                        self.bump();
+                        let args = self.list(RBrace, |p| {
+                            let at = p.start();
+                            let name = Some(p.name()?);
+                            p.need(Colon, ": after field name")?;
+                            let value = p.type_expr()?;
+                            Ok(p.node(at, Arg { name, value }))
+                        })?;
+                        lhs = self.push(start, Expr::Call(lhs, args));
+                        continue;
+                    }
                     Scope | Lt if self.generic_start(lhs) => {
                         let scoped = self.eat(Scope);
                         self.bump();
@@ -692,12 +753,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let min = match stack.last() {
                     Some(Frame::Prefix(..)) => 8,
                     Some(Frame::Not(_)) => 5,
-                    Some(Frame::Infix(_, _, power)) => *power,
+                    Some(Frame::Infix(_, _, power) | Frame::Operator(_, _, power)) => *power,
                     _ => 0,
                 };
                 let k = match self.kind() {
                     Gt if angles > 0 || context == Context::Bound => Eof,
                     Assign if min > 5 => Assign,
+                    Assign if angles > 0 => Eq,
                     Assign if delimiters > 0 && context != Context::Value => Eq,
                     Assign if self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
@@ -707,6 +769,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Assign => { context = Context::Value; Assign }
                     k => k,
                 };
+                // Legacy ++ has (14,13) beside + (13,14) and * (15,16).
+                // Its left power admits it on the RHS of +, but not of *.
+                if let Some((name, right)) = match k {
+                    Concat if min <= 7 => Some(("Concat", 6)),
+                    Approx if min <= 5 => Some(("Same", 6)),
+                    _ => None,
+                } {
+                    let span = self.bump().span;
+                    stack.push(Frame::Operator(lhs, self.head(span, name), right));
+                    continue 'operand;
+                }
                 if let Some((op, left, right)) = infix(k) && left >= min {
                     self.bump();
                     stack.push(Frame::Infix(lhs, op, right));
@@ -721,6 +794,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
                     }
                     Some(Frame::Prefix(at, op)) => self.push(at, Expr::Unary(op, lhs)),
+                    Some(Frame::Operator(x, f, _)) => self.call(self.ast[x].span.start, f, &[x, lhs]),
                     Some(Frame::Infix(x, op, _)) =>
                         self.push(self.ast[x].span.start, Expr::Binary(op, x, lhs)),
                     Some(Frame::Sort(at)) => {
@@ -786,11 +860,26 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.need(Squash, "closing ∥")?;
                 return Ok(self.call(start, f, &[ty]));
             }
+            LAngle => {
+                let span = self.bump().span;
+                let f = self.head(span, "AnonCtor");
+                let args = self.list(RAngle, Self::expr)?;
+                return Ok(self.call(start, f, &args));
+            }
             LBracket => {
                 let open = self.bump().span;
-                let items = self.list(RBracket, Self::expr)?;
+                if self.eat(RBracket) { return Ok(self.head(self.node(start, ()).span, "Nil")); }
+                let first = self.expr()?;
+                if self.eat(Semi) {
+                    let len = self.expr()?;
+                    self.need(RBracket, "] after vector length")?;
+                    let f = self.head(open, "Vec");
+                    return Ok(self.call(start, f, &[first, len]));
+                }
+                let mut items = vec![first];
+                while self.eat(Comma) && self.kind() != RBracket { items.push(self.expr()?); }
+                self.need(RBracket, "]")?;
                 let close = self.ast[TokId(self.pos.0 - 1)].span;
-                if items.is_empty() { return Ok(self.head(self.node(start, ()).span, "Nil")); }
                 let mut tail = self.head(close, "Nil");
                 for (i, item) in items.into_iter().enumerate().rev() {
                     let span = if i == 0 { open } else { self.ast[item].span };
@@ -814,7 +903,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.bump();
                 if self.kind() == Pipe { return self.error("lambda parameter"); }
                 let mut params = Vec::new();
-                self.param_list(Pipe, &mut params)?;
+                self.param_list(Pipe, false, &mut params)?;
                 Expr::Lambda(params, self.type_expr()?)
             }
             If => {

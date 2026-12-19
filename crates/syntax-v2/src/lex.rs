@@ -11,7 +11,7 @@ pub enum Kind {
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Dot, Comma, Semi, Colon, Scope, Question, At, Pipe,
     Assign, Define, FatArrow, Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge,
-    Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash,
+    Concat, Approx, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash,
     Invalid, Eof,
 }
 
@@ -62,8 +62,28 @@ pub fn lex(source: &str) -> Vec<Token> {
                 word(&source[start as usize..offset(chars.as_str()) as usize])
             }
             '0'..='9' => {
-                chars = chars.as_str().trim_start_matches(|c: char| c.is_ascii_digit()).chars();
-                Nat
+                let radix = match (c, chars.as_str().as_bytes().first()) {
+                    ('0', Some(b'x' | b'X')) => 16,
+                    ('0', Some(b'b' | b'B')) => 2,
+                    ('0', Some(b'o' | b'O')) => 8,
+                    _ => 10,
+                };
+                if radix != 10 { chars.next(); }
+                // A separator needs a digit on both sides. Keep malformed
+                // prefixed literals together for declaration recovery.
+                let mut digit = radix == 10;
+                let mut valid = true;
+                while let Some(&b) = chars.as_str().as_bytes().first() {
+                    if b == b'_' {
+                        valid &= digit;
+                        digit = false;
+                    } else if b.is_ascii_digit() || (radix != 10 && b.is_ascii_alphabetic()) {
+                        valid &= (b as char).is_digit(radix);
+                        digit = true;
+                    } else { break; }
+                    chars.next();
+                }
+                if valid && digit { Nat } else { Invalid }
             }
             '"' => {
                 let mut escaped = false;
@@ -85,6 +105,8 @@ pub fn lex(source: &str) -> Vec<Token> {
             '>' if take(&mut chars, '=') => Ge,
             '|' if take(&mut chars, '|') => Or,
             '&' if take(&mut chars, '&') => And,
+            '+' if take(&mut chars, '+') => Concat,
+            '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
             '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
             '→' => Arrow, '↔' => Iff, '∨' => Or, '∧' => And,
             '≠' => Ne, '≤' => Le, '≥' => Ge,

@@ -28,8 +28,8 @@ assert_eq!(&src[ast[*ty].span], "T -> T");
 entry. Both allow a trailing comma. Names begin with a Unicode alphabetic
 character or underscore and continue with alphanumerics, underscores or
 apostrophes. A lone underscore is a hole. Keywords include the literal
-words below plus reserved `where`. `have`, `with` and `generalizing` are contextual. Numbers are unsigned decimal
-digits. Strings retain their quotes and escapes, with backslash quoting
+words below plus reserved `where`. `have`, `with` and `generalizing` are contextual. Numbers are unsigned decimal, hexadecimal (`0x`), binary (`0b`) or octal
+(`0o`), with optional underscores between digits. Strings retain their quotes and escapes, with backslash quoting
 the next character. Raw line breaks end a malformed string. Whitespace
 and `//` line comments separate tokens. Newlines otherwise have no role.
 
@@ -55,7 +55,10 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "Sort" ("(" expr ")")? | "(" list(expr) ")"
           | "|" (param ",")* (param | some(name)) "|" expr
           | "λ" (name | "_" | params)+ "=>" expr
-          | params ("->" | "→" | "⊢") expr
+          | params ("->" | "→") expr
+          | params (params | name | "_")* "⊢" expr
+          | "apply" path ";" ("give" expr ";")* expr
+          | "[" expr ";" expr "]" | "⟨" list(expr) "⟩"
           | "[" list(expr) "]" | "∥" expr "∥"
           | "if" expr capture? block "else" block
           | "match" expr ("generalizing" "(" some(name) ")")? (annotation | "as" expr)? "{" list(arm) "}"
@@ -79,7 +82,17 @@ A parenthesized prefix of names and commas with a colon in the first
 64 tokens inside the parentheses introduces binders. The parser lowers
 `(x, y: T) → U` to `Pi(|x, y: T| U)` and `(x: T) ⊢ e` to `|x: T| e`.
 Each omitted lambda type gets its own `_`. Declaration parameters still
-require types and cannot have defaults.
+require types. A single explicit header parameter can have a `:= expr`
+default. `Ast::defaults` pairs its type ID with the default value ID.
+The formatter preserves these values. Default insertion at call sites
+and interpretation of nondecimal literals are left to downstream tools.
+
+`apply f; give a; b` becomes `f(a, b)`. The target must be a path.
+A path or generic followed by `{ name: value, ... }` becomes a named
+call, except where a declaration expects its member list. The generated
+calls for `[T; n]`, `⟨a, b⟩`, `x ++ y` and `x ≈ y` use the heads
+`Vec`, `AnonCtor`, `Concat` and `Same` respectively. These names preserve
+the syntax for downstream resolution.
 
 `[a, b]` becomes `Cons(a, Cons(b, Nil))`, `[]` becomes `Nil`, and
 `∥A∥` becomes `Squash(A)`. Prefix `¬` includes comparisons in its
@@ -88,7 +101,8 @@ Generated names refer to the corresponding syntax by span. Their symbol
 text gives the canonical spelling used by the formatter.
 
 Expression precedence increases down the table. Binary operators associate
-left except for arrows. A lambda body consumes a full expression. Use
+left except for arrows and `++`. As in the legacy parser, `a + b ++ c + d`
+reads as `a + Concat(b, c + d)`. A lambda body consumes a full expression. Use
 `(x,)` for a singleton tuple and `(x)` for grouping.
 
 ```text
@@ -96,8 +110,8 @@ left except for arrows. A lambda body consumes a full expression. Use
 ↔
 || ∨
 && ∧
-== != ≠ < <= ≤ > >= ≥
-+ -
+== != ≠ < <= ≤ > >= ≥ ≈
++ - ++
 * / %
 - !                  prefix
 postfix              left to right on an atom
@@ -109,7 +123,7 @@ The formatter canonicalizes equality to `==`, bindings to `:=` and typed
 `have` to `let`. Named call arguments still take precedence inside calls.
 
 Option C recognizes an adjacent `<` after a path (including `@f`), universe application or
-projection. It scans up to 64 tokens including the opener for a matching
+projection. It scans up to 128 tokens including the opener for a matching
 `>`, balancing nested angles, parentheses and brackets. A following name,
 literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec` or `by` favors
 comparison. Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
