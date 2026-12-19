@@ -66,7 +66,6 @@ pub(super) struct Arena {
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
     stack: Vec<ExprId>,
-    fuel: usize,
     pub levels: super::levels::Levels,
     waiting: Vec<Equation>,
     watches: Vec<Watch>,
@@ -111,7 +110,6 @@ impl Arena {
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
         self.levels.reset();
-        self.fuel = 1_000_000;
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
@@ -123,6 +121,9 @@ impl Arena {
             "blocked conversion",
         )?;
         ensure(self.slots.len() == self.trail.len(), "unsolved implicit")
+    }
+    pub fn meta_type(&self, m: MetaId) -> ExprId {
+        self.slots[m.0 as usize].ty
     }
     pub fn get(&self, x: ExprId) -> Node {
         self.nodes[x.0 as usize]
@@ -139,8 +140,7 @@ impl Arena {
     }
     pub fn tick(&mut self, d: usize) -> Result<()> {
         ensure(d < 96, "depth")?;
-        self.fuel = self.fuel.checked_sub(1).ok_or("fuel")?;
-        Ok(())
+        self.levels.charge(1)
     }
     // Every slot is closed over its creation context, oldest argument first.
     pub fn fresh(
@@ -402,10 +402,12 @@ impl Arena {
         }
         let left = self.flex(a);
         let right = self.flex(b);
-        if left.is_some() && left == right && self.same(a, b)? {
-            return Ok(());
-        }
-        if (left.is_some() && self.assign(a, b)?) || (right.is_some() && self.assign(b, a)?) {
+        if left.is_some() && left == right {
+            // Different spines can coincide after the head ignores an argument.
+            if self.same(a, b)? {
+                return Ok(());
+            }
+        } else if (left.is_some() && self.assign(a, b)?) || (right.is_some() && self.assign(b, a)?) {
             return Ok(());
         }
         if left.or(right).is_some() {
@@ -515,6 +517,27 @@ mod tests {
         a.unify(lhs, rhs)?;
         assert_eq!(a.zonk(f)?, f);
         Ok(())
+    }
+
+    #[test]
+    fn same_head_distinct_spines_wake_on_assignment() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let sort = a.put(Sort(0))?;
+        let ty = a.put(Pi(sort, sort))?;
+        let f = a.fresh(&[], ty)?;
+        let x = a.put(Var(0))?;
+        let y = a.put(Var(1))?;
+        let fx = a.put(App(f, x))?;
+        let fy = a.put(App(f, y))?;
+        a.constrain(fx, fy)?;
+        assert_eq!(a.finish(), Err("blocked conversion"));
+        let identity = a.put(Lam(sort, x))?;
+        assert_eq!(a.unify(f, identity), Err("type mismatch"));
+        let nat = a.put(Nat)?;
+        let constant = a.put(Lam(sort, nat))?;
+        a.unify(f, constant)?;
+        a.finish()
     }
 
     #[test]
@@ -650,7 +673,7 @@ mod scaling {
             p = a.put(App(p, arg))?;
             inputs.push(if kind == 3 { a.put(App(m, p))? } else { p });
         }
-        let before = a.fuel;
+        let before = a.levels.fuel;
         let mut previous = None;
         for (i, &x) in inputs.iter().enumerate().rev() {
             let z = a.zonk(x)?;
@@ -666,7 +689,7 @@ mod scaling {
             }
             previous = Some(z);
         }
-        Ok((before - a.fuel, a.nodes.len() + a.normal.len()))
+        Ok((before - a.levels.fuel, a.nodes.len() + a.normal.len()))
     }
     #[test]
     fn descending_shared_spines_are_linear() -> Result<()> {
@@ -696,7 +719,7 @@ mod scaling {
         let v = a.put(Var(0))?;
         let lam = a.put(Lam(n, v))?;
         a.unify(chain[200], lam)?;
-        a.fuel = 1000;
+        a.levels.fuel = 1000;
         for i in [7, 8] {
             let arg = a.put(Lit(i))?;
             let app = a.put(App(chain[0], arg))?;
