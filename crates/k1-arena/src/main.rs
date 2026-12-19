@@ -137,9 +137,9 @@ fn main() {
         } else {
             chain(|| {
                 let mut db = Arena::new(mode == "intern");
-                let mut id = db.make(Tag::Zero, &[]);
+                let mut id = db.make(Tag::Zero, &[]).unwrap();
                 for _ in 1..count {
-                    id = db.make(Tag::Succ, &[id]);
+                    id = db.make(Tag::Succ, &[id]).unwrap();
                 }
                 (db, id)
             });

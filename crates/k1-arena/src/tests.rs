@@ -75,18 +75,18 @@ fn deep() {
     let mut db = Arena::default();
     let mut x = db.var(0).unwrap();
     for _ in 0..100_000 {
-        x = db.make(Tag::Succ, &[x]);
+        x = db.make(Tag::Succ, &[x]).unwrap();
     }
     let y = db.shift(x, 1, 0).unwrap();
     let z = db.subst(y, x).unwrap();
     assert!(db.equal(x, z));
-    let zero = db.make(Tag::Zero, &[]);
+    let zero = db.make(Tag::Zero, &[]).unwrap();
     let closed = db.subst(x, zero).unwrap();
     assert_eq!(db.view(closed).loose_bvars, 0);
     let copy = db.import(&db.export(closed)).unwrap();
     assert!(db.equal(copy, closed));
-    assert!(db.var(u32::MAX).is_none());
-    assert!(db.shift(x, u32::MAX, 0).is_none());
+    assert!(db.var(u32::MAX).is_err());
+    assert!(db.shift(x, u32::MAX, 0).is_err());
 }
 
 #[test]

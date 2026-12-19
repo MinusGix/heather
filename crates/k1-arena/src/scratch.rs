@@ -21,40 +21,70 @@ impl Arena {
     ) -> Result<T> {
         let base = self.prefix.len();
         let start = self.nodes.len();
-        let (levels, offsets, args) = (self.levels.len(), self.offsets.len(), self.args.len());
+        let levels = self.levels.len();
+        let offsets = self.offsets;
+        let args = self.args.len();
         self.undo = Some(Vec::new());
         let mut checker = self.checker(params, fuel);
         let result = run(&mut checker);
         let used_nat = checker.nat_types.is_some();
-        let undo = self.undo.take().unwrap();
-        if result.is_err() {
-            for i in base..self.prefix.len() {
-                self.kinds.remove(&word(i));
+        let mut fuel = checker.f;
+        let result = result.and_then(|value| {
+            for entry in &self.prefix[base..] {
+                if entry.ty.0 as usize >= self.nodes.len()
+                    || entry.body.is_some_and(|b| b.0 as usize >= start)
+                {
+                    return Err(Error::InvalidBlock);
+                }
             }
-            self.prefix.truncate(base);
-        }
-
-        if self.nodes.len() == start && self.levels.len() == levels {
+            Ok(value)
+        });
+        let scratch = self.nodes.len() != start || self.levels.len() != levels;
+        if !scratch && result.is_ok() {
+            self.undo = None;
             return result;
         }
-        self.finish(base, start, levels, offsets, args, undo);
-        // Keep the two shared closed types only after a successful declaration.
-        // Recreate them after rollback so the cache never holds scratch IDs.
-        if used_nat && self.nat_types.is_none() && self.prefix.len() > base {
-            self.nat_types = Some(self.make_nat_types());
+        let live = if result.is_ok() {
+            self.live(base, start, &mut fuel)
+        } else {
+            Ok(vec![])
+        };
+        let rollback = |db: &mut Self| {
+            let undo = db.undo.take().unwrap();
+            db.reset_scratch(start, levels, offsets, args, undo);
+        };
+        rollback(self);
+        let result = result.and_then(|value| {
+            let live = live?;
+            if !live.is_empty()
+                || (used_nat && self.nat_types.is_none() && self.prefix.len() > base)
+            {
+                // Promotion can fail too. Keep its probes separate from scratch.
+                self.undo = Some(vec![]);
+                let promoted = self.promote(base, start, live).and_then(|()| {
+                    if used_nat && self.nat_types.is_none() {
+                        self.nat_types = Some(self.make_nat_types()?);
+                    }
+                    Ok(())
+                });
+                if let Err(e) = promoted {
+                    rollback(self);
+                    return Err(e);
+                }
+                self.undo = None;
+            }
+            Ok(value)
+        });
+        if result.is_err() {
+            for i in base..self.prefix.len() {
+                self.kinds.remove(&(i as u32));
+            }
+            self.prefix.truncate(base);
         }
         result
     }
 
-    fn finish(
-        &mut self,
-        base: usize,
-        start: usize,
-        levels: usize,
-        offsets: usize,
-        args: usize,
-        undo: Vec<Probe>,
-    ) {
+    fn live(&self, base: usize, start: usize, fuel: &mut Fuel) -> Result<Vec<Live>> {
         // Save the live suffix in topological order. Ordinary declarations
         // already point into the permanent prefix and skip this pass.
         let mut live = Vec::new();
@@ -76,17 +106,31 @@ impl Arena {
                     }
                 }
                 let ls = match n.tag {
-                    Const => self
-                        .arguments(n)
-                        .iter()
-                        .map(|&l| self.export_level(l))
-                        .collect(),
-                    Sort | Unit | Empty | SEmpty | Triv => vec![self.export_level(n.operands[0])],
+                    Const => {
+                        fuel.charge(self.arguments(n).len())?;
+                        self.arguments(n)
+                            .iter()
+                            .map(|&l| self.export_level(l, fuel))
+                            .collect::<Result<_>>()?
+                    }
+                    Sort | Unit | Empty | SEmpty | Triv => {
+                        vec![self.export_level(n.operands[0], fuel)?]
+                    }
                     _ => vec![],
                 };
-                live.push((E(word(i)), n, ls));
+                live.push((E(word(i)?), n, ls));
             }
         }
+        Ok(live)
+    }
+    fn reset_scratch(
+        &mut self,
+        start: usize,
+        levels: usize,
+        offsets: u32,
+        args: usize,
+        undo: Vec<Probe>,
+    ) {
         for probe in undo {
             match probe {
                 Probe::Level(key) => {
@@ -100,7 +144,7 @@ impl Arena {
         reset(&mut self.nodes, start);
         reset(&mut self.hashes, start);
         reset(&mut self.levels, levels);
-        reset(&mut self.offsets, offsets);
+        self.offsets = offsets;
         reset(&mut self.args, args);
         if let Some(map) = &mut self.intern
             && map.capacity() > map.len().saturating_mul(4).max(4096)
@@ -110,7 +154,8 @@ impl Arena {
         if self.level_ids.capacity() > levels.saturating_mul(4).max(4096) {
             self.level_ids.shrink_to_fit();
         }
-
+    }
+    fn promote(&mut self, base: usize, start: usize, live: Vec<Live>) -> Result<()> {
         let mut moved = HashMap::<E, E>::new();
         for (old, mut n, ls) in live.into_iter().rev() {
             for x in &mut n.operands[..n.tag.arity()] {
@@ -118,16 +163,24 @@ impl Arena {
                     *x = moved[&E(*x)].0;
                 }
             }
-            let args: Vec<_> = ls.iter().map(|l| self.intern_level(l).0).collect();
+            let args: Vec<_> = ls
+                .iter()
+                .map(|l| Ok(self.intern_level(l)?.0))
+                .collect::<Result<_>>()?;
             if n.tag != Const && !args.is_empty() {
                 n.operands[0] = args[0];
             }
-            moved.insert(old, self.push(n.tag, n.operands, &args));
+            moved.insert(old, self.push(n.tag, n.operands, &args)?);
         }
         for entry in &mut self.prefix[base..] {
             if entry.ty.0 as usize >= start {
-                entry.ty = moved[&entry.ty];
+                entry.ty = *moved.get(&entry.ty).ok_or(Error::InvalidBlock)?;
+                if entry.ty.0 as usize >= self.nodes.len() {
+                    return Err(Error::InvalidBlock);
+                }
             }
         }
+        Ok(())
     }
 }
+type Live = (E, Node, Vec<L>);

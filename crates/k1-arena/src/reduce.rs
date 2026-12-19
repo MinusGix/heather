@@ -2,35 +2,36 @@
 use super::*;
 
 impl Arena {
-    pub(super) fn make_nat_types(&mut self) -> (E, E) {
-        let zero = self.intern_level(&L::zero());
-        (self.make(Nat, &[]), self.at_level(Sort, zero))
+    pub(super) fn make_nat_types(&mut self) -> Result<(E, E)> {
+        let zero = self.intern_level(&L::zero())?;
+        Ok((self.make(Nat, &[])?, self.at_level(Sort, zero)?))
     }
 }
 
 impl Checker<'_> {
     pub(super) fn lift(&mut self, x: E, n: u32) -> Result<E> {
-        self.db.shift(x, n, 0).ok_or(Error::Overflow)
+        self.db.shift_metered(x, n, 0, &mut self.f)
     }
     pub(super) fn sub(&mut self, x: E, y: E) -> Result<E> {
-        self.db.subst(x, y).ok_or(Error::Overflow)
+        self.db.subst_metered(x, y, &mut self.f)
     }
     // Reuse the two closed types across declarations even in flat mode.
-    pub(super) fn nat_types(&mut self) -> (E, E) {
+    pub(super) fn nat_types(&mut self) -> Result<(E, E)> {
         if let Some(ids) = self.nat_types {
-            return ids;
+            return Ok(ids);
         }
-        let ids = self.db.make_nat_types();
+        let ids = self.db.make_nat_types()?;
         self.nat_types = Some(ids);
-        ids
+        Ok(ids)
     }
-    pub(super) fn universe(&mut self, l: L) -> E {
-        let i = self.db.intern_level(&l);
+    pub(super) fn universe(&mut self, l: L) -> Result<E> {
+        let i = self.db.intern_level(&l)?;
         self.db.at_level(Sort, i)
     }
-    pub(super) fn level(&self, i: u32) -> Result<L> {
-        let l = self.db.export_level(i);
-        if l.offsets().iter().any(|&(p, _)| p >= self.params) {
+    pub(super) fn level(db: &Arena, params: u16, i: u32, fuel: &mut Fuel) -> Result<L> {
+        fuel.tick()?;
+        let l = db.export_level(i, fuel)?;
+        if l.offsets().iter().any(|&(p, _)| p >= params) {
             return Err(Error::Level);
         }
         Ok(l)
@@ -48,7 +49,7 @@ impl Checker<'_> {
         }
         let args = ls
             .iter()
-            .map(|&i| self.level(i))
+            .map(|&i| Self::level(self.db, self.params, i, &mut self.f))
             .collect::<Result<Vec<_>>>()?;
         root.map(|e| self.instantiate(e, &args, &mut HashMap::new()))
             .transpose()
@@ -62,7 +63,10 @@ impl Checker<'_> {
         let mut n = self.db.view(e);
         let mut ls = vec![];
         match n.tag {
-            Const => ls = self.db.arguments(n).to_vec(),
+            Const => {
+                self.f.charge(self.db.arguments(n).len())?;
+                ls = self.db.arguments(n).to_vec();
+            }
             Sort | Unit | Triv | Empty | SEmpty => ls.push(n.operands[0]),
             _ => {
                 for i in &mut n.operands[..n.tag.arity()] {
@@ -71,21 +75,31 @@ impl Checker<'_> {
             }
         }
         for i in &mut ls {
-            let l = self.db.export_level(*i).subst_metered(args, &mut self.f)?;
-            *i = self.db.intern_level(&l).0;
+            let l = self
+                .db
+                .export_level(*i, &mut self.f)?
+                .subst_metered(args, &mut self.f)?;
+            *i = self.db.intern_level(&l)?.0;
         }
         if n.tag != Const
             && let Some(&i) = ls.first()
         {
             n.operands[0] = i;
         }
-        let out = self.db.push(n.tag, n.operands, &ls);
+        let out = self.db.push(n.tag, n.operands, &ls)?;
         memo.insert(e, out);
         self.f.leave();
         Ok(out)
     }
     pub(super) fn whnf(&mut self, mut e: E) -> Result<E> {
         self.f.enter()?;
+        // Already-normal leaves need no application stack. Keep the same
+        // depth check and head step as the general reduction loop.
+        if self.db.view(e).tag.arity() == 0 && self.db.view(e).tag != Const {
+            self.f.tick()?;
+            self.f.leave();
+            return Ok(e);
+        }
         let mut stack = vec![];
         loop {
             self.f.tick()?;
@@ -131,7 +145,7 @@ impl Checker<'_> {
                         break;
                     };
                     if n.tag == ElimSquash {
-                        self.db.make(App, &[b, x])
+                        self.db.make(App, &[b, x])?
                     } else {
                         x
                     }
@@ -149,11 +163,11 @@ impl Checker<'_> {
                             e = b;
                             continue;
                         }
-                        NatLit => self.db.literal(wide(lo, hi) - 1),
+                        NatLit => self.db.literal(wide(lo, hi) - 1)?,
                         Succ => E(lo),
                         _ => break,
                     };
-                    let ih = self.db.make(ElimNat, &[a, b, c, pred]);
+                    let ih = self.db.make(ElimNat, &[a, b, c, pred])?;
                     stack.push(ih);
                     stack.push(pred);
                     c
@@ -162,9 +176,9 @@ impl Checker<'_> {
             }
         }
         self.f.leave();
-        Ok(stack
+        stack
             .into_iter()
             .rev()
-            .fold(e, |f, x| self.db.make(App, &[f, x])))
+            .try_fold(e, |f, x| self.db.make(App, &[f, x]))
     }
 }

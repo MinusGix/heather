@@ -1,3 +1,4 @@
+use k1::{Error, Fuel, Result};
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -84,14 +85,20 @@ pub struct Arena {
     // Exact probe keys inserted during a checker transaction.
     undo: Option<Vec<Probe>>,
     hashes: Vec<u64>,
-    levels: Vec<Row>,
-    offsets: Vec<Row>,
+    levels: Vec<k1::LevelExpr>,
+    // Aggregate offset count in the K1A1 wire format.
+    offsets: u32,
     args: Vec<u32>,
     level_ids: HashMap<u64, LevelId>,
     intern: Option<HashMap<u64, ExprId>>,
 }
-fn word(n: usize) -> u32 {
-    n.try_into().expect("arena exceeds u32 capacity")
+fn word(n: usize) -> Result<u32> {
+    n.try_into().map_err(|_| Error::Overflow)
+}
+fn growth(len: usize, extra: usize) -> Result<u32> {
+    let start = word(len)?;
+    start.checked_add(word(extra)?).ok_or(Error::Overflow)?;
+    Ok(start)
 }
 fn wide(lo: u32, hi: u32) -> u64 {
     lo as u64 | ((hi as u64) << 32)
@@ -107,31 +114,44 @@ impl Arena {
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
+    fn validate_ids(&self, ids: &[ExprId]) -> Result<()> {
+        if ids.iter().any(|id| id.0 as usize >= self.nodes.len()) {
+            return Err(Error::InvalidBlock);
+        }
+        Ok(())
+    }
     pub fn view(&self, id: ExprId) -> Node {
         self.nodes[id.0 as usize]
     }
     pub fn structural_hash(&self, id: ExprId) -> u64 {
         self.hashes[id.0 as usize]
     }
-    pub fn literal(&mut self, n: u64) -> ExprId {
+    pub fn literal(&mut self, n: u64) -> Result<ExprId> {
         self.push(NatLit, [n as u32, (n >> 32) as u32, 0, 0], &[])
     }
     /// Construct a universe-indexed leaf using an arena-local level.
-    pub fn at_level(&mut self, tag: Tag, l: LevelId) -> ExprId {
+    pub fn at_level(&mut self, tag: Tag, l: LevelId) -> Result<ExprId> {
         assert!(matches!(tag, Sort | Unit | Triv | Empty | SEmpty));
+        if l.0 as usize >= self.levels.len() {
+            return Err(Error::Level);
+        }
         self.push(tag, [l.0, 0, 0, 0], &[])
     }
-    pub fn constant(&mut self, id: u32, levels: &[LevelId]) -> ExprId {
+    pub fn constant(&mut self, id: u32, levels: &[LevelId]) -> Result<ExprId> {
+        word(levels.len())?;
+        if levels.iter().any(|l| l.0 as usize >= self.levels.len()) {
+            return Err(Error::Level);
+        }
         let args: Vec<_> = levels.iter().map(|l| l.0).collect();
         self.push(Const, [id, 0, 0, 0], &args)
     }
-    pub fn var(&mut self, i: u32) -> Option<ExprId> {
-        i.checked_add(1)?;
-        Some(self.push(Var, [i, 0, 0, 0], &[]))
+    pub fn var(&mut self, i: u32) -> Result<ExprId> {
+        i.checked_add(1).ok_or(Error::Overflow)?;
+        self.push(Var, [i, 0, 0, 0], &[])
     }
     /// Construct a former with only expression operands. Panics for
-    /// incorrect arity, payload tags or out-of-range IDs.
-    pub fn make(&mut self, tag: Tag, kids: &[ExprId]) -> ExprId {
+    /// incorrect arity or payload tags.
+    pub fn make(&mut self, tag: Tag, kids: &[ExprId]) -> Result<ExprId> {
         assert!(matches!(tag, Nat | Zero) || tag.arity() > 0);
         assert_eq!(tag.arity(), kids.len());
         let mut a = [0; 4];
@@ -144,7 +164,7 @@ impl Arena {
         let [_, start, len, _] = n.operands;
         &self.args[start as usize..][..len as usize]
     }
-    fn push(&mut self, tag: Tag, mut a: Row, args: &[u32]) -> ExprId {
+    fn push(&mut self, tag: Tag, mut a: Row, args: &[u32]) -> Result<ExprId> {
         let mut h = DefaultHasher::new();
         tag.hash(&mut h);
         let mut loose = 0;
@@ -158,9 +178,9 @@ impl Arena {
             }
         }
         for (i, &x) in a[..tag.arity()].iter().enumerate() {
-            let id = ExprId(x);
-            self.structural_hash(id).hash(&mut h);
-            loose = loose.max(self.view(id).loose_bvars.saturating_sub(tag.binds(i)));
+            let child = self.nodes.get(x as usize).ok_or(Error::InvalidBlock)?;
+            self.hashes[x as usize].hash(&mut h);
+            loose = loose.max(child.loose_bvars.saturating_sub(tag.binds(i)));
         }
         let hash = h.finish();
         let mut key = hash;
@@ -176,17 +196,17 @@ impl Arena {
                         n.operands == a
                     }
                 {
-                    return id;
+                    return Ok(id);
                 }
                 key = key.wrapping_add(1);
             }
         }
+        let id = ExprId(growth(self.nodes.len(), 1)?);
         if tag == Const {
-            a[1] = word(self.args.len());
-            a[2] = word(args.len());
+            a[1] = growth(self.args.len(), args.len())?;
+            a[2] = word(args.len())?;
             self.args.extend_from_slice(args);
         }
-        let id = ExprId(word(self.nodes.len()));
         self.nodes.push(Node {
             tag,
             loose_bvars: loose,
@@ -199,7 +219,7 @@ impl Arena {
                 log.push(Probe::Expr(key));
             }
         }
-        id
+        Ok(id)
     }
     pub fn equal(&self, a: ExprId, b: ExprId) -> bool {
         if a == b || self.intern.is_some() {
@@ -226,21 +246,36 @@ impl Arena {
         }
         true
     }
-    pub fn shift(&mut self, id: ExprId, by: u32, cut: u32) -> Option<ExprId> {
-        if by == 0 || self.view(id).loose_bvars <= cut {
-            return Some(id);
-        }
-        self.rewrite(id, cut, Some(by), &[])
+    pub fn shift(&mut self, id: ExprId, by: u32, cut: u32) -> Result<ExprId> {
+        self.shift_metered(id, by, cut, &mut Fuel::new(u64::MAX))
     }
-    pub fn subst(&mut self, id: ExprId, arg: ExprId) -> Option<ExprId> {
+    pub fn shift_metered(
+        &mut self,
+        id: ExprId,
+        by: u32,
+        cut: u32,
+        fuel: &mut Fuel,
+    ) -> Result<ExprId> {
+        self.validate_ids(&[id])?;
+        if by == 0 || self.view(id).loose_bvars <= cut {
+            return Ok(id);
+        }
+        self.rewrite(id, cut, Some(by), &[], fuel)
+    }
+    pub fn subst(&mut self, id: ExprId, arg: ExprId) -> Result<ExprId> {
+        self.subst_metered(id, arg, &mut Fuel::new(u64::MAX))
+    }
+    pub fn subst_metered(&mut self, id: ExprId, arg: ExprId, fuel: &mut Fuel) -> Result<ExprId> {
+        self.validate_ids(&[id, arg])?;
         let n = self.view(id);
         if n.loose_bvars == 0 {
-            return Some(id);
+            return Ok(id);
         }
         if n.tag == Var && n.operands[0] == 0 {
-            return Some(arg);
+            fuel.tick()?;
+            return Ok(arg);
         }
-        self.rewrite(id, 0, None, &[arg])
+        self.rewrite(id, 0, None, &[arg], fuel)
     }
     // None substitutes at cut. Lifting an open argument schedules a
     // shift on the same worklist, sharing results at equal depths.
@@ -250,27 +285,33 @@ impl Arena {
         cut: u32,
         shift: Option<u32>,
         args: &[ExprId],
-    ) -> Option<ExprId> {
+        fuel: &mut Fuel,
+    ) -> Result<ExprId> {
         let root = (id, cut, shift);
         let mut done = HashMap::new();
-        let mut todo = vec![root];
-        while let Some(&key @ (x, d, op)) = todo.last() {
+        let count = word(args.len())?;
+        let mut todo = vec![(root, false)];
+        while let Some(&(key @ (x, d, op), visited)) = todo.last() {
             if done.contains_key(&key) {
                 todo.pop();
                 continue;
             }
             let mut n = self.view(x);
+            if !visited && n.loose_bvars > d && op != Some(0) {
+                fuel.tick()?;
+                todo.last_mut().unwrap().1 = true;
+            }
             let out = if n.loose_bvars <= d || op == Some(0) {
                 x
             } else if n.tag == Var {
                 let i = n.operands[0];
                 match op {
-                    Some(k) => self.var(i.checked_add(k)?)?,
-                    None if i - d >= word(args.len()) => self.var(i - word(args.len()))?,
+                    Some(k) => self.var(i.checked_add(k).ok_or(Error::Overflow)?)?,
+                    None if i - d >= count => self.var(i - count)?,
                     None => {
                         let lift = (args[args.len() - 1 - (i - d) as usize], 0, Some(d));
                         let Some(&v) = done.get(&lift) else {
-                            todo.push(lift);
+                            todo.push((lift, false));
                             continue;
                         };
                         v
@@ -284,18 +325,18 @@ impl Arena {
                         *v = y;
                     } else {
                         ready = false;
-                        todo.push(child);
+                        todo.push((child, false));
                     }
                 }
                 if !ready {
                     continue;
                 }
-                self.push(n.tag, n.operands, &[])
+                self.push(n.tag, n.operands, &[])?
             };
             done.insert(key, out);
             todo.pop();
         }
-        Some(done[&root])
+        Ok(done[&root])
     }
 }
 
@@ -309,8 +350,67 @@ fn hash_collisions() {
     db.intern.as_mut().unwrap().insert(hash, x);
     let y = db.var(1).unwrap();
     assert_ne!(x, y);
-    assert_eq!(db.var(1), Some(y));
+    assert_eq!(db.var(1), Ok(y));
     db.intern = None;
     db.hashes.fill(0);
     assert!(!db.equal(x, y));
+}
+
+#[test]
+fn checked_growth_rejects_unrepresentable_counts() {
+    let max = u32::MAX as usize;
+    assert_eq!(growth(max - 1, 1), Ok(u32::MAX - 1));
+    assert_eq!(growth(max, 1), Err(Error::Overflow));
+    assert_eq!(growth(max - 1, 2), Err(Error::Overflow));
+    let mut db = Arena {
+        offsets: u32::MAX,
+        ..Arena::default()
+    };
+    assert_eq!(
+        db.intern_level(&k1::LevelExpr::param(0)),
+        Err(Error::Overflow)
+    );
+    assert!(db.levels.is_empty() && db.level_ids.is_empty());
+}
+
+#[test]
+fn metered_open_rewrites() {
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let v = db.var(0).unwrap();
+        let mut dag = v;
+        for _ in 0..10_000 {
+            dag = db.make(App, &[dag, dag]).unwrap();
+        }
+        let outer = db.var(1).unwrap();
+        let body = db.make(Lam, &[v, outer]).unwrap();
+        for result in [
+            db.shift_metered(dag, 1, 0, &mut Fuel::new(100)),
+            db.subst_metered(dag, v, &mut Fuel::new(100)),
+            db.subst_metered(body, dag, &mut Fuel::new(100)),
+        ] {
+            assert_eq!(result, Err(Error::Fuel));
+        }
+
+        // On an unshared spine the reference and arena budgets agree exactly.
+        let mut e = k1::Node::Var(0).expr();
+        for _ in 0..64 {
+            e = k1::Node::Succ(e).expr();
+        }
+        let x = db.import(&e).unwrap();
+        for gas in [64, 65] {
+            let expected = Fuel::new(gas).shift(&e, 1, 0);
+            assert_eq!(
+                db.shift_metered(x, 1, 0, &mut Fuel::new(gas))
+                    .map(|id| db.export(id)),
+                expected
+            );
+            let expected = Fuel::new(gas).sub(&e, &db.export(v));
+            assert_eq!(
+                db.subst_metered(x, v, &mut Fuel::new(gas))
+                    .map(|id| db.export(id)),
+                expected
+            );
+        }
+    }
 }

@@ -2,50 +2,33 @@ use super::*;
 use k1::{Expr, LevelExpr, Node as K};
 
 impl Arena {
-    fn offsets_of(&self, id: LevelId) -> &[Row] {
-        let [_, _, start, len] = self.levels[id.0 as usize];
-        &self.offsets[start as usize..][..len as usize]
-    }
-    pub(super) fn level(&mut self, floor: u64, rows: &[Row]) -> LevelId {
+    pub fn intern_level(&mut self, l: &LevelExpr) -> Result<LevelId> {
         let mut h = DefaultHasher::new();
-        (floor, rows).hash(&mut h);
+        l.hash(&mut h);
         let mut key = h.finish();
         while let Some(&id) = self.level_ids.get(&key) {
-            let [a, b, ..] = self.levels[id.0 as usize];
-            if wide(a, b) == floor && self.offsets_of(id) == rows {
-                return id;
+            if &self.levels[id.0 as usize] == l {
+                return Ok(id);
             }
             key = key.wrapping_add(1);
         }
-        let id = LevelId(word(self.levels.len()));
-        self.levels.push([
-            floor as u32,
-            (floor >> 32) as u32,
-            word(self.offsets.len()),
-            word(rows.len()),
-        ]);
-        self.offsets.extend_from_slice(rows);
+        let id = LevelId(growth(self.levels.len(), 1)?);
+        self.offsets = self
+            .offsets
+            .checked_add(word(l.offsets().len())?)
+            .ok_or(Error::Overflow)?;
+        self.levels.push(l.clone());
         self.level_ids.insert(key, id);
         if let Some(log) = &mut self.undo {
             log.push(Probe::Level(key));
         }
-        id
+        Ok(id)
     }
-    pub fn intern_level(&mut self, l: &LevelExpr) -> LevelId {
-        let rows: Vec<_> = l
-            .offsets()
-            .iter()
-            .map(|&(p, k)| [p.into(), 0, k as u32, (k >> 32) as u32])
-            .collect();
-        self.level(l.floor(), &rows)
-    }
-    pub(super) fn export_level(&self, id: u32) -> LevelExpr {
-        let [a, b, ..] = self.levels[id as usize];
-        let mut l = LevelExpr::constant(wide(a, b));
-        for &[p, _, lo, hi] in self.offsets_of(LevelId(id)) {
-            l = l.max(&LevelExpr::param(p as u16).add(wide(lo, hi)).unwrap());
-        }
-        l
+    // Retain canonical K1 levels so reconstruction takes one linear copy.
+    pub(super) fn export_level(&self, id: u32, fuel: &mut Fuel) -> Result<LevelExpr> {
+        let l = &self.levels[id as usize];
+        fuel.charge(l.offsets().len())?;
+        Ok(l.clone())
     }
 }
 
@@ -54,23 +37,24 @@ macro_rules! conversions {
     ($($simple:ident),* ; $($tag:ident($($v:ident),+)),*) => {
         impl Arena {
             /// Preserve Arc sharing even with interning disabled.
-            pub fn import(&mut self, root: &Expr) -> Option<ExprId> {
+            pub fn import(&mut self, root: &Expr) -> Result<ExprId> {
                 let mut ids = HashMap::<*const K, ExprId>::new();
                 let mut stack = vec![root];
                 while let Some(&e) = stack.last() {
                     let ptr = std::ptr::from_ref(&**e);
                     if ids.contains_key(&ptr) { stack.pop(); continue; }
                     let id = match &**e {
-                        K::Var(i) => self.var(*i)?,
+                        K::Var(i) => self.var(*i),
                         K::Const(i, ls) => {
-                            let args: Vec<_> = ls.iter().map(|l| self.intern_level(l).0).collect();
+                            word(ls.len())?;
+                            let args = ls.iter().map(|l| Ok(self.intern_level(l)?.0)).collect::<Result<Vec<_>>>()?;
                             self.push(Const, [*i, 0, 0, 0], &args)
                         }
                         K::NatLit(n) => self.literal(*n),
                         K::Zero => self.make(Zero, &[]),
                         K::Nat => self.make(Nat, &[]),
                         $(K::$simple(l) => {
-                            let id = self.intern_level(l);
+                            let id = self.intern_level(l)?;
                             self.at_level($simple, id)
                         },)*
                         $(K::$tag($($v),+) => {
@@ -79,11 +63,11 @@ macro_rules! conversions {
                             };)+
                             self.make($tag, &[$($v),+])
                         },)*
-                    };
+                    }?;
                     ids.insert(ptr, id);
                     stack.pop();
                 }
-                ids.get(&std::ptr::from_ref(&**root)).copied()
+                Ok(ids[&std::ptr::from_ref(&**root)])
             }
             pub fn export(&self, root: ExprId) -> Expr {
                 let mut built = HashMap::<ExprId, Expr>::new();
@@ -97,11 +81,11 @@ macro_rules! conversions {
                     let mut kids = n.children().map(|id| built[&id].clone());
                     let k = match n.tag {
                         Var => K::Var(a),
-                        Const => K::Const(a, self.arguments(n).iter().map(|&id| self.export_level(id)).collect()),
+                        Const => K::Const(a, self.arguments(n).iter().map(|&id| self.levels[id as usize].clone()).collect()),
                         NatLit => K::NatLit(wide(a, b)),
                         Zero => K::Zero,
                         Nat => K::Nat,
-                        $($simple => K::$simple(self.export_level(a)),)*
+                        $($simple => K::$simple(self.levels[a as usize].clone()),)*
                         $($tag => { $(let $v = kids.next().unwrap();)+ K::$tag($($v),+) },)*
                     };
                     built.insert(x, k.expr());
