@@ -85,7 +85,7 @@ fn constant(e: &E) -> Option<u32> {
 }
 
 #[derive(Clone, Debug)]
-struct Parameter { name: String, mode: Mode }
+struct Parameter { name: Arc<str>, mode: Mode }
 #[derive(Debug)]
 struct Global { id: u32, params: Arc<[Parameter]> }
 
@@ -106,17 +106,23 @@ impl Module {
     pub fn env(&self) -> &k::Env { &self.env }
     pub fn lookup(&self, name: &str) -> Option<u32> { Some(self.names.get(name)?.id) }
     pub fn extend(&mut self, ast: &s::Ast<'_>) -> Result<()> {
+        self.extend_with(ast, drop)
+    }
+    /// Like `extend`, yielding each accepted root in order, including opaque
+    /// proof bodies and whole mutual blocks. On error the accepted prefix
+    /// remains committed and has already been passed to `accept`.
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Decl)) -> Result<()> {
         if let Some(e) = ast.errors.first() {
             return Err(err(format!("expected {}, found {:?}", e.expected, e.found)).at(e.span))
         }
         for &root in &ast.roots {
-            self.commit(ast, root).map_err(|e| e.at(ast[root].span))?;
+            accept(self.commit(ast, root).map_err(|e| e.at(ast[root].span))?);
         }
         Ok(())
     }
-    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
+    fn commit(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<Decl> {
         let mut el = Elab::new(self, ast);
-        let decl = el.declaration(root)?;
+        let decl = el.declaration(root).map_err(|e| el.metas.diagnostic(e, self, el.work.get_mut()))?;
         let Pending { names, families, .. } = el.pending;
         let instance = if ast[root].kind.instance {
             let name = match &ast[root].kind.item {
@@ -138,7 +144,7 @@ impl Module {
         if let Some((head, name, key)) = instance {
             self.instances.entry(head).or_default().insert(name,key);
         }
-        Ok(())
+        Ok(decl)
     }
 }
 
@@ -148,7 +154,7 @@ struct Pending {
     signatures: Vec<E>,
     families: Vec<(u32, nominal::Family)>,
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Context {
     types: Vec<E>,
     names: Vec<Option<SymId>>,
@@ -232,7 +238,7 @@ impl<'a> Elab<'a> {
     }
     fn parameters(&self, params: &[Node<Param>]) -> Vec<Parameter> {
         params.iter().map(|p| Parameter {
-            name: self.ast[p.kind.name.kind].to_owned(), mode: p.kind.mode
+            name: self.ast[p.kind.name.kind].into(), mode: p.kind.mode
         }).collect()
     }
     fn publish(&mut self, name: s::Name, id: u32, params: Vec<Parameter>) -> Result<()> {

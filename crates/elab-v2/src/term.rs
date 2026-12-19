@@ -2,11 +2,14 @@ use super::*;
 use s::{Binary, Arg};
 
 impl<'a> Elab<'a> {
+    fn hole_name(&self, name: Option<s::Name>) -> Option<Arc<str>> {
+        name.map(|n| format!("?{}",self.ast[n.kind]).into())
+    }
     pub(super) fn level(&mut self, i: Idx) -> Result<L> {
         let n = &self.ast[i];
         match &n.kind {
             X::Group(x) => self.level(*x),
-            X::Hole(_) => self.fresh_level(n.span),
+            X::Hole(name) => self.named_level(n.span,self.hole_name(*name)),
             X::Nat(x) => Ok(L::constant(self.ast[*x].parse().map_err(|_|err("bad level"))?)),
             X::Path(p) if p.len()==1 => self.univs.get(&p[0].kind).copied()
                 .map(L::param).ok_or_else(||err("unknown level").at(n.span)),
@@ -25,10 +28,10 @@ impl<'a> Elab<'a> {
         else { None }
     }
     pub(super) fn ty(&mut self, i: Idx) -> Result<(E,L)> {
-        if let X::Hole(_) = self.ast[i].kind {
+        if let X::Hole(name) = self.ast[i].kind {
             let span = self.ast[i].span;
             let l = self.fresh_level(span)?;
-            return Ok((self.fresh(span,Sort(l.clone()).expr())?,l))
+            return Ok((self.named_term(span,Sort(l.clone()).expr(),self.hole_name(name))?,l))
         }
         let (t,u) = self.infer(i)?;
         Ok((t,self.as_sort(&u).map_err(|e|e.at(self.ast[i].span))?))
@@ -49,9 +52,9 @@ impl<'a> Elab<'a> {
         let pair = match &self.ast[i].kind {
             X::Group(t) => return self.elaborate(*t,expected),
             X::Block(stmts,body) => return self.block(stmts,*body,expected),
-            X::Hole(_) => {
+            X::Hole(name) => {
                 let Some(t) = expected else { return Err(err("hole needs an expected type")) };
-                return checked(self.fresh(span,t.clone())?)
+                return checked(self.named_term(span,t.clone(),self.hole_name(*name))?)
             }
             X::Match(x,motive,arms) => {
                 let t = expected.ok_or_else(||err("match needs an expected type"))?;
@@ -196,14 +199,14 @@ impl<'a> Elab<'a> {
         let mut pos = positional.into_iter();
         let mut obligations = vec![];
         for p in params.iter() {
-            let input = named.remove(p.name.as_str()).or_else(|| {
+            let input = named.remove(p.name.as_ref()).or_else(|| {
                 if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
             });
             if input.is_none() && (explicit || p.mode==Mode::Explicit) { break }
             let (a,b) = self.pi(&ty)?;
             let x = if let Some(i) = input { self.check(i,&a)? }
             else {
-                let m = self.fresh(self.ast[h].span,a.clone())?;
+                let m = self.named_term(self.ast[h].span,a.clone(),Some(p.name.clone()))?;
                 if p.mode==Mode::Inst { obligations.push((m.clone(),a)); }
                 m
             };

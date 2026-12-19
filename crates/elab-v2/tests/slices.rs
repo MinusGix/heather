@@ -218,7 +218,7 @@ fn diagnostics_and_opacity() {
         ("fn α -> Nat { Succ() }","Succ","wrong number of arguments for `Succ`"),
         ("fn α -> Nat { Succ(()) }","()","type mismatch: expected Nat, found Unit"),
         ("inductive B { C } fn α -> B { 0 }","0","type mismatch: expected B, found Nat"),
-        ("axiom f(implicit A: Sort, n: Nat): Nat; fn α -> Nat { f(1) }","f","unsolved hole, expected Sort"),
+        ("axiom f(implicit A: Sort, n: Nat): Nat; fn α -> Nat { f(1) }","f","unsolved hole for `A`, expected Sort"),
     ] {
         let e = elaborate(src).unwrap_err();
         assert_eq!(&src[e.span],token);
@@ -358,4 +358,52 @@ fn delayed_squash_witness() {
         fn test() -> Nat { consume(p(), Refl()) }
     "#);
     bad("theorem missing: MkSquash(Nat, _) == MkSquash(0) = Refl();","unsolved hole");
+}
+
+#[test]
+fn exports_only_committed_roots() {
+    let mut m = Module::default();
+    let ast = heather_syntax_v2::parse_file(
+        "theorem hidden: Nat = 0; theorem leak: hidden == 0 = Refl();");
+    let mut decls = vec![];
+    assert!(m.extend_with(&ast, |d| decls.push(d)).is_err());
+    assert!(matches!(&decls[..], [heather_k1::Decl::Def { reducible: false, .. }]));
+    assert!(matches!(m.env().decl(0).unwrap().kind, Kind::Opaque));
+    assert_eq!(m.lookup("leak"), None);
+}
+
+#[test]
+fn unresolved_slots_report_their_origin() {
+    for (src, token, name) in [
+        ("axiom f(implicit A: Sort): A; fn bad -> Nat { match f() { Zero => 0, Succ(n) => n } }",
+            "f", "unsolved hole for `A`, expected Sort"),
+        ("fn bad -> Nat { ?value }", "?value", "unsolved hole for `?value`, expected Nat"),
+        ("axiom bad: Sort(?u);", "?u", "unsolved universe hole `?u`, expected level"),
+    ] {
+        let e = elaborate(src).unwrap_err();
+        assert_eq!(&src[e.span], token);
+        assert_eq!(e.message, name);
+    }
+}
+
+#[test]
+fn instance_waits_for_later_argument() {
+    let prefix = r#"
+        inductive D(A: Sort) { Mk(x: A) }
+        inst fn nat -> D(Nat) { Mk(0) }
+        inst fn unit -> D(Unit) { Mk(()) }
+        fn zero(implicit A: Sort, inst d: D(A)) -> A { match d { Mk(x) => x } }
+        fn plus(implicit A: Sort, x: A, y: A) -> A { x }
+    "#;
+    good(&format!("{prefix}
+        theorem later(n: Nat): plus(zero(), n) == 0 = Refl();
+        theorem local(inst d: D(Nat), n: Nat): plus(zero(), n) == @zero(Nat, d) = Refl();"));
+    let missing = format!("{prefix} inductive Flag {{ On }} fn missing -> Flag {{ plus(zero(), On) }}");
+    let e = elaborate(&missing).unwrap_err();
+    assert_eq!(&missing.as_str()[e.span], "zero()");
+    assert!(e.message.contains("no instance"), "{e:?}");
+    let src = format!("{prefix} theorem stuck: zero() == zero() = Refl();");
+    let e = elaborate(&src).unwrap_err();
+    assert_eq!(&src.as_str()[e.span], "zero");
+    assert!(e.message.contains("unsolved hole for `A`"), "{e:?}");
 }

@@ -2,11 +2,6 @@ use heather_k1::{Env, Error, Kind, wire};
 use heather_syntax_v2::{self as syntax, Ast, Item, Span};
 use std::{env, fs, process::ExitCode, time::Instant};
 
-#[allow(dead_code)]
-mod capture {
-    include!(concat!(env!("OUT_DIR"), "/capture.rs"));
-}
-
 const HELP: &str = "Usage:
   heather-k1 check <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
@@ -163,11 +158,11 @@ fn check(
         {
             return Err(format!("{out}: wire output would overwrite the source"));
         }
-        let mut module = capture::Module::default();
-        module
-            .extend(ast)
+        let mut decls = Vec::new();
+        heather_elab_v2::Module::default()
+            .extend_with(ast, |decl| decls.push(decl))
             .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
-        let bytes = wire::encode(&module.decls)
+        let bytes = wire::encode(&decls)
             .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
         write(out, &bytes)?;
         println!("wrote {out} ({} bytes)", bytes.len());

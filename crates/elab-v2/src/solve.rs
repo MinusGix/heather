@@ -7,12 +7,15 @@ use std::cell::RefCell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Key { Term(usize), Level(usize) }
 struct Slot<T> {
+    name: Option<Arc<str>>,
     span: Span,
     solution: Option<T>,
     watchers: Vec<usize>,
 }
 impl<T> Slot<T> {
-    fn new(span: Span) -> Self { Self { span, solution: None, watchers: vec![] } }
+    fn new(span: Span, name: Option<Arc<str>>) -> Self {
+        Self { name, span, solution: None, watchers: vec![] }
+    }
 }
 struct Meta {
     slot: Slot<E>,
@@ -21,13 +24,17 @@ struct Meta {
     // the closed signature only when synthesis requests the bare head.
     domains: Vec<E>,
 }
-struct Equation { keys: Vec<Key>, left: E, right: E, span: Span }
+enum Goal {
+    Equal(E, E),
+    Instance { hole: E, ty: E, context: Box<Context> },
+}
+struct Constraint { keys: Vec<Key>, goal: Goal, span: Span }
 #[derive(Default)]
 pub(super) struct MetaStore {
     terms: Vec<Meta>,
     levels: Vec<Slot<L>>,
     trail: Vec<Key>,
-    queue: Vec<Option<Equation>>,
+    queue: Vec<Option<Constraint>>,
     cursor: usize,
     // Values are valid only for the current assignment generation.
     cache: RefCell<HashMap<E,E>>,
@@ -90,8 +97,8 @@ impl MetaStore {
         // Undo registrations while speculative slots are still addressable.
         // Draining is only allowed outside speculative scopes.
         while self.queue.len() > m.queue {
-            let eq = self.queue.pop().unwrap().unwrap();
-            for key in eq.keys { self.watchers(key).pop(); }
+            let constraint = self.queue.pop().unwrap().unwrap();
+            for key in constraint.keys { self.watchers(key).pop(); }
         }
         self.terms.truncate(m.terms);
         self.levels.truncate(m.levels);
@@ -113,15 +120,41 @@ impl MetaStore {
             Key::Level(i) => &mut self.levels[i].watchers,
         }
     }
+    // A kernel reduction or a nominal lookup may encounter a placeholder
+    // before finish. Report its creation site, preserving unrelated errors.
+    pub(super) fn diagnostic(&self, e: Error, module: &Module, work: &mut Fuel) -> Error {
+        match e.kernel {
+            Some(k::Error::Unknown(id)) => if let Some(i) = self.meta(id) {
+                return self.term_error(i, module, work)
+            },
+            Some(k::Error::Level) => if let Some(l) = self.levels.iter().find(|l| l.solution.is_none()) {
+                return Self::level_error(l)
+            },
+            _ => {}
+        }
+        e
+    }
+    fn term_error(&self, i: usize, module: &Module, work: &mut Fuel) -> Error {
+        let t = &self.terms[i];
+        let expected = match self.walk(&t.ty, work) {
+            Ok(ty) => ty,
+            Err(e) => return e.into(),
+        };
+        let name = t.slot.name.as_ref().map_or(String::new(), |n| format!(" for `{n}`"));
+        err(format!("unsolved hole{name}, expected {}", brief(module,&expected))).at(t.slot.span)
+    }
+    fn level_error(l: &Slot<L>) -> Error {
+        let name = l.name.as_ref().map_or(String::new(), |n| format!(" `{n}`"));
+        err(format!("unsolved universe hole{name}, expected level")).at(l.span)
+    }
     pub(super) fn finish(&self, module: &Module, work: &mut Fuel) -> Result<()> {
-        for t in &self.terms {
+        for (i,t) in self.terms.iter().enumerate() {
             if t.slot.solution.is_none() {
-                let expected = self.walk(&t.ty, work)?;
-                return Err(err(format!("unsolved hole, expected {}",brief(module,&expected))).at(t.slot.span))
+                return Err(self.term_error(i,module,work))
             }
         }
         for l in &self.levels {
-            if l.solution.is_none() { return Err(err("unsolved universe, expected level").at(l.span)) }
+            if l.solution.is_none() { return Err(Self::level_error(l)) }
         }
         if let Some(eq) = self.queue.iter().flatten().next() {
             return Err(err("blocked conversion").at(eq.span))
@@ -201,19 +234,25 @@ impl MetaStore {
 }
 impl Elab<'_> {
     pub(super) fn fresh_level(&mut self, span: Span) -> Result<L> {
+        self.named_level(span,None)
+    }
+    pub(super) fn named_level(&mut self, span: Span, name: Option<Arc<str>>) -> Result<L> {
         let i = self.metas.levels.len();
         if i + self.univs.len() >= u16::MAX as usize { return Err(err("too many levels")) }
         self.metas.rigid = self.univs.len();
-        self.metas.levels.push(Slot::new(span));
+        self.metas.levels.push(Slot::new(span,name));
         Ok(L::param((self.univs.len()+i) as u16))
     }
     pub(super) fn fresh(&mut self, span: Span, ty: E) -> Result<E> {
+        self.named_term(span,ty,None)
+    }
+    pub(super) fn named_term(&mut self, span: Span, ty: E, name: Option<Arc<str>>) -> Result<E> {
         let i = self.metas.terms.len();
         if i + self.module.env.len() + self.pending.signatures.len() >= u32::MAX as usize {
             return Err(err("too many metas"))
         }
         let arity = self.ctx.len();
-        self.metas.terms.push(Meta { slot: Slot::new(span),
+        self.metas.terms.push(Meta { slot: Slot::new(span,name),
             ty, domains: self.ctx.types.clone() });
         Ok(Const(!(i as u32), vec![]).expr().apps((0..arity).rev().map(var)))
     }
@@ -507,21 +546,41 @@ impl Elab<'_> {
         Ok(())
     }
     fn watch(&mut self, a: &E, b: &E, span: Span, keys: Vec<Key>) {
+        let close = |t: &E| bind(&self.ctx.types, t.clone(), true);
+        self.enqueue(Goal::Equal(close(a), close(b)), span, keys);
+    }
+    // Search needs the original local instances even after leaving a binder.
+    pub(super) fn defer_instance(&mut self, hole: &E, ty: &E, span: Span) -> Result<bool> {
+        let (_, args) = ty.spine();
+        if let Some(carrier) = args.first()
+            && let Some((i,_)) = self.flex(&self.beta(carrier)?) {
+            let goal = Goal::Instance {
+                hole: hole.clone(), ty: ty.clone(), context: Box::new(self.ctx.clone()),
+            };
+            self.enqueue(goal, span, vec![Key::Term(i)]);
+            return Ok(true)
+        }
+        Ok(false)
+    }
+    fn enqueue(&mut self, goal: Goal, span: Span, keys: Vec<Key>) {
         let id = self.metas.queue.len();
         for &key in &keys { self.metas.watchers(key).push(id); }
-        self.metas.queue.push(Some(Equation {
-            keys, left: bind(&self.ctx.types, a.clone(), true),
-            right: bind(&self.ctx.types, b.clone(), true), span,
-        }));
+        self.metas.queue.push(Some(Constraint { keys, goal, span }));
     }
     pub(super) fn drain(&mut self) -> Result<()> {
         while self.metas.cursor < self.metas.trail.len() {
             let key = self.metas.trail[self.metas.cursor];
             self.metas.cursor += 1;
             for i in std::mem::take(self.metas.watchers(key)) {
-                if let Some(eq) = self.metas.queue[i].take() {
+                if let Some(Constraint { goal, span, .. }) = self.metas.queue[i].take() {
                     let saved = std::mem::take(&mut self.ctx);
-                    let result = self.unify(&eq.left, &eq.right, eq.span);
+                    let result = match goal {
+                        Goal::Equal(a,b) => self.unify(&a,&b,span),
+                        Goal::Instance { hole, ty, context } => {
+                            self.ctx = *context;
+                            self.solve_instance(&hole,&ty,span).map_err(|e| e.at(span))
+                        }
+                    };
                     self.ctx = saved;
                     result?;
                 }

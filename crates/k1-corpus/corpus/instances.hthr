@@ -20,7 +20,7 @@ fn add(a: Nat, b: Nat) -> Nat {
 }
 inst fn nat_zero -> ZeroOf(Nat) { Origin(0) }
 inst fn nat_plus -> PlusOf(Nat) { Operation(add) }
-inst theorem nat_law: LeftId(Nat, nat_zero, nat_plus) = @Law(Nat, nat_zero, nat_plus, |x: Nat| Refl());
+inst theorem nat_law: LeftId(Nat, nat_zero, nat_plus) = Law(|x: Nat| Refl());
 
 inductive Flag { Off, On }
 fn either(a: Flag, b: Flag) -> Flag {
@@ -45,8 +45,8 @@ fn seeded(implicit A: Sort, inst z: ZeroOf(A), inst op: PlusOf(A), x: A) -> A {
     plus(zero(), twice(x))
 }
 
-theorem nat_identity(n: Nat): plus(A=Nat, zero(), n) == n = identity(n);
-theorem flag_identity(b: Flag): plus(A=Flag, zero(), b) == b = identity(b);
+theorem nat_identity(n: Nat): plus(zero(), n) == n = identity(n);
+theorem flag_identity(b: Flag): plus(zero(), b) == b = identity(b);
 theorem doubled: seeded(4) == 8 = Refl();
 theorem enabled: seeded(On) == On = Refl();
 theorem nested: seeded(Wrap(Wrap(3))) == Wrap(Wrap(6)) = Refl();
@@ -57,6 +57,6 @@ theorem local(inst d: PlusOf(Nat), x: Nat): twice(x) == @plus(Nat, d, x, x) = Re
 fn right -> PlusOf(Nat) { Operation(|x: Nat, y: Nat| y) }
 inst theorem right_law: LeftId(Nat, nat_zero, right) =
     @Law(Nat, nat_zero, right, |x: Nat| Refl());
-theorem selected(n: Nat): plus(A=Nat, zero(), n) == n = identity(n);
+theorem selected(n: Nat): plus(zero(), n) == n = identity(n);
 theorem alternate(n: Nat): @plus(Nat, right, 0, n) == n =
-    identity(A=Nat, z=nat_zero, op=right, n);
+    identity(A=Nat, op=right, n);
