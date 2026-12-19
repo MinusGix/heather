@@ -306,7 +306,12 @@ fn benchmark_100() {
 fn library() {
     let mut t = Fixture::new();
     t.l = NatArithLemmas::install(&mut t.env).unwrap();
-    t.run(1, &[], t.lt(v(0), s(v(0)))).unwrap();
+    let goal = t.lt(v(0), s(v(0)));
+    t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL).unwrap();
+    assert_eq!(
+        t.l.prove_and_add(&mut Env::default(), &[n()], &goal, FUEL),
+        Err(Kernel(k1::Error::Unknown(t.l.add)))
+    );
     for i in 0..t.env.len() {
         assert!(!matches!(
             t.env.decl(i as u32).unwrap().kind,
@@ -317,16 +322,66 @@ fn library() {
 
 #[test]
 fn bad_law_rejected() {
-    let mut t = Fixture::new();
-    let len = t.env.len();
-    t.l.absurd = t.l.nonneg;
-    let goal = t.lt(v(0), s(v(0)));
-    assert!(matches!(
-        t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL),
-        Err(Kernel(_))
-    ));
-    assert_eq!(len, t.env.len());
+    let mut env = Env::default();
+    let (laws, mut decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    let ty = env.decl(laws.absurd).unwrap().ty.clone();
+    decls[laws.absurd as usize] = Decl::Axiom { univ_params: 0, ty };
+    let mut foreign = Env::default();
+    for d in &decls {
+        foreign.add(d, FUEL).unwrap();
+    }
+    let goal = c(laws.lt).apps([v(0), s(v(0))]);
+    // Zero search fuel makes the order of validation observable.
+    for fuel in [0, FUEL] {
+        assert_eq!(
+            laws.prove_and_add(&mut foreign, &[n()], &goal, fuel),
+            Err(Kernel(k1::Error::Mismatch))
+        );
+    }
+    assert_eq!(foreign.len(), env.len());
 }
+
+#[test]
+fn replay_installed_block() {
+    let mut env = Env::default();
+    let (laws, decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    assert_eq!(decls.len(), env.len());
+    let mut replay = Env::default();
+    for d in &decls {
+        replay.add(d, FUEL).unwrap();
+    }
+    let goal = eq(c(laws.mul).apps([lit(2), v(0)]), c(laws.add).apps([v(0), v(0)]));
+    let id = laws.prove_and_add(&mut env, &[n()], &goal, FUEL).unwrap();
+    assert_eq!(laws.prove_and_add(&mut replay, &[n()], &goal, FUEL), Ok(id));
+    assert_eq!(env.decl(id).unwrap().ty, replay.decl(id).unwrap().ty);
+}
+
+#[test]
+fn refute_before_disequalities() {
+    let mut t = Fixture::new();
+    for mut ctx in [
+        vec![t.le(lit(1), lit(0))],
+        vec![n(), eq(t.m(lit(2), v(0)), lit(1))],
+    ] {
+        ctx.extend(vec![ne(lit(0), lit(1)); 20]);
+        let proof = t.l.prove_with_limit(&ctx, &bot(), FUEL, 1).unwrap();
+        t.env.add(&proof, FUEL).unwrap();
+    }
+}
+
+#[test]
+fn disequality_budget_is_shared_across_siblings() {
+    let t = Fixture::new();
+    // Processed in reverse. Each x != 1 admits both branches until
+    // the final 0 != 0. The depth fits, but the whole tree does not.
+    let mut ctx = vec![n(); 8];
+    ctx.push(ne(z(), z()));
+    for i in 0..8 {
+        ctx.push(ne(v(2 * i + 1), lit(1)));
+    }
+    assert_eq!(t.l.prove(&ctx, &bot(), u64::MAX), Err(Fuel));
+}
+
 reject!(unbound, t, 0, [], eq(v(0), v(0)), Unsupported);
 
 reject!(even_sat, t, 1, [eq(t.m(lit(2), v(0)), lit(4))], bot(), Unproved(Some(_)));
