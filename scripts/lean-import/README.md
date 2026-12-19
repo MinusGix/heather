@@ -21,7 +21,11 @@ it, what it keeps between runs, and how to change it.
    Lean recurses on (`recArg`). Where the source leaves Lean to find a
    term, it records the term Lean found (`exX`): a `_`, a constructor whose
    fields are implicit, and a call whose type parameters only the expected
-   type fixes, through an alias its result is written with.
+   type fixes, through an alias its result is written with. For each
+   action a `do` block lifts out of a term (`(← e)`), which Lean binds to a
+   hygienic `__do_lift` variable, it records the variable and the span of
+   the action (`lift`), so that a term Lean found that names the variable
+   can be printed with the action bound by name.
    The result is one JSON file for each module.
 2. **`model_types.py`** reads all the dumps and writes
    `model-types.json`, the names of the model's types. A constructor that
@@ -172,6 +176,12 @@ the spelling can be turned back by script when the gap closes.
 | a pattern variable that rebinds a parameter's name in a recursive function | the name with a number (`left2`) | `rename_shadowing` |
 | `_` as an argument | the term Lean found | `t_Term_hole` |
 | a call whose type parameters come from the expected type through an alias result | the type arguments written (`ex86Memory<P>(p)`) | `model_call`, `unfixed_generics` |
+| a call bound by `←` whose implicit arguments only a later use fixes | the arguments Lean found, read off the call's type where it stands: a type in angle brackets, a value by name (`rmReg(sz := sz)`); an argument that names another lifted action has that action bound by name first | `found_from_type`, `loose_generics`, `unfixed_values`, `lifts_named`, `hoist` |
+| `f a b` where `f`'s result is a function under an alias | one call, `f(a, b)` | `emit_call` (`head_docs`) |
+| `let x := [a, b]` | the type Lean found written, `let x: List<T> = …` | `let_stmt` (`listlit`) |
+| `xs[i]?` on a list | `xs.nth(i)` | `t_index_opt` |
+| `Empty` | `False`, with `import logic;` | `CORE_TYPES` |
+| the source's leading comment lines (its copyright and licence notices) | the same lines, as `//` comments, at the head of the file | `translate` |
 | a name under `X86.Insn` | without `Insn`: the namespace is not written | `OPEN_NAMESPACES`, `root_len` |
 | `Lts.Steps`, `Lts.Trace` | the hand-written functions of `lib/x86/base/lts.hthr`, without type arguments | `NAME_OVERRIDES`, `HAND_FUNCTIONS` |
 | `do`, `←`, `return`, `if`/`match` in `do` | a block with `let x <- e;`, `(<- e)`, `Pointed::ret(…)` | `do_seq`, `do_element`, `hoist` |

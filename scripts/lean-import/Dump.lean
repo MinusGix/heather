@@ -97,7 +97,15 @@ partial def infoJson (ctx : ContextInfo) (t : InfoTree) (acc : IO.Ref (Array Jso
   | .context c t => infoJson (c.mergeIntoOuter? ctx |>.getD ctx) t acc used
   | .node info children =>
     (match info with
-    | .ofTermInfo ti =>
+    | .ofTermInfo ti => do
+      -- where a nested action `(← e)` was bound: Lean names the value `__do_lift` and puts
+      -- the name where the action stood, so a type that mentions it can be traced to it
+      if let .fvar id := ti.expr then
+        if let some d := ti.lctx.find? id then
+          if d.userName.eraseMacroScopes == `__do_lift then
+            if let (some p, some e) := (ti.stx.getPos? false, ti.stx.getTailPos? false) then
+              acc.modify (·.push (Json.mkObj [("lift", Json.str (toString d.userName)),
+                ("p", toJson p.byteIdx), ("e", toJson e.byteIdx), ("binder", toJson ti.isBinder)]))
       match ti.stx.getPos? true, ti.stx.getTailPos? true with
       | some p, some e => do
         let j ← ctx.runMetaM ti.lctx do

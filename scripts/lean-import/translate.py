@@ -283,7 +283,11 @@ def cap(s):
 
 
 def snake(s):
-    """`GuestSpace` -> `guest_space`, `X87` -> `x87`, `VmxExit` -> `vmx_exit`."""
+    """`GuestSpace` -> `guest_space`, `X87` -> `x87`, `VmxExit` -> `vmx_exit`, and an opcode
+    map's bytes kept whole: `Map0F3A` -> `map_0f3a`."""
+    m = re.fullmatch(r'(.*[a-z])(0F[0-9A-F]*)', s)
+    if m:
+        return snake(m.group(1)) + '_' + m.group(2).lower()
     return re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', s).lower()
 
 
@@ -370,7 +374,7 @@ CORE_CTOR_MODULES = {'Int.ofNat': 'int', 'Int.negSucc': 'int'}
 CORE_TYPES = {
     'List': ('List', 'list'), 'Option': ('Option', 'option'), 'Prod': ('Pair', 'pair'), 'Nat': ('Nat', None),
     'Int': ('Int', 'int'), 'Bool': ('Bool', 'bool'), 'String': ('String', None), 'BitVec': ('BitVec', 'bitvec'),
-    'Fin': ('Fin', None), 'Unit': ('True', None), 'Empty': ('False', None), 'PUnit': ('True', None), 'Sum': ('Or', 'logic'),
+    'Fin': ('Fin', None), 'Unit': ('True', None), 'Empty': ('False', 'logic'), 'PUnit': ('True', None), 'Sum': ('Or', 'logic'),
 }
 # Lean core functions: how the call is written, and the module that has it.
 #   ('dot', m)   receiver.m(other arguments)      ('path', f)  f(arguments)
@@ -481,8 +485,16 @@ class Module:
         except OSError:
             self.model_types = {}
         self.infos = {}
+        self.lift_at = {}             # where each `(← e)` stood, by the name Lean bound its value to
         for i in d['infos']:
+            if 'lift' in i:
+                if not i['binder']:
+                    at = self.lift_at.get(i['lift'])
+                    if at is None or i['e'] - i['p'] < at[1] - at[0]:
+                        self.lift_at[i['lift']] = (i['p'], i['e'])
+                continue
             self.infos.setdefault((i['p'], i['e']), []).append(i)
+        self.lift_names = {}          # that name -> the name the action is bound to here
         self.src = open(source, 'rb').read()
         self.names = names            # Lean constructor -> Heather name, every module so far
         self.imports = set()
@@ -505,6 +517,7 @@ class Module:
         self.locals_in_decl = set()
         self.carriers = []            # for each `do` block that is a term: its type's head, if an alias
         self.inline_binds = 0         # how many `(<- e)` were printed where they stand
+        self.actions = set()          # spans of the computations a `<-` binds with no type written
         self.assign_ctor_names()
 
     # ------------------------------------------------------------ helpers
@@ -722,7 +735,9 @@ class Module:
         args = [a for a in x.get('a', [])]
         if 'v' in x:
             name = local_name(x['v'])
-            if '._@.' in x['v']:
+            if x['v'] in self.lift_names:
+                name = self.lift_names[x['v']]
+            elif '._@.' in x['v']:
                 # a value the source leaves unnamed (`_`) that this needs: it is named after
                 # Lean's own name for it, here and where it is matched (`hygienic_holes`)
                 self.hygienic_used.add(x['v'])
@@ -735,6 +750,17 @@ class Module:
         if cname in self.ARITH and len(args) >= 2:
             sym, prec = self.ARITH[cname]
             return binop(sym, self.ty_expr(args[-2]), self.ty_expr(args[-1]), prec, right_assoc=(sym == '^'))
+        if cname == 'BEq.beq' and len(args) == 4:
+            e = binop('==', self.ty_expr(args[2]), self.ty_expr(args[3]), P_CMP)
+            e.cmp = True
+            return e
+        if cname == 'ite' and len(args) == 5:
+            # `if b then x else y` on a Bool `b`, which Lean decides as `b = true`
+            cond = args[1]
+            if cond.get('c') != 'Eq' or len(cond.get('a', [])) != 3 or cond['a'][2].get('c') != 'Bool.true':
+                self.todo('an `if` on a proposition in a type')
+            return E(group(cat('if ', self.ty_expr(cond['a'][1]).doc, ' ', blk(self.ty_expr(args[3]).doc), ' else ',
+                               blk(self.ty_expr(args[4]).doc))), P_LOW)
         c = self.const(cname)
         if c is None:
             self.todo(f'constant {cname} is not in the dump')
@@ -815,8 +841,60 @@ class Module:
             self.need('nat')
             return E('Nat::' + name.split('.')[1])
         if tag == 'const':
-            return self.emit_call(name, None, [], [], ex=(info or {}).get('exX'))
+            ex = (info or {}).get('exX')
+            if ex is None and info is not None and (info['p'], info['e']) in self.actions:
+                ex = self.found_from_type(name, info)
+            return self.emit_call(name, None, [], [], ex=ex)
         self.todo(f'unresolved identifier {name}')
+
+    def found_from_type(self, cname, info, lifts=None):
+        """The implicit arguments of a call, as Lean found them, from the type the call has
+        where it stands: what a `<-` binds is elaborated with nothing expected of it, so what
+        only that type fixes has to be written
+        (issues/bound-call-type-argument-fixed-by-later-use.md). A value Lean bound from a
+        nested action `(← e)` is found only once that action is bound to a name here;
+        `lifts`, if given, collects the ones met."""
+        c = self.const(cname)
+        tx, rx = (info or {}).get('tyX'), (c or {}).get('retX')
+        if c is None or tx is None or rx is None or not c['binders'] \
+                or any(b['bi'] not in ('implicit', 'explicit') for b in c['binders']):
+            return None
+        a = [self.type_at(rx, tx, b['n']) if b['bi'] == 'implicit' else None for b in c['binders']]
+        if not any(x is not None for x in a):
+            return None
+        met = set()
+
+        def walk(x):
+            if isinstance(x, dict):
+                if '__do_lift' in x.get('v', ''):
+                    met.add(x['v'])
+                for y in x.values():
+                    walk(y)
+            elif isinstance(x, list):
+                for y in x:
+                    walk(y)
+        walk(a)
+        if lifts is not None:
+            lifts |= met
+        if met - set(self.lift_names):
+            return None
+        # a value the printer cannot spell is left for Heather to find; the trial leaves no
+        # trace (a name it reads is not thereby used)
+        saved = (len(self.todos), set(self.imports), len(self.holes), set(self.hygienic_used),
+                 dict(self.hygienic_alias), set(self.workarounds), set(self.locals_in_decl), self.fresh)
+        for j, x in enumerate(a):
+            if x is not None:
+                try:
+                    self.ty_expr(x)
+                except Unsupported:
+                    a[j] = None
+        (todos, self.imports, holes, self.hygienic_used, self.hygienic_alias, self.workarounds,
+         self.locals_in_decl, self.fresh) = saved
+        del self.todos[todos:]
+        del self.holes[holes:]
+        if not any(x is not None for x in a):
+            return None
+        return {'c': cname, 'a': a, 'action': True}
 
     def field_step(self, recv, name, cname, args=None, named=None):
         """`recv.name args`, with `name` resolved to `cname`."""
@@ -1013,7 +1091,11 @@ class Module:
             e = self.core_call(spec, cname, c, ordered, named_docs)
         else:
             e = self.model_call(cname, c, ordered, named_docs, recv is not None, missing > 0 and not etas, ex)
-        if extra:
+        if extra and getattr(e, 'head_docs', None):
+            # the result is a function (its type an alias of one): `f(a, b)`, not `f(a)(b)`
+            head, docs = e.head_docs
+            e = E(call(head, docs + [a.doc for a in extra]))
+        elif extra:
             e = E(call(par(e, P_POST).doc, [a.doc for a in extra]))
         if placed or etas:
             e = E(cat('λ ' + ' '.join(placed + etas) + ' => ', e.doc), P_LOW)
@@ -1095,21 +1177,70 @@ class Module:
         return [j for j, b in enumerate(bs) if b['bi'] == 'implicit' and b['tyHead'] == '$sort'
                 and not any(names(o.get('tyX'), b['n']) for o in bs if o['bi'] == 'explicit')]
 
+    @staticmethod
+    def mentions(x, v):
+        """Whether the type `x` names the variable `v`."""
+        if isinstance(x, dict):
+            return x.get('v') == v or any(Module.mentions(y, v) for y in x.values())
+        if isinstance(x, list):
+            return any(Module.mentions(y, v) for y in x)
+        return False
+
+    def unfixed_values(self, c):
+        """The positions of a function's implicit value parameters (`{sz: Size}`) that none of
+        its explicit parameters' types names: only the type expected of a call fixes them."""
+        def names(x, v):
+            if isinstance(x, dict):
+                return x.get('v') == v or any(names(y, v) for y in x.values())
+            if isinstance(x, list):
+                return any(names(y, v) for y in x)
+            return False
+        bs = c['binders']
+        return [j for j, b in enumerate(bs) if b['bi'] == 'implicit' and b['tyHead'] != '$sort'
+                and not any(names(o.get('tyX'), b['n']) for o in bs if o['bi'] == 'explicit')]
+
+    @staticmethod
+    def found_gap(ex):
+        """The issue that makes a call's implicit arguments written: a call bound by `<-` has
+        nothing expected of it; any other, an alias in its result's type."""
+        if (ex or {}).get('action'):
+            return 'bound-call-type-argument-fixed-by-later-use'
+        return 'type-function-result-hides-type-argument'
+
     def model_call(self, cname, c, ordered, named_docs, dotted, bare, ex=None):
         owner = cname.rsplit('.', 1)[0]
         oc = self.const(owner)
         short = plain_name(cname.rsplit('.', 1)[1])
         path = self.hpath(cname)
         given = (ex or {}).get('a', []) if (ex or {}).get('c') == cname else []
-        if (self.unfixed_generics(c) and len(given) == len(c['binders'])
+        generic = [j for j, b in enumerate(c['binders']) if b['bi'] == 'implicit' and b['tyHead'] == '$sort']
+        unfixed = self.unfixed_generics(c)
+        if (ex or {}).get('action') and len(given) == len(c['binders']):
+            # bound by `<-`, where nothing is expected of the call: those its arguments leave
+            # open too
+            unfixed = sorted(set(unfixed) | {j for j in ex.get('loose', ()) if j in generic})
+        if (unfixed and len(given) == len(c['binders'])
+                and all(given[j] is not None for j in generic)
                 and self.is_alias(self.const(c['retHead']))):
             # Lean has the type parameters from the type the call is expected at, through the
-            # alias its result is written with; Heather is given them
-            # (issues/type-function-result-hides-type-argument.md)
-            self.workarounds.add('type-function-result-hides-type-argument')
-            generic = [j for j, b in enumerate(c['binders']) if b['bi'] == 'implicit' and b['tyHead'] == '$sort']
+            # alias its result is written with, or from where a bound call's result is used;
+            # Heather is given them (issues/type-function-result-hides-type-argument.md,
+            # issues/bound-call-type-argument-fixed-by-later-use.md)
+            self.workarounds.add(self.found_gap(ex))
             targs = [self.ty_expr(given[j]).doc for j in generic]
             path = cat(path, '<', *sum(([', ', t] if k else [t] for k, t in enumerate(targs)), []), '>')
+        values = self.unfixed_values(c)
+        if (ex or {}).get('action'):
+            # bound by `<-`: an implicit value the result's type names that no argument fixes
+            values = [j for j in sorted(set(values) | set(ex.get('loose', ())))
+                      if c['binders'][j]['tyHead'] != '$sort' and self.mentions(c.get('retX'), c['binders'][j]['n'])
+                      and j < len(given) and given[j] is not None]
+        if (values and not bare and len(given) == len(c['binders'])
+                and self.is_alias(self.const(c['retHead']))):
+            # the same for an implicit value, given by name
+            self.workarounds.add(self.found_gap(ex))
+            named_docs = named_docs + [cat(local_name(c['binders'][j]['n']) + ' := ', self.ty_expr(given[j]).doc)
+                                       for j in values]
         docs = [a.doc for a in ordered] + named_docs
         expl = self.explicit(c)
         if bare or (not expl and not docs):
@@ -1128,7 +1259,9 @@ class Module:
             return E(call(cat(par(recv, P_POST).doc, '.' + short), [a.doc for a in rest] + named_docs))
         if self.is_alias(oc):
             self.workarounds.add('alias-members-not-dot-callable')
-        return E(call(path, docs))
+        e = E(call(path, docs))
+        e.head_docs = (path, docs)    # so that arguments past the parameters join the same list
+        return e
 
     def type_at(self, pattern, actual, var):
         """The part of the type `actual` that stands where `pattern` has the variable `var`."""
@@ -1272,6 +1405,16 @@ class Module:
         arg, _, f = kids(n)
         return self.term(self.applied(self.unparen(f), arg))
 
+    def t_index_opt(self, n):
+        """`xs[i]?` on a list: `xs.nth(i)`, the element at `i` or `none` past the end."""
+        ks = kids(n)
+        coll, idx = ks[0], ks[3]
+        tx = (self.info(n) or {}).get('tyX') or {}
+        xs = self.term(coll)
+        if (xs.ty or {}).get('c') != 'List' or tx.get('c') != 'Option':
+            self.todo('an optional index into other than a list', n)
+        return E(call(cat(par(xs, P_POST).doc, '.nth'), [self.term(idx).doc]), P_POST)
+
     def unpinned_domains(self, f, argnode, n=None):
         """The positions of the arguments that are functions whose domain names an implicit
         argument of the function called that no other argument's type names: Lean learns it
@@ -1328,8 +1471,12 @@ class Module:
             self.need('nat')
             return E(call(cat(par(args[0], P_POST).doc, '.' + cname.split('.')[1]), [args[1].doc]))
         if cname is not None:
-            return self.emit_call(cname, recv, args, named, dotted=recv is not None,
-                                  ex=(self.info(n) or {}).get('exX'))
+            ex = (self.info(n) or {}).get('exX')
+            if ex is None and span(n) in self.actions:
+                ex = self.found_from_type(cname, self.info(n))
+                if ex is not None and recv is None:
+                    ex['loose'] = self.loose_generics(self.const(cname), self.arg_nodes(argnode))
+            return self.emit_call(cname, recv, args, named, dotted=recv is not None, ex=ex)
         return E(call(par(local, P_POST).doc, [a.doc for a in args] + [cat(local_name(k) + ' := ', v.doc)
                                                                          for k, v in named]))
 
@@ -1450,7 +1597,9 @@ class Module:
         self.need('list')
         if not elems:
             return E('Nil')
-        return E(cat('[', nest(fill([self.term(x).doc for x in elems])), ']'))
+        e = E(cat('[', nest(fill([self.term(x).doc for x in elems])), ']'))
+        e.listlit = True     # a `let` of it is given its type: a collection literal is only checked
+        return e
 
     def t_Term_anonymousCtor(self, n):
         i = self.info(n)
@@ -1742,7 +1891,8 @@ class Module:
     def let_stmt(self, name, ty, value, arrow=' = ', bound=None):
         tydoc = cat(': ', self.term(kids(kids(ty)[0])[1]).doc) if kids(ty) else None
         if tydoc is None and bound is not None and (getattr(value, 'fun', False) or getattr(value, 'branch', False)
-                                                     or getattr(value, 'unanchored', False)):
+                                                     or getattr(value, 'unanchored', False)
+                                                     or getattr(value, 'listlit', False)):
             # Without its type a function's body is read with nothing expected of it, and a
             # comparison there is then a proposition.
             bi = [i for i in self.infos.get(span(bound), []) if i.get('binder')] or self.infos.get(span(bound), [])
@@ -2239,6 +2389,7 @@ class Module:
                 if not kids(ty):
                     # bound with no type written: nothing is expected of the call's result
                     self.unparen(kids(rhs)[0])['_unexpected'] = True
+                    self.actions.add(span(self.unparen(kids(rhs)[0])))
                 value = self.term(kids(rhs)[0])
             elif kind(rhs) == 'Term.doIf':
                 pre, value = self.do_if(kids(rhs)[1:])
@@ -2322,15 +2473,92 @@ class Module:
             for c in kids(x):
                 walk(c, (why or 'branch') if k == 'Term.match' and kind(c) == 'Term.matchAlts' else why)
         walk(n, None)
+        # an action whose call's implicit arguments name the value of an earlier one, which
+        # Heather cannot see from inside the bind: that one is bound by name first
+        # (Lean's position for an action takes its parentheses in; the node here does not)
+        at = {(p + 1, e - 1): name for name, (p, e) in self.lift_at.items()}
+        at.update({sp: name for name, sp in self.lift_at.items()})
+        needed = set()
+        for node, _ in acts:
+            needed |= self.lifts_named(self.unparen(kids(kids(node)[1])[0]))
+        if acts:
+            # and where a term Lean found that is printed (a constructor's implicit field, a
+            # `_`) names one
+            lo, hi = span(n)
+            text = ''.join(json.dumps(i['exX']) for sp, infos in self.infos.items()
+                           if lo <= sp[0] and sp[1] <= hi for i in infos if i.get('exX') is not None
+                           and (i['sk'].endswith('hole') or self.unwritten_fields(i['head'])))
+            needed |= {m for m in self.lift_at if '"' + m + '"' in text}
+        wanted = {sp for sp, name in at.items() if name in needed}
+        acts = [(node, why or ('named' if span(node) in wanted else None)) for node, why in acts]
         last = max((i for i, (_, why) in enumerate(acts) if why), default=-1)
         pre = []
         for node, why in acts[:last + 1]:
             v = self.fresh_name()
+            if span(node) in at:
+                self.lift_names[at[span(node)]] = v
+            self.actions.add(span(self.unparen(kids(kids(node)[1])[0])))
             pre.append(cat('let ' + v + ' <- ', self.term(kids(kids(node)[1])[0]).doc, ';'))
             node['_hoist'] = v
             if why == 'comparison':
                 self.workarounds.add('nested-bind-refused-under-comparison')
         return pre
+
+    def arg_nodes(self, argnode):
+        return [a for a in kids(argnode) if kind(a) != 'Term.namedArgument']
+
+    def loose_generics(self, c, argnodes):
+        """The positions of the implicit parameters of `c`, types and values, that every
+        argument whose parameter's type names one leaves open itself, as `invalid` does:
+        nothing fixes them where the call is bound by `<-`."""
+        if c is None:
+            return []
+        expl = [b for b in c['binders'] if b['bi'] == 'explicit']
+        out = []
+        for j, b in enumerate(c['binders']):
+            if b['bi'] != 'implicit':
+                continue
+            naming = [k for k, q in enumerate(expl) if self.mentions(q.get('tyX'), b['n'])]
+            if naming and all(k < len(argnodes) and self.open_generic(argnodes[k]) for k in naming):
+                out.append(j)
+        return out
+
+    def open_generic(self, x):
+        """Whether the term `x` is a call that leaves one of its type parameters open."""
+        x = self.unparen(x)
+        if kind(x) is None and 'i' in x:
+            base, fields = self.ident_chain(x)
+            if base[0] != 'const' or fields:
+                return False
+            c = self.const(base[1])
+            return c is not None and not self.explicit(c) and self.leaves_open(c)
+        if kind(x) == 'Term.app':
+            cname, recv, _ = self.head_and_recv(kids(x)[0])
+            c = self.const(cname) if cname else None
+            if c is None or recv is not None:
+                return False
+            return self.leaves_open(c) or bool(self.loose_generics(c, self.arg_nodes(kids(x)[1])))
+        return False
+
+    def leaves_open(self, c):
+        """Whether a call of `c` has an implicit parameter, a type or a value, that its result
+        names and its explicit parameters' types do not."""
+        return any(self.mentions(c.get('retX'), c['binders'][j]['n'])
+                   for j in self.unfixed_generics(c) + self.unfixed_values(c))
+
+    def lifts_named(self, x):
+        """The nested actions whose values the implicit arguments of the call `x` name, where
+        `x` is bound by `<-`: by Lean's names for them."""
+        met = set()
+        if kind(x) is None and 'i' in x:
+            base, fields = self.ident_chain(x)
+            if base[0] == 'const' and not fields and base[2] is not None:
+                self.found_from_type(base[1], base[2], met)
+        elif kind(x) == 'Term.app':
+            cname, _, _ = self.head_and_recv(kids(x)[0])
+            if cname is not None:
+                self.found_from_type(cname, self.info(x), met)
+        return met
 
     def t_Term_nestedAction(self, n):
         if '_hoist' in n:
@@ -2341,6 +2569,7 @@ class Module:
             pre, branch = self.do_if(kids(inner)[1:])
             action = self.block(pre, branch) if pre else branch.doc
         else:
+            self.actions.add(span(self.unparen(kids(inner)[0])))
             action = self.term(kids(inner)[0]).doc
         e = E(cat('<- ', action), P_LOW)
         e.nested = True
@@ -3497,9 +3726,16 @@ class Module:
                     else '// TODO(lean-import): ' + str(u).split(':')[0]
                 decls.append(tag + '\n' + '\n'.join('// ' + l if l else '//' for l in src.split('\n')))
         rel = self.lean_module.replace('.', '/') + '.lean'
-        header = [
-            '// Copyright 2026 Anthropic PBC',
-            '// SPDX-License-Identifier: Apache-2.0',
+        # the source's own notices, kept as they stand (Apache-2.0 4(c)): most files are
+        # Anthropic's, and the opcode maps Intel's, adapted from XED
+        notices = []
+        for line in self.src.decode().split('\n'):
+            if not line.startswith('--'):
+                break
+            notices.append('//' + line[2:])
+        if not notices:
+            raise SystemExit(f'{rel}: no copyright notice at the head of the source')
+        header = notices + [
             '//',
             '// Translated from Lean to Heather for the Heather project by',
             '// scripts/lean-import. Source: x86-model/x86/lean/' + rel + ' of',
@@ -3549,7 +3785,8 @@ CLOSED_WIDTH = re.compile(r'(?:X86\.)?(?:Bits|BitVec) [\d\s()+*]+')
 
 # Syntax kinds whose names are not Python identifiers.
 SPECIAL = {'BitVec.«term__#__»': 't_bits_lit', '«term[_]»': 't_list_lit', '«term∃_,_»': 't_exists',
-           '«term_<|_»': 't_pipe_left', '«term_|>_»': 't_pipe_right'}
+           '«term_<|_»': 't_pipe_left', '«term_|>_»': 't_pipe_right',
+           '«term__[_]_?»': 't_index_opt'}
 
 # The name an unnamed argument takes, by its type.
 PARAM_NAMES = {'Nat': 'n', 'Int': 'i', 'Bool': 'b', 'X86.Bits': 'x', 'BitVec': 'x', 'List': 'xs', 'Option': 'o'}
