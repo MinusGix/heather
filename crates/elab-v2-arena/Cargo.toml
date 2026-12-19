@@ -1,0 +1,15 @@
+[package]
+name = "heather-elab-v2-arena"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+heather-k1 = { path = "../k1" }
+heather-syntax-v2 = { path = "../syntax-v2" }
+
+[dev-dependencies]
+heather-elab-v2 = { path = "../elab-v2" }
+
+[lints]
+workspace = true
