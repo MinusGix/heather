@@ -1,23 +1,24 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All eight modules
-use only Lean and Std. The audit lists all 115 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All nine modules
+use only Lean and Std. The audit lists all 123 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
+  echo 'import K1.Gpd'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 115 public theorems are checked without admitted proofs or project axioms.
+All 123 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -41,6 +42,53 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
 | K1.Nominal | `independent`, `list_positive`, `vec_positive`, `only_proj` |
 | K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
+| K1.Gpd | `J_refl`, `seq_irrel` |
+| K1.Gpd.BZ2 | `J_loop`, `two_paths`, `loop_ne_refl`, `no_K`, `no_UIP`, `no_strict_transport` |
+
+## Groupoid fragment
+
+`K1.Gpd` checks the based identity rules for small groupoids with set-valued
+functors as dependent families. The discrete identity fibre at y consists of
+arrows from a to y. Equality between parallel arrows is Lean equality.
+The groupoid `based a` extends the context by both y and the path p.
+Its canonical arrow from `base a` to (y, p) lies over p. Transport along
+that arrow gives `J M c : Section M`, including naturality. The beta law
+uses the family's identity law. Arbitrary Lean predicates on loops need
+not define such motives.
+
+With `{G : Groupoid}` and `{a : G.Obj}`, the general theorems are
+
+```lean
+theorem J_refl (M : Family (based (G := G) a)) (c : M.fibre (base a)) :
+    (J M c).val (base a) = c
+theorem seq_irrel {x y : G.Obj} (p q : SEq G x y) : p = q
+```
+
+In `K1.Gpd.BZ2`, B has one object b and Boolean arrows composed by XOR.
+Strict equality is mere connectedness (`Nonempty` of the arrow type).
+A natural strict transporter applied to refl in the paths family would
+select a path invariant under postcomposition by loop, which swaps the
+two choices. These are the exact statements in that namespace.
+
+```lean
+theorem J_loop :
+    (J (a := b) (weaken (paths b) (paths b)) refl).val ⟨b, loop⟩ = loop
+theorem two_paths (p : B.Id b b) : p = refl ∨ p = loop
+theorem loop_ne_refl : loop ≠ refl
+theorem no_K : ¬ (∀ p : B.Id b b, p = refl)
+theorem no_UIP : ¬ (∀ p q : B.Id b b, p = q)
+theorem no_strict_transport :
+    ¬ ∃ f : ∀ y, SEq B b y → B.Id b y,
+      ∀ {y z} (q : B.Id y z) (e : SEq B b y) (e' : SEq B b z),
+        B.trans (f y e) q = f z e'
+```
+
+This establishes a semantic counterexample in the fragment. Independence
+for K1 still needs groupoid-valued families, substitution and J over
+varying contexts, universes containing a witness, the remaining formers
+and globals, and soundness of typing and conversion. One must also connect
+a syntactic UIP statement to the counterexample. See the
+[groupoid argument](../../docs/kernel/no-uip-model.md).
 
 ## Reading the judgments
 
