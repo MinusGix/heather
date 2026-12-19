@@ -9,24 +9,31 @@ Companion to [minimal-core-redesign.md](minimal-core-redesign.md), [k1-spec.md](
 
 ## 1. Verified Codex CLI Commands (`codex-cli 0.179.0`)
 
-Path on host: `/home/minus/.local/state/nix/profile/bin/codex`
-Default config in `~/.codex/config.toml`: `model = "gpt-6.3-astra"`, `model_reasoning_effort = "high"`.
+Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
+
+- **Path on host:** `/home/minus/.local/state/nix/profile/bin/codex`
+- **Heather Cloud `--env` ID:** `e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb`
+- **Default config in `~/.codex/config.toml`:** `model = "gpt-6.3-astra"`, `model_reasoning_effort = "high"`.
 
 - **Launch a cloud worker** (non-interactive, JSONL log + final summary file):
   ```bash
-  codex exec --cloud -m gpt-6.3-astra -c model_reasoning_effort=high \
+  codex exec --cloud \
+    --env e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb \
+    -m gpt-6.3-astra -c model_reasoning_effort=high \
     --json -o target/k1-logs/<lane>.last.md "$(cat <brief-file>)" \
     > target/k1-logs/<lane>.jsonl
   ```
-  *(Use `-c model_reasoning_effort=medium` for smaller/focused fixes or Lane D cleanups. Add `--env <ENV_ID>` if targeting a specific saved Cloud environment.)*
+  *(Use `-c model_reasoning_effort=medium` for smaller/focused fixes or Lane D cleanups.)*
 - **Take over / resume / send follow-ups:**
   - `codex agents` — browse all sessions interactively.
   - `codex exec resume <SESSION_ID> "<follow-up>"` — continue a session.
   - `codex queue --thread <SESSION_ID> --message "<note>" --resume` — queue a message to a running/existing thread.
   - `codex exec fork <SESSION_ID> "<prompt>"` — branch an exploration without disturbing the main thread.
-- **Launch a *fresh* reviewer** (never let the author grade its own branch):
+- **Launch a *fresh* reviewer** (proportional to complexity/risk — e.g. definitely for kernel soundness and major elab pieces, optional for trivial edits):
   ```bash
-  codex exec --cloud -m gpt-6.3-astra -c model_reasoning_effort=high \
+  codex exec --cloud \
+    --env e73a2867-a264-4794-a2e0-d25300d23cc2~asenvcfg_cc3451a922d0819192d578beb0ececbb \
+    -m gpt-6.3-astra -c model_reasoning_effort=high \
     --json -o target/k1-logs/review-<lane>.last.md "$(cat <review-brief>)"
   ```
 
