@@ -42,5 +42,152 @@ fn List::zipIdx<A>(self xs: List<A>) → List<Pair<A, Nat>> { xs.zipIdxFrom(0) }
 /// Lean's `List.contains`: whether some element equals `a`.
 fn List::contains<A: DecEq>(self xs: List<A>, a: A) → Bool { xs.any_bit(λ b => A.eq_bit(a, b)) }
 
+/// The equality test of `A` as a value. An inductive type cannot bound a type parameter,
+/// so one whose fields compare values of `A` takes the test as its first parameter, and a
+/// use of the type passes this.
+// workaround: [[inductive-type-parameter-bounds]]
+fn DecEq::of<A: DecEq>() → DecEq<A> { DecEq(eq_dec := A.eq_dec, eq_bit := A.eq_bit, eq_reflects := A.eq_reflects) }
+
 /// Lean's `List.getD`: the element at position `i`, or `d` past the end.
 fn List::getD<A>(self xs: List<A>, i: Nat, d: A) → A { xs.nth(i).unwrap_or(d) }
+
+/// Lean's `List.flatMap`: the lists `f` gives for the elements, one after another.
+fn List::flatMap<A, B>(self xs: List<A>, f: A → List<B>) → List<B> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => f(x) ++ rest.flatMap(f),
+    }
+}
+
+/// Lean's `List.flatten`: the lists one after another.
+fn List::flatten<A>(self xss: List<List<A>>) → List<A> {
+    match xss {
+        Nil => Nil,
+        Cons(xs, rest) => xs ++ rest.flatten(),
+    }
+}
+
+/// Lean's `List.isEmpty`.
+fn List::isEmpty<A>(self xs: List<A>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(_, _) => False,
+    }
+}
+
+/// Lean's `List.takeWhile`: the elements before the first that `p` does not hold of.
+fn List::takeWhile<A>(self xs: List<A>, p: A → Bool) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => if p(x) { Cons(x, rest.takeWhile(p)) } else { Nil },
+    }
+}
+
+// workaround: [[equality-test-at-deceq-type-variable]]
+/// Lean's `List.idxOf`: the position of the first element equal to `a`, or the length.
+fn List::idxOf<A: DecEq>(self xs: List<A>, a: A) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, rest) => if A.eq_bit(x, a) { 0 } else { rest.idxOf(a) + 1 },
+    }
+}
+
+// workaround: [[equality-test-at-deceq-type-variable]]
+/// Lean's `List.lookup`: the value paired with the first key equal to `a`.
+fn List::lookup<A: DecEq, B>(self xs: List<Pair<A, B>>, a: A) → Option<B> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => if A.eq_bit(a, x.fst) { Some(x.snd) } else { rest.lookup(a) },
+    }
+}
+
+/// Lean's `List.filterMap`: what `f` gives for the elements it gives something for.
+fn List::filterMap<A, B>(self xs: List<A>, f: A → Option<B>) → List<B> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match f(x) {
+            None => rest.filterMap(f),
+            Some(b) => Cons(b, rest.filterMap(f)),
+        },
+    }
+}
+
+/// Lean's `List.findSome?`: what `f` gives for the first element it gives something for.
+fn List::findSome<A, B>(self xs: List<A>, f: A → Option<B>) → Option<B> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => match f(x) {
+            Some(b) => Some(b),
+            None => rest.findSome(f),
+        },
+    }
+}
+
+/// Lean's `List.eraseIdx`: the list without its element at position `i`.
+fn List::eraseIdx<A>(self xs: List<A>, i: Nat) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match i {
+            Zero => rest,
+            Succ(j) => Cons(x, rest.eraseIdx(j)),
+        },
+    }
+}
+
+/// Lean's `Option.any`: whether there is a value and `p` holds of it.
+fn Option::any<A>(self o: Option<A>, p: A → Bool) → Bool {
+    match o {
+        None => False,
+        Some(a) => p(a),
+    }
+}
+
+/// Lean's `Option.all`: whether `p` holds of the value, if there is one.
+fn Option::all<A>(self o: Option<A>, p: A → Bool) → Bool {
+    match o {
+        None => True,
+        Some(a) => p(a),
+    }
+}
+
+/// Lean's `Option.filter`: the value, if `p` holds of it.
+fn Option::filter<A>(self o: Option<A>, p: A → Bool) → Option<A> {
+    match o {
+        None => None,
+        Some(a) => if p(a) { Some(a) } else { None },
+    }
+}
+
+/// Lean's `Option.or`: the value, or else `other`.
+fn Option::or<A>(self o: Option<A>, other: Option<A>) → Option<A> {
+    match o {
+        Some(a) => Some(a),
+        None => other,
+    }
+}
+
+/// Lean's `Option.toList`.
+fn Option::toList<A>(self o: Option<A>) → List<A> {
+    match o {
+        None => Nil,
+        Some(a) => [a],
+    }
+}
+
+/// Lean's `Bool.toNat`.
+fn Bool::toNat(self b: Bool) → Nat { if b { 1 } else { 0 } }
+
+fn Nat::log2Up(fuel, k, pow, n: Nat) → Nat {
+    match fuel {
+        Zero => k,
+        Succ(f) => if n < pow + pow { k } else { Nat::log2Up(f, k + 1, pow + pow, n) },
+    }
+}
+
+/// Lean's `Nat.log2`: the position of the highest set bit of `n`, and zero at zero.
+/// Lean halves `n` until it is below two. Division here takes time in proportion to
+/// the number divided, so this counts up instead: `pow` is two to the `k` and is at
+/// most `n`, and the answer is the `k` at which doubling it passes `n`. The count
+/// `fuel` starts at `n` and does not run out.
+// workaround: [[nat-divmod-literal-unary]]
+fn Nat::log2(self n: Nat) → Nat { Nat::log2Up(n, 0, 1, n) }

@@ -9,6 +9,7 @@
 import bool;
 import nat;
 import list;
+import option;
 import pair;
 import x86::base::prelude;
 import x86::base::bits;
@@ -462,3 +463,222 @@ theorem foldl_2(): ([1, 2, 3]: List<Nat>).foldl(λ acc x => 10 * acc + x, 0) = 1
 theorem foldr_0(): ([]: List<Nat>).foldr(λ x acc => 10 * acc + x, 0) = 0 { refl }
 theorem foldr_1(): ([1]: List<Nat>).foldr(λ x acc => 10 * acc + x, 0) = 1 { refl }
 theorem foldr_2(): ([1, 2, 3]: List<Nat>).foldr(λ x acc => 10 * acc + x, 0) = 321 { refl }
+theorem flatMap_0(): ([]: List<Nat>).flatMap(λ x => List::range_from(x, 2)) = [] { refl }
+theorem flatMap_1(): ([5]: List<Nat>).flatMap(λ x => List::range_from(x, 2)) = [5, 6] { refl }
+theorem flatMap_2(): ([5, 6, 7]: List<Nat>).flatMap(λ x => List::range_from(x, 2)) = [5, 6, 6, 7, 7, 8] { refl }
+theorem flatMap_3(): ([7, 5, 7, 6]: List<Nat>).flatMap(λ x => List::range_from(x, 2)) = [7, 8, 5, 6, 7, 8, 6, 7] { refl }
+theorem flatten_0(): ([]: List<List<Nat>>).flatten() = [] { refl }
+theorem flatten_1(): ([[]]: List<List<Nat>>).flatten() = [] { refl }
+theorem flatten_2(): ([[1], [2, 3]]: List<List<Nat>>).flatten() = [1, 2, 3] { refl }
+theorem flatten_3(): ([[], [4], [], [5, 6]]: List<List<Nat>>).flatten() = [4, 5, 6] { refl }
+theorem isEmpty_0(): ([]: List<Nat>).isEmpty() = True { refl }
+theorem isEmpty_1(): ([5]: List<Nat>).isEmpty() = False { refl }
+theorem isEmpty_2(): ([5, 6, 7]: List<Nat>).isEmpty() = False { refl }
+theorem isEmpty_3(): ([7, 5, 7, 6]: List<Nat>).isEmpty() = False { refl }
+theorem takeWhile_0(): ([]: List<Nat>).takeWhile(λ x => x < 5) = [] { refl }
+theorem takeWhile_1(): ([]: List<Nat>).takeWhile(λ x => x < 6) = [] { refl }
+theorem takeWhile_2(): ([]: List<Nat>).takeWhile(λ x => x < 8) = [] { refl }
+theorem takeWhile_3(): ([5]: List<Nat>).takeWhile(λ x => x < 5) = [] { refl }
+theorem takeWhile_4(): ([5]: List<Nat>).takeWhile(λ x => x < 6) = [5] { refl }
+theorem takeWhile_5(): ([5]: List<Nat>).takeWhile(λ x => x < 8) = [5] { refl }
+theorem takeWhile_6(): ([5, 6, 7]: List<Nat>).takeWhile(λ x => x < 5) = [] { refl }
+theorem takeWhile_7(): ([5, 6, 7]: List<Nat>).takeWhile(λ x => x < 6) = [5] { refl }
+theorem takeWhile_8(): ([5, 6, 7]: List<Nat>).takeWhile(λ x => x < 8) = [5, 6, 7] { refl }
+theorem takeWhile_9(): ([7, 5, 7, 6]: List<Nat>).takeWhile(λ x => x < 5) = [] { refl }
+theorem takeWhile_10(): ([7, 5, 7, 6]: List<Nat>).takeWhile(λ x => x < 6) = [] { refl }
+theorem takeWhile_11(): ([7, 5, 7, 6]: List<Nat>).takeWhile(λ x => x < 8) = [7, 5, 7, 6] { refl }
+theorem idxOf_0(): ([]: List<Nat>).idxOf(5) = 0 { refl }
+theorem idxOf_1(): ([]: List<Nat>).idxOf(7) = 0 { refl }
+theorem idxOf_2(): ([]: List<Nat>).idxOf(8) = 0 { refl }
+theorem idxOf_3(): ([5]: List<Nat>).idxOf(5) = 0 { refl }
+theorem idxOf_4(): ([5]: List<Nat>).idxOf(7) = 1 { refl }
+theorem idxOf_5(): ([5]: List<Nat>).idxOf(8) = 1 { refl }
+theorem idxOf_6(): ([5, 6, 7]: List<Nat>).idxOf(5) = 0 { refl }
+theorem idxOf_7(): ([5, 6, 7]: List<Nat>).idxOf(7) = 2 { refl }
+theorem idxOf_8(): ([5, 6, 7]: List<Nat>).idxOf(8) = 3 { refl }
+theorem idxOf_9(): ([7, 5, 7, 6]: List<Nat>).idxOf(5) = 1 { refl }
+theorem idxOf_10(): ([7, 5, 7, 6]: List<Nat>).idxOf(7) = 0 { refl }
+theorem idxOf_11(): ([7, 5, 7, 6]: List<Nat>).idxOf(8) = 4 { refl }
+theorem lookup_0(): ([]: List<Pair<Nat, Nat>>).lookup(1) = None { refl }
+theorem lookup_1(): ([]: List<Pair<Nat, Nat>>).lookup(2) = None { refl }
+theorem lookup_2(): ([]: List<Pair<Nat, Nat>>).lookup(3) = None { refl }
+theorem lookup_3(): ([Pair(1, 10)]: List<Pair<Nat, Nat>>).lookup(1) = Some(10) { refl }
+theorem lookup_4(): ([Pair(1, 10)]: List<Pair<Nat, Nat>>).lookup(2) = None { refl }
+theorem lookup_5(): ([Pair(1, 10)]: List<Pair<Nat, Nat>>).lookup(3) = None { refl }
+theorem lookup_6(): ([Pair(1, 10), Pair(2, 20), Pair(1, 30)]: List<Pair<Nat, Nat>>).lookup(1) = Some(10) { refl }
+theorem lookup_7(): ([Pair(1, 10), Pair(2, 20), Pair(1, 30)]: List<Pair<Nat, Nat>>).lookup(2) = Some(20) { refl }
+theorem lookup_8(): ([Pair(1, 10), Pair(2, 20), Pair(1, 30)]: List<Pair<Nat, Nat>>).lookup(3) = None { refl }
+theorem filterMap_0(): ([]: List<Nat>).filterMap(λ x => if x % 2 == 1 { Some(x * 10) } else { None }) = [] { refl }
+theorem filterMap_1(): ([5]: List<Nat>).filterMap(λ x => if x % 2 == 1 { Some(x * 10) } else { None }) = [50] { refl }
+theorem filterMap_2(): ([5, 6, 7]: List<Nat>).filterMap(λ x => if x % 2 == 1 { Some(x * 10) } else { None }) = [50, 70] { refl }
+theorem filterMap_3(): ([7, 5, 7, 6]: List<Nat>).filterMap(λ x => if x % 2 == 1 { Some(x * 10) } else { None }) = [70, 50, 70] { refl }
+theorem findSome_0(): ([]: List<Nat>).findSome(λ x => if x % 2 == 0 { Some(x * 10) } else { None }) = None { refl }
+theorem findSome_1(): ([5]: List<Nat>).findSome(λ x => if x % 2 == 0 { Some(x * 10) } else { None }) = None { refl }
+theorem findSome_2(): ([5, 6, 7]: List<Nat>).findSome(λ x => if x % 2 == 0 { Some(x * 10) } else { None }) = Some(60) { refl }
+theorem findSome_3(): ([7, 5, 7, 6]: List<Nat>).findSome(λ x => if x % 2 == 0 { Some(x * 10) } else { None }) = Some(60) { refl }
+theorem eraseIdx_0(): ([]: List<Nat>).eraseIdx(0) = [] { refl }
+theorem eraseIdx_1(): ([]: List<Nat>).eraseIdx(1) = [] { refl }
+theorem eraseIdx_2(): ([]: List<Nat>).eraseIdx(3) = [] { refl }
+theorem eraseIdx_3(): ([]: List<Nat>).eraseIdx(4) = [] { refl }
+theorem eraseIdx_4(): ([5]: List<Nat>).eraseIdx(0) = [] { refl }
+theorem eraseIdx_5(): ([5]: List<Nat>).eraseIdx(1) = [5] { refl }
+theorem eraseIdx_6(): ([5]: List<Nat>).eraseIdx(3) = [5] { refl }
+theorem eraseIdx_7(): ([5]: List<Nat>).eraseIdx(4) = [5] { refl }
+theorem eraseIdx_8(): ([5, 6, 7]: List<Nat>).eraseIdx(0) = [6, 7] { refl }
+theorem eraseIdx_9(): ([5, 6, 7]: List<Nat>).eraseIdx(1) = [5, 7] { refl }
+theorem eraseIdx_10(): ([5, 6, 7]: List<Nat>).eraseIdx(3) = [5, 6, 7] { refl }
+theorem eraseIdx_11(): ([5, 6, 7]: List<Nat>).eraseIdx(4) = [5, 6, 7] { refl }
+theorem eraseIdx_12(): ([7, 5, 7, 6]: List<Nat>).eraseIdx(0) = [5, 7, 6] { refl }
+theorem eraseIdx_13(): ([7, 5, 7, 6]: List<Nat>).eraseIdx(1) = [7, 7, 6] { refl }
+theorem eraseIdx_14(): ([7, 5, 7, 6]: List<Nat>).eraseIdx(3) = [7, 5, 7] { refl }
+theorem eraseIdx_15(): ([7, 5, 7, 6]: List<Nat>).eraseIdx(4) = [7, 5, 7, 6] { refl }
+theorem reverse_0(): ([]: List<Nat>).rev() = [] { refl }
+theorem reverse_1(): ([5]: List<Nat>).rev() = [5] { refl }
+theorem reverse_2(): ([5, 6, 7]: List<Nat>).rev() = [7, 6, 5] { refl }
+theorem reverse_3(): ([7, 5, 7, 6]: List<Nat>).rev() = [6, 7, 5, 7] { refl }
+theorem take_0(): ([]: List<Nat>).take(0) = [] { refl }
+theorem take_1(): ([]: List<Nat>).take(1) = [] { refl }
+theorem take_2(): ([]: List<Nat>).take(3) = [] { refl }
+theorem take_3(): ([]: List<Nat>).take(9) = [] { refl }
+theorem take_4(): ([5]: List<Nat>).take(0) = [] { refl }
+theorem take_5(): ([5]: List<Nat>).take(1) = [5] { refl }
+theorem take_6(): ([5]: List<Nat>).take(3) = [5] { refl }
+theorem take_7(): ([5]: List<Nat>).take(9) = [5] { refl }
+theorem take_8(): ([5, 6, 7]: List<Nat>).take(0) = [] { refl }
+theorem take_9(): ([5, 6, 7]: List<Nat>).take(1) = [5] { refl }
+theorem take_10(): ([5, 6, 7]: List<Nat>).take(3) = [5, 6, 7] { refl }
+theorem take_11(): ([5, 6, 7]: List<Nat>).take(9) = [5, 6, 7] { refl }
+theorem take_12(): ([7, 5, 7, 6]: List<Nat>).take(0) = [] { refl }
+theorem take_13(): ([7, 5, 7, 6]: List<Nat>).take(1) = [7] { refl }
+theorem take_14(): ([7, 5, 7, 6]: List<Nat>).take(3) = [7, 5, 7] { refl }
+theorem take_15(): ([7, 5, 7, 6]: List<Nat>).take(9) = [7, 5, 7, 6] { refl }
+theorem drop_0(): ([]: List<Nat>).drop(0) = [] { refl }
+theorem drop_1(): ([]: List<Nat>).drop(1) = [] { refl }
+theorem drop_2(): ([]: List<Nat>).drop(3) = [] { refl }
+theorem drop_3(): ([]: List<Nat>).drop(9) = [] { refl }
+theorem drop_4(): ([5]: List<Nat>).drop(0) = [5] { refl }
+theorem drop_5(): ([5]: List<Nat>).drop(1) = [] { refl }
+theorem drop_6(): ([5]: List<Nat>).drop(3) = [] { refl }
+theorem drop_7(): ([5]: List<Nat>).drop(9) = [] { refl }
+theorem drop_8(): ([5, 6, 7]: List<Nat>).drop(0) = [5, 6, 7] { refl }
+theorem drop_9(): ([5, 6, 7]: List<Nat>).drop(1) = [6, 7] { refl }
+theorem drop_10(): ([5, 6, 7]: List<Nat>).drop(3) = [] { refl }
+theorem drop_11(): ([5, 6, 7]: List<Nat>).drop(9) = [] { refl }
+theorem drop_12(): ([7, 5, 7, 6]: List<Nat>).drop(0) = [7, 5, 7, 6] { refl }
+theorem drop_13(): ([7, 5, 7, 6]: List<Nat>).drop(1) = [5, 7, 6] { refl }
+theorem drop_14(): ([7, 5, 7, 6]: List<Nat>).drop(3) = [6] { refl }
+theorem drop_15(): ([7, 5, 7, 6]: List<Nat>).drop(9) = [] { refl }
+theorem range_from_0(): List::range_from(0, 0) = [] { refl }
+theorem range_from_1(): List::range_from(0, 1) = [0] { refl }
+theorem range_from_2(): List::range_from(0, 4) = [0, 1, 2, 3] { refl }
+theorem range_from_3(): List::range_from(3, 0) = [] { refl }
+theorem range_from_4(): List::range_from(3, 1) = [3] { refl }
+theorem range_from_5(): List::range_from(3, 4) = [3, 4, 5, 6] { refl }
+theorem find_0(): ([]: List<Nat>).find(λ x => 4 < x) = None { refl }
+theorem find_1(): ([]: List<Nat>).find(λ x => 5 < x) = None { refl }
+theorem find_2(): ([]: List<Nat>).find(λ x => 7 < x) = None { refl }
+theorem find_3(): ([5]: List<Nat>).find(λ x => 4 < x) = Some(5) { refl }
+theorem find_4(): ([5]: List<Nat>).find(λ x => 5 < x) = None { refl }
+theorem find_5(): ([5]: List<Nat>).find(λ x => 7 < x) = None { refl }
+theorem find_6(): ([5, 6, 7]: List<Nat>).find(λ x => 4 < x) = Some(5) { refl }
+theorem find_7(): ([5, 6, 7]: List<Nat>).find(λ x => 5 < x) = Some(6) { refl }
+theorem find_8(): ([5, 6, 7]: List<Nat>).find(λ x => 7 < x) = None { refl }
+theorem find_9(): ([7, 5, 7, 6]: List<Nat>).find(λ x => 4 < x) = Some(7) { refl }
+theorem find_10(): ([7, 5, 7, 6]: List<Nat>).find(λ x => 5 < x) = Some(7) { refl }
+theorem find_11(): ([7, 5, 7, 6]: List<Nat>).find(λ x => 7 < x) = None { refl }
+theorem head_0(): ([]: List<Nat>).head() = None { refl }
+theorem head_1(): ([5]: List<Nat>).head() = Some(5) { refl }
+theorem head_2(): ([5, 6, 7]: List<Nat>).head() = Some(5) { refl }
+theorem head_3(): ([7, 5, 7, 6]: List<Nat>).head() = Some(7) { refl }
+theorem headD_0(): ([]: List<Nat>).head_or(9) = 9 { refl }
+theorem headD_1(): ([5]: List<Nat>).head_or(9) = 5 { refl }
+theorem headD_2(): ([5, 6, 7]: List<Nat>).head_or(9) = 5 { refl }
+theorem headD_3(): ([7, 5, 7, 6]: List<Nat>).head_or(9) = 7 { refl }
+theorem nth_0(): ([]: List<Nat>).nth(0) = None { refl }
+theorem nth_1(): ([]: List<Nat>).nth(1) = None { refl }
+theorem nth_2(): ([]: List<Nat>).nth(3) = None { refl }
+theorem nth_3(): ([]: List<Nat>).nth(4) = None { refl }
+theorem nth_4(): ([5]: List<Nat>).nth(0) = Some(5) { refl }
+theorem nth_5(): ([5]: List<Nat>).nth(1) = None { refl }
+theorem nth_6(): ([5]: List<Nat>).nth(3) = None { refl }
+theorem nth_7(): ([5]: List<Nat>).nth(4) = None { refl }
+theorem nth_8(): ([5, 6, 7]: List<Nat>).nth(0) = Some(5) { refl }
+theorem nth_9(): ([5, 6, 7]: List<Nat>).nth(1) = Some(6) { refl }
+theorem nth_10(): ([5, 6, 7]: List<Nat>).nth(3) = None { refl }
+theorem nth_11(): ([5, 6, 7]: List<Nat>).nth(4) = None { refl }
+theorem nth_12(): ([7, 5, 7, 6]: List<Nat>).nth(0) = Some(7) { refl }
+theorem nth_13(): ([7, 5, 7, 6]: List<Nat>).nth(1) = Some(5) { refl }
+theorem nth_14(): ([7, 5, 7, 6]: List<Nat>).nth(3) = Some(6) { refl }
+theorem nth_15(): ([7, 5, 7, 6]: List<Nat>).nth(4) = None { refl }
+theorem zip_0(): ([]: List<Nat>).zip(([]: List<Nat>)) = [] { refl }
+theorem zip_1(): ([]: List<Nat>).zip(([5]: List<Nat>)) = [] { refl }
+theorem zip_2(): ([]: List<Nat>).zip(([5, 6, 7]: List<Nat>)) = [] { refl }
+theorem zip_3(): ([]: List<Nat>).zip(([7, 5, 7, 6]: List<Nat>)) = [] { refl }
+theorem zip_4(): ([5]: List<Nat>).zip(([]: List<Nat>)) = [] { refl }
+theorem zip_5(): ([5]: List<Nat>).zip(([5]: List<Nat>)) = [Pair(5, 5)] { refl }
+theorem zip_6(): ([5]: List<Nat>).zip(([5, 6, 7]: List<Nat>)) = [Pair(5, 5)] { refl }
+theorem zip_7(): ([5]: List<Nat>).zip(([7, 5, 7, 6]: List<Nat>)) = [Pair(5, 7)] { refl }
+theorem zip_8(): ([5, 6, 7]: List<Nat>).zip(([]: List<Nat>)) = [] { refl }
+theorem zip_9(): ([5, 6, 7]: List<Nat>).zip(([5]: List<Nat>)) = [Pair(5, 5)] { refl }
+theorem zip_10(): ([5, 6, 7]: List<Nat>).zip(([5, 6, 7]: List<Nat>)) = [Pair(5, 5), Pair(6, 6), Pair(7, 7)] { refl }
+theorem zip_11(): ([5, 6, 7]: List<Nat>).zip(([7, 5, 7, 6]: List<Nat>)) = [Pair(5, 7), Pair(6, 5), Pair(7, 7)] { refl }
+theorem zip_12(): ([7, 5, 7, 6]: List<Nat>).zip(([]: List<Nat>)) = [] { refl }
+theorem zip_13(): ([7, 5, 7, 6]: List<Nat>).zip(([5]: List<Nat>)) = [Pair(7, 5)] { refl }
+theorem zip_14(): ([7, 5, 7, 6]: List<Nat>).zip(([5, 6, 7]: List<Nat>)) = [Pair(7, 5), Pair(5, 6), Pair(7, 7)] { refl }
+theorem zip_15(): ([7, 5, 7, 6]: List<Nat>).zip(([7, 5, 7, 6]: List<Nat>)) = [Pair(7, 7), Pair(5, 5), Pair(7, 7), Pair(6, 6)] { refl }
+theorem option_any_0(): (None: Option<Nat>).any(λ x => x < 5) = False { refl }
+theorem option_any_1(): (Some(3): Option<Nat>).any(λ x => x < 5) = True { refl }
+theorem option_any_2(): (Some(8): Option<Nat>).any(λ x => x < 5) = False { refl }
+theorem option_all_0(): (None: Option<Nat>).all(λ x => x < 5) = True { refl }
+theorem option_all_1(): (Some(3): Option<Nat>).all(λ x => x < 5) = True { refl }
+theorem option_all_2(): (Some(8): Option<Nat>).all(λ x => x < 5) = False { refl }
+theorem option_filter_0(): (None: Option<Nat>).filter(λ x => x < 5) = None { refl }
+theorem option_filter_1(): (Some(3): Option<Nat>).filter(λ x => x < 5) = Some(3) { refl }
+theorem option_filter_2(): (Some(8): Option<Nat>).filter(λ x => x < 5) = None { refl }
+theorem option_or_0(): (None: Option<Nat>).or((None: Option<Nat>)) = None { refl }
+theorem option_or_1(): (None: Option<Nat>).or((Some(3): Option<Nat>)) = Some(3) { refl }
+theorem option_or_2(): (None: Option<Nat>).or((Some(8): Option<Nat>)) = Some(8) { refl }
+theorem option_or_3(): (Some(3): Option<Nat>).or((None: Option<Nat>)) = Some(3) { refl }
+theorem option_or_4(): (Some(3): Option<Nat>).or((Some(3): Option<Nat>)) = Some(3) { refl }
+theorem option_or_5(): (Some(3): Option<Nat>).or((Some(8): Option<Nat>)) = Some(3) { refl }
+theorem option_or_6(): (Some(8): Option<Nat>).or((None: Option<Nat>)) = Some(8) { refl }
+theorem option_or_7(): (Some(8): Option<Nat>).or((Some(3): Option<Nat>)) = Some(8) { refl }
+theorem option_or_8(): (Some(8): Option<Nat>).or((Some(8): Option<Nat>)) = Some(8) { refl }
+theorem option_toList_0(): (None: Option<Nat>).toList() = [] { refl }
+theorem option_toList_1(): (Some(3): Option<Nat>).toList() = [3] { refl }
+theorem option_toList_2(): (Some(8): Option<Nat>).toList() = [8] { refl }
+theorem bool_toNat_0(): True.toNat() = 1 { refl }
+theorem bool_toNat_1(): False.toNat() = 0 { refl }
+theorem log2_0(): (0: Nat).log2() = 0 { refl }
+theorem log2_1(): (1: Nat).log2() = 0 { refl }
+theorem log2_2(): (2: Nat).log2() = 1 { refl }
+theorem log2_3(): (3: Nat).log2() = 1 { refl }
+theorem log2_4(): (4: Nat).log2() = 2 { refl }
+theorem log2_5(): (7: Nat).log2() = 2 { refl }
+theorem log2_6(): (8: Nat).log2() = 3 { refl }
+theorem log2_7(): (255: Nat).log2() = 7 { refl }
+theorem log2_8(): (256: Nat).log2() = 8 { refl }
+theorem log2_9(): (4095: Nat).log2() = 11 { refl }
+theorem log2_10(): (4096: Nat).log2() = 12 { refl }
+theorem log2_11(): (4294967296: Nat).log2() = 32 { refl }
+theorem log2_12(): (18446744073709551615: Nat).log2() = 63 { refl }
+theorem log2_13(): (18446744073709551616: Nat).log2() = 64 { refl }
+theorem log2_14(): (1606938044258990275541962092341162602522202993782792835301381: Nat).log2() = 200 { refl }
+theorem nat_min_0(): (0: Nat).min(0) = 0 { refl }
+theorem nat_min_1(): (0: Nat).min(3) = 0 { refl }
+theorem nat_min_2(): (0: Nat).min(9) = 0 { refl }
+theorem nat_min_3(): (3: Nat).min(0) = 0 { refl }
+theorem nat_min_4(): (3: Nat).min(3) = 3 { refl }
+theorem nat_min_5(): (3: Nat).min(9) = 3 { refl }
+theorem nat_min_6(): (7: Nat).min(0) = 0 { refl }
+theorem nat_min_7(): (7: Nat).min(3) = 3 { refl }
+theorem nat_min_8(): (7: Nat).min(9) = 7 { refl }
+theorem nat_max_0(): (0: Nat).max(0) = 0 { refl }
+theorem nat_max_1(): (0: Nat).max(3) = 3 { refl }
+theorem nat_max_2(): (0: Nat).max(9) = 9 { refl }
+theorem nat_max_3(): (3: Nat).max(0) = 3 { refl }
+theorem nat_max_4(): (3: Nat).max(3) = 3 { refl }
+theorem nat_max_5(): (3: Nat).max(9) = 9 { refl }
+theorem nat_max_6(): (7: Nat).max(0) = 7 { refl }
+theorem nat_max_7(): (7: Nat).max(3) = 7 { refl }
+theorem nat_max_8(): (7: Nat).max(9) = 9 { refl }

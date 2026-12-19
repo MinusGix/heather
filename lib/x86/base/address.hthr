@@ -18,10 +18,9 @@ import bool;
 import nat;
 import list;
 import pair;
-import x86::base::prelude;
-import x86::base::bits;
-import x86::base::table;
-import x86::base::size;
+export import x86::base::bits;
+export import x86::base::table;
+export import x86::base::size;
 
 def PAddr: Type = Nat;
 

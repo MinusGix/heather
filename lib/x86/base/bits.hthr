@@ -26,7 +26,7 @@ import pair;
 export import bitvec;
 export import bitvec_div;
 import bitvec_resize;
-import x86::base::prelude;
+export import x86::base::prelude;
 
 /// An `n`-bit word. The model uses the functions below, negation, literals such as `5#64`, and
 /// `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.

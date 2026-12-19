@@ -17,6 +17,7 @@
 
 import bool;
 import nat;
+export import x86::base::prelude;
 
 /// A total map: register files, memory, per-processor state.
 record Table<K, A> { lookup: K → A }
