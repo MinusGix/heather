@@ -28,10 +28,6 @@ use crate::harness::{Case, Family};
 use super::cloned_runner;
 use super::scale::sweep;
 
-pub fn families() -> Vec<Family> {
-    vec![match_arm_checks(), match_plain_checks(), match_arm_type_size(), loops_word_body()]
-}
-
 /// `k` lets, each checking `mk(e) : T(e)` against `Nat`: the types differ as
 /// written and agree by δ, so each goes through the checking fallback. `e`
 /// is `s` nested `mix`es of `n`, which is the size of both types.
@@ -55,7 +51,7 @@ fn checks(k: u64, s: u64, in_arm: bool) -> String {
 /// **Lower bound: linear in k**, at the control's per-unit cost: whether the
 /// test occurs in a type is a read of the type, and a miss should cost no
 /// more than the comparison that sent the term there.
-fn match_arm_checks() -> Family {
+pub(super) fn match_arm_checks() -> Family {
     Family {
         name: "match/arm-checks",
         what: "k fallback checks inside a plain match's arm (control: match/plain-checks)",
@@ -70,7 +66,7 @@ fn match_arm_checks() -> Family {
 }
 
 /// The control: the same `k` checks with no `match` around them.
-fn match_plain_checks() -> Family {
+pub(super) fn match_plain_checks() -> Family {
     Family {
         name: "match/plain-checks",
         what: "the same k fallback checks outside any match (the control)",
@@ -84,7 +80,7 @@ fn match_plain_checks() -> Family {
 /// Thirty-two checks in an arm, over types of growing size. **Lower bound:
 /// the control's**, which is linear in `s` because the comparison itself
 /// reads the types.
-fn match_arm_type_size() -> Family {
+pub(super) fn match_arm_type_size() -> Family {
     Family {
         name: "match/arm-type-size",
         what: "32 fallback checks in a plain match's arm, over types of size s",
@@ -99,12 +95,14 @@ fn match_arm_type_size() -> Family {
 /// `for` over words needs (`u64`, and the word range's `decreases` proof).
 /// Setup, never timed.
 fn words_base() -> Elaborator {
-    let mut e = super::prelude();
     let root = super::corpus::lib_dir().join("std/tactic/bitvec_omega.hthr");
-    for (module, src) in super::corpus::closure(&root) {
-        let errs = e.check_module_source(&module, &src);
-        assert!(errs.is_empty(), "words base: module `{module}` does not check: {}", errs[0].render(&src));
+    let modules = super::corpus::closure(&root);
+    if let Some(load) = crate::harness::smoke_base() {
+        let specs: Vec<_> = modules.iter().flatten().map(|m| (m.name.as_str(), m.src.as_str())).collect();
+        return load(&specs);
     }
+    let mut e = super::prelude();
+    super::check_closure(&mut e, &modules).expect("words base");
     e
 }
 
@@ -116,7 +114,7 @@ fn words_base() -> Elaborator {
 /// the spelled body doubled per statement and every operator's carrier probe
 /// re-elaborated it. A value read twice is now bound once
 /// (`measure::subst_shared`).
-fn loops_word_body() -> Family {
+pub(super) fn loops_word_body() -> Family {
     let base = words_base();
     let src = |k: u64| {
         let body = "        r.a := r.a + i;\n".repeat(k as usize);

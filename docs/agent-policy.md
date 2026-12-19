@@ -1,9 +1,8 @@
 # Agent policy: what a thread may decide, and what it asks
 
 Status: **direction adopted by Minus, 2026-11-02; the details below are a
-draft for his review.** Nothing in it is enforced by tooling yet; each
-mechanism has an issue (§8). Until then, threads follow it by reading it,
-the way they follow `CLAUDE.md`.
+draft for his review.** The tracker checks queue structure and links.
+Agents apply the judgment calls below.
 
 A *thread* here is any agent session working on Heather: a Projects thread
 today, a session of Minus's own harness later. The policy is written against
@@ -32,6 +31,38 @@ Minus's ask (2026-11-02), after a review of how the tracker had grown:
   served no milestone, most of them in `language`, `kernel` and
   `infrastructure`, with a median of over a month since their last update.
 - Requiring a PR for tracker bookkeeping is ceremony with no reviewer.
+
+## Keeping a round connected to use
+
+The [Core queue](../work/README.md) records current requests. Minus sets
+their order. When choosing work, check `scripts/issue queue`. A direct
+request takes precedence. Capture a major request that would otherwise
+be lost in chat in the relevant handoff or Inbox. Preserve the intended
+outcome and mark any inferred proposal as such. Ordinary bugs stay in issues.
+
+Before another round of special cases, step back. What real caller, proof
+or program is this meant to enable? Try it through the supported interface.
+If the same gap recurs, compare two cases and look for the rule or API that
+would handle both. For example, after a new owned function links, try a
+second instantiation from a Rust client and record which proofs or shims
+still have to be written by hand. For research, state the claim and the
+example or counterexample that would change the next decision.
+
+Keep making small improvements that serve the actual goal, even when the
+issue omitted them. Fix a weak foundation properly when a real use calls
+for it. If the next refinement only expands a local catalogue of cases,
+record its value and return to the caller. A substantial detour keeps its
+return step in the handoff. Recheck the original use after the fix.
+
+At a meaningful handoff, update the matching workstream in place. Write
+the overview for Minus. Give a concrete example of what works and what
+still gets in the way. Keep technical detail, links and implementation
+questions in Resume or Handoff. Record remaining limitations,
+unverified paths and manual steps. Put user-visible limitations in the
+owning guide and give significant unfinished work an issue or explicit
+decision. Report where to resume. When asked for directions, use
+`scripts/issue queue --review` to surface neglected requests and choices.
+A small standalone fix needs no new workstream.
 
 ## 1. Enabling work invests ahead of demand
 
@@ -88,8 +119,9 @@ A request is **granted by default** when the dependency is any of:
   no design question in it (a missing lemma in the module it is working in,
   a diagnostic that lies, a cost the issue already explains).
 
-Granted means the dependency gets worked on next, by this thread or a
-separate one, built per §1, and the grant is logged on both issues.
+A grant lets the thread pursue the dependency under §1. Log the grant on
+both issues. Fix a blocker or an improvement that serves the current goal
+as part of the round. A grant alone leaves the Core queue order unchanged.
 
 Everything else **asks Minus**: a dependency that is new, crosses into
 another area, changes a design doc's decision, or would start a round that

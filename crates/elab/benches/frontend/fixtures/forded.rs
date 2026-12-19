@@ -54,15 +54,11 @@ use super::scale::indexed_sweep;
 
 const ADD: &str = "fn add(a: Nat, b: Nat) -> Nat { match b { Zero => a, Succ(k) => Succ(add(a, k)) } }\n";
 
-pub fn families() -> Vec<Family> {
-    vec![computed_arms(), occurrences(), declared_index_tags(), declared_index_branching()]
-}
-
 /// A route-2b family with `n` constructors — computed result indices,
 /// recursive children — and the `n`-arm `match` over it. Every arm carries
 /// its own copy of the fording machinery, so this is §14.2's multiplier at
 /// its most direct.
-fn computed_arms() -> Family {
+pub(super) fn computed_arms() -> Family {
     let src = |n: u64| {
         let mut ctors = vec!["    C0                                    : F(0),".to_string()];
         let mut arms = vec!["        C0 => 0,".to_string()];
@@ -115,7 +111,7 @@ fn computed_arms() -> Family {
 /// and the number that matters is the **per-occurrence cost**: what a user
 /// pays for each place a forded family is mentioned. That per-unit figure is
 /// the one the kernel-def round should move, and it is printed per case.
-fn occurrences() -> Family {
+pub(super) fn occurrences() -> Family {
     let fam = format!(
         "{ADD}inductive F : (n: Nat) -> Type {{\n\
          \x20   C0                                    : F(0),\n\
@@ -193,7 +189,7 @@ fn occurrences() -> Family {
 /// the falsifier where it is. When the kernel-def round retires that
 /// negative, the sweep can gain a branching row and this comment is the
 /// pointer to why it did not have one.
-fn declared_index_tags() -> Family {
+pub(super) fn declared_index_tags() -> Family {
     let src = |n: u64| {
         let mut shape = vec!["SLeaf".to_string(), "SBud(s: Shape)".to_string()];
         for i in 2..n {
@@ -275,7 +271,7 @@ fn declared_index_tags() -> Family {
 /// family's 2.66: `BDup`'s non-linear result index makes it a form-B arm, and
 /// a form-B arm has no per-index-constructor inversion to pay for. The band is
 /// wide because this is one machine on one day.
-fn declared_index_branching() -> Family {
+pub(super) fn declared_index_branching() -> Family {
     let src = |n: u64| {
         let mut shape = vec!["SLeaf".to_string(), "SNode(l: Shape, r: Shape)".to_string()];
         for i in 2..n {

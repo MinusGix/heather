@@ -25,6 +25,8 @@
 //! will need at the lexer once minted names carry its marker.
 
 use crate::Elaborator;
+use crate::name_lookup::NameLookup;
+use crate::names::NameKind;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use crate::module_delta::Deltas;
@@ -157,7 +159,19 @@ impl Elaborator {
             return None;
         }
         let access = self.representations.access();
-        match access.restricted.get(name)? {
+        let restriction = access.restricted.get(name)?;
+        // Restrictions record surface spellings across the whole session.
+        // A sibling may already have designated `f#State`, `f#Zero` or `f#obl_1`.
+        // While building our own family we can still cite its checked parts
+        // by their minted names. Keep every other restriction in force.
+        if matches!(restriction, Restriction::Designed(_))
+            && self.scope.family_prefix.as_deref().is_some_and(|prefix| name.starts_with(prefix))
+            && (NameLookup(self).own_declares(name, &[NameKind::Global])
+                || NameLookup(self).own_declares(name, &[NameKind::Inductive]))
+        {
+            return None;
+        }
+        match restriction {
             Restriction::Designed(d) => Some(format!(
                 "`{name}` is a generated name and is not part of the surface — write \
                  `{d}` (docs/native/repr-access-spellings-design.md §2)"

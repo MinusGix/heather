@@ -493,3 +493,100 @@ fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096
     derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
     within_requests(budget, frame_auto(rules := rules, derives := derives, sources := sources, decisions := decisions, derive_fields := derive_fields))
 }
+
+// Prefer an equation for an equation and a fact about the same predicate
+// for a predicate. Opaque and cut nodes cannot rule out a match.
+priv fn same_step_head(want, fact: SHead) → Bool {
+    match fact {
+        SOpaque => True,
+        SCut => True,
+        _ => match want {
+            SGlobal(r, _) => match fact { SGlobal(k, _) => r.id.same(k.id), _ => False },
+            SEq => match fact { SEq => True, _ => False },
+            SPi => match fact { SPi => True, _ => False },
+            _ => True,
+        },
+    }
+}
+
+// Explicit hints get a full conversion check. For inferred facts try the
+// likely matches, then the solver, before paying for unrelated conversions.
+// A differently named proposition can still be a definitional alias.
+priv fn step_from_facts(s: SnapInfo, n: SNode, ids: List<Nat>, facts: List<TypedProof>, next: Tac<Expr>, prefer_head: Bool) → Tac<Expr> {
+    let goal = GoalInfo(n.handle, []);
+    let use = λ (ps: List<TypedProof>) => match ps {
+        Nil => next,
+        _ => match <- attempt(field_premise(ps, goal)) {
+            Done(p) => pure(p),
+            Failed(_, _) => next,
+        },
+    };
+    match prefer_head {
+        False => use(facts),
+        True => {
+            let relevant = facts.zip(ids).filter(λ row => match s.entry(row.snd) {
+                Accepted(f) => same_step_head(n.head, f.head),
+                Refused(_) => True,
+            }).map(λ row => row.fst);
+            match relevant.len().same(facts.len()) {
+                True => use(facts),
+                False => match <- attempt(use(relevant)) {
+                    Done(p) => pure(p),
+                    Failed(msg, ns) => match <- attempt(field_premise(facts, goal)) {
+                        Done(p) => pure(p),
+                        Failed(_, _) => fail(msg, ns),
+                    },
+                },
+            }
+        },
+    }
+}
+
+// A loop's induction hypothesis often takes separate premises instead of
+// a record. Keep unchanged premises, then use the current branch's facts
+// and arithmetic for the changed ones. Do not split on the next state.
+// An induction principle binds the IH before the specialized invariant.
+// Its first domain may therefore live outside several useful hypotheses.
+// Weaken the domain into the caller's scope before opening it or asking
+// arithmetic, and compare the unchanged premises in that same snapshot.
+fn step_premise(anchor: Handle, facts: List<TypedProof>, changed: Tac<Expr>, prefer_head: Bool := False) → Tac<Expr> {
+    let g <- goal();
+    let known = g.locals.map(λ l => TypedProof(Local(l.ref), l.ty)) ++ facts;
+    let roots = Cons(g.target, known.map(λ p => p.ty));
+    let s <- snapshot_at(anchor, roots, 0, 512).or_fail("advance: ");
+    match s.roots {
+        Nil => fail("advance: missing premise", []),
+        Cons(i, ids) => {
+            match known.zip(ids).find(λ row => row.snd.same(i)) {
+                Some(row) => pure(row.fst.proof),
+                None => {
+                    let n <- pure(s.entry(i)).or_fail("advance: ");
+                    let next = focus(GoalInfo(n.handle, g.locals), changed);
+                    match facts {
+                        Nil => next,
+                        _ => step_from_facts(s, n, ids.drop(g.locals.len()), facts, next, prefer_head),
+                    }
+                },
+            }
+        },
+    }
+}
+
+priv fn step_arith(facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    match <- arith_at(g.target, facts.map(λ f => f.proof)) {
+        Accepted(p) => pure(Hd(p)),
+        Refused(why) => fail("advance: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", why))]),
+    }
+}
+
+fn advance(step: Expr, hints: List<Expr> := [], budget: Nat := 256) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        let s <- snapshot_for(g, 1, 512).or_fail("advance: ");
+        let projected <- evidence_fields(s, [EvidenceRule("logic::And")]);
+        let given <- prepare_proofs(hints);
+        let facts = given ++ projected;
+        complete(apply(step, step_premise(g.target, facts, step_arith(facts))))
+    })
+}

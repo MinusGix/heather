@@ -7,6 +7,8 @@ the program. Writing a reusable theorem should do most of the work of
 teaching the automation.
 
 The first experiment uses [SwissTable](../../lib/std/data/swiss_table.hthr).
+Both probe loops and SortedVec binary search now use
+[`by verify_loop()`](#verifying-a-loop).
 The longer-term test is a verified compiler pass. A traversal that maintains
 an environment and a semantic relation needs many of the same operations.
 
@@ -18,13 +20,13 @@ for development. They do not gate CI.
 
 | Theorem | T10 | Current | Goal | What it tests |
 |---|---:|---:|---:|---|
-| `swiss_find_slot_run_spec` | 63 | 31 | 10 | Interpret scan outcomes, extend a visited prefix |
-| `swiss_probe_insert_run_spec` | 83 | 36 | 15 | Preserve a candidate and two independent prefixes |
+| `swiss_find_slot_run_spec` | 63 | 1 | 10 | Interpret scan outcomes, extend a visited prefix |
+| `swiss_probe_insert_run_spec` | 83 | 1 | 15 | Preserve a candidate and two independent prefixes |
 | `swiss_commit_insert_spec` | 85 | 27 | 15 | Evaluate guards from a prior call's postcondition |
 | `swiss_insert_fresh_valid` | 69 | 35 | 15 | Compose writes, observations, membership and counters |
-| `swiss_remove_present_valid` | 85 | 38 | 15 | Preserve the probe invariant across conditional deletion |
-| [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 41 | 10 | Transfer to a shrinking interval and sortedness |
-| **Body lines** | **426** | **208** | **80** | |
+| `swiss_remove_present_valid` | 85 | 37 | 15 | Preserve the probe invariant across conditional deletion |
+| [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 1 | 10 | Transfer to a shrinking interval and sortedness |
+| **Body lines** | **426** | **102** | **80** | |
 
 The original estimate of roughly 440 lines included some signatures and
 comments. Count nonblank code lines inside each outer pair of braces.
@@ -48,17 +50,21 @@ saved ten more body lines and added ten lines of counting laws.
 [Inferring counter updates](#inferring-counter-updates) removes those laws
 and saves another eleven body lines. [Sharing a write decision](#sharing-a-write-decision)
 adds one body line and two lines of registration and defaults.
-**Net saving is 152 code lines** across the three benchmark modules, 135 before counting
-the transfer. General tactics,
-the host API and tests are outside that count. The script charges every
+[Return inference](#inferring-return-equations) and
+[branch steps](#advancing-an-invariant-in-one-branch) remove sixteen body
+lines and add two lines of registration and imports.
+[Loop verification](#verifying-a-loop) saves another 90 body lines and
+adds 33 lines of lemmas, registrations and imports.
+**Net saving is 223 code lines** across the three benchmark modules,
+206 before counting the transfer. General tactics, the host API and
+tests are outside that count. The script charges every
 change outside the six bodies in those files, including unrelated edits.
-A useful milestone should halve the combined source cost including new
-domain-specific machinery.
 
 ### Running the checks
 
 ```sh
 scripts/bench-proofs
+scripts/bench-proofs --loops
 cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
 scripts/bench-proofs --measure --paths
@@ -67,19 +73,24 @@ scripts/bench-proofs --measure --scanner
 scripts/bench-proofs --measure
 ```
 
-The first command needs only Git and Python. Measurement checks with
-`--deny-axioms` and one kernel worker. It warms the modules, then uses
-`--only` separately for each SwissTable item, helper and scanner transition proof. The
-script refuses a selective run that also elaborates another declaration
-because its requests would be included in the same profile. The
-SortedVec row comes from a full uncached check because its extra tactic
-imports [bypass selective checking](../../issues/tactic-only-imports.md).
-A full profile has no module names on request spans, so that cell is
-unavailable. A zero elsewhere means no profiled tactic host requests.
-Built-in induction, rewriting and arithmetic still cost work.
+The first two commands need only Git and Python. The second compares
+the two probes and both binary searches with their versions before
+loop automation. It checks that the programs and the four theorem
+statements match. The six-proof T10 comparison keeps its original base.
+
+Measurement runs uncached
+checks with `--deny-axioms`, one kernel worker and `--timings`. It collects
+each declaration by module and item name in the first check that covers
+it, including imported helpers. It rejects a duplicate row in that check
+or a declaration missing from all checks. This works even when extra tactic imports
+[bypass selective checking](../../issues/tactic-only-imports.md).
+Requests count calls to the tactic host during that declaration, excluding
+generators. Built-in induction, rewriting and arithmetic still cost work.
 The last two columns count requests to split (`Branches` and `Cases`)
 and to restore a checkpoint (`Restore`). A single split can expose
 several arms, and a restore can discard a speculative proof.
+
+### Early contract experiment
 
 The first two columns below used the same release binary. The discovery
 column uses the compiler with forward tactics. Include the registration
@@ -129,7 +140,8 @@ and excludes the key at every earlier step. Functional induction on
 Before this experiment both loops repeated the same seven-line miss
 argument on their stop and advance paths. Both also expanded the evidence
 behind the hit. The two bodies had 100 local bindings and 40 explicit
-`omega` calls. They now have 33 and 5 respectively.
+`omega` calls. The first contract version had 33 and 3 respectively.
+The current proof bodies have no explicit bindings or arithmetic calls.
 
 ### Checked building blocks
 
@@ -152,8 +164,8 @@ The [loop tests](../../lib/_tests/std/core/loop_tests.hthr) exercise a
 second predicate in scope and reject evidence about the wrong index.
 The [SwissTable tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 prove that a word full of tombstones has an available lane and no empty
-lane. A future driver must leave the empty premise outstanding if given
-only availability. The [commit tests](../../lib/_tests/std/data/swiss_table_tests.hthr)
+lane. The loop tactic therefore leaves the empty premise outstanding if
+given only availability. The [commit tests](../../lib/_tests/std/data/swiss_table_tests.hthr)
 cover a different distinction. A valid candidate can still lead to refusal
 when only one empty slot remains.
 
@@ -167,8 +179,9 @@ contains no argument positions, projection names or premise recipes.
 register def scan_contract: ContractRule = ContractRule(name_of(swiss_scan_group), name_of(probe_scan_spec));
 ```
 
-The hit arm of lookup is now `True::True => by outcome()`. On the
-advance path, `extend_prefix(adv.left, h_prev, by outcome())` uses the
+With explicit induction, the hit arm of lookup can be written
+`True::True => by outcome()`. On the advance path,
+`extend_prefix(adv.left, h_prev, by outcome())` uses the
 same theorem with the negative guard. Where more than one field is
 needed, `let scan = by contract();` retains the entire record. If two
 calls are visible, use `by contract_at(test)` to choose the guard.
@@ -844,36 +857,363 @@ the ambiguity. Conversion supplies the trailing `+ 0` when needed.
 
 The pair fell from 3,687,756 to 2,712,997 evaluation steps (26.4%)
 and from 10,324 to 9,970 requests. Insertion pays a small cost to
-check for reuse. Removal still spells out the two equations so the
+check for reuse. At this stage removal still spelled out the two equations so the
 scheduler can see them before it constructs the write.
 
-## Next experiments
+## Inferring return equations
 
-A successful driver should eventually allow a proof as short as
-`by verify_loop()` when all its mathematical ingredients are available.
+Removal now supplies the result type once. A forward `have` has local
+evidence but no expected type, so it cannot read the enclosing result.
 
-1. **Interpret the rest of a path.** The scanner guard already selects a
-   field. Next connect EMPTY and availability to the other branch facts.
-   Derive facts only as demanded by a conclusion or invariant. Reuse a
-   plan across sibling arms and instantiate it in each arm's scope.
-   Never reuse evidence containing another arm's binders.
-2. **Compare the required and prior invariants.** Observe which
-   parameters changed. Carry fixed facts, apply exact advancement,
-   extend quantified prefixes and use local arithmetic on the remaining
-   bounds. Keep the candidate update abstract. The target is four outer
-   paths per probe loop regardless of nested candidate decisions.
-3. **Infer the return equations.** Use the result fields and the type
-   of the write's count law to predict the steps needed by preservation
-   before constructing the write. Remove both explicit targets while
-   retaining one split and measuring the cost of the extra inference.
-4. **Test transfer.** Keep binary search as an independent case. Moving
-   a bound by half an interval needs sorted monotonicity. The same
-   driver should accept that theorem and re-establish the remaining
-   interval and fuel obligations without SwissTable knowledge.
+```heather
+have effects = by write_inputs(ctrl2,
+    result := (RemoveResultSpec(m, ctrl, slots, len_u, empties_u, key, ctrl2, code): Type),
+    hints := [v.valid_ctrl, e1_nat, len1_nat]);
+```
 
-Build these operations in Heather on the [existing scoped queries and
-planning APIs](compositional-automation.md#planning-from-one-snapshot).
-Give each a bounded set of candidates and a checked result. A missing or
-ambiguous contract should report the call, branch and outstanding
-premise. Keep explicit theorem application available. A proof author
-should be able to supply one missing reason and resume automation there.
+The [write registration](../../lib/std/data/swiss_table.hthr) names
+`ctrl_count_delta` in `changes` and three byte laws in `classify`.
+The theorem now writes the old byte as `ctrl_byte_at(ctrl, g, l)`,
+definitionally equal to the previous expression. This gives the
+classifier the same term as the local full-lane and nonempty proofs.
+[The planner](../../lib/std/tactic/solver_elementary.hthr) matches the
+concrete write in a single change equation or a pair. It reads only the
+specialized conclusion. At this point the tag premises are still goals.
+Projecting the count proof itself would require solving them first.
+
+For each direct result field with a single constructor and a unique
+prior instance, the planner compares corresponding equations using the
+same observation matcher as `balances`. The change theorem and any
+classifier it uses must have their premises available locally or
+scheduled as write inputs. The old lane contributes one full byte and
+zero empty bytes. The new tag contributes zero full bytes, and its empty
+contribution stays symbolic. Dropping trailing zeros recovers the two
+equations shown above. They follow the write inputs in field order,
+before any explicit `targets`. The scheduler proves them together.
+Cancellation during preservation still requires the actual count proof.
+
+[Independent tests](../../lib/_tests/std/tactic/solver_elementary_tests.hthr)
+check one split for the write and none for preservation. They also
+exercise a reversed law and reject a wrong observation, an unscheduled
+premise, competing sources or changes, and an incorrect return value.
+
+The first version of inference took 746 host requests, up from 471
+when the equations were supplied. Opening each classifier once per
+write, comparing locals and hints in one snapshot per premise, and
+sharing the prior-invariant lookup across result fields brought that
+to **625 requests** out of 1,500. There is one `Cases` request in all
+three versions. A classification pattern can serve several summands.
+Each match starts a new application with its own arguments.
+
+These are counts for `write_inputs` alone. The declaration also uses
+other tactics. To isolate the call we used the tactic profile at its
+byte span in the removal proof with one kernel worker and
+`--deny-axioms`.
+
+## Advancing an invariant in one branch
+
+A recursive call can take its invariant as separate premises. In that
+case [`advance`](../../lib/std/tactic/solver_transition.hthr) applies a
+given induction hypothesis or specialized recursive theorem. It compares
+each required type with local types by snapshot identity, then tries
+explicit hints and projections of local conjunctions by conversion.
+Arithmetic gets the remaining obligations. Each call reads its own
+branch and has a 256-request budget. A failure identifies the missing
+premise. [Tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr)
+cover a fixed prefix, a changed index, an insufficient bound and the
+budget.
+
+Before the full loop tactic, the lookup proof carried the sentinel
+over and used the two parts of
+`probe_advance_next` to supply the exact increment and next group.
+Insertion also used the unconditional candidate guarantee from
+`next_res_valid`. Both proofs supplied the prefix extensions. The calls
+to `advance` took 36 and 56 requests respectively, with no splits.
+Binding the miss first keeps the elaborator from running `outcome()`
+twice while inferring the hint.
+
+```heather
+let miss = by outcome();
+by advance(ih, hints := [extend_prefix(adv.left, h_prev, miss)])
+```
+
+In [binary search](../../lib/std/data/sorted_vec.hthr), the branch that
+moves the lower bound ended in
+
+```heather
+by advance(bsearch_fuel_spec(xs, hs, target, f, mid + 1, hi))
+```
+
+The upper exclusion carried over. The proof used the branch comparison
+and `sorted_mono_le` explicitly for the new lower exclusion.
+Both projections of `half2_bounds` joined the existing bounds
+and the branch test to prove the interval and fuel obligations. The opposite
+branch exchanged the roles of the exclusions. `cs_grind()` handled both
+exits. The body fell from 41 to 27
+lines, 1,130 to 849 compact characters and 12 to 3 explicit `omega` calls.
+
+In a direct trial on the original statement, both `auto_induct()` and
+`auto_induct_with` given `half2_bounds`, `list_nth_of_at_sq` and
+`sorted_mono_le` reached the 10,000-request limit. Applying the
+recursive theorem with only the smaller fuel also failed to recover
+the two interval endpoints from the reduced goal. That motivated keeping
+the call intact until functional induction has specialized the hypothesis.
+
+## Verifying a loop
+
+Put the invariant in the theorem's premises. A loop with an arithmetic
+invariant needs no registration.
+
+```heather
+import nat;
+import solver_loop for tactics;
+
+fn drain(n, acc: Nat) → Nat {
+    match n {
+        Zero => acc,
+        Succ(k) => drain(k, acc + 1),
+    }
+}
+
+theorem drain_bound(n, acc, cap: Nat, bound: acc + n <= cap):
+    drain(n, acc) <= cap {
+    by verify_loop()
+}
+```
+
+[`induct_call`](../../lib/std/tactic/solver_induct.hthr) finds a unique
+recursive call in the goal, including a lifted `f::run`. It generalizes
+the premises that depend on varying arguments, including dependencies
+under binders, and applies the function's induction principle. Each
+branch gets its own equation, tests and specialized induction hypotheses.
+For `drain`, the step hypothesis needs `acc + 1 + k <= cap`. The original
+bound in the successor case gives exactly enough information.
+
+[`verify_loop`](../../lib/std/tactic/solver_loop.hthr) rewrites by the
+branch equation. On a recursive path it applies the one induction
+hypothesis for that path. It reuses unchanged premises by comparing
+types in one scope. For an inferred fact it tries conversions with the
+same outer predicate first. If proving the change fails it also checks
+the other facts, so a definition equal to the desired predicate still
+works. On an exit it proves the actual return value
+satisfies the result. Each step constructs an ordinary checked proof.
+
+### Carrying an invariant record
+
+The same loop can carry a record through each recursive call.
+
+```heather
+record Capacity(n, acc, cap: Nat) {
+    used: acc <= cap,
+    room: acc + n <= cap,
+}
+
+theorem drain_capacity(n, acc, cap: Nat, before: Capacity(n, acc, cap)):
+    Capacity(0, drain(n, acc), cap) { by verify_loop() }
+```
+
+In the successor case, `used` alone cannot justify the increment.
+The old `room` field proves both new bounds. If a record needs
+rebuilding, the tactic looks for a single specialized premise of
+the same record type. It uses the [frame solver](../../lib/std/tactic/solver_frame.hthr)
+to copy unchanged fields in constructor order, including witnesses
+that later fields depend on. It then proves the changed fields from
+the old projections and the branch evidence. A missing proof names
+the field. Two candidate records are ambiguous.
+
+An exit may return a changed record or use its fields to prove a
+different result. For example, [`stop_after_hit`](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
+can count the current entry and immediately return. The successful
+test justifies one more prefix entry on that exit, just as it does on
+the recursive path. The failed test only justifies keeping the prefix.
+
+In the [binary search tests](../../lib/_tests/std/data/search_loop_tests.hthr),
+`SearchWindow` packages three bounds and the two ordered exclusions.
+`SortedWindow` adds the sortedness proof as a sixth field. The same
+`verify_loop()` proof also works with separate premises. All three
+versions need sortedness of the searched list.
+
+### Binary search on machine words
+
+The [native binary search](../../examples/binary-search/search.hthr) uses
+64-bit indices. Its comparison reads a byte at the midpoint, extends it
+to a word and compares that word with `key`. The invariant consists of
+the interval bounds and two predicates named `Below` and `Above`.
+`lower_bound_in_splits` ends with `by verify_loop()` without registering
+a rule. The sortedness premise `asc` already compares the same reads.
+
+When the test succeeds, the tactic needs a proof about an arbitrary byte
+before `mid + 1`. It instantiates `asc` at that index and `mid`. When the
+test fails, the arguments go in the opposite order. The tactic takes the
+comparison from the current path and checks the index bounds and final
+implication with bit-vector arithmetic.
+
+In the second case the recursive result gives a stronger bound than the
+goal. The tactic applies the induction hypothesis to its new premises,
+projects the bound `result <= mid` and proves `result <= hi`. The other
+conjunct already proves both exclusions at the returned index.
+The [word tests](../../lib/_tests/std/tactic/solver_loop_word_tests.hthr)
+repeat this with 8-bit indices and a function parameter for the read.
+They reject a proof of monotonicity for a different function, a comparison
+from the opposite branch and a bound in the wrong direction.
+
+### Teaching the tactic about operations
+
+Import `solver_laws` to register a [`LoopRule`](../../lib/std/tactic/solver_laws.hthr).
+For example, [SortedVec](../../lib/std/data/sorted_vec.hthr) registers
+three mathematical facts about the operations used by binary search.
+
+```heather
+register def search_loop: LoopRule = LoopRule(name_of(bsearch_fuel),
+    observe := [LoopObservation(name_of(half2), name_of(half2_bounds)),
+        LoopObservation(name_of(Option::unwrap_or), name_of(nth_or_at))],
+    order := [name_of(sorted_mono_le)]);
+```
+
+* `observe` specializes theorems at calls in the recursive goal and
+  branch tests, in order. Here the two midpoint bounds justify reading
+  the list. The second law equates the tested value to the in-bounds
+  read, including the actual fallback argument.
+* `order` supplies monotonicity. When the lower endpoint moves, a read in
+  the discarded prefix is at most the tested read, which is below the
+  target. When the upper endpoint moves, the tested read is at most a
+  read in the discarded suffix. The unchanged exclusion carries over
+  in each case. The solver still has to prove the index inequalities
+  and supply sortedness for this list.
+
+[SwissTable](../../lib/std/data/swiss_table.hthr) uses a different set
+of laws with the same tactic.
+
+* `prepare` derives a record of common facts from an invariant record.
+  Both probes use `swiss_valid_geom`. A `ContractRule` for the scanner
+  selects its hit or miss result from the test in this branch. The
+  equivalence for EMPTY also transports a negative test. The tested
+  proposition can appear on either side of an equivalence. The tactic
+  first tries tests with a matching outer predicate. If the branch
+  still needs evidence, it retries with conversion so a predicate alias
+  can match. The implication from EMPTY to availability works only in
+  its stated direction.
+* `step` supplies the exact increment and the next group. With
+  `import loop;`, [`extend_prefix`](../../lib/std/core/loop.hthr) uses
+  the increment, old prefix and current evidence for each changed
+  prefix. When a contract field implies the required fact, the tactic
+  must prove its premise in this branch. Insertion extends both key
+  absence and absence of EMPTY.
+* `update` is shared by recursive steps and exits. `next_res_valid`
+  preserves the candidate unconditionally and proves a stronger
+  guarantee when a lane is available. Its internal tests stay hidden.
+* `finish` lists alternative forward theorems for exits. For example,
+  exhaustion follows from covering the probe permutation. The tactic
+  assembles the result from the available fields or applies a theorem
+  in `results` backwards. A proof of `False` closes an impossible exit.
+
+When a branch uses a contract with an equivalence, the first pass also
+indexes the exit evidence by its outer predicate. Insertion can then
+try both alternatives of its result before unfolding an expensive
+expression to check whether two differently named predicates coincide.
+If the branch still fails, the second pass includes all the evidence.
+The [`seek_choice` test](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
+needs this retry because its result names the guard's bound `Acceptable`.
+
+### Limits and tests
+
+Varying arguments must be distinct locals. The tactic accepts at most one
+recursive call per path and requires an unambiguous tested call for a
+contract. The quantified step handles visited prefixes, ordered
+natural-number reads with `order`, and direct unsigned word comparisons
+against the same bound. For the latter it requires a unique matching
+comparison on the current path. The default budget is 4,096 host requests.
+Use `rules := [...]` and `contracts := [...]` to narrow discovery. For
+paths requiring other reasoning, use `induct` and
+[`advance(ih, hints := [...])`](#advancing-an-invariant-in-one-branch).
+
+For a failed exit, start with the branch named in the first line.
+If no finish law applies, the notes name each law and explain why the
+attempt failed. Check what the contract supplied on that branch.
+For example, removing the scanner contract from SwissTable insertion
+leaves the hit case unproved. If no `LoopRule` matched the call, check
+the trigger. A lookup rule for `swiss_find_slot::run` cannot supply
+the insertion laws for `swiss_probe_insert::run`.
+
+The [standalone tests](../../lib/_tests/std/tactic/solver_loop_tests.hthr)
+exercise arithmetic, changing prefixes, branch polarity, ambiguity and
+budget failures. The [owned loop tests](../../lib/_tests/std/tactic/induct_owned_loop_tests.hthr)
+cover early exits and flag-controlled loops. In `flag_scan`, only the
+arm that keeps scanning increments the counter. The step proves the
+bound on the merged state. Imported clients check
+[a reordered search invariant](../../lib/_tests/std/data/search_loop_tests.hthr)
+and [the two insertion prefixes](../../lib/_tests/std/data/swiss_contract_tests.hthr).
+They reject a gap at an endpoint, sortedness of another list and a
+missing no-EMPTY history.
+
+To check [edits to the binary search proof](../../perf/README.md#editing-a-library-proof),
+run `scripts/bench-modules --real search --resident --check`. The first
+repeat uses a partial import, which must still make the induction
+principle available. The next two edits supply the inferred laws
+explicitly. The test then repeats, breaks, repairs and undoes the edit.
+
+### Cost of the complete proofs
+
+The four bodies went from 131 lines to 4. Across the two collection
+modules and the native search example, other changes including lemmas,
+registrations and imports add 35 lines, for a net saving of **92 lines**.
+`scripts/bench-proofs --loops` excludes blank lines and comments. These
+are changes to clients. The tactic implementation and tests are separate.
+
+| Declaration | Body lines | Host requests | Restores | Kernel evaluation steps |
+|---|---:|---:|---:|---:|
+| `swiss_find_slot_run_spec` | 31 → 1 | 340 → 1,001 | 6 → 29 | 98,493 → 348,907 |
+| `swiss_probe_insert_run_spec` | 36 → 1 | 330 → 1,311 | 6 → 41 | 115,653 → 426,300 |
+| `bsearch_fuel_spec` | 41 → 1 | 7,245 → 580 | 707 → 6 | 130,524 → 523,267 |
+| `lower_bound_in_splits` | 23 → 1 | 1,220 → 1,614 | 0 → 2 | 495,037 → 839,032 |
+| **Total** | **131 → 4** | **9,135 → 4,506** | **719 → 78** | **839,707 → 2,137,506** |
+
+Across the four declarations, host requests fell 51% and kernel
+evaluation steps grew by a factor of 2.55. The six new supporting
+declarations add 86,902 evaluation steps and zero tactic requests.
+The two probes and the word search pay for discovering and composing
+evidence that the explicit proofs supplied by hand. The savings come
+from SortedVec. Its old proof invoked `cs_grind()` when fuel ran out.
+The new tactic uses the two exclusions and the bounds directly at
+both exits. It also constructs a functional induction proof that the
+kernel checks. All eight measurements recorded zero `Cases` or
+`Branches` requests.
+
+Checking the whole files, including imports, puts that work in context.
+SwissTable used 1.5% more requests and 0.4% more evaluation steps.
+SortedVec used 30.5% fewer requests and 3.5% more evaluation steps.
+Native binary search used 14.2% more requests and 8.4% more evaluation
+steps. The counters measure different work. Neither measures elapsed time.
+
+The [binary search edit benchmark](../../perf/README.md#editing-a-library-proof)
+distinguishes proof work from replay. On the second edit,
+`bsearch_fuel_spec` used 580 requests and 115,082 evaluation steps.
+A fresh process decoded 2,291 declaration records and made 2,290
+lookups. The daemon decoded none and made 47 lookups, with the same
+proof counters. Both rechecked one item and wrote 105,848 bytes. Use
+`--timings-dir target/replay` and inspect `target/replay/search-edit2.tsv`
+to compare these measurements with a cold check.
+
+To reproduce the comparison, use a clean checkout of `040a59efa` with a
+release CLI built from that revision. The source patch holds the compiler
+and tactic library fixed. It changes only the three clients. Their sources
+at `505db5463` match the line-count baseline at `43b2fde97`. One sample
+suffices for these counters.
+
+```sh
+git diff 505db5463..040a59efa -- lib/std/data/swiss_table.hthr \
+    lib/std/data/sorted_vec.hthr examples/binary-search/search.hthr > loops.patch
+scripts/perf ab --source-patch loops.patch \
+    --mode bare --samples 1 --kernel-workers 1 --cpu-secs 1200 --mem-gib 10 \
+    --only swiss_table --file lib/std/data/swiss_table.hthr --file lib/std/data/sorted_vec.hthr \
+    --file examples/binary-search/search.hthr --heather "$PWD/target/release/heather"
+raw=target/perf-ab/raw
+scripts/timings --columns requests,splits,restores,steps \
+    --diff "$raw/sorted_vec-before-1.tsv" "$raw/sorted_vec-after-1.tsv" bsearch_fuel_spec
+```
+
+For a fresh check of the current proofs with `--deny-axioms`, run
+`scripts/bench-proofs --measure --loops`. Both reports count the entire
+declaration, including repeated tactics at a single source location.
+The existing scan contract and prefix lemma are shared by both versions
+and appear separately in the benchmark output.

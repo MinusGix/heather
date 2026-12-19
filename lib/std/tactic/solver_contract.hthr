@@ -58,7 +58,7 @@ fn guard_note(plan: ContractPlan) → Note {
     At(Hd(plan.guard.ty), Tried(plan.law, "matching guard"))
 }
 
-fn select_contract(rules: List<ContractRule>, seen: List<GuardedCall>) → Tac<ContractPlan> {
+fn find_contract(rules: List<ContractRule>, seen: List<GuardedCall>) → Tac<Option<ContractPlan>> {
     let plans <- collect_facts(rules, λ rule => {
         let op <- lookup(rule.trigger).or_fail("contract: ");
         collect_facts<GuardedCall, ContractPlan>(seen.filter(λ c => c.call.op.id.same(op.id)), λ c => {
@@ -67,9 +67,16 @@ fn select_contract(rules: List<ContractRule>, seen: List<GuardedCall>) → Tac<C
         })
     });
     match plans {
-        Nil => fail("contract: no registered call in guard", []),
-        Cons(p, Nil) => pure(p),
+        Nil => pure(None),
+        Cons(p, Nil) => pure(Some(p)),
         Cons(p, Cons(q, _)) => fail("contract: ambiguous call or registration", [guard_note(p), guard_note(q)]),
+    }
+}
+
+fn select_contract(rules: List<ContractRule>, seen: List<GuardedCall>) → Tac<ContractPlan> {
+    match <- find_contract(rules, seen) {
+        None => fail("contract: no registered call in guard", []),
+        Some(p) => pure(p),
     }
 }
 
@@ -157,23 +164,27 @@ fn contract(rules: List<ContractRule> := registered(ContractRule), budget: Nat :
 
 // A branch selects a projection by its input. Do not guess which of two
 // fields with the same input to use, or split on the call's implementation.
+fn contract_outcome(plan: ContractPlan, record_fields: List<TypedProof>) → Tac<Expr> {
+    let choices <- collect_facts<TypedProof, Expr>(record_fields, λ f => {
+        match <- view(f.ty) as λ _ => Tac<List<Expr>> {
+            HPi(dom) => {
+                let ok <- defeq(Hd(dom), Hd(plan.guard.ty));
+                pure(match ok as λ _ => List<Expr> { True => [App(f.proof, plan.guard.proof)], False => [] })
+            },
+            _ => pure([]),
+        }
+    });
+    match choices {
+        Cons(p, Nil) => pure(p),
+        Nil => fail("outcome: no field consumes this guard", [guard_note(plan)]),
+        _ => fail("outcome: multiple fields consume this guard", [guard_note(plan)]),
+    }
+}
+
 fn outcome(rules: List<ContractRule> := registered(ContractRule), budget: Nat := 256) → Tac<Expr> {
     within_requests(budget, discover_contract(rules, None, λ plan proof => {
-        let record_fields <- fields(proof).or_fail("outcome: ");
-        let choices <- collect_facts<FieldProj, Expr>(record_fields.fields, λ f => {
-            let ty <- infer(Hd(f.term)).or_fail("outcome: ");
-            match <- view(ty) as λ _ => Tac<List<Expr>> {
-                HPi(dom) => {
-                    let ok <- defeq(Hd(dom), Hd(plan.guard.ty));
-                    pure(match ok as λ _ => List<Expr> { True => [App(Hd(f.term), plan.guard.proof)], False => [] })
-                },
-                _ => pure([]),
-            }
-        });
-        match choices {
-            Cons(p, Nil) => pure(p),
-            Nil => fail("outcome: no field consumes this guard", [guard_note(plan)]),
-            _ => fail("outcome: multiple fields consume this guard", [guard_note(plan)]),
-        }
+        let fs <- fields(proof).or_fail("outcome: ");
+        let ps <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
+        contract_outcome(plan, ps)
     }))
 }

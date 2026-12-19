@@ -1,0 +1,8 @@
+[
+  {
+    "commit": "505db54631ad7035767b5e8100f7d9fdcbc4c760",
+    "date": "2026-12-17T18:50:38Z",
+    "failed": 34,
+    "summary": "32 tests reproduced by name, 1 matching CutSat allocation failure and 1 warm-cache record projection failure in calc_parser"
+  }
+]

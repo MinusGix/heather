@@ -2,18 +2,21 @@
 """The master sentinel: the full exact-policy suite on a fresh box, nightly.
 
 docs/infrastructure/testing-architecture-design.md §2.1. A scheduled cloud session checks
-out `master` on a fresh container and runs `scripts/sentinel run`. It is the
-one place the exact image policy runs (round verification is
-`scripts/test --pr`), and the one configuration nobody tests by hand: a cold
-image store, a cold verdict store, a cold target directory.
+out `master` on a fresh container and runs `scripts/sentinel run`. The
+suite uses the exact image policy. A fresh box can still seed images.
 
     scripts/sentinel run          # suite, then publish (green) or bisect (red)
+    scripts/sentinel run --local  # suite only, no fetch, publication or bisect
     scripts/sentinel seed DIR     # unpack the latest published image stores
     scripts/sentinel refresh      # publish this checkout's images, no suite
     scripts/sentinel audit [REV]  # the early cutoff's audit from REV's library
 
-`run` writes target/sentinel/report.md and exits 0 green, 1 red, 2 when the
-suite was INCOMPLETE (a binary died; the bisect still runs on what failed).
+`run` checkpoints target/sentinel/{report.md,latest.json} before the suite
+and before follow-up work. Exit 0 green, 1 red, 2 incomplete. A clean
+checkout of the fetched master also publishes the checkpoints to
+`claude/sentinel-status`. A running marker without a final checkpoint
+is an unfinished run. Only a complete red suite is bisected. Local
+diagnostics use local.json and keep the last master record intact.
 
 Green: the image stores this run built are published as one commit on the
 orphan branch `claude/sentinel-images` (`images.tgz`, in parts under
@@ -55,11 +58,13 @@ names the first merge at which each fails.
 """
 
 import calendar
+from datetime import datetime, timezone
 import io
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -70,6 +75,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target" / "sentinel"
 BRANCH = "claude/sentinel-images"
+STATUS_REF = "refs/heads/claude/sentinel-status"
 STORES = ["semantic-test-images", "cli-check-images"]
 # Where the suite keeps those stores: target/, or $HEATHER_CACHE_DIR when it is
 # set (heather_cache::store_root; a relative value is taken from the root).
@@ -97,29 +103,67 @@ def git(*args, check=True, capture=True):
     return r.stdout.strip() if capture else ""
 
 
-def run_suite(args, log):
-    """`scripts/test` with `args`, teed to `log`; returns (exit, output)."""
-    with open(log, "w") as f:
-        p = subprocess.Popen([str(ROOT / "scripts" / "test"), *args], cwd=ROOT,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        lines = []
-        for line in p.stdout:
-            f.write(line)
-            lines.append(line)
-        return p.wait(), "".join(lines)
+def run_suite(args, log, local=False):
+    """Keep partial output on disk, even when the session gets killed."""
+    env = os.environ.copy()
+    env.pop("HEATHER_SEMANTIC_IMAGES", None)
+    if local:
+        env["HEATHER_NO_SEED"] = "1"
+    with log.open("w") as f:
+        p = subprocess.Popen([str(ROOT / "scripts" / "test"), *args], cwd=ROOT, env=env,
+                             stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = p.wait()
+        except BaseException:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+            raise
+    return code, log.read_text(errors="replace")
 
 
-DONE = re.compile(r"^\[done\s+\d+/\d+\] (.+?): (PASS|FAIL|INCOMPLETE)\b", re.M)
+DONE = re.compile(r"^\[done\s+\d+/\d+\] (.+?): (PASS|FAIL|INCOMPLETE|TERMINATED)\b", re.M)
 SUITE = re.compile(r"^== suite: .*==$", re.M)
+COMPLETE = re.compile(r"== suite: (\d+) passed, (\d+) failed, \d+ ignored ==")
 
 
 def failing_targets(output):
     return sorted({m.group(1) for m in DONE.finditer(output) if m.group(2) != "PASS"})
 
 
-def suite_line(output):
-    m = list(SUITE.finditer(output))
-    return m[-1].group(0) if m else "== suite: no summary line =="
+def verdict(code, output):
+    """A zero exit alone is insufficient, even in a bisect probe."""
+    lines = SUITE.findall(output)
+    line = lines[-1] if lines else None
+    complete = COMPLETE.fullmatch(line or "")
+    count = re.search(r"(\d+) failed\b", line or "")
+    partial = re.findall(r"^\[done\s+\d+/\d+\] .*?: FAIL \(exit=\d+, (\d+) failed\)", output, re.M)
+    failures = failing_targets(output)
+    failed = int(count[1]) if count else sum(map(int, partial)) if partial else None
+    result = dict(suite=line, failed_targets=failures, failed=failed)
+    timeout = re.search(r"^\[suite timeout:.*", output, re.M)
+    daemon_failure = re.search(r"^\[suite daemon exited unexpectedly:.*", output, re.M)
+    if daemon_failure:
+        reason = daemon_failure[0]
+    elif timeout:
+        reason = timeout[0]
+    elif code < 0:
+        reason = f"Suite terminated by signal {-code}"
+    elif len(lines) != 1 or not complete:
+        reason = f"Missing or incomplete suite summary (exit {code})"
+    elif any(m[2] in ("INCOMPLETE", "TERMINATED") for m in DONE.finditer(output)):
+        reason = "A test binary did not finish"
+    elif int(complete[2]) > 0:
+        return dict(result, state="red", reason=None)
+    elif code or failures or not int(complete[1]):
+        reason = f"No confirmed success (exit {code})"
+    else:
+        return dict(result, state="green", reason=None)
+    return dict(result, state="incomplete", reason=reason)
 
 
 def processes_near_rail(output):
@@ -138,17 +182,18 @@ def processes_near_rail(output):
     return None, []
 
 
-def target_cpu():
-    """Per-target CPU-s from the newest run in the full lane's history."""
+def target_cpu(started):
+    """Only timings from this run. Killed processes may have an empty CPU field."""
     path = ROOT / "target" / "test-target-timings-full.tsv"
     if not path.exists():
         return {}
-    rows = [l.rstrip("\n").split("\t") for l in path.open() if l.strip()]
-    rows = [r for r in rows if len(r) >= 4]
+    cutoff = datetime.fromtimestamp(started, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    rows = [line.split("\t") for line in path.read_text().splitlines() if line >= cutoff]
     if not rows:
         return {}
     newest = max(r[0] for r in rows)
-    return {r[2]: float(r[3]) for r in rows if r[0] == newest}
+    return {r[2]: float(r[3]) for r in rows
+            if r[0] == newest and len(r) >= 4 and re.fullmatch(r"\d+(?:\.\d+)?", r[3])}
 
 
 def package_of(crate_dir):
@@ -180,14 +225,30 @@ def target_args(label):
     raise SystemExit(f"sentinel: cannot rerun target label {label!r}")
 
 
+def write_checkpoint(name, text):
+    """Readers must see either the previous checkpoint or the entire new one."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=OUT, delete=False) as f:
+        f.write(text)
+    os.replace(f.name, OUT / name)
+
+
+def fetched_manifest():
+    r = subprocess.run(["git", "show", "FETCH_HEAD:manifest.json"], cwd=ROOT,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if r.returncode != 0:
+        return None
+    manifest = json.loads(r.stdout)
+    write_checkpoint("manifest.json", r.stdout)
+    return manifest
+
+
 def fetch_manifest():
     """The last green run's manifest, or None when there is none."""
     if subprocess.run(["git", "fetch", "--quiet", "--depth=1", "origin", BRANCH], cwd=ROOT,
                       stderr=subprocess.DEVNULL).returncode != 0:
         return None
-    r = subprocess.run(["git", "show", "FETCH_HEAD:manifest.json"], cwd=ROOT,
-                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    return json.loads(r.stdout) if r.returncode == 0 else None
+    return fetched_manifest()
 
 
 def live_files(store, since):
@@ -230,7 +291,7 @@ def write_archive(tmp, since):
     return images
 
 
-def publish(manifest, since):
+def publish(manifest, since, previous_tip):
     """One orphan commit holding the image stores' files live since `since`
     and `manifest`, force-pushed."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -253,10 +314,14 @@ def publish(manifest, since):
             g("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
         tree = g("write-tree")
         commit = g("commit-tree", tree, "-m", f"sentinel images for {head[:12]}\n\n{line}")
+        # A refresh started before another green run must never roll
+        # the manifest back to the older green commit.
+        lease = f"--force-with-lease=refs/heads/{BRANCH}:{previous_tip}"
         for delay in (0, 2, 4, 8, 16):
             time.sleep(delay)
-            if subprocess.run(["git", "push", "--force", "origin", f"{commit}:refs/heads/{BRANCH}"],
+            if subprocess.run(["git", "push", lease, "origin", f"{commit}:refs/heads/{BRANCH}"],
                               cwd=ROOT).returncode == 0:
+                write_checkpoint("manifest.json", (tmp / "manifest.json").read_text())
                 return True
         return False
 
@@ -294,22 +359,28 @@ def grown(previous, cpu):
 
 def bisect(failing, last_green, head):
     """First first-parent merge after `last_green` at which each target fails."""
-    # Cloud checkouts are shallow; the bisect needs the merges in between.
-    subprocess.run(["git", "fetch", "--quiet", "--unshallow", "origin"], cwd=ROOT, stderr=subprocess.DEVNULL)
     merges = git("rev-list", "--first-parent", "--reverse", f"{last_green}..{head}").split()
     blame = {}
-    for label in failing:
-        lo, hi = 0, len(merges) - 1  # merges[hi] fails (it is head); find the first
-        while lo < hi:
-            mid = (lo + hi) // 2
-            git("checkout", "--quiet", "--detach", merges[mid])
-            code, _ = run_suite(target_args(label), OUT / f"bisect-{merges[mid][:12]}.log")
-            if code == 0:
-                lo = mid + 1
+    branch = git("branch", "--show-current")
+    try:
+        for label in failing:
+            lo, hi = 0, len(merges) - 1
+            while lo < hi:
+                mid = (lo + hi) // 2
+                git("checkout", "--quiet", "--detach", merges[mid])
+                code, output = run_suite(target_args(label), OUT / f"bisect-{merges[mid][:12]}.log")
+                state = verdict(code, output)["state"]
+                if state == "incomplete":
+                    break
+                if state == "green":
+                    lo = mid + 1
+                else:
+                    hi = mid
             else:
-                hi = mid
-        blame[label] = merges[lo]
-    git("checkout", "--quiet", "--detach", head)
+                if merges:
+                    blame[label] = merges[lo]
+    finally:
+        git("checkout", "--quiet", branch or head)
     return blame
 
 
@@ -360,7 +431,7 @@ def relocation_audit(base):
 def audit_report(base):
     result = relocation_audit(base)
     if result is None:
-        return [f"Relocation audit from {base[:12]}: a library check failed (`target/sentinel/relocation-audit/check.log`)."]
+        return 2, f"Relocation audit from {base[:12]}: a library check failed (`target/sentinel/relocation-audit/check.log`)."
     counts, diverged = result
     line = (f"Relocation audit from {base[:12]}: "
             + ", ".join(f"{counts[v]} {v}" for v in AUDIT_VERDICTS) + ".")
@@ -368,76 +439,200 @@ def audit_report(base):
         line += (f" **The early cutoff moved {len(diverged)} module(s) its elaboration does not reproduce:** "
                  + ", ".join(f"`{m}`" for m in diverged)
                  + ". The stale lanes replay a wrong world for these; see `target/sentinel/relocation-audit/audit.tsv`.")
-    return [line]
+    return (1 if diverged else 0), line
 
 
-def run():
-    OUT.mkdir(parents=True, exist_ok=True)
-    head = git("rev-parse", "HEAD")
-    previous = fetch_manifest()
-    # The previous green run's images, unpacked aside, to compare with what
-    # this run's exact policy rebuilds (`drifted`).
-    before = {}
-    if previous is not None:
-        aside = OUT / "previous-images"
-        shutil.rmtree(aside, ignore_errors=True)
-        if seed(aside, fetched=True) == 0:
-            before = image_headers(aside)
-    started = time.time()
-    code, output = run_suite([], OUT / "suite.log")
-    line = suite_line(output)
-    cpu = target_cpu()
-    failing = failing_targets(output)
-    report = [f"# Sentinel {time.strftime('%Y-%m-%d', time.gmtime())} at {head[:12]}", "",
-              f"`{line}` in {int(time.time() - started)} s (fresh box, exact images).", ""]
-    if code == 0 and not failing:
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        # The suite read or wrote every image it needs after `started`; a
-        # minute of slack for a clock that steps.
-        ok = publish({"commit": head, "date": now, "suite": line, "target_cpu": cpu,
-                      "images_commit": head, "images_date": now}, started - 60)
-        report.append("Green. Image stores published to `claude/sentinel-images`." if ok
-                      else "Green, but publishing the image stores failed (see the session log).")
-        changed = drifted(before, image_headers(STORE_ROOT))
-        if before:
-            report += ["", f"Library images whose elaboration changed since the last green run: {len(changed)}"
-                       + (f" ({', '.join(changed[:20])}{', …' if len(changed) > 20 else ''})." if changed else ".")
-                       + " A stale-image lane replayed the older elaboration of these until now."]
-        growth = grown((previous or {}).get("target_cpu", {}), cpu)
-        if growth:
-            report += ["", f"Targets whose CPU grew since {previous['commit'][:12]}:", "",
-                       "| target | CPU-s before | now |", "|---|---|---|"]
-            report += [f"| `{l}` | {b:.1f} | {n:.1f} |" for l, b, n in growth]
-        status = 0
-    else:
-        status = 2 if "INCOMPLETE" in line else 1
-        report += ["Red. Failing targets:", ""] + [f"- `{t}`" for t in failing]
-        ancestor = previous is not None and subprocess.run(
-            ["git", "merge-base", "--is-ancestor", previous["commit"], head], cwd=ROOT).returncode == 0
-        if ancestor and failing:
-            blame = bisect(failing, previous["commit"], head)
-            report += ["", f"First failing merge since the last green run ({previous['commit'][:12]}):", ""]
-            for label, commit in blame.items():
-                report.append(f"- `{label}`: {git('log', '-1', '--format=%h %s', commit)}")
-        elif previous is not None:
-            report += ["", f"The last green run ({previous['commit'][:12]}) is not an ancestor of this commit; no bisect."]
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def clean_head(head):
+    return git("rev-parse", "HEAD") == head and not git("status", "--porcelain")
+
+
+def push_status(parent):
+    """Append a tiny checkpoint. A newer run wins a race, never force-push."""
+    blob = git("hash-object", "-w", str(OUT / "latest.json"))
+    tree = subprocess.run(["git", "mktree"], cwd=ROOT, text=True, check=True,
+                          input=f"100644 blob {blob}\tlatest.json\n", stdout=subprocess.PIPE)
+    args = ["-p", parent] if parent else []
+    commit = git("commit-tree", tree.stdout.strip(), *args, "-m", "Record the master sentinel checkpoint")
+    subprocess.run(["git", "push", "--quiet", "origin", f"{commit}:{STATUS_REF}"],
+                   cwd=ROOT, check=True, timeout=60)
+    return commit
+
+
+class Run:
+    def __init__(self):
+        self.head = git("rev-parse", "HEAD")
+        self.data = dict(commit=self.head, phase="fetch", master=False, state="running",
+                         suite=None, failed=None, failed_targets=[], reason=None,
+                         last_green=None, last_failure=None)
+        self.notes = []
+        self.parent = None
+        self.share = False
+
+    def connect(self):
+        refs = {ref: sha for sha, ref in (line.split() for line in git(
+            "ls-remote", "--heads", "origin", "refs/heads/master", STATUS_REF).splitlines())}
+        if refs.get("refs/heads/master") != self.head or not clean_head(self.head):
+            raise RuntimeError("Publication requires a clean checkout of origin/master. Use run --local here.")
+        self.data["master"] = True
+        if STATUS_REF in refs:
+            git("fetch", "--quiet", "origin", STATUS_REF)
+            self.parent = git("rev-parse", "FETCH_HEAD")
+            prior = json.loads(git("show", "FETCH_HEAD:latest.json"))
+            self.data["last_green"] = prior.get("last_green")
+            if prior["state"] == "red" or (prior.get("failed") and not prior.get("last_failure")):
+                self.data["last_failure"] = {k: v for k, v in prior.items() if k not in ("last_failure", "last_green")}
+            elif prior["state"] != "green":
+                self.data["last_failure"] = prior.get("last_failure")
+        self.share = True
+
+    def checkpoint(self, phase):
+        d = self.data
+        d.update(phase=phase, date=now())
+        title = f"Sentinel {d['state'].upper()} at {self.head[:12]} ({phase})"
+        lines = [f"# {title}", "", d["date"], ""]
+        if d["state"] == "running":
+            lines.append("Unfinished run. No final result has been recorded.")
+        if d["reason"]:
+            lines.append(d["reason"])
+        if d["suite"]:
+            lines.append(f"`{d['suite']}`")
+        if d["master"] and d["failed"]:
+            lines += ["", "## 🔴 ALSO FAILING ON MASTER", "",
+                      f"Failed tests at `{self.head}` — {d['failed']}."]
+        lines += [f"- `{label}`" for label in d["failed_targets"]]
+        report = "\n".join(lines + [""] + self.notes) + "\n"
+        write_checkpoint("latest.json" if d["master"] else "local.json", json.dumps(d, indent=2) + "\n")
+        write_checkpoint("report.md", report)
+        print(report, flush=True)
+        if self.share:
+            try:
+                self.parent = push_status(self.parent)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"Sentinel checkpoint publication failed. Local report retained. {e}",
+                      file=sys.stderr, flush=True)
+                return False
+        return True
+
+    def execute(self, local):
+        previous, before = None, {}
+        if not local:
+            self.connect()
+            self.checkpoint("fetch")
+            previous = fetch_manifest()
+            previous_tip = git("rev-parse", "FETCH_HEAD") if previous else ""
+            if previous:
+                if previous["date"] > (self.data["last_green"] or {}).get("date", ""):
+                    self.data["last_green"] = {k: previous[k] for k in ("commit", "date", "suite")}
+                aside = OUT / "previous-images"
+                shutil.rmtree(aside, ignore_errors=True)
+                if seed(aside, fetched=True) == 0:
+                    before = image_headers(aside)
+
+        self.checkpoint("suite")
+        started = time.time()
+        log = OUT / "suite.log"
+        try:
+            code, output = run_suite([], log, local=local)
+        except KeyboardInterrupt:
+            if log.exists():
+                self.data.update(verdict(-signal.SIGINT, log.read_text(errors="replace")))
+            raise
+        self.data.update(verdict(code, output))
+        self.notes.append(f"Exact suite ran for {int(time.time() - started)} s. See `target/sentinel/suite.log`.")
+        if self.data["state"] == "incomplete":
+            self.notes.append("Incomplete evidence. Skipped publication of images, bisect and audit.")
+            self.checkpoint("done")
+            return 2
+        green = self.data["state"] == "green"
+        if local:
+            self.notes.append("Local run only. No master status or images published.")
+            self.checkpoint("done")
+            return 0 if green else 1
+        if not clean_head(self.head):
+            raise RuntimeError("Checkout changed during the suite")
+        if green:
+            # Only the final checkpoint may report a finished green run.
+            summary = dict(commit=self.head, date=now(), suite=self.data["suite"])
+            self.data.update(state="running", last_green=summary, last_failure=None)
+            self.checkpoint("publish")
+            cpu = target_cpu(started)
+            # One minute of slack for a clock that steps.
+            ok = publish(dict(summary, target_cpu=cpu, images_commit=self.head,
+                              images_date=summary["date"]), started - 60, previous_tip)
+            if not ok:
+                raise RuntimeError("Suite passed but image publication failed")
+            self.notes.append("Image stores published to `claude/sentinel-images`.")
+            if before:
+                changed = drifted(before, image_headers(STORE_ROOT))
+                self.notes += ["", f"Library images whose elaboration changed since the last green run: {len(changed)}"
+                               + (f" ({', '.join(changed[:20])}{', …' if len(changed) > 20 else ''})." if changed else ".")
+                               + " A stale-image lane replayed the older elaboration of these until now."]
+            growth = grown((previous or {}).get("target_cpu", {}), cpu)
+            if growth:
+                self.notes += ["", f"Targets whose CPU grew since {previous['commit'][:12]}:", "",
+                               "| target | CPU-s before | now |", "|---|---|---|"]
+                self.notes += [f"| `{l}` | {b:.1f} | {n:.1f} |" for l, b, n in growth]
         else:
-            report += ["", "No earlier green run on record; no bisect."]
-    heading, near = processes_near_rail(output)
-    if near:
-        report += ["", heading.strip("= ") + ":", ""] + [f"- `{row}`" for row in near]
-        if any(f" {t}: " in f" {row}" for t in failing for row in near):
-            # A process killed at its rail over a cold store leaves the images
-            # it finished behind, so the bisect's next probe of the same
-            # library replays them and passes: the first merge probed takes
-            # the blame (issues/master-red-2026-11-06.md).
-            report += ["", "A failing target with a process at its rail bisects to whichever merge was probed first "
-                       "over a cold store; check that the blamed merge can reach the target before trusting it."]
-    if previous is not None:
-        report += [""] + audit_report(previous["commit"])
-    (OUT / "report.md").write_text("\n".join(report) + "\n")
-    print("\n".join(report))
-    return status
+            self.checkpoint("bisect")
+            if previous and self.data["failed_targets"]:
+                self.investigate(previous["commit"])
+            else:
+                self.notes.append("No previous green commit or no target labels for the bisect.")
+        heading, near = processes_near_rail(output)
+        if near:
+            self.notes += ["", heading.strip("= ") + ":", ""] + [f"- `{row}`" for row in near]
+            if any(f" {t}: " in f" {row}" for t in self.data["failed_targets"] for row in near):
+                self.notes += ["", "A failing target at its CPU rail can blame the first cold probe. "
+                               "Check that the identified merge can reach the target."]
+        if previous:
+            self.checkpoint("audit")
+            status, message = audit_report(previous["commit"])
+            self.notes += ["", message]
+            if status:
+                raise RuntimeError("Relocation audit failed" if status == 2 else "Relocation audit found divergence")
+        if green:
+            self.data.update(state="green", last_failure=None)
+        if not self.checkpoint("done"):
+            self.share = False
+            raise RuntimeError("Could not publish final sentinel status")
+        return 0 if green else 1
+
+    def investigate(self, last_green):
+        # Fetch before testing ancestry. A fresh checkout can be shallow.
+        if git("rev-parse", "--is-shallow-repository") == "true":
+            git("fetch", "--quiet", "--unshallow", "origin", check=False)
+        if last_green == self.head or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", last_green, self.head], cwd=ROOT).returncode:
+            self.notes.append(f"No ancestor range from {last_green[:12]} to bisect.")
+            return
+        self.notes += ["", f"First failing merge since the last green run ({last_green[:12]}):", ""]
+        blame = bisect(self.data["failed_targets"], last_green, self.head)
+        for label in self.data["failed_targets"]:
+            result = git("log", "-1", "--format=%h %s", blame[label]) if label in blame else "inconclusive probe"
+            self.notes.append(f"- `{label}`: {result}")
+
+
+def run(local=False):
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt(signal.Signals(signum).name)
+
+    job = Run()
+    old = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        return job.execute(local)
+    except (Exception, KeyboardInterrupt, SystemExit) as exc:
+        # Keep confirmed failures visible when follow-up analysis is cut off.
+        if job.data["state"] != "red":
+            job.data["state"] = "incomplete"
+        job.data["reason"] = f"Sentinel stopped in {job.data['phase']}. {type(exc).__name__} {exc}"
+        job.checkpoint(job.data["phase"])
+        return 2
+    finally:
+        signal.signal(signal.SIGTERM, old)
 
 
 def seed(dest, fetched=False):
@@ -448,8 +643,7 @@ def seed(dest, fetched=False):
     dest = Path(dest)
     if all((dest / s).exists() for s in STORES):
         return 0
-    if not fetched and subprocess.run(["git", "fetch", "--quiet", "--depth=1", "origin", BRANCH],
-                                      cwd=ROOT, stderr=subprocess.DEVNULL).returncode != 0:
+    if not fetched and fetch_manifest() is None:
         return 1
     # One `images.tgz`, or (since the stores outgrew GitHub's file limit) its
     # parts `images.tgz.NNN` in order.
@@ -492,6 +686,7 @@ def refresh(force=False, dry_run=False):
     if previous is None:
         print("sentinel refresh: no green run on record to refresh", file=sys.stderr)
         return 1
+    previous_tip = git("rev-parse", "FETCH_HEAD")
     if subprocess.run(["git", "fetch", "--quiet", "origin", "master"], cwd=ROOT).returncode != 0:
         print("sentinel refresh: cannot fetch master", file=sys.stderr)
         return 1
@@ -523,7 +718,7 @@ def refresh(force=False, dry_run=False):
         print(f"sentinel refresh: would publish {images} images of {master[:12]}, {size / 1e6:.0f} MB "
               f"(published: {published}, {age_h:.1f} h old)")
         return 0
-    if not publish(manifest, since):
+    if not publish(manifest, since, previous_tip):
         print("sentinel refresh: publishing failed", file=sys.stderr)
         return 1
     print(f"sentinel refresh: images of {master[:12]} published to `{BRANCH}`")
@@ -531,8 +726,8 @@ def refresh(force=False, dry_run=False):
 
 
 def main(argv):
-    if argv[:1] == ["run"]:
-        return run()
+    if argv in (["run"], ["run", "--local"]):
+        return run(local="--local" in argv)
     if argv[:1] == ["refresh"] and set(argv[1:]) <= {"--force", "--dry-run"}:
         return refresh(force="--force" in argv, dry_run="--dry-run" in argv)
     if argv[:1] == ["seed"] and len(argv) == 2:
@@ -543,9 +738,9 @@ def main(argv):
             print("sentinel: no green run on record; name a commit", file=sys.stderr)
             return 64
         OUT.mkdir(parents=True, exist_ok=True)
-        lines = audit_report(git("rev-parse", base))
-        print("\n".join(lines))
-        return 1 if "**" in lines[0] else 0
+        status, message = audit_report(git("rev-parse", base))
+        print(message)
+        return status
     print(__doc__, file=sys.stderr)
     return 64
 

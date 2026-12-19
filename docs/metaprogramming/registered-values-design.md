@@ -40,6 +40,11 @@ in scope wins. The registration is a module event
 (`DeltaEvent::Registered { ty, global }`), so it is in module images, in the
 registry digest that early cutoff compares, and in the slice-replay prefix.
 
+After a theorem body changes, ordered replay can reuse a later built-in
+`register def` once its dependencies have been validated in the current
+scope. The driver checks how the prefix resolves. A generator named
+`register` still runs, even if it previously emitted a registration.
+
 **A generator registers what it publishes** with the declaration form
 `AsRegistered(ty)` (`lib/std/tactic/tactic.hthr`): the member is a value,
 as `AsValue`, entered under the type named `ty` as `register def` enters

@@ -46,14 +46,14 @@ const CPU_WARN_FRACTION = 0.5;
 export const CPU_RAIL_OVERRIDES = new Map([["native_cat", 900], ["native_tools", 900], ["native_linked", 900]]);
 export function cpuRail(name) { return CPU_RAIL_OVERRIDES.get(name) ?? CPU_RAIL_SECONDS; }
 
-// Wall-clock ceiling for the whole test phase (seconds). Local runs should
-// finish well under 5 minutes; 10 minutes is a hard backstop so a deeper
-// regression (like a broken prerequisite causing dozens of retries) stops
-// loudly instead of burning 20+ minutes. Cloud runners get a wider margin.
+// The exact suite took 9,995 s on a four-core host after a prelude change.
+// The entire test phase needs a different deadline from the fast lanes.
+// All lanes retain the per-process CPU and address-space limits above.
 // `HEATHER_SUITE_TIMEOUT_SECS=0` (or `off`/`none`) disables the ceiling.
 const LOCAL_SUITE_TIMEOUT_SECONDS = 600;
 const CLOUD_SUITE_TIMEOUT_SECONDS = 1800;
-export function suiteTimeoutSeconds(env = process.env) {
+const FULL_SUITE_TIMEOUT_SECONDS = 4 * 60 * 60;
+export function suiteTimeoutSeconds(env = process.env, lane = "custom") {
   const raw = env.HEATHER_SUITE_TIMEOUT_SECS;
   if (raw !== undefined && raw !== "") {
     const trimmed = String(raw).trim().toLowerCase();
@@ -61,6 +61,7 @@ export function suiteTimeoutSeconds(env = process.env) {
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
+  if (lane === "full") return FULL_SUITE_TIMEOUT_SECONDS;
   return env.CLAUDE_CODE_REMOTE === "true" ? CLOUD_SUITE_TIMEOUT_SECONDS : LOCAL_SUITE_TIMEOUT_SECONDS;
 }
 
@@ -95,6 +96,40 @@ export function parseArtifacts(text, root = process.cwd()) {
 }
 
 export const EXCLUSIVE_TARGETS = new Set(["frontend_bench_smoke"]);
+
+// Unfiltered --fast only. Select the native and sweep binaries by source
+// path: new exports, new test names and new files must stay in the acceptance
+// matrix without growing the inner loop. The small mixed targets still test
+// support discovery, refusal, export and strict replay. Other crates can
+// have binaries of exactly the same names.
+const FAST_SMOKES = new Map([
+  ["crates/cli/tests/native.rs", [
+    "missing_support_library_errors_explicitly",
+    "substituted_support_module_is_refused",
+    "support_dir_flag_and_env_work_out_of_tree",
+  ]],
+  ["crates/core-kernel/tests/library_sweep.rs", ["k0_checks_std_list_closure", "k0_checks_semiring_pruned"]],
+  ["crates/export/tests/library_sweep.rs", ["std_list_closure_exports"]],
+]);
+const FAST_SKIP = new Map([
+  ["crates/cli/tests/library.rs", "every_library_module_checks"],
+  ["heather-cli (crates/cli/src/main.rs)", "native::tests::the_bundled_library_checks"],
+  ["crates/cli/tests/perf_heatmap.rs", "native_owned_explain_optimizer_pass_impact_and_json"],
+  ["crates/elab/tests/frontend_bench_smoke.rs", "every_family_builds_validates_and_runs_one_round"],
+]);
+
+export function selectSuiteArtifacts(artifacts, fast) {
+  if (!fast) return artifacts;
+  return artifacts.flatMap((target) => {
+    const smoke = FAST_SMOKES.get(target.label);
+    if (smoke) return [{ ...target, args: ["--exact", ...smoke] }];
+    if (target.label.startsWith("crates/cli/tests/native")
+        || /^crates\/(core-kernel|export)\/tests\/.*_sweep\.rs$/.test(target.label)) return [];
+    const skip = FAST_SKIP.get(target.label);
+    if (skip) return [{ ...target, args: ["--skip", skip] }];
+    return [target];
+  });
+}
 
 // Targets whose run builds a store other targets read, each with the targets
 // that read it. The library gate (crates/cli/tests/library.rs) builds the CLI
@@ -605,7 +640,13 @@ export class ProcessSampler {
       if (stat) stats.set(Number(entry), stat);
     }
     const children = new Map();
-    for (const [pid, { ppid }] of stats) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+    // PID 1 can have thousands of unreaped children on a shared host.
+    // Copying its whole list for every child makes each sample quadratic.
+    for (const [pid, { ppid }] of stats) {
+      const siblings = children.get(ppid);
+      if (siblings) siblings.push(pid);
+      else children.set(ppid, [pid]);
+    }
     let totalRssKib = 0;
     for (const [root, state] of this.roots) {
       const queue = [root];
@@ -757,7 +798,8 @@ export function loadLastRunSummary(historyPath, lane) {
       const cells = lines[i].split("\t");
       const rowLane = cells[idx("lane")] ?? "";
       const failed = num(cells, "failed");
-      if (rowLane !== lane || (failed !== null && failed > 0)) continue;
+      const outcome = cells[idx("outcome")];
+      if (rowLane !== lane || failed !== 0 || (outcome ? outcome !== "pass" : !num(cells, "passed"))) continue;
       return {
         run: cells[idx("run")] ?? "",
         gitSha: cells[idx("git_sha")] ?? "",
@@ -803,13 +845,28 @@ export function formatRunDelta(current, previous) {
   return `vs prev ${tag}: ${parts.join(", ")}`;
 }
 
+// memory.current charges file cache against the cgroup limit. A warm
+// library can otherwise disable the daemon solely by reading its images.
+// Count only clean, inactive file pages as reclaimable. Keep the original
+// charge when the kernel does not expose the breakdown.
+export function cgroupWorkingSet(current, stat) {
+  const field = (key) => Number(new RegExp(`^${key} (\\d+)$`, "m").exec(stat)?.[1]);
+  const clean = field("inactive_file") - field("file_dirty") - field("file_writeback");
+  if (!/^\d+$/.test(current.trim()) || !(clean > 0 && clean <= Number(current))) return current;
+  return String(Number(current) - clean);
+}
+
 function readOwnCgroupValue(name) {
   try {
     const entry = readFileSync("/proc/self/cgroup", "utf8")
       .split("\n").find((line) => line.startsWith("0::"));
     const path = entry?.slice(3);
     if (!path?.startsWith("/")) return "";
-    return readFileSync(`/sys/fs/cgroup${path}/${name}`, "utf8");
+    const value = readFileSync(`/sys/fs/cgroup${path}/${name}`, "utf8");
+    if (name === "memory.current") {
+      try { return cgroupWorkingSet(value, readFileSync(`/sys/fs/cgroup${path}/memory.stat`, "utf8")); } catch {}
+    }
+    return value;
   } catch {
     return "";
   }
@@ -830,6 +887,7 @@ export async function runTargets(
   canSpawnMore = null,
   maxDaemonTargets = Infinity,
   suiteTimeoutSec = null,
+  cancellation = new AbortController(),
 ) {
   const pending = [...targets];
   const completed = [];
@@ -842,7 +900,7 @@ export async function runTargets(
   let backpressureTimer = null;
   let backpressureLogged = false;
   let suiteTimer = null;
-  let timedOut = false;
+  const { signal } = cancellation;
   let active = 0;
   let activeSlots = 0;
   let activeDaemon = 0;
@@ -855,24 +913,28 @@ export async function runTargets(
       }
       try { cmd.kill(sig); } catch {}
     };
+    // Target wrappers run in detached groups. A sentinel interrupted while
+    // waiting for the runner cannot reach those groups with its own killpg.
+    const stopDetachedTargets = () => {
+      for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
+    };
+    process.once("exit", stopDetachedTargets);
+    // Losing the shared daemon already makes the run incomplete. Continuing
+    // would queue every reader behind the fallback lock, even with --keep-going.
+    const onAbort = () => {
+      const reason = signal.reason;
+      const activeLabels = [...running.values()];
+      process.stdout.write(
+        `[${reason}; ${completed.length}/${targets.length} done, ${pending.length} unstarted, ` +
+        `killing ${activeLabels.length} active: ${activeLabels.join(", ")}]\n`
+      );
+      stopDetachedTargets();
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
     if (Number.isFinite(suiteTimeoutSec) && suiteTimeoutSec > 0) {
       suiteTimer = setTimeout(() => {
-        timedOut = true;
-        failed = true;
-        const skipped = pending.length;
-        pending.length = 0;
-        const activeLabels = [...running.values()];
-        process.stdout.write(
-          `[suite timeout: exceeded ${suiteTimeoutSec}s wall-clock ceiling; ` +
-          `${completed.length}/${targets.length} done, ${skipped} unstarted, ` +
-          `killing ${activeLabels.length} active: ${activeLabels.join(", ")}]\n`
-        );
-        for (const cmd of running.keys()) killSubtree(cmd, "SIGTERM");
-        const hardKill = setTimeout(() => {
-          for (const cmd of running.keys()) killSubtree(cmd, "SIGKILL");
-        }, 2000);
-        hardKill.unref();
-        timers.add(hardKill);
+        cancellation.abort(`suite timeout: exceeded ${suiteTimeoutSec}s wall-clock ceiling`);
       }, suiteTimeoutSec * 1000);
       suiteTimer.unref();
     }
@@ -881,7 +943,7 @@ export async function runTargets(
       if (!ready || probing.has(name) || !PREREQUISITES.get(name)?.built) return;
       probing.add(name);
       const ask = async () => {
-        const waiting = () => !timedOut && !finished.has(name) && !released.has(name)
+        const waiting = () => !signal.aborted && !finished.has(name) && !released.has(name)
           && pending.some((t) => (t.after ?? []).includes(name));
         if (!waiting()) return;
         if (await ready(name) && waiting()) {
@@ -897,13 +959,15 @@ export async function runTargets(
       ask();
     };
     const pump = () => {
-      if ((timedOut || !pending.length || (failed && !keepGoing)) && active === 0) {
+      if ((signal.aborted || !pending.length || (failed && !keepGoing)) && active === 0) {
         for (const timer of timers) clearTimeout(timer);
         if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
         if (suiteTimer) { clearTimeout(suiteTimer); suiteTimer = null; }
+        signal.removeEventListener("abort", onAbort);
+        process.off("exit", stopDetachedTargets);
         return resolve(completed);
       }
-      while (!timedOut && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
+      while (!signal.aborted && activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
         // Dynamic memory backpressure: when at least one target is already
         // running, pause launching more parallel targets while host RAM is low.
         if (active >= 1 && canSpawnMore) {
@@ -932,9 +996,11 @@ export async function runTargets(
           && (active === 0 || ((t.weight ?? 1) <= freeSlots && (!t.usesDaemon || activeDaemon < maxDaemonTargets)));
         // While a daemon-backed prerequisite (like `library.rs`) is warming
         // HotCache and checking lib/, prefer non-daemon local-CPU targets in
-        // sibling slots so the prerequisite finishes in ~4s uncontested and
-        // releases all its native readers immediately.
-        let index = activePrereqDaemon > 0
+        // sibling slots so the prerequisite can release its readers sooner.
+        // Once readers are released, avoid filling the last slot with
+        // another client waiting on the same worker when local work fits.
+        const onlyClients = active > 0 && active === activeDaemon;
+        let index = activePrereqDaemon > 0 || (onlyClients && freeSlots === 1)
           ? pending.findIndex((t) => !t.usesDaemon && !t.exclusive && canRun(t))
           : -1;
         if (index < 0) index = pending.findIndex(canRun);
@@ -1028,16 +1094,17 @@ export function suiteDaemonConfig({
   const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, simAvailKib);
   if (availableKib !== null && availableKib < DAEMON_MIN_AVAIL_KIB) return null;
   // Compact profile (<16 GiB available, e.g. 15 GiB cloud box or 16 GiB laptop):
-  // 2–3 heavy workers + 2 fast-lane workers, 3 world slots (enough to hold
-  // SUPPORT, WRITE_ELF_IMPORTS, and OWNED_IMPORTS without thrashing), ~3–4.5 GiB soft RSS.
+  // Keep elaboration on one thread so the worker that allocates the
+  // resident worlds also reuses their freed segments. Sparse segments
+  // can fill the 18 GiB address limit with less than 3 GiB resident.
+  // Vouched requests and local test processes still run concurrently.
   if (availableKib !== null && availableKib < 16 * 1024 * 1024) {
     const availMib = availableKib / 1024;
     const softRssMb = Math.max(2560, Math.min(5120, Math.floor(availMib * 0.45)));
     const extraReserveKib = Math.min(4 * 1024 * 1024, Math.max(2 * 1024 * 1024, Math.floor(availableKib * 0.35)));
-    const workers = availableKib >= 9 * 1024 * 1024 && jobs >= 3 ? 3 : 2;
     return {
       limitKib: DAEMON_SMALL_LIMIT_KIB,
-      workers,
+      workers: 1,
       maxWorlds: 3,
       softRssMb,
       extraReserveKib,
@@ -1072,7 +1139,7 @@ export function suiteDaemonConfig({
   };
 }
 
-async function startSuiteDaemon(heather, config, simCpus = null) {
+async function startSuiteDaemon(heather, config, simCpus, onFailure) {
   const socket = join(tmpdir(), `heather-suite-daemon-${process.pid}-${Date.now()}.sock`);
   rmSync(socket, { force: true });
   let exited = false;
@@ -1089,14 +1156,19 @@ async function startSuiteDaemon(heather, config, simCpus = null) {
       ...(simCpus !== null && !process.env.HEATHER_MODULE_WORKERS
         ? { HEATHER_MODULE_WORKERS: String(Math.min(simCpus, 8)) }
         : {}),
+      // The library gate opens sealed proofs on separately sized stacks.
+      // Under RLIMIT_AS, retained arenas can leave no space for that stack
+      // even with several GiB of RSS headroom. Honor allocator overrides.
+      MIMALLOC_ARENA_RESERVE: process.env.MIMALLOC_ARENA_RESERVE ?? "0",
       MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY || "50",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "inherit"],
   });
   child.on("exit", (code, signal) => {
     exited = true;
     rmSync(socket, { force: true });
     if (!stopped) {
+      onFailure();
       console.error(`[suite daemon exited unexpectedly: code=${code ?? "none"}, signal=${signal ?? "none"}]`);
     }
   });
@@ -1133,6 +1205,13 @@ async function main() {
   };
   const manifest = take("--manifest");
   const timingsPath = take("--timings");
+  const baseLane = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath)?.[1] ?? "custom";
+  let gitSha = process.env.HEATHER_TEST_START_SHA;
+  if (!gitSha) {
+    try {
+      gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
+    } catch { gitSha = ""; }
+  }
   const jobsRequested = take("--jobs");
   const optional = (flag) => (args.includes(flag) ? take(flag) : null);
   const membersPath = optional("--members");
@@ -1141,6 +1220,7 @@ async function main() {
   const keepGoing = keepGoingIndex >= 0;
   if (keepGoing) args.splice(keepGoingIndex, 1);
   const sep = args.indexOf("--");
+  const fast = (sep < 0 ? args : args.slice(0, sep)).includes("--fast");
   const libtestArgs = sep < 0 ? [] : args.slice(sep + 1);
   let meminfo = "";
   try { meminfo = readFileSync("/proc/meminfo", "utf8"); } catch {}
@@ -1149,7 +1229,11 @@ async function main() {
   const history = loadHistory(timingsPath);
   const rssHistory = loadTargetRssHistory(timingsPath);
   const manifestText = readFileSync(manifest, "utf8");
-  const artifacts = parseArtifacts(manifestText);
+  const allArtifacts = parseArtifacts(manifestText);
+  const artifacts = selectSuiteArtifacts(allArtifacts, fast);
+  if (fast) {
+    console.log(`fast lane: omitted ${allArtifacts.length - artifacts.length} acceptance binaries, restricted ${artifacts.filter((a) => a.args).length} mixed binaries (native, library, export and benchmark checks)`);
+  }
   const members = membersPath ? parseMembers(readFileSync(membersPath, "utf8")) : new Map();
   const targets = orderTargets(expandFamilies(artifacts, libtestArgs, members), history);
   // The pr lane's selection may leave a family no member its skips keep.
@@ -1206,18 +1290,19 @@ async function main() {
     mkdirSync(declsDir, { recursive: true });
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
-  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus) : null;
+  const cancellation = new AbortController();
+  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig, sim.cpus, () => {
+    cancellation.abort("suite daemon lost");
+  }) : null;
   if (daemon) {
-    console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
+    console.log(`suite daemon: ${daemonConfig.workers} worker${daemonConfig.workers === 1 ? "" : "s"}, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap, ${daemonConfig.softRssMb} MiB soft RSS, ${daemonConfig.maxWorlds} world slots (${daemon.socket})`);
   }
   const onSignal = (sig) => {
     daemon?.stop();
     process.exit(sig === "SIGINT" ? 130 : 143);
   };
-  if (daemon) {
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-  }
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   const startAvailKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent, sim.availKib);
   const smallHost = hostCores <= 4 || (startAvailKib !== null && startAvailKib < 16 * 1024 * 1024);
   const smallBuildJobs = hostCores >= 4 && (startAvailKib === null || startAvailKib >= 9 * 1024 * 1024) ? "3" : "2";
@@ -1226,7 +1311,9 @@ async function main() {
     ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket, HEATHER_SUITE_DAEMON_SOCKET: daemon.socket } : {}),
     ...(!process.env.HEATHER_LIBRARY_BUILD_JOBS && smallHost ? { HEATHER_LIBRARY_BUILD_JOBS: smallBuildJobs } : {}),
   };
-  const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
+  // The fast lane runs library structure checks only, so no images are
+  // being built and its remaining readers need no readiness probes.
+  const ready = heather && !fast ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
   const sampler = new ProcessSampler({
     cgroupMax,
     cgroupCurrentFn: () => readOwnCgroupValue("memory.current"),
@@ -1256,7 +1343,8 @@ async function main() {
     return { ok: true };
   };
   const suiteStarted = process.hrtime.bigint();
-  const suiteTimeoutSec = suiteTimeoutSeconds();
+  const suiteTimeoutSec = suiteTimeoutSeconds(process.env, baseLane);
+  console.log(`suite deadline (${baseLane}): ${suiteTimeoutSec === null ? "disabled" : suiteTimeoutSec + "s"}`);
   let runs;
   let daemonStats = { processes: [], peakRssKib: 0 };
   let daemonFinalStatus = "";
@@ -1273,6 +1361,7 @@ async function main() {
       canSpawnMore,
       daemon ? Math.max(daemonConfig.workers, Math.min(jobs, daemonConfig.workers + 2)) : Infinity,
       suiteTimeoutSec,
+      cancellation,
     );
   } finally {
     if (daemon) {
@@ -1283,10 +1372,10 @@ async function main() {
           timeout: 1500,
         }).trim();
       } catch {}
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
       daemon.stop();
     }
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
   const suiteWallSec = Number(process.hrtime.bigint() - suiteStarted) / 1e9;
   const daemonCpu = daemonStats.processes.reduce((sum, p) => sum + (p.cpu || 0), 0);
@@ -1303,10 +1392,10 @@ async function main() {
   }
 
   const total = { passed: 0, failed: 0, ignored: 0, duration: 0, resultLines: 0 };
-  let incomplete = runs.length !== targets.length;
+  let incomplete = cancellation.signal.aborted || runs.length !== targets.length;
   for (const run of runs) {
     merge(total, run.result);
-    if (targetIncomplete(run)) incomplete = true;
+    if (targetIncomplete(run) || (run.code !== 0 && !run.result.failed)) incomplete = true;
   }
 
   // Cargo remains responsible for doctest discovery. Its rustdoc children
@@ -1318,7 +1407,9 @@ async function main() {
   const docPackages = docPackagesPath ? readFileSync(docPackagesPath, "utf8").split("\n").filter(Boolean) : null;
   const docArgs = docTestArgs(docPackages, libtestArgs);
   const timingRows = runs.map((run) => [run.result.duration || run.wall, run.target.label, run.cpu]);
-  if (docArgs) {
+  if (docArgs && cancellation.signal.aborted) {
+    console.log("\n== doc tests skipped after suite cancellation ==");
+  } else if (docArgs) {
     console.log("\n== doc tests (serial) ==");
     const doc = await collect(limitedCommand("cargo", docArgs));
     process.stdout.write(doc.output);
@@ -1395,14 +1486,8 @@ async function main() {
   let runDeltaLine = null;
   try {
     const historyPath = join(dirname(timingsPath), "test-run-history.tsv");
-    const laneMatch = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath);
-    const baseLane = laneMatch ? laneMatch[1] : "custom";
     const lane = sim.active ? `${baseLane}-sim` : baseLane;
     const previousRun = loadLastRunSummary(historyPath, lane);
-    let gitSha = "";
-    try {
-      gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
-    } catch {}
     const currentSummary = {
       run: runId,
       gitSha,
@@ -1417,7 +1502,12 @@ async function main() {
     };
     runDeltaLine = formatRunDelta(currentSummary, previousRun);
     const header = "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\n";
-    if (!existsSync(historyPath)) writeFileSync(historyPath, header);
+    // A timeout before the first assertion fails used to look like a
+    // zero-failure baseline. Keep the actual counts, including partial ones.
+    const prior = existsSync(historyPath) ? readFileSync(historyPath, "utf8") : "";
+    if (!prior || prior.startsWith(header)) {
+      writeFileSync(historyPath, header.trimEnd() + "\toutcome\n" + prior.slice(header.length));
+    }
     const row = [
       runId,
       gitSha,
@@ -1434,6 +1524,7 @@ async function main() {
       sampler.enabled ? (sampler.peakTotalRssKib / 1024).toFixed(1) : "",
       daemon && sampler.enabled ? (daemonStats.peakRssKib / 1024).toFixed(1) : "",
       sampler.minAvailKib !== null ? (sampler.minAvailKib / 1024).toFixed(1) : "",
+      incomplete ? "incomplete" : total.failed ? "fail" : "pass",
     ].join("\t");
     appendFileSync(historyPath, `${row}\n`);
     trimHistory(historyPath, 2000, true);

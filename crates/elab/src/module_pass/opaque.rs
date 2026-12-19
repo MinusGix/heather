@@ -85,6 +85,7 @@ impl PrefixState {
         }
         Some(Self {
             world: elab.semantic_image(), index: ctx.index.clone(), statuses: ctx.statuses_snapshot(),
+            binding_len: elab.psi.bindings.len(), fixed_deps: BTreeSet::new(),
             records: Vec::new(), warnings: Vec::new(), usage: Vec::new(),
             remaining: vec![(id, Attempt::Edited)],
         })
@@ -262,6 +263,8 @@ impl ProofPrefix {
         let target = id.module_idx;
         let prep = &self.prepared;
         if !self.same_plan(initial, target, &prep.files[target]) { return None; }
+        // An isolated proof edit bypasses the module pass on a reused worker.
+        crate::counterexample::reset_budget();
         let mut elab = initial.fork_over(&self.state.world);
         elab.set_theorem_workers(1);
         elab.set_kernel_workers(1);
@@ -273,7 +276,7 @@ impl ProofPrefix {
         let mut warnings = vec![Vec::new(); modules.len()];
         let mut usage = vec![crate::import_usage::ImportUsage::default(); modules.len()];
         let checked = ModulePassMut(&mut elab).elab_item_demand_multi(
-            id, Attempt::Isolated, &prep.canon_names, &prep.files, modules, &prep.scopes, &prep.plans,
+            id, Attempt::Isolated, None, &prep.canon_names, &prep.files, modules, &prep.scopes, &prep.plans,
             &prep.container_decls_per_mod, &sources, &prep.reexporters_of, &ctx, &mut None, true,
             &mut records, &mut 0, &mut 0, &mut warnings, &mut usage, &mut Vec::new(), &mut None,
             None, &mut false,

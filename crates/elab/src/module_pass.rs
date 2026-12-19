@@ -12,7 +12,7 @@ use crate::{
     stats,
 };
 use crate::datarepr::DataReprMut;
-use crate::declarations::DeclarationsMut;
+use crate::declarations::{Declarations, DeclarationsMut};
 use crate::diagnostics::{ElabError, Warning};
 use crate::host::HostMut;
 use crate::lifetimes::ContainerDecls;
@@ -20,7 +20,7 @@ use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
 use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
 use crate::resolve::ResolutionMut;
-use crate::traits::ClassesMut;
+use crate::traits::{Classes, ClassesMut};
 
 /// Which items [`ModulePassMut::elab_cyclic_modules_pass`] drives as roots.
 #[derive(Clone, Copy)]
@@ -42,6 +42,25 @@ enum Attempt {
     Isolated,
     Hint(usize),
     Ordered(usize),
+    // A required target item after the edit. Try ordered replay only
+    // for the built-in value form, then run normally on a miss.
+    Registration(usize),
+}
+
+// Part of the demand record's source key. A generator named register
+// can emit exactly the same events as the built-in form. Only the
+// actual dispatch at entry distinguishes them.
+const BUILTIN_REGISTER: &str = "\0register\0";
+
+// Match a record to the syntax it came from. The dispatch tag is not
+// part of the source text. Ordered replay still checks the complete key
+// after resolving the prefix in the live scope.
+fn matches_source_slice(
+    key: &str, file: &heather_syntax::File, src: &str, i: usize, plan: &ItemPlan,
+) -> bool {
+    let slice = slice_source(file, src, i, plan);
+    key == slice || (matches!(&file.items[i], Item::Prefixed(_))
+        && key.strip_suffix(BUILTIN_REGISTER) == Some(slice.as_str()))
 }
 
 /// Map historical commits back to current items. Multiple lowered items
@@ -81,23 +100,42 @@ fn proof_schedule(
         } else if let [only] = candidates.as_slice() {
             *only
         } else {
-            *candidates.iter().find(|&&i| slice_source(&files[m], modules[m].1, i, &plans[m]) == rec.source)?
+            *candidates.iter().find(|&&i|
+                matches_source_slice(&rec.source, &files[m], modules[m].1, i, &plans[m]))?
         };
         let attempt = if ordinal == changed {
             Attempt::Edited
-        } else if ordinal > changed && m == target && matches!(files[m].items[i],
-            Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_))
-        {
-            // These are required roots. Run them normally after the edit,
-            // then resume the saved order. In particular, a register def
-            // should not discard the entire remaining proof schedule.
-            Attempt::Demand
+        } else if ordinal > changed && m == target {
+            // Rerun order-sensitive roots without discarding the remaining
+            // schedule. A generator can emit a registration too. Check the
+            // actual dispatch in this module's scope before replay.
+            match &files[m].items[i] {
+                Item::Prefixed(_) if rec.source.ends_with(BUILTIN_REGISTER) => Attempt::Registration(ordinal),
+                Item::UseInstance(_) | Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_) =>
+                    Attempt::Demand,
+                _ => Attempt::Ordered(ordinal),
+            }
         } else {
             Attempt::Ordered(ordinal)
         };
         schedule.push((ItemId { module_idx: m, item_idx: i }, attempt));
     }
     Some(schedule)
+}
+
+/// Simple declarations check pending demands before committing anything.
+/// Compound items can publish helpers first. So can an ordinary proof that
+/// builds a function's equations and induction principle before its body
+/// suspends, or synthesizes a class for linked constraints. Roll these
+/// bindings back so the retry captures them in its own record.
+fn needs_demand_checkpoint(item: &Item, rep: usize, plan: &ItemPlan) -> bool {
+    plan.in_group.contains_key(&rep) || !matches!(
+        item,
+        Item::Decl(d)
+            if d.decreases.is_none() && d.partial.is_none() && !d.is_meta
+                && !Classes::may_merge_constraints(d)
+                && !crate::loops::has_loop(d) && !Declarations::may_demand_principles(d)
+    )
 }
 
 fn item_plan(file: &heather_syntax::File, is_member: &dyn Fn(&str) -> bool) -> ItemPlan {
@@ -183,6 +221,10 @@ impl PreparedDemand {
 
 struct PrefixState {
     world: crate::session::SemanticImage,
+    // Ordinals whose complete dependency maps were validated as identity
+    // maps into this immutable world. Discarded with the checkpoint.
+    binding_len: usize,
+    fixed_deps: BTreeSet<usize>,
     index: std::sync::Arc<crate::demand_index::DemandIndex>,
     statuses: Vec<Vec<crate::demand::ItemStatus>>,
     warnings: Vec<Vec<Warning>>,
@@ -319,6 +361,7 @@ impl ModulePassMut<'_> {
     /// groups of `docs/language/recursion/mutual-recursion-design.md` §1, and the declaration
     /// names §8's forward-reference message reads.
     fn begin_container(&mut self, file: &heather_syntax::File) -> ItemPlan {
+        crate::counterexample::reset_budget();
         let mut groups = measure_groups(&file.items);
         let mut kinds = vec![GroupKind::Measure; groups.len()];
         // Mutual `inductive` groups (docs/inductives/mutual-inductive-design.md §1).
@@ -877,21 +920,7 @@ impl ModulePassMut<'_> {
             }
         }
 
-        // Simple `fn`/`theorem`/`axiom` items check `demand.has_pending()`
-        // before mutating `CommittedWorld`, so they need no per-declaration
-        // `SessionCheckpoint` (keeping CoW registry layers O(1) per module,
-        // not O(N) per declaration). Compound items (`inductive`, `instance`,
-        // `class`, mutual groups, `decreases`, `partial`, loops, generators)
-        // may commit helpers mid-way and take a checkpoint.
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
+        let needs_checkpoint = needs_demand_checkpoint(item, rep, plan);
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {
@@ -1150,6 +1179,8 @@ impl ModulePassMut<'_> {
         use crate::decl_record::CyclicElabOutcome;
         use crate::demand::DemandContext;
 
+        // A cyclic pass builds its item plans directly, without begin_container.
+        crate::counterexample::reset_budget();
         let k = modules.len();
         if k == 0 {
             return Ok(CyclicElabOutcome {
@@ -1159,6 +1190,7 @@ impl ModulePassMut<'_> {
                 records: Vec::new(),
                 replayed_items: 0,
                 elaborated_items: 0,
+                has_dynamic_items: false,
             });
         }
 
@@ -1568,6 +1600,8 @@ impl ModulePassMut<'_> {
                 p.checkpoint_bindings(false);
                 *checkpoint = Some(PrefixState {
                     world: self.semantic_image(),
+                    binding_len: self.psi.bindings.len(),
+                    fixed_deps: BTreeSet::new(),
                     index: demand_ctx.index.clone(),
                     statuses: demand_ctx.statuses_snapshot(),
                     warnings: per_mod_warnings.clone(),
@@ -1584,6 +1618,7 @@ impl ModulePassMut<'_> {
             if let Err(e) = self.elab_item_demand_multi(
                 id,
                 attempt,
+                checkpoint.as_mut(),
                 &canon_names,
                 &files,
                 modules,
@@ -1758,6 +1793,7 @@ impl ModulePassMut<'_> {
                     if let Err(e) = self.elab_item_demand_multi(
                         id,
                         Attempt::Demand,
+                        None,
                         &canon_names,
                         &files,
                         modules,
@@ -1935,6 +1971,12 @@ impl ModulePassMut<'_> {
             records: recorded_decls,
             replayed_items,
             elaborated_items,
+            has_dynamic_items: files.iter().any(|file| file.items.iter().any(|item| match item {
+                Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_) | Item::UseInstance(_)
+                | Item::Datarepr(_) | Item::Impl(_) => true,
+                Item::Decl(d) => d.is_meta || d.elaborates.is_some(),
+                _ => false,
+            })),
         })
     }
 
@@ -2301,6 +2343,7 @@ impl ModulePassMut<'_> {
         &mut self,
         id: crate::demand_index::ItemId,
         attempt: Attempt,
+        prefix: Option<&mut PrefixState>,
         canon_names: &[String],
         files: &[heather_syntax::File],
         modules: &[(&str, &str, LintProfile)],
@@ -2367,19 +2410,13 @@ impl ModulePassMut<'_> {
         let name = item_timing_name(item);
         let span = lint::item_span(item);
         let label = format!("{}::{}", surface_module_name(&canon_names[mod_idx]), name);
-        let item_slice_src = (capture_records || provider.is_some())
+        let mut item_slice_src = (capture_records || provider.is_some())
             .then(|| slice_source(file, modules[mod_idx].1, rep, plan));
+        let key_len = item_slice_src.as_ref().map_or(0, String::len);
 
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
-
+        // A cache hit never elaborates the body. Inspect it on the first
+        // real attempt and reuse that decision across suspensions.
+        let needs_checkpoint = std::cell::LazyCell::new(|| needs_demand_checkpoint(item, rep, plan));
         demand_ctx.push_active(&members, label, span);
         let mut tried_hints = false;
         loop {
@@ -2391,6 +2428,15 @@ impl ModulePassMut<'_> {
                 self.refresh_delta_psi();
             }
 
+            // A suspended attempt can return to a different set of
+            // generated names. Resolve the prefix in this attempt's scope.
+            if let (Item::Prefixed(p), Some(key)) = (item, &mut item_slice_src) {
+                key.truncate(key_len);
+                if crate::registered::Registered(self).builtin_prefix(&p.generator) {
+                    key.push_str(BUILTIN_REGISTER);
+                }
+            }
+
             // Fast path: try replaying a cached `DeclRecord` for this item once
             // all of its referenced upstream bindings are present in Ψ with
             // matching content hashes (also fires on retry after a cross-file
@@ -2400,16 +2446,18 @@ impl ModulePassMut<'_> {
             // Resolve the directive again on edits, including forward targets.
             // Generators can inspect a sibling by name and emit a literal
             // without retaining any reference to it in the resulting term.
-            // Rerun them except in a verified, uninterrupted prefix.
+            // Outside a verified prefix require a complete generator log
+            // in addition to the provider's ordinary content validation.
             let mut missing = Vec::new();
             let generator = matches!(item, Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_));
             let lookup = provider.as_deref_mut().zip(item_slice_src.as_deref()).and_then(|(prov, src)| {
                 match attempt {
                     // A generator is safe only in the uninterrupted prefix
                     // before the changed proof, with every prior commit intact.
-                    Attempt::Ordered(n) => {
+                    Attempt::Ordered(n) | Attempt::Registration(n) => {
                         let (records, changed, _) = prov.proof_edit()?;
-                        if (generator || matches!(item, Item::UseInstance(_)))
+                        if matches!(attempt, Attempt::Ordered(_))
+                            && (generator || matches!(item, Item::UseInstance(_)))
                             && (n >= changed || recorded_decls.len() != n)
                         {
                             return None;
@@ -2418,11 +2466,25 @@ impl ModulePassMut<'_> {
                         if rec.module != canon_names[mod_idx] || rec.source != src {
                             return None;
                         }
-                        prov.lookup_ordered(self, n)
+                        if prefix.as_ref().is_some_and(|p| p.fixed_deps.contains(&n)) {
+                            // Binding identities are fixed, but the live scope
+                            // and registries still depend on earlier demands.
+                            let rec = prov.proof_edit()?.0.get(n)?;
+                            return (self.item_static_fingerprint(&rec.module, src) == rec.static_fingerprint)
+                                .then_some((rec, None));
+                        }
+                        prov.lookup_ordered(self, n).map(|(r, m)| (r, Some(m)))
                     }
                     Attempt::Edited | Attempt::Isolated => None,
-                    _ if generator || matches!(item, Item::UseInstance(_)) => None,
-                    _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing),
+                    _ if matches!(item, Item::UseInstance(_)) => None,
+                    Attempt::Demand if generator && prov.tracks_generators() => {
+                        let (r, map) = prov.lookup(self, &canon_names[mod_idx], src)?;
+                        r.generator_reads.as_ref()?.matches(self, &canon_names[mod_idx])
+                            .then_some((r, Some(map)))
+                    }
+                    _ if generator => None,
+                    _ => prov.lookup_with_hints(self, &canon_names[mod_idx], src, &mut missing)
+                        .map(|(r, m)| (r, Some(m))),
                 }
             });
             if let Some((cached, dep_map)) = lookup {
@@ -2433,9 +2495,11 @@ impl ModulePassMut<'_> {
                     .borrow()
                     .as_ref()
                     .map_or(0, |j| j.events.len());
-                let replay_res = self.replay_decl_record(cached, span.start, &mut |a| {
-                    dep_map.get(&a).copied()
-                });
+                let mut resolve = |a| match &dep_map {
+                    Some(map) => map.get(&a).copied(),
+                    None => cached.dep_positions.binary_search(&a).ok().map(|_| a),
+                };
+                let replay_res = self.replay_decl_record(cached, span.start, &mut resolve);
                 if let Ok(replayed_warns) = replay_res {
                     per_mod_warnings[mod_idx].extend(replayed_warns.clone());
                     *replayed_items += 1;
@@ -2455,7 +2519,7 @@ impl ModulePassMut<'_> {
                             .opened_deps
                             .iter()
                             .filter_map(|(old_a, _)| {
-                                let new_a = dep_map.get(old_a).copied()?;
+                                let new_a = resolve(*old_a)?;
                                 let proof = self.psi.sealed_kept(new_a)?;
                                 Some((new_a, heather_kernel::rc::Rc::clone(proof)))
                             })
@@ -2463,10 +2527,10 @@ impl ModulePassMut<'_> {
                         let glued_deps: Vec<_> = cached
                             .glued_deps
                             .iter()
-                            .filter_map(|old_a| dep_map.get(old_a).copied())
+                            .filter_map(|old_a| resolve(*old_a))
                             .collect();
                         let events = self.take_record_events(ev_mark);
-                        // The provider validated the entry fingerprint. Reuse it
+                        // We validated the entry fingerprint. Reuse it
                         // before any registry changes made by the replay itself.
                         let static_fp = cached.static_fingerprint.clone();
                         let (export_proofs, export_proofs_captured) =
@@ -2488,9 +2552,18 @@ impl ModulePassMut<'_> {
                             cached.imports.clone(),
                             replayed_warns,
                         );
+                        record.generator_reads = cached.generator_reads.clone();
                         record.replayed = true;
-                        if let Attempt::Ordered(n) = attempt {
+                        if let Attempt::Ordered(n) | Attempt::Registration(n) = attempt {
                             record.replay_ordinal = Some(n);
+                            if let (Some(p), Some(map)) = (prefix, &dep_map)
+                                && cached.dep_positions.iter().all(|a| *a < p.binding_len && map.get(a) == Some(a))
+                            {
+                                p.fixed_deps.insert(n);
+                            }
+                            if let Some(prov) = provider.as_deref_mut() {
+                                prov.ordered_replayed(n, psi_mark);
+                            }
                         }
                         recorded_decls.push(record);
                     }
@@ -2525,7 +2598,7 @@ impl ModulePassMut<'_> {
             // or manufacture a cycle. Bound speculative recursion and try
             // at most once between real demands, even on a partial miss.
             let hint_depth = match attempt {
-                Attempt::Demand | Attempt::Edited | Attempt::Isolated => 0,
+                Attempt::Demand | Attempt::Edited | Attempt::Isolated | Attempt::Registration(_) => 0,
                 Attempt::Hint(depth) => depth,
                 Attempt::Ordered(_) => {
                     demand_ctx.pop_active(&members, ItemStatus::Unvisited);
@@ -2537,7 +2610,7 @@ impl ModulePassMut<'_> {
                     let Some(target) = demand_ctx.replay_target(mod_idx, key) else { continue };
                     tried_hints = true;
                     if let Err(e) = self.elab_item_demand_multi(
-                        target, Attempt::Hint(hint_depth + 1), canon_names, files, modules, scopes, plans,
+                        target, Attempt::Hint(hint_depth + 1), None, canon_names, files, modules, scopes, plans,
                         container_decls_per_mod, lint_sources, reexporters_of, demand_ctx,
                         provider, capture_records, recorded_decls, replayed_items, elaborated_items,
                         per_mod_warnings, per_mod_import_usage, deferred_leaves, old_item_psi,
@@ -2563,6 +2636,7 @@ impl ModulePassMut<'_> {
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
             self.pass.import_usage.borrow_mut().reset();
+            let needs_checkpoint = *needs_checkpoint;
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
             let simple_marks = (!needs_checkpoint).then(|| {
                 (
@@ -2793,6 +2867,8 @@ impl ModulePassMut<'_> {
                     }
                 }
             }
+            let reads = (capture_records && generator)
+                .then(|| crate::generator_reads::Recording::start(self));
             let r = match deferred_outcome {
                 Some(r) => r,
                 None => self.elab_item_at(file, rep, item, plan),
@@ -2807,6 +2883,7 @@ impl ModulePassMut<'_> {
             drop(_item_scope);
 
             if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
+                drop(reads);
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -2835,6 +2912,7 @@ impl ModulePassMut<'_> {
                             if let Err(e) = self.elab_item_demand_multi(
                                 target,
                                 Attempt::Demand,
+                                None,
                                 canon_names,
                                 files,
                                 modules,
@@ -2896,7 +2974,8 @@ impl ModulePassMut<'_> {
 
             if capture_records {
                 let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
-                let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                let mut glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                let generator_reads = reads.and_then(|r| r.finish(self, &canon_names[mod_idx], &mut glued_deps));
                 let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
                             .collect();
@@ -2921,7 +3000,7 @@ impl ModulePassMut<'_> {
                 let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                 let (export_proofs, export_proofs_captured) =
                     self.collect_export_proofs_since(psi_mark);
-                recorded_decls.push(DeclRecord::capture(
+                let mut record = DeclRecord::capture(
                     canon_names[mod_idx].clone(),
                     name,
                     src_key,
@@ -2937,7 +3016,9 @@ impl ModulePassMut<'_> {
                     static_fp,
                     self.pass.import_usage.borrow_mut().drain().collect(),
                     new_warns,
-                ));
+                );
+                record.generator_reads = generator_reads;
+                recorded_decls.push(record);
             }
 
             // Publish re-export aliases for any SCC facade that re-exports this item.
@@ -3652,15 +3733,7 @@ impl ModulePassMut<'_> {
             }
         }
 
-        let needs_checkpoint = plan.in_group.contains_key(&rep)
-            || !matches!(
-                item,
-                Item::Decl(d)
-                    if d.decreases.is_none()
-                        && d.partial.is_none()
-                        && !d.is_meta
-                        && !crate::loops::has_loop(d)
-            );
+        let needs_checkpoint = needs_demand_checkpoint(item, rep, plan);
 
         demand_ctx.push_active(&members, name.clone(), span);
         loop {

@@ -98,3 +98,149 @@ theorem Program::lower_placed(self p: Program, ps: List<Place>, code: Prog, room
     p.lower_of_plain(ps, code, settled, unguarded, p.lower_plain_emitted(ps, code, out.witness, out.proof.witness,
         placed.left, out.proof.proof, placed.right.right.left))
 }
+
+// Check the selected frame and each outgoing call at the same step as
+// the emission. An equation pins down the exact final file, placement
+// tail and label supply, even for the empty suffix.
+fn paid_emit(rooms: Nat → Nat, bound: Nat, rs: List<Routine>) → Prog → Nat → List<Place> → Nat → Option<Emitted> {
+    match rs {
+        Nil => λ prog _ ps names => Some(Emitted(prog, File::empty(), ps, names)),
+        Cons(r, rest) => λ prog k ps names => match r.emit(prog, k, bound, ps, names) {
+            None => None,
+            Some(out) => match (r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms)).leb(rooms(k)) {
+                False => None,
+                True => paid_emit(rooms, bound, rest, out.prog, k + 1, out.placement, out.names),
+            },
+        },
+    }
+}
+
+theorem placed_step_emitted(rooms: Nat → Nat, bound: Nat, r: Routine, rest: List<Routine>,
+    prog: Prog, k: Nat, ps: List<Place>, names: Nat, out, done: Emitted,
+    emitted: r.emit(prog, k, bound, ps, names) = Some(out),
+    paid: (r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms)).leb(rooms(k)) = True,
+    more: paid_emit(rooms, bound, rest, out.prog, k + 1, out.placement, out.names) = Some(done)):
+    paid_emit(rooms, bound, Cons(r, rest), prog, k, ps, names) = Some(done) {
+    let bill = r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms);
+    j(sym(emitted), λ o _ => (match o {
+        None => None,
+        Some(e) => match bill.leb(rooms(k)) {
+            False => None, True => paid_emit(rooms, bound, rest, e.prog, k + 1, e.placement, e.names),
+        },
+    }) = Some(done), rewrite(paid, more))
+}
+
+theorem paid_emit_sound(rooms: Nat → Nat, bound: Nat, rs: List<Routine>, done: Emitted):
+    (prog: Prog) → (k: Nat) → (ps: List<Place>) → (names: Nat) →
+    paid_emit(rooms, bound, rs, prog, k, ps, names) = Some(done) →
+    (emit_routines(prog, rs, k, bound, ps, names) = Some(done)) ∧
+    PlacedFor(rooms, done.prog, bound, rs, prog, k, ps, names) {
+    match rs {
+        Nil => λ prog _ ps names eq => ⟨eq, cong_fn(λ (e: Emitted) => e.prog, Option::some_inj(Emitted(prog, File::empty(), ps, names), done, eq))⟩,
+        Cons(r, rest) => λ prog k ps names => {
+            let bill = r.frame(r.asked(ps), placement_saves(ps)) + r.body.callee_room(rooms);
+            match r.emit(prog, k, bound, ps, names) as λ emitted =>
+                (match emitted {
+                    None => None,
+                    Some(out) => match bill.leb(rooms(k)) {
+                        False => None, True => paid_emit(rooms, bound, rest, out.prog, k + 1, out.placement, out.names),
+                    },
+                }) = Some(done) →
+                ((match emitted { None => None, Some(out) => emit_routines(out.prog, rest, k + 1, bound, out.placement, out.names) }) = Some(done)) ∧
+                (match emitted as λ _ => Type {
+                    None => False,
+                    Some(out) => (bill <= rooms(k)) ∧ PlacedFor(rooms, done.prog, bound, rest, out.prog, k + 1, out.placement, out.names),
+                }) {
+                None => λ bad => absurd(bad),
+                Some(out) => match hit: bill.leb(rooms(k)) {
+                    False => λ bad => absurd(bad),
+                    True => λ eq => {
+                        let sub = paid_emit_sound(rooms, bound, rest, done, out.prog, k + 1, out.placement, out.names, eq);
+                        ⟨sub.left, ⟨bill.leb_sound(rooms(k), rewrite(hit, trivial)), sub.right⟩⟩
+                    },
+                },
+            }
+        },
+    }
+}
+
+// A round changes the callee budgets. Neither the frame nor the
+// unguarded calls change. Check those once and use the same summary
+// at every round, including the fixed-point check.
+record RoomCall { callee: Nat, outgoing: Nat }
+record RoomRow { frame: Nat, calls: List<RoomCall> }
+
+priv fn Body::room_calls(self b: Body, guards: List<Nat>, tail: List<RoomCall>) → List<RoomCall> {
+    match b {
+        Seq(a, z) => a.room_calls(guards, z.room_calls(guards, tail)),
+        Branch(_, a, z) => a.room_calls(guards, z.room_calls(guards, tail)),
+        Call(g, args, _) => match among(guards, g) { True => tail, False => Cons(RoomCall(g, 24 + 8 * call_extra(args)), tail) },
+        Loop(_, _, inner, _) => inner.room_calls(guards, tail),
+        _ => tail,
+    }
+}
+
+priv fn outgoing_room(cs: List<RoomCall>, rooms: Nat → Nat) → Nat {
+    match cs {
+        Nil => 0,
+        Cons(c, rest) => (rooms(c.callee) + c.outgoing).max(outgoing_room(rest, rooms)),
+    }
+}
+
+priv theorem room_max_assoc(a: Nat): (b, c: Nat) → a.max(b.max(c)) = a.max(b).max(c) {
+    match a {
+        Zero => λ _ _ => refl,
+        Succ(x) => λ b => match b {
+            Zero => λ _ => refl,
+            Succ(y) => λ c => match c { Zero => refl, Succ(z) => Nat::cong_succ(room_max_assoc(x, y, z)) },
+        },
+    }
+}
+
+priv theorem Body::outgoing_room_eq(self b: Body, guards: List<Nat>, rooms: Nat → Nat): (tail: List<RoomCall>) →
+    outgoing_room(b.room_calls(guards, tail), rooms) = b.stop_room(guards, rooms).max(outgoing_room(tail, rooms)) {
+    match b {
+        Seq(a, z) => λ tail => rewrite(a.outgoing_room_eq(guards, rooms, z.room_calls(guards, tail)),
+            z.outgoing_room_eq(guards, rooms, tail), room_max_assoc(a.stop_room(guards, rooms), z.stop_room(guards, rooms), outgoing_room(tail, rooms))),
+        Branch(_, a, z) => λ tail => rewrite(a.outgoing_room_eq(guards, rooms, z.room_calls(guards, tail)),
+            z.outgoing_room_eq(guards, rooms, tail), room_max_assoc(a.stop_room(guards, rooms), z.stop_room(guards, rooms), outgoing_room(tail, rooms))),
+        Call(g, _, _) => λ _ => match among(guards, g) { True => refl, False => refl },
+        Loop(_, _, inner, _) => inner.outgoing_room_eq(guards, rooms),
+        _ => λ _ => refl,
+    }
+}
+
+fn room_rows(rs: List<Routine>, k: Nat, guards: List<List<Nat>>) → List<RoomRow> {
+    match rs {
+        Nil => [],
+        Cons(r, rest) => Cons(RoomRow(r.frame(r.slot_cap(), 6), r.body.room_calls(guards_at(guards, k), [])), room_rows(rest, k + 1, guards)),
+    }
+}
+
+fn RoomRow::budget(self row: RoomRow, rooms: Nat → Nat) → Nat {
+    row.frame + outgoing_room(row.calls, rooms)
+}
+
+theorem rooms_by_rows(rs: List<Routine>): (k: Nat) → (guards: List<List<Nat>>) → (rooms: Nat → Nat) →
+    rooms_round(rs, k, guards, rooms) = room_rows(rs, k, guards).map(λ row => row.budget(rooms)) {
+    match rs {
+        Nil => λ _ _ _ => refl,
+        Cons(r, rest) => λ k guards rooms => {
+            let gs = guards_at(guards, k);
+            let same = trans(r.body.outgoing_room_eq(gs, rooms, []), r.body.stop_room(gs, rooms).max_eq_l(0, trivial));
+            cong_args(λ (x: Nat) (xs: List<Nat>) => Cons(x, xs), cong_fn(λ (n: Nat) => r.frame(r.slot_cap(), 6) + n, sym(same)),
+                rooms_by_rows(rest, k + 1, guards, rooms))
+        },
+    }
+}
+
+theorem rooms_round_block(rs, more: List<Routine>, k, next: Nat, guards: List<List<Nat>>, rooms: Nat → Nat,
+    rows: List<RoomRow>, out, rest: List<Nat>,
+    summary: room_rows(rs, k, guards) = rows ++ room_rows(more, next, guards),
+    checked: rows.map(λ row => row.budget(rooms)) ++ rest = out,
+    suffix: rooms_round(more, next, guards, rooms) = rest):
+    rooms_round(rs, k, guards, rooms) = out {
+    rewrite(rooms_by_rows(rs, k, guards, rooms), summary,
+        rows.map_append(room_rows(more, next, guards), λ row => row.budget(rooms)),
+        sym(rooms_by_rows(more, next, guards, rooms)), suffix, checked)
+}

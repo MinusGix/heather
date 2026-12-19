@@ -543,6 +543,33 @@ impl DemandContext {
             .then_some(id)
     }
 
+    /// A replayed signature can carry a record's literal tag without a
+    /// reference to any of its generated globals. On a missing tag only,
+    /// recover the defining item from the same closure as ordinary lookup.
+    pub(crate) fn check_record_tag(&self, active_module: &str, tag: u32, include_tactics: bool) -> bool {
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some(&from) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        for module in &self.index.modules {
+            if !self.index.closure_contains(from, module.idx, include_tactics) {
+                continue;
+            }
+            for entry in module.local.values() {
+                if matches!(entry.origin.kind, SymbolKind::Inductive | SymbolKind::Class | SymbolKind::PrefixedRecord)
+                    && crate::types::declaration_tag(&module.name, &entry.name) == tag
+                    && crate::names::vis_allows(entry.vis, &module.name, active_module)
+                    && self.status(entry.origin.item) == ItemStatus::Unvisited
+                {
+                    return self.require_item(entry.origin.item, Span { start: 0, end: 0 });
+                }
+            }
+        }
+        false
+    }
+
     /// Demand a canonical `module::name` key (such as `algebra::Numeral` or
     /// `char::CharLiteral`) when its declaring module is in `active_module`'s
     /// transitive import closure.

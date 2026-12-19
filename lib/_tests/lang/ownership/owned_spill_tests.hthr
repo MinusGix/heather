@@ -1,0 +1,56 @@
+// Stage the planner for a single straight-line routine that needs spills.
+// Checking all four failed register allocations, the winning plan and its
+// lowering in one conversion can exhaust a declaration's fuel.
+import logic;
+import bool;
+import list;
+import option;
+import pair;
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_lower;
+import bytes_level_emission;
+
+fn first_routine(p: Option<Program>) → Routine {
+    p.unwrap_or(Program([])).routines.nth(0).unwrap_or(Routine([], Leaf([]), []))
+}
+
+fn spill_plan(r: Routine) → RoutinePlan {
+    r.plan_with(1, 6, True, True).unwrap_or(RoutinePlan([], []))
+}
+
+fn register_trials(r: Routine) → Option<RoutinePlan> {
+    plan_ladder(r, 1, [Pair(0, True), Pair(0, False), Pair(6, True), Pair(6, False)], False)
+}
+
+theorem spill_chosen(r: Routine, rp: RoutinePlan, straight: r.body.loops() = False, leaf: r.body.calls() = False,
+    missed: register_trials(r) = None, found: r.plan_with(1, 6, True, True) = Some(rp)): r.plan(1, 6) = Some(rp) {
+    let spill = plan_ladder(r, 1, [Pair(6, True), Pair(6, False)], True);
+    let won: (spill = Some(rp)) = cong_fn(λ (o: Option<RoutinePlan>) => match o {
+        None => plan_ladder(r, 1, [Pair(6, False)], True), Some(p) => Some(p)
+    }, found);
+    let first = λ (calls: Bool) => match calls {
+        True => plan_ladder(r, 1, [Pair(6, True), Pair(6, False), Pair(0, True), Pair(0, False)], False),
+        False => register_trials(r),
+    };
+    let registers: (r.plan_registers(1, 6) = spill) =
+        cong_fn(λ (o: Option<RoutinePlan>) => match o { Some(p) => Some(p), None => spill }, trans(cong_fn(first, leaf), missed));
+    let normal: (r.plan(1, 6) = r.plan_registers(1, 6)) = cong_fn(λ (loops: Bool) => match loops {
+        True => match spill { Some(p) => Some(p), None => r.plan_registers(1, 6) },
+        False => r.plan_registers(1, 6),
+    }, straight);
+    trans(normal, trans(registers, won))
+}
+
+theorem spill_lowered(p: Option<Program>, r: Routine, rp: RoutinePlan, single: p = Some(Program([r])),
+    guards: program_guards([r]) = [[]], planned: r.plan(1, 6) = Some(rp),
+    lowered: Program([r]).lower(placed_parts([rp], [], 0)).is_some() = True):
+    p.and_then(λ q => q.lower_planned()).is_some() = True {
+    let q = Program([r]);
+    let planned_one: (q.planning(MCorePolicy::zen3()) = PlansFound([rp])) =
+        trans(cong_fn(λ (gs: List<List<Nat>>) =>
+            plan_from([r], 1, match any_guard(gs) { True => 5, False => 6 }, MCorePolicy::zen3(), gs, 0), guards),
+            cong_fn(λ (o: Option<RoutinePlan>) => match o { None => PlanFailed(0), Some(row) => PlansFound([row]) }, planned));
+    let done = λ (result: Planning) => result.parts().map(λ rows => placed_parts(rows, [], 0)).and_then(λ ps => q.lower(ps)).is_some();
+    rewrite(single, trans(cong_fn(done, planned_one), lowered))
+}

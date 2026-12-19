@@ -6,8 +6,20 @@ use std::{fs, path::PathBuf, process::Command};
 
 #[test]
 fn a_structural_type_cannot_fill_the_emitted_telescope_slot() {
-    let deps = std::env::current_exe().unwrap().parent().unwrap().to_owned();
-    let kernel = fs::read_dir(&deps).unwrap().filter_map(Result::ok)
+    // Cargo either co-locates dependencies under deps/ or separates
+    // each build unit under build/<package>/<hash>/out. rustc needs the
+    // kernel's transitive dependencies in its search path as well.
+    let exe = std::env::current_exe().unwrap();
+    let here = exe.parent().unwrap();
+    let mut deps = vec![here.to_owned()];
+    if here.ends_with("out") && let Some(build) = here.ancestors().nth(3) {
+        for package in fs::read_dir(build).unwrap().flatten() {
+            if let Ok(units) = fs::read_dir(package.path()) {
+                deps.extend(units.flatten().map(|u| u.path().join("out")).filter(|p| p.is_dir()));
+            }
+        }
+    }
+    let kernel = deps.iter().flat_map(|dir| fs::read_dir(dir).unwrap()).filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("libheather_kernel-")
             && path.extension().is_some_and(|ext| ext == "rlib"))
@@ -43,7 +55,7 @@ fn probe(structural: &StructuralWf<'_>, emitted: &EmittedType,
             .arg("--edition=2024").arg("--crate-type=lib").arg("--emit=metadata")
             .arg("--cap-lints=allow")
             .arg("--extern").arg(format!("heather_kernel={}", kernel.display()))
-            .arg("-L").arg(format!("dependency={}", deps.display()))
+            .args(deps.iter().map(|dir| format!("-Ldependency={}", dir.display())))
             .arg("-o").arg(dir.join(format!("{name}.rmeta"))).arg(&source)
             .output().expect("run rustc under scripts/test's inherited resource limits");
         let diagnostic = String::from_utf8_lossy(&output.stderr);

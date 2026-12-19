@@ -1,0 +1,85 @@
+// Completeness of the x86 relative displacement checks. Only a distance
+// has to fit. The source and destination offsets themselves may wrap.
+import bitvec;
+import bitvec_nat;
+import bitvec_signed;
+import bool;
+import list;
+import logic;
+import nat;
+import x86_64_layout;
+
+priv theorem asm_same_of_eq(a, b: Nat, eq: a = b): asm_same(a, b) = True {
+    let yes = b.leb_true(b, b.le_refl());
+    rewrite(eq, Bool::and_true_of(b.leb(b), b.leb(b), yes, yes))
+}
+
+// Adding a whole turn to the destination preserves the encoded value.
+priv theorem relative_wrap(n, to: Nat):
+    BitVec::ofNat(to + Nat::pow(2, n), n := n) = BitVec::ofNat(to) {
+    let start = BitVec::ofNat(to, n := n);
+    trans(sym(BitVec::ofNat_add(n, to, Nat::pow(2, n))),
+        trans(cong_fn(λ (w: BitVec(n)) => start.add(w), BitVec::ofNat_pow_two(n)), BitVec::ofNat_add(n, to, 0)))
+}
+
+priv fn relative_word(k, end, to: Nat) → BitVec(k + 1) { BitVec::ofNat(to).sub(BitVec::ofNat(end)) }
+
+priv theorem relative_forward(k, end, to, cap: Nat, width: cap + 1 = Nat::pow(2, k),
+    le: end <= to, bound: to <= end + cap):
+    (relative_word(k, end, to).sign_bit() = False) ∧ (end + relative_word(k, end, to).toNat() = to) {
+    let d = BitVec::ofNat(to, n := k + 1).sub(BitVec::ofNat(end));
+    let twice = Nat::pow_two_succ_add(k);
+    let fits: (to - end < Nat::pow(2, k + 1)) = omega;
+    let value = trans(cong_fn(λ (w: BitVec(k + 1)) => w.toNat(), BitVec::ofNat_sub(k + 1, to, end, le)),
+        BitVec::toNat_ofNat(k + 1, to - end, fits));
+    ⟨BitVec::sign_bit_small(k, d, omega), trans(cong_fn(λ (x: Nat) => end + x, value), end.le_add(to, le))⟩
+}
+
+// A backward jump of exactly half the modulus has the sign bit set.
+// Its complemented displacement reads one less than the distance.
+priv theorem relative_backward(k, end, to: Nat, lt: to < end, bound: end <= to + Nat::pow(2, k)):
+    (relative_word(k, end, to).sign_bit() = True) ∧ (end = to + relative_word(k, end, to).complement().toNat() + 1) {
+    let d = relative_word(k, end, to);
+    let twice = Nat::pow_two_succ_add(k);
+    let wrapped = to + Nat::pow(2, k + 1);
+    let le: (end <= wrapped) = omega;
+    let fits: (wrapped - end < Nat::pow(2, k + 1)) = omega;
+    let word = trans(cong_fn(λ (w: BitVec(k + 1)) => w.sub(BitVec::ofNat(end)), sym(relative_wrap(k + 1, to))),
+        BitVec::ofNat_sub(k + 1, wrapped, end, le));
+    let value: (d.toNat() = wrapped - end) = trans(cong_fn(λ (w: BitVec(k + 1)) => w.toNat(), word),
+        BitVec::toNat_ofNat(k + 1, wrapped - end, fits));
+    let sum = BitVec::complement_toNat_add(k + 1, d);
+    ⟨BitVec::sign_bit_large(k, d, omega), omega⟩
+}
+
+priv theorem relative_fits(k, end, to, cap: Nat, width: cap + 1 = Nat::pow(2, k),
+    fwd: to <= end + cap, back: end <= to + Nat::pow(2, k)):
+    ((!relative_word(k, end, to).sign_bit() && asm_same(end + relative_word(k, end, to).toNat(), to)) ||
+        (relative_word(k, end, to).sign_bit() && asm_same(end, to + relative_word(k, end, to).complement().toNat() + 1))) = True {
+    let d = relative_word(k, end, to);
+    let ahead = asm_same(end + d.toNat(), to);
+    let behind = asm_same(end, to + d.complement().toNat() + 1);
+    let either = Bool::or_true_iff(!d.sign_bit() && ahead, d.sign_bit() && behind);
+    match to.lt_or_ge(end) {
+        Inl(lt) => {
+            let ⟨negative, distance⟩ = relative_backward(k, end, to, lt, back);
+            either.mpr(Inr(Bool::and_true_of(d.sign_bit(), behind, negative,
+                asm_same_of_eq(end, to + d.complement().toNat() + 1, distance))))
+        },
+        Inr(le) => {
+            let ⟨positive, distance⟩ = relative_forward(k, end, to, cap, width, le, fwd);
+            either.mpr(Inl(Bool::and_true_of(!d.sign_bit(), ahead, d.sign_bit().not_true_iff().mpr(positive),
+                asm_same_of_eq(end + d.toNat(), to, distance))))
+        },
+    }
+}
+
+theorem short_rel_fits(here, to: Nat, fwd: to <= here + 2 + 127, back: here + 2 <= to + 128):
+    (short_check_forward(here, short_rel(here + 2, to), to) || short_check_back(here, short_rel(here + 2, to), to)) = True {
+    relative_fits(7, here + 2, to, 127, refl, fwd, back)
+}
+
+theorem near_rel_fits(here, size, to: Nat, fwd: to <= here + size + 2147483647, back: here + size <= to + 2147483648):
+    (near_check_forward(here, size, near_rel(here + size, to), to) || near_check_back(here, size, near_rel(here + size, to), to)) = True {
+    relative_fits(31, here + size, to, 2147483647, refl, fwd, back)
+}

@@ -46,7 +46,7 @@ fn ir_v1() -> PathBuf {
 /// it is read from the library.
 ///
 /// `-L lib/std` matches `crates/cli/src/main.rs`'s `DEFAULT_LIB`.
-pub(super) fn closure(file: &Path) -> Vec<(String, String)> {
+pub(super) fn closure(file: &Path) -> Vec<Vec<heather_cli::loader::Module>> {
     let root = file;
     // A root that imports nothing is loaded with no search path: it is timed
     // alone, as `vec_code.hthr` always was, and not over the common prelude
@@ -59,9 +59,9 @@ pub(super) fn closure(file: &Path) -> Vec<(String, String)> {
     } else {
         vec![lib_dir().join("std")]
     };
-    let modules = heather_cli::loader::load(root, &search)
+    let modules = heather_cli::loader::load_cyclic_graph(&[root], &search)
         .unwrap_or_else(|e| panic!("corpus fixture `{}`: {}", file.display(), e.msg));
-    modules.into_iter().map(|m| (m.name, m.src)).collect()
+    modules.into_components()
 }
 
 /// Everything up to the first theorem — every datatype, helper and
@@ -74,16 +74,15 @@ fn decls_prefix(src: &str) -> String {
     src[..cut].to_string()
 }
 
-pub fn families() -> Vec<Family> {
-    vec![prelude_family(), module_replay_family(), parse_family(), check_file()]
-}
-
 /// The first front-to-back Stage 3 measurement: build one real standard-
 /// library closure from source, or install its already-elaborated logical
 /// module deltas while rechecking every stored kernel binding. Both paths
 /// start from a fresh checked prelude; delta extraction is setup, not timing.
-fn module_replay_family() -> Family {
+pub(super) fn module_replay_family() -> Family {
     let modules = closure(&lib_dir().join("std/core/logic.hthr"));
+    // This family specifically measures single-module delta replay.
+    assert!(modules.iter().all(|group| group.len() == 1));
+    let modules: Vec<_> = modules.into_iter().flatten().map(|m| (m.name, m.src)).collect();
     let identity = |n: usize| {
         ModuleDependencyIdentity::new((0..n).map(|i| [i as u8; 32]).collect())
     };
@@ -141,7 +140,7 @@ fn module_replay_family() -> Family {
 /// What every file pays before its own first declaration. This is the fixed
 /// part of `heather check`'s per-file cost, and the reason the generated
 /// families measure against a *cloned* prelude instead.
-fn prelude_family() -> Family {
+pub(super) fn prelude_family() -> Family {
     // The second case is the justification for how the generated families
     // are timed (`super::cloned_runner`): they clone this instead of
     // rebuilding it, and the two numbers side by side are what makes that
@@ -175,7 +174,7 @@ fn prelude_family() -> Family {
     }
 }
 
-fn check_file() -> Family {
+pub(super) fn check_file() -> Family {
     let mut cases = vec![];
     for (label, file, decls_only, heavy, budget_ns) in [
         // Budgets are alarms, not gates: each is ~100× (a small file, where
@@ -213,7 +212,7 @@ fn check_file() -> Family {
         // the same loader and the same runner, and the corpus keeps timing
         // what the CLI does.
         let mut modules = closure(&file);
-        let root = &mut modules.last_mut().expect("a closure has a root").1;
+        let root = &mut modules.last_mut().expect("a closure has a root")[0].src;
         if decls_only {
             *root = decls_prefix(root);
         }
@@ -246,7 +245,7 @@ fn check_file() -> Family {
 /// split line, because parse time is the one phase that is cheap enough to
 /// measure properly (many rounds) and the one whose cost model is simple
 /// enough to have an expectation: linear in source bytes.
-pub fn parse_family() -> Family {
+pub(super) fn parse_family() -> Family {
     let mut cases = vec![];
     for (label, src) in [("vec_code.hthr", VEC_CODE), ("ir_v1.hthr", IR_V1)] {
         let owned = src.to_string();

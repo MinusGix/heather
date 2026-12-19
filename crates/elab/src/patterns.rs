@@ -1030,8 +1030,12 @@ impl Patterns<'_> {
         for (j, p) in pats.iter().enumerate() {
             match p {
                 Pat::Var { name, span } if cols.is_none() => {
-                    if let Some((ind, k)) = self.lookup_ctor(name)
-                        && ind.ctors[k].fields.is_empty()
+                    // Only a constructor can make this a pattern. An unrestricted
+                    // probe would demand a later theorem named like a binder,
+                    // creating a cycle when it uses the function being checked.
+                    if let Some(key) = crate::name_lookup::NameLookup(self).key_of_kinds(name, &[crate::names::NameKind::Ctor])
+                        && let Some((ind, k)) = self.types.constructor(&key)
+                        && ind.ctors[*k].fields.is_empty()
                     {
                         return err(
                             format!(

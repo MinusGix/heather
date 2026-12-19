@@ -1,0 +1,112 @@
+// Branch shortening preserves instruction order, label names and
+// checks on blocks. Only the landing checks depend on the new offsets.
+import x86_64_asm;
+import x86_64_asm_runs;
+import nat;
+import bool;
+import list;
+
+fn Asm::shorten(self item: Asm, pick: Nat → Bool) → Asm {
+    match item {
+        Jcc(cc, t) => jcc_item(pick(t), cc, t),
+        Jmp(t) => jmp_item(pick(t), t),
+        _ => item,
+    }
+}
+
+fn Prog::shorten(self p: Prog, pick: Nat → Bool) → Prog {
+    match p {
+        Start => Start,
+        At(q, n, i) => At(q.shorten(pick), n, i.shorten(pick)),
+    }
+}
+
+theorem Asm::shorten_le(self item: Asm, pick: Nat → Bool):
+    asm_len(item.shorten(pick)) <= asm_len(item) {
+    match item {
+        Jcc(_, t) => match b: pick(t) { True => trivial, False => trivial },
+        Jmp(t) => match b: pick(t) { True => trivial, False => trivial },
+        _ => asm_len(item).le_refl(),
+    }
+}
+
+theorem Prog::shorten_lacks(self p: Prog, pick: Nat → Bool, t: Nat):
+    p.shorten(pick).lacks(t) = p.lacks(t) {
+    match p {
+        Start => refl,
+        At(q, _, _) => Bool::and_cong(refl, q.shorten_lacks(pick, t)),
+    }
+}
+
+theorem Prog::shorten_unique(self p: Prog, pick: Nat → Bool):
+    p.shorten(pick).names_unique() = p.names_unique() {
+    match p {
+        Start => refl,
+        At(q, n, _) => match n {
+            Zero => q.shorten_unique(pick),
+            Succ(m) => Bool::and_cong(q.shorten_lacks(pick, m + 1), q.shorten_unique(pick)),
+        },
+    }
+}
+
+theorem Prog::shorten_no_holes(self p: Prog, pick: Nat → Bool):
+    p.shorten(pick).no_holes() = p.no_holes() {
+    match p {
+        Start => refl,
+        At(q, _, item) => {
+            let before = q.shorten_no_holes(pick);
+            match item {
+                Hole(_, _) => refl,
+                Jcc(_, t) => match b: pick(t) { True => before, False => before },
+                Jmp(t) => match b: pick(t) { True => before, False => before },
+                _ => before,
+            }
+        },
+    }
+}
+
+theorem Asm::shorten_reads(self item: Asm, pick: Nat → Bool):
+    item.shorten(pick).reads_own() = item.reads_own() {
+    match item {
+        Jcc(_, t) => match b: pick(t) { True => refl, False => refl },
+        Jmp(t) => match b: pick(t) { True => refl, False => refl },
+        _ => refl,
+    }
+}
+
+theorem Prog::shorten_reads(self p: Prog, pick: Nat → Bool):
+    p.shorten(pick).blocks_read_own() = p.blocks_read_own() {
+    match p {
+        Start => refl,
+        At(q, _, item) => Bool::and_cong(item.shorten_reads(pick), q.shorten_reads(pick)),
+    }
+}
+
+theorem Asm::shorten_named(self item: Asm, whole: Prog, pick: Nat → Bool):
+    item_named(whole.shorten(pick), item.shorten(pick)) = item_named(whole, item) {
+    let same = λ (t: Nat) => cong_fn(λ (b: Bool) => !b, whole.shorten_lacks(pick, t));
+    match item {
+        Jcc(_, t) => match b: pick(t) { True => same(t), False => same(t) },
+        Jmp(t) => match b: pick(t) { True => same(t), False => same(t) },
+        JccShort(_, t) => same(t),
+        JmpShort(t) => same(t),
+        CallTo(t) => same(t),
+        _ => refl,
+    }
+}
+
+theorem Prog::shorten_named(self p: Prog, whole: Prog, pick: Nat → Bool):
+    targets_named_in(whole.shorten(pick), p.shorten(pick)) = targets_named_in(whole, p) {
+    match p {
+        Start => refl,
+        At(q, _, item) => Bool::and_cong(item.shorten_named(whole, pick), q.shorten_named(whole, pick)),
+    }
+}
+
+theorem Prog::shorten_laid_out(self p: Prog, pick: Nat → Bool, laid: p.laid_out() = True,
+    lands: p.shorten(pick).jumps_land() = True): p.shorten(pick).laid_out() = True {
+    let tail = Bool::and_cong(p.shorten_named(p, pick), p.shorten_reads(pick));
+    let jumps = p.laid_out_lands(Bool::is_true_of_eq(laid));
+    let same = trans(lands, sym(eq_true_of_is_true(p.jumps_land(), jumps)));
+    trans(Bool::and_cong(p.shorten_no_holes(pick), Bool::and_cong(p.shorten_unique(pick), Bool::and_cong(same, tail))), laid)
+}

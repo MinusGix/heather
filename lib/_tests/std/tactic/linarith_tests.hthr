@@ -90,9 +90,11 @@ theorem creal_product_is_not_linear(x: CReal, h: 0 <= x): 0 <= x * x { linarith(
 theorem rat_den_sign_unknown(a, b, d: Rat, hd: d.Apart(0), h: a <= b * d): a * d⁻¹ <= b { linarith(h) }
 // expect-error: `linarith` could not prove
 theorem rat_den_negative(a, b, d: Rat, hd: d < 0, h: a <= b * d): a * d⁻¹ <= b { linarith(hd, h) }
-// A fact that is not an order at the goal's carrier is named.
-// expect-error: combines `<`, `<=`, `≈` and `¬(x < y)` facts at `Rat`
-theorem rat_wrong_fact(x: Rat, n: Nat, h: n < 3): x <= x { linarith(h) }
+// With only integral facts the tactic may unfold the rational order.
+// Reflexivity holds independently of h. Strict self-comparison must fail.
+theorem rat_refl_integral_fact(x: Rat, n: Nat, h: n < 3): x <= x { linarith(h) }
+// expect-error: `linarith` could not prove `x < x`
+theorem rat_wrong_fact(x: Rat, n: Nat, h: n < 3): x < x { linarith(h) }
 
 // At `Int` and `Nat` `omega` decides, with `ring`'s monomials as its atoms
 // (docs/tactics/linarith-design.md §8): a side that multiplies is stated equal to
@@ -245,8 +247,10 @@ theorem conj_goal(x: Rat, h: 0 < x): 0 < x + x ∧ x <= x + x { linarith(h) }
 theorem conj_mixed(x: Rat, n: Nat, h: n = 2 ∧ x <= 1): x < 2 { linarith(h) }
 // At `Int` and `Nat`, each side is a fact `omega` is given.
 theorem conj_nat(n, m: Nat, h: n <= m ∧ m <= 3): n <= 3 { linarith(h) }
-// expect-error: `linarith` combines
-theorem conj_unread(x: Rat, n: Nat, h: n = 2 ∧ n = 3): x < 2 { linarith(h) }
+// An integral contradiction suffices. A consistent pair gives no bound on x.
+theorem conj_integral_contradiction(x: Rat, n: Nat, h: n = 2 ∧ n = 3): x < 2 { linarith(h) }
+// expect-error: `linarith` could not prove `x < 2`
+theorem conj_unread(x: Rat, n: Nat, h: n = 2 ∧ n = 2): x < 2 { linarith(h) }
 section<K: OrderedField(≈, <, <=, +, *)> {
 theorem conj_abs_le(z, e: K, h: AbsLe(z, e)): K.unit <= e { linarith(h) }
 theorem conj_abs_le_context(z, e: K, h: AbsLe(z, e)): K.unit <= e { linarith }

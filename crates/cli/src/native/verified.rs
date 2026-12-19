@@ -1105,15 +1105,26 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
         // With no test: what the function's own tests and ranges decide,
         // of the function tidied; or that function.
         if made.is_empty() {
-            let mut learned = tidied.clone();
-            learned.extend(run(&mut fork, &mut modules, "l", &named(&tidied), tidied.last().map(|last| last.function.clone()),
-                &[replay("find_learned(spellings := 8)")])?);
-            if learned.len() > tidied.len() {
+            // A decided bound can add a second equation for a comparison's
+            // bit. If the bytes backend refuses that plan, retry the local
+            // simplification without those writes. It must still pass every
+            // lowering check. Do not duplicate access guards across inlined
+            // bodies or under an entry test just to make a plan fit.
+            for (learn, tidy, item, search) in [
+                ("l", "m", "learned_", "find_learned(spellings := 8)"),
+                ("u", "v", "fresh_", "find_learned(spellings := 8, write_bounds := False)"),
+            ] {
+                let mut learned = tidied.clone();
+                learned.extend(run(&mut fork, &mut modules, learn, &named(&tidied), tidied.last().map(|last| last.function.clone()),
+                    &[replay(search)])?);
+                if learned.len() == tidied.len() { break; }
                 let last = learned.last().map(|last| last.function.clone());
-                learned.extend(run(&mut fork, &mut modules, "m", &named(&learned), last, &[replay("find_copied()"), replay("find_swept()")])?);
-                if lowers(&mut fork, &modules, &learned, "learned_")? {
+                learned.extend(run(&mut fork, &mut modules, tidy, &named(&learned), last, &[replay("find_copied()"), replay("find_swept()")])?);
+                if lowers(&mut fork, &modules, &learned, item)? {
                     made = learned;
+                    break;
                 }
+                if tidied.iter().any(|s| s.stage == Stage::Inline) { break; }
             }
             if made.is_empty() && !tidied.is_empty() && lowers(&mut fork, &modules, &tidied, "")? {
                 made = tidied;

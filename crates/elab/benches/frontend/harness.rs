@@ -46,25 +46,26 @@ pub fn probing() -> bool {
     PROBING.with(|c| c.get())
 }
 
+/// The integration test supplies its checked semantic-image loader for
+/// untimed setup. The benchmark always builds its own inputs from source.
+type SmokeBase = fn(&[(&str, &str)]) -> heather_elab::Elaborator;
+
 thread_local! {
-    /// Set by the smoke test (`crates/elab/tests/frontend_bench_smoke.rs`),
-    /// never by the bench. **Fixture construction is the expensive part** of
-    /// this suite — every generated source is validated by elaborating it,
-    /// and the corpus validates `ir_v1.hthr`, which is a minute on its
-    /// own. In smoke mode a family builds only its smallest non-heavy case,
-    /// which is all a rot detector needs and is the difference between a
-    /// 95-second test and a 3-second one.
-    static SMOKE: Cell<bool> = const { Cell::new(false) };
+    static SMOKE: Cell<Option<SmokeBase>> = const { Cell::new(None) };
+}
+
+pub fn smoke_base() -> Option<SmokeBase> {
+    SMOKE.with(|c| c.get())
 }
 
 pub fn smoke() -> bool {
-    SMOKE.with(|c| c.get())
+    smoke_base().is_some()
 }
 
 /// Unused in the bench binary by design — only the test sets it.
 #[allow(dead_code)]
-pub fn set_smoke(on: bool) {
-    SMOKE.with(|c| c.set(on));
+pub fn set_smoke(load: SmokeBase) {
+    SMOKE.with(|c| c.set(Some(load)));
 }
 
 fn set_probing(on: bool) {
@@ -309,7 +310,10 @@ pub fn measure(case: &Case, cfg: &Cfg) -> (Point, Option<String>) {
 
     let guard = case.budget_ns.map(|b| b.saturating_mul(3)).unwrap_or(cfg.default_guard_ns);
     let phases = case.phases.as_ref().map(|c| c.get());
-    if one_round_ns > guard {
+    // The smoke test needs the checksum, the guard and the phase split.
+    // Its single validation run already has all three.
+    let over_budget = one_round_ns > guard;
+    if over_budget || smoke() {
         return (
             Point {
                 label: case.label.clone(),
@@ -321,9 +325,9 @@ pub fn measure(case: &Case, cfg: &Cfg) -> (Point, Option<String>) {
                 phases,
                 budget_ns: case.budget_ns,
                 peak_rss: peak_rss(),
-                over_budget: true,
+                over_budget,
             },
-            Some(format!(
+            over_budget.then(|| format!(
                 "{} took {} on its validation run, over its {} guard — not sampled",
                 case.label,
                 dur(one_round_ns as f64),

@@ -333,6 +333,17 @@ reproduce, so such an image is replayed whole only
   compiler's refusal says nothing about this one's, and neither does a
   refusal over another world.
 
+This also applies to a single module downstream of an import cycle.
+For this path the cache key covers the ordered input graph (including
+sources, lint profiles and imports), the expectation matcher and the
+actual predecessor world. A change anywhere in the graph can affect a
+diagnostic without changing a single accepted term. Only exact checks
+can reuse these counts. Review, meaning checks and kernel self-checks
+take the fresh path. The checker replays the accepted declarations through
+the module gate before reporting the count. It never writes a clean SCC
+stamp for a module that depended on matched refusals. Mutually recursive
+groups containing directives still check together.
+
 What such an image does carry anywhere is its accepted declarations, which
 the kernel can recheck like any other image's. The delta keeps one slice per
 item of the source, a refused item's being a slice of nothing, and a slice

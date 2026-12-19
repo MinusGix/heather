@@ -14,16 +14,6 @@ use heather_elab::{Elaborator, IndexedRoute};
 
 use super::{cloned_runner, image_runner, prelude, validate, validate_route};
 
-pub fn families() -> Vec<Family> {
-    vec![
-        declarations(),
-        image_first_ordinary(),
-        image_first_inductive(),
-        wide_inductive(),
-        certified_dispatch(),
-    ]
-}
-
 const LOGIC: &str = include_str!("../../../../../lib/std/core/logic.hthr");
 const BOOL: &str = include_str!("../../../../../lib/std/core/bool.hthr");
 const NAT: &str = include_str!("../../../../../lib/std/num/nat.hthr");
@@ -36,7 +26,7 @@ const CERTIFIED_LOOKUP: &str = include_str!("../../../../../lib/std/data/certifi
 /// runs it. Every one of them looks the same to the elaborator; what grows
 /// is Ψ, the global name table, and the number of times the kernel gate is
 /// entered.
-fn declarations() -> Family {
+pub(super) fn declarations() -> Family {
     let src = |n: u64| {
         let mut s = String::from(
             "fn base(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(k) } }\n",
@@ -65,7 +55,7 @@ fn declarations() -> Family {
 /// ordinary prefix. The declaration itself is deliberately fixed; movement
 /// with `n` is first-write detachment or a prefix-dependent lookup, not more
 /// source work.
-fn image_first_ordinary() -> Family {
+pub(super) fn image_first_ordinary() -> Family {
     let sizes = [16, 64, 256, 1024];
     let sizes = if crate::harness::smoke() {
         &sizes[..1]
@@ -113,7 +103,7 @@ fn image_first_ordinary() -> Family {
 /// grows by independent one-constructor inductives while the suffix inductive
 /// stays fixed, so a slope identifies imported `Types` detachment rather than
 /// generated-term width.
-fn image_first_inductive() -> Family {
+pub(super) fn image_first_inductive() -> Family {
     let sizes = [4, 16, 64, 256];
     let sizes = if crate::harness::smoke() {
         &sizes[..1]
@@ -164,7 +154,7 @@ fn image_first_inductive() -> Family {
 /// telescope grow with the constructor count, so this is the elaborator's
 /// own generated-term volume — the cheap, unindexed version of what
 /// `forded.rs` measures.
-fn wide_inductive() -> Family {
+pub(super) fn wide_inductive() -> Family {
     let src = |n: u64| {
         let ctors: Vec<String> =
             (0..n).map(|i| format!("K{i}(x{i}: Nat)")).collect();
@@ -202,7 +192,7 @@ fn wide_inductive() -> Family {
 /// descriptor. This is the schema used by x86 opcode dispatch: adding an
 /// opcode should add a row and an arm, not another layer of dependent
 /// equality plumbing.
-fn certified_dispatch() -> Family {
+pub(super) fn certified_dispatch() -> Family {
     let src = |n: u64| {
         let ctors: Vec<String> = (0..n).map(|i| format!("K{i}")).collect();
         let opcode_arms: Vec<String> = (0..n).map(|i| format!("        K{i} => {i},")).collect();
@@ -271,8 +261,7 @@ fn certified_dispatch() -> Family {
 }
 
 fn certified_lookup_base() -> Elaborator {
-    let mut e = prelude();
-    for (name, src) in [
+    super::library_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),
@@ -280,11 +269,7 @@ fn certified_lookup_base() -> Elaborator {
         ("pair", PAIR),
         ("list", LIST),
         ("certified_lookup", CERTIFIED_LOOKUP),
-    ] {
-        e.elab_module_source(name, src)
-            .unwrap_or_else(|err| panic!("benchmark base module `{name}`: {}", err.render(src)));
-    }
-    e
+    ])
 }
 
 /// Build one case per size: generate, validate, then hand the harness a

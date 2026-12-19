@@ -6,6 +6,9 @@ library, one at a time, through the `heather` binary the suite runs.
     scripts/bench-probes --filter native     # the cases whose name contains it
     scripts/bench-probes --fast --filter ownership  # fast <15s inner loop reusing target/cli-check-images (1 sample, time + peak RSS)
     scripts/bench-probes --heavy             # also the elf-cold / owned-cold cases
+    scripts/bench-probes --isolate loop/clear_sevens  # one exact declaration with warm imports
+    scripts/bench-probes --isolate linked/cutsat_solve  # one cold assembly and proof
+    scripts/bench-probes --isolate linked/cutsat_solve --replay-lowering  # fresh proof alone
     scripts/bench-probes --check             # compare against perf/bench/results.tsv; exit 1 if a counter grew
     scripts/bench-probes --save              # record this run's rows in perf/bench/results.tsv
     scripts/bench-probes --list              # what is in the suite, and why
@@ -31,6 +34,11 @@ What it does, in order, and why each step:
 
 Case kinds (cases.tsv `kind`):
 
+- `runtime` (--isolate): extract one self-contained span loop from its test
+  module with just runtime_data. Checking the original with --only can
+  still elaborate all preceding declarations. Skip even the priming check.
+- `linked-cold` (--isolate): rebuild one owned assembly with a fresh answer
+  and proof store, as native_linked does. Compare to the linked bytes.
 - `only`: `check --cache --only ITEM FILE` over the store. `--only` always
   runs the kernel on the named items and leaves the store as it found it
   (docs/infrastructure/check-only-design.md §2), so samples repeat exactly. The row is the
@@ -45,7 +53,7 @@ Case kinds (cases.tsv `kind`):
 - `elf-cold` (heavy): `write-elf` over a fresh copy of the store each sample,
   so the certificate is kernel-checked cold, as on a fresh box.
 - `owned-cold`: `compile-owned` over a hardlinked copy of `modules-v1/` +
-  `entries-v1.tsv` (no `native-answers/`, so read-back, lowering and
+  `entries-v1.tsv` (omit `native-answers/` and `native-programs/` so read-back, lowering and
   certification run cold while `lib/` replays warm). Measures full wall/CPU
   and exact process peak RSS.
 - `cert`: the certificate `write-elf FILE SYMBOL` writes today, then `only`
@@ -71,9 +79,11 @@ import platform
 import re
 import resource
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -87,7 +97,9 @@ WORK = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "bench-probes
 # is looser than the suite's 300 s because an elf-cold case is a whole
 # write-elf, and a runaway is still stopped.
 MEM_BYTES = 6 << 30
-CPU_SECS = int(os.environ.get("HEATHER_BENCH_CPU_SECS", "900"))
+def cpu_seconds(kind=None):
+    default = {"runtime": 60, "linked-cold": 300}.get(kind, 900)
+    return int(os.environ.get("HEATHER_BENCH_CPU_SECS", default))
 
 # A case at least this much slower than its recorded row on the same
 # environment key is printed as slower; the kernel suite's threshold. Not a
@@ -186,24 +198,56 @@ def gate_order(folder):
     return (rank, folder)
 
 
-def limits():
+def limits(cpu):
     resource.setrlimit(resource.RLIMIT_AS, (MEM_BYTES, MEM_BYTES))
-    resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECS, CPU_SECS))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
-def run(cmd, log, workers="1"):
+def run(cmd, log, workers="1", isolate=None):
     """Run `cmd` under the rails; returns (exit code, CPU seconds, wall, peak_rss_kib)."""
     env = dict(os.environ, HEATHER_KERNEL_WORKERS=workers)
+    if isolate == "linked-cold":
+        env["HEATHER_READ_TRACE"] = "1"
     # The rails are `limits()`; not the workspace's default `heather` rail.
     env.setdefault("HEATHER_LIMITS", "off")
     env.pop("HEATHER_DAEMON_SOCKET", None)
     env.pop("HEATHER_SUITE_DAEMON_SOCKET", None)
+    cpu_limit = cpu_seconds(isolate)
     start = time.monotonic()
     with open(log, "w") as out:
-        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=env, preexec_fn=limits)
-        _, status, ru = os.wait4(proc.pid, 0)
-    code = os.waitstatus_to_exitcode(status)
+        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                preexec_fn=lambda: limits(cpu_limit), start_new_session=bool(isolate))
+        # CPU rails miss a blocked worker. Isolated samples own a process
+        # group so a timeout or Ctrl-C also stops any child compiler.
+        def timeout(*_):
+            raise TimeoutError
+
+        if isolate:
+            previous = signal.signal(signal.SIGALRM, timeout)
+            signal.alarm(2 * cpu_limit)
+        try:
+            _, status, ru = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        except (KeyboardInterrupt, TimeoutError) as exc:
+            if isolate:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.kill()
+            proc.wait()
+            if isinstance(exc, TimeoutError):
+                sys.exit(f"INCOMPLETE: wall limit of {2 * cpu_limit}s exceeded, see {log}")
+            raise
+        finally:
+            if isolate:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, previous)
+    if isolate and proc.returncode < 0:
+        sys.exit(f"INCOMPLETE: stopped by signal {-proc.returncode}, see {log}")
+    code = proc.returncode
     cpu = ru.ru_utime + ru.ru_stime
     peak_rss_kib = int(ru.ru_maxrss // 1024) if sys.platform == "darwin" else int(ru.ru_maxrss)
     return code, cpu, time.monotonic() - start, peak_rss_kib
@@ -219,7 +263,7 @@ def copy_store_fast(src, dst, *, include_answers=True):
         except OSError:
             shutil.copy2(s, d)
     for entry in src.iterdir():
-        if not include_answers and entry.name == "native-answers":
+        if not include_answers and entry.name in ("native-answers", "native-programs"):
             continue
         target = dst / entry.name
         if entry.is_dir():
@@ -352,6 +396,57 @@ def certificate_case(binary, store, case, log):
     return dict(case, kind="only", file=str(certificate), target=",".join(items))
 
 
+def isolated_loop(case, file):
+    # These tests use one top-level closing brace on its own line. Fail
+    # closed on a changed layout or duplicate name instead of timing a prefix.
+    source = (ROOT / case["file"]).read_text()
+    # A refusal is measured only with the actual expected diagnostic.
+    prefix = r"^// expect-error: .+\n" if case["flags"] == "--expectations" else ""
+    pattern = prefix + rf"^runtime fn {re.escape(case['target'])}\([^\n]+{{\n(?:[ \t].*\n|\n)*}}$"
+    bodies = re.findall(pattern, source, re.M)
+    if len(bodies) != 1:
+        sys.exit(f"expected one runtime fn {case['target']} in {case['file']}")
+    file.write_text("import runtime_data;\n" + bodies[0] + "\n")
+    # The expected-refusal pass checks the entire one-item file.
+    return dict(case, kind="warm" if prefix else "only", file=str(file.resolve()))
+
+
+def linked_sample(binary, store, case, out, log, accept_stale=False):
+    symbol = case["target"]
+    replay = case.get("replay_lowering", False)
+    # Only the untrusted answer survives a sample. Always start with
+    # empty kernel verdict and certificate voucher stores.
+    saved = out / "lowering"
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        cache = Path(tmp)
+        answers = cache / "native-answers"
+        if replay:
+            if not saved.is_dir() or not any(saved.glob("owned-*.bin")):
+                sys.exit(f"{symbol}: run --isolate {case['name']} without --replay-lowering first")
+            shutil.copytree(saved, answers)
+        for name in ("modules-v1", "decl-records"):
+            (cache / name).symlink_to((store / name).resolve(), target_is_directory=True)
+        asm = cache / f"{symbol}.s"
+        stale = ["--accept-stale-images"] if accept_stale else []
+        result = run([str(binary), "native", "owned", case["file"], symbol,
+                      "--symbol", symbol, "--no-daemon", "--cache-dir", str(cache),
+                      "--asm", str(asm), *stale], log, isolate=case["kind"])
+        if result[0] == 0:
+            lowered = "run heather_owned_probe::oc_bundle:" in log.read_text()
+            if replay == lowered:
+                sys.exit(f"{symbol}: unexpected lowering cache {'miss' if replay else 'hit'}, discard sample (see {log})")
+            if asm.read_bytes() != (ROOT / "crates/linked/generated" / asm.name).read_bytes():
+                sys.exit(f"{symbol}: assembly differs from the linked file")
+            cert = (cache / f"{symbol}_certificate.hthr").read_text()
+            if f"{symbol}_source_sysv_entry<M>(" not in cert or "owned_end_to_end_tracked<M>(" not in cert:
+                sys.exit(f"{symbol}: incomplete certificate")
+            if not replay:
+                saved.mkdir(exist_ok=True)
+                for answer in answers.glob("owned-*.bin"):
+                    answer.replace(saved / answer.name)
+        return result
+
+
 def measure(binary, store, case, samples, accept_stale=False):
     name = case["name"]
     out = WORK / "out" / name.replace("/", "_")
@@ -391,10 +486,21 @@ def measure(binary, store, case, samples, accept_stale=False):
             copy_store_fast(store, sample_store, include_answers=False)
         if tsv.exists():
             tsv.unlink()
-        code, cpu, wall, peak_rss_kib = run(case_command(binary, case, sample_store, out / "elf", tsv, accept_stale=accept_stale), log)
+        if case["kind"] == "runtime":
+            # A cyclic closure can replay even the requested root on a
+            # second --only check. Use a fresh module name on every sample.
+            with tempfile.NamedTemporaryFile(prefix="loop_", suffix=".hthr", dir=out) as tmp:
+                probe = isolated_loop(case, Path(tmp.name))
+                shutil.copyfile(tmp.name, out / "isolated_loop.hthr")
+                cmd = case_command(binary, probe, store, out / "elf", tsv, accept_stale=accept_stale)
+                code, cpu, wall, peak_rss_kib = run(cmd, log, isolate=case["kind"])
+        elif case["kind"] == "linked-cold":
+            code, cpu, wall, peak_rss_kib = linked_sample(binary, store, case, out, log, accept_stale)
+        else:
+            code, cpu, wall, peak_rss_kib = run(case_command(binary, case, sample_store, out / "elf", tsv, accept_stale=accept_stale), log)
         if case["kind"] in ("elf-cold", "owned-cold"):
             shutil.rmtree(sample_store, ignore_errors=True)
-        if case["kind"] == "owned-cold":
+        if case["kind"] in ("owned-cold", "linked-cold"):
             if code != 0:
                 return {"error": f"exit {code}, see {log}"}
             m = {k: 0.0 for k in SECONDS}
@@ -408,12 +514,22 @@ def measure(binary, store, case, samples, accept_stale=False):
             continue
         if code != 0 or not tsv.exists():
             return {"error": f"exit {code}, see {log}"}
-        rows = pick_rows(case, rows_of(tsv))
+        if case["kind"] == "runtime":
+            rows = [r for r in rows_of(tsv) if r["scope"] == "item"
+                    and r["module"] == Path(probe["file"]).stem and r["item"] == case["target"]]
+            if len(rows) != 1:
+                return {"error": f"expected one fresh row for {case['target']} in {tsv}"}
+        else:
+            rows = pick_rows(case, rows_of(tsv))
         if rows is None:
             return {"error": f"no row for `{case['target']}` in {tsv}"}
         m = measure_rows(rows)
+        if case["kind"] == "runtime":
+            row = rows[0]
+            print(f"  {case['target']}  {row['tactic_requests']} tactic requests, "
+                  f"{row['tactic_splits']} splits, {row['tactic_restores']} restores")
         m["cpu"] = cpu
-        m["time"] = m["total"] if case["kind"] == "only" else cpu
+        m["time"] = m["total"] if case["kind"] in ("only", "runtime") else cpu
         m["peak_rss_kib"] = peak_rss_kib
         taken.append(m)
     if case["kind"] == "elf-warm":
@@ -464,6 +580,8 @@ def fmt(m):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--isolate", metavar="NAME", help="one runtime or linked-cold case by exact name, one sample, existing CLI and exact image store")
+    ap.add_argument("--replay-lowering", action="store_true", help="reuse the last linked probe's untrusted lowering with a fresh proof store")
     ap.add_argument("--filter", default="", help="only cases whose name contains this")
     ap.add_argument("--samples", type=int, default=None, help="samples per case (default 3, or 1 under --fast)")
     ap.add_argument("--fast", action="store_true", help="fast inner loop: 1 sample, reuse target/cli-check-images with --accept-stale-images, no warm/copytree")
@@ -477,19 +595,41 @@ def main():
     ap.add_argument("--no-build", action="store_true", help="reuse target/bench-probes/heather (or target/debug/heather under --fast)")
     args = ap.parse_args()
 
-    if args.fast:
+    listed = read_cases()
+    isolated = [c for c in listed if c["kind"] in ("runtime", "linked-cold")]
+    if args.replay_lowering and not any(c["kind"] == "linked-cold" and c["name"] == args.isolate for c in isolated):
+        ap.error("--replay-lowering requires --isolate with a linked-cold case")
+    if args.isolate:
+        if args.filter or args.save or args.check:
+            ap.error("--isolate runs one named probe without baseline changes")
+        cases = [c for c in isolated if c["name"] == args.isolate]
+        if not cases:
+            ap.error("choose one of " + ", ".join(c["name"] for c in isolated))
+        if args.replay_lowering:
+            cases[0]["replay_lowering"] = True
+            imports = "accept-stale" if args.fast or args.accept_stale_images else "exact"
+            print(f"Replaying untrusted lowering with {imports} imports and a fresh proof store", flush=True)
+        elif args.fast or args.accept_stale_images:
+            if cases[0]["kind"] == "linked-cold":
+                ap.error("linked-cold requires exact images")
+            print("Using --accept-stale-images for imports, rechecking the isolated loop", flush=True)
+    if args.fast or args.isolate:
         if args.samples is None:
             args.samples = 1
         if not args.store:
             args.store = str(Path(os.environ.get("HEATHER_CACHE_DIR", ROOT / "target")) / "cli-check-images")
         args.no_warm = True
-        args.accept_stale_images = True
+        if args.fast:
+            args.accept_stale_images = True
     if args.samples is None:
         args.samples = 3
 
-    cases = [c for c in read_cases() if args.filter in c["name"] and (args.heavy or c["kind"] != "elf-cold")]
+    if args.samples < 1:
+        ap.error("--samples must be positive")
+    if not args.isolate:
+        cases = [c for c in listed if c not in isolated and args.filter in c["name"] and (args.heavy or c["kind"] != "elf-cold")]
     if args.list:
-        for c in read_cases():
+        for c in listed:
             print(f"{c['name']:34} {c['kind']:10} {c['file']}  {c['target']}\n{'':34} {c['why']}")
         return
     if not cases:
@@ -498,7 +638,16 @@ def main():
     load = os.getloadavg()[0]
     if load > (os.cpu_count() or 1) / 4:
         print(f"⚠ load average {load:.1f} on {os.cpu_count()} CPUs: seconds will be noisy (counters are not)")
-    if args.no_build:
+    if args.isolate:
+        budget = cpu_seconds(cases[0]["kind"])
+        if budget <= 0:
+            ap.error("HEATHER_BENCH_CPU_SECS must be positive")
+        print(f"Isolating {args.isolate} with {budget} CPU-s and {2 * budget}s wall per sample. "
+              f"Logs in {WORK / 'out' / args.isolate.replace('/', '_')}", flush=True)
+        binary = (WORK.parent / "debug" / "heather").resolve()
+        if not binary.is_file():
+            sys.exit(f"missing {binary}, build heather-cli first")
+    elif args.no_build:
         binary = (ROOT / "target" / "debug" / "heather") if args.fast and (ROOT / "target" / "debug" / "heather").exists() else (WORK / "heather")
     else:
         binary = build()
@@ -531,6 +680,10 @@ def main():
             regressed = True
             continue
         results[case["name"]] = m
+        if case["kind"] == "linked-cold":
+            print(f"{case['name']:34} wall {m['total']:.2f}s  cpu {m['cpu']:.2f}s  "
+                  f"rss {m['peak_rss_kib'] / 1024:.0f} MiB  assembly and certificate checked")
+            continue
         line = f"{case['name']:34} {fmt(m)}"
         if m.get("unstable"):
             line += f"  ⚠ counters differ across samples: {', '.join(m['unstable'])}"

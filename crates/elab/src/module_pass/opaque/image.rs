@@ -241,7 +241,7 @@ pub(super) fn schedule(
     order.into_iter().zip(records).map(|((id, _), rec)| {
         let m = id.module_idx;
         let plan = &prep.plans[m];
-        if rec.source != slice_source(&prep.files[m], modules[m].1, id.item_idx, plan) {
+        if !matches_source_slice(&rec.source, &prep.files[m], modules[m].1, id.item_idx, plan) {
             return None;
         }
         Some(match plan.in_group.get(&id.item_idx) {

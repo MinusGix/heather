@@ -26,6 +26,8 @@ import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_emission;
+import owned_spill_tests;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import linux_world;
@@ -198,7 +200,16 @@ theorem shift_toks_runs(): runs(shift_toks::schema, shift_toks::program, λ b =>
         [tok(0, 0, 3) ++ tok(1, 4, 6)])
     = wrote([tok(0, 10, 13) ++ tok(1, 14, 16)]) { refl }
 
-theorem span_of_lowers(): lowers(span_of::schema, [span_of::ir]) = True { refl }
+fn span_of_row() → Routine { first_routine(owned::place_program(span_of::schema, [span_of::ir])) }
+theorem span_of_needs_spill(): register_trials(span_of_row()) = None { refl }
+theorem span_of_spills(): span_of_row().plan_with(1, 6, True, True) = Some(spill_plan(span_of_row())) { refl }
+theorem span_of_emits(): Program([span_of_row()]).lower(placed_parts([spill_plan(span_of_row())], [], 0)).is_some() = True { refl }
+
+theorem span_of_lowers(): lowers(span_of::schema, [span_of::ir]) = True {
+    let r = span_of_row();
+    spill_lowered(owned::place_program(span_of::schema, [span_of::ir]), r, spill_plan(r), refl, refl,
+        spill_chosen(r, spill_plan(r), refl, refl, span_of_needs_spill(), span_of_spills()), span_of_emits())
+}
 // A write's lowering (its plan searched in the kernel) is past one
 // declaration's fuel here; `heather compile-owned` stages it
 // (examples/owned-native/records.hthr, crates/cli/tests/native_owned.rs).

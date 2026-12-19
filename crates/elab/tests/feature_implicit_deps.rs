@@ -34,21 +34,7 @@ const NAT_PAIR_PREFIX: &[(&str, &str)] = &[
     ("pair", include_str!("../../../lib/std/core/pair.hthr")),
 ];
 
-#[test]
-fn measured_induction_demands_bool_equation_helpers_before_lowering() {
-    use heather_elab::LintProfile::Default;
-    // Build the actual prefix on demand. A preloaded bool module would hide
-    // missing helpers when drain's optional branch equations are generated.
-    let src = r#"
-import logic;
-import bool;
-import nat;
-
-fn drain(n: Nat) -> Nat decreases n {
-    match n { Zero => 0, Succ(k) => drain(k) }
-    on ?dec1 := { k.lt_succ_self() };
-}
-
+const INDUCT_DRAIN: &str = r#"
 theorem drained(n: Nat): drain(n) = 0 {
     drain::induct(λ (m: Nat) => drain(m) = 0,
         λ eq => eq,
@@ -56,17 +42,55 @@ theorem drained(n: Nat): drain(n) = 0 {
         n)
 }
 "#;
-    let check = |source: &str| {
-        let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
-        modules.push(("probe", source, Default));
-        let mut e = Elaborator::with_prelude().unwrap();
-        let out = e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, true).unwrap();
-        let function = out.records.iter().find(|r| r.module == "probe" && r.item_name == "drain").unwrap();
-        (e, function.static_fingerprint.clone())
-    };
-    let (alone, before) = check(src.split_once("theorem drained").unwrap().0);
+
+// Build the actual prefix on demand. Preloading bool would hide missing
+// helpers when drain's optional branch equations are generated.
+fn check_drain(function: &str, proof: &str) -> (Elaborator, Vec<u8>) {
+    use heather_elab::LintProfile::Default;
+    let src = format!("import logic; import bool; import nat;\n{function}\n{proof}");
+    let mut modules: Vec<_> = NAT_ONLY_PREFIX.iter().map(|&(name, body)| (name, body, Default)).collect();
+    modules.push(("probe", &src, Default));
+    let mut e = Elaborator::with_prelude().unwrap();
+    let out = e.elab_modules_on_demand(&modules, &[modules.len() - 1], None, true).unwrap();
+    for pair in out.records.windows(2) {
+        assert_eq!(pair[0].base_psi_len + pair[0].extension.len(), pair[1].base_psi_len,
+            "unrecorded bindings between {} and {}", pair[0].item_name, pair[1].item_name);
+    }
+    let function = out.records.iter().find(|r| r.module == "probe" && r.item_name == "drain").unwrap();
+    (e, function.static_fingerprint.clone())
+}
+
+#[test]
+fn suspended_induction_commits_its_equations_with_the_proof() {
+    let src = "fn drain(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => drain(k) } }";
+    // The first attempt creates drain::induct, then suspends on late.
+    // Replay needs a record for every binding the retry refers to.
+    let proof = INDUCT_DRAIN.replace("λ eq => eq,", "λ eq => trans(eq, late()),")
+        + "\ntheorem late(): 0 = 0 { refl }";
+    let (proved, _) = check_drain(src, &proof);
+    assert!(proved.has_global("probe::drained"));
+}
+
+#[test]
+fn structural_induction_demands_bool_helpers_when_the_proof_is_requested() {
+    let src = "fn drain(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => drain(k) } }";
+    let (alone, _) = check_drain(src, "");
     assert!(!alone.has_global("bool::Bool::picked_true"));
-    let (proved, after) = check(src);
+    let (proved, _) = check_drain(src, INDUCT_DRAIN);
+    assert!(proved.has_global("probe::drained"));
+}
+
+#[test]
+fn measured_induction_demands_bool_equation_helpers_before_lowering() {
+    let src = r#"
+fn drain(n: Nat) -> Nat decreases n {
+    match n { Zero => 0, Succ(k) => drain(k) }
+    on ?dec1 := { k.lt_succ_self() };
+}
+"#;
+    let (alone, before) = check_drain(src, "");
+    assert!(!alone.has_global("bool::Bool::picked_true"));
+    let (proved, after) = check_drain(src, INDUCT_DRAIN);
     assert!(proved.has_global("probe::drained"));
     assert_ne!(before, after, "adding the proof must invalidate a capture without the principle");
 }

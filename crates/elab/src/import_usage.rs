@@ -715,14 +715,15 @@ impl Elaborator {
                     }
                 }
             }
-            if via.is_none() {
+            if via.is_none() && !active_scope.imports.is_empty() {
                 // Direct import exposing `written` (a member `T::m`) or `qual` (a type `T`).
+                let member = self.names.exposes_from(written, origin);
+                // Preserve short-circuiting for the name-lookup record.
+                let ty = std::cell::LazyCell::new(|| self.names.exposes_from(qual, origin));
                 let mut found: Option<&str> = None;
                 let mut multiple = false;
                 for imp in &active_scope.imports {
-                    if self.names.origin(&imp.module, written) == Some(origin)
-                        || self.names.origin(&imp.module, qual) == Some(origin)
-                    {
+                    if member(&imp.module) || ty(&imp.module) {
                         if found.is_some() {
                             multiple = true;
                             break;
@@ -750,13 +751,11 @@ impl Elaborator {
                 // direct facade exposing `written` with `origin`.
                 if active_scope.imports.iter().any(|imp| imp.module == origin) {
                     via = Some(origin);
-                } else {
-                    for imp in &active_scope.imports {
-                        if self.names.origin(&imp.module, written) == Some(origin) {
-                            via = Some(imp.module.as_str());
-                            break;
-                        }
-                    }
+                } else if !active_scope.imports.is_empty() {
+                    let exposes = self.names.exposes_from(written, origin);
+                    via = active_scope.imports.iter()
+                        .find(|imp| exposes(&imp.module))
+                        .map(|imp| imp.module.as_str());
                 }
             }
         }

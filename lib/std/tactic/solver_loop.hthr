@@ -1,0 +1,933 @@
+// Verify a loop with one exact induction hypothesis per recursive path.
+// The case equation and the induction principle come from the program.
+// The theorem supplies the invariant. Registered laws provide mathematical
+// facts about operations, never code for a particular induction arm.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import option;
+import string;
+import tactic;
+import quotation;
+import proof_context;
+import snapshot_query;
+import derive;
+import solver_write;
+import solver_frame;
+import solver_push_inv;
+import solver_contract;
+import solver_induct;
+import solver_transition;
+import solver_laws;
+
+priv fn loop_rule(f: GlobalRef, rules: List<LoopRule>) → Tac<LoopRule> {
+    let matches <- collect_facts<LoopRule, LoopRule>(rules, λ rule => match <- lookup(rule.trigger) as λ _ => Tac<List<LoopRule>> {
+        Refused(why) => fail("verify_loop: trigger " ++ rule.trigger ++ ": " ++ why, []),
+        Accepted(op) => match op.id.same(f.id) {
+            True => pure([rule]),
+            False => pure([]),
+        },
+    });
+    match matches {
+        Nil => pure(LoopRule("")),
+        Cons(r, Nil) => pure(r),
+        _ => fail("verify_loop: ambiguous loop registration", matches.map(λ r => Tried(r.trigger, "matching rule"))),
+    }
+}
+
+priv fn missing_premise(g: GoalInfo, msg: String) → Tac<Expr> {
+    fail("verify_loop: missing invariant premise", [At(Hd(g.target), Tried("arithmetic", msg))])
+}
+
+priv fn loop_arith(facts: List<TypedProof>, otherwise: GoalInfo → String → Tac<Expr> := missing_premise) → Tac<Expr> {
+    let g <- goal();
+    let hints = facts.map(λ p => p.proof);
+    match <- arith_at(g.target, hints) {
+        Accepted(h) => pure(Hd(h)),
+        Refused(why) => {
+            let word <- match <- view(g.target) as λ _ => Tac<Bool> {
+                HGlobal(op, _, _) => any_matches<String>(["BitVec::unsigned_le", "BitVec::unsigned_lt"], λ n => is_global(op, n)),
+                _ => pure(False),
+            };
+            let fallback <- match word as λ _ => Tac<Checked<Handle>> {
+                True => bv_arith_at(g.target, hints),
+                False => pure(Refused(why)),
+            };
+            match fallback {
+                Accepted(h) => pure(Hd(h)),
+                Refused(msg) => otherwise(g, msg),
+            }
+        },
+    }
+}
+
+priv fn project_pair(proof: Expr) → Tac<List<TypedProof>> {
+    let ty <- infer(proof).or_fail("verify_loop: ");
+    let pair <- lookup("logic::And").or_fail("verify_loop: ");
+    let v <- view(ty);
+    match (match v { HGlobal(r, _, _) => r.id.same(pair.id), _ => False }) {
+        True => {
+            let fs <- fields(proof).or_fail("verify_loop: ");
+            prepare_proofs(fs.fields.map(λ f => Hd(f.term)))
+        },
+        False => pure([TypedProof(proof, ty)]),
+    }
+}
+
+priv fn observed_calls(s: SnapInfo, op: GlobalRef) → List<SNode> {
+    s.nodes.filter(λ n => match n.head { SGlobal(r, _) => r.id.same(op.id), _ => False })
+}
+
+// Instantiate the theorem at the observed call before proving its
+// side conditions. Its conclusion may contain the call more than once
+// at the same arguments (for example, both bounds on one midpoint).
+priv fn observe_call(g: GoalInfo, op: GlobalRef, name: String, call: Handle, facts: List<TypedProof>) → Tac<List<TypedProof>> {
+    let rule <- lookup(name).or_fail("verify_loop: ");
+    let ty <- infer(Global(rule)).or_fail("verify_loop: ");
+    let stmt <- statement_view(16, ty);
+    let s <- snapshot_at(stmt.result, [], 8, 256).or_fail("verify_loop: ");
+    match observed_calls(s, op) {
+        Cons(c, Nil) => {
+            let pattern <- as_type(call_pattern(stmt.binders, c.handle)).or_fail("verify_loop: ");
+            let target <- as_type(Equation(Hd(call), Hd(call))).or_fail("verify_loop: ");
+            let slots <- match_conclusion(pattern, target).or_fail("verify_loop: cannot match " ++ name ++ ": ");
+            let prove = step_premise(g.target, facts, loop_arith(facts), prefer_head := True);
+            let p <- complete(apply_slots(slots, Global(rule), ty, g.locals, prove, []));
+            project_pair(p)
+        },
+        _ => fail("verify_loop: expected a unique observation in " ++ name, [At(Hd(call), Tried(name, "call"))]),
+    }
+}
+
+priv fn observations(rs: List<LoopObservation>, g: GoalInfo, s: SnapInfo, facts: List<TypedProof>) → Tac<List<TypedProof>> {
+    match rs {
+        Nil => pure(facts),
+        Cons(r, rest) => {
+            let op <- lookup(r.trigger).or_fail("verify_loop: ");
+            match observed_calls(s, op) {
+                Nil => observations(rest, g, s, facts),
+                Cons(n, Nil) => {
+                    let fs <- observe_call(g, op, r.law, n.handle, facts);
+                    observations(rest, g, s, facts ++ fs)
+                },
+                _ => fail("verify_loop: ambiguous observation of " ++ r.trigger, []),
+            }
+        },
+    }
+}
+
+// A specialized premise can package the invariant in a record. Open
+// only these premises, and only if the direct proof needs a field.
+priv fn carried_records(b: InductionBranch) → Tac<List<Projected>> {
+    collect_facts(b.premises, λ l => match <- fields(Local(l.ref)) as λ _ => Tac<List<Projected>> {
+        Refused(_) => pure([]),
+        Accepted(p) => pure([p]),
+    })
+}
+
+priv fn prior_fields(p: Projected) → Tac<List<TypedProof>> {
+    prepare_proofs(p.fields.map(λ f => Hd(f.term)))
+}
+
+priv fn same_operation(a, b: Handle) → Tac<Bool> {
+    let x <- view(a);
+    let y <- view(b);
+    pure(match x { HGlobal(f, _, _) => match y { HGlobal(g, _, _) => f.id.same(g.id), _ => False }, _ => False })
+}
+
+priv fn named_rules(names: List<String>) → Tac<List<TypedProof>> {
+    collect_facts(names, λ name => {
+        let law <- lookup(name).or_fail("verify_loop: ");
+        prepare_proofs([Global(law)])
+    })
+}
+
+priv fn order_bridge(g: GoalInfo, a, b: Handle, laws: List<String>, known: List<TypedProof>) → Tac<Expr> {
+    let want <- quote_term(Nat::Le(${Hd(a)}, ${Hd(b)}));
+    let ty <- as_type(want).or_fail("verify_loop: ");
+    let rules <- named_rules(laws);
+    // Try the locals before asking for projections. The order law may
+    // require a property of the container carried as a record field.
+    let premise = step_premise(g.target, [], loop_arith([], otherwise := λ t _ =>
+        step_premise(t.target, known, loop_arith(known), prefer_head := True)));
+    match <- apply_matching(rules, GoalInfo(ty, g.locals), premise) {
+        Some(p) => pure(p),
+        None => fail("verify_loop: missing monotonicity proof", [At(Hd(ty), Tried("order", "needed comparison"))]),
+    }
+}
+
+// A read equation exposes a value at the tested index. To carry an
+// exclusion to a new endpoint, compare the quantified read to that value
+// in the direction required by the conclusion. The comparison itself
+// still needs the container invariant, index ordering and bounds.
+priv fn ordered_exclusion(laws: List<String>, facts: List<TypedProof>) → Tac<Expr> {
+    under_inputs(8, [], λ _ => {
+        let g <- goal();
+        let v <- view(g.target);
+        match head_args(v) {
+            Cons(a, Cons(b, Nil)) => {
+                let links <- collect_facts<TypedProof, Expr>(facts, λ p => match <- view(p.ty) as λ _ => Tac<List<Expr>> {
+                    HEq(_, value) => match <- same_operation(a, value) {
+                        True => { let q <- order_bridge(g, a, value, laws, facts); pure([q]) },
+                        False => match <- same_operation(b, value) {
+                            True => { let q <- order_bridge(g, value, b, laws, facts); pure([q]) },
+                            False => pure([]),
+                        },
+                    },
+                    _ => pure([]),
+                });
+                let more <- prepare_proofs(links);
+                loop_arith(more ++ facts)
+            },
+            _ => fail("verify_loop: expected a comparison", [At(Hd(g.target), Tried("order", "quantified goal"))]),
+        }
+    })
+}
+
+// Holes for a theorem's parameters must be created inside the branch.
+// Otherwise an inferred index cannot mention the current iteration.
+priv fn branch_rule(g: GoalInfo, name: String) → Tac<Expr> {
+    let raw <- resolve(name).or_fail("verify_loop: ");
+    let s <- snapshot_at(g.target, [raw], 0, 2).or_fail("verify_loop: ");
+    match s.roots {
+        Cons(i, Nil) => {
+            let n <- pure(s.entry(i)).or_fail("verify_loop: ");
+            pure(Hd(n.handle))
+        },
+        _ => fail("verify_loop: missing rule", []),
+    }
+}
+
+priv fn extend_invariant(g: GoalInfo, facts, links: List<TypedProof>) → Tac<Expr> {
+    let rule <- branch_rule(g, "loop::extend_prefix");
+    let reason = goal().bind(λ t => {
+        match <- attempt(field_premise(facts, t)) {
+            Done(p) => pure(p),
+            Failed(_, _) => match <- attempt(reflexivity()) {
+                Done(p) => pure(p),
+                // A one-way contract field can supply the current entry
+                // when its domain is known in this branch.
+                Failed(_, _) => match <- apply_matching(links, t, goal().bind(λ sub => field_premise(facts, sub))) {
+                    Some(p) => pure(p),
+                    None => fail("verify_loop: missing prefix evidence", [At(Hd(t.target), Tried("extend_prefix", "required premise"))]),
+                },
+            },
+        }
+    });
+    complete(apply(rule, reason))
+}
+
+// A direct read needs no observation theorem. The branch says how the
+// tested value compares with the bound. The invariant asks the same
+// question of a read at an arbitrary index in the discarded interval.
+priv record WordTest { value: Handle, bound: Handle, negative: Bool }
+
+// Reuse the contract check for the codomain of a failed test.
+// An arbitrary implication does not justify reversing the comparison.
+priv fn negated(ty: Handle, v: Head) → Tac<Option<Handle>> {
+    match v {
+        HPi(dom) => match <- is_test(ty) { True => pure(Some(dom)), False => pure(None) },
+        HGlobal(op, _, Cons(p, Nil)) => match <- is_global(op, "logic::Not") { True => pure(Some(p)), False => pure(None) },
+        _ => pure(None),
+    }
+}
+
+priv fn word_test(ty: Handle) → Tac<Option<WordTest>> {
+    let v <- view(ty);
+    let inner <- negated(ty, v);
+    let body <- match inner as λ _ => Tac<Head> { Some(p) => view(p), None => pure(v) };
+    match body {
+        HGlobal(op, _, Cons(a, Cons(b, Nil))) => match <- any_matches<String>(["BitVec::unsigned_lt", "BitVec::unsigned_le"], λ name => is_global(op, name)) {
+            True => pure(Some(WordTest(a, b, inner.is_some()))),
+            False => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+priv fn local_order_rules(locals: List<LocalInfo>, facts: List<TypedProof>) → Tac<List<TypedProof>> {
+    let candidates = locals.map(λ l => TypedProof(Local(l.ref), l.ty)) ++ facts;
+    collect_facts<TypedProof, TypedProof>(candidates, λ p => {
+        let t <- whnf_or(p.ty);
+        let v <- view(t);
+        pure(match v as λ _ => List<TypedProof> { HPi(_) => [TypedProof(p.proof, t)], _ => [] })
+    })
+}
+
+// Match the required comparison before asking for the index bounds.
+// Bit-vector arithmetic checks the final implication, including overflow.
+priv fn word_order(g: GoalInfo, a, b: Handle, laws: List<String>, facts: List<TypedProof>) → Tac<Expr> {
+    let relation <- quote_term(BitVec::unsigned_le(${Hd(a)}, ${Hd(b)}));
+    let want <- as_type(relation).or_fail("verify_loop: ");
+    let rules <- match laws as λ _ => Tac<List<TypedProof>> { Nil => local_order_rules(g.locals, facts), _ => named_rules(laws) };
+    let sub = step_premise(g.target, facts, loop_arith(facts), prefer_head := True);
+    match <- apply_matching(rules, GoalInfo(want, g.locals), sub) {
+        None => fail("verify_loop: missing monotonicity proof", [At(Hd(want), Tried("order", "needed comparison"))]),
+        Some(p) => {
+            let h <- bv_arith_at(g.target, [p]).or_fail("verify_loop: word comparison: ");
+            pure(Hd(h))
+        },
+    }
+}
+
+// An explicit P → False has introduced P as the last input.
+priv fn word_goal(ty: Handle, inputs: List<LocalInfo>) → Tac<Option<WordTest>> {
+    match inputs {
+        Cons(last, _) => match <- is_false_goal(ty) {
+            True => match <- word_test(last.ty) {
+                Some(t) => match t.negative { True => pure(None), False => pure(Some(WordTest(t.value, t.bound, True))) },
+                None => pure(None),
+            },
+            False => word_test(ty),
+        },
+        _ => word_test(ty),
+    }
+}
+
+priv fn word_exclusion(path: List<LocalInfo>, laws: List<String>, facts: List<TypedProof>) → Tac<Expr> {
+    under_inputs(8, [], λ inputs => {
+        let g <- goal();
+        match <- word_goal(g.target, inputs) {
+            None => fail("verify_loop: expected a word comparison", [At(Hd(g.target), Tried("order", "quantified goal"))]),
+            Some(test) => {
+                let candidates <- collect_facts<LocalInfo, WordTest>(path, λ l => match <- word_test(l.ty) as λ _ => Tac<List<WordTest>> {
+                    Some(t) => match test.negative.same(t.negative) && (<- defeq(Hd(test.bound), Hd(t.bound))) {
+                        True => pure([t]),
+                        False => pure([]),
+                    },
+                    None => pure([]),
+                });
+                match candidates {
+                    Cons(t, Nil) => match test.negative {
+                        True => word_order(g, t.value, test.value, laws, facts),
+                        False => word_order(g, test.value, t.value, laws, facts),
+                    },
+                    Nil => fail("verify_loop: missing branch comparison", [At(Hd(g.target), Tried("order", "guard"))]),
+                    _ => fail("verify_loop: ambiguous branch comparison", [At(Hd(g.target), Tried("order", "guard"))]),
+                }
+            },
+        }
+    })
+}
+
+priv fn changed_premise(b: InductionBranch, r: LoopRule, facts, links: List<TypedProof>,
+    otherwise: GoalInfo → String → Tac<Expr> := missing_premise) → Tac<Expr> {
+    let g <- goal();
+    let word = λ (dom: Handle) (fallback: Tac<Expr>) => match called(<- view(dom), "BitVec") {
+        True => word_exclusion(b.path, r.order, facts),
+        False => fallback,
+    };
+    match <- view(g.target) {
+        HPi(dom) => word(dom, match r.order as λ _ => Tac<Expr> {
+            Nil => extend_invariant(g, facts, links),
+            _ => ordered_exclusion(r.order, facts),
+        }),
+        _ => loop_arith(facts, otherwise := λ t why => {
+            // A named exclusion may hide its index binder.
+            let w <- whnf_or(t.target);
+            match <- view(w) {
+                HPi(dom) => focus(GoalInfo(w, t.locals), word(dom, otherwise(t, why))),
+                _ => otherwise(t, why),
+            }
+        }),
+    }
+}
+
+// Reuse the frame solver's constructor order and unchanged fields.
+// Each changed field is proved in the branch, with the old fields in
+// scope alongside the evidence for this particular step.
+priv fn change_record(b: InductionBranch, ps: List<Projected>, r: LoopRule, facts, links: List<TypedProof>, g: GoalInfo, fallback: Tac<Expr>) → Tac<Expr> {
+    match <- view(g.target) {
+        HGlobal(op, _, _) => {
+            match ps.filter(λ p => p.ty.id.same(op.id)) {
+                Nil => fallback,
+                Cons(old, Nil) => {
+                    let known = facts ++ (<- prior_fields(old));
+                    let change = changed_premise(b, r, known, links);
+                    complete(frame_record(old, λ x _ => {
+                        let t <- goal();
+                        rebuild_field_copy(x, t.target, step_premise(g.target, known, change, prefer_head := True))
+                    }))
+                },
+                _ => fail("verify_loop: ambiguous prior invariant", []),
+            }
+        },
+        _ => fallback,
+    }
+}
+
+priv record LoopGuard { facts: List<TypedProof>, links: List<TypedProof>, aliases: Bool := True }
+
+priv fn exit_field(b: InductionBranch, r: LoopRule, guard: LoopGuard) → Tac<Expr> {
+    loop_arith(guard.facts, otherwise := λ g why => {
+        let ps <- carried_records(b);
+        change_record(b, ps, r, guard.facts, guard.links, g, {
+            let fields <- collect_facts(ps, prior_fields);
+            match fields {
+                Nil => missing_premise(g, why),
+                _ => step_premise(g.target, fields, loop_arith(fields ++ guard.facts), prefer_head := True),
+            }
+        })
+    })
+}
+
+priv fn exit_quantified(b: InductionBranch) → Tac<Expr> {
+    under_inputs(12, [], λ _ => {
+        let g <- goal();
+        let rules = b.premises.map(λ l => TypedProof(Local(l.ref), l.ty));
+        let premise = step_premise(g.target, [], arith());
+        let result <- match <- apply_matching(rules, g, premise) as λ _ => Tac<Option<Expr>> {
+            Some(p) => pure(Some(p)),
+            None => {
+                let ps <- carried_records(b);
+                let facts <- collect_facts(ps, prior_fields);
+                apply_matching(facts, g, step_premise(g.target, facts, loop_arith(facts)))
+            },
+        };
+        match result {
+            None => fail("verify_loop: missing exit invariant", [At(Hd(g.target), Tried("exit", "quantified goal"))]),
+            Some(p) => pure(p),
+        }
+    })
+}
+
+// A successful test can add the last visited entry before returning.
+// Try the old prefix first, then extend it in this branch alone.
+priv fn exit_prefix(b: InductionBranch, guard: LoopGuard) → Tac<Expr> {
+    match guard.facts {
+        Nil => exit_quantified(b),
+        _ => first_of([exit_quantified(b), {
+            let g <- goal();
+            let fields <- collect_facts(<- carried_records(b), prior_fields);
+            extend_invariant(g, guard.facts ++ fields, guard.links)
+        }]),
+    }
+}
+
+priv fn loop_exit(depth: Nat, b: InductionBranch, r: LoopRule, guard: LoopGuard) → Tac<Expr> {
+    let g <- goal();
+    match depth {
+        Zero => fail("verify_loop: nested conjunction limit", []),
+        Succ(d) => step_premise(g.target, [], {
+            let w <- whnf_or(g.target);
+            match <- view(w) {
+                HPi(_) => focus(GoalInfo(w, g.locals), exit_prefix(b, guard)),
+                HGlobal(_, name, _) => match string_eq_dec(name, "And") {
+                    Inl(_) => {
+                        let c <- record_ctor(w);
+                        supply_fields(c.fields, c.term, g.locals, loop_exit(d, b, r, guard))
+                    },
+                    Inr(_) => match <- is_order_prop_handle(w) {
+                        True => exit_field(b, r, guard),
+                        False => first_of([assumption(), exit_field(b, r, guard)]),
+                    },
+                },
+                _ => exit_field(b, r, guard),
+            }
+        }),
+    }
+}
+
+// A reverted record or disjunction may have a structural representation
+// in the snapshot. Keep opaque heads eligible for a conversion check.
+priv fn plausible(x: Head, y: SHead) → Bool {
+    match x {
+        HEq(_, _) => match y { SEq => True, _ => False },
+        HPi(_) => match y { SPi => True, _ => False },
+        HLocal(f, _) => match y { SLocal(g) => f.id.same(g.id), _ => False },
+        HGlobal(f, _, _) => match y { SGlobal(g, _) => f.id.same(g.id), SOpaque => True, _ => False },
+        _ => False,
+    }
+}
+
+// A test of the negation may appear as Not(P) or P → False. Both
+// have P as the single visible argument. Check the whole type by
+// conversion before using a candidate, including the codomain.
+priv fn likely_test(s: SnapInfo, i: Nat, want: Head, negative: Bool) → Bool {
+    match s.entry(i) {
+        Refused(_) => True,
+        Accepted(n) => match negative {
+            False => plausible(want, n.head),
+            True => match n.args {
+                Cons(j, Nil) => match s.entry(j) {
+                    Refused(_) => True,
+                    Accepted(t) => plausible(want, t.head),
+                },
+                _ => False,
+            },
+        },
+    }
+}
+
+// For an equivalence, either side may have been tested. A one-way
+// implication never reaches this function.
+priv fn iff_side(s: SnapInfo, path: List<SnapLocal>, f: Expr, x: Handle, reverse, full: Bool) → Tac<List<TypedProof>> {
+    let want <- view(x);
+    let test = λ (negative: Bool) (eq: Expr) (domain: Expr) =>
+        collect_facts<SnapLocal, TypedProof>(path.filter(λ l => full || likely_test(s, l.ty, want, negative)), λ l =>
+            match <- defeq(Hd(l.local.ty), domain) as λ _ => Tac<List<TypedProof>> {
+                False => pure([]),
+                True => {
+                    let fs <- fields(eq).or_fail("verify_loop: ");
+                    match fs.fields {
+                        Cons(mp, Cons(mpr, Nil)) => {
+                            let dir = match reverse as λ _ => FieldProj { True => mpr, False => mp };
+                            prepare_proofs([App(Hd(dir.term), Local(l.local.ref))])
+                        },
+                        _ => fail("verify_loop: expected an equivalence", []),
+                    }
+                },
+            });
+    let ps <- test(False, f, Hd(x));
+    let neg <- quote_term(logic::iff_not_congr($f));
+    let domain <- quote_term(logic::Not(${Hd(x)}));
+    let ns <- test(True, neg, domain);
+    pure(ps ++ ns)
+}
+
+priv record LoopIff { proof: Expr, left: Handle, right: Handle }
+
+priv fn branch_contract(b: InductionBranch, rules: List<ContractRule>, g: GoalInfo, use: LoopGuard → Tac<Expr>) → Tac<Expr> {
+    let s <- snapshot_for(g, 2, 512).or_fail("verify_loop: ");
+    let path = s.locals.filter(λ l => b.path.any_bit(λ x => x.ref.id.same(l.local.ref.id)));
+    let seen <- collect_facts(path, λ l => pure(test_calls(s, l.ty, Local(l.local.ref))).or_fail("verify_loop: "));
+    match <- find_contract(rules, seen) {
+        None => use(LoopGuard([], [])),
+        Some(plan) => {
+            let p <- use_contract(plan, s);
+            let fs <- fields(p).or_fail("verify_loop: ");
+            let fields <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
+            let result <- contract_outcome(plan, fields);
+            let tests <- prepare_proofs([result]);
+            let pairs <- collect_facts<TypedProof, LoopIff>(fields, λ f => {
+                let v <- view(f.ty);
+                pure(match head_args(v) as λ _ => List<LoopIff> {
+                    Cons(a, Cons(c, Nil)) => match called(v, "Iff") {
+                        True => [LoopIff(f.proof, a, c)],
+                        False => [],
+                    },
+                    _ => [],
+                })
+            });
+            // Try the whole branch at matching heads before considering
+            // aliases, including when constructing its exit record. A failed
+            // field of the first disjunct need not hold in the second.
+            let prove = λ (full: Bool) => {
+                let extra <- collect_facts<LoopIff, TypedProof>(pairs, λ p => {
+                    let ps <- iff_side(s, path, p.proof, p.left, False, full);
+                    let qs <- iff_side(s, path, p.proof, p.right, True, full);
+                    pure(ps ++ qs)
+                });
+                use(LoopGuard(tests ++ extra, fields, aliases := full))
+            };
+            match pairs {
+                Nil => use(LoopGuard(tests, fields)),
+                _ => match <- attempt(prove(False)) {
+                    Done(p) => pure(p),
+                    Failed(_, _) => prove(True),
+                },
+            }
+        },
+    }
+}
+
+// A forward law can bind its data through several different premises.
+// Select only non-dependent proof slots, leaving data holes for their
+// types to determine. Arithmetic may have to wait for a later premise.
+priv record LoopCandidate { fact: TypedProof, head: SHead }
+
+priv fn index_facts(s: SnapInfo, facts: List<TypedProof>, ids: List<Nat>) → Checked<List<LoopCandidate>> {
+    match facts {
+        Nil => Accepted([]),
+        Cons(p, rest) => match ids {
+            Nil => Refused("missing fact"),
+            Cons(i, more) => {
+                let n <- s.inspect(i);
+                let cs <- index_facts(s, rest, more);
+                Accepted(Cons(LoopCandidate(p, n.head), cs))
+            },
+        },
+    }
+}
+
+priv fn loop_candidates(g: GoalInfo, facts: List<TypedProof>) → Tac<List<LoopCandidate>> {
+    let known = facts ++ g.locals.map(λ l => TypedProof(Local(l.ref), l.ty));
+    let s <- snapshot_at(g.target, known.map(λ p => p.ty), 1, 512).or_fail("verify_loop: ");
+    pure(index_facts(s, known, s.roots)).or_fail("verify_loop: ")
+}
+
+priv fn match_loop_arg(h, pattern: Handle, candidates: List<LoopCandidate>) → Tac<Bool> {
+    let want <- view(pattern);
+    // A bound on an unknown index must not guess that index from a
+    // different bound. Wait for the position / prefix to determine it.
+    match called(want, "Lt") || called(want, "Le") || called(want, "Nat::Lt") || called(want, "Nat::Le") {
+        True => pure(False),
+        False => {
+            let ty <- infer(Hd(h)).or_fail("verify_loop: ");
+            let m <- mark();
+            let matches <- collect_facts<LoopCandidate, TypedProof>(candidates.filter(λ c => plausible(want, c.head)), λ c =>
+                match <- defeq(Hd(ty), Hd(c.fact.ty)) as λ _ => Tac<List<TypedProof>> {
+                    True => { let _ <- restore(m); pure([c.fact]) },
+                    False => pure([]),
+                });
+            match matches {
+                Nil => match want {
+                    HPi(_) => fail("missing quantified premise", [At(Hd(ty), Tried("forward rule", "no matching fact"))]),
+                    _ => pure(False),
+                },
+                Cons(p, Nil) => match <- defeq(Hd(ty), Hd(p.ty)) {
+                    True => defeq(Hd(h), p.proof),
+                    False => pure(False),
+                },
+                _ => fail("verify_loop: ambiguous premise", [At(Hd(pattern), Tried("forward rule", "multiple facts"))]),
+            }
+        },
+    }
+}
+
+priv fn bind_loop_args(ty: Handle, hs: List<Handle>, candidates: List<LoopCandidate>) → Tac<List<Handle>> {
+    match hs {
+        Nil => pure([]),
+        Cons(h, rest) => {
+            let o <- open(ty, "_").or_fail("verify_loop: ");
+            let ok <- match o.dependent as λ _ => Tac<Bool> {
+                True => pure(True),
+                False => match_loop_arg(h, o.local.ty, candidates),
+            };
+            let more <- bind_loop_args(o.body, rest, candidates);
+            pure(match ok { True => more, False => Cons(h, more) })
+        },
+    }
+}
+
+priv fn forward_fact(name: String, g: GoalInfo, candidates: List<LoopCandidate>, prove: Tac<Expr>) → Tac<Expr> {
+    let op <- lookup(name).or_fail("verify_loop: ");
+    let ns <- param_names(op).or_fail("verify_loop: ");
+    let f <- branch_rule(g, name);
+    let ty <- infer(f).or_fail("verify_loop: ");
+    let hs <- holes(f, ns.len()).or_fail("verify_loop: ");
+    match <- attempt({
+        let todo <- bind_loop_args(ty, hs, candidates);
+        let p = apps(f, hs.map(λ h => Hd(h)));
+        complete(apply_holes(todo, p, g.locals, prove))
+    }) {
+        Done(proof) => pure(proof),
+        Failed(why, notes) => fail("verify_loop: " ++ name ++ ": " ++ why, notes),
+    }
+}
+
+priv fn record_facts(proof: Expr) → Tac<List<TypedProof>> {
+    let fs <- fields(proof).or_fail("verify_loop: ");
+    prepare_proofs(Cons(proof, fs.fields.map(λ f => Hd(f.term))))
+}
+
+// A preparation law consumes the arguments of the source record followed
+// by the record itself. Its fields live in the current branch's context.
+priv fn loop_prepare(g: GoalInfo, rules: List<LoopObservation>) → Tac<List<TypedProof>> {
+    match rules {
+        Nil => pure([]),
+        _ => {
+            let s <- snapshot_for(g, 0, 512).or_fail("verify_loop: ");
+            collect_facts(rules, λ r => {
+                let op <- lookup(r.trigger).or_fail("verify_loop: ");
+                let law <- lookup(r.law).or_fail("verify_loop: ");
+                let sources <- pure(global_call(op).all_locals(s)).or_fail("verify_loop: ");
+                match sources {
+                    Cons(src, Nil) => {
+                        let v <- view(src.snd.handle);
+                        let applied = apps(Global(law), head_args(v).map(λ h => Hd(h)));
+                        record_facts(App(applied, Local(src.fst)))
+                    },
+                    Nil => fail("verify_loop: missing source for " ++ r.law, []),
+                    _ => fail("verify_loop: ambiguous source for " ++ r.law, []),
+                }
+            })
+        },
+    }
+}
+
+// An impossible branch of a record implication needs only the bound
+// opposite its domain. Keep the contradiction inside the new binder.
+priv fn impossible_result(facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    let o <- open(g.target, "_").or_fail("verify_loop: ");
+    let bounds <- collect_facts<TypedProof, Expr>(facts, λ f => {
+        let v <- view(f.ty);
+        pure(match called(v, "Le") || called(v, "Nat::Le") || called(v, "unsigned_le") || called(v, "BitVec::unsigned_le") as λ _ => List<Expr> {
+            True => [f.proof],
+            False => [],
+        })
+    });
+    first_of<Expr>(bounds.map(λ p => {
+        let f <- quote_term(Nat::lt_of_lt_of_le(_, _, _, ${Local(o.local.ref)}, $p));
+        let term <- quote_term(@logic::absurd_of(_, ${Hd(o.body)}, $f, Nat::lt_irrefl(_)));
+        complete(exact(Lam(o.local.ref, term)))
+    }))
+}
+
+// Assemble a finite record / disjunction from the evidence of one exit.
+// A constructor is tried as a proof, never by splitting on the result.
+priv fn fill_result(depth: Nat, facts: List<TypedProof>, select: Handle → Tac<List<TypedProof>>) → Tac<Expr> {
+    let g <- goal();
+    let missing = fail<Expr>("verify_loop: missing result field", [At(Hd(g.target), Tried("exit", "required field"))]);
+    match depth {
+        Zero => missing,
+        Succ(d) => step_premise(g.target, <- select(g.target), {
+            let w <- whnf_or_non_order(g.target);
+            let v <- view(w);
+            match v {
+                HPi(_) => impossible_result(facts),
+                HGlobal(_, _, _) => {
+                    let field = fill_result(d, facts, select);
+                    let build = λ (c: CtorInfo) => match c.ctor {
+                        None => missing,
+                        Some(k) => supply_fields(c.fields, Hd(k), g.locals, field),
+                    };
+                    match <- ctors(w) {
+                        Accepted(Cons(c, Nil)) => build(c),
+                        Accepted(Cons(c, Cons(e, Nil))) => match called(v, "Or") {
+                            True => first_of([build(c), build(e)]),
+                            False => missing,
+                        },
+                        _ => missing,
+                    }
+                },
+                _ => missing,
+            }
+        }, prefer_head := True),
+    }
+}
+
+// Share one index across all the fields of a result or the domains of
+// a list of implications. Only the first attempt narrows the evidence.
+// Keep the full facts for contradictions and for the conversion retry.
+priv fn exit_index(anchor: Handle, facts: List<TypedProof>, aliases: Bool) → Tac<Handle → Tac<List<TypedProof>>> {
+    match aliases {
+        True => pure(λ _ => pure(facts)),
+        False => {
+            let cs <- loop_candidates(GoalInfo(anchor, []), facts);
+            pure(λ t => {
+                let want <- view(t);
+                pure(cs.filter(λ c => plausible(want, c.head)).map(λ c => c.fact))
+            })
+        },
+    }
+}
+
+priv fn assemble_result(facts: List<TypedProof>, aliases: Bool) → Tac<Expr> {
+    let g <- goal();
+    let select <- exit_index(g.target, facts, aliases);
+    fill_result(5, facts, select)
+}
+
+priv fn direct_result(facts: List<TypedProof>, aliases: Bool) → Tac<Expr> {
+    match facts {
+        Nil => fail("verify_loop: missing result", []),
+        Cons(p, _) => match <- fields(p.proof) {
+            Refused(_) => fail("verify_loop: no record outcome", []),
+            Accepted(fs) => {
+                let parts <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
+                assemble_result(parts ++ facts, aliases)
+            },
+        },
+    }
+}
+
+priv fn result_proof(rules: List<TypedProof>, facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    match <- apply_matching(rules, g, goal().bind(λ tg => field_premise(facts, tg))) {
+        Some(p) => pure(p),
+        None => fail("verify_loop: missing result proof", [At(Hd(g.target), Tried("exit", "goal"))]),
+    }
+}
+
+// A loop may carry an unchanged sentinel as a fixed argument. Replace
+// it by its known value when applying a result constructor requires it.
+priv fn finish_result(rules: List<TypedProof>, facts: List<TypedProof>) → Tac<Expr> {
+    let g <- goal();
+    let run = result_proof(rules, facts);
+    match <- attempt(run) {
+        Done(p) => pure(p),
+        Failed(msg, ns) => {
+            let eqs <- collect_facts<LocalInfo, LocalInfo>(g.locals, λ l => match <- view(l.ty) as λ _ => Tac<List<LocalInfo>> {
+                HEq(a, _) => match <- view(a) {
+                    HLocal(_, Nil) => pure([l]),
+                    _ => pure([]),
+                },
+                _ => pure([]),
+            });
+            match eqs {
+                Nil => fail(msg, ns),
+                _ => first_of(eqs.map(λ e => fi_along_eq_direct(Some(e), λ _ => run))),
+            }
+        },
+    }
+}
+
+// One implication layer. Only a proof of the domain permits using the
+// conclusion. In particular no converse is generated for a one-way field.
+priv fn consequences(anchor: Handle, links, facts: List<TypedProof>, aliases: Bool) → Tac<List<TypedProof>> {
+    let select <- exit_index(anchor, facts, aliases);
+    collect_facts<TypedProof, TypedProof>(links, λ f => match <- view(f.ty) as λ _ => Tac<List<TypedProof>> {
+        HPi(dom) => match <- attempt(field_premise(<- select(dom), GoalInfo(dom, []))) {
+            Done(p) => prepare_proofs([App(f.proof, p)]),
+            Failed(_, _) => pure([]),
+        },
+        _ => pure([]),
+    })
+}
+
+priv fn advance_facts(g: GoalInfo, r: LoopRule, guard: LoopGuard, setup: List<TypedProof>, names: List<String>) → Tac<List<TypedProof>> {
+    match names {
+        Nil => pure([]),
+        _ => {
+            let ctx <- snapshot_for(g, 1, 512).or_fail("verify_loop: ");
+            let fields <- evidence_fields(ctx, r.prepare.map(λ row => EvidenceRule(row.trigger)));
+            let known = guard.facts ++ setup ++ fields;
+            let candidates <- loop_candidates(g, known);
+            collect_facts(names, λ name => {
+                let proof <- forward_fact(name, g, candidates, loop_arith(setup));
+                project_pair(proof)
+            })
+        },
+    }
+}
+
+// Keep the same rollback boundary as first_of, but identify what was
+// missing on this exit and retain the failure of each proof underneath.
+priv fn exit_choices(why: String, choices: List<Pair<String, Tac<Expr>>>, tried: List<Note>) → Tac<Expr> {
+    match choices {
+        Nil => fail("verify_loop: " ++ why, tried),
+        Cons(choice, rest) => match <- attempt(choice.snd) {
+            Done(p) => pure(p),
+            Failed(msg, notes) => exit_choices(why, rest, (tried ++ [Tried(choice.fst, msg)]) ++ under_all(notes)),
+        },
+    }
+}
+
+priv fn prove_exit(r: LoopRule, guard: LoopGuard, g: GoalInfo, rules: List<TypedProof>) → Tac<Expr> {
+    let setup <- loop_prepare(g, r.prepare);
+    let facts = guard.facts ++ setup;
+    let candidates <- loop_candidates(g, facts);
+    let result <- exit_choices("no finish law applies to this exit",
+        r.finish.map(λ name => Pair("finish law", forward_fact(name, g, candidates, loop_arith(setup)))), []);
+    let ty <- infer(result).or_fail("verify_loop: ");
+    let v <- view(ty);
+    match called(v, "False") {
+        True => quote_term(@logic::false_elim(${Hd(g.target)}, $result)),
+        False => {
+            let update <- advance_facts(g, r, guard, setup, r.update);
+            let implied <- consequences(g.target, guard.links, guard.facts, guard.aliases);
+            let extra <- consequences(g.target, update, implied ++ guard.facts, guard.aliases);
+            let finished = TypedProof(result, ty);
+            match rules {
+                Nil => {
+                    let parts <- collect_facts(extra, λ f => project_pair(f.proof));
+                    assemble_result(Cons(finished, parts ++ extra ++ update ++ implied ++ guard.facts), guard.aliases)
+                },
+                _ => finish_result(rules, Cons(finished, extra ++ update ++ implied ++ guard.facts)),
+            }
+        },
+    }
+}
+
+priv fn verify_exit(b: InductionBranch, r: LoopRule, guard: LoopGuard, g: GoalInfo) → Tac<Expr> {
+    let rules <- named_rules(r.results);
+    let direct = match rules { Nil => direct_result(guard.facts, guard.aliases), _ => result_proof(rules, guard.facts) };
+    let end = match r.finish {
+        Nil => loop_exit(6, b, r, guard),
+        _ => prove_exit(r, guard, g, rules),
+    };
+    match guard.facts ++ rules {
+        Nil => end,
+        _ => {
+            let why = match string_eq_dec(r.trigger, "") as λ _ => String {
+                Inl(_) => "missing exit evidence (no LoopRule matched the call)",
+                Inr(_) => "missing exit evidence",
+            };
+            let label = match r.finish as λ _ => String { Nil => "loop invariant", _ => "finish laws" };
+            let from_branch = step_premise(g.target, guard.facts, direct, prefer_head := True);
+            exit_choices(why, [Pair("branch facts", from_branch), Pair(label, end)], [])
+        },
+    }
+}
+
+// A bound on a shrinking interval can become stronger in the recursive
+// result. Use the result at its own type. Reuse exact conjuncts and prove
+// the changed bound from the projected facts and this branch.
+priv fn weaken_result(g: GoalInfo, result: Expr, facts: List<TypedProof>) → Tac<Expr> {
+    let v <- view(g.target);
+    let failed = λ (t: GoalInfo) (why: String) => fail<Expr>("verify_loop: recursive result is too weak", [At(Hd(t.target), Tried("bound", why))]);
+    match called(v, "And") {
+        True => {
+            let projected <- fields(result).or_fail("verify_loop: recursive result: ");
+            let parts <- prior_fields(projected);
+            let known = parts ++ facts;
+            let field = step_premise(g.target, known, loop_arith(known, otherwise := failed), prefer_head := True);
+            let c <- record_ctor(g.target);
+            supply_fields(c.fields, c.term, g.locals, field)
+        },
+        False => loop_arith((<- prepare_proofs([result])) ++ facts, otherwise := failed),
+    }
+}
+
+priv fn apply_loop_step(b: InductionBranch, ih: LocalInfo, g: GoalInfo, facts: List<TypedProof>, premise: Tac<Expr>) → Tac<Expr> {
+    let f = Local(ih.ref);
+    match <- match_conclusion(ih.ty, g.target) {
+        Accepted(slots) => complete(apply_slots(slots, f, ih.ty, g.locals, premise, [])),
+        Refused(_) => {
+            // The principle has already fixed the recursive arguments.
+            // Only the reverted premises remain, one slot per premise.
+            let slots: List<Option<Handle>> = b.premises.map(λ _ => None);
+            let result <- complete(apply_slots(slots, f, ih.ty, g.locals, premise, []));
+            weaken_result(g, result, facts)
+        },
+    }
+}
+
+// Apply exactly the IH for this branch. Only the premises that differ
+// reach changed_premise.
+priv fn verify_step(b: InductionBranch, ih: LocalInfo, r: LoopRule, guard: LoopGuard, g: GoalInfo) → Tac<Expr> {
+    let obs <- match r.observe as λ _ => Tac<List<TypedProof>> {
+        Nil => pure([]),
+        _ => {
+            let s <- snapshot_at(g.target, b.path.map(λ l => l.ty), 10, 1024).or_fail("verify_loop: ");
+            observations(r.observe, g, s, [])
+        },
+    };
+    let setup <- loop_prepare(g, r.prepare);
+    let step <- advance_facts(g, r, guard, setup, r.step ++ r.update);
+    let facts = step ++ obs ++ guard.facts;
+    match b.premises {
+        Nil => first_of([exact(Local(ih.ref)), weaken_result(g, Local(ih.ref), facts)]),
+        _ => {
+            let change = changed_premise(b, r, facts, guard.links,
+                otherwise := λ t why => change_record(b, <- carried_records(b), r, facts, guard.links, t, missing_premise(t, why)));
+            apply_loop_step(b, ih, g, facts, step_premise(g.target, facts, change, prefer_head := True))
+        },
+    }
+}
+
+priv fn loop_branch(b: InductionBranch, r: LoopRule, contracts: List<ContractRule>) → Tac<Expr> {
+    let g <- goal();
+    let use = λ (guard: LoopGuard) => match b.hypotheses as λ _ => Tac<Expr> {
+        Nil => verify_exit(b, r, guard, g),
+        Cons(ih, Nil) => verify_step(b, ih, r, guard, g),
+        _ => fail("verify_loop: multiple recursive calls", []),
+    };
+    match contracts {
+        Nil => use(LoopGuard([], [])),
+        _ => branch_contract(b, contracts, g, use),
+    }
+}
+
+// No rule is needed for a simple arithmetic invariant. Use rules := ...
+// or contracts := ... to limit discovery when several are in scope.
+fn verify_loop(rules: List<LoopRule> := registered(LoopRule), contracts: List<ContractRule> := registered(ContractRule), budget: Nat := 4096) → Tac<Expr> {
+    within_requests(budget, induct_call(λ f => {
+        let r <- loop_rule(f, rules);
+        pure(λ b => loop_branch(b, r, contracts))
+    }))
+}

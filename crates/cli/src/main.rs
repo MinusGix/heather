@@ -137,8 +137,8 @@ fn choose_kernel_self_checks() -> Result<(), String> {
     Ok(())
 }
 
-/// One arena for glibc's `malloc`, by running this binary again with
-/// `MALLOC_ARENA_MAX=1` where it was not set.
+/// Set allocator defaults once at process startup, keeping explicit overrides.
+/// Use one glibc arena (`MALLOC_ARENA_MAX=1`) on every local command.
 ///
 /// Rust's allocations go to mimalloc, but glibc still `calloc`s a record
 /// for every thread-local destructor a thread registers, and a thread's
@@ -150,16 +150,26 @@ fn choose_kernel_self_checks() -> Result<(), String> {
 /// when the process starts, so it cannot be set from here, and `mallopt`
 /// is `unsafe`, which the workspace forbids. `exec` returns only when it
 /// failed, and then this process goes on as it is.
+///
+/// A local owned compile also needs mimalloc to release large mappings
+/// between collections. Reserving arenas kept enough virtual address space
+/// to stop CutSat's cold lowering at 6 GiB with less than 3 GiB resident
+/// (issues/native-linked-gate-fails-under-load.md).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn one_malloc_arena() {
+fn one_malloc_arena(command: Option<&str>) {
     use std::os::unix::process::CommandExt;
-    if std::env::var_os("MALLOC_ARENA_MAX").is_some() { return; }
+    let glibc = std::env::var_os("MALLOC_ARENA_MAX").is_none();
+    let owned = command == Some("compile-owned") && std::env::var_os("MIMALLOC_ARENA_RESERVE").is_none();
+    if !glibc && !owned { return; }
     let (Ok(exe), Some(name)) = (std::env::current_exe(), std::env::args_os().next()) else { return };
-    let _ = std::process::Command::new(exe).arg0(name).args(std::env::args_os().skip(1)).env("MALLOC_ARENA_MAX", "1").exec();
+    let mut child = std::process::Command::new(exe);
+    if glibc { child.env("MALLOC_ARENA_MAX", "1"); }
+    if owned { child.env("MIMALLOC_ARENA_RESERVE", "0"); }
+    let _ = child.arg0(name).args(std::env::args_os().skip(1)).exec();
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn one_malloc_arena() {}
+fn one_malloc_arena(_command: Option<&str>) {}
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
@@ -215,7 +225,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    one_malloc_arena();
+    one_malloc_arena(args.first().map(String::as_str));
     for note in heather_cli::args::take_notes() {
         eprintln!("{note}");
     }
@@ -230,7 +240,7 @@ fn main() -> ExitCode {
     // (exit 4), said as one.
     rails::install(args.first().map_or("", String::as_str));
     let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        heather_elab::run_on_decode_stack(move || run(args))
+        heather_elab::run_on_decode_stack(move || daemon::run_local(args, run))
     })) {
         Ok(code) => code,
         Err(payload) => return rails::panicked(payload.as_ref()),
@@ -1104,6 +1114,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     })
                     .map(|(i, _)| i)
                     .collect();
+                let mut failed_target = None;
                 // Unified demand-first `DeclRecord` replay over cyclic graphs
                 // (Waves B1 + F5): when every upstream SCC already has a
                 // verified clean `.hmi` or `clean-*.hsc` stamp, elaborate ONLY
@@ -1156,7 +1167,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         );
                         !errors.is_empty()
                     };
-                    let mut upstream_fallback = false;
+                    let mut replay_fallback = false;
                     let (modules_replayed, replayed_items, deferred_tactic_modules) =
                         match heather_cli::semantic::run_cyclic_demand_replay(
                             &mut elab,
@@ -1182,23 +1193,38 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 }
                                 (modules_replayed, replayed_items, deferred_tactic_modules)
                             }
-                            heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
-                                if target_indices.contains(&fail_pos) {
+                            heather_cli::semantic::DemandCheckOutcome::Err {
+                                fail_pos, error, isolated_proof_edit,
+                            } => {
+                                // Demand replay only returns its first error. Rebuild the
+                                // dependency prefix for a singleton target so the normal
+                                // recovering checker can report independent failures too.
+                                // A verified single proof edit already has a clean
+                                // surrounding module. Rechecking it would discard the
+                                // exact prefix and repeat work after the first error.
+                                if !isolated_proof_edit
+                                    && target_indices.as_slice() == [fail_pos] && !is_acyclic[fail_pos]
+                                    && cyclic.sccs.iter().any(|scc| scc.as_slice() == [fail_pos])
+                                {
+                                    // Only the upstream world may be replayed. A stale
+                                    // target snapshot must never override this refusal.
+                                    failed_target = Some((fail_pos, error));
+                                    replay_fallback = true;
+                                } else if target_indices.contains(&fail_pos) {
                                     let m = &cyclic.graph.modules[fail_pos];
                                     emit_target(m, vec![error], Vec::new());
                                     root_ok = false;
                                     failed = true;
                                 } else {
-                                    // All upstream modules already hold verified clean stamps; an
-                                    // upstream failure here indicates a demand-order elaboration
-                                    // limitation (e.g. inherited parent instance across modules).
+                                    // This also covers failures in previously clean upstream
+                                    // modules caused by demand-order limitations.
                                     // Reset `elab` and fall back to topological `.hmi` + SCC replay.
-                                    upstream_fallback = true;
+                                    replay_fallback = true;
                                 }
                                 (0, 0, 0)
                             }
                         };
-                    if upstream_fallback {
+                    if replay_fallback {
                         if let Ok(mut fresh) = Elaborator::with_prelude() {
                             fresh.set_review_lints(opts.review);
                             fresh.set_meaning_check(opts.meaning_check);
@@ -1422,12 +1448,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         all_warnings: opts.all_warnings,
                         meaning_check: opts.meaning_check,
                         expectations: opts.expectations,
+                        failed_target,
                         max_module_workers: max_scc_workers,
                         target_indices: &target_indices,
                     },
                     |ev| {
                         let m = &cyclic.graph.modules[ev.mod_idx];
-                        let had_err = emit_cyclic_module(m, ev.errors, ev.warnings, &[], 0);
+                        let had_err = emit_cyclic_module(m, ev.errors, ev.warnings, &[], ev.expected_refusals);
                         if had_err {
                             root_ok = false;
                             failed = true;
@@ -1706,7 +1733,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         }
                         (modules_replayed, replayed_items, deferred_tactic_modules)
                     }
-                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                         let m = &modules[fail_pos];
                         if target_indices.contains(&fail_pos) {
                             emit_target(m, vec![error], Vec::new());
@@ -1816,7 +1843,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     }
                     replayed_items
                 }
-                heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                     let m = &modules[fail_pos];
                     let is_target = target_indices.contains(&fail_pos);
                     report.module(

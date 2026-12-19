@@ -1,0 +1,442 @@
+// Short-jump planning (docs/native/proving-the-compiler-design.md).
+// The near layout fixes which labels to try. The second lowering may
+// refuse, but a successful first lowering always yields a checked pair.
+// This module is a client of the planner. No proof runs during planning.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_routines;
+import bytes_memory;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_block;
+import x86_64_layout;
+import x86_64_asm_runs;
+import x86_64_asm;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import x86_64_memory_contract;
+import bitvec;
+import bool;
+import dec_set;
+import list;
+import logic;
+import nat;
+import nat_map;
+import option;
+import pair;
+import solver_push_inv;
+
+// ---------------------------------------------------------------------------
+// The reach of one branch in the near layout
+
+theorem jump_gap_iff(a, b, n: Nat): (a - b).leb(n) = True ↔ a <= b + n {
+    Iff(mp := λ h => match b.le_total(a) {
+        Inl(le) => {
+            let add = b.add_le_mono_l(a - b, n, (a - b).le_of_leb(n, h));
+            j(b.le_add(a, le), λ k _ => k <= b + n, add)
+        },
+        Inr(le) => a.le_trans(b, b + n, le, b.le_add_l(n)),
+    }, mpr := λ h => (a - b).leb_true(n, a.sub_le_of_le_add(b, n, rewrite(n.add_comm(b), h))))
+}
+
+// A forward target moves back by the same amount as the end of the
+// branch. For a backward target, measure from the new two-byte end.
+// These inequalities refer to the original offsets. The final layout
+// still has to pass the emitter's checks.
+theorem Jump::fits_iff(self j: Jump, to: Nat):
+    j.fits(to) = True ↔ (to <= j.at + j.len + 127) ∧ (j.at + 2 <= to + 128) {
+    let end = j.at + j.len;
+    match forward: end.leb(to) {
+        True => {
+            let gap = jump_gap_iff(to, end, 127);
+            let le = j.at.le_trans(end, to, j.at.le_add_l(j.len), end.le_of_leb(to, forward));
+            Iff(mp := λ fit => ⟨gap.mp(fit), Nat::add_le_mono(j.at, to, 2, 128, le, trivial)⟩,
+                mpr := λ h => gap.mpr(h.left))
+        },
+        False => {
+            let gap = jump_gap_iff(j.at + 2, to, 128);
+            let le = to.le_of_lt(end, Nat::lt_of_not_le(to, end, end.not_le_of_leb(to, forward)));
+            Iff(mp := λ fit => ⟨to.le_trans(end, end + 127, le, end.le_add_l(127)), gap.mp(fit)⟩,
+                mpr := λ h => gap.mpr(h.right))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Removing duplicate targets keeps exactly the previously unseen labels.
+
+theorem new_target_mem(ns: List<Nat>): (seen: List<Nat>) → (t: Nat) → Mem(t, nats_new(ns, seen)) → Mem(t, ns) {
+    match ns {
+        Nil => λ _ _ h => h,
+        Cons(n, rest) => λ seen t => match taken: nats_has(seen, n) {
+            True => λ h => Inr(new_target_mem(rest, seen, t, h)),
+            False => λ h => match h {
+                Inl(e) => Inl(e),
+                Inr(m) => Inr(new_target_mem(rest, Cons(n, seen), t, m)),
+            },
+        },
+    }
+}
+
+theorem new_target_kept(ns: List<Nat>): (seen: List<Nat>) → (t: Nat) → nats_has(seen, t) = False → Mem(t, ns) → Mem(t, nats_new(ns, seen)) {
+    match ns {
+        Nil => λ _ _ _ h => h,
+        Cons(n, rest) => λ seen t fresh m => match taken: nats_has(seen, n) {
+            True => match m {
+                Inl(e) => absurd(trans(sym(fresh), trans(cong_fn(λ (k: Nat) => nats_has(seen, k), e), taken))),
+                Inr(h) => new_target_kept(rest, seen, t, fresh, h),
+            },
+            False => match m {
+                Inl(e) => Inl(e),
+                Inr(h) => match eq: n.same(t) {
+                    True => Inl(sym(n.same_sound(t, eq))),
+                    False => Inr(new_target_kept(rest, Cons(n, seen), t, Bool::or_false_of(n.same(t), nats_has(seen, t), eq, fresh), h)),
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A missing label or a single out-of-range edge rules out the target
+// for the whole routine, regardless of the order of incoming edges.
+
+fn Jump::Reaches(self j: Jump, labels: NatMap<Nat>) → Type {
+    Exists<Nat>(λ to => (labels.get(j.target) = Some(to)) ∧ ((to <= j.at + j.len + 127) ∧ (j.at + 2 <= to + 128)))
+}
+
+fn AllReach(js: List<Jump>, labels: NatMap<Nat>, t: Nat) → Type {
+    (j: Jump) → Mem(j, js) → j.target = t → j.Reaches(labels)
+}
+
+theorem all_reach_cons(j: Jump, rest: List<Jump>, labels: NatMap<Nat>, t: Nat):
+    AllReach(Cons(j, rest), labels, t) ↔ ((j.target = t → j.Reaches(labels)) ∧ AllReach(rest, labels, t)) {
+    Iff(mp := λ h => ⟨h(j, Inl(refl)), λ k m => h(k, Inr(m))⟩,
+        mpr := λ h k m => match m {
+            Inl(e) => rewrite(e, h.left),
+            Inr(r) => h.right(k, r),
+        })
+}
+
+theorem far_omits(js: List<Jump>, labels: NatMap<Nat>, t: Nat):
+    nats_has(jumps_far(js, labels), t) = False ↔ AllReach(js, labels, t) {
+    match js {
+        Nil => Iff(mp := λ _ _ m => false_elim(m), mpr := λ _ => refl),
+        Cons(j, rest) => {
+            let tail = far_omits(rest, labels, t);
+            let cons = all_reach_cons(j, rest, labels, t);
+            let far: ¬j.Reaches(labels) → (nats_has(Cons(j.target, jumps_far(rest, labels)), t) = False ↔ AllReach(Cons(j, rest), labels, t)) = λ bad =>
+                Iff(mp := λ (h: nats_has(Cons(j.target, jumps_far(rest, labels)), t) = False) => {
+                    let absent = Bool::or_false_parts(j.target.same(t), nats_has(jumps_far(rest, labels), t), h);
+                    cons.mpr(⟨λ eq => false_elim(j.target.ne_of_same(t, absent.left, eq)), tail.mp(absent.right)⟩)
+                }, mpr := λ (h: AllReach(Cons(j, rest), labels, t)) => {
+                    let ok = cons.mp(h);
+                    let different: (j.target.same(t) = False) = match eq: j.target.same(t) {
+                        True => false_elim(bad(ok.left(j.target.same_sound(t, eq)))),
+                        False => refl,
+                    };
+                    Bool::or_false_of(j.target.same(t), nats_has(jumps_far(rest, labels), t), different, tail.mpr(ok.right))
+                });
+            match at: nat_map_get(labels, j.target) {
+                None => far(λ reach => {
+                    let ⟨to, here, _⟩ = reach;
+                    absurd(trans(sym(at), here))
+                }),
+                Some(to) => match fits: j.fits(to) {
+                    False => far(λ reach => {
+                        let ⟨dest, here, yes⟩ = reach;
+                        let eq = Option::some_inj<Nat>(to, dest, trans(sym(at), here));
+                        absurd(trans(sym(fits), trans(cong_fn(λ (n: Nat) => j.fits(n), eq), j.fits_iff(dest).mpr(yes))))
+                    }),
+                    True => Iff(mp := λ h => cons.mpr(⟨λ _ => Exists(to, ⟨at, j.fits_iff(to).mp(fits)⟩), tail.mp(h)⟩),
+                        mpr := λ h => tail.mpr(cons.mp(h).right)),
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exact selection, relative to the near scan. The label must be above
+// the reserved range, have an incoming edge and be reachable by every
+// such edge. The owner is the scan's routine index (zero by default).
+
+fn Prog::near_layout(self prog: Prog, routines: Nat) → Layout {
+    layout_of(prog_in_order(prog, Nil), 0, routines, 0, Layout(NatMap::empty(), NatMap::empty(), Nil))
+}
+
+fn Layout::ShortTarget(self l: Layout, floor, t, k: Nat) → Type {
+    (floor < t) ∧ (l.owners.get(t).unwrap_or(0) = k) ∧
+    Exists<Jump>(λ j => Mem(j, l.jumps) ∧ (j.target = t)) ∧ AllReach(l.jumps, l.labels, t)
+}
+
+theorem short_pairs_iff(prog: Prog, routines, floor, t, k: Nat):
+    Mem(Pair(t, k), short_pairs(prog, routines, floor)) ↔ prog.near_layout(routines).ShortTarget(floor, t, k) {
+    let l = prog.near_layout(routines);
+    let target = λ (j: Jump) => j.target;
+    let targets = l.jumps.map(target);
+    let unique = nats_new(targets, Nil);
+    let far = jumps_far(l.jumps, l.labels);
+    let keep = λ (n: Nat) => !n.leb(floor) && !nats_has(far, n);
+    let owned = λ (n: Nat) => Pair(n, l.owners.get(n).unwrap_or(0));
+    Iff(mp := λ h => {
+        let ⟨n, member, eq⟩ = unique.filter(keep).mem_map_inv(owned, Pair(t, k), h);
+        let same = cong_fn(λ (x: Pair<Nat, Nat>) => x.fst, eq);
+        let owner = cong_fn(λ (x: Pair<Nat, Nat>) => x.snd, eq);
+        let chosen: Mem(t, unique.filter(keep)) = rewrite(sym(same), member);
+        let hits = new_target_mem(targets, Nil, t, unique.mem_filter(t, keep, chosen));
+        let tests = Bool::and_true_parts(!t.leb(floor), !nats_has(far, t), unique.mem_filter_holds(t, keep, chosen));
+        let above = Nat::lt_of_not_le(floor, t, t.not_le_of_leb(floor, Bool::not_true_split(tests.left)));
+        ⟨above, ⟨rewrite(sym(same), owner), ⟨l.jumps.mem_map_inv(target, t, hits),
+            far_omits(l.jumps, l.labels, t).mp(Bool::not_true_split(tests.right))⟩⟩⟩
+    }, mpr := λ h => {
+        let ⟨above, owner, hit, reach⟩ = h;
+        let ⟨j, member, eq⟩ = hit;
+        let hits: Mem(t, targets) = rewrite(sym(eq), l.jumps.mem_map(j, target, member));
+        let fresh = new_target_kept(targets, Nil, t, refl, hits);
+        let ok: (keep(t) = True) = Bool::and_true_of(!t.leb(floor), !nats_has(far, t),
+            t.leb(floor).not_true_iff().mpr(t.leb_false(floor, above)),
+            nats_has(far, t).not_true_iff().mpr(far_omits(l.jumps, l.labels, t).mpr(reach)));
+        let kept = List::mem_filter_keep(unique, t, keep, ok, fresh);
+        rewrite(sym(owner), unique.filter(keep).mem_map(t, owned, kept))
+    })
+}
+
+// Selection survives grouping the labels by routine.
+theorem shorts_of_iff(pairs: List<Pair<Nat, Nat>>, k, t: Nat):
+    Mem(t, shorts_of(pairs, k)) ↔ Mem(Pair(t, k), pairs) {
+    let keep = λ (q: Pair<Nat, Nat>) => q.snd.same(k);
+    let label = λ (q: Pair<Nat, Nat>) => q.fst;
+    Iff(mp := λ h => {
+        let ⟨q, kept, same⟩ = pairs.filter(keep).mem_map_inv(label, t, h);
+        let owner = q.snd.same_sound(k, pairs.mem_filter_holds(q, keep, kept));
+        let eq: (q = Pair(t, k)) = trans(cong_fn(λ (n: Nat) => Pair(n, q.snd), same), cong_fn(λ (n: Nat) => Pair(t, n), owner));
+        j(eq, λ x _ => Mem(x, pairs), pairs.mem_filter(q, keep, kept))
+    }, mpr := λ m => pairs.filter(keep).mem_map(Pair(t, k), label,
+        List::mem_filter_keep(pairs, Pair(t, k), keep, k.same_self(), m)))
+}
+
+// ---------------------------------------------------------------------------
+// Reading a routine's labels and emitting short jumps
+
+// A row may carry saves, slots, both in that order, or neither.
+fn routine_header(saves, slots: Option<Nat>) → List<Place> {
+    let saved: List<Place> = match saves { None => [], Some(n) => [Saving(n)] };
+    let frame: List<Place> = match slots { None => [], Some(n) => [CallSlots(n)] };
+    saved ++ frame
+}
+
+theorem read_short_run(ns: List<Nat>, body, tail: List<Place>, stop: shorts_head(body ++ tail) = []):
+    shorts_head((ns.map(λ n => Short(n)) ++ body) ++ tail) = ns {
+    match ns {
+        Nil => stop,
+        Cons(n, rest) => List::cong_cons(n, read_short_run(rest, body, tail, stop)),
+    }
+}
+
+theorem read_short_row(saves, slots: Option<Nat>, t: Nat, ns: List<Nat>, body, tail: List<Place>,
+    stop: shorts_head(body ++ tail) = []):
+    placement_short(RoutinePlan(routine_header(saves, slots), body).placed(Cons(t, ns)) ++ tail) = Cons(t, ns) {
+    match saves {
+        None => match slots {
+            None => List::cong_cons(t, read_short_run(ns, body, tail, stop)),
+            Some(_) => List::cong_cons(t, read_short_run(ns, body, tail, stop)),
+        },
+        Some(_) => match slots {
+            None => List::cong_cons(t, read_short_run(ns, body, tail, stop)),
+            Some(_) => List::cong_cons(t, read_short_run(ns, body, tail, stop)),
+        },
+    }
+}
+
+// Joining an empty body inserts a delimiter if the next row also
+// starts with Short. A nonempty row already supplies its own header
+// or first Short, so separated_header leaves it alone.
+theorem read_empty_join(header: List<Place>, h: Place, rest, tail: List<Place>, ns: List<Nat>,
+    read: (after: List<Place>) → shorts_head(after) = [] → placement_short(Cons(h, rest) ++ after) = ns):
+    placement_short(joined_short(RoutinePlan(header, []), Cons(h, rest), tail)) = ns {
+    match tail {
+        Nil => read([], refl),
+        Cons(item, more) => match item {
+            Short(t) => read(Cons(Saving(0), Cons(Short(t), more)), refl),
+            Saving(n) => read(Cons(Saving(n), more), refl),
+            CallSlots(n) => read(Cons(CallSlots(n), more), refl),
+            Slot(a, b, c) => read(Cons(Slot(a, b, c), more), refl),
+            Into(r) => read(Cons(Into(r), more), refl),
+            Folded => read(Cons(Folded, more), refl),
+            Spilling(n) => read(Cons(Spilling(n), more), refl),
+        },
+    }
+}
+
+theorem read_joined_row(saves, slots: Option<Nat>, t: Nat, ns: List<Nat>, body, tail: List<Place>):
+    shorts_head(body) = [] →
+    placement_short(joined_short(RoutinePlan(routine_header(saves, slots), body),
+        RoutinePlan(routine_header(saves, slots), body).placed(Cons(t, ns)), tail)) = Cons(t, ns) {
+    match body {
+        Nil => λ _ => {
+            let rest = ns.map(λ n => Short(n)) ++ [];
+            match saves {
+                None => match slots {
+                    None => read_empty_join([], Short(t), rest, tail, Cons(t, ns), λ after => read_short_row(None, None, t, ns, [], after)),
+                    Some(c) => read_empty_join([CallSlots(c)], CallSlots(c), Cons(Short(t), rest), tail, Cons(t, ns),
+                        λ after => read_short_row(None, Some(c), t, ns, [], after)),
+                },
+                Some(s) => match slots {
+                    None => read_empty_join([Saving(s)], Saving(s), Cons(Short(t), rest), tail, Cons(t, ns),
+                        λ after => read_short_row(Some(s), None, t, ns, [], after)),
+                    Some(c) => read_empty_join([Saving(s), CallSlots(c)], Saving(s), Cons(CallSlots(c), Cons(Short(t), rest)), tail, Cons(t, ns),
+                        λ after => read_short_row(Some(s), Some(c), t, ns, [], after)),
+                },
+            }
+        },
+        Cons(item, more) => λ stop => {
+            let same: (shorts_head(Cons(item, more) ++ tail) = []) = match item {
+                Short(_) => absurd(stop),
+                _ => refl,
+            };
+            read_short_row(saves, slots, t, ns, Cons(item, more), tail, same)
+        },
+    }
+}
+
+// A routine with a selected target reads back exactly its own labels.
+// The tail is arbitrary, including rows with adjacent Short entries.
+theorem read_placed_shorts(saves, slots: Option<Nat>, body: List<Place>, rest: List<RoutinePlan>,
+    pairs: List<Pair<Nat, Nat>>, k, t: Nat, stop: shorts_head(body) = []):
+    Mem(t, shorts_of(pairs, k)) →
+    placement_short(placed_parts(Cons(RoutinePlan(routine_header(saves, slots), body), rest), pairs, k)) = shorts_of(pairs, k) {
+    match pairs {
+        Nil => λ m => false_elim(m),
+        Cons(q, qs) => λ m => {
+            let row = RoutinePlan(routine_header(saves, slots), body);
+            let tail = placed_parts(rest, Cons(q, qs), k + 1);
+            let read: (ns: List<Nat>) → Mem(t, ns) → (placement_short(joined_short(row, row.placed(ns), tail)) = ns) =
+                λ ns => match ns {
+                    Nil => λ h => false_elim(h),
+                    Cons(n, more) => λ _ => read_joined_row(saves, slots, n, more, body, tail, stop),
+                };
+            read(shorts_of(Cons(q, qs), k), m)
+        },
+    }
+}
+
+// The emitter tests membership by a separate recursive search.
+theorem shorts_mem(ns: List<Nat>, t: Nat): shorts(ns, t) = True ↔ Mem(t, ns) {
+    match ns {
+        Nil => Iff(mp := λ h => absurd(h), mpr := λ m => false_elim(m)),
+        Cons(n, rest) => {
+            let tail = shorts_mem(rest, t);
+            let either = n.same(t).or_true_iff(shorts(rest, t));
+            Iff(mp := λ h => match either.mp(h) {
+                Inl(eq) => Inl(sym(n.same_sound(t, eq))),
+                Inr(hit) => Inr(tail.mp(hit)),
+            }, mpr := λ m => either.mpr(match m {
+                Inl(eq) => Inl(rewrite(eq, n.same_self())),
+                Inr(hit) => Inr(tail.mpr(hit)),
+            }))
+        },
+    }
+}
+
+theorem short_flag_iff(prog: Prog, routines, floor, t, k: Nat):
+    shorts(shorts_of(short_pairs(prog, routines, floor), k), t) = True ↔
+    prog.near_layout(routines).ShortTarget(floor, t, k) {
+    let pairs = short_pairs(prog, routines, floor);
+    let flag = shorts_mem(shorts_of(pairs, k), t);
+    let row = shorts_of_iff(pairs, k, t);
+    let target = short_pairs_iff(prog, routines, floor, t, k);
+    Iff(mp := λ h => target.mp(row.mp(flag.mp(h))), mpr := λ h => flag.mpr(row.mpr(target.mpr(h))))
+}
+
+// At a jump site using this routine's selected labels, both instruction
+// constructors emit the short encoding. The displacement uses the final
+// labels and instruction address, which may differ from the near scan.
+theorem short_target_bytes(prog: Prog, routines, floor, t, k: Nat,
+    eligible: prog.near_layout(routines).ShortTarget(floor, t, k),
+    saves, slots: Option<Nat>, body: List<Place>, rest: List<RoutinePlan>, stop: shorts_head(body) = [],
+    ps: List<Place>, placed: ps = placed_parts(Cons(RoutinePlan(routine_header(saves, slots), body), rest),
+        short_pairs(prog, routines, floor), k),
+    fills: Nat → List<BitVec(8)>, labels: Nat → Nat, here: Nat, cc: ConditionCode):
+    (asm_bytes(fills, labels, here, jcc_item(shorts(placement_short(ps), t), cc, t)) =
+        short_control_bytes(JumpIf(cc, short_rel(here + 2, labels(t))))) ∧
+    (asm_bytes(fills, labels, here, jmp_item(shorts(placement_short(ps), t), t)) =
+        short_control_bytes(Jump(short_rel(here + 2, labels(t))))) {
+    let pairs = short_pairs(prog, routines, floor);
+    let selected = short_flag_iff(prog, routines, floor, t, k).mpr(eligible);
+    let hit = shorts_mem(shorts_of(pairs, k), t).mp(selected);
+    let read = read_placed_shorts(saves, slots, body, rest, pairs, k, t, stop, hit);
+    let labels_read = trans(cong_fn(placement_short, placed), read);
+    let flag = trans(cong_fn(λ (ns: List<Nat>) => shorts(ns, t), labels_read), selected);
+    ⟨cong_fn(λ (b: Bool) => asm_bytes(fills, labels, here, jcc_item(b, cc, t)), flag),
+        cong_fn(λ (b: Bool) => asm_bytes(fills, labels, here, jmp_item(b, t)), flag)⟩
+}
+
+// ---------------------------------------------------------------------------
+// The chosen placement and its emission
+
+// A successful second attempt with candidates must win.
+theorem Program::lower_both_of_short(self p: Program, parts: List<RoutinePlan>, near, short: Prog,
+    planned: p.plan_parts() = Some(parts),
+    lowered: p.lower(placed_parts(parts, Nil, 0)) = Some(near),
+    labels: short_pairs(near, p.routines.len(), p.floor()).is_empty() = False,
+    emitted: p.lower(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0)) = Some(short)):
+    p.lower_both() = Some(PlanLowered(placed_parts(parts, short_pairs(near, p.routines.len(), p.floor()), 0), short)) {
+    by cs_grind()
+}
+
+// No candidates or a refusal both preserve the exact near result.
+theorem Program::lower_both_of_near(self p: Program, parts: List<RoutinePlan>, near: Prog,
+    planned: p.plan_parts() = Some(parts),
+    lowered: p.lower(placed_parts(parts, Nil, 0)) = Some(near)):
+    Exists<PlanLowered>(λ l => (p.lower_both() = Some(l)) ∧ (p.lower(l.places) = Some(l.prog))) {
+    let pairs = short_pairs(near, p.routines.len(), p.floor());
+    let fallback = PlanLowered(placed_parts(parts, Nil, 0), near);
+    match empty: pairs.is_empty() {
+        True => Exists(fallback, ⟨by cs_grind(), lowered⟩),
+        False => {
+            let ps = placed_parts(parts, pairs, 0);
+            match attempt: p.lower(ps) {
+                None => Exists(fallback, ⟨by cs_grind(), lowered⟩),
+                Some(code) => Exists(PlanLowered(ps, code), ⟨p.lower_both_of_short(parts, near, code, planned, lowered, empty, attempt), attempt⟩),
+            }
+        },
+    }
+}
+
+// Clients need only the ordinary lowerer's success, without exposing
+// the intermediate plans or assuming that any jump can be shortened.
+theorem Program::lower_both_of_planned(self p: Program, near: Prog, lowered: p.lower_planned() = Some(near)):
+    Exists<PlanLowered>(λ l => (p.lower_both() = Some(l)) ∧ (p.lower(l.places) = Some(l.prog))) {
+    let ⟨ps, planned, code⟩ = Option::and_then_some<List<Place>, Prog>(p.plan(), λ places => p.lower(places), near, lowered);
+    let ⟨parts, found, same⟩ = Option::and_then_some<List<RoutinePlan>, List<Place>>(p.plan_parts(),
+        λ rows => Some(placed_parts(rows, Nil, 0)), ps, planned);
+    let places = Option::some_inj<List<Place>>(placed_parts(parts, Nil, 0), ps, same);
+    p.lower_both_of_near(parts, near, found, rewrite(places, code))
+}
+
+theorem Program::lower_both_sound(self p: Program, l: PlanLowered, selected: p.lower_both() = Some(l)):
+    p.lower(l.places) = Some(l.prog) {
+    cases selected;
+    by cs_grind()
+}
+
+theorem Program::lower_at_plan_short(self p: Program):
+    p.plan_short().and_then(λ ps => p.lower(ps)) = p.lower_planned_short() {
+    match chosen: p.lower_both() {
+        None => refl,
+        Some(l) => p.lower_both_sound(l, chosen),
+    }
+}
+
+// The existing execution theorem applies to either outcome, with the
+// same stack, lending and guarded stop conditions as Program::lower.
+theorem Program::lower_planned_short_tracks<M>(self p: Program, program: Prog, selected: p.lower_planned_short() = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks): LowerProgramSpends<M>(p, program, fetch, data, last, origin, stack, top, spans, blocks) {
+    let lowered = trans(p.lower_at_plan_short(), selected);
+    let ⟨ps, _, code⟩ = Option::and_then_some<List<Place>, Prog>(p.plan_short(), λ places => p.lower(places), program, lowered);
+    lower_program_tracks<M>(p, ps, program, code, fetch, data, last, origin, stack, top, spans, blocks)
+}

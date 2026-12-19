@@ -469,5 +469,5 @@ theorem wrong_zext_node_sound(w: World, g: List<Ty>, ports: List<Nat>, next, wid
     at_a: port_at(ports, a) = Some(pa), ea: Ty::at(g, a) = Word(width)):
     Tm::LowerHolds(Prim(Zext(width, extra), [a]), w, g, ports, next, wrong_zext_node(next, width, extra, pa)) {
     Tm::resize_node_sound(w, g, ports, next, a, pa, at_a, width, extra + width, λ x => x.zero_extend(extra),
-        BitVec::ofNat_toNat_zero_extend(width, extra), ea)
+        BitVec::resize_zero_extend(width, extra), ea)
 }

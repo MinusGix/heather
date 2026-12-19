@@ -95,15 +95,17 @@ const MAX_VARIABLES: usize = 8;
 const MAX_VALUE_DEPTH: usize = 2;
 /// CutSat's budget per disjunct of the negated goal.
 const CUTSAT_STEPS: usize = 4_000;
-/// Searches per thread: a module with hundreds of failing goals (a test
-/// suite of refusals) pays for the first ones only.
-const MAX_SEARCHES_PER_THREAD: u64 = 256;
+/// A module with hundreds of refusals pays for the first ones only. A
+/// worker checking the next module must still be able to explain its errors.
+const MAX_SEARCHES_PER_PASS: u64 = 256;
 /// The wall-clock backstop (see the module doc): never the expected bound.
 const BACKSTOP: Duration = Duration::from_millis(50);
 
 thread_local! {
     /// Searches run on this thread ([`searches`]).
     static SEARCHES: Cell<u64> = const { Cell::new(0) };
+    /// Refusals searched in this module pass on this worker.
+    static PASS_SEARCHES: Cell<u64> = const { Cell::new(0) };
     /// Open `by` tactic runs ([`TacticRun`]).
     static TACTIC_DEPTH: Cell<usize> = const { Cell::new(0) };
     /// Open speculative probes ([`Speculation`]).
@@ -116,9 +118,15 @@ pub fn searches() -> u64 {
     SEARCHES.with(Cell::get)
 }
 
+/// Start a fresh diagnostic budget without losing the thread's statistics.
+pub(crate) fn reset_budget() {
+    PASS_SEARCHES.with(|s| s.set(0));
+}
+
 /// Reset the per-thread counterexample search counter (used by `heather probe`
 /// between speculative probes so long runs keep counterexample diagnostics).
 pub(crate) fn reset_searches() {
+    reset_budget();
     SEARCHES.with(|s| s.set(0));
 }
 
@@ -471,10 +479,15 @@ impl Counterexamples<'_> {
             return error;
         }
         let crate::ElabError::Elab { msg, span } = error else { return error };
-        if span != capsule.span || SEARCHES.with(Cell::get) >= MAX_SEARCHES_PER_THREAD {
+        if span != capsule.span {
             trace(|| "the declaration's error is not the recorded refusal".into());
             return crate::ElabError::Elab { msg, span };
         }
+        if PASS_SEARCHES.with(Cell::get) >= MAX_SEARCHES_PER_PASS {
+            trace(|| "module pass counterexample budget exhausted".into());
+            return crate::ElabError::Elab { msg, span };
+        }
+        PASS_SEARCHES.with(|s| s.set(s.get() + 1));
         trace(|| format!("searching the refusal at {span:?}"));
         let note = self.search(&capsule.cx, &capsule.goal).map(|f| f.render()).unwrap_or_default();
         crate::ElabError::Elab { msg: format!("{msg}{note}"), span }

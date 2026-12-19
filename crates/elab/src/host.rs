@@ -86,6 +86,7 @@ use crate::gendefs::GeneratedDefs;
 use crate::inductive::Inductives;
 use crate::app_unify::AppUnify;
 use crate::inference::Inference;
+use crate::stats::{self, Counter};
 use crate::traits::ClassesMut;
 
 mod sat;
@@ -1945,6 +1946,34 @@ fn machine_run(machine: &heather_run::Machine, tree: Term, to_host: std::sync::m
 /// evaluator, whose per-force fuel then decides.
 const MACHINE_STEP_FUEL: u64 = 1 << 30;
 
+// A body hash alone cannot tell us whether a *new* replacement would
+// redirect a call. Compare the effective dispatch tables by name so
+// relocation is harmless. Include empty tables and reject unnamed keys.
+fn machine_config(elab: &Elaborator, prims: &heather_run::Prims, csimp: &heather_run::Csimp) -> Option<Vec<String>> {
+    let mut config = Vec::with_capacity(prims.len() + csimp.len());
+    for (&at, prim) in prims {
+        config.push(format!("prim {prim:?} {:?}", elab.global_key_at(at)?));
+    }
+    for (&src, &dst) in csimp {
+        config.push(format!("csimp {:?} {:?}", elab.global_key_at(src)?, elab.global_key_at(dst)?));
+    }
+    config.sort_unstable();
+    Some(config)
+}
+
+pub(crate) fn generator_machine_config(elab: &Elaborator) -> Option<Vec<String>> {
+    if elab.policy.tactics_on_kernel || Evaluation::chosen() != Evaluation::Machine {
+        return None;
+    }
+    // Looking up optional arithmetic primitives during replay must not
+    // schedule more work or leak an import use from a rejected candidate.
+    let _pause = elab.pass.demand.as_ref().map(|d| d.pause());
+    let mark = crate::resolve::SearchMark::of(elab);
+    let prims = crate::function_ir_source::run_prims(elab);
+    mark.rollback(elab);
+    machine_config(elab, &prims, &crate::function_ir_source::run_csimp(elab))
+}
+
 impl Host<'_> {
     /// `tree`, a closed `Tac` of `world`, run by `with` through a speaker
     /// on the evaluator [`Evaluation::chosen`] names.
@@ -1957,25 +1986,42 @@ impl Host<'_> {
         let root = reader.root(tree.clone());
         let mut kernel = Interpreted { values: KernelValues { elab: self, world, reader, arena: &arena, globals: Default::default() }, tree: root };
         let how = if self.policy.tactics_on_kernel { Evaluation::Kernel } else { Evaluation::chosen() };
+        if how != Evaluation::Machine {
+            crate::generator_reads::unsupported();
+        }
         if how == Evaluation::Kernel {
             return with(&mut kernel);
         }
         let prims = crate::function_ir_source::run_prims(self);
         let csimp = crate::function_ir_source::run_csimp(self);
+        let tracking = crate::generator_reads::active();
+        if tracking {
+            match machine_config(self, &prims, &csimp) {
+                Some(config) => crate::generator_reads::machine(config),
+                None => crate::generator_reads::unsupported(),
+            }
+        }
         let (to_machine, from_host) = std::sync::mpsc::channel();
         let (to_host, from_machine) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
-            scope.spawn(move || {
+            let worker = scope.spawn(move || {
                 let failed = to_host.clone();
+                // Session::run forwards sealed openings to its caller,
+                // which here is still one thread away from the host.
+                let opened = tracking.then(heather_kernel::unseal::Recording::start);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    heather_run::with_machine(world, &prims, &csimp, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
+                    heather_run::with_machine(world, &prims, &csimp, MACHINE_STEP_FUEL, move |m| {
+                        machine_run(m, tree, to_host, from_host);
+                        tracking.then(|| m.body_reads())
+                    })
                 }));
                 let why = match ran {
-                    Ok(Ok(())) => return,
+                    Ok(Ok(reads)) => return reads.zip(opened.map(|r| r.finish())),
                     Ok(Err(heather_run::Stuck(why))) => why,
                     Err(_) => "the machine panicked".to_string(),
                 };
                 let _ = failed.send(ToHost::Step(Err(why), 0));
+                None
             });
             let mut remote = Remote {
                 elab: self,
@@ -1988,7 +2034,20 @@ impl Host<'_> {
                 check: how == Evaluation::Check,
             };
             let out = with(&mut remote);
+            let fallback = remote.on_kernel;
+            // The machine finishes only when its host hangs up.
             drop(remote);
+            if tracking {
+                match worker.join() {
+                    Ok(Some((reads, opened))) if !fallback => {
+                        heather_kernel::unseal::observe(&opened);
+                        for at in reads {
+                            crate::generator_reads::binding(at);
+                        }
+                    }
+                    _ => crate::generator_reads::unsupported(),
+                }
+            }
             out
         })
     }
@@ -2806,6 +2865,11 @@ impl Run {
     }
 
     fn global_ref(&mut self, key: GlobalKey) -> u64 {
+        match key {
+            GlobalKey::At(at) => crate::generator_reads::binding(at),
+            GlobalKey::Type(tag) => crate::generator_reads::inductive(tag),
+            GlobalKey::Builtin(_) => {}
+        }
         if let Some(&id) = self.globals_index.get(&key) {
             return id;
         }
@@ -3154,8 +3218,21 @@ impl Host<'_> {
         // elaborated `tactic::{name}` yet (or before intermediate modules finish
         // `end_module`).
         if self.demand_with(|d, active, tac| {
-            d.check_closure_key(active, &key, true)
-                || d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+            // Interpreted::failure and ::note read these pairs together.
+            // Suspend once per pair, only after reaching the relevant
+            // branch. A successful proof needs none of these readers.
+            let next = match name {
+                "host_failure" => Some("host_note_count"),
+                "host_note" => Some("note_tag"),
+                "note_expr" => Some("note_inner"),
+                "note_what" => Some("note_verdict"),
+                _ => None,
+            };
+            let pending = match next {
+                Some(other) => d.check_closure_items(active, "tactic", &[name, other], true),
+                None => d.check_closure_key(active, &key, true),
+            };
+            pending || d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
         }) {
             return None;
         }
@@ -3557,6 +3634,45 @@ impl Host<'_> {
             };
             if let Some(counter) = &self.policy.probe_requests_made {
                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Attribute proof search to the same declaration as its kernel
+            // and evaluation costs, even when a check also elaborates imports.
+            if run.kind != RunKind::Generate {
+                stats::count(Counter::TacticRequests);
+                match &request {
+                    Request::Cases(..) | Request::Branches(..) => stats::count(Counter::TacticSplits),
+                    Request::Restore(_) => stats::count(Counter::TacticRestores),
+                    _ => {}
+                }
+            }
+            if crate::generator_reads::active() {
+                match &request {
+                    Request::Lookup(name) | Request::Resolve(name) => crate::generator_reads::query(name),
+                    Request::Modes(g) | Request::ParamNames(g) | Request::ReturnTuple(g) | Request::ReturnView(g) => {
+                        if let Some(GlobalKey::At(at)) = run.globals.get(*g as usize)
+                            && let Some(name) = self.global_key_at(*at)
+                        {
+                            crate::generator_reads::query(name);
+                        }
+                    }
+                    // These can search tables beyond the issued globals.
+                    Request::Synth(_) | Request::Simp(..) | Request::SimpCheck(..) | Request::Repr(_)
+                    | Request::Arith(..) | Request::RingEq(..) | Request::BvArith(..) =>
+                        crate::generator_reads::unsupported(),
+                    // Keep this match exhaustive so a new request needs a
+                    // decision about which parts of the world it observes.
+                    Request::Goal | Request::Locals | Request::Defeq(..) | Request::Fail(..)
+                    | Request::Infer(_) | Request::Open(..) | Request::View(_) | Request::Whnf(_)
+                    | Request::Match(..) | Request::Hole(_) | Request::Mark | Request::Restore(_)
+                    | Request::Cases(..) | Request::Branches(..) | Request::Constructor(_) | Request::Close(..)
+                    | Request::Assume(..) | Request::Ctors(_) | Request::AsType(_) | Request::Holes(..)
+                    | Request::Publish(_) | Request::Body(_) | Request::Arms(_) | Request::Spine(_)
+                    | Request::Fields(_) | Request::Inj(..) | Request::Absurd(..) | Request::Say(..)
+                    | Request::Unfold(_) | Request::Spell(_) | Request::Closed(_) | Request::Abstract(..)
+                    | Request::Revert(..) | Request::Numeral(_) | Request::Sat(..) | Request::Redex(_)
+                    | Request::Snapshot(..) | Request::SnapshotAt(..)
+                    | Request::CutSatSolve(..) | Request::CCSolve(_) => {}
+                }
             }
             let asked = profile.start(&request);
             let answer = match request {
@@ -4188,6 +4304,7 @@ impl Host<'_> {
         if !COMPILED_ARTIFACTS.contains(&suffix) {
             return Ok(());
         }
+        crate::generator_reads::query(owner);
         let abs = self.names.global(owner).map(|info| info.abs as usize)
             .or_else(|| self.key_of(owner).and_then(|key| self.global_abs(&key)));
         match abs.and_then(|abs| self.names.spec_at(abs as u32)) {
@@ -5644,6 +5761,7 @@ impl Host<'_> {
 
     /// [`Self::raw_global`] by absolute Ψ index.
     fn raw_global_at(&self, abs: usize) -> Option<(Term, Type, Level)> {
+        crate::generator_reads::binding(abs);
         let world = self.goal_psi();
         let GlobalBinding::Tm { ctx, ty, level, .. } = world.bindings.get(abs)? else {
             return None;
@@ -7171,15 +7289,10 @@ impl HostMut<'_> {
     pub(crate) fn elab_prefixed(&mut self, p: &heather_syntax::ast::PrefixedItem) -> R<()> {
         use heather_syntax::ast::{Block, ExprKind, Stmt, TyKind};
         let d = &p.decl;
-        let prefix = prefix_name(&p.generator);
-        // `register def x: T = e;`: the built-in prefix, unless a generator of
-        // that name is in scope (docs/metaprogramming/registered-values-design.md).
-        if prefix == "register"
-            && matches!(p.generator.kind, ExprKind::Var(_))
-            && !matches!(self.resolve_name(&prefix), crate::NameRes::Found(_))
-        {
+        if crate::registered::Registered(self).builtin_prefix(&p.generator) {
             return self.elab_registered_def(d);
         }
+        let prefix = prefix_name(&p.generator);
         let form = if d.value { "def" } else if d.kind == heather_syntax::ast::DeclKind::Theorem { "theorem" } else { "fn" };
         let label = format!("{prefix} {form} {}", d.name);
         if !matches!(self.resolve_name(&prefix), crate::NameRes::Found(_)) {
@@ -7449,6 +7562,7 @@ impl Host<'_> {
             ));
         }
         let tree = Term::App { fun: Rc::new(head), dom_level, cod_level, dom, cod, arg: Rc::new(closed) };
+        crate::generator_reads::call(&tree, world.bindings.len());
         let mut run = Run::new(&cx, span, RunKind::Generate);
         run.compiles = generator_head(generator).is_some_and(|h| COMPILING_PREFIXES.contains(&h));
         run.issue_quoted(quoted);

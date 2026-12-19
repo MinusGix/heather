@@ -1697,7 +1697,12 @@ fn owned_range_evidence() {
     let dir = scratch("ranges");
     let check = |name: &str, inputs: &[&str], answer: u64, uses: usize, prunes: usize| {
         let asm = dir.join(format!("{name}.s"));
-        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap(), "--explain-optimizer"];
+        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap()];
+        // Asking for the search history reruns the optimizer even with a
+        // checked certificate. Only these two cases inspect the explanation.
+        if matches!(name, "high_byte_sum" | "below_256") {
+            args.push("--explain-optimizer");
+        }
         for input in inputs { args.extend(["--arg", *input]); }
         let out = compiled_in("examples/owned-native/own_ranges.hthr", name, &args);
         assert!(out.contains(&format!("ran: answer [{answer}]")), "{out}");
@@ -1779,7 +1784,8 @@ generate pin_auto("histogram", histogram::program);
         assert!(std::fs::read_to_string(path).unwrap().contains(&claim));
     }
     let client = dir.join("client.hthr");
-    std::fs::write(&client, r#"import abi_read;
+    std::fs::write(&client, r#"import bytes_level_placed;
+import abi_read;
 import read_certificate;
 import replace_certificate;
 import sum_certificate;
@@ -1806,7 +1812,7 @@ theorem public_read<M>(xs: List<u64>, i, d: u64, fits: xs.len() < Nat::pow(2, 64
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(fetch::schema), abi_read_fetch_pf(), spec_dflt(fetch::schema), True),
         abi_read_fetch_q(), Site<M>(access, data, abi_read_fetch_started().program, last, origin), stack, top, spans, blocks,
-        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], []) {
+        read_args(xs, i, d), [owned_pin::read_word(fetch(xs, i, d))], [], [], rooms := abi_read_fetch_entry_rooms, depth := constant_rooms(abi_read_fetch_entry_rooms)) {
     abi_read_fetch_source_sysv_entry<M>(fetch_PinInput(xs, i, d, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1815,7 +1821,7 @@ theorem public_write<M>(xs: List<u64>, i, v: u64, fits: xs.len() < Nat::pow(2, 6
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(replace::schema), abi_read_replace_pf(), spec_dflt(replace::schema), True),
         abi_read_replace_q(), Site<M>(access, data, abi_read_replace_started().program, last, origin), stack, top, spans, blocks,
-        read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], []) {
+        read_args(xs, i, v), [write_result(replace(xs, i, v).after)], [], [], rooms := abi_read_replace_entry_rooms, depth := constant_rooms(abi_read_replace_entry_rooms)) {
     abi_read_replace_source_sysv_entry<M>(replace_PinInput(xs, i, v, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1824,7 +1830,7 @@ theorem public_fold<M>(xs: List<u64>, fits: xs.len() < Nat::pow(2, 64),
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(checksum::schema), abi_read_checksum_pf(), spec_dflt(checksum::schema), True),
         abi_read_checksum_q(), Site<M>(access, data, abi_read_checksum_started().program, last, origin), stack, top, spans, blocks,
-        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], []) {
+        fold_args(xs), [owned_pin::read_word(checksum(xs))], [], [], rooms := abi_read_checksum_entry_rooms, depth := constant_rooms(abi_read_checksum_entry_rooms)) {
     abi_read_checksum_source_sysv_entry<M>(checksum_PinInput(xs, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 
@@ -1833,7 +1839,7 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
     stack: Stack<M>(access, data), top: Nat, spans: Spans, blocks: Blocks):
     PinnedSysvEntry<M>(read_tys(), spec_prog(read_tys(), spec_strs(histogram::schema), abi_read_histogram_pf(), spec_dflt(histogram::schema), True),
         abi_read_histogram_q(), Site<M>(access, data, abi_read_histogram_started().program, last, origin), stack, top, spans, blocks,
-        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], []) {
+        update_args(keys, counts), [write_result(histogram(keys, counts).after)], [], [], rooms := abi_read_histogram_entry_rooms, depth := constant_rooms(abi_read_histogram_entry_rooms)) {
     abi_read_histogram_source_sysv_entry<M>(histogram_PinInput(keys, counts, small, fits), access, data, last, origin, stack, top, spans, blocks)
 }
 "#).unwrap();
@@ -1853,15 +1859,21 @@ theorem public_histogram<M>(keys, counts: List<u64>, small: keys.len() < Nat::po
 fn owned_stack_arguments_from_c() {
     let dir = scratch("stack-arguments");
     let mut objects = Vec::new();
-    for (function, contract) in [
+    let exports = [
         ("narrow_eight", "SysvManyEntry"),
         ("narrow_nine", "SysvManyEntry"),
         ("wide_nine", "SysvEntry"),
         ("wide_nineteen", "SysvEntry"),
         ("narrow_twenty_three", "SysvManyEntry"),
-    ] {
+    ];
+    let args = exports.iter().skip(1).map(|&(name, _)| name)
+        .chain(["--asm-dir", dir.to_str().unwrap()]).collect::<Vec<_>>();
+    let batch = compiled_in("examples/owned-native/stack_arguments.hthr", exports[0].0, &args);
+    for (function, contract) in exports {
         let asm = dir.join(format!("{function}.s"));
-        let stdout = compiled_in("examples/owned-native/stack_arguments.hthr", function, &["--asm", asm.to_str().unwrap()]);
+        let (_, rest) = batch.split_once(&format!("export {function}\n")).unwrap();
+        let stdout = rest.split("\nexport ").next().unwrap();
+        assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
         let certificate = std::fs::read_to_string(dir.join(format!("{function}_certificate.hthr"))).unwrap();
         if function == "narrow_nine" {
             assert!(stdout.contains("source: public System V entry"), "{stdout}");
@@ -1956,7 +1968,7 @@ fn owned_last_stack_slot_from_c() {
         // live, even when the live word occupies the very last slot.
         assert_eq!((signature.stack.entry, signature.stack.total), (8, 8), "{name}");
         assert!(cert.contains(&format!("rooms := boundary_{name}_entry_rooms")));
-        assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_as("));
+        assert!(cert.contains("placed_tracks<M>(") && cert.contains("placed_step_emitted("));
         assert!(cert.contains("CallSlots(1), Slot(0,"), "{name}");
         command.arg(asm);
     }
@@ -2011,7 +2023,7 @@ fn owned_calls_with_stack_arguments() {
         let body = if name == "wide_fold" { "bytes_level::Loop(" } else { "bytes_level::Call(1," };
         assert!(cert.contains(body) && cert.contains("SysvEntry<M>(") && cert.contains("_end_to_end<M>("), "{name}");
         assert!(cert.contains("SysvTracks<M>(") && cert.contains("owned_end_to_end_tracked<M>("), "{name}");
-        assert_eq!(cert.matches("placed_step_as(").count(), 2, "{name}");
+        assert_eq!(cert.matches("placed_step_emitted(").count(), 2, "{name}");
         if name == "relay_nine" {
             // Include the callee and the ninth outgoing word, even if
             // fewer slots would suffice for the outer frame in isolation.

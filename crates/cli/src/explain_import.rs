@@ -473,7 +473,7 @@ pub fn run_explain_import(
             crate::semantic::DemandCheckOutcome::Ok { .. } => {
                 explanation = Some(elab.last_import_explanation(&target.name, &target.src));
             }
-            crate::semantic::DemandCheckOutcome::Err { fail_pos, error }
+            crate::semantic::DemandCheckOutcome::Err { fail_pos, error, .. }
                 if fail_pos == target_idx =>
             {
                 return Err(error.render_snippet(&target.src, &target.path.display().to_string()));

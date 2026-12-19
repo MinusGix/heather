@@ -9,36 +9,30 @@ import bool;
 import nat;
 import option;
 import list;
-import list_window;
 import bitvec;
 import loop;
 import tactic;
+import shape;
+import level2;
+import run;
+import placement_seam;
 import owned;
-import bytes_memory;
+import owned_run_tests;
 import bytes_level;
-import bytes_level_routines;
 import bytes_level_plan;
 import x86_64_memory_contract;
 import x86_64_call_contract;
-import function_ir_lower;
-import x86_64;
-import linux_world;
 
 // ---------------------------------------------------------------------------
 // Harness: bytes-level run and x86_64 lowering.
 
-fn io0() → Io { Io::of(World::piped([])) }
-
-fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
-        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
-    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
-        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
-            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
-    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
-}
-
 fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
     runs(ds, fs, λ _ => False, 256, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+theorem answers_eq_views(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>):
+    answers(ds, fs, args, blocks) = view_runs(ds, fs, λ _ => False, 256, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words) {
+    cong_fn(λ (r: Option<x86_64_call_contract::Answer>) => r.map(λ a => a.words), runs_eq_views(ds, fs, λ _ => False, 256, args, blocks))
 }
 
 fn wrote(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<List<u8>>> {
@@ -67,7 +61,9 @@ owned fn bump64(x: u64) → u64 {
 theorem bump64_val(): bump64(10) = 74 { refl }
 theorem bump64_checked(): owned::check_prog_ok(bump64::schema, bump64::program, [True, True]) = True { bump64::checked }
 theorem bump64_placed(): owned::place_prog_ok(bump64::schema, bump64::program) = True { bump64::placed }
-theorem bump64_runs(): answers(bump64::schema, bump64::program, [word(10)], Nil) = Some([word(74)]) { refl }
+theorem bump64_runs(): answers(bump64::schema, bump64::program, [word(10)], Nil) = Some([word(74)]) {
+    rewrite(answers_eq_views(bump64::schema, bump64::program, [word(10)], Nil), refl)
+}
 theorem bump64_lowers(): lowers(bump64::schema, bump64::program) = True { refl }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +101,9 @@ owned fn sum_to_64() → u64 {
 theorem sum_to_64_val(): sum_to_64() = 2016 { refl }
 theorem sum_to_64_checked(): owned::check_prog_ok(sum_to_64::schema, sum_to_64::program, [True, True]) = True { sum_to_64::checked }
 theorem sum_to_64_placed(): owned::place_prog_ok(sum_to_64::schema, sum_to_64::program) = True { sum_to_64::placed }
-theorem sum_to_64_runs(): answers(sum_to_64::schema, sum_to_64::program, Nil, Nil) = Some([word(2016)]) { refl }
+theorem sum_to_64_runs(): answers(sum_to_64::schema, sum_to_64::program, Nil, Nil) = Some([word(2016)]) {
+    rewrite(answers_eq_views(sum_to_64::schema, sum_to_64::program, Nil, Nil), refl)
+}
 theorem sum_to_64_lowers(): lowers(sum_to_64::schema, sum_to_64::program) = True { refl }
 
 // ---------------------------------------------------------------------------
@@ -181,4 +179,38 @@ owned fn nat_sum4() → Nat {
     s
 }
 
+// WNat lives at level 2. Run the reflected program there too, to check
+// both the loop bound and the element supplied to the lifted step.
+fn nat_run(ds: List<owned::TypeDesc>, fs: List<body::Func>) → level2::Ran(owned::schema_tys()) {
+    Run::of(owned::schema_tys(), owned::schema_strs(ds), funcs_at(fs), λ _ _ => Nil, λ _ => False, 16, 0, Nil, Nil, io0())
+}
+
+fn nat_answer(n: Nat) → level2::Ran(owned::schema_tys()) {
+    level2::Done(level2::Answer([level2::Plain(Dyn(owned::nat_s(), n))], Nil, io0()))
+}
+
 theorem nat_sum4_val(): nat_sum4() = 6 { refl }
+theorem nat_sum4_checked(): owned::check_prog_ok(nat_sum4::schema, nat_sum4::program, [True, True]) = True { nat_sum4::checked }
+theorem nat_sum4_runs(): nat_run(nat_sum4::schema, nat_sum4::program) = nat_answer(6) { refl }
+
+owned fn nat_sum_2_6() → Nat {
+    let mut s: Nat = 0;
+    for i in 2..6 { s := s + i; }
+    s
+}
+
+theorem nat_sum_2_6_val(): nat_sum_2_6() = 14 { refl }
+theorem nat_sum_2_6_checked(): owned::check_prog_ok(nat_sum_2_6::schema, nat_sum_2_6::program, [True, True]) = True { nat_sum_2_6::checked }
+theorem nat_sum_2_6_runs(): nat_run(nat_sum_2_6::schema, nat_sum_2_6::program) = nat_answer(14) { refl }
+
+// A user function named range stays an external callee (the False entry).
+fn range(xs: List<u64>) → List<u64> { xs }
+
+owned fn sum_shadowed_range(xs: List<u64>) → u64 {
+    let mut s: u64 = 0;
+    for x in range(xs) { s := s + x; }
+    s
+}
+
+theorem sum_shadowed_range_val(): sum_shadowed_range([7, 12]) = 19 { refl }
+theorem sum_shadowed_range_checked(): owned::check_prog_ok(sum_shadowed_range::schema, sum_shadowed_range::program, [True, True, False]) = True { sum_shadowed_range::checked }

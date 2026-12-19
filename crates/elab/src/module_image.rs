@@ -38,7 +38,8 @@ use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, Instanc
 // Older images can omit opened proofs after a forward demand.
 const MAGIC: &[u8; 8] = b"HTHMOD\0\x35";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x06";
+const DECL_RECORDS_V6: &[u8; 8] = b"HTHDCL\0\x06";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x07";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -133,6 +134,9 @@ impl std::error::Error for ModuleImageDecodeError {}
 struct Writer {
     bytes: Vec<u8>,
     interface: bool,
+    /// Only the native incremental index omits plain private function
+    /// bodies. Keep the ordinary interface and snapshot encodings intact.
+    private_headers: bool,
     /// Syntax nodes written, counted at exactly the sites the reader charges
     /// its node budget, so a writer knows before publication whether the
     /// reader would refuse the image (`ModuleImageLimits::max_nodes`).
@@ -148,6 +152,7 @@ impl Default for Writer {
         Self {
             bytes: Vec::new(),
             interface: false,
+            private_headers: false,
             nodes: 0,
             share: Share::default(),
             sealed_share: Share::default(),
@@ -431,6 +436,10 @@ struct Reader<'a> {
     limits: ModuleImageLimits,
     nodes_left: u64,
     depth: u32,
+    // Scratch for get_sealed. Only the structural validator records
+    // offsets, so the index can never come from untrusted wire data.
+    proof_start: usize,
+    proof_constants: Option<Vec<u32>>,
     /// Added to every span read: a replayed declaration slice is decoded
     /// at the position its text now has in the edited source
     /// (`docs/infrastructure/declaration-slice-replay-design.md` §4). Zero for an image.
@@ -457,6 +466,8 @@ impl<'a> Reader<'a> {
             nodes_left: limits.max_nodes,
             depth: 0,
             span_offset: 0,
+            proof_start: 0,
+            proof_constants: None,
             terms: Vec::new(),
             types: Vec::new(),
             #[cfg(debug_assertions)]
@@ -579,6 +590,29 @@ impl<'a> Reader<'a> {
             values.push(get(self)?);
         }
         Ok(values)
+    }
+
+    // Whole-group replay never uses the source index or the evidence
+    // needed to reuse a single item after an edit. Consume that metadata
+    // with exactly the same grammar, budgets and UTF-8 checks.
+    fn metadata_vec<T>(
+        &mut self, keep: bool, mut get: impl FnMut(&mut Self) -> Result<T, ModuleImageDecodeError>,
+    ) -> Result<Vec<T>, ModuleImageDecodeError> {
+        if keep { return self.vec(get); }
+        self.skip_vec(|r| get(r).map(drop))?;
+        Ok(Vec::new())
+    }
+
+    fn metadata_string(&mut self, keep: bool) -> Result<String, ModuleImageDecodeError> {
+        if keep { return self.string(); }
+        self.skip_string()?;
+        Ok(String::new())
+    }
+
+    fn metadata_bytes(&mut self, keep: bool) -> Result<Vec<u8>, ModuleImageDecodeError> {
+        let len = self.len()?;
+        let bytes = self.take(len)?;
+        Ok(if keep { bytes.to_vec() } else { Vec::new() })
     }
 
     fn node<T>(
@@ -1431,6 +1465,84 @@ fn get_branches(r: &mut Reader<'_>) -> Result<Branches, ModuleImageDecodeError> 
     })
 }
 
+// A probe program contains only evaluator inputs, never declarations for
+// installation in a kernel context. Share the bounded term codec across
+// all bodies, preserving the absolute positions their terms were built at.
+const PROGRAM_MAGIC: &[u8; 8] = b"HTHRUN\0\x01";
+const PROGRAM_BYTES: usize = 64 << 20;
+
+pub(crate) fn encode_program(program: &heather_run::Program, roots: &[usize]) -> Option<Vec<u8>> {
+    use crate::function_ir_source::RUN_PRIMS;
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(PROGRAM_MAGIC);
+    w.usize(program.len);
+    let mut bodies: Vec<_> = program.bodies.iter().collect();
+    bodies.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(bodies.len());
+    for (&at, (arity, body)) in bodies {
+        w.usize(at);
+        w.usize(*arity);
+        put_term(&mut w, body);
+        if w.bytes.len() > PROGRAM_BYTES { return None; }
+    }
+    let mut prims: Vec<_> = program.prims.iter().collect();
+    prims.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(prims.len());
+    for (&at, &prim) in prims {
+        w.usize(at);
+        w.byte(RUN_PRIMS.iter().position(|&(_, p)| p == prim)? as u8);
+    }
+    let mut redirects: Vec<_> = program.csimp.iter().collect();
+    redirects.sort_unstable_by_key(|&(&at, _)| at);
+    w.len(redirects.len());
+    for (&from, &to) in redirects {
+        w.usize(from);
+        w.usize(to);
+    }
+    w.vec(roots, |w, &at| w.usize(at));
+    (w.bytes.len() <= PROGRAM_BYTES).then_some(w.bytes)
+}
+
+pub(crate) fn decode_program(bytes: &[u8]) -> Option<(heather_run::Program, Vec<usize>)> {
+    use crate::function_ir_source::RUN_PRIMS;
+    let limits = ModuleImageLimits { max_bytes: PROGRAM_BYTES, ..Default::default() };
+    decode_on_own_stack(&limits, || {
+        let bad = || ModuleImageDecodeError::InvalidStructure("sparse program");
+        let mut r = Reader::new(bytes, limits)?;
+        if r.take(PROGRAM_MAGIC.len())? != PROGRAM_MAGIC { return Err(bad()); }
+        let len = r.usize()?;
+        if len > u32::MAX as usize { return Err(bad()); }
+        let mut bodies = HashMap::new();
+        for _ in 0..r.len()? {
+            let at = r.usize()?;
+            let arity = r.len()?;
+            if at >= len || bodies.insert(at, (arity, term_rc(&mut r)?)).is_some() { return Err(bad()); }
+        }
+        let mut prims = heather_run::Prims::new();
+        for _ in 0..r.len()? {
+            let at = r.usize()?;
+            let prim = RUN_PRIMS.get(r.byte()? as usize).ok_or_else(bad)?.1;
+            if at >= len || prims.insert(at, prim).is_some() { return Err(bad()); }
+        }
+        let mut csimp = heather_run::Csimp::new();
+        for _ in 0..r.len()? {
+            let from = r.usize()?;
+            let to = r.usize()?;
+            if !bodies.contains_key(&from) || !bodies.contains_key(&to) || csimp.insert(from, to).is_some() { return Err(bad()); }
+        }
+        let count = r.len()?;
+        if !(1..=64).contains(&count) { return Err(bad()); }
+        let mut roots = Vec::with_capacity(count);
+        for _ in 0..count {
+            let at = r.usize()?;
+            if !bodies.contains_key(&at) { return Err(bad()); }
+            roots.push(at);
+        }
+        r.finish()?;
+        Ok((heather_run::Program { len, bodies, prims, csimp }, roots))
+    }).ok()
+}
+
 fn put_binding(w: &mut Writer, binding: &GlobalBinding) {
     w.nodes += 1;
     match binding {
@@ -1960,7 +2072,10 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     w.option(decl.decreases.as_ref(), put_expr);
     w.option(decl.depth.as_ref(), put_expr);
     w.vec(&decl.unfolding, |w, name| w.string(name));
-    if w.interface && matches!(decl.kind, DeclKind::Theorem | DeclKind::Axiom) {
+    let hide_body = w.private_headers && decl.visibility == heather_syntax::Visibility::Private
+        && decl.kind == DeclKind::Fn && !decl.is_meta && !decl.is_interface && !decl.is_spec
+        && !decl.is_csimp && !decl.is_evidence && decl.elaborates.is_none();
+    if hide_body || (w.interface && matches!(decl.kind, DeclKind::Theorem | DeclKind::Axiom)) {
         // The checked kernel binding retains the statement and opacity bit.
         // The proof block is neither delta-visible nor re-lowered downstream.
         w.byte(0xff);
@@ -2475,7 +2590,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
     }
 
     fn decl(&mut self) -> Result<(String, bool, bool, Option<(usize, usize, u64)>), ModuleImageDecodeError> {
-        let _vis = get_visibility(self.r)?;
+        let visibility = get_visibility(self.r)?;
         let kind_tag = self.r.byte()?;
         let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
             0 => (false, false, false),
@@ -2484,12 +2599,14 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
             3 => (false, false, true),
             tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "declaration kind", tag }),
         };
-        self.r.bool()?;
-        self.r.bool()?;
-        self.r.bool()?; // `csimp`
-        self.r.bool()?;
-        self.r.bool()?; // `spec`
+        // Same private-header projection as put_decl, without forcing
+        // a validated lazy surface (potentially a deeply nested body).
+        let mut ordinary = !is_theorem_or_axiom;
+        for _ in 0..5 { // meta, evidence, csimp, interface, spec
+            ordinary &= !self.r.bool()?;
+        }
         self.opt(|w| {
+            ordinary = false;
             w.r.skip_string()?;
             w.r.skip_string()?;
             w.span()
@@ -2517,7 +2634,9 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         self.opt(Self::expr)?;
         self.r.skip_vec(Reader::skip_string)?;
         let mut strip_body = None;
-        if is_theorem_or_axiom && self.out.is_some() {
+        let hide_body = ordinary && visibility == heather_syntax::Visibility::Private
+            && self.out.as_ref().is_some_and(|w| w.private_headers);
+        if (is_theorem_or_axiom || hide_body) && self.out.is_some() {
             self.flush();
             // As in get_decl, stripped proof bodies have synthetic zero spans.
             let offset = std::mem::take(&mut self.r.span_offset);
@@ -3011,6 +3130,29 @@ pub(crate) fn relocate_events(
     }
 }
 
+/// The ambient part of incremental validation. Keep every registration
+/// in commit order. Plain functions contribute their entire call surface.
+/// A body observed through a dependency slot is separately checked at
+/// replay, including transitive dependencies and opened sealed proofs.
+pub fn encode_replay_environment(
+    scopes: &[Scope], aliases: &[(String, String, String)], records: &[crate::DeclRecord],
+) -> Vec<u8> {
+    let mut w = Writer { interface: true, private_headers: true, ..Writer::default() };
+    // Qualified paths are local to the declaring module and are not
+    // persisted by put_scope. Use the same projection on misses and hits.
+    w.vec(scopes, put_scope);
+    w.vec(aliases, |w, (via, origin, name)| {
+        w.string(via); w.string(origin); w.string(name);
+    });
+    w.vec(records, |w, record| {
+        w.string(&record.module);
+        w.usize(record.base_psi_len);
+        w.usize(record.extension.len());
+        w.vec(&record.events, put_event);
+    });
+    w.bytes
+}
+
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
     match event {
         DeltaEvent::Name { name, kind, vis } => { w.byte(0); w.string(name); put_name_kind(w, *kind); put_visibility(w, *vis); }
@@ -3388,6 +3530,18 @@ pub(crate) fn encode_interface_signature(
     w.bytes
 }
 
+/// The full dependency slot already checks the body, parameter metadata
+/// and visibility. Only these additional surface fields reach the host.
+pub(crate) fn generator_signature(surface: Option<&LazyDecl>) -> Vec<u8> {
+    let mut w = Writer { interface: true, ..Writer::default() };
+    w.option(surface, |w, surface| {
+        let decl = surface.get();
+        w.bool(decl.is_spec);
+        put_return_view(w, decl.return_view.as_ref());
+    });
+    w.bytes
+}
+
 fn put_import_use(w: &mut Writer, event: &UsageEvent) {
     match event {
         UsageEvent::Name { origin, via, name, written, listed, via_alias, in_tactic } => {
@@ -3441,39 +3595,78 @@ fn put_import_use(w: &mut Writer, event: &UsageEvent) {
     }
 }
 
-fn get_import_use(r: &mut Reader<'_>) -> Result<UsageEvent, ModuleImageDecodeError> {
+fn get_import_use(r: &mut Reader<'_>, keep: bool) -> Result<UsageEvent, ModuleImageDecodeError> {
     Ok(match r.byte()? {
         0 => UsageEvent::Name {
-            origin: r.string()?, via: r.option(Reader::string)?,
-            name: r.string()?, written: r.string()?,
-            listed: r.option(|r| Ok((r.string()?, r.string()?)))?,
-            via_alias: r.option(Reader::string)?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, via: r.option(|r| r.metadata_string(keep))?,
+            name: r.metadata_string(keep)?, written: r.metadata_string(keep)?,
+            listed: r.option(|r| Ok((r.metadata_string(keep)?, r.metadata_string(keep)?)))?,
+            via_alias: r.option(|r| r.metadata_string(keep))?, in_tactic: r.bool()?,
         },
         1 => UsageEvent::Instance {
-            origin: r.string()?, global: r.string()?, class_key: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, class_key: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         2 => UsageEvent::Evidence {
-            origin: r.string()?, global: r.string()?, relation: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, relation: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         3 => UsageEvent::Designation {
-            origin: r.string()?, symbol: r.string()?, carrier: r.string()?,
-            op: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, symbol: r.metadata_string(keep)?, carrier: r.metadata_string(keep)?,
+            op: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         4 => UsageEvent::Registered {
-            origin: r.string()?, global: r.string()?, ty_key: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, global: r.metadata_string(keep)?, ty_key: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         5 => UsageEvent::Feature {
-            origin: r.string()?, detail: r.string()?, in_tactic: r.bool()?,
+            origin: r.metadata_string(keep)?, detail: r.metadata_string(keep)?, in_tactic: r.bool()?,
         },
         tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "import use", tag }),
     })
+}
+
+/// Constructor order and field names can be inspected by a generator
+/// even when the returned declarations never mention the type.
+pub(crate) fn inductive_signature(info: &Inductive) -> Vec<u8> {
+    let mut w = Writer { interface: true, ..Writer::default() };
+    put_inductive(&mut w, info);
+    w.bytes
+}
+
+fn put_generator_reads(w: &mut Writer, reads: &crate::generator_reads::Reads) {
+    w.vec(&reads.names, |w, name| w.string(name));
+    for bytes in [&reads.observations, &reads.resolution] {
+        w.len(bytes.len());
+        w.bytes.extend_from_slice(bytes);
+    }
+    w.vec(&reads.types, |w, (tag, bytes)| {
+        w.u32(*tag);
+        w.len(bytes.len());
+        w.bytes.extend_from_slice(bytes);
+    });
+    w.vec(&reads.registries, |w, (key, names)| {
+        w.string(key);
+        w.vec(names, |w, name| w.string(name));
+    });
+    w.option(reads.machine.as_ref(), |w, names| w.vec(names, |w, name| w.string(name)));
+}
+
+fn get_generator_reads(r: &mut Reader<'_>, keep: bool) -> Result<crate::generator_reads::Reads, ModuleImageDecodeError> {
+    let names = |r: &mut Reader<'_>| r.metadata_vec(keep, |r| r.metadata_string(keep));
+    let observations_of = names(r)?;
+    let observations = r.metadata_bytes(keep)?;
+    let resolution = r.metadata_bytes(keep)?;
+    let types = r.metadata_vec(keep, |r| Ok((r.u32()?, r.metadata_bytes(keep)?)))?;
+    let registries = r.metadata_vec(keep, |r| Ok((r.metadata_string(keep)?, names(r)?)))?;
+    let machine = r.option(names)?;
+    Ok(crate::generator_reads::Reads { names: observations_of, observations, resolution, types, registries, machine })
 }
 
 /// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
 /// warnings, which callers store alongside using their own lint codec).
 pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8> {
     let mut w = Writer::default();
-    w.bytes.extend_from_slice(DECL_RECORDS_MAGIC);
+    // Preserve byte identity for blocks with no generator read sets.
+    let has_reads = records.iter().any(|rec| rec.generator_reads.is_some());
+    w.bytes.extend_from_slice(if has_reads { DECL_RECORDS_MAGIC } else { DECL_RECORDS_V6 });
     w.vec(records, |w, rec| {
         w.string(&rec.module);
         w.string(&rec.item_name);
@@ -3491,6 +3684,9 @@ pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8
         w.vec(&rec.imports, put_import_use);
         w.len(rec.static_fingerprint.len());
         w.bytes.extend_from_slice(&rec.static_fingerprint);
+        if has_reads {
+            w.option(rec.generator_reads.as_deref(), put_generator_reads);
+        }
     });
     w.bytes
 }
@@ -3501,27 +3697,61 @@ pub fn decode_decl_records(
     bytes: &[u8],
     limits: ModuleImageLimits,
 ) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    decode_records(bytes, limits, true)
+}
+
+/// Only usable for whole-group replay. In particular the omitted source
+/// slices and generator evidence cannot enter an incremental lookup or
+/// get saved back to disk as if they were complete.
+pub struct ReplayRecords(Vec<crate::DeclRecord>);
+
+impl ReplayRecords {
+    pub fn decode(bytes: &[u8], limits: ModuleImageLimits) -> Result<Self, ModuleImageDecodeError> {
+        decode_records(bytes, limits, false).map(Self)
+    }
+
+    pub fn positions(&self) -> impl ExactSizeIterator<Item = &[usize]> {
+        self.0.iter().map(|r| r.dep_positions.as_slice())
+    }
+
+    pub fn base(&self) -> usize {
+        self.0.first().map_or(0, |r| r.base_psi_len)
+    }
+
+    pub fn replay(
+        &self, elab: &mut crate::Elaborator, scopes: &[Scope], aliases: &[(String, String, String)],
+        dep_map: impl FnMut(usize, usize, &crate::Elaborator) -> Option<usize>,
+    ) -> Result<(), crate::ModuleReplayError> {
+        elab.replay_scc_records(scopes, &self.0, aliases, dep_map).map(drop)
+    }
+}
+
+fn decode_records(
+    bytes: &[u8], limits: ModuleImageLimits, keep_metadata: bool,
+) -> Result<Vec<crate::DeclRecord>, ModuleImageDecodeError> {
     let stack = (limits.max_depth as usize)
         .saturating_mul(DECODE_FRAME_BYTES)
         .saturating_add(DECODE_BASE_BYTES);
+    let decode = || decode_decl_records_here(bytes, limits, keep_metadata);
     if stack <= DEFAULT_DECODE_STACK && HAS_DECODE_STACK.with(|c| c.get()) {
-        return decode_decl_records_here(bytes, limits);
+        return decode();
     }
-    decode_on_own_stack(&limits, || decode_decl_records_here(bytes, limits))
+    decode_on_own_stack(&limits, decode)
 }
 
 fn decode_decl_records_here(
-    bytes: &[u8],
-    limits: ModuleImageLimits,
-) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    bytes: &[u8], limits: ModuleImageLimits, keep_metadata: bool,
+) -> Result<Vec<crate::DeclRecord>, ModuleImageDecodeError> {
     let mut r = Reader::new(bytes, limits)?;
-    if r.take(DECL_RECORDS_MAGIC.len())? != DECL_RECORDS_MAGIC {
+    let magic = r.take(DECL_RECORDS_MAGIC.len())?;
+    let has_reads = magic == DECL_RECORDS_MAGIC;
+    if !has_reads && magic != DECL_RECORDS_V6 {
         return Err(ModuleImageDecodeError::UnsupportedFormat);
     }
     let records = r.vec(|r| {
         let module = r.string()?;
-        let item_name = r.string()?;
-        let source = r.string()?;
+        let item_name = r.metadata_string(keep_metadata)?;
+        let source = r.metadata_string(keep_metadata)?;
         let span_start = r.usize()?;
         let base_psi_len = r.usize()?;
         let dep_positions = r.vec(Reader::usize)?;
@@ -3530,11 +3760,17 @@ fn decode_decl_records_here(
         let export_proofs = r.vec(get_sealed)?;
         let export_proofs_captured = r.bool()?;
         let opened_deps = r.vec(get_sealed)?;
-        let glued_deps = r.vec(Reader::usize)?;
+        let glued_deps = r.metadata_vec(keep_metadata, Reader::usize)?;
         let events = r.vec(get_event)?;
-        let imports = r.vec(get_import_use)?.into();
-        let fp_len = r.len()?;
-        let static_fingerprint = r.take(fp_len)?.to_vec();
+        let imports = r.metadata_vec(keep_metadata, |r| get_import_use(r, keep_metadata))?.into();
+        let static_fingerprint = r.metadata_bytes(keep_metadata)?;
+        // A legacy record has no evidence, distinct from a tracked generator
+        // that read nothing.
+        let generator_reads = if has_reads {
+            r.option(|r| get_generator_reads(r, keep_metadata))?.filter(|_| keep_metadata).map(std::sync::Arc::new)
+        } else {
+            None
+        };
         Ok(crate::decl_record::DeclRecord {
             replayed: false,
             replay_ordinal: None,
@@ -3552,6 +3788,7 @@ fn decode_decl_records_here(
             glued_deps,
             events,
             static_fingerprint,
+            generator_reads,
             imports,
             warnings: Vec::new(),
         })
@@ -3690,10 +3927,23 @@ fn skip_numeral(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
     Ok(())
 }
 
+// The wire spelling of each global is a fixed-width word. Collect
+// its offset once during validation. A de Bruijn index may depend on
+// binders inside the proof, so leave such proofs to the scoped mover.
+fn skip_global(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
+    let offset = u32::try_from(r.at - r.proof_start);
+    let var = GlobalVar::from_key(r.u32()?);
+    match (&mut r.proof_constants, offset) {
+        (Some(slots), Ok(at)) if var.is_const() => slots.push(at),
+        _ => r.proof_constants = None,
+    }
+    Ok(())
+}
+
 fn skip_base(r: &mut Reader<'_>) -> Result<(), ModuleImageDecodeError> {
     match r.byte()? {
         tag::BASE_NIL => Ok(()),
-        tag::BASE_VAR => { r.take(4)?; Ok(()) }
+        tag::BASE_VAR => skip_global(r),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "context base", tag }),
     }
 }
@@ -3711,7 +3961,7 @@ fn skip_ctx(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), 
 fn skip_subst(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(), ModuleImageDecodeError> {
     match r.byte()? {
         tag::TAIL_EMPTY => {}
-        tag::TAIL_WK => { r.take(8)?; }
+        tag::TAIL_WK => { r.take(4)?; skip_global(r)?; }
         tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "substitution tail", tag }),
     }
     let len = r.len()?;
@@ -3757,7 +4007,7 @@ fn skip_type(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(),
         8 | 18 => { skip_level(r)?; skip_type(r, terms, types) }
         14 | 16 => { skip_level(r)?; skip_type(r, terms, types)?; skip_term(r, terms, types) }
         15 => skip_term(r, terms, types),
-        17 => { r.take(4)?; skip_subst(r, terms, types) }
+        17 => { skip_global(r)?; skip_subst(r, terms, types) }
         19 => {
             skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?;
             skip_type(r, terms, types)
@@ -3850,7 +4100,7 @@ fn skip_term(r: &mut Reader<'_>, terms: &mut u32, types: &mut u32) -> Result<(),
             for _ in 0..len { skip_level(r)?; }
             Ok(())
         }
-        42 => { r.take(4)?; skip_subst(r, terms, types) }
+        42 => { skip_global(r)?; skip_subst(r, terms, types) }
         44 => { skip_term(r, terms, types)?; skip_ctx(r, terms, types) }
         45 => { skip_ctx(r, terms, types)?; skip_level(r)?; skip_level(r)?; skip_term(r, terms, types) }
         46 => { skip_term(r, terms, types)?; skip_type(r, terms, types) }
@@ -3933,8 +4183,13 @@ fn get_sealed(r: &mut Reader<'_>) -> Result<(usize, Rc<SealedProof>), ModuleImag
     let at = r.usize()?;
     let (start, budget) = (r.at, r.nodes_left);
     let (mut terms, mut types) = (0u32, 0u32);
+    r.proof_start = start;
+    r.proof_constants = Some(Vec::new());
     skip_term(r, &mut terms, &mut types)?;
-    let image = ImageProof { bytes: r.bytes[start..r.at].into(), nodes: budget - r.nodes_left, limits: r.limits };
+    let image = ImageProof {
+        bytes: r.bytes[start..r.at].into(), nodes: budget - r.nodes_left, limits: r.limits,
+        constants: r.proof_constants.take().map(Vec::into_boxed_slice),
+    };
     Ok((at, Rc::new(SealedProof::lazy(image))))
 }
 
@@ -3942,6 +4197,7 @@ fn get_sealed(r: &mut Reader<'_>) -> Result<(usize, Rc<SealedProof>), ModuleImag
 /// its term exactly as [`put_term`] wrote them, which decoded once already
 /// when the image was read.
 pub(crate) struct ImageProof {
+    constants: Option<Box<[u32]>>,
     bytes: Box<[u8]>,
     /// The reader's node charge for the term, so re-writing the bytes keeps
     /// the writer's count the one a reader of the new image pays.
@@ -3950,6 +4206,36 @@ pub(crate) struct ImageProof {
 }
 
 impl ImageProof {
+    /// Rewrite only the constant words in a validated proof. No other
+    /// bytes change, so sharing indices, depths and node charges survive.
+    /// None selects scoped relocation. A missing counterpart is an error,
+    /// including when no client will ever open the proof.
+    pub(crate) fn relocate_constants(
+        proof: &Rc<SealedProof>, mut map: impl FnMut(usize) -> Option<usize>,
+    ) -> Option<Result<Rc<SealedProof>, ()>> {
+        let image = Self::of(proof)?;
+        let offsets = image.constants.as_ref()?;
+        let mut changed = None;
+        for &at in offsets.iter() {
+            let at = at as usize;
+            let key = u32::from_le_bytes(image.bytes[at..at + 4].try_into().unwrap());
+            let from = GlobalVar::from_key(key).as_const().expect("constant recorded by skip_global");
+            let Some(to) = map(from as usize).filter(|&p| p < 1 << 31) else {
+                return Some(Err(()));
+            };
+            if to != from as usize {
+                let bytes = changed.get_or_insert_with(|| image.bytes.clone());
+                bytes[at..at + 4].copy_from_slice(&GlobalVar::constant(to as u32).key().to_le_bytes());
+            }
+        }
+        Some(Ok(match changed {
+            None => Rc::clone(proof),
+            Some(bytes) => Rc::new(SealedProof::lazy(Self {
+                bytes, constants: image.constants.clone(), nodes: image.nodes, limits: image.limits,
+            })),
+        }))
+    }
+
     pub(crate) fn of(proof: &SealedProof) -> Option<&ImageProof> {
         proof.source()?.as_any().downcast_ref()
     }
@@ -4390,6 +4676,54 @@ mod tests {
     use crate::Elaborator;
 
     #[test]
+    fn sealed_constant_relocation_preserves_sharing_and_laziness() {
+        fn image(term: Term) -> Rc<SealedProof> {
+            let mut w = Writer::default();
+            put_sealed(&mut w, &(0, Rc::new(SealedProof::new(Rc::new(term)))));
+            let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+            let (_, proof) = get_sealed(&mut r).unwrap();
+            r.finish().unwrap();
+            proof
+        }
+        // Exercise all four global reference sites, including one in a
+        // shared subtree and a substitution length that must stay fixed.
+        let example = |g: GlobalVar| {
+            let arg = Rc::new(Term::BoxTy(Rc::new(Type::GlobalTy {
+                var: GlobalVar::constant(2),
+                subst: Box::new(LocalSubst { tail: SubstTail::Empty, terms: vec![] }),
+            })));
+            Term::CtxApp {
+                ctx: LocalCtx::ctx_var(GlobalVar::constant(1)),
+                fun: Rc::new(Term::GlobalTm {
+                    var: g,
+                    subst: LocalSubst {
+                        tail: SubstTail::Wk { len: 7, ctx_var: GlobalVar::constant(3) },
+                        terms: vec![arg.clone(), arg],
+                    },
+                }),
+            }
+        };
+        let original = example(GlobalVar::constant(0));
+        let proof = image(original.clone());
+        let same = ImageProof::relocate_constants(&proof, Some).unwrap().unwrap();
+        assert!(Rc::ptr_eq(&proof, &same));
+        for omitted in 0..4 {
+            assert!(ImageProof::relocate_constants(&proof, |a| (a != omitted).then_some(a)).unwrap().is_err());
+        }
+        let moved = ImageProof::relocate_constants(&proof, |a| Some(a + 5)).unwrap().unwrap();
+        let back = ImageProof::relocate_constants(&moved, |a| a.checked_sub(5)).unwrap().unwrap();
+        assert!(same_proof(&back, &proof));
+        assert!(proof.loaded().is_none() && moved.loaded().is_none() && back.loaded().is_none());
+        let expected = original.reindex_global(&mut |r| {
+            use heather_kernel::term::GlobalRef;
+            match r { GlobalRef::Const(a) => Some(GlobalRef::Const(a + 5)), _ => None }
+        }).unwrap();
+        assert_eq!(moved.term().as_ref(), &expected);
+        let scoped = image(example(GlobalVar::index(0)));
+        assert!(ImageProof::relocate_constants(&scoped, Some).is_none());
+    }
+
+    #[test]
     fn declaration_import_uses_round_trip_and_replay_with_fresh_deduplication() {
         use crate::import_usage::ImportUsage;
         let mut usage = ImportUsage::default();
@@ -4405,7 +4739,7 @@ mod tests {
         let mut w = Writer::default();
         w.vec(&original, put_import_use);
         let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
-        let decoded = r.vec(get_import_use).unwrap();
+        let decoded = r.vec(|r| get_import_use(r, true)).unwrap();
         r.finish().unwrap();
         assert_eq!(decoded, original);
         usage.replay(&decoded);
@@ -4413,7 +4747,84 @@ mod tests {
         assert_eq!(usage.drain().collect::<Vec<_>>(), original);
 
         let mut r = Reader::new(&[255], ModuleImageLimits::default()).unwrap();
-        assert!(matches!(get_import_use(&mut r), Err(ModuleImageDecodeError::InvalidTag { .. })));
+        assert!(matches!(get_import_use(&mut r, true), Err(ModuleImageDecodeError::InvalidTag { .. })));
+    }
+
+    #[test]
+    fn generator_reads_preserve_legacy_blocks_and_bound_mixed_blocks() {
+        let mut e = Elaborator::with_prelude().unwrap();
+        let src = "fn one() -> Nat { 1 }\nfn two() -> Nat { 2 }\n";
+        let mut records = e.elab_modules_on_demand(
+            &[("demo", src, crate::LintProfile::Default)], &[0], None, true,
+        ).unwrap().records;
+        let limits = ModuleImageLimits::default();
+        let old = encode_decl_records(&records);
+        assert!(old.starts_with(DECL_RECORDS_V6));
+        assert!(decode_decl_records(&old, limits).unwrap().iter().all(|r| r.generator_reads.is_none()));
+
+        records[0].generator_reads = Some(std::sync::Arc::new(crate::generator_reads::Reads {
+            names: vec!["x".into()],
+            observations: vec![3, 2, 1],
+            types: vec![(42, vec![9, 8])],
+            resolution: vec![4, 5],
+            registries: vec![("k".into(), vec!["b".into(), "a".into()])],
+            machine: Some(vec!["source".into(), "target".into()]),
+        }));
+        let bytes = encode_decl_records(&records);
+        assert!(bytes.starts_with(DECL_RECORDS_MAGIC));
+        let decoded = decode_decl_records(&bytes, limits).unwrap();
+        assert!(decoded[0].generator_reads.is_some() && decoded[1].generator_reads.is_none());
+        assert_eq!(encode_decl_records(&decoded), bytes);
+        let replay = ReplayRecords::decode(&bytes, limits).unwrap();
+        for (record, full) in replay.0.iter().zip(&decoded) {
+            assert!(record.source.is_empty() && record.item_name.is_empty());
+            assert!(record.static_fingerprint.is_empty() && record.generator_reads.is_none());
+            assert_eq!(record.dep_positions, full.dep_positions);
+            assert_eq!(record.extension.len(), full.extension.len());
+        }
+        assert!(decode_decl_records(&bytes[..bytes.len() - 1], limits).is_err());
+        assert!(ReplayRecords::decode(&bytes[..bytes.len() - 1], limits).is_err());
+        // Even discarded strings must be legal UTF-8.
+        let mut corrupt = bytes.clone();
+        let at = corrupt.windows(6).position(|s| s == b"target").unwrap();
+        corrupt[at] = 0xff;
+        assert!(matches!(ReplayRecords::decode(&corrupt, limits), Err(ModuleImageDecodeError::InvalidUtf8)));
+
+        let mut w = Writer::default();
+        put_generator_reads(&mut w, records[0].generator_reads.as_deref().unwrap());
+        let mut r = Reader::new(&w.bytes, ModuleImageLimits { max_sequence: 2, ..limits }).unwrap();
+        assert!(matches!(get_generator_reads(&mut r, true), Err(ModuleImageDecodeError::SequenceTooLong)));
+    }
+
+    #[test]
+    fn replay_environment_uses_private_headers_without_decoding_bodies() {
+        let environment = |src| {
+            let mut e = Elaborator::with_prelude().unwrap();
+            let cached = e.elab_cyclic_modules_cached(
+                &[("demo", src, crate::LintProfile::Default)], None, true,
+            ).unwrap();
+            let bytes = encode_decl_records(&cached.records);
+            let decoded = decode_decl_records(&bytes, ModuleImageLimits::default()).unwrap();
+            let project = |records: &[crate::DeclRecord]| {
+                encode_replay_environment(&cached.scopes, &cached.reexport_aliases, records)
+            };
+            let expected = project(&cached.records);
+            assert_eq!(expected, project(&decoded));
+            for record in &decoded {
+                for event in &record.events {
+                    if let DeltaEvent::Global { registration, .. } = event {
+                        assert!(registration.surface.decoded.get().is_none());
+                    }
+                }
+            }
+            expected
+        };
+        let private = environment("priv fn helper(x: Nat) -> Nat { x }");
+        assert_eq!(private, environment("priv fn helper(x: Nat) -> Nat { Succ(x) }"));
+        assert_ne!(private, environment("priv fn helper(y: Nat) -> Nat { y }"));
+        assert_ne!(private, environment("fn helper(x: Nat) -> Nat { x }"));
+        assert_ne!(environment("fn helper(x: Nat) -> Nat { x }"),
+            environment("fn helper(x: Nat) -> Nat { Succ(x) }"));
     }
 
     #[test]

@@ -266,3 +266,85 @@ theorem partial_update(a, b: Bool, n, m, x, y, u, v: Nat, h: TwoTotals(n, m, x, 
     have step: (n + k = n + k) = refl;
     by counted(1, preserve(derive_fields := balances()))
 }
+
+// Predict the stored counter from a write law before its bound exists.
+// The result carries the invariant in its second field.
+record Receipt(n, y: Nat) { small: 0 < y, valid: Totals(n, y) }
+
+theorem update_count(x, k: Nat, small: k < 4): update(x, k) + 0 = x + k { refl }
+
+register def update_counts: WriteRule = WriteRule(name_of(update), [], changes := [name_of(update_count)]);
+
+theorem inferred_update(n, x: Nat, b: Bool, old: Totals(n, x), pre: 0 < x):
+    Receipt(if b { n + 1 } else { n + 2 }, update(x, if b { 1 } else { 2 })) {
+    let k = if b { 1 } else { 2 };
+    have shared = by counted(1, write_inputs(update(x, k),
+        result := (Receipt(if b { n + 1 } else { n + 2 }, update(x, k)): Type)));
+    let ⟨bound, pos, step⟩ = shared;
+    let delta = update_count(x, k, bound);
+    Receipt({ omega }, by counted(0, preserve(derive_fields := balances())))
+}
+
+// expect-error: write_inputs: no matching return equation
+theorem wrong_observation(n, x, y: Nat, old: Totals(n, x), pre: 0 < x): True {
+    have shared = by write_inputs(update(x, 1), result := (Receipt(n + 1, y): Type));
+    trivial
+}
+
+// expect-error: write_inputs: ambiguous prior invariant
+theorem two_priors(n, x: Nat, old, other: Totals(n, x), pre: 0 < x): True {
+    have shared = by write_inputs(update(x, 1), result := (Receipt(n + 1, update(x, 1)): Type));
+    trivial
+}
+
+// expect-error: elementary: unsolved obligation
+theorem wrong_return(n, x: Nat, old: Totals(n, x), pre: 0 < x): True {
+    have shared = by write_inputs(update(x, 1), result := (Receipt(n + 2, update(x, 1)): Type));
+    trivial
+}
+
+// The change law's bound is absent and no consumer prepares it.
+// expect-error: write_inputs: no matching return equation
+theorem unscheduled_change(n, x, k: Nat, old: Totals(n, x)): True {
+    have shared = by write_inputs(update(x, k), rules := [update_counts],
+        result := (Receipt(n + k, update(x, k)): Type));
+    trivial
+}
+
+theorem update_reverse(x, k: Nat): x + k = update(x, k) + 0 { refl }
+
+theorem reverse_prediction(n, x, k: Nat, old: Totals(n, x)): n + k = n + k {
+    by write_inputs(update(x, k), rules := [WriteRule(name_of(update), [], changes := [name_of(update_reverse)])],
+        result := (Receipt(n + k, update(x, k)): Type))
+}
+
+// expect-error: balance: ambiguous change equations
+theorem ambiguous_prediction(n, x, k: Nat, old: Totals(n, x), small: k < 4): True {
+    have shared = by write_inputs(update(x, k), rules := [update_counts,
+        WriteRule(name_of(update), [], changes := [name_of(update_reverse)])],
+        result := (Receipt(n + k, update(x, k)): Type));
+    trivial
+}
+
+// One classifier is matched at two different arguments. Its second
+// application must not inherit the first application's substitution.
+fn portion(n: Nat) → Nat { (n + 1) - 1 }
+theorem portion_value(n: Nat): portion(n) = n { Nat::add_sub_cancel(n, 1) }
+theorem update_both(x, k: Nat): update(x, k) + portion(k) = x + portion(k + k) {
+    rewrite portion_value(k), portion_value(k + k);
+    Nat::add_assoc(x, k, k)
+}
+
+theorem classify_both(n, x, k: Nat, old: Totals(n, x)): n + k + k = n + (k + k) {
+    by counted(0, write_inputs(update(x, k), rules := [WriteRule(name_of(update), [],
+        changes := [name_of(update_both)], classify := [name_of(portion_value)])],
+        result := (Receipt(n + k, update(x, k)): Type)))
+}
+
+// expect-error: write_inputs: ambiguous classification
+theorem ambiguous_classifier(n, x, k: Nat, old: Totals(n, x)): True {
+    have shared = by write_inputs(update(x, k), rules := [WriteRule(name_of(update), [],
+        changes := [name_of(update_both)], classify := [name_of(portion_value), name_of(portion_value)])],
+        result := (Receipt(n + k, update(x, k)): Type));
+    trivial
+}

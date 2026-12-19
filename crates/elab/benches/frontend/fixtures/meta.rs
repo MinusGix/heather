@@ -25,11 +25,7 @@ fn fst<A, B>(p: Pair<A, B>) -> A { match p { MkPair(a, b) => a } }
 fn snd<A, B>(p: Pair<A, B>) -> B { match p { MkPair(a, b) => b } }
 ";
 
-pub fn families() -> Vec<Family> {
-    vec![nested_inference()]
-}
-
-fn nested_inference() -> Family {
+pub(super) fn nested_inference() -> Family {
     fn ty(d: u64) -> String {
         if d == 0 { "Nat".into() } else { format!("Pair<Nat, {}>", ty(d - 1)) }
     }

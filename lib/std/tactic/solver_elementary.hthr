@@ -705,12 +705,16 @@ fn discharge(consumers: List<Expr>, using: List<Expr> := [], hints: List<Expr> :
     within_requests(budget, consume(consumers, using, hints, True))
 }
 
+// For planning only. The application may contain temporary arguments.
+// Only its nondependent conclusion and input types can become goals.
+priv record WritePlan { inputs: List<Handle>, conclusion: Handle }
+
 // The match fixes the data arguments. Skip premises available verbatim.
 // A missing nondependent premise contributes only its type, just as in
 // requirement_types. Its temporary hole cannot occur in a later input.
-fn write_input_types(slots: List<Option<Handle>>, f: Expr, ty: Handle, ls: List<LocalInfo>, hints: List<TypedProof>) → Tac<List<Handle>> {
+priv fn write_input_types(slots: List<Option<Handle>>, f: Expr, ty: Handle, ls: List<LocalInfo>, hints: List<TypedProof>) → Tac<WritePlan> {
     match slots {
-        Nil => pure([]),
+        Nil => pure(WritePlan([], ty)),
         Cons(slot, more) => {
             let arg <- match slot as λ _ => Tac<Pair<Expr, List<Handle>>> {
                 Some(h) => pure(Pair(Hd(h), [])),
@@ -719,21 +723,18 @@ fn write_input_types(slots: List<Option<Handle>>, f: Expr, ty: Handle, ls: List<
                     let t = o.local.ty;
                     match o.dependent {
                         True => fail("write_inputs: missing index", []),
-                        False => match <- attempt(focus(GoalInfo(t, ls), balance_premise())) {
-                            Done(p) => pure(Pair(p, [])),
-                            Failed(_, _) => {
-                                let matches <- collect_facts<TypedProof, Expr>(hints, λ p => match <- balance_same(t, p.ty) {
-                                    True => pure([p.proof]),
-                                    False => pure([]),
-                                });
-                                match matches {
-                                    Cons(p, _) => pure(Pair(p, [])),
-                                    Nil => {
-                                        let h <- hole(t).or_fail("write_inputs: ");
-                                        pure(Pair(Hd(h), [t]))
-                                    },
-                                }
-                            },
+                        False => {
+                            // Locals take precedence over hints. Compare all of their
+                            // types with the premise in a single scoped snapshot.
+                            let facts = ls.map(λ l => TypedProof(Local(l.ref), l.ty)) ++ hints;
+                            let s <- snapshot_at(t, facts.map(λ p => p.ty), 0, 512).or_fail("write_inputs: ");
+                            match facts.zip(s.roots).find(λ row => row.snd.same(s.target)) {
+                                Some(row) => pure(Pair(row.fst.proof, [])),
+                                None => {
+                                    let h <- hole(t).or_fail("write_inputs: ");
+                                    pure(Pair(Hd(h), [t]))
+                                },
+                            }
                         },
                     }
                 },
@@ -741,7 +742,7 @@ fn write_input_types(slots: List<Option<Handle>>, f: Expr, ty: Handle, ls: List<
             let next = App(f, arg.fst);
             let next_ty <- infer(next).or_fail("write_inputs: ");
             let rest <- write_input_types(more, next, next_ty, ls, hints);
-            pure(arg.snd ++ rest)
+            pure(WritePlan(arg.snd ++ rest.inputs, rest.conclusion))
         },
     }
 }
@@ -757,65 +758,19 @@ fn write_trigger(pat: Handle) → Tac<GlobalRef> {
     }
 }
 
-fn prepare_write(after: Expr, rules: List<WriteRule>, targets, hints: List<Expr>) → Tac<Expr> {
-    let ls <- locals();
-    let env <- prepare_proofs(hints);
-    let pat <- as_type(Equation(after, after)).or_fail("write_inputs: ");
-    let trigger <- write_trigger(pat);
-    let names <- collect_facts(rules, λ rule => match <- write_matches(rule, trigger) {
-        False => pure([]),
-        True => pure(rule.prepare),
-    });
-    let ts <- collect_facts<String, Handle>(names, λ name => {
-        let r <- lookup(name).or_fail("write_inputs: ");
-        let ty <- infer(Global(r)).or_fail("write_inputs: ");
-        let stmt <- statement_view(12, ty);
-        let args = head_args(stmt.head);
-        let choices: List<Tac<List<Option<Handle>>>> = args.map(λ a => {
-            let h <- write_receiver(5, trigger, a);
-            let call <- as_type(call_pattern(stmt.binders, h)).or_fail("write_inputs: ");
-            match_conclusion(call, pat).or_fail("write_inputs: ")
-        });
-        match <- attempt(first_of<List<Option<Handle>>>(choices)) {
-            Failed(_, _) => pure([]),
-            Done(slots) => write_input_types(write_prefix(stmt.binders, slots), Global(r), ty, ls, env),
-        }
-    });
-    let extra <- collect_facts<Expr, Handle>(targets, λ t => {
-        let h <- as_type(t).or_fail("write_inputs: ");
-        pure([h])
-    });
-    match ts ++ extra {
-        Nil => fail("write_inputs: no obligations", []),
-        Cons(t, rest) => {
-            let both <- lookup("logic::And").or_fail("write_inputs: ");
-            let ty <- as_type(bundle_type(both, t, rest)).or_fail("write_inputs: ");
-            prove_inputs(ty, ls, [], hints, False)
-        },
-    }
-}
-
-// Infer the conditions of a concrete write, then solve them with any
-// further outcomes of the same decision. Keep the result opaque with
-// `have` so later proofs share the projections of a single split.
-fn write_inputs(after: Expr, targets: List<Expr> := [], hints: List<Expr> := [],
-    rules: List<WriteRule> := registered(WriteRule), budget: Nat := 1500) → Tac<Expr> {
-    within_requests(budget, prepare_write(after, rules, targets, hints))
-}
-
 // The change equation has the form left + lost = right + gained.
-// Keep its proof for cancellation after solving the smaller step goal.
-record ChangeEq { proof: Expr, left: Handle, lost: Handle, right: Handle, gained: Handle }
+// Planning sees just a type. Cancellation requires an actual proof.
+record ChangeEq { proof: Option<Expr>, left: Handle, lost: Handle, right: Handle, gained: Handle }
 
-fn read_change(p: TypedProof, add: GlobalRef) → Tac<List<ChangeEq>> {
-    match <- view(p.ty) {
+fn read_change(ty: Handle, add: GlobalRef, proof: Option<Expr>) → Tac<List<ChangeEq>> {
+    match <- view(ty) {
         HEq(x, y) => {
             let l <- view(x);
             let r <- view(y);
             match Pair(l, r) {
                 Pair(HGlobal(a, _, Cons(u, Cons(v, Nil))), HGlobal(b, _, Cons(w, Cons(z, Nil)))) => {
                     match a.id.same(add.id) && b.id.same(add.id) {
-                        True => pure([ChangeEq(p.proof, u, v, w, z)]),
+                        True => pure([ChangeEq(proof, u, v, w, z)]),
                         False => pure([]),
                     }
                 },
@@ -849,7 +804,7 @@ fn balance_equations(p: TypedProof, both: GlobalRef) → Tac<List<TypedProof>> {
 // Match only the observations of the same field before and after the
 // transition. Comparing interned roots avoids evaluating either state.
 record BalanceStep {
-    target: Handle, step: Handle, previous: Expr, change: ChangeEq, actual: Handle, flip: Bool,
+    target: Handle, step: Handle, previous: Expr, change: ChangeEq, actual: Handle, prior: Handle, flip: Bool,
 }
 
 fn match_balance(t: Handle, p: Expr, x, y, a, b: Handle, d: ChangeEq) → Tac<List<BalanceStep>> {
@@ -864,7 +819,10 @@ fn match_balance(t: Handle, p: Expr, x, y, a, b: Handle, d: ChangeEq) → Tac<Li
                     let eq <- match forward as λ _ => Tac<ChangeEq> {
                         True => pure(d),
                         False => {
-                            let rev <- quote_term(sym(${d.proof}));
+                            let rev <- match d.proof as λ _ => Tac<Option<Expr>> {
+                                None => pure(None),
+                                Some(e) => { let q <- quote_term(sym($e)); pure(Some(q)) },
+                            };
                             pure(ChangeEq(rev, d.right, d.gained, d.left, d.lost))
                         },
                     };
@@ -875,7 +833,7 @@ fn match_balance(t: Handle, p: Expr, x, y, a, b: Handle, d: ChangeEq) → Tac<Li
                     let lhs <- quote_term(Nat::add(${Hd(actual)}, ${Hd(eq.lost)}));
                     let rhs <- quote_term(Nat::add(${Hd(prev)}, ${Hd(eq.gained)}));
                     let step <- as_type(Equation(lhs, rhs)).or_fail("balance: ");
-                    pure([BalanceStep(t, step, old, eq, actual, flip)])
+                    pure([BalanceStep(t, step, old, eq, actual, prev, flip)])
                 },
             }
         },
@@ -914,7 +872,10 @@ fn cancel_change(c: BalanceStep, step: Expr) → Tac<Expr> {
     let k = Hd(c.change.lost);
     let l = Hd(c.change.gained);
     let old = c.previous;
-    let delta = c.change.proof;
+    let delta <- match c.change.proof as λ _ => Tac<Expr> {
+        Some(e) => pure(e),
+        None => fail("balance: missing change proof", []),
+    };
     let link <- quote_term(logic::cong_args(Nat::add, $old, @logic::eq_rfl(_, $l)));
     let p <- quote_term(trans(Nat::add_comm($k, $a), $step));
     let q <- quote_term(trans(Nat::add_comm($k, $b), $delta));
@@ -1016,7 +977,7 @@ fn balance_fields(source: LocalRef, facts: List<TypedProof>, laws: List<String>)
     })).or_fail("preserve: ");
     let eqs <- collect_facts(local ++ facts, λ p => balance_equations(p, both));
     let add <- lookup(name_of(Nat::add)).or_fail("balance: ");
-    let ds <- collect_facts(eqs, λ p => read_change(p, add));
+    let ds <- collect_facts(eqs, λ p => read_change(p.ty, add, Some(p.proof)));
     let pairs = old.fields.zip(new.fields);
     let steps <- collect_facts<Pair<FieldProj, FieldInfo>, BalanceStep>(pairs, λ row => match row.snd.ty {
         None => pure([]),
@@ -1044,4 +1005,197 @@ fn balance_fields(source: LocalRef, facts: List<TypedProof>, laws: List<String>)
 // The enclosing transition supplies the source, projections and budget.
 fn balances(laws: List<String> := []) → LocalRef → List<TypedProof> → Tac<List<TypedProof>> {
     λ source facts => balance_fields(source, facts, laws)
+}
+
+// Follow the first operand of a sum through an observation to the write.
+// A count law may expose one equation or a pair of them.
+priv fn change_sides(h: Head) → Tac<List<Handle>> {
+    match h {
+        HEq(a, b) => pure([a, b]),
+        _ => collect_facts<Handle, Handle>(head_args(h), λ t => match <- view(t) {
+            HEq(a, b) => pure([a, b]),
+            _ => pure([]),
+        }),
+    }
+}
+
+priv fn plan_consumer(name: String, trigger: GlobalRef, pat: Handle, ls: List<LocalInfo>,
+    env: List<TypedProof>, change: Bool) → Tac<List<WritePlan>> {
+    let r <- lookup(name).or_fail("write_inputs: ");
+    let ty <- infer(Global(r)).or_fail("write_inputs: ");
+    let stmt <- statement_view(12, ty);
+    let args <- match change as λ _ => Tac<List<Handle>> {
+        True => change_sides(stmt.head),
+        False => pure(head_args(stmt.head)),
+    };
+    let choices: List<Tac<List<Option<Handle>>>> = args.map(λ a => {
+        let h <- write_receiver(5, trigger, a);
+        let call <- as_type(call_pattern(stmt.binders, h)).or_fail("write_inputs: ");
+        match_conclusion(call, pat).or_fail("write_inputs: ")
+    });
+    match <- attempt(first_of<List<Option<Handle>>>(choices)) {
+        Failed(_, _) => pure([]),
+        Done(slots) => {
+            let plan <- write_input_types(write_prefix(stmt.binders, slots), Global(r), ty, ls, env);
+            pure([plan])
+        },
+    }
+}
+
+// Premises missing from the context may be used for prediction only
+// if this write already schedules them. They are never proof terms.
+priv fn WritePlan::ready(self plan: WritePlan, pending: List<Handle>) → Tac<Bool> {
+    let missing <- any_matches(plan.inputs, λ u => {
+        let s <- snapshot_at(u, pending, 0, 0).or_fail("write_inputs: ");
+        pure(!s.roots.any_bit(λ i => i.same(s.target)))
+    });
+    pure(!missing)
+}
+
+// The statement and its pattern are independent of the summand. Read
+// each classifier once per write. Only its application may solve holes.
+priv record Classifier { law: Expr, ty: Handle, pattern: Handle, binders: List<Opened> }
+
+priv fn classifiers(names: List<String>) → Tac<List<Classifier>> {
+    collect_facts<String, Classifier>(names, λ name => {
+        let r <- lookup(name).or_fail("write_inputs: ");
+        let ty <- infer(Global(r)).or_fail("write_inputs: ");
+        let stmt <- statement_view(12, ty);
+        match stmt.head {
+            HEq(lhs, _) => {
+                let pattern <- as_type(call_pattern(stmt.binders, lhs)).or_fail("write_inputs: ");
+                pure([Classifier(Global(r), ty, pattern, stmt.binders)])
+            },
+            _ => fail("write_inputs: expected a classification equation", []),
+        }
+    })
+}
+
+// A classifier can predict the value of a summand using a premise that
+// will be proved in this very batch. It contributes no proof. The scheduler
+// must still prove the predicted equation, and preservation checks it again.
+priv fn predict_term(t: Handle, laws: List<Classifier>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Handle> {
+    let target <- as_type(Equation(Hd(t), Hd(t))).or_fail("write_inputs: ");
+    let values <- collect_facts<Classifier, Handle>(laws, λ c => match <- match_conclusion(c.pattern, target) {
+        Refused(_) => pure([]),
+        Accepted(slots) => {
+            let plan <- write_input_types(write_prefix(c.binders, slots), c.law, c.ty, ls, []);
+            match Pair(<- plan.ready(pending), <- view(plan.conclusion)) {
+                Pair(True, HEq(_, value)) => pure([value]),
+                _ => pure([]),
+            }
+        },
+    });
+    match values {
+        Nil => pure(t),
+        Cons(v, Nil) => pure(v),
+        _ => fail("write_inputs: ambiguous classification", []),
+    }
+}
+
+// Drop a trailing zero so the stored step cannot itself be mistaken for
+// a second change law by preservation.
+priv fn predict_sum(value, term: Handle, laws: List<Classifier>, ls: List<LocalInfo>, pending: List<Handle>) → Tac<Expr> {
+    let k <- predict_term(term, laws, ls, pending);
+    let zero <- quote_term(0);
+    match <- defeq(Hd(k), zero) {
+        True => pure(Hd(value)),
+        False => quote_term(Nat::add(${Hd(value)}, ${Hd(k)})),
+    }
+}
+
+// Only a direct result field with a unique prior instance is eligible.
+// Match its old and new observations exactly as preservation will later.
+priv fn return_targets(result: Expr, plans: List<WritePlan>, laws: List<String>,
+    ls: List<LocalInfo>, pending: List<Handle>) → Tac<List<Handle>> {
+    let ty <- as_type(result).or_fail("write_inputs: ");
+    let ctor <- record_ctor(ty);
+    let both <- lookup("logic::And").or_fail("write_inputs: ");
+    let add <- lookup(name_of(Nat::add)).or_fail("write_inputs: ");
+    let ds <- collect_facts<WritePlan, ChangeEq>(plans, λ p => match <- p.ready(pending) {
+        False => pure([]),
+        True => match <- view(p.conclusion) {
+            HGlobal(r, _, args) => match r.id.same(both.id) {
+                True => collect_facts(args, λ t => read_change(t, add, None)),
+                False => pure([]),
+            },
+            _ => read_change(p.conclusion, add, None),
+        },
+    });
+    let s <- snapshot_for(GoalInfo(ty, ls), 0, 512).or_fail("write_inputs: ");
+    let steps <- collect_facts<FieldInfo, BalanceStep>(ctor.fields, λ field => match field.ty {
+        None => pure([]),
+        Some(t) => match <- view(t) {
+            HGlobal(r, _, _) => {
+                let prior <- pure(global_call(r).all_locals(s)).or_fail("write_inputs: ");
+                match Pair(prior, <- ctors(t)) {
+                    Pair(Cons(Pair(ref, _), Nil), Accepted(Cons(new, Nil))) => {
+                        let old <- fields(Local(ref)).or_fail("write_inputs: ");
+                        collect_facts<Pair<FieldProj, FieldInfo>, BalanceStep>(old.fields.zip(new.fields), λ row => match row.snd.ty {
+                            None => pure([]),
+                            Some(u) => changes_for(u, Hd(row.fst.term), ds, []),
+                        })
+                    },
+                    Pair(Cons(_, Cons(_, _)), Accepted(Cons(_, Nil))) => fail("write_inputs: ambiguous prior invariant", []),
+                    _ => pure([]),
+                }
+            },
+            _ => pure([]),
+        },
+    });
+    match steps {
+        Nil => fail("write_inputs: no matching return equation", []),
+        _ => {
+            let cs <- classifiers(laws);
+            collect_facts<BalanceStep, Handle>(steps, λ c => {
+                let left <- predict_sum(c.actual, c.change.lost, cs, ls, pending);
+                let right <- predict_sum(c.prior, c.change.gained, cs, ls, pending);
+                let h <- as_type(Equation(left, right)).or_fail("write_inputs: ");
+                pure([h])
+            })
+        },
+    }
+}
+
+priv fn prepare_write(after: Expr, rules: List<WriteRule>, targets, hints: List<Expr>, result: Expr) → Tac<Expr> {
+    let ls <- locals();
+    let env <- prepare_proofs(hints);
+    let pat <- as_type(Equation(after, after)).or_fail("write_inputs: ");
+    let trigger <- write_trigger(pat);
+    let active <- collect_facts<WriteRule, WriteRule>(rules, λ rule => match <- write_matches(rule, trigger) {
+        False => pure([]),
+        True => pure([rule]),
+    });
+    let ts <- collect_facts<WriteRule, Handle>(active, λ rule => collect_facts<String, Handle>(rule.prepare, λ name => {
+        let plans <- plan_consumer(name, trigger, pat, ls, env, False);
+        pure(plans.foldr(λ p rest => p.inputs ++ rest, []))
+    }));
+    let predicted <- match result as λ _ => Tac<List<Handle>> {
+        Blank => pure([]),
+        _ => {
+            let plans <- collect_facts<WriteRule, WritePlan>(active, λ rule =>
+                collect_facts(rule.changes, λ name => plan_consumer(name, trigger, pat, ls, env, True)));
+            return_targets(result, plans, active.foldr(λ r rest => r.classify ++ rest, []), ls, ts)
+        },
+    };
+    let extra <- collect_facts<Expr, Handle>(targets, λ t => {
+        let h <- as_type(t).or_fail("write_inputs: ");
+        pure([h])
+    });
+    match ts ++ predicted ++ extra {
+        Nil => fail("write_inputs: no obligations", []),
+        Cons(t, rest) => {
+            let both <- lookup("logic::And").or_fail("write_inputs: ");
+            let ty <- as_type(bundle_type(both, t, rest)).or_fail("write_inputs: ");
+            prove_inputs(ty, ls, [], hints, False)
+        },
+    }
+}
+
+// Infer the conditions of a concrete write, then solve them with any
+// further outcomes of the same decision. Keep the result opaque with
+// `have` so later proofs share the projections of a single split.
+fn write_inputs(after: Expr, targets: List<Expr> := [], hints: List<Expr> := [],
+    rules: List<WriteRule> := registered(WriteRule), budget: Nat := 1500, result: Expr := Blank) → Tac<Expr> {
+    within_requests(budget, prepare_write(after, rules, targets, hints, result))
 }

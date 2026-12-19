@@ -1181,25 +1181,78 @@ fn NarrowLoad(x: BitVec(64), n: Nat) → Type {
     (low_bytes(n, x).len() = n) ∧ (word_of_bytes(low_bytes(n, x)) = x.resize(8 * n).resize(64))
 }
 
+// Expose a byte at a time, without normalizing the entire resized word
+// under every projection in low_bytes.
+theorem split_low_byte(n, m: Nat, x: BitVec(m + (n + 8))):
+    x.take_low(n + 8, m) = x.take_low(8, m + n).concat(x.drop_low(8, m + n).take_low(n, m)) {
+    refl
+}
+
+theorem same_low_byte(n, m: Nat, x, y: BitVec(m + (n + 8)), h: x.take_low(n + 8, m) = y.take_low(n + 8, m)):
+    (x.take_low(8, m + n) = y.take_low(8, m + n)) ∧
+    (x.drop_low(8, m + n).take_low(n, m) = y.drop_low(8, m + n).take_low(n, m)) {
+    let a = x.take_low(8, m + n);
+    let b = y.take_low(8, m + n);
+    let c = x.drop_low(8, m + n).take_low(n, m);
+    let d = y.drop_low(8, m + n).take_low(n, m);
+    let eq = trans(sym(split_low_byte(n, m, x)), trans(h, split_low_byte(n, m, y)));
+    ⟨trans(sym(BitVec::split_concat_low(8, n, a, c)),
+        trans(cong_fn<BitVec(n + 8), BitVec(8)>(λ w => w.take_low(8, n), eq), BitVec::split_concat_low(8, n, b, d))),
+     trans(sym(BitVec::split_concat_high(8, n, a, c)),
+        trans(cong_fn<BitVec(n + 8), BitVec(n)>(λ w => w.drop_low(8, n), eq), BitVec::split_concat_high(8, n, b, d)))⟩
+}
+
+theorem low1_prefix(x, y: BitVec(64), h: x.take_low(8, 56) = y.take_low(8, 56)):
+    low_bytes(1, x) = low_bytes(1, y) {
+    cong_fn<BitVec(8), List<BitVec(8)>>(λ b => [b], h)
+}
+
 theorem low1_word(x: BitVec(64)): NarrowLoad(x, 1) {
     let y = x.resize(8);
-    let low: (low_bytes(1, x) = low_bytes(1, y.resize(64))) =
-        rewrite(BitVec::resize_zero_extend(8, 56, y), BitVec::resize_truncate(8, 56, x), refl);
-    ⟨refl, trans(cong_fn(word_of_bytes, low), low1_ext(y))⟩
+    let bits: (x.take_low(8, 56) = y.resize(64).take_low(8, 56)) =
+        trans(sym(BitVec::resize_truncate(8, 56, x)),
+            rewrite(BitVec::resize_zero_extend(8, 56, y), sym(BitVec::split_concat_low(8, 56, y, BitVec::zero()))));
+    ⟨refl, trans(cong_fn(word_of_bytes, low1_prefix(x, y.resize(64), bits)), low1_ext(y))⟩
+}
+
+theorem low2_prefix(x, y: BitVec(64), h: x.take_low(16, 48) = y.take_low(16, 48)):
+    low_bytes(2, x) = low_bytes(2, y) {
+    let b0 = same_low_byte(8, 48, x, y, h);
+    let e0: (imm_byte0(x) = imm_byte0(y)) = b0.left;
+    let e1: (imm_byte1(x) = imm_byte1(y)) = b0.right;
+    let eq: (([imm_byte0(x), imm_byte1(x)]: List<BitVec(8)>) = [imm_byte0(y), imm_byte1(y)]) =
+        rewrite(e0, e1, refl);
+    eq
 }
 
 theorem low2_word(x: BitVec(64)): NarrowLoad(x, 2) {
     let y = x.resize(16);
-    let low: (low_bytes(2, x) = low_bytes(2, y.resize(64))) =
-        rewrite(BitVec::resize_zero_extend(16, 48, y), BitVec::resize_truncate(16, 48, x), refl);
-    ⟨refl, trans(cong_fn(word_of_bytes, low), low2_ext(y))⟩
+    let bits: (x.take_low(16, 48) = y.resize(64).take_low(16, 48)) =
+        trans(sym(BitVec::resize_truncate(16, 48, x)),
+            rewrite(BitVec::resize_zero_extend(16, 48, y), sym(BitVec::split_concat_low(16, 48, y, BitVec::zero()))));
+    ⟨refl, trans(cong_fn(word_of_bytes, low2_prefix(x, y.resize(64), bits)), low2_ext(y))⟩
+}
+
+theorem low4_prefix(x, y: BitVec(64), h: x.take_low(32, 32) = y.take_low(32, 32)):
+    low_bytes(4, x) = low_bytes(4, y) {
+    let b0 = same_low_byte(24, 32, x, y, h);
+    let b1 = same_low_byte(16, 32, imm_rest0(x), imm_rest0(y), b0.right);
+    let b2 = same_low_byte(8, 32, imm_rest1(x), imm_rest1(y), b1.right);
+    let e0: (imm_byte0(x) = imm_byte0(y)) = b0.left;
+    let e1: (imm_byte1(x) = imm_byte1(y)) = b1.left;
+    let e2: (imm_byte2(x) = imm_byte2(y)) = b2.left;
+    let e3: (imm_byte3(x) = imm_byte3(y)) = b2.right;
+    let eq: (([imm_byte0(x), imm_byte1(x), imm_byte2(x), imm_byte3(x)]: List<BitVec(8)>) = [imm_byte0(y), imm_byte1(y), imm_byte2(y), imm_byte3(y)]) =
+        rewrite(e0, e1, e2, e3, refl);
+    eq
 }
 
 theorem low4_word(x: BitVec(64)): NarrowLoad(x, 4) {
     let y = x.resize(32);
-    let low: (low_bytes(4, x) = low_bytes(4, y.resize(64))) =
-        rewrite(BitVec::resize_zero_extend(32, 32, y), BitVec::resize_truncate(32, 32, x), refl);
-    ⟨refl, trans(cong_fn(word_of_bytes, low), low4_ext(y))⟩
+    let bits: (x.take_low(32, 32) = y.resize(64).take_low(32, 32)) =
+        trans(sym(BitVec::resize_truncate(32, 32, x)),
+            rewrite(BitVec::resize_zero_extend(32, 32, y), sym(BitVec::split_concat_low(32, 32, y, BitVec::zero()))));
+    ⟨refl, trans(cong_fn(word_of_bytes, low4_prefix(x, y.resize(64), bits)), low4_ext(y))⟩
 }
 
 theorem narrow_load(x: BitVec(64), n: Nat, ok: narrow_bytes(n) = True): NarrowLoad(x, n) {

@@ -5439,7 +5439,15 @@ impl Inductives<'_> {
     /// non-record inductive gives `None`: its field names are positional, not
     /// accessors (docs/language/surface-records.md §2).
     pub(crate) fn record_of(&self, ty: &Type) -> Option<Rc<Inductive>> {
-        self.tag_of(ty).filter(|i| i.is_record)
+        if let Some(ind) = self.tag_of(ty) {
+            return ind.is_record.then_some(ind);
+        }
+        if let Type::Sigma { fst, .. } = &*decoded(ty)
+            && let Some(tag) = read_tag(fst)
+        {
+            self.demand_with(|d, active, tactics| d.check_record_tag(active, tag, tactics));
+        }
+        None
     }
 }
 

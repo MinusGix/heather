@@ -21,6 +21,7 @@ import option;
 import char;
 import string;
 import tactic;
+import proof_context;
 import quotation;
 import derive;
 import solver_push_inv;
@@ -2230,23 +2231,26 @@ priv fn fi_cases(f: GlobalRef, name: String, k: Nat, tys: List<Handle>, locals: 
     }
 }
 
+// Build the motive and apply the checked principle once. The case solver
+// gets the specialized case types, retained context and reverted arity.
+priv fn fi_using(name: String, plan: FiPlan, g: GoalInfo, revs: List<LocalRef>,
+    solve: List<Handle> → List<LocalInfo> → Nat → Tac<List<Expr>>) → Tac<Expr>
+{
+    let rv <- revert_hyps_go(g.target, revs, []);
+    let motive <- fi_abstract(rv.target, plan.vars).or_fail("induct " ++ name ++ ": abstracting the goal: ");
+    let head = App(apply_exprs(Global(plan.principle), plan.fixed.map(λ h => Hd(h))), Hd(motive));
+    let tys <- fi_case_types(plan.cases, head).or_fail("induct " ++ name ++ ": the principle at the motive: ");
+    let proofs <- solve(tys, fi_kept_locals(g.locals, plan.vars ++ rv.refs), rv.refs.len());
+    let pf = apply_exprs(apply_exprs(head, proofs), plan.vars.map(λ r => Local(r)));
+    pure(app_locals(pf, rv.refs))
+}
+
 priv fn functional_induct_mode(name: String, plan: FiPlan, generalize: Bool, frames: List<FrameRule>, rules: List<GrindRule>,
                           lemmas: List<Expr>, user_hints: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => fi_count_pis(16, g.target).bind(λ base_pis =>
         plan.locals_to_revert(g.target, g.locals, generalize).bind(λ revs =>
-            revert_hyps_go(g.target, revs, []).bind(λ rv => fi_abstract(rv.target, plan.vars).bind(λ mc => match mc {
-                Refused(why) => fail("induct " ++ name ++ ": abstracting the goal: " ++ why, []),
-                Accepted(motive) => {
-                    let head = App(apply_exprs(Global(plan.principle), plan.fixed.map(λ h => Hd(h))), Hd(motive));
-                    fi_case_types(plan.cases, head).bind(λ tc => match tc {
-                        Refused(why) => fail("induct " ++ name ++ ": the principle at the motive: " ++ why, []),
-                        Accepted(tys) => fi_cases(plan.f, name, 0, tys, fi_kept_locals(g.locals, plan.vars ++ rv.refs), rv.refs.len(), base_pis, frames, rules, lemmas, user_hints, leaf).bind(λ proofs => {
-                            let pf = apply_exprs(apply_exprs(head, proofs), plan.vars.map(λ r => Local(r)));
-                            pure(app_locals(pf, rv.refs))
-                        }),
-                    })
-                },
-            })))))
+            fi_using(name, plan, g, revs, λ tys outer nrev =>
+                fi_cases(plan.f, name, 0, tys, outer, nrev, base_pis, frames, rules, lemmas, user_hints, leaf)))))
 }
 
 priv fn functional_induct(name: String, plan: FiPlan, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
@@ -2273,11 +2277,26 @@ priv fn refs_same(a, b: List<LocalRef>) → Bool {
     }
 }
 
-priv fn fi_cand_seen(cs: List<FiCand>, p: FiPlan) → Bool {
-    match cs {
-        Nil => False,
-        Cons(c, rest) => (c.plan.principle.id.same(p.principle.id) && refs_same(c.plan.vars, p.vars)) || fi_cand_seen(rest, p),
+// An induction search can try one plan per set of varying locals.
+// A deterministic loop proof needs a unique call, including fixed data.
+priv fn fi_fixed_same(xs, ys: List<Handle>) → Tac<Bool> {
+    match xs {
+        Nil => pure(ys.len().same(0)),
+        Cons(x, rest) => match ys {
+            Nil => pure(False),
+            Cons(y, more) => match <- defeq(Hd(x), Hd(y)) {
+                True => fi_fixed_same(rest, more),
+                False => pure(False),
+            },
+        },
     }
+}
+
+priv fn fi_cand_seen(cs: List<FiCand>, p: FiPlan, precise: Bool) → Tac<Bool> {
+    any_matches(cs, λ c => match c.plan.principle.id.same(p.principle.id) && refs_same(c.plan.vars, p.vars) {
+        False => pure(False),
+        True => match precise { True => fi_fixed_same(c.plan.fixed, p.fixed), False => pure(True) },
+    })
 }
 
 // The calls in `h` with an induction principle and locals at its varying
@@ -2289,24 +2308,24 @@ priv fn fi_collect_list(hs: List<Handle>, from_goal: Bool, acc: List<FiCand>, go
     }
 }
 
-priv fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) → Tac<List<FiCand>> {
+priv fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>, precise: Bool) → Tac<List<FiCand>> {
     match fuel {
         Zero => pure(acc),
         Succ(f) => {
-            let sub = λ (x: Handle) (a: List<FiCand>) => fi_collect(f, x, from_goal, a);
+            let sub = λ (x: Handle) (a: List<FiCand>) => fi_collect(f, x, from_goal, a, precise);
             view(h).bind(λ v => match v {
                 HGlobal(r, name, args) => fi_lookup_induct_args(name, args).bind(λ lo => match lo {
                     None => pure(acc),
                     Some(ind) => FiPlan::from_call(ind, r, h).bind(λ po => match po {
                         None => pure(acc),
-                        Some(p) => match fi_cand_seen(acc, p) {
+                        Some(p) => match <- fi_cand_seen(acc, p, precise) {
                             True => pure(acc),
                             False => pure(acc ++ [FiCand(source_name(name), p, from_goal)]),
                         },
                     }),
                 }).bind(λ acc1 => fi_collect_list(args, from_goal, acc1, sub)),
-                HEq(l, r) => fi_collect(f, l, from_goal, acc).bind(λ acc1 => fi_collect(f, r, from_goal, acc1)),
-                HField(of, _, args) => fi_collect(f, of, from_goal, acc).bind(λ acc1 => fi_collect_list(args, from_goal, acc1, sub)),
+                HEq(l, r) => sub(l, acc).bind(λ acc1 => sub(r, acc1)),
+                HField(of, _, args) => sub(of, acc).bind(λ acc1 => fi_collect_list(args, from_goal, acc1, sub)),
                 HCtor(_, _, _, fs) => fi_collect_list(fs, from_goal, acc, sub),
                 HLocal(_, args) => fi_collect_list(args, from_goal, acc, sub),
                 _ => pure(acc),
@@ -2315,12 +2334,108 @@ priv fn fi_collect(fuel: Nat, h: Handle, from_goal: Bool, acc: List<FiCand>) →
     }
 }
 
+// A case after rewriting the goal by its equation. Keep the path, exact
+// recursive hypotheses and specialized premises separate. In particular
+// neither an outer equality nor a reverted premise can masquerade as an IH.
+record InductionBranch {
+    function: GlobalRef,
+    equation: LocalInfo,
+    path: List<LocalInfo>,
+    hypotheses: List<LocalInfo>,
+    premises: List<LocalInfo>,
+}
+
+priv fn fi_branch(f: GlobalRef, inputs: List<LocalInfo>, nrev: Nat, leaf: InductionBranch → Tac<Expr>) → Tac<Expr> {
+    let branch = inputs.drop(nrev);
+    let g <- goal();
+    match <- fi_case_eq(f, branch, [], None) {
+        None => fail("missing branch equation", [At(Hd(g.target), Tried("induct", "case goal"))]),
+        Some(e) => {
+            let ihs = fi_before_id(branch, e.ref.id);
+            let path = branch.drop(ihs.len() + 1);
+            let kept = fi_kept_locals(g.locals, Cons(e.ref, ihs.map(λ l => l.ref)));
+            fi_along_eq_direct(Some(e), λ used => match used {
+                False => fail("could not rewrite by the branch equation", [At(Hd(e.ty), Tried("induct", "equation"))]),
+                True => {
+                    let after <- goal();
+                    focus(GoalInfo(after.target, kept), leaf(InductionBranch(f, e, path, ihs, inputs.take(nrev))))
+                },
+            })
+        },
+    }
+}
+
+priv fn fi_branches(f: GlobalRef, names: List<String>, tys: List<Handle>, outer: List<LocalInfo>, nrev: Nat,
+    leaf: InductionBranch → Tac<Expr>) → Tac<List<Expr>>
+{
+    match tys {
+        Nil => pure([]),
+        Cons(t, rest) => match names {
+            Nil => fail("induct: missing case name", []),
+            Cons(name, more) => {
+                let run = under_inputs(40, [], λ inputs => fi_branch(f, inputs, nrev, leaf));
+                match <- attempt(focus(GoalInfo(t, outer), run)) {
+                    Failed(msg, notes) => fail(name ++ ": " ++ msg, notes),
+                    Done(p) => {
+                        let ps <- fi_branches(f, more, rest, outer, nrev, leaf);
+                        pure(Cons(p, ps))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Track the transitive dependents in declaration order. A prefix bound
+// may occur only under binders (even in an opaque proposition). Opening a
+// reverted type tests the whole dependency in two requests, without a
+// search through the term or a guess based on the first domain.
+priv fn fi_dependents(ls: List<LocalInfo>, vars, seen, revs: List<LocalRef>) → Tac<List<LocalRef>> {
+    match ls {
+        Nil => pure(revs),
+        Cons(l, rest) => match ref_in(vars, l.ref) {
+            True => fi_dependents(rest, vars, Cons(l.ref, seen), revs),
+            False => {
+                let dep <- any_matches(seen, λ r => {
+                    let t <- revert_into(l.ty, Local(r)).or_fail("induct_call: ");
+                    let o <- open(t, "_").or_fail("induct_call: ");
+                    pure(o.dependent)
+                });
+                match dep {
+                    True => fi_dependents(rest, vars, seen ++ [l.ref], Cons(l.ref, revs)),
+                    False => fi_dependents(rest, vars, seen, revs),
+                }
+            },
+        },
+    }
+}
+
+// Deterministic functional induction at a unique goal call. No search over
+// hypotheses, extra generalizations, constructor splits or leaf solvers.
+// Choose the case solver once, before opening any sibling contexts.
+fn induct_call(choose: GlobalRef → Tac<InductionBranch → Tac<Expr>>) → Tac<Expr> {
+    under_inputs(32, [], λ _ => {
+        let g <- goal();
+        match <- fi_collect(16, g.target, True, [], True) {
+            Nil => fail("induct_call: no recursive call with distinct varying locals in the goal", []),
+            Cons(c, Nil) => {
+                let leaf <- choose(c.plan.f);
+                let ns <- param_names(c.plan.principle).or_fail("induct_call: ");
+                let names = ns.drop(c.plan.fixed.len() + 1);
+                let revs <- fi_dependents(g.locals.rev(), c.plan.vars, [], []);
+                fi_using(c.name, c.plan, g, revs, λ tys outer nrev => fi_branches(c.plan.f, names, tys, outer, nrev, leaf))
+            },
+            Cons(c, Cons(d, _)) => fail("induct_call: ambiguous recursion", [Tried(c.name, "candidate"), Tried(d.name, "candidate")]),
+        }
+    })
+}
+
 priv fn fi_collect_locals(ls: List<LocalInfo>, acc: List<FiCand>) → Tac<List<FiCand>> {
     match ls {
         Nil => pure(acc),
         Cons(l, rest) => match unwritten(l.name) {
             True => fi_collect_locals(rest, acc),
-            False => fi_collect(12, l.ty, False, acc).bind(λ acc2 => fi_collect_locals(rest, acc2)),
+            False => fi_collect(12, l.ty, False, acc, False).bind(λ acc2 => fi_collect_locals(rest, acc2)),
         },
     }
 }
@@ -2454,9 +2569,9 @@ fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameR
                 cs_grind_with_depth_under(names, step_hints ++ hints, 1, u, frames, rules, lenses)
             });
             let search = intro_all(32, goal().bind(λ g =>
-            fi_collect(16, g.target, True, []).bind(λ fc0 =>
+            fi_collect(16, g.target, True, [], False).bind(λ fc0 =>
                 whnf_or_non_order(g.target).bind(λ wt =>
-                    fi_collect(16, wt, True, fc0).bind(λ fc1 =>
+                    fi_collect(16, wt, True, fc0, False).bind(λ fc1 =>
                         fi_collect_locals(g.locals, fc1).bind(λ fc2 => {
                             // A recursive call in the target can still mention a
                             // fixed local even though it is absent from g.locals.

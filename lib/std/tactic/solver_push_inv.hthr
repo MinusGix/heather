@@ -200,7 +200,9 @@ fn try_reflexivity_safe() → Tac<Expr> {
     }))
 }
 
-priv fn is_false_goal(t: Handle) → Tac<Bool> {
+// A branch guard can expose the global False. After opening a quantified
+// implication the codomain can instead be the kernel's empty type.
+fn is_false_goal(t: Handle) → Tac<Bool> {
     view(t).bind(λ v => match v {
         HGlobal(_, name, Nil) => pure(str_same(name, "False")),
         HOther => lookup_opt("solver_push_inv::SpiEmpty").bind(λ eo => match eo {
@@ -2653,114 +2655,146 @@ priv fn try_or_goal(fuel: Nat, w: Handle, locals: List<LocalInfo>, cfg: SpiCfg, 
 // ---------------------------------------------------------------------------
 // Core `push_inv` loop
 
+// A predicate alias may expose another binder. Retry it before first-order
+// search, but keep the original leaf diagnostic if both fallbacks fail.
+priv fn spi_push_alias(g: GoalInfo, w: Handle, retry, fallback: Tac<Expr>) → Tac<Expr> {
+    view(w).bind(λ vw => match vw {
+        HPi(_) => view(g.target).bind(λ vt => match vt {
+            HGlobal(_, name, _) => match is_primitive_carrier(name) || is_connective_name(name) {
+                True => fallback,
+                False => attempt(focus(GoalInfo(w, g.locals), retry)).bind(λ out => match out {
+                    Done(p) => pure(p),
+                    Failed(_, _) => fallback,
+                }),
+            },
+            _ => fallback,
+        }),
+        _ => fallback,
+    })
+}
+
+priv fn spi_push_leaf(g: GoalInfo, w: Handle, cfg: SpiCfg, hints: List<Expr>, intro: Option<LocalRef> → Tac<Expr>) → Tac<Expr> {
+    attempt(cfg.solve_leaf_hgrind(hints)).bind(λ out => match out {
+        Done(p) => pure(p),
+        Failed(msg, notes) => {
+            let first_order = attempt(cfg.fo_close_mode(hints, True)).bind(λ f => match f {
+                Done(p) => pure(p),
+                Failed(_, _) => fail(msg, notes),
+            });
+            try_coll_post_step(g, cfg.under, intro, λ u => cfg.with_under(u).solve_leaf_hgrind(hints),
+                try_or_goal(4, w, g.locals, cfg, hints, spi_push_alias(g, w, intro(cfg.under), first_order)))
+        },
+    })
+}
+
+// Revert the locals introduced after the scrutinee. The branch
+// continuation receives the new fields after those locals reopen.
+priv fn spi_push_split(g: GoalInfo, scrut: Handle, under: Option<LocalRef>,
+    branch: Option<LocalRef> → List<Expr> → Tac<Expr>, leaf: Tac<Expr>) → Tac<Expr> {
+    spi_peek_scrut(6, scrut).bind(λ sc => view(sc).bind(λ v => match v {
+        HLocal(ref, Nil) => {
+            let refs = spi_refs_before(g.locals, ref.id);
+            revert_hyps_go(g.target, refs, []).bind(λ rv => branches(Local(ref), rv.target).bind(λ c => match c {
+                Refused(_) => leaf,
+                Accepted(sp) => {
+                    let kept = spi_drop_refs(g.locals, Cons(ref, rv.refs));
+                    prove_spi_branches(sp.branches, kept, rv.refs.len(), under, branch, 0).bind(λ bo => match bo.all {
+                        True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                            Refused(_) => leaf,
+                            Accepted(h) => pure(app_locals(Hd(h), rv.refs)),
+                        }),
+                        False => leaf,
+                    })
+                },
+            }))
+        },
+        _ => leaf,
+    }))
+}
+
+// Split a bare local immediately. For a computed scrutinee give the
+// ordinary leaf solver a chance before looking through its definition.
+priv fn spi_push_match(g: GoalInfo, w: Handle, cfg: SpiCfg, hints: List<Expr>,
+    branch: Option<LocalRef> → List<Expr> → Tac<Expr>, leaf: Tac<Expr>) → Tac<Expr> {
+    view(w).bind(λ v => match v {
+        HMatch(scrut) => {
+            let split_goal = spi_push_split(g, scrut, cfg.under, branch, leaf);
+            attempt(or_close_fast(hints)).bind(λ fast => match fast {
+                Done(p) => pure(p),
+                Failed(_, _) => view(scrut).bind(λ sv => match sv {
+                    HLocal(_, Nil) => split_goal,
+                    _ => attempt(leaf).bind(λ out => match out {
+                        Done(p) => pure(p),
+                        Failed(_, _) => split_goal,
+                    }),
+                }),
+            })
+        },
+        _ => leaf,
+    })
+}
+
+priv fn spi_push_plain(g: GoalInfo, w: Handle, cfg: SpiCfg, hints: List<Expr>,
+    intro: Option<LocalRef> → Tac<Expr>, branch: Option<LocalRef> → List<Expr> → Tac<Expr>) → Tac<Expr> {
+    let leaf = spi_push_leaf(g, w, cfg, hints, intro);
+    is_or_handle(w).bind(λ is_or => match is_or {
+        False => spi_push_match(g, w, cfg, hints, branch, leaf),
+        True => attempt(first_of<Expr>([
+            complete(assumption()),
+            complete(try_hints(hints)),
+            complete(try_reflexivity_safe()),
+        ])).bind(λ fast => match fast {
+            Done(p) => pure(p),
+            Failed(_, _) => try_or_goal(4, w, g.locals, cfg, hints, leaf),
+        }),
+    })
+}
+
+priv fn spi_push_record(g: GoalInfo, w: Handle, cfg: SpiCfg, hints: List<Expr>, sub: Tac<Expr>) → Tac<Expr> {
+    cfg.chain_first(hints, constructor(w).bind(λ sc => match sc {
+        Refused(_) => synth_record(w, g.locals, hints, sub, cfg.solve_leaf_hgrind(hints)),
+        Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
+            prove_fields(sp.branches, g.locals, fnames, 0, sub).bind(λ fo => match fo.all {
+                True => close(sp.id, fo.proofs).bind(λ cl => match cl {
+                    Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
+                    Accepted(h) => pure(Hd(h)),
+                }),
+                False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
+            })),
+    }))
+}
+
+// Try the original target before normalizing it. This preserves witness
+// search for named existentials as well as transparent aliases.
+priv fn spi_push_goal(g: GoalInfo, cfg: SpiCfg, hints: List<Expr>, fast, sub: Tac<Expr>,
+    intro: Option<LocalRef> → Tac<Expr>, branch: Option<LocalRef> → List<Expr> → Tac<Expr>) → Tac<Expr> {
+    attempt(first_of<Expr>([complete(assumption()), complete(try_hints(hints))])).bind(λ hit => match hit {
+        Done(p) => pure(p),
+        Failed(_, _) => try_exists_goal(g.target, g.locals, hints, fast, sub,
+            whnf_or_non_order(g.target).bind(λ w => try_exists_goal(w, g.locals, hints, fast, sub,
+                splittable_record_goal(w).bind(λ can_split => match can_split {
+                    False => spi_push_plain(g, w, cfg, hints, intro, branch),
+                    True => spi_push_record(g, w, cfg, hints, sub),
+                })))),
+    })
+}
+
 priv fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, fresh: Bool) → Tac<Expr> {
     match depth {
         Zero => intro_all_u(32, cfg.under, λ u => goal().bind(λ g => unpack_record_hyps_list(unpacked, g.locals, []).bind(λ hfields =>
             cfg.with_under(u).solve_leaf_hgrind(hfields ++ hints)))),
         Succ(d) => {
-            let after = λ (cfg_inv: SpiCfg) (hs_inv: List<Expr>) (unp_inv: List<Nat>) => unfold_alias_here(goal().bind(λ g =>
-                unpack_record_hyps_list(unp_inv, g.locals, []).bind(λ hfields => {
-                    let hs2 = hfields ++ hs_inv;
-                    let unp2 = mark_all_ids(unp_inv, g.locals);
-                    let sub = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv, hs3, unp3, False);
-                    let sub_fast = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv.with_split_depth(0), hs3, unp3, False);
-                    attempt(first_of<Expr>([complete(assumption()), complete(try_hints(hs2))])).bind(λ hit0 => match hit0 {
-                        Done(p) => pure(p),
-                        Failed(_, _) =>
-                    try_exists_goal(g.target, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
-                        whnf_or_non_order(g.target).bind(λ w => try_exists_goal(w, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
-                            splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => {
-                                    let run_leaf: Tac<Expr> = attempt(cfg_inv.solve_leaf_hgrind(hs2)).bind(λ lo => match lo {
-                                        Done(p) => pure(p),
-                                        Failed(msg, notes) => try_coll_post_step(
-                                            g,
-                                            cfg_inv.under,
-                                            λ u2 => push_inv_go(d, cfg_inv.with_under(u2), hs2, unp2, True),
-                                            λ u2 => cfg_inv.with_under(u2).solve_leaf_hgrind(hs2),
-                                            try_or_goal(4, w, g.locals, cfg_inv, hs2,
-                                                view(w).bind(λ vw => {
-                                                    let try_fo: Tac<Expr> = attempt(cfg_inv.fo_close_mode(hs2, True)).bind(λ foo => match foo {
-                                                        Done(p) => pure(p),
-                                                        Failed(_, _) => fail(msg, notes),
-                                                    });
-                                                    match vw {
-                                                        HMatch(_) => try_fo,
-                                                        HPi(_) => view(g.target).bind(λ vt => match vt {
-                                                            HGlobal(_, gname, _) => match is_primitive_carrier(gname) || is_connective_name(gname) {
-                                                                True => try_fo,
-                                                                False => attempt(focus(GoalInfo(w, g.locals), push_inv_go(d, cfg_inv, hs2, unp2, True))).bind(λ uo => match uo {
-                                                                    Done(p) => pure(p),
-                                                                    Failed(_, _) => try_fo,
-                                                                }),
-                                                            },
-                                                            _ => try_fo,
-                                                        }),
-                                                        _ => try_fo,
-                                                    }
-                                                }))),
-                                    });
-                                    let try_match_first: Tac<Expr> = view(w).bind(λ vw => match vw {
-                                        HMatch(scrut) => {
-                                            let do_match_split: Tac<Expr> = spi_peek_scrut(6, scrut).bind(λ sc =>
-                                                view(sc).bind(λ vsc => match vsc {
-                                                    HLocal(lref, Nil) => {
-                                                        let rev_rs = spi_refs_before(g.locals, lref.id);
-                                                        revert_hyps_go(g.target, rev_rs, []).bind(λ rv => branches(Local(lref), rv.target).bind(λ c => match c {
-                                                            Refused(_) => run_leaf,
-                                                            Accepted(sp) => {
-                                                                let kept = spi_drop_refs(g.locals, Cons(lref, rv.refs));
-                                                                prove_spi_branches(sp.branches, kept, rv.refs.len(), cfg_inv.under, λ u2 flds =>
-                                                                    push_inv_go(d, cfg_inv.with_under(u2), flds ++ hs_inv, unp_inv, True), 0).bind(λ bo => match bo.all {
-                                                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                                                                        Refused(_) => run_leaf,
-                                                                        Accepted(h) => pure(app_locals(Hd(h), rv.refs)),
-                                                                    }),
-                                                                    False => run_leaf,
-                                                                })
-                                                            },
-                                                        }))
-                                                    },
-                                                    _ => run_leaf,
-                                                }));
-                                            attempt(or_close_fast(hs2)).bind(λ f0 => match f0 {
-                                                Done(p) => pure(p),
-                                                Failed(_, _) => view(scrut).bind(λ sv0 => match sv0 {
-                                                    HLocal(_, Nil) => do_match_split,
-                                                    _ => attempt(run_leaf).bind(λ rl => match rl {
-                                                        Done(p) => pure(p),
-                                                        Failed(_, _) => do_match_split,
-                                                    }),
-                                                }),
-                                            })
-                                        },
-                                        _ => run_leaf,
-                                    });
-                                    is_or_handle(w).bind(λ is_or => match is_or {
-                                        False => try_match_first,
-                                        True => attempt(first_of<Expr>([
-                                            complete(assumption()),
-                                            complete(try_hints(hs2)),
-                                            complete(try_reflexivity_safe()),
-                                        ])).bind(λ fast => match fast {
-                                            Done(p) => pure(p),
-                                            Failed(_, _) => try_or_goal(4, w, g.locals, cfg_inv, hs2, run_leaf),
-                                        }),
-                                    })
-                                },
-                                True => cfg_inv.chain_first(hs2, constructor(w).bind(λ sc => match sc {
-                                    Refused(_) => synth_record(w, g.locals, hs2, sub(hs2, unp2), cfg_inv.solve_leaf_hgrind(hs2)),
-                                    Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
-                                        prove_fields(sp.branches, g.locals, fnames, 0, sub(hs2, unp2)).bind(λ fo => match fo.all {
-                                            True => close(sp.id, fo.proofs).bind(λ cl => match cl {
-                                                Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
-                                                Accepted(h) => pure(Hd(h)),
-                                            }),
-                                            False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
-                                        })),
-                                })),
-                            }))))
-                    })
+            let after = λ (current: SpiCfg) (prior: List<Expr>) (seen: List<Nat>) => unfold_alias_here(goal().bind(λ g =>
+                unpack_record_hyps_list(seen, g.locals, []).bind(λ fields => {
+                    let hs = fields ++ prior;
+                    let ids = mark_all_ids(seen, g.locals);
+                    // A match split replaces locals, so start each branch
+                    // from the hints and marks before unpacking them.
+                    spi_push_goal(g, current, hs,
+                        push_inv_go(d, current.with_split_depth(0), hs, ids, False),
+                        push_inv_go(d, current, hs, ids, False),
+                        λ u => push_inv_go(d, current.with_under(u), hs, ids, True),
+                        λ u flds => push_inv_go(d, current.with_under(u), flds ++ prior, seen, True))
                 })));
             let invert = intro_all_u(32, cfg.under, λ u => pre_invert_and_push(16, cfg.with_under(u), hints, unpacked, [], [], after));
             match fresh {

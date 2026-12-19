@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, availableMemoryKib, binaryOf, cgroupWorkingSet, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseSimHost, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, selectSuiteArtifacts, shardTestName, suiteDaemonConfig, suiteTimeoutSeconds, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -20,6 +22,47 @@ test("artifact discovery keeps test-profile executables once", () => {
     package_id: "path+file:///work/crates/kernel-lib#heather-kernel-lib@0.0.1",
     target: { name: "heather_kernel", kind: ["lib"], src_path: "/work/crates/kernel-lib/../kernel/src/lib.rs" } };
   assert.equal(parseArtifacts(JSON.stringify(unit), "/work")[0].label, "heather-kernel (crates/kernel/src/lib.rs)");
+});
+
+test("only the unfiltered fast lane narrows whole acceptance categories and keeps small controls", () => {
+  const labels = [
+    "crates/cli/tests/native.rs",
+    "crates/cli/tests/native_owned.rs",
+    "crates/cli/tests/native_future.rs",
+    "crates/elab/tests/native_future.rs",
+    "crates/cli/tests/library.rs",
+    "heather-cli (crates/cli/src/main.rs)",
+    "crates/cli/tests/perf_heatmap.rs",
+    "crates/core-kernel/tests/library_sweep.rs",
+    "crates/core-kernel/tests/future_sweep.rs",
+    "crates/export/tests/library_sweep.rs",
+    "crates/kernel/tests/eval_bitfold_fuzz.rs",
+    "crates/elab/tests/frontend_bench_smoke.rs",
+  ];
+  const artifacts = labels.map((label) => ({ label }));
+  const fast = selectSuiteArtifacts(artifacts, true);
+  const kept = new Map(fast.map((target) => [target.label, target.args ?? []]));
+  assert.deepEqual([...kept.keys()], labels.filter((label) => ![
+    "crates/cli/tests/native_owned.rs", "crates/cli/tests/native_future.rs", "crates/core-kernel/tests/future_sweep.rs",
+  ].includes(label)));
+  assert.deepEqual(kept.get("crates/cli/tests/native.rs"), ["--exact",
+    "missing_support_library_errors_explicitly", "substituted_support_module_is_refused", "support_dir_flag_and_env_work_out_of_tree"]);
+  assert.deepEqual(kept.get("crates/cli/tests/library.rs"), ["--skip", "every_library_module_checks"]);
+  assert.deepEqual(kept.get("heather-cli (crates/cli/src/main.rs)"), ["--skip", "native::tests::the_bundled_library_checks"]);
+  assert.deepEqual(kept.get("crates/cli/tests/perf_heatmap.rs"), ["--skip", "native_owned_explain_optimizer_pass_impact_and_json"]);
+  assert.deepEqual(kept.get("crates/elab/tests/frontend_bench_smoke.rs"), ["--skip", "every_family_builds_validates_and_runs_one_round"]);
+  assert.deepEqual(kept.get("crates/core-kernel/tests/library_sweep.rs"), ["--exact", "k0_checks_std_list_closure", "k0_checks_semiring_pruned"]);
+  assert.deepEqual(kept.get("crates/export/tests/library_sweep.rs"), ["--exact", "std_list_closure_exports"]);
+  assert.deepEqual(kept.get("crates/kernel/tests/eval_bitfold_fuzz.rs"), []);
+  // A typo in a smoke name can give a successful zero-test run. Check the
+  // actual targets, including on hosts where the native tests are cfg'd out.
+  for (const [label, args] of kept) {
+    if (!args.length) continue;
+    const file = label.startsWith("heather-cli (") ? "crates/cli/src/native.rs" : label;
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    for (const name of args.slice(1)) assert.ok(source.includes(`fn ${name.split("::").at(-1)}(`), `${file} lost ${name}`);
+  }
+  assert.deepEqual(selectSuiteArtifacts(artifacts, false), labels.map((label) => ({ label })));
 });
 
 test("a family binary runs as one shard per member file, labelled as that file", () => {
@@ -169,17 +212,20 @@ test("a prerequisite starts first and only its readers wait for it", async () =>
   const write = process.stdout.write;
   try {
     const built = join(dir, "built");
+    const independent = join(dir, "independent");
     const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
     // The gate publishes its store only at the end; a reader that started
     // early would find it missing and fail, and an independent target runs
-    // while the gate is still going.
+    // while the gate is still going. Wait for that target's signal rather
+    // than assuming it starts within a fixed fraction of a second.
     const targets = orderTargets([
       { name: "native_cat", label: "native_cat.rs", executable: "bash", args: ["-c",
         '[[ -f "$1" ]] && printf "%s\\n" "$2"', "reader", built, summary] },
       { name: "lib_std_list", label: "lib_std_list.rs", executable: "bash", args: ["-c",
-        '[[ ! -f "$1" ]] && printf "%s\\n" "$2"', "independent", built, summary] },
+        '[[ ! -f "$1" ]] && touch "$3" && printf "%s\\n" "$2"', "independent", built, summary, independent] },
       { name: "library", label: "library.rs", executable: "bash", args: ["-c",
-        'sleep 0.5; touch "$1"; printf "%s\\n" "$2"', "gate", built, summary] },
+        'for ((i=0; i<500; i++)); do [[ -f "$3" ]] && break; sleep 0.01; done; ' +
+        '[[ -f "$3" ]] && touch "$1" && printf "%s\\n" "$2"', "gate", built, summary, independent] },
     ], new Map([["native_cat.rs", 900], ["lib_std_list.rs", 800], ["library.rs", 1]]));
     assert.deepEqual(targets.map((t) => [t.name, t.after]),
       [["library", []], ["native_cat", ["library"]], ["lib_std_list", []]]);
@@ -353,11 +399,24 @@ test("the sampler keeps each process below a root by its own CPU, not its childr
 
 test("a target's spawned child is sampled as a process of its own", { skip: process.platform !== "linux" }, async () => {
   const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
-  // Give the sampler a fixed amount of child CPU to observe. A wall
-  // clock loop can finish below the assertion on a busy builder.
-  const busy = "for (;;) { const {user, system} = process.cpuUsage(); if (user + system >= 1200000) break; }";
+  // A fixed CPU burst can finish between two /proc scans under load.
+  // Keep working until the sampler observes the child. The runner's
+  // ten-second wall limit still fails the test if sampling breaks.
+  const dir = mkdtempSync(join(tmpdir(), "heather-sampled-"));
+  const ack = join(dir, "sampled");
+  const busy = "const fs = require('node:fs'); while (process.cpuUsage().user < 800000 || !fs.existsSync(process.argv[1])) { for (let i = 0; i < 100000; i++) {} }";
+  class AcknowledgingSampler extends ProcessSampler {
+    sample() {
+      super.sample();
+      for (const { seen } of this.roots.values()) {
+        for (const p of seen.values()) {
+          if (!p.root && p.command.includes("process.cpuUsage") && p.cpu >= 0.8) writeFileSync(ack, "");
+        }
+      }
+    }
+  }
   const targets = [{ label: "spawns.rs", name: "spawns", executable: "bash", args: ["-c",
-    '"$2" -e "$3" && printf "%s\\n" "$1"', "spawns", summary, process.execPath, busy] }];
+    '"$2" -e "$3" "$4" && printf "%s\n" "$1"', "spawns", summary, process.execPath, busy, ack] }];
   const write = process.stdout.write;
   let runs;
   try {
@@ -365,9 +424,10 @@ test("a target's spawned child is sampled as a process of its own", { skip: proc
     process.stdout.write = function(chunk, ...args) {
       return /^\[(start|done )/.test(chunk.toString()) ? true : write.call(this, chunk, ...args);
     };
-    runs = await runTargets(targets, 1, [], true, {}, null, 10, new ProcessSampler({ intervalMs: 100 }));
+    runs = await runTargets(targets, 1, [], true, {}, null, 10, new AcknowledgingSampler({ intervalMs: 100 }));
   } finally {
     process.stdout.write = write;
+    rmSync(dir, { recursive: true, force: true });
   }
   const [run] = runs;
   assert.match(run.output, /test result: ok/);
@@ -395,14 +455,14 @@ test("suite daemon config scales across small, medium, and large hosts and respe
   assert.equal(medCfg.maxWorlds, 4);
   assert.equal(jobBounds("auto", twentyFree, 16, "", "", medCfg.extraReserveKib, 1024 * 1024).jobs, 8);
   // Small / cloud host (6–16 GiB free, e.g. 4 cores / 15 GiB box with 10 GiB free):
-  // compact 2–3 worker daemon with 3 jobs so native tests still run concurrently.
+  // One heavy worker, with three runner jobs so native tests can still overlap.
   const smallCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: tenFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(smallCfg.workers, 3);
+  assert.equal(smallCfg.workers, 1);
   assert.equal(smallCfg.maxWorlds, 3);
   assert.ok(smallCfg.softRssMb >= 2560 && smallCfg.softRssMb <= 5120, String(smallCfg.softRssMb));
   assert.equal(jobBounds("auto", tenFree, 4, "", "", smallCfg.extraReserveKib, 1024 * 1024).jobs, 3);
   const tinyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 3, meminfo: sevenFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.equal(tinyCfg.workers, 2);
+  assert.equal(tinyCfg.workers, 1);
   assert.equal(tinyCfg.maxWorlds, 3);
   // Simulation cap turns a 30 GiB host into a 10 GiB small host cleanly.
   const sim = parseSimHost({ HEATHER_SIM_CPUS: "4", HEATHER_SIM_AVAIL_GIB: "10" });
@@ -475,10 +535,12 @@ test("run-history delta skips failed runs and formats wall/CPU/RSS changes", () 
   const dir = mkdtempSync(join(tmpdir(), "heather-hist-"));
   const file = join(dir, "test-run-history.tsv");
   writeFileSync(file, [
-    "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib",
+    "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\toutcome",
     "2026-12-05T01:00:00Z\taaa1111\tfull\t60.00\t400.00\t250.0\t150.0\t4296\t0\t3\t7\t6\t8192.0\t7168.0\t30000.0",
     "2026-12-05T01:05:00Z\tbbb2222\tfull\t99.00\t500.00\t300.0\t200.0\t4290\t6\t3\t7\t6\t9000.0\t8000.0\t25000.0",
     "2026-12-05T01:10:00Z\tccc3333\tfast\t12.00\t40.00\t30.0\t0.0\t3000\t0\t3\t7\t0\t2048.0\t\t32000.0",
+    "2026-12-05T02:00:00Z\tddd4444\tfull\t600\t600\t5.3\t\t0\t0\t1\t1\t0\t3277\t\t3.4",
+    "2026-12-05T03:00:00Z\teee5555\tfull\t1800\t1800\t10\t\t99\t0\t1\t1\t0\t3277\t\t3.4\tincomplete",
   ].join("\n") + "\n");
   try {
     const prev = loadLastRunSummary(file, "full");
@@ -546,12 +608,45 @@ test("RSS history weights heavy targets and runTargets respects slot budgets", a
   }
 });
 
-test("suiteTimeoutSeconds defaults to 600s locally, 1800s on cloud, and respects overrides", () => {
+test("the exact suite has its own bounded deadline and still accepts explicit overrides", () => {
+  assert.equal(suiteTimeoutSeconds({}, "full"), 14400);
+  assert.equal(suiteTimeoutSeconds({ CLAUDE_CODE_REMOTE: "true" }, "full"), 14400);
+  assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "120" }, "full"), 120);
+  assert.equal(suiteTimeoutSeconds({}, "pr"), 600);
   assert.equal(suiteTimeoutSeconds({}), 600);
   assert.equal(suiteTimeoutSeconds({ CLAUDE_CODE_REMOTE: "true" }), 1800);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "300" }), 300);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "0" }), null);
   assert.equal(suiteTimeoutSeconds({ HEATHER_SUITE_TIMEOUT_SECS: "off" }), null);
+});
+
+test("a killed zero-failure run stays incomplete in the summary and history", () => {
+  const dir = mkdtempSync(join(tmpdir(), "heather-incomplete-"));
+  try {
+    const executable = join(dir, "interrupted");
+    writeFileSync(executable, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o700 });
+    const manifest = join(dir, "manifest");
+    writeFileSync(manifest, JSON.stringify({
+      reason: "compiler-artifact", profile: { test: true }, executable,
+      package_id: "test", target: { name: "interrupted", kind: ["test"], src_path: "tests/interrupted.rs" },
+    }));
+    const docs = join(dir, "docs");
+    writeFileSync(docs, "");
+    const runner = fileURLToPath(new URL("./run-test-targets.mjs", import.meta.url));
+    const run = spawnSync(process.execPath, [runner, "--manifest", manifest, "--jobs", "1",
+      "--timings", join(dir, "test-target-timings-full.tsv"), "--doc-packages", docs], {
+      cwd: dir, encoding: "utf8", timeout: 15000,
+      env: { ...process.env, HEATHER_TEST_START_SHA: "abc123", HEATHER_SUITE_TIMEOUT_SECS: "" },
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, /suite deadline \(full\): 14400s/);
+    assert.match(run.stdout, /== suite: INCOMPLETE .*0 failed/);
+    const history = join(dir, "test-run-history.tsv");
+    assert.match(readFileSync(history, "utf8"), /\tabc123\tfull\t.*\tincomplete\n/);
+    assert.equal(loadLastRunSummary(history, "full"), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("runTargets aborts active and pending targets when the suite wall-clock ceiling expires", async () => {
@@ -582,4 +677,58 @@ test("runTargets aborts active and pending targets when the suite wall-clock cei
     process.stdout.write = write;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("losing the daemon kills active groups and cancels queued work even with keep-going", async () => {
+  const failure = new AbortController();
+  const targets = ["running", "queued"].map((name) => ({
+    name, label: name, executable: "bash", args: ["-c", "sleep 15"], usesDaemon: true,
+  }));
+  const start = () => runTargets(targets, 1, [], true, {}, null, 5,
+    new ProcessSampler({ enabled: false }), null, Infinity, 4, failure);
+  const write = process.stdout.write;
+  let received = "";
+  process.stdout.write = function (chunk, ...args) {
+    if (!String(chunk).startsWith("[")) return write.call(this, chunk, ...args);
+    received += chunk;
+    return true;
+  };
+  try {
+    const active = start();
+    failure.abort("suite daemon lost");
+    const runs = await active;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].signal, "SIGKILL");
+    assert.match(received, /suite daemon lost; 0\/2 done, 1 unstarted, killing 1 active: running/);
+    assert.deepEqual(await start(), [], "no fallback run if it died during startup");
+  } finally {
+    process.stdout.write = write;
+  }
+});
+
+test("the last slot prefers ready local work to another waiting daemon client", async () => {
+  const targets = ["client1", "client2", "client3", "local"].map((name) => ({
+    name, label: name, executable: "bash", usesDaemon: name !== "local",
+    args: ["-c", "echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'"],
+  }));
+  const starts = [];
+  const write = process.stdout.write;
+  process.stdout.write = function (chunk, ...args) {
+    if (String(chunk).startsWith("[start ")) starts.push(chunk.trim().split(" ").at(-1));
+    return String(chunk).startsWith("[") ? true : write.call(this, chunk, ...args);
+  };
+  try {
+    await runTargets(targets, 3, [], true, {}, null, 5, new ProcessSampler({ enabled: false }));
+    assert.deepEqual(starts, ["client1", "client2", "local", "client3"]);
+  } finally {
+    process.stdout.write = write;
+  }
+});
+
+test("a warm file cache does not consume the suite's worker budget", () => {
+  const stat = "inactive_file 7000\nfile_dirty 400\nfile_writeback 100\nactive_file 2000\n";
+  assert.equal(cgroupWorkingSet("10000\n", stat), "3500");
+  assert.equal(cgroupWorkingSet("10000", "inactive_file 7000\n"), "10000");
+  assert.equal(cgroupWorkingSet("100", stat), "100");
+  assert.equal(cgroupWorkingSet("", stat), "");
 });

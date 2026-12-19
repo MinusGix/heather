@@ -13,8 +13,8 @@ use crate::Elaborator;
 use crate::function_ir_cert::{self as cert, Node, Port, Region};
 
 mod program;
-pub use program::{reflect_program, evaluate_numbers, evaluate_numbers_in, RunSession, traced, evaluate_number, with_reads, read_sharing, Reads, ids, ProgramFunction, ProgramRegion, ReflectedProgram};
-pub(crate) use program::{run_csimp, run_prims};
+pub use program::{run_program, reflect_program, evaluate_numbers, evaluate_numbers_in, RunSession, traced, evaluate_number, with_reads, read_sharing, Reads, ids, ProgramFunction, ProgramRegion, ReflectedProgram};
+pub(crate) use program::{run_csimp, run_prims, RUN_PRIMS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceError {

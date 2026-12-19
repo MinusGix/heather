@@ -181,6 +181,7 @@ mod defaults;
 mod demand;
 pub mod decl_record;
 pub mod demand_index;
+pub mod import_graph;
 mod datarepr;
 pub mod codes;
 mod diagnostics;
@@ -212,6 +213,7 @@ mod iwf_confusion;
 mod iwf_family;
 mod iwf_w;
 mod gendefs;
+mod generator_reads;
 mod generalize;
 mod readings;
 mod goal_combinators;
@@ -267,8 +269,8 @@ mod session;
 pub use decl_record::{CyclicElabOutcome, DeclRecord, DeclReplayProvider};
 pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, OnlyRefused, SliceReport};
 pub use module_image::{
-    ModuleImageDecodeError, ModuleImageLimits, decode_decl_records, decode_scopes,
-    encode_decl_records, encode_scopes, image_format,
+    ModuleImageDecodeError, ModuleImageLimits, ReplayRecords, decode_decl_records, decode_scopes,
+    encode_decl_records, encode_replay_environment, encode_scopes, image_format,
 };
 #[doc(hidden)]
 pub use module_image::stack_checks as module_image_stack_checks;
@@ -3134,7 +3136,7 @@ impl Elaborator {
         if matches!(declared, NameRes::Found(_)) {
             return declared;
         }
-        if let Some(why) = self.pass.unfold_refusals.borrow().get(name) {
+        if let Some(why) = Declarations(self).unfold_refusal(name) {
             // A reason that already names the document that explains it — a
             // group's, `docs/language/recursion/mutual-recursion-design.md` §6 — points there
             // instead.

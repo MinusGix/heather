@@ -37,6 +37,7 @@ export import solver_elementary;
 export import solver_frame;
 export import solver_induct;
 export import solver_laws;
+export import solver_loop;
 export import solver_mem;
 export import solver_observation;
 // The induction and elementary solvers import shared helpers directly.

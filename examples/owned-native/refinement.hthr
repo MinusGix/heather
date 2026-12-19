@@ -7,7 +7,7 @@ import nat;
 import option;
 import list;
 import bytes_level;
-import bytes_level_agree;
+import bytes_level_move;
 import bytes_level_replay;
 import bytes_level_search;
 import function_ir;
@@ -57,7 +57,7 @@ fn choose(p: Program, cost: Program → Nat) → Checked(p) {
 }
 
 theorem choose_refines(p: Program, cost: Program → Nat): Refines(p, choose(p, cost).program) {
-    refines_of_same(p, choose(p, cost).program, choose(p, cost).correct.left)
+    runs_same_refines(p, choose(p, cost).program, choose(p, cost).correct)
 }
 
 // A two-leaf version of top_byte. The shift and the mask meet after merge.

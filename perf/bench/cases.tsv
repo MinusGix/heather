@@ -35,3 +35,9 @@ ownership/done-goal	only	lib/lang/ownership/placement_call.hthr	done_goal		heavi
 owned/cold-buckets	owned-cold	examples/owned-native/arith.hthr	buckets	--arg zeros:5 --arg 3,8,13,21,34,55 --arg 6 --arg 5	cold compile-owned (read-back, lowering, staged certification) over warm lib/: tracks both cold owned time (~8-9s) and peak process RSS (~1.8 GiB)
 owned/cc-solve-elab	only	lib/native/solver/cc_native.hthr	cc_solve		heaviest multi-function owned fn elaboration item (43 routines): tracks owned::elaborate call-DAG reflection, checking, and placement (~24s, ~1.4 GiB value arena)
 owned/cold-cc-solve	owned-cold	lib/native/solver/cc_native.hthr	cc_solve	--arg zeros:24 --arg 0	multi-function 43-routine cold compile-owned (single-pass bundle read-back, bytes_level planning/lowering, linear staged certificate + SpecTotal) over warm lib/
+loop/sum_two	runtime	lib/_tests/native/runtime/runtime_span_joins_tests.hthr	Bytes::sum_two		read-only control for span loop decrease search
+loop/clear_sevens	runtime	lib/_tests/native/runtime/runtime_span_joins_tests.hthr	Bytes::clear_sevens		one conditional store followed by an unconditional index increment
+loop/mark_first	runtime	lib/_tests/native/runtime/runtime_span_joins_tests.hthr	Bytes::mark_first		nested branch joining a span and a word
+loop/port_count_clear_word	runtime	lib/_tests/native/runtime/runtime_ports_tests.hthr	Bytes::port_count_clear_word		counted loop joining a count and a span after a store
+loop/clear_stuck	runtime	lib/_tests/native/runtime/runtime_span_joins_tests.hthr	Bytes::clear_stuck	--expectations	one arm leaves the index unchanged, must refuse the decrease
+linked/cutsat_solve	linked-cold	lib/native/solver/cutsat_native.hthr	cutsat_solve		native_linked cold assembly and checked certificate over warm imports

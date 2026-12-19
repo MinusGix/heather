@@ -143,6 +143,84 @@ fn cyclic_demand_follows_implicit_common_reexports_before_first_use() {
 }
 
 #[test]
+fn cyclic_expectations_replay_only_matched_refusals_and_keep_accepted_items() {
+    let root = scratch_dir("cyclic-expectations");
+    let cache = root.join("cache");
+    let base = "import peer;\nfn seed() -> Nat { 1 }\n";
+    std::fs::write(root.join("base.hthr"), base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;\nfn other() -> Nat { seed() }\n").unwrap();
+    let cases = "import base;\n\
+                 fn accepted() -> Nat { 4 }\n\
+                 // expect-error(kernel)\n\
+                 theorem wrong(): seed() = 2 { refl }\n\
+                 fn after() -> Nat { accepted() }\n";
+    std::fs::write(root.join("cases.hthr"), cases).unwrap();
+    std::fs::write(root.join("client.hthr"),
+        "import cases;\ntheorem uses(): after() = 4 { refl }\n").unwrap();
+    let check = |file| run_check(&root, &cache, &["-L", ".", "--expectations", "--timings", "-"], file);
+    let matched = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 expected refusal matched"), "{out:?}");
+    };
+    let cold = check("cases.hthr");
+    matched(&cold);
+    assert!(fresh_items(&String::from_utf8_lossy(&cold.stderr), "cases").contains(&"wrong"));
+    let warm = check("cases.hthr");
+    matched(&warm);
+    assert!(fresh_items(&String::from_utf8_lossy(&warm.stderr), "cases").is_empty(), "{warm:?}");
+
+    // The importing theorem needs the successful declarations on both sides
+    // of the refusal, even when the checker replays the entire dependency.
+    matched(&check("client.hthr"));
+    let imported = check("client.hthr");
+    matched(&imported);
+    assert!(fresh_items(&String::from_utf8_lossy(&imported.stderr), "cases").is_empty(), "{imported:?}");
+
+    let plain = run_check(&root, &cache, &["-L", "."], "cases.hthr");
+    assert_eq!(plain.status.code(), Some(1), "{plain:?}");
+    assert!(String::from_utf8_lossy(&plain.stderr).contains("the kernel rejected `wrong`"), "{plain:?}");
+
+    std::fs::write(root.join("cases.hthr"), cases.replace("(kernel)", "(mismatch)")).unwrap();
+    let mismatch = check("cases.hthr");
+    assert_eq!(mismatch.status.code(), Some(1), "{mismatch:?}");
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("not as `expect-error(mismatch)`"), "{mismatch:?}");
+    std::fs::write(root.join("cases.hthr"), cases).unwrap();
+    std::fs::write(root.join("base.hthr"), base.replace("{ 1 }", "{ 2 }")).unwrap();
+    let now_valid = check("cases.hthr");
+    assert_eq!(now_valid.status.code(), Some(1), "{now_valid:?}");
+    assert!(String::from_utf8_lossy(&now_valid.stderr).contains("this declaration checks"), "{now_valid:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cyclic_replay_restores_an_inline_record_before_field_projection() {
+    let root = scratch_dir("inline-record");
+    let cache = root.join("cache");
+    // Witness<Type> lies above the generated Ty 0 code's level. The theorem
+    // carries an inline tag and no kernel dependency on the record declaration.
+    std::fs::write(root.join("up.hthr"),
+        "import peer;\n\
+         record Witness<A> { head: A }\n\
+         theorem witness(n: Type): Witness<Type> { Witness(n) }\n").unwrap();
+    std::fs::write(root.join("peer.hthr"), "import up;\nfn other() -> Nat { 1 }\n").unwrap();
+    let client = "import up;\nfn use_head(n: Type) -> Type { let w = witness(n); w.head }\n";
+    std::fs::write(root.join("client.hthr"), client).unwrap();
+
+    let check = || run_check(&root, &cache, &["-L", "."], "client.hthr");
+    let cold = check();
+    assert!(cold.status.success(), "{cold:?}");
+    let warm = check();
+    assert!(warm.status.success(), "{warm:?}");
+
+    std::fs::write(root.join("client.hthr"), client.replace("w.head", "w.missing")).unwrap();
+    let rejected = check();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("`Witness` has no field `missing`"),
+        "{rejected:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
     let root = scratch_dir("direct-leaf");
     let cache = root.join("cache");
@@ -1157,6 +1235,60 @@ fn cyclic_exact_hit_depends_on_an_imported_default() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+// Demand enough of the cyclic import to get a full ordered snapshot
+// instead of just the per-module patch for a tiny dependency.
+fn proof_import(root: &Path) -> String {
+    // A demanded upstream register def carries a dispatch tag. The
+    // original proof index must still be usable after a daemon restart.
+    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n\
+        record Seed { n: Nat }\nregister def seed: Seed = Seed(f0());\n\
+        fn f1() -> Nat { seed.n }\n");
+    for i in 2..10 {
+        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
+    }
+    base.push_str("theorem upstream(): f9() = 7 { refl }\n");
+    std::fs::write(root.join("base.hthr"), &base).unwrap();
+    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    base
+}
+
+#[test]
+fn proof_edits_replay_builtin_registrations_but_cannot_hide_a_cycle() {
+    let root = scratch_dir("proof-registration");
+    let cache = root.join("cache");
+    proof_import(&root);
+    let mut src = String::from("import base;\nrecord Fact { n: Nat, proof: n = 7 }\n");
+    for i in 0..22 {
+        src.push_str(&format!("theorem before{i}(): f9() = 7 {{ refl }}\n"));
+    }
+    src.push_str("theorem good(): f9() = 7 { refl }\n\
+        register def entry: Fact = Fact(f9(), good());\n\
+        theorem use_entry(): f9() = 7 { entry.proof }\n");
+    let check = |body: &str| {
+        std::fs::write(root.join("client.hthr"), src.replace("good(): f9() = 7 { refl }",
+            &format!("good(): f9() = 7 {{ {body} }}"))).unwrap();
+        run_check(&root, &cache, &["--timings", "proof.tsv", "--kernel-workers", "1"], "client.hthr")
+    };
+    // Prime both the import closure and the ordered demand snapshot.
+    for body in ["refl", "refl", "before0()", "before1()"] {
+        let out = check(body);
+        assert!(out.status.success(), "{out:?}");
+        if body != "refl" {
+            let log = std::fs::read_to_string(root.join("proof.tsv")).unwrap();
+            assert_eq!(fresh_items(&log, "client"), ["good"]);
+        }
+    }
+    // The registration depends on good. It may only replay after good
+    // commits, even though its reference to the proof can be erased.
+    let cycle = check("entry.proof");
+    assert_eq!(cycle.status.code(), Some(1), "{cycle:?}");
+    assert!(String::from_utf8_lossy(&cycle.stderr).contains("cyclic dependency"), "{cycle:?}");
+    let undo = check("before0()");
+    assert!(undo.status.success() && String::from_utf8_lossy(&undo.stdout)
+        .contains("1 semantic module replayed"), "{undo:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[cfg(unix)]
 #[test]
 fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
@@ -1164,18 +1296,13 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     let sock = root.join("d.sock");
     let cache = root.join("cache");
     let _guard = DaemonGuard { root: root.clone(), sock: sock.clone() };
-    let mut base = String::from("import peer;\nfn f0() -> Nat { 7 }\n");
-    for i in 1..10 {
-        base.push_str(&format!("fn f{i}() -> Nat {{ f{}() }}\n", i - 1));
-    }
-    base.push_str("theorem upstream(): f9() = 7 { refl }\n");
-    std::fs::write(root.join("base.hthr"), &base).unwrap();
-    std::fs::write(root.join("peer.hthr"), "import base;").unwrap();
+    let base = proof_import(&root);
     let mut client = String::from("import base;\n");
     for i in 0..20 {
         client.push_str(&format!("theorem good{i}(): f9() = 7 {{ refl }}\n"));
     }
     client.push_str("theorem later(): f9() = 7 { good15() }\n");
+    client.push_str("fn post() → Nat { f9() }\ntheorem uses_post(): post() = 7 { refl }\n");
     client.push_str("fn apply(f: Nat → Nat → Nat) → Nat { f(0)(1) }\n");
     let change = |name: &str, proof: &str, ok: bool| {
         let src = client.replace(&format!("{name}(): f9() = 7 {{ refl }}"),
@@ -1276,7 +1403,14 @@ fn resident_proof_edits_keep_the_verified_suffix_until_a_new_demand() {
     // A forward reference is fine. A cycle through an erased proof
     // must fail both with and without the checkpoint.
     let forward = check("good16()", true);
+    // A new demand leaves the isolated checkpoint and builds a driver
+    // log. The next forward edit can resume that same ordered prefix.
     assert!(count(&forward, "decl_lookups") > 0, "{forward}");
+    let resumed = check("good16( )", true);
+    // Only uses_post and (if the proof reference survives) later need suffix bindings.
+    // good17..19 and post still depend solely on the verified prefix.
+    assert!((1..=2).contains(&count(&resumed, "decl_lookups")), "{resumed}");
+    assert_eq!(count(&resumed, "decl_records_decoded"), 0);
     check("later()", false);
     for store in [&cache, &root.join("cold")] {
         let out = run_check(&root, store, &[], "client.hthr");
@@ -1464,4 +1598,26 @@ fn facade_edits_agree_with_cold_checks() {
             }
         }
     }
+}
+
+#[test]
+fn cached_check_recovers_independent_errors_below_an_import_cycle() {
+    let dir = scratch_dir("cycle-diagnostics");
+    let cache = dir.join("images");
+    std::fs::write(dir.join("leftdep.hthr"), "import rightdep; fn leftname() -> Nat { 1 }").unwrap();
+    std::fs::write(dir.join("rightdep.hthr"), "import leftdep; fn rightname() -> Nat { 2 }").unwrap();
+    let file = dir.join("client.hthr");
+    for flags in [&["-L", ".", "--deny-axioms"][..], &["-L", "."]] {
+        std::fs::write(&file, "import leftdep; fn first() -> Nat { missing_one() }\nfn second() -> Nat { missing_two() }").unwrap();
+        let output = run_check(&dir, &cache, flags, "client.hthr");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{errors}");
+        for name in ["missing_one", "missing_two"] {
+            assert!(errors.contains(&format!("unbound name `{name}`")), "{errors}");
+        }
+        std::fs::write(&file, "import leftdep; fn first() -> Nat { leftname() }").unwrap();
+        let fixed = run_check(&dir, &cache, flags, "client.hthr");
+        assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

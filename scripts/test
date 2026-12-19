@@ -7,22 +7,21 @@
 # machine (it has happened). Under these limits the test process dies alone.
 #
 # Usage: scripts/test [--fast|--pr|--long] [cargo-test args...]
+#        scripts/test --isolate PACKAGE TARGET TEST
+#
+# --isolate builds and runs one integration test with normal process rails
+# and no suite preflights, image warmups or daemon. A missing test fails.
 #
 # --fast replays semantic test images written by other builds of the
 # compiler (HEATHER_SEMANTIC_IMAGES=accept-stale; see tests/support) so a
-# Rust edit does not cold-rebuild every library prefix, and skips the two
-# whole-library acceptance tests that dominate wall
-# time (issues/suite-wall-time-two-tests.md) and the four perturbed-library
-# mutation controls (issues/certgen-harness-cost.md, the 2026-08-12 lever:
-# each control elaborates a `match code` shell, and their whole content is
-# kernel-refusal of mutants — acceptance-class, nothing an inner loop
-# iterates on) and the native x86 certificate gates (crates/cli/tests/native*.rs
-# and their prefix warmup; issues/native-summary-test-cpu-margin.md, ~1200
-# CPU-s that no elaborator edit iterates on) — the inner loop
-# while iterating. The fast lane also disables
-# Cargo's cross-target fail-fast, so a red run shows every failing test
-# binary while the expensive acceptance tests stay skipped.
-# --pr runs every test, like the plain lane, but replays semantic images
+# Rust edit does not cold-rebuild every library prefix. Unfiltered, it
+# omits whole-library checks, native certificate builds, large K0 and export
+# sweeps and the benchmark fixture round. It retains library structure,
+# support discovery and refusal tests, and small K0/export examples.
+# A focused --fast command honours the explicitly requested targets.
+# Both forms skip the full IR fixture and slow_acceptance_* tests.
+# --fast disables Cargo's cross-target fail-fast to show all failing binaries.
+# --pr selects the affected tests and replays semantic images
 # other builds of the compiler wrote, like --fast (kernel-rechecked or
 # vouched for by target/decl-cache). It is a round's final verification:
 # what it leaves out is the exact policy's check that the *current* frontend
@@ -62,38 +61,73 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep the checkout's exit and scope separate from the recorded master
+# evidence. This also runs when a preflight or build fails before the
+# runner can emit a suite line. Sentinel parses that line on stdout.
+checkout=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+export HEATHER_TEST_START_SHA="$checkout"
+scope=full
+isolate=false
+case "${1:-}" in
+  --isolate)
+    if [[ $# != 4 || ! $2 =~ ^[[:alnum:]_-]+$ || ! $3 =~ ^[[:alnum:]_-]+$ || ! $4 =~ ^[[:alnum:]_:]+$ ]]; then
+      echo "usage: scripts/test --isolate PACKAGE TARGET TEST" >&2
+      exit 2
+    fi
+    isolate=true
+    scope="isolated $2 $3::$4"
+    export HEATHER_NO_SEED=1 HEATHER_NO_DAEMON=1
+    unset HEATHER_DAEMON_SOCKET HEATHER_SUITE_DAEMON_SOCKET
+    set -- -p "$2" --test "$3" "$4" -- --exact
+    ;;
+  --pr|--fast|--long) scope=${1#--}; if (( $# > 1 )); then scope="focused $scope"; fi ;;
+  ?*) scope=focused ;;
+esac
+report_checkout() {
+  local code=$?
+  printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
+  scripts/master-status --cached >&2 || echo 'Master verification unavailable.' >&2
+}
+trap report_checkout EXIT
+
 # Cheap and dependency-free: fail the ordinary CI entrypoint when Heather's
 # compiler keywords or fixed symbols drift away from the editor manifest.
 suite_started=$SECONDS
-node scripts/check-tree-sitter-inventory.js
-# crates/elab declares its test targets instead of discovering them (family
-# binaries mount their member files by path), so check no file fell out.
-node scripts/check-elab-test-families.mjs
-node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
-# The library's import graph, read in a second: a stale `// lib-closure:`
-# list or a module nothing reaches would otherwise surface only in
-# `lib_closures` and the whole-library gate, after the build and most of
-# the run (issues/orphan-module-check-before-the-gate.md).
-scripts/lib-closures
-scripts/bytes-level-compare-test
-
-# The kernel's `value-metrics` feature is off in every test target — it is the
-# diagnostic build (`--timings`' value counters, the conv-miss sampler, the
-# `diag_enter` frames), so nothing the suite runs compiles it. That means it
-# can rot silently, and it did: it did not build at 9c16741 and no test
-# noticed. A `cargo check` of that one feature is seconds and closes the hole.
-# A *check*, not tests: the feature changes instrumentation, not judgments.
-cargo check --quiet -p heather-kernel-lib --features value-metrics
-
-# The browser build (crates/web, issues/wasm-build.md) is the elaborator for
-# `wasm32-wasip1`, which no test target compiles, so it would rot the same
-# way: a 64-bit-only layout assertion or a new C dependency breaks it
-# silently. A check, when the target is installed (`scripts/web-build`
-# installs it); it says so when it is not.
-if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1; then
-  cargo check --quiet -p heather-web --target wasm32-wasip1
+if $isolate; then
+  echo "Running $scope without preflights or warmups"
 else
-  echo "scripts/test: wasm32-wasip1 not installed; skipping the browser build check (rustup target add wasm32-wasip1)" >&2
+  node scripts/check-tree-sitter-inventory.js
+  # crates/elab declares its test targets instead of discovering them (family
+  # binaries mount their member files by path), so check no file fell out.
+  node scripts/check-elab-test-families.mjs
+  node --test scripts/test-target-runner.test.mjs scripts/affected-targets.test.mjs
+  python3 scripts/test-master-status.py
+  python3 scripts/test-sentinel.py
+  # The library's import graph, read in a second: a stale `// lib-closure:`
+  # list or a module nothing reaches would otherwise surface only in
+  # `lib_closures` and the whole-library gate, after the build and most of
+  # the run (issues/orphan-module-check-before-the-gate.md).
+  scripts/lib-closures
+  scripts/bytes-level-compare-test
+
+  # The kernel's `value-metrics` feature is off in every test target — it is the
+  # diagnostic build (`--timings`' value counters, the conv-miss sampler, the
+  # `diag_enter` frames), so nothing the suite runs compiles it. That means it
+  # can rot silently, and it did: it did not build at 9c16741 and no test
+  # noticed. A `cargo check` of that one feature is seconds and closes the hole.
+  # A *check*, not tests: the feature changes instrumentation, not judgments.
+  cargo check --quiet -p heather-kernel-lib --features value-metrics
+
+  # The browser build (crates/web, issues/wasm-build.md) is the elaborator for
+  # `wasm32-wasip1`, which no test target compiles, so it would rot the same
+  # way: a 64-bit-only layout assertion or a new C dependency breaks it
+  # silently. A check, when the target is installed (`scripts/web-build`
+  # installs it); it says so when it is not.
+  if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1; then
+    cargo check --quiet -p heather-web --target wasm32-wasip1
+  else
+    echo "scripts/test: wasm32-wasip1 not installed; skipping the browser build check (rustup target add wasm32-wasip1)" >&2
+  fi
 fi
 
 SKIP=()
@@ -123,36 +157,12 @@ if [[ "${1:-}" == --fast ]]; then
   # kernel-checks every binding; what this lane does not verify is that the
   # *current* frontend elaborates unchanged library modules identically —
   # the exact policy does, which the master sentinel runs nightly; a round's
-  # final verification is `--pr`, which runs everything this lane skips.
+  # final verification is `--pr` or the exact suite, depending on the edit.
   export HEATHER_SEMANTIC_IMAGES=accept-stale
   echo "fast lane: semantic test images from other builds are replayed (kernel-rechecked, or vouched for by target/decl-cache); the full lane rebuilds them"
-  # By exact test-fn name; `cargo test -- --skip` applies the filter in
-  # every test binary, where these names are unique. If the caller already
-  # passed a `--`, don't add a second one.
-  SKIP=(--skip the_full_ir_library_checks --skip slow_acceptance_
-        # The native x86 certificate gates (crates/cli/tests/native*.rs):
-        # each spawns a whole `compile-x86` and kernel-checks the generated
-        # certificate, which an elaborator or kernel edit's inner loop
-        # cannot iterate on. Acceptance-class; the full lane runs them.
-        --skip source_nested_conditionals_execute
-        --skip a_call_of_a_deciding_function_is_refused
-        --skip programs_with_calls_execute
-        --skip programs_with_loops_execute
-        --skip loop_sources_are_refused
-        --skip compiled_cat_runs_as_cat
-        --skip every_written_program_gets_its_theorem
-        --skip refused_programs_name_their_reason
-        --skip compiled_tr_program_over_io_runs_as_gnu_tr
-        --skip compiled_yes_runs_as_gnu_yes
-        --skip compiled_wc_prints_counts_as_gnu_wc
-        --skip compiled_head_takes_its_count_as_gnu_head
-        --skip compiled_decimals_round_trip_the_widest_words
-        --skip source_to_native_binary
-        --skip utf8_validator_agrees_with_rust --skip utf8_program_exits_as_rust_decides
-        --skip binary_search_agrees_with_partition_point --skip sort_agrees_with_slice_sort
-        --skip recursive_sum_exits_with_its_value_within_the_levels --skip recursive_sum_stops_one_level_short
-        --skip linked_exports_are_what_the_compiler_emits
-        --skip owned_kernels_)
+  # Global libtest filters apply to every binary. The unfiltered runner
+  # chooses acceptance targets by source path, before scheduling them.
+  SKIP=(--skip the_full_ir_library_checks --skip slow_acceptance_)
 elif [[ "${1:-}" == --pr ]]; then
   shift
   TEST_LANE=pr
@@ -312,7 +322,7 @@ else
     BUILD_ARGS+=(--lib)
   fi
   cargo test "${CARGO_FLAGS[@]}" "${BUILD_ARGS[@]}" --no-run --quiet
-  if [[ "$requested" == *"--test native"* ]]; then
+  if ! $isolate && [[ "$requested" == *"--test native"* ]]; then
     cargo build "${WARMUP_FLAGS[@]}" -p heather-cli --bin heather --quiet --message-format=json > "$manifest"
   fi
 fi
@@ -462,7 +472,7 @@ if (( $# == 0 )); then
   if selected semantic_parser_warmup; then parser_warmup; fi
   # The native tests' prefix is the library gate's build step, which the
   # runner starts first (native_warmup's comment).
-else
+elif ! $isolate; then
   if [[ "$requested" == *"--test native"* ]]; then
     native_warmup
   fi
@@ -519,6 +529,9 @@ if (( $# == 0 )); then
   set +e
   runner_args=(--manifest "$manifest" --timings "target/test-target-timings-${TEST_LANE}.tsv"
                --jobs "${HEATHER_TEST_JOBS:-auto}" --keep-going)
+  if [[ "$TEST_LANE" == fast ]]; then
+    runner_args+=(--fast)
+  fi
   if [[ -n "$PR_BASE" ]]; then
     runner_args+=(--members "$manifest.affected.members" --doc-packages "$manifest.affected.doc")
   fi
@@ -614,6 +627,10 @@ if (( killed > 0 )) || { (( status != 0 )) && (( failed == 0 )); }; then
   printf '\n== suite: INCOMPLETE (a test binary died, exit %d, %d kill/crash lines; %d passed before death, %d failed) ==\n' \
     "$status" "$killed" "$passed" "$failed"
   exit $(( status != 0 ? status : 1 ))
+fi
+if $isolate && (( passed + failed != 1 )); then
+  echo "== suite: INCOMPLETE ($scope selected $((passed + failed)) runnable tests, expected one) =="
+  exit 1
 fi
 printf '\n== suite: %d passed, %d failed, %d ignored ==\n' "$passed" "$failed" "$ignored"
 exit "$status"

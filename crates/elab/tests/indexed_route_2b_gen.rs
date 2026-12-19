@@ -400,6 +400,18 @@ fn an_undetermined_instantiation_is_rejected_and_names_both_escapes() {
 }
 
 #[test]
+fn a_pattern_probe_demands_only_a_later_constructor() {
+    // The column of `r` in Node(a, b, l, r) is unknown to the pattern
+    // prepass. A later function called `r` cannot affect classification.
+    elab(&format!("{ADD}{TREE} fn r() -> Nat {{ count(0, Leaf<Nat>) }}"));
+
+    // A genuine nullary constructor must still be noticed, even when
+    // written later. Silently treating it as a binder would match anything.
+    let m = elab_err(&format!("{ADD}{TREE} inductive Flag {{ r, Other }}"));
+    assert!(m.contains("`r` is a constructor of `Flag`") && m.contains("not known here"), "{m}");
+}
+
+#[test]
 fn conflicting_children_are_rejected() {
     // Axis 4 for the read-back: the instance comes from the *first* child, and
     // every other argument is then checked against it — so two children at

@@ -1,0 +1,61 @@
+// Both ways to finish a placement produce a routine header and body.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_routines;
+import bytes_level_incoming_entry;
+import function_ir_lower;
+import function_ir_lower_calls;
+import function_ir_lower_reads;
+import x86_64_kept;
+import nat;
+import bool;
+import list;
+import option;
+
+theorem Routine::seeded_all(self r: Routine, ps: List<Place>, P: RoutinePlan → Type,
+    wide: (s: Nat) → (n: Nat) → (body: List<Place>) → P(RoutinePlan([Saving(s), CallSlots(n)], body))):
+    r.plan_seeded(ps).All(P) {
+    let cap = r.slot_cap();
+    let ids = r.seeds();
+    let count = ids.homes().len();
+    let plan = compact_slots(ps, cap - count);
+    let slots = plan.fst + count;
+    match ok: ids.within_limit() && slots.leb(cap) && frame_need(plan.snd).leb(slots) {
+        False => trivial,
+        True => wide(places_saves_used(plan.snd), slots, plan.snd),
+    }
+}
+
+theorem Routine::finish_all(self r: Routine, saves, spare: Nat, p: Top, P: RoutinePlan → Type,
+    standard: (body: List<Place>) → P(RoutinePlan(plan_header(r, body), body)),
+    wide: (s: Nat) → (n: Nat) → (body: List<Place>) → P(RoutinePlan([Saving(s), CallSlots(n)], body))):
+    r.plan_finish(saves, spare, p).All(P) {
+    let body = shift_slots(flatten_slots(p.places), places_spills_used(p.places));
+    let plain: Option<RoutinePlan> = match frame_need(body).leb(r.slot_cap()) {
+        False => None, True => Some(RoutinePlan(plan_header(r, body), body)),
+    };
+    let finish: Option<RoutinePlan> = match r.wide() { True => r.plan_seeded(p.places), False => plain };
+    let keep = λ (moves: Lowered) =>
+        moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves));
+    match p.file.move_answers(r.outs(spare), result_registers()) as λ o =>
+        (match o as λ _ => Option<RoutinePlan> {
+            None => None,
+            Some(moves) => match keep(moves) { False => None, True => finish },
+        }).All(P) {
+        None => trivial,
+        Some(moves) => match keep(moves) as λ b => (match b as λ _ => Option<RoutinePlan> { False => None, True => finish }).All(P) {
+            False => trivial,
+            True => match r.wide() as λ b => (match b { True => r.plan_seeded(p.places), False => plain }).All(P) {
+                True => r.seeded_all(p.places, P, wide),
+                False => {
+                    match fits: frame_need(body).leb(r.slot_cap()) {
+                        False => trivial,
+                        True => standard(body),
+                    }
+                },
+            },
+        },
+    }
+}

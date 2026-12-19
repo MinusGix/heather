@@ -77,8 +77,11 @@ fn bundle(search: &[PathBuf], cache_dir: &Path, out: &Path, roots: &[String]) ->
         let search = crate::search_for_path(root, search);
         let files = crate::roots_for_path(root, &search)?;
         let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-        let graph = loader::load_graph(&refs, &search).map_err(|e| e.msg)?;
-        for (module, imports) in graph.modules.iter().zip(&graph.imports) {
+        let closure = loader::load_cyclic_graph(&refs, &search).map_err(|e| e.msg)?;
+        let graph = &closure.graph;
+        for &i in closure.sccs.iter().flatten() {
+            let module = &graph.modules[i];
+            let imports = &graph.imports[i];
             match modules.iter().find(|(m, _)| m.name == module.name) {
                 Some((seen, _)) if seen.src != module.src => {
                     return Err(format!("two modules named `{}`: {} and {}", module.name, seen.path.display(), module.path.display()));

@@ -6871,6 +6871,8 @@ pub enum DemandCheckOutcome {
     Err {
         fail_pos: usize,
         error: ElabError,
+        /// Only one opaque theorem body changed since a verified clean check.
+        isolated_proof_edit: bool,
     },
 }
 
@@ -7100,7 +7102,7 @@ pub fn run_demand_replay(
         Err((fail_pos, error)) => {
             elab.take_omega_reports();
             elab.take_warnings();
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit: false }
         }
     }
 }
@@ -7207,7 +7209,7 @@ pub fn run_demand_only(
         Err((fail_pos, error)) => {
             elab.take_omega_reports();
             elab.take_warnings();
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit: false }
         }
     }
 }
@@ -7453,6 +7455,35 @@ struct CyclicDemandOptions {
     prime_proofs: bool,
 }
 
+/// A reference like `m::f::schema` can require a generator in an import.
+/// Demand replay must rerun that generator from the start on every missing
+/// dependency. With a clean upstream graph, prefer the ordinary SCC checker
+/// which can replay the complete, validated generating module instead.
+/// This is a scheduling hint only. Both routes resolve names independently.
+fn uses_generated_member<'a>(src: &str, imports: impl Iterator<Item = &'a Module>) -> bool {
+    use heather_syntax::lexer::{lex, TokKind};
+    if src.matches("::").nth(1).is_none() { return false; }
+    let Ok(tokens) = lex(src) else { return false };
+    let stems: BTreeSet<_> = tokens.iter().filter_map(|tok| {
+        let TokKind::Ident(name) = &tok.kind else { return None };
+        let (stem, _) = name.rsplit_once("::")?;
+        stem.rsplit_once("::")
+    }).collect();
+    if stems.is_empty() { return false; }
+    imports.into_iter().any(|m| {
+        let name = heather_elab::surface_module_name(&m.name);
+        if !stems.iter().any(|&(owner, _)| owner == name) { return false; }
+        heather_syntax::parse_file(&m.src).is_ok_and(|file| file.items.iter().any(|item| {
+            let stem = match item {
+                heather_syntax::Item::Prefixed(p) => &p.decl.name,
+                heather_syntax::Item::PrefixedRecord(p) => &p.record.name,
+                _ => return false,
+            };
+            stems.contains(&(name.as_str(), stem.as_str()))
+        }))
+    })
+}
+
 fn cyclic_demand_options(src: &str) -> Option<CyclicDemandOptions> {
     use heather_syntax::Item;
     // `generate` items rely on the `tactic` protocol being registered via
@@ -7460,7 +7491,14 @@ fn cyclic_demand_options(src: &str) -> Option<CyclicDemandOptions> {
     // helper like `derive`), so targets containing `generate` stay on the
     // topological SCC replay path.
     let file = heather_syntax::parse_file(src).ok()?;
-    if file.items.iter().any(|it| matches!(it, Item::Generate(_))) { return None; }
+    // A generator on a measured function can also read its generated
+    // unfolding companions (e.g. f::ext and f::irrel). Those accesses are
+    // registered during elaboration and have no independent demand entry.
+    if file.items.iter().any(|it| match it {
+        Item::Generate(_) => true,
+        Item::Prefixed(p) => p.decl.decreases.is_some(),
+        _ => false,
+    }) { return None; }
     // Avoid decoding and preparing the whole original graph just to
     // discover a directive that prevents isolating any proof. The
     // elaborator checks eligibility again after lowering.
@@ -7549,6 +7587,14 @@ pub fn plan_cyclic_demand_replay(
         review,
         meaning_check,
     );
+
+    if let [target] = target_indices
+        && !heather_cache::decl_cache::DeclRecordCache::new(cache_dir).exact_path(exact_key).is_file()
+        && uses_generated_member(&cyclic.graph.modules[*target].src,
+            cyclic.graph.imports[*target].iter().map(|&i| &cyclic.graph.modules[i]))
+    {
+        return None;
+    }
 
     let ordered_mods: Vec<Module> = ordered_indices
         .iter()
@@ -7702,12 +7748,13 @@ pub fn run_resident_cyclic_demand_replay(
         if skip_target_records { &target_names } else { &[] },
         None,
     );
+    let mut isolated_proof_edit = false;
     // Prefixed declarations can inspect siblings. Preserve their original
     // prefix only for a verified change inside a single theorem body.
     if !skip_target_records && let [ord] = plan.ordered_targets.as_slice() {
         let (module, src, profile) = all_specs[*ord];
         if let Some(slot) = resident { provider.retain_prefix(slot, plan.prime_proofs); }
-        provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
+        isolated_proof_edit = provider.prepare_proof_edit(&all_specs, *ord, |old, expected, local| {
             let key = heather_cache::decl_cache::SccCacheKey::compute(
                 &[(module, old, profile)], &plan.upstream_digest, false, false,
             );
@@ -7716,13 +7763,15 @@ pub fn run_resident_cyclic_demand_replay(
                 return Some((start, src.len() as isize - old.len() as isize));
             }
             single_proof_edit(old, src)
-        });
+        }).is_some();
         if let Some(result) =
             provider.recheck_opaque(elab, &all_specs, *ord, plan.exact_key, &plan.tactic_only_upstream)
         {
             let checked = match result {
                 Ok(checked) => checked,
-                Err(error) => return DemandCheckOutcome::Err { fail_pos: plan.ordered_indices[*ord], error },
+                Err(error) => return DemandCheckOutcome::Err {
+                    fail_pos: plan.ordered_indices[*ord], error, isolated_proof_edit,
+                },
             };
             for (_, key) in &plan.target_scc_keys {
                 let iface = heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(*key);
@@ -7766,7 +7815,7 @@ pub fn run_resident_cyclic_demand_replay(
             elab.take_omega_reports();
             elab.take_warnings();
             let fail_pos = plan.ordered_indices.get(fail_ord).copied().unwrap_or(0);
-            DemandCheckOutcome::Err { fail_pos, error }
+            DemandCheckOutcome::Err { fail_pos, error, isolated_proof_edit }
         }
     }
 }
@@ -7787,7 +7836,7 @@ pub fn demand_only_decls(
                     .map(move |n| (format!("{m}::{n}"), OnlyStatus::Ok.as_str()))
             })
             .collect(),
-        DemandCheckOutcome::Err { fail_pos, error } => {
+        DemandCheckOutcome::Err { fail_pos, error, .. } => {
             let fail_mod = modules.get(*fail_pos);
             let err_name = fail_mod.and_then(|m| {
                 let items: Vec<(heather_syntax::Span, String)> =
@@ -7850,13 +7899,37 @@ pub struct CyclicSccRunOptions<'a> {
     pub expectations: bool,
     pub max_module_workers: usize,
     pub target_indices: &'a [usize],
+    /// A singleton rejected during demand replay. Only recover diagnostics for it.
+    pub failed_target: Option<(usize, heather_elab::ElabError)>,
 }
 
 /// One module verdict emitted by [`run_cyclic_sccs`] in strict canonical SCC order.
 pub struct CyclicModuleEvent {
+    /// Already matched on an exact hit. Zero means judge the diagnostics normally.
+    pub expected_refusals: usize,
     pub mod_idx: usize,
     pub errors: Vec<heather_elab::ElabError>,
     pub warnings: Vec<Warning>,
+}
+
+// A negative diagnostic can depend on names that never appear in an
+// accepted term. Bind refusals to the entire input graph and matcher, as
+// well as the actual predecessor world at the point of replay. Never write
+// a clean SCC stamp or offer these images for relocation.
+fn refusal_graph_digest(cyclic: &crate::loader::CyclicGraph, profiles: &[LintProfile]) -> Hash {
+    let mut domain = Sha256::new();
+    domain.update(b"heather/cyclic-refusals/1\0");
+    domain.update(include_bytes!("expect.rs"));
+    for imports in &cyclic.graph.imports {
+        domain.update(&(imports.len() as u64).to_le_bytes());
+        for &idx in imports {
+            domain.update(&(idx as u64).to_le_bytes());
+        }
+    }
+    let specs: Vec<_> = cyclic.graph.modules.iter().zip(profiles)
+        .map(|(m, &profile)| (m.name.as_str(), m.src.as_str(), profile))
+        .collect();
+    heather_cache::decl_cache::SccCacheKey::compute(&specs, &domain.finish(), false, false).0
 }
 
 /// Summary counters returned by [`run_cyclic_sccs`].
@@ -7900,6 +7973,11 @@ pub fn run_cyclic_sccs(
     let decl_cache = opts
         .cache_dir
         .map(heather_cache::decl_cache::DeclRecordCache::new);
+    let refusal_graph = OnceLock::new();
+    let refusal_cache = opts.cache_dir
+        .filter(|_| opts.expectations && opts.freshness == ImageFreshness::Exact
+            && !opts.review && !opts.meaning_check && !check_image_identity_enabled())
+        .map(|dir| ModuleImageCache::new(dir.to_path_buf()));
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
     let mut clean_identities = match opts.cache_dir {
         Some(dir) => probe_cyclic_clean_closure(dir, opts.freshness, cyclic, lint_profiles),
@@ -8002,6 +8080,24 @@ pub fn run_cyclic_sccs(
     let saved_review = elab.review_lints();
     let collect_timings = stats::collecting();
 
+    // Declaration replay stops on its first failure. For a singleton target
+    // the ordinary recovering checker can diagnose the remaining declarations
+    // in a private copy of the pre-module world. Never install this copy or
+    // use its result to turn a failed replay into a success.
+    let failure = |i: usize, first: heather_elab::ElabError, prefix: Option<heather_elab::ParallelWorldFork>| {
+        let m = &cyclic.graph.modules[i];
+        if let Some(prefix) = prefix {
+            let mut recovery = prefix.into_elaborator(1, 1, opts.review);
+            recovery.set_lint_profile(lint_profiles[i]);
+            let errors = recovery.check_module_source(&m.name, &m.src);
+            if errors.len() > 1 && errors.iter().any(|err| err.render(&m.src) == first.render(&m.src)) {
+                return CyclicModuleEvent { expected_refusals: 0, mod_idx: i, errors, warnings: recovery.take_warnings() };
+            }
+        }
+        CyclicModuleEvent { expected_refusals: 0, mod_idx: i, errors: vec![first], warnings: Vec::new() }
+    };
+    let needs_recovery = |scc: &[usize]| scc.len() == 1 && opts.target_indices.contains(&scc[0]);
+
     let run_serial_scc = |elab: &mut Elaborator,
                           psi_index: &mut heather_cache::decl_cache::PsiHashIndex,
                           clean_identities: &mut Vec<Option<[u8; 32]>>,
@@ -8046,6 +8142,7 @@ pub fn run_cyclic_sccs(
                     .iter()
                     .enumerate()
                     .map(|(pos, &i)| CyclicModuleEvent {
+                        expected_refusals: 0,
                         mod_idx: i,
                         errors: Vec::new(),
                         warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
@@ -8059,6 +8156,7 @@ pub fn run_cyclic_sccs(
                 dcache.load_latest(scc_id, opts.freshness)
             };
             elab.reset_value_metrics();
+            let prefix = needs_recovery(scc).then(|| elab.fork_world());
             let res = match &prev_bundle {
                 Some(prev) => {
                     let mut prov = heather_cache::decl_cache::IncrementalDeclProvider::new(
@@ -8091,6 +8189,7 @@ pub fn run_cyclic_sccs(
                         .iter()
                         .enumerate()
                         .map(|(pos, &i)| CyclicModuleEvent {
+                            expected_refusals: 0,
                             mod_idx: i,
                             errors: Vec::new(),
                             warnings: outcome.warnings.get(pos).cloned().unwrap_or_default(),
@@ -8101,15 +8200,7 @@ pub fn run_cyclic_sccs(
                 Err((fail_pos, err)) => {
                     elab.take_omega_reports();
                     elab.take_warnings();
-                    let fail_idx = scc[fail_pos];
-                    (
-                        vec![CyclicModuleEvent {
-                            mod_idx: fail_idx,
-                            errors: vec![err],
-                            warnings: Vec::new(),
-                        }],
-                        true,
-                    )
+                    (vec![failure(scc[fail_pos], err, prefix)], true)
                 }
             }
         } else if scc.len() == 1 {
@@ -8117,12 +8208,43 @@ pub fn run_cyclic_sccs(
             let m = &cyclic.graph.modules[i];
             elab.set_lint_profile(lint_profiles[i]);
             elab.reset_value_metrics();
-            let errors = elab.check_module_source(&m.name, &m.src);
-            elab.take_omega_reports();
-            let warnings = elab.take_warnings();
+            let (errors, warnings) = if let Some(images) = refusal_cache.as_ref().filter(|_| scc_has_expectations) {
+                let graph = refusal_graph.get_or_init(|| refusal_graph_digest(cyclic, lint_profiles));
+                let deps = ModuleDependencyIdentity::new(vec![*graph, psi_index.world_digest(elab)]);
+                let key = ModuleCacheKey::for_source(&m.name, &m.src, &deps, lint_profiles[i]);
+                if let Ok(Some(loaded)) = images.load(key, elab.psi().clone(), m.src.len(), ImageFreshness::Exact)
+                    && loaded.refusals > 0
+                    && loaded.stale.is_none()
+                    && loaded.delta.module() == m.name
+                    && elab.replay_module_delta(&loaded.delta, &deps).is_ok()
+                {
+                    *modules_replayed += 1;
+                    return (vec![CyclicModuleEvent {
+                        mod_idx: i,
+                        expected_refusals: loaded.refusals,
+                        errors: Vec::new(),
+                        warnings: loaded.warnings,
+                    }], false);
+                }
+                let (delta, errors) = elab.check_module_delta_refusing(&m.name, &m.src, deps);
+                elab.take_omega_reports();
+                let warnings = elab.take_warnings();
+                let verdict = crate::expect::judge(&m.src, errors.clone());
+                if verdict.errors.is_empty() && verdict.matched > 0 {
+                    let _ = images.publish_refused(
+                        key, &delta, &warnings, SemanticsIdentity::current(), None, verdict.matched,
+                    );
+                }
+                (errors, warnings)
+            } else {
+                let errors = elab.check_module_source(&m.name, &m.src);
+                elab.take_omega_reports();
+                (errors, elab.take_warnings())
+            };
             let had_err = !errors.is_empty();
             (
                 vec![CyclicModuleEvent {
+                    expected_refusals: 0,
                     mod_idx: i,
                     errors,
                     warnings,
@@ -8145,6 +8267,7 @@ pub fn run_cyclic_sccs(
                         .iter()
                         .enumerate()
                         .map(|(pos, &i)| CyclicModuleEvent {
+                            expected_refusals: 0,
                             mod_idx: i,
                             errors: Vec::new(),
                             warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
@@ -8158,6 +8281,7 @@ pub fn run_cyclic_sccs(
                     let fail_idx = scc[fail_pos];
                     (
                         vec![CyclicModuleEvent {
+                            expected_refusals: 0,
                             mod_idx: fail_idx,
                             errors: vec![err],
                             warnings: Vec::new(),
@@ -8197,12 +8321,16 @@ pub fn run_cyclic_sccs(
                         .iter()
                         .any(|&d| !scc.contains(&d) && mod_failed[d])
                 });
-                if blocked {
+                let rejected = opts.failed_target.as_ref().filter(|(i, _)| scc.as_slice() == [*i]);
+                if blocked || rejected.is_some() {
                     for &i in scc {
                         mod_failed[i] = true;
                     }
                     any_failed = true;
-                    outcomes[s] = Some(Vec::new());
+                    outcomes[s] = Some(match rejected {
+                        Some((i, err)) => vec![failure(*i, err.clone(), (!blocked).then(|| elab.fork_world()))],
+                        None => Vec::new(),
+                    });
                     total_done += 1;
                     for &dep in &dependents[s] {
                         remaining_deps[dep] -= 1;
@@ -8256,6 +8384,7 @@ pub fn run_cyclic_sccs(
                             .iter()
                             .enumerate()
                             .map(|(pos, &i)| CyclicModuleEvent {
+                                expected_refusals: 0,
                                 mod_idx: i,
                                 errors: Vec::new(),
                                 warnings: per_mod_warns.get(pos).cloned().unwrap_or_default(),
@@ -8441,6 +8570,7 @@ pub fn run_cyclic_sccs(
                                     .iter()
                                     .enumerate()
                                     .map(|(pos, &i)| CyclicModuleEvent {
+                                        expected_refusals: 0,
                                         mod_idx: i,
                                         errors: Vec::new(),
                                         warnings: relocated
@@ -8480,11 +8610,8 @@ pub fn run_cyclic_sccs(
                             mod_failed[i] = true;
                         }
                         any_failed = true;
-                        outcomes[s] = Some(vec![CyclicModuleEvent {
-                            mod_idx: fail_idx,
-                            errors: vec![err],
-                            warnings: Vec::new(),
-                        }]);
+                        let prefix = needs_recovery(scc).then(|| elab.fork_world());
+                        outcomes[s] = Some(vec![failure(fail_idx, err, prefix)]);
                     }
                 }
                 total_done += 1;
@@ -8510,6 +8637,26 @@ pub fn run_cyclic_sccs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_members_of_imported_generators_prefer_whole_module_replay() {
+        let m = Module { name: "lib".into(), path: "lib.hthr".into(),
+            src: "runtime fn f(n: Nat) -> Nat { n } fn g() -> Nat { 0 }".into() };
+        let generated = |src| uses_generated_member(src, std::iter::once(&m));
+        assert!(generated("fn a() -> Nat { lib::f::code }"));
+        assert!(!generated("fn a() -> Nat { lib::g::code }"));
+        assert!(!generated("fn a() -> Nat { other::f::code }"));
+        assert!(!generated("fn a() -> Nat { lib::f(1) } // lib::f::code"));
+    }
+
+    #[test]
+    fn measured_generators_load_their_unfolding_companions_together() {
+        let src = "runtime fn f(n: Nat) -> Nat decreases n { n }";
+        assert!(heather_syntax::parse_file(src).is_ok());
+        assert!(cyclic_demand_options(src).is_none());
+        assert!(cyclic_demand_options("runtime fn f(n: Nat) -> Nat { n }").is_some());
+        assert!(cyclic_demand_options("fn f(n: Nat) -> Nat decreases n { n }").is_some());
+    }
 
     #[test]
     fn proof_edits_require_one_unchanged_statement_and_identical_surroundings() {
