@@ -29,7 +29,7 @@ fn ripple(flag: Bool -> Bool -> Bool -> Bool, implicit n: Nat, x: BitVec(n)) ->
     BitVec(n) -> Bool -> BitVec(n) {
     match x {
         Nil => |y: BitVec(0), c: Bool| Nil,
-        Cons(k, a, _, ih) => |y: BitVec(Succ(k)), c: Bool|
+        Cons(k, a, _) with (ih) => |y: BitVec(Succ(k)), c: Bool|
             Cons(k, sum_bit(a, head(y), c), ih(tail(y), flag(a, head(y), c)))
     }
 }
@@ -48,11 +48,11 @@ theorem digit(a: Bool, b: Bool, c: Bool): sum_bit(sum_bit(a, b, c), b, c) == a =
 theorem flag_eq(a: Bool, b: Bool, c: Bool):
     borrow_next(sum_bit(a, b, c), b, c) == carry_majority(a, b, c) = by { finite_cases(a, b, c) };
 
-theorem undo(implicit n: Nat, x: BitVec(n)):
-    Pi(|y: BitVec(n), c: Bool| ripple(borrow_next, ripple(carry_majority, x, y, c), y, c) == x) {
-    match x {
-        Nil => |y: BitVec(0), c: Bool| Refl(),
-        Cons(k, a, t, ih) => |y: BitVec(Succ(k)), c: Bool|
+theorem undo(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool):
+    ripple(borrow_next, ripple(carry_majority, x, y, c), y, c) == x {
+    match x generalizing (y, c) {
+        Nil => Refl(),
+        Cons(_, a, _) with (ih) =>
             by { expose(ripple, digit, flag_eq, ih(tail(y), carry_majority(a, head(y), c))) }
     }
 }
@@ -64,7 +64,7 @@ fn outgoing(flag: Bool -> Bool -> Bool -> Bool, implicit n: Nat, x: BitVec(n)) -
     BitVec(n) -> Bool -> Bool {
     match x {
         Nil => |y: BitVec(0), c: Bool| c,
-        Cons(k, a, _, ih) => |y: BitVec(Succ(k)), c: Bool|
+        Cons(k, a, _) with (ih) => |y: BitVec(Succ(k)), c: Bool|
             ih(tail(y), flag(a, head(y), c))
     }
 }
@@ -74,12 +74,11 @@ fn carry_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> Bool {
 fn borrow_bits(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool) -> Bool {
     outgoing(borrow_next, x, y, c)
 }
-theorem borrow_after_add(implicit n: Nat, x: BitVec(n)):
-    Pi(|y: BitVec(n), c: Bool|
-        outgoing(borrow_next, ripple(carry_majority, x, y, c), y, c) == outgoing(carry_majority, x, y, c)) {
-    match x {
-        Nil => |y: BitVec(0), c: Bool| Refl(),
-        Cons(k, a, t, ih) => |y: BitVec(Succ(k)), c: Bool|
+theorem borrow_after_add(implicit n: Nat, x: BitVec(n), y: BitVec(n), c: Bool):
+    outgoing(borrow_next, ripple(carry_majority, x, y, c), y, c) == outgoing(carry_majority, x, y, c) {
+    match x generalizing (y, c) {
+        Nil => Refl(),
+        Cons(_, a, _) with (ih) =>
             by { expose((ripple, outgoing), flag_eq, ih(tail(y), carry_majority(a, head(y), c))) }
     }
 }

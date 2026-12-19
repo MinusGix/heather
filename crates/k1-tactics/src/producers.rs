@@ -5,6 +5,7 @@ use k1::Kind;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProofError {
     Kernel(Error),
+    NotEquality(usize),
     NotBinary(u32),
     Duplicate(u32),
     Counterexample(Vec<(u32, Expr)>),
@@ -33,7 +34,8 @@ impl From<Error> for ProofError {
 type Proof = std::result::Result<Expr, ProofError>;
 
 impl Simp<'_> {
-    pub(super) fn convertible(&self, x: &Expr, y: &Expr) -> Result<bool> {
+    /// Compare open endpoints under the same telescope used to check proofs.
+    pub fn convertible(&self, x: &Expr, y: &Expr) -> Result<bool> {
         self.env.def_eq(
             self.universes,
             &bind(self.ctx, Lam, x.clone()),
@@ -349,7 +351,7 @@ impl Simp<'_> {
     ) -> std::result::Result<(), ProofError> {
         let ty = self.whnf(&self.infer(p)?)?;
         let Id(_, x, y) = &*ty else {
-            return Err(Error::Expected("equality proof").into());
+            return Err(ProofError::NotEquality(step));
         };
         if !self.convertible(from, x)? {
             return Err(ProofError::Gap {

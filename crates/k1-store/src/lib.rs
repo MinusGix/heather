@@ -50,6 +50,7 @@ pub fn encode(decls: &[Decl<'_>]) -> Result<Vec<u8>, Error> {
     out.extend((decls.len() as u32).to_le_bytes());
     out.extend(size.to_le_bytes());
     out.resize(HEADER, 0);
+    // Every partial offset and the row count fit in the checked u32 total.
     let mut pos = start;
     for d in decls {
         let body = pos + d.interface.len();
@@ -83,7 +84,7 @@ fn offset(bytes: &[u8], pos: usize) -> usize {
 
 pub struct Segment<'a> {
     bytes: &'a [u8],
-    directory: &'a [u8],
+    directory: &'a [[u8; ROW]],
 }
 
 impl<'a> Segment<'a> {
@@ -100,7 +101,9 @@ impl<'a> Segment<'a> {
         if hash(directory) != u64::from_le_bytes(field(bytes, 16)) {
             return Err(Error::Checksum);
         }
-        for row in directory.as_chunks::<ROW>().0 {
+        // directory_end guarantees whole rows. Byte arrays need no alignment.
+        let (directory, _) = directory.as_chunks::<ROW>();
+        for row in directory {
             let (start, body, end) = (offset(row, 0), offset(row, 4), offset(row, 8));
             if start != next || start > body || body > end || end > bytes.len() {
                 return Err(Error::Bounds);
@@ -114,17 +117,15 @@ impl<'a> Segment<'a> {
     }
 
     pub fn len(&self) -> usize {
-        self.directory.len() / ROW
+        self.directory.len()
     }
     pub fn is_empty(&self) -> bool {
         self.directory.is_empty()
     }
 
     pub fn get(&self, id: usize) -> Option<Entry<'a>> {
-        if id >= self.len() {
-            return None;
-        }
-        let row = &self.directory[id * ROW..][..ROW];
+        let row = self.directory.get(id)?;
+        // open validated these ranges in the same immutable bytes.
         let body = offset(row, 4);
         Some(Entry {
             kind: u16::from_le_bytes(field(row, 12)),
@@ -185,7 +186,12 @@ impl BodyRef {
     ) -> std::io::Result<Vec<u8>> {
         use std::io::{ErrorKind, SeekFrom};
         file.seek(SeekFrom::Start(self.offset.into()))?;
-        let mut bytes = vec![0; self.len as usize];
+        let len = self.len as usize;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(len)
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        bytes.resize(len, 0);
         file.read_exact(&mut bytes)?;
         checked(&bytes, self.checksum).map_err(|_| ErrorKind::InvalidData)?;
         Ok(bytes)

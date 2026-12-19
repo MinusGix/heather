@@ -21,6 +21,7 @@ impl Simp<'_> {
     /// Newly generated terms (including recursive calls) are never revisited.
     /// The budget counts simp rewrites. Expansion has its own shared kernel Fuel.
     pub fn expose(&mut self, goal: &Expr, names: &[u32], budget: usize) -> Result<Expr> {
+        self.residual = None;
         self.infer(goal)?;
         let Id(t, l, r) = &**goal else {
             return Err(Error::Expected("Id"));

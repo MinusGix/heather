@@ -1,6 +1,6 @@
 use super::*;
 use s::{Binary, Arg};
-use heather_k1_tactics::{ProofError, Simp};
+use heather_k1_tactics::{NatLemmas, ProofError, Simp};
 
 impl<'a> Elab<'a> {
     fn hole_name(&self, name: Option<s::Name>) -> Option<Arc<str>> {
@@ -159,11 +159,14 @@ impl<'a> Elab<'a> {
                 }
                 rest
             }
-            "simp"|"finite_cases"|"rewrite_exact"|"frame" => args,
+            "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
-        let mut proofs = Vec::new();
-        for arg in args { proofs.push(self.infer(arg.kind.value)?.0) }
+        let mut proofs = if name=="nat_ring" {
+            self.ring_arguments(args)?
+        } else {
+            args.iter().map(|a|self.infer(a.kind.value).map(|p|p.0)).collect::<Result<Vec<_>>>()?
+        };
         let goal = self.zonk(expected)?;
         // Match branches can leave the motive applied to a constructor.
         let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
@@ -172,6 +175,64 @@ impl<'a> Elab<'a> {
         let mut simp = Simp::in_context(self.module.env(),self.univs.len() as u16,&ctx);
         let mut steps = args;
         let result = match name {
+            "chain_eq" => {
+                let Some((start, pairs)) = proofs.split_first() else {
+                    return Err(err("expected chain_eq(start, (next, proof), ...)"))
+                };
+                let Id(_,left,right) = &*goal else { return Err(err("chain_eq needs an equality")) };
+                if !simp.convertible(left,start)? {
+                    return Err(err(format!("chain_eq start expected {}, got {}",
+                        self.tactic_term(left),self.tactic_term(start))).at(args[0].span))
+                }
+                steps = &args[1..];
+                let mut paths = Vec::new();
+                for (pair,arg) in pairs.iter().zip(steps) {
+                    let Pair(_,x,p) = &**pair else {
+                        return Err(err("expected (next, proof)").at(arg.span))
+                    };
+                    paths.push((x.clone(),p.clone()));
+                }
+                let proof = simp.chain_eq(start,&paths);
+                let end = paths.last().map_or(start,|pair|&pair.0);
+                if proof.is_ok() && !simp.convertible(right,end)? {
+                    return Err(err(format!("chain_eq endpoint mismatch after step {}, expected {}, got {}",
+                        paths.len(),self.tactic_term(right),self.tactic_term(end))).at(args[paths.len()].span))
+                }
+                proof
+            }
+            "congr_args" => {
+                let Some((head,paths)) = proofs.split_first() else {
+                    return Err(err("expected congr_args(head, proofs...)"))
+                };
+                let Id(_,x,y) = &*goal else { return Err(err("congr_args needs an equality")) };
+                let (f,left) = x.spine();
+                let (g,right) = y.spine();
+                if head!=f || head!=g || left.len()!=right.len() {
+                    return Err(err(format!("congr_args expected matching heads and arity, goal {} == {}",
+                        self.tactic_term(x),self.tactic_term(y))).at(args[0].span))
+                }
+                let count = left.iter().zip(right).filter(|(a,b)| *a!=b).count();
+                if paths.len()!=count {
+                    let e = err(format!("congr_args expected {count} argument proofs, got {}",paths.len()));
+                    return Err(if let Some(extra) = args.get(count+1) { e.at(extra.span) } else { e })
+                }
+                steps = &args[1..];
+                simp.congr_args(&goal,paths)
+            }
+            "nat_ring" => {
+                let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
+                    mul_zero,mul_succ,mul_assoc,mul_comm,left_distrib] = proofs.as_slice() else {
+                    unreachable!()
+                };
+                let laws = NatLemmas {
+                    add: constant(add).unwrap(), mul: constant(mul).unwrap(),
+                    add_zero: add_zero.clone(), zero_add: zero_add.clone(), add_succ: add_succ.clone(),
+                    add_assoc: add_assoc.clone(), add_comm: add_comm.clone(), mul_zero: mul_zero.clone(),
+                    mul_succ: mul_succ.clone(), mul_assoc: mul_assoc.clone(), mul_comm: mul_comm.clone(),
+                    left_distrib: left_distrib.clone(),
+                };
+                simp.nat_ring(&goal,&laws).map_err(ProofError::from)
+            }
             "finite_cases" => {
                 let mut vars = vec![];
                 for (p,a) in proofs.iter().zip(args) {
@@ -196,16 +257,107 @@ impl<'a> Elab<'a> {
                 else { simp.expose(&goal,&folds,64) }.map_err(ProofError::from)
             }
         };
-        result.map_err(|e|self.tactic_error(name,steps,&proofs,e))
+        result.map_err(|e| {
+            let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
+            if matches!(name,"simp"|"expose"|"nat_ring") && let Id(_,x,y) = &*goal {
+                let (a,b) = simp.residual().map_or((x,y),|(a,b)|(a,b));
+                error.message.push_str(&format!(" ({} == {})",self.tactic_term(a),self.tactic_term(b)));
+            }
+            error
+        })
     }
-    fn tactic_error(&self, name: &str, steps: &[Node<Arg>], proofs: &[E], e: ProofError) -> Error {
-        let show = |t:&E| solve::brief(self.module,t);
+    // Check even unused laws at their source spans. Operations are closed
+    // constants, so their applications can be built directly under Nat binders.
+    fn ring_arguments(&mut self, args:&[Node<Arg>]) -> Result<Vec<E>> {
+        if args.len()!=12 { return Err(err("expected nat_ring(add, mul, ten laws)")) }
+        let mut terms = vec![];
+        let binary = bind(&[Nat.expr(),Nat.expr()],Nat.expr(),false);
+        for arg in &args[..2] {
+            let (op,ty) = self.infer(arg.kind.value)?;
+            if !matches!(&*op,Const(_,ls) if ls.is_empty()) {
+                return Err(err("expected monomorphic operation name").at(arg.span))
+            }
+            self.unify(&ty,&binary,arg.span)?;
+            terms.push(op);
+        }
+        if terms[0]==terms[1] {
+            return Err(err("nat_ring needs distinct operations").at(args[1].span))
+        }
+        let add = |x,y| terms[0].apps([x,y]);
+        let mul = |x,y| terms[1].apps([x,y]);
+        let (x,y,z) = (||var(2),||var(1),||var(0));
+        let succ = |t| Succ(t).expr();
+        let laws = [
+            (1,add(z(),Zero.expr()),z()),
+            (1,add(Zero.expr(),z()),z()),
+            (2,add(y(),succ(z())),succ(add(y(),z()))),
+            (3,add(add(x(),y()),z()),add(x(),add(y(),z()))),
+            (2,add(y(),z()),add(z(),y())),
+            (1,mul(z(),Zero.expr()),Zero.expr()),
+            (2,mul(y(),succ(z())),add(mul(y(),z()),y())),
+            (3,mul(mul(x(),y()),z()),mul(x(),mul(y(),z()))),
+            (2,mul(y(),z()),mul(z(),y())),
+            (3,mul(x(),add(y(),z())),add(mul(x(),y()),mul(x(),z()))),
+        ];
+        for (arg,(arity,l,r)) in args[2..].iter().zip(laws) {
+            let ty = bind(&vec![Nat.expr();arity],Id(Nat.expr(),l,r).expr(),false);
+            let proof = self.check(arg.kind.value,&ty).map_err(|mut e| {
+                e.message = format!("nat_ring law {} failed: {}",terms.len()-1,e.message);
+                e
+            })?;
+            terms.push(proof);
+        }
+        Ok(terms)
+    }
+    fn tactic_term(&self, t:&E) -> String {
+        fn render(el:&Elab<'_>, t:&E, budget:&mut usize) -> String {
+            if *budget==0 { return "…".into() }
+            *budget-=1;
+            match &**t {
+                Var(i) if (*i as usize)<el.ctx.len() =>
+                    el.ctx.names[el.ctx.len()-1-*i as usize].map_or_else(
+                        ||solve::brief(el.module,t),|n|el.ast[n].to_string()),
+                NatLit(n) => n.to_string(),
+                Lam(..) => "λ…".into(),
+                ElimNat(..) => "ElimNat(…)".into(),
+                Const(i,_) if matches!(el.module.env.decl(*i).map(|d|&d.kind),Ok(Kind::Rec { .. })) =>
+                    format!("rec#{i}"),
+                Succ(x) => format!("Succ({})",render(el,x,budget)),
+                App(..) => {
+                    let (h,args) = t.spine();
+                    let head = render(el,h,budget);
+                    let mut parts = vec![];
+                    for a in args {
+                        if *budget==0 { parts.push("…".into()); break }
+                        parts.push(render(el,&a,budget));
+                    }
+                    format!("{head}({})",parts.join(", "))
+                }
+                _ => solve::brief(el.module,t),
+            }
+        }
+        let mut out = render(self,t,&mut 16);
+        if out.len()>96 {
+            out.truncate(out.floor_char_boundary(96));
+            out.push('…');
+        }
+        out
+    }
+    fn tactic_error(&self, name: &str, steps: &[Node<Arg>], proofs: &[E], goal: &E, e: ProofError) -> Error {
+        let show = |t:&E| self.tactic_term(t);
         let at = |step:usize, msg:String| {
-            let mut e = err(format!("{name} {msg}"));
+            let (step,label) = if name=="congr_args" && let Id(_,x,y) = &**goal {
+                // Producer indices include unchanged arguments.
+                let n = x.spine().1.iter().zip(y.spine().1).take(step).filter(|(a,b)| *a!=b).count();
+                (n,format!("argument {} ",step+1))
+            } else if name=="chain_eq" { (step,format!("step {} ",step+1)) }
+            else { (step,String::new()) };
+            let mut e = err(format!("{name} {label}{msg}"));
             if let Some(a) = steps.get(step) { e = e.at(a.span) }
             e
         };
         match e {
+            ProofError::NotEquality(step) => at(step,"expected equality proof".into()),
             ProofError::Kernel(k) => {
                 let mut e = Error::from(k);
                 e.message = match e.kernel {
@@ -229,6 +381,8 @@ impl<'a> Elab<'a> {
                 }).collect::<Vec<_>>().join(", ");
                 err(format!("finite_cases failed for {values}"))
             }
+            ProofError::Gap { step,expected,actual } if name!="frame" =>
+                at(step,format!("expected {}, got {}",show(&expected),show(&actual))),
             ProofError::Gap { step,expected,actual } =>
                 at(step,format!("destination gap, expected {}, got {}",show(&expected),show(&actual))),
             ProofError::Endpoint { step,expected,actual } =>

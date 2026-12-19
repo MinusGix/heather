@@ -50,7 +50,7 @@ macro_rules! corpus {
         }
     };
 }
-corpus!(nat_arith, 24);
+corpus!(nat_arith, 25);
 corpus!(list_option, 24);
 corpus!(vec_indexed, 20);
 corpus!(c0_mini, 16);

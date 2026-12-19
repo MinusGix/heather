@@ -1,15 +1,11 @@
 #![forbid(unsafe_code)]
 use heather_k1::{
-    CtorDecl, Decl, Env, Expr, FieldDecl::*, IndBlock, IndDecl, Kind, LevelExpr as L, Node::*,
+    CtorDecl, Decl, Env, Expr, FieldDecl::*, IndBlock, IndDecl, LevelExpr as L, Node::*,
 };
-use heather_k1_codegen::{Error, Value, erase};
-use std::{
-    fs,
-    process::Command,
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use heather_k1_codegen::{Error, erase};
+mod support;
+use support::{FUEL, compiled, kernel, oracle};
 
-const FUEL: u64 = 50_000_000;
 fn n(i: u64) -> Expr {
     NatLit(i).expr()
 }
@@ -49,187 +45,6 @@ fn define(env: &mut Env, body: Expr) -> Expr {
         )
         .unwrap()
         .start)
-}
-
-// Observe only after WHNF at each demanded node. Fixtures use Nat fields,
-// direct recursive children and evidence. Infer closed field arguments
-// independently of the lowering pass, including instantiated parameters.
-fn kernel(env: &Env, e: &Expr) -> String {
-    let w = env.whnf(0, e, FUEL).unwrap();
-    match &*w {
-        NatLit(i) => i.to_string(),
-        Zero => "0".into(),
-        Succ(x) => (kernel(env, x).parse::<u64>().unwrap() + 1).to_string(),
-        Triv(_) => "()".into(),
-        Pair(_, x, y) => format!("({},{})", kernel(env, x), kernel(env, y)),
-        _ => {
-            let (h, args) = w.spine();
-            let Const(i, _) = **h else { panic!("{w:?}") };
-            let Kind::Ctor {
-                minor, ref fields, ..
-            } = env.decl(i).unwrap().kind
-            else {
-                panic!()
-            };
-            let xs = fields
-                .iter()
-                .zip(&args[args.len() - fields.len()..])
-                .filter(|(_, x)| {
-                    let ty = env.infer(0, x, FUEL).unwrap();
-                    !matches!(
-                        *env.whnf(0, &ty, FUEL).unwrap(),
-                        Id(..) | SEq(..) | Squash(_)
-                    )
-                })
-                .map(|(_, x)| kernel(env, x))
-                .collect::<Vec<_>>();
-            format!("{minor}[{}]", xs.join(","))
-        }
-    }
-}
-
-fn observe(x: &Value<'_>) -> String {
-    match x {
-        Value::Unit => "()".into(),
-        Value::Pair(xs) => format!("({},{})", observe(&xs[0]), observe(&xs[1])),
-        Value::Nat(i) => i.to_string(),
-        Value::Data(tag, xs, _) => format!(
-            "{tag}[{}]",
-            xs.iter().map(observe).collect::<Vec<_>>().join(",")
-        ),
-        _ => panic!("{x:?}"),
-    }
-}
-
-const DRIVER: &str = r#"
-#include "runtime.h"
-Value k1_run(Arena *);
-#include <stdio.h>
-#include <inttypes.h>
-static void show(Value x) {
-    if (x.kind == UNIT) printf("()");
-    else if (x.kind == NAT) printf("%" PRIu64, x.number);
-    else if (x.kind == PAIR) {
-        putchar('('); show(x.items[0].value); putchar(','); show(x.items[1].value); putchar(')');
-    } else if (x.kind == DATA) {
-        printf("%" PRIu64 "[", x.number);
-        for (size_t i = 0; i < x.length; ++i) {
-            if (i) putchar(',');
-            show(x.items[i].value);
-        }
-        putchar(']');
-    } else printf("unexpected");
-}
-int main(void) {
-    static Slot slots[8192];
-    Arena arena = {slots, CAPACITY, OK};
-    Value result = k1_run(&arena);
-    if (arena.fault) printf("fault %d", arena.fault);
-    else show(result);
-    return 0;
-}
-"#;
-
-fn compiled(src: String, capacity: usize, expected: &str) {
-    let Some(cc) = ["cc", "gcc", "clang"]
-        .into_iter()
-        .find(|cc| Command::new(cc).arg("--version").output().is_ok())
-    else {
-        eprintln!("no C compiler, skipping C oracle");
-        return;
-    };
-    static ID: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "k1-{}-{}",
-        std::process::id(),
-        ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("test.c"), DRIVER).unwrap();
-    fs::write(dir.join("runtime.h"), include_str!("../src/runtime.h")).unwrap();
-    fs::write(dir.join("program.c"), src).unwrap();
-    assert!(
-        Command::new(cc)
-            .current_dir(&dir)
-            .args([
-                "-std=c99",
-                "-ffreestanding",
-                "-fno-builtin",
-                "-nostdlib",
-                "-c",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "program.c"
-            ])
-            .status()
-            .unwrap()
-            .success()
-    );
-    match Command::new("nm")
-        .current_dir(&dir)
-        .args(["-g", "program.o"])
-        .output()
-    {
-        Ok(out) => {
-            assert!(out.status.success());
-            let symbols = String::from_utf8(out.stdout).unwrap();
-            assert_eq!(
-                symbols.split_whitespace().skip(1).collect::<Vec<_>>(),
-                ["T", "k1_run"],
-                "{symbols}"
-            );
-            eprintln!("nm -g program.o: {}", symbols.trim());
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("nm unavailable"),
-        Err(e) => panic!("{e}"),
-    }
-    let mut hosted = Command::new(cc);
-    hosted
-        .current_dir(&dir)
-        .args(["-std=c99", "-Wall", "-Wextra", "-Werror", "test.c"]);
-    let sanitize = std::env::var_os("K1_SANITIZE").is_some();
-    if sanitize {
-        // Instrument both translation units. Keep the freestanding object check above.
-        hosted.args([
-            "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all",
-            "-no-pie",
-            "program.c",
-        ]);
-    } else {
-        hosted.arg("program.o");
-    }
-    assert!(
-        hosted
-            .args(["-o", "test"])
-            .arg(format!("-DCAPACITY={capacity}"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    let out = Command::new(dir.join("test")).output().unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if sanitize {
-        assert!(
-            out.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
-}
-
-fn oracle(env: &Env, e: Expr, expected: &str) {
-    assert_eq!(kernel(env, &e), expected);
-    let p = erase(env, &e).unwrap();
-    assert_eq!(observe(&p.run(FUEL).unwrap()), expected);
-    compiled(p.c99(), 8192, expected);
 }
 
 #[test]
@@ -651,6 +466,19 @@ fn unsupported() {
     ));
 
     let env = block(vec![], vec![vec![], vec![]]);
+    // A stuck Nat match cannot keep a slot when the successor erases.
+    let mixed = ElimNat(
+        fun(Sort(L::zero()).expr()),
+        Unit(L::zero()).expr(),
+        fun(lam(Sort(L::zero()).expr(), Squash(Nat.expr()).expr())),
+        v(0),
+    )
+    .expr();
+    assert_eq!(
+        erase(&env, &fun(lam(mixed, v(0)))).unwrap_err(),
+        Error::Unsupported("dynamic type")
+    );
+
     let dynamic = Const(3, vec![L::constant(1)]).expr().apps([
         lam(c(0), Sort(L::zero()).expr()),
         Nat.expr(),
