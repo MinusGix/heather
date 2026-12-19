@@ -1,5 +1,7 @@
 # `K1-ref` Core Kernel Specification (v0, revisable)
 
+For the implemented rules, proof obligations and model bounds, see [K1-ref metatheory](k1-metatheory.md).
+
 Status: **working draft (2026-12-19)**. Companion to [minimal-core-redesign.md](minimal-core-redesign.md).
 Crate target: `crates/k1` (`#![forbid(unsafe_code)]`, zero runtime deps, `K0` discipline).
 Do **not** modify `crates/core-kernel` (`K0`) or `crates/kernel`.
