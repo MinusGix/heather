@@ -132,6 +132,27 @@ theorem eval_max (v : Nat → Nat) (a b : Level) :
     simp only [e]
     omega
 
+private theorem merge_bound {n : Nat} (xs ys : Entries)
+    (hx : ∀ x ∈ xs, x.1 < n) (hy : ∀ y ∈ ys, y.1 < n) :
+    ∀ z ∈ merge xs ys, z.1 < n := by
+  fun_induction merge xs ys
+  · rw [merge]; exact hy
+  · rw [merge]; exact hx; assumption
+  all_goals
+    rw [merge]
+    simp_all only [List.forall_mem_cons, ↓reduceIte, true_and] <;> apply_assumption <;> simp_all
+
+theorem subst_bound (a : Level) {σ : Nat → Level} {n : Nat}
+    (h : ∀ i, ∀ p ∈ (σ i).params, p.1 < n) :
+    ∀ p ∈ (a.subst σ).params, p.1 < n := by
+  unfold subst
+  induction a.params with
+  | nil => simp [constant]
+  | cons x xs ih =>
+    apply merge_bound _ _ _ ih
+    simp only [add, List.forall_mem_map]
+    exact h x.1
+
 theorem canonical_subst (a : Level) {args : Nat → Level} (h : ∀ p, (args p).Canonical) :
     (a.subst args).Canonical := by
   unfold subst

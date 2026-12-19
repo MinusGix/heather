@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All eight modules
-use only Lean and Std. The audit lists all 108 explicitly named public theorems.
+use only Lean and Std. The audit lists all 115 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -17,14 +17,14 @@ lake clean && lake build
 
 ## Proof status
 
-All 108 public theorems are checked without admitted proofs or project axioms.
+All 115 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
 | --- | --- |
 | K1.Level | `isLeq_iff_eval`, `eq_iff_eval` |
 | K1.Level | `eval_add`, `eval_succ`, `eval_max`, `eval_subst` |
-| K1.Level | `canonical_add`, `canonical_succ`, `canonical_max`, `canonical_subst` |
+| K1.Level | `canonical_add`, `canonical_succ`, `canonical_max`, `canonical_subst`, `subst_bound` |
 | K1.Expr | `looseBvars_sound`, `shift_zero`, `shift_closed`, `replace_closed`, `replace_above`, `subst_nil`, `subst_slot`, `subst_closed` |
 | K1 | `HasType.invert`, `sort_inv`, `pi_inv`, `sigma_inv`, `id_inv`, `nat_inv`, `j_inv`, `no_fixed_endpoint` |
 | K1 | `trivialFn_typed`, `unit_beta`, `natLit_eq_iterSucc`, `unit_functions`, `unit_triangle`, `unit_pairs`, `Check.unit_functions` |
@@ -33,6 +33,8 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Model.ZFSet | 25 set membership, closure, computation and extensionality lemmas |
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
 | K1.Model.ZFSet | `list_nil`, `list_cons`, `listSet_mem_ULevel`, `list_initial` |
+| K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
+| K1 | `Step.substLevel`, `Conv.substLevel`, `HasType.substLevel` |
 | K1.Model | `eval_substLevel`, `poly_def_valid`, `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
@@ -182,9 +184,25 @@ and validity. The Unit example installs all instances with one proof.
 
 The valuation quantifier retains the bounded sort rule. For example,
 `poly_id` requires a small level and cannot by itself supply this scheme.
-Syntactic preservation of typing by level substitution, schematic use of
-earlier globals, schematic axioms and opaque proofs, and validation of
-Rust tables remain open. The per-instance rule remains available.
+Semantic schemes referencing earlier globals, schematic axioms and opaque
+proofs, and validation of Rust tables remain open. The per-instance rule
+remains available.
+
+### Syntactic level substitution
+
+In `Model.lean`, `K1.LevelSubst D E σ` requires every value of the total
+assignment σ to be valid in E. For each legal instance in D, the mapped
+level list must give a legal instance in E at the same index. Type lookup
+must commute with substitution and any transparent body must map to the
+substituted body. When D has no arities these lookup premises are vacuous.
+`Level.subst_bound` bounds parameter indices in substituted levels.
+
+Under these hypotheses `Step.substLevel`, `Conv.substLevel` and
+`HasType.substLevel` transport the unrestricted K1 judgments from D to E,
+mapping every context entry, term and type by `Expr.substLevel σ`.
+This covers β and δ, the J telescope and all conversion edges. It gives
+no preservation claim for the valuation-bounded `K1.Model` judgments.
+Deriving the lookup laws for concrete global tables remains separate.
 
 ### Local rules and interpretation
 
@@ -222,6 +240,27 @@ Constant B and a step ignoring t give initiality for 1 + A × X. The step
 and family are Lean functions on sets. The result does not interpret
 general inductive blocks or connect `Nominal.list_positive` to a generated
 recursor, typing rule or syntactic ι step.
+
+### Well-founded trees
+
+`wSet A B` collects encodings of well-founded trees for Σ a : A, (B a → X).
+Each node is `pairSet a f` with f a graph from B(a) to trees (`w_sup`).
+Small representatives allow empty and infinitely branching arities.
+`wSet_mem_ULevel` proves closure when A and each B(a) for a in A belong
+to the same supported universe, including level zero.
+
+In `ZFSet.{4}`, `w_initial` gives a unique graph r in `piSet (wSet A B) C`
+for any family C and step s taking a, f and a graph of results in
+C(f(b)) to an element of C(pairSet a f). For each typed node, `IsWRec`
+requires the equation
+
+```lean
+appSet r (pairSet a f) = s a f (lamSet (B a) fun b => appSet r (appSet f b))
+```
+
+Constant C and a step ignoring f give ordinary initiality. B, C and s
+are Lean functions on sets. Indexed and mutual inductives, translation
+from nominal declarations and syntactic W rules remain open.
 
 ### Streams
 

@@ -802,6 +802,182 @@ theorem list_initial {A : ZFSet.{4}} (B : ZFSet.{4} → ZFSet.{4}) {z : ZFSet.{4
 
 end
 
+/-! Well-founded trees for the polynomial X ↦ Σ a : A, (B a → X). -/
+noncomputable section
+
+-- The index type stays small even for infinitely branching nodes.
+private inductive Tree.{u} (A : ZFSet.{u}) (B : ZFSet.{u} → ZFSet.{u}) : Type u where
+  | node (a : ElemRep A) (kids : ElemRep (B (repVal A a)) → Tree A B)
+
+private def graph.{u} (D : ZFSet.{u}) (f : ElemRep D → ZFSet.{u}) :=
+  lamSet D fun b => if h : b ∈' D then f (ofMem h) else emptySet
+
+private theorem graph_at.{u} {D : ZFSet.{u}} (f : ElemRep D → ZFSet.{u}) (i : ElemRep D) :
+    appSet (graph D f) (repVal D i) = f i := by
+  unfold graph
+  rw [appSet_lamSet (repVal_mem i), dif_pos (repVal_mem i),
+    repVal_inj (repVal_ofMem (repVal_mem i))]
+
+private def code.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} :
+    Tree A B → ZFSet.{u} :=
+  Tree.rec fun a _ ih => pairSet (repVal A a) (graph (B (repVal A a)) ih)
+
+def wSet.{u} (A : ZFSet.{u}) (B : ZFSet.{u} → ZFSet.{u}) :=
+  collect (Tree A B) code
+
+private theorem code_inj.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}}
+    {t s : Tree A B} (h : code t = code s) : t = s := by
+  induction t generalizing s with
+  | node a k ih =>
+    cases s with
+    | node b j =>
+      obtain ⟨e, d⟩ := pairSet_inj h
+      obtain rfl := repVal_inj e
+      congr 1
+      funext i
+      apply ih i
+      exact (graph_at (fun x => code (k x)) i).symm.trans
+        ((congrArg (fun f => appSet f (repVal _ i)) d).trans (graph_at (fun x => code (j x)) i))
+
+theorem w_sup.{u} {A a f : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}}
+    (ha : a ∈' A) (hf : f ∈' piSet (B a) (fun _ => wSet A B)) :
+    pairSet a f ∈' wSet A B := by
+  obtain ⟨i, rfl⟩ := mem_iff_exists_rep.mp ha
+  obtain ⟨g, hg, rfl⟩ := mem_piSet.mp hf
+  let k := fun j : ElemRep (B (repVal A i)) => (mem_collect.mp (hg _ (repVal_mem j))).choose
+  refine mem_collect.mpr ⟨.node i k, congrArg (pairSet _) (lamSet_congr rfl ?_)⟩
+  intro b hb
+  rw [dif_pos hb]
+  exact (congrArg g (repVal_ofMem hb)).symm.trans
+    (mem_collect.mp (hg _ (repVal_mem (ofMem hb)))).choose_spec
+
+private theorem w_ind.{u} {A t : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} {P : ZFSet.{u} → Prop}
+    (ht : t ∈' wSet A B)
+    (step : ∀ a f, a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+      (∀ b, b ∈' B a → P (appSet f b)) → P (pairSet a f)) : P t := by
+  obtain ⟨s, rfl⟩ := mem_collect.mp ht
+  clear ht
+  induction s with
+  | node a k ih =>
+    apply step _ _ (repVal_mem a)
+    · apply lamSet_mem_piSet
+      intro b hb
+      rw [dif_pos hb]
+      exact mem_collect.mpr ⟨k (ofMem hb), rfl⟩
+    · intro b hb
+      obtain ⟨j, rfl⟩ := mem_iff_exists_rep.mp hb
+      rw [graph_at]
+      exact ih j
+
+private theorem ulift_wSet.{u, v} (A : ZFSet.{u}) (B : ZFSet.{u} → ZFSet.{u})
+    (C : ZFSet.{max u v} → ZFSet.{max u v})
+    (h : ∀ a, a ∈' A → ulift.{u,v} (B a) = C a.ulift) :
+    ulift.{u,v} (wSet A B) = wSet A.ulift C := by
+  apply ext
+  intro t
+  constructor
+  · intro ht
+    obtain ⟨s, rfl, hs⟩ := mem_ulift_iff.mp ht
+    refine w_ind (P := fun x => ulift.{u,v} x ∈' wSet A.ulift C) hs ?_
+    intro a f ha hf ih
+    rw [ulift_pairSet]
+    apply w_sup (ulift_mem_iff.mpr ha)
+    rw [← h a ha]
+    obtain ⟨g, hg, rfl⟩ := mem_piSet.mp hf
+    let down := fun b : ZFSet.{max u v} =>
+      if e : ∃ x : ZFSet.{u}, b = x.ulift then e.choose else emptySet
+    have eq (b : ZFSet.{u}) : down b.ulift = b := by
+      have e : ∃ x : ZFSet.{u}, ulift.{u,v} b = x.ulift := ⟨b, rfl⟩
+      unfold down
+      rw [dif_pos e]
+      exact ulift_inj e.choose_spec.symm
+    rw [ulift_lamSet _ _ (fun b => ulift.{u,v} (g (down b))) (by intro b _; simp only [eq])]
+    apply lamSet_mem_piSet
+    intro b hb
+    obtain ⟨x, rfl, hx⟩ := mem_ulift_iff.mp hb
+    rw [eq, ← appSet_lamSet (g := g) hx]
+    exact ih x hx
+  · intro ht
+    refine w_ind (P := fun x => x ∈' ulift.{u,v} (wSet A B)) ht ?_
+    intro a f ha hf ih
+    obtain ⟨x, rfl, hx⟩ := mem_ulift_iff.mp ha
+    have small : f ∈' ulift.{u,v} (piSet (B x) (fun _ => wSet A B)) := by
+      rw [ulift_piSet _ _ (fun _ => ulift.{u,v} (wSet A B)) (by intros; rfl), h x hx]
+      obtain ⟨g, hg, rfl⟩ := mem_piSet.mp hf
+      apply lamSet_mem_piSet
+      intro b hb
+      rw [← appSet_lamSet (g := g) hb]
+      exact ih b hb
+    obtain ⟨g, rfl, hg⟩ := mem_ulift_iff.mp small
+    rw [← ulift_pairSet]
+    exact ulift_mem_iff.mpr (w_sup hx hg)
+
+theorem wSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {A : ZFSet.{4}} {B : ZFSet.{4} → ZFSet.{4}}
+    (hA : A ∈' ULevel l) (hB : ∀ a, a ∈' A → B a ∈' ULevel l) : wSet A B ∈' ULevel l := by
+  have hn : l ≤ 3 := hl
+  have hcases : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 := by omega
+  rcases hcases with h | h | h | h <;> simp only [ULevel, h] at hA hB ⊢
+  · exact mem_U0.mpr (dep_mem_ULevel_aux.{0, 4} ulift_wSet.{0, 4} (mem_U0.mp hA) (fun a ha => mem_U0.mp (hB a ha)))
+  · exact mem_U1.mpr (dep_mem_ULevel_aux.{1, 4} ulift_wSet.{1, 4} (mem_U1.mp hA) (fun a ha => mem_U1.mp (hB a ha)))
+  · exact mem_U2.mpr (dep_mem_ULevel_aux.{2, 4} ulift_wSet.{2, 4} (mem_U2.mp hA) (fun a ha => mem_U2.mp (hB a ha)))
+  · exact mem_U3.mpr (dep_mem_ULevel_aux.{3, 4} ulift_wSet.{3, 4} (mem_U3.mp hA) (fun a ha => mem_U3.mp (hB a ha)))
+
+def IsWRec (A : ZFSet.{4}) (B C : ZFSet.{4} → ZFSet.{4})
+    (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) (r : ZFSet.{4}) : Prop :=
+  r ∈' piSet (wSet A B) C ∧
+  ∀ a f, a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+    appSet r (pairSet a f) = s a f (lamSet (B a) fun b => appSet r (appSet f b))
+
+/-- The step receives the label, the child graph and the graph of recursive results. -/
+theorem w_initial {A : ZFSet.{4}} {B : ZFSet.{4} → ZFSet.{4}} (C : ZFSet.{4} → ZFSet.{4})
+    (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4})
+    (hs : ∀ a f r, a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+      r ∈' piSet (B a) (fun b => C (appSet f b)) → s a f r ∈' C (pairSet a f)) :
+    ∃ r, IsWRec A B C s r ∧ ∀ q, IsWRec A B C s q → q = r := by
+  let run : Tree A B → ZFSet.{4} := Tree.rec fun i k ih =>
+    s (repVal A i) (graph (B (repVal A i)) (fun j => code (k j))) (graph (B (repVal A i)) ih)
+  let go := fun t => if h : t ∈' wSet A B then run (mem_collect.mp h).choose else emptySet
+  have atCode (t : Tree A B) : go (code t) = run t := by
+    have h : code t ∈' wSet A B := mem_collect.mpr ⟨t, rfl⟩
+    unfold go
+    rw [dif_pos h]
+    exact congrArg run (code_inj (mem_collect.mp h).choose_spec.symm)
+  let r := lamSet (wSet A B) go
+  have eq : ∀ a f, a ∈' A → f ∈' piSet (B a) (fun _ => wSet A B) →
+      appSet r (pairSet a f) = s a f (lamSet (B a) fun b => appSet r (appSet f b)) := by
+    intro a f ha hf
+    obtain ⟨⟨i, k⟩, e⟩ := mem_collect.mp (w_sup ha hf)
+    obtain ⟨rfl, rfl⟩ := pairSet_inj e
+    unfold r
+    rw [appSet_lamSet (w_sup ha hf)]
+    refine (atCode (.node i k)).trans ?_
+    refine congrArg (s _ _) (lamSet_congr rfl ?_)
+    intro b hb
+    obtain ⟨j, rfl⟩ := mem_iff_exists_rep.mp hb
+    rw [graph_at, dif_pos hb]
+    have hm : code (k j) ∈' wSet A B := mem_collect.mpr ⟨_, rfl⟩
+    change run (k (ofMem hb)) = appSet (lamSet (wSet A B) go) (code (k j))
+    rw [appSet_lamSet hm]
+    exact (congrArg (fun x => run (k x)) (repVal_inj (repVal_ofMem hb))).trans (atCode (k j)).symm
+  have spec : IsWRec A B C s r := by
+    refine ⟨?_, eq⟩
+    have typed (t) (ht : t ∈' wSet A B) : appSet r t ∈' C t := by
+      refine w_ind (P := fun x => appSet r x ∈' C x) ht ?_
+      intro a f ha hf ih
+      rw [eq a f ha hf]
+      exact hs _ _ _ ha hf (lamSet_mem_piSet ih)
+    apply lamSet_mem_piSet
+    intro t ht
+    simpa only [r, appSet_lamSet ht] using typed t ht
+  refine ⟨r, spec, fun q hq => piSet_eta hq.1 spec.1 ?_⟩
+  intro t ht
+  refine w_ind (P := fun x => appSet q x = appSet r x) ht ?_
+  intro a f ha hf ih
+  rw [hq.2 a f ha hf, eq a f ha hf]
+  exact congrArg (s a f) (lamSet_congr rfl ih)
+
+end
+
 /-! Streams as the final coalgebra for X ↦ A × X. -/
 noncomputable section
 

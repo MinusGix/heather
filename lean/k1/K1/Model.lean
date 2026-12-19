@@ -36,6 +36,186 @@ def K1.Expr.substLevel (σ : _root_.Nat → Level) : Expr → Expr
   | .NatLit a => .NatLit a
   | .ElimNat a b c d => .ElimNat (substLevel σ a) (substLevel σ b) (substLevel σ c) (substLevel σ d)
 
+namespace K1
+
+/-- Global lookup commutes with substitution on legal instances. A global-free
+source (all arities absent) makes the lookup obligations vacuous. -/
+structure LevelSubst (D E : Signature) (σ : Nat → Level) : Prop where
+  valid : ∀ i, Valid E (σ i)
+  inst : ∀ {i ls}, InstanceOf D i ls → InstanceOf E i (ls.map (·.subst σ))
+  typeAt : ∀ {i ls}, InstanceOf D i ls →
+    (D.typeAt i ls).substLevel σ = E.typeAt i (ls.map (·.subst σ))
+  bodyAt : ∀ {i ls e}, InstanceOf D i ls → D.bodyAt i ls = some e →
+    E.bodyAt i (ls.map (·.subst σ)) = some (e.substLevel σ)
+
+variable {D E : Signature} {σ : Nat → Level} {G : Ctx} {A x y : Expr}
+
+private theorem LevelSubst.ok (h : LevelSubst D E σ) (u : Level) : Valid E (u.subst σ) :=
+  ⟨u.canonical_subst (fun i => (h.valid i).1), u.subst_bound (fun i => (h.valid i).2)⟩
+
+private theorem LevelSubst.succ (h : LevelSubst D E σ) (u : Level) :
+    u.succ.subst σ = (u.subst σ).succ := by
+  apply (Level.eq_iff_eval (h.ok _).1 (Level.canonical_succ (h.ok _).1)).mpr
+  intro v
+  simp only [Level.eval_subst, Level.eval_succ]
+
+private theorem LevelSubst.max (h : LevelSubst D E σ) (u v : Level) :
+    (u.max v).subst σ = (u.subst σ).max (v.subst σ) := by
+  apply (Level.eq_iff_eval (h.ok _).1 (Level.canonical_max (h.ok _).1 (h.ok _).1)).mpr
+  intro w
+  simp only [Level.eval_subst, Level.eval_max]
+
+private theorem levels_map (σ : Nat → Level) (e : Expr) (c : Nat) (f g : Nat → Nat → Expr)
+    (h : ∀ d i, (f d i).substLevel σ = g d i) :
+    (e.mapVars f c).substLevel σ = (e.substLevel σ).mapVars g c := by
+  induction e generalizing c <;> simp only [Expr.mapVars, Expr.substLevel, *]
+
+private theorem levels_shift (σ : Nat → Level) (e : Expr) (n c : Nat) :
+    (e.shift n c).substLevel σ = (e.substLevel σ).shift n c := by
+  apply levels_map
+  intro d i
+  split <;> rfl
+
+private theorem levels_subst (σ : Nat → Level) (e a : Expr) :
+    (e.subst [a]).substLevel σ = (e.substLevel σ).subst [a.substLevel σ] := by
+  apply levels_map
+  intro d i
+  simp only [List.length_cons, List.length_nil]
+  split
+  · rfl
+  split
+  · simp [levels_shift]
+  · rfl
+
+theorem Step.substLevel (t : Step D x y) (h : LevelSubst D E σ) :
+    Step E (x.substLevel σ) (y.substLevel σ) := by
+  induction t with
+  | delta hi hb => exact .delta (h.inst hi) (h.bodyAt hi hb)
+  | beta => rw [levels_subst]; exact .beta
+  | fst => exact .fst
+  | snd => exact .snd
+  | j => exact .j
+  | squash => exact .squash
+  | unpack => exact .unpack
+  | zero => exact .zero
+  | litZero => exact .litZero
+  | succ => exact .succ
+  | litSucc => exact .litSucc
+  | appFn _ ih => exact .appFn ih
+  | fstArg _ ih => exact .fstArg ih
+  | sndArg _ ih => exact .sndArg ih
+  | path _ ih => exact .path ih
+  | packed _ ih => exact .packed ih
+  | inner _ ih => exact .inner ih
+  | target _ ih => exact .target ih
+
+private theorem levels_fresh (σ : Nat → Level) (e : Expr) :
+    (fresh e).substLevel σ = fresh (e.substLevel σ) := by
+  simp only [fresh, Expr.substLevel, levels_shift]
+
+private theorem levels_branch (σ : Nat → Level) (a m : Expr) :
+    (squashBranch a m).substLevel σ = squashBranch (a.substLevel σ) (m.substLevel σ) := by
+  simp only [squashBranch, Expr.substLevel, levels_shift]
+
+private theorem levels_natStep (σ : Nat → Level) (m : Expr) :
+    (natStep m).substLevel σ = natStep (m.substLevel σ) := by
+  simp only [natStep, Expr.substLevel, levels_shift, levels_fresh]
+
+private theorem levels_scope {H : Ctx} (σ : Nat → Level) (j : JScope G A x H) :
+    JScope (G.map (Expr.substLevel σ)) (A.substLevel σ) (x.substLevel σ)
+      (H.map (Expr.substLevel σ)) := by
+  cases j
+  simp only [List.map_cons, Expr.substLevel, levels_shift]
+  exact .intro
+
+set_option maxHeartbeats 2000000 in
+theorem Conv.substLevel (t : Conv D G A x y) (h : LevelSubst D E σ) :
+    Conv E (G.map (Expr.substLevel σ)) (A.substLevel σ) (x.substLevel σ) (y.substLevel σ) := by
+  let L := Expr.substLevel σ
+  apply Conv.rec
+    (motive_1 := fun g e a _ => HasType E (g.map L) (L e) (L a))
+    (motive_2 := fun g e a _ => Direct E (g.map L) (L e) (L a))
+    (motive_3 := fun g a e b _ => Conv E (g.map L) (L a) (L e) (L b))
+    (motive_4 := fun g a e b _ => Edge E (g.map L) (L a) (L e) (L b)) (t := t)
+  all_goals
+    intros
+    simp only [L, levels_subst, levels_shift, levels_fresh, levels_branch, levels_natStep,
+      Expr.substLevel, h.succ, h.max, List.map_cons] at *
+  · rename_i a; exact .direct a
+  · rename_i a b; exact .change a b
+  · rename_i lookup
+    apply Direct.var
+    rw [List.getElem?_map, lookup]
+    rfl
+  · rename_i hi
+    rw [h.typeAt hi]
+    exact .const (h.inst hi)
+  · exact .sort (h.ok _)
+  · rename_i a b; exact .pi a b
+  · rename_i a b; exact .sigma a b
+  · rename_i a b; exact .lam a b
+  · rename_i a; exact .freshApp a
+  · rename_i a b; exact .app a b
+  · rename_i a b c d; exact .pair a b c d
+  · rename_i a; exact .fst a
+  · rename_i a; exact .snd a
+  · exact .unit (h.ok _)
+  · exact .triv (h.ok _)
+  · exact .empty (h.ok _)
+  · rename_i a b; exact .elimEmpty a b
+  · rename_i a b c; exact .id a b c
+  · rename_i a b; exact .refl a b
+  · rename_i _ j _ _ path base motive
+    exact .j path (levels_scope σ j) motive base
+  · rename_i a b c; exact .seq a b c
+  · rename_i a b; exact .srefl a b
+  · exact .sempty (h.ok _)
+  · rename_i a b; exact .elimSEmpty a b
+  · rename_i a; exact .squash a
+  · rename_i a b; exact .mkSquash a b
+  · rename_i a b c; exact .elimSquash a b c
+  · rename_i a; exact .unsquashEmpty a
+  · exact .nat
+  · exact .zero
+  · rename_i a; exact .succ a
+  · exact .natLit
+  · apply Direct.elimNat <;> assumption
+  · rename_i a; exact .nil a
+  · rename_i a b c; exact .back a b c
+  · rename_i a b c; exact .link a b c
+  · rename_i step
+    exact .compute (step.substLevel h)
+  · rename_i a b; exact .change a b
+  · exact .unit
+  · exact .empty
+  · exact .sempty
+  · exact .seqProof
+  · exact .packed
+  · rename_i a; exact .piEta a
+  · rename_i a b; exact .sigmaEta a b
+  · exact .litZero
+  · exact .litSucc
+  · rename_i a b; exact .pi a b
+  · rename_i a b; exact .sigma a b
+  · rename_i a b c; exact .id a b c
+  · rename_i a b c; exact .seq a b c
+  · rename_i a; exact .squash a
+  · rename_i a; exact .succ a
+  · rename_i a; exact .fst a
+  · rename_i a; exact .snd a
+  · rename_i a b; exact .app a b
+  · rename_i a b; exact .refl a b
+  · rename_i a b; exact .elimEmpty a b
+  · rename_i a b; exact .elimSEmpty a b
+  · rename_i a b c; exact .j a b c
+  · apply Edge.elimNat <;> assumption
+
+theorem HasType.substLevel (t : HasType D G x A) (h : LevelSubst D E σ) :
+    HasType E (G.map (Expr.substLevel σ)) (x.substLevel σ) (A.substLevel σ) :=
+  ((Conv.nil t).substLevel h).left
+
+end K1
+
 namespace K1.Model
 
 /- The bounded calculus at a fixed level assignment. The only
