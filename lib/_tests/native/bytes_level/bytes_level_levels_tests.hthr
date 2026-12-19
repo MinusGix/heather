@@ -34,7 +34,9 @@ fn proposed_places() → List<Place> { placed_parts(level_planning(level_program
 // No saves or spill slots. Each nested call costs 24 bytes.
 fn frames(_: Nat) → Nat { 0 }
 fn rooms(k: Nat) → Nat { rooms_at([48, 72], k) }
-fn ps() → List<Place> { [CallSlots(0), Folded, Folded, Into(Rax), Spilling(0), CallSlots(0), Spilling(0)] }
+fn ps() → List<Place> {
+    [Saving(0), CallSlots(0), Folded, Folded, Into(Rax), Spilling(0), Saving(0), CallSlots(0), Spilling(0)]
+}
 fn code() → Prog { level_program(pair(2)).lower_plain(ps()).unwrap_or(Start) }
 
 theorem chosen(): level_candidate(pair(2)) = True { refl }

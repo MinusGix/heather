@@ -191,13 +191,13 @@ fn programs_with_calls_execute_composed() { execute("composed", &COMPOSED, CALLS
 #[test]
 fn programs_with_calls_execute_saved() { execute("saved", &SAVED, CALLS); }
 
-// The first row has no body places. It must leave the caller's slots
-// and short labels for the second row when the placements are joined.
+// The empty first row consumes just its Saving(0) delimiter. The caller
+// must keep its own save count, slots and short labels together.
 #[test]
 fn an_empty_worker_does_not_take_the_callers_header() {
     execute("headers", &[("empty_branch", "min_add", r#"
 static uint64_t reference(uint64_t a, uint64_t b) { return a + (a < b ? b : a); }
-"#)], &["identity_word_native_sysv_entry<M>(", "CallTo(", "CallSlots(0)", "Short("]);
+"#)], &["identity_word_native_sysv_entry<M>(", "CallTo(", "[Saving(0)] ++", "[Saving(0), CallSlots(2), Short("]);
 }
 
 #[test]
