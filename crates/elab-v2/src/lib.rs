@@ -7,6 +7,7 @@ mod solve;
 mod reduce;
 mod term;
 mod omega;
+mod order;
 mod nominal;
 mod instance;
 
@@ -103,6 +104,7 @@ struct Global { id: u32, params: Arc<[Parameter]> }
 #[derive(Debug, Default)]
 pub struct Module {
     env: k::Env,
+    order: Option<order::Order>,
     omega: Option<heather_k1_omega::NatArithLemmas>,
     names: HashMap<String, Global>,
     families: HashMap<u32, nominal::Family>,
@@ -140,8 +142,11 @@ impl Module {
             } else {
                 let span = ast[root].span;
                 let result = self.commit(ast,root,scope,None);
-                let decl = if result.is_err() && self.omega.is_none() && omega::requested(ast,span) {
-                    self.commit_omega(ast,root,scope,accept)
+                let decl = if result.is_err() && (self.omega.is_none() || self.order.is_none()) {
+                    let (omega,order) = omega::requested(ast,span);
+                    if (omega && self.omega.is_none()) || (order && self.order.is_none()) {
+                        self.commit_arithmetic(ast,root,scope,accept,omega,order)
+                    } else { result }
                 } else { result }.map_err(|e|e.at(span))?;
                 accept(decl);
             }
@@ -152,6 +157,10 @@ impl Module {
               installation: Option<(&mut k::Env, &[Decl])>) -> Result<Decl> {
         let mut el = Elab::new(self, ast);
         el.scope = scope;
+        // Omega seals multiplication and order. Calc needs the computational
+        // definitions from its own installation, including in the header.
+        el.use_order = self.order.is_some() &&
+            (self.omega.is_none() || omega::requested(ast,ast[root].span).1);
         let decl = el.declaration(root).map_err(|e| el.metas.diagnostic(e, self, el.work.get_mut()))?;
         let Pending { names, families, .. } = el.pending;
         let instance = if ast[root].kind.instance {
@@ -238,6 +247,7 @@ struct Child {
 struct Elab<'a> {
     ast: &'a s::Ast<'a>,
     module: &'a Module,
+    use_order: bool,
     pending: Pending,
     ctx: Context,
     scope: &'a str,
@@ -257,7 +267,7 @@ struct Elab<'a> {
 }
 impl<'a> Elab<'a> {
     fn new(module: &'a Module, ast: &'a s::Ast<'a>) -> Self {
-        Self { module, ast, pending: Pending::default(), ctx: Context::default(),
+        Self { module, ast, use_order: false, pending: Pending::default(), ctx: Context::default(),
             scope: "", generic_levels: HashMap::new(), reserved: 0,
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),

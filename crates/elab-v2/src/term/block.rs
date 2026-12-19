@@ -149,7 +149,7 @@ impl Elab<'_> {
         };
         let (x,t) = self.infer(cond)?;
         let t = self.whnf(&t)?;
-        let (elim,false_first,_) = self.state_elim(&t,ty,false).map_err(|e|e.at(self.ast[cond].span))?;
+        let (elim,false_first,_,_) = self.state_elim(&t,ty,false).map_err(|e|e.at(self.ast[cond].span))?;
         let a = self.state_body(yes,slots,None)?;
         let b = self.state_body(no,slots,None)?;
         Ok(elim.apps(if false_first { [b,a,x] } else { [a,b,x] }))
@@ -172,15 +172,19 @@ impl Elab<'_> {
         // List induction supplies the tail result first. Give it type S -> S
         // so the head updates the state before the tail consumes it.
         let transform = Pi(ty.clone(),self.up(ty,1)?).expr();
-        let (elim,nil_first,element) = self.state_elim(&t,&transform,true)
+        let (elim,nil_first,element,option) = self.state_elim(&t,&transform,true)
             .map_err(|e|e.at(self.ast[iter].span))?;
         let base = Lam(ty.clone(),var(0)).expr();
         self.ctx.push(Some(capture),element.unwrap());
-        self.ctx.push(None,self.up(&t,1)?);
-        self.ctx.push(None,self.up(&transform,2)?);
-        self.ctx.push(None,self.up(ty,3)?);
-        let next = self.state_body(body,slots,Some(n+3))?;
-        let step = bind(&self.ctx.types[n..],var(1).app(next),true);
+        // Some runs the body once, with no tail or induction hypothesis.
+        if !option {
+            self.ctx.push(None,self.up(&t,1)?);
+            self.ctx.push(None,self.up(&transform,2)?);
+        }
+        let state = self.ctx.len();
+        self.ctx.push(None,self.up(ty,state-n)?);
+        let next = self.state_body(body,slots,Some(state))?;
+        let step = bind(&self.ctx.types[n..],if option { next } else { var(1).app(next) },true);
         self.ctx.pop_to(n);
         Ok(elim.apps(if nil_first { [base,step] } else { [step,base] }).app(x).app(initial))
     }

@@ -1,7 +1,7 @@
 mod block;
 use super::*;
 use s::{Binary, Arg};
-use heather_k1_tactics::{NatLemmas, ProofError, RwStep, Simp};
+use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 
 // syntax-v2 preserves the source spelling, including separators.
 pub(super) fn natural(text: &str) -> Result<u64> {
@@ -186,6 +186,9 @@ impl<'a> Elab<'a> {
         if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
+        if matches!(name,"calc"|"linarith_chain") {
+            return self.calculation(name,expected,args)
+        }
         // Fold names denote declarations, without implicit argument insertion.
         let mut folds = vec![];
         let args = match name {
@@ -357,6 +360,65 @@ impl<'a> Elab<'a> {
             error
         })
     }
+    fn calculation(&mut self, name: &str, expected: &E, args: &[Node<Arg>]) -> Result<E> {
+        let order = &self.module.order.as_ref().ok_or_else(||err("missing Nat order"))?.laws;
+        let mut terms = vec![];
+        let mut relations = vec![];
+        let mut weights = vec![];
+        let steps = if name=="calc" {
+            let (first,rest) = args.split_first().ok_or_else(||err("expected calc(start, steps...)"))?;
+            terms.push(self.infer(first.kind.value)?.0);
+            rest
+        } else { args };
+        for step in steps {
+            let parts = match &self.ast[step.kind.value].kind {
+                X::Tuple(xs) => xs.as_slice(),
+                _ => &[],
+            };
+            match (name,parts) {
+                ("calc",[rel,rhs,p]) => {
+                    relations.push(match self.ident(*rel) {
+                        Some("Eq") => CalcRel::Eq,
+                        Some("Le") => CalcRel::Le,
+                        Some("Lt") => CalcRel::Lt,
+                        _ => return Err(err("expected Eq, Le or Lt").at(self.ast[*rel].span)),
+                    });
+                    terms.push(self.infer(*rhs)?.0);
+                    terms.push(self.infer(*p)?.0);
+                }
+                ("calc",_) => return Err(err("expected (relation, next, proof)").at(step.span)),
+                (_,[weight,p]) => {
+                    let w = &self.ast[*weight];
+                    let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
+                    weights.push(natural(self.ast[i]).map_err(|e|e.at(w.span))?);
+                    terms.push(self.infer(*p)?.0);
+                }
+                _ => return Err(err("expected (weight, proof)").at(step.span)),
+            }
+        }
+        if !self.generic_levels.is_empty() { self.drain()? }
+        let goal = self.zonk(expected)?;
+        for t in &mut terms { *t = self.zonk(t)? }
+        let (ctx,levels) = self.tactic_ctx(&goal,&terms)?;
+        let simp = Simp::in_context(self.module.env(),levels,&ctx);
+        let proof = if name=="calc" {
+            let path: Vec<_> = relations.into_iter().zip(terms[1..].as_chunks::<2>().0)
+                .map(|(rel,[rhs,proof])|CalcStep { rel,rhs:rhs.clone(),proof:proof.clone() }).collect();
+            simp.calc(order,&terms[0],&path)
+        } else {
+            let bounds: Vec<_> = weights.into_iter().zip(terms.iter().cloned()).collect();
+            simp.linarith_chain(order,&bounds)
+        }.map_err(|e|self.tactic_error(name,steps,&terms,&goal,e))?;
+        // The producer checks its computed conclusion. Also check it against
+        // the caller's goal, even when this proof is an unused local binding.
+        let actual = self.type_of(&proof)?;
+        if !simp.convertible(&goal,&actual)? {
+            let step = steps.len().saturating_sub(1);
+            return Err(self.tactic_error(name,steps,&terms,&goal,
+                ProofError::Endpoint { step,expected:goal.clone(),actual }))
+        }
+        Ok(proof)
+    }
     // Check even unused laws at their source spans. Operations are closed
     // constants, so their applications can be built directly under Nat binders.
     fn ring_arguments(&mut self, args:&[Node<Arg>]) -> Result<Vec<E>> {
@@ -417,6 +479,11 @@ impl<'a> Elab<'a> {
                 Succ(x) => format!("Succ({})",render(el,x,budget)),
                 App(..) => {
                     let (h,args) = t.spine();
+                    if let [x,y] = args.as_slice() && let Const(id,_) = &**h
+                        && let Some(order) = &el.module.order
+                        && let Some(i) = order.ops.iter().position(|op|op==id) {
+                        return format!("{} {} {}",render(el,x,budget),["+","*","<=","<"][i],render(el,y,budget))
+                    }
                     let head = render(el,h,budget);
                     let mut parts = vec![];
                     for a in args {
@@ -442,7 +509,7 @@ impl<'a> Elab<'a> {
                 // Producer indices include unchanged arguments.
                 let n = x.spine().1.iter().zip(y.spine().1).take(step).filter(|(a,b)| *a!=b).count();
                 (n,format!("argument {} ",step+1))
-            } else if name=="chain_eq" { (step,format!("step {} ",step+1)) }
+            } else if matches!(name,"chain_eq"|"calc"|"linarith_chain") { (step,format!("step {} ",step+1)) }
             else { (step,String::new()) };
             let mut e = err(format!("{name} {label}{msg}"));
             if let Some(a) = steps.get(step) { e = e.at(a.span) }
@@ -510,6 +577,7 @@ impl<'a> Elab<'a> {
             h=f; true
         } else { false };
         let mut uniform = vec![];
+        let mut field_start = 0;
         let mut params = Arc::default();
         let mut receiver = None;
         let (mut term,mut ty) = if let X::Project(x,n) = self.ast[h].kind {
@@ -565,6 +633,9 @@ impl<'a> Elab<'a> {
                 let id = g.id;
                 params = g.params.clone();
                 let us = if let Ok(entry) = self.module.env.decl(id) {
+                    if let Kind::Ctor { fields,.. } = &entry.kind {
+                        field_start = params.len().saturating_sub(fields.len());
+                    }
                     if !explicit && !args.is_empty() && matches!(entry.kind,Kind::Ctor { .. })
                         && let Some(goal) = expected {
                         uniform = self.constructor_parameters(id,goal)?;
@@ -603,7 +674,11 @@ impl<'a> Elab<'a> {
         let mut pos = positional.into_iter();
         let mut obligations = vec![];
         for (i,p) in params.iter().enumerate() {
-            if i < angle_count && named.contains_key(p.name.as_ref()) {
+            // Named fields take precedence over a uniform parameter of the
+            // same name. Angle arguments still fill the parameter position.
+            let shadowed = i < field_start && named.contains_key(p.name.as_ref())
+                && params[field_start..].iter().any(|f|f.name==p.name);
+            if !shadowed && i < angle_count && named.contains_key(p.name.as_ref()) {
                 return Err(err("duplicate argument").at(span))
             }
             let explicit = explicit || i < angle_count;
@@ -616,7 +691,8 @@ impl<'a> Elab<'a> {
                 ty = self.sub(&b,&v)?;
                 continue
             }
-            let input = named.remove(p.name.as_ref()).or_else(|| {
+            let input = if shadowed { None } else { named.remove(p.name.as_ref()) };
+            let input = input.or_else(|| {
                 if explicit || explicit_param(p.mode) { pos.next() } else { None }
             });
             let default = p.default.as_ref().filter(|_|call);
@@ -753,19 +829,25 @@ impl<'a> Elab<'a> {
         if !named.is_empty() { return Err(err("unexpected named argument").at(span)) }
         self.positional(v,ty,actual.map(|a|a.kind.value))
     }
-    fn nat_operation(&mut self, name: &str, a: Idx, b: Idx) -> Result<(E,E)> {
-        let laws = self.module.omega.as_ref()
-            .ok_or_else(||err(format!("Nat {name} requires omega arithmetic")))?;
-        let (id,ty) = match name {
-            "Add" => (laws.add,Nat.expr()),
-            "Mul" => (laws.mul,Nat.expr()),
-            "Lt" => (laws.lt,Sort(L::zero()).expr()),
-            "Le" => (laws.le,Sort(L::zero()).expr()),
-            _ => unreachable!(),
+    fn nat_operator(&self, name: &str) -> Result<E> {
+        let [add,mul,le,lt] = if self.use_order {
+            self.module.order.as_ref().unwrap().ops
+        } else {
+            let laws = self.module.omega.as_ref()
+                .ok_or_else(||err(format!("Nat {name} requires omega arithmetic")))?;
+            [laws.add,laws.mul,laws.le,laws.lt]
         };
+        let id = match name {
+            "Add" => add, "Mul" => mul, "Le" => le, "Lt" => lt, _ => unreachable!(),
+        };
+        Ok(Const(id,vec![]).expr())
+    }
+    fn nat_operation(&mut self, name: &str, a: Idx, b: Idx) -> Result<(E,E)> {
+        let op = self.nat_operator(name)?;
+        let ty = if matches!(name,"Add"|"Mul") { Nat.expr() } else { Sort(L::zero()).expr() };
         let x = self.check(a,&Nat.expr())?;
         let y = self.check(b,&Nat.expr())?;
-        Ok((Const(id,vec![]).expr().apps([x,y]),ty))
+        Ok((op.apps([x,y]),ty))
     }
     fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
                  span: Span, expected: Option<&E>) -> Result<(E,E)> {
@@ -781,9 +863,7 @@ impl<'a> Elab<'a> {
             // lexical lookup in this context. Keep deep arithmetic trees
             // off the recursive call elaborator's stack.
             ("Add"|"Mul",[a,b]) => {
-                let laws = self.module.omega.as_ref()
-                    .ok_or_else(||err(format!("Nat {name} requires omega arithmetic")))?;
-                let op = Const(if name=="Add" { laws.add } else { laws.mul },vec![]).expr();
+                let op = self.nat_operator(name)?;
                 let mut pending = vec![None,Some(*b),Some(*a)];
                 let mut values = vec![];
                 while let Some(next) = pending.pop() {
