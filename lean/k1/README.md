@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All nine modules
-use only Lean and Std. The audit lists all 161 explicitly named public theorems.
+use only Lean and Std. The audit lists all 175 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,20 +18,21 @@ lake clean && lake build
 
 ## Proof status
 
-All 161 public theorems are checked without admitted proofs or project axioms.
+All 175 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
-| Axioms | All public theorems | New groupoid theorems |
-| --- | ---: | ---: |
-| None | 26 | 5 |
-| `Quot.sound` | 10 | 6 |
-| `propext` | 3 | 0 |
-| `propext`, `Quot.sound` | 76 | 13 |
-| `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 |
+| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
+| --- | ---: | ---: | ---: |
+| None | 31 | 28 | 5 |
+| `Quot.sound` | 17 | 17 | 5 |
+| `propext` | 3 | 0 | 0 |
+| `propext`, `Quot.sound` | 78 | 15 | 4 |
+| `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The five comprehension laws use no axioms. The six sum laws use only
-`Quot.sound`. The new identity, BZ2 and product results use `propext` and
-`Quot.sound`.
+The groupoid column includes the universe results. The five comprehension
+laws use no axioms. The six sum laws, `Pi_subst` and `lam_subst` use only
+`Quot.sound`. The four other product laws, contextual identity and contextual
+BZ2 results use `propext` and `Quot.sound`.
 
 | Namespace | Checked public theorems |
 | --- | --- |
@@ -64,6 +65,9 @@ The five comprehension laws use no axioms. The six sum laws use only
 | K1.Gpd.BZ2 | `ctx_J_loop`, `ctx_no_K`, `ctx_no_UIP` |
 | K1.Gpd.GpdFam | `Sigma_subst`, `fst_pack`, `snd_pack`, `pack_eta`, `pack_subst`, `projections_subst` |
 | K1.Gpd.GpdFam | `Pi_subst`, `unlam_lam`, `app_lam`, `lam_eta`, `lam_subst`, `app_subst` |
+| K1.Gpd.Univ | `decode_classify`, `classify_subst`, `classify_decode` |
+| K1.Gpd.Univ | `decode_Sigma`, `decode_Pi`, `decode_Id`, `decode_Empty`, `decode_Triv`, `decode_Nat`, `decode_BZ2` |
+| K1.Gpd.Univ | `swap_ne_id`, `depJ_loop`, `no_K`, `no_UIP` |
 
 ## Groupoid fragment
 
@@ -289,11 +293,63 @@ theorem projections_subst (r : (A.SigmaTy T).Section) (F : H ⥤ G)
 end GpdFam
 ```
 
+### A universe of small groupoids
+
+The 14 results in `K1.Gpd.Univ` bring the module to 60 public theorems.
+`U : Groupoid.{1}` has all `Groupoid.{0}` as objects. Its arrows are strict
+isomorphisms with specified inverse functors. `El : GpdFam.{1,0} U` takes
+the groupoid itself as fibre and transports by the forward functor.
+`decode c` abbreviates `El.reindex c`. Classification uses transport along
+the reverse path for the inverse. Decoding a classified family is definitional.
+The opposite round trip and stability under substitution use equality of
+functors, since the forward map determines its inverse.
+
+For a code c over G, the second code d lives over the extended context.
+The sum and product codes classify the corresponding dependent families.
+The identity code fixes a source section a and varies the endpoint over
+the extension. All three decoding laws hold by `rfl` for entire families,
+including transport. The three discrete base codes give formation only.
+
+`BZ2.loop` lives **inside** `El.fibre codeBZ2`. An automorphism of the
+one-object BZ₂ must fix the identity and hence the only other arrow.
+The nonidentity universe loop instead acts on the discrete two-element
+path fibre `P.fibre b`, exchanging refl and loop. The constant code
+`bz : B ⥤ U` decodes to `constantB`. Its diagonal gives the endpoint for
+`decodedLoops`, and `recoverLoop` applies `depJ` to the weakened identity
+family. Evaluating it at `loopPoint` witnesses the failure of K and UIP.
+
+```lean
+namespace K1.Gpd.Univ
+universe u
+variable {G : Groupoid.{u}}
+theorem decode_classify (A : GpdFam.{u,0} G) : decode (classify A) = A
+theorem classify_subst (A : GpdFam.{u,0} G) {H : Groupoid} (F : H ⥤ G) :
+    classify (A.reindex F) = F.comp (classify A)
+theorem classify_decode (c : G ⥤ U) : classify (decode c) = c
+variable (c : G ⥤ U) (d : (decode c).ext ⥤ U) (a : (decode c).Section)
+theorem decode_Sigma : decode (codeSigma c d) = (decode c).SigmaTy (decode d)
+theorem decode_Pi : decode (codePi c d) = (decode c).PiTy (decode d)
+theorem decode_Id : decode (codeId c a) = (decode c).Id a
+theorem decode_Empty : El.fibre codeEmpty = discrete Empty
+theorem decode_Triv : El.fibre codeTriv = discrete Unit
+theorem decode_Nat : El.fibre codeNat = discrete Nat
+theorem decode_BZ2 : El.fibre codeBZ2 = BZ2.B
+open BZ2
+theorem swap_ne_id : (classify P).map loop ≠ U.refl ((classify P).obj b)
+theorem depJ_loop : recoverLoop.val loopPoint = loop
+theorem no_K : ¬ (∀ p : (decodedLoops.fibre b).Obj,
+    Nonempty ((decodedLoops.fibre b).Id p refl))
+theorem no_UIP : ¬ (∀ p q : (decodedLoops.fibre b).Obj,
+    Nonempty ((decodedLoops.fibre b).Id p q))
+end K1.Gpd.Univ
+```
+
 ### Remaining work on independence
 
-The counterexample is semantic. Full K1 independence still needs
-universes containing the witness and closed under the required formers,
-interpretations of the remaining type formers and globals, and a
+The counterexample is semantic. This universe sits one level above its decoded
+groupoids and does not contain itself. Full K1 independence still needs the
+universe hierarchy and its level rules, interpretations of base eliminators,
+the remaining type formers and globals, and a
 translation of contexts, substitutions and terms. Prove soundness of
 typing, conversion and computation for that translation. In particular,
 connect the syntactic J telescope and its substitution rules to `depJ`,
