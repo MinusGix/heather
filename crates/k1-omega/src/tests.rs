@@ -1,0 +1,331 @@
+use super::*;
+use std::time::{Duration, Instant};
+const FUEL: u64 = 5_000_000;
+fn lit(i: u64) -> Expr {
+    NatLit(i).expr()
+}
+fn ne(x: Expr, y: Expr) -> Expr {
+    pi(eq(x, y), bot())
+}
+struct Fixture {
+    env: Env,
+    l: NatArithLemmas,
+}
+impl Fixture {
+    fn new() -> Self {
+        let mut env = Env::default();
+        let l = NatArithLemmas::install(&mut env).unwrap();
+        Self { env, l }
+    }
+    fn add(&self, x: Expr, y: Expr) -> Expr {
+        c(self.l.add).apps([x, y])
+    }
+    fn m(&self, x: Expr, y: Expr) -> Expr {
+        c(self.l.mul).apps([x, y])
+    }
+    fn le(&self, x: Expr, y: Expr) -> Expr {
+        c(self.l.le).apps([x, y])
+    }
+    fn lt(&self, x: Expr, y: Expr) -> Expr {
+        c(self.l.lt).apps([x, y])
+    }
+    fn run(&mut self, num: usize, hs: &[Expr], goal: Expr) -> Result<(Duration, Duration)> {
+        let mut ctx = vec![n(); num];
+        let mut f = k1::Fuel::new(FUEL);
+        for (i, h) in hs.iter().enumerate() {
+            ctx.push(f.shift(h, i, 0)?)
+        }
+        let g = f.shift(&goal, hs.len(), 0)?;
+        let now = Instant::now();
+        let d = self.l.prove(&ctx, &g, FUEL)?;
+        let solve = now.elapsed();
+        let now = Instant::now();
+        self.env.add(&d, FUEL).unwrap();
+        Ok((solve, now.elapsed()))
+    }
+}
+macro_rules! check {
+    ($name:ident,$t:ident,$num:expr,$hs:expr,$g:expr) => {
+        #[test]
+        fn $name() {
+            let mut $t = Fixture::new();
+            $t.run($num, &$hs, $g).unwrap();
+        }
+    };
+}
+check!(concrete, t, 0, [], eq(t.add(lit(3), lit(4)), lit(7)));
+check!(
+    scaled,
+    t,
+    1,
+    [],
+    t.le(
+        t.add(t.m(lit(2), v(0)), lit(3)),
+        t.add(t.m(lit(2), v(0)), lit(5))
+    )
+);
+check!(double, t, 1, [], eq(t.add(v(0), v(0)), t.m(lit(2), v(0))));
+check!(right, t, 1, [], eq(t.add(v(0), v(0)), t.m(v(0), lit(2))));
+check!(
+    distribute,
+    t,
+    2,
+    [],
+    eq(
+        t.add(t.m(lit(2), v(0)), t.m(lit(2), v(1))),
+        t.m(lit(2), t.add(v(0), v(1)))
+    )
+);
+check!(
+    farkas,
+    t,
+    2,
+    [
+        t.le(t.add(t.m(lit(2), v(0)), v(1)), lit(10)),
+        t.le(lit(4), v(0)),
+        t.le(lit(3), v(1))
+    ],
+    bot()
+);
+check!(
+    difference,
+    t,
+    3,
+    [t.le(v(0), v(1)), t.le(t.add(v(1), lit(1)), v(2))],
+    t.lt(v(0), v(2))
+);
+check!(
+    cycle,
+    t,
+    3,
+    [
+        t.le(v(0), v(1)),
+        t.le(t.add(v(1), lit(1)), v(2)),
+        t.le(v(2), v(0))
+    ],
+    bot()
+);
+check!(
+    diseq,
+    t,
+    2,
+    [ne(v(0), v(1)), t.le(v(0), v(1))],
+    t.lt(v(0), v(1))
+);
+check!(ne_goal, t, 2, [t.lt(v(1), v(0))], ne(v(0), v(1)));
+#[test]
+fn chain() {
+    let mut t = Fixture::new();
+    let mut hs: Vec<_> = (0..20).map(|i| t.le(v(i), v(i + 1))).collect();
+    t.run(21, &hs, t.le(v(0), v(20))).unwrap();
+    hs.push(t.lt(v(20), v(0)));
+    t.run(21, &hs, bot()).unwrap();
+}
+check!(zero, t, 0, [], eq(z(), lit(0)));
+check!(successor, t, 1, [], eq(s(v(0)), t.add(v(0), lit(1))));
+check!(nonnegative, t, 1, [], t.le(z(), v(0)));
+check!(strict, t, 1, [], t.lt(v(0), s(v(0))));
+check!(product_zero, t, 1, [], eq(t.m(v(0), z()), z()));
+check!(
+    computed_factor,
+    t,
+    1,
+    [],
+    eq(t.m(t.add(lit(1), lit(2)), v(0)), t.m(v(0), lit(3)))
+);
+check!(commute, t, 2, [], eq(t.add(v(0), v(1)), t.add(v(1), v(0))));
+check!(
+    subst,
+    t,
+    2,
+    [eq(v(0), s(v(1)))],
+    eq(t.m(v(0), lit(2)), t.add(s(v(1)), s(v(1))))
+);
+check!(
+    cancel,
+    t,
+    2,
+    [eq(t.m(lit(3), v(0)), t.m(lit(3), v(1)))],
+    eq(v(0), v(1))
+);
+check!(
+    bound,
+    t,
+    2,
+    [t.le(t.add(v(0), v(1)), lit(9)), t.le(lit(3), v(0))],
+    t.le(v(1), lit(6))
+);
+check!(inconsistent, t, 1, [t.lt(v(0), z())], bot());
+check!(distinct, t, 2, [ne(v(0), v(1)), eq(v(1), v(0))], bot());
+check!(
+    two_splits,
+    t,
+    1,
+    [ne(v(0), z()), ne(v(0), lit(1))],
+    t.le(lit(2), v(0))
+);
+check!(
+    ex_falso,
+    t,
+    1,
+    [eq(v(0), z()), eq(v(0), lit(1))],
+    eq(z(), lit(2))
+);
+check!(
+    rounded_bound,
+    t,
+    1,
+    [t.le(t.m(lit(2), v(0)), lit(5))],
+    t.le(v(0), lit(2))
+);
+check!(
+    unequal_weights,
+    t,
+    2,
+    [
+        t.le(t.m(lit(3), v(0)), t.m(lit(2), v(1))),
+        t.le(lit(3), v(0)),
+        t.le(v(1), lit(4))
+    ],
+    bot()
+);
+
+macro_rules! reject {
+    ($name:ident,$t:ident,$num:expr,$hs:expr,$g:expr,$err:pat) => {
+        #[test]
+        fn $name() {
+            let mut $t = Fixture::new();
+            let e = $t.run($num, &$hs, $g).unwrap_err();
+            assert!(matches!(e, $err), "{e:?}");
+        }
+    };
+}
+reject!(
+    bad_equality,
+    t,
+    0,
+    [],
+    eq(lit(3), lit(2)),
+    Unproved(Some(_))
+);
+reject!(bad_disequality, t, 1, [], ne(v(0), v(0)), Unproved(Some(_)));
+reject!(
+    bad_strict,
+    t,
+    2,
+    [t.le(v(0), v(1))],
+    t.lt(v(0), v(1)),
+    Unproved(Some(_))
+);
+reject!(
+    sat,
+    t,
+    2,
+    [
+        t.le(t.add(v(0), v(1)), lit(7)),
+        t.le(lit(4), v(0)),
+        t.le(lit(3), v(1))
+    ],
+    bot(),
+    Unproved(Some(_))
+);
+reject!(
+    fractional,
+    t,
+    1,
+    [eq(t.m(lit(2), v(0)), lit(1))],
+    bot(),
+    Unproved(None)
+);
+reject!(nonlinear, t, 2, [], eq(t.m(v(0), v(1)), z()), Nonlinear);
+reject!(unknown, t, 1, [], eq(c(900), v(0)), Unsupported);
+reject!(unsupported, t, 0, [], n(), Unsupported);
+reject!(
+    big_product,
+    t,
+    0,
+    [],
+    eq(t.m(lit(u64::MAX), lit(u64::MAX)), z()),
+    Overflow
+);
+reject!(
+    elimination_overflow,
+    t,
+    1,
+    [
+        t.le(t.m(lit(u64::MAX), v(0)), lit(1)),
+        t.le(lit(u64::MAX), v(0))
+    ],
+    bot(),
+    Overflow
+);
+reject!(large_proof, t, 0, [], t.le(z(), lit(u64::MAX)), Fuel);
+#[test]
+fn witness() {
+    let mut t = Fixture::new();
+    let e = t
+        .run(
+            2,
+            &[t.le(lit(3), v(0)), eq(v(1), s(v(0)))],
+            t.lt(v(1), lit(4)),
+        )
+        .unwrap_err();
+    assert_eq!(e, Unproved(Some(BTreeMap::from([(2, 3), (3, 4)]))));
+}
+#[test]
+fn fuel() {
+    let t = Fixture::new();
+    for k in 0..10 {
+        assert_eq!(t.l.prove(&[n()], &t.le(v(0), v(0)), k), Err(Fuel));
+    }
+    assert_eq!(t.l.prove(&vec![n(); 10000], &bot(), FUEL), Err(Fuel));
+}
+#[test]
+fn deep() {
+    let mut t = Fixture::new();
+    let x = (0..5000).fold(z(), |x, _| s(x));
+    assert_eq!(t.run(0, &[], eq(x, z())), Err(Fuel));
+}
+#[test]
+fn benchmark_100() {
+    let mut t = Fixture::new();
+    let (mut solve, mut check) = (Duration::ZERO, Duration::ZERO);
+    for i in 0..100 {
+        let k = i % 4 + 1;
+        let a = i / 4 % 5;
+        let b = i / 20;
+        let hs = [t.le(lit(a), v(0)), t.le(lit(b), v(1))];
+        let goal = t.le(lit(k * a + b), t.add(t.m(lit(k), v(0)), v(1)));
+        let (p, q) = t.run(2, &hs, goal).unwrap();
+        solve += p;
+        check += q;
+    }
+    eprintln!("100 weighted bounds, solve + emit {solve:?}, Env::add {check:?}");
+}
+
+#[test]
+fn library() {
+    let mut t = Fixture::new();
+    t.l = NatArithLemmas::install(&mut t.env).unwrap();
+    t.run(1, &[], t.lt(v(0), s(v(0)))).unwrap();
+    for i in 0..t.env.len() {
+        assert!(!matches!(
+            t.env.decl(i as u32).unwrap().kind,
+            k1::Kind::Axiom
+        ));
+    }
+}
+
+#[test]
+fn bad_law_rejected() {
+    let mut t = Fixture::new();
+    let len = t.env.len();
+    t.l.absurd = t.l.nonneg;
+    let goal = t.lt(v(0), s(v(0)));
+    assert!(matches!(
+        t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL),
+        Err(Kernel(_))
+    ));
+    assert_eq!(len, t.env.len());
+}
+reject!(unbound, t, 0, [], eq(v(0), v(0)), Unsupported);

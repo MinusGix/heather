@@ -1,0 +1,269 @@
+#![forbid(unsafe_code)]
+//! Proof-producing Fourier–Motzkin elimination for linear Nat arithmetic.
+//!
+//! A problem is a k1 telescope and a goal in its scope. Terms use Zero,
+//! NatLit, Succ, Nat variables, addition and multiplication by a closed
+//! constant. Relations are Id Nat, Le, Lt and Pi (Id Nat a b) (Empty 0).
+//! Use Empty 0 as the goal for contradiction.
+//!
+//! Elimination uses the rational relaxation after replacing strict bounds
+//! with successor bounds. It can miss integer-only contradictions such as
+//! 2*x = 1. Fuel also covers structural limits, including 128 binders,
+//! 8192 projected rows, and 64 summands or unary units in proof replay.
+//!
+//! ```
+//! use heather_k1_omega::NatArithLemmas;
+//! use k1::{Env, Node::*};
+//! let mut env = Env::default();
+//! let laws = NatArithLemmas::install(&mut env).unwrap();
+//! let x = Var(0).expr();
+//! let goal = Const(laws.lt, vec![]).expr().apps([x.clone(), Succ(x).expr()]);
+//! laws.prove_and_add(&mut env, &[Nat.expr()], &goal, 1_000_000).unwrap();
+//! ```
+use k1::{Decl, Env, Expr, LevelExpr, Node::*};
+mod laws;
+mod replay;
+mod solver;
+
+use OmegaError::*;
+pub use laws::NatArithLemmas;
+use std::collections::BTreeMap;
+
+fn n() -> Expr {
+    Nat.expr()
+}
+fn z() -> Expr {
+    Zero.expr()
+}
+fn s(x: Expr) -> Expr {
+    Succ(x).expr()
+}
+fn v(i: u32) -> Expr {
+    Var(i).expr()
+}
+fn c(i: u32) -> Expr {
+    Const(i, vec![]).expr()
+}
+fn bot() -> Expr {
+    Empty(LevelExpr::zero()).expr()
+}
+fn eq(x: Expr, y: Expr) -> Expr {
+    Id(n(), x, y).expr()
+}
+fn refl(x: Expr) -> Expr {
+    Refl(n(), x).expr()
+}
+fn pi(a: Expr, b: Expr) -> Expr {
+    Pi(a, b).expr()
+}
+fn lam(a: Expr, b: Expr) -> Expr {
+    Lam(a, b).expr()
+}
+fn bind(ctx: &[Expr], body: Expr, f: fn(Expr, Expr) -> Expr) -> Expr {
+    ctx.iter().rev().fold(body, |b, t| f(t.clone(), b))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OmegaError {
+    Unsupported,
+    Nonlinear,
+    Overflow,
+    Fuel,
+    Kernel(k1::Error),
+    /// A counterexample indexed by de Bruijn variable in the original context.
+    /// None means the rational relaxation survived but rounding failed.
+    Unproved(Option<BTreeMap<u32, i128>>),
+}
+impl From<k1::Error> for OmegaError {
+    fn from(e: k1::Error) -> Self {
+        match e {
+            k1::Error::Fuel | k1::Error::Depth => Fuel,
+            k1::Error::Overflow => Overflow,
+            _ => Kernel(e),
+        }
+    }
+}
+type Result<T> = std::result::Result<T, OmegaError>;
+struct Work<'a> {
+    l: &'a NatArithLemmas,
+    ctx: &'a [Expr],
+    f: k1::Fuel,
+}
+#[derive(Clone)]
+struct Bound {
+    a: Expr,
+    b: Expr,
+    p: Expr,
+}
+fn split(t: &Expr) -> Option<(u32, &Expr, &Expr)> {
+    if let App(h, b) = &**t
+        && let App(g, a) = &**h
+        && let Const(i, u) = &**g
+        && u.is_empty()
+    {
+        Some((*i, a, b))
+    } else {
+        None
+    }
+}
+enum Relation {
+    Le(Expr, Expr),
+    Eq(Expr, Expr),
+    Ne(Expr, Expr),
+    False,
+}
+use Relation::*;
+
+impl Work<'_> {
+    fn relation(&self, t: &Expr) -> Result<Relation> {
+        match &**t {
+            Id(k, a, b) if matches!(**k, Nat) => Ok(Eq(a.clone(), b.clone())),
+            Pi(d, e)
+                if *e == bot()
+                    && let Id(k, a, b) = &**d
+                    && matches!(**k, Nat) =>
+            {
+                Ok(Ne(a.clone(), b.clone()))
+            }
+            _ if *t == bot() => Ok(False),
+            _ => match split(t) {
+                Some((i, a, b)) if i == self.l.le => Ok(Le(a.clone(), b.clone())),
+                Some((i, a, b)) if i == self.l.lt => Ok(Le(s(a.clone()), b.clone())),
+                _ => Err(Unsupported),
+            },
+        }
+    }
+    fn equality(&self, a: Expr, b: Expr, p: Expr) -> [Bound; 2] {
+        let q = c(self.l.sym).apps([a.clone(), b.clone(), p.clone()]);
+        [
+            Bound {
+                a: a.clone(),
+                b: b.clone(),
+                p: c(self.l.of_eq).apps([a.clone(), b.clone(), p]),
+            },
+            Bound {
+                a: b.clone(),
+                b: a.clone(),
+                p: c(self.l.of_eq).apps([b, a, q]),
+            },
+        ]
+    }
+    fn under(&mut self, bs: &[Bound]) -> Result<Vec<Bound>> {
+        bs.iter()
+            .map(|b| {
+                Ok(Bound {
+                    a: self.f.shift(&b.a, 1, 0)?,
+                    b: self.f.shift(&b.b, 1, 0)?,
+                    p: self.f.shift(&b.p, 1, 0)?,
+                })
+            })
+            .collect()
+    }
+    // Refute b < a to establish a <= b constructively. A disequality
+    // hypothesis closes a branch when both strict alternatives are impossible.
+    fn le(&mut self, bs: &[Bound], ne: &[Bound], a: &Expr, b: &Expr, depth: u32) -> Result<Expr> {
+        let mut next = self.under(bs)?;
+        let rest = self.under(ne)?;
+        next.push(Bound {
+            a: s(self.f.shift(b, 1, 0)?),
+            b: self.f.shift(a, 1, 0)?,
+            p: v(0),
+        });
+        let p = self.refute(&next, &rest, depth + 1)?;
+        Ok(c(self.l.total).apps([
+            b.clone(),
+            a.clone(),
+            lam(c(self.l.le).apps([s(b.clone()), a.clone()]), p),
+        ]))
+    }
+    fn equal(
+        &mut self,
+        bs: &[Bound],
+        ne: &[Bound],
+        a: &Expr,
+        b: &Expr,
+        depth: u32,
+    ) -> Result<Expr> {
+        Ok(c(self.l.antisymm).apps([
+            a.clone(),
+            b.clone(),
+            self.le(bs, ne, a, b, depth)?,
+            self.le(bs, ne, b, a, depth)?,
+        ]))
+    }
+    fn refute(&mut self, bs: &[Bound], ne: &[Bound], depth: u32) -> Result<Expr> {
+        if depth > 24 {
+            return Err(Fuel);
+        }
+        if let Some((h, rest)) = ne.split_first() {
+            return Ok(h.p.app(self.equal(bs, rest, &h.a, &h.b, depth)?));
+        }
+        self.solve(bs, depth)
+    }
+}
+impl NatArithLemmas {
+    /// Submit the proof to the kernel and return its constant ID. Search
+    /// and kernel checking each receive the specified fuel allowance.
+    pub fn prove_and_add(
+        &self,
+        env: &mut Env,
+        ctx: &[Expr],
+        goal: &Expr,
+        fuel: u64,
+    ) -> Result<u32> {
+        let decl = self.prove(ctx, goal, fuel)?;
+        Ok(env.add(&decl, fuel)?.start)
+    }
+
+    /// Produce a closed definition over an outermost-first telescope of Nat
+    /// variables and arithmetic hypotheses. Supply checked operation/law IDs
+    /// with the signatures and computation rules of [Self::install]. The caller
+    /// must submit the returned declaration to [Env::add] before using it.
+    pub fn prove(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
+        let mut w = Work {
+            l: self,
+            ctx,
+            f: k1::Fuel::new(fuel),
+        };
+        if ctx.len() > 128 {
+            return Err(Fuel);
+        }
+        w.f.charge(ctx.len() + 1)?;
+        let mut bs = Vec::new();
+        let mut ne = Vec::new();
+        for (i, t) in ctx.iter().rev().enumerate() {
+            if matches!(**t, Nat) {
+                continue;
+            }
+            let p = v(i as u32);
+            let shifted = w.f.shift(t, i + 1, 0)?;
+            match w.relation(&shifted)? {
+                Le(a, b) => bs.push(Bound { a, b, p }),
+                Eq(a, b) => bs.extend(w.equality(a, b, p)),
+                Ne(a, b) => ne.push(Bound { a, b, p }),
+                False => return Err(Unsupported),
+            }
+        }
+        let proof = match w.relation(goal)? {
+            Le(a, b) => w.le(&bs, &ne, &a, &b, 0)?,
+            Eq(a, b) => w.equal(&bs, &ne, &a, &b, 0)?,
+            Ne(a, b) => {
+                let mut next = w.under(&bs)?;
+                let rest = w.under(&ne)?;
+                let x = w.f.shift(&a, 1, 0)?;
+                let y = w.f.shift(&b, 1, 0)?;
+                next.extend(w.equality(x, y, v(0)));
+                lam(eq(a, b), w.refute(&next, &rest, 1)?)
+            }
+            False => w.refute(&bs, &ne, 0)?,
+        };
+        Ok(Decl::Def {
+            univ_params: 0,
+            ty: bind(ctx, goal.clone(), pi),
+            body: bind(ctx, proof, lam),
+            reducible: false,
+        })
+    }
+}
+#[cfg(test)]
+mod tests;
