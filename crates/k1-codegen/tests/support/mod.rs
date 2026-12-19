@@ -94,6 +94,10 @@ pub fn compiled(src: String, capacity: usize, expected: &str) {
         eprintln!("no C compiler, skipping C oracle");
         return;
     };
+    compiled_with(cc, src, capacity, expected);
+}
+
+pub fn compiled_with(cc: &str, src: String, capacity: usize, expected: &str) {
     static ID: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "k1-{}-{}",
