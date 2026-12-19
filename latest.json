@@ -2,11 +2,11 @@
   "commit": "a7aa46b70a82442dde9446338bcd784b53597e8f",
   "phase": "fetch",
   "master": true,
-  "state": "incomplete",
+  "state": "running",
   "suite": null,
   "failed": null,
   "failed_targets": [],
-  "reason": "Sentinel stopped in fetch. OSError [Errno 28] No space left on device: '/workspace/heather/target/sentinel/previous-images/.sentinel-seed-fyivr3t1/cli-check-images/modules-v1/1e47cdf9ad2ad4d45345c877ae46667459292bb15d7af2faca60a3faf79ac45f.latest'",
+  "reason": null,
   "last_green": {
     "commit": "6ccb4eecf4a37e2b593e34fc2720a2413d7b83ab",
     "date": "2026-12-08T08:53:25Z",
@@ -25,5 +25,5 @@
     "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
     "date": "2026-12-18T13:44:21Z"
   },
-  "date": "2026-12-19T11:54:55Z"
+  "date": "2026-12-19T11:59:21Z"
 }
