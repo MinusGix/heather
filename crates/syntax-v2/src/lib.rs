@@ -87,6 +87,7 @@ pub enum Item {
     Theorem(Header, ExprId, ExprId),
     Axiom(Header, ExprId),
     Inductive(Header, Option<ExprId>, Vec<Node<Ctor>>),
+    Struct(Header, Option<ExprId>, Vec<Node<Field>>),
     Coinductive(Header, Option<ExprId>, Vec<Node<Field>>),
     Mutual(Vec<DeclId>),
 }
@@ -152,7 +153,7 @@ pub enum Expr {
     Project(ExprId, Name),
     Try(ExprId),
     If { cond: ExprId, capture: Option<Name>, yes: ExprId, no: ExprId },
-    Match(ExprId, Option<ExprId>, Vec<Node<Arm>>),
+    Match(ExprId, Vec<Name>, Option<ExprId>, Vec<Node<Arm>>),
     Corec { target: Path, init: ExprId, fields: Vec<Node<Field>> },
     Block(Vec<StmtId>, Option<ExprId>),
     By(ExprId),
@@ -161,6 +162,7 @@ pub enum Expr {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Arm {
     pub pat: PatId,
+    pub ih: Option<Vec<PatId>>,
     pub body: ExprId,
 }
 

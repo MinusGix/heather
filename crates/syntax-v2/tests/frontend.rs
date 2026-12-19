@@ -13,7 +13,7 @@ fn optional_headers_and_motives() {
     let Item::Fn(h, ..) = &ast[ast.roots[2]].kind.item else { panic!() };
     assert!(h.params.is_empty());
     let m = ast.exprs.iter().find_map(|e| match e.kind {
-        Expr::Match(_,m,_) => m,
+        Expr::Match(_,_,m,_) => m,
         _ => None,
     }).unwrap();
     assert_eq!(&src[ast[m].span],"|y: B| B");
@@ -61,7 +61,7 @@ fn spans_and_interning() {
         check(e.span);
         match &e.kind {
             Expr::Call(_, args) => args.iter().for_each(|a| check(a.span)),
-            Expr::Match(_, _, arms) => arms.iter().for_each(|a| check(a.span)),
+            Expr::Match(_, _, _, arms) => arms.iter().for_each(|a| check(a.span)),
             Expr::Corec { fields, .. } => fields.iter().for_each(|f| check(f.span)),
             Expr::Path(path) => for n in path { assert_eq!(a[n.kind], &MODULE[n.span]); },
             _ => {}
@@ -74,7 +74,7 @@ fn spans_and_interning() {
                 for c in cs { check(c.span); }
                 h
             }
-            Item::Coinductive(h, _, fs) => {
+            Item::Struct(h, _, fs) | Item::Coinductive(h, _, fs) => {
                 for f in fs { check(f.span); }
                 h
             }

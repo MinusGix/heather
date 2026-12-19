@@ -507,7 +507,7 @@ impl Elab<'_> {
     }
     pub(super) fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<Vec<E>> {
         let mut terms: Vec<_> = std::iter::once(goal).chain(proofs).collect();
-        let ctx = self.kernel_ctx(&terms)?;
+        let ctx = self.kernel_ctx(&terms,false)?;
         terms.extend(&ctx);
         if !self.dependencies(&terms)?.is_empty() {
             return Err(err("tactic needs a fully resolved goal and rules"))
@@ -516,13 +516,18 @@ impl Elab<'_> {
     }
     // Keep indices stable by replacing unused assumptions with Nat. Mark
     // dependencies backwards so a used domain retains all its own locals.
-    fn kernel_ctx(&self, terms: &[&E]) -> Result<Vec<E>> {
+    // Conversion substitutes definitions, so retain values in those slots
+    // instead of domains. Tactics expect an ordinary type telescope.
+    fn kernel_ctx(&self, terms: &[&E], unfold: bool) -> Result<Vec<E>> {
         let mut used = vec![false;self.ctx.len()];
         for t in terms { self.mark_locals(t,&mut used)? }
         let mut ctx = vec![Nat.expr();used.len()];
         for i in (0..used.len()).rev() {
             if used[i] {
-                ctx[i] = self.zonk(&self.ctx.types[i])?;
+                ctx[i] = if unfold && let Some(def) = self.ctx.definitions.get(&i) {
+                    def.used.set(true);
+                    self.zonk(&def.value)?
+                } else { self.zonk(&self.ctx.types[i])? };
                 self.mark_locals(&ctx[i],&mut used[..i])?;
             }
         }
@@ -958,9 +963,19 @@ impl Elab<'_> {
         }
         // Ground iota, eta and proof irrelevance use the reference conversion
         // rules, closing over the local telescope (no pending declarations).
-        let ctx = self.kernel_ctx(&[&a,&b])?;
-        let left = bind(&ctx,a.clone(),true);
-        let right = bind(&ctx,b.clone(),true);
+        let ctx = self.kernel_ctx(&[&a,&b],true)?;
+        // Close from the inside out. Substitution reaches occurrences under
+        // binders (including later domains) and exposes earlier aliases.
+        let close = |mut body: E| -> Result<E> {
+            for (i,dom) in ctx.iter().enumerate().rev() {
+                if self.ctx.definitions.contains_key(&i) {
+                    body = self.sub(&body,dom)?;
+                } else { body = Lam(dom.clone(),body).expr() }
+            }
+            Ok(body)
+        };
+        let left = close(a.clone())?;
+        let right = close(b.clone())?;
         // Check the retained domains along with both zonked terms.
         let keys = self.dependencies(&[&left,&right])?;
         if !keys.is_empty() {

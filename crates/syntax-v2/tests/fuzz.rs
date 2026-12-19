@@ -31,7 +31,7 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
                 }
                 h
             }
-            Item::Coinductive(h, _, fs) => { fields(fs); h }
+            Item::Struct(h, _, fs) | Item::Coinductive(h, _, fs) => { fields(fs); h }
         };
         name(&mut h.name); params(&mut h.params);
         h.universes.iter_mut().for_each(name);
@@ -46,7 +46,10 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
                 if let Some(n) = &mut node(src, arg).name { name(n); }
             },
             Corec { target, fields: fs, .. } => { target.iter_mut().for_each(name); fields(fs); }
-            Match(_, _, arms) => for arm in arms { node(src, arm); },
+            Match(_, names, _, arms) => {
+                names.iter_mut().for_each(name);
+                for arm in arms { node(src, arm); }
+            }
             _ => {}
         }
     }
@@ -91,6 +94,10 @@ fn grammar() {
                 (A(), B::C(0, _), (z,)) => @m::f.[u,v,](a = ?n, ()).field?.0,
                 _ => (x,),
             }
+        }
+        struct Pair(A: Sort) { x: A, y: A }
+        fn with(generalizing: Nat) -> Nat {
+            match generalizing generalizing (a, b) { Succ(Succ(k)) with (ih) => k, _ => 0 }
         }
         pub coinductive C: Sort { a: T; b: U }
         pub mutual { inductive T { a() b(x: T): T } }

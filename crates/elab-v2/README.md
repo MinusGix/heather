@@ -46,24 +46,34 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   explicit result. Mutual headers share the parameter telescope. Only
   uniform occurrences at the end of a field telescope become recursive
   fields. K1 enforces positivity and independence of recursive children.
+- `struct Result(A: Sort) { value: A, below: value == value }` declares
+  one constructor `MkResult`. Write `MkResult(n, Refl())` to build a value.
+  Projections such as `pf.below` reduce by ordinary induction. The receiver
+  type determines field lookup. Call functions directly, as in `g(pf)`.
 - Local lets retain their equations during conversion. A directly returned
   let can check its value against the block's expected type.
 - A match can infer a common result type from its arms. Supply an expected
-  type for dependent motive inference. Use one flat arm per constructor, across
-  the entire block. A pattern binds constructor fields, then optionally all
-  induction hypotheses in recursive field order. This exposes mutual folds
+  type for dependent motive inference. Patterns can split nested fields,
+  as in `match n { Succ(Succ(k)) => k, _ => 0 }` or `Cons(h, Nil)`.
+  A final `_` covers remaining reachable cases. Bind fold results after
+  the fields with `HBin(op, _, _) with (l, r)` or the original flat
+  `HBin(op, _, _, l, r)`. Both use recursive field order across the
+  entire mutual block. This exposes mutual folds
   without recursive global definitions. Variable indices and the target are
   abstracted from the expected type. Other members get constant motives.
   For one Nat index on a nonmutual family, an inferred motive can
   discriminate zero from successor. Arms provably on the other side
   may be omitted, as in `match xs { Cons(_, x, _) => x }` at length Succ(n).
+  Use `match x generalizing (y, z)` to abstract dependent locals in
+  telescope order and reapply them once. Include intermediate dependencies.
+  Named IHs then take the generalized arguments explicitly.
   Implicit recursive calls require an unannotated match as the whole
   function body. Pass a direct child. Arguments after the recursive header
   apply to its result, so `f(k, x)` can abbreviate `f(k)(x)` for a one-argument
   fold returning a function. Nat folds and first-order, unindexed
   nonmutual folds generalize explicit parameters whose types do not mention
-  the parent and which occur in no later parameter type. Named induction
-  hypotheses use the current arguments. Other parameters must stay fixed
+  the parent and which occur in no later parameter type. For this automatic generalization,
+  named induction hypotheses use the current arguments. Other parameters must stay fixed
   and still type-check after substitution. When a call uses an
   induction hypothesis, no arm may capture the original matched parameter,
   including base cases and arms for other mutual members. Use explicit

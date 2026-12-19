@@ -15,7 +15,7 @@ fn legacy_boundaries_and_recovery() {
         ("fn f(a, b: Nat) -> Nat { a }", ",", Comma, "a: Nat, b: Nat"),
         ("fn f({x: Nat}) -> Nat { x }", "{", LBrace, "implicit x: Nat"),
         ("record BitVec(n: Nat) { bits: [Bool; n] }", "record", Ident, "single-constructor"),
-        ("struct Point { x: Nat }", "struct", Struct, "inductive"),
+        ("struct Point { x = Nat }", "=", Assign, ":"),
         ("theorem t: T { have h: T = p; h }", "have", Ident, "typed `let`"),
         ("theorem t: T { calc { x } }", "calc", Ident, "by { ... }"),
     ] {

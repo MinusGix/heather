@@ -96,6 +96,9 @@ impl Printer<'_> {
                     p.annotation(c.kind.result); p.text(",");
                 });
             }
+            Struct(h, ty, fs) => {
+                self.header("struct ", h); self.annotation(*ty); self.fields(fs, ": ");
+            }
             Coinductive(h, ty, fs) => {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
             }
@@ -213,10 +216,19 @@ impl Printer<'_> {
                     self.text("corec "); self.path(target); self.text(" "); self.expr(*init);
                     self.fields(fields, " => ");
                 }
-                Match(x, motive, arms) => {
-                    self.text("match "); self.expr(*x); self.annotation(*motive); self.text(" ");
+                Match(x, names, motive, arms) => {
+                    self.text("match "); self.expr(*x);
+                    if !names.is_empty() {
+                        self.text(" generalizing (");
+                        self.list(names, ", ", |p, &n| p.name(n)); self.text(")");
+                    }
+                    self.annotation(*motive); self.text(" ");
                     self.braces(|p| for a in arms {
-                        p.line(); p.pattern(a.kind.pat); p.text(" => "); p.expr(a.kind.body); p.text(",");
+                        p.line(); p.pattern(a.kind.pat);
+                        if let Some(ih) = &a.kind.ih {
+                            p.text(" with ("); p.list(ih, ", ", |p, &x| p.pattern(x)); p.text(")");
+                        }
+                        p.text(" => "); p.expr(a.kind.body); p.text(",");
                     });
                 }
                 Block(stmts, tail) => self.braces(|p| {

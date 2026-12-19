@@ -50,7 +50,7 @@ pub fn parse_file(source: &str) -> Ast<'_> {
                     p.bump();
                 }
                 while !matches!(p.kind(), Import | Pub | Inst | Fn | Theorem | Axiom |
-                    Inductive | Coinductive | Mutual | Eof)
+                    Inductive | Coinductive | Struct | Mutual | Eof)
                 {
                     p.bump();
                 }
@@ -202,7 +202,7 @@ impl<'s> Parser<'s> {
                 self.need(RBrace, "}")?;
                 Item::Mutual(members)
             }
-            Fn | Theorem | Axiom | Inductive | Coinductive => {
+            Fn | Theorem | Axiom | Inductive | Coinductive | Struct => {
                 let head = self.bump().kind;
                 let name = self.name()?;
                 match self.kind() {
@@ -219,9 +219,8 @@ impl<'s> Parser<'s> {
                 let params = self.params()?;
                 self.item(head, Header { name, universes, params })?
             }
-            Struct | Ident if matches!(&self.source[self.ast[self.pos].span], "record" | "struct") => {
-                return self.error("a single-constructor `inductive` with explicit projections \
-                    (record and struct declarations are unsupported)");
+            Ident if &self.source[self.ast[self.pos].span] == "record" => {
+                return self.error("a single-constructor `struct` declaration");
             }
             _ => return self.error("declaration"),
         };
@@ -279,6 +278,7 @@ impl<'s> Parser<'s> {
                 }
                 Item::Inductive(header, sort, ctors)
             }
+            Struct => Item::Struct(header, self.annotation()?, self.fields(Colon)?),
             Coinductive => Item::Coinductive(header, self.annotation()?, self.fields(Colon)?),
             _ => unreachable!(),
         })
@@ -511,9 +511,14 @@ impl Parser<'_> {
             Match => {
                 self.bump();
                 let scrutinee = self.expr()?;
+                let generalizing = if self.keyword("generalizing") {
+                    self.need(LParen, "(")?;
+                    if self.kind() == RParen { return self.error("local name"); }
+                    self.list(RParen, Self::name)?
+                } else { Vec::new() };
                 let motive = self.annotation()?;
                 self.need(LBrace, "{")?;
-                Expr::Match(scrutinee, motive, self.list(RBrace, Self::arm)?)
+                Expr::Match(scrutinee, generalizing, motive, self.list(RBrace, Self::arm)?)
             }
             Corec => {
                 self.bump();
@@ -542,12 +547,21 @@ impl Parser<'_> {
         Ok(name)
     }
 
+    // Contextual keywords leave existing identifiers available everywhere else.
+    fn keyword(&mut self, word: &str) -> bool {
+        self.kind() == Ident && &self.source[self.ast[self.pos].span] == word && self.eat(Ident)
+    }
+
     fn arm(&mut self) -> Parsed<Node<Arm>> {
         let start = self.start();
         let pat = self.pattern()?;
+        let ih = if self.keyword("with") {
+            self.need(LParen, "(")?;
+            Some(self.list(RParen, Self::pattern)?)
+        } else { None };
         self.need(FatArrow, "=>")?;
         let body = self.expr()?;
-        Ok(self.node(start, Arm { pat, body }))
+        Ok(self.node(start, Arm { pat, ih, body }))
     }
 
     fn pattern(&mut self) -> Parsed<PatId> {

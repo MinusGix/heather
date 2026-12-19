@@ -67,8 +67,8 @@ impl<'a> Elab<'a> {
                 let Some(t) = expected else { return Err(err("hole needs an expected type")) };
                 return checked(self.named_term(span,t.clone(),self.hole_name(*name))?)
             }
-            X::Match(x,motive,arms) => {
-                return self.match_term(*x,*motive,arms,expected,span)
+            X::Match(x,names,motive,arms) => {
+                return self.match_term(*x,names,*motive,arms,expected,span)
             }
             X::Corec { target, init, fields } => {
                 let t = expected.ok_or_else(||err("corec needs an expected type"))?;
@@ -277,7 +277,7 @@ impl<'a> Elab<'a> {
         }
         Ok((t,u))
     }
-    fn call(&mut self, mut h: Idx, mut args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
+    fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
         let mut ls = None;
         if let X::Universes(f,us) = &self.ast[h].kind {
             ls = Some(us.iter().map(|i|self.level(*i)).collect::<Result<Vec<_>>>()?);
@@ -294,14 +294,14 @@ impl<'a> Elab<'a> {
                 if ls.is_some() { return Err(err("local cannot take universes")) }
                 let (mut v,mut t) = self.local(i)?;
                 // A named IH still denotes the result at the current arguments.
-                if let Some(child) = self.recursion.iter().find(|c| c.ih==i) {
+                if let Some(initial) = self.recursion.iter().find(|c| c.ih==i).and_then(|c|c.initial) {
                     for j in 0..self.varied.len() {
-                        self.apply_known(&mut v,&mut t,self.local(child.initial+j)?.0)?;
+                        self.apply_known(&mut v,&mut t,self.local(initial+j)?.0)?;
                     }
                 }
                 (v,t)
             } else if let Some(g) = self.module.names.get(name)
-                .or_else(||self.pending.names.get(&sym)) {
+                .or_else(||self.pending.names.get(name)) {
                 let id = g.id;
                 params = g.params.clone();
                 let us = if let Ok(entry) = self.module.env.decl(id) {
@@ -314,9 +314,7 @@ impl<'a> Elab<'a> {
                 (Const(id,us.clone()).expr(),self.signature(id,&us)?)
             } else if self.function.is_some_and(|h| h.name.kind == sym) {
                 if ls.is_some() { return Err(err("recursive calls inherit universes")) }
-                let (v,t,used) = self.recursive_call(args,explicit,span)?;
-                args = &args[used..];
-                (v,t)
+                return self.recursive_call(args,explicit,span,expected)
             } else {
                 if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
                 return self.primitive(name,ls,args,span,expected).map_err(|e|e.at(self.ast[h].span))
@@ -352,15 +350,19 @@ impl<'a> Elab<'a> {
             ty = self.sub(&b,&x)?;
         }
         if !named.is_empty() { return Err(err("unknown or unreachable named argument")) }
-        for i in pos {
+        (term,ty) = self.positional(term,ty,pos)?;
+        if !obligations.is_empty() {
+            if let Some(t) = expected { self.unify(&ty,t,span)? }
+            for (m,t) in obligations { self.solve_instance(&m,&t,span)? }
+        }
+        Ok((term,ty))
+    }
+    fn positional(&mut self, mut term: E, mut ty: E, args: impl Iterator<Item=Idx>) -> Result<(E,E)> {
+        for i in args {
             let (a,b) = self.pi(&ty)?;
             let x = self.check(i,&a)?;
             term = term.app(x.clone());
             ty = self.sub(&b,&x)?;
-        }
-        if !obligations.is_empty() {
-            if let Some(t) = expected { self.unify(&ty,t,span)? }
-            for (m,t) in obligations { self.solve_instance(&m,&t,span)? }
         }
         Ok((term,ty))
     }
@@ -370,7 +372,7 @@ impl<'a> Elab<'a> {
             Ok(ls)
         } else { (0..n).map(|_|self.fresh_level(span)).collect() }
     }
-    fn recursive_call(&mut self, args: &[Node<Arg>], explicit: bool, span: Span) -> Result<(E,E,usize)> {
+    fn recursive_call(&mut self, args: &[Node<Arg>], explicit: bool, span: Span, expected: Option<&E>) -> Result<(E,E)> {
         let header = self.function.unwrap();
         let params = &header.params;
         // Preserve full calls spelling out the fixed implicit locals. Argument
@@ -382,6 +384,33 @@ impl<'a> Elab<'a> {
             matches!(&self.ast[arg].kind, X::Path(path)
                 if path.len()==1 && self.ctx.local(path[0].kind)==Some(i))
         }));
+        if all && !explicit && params.iter().any(|p| p.kind.mode!=Mode::Explicit) {
+            let mark = self.metas.mark();
+            let recursive = self.recursive;
+            let children = self.recursion.len();
+            let ctx = self.ctx.clone();
+            // Commit the full spelling only after checking the suffix and
+            // result. Never roll back work or retry a resource failure.
+            let attempt = self.recursive_application(args,true,span).and_then(|pair| {
+                if let Some(t) = expected { self.unify(&pair.1,t,span)? }
+                Ok(pair)
+            });
+            match attempt {
+                Err(e) if !e.is_resource_error() => {
+                    self.metas.rollback(mark);
+                    self.recursive = recursive;
+                    self.recursion.truncate(children);
+                    self.ctx = ctx;
+                    return self.recursive_application(args,false,span)
+                }
+                result => return result,
+            }
+        }
+        self.recursive_application(args,all,span)
+    }
+    fn recursive_application(&mut self, args: &[Node<Arg>], all: bool, span: Span) -> Result<(E,E)> {
+        let header = self.function.unwrap();
+        let params = &header.params;
         let arity = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit).count();
         let invalid = || {
             let names = params.iter().filter(|p| all || p.kind.mode==Mode::Explicit)
@@ -416,7 +445,10 @@ impl<'a> Elab<'a> {
         let (mut v,mut ty) = self.local(child.ih)?;
         for &i in &self.varied { self.apply_known(&mut v,&mut ty,values[i].clone())? }
         self.recursive = true;
-        Ok((v,ty,arity))
+        if let Some(a) = args[arity..].iter().find(|a|a.kind.name.is_some()) {
+            return Err(err("unexpected named argument").at(a.span))
+        }
+        self.positional(v,ty,args[arity..].iter().map(|a|a.kind.value))
     }
     fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
                  span: Span, expected: Option<&E>) -> Result<(E,E)> {

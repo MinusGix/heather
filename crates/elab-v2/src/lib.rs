@@ -140,7 +140,7 @@ impl Module {
         } else { None };
         // Env::add invokes check_decl once, then publishes the entire range.
         self.env.add(&decl, WORK)?;
-        for (sym, global) in names { self.names.insert(ast[sym].to_owned(), global); }
+        self.names.extend(names);
         self.families.extend(families);
         if let Some((head, name, key)) = instance {
             self.instances.entry(head).or_default().insert(name,key);
@@ -151,7 +151,7 @@ impl Module {
 
 #[derive(Default)]
 struct Pending {
-    names: HashMap<SymId, Global>,
+    names: HashMap<String, Global>,
     signatures: Vec<E>,
     families: Vec<(u32, nominal::Family)>,
 }
@@ -196,7 +196,7 @@ struct Child {
     parent: usize,
     field: usize,
     ih: usize,
-    initial: usize,
+    initial: Option<usize>,
 }
 
 struct Elab<'a> {
@@ -263,11 +263,13 @@ impl<'a> Elab<'a> {
         }).collect()
     }
     fn publish(&mut self, name: s::Name, id: u32, params: Vec<Parameter>) -> Result<()> {
-        if self.module.names.contains_key(self.ast[name.kind]) ||
-            self.pending.names.contains_key(&name.kind) {
-            return Err(err("duplicate global").at(name.span))
+        self.publish_as(self.ast[name.kind].to_owned(),name.span,id,params)
+    }
+    fn publish_as(&mut self, name: String, span: Span, id: u32, params: Vec<Parameter>) -> Result<()> {
+        if self.module.names.contains_key(&name) || self.pending.names.contains_key(&name) {
+            return Err(err("duplicate global").at(span))
         }
-        self.pending.names.insert(name.kind, Global { id, params: params.into() });
+        self.pending.names.insert(name, Global { id, params: params.into() });
         Ok(())
     }
     fn push_param(&mut self, p: &Param, ty: E) -> Result<()> {
@@ -295,7 +297,7 @@ impl<'a> Elab<'a> {
         let (h, result, body) = match item {
             Item::Fn(h,t,b) | Item::Theorem(h,t,b) => (h,*t,Some(*b)),
             Item::Axiom(h,t) => (h,*t,None),
-            Item::Inductive(..) | Item::Coinductive(..) => return self.nominal(&[root]),
+            Item::Struct(..) | Item::Inductive(..) | Item::Coinductive(..) => return self.nominal(&[root]),
             Item::Mutual(ds) => return self.nominal(ds),
             Item::Import(_) => return Err(err("load imported prefixes before elaboration")),
         };
@@ -308,7 +310,7 @@ impl<'a> Elab<'a> {
             match &self.ast[i].kind {
                 X::Group(b) => i = *b,
                 X::Block(ss, Some(b)) if ss.is_empty() => i = *b,
-                X::Match(x, None, _) => break Some(*x),
+                X::Match(x, _, None, _) => break Some(*x),
                 _ => break None,
             }
         });

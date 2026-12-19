@@ -15,7 +15,7 @@ pub(super) struct Family {
 
 fn header(item: &Item) -> (&s::Header,Option<Idx>) {
     match item {
-        Item::Inductive(h,t,_) | Item::Coinductive(h,t,_) => (h,*t),
+        Item::Struct(h,t,_) | Item::Inductive(h,t,_) | Item::Coinductive(h,t,_) => (h,*t),
         _ => unreachable!(),
     }
 }
@@ -58,7 +58,11 @@ impl Elab<'_> {
             let Sort(l) = &*sort else { return Err(err("family must end in Sort")) };
             members.push(IndDecl { indices, sort:l.clone(), ctors: vec![] });
             self.pending.signatures.push(bind(&params,result,false));
-            if let Item::Inductive(_,_,cs) = item { rec += cs.len() as u32 }
+            rec += match item {
+                Item::Struct(..) => 1,
+                Item::Inductive(_,_,cs) => cs.len() as u32,
+                _ => 0,
+            };
         }
         for (i,&r) in roots.iter().enumerate() {
             let (hd,_) = header(&self.ast[r].kind.item);
@@ -72,7 +76,17 @@ impl Elab<'_> {
             let id = first+i as u32;
             let mut family = Family {first,count,params:p,elim:rec+i as u32,ctors:vec![],fields:vec![],direct_fold:false};
             match &self.ast[r].kind.item {
-                Item::Inductive(_,_,cs) => {
+                item @ (Item::Inductive(..) | Item::Struct(..)) => {
+                    let generated;
+                    let cs = if let Item::Struct(h,_,fs) = item {
+                        if !members[i].indices.is_empty() { return Err(err("struct needs a sort")) }
+                        family.fields = fs.iter().map(|f|self.ast[f.kind.name.kind].to_owned()).collect();
+                        let params = fs.iter().map(|f| Node { span:f.span, kind:Param {
+                            name:f.kind.name, mode:Mode::Explicit, ty:f.kind.value,
+                        }}).collect();
+                        generated = Node { span:h.name.span, kind:s::Ctor { name:h.name, params, result:None }};
+                        std::slice::from_ref(&generated)
+                    } else if let Item::Inductive(_,_,cs) = item { cs.as_slice() } else { unreachable!() };
                     for c in cs {
                         let mut fields = vec![];
                         let mut seen = HashSet::new();
@@ -92,8 +106,10 @@ impl Elab<'_> {
                         let mut ps = self.parameters(&h.params);
                         for a in &mut ps { a.mode = Mode::Implicit }
                         ps.extend(self.parameters(&c.kind.params));
-                        self.publish(c.kind.name,next,ps)?;
-                        family.ctors.push((self.ast[c.kind.name.kind].to_owned(),next));
+                        let name = self.ast[c.kind.name.kind];
+                        let name = if matches!(item,Item::Struct(..)) { format!("Mk{name}") } else { name.to_owned() };
+                        self.publish_as(name.clone(),c.kind.name.span,next,ps)?;
+                        family.ctors.push((name,next));
                         next += 1;
                     }
                 }
@@ -183,6 +199,38 @@ impl Elab<'_> {
         let Const(id,us) = &**h else { return Err(err("expected record or codata")) };
         let f = self.module.families.get(id).ok_or_else(||err("unknown codata"))?;
         let j = f.fields.iter().position(|s|s==field).ok_or_else(||err("unknown observation"))?;
+        if let [(_,ctor)] = f.ctors.as_slice() {
+            // Build projections under a fresh receiver. A later field's
+            // motive substitutes earlier projections into its domain.
+            let n = self.ctx.len();
+            self.ctx.push(None,t.clone());
+            let mut fields = self.signature(*ctor,us)?;
+            let mut params = Vec::new();
+            for a in args {
+                fields = self.sub(&self.pi(&fields)?.1,&a)?;
+                params.push(self.up(&a,1)?);
+            }
+            fields = self.up(&fields,1)?;
+            for i in 0..=j {
+                let (domain,rest) = self.pi(&fields)?;
+                let mut levels = us.clone();
+                levels.push(self.sort_of(&domain)?);
+                let mut ty = self.up(&self.signature(f.elim,&levels)?,1)?;
+                let mut rec = Const(f.elim,levels).expr();
+                for p in &params { self.apply_known(&mut rec,&mut ty,p.clone())? }
+                let motive = Lam(t.clone(),domain.clone()).expr();
+                self.apply_known(&mut rec,&mut ty,self.up(&motive,1)?)?;
+                let (dom,_) = strip_pi(self.pi(&ty)?.0);
+                let minor = bind(&dom,var(dom.len()-1-i),true);
+                let projection = rec.app(minor).app(var(0));
+                if i==j {
+                    self.ctx.pop_to(n);
+                    return Ok((self.sub(&projection,&x)?,self.sub(&domain,&x)?))
+                }
+                fields = self.sub(&rest,&projection)?;
+            }
+            unreachable!()
+        }
         let v = Const(id+1+j as u32,us.clone()).expr().apps(args).app(x);
         let ty = self.type_of(&v)?;
         Ok((v,ty))
@@ -262,67 +310,219 @@ impl Elab<'_> {
         let body = ElimNat(family,self.up(&base,2)?,self.up(&step,2)?,var(1)).expr();
         Ok(bind(dom,body,true))
     }
-    pub(super) fn match_term(&mut self, scrut: Idx, annotation: Option<Idx>,
+}
+
+// Rows carry absolute local levels. Specializing a column adds fresh
+// field columns without renumbering tests or bindings from earlier splits.
+#[derive(Clone)]
+struct Row<'a> {
+    arm: &'a Node<Arm>,
+    used: &'a std::cell::Cell<bool>,
+    tests: Vec<(usize,s::PatId)>,
+    bindings: Vec<(SymId,usize)>,
+}
+
+struct Branch<'a> {
+    name: &'a str,
+    fields: usize,
+    children: Vec<Option<usize>>,
+    rows: Vec<Row<'a>>,
+}
+
+struct Column<'a> {
+    level: usize,
+    rows: Vec<Row<'a>>,
+    annotation: Option<Idx>,
+    defining: bool,
+    infer: bool,
+    general: Vec<usize>,
+    automatic: bool,
+}
+
+impl<'m> Elab<'m> {
+    fn branches<'a>(&self, ty: &E, column: &Column<'a>) -> Result<Vec<Branch<'a>>> where 'm: 'a {
+        let mut branches = Vec::new();
+        if matches!(**ty,Nat) {
+            branches.push(Branch { name:"Zero",fields:0,children:vec![],rows:vec![] });
+            branches.push(Branch { name:"Succ",fields:1,children:vec![Some(0)],rows:vec![] });
+        } else {
+            let id = constant(ty).ok_or_else(||err("expected inductive scrutinee"))?;
+            if !matches!(self.module.env.decl(id)?.kind,Kind::Ind) { return Err(err("expected inductive")) }
+            let family = &self.module.families[&id];
+            for j in family.first..family.first+family.count as u32 {
+                for (name,cid) in &self.module.families[&j].ctors {
+                    let Kind::Ctor {fields,..} = &self.module.env.decl(*cid)?.kind else { unreachable!() };
+                    let children = fields.iter().enumerate().filter_map(|(i, field)| {
+                        let FieldDecl::Rec { member, tele, .. } = field else { return None };
+                        let direct = tele.is_empty() && family.first + u32::from(*member) == id;
+                        Some(direct.then_some(i))
+                    }).collect();
+                    branches.push(Branch { name,fields:fields.len(),children,rows:vec![] });
+                }
+            }
+        }
+        let n = self.ctx.len();
+        let positions: HashMap<_,_> = branches.iter().enumerate().map(|(i,b)|(b.name,i)).collect();
+        for row in &column.rows {
+            let cost = 1 + row.tests.len() + row.bindings.len();
+            self.work.borrow_mut().charge(cost)?;
+            let Some(pos) = row.tests.iter().position(|(i,_)| *i==column.level) else {
+                self.work.borrow_mut().charge(cost.saturating_mul(branches.len()))?;
+                for branch in &mut branches { branch.rows.push(row.clone()) }
+                continue
+            };
+            let mut row = row.clone();
+            let (_,pat) = row.tests.remove(pos);
+            let node = &self.ast[pat];
+            let (name,ps) = match &node.kind {
+                Pattern::Path(p,ps) => (self.ast[self.path(p)?],ps.as_deref().unwrap_or_default()),
+                Pattern::Nat(n) if self.ast[*n]=="0" => ("Zero",&[][..]),
+                _ => return Err(err("expected constructor pattern").at(node.span)),
+            };
+            let index = positions.get(name).ok_or_else(||err(format!("unexpected arm {name}")).at(node.span))?;
+            let branch = &mut branches[*index];
+            let fields = branch.fields;
+            let ih = branch.children.len();
+            let separate = row.arm.kind.ih.as_deref().filter(|_| pat==row.arm.kind.pat);
+            if ps.len()!=fields && (separate.is_some() || ps.len()!=fields+ih) {
+                return Err(err(format!("{name} field pattern arity: expected {fields}, found {}",ps.len())).at(node.span))
+            }
+            if let Some(xs) = separate && xs.len()!=ih {
+                return Err(err(format!("{name} IH arity: expected {ih}, found {}",xs.len())).at(row.arm.span))
+            }
+            for (i,&p) in ps.iter().chain(separate.unwrap_or_default()).enumerate() {
+                if matches!(self.ast[p].kind,Pattern::Wild) { continue }
+                if i>=fields && !matches!(&self.ast[p].kind,Pattern::Path(path,None) if path.len()==1) {
+                    return Err(err("expected IH name or _").at(self.ast[p].span))
+                }
+                row.tests.push((n+i,p));
+            }
+            branch.rows.push(row);
+        }
+        Ok(branches)
+    }
+
+    // Abstract in context order. An omitted intermediate would leave its
+    // old type referring to an index that changes in the branch.
+    fn generalize(&mut self, names: &[s::Name], targets: &[E], goal: &E) -> Result<Vec<usize>> {
+        let n = self.ctx.len();
+        let mut changing = vec![false;n];
+        for target in targets {
+            if let Var(i) = **target { changing[n-1-i as usize] = true }
+        }
+        let mut selected = vec![false;n];
+        for name in names {
+            let i = self.ctx.local(name.kind).ok_or_else(||
+                err(format!("unknown generalizing local {}",self.ast[name.kind])).at(name.span))?;
+            if selected[i] || changing[i] {
+                return Err(err("duplicate generalizing local or match target").at(name.span))
+            }
+            selected[i] = true;
+        }
+        let mut missing = vec![false;n];
+        let mut levels = vec![];
+        for i in 0..=n {
+            let mut deps = vec![false;i];
+            self.mark_locals(if i==n { goal } else { &self.ctx.types[i] },&mut deps)?;
+            if i==n || selected[i] {
+                if let Some(j) = (0..i).find(|&j| deps[j] && missing[j]) {
+                    let name = self.ctx.names[j].map_or("_",|s|self.ast[s]);
+                    return Err(err(format!("missing dependency {name} in generalizing")))
+                }
+                if i==n { break }
+                levels.push(i);
+                changing[i] = true;
+            } else if !changing[i] && (0..i).any(|j| deps[j] && changing[j]) {
+                missing[i] = true;
+                changing[i] = true;
+            }
+        }
+        Ok(levels)
+    }
+
+    pub(super) fn match_term(&mut self, scrut: Idx, names: &[s::Name], annotation: Option<Idx>,
                             arms: &[Node<Arm>], expected: Option<&E>, span: Span) -> Result<(E,E)> {
-        // In synthesis mode infer one common result from the branches.
-        // Abstracting the scrutinee in a fresh meta's context would turn
-        // its pattern spine into constructor applications.
         let infer = expected.is_none();
         let result = if let Some(t) = expected { t.clone() } else {
             let level = self.fresh_level(span)?;
             self.fresh(span,Sort(level).expr())?
         };
-        let expected = &result;
-        let finish = |el: &Self, value| {
-            Ok((value,if infer { el.zonk(&result)? } else { result.clone() }))
-        };
         let (x,ty) = self.infer(scrut)?;
-        let ty = self.whnf(&ty)?;
-        let defining = (self.defining == Some(scrut)).then_some(&x);
-        let mut cases = HashMap::new();
-        for arm in arms {
-            let (name,ps) = match &self.ast[arm.kind.pat].kind {
-                Pattern::Path(p, ps) =>
-                    (self.ast[self.path(p)?], ps.as_deref().unwrap_or_default()),
-                Pattern::Nat(n) if self.ast[*n]=="0" => ("Zero",&[][..]),
-                _ => return Err(err("expected constructor pattern").at(arm.span)),
-            };
-            if cases.insert(name,(ps,arm.kind.body)).is_some() {
-                return Err(err("duplicate arm").at(arm.span))
-            }
+        let level = self.ctx.len();
+        let used = vec![std::cell::Cell::new(false);arms.len()];
+        let mut rows = vec![];
+        for (i,arm) in arms.iter().enumerate() {
+            let pat = arm.kind.pat;
+            let tests = if matches!(self.ast[pat].kind,Pattern::Wild) {
+                if i+1!=arms.len() || arm.kind.ih.is_some() {
+                    return Err(err("wildcard must be final and cannot bind IHs").at(arm.span))
+                }
+                vec![]
+            } else { vec![(level,pat)] };
+            rows.push(Row { arm,used:&used[i],tests,bindings:vec![] });
         }
-        let take = |cases: &mut HashMap<_,_>, name: &str| cases.remove(name)
-            .ok_or_else(||err(format!("missing arm {name}")));
+        let mut general = vec![];
+        let defining = self.defining==Some(scrut);
+        if !names.is_empty() {
+            let ty = self.whnf(&ty)?;
+            let mut targets = vec![];
+            if let Some(id) = constant(&ty) && let Some(f) = self.module.families.get(&id) {
+                targets.extend(ty.spine().1.into_iter().skip(f.params));
+            }
+            targets.push(x.clone());
+            general = self.generalize(names,&targets,&result)?;
+            if defining { self.varied.clone_from(&general) }
+        }
+        let column = Column { level,rows,annotation,defining,infer,general,automatic:names.is_empty() };
+        let value = self.column(column,x,ty,&result,span)?;
+        for (arm,used) in arms.iter().zip(used) {
+            if !used.get() { return Err(err("duplicate arm or unreachable pattern").at(arm.span)) }
+        }
+        Ok((value,if infer { self.zonk(&result)? } else { result }))
+    }
+
+    fn column(&mut self, mut column: Column<'_>, x: E, ty: E, expected: &E, span: Span) -> Result<E> {
+        let ty = self.whnf(&ty)?;
+        let mut branches = self.branches(&ty,&column)?;
+        let annotation = column.annotation;
+        let infer = column.infer;
+        let defining = column.defining.then_some(&x);
+        let fold = matches!(*ty,Nat) || constant(&ty).is_some_and(|id| self.module.families[&id].direct_fold);
+        let (goal,initial) = if !column.general.is_empty() {
+            let mut dom = vec![];
+            let mut args = vec![];
+            for &level in &column.general {
+                let (v,t) = self.local(level)?;
+                dom.push(abstract_vars(self.work.get_mut(),&args,&t)?);
+                args.push(v);
+            }
+            let body = abstract_vars(self.work.get_mut(),&args,expected)?;
+            (bind(&dom,body,false),args)
+        } else if column.defining && fold {
+            let goal = self.fold_goal(&x,expected)?;
+            column.general.clone_from(&self.varied);
+            goal
+        } else { (expected.clone(),vec![]) };
+        let expected = &goal;
         if matches!(&*ty,Nat) {
-            let (goal,args) = if defining.is_some() { self.fold_goal(&x,expected)? }
-                else { (expected.clone(),vec![]) };
-            let expected = &goal;
             let m = if let Some(i) = annotation {
                 let sort = Sort(self.sort_of(expected)?).expr();
                 self.check(i,&Pi(Nat.expr(),sort).expr())?
             } else if infer {
                 Lam(Nat.expr(),self.up(expected,1)?).expr()
             } else { motive(self.work.get_mut(),&[Nat.expr()],std::slice::from_ref(&x),expected)? };
-            let (ps,z) = take(&mut cases,"Zero")?;
-            if !ps.is_empty() { return Err(err("Zero takes no arguments")) }
-            let base = self.minor(defining,ps,z,m.app(Zero.expr()),0,&[])?;
-            let (ps,s) = take(&mut cases,"Succ")?;
-            if !cases.is_empty() { return Err(err("unexpected arm")) }
+            let base = self.minor(defining,&column,&mut branches[0],m.app(Zero.expr()))?;
             let step_ty = Pi(Nat.expr(),Pi(self.up(&m,1)?.app(var(0)),
                 self.up(&m,2)?.app(Succ(var(1)).expr())).expr()).expr();
-            let step = self.minor(defining, ps, s, step_ty, 1, &[Some(0)])?;
+            let step = self.minor(defining,&column,&mut branches[1],step_ty)?;
             if defining.is_some() { self.check_fold(&x,&[base.clone(),step.clone()])? }
             self.unify(&m.app(x.clone()),expected,span)?;
-            return finish(self,ElimNat(m,base,step,x).expr().apps(args))
+            return Ok(ElimNat(m,base,step,x).expr().apps(initial))
         }
         let (h,args) = ty.spine();
         let Const(id,us) = &**h else { return Err(err("expected inductive scrutinee")) };
         if !matches!(self.module.env.decl(*id)?.kind,Kind::Ind) { return Err(err("expected inductive")) }
         let family = &self.module.families[id];
-        let (goal,initial) = if defining.is_some() && family.direct_fold {
-            self.fold_goal(&x,expected)?
-        } else { (expected.clone(),vec![]) };
-        let expected = &goal;
         let level = self.sort_of(expected)?;
         let mut ls = us.clone();
         ls.push(level.clone());
@@ -343,7 +543,7 @@ impl Elab<'_> {
         // With a missing arm, split one rigid Nat index in the motive.
         // The opposite case returns Unit at the very same universe.
         let split = if annotation.is_none() && family.count==1 && targets.len()==2
-            && family.ctors.iter().any(|(name,_)| !cases.contains_key(name.as_str())) {
+            && branches.iter().any(|b| b.rows.is_empty() || b.rows.iter().all(|r| matches!(self.ast[r.arm.kind.pat].kind,Pattern::Wild))) {
             nat_case(&self.whnf(&targets[0])?)
         } else { None };
         for (index,j) in members.clone().enumerate() {
@@ -359,41 +559,32 @@ impl Elab<'_> {
             };
             self.apply_known(&mut term,&mut ty,m)?;
         }
-        let mut branches = vec![];
-        for j in members {
-            for (name,cid) in &self.module.families[&j].ctors {
-                let minor_ty = self.pi(&ty)?.0;
-                let minor = if let Some((ps,b)) = cases.remove(name.as_str()) {
-                    let Kind::Ctor {fields,..} = &self.module.env.decl(*cid)?.kind else { unreachable!() };
-                    // Every recursive field gets an IH. Only a direct child of
-                    // the matched family can also stand for a recursive self call.
-                    let children: Vec<_> = fields.iter().enumerate().filter_map(|(i, field)| {
-                        let FieldDecl::Rec { member, tele, .. } = field else { return None };
-                        let direct = tele.is_empty() && family.first + u32::from(*member) == *id;
-                        Some(direct.then_some(i))
-                    }).collect();
-                    self.minor(defining, ps, b, minor_ty, fields.len(), &children)?
-                } else {
-                    // Rec minors end in motive(result index, constructor).
-                    // Require a clash even when the requested result is Unit.
-                    let (dom,result) = strip_pi(minor_ty);
-                    let missing = || err(format!("missing arm {name}"));
-                    let Some(case) = &split else { return Err(missing()) };
-                    let indices = result.spine().1;
-                    let other = nat_case(&self.whnf(indices.first().ok_or_else(missing)?)?);
-                    if !matches!((case,other), (NatCase::Zero,Some(NatCase::Succ(_)))
-                        | (NatCase::Succ(_),Some(NatCase::Zero))) { return Err(missing()) }
-                    bind(&dom,Triv(level.clone()).expr(),true)
-                };
-                if defining.is_some() { branches.push(minor.clone()) }
-                self.apply_known(&mut term,&mut ty,minor)?;
-            }
+        let mut minors = vec![];
+        for branch in &mut branches {
+            let minor_ty = self.pi(&ty)?.0;
+            // Test the constructor index before expanding a wildcard.
+            let impossible = if let Some(case) = &split {
+                let (dom,result) = strip_pi(minor_ty.clone());
+                let indices = result.spine().1;
+                let n = self.ctx.len();
+                for t in dom { self.ctx.push(None,t) }
+                let other = nat_case(&self.whnf(&indices[0])?);
+                self.ctx.pop_to(n);
+                matches!((case,other), (NatCase::Zero,Some(NatCase::Succ(_)))
+                    | (NatCase::Succ(_),Some(NatCase::Zero)))
+            } else { false };
+            let minor = if impossible {
+                bind(&strip_pi(minor_ty).0,Triv(level.clone()).expr(),true)
+            } else {
+                self.minor(defining,&column,branch,minor_ty)?
+            };
+            if defining.is_some() { minors.push(minor.clone()) }
+            self.apply_known(&mut term,&mut ty,minor)?;
         }
-        if !cases.is_empty() { return Err(err("unexpected arm")) }
-        if defining.is_some() { self.check_fold(&x,&branches)? }
+        if defining.is_some() { self.check_fold(&x,&minors)? }
         for t in targets { self.apply_known(&mut term,&mut ty,t)? }
         self.unify(&ty,expected,span)?;
-        finish(self,term.apps(initial))
+        Ok(term.apps(initial))
     }
     // An IH computes the fold with the original environment. Once a self
     // call uses one, no branch may close over the original scrutinee.
@@ -405,42 +596,83 @@ impl Elab<'_> {
         if used[used.len()-1-i as usize] { return Err(err("recursive fold captures parent parameter")) }
         Ok(())
     }
-    fn minor(&mut self, x: Option<&E>, ps: &[s::PatId], body: Idx, mut ty: E, fields: usize,
-             children: &[Option<usize>]) -> Result<E> {
+    fn minor(&mut self, x: Option<&E>, column: &Column<'_>, branch: &mut Branch<'_>, mut ty: E) -> Result<E> {
         let n = self.ctx.len();
+        let fields = branch.fields;
+        let children = &branch.children;
         let width = fields+children.len();
-        if ps.len()!=fields && ps.len()!=width { return Err(err("wrong pattern arity")) }
-        let mut seen = HashSet::new();
-        for i in 0..width {
-            let sym = match ps.get(i).map(|p|&self.ast[*p].kind) {
-                None | Some(Pattern::Wild) => None,
-                Some(Pattern::Path(p,None)) if p.len()==1 && seen.insert(p[0].kind) => Some(p[0].kind),
-                _ => return Err(err("expected distinct field and IH names")),
-            };
+        let mut rows = std::mem::take(&mut branch.rows);
+        if rows.is_empty() { return Err(err(format!("missing arm {}",branch.name))) }
+        for _ in 0..width {
             let (a,b) = self.pi(&ty)?;
-            self.ctx.push(sym,a);
+            self.ctx.push(None,a);
             ty=b;
+        }
+        // A bare field name denotes a binder unless its known carrier
+        // supplies that nullary constructor. IHs are always binders.
+        for row in &mut rows {
+            let tests = std::mem::take(&mut row.tests);
+            for (level,p) in tests {
+                if level>=n && let Pattern::Path(path,None) = &self.ast[p].kind && let [name] = path.as_slice() {
+                    let label = self.ast[name.kind];
+                    let ctor = if level>=n+fields { false } else if label=="Zero" || self.module.lookup(label).is_some() {
+                        let t = self.whnf(&self.local(level)?.1)?;
+                        matches!(*t,Nat) && label=="Zero" ||
+                            constant(&t).and_then(|id|self.module.families.get(&id))
+                                .is_some_and(|f| f.ctors.iter().any(|(s,_)|s==label))
+                    } else { false };
+                    if !ctor {
+                        if row.bindings.iter().any(|&(s,_)|s==name.kind) {
+                            return Err(err("expected distinct field and IH names").at(name.span))
+                        }
+                        row.bindings.push((name.kind,level));
+                        continue
+                    }
+                }
+                row.tests.push((level,p));
+            }
         }
         let mark = self.recursion.len();
         if let Some(Var(i)) = x.map(|t| &**t) {
             for (j,&child) in children.iter().enumerate() {
                 if let Some(child) = child {
                     self.recursion.push(Child { parent:n-1-*i as usize, field:n+child,
-                        ih:n+fields+j, initial:n+width });
+                        ih:n+fields+j, initial:column.automatic.then_some(n+width) });
                 }
             }
         }
-        // Open the generalized motive after fields and IHs. Respect
-        // pattern shadowing, including a child named like an accumulator.
-        if x.is_some() {
-            for &level in &self.varied {
-                let (a,b) = self.pi(&ty)?;
-                let name = self.ctx.names[level].filter(|&s| self.ctx.local(s)==Some(level));
-                self.ctx.push(name,a);
-                ty = b;
-            }
+        for &level in &column.general {
+            let (a,b) = self.pi(&ty)?;
+            let name = self.ctx.names[level].filter(|&s| self.ctx.local(s)==Some(level));
+            self.ctx.push(name,a);
+            ty = b;
         }
-        let b = self.check(body,&ty)?;
+        let row = &rows[0];
+        let b = if let Some(&(level,p)) = row.tests.first() {
+            let (v,t) = self.local(level)?;
+            let column = Column { level,rows,annotation:None,defining:false,infer:false,general:vec![],automatic:false };
+            let goal = self.beta(&ty)?;
+            self.enter()?;
+            let b = self.column(column,v,t,&goal,self.ast[p].span);
+            self.depth.set(self.depth.get()-1);
+            b.map_err(|mut e| {
+                if e.message.starts_with("missing arm") { e.message.push_str(&format!(" inside {}",branch.name)) }
+                e.at(self.ast[p].span)
+            })?
+        } else {
+            row.used.set(true);
+            // Different rows can name the same column differently.
+            for &(s,i) in &row.bindings {
+                self.ctx.names[i] = Some(s);
+                self.ctx.index.entry(s).or_default().push(i);
+            }
+            let b = self.check(row.arm.kind.body,&ty);
+            for &(s,i) in &row.bindings {
+                self.ctx.index.get_mut(&s).unwrap().pop();
+                self.ctx.names[i] = None;
+            }
+            b?
+        };
         self.recursion.truncate(mark);
         let result = bind(&self.ctx.types[n..],b,true);
         self.ctx.pop_to(n);

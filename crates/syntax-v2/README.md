@@ -28,7 +28,7 @@ assert_eq!(&src[ast[*ty].span], "T -> T");
 entry. Both allow a trailing comma. Names begin with a Unicode alphabetic
 character or underscore and continue with alphanumerics, underscores or
 apostrophes. A lone underscore is a hole. Keywords include the literal
-words below plus reserved `struct` and `where`. Numbers are unsigned decimal
+words below plus reserved `where`. `with` and `generalizing` are contextual. Numbers are unsigned decimal
 digits. Strings retain their quotes and escapes, with backslash quoting
 the next character. Raw line breaks end a malformed string. Whitespace
 and `//` line comments separate tokens. Newlines otherwise have no role.
@@ -40,7 +40,7 @@ item      = "inst"? "fn" header "->" expr block
           | "inst"? "theorem" header ":" expr ("=" expr ";" | block)
           | "inst"? "axiom" header ":" expr ";"
           | inductive
-          | "coinductive" header annotation? "{" (name ":" expr sep?)* "}"
+          | ("struct" | "coinductive") header annotation? "{" (name ":" expr sep?)* "}"
           | "mutual" "{" inductive+ "}"
 inductive = "inductive" header annotation? "{" (ctor sep?)* "}"
 ctor      = name params? annotation?
@@ -54,11 +54,11 @@ atom      = path | "@" path | number | string | "_" | "?" name
           | "Sort" ("(" expr ")")? | "(" list(expr) ")"
           | "|" some(param) "|" expr
           | "if" expr capture? block "else" block
-          | "match" expr annotation? "{" list(arm) "}"
+          | "match" expr ("generalizing" "(" some(name) ")")? annotation? "{" list(arm) "}"
           | "corec" path expr "{" (name "=>" expr sep?)* "}"
           | block | "by" block
 capture   = "|" name "|"
-arm       = pattern "=>" expr
+arm       = pattern ("with" "(" list(pattern) ")")? "=>" expr
 pattern   = "_" | number | path ("(" list(pattern) ")")? | "(" list(pattern) ")"
 postfix   = "(" list(arg) ")" | "." (name | number | "[" some(expr) "]") | "?"
 arg       = (name "=")? expr
