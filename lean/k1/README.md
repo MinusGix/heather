@@ -1,35 +1,39 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All nine modules
-use only Lean and Std. The audit lists all 175 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All eleven modules
+use only Lean and Std. The audit lists all 208 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.Gpd'
+  echo 'import K1.GpdInterp'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 175 public theorems are checked without admitted proofs or project axioms.
+All 208 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
 | --- | ---: | ---: | ---: |
-| None | 31 | 28 | 5 |
-| `Quot.sound` | 17 | 17 | 5 |
-| `propext` | 3 | 0 | 0 |
-| `propext`, `Quot.sound` | 78 | 15 | 4 |
+| None | 38 | 35 | 5 |
+| `Quot.sound` | 20 | 20 | 5 |
+| `propext` | 6 | 3 | 2 |
+| `propext`, `Quot.sound` | 98 | 35 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The groupoid column includes the universe results. The five comprehension
+The 93 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. Of the 33 new results in `K1.GpdBase` and `K1.GpdInterp`,
+7 use no axioms, 3 use only `Quot.sound`, 3 use only `propext` and 20 use both.
+
+In the original `K1.Gpd` module, the five comprehension
 laws use no axioms. The six sum laws, `Pi_subst` and `lam_subst` use only
 `Quot.sound`. The four other product laws, contextual identity and contextual
 BZ2 results use `propext` and `Quot.sound`.
@@ -68,6 +72,10 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Univ | `decode_classify`, `classify_subst`, `classify_decode` |
 | K1.Gpd.Univ | `decode_Sigma`, `decode_Pi`, `decode_Id`, `decode_Empty`, `decode_Triv`, `decode_Nat`, `decode_BZ2` |
 | K1.Gpd.Univ | `swap_ne_id`, `depJ_loop`, `no_K`, `no_UIP` |
+| K1.Gpd.GpdFam | `absurd_subst`, `elimUnit_beta`, `elimUnit_subst`, `elimNat_zero`, `elimNat_succ`, `iter_subst`, `elimNat_subst` |
+| K1.Gpd.Univ | `embed_id`, `embed_comp`, `cumulative`, `rank_max`, `rank_succ`, `sort_succ`, `rank_subst`, `lower_closure`, `small_decode`, `large_decode`, `upper_closure` |
+| K1.Gpd.Interp | `lookup`, `typed`, `decode_sort`, `quote_subst`, `code_beta`, `var_beta`, `flat_subst`, `flat_beta` |
+| K1.Gpd.Interp.Test | `loop_type`, `loop_context`, `k_type`, `no_k_section`, `twice_context`, `uip_type`, `no_uip_section` |
 
 ## Groupoid fragment
 
@@ -295,7 +303,7 @@ end GpdFam
 
 ### A universe of small groupoids
 
-The 14 results in `K1.Gpd.Univ` bring the module to 60 public theorems.
+The original 14 results in `K1.Gpd.Univ` bring the module to 60 public theorems.
 `U : Groupoid.{1}` has all `Groupoid.{0}` as objects. Its arrows are strict
 isomorphisms with specified inverse functors. `El : GpdFam.{1,0} U` takes
 the groupoid itself as fibre and transports by the forward functor.
@@ -344,17 +352,214 @@ theorem no_UIP : ¬ (∀ p q : (decodedLoops.fibre b).Obj,
 end K1.Gpd.Univ
 ```
 
+### Bounded universes and base eliminators
+
+`K1.GpdInterp` uses the same strict isomorphisms and classifier as
+`K1.Gpd`, generalized in the fibre universe. `GpdU : Fin 2 → Groupoid.{2}`
+has two levels. The lower level wraps `U` in `ULift`. The upper level
+classifies groupoids in Lean universe 1 and has a code for `U`.
+`rank` requires a proof that evaluation is below two. There is no truncation
+or code for the upper universe in itself. `inclusion` uses `Level.isLeq_iff_eval`
+with a canonical upper bound. `cumulative` compares whole decoded families,
+including their action on arrows.
+
+For a maximum of zero, `lower_closure` decodes in the original small
+universe via `lower` and computes Π and Σ there. For a maximum of one,
+`upper_closure` uses `readCode` at a common size, lifting small objects
+and arrows. These closure results use different presentations. Coherence
+between lifting a small product or sum and forming it after lifting its inputs
+remains open.
+
+`K1.GpdBase` gives dependent elimination from Empty and Unit (whose
+constructor is Triv). For Nat, `M` lives over Γ.Nat, `b` over Γ at zero
+and `s` over Γ.Nat.M at the successor of the Nat variable. The step can
+depend on both the predecessor and the induction hypothesis. `iter` builds
+one section per numeral. Discreteness of Nat lets `recNat` assemble them
+into a section of M. Pullback along any Nat term gives `elimNat`.
+Both computation rules and the substitution law compare entire sections.
+
+### Initial interpretation of syntax
+
+`Interp.Context` interprets newest-first telescopes by context extension.
+`Slot` interprets variables by projection and weakening, including a
+variable of type Sort 0 via the generic code. `Denotes D Γ e T m` relates
+actual K1 expressions to a semantic meaning. The cases cover Sort 0,
+small Π and Σ, lambda, application, pairs annotated by a literal Σ,
+projections, Id, Refl, Unit, Triv, Empty, Nat, zero, literals and successor.
+`typed` extracts `HasType` from this relation. `Realizes` asks that each
+variable be interpreted correctly by a simultaneous substitution.
+`flat_subst` then covers variables, the base cases, successor, Id and Refl.
+`flat_beta` gives the same meaning for an application of a lambda and its
+contractum when the body is in this fragment and the diagonal realizes the
+substitution.
+
+The two open goals use a type A in Sort 0, a point x in A, and loops
+p (and q) at x. `k_type` interprets Id (Id A x x) p (Refl A x).
+`uip_type` interprets Id (Id A x x) p q. Both families lack a section.
+Evaluating at BZ2 with p the nontrivial loop and q reflexivity would give
+an equality between distinct arrows.
+
+### Exact statements of the 33 new public theorems
+
+<details>
+<summary>Show the Lean declarations with proofs omitted</summary>
+
+```lean
+namespace K1.Gpd.GpdFam
+variable {G H : Groupoid}
+
+theorem absurd_subst (M : GpdFam (emptyTy G).ext) (e : (emptyTy G).Section) (F : H ⥤ G) :
+    (absurd M e).reindex F = absurd (M.reindex ((emptyTy G).lift F)) (e.reindex F)
+
+theorem elimUnit_beta (M : GpdFam (unitTy G).ext)
+    (b : (M.reindex ((unitTy G).diag (triv G))).Section) :
+    elimUnit M b (triv G) = b
+
+theorem elimUnit_subst (M : GpdFam (unitTy G).ext)
+    (b : (M.reindex ((unitTy G).diag (triv G))).Section) (t : (unitTy G).Section) (F : H ⥤ G) :
+    (elimUnit M b t).reindex F =
+      elimUnit (M.reindex ((unitTy G).lift F)) (b.reindex F) (t.reindex F)
+
+variable (M : GpdFam (natTy G).ext) (b : (atNat M (lit G 0)).Section)
+  (s : (StepTy M).Section)
+
+theorem elimNat_zero : elimNat M b s (lit G 0) = b
+
+theorem elimNat_succ (n : (natTy G).Section) :
+    elimNat M b s (succ n) = stepAt M s n (elimNat M b s n)
+
+theorem iter_subst (F : H ⥤ G) (k : Nat) :
+    (iter M b s k).reindex F =
+      iter (M.reindex ((natTy G).lift F)) (b.reindex F)
+        (s.reindex (M.lift ((natTy G).lift F))) k
+
+theorem elimNat_subst (n : (natTy G).Section) (F : H ⥤ G) :
+    (elimNat M b s n).reindex F =
+      elimNat (M.reindex ((natTy G).lift F)) (b.reindex F)
+        (s.reindex (M.lift ((natTy G).lift F))) (n.reindex F)
+
+end K1.Gpd.GpdFam
+
+namespace K1.Gpd.Univ
+
+theorem embed_id (i : Fin 2) : embed (Fin.le_refl i) = Functor.id (GpdU i)
+
+theorem embed_comp {i j k : Fin 2} (h : i ≤ j) (g : j ≤ k) :
+    (embed h).comp (embed g) = embed (Fin.le_trans h g)
+
+theorem cumulative {i j : Fin 2} (h : i ≤ j) :
+    (readCode j).reindex (embed h) = readCode i
+
+variable (v : Nat → Nat) (a b : Level)
+
+theorem rank_max (ha : a.eval v < 2) (hb : b.eval v < 2) :
+    (rank v (a.max b) (by rw [Level.eval_max]; omega)).val =
+      max (rank v a ha).val (rank v b hb).val
+
+theorem rank_succ (h : a.succ.eval v < 2) :
+    (rank v a.succ h).val = a.eval v + 1
+
+theorem sort_succ (h : a.succ.eval v < 2) :
+    ∃ c : (GpdU (rank v a.succ h)).Obj,
+      (readCode (rank v a.succ h)).fibre c = U ∧ a.eval v = 0
+
+theorem rank_subst (σ : Nat → Level) (h : (a.subst σ).eval v < 2) :
+    rank v (a.subst σ) h =
+      rank (fun i => (σ i).eval v) a (by rwa [← Level.eval_subst])
+
+theorem lower_closure {G : Groupoid} (c : G ⥤ GpdU 0)
+    (d : (decode (c.comp lower)).ext ⥤ GpdU 0) :
+    let A := decode (c.comp lower)
+    let B := decode (d.comp lower)
+    ∃ p s : G ⥤ GpdU 0,
+      decode (p.comp lower) = A.PiTy B ∧ decode (s.comp lower) = A.SigmaTy B
+
+theorem small_decode {G : Groupoid} (A : GpdFam.{_,0} G) :
+    (readCode 0).reindex (smallCode A) = (readCode 1).reindex ((smallCode A).comp promote)
+
+theorem large_decode {G : Groupoid} (A : GpdFam.{_,1} G) :
+    (readCode 1).reindex (classify A) = A
+
+theorem upper_closure {G : Groupoid} {i j : Fin 2} (c : G ⥤ GpdU i)
+    (d : ((readCode i).reindex c).ext ⥤ GpdU j) (h : max i.val j.val = 1) :
+    let A := (readCode i).reindex c
+    let B := (readCode j).reindex d
+    ∃ p s : G ⥤ GpdU ⟨max i.val j.val, by omega⟩,
+      (readCode ⟨max i.val j.val, by omega⟩).reindex p = A.PiTy B ∧
+      (readCode ⟨max i.val j.val, by omega⟩).reindex s = A.SigmaTy B
+
+end K1.Gpd.Univ
+
+namespace K1.Gpd.Interp
+open GpdFam
+
+theorem lookup {Γ i S m} (h : Slot Γ i S m) : Γ.raw[i]? = some S
+
+theorem typed {Γ D T} {e m} (h : Denotes D Γ e T m) : HasType D Γ.raw e T
+
+variable {Γ Δ : Scope} {D : Signature} {A : Small Γ} {T : Expr}
+
+theorem decode_sort : (Univ.readCode 1).reindex (sortCode Γ) = sortFam Γ
+
+theorem quote_subst (F : Δ.ctx ⥤ Γ.ctx) :
+    (quoteTy A).reindex F = quoteTy (Γ := Δ) (A.reindex F)
+
+theorem code_beta : Univ.decode ((sortFam Γ).diag (quoteTy A) |>.comp (generic Γ)) = A
+
+theorem var_beta {e} {a : A.Section} (h : Denotes D Γ e T (.tm A a)) :
+    Denotes D Γ ((Expr.Var 0).subst [e]) T
+      (Meaning.pull (Γ := extend Γ T A) (A.diag a) (.tm _ A.var))
+
+theorem flat_subst {e m} (h : Denotes D Γ e T m) (he : Flat e)
+    {args} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Realizes D Γ Δ F args) :
+    Denotes D Δ (e.subst args) (T.subst args) (m.pull F)
+
+theorem flat_beta {u e x S} {B : GpdFam.{1,0} A.ext} {b : B.Section} {a : A.Section}
+    (t : Denotes D Γ T (.Sort u) (.ty A))
+    (body : Denotes D (extend Γ T A) e S (.tm B b))
+    (arg : Denotes D Γ x T (.tm A a)) (he : Flat e)
+    (ρ : Realizes D (extend Γ T A) Γ (A.diag a) [x]) :
+    let m := Meaning.tm (Γ := Γ) _ (A.app B (A.lam B b) a)
+    Denotes D Γ (.App (.Lam T e) x) (S.subst [x]) m ∧
+    Denotes D Γ (e.subst [x]) (S.subst [x]) m
+
+namespace Test
+
+theorem loop_type :
+    Denotes D points (.Id (.Var 1) (.Var 0) (.Var 0)) (.Sort .zero) (.ty L)
+
+theorem loop_context (h : Valid D .zero) : Context D loops
+
+theorem k_type : Denotes D loops kGoal (.Sort .zero) (.ty KFam)
+
+theorem no_k_section : ¬ Nonempty KFam.Section
+
+theorem twice_context (h : Valid D .zero) : Context D twice
+
+theorem uip_type : Denotes D twice uipGoal (.Sort .zero) (.ty UIPFam)
+
+theorem no_uip_section : ¬ Nonempty UIPFam.Section
+
+end Test
+
+end K1.Gpd.Interp
+```
+
+</details>
+
 ### Remaining work on independence
 
-The counterexample is semantic. This universe sits one level above its decoded
-groupoids and does not contain itself. Full K1 independence still needs the
-universe hierarchy and its level rules, interpretations of base eliminators,
-the remaining type formers and globals, and a
-translation of contexts, substitutions and terms. Prove soundness of
-typing, conversion and computation for that translation. In particular,
-connect the syntactic J telescope and its substitution rules to `depJ`,
-and show that a syntactic K or UIP term would supply the refuted fibre
-arrows. See the [groupoid argument](../../docs/kernel/no-uip-model.md).
+These results do **not** establish syntactic independence. The missing
+direction is from arbitrary K1 typing derivations in a sound signature to
+sections of the designated families. In particular, `typed` goes in the
+opposite direction. Prove coherence of interpretation across derivations,
+conversion and change of type. Extend substitution through binders and
+prove the slot hypotheses for general substitutions. Connect syntactic J
+and its telescope to `depJ`, and the syntactic eliminators to the base
+rules. Handle arbitrary levels, large types, strict equality, squash,
+globals and the remaining computation and conversion rules. Finally,
+specialize any proposed general K or UIP term to the open contexts above.
+See the [groupoid argument](../../docs/kernel/no-uip-model.md).
 
 ## Reading the judgments
 
