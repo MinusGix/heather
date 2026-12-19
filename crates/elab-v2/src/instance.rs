@@ -56,12 +56,13 @@ impl Elab<'_> {
         // Repeated class heads must decrease. Exact-goal cycle detection alone
         // misses rules that grow C(A) into C(Box(A)) indefinitely.
         let head = constant(&goal);
-        let n = size(&goal)?;
-        if let Some((_,parent)) = self.searching.iter().rev().find(|(h,_)| *h == head)
-            && n >= *parent {
-            return Err(err("non-decreasing instance search"))
+        if let Some((_,parent)) = self.searching.iter().rev().find(|(h,_)| *h == head) {
+            let mut walk = Walk::new(self.work.get_mut());
+            if size(&goal,&mut walk)? >= size(parent,&mut walk)? {
+                return Err(err("non-decreasing instance search"))
+            }
         }
-        self.searching.push((head,n));
+        self.searching.push((head,goal.clone()));
         let result = self.search(hole,&goal,head,span);
         self.searching.pop();
         result
@@ -70,24 +71,25 @@ impl Elab<'_> {
         for i in (0..self.ctx.instances.len()).rev() {
             let (v,t) = self.local(self.ctx.instances[i])?;
             let m = self.metas.mark();
-            if self.unify(&t,goal,span).is_ok() && self.unify(hole,&v,span).is_ok()
-                && self.metas.complete(m) {
+            let result = self.unify(&t,goal,span).and_then(|_| self.unify(hole,&v,span));
+            if result.is_ok() && self.metas.complete(m) {
                 return Ok(())
             }
-            self.metas.rollback(m);
+            self.metas.retry(m,result)?;
         }
         let head = head.ok_or_else(||err("expected class head"))?;
         if let Some(bucket) = self.module.instances.get(&head) {
             for name in bucket.candidates(key(&self.module.env,goal)) {
                 let g = &self.module.names[name];
                 let mark = self.metas.mark();
-                if self.candidate(g,hole,goal,span).is_ok() && self.metas.complete(mark) {
+                let result = self.candidate(g,hole,goal,span);
+                if result.is_ok() && self.metas.complete(mark) {
                     return Ok(())
                 }
-                self.metas.rollback(mark);
+                self.metas.retry(mark,result)?;
             }
         }
-        Err(err(format!("no instance for {goal:?}")))
+        Err(err(format!("no instance for {}",solve::brief(self.module,goal))))
     }
     fn candidate(&mut self, g: &Global, hole: &E, goal: &E, span: Span) -> Result<()> {
         let ls = self.arguments(self.module.env.decl(g.id)?.univ_params,None,span)?;
@@ -109,11 +111,13 @@ impl Elab<'_> {
     }
 }
 
-fn size(t: &E) -> k::Result<usize> {
-    let mut n = 1usize;
-    t.map(&mut n, |n, x, _| {
-        *n = n.saturating_add(size(x)?);
-        Ok(x.clone())
-    }, |_, l| Ok(l.clone()))?;
-    Ok(n)
+pub(super) fn size(t: &E, walk: &mut Walk<'_,usize>) -> k::Result<usize> {
+    walk.visit(t,0,|w| {
+        let mut n = 1usize;
+        t.map(w, |w,x,_| {
+            n = n.saturating_add(size(x,w)?);
+            Ok(x.clone())
+        }, |w,l| { w.fuel.charge(l.offsets().len())?; Ok(l.clone()) })?;
+        Ok(n)
+    })
 }

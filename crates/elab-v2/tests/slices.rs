@@ -323,3 +323,39 @@ fn rigid_and_fallback_instances_merge_newest_first() {
         theorem rigid: second == 3 = Refl();
     "#);
 }
+
+#[test]
+fn recursive_folds_cannot_capture_the_parent() {
+    bad("fn f(n: Nat) -> Nat { match n { Zero => n, Succ(k) => f(k) } }","captures parent");
+    bad(r#"
+        fn g(n: Nat) -> Nat {
+            match n { Zero => 0, Succ(k) => match k { Zero => n, Succ(j) => g(k) } }
+        }
+    "#,"captures parent");
+    bad(r#"
+        mutual {
+            inductive Expr() { Lit, Seq(s: Stmt) }
+            inductive Stmt() { Print(e: Expr) }
+        }
+        fn copy(e: Expr) -> Expr {
+            match e { Lit => Lit, Seq(_) => e, Print(x) => copy(x) }
+        }
+    "#,"captures parent");
+    good(r#"
+        fn f(n: Nat) -> Nat {
+            match n { Zero => 0, Succ(n) => match n { Zero => 1, Succ(_) => Succ(f(n)) } }
+        }
+        theorem shadow: f(2) == 2 = Refl();
+        fn ordinary(n: Nat) -> Nat { match n { Zero => n, Succ(k) => n } }
+    "#);
+}
+
+#[test]
+fn delayed_squash_witness() {
+    good(r#"
+        axiom p(): MkSquash(0) == MkSquash(0);
+        axiom consume(implicit n: Nat, h: MkSquash(n) == MkSquash(1), eq: n == 2): Nat;
+        fn test() -> Nat { consume(p(), Refl()) }
+    "#);
+    bad("theorem missing: MkSquash(Nat, _) == MkSquash(0) = Refl();","unsolved hole");
+}

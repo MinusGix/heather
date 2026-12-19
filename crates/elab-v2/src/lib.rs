@@ -16,18 +16,63 @@ type Result<T> = std::result::Result<T, Error>;
 pub struct Error {
     pub span: Span,
     pub message: String,
+    kernel: Option<k::Error>,
 }
 impl Error {
+    pub fn is_resource_error(&self) -> bool {
+        matches!(self.kernel, Some(k::Error::Fuel | k::Error::Depth | k::Error::Overflow))
+    }
     fn at(mut self, span: Span) -> Self {
         if self.span.end == 0 { self.span = span }
         self
     }
 }
 fn err(message: impl Into<String>) -> Error {
-    Error { span: Span { start: 0, end: 0 }, message: message.into() }
+    Error { span: Span { start: 0, end: 0 }, kernel: None, message: message.into() }
 }
 impl From<k::Error> for Error {
-    fn from(e: k::Error) -> Self { err(format!("K1 {e:?}")) }
+    fn from(e: k::Error) -> Self {
+        let error = err(format!("K1 {e:?}"));
+        Self { kernel: Some(e), ..error }
+    }
+}
+
+// Keys live only for a walk over borrowed roots. Node addresses distinguish
+// sharing without recursively comparing separately allocated, equal DAGs.
+struct Walk<'a, T> {
+    fuel: &'a mut Fuel,
+    memo: HashMap<(*const k::Node,u32),T>,
+}
+impl<'a,T: Clone> Walk<'a,T> {
+    fn new(fuel: &'a mut Fuel) -> Self { Self { fuel, memo: HashMap::new() } }
+    fn visit(&mut self, t: &E, depth: u32, f: impl FnOnce(&mut Self) -> k::Result<T>) -> k::Result<T> {
+        let key = (std::ptr::from_ref(&**t),depth);
+        if let Some(v) = self.memo.get(&key) { return Ok(v.clone()) }
+        self.fuel.tick()?;
+        self.fuel.enter()?;
+        let result = f(self);
+        self.fuel.leave();
+        let v = result?;
+        self.memo.insert(key,v.clone());
+        Ok(v)
+    }
+}
+impl Walk<'_,E> {
+    // Returning a replacement also prunes the subtree.
+    fn map(&mut self, t: &E, depth: u32,
+           f: &mut impl FnMut(&E,u32) -> k::Result<Option<E>>) -> k::Result<E> {
+        let depth = if t.loose_bvars() == 0 { 0 } else { depth };
+        self.visit(t,depth,|walk| {
+            if let Some(v) = f(t,depth)? { return Ok(v) }
+            let mut changed = false;
+            let node = t.map(walk, |w,x,n| {
+                let y = w.map(x,depth+n,f)?;
+                changed |= !std::ptr::eq(&**x,&*y);
+                Ok(y)
+            }, |w,l| { w.fuel.charge(l.offsets().len())?; Ok(l.clone()) })?;
+            Ok(if changed { node.expr() } else { t.clone() })
+        })
+    }
 }
 
 fn var(i: usize) -> E { Var(i as u32).expr() }
@@ -138,7 +183,8 @@ struct Elab<'a> {
     function: Option<&'a s::Header>,
     recursion: Vec<(usize, usize, usize)>, // scrutinee, child and IH levels
     defining: Option<Idx>,
-    searching: Vec<(Option<u32>, usize)>,
+    recursive: bool,
+    searching: Vec<(Option<u32>, E)>,
     work: std::cell::RefCell<Fuel>,
     depth: std::cell::Cell<usize>,
 }
@@ -147,7 +193,7 @@ impl<'a> Elab<'a> {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
-            defining: None, function: None, recursion: vec![], searching: vec![] }
+            defining: None, recursive: false, function: None, recursion: vec![], searching: vec![] }
     }
     fn sub(&self, body: &E, arg: &E) -> Result<E> {
         Ok(self.work.borrow_mut().sub(body,arg)?)

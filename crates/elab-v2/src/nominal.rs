@@ -233,7 +233,7 @@ impl Elab<'_> {
             let m = if let Some(i) = annotation {
                 let sort = Sort(self.sort_of(expected)?).expr();
                 self.check(i,&Pi(Nat.expr(),sort).expr())?
-            } else { motive(&[Nat.expr()],std::slice::from_ref(&x),expected)? };
+            } else { motive(self.work.get_mut(),&[Nat.expr()],std::slice::from_ref(&x),expected)? };
             let (ps,z) = take(&mut cases,"Zero")?;
             if !ps.is_empty() { return Err(err("Zero takes no arguments")) }
             let base = self.check(z,&m.app(Zero.expr()))?;
@@ -242,6 +242,7 @@ impl Elab<'_> {
             let step_ty = Pi(Nat.expr(),Pi(self.up(&m,1)?.app(var(0)),
                 self.up(&m,2)?.app(Succ(var(1)).expr())).expr()).expr();
             let step = self.minor(defining, ps, s, step_ty, 1, &[Some(0)])?;
+            if defining.is_some() { self.check_fold(&x,&[base.clone(),step.clone()])? }
             self.unify(&m.app(x.clone()),expected,span)?;
             return Ok(ElimNat(m,base,step,x).expr())
         }
@@ -271,11 +272,12 @@ impl Elab<'_> {
                 self.check(i,&goal)?
             } else {
                 let (dom,_) = strip_pi(goal);
-                if j==*id { motive(&dom,&targets,expected)? }
+                if j==*id { motive(self.work.get_mut(),&dom,&targets,expected)? }
                 else { bind(&dom,self.up(expected,dom.len())?,true) }
             };
             self.apply_known(&mut term,&mut ty,m)?;
         }
+        let mut branches = vec![];
         for j in members {
             for (name,cid) in &self.module.families[&j].ctors {
                 let (ps,b) = take(&mut cases,name)?;
@@ -288,13 +290,25 @@ impl Elab<'_> {
                     Some(direct.then_some(i))
                 }).collect();
                 let minor = self.minor(defining, ps, b, self.pi(&ty)?.0, fields.len(), &children)?;
+                if defining.is_some() { branches.push(minor.clone()) }
                 self.apply_known(&mut term,&mut ty,minor)?;
             }
         }
         if !cases.is_empty() { return Err(err("unexpected arm")) }
+        if defining.is_some() { self.check_fold(&x,&branches)? }
         for t in targets { self.apply_known(&mut term,&mut ty,t)? }
         self.unify(&ty,expected,span)?;
         Ok(term)
+    }
+    // An IH computes the fold with the original environment. Once a self
+    // call uses one, no branch may close over the original scrutinee.
+    fn check_fold(&self, x: &E, branches: &[E]) -> Result<()> {
+        if !self.recursive { return Ok(()) }
+        let Var(i) = **x else { unreachable!() };
+        let mut used = vec![false;self.ctx.len()];
+        for b in branches { self.mark_locals(&self.zonk(b)?,&mut used)? }
+        if used[used.len()-1-i as usize] { return Err(err("recursive fold captures parent parameter")) }
+        Ok(())
     }
     fn minor(&mut self, x: Option<&E>, ps: &[s::PatId], body: Idx, mut ty: E, fields: usize,
              children: &[Option<usize>]) -> Result<E> {
@@ -330,13 +344,14 @@ impl Elab<'_> {
 
 // Abstract variable indices and the target simultaneously. Non-variable
 // scrutinees use a constant motive, avoiding guesses about occurrences.
-fn motive(dom: &[E], targets: &[E], expected: &E) -> Result<E> {
-    fn go(t: &E, targets: &[E], d: u32) -> k::Result<E> {
-        if let Var(i) = **t && i>=d {
+pub(super) fn motive(fuel: &mut Fuel, dom: &[E], targets: &[E], expected: &E) -> Result<E> {
+    let body = Walk::new(fuel).map(expected,0,&mut |t,d| {
+        if t.loose_bvars() <= u64::from(d) { return Ok(Some(t.clone())) }
+        if let Var(i) = **t {
             let j = targets.iter().rev().position(|x|matches!(&**x,Var(k) if *k==i-d));
-            return Ok(Var(j.map_or(i+targets.len() as u32,|j| d+j as u32)).expr())
+            return Ok(Some(Var(j.map_or(i+targets.len() as u32,|j| d+j as u32)).expr()))
         }
-        Ok(t.map(&mut (), |_, x, n| go(x, targets, d + n), |_, l| Ok(l.clone()))?.expr())
-    }
-    Ok(bind(dom,go(expected,targets,0)?,true))
+        Ok(None)
+    })?;
+    Ok(bind(dom,body,true))
 }

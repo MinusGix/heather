@@ -253,6 +253,7 @@ impl<'a> Elab<'a> {
                     self.unify(&ty,&want,p.span)?;
                     values.push(v);
                 }
+                self.recursive = true;
                 return self.local(ih)
             }
         }

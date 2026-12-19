@@ -78,7 +78,7 @@ impl LevelExpr {
     pub fn subst(&self, args: &[Self]) -> Result<Self> {
         self.subst_metered(args, &mut Fuel::new(u64::MAX))
     }
-    pub(crate) fn subst_metered(&self, args: &[Self], fuel: &mut Fuel) -> Result<Self> {
+    pub fn subst_metered(&self, args: &[Self], fuel: &mut Fuel) -> Result<Self> {
         // Sparse two-byte radix table. Each touched page costs at most
         // 256 slots, even for widely separated destination parameters.
         let mut pages: Vec<Vec<Option<u64>>> = Vec::new();
