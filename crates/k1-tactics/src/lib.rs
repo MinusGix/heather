@@ -6,12 +6,16 @@
 //! Use [Simp::finite_cases] for truth tables, [Simp::frame] for register
 //! preservation, [Simp::expose] for fold equations and [Simp::rewrite_exact]
 //! for ordered local paths. Each checks its output before returning it.
+//! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
+//! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
 
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
 
 mod expose;
 mod producers;
+mod ring;
+pub use ring::NatLemmas;
 pub use producers::ProofError;
 
 const FUEL: u64 = 1_000_000;
