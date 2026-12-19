@@ -171,6 +171,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-elab-v2-arena"
+version = "0.0.1"
+dependencies = [
+ "heather-elab-v2",
+ "heather-k1",
+ "heather-syntax-v2",
+]
+
+[[package]]
 name = "heather-export"
 version = "0.0.1"
 dependencies = [
@@ -217,7 +226,9 @@ dependencies = [
 name = "heather-k1-codegen"
 version = "0.0.1"
 dependencies = [
+ "heather-elab-v2",
  "heather-k1",
+ "heather-syntax-v2",
 ]
 
 [[package]]

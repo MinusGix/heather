@@ -86,8 +86,8 @@ fn isort() {
 fn binary() {
     let m = module(
         include_str!("../../k1-corpus/corpus/binary.hthr"),
-        "fn certified -> Code(13) { (sum(count(5), count(8)), Refl()) }
-         fn result -> Nat { value(certified.0) }",
+        "fn certified -> Code(13) { MkCode(sum(count(5), count(8)), Refl()) }
+         fn result -> Nat { value(certified.bits) }",
     );
     // encode reaches opaque equality theorems via digitStep. Exercise the
     // independent counting implementation without bypassing the audit.
@@ -96,6 +96,7 @@ fn binary() {
         heather_k1_codegen::Error::Opaque(m.lookup("doubleEq").unwrap())
     );
     let code = erase(m.env(), &root(&m, "certified")).unwrap();
-    assert!(matches!(&code.run(support::FUEL).unwrap(), Value::Pair(xs) if xs.len() == 1));
+    let v = code.run(support::FUEL).unwrap();
+    assert!(matches!(&v, Value::Data(_, xs, _) if xs.len() == 1), "{v:?}");
     oracle(m.env(), root(&m, "result"), "13");
 }
