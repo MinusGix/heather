@@ -202,6 +202,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-k1-corpus"
+version = "0.0.1"
+dependencies = [
+ "heather-elab-v2",
+ "heather-k1",
+ "heather-syntax-v2",
+]
+
+[[package]]
 name = "heather-kernel"
 version = "0.0.1"
 dependencies = [

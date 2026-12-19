@@ -1,0 +1,68 @@
+inductive Option.[u](A: Sort(u)): Sort(u) { None, Some(x: A) }
+inductive Pair.[u,v](A: Sort(u), B: Sort(v)): Sort(max(u,v)) { Both(x: A, y: B) }
+inductive List.[u](A: Sort(u)): Sort(u) { Nil, Cons(x: A, xs: List(A)) }
+
+fn uncons.[u](implicit A: Sort(u), xs: List(A)) -> Option(Pair(A, List(A))) {
+    match xs { Nil => None, Cons(x, tail) => Some(Both(x, tail)) }
+}
+fn fold.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B -> B, z: B, xs: List(A)) -> B {
+    match xs { Nil => z, Cons(x, _, ih) => f(x, ih) }
+}
+fn append.[u](implicit A: Sort(u), xs: List(A), ys: List(A)) -> List(A) {
+    match xs { Nil => ys, Cons(x, _, ih) => Cons(x, ih) }
+}
+fn reverse.[u](implicit A: Sort(u), xs: List(A)) -> List(A) {
+    match xs { Nil => Nil, Cons(x, _, ih) => append(ih, Cons(x, Nil)) }
+}
+fn map.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs: List(A)) -> List(B) {
+    match xs { Nil => Nil, Cons(x, _, ih) => Cons(f(x), ih) }
+}
+fn length.[u](implicit A: Sort(u), xs: List(A)) -> Nat {
+    fold(|x: A, n: Nat| Succ(n), 0, xs)
+}
+
+theorem cong.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B,
+    implicit x: A, implicit y: A, p: x == y): f(x) == f(y) =
+    J(|z: A, q: x == z| f(x) == f(z), Refl(), p);
+theorem trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, p: a == b, q: b == c): a == c =
+    J(|z: Nat, r: b == z| a == z, p, q);
+
+theorem append_assoc.[u](implicit A: Sort(u), xs: List(A), ys: List(A), zs: List(A)):
+    append(append(xs, ys), zs) == append(xs, append(ys, zs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _, ih) => cong(|t: List(A)| Cons(x, t), ih)
+    }
+}
+theorem map_compose.[u,v,w](implicit A: Sort(u), implicit B: Sort(v), implicit C: Sort(w),
+    f: A -> B, g: B -> C, xs: List(A)):
+    map(g, map(f, xs)) == map(|x: A| g(f(x)), xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _, ih) => cong(|t: List(C)| Cons(g(f(x)), t), ih)
+    }
+}
+theorem map_append.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs: List(A), ys: List(A)):
+    map(f, append(xs, ys)) == append(map(f, xs), map(f, ys)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _, ih) => cong(|t: List(B)| Cons(f(x), t), ih)
+    }
+}
+theorem length_snoc.[u](implicit A: Sort(u), xs: List(A), x: A):
+    length(append(xs, Cons(x, Nil))) == Succ(length(xs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih)
+    }
+}
+theorem length_rev.[u](implicit A: Sort(u), xs: List(A)): length(reverse(xs)) == length(xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, tail, ih) => trans(length_snoc(reverse(tail), x), cong(|n: Nat| Succ(n), ih))
+    }
+}
+
+fn types -> List(Sort) { Cons(Nat, Cons(Unit, Nil)) }
+theorem high_rev: length(reverse(types)) == 2 = Refl();
+theorem split_rev: uncons(reverse(Cons(1, Cons(2, Nil)))) == Some(Both(2, Cons(1, Nil))) = Refl();

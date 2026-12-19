@@ -1,0 +1,54 @@
+coinductive Stream(A: Sort) {
+    head: A,
+    tail: Stream(A)
+}
+fn constant(implicit A: Sort, x: A) -> Stream(A) {
+    corec Stream x {
+        head => |s: A| s,
+        tail => |s: A| s
+    }
+}
+fn iterate(implicit A: Sort, step: A -> A, x: A) -> Stream(A) {
+    corec Stream x {
+        head => |s: A| s,
+        tail => |s: A| step(s)
+    }
+}
+fn map(implicit A: Sort, implicit B: Sort, f: A -> B, xs: Stream(A)) -> Stream(B) {
+    corec Stream xs {
+        head => |s: Stream(A)| f(s.head),
+        tail => |s: Stream(A)| s.tail
+    }
+}
+fn State(A: Sort, B: Sort) -> Sort {
+    Sigma(|x: Stream(A)| Stream(B))
+}
+fn start(implicit A: Sort, implicit B: Sort, xs: Stream(A), ys: Stream(B)) -> State(A, B) {
+    (xs, ys)
+}
+fn zipWith(implicit A: Sort, implicit B: Sort, implicit C: Sort,
+    f: A -> B -> C, xs: Stream(A), ys: Stream(B)) -> Stream(C) {
+    corec Stream start(xs, ys) {
+        head => |s: State(A, B)| f(s.0.head, s.1.head),
+        tail => |s: State(A, B)| (s.0.tail, s.1.tail)
+    }
+}
+fn drop(implicit A: Sort, n: Nat, xs: Stream(A)) -> Stream(A) {
+    match n { Zero => xs, Succ(_, ih) => ih.tail }
+}
+fn add(a: Nat, b: Nat) -> Nat {
+    match a { Zero => b, Succ(_, ih) => Succ(ih) }
+}
+fn counter(n: Nat) -> Stream(Nat) { iterate(|k: Nat| Succ(k), n) }
+fn sums -> Stream(Nat) {
+    zipWith(add, counter(0), map(|n: Nat| Succ(n), counter(2)))
+}
+
+theorem repeat(implicit A: Sort, x: A): constant(x).tail.tail.head == x = Refl();
+theorem mapped(implicit A: Sort, implicit B: Sort, f: A -> B, xs: Stream(A)):
+    map(f, xs).tail.head == f(xs.tail.head) = Refl();
+theorem paired(f: Nat -> Nat -> Nat, xs: Stream(Nat), ys: Stream(Nat)):
+    zipWith(f, xs, ys).tail.tail.head == f(xs.tail.tail.head, ys.tail.tail.head) = Refl();
+theorem at_start: sums.head == 3 = Refl();
+theorem at_four: drop(4, sums).head == 11 = Refl();
+theorem shifted(n: Nat): drop(3, counter(n)).head == Succ(Succ(Succ(n))) = Refl();
