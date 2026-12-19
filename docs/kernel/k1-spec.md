@@ -113,6 +113,7 @@ pub enum Decl {
   - Non-predicative universe violation rejected (`field : Sort(l+1)` inside `Sort(l)`).
   - `Corec` does NOT unfold without `Proj_f` (infinite coinductive stream check terminates cleanly).
   - `SEq` has no `transp` into `Type`.
+  - K1 fails closed on fuel, depth or universe arithmetic beyond `u64::MAX`. Both nominal forms allow large uniform parameters and large indices. Imposing `index_sort <= sort` would restrict indices separately from parameters.
   - Fuel exhaustion NEVER admits a declaration as checked (sound skip/poison, matching `K0`).
 - **Mathlib × 100 readiness check:**
   - `Env` stores `Vec<Decl>` indexed by `u32` (O(1) lookup).

@@ -20,7 +20,7 @@ impl Checker<'_> {
     }
     pub(super) fn check(&mut self, e: &Expr, ty: &Expr) -> Result<()> {
         let got = self.infer(e)?;
-        if self.conv(&got, ty)? {
+        if self.types(&got, ty)? {
             Ok(())
         } else {
             Err(Error::Mismatch)
@@ -49,19 +49,20 @@ impl Checker<'_> {
                 let j = self
                     .ctx
                     .len()
-                    .checked_sub(*i as usize + 1)
+                    .checked_sub(*i as usize)
+                    .and_then(|n| n.checked_sub(1))
                     .ok_or(Error::Unbound(*i))?;
-                self.f.shift(&self.ctx[j], *i as usize + 1, 0)?
+                self.f.shift(&self.ctx[j], self.ctx.len() - j, 0)?
             }
             Const(i, ls) => {
-                let entry = self.entry(*i)?;
+                let entry = self.env.lookup(&self.pending, *i)?;
                 if ls.len() != entry.univ_params as usize {
                     return Err(Error::Level);
                 }
                 for l in ls {
                     level(l)?
                 }
-                self.f.levels(&entry.ty.clone(), ls)?
+                self.f.levels(&entry.ty, ls)?
             }
             Sort(l) => {
                 level(l)?;
@@ -197,18 +198,42 @@ impl Checker<'_> {
     }
 
     pub(super) fn equal(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
-        if matches!(
-            &*self.whnf(ty)?,
-            Unit(_) | Empty(_) | SEq(..) | SEmpty(_) | Squash(_)
-        ) {
+        self.f.enter()?;
+        let result = self.equal_inner(a, b, ty);
+        self.f.leave();
+        result
+    }
+    fn equal_inner(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
+        self.f.tick()?;
+        if std::ptr::eq(&**a, &**b) {
             return Ok(true);
         }
-        self.conv(a, b)
+        match &*self.whnf(ty)? {
+            Unit(_) | Empty(_) | SEq(..) | SEmpty(_) | Squash(_) => Ok(true),
+            Pi(dom, cod) => {
+                let x = var(0);
+                let left = self.f.shift(a, 1, 0)?.app(x.clone());
+                let right = self.f.shift(b, 1, 0)?.app(x);
+                self.under(dom, |c| c.equal(&left, &right, cod))
+            }
+            Sigma(dom, cod) => {
+                let fst = Fst(a.clone()).expr();
+                if !self.equal(&fst, &Fst(b.clone()).expr(), dom)? {
+                    return Ok(false);
+                }
+                let snd_ty = self.f.sub(cod, &fst)?;
+                self.equal(&Snd(a.clone()).expr(), &Snd(b.clone()).expr(), &snd_ty)
+            }
+            _ => self.rigid_inner(a, b),
+        }
+    }
+    fn types(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        self.rigid(a, b)
     }
     fn same_family(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         let t = self.infer(a)?;
         let u = self.infer(b)?;
-        Ok(self.conv(&t, &u)? && self.conv(a, b)?)
+        Ok(self.types(&t, &u)? && self.equal(a, b, &t)?)
     }
     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         let t = self.infer(a)?;
@@ -217,13 +242,13 @@ impl Checker<'_> {
 
     // Compare types or relevant terms. For neutral spines compare heads before
     // arguments, so the common domain is established before using irrelevance.
-    fn conv(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+    fn rigid(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         self.f.enter()?;
-        let result = self.conv_inner(a, b);
+        let result = self.rigid_inner(a, b);
         self.f.leave();
         result
     }
-    fn conv_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+    fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         self.f.tick()?;
         if std::ptr::eq(&**a, &**b) {
             return Ok(true);
@@ -239,27 +264,29 @@ impl Checker<'_> {
             | (Empty(l), Empty(r))
             | (SEmpty(l), SEmpty(r)) => l == r,
             (Pi(a, b), Pi(c, d)) | (Sigma(a, b), Sigma(c, d)) => {
-                self.conv(a, c)? && self.under(a, |k| k.conv(b, d))?
+                self.types(a, c)? && self.under(a, |k| k.types(b, d))?
             }
-            (Lam(a, b), Lam(c, d)) => self.conv(a, c)? && self.under(a, |k| k.term(b, d))?,
-            (Lam(a, b), _) | (_, Lam(a, b)) => {
-                let other = if matches!(&*x, Lam(..)) { &y } else { &x };
-                let applied = self.f.shift(other, 1, 0)?.app(var(0));
-                self.under(a, |k| k.term(b, &applied))?
+            (App(..), App(..)) => {
+                // WHNF already exposed both heads. Never eta-expand a neutral
+                // prefix (including the operand of a stuck projection).
+                let (f, xs) = x.spine();
+                let (g, ys) = y.spine();
+                if xs.len() != ys.len() || !self.rigid(f, g)? {
+                    return Ok(false);
+                }
+                for (arg, other) in xs.iter().zip(&ys) {
+                    if !self.term(arg, other)? {
+                        return Ok(false);
+                    }
+                }
+                true
             }
-            (Pair(_, a, b), _) | (_, Pair(_, a, b)) => {
-                let other = if matches!(&*x, Pair(..)) { &y } else { &x };
-                self.term(a, &Fst(other.clone()).expr())?
-                    && self.term(b, &Snd(other.clone()).expr())?
-            }
-            (App(f, a), App(g, b)) => self.conv(f, g)? && self.term(a, b)?,
-            (Fst(a), Fst(b)) | (Snd(a), Snd(b)) | (Squash(a), Squash(b)) | (Succ(a), Succ(b)) => {
-                self.conv(a, b)?
-            }
+            (Fst(a), Fst(b)) | (Snd(a), Snd(b)) | (Succ(a), Succ(b)) => self.rigid(a, b)?,
+            (Squash(a), Squash(b)) => self.types(a, b)?,
             (Id(t, a, b), Id(u, c, d)) | (SEq(t, a, b), SEq(u, c, d)) => {
-                self.conv(t, u)? && self.term(a, c)? && self.term(b, d)?
+                self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
             }
-            (Refl(t, a), Refl(u, b)) => self.conv(t, u)? && self.term(a, b)?,
+            (Refl(t, a), Refl(u, b)) => self.types(t, u)? && self.equal(a, b, t)?,
             (ElimEmpty(m, t), ElimEmpty(n, u)) | (ElimSEmpty(m, t), ElimSEmpty(n, u)) => {
                 self.same_family(m, n)? && self.term(t, u)?
             }
@@ -270,13 +297,13 @@ impl Checker<'_> {
             (Nat, Nat) | (Zero, Zero) | (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
             (NatLit(i), NatLit(j)) => i == j,
             (Succ(a), NatLit(n)) | (NatLit(n), Succ(a)) if *n > 0 => {
-                self.conv(a, &NatLit(n - 1).expr())?
+                self.rigid(a, &NatLit(n - 1).expr())?
             }
             (ElimNat(m, b, s, t), ElimNat(n, c, r, u)) => {
                 self.same_family(m, n)?
                     && self.term(b, c)?
                     && self.term(s, r)?
-                    && self.conv(t, u)?
+                    && self.rigid(t, u)?
             }
             _ => false,
         })

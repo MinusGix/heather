@@ -4,8 +4,8 @@
 //! Like other recursive reference implementations, use external stack and
 //! memory limits for adversarial inputs. Fuel is a work counter, not a byte cap.
 //! A walk is limited to 160 nested calls. Generated telescope widths and
-//! serialized term depths are bounded too. Depth and fuel failures both
-//! discard the whole pending declaration.
+//! serialized term depths are bounded too. Depth, fuel and universe arithmetic overflow
+//! (beyond u64::MAX) are partial resource errors that discard the pending declaration.
 //!
 //! # Building declarations
 //!
@@ -114,6 +114,13 @@ impl Env {
     pub fn decl(&self, id: u32) -> Result<&Entry> {
         self.0.get(id as usize).ok_or(Error::Unknown(id))
     }
+    fn lookup<'a>(&'a self, pending: &'a [Entry], id: u32) -> Result<&'a Entry> {
+        if let Some(i) = (id as usize).checked_sub(self.len()) {
+            pending.get(i).ok_or(Error::Unknown(id))
+        } else {
+            self.decl(id)
+        }
+    }
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -130,8 +137,11 @@ impl Env {
         }
     }
     /// Checks against this immutable prefix without publishing anything.
-    pub fn check_decl(&self, d: &Decl, fuel: u64) -> Result<Vec<Entry>> {
-        let mut c = self.checker(0, fuel);
+    pub fn check_decl(&self, d: &Decl, mut fuel: u64) -> Result<Vec<Entry>> {
+        self.check_metered(d, &mut fuel)
+    }
+    fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
+        let mut c = self.checker(0, *fuel);
         match d {
             Decl::Def {
                 univ_params,
@@ -159,12 +169,16 @@ impl Env {
             Decl::IndBlock(b) => c.ind(b)?,
             Decl::CoInd(b) => c.coind(b)?,
         }
+        *fuel = c.f.remaining;
         Ok(c.pending)
     }
     /// Atomic even on exhaustion. Returns the range of assigned absolute IDs.
-    pub fn add(&mut self, d: &Decl, fuel: u64) -> Result<std::ops::Range<u32>> {
+    pub fn add(&mut self, d: &Decl, mut fuel: u64) -> Result<std::ops::Range<u32>> {
+        self.add_metered(d, &mut fuel)
+    }
+    fn add_metered(&mut self, d: &Decl, fuel: &mut u64) -> Result<std::ops::Range<u32>> {
         let start = self.len() as u32;
-        let entries = self.check_decl(d, fuel)?;
+        let entries = self.check_metered(d, fuel)?;
         self.0.extend(entries);
         Ok(start..self.len() as u32)
     }
@@ -193,13 +207,6 @@ struct Checker<'a> {
     f: Fuel,
 }
 impl Checker<'_> {
-    fn entry(&self, id: u32) -> Result<&Entry> {
-        if let Some(i) = (id as usize).checked_sub(self.env.len()) {
-            self.pending.get(i).ok_or(Error::Unknown(id))
-        } else {
-            self.env.decl(id)
-        }
-    }
     fn next(&self) -> Result<u32> {
         (self.env.len() + self.pending.len())
             .try_into()

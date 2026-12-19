@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, Fuel, Result};
 
 /// max(floor, p_i + k_i). The floor is the value at the all-zero valuation.
 #[derive(Clone, Default, Debug, Hash, PartialEq, Eq)]
@@ -76,10 +76,44 @@ impl LevelExpr {
             })
     }
     pub fn subst(&self, args: &[Self]) -> Result<Self> {
-        self.params
-            .iter()
-            .try_fold(Self::constant(self.constant), |acc, &(p, k)| {
-                Ok(acc.max(&args.get(p as usize).ok_or(Error::Level)?.add(k)?))
-            })
+        self.subst_metered(args, &mut Fuel::new(u64::MAX))
+    }
+    pub(crate) fn subst_metered(&self, args: &[Self], fuel: &mut Fuel) -> Result<Self> {
+        // Sparse two-byte radix table. Each touched page costs at most
+        // 256 slots, even for widely separated destination parameters.
+        let mut pages: Vec<Vec<Option<u64>>> = Vec::new();
+        let mut out = Self::constant(self.constant);
+        fuel.charge(self.params.len())?;
+        for &(p, k) in &self.params {
+            let arg = args.get(p as usize).ok_or(Error::Level)?;
+            fuel.charge(arg.params.len())?;
+            out.constant = out
+                .constant
+                .max(arg.constant.checked_add(k).ok_or(Error::Overflow)?);
+            for &(q, j) in &arg.params {
+                let [hi, lo] = q.to_be_bytes();
+                let i = hi as usize;
+                if pages.len() <= i {
+                    pages.resize_with(i + 1, Vec::new)
+                }
+                let page = &mut pages[i];
+                let n = lo as usize;
+                if page.len() <= n {
+                    page.resize(n + 1, None)
+                }
+                // j <= arg.constant, whose addition was checked above.
+                page[n] = Some(page[n].unwrap_or(0).max(j + k));
+            }
+        }
+        for (hi, page) in pages.into_iter().enumerate() {
+            for (lo, offset) in page.into_iter().enumerate() {
+                if let Some(k) = offset {
+                    fuel.tick()?;
+                    out.params
+                        .push((u16::from_be_bytes([hi as u8, lo as u8]), k));
+                }
+            }
+        }
+        Ok(out)
     }
 }

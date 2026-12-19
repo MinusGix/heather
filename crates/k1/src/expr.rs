@@ -13,6 +13,43 @@ struct Data {
     hash: u64,
 }
 
+// Iterative reduction can accumulate arbitrarily deep terms without
+// nesting Rust calls. Drain uniquely owned children on a heap worklist.
+// Each extracted Data drops with a leaf in place of its original node.
+impl Drop for Data {
+    fn drop(&mut self) {
+        let mut work = Vec::new();
+        self.take_children(&mut work);
+        while let Some(child) = work.pop() {
+            if let Some(mut data) = Arc::into_inner(child.0) {
+                data.take_children(&mut work);
+            }
+        }
+    }
+}
+impl Data {
+    fn take_children(&mut self, work: &mut Vec<Expr>) {
+        match std::mem::replace(&mut self.node, Nat) {
+            Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat
+            | Zero | NatLit(_) => {}
+            Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => work.push(a),
+            Pi(a, b)
+            | Lam(a, b)
+            | Sigma(a, b)
+            | App(a, b)
+            | Refl(a, b)
+            | SRefl(a, b)
+            | MkSquash(a, b)
+            | ElimEmpty(a, b)
+            | ElimSEmpty(a, b) => work.extend([a, b]),
+            Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) => {
+                work.extend([a, b, c])
+            }
+            ElimNat(a, b, c, d) => work.extend([a, b, c, d]),
+        }
+    }
+}
+
 impl Deref for Expr {
     type Target = Node;
     fn deref(&self) -> &Node {
@@ -75,25 +112,26 @@ use Node::*;
 
 impl Node {
     /// Single binder map for scope checks and simultaneous substitutions.
-    pub(crate) fn map(
+    pub(crate) fn map<C>(
         &self,
-        mut child: impl FnMut(&Expr, u32) -> Result<Expr>,
-        mut level: impl FnMut(&L) -> Result<L>,
+        ctx: &mut C,
+        mut visit: impl FnMut(&mut C, &Expr, u32) -> Result<Expr>,
+        mut level: impl FnMut(&mut C, &L) -> Result<L>,
     ) -> Result<Node> {
         macro_rules! plain {
-            ($tag:ident, $($x:expr),*) => { $tag($(child($x, 0)?),*) }
+            ($tag:ident, $($x:expr),*) => { $tag($(visit(ctx,$x, 0)?),*) }
         }
         Ok(match self {
             Var(i) => Var(*i),
-            Const(i, ls) => Const(*i, ls.iter().map(level).collect::<Result<_>>()?),
-            Sort(l) => Sort(level(l)?),
-            Unit(l) => Unit(level(l)?),
-            Triv(l) => Triv(level(l)?),
-            Empty(l) => Empty(level(l)?),
-            SEmpty(l) => SEmpty(level(l)?),
-            Pi(a, b) => Pi(child(a, 0)?, child(b, 1)?),
-            Lam(a, b) => Lam(child(a, 0)?, child(b, 1)?),
-            Sigma(a, b) => Sigma(child(a, 0)?, child(b, 1)?),
+            Const(i, ls) => Const(*i, ls.iter().map(|l| level(ctx, l)).collect::<Result<_>>()?),
+            Sort(l) => Sort(level(ctx, l)?),
+            Unit(l) => Unit(level(ctx, l)?),
+            Triv(l) => Triv(level(ctx, l)?),
+            Empty(l) => Empty(level(ctx, l)?),
+            SEmpty(l) => SEmpty(level(ctx, l)?),
+            Pi(a, b) => Pi(visit(ctx, a, 0)?, visit(ctx, b, 1)?),
+            Lam(a, b) => Lam(visit(ctx, a, 0)?, visit(ctx, b, 1)?),
+            Sigma(a, b) => Sigma(visit(ctx, a, 0)?, visit(ctx, b, 1)?),
             App(a, b) => plain!(App, a, b),
             Pair(t, a, b) => plain!(Pair, t, a, b),
             Fst(a) => plain!(Fst, a),
@@ -150,9 +188,6 @@ impl Node {
         }))
     }
 }
-pub(crate) fn keep(l: &L) -> Result<L> {
-    Ok(l.clone())
-}
 impl Expr {
     pub fn loose_bvars(&self) -> u64 {
         self.0.loose
@@ -186,7 +221,7 @@ pub(crate) fn var(i: usize) -> Expr {
 // a cheap chain of neutral eliminators can be deep even with ample gas.
 pub(crate) const MAX_DEPTH: usize = 160;
 pub(crate) struct Fuel {
-    remaining: u64,
+    pub(super) remaining: u64,
     depth: usize,
 }
 impl Fuel {
@@ -207,7 +242,10 @@ impl Fuel {
         self.depth -= 1;
     }
     pub fn tick(&mut self) -> Result<()> {
-        self.remaining = self.remaining.checked_sub(1).ok_or(Error::Fuel)?;
+        self.charge(1)
+    }
+    pub fn charge(&mut self, n: usize) -> Result<()> {
+        self.remaining = self.remaining.checked_sub(n as u64).ok_or(Error::Fuel)?;
         Ok(())
     }
     pub fn levels(&mut self, e: &Expr, args: &[L]) -> Result<Expr> {
@@ -221,8 +259,12 @@ impl Fuel {
             return Ok(e.clone());
         }
         self.tick()?;
-        Ok(e.map(|a, _| self.levels(a, args), |l| l.subst(args))?
-            .expr())
+        Ok(e.map(
+            self,
+            |f, a, _| f.levels(a, args),
+            |f, l| l.subst_metered(args, f),
+        )?
+        .expr())
     }
     pub fn shift(&mut self, e: &Expr, n: usize, cut: usize) -> Result<Expr> {
         if n == 0 {
@@ -257,9 +299,11 @@ impl Fuel {
                 .expr())
             };
         }
-        Ok(
-            e.map(|a, d| self.replace(a, args, up, cut + d as usize), keep)?
-                .expr(),
-        )
+        Ok(e.map(
+            self,
+            |f, a, d| f.replace(a, args, up, cut + d as usize),
+            |_, l| Ok(l.clone()),
+        )?
+        .expr())
     }
 }
