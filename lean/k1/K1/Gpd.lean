@@ -1601,16 +1601,17 @@ namespace K1.Gpd.Univ
 
 /-! The core of small groupoids. Strict inverses make transport strictly
 functorial. Both the forward and inverse functors are data. -/
-structure Iso (A B : Groupoid.{0}) : Type 1 where
+universe v
+structure Iso (A B : Groupoid.{v}) : Type (v+1) where
   hom : A ⥤ B
   inv : B ⥤ A
   left : hom.comp inv = Functor.id A
   right : inv.comp hom = Functor.id B
 
 namespace Iso
-variable {A B C : Groupoid.{0}}
+variable {A B C : Groupoid.{v}}
 
-def id (A : Groupoid.{0}) : Iso A A :=
+def id (A : Groupoid.{v}) : Iso A A :=
   ⟨Functor.id A, Functor.id A, rfl, rfl⟩
 
 def symm (f : Iso A B) : Iso B A := ⟨f.inv, f.hom, f.right, f.left⟩
@@ -1638,8 +1639,8 @@ private theorem ext {f g : Iso A B} (e : f.hom = g.hom) : f = g := by
 
 end Iso
 
-def U : Groupoid.{1} where
-  Obj := Groupoid.{0}
+def core : Groupoid.{v+1} where
+  Obj := Groupoid.{v}
   Id := Iso
   refl := Iso.id
   symm := Iso.symm
@@ -1649,6 +1650,8 @@ def U : Groupoid.{1} where
   assoc _ _ _ := rfl
   cancel f := Iso.ext f.left
   cancel' f := Iso.ext f.right
+
+abbrev U := core.{0}
 
 def El : GpdFam.{1,0} U where
   fibre A := A
@@ -1660,7 +1663,7 @@ universe u
 variable {G : Groupoid.{u}}
 
 /-- Transport along the reverse path supplies the inverse without choice. -/
-def classify (A : GpdFam.{u,0} G) : G ⥤ U where
+def classify (A : GpdFam.{u,v} G) : G ⥤ core.{v} where
   obj := A.fibre
   map p := ⟨A.transport p, A.transport (G.symm p),
     by rw [← A.map_comp, G.cancel, A.map_id],
