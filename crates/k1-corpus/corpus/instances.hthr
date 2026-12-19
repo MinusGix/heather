@@ -1,0 +1,62 @@
+// An identity element, a binary operation and evidence for its left law.
+inductive ZeroOf(A: Sort) { Origin(z: A) }
+inductive PlusOf(A: Sort) { Operation(f: A -> A -> A) }
+fn zero(implicit A: Sort, inst d: ZeroOf(A)) -> A {
+    match d { Origin(z) => z }
+}
+fn plus(implicit A: Sort, inst d: PlusOf(A), x: A, y: A) -> A {
+    match d { Operation(f) => f(x, y) }
+}
+inductive LeftId(A: Sort, z: ZeroOf(A), op: PlusOf(A)) {
+    Law(proof: Pi(|x: A| @plus(A, op, @zero(A, z), x) == x))
+}
+theorem identity(implicit A: Sort, inst z: ZeroOf(A), inst op: PlusOf(A),
+    inst law: LeftId(A, z, op), x: A): plus(zero(), x) == x {
+    match law { Law(p) => p(x) }
+}
+
+fn add(a: Nat, b: Nat) -> Nat {
+    match a { Zero => b, Succ(_, ih) => Succ(ih) }
+}
+inst fn nat_zero -> ZeroOf(Nat) { Origin(0) }
+inst fn nat_plus -> PlusOf(Nat) { Operation(add) }
+inst theorem nat_law: LeftId(Nat, nat_zero, nat_plus) = @Law(Nat, nat_zero, nat_plus, |x: Nat| Refl());
+
+inductive Flag { Off, On }
+fn either(a: Flag, b: Flag) -> Flag {
+    match a { Off => b, On => On }
+}
+inst fn flag_zero -> ZeroOf(Flag) { Origin(Off) }
+inst fn flag_plus -> PlusOf(Flag) { Operation(either) }
+inst theorem flag_law: LeftId(Flag, flag_zero, flag_plus) = @Law(Flag, flag_zero, flag_plus, |x: Flag| Refl());
+
+inductive Box(A: Sort) { Wrap(x: A) }
+fn open(implicit A: Sort, x: Box(A)) -> A {
+    match x { Wrap(a) => a }
+}
+inst fn box_zero(implicit A: Sort, inst z: ZeroOf(A)) -> ZeroOf(Box(A)) {
+    Origin(Wrap(zero()))
+}
+inst fn box_plus(implicit A: Sort, inst op: PlusOf(A)) -> PlusOf(Box(A)) {
+    Operation(|a: Box(A), b: Box(A)| Wrap(plus(open(a), open(b))))
+}
+fn twice(implicit A: Sort, inst op: PlusOf(A), x: A) -> A { plus(x, x) }
+fn seeded(implicit A: Sort, inst z: ZeroOf(A), inst op: PlusOf(A), x: A) -> A {
+    plus(zero(), twice(x))
+}
+
+theorem nat_identity(n: Nat): plus(A=Nat, zero(), n) == n = identity(n);
+theorem flag_identity(b: Flag): plus(A=Flag, zero(), b) == b = identity(b);
+theorem doubled: seeded(4) == 8 = Refl();
+theorem enabled: seeded(On) == On = Refl();
+theorem nested: seeded(Wrap(Wrap(3))) == Wrap(Wrap(6)) = Refl();
+theorem local(inst d: PlusOf(Nat), x: Nat): twice(x) == @plus(Nat, d, x, x) = Refl();
+
+// Same class and rigid carrier as nat_law, different operation.
+// Search for the additive law must pass over this newer candidate.
+fn right -> PlusOf(Nat) { Operation(|x: Nat, y: Nat| y) }
+inst theorem right_law: LeftId(Nat, nat_zero, right) =
+    @Law(Nat, nat_zero, right, |x: Nat| Refl());
+theorem selected(n: Nat): plus(A=Nat, zero(), n) == n = identity(n);
+theorem alternate(n: Nat): @plus(Nat, right, 0, n) == n =
+    identity(A=Nat, z=nat_zero, op=right, n);

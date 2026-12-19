@@ -1,0 +1,76 @@
+fn add(a: Nat, b: Nat) -> Nat {
+    match a { Zero => b, Succ(_, ih) => Succ(ih) }
+}
+fn mul(a: Nat, b: Nat) -> Nat {
+    match a { Zero => 0, Succ(_, ih) => add(b, ih) }
+}
+fn pred(a: Nat) -> Nat {
+    match a { Zero => 0, Succ(k) => k }
+}
+fn sub(a: Nat, b: Nat) -> Nat {
+    match b { Zero => a, Succ(_, ih) => pred(ih) }
+}
+inductive Bool { False, True }
+fn le(a: Nat, b: Nat) -> Bool {
+    match sub(a, b) { Zero => True, Succ(_) => False }
+}
+fn lt(a: Nat, b: Nat) -> Bool { le(Succ(a), b) }
+
+theorem cong(f: Nat -> Nat, implicit a: Nat, implicit b: Nat, p: a == b): f(a) == f(b) =
+    J(|z: Nat, q: a == z| f(a) == f(z), Refl(), p);
+theorem trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, p: a == b, q: b == c): a == c =
+    J(|z: Nat, r: b == z| a == z, p, q);
+theorem sym(implicit a: Nat, implicit b: Nat, p: a == b): b == a =
+    J(|z: Nat, q: a == z| z == a, Refl(), p);
+
+theorem add_zero(a: Nat): add(a, 0) == a {
+    match a { Zero => Refl(), Succ(_, ih) => cong(|x: Nat| Succ(x), ih) }
+}
+theorem add_succ(a: Nat, b: Nat): add(a, Succ(b)) == Succ(add(a, b)) {
+    match a { Zero => Refl(), Succ(_, ih) => cong(|x: Nat| Succ(x), ih) }
+}
+theorem add_assoc(a: Nat, b: Nat, c: Nat): add(add(a, b), c) == add(a, add(b, c)) {
+    match a { Zero => Refl(), Succ(_, ih) => cong(|x: Nat| Succ(x), ih) }
+}
+theorem add_comm(a: Nat, b: Nat): add(a, b) == add(b, a) {
+    match a {
+        Zero => sym(add_zero(b)),
+        Succ(k, ih) => trans(cong(|x: Nat| Succ(x), ih), sym(add_succ(b, k)))
+    }
+}
+theorem mul_zero(a: Nat): mul(a, 0) == 0 {
+    match a { Zero => Refl(), Succ(_, ih) => ih }
+}
+theorem mul_succ(a: Nat, b: Nat): mul(Succ(a), b) == add(b, mul(a, b)) = Refl();
+theorem distrib(a: Nat, b: Nat, c: Nat):
+    mul(add(a, b), c) == add(mul(a, c), mul(b, c)) {
+    match a {
+        Zero => Refl(),
+        Succ(k, ih) => trans(cong(|x: Nat| add(c, x), ih), sym(add_assoc(c, mul(k, c), mul(b, c))))
+    }
+}
+theorem mul_assoc(a: Nat, b: Nat, c: Nat): mul(mul(a, b), c) == mul(a, mul(b, c)) {
+    match a {
+        Zero => Refl(),
+        Succ(k, ih) => trans(distrib(b, mul(k, b), c), cong(|x: Nat| add(mul(b, c), x), ih))
+    }
+}
+theorem saturates: sub(2, 5) == 0 = Refl();
+theorem boundary: lt(mul(2, 3), 6) == False = Refl();
+
+theorem swap(a: Nat, b: Nat, c: Nat): add(a, add(b, c)) == add(b, add(a, c)) =
+    trans(sym(add_assoc(a, b, c)),
+        trans(cong(|x: Nat| add(x, c), add_comm(a, b)), add_assoc(b, a, c)));
+theorem mul_succ_right(a: Nat, b: Nat): mul(a, Succ(b)) == add(a, mul(a, b)) {
+    match a {
+        Zero => Refl(),
+        Succ(k, ih) => cong(|x: Nat| Succ(x),
+            trans(cong(|x: Nat| add(b, x), ih), swap(b, k, mul(k, b))))
+    }
+}
+theorem mul_comm(a: Nat, b: Nat): mul(a, b) == mul(b, a) {
+    match a {
+        Zero => sym(mul_zero(b)),
+        Succ(k, ih) => trans(cong(|x: Nat| add(b, x), ih), sym(mul_succ_right(b, k)))
+    }
+}

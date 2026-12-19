@@ -1,0 +1,87 @@
+// Pure fragment of c0_high's HExpr. Slots are virtual locals.
+// Use unbounded naturals and a total register file.
+inductive Op { Plus, Times }
+inductive Expr {
+    Lit(value: Nat),
+    Slot(index: Nat),
+    Bin(op: Op, left: Expr, right: Expr)
+}
+
+fn add(a: Nat, b: Nat) -> Nat {
+    match a { Zero => b, Succ(_, ih) => Succ(ih) }
+}
+fn apply(op: Op, a: Nat, b: Nat) -> Nat {
+    match op {
+        Plus => add(a, b),
+        Times => match a { Zero => 0, Succ(_, ih) => add(b, ih) }
+    }
+}
+fn eval(env: Nat -> Nat, e: Expr) -> Nat {
+    match e {
+        Lit(n) => n,
+        Slot(i) => env(i),
+        Bin(op, _, _, l, r) => apply(op, l, r)
+    }
+}
+
+// Fold exactly the nodes whose two optimized children are constants.
+fn with_left(op: Op, n: Nat, y: Expr) -> Expr {
+    match y {
+        Lit(m) => Lit(apply(op, n, m)),
+        Slot(_) => Bin(op, Lit(n), y),
+        Bin(_, _, _) => Bin(op, Lit(n), y)
+    }
+}
+fn combine(op: Op, x: Expr, y: Expr) -> Expr {
+    match x {
+        Lit(n) => with_left(op, n, y),
+        Slot(_) => Bin(op, x, y),
+        Bin(_, _, _) => Bin(op, x, y)
+    }
+}
+fn optimize(e: Expr) -> Expr {
+    match e {
+        Lit(n) => Lit(n),
+        Slot(i) => Slot(i),
+        Bin(op, _, _, l, r) => combine(op, l, r)
+    }
+}
+
+theorem left_sound(env: Nat -> Nat, op: Op, n: Nat, y: Expr):
+    eval(env, with_left(op, n, y)) == apply(op, n, eval(env, y)) {
+    match y {
+        Lit(_) => Refl(),
+        Slot(_) => Refl(),
+        Bin(_, _, _) => Refl()
+    }
+}
+theorem combine_sound(env: Nat -> Nat, op: Op, x: Expr, y: Expr):
+    eval(env, combine(op, x, y)) == apply(op, eval(env, x), eval(env, y)) {
+    match x {
+        Lit(n) => left_sound(env, op, n, y),
+        Slot(_) => Refl(),
+        Bin(_, _, _) => Refl()
+    }
+}
+
+theorem cong(f: Nat -> Nat, implicit a: Nat, implicit b: Nat, p: a == b): f(a) == f(b) =
+    J(|z: Nat, q: a == z| f(a) == f(z), Refl(), p);
+theorem trans(implicit a: Nat, implicit b: Nat, implicit c: Nat, p: a == b, q: b == c): a == c =
+    J(|z: Nat, r: b == z| a == z, p, q);
+
+theorem optimize_sound(env: Nat -> Nat, e: Expr): eval(env, optimize(e)) == eval(env, e) {
+    match e {
+        Lit(_) => Refl(),
+        Slot(_) => Refl(),
+        Bin(op, x, y, l, r) =>
+            trans(combine_sound(env, op, optimize(x), optimize(y)),
+                trans(cong(|a: Nat| apply(op, a, eval(env, optimize(y))), l),
+                      cong(|b: Nat| apply(op, eval(env, x), b), r)))
+    }
+}
+
+fn example -> Expr {
+    Bin(Plus, Slot(2), Bin(Times, Bin(Plus, Lit(1), Lit(2)), Lit(4)))
+}
+theorem folded: optimize(example) == Bin(Plus, Slot(2), Lit(12)) = Refl();
+theorem run: eval(|i: Nat| Succ(i), optimize(example)) == 15 = Refl();

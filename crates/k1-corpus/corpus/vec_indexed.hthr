@@ -1,0 +1,81 @@
+inductive Vec(A: Sort): Nat -> Sort {
+    Nil: Vec(A, 0),
+    Cons(n: Nat, x: A, xs: Vec(A, n)): Vec(A, Succ(n))
+}
+inductive Fin: Nat -> Sort {
+    First(n: Nat): Fin(Succ(n)),
+    Next(n: Nat, i: Fin(n)): Fin(Succ(n))
+}
+fn add(n: Nat, m: Nat) -> Nat {
+    match n { Zero => m, Succ(_, ih) => Succ(ih) }
+}
+fn map(implicit A: Sort, implicit B: Sort, implicit n: Nat, f: A -> B, xs: Vec(A, n)) -> Vec(B, n) {
+    match xs : |k: Nat, v: Vec(A, k)| Vec(B, k) {
+        Nil => Nil,
+        Cons(k, x, _, ih) => Cons(k, f(x), ih)
+    }
+}
+fn append(implicit A: Sort, implicit n: Nat, implicit m: Nat, xs: Vec(A, n), ys: Vec(A, m)) -> Vec(A, add(n, m)) {
+    match xs : |k: Nat, v: Vec(A, k)| Vec(A, add(k, m)) {
+        Nil => ys,
+        Cons(k, x, _, ih) => Cons(add(k, m), x, ih)
+    }
+}
+
+// Total motives for both constructors. Only the successor result escapes.
+fn Front(A: Sort, n: Nat) -> Sort {
+    match n { Zero => Unit, Succ(_) => A }
+}
+fn Rest(A: Sort, n: Nat) -> Sort {
+    match n { Zero => Unit, Succ(k) => Vec(A, k) }
+}
+fn head(implicit A: Sort, implicit n: Nat, xs: Vec(A, Succ(n))) -> A {
+    match xs : |k: Nat, v: Vec(A, k)| Front(A, k) {
+        Nil => (), Cons(_, x, _) => x
+    }
+}
+fn tail(implicit A: Sort, implicit n: Nat, xs: Vec(A, Succ(n))) -> Vec(A, n) {
+    match xs : |k: Nat, v: Vec(A, k)| Rest(A, k) {
+        Nil => (), Cons(_, _, t) => t
+    }
+}
+
+// Fold the bound witness into an accessor so the vector shrinks with it.
+fn access(implicit A: Sort, implicit n: Nat, i: Fin(n)) -> Vec(A, n) -> A {
+    match i : |k: Nat, j: Fin(k)| Vec(A, k) -> A {
+        First(k) => |v: Vec(A, Succ(k))| head(v),
+        Next(k, _, ih) => |v: Vec(A, Succ(k))| ih(tail(v))
+    }
+}
+fn nth(implicit A: Sort, implicit n: Nat, xs: Vec(A, n), i: Fin(n)) -> A {
+    access(i, xs)
+}
+fn Bound(n: Nat) -> Sort {
+    match n { Zero => Empty, Succ(_) => Unit }
+}
+theorem bounded(implicit n: Nat, i: Fin(n)): Bound(n) {
+    match i { First(_) => (), Next(_, _) => () }
+}
+theorem no_index(i: Fin(0)): Empty = bounded(i);
+theorem nth_cons(implicit A: Sort, n: Nat, x: A, xs: Vec(A, n), i: Fin(n)):
+    nth(Cons(n, x, xs), Next(n, i)) == nth(xs, i) = Refl();
+theorem nth_first(implicit A: Sort, n: Nat, x: A, xs: Vec(A, n)):
+    nth(Cons(n, x, xs), First(n)) == x = Refl();
+
+fn two -> Vec(Nat, 2) { Cons(1, 3, Cons(0, 7, Nil)) }
+fn three -> Vec(Nat, 3) { append(two, Cons(0, 9, Nil)) }
+theorem last: nth(map(|x: Nat| Succ(x), three), Next(2, Next(1, First(0)))) == 10 = Refl();
+
+inductive Below: Nat -> Nat -> Sort {
+    Base(k: Nat): Below(0, Succ(k)),
+    Step(j: Nat, k: Nat, p: Below(j, k)): Below(Succ(j), Succ(k))
+}
+fn offset(implicit n: Nat, i: Fin(n)) -> Nat {
+    match i { First(_) => 0, Next(_, _, ih) => Succ(ih) }
+}
+theorem in_bounds(implicit n: Nat, i: Fin(n)): Below(offset(i), n) {
+    match i : |k: Nat, j: Fin(k)| Below(offset(j), k) {
+        First(k) => Base(k),
+        Next(k, j, ih) => Step(offset(j), k, ih)
+    }
+}
