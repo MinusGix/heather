@@ -178,3 +178,89 @@ fn k1db_rows_and_wrong_source_recovery() {
     checked(&load(source), &["m"]);
     checked(&load(source), &[]);
 }
+
+const FUEL: u64 = 10_000_000;
+
+#[test]
+fn project_replay_links_diamond_once_and_preserves_cutoff() {
+    let c = Cache::new();
+    let cold = c.diamond(CORE);
+    let warm = c.diamond(CORE);
+    let edited = c.diamond(&CORE.replace("Refl(1)", "Refl(step(1))"));
+    checked(&cold, &["core", "arith", "list", "app"]);
+    checked(&warm, &[]);
+    checked(&edited, &["core"]);
+    for build in [&cold, &warm, &edited] {
+        // The batch order puts arith before list, unlike app's import order.
+        build.verify_project_arena(FUEL).unwrap();
+        build.verify_project_k1(FUEL).unwrap();
+        assert!(build.modules.values().all(|s| s.decoded_bodies() == 0));
+    }
+    assert_eq!(cold.modules["core"].interface(), edited.modules["core"].interface());
+    for name in ["list", "arith", "app"] {
+        assert_eq!(cold.modules[name].path(), edited.modules[name].path());
+    }
+}
+
+#[test]
+fn project_replay_checks_pinned_proof_after_atomic_repair() {
+    let c = Cache::new();
+    let old = c.diamond(CORE);
+    let path = old.modules["core"].path();
+    let original = fs::read(path).unwrap();
+    let mut damaged = original.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(path, damaged).unwrap();
+    old.verify_segment_arena("app", FUEL).unwrap();
+    let fails = || {
+        let err = old.verify_project_arena(FUEL).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(old.modules["core"].decoded_bodies(), 0);
+    };
+    fails();
+    let repaired = c.diamond(CORE);
+    checked(&repaired, &["core"]);
+    assert_eq!(fs::read(path).unwrap(), original);
+    repaired.verify_project_arena(FUEL).unwrap();
+    fails(); // The original descriptor still points at the damaged inode.
+    checked(&c.diamond(CORE), &[]);
+}
+
+#[test]
+fn project_kernels_agree_on_checked_and_ill_typed_wire() {
+    use heather_k1::{Node, wire};
+    use heather_k1_store as store;
+
+    let c = Cache::new();
+    let load = || build(&c.0, &[
+        ("a", "axiom x: Nat; theorem t: Nat = x;"),
+        ("b", "axiom x: Nat; fn useX -> Nat { x }"),
+    ]).unwrap();
+    let valid = load();
+    valid.verify_project_k1(FUEL).unwrap();
+    valid.verify_project_arena(FUEL).unwrap();
+    assert!(valid.verify_project_k1(0).is_err());
+    assert!(valid.verify_project_arena(0).is_err());
+
+    // Repack a well-formed declaration with the original type and valid
+    // K1DB checksums so both kernels must reject Nat as a proof of Nat.
+    let path = valid.modules["a"].path();
+    let bytes = fs::read(path).unwrap();
+    let db = store::Segment::open(&bytes).unwrap();
+    let mut rows: Vec<_> = (0..db.len()).map(|i| {
+        let row = db.get(i).unwrap();
+        store::Decl { kind: row.kind, flags: row.flags,
+            interface: row.interface().unwrap(), body: row.body().unwrap() }
+    }).collect();
+    let mut decls = wire::decode(rows[2].body).unwrap();
+    let Decl::Def { body, .. } = &mut decls[0] else { unreachable!() };
+    *body = Node::Nat.expr();
+    let wrong = wire::encode(&decls).unwrap();
+    rows[2].body = &wrong;
+    fs::write(path, store::encode(&rows).unwrap()).unwrap();
+    let invalid = load();
+    checked(&invalid, &[]);
+    for result in [invalid.verify_project_k1(FUEL), invalid.verify_project_arena(FUEL)] {
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    }
+}

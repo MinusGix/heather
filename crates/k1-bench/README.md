@@ -81,6 +81,12 @@ per-case allocation count. Missing procfs values are null.
   changes one opaque root body and verifies a changed proof hash, identical
   interface and exactly one rebuilt unit. Cold refers to the module cache
   only. The OS page cache is uncontrolled.
+- After each DAG build, the corresponding `.k1` and `.arena` rows time full
+  verification of the same pinned files in that order. Both include lazy
+  reads, checksum checks, relocation, kernel checking and teardown. Each
+  counts all declarations once, including opaque proofs, regardless of
+  build misses. Neither fills the body cache. RSS is process-wide after
+  each operation and includes memory retained from earlier rows.
 
 Declarations/s counts newly checked local declarations, excluding repeated
 imports. The warm cache and simp queries add none. As with other rows,
