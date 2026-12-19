@@ -77,3 +77,10 @@ theorem mul_comm(a: Nat, b: Nat): mul(a, b) == mul(b, a) {
 theorem distrib_right(a: Nat, b: Nat, c: Nat):
     mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) =
     by { simp(mul_comm(a, add(b, c)), distrib, mul_comm(b, a), mul_comm(c, a)) };
+
+// Expand both factors, including the cross terms.
+theorem product_of_sums(a: Nat, b: Nat, c: Nat, d: Nat):
+    mul(add(a, b), add(c, d)) == add(add(mul(a, c), mul(a, d)), add(mul(b, c), mul(b, d))) =
+    by { nat_ring(add, mul, add_zero, |x: Nat| Refl(x), add_succ, add_assoc, add_comm,
+        mul_zero, |x: Nat, y: Nat| trans(mul_succ_right(x, y), add_comm(x, mul(x, y))),
+        mul_assoc, mul_comm, distrib_right) };

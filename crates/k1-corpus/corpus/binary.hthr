@@ -77,13 +77,11 @@ inductive Bits {
 fn value(b: Bits) -> Nat {
     match b {
         End => 0,
-        One(_, ih) => Succ(twice(ih)),
-        Two(_, ih) => Succ(Succ(twice(ih)))
+        One(_) with (ih) => Succ(twice(ih)),
+        Two(_) with (ih) => Succ(Succ(twice(ih)))
     }
 }
-fn Code(n: Nat) -> Sort {
-    Sigma(|b: Bits| value(b) == n)
-}
+struct Code(n: Nat) { bits: Bits, decodes: value(bits) == n }
 theorem doubleEq(implicit x: Nat, implicit y: Nat, p: x == y):
     twice(x) == twice(y) =
     J(|z: Nat, e: x == z| twice(x) == twice(z), Refl(), p);
@@ -92,29 +90,26 @@ theorem incEq(implicit x: Nat, implicit y: Nat, p: x == y):
     J(|z: Nat, e: x == z| Succ(x) == Succ(z), Refl(), p);
 
 fn prependOne(q: Nat, c: Code(q)) -> Code(Succ(twice(q))) {
-    (One(c.0), incEq(doubleEq(c.1)))
+    MkCode(One(c.bits), incEq(doubleEq(c.decodes)))
 }
 fn prependTwo(q: Nat, c: Code(q)) -> Code(Succ(Succ(twice(q)))) {
-    (Two(c.0), incEq(incEq(doubleEq(c.1))))
+    MkCode(Two(c.bits), incEq(incEq(doubleEq(c.decodes))))
 }
-// Generalize the table over the refined index before inspecting the digit.
-fn emit(n: Nat, h: Half(n)) -> Below(Lt, Code, Succ(n)) -> Code(Succ(n)) {
-    match h {
-        Even(q) => |rec: Below(Lt, Code, Succ(twice(q)))|
-            prependOne(q, rec(q, bound(q))),
-        Odd(q) => |rec: Below(Lt, Code, Succ(Succ(twice(q))))|
-            prependTwo(q, rec(q, More(q, twice(q), bound(q))))
+fn emit(n: Nat, h: Half(n), rec: Below(Lt, Code, Succ(n))) -> Code(Succ(n)) {
+    match h generalizing (rec) {
+        Even(q) => prependOne(q, rec(q, bound(q))),
+        Odd(q) => prependTwo(q, rec(q, More(q, twice(q), bound(q))))
     }
 }
 fn digitStep(n: Nat) -> Below(Lt, Code, n) -> Code(n) {
     match n {
-        Zero => |rec: Below(Lt, Code, 0)| (End, Refl()),
+        Zero => |rec: Below(Lt, Code, 0)| MkCode(End, Refl()),
         Succ(k) => emit(k, split(k))
     }
 }
-fn encode(n: Nat) -> Bits { strong(Code, digitStep, n).0 }
+fn encode(n: Nat) -> Bits { strong(Code, digitStep, n).bits }
 theorem roundTrip(n: Nat): value(encode(n)) == n =
-    strong(Code, digitStep, n).1;
+    strong(Code, digitStep, n).decodes;
 theorem thirteen: encode(13) == One(Two(Two(End))) = Refl();
 
 // Independent specification by counting. This gives a left inverse without
@@ -123,7 +118,7 @@ fn bump(b: Bits) -> Bits {
     match b {
         End => One(End),
         One(t) => Two(t),
-        Two(_, ih) => One(ih)
+        Two(_) with (ih) => One(ih)
     }
 }
 fn count(n: Nat) -> Bits {
@@ -152,12 +147,13 @@ theorem countTwo(n: Nat): count(Succ(Succ(twice(n)))) == Two(count(n)) =
 theorem canonical(b: Bits): count(value(b)) == b {
     match b {
         End => Refl(),
-        One(t, ih) => chain(countOne(value(t)), mapBits(One, ih)),
-        Two(t, ih) => chain(countTwo(value(t)), mapBits(Two, ih))
+        One(t) with (ih) => chain(countOne(value(t)), mapBits(One, ih)),
+        Two(t) with (ih) => chain(countTwo(value(t)), mapBits(Two, ih))
     }
 }
 theorem unique(a: Bits, b: Bits, p: value(a) == value(b)): a == b =
-    chain(reverseEq(canonical(a)), chain(mapCount(p), canonical(b)));
+    by { chain_eq(a, (count(value(a)), reverseEq(canonical(a))),
+        (count(value(b)), mapCount(p)), (b, canonical(b))) };
 theorem inverse(b: Bits): encode(value(b)) == b =
     unique(encode(value(b)), b, roundTrip(value(b)));
 theorem agrees(n: Nat): encode(n) == count(n) =
@@ -165,9 +161,9 @@ theorem agrees(n: Nat): encode(n) == count(n) =
 theorem succCode(n: Nat): encode(Succ(n)) == bump(encode(n)) =
     chain(agrees(Succ(n)), mapBits(bump, reverseEq(agrees(n))));
 theorem independent(n: Nat, a: Acc(Lt, n)):
-    foldAcc(Lt, Code, digitStep, n, a).0 == encode(n) =
-    chain(reverseEq(canonical(foldAcc(Lt, Code, digitStep, n, a).0)),
-        chain(mapCount(foldAcc(Lt, Code, digitStep, n, a).1), reverseEq(agrees(n))));
+    foldAcc(Lt, Code, digitStep, n, a).bits == encode(n) =
+    chain(reverseEq(canonical(foldAcc(Lt, Code, digitStep, n, a).bits)),
+        chain(mapCount(foldAcc(Lt, Code, digitStep, n, a).decodes), reverseEq(agrees(n))));
 
 // Addition operates directly on the digits. The four column sums are
 // 2, 3, 3 and 4. Carry by incrementing the already computed high part.
@@ -177,12 +173,12 @@ fn plus(x: Nat, y: Nat) -> Nat {
 fn sum(a: Bits) -> Bits -> Bits {
     match a {
         End => |b: Bits| b,
-        One(x, ih) => |b: Bits| match b {
+        One(x) with (ih) => |b: Bits| match b {
             End => One(x),
             One(y) => Two(ih(y)),
             Two(y) => One(bump(ih(y)))
         },
-        Two(x, ih) => |b: Bits| match b {
+        Two(x) with (ih) => |b: Bits| match b {
             End => Two(x),
             One(y) => One(bump(ih(y))),
             Two(y) => Two(bump(ih(y)))
@@ -205,9 +201,8 @@ theorem distribute(x: Nat, y: Nat): plus(twice(x), twice(y)) == twice(plus(x, y)
 }
 theorem carry(b: Bits): value(bump(b)) == Succ(value(b)) {
     match b {
-        End => Refl(),
-        One(_) => Refl(),
-        Two(_, ih) => incEq(doubleEq(ih))
+        Two(_) with (ih) => incEq(doubleEq(ih)),
+        _ => Refl()
     }
 }
 theorem column(x: Bits, y: Bits, z: Bits, ih: value(z) == plus(value(x), value(y))):
@@ -216,7 +211,7 @@ theorem column(x: Bits, y: Bits, z: Bits, ih: value(z) == plus(value(x), value(y
 theorem sumSound(a: Bits): Pi(|b: Bits| value(sum(a, b)) == plus(value(a), value(b))) {
     match a {
         End => |b: Bits| Refl(),
-        One(x, ih) => |b: Bits| match b {
+        One(x) with (ih) => |b: Bits| match b {
             End => flipNat(plusZero(value(One(x)))),
             One(y) => incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
                 flipNat(plusSucc(twice(value(x)), twice(value(y)))))),
@@ -225,7 +220,7 @@ theorem sumSound(a: Bits): Pi(|b: Bits| value(sum(a, b)) == plus(value(a), value
                 flipNat(plusSucc(twice(value(x)), twice(value(y)))))),
                 flipNat(plusSucc(twice(value(x)), Succ(twice(value(y))))))))
         },
-        Two(x, ih) => |b: Bits| match b {
+        Two(x) with (ih) => |b: Bits| match b {
             End => flipNat(plusZero(value(Two(x)))),
             One(y) => incEq(thenNat(doubleEq(carry(sum(x, y))),
                 incEq(thenNat(incEq(column(x, y, sum(x, y), ih(y))),
@@ -245,7 +240,7 @@ theorem sumCanonical(a: Bits, b: Bits):
 theorem encodePlus(x: Nat, y: Nat):
     sum(encode(x), encode(y)) == encode(plus(x, y)) {
     let p: plus(value(encode(x)), value(encode(y))) == plus(x, y) =
-        by { rewrite_exact(roundTrip(x), roundTrip(y)) };
+        by { congr_args(plus, roundTrip(x), roundTrip(y)) };
     unique(sum(encode(x), encode(y)), encode(plus(x, y)),
         thenNat(sumSound(encode(x), encode(y)), thenNat(p, flipNat(roundTrip(plus(x, y))))))
 }

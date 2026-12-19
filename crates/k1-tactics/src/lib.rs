@@ -115,6 +115,7 @@ pub struct Simp<'a> {
     ctx: &'a [Expr],
     rules: HashMap<u32, Vec<Rule>>,
     attempts: usize,
+    residual: Option<(Expr, Expr)>,
 }
 
 struct Exact {
@@ -138,6 +139,7 @@ impl<'a> Simp<'a> {
             ctx,
             rules: HashMap::new(),
             attempts: 0,
+            residual: None,
         }
     }
 
@@ -160,6 +162,12 @@ impl<'a> Simp<'a> {
     /// with no remaining parameters matches its exact left endpoint.
     pub fn insert_proof(&mut self, proof: Expr) -> Result<()> {
         let inferred = self.infer(&proof)?;
+        // A local IH may still have the induction motive applied to a child.
+        let inferred = if matches!(*inferred, Id(..) | Pi(..)) {
+            inferred
+        } else {
+            self.env.whnf_in(self.universes, self.ctx, &inferred, FUEL)?
+        };
         let mut ty = &inferred;
         let mut params = vec![];
         while let Pi(domain, rest) = &**ty {
@@ -188,6 +196,11 @@ impl<'a> Simp<'a> {
         }
         self.rules.entry(rule.head_const).or_default().push(rule);
         Ok(())
+    }
+
+    /// Endpoints left by a failed simp or expose conversion.
+    pub fn residual(&self) -> Option<&(Expr, Expr)> {
+        self.residual.as_ref()
     }
 
     /// Candidate patterns tried during the most recent call.
@@ -303,6 +316,7 @@ impl<'a> Simp<'a> {
     /// and successors. Both sides share a step limit. Exhaustion returns
     /// [Error::Fuel], as does exhausting the kernel's own work limit.
     pub fn simp_eq(&mut self, goal: &Expr, mut budget: usize) -> Result<Expr> {
+        self.residual = None;
         let Id(t, l, r) = &**goal else {
             return Err(Error::Expected("Id"));
         };
@@ -312,6 +326,7 @@ impl<'a> Simp<'a> {
         let (a, p) = self.normalize(t, l, &mut budget, &mut work)?;
         let (b, q) = self.normalize(t, r, &mut budget, &mut work)?;
         if !self.convertible(&a, &b)? {
+            self.residual = Some((a, b));
             return Err(Error::Mismatch);
         }
         let back = sym(t.clone(), r.clone(), b, q)?;

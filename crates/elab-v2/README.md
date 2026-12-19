@@ -142,6 +142,17 @@ with a shared limit of 64 rewrites. Unrestricted commutativity can loop.
 
 Other single-call proofs use the same block syntax.
 
+- `by { chain_eq(x, (y, p), (z, q)) }` checks each endpoint in order.
+  Here `p` proves `x == y` and `q` proves `y == z`. Use `chain_eq(x)` for reflexivity.
+- `by { congr_args(f, p, q) }` proves e.g. `f(x, a, y) == f(y, a, z)`
+  with the same paths. Supply one proof per syntactically changed argument
+  from left to right. Use `@f` to leave implicit arguments unapplied.
+- `by { nat_ring(add, mul, add_zero, zero_add, add_succ, add_assoc, add_comm,
+  mul_zero, mul_succ, mul_assoc, mul_comm, left_distrib) }` normalizes small
+  Nat polynomials with monomorphic operations. Associativity points right.
+  The successor laws rewrite `add(x, Succ(y))` to `Succ(add(x, y))` and
+  `mul(x, Succ(y))` to `add(mul(x, y), x)`. The last law distributes
+  `mul(x, add(y, z))`. See the [checked example](../k1-corpus/corpus/nat_arith.hthr).
 - `by { finite_cases(a, b, c) }` splits local two-constructor enumerations
   in order and reports the first assignment that fails reduction.
 - `by { rewrite_exact(p, q) }` uses each equality once on the left endpoint,
