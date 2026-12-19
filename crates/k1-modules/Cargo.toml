@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+heather-k1-store = { path = "../k1-store" }
 heather-k1-arena = { path = "../k1-arena" }
 heather-elab-v2 = { path = "../elab-v2" }
 heather-k1 = { path = "../k1" }

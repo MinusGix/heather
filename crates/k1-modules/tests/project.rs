@@ -155,3 +155,26 @@ fn opacity_and_failed_proof_edits() {
     assert!(err.to_string().contains("app"));
     checked(&build(&c.0, &[("core", core), ("app", app)]).unwrap(), &[]);
 }
+
+#[test]
+fn k1db_rows_and_wrong_source_recovery() {
+    let c = Cache::new();
+    let source = "axiom a: Nat; theorem t: Nat = 1;";
+    let load = |src| build(&c.0, &[("m", src)]).unwrap();
+    let original = load(source);
+    let path = original.modules["m"].path();
+    let bytes = fs::read(path).unwrap();
+    let db = heather_k1_store::Segment::open(&bytes).unwrap();
+    assert_eq!(db.len(), 3);
+    assert_eq!(db.get(0).unwrap().interface().unwrap().len(), 32);
+    assert!(db.get(1).unwrap().body().unwrap().is_empty());
+    assert!(!db.get(2).unwrap().body().unwrap().is_empty());
+
+    let edited = load("axiom a: Nat; theorem t: Nat = 2;");
+    fs::copy(edited.modules["m"].path(), path).unwrap();
+    checked(&load(source), &["m"]);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    fs::write(path, &bytes[..bytes.len() - 1]).unwrap();
+    checked(&load(source), &["m"]);
+    checked(&load(source), &[]);
+}

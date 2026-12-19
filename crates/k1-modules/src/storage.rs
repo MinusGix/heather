@@ -1,12 +1,11 @@
 use super::*;
-use std::{fs::File, io::{Read, Seek, SeekFrom, Write}, path::PathBuf,
+use heather_k1_store as store;
+use std::{fs::File, io::{Read, Write}, path::PathBuf,
     sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}};
 
 #[derive(Debug)]
 struct Body {
-    offset: u64,
-    len: usize,
-    checksum: Hash,
+    location: Option<store::BodyRef>,
     decoded: OnceLock<Decl>,
 }
 
@@ -42,7 +41,7 @@ impl Segment {
     pub fn body(&self, id: u32) -> Result<Option<&Decl>> {
         let i = (id as usize).wrapping_sub(self.slots.len() - self.rows.len());
         let b = self.bodies.get(i).ok_or_else(|| invalid(("not local", id)))?;
-        if b.len == 0 { return Ok(None) }
+        if b.location.is_none() { return Ok(None) }
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
         let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
@@ -61,11 +60,7 @@ impl Segment {
 
 impl Body {
     fn read(&self, file: &mut File) -> Result<Vec<u8>> {
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = vec![0; self.len];
-        file.read_exact(&mut bytes)?;
-        if digest(&bytes) != self.checksum { return Err(invalid("body checksum")) }
-        Ok(bytes)
+        self.location.as_ref().ok_or_else(|| invalid("missing body"))?.read(file)
     }
 }
 
@@ -83,76 +78,50 @@ fn hash(input: &mut &[u8]) -> Result<Hash> {
     Ok(take(input, 32)?.try_into().unwrap())
 }
 
-fn length(input: &mut &[u8]) -> Result<usize> {
-    usize::try_from(u64::from_le_bytes(take(input, 8)?.try_into().unwrap())).map_err(invalid)
-}
+// K1DB row zero binds the source tokens and dependency context to this file.
+// Local declaration i occupies row i+1. Its interface is frontend facts,
+// canonical type hash, optional value hash, then a one-axiom wire signature.
+// Bound temporary memory per worker while validating a complete segment.
+const MAX_BYTES: u64 = 512 << 20;
+const MODULE: u16 = u16::MAX;
 
-fn encode(decls: Vec<Decl>, slots: &[Symbol], unit: &Unit<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
-    let mut table = Vec::new();
-    let mut bodies = Vec::new();
+fn encode(key: &Hash, decls: Vec<Decl>, slots: &[Symbol], unit: &Unit<'_>) -> Result<Vec<u8>> {
+    if decls.len() != unit.rows.len() { return Err(invalid("declaration count")) }
+    let mut parts = Vec::with_capacity(decls.len());
     for (d, (_, tag, facts)) in decls.into_iter().zip(&unit.rows) {
         let (ty, arity, value) = match &d {
             Decl::Def { ty, univ_params, body, .. } => (ty, *univ_params, Some(body)),
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
             _ => return Err(invalid("unsupported declaration")),
         };
-        table.push(*tag);
-        table.extend(facts);
+        let mut interface = Vec::with_capacity(128);
+        interface.extend(facts);
+        interface.extend(term_hash(ty, slots, arity)?);
+        let body = if let Some(body) = value {
+            interface.extend(term_hash(body, slots, arity)?);
+            wire::encode(std::slice::from_ref(&d)).map_err(invalid)?
+        } else {
+            Vec::new()
+        };
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
-        field(&mut table, &wire::encode(&[sig]).map_err(invalid)?);
-        table.extend(term_hash(ty, slots, arity)?);
-        if let Some(body) = value {
-            table.extend(term_hash(body, slots, arity)?);
-            let bytes = wire::encode(&[d]).map_err(invalid)?;
-            table.extend((bytes.len() as u64).to_le_bytes());
-            table.extend(digest(&bytes));
-            bodies.extend(bytes);
-        }
+        interface.extend(wire::encode(&[sig]).map_err(invalid)?);
+        parts.push((u16::from(*tag), interface, body));
     }
-    Ok((table, bodies))
+    let mut entries = Vec::with_capacity(parts.len() + 1);
+    entries.push(store::Decl { kind: MODULE, flags: 0, interface: key, body: &[] });
+    entries.extend(parts.iter().map(|(kind, interface, body)| store::Decl {
+        kind: *kind, flags: 0, interface, body,
+    }));
+    store::encode(&entries).map_err(invalid)
 }
 
-// Fixed header: magic/version, input key, table length, SHA-256(key ||
-// length || table || bodies). Validate in bounded space before wire parsing.
-fn read_table(file: &mut File, key: Hash, prefix: &[u8]) -> Result<Vec<u8>> {
-    let mut header = [0; 76];
-    file.read_exact(&mut header)?;
-    if &header[..4] != b"K1S1" || header[4..36] != key { return Err(invalid("header")) }
-    let n = length(&mut &header[36..44])?;
-    if n > 64 << 20 || n as u64 > file.metadata()?.len() { return Err(invalid("table size")) }
-    let mut table = vec![0; n];
-    file.read_exact(&mut table)?;
-    let mut h = Sha256::new();
-    h.update(&header[4..44]);
-    h.update(&table);
-    let mut buf = [0; 16384];
-    loop {
-        let count = file.read(&mut buf)?;
-        if count == 0 { break }
-        h.update(&buf[..count]);
-    }
-    if h.finish() != header[44..] || !table.starts_with(prefix) {
-        return Err(invalid("segment checksum or context"))
-    }
-    Ok(table)
-}
-
-fn publish(path: &Path, key: Hash, table: &[u8], bodies: &[u8]) -> Result<()> {
+fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+    if bytes.len() as u64 > MAX_BYTES { return Err(invalid("segment size")) }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let mut header = b"K1S1".to_vec();
-    header.extend(key);
-    header.extend((table.len() as u64).to_le_bytes());
-    let mut h = Sha256::new();
-    h.update(&header[4..]);
-    h.update(table);
-    h.update(bodies);
-    header.extend(h.finish());
     let mut f = File::create_new(&tmp)?;
     let result = (|| {
-        f.write_all(&header)?;
-        f.write_all(table)?;
-        f.write_all(bodies)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         fs::rename(&tmp, path)
     })();
@@ -178,37 +147,43 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
     let path = dir.join(format!("{hex}.k1s"));
     let open = || -> Result<_> {
         let mut file = File::open(&path)?;
-        let table = read_table(&mut file, key, &context)?;
-        let mut data = &table[context.len()..];
-        let mut offset = 76 + table.len() as u64;
+        // Bound allocation even for a damaged or concurrently grown file.
+        let size = file.metadata()?.len();
+        if size > MAX_BYTES { return Err(invalid("segment size")) }
+        let mut bytes = Vec::with_capacity(size as usize + 1);
+        Read::by_ref(&mut file).take(size + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != size { return Err(invalid("segment changed")) }
+        let db = store::Segment::open(&bytes).map_err(invalid)?;
+        if db.len() != unit.rows.len() + 1 { return Err(invalid("row count")) }
+        let header = db.get(0).unwrap();
+        if header.kind != MODULE || header.flags != 0 || header.interface().map_err(invalid)? != key
+            || !header.body().map_err(invalid)?.is_empty()
+        { return Err(invalid("module header")) }
         let mut exported = Sha256::new();
         exported.update(&context);
-        let mut rows = Vec::new();
-        let mut bodies = Vec::new();
-        for (name, tag, facts) in &unit.rows {
-            if take(&mut data, 1)? != [*tag] || hash(&mut data)? != *facts {
+        let mut rows = Vec::with_capacity(unit.rows.len());
+        let mut bodies = Vec::with_capacity(unit.rows.len());
+        for (i, (name, tag, facts)) in unit.rows.iter().enumerate() {
+            let entry = db.get(i + 1).unwrap();
+            let mut data = entry.interface().map_err(invalid)?;
+            if entry.kind != u16::from(*tag) || entry.flags != 0 || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
-            let n = length(&mut data)?;
-            let Decl::Axiom { ty, univ_params } = decode_one(take(&mut data, n)?)?
-                else { return Err(invalid("signature")) };
+            // Detect corrupt proofs on warm hits without decoding them.
+            let location = entry.body_ref().map_err(invalid)?;
+            if location.is_none() != (*tag == 0) { return Err(invalid("body presence")) }
             let ty_hash = hash(&mut data)?;
+            let value = if *tag == 0 { [0; 32] } else { hash(&mut data)? };
+            let Decl::Axiom { ty, univ_params } = decode_one(data)?
+                else { return Err(invalid("signature")) };
             if ty_hash != term_hash(&ty, &slots, univ_params)? { return Err(invalid("type hash")) }
             let interface = digest(&[facts.as_slice(), &ty_hash].concat());
             exported.update(&interface);
-            let (value, len, checksum) = if *tag == 0 { ([0;32], 0, [0;32]) } else {
-                let value = hash(&mut data)?;
-                let len = length(&mut data)?;
-                if len == 0 { return Err(invalid("empty body")) }
-                (value, len, hash(&mut data)?)
-            };
             if *tag == 1 { exported.update(&value) }
             rows.push(Signature { name: name.clone(), univ_params, ty, interface,
                 unfolding: (*tag == 1).then_some(value), proof: (*tag == 2).then_some(value) });
-            bodies.push(Body { offset, len, checksum, decoded: OnceLock::new() });
-            offset = offset.checked_add(len as u64).ok_or_else(|| invalid("offset"))?;
+            bodies.push(Body { location, decoded: OnceLock::new() });
         }
-        if !data.is_empty() || offset != file.metadata()?.len() { return Err(invalid("length")) }
         Ok((file, rows, bodies, exported.finish()))
     };
     let mut checked = false;
@@ -216,10 +191,9 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         Ok(hit) => hit,
         Err(_) => {
             checked = true;
-            let (rows, bodies) = encode(compile(&slots)?, &slots, unit)?;
-            let mut table = context.clone();
-            table.extend(rows);
-            publish(&path, key, &table, &bodies)?;
+            let bytes = encode(&key, compile(&slots)?, &slots, unit)?;
+            publish(&path, &bytes)?;
+            drop(bytes);
             open()?
         }
     };
