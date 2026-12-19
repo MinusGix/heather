@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+k1_arena = { package = "heather-k1-arena", path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 

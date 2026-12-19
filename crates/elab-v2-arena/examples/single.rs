@@ -27,26 +27,33 @@ fn source(n: usize) -> String {
 }
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mode = args.next().expect("old | new | verify");
+    let mode = args.next().expect("old | new | verify | shared | diamond");
     let n: usize = args.next().unwrap().parse().unwrap();
+    if matches!(mode.as_str(), "shared" | "diamond") {
+        return queries(n, mode == "diamond");
+    }
     let src = source(n);
     let ast = heather_syntax_v2::parse_file(&src);
     if mode == "verify" {
         let mut decls = Vec::with_capacity(n);
         Old::default().extend_with(&ast, |d| decls.push(d)).unwrap();
         let mut i = 0;
-        New::default()
-            .extend_with(&ast, |d| {
-                assert_eq!(decls[i], d, "declaration {i}");
-                i += 1;
-            })
-            .unwrap();
+        let mut direct = New::default();
+        let mut results = Vec::new();
+        direct.extend_with(&ast, |d| results.push(d)).unwrap();
+        for d in results {
+            let heather_elab_v2_arena::Checked::Term(d) = d else {
+                panic!()
+            };
+            assert_eq!(decls[i], direct.reference(d), "declaration {i}");
+            i += 1;
+        }
         assert_eq!((decls.len(), i), (n, n));
         println!("matched {i}");
         return;
     }
     macro_rules! measure {
-        ($module:ty) => {{
+        ($module:ty,$len:expr) => {{
             let start = Instant::now();
             let mut decls = Vec::with_capacity(n);
             let mut module = <$module>::default();
@@ -62,7 +69,7 @@ fn main() {
                     .next()
                     .unwrap()
             };
-            assert_eq!((module.env().len(), decls.len()), (n, n));
+            assert_eq!((($len)(&module), decls.len()), (n, n));
             println!(
                 "{mode} {n} {:.3} {:.0} {} {}",
                 seconds * 1000.,
@@ -74,8 +81,50 @@ fn main() {
         }};
     }
     match mode.as_str() {
-        "old" => measure!(Old),
-        "new" => measure!(New),
-        _ => panic!("expected old, new or verify"),
+        "old" => measure!(Old, |m: &Old| m.env().len()),
+        "new" => measure!(New, New::len),
+        _ => panic!("expected old, new, verify, shared or diamond"),
     }
+}
+
+// Build the index once. Time fresh query declarations, including kernel
+// checking. In the diamond both premises need the same leaf instance.
+fn queries(n: usize, diamond: bool) {
+    let mut setup = String::from("axiom Leaf(a: Nat, b: Nat): Sort;");
+    for i in 0..n {
+        writeln!(setup, "inst axiom leaf{i}: Leaf(0,{i});").unwrap();
+    }
+    let class = if diamond {
+        setup.push_str(
+            "axiom Left(i: Nat): Sort;
+            axiom Right(i: Nat): Sort;
+            axiom Top(i: Nat): Sort;
+            inst axiom left(implicit i: Nat, inst l: Leaf(0,i)): Left(i);
+            inst axiom right(implicit i: Nat, inst l: Leaf(0,i)): Right(i);
+            inst axiom top(implicit i: Nat, inst a: Left(i), inst b: Right(i)): Top(i);",
+        );
+        "Top(i)"
+    } else {
+        "Leaf(0,i)"
+    };
+    writeln!(setup, "axiom read(i: Nat, inst d: {class}): Nat;").unwrap();
+    let mut module = New::default();
+    module
+        .extend_with(&heather_syntax_v2::parse_file(&setup), drop)
+        .unwrap();
+    let mut src = String::new();
+    for i in 0..n {
+        writeln!(src, "fn query{i} -> Nat {{ read({i}) }}").unwrap()
+    }
+    let ast = heather_syntax_v2::parse_file(&src);
+    let start = Instant::now();
+    let before = module.len();
+    module.extend_with(&ast, drop).unwrap();
+    let seconds = start.elapsed().as_secs_f64();
+    assert_eq!(module.len() - before, n);
+    println!(
+        "{class} {n} {:.3} ms {:.0} queries/s",
+        seconds * 1000.,
+        n as f64 / seconds
+    );
 }
