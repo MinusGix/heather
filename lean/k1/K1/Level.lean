@@ -41,6 +41,9 @@ private def merge : Entries → Entries → Entries
 def max (a b : Level) : Level :=
   ⟨Max.max a.floor b.floor, merge a.params b.params⟩
 
+theorem max_zero_zero : Level.zero.max .zero = .zero := by
+  simp [max, zero, constant, merge]
+
 def isLeq (a b : Level) : Bool :=
   a.floor ≤ b.floor && a.params.all fun x =>
     b.params.any fun y => x.1 == y.1 && x.2 ≤ y.2

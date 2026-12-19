@@ -1,24 +1,24 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All eleven modules
-use only Lean and Std. The audit lists all 233 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All twelve modules
+use only Lean and Std. The audit lists all 244 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.GpdInterp'
+  echo 'import K1.GpdFull'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 233 public theorems are checked without admitted proofs or project axioms.
+All 244 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 123 | 60 | 13 |
+| `propext`, `Quot.sound` | 134 | 70 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 118 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 25 additions since the 208-theorem audit use
+The 128 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All eleven new theorems use exactly `propext` and
+`Quot.sound`. The 25 additions between the 208- and 233-theorem audits use
 exactly `propext` and `Quot.sound`. Of the preceding 33 results in `K1.GpdBase` and `K1.GpdInterp`,
 7 use no axioms, 3 use only `Quot.sound`, 3 use only `propext` and 20 use both.
 
@@ -41,7 +42,7 @@ BZ2 results use `propext` and `Quot.sound`.
 
 | Namespace | Checked public theorems |
 | --- | --- |
-| K1.Level | `isLeq_iff_eval`, `eq_iff_eval` |
+| K1.Level | `max_zero_zero`, `isLeq_iff_eval`, `eq_iff_eval` |
 | K1.Level | `eval_add`, `eval_succ`, `eval_max`, `eval_subst` |
 | K1.Level | `canonical_add`, `canonical_succ`, `canonical_max`, `canonical_subst`, `subst_bound` |
 | K1.Expr | `looseBvars_sound`, `shift_zero`, `shift_closed`, `replace_closed`, `replace_above`, `subst_nil`, `subst_slot`, `subst_closed` |
@@ -82,6 +83,9 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp.Core | `formation`, `sound`, `hasType` |
 | K1.Gpd.Interp.Test | `no_k_deriv`, `no_uip_deriv` |
 | K1.Gpd.Interp | `nat_step_type`, `nat_sound`, `nat_zero`, `nat_succ`, `nat_lit_succ`, `empty_sound` |
+| K1.Gpd.Interp.Core.Dependent | `endpoint_sound`, `change_sound`, `move_coherent` |
+| K1.Gpd.Interp.Core.Full | `hasType`, `convert`, `ofDenotes` |
+| K1.Gpd.Interp.Test | `specialize_k`, `specialize_uip`, `exclude_k`, `exclude_uip` |
 
 ## Groupoid fragment
 
@@ -600,7 +604,7 @@ through arbitrary local binders, nondependent Π and Σ with introduction
 and elimination, Unit with Triv, Empty formation, and Nat with zero,
 literals and successor. Atomic types may depend on the ambient context.
 `Core.Model` interprets the atomic types and the given terms. Under that
-hypothesis `Core.sound` constructs a section with a Denotes proof by
+hypothesis `Core.sound` constructs a section with a `Core.Full` proof by
 induction on Deriv, and `Core.hasType` embeds the derivation into K1.
 
 For the two instances, the atoms are the carrier, its loop type and every
@@ -612,7 +616,16 @@ apply `no_k_section` and `no_uip_section`. Both conclusions quantify over
 all expressions and have **no semantic premises**. A positive example
 derives a diagonal identity via weakening, abstraction and application.
 
-### Exact statements of the 25 additional theorems
+The syntax also forms `loopsAt A` (Π x : A, Id A x x) and `bundle A`
+(Σ x : A, Id A x x) recursively at any core type A. `reflexive` introduces
+the reflexivity function. `packLoop` pairs x with f x and `base` projects
+the point. `pathRec` eliminates f x at a given x using both J binders.
+`iterate` binds the predecessor and recursive result, and `escape` eliminates
+Empty. All three use constant motives in `Deriv`. `K1.GpdFull` checks
+Nat recursion inside J with a dependent pair supplying the counter, and
+Empty elimination under successor and lambda.
+
+### Exact statements of the preceding 25 theorems with the revised Core.sound
 
 <details>
 <summary>Show the Lean declarations with proofs omitted</summary>
@@ -713,7 +726,7 @@ theorem formation (h : Model D Γ X R V) (a : Ty ι) :
     Denotes D Γ (a.raw X) (.Sort a.level) (.ty (a.den V))
 
 theorem sound {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
-    ∃ s : (Ty.den V a).Section, Denotes D Γ e (a.raw X) (.tm _ s)
+    ∃ s : (Ty.den V a).Section, Full D Γ e (a.raw X) (.tm _ s)
 
 theorem hasType {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
     HasType D Γ.raw e (a.raw X)
@@ -791,24 +804,104 @@ end K1.Gpd.Interp
 
 </details>
 
+### Recursive interpretation and conversion
+
+`Core.Full D Γ e T m` is an inductive graph indexed by a scope and a
+meaning. Π and Σ use arbitrary small families over comprehension. Id
+accepts any two interpreted sections of the same family. Refl and the
+J, Nat and Empty eliminators return terms in the same graph, so motives,
+branches and scrutinees can contain eliminators. The result types are the
+specialized motives. The rules require raw K1 conversion paths for branch
+and result types and a typing premise for the J binder. `Core.sound`
+discharges these premises for the syntax above. `Full.ofDenotes` embeds
+the old graph and `Full.hasType` forgets the semantic indices.
+
+`Endpoint` generates comparisons by reflexivity, literal zero and successor,
+term β, symmetry and composition. `Change` generates small type conversions
+by reflexivity, type β, Id endpoint comparisons, Π and Σ codomain
+congruence at fixed domain, symmetry and composition. The β rules use
+`Denotes` and its substitution theorem. The proofs produce raw `Conv`
+paths together with section or family equalities. `Full.convert` transports
+the section with heterogeneous equality to the original. A checked example
+changes both endpoints of Id from literal zero to Zero.
+
+### Closed schemas and the eleven new statements
+
+`kSchema` quantifies over A : Sort 0, x : A and p : Id A x x and asserts
+Id (Id A x x) p (Refl A x). `uipSchema` quantifies over A, x, y and parallel
+paths p and q from x to y and asserts their identity. Specialization uses
+K1 typing directly. UIP takes x as the second endpoint before introducing
+p and q. Coverage may return a different term, such as a normal form.
+
+The level calculation used in conversion follows directly from the
+definition of level maximum.
+
+```lean
+namespace K1.Level
+theorem max_zero_zero : Level.zero.max .zero = .zero
+end K1.Level
+
+namespace K1.Gpd.Interp
+namespace Core
+variable {Γ : Scope} {D : Signature} {T S e : Expr} {A B : Small Γ} {m : Meaning Γ}
+namespace Dependent
+theorem endpoint_sound {x y a b} (h : Endpoint D Γ T A x a y b) :
+    Conv D Γ.raw T x y ∧ a = b
+
+theorem change_sound (h : Change D Γ T A S B) :
+    Conv D Γ.raw (.Sort .zero) T S ∧ A = B
+
+theorem move_coherent (h : Change D Γ T A S B) (a : A.Section) :
+    HEq (move h a) a
+end Dependent
+open Dependent
+
+theorem Full.hasType (h : Full D Γ e T m) : HasType D Γ.raw e T
+
+theorem Full.convert {A B : Small Γ} {a : A.Section} {S}
+    (h : Full D Γ e T (.tm A a)) (c : Change D Γ T A S B) :
+    ∃ b : B.Section, Full D Γ e S (.tm B b) ∧ HEq b a
+
+theorem Full.ofDenotes (h : Denotes D Γ e T m) : Full D Γ e T m
+end Core
+namespace Test
+open Core
+variable {D : Signature} {f : Expr}
+
+theorem specialize_k (h : HasType D [] f kSchema) :
+    HasType D loops.raw (fresh (fresh (fresh f))) kGoal
+
+theorem specialize_uip (h : HasType D [] f uipSchema) :
+    HasType D twice.raw (fresh (atLoops f)) uipGoal
+
+theorem exclude_k
+    (cover : ∀ e, HasType D loops.raw e kGoal →
+      ∃ t, Deriv kNames.raw (Given kNames) t (.atom (.eq false true))) :
+    ¬ HasType D [] f kSchema
+
+theorem exclude_uip
+    (cover : ∀ e, HasType D twice.raw e uipGoal →
+      ∃ t, Deriv uipNames.raw (Given uipNames) t (.atom (.eq .left .right))) :
+    ¬ HasType D [] f uipSchema
+end Test
+end K1.Gpd.Interp
+```
+
 ### Remaining work on independence
 
-The negative theorems exclude Core.Deriv derivations only. There is no
-proof that every K1 inhabitant of either target admits such a derivation.
-The signature of named loops is fixed. Core.Deriv lacks general dependent
-codomains, arbitrary Id formation and Refl, universe rules, eliminators
-and conversion. The separate eliminator lemmas require interpreted premises
-and explicit motives. They establish typing, result type conversion and
-sections for individual rules. They do not extend the inductive Denotes
-graph with nested eliminators or prove a fundamental theorem for HasType.
+The unconditional syntax-only refutations cover `Core.Deriv`. The closed
+`HasType` exclusions still assume coverage of the corresponding open
+judgment. No such coverage theorem has been proved. Arbitrary signatures
+can declare an inhabitant, so an unrestricted result needs an empty
+or suitably sound signature.
 
-Still needed are coherent interpretations across derivations and changes
-of type, soundness of all Conv paths and forcing positions, realization
-of general typed substitutions, and soundness for arbitrary contexts,
-levels, large types, globals in a sound signature, strict equality and
-squash. Finally one must specialize general K or UIP terms to the open
-contexts above.
-See the [groupoid argument](../../docs/kernel/no-uip-model.md).
+General dependent Π, Σ, Id and dependent motives are available in the
+semantically indexed graph. Reconstructing those indices from arbitrary
+syntax remains open. Next steps include extending substitution from
+`Denotes` to `Full` and proving coherence for independent derivations
+and arbitrary `Conv` paths, including forcing positions and domain changes.
+General contexts, levels, large types, globals, strict equality and squash
+also need a sound interpretation.
 
 ## Reading the judgments
 
