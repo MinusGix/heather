@@ -1,6 +1,6 @@
 # Legacy Heather to K1 migration yield
 
-At `62906439a`, **591 of 1,816 files (32.5%)** have no detected surface blocker. Of these, 394 need automatic edits and 197 pass through unchanged. Start with the four import-free modules in wave 1. Only those four can be scheduled without first arranging dependencies.
+At `c2b4a473b`, **591 of 1,816 files (32.5%)** have no detected surface blocker. Of these, 567 need automatic edits and 24 pass through unchanged. Start with the four import-free modules in wave 1. Only those four can be scheduled without first arranging dependencies.
 
 ## Reproduce
 
@@ -13,20 +13,104 @@ python3 scripts/k1-migrate.py --input lib/std/core/pair.hthr
 
 The scan converts UTF-8 files in memory. Without `--report` it prints file, one-based line and blocker to stderr. Single-file mode writes the converted source to stdout or a separate `--out` path. Running conversion again on the converted library produced no further edits.
 
+## Wave 1 real-check results
+
+At base `c2b4a473b`, seven of 20 candidates passed after porting. Only Erased
+passed directly from the updated converter. The sample covers the four
+import-free files, the 15 shortest remaining rows of the candidate table
+and Tree as an extra List/Nat probe. Each file starts in a fresh module.
+
+```sh
+cargo build -p heather-k1-cli
+python3 scripts/k1-migrate.py --input lib/std/core/erased.hthr --check --k1 target/debug/heather-k1
+cargo test -p heather-k1-corpus --test wave1
+```
+
+`--check` passes the converted source to `heather-k1 check` before emitting
+it. Diagnostics use converted line and column numbers under the input name.
+A failed check exits nonzero and leaves `--out` untouched. The CLI runs
+`syntax-v2::parse_file` and `elab-v2::Module::extend`, which commits each
+declaration to K1. The corpus tests additionally count accepted declarations
+inside namespaces, reject axioms, count opaque proofs and replay the wire
+encoding through K1. All seven fixtures contain zero axioms and zero `sorry`.
+
+| Passing fixture under `crates/k1-corpus/wave1/` | Physical LOC | Declarations | Theorems | Port notes |
+|---|---:|---:|---:|---|
+| `pair.hthr` | 18 | 3 | 1 | Put field equalities in the match result so each arm can introduce specialized hypotheses. Use explicit J motives. |
+| `erased.hthr` | 27 | 2 | 1 | Exact script output, including MkErased in the pattern. |
+| `location.hthr` | 77 | 9 | 3 | Dependent Pi fields, MkLocation and named arguments with =. |
+| `logic.hthr` | 361 | 65 | 50 | Use Empty for False, explicit connective applications, typed motives and K1 squash eliminators. Add a proved squash_unique helper. |
+| `option_result.hthr` | 15 | 5 | 2 | Inline Option and Result, call Option::ok_or explicitly. |
+| `relation_function.hthr` | 14 | 3 | 1 | Inline Bool. The relation is already a parameter. |
+| `certified_lookup.hthr` | 80 | 12 | 4 | Inline List, Option and Or. Factor the match on the equality decision into lookup_step and step_sound. |
+| **Total** | **592** | **99** | **62** | Includes local dependencies and helper declarations. |
+
+### First diagnostics on mechanical output
+
+The table records the first failure **before** hand edits. The last column
+reports the final outcome. A parse error prevents elaboration of the file.
+An elaboration error stops further commits. No run reported a K1 rejection,
+so there is no separate kernel error to report for a blocked declaration.
+A dash means that stage was unreachable. Paths are relative to `lib/std/`.
+
+| File | Parse | Elaboration | Final K1 result |
+|---|---|---|---|
+| `core/pair.hthr` | 14:29 expected ), found Ident | — | pass after port |
+| `core/erased.hthr` | pass | pass | pass |
+| `machine/location.hthr` | 14:20 expected `Pi(\|x: Nat\| ...)` for a dependent function type, found Colon | — | pass after port |
+| `core/logic.hthr` | 44:43 expected expression, found Invalid | — | pass after port |
+| `core/option_result.hthr` | pass | 4:1 load imported prefixes before elaboration | pass after port |
+| `relation/relation_function.hthr` | 14:15 expected ), found Ident | — | pass after port |
+| `data/set/set_ops.hthr` | pass | 9:1 load imported prefixes before elaboration | fail upstream |
+| `bitvec/bitvec_rotate.hthr` | 42:19 expected ), found Ident | — | fail upstream |
+| `data/certified_lookup.hthr` | 16:24 expected ), found Colon | — | pass after port |
+| `locale/nucleus.hthr` | 19:16 expected ), found Colon | — | fail upstream |
+| `os/linux/linux_x86_64_entry.hthr` | 10:5 expected expression, found LBracket | — | fail upstream |
+| `data/set/tree_list_set_transfer.hthr` | 12:20 expected expression, found LBracket | — | fail upstream |
+| `machine/footprint_frame.hthr` | 32:14 expected `Pi(\|x: Nat\| ...)` for a dependent function type, found Colon | — | fail upstream |
+| `os/linux/elf64.hthr` | 21:5 expected expression, found LBracket | — | fail upstream |
+| `os/linux/linux_trees_sim.hthr` | 18:16 expected ), found Ident | — | fail upstream |
+| `algebra/galois.hthr` | 24:7 expected `Pi(\|x: Nat\| ...)` for a dependent function type, found Colon | — | fail upstream |
+| `arch/x86_64/x86_64_shorten.hthr` | pass | 3:1 load imported prefixes before elaboration | fail upstream |
+| `itree/itree_deep.hthr` | 21:24 expected `Pi(\|x: Nat\| ...)` for a dependent function type, found Colon | — | fail upstream |
+| `data/store_graph.hthr` | 36:69 expected comma or closing delimiter, found Define | — | fail upstream |
+| `data/tree.hthr` | 23:17 expected `Pi(\|x: Nat\| ...)` for a dependent function type, found Colon | — | fail upstream |
+
+### What to address next
+
+* Of 16 first parse failures, seven are dependent arrows (including the two
+  grouped binder errors), four are inferred lambda binders, three are list
+  literals, one is negation (`¬`) and one is a parameter default (`:= known`).
+  Before the namespace transform, Pair at 6:8 and Erased at 25:15 both gave
+  `expected a plain declaration name (qualify references and modules with ::), found Scope`.
+* Three files reached the import diagnostic. Replacing imports in place with
+  local declarations exposed `unknown observation` at 14:58 in Option/Result
+  with Option and Result defined, ``unknown name `String` `` at 17:26 in Set Ops
+  with Bool defined, and ``unknown name `Asm` `` at 9:34 in Shorten with Bool
+  and List defined. Nat is built in. The last two need real dependencies.
+* During porting, matching directly on pairs with existing equality hypotheses
+  gave a type mismatch. Matching an equality decision inside lookup_sound
+  had the same issue. Generalizing hypotheses or naming the decision in a
+  helper gave the elaborator an explicit motive. Logic hit `variable escapes hole scope`
+  in iff_or_congr until MkIff received explicit types. Direct reflexivity
+  on squash_map_comp and squash_bind_assoc gave
+  `type mismatch: expected Var(5), found Var(4)`. Applying squash_unique,
+  itself proved by reflexivity, checked both. These are elaboration diagnostics.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
 
 | Scope | Files | Lines | Changed | Clean | Yield | Leading blockers (files) |
 |---|---:|---:|---:|---:|---:|---|
-| _tests | 766 | 116621 | 479 | 306 | 39.9% | omega (139), mut (99), def (84) |
+| _tests | 766 | 116621 | 709 | 306 | 39.9% | omega (139), mut (99), def (84) |
 | c0 | 74 | 174428 | 74 | 48 | 64.9% | omega (14), rewrite (11), complex record (4) |
-| kernel_model | 3 | 1933 | 0 | 1 | 33.3% | monadic bind (1), rewrite (1), generate (1) |
+| kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), rewrite (1), generate (1) |
 | kernel_model.hthr | 1 | 4 | 0 | 0 | 0.0% | export (1) |
-| lang | 182 | 125214 | 176 | 47 | 25.8% | omega (81), rewrite (77), def (10) |
-| native | 367 | 251894 | 338 | 105 | 28.6% | rewrite (130), omega (126), mut (33) |
-| std | 423 | 260125 | 377 | 84 | 19.9% | rewrite (167), omega (138), instance (86) |
-| Total | 1816 | 930219 | 1444 | 591 | 32.5% | omega (498), rewrite (466), def (168) |
+| lang | 182 | 125214 | 178 | 47 | 25.8% | omega (81), rewrite (77), def (10) |
+| native | 367 | 251894 | 357 | 105 | 28.6% | rewrite (130), omega (126), mut (33) |
+| std | 423 | 260125 | 403 | 84 | 19.9% | rewrite (167), omega (138), instance (86) |
+| Total | 1816 | 930219 | 1724 | 591 | 32.5% | omega (498), rewrite (466), def (168) |
 
 ## Twenty most widespread blockers
 
@@ -70,7 +154,7 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 
 ## Wave 1 — 50 standard-library candidates
 
-These 14,007 lines have zero scanner findings. 44 files change automatically. Start with rows 1–4, then proceed in order as prerequisites become available. Prioritize non-tactic directories. Among modules whose clean non-tactic imports are scheduled, pick fewer direct imports first, then shorter files, then path. Import matching uses the last module name before a selective import, including for `super::` paths. This approximates explicit dependencies and does not resolve re-exports or implicit names.
+These 14,007 lines have zero scanner findings. 49 files change automatically. Start with rows 1–4, then proceed in order as prerequisites become available. Prioritize non-tactic directories. Among modules whose clean non-tactic imports are scheduled, pick fewer direct imports first, then shorter files, then path. Import matching uses the last module name before a selective import, including for `super::` paths. This approximates explicit dependencies and does not resolve re-exports or implicit names.
 
 The last column lists direct imports outside the wave. Provide or port these before the corresponding row. The most shared are `nat` (31), `list` (28), `bool` (20), `option` (19), `bitvec` (12), `itree` (9). Counts in parentheses are direct consumers. The 50 are candidates for minimal local edits. A standalone build of all 50 requires those dependencies.
 
@@ -135,6 +219,20 @@ The last column lists direct imports outside the wave. Provide or port these bef
 
 ## Interpretation and limits
 
-The requested target keeps theorem expression and block bodies, equality, grouped and implicit binders and generics. The converter changes binding delimiters to `:=`, keeps existing semicolons and changes simple field records to `struct`. It leaves unsupported constructs in place. Records with inheritance, defaults or complex fields need review.
+The converter preserves function headers and generic applications such as
+`List<Nat>`. It normalizes simple theorem expression bodies to blocks and
+simple equality goals to `=`. Both spellings already parse. A global change
+from `==` would risk turning equality into a named argument inside calls.
+It also converts binding delimiters, simple records and their local
+constructors without value parameters, one-level qualified declarations,
+receiver markers, single typed lambdas and bare reflexivity. These are
+lexical conventions and cannot resolve shadowing. Review the output before
+porting callers. A legacy `def` stays flagged because choosing a function
+signature and reduction behavior needs review.
 
-These are exact counts for lexical rules and a **surface estimate**. No K1 parser, elaborator or proof checker ran. Contextual names can resemble keywords. The nesting heuristic looks for self references under applications and nested declarations, and can miss aliases or complex headers. Operator precedence, implicit arguments, proof terms, dependency availability and intentionally invalid tests can all affect actual migration effort.
+The directory tables are lexical estimates. The clean count is unchanged
+even though more files receive edits. Only the real-check table records
+parser, elaborator and kernel runs. Contextual names can resemble keywords,
+and the nesting heuristic can miss aliases or complex headers. Import
+availability, implicit arguments, proof terms and intentionally invalid
+tests all affect actual migration effort.

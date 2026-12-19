@@ -1,0 +1,15 @@
+// Between `Option` and `Result`: a module of its own, so that neither of
+// the two imports the other.
+
+inductive Option<A> { None, Some(value: A) }
+inductive Result<A, E> { Ok(value: A), Err(error: E) }
+
+// The `Option` as a `Result`, `None` becoming the error `e`: how a checked
+// call propagates in a function returning a `Result`, `xs.at?(i).ok_or(e)?`.
+namespace Option { fn ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
+    match o { None => Err(e), Some(v) => Ok(v) }
+} }
+
+// Its value is the `Option`'s.
+namespace Option { theorem ok_or_some<A, E>(v: A, e: E): Option::ok_or(Some(v), e) = Ok<A, E>(v) { Refl() } }
+namespace Option { theorem ok_or_none<A, E>(e: E): Option::ok_or(None<A>, e) = Err<A, E>(e) { Refl() } }
