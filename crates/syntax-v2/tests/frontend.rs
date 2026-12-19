@@ -223,3 +223,109 @@ fn tokens_ignore_comments_and_retain_literal_spelling() {
     assert!(matches!(a[es[5]].kind, Expr::Group(_)));
     assert!(matches!(&a[es[6]].kind, Expr::Tuple(xs) if xs.is_empty()));
 }
+
+// Include every argument and grouping node so a changed parse cannot
+// pass just because its formatted text looks similar.
+fn shape(a: &Ast<'_>, id: ExprId) -> String {
+    let sub = |e| shape(a, e);
+    match &a[id].kind {
+        Expr::Path(path) if path.len() == 1 => a[path[0].kind].to_owned(),
+        Expr::Binary(op, l, r) => format!("{op:?}({}, {})", sub(*l), sub(*r)),
+        Expr::Unary(op, e) => format!("{op:?}({})", sub(*e)),
+        Expr::Group(e) => format!("Group({})", sub(*e)),
+        Expr::Call(f, args) | Expr::Generic(f, args, _) => {
+            let kind = match a[id].kind {
+                Expr::Generic(_, _, true) => "Scoped",
+                Expr::Generic(..) => "Generic",
+                _ => "Call",
+            };
+            let values = args.iter().map(|arg| {
+                assert!(arg.kind.name.is_none());
+                sub(arg.kind.value)
+            }).collect::<Vec<_>>();
+            format!("{kind}({} [{}])", sub(*f), values.join(", "))
+        }
+        other => panic!("unexpected expression {other:?}"),
+    }
+}
+
+#[test]
+fn angle_argument_boundaries() {
+    for (expr, expected) in [
+        ("f(a<b, c>(d))", "Call(f [Lt(a, b), Gt(c, Group(d))])"),
+        ("f(a::<b, c>(d))", "Call(f [Call(Scoped(a [b, c]) [d])])"),
+        ("a<b, c>(d)", "Call(Generic(a [b, c]) [d])"),
+        ("a<b>(c)", "Call(Generic(a [b]) [c])"),
+        ("List<Option<Nat>>", "Generic(List [Generic(Option [Nat])])"),
+        ("f(a<Map<K, V>>(d))", "Call(f [Call(Generic(a [Generic(Map [K, V])]) [d])])"),
+        ("f(a<b(c, d)>(e))", "Call(f [Call(Generic(a [Call(b [c, d])]) [e])])"),
+        ("a<b>-c", "Gt(Lt(a, b), Neg(c))"),
+        ("a<b>!c", "Gt(Lt(a, b), Not(c))"),
+        ("a < b && c > d", "And(Lt(a, b), Gt(c, d))"),
+        ("a<b", "Lt(a, b)"),
+    ] {
+        let src = format!("axiom p: {expr};");
+        let a = clean(&src);
+        assert_eq!(shape(&a, ty(&a)), expected, "{expr}");
+    }
+    let a = parse_file("axiom bad: a<; axiom ok: Nat;");
+    assert_eq!((a.errors.len(), a.roots.len()), (1, 1));
+    assert_eq!(shape(&a, ty(&a)), "Nat");
+}
+
+#[test]
+fn namespace_recovery_balances_failed_item() {
+    for broken in [
+        "fn broken -> Nat { ; }",
+        "fn broken -> Nat { if x { ; } else { y } }",
+        "fn broken( { { ; } }",
+        "fn broken -> Nat { ; axiom hidden: Nat; }",
+    ] {
+        let src = format!("namespace N {{ {broken} axiom x: Nat; }} axiom outside: Nat;");
+        let a = parse_file(&src);
+        assert_eq!(a.errors.len(), 1, "{broken}");
+        let &[ns, outer] = a.roots.as_slice() else { panic!("{broken}") };
+        let Item::Namespace(name, members) = &a[ns].kind.item else { panic!() };
+        assert_eq!(a[name.kind], "N");
+        let &[inner] = members.as_slice() else { panic!("{broken}") };
+        assert_eq!(&src.as_str()[a[inner].span], "axiom x: Nat;");
+        assert_eq!(&src.as_str()[a[outer].span], "axiom outside: Nat;");
+    }
+    let src = "namespace N { fn broken -> Nat { ; axiom x: Nat;";
+    let a = parse_file(src);
+    let &[ns] = a.roots.as_slice() else { panic!() };
+    let Item::Namespace(_, members) = &a[ns].kind.item else { panic!() };
+    let &[inner] = members.as_slice() else { panic!() };
+    assert_eq!(&src[a[inner].span], "axiom x: Nat;");
+}
+
+#[test]
+fn theorem_equality_and_legacy_proofs() {
+    for rhs in [
+        "x",
+        "match x { Zero => 0, Succ(n) => Succ(n) }",
+        "if x { x } else { x }",
+        "corec Stream x { head => x }",
+        "{ let y := x; y }",
+    ] {
+        for body in ["{ Refl() }", "= Refl();"] {
+            let src = format!("theorem t(x: Nat): x = {rhs} {body}");
+            let a = clean(&src);
+            let Item::Theorem(_, goal, proof) = a[a.roots[0]].kind.item else { panic!() };
+            let Expr::Binary(Binary::Eq, l, r) = a[goal].kind else { panic!("{src}") };
+            assert_eq!(shape(&a, l), "x");
+            assert_eq!(&src.as_str()[a[r].span], rhs);
+            let call = match a[proof].kind {
+                Expr::Block(ref stmts, Some(e)) if stmts.is_empty() && body.starts_with('{') => e,
+                _ if body.starts_with('=') => proof,
+                _ => panic!("{src}"),
+            };
+            assert_eq!(shape(&a, call), "Call(Refl [])");
+        }
+        let src = format!("theorem t(x: Nat): P = {rhs};");
+        let a = clean(&src);
+        let Item::Theorem(_, goal, proof) = a[a.roots[0]].kind.item else { panic!() };
+        assert_eq!(shape(&a, goal), "P");
+        assert_eq!(&src.as_str()[a[proof].span], rhs);
+    }
+}
