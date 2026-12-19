@@ -1,0 +1,231 @@
+#![forbid(unsafe_code)]
+//! Untrusted proof builders over core syntax. Builders support open terms.
+//! Check standalone builders against the intended type with [Env::add] or
+//! [Env::check_decl]. J infers its final endpoint from the supplied proof.
+//! [Simp] checks closed, monomorphic goals against its borrowed kernel prefix.
+
+use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
+use std::collections::HashMap;
+
+const FUEL: u64 = 1_000_000;
+
+fn lift(e: &Expr, n: usize) -> Result<Expr> {
+    Fuel::new(FUEL).shift(e, n, 0)
+}
+
+pub fn refl(ty: Expr, x: Expr) -> Expr {
+    Refl(ty, x).expr()
+}
+
+// J abstracts over both the new endpoint and its path from the fixed endpoint.
+// The conclusion is expressed under just the endpoint binder.
+fn eliminate(ty: Expr, x: Expr, conclusion: Expr, base: Expr, eq: Expr) -> Result<Expr> {
+    let path = Id(lift(&ty, 1)?, lift(&x, 1)?, Var(0).expr()).expr();
+    let family = Lam(ty, Lam(path, lift(&conclusion, 1)?).expr()).expr();
+    Ok(J(family, base, eq).expr())
+}
+
+/// Reverse an equality by path induction.
+pub fn sym(ty: Expr, x: Expr, _y: Expr, eq: Expr) -> Result<Expr> {
+    let end = Id(lift(&ty, 1)?, Var(0).expr(), lift(&x, 1)?).expr();
+    eliminate(ty.clone(), x.clone(), end, refl(ty, x), eq)
+}
+
+pub fn trans(ty: Expr, x: Expr, y: Expr, _z: Expr, eq1: Expr, eq2: Expr) -> Result<Expr> {
+    let end = Id(lift(&ty, 1)?, lift(&x, 1)?, Var(0).expr()).expr();
+    eliminate(ty, y, end, eq1, eq2)
+}
+
+pub fn cong(dom: Expr, cod: Expr, f: Expr, x: Expr, _y: Expr, eq: Expr) -> Result<Expr> {
+    let fx = f.app(x.clone());
+    let end = Id(
+        lift(&cod, 1)?,
+        lift(&fx, 1)?,
+        lift(&f, 1)?.app(Var(0).expr()),
+    )
+    .expr();
+    eliminate(dom, x, end, refl(cod, fx), eq)
+}
+
+/// Transport along eq. For reverse transport swap endpoints and pass [sym].
+pub fn rewrite_eq(
+    ty: Expr,
+    lhs: Expr,
+    _rhs: Expr,
+    eq: Expr,
+    motive: Expr,
+    body: Expr,
+) -> Result<Expr> {
+    eliminate(ty, lhs, lift(&motive, 1)?.app(Var(0).expr()), body, eq)
+}
+
+/// First-order pattern over applications, Succ, closed atoms and de Bruijn
+/// variables. The closed proof takes params in telescope (outermost first) order.
+pub struct Rule {
+    pub head_const: u32,
+    pub params: Vec<Expr>,
+    pub lhs: Expr,
+    pub rhs: Expr,
+    pub proof: Expr,
+}
+
+fn head(e: &Expr) -> Option<u32> {
+    let mut h = e;
+    while let App(f, _) = &**h {
+        h = f;
+    }
+    if let Const(i, _) = **h { Some(i) } else { None }
+}
+
+fn matches_term(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
+    match (&**p, &**e) {
+        (Var(i), _) => slots
+            .get_mut(*i as usize)
+            .is_some_and(|s| s.get_or_insert_with(|| e.clone()) == e),
+        (App(f, a), App(g, b)) => matches_term(f, g, slots) && matches_term(a, b, slots),
+        (Succ(a), Succ(b)) => matches_term(a, b, slots),
+        _ => p.loose_bvars() == 0 && p == e,
+    }
+}
+
+fn check(env: &Env, ty: Expr, body: Expr) -> Result<()> {
+    env.check_decl(
+        &Decl::Def {
+            univ_params: 0,
+            ty,
+            body,
+            reducible: false,
+        },
+        FUEL,
+    )?;
+    Ok(())
+}
+
+pub struct Simp<'a> {
+    env: &'a Env,
+    rules: HashMap<u32, Vec<Rule>>,
+    attempts: usize,
+}
+
+type Step = (Expr, Expr); // new endpoint and path to it
+
+impl<'a> Simp<'a> {
+    pub fn new(env: &'a Env) -> Self {
+        Self {
+            env,
+            rules: HashMap::new(),
+            attempts: 0,
+        }
+    }
+
+    pub fn insert(&mut self, rule: Rule) -> Result<()> {
+        // Infer the carrier under the telescope without extending the environment.
+        let bind = |ctor: fn(Expr, Expr) -> k1::Node, body| {
+            rule.params
+                .iter()
+                .rev()
+                .fold(body, |b, t| ctor(t.clone(), b).expr())
+        };
+        let inferred = self.env.infer(0, &bind(Lam, rule.lhs.clone()), FUEL)?;
+        let mut slots = vec![None; rule.params.len()];
+        if head(&rule.lhs) != Some(rule.head_const)
+            || !matches_term(&rule.lhs, &rule.lhs, &mut slots)
+            || slots.contains(&None)
+        {
+            return Err(Error::Expected("constant pattern binding every parameter"));
+        }
+        let mut ty = &inferred;
+        for _ in &rule.params {
+            let Pi(_, rest) = &**ty else {
+                return Err(Error::Expected("Pi"));
+            };
+            ty = rest;
+        }
+        let law = Id(ty.clone(), rule.lhs.clone(), rule.rhs.clone()).expr();
+        check(self.env, bind(Pi, law), rule.proof.clone())?;
+        self.rules.entry(rule.head_const).or_default().push(rule);
+        Ok(())
+    }
+
+    /// Candidate patterns tried during the most recent call.
+    pub fn attempts(&self) -> usize {
+        self.attempts
+    }
+
+    fn infer(&self, e: &Expr) -> Result<Expr> {
+        self.env.infer(0, e, FUEL)
+    }
+
+    fn step(&mut self, e: &Expr) -> Result<Option<Step>> {
+        if let Some(bucket) = head(e).and_then(|i| self.rules.get(&i)) {
+            for rule in bucket {
+                self.attempts += 1;
+                let mut slots = vec![None; rule.params.len()];
+                if matches_term(&rule.lhs, e, &mut slots) {
+                    let args: Vec<_> = slots.into_iter().rev().flatten().collect();
+                    let rhs = Fuel::new(FUEL).replace(&rule.rhs, &args, 0, 0)?;
+                    return Ok(Some((rhs, rule.proof.apps(args))));
+                }
+            }
+        }
+        // Lift one step through a nondependent context, including partial applications.
+        let (x, y, path, context, next) = match &**e {
+            App(f, a) => {
+                if let Some((g, p)) = self.step(f)? {
+                    let apply = Lam(self.infer(f)?, Var(0).expr().app(a.clone())).expr();
+                    (f, g.clone(), p, apply, g.app(a.clone()))
+                } else if let Some((b, p)) = self.step(a)? {
+                    (a, b.clone(), p, f.clone(), f.app(b))
+                } else {
+                    return Ok(None);
+                }
+            }
+            Succ(a) => {
+                let Some((b, p)) = self.step(a)? else {
+                    return Ok(None);
+                };
+                (
+                    a,
+                    b.clone(),
+                    p,
+                    Lam(Nat.expr(), Succ(Var(0).expr()).expr()).expr(),
+                    Succ(b).expr(),
+                )
+            }
+            _ => return Ok(None),
+        };
+        let proof = cong(self.infer(x)?, self.infer(e)?, context, x.clone(), y, path)?;
+        Ok(Some((next, proof)))
+    }
+
+    fn normalize(&mut self, ty: &Expr, start: &Expr, budget: &mut usize) -> Result<Step> {
+        let mut x = start.clone();
+        let mut path = refl(ty.clone(), x.clone());
+        while let Some((y, p)) = self.step(&x)? {
+            *budget = budget.checked_sub(1).ok_or(Error::Fuel)?;
+            path = trans(ty.clone(), start.clone(), x, y.clone(), path, p)?;
+            x = y;
+        }
+        Ok((x, path))
+    }
+
+    /// Rewrite outermost first, descending through nondependent applications
+    /// and successors. Both sides share a step limit. Exhaustion returns
+    /// [Error::Fuel], as does exhausting the kernel's own work limit.
+    pub fn simp_eq(&mut self, goal: &Expr, mut budget: usize) -> Result<Expr> {
+        let Id(t, l, r) = &**goal else {
+            return Err(Error::Expected("Id"));
+        };
+        self.attempts = 0;
+        self.infer(goal)?;
+        let (a, p) = self.normalize(t, l, &mut budget)?;
+        let (b, q) = self.normalize(t, r, &mut budget)?;
+        if !self.env.def_eq(0, &a, &b, FUEL)? {
+            return Err(Error::Mismatch);
+        }
+        let back = sym(t.clone(), r.clone(), b, q)?;
+        let proof = trans(t.clone(), l.clone(), a, r.clone(), p, back)?;
+        check(self.env, goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+}
