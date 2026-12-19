@@ -1,0 +1,341 @@
+//! Experimental, pure, closed K1 programs. This is a strict tree IR, not
+//! the spec's verified object format. Both engines check every Nat successor.
+//! An error (including one in a strict, unused argument) is inconclusive.
+//! Direct type applications specialize before erasure. Proof domains disappear
+//! only because live transports must reduce on Refl. Nominal data, including
+//! nominal proofs, always retain their tag. Saturate constructors and recursors.
+//! Intended for small terms with bounded recursion and sufficient host stack.
+#![forbid(unsafe_code)]
+
+mod c99;
+mod eval;
+pub use eval::Value;
+use heather_k1::{Env, Expr, FieldDecl, Fuel, Kind, Node::*};
+use std::collections::HashSet;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Kernel(heather_k1::Error),
+    Axiom(u32),
+    Opaque(u32),
+    Coinduction(u32),
+    Unsupported(&'static str),
+    Overflow,
+    InvalidIr,
+}
+
+impl From<heather_k1::Error> for Error {
+    fn from(e: heather_k1::Error) -> Self {
+        Self::Kernel(e)
+    }
+}
+type Result<T> = std::result::Result<T, Error>;
+type Term = Box<Ir>;
+
+/// Locals count live binders from the inside. Tags are K1 minor slots
+/// within a block. A fold applies the selected arm to fields then IHs.
+#[derive(Debug)]
+pub enum Ir {
+    Unit,
+    Nat(u64),
+    Succ(Term),
+    Local(usize),
+    Let(Term, Term),
+    Lam(Term),
+    Call(Term, Term),
+    Pair(Vec<Ir>),
+    Field(Term, usize),
+    Pack {
+        tag: usize,
+        fields: Vec<Ir>,
+        recursive: Vec<usize>,
+    },
+    Fold {
+        first: usize,
+        arms: Vec<Ir>,
+        target: Term,
+    },
+    Iter {
+        base: Term,
+        step: Term,
+        count: Term,
+    },
+}
+
+#[derive(Debug)]
+pub struct Program(Term);
+
+impl Program {
+    pub fn ir(&self) -> &Ir {
+        &self.0
+    }
+}
+
+const BUDGET: u64 = 10_000_000;
+
+/// Check the closed root and audit dependencies even under erased nodes.
+pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
+    env.infer(0, root, BUDGET)?;
+    let mut pending = vec![root.clone()];
+    let mut seen = HashSet::new();
+    while let Some(e) = pending.pop() {
+        if !seen.insert(e.clone()) {
+            continue;
+        }
+        if let Const(i, _) = *e {
+            let entry = env.decl(i)?;
+            pending.push(entry.ty.clone());
+            match &entry.kind {
+                Kind::Axiom => return Err(Error::Axiom(i)),
+                Kind::Opaque => return Err(Error::Opaque(i)),
+                Kind::CoInd | Kind::Corec { .. } | Kind::Proj { .. } => {
+                    return Err(Error::Coinduction(i));
+                }
+                Kind::Def(body) => pending.push(body.clone()),
+                _ => {}
+            }
+        }
+        e.map(
+            &mut pending,
+            |p, x, _| {
+                p.push(x.clone());
+                Ok(x.clone())
+            },
+            |_, l| Ok(l.clone()),
+        )?;
+    }
+    Lower {
+        env,
+        ctx: vec![],
+        live: vec![],
+        fuel: Fuel::new(BUDGET),
+    }
+    .term(root)
+    .map(Program)
+}
+
+struct Lower<'a> {
+    env: &'a Env,
+    ctx: Vec<Expr>,
+    live: Vec<bool>,
+    fuel: Fuel,
+}
+
+impl Lower<'_> {
+    fn head(&self, e: &Expr) -> Result<Expr> {
+        Ok(self.env.whnf_in(0, &self.ctx, e, BUDGET)?)
+    }
+
+    // Env::infer accepts closed expressions. Abstract the local telescope
+    // and peel the exact Pis added by lambda inference.
+    fn ty(&self, e: &Expr) -> Result<Expr> {
+        let closed = self
+            .ctx
+            .iter()
+            .rev()
+            .fold(e.clone(), |b, t| Lam(t.clone(), b).expr());
+        let mut ty = self.env.infer(0, &closed, BUDGET)?;
+        for _ in &self.ctx {
+            let Pi(_, b) = &*ty else {
+                return Err(Error::InvalidIr);
+            };
+            ty = b.clone();
+        }
+        self.head(&ty)
+    }
+
+    // Never guess a layout for a type family stuck on runtime data.
+    fn live(&self, ty: &Expr) -> Result<bool> {
+        match &**ty {
+            Sort(_) | Squash(_) | SEq(..) | Id(..) => Ok(false),
+            Nat | Unit(_) | Pi(..) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
+            _ if matches!(&**ty.spine().0, Const(id,_) if matches!(self.env.decl(*id)?.kind,Kind::Ind)) => {
+                Ok(true)
+            }
+            _ => Err(Error::Unsupported("dynamic type")),
+        }
+    }
+
+    // The engines always pass an IH per recursive child. Check every
+    // member's motive under fresh variables, including mutual siblings.
+    fn motive(&mut self, m: &Expr) -> Result<()> {
+        let depth = self.ctx.len();
+        let mut t = self.head(m)?;
+        while let Lam(domain, body) = &*t {
+            self.ctx.push(domain.clone());
+            t = self.head(body)?;
+        }
+        let live = self.live(&t)?;
+        self.ctx.truncate(depth);
+        if !live {
+            return Err(Error::Unsupported("erased induction hypothesis"));
+        }
+        Ok(())
+    }
+
+    fn term(&mut self, e: &Expr) -> Result<Term> {
+        self.fuel.enter()?;
+        self.fuel.tick()?;
+        let result = self.lower(e);
+        self.fuel.leave();
+        result.map(Box::new)
+    }
+
+    fn lower(&mut self, e: &Expr) -> Result<Ir> {
+        let ty = self.ty(e)?;
+        if !self.live(&ty)? {
+            return Ok(Ir::Unit);
+        }
+        Ok(match &**e {
+            Var(i) => {
+                let n = self.live.len() - 1 - *i as usize;
+                if !self.live[n] {
+                    return Err(Error::InvalidIr);
+                }
+                Ir::Local(self.live[n + 1..].iter().filter(|x| **x).count())
+            }
+            Zero => Ir::Nat(0),
+            NatLit(n) => Ir::Nat(*n),
+            Succ(x) => Ir::Succ(self.term(x)?),
+            Triv(_) => Ir::Unit,
+            ElimNat(m, b, s, t) => {
+                self.motive(m)?;
+                Ir::Iter {
+                    base: self.term(b)?,
+                    step: self.term(s)?,
+                    count: self.term(t)?,
+                }
+            }
+            J(_, b, p) if matches!(&*self.head(p)?, Refl(..)) => *self.term(b)?,
+            J(..) => return Err(Error::Unsupported("open J")),
+            Pair(_, a, b) => {
+                let mut fields = vec![];
+                for x in [a, b] {
+                    if self.live(&self.ty(x)?)? {
+                        fields.push(*self.term(x)?)
+                    }
+                }
+                Ir::Pair(fields)
+            }
+            Fst(p) | Snd(p) => {
+                let sigma = self.ty(p)?;
+                let Sigma(a, _) = &*sigma else {
+                    return Err(Error::InvalidIr);
+                };
+                let second = matches!(&**e, Snd(_)) && self.live(&self.head(a)?)?;
+                Ir::Field(self.term(p)?, usize::from(second))
+            }
+            Lam(t, b) => {
+                let dom = self.head(t)?;
+                if matches!(*dom, Sort(_)) {
+                    return Err(Error::Unsupported("unspecialized type lambda"));
+                }
+                let keep = self.live(&dom)?;
+                self.ctx.push(t.clone());
+                self.live.push(keep);
+                let body = self.term(b)?;
+                self.ctx.pop();
+                self.live.pop();
+                if keep { Ir::Lam(body) } else { *body }
+            }
+            App(..) | Const(..) => self.spine(e)?,
+            _ => return Err(Error::Unsupported("absurd elimination")),
+        })
+    }
+
+    fn spine(&mut self, e: &Expr) -> Result<Ir> {
+        let (h, args) = e.spine();
+        if let Const(id, levels) = &**h {
+            match &self.env.decl(*id)?.kind {
+                Kind::Def(body) => {
+                    let body = self.fuel.levels(body, levels)?;
+                    return Ok(*self.term(&body.apps(args))?);
+                }
+                Kind::Ctor { rec, minor, fields } => {
+                    let Kind::Rec { params, .. } = self.env.decl(*rec)?.kind else {
+                        return Err(Error::InvalidIr);
+                    };
+                    if args.len() != params + fields.len() {
+                        return Err(Error::Unsupported("partial constructor"));
+                    }
+                    let mut kept = vec![];
+                    let mut recursive = vec![];
+                    for (field, x) in fields.iter().zip(&args[params..]) {
+                        if let FieldDecl::Rec { tele, .. } = field {
+                            if !tele.is_empty() {
+                                return Err(Error::Unsupported("recursive telescope"));
+                            }
+                            recursive.push(kept.len());
+                        }
+                        if self.live(&self.ty(x)?)? {
+                            kept.push(*self.term(x)?)
+                        }
+                    }
+                    return Ok(Ir::Pack {
+                        tag: *minor,
+                        fields: kept,
+                        recursive,
+                    });
+                }
+                Kind::Rec {
+                    first,
+                    prefix,
+                    indices,
+                    params,
+                } => {
+                    let pos = prefix + indices;
+                    if args.len() <= pos {
+                        return Err(Error::Unsupported("partial recursor"));
+                    }
+                    // Constructors immediately precede the block's recursors.
+                    let mut start = *prefix;
+                    for i in (0..*first).rev() {
+                        let Kind::Ctor { minor, .. } = self.env.decl(i)?.kind else {
+                            break;
+                        };
+                        start = minor;
+                    }
+                    for m in &args[*params..start] {
+                        self.motive(m)?;
+                    }
+                    let mut arms = vec![];
+                    for a in &args[start..*prefix] {
+                        arms.push(*self.term(a)?)
+                    }
+                    let fold = Ir::Fold {
+                        first: start,
+                        arms,
+                        target: self.term(&args[pos])?,
+                    };
+                    return self.apply(fold, &args[pos + 1..]);
+                }
+                _ => return Err(Error::Unsupported("nominal type function")),
+            }
+        }
+        if let Lam(t, b) = &**h
+            && matches!(*self.head(t)?, Sort(_))
+        {
+            let body = self.fuel.sub(b, &args[0])?;
+            return Ok(*self.term(&body.apps(args[1..].iter().cloned()))?);
+        }
+        let fun = self.term(h)?;
+        self.apply(*fun, &args)
+    }
+
+    fn apply(&mut self, mut f: Ir, args: &[Expr]) -> Result<Ir> {
+        for x in args {
+            let ty = self.ty(x)?;
+            if matches!(*ty, Sort(_)) {
+                return Err(Error::Unsupported("indirect type application"));
+            }
+            if self.live(&ty)? {
+                let arg = self.term(x)?;
+                f = match f {
+                    Ir::Lam(body) => Ir::Let(arg, body),
+                    _ => Ir::Call(Box::new(f), arg),
+                }
+            }
+        }
+        Ok(f)
+    }
+}

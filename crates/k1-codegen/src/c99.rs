@@ -1,0 +1,123 @@
+use super::{Ir, Program};
+use std::fmt::Write;
+
+impl Program {
+    /// Freestanding C99 translation unit. Call k1_run with a fresh Arena.
+    /// Every call reserves one slot and each record reserves its field count.
+    pub fn c99(&self) -> String {
+        let mut gen_c = Emitter {
+            out: include_str!("runtime.h").into(),
+            next: 0,
+        };
+        gen_c.function("Value k1_run(Arena *a)", self.ir(), true);
+        gen_c.out
+    }
+}
+
+struct Emitter {
+    out: String,
+    next: usize,
+}
+
+impl Emitter {
+    fn function(&mut self, sig: &str, e: &Ir, root: bool) {
+        let mut body = String::new();
+        if root {
+            body.push_str("    Slot *env = NULL;\n");
+        }
+        body.push_str("    (void)a; (void)env;\n");
+        let result = self.expr(e, &mut body);
+        writeln!(self.out, "\n{sig} {{\n{body}    return {result};\n}}").unwrap();
+    }
+
+    // Sequence every effect in its own statement: C argument order is unspecified.
+    fn expr(&mut self, e: &Ir, b: &mut String) -> String {
+        use Ir::*;
+        self.next += 1;
+        let v = format!("v{}", self.next);
+        let rhs = match e {
+            Unit => "(Value){0}".into(),
+            Nat(n) => format!("(Value){{.kind=NAT, .number=UINT64_C({n})}}"),
+            Local(i) => format!("env{}->value", "->outer".repeat(*i)),
+            Succ(x) => {
+                let x = self.expr(x, b);
+                writeln!(b,"    if ({x}.number == UINT64_MAX) {{ a->fault = OVERFLOW; return (Value){{0}}; }}").unwrap();
+                format!("(Value){{.kind=NAT, .number={x}.number + 1}}")
+            }
+            Lam(body) | Let(_, body) => {
+                let name = format!("fn_{v}");
+                self.function(
+                    &format!("static Value {name}(Arena *a, Slot *env)"),
+                    body,
+                    false,
+                );
+                if let Let(x, _) = e {
+                    let x = self.expr(x, b);
+                    // A returned closure may retain this binding past the call.
+                    writeln!(b, "    Slot *s_{v} = reserve(a, 1);").unwrap();
+                    writeln!(b, "    if (!s_{v}) return (Value){{0}};").unwrap();
+                    writeln!(b, "    *s_{v} = (Slot){{{x}, env, 0}};").unwrap();
+                    format!("{name}(a, s_{v})")
+                } else {
+                    format!("(Value){{.kind=CLOSURE, .items=env, .code={name}}}")
+                }
+            }
+            Call(f, x) => {
+                let f = self.expr(f, b);
+                let x = self.expr(x, b);
+                format!("apply(a, {f}, {x})")
+            }
+            Field(p, i) => format!("{}.items[{i}].value", self.expr(p, b)),
+            Pair(fields) | Pack { fields, .. } => {
+                let (kind, tag, rec) = match e {
+                    Pack { tag, recursive, .. } => ("DATA", *tag, recursive.as_slice()),
+                    _ => ("PAIR", 0, &[][..]),
+                };
+                let n = fields.len();
+                if n > 0 {
+                    writeln!(
+                        b,
+                        "    Slot *s_{v} = reserve(a, {n});\n    if (!s_{v}) return (Value){{0}};"
+                    )
+                    .unwrap();
+                    for (i, x) in fields.iter().enumerate() {
+                        let x = self.expr(x, b);
+                        let r = usize::from(rec.contains(&i));
+                        writeln!(b, "    s_{v}[{i}] = (Slot){{{x}, NULL, {r}}};").unwrap();
+                    }
+                }
+                let items = if n == 0 {
+                    "NULL".into()
+                } else {
+                    format!("s_{v}")
+                };
+                format!("(Value){{.kind={kind}, .number={tag}, .items={items}, .length={n}}}")
+            }
+            Fold {
+                first,
+                arms,
+                target,
+            } => {
+                let names = arms.iter().map(|x| self.expr(x, b)).collect::<Vec<_>>();
+                let t = self.expr(target, b);
+                let args = if names.is_empty() {
+                    "NULL".into()
+                } else {
+                    format!("(Value[]){{{}}}", names.join(", "))
+                };
+                format!("k1_fold(a, {t}, {first}, {args}, {})", names.len())
+            }
+            Iter { base, step, count } => {
+                let base = self.expr(base, b);
+                let step = self.expr(step, b);
+                let count = self.expr(count, b);
+                format!("k1_iter(a, {base}, {step}, {count})")
+            }
+        };
+        writeln!(b, "    Value {v} = {rhs};").unwrap();
+        if matches!(e, Let(..) | Call(..) | Fold { .. } | Iter { .. }) {
+            b.push_str("    if (a->fault) return (Value){0};\n");
+        }
+        v
+    }
+}
