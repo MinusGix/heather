@@ -52,6 +52,20 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
+fn token_bytes(source: &str, tokens: &[s::Token]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut prev_end = None;
+    for t in tokens {
+        field(&mut bytes, source[t.span].as_bytes());
+        // syntax-v2 recognizes generic arguments only at an adjacent '<'.
+        if t.kind == s::Kind::Lt {
+            bytes.push((prev_end == Some(t.span.start)) as u8);
+        }
+        prev_end = Some(t.span.end);
+    }
+    bytes
+}
+
 struct Unit<'a> {
     source: &'a str,
     imports: Vec<String>,
@@ -66,14 +80,11 @@ impl<'a> Unit<'a> {
         if let Some(err) = ast.errors.first() { return Err(invalid(err)) }
         let mut imports = Vec::new();
         let mut rows = Vec::new();
-        let mut tokens = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
-        let mut stream = ast.tokens.iter().peekable();
+        let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
+        let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
         for &id in &ast.roots {
             let decl = &ast[id];
-            while let Some(t) = stream.next_if(|t| t.span.start < decl.span.end) {
-                field(&mut tokens, source[t.span].as_bytes());
-            }
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
@@ -85,6 +96,11 @@ impl<'a> Unit<'a> {
                 _ => return Err(invalid("expected fn, theorem or axiom")),
             };
             let mut facts = vec![tag, decl.kind.public as u8, decl.kind.instance as u8];
+            // Defaults refer to universes by name, callers supply them by position.
+            facts.extend((h.universes.len() as u64).to_le_bytes());
+            for u in &h.universes {
+                field(&mut facts, ast[u.kind].as_bytes());
+            }
             for p in &h.params {
                 facts.push(p.kind.mode as u8);
                 field(&mut facts, ast[p.kind.name.kind].as_bytes());
@@ -94,18 +110,15 @@ impl<'a> Unit<'a> {
                     facts.push(1);
                     let span = ast[value].span;
                     let start = ast.tokens.partition_point(|t| t.span.start < span.start);
-                    let mut expr = Vec::new();
-                    for t in ast.tokens[start..].iter().take_while(|t| t.span.start < span.end) {
-                        field(&mut expr, source[t.span].as_bytes());
-                    }
-                    field(&mut facts, &expr);
+                    let end = ast.tokens.partition_point(|t| t.span.start < span.end);
+                    field(&mut facts, &token_bytes(source, &ast.tokens[start..end]));
                 } else {
                     facts.push(0);
                 }
             }
             rows.push((ast[h.name.kind].to_owned(), tag, digest(&facts)));
         }
-        Ok(Self { source, imports, rows, tokens: digest(&tokens) })
+        Ok(Self { source, imports, rows, tokens })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -197,8 +210,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Version 2 includes parameter defaults in exported frontend facts.
-    let mut context = b"K1DB/modules2/elab2".to_vec();
+    // Version 3 tracks generic adjacency and ordered universe binders.
+    let mut context = b"K1DB/modules3/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
@@ -292,4 +305,12 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
         }
     }
     Ok(result)
+}
+
+#[test]
+fn generic_adjacency_changes_source_and_default_fingerprints() {
+    let tight = Unit::parse("fn pick(x: Nat := id<Nat>(0)) -> Nat { x }").unwrap();
+    let spaced = Unit::parse("fn pick(x: Nat := id <Nat>(0)) -> Nat { x }").unwrap();
+    assert_ne!(tight.tokens, spaced.tokens);
+    assert_ne!(tight.rows[0].2, spaced.rows[0].2);
 }

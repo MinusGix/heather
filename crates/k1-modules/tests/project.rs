@@ -323,3 +323,38 @@ fn default_edit_rebuilds_caller_like_cold_build() {
     assert_eq!(warm.modules["b"].interface(), fresh.modules["b"].interface());
     checked(&project(&cache, edited), &[]);
 }
+
+#[test]
+fn universe_reorder_rebuilds_default_caller_like_cold_build() {
+    let cache = Cache::new();
+    let project = |dir: &Cache, binders: &str| build(&dir.0, &[
+        ("a", &format!("axiom seed.[u](): Nat;
+            fn pick.[{binders}](x: Nat := seed.[u]()) -> Nat {{ x }}")),
+        ("b", "import a; fn answer -> Nat { pick.[0,1]() }"),
+    ]).unwrap();
+    let first = project(&cache, "u,v");
+    checked(&project(&cache, "u,v"), &[]);
+    let warm = project(&cache, "v,u");
+    checked(&warm, &["a", "b"]);
+    let cold = project(&Cache::new(), "v,u");
+    let answer = |b: &Build| b.modules["b"].declarations()[0].unfolding.unwrap();
+    assert_ne!(answer(&first), answer(&warm));
+    assert_eq!(answer(&warm), answer(&cold));
+    assert_eq!(warm.modules["b"].interface(), cold.modules["b"].interface());
+}
+
+#[test]
+fn generic_spacing_rejects_stale_cache_like_cold_build() {
+    for body in ["fn answer -> Nat { id<Nat>(0) }",
+                 "fn pick(x: Nat := id<Nat>(0)) -> Nat { x }"] {
+        let cache = Cache::new();
+        let project = |dir: &Cache, src: &str| build(&dir.0, &[
+            ("a", &format!("fn id<A>(x: A) -> A {{ x }} {src}")),
+        ]);
+        project(&cache, body).unwrap();
+        let spaced = body.replace("id<", "id <");
+        let cold = project(&Cache::new(), &spaced).unwrap_err();
+        let warm = project(&cache, &spaced).unwrap_err();
+        assert_eq!(warm.to_string(), cold.to_string());
+    }
+}
