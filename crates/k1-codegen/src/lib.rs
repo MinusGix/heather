@@ -126,6 +126,16 @@ struct Lower<'a> {
     fuel: Fuel,
 }
 
+// Direct applications can specialize predicates such as CertifiedEntry's
+// Valid : K → V → Sort. Its result determines whether a field occupies a
+// slot, so substitute before lowering the constructor or its match arms.
+fn type_family(mut ty: &Expr) -> bool {
+    while let Pi(_, result) = &**ty {
+        ty = result;
+    }
+    matches!(**ty, Sort(_))
+}
+
 impl Lower<'_> {
     fn head(&self, e: &Expr) -> Result<Expr> {
         Ok(self.env.whnf_in(0, &self.ctx, e, BUDGET)?)
@@ -425,7 +435,7 @@ impl Lower<'_> {
             }
         }
         if let Lam(t, b) = &**h
-            && matches!(*self.head(t)?, Sort(_))
+            && type_family(&self.head(t)?)
         {
             let body = self.fuel.sub(b, &args[0])?;
             return Ok(*self.term(&body.apps(args[1..].iter().cloned()))?);

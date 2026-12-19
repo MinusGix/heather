@@ -1,0 +1,160 @@
+#![forbid(unsafe_code)]
+
+mod support;
+
+use heather_elab_v2::Module;
+use heather_k1::{Expr, Node::Const};
+use heather_k1_codegen::{Error, Ir, erase};
+use heather_syntax_v2::parse_file;
+
+fn check(source: &str, calls: &str, cases: &[(&str, &str)]) -> Module {
+    let mut m = Module::default();
+    m.extend(&parse_file(source)).unwrap();
+    m.extend(&parse_file(calls)).unwrap();
+    for &(name, expected) in cases {
+        eprintln!("checking {name}");
+        support::oracle(m.env(), root(&m, name), expected);
+    }
+    m
+}
+
+fn root(m: &Module, name: &str) -> Expr {
+    Const(m.lookup(name).unwrap(), vec![]).expr()
+}
+
+#[test]
+fn pair() {
+    check(
+        include_str!("../../k1-corpus/wave1/pair.hthr"),
+        "fn swapped -> Pair<Nat, Nat> { Pair::swap(MkPair(2, 7)) }",
+        &[("swapped", "3[7,2]")],
+    );
+}
+
+#[test]
+fn erased() {
+    // This module declares only a record and an eta theorem. K1 treats
+    // Erased as nominal data; the runtime fn convention is a separate pass.
+    check(
+        include_str!("../../k1-corpus/wave1/erased.hthr"),
+        "fn generation -> Erased<Nat> { MkErased(8) }
+         fn projected -> Nat { generation.value }
+         fn evidence -> Erased<Squash(Nat)> { MkErased(MkSquash(8)) }",
+        &[("generation", "2[8]"), ("projected", "8"), ("evidence", "2[]")],
+    );
+}
+
+#[test]
+fn location() {
+    // Distinct read/write functions make both uses of the outer lens observable.
+    check(
+        include_str!("../../k1-corpus/wave1/location.hthr"),
+        "fn lens -> Location<Nat, Nat> {
+             MkLocation(|s: Nat| Succ(s), |s: Nat, v: Nat| Succ(v))
+         }
+         fn inner -> Location<Nat, Nat> {
+             MkLocation(|s: Nat| Succ(Succ(s)), |s: Nat, v: Nat|
+                 match v { Zero => s, Succ(p) => p })
+         }
+         fn composed -> Location<Nat, Nat> { compose_location(lens, inner) }
+         fn read_result -> Nat { read_at(composed, 3) }
+         fn write_result -> Nat { write_at(composed, 3, 0) }
+         fn update -> Nat { write_at(composed, 3, 7) }",
+        &[("read_result", "6"), ("write_result", "5"), ("update", "7")],
+    );
+}
+
+#[test]
+fn option_result() {
+    check(
+        include_str!("../../k1-corpus/wave1/option_result.hthr"),
+        "fn success -> Result<Nat, Nat> { Option::ok_or(Some(3), 9) }
+         fn failure -> Result<Nat, Nat> { Option::ok_or(None<Nat>, 9) }",
+        &[("success", "3[3]"), ("failure", "4[9]")],
+    );
+}
+
+#[test]
+fn relation_function() {
+    check(
+        include_str!("../../k1-corpus/wave1/relation_function.hthr"),
+        "fn yes -> Nat { choose(True, 4, 6) }
+         fn no -> Nat { choose(False, 4, 6) }",
+        &[("yes", "4"), ("no", "6")],
+    );
+}
+
+#[test]
+fn certified_lookup() {
+    // Unit has decidable equality by eta. The first row wins. Exercise the
+    // other lookup_step arm separately, and specialize Valid at both layouts.
+    check(
+        include_str!("../../k1-corpus/wave1/certified_lookup.hthr"),
+        "fn valid(k: Unit, v: Nat) -> Sort { v == v }
+         fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl(Refl(x)) }
+         fn row -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 5, Refl(5)) }
+         fn other -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 8, Refl(8)) }
+         fn hit -> Option<Nat> { lookup(valid, equal, Triv, Cons(row, Cons(other, Nil))) }
+         fn data(k: Unit, v: Nat) -> Sort { Nat }
+         fn live -> CertifiedEntry<Unit, Nat>(data) { MkCertifiedEntry(Triv, 6, 2) }
+         fn live_hit -> Option<Nat> { lookup(data, equal, Triv, Cons(live, Nil)) }
+         fn miss -> Option<Nat> { lookup(valid, equal, Triv, Nil) }
+         fn found -> Nat { lookup_option_payload(9, hit) }
+         fn fallback -> Nat { lookup_option_payload(9, miss) }
+         fn skip -> Option<Nat> { lookup_step(Inr<Empty, Nat>(0), 2, Some(7)) }",
+        &[
+            ("row", "4[(),5]"),
+            ("live", "4[(),6,2]"),
+            ("live_hit", "3[6]"),
+            ("hit", "3[5]"),
+            ("miss", "2[]"),
+            ("found", "5"),
+            ("fallback", "9"),
+            ("skip", "3[7]"),
+        ],
+    );
+}
+
+#[test]
+fn logic() {
+    let m = check(
+        include_str!("../../k1-corpus/wave1/logic.hthr"),
+        "fn left -> Nat { or_pick(Inl<Nat, Empty>(1), 4, 6) }
+         fn right -> Nat { or_pick(Inr<Empty, Nat>(1), 4, 6) }
+         fn payload -> Nat { Or::left_or(Inl<Nat, Nat>(3), 8) }
+         fn defaulted -> Nat { Or::right_or(Inl<Nat, Nat>(3), 8) }
+         fn proof -> Squash(Nat) {
+             squash_join(squash_map(MkSquash(2), |x: Nat| MkSquash(x)))
+         }
+         fn plain(n: Nat) -> Nat { eq_succ_fn(n) }
+         fn keep(p: 3 == 3, q: Squash(Nat), n: Nat) -> Nat { eq_succ_fn(n) }
+         fn checked -> Nat { keep(Refl(), proof, 7) }
+         fn hidden(q: Squash(Empty)) -> Squash(Empty) { MkSquash(UnsquashEmpty(q)) }
+         fn impossible(q: Squash(Empty)) -> Nat {
+             ElimEmpty(|e: Empty| Nat, UnsquashEmpty(q))
+         }
+         fn recovered -> Nat { Squash::recover_with(proof, Inl(5)) }",
+        &[
+            ("left", "6"),
+            ("right", "4"),
+            ("payload", "3"),
+            ("defaulted", "8"),
+            ("checked", "8"),
+        ],
+    );
+    let lower = |name| erase(m.env(), &root(&m, name));
+    assert!(matches!(lower("proof").unwrap().ir(), Ir::Unit));
+    assert_eq!(lower("keep").unwrap().c99(), lower("plain").unwrap().c99());
+    // Empty evidence under Squash disappears. A live elimination still needs
+    // an impossibility proof before codegen can remove the control-flow edge.
+    assert!(matches!(lower("hidden").unwrap().ir(), Ir::Unit));
+    assert_eq!(
+        lower("impossible").unwrap_err(),
+        Error::Unsupported("absurd elimination")
+    );
+    // Even the untaken refutation branch must pass the opaque dependency audit.
+    assert_eq!(
+        lower("recovered").unwrap_err(),
+        Error::Opaque(m.lookup("false_elim").unwrap())
+    );
+}
