@@ -35,7 +35,8 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   all arguments. Named arguments fill header slots before positional ones.
   Each hole is fresh, including a named hole.
 - Use `Pi(|x: A| B)`, `Sigma(|x: A| B)`, `(x, y)` in checking position,
-  and `.0` or `.1`. The pair keeps its full expected type. Use `x == y`
+  and `.0` or `.1`. The pair keeps its full expected type. Without an expected
+  type, two inferable components give a nondependent Sigma. Use `x == y`
   for `Id`, `Refl()` with an expected equality, or `Refl(x)` to infer one.
   `J(m, base, path)` checks a motive over a fresh endpoint **and** path.
   The other primitive forms follow the K1 node names and argument order.
@@ -50,9 +51,15 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   induction hypotheses in recursive field order. This exposes mutual folds
   without recursive global definitions. Variable indices and the target are
   abstracted from the expected type. Other members get constant motives.
+  For one Nat index on a nonmutual family, an inferred motive can
+  discriminate zero from successor. Arms provably on the other side
+  may be omitted, as in `match xs { Cons(_, x, _) => x }` at length Succ(n).
   Implicit recursive calls require an unannotated match as the whole
-  function body. Pass a direct child and keep all other arguments unchanged.
-  Their types must still agree after substitution. When a call uses an
+  function body. Pass a direct child. Nat folds and first-order, unindexed
+  nonmutual folds generalize explicit parameters whose types do not mention
+  the parent and which occur in no later parameter type. Named induction
+  hypotheses use the current arguments. Other parameters must stay fixed
+  and still type-check after substitution. When a call uses an
   induction hypothesis, no arm may capture the original matched parameter,
   including base cases and arms for other mutual members. Use explicit
   induction hypotheses for nested folds and custom motives.

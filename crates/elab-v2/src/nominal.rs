@@ -10,6 +10,7 @@ pub(super) struct Family {
     elim: u32,
     pub(super) ctors: Vec<(String, u32)>,
     fields: Vec<String>,
+    direct_fold: bool,
 }
 
 fn header(item: &Item) -> (&s::Header,Option<Idx>) {
@@ -69,7 +70,7 @@ impl Elab<'_> {
         }
         for (i,&r) in roots.iter().enumerate() {
             let id = first+i as u32;
-            let mut family = Family {first,count,params:p,elim:rec+i as u32,ctors:vec![],fields:vec![]};
+            let mut family = Family {first,count,params:p,elim:rec+i as u32,ctors:vec![],fields:vec![],direct_fold:false};
             match &self.ast[r].kind.item {
                 Item::Inductive(_,_,cs) => {
                     for c in cs {
@@ -117,6 +118,13 @@ impl Elab<'_> {
                 }
                 _ => unreachable!(),
             }
+            let member = &members[i];
+            let mut rec = member.ctors.iter().flat_map(|c| &c.fields).filter_map(|f| match f {
+                FieldDecl::Rec {tele,..} => Some(tele),
+                _ => None,
+            }).peekable();
+            family.direct_fold = count==1 && member.indices.is_empty()
+                && rec.peek().is_some() && rec.all(Vec::is_empty);
             self.pending.families.push((id,family));
         }
         self.finish()?;
@@ -157,7 +165,7 @@ impl Elab<'_> {
         }
         Ok(FieldDecl::Plain(t.clone()))
     }
-    fn apply_known(&self, term: &mut E, ty: &mut E, arg: E) -> Result<()> {
+    pub(super) fn apply_known(&self, term: &mut E, ty: &mut E, arg: E) -> Result<()> {
         *ty = self.sub(&self.pi(ty)?.1,&arg)?;
         *term = term.app(arg);
         Ok(())
@@ -213,6 +221,47 @@ impl Elab<'_> {
         self.unify(&ty,expected,span)?;
         Ok(term)
     }
+    // Generalize explicit leaves of the parameter telescope. No fixed
+    // argument (including the major premise) may depend on a varied one.
+    fn fold_goal(&mut self, x: &E, expected: &E) -> Result<(E,Vec<E>)> {
+        let Var(i) = **x else { return Ok((expected.clone(),vec![])) };
+        let n = self.ctx.len();
+        let parent = n-1-i as usize;
+        let mut fixed = vec![false;n];
+        fixed[parent] = true;
+        for (j,t) in self.ctx.types.iter().enumerate() {
+            self.mark_locals(t,&mut fixed[..j])?;
+        }
+        let mut args = vec![];
+        let mut used = vec![false;n];
+        let mut dom = vec![];
+        for (j,p) in self.function.unwrap().params.iter().enumerate() {
+            if fixed[j] || p.kind.mode!=Mode::Explicit { continue }
+            let (v,t) = self.local(j)?;
+            used[parent] = false;
+            self.mark_locals(&t,&mut used)?;
+            if used[parent] { continue }
+            self.varied.push(j);
+            args.push(v);
+            dom.push(self.up(&t,dom.len())?);
+        }
+        let body = abstract_vars(self.work.get_mut(),&args,expected)?;
+        Ok((bind(&dom,body,false),args))
+    }
+    // For Succ(n), abstract n over the predecessor before introducing
+    // the unused Nat IH. The outer motive binds the index and scrutinee.
+    fn split_motive(&mut self, case: &NatCase, dom: &[E], expected: &E, level: &L) -> Result<E> {
+        let sort = Sort(level.clone()).expr();
+        let unit = Unit(level.clone()).expr();
+        let (base,step) = match case {
+            NatCase::Succ(k) => (unit,abstract_vars(self.work.get_mut(),std::slice::from_ref(k),expected)?),
+            NatCase::Zero => (expected.clone(),unit),
+        };
+        let family = Lam(Nat.expr(),sort.clone()).expr();
+        let step = Lam(Nat.expr(),Lam(sort,self.up(&step,1)?).expr()).expr();
+        let body = ElimNat(family,self.up(&base,2)?,self.up(&step,2)?,var(1)).expr();
+        Ok(bind(dom,body,true))
+    }
     pub(super) fn match_term(&mut self, scrut: Idx, annotation: Option<Idx>,
                             arms: &[Node<Arm>], expected: &E, span: Span) -> Result<E> {
         let (x,ty) = self.infer(scrut)?;
@@ -233,13 +282,16 @@ impl Elab<'_> {
         let take = |cases: &mut HashMap<_,_>, name: &str| cases.remove(name)
             .ok_or_else(||err(format!("missing arm {name}")));
         if matches!(&*ty,Nat) {
+            let (goal,args) = if defining.is_some() { self.fold_goal(&x,expected)? }
+                else { (expected.clone(),vec![]) };
+            let expected = &goal;
             let m = if let Some(i) = annotation {
                 let sort = Sort(self.sort_of(expected)?).expr();
                 self.check(i,&Pi(Nat.expr(),sort).expr())?
             } else { motive(self.work.get_mut(),&[Nat.expr()],std::slice::from_ref(&x),expected)? };
             let (ps,z) = take(&mut cases,"Zero")?;
             if !ps.is_empty() { return Err(err("Zero takes no arguments")) }
-            let base = self.check(z,&m.app(Zero.expr()))?;
+            let base = self.minor(defining,ps,z,m.app(Zero.expr()),0,&[])?;
             let (ps,s) = take(&mut cases,"Succ")?;
             if !cases.is_empty() { return Err(err("unexpected arm")) }
             let step_ty = Pi(Nat.expr(),Pi(self.up(&m,1)?.app(var(0)),
@@ -247,14 +299,19 @@ impl Elab<'_> {
             let step = self.minor(defining, ps, s, step_ty, 1, &[Some(0)])?;
             if defining.is_some() { self.check_fold(&x,&[base.clone(),step.clone()])? }
             self.unify(&m.app(x.clone()),expected,span)?;
-            return Ok(ElimNat(m,base,step,x).expr())
+            return Ok(ElimNat(m,base,step,x).expr().apps(args))
         }
         let (h,args) = ty.spine();
         let Const(id,us) = &**h else { return Err(err("expected inductive scrutinee")) };
         if !matches!(self.module.env.decl(*id)?.kind,Kind::Ind) { return Err(err("expected inductive")) }
         let family = &self.module.families[id];
+        let (goal,initial) = if defining.is_some() && family.direct_fold {
+            self.fold_goal(&x,expected)?
+        } else { (expected.clone(),vec![]) };
+        let expected = &goal;
+        let level = self.sort_of(expected)?;
         let mut ls = us.clone();
-        ls.push(self.sort_of(expected)?);
+        ls.push(level.clone());
         let mut ty = self.signature(family.elim,&ls)?;
         let mut term = Const(family.elim,ls).expr();
         for a in &args[..family.params] { self.apply_known(&mut term,&mut ty,a.clone())? }
@@ -269,13 +326,21 @@ impl Elab<'_> {
             },
             None => &[],
         };
+        // With a missing arm, split one rigid Nat index in the motive.
+        // The opposite case returns Unit at the very same universe.
+        let split = if annotation.is_none() && family.count==1 && targets.len()==2
+            && family.ctors.iter().any(|(name,_)| !cases.contains_key(name.as_str())) {
+            nat_case(&self.whnf(&targets[0])?)
+        } else { None };
         for (index,j) in members.clone().enumerate() {
             let goal = self.pi(&ty)?.0;
             let m = if let Some(&i) = motives.get(index) {
                 self.check(i,&goal)?
             } else {
                 let (dom,_) = strip_pi(goal);
-                if j==*id { motive(self.work.get_mut(),&dom,&targets,expected)? }
+                if let Some(case) = &split {
+                    self.split_motive(case,&dom,expected,&level)?
+                } else if j==*id { motive(self.work.get_mut(),&dom,&targets,expected)? }
                 else { bind(&dom,self.up(expected,dom.len())?,true) }
             };
             self.apply_known(&mut term,&mut ty,m)?;
@@ -283,16 +348,29 @@ impl Elab<'_> {
         let mut branches = vec![];
         for j in members {
             for (name,cid) in &self.module.families[&j].ctors {
-                let (ps,b) = take(&mut cases,name)?;
-                let Kind::Ctor {fields,..} = &self.module.env.decl(*cid)?.kind else { unreachable!() };
-                // Every recursive field gets an IH. Only a direct child of
-                // the matched family can also stand for a recursive self call.
-                let children: Vec<_> = fields.iter().enumerate().filter_map(|(i, field)| {
-                    let FieldDecl::Rec { member, tele, .. } = field else { return None };
-                    let direct = tele.is_empty() && family.first + u32::from(*member) == *id;
-                    Some(direct.then_some(i))
-                }).collect();
-                let minor = self.minor(defining, ps, b, self.pi(&ty)?.0, fields.len(), &children)?;
+                let minor_ty = self.pi(&ty)?.0;
+                let minor = if let Some((ps,b)) = cases.remove(name.as_str()) {
+                    let Kind::Ctor {fields,..} = &self.module.env.decl(*cid)?.kind else { unreachable!() };
+                    // Every recursive field gets an IH. Only a direct child of
+                    // the matched family can also stand for a recursive self call.
+                    let children: Vec<_> = fields.iter().enumerate().filter_map(|(i, field)| {
+                        let FieldDecl::Rec { member, tele, .. } = field else { return None };
+                        let direct = tele.is_empty() && family.first + u32::from(*member) == *id;
+                        Some(direct.then_some(i))
+                    }).collect();
+                    self.minor(defining, ps, b, minor_ty, fields.len(), &children)?
+                } else {
+                    // Rec minors end in motive(result index, constructor).
+                    // Require a clash even when the requested result is Unit.
+                    let (dom,result) = strip_pi(minor_ty);
+                    let missing = || err(format!("missing arm {name}"));
+                    let Some(case) = &split else { return Err(missing()) };
+                    let indices = result.spine().1;
+                    let other = nat_case(&self.whnf(indices.first().ok_or_else(missing)?)?);
+                    if !matches!((case,other), (NatCase::Zero,Some(NatCase::Succ(_)))
+                        | (NatCase::Succ(_),Some(NatCase::Zero))) { return Err(missing()) }
+                    bind(&dom,Triv(level.clone()).expr(),true)
+                };
                 if defining.is_some() { branches.push(minor.clone()) }
                 self.apply_known(&mut term,&mut ty,minor)?;
             }
@@ -301,7 +379,7 @@ impl Elab<'_> {
         if defining.is_some() { self.check_fold(&x,&branches)? }
         for t in targets { self.apply_known(&mut term,&mut ty,t)? }
         self.unify(&ty,expected,span)?;
-        Ok(term)
+        Ok(term.apps(initial))
     }
     // An IH computes the fold with the original environment. Once a self
     // call uses one, no branch may close over the original scrutinee.
@@ -333,8 +411,19 @@ impl Elab<'_> {
         if let Some(Var(i)) = x.map(|t| &**t) {
             for (j,&child) in children.iter().enumerate() {
                 if let Some(child) = child {
-                    self.recursion.push((n - 1 - *i as usize, n + child, n + fields + j));
+                    self.recursion.push(Child { parent:n-1-*i as usize, field:n+child,
+                        ih:n+fields+j, initial:n+width });
                 }
+            }
+        }
+        // Open the generalized motive after fields and IHs. Respect
+        // pattern shadowing, including a child named like an accumulator.
+        if x.is_some() {
+            for &level in &self.varied {
+                let (a,b) = self.pi(&ty)?;
+                let name = self.ctx.names[level].filter(|&s| self.ctx.local(s)==Some(level));
+                self.ctx.push(name,a);
+                ty = b;
             }
         }
         let b = self.check(body,&ty)?;
@@ -345,9 +434,23 @@ impl Elab<'_> {
     }
 }
 
+enum NatCase { Zero, Succ(E) }
+fn nat_case(t: &E) -> Option<NatCase> {
+    match &**t {
+        Zero | NatLit(0) => Some(NatCase::Zero),
+        Succ(k) => Some(NatCase::Succ(k.clone())),
+        NatLit(n) => Some(NatCase::Succ(NatLit(n-1).expr())),
+        _ => None,
+    }
+}
+
 // Abstract variable indices and the target simultaneously. Non-variable
 // scrutinees use a constant motive, avoiding guesses about occurrences.
 pub(super) fn motive(fuel: &mut Fuel, dom: &[E], targets: &[E], expected: &E) -> Result<E> {
+    Ok(bind(dom,abstract_vars(fuel,targets,expected)?,true))
+}
+fn abstract_vars(fuel: &mut Fuel, targets: &[E], expected: &E) -> Result<E> {
+    if targets.is_empty() { return Ok(expected.clone()) }
     fuel.charge(targets.len())?;
     let mut positions = HashMap::new();
     for (j,t) in targets.iter().rev().enumerate() {
@@ -361,5 +464,5 @@ pub(super) fn motive(fuel: &mut Fuel, dom: &[E], targets: &[E], expected: &E) ->
         }
         Ok(None)
     })?;
-    Ok(bind(dom,body,true))
+    Ok(body)
 }

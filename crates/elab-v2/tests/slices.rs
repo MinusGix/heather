@@ -325,7 +325,41 @@ fn rigid_and_fallback_instances_merge_newest_first() {
 }
 
 #[test]
+fn rigid_nat_indices() {
+    good(r#"
+        inductive V: Nat -> Sort { Z: V(0), S(n: Nat, v: V(n)): V(Succ(n)) }
+        fn at_zero(v: V(0)) -> Sort { match v { Z => Nat } }
+        theorem reduces: at_zero(Z) == Nat = Refl();
+    "#);
+    bad(r#"
+        inductive T: Nat -> Sort { Any(n: Nat): T(n), One: T(1) }
+        fn partial(t: T(1)) -> Unit { match t { One => () } }
+    "#,"missing arm Any");
+}
+
+#[test]
+fn varied_parameters_use_local_levels() {
+    good(r#"
+        fn swap(a: Nat, n: Nat, b: Nat) -> Nat {
+            match n { Zero => a, Succ(k) => swap(b,k,a) }
+        }
+        theorem swapped: swap(2,3,7) == 7 = Refl();
+        fn shadow(n: Nat, a: Nat) -> Nat {
+            match n { Zero => a, Succ(a) => shadow(a,Succ(a)) }
+        }
+        theorem result: shadow(2,7) == 1 = Refl();
+    "#);
+    bad("fn f(n: Nat, a: Nat) -> Nat { match n { Zero => a, Succ(k) => f(a,k) } }","direct child");
+}
+
+#[test]
 fn recursive_folds_cannot_capture_the_parent() {
+    bad("fn f(n: Nat, a: Nat) -> Nat { match n { Zero => a, Succ(k) => f(k,n) } }","captures parent");
+    bad("fn f(n: Nat, a: Nat) -> Nat { match n { Zero => n, Succ(k) => f(k,Succ(a)) } }","captures parent");
+    good(r#"
+        fn count(n: Nat, a: Nat) -> Nat { match n { Zero => a, Succ(k) => count(k,Succ(a)) } }
+        theorem ok: count(3,4) == 7 = Refl();
+    "#);
     bad("fn f(n: Nat) -> Nat { match n { Zero => n, Succ(k) => f(k) } }","captures parent");
     bad(r#"
         fn g(n: Nat) -> Nat {

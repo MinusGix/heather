@@ -11,8 +11,11 @@ fn fold.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B -> B, z: B, xs
 fn append.[u](implicit A: Sort(u), xs: List(A), ys: List(A)) -> List(A) {
     match xs { Nil => ys, Cons(x, _, ih) => Cons(x, ih) }
 }
+fn rev_acc.[u](implicit A: Sort(u), xs: List(A), acc: List(A)) -> List(A) {
+    match xs { Nil => acc, Cons(x, tail) => rev_acc(tail, Cons(x, acc)) }
+}
 fn reverse.[u](implicit A: Sort(u), xs: List(A)) -> List(A) {
-    match xs { Nil => Nil, Cons(x, _, ih) => append(ih, Cons(x, Nil)) }
+    rev_acc(xs, Nil)
 }
 fn map.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs: List(A)) -> List(B) {
     match xs { Nil => Nil, Cons(x, _, ih) => Cons(f(x), ih) }
@@ -49,20 +52,32 @@ theorem map_append.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs
         Cons(x, _, ih) => cong(|t: List(B)| Cons(f(x), t), ih)
     }
 }
-theorem length_snoc.[u](implicit A: Sort(u), xs: List(A), x: A):
-    length(append(xs, Cons(x, Nil))) == Succ(length(xs)) {
+theorem length_append_nil.[u](implicit A: Sort(u), xs: List(A)):
+    length(xs) == length(append(xs, Nil)) {
     match xs {
         Nil => Refl(),
         Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih)
     }
 }
-theorem length_rev.[u](implicit A: Sort(u), xs: List(A)): length(reverse(xs)) == length(xs) {
+theorem length_append_cons.[u](implicit A: Sort(u), xs: List(A), x: A, ys: List(A)):
+    Succ(length(append(xs, ys))) == length(append(xs, Cons(x, ys))) {
     match xs {
         Nil => Refl(),
-        Cons(x, tail, ih) => trans(length_snoc(reverse(tail), x), cong(|n: Nat| Succ(n), ih))
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih)
     }
 }
+theorem length_rev_acc.[u](implicit A: Sort(u), xs: List(A), acc: List(A)):
+    length(rev_acc(xs, acc)) == length(append(acc, xs)) {
+    match xs {
+        Nil => length_append_nil(acc),
+        Cons(x, tail) => trans(length_rev_acc(tail, Cons(x, acc)), length_append_cons(acc, x, tail))
+    }
+}
+theorem length_rev.[u](implicit A: Sort(u), xs: List(A)): length(reverse(xs)) == length(xs) =
+    length_rev_acc(xs, Nil);
 
 fn types -> List(Sort) { Cons(Nat, Cons(Unit, Nil)) }
 theorem high_rev: length(reverse(types)) == 2 = Refl();
 theorem split_rev: uncons(reverse(Cons(1, Cons(2, Nil)))) == Some(Both(2, Cons(1, Nil))) = Refl();
+theorem rev_order: rev_acc(Cons(1, Cons(2, Cons(3, Nil))), Cons(4, Nil)) ==
+    Cons(3, Cons(2, Cons(1, Cons(4, Nil)))) = Refl();
