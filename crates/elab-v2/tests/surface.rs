@@ -160,3 +160,18 @@ fn binary_refl() {
         theorem agree127: encode(127) == count(127) = Refl();
         theorem agree255: encode(255) == count(255) = Refl();"));
 }
+
+#[test]
+fn qualified_constructor_alias_rejects_collisions_in_both_orders() {
+    bad("inductive T { C } namespace T { axiom C: Nat; }", "duplicate global");
+    bad("namespace T { axiom C: Nat; } inductive T { C }", "duplicate global");
+}
+
+#[test]
+fn family_namespace_allows_noncolliding_helpers() {
+    good("
+        inductive T { C }
+        namespace T { fn helper(x: T) -> T { x } }
+        fn use -> T { T::helper(T::C) }
+    ");
+}

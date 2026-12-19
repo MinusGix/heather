@@ -234,7 +234,6 @@ struct Elab<'a> {
     univs: HashMap<SymId, u16>,
     generic_levels: HashMap<SymId,L>,
     reserved: usize,
-    generalized: u16,
     metas: solve::MetaStore,
     function: Option<&'a s::Header>,
     recursion: Vec<Child>,
@@ -248,7 +247,7 @@ struct Elab<'a> {
 impl<'a> Elab<'a> {
     fn new(module: &'a Module, ast: &'a s::Ast<'a>) -> Self {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
-            scope: "", generic_levels: HashMap::new(), reserved: 0, generalized: 0,
+            scope: "", generic_levels: HashMap::new(), reserved: 0,
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
             defining: None, recursive: false, varied: vec![], function: None, recursion: vec![], searching: HashMap::new() }
@@ -266,22 +265,24 @@ impl<'a> Elab<'a> {
     fn global(&self, name: &str) -> Option<&Global> {
         self.pending.names.get(name).or_else(|| self.module.names.get(name))
     }
-    // Try each lexical prefix, then the root. A family qualifier additionally
-    // asserts ownership of a constructor in that family's namespace.
+    // Check only this exact path, including family-qualified constructors.
+    // Publication must not reject a name merely visible in an outer scope.
+    fn exact(&self, name: &str) -> Option<&Global> {
+        if let Some(g) = self.global(name) { return Some(g) }
+        let (owner,ctor) = name.rsplit_once("::")?;
+        let f = self.module.families.get(&self.global(owner)?.id)?;
+        let (_,id) = f.ctors.iter().find(|(n,_)| n == ctor)?;
+        let key = owner.rsplit_once("::").map_or_else(||ctor.to_owned(),
+            |(parent,_)|format!("{parent}::{ctor}"));
+        self.global(&key).filter(|g| g.id == *id)
+    }
+    // Try each lexical prefix, then the root.
     fn resolve(&self, name: &str) -> Option<&Global> {
         let mut scope = self.scope;
         loop {
             let full = if scope.is_empty() { std::borrow::Cow::Borrowed(name) }
                 else { std::borrow::Cow::Owned(format!("{scope}{name}")) };
-            if let Some(g) = self.global(&full) { return Some(g) }
-            if let Some((owner,ctor)) = full.rsplit_once("::")
-                && let Some(g) = self.global(owner)
-                && let Some(f) = self.module.families.get(&g.id)
-                && let Some((_,id)) = f.ctors.iter().find(|(n,_)| n == ctor) {
-                let key = owner.rsplit_once("::").map_or_else(||ctor.to_owned(),
-                    |(parent,_)|format!("{parent}::{ctor}"));
-                return self.global(&key).filter(|g| g.id == *id)
-            }
+            if let Some(g) = self.exact(&full) { return Some(g) }
             if scope.is_empty() { return None }
             scope = scope[..scope.len()-2].rfind("::").map_or("",|i|&scope[..i+2]);
         }
@@ -311,25 +312,20 @@ impl<'a> Elab<'a> {
     }
     // Only generalize still-open header levels. Explicit holes elsewhere
     // remain errors. Reserved rigid slots keep meta IDs disjoint throughout.
-    fn generalize_levels(&mut self, h: &s::Header) -> Result<()> {
-        if self.generic_levels.is_empty() { return Ok(()) }
-        self.drain()?;
+    fn finish_header(&mut self, h: &s::Header) -> Result<u16> {
+        let mut count = self.univs.len() as u16;
+        if !self.generic_levels.is_empty() { self.drain()? }
         for p in &h.params {
             if let Some(l) = self.generic_levels.get(&p.kind.name.kind) {
                 let l = self.level_zonk(l)?;
                 if let [(id,0)] = l.offsets() && usize::from(*id) >= self.rigid() {
-                    let n = self.univs.len() as u16 + self.generalized;
-                    self.unify_level(&l,&L::param(n),p.span)?;
-                    self.generalized += 1;
+                    self.unify_level(&l,&L::param(count),p.span)?;
+                    count += 1;
                 }
             }
         }
-        Ok(())
-    }
-    fn finish_header(&mut self, h: &s::Header) -> Result<u16> {
-        self.generalize_levels(h)?;
         self.finish()?;
-        Ok(self.univs.len() as u16 + self.generalized)
+        Ok(count)
     }
     fn parameters(&self, params: &[Node<Param>]) -> Vec<Parameter> {
         params.iter().map(|p| Parameter {
@@ -341,7 +337,7 @@ impl<'a> Elab<'a> {
     }
     fn publish_as(&mut self, name: String, span: Span, id: u32, params: Vec<Parameter>) -> Result<()> {
         let name = format!("{}{name}",self.scope);
-        if self.module.names.contains_key(&name) || self.pending.names.contains_key(&name) {
+        if self.exact(&name).is_some() {
             return Err(err("duplicate global").at(span))
         }
         self.pending.names.insert(name, Global { id, params: params.into() });

@@ -155,6 +155,10 @@ impl Elab<'_> {
                         ps.extend(self.parameters(&c.kind.params));
                         let name = self.ast[c.kind.name.kind];
                         let name = if matches!(item,Item::Struct(..)) { format!("Mk{name}") } else { name.to_owned() };
+                        let owner = self.ast[header(item).0.name.kind];
+                        if self.exact(&format!("{}{owner}::{name}",self.scope)).is_some() {
+                            return Err(err("duplicate global").at(c.kind.name.span))
+                        }
                         self.publish_as(name.clone(),c.kind.name.span,next,ps)?;
                         family.ctors.push((name,next));
                         next += 1;

@@ -524,14 +524,25 @@ impl Elab<'_> {
         })?;
         Ok(())
     }
-    pub(super) fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<Vec<E>> {
+    pub(super) fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
         let mut terms: Vec<_> = std::iter::once(goal).chain(proofs).collect();
         let ctx = self.kernel_ctx(&terms,false)?;
         terms.extend(&ctx);
-        if !self.dependencies(&terms)?.is_empty() {
+        // Treat open header levels as rigid only in the tactic kernel. Keep
+        // their slot indices so final zonking also substitutes into the proof.
+        let mut levels = self.univs.len() as u16;
+        let mut headers = HashSet::new();
+        for l in self.generic_levels.values() {
+            if let [(id,0)] = self.level_zonk(l)?.offsets()
+                && let Some(i) = self.metas.level_id(*id) {
+                headers.insert(Key::Level(i));
+                levels = levels.max(*id + 1);
+            }
+        }
+        if self.dependencies(&terms)?.iter().any(|key| !headers.contains(key)) {
             return Err(err("tactic needs a fully resolved goal and rules"))
         }
-        Ok(ctx)
+        Ok((ctx,levels))
     }
     // Keep indices stable by replacing unused assumptions with Nat. Mark
     // dependencies backwards so a used domain retains all its own locals.

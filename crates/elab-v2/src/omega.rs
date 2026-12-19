@@ -64,7 +64,7 @@ impl Elab<'_> {
             };
             if arithmetic { hyps.push(var(i)) }
         }
-        let ctx = self.tactic_ctx(goal,&hyps)?;
+        let (ctx,_) = self.tactic_ctx(goal,&hyps)?;
         let decl = laws.prove(&ctx,goal,WORK).map_err(|e| match e {
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),

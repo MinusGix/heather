@@ -284,3 +284,29 @@ fn omega_after_nominal_blocks_and_opaque_proofs() {
     ")).unwrap();
     assert!(matches!(m.env().decl(m.lookup("prior").unwrap()).unwrap().kind,heather_k1::Kind::Opaque));
 }
+
+#[test]
+fn tactics_preserve_flexible_header_universes() {
+    for proof in [
+        "have h: 0 = 0 := by simp;",
+        "have h: x = x := by simp;",
+        "have h: A = A := by simp;",
+        "have h: 0 = 0 := by omega;",
+        "have h: x = y := by rw(p);",
+    ] {
+        let src = format!("
+            fn fixed<A>(x: A, y: A, p: x = y) -> Sort {{ {proof} A }}
+            fn poly<A>(x: A, y: A, p: x = y) -> A {{ {proof} x }}
+            fn mixed<B, A>(x: A, y: A, p: x = y) -> Sort {{ {proof} B }}
+        ");
+        let mut module = Module::default();
+        let mut decls = vec![];
+        module.extend_with(&parse_file(&src), |d| decls.push(d))
+            .unwrap_or_else(|e| panic!("{proof} {e:?}"));
+        let env = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
+        for (name, levels) in [("fixed", 0), ("poly", 1), ("mixed", 1)] {
+            let decl = env.decl(module.lookup(name).unwrap()).unwrap();
+            assert_eq!(decl.univ_params, levels, "{name} {proof}");
+        }
+    }
+}

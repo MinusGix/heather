@@ -210,15 +210,14 @@ impl<'a> Elab<'a> {
         } else {
             args.iter().map(|a|self.infer(a.kind.value).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
-        // The tactic kernel needs a closed universe telescope.
-        if let Some(h) = self.function { self.generalize_levels(h)? }
+        if !self.generic_levels.is_empty() { self.drain()? }
         let goal = self.zonk(expected)?;
         if name=="omega" { return self.omega(&goal) }
         // Match branches can leave the motive applied to a constructor.
         let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
-        let ctx = self.tactic_ctx(&goal,&proofs)?;
-        let mut simp = Simp::in_context(self.module.env(),self.univs.len() as u16 + self.generalized,&ctx);
+        let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
+        let mut simp = Simp::in_context(self.module.env(),levels,&ctx);
         let mut steps = args;
         let result = match name {
             "chain_eq" => {
