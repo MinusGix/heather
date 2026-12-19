@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All eight modules
-use only Lean and Std. The audit lists all 97 explicitly named public theorems.
+use only Lean and Std. The audit lists all 98 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -17,7 +17,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 97 public theorems are checked without admitted proofs or project axioms.
+All 98 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -35,7 +35,7 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
 | K1.Nominal | `independent`, `list_positive`, `vec_positive`, `only_proj` |
-| K1.CheckSound | `infer_sound`, `convert_sound`, `check_sound` |
+| K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 
 ## Reading the judgments
 
@@ -67,25 +67,44 @@ Rust checker refinement remain open.
 
 `K1.CheckSound` covers every constructor of `K1.Expr`, including strict
 equality, both empty eliminators, `UnsquashEmpty` and globals. For any
-signature D, depth n and context G, the three guarantees are
+signature D, depth n and context G, the four guarantees are
 
 * `infer D n G e = some A` implies `HasType D G e A`.
 * `check D n G e A = true` implies `HasType D G e A`.
 * `convert D n G A B = some u` implies `Conv D G (.Sort u) A B`.
+* `convertAt D n G T a b = true` implies `Conv D G T a b`.
 
 Synthesis returns a direct derivation internally. Checking accepts an
-exact type match or uses typed conversion. Comparison follows weak-head
-steps on either side, checking every vertex at a common sort. It also
-descends through Pi and Squash. The compiler erases the proofs. The
-`#guard` examples in the module run during the build.
+exact type match or uses typed conversion. The compiler erases the proofs.
+The `#guard` examples in the module run during the build.
+
+Type comparison follows weak-head steps on either side at a common sort.
+It compares Pi and Sigma codomains under the left domain and checks the
+right codomain again under the right domain. It descends into Squash,
+Id and SEq. Id and SEq compare endpoints at the left carrier and recheck
+the right endpoints at the right carrier. Matching applications and
+projections can also compare as types when their congruence yields a sort.
+
+Term comparison checks the endpoints at the requested type, even for
+reflexivity and irrelevance. It uses irrelevance at Unit, Empty, SEmpty,
+SEq and Squash. It compares functions (including lambdas) by application
+to a fresh variable and pairs by projections, using the left first
+projection in the second component's type. It compares successors and
+unfolds Nat literals one layer against Zero or Succ. Congruence covers
+App, Fst, Snd, Refl, J, ElimNat and both empty eliminators. A change of
+comparison type requires a typed conversion path and endpoint typings
+at both types. A raw reduction alone never justifies conversion.
 
 `fuel` suggests depth 64. Each synthesis or comparison layer calls the
-preceding layer, with zero returning `none` (checking reports `false`).
+preceding layer, with zero returning `none` (Boolean queries report `false`).
 Depth does not bound total work, structural traversals or signature calls.
 Failure is inconclusive. Formation and elimination require syntactically
 visible heads, including a literal Sigma annotation for pairs. Search
-does not try the special `freshApp` rule, eta, irrelevance, literal
-expansion or other congruences. Conversion compares types only.
+does not try the special `freshApp` rule. It suppresses eta while comparing
+application heads and projection operands to avoid immediately repeating
+a neutral comparison. It does not enumerate intermediate terms or try
+all possible types for congruence. For example, a dependent comparison
+can fail when the right term cannot be rechecked at the left result type.
 
 The implications require no extra hypotheses. As with the judgments,
 callers supply a valid signature and well-formed context for the intended
