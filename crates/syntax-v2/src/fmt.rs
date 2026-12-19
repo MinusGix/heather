@@ -51,14 +51,20 @@ impl Printer<'_> {
     fn params(&mut self, params: &[Node<Param>], lambda: bool) {
         if params.is_empty() { return; }
         self.text(if lambda { "|" } else { "(" });
-        self.list(params, ", ", |p, n| {
-            p.text(match n.kind.mode {
-                Mode::Explicit => "", Mode::Implicit => "implicit ",
-                Mode::Inst => "inst ", Mode::Mut => "mut ",
-            });
-            p.name(n.kind.name);
-            p.annotation(Some(n.kind.ty));
-        });
+        for (i,n) in params.iter().enumerate() {
+            if i != 0 { self.text(", "); }
+            if i == 0 || params[i-1].kind.ty != n.kind.ty {
+                self.text(match n.kind.mode {
+                    Mode::Explicit => "", Mode::Implicit if n.kind.braced => "{",
+                    Mode::Implicit => "implicit ", Mode::Inst => "inst ", Mode::Mut => "mut ",
+                });
+            }
+            self.name(n.kind.name);
+            if params.get(i+1).is_none_or(|next| next.kind.ty != n.kind.ty) {
+                self.annotation(Some(n.kind.ty));
+                if n.kind.braced { self.text("}"); }
+            }
+        }
         self.text(if lambda { "| " } else { ")" });
     }
 
@@ -70,7 +76,18 @@ impl Printer<'_> {
             self.list(&h.universes, ", ", |p, &n| p.name(n));
             self.text("]");
         }
-        self.params(&h.params, false);
+        let n = h.params.partition_point(|p| p.kind.generic);
+        if n > 0 {
+            self.text("<");
+            self.list(&h.params[..n], ", ", |p, a| {
+                p.name(a.kind.name);
+                if !matches!(p.ast[a.kind.ty].kind, Expr::InferredSort) {
+                    p.annotation(Some(a.kind.ty));
+                }
+            });
+            self.text(">");
+        }
+        self.params(&h.params[n..], false);
     }
 
     fn decl(&mut self, id: DeclId) {
@@ -86,7 +103,9 @@ impl Printer<'_> {
             }
             Theorem(h, ty, proof) => {
                 self.header("theorem ", h); self.annotation(Some(*ty));
-                self.text(" = "); self.expr(*proof); self.text(";");
+                if matches!(self.ast[*proof].kind, Expr::Block(..)) {
+                    self.text(" "); self.expr(*proof);
+                } else { self.text(" = "); self.expr(*proof); self.text(";"); }
             }
             Axiom(h, ty) => { self.header("axiom ", h); self.annotation(Some(*ty)); self.text(";"); }
             Inductive(h, ty, ctors) => {
@@ -101,6 +120,10 @@ impl Printer<'_> {
             }
             Coinductive(h, ty, fs) => {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
+            }
+            Namespace(name, ids) => {
+                self.text("namespace "); self.name(*name); self.text(" ");
+                self.braces(|p| for &id in ids { p.line(); p.decl(id); });
             }
             Mutual(ids) => {
                 self.text("mutual ");
@@ -138,7 +161,7 @@ impl Printer<'_> {
                 self.text(match binding {
                     Binding::Let => "let ", Binding::Var => "var ", Binding::Const => "const ",
                 });
-                self.name(name); self.annotation(ty); self.text(" = "); self.expr(value);
+                self.name(name); self.annotation(ty); self.text(" := "); self.expr(value);
             }
             Assign(x, y) => { self.expr(x); self.text(" = "); self.expr(y); }
             Eval(x) => self.expr(x),
@@ -172,6 +195,7 @@ impl Printer<'_> {
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
+                InferredSort => self.text("Sort(_)"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
                 Group(x) => todo.extend([S("("), E(*x), S(")")]),
@@ -196,14 +220,18 @@ impl Printer<'_> {
                 Binary(op, l, r) => todo.extend([E(*l), S(operator(*op)), E(*r)]),
                 Project(x, n) => todo.extend([E(*x), S("."), S(self.ast[n.kind])]),
                 Try(x) => todo.extend([E(*x), S("?")]),
-                Call(f, args) => {
-                    todo.extend([E(*f), S("(")]);
+                Call(f, args) | Generic(f, args, _) => {
+                    let generic = matches!(self.ast[id].kind, Generic(..));
+                    let open = match self.ast[id].kind {
+                        Generic(_,_,true) => "::<", Generic(..) => "<", _ => "(",
+                    };
+                    todo.extend([E(*f), S(open)]);
                     for (i, a) in args.iter().enumerate() {
                         if i > 0 { todo.push(S(", ")); }
                         if let Some(n) = a.kind.name { todo.extend([S(self.ast[n.kind]), S(" = ")]); }
                         todo.push(E(a.kind.value));
                     }
-                    todo.push(S(")"));
+                    todo.push(S(if generic { ">" } else { ")" }));
                 }
                 Lambda(ps, x) => { self.params(ps, true); self.expr(*x); }
                 By(x) => { self.text("by "); self.expr(*x); }

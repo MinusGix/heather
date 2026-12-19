@@ -32,7 +32,7 @@ impl Elab<'_> {
         let first = self.module.env.len() as u32;
         let count = roots.len();
         let (h,_) = header(&self.ast[roots[0]].kind.item);
-        let univ_params = self.universes(h)?;
+        self.universes(h)?;
         let params = self.telescope(&h.params)?;
         let p = params.len();
         let mut members = vec![];
@@ -53,7 +53,13 @@ impl Elab<'_> {
                     if !self.same(a,b)? { return Err(err("different mutual parameters")) }
                 }
             }
-            let result = if let Some(t) = annotation { self.ty(t)?.0 } else { Sort(L::zero()).expr() };
+            let result = if let Some(t) = annotation { self.ty(t)?.0 } else {
+                let mut sort = L::zero();
+                for (param, domain) in hd.params.iter().zip(&params) {
+                    if param.kind.generic && let Sort(u) = &**domain { sort = sort.max(u); }
+                }
+                Sort(sort).expr()
+            };
             let (indices,sort) = strip_pi(result.clone());
             let Sort(l) = &*sort else { return Err(err("family must end in Sort")) };
             members.push(IndDecl { indices, sort:l.clone(), ctors: vec![] });
@@ -82,7 +88,7 @@ impl Elab<'_> {
                         if !members[i].indices.is_empty() { return Err(err("struct needs a sort")) }
                         family.fields = fs.iter().map(|f|self.ast[f.kind.name.kind].to_owned()).collect();
                         let params = fs.iter().map(|f| Node { span:f.span, kind:Param {
-                            name:f.kind.name, mode:Mode::Explicit, ty:f.kind.value,
+                            generic:false, braced:false, name:f.kind.name, mode:Mode::Explicit, ty:f.kind.value,
                         }}).collect();
                         generated = Node { span:h.name.span, kind:s::Ctor { name:h.name, params, result:None }};
                         std::slice::from_ref(&generated)
@@ -126,7 +132,7 @@ impl Elab<'_> {
                     }
                     family.elim = first+1+fs.len() as u32;
                     self.pending.families.push((id,family));
-                    self.finish()?;
+                    let univ_params = self.finish_header(h)?;
                     let member = members.pop().unwrap();
                     return Ok(Decl::CoInd(k::CoIndDecl { univ_params,params:self.zonks(&params)?,
                         indices:self.zonks(&member.indices)?,sort:self.level_zonk(&member.sort)?,
@@ -143,7 +149,7 @@ impl Elab<'_> {
                 && rec.peek().is_some() && rec.all(Vec::is_empty);
             self.pending.families.push((id,family));
         }
-        self.finish()?;
+        let univ_params = self.finish_header(h)?;
         for m in &mut members {
             m.indices = self.zonks(&m.indices)?;
             m.sort = self.level_zonk(&m.sort)?;
@@ -240,7 +246,7 @@ impl Elab<'_> {
         let t = self.whnf(expected)?;
         let (h,args) = t.spine();
         let Const(id,us) = &**h else { return Err(err("expected codata")) };
-        if target.len()!=1 || self.module.lookup(self.ast[target[0].kind])!=Some(*id) ||
+        if self.path(target)?.map(|g|g.id)!=Some(*id) ||
             !matches!(self.module.env.decl(*id)?.kind,Kind::CoInd) {
             return Err(err("wrong corec target"))
         }
@@ -375,7 +381,18 @@ impl<'m> Elab<'m> {
             let (_,pat) = row.tests.remove(pos);
             let node = &self.ast[pat];
             let (name,ps) = match &node.kind {
-                Pattern::Path(p,ps) => (self.ast[self.path(p)?],ps.as_deref().unwrap_or_default()),
+                Pattern::Path(p,ps) => {
+                    let name = self.ast[p.last().unwrap().kind];
+                    if p.len()>1 {
+                        let id = self.path(p)?.unwrap().id;
+                        if !constant(ty).and_then(|i|self.module.families.get(&i))
+                            .is_some_and(|f| (f.first..f.first+f.count as u32).any(|i|
+                                self.module.families[&i].ctors.iter().any(|(_,c)|*c==id))) {
+                            return Err(err("unexpected qualified constructor").at(node.span))
+                        }
+                    }
+                    (name,ps.as_deref().unwrap_or_default())
+                }
                 Pattern::Nat(n) if self.ast[*n]=="0" => ("Zero",&[][..]),
                 _ => return Err(err("expected constructor pattern").at(node.span)),
             };
@@ -631,7 +648,7 @@ impl<'m> Elab<'m> {
             for (level,p) in tests {
                 if level>=n && let Pattern::Path(path,None) = &self.ast[p].kind && let [name] = path.as_slice() {
                     let label = self.ast[name.kind];
-                    let ctor = if level>=n+fields { false } else if label=="Zero" || self.module.lookup(label).is_some() {
+                    let ctor = if level>=n+fields { false } else if label=="Zero" || self.resolve(label).is_some() {
                         let t = self.whnf(&self.local(level)?.1)?;
                         matches!(*t,Nat) && label=="Zero" ||
                             constant(&t).and_then(|id|self.module.families.get(&id))

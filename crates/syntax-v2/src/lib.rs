@@ -89,6 +89,7 @@ pub enum Item {
     Inductive(Header, Option<ExprId>, Vec<Node<Ctor>>),
     Struct(Header, Option<ExprId>, Vec<Node<Field>>),
     Coinductive(Header, Option<ExprId>, Vec<Node<Field>>),
+    Namespace(Name, Vec<DeclId>),
     Mutual(Vec<DeclId>),
 }
 
@@ -117,12 +118,14 @@ pub enum Mode { Explicit, Implicit, Inst, Mut }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Param {
+    pub generic: bool,
+    pub braced: bool,
     pub mode: Mode,
     pub name: Name,
     pub ty: ExprId,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arg {
     pub name: Option<Name>,
     pub value: ExprId,
@@ -142,12 +145,15 @@ pub enum Expr {
     Nat(SymId),
     Str(SymId),
     Hole(Option<Name>),
+    InferredSort,
     Sort(Option<ExprId>),
     Group(ExprId),
     Tuple(Vec<ExprId>),
     Lambda(Vec<Node<Param>>, ExprId),
     Unary(Unary, ExprId),
     Binary(Binary, ExprId, ExprId),
+    /// Type applications retain explicit `::<` for unbounded argument lists.
+    Generic(ExprId, Vec<Node<Arg>>, bool),
     Call(ExprId, Vec<Node<Arg>>),
     Universes(ExprId, Vec<ExprId>),
     Project(ExprId, Name),

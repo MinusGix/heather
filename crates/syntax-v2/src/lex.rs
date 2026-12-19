@@ -7,10 +7,10 @@ pub enum Kind {
     Ident, Nat, Str, Hole, Sort,
     Import, Pub, Fn, Theorem, Axiom, Inductive, Coinductive, Mutual,
     Implicit, Inst, Mut, Let, Const, Var, Return, For, While,
-    If, Else, Match, Corec, By, Struct, Where,
+    If, Else, Match, Corec, By, Namespace, Struct, Where,
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Dot, Comma, Semi, Colon, Scope, Question, At, Pipe,
-    Assign, FatArrow, Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge,
+    Assign, Define, FatArrow, Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge,
     Plus, Minus, Star, Slash, Percent, Bang,
     Invalid, Eof,
 }
@@ -27,7 +27,7 @@ fn word(text: &str) -> Kind {
         "mut" => Mut, "let" => Let, "const" => Const, "var" => Var,
         "return" => Return, "for" => For, "while" => While,
         "if" => If, "else" => Else, "match" => Match, "corec" => Corec,
-        "by" => By, "struct" => Struct, "where" => Where,
+        "namespace" => Namespace, "by" => By, "struct" => Struct, "where" => Where,
         _ => Ident,
     }
 }
@@ -75,6 +75,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                     }
                 }
             }
+            ':' if take(&mut chars, '=') => Define,
             ':' if take(&mut chars, ':') => Scope,
             '-' if take(&mut chars, '>') => Arrow,
             '=' if take(&mut chars, '>') => FatArrow,

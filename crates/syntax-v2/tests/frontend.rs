@@ -152,7 +152,13 @@ fn explicit_calls_and_comparisons() {
         assert_eq!(a[args[3].kind.name.unwrap().kind], "T");
         assert!(matches!(a[args[4].kind.value].kind, Expr::Hole(Some(_))));
     }
-    for bad in ["Vec<T>", "f.[]", "f(x.y = z)", "f(x = )", "x >> y", "(x, ,)"] {
+    // Equality is available in type arguments. Value calls still reject
+    // a projected name as a named argument.
+    let a = clean("axiom t: f(x.y = z);");
+    let Expr::Call(_, args) = &a[ty(&a)].kind else { panic!() };
+    assert!(matches!(a[args[0].kind.value].kind, Expr::Binary(Binary::Eq, ..)));
+    assert!(parse_decl("fn t -> T { f(x.y = z) }").is_err());
+    for bad in ["Vec<>", "f.[]", "f(x = )", "x >> y", "(x, ,)"] {
         assert!(parse_decl(&format!("axiom a(): {bad};")).is_err(), "{bad}");
     }
 }

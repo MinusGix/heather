@@ -2,7 +2,7 @@
 
 `elaborate(source)` parses one file and returns a checked `Module`.
 `Module::extend(&ast)` handles further files with independent symbol tables.
-It rejects parse errors before starting and commits one root at a time.
+It rejects parse errors before starting and commits declarations in order within each namespace.
 On a type error the earlier prefix is still usable. Use `lookup` and
 `env` for the absolute K1 IDs and their checked signatures.
 `Module::extend_with(&ast, |decl| decls.push(decl))` also exports the
@@ -27,9 +27,14 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
 ## Surface conventions
 
 - Functions are transparent. Theorems are opaque. Axioms are assumptions.
-  This prototype has one flat namespace per module. Constructor names must
-  be unique even when used with a family qualifier. Imports, visibility
+  Nested `namespace Foo { ... }` blocks publish names as `Foo::name`.
+  Lookup tries locals, the current namespace, enclosing namespaces and
+  finally the root. Constructor names must be unique in their namespace. Imports, visibility
   enforcement and imperative syntax are outside this slice.
+- `fn id<A>(x: A) -> A { x }` gives `A` an implicit type `Sort(?u)`.
+  Open header levels become universe parameters. `<A: Sort>` fixes the
+  level to zero. Supply a leading argument with `id<Nat>(0)` or infer it
+  with `id(0)`. `{a, b: Nat}` introduces two implicit parameters.
 - `Sort` means `Sort(0)`. Level expressions support parameters, constants,
   constant offsets, binary `max` and holes. Use `@id.[u](A, x)` to supply
   all arguments. Named arguments fill header slots before positional ones.
@@ -131,7 +136,10 @@ Like K1-ref, use external process and stack limits for adversarial inputs.
 
 ## Equality proofs
 
-In a position with an expected equality, write `by { simp(rule1, rule2) }`.
+In a position with an expected equality, write `by { simp(rule1, rule2) }`
+or `by simp(rule1, rule2)`. A bare `by simp` takes no arguments.
+`by rw(p)` calls `rewrite_exact`. Parsing a tactic name does not register
+a solver. In particular, this version has no `omega` producer.
 Each argument is a proof term. Use a theorem name for a first-order
 pattern, an application for a specialization, or a local equality for an
 exact rewrite. For example, `by { simp(@length_rev.[u]) }` gives the

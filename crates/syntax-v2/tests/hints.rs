@@ -6,17 +6,13 @@ fn legacy_boundaries_and_recovery() {
     const NEXT: &str = "pub fn after() -> Nat { 0 }";
     for (bad, token, found, hint) in [
         ("fn List::foo<A>(x: A) -> A { x }", "::", Scope, "plain declaration name"),
-        ("fn f<A>(x: A) -> A { x }", "<", Lt, "implicit A: Sort"),
-        ("fn f(α: List<Nat>) -> Nat { 0 }", "<", Lt, "List(Nat)"),
-        ("fn f -> List<Nat> { xs }", "<", Lt, "List(Nat)"),
-        ("axiom a: M::List < // type\n Nat >;", "<", Lt, "List(Nat)"),
-        ("theorem t(x: Nat): x = x { refl }", "=", Assign, "`==` for identity"),
+        ("fn f<A(x: A) -> A { x }", "(", LParen, "generic parameter"),
+        ("fn f({x: Nat) -> Nat { x }", ")", RParen, "}"),
+        ("fn f(a, b) -> Nat { a }", ")", RParen, "shared parameter"),
         ("fn f -> (x: Nat) -> P(x) { g }", ":", Colon, "Pi(|x: Nat| ...)"),
-        ("fn f(a, b: Nat) -> Nat { a }", ",", Comma, "a: Nat, b: Nat"),
-        ("fn f({x: Nat}) -> Nat { x }", "{", LBrace, "implicit x: Nat"),
         ("record BitVec(n: Nat) { bits: [Bool; n] }", "record", Ident, "single-constructor"),
         ("struct Point { x = Nat }", "=", Assign, ":"),
-        ("theorem t: T { have h: T = p; h }", "have", Ident, "typed `let`"),
+        ("theorem t: T { have h := p; h }", ":=", Define, "typed `have`"),
         ("theorem t: T { calc { x } }", "calc", Ident, "by { ... }"),
     ] {
         let err = parse_decl(bad).unwrap_err();
@@ -37,12 +33,18 @@ fn legacy_boundaries_and_recovery() {
 #[test]
 fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
     for src in [
+        "fn f<A>(x: A) -> A { x }",
+        "fn f(α: List<Nat>) -> List<Nat> { α }",
+        "fn f({a, b: Nat}, x, y: Nat) -> Nat { a }",
+        "theorem t(x: Nat): x = x { have h: x = x := Refl(); h }",
+        "theorem t(x: Nat): (x = x) = Refl();",
+        "namespace M { theorem t: T { by omega } }",
         "fn record(implicit A: Sort, x: A) -> List(A) { List::singleton(x) }",
         "theorem t(x: Nat): x == x = Refl(x);",
         "theorem t: T { let have: T = calc(); have }",
         "axiom f: Pi(|x: Nat| P(x));",
         "axiom p: a<b>c;",
-        "fn f -> a<b> { c } { d }",
+        "fn f -> a < b > { c } { d }",
     ] {
         parse_decl(src).unwrap();
     }
@@ -54,4 +56,14 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
     ] {
         assert_eq!(parse_decl(src).unwrap_err().expected, expected);
     }
+}
+
+#[test]
+fn namespace_recovery() {
+    let src = "namespace M { axiom a: T; fn bad<> axiom b: T; } axiom c: T;";
+    let a = parse_file(src);
+    assert_eq!(a.errors, [parse_decl(src).unwrap_err()]);
+    assert_eq!(a.roots.len(), 2);
+    let heather_syntax_v2::Item::Namespace(_, members) = &a[a.roots[0]].kind.item else { panic!() };
+    assert_eq!(members.len(), 2);
 }

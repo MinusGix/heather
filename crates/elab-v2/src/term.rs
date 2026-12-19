@@ -53,10 +53,17 @@ impl<'a> Elab<'a> {
         let pair = match &self.ast[i].kind {
             X::By(block) => {
                 let goal = expected.ok_or_else(||err("tactic needs an expected type"))?;
-                if let X::Block(stmts,Some(call)) = &self.ast[*block].kind
-                    && stmts.is_empty()
-                    && let X::Call(h,args) = &self.ast[*call].kind
-                    && let Some(name) = self.ident(*h) {
+                let call = match &self.ast[*block].kind {
+                    X::Block(stmts,Some(call)) if stmts.is_empty() => *call,
+                    _ => *block,
+                };
+                let (h,args) = match &self.ast[call].kind {
+                    X::Call(h,args) => (*h,args.as_slice()),
+                    _ if call == *block => (call,&[][..]),
+                    _ => return Err(err("expected one tactic call in by block")),
+                };
+                if let Some(name) = self.ident(h) {
+                    let name = if name == "rw" { "rewrite_exact" } else { name };
                     return checked(self.tactic(name,goal,args)?)
                 }
                 return Err(err("expected one tactic call in by block"))
@@ -131,7 +138,7 @@ impl<'a> Elab<'a> {
                 self.project(x,&t,self.ast[name.kind])?
             }
             X::Call(h,args) => self.call(*h,args,span,expected)?,
-            X::Path(_) | X::Unary(s::Unary::Explicit,_) | X::Universes(..) =>
+            X::Generic(..) | X::Path(_) | X::Unary(s::Unary::Explicit,_) | X::Universes(..) =>
                 self.call(i,&[],span,expected)?,
             _ => return Err(err("unsupported expression")),
         };
@@ -152,7 +159,7 @@ impl<'a> Elab<'a> {
                     _ => std::slice::from_ref(&first.kind.value),
                 };
                 for &x in xs {
-                    let id = self.ident(x).and_then(|n|self.module.lookup(n))
+                    let id = if let X::Path(p) = &self.ast[x].kind { self.path(p)?.map(|g|g.id) } else { None }
                         .filter(|&id|matches!(self.module.env().decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
                         .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
                     folds.push(id);
@@ -167,12 +174,14 @@ impl<'a> Elab<'a> {
         } else {
             args.iter().map(|a|self.infer(a.kind.value).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
+        // The tactic kernel needs a closed universe telescope.
+        if let Some(h) = self.function { self.generalize_levels(h)? }
         let goal = self.zonk(expected)?;
         // Match branches can leave the motive applied to a constructor.
         let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
         let ctx = self.tactic_ctx(&goal,&proofs)?;
-        let mut simp = Simp::in_context(self.module.env(),self.univs.len() as u16,&ctx);
+        let mut simp = Simp::in_context(self.module.env(),self.univs.len() as u16 + self.generalized,&ctx);
         let mut steps = args;
         let result = match name {
             "chain_eq" => {
@@ -432,6 +441,17 @@ impl<'a> Elab<'a> {
         Ok((t,u))
     }
     fn call(&mut self, mut h: Idx, args: &[Node<Arg>], span: Span, expected: Option<&E>) -> Result<(E,E)> {
+        // Explicit type arguments occupy just the leading slots. Later
+        // implicit parameters and instances still use ordinary insertion.
+        let combined;
+        let (angle_count,args) = if let X::Generic(f,types,_) = &self.ast[h].kind {
+            h = *f;
+            let all = if args.is_empty() { types.as_slice() } else {
+                combined = types.iter().chain(args).cloned().collect::<Vec<_>>();
+                combined.as_slice()
+            };
+            (types.len(),all)
+        } else { (0,args) };
         let mut ls = None;
         if let X::Universes(f,us) = &self.ast[h].kind {
             ls = Some(us.iter().map(|i|self.level(*i)).collect::<Result<Vec<_>>>()?);
@@ -442,7 +462,7 @@ impl<'a> Elab<'a> {
         } else { false };
         let mut params = Arc::default();
         let (mut term,mut ty) = if let X::Path(p) = &self.ast[h].kind {
-            let sym = self.path(p)?;
+            let sym = p.last().unwrap().kind;
             let name = self.ast[sym];
             if p.len() == 1 && let Some(i) = self.ctx.local(sym) {
                 if ls.is_some() { return Err(err("local cannot take universes")) }
@@ -454,8 +474,10 @@ impl<'a> Elab<'a> {
                     }
                 }
                 (v,t)
-            } else if let Some(g) = self.module.names.get(name)
-                .or_else(||self.pending.names.get(name)) {
+            } else if p.len()==1 && self.function.is_some_and(|h| h.name.kind == sym) {
+                if ls.is_some() { return Err(err("recursive calls inherit universes")) }
+                return self.recursive_call(args,explicit,span,expected)
+            } else if let Some(g) = self.path(p)? {
                 let id = g.id;
                 params = g.params.clone();
                 let us = if let Ok(entry) = self.module.env.decl(id) {
@@ -466,9 +488,6 @@ impl<'a> Elab<'a> {
                     us
                 };
                 (Const(id,us.clone()).expr(),self.signature(id,&us)?)
-            } else if self.function.is_some_and(|h| h.name.kind == sym) {
-                if ls.is_some() { return Err(err("recursive calls inherit universes")) }
-                return self.recursive_call(args,explicit,span,expected)
             } else {
                 if args.iter().any(|x|x.kind.name.is_some()) { return Err(err("unexpected named argument")) }
                 return self.primitive(name,ls,args,span,expected).map_err(|e|e.at(self.ast[h].span))
@@ -488,7 +507,11 @@ impl<'a> Elab<'a> {
         }
         let mut pos = positional.into_iter();
         let mut obligations = vec![];
-        for p in params.iter() {
+        for (i,p) in params.iter().enumerate() {
+            if i < angle_count && named.contains_key(p.name.as_ref()) {
+                return Err(err("duplicate argument").at(span))
+            }
+            let explicit = explicit || i < angle_count;
             let input = named.remove(p.name.as_ref()).or_else(|| {
                 if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
             });
