@@ -11,9 +11,8 @@
 //!   the baseline key is the label, not the size.
 //! - **Phase split.** A corpus case reports where its time went — parse,
 //!   elaborate, kernel gate — so a regression names its layer. The split is
-//!   measured *inside* the timed closure (`crate::stats::kernel_ns` plus a
-//!   parse the fixture times itself) and min-tracked across rounds like the
-//!   total.
+//!   measured on the validation run using the elaborator's parse and
+//!   kernel-gate timers.
 //! - **Guards.** Frontend work is orders of magnitude more expensive than a
 //!   kernel tree walk (`ir_v1.hthr` is ~a minute, and an uncapped deep
 //!   check once reached ~22 GB — CLAUDE.md), so every case declares a budget:
@@ -36,9 +35,7 @@ use std::time::Instant;
 
 thread_local! {
     /// Set for exactly one run of each case — the validation run — and read
-    /// by the fixtures, which do their phase attribution only then. The
-    /// attribution costs an extra parse; inside a sampled round that would
-    /// be measuring the benchmark instead of the elaborator.
+    /// by the fixtures to keep phase bookkeeping out of sampled rounds.
     static PROBING: Cell<bool> = const { Cell::new(false) };
 }
 

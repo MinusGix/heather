@@ -411,6 +411,12 @@ pub fn take_cow_sites() -> String {
 // The kernel-gate compatibility surface
 // ---------------------------------------------------------------------------
 
+/// Cumulative parse time on this thread. Take the difference across a run
+/// to attribute the parsing actually performed by that run.
+pub fn parse_ns() -> u64 {
+    REG.with(|r| r.timers[Timer::Parse as usize].get())
+}
+
 /// Nanoseconds spent in the kernel gate on this thread since the last
 /// [`reset_kernel_ns`].
 ///

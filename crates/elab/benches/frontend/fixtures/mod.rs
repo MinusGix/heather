@@ -26,7 +26,6 @@ use heather_kernel::rc::Rc;
 use std::time::Instant;
 
 use heather_elab::{Elaborator, IndexedRoute, SemanticImage, stats};
-use heather_syntax::parse_file;
 
 use crate::harness::{Family, Phases};
 
@@ -141,24 +140,22 @@ pub fn validate_route(
     e
 }
 
-/// Attribute this run's phases — **only on the harness's probe run**, never
-/// on a sampled one.
-///
-/// The parse has to be timed on its own pass: it is a pure function of the
-/// source, so a second parse measures the same work the run did, and
-/// instrumenting `check_source` from inside would put a branch in the
-/// elaborator for the benchmark's benefit. That extra pass costs time, which
-/// is precisely why it must not happen inside a sampled round —
-/// `crate::harness::probing` is the flag that keeps the two apart.
-fn measure_phases(src: &str, cell: &Rc<Cell<Phases>>, total_ns: u64) {
+/// Take both phase deltas inside the same probe as the total. A separate
+/// parse can be descheduled for longer than the entire original check.
+fn measure_phases(cell: &Cell<Phases>, run: impl FnOnce() -> u64) -> u64 {
     if !crate::harness::probing() {
-        return;
+        return run();
     }
-    let t = Instant::now();
-    let parsed = parse_file(src);
-    let parse_ns = t.elapsed().as_nanos() as u64;
-    assert!(parsed.is_ok(), "a fixture that does not parse");
-    cell.set(Phases { parse_ns, kernel_ns: stats::kernel_ns(), total_ns });
+    let parse = stats::parse_ns();
+    let kernel = stats::kernel_ns();
+    let start = Instant::now();
+    let result = run();
+    cell.set(Phases {
+        total_ns: start.elapsed().as_nanos() as u64,
+        parse_ns: stats::parse_ns() - parse,
+        kernel_ns: stats::kernel_ns() - kernel,
+    });
+    result
 }
 
 /// A run over a whole **import closure**, in the order the CLI's loader
@@ -189,23 +186,15 @@ pub fn fresh_closure_runner(
     let out = cell.clone();
     let first: Diagnosis = Rc::new(RefCell::new(None));
     let seen = first.clone();
-    // The phase split is attributed against the root's source, which is the
-    // file the split is a statement about.
-    let root = modules.last().expect("a closure has a root")[0].src.clone();
-    let run = move || {
-        stats::reset_kernel_ns();
-        let t = Instant::now();
+    let run = move || measure_phases(&out, || {
         let mut e = Elaborator::with_prelude().expect("prelude");
         if let Err(error) = check_closure(&mut e, &modules)
             && seen.borrow().is_none()
         {
             *seen.borrow_mut() = Some(error);
         }
-        let done = e.psi().bindings.len() as u64;
-        let total_ns = t.elapsed().as_nanos() as u64;
-        measure_phases(&root, &out, total_ns);
-        done
-    };
+        e.psi().bindings.len() as u64
+    });
     (run, cell, first)
 }
 
@@ -249,15 +238,10 @@ fn check_closure(e: &mut Elaborator, modules: &[Vec<heather_cli::loader::Module>
 pub fn cloned_runner(base: Elaborator, src: String) -> (impl Fn() -> u64, Rc<Cell<Phases>>) {
     let cell = Rc::new(Cell::new(Phases::default()));
     let out = cell.clone();
-    let run = move || {
-        stats::reset_kernel_ns();
-        let t = Instant::now();
+    let run = move || measure_phases(&out, || {
         let mut e = base.clone();
-        let errs = e.check_source(&src);
-        let total_ns = t.elapsed().as_nanos() as u64;
-        measure_phases(&src, &out, total_ns);
-        errs.len() as u64
-    };
+        e.check_source(&src).len() as u64
+    });
     (run, cell)
 }
 
@@ -267,14 +251,9 @@ pub fn cloned_runner(base: Elaborator, src: String) -> (impl Fn() -> u64, Rc<Cel
 pub fn image_runner(image: SemanticImage, src: String) -> (impl Fn() -> u64, Rc<Cell<Phases>>) {
     let cell = Rc::new(Cell::new(Phases::default()));
     let out = cell.clone();
-    let run = move || {
-        stats::reset_kernel_ns();
-        let t = Instant::now();
+    let run = move || measure_phases(&out, || {
         let mut e = image.elaborator();
-        let errs = e.check_source(&src);
-        let total_ns = t.elapsed().as_nanos() as u64;
-        measure_phases(&src, &out, total_ns);
-        errs.len() as u64
-    };
+        e.check_source(&src).len() as u64
+    });
     (run, cell)
 }

@@ -50,6 +50,7 @@ fn every_family_builds_validates_and_runs_one_round() {
         assert!(point.min_ns > 0.0, "family `{}` measured nothing", fam.name);
         // Every family that reports a split must report a plausible one.
         if let Some(ph) = point.phases {
+            assert!(ph.parse_ns > 0, "family `{}`: missing parse time", fam.name);
             assert!(
                 ph.total_ns >= ph.parse_ns + ph.kernel_ns,
                 "family `{}`: split exceeds the run it came from",

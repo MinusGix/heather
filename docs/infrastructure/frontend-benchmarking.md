@@ -80,16 +80,15 @@ case that reports one and recorded in the baseline as `split` rows. Its job is
 to make a regression **name its layer**, so it is never a failure on its own:
 `--check` prints moved phases under the case they belong to, tagged `where`.
 
-The split is measured on one instrumented run (the same run that validates the
-fixture), not min-of-rounds, because attributing the parse costs an extra
-parse and that must not happen inside a sampled round. Read it as proportions,
-not as a measurement.
+The split uses timer deltas from the same run that validates the fixture.
+For a closure this includes parsing every checked module. Read the split as
+proportions of that run. The sampled rounds omit phase bookkeeping.
 
 What the three phases mean exactly:
 
 | phase | what is in it |
 |---|---|
-| `parse` | `heather_syntax::parse_file`, timed on its own pass |
+| `parse` | `heather_syntax::parse_file`, timed by the elaborator during the check |
 | `kernel` | the `typing::check_type` + `check_term` **gate** that every finished declaration passes (`crates/elab/src/stats.rs`) — all three gate sites, `gate.rs`'s list being the authority: an ordinary declaration, a `meta fn`, and a **generated** definition |
 | `elab` | the residue: everything the elaborator did, **including its own conversion and whnf calls into the kernel** |
 
