@@ -230,6 +230,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-k1-k0-check"
+version = "0.0.1"
+dependencies = [
+ "heather-core-kernel",
+ "heather-k1",
+ "heather-k1-arena",
+]
+
+[[package]]
 name = "heather-k1-modules"
 version = "0.0.1"
 dependencies = [
