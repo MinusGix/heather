@@ -196,6 +196,7 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2",
  "heather-k1",
+ "heather-k1-arena",
  "heather-syntax-v2",
 ]
 
@@ -205,6 +206,7 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2",
  "heather-k1",
+ "heather-k1-arena",
  "heather-syntax-v2",
 ]
 
@@ -223,6 +225,7 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2",
  "heather-k1",
+ "heather-k1-arena",
  "heather-syntax-v2",
 ]
 

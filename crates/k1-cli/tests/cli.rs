@@ -74,6 +74,8 @@ fn format_modes() {
 fn wire_round_trip_and_fuel() {
     let out = Temp::new("data.k1");
     run(&["wire", DATA, "-o", &out.0], true);
+    assert!(run(&["replay", "--arena", &out.0], true).contains("29 entries"));
+    assert!(run(&["replay", &out.0, "--arena", "--fuel", "0"], false).contains("fuel exhausted"));
     let bytes = fs::read(&out.0).unwrap();
     let decls = wire::decode(&bytes).unwrap();
     assert_eq!(decls.len(), 20);
@@ -88,6 +90,7 @@ fn wire_round_trip_and_fuel() {
     assert!(run(&["replay", &out.0, "--fuel", "0"], false).contains("fuel exhausted"));
     fs::write(&out.0, &bytes[..bytes.len() - 1]).unwrap();
     assert!(run(&["replay", &out.0], false).contains("malformed"));
+    assert!(run(&["replay", "--arena", &out.0], false).contains("malformed"));
 }
 
 #[test]
@@ -101,6 +104,7 @@ fn replay_rechecks_tampered_proof() {
     *body = Node::NatLit(0).expr();
     fs::write(&out.0, wire::encode(&decls).unwrap()).unwrap();
     assert!(run(&["replay", &out.0], false).contains("Mismatch"));
+    assert!(run(&["replay", "--arena", &out.0], false).contains("Mismatch"));
 }
 
 #[test]
@@ -144,4 +148,22 @@ fn wire_refuses_source_as_output() {
     fs::write(&file.0, src).unwrap();
     assert!(run(&["wire", &file.0, "-o", &file.0], false).contains("overwrite"));
     assert_eq!(fs::read_to_string(&file.0).unwrap(), src);
+}
+
+#[test]
+fn replay_nominal_and_axiom_counts() {
+    let src = Temp::new("nominal.hthr");
+    let out = Temp::new("nominal.k1w");
+    fs::write(
+        &src.0,
+        "inductive Bit { Off, On }
+        coinductive Bits { head: Bit, tail: Bits }
+        axiom input(): Bits;",
+    )
+    .unwrap();
+    run(&["wire", &src.0, "-o", &out.0], true);
+    let reference = run(&["replay", &out.0], true);
+    let arena = run(&["replay", &out.0, "--arena"], true);
+    assert_eq!(reference.split(" (").next(), arena.split(" (").next());
+    assert!(arena.contains("axioms: 1"));
 }

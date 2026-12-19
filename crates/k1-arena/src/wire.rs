@@ -120,7 +120,7 @@ impl Arena {
 
 // K1 exposes only binary max. Merge validated, distinct u16 keys in
 // balanced batches once on decode (at most 16 passes over any offset).
-fn decode_level(rows: &[Row], floor: u64) -> Option<k1::LevelExpr> {
+pub(super) fn decode_level(rows: &[Row], floor: u64) -> Option<k1::LevelExpr> {
     use k1::LevelExpr as L;
     match rows {
         [] => Some(L::constant(floor)),

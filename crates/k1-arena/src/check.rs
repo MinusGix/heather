@@ -25,13 +25,13 @@ pub(super) struct Entry {
 }
 
 impl Arena {
-    fn checker(&mut self, params: u16, fuel: u64) -> Checker<'_> {
+    fn checker(&mut self, params: u16, fuel: Fuel) -> Checker<'_> {
         Checker {
             base: self.prefix.len(),
             nat_types: self.nat_types,
             db: self,
             params,
-            f: Fuel::new(fuel),
+            f: fuel,
             ctx: vec![],
             inferred: HashMap::new(),
             converted: HashSet::new(),
@@ -39,6 +39,10 @@ impl Arena {
     }
     /// Publish only after checking both type and body. Only Def unfolds.
     pub fn add(&mut self, params: u16, decl: Decl, fuel: u64) -> Result<u32> {
+        self.add_metered(params, decl, &mut Fuel::new(fuel))
+    }
+
+    pub(super) fn add_metered(&mut self, params: u16, decl: Decl, fuel: &mut Fuel) -> Result<u32> {
         let id = u32::try_from(self.prefix.len()).map_err(|_| Error::Overflow)?;
         id.checked_add(1).ok_or(Error::Overflow)?;
         let ty = match decl {
@@ -48,7 +52,7 @@ impl Arena {
         if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
             self.validate_ids(&[b])?;
         }
-        self.transaction(params, fuel, |c| {
+        self.transaction_metered(params, fuel, |c| {
             c.sort_id(ty)?;
             let mut body = None;
             if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {

@@ -6,7 +6,7 @@ const HELP: &str = "Usage:
   heather-k1 check <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
   heather-k1 wire <file.hthr> -o <out.k1>
-  heather-k1 replay <file.k1> [--fuel <N>]
+  heather-k1 replay <file.k1w> [--arena] [--fuel <N>]
   heather-k1 parse <file.hthr>
 
 Formatting discards comments. Replay fuel defaults to 100000000.";
@@ -14,7 +14,7 @@ Formatting discards comments. Replay fuel defaults to 100000000.";
 enum Command<'a> {
     Check(Option<&'a str>),
     Format(FormatMode),
-    Replay(wire::Limits),
+    Replay(wire::Limits, bool),
     Parse,
 }
 
@@ -56,21 +56,29 @@ fn run(args: &[&str]) -> Result<(), String> {
         ["fmt", file] => (file, Format(FormatMode::Print)),
         ["fmt", file, "--write"] => (file, Format(FormatMode::Write)),
         ["fmt", file, "--check"] => (file, Format(FormatMode::Check)),
-        ["replay", file] => (file, Replay(wire::Limits::default())),
-        ["replay", file, "--fuel", n] => (
-            file,
-            Replay(wire::Limits {
-                fuel: n
+        ["replay", ref args @ ..] => {
+            let (file, arena, fuel) = match args {
+                [file] => (*file, false, None),
+                [file, "--arena"] | ["--arena", file] => (*file, true, None),
+                [file, "--fuel", n] => (*file, false, Some(n)),
+                [file, "--arena", "--fuel", n]
+                | ["--arena", file, "--fuel", n]
+                | [file, "--fuel", n, "--arena"] => (*file, true, Some(n)),
+                _ => return Err(HELP.into()),
+            };
+            let mut limits = wire::Limits::default();
+            if let Some(n) = fuel {
+                limits.fuel = n
                     .parse()
-                    .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?,
-                ..Default::default()
-            }),
-        ),
+                    .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?;
+            }
+            (file, Replay(limits, arena))
+        }
         _ => return Err(HELP.into()),
     };
     let start = Instant::now();
-    if let Replay(limits) = command {
-        return replay(path, limits, start);
+    if let Replay(limits, arena) = command {
+        return replay(path, limits, arena, start);
     }
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     if source.len() > u32::MAX as usize {
@@ -95,7 +103,7 @@ fn run(args: &[&str]) -> Result<(), String> {
         Format(mode) => format_file(path, &source, &ast, mode),
         Check(out) => check(path, &source, &ast, out, start),
         Parse => Ok(()),
-        Replay(_) => unreachable!(),
+        Replay(..) => unreachable!(),
     }
 }
 
@@ -162,8 +170,8 @@ fn check(
         heather_elab_v2::Module::default()
             .extend_with(ast, |decl| decls.push(decl))
             .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
-        let bytes = wire::encode(&decls)
-            .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
+        let bytes =
+            wire::encode(&decls).map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
         write(out, &bytes)?;
         println!("wrote {out} ({} bytes)", bytes.len());
     } else {
@@ -190,9 +198,14 @@ fn check(
     Ok(())
 }
 
-fn replay(path: &str, limits: wire::Limits, start: Instant) -> Result<(), String> {
+fn replay(path: &str, limits: wire::Limits, arena: bool, start: Instant) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let env = wire::replay(&bytes, limits).map_err(|e| {
+    let (entries, axioms) = if arena {
+        k1_arena::replay(&bytes, limits)
+    } else {
+        wire::replay(&bytes, limits).map(|env| (env.len(), count_axioms(&env)))
+    }
+    .map_err(|e| {
         let reason = match e {
             Error::Fuel => format!("fuel exhausted (limit {})", limits.fuel),
             Error::Wire => "malformed wire data or size limit exceeded".into(),
@@ -200,12 +213,7 @@ fn replay(path: &str, limits: wire::Limits, start: Instant) -> Result<(), String
         };
         format!("{path}: replay failed: {reason}")
     })?;
-    println!(
-        "{path}: replayed {} entries ({:.2} ms)",
-        env.len(),
-        ms(start)
-    );
-    let axioms = count_axioms(&env);
+    println!("{path}: replayed {} entries ({:.2} ms)", entries, ms(start));
     if axioms > 0 {
         println!("axioms: {axioms}");
     }

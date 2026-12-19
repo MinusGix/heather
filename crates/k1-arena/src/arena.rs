@@ -9,6 +9,9 @@ pub mod check;
 mod convert;
 #[path = "wire.rs"]
 mod wire;
+#[path = "replay.rs"]
+mod replay;
+pub use replay::replay;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]

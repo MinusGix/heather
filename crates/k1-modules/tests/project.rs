@@ -42,6 +42,8 @@ fn diamond_and_lazy_replay() {
     checked(&b, &["core","list","arith","app"]);
     assert_eq!(b.batches, [vec!["core"],vec!["arith","list"],vec!["app"]]);
     let warm = c.diamond(CORE);
+    warm.verify_segment_arena("app", 10_000_000).unwrap();
+    assert!(warm.verify_segment_arena("app", 0).is_err());
     checked(&warm, &[]);
     let m = &warm.modules;
     let app = &m["app"];
@@ -80,6 +82,8 @@ fn opaque_cutoff_and_trivia() {
     assert_eq!(old.interface(), new.interface());
     assert_ne!(old.declarations()[1].proof, new.declarations()[1].proof);
     assert_ne!(old.path(), new.path());
+    b.verify_segment_arena("app", 10_000_000).unwrap();
+    b.verify_segment_arena("core", 10_000_000).unwrap();
     for name in ["list","arith","app"] { assert_eq!(a.modules[name].path(), b.modules[name].path()) }
     checked(&c.diamond(CORE), &[]);
 }
@@ -125,7 +129,11 @@ fn corrupt_cache_recovers() {
         let mut damaged = original.clone();
         damaged[index] ^= 0xff;
         fs::write(seg.path(), damaged).unwrap();
-        if index == original.len()-1 { assert!(seg.body(1).is_err()) }
+        if index == original.len()-1 {
+            assert!(seg.body(1).is_err());
+            assert!(b.verify_segment_arena("core", 10_000_000).is_err());
+            b.verify_segment_arena("app", 10_000_000).unwrap();
+        }
         checked(&c.diamond(CORE), &["core"]);
         assert_eq!(fs::read(seg.path()).unwrap(), original);
     }
