@@ -2,6 +2,40 @@ import K1.Conv
 import K1.Nominal
 import K1.Sets
 
+open K1 in
+/-- Substitute in every level annotation, including global arguments. -/
+def K1.Expr.substLevel (σ : _root_.Nat → Level) : Expr → Expr
+  | .Var a => .Var a
+  | .Const a ls => .Const a (ls.map (·.subst σ))
+  | .Sort a => .Sort (a.subst σ)
+  | .Pi a b => .Pi (substLevel σ a) (substLevel σ b)
+  | .Lam a b => .Lam (substLevel σ a) (substLevel σ b)
+  | .App a b => .App (substLevel σ a) (substLevel σ b)
+  | .Sigma a b => .Sigma (substLevel σ a) (substLevel σ b)
+  | .Pair a b c => .Pair (substLevel σ a) (substLevel σ b) (substLevel σ c)
+  | .Fst a => .Fst (substLevel σ a)
+  | .Snd a => .Snd (substLevel σ a)
+  | .Unit a => .Unit (a.subst σ)
+  | .Triv a => .Triv (a.subst σ)
+  | .Empty a => .Empty (a.subst σ)
+  | .ElimEmpty a b => .ElimEmpty (substLevel σ a) (substLevel σ b)
+  | .Id a b c => .Id (substLevel σ a) (substLevel σ b) (substLevel σ c)
+  | .Refl a b => .Refl (substLevel σ a) (substLevel σ b)
+  | .J a b c => .J (substLevel σ a) (substLevel σ b) (substLevel σ c)
+  | .SEq a b c => .SEq (substLevel σ a) (substLevel σ b) (substLevel σ c)
+  | .SRefl a b => .SRefl (substLevel σ a) (substLevel σ b)
+  | .SEmpty a => .SEmpty (a.subst σ)
+  | .ElimSEmpty a b => .ElimSEmpty (substLevel σ a) (substLevel σ b)
+  | .Squash a => .Squash (substLevel σ a)
+  | .MkSquash a b => .MkSquash (substLevel σ a) (substLevel σ b)
+  | .ElimSquash a b c => .ElimSquash (substLevel σ a) (substLevel σ b) (substLevel σ c)
+  | .UnsquashEmpty a => .UnsquashEmpty (substLevel σ a)
+  | .Nat => .Nat
+  | .Zero => .Zero
+  | .Succ a => .Succ (substLevel σ a)
+  | .NatLit a => .NatLit a
+  | .ElimNat a b c d => .ElimNat (substLevel σ a) (substLevel σ b) (substLevel σ c) (substLevel σ d)
+
 namespace K1.Model
 
 /- The bounded calculus at a fixed level assignment. The only
@@ -281,6 +315,12 @@ def eval (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → V
       (fun i ih => appSet (appSet (eval v γ ρ s) i) ih) (eval v γ ρ n)
   | .Empty _ | .SEmpty _ | .ElimEmpty .. | .ElimSEmpty .. | .UnsquashEmpty _ => emptySet
   | .Triv _ | .Refl .. | .SRefl .. | .MkSquash .. | .ElimSquash .. => unitVal
+
+/-- Global tables are indexed by syntax, so lookup must follow substitution. -/
+theorem eval_substLevel (v : Nat → Nat) (g : Globals) (ρ : Env) (σ : Nat → Level) (e : Expr) :
+    eval v g ρ (e.substLevel σ) =
+      eval (fun k => (σ k).eval v) (fun i ls => g i (ls.map (·.subst σ))) ρ e := by
+  induction e generalizing ρ <;> simp_all only [Expr.substLevel, eval, rank, Level.eval_subst]
 
 private theorem map_eval (f : Nat → Nat → Expr) (R : Nat → Env → Env → Prop)
     (var : ∀ c ρ σ, R c ρ σ → ∀ i, eval ν γ ρ (f c i) = σ i)
@@ -692,7 +732,42 @@ inductive Entry (v : Nat → Nat) (d : Signature) (g : Globals) (n : Nat) (ty : 
   | opaqueProof : ClosedAt d n e → HasType v d [] e ty →
       Entry v d g n ty none (eval v g baseEnv e)
 
-/-- Check each actual instance in the old prefix before extending both tables. -/
+def schematicSig (k : Nat) : Signature :=
+  ⟨k, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+
+def instantiate (e : Expr) (ls : List Level) : Expr :=
+  e.substLevel (fun i => ls[i]?.getD .zero)
+
+/-- A global-free declaration, checked at arbitrary numeric valuations. -/
+structure Scheme (k : Nat) (ty e : Expr) : Prop where
+  typeClosed : ClosedAt (schematicSig k) 0 ty
+  bodyClosed : ClosedAt (schematicSig k) 0 e
+  formation : ∀ w, ∃ u, HasType w (schematicSig k) [] ty (.Sort u)
+  typing : ∀ w, HasType w (schematicSig k) [] e ty
+
+/-- Formation, membership and δ agreement survive instantiation, even
+when lookup takes place in a different global and local environment. -/
+theorem poly_def_valid {k : Nat} {ty e : Expr} (scheme : Scheme k ty e)
+    (v : Nat → Nat) (g δ : Globals) (ρ : Env) (ls : List Level) :
+    (∃ l, l ≤ 3 ∧ eval v δ ρ (instantiate ty ls) ∈' ULevel l) ∧
+    eval v g baseEnv (instantiate e ls) ∈' eval v δ ρ (instantiate ty ls) ∧
+    eval v g baseEnv (instantiate e ls) = eval v δ ρ (instantiate e ls) := by
+  let σ := fun j : Nat => ls[j]?.getD Level.zero
+  let w := fun j => (σ j).eval v
+  let globals : Globals := fun i us => g i (us.map (·.subst σ))
+  have stable {a} (raw : ClosedAt (schematicSig k) 0 a) (γ : Globals) (η : Env) :
+      eval v γ η (instantiate a ls) = eval w globals baseEnv a := by
+    rw [instantiate, eval_substLevel]
+    exact eval_raw raw (by simp) (by simp)
+  have ok : EnvValid w (schematicSig k) globals := by
+    intro j us inst
+    cases inst.1
+  have mem := (fundamental ok (.nil (scheme.typing w)) baseEnv trivial).1
+  obtain ⟨u, ht⟩ := scheme.formation w
+  rw [stable scheme.typeClosed, stable scheme.bodyClosed, stable scheme.bodyClosed]
+  exact ⟨⟨rank w u, bound w u, (fundamental ok (.nil ht) baseEnv trivial).1⟩, mem, rfl⟩
+
+/-- Extend either by checking each instance or by a uniform closed scheme. -/
 inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop where
   | empty (levels : Nat) :
       SigValid v 0 ⟨levels, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
@@ -704,6 +779,10 @@ inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop wh
         ClosedAt d n (ty ls) ∧ (∃ u, HasType v d [] (ty ls) (.Sort u)) ∧
         Entry v d g n (ty ls) (body ls) (value ls)) →
       SigValid v (n+1) (declare d n k ty body) (bindGlobal g n value)
+  | of_schematic {n k : Nat} {d : Signature} {g : Globals} {ty e : Expr} :
+      SigValid v n d g → Scheme k ty e →
+      SigValid v (n+1) (declare d n k (instantiate ty) (fun ls => some (instantiate e ls)))
+        (bindGlobal g n (fun ls => eval v g baseEnv (instantiate e ls)))
 
 variable {n : Nat}
 
@@ -714,6 +793,20 @@ private theorem valid_extension (h : SigValid ν n D γ) :
   | empty =>
     intro δ _ i ls hi
     cases hi.1
+  | @of_schematic n k d g ty e _ scheme ih =>
+    intro δ agree i ls hi ρ
+    by_cases eq : i = n
+    · subst i
+      have atN : δ n ls = eval ν g baseEnv (instantiate e ls) := by
+        simpa [bindGlobal] using congrFun (agree n (by omega)).symm ls
+      obtain ⟨_, mem, body⟩ := poly_def_valid scheme ν g δ ρ ls
+      simp only [declare, if_true, atN]
+      exact ⟨mem, by rintro _ h; cases h; exact body⟩
+    · have inst : InstanceOf d i ls := ⟨by simpa [declare, eq] using hi.1, hi.2⟩
+      have old : ∀ j, j < n → g j = δ j := by
+        intro j hj
+        simpa only [bindGlobal, if_neg (Nat.ne_of_lt hj)] using agree j (by omega)
+      simpa only [declare, if_neg eq] using ih δ old inst ρ
   | @add n k d g ty body value _ check ih =>
     intro δ agree i ls hi ρ
     have old : ∀ j, j < n → g j = δ j := by
@@ -758,6 +851,16 @@ theorem consistent (ok : SigValid ν n D γ) (l : Level) (e : Expr) :
     ¬ HasType ν D [] e (.Empty l) := by
   intro h
   exact mem_emptySet (h.sound ok baseEnv trivial)
+
+-- One schematic proof installs all level instances in any valid prefix.
+example (ok : SigValid ν n D γ) :
+    ∃ g, SigValid ν (n+1)
+      (declare D n 1 (instantiate (.Unit (.param 0)))
+        (fun ls => some (instantiate (.Triv (.param 0)) ls))) g := by
+  have h : Valid (schematicSig 1) (.param 0) := by
+    simp [Valid, Level.Canonical, Level.param, schematicSig]
+  exact ⟨_, .of_schematic ok ⟨h, h, fun _ => ⟨_, .direct (.unit h)⟩,
+    fun _ => .direct (.triv h)⟩⟩
 
 -- A one-parameter axiom, a transparent alias and an opaque proof.
 -- The alias still unfolds after the proof is installed.

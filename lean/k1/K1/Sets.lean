@@ -695,6 +695,113 @@ theorem sigmaSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {A : ZFSet.{4}} {B : ZFSet.
   · exact mem_U2.mpr (dep_mem_ULevel_aux.{2, 4} ulift_sigmaSet.{2, 4} (mem_U2.mp hA) (fun a ha => mem_U2.mp (hB a ha)))
   · exact mem_U3.mpr (dep_mem_ULevel_aux.{3, 4} ulift_sigmaSet.{3, 4} (mem_U3.mp hA) (fun a ha => mem_U3.mp (hB a ha)))
 
+/-! Finite lists as the initial algebra for X ↦ 1 + A × X. -/
+noncomputable section
+
+-- Index by small representatives so the collection lives at A's own rank.
+private def encode.{u} (A : ZFSet.{u}) : List (ElemRep A) → ZFSet.{u}
+  | [] => emptySet
+  | a :: xs => pairSet (repVal A a) (encode A xs)
+
+def listSet.{u} (A : ZFSet.{u}) := collect (List (ElemRep A)) (encode A)
+
+theorem list_nil.{u} (A : ZFSet.{u}) : emptySet ∈' listSet A :=
+  mem_collect.mpr ⟨[], rfl⟩
+
+theorem list_cons.{u} {A a t : ZFSet.{u}} (ha : a ∈' A) (ht : t ∈' listSet A) :
+    pairSet a t ∈' listSet A := by
+  obtain ⟨xs, rfl⟩ := mem_collect.mp ht
+  exact mem_collect.mpr ⟨ofMem ha :: xs, by rw [encode, repVal_ofMem]⟩
+
+private theorem list_induction.{u} {A t : ZFSet.{u}} {P : ZFSet.{u} → Prop}
+    (ht : t ∈' listSet A) (nil : P emptySet)
+    (cons : ∀ a t, a ∈' A → t ∈' listSet A → P t → P (pairSet a t)) : P t := by
+  obtain ⟨xs, rfl⟩ := mem_collect.mp ht
+  clear ht
+  induction xs with
+  | nil => exact nil
+  | cons a xs ih => exact cons _ _ (repVal_mem a) (mem_collect.mpr ⟨xs, rfl⟩) ih
+
+private theorem ulift_listSet.{u, v} (A : ZFSet.{u}) :
+    ulift.{u,v} (listSet A) = listSet (ulift.{u,v} A) := by
+  apply ext
+  intro z
+  rw [mem_ulift_iff]
+  constructor
+  · rintro ⟨x, rfl, hx⟩
+    refine list_induction (P := fun y => ulift.{u,v} y ∈' listSet (ulift.{u,v} A)) hx ?_ ?_
+    · simp only [ulift_emptySet]; exact list_nil _
+    · intro a t ha _ ih; simp only [ulift_pairSet]; exact list_cons (ulift_mem_iff.mpr ha) ih
+  · intro hz
+    refine list_induction (P := fun y => ∃ x, y = ulift.{u,v} x ∧ x ∈' listSet A) hz ?_ ?_
+    · exact ⟨emptySet, ulift_emptySet.symm, list_nil _⟩
+    · intro a t ha _ ih
+      obtain ⟨b, rfl, hb⟩ := mem_ulift_iff.mp ha
+      obtain ⟨s, rfl, hs⟩ := ih
+      exact ⟨pairSet b s, (ulift_pairSet b s).symm, list_cons hb hs⟩
+
+theorem listSet_mem_ULevel {l : Nat} (hl : l ≤ 3) {A : ZFSet.{4}}
+    (ha : A ∈' ULevel l) : listSet A ∈' ULevel l := by
+  have cases : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 := by omega
+  rcases cases with rfl | rfl | rfl | rfl <;>
+    simp only [ULevel, mem_U0, mem_U1, mem_U2, mem_U3] at ha ⊢ <;>
+    obtain ⟨B, rfl⟩ := ha <;> exact ⟨listSet B, (ulift_listSet B).symm⟩
+
+private theorem encode_inj.{u} {A : ZFSet.{u}} {xs ys : List (ElemRep A)}
+    (h : encode A xs = encode A ys) : xs = ys := by
+  induction xs generalizing ys <;> cases ys <;> simp only [encode] at h
+  · rfl
+  · exact (pairSet_ne_empty _ _ h.symm).elim
+  · exact (pairSet_ne_empty _ _ h).elim
+  · rename_i ih _ _
+    obtain ⟨a,b⟩ := pairSet_inj h
+    rw [repVal_inj a, ih b]
+
+def IsListRec (A : ZFSet.{4}) (B : ZFSet.{4} → ZFSet.{4}) (z : ZFSet.{4})
+    (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) (f : ZFSet.{4}) :=
+  f ∈' piSet (listSet A) B ∧ appSet f emptySet = z ∧
+  ∀ a t, a ∈' A → t ∈' listSet A → appSet f (pairSet a t) = s a t (appSet f t)
+
+/-- Dependent recursion with both computation equations and graph uniqueness.
+Constant B and a step ignoring the tail specialize to initiality. -/
+theorem list_initial {A : ZFSet.{4}} (B : ZFSet.{4} → ZFSet.{4}) {z : ZFSet.{4}}
+    (s : ZFSet.{4} → ZFSet.{4} → ZFSet.{4} → ZFSet.{4}) (hz : z ∈' B emptySet)
+    (hs : ∀ a t r, a ∈' A → t ∈' listSet A → r ∈' B t → s a t r ∈' B (pairSet a t)) :
+    ∃ f, IsListRec A B z s f ∧ ∀ g, IsListRec A B z s g → g = f := by
+  classical
+  let run : List (ElemRep A) → ZFSet.{4} :=
+    List.rec z (fun a xs r => s (repVal A a) (encode A xs) r)
+  let go := fun t => if h : t ∈' listSet A then run (mem_collect.mp h).choose else emptySet
+  have atCode (xs) : go (encode A xs) = run xs := by
+    have h : encode A xs ∈' listSet A := mem_collect.mpr ⟨xs,rfl⟩
+    unfold go
+    rw [dif_pos h]
+    exact congrArg run (encode_inj (mem_collect.mp h).choose_spec.symm)
+  let f := lamSet (listSet A) go
+  have spec : IsListRec A B z s f := by
+    refine ⟨lamSet_mem_piSet ?_, (appSet_lamSet (list_nil A)).trans (atCode []), ?_⟩
+    · intro t ht
+      obtain ⟨xs, rfl⟩ := mem_collect.mp ht
+      rw [atCode]
+      clear ht
+      induction xs with
+      | nil => exact hz
+      | cons a xs ih => exact hs _ _ _ (repVal_mem a) (mem_collect.mpr ⟨xs,rfl⟩) ih
+    · intro a t ha ht
+      unfold f
+      rw [appSet_lamSet (list_cons ha ht), appSet_lamSet ht]
+      obtain ⟨xs, rfl⟩ := mem_collect.mp ht
+      obtain ⟨b, rfl⟩ := mem_iff_exists_rep.mp ha
+      rw [atCode xs]
+      exact atCode (b :: xs)
+  refine ⟨f, spec, fun g hg => piSet_eta hg.1 spec.1 ?_⟩
+  intro t ht
+  refine list_induction (P := fun y => appSet g y = appSet f y) ht ?_ ?_
+  · exact hg.2.1.trans spec.2.1.symm
+  · intro a t ha ht ih; simp only [hg.2.2 a t ha ht, spec.2.2 a t ha ht, ih]
+
+end
+
 /-! Streams as the final coalgebra for X ↦ A × X. -/
 noncomputable section
 
