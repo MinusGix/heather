@@ -154,7 +154,7 @@ impl Goal {
             let result = (|| {
                 let mut x = a.put(Global(*id))?;
                 let mut t = a.import(
-                    &module.db,
+                    module,
                     module.db.decl_type(*id).map_err(|_| "missing instance")?,
                     0,
                 )?;
