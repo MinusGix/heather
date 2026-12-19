@@ -68,9 +68,121 @@ private def step (D : Signature) (e : Expr) : Next D e :=
   | .ElimNat m b s p => (step D p).map fun ⟨q, h⟩ => ⟨.ElimNat m b s q, .target h⟩
   | _ => none
 
+/- Disable eta at the head of an application or projection. Otherwise
+comparing neutral functions by eta immediately recreates the same problem. -/
+private abbrev Terms (D : Signature) :=
+  Bool → (G : Ctx) → (T a b : Expr) → Option (PLift (Conv D G T a b))
+
+private def congruence (s : Synth D) (c : Compare D) (t : Terms D) (G : Ctx) :
+    (a b : Expr) → Option { T // Edge D G T a b }
+  | .App f x, .App g y => do
+    let ⟨.Pi A B, _⟩ ← s G f | none
+    let ⟨fn⟩ ← t false G (.Pi A B) f g
+    let ⟨arg⟩ ← t true G A x y
+    return ⟨_, .app fn arg⟩
+  | .Fst p, .Fst q => do
+    let ⟨.Sigma A B, _⟩ ← s G p | none
+    let ⟨pair⟩ ← t false G (.Sigma A B) p q
+    return ⟨_, .fst pair⟩
+  | .Snd p, .Snd q => do
+    let ⟨.Sigma A B, _⟩ ← s G p | none
+    let ⟨pair⟩ ← t false G (.Sigma A B) p q
+    return ⟨_, .snd pair⟩
+  | .Refl X z, .Refl Y w => do
+    let ⟨_, dom⟩ ← c G X Y
+    let ⟨arg⟩ ← t true G X z w
+    return ⟨_, .refl dom arg⟩
+  | .ElimEmpty m x, .ElimEmpty n y => do
+    let ⟨F, _⟩ ← s G m
+    let ⟨.Empty u, _⟩ ← s G x | none
+    let ⟨mot⟩ ← t true G F m n
+    let ⟨arg⟩ ← t true G (.Empty u) x y
+    return ⟨_, .elimEmpty mot arg⟩
+  | .ElimSEmpty m x, .ElimSEmpty n y => do
+    let ⟨F, _⟩ ← s G m
+    let ⟨.SEmpty u, _⟩ ← s G x | none
+    let ⟨mot⟩ ← t true G F m n
+    let ⟨arg⟩ ← t true G (.SEmpty u) x y
+    return ⟨_, .elimSEmpty mot arg⟩
+  | .ElimNat m b f x, .ElimNat n d g y => do
+    let ⟨F, _⟩ ← s G m
+    let ⟨mot⟩ ← t true G F m n
+    let ⟨base⟩ ← t true G (.App m .Zero) b d
+    let ⟨branch⟩ ← t true G (natStep m) f g
+    let ⟨arg⟩ ← t true G .Nat x y
+    return ⟨_, .elimNat mot base branch arg⟩
+  | .J m b p, .J n d q => do
+    let ⟨F, _⟩ ← s G m
+    let ⟨.Id A x y, _⟩ ← s G p | none
+    let ⟨mot⟩ ← t true G F m n
+    let ⟨path⟩ ← t true G (.Id A x y) p q
+    let ⟨base⟩ ← t true G (.App (.App m x) (.Refl A x)) b d
+    return ⟨_, .j mot path base⟩
+  | _, _ => none
+
+private def compareNat (t : Terms D) (G : Ctx) :
+    (a b : Expr) → Option (PLift (Conv D G .Nat a b))
+  | .Succ x, .Succ y => do
+    let ⟨p⟩ ← t true G .Nat x y
+    return ⟨p.succ⟩
+  | .NatLit 0, .Zero => some ⟨.single (.direct .natLit) (.direct .zero) .litZero⟩
+  | .Zero, .NatLit 0 => some ⟨.back (.direct .zero) .litZero (.nil (.direct .natLit))⟩
+  | .NatLit (n+1), .Succ y => do
+    let ⟨p⟩ ← t true G .Nat (.NatLit n) y
+    return ⟨.link (.direct .natLit) .litSucc p.succ⟩
+  | .Succ x, .NatLit (n+1) => do
+    let ⟨p⟩ ← t true G .Nat (.NatLit n) x
+    return ⟨Conv.symm (.link (.direct .natLit) .litSucc p.succ)⟩
+  | _, _ => none
+
+private def compareTerms (s : Synth D) (c : Compare D) (t : Terms D) : Terms D :=
+  fun eta G T a b => do
+    let ⟨ha⟩ ← verify s c G a T
+    if eq : a = b then return ⟨eq ▸ Conv.nil ha⟩
+    let ⟨hb⟩ ← verify s c G b T
+    match T with
+    | .Unit _ => return ⟨.single ha hb .unit⟩
+    | .Empty _ => return ⟨.single ha hb .empty⟩
+    | .SEmpty _ => return ⟨.single ha hb .sempty⟩
+    | .SEq .. => return ⟨.single ha hb .seqProof⟩
+    | .Squash _ => return ⟨.single ha hb .packed⟩
+    | .Sort u =>
+      let ⟨v, p⟩ ← c G a b
+      if eq : v = u then return ⟨eq ▸ p⟩ else none
+    | T =>
+      if let some ⟨x, h⟩ := step D a then
+        let ⟨p⟩ ← t eta G T x b
+        return ⟨.link ha (.compute h) p⟩
+      if let some ⟨y, h⟩ := step D b then
+        let ⟨p⟩ ← t eta G T y a
+        return ⟨Conv.symm (.link hb (.compute h) p)⟩
+      if let some ⟨U, edge⟩ := congruence s c t G a b then
+        if eq : U = T then return ⟨.single ha hb (eq ▸ edge)⟩
+        -- A dependent result can differ from the requested type.
+        if let some ⟨_, path⟩ := c G U T then
+          let ⟨l⟩ ← verify s c G a U
+          let ⟨r⟩ ← verify s c G b U
+          return ⟨.single ha hb (.change path (.single l r edge))⟩
+      if let some ⟨U, _⟩ := step D T then
+        let ⟨_, path⟩ ← c G U T
+        let ⟨p⟩ ← t eta G U a b
+        return ⟨.single ha hb (.change path p)⟩
+      match T with
+      | .Nat => compareNat t G a b
+      | .Pi A B => do
+        guard eta
+        let ⟨body⟩ ← t true (A :: G) B (fresh a) (fresh b)
+        return ⟨.pi_eta ha hb body⟩
+      | .Sigma A B => do
+        guard eta
+        let ⟨l⟩ ← t true G A (.Fst a) (.Fst b)
+        let ⟨r⟩ ← t true G (B.subst [.Fst a]) (.Snd a) (.Snd b)
+        return ⟨.sigma_eta ha hb l r⟩
+      | _ => none
+
 /- A raw Step is insufficient. Re-synthesize every vertex at the very
 universe returned by the rest of the path, in either direction. -/
-private def compareTypes (s : Synth D) (c : Compare D) : Compare D := fun G A B => do
+private def compareTypes (s : Synth D) (c : Compare D) (t : Terms D) : Compare D := fun G A B => do
   if eq : A = B then
     let ⟨u, h⟩ ← formation s G A
     return ⟨u, eq ▸ Conv.nil h⟩
@@ -92,10 +204,34 @@ private def compareTypes (s : Synth D) (c : Compare D) : Compare D := fun G A B 
       let ⟨w, hw⟩ ← formation s (Z :: G) W
       if eq : w = v then return ⟨u.max v, .pi dom cod (eq ▸ hw)⟩
       else none
+    | .Sigma X Y, .Sigma Z W => do
+      let ⟨u, dom⟩ ← c G X Z
+      let ⟨v, cod⟩ ← c (X :: G) Y W
+      let ⟨w, hw⟩ ← formation s (Z :: G) W
+      if eq : w = v then return ⟨u.max v, .sigma dom cod (eq ▸ hw)⟩
+      else none
+    | .Id X x y, .Id Y z w => do
+      let ⟨u, dom⟩ ← c G X Y
+      let ⟨l⟩ ← t true G X x z
+      let ⟨r⟩ ← t true G X y w
+      let ⟨hz⟩ ← verify s c G z Y
+      let ⟨hw⟩ ← verify s c G w Y
+      return ⟨u, .id dom l r hz hw⟩
+    | .SEq X x y, .SEq Y z w => do
+      let ⟨u, dom⟩ ← c G X Y
+      let ⟨l⟩ ← t true G X x z
+      let ⟨r⟩ ← t true G X y w
+      let ⟨hz⟩ ← verify s c G z Y
+      let ⟨hw⟩ ← verify s c G w Y
+      return ⟨u, .seq dom l r hz hw⟩
     | .Squash X, .Squash Y => do
       let ⟨u, p⟩ ← c G X Y
       return ⟨u, .squash p⟩
-    | _, _ => none
+    | a, b => do
+      let ⟨.Sort u, edge⟩ ← congruence s c t G a b | none
+      let ⟨ha⟩ ← verify s c G a (.Sort u)
+      let ⟨hb⟩ ← verify s c G b (.Sort u)
+      return ⟨u, .single ha hb edge⟩
 
 private def synthesize (s : Synth D) (c : Compare D) : Synth D := fun G e =>
   match e with
@@ -199,11 +335,11 @@ private def synthesize (s : Synth D) (c : Compare D) : Synth D := fun G e =>
     let ⟨h⟩ ← verify s c G n .Nat
     return ⟨_, .elimNat fam base branch h⟩
 
-private def search (D : Signature) : Nat → Synth D × Compare D
-  | 0 => (fun _ _ => none, fun _ _ _ => none)
+private def search (D : Signature) : Nat → Synth D × Compare D × Terms D
+  | 0 => (fun _ _ => none, fun _ _ _ => none, fun _ _ _ _ _ => none)
   | n+1 =>
-    let (s, c) := search D n
-    (synthesize s c, compareTypes s c)
+    let (s, c, t) := search D n
+    (synthesize s c, compareTypes s c t, compareTerms s c t)
 
 /-- Suggested search depth. Each recursive synthesis or comparison uses
 the preceding layer. Siblings share the same depth allowance. -/
@@ -214,10 +350,14 @@ def infer (D : Signature) (n : Nat) (G : Ctx) (e : Expr) : Option Expr :=
 
 /-- Compare types, returning the common universe on success. -/
 def convert (D : Signature) (n : Nat) (G : Ctx) (A B : Expr) : Option Level :=
-  ((search D n).2 G A B).map Subtype.val
+  ((search D n).2.1 G A B).map Subtype.val
+
+/-- Compare two terms at a supplied common type, checking both endpoints. -/
+def convertAt (D : Signature) (n : Nat) (G : Ctx) (T a b : Expr) : Bool :=
+  ((search D n).2.2 true G T a b).isSome
 
 def check (D : Signature) (n : Nat) (G : Ctx) (e A : Expr) : Bool :=
-  (verify (search D n).1 (search D n).2 G e A).isSome
+  (verify (search D n).1 (search D n).2.1 G e A).isSome
 
 variable {n : Nat} {G : Ctx} {e A B : Expr} {u : Level}
 
@@ -235,8 +375,12 @@ theorem infer_sound (h : infer D n G e = some A) : HasType D G e A :=
 theorem convert_sound (h : convert D n G A B = some u) : Conv D G (.Sort u) A B :=
   recover (P := fun v => Types D G v A B) h
 
+theorem convertAt_sound {T a b : Expr} (h : convertAt D n G T a b = true) :
+    Conv D G T a b :=
+  (((search D n).2.2 true G T a b).get h).down
+
 theorem check_sound (h : check D n G e A = true) : HasType D G e A :=
-  ((verify (search D n).1 (search D n).2 G e A).get h).down
+  ((verify (search D n).1 (search D n).2.1 G e A).get h).down
 
 /- Executable regressions. -/
 private def emptySig : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
@@ -266,5 +410,55 @@ private def aliasSig : Signature :=
 
 #guard check aliasSig fuel [] .Zero (.Const 0 [])
 #guard (infer aliasSig fuel [] (.Const 0 [.zero])).isNone
+
+-- Typed comparisons, including non-identical terms inside types.
+#guard convertAt emptySig fuel [] .Nat (.Succ (.Succ .Zero)) (.NatLit 2)
+#guard convertAt emptySig fuel [] .Nat (.NatLit 2) (.Succ (.NatLit 1))
+#guard !convertAt emptySig fuel [] .Nat (.NatLit 2) (.Succ .Zero)
+#guard !convertAt emptySig 0 [] .Nat .Zero .Zero
+#guard check emptySig fuel [] (.Refl .Nat .Zero) (.Id .Nat (.NatLit 0) .Zero)
+#guard convertAt emptySig fuel [] (.Id .Nat .Zero .Zero) (.Refl .Nat .Zero) (.Refl .Nat (.NatLit 0))
+#guard check emptySig fuel [] (.SRefl .Nat (.NatLit 1)) (.SEq .Nat (.Succ .Zero) (.NatLit 1))
+#guard (convert emptySig fuel [] (.Sigma .Nat (.Id .Nat (.Var 0) .Zero))
+  (.Sigma .Nat (.Id .Nat (.Var 0) (.NatLit 0)))) == some Level.zero
+#guard (convert emptySig fuel [.Pi .Nat (.Sort .zero)]
+  (.App (.Var 0) .Zero) (.App (.Var 0) (.NatLit 0))) == some Level.zero
+
+#guard convertAt emptySig fuel [.Unit .zero] (.Unit .zero) (.Var 0) (.Triv .zero)
+#guard !convertAt emptySig fuel [] (.Unit .zero) (.Triv .zero) .Zero
+#guard !convertAt emptySig fuel [] (.Unit .zero) .Zero .Zero
+#guard convertAt emptySig fuel [] (.Squash .Nat)
+  (.MkSquash .Nat .Zero) (.MkSquash .Nat (.NatLit 5))
+#guard convertAt emptySig fuel [.Pi .Nat .Nat] (.Pi .Nat .Nat)
+  (.Var 0) (.Lam .Nat (.App (.Var 1) (.Var 0)))
+#guard convertAt emptySig fuel [.Pi .Nat (.Unit .zero), .Pi .Nat (.Unit .zero)]
+  (.Pi .Nat (.Unit .zero)) (.Var 0) (.Var 1)
+#guard !convertAt emptySig fuel [.Pi .Nat .Nat, .Pi .Nat .Nat] (.Pi .Nat .Nat) (.Var 0) (.Var 1)
+
+private def product := Expr.Sigma .Nat .Nat
+#guard convertAt emptySig fuel [product] product
+  (.Pair product (.Fst (.Var 0)) (.Snd (.Var 0))) (.Var 0)
+#guard !convertAt emptySig fuel [] product
+  (.Pair product .Zero .Zero) (.Pair product (.NatLit 0) (.NatLit 1))
+#guard convertAt emptySig fuel [.Pi .Nat product] .Nat
+  (.Fst (.App (.Var 0) .Zero)) (.Fst (.App (.Var 0) (.NatLit 0)))
+#guard convertAt emptySig fuel [.Pi .Nat product] .Nat
+  (.Snd (.App (.Var 0) .Zero)) (.Snd (.App (.Var 0) (.NatLit 0)))
+
+-- Stuck eliminators have a motive application as their direct result type.
+private def count (b : Expr) :=
+  Expr.ElimNat (.Lam .Nat .Nat) b (.Lam .Nat (.Lam .Nat (.Succ (.Var 0)))) (.Var 0)
+
+private def transport (b : Expr) :=
+  Expr.J (.Lam .Nat (.Lam (.Id .Nat .Zero (.Var 0)) .Nat)) b (.Var 0)
+
+#guard convertAt emptySig fuel [.Nat] .Nat (count .Zero) (count (.NatLit 0))
+#guard !convertAt emptySig fuel [.Nat] .Nat (count .Zero) (count (.NatLit 1))
+#guard convertAt emptySig fuel [.Id .Nat .Zero .Zero] .Nat (transport .Zero) (transport (.NatLit 0))
+#guard convertAt emptySig fuel [.Empty .zero, .Empty .zero] .Nat
+  (.ElimEmpty (.Lam (.Empty .zero) .Nat) (.Var 0)) (.ElimEmpty (.Lam (.Empty .zero) .Nat) (.Var 1))
+#guard convertAt emptySig fuel [.SEmpty .zero, .SEmpty .zero] .Nat
+  (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 0)) (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 1))
+#guard convertAt aliasSig fuel [] (.Const 0 []) .Zero (.NatLit 0)
 
 end K1.CheckSound
