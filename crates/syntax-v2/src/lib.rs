@@ -36,8 +36,7 @@ pub struct Error {
 }
 
 /// Only roots are top-level. Mutual members have their own DeclIds.
-/// Symbols borrow the input except for desugared heads (Pi, Cons, Nil,
-/// Not and Squash), whose spans point to the corresponding source syntax.
+/// Symbols borrow the input except for desugared heads, whose spans point to the corresponding source syntax.
 #[derive(Debug, Default)]
 pub struct Ast<'s> {
     pub roots: Vec<DeclId>,
@@ -46,6 +45,9 @@ pub struct Ast<'s> {
     pub tokens: Vec<Token>,
     pub decls: Vec<Node<Decl>>,
     pub exprs: Vec<Node<Expr>>,
+    /// Declaration parameter defaults as (parameter type, value) pairs.
+    /// Each ungrouped parameter has its own type expression ID.
+    pub defaults: Vec<(ExprId, ExprId)>,
     pub stmts: Vec<Node<Stmt>>,
     pub patterns: Vec<Node<Pattern>>,
 }
