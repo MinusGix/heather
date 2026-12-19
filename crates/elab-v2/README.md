@@ -26,6 +26,9 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
 
 ## Surface conventions
 
+- Bare `Type` means `Sort` at level zero. Legacy `j(proof, motive, base)`
+  uses the same checking rule as `J(motive, base, proof)`. Local and global
+  declarations take priority over both spellings.
 - Functions are transparent. Theorems are opaque. Axioms are assumptions.
   Nested `namespace Foo { ... }` blocks publish names as `Foo::name`.
   Lookup tries locals, the current namespace, enclosing namespaces and
@@ -66,8 +69,17 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   fields. K1 enforces positivity and independence of recursive children.
 - `struct Result(A: Sort) { value: A, below: value == value }` declares
   one constructor `MkResult`. Write `MkResult(n, Refl())` to build a value.
-  Projections such as `pf.below` reduce by ordinary induction. The receiver
-  type determines field lookup. Call functions directly, as in `g(pf)`.
+  Constructors accept named arguments in any order, checked in telescope
+  order, e.g. `MkResult(below := Refl(), value := n)`. A call to the struct
+  name with a named field distinct from its header parameters also selects
+  that constructor. Use `MkResult` for positional calls or ambiguous names.
+- Projections such as `pf.below` reduce by ordinary induction. In `x.f(a)`,
+  record fields and codata observations take priority, even if applying
+  the field fails. Otherwise the reduced nominal type of `x` (or `Nat`)
+  supplies the exact namespace for `f`. For example, a receiver of type
+  `N::Box<A>` selects only `N::Box::f`, with `x` filling the first explicit
+  parameter after any supplied type arguments. Bare `x.f` stays a projection.
+  There is no free-function search or retry after a type error.
 - Local lets retain their equations during conversion. A directly returned
   let can check its value against the block's expected type.
 - A match can infer a common result type from its arms. Supply an expected

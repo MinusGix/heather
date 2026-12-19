@@ -546,7 +546,32 @@ impl<'a> Elab<'a> {
         } else { false };
         let mut uniform = vec![];
         let mut params = Arc::default();
-        let (mut term,mut ty) = if let X::Path(p) = &self.ast[h].kind {
+        let mut receiver = None;
+        let (mut term,mut ty) = if let X::Project(x,n) = self.ast[h].kind {
+            let (v,t) = self.infer(x)?;
+            let t = self.whnf(&t)?;
+            let name = self.ast[n.kind];
+            let family = constant(&t).and_then(|id| self.module.families.get(&id));
+            // Fields always win, including fields whose values are functions.
+            if matches!(*t,Sigma(..)) || family.is_some_and(|f|f.fields.iter().any(|s|s==name)) {
+                if ls.is_some() || explicit { return Err(err("expected global")) }
+                self.project(v,&t,name)?
+            } else {
+                let owner = match (&*t,family) {
+                    (_,Some(f)) => f.owner.as_str(),
+                    (Nat,_) => "Nat",
+                    _ => return Err(err(format!("unknown observation or method `{name}`")).at(n.span)),
+                };
+                let key = format!("{owner}::{name}");
+                let g = self.global(&key).ok_or_else(||
+                    err(format!("unknown observation or method `{key}`")).at(n.span))?;
+                let id = g.id;
+                params = g.params.clone();
+                let us = self.arguments(self.module.env.decl(id)?.univ_params,ls,span)?;
+                receiver = Some((v,t,self.ast[x].span));
+                (Const(id,us.clone()).expr(),self.signature(id,&us)?)
+            }
+        } else if let X::Path(p) = &self.ast[h].kind {
             let sym = p.last().unwrap().kind;
             let name = self.ast[sym];
             if p.len() == 1 && let Some(i) = self.ctx.local(sym) {
@@ -563,6 +588,15 @@ impl<'a> Elab<'a> {
                 if ls.is_some() { return Err(err("recursive calls inherit universes")) }
                 return self.recursive_call(args,explicit,span,expected)
             } else if let Some(g) = self.path(p)? {
+                // A named field disambiguates a record value from its type.
+                // Reuse the generated constructor's complete telescope.
+                let g = if call && let Some(f) = self.module.families.get(&g.id)
+                    && let [(ctor,_)] = f.ctors.as_slice()
+                    && args.iter().any(|a|a.kind.name.is_some_and(|n|
+                        f.fields.iter().any(|s|s==self.ast[n.kind])
+                        && !g.params.iter().any(|p|p.name.as_ref()==self.ast[n.kind]))) {
+                    self.exact(&format!("{}::{ctor}",f.owner)).ok_or_else(||err("missing record constructor"))?
+                } else { g };
                 let id = g.id;
                 params = g.params.clone();
                 let us = if let Ok(entry) = self.module.env.decl(id) {
@@ -608,6 +642,15 @@ impl<'a> Elab<'a> {
                 return Err(err("duplicate argument").at(span))
             }
             let explicit = explicit || i < angle_count;
+            if i >= angle_count && p.mode==Mode::Explicit
+                && let Some((v,t,site)) = receiver.take() {
+                if named.contains_key(p.name.as_ref()) { return Err(err("duplicate receiver").at(span)) }
+                let (a,b) = self.pi(&ty)?;
+                self.unify(&t,&a,site)?;
+                term = term.app(v.clone());
+                ty = self.sub(&b,&v)?;
+                continue
+            }
             let input = named.remove(p.name.as_ref()).or_else(|| {
                 if explicit || p.mode==Mode::Explicit { pos.next() } else { None }
             });
@@ -630,6 +673,7 @@ impl<'a> Elab<'a> {
             term = term.app(x.clone());
             ty = self.sub(&b,&x)?;
         }
+        if receiver.is_some() { return Err(err("method needs an explicit receiver").at(span)) }
         if !named.is_empty() { return Err(err("unknown or unreachable named argument")) }
         (term,ty) = self.positional(term,ty,pos)?;
         if !obligations.is_empty() {
@@ -767,7 +811,36 @@ impl<'a> Elab<'a> {
             _ => return Err(err("unexpected universe arguments")),
         };
         let term = match (name,xs.as_slice()) {
-            ("Add"|"Mul"|"Lt"|"Le",[a,b]) => return self.nat_operation(name,*a,*b),
+            ("Type",[]) => Sort(level),
+            // A nested call with the same bare head has already passed
+            // lexical lookup in this context. Keep deep arithmetic trees
+            // off the recursive call elaborator's stack.
+            ("Add"|"Mul",[a,b]) => {
+                let laws = self.module.omega.as_ref()
+                    .ok_or_else(||err(format!("Nat {name} requires omega arithmetic")))?;
+                let op = Const(if name=="Add" { laws.add } else { laws.mul },vec![]).expr();
+                let mut pending = vec![None,Some(*b),Some(*a)];
+                let mut values = vec![];
+                while let Some(next) = pending.pop() {
+                    if let Some(i) = next {
+                        if let X::Call(f,args) = &self.ast[i].kind
+                            && self.ident(*f)==Some(name)
+                            && let [a,b] = args.as_slice()
+                            && a.kind.name.is_none() && b.kind.name.is_none() {
+                            self.work.get_mut().tick()?;
+                            pending.extend([None,Some(b.kind.value),Some(a.kind.value)]);
+                        } else {
+                            values.push(self.check(i,&Nat.expr())?);
+                        }
+                    } else {
+                        let y = values.pop().unwrap();
+                        let x = values.pop().unwrap();
+                        values.push(op.app(x).app(y));
+                    }
+                }
+                return Ok((values.pop().unwrap(),Nat.expr()))
+            }
+            ("Lt"|"Le",[a,b]) => return self.nat_operation(name,*a,*b),
             ("Nat",[]) => Nat,
             ("Zero",[]) => Zero,
             ("Succ",[i]) => Succ(self.check(*i,&Nat.expr())?),
@@ -811,7 +884,7 @@ impl<'a> Elab<'a> {
                 };
                 match name { "Refl"=>Refl(t,a), "SRefl"=>SRefl(t,a), _=>MkSquash(t,a) }
             }
-            ("J",[m,b,p]) => {
+            ("J",[m,b,p]) | ("j",[p,m,b]) => {
                 let (p,pt) = self.infer(*p)?;
                 let Id(t,x,_) = &*self.whnf(&pt)? else { return Err(err("expected Id proof")) };
                 let path = Id(self.up(t,1)?,self.up(x,1)?,var(0)).expr();
@@ -845,7 +918,7 @@ impl<'a> Elab<'a> {
                 } else { return Err(err("expected Squash(Empty)")) }
             }
             ("Nat"|"Zero"|"Succ"|"Unit"|"Triv"|"Empty"|"SEmpty"|"Squash"|"Pi"|"Sigma"|
-             "Id"|"SEq"|"J"|"ElimEmpty"|"ElimSEmpty"|"ElimSquash"|"UnsquashEmpty",_) =>
+             "Id"|"SEq"|"J"|"j"|"Type"|"ElimEmpty"|"ElimSEmpty"|"ElimSquash"|"UnsquashEmpty",_) =>
                 return Err(err(format!("wrong number of arguments for `{name}`"))),
             _ => return Err(err(format!("unknown name `{name}`"))),
         }.expr();

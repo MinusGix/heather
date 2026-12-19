@@ -358,8 +358,18 @@ fn omega_reduces_match_on_computed_arithmetic() {
         fn Pick(n: Nat) -> Sort {
             match n { Zero => Empty, Succ(k) => k == 0 }
         }
-        theorem computed: Pick(Add(Add(0, 0), 1)) = by omega;
+        theorem nested: Pick(Add(Add(0, 0), 1)) = by omega;
+        theorem computed: Pick(Add(1, 0)) = by omega;
     ").unwrap();
+}
+
+#[test]
+fn omega_reuses_completed_add_probes() {
+    let t = format!("{}1{}", "Add(0, ".repeat(65), ")".repeat(65));
+    elaborate(&format!("
+        fn Pick(n: Nat) -> Sort {{ match n {{ Zero => Empty, Succ(k) => k == 0 }} }}
+        theorem computed: Pick({t}) = by omega;
+    ")).unwrap();
 }
 
 #[test]

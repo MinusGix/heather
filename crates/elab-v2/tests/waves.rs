@@ -198,3 +198,90 @@ fn default_omega_installation_is_atomic() {
     m.extend(&parse_file("fn failed(h: 1 < 2 := by omega) -> Nat { keep }")).unwrap();
     m.extend(&parse_file("theorem ok: failed() = 0 { Refl() }")).unwrap();
 }
+
+#[test]
+fn legacy_type_respects_shadowing() {
+    elaborate("
+        fn id_type(A: Type) -> Sort { A }
+        fn local(Type: Nat) -> Nat { Type }
+        fn Type() -> Nat { 1 }
+        theorem global: Type == 1 { Refl() }
+    ").unwrap();
+}
+
+#[test]
+fn legacy_j_proof_first() {
+    elaborate("
+        theorem transport(x, y: Nat, p: x = y): x = y {
+            j(p, λ z q => x = z, Refl())
+        }
+        fn j(x: Nat) -> Nat { x }
+        theorem shadow: j(1) = 1 { Refl() }
+    ").unwrap();
+    assert!(elaborate("theorem bad: 0 = 0 { j(0, λ z q => z = z, Refl()) }")
+        .unwrap_err().message.contains("expected Id proof"));
+}
+
+#[test]
+fn location_named_fields() {
+    elaborate("
+        struct Location<S, A> { read: S → A, write: S → A → S }
+        fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) →
+            Location<S, B>
+        {
+            Location<S, B>(
+                read := |state: S| inner.read(outer.read(state)),
+                write := |state: S| |value: B|
+                    outer.write(state, inner.write(outer.read(state), value)),
+            )
+        }
+    ").unwrap();
+}
+
+#[test]
+fn option_result_methods() {
+    elaborate("
+        inductive Option<A> { None, Some(v: A) }
+        inductive Result<A, E> { Ok(value: A), Err(error: E) }
+        namespace Option {
+            fn ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
+                match o { None => Err(e), Some(v) => Ok(v) }
+            }
+            theorem ok_or_some<A, E>(v: A, e: E): Some(v).ok_or(e) = Ok<A, E>(v) { Refl() }
+        }
+    ").unwrap();
+}
+
+#[test]
+fn receiver_lookup_uses_declaring_namespace_and_prefers_fields() {
+    elaborate("
+        namespace N {
+            struct Box { get: Nat → Nat }
+            namespace Box {
+                fn get(b: Box, n: Nat) -> Nat { 0 }
+                fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
+            }
+        }
+        theorem read: N::MkBox(|n| n).read() = 1 { Refl() }
+        theorem named: N::MkBox(|n| n).read(n := 2) = 2 { Refl() }
+    ").unwrap();
+    let src = "struct Row { x: Nat } fn bad(r: Row) -> Nat { r.missing() }";
+    let e = elaborate(src).unwrap_err();
+    assert_eq!(&src[e.span],"missing");
+    assert!(e.message.contains("Row::missing"),"{e:?}");
+}
+
+#[test]
+fn named_constructor_fields() {
+    elaborate("
+        inductive Data<A> { Build(left: A, right: Nat) }
+        struct Row<A> { value: A, proof: value = value }
+        fn data() -> Data<Nat> { Build(right := 2, left := 1) }
+        fn row() -> Row<Nat> { MkRow(proof := Refl(), value := 2) }
+        fn legacy() -> Row<Nat> { Row(proof := Refl(), value := 2) }
+    ").unwrap();
+    for (args,msg) in [("x := 1, x := 2","duplicate"), ("x := 1, y := 2","unknown")] {
+        let src = format!("struct R {{ x: Nat }} fn bad() -> R {{ R({args}) }}");
+        assert!(elaborate(&src).unwrap_err().message.contains(msg));
+    }
+}

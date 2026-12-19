@@ -471,7 +471,8 @@ impl Elab<'_> {
         let mut stack = vec![];
         // Suspend eliminators and arithmetic probes on the same heap stack.
         // Bound speculative arithmetic work separately from ordinary iota.
-        let mut probes = 64;
+        const MAX_PROBES: usize = 64;
+        let mut probes = 0;
         const MAX_PENDING: usize = 4096;
         struct Frame {
             head: E,
@@ -504,10 +505,11 @@ impl Elab<'_> {
                     // Nat match. Mul is sealed, so it cannot expose a constructor.
                     let probe = matches!((mode,&**h), (Reduction::Omega(laws),Const(id,_))
                         if *id == laws.add)
-                        && probes > 0 && stack.len() == 2
+                        && stack.len() == 2
                         && pending.last().is_some_and(|f| f.probe || matches!(*f.head,ElimNat(..)));
                     let target = if probe {
-                        probes -= 1;
+                        if probes >= MAX_PROBES { return Err(k::Error::Depth.into()) }
+                        probes += 1;
                         stack.last()
                     } else { self.scrutinee(h,&stack) };
                     if let Some(target) = target {
@@ -524,13 +526,23 @@ impl Elab<'_> {
                             head = frame.head;
                             stack = frame.args;
                             if frame.probe {
-                                if matches!(*scrut,Zero | Succ(_) | NatLit(_))
-                                    && let Some(body) = self.unfold(&head)? {
-                                    *stack.last_mut().unwrap() = scrut;
-                                    t = body;
-                                    continue 'reduce
-                                }
-                                continue
+                                probes -= 1;
+                                // Mirror the installed Add equations, keeping the
+                                // recursive call visible to omega's arithmetic parser.
+                                let pred = match &*scrut {
+                                    Zero | NatLit(0) => None,
+                                    Succ(k) => Some(k.clone()),
+                                    NatLit(n) => Some(NatLit(n-1).expr()),
+                                    _ => continue,
+                                };
+                                self.work.borrow_mut().tick()?;
+                                stack.pop(); // probed first argument
+                                let rhs = stack.pop().unwrap();
+                                t = match pred {
+                                    None => rhs,
+                                    Some(k) => Succ(head.app(k).app(rhs)).expr(),
+                                };
+                                continue 'reduce
                             }
                             if let Some((value,used)) = self.iota(&head,&stack,&scrut)? {
                                 self.work.borrow_mut().tick()?;
