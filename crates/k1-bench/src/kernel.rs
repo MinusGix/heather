@@ -7,11 +7,14 @@ fn constant(id: u32) -> Expr {
     Const(id, vec![]).expr()
 }
 
-fn rss_kib() -> Option<usize> {
+pub fn rss_kib() -> Option<usize> {
+    memory_kib("VmRSS:")
+}
+pub fn memory_kib(field: &str) -> Option<usize> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     status
         .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .find_map(|l| l.strip_prefix(field))?
         .split_whitespace()
         .next()?
         .parse()

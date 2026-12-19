@@ -1,8 +1,21 @@
 //! Run with cargo run --release -p heather-k1-bench -- --full [--json].
-//! Quick and full cover the same sizes. Million extends the live prefix.
+//! Quick adds a 10k project. Mathlib runs both project sizes in isolation.
 //! Use a quiet machine and compare like profiles. RSS is process-wide.
 mod frontend;
 mod kernel;
+mod mathlib;
+
+// Direct Cargo dependencies would require a workspace lockfile change.
+// Keep these source imports out of recursive rustfmt traversal.
+extern crate heather_k1 as k1;
+#[rustfmt::skip]
+#[allow(dead_code)]
+#[path = "../../k1-modules/src/lib.rs"]
+mod modules;
+#[rustfmt::skip]
+#[allow(dead_code)]
+#[path = "../../k1-tactics/src/lib.rs"]
+mod tactics;
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -16,6 +29,7 @@ struct Row {
     decls: usize,
     nodes: usize,
     rss_kib: Option<usize>,
+    peak_kib: Option<usize>,
 }
 
 impl Row {
@@ -87,8 +101,8 @@ fn report(rows: &[Row], json: bool) {
         println!("[");
     } else {
         println!(
-            "{:<22} {:>8} {:>12} {:>9} {:>11} {:>12} {:>10} {:>9}",
-            "case", "size", "us/op", "MB/s", "decls/s", "nodes/s", "ms/1k", "RSS MiB"
+            "{:<22} {:>8} {:>12} {:>9} {:>11} {:>12} {:>10} {:>9} {:>9}",
+            "case", "size", "us/op", "MB/s", "decls/s", "nodes/s", "ms/1k", "RSS MiB", "Peak MiB"
         );
     }
     for (i, row) in rows.iter().enumerate() {
@@ -105,9 +119,10 @@ fn report(rows: &[Row], json: bool) {
             // Case names are fixed ASCII identifiers.
             let rss = rss_kib.map_or("null".into(), |v| v.to_string());
             let ms = batch.map_or("null".into(), |v| v.to_string());
+            let peak = row.peak_kib.map_or("null".into(), |v| v.to_string());
             let sep = if i + 1 == rows.len() { "" } else { "," };
             println!(
-                r#"  {{"case":"{name}","size":{size},"us_per_op":{us},"mb_s":{mb},"decls_s":{decls},"nodes_s":{nodes},"ms_per_1k":{ms},"rss_kib":{rss}}}{sep}"#
+                r#"  {{"case":"{name}","size":{size},"us_per_op":{us},"mb_s":{mb},"decls_s":{decls},"nodes_s":{nodes},"ms_per_1k":{ms},"rss_kib":{rss},"peak_kib":{peak}}}{sep}"#
             );
         } else {
             let rate = |x: f64| {
@@ -119,8 +134,11 @@ fn report(rows: &[Row], json: bool) {
             };
             let ms = batch.map_or(String::new(), |v| format!("{v:.3}"));
             let rss = rss_kib.map_or(String::new(), |v| format!("{:.1}", v as f64 / 1024.));
+            let peak = row
+                .peak_kib
+                .map_or(String::new(), |v| format!("{:.1}", v as f64 / 1024.));
             println!(
-                "{name:<22} {size:>8} {us:>12.3} {:>9} {:>11} {:>12} {ms:>10} {rss:>9}",
+                "{name:<22} {size:>8} {us:>12.3} {:>9} {:>11} {:>12} {ms:>10} {rss:>9} {peak:>9}",
                 rate(mb),
                 rate(decls),
                 rate(nodes)
@@ -137,10 +155,10 @@ fn main() {
     let mut json = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
-            "--quick" | "--full" | "--million" if mode.is_none() => mode = Some(arg),
+            "--quick" | "--full" | "--million" | "--mathlib" if mode.is_none() => mode = Some(arg),
             "--json" => json = true,
             _ => {
-                eprintln!("usage: heather-k1-bench [--quick|--full|--million] [--json]");
+                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json]");
                 std::process::exit(if arg == "--help" { 0 } else { 2 });
             }
         }
@@ -151,7 +169,19 @@ fn main() {
     } else {
         11
     };
-    report(&Suite::run(samples, million), json);
+    let large = mode.as_deref() == Some("--mathlib");
+    let mut rows = if large {
+        vec![]
+    } else {
+        Suite::run(samples, million)
+    };
+    if large || samples == 3 {
+        mathlib::run(&mut rows, 10_000, 256);
+        if large {
+            mathlib::run(&mut rows, 100_000, 2560);
+        }
+    }
+    report(&rows, json);
 }
 
 #[test]
