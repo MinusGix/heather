@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Crypto/Words.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Word operations that several ciphers and hashes share.
+
+import list;
+export import x86::arith::scalar;
+import x86::base::bits;
+
+fn rotateLeft({n: Nat}, k: Nat, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, Rol) }
+
+fn rotateRight({n: Nat}, k: Nat, x: Bits(n)) → Bits(n) { ShiftOp::apply(x, k, Ror) }
+
+fn xorAll({n: Nat}, xs: List<Bits(n)>) → Bits(n) { xs.foldl(λ x y => x ⊕ y, Bits::ofNat(n, 0)) }
+
+fn xorLeftRotations({n: Nat}, ks: List<Nat>, x: Bits(n)) → Bits(n) { xorAll(ks.map(λ k => rotateLeft(k, x))) }
+
+fn xorRightRotations({n: Nat}, ks: List<Nat>, x: Bits(n)) → Bits(n) { xorAll(ks.map(λ k => rotateRight(k, x))) }
+
+/// The bits of `y` where `x` is set and of `z` elsewhere.
+fn selectBits({n: Nat}, x: Bits(n), y: Bits(n), z: Bits(n)) → Bits(n) { x & y | ~x & z }
+
+fn majority({n: Nat}, x: Bits(n), y: Bits(n), z: Bits(n)) → Bits(n) { x & y | x & z | y & z }
+
+/// The next terms of a recurrence, one per lane of `inputs`. A window holds the latest terms,
+/// oldest in the lowest lane.
+fn recurrence({n: Nat}, {w: Nat}, next: (window: Bits(n)) → (input: Bits(w)) → Bits(w), window: Bits(n),
+    inputs: Bits(n)) → Bits(n) {
+        List::range(n / w).foldl(λ x i => Bits::slice(next(x, inputs.lane(w, i)) ++ x, w, n), window)
+    }
+
+/// The working variables of SHA-2 and SM3.
+record HashState(w: Nat) {
+    a: Bits(w),
+    b: Bits(w),
+    c: Bits(w),
+    d: Bits(w),
+    e: Bits(w),
+    f: Bits(w),
+    g: Bits(w),
+    h: Bits(w),
+}
+
+/// Each register holds four variables, the first in the highest lane.
+fn HashState::ofRegisters(w: Nat, abef: Bits(4 * w), cdgh: Bits(4 * w)) → HashState(w) {
+    HashState(a := abef.lane(w, 3), b := abef.lane(w, 2), e := abef.lane(w, 1), f := abef.lane(w, 0),
+        c := cdgh.lane(w, 3), d := cdgh.lane(w, 2), g := cdgh.lane(w, 1), h := cdgh.lane(w, 0))
+}
+
+fn HashState::abef({w: Nat}, self s: HashState(w)) → Bits(4 * w) { Bits::ofList(4 * w, [s.f, s.e, s.b, s.a]) }

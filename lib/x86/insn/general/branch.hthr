@@ -1,0 +1,177 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/Branch.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Near jumps, calls and returns.
+
+import bitvec;
+import bool;
+import list;
+import nat;
+export import x86::insn::read_write;
+export import x86::syntax::general;
+export import x86::arith::scalar;
+export import x86::sem::stack;
+import x86::base::bits;
+
+fn relativeTarget(size: Size, offset: Bits(64)) → Sem(Bits(size.bits())) {
+    Pointed::ret(((<- Sem::regs).rip + offset).zext(size.bits()))
+}
+
+fn jumpTo(size: Size, target: Bits(size.bits())) → Sem(True) { Sem::jump(target.zext(64)) }
+
+fn jumpIf(taken: Bool, size: Size, offset: Bits(64)) → Sem(True) {
+    let r <- Sem::regs;
+    Sem::when(taken,
+        {
+            Sem::whenShownIf(LastBranchFaults, !r.in64BitMode() && r.rip == r.cs.limit.zext(64) + Bits::ofNat(64, 1),
+                Sem::gp);
+            jumpTo(size, <- relativeTarget(size, offset))
+        })
+}
+
+/// A 16-bit address takes 32 bits of shadow stack.
+fn shadowBits(size: Size) → Nat { 32.max(size.bits()) }
+
+/// `guard` runs before the ordinary push, perhaps after the push to the shadow stack.
+fn pushReturn(size: Size, shadowed: Bool, guard: Sem(True)) → Sem(True) {
+    let r <- Sem::regs;
+    let next = r.rip.zext(size.bits());
+    let slot = Bits::ofNat(64, shadowBits(size) / 8);
+    if shadowed && r.shadowActive() {
+        let push: Sem(True) = {
+            guard;
+            Sem::store(<- Sem::stackSlot(size.bits(), 1), next)
+        };
+        let saved = if <- Sem::showsIf(ShadowSavesWholeIp, size == B16) { r.rip } else { next.zext(64) };
+        let shadow = Sem::storeShadow(r.ssp - slot, saved.zext(shadowBits(size)));
+        let early <- Sem::quirk(ShadowPushedFirst);
+        Sem::void(Sem::parAllUnder(ShadowOrderFree,
+            (if early { [shadow, push] } else { [push, shadow] }: List<Sem(True)>)));
+        Sem::moveStack(Bits::ofNat(64, size.bytes()).neg());
+        Sem::addSsp(slot.neg())
+    } else {
+        guard;
+        Sem::pushValue(next)
+    }
+}
+
+fn popReturn(size: Size) → Sem(Bits(size.bits())) {
+    let r <- Sem::regs;
+    if r.shadowActive() {
+        let top: Sem(Bits(size.bits())) = {
+            let target <- Sem::load(size.bits(),
+                <- Sem::locate(Seg::Ss, <- Sem::stackOffset(Bits::ofNat(64, 0)), size.bytes(), Read));
+            Sem::whenShown(ReturnTargetCheckedFirst, Sem::checkTarget(target.zext(64)));
+            Pointed::ret(target, M := Sem)
+        };
+        let (target, saved) <- Sem::inTurn(ShadowOrderFree, top, Sem::loadShadow(shadowBits(size), r.ssp));
+        Sem::raiseIf(target.zext(shadowBits(size)) != saved, Exception_ControlProtection(NearReturn));
+        Sem::moveStack(Bits::ofNat(64, size.bytes()));
+        Sem::addSsp(Bits::ofNat(64, shadowBits(size) / 8));
+        Pointed::ret(target)
+    } else {
+        Sem::popValue(size.bits())
+    }
+}
+
+/// Outside 64-bit mode a fault after the push may pop the shadow stack, even if the call pushed
+/// nothing there.
+fn popAtFault(size: Size, check: Sem(True)) → Sem(True) {
+    let r <- Sem::regs;
+    Sem::when(r.shadowActive() && !r.in64BitMode(),
+        Sem::beforeFault(check,
+        Sem::maybe({
+            Sem::addSsp(Bits::ofNat(64, shadowBits(size) / 8));
+            let ssp = (<- Sem::regs).ssp;
+            Sem::persist(λ s => s with { ssp = ssp })
+        })))
+}
+
+/// A bad target faults before or after the push, or once the stack slot is checked.
+fn callTo(size: Size, target: Bits(size.bits()), shadowed: Bool) → Sem(True) {
+    let check = Sem::checkTarget(target.zext(64));
+    let early = Sem::beforeFault(check, Sem::whenShown(BadCallChecksStack, Sem::void(Sem::stackSlot(size.bits(), 1))));
+    pushReturn(size, shadowed, Sem::unlessShown(BadCallPushes, early));
+    popAtFault(size, check);
+    jumpTo(size, target)
+}
+
+fn Tracking::apply(self t: Tracking) → Sem(True) {
+    Sem::when(t == Tracked || !(<- Sem::regs).cetControl().noTrackEn, Sem::waitUnlessSuppressed)
+}
+
+fn Branch::conditional(self branch: Branch) → Bool {
+    match branch {
+        Branch_Jcc(_, _, _) => True,
+        Branch_Jrcxz(_, _, _) => True,
+        Branch_Loop(_, _, _, _) => True,
+        _ => False,
+    }
+}
+
+/// Whether the instruction branches. A loop has already counted down.
+fn Branch::taken(self branch: Branch) → Sem(Bool) {
+    match branch {
+        Branch_Jcc(cond, _, _) => {
+            Pointed::ret(cond.holds((<- Sem::regs).flags))
+        },
+        Branch_Jrcxz(counter, _, _) => {
+            let v <- readGpr(counter.size(), Rcx);
+            Pointed::ret((v.toNat() == 0: Bool))
+        },
+        Branch_Loop(op, counter, _, _) => {
+            let w <- readGpr(counter.size(), Rcx);
+            Pointed::ret(w.toNat() != 0 && op.continues((<- Sem::regs).flags))
+        },
+        Branch_Jmp(_, _) => Pointed::ret(True),
+        Branch_Jmpabs(_) => Pointed::ret(True),
+        Branch_JmpIndirect(_, _, _) => Pointed::ret(True),
+        Branch_Call(_, _) => Pointed::ret(True),
+        Branch_CallIndirect(_, _, _) => Pointed::ret(True),
+        Branch_Ret(_, _) => Pointed::ret(True),
+    }
+}
+
+fn Branch::run(self i: Branch) → Sem(True) {
+    match i {
+        Branch_Jcc(_, size, offset) => {
+            jumpIf(<- i.taken(), size.size(), offset)
+        },
+        Branch_Jrcxz(_, size, offset) => {
+            jumpIf(<- i.taken(), size.size(), offset)
+        },
+        Branch_Loop(_, counter, size, offset) => {
+            writeGpr(counter.size(), Rcx, (<- readGpr(counter.size(), Rcx)) - Bits::ofNat(counter.bits(), 1));
+            jumpIf(<- i.taken(), size.size(), offset)
+        },
+        Branch_Jmp(size, offset) => {
+            jumpTo(size.size(), <- relativeTarget(size.size(), offset))
+        },
+        Branch_Jmpabs(target) => Sem::jump(target),
+        Branch_JmpIndirect(tracking, size, target) => {
+            jumpTo(size.size(), <- target.read());
+            tracking.apply()
+        },
+        Branch_Call(size, offset) => {
+            callTo(size.size(), <- relativeTarget(size.size(), offset), offset != Bits::ofNat(64, 0))
+        },
+        Branch_CallIndirect(tracking, size, target) => {
+            callTo(size.size(), <- target.read(), True);
+            tracking.apply()
+        },
+        Branch_Ret(size, popBytes) => {
+            jumpTo(size.size(), <- popReturn(size.size()));
+            Sem::moveStack(popBytes.zext(64))
+        },
+    }
+}

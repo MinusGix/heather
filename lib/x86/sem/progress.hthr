@@ -1,0 +1,79 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Progress.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Instructions that stop, or finish in several rounds.
+
+import bool;
+import list;
+export import x86::sem::registers;
+export import x86::state::mode;
+
+/// The delay after STI or a load of SS may last until the next instruction is finished.
+def Sem::unfinishedShadow: Sem(InterruptShadow) =
+    {
+        let start = (<- Sem::startRegs).interruptShadow;
+        if start == InterruptShadow_None {
+            Pointed::ret(InterruptShadow_None)
+        } else {
+            Sem::anyOf(InterruptShadow_None, [start])
+        }
+    };
+
+/// Save all but RIP and RF, so a later fault restarts with the progress made.
+def Sem::commitProgress: Sem(True) =
+    {
+        let r <- Sem::regs;
+        let shadow <- Sem::unfinishedShadow;
+        Sem::ask(Req_Persist(λ saved => r with { rip = saved.rip, interruptShadow = shadow,
+            systemFlags = r.systemFlags with { rf = saved.systemFlags.rf } }))
+    };
+
+/// Point the working registers at the same instruction again.
+def Sem::restart: Sem(True) =
+    {
+        let start <- Sem::startRegs;
+        let shadow <- Sem::unfinishedShadow;
+        Sem::modifyRegs(λ r => r with { rip = start.rip, interruptShadow = shadow })
+    };
+
+def Sem::halt: Sem(True) =
+    {
+        Sem::commit;
+        Sem::stop(Halted)
+    };
+
+fn Sem::wait(masked: Bool) → Sem(True) {
+    Sem::commit;
+    Sem::stop(Stop::Waiting(masked))
+}
+
+/// `m` is skipped if a debug trap is due, and may be skipped if one is perhaps due. When
+/// stepping, `stopsStepped` decides.
+fn Sem::unlessTrapped(stopsStepped: Sem(Bool), m: Sem(True)) → Sem(True) {
+    let r <- Sem::regs;
+    let untouched = if r.stepsInstructions() { stopsStepped } else { Pointed::ret(True) };
+    Sem::when(!r.trapDue(), { Sem::when(<- if r.trapPending() { Sem::anyBool } else { untouched }, m) })
+}
+
+def Sem::setResumeFlag: Sem(True) = Sem::setSystemFlags(λ f => f with { rf = True });
+
+def Sem::clearResumeFlag: Sem(True) = Sem::setSystemFlags(λ f => f with { rf = False });
+
+/// Set RF, also for a fault or exit that follows.
+def Sem::persistResumeFlag: Sem(True) = Sem::persist(λ r => r with { systemFlags = r.systemFlags with { rf = True } });
+
+/// Stop an instruction that is partly done, to run it again. RF is set (SDM 3B 20.3.1.1, APM 2
+/// 3.1.6), or on AMD may stay clear.
+def Sem::suspendInstruction: Sem(True) =
+    {
+        Sem::when((<- Sem::startRegs).systemFlags.rf || !(<- Sem::shows(SuspendKeepsRf)), Sem::setResumeFlag);
+        Sem::restart
+    };

@@ -1,0 +1,50 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/Decimal.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+
+//! Correcting a binary result to decimal digits.
+
+import bool;
+import list;
+export import x86::insn::read_write;
+export import x86::arith::scalar;
+import x86::base::bits;
+
+def lowDigitCarries: Sem(Bool) =
+    {
+        let v <- Sem::gpr(Rax);
+        Pointed::ret(9 < v.field(0, 4) || (<- Sem::regs).flags.af)
+    };
+
+fn Adjusted::carries(self adjusted: Adjusted) → Sem(Bool) {
+    match adjusted {
+        Sum => lowDigitCarries,
+        Difference => {
+            let low <- lowDigitCarries;
+            let v <- Sem::gpr(Rax);
+            Pointed::ret(low || (<- Sem::showsIf(AasTestsByte, !low && 9 < v.field(0, 8))))
+        },
+    }
+}
+
+/// AX after AAA or AAS, before the upper digit of AL is cleared.
+fn Adjusted::digits(self result: Adjusted, carry: Bool) → Sem(Bits(16)) {
+    let x = result.apply(<- readGpr(B16, Rax), if carry { Bits::ofNat(16, 0x106) } else { Bits::ofNat(16, 0) });
+    let apart = x.splice(8, result.apply(<- readReg(High(Ah)), Bits::ofBool(8, carry)));
+    Pointed::ret(if <- Sem::showsIf(DigitsApart, apart != x) { apart } else { x })
+}
+
+/// The flags follow the low digit.
+fn setDigits(u: ChipResult, base: Bits(8), high: Bits(8), low: Bits(8)) → Sem(True) {
+    let old <- readGpr(B16, Rax);
+    writeGpr(B16, Rax, high ++ low);
+    Sem::setFlags(λ v => resultFlags(low, v));
+    Sem::undefine(u, [old, base.zext(16)], [Cf, Af, Of])
+}

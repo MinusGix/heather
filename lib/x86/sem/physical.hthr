@@ -219,7 +219,7 @@ fn Physical_fineGrain(atomicity: Atomicity, skew: Nat, size: Nat) → Prog<Nat �
 
 /// The bytes that start a piece of a torn access.
 fn Physical_grain(atomicity: Atomicity, isStore: Bool, skew: Nat, size: Nat) → Prog<Nat → Bool> {
-    let fine <- if atomicity.isSingle() { Prog::shows(TearInsideLine) } else { Pointed::ret(True) };
+    let fine: Bool <- if atomicity.isSingle() { Prog::shows(TearInsideLine) } else { Pointed::ret(True) };
     if fine {
         Physical_fineGrain(atomicity, skew, size)
     } else {

@@ -1,0 +1,152 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/StackInstr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Pushes, pops and stack frames.
+
+import bool;
+import list;
+import pair;
+export import x86::insn::read_write;
+export import x86::syntax::general;
+export import x86::sem::stack;
+import x86::base::bits;
+
+/// The stack pointer plus `delta`. On a 16-bit stack the sum carries into the upper bits under
+/// `carry`. SDM 3B 25.31.1.
+fn movedStack(carry: Choice, delta: Bits(64)) → Sem(Bits(64)) {
+    let old <- Sem::gpr(Rsp);
+    let wrapped = old.splice(0, (old + delta).zext(16));
+    let v <- Sem::regs;
+    let loose = Sem::stackBits(v) == 16 && wrapped != old + delta;
+    let carries: Bool <- if loose { Sem::shows(carry) } else { Pointed::ret(True) };
+    Pointed::ret(if carries { old + delta } else { wrapped })
+}
+
+/// A memory operand is addressed with RSP already incremented.
+fn popInto(size: Size, regMem: RegMem(size)) → Sem(True) {
+    match regMem {
+        RegMem_Reg(r) => {
+            writeReg(r, <- Sem::popValue(size.bits()))
+        },
+        RegMem_Mem(a) => {
+            let base <- movedStack(NarrowPopCarries, Bits::ofNat(64, size.bytes()));
+            let v <- Sem::popValue(size.bits());
+            let r <- Sem::regs;
+            Sem::withRegs(r with { gpr = r.gpr.set(Rsp, base) }, writeMem(size, a, v))
+        },
+    }
+}
+
+/// Two 64-bit slots at `delta` from an aligned stack pointer, the lower one first.
+fn stackPair(delta: Bits(64), kind: AccessKind) → Sem(Pair<Loc, Loc>) {
+    let a: Address = Address(Seg::Ss, AddrOrigin_Regs(Some(Rsp), None), delta, Size16Up_B64);
+    requireAligned(a, 16);
+    Sem::par(locateMem(a, 8, kind), locateMem(a.plus(8), 8, kind))
+}
+
+/// In the order they are pushed.
+def savedGprs: List<Gpr> = [Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi];
+
+/// The change from popping `word`, which survives a fault on a later slot. SDM 3A 7.5. The saved
+/// stack pointer is ignored. It cannot fault under `popaSkipsSlot`, and need not on a 16-bit stack.
+fn popSlot(size: Size, word: Sem(Bits(64)), g: Gpr) → Sem(Regs → Regs) {
+    match g {
+        Rsp => {
+            let w <- Sem::regs;
+            let skips: Bool <- if Sem::stackBits(w) == 16 { Sem::anyBool } else { Sem::shows(PopaSkipsSlot) };
+            Sem::when(!skips, Sem::void(word));
+            Pointed::ret(λ u => u)
+        },
+        _ => Sem::scratch({
+            writeGpr(size, g, (<- word).zext(size.bits()));
+            let v <- Sem::gpr(g);
+            let change: Regs → Regs = λ (r: Regs) => r with { gpr = r.gpr.set(g, v) };
+            Sem::persist(change);
+            Pointed::ret(change, M := Sem)
+        }),
+    }
+}
+
+/// The distance from the stack pointer to the frame pointer.
+def frameDistance: Sem(Bits(64)) = { Pointed::ret((<- Sem::gpr(Rbp)) - (<- Sem::gpr(Rsp))) };
+
+/// The `i`-th frame pointer saved in the caller's frame. It is not loaded early from where
+/// ENTER's own pushes, at most 32, may fall.
+fn outerFrame(size: Size, i: Nat) → Sem(MoveSource(size.bits())) {
+    let below = Bits::ofNat(64, i * size.bytes()) - (<- frameDistance);
+    let loc <- Sem::locate(Seg::Ss, <- Sem::stackOffset(below.neg()), size.bytes(), Read);
+    let v <- Sem::regs;
+    if (below - Bits::ofNat(64, 1)).field(0, Sem::stackBits(v)) < 33 * size.bytes() {
+        Pointed::ret(MoveSource_Memory(loc))
+    } else {
+        Sem::copyFrom(size.bits(), loc)
+    }
+}
+
+/// Push the sources and reserve `space` bytes, whose lowest slot must be writable.
+fn pushFrame(size: Size, sources: List<Sem(MoveSource(size.bits()))>, space: Bits(64)) → Sem(True) {
+    let last <- Sem::stackOffset((Bits::ofNat(64, sources.len() * size.bytes()) + space).neg());
+    Sem::pushWords(sources, Sem::void(Sem::locate(Seg::Ss, last, size.bytes(), Write)));
+    Sem::moveStack(space.neg())
+}
+
+fn StackInstr::run(self stackInstr: StackInstr) → Sem(True) {
+    match stackInstr {
+        StackInstr_Push(_, src) => {
+            Sem::pushValue(<- src.read())
+        },
+        StackInstr_Pop(size, dst) => popInto(size.size(), dst),
+        StackInstr_Push2(first, second) => {
+            let (low, high) <- stackPair(Bits::ofNat(64, 16).neg(), Write);
+            Sem::void(Sem::par(Sem::store(high, <- Sem::gpr(first)), Sem::store(low, <- Sem::gpr(second))));
+            Sem::moveStack(Bits::ofNat(64, 16).neg())
+        },
+        StackInstr_Pop2(first, second) => {
+            let (low, high) <- stackPair(Bits::ofNat(64, 0), Read);
+            let (top, next) <- Sem::par(Sem::load(64, low), Sem::load(64, high));
+            Sem::setGpr(first, top);
+            Sem::setGpr(second, next);
+            Sem::moveStack(Bits::ofNat(64, 16))
+        },
+        StackInstr_Pusha(size) => Sem::pushWords(savedGprs.map(λ g => {
+            Pointed::ret(MoveSource_Value(<- readGpr(size.size(), g)), M := Sem)
+        }), Pointed::ret(trivial)),
+        StackInstr_Popa(size) => {
+            let word: Nat → Sem(Bits(64)) = λ i => Sem::stackWord(size.size(), i * size.size().bytes());
+            let early <- Sem::loadAhead(LoadsReorder, word, List::range(savedGprs.len()));
+            let slots = early.zip(savedGprs.rev()).map(λ x => popSlot(size.size(), Sem::orLoad(word, x.fst), x.snd));
+            Sem::forM(Sem::modifyRegs, <- Sem::parAllUnder(PartOrderFree, slots));
+            Sem::moveStack(Bits::ofNat(64, savedGprs.len() * size.size().bytes()))
+        },
+        StackInstr_Enter(size, frameSize, level) => {
+            let depth = level.field(0, 5);
+            let caller <- readGpr(size.size(), Rbp);
+            let top <- movedStack(NarrowStackCarries, Bits::ofNat(64, size.bytes()).neg());
+            let frame = top.zext(size.bits());
+            let early <- Sem::loadAhead(LoadsReorder, λ v => outerFrame(size.size(), v),
+                List::range_from(1, depth - 1));
+            let outer = early.map(λ u => Sem::orLoad(λ w => outerFrame(size.size(), w), u));
+            let own: List<Sem(MoveSource(size.bits()))> = if depth == 0 {
+                Nil
+            } else {
+                [Pointed::ret(MoveSource_Value(frame))]
+            };
+            pushFrame(size.size(), Cons(Pointed::ret(MoveSource_Value(caller)), outer) ++ own, frameSize.zext(64));
+            writeGpr(size.size(), Rbp, frame)
+        },
+        StackInstr_Leave(size) => {
+            Sem::moveStack(<- frameDistance);
+            writeGpr(size.size(), Rbp, <- Sem::popValue(size.bits()))
+        },
+    }
+}

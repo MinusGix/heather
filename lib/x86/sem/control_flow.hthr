@@ -1,0 +1,102 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/ControlFlow.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! What calls, returns and indirect jumps do when control-flow enforcement is on.
+
+import bitvec;
+import bool;
+import list;
+export import x86::sem::access;
+import x86::base::bits;
+
+fn Sem::setTracker(t: Tracker) → Sem(True) {
+    Sem::when((<- Sem::regs).tracking(), Sem::modifyRegs(λ v => v.withTracker(t)))
+}
+
+def Sem::waitUnlessSuppressed: Sem(True) =
+    {
+        let v <- Sem::regs;
+        Sem::when(v.cetControl().tracker != Suppressed, Sem::setTracker(Tracker::Waiting))
+    };
+
+/// Whether the legacy map marks the page of this instruction. SDM 1 18.3.6.
+def Sem::onLegacyPage: Sem(Bool) =
+    {
+        let r <- Sem::startRegs;
+        let page = Segmentation_instructionStart(r).field(12, r.cr4.linearBits() - 12);
+        let width = r.systemWidth();
+        let la = width.wrap((r.cetControl().legacyMap ++ Bits::ofNat(12, 0)) + Bits::ofNat(64, page / 8));
+        let explicit = Supervisor(r.systemFlags.ac);
+        let kernel = if <- Sem::shows(LegacyMapIgnoresAc) { Implicit } else { explicit };
+        let privilege = if r.inUserMode() { User } else { kernel };
+        let loc <- Sem::locateLinear(r, la, 1, Access(Read, privilege, width), Sem::gp);
+        Pointed::ret((<- Sem::load(8, loc)).bit(page % 8))
+    };
+
+/// For an instruction that is not ENDBR. On a legacy page the wait ends and the instruction
+/// restarts, so its first and last byte may be fetched again.
+def Sem::checkEndbranch: Sem(True) =
+    {
+        let r <- Sem::startRegs;
+        Sem::when(r.awaitsEndbranch(),
+            {
+                let admitted: Bool <- if r.cetControl().legIwEn {
+                    Sem::onLegacyPage
+                } else {
+                    Pointed::ret(False, M := Sem)
+                };
+                Sem::raiseIf(!admitted, Exception_ControlProtection(Endbranch));
+                Sem::persist(λ v => v.withTracker(if r.cetControl().suppressDis { Idle } else { Suppressed }));
+                Sem::forM(λ rip => Sem::maybe(Sem::checkFetch(rip)),
+                    [r.rip, r.addressWidth().wrap((<- Sem::regs).rip - Bits::ofNat(64, 1))])
+            })
+    };
+
+/// CR4.LASS reads the AC flag, which a transfer may change before or after this access.
+fn Sem::locateShadow(la: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) {
+    let r <- Sem::regs;
+    let everSet = r.systemFlags.ac || (<- Sem::startRegs).systemFlags.ac;
+    let ac <- Sem::anyBoolIf(r.cr4.lass && everSet);
+    let privilege = if r.inUserMode() { User } else { Supervisor(ac) };
+    Sem::whenShownIf(ShadowAlignmentChecked, Sem::checksAlignment(r) && la.toNat() % size != 0,
+        {
+            Sem::whenShownIf(EndBeforeAlignment, !Segmentation_canonicalRange(r, la, size), Sem::maybe(Sem::gp));
+            Sem::alignmentFault
+        });
+    Sem::locateLinear(r, r.addressWidth().wrap(la), size, Access(kind, privilege, r.addressWidth()), Sem::gp)
+}
+
+fn Sem::loadShadow(n: Nat, la: Bits(64)) → Sem(Bits(n)) { Sem::load(n, <- Sem::locateShadow(la, n / 8, ShadowRead)) }
+
+fn Sem::storeShadow({n: Nat}, la: Bits(64), v: Bits(n)) → Sem(True) {
+    Sem::store(<- Sem::locateShadow(la, n / 8, ShadowWrite), v)
+}
+
+fn Sem::setSsp(ssp: Bits(64)) → Sem(True) { Sem::modifyRegs(λ r => r with { ssp = ssp }) }
+
+/// Where no check catches a pointer that is too high, its upper half stays or is cleared.
+fn Sem::mayNarrow(ssp: Bits(64)) → Sem(Bits(64)) {
+    let low = (<- Sem::regs).addressWidth().wrap(ssp);
+    if low == ssp { Pointed::ret(ssp) } else { Sem::anyOf(ssp, [low]) }
+}
+
+def Sem::narrowSsp: Sem(True) =
+    {
+        let r <- Sem::regs;
+        Sem::when(r.shadowActive(), { Sem::setSsp(<- Sem::mayNarrow(r.ssp)) })
+    };
+
+fn Sem::addSsp(delta: Bits(64)) → Sem(True) {
+    Sem::modifyRegs(λ r => r with { ssp = r.ssp.splice(0, (r.ssp + delta).zext(r.addressWidth().size().bits())) });
+    Sem::narrowSsp
+}

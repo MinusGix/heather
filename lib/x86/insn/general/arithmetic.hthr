@@ -1,0 +1,161 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/Arithmetic.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[implicit-constructor-fields]]
+
+//! Binary and decimal arithmetic, logic and comparison.
+
+import bitvec;
+import bool;
+import list;
+export import x86::insn::general::flag_change;
+export import x86::insn::general::decimal;
+import x86::base::bits;
+
+fn logicFlags({n: Nat}, x: Bits(n)) → FlagChange {
+    Leaving(λ f => resultFlags(x, f) with { cf = False, of = False }, [Af], Logic, n, [x])
+}
+
+fn AluOp::flags({n: Nat}, a: Bits(n), b: Bits(n), x: Bits(n), self aluOp: AluOp) → FlagChange {
+    match aluOp {
+        AluOp_Add => Exact(λ v => addFlags(a, b, x, v)),
+        AluOp_Sub => Exact(λ w => subFlags(a, b, x, w)),
+        AluOp_And => logicFlags(x),
+        AluOp_Or => logicFlags(x),
+        AluOp_Xor => logicFlags(x),
+    }
+}
+
+fn comparePair({size: Size}, p: TwoOperands(size)) → Sem(True) {
+    let a <- p.left().read();
+    let b <- p.readRight();
+    Sem::setFlags(λ v => compareFlags(a, b, v))
+}
+
+fn testPair({size: Size}, left: RegMem(size), right: RegImm(size)) → Sem(True) {
+    logicFlags((<- left.read()) & (<- right.read())).write()
+}
+
+/// The operands are read even if the condition fails. APX 3.1.3.2.1.
+fn Guard::over(self g: Guard, comparison: Sem(True)) → Sem(True) {
+    let holds = g.cond.holds((<- Sem::regs).flags);
+    comparison;
+    Sem::when(!holds,
+        Sem::setFlags(λ f => f with { of = g.of, sf = g.sf, zf = g.zf, cf = g.cf, pf = g.cf, af = False }))
+}
+
+fn productFlags({n: Nat}, u: ChipResult, a: Bits(n), b: Bits(n), overflows: Bool) → FlagChange {
+    Leaving(λ f => f with { cf = overflows, of = overflows }, [Pf, Af, Zf, Sf], u, n, [a, b])
+}
+
+fn lowProduct({n: Nat}, effect: FlagEffect, a: Bits(n), b: Bits(n)) → Sem(Bits(n)) {
+    let product = Signed.product(a, b);
+    effect.write(productFlags(Imul, a, b, Signed.overflows(n, product)));
+    Pointed::ret(Bits::slice(product, 0, n))
+}
+
+/// The upper half of a product or dividend.
+fn upperHalf(size: Size) → Reg(size) {
+    match size {
+        B8 => High(Ah),
+        _ => Low(size, Rdx),
+    }
+}
+
+fn Arithmetic::run(self arithmetic: Arithmetic) → Sem(True) {
+    match arithmetic {
+        Arithmetic_Alu(op, _, operands, effect) => {
+            let b <- operands.readSource();
+            operands.dest().modifyWithFlags(λ a => op.apply(a, b), λ a x => effect.write(op.flags(a, b, x)))
+        },
+        Arithmetic_WithCarry(op, _, operands) => {
+            let carry = (<- Sem::regs).flags.cf;
+            let b <- operands.readSource();
+            let a <- operands.dest().modify(λ a => op.apply(carry, a, b));
+            Sem::setFlags(λ f => op.flags(a, b, op.apply(carry, a, b), f))
+        },
+        Arithmetic_Adx(op, size, dst, src) => {
+            let flags = (<- Sem::regs).flags;
+            let a <- readGpr(size.size(), dst.left());
+            let b <- src.read();
+            let x = Adc.apply(op.read(flags), a, b);
+            dst.write(size.size(), x);
+            Sem::setFlag(op.flag(), addFlags(a, b, x, flags).cf)
+        },
+        Arithmetic_Unary(op, _, dst, effect) => dst.modifyWithFlags(λ a => op.apply(a),
+            λ a x => effect.write(Exact(λ f => op.flags(a, x, f)))),
+        Arithmetic_Not(_, dst) => Sem::void(dst.modify(λ a => ~a)),
+        Arithmetic_Cmp(_, p) => comparePair(p),
+        Arithmetic_Test(_, left, right) => testPair(left, right),
+        Arithmetic_Ccmp(guard, _, p) => guard.over(comparePair(p)),
+        Arithmetic_Ctest(guard, _, left, right) => guard.over(testPair(left, right)),
+        Arithmetic_Mul(sign, size, src, effect) => {
+            let a <- readGpr(size, Rax);
+            let b <- src.read();
+            let product = sign.product(a, b);
+            writeGpr(size, Rax, Bits::slice(product, 0, size.bits()));
+            writeReg(upperHalf(size), Bits::slice(product, size.bits(), size.bits()));
+            effect.write(productFlags(sign.pick(Mul, Imul), a, b, sign.overflows(size.bits(), product)))
+        },
+        Arithmetic_Imul(size, dst, src, effect) => {
+            dst.write(size.size(), <- lowProduct(effect, <- readGpr(size.size(), dst.left()), <- src.read()))
+        },
+        Arithmetic_ImulImm(size, dst, src, factor, effect) => {
+            writeGpr(size.size(), dst, <- lowProduct(effect, <- src.read(), factor))
+        },
+        Arithmetic_Imulzu(dst, src, factor, effect) => {
+            writeGprZx(dst, <- lowProduct(effect, <- src.read(), factor))
+        },
+        Arithmetic_Mulx(size, high, low, src) => {
+            let product = Unsigned.product(<- readGpr(size.size(), Rdx), <- src.read());
+            writeGprPair(size.size(), high, low, product)
+        },
+        Arithmetic_Div(sign, size, src, effect) => {
+            let a = (<- readReg(upperHalf(size))) ++ (<- readGpr(size, Rax));
+            let b <- src.read();
+            let dividend = sign.magnitude(2 * size.bits() + 1, a);
+            let divisor = sign.magnitude(2 * size.bits() + 1, b);
+            let quotient = negateIf(sign.negative(a) != sign.negative(b), Bits::udiv(dividend, divisor));
+            let remainder = negateIf(sign.negative(a), dividend % divisor);
+            Sem::raiseIf(b.toNat() == 0 || sign.overflows(size.bits(), quotient), Exception_DivideError);
+            writeGpr(size, Rax, quotient.zext(size.bits()));
+            writeReg(upperHalf(size), remainder.zext(size.bits()));
+            effect.write(undefinedFlags(sign.pick(Div, Idiv), [a, b.zext(size.bits() + size.bits())]))
+        },
+        Arithmetic_AsciiAdjust(result) => {
+            let old <- readGpr(B16, Rax);
+            let carry <- result.carries();
+            writeGpr(B16, Rax, (<- result.digits(carry)) & Bits::ofNat(16, 0xFF0F));
+            Sem::setFlags(λ f => f with { cf = carry, af = carry });
+            Sem::undefine(result.pick(Aaa, Aas), [old], [Pf, Zf, Sf, Of])
+        },
+        Arithmetic_DecimalAdjust(result) => {
+            let a <- readGpr(B8, Rax);
+            let low <- lowDigitCarries;
+            let high = 0x99 < a.toNat() || (<- Sem::regs).flags.cf;
+            let correction = (if low { Bits::ofNat(9, 0x06) } else { Bits::ofNat(9, 0) }) + (if high {
+                Bits::ofNat(9, 0x60)
+            } else {
+                Bits::ofNat(9, 0)
+            });
+            let x = result.apply(a.zext(9), correction);
+            writeGpr(B8, Rax, x.zext(8));
+            Sem::setFlags(λ f => resultFlags(x.zext(8), f) with { cf = high || x.msb(), af = low });
+            Sem::undefine(result.pick(Daa, Das), [a], [Of])
+        },
+        Arithmetic_Aam(base) => {
+            let a <- readGpr(B8, Rax);
+            Sem::raiseIf(base == Bits::ofNat(8, 0), Exception_DivideError);
+            setDigits(Aam, base, Bits::udiv(a, base), a % base)
+        },
+        Arithmetic_Aad(base) => {
+            setDigits(Aad, base, Bits::ofNat(8, 0), (<- readReg(High(Ah))) * base + (<- readGpr(B8, Rax)))
+        },
+    }
+}

@@ -1,0 +1,248 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/SegmentLoad.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+
+//! The ways a segment register changes. A load reads the 8-byte descriptor that its selector names,
+//! checks it, marks it accessed and keeps its fields. SDM 3A 3.4.5 and 6.6, APM 2 4.7 and 4.8.
+
+import bitvec;
+import bool;
+import list;
+import option;
+export import x86::sem::access;
+export import x86::sem::stack;
+export import x86::state::descriptor;
+import x86::base::bits;
+
+/// Whether the fault for a table entry at a refused address usually names nothing.
+fn Sem::namesNothing(startsCanonical: Bool, exception: Exception) → Sem(Bool) {
+    match exception {
+        Exception_InvalidTss(_) => Sem::quirk(TaskSlotUnnamed),
+        _ => {
+            Pointed::ret(startsCanonical && (<- Sem::quirk(StraddlingEntryUnnamed)))
+        },
+    }
+}
+
+/// Bytes of a system table; `outside` is raised if they pass its limit. A refused address
+/// raises it too, or a protection fault that names nothing.
+fn SystemTable::locate(self t: SystemTable, offset: Nat, size: Nat, kind: AccessKind, outside: Exception) → Sem(Loc) {
+    let r <- Sem::regs;
+    let width = r.systemWidth();
+    let start = width.wrap(t.base + Bits::ofNat(64, offset));
+    let refused: Sem(True) = {
+        let unnamed <- Sem::usually(ErrorCodeFree, <- Sem::namesNothing(Segmentation_canonical(r, start), outside));
+        Sem::raise(if unnamed { outside.withoutIndex() } else { outside })
+    };
+    Sem::raiseIf(t.limit.toNat() + 1 < offset + size, outside);
+    Sem::whenShownIf(Sem::baseCheck(width), !Segmentation_canonicalBase(r, t.base), refused);
+    Sem::locateLinear(r, start, size, Access(kind, Implicit, width), refused)
+}
+
+fn SystemTable::read(self t: SystemTable, n: Nat, offset: Nat, outside: Exception) → Sem(Bits(n)) {
+    Sem::load(n, <- t.locate(offset, n / 8, Read, outside))
+}
+
+/// The 8 bytes `k` entries after the one `s` names. After INIT the local table has a null
+/// selector but is not empty, and may be used. SDM 3A 12.1.1, APM 2 14.1.3.
+fn Sem::readDescriptor(s: Selector, k: Nat, external: Bool) → Sem(Descriptor) {
+    let r <- Sem::regs;
+    let missing = Exception_GeneralProtection(ErrorCode(ErrorIndex_Segment(s), external));
+    Sem::raiseIf(s.isNull(), missing);
+    Sem::whenShownIf(NullLdtrRefused, s.isLocal && r.ldtr.selector.isNull(), Sem::raise(missing));
+    let index = s.index.toNat() + k;
+    let wraps <- Sem::showsIf(TableIndexWraps, index == 8192);
+    Pointed::ret(Descriptor(<- s.table(r).read(64, if wraps { 0 } else { 8 * index }, missing)))
+}
+
+/// `none` in place of a protection fault. One that names nothing may be raised.
+fn Sem::findDescriptor(s: Selector, k: Nat) → Sem(Option<Descriptor>) {
+    Sem::onFault({ Pointed::ret(Some(<- Sem::readDescriptor(s, k, False)), M := Sem) },
+        λ e => {
+            let v = e.protectionIndex();
+            match v {
+                None => Sem::raise(e),
+                Some(ErrorIndex_None) => {
+                    Sem::whenShown(RefusedProbeFaults, Sem::raise(e));
+                    Pointed::ret(None)
+                },
+                Some(_) => Pointed::ret(None),
+            }
+        })
+}
+
+fn Sem::markDescriptor({n: Nat}, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+    Sem::unlessShown(MarkKeepsBuffer, Sem::fence(Drain));
+    Sem::implicitRmw(loc, f)
+}
+
+/// Mark one bit of the type unless the descriptor is `spared`, and return `known` with the bytes
+/// that the write replaced. The whole descriptor may be written, as one lock. SDM 3A 11.1.2.1.
+fn Sem::markType(s: Selector, external: Bool, bit: Nat, v: Bool, known: Bits(64),
+    spared: Bits(64) → Bool) → Sem(Bits(64)) {
+        let mark: Bits(64) → Bits(64) = λ (d: Bits(64)) => if spared(d) { d } else { d.setBit(40 + bit, v) };
+        let outside = Exception_GeneralProtection(ErrorCode(ErrorIndex_Segment(s), external));
+        let table = s.table(<- Sem::regs);
+        let start = 8 * s.index.toNat();
+        let splits = Sem::crossesLine(table.base.toNat() + start, 8);
+        let place: Nat → Nat → Sem(Loc) = λ offset size => {
+            let loc = table.locate(start + offset, size, Write, outside);
+            if splits { Sem::lockingBus(loc) } else { loc }
+        };
+        let markByte: Sem(Bits(64)) = {
+            let typeByte <- place(5, 1);
+            Sem::when(splits, Sem::reportBusLock);
+            let old <- Sem::markDescriptor(typeByte, λ (b: Byte) => Bits::slice(mark(known.splice(40, b)), 40, 8));
+            Pointed::ret(known.splice(40, old), M := Sem)
+        };
+        let checked = if bit == 0 { Sem::shows(DescriptorCheckedWhole) } else { Sem::showsBare(TaskCheckedWhole) };
+        if !(<- checked) {
+            markByte
+        } else {
+            Sem::when(splits, Sem::maybe(Sem::checkSplitLock));
+            let whole <- place(0, 8);
+            Sem::when(Sem::crossesLine(whole.head_or(0), 8),
+                {
+                    Sem::checkSplitLock;
+                    Sem::whenShownIf(MarkLocksBus, <- Sem::detectsBusLocks, Sem::noteBusLock(whole.head_or(0), 8))
+                });
+            if <- Sem::anyBool { markByte } else { Sem::markDescriptor(whole, mark) }
+        }
+    }
+
+/// Returns whether the task was busy.
+fn Sem::markBusy(s: Selector, busy: Bool) → Sem(Bool) {
+    Pointed::ret((<- Sem::markType(s, False, 1, busy, Bits::ofNat(64, 0), λ _ => False)).bit(41))
+}
+
+/// Accept a segment that is `valid`; `absent` is raised if it is not present. A descriptor that
+/// changed before its mark may be used, and checked, as it was at the mark, and left unmarked if it
+/// is refused.
+fn Sem::admitSegment(s: Selector, external: Bool, valid: Segment → Bool, absent: ErrorCode → Exception,
+    d: Descriptor) → Sem(Segment) {
+        let code: ErrorCode = ErrorCode(ErrorIndex_Segment(s), external);
+        let checked: Descriptor → Sem(Segment) = λ (x: Descriptor) => {
+            Sem::raiseIf(x.isSystem() || !valid(x.segment(s)), Exception_GeneralProtection(code));
+            Sem::raiseIf(!x.present(), absent(code));
+            Pointed::ret(x.segment(s), M := Sem)
+        };
+        let first <- checked(d);
+        let refused: Descriptor → Bool = λ (x: Descriptor) => x.isSystem() || !valid(x.segment(s)) || !x.present();
+        let spares <- Sem::showsIf(SystemChecksReorder, !d.accessed());
+        let marked: Bits(64) <- if d.accessed() {
+            Pointed::ret(d.bits)
+        } else {
+            Sem::markType(s, external, 0, True, d.bits, λ x => spares && refused(Descriptor(x)))
+        };
+        if spares || (<- Sem::showsIf(SystemChecksReorder, marked != d.bits)) {
+            checked(Descriptor(marked))
+        } else {
+            Pointed::ret(first)
+        }
+    }
+
+fn Sem::loadSegment(s: Selector, external: Bool, valid: Segment → Bool, absent: ErrorCode → Exception) → Sem(Segment) {
+    Sem::admitSegment(s, external, valid, absent, <- Sem::readDescriptor(s, 0, external))
+}
+
+/// In the 8086 modes a selector is an address divided by 16. The limit and type stay.
+/// SDM 3B 23.1.1, APM 2 4.1.
+fn Sem::realSegment(seg: Seg, s: Selector) → Sem(Segment) {
+    Pointed::ret((<- Sem::regs).segment(seg) with { selector = s, base = (s.toBits() ++ Bits::ofNat(4, 0)).zext(64) })
+}
+
+/// For the current level and mode. Only privileged 64-bit code may have a null stack segment.
+fn Sem::loadStack(s: Selector) → Sem(Segment) {
+    let r <- Sem::regs;
+    let nullAllowed = r.in64BitMode() && !r.inUserMode();
+    if s.isNull() && nullAllowed && (s.rpl == r.cpl || (<- Sem::quirk(NullStackIgnoresRpl))) {
+        Pointed::ret(Segment::null(r.cpl) with { selector = s })
+    } else {
+        Sem::loadSegment(s, False, λ d => d.writable() && d.dpl == r.cpl && s.rpl == r.cpl, Exception_StackFault)
+    }
+}
+
+/// The base after a null selector is loaded over `old`: `usual`, or on AMD without
+/// `nullSelectorClearsBase`, `old` or 0 as `d` decides. APM 2 4.5.1 and 4.5.3.
+fn Sem::nullBase(d: Choice, old: Bits(64), usual: Bits(64)) → Sem(Bits(64)) {
+    let loose = (<- Sem::quirk(NullSelectorBaseLoose)) && !(<- Sem::cpu).has(Feature::nullSelectorClearsBase);
+    if loose { Pointed::ret(if <- Sem::shows(d) { old } else { Bits::ofNat(64, 0) }) } else { Pointed::ret(usual) }
+}
+
+fn Sem::loadData(seg: Seg, s: Selector) → Sem(Segment) {
+    let cpl = (<- Sem::regs).cpl;
+    if s.isNull() {
+        let base <- Sem::nullBase(NullSelectorKeepsBase, (<- Sem::regs).segment(seg).base, Bits::ofNat(64, 0));
+        Pointed::ret(Segment::null(s.rpl) with { base = base })
+    } else {
+        Sem::loadSegment(s, False, λ d => d.readable() && d.usableAt(cpl), Exception_SegmentNotPresent)
+    }
+}
+
+fn Sem::setSegment(seg: Seg, s: Segment) → Sem(True) { Sem::modifyRegs(λ r => r.setSegment(seg, s)) }
+
+def Sem::swapGs: Sem(True) =
+    Sem::modifyRegs(λ r => r with { gs = r.gs with { base = r.kernelGsBase }, kernelGsBase = r.gs.base });
+
+/// Make a segment null as a side effect of a transfer. It usually keeps its base.
+fn Sem::dropSegment(seg: Seg) → Sem(True) {
+    let s = (<- Sem::regs).segment(seg);
+    let base <- Sem::nullBase(DroppedSegmentKeepsBase, s.base, s.base);
+    Sem::setSegment(seg, s with { selector = Selector::null(ring0), kind = Unusable, base = base })
+}
+
+/// A selector in a wider slot, with any bits above it.
+fn Sem::padded(s: Selector) → Sem(Bits(64)) { Pointed::ret((<- Sem::anyBits(48)) ++ s.toBits()) }
+
+def Sem::noteFarTransfer: Sem(True) = { Sem::when(<- Sem::quirk(FarTransferEndsMonitor), Sem::setMonitored(Nil)) };
+
+fn Sem::jumpReal(cs: Selector, rip: Bits(64)) → Sem(True) {
+    Sem::noteFarTransfer;
+    Sem::setSegment(Cs, <- Sem::realSegment(Cs, cs));
+    Sem::jump(rip)
+}
+
+/// An exit from narrower code may clear the upper half of RSP.
+def Sem::mayDropUpperRsp: Sem(True) =
+    {
+        let r <- Sem::regs;
+        Sem::whenShownIf(UpperRspDropped, !r.in64BitMode() && r.gpr.get(Rsp) >> 32 != Bits::ofNat(64, 0),
+            Sem::clearUpperRsp)
+    };
+
+/// Load CS, which selects the mode. Entering 64-bit code may clear the upper half of RSP.
+/// In a guest it need not, as an entry may have loaded that half.
+fn Sem::selectCode(cs: Segment, cpl: Bits(2)) → Sem(True) {
+    let old <- Sem::regs;
+    let from32 = old.cs.codeSize() == Code32 && Sem::stackBits(old) == 32;
+    let clear = if old.virt.inGuest() { Sem::maybe(Sem::clearUpperRsp) } else { Sem::clearUpperRsp };
+    Sem::noteFarTransfer;
+    Sem::modifyRegs(λ r => r with { cs = cs with { selector = cs.selector with { rpl = cpl } }, cpl = cpl });
+    Sem::when(!old.in64BitMode() && (<- Sem::regs).in64BitMode() && old.gpr.get(Rsp) >> 32 != Bits::ofNat(64, 0),
+        {
+            if from32 || (<- Sem::quirk(NarrowEntryClearsRsp)) {
+                Sem::unlessShown(UpperRspFree, clear)
+            } else {
+                Sem::whenShown(UpperRspDropped, Sem::clearUpperRsp)
+            }
+        })
+}
+
+/// Entering 64-bit code from narrower code leaves the upper halves of RAX to RDI undefined,
+/// though processors keep them. SDM 1 3.4.1.1, APM 1 3.1.2.4.
+fn Sem::widenFrom(old: Regs) → Sem(True) {
+    Sem::when(!old.in64BitMode() && (<- Sem::regs).in64BitMode(), Sem::usuallyKeepUpperHalves(UpperHalvesLost))
+}
+
+fn Sem::setCode(cs: Segment, cpl: Bits(2)) → Sem(True) {
+    let old <- Sem::regs;
+    Sem::selectCode(cs, cpl);
+    Sem::widenFrom(old)
+}

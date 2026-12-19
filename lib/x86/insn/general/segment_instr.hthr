@@ -1,0 +1,296 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/SegmentInstr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Loading data and stack segment registers, and inspecting descriptors without loading them.
+//! SDM 3A 6.6 and 6.10, APM 2 4.10 and 6.4.
+
+import bool;
+import list;
+import option;
+export import x86::sem::segment_load;
+export import x86::sem::fault;
+export import x86::syntax::general;
+export import x86::insn::read_write;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn LoadableSeg::load(self dst: LoadableSeg, s: Selector) → Sem(True) {
+    let protectedLoad = if dst.seg() == Seg::Ss { Sem::loadStack(s) } else { Sem::loadData(dst.seg(), s) };
+    Sem::setSegment(dst.seg(),
+        <- if (<- Sem::regs).in8086Mode() { Sem::realSegment(dst.seg(), s) } else { protectedLoad });
+    let r <- Sem::regs;
+    Sem::when(dst.seg() == Seg::Ss && r.cs.codeSize() == Code32, Sem::setStack(r.gpr.get(Rsp)))
+}
+
+/// Of consecutive delays only the first is sure. SDM 3A 7.8.3.
+def delayInterrupts: Sem(True) =
+    {
+        let delay = Sem::modifyRegs(λ r => r with { interruptShadow = InterruptShadow_MovSs });
+        let v = (<- Sem::startRegs).interruptShadow;
+        match v {
+            InterruptShadow_None => delay,
+            InterruptShadow_Sti => Sem::whenShown(MovSsShadowAfterSti, delay),
+            InterruptShadow_MovSs => Sem::whenShown(MovSsShadowAfterMovSs, delay),
+        }
+    };
+
+fn LoadableSeg::loadAlone(self dst: LoadableSeg, s: Selector) → Sem(True) {
+    dst.load(s);
+    Sem::when(dst.seg() == Seg::Ss, delayInterrupts)
+}
+
+/// Start the instruction again, with interrupts no longer delayed.
+def endDelay: Sem(True) =
+    {
+        let start <- Sem::startRegs;
+        Sem::modifyRegs(λ _ => start with { interruptShadow = InterruptShadow_None })
+    };
+
+/// On AMD a second load of SS may end the delay, or lose a held trap while stepping.
+fn LoadableSeg::moveFrom(self dst: LoadableSeg, src: Sem(Selector)) → Sem(True) {
+    let v <- Sem::startRegs;
+    let delayed = dst.seg() == Seg::Ss && v.interruptShadow != InterruptShadow_None;
+    let doubtful = delayed && (<- Sem::quirk(StackLoadEndsDelay));
+    let ends <- Sem::anyBoolIf(doubtful);
+    if ends {
+        endDelay
+    } else {
+        let r <- Sem::regs;
+        Sem::when(doubtful && r.systemFlags.tf && r.trapDue() && !r.in8086Mode(),
+            Sem::unlessShown(HeldTrapFree, Sem::modifyRegs(λ s => s with { breakpointDue = No })));
+        dst.loadAlone(<- src)
+    }
+}
+
+fn RegMem16::write(v: Bits(64), self regMem16: RegMem16) → Sem(True) {
+    match regMem16 {
+        RegMem16_Reg(size, r) => writeGpr(size.size(), r, v.zext(size.bits())),
+        RegMem16_Mem(a) => writeMem(B16, a, v.zext(16)),
+    }
+}
+
+fn RegMem16::writeSelector(self dst: RegMem16, s: Selector) → Sem(True) { dst.write(s.toBits().zext(64)) }
+
+fn BaseSeg::seg(self baseSeg: BaseSeg) → Seg {
+    match baseSeg {
+        BaseSeg::Fs => Seg::Fs,
+        BaseSeg::Gs => Seg::Gs,
+    }
+}
+
+fn BaseSeg::segment(self x: BaseSeg) → Sem(Segment) {
+    let r <- Sem::regs;
+    Sem::udIf(!r.cr4.fsgsbase);
+    Pointed::ret(r.segment(x.seg()))
+}
+
+record FarAddress { selector: Selector, offset: Bits(64) }
+
+fn readFarAddress(size: Size, a: Address) → Sem(FarAddress) {
+    let width = if size == B64 && (<- Sem::quirk(FarOffsetAtMost32)) { B32 } else { size };
+    let (offset, selector) <- Sem::loadInTurn(LaterFaultFirst, readMem(width, a), readMem(B16, a.plus(width.bytes())));
+    Pointed::ret(FarAddress(Selector::ofBits(selector), offset.zext(64)))
+}
+
+fn FarPointer::follow({size: Size}, transfer: Selector → Sem(Bits(64)) → Sem(True),
+    self farPointer: FarPointer(size)) → Sem(True) {
+        match farPointer {
+            Mem(a) => {
+                let pointer <- readFarAddress(size, a);
+                transfer(pointer.selector,
+                    { Pointed::ret((<- Sem::loadLate(pointer, readFarAddress(size, a))).offset, M := Sem) })
+            },
+            Imm(selector, offset) => {
+                let before = (<- Sem::regs).cet;
+                transfer(Selector::ofBits(selector), Pointed::ret(offset.zext(64)));
+                let r <- Sem::regs;
+                Sem::whenShownIf(DirectFarUntracked, r.tracking(),
+                    Sem::setTracker((r with { cet = before }).cetControl().tracker))
+            },
+        }
+    }
+
+/// The whole slot may be used even where a selector usually takes 16 bits of it.
+fn selectorWidth(slot: Size) → Sem(Size) {
+    if <- Sem::quirk(SelectorSlotNarrow) {
+        let user = (<- Sem::regs).inUserMode() && !(<- Sem::regs).inV86Mode();
+        let whole <- Sem::shows(if user { SelectorFillsSlot } else { KernelSelectorFillsSlot });
+        Pointed::ret(if whole { slot } else { B16 })
+    } else {
+        Pointed::ret(slot)
+    }
+}
+
+fn stackSelector(size: Size, offset: Nat) → Sem(Selector) {
+    Pointed::ret(Selector::ofBits((<- Sem::stackWord(<- selectorWidth(size), offset)).zext(16)))
+}
+
+fn popSelector(size: Size) → Sem(Selector) {
+    let s <- stackSelector(size, 0);
+    Sem::moveStack(Bits::ofNat(64, size.bytes()));
+    Pointed::ret(s)
+}
+
+fn pushSelector(size: Size, s: Selector) → Sem(True) {
+    let width: Size <- if size == B32 { selectorWidth(size) } else { Pointed::ret(size) };
+    Sem::moveStack(Bits::ofNat(64, size.bytes() - width.bytes()).neg());
+    Sem::pushValue(s.toBits().zext(width.bits()))
+}
+
+/// Tables and gates take two entries, and the second must have type zero.
+fn wellFormedPair(s: Selector) → Sem(Bool) {
+    Pointed::ret((<- Sem::findDescriptor(s, 1)).any(λ upper => upper.type() == Bits::ofNat(5, 0)))
+}
+
+/// The descriptor, if this privilege level may see it.
+fn visibleDescriptor(s: Selector) → Sem(Option<Descriptor>) {
+    let cpl = (<- Sem::regs).cpl;
+    Pointed::ret((<- Sem::findDescriptor(s, 0)).filter(λ d => if d.isSystem() {
+        visibleAt(cpl, s, d.dpl())
+    } else {
+        d.segment(s).usableAt(cpl)
+    }))
+}
+
+/// Set ZF to whether the descriptor is visible and `accepted`; if so, `report` on it. If
+/// `paired`, it may have a second entry.
+fn queryDescriptor(src: RegMem(B16), paired: Bool, accepted: Selector → Descriptor → Sem(Bool),
+    report: Descriptor → Sem(True)) → Sem(True) {
+        Sem::udIn8086Mode;
+        let s = Selector::ofBits(<- src.read());
+        Sem::readingAhead((if paired && (<- Sem::regs).efer.lma {
+            [Sem::void(Sem::findDescriptor(s, 1))]
+        } else {
+            Nil
+        }: List<Sem(True)>),
+            {
+                let v <- visibleDescriptor(s);
+                match v {
+                    None => Sem::setFlag(Zf, False),
+                    Some(d) => {
+                        let ok <- accepted(s, d);
+                        Sem::setFlag(Zf, ok);
+                        Sem::when(ok, report(d))
+                    },
+                }
+            })
+    }
+
+fn verifySegment(src: RegMem(B16), allows: Segment → Bool) → Sem(True) {
+    queryDescriptor(src, False, λ s d => Pointed::ret(!d.isSystem() && allows(d.segment(s))),
+        λ _ => Pointed::ret(trivial))
+}
+
+/// On AMD the memory form may run in an 8086 mode, against APM 3 VERW.
+fn execVerw(regMem: RegMem(B16)) → Sem(True) {
+    match regMem {
+        RegMem_Reg(r) => verifySegment(RegMem_Reg(r), Segment::writable),
+        RegMem_Mem(a) => {
+            if (<- Sem::regs).in8086Mode() && (<- Sem::quirk(VerwWithoutProtection)) {
+                let free <- Sem::shows(Choice::Free(RealVerw));
+                Sem::when(free, Sem::maybe(Sem::udIn8086Mode));
+                let s = Selector::ofBits(<- readMem(B16, a));
+                if free {
+                    Sem::maybe(Sem::void(Sem::findDescriptor(s, 0)));
+                    Sem::setFlag(Zf, <- Sem::anyBool)
+                } else {
+                    Sem::setFlag(Zf, (<- visibleDescriptor(s)).any(λ d => !d.isSystem() && d.segment(s).writable()))
+                }
+            } else {
+                verifySegment(RegMem_Mem(a), Segment::writable)
+            }
+        },
+    }
+}
+
+/// Only 64-bit code checks the type of a table's second entry. APM 3 LSL.
+fn hasLimit(s: Selector, d: Descriptor) → Sem(Bool) {
+    let r <- Sem::regs;
+    if d.isTable(r) && r.in64BitMode() {
+        wellFormedPair(s)
+    } else if <- Sem::showsIf(LarLslSecondEntryInLimit, d.isTable(r) && r.efer.lma) {
+        Pointed::ret((<- Sem::findDescriptor(s, 1)).is_some())
+    } else {
+        Pointed::ret(d.isTable(r) || !d.isSystem())
+    }
+}
+
+fn hasRights(s: Selector, d: Descriptor) → Sem(Bool) {
+    let r <- Sem::regs;
+    let gate = d.hasType(r, Descriptor::callGate) || d.isTaskGate(r);
+    if <- Sem::showsIf(LarSkipsSecondEntry, r.efer.lma && (gate || d.isTable(r))) {
+        Pointed::ret(True)
+    } else if !gate { hasLimit(s, d) } else if r.efer.lma { wellFormedPair(s) } else { Pointed::ret(True) }
+}
+
+fn accessRights(d: Descriptor) → Sem(Bits(32)) {
+    let rights = Bits::slice(d.bits, 32, 32) & Bits::ofNat(32, 0xFFFF00);
+    if <- Sem::shows(LarFreesLimit) {
+        Pointed::ret(rights.splice(16, <- Sem::anyBits(4)))
+    } else {
+        Pointed::ret(rights)
+    }
+}
+
+fn mayRefuseSegment(regMem: RegMem(B16)) → Sem(True) {
+    match regMem {
+        RegMem_Reg(_) => Pointed::ret(trivial),
+        RegMem_Mem(a) => {
+            Sem::whenShownIf(ArplNeedsWritable, !(<- Sem::regs).segment(a.seg).writable(),
+                Sem::void(linearPart(a, 0, 2, Write)))
+        },
+    }
+}
+
+fn SegmentInstr::run(self segmentInstr: SegmentInstr) → Sem(True) {
+    match segmentInstr {
+        MovToSeg(dst, src) => dst.moveFrom({ Pointed::ret(Selector::ofBits(<- src.read()), M := Sem) }),
+        MovFromSeg(dst, src) => {
+            dst.writeSelector((<- Sem::regs).segment(src).selector)
+        },
+        PushSeg(size, src) => {
+            pushSelector(size.size(), (<- Sem::regs).segment(src).selector)
+        },
+        PopSeg(size, dst) => dst.moveFrom(popSelector(size.size())),
+        LoadFar(size, seg, dst, src) => {
+            let read = Sem::withRegs(<- Sem::regs, readFarAddress(size.size(), src));
+            let pointer <- read;
+            seg.load(pointer.selector);
+            writeGpr(size.size(), dst, (<- Sem::loadLate(pointer, read)).offset.zext(size.bits()))
+        },
+        ReadBase(size, dst, src) => {
+            writeGpr(size.size(), dst, (<- src.segment()).base.zext(size.bits()))
+        },
+        WriteBase(size, dst, src) => {
+            let old <- dst.segment();
+            let base = (<- readGpr(size.size(), src)).zext(64);
+            Sem::gpIf(!Segmentation_canonical(<- Sem::regs, base));
+            Sem::setSegment(dst.seg(), old with { base = base })
+        },
+        Lar(size, dst, selector) => queryDescriptor(selector, True, hasRights,
+            λ d => { writeGpr(size.size(), dst, (<- accessRights(d)).zext(size.bits())) }),
+        Lsl(size, dst, selector) => queryDescriptor(selector, True, hasLimit,
+            λ d => writeGpr(size.size(), dst, d.limit().zext(size.bits()))),
+        Verr(selector) => verifySegment(selector, Segment::readable),
+        Verw(selector) => execVerw(selector),
+        Arpl(dst, src) => {
+            Sem::udIn8086Mode;
+            let level = Selector::ofBits(<- readGpr(B16, src)).rpl;
+            mayRefuseSegment(dst);
+            let s = Selector::ofBits(<- dst.read());
+            let raised = s.rpl.ult(level);
+            Sem::when(raised, dst.write((s with { rpl = level }).toBits()));
+            Sem::setFlag(Zf, raised)
+        },
+    }
+}

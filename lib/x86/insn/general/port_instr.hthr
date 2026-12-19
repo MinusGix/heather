@@ -1,0 +1,222 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/PortInstr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[nested-bind-refused-under-comparison]]
+
+//! Ports are a separate space of 65536 byte addresses that devices answer. Code less privileged
+//! than RFLAGS.IOPL, or in virtual-8086 mode, may use a port only if its bits are clear in a map in
+//! the task-state segment. SDM 1 20.3, 20.5 and 20.6, APM 1 3.8 and 2 12.2.4.
+
+import bitvec;
+import bool;
+import list;
+import option;
+import pair;
+export import x86::delivery::tss;
+export import x86::sem::fault;
+export import x86::insn::general::string_instr;
+import x86::base::bits;
+
+fn Port::numbered(number: Option<Bits(8)>) → Sem(Bits(16)) {
+    Pointed::ret(number.map(λ v => v.zext(16)).unwrap_or(<- readGpr(B16, Rdx)))
+}
+
+fn Port::bytes(self p: Port) → Nat { p.width.size().bytes() }
+
+/// Two bytes of the map are read. A map that starts in the last 8 KB of 64 KB may be refused;
+/// APM 2 12.2.4 and SDM 3B 25.28.5 differ. A 16-bit task may be refused after the reads.
+fn Port::checkMap(self p: Port) → Sem(True) {
+    let tss = (<- Sem::regs).tr.table;
+    let size = (<- Tss::current).size;
+    let long = (<- Sem::regs).efer.lma;
+    let checkTask = if long { Sem::void(Sem::longModeTask(False)) } else { Sem::gpIf(size == Size16To32_B16) };
+    Sem::unlessShownIf(SystemChecksReorder, !long && size == Size16To32_B16, checkTask);
+    let map <- tss.ioMapBase();
+    let offset = map.toNat() + p.number.toNat() / 8;
+    Sem::gpIf(<- Sem::showsIf(HighPortMapRefused, 0xE000 <= map.toNat()));
+    let denied <- tss.read(16, offset, Exception_GeneralProtection(ErrorCode::zero));
+    checkTask;
+    Sem::gpIf(denied.field(p.number.toNat() % 8, p.bytes()) != 0)
+}
+
+fn Port::authorize(self p: Port) → Sem(True) {
+    let r <- Sem::regs;
+    Sem::when(!r.ioPrivileged() || r.inV86Mode(), p.checkMap())
+}
+
+fn Port::aligned(self p: Port) → Bool { p.number.toNat() % p.bytes() == 0 }
+
+/// The offset and width of the largest aligned parts of a misaligned access.
+fn Port::alignedParts(self p: Port) → List<Pair<Nat, Size32Down>> {
+    if p.bytes() == 2 {
+        [Pair(0, Size32Down_B8), Pair(1, Size32Down_B8)]
+    } else if p.number.bit(0) {
+        [Pair(0, Size32Down_B8), Pair(1, Size32Down_B16), Pair(3, Size32Down_B8)]
+    } else {
+        [Pair(0, Size32Down_B16), Pair(2, Size32Down_B16)]
+    }
+}
+
+/// A misaligned access may be split, in any order. Parts past the last port wrap around or reach
+/// no device. SDM 1 20.3, APM 1 3.8.2.1.
+fn Port::parts(self p: Port) → Sem(List<Pair<Nat, Port>>) {
+    let splits <- Sem::anyOf([Pair(0, p.width)],
+        [p.alignedParts(), List::range(p.bytes()).map(λ v => Pair(v, Size32Down_B8))]);
+    let made <- Sem::anyOf(splits, [splits.filter(λ x => p.number.toNat() + x.fst < 2 ^ 16)]);
+    Sem::lift(Prog::permute(made.map(λ x => Pair(x.fst, Port(p.number + Bits::ofNat(16, x.fst), x.snd)))))
+}
+
+fn Port::readParts({n: Nat}, v: Bits(n), xs: List<Pair<Nat, Port>>) → Sem(Bits(n)) {
+    match xs {
+        Nil => Pointed::ret(v),
+        Cons(x, rest) => {
+            Port::readParts(v.splice(8 * x.fst, <- Sem::askPlatform(PlatformReq_PortIn(x.snd))), rest)
+        },
+    }
+}
+
+fn Port::read(self p: Port) → Sem(Port::Value(p)) {
+    if p.aligned() {
+        Sem::askPlatform(PlatformReq_PortIn(p))
+    } else {
+        Port::readParts(<- Sem::anyBits(p.width.size().bits()), <- p.parts())
+    }
+}
+
+fn Port::write(self p: Port, v: Port::Value(p)) → Sem(True) {
+    if p.aligned() {
+        Sem::askPlatform(PlatformReq_PortOut(p, v))
+    } else {
+        Sem::forM(λ x => Sem::askPlatform(PlatformReq_PortOut(x.snd,
+            Bits::slice(v, 8 * x.fst, x.snd.width.size().bits()))), <- p.parts())
+    }
+}
+
+/// Input waits for older stores.
+fn Port::reading(permit: Sem(True), body: Sem(True)) → Sem(True) {
+    permit;
+    Sem::fence(Drain);
+    body
+}
+
+/// Output waits for older stores, and the next instruction for the output. SDM 3A 11.2.5, APM 1
+/// 3.8.2.
+fn Port::writing(permit: Sem(True), body: Sem(True)) → Sem(True) {
+    permit;
+    Sem::fence(Drain);
+    body;
+    Sem::fence(Drain)
+}
+
+/// Transfer this many elements, keeping the progress made if one faults.
+fn Port::transferSome(s: StringInstr, element: Sem(True), n: Nat) → Sem(True) {
+    match n {
+        Zero => Pointed::ret(trivial),
+        Succ(left) => {
+            element;
+            s.advance(1);
+            let count <- readGpr(s.addressSize.size(), Rcx);
+            writeGpr(s.addressSize.size(), Rcx, count - Bits::ofNat(s.addressSize.bits(), 1));
+            Sem::commitProgress;
+            Port::transferSome(s, element, left)
+        },
+    }
+}
+
+/// One element when single-stepping, otherwise from one to all.
+fn Port::transferBatch(s: StringInstr, element: Sem(True), count: Nat) → Sem(True) {
+    let r <- Sem::regs;
+    let extra <- Sem::anyUpTo(if r.stepsInstructions() { 0 } else { count - 1 });
+    Port::transferSome(s, element, extra + 1);
+    if extra + 1 == count {
+        Sem::fence(Buffered(EndString))
+    } else {
+        Sem::whenShown(PortSuspendSetsRf, Sem::setResumeFlag);
+        s.suspend(r.flags)
+    }
+}
+
+fn Port::transferRepeated(s: StringInstr, element: Sem(True)) → Sem(True) {
+    Sem::when(s.addressSize == Size16Up_B32,
+        Sem::forM(λ v => StringInstr::mayClearUpper(RepPortClearsUpper, v), Cons(Rcx, s.pointers())));
+    let count <- s.remaining();
+    Sem::when(count != 0, Port::transferBatch(s, element, count))
+}
+
+/// Step the registers as `s` does, with `element` in place of its memory access.
+fn Port::transfer(s: StringInstr, element: Sem(True)) → Sem(True) {
+    if s.single() {
+        {
+            element;
+            s.advance(1)
+        }
+    } else {
+        Port::transferRepeated(s, element)
+    }
+}
+
+/// Permission is checked first, even with a zero count, except under `portOperandFirst` and
+/// `emptyPortRepIdle`. A zero count need not wait for stores.
+fn Port::permittedFirst(permit: Sem(True), s: StringInstr, operand: Sem(Loc), body: Sem(True)) → Sem(True) {
+    let v <- s.remaining();
+    let empty = s.repeats() && v == 0;
+    Sem::whenShownIf(PortOperandFirst, !empty, Sem::void(operand));
+    if !empty {
+        body
+    } else {
+        Sem::unlessShown(EmptyPortRepIdle,
+            {
+                permit;
+                Port::transfer(s, Pointed::ret(trivial, M := Sem))
+            })
+    }
+}
+
+/// The port may be read even if the store faults. SDM 2 INS.
+fn Port::readString(self p: Port, permit: Sem(True), addressSize: Size16Up, times: Times) → Sem(True) {
+    let s: StringInstr = StringInstr(Stos(times), p.width.size(), addressSize);
+    Port::permittedFirst(permit, s, s.target(Write, 0),
+        Port::reading(permit,
+        Port::transfer(s,
+        {
+            let (loc, v) <- Sem::par(s.target(Write, 0), p.read());
+            Sem::storeAs(<- s.atomicity(), s.storeKind(), loc, v)
+        })))
+}
+
+fn Port::writeString(self p: Port, permit: Sem(True), seg: Seg, addressSize: Size16Up, times: Times) → Sem(True) {
+    let s: StringInstr = StringInstr(Lods(seg, times), p.width.size(), addressSize);
+    Port::permittedFirst(permit, s, s.source(seg, 0),
+        Port::writing(permit, Port::transfer(s, { p.write(<- s.loadSource(seg, 0)) })))
+}
+
+/// The permission is not looked up again if it was `granted` already.
+fn PortInstr::runAfter(granted: Bool, self portInstr: PortInstr) → Sem(True) {
+    match portInstr {
+        InPort(size, number) => {
+            let port: Port = Port(<- Port::numbered(number), size);
+            Port::reading(Sem::when(!granted, port.authorize()), { writeGpr(size.size(), Rax, <- port.read()) })
+        },
+        OutPort(size, number) => {
+            let port: Port = Port(<- Port::numbered(number), size);
+            Port::writing(Sem::when(!granted, port.authorize()), { port.write(<- readGpr(size.size(), Rax)) })
+        },
+        Ins(size, addressSize, times) => {
+            let port: Port = Port(<- readGpr(B16, Rdx), size);
+            port.readString(Sem::when(!granted, port.authorize()), addressSize, times)
+        },
+        Outs(size, seg, addressSize, times) => {
+            let port: Port = Port(<- readGpr(B16, Rdx), size);
+            port.writeString(Sem::when(!granted, port.authorize()), seg, addressSize, times)
+        },
+    }
+}
+
+fn PortInstr::run(self i: PortInstr) → Sem(True) { i.runAfter(False) }

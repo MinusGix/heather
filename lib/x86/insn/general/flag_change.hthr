@@ -1,0 +1,44 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/FlagChange.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[implicit-constructor-fields]]
+
+//! Setting flags, some of them undefined.
+
+import list;
+export import x86::insn::read_write;
+export import x86::arith::scalar;
+
+/// What an operation does to the flags.
+inductive FlagChange {
+    Exact(set: Flags → Flags),
+    /// Some flags are undefined; `u` is the processor's function from the operands to them.
+    Leaving(set: Flags → Flags, undefined: List<Flag>, u: ChipResult, n: Nat, operands: List<Bits(n)>),
+}
+
+fn FlagChange::write(self flagChange: FlagChange) → Sem(True) {
+    match flagChange {
+        Exact(set) => Sem::setFlags(set),
+        Leaving(set, undefined, u, _, operands) => {
+            Sem::setFlags(set);
+            Sem::undefine(u, operands, undefined)
+        },
+    }
+}
+
+fn FlagEffect::write(change: FlagChange, self flagEffect: FlagEffect) → Sem(True) {
+    match flagEffect {
+        Set => change.write(),
+        Keep => Pointed::ret(trivial),
+    }
+}
+
+fn undefinedFlags({n: Nat}, u: ChipResult, operands: List<Bits(n)>) → FlagChange {
+    Leaving(λ v => v, [Cf, Pf, Af, Zf, Sf, Of], u, n, operands)
+}

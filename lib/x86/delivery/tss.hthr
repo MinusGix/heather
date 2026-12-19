@@ -1,0 +1,133 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Delivery/Tss.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+
+//! Outside long mode, a task-state segment is an array of 16- or 32-bit slots: a link to the
+//! calling task, a stack for each of levels 0 to 2, and the registers of the task while it is
+//! suspended. SDM 3A 10.2.1 and 10.6, APM 2 12.2.4.
+
+import bitvec;
+import bool;
+import list;
+import pair;
+export import x86::sem::fault;
+export import x86::sem::segment_load;
+
+/// The I/O map base address of a 32-bit or 64-bit task-state segment.
+fn SystemTable::ioMapBase(self tss: SystemTable) → Sem(Bits(16)) {
+    tss.read(16, 0x66, Exception_GeneralProtection(ErrorCode::zero))
+}
+
+/// A VM entry loads the register under any selector. SDM 3C 29.3.2.2.
+fn Regs::taskUnloaded(self r: Regs) → Bool { r.tr.selector.isNull() && !r.virt.inVmxGuest() }
+
+/// The protection fault of an instruction that names a selector.
+fn Selector::refused(self s: Selector) → Exception {
+    Exception_GeneralProtection(ErrorCode(ErrorIndex_Segment(s), False))
+}
+
+/// Another processor may have taken the task since it was checked. Only SDM 3A 11.1.2.1 says
+/// that the bit is tested as it is set.
+fn Sem::markTaskBusy(s: Selector) → Sem(True) {
+    Sem::when(<- Sem::markBusy(s, True), Sem::maybe(Sem::raise(s.refused())))
+}
+
+/// Either size before the register is first loaded; only APM 2 14.1.3 names a size. VMLOAD can
+/// load one that is not present, which matters outside 64-bit mode.
+def Tss::current: Sem(Tss) =
+    {
+        let t = (<- Sem::regs).tr;
+        Sem::stuckIf(!t.SystemSegment().present() && (<- Sem::regs).efer.svme && !(<- Sem::regs).in64BitMode());
+        if (<- Sem::regs).taskUnloaded() {
+            Pointed::ret(t with { size = <- Sem::anyOf(Size16To32_B32, [Size16To32_B16]) })
+        } else {
+            Pointed::ret(t)
+        }
+    };
+
+fn Tss::bits(self t: Tss) → Nat { t.size.size().bits() }
+
+fn Tss::invalidTss(self t: Tss) → Exception { Exception_InvalidTss(ErrorCode(ErrorIndex_Segment(t.selector), False)) }
+
+fn Tss::locate(self t: Tss, slot: Nat, n: Nat, kind: AccessKind) → Sem(Loc) {
+    t.table.locate(slot * (t.bits() / 8), n / 8, kind, t.invalidTss())
+}
+
+fn Tss::read(self t: Tss, slot: Nat) → Sem(Bits(64)) {
+    Pointed::ret((<- Sem::load(t.bits(), <- t.locate(slot, t.bits(), Read))).zext(64))
+}
+
+fn Tss::write(self t: Tss, slot: Nat, v: Bits(64)) → Sem(True) {
+    Sem::store(<- t.locate(slot, t.bits(), Write), v.zext(t.bits()))
+}
+
+fn Tss::readSelector(self t: Tss, slot: Nat) → Sem(Selector) {
+    Pointed::ret(Selector::ofBits(<- Sem::load(16, <- t.locate(slot, 16, Read))))
+}
+
+/// A selector need not fill its slot.
+fn Tss::writeSelector(self t: Tss, slot: Nat, s: Selector) → Sem(True) {
+    if <- Sem::anyBool {
+        Sem::store(<- t.locate(slot, 16, Write), s.toBits())
+    } else {
+        t.write(slot, <- Sem::padded(s))
+    }
+}
+
+def Tss::enterStack: Sem(True) =
+    {
+        let t <- Tss::current;
+        let slot = 2 * (<- Sem::regs).cpl.toNat() + 1;
+        let (early, ss) <- if <- Sem::quirk(TaskSelectorFirst) {
+            let x <- Sem::inTurn(SystemChecksReorder, t.readSelector(slot + 1), t.read(slot));
+            Pointed::ret(Pair(x.snd, x.fst))
+        } else {
+            Sem::inTurn(SystemChecksReorder, t.read(slot), t.readSelector(slot + 1))
+        };
+        Sem::whenShownIf(TaskSelectorFillsSlot, t.size == Size16To32_B32, Sem::void(t.read(slot + 1)));
+        Sem::setSegment(Ss, <- Sem::onFault(Sem::loadStack(ss), λ e => Sem::raise(e.inTask())));
+        let rsp <- Sem::loadLate(early, t.read(slot));
+        let v <- Sem::regs;
+        if <- Sem::showsIf(GateLoadsWideStack, Sem::stackBits(v) == 16) {
+            Sem::setGpr(Rsp, rsp)
+        } else {
+            Sem::setStack(rsp)
+        }
+    };
+
+/// Long mode may refuse a 16-bit task. AMD has one, under a null selector, until the register is
+/// first loaded. APM 2 12.2.2 and 14.1.3.
+fn Sem::longModeTask(external: Bool) → Sem(SystemTable) {
+    let t = (<- Sem::regs).tr;
+    let code: ErrorCode = ErrorCode(ErrorIndex_Segment(t.selector), external);
+    Sem::whenShownIf(NarrowTaskRefused, t.size == Size16To32_B16 || (<- Sem::regs).taskUnloaded(),
+        {
+            Sem::maybe(Sem::raise(Exception_InvalidTss(code)));
+            Sem::raise(Exception_GeneralProtection(<- Sem::anyOf(code, [ErrorCode(ErrorIndex_None, external)])))
+        });
+    Pointed::ret(t.table)
+}
+
+/// In long mode a task holds a stack pointer for each level from byte 4, and dedicated ones,
+/// numbered 1 to 7, from byte 36.
+fn Tss::levelSlot(cpl: Bits(2)) → Nat { 4 + 8 * cpl.toNat() }
+
+fn Tss::dedicatedSlot(stack: Bits(3)) → Nat { 28 + 8 * stack.toNat() }
+
+/// A stack pointer that the task holds in long mode.
+fn Sem::longModeStack(offset: Nat, external: Bool) → Sem(Bits(64)) {
+    let outside = Exception_InvalidTss(ErrorCode(ErrorIndex_Segment((<- Sem::regs).tr.selector), external));
+    (<- Sem::longModeTask(external)).read(64, offset, outside)
+}
+
+/// Load the stack for the current level.
+fn Sem::switchStack(external: Bool) → Sem(True) {
+    Sem::onFault(Tss::enterStack, λ e => Sem::raise(e.withExternal(external)))
+}

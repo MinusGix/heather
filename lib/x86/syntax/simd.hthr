@@ -1,0 +1,580 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Syntax/Simd.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[constructor-names-shared-within-module]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Instructions on vector, mask and tile registers.
+
+import bool;
+import option;
+export import x86::syntax::general;
+
+/// The width of a lane and, from 32 bits, whether the mnemonic names integers (VMOVDQA32) or floats
+/// (MOVAPS). Both give the same result.
+inductive Lane { B8, B16, B32, B64, Single, Double }
+
+inductive Lane32Up { Lane32Up_B32, Lane32Up_B64, Lane32Up_Single, Lane32Up_Double }
+
+/// Integers or floats, as in `Lane`, where the width is fixed.
+inductive Domain { Domain_Int, Domain_Float }
+
+inductive SsePrecision { SsePrecision_Single, SsePrecision_Double }
+
+/// A narrow and a wide lane: byte, word, doubleword or quadword.
+inductive Widths { Bw, Bd, Bq, Wd, Wq, Dq }
+
+inductive Narrowing { Truncate, Saturate(sign: Sign) }
+
+inductive SimdMove {
+    /// With `movStore`: MOVAPS, MOVUPS, MOVDQA, MOVDQU and their variants.
+    Mov(alignment: Alignment, lane: Lane, form: VecForm<Masking>, dst: VReg, src: VecMem),
+    MovStore(alignment: Alignment, lane: Lane, form: VecForm<Option<Writemask>>, dst: Address, src: VReg),
+    Lddqu(form: VecForm<False>, dst: VReg, src: Address),
+    Vmovrs(lane: Size, length: Length, masking: Masking, dst: VReg, src: Address),
+    Movntdq(form: VecForm<True>, dst: Address, src: VReg),
+    /// MOVNTPS and MOVNTPD.
+    Movntp(precision: SsePrecision, form: VecForm<True>, dst: Address, src: VReg),
+    Movntdqa(form: VecForm<True>, dst: VReg, src: Address),
+    /// MOVNTSS and MOVNTSD.
+    MovntScalar(lane: Size32Up, dst: Address, src: VReg),
+    /// With `movToInt`: VMOVW, MOVD and MOVQ. A vector destination's other lanes become zero.
+    MovFromInt(encoding: Encoding, lane: Size16Up, dst: VReg, src: GprMem),
+    MovToInt(encoding: Encoding, lane: Size16Up, dst: GprMem, src: VReg),
+    /// VMOVW, VMOVD and MOVQ between vector registers.
+    MovLowest(encoding: Encoding, lane: Size16Up, dst: VReg, src: VReg),
+    /// With `movScalarLoad` and `movScalarStore`: VMOVSH, MOVSS and MOVSD.
+    MovScalar(lane: Size16Up, operands: Merged<Masking, VReg>),
+    /// The other lanes become zero.
+    MovScalarLoad(lane: Size16Up, form: ScalarForm<Masking>, dst: VReg, src: Address),
+    MovScalarStore(lane: Size16Up, form: ScalarForm<Option<Writemask>>, dst: Address, src: VReg),
+    /// With `movHalfStore`: MOVLPS, MOVHPS, MOVLPD and MOVHPD. MOVHLPS and MOVLHPS read the other
+    /// half of a register.
+    MovHalf(precision: SsePrecision, half: Half, operands: Merged<True, VecMem>),
+    MovHalfStore(precision: SsePrecision, half: Half, encoding: Encoding, dst: Address, src: VReg),
+    Movddup(operands: Unary<VecMem>),
+    /// MOVSLDUP and MOVSHDUP.
+    DuplicateHalf(half: Half, operands: Unary<VecMem>),
+    Pinsr(lane: Size, operands: Merged<True, GprMem>, index: Bits(8)),
+    Pextr(encoding: Encoding, lane: Size, dst: GprMem, src: VReg, index: Bits(8)),
+    Extractps(encoding: Encoding, dst: GprMem, src: VReg, index: Bits(8)),
+    Insertps(operands: Merged<True, VecMem>, srcIndex: Bits(2), dstIndex: Bits(2), zeroed: Bits(4)),
+    /// VINSERTF128, VINSERTI32X4 and the like.
+    Vinsert(lane: Lane32Up, block: VexLength, operands: Packed<VecMem>, index: Bits(8)),
+    /// VEXTRACTF128, VEXTRACTI32X4 and the like.
+    Vextract(lane: Lane32Up, block: VexLength, operands: VecDest, index: Bits(8)),
+    /// EXTRQ and INSERTQ move a bit field within the low 64 bits.
+    Extrq(dst: VReg, control: VReg),
+    ExtrqImm(dst: VReg, length: Bits(6), index: Bits(6)),
+    Insertq(dst: VReg, src: VReg),
+    InsertqImm(dst: VReg, src: VReg, length: Bits(6), index: Bits(6)),
+    /// PMOVZX and PMOVSX.
+    Widen(sign: Sign, widths: Widths, operands: Unary<VecMem>),
+    /// VPMOVQD, VPMOVSQD, VPMOVUSQD and the like.
+    Narrow(narrowing: Narrowing, widths: Widths, operands: VecDest),
+    /// With `pmovmskb`: the sign bits of the lanes.
+    Movmsk(lane: Size32Up, form: VecForm<False>, dst: Gpr, src: VReg),
+    Pmovmskb(form: VecForm<False>, dst: Gpr, src: VReg),
+    /// A non-temporal store, at the address in RDI, of the bytes whose sign bit is set in `mask`.
+    Maskmovdqu(encoding: Encoding, seg: Seg, addressSize: Size16Up, src: VReg, mask: VReg),
+    /// With `vmaskmovStore`: VMASKMOV and VPMASKMOV. The sign bits of `mask` select the lanes.
+    VmaskmovLoad(lane: Lane32Up, length: VexLength, dst: VReg, mask: VReg, src: Address),
+    VmaskmovStore(lane: Lane32Up, length: VexLength, dst: Address, mask: VReg, src: VReg),
+    VgatherVex(lane: Lane32Up, index: Size32Up, length: VexLength, dst: VReg, src: Vsib, mask: VReg),
+    Vgather(lane: Lane32Up, index: Size32Up, length: Length, dst: VReg, src: Vsib, mask: Writemask),
+    Vscatter(lane: Lane32Up, index: Size32Up, length: Length, dst: Vsib, src: VReg, mask: Writemask),
+}
+
+inductive MmxMove {
+    /// With `movToInt`: MOVD and MOVQ.
+    MmxMove_MovFromInt(size: Size32Up, dst: MReg, src: GprMem),
+    MmxMove_MovToInt(size: Size32Up, dst: GprMem, src: MReg),
+    MmxMove_Movq(dst: MReg, src: MReg),
+    MmxMove_Movq2dq(dst: VReg, src: MReg),
+    MmxMove_Movdq2q(dst: MReg, src: VReg),
+    MmxMove_Movntq(dst: Address, src: MReg),
+    MmxMove_Pinsrw(dst: MReg, src: GprMem, index: Bits(8)),
+    MmxMove_Pextrw(dst: Gpr, src: MReg, index: Bits(8)),
+    MmxMove_Pmovmskb(dst: Gpr, src: MReg),
+    MmxMove_Maskmovq(seg: Seg, addressSize: Size16Up, src: MReg, mask: MReg),
+}
+
+inductive PackedOp {
+    Padd,
+    Psub,
+    Pand,
+    Pandn,
+    Por,
+    Pxor,
+    Pmull,
+    /// The unsigned average, rounded up.
+    Pavg,
+    Padds(sign: Sign),
+    Psubs(sign: Sign),
+    Pmin(sign: Sign),
+    Pmax(sign: Sign),
+    Pmulh(sign: Sign),
+    /// PMULHRSW: the rounded product of two fixed-point fractions.
+    Pmulhrs,
+    /// PMULDQ and PMULUDQ: the full product of the low halves.
+    Pmuldq(sign: Sign),
+    /// PSIGN: the left lane times the sign of the right.
+    Psign,
+    /// Each lane has its own count.
+    Shiftv(op: ShiftOp),
+}
+
+inductive LogicOp { LogicOp_And, LogicOp_Andn, LogicOp_Or, LogicOp_Xor }
+
+inductive PackedUnaryOp { Pabs, Vplzcnt, Vpopcnt, Vbitrev }
+
+inductive PairwiseOp { Phaddw, Phaddd, Phaddsw, Phsubw, Phsubd, Phsubsw }
+
+inductive PmaddOp { Pmaddwd, Pmaddubsw }
+
+inductive SlidingSumOp { Mpsadbw, Vdbpsadbw }
+
+inductive Overflow { Overflow_Wrap, Overflow_Saturate }
+
+inductive BitSum { BitSum_Or, BitSum_Xor }
+
+/// The operands of a shift by a constant. Only the EVEX form reads memory.
+inductive Shifted {
+    Mmx(dst: MReg),
+    Legacy(dst: VReg),
+    Vex(length: VexLength, dst: VReg, src: VReg),
+    Evex(length: Length, masking: Masking, dst: VReg, src: VecSource),
+}
+
+inductive SimdInt {
+    SimdInt_Binary(op: PackedOp, lane: Size, operands: OrMmx<Packed<VecSource>>),
+    /// ANDPS, ANDNPS, ORPS, XORPS and their PD forms.
+    SimdInt_FloatLogic(op: LogicOp, precision: SsePrecision, operands: Packed<VecSource>),
+    SimdInt_Unary(op: PackedUnaryOp, lane: Size, operands: OrMmx<Unary<VecSource>>),
+    /// Combines neighbouring lanes of each source.
+    SimdInt_Horizontal(op: PairwiseOp, operands: OrMmx<Packed<False>>),
+    /// One count for every lane, in the low 64 bits of the right source.
+    SimdInt_Shift(op: PlainShift, lane: Size16Up, operands: OrMmx<Packed<VecMem>>),
+    SimdInt_ShiftImm(op: ShiftOp, lane: Size16Up, operands: Shifted, count: Bits(8)),
+    /// VPSHLDV and VPSHRDV: `dst` is shifted, `left` fills and `right` holds the counts.
+    SimdInt_DoubleShift(direction: Direction, lane: Size16Up, operands: Packed<VecSource>),
+    /// VPSHLD and VPSHRD: `left` is shifted and `right` fills.
+    SimdInt_DoubleShiftImm(direction: Direction, lane: Size16Up, operands: Packed<VecSource>, count: Bits(8)),
+    /// Each lane is the sum of two products of half-width elements.
+    SimdInt_Pmadd(op: PmaddOp, operands: OrMmx<Packed<VecMem>>),
+    SimdInt_Psadbw(operands: OrMmx<Unmasked>),
+    /// Sums of byte differences between a fixed and a sliding group of four.
+    SimdInt_SlidingSum(op: SlidingSumOp, operands: Packed<VecMem>, control: Bits(8)),
+    /// VPDPBUSD and its variants: dot products added to the 32-bit lanes of `dst`.
+    SimdInt_Vpdp(element: Size16Down, leftSign: Sign, rightSign: Sign, overflow: Overflow, operands: Packed<VecSource>),
+    SimdInt_Vpmadd52(half: Half, operands: Packed<VecSource>),
+    /// Multiply 16 by 16 bit matrices and add to `dst` in each 256 bits, with `sum` as addition.
+    SimdInt_Vbmac(sum: BitSum, operands: Unmasked),
+    SimdInt_Vpternlog(lane: Size32Up, operands: Packed<VecSource>, table: Bits(8)),
+    SimdInt_Phminposuw(encoding: Encoding, dst: VReg, src: VecMem),
+}
+
+/// Less and greater compare signed lanes, below and above unsigned ones. Lanes overlap if a bit
+/// is set in both.
+inductive IntPredicate {
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Below,
+    BelowOrEqual,
+    Above,
+    AboveOrEqual,
+    Never,
+    Always,
+    Overlap,
+    Disjoint,
+}
+
+inductive StrLength {
+    /// Up to the first zero character.
+    Implicit,
+    /// The absolute value of RAX for the left string and RDX for the right, read at `size`.
+    Explicit(size: Size32Up),
+}
+
+/// How each position of the right string is tested against the left string.
+inductive Aggregation {
+    EqualAny,
+    /// The left string lists lower and upper bounds in turn.
+    Ranges(sign: Sign),
+    EqualEach,
+    EqualOrdered,
+}
+
+/// Negate no result, every result, or those inside the right string.
+inductive Polarity { Positive, Negative, MaskedNegative }
+
+/// An index goes to ECX and a mask to XMM0.
+inductive StrOutput { FirstIndex, LastIndex, BitMask, CharMask }
+
+record StrCompare {
+    char: Size16Down,
+    length: StrLength,
+    aggregation: Aggregation,
+    polarity: Polarity,
+    output: StrOutput,
+}
+
+inductive SimdCompare {
+    /// Here and in `pcmpgt` a lane becomes all ones or zero.
+    Pcmpeq(lane: Size, operands: OrMmx<Packed<False>>),
+    Pcmpgt(lane: Size, operands: OrMmx<Packed<False>>),
+    /// VPCMP, VPCMPU, VPTESTM, VPTESTNM, and VPCMPEQ and VPCMPGT in EVEX.
+    Vpcmp(predicate: IntPredicate, lane: Size, operands: MaskOperands<VecSource>),
+    Ptest(form: VecForm<False>, left: VReg, right: VecMem),
+    Vtest(lane: Size32Up, length: VexLength, left: VReg, right: VecMem),
+    Vpconflict(lane: Size32Up, operands: Unary<VecSource>),
+    /// Writes mask registers `2 * pair` and `2 * pair + 1`.
+    Vp2intersect(lane: Size32Up, length: Length, pair: Bits(2), left: VReg, right: VecSource),
+    /// PCMPESTRI, PCMPESTRM, PCMPISTRI and PCMPISTRM.
+    Pcmpstr(encoding: Encoding, left: VReg, right: VecMem, control: StrCompare),
+}
+
+/// PSHUFW is `pshuflw` on MMX.
+inductive ShuffleOp { Pshuflw, Pshufhw, Pshufd, Vpermilps, Vpermilpd, Vpermq, Vpermpd }
+
+inductive VpermOp { Vperm, Vpermi2, Vpermt2 }
+
+inductive PackSize { Wb, Dw }
+
+/// The sign bits of `selector` choose between the sources. In SSE it is XMM0.
+inductive SignBlend {
+    SignBlend_Legacy(dst: VReg, right: VecMem),
+    SignBlend_Vex(length: VexLength, dst: VReg, left: VReg, right: VecMem, selector: VReg),
+}
+
+inductive SimdShuffle {
+    /// `sign` is that of the results; the sources are signed.
+    SimdShuffle_Pack(sign: Sign, size: PackSize, operands: OrMmx<Packed<VecSource>>),
+    SimdShuffle_Unpck(half: Half, lane: Lane, operands: OrMmx<Packed<VecSource>>),
+    SimdShuffle_Shuffle(op: ShuffleOp, operands: OrMmx<Unary<VecSource>>, control: Bits(8)),
+    /// SHUFPS and SHUFPD.
+    SimdShuffle_Shufp(lane: Size32Up, operands: Packed<VecSource>, control: Bits(8)),
+    /// VSHUFF32X4, VSHUFI64X2 and the like.
+    SimdShuffle_Vshuf(lane: Lane32Up, operands: Packed<VecSource>, control: Bits(8)),
+    /// VPERM2F128 and VPERM2I128.
+    SimdShuffle_Vperm2(domain: Domain, dst: VReg, left: VReg, right: VecMem, control: Bits(8)),
+    SimdShuffle_Pshufb(operands: OrMmx<Packed<VecMem>>),
+    /// VPERMILPS and VPERMILPD with a vector of indices.
+    SimdShuffle_Vpermil(lane: Size32Up, operands: Packed<VecSource>),
+    /// A vector of indices into one or two whole vectors.
+    SimdShuffle_Vperm(op: VpermOp, lane: Lane, operands: Packed<VecSource>),
+    SimdShuffle_Vpmultishiftqb(operands: Packed<VecSource>),
+    SimdShuffle_Vpshufbitqmb(operands: MaskOperands<VecMem>),
+    SimdShuffle_Palignr(operands: OrMmx<Packed<VecMem>>, count: Bits(8)),
+    SimdShuffle_Valign(lane: Size32Up, operands: Packed<VecSource>, count: Bits(8)),
+    /// PSLLDQ and PSRLDQ.
+    SimdShuffle_ShiftBytes(direction: Direction, operands: Shifted, count: Bits(8)),
+    /// PBLENDW, VPBLENDD, BLENDPS and BLENDPD.
+    SimdShuffle_Blend(lane: Lane, operands: Packed<False>, control: Bits(8)),
+    SimdShuffle_Blendv(lane: Size, operands: SignBlend),
+    /// The mask chooses between the sources.
+    SimdShuffle_Vblendm(lane: Lane, operands: Packed<VecSource>),
+    SimdShuffle_Vbroadcast(lane: Lane, operands: Unary<VecMem>),
+    SimdShuffle_VpbroadcastGpr(lane: Size, length: Length, masking: Masking, dst: VReg, src: GprMem),
+    SimdShuffle_Vbroadcast32x2(domain: Domain, length: Length, masking: Masking, dst: VReg, src: VecMem),
+    /// VBROADCASTF128, VBROADCASTI32X4 and the like.
+    SimdShuffle_VbroadcastBlock(lane: Lane32Up, block: VexLength, form: VecForm<Masking>, dst: VReg, src: Address),
+    SimdShuffle_Vcompress(lane: Lane, operands: VecDest),
+    SimdShuffle_Vexpand(lane: Lane, length: Length, masking: Masking, dst: VReg, src: VecMem),
+}
+
+inductive MaskMove {
+    Copy(dst: KReg, src: KReg),
+    FromGpr(dst: KReg, src: Gpr),
+    ToGpr(dst: Gpr, src: KReg),
+    FromMem(dst: KReg, src: Address),
+    ToMem(dst: Address, src: KReg),
+}
+
+inductive MaskOp { Kadd, Kand, Kandn, Kor, Kxnor, Kxor }
+
+/// `size` is the low part of a mask register that is used; a write clears the rest.
+inductive Opmask {
+    Opmask_Kmov(size: Size, operands: MaskMove),
+    /// KADD, KAND, KANDN, KOR, KXNOR and KXOR.
+    Opmask_Binary(op: MaskOp, size: Size, dst: KReg, left: KReg, right: KReg),
+    Opmask_Knot(size: Size, dst: KReg, src: KReg),
+    Opmask_Kshift(direction: Direction, size: Size, dst: KReg, src: KReg, count: Bits(8)),
+    Opmask_Kunpck(half: Size32Down, dst: KReg, high: KReg, low: KReg),
+    Opmask_Ktest(size: Size, left: KReg, right: KReg),
+    Opmask_Kortest(size: Size, left: KReg, right: KReg),
+    /// VPMOVB2M to VPMOVQ2M.
+    Opmask_SignsToMask(lane: Size, length: Length, dst: KReg, src: VReg),
+    /// VPMOVM2B to VPMOVM2Q.
+    Opmask_MaskToLanes(lane: Size, length: Length, dst: VReg, src: KReg),
+    Opmask_Vpbroadcastmb2q(length: Length, dst: VReg, src: KReg),
+    Opmask_Vpbroadcastmw2d(length: Length, dst: VReg, src: KReg),
+}
+
+inductive FloatOp { Add, Sub, Mul, Div, Min, Max }
+
+/// Arithmetic on `bfloat16` rounds to nearest and flushes denormals; MXCSR is not used.
+inductive Precision { Precision_Half, Precision_Single, Precision_Double, Precision_Bfloat16 }
+
+inductive IeeePrecision { IeeePrecision_Half, IeeePrecision_Single, IeeePrecision_Double }
+
+inductive Format16 { Format16_Half, Format16_Bfloat16 }
+
+/// A quiet comparison raises invalid only on a signaling NaN; a signaling one, on any NaN.
+inductive CompareKind { Quiet, Signaling }
+
+/// The answer of a comparison for each way two floats can be related.
+record FloatPredicate { less: Bool, equal: Bool, greater: Bool, unordered: Bool, kind: CompareKind }
+
+/// A product and a third term, either of which may be negated.
+inductive FmaOp { Fmadd, Fmsub, Fnmadd, Fnmsub }
+
+/// `fmaddsub` subtracts in even lanes and adds in odd ones; `fmsubadd` does the reverse.
+inductive AlternatingOp { Fmaddsub, Fmsubadd }
+
+/// The digits number the operands that are the two factors and the third term.
+inductive FmaOrder { O132, O213, O231 }
+
+/// `vfcmulc` and `vfcmaddc` conjugate the right source.
+inductive ComplexOp { Vfmulc, Vfcmulc, Vfmaddc, Vfcmaddc }
+
+inductive HorizontalOp { Hadd, Hsub }
+
+inductive SimdFloat {
+    SimdFloat_Scalar(op: FloatOp, precision: IeeePrecision, operands: Scalar<FloatScalar>),
+    SimdFloat_Packed(op: FloatOp, precision: Precision, operands: Packed<FloatSource>),
+    SimdFloat_SqrtScalar(precision: IeeePrecision, operands: Scalar<FloatScalar>),
+    SimdFloat_SqrtPacked(precision: Precision, operands: Unary<FloatSource>),
+    /// The other lanes of `dst` are kept.
+    SimdFloat_FmaScalar(op: FmaOp, order: FmaOrder, precision: IeeePrecision, operands: Scalar<FloatScalar>),
+    SimdFloat_FmaPacked(op: FmaOp, order: FmaOrder, precision: Precision, operands: Packed<FloatSource>),
+    SimdFloat_FmaAlternating(op: AlternatingOp, order: FmaOrder, precision: IeeePrecision,
+        operands: Packed<FloatSource>),
+    /// A lane is a pair of half-precision numbers, the real part first.
+    SimdFloat_ComplexScalar(op: ComplexOp, operands: Scalar<FloatScalar>),
+    SimdFloat_ComplexPacked(op: ComplexOp, operands: Packed<FloatSource>),
+    SimdFloat_Addsub(precision: SsePrecision, operands: Packed<False>),
+    /// HADD and HSUB combine neighbouring lanes.
+    SimdFloat_Horizontal(op: HorizontalOp, precision: SsePrecision, operands: Packed<False>),
+    /// DPPS and DPPD sum the selected products of each 128 bits into the selected lanes.
+    SimdFloat_Dpp(precision: SsePrecision, operands: Packed<False>, products: Bits(4), results: Bits(4)),
+    /// VDPPHPS and VDPBF16PS.
+    SimdFloat_DotPairs(format: Format16, operands: Packed<VecSource>),
+    SimdFloat_CmpScalar(predicate: FloatPredicate, precision: SsePrecision, operands: Scalar<False>),
+    SimdFloat_CmpPacked(predicate: FloatPredicate, precision: SsePrecision, operands: Packed<False>),
+    SimdFloat_CmpScalarToMask(predicate: FloatPredicate, precision: IeeePrecision, mask: Option<Writemask>, dst: KReg,
+        left: VReg, right: FloatScalar),
+    SimdFloat_CmpPackedToMask(predicate: FloatPredicate, precision: Precision, operands: MaskOperands<FloatSource>),
+    /// COMIS and UCOMIS.
+    SimdFloat_Comis(kind: CompareKind, precision: Precision, left: VReg, right: ScalarSource),
+    /// VCOMX and VUCOMX, which also report in SF and OF.
+    SimdFloat_Vcomx(kind: CompareKind, precision: IeeePrecision, left: VReg, right: FloatScalar),
+}
+
+inductive Inexact { Reported, Suppressed }
+
+/// Rounding to a multiple of `2 ^ -places`. MXCSR gives the mode if `mode` does not.
+record RoundGrid { places: Bits(4), mode: Option<RoundMode>, inexact: Inexact }
+
+/// Where a significand is put: [1, 2), [1/2, 2), [1/2, 1) or [3/4, 3/2).
+inductive Interval { OneToTwo, HalfToTwo, HalfToOne, AroundOne }
+
+inductive SignKept { Kept, Cleared }
+
+inductive Negatives { Allowed, Invalid }
+
+inductive FloatUnaryOp {
+    /// ROUND and VRNDSCALE.
+    Round(grid: RoundGrid),
+    /// What rounding to the grid removes.
+    Reduce(grid: RoundGrid),
+    Getexp,
+    Getmant(interval: Interval, sign: SignKept, negatives: Negatives),
+}
+
+inductive RangeOp { RangeOp_Min, RangeOp_Max, RangeOp_MinAbs, RangeOp_MaxAbs }
+
+inductive RangeSign { RangeSign_Left, RangeSign_Selected, RangeSign_Positive, RangeSign_Negative }
+
+/// The result when just one operand is a NaN.
+inductive NanRule { Nan, Number }
+
+inductive FloatBinaryOp {
+    Scalef,
+    Range(op: RangeOp, sign: RangeSign),
+    Minmax(op: RangeOp, sign: RangeSign, rule: NanRule),
+    /// The right lane is a table of results, and `raises` a set of exceptions, by class of the left
+    /// lane.
+    Fixupimm(raises: Bits(8)),
+}
+
+inductive EstimateOp { Rcp, Rsqrt }
+
+inductive SimdMath {
+    UnaryScalar(op: FloatUnaryOp, precision: IeeePrecision, operands: Scalar<FloatScalar>),
+    UnaryPacked(op: FloatUnaryOp, precision: Precision, operands: Unary<FloatSource>),
+    BinaryScalar(op: FloatBinaryOp, precision: IeeePrecision, operands: Scalar<FloatScalar>),
+    BinaryPacked(op: FloatBinaryOp, precision: Precision, operands: Packed<FloatSource>),
+    /// The single-precision estimates of SSE.
+    EstimateScalar(op: EstimateOp, operands: Scalar<False>),
+    EstimatePacked(op: EstimateOp, operands: Unary<False>),
+    /// The estimates of AVX-512.
+    FineEstimateScalar(op: EstimateOp, precision: IeeePrecision, operands: Scalar<VecMem>),
+    FineEstimatePacked(op: EstimateOp, precision: Precision, operands: Unary<VecSource>),
+    /// `classes` is a set of kinds of number to test for.
+    FpclassScalar(precision: IeeePrecision, mask: Option<Writemask>, dst: KReg, src: VecMem, classes: Bits(8)),
+    FpclassPacked(precision: Precision, length: Length, mask: Option<Writemask>, dst: KReg, src: VecSource,
+        classes: Bits(8)),
+}
+
+/// What becomes of the fractional part of a float: the CVT and CVTT mnemonics.
+inductive Fraction { Fraction_Rounded, Fraction_Truncated }
+
+/// In mnemonics PH, PS and PD are floats; W, DQ and QQ are integers, unsigned after a U.
+inductive Conversion {
+    Conversion_Float(src: IeeePrecision, dst: IeeePrecision),
+    Conversion_FromInt(sign: Sign, src: Size16Up, dst: IeeePrecision),
+    Conversion_ToInt(fraction: Fraction, src: IeeePrecision, sign: Sign, dst: Size16Up),
+    /// VCVTTPS2DQS and the like: truncated, then the nearest integer that fits, or zero for NaN.
+    Conversion_ToSaturated(src: SsePrecision, sign: Sign, dst: Size32Up),
+    /// VCVTPS2IBS and the like: a saturated byte, zero-extended to the width of the source.
+    Conversion_ToByte(fraction: Fraction, src: Precision, sign: Sign),
+}
+
+/// The 8-bit floats E5M2 and E4M3.
+inductive Format8 { Bf8, Hf8 }
+
+/// What infinity and numbers too large for the format become.
+inductive TooLarge { NotFinite, Largest }
+
+/// The 16-bit elements of memory that are read into 32-bit lanes.
+inductive Elements { Even, Odd, Broadcast }
+
+inductive SimdConvert {
+    SimdConvert_Packed(conversion: Conversion, operands: Unary<FloatSource>),
+    SimdConvert_Scalar(src: IeeePrecision, dst: IeeePrecision, operands: Scalar<FloatScalar>),
+    /// CVTSI2SD, VCVTUSI2SD and the like.
+    SimdConvert_FromGpr(sign: Sign, size: Size32Up, precision: IeeePrecision, operands: Merged<True, GprMem>),
+    /// As `fromGpr`, with the rounding mode fixed by the instruction.
+    SimdConvert_FromGprStatic(sign: Sign, size: Size32Up, precision: IeeePrecision, mode: RoundMode, dst: VReg,
+        left: VReg, src: GprMem),
+    /// CVTSD2SI, VCVTSD2USI and the like.
+    SimdConvert_ToGpr(fraction: Fraction, precision: IeeePrecision, sign: Sign, size: Size32Up, dst: Gpr,
+        src: ScalarSource),
+    /// VCVTTSD2SIS and the like.
+    SimdConvert_ToGprSaturated(precision: SsePrecision, sign: Sign, size: Size32Up, dst: Gpr, src: FloatScalar),
+    /// CVTPI2PS and CVTPI2PD.
+    SimdConvert_FromMmx(precision: SsePrecision, dst: VReg, src: MmxMem),
+    /// CVTPS2PI and CVTPD2PI.
+    SimdConvert_ToMmx(fraction: Fraction, precision: SsePrecision, dst: MReg, src: VecMem),
+    SimdConvert_Vcvtph2ps(operands: Unary<FloatScalar>),
+    /// MXCSR gives the mode if the instruction does not.
+    SimdConvert_Vcvtps2ph(operands: VecDest, mode: Option<RoundMode>),
+    /// The 512-bit form that reports no exception.
+    SimdConvert_Vcvtps2phSae(masking: Masking, dst: VReg, src: VReg, mode: Option<RoundMode>),
+    SimdConvert_Vcvtneps2bf16(operands: Unary<VecSource>),
+    SimdConvert_Vcvtne2ps2bf16(operands: Packed<VecSource>),
+    SimdConvert_Vcvt2ps2phx(operands: Packed<FloatSource>),
+    /// VCVTPH2BF8, VCVTPH2HF8S and the like.
+    SimdConvert_HalfToFp8(format: Format8, tooLarge: TooLarge, operands: Unary<VecSource>),
+    /// VCVT2PH2BF8 and the like.
+    SimdConvert_HalfPairToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>),
+    /// VCVTBIASPH2BF8 and the like: bytes of the left source bias the rounding.
+    SimdConvert_BiasedToFp8(format: Format8, tooLarge: TooLarge, operands: Packed<VecSource>),
+    SimdConvert_Vcvthf82ph(operands: Unary<VecMem>),
+    /// VCVTNEEPH2PS, VCVTNEOPH2PS, VBCSTNESH2PS and their BF16 versions.
+    SimdConvert_LoadSingles(format: Format16, elements: Elements, length: VexLength, dst: VReg, src: Address),
+}
+
+inductive AesRound { Aesenc, Aesenclast, Aesdec, Aesdeclast }
+
+/// The first and last steps of extending the message schedule of a hash by four words.
+inductive ScheduleStep { Msg1, Msg2 }
+
+/// A group of twenty rounds.
+inductive Sha1Stage { First, Second, Third, Fourth }
+
+inductive ShaOp {
+    Sha1msg(step: ScheduleStep),
+    Sha1nexte,
+    Sha1rnds4(stage: Sha1Stage),
+    Sha256msg(step: ScheduleStep),
+    /// The message words are in XMM0.
+    Sha256rnds2,
+}
+
+inductive Sm3Op {
+    Msg(step: ScheduleStep),
+    /// Rounds `2 * pair` and `2 * pair + 1`.
+    Rnds2(pair: Bits(5)),
+}
+
+inductive Sm4Op { Key4, Rnds4 }
+
+inductive AffineInput { Plain, FieldInverse }
+
+inductive Crypto {
+    Aes(round: AesRound, operands: Unmasked),
+    Aesimc(encoding: Encoding, dst: VReg, src: VecMem),
+    Aeskeygenassist(encoding: Encoding, dst: VReg, src: VecMem, roundConstant: Bits(8)),
+    Sha(op: ShaOp, dst: VReg, src: VecMem),
+    Sha512msg(step: ScheduleStep, dst: VReg, src: VReg),
+    Sha512rnds2(dst: VReg, left: VReg, right: VReg),
+    Sm3(op: Sm3Op, dst: VReg, left: VReg, right: VecMem),
+    Sm4(op: Sm4Op, operands: Unmasked),
+    Pclmulqdq(operands: Unmasked, leftHalf: Half, rightHalf: Half),
+    Gf2p8mulb(operands: Packed<VecMem>),
+    /// GF2P8AFFINEQB and GF2P8AFFINEINVQB.
+    Gf2p8affine(input: AffineInput, operands: Packed<VecSource>, constant: Bits(8)),
+}
+
+/// Row `i` is at `base + disp + i * stride`.
+record TileAddress { seg: Seg, base: Option<Gpr>, stride: Option<Index>, disp: Bits(64), addressSize: Size16Up }
+
+inductive TileProduct {
+    /// TDPBSSD, TDPBSUD, TDPBUSD and TDPBUUD.
+    Int8(left: Sign, right: Sign),
+    /// TDPBF16PS and TDPFP16PS, on pairs of 16-bit floats.
+    Tdpbf16ps,
+    Tdpfp16ps,
+    /// The real or imaginary part of a complex product.
+    Tcmmrlfp16ps,
+    Tcmmimfp16ps,
+    /// TDPBF8PS, TDPBHF8PS, TDPHBF8PS and TDPHF8PS.
+    Fp8(left: Format8, right: Format8),
+}
+
+/// What becomes of each 32-bit element of a row.
+inductive RowConversion {
+    Tilemovrow,
+    Tcvtrowd2ps,
+    /// TCVTROWPS2PHH, TCVTROWPS2BF16L and the like. The other half of the element is zero.
+    Tcvtrowps2(format: Format16, half: Half),
+}
+
+/// The suffix of the TILELOADD mnemonic.
+inductive TileHint { TileHint_None, TileHint_T1, TileHint_Rs, TileHint_Rst1 }
+
+inductive Amx {
+    Ldtilecfg(src: Address),
+    Sttilecfg(dst: Address),
+    Tilerelease,
+    Tilezero(dst: TReg),
+    /// TILELOADD, TILELOADDRS and their T1 forms.
+    Tileloadd(hint: TileHint, dst: TReg, src: TileAddress),
+    Tilestored(dst: TileAddress, src: TReg),
+    /// Add the matrix product of `left` and `right` to `dst`.
+    MultiplyAdd(product: TileProduct, dst: TReg, left: TReg, right: TReg),
+    /// The low four bits of `row` number the row.
+    RowToVector(conversion: RowConversion, dst: VReg, src: TReg, row: RegImm(Size::B32)),
+}

@@ -1,0 +1,310 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Syntax/General.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[constructor-names-shared-within-module]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! General-purpose instructions, grouped as in SDM 1 5.1 and APM 1 3.3.
+
+import bool;
+import derive;
+import option;
+export import x86::syntax::operand;
+
+inductive Direction { Left, Right }
+
+inductive Sign { Unsigned, Signed }
+
+/// APX can tell some instructions to leave the flags alone (NF).
+inductive FlagEffect { Set, Keep }
+
+/// If the condition fails, memory is not accessed. A register destination is written in full.
+inductive CfcmovOperands(sz: Size) {
+    /// Zero on failure.
+    ToReg(dst: Gpr, src: RegMem(sz)),
+    ToMem(dst: Address, src: Gpr),
+    /// `other` on failure.
+    Select(dst: Gpr, other: Gpr, src: RegMem(sz)),
+}
+
+inductive EnqcmdOp { Enqcmd, Enqcmds }
+
+inductive Move {
+    Move_Mov(size: Size, operands: TwoOperands(size)),
+    /// MOVZX, MOVSX and MOVSXD; on RAX also CBW, CWDE and CDQE. Some encodings have a source as
+    /// wide as the destination, or wider.
+    Move_Extend(sign: Sign, size: Size16Up, dst: Gpr, srcSize: Size32Down, src: RegMem(srcSize.size())),
+    /// CWD, CDQ and CQO fill RDX with the sign of RAX.
+    Move_Cwd(size: Size16Up),
+    /// A load with a hint that other processors will read the line too. It only steers caches.
+    Move_Movrs(size: Size, dst: Reg(size), src: Address),
+    /// MOVBE reverses the bytes.
+    Move_MovbeLoad(size: Size16Up, dst: Gpr, src: RegMem(size.size())),
+    Move_MovbeStore(size: Size16Up, dst: Address, src: Gpr),
+    Move_Bswap(size: Size16Up, dst: Gpr),
+    /// Load AL from the table at RBX, indexed by AL.
+    Move_Xlat(seg: Seg, addressSize: Size16Up),
+    Move_Lea(size: Size16Up, dst: Gpr, src: Address),
+    Move_Cmovcc(cond: Cond, size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size())),
+    Move_Cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(size.size())),
+    /// A non-temporal store.
+    Move_Movnti(size: Size32Up, dst: Address, src: Gpr),
+    /// A non-temporal store that is atomic when aligned.
+    Move_Movdiri(size: Size32Up, dst: Address, src: Gpr),
+    /// Copy 64 bytes with one atomic non-temporal store.
+    Move_Movdir64b(dst: Gpr, src: Address),
+    /// Send 64 bytes to a device. Sent to memory, they are dropped and ZF asks for a retry.
+    Move_Enqcmd(op: EnqcmdOp, dst: Gpr, src: Address),
+    Move_Nop,
+    /// UD2 and other opcodes that are read in full and then invalid.
+    Move_Ud2,
+}
+
+inductive RaoOp { Aadd, Aand, Aor, Axor }
+
+inductive Exchange {
+    Xchg(size: Size, left: RegMem(size), right: Reg(size)),
+    Xadd(size: Size, dst: RmwDest(size), src: Reg(size)),
+    Cmpxchg(size: Size, dst: RmwDest(size), src: Reg(size)),
+    /// CMPXCHG8B and CMPXCHG16B, on two words of `size`.
+    Cmpxchg8b16b(size: Size32Up, lock: Lock, dst: Address),
+    /// Add to memory if it compares as `cond` says; always locked.
+    Cmpccxadd(cond: Cond, size: Size32Up, dst: Address, compared: Gpr, addend: Gpr),
+    /// An atomic update ordered like a non-temporal store. Only its faults are modelled.
+    Rao(op: RaoOp, size: Size32Up, dst: Address, src: Gpr),
+}
+
+/// `size` is the width of a slot.
+inductive StackInstr {
+    StackInstr_Push(size: Size16Up, src: RegMemImm(size.size())),
+    StackInstr_Pop(size: Size16Up, dst: RegMem(size.size())),
+    StackInstr_Push2(first: Gpr, second: Gpr),
+    StackInstr_Pop2(first: Gpr, second: Gpr),
+    StackInstr_Pusha(size: Size16To32),
+    StackInstr_Popa(size: Size16To32),
+    /// Make a stack frame, copying `level - 1` outer frame pointers.
+    StackInstr_Enter(size: Size16Up, frameSize: Bits(16), level: Bits(8)),
+    StackInstr_Leave(size: Size16Up),
+}
+
+inductive AluOp { AluOp_Add, AluOp_Sub, AluOp_And, AluOp_Or, AluOp_Xor }
+
+inductive CarryOp { Adc, Sbb }
+
+inductive AdxOp { Adcx, Adox }
+
+inductive UnaryOp { Inc, Dec, Neg }
+
+inductive SourceCond { SourceCond_Always, SourceCond_Never, SourceCond_Cond(c: Cond) }
+
+/// If the condition fails, a comparison sets these flags instead, with PF as CF and AF clear.
+record Guard { cond: SourceCond, of: Bool, sf: Bool, zf: Bool, cf: Bool }
+
+/// The binary result that is corrected to decimal.
+inductive Adjusted { Sum, Difference }
+
+inductive Arithmetic {
+    Arithmetic_Alu(op: AluOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>, effect: FlagEffect),
+    Arithmetic_WithCarry(op: CarryOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>),
+    /// Add with a carry in CF or OF, and change no other flag.
+    Arithmetic_Adx(op: AdxOp, size: Size32Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size())),
+    Arithmetic_Unary(op: UnaryOp, size: Size, dst: Ndd<RmwDest(size), RegMem(size)>, effect: FlagEffect),
+    Arithmetic_Not(size: Size, dst: Ndd<RmwDest(size), RegMem(size)>),
+    Arithmetic_Cmp(size: Size, operands: TwoOperands(size)),
+    Arithmetic_Test(size: Size, left: RegMem(size), right: RegImm(size)),
+    Arithmetic_Ccmp(guard: Guard, size: Size, operands: TwoOperands(size)),
+    Arithmetic_Ctest(guard: Guard, size: Size, left: RegMem(size), right: RegImm(size)),
+    /// One-operand MUL and IMUL.
+    Arithmetic_Mul(sign: Sign, size: Size, src: RegMem(size), effect: FlagEffect),
+    Arithmetic_Imul(size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size()), effect: FlagEffect),
+    Arithmetic_ImulImm(size: Size16Up, dst: Gpr, src: RegMem(size.size()), factor: Bits(size.bits()),
+        effect: FlagEffect),
+    /// The 16-bit form that clears the rest of the register.
+    Arithmetic_Imulzu(dst: Gpr, src: RegMem(B16), factor: Bits(16), effect: FlagEffect),
+    Arithmetic_Mulx(size: Size32Up, high: Gpr, low: Gpr, src: RegMem(size.size())),
+    Arithmetic_Div(sign: Sign, size: Size, src: RegMem(size), effect: FlagEffect),
+    /// AAA and AAS correct one decimal digit in AL and carry into AH.
+    Arithmetic_AsciiAdjust(result: Adjusted),
+    /// DAA and DAS correct two decimal digits in AL.
+    Arithmetic_DecimalAdjust(result: Adjusted),
+    Arithmetic_Aam(base: Bits(8)),
+    Arithmetic_Aad(base: Bits(8)),
+}
+
+inductive ShiftOp { Shl, Shr, Sar, Rol, Ror }
+
+inductive PlainShift { PlainShift_Shl, PlainShift_Shr, PlainShift_Sar }
+
+inductive Shift {
+    Shift_Shift(op: ShiftOp, size: Size, dst: Ndd<RegMem(size), RegMem(size)>, count: ShiftCount, effect: FlagEffect),
+    /// SHLD and SHRD.
+    Shift_DoubleShift(direction: Direction, size: Size16Up, dst: Ndd<RegMem(size.size()), RegMem(size.size())>,
+        fill: Gpr, count: ShiftCount, effect: FlagEffect),
+    /// RCL and RCR.
+    Shift_CarryRotate(direction: Direction, size: Size, dst: Ndd<RegMem(size), RegMem(size)>, count: ShiftCount),
+    /// SHLX, SHRX and SARX, which like RORX keep the flags.
+    Shift_Shiftx(op: PlainShift, size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Gpr),
+    Shift_Rorx(size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Bits(8)),
+}
+
+inductive BtOp { Bts, Btr, Btc }
+
+inductive BlsOp { Blsi, Blsmsk, Blsr }
+
+inductive BitOps {
+    Bt(size: Size16Up, base: RegMem(size.size()), offset: RegImm(size.size())),
+    BitModify(op: BtOp, size: Size16Up, base: RmwDest(size.size()), offset: RegImm(size.size())),
+    /// BSF and BSR.
+    Scan(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size())),
+    /// TZCNT and LZCNT.
+    CountZeros(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    Popcnt(size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    Bls(op: BlsOp, size: Size32Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    Andn(size: Size32Up, dst: Gpr, left: Gpr, right: RegMem(size.size()), effect: FlagEffect),
+    Bextr(size: Size32Up, dst: Gpr, src: RegMem(size.size()), control: Gpr, effect: FlagEffect),
+    Bzhi(size: Size32Up, dst: Gpr, src: RegMem(size.size()), index: Gpr, effect: FlagEffect),
+    Pdep(size: Size32Up, dst: Gpr, src: Gpr, mask: RegMem(size.size())),
+    Pext(size: Size32Up, dst: Gpr, src: Gpr, mask: RegMem(size.size())),
+    Setcc(cond: Cond, dst: RegMem(B8)),
+    /// SETcc on the whole register.
+    Setzucc(cond: Cond, dst: Gpr),
+    Crc32(size: Size, dst: Gpr, src: RegMem(size)),
+}
+
+inductive LoopOp { Loop, Loope, Loopne }
+
+/// The NOTRACK prefix lets an indirect branch land on something other than ENDBR.
+inductive Tracking { Tracked, NoTrack }
+
+generate decidable_eq(Tracking);
+
+/// `size` is the width of the target and of the return address.
+/// `offset` is relative to the next instruction.
+inductive Branch {
+    Branch_Jcc(cond: Cond, size: Size16Up, offset: Bits(64)),
+    /// JCXZ, JECXZ and JRCXZ; `counter` is the width of RCX.
+    Branch_Jrcxz(counter: Size16Up, size: Size16Up, offset: Bits(64)),
+    Branch_Loop(op: LoopOp, counter: Size16Up, size: Size16Up, offset: Bits(64)),
+    Branch_Jmp(size: Size16Up, offset: Bits(64)),
+    Branch_Jmpabs(target: Bits(64)),
+    Branch_JmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
+    Branch_Call(size: Size16Up, offset: Bits(64)),
+    Branch_CallIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
+    Branch_Ret(size: Size16Up, popBytes: Bits(16)),
+}
+
+/// A segment selector with an offset. In memory the offset comes first.
+inductive FarPointer(sz: Size) { Imm(selector: Bits(16), offset: Bits(sz.bits())), Mem(a: Address) }
+
+inductive FarInstr {
+    FarInstr_JmpFar(size: Size16Up, target: FarPointer(size.size())),
+    FarInstr_CallFar(size: Size16Up, target: FarPointer(size.size())),
+    FarInstr_RetFar(size: Size16Up, popBytes: Bits(16)),
+    FarInstr_Int(vector: Bits(8)),
+    FarInstr_Int3,
+    FarInstr_Int1,
+    FarInstr_Into,
+    FarInstr_Bound(size: Size16To32, index: Gpr, bounds: Address),
+    FarInstr_Iret(size: Size16Up),
+    FarInstr_Syscall,
+    FarInstr_Sysenter,
+}
+
+inductive Times { Once, Counted }
+
+/// `seg` is the segment of the operand at RSI.
+inductive StringOp {
+    Movs(seg: Seg, times: Times),
+    Stos(times: Times),
+    Lods(seg: Seg, times: Times),
+    Cmps(seg: Seg, loop: Rep),
+    Scas(loop: Rep),
+}
+
+record StringInstr {
+    op: StringOp,
+    size: Size,
+    /// The width of RSI, RDI and RCX.
+    addressSize: Size16Up,
+}
+
+inductive PortInstr {
+    /// IN and OUT; the port is in DX if not given.
+    InPort(size: Size32Down, port: Option<Bits(8)>),
+    OutPort(size: Size32Down, port: Option<Bits(8)>),
+    /// Strings from and to the port in DX.
+    Ins(size: Size32Down, addressSize: Size16Up, times: Times),
+    Outs(size: Size32Down, seg: Seg, addressSize: Size16Up, times: Times),
+}
+
+inductive FlagInstr {
+    Clc,
+    Stc,
+    Cmc,
+    Cld,
+    Std,
+    Cli,
+    Sti,
+    Lahf,
+    Sahf,
+    /// Fill AL with CF. SDM 3B 25.15.
+    Salc,
+    Pushf(size: Size16Up),
+    Popf(size: Size16Up),
+}
+
+/// The segment registers whose base is read and written directly.
+inductive BaseSeg { Fs, Gs }
+
+/// A register, or 16 bits of memory.
+inductive RegMem16 { RegMem16_Reg(size: Size16Up, r: Gpr), RegMem16_Mem(a: Address) }
+
+inductive SegmentInstr {
+    MovToSeg(dst: LoadableSeg, src: RegMem(B16)),
+    MovFromSeg(dst: RegMem16, src: Seg),
+    PushSeg(size: Size16Up, src: Seg),
+    PopSeg(size: Size16Up, dst: LoadableSeg),
+    /// LDS, LES, LFS, LGS and LSS.
+    LoadFar(size: Size16Up, seg: LoadableSeg, dst: Gpr, src: Address),
+    /// RDFSBASE, RDGSBASE, WRFSBASE and WRGSBASE.
+    ReadBase(size: Size32Up, dst: Gpr, src: BaseSeg),
+    WriteBase(size: Size32Up, dst: BaseSeg, src: Gpr),
+    Lar(size: Size16Up, dst: Gpr, selector: RegMem(B16)),
+    Lsl(size: Size16Up, dst: Gpr, selector: RegMem(B16)),
+    Verr(selector: RegMem(B16)),
+    Verw(selector: RegMem(B16)),
+    Arpl(dst: RegMem(B16), src: Gpr),
+}
+
+/// The suffix of the PREFETCH mnemonic.
+inductive PrefetchHint {
+    PrefetchHint_None,
+    PrefetchHint_T0,
+    PrefetchHint_T1,
+    PrefetchHint_T2,
+    PrefetchHint_Nta,
+    PrefetchHint_W,
+    PrefetchHint_It0,
+    PrefetchHint_It1,
+    PrefetchHint_Rst2,
+}
+
+inductive CacheInstr {
+    Sfence,
+    Lfence,
+    Mfence,
+    Serialize,
+    Mcommit,
+    Pause,
+    Prefetch(hint: PrefetchHint, target: Address),
+    Cldemote(target: Address),
+    Clwb(target: Address),
+    Clflush(target: Address),
+    Clflushopt(target: Address),
+    Clzero(seg: Seg, addressSize: Size16Up),
+}

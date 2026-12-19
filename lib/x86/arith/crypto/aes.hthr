@@ -1,0 +1,72 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Crypto/Aes.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! AES, FIPS 197. The state is a 4 by 4 matrix of bytes; each 32-bit lane is a column.
+
+import list;
+export import x86::arith::crypto::polynomial;
+export import x86::syntax::simd;
+import x86::base::bits;
+import x86::base::prelude;
+
+/// Bytes are polynomials modulo `x ^ 8 + x ^ 4 + x ^ 3 + x + 1`.
+def Aes_modulus: Byte = Bits::ofNat(8, 0x1B);
+
+fn Aes_mul(a: Byte, b: Byte) → Byte { Polynomial_mulReduce(Aes_modulus, a, b) }
+
+fn Aes_inverse(a: Byte) → Byte { Polynomial_inverse(Aes_modulus, a) }
+
+/// The rotations and the constant are the affine map of FIPS 197 5.1.1.
+fn Aes_subBytes({n: Nat}, x: Bits(n)) → Bits(n) {
+    mapLanes(8, λ b => xorLeftRotations([0, 1, 2, 3, 4], Aes_inverse(b)) ⊕ Bits::ofNat(8, 0x63), x)
+}
+
+fn Aes_invSubBytes({n: Nat}, x: Bits(n)) → Bits(n) {
+    mapLanes(8, λ b => Aes_inverse(xorLeftRotations([1, 3, 6], b ⊕ Bits::ofNat(8, 0x63))), x)
+}
+
+/// Row `r` turns left by `r * step` columns.
+fn Aes_turnRows(step: Nat, x: Bits(128)) → Bits(128) {
+    Bits::ofLanes(128, 8, λ i => x.lane(8, (i + 4 * (i % 4 * step)) % 16))
+}
+
+fn Aes_shiftRows(x: Bits(128)) → Bits(128) { Aes_turnRows(1, x) }
+
+fn Aes_invShiftRows(x: Bits(128)) → Bits(128) { Aes_turnRows(3, x) }
+
+/// Multiply by the circulant matrix with the given first row.
+fn Aes_circulant(row: List<Byte>, column: Bits(32)) → Bits(32) {
+    xorAll(row.zipIdx().map(λ c => mapLanes(8, λ v => Aes_mul(c.fst, v), rotateRight(8 * c.snd, column))))
+}
+
+fn Aes_mixColumns(x: Bits(128)) → Bits(128) {
+    mapLanes(32, λ v => Aes_circulant([Bits::ofNat(8, 2), Bits::ofNat(8, 3), Bits::ofNat(8, 1), Bits::ofNat(8, 1)], v),
+        x)
+}
+
+fn Aes_invMixColumns(x: Bits(128)) → Bits(128) {
+    mapLanes(32,
+        λ v => Aes_circulant([Bits::ofNat(8, 14), Bits::ofNat(8, 11), Bits::ofNat(8, 13), Bits::ofNat(8, 9)], v), x)
+}
+
+/// The upper word substituted, and above it that word rotated, xor the round constant.
+fn Aes_keyWords(roundConstant: Byte, x: Bits(64)) → Bits(64) {
+    let word = Aes_subBytes(x.lane(32, 1));
+    (rotateRight(8, word) ⊕ roundConstant.zext(32)) ++ word
+}
+
+/// A round before its key is added. Decryption is the equivalent inverse cipher, FIPS 197 5.3.5.
+fn AesRound::apply(state: Bits(128), self aesRound: AesRound) → Bits(128) {
+    match aesRound {
+        Aesenc => Aes_mixColumns(Aes_shiftRows(Aes_subBytes(state))),
+        Aesenclast => Aes_shiftRows(Aes_subBytes(state)),
+        Aesdec => Aes_invMixColumns(Aes_invShiftRows(Aes_invSubBytes(state))),
+        Aesdeclast => Aes_invShiftRows(Aes_invSubBytes(state)),
+    }
+}

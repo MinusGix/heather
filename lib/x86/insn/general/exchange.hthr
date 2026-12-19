@@ -1,0 +1,100 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/Exchange.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! Exchange, compare-and-exchange and atomic updates.
+
+import list;
+export import x86::insn::read_write;
+export import x86::arith::scalar;
+import x86::base::bits;
+
+/// A failed compare writes memory back, but usually leaves a register alone.
+fn compareExchange({size: Size}, expected: Bits(size.bits()), new: Bits(size.bits()),
+    rmwDest: RmwDest(size)) → Sem(Bits(size.bits())) {
+        match rmwDest {
+            RmwDest_Mem(lock, a) => modifyMem(lock, a, λ old => if old == expected { new } else { old }),
+            RmwDest_Reg(r) => {
+                let old <- readReg(r);
+                if old == expected {
+                    writeReg(r, new)
+                } else {
+                    Sem::whenShownIf(FailedCmpxchgWrites, size == B32, writeReg(r, old))
+                };
+                Pointed::ret(old)
+            },
+        }
+    }
+
+/// Without the feature, APM 3 CMPXCHG16B raises #UD and SDM 2 #GP.
+fn requireCmpxchg16b(a: Address) → Sem(True) {
+    Sem::when(!(<- Sem::cpu).has(Feature::cmpxchg16b),
+        { Sem::raise(<- Sem::anyOf(Exception_InvalidOpcode, [Exception_GeneralProtection(ErrorCode::zero)])) });
+    requireAligned(a, 16)
+}
+
+/// Returns the old value.
+fn compareAdd(cond: Cond, size: Size, dst: Address, b: Bits(size.bits()),
+    addend: Bits(size.bits())) → Sem(Bits(size.bits())) {
+        let flags = (<- Sem::regs).flags;
+        Sem::whenShown(CmpccxaddAligned, requireAligned(dst, size.bytes()));
+        modifyMem(Locked, dst, λ a => if cond.holds(compareFlags(a, b, flags)) { a + addend } else { a })
+    }
+
+fn Exchange::run(self exchange: Exchange) → Sem(True) {
+    match exchange {
+        Xchg(_, left, right) => {
+            let b <- readReg(right);
+            writeReg(right, <- left.rmwDest(Locked).modify(λ _ => b))
+        },
+        Xadd(_, RmwDest_Reg(dst), src) => {
+            let a <- readReg(dst);
+            let b <- readReg(src);
+            writeReg(src, a);
+            writeReg(dst, a + b);
+            Sem::setFlags(λ v => addFlags(a, b, a + b, v))
+        },
+        Xadd(size, RmwDest_Mem(lock, dst), src) => {
+            let b <- readReg(src);
+            memFlagsFirst(dst, λ (a: Bits(size.bits())) => Sem::setFlags(λ w => addFlags(a, b, a + b, w)), lock);
+            let a <- modifyMem(lock, dst, λ (a: Bits(size.bits())) => a + b);
+            writeReg(src, a);
+            Sem::setFlags(λ u => addFlags(a, b, a + b, u))
+        },
+        Cmpxchg(size, dst, src) => {
+            let expected <- readGpr(size, Rax);
+            dst.flagsFirst(λ old => Sem::setFlags(λ z => compareFlags(expected, old, z)));
+            let old <- compareExchange(expected, <- readReg(src), dst);
+            Sem::when(old != expected, writeGpr(size, Rax, old));
+            Sem::setFlags(λ y => compareFlags(expected, old, y))
+        },
+        Cmpxchg8b16b(size, lock, dst) => {
+            let expected <- readGprPair(size.size(), Rdx, Rax);
+            let new <- readGprPair(size.size(), Rcx, Rbx);
+            Sem::when(size == Size32Up_B64, requireCmpxchg16b(dst));
+            memFlagsFirst(dst,
+                λ (old: Bits(size.size().bits() + size.size().bits())) => Sem::setFlag(Zf, old == expected), lock);
+            let old <- modifyMem(lock, dst,
+                λ (old: Bits(size.size().bits() + size.size().bits())) => if old == expected { new } else { old });
+            Sem::when(old != expected, writeGprPair(size.size(), Rdx, Rax, old));
+            Sem::setFlag(Zf, old == expected)
+        },
+        Cmpccxadd(cond, size, dst, compared, addend) => {
+            let b <- readGpr(size.size(), compared);
+            let a <- compareAdd(cond, size.size(), dst, b, <- readGpr(size.size(), addend));
+            writeGpr(size.size(), compared, a);
+            Sem::setFlags(λ x => compareFlags(a, b, x))
+        },
+        Rao(_, size, dst, _) => {
+            requireAligned(dst, size.bytes());
+            Sem::void(locateMem(dst, size.bytes(), Write));
+            Sem::stuck(Unmodelled_Instruction)
+        },
+    }
+}

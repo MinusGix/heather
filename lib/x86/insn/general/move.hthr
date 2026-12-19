@@ -1,0 +1,148 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/Move.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Data transfer.
+
+import bitvec;
+import bool;
+import list;
+export import x86::insn::read_write;
+export import x86::sem::fault;
+export import x86::arith::scalar;
+import x86::base::bits;
+
+fn CfcmovOperands::taken({size: Size}, self cfcmovOperands: CfcmovOperands(size)) → Sem(True) {
+    match cfcmovOperands {
+        ToReg(dst, src) => {
+            writeGprZx(dst, <- src.read())
+        },
+        Select(dst, _, src) => {
+            writeGprZx(dst, <- src.read())
+        },
+        ToMem(dst, src) => {
+            writeMem(size, dst, <- readGpr(size, src))
+        },
+    }
+}
+
+fn CfcmovOperands::skipped({size: Size}, self cfcmovOperands: CfcmovOperands(size)) → Sem(True) {
+    match cfcmovOperands {
+        ToReg(dst, _) => Sem::setGpr(dst, Bits::ofNat(64, 0)),
+        ToMem(_, _) => Pointed::ret(trivial),
+        Select(dst, other, _) => {
+            writeGprZx(dst, <- readGpr(size, other))
+        },
+    }
+}
+
+/// The linear address must be aligned. SDM 2 MOVDIR64B names the offset, which may fault too.
+fn requireLine(a: Address) → Sem(True) {
+    requireAligned(a, 64);
+    let v <- effectiveAddress(a);
+    Sem::whenShownIf(Movdir64bOffsetAligned, v.toNat() % 64 != 0, misalignedGp(a, 64))
+}
+
+fn EnqcmdOp::require(self enqcmdOp: EnqcmdOp) → Sem(True) {
+    match enqcmdOp {
+        Enqcmd => {
+            Sem::gpIf(!(<- Sem::regs).pasidValid())
+        },
+        Enqcmds => Sem::requireCpl0,
+    }
+}
+
+fn EnqcmdOp::reserved(command: Bits(512), self enqcmdOp: EnqcmdOp) → Nat {
+    match enqcmdOp {
+        Enqcmd => command.field(0, 32),
+        Enqcmds => command.field(20, 11),
+    }
+}
+
+fn EnqcmdOp::run(self op: EnqcmdOp, dst: Address, src: Address) → Sem(True) {
+    op.require();
+    let command: Sem(True) = {
+        let v <- readWide(Atomicity_Bytewise, 512, src);
+        Sem::gpIf(op.reserved(v) != 0)
+    };
+    let destination: Sem(True) = {
+        requireAligned(dst, 64);
+        Sem::void(locateMem(dst, 64, Write))
+    };
+    Sem::whenShown(EnqcmdTargetFirst, destination);
+    command;
+    destination;
+    Sem::setOnlyFlag(Zf, True)
+}
+
+fn Move::run(self move2: Move) → Sem(True) {
+    match move2 {
+        Move_Mov(_, p) => {
+            p.left().write(<- p.readRight())
+        },
+        Move_Extend(sign, size, dst, _, src) => {
+            writeGpr(size.size(), dst, sign.extend(size.bits(), <- src.read()))
+        },
+        Move_Cwd(size) => {
+            writeGpr(size.size(), Rdx, (<- readGpr(size.size(), Rax)).sshiftRight(size.bits()))
+        },
+        Move_Movrs(size, dst, src) => {
+            writeReg(dst, <- readMem(size, src))
+        },
+        Move_MovbeLoad(size, dst, src) => {
+            writeGpr(size.size(), dst, reverseLanes(8, <- src.read()))
+        },
+        Move_MovbeStore(size, dst, src) => {
+            writeMem(size.size(), dst, reverseLanes(8, <- readGpr(size.size(), src)))
+        },
+        Move_Bswap(Size16Up_B16, dst) => {
+            writeGpr(B16, dst, (<- Sem::undefinedResult(Bswap16, 16))([(<- Sem::gpr(dst)).toNat()]))
+        },
+        Move_Bswap(size, dst) => {
+            writeGpr(size.size(), dst, reverseLanes(8, <- readGpr(size.size(), dst)))
+        },
+        Move_Xlat(seg, addressSize) => {
+            let index = (<- readGpr(B8, Rax)).zext(64);
+            writeGpr(B8, Rax, <- readMem(B8, Address(seg, AddrOrigin_Regs(Some(Rbx), None), index, addressSize)))
+        },
+        Move_Lea(size, dst, src) => {
+            writeGpr(size.size(), dst, (<- effectiveAddress(src)).zext(size.bits()))
+        },
+        Move_Cmovcc(cond, size, dst, src) => {
+            let taken = cond.holds((<- Sem::regs).flags);
+            let skip: Bool <- if taken { Pointed::ret(False) } else { Sem::shows(CmovSkipsLoad) };
+            let old <- readGpr(size.size(), dst.left());
+            let new: Bits(size.size().bits()) <- if skip { Pointed::ret(old) } else { src.read() };
+            dst.write(size.size(), if taken { new } else { old })
+        },
+        Move_Cfcmovcc(cond, _, move) => {
+            if cond.holds((<- Sem::regs).flags) { move.taken() } else { move.skipped() }
+        },
+        Move_Movnti(size, dst, src) => {
+            let loc <- locateMem(dst, size.bytes(), Write);
+            Sem::storeAs(Atomicity_NonTemporal, StoreKind_NonTemporal, loc, <- readGpr(size.size(), src))
+        },
+        Move_Movdiri(size, dst, src) => {
+            let loc <- locateMem(dst, size.bytes(), Write);
+            Sem::storeAs(Atomicity_Direct, StoreKind_NonTemporal, loc, <- readGpr(size.size(), src))
+        },
+        Move_Movdir64b(base, src) => {
+            let dst = Address::inReg(Seg::Es, base, src.addressSize);
+            Sem::whenShown(Movdir64bAlignmentFirst, requireLine(dst));
+            let line <- readWide(Atomicity_Ordinary, 512, src);
+            requireLine(dst);
+            Sem::storeAs(Atomicity_Direct, StoreKind_NonTemporal, <- locateMem(dst, 64, Write), line)
+        },
+        Move_Enqcmd(op, dst, src) => op.run(Address::inReg(Seg::Es, dst, src.addressSize), src),
+        Move_Nop => Pointed::ret(trivial),
+        Move_Ud2 => Sem::ud,
+    }
+}

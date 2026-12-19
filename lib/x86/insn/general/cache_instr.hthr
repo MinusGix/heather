@@ -1,0 +1,76 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/CacheInstr.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Fences and cache control.
+
+export import x86::insn::read_write;
+export import x86::syntax::general;
+export import x86::sem::breakpoint;
+import x86::base::bits;
+
+/// The translation a store would make, without its faults.
+fn touchForWrite(a: Address) → Sem(True) { Sem::void(Sem::toOption(locateMem(a, 1, Write))) }
+
+/// A byte load's checks and breakpoints, but execute-only code passes in CS, and may pass in
+/// another segment register, where only a host can put it.
+fn checkLine(a: Address) → Sem(True) {
+    let r <- Sem::regs;
+    let s = r.segment(a.seg);
+    let code = a.seg == Cs || (<- Sem::anyBoolIf(!r.in64BitMode() && s.isCode() && !s.readable()));
+    let la <- Sem::linearAddress(a.seg, <- effectiveAddress(a), 1, if code { Execute } else { Read });
+    Sem::checkLass(a.seg, la, 1, Read);
+    Sem::void(Sem::translateLinear(la, Read));
+    Sem::watchAsRead(la)
+}
+
+/// A page fault names the start of the line, or the addressed byte under `clzeroFaultsInLine`.
+fn execClzero(seg: Seg, offset: Bits(64)) → Sem(True) {
+    let la <- Sem::linearAddress(seg, offset, 1, Write);
+    let inLine = la & Bits::ofNat(64, 63);
+    Sem::whenShownIf(ClzeroFaultsInLine, inLine != Bits::ofNat(64, 0), Sem::void(Sem::locate(seg, offset, 1, Write)));
+    let whole = Sem::void(Sem::linearAddress(seg, (<- Sem::regs).addressWidth().wrap(offset - inLine), 64, Write));
+    if (<- Sem::regs).in64BitMode() { Sem::maybe(whole) } else { whole };
+    Sem::storeAs(Atomicity_NonTemporal, StoreKind_NonTemporal, <- Sem::locatePages(la - inLine, 64, Write),
+        Bits::ofNat(512, 0))
+}
+
+/// An MFENCE that serializes, as AMD's does, need not wait for a write through CR8.
+fn CacheInstr::run(self cacheInstr: CacheInstr) → Sem(True) {
+    match cacheInstr {
+        CacheInstr::Sfence => Sem::fence(Buffered(BufferedFence::Sfence)),
+        CacheInstr::Lfence => Sem::fence(Fence::Lfence),
+        CacheInstr::Mfence => {
+            if <- Sem::shows(MfenceOrdersDataOnly) {
+                Sem::fence(Buffered(BufferedFence::Mfence))
+            } else {
+                Sem::fence(Drain);
+                Sem::discardPrefetch
+            }
+        },
+        Serialize => Sem::serialize,
+        Mcommit => Sem::ud,
+        Pause => Pointed::ret(trivial),
+        Prefetch(PrefetchHint_W, a) => {
+            Sem::whenShownIf(PrefetchwMarks, <- Sem::quirk(PrefetchSetsDirty), touchForWrite(a))
+        },
+        Prefetch(_, _) => Pointed::ret(trivial),
+        Cldemote(_) => Pointed::ret(trivial),
+        Clflush(a) => {
+            checkLine(a);
+            Sem::unlessShown(ClflushOrdersNothing, Sem::fence(Buffered(BufferedFence::Sfence)))
+        },
+        Clflushopt(a) => checkLine(a),
+        Clwb(a) => checkLine(a),
+        Clzero(seg, addressSize) => {
+            execClzero(seg, (<- readGpr(addressSize.size(), Rax)).zext(64))
+        },
+    }
+}

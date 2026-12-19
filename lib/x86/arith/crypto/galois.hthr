@@ -1,0 +1,37 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Crypto/Galois.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! CRC-32C and affine maps on bytes.
+
+import list;
+export import x86::arith::crypto::aes;
+import x86::base::bits;
+
+/// One update of CRC-32C, RFC 3720 12.1, with no first or last complement. The lowest bit of each
+/// operand is its leading coefficient.
+fn crc32c({n: Nat}, crc: Bits(32), input: Bits(n)) → Bits(32) {
+    let message = reverseLanes(1, crc.zext(n + 32) ⊕ input.zext(n + 32));
+    reverseLanes(1, Polynomial_reduce(Bits::ofNat(32, 0x1EDC6F41), message))
+}
+
+fn parityBit(x: Byte) → Bits(1) { Bits::ofNat(1, x.onePositions().len() % 2) }
+
+/// A bit matrix times a bit vector. Row `i` is byte `7 - i`.
+fn matrixTimes(matrix: Bits(64), x: Byte) → Byte { Bits::ofLanes(8, 1, λ i => parityBit(matrix.lane(8, 7 - i) & x)) }
+
+fn AffineInput::apply(x: Byte, self affineInput: AffineInput) → Byte {
+    match affineInput {
+        Plain => x,
+        FieldInverse => Aes_inverse(x),
+    }
+}
+
+fn AffineInput::transform(self input: AffineInput, constant: Byte, xs: Bits(64), matrix: Bits(64)) → Bits(64) {
+    mapLanes(8, λ x => matrixTimes(matrix, input.apply(x)) ⊕ constant, xs)
+}

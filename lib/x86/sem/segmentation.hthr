@@ -1,0 +1,177 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Segmentation.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Every memory operand is an offset into one of six segments. Segmentation checks the offset
+//! and adds the segment's base, giving a linear (virtual) address. In 64-bit mode all bases but
+//! those of FS and GS count as zero, and unused top address bits must repeat the sign ("canonical").
+//! A data address may first lose a tag kept in those bits, and the sign may separate user from kernel
+//! addresses. SDM 3A 3.4, 4.3, 4.4, 6.3 and 6.4, APM 2 4.5, 4.12 and 5.10.
+
+import bitvec;
+import bool;
+import list;
+export import x86::machine::walk;
+export import x86::machine::prog;
+export import x86::state::mode;
+import x86::base::bits;
+
+fn Segment::allows(self s: Segment, accessKind: AccessKind) → Bool {
+    match accessKind {
+        Read => s.readable(),
+        ShadowRead => s.readable(),
+        Write => s.writable(),
+        ShadowWrite => s.writable(),
+        Execute => True,
+    }
+}
+
+/// The address fits the width that CR4.LA57 selects.
+fn Segmentation_canonical(r: Regs, la: Bits(64)) → Bool { canonicalAt(r.cr4.linearBits(), la) }
+
+fn Segmentation_lastByte(la: Bits(64), size: Nat) → Bits(64) { la + Bits::ofNat(64, size - 1) }
+
+fn Segmentation_canonicalRange(r: Regs, la: Bits(64), size: Nat) → Bool {
+    Segmentation_canonical(r, la) && Segmentation_canonical(r, Segmentation_lastByte(la, size))
+}
+
+/// CR4.LA57 widens a base only in long mode.
+fn Segmentation_canonicalBase(r: Regs, base: Bits(64)) → Bool {
+    if r.efer.lma { Segmentation_canonical(r, base) } else { canonicalAt(48, base) }
+}
+
+/// The bit below the tag is copied over it. Intel keeps bit 63; AMD's tag is the top seven bits.
+fn Segmentation_untag(r: Regs, la: Bits(64)) → Bits(64) {
+    if r.efer.uaie {
+        Bits::slice(la, 0, 57).sext(64)
+    } else {
+        Bits::slice(la, 0, r.tagStart(la)).sext(64).setBit(63, la.msb())
+    }
+}
+
+fn Segmentation_tagged(r: Regs, la: Bits(64)) → Bool { r.ignoresTags() && Segmentation_untag(r, la) != la }
+
+/// CR4.LASS gives the lower half of the addresses to user code and the upper half to the kernel.
+fn Segmentation_wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool {
+    if acc.isUser() { la.msb() } else { !la.msb() && (acc.isFetch() || guardsUserPages(r.paging(), acc)) }
+}
+
+fn Segmentation_lassViolation(r: Regs, acc: Access, la: Bits(64), size: Nat) → Bool {
+    r.cr4.lass && r.efer.lma && [la, Segmentation_lastByte(la, size)].any_bit(λ v => Segmentation_wrongHalf(r, acc, v))
+}
+
+fn Segmentation_fault(seg: Seg) → Exception {
+    match seg {
+        Ss => Exception_StackFault(ErrorCode::zero),
+        _ => Exception_GeneralProtection(ErrorCode::zero),
+    }
+}
+
+fn Segmentation_refuse(seg: Seg) → Prog<Bits(64)> { Prog_Exit(Exit_Raise(Segmentation_fault(seg))) }
+
+/// Under `d` the fault is #GP even for SS.
+fn Segmentation_refuseUnder(d: Choice, seg: Seg) → Prog<Bits(64)> {
+    Segmentation_refuse(if <- Prog::shows(d) { Ds } else { seg })
+}
+
+fn Segmentation_longModeBase(r: Regs, seg: Seg) → Bits(64) {
+    match seg {
+        Fs => r.fs.base,
+        Gs => r.gs.base,
+        _ => Bits::ofNat(64, 0),
+    }
+}
+
+/// The linear address of `offset`, before any check.
+fn Segmentation_start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) {
+    r.addressWidth().wrap((if r.in64BitMode() { Segmentation_longModeBase(r, seg) } else { r.segment(seg).base }) +
+        offset)
+}
+
+fn Segmentation_instructionStart(r: Regs) → Bits(64) { Segmentation_start(r, Cs, r.rip) }
+
+/// Base and offset are negative, and the last byte is not.
+fn Segmentation_wrapsUp(base: Bits(64), offset: Bits(64), size: Nat) → Bool {
+    base.msb() && offset.msb() && !Segmentation_lastByte(base + offset, size).msb()
+}
+
+fn Segmentation_checked(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> {
+    if Segmentation_canonicalRange(r, la, size) { Prog_Ret(la) } else { Segmentation_refuse(seg) }
+}
+
+/// A data address under Intel's tags. The address of the last byte may be untagged and checked on
+/// its own. An access that wraps to address zero may fault (Intel erratum SRF41).
+fn Segmentation_checkedData(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> {
+    let first <- Segmentation_checked(r, seg, Segmentation_untag(r, la), size);
+    let last = Segmentation_lastByte(la, size);
+    let refused: Bool <- if Segmentation_canonical(r, Segmentation_untag(r, last)) && la.ule(last) {
+        Pointed::ret(False)
+    } else {
+        Prog::shows(LastByteChecked)
+    };
+    if refused { Segmentation_refuse(seg) } else { Pointed::ret(first) }
+}
+
+/// A data address under AMD's tags, which only DS and ES accept. SS may raise #GP instead of #SS.
+/// APM 2 5.10.2, AMD erratum 1453.
+fn Segmentation_checkedUpper(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> {
+    let valid = [la, Segmentation_lastByte(la, size)].all_bit(λ x => Segmentation_canonical(r,
+        Segmentation_untag(r, x)));
+    if Segmentation_canonicalRange(r, la, size) || !valid {
+        Segmentation_checked(r, seg, la, size)
+    } else if seg == Ds || seg == Es {
+        let refused: Bool <- if Segmentation_canonicalRange(r, Segmentation_untag(r, la), size) {
+            Pointed::ret(False)
+        } else {
+            Prog::shows(LastByteChecked)
+        };
+        if refused { Segmentation_refuse(seg) } else { Pointed::ret(Segmentation_untag(r, la)) }
+    } else {
+        Segmentation_refuseUnder(TaggedSsRaisesGp, seg)
+    }
+}
+
+/// In 64-bit mode.
+fn Segmentation_flat(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
+    let la = Segmentation_start(r, seg, offset);
+    if kind == Execute || !r.ignoresTags() {
+        Segmentation_checked(r, seg, la, size)
+    } else if r.efer.uaie {
+        Segmentation_checkedUpper(r, seg, la, size)
+    } else {
+        Segmentation_checkedData(r, seg, la, size)
+    }
+}
+
+/// Outside 64-bit mode. The 8086 modes read any code segment, and write code through CS.
+fn Segmentation_segmented(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
+    let s = r.segment(seg);
+    let inside = s.contains(offset.toNat(), offset.toNat() + (size - 1));
+    let loose = !inside && s.contains(0, 2 ^ 32 - 1);
+    let based = s.base.field(0, 32) != 0 && kind != Execute;
+    let excused <- Prog::showsIf(if based { BasedLimitWraps } else { LargestLimitWraps }, loose);
+    let allowed = s.allows(kind) || r.in8086Mode() && s.isCode() && (seg == Cs || kind == Read);
+    if allowed && (inside || excused) {
+        Pointed::ret(Segmentation_start(r, seg, offset))
+    } else if seg != Ss || s.readable() {
+        Segmentation_refuse(seg)
+    } else {
+        Segmentation_refuseUnder(NullSsRaisesGp, seg)
+    }
+}
+
+/// The linear address of the `size` bytes at `offset` in `seg`.
+fn Segmentation_linear(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
+    {
+        let v = r.mode();
+        match v {
+            Long64 => Segmentation_flat(r, seg, offset, size, kind),
+            _ => Segmentation_segmented(r, seg, offset, size, kind),
+        }
+    }
+}

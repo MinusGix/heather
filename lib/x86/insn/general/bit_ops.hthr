@@ -1,0 +1,178 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/General/BitOps.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[implicit-constructor-fields]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Bit tests, scans, counts and fields, SETcc and CRC32.
+
+import bitvec;
+import bool;
+import list;
+import pair;
+export import x86::insn::general::flag_change;
+export import x86::arith::crypto::galois;
+import x86::base::bits;
+
+fn setBitTestFlags(bit: Bool) → Sem(True) {
+    Sem::setFlag(Cf, bit);
+    Sem::undefine(BitTest, [Bits::ofBool(1, bit)], [Pf, Af, Sf, Of]);
+    Sem::whenShown(BitTestFreesZero, { Sem::setFlag(Zf, <- Sem::anyBool) })
+}
+
+/// A register holds a signed offset into a bit string; a constant stays inside one word.
+fn bitOffset({size: Size}, regImm: RegImm(size)) → Sem(Bits(64)) {
+    match regImm {
+        RegImm_Imm(v) => Pointed::ret(Bits::ofNat(64, v.toNat() % size.bits())),
+        RegImm_Reg(r) => {
+            Pointed::ret((<- readReg(r)).sext(64))
+        },
+    }
+}
+
+/// The word of memory that holds bit `k`. It may be just one byte.
+fn bitAddress(size: Size, k: Bits(64), a: Address) → Sem(Pair<Size, Address>) {
+    let accessed = if <- Sem::shows(BitTestByteAccess) { Size::B8 } else { size };
+    let bytes = k.sshiftRight(3) & Bits::ofNat(64, accessed.bytes()).neg();
+    Pointed::ret(Pair(accessed, a with { disp = a.disp + bytes }))
+}
+
+fn readBit({size: Size}, k: Bits(64), regMem: RegMem(size)) → Sem(Bool) {
+    match regMem {
+        RegMem_Reg(r) => {
+            Pointed::ret((<- readReg(r)).bit(k.toNat() % size.bits()))
+        },
+        RegMem_Mem(a) => {
+            let (width, word) <- bitAddress(size, k, a);
+            Pointed::ret((<- readMem(width, word)).bit(k.toNat() % width.bits()))
+        },
+    }
+}
+
+fn BtOp::inWord(self op: BtOp, k: Bits(64), size: Size, word: RmwDest(size)) → Sem(Bool) {
+    let i = k.toNat() % size.bits();
+    word.flagsFirst(λ a => setBitTestFlags(a.bit(i)));
+    Pointed::ret((<- word.modify(λ a => op.apply(a, i))).bit(i))
+}
+
+fn BtOp::run({size: Size}, self op: BtOp, k: Bits(64), rmwDest: RmwDest(size)) → Sem(Bool) {
+    match rmwDest {
+        RmwDest_Reg(r) => op.inWord(k, size, RmwDest_Reg(r)),
+        RmwDest_Mem(lock, a) => {
+            let (width, word) <- bitAddress(size, k, a);
+            op.inWord(k, width, RmwDest_Mem(lock, word))
+        },
+    }
+}
+
+/// A zero source usually leaves `dst` alone.
+fn writeIndex(start: Half, size: Size, dst: Gpr, x: Bits(size.bits())) → Sem(True) {
+    let old <- readGpr(size, dst);
+    if x.toNat() == 0 {
+        Sem::whenShownIf(ZeroScanClearsUpperHalf, size == Size::B32, writeGpr(size, dst, old))
+    } else {
+        writeGpr(size, dst, Bits::ofNat(size.bits(), start.firstSet(x)))
+    }
+}
+
+/// Intel usually clears the flags other than ZF, but chips and SDM 2A BSF differ on PF.
+fn setScanFlags({n: Nat}, u: ChipResult, x: Bits(n)) → Sem(True) {
+    let empty: Bool = x.toNat() == 0;
+    Sem::setFlag(Zf, empty);
+    if <- Sem::quirk(ScanFreesFlags) {
+        Sem::undefine(u, [x], [Cf, Pf, Af, Sf, Of])
+    } else {
+        Sem::unlessShown(ScanKeepsFlags,
+            {
+                Sem::setOnlyFlag(Zf, empty);
+                Sem::undefine(u, [x], [Pf])
+            })
+    }
+}
+
+fn writeNat(size: Size, dst: Gpr, k: Nat) → Sem(True) { writeGpr(size, dst, Bits::ofNat(size.bits(), k)) }
+
+fn BlsOp::undefined(self blsOp: BlsOp) → ChipResult {
+    match blsOp {
+        BlsOp::Blsi => ChipResult::Blsi,
+        BlsOp::Blsmsk => ChipResult::Blsmsk,
+        BlsOp::Blsr => ChipResult::Blsr,
+    }
+}
+
+/// PF and AF are undefined, and so are the flags in `more`.
+fn bitFieldFlags({n: Nat}, u: ChipResult, x: Bits(n), carry: Bool, more: List<Flag>) → FlagChange {
+    Leaving(λ f => resultFlags(x, f) with { cf = carry, of = False }, Cons(Pf, Cons(Af, more)), u, n, [x])
+}
+
+fn writeWithFlags(effect: FlagEffect, u: ChipResult, size: Size, dst: Gpr, x: Bits(size.bits()),
+    carry: Bool) → Sem(True) {
+        writeGpr(size, dst, x);
+        effect.write(bitFieldFlags(u, x, carry, Nil))
+    }
+
+fn BitOps::run(self bitOps: BitOps) → Sem(True) {
+    match bitOps {
+        Bt(_, base, offset) => {
+            setBitTestFlags(<- readBit(<- bitOffset(offset), base))
+        },
+        BitModify(op, _, base, offset) => {
+            setBitTestFlags(<- op.run(<- bitOffset(offset), base))
+        },
+        Scan(start, size, dst, src) => {
+            let x <- src.read();
+            writeIndex(start, size.size(), dst, x);
+            setScanFlags(start.pick(Bsf, Bsr), x)
+        },
+        CountZeros(start, size, dst, src, effect) => {
+            let x <- src.read();
+            writeNat(size.size(), dst, start.zeros(x));
+            effect.write(Leaving(λ f => f with { cf = x.toNat() == 0, zf = start.zeros(x) == 0 }, [Pf, Af, Sf, Of],
+                start.pick(Tzcnt, Lzcnt), size.size().bits(), [x]))
+        },
+        Popcnt(size, dst, src, effect) => {
+            let x <- src.read();
+            writeNat(size.size(), dst, x.onePositions().len());
+            effect.write(Exact(λ v => Flags::only(Zf, x.toNat() == 0, v)))
+        },
+        Bls(op, size, dst, src, effect) => {
+            let x <- src.read();
+            writeWithFlags(effect, op.undefined(), size.size(), dst, op.apply(x), op.carry(x))
+        },
+        BitOps::Andn(size, dst, left, right, effect) => {
+            let x = ~(<- readGpr(size.size(), left)) & (<- right.read());
+            writeWithFlags(effect, ChipResult::Andn, size.size(), dst, x, False)
+        },
+        BitOps::Bextr(size, dst, src, control, effect) => {
+            let c <- Sem::gpr(control);
+            let x = lowBits((<- src.read()) >> c.field(0, 8), c.field(8, 8));
+            writeGpr(size.size(), dst, x);
+            effect.write(bitFieldFlags(ChipResult::Bextr, x, False, [Sf]))
+        },
+        BitOps::Bzhi(size, dst, src, index, effect) => {
+            let k = (<- Sem::gpr(index)).field(0, 8);
+            writeWithFlags(effect, ChipResult::Bzhi, size.size(), dst, lowBits(<- src.read(), k), size.bits() <= k)
+        },
+        Pdep(size, dst, src, mask) => {
+            writeGpr(size.size(), dst, (<- readGpr(size.size(), src)).pdep(<- mask.read()))
+        },
+        Pext(size, dst, src, mask) => {
+            writeGpr(size.size(), dst, (<- readGpr(size.size(), src)).pext(<- mask.read()))
+        },
+        Setcc(cond, dst) => {
+            dst.write(Bits::ofBool(8, cond.holds((<- Sem::regs).flags)))
+        },
+        Setzucc(cond, dst) => {
+            Sem::setGpr(dst, Bits::ofBool(64, cond.holds((<- Sem::regs).flags)))
+        },
+        Crc32(_, dst, src) => {
+            writeGpr(Size::B32, dst, crc32c(<- readGpr(Size::B32, dst), <- src.read()))
+        },
+    }
+}

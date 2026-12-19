@@ -1,0 +1,400 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Breakpoint.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[nested-type-has-no-members]]
+
+//! Breakpoints. One on code faults before the instruction. One on memory or a port usually traps
+//! after an access to its bytes; the manuals also let it be lost, or match other accesses nearby.
+//! SDM 3B 20.3.1, APM 2 13.1.3 and 13.1.7.
+
+import bitvec;
+import bool;
+import list;
+import option;
+import pair;
+export import x86::sem::access;
+import x86::base::bits;
+import x86::base::prelude;
+
+record Sem_Breakpoint {
+    index: Nat,
+    address: Bits(64),
+    /// Address bits left out of the comparison.
+    ignored: Bits(64),
+}
+
+fn Sem_Breakpoint::covers(self b: Sem_Breakpoint, la: Bits(64)) → Bool {
+    (la ⊕ b.address) & ~b.ignored == Bits::ofNat(64, 0)
+}
+
+/// On the page of a byte within 64 of `la`, as unselected lanes of a vector may match too.
+fn Sem_Breakpoint::near(self b: Sem_Breakpoint, la: Bits(64)) → Bool {
+    [la - Bits::ofNat(64, 64), la + Bits::ofNat(64, 64)].any_bit(λ v => (b with { ignored = b.ignored | Bits::ofNat(64,
+        0xFFF) }).covers(v))
+}
+
+/// How many low bits of its mask a breakpoint uses.
+fn Sem::maskBits(c: CpuModel, i: Nat, breakpointKind: BreakpointKind) → Nat {
+    match breakpointKind {
+        BreakpointKind_Code => if c.has(Feature::wideBreakpointMasks) { 32 } else { 12 },
+        BreakpointKind_Memory => if c.has(Feature::wideBreakpointMasks) || i == 0 { 32 } else { 0 },
+        _ => 0,
+    }
+}
+
+/// AMD's address tags are not compared. APM 2 5.10.4.
+fn Sem::tagBits(r: Regs, w: BreakpointKind) → Bits(64) {
+    if w == BreakpointKind_Memory && r.efer.uaie && r.in64BitMode() {
+        Bits::allOnes(64) << 57
+    } else {
+        Bits::ofNat(64, 0)
+    }
+}
+
+/// While any breakpoint is enabled, the others may be compared and reported too.
+def Sem::comparedSlots: Sem(Debug) =
+    {
+        let d = (<- Sem::regs).debug;
+        let all <- Sem::showsIf(DisabledSlotsReported, d.dr7.enables != Bits::ofNat(8, 0));
+        Pointed::ret(if all { d with { dr7 = d.dr7 with { enables = Bits::allOnes(8) } } } else { d })
+    };
+
+fn Sem::breakpoints(w: BreakpointKind) → Sem(List<Sem_Breakpoint>) {
+    let c <- Sem::cpu;
+    let d <- Sem::comparedSlots;
+    let tag = Sem::tagBits(<- Sem::regs, w);
+    let splits <- Sem::quirkIf(LongBreakpointSplit,
+        !(<- Sem::regs).efer.lma && d.watching(w).any_bit(λ v => d.dr7.length(v) == 8));
+    Pointed::ret(d.watching(w).map(λ i => {
+        let low = if splits && d.dr7.length(i) == 8 { 2 } else { d.dr7.length(i) - 1 };
+        let mask = d.mask.get(Bits::ofNat(2, i)).zext(Sem::maskBits(c, i, w)).zext(64);
+        Sem_Breakpoint(i, d.address.get(Bits::ofNat(2, i)), tag | mask | Bits::ofNat(64, low))
+    }))
+}
+
+fn Sem::hitsAt(bs: List<Sem_Breakpoint>, addresses: List<Bits(64)>) → Bits(4) {
+    Bits::ofFlags(4, bs.map(λ b => Pair(b.index, addresses.any_bit(λ v => b.covers(v)))))
+}
+
+/// The breakpoints on each kind of access.
+record Sem::ActiveBreakpoints { stores: List<Sem_Breakpoint>, loads: List<Sem_Breakpoint>, ports: List<Sem_Breakpoint> }
+
+def Sem::activeBreakpoints: Sem(Sem::ActiveBreakpoints) =
+    {
+        let dr7 = (<- Sem::regs).debug.dr7;
+        let memory <- Sem::breakpoints(BreakpointKind_Memory);
+        Pointed::ret(Sem::ActiveBreakpoints(memory, memory.filter(λ b => dr7.watchesReads(b.index)),
+            <- Sem::breakpoints(BreakpointKind_Port)))
+    };
+
+/// The translations so far, the breakpoints that matched, and whether any might have.
+record Sem_AccessLog { translated: List<Pair<Bits(64), PAddr>>, hits: Bits(4), near: Bool }
+
+/// Each byte is compared at every address that was translated to its page.
+fn Sem_AccessLog::access(self w: Sem_AccessLog, bs: List<Sem_Breakpoint>, loc: Loc) → Sem_AccessLog {
+    let linear = w.translated.flatMap(λ x => loc.filter(λ a => a / pageBytes == x.snd /
+        pageBytes).map(λ a => x.fst.splice(0, Bits::ofNat(12, a))));
+    w with { hits = w.hits | Sem::hitsAt(bs, linear) }
+}
+
+/// Two linear pages were translated to one physical page.
+fn Sem_AccessLog::aliased(self w: Sem_AccessLog) → Bool {
+    w.translated.any_bit(λ x => w.translated.any_bit(λ y => x.snd / pageBytes == y.snd / pageBytes && x.fst >> 12 !=
+        y.fst >> 12))
+}
+
+fn Sem_AccessLog::usePort(self w: Sem_AccessLog, bs: List<Sem_Breakpoint>, p: Port) → Sem_AccessLog {
+    let numbers = List::range_from(p.number.toNat(), p.width.size().bits() / 8).map(λ v => Bits::ofNat(64, v));
+    w with { hits = w.hits | Sem::hitsAt(bs, numbers), near = w.near || !bs.isEmpty() }
+}
+
+fn Sem_AccessLog::after(self w: Sem_AccessLog, x: Sem::ActiveBreakpoints, q: Req, ans: Req::Ans(q)) → Sem_AccessLog {
+    match q {
+        Req_Translate(la, _) => match ans {
+            Translation_Ok(a) => w with { translated = Cons(Pair(la, a), w.translated),
+                near = w.near || x.stores.any_bit(λ v => v.near(la)) },
+            _ => w,
+        },
+        Req_Load(loc) => w.access(x.loads, loc),
+        Req_Rmw(_, loc, _) => w.access(x.stores, loc),
+        Req_Store(_, bytes) => w.access(x.stores, Bytes::loc(bytes)),
+        Req_Platform(u) => match u {
+            PlatformReq_PortIn(p) => w.usePort(x.ports, p),
+            PlatformReq_PortOut(p, _) => w.usePort(x.ports, p),
+            _ => w,
+        },
+        Req_Any(_) => w,
+        Req_Choice(_) => w,
+        Req_Fetch(_) => w,
+        Req_Fence(_) => w,
+        Req_Persist(_) => w,
+        Req_ChangeTlb(_) => w,
+        Req_ReadApic => w,
+        Req_WriteApic(_) => w,
+        Req_TranslatePhysical(_, _) => w,
+        Req_Virt(_) => w,
+    }
+}
+
+/// The answer to `d` that puts the trap for finished parts before a later fault. A repeated
+/// instruction decides at its start. SDM 2 and APM 4 VPGATHERDD, SDM 3B 20.3.1.2.
+fn Sem_AccessLog::trapFirst(self w: Sem_AccessLog, d: Choice) → Option<Bool> {
+    match d {
+        GatherDefersFault => if w.hits == Bits::ofNat(4, 0) { None } else { Some(True) },
+        RepProbesTarget => if w.hits == Bits::ofNat(4, 0) { None } else { Some(False) },
+        RepOutlivesCode => Some(False),
+        _ => None,
+    }
+}
+
+fn Sem_AccessLog::shows(self w: Sem_AccessLog, d: Choice) → Prog<Bool> {
+    {
+        let v = w.trapFirst(d);
+        match v {
+            Some(b) => Prog::shows(DebugTrapsInexact).bind(λ free => if free { Prog::shows(d) } else { Prog_Ret(b) }),
+            None => Prog::shows(d),
+        }
+    }
+}
+
+fn Prog::watching<A>(x: Sem::ActiveBreakpoints, w: Sem_AccessLog, self prog: Prog<A>) → Prog<Pair<A, Sem_AccessLog>> {
+    match prog {
+        Prog_Ret(a) => Prog_Ret(Pair(a, w)),
+        Prog_Exit(e) => Prog_Exit(e),
+        Prog_Ask(q, k) => match q {
+            Req_Choice(d) => w.shows(d).bind(λ a => Prog::watching(x, w, k(a))),
+            _ => Prog_Ask(q, λ a => Prog::watching(x, w.after(x, q, a), k(a))),
+        },
+    }
+}
+
+fn Sem::setDue(due: PendingBreakpoint, r: Regs) → Regs { r with { breakpointDue = due } }
+
+/// Clear the pending breakpoint and bus-lock traps. If `b`, a breakpoint trap may still follow.
+fn Sem::resetDue(b: Bool, r: Regs) → Regs {
+    r with { breakpointDue = if b { Perhaps } else { No }, busLockDue = False }
+}
+
+/// Code breakpoints with a length, and port breakpoints while CR4.DE is clear, need not match.
+fn Sem::dropUndefined(hits: Bits(4)) → Sem(Bits(4)) {
+    let r <- Sem::regs;
+    let long = r.debug.watching(BreakpointKind_Code).filter(λ i => r.debug.dr7.length(i) != 1);
+    let ports = if r.cr4.de { Nil } else { r.debug.watching(BreakpointKind_Port) };
+    Sem::whenShownIf(LongCodeBreakpoint, !long.isEmpty(), Sem::stuck(Unmodelled_System));
+    Sem::whenShownIf(DisabledPortBreakpoint, !ports.isEmpty(), Sem::stuck(Unmodelled_System));
+    let doubtful = hits & Bits::ofFlags(4, (long ++ ports).map(λ i => Pair(i, True)));
+    if doubtful == Bits::ofNat(4, 0) {
+        Pointed::ret(hits)
+    } else {
+        Pointed::ret(hits & ~(doubtful & (<- Sem::anyBits(4))))
+    }
+}
+
+/// A trap is due for the hits, or under `doubt` perhaps due.
+fn Sem::noteHits(doubt: Choice, found: Bits(4)) → Sem(True) {
+    let due = (<- Sem::regs).breakpointDue;
+    let hits = due.hits() | (<- Sem::dropUndefined(found));
+    if <- Sem::shows(if due == Perhaps { DebugTrapsInexact } else { doubt }) {
+        Sem::modifyRegs(λ v => Sem::setDue(Perhaps, v))
+    } else {
+        Sem::when(hits != Bits::ofNat(4, 0), Sem::modifyRegs(λ w => Sem::setDue(Matched(hits), w)))
+    }
+}
+
+/// For an instruction that names a byte without loading it.
+fn Sem::watchAsRead(la: Bits(64)) → Sem(True) {
+    let hits = Sem::hitsAt((<- Sem::activeBreakpoints).loads, [la]);
+    Sem::when(hits != Bits::ofNat(4, 0), Sem::noteHits(DebugTrapsInexact, hits))
+}
+
+fn Sem::rangeHits(la: Bits(64), bytes: Nat, kind: AccessKind) → Sem(Bits(4)) {
+    let all <- Sem::activeBreakpoints;
+    let width = (<- Sem::regs).addressWidth();
+    let start = Segmentation_untag(<- Sem::regs, la);
+    Pointed::ret(Sem::hitsAt(if kind == Write { all.stores } else { all.loads },
+        List::range(bytes).map(λ i => width.wrap(start + Bits::ofNat(64, i)))))
+}
+
+/// Bytes that are not accessed match too, if they are `watched`.
+fn Sem::watchRange(watched: Sem(Bool), la: Bits(64), bytes: Nat, kind: AccessKind) → Sem(True) {
+    let hits <- Sem::rangeHits(la, bytes, kind);
+    Sem::when(hits != Bits::ofNat(4, 0), { Sem::when(<- watched, Sem::noteHits(PlainTrapsInexact, hits)) })
+}
+
+/// Run `m` and note the breakpoints that its accesses hit. The hits are inexact under `doubt`, but
+/// under `debugTrapsInexact` if `m` switches tasks, is or follows a load of SS, or reaches a page
+/// through two addresses.
+fn Sem::watchingAccesses(doubt: Choice, m: Sem(True)) → Sem(True) {
+    let all <- Sem::activeBreakpoints;
+    if all.stores.isEmpty() && all.ports.isEmpty() {
+        m
+    } else {
+        let tree <- Sem::detach({
+            m;
+            Sem::regs
+        });
+        let x <- Sem::lift(tree.watching(all, Sem_AccessLog(Nil, Bits::ofNat(4, 0), False)));
+        let v <- Sem::regs;
+        let switched: Bool = x.fst.tr.selector.index != v.tr.selector.index;
+        let held = [<- Sem::startRegs, x.fst].any_bit(λ w => w.interruptShadow == InterruptShadow_MovSs);
+        Sem::modifyRegs(λ _ => x.fst);
+        let odd = switched || held || x.snd.aliased();
+        Sem::when(x.snd.near, Sem::noteHits(if odd { DebugTrapsInexact } else { doubt }, x.snd.hits))
+    }
+}
+
+/// Raise the pending debug trap for a data or port breakpoint or a bus lock. One that is only
+/// perhaps due may be skipped, and stays perhaps due while RF is set, as in a repeated instruction.
+def Sem::memoryBreakpoint: Sem(True) =
+    {
+        let r <- Sem::regs;
+        Sem::when(r.trapPending(),
+            {
+                let mayWait = r.interruptShadow == InterruptShadow_Sti && (<- Sem::quirk(StiHoldsTrap));
+                Sem::when(<- if mayWait { Sem::shows(HeldTrapFree) } else { Pointed::ret(True, M := Sem) },
+                    {
+                        let late <- Sem::showsIf(DebugTrapsInexact, r.breakpointDue == Perhaps);
+                        Sem::raiseIf(r.trapDue() || late, Exception_Debug(DebugCause_Memory));
+                        Sem::modifyRegs(λ v => Sem::resetDue(r.systemFlags.rf, v))
+                    })
+            })
+    };
+
+/// The trap that is due may no longer name the breakpoints that matched.
+def Sem::dropHeldHits: Sem(True) =
+    {
+        let r <- Sem::regs;
+        Sem::whenQuirkIf(HeldHitsUnnamed, r.trapDue() && !r.busLockDue, Sem::modifyRegs(λ v => Sem::setDue(Unnamed, v)))
+    };
+
+/// After a software interrupt it may name no cause.
+def Sem::dropHeldCauses: Sem(True) =
+    {
+        Sem::whenQuirkIf(HeldHitsUnnamed, (<- Sem::regs).trapDue(),
+            Sem::modifyRegs(λ r => Sem::setDue(Unnamed, Sem::resetDue(False, r))))
+    };
+
+def Sem::codeHits: Sem(Bits(4)) =
+    {
+        let r <- Sem::regs;
+        Sem::dropUndefined(Sem::hitsAt(<- Sem::breakpoints(BreakpointKind_Code), [Segmentation_instructionStart(r)]))
+    };
+
+def Sem::codeBreakpoint: Sem(True) =
+    {
+        let hits <- Sem::codeHits;
+        let r <- Sem::regs;
+        Sem::raiseIf(hits & r.debug.dr7.enabled() != Bits::ofNat(4, 0) && !r.systemFlags.rf,
+            Exception_Debug(DebugCause_Code(hits)))
+    };
+
+/// A load of SS delays breakpoints by one instruction.
+def Sem::checkBreakpoints: Sem(True) =
+    {
+        let r <- Sem::regs;
+        if r.interruptShadow == InterruptShadow_MovSs {
+            Sem::whenShown(BreakpointAfterMovSs, Sem::codeBreakpoint)
+        } else {
+            Sem::memoryBreakpoint;
+            Sem::codeBreakpoint
+        }
+    };
+
+/// The choice under which DR6 may report any hits.
+fn DebugCause::hitsFree(r: Regs, self debugCause: DebugCause) → Choice {
+    match debugCause {
+        DebugCause_TaskSwitch => DebugTrapsInexact,
+        DebugCause_RegisterAccess => SystemTrapsInexact,
+        _ => if r.breakpointDue == Perhaps || r.busLockDue { DebugTrapsInexact } else { TrapReportFree },
+    }
+}
+
+fn DebugCause::keepsHits(self debugCause: DebugCause) → Choice {
+    match debugCause {
+        DebugCause_Int1 => Int1KeepsHits,
+        _ => OldHitsKept,
+    }
+}
+
+/// Whether DR6 also names breakpoints on the instruction at RIP.
+fn DebugCause::reportsCode(r: Regs, self cause: DebugCause) → Sem(Bool) {
+    match cause {
+        DebugCause_RegisterAccess => Sem::quirk(GdFaultNamesCode),
+        _ => Sem::showsIf(NextBreakpointReported, cause.isTrap() && !r.systemFlags.rf),
+    }
+}
+
+fn DebugCause::heldHits(r: Regs, self cause: DebugCause) → Sem(Bits(4)) {
+    let hits = r.breakpointDue.hits();
+    if cause.isTrap() || hits == Bits::ofNat(4, 0) {
+        Pointed::ret(hits)
+    } else {
+        Pointed::ret(if <- Sem::quirk(FaultNamesHeldHits) { hits } else { Bits::ofNat(4, 0) })
+    }
+}
+
+fn DebugCause::mayKeep(self debugCause: DebugCause) → Sem(Bool) {
+    match debugCause {
+        DebugCause_Int1 => Sem::shows(Int1KeepsControls),
+        _ => Pointed::ret(False),
+    }
+}
+
+fn DebugCause::setsBusLockBit(self debugCause: DebugCause) → Sem(Bool) {
+    match debugCause {
+        DebugCause_TaskSwitch => Sem::anyBool,
+        _ => Sem::showsBare(DebugSetsBusLockBit),
+    }
+}
+
+fn Sem::currentHits(r: Regs, cause: DebugCause) → Sem(Bits(4)) {
+    if <- Sem::shows(cause.hitsFree(r)) {
+        Sem::anyBits(4)
+    } else if <- cause.reportsCode(r) {
+        Pointed::ret((<- cause.heldHits(r)) | (<- Sem::codeHits))
+    } else {
+        cause.heldHits(r)
+    }
+}
+
+/// The hits for DR6. Bits left by an earlier exception may stay.
+fn Sem::reportedHits(r: Regs, cause: DebugCause) → Sem(Bits(4)) {
+    let hits <- Sem::currentHits(r, cause);
+    Pointed::ret(if <- Sem::shows(cause.keepsHits()) { hits | r.debug.dr6.hits } else { hits })
+}
+
+/// Record the cause in DR6, perhaps set DR6.BLD, set DR6.RTM, and clear DR7.GD and the branch
+/// controls of DEBUGCTL. INT1 may skip each of the last three.
+fn Sem::reportDebug(interrupt: Interrupt) → Sem(True) {
+    match interrupt {
+        Interrupt_Exception(Exception_Debug(cause)) => {
+            let r <- Sem::regs;
+            let d = r.debug;
+            let unlocked: Bool <- if d.dr6.noBusLock { Pointed::ret(True) } else { cause.setsBusLockBit() };
+            let old = d.dr6 with { noBusLock = unlocked && !r.busLockDue };
+            let outside = old.noTransaction || !(<- cause.mayKeep());
+            let dr6 = cause.record(old with { noTransaction = outside }, <- Sem::reportedHits(r, cause));
+            let guard = d.dr7.gd && (<- cause.mayKeep());
+            let dr7 = d.dr7 with { gd = guard };
+            let kept = if <- cause.mayKeep() { d.debugCtl } else { d.debugCtl.afterDebugException() };
+            Sem::persist(λ s => s with { debug = s.debug with { dr6 = dr6, dr7 = dr7, debugCtl = kept } });
+            Sem::persist(λ v => Sem::resetDue(r.trapPending(), v))
+        },
+        _ => Pointed::ret(trivial),
+    }
+}
+
+def Sem::singleStepTrap: Sem(True) =
+    {
+        Sem::commit;
+        Sem::raise(Exception_Debug(DebugCause_SingleStep))
+    };

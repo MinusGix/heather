@@ -1,0 +1,299 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Scalar.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Results, flags and conditions of integer operations.
+
+import bitvec;
+import bool;
+import int;
+import list;
+import nat;
+export import x86::arith::lanes;
+export import x86::syntax::general;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn AluOp::apply({n: Nat}, a: Bits(n), b: Bits(n), self aluOp: AluOp) → Bits(n) {
+    match aluOp {
+        AluOp_Add => a + b,
+        AluOp_Sub => a - b,
+        AluOp_And => a & b,
+        AluOp_Or => a | b,
+        AluOp_Xor => a ⊕ b,
+    }
+}
+
+fn CarryOp::apply({n: Nat}, carry: Bool, a: Bits(n), b: Bits(n), self carryOp: CarryOp) → Bits(n) {
+    match carryOp {
+        Adc => a + b + Bits::ofBool(n, carry),
+        Sbb => a - b - Bits::ofBool(n, carry),
+    }
+}
+
+fn UnaryOp::apply({n: Nat}, a: Bits(n), self unaryOp: UnaryOp) → Bits(n) {
+    match unaryOp {
+        Inc => a + Bits::ofNat(n, 1),
+        Dec => a - Bits::ofNat(n, 1),
+        Neg => a.neg(),
+    }
+}
+
+fn Adjusted::apply({n: Nat}, a: Bits(n), correction: Bits(n), self adjusted: Adjusted) → Bits(n) {
+    match adjusted {
+        Sum => a + correction,
+        Difference => a - correction,
+    }
+}
+
+/// How many low bits of a shift count are used.
+fn countBits(size: Size) → Nat {
+    match size {
+        B64 => 6,
+        _ => 5,
+    }
+}
+
+fn ShiftOp::apply({n: Nat}, a: Bits(n), k: Nat, self shiftOp: ShiftOp) → Bits(n) {
+    match shiftOp {
+        Shl => a << k.min(n),
+        Shr => a >> k,
+        Sar => a.sshiftRight(k),
+        Rol => a << k % n | a >> n - k % n,
+        Ror => a >> k % n | a << n - k % n,
+    }
+}
+
+fn PlainShift::op(self plainShift: PlainShift) → ShiftOp {
+    match plainShift {
+        PlainShift_Shl => Shl,
+        PlainShift_Shr => Shr,
+        PlainShift_Sar => Sar,
+    }
+}
+
+fn ShiftOp::carry({n: Nat}, a: Bits(n), x: Bits(n), k: Nat, self shiftOp: ShiftOp) → Bool {
+    match shiftOp {
+        Shl => k <= n && a.bit(n - k),
+        Shr => a.bit(k - 1),
+        Sar => a.bit((k - 1).min(n - 1)),
+        Rol => x.bit(0),
+        Ror => x.msb(),
+    }
+}
+
+fn Direction::pick<A>(left: A, right: A, self direction: Direction) → A {
+    match direction {
+        Left => left,
+        Right => right,
+    }
+}
+
+fn Sign::pick<A>(unsigned: A, signed: A, self sign: Sign) → A {
+    match sign {
+        Unsigned => unsigned,
+        Signed => signed,
+    }
+}
+
+fn Half::pick<A>(low: A, high: A, self half: Half) → A {
+    match half {
+        Half_Low => low,
+        Half_High => high,
+    }
+}
+
+fn Adjusted::pick<A>(sum: A, difference: A, self adjusted: Adjusted) → A {
+    match adjusted {
+        Sum => sum,
+        Difference => difference,
+    }
+}
+
+/// The carry rotates as the top bit of a wider word.
+fn Direction::rotateWithCarry({n: Nat}, carry: Bool, a: Bits(n), k: Nat, self direction: Direction) → Bits(1 + n) {
+    match direction {
+        Left => Rol.apply(Bits::ofBool(1, carry) ++ a, k),
+        Right => Ror.apply(Bits::ofBool(1, carry) ++ a, k),
+    }
+}
+
+/// Shift `a` by `k ≤ n`, filling from `b`.
+fn Direction::shiftIn({n: Nat}, a: Bits(n), b: Bits(n), k: Nat, self direction: Direction) → Bits(n) {
+    match direction {
+        Left => Bits::slice(a ++ b, n - k, n),
+        Right => Bits::slice(b ++ a, k, n),
+    }
+}
+
+fn Direction::lastOut({n: Nat}, a: Bits(n), k: Nat, self direction: Direction) → Bool {
+    match direction {
+        Left => a.bit(n - k),
+        Right => a.bit(k - 1),
+    }
+}
+
+fn Sign::extend({n: Nat}, m: Nat, x: Bits(n), self sign: Sign) → Bits(m) {
+    match sign {
+        Unsigned => x.zext(m),
+        Signed => x.sext(m),
+    }
+}
+
+fn Sign::toInt({n: Nat}, x: Bits(n), self sign: Sign) → Int {
+    match sign {
+        Unsigned => OfNat(x.toNat()),
+        Signed => x.toInt(),
+    }
+}
+
+fn Sign::negative({n: Nat}, x: Bits(n), self sign: Sign) → Bool {
+    match sign {
+        Unsigned => False,
+        Signed => x.msb(),
+    }
+}
+
+/// `x` does not fit in `m` bits.
+fn Sign::overflows({n: Nat}, self sign: Sign, m: Nat, x: Bits(n)) → Bool { sign.extend(n, x.zext(m)) != x }
+
+fn Sign::product({n: Nat}, self sign: Sign, a: Bits(n), b: Bits(n)) → Bits(2 * n) {
+    sign.extend(2 * n, a) * sign.extend(2 * n, b)
+}
+
+fn negateIf({n: Nat}, b: Bool, x: Bits(n)) → Bits(n) { if b { x.neg() } else { x } }
+
+fn Sign::magnitude({n: Nat}, self sign: Sign, m: Nat, x: Bits(n)) → Bits(m) {
+    negateIf(sign.negative(x), sign.extend(m, x))
+}
+
+/// PF is the even parity of bits 0 to 7.
+fn resultFlags({n: Nat}, x: Bits(n), f: Flags) → Flags {
+    f with { zf = x == Bits::ofNat(n, 0), sf = x.msb(), pf = List::range(8).filter(λ v => x.bit(v)).len() % 2 == 0 }
+}
+
+/// Flags after `x = a + b`, with or without a carry in.
+fn addFlags({n: Nat}, a: Bits(n), b: Bits(n), x: Bits(n), f: Flags) → Flags {
+    resultFlags(x, f) with { cf = (a & b | (a | b) & ~x).msb(), af = (a ⊕ b ⊕ x).bit(4),
+        of = ((a ⊕ x) & (b ⊕ x)).msb() }
+}
+
+/// Flags after `x = a - b`, with or without a borrow in.
+fn subFlags({n: Nat}, a: Bits(n), b: Bits(n), x: Bits(n), f: Flags) → Flags {
+    resultFlags(x, f) with { cf = (~a & b | (~a | b) & x).msb(), af = (a ⊕ b ⊕ x).bit(4),
+        of = ((a ⊕ b) & (a ⊕ x)).msb() }
+}
+
+fn compareFlags({n: Nat}, a: Bits(n), b: Bits(n)) → Flags → Flags { λ v => subFlags(a, b, a - b, v) }
+
+fn CarryOp::flags({n: Nat}, a: Bits(n), b: Bits(n), x: Bits(n), f: Flags, self carryOp: CarryOp) → Flags {
+    match carryOp {
+        Adc => addFlags(a, b, x, f),
+        Sbb => subFlags(a, b, x, f),
+    }
+}
+
+fn AdxOp::read(f: Flags, self adxOp: AdxOp) → Bool {
+    match adxOp {
+        Adcx => f.cf,
+        Adox => f.of,
+    }
+}
+
+fn AdxOp::flag(self adxOp: AdxOp) → Flag {
+    match adxOp {
+        Adcx => Cf,
+        Adox => Of,
+    }
+}
+
+fn UnaryOp::flags({n: Nat}, a: Bits(n), x: Bits(n), f: Flags, self unaryOp: UnaryOp) → Flags {
+    match unaryOp {
+        Inc => addFlags(a, Bits::ofNat(n, 1), x, f) with { cf = f.cf },
+        Dec => subFlags(a, Bits::ofNat(n, 1), x, f) with { cf = f.cf },
+        Neg => subFlags(Bits::ofNat(n, 0), a, x, f),
+    }
+}
+
+fn Cond::holds(f: Flags, self cond: Cond) → Bool {
+    match cond {
+        Cond_Overflow => f.of,
+        Cond_NoOverflow => !f.of,
+        Cond_Below => f.cf,
+        Cond_AboveOrEqual => !f.cf,
+        Cond_Equal => f.zf,
+        Cond_NotEqual => !f.zf,
+        Cond_BelowOrEqual => f.cf || f.zf,
+        Cond_Above => !(f.cf || f.zf),
+        Cond_Negative => f.sf,
+        Cond_NonNegative => !f.sf,
+        Cond_ParityEven => f.pf,
+        Cond_ParityOdd => !f.pf,
+        Cond_Less => f.sf != f.of,
+        Cond_GreaterOrEqual => f.sf == f.of,
+        Cond_LessOrEqual => f.zf || f.sf != f.of,
+        Cond_Greater => !f.zf && f.sf == f.of,
+    }
+}
+
+fn SourceCond::holds(f: Flags, self sourceCond: SourceCond) → Bool {
+    match sourceCond {
+        SourceCond_Always => True,
+        SourceCond_Never => False,
+        SourceCond_Cond(c) => c.holds(f),
+    }
+}
+
+fn LoopOp::continues(f: Flags, self loopOp: LoopOp) → Bool {
+    match loopOp {
+        Loop => True,
+        Loope => f.zf,
+        Loopne => !f.zf,
+    }
+}
+
+/// How many bits come before the first set bit, counting from this end.
+fn Half::zeros({n: Nat}, x: Bits(n), self half: Half) → Nat {
+    match half {
+        Half_Low => trailingZeros(x),
+        Half_High => leadingZeros(x),
+    }
+}
+
+fn BlsOp::apply({n: Nat}, x: Bits(n), self blsOp: BlsOp) → Bits(n) {
+    match blsOp {
+        Blsi => x & x.neg(),
+        Blsmsk => x ⊕ x - Bits::ofNat(n, 1),
+        Blsr => x & x - Bits::ofNat(n, 1),
+    }
+}
+
+fn BlsOp::carry({n: Nat}, x: Bits(n), self blsOp: BlsOp) → Bool {
+    match blsOp {
+        Blsi => x != Bits::ofNat(n, 0),
+        Blsmsk => x == Bits::ofNat(n, 0),
+        Blsr => x == Bits::ofNat(n, 0),
+    }
+}
+
+fn lowBits({n: Nat}, x: Bits(n), count: Nat) → Bits(n) { x.zext(count).zext(n) }
+
+fn BtOp::apply({n: Nat}, a: Bits(n), k: Nat, self btOp: BtOp) → Bits(n) {
+    match btOp {
+        Bts => a.setBit(k, True),
+        Btr => a.setBit(k, False),
+        Btc => a.setBit(k, !a.bit(k)),
+    }
+}
+
+fn Half::firstSet({n: Nat}, x: Bits(n), self half: Half) → Nat {
+    match half {
+        Half_Low => trailingZeros(x),
+        Half_High => x.toNat().log2(),
+    }
+}

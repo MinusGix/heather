@@ -1,0 +1,419 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Insn/ReadWrite.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[indexed-match-leaves-index-typed-locals]]
+// workaround: [[nested-bind-refused-under-comparison]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! The meaning of integer operands: reading, writing and updating them.
+
+import bitvec;
+import bool;
+import list;
+import nat;
+import option;
+import pair;
+export import x86::sem::control_flow;
+export import x86::syntax::operand;
+export import x86::sem::registers;
+import x86::base::bits;
+
+fn AddrOrigin::value(r: Regs, self addrOrigin: AddrOrigin) → Bits(64) {
+    match addrOrigin {
+        AddrOrigin_Rip => r.rip,
+        AddrOrigin_Regs(base, index) => base.map(λ v => r.gpr.get(v)).unwrap_or(Bits::ofNat(64, 0)) +
+            index.map(λ i => r.gpr.get(i.reg) << i.scale.shift()).unwrap_or(Bits::ofNat(64, 0)),
+    }
+}
+
+fn Address::width(self a: Address) → Nat { a.addressSize.bits() }
+
+/// The address in a register, as some instructions imply it.
+fn Address::inReg(seg: Seg, base: Gpr, addressSize: Size16Up) → Address {
+    Address(seg, AddrOrigin_Regs(Some(base), None), Bits::ofNat(64, 0), addressSize)
+}
+
+fn Address::plus(self a: Address, bytes: Nat) → Address { a with { disp = a.disp + Bits::ofNat(64, bytes) } }
+
+/// The offset in the segment.
+fn effectiveAddress(a: Address) → Sem(Bits(64)) {
+    Pointed::ret((a.origin.value(<- Sem::regs) + a.disp).zext(a.width()).zext(64))
+}
+
+/// The linear address of an operand, before any check.
+fn linearStart(a: Address) → Sem(Bits(64)) {
+    Pointed::ret(Segmentation_start(<- Sem::regs, a.seg, <- effectiveAddress(a)))
+}
+
+fn LoadableSeg::seg(self loadableSeg: LoadableSeg) → Seg {
+    match loadableSeg {
+        LoadableSeg::Es => Seg::Es,
+        LoadableSeg::Ss => Seg::Ss,
+        LoadableSeg::Ds => Seg::Ds,
+        LoadableSeg::Fs => Seg::Fs,
+        LoadableSeg::Gs => Seg::Gs,
+    }
+}
+
+fn HighByte::gpr(self highByte: HighByte) → Gpr {
+    match highByte {
+        Ah => Rax,
+        Ch => Rcx,
+        Dh => Rdx,
+        Bh => Rbx,
+    }
+}
+
+fn readGpr(sz: Size, g: Gpr) → Sem(Bits(sz.bits())) { Pointed::ret((<- Sem::gpr(g)).zext(sz.bits())) }
+
+/// A 32-bit write clears the upper half; narrower writes keep the other bits.
+fn writeGpr(sz: Size, g: Gpr, v: Bits(sz.bits())) → Sem(True) {
+    let old <- Sem::gpr(g);
+    Sem::setGpr(g, if sz.bits() < 32 { old.splice(0, v) } else { v.zext(64) })
+}
+
+fn writeGprZx({n: Nat}, g: Gpr, v: Bits(n)) → Sem(True) { Sem::setGpr(g, v.zext(64)) }
+
+fn Ndd::left(self ndd: Ndd<Gpr, Gpr>) → Gpr {
+    match ndd {
+        InPlace(r) => r,
+        Into(_, r) => r,
+    }
+}
+
+fn Ndd::write(sz: Size, v: Bits(sz.bits()), self ndd: Ndd<Gpr, Gpr>) → Sem(True) {
+    match ndd {
+        InPlace(r) => writeGpr(sz, r, v),
+        Into(r, _) => writeGprZx(r, v),
+    }
+}
+
+fn readGprPair(sz: Size, high: Gpr, low: Gpr) → Sem(Bits(sz.bits() + sz.bits())) {
+    Pointed::ret((<- readGpr(sz, high)) ++ (<- readGpr(sz, low)))
+}
+
+/// The high half wins if the registers are the same.
+fn writeGprPair({n: Nat}, sz: Size, high: Gpr, low: Gpr, x: Bits(n)) → Sem(True) {
+    writeGpr(sz, low, Bits::slice(x, 0, sz.bits()));
+    writeGpr(sz, high, Bits::slice(x, sz.bits(), sz.bits()))
+}
+
+def readEdxEax: Sem(Bits(64)) = readGprPair(B32, Rdx, Rax);
+
+fn writeEdxEax(v: Bits(64)) → Sem(True) { writeGprPair(B32, Rdx, Rax, v) }
+
+fn readReg({sz: Size}, reg: Reg(sz)) → Sem(Bits(sz.bits())) {
+    match reg {
+        Low(sz, g) => readGpr(sz, g),
+        High(r) => {
+            Pointed::ret(Bits::slice(<- Sem::gpr(r.gpr()), 8, 8))
+        },
+    }
+}
+
+fn writeReg({sz: Size}, reg: Reg(sz), v: Bits(sz.bits())) → Sem(True) {
+    let go: Bits(sz.bits()) → Sem(True) = match reg {
+        Low(sz, g) => λ v => writeGpr(sz, g, v),
+        High(r) => λ v => {
+            Sem::setGpr(r.gpr(), (<- Sem::gpr(r.gpr())).splice(8, v))
+        },
+    };
+    go(v)
+}
+
+fn locateMem(a: Address, bytes: Nat, kind: AccessKind) → Sem(Loc) {
+    Sem::locate(a.seg, <- effectiveAddress(a), bytes, kind)
+}
+
+fn readMem(sz: Size, a: Address) → Sem(Bits(sz.bits())) { Sem::load(sz.bits(), <- locateMem(a, sz.bytes(), Read)) }
+
+fn writeMem(sz: Size, a: Address, v: Bits(sz.bits())) → Sem(True) { Sem::store(<- locateMem(a, sz.bytes(), Write), v) }
+
+/// An operand of any width, whose pieces may be translated one by one.
+fn readWide(atomicity: Atomicity, n: Nat, a: Address) → Sem(Bits(n)) {
+    Sem::loadAt(atomicity, a.seg, <- effectiveAddress(a), n)
+}
+
+fn writeWide({n: Nat}, atomicity: Atomicity, kind: StoreKind, a: Address, v: Bits(n)) → Sem(True) {
+    Sem::storeAt(atomicity, kind, a.seg, <- effectiveAddress(a), v)
+}
+
+/// The linear address of part of an operand that is exempt from alignment checking.
+fn linearPart(a: Address, offset: Nat, bytes: Nat, kind: AccessKind) → Sem(Bits(64)) {
+    Sem::linearAddress(a.seg, (<- effectiveAddress(a)) + Bits::ofNat(64, offset), bytes, kind)
+}
+
+fn locateRun(a: Address, offset: Nat, bytes: Nat, kind: AccessKind) → Sem(Loc) {
+    if bytes == 0 { Pointed::ret(Nil) } else { Sem::locatePages(<- linearPart(a, offset, bytes, kind), bytes, kind) }
+}
+
+/// How many of the first `bytes` of an operand lie past the end of a 16-bit or 32-bit address
+/// range.
+fn overhang(a: Address, bytes: Nat) → Sem(Nat) {
+    if a.addressSize == Size16Up_B64 {
+        Pointed::ret(0)
+    } else {
+        Pointed::ret((<- effectiveAddress(a)).toNat() + bytes - 2 ^ a.width())
+    }
+}
+
+/// Part of an operand that processors access in pieces, each with its own address. A part wholly
+/// past the end of the address range starts again at offset zero if it `wraps`. Under `wrapFree` any
+/// number of the last bytes past the end may wrap.
+fn locateWrapping(wraps: Bool, a: Address, offset: Nat, bytes: Nat, kind: AccessKind) → Sem(Loc) {
+    let beyond = bytes.min(<- overhang(a, offset + bytes));
+    let wrapped: Nat <- if <- Sem::usuallyIf(WrapFree, wraps, beyond == bytes) {
+        Pointed::ret(bytes)
+    } else {
+        if <- Sem::showsIf(WrapFree, beyond != 0) { Sem::anyUpTo(beyond) } else { Pointed::ret(0) }
+    };
+    let head = locateRun(a, offset, bytes - wrapped, kind);
+    if wrapped == 0 {
+        head
+    } else {
+        let (first, rest) <- Sem::par(head, locateRun(a.plus(offset + bytes - wrapped), 0, wrapped, kind));
+        Pointed::ret(first ++ rest)
+    }
+}
+
+fn locatePart(a: Address, offset: Nat, bytes: Nat, kind: AccessKind) → Sem(Loc) {
+    locateWrapping(True, a, offset, bytes, kind)
+}
+
+/// Two translations, in order except under `laterFaultFirst`.
+fn locateBoth<A, B>(x: Sem(A), y: Sem(B)) → Sem(Pair<A, B>) { Sem::parUnder(LaterFaultFirst, x, y) }
+
+/// One operand stored as two accesses, neither promised to be atomic. If `careful`, both are
+/// checked first.
+fn storeInTwo({m: Nat}, {n: Nat}, careful: Bool, a: Address, low: Bits(m), high: Bits(n)) → Sem(True) {
+    let first = locateMem(a, m / 8, Write);
+    let second = locateMem(a.plus(m / 8), n / 8, Write);
+    let storeBoth: Sem(Loc) → Sem(Loc) → Sem(True) = λ (x: Sem(Loc)) (y: Sem(Loc)) => Sem::void(Sem::inTurn(LaterFaultFirst,
+        { Sem::storeAs(Atomicity_Bytewise, StoreKind_Plain, <- x, low) },
+        { Sem::storeAs(Atomicity_Bytewise, StoreKind_Plain, <- y, high) }));
+    if !(<- Sem::shows(PartOrderFree)) {
+        Sem::when(careful, Sem::void(locateBoth(first, second)));
+        Sem::storeAs(Atomicity_Bytewise, StoreKind_Plain, <- first, low);
+        Sem::storeAs(Atomicity_Bytewise, StoreKind_Plain, <- second, high)
+    } else if <- Sem::shows(PartialStoreOnFault) {
+        storeBoth(first, second)
+    } else {
+        let locs <- locateBoth(first, second);
+        storeBoth(Pointed::ret(locs.fst), Pointed::ret(locs.snd))
+    }
+}
+
+/// A segment fault may be reported first.
+fn misalignedGp(a: Address, bytes: Nat) → Sem(True) {
+    Sem::whenShown(SegmentBeforeAlignment, Sem::void(Sem::linearAddress(a.seg, <- effectiveAddress(a), bytes, Read)));
+    Sem::gp
+}
+
+fn requireAligned(a: Address, bytes: Nat) → Sem(True) {
+    let v <- linearStart(a);
+    Sem::when(v.toNat() % bytes != 0, misalignedGp(a, bytes))
+}
+
+fn checkAlignedWrap(a: Address) → Sem(True) {
+    let v <- Sem::regs;
+    let w <- overhang(a, 64);
+    let wraps = a.addressSize == Size16Up_B32 && !v.in64BitMode() && 32 <= w;
+    Sem::whenShownIf(AlignedWrapFaults, wraps, Sem::raise(Segmentation_fault(a.seg)))
+}
+
+fn RegMem::read({sz: Size}, self regMem: RegMem(sz)) → Sem(Bits(sz.bits())) {
+    match regMem {
+        RegMem_Reg(r) => readReg(r),
+        RegMem_Mem(a) => readMem(sz, a),
+    }
+}
+
+fn RegImm::read({sz: Size}, self regImm: RegImm(sz)) → Sem(Bits(sz.bits())) {
+    match regImm {
+        RegImm_Reg(r) => readReg(r),
+        RegImm_Imm(v) => Pointed::ret(v),
+    }
+}
+
+fn RegMemImm::read({sz: Size}, self regMemImm: RegMemImm(sz)) → Sem(Bits(sz.bits())) {
+    match regMemImm {
+        RegMemImm_Reg(r) => readReg(r),
+        RegMemImm_Mem(a) => readMem(sz, a),
+        RegMemImm_Imm(v) => Pointed::ret(v),
+    }
+}
+
+fn ShiftCount::read(self shiftCount: ShiftCount) → Sem(Bits(8)) {
+    match shiftCount {
+        ShiftCount_Cl => readGpr(B8, Rcx),
+        ShiftCount_Imm(k) => Pointed::ret(k),
+    }
+}
+
+fn RegMem::write({sz: Size}, self regMem: RegMem(sz), v: Bits(sz.bits())) → Sem(True) {
+    match regMem {
+        RegMem_Reg(r) => writeReg(r, v),
+        RegMem_Mem(a) => writeMem(sz, a, v),
+    }
+}
+
+fn GprMem::read(sz: Size, self gprMem: GprMem) → Sem(Bits(sz.bits())) {
+    match gprMem {
+        GprMem_Reg(r) => readGpr(sz, r),
+        GprMem_Mem(a) => readMem(sz, a),
+        GprMem_AnyRsp => {
+            if <- Sem::shows(EvexMisreadsRsp) { Sem::anyBits(sz.bits()) } else { readGpr(sz, Rsp) }
+        },
+    }
+}
+
+fn GprMem::write(sz: Size, self gprMem: GprMem, v: Bits(sz.bits())) → Sem(True) {
+    match gprMem {
+        GprMem_Reg(r) => writeGprZx(r, v),
+        GprMem_Mem(a) => writeMem(sz, a, v),
+        GprMem_AnyRsp => writeGprZx(Rsp, v),
+    }
+}
+
+fn TwoOperands::left({sz: Size}, self twoOperands: TwoOperands(sz)) → RegMem(sz) {
+    match twoOperands {
+        TwoOperands_Reg(r, _) => RegMem_Reg(r),
+        TwoOperands_Mem(a, _) => RegMem_Mem(a),
+    }
+}
+
+fn TwoOperands::readRight({sz: Size}, self twoOperands: TwoOperands(sz)) → Sem(Bits(sz.bits())) {
+    match twoOperands {
+        TwoOperands_Reg(_, x) => x.read(),
+        TwoOperands_Mem(_, x) => x.read(),
+    }
+}
+
+fn RegMem::rmwDest({sz: Size}, lock: Lock, self regMem: RegMem(sz)) → RmwDest(sz) {
+    match regMem {
+        RegMem_Reg(r) => RmwDest_Reg(r),
+        RegMem_Mem(a) => RmwDest_Mem(lock, a),
+    }
+}
+
+fn Ndd::unlocked({sz: Size}, self ndd: Ndd<RegMem(sz), RegMem(sz)>) → Ndd<RmwDest(sz), RegMem(sz)> {
+    match ndd {
+        InPlace(x) => InPlace(x.rmwDest(Unlocked)),
+        Into(dst, src) => Into(dst, src),
+    }
+}
+
+fn Ndd::dest({sz: Size}, self ndd: Ndd<RmwOperands(sz), TwoOperands(sz)>) → Ndd<RmwDest(sz), RegMem(sz)> {
+    match ndd {
+        InPlace(RmwOperands_Reg(r, _)) => InPlace(RmwDest_Reg(r)),
+        InPlace(RmwOperands_Mem(lock, a, _)) => InPlace(RmwDest_Mem(lock, a)),
+        Into(dst, operands) => Into(dst, operands.left()),
+    }
+}
+
+fn Ndd::readSource({sz: Size}, self ndd: Ndd<RmwOperands(sz), TwoOperands(sz)>) → Sem(Bits(sz.bits())) {
+    match ndd {
+        InPlace(RmwOperands_Reg(_, x)) => x.read(),
+        InPlace(RmwOperands_Mem(_, _, x)) => x.read(),
+        Into(_, operands) => operands.readRight(),
+    }
+}
+
+/// A load and then a store, which other processors may come between.
+fn loadThenStore({n: Nat}, a: Address, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+    let loc <- locateMem(a, n / 8, Write);
+    let old <- Sem::load(n, loc);
+    let target: Loc <- if <- Sem::shows(RmwTranslatesTwice) { locateMem(a, n / 8, Write) } else { Pointed::ret(loc) };
+    Sem::store(target, f(old));
+    Pointed::ret(old)
+}
+
+/// Locate an operand again. If that faults now, `keep` runs before the fault.
+fn faultLate(a: Address, bytes: Nat, kind: AccessKind, keep: Sem(True)) → Sem(True) {
+    Sem::beforeFault(Sem::void(locateMem(a, bytes, kind)), keep)
+}
+
+/// Make the current flags survive a fault.
+def persistFlags: Sem(True) =
+    {
+        let flags = (<- Sem::regs).flags;
+        Sem::persist(λ r => r with { flags = flags })
+    };
+
+/// An unlocked update may fault with the `flags` for the value it loaded.
+fn memFlagsFirst({n: Nat}, a: Address, flags: Bits(n) → Sem(True), lock: Lock) → Sem(True) {
+    match lock {
+        Locked => Pointed::ret(trivial),
+        Unlocked => Sem::whenShown(FlagsBeforeStore,
+            {
+                let old <- Sem::load(n, <- locateMem(a, n / 8, Write));
+                faultLate(a, n / 8, Write,
+                    {
+                        flags(old);
+                        persistFlags
+                    })
+            }),
+    }
+}
+
+fn RmwDest::flagsFirst({sz: Size}, flags: Bits(sz.bits()) → Sem(True), self rmwDest: RmwDest(sz)) → Sem(True) {
+    match rmwDest {
+        RmwDest_Reg(_) => Pointed::ret(trivial),
+        RmwDest_Mem(lock, a) => memFlagsFirst(a, flags, lock),
+    }
+}
+
+fn Ndd::flagsFirst({sz: Size}, flags: Bits(sz.bits()) → Sem(True), self ndd: Ndd<RmwDest(sz), RegMem(sz)>) → Sem(True) {
+    match ndd {
+        InPlace(t) => t.flagsFirst(flags),
+        Into(_, _) => Pointed::ret(trivial),
+    }
+}
+
+fn locateLocked(a: Address, bytes: Nat) → Sem(Loc) {
+    let loc = locateMem(a, bytes, Write);
+    let splits = Sem::crossesLine((<- linearStart(a)).toNat(), bytes);
+    if splits { Pointed::ret((<- Sem::par(Sem::lockingBus(loc), Sem::checkSplitLock)).fst) } else { loc }
+}
+
+fn modifyMem({n: Nat}, lock: Lock, a: Address, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+    if lock == Locked { Sem::lockedRmw(<- locateLocked(a, n / 8), f) } else { loadThenStore(a, f) }
+}
+
+/// Apply `f` to the operand and return its old value; one indivisible step if locked.
+fn RmwDest::modify({sz: Size}, self rmwDest: RmwDest(sz), f: Bits(sz.bits()) → Bits(sz.bits())) → Sem(Bits(sz.bits())) {
+    match rmwDest {
+        RmwDest_Reg(r) => {
+            let old <- readReg(r);
+            writeReg(r, f(old));
+            Pointed::ret(old)
+        },
+        RmwDest_Mem(lock, a) => modifyMem(lock, a, f),
+    }
+}
+
+fn Ndd::modify({sz: Size}, self ndd: Ndd<RmwDest(sz), RegMem(sz)>,
+    f: Bits(sz.bits()) → Bits(sz.bits())) → Sem(Bits(sz.bits())) {
+        match ndd {
+            InPlace(t) => t.modify(f),
+            Into(dst, src) => {
+                let a <- src.read();
+                writeGprZx(dst, f(a));
+                Pointed::ret(a)
+            },
+        }
+    }
+
+/// Apply `f` and set the flags from the old and new values.
+fn Ndd::modifyWithFlags({sz: Size}, self dst: Ndd<RmwDest(sz), RegMem(sz)>, f: Bits(sz.bits()) → Bits(sz.bits()),
+    flags: (old: Bits(sz.bits())) → (new: Bits(sz.bits())) → Sem(True)) → Sem(True) {
+        dst.flagsFirst(λ a => flags(a, f(a)));
+        let a <- dst.modify(f);
+        flags(a, f(a))
+    }

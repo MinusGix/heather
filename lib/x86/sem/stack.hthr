@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Stack.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+
+//! The stack, and jumps.
+
+import bool;
+import list;
+export import x86::sem::access;
+export import x86::sem::registers;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn Sem::stackBits(r: Regs) → Nat { if r.in64BitMode() { 64 } else if r.ss.big() { 32 } else { 16 } }
+
+/// The stack pointer plus `delta`, at the width of the stack.
+fn Sem::stackOffset(delta: Bits(64)) → Sem(Bits(64)) {
+    let r <- Sem::regs;
+    Pointed::ret(Bits::slice(r.gpr.get(Rsp) + delta, 0, Sem::stackBits(r)).zext(64))
+}
+
+/// Bits above the width of the stack are kept, but a 32-bit stack usually clears them.
+fn Sem::setStack(v: Bits(64)) → Sem(True) {
+    let r <- Sem::regs;
+    let old = r.gpr.get(Rsp);
+    let clears <- Sem::usuallyIf(UpperRspFree, True, Sem::stackBits(r) == 32 && old >> 32 != Bits::ofNat(64, 0));
+    Sem::setGpr(Rsp, (if clears { Bits::ofNat(64, 0) } else { old }).splice(0, Bits::slice(v, 0, Sem::stackBits(r))))
+}
+
+def Sem::clearUpperRsp: Sem(True) = { Sem::setGpr(Rsp, (<- Sem::gpr(Rsp)).splice(32, Bits::ofNat(32, 0))) };
+
+fn Sem::moveStack(delta: Bits(64)) → Sem(True) { Sem::setStack((<- Sem::gpr(Rsp)) + delta) }
+
+/// The stack slot `i` places below the stack pointer.
+fn Sem::stackSlot(n: Nat, i: Nat) → Sem(Loc) {
+    Sem::locate(Ss, <- Sem::stackOffset(Bits::ofNat(64, i * (n / 8)).neg()), n / 8, Write)
+}
+
+fn Sem::pushValue({n: Nat}, v: Bits(n)) → Sem(True) {
+    Sem::store(<- Sem::stackSlot(n, 1), v);
+    Sem::moveStack(Bits::ofNat(64, n / 8).neg())
+}
+
+/// Store to slots 1, 2 and so on, without moving the stack pointer.
+fn Sem::fillSlots({n: Nat}, inOrder: Bool, slot: Nat → Sem(Loc), srcs: List<Sem(MoveSource(n))>,
+    guard: Sem(True)) → Sem(True) {
+        Sem::storeFrame(inOrder,
+            srcs.zipIdx().map(λ x => { Pointed::ret(DataMove(<- x.fst, <- slot(x.snd + 1)), M := Sem) }), guard)
+    }
+
+fn Sem::pushTo({n: Nat}, inOrder: Bool, slot: Nat → Sem(Loc), srcs: List<Sem(MoveSource(n))>,
+    guard: Sem(True)) → Sem(True) {
+        Sem::fillSlots(inOrder, slot, srcs, guard);
+        Sem::moveStack(Bits::ofNat(64, srcs.len() * (n / 8)).neg())
+    }
+
+/// The pushes of ENTER, PUSHA and a far CALL.
+fn Sem::pushWords({n: Nat}, srcs: List<Sem(MoveSource(n))>, guard: Sem(True)) → Sem(True) {
+    Sem::pushTo(<- Sem::shows(WordsPushedInOrder), λ v => Sem::stackSlot(n, v), srcs, guard)
+}
+
+fn Sem::pushAll({n: Nat}, srcs: List<Sem(MoveSource(n))>, guard: Sem(True)) → Sem(True) {
+    Sem::pushTo(False, λ v => Sem::stackSlot(n, v), srcs, guard)
+}
+
+fn Sem::popValue(n: Nat) → Sem(Bits(n)) {
+    let v <- Sem::load(n, <- Sem::locate(Ss, <- Sem::stackOffset(Bits::ofNat(64, 0)), n / 8, Read));
+    Sem::moveStack(Bits::ofNat(64, n / 8));
+    Pointed::ret(v)
+}
+
+/// CR4.LASS applies when code is fetched, not at the branch. SDM 3A 4.3.2.
+fn Sem::checkTarget(target: Bits(64)) → Sem(True) { Sem::void(Sem::linearAddress(Cs, target, 1, Execute)) }
+
+/// Go on at `target`. Code that the processor wrote is then current, but for non-temporal stores.
+/// SDM 1 10.4.6.2, 3A 11.1.3.
+fn Sem::jump(target: Bits(64)) → Sem(True) {
+    Sem::checkTarget(target);
+    Sem::fence(DiscardRewritten);
+    Sem::modifyRegs(λ r => r with { rip = target })
+}
+
+/// The slot `offset` bytes above the stack pointer.
+fn Sem::stackWord(size: Size, offset: Nat) → Sem(Bits(64)) {
+    let loc <- Sem::locate(Ss, <- Sem::stackOffset(Bits::ofNat(64, offset)), size.bytes(), Read);
+    Pointed::ret((<- Sem::load(size.bits(), loc)).zext(64))
+}

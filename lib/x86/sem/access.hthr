@@ -1,0 +1,217 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Access.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! How instructions reach memory. `locate` checks segments, alignment and paging, and returns
+//! physical addresses; `load`, `store` and `lockedRmw` cannot fault. An instruction that makes its
+//! checks first therefore faults before it writes anything.
+
+import bitvec;
+import bool;
+import list;
+export import x86::sem::bus_lock;
+export import x86::sem::segmentation;
+
+fn Sem::programAccess(kind: AccessKind) → Sem(Access) {
+    let r <- Sem::regs;
+    Pointed::ret(Access(kind, if r.inUserMode() { User } else { Supervisor(r.systemFlags.ac) }, r.addressWidth()))
+}
+
+fn Sem::translateLinear(la: Bits(64), kind: AccessKind) → Sem(PAddr) {
+    Sem::lift(Physical_translate(la, <- Sem::programAccess(kind)))
+}
+
+fn Sem::locatePages(la: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) {
+    Sem::lift(Physical_locate(la, size, <- Sem::programAccess(kind)))
+}
+
+fn Sem::loadLinear(atomicity: Atomicity, la: Bits(64), n: Nat) → Sem(Bits(n)) {
+    Sem::lift(Physical_loadLinear(<- Sem::cpu, atomicity, <- Sem::programAccess(Read), la, n))
+}
+
+fn Sem::storeLinear({n: Nat}, atomicity: Atomicity, kind: StoreKind, la: Bits(64), v: Bits(n)) → Sem(True) {
+    Sem::lift(Physical_storeLinear(<- Sem::cpu, atomicity, kind, <- Sem::programAccess(Write), la, v))
+}
+
+fn Sem::checkLass(s: Seg, la: Bits(64), size: Nat, kind: AccessKind) → Sem(True) {
+    let acc <- Sem::programAccess(kind);
+    Sem::raiseIf(Segmentation_lassViolation(<- Sem::regs, acc, la, size), Segmentation_fault(s))
+}
+
+fn Sem::baseCheck(size32Up: Size32Up) → Choice {
+    match size32Up {
+        Size32Up_B64 => BaseChecked64,
+        Size32Up_B32 => BaseChecked32,
+    }
+}
+
+/// FS and GS may also check their base and the offset on their own.
+fn Sem::linearAddress(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Bits(64)) {
+    let r <- Sem::regs;
+    let la <- Sem::lift(Segmentation_linear(r, s, offset, size, kind));
+    let based = s == Fs || s == Gs;
+    let base = Segmentation_longModeBase(r, s);
+    let refused: Sem(True) = Sem::raise(Segmentation_fault(s));
+    Sem::whenShownIf(OffsetCheckedBeforeBase, based && !Segmentation_canonicalRange(r, offset, size), refused);
+    Sem::whenShownIf(Sem::baseCheck(r.addressWidth()), based && !Segmentation_canonicalBase(r, base), refused);
+    Sem::whenShownIf(BasedWrapFaults, based && Segmentation_wrapsUp(base, offset, size) && la.msb(), refused);
+    Sem::when(kind != Execute, Sem::checkLass(s, la, size, kind));
+    Pointed::ret(la)
+}
+
+/// An access in state `r` that names no segment, such as to a system table; `refused` raises
+/// the fault for a bad address. SDM 3A 4.4 does not say whether the address loses its tag, nor does
+/// APM 2 5.10.2 for shadow stacks.
+fn Sem::locateLinear(r: Regs, la: Bits(64), size: Nat, acc: Access, refused: Sem(True)) → Sem(Loc) {
+    let doubtful = Segmentation_tagged(r, la) && (acc.isShadow() || !r.efer.uaie);
+    let a: Bits(64) <- if doubtful { Sem::anyOf(la, [Segmentation_untag(r, la)]) } else { Pointed::ret(la) };
+    Sem::when(Segmentation_tagged(r, Segmentation_lastByte(la, size)), Sem::maybe(refused));
+    Sem::when(!Segmentation_canonicalRange(r, a, size) || Segmentation_lassViolation(r, acc, a, size), refused);
+    Sem::lift(Physical_locate(a, size, acc))
+}
+
+fn Sem::checksAlignment(r: Regs) → Bool { r.cr0.am && r.systemFlags.ac && r.inUserMode() }
+
+/// User code may ask for misaligned accesses to fault; for vectors the check is optional.
+/// SDM 3A 7.15, vector 17.
+fn Sem::checkAlignment(la: Bits(64), size: Nat) → Sem(True) {
+    let aligned16: Bool = la.toNat() % 16 == 0;
+    Sem::when(Sem::checksAlignment(<- Sem::regs) && la.toNat() % size != 0,
+        if size <= 8 {
+            Sem::alignmentFault
+        } else {
+            Sem::whenShown(if aligned16 { WideAlignmentChecked } else { VectorAlignmentChecked }, Sem::alignmentFault)
+        })
+}
+
+/// As `linearAddress`, with the check of alignment. If only the end of the operand is out of range,
+/// its start may fault first. SDM 3A 7.9.
+fn Sem::linearAligned(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Bits(64)) {
+    let v <- Sem::attempt(Sem::linearAddress(s, offset, size, kind));
+    match v {
+        Inr(la) => {
+            Sem::checkAlignment(la, size);
+            Pointed::ret(la)
+        },
+        Inl(e) => {
+            let start <- Sem::linearAddress(s, offset, 1, kind);
+            let r <- Sem::regs;
+            let misaligned = Sem::checksAlignment(r) && r.in64BitMode() && size <= 8 && start.toNat() % size != 0;
+            Sem::whenShown(if misaligned { EndBeforeAlignment } else { EndFaultsFirst }, Sem::raise(e));
+            Sem::checkAlignment(start, size);
+            Sem::void(Sem::translateLinear(start, kind));
+            Sem::raise(e)
+        },
+    }
+}
+
+fn Sem::locate(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) {
+    Sem::locatePages(<- Sem::linearAligned(s, offset, size, kind), size, kind)
+}
+
+fn Sem::loadAs(atomicity: Atomicity, n: Nat, loc: Loc) → Sem(Bits(n)) {
+    Sem::lift(Physical_load(<- Sem::cpu, atomicity, n, loc))
+}
+
+fn Sem::load(n: Nat, loc: Loc) → Sem(Bits(n)) { Sem::loadAs(Atomicity_Ordinary, n, loc) }
+
+/// A load of no bytes, which later loads do not pass.
+def Sem::orderLoads: Sem(True) = Sem::void(Sem::load(8, Nil));
+
+fn Sem::storeAs({n: Nat}, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Sem(True) {
+    Sem::lift(Physical_store(<- Sem::cpu, atomicity, kind, loc, v))
+}
+
+fn Sem::store({n: Nat}, loc: Loc, v: Bits(n)) → Sem(True) { Sem::storeAs(Atomicity_Ordinary, StoreKind_Plain, loc, v) }
+
+/// An ordinary access, or single bytes under `d`.
+fn Sem::atomicUnless(d: Choice) → Sem(Atomicity) {
+    Pointed::ret(if <- Sem::shows(d) { Atomicity_Bytewise } else { Atomicity_Ordinary })
+}
+
+fn Sem::transfer({n: Nat}, atomicity: Atomicity, kind: StoreKind, order: MoveOrder, ms: List<DataMove(n)>) → Sem(True) {
+    Sem::lift(Physical_transfer(<- Sem::cpu, atomicity, kind, order, ms))
+}
+
+/// Make the moves and run `guard`, one after another if `inOrder`. Otherwise every check comes
+/// first, so that a fault stores nothing, except under `partialStoreOnFault`.
+fn Sem::storeFrame({n: Nat}, inOrder: Bool, moves: List<Sem(DataMove(n))>, guard: Sem(True)) → Sem(True) {
+    let made = moves.map(λ m => { Sem::transfer(Atomicity_Ordinary, StoreKind_Plain, InOrder, [<- m]) });
+    if inOrder {
+        Sem::forM(λ v => v, made ++ [guard])
+    } else if <- Sem::shows(PartialStoreOnFault) {
+        Sem::void(Sem::parAll(made ++ [guard]))
+    } else {
+        let found <- Sem::par(guard, Sem::parAll(moves));
+        Sem::transfer(Atomicity_Ordinary, StoreKind_Plain,
+            if <- Sem::shows(AccessesReorder) { MoveOrder::Free } else { InOrder }, found.snd)
+    }
+}
+
+fn Sem::loadAt(atomicity: Atomicity, s: Seg, offset: Bits(64), n: Nat) → Sem(Bits(n)) {
+    Sem::loadLinear(atomicity, <- Sem::linearAligned(s, offset, n / 8, Read), n)
+}
+
+/// Locate and store. A wide store may fault part of the way through.
+fn Sem::storeAt({n: Nat}, atomicity: Atomicity, kind: StoreKind, s: Seg, offset: Bits(64), v: Bits(n)) → Sem(True) {
+    Sem::storeLinear(atomicity, kind, <- Sem::linearAligned(s, offset, n / 8, Write), v)
+}
+
+/// The atomic read-modify-write of an instruction with the LOCK prefix. Returns the old value.
+fn Sem::lockedRmw({n: Nat}, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+    Sem::when(<- Sem::detectsBusLocks, Sem::noteBusLock(loc.head_or(0), loc.len()));
+    Sem::lift(Physical_rmw(RmwKind_Lock, loc, f))
+}
+
+/// An atomic update of a system structure, which need not wait for older stores.
+fn Sem::implicitRmw({n: Nat}, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+    Sem::lift(Physical_rmw(RmwKind_Implicit, loc, f))
+}
+
+fn Sem::fence(f: Fence) → Sem(True) { Sem::ask(Req_Fence(f)) }
+
+def Sem::discardPrefetch: Sem(True) =
+    {
+        Sem::fence(DiscardPrefetch);
+        Sem::ask(Req_ChangeTlb(DropFailedWalks))
+    };
+
+/// Drain stores and drop fetched code. In a kernel, a write through CR8 has then arrived.
+def Sem::serialize: Sem(True) =
+    {
+        Sem::fence(Drain);
+        Sem::discardPrefetch;
+        Sem::when(!(<- Sem::startRegs).inUserMode(), Sem::ask(Req_WriteApic(λ a => a with { priorityMoved = False })))
+    };
+
+fn Sem::locateCode(offset: Bits(64)) → Sem(PAddr) {
+    let la <- Sem::linearAddress(Cs, offset, 1, Execute);
+    Sem::checkLass(Cs, la, 1, Execute);
+    Sem::translateLinear(la, Execute)
+}
+
+fn Sem::fetchCode(loc: Loc) → Sem(List<Byte>) {
+    let v <- Sem::ask(Req_Fetch(loc));
+    match v {
+        Some(bytes) => Pointed::ret(bytes),
+        None => Sem::stuck(Unmodelled_StaleCode),
+    }
+}
+
+fn Sem::checkFetch(offset: Bits(64)) → Sem(True) { Sem::void(Sem::fetchCode([<- Sem::locateCode(offset)])) }
+
+/// A value to copy, which may be loaded before its slot is translated.
+fn Sem::copyFrom(n: Nat, loc: Loc) → Sem(MoveSource(n)) {
+    if <- Sem::shows(AccessesReorder) {
+        Pointed::ret(MoveSource_Value(<- Sem::load(n, loc)))
+    } else {
+        Pointed::ret(MoveSource_Memory(loc))
+    }
+}

@@ -1,0 +1,92 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Fault.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[nested-bind-refused-under-comparison]]
+
+//! Common faults and checks. Privilege level 0 is the kernel and 3 is user code.
+
+import bool;
+import option;
+export import x86::sem::sem;
+export import x86::state::mode;
+import x86::base::bits;
+
+fn Sem::ud<A>() → Sem(A) { Sem::raise(Exception_InvalidOpcode) }
+
+fn Sem::udIf(b: Bool) → Sem(True) { Sem::raiseIf(b, Exception_InvalidOpcode) }
+
+fn Sem::nmIf(disabled: Bool) → Sem(True) { Sem::raiseIf(disabled, Exception_DeviceNotAvailable) }
+
+fn Sem::alignmentFault<A>() → Sem(A) { Sem::raise(Exception_AlignmentCheck(False)) }
+
+fn Sem::gp<A>() → Sem(A) { Sem::raise(Exception_GeneralProtection(ErrorCode::zero)) }
+
+fn Sem::gpIf(violated: Bool) → Sem(True) { Sem::raiseIf(violated, Exception_GeneralProtection(ErrorCode::zero)) }
+
+/// For values the manuals neither clearly allow nor clearly refuse.
+fn Sem::mayGpIf(doubtful: Bool) → Sem(True) { Sem::when(doubtful, Sem::maybe(Sem::gp)) }
+
+def Sem::requireCpl0: Sem(True) =
+    {
+        let v <- Sem::regs;
+        Sem::gpIf(v.cpl != ring0)
+    };
+
+def Sem::requireTsc: Sem(True) = { Sem::when((<- Sem::regs).cr4.tsd, Sem::requireCpl0) };
+
+fn Sem::stuckIf(b: Bool) → Sem(True) { Sem::when(b, Sem::stuck(Unmodelled_System)) }
+
+fn Sem::stuckUnless(b: Bool) → Sem(True) { Sem::stuckIf(!b) }
+
+def Sem::udIn8086Mode: Sem(True) = { Sem::udIf((<- Sem::regs).in8086Mode()) };
+
+/// Under a hypervisor outside the model, user code may fault on privilege before #UD.
+def Sem::mayRequireCpl0: Sem(True) =
+    {
+        Sem::when((<- Sem::cpu).has(Feature::hypervisor), Sem::maybe(Sem::requireCpl0))
+    };
+
+def Sem::udWithoutVm: Sem(True) =
+    {
+        Sem::mayRequireCpl0;
+        Sem::ud
+    };
+
+/// A hypervisor may pass on the exit of an instruction that it hides.
+def Sem::udUnlessHidden: Sem(True) =
+    {
+        if (<- Sem::cpu).has(Feature::hypervisor) { Sem::maybe(Sem::udWithoutVm) } else { Sem::ud }
+    };
+
+/// Under a hypervisor the real EFER.SVME is set, so a kernel need not fault where SVM is off.
+/// What it does instead is not modelled.
+def Sem::checkHiddenSvm: Sem(True) =
+    {
+        let r <- Sem::regs;
+        Sem::when((<- Sem::cpu).has(Feature::hypervisor) && r.cpl == ring0 && !r.efer.svme,
+            Sem::maybe(Sem::stuck(Unmodelled_System)))
+    };
+
+fn Sem::orStuck<A>(o: Option<A>) → Sem(A) {
+    match o {
+        Some(a) => Pointed::ret(a),
+        None => Sem::stuck(Unmodelled_System),
+    }
+}
+
+fn Sem::requireCanonical(v: Bits(64)) → Sem(Bits(64)) {
+    Sem::gpIf(!(<- Sem::cpu).canonical(v));
+    Pointed::ret(v)
+}
+
+/// Fault if XFD disables one of the state components `needed`. SDM 1 13.14.
+fn Sem::checkXfd(needed: Bits(64)) → Sem(True) {
+    let disabled = needed & (<- Sem::regs).xfd;
+    Sem::raiseIf(disabled != Bits::ofNat(64, 0), Exception_Xfd(disabled))
+}

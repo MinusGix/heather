@@ -1,0 +1,88 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/BusLock.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! Locked accesses that stall other processors, which the kernel can trap or refuse.
+
+import bool;
+import list;
+import pair;
+export import x86::sem::fault;
+export import x86::sem::order;
+export import x86::sem::physical;
+import x86::base::bits;
+
+fn Sem::crossesLine(start: Nat, size: Nat) → Bool { !Physical_within(lineBytes, start, size) }
+
+def Sem::detectsBusLocks: Sem(Bool) =
+    {
+        let r <- Sem::regs;
+        Pointed::ret(r.debug.debugCtl.bld && r.cpl != ring0 && (<- Sem::cpu).has(Feature::busLockDetect))
+    };
+
+/// A lock on more than one cache line locks the bus. SDM 3A 11.1.2, APM 2 7.3.3.
+fn Sem::noteBusLock(start: Nat, size: Nat) → Sem(True) {
+    let note = Sem::modifyRegs(λ r => r with { busLockDue = True });
+    if Sem::crossesLine(start, size) {
+        note
+    } else {
+        Sem::whenShownIf(MisalignedBusLock, !Physical_aligned(start, size), note)
+    }
+}
+
+/// A VMX host may learn of a bus lock at the next exit.
+def Sem::reportBusLock: Sem(True) = Sem::notifyHost(GuestNotice_LockedBus);
+
+/// `m` locates a locked access across lines. If it faults, a host may still learn of a bus lock.
+/// SDM 3C 30.2.1.
+fn Sem::lockingBus<A>(m: Sem(A)) → Sem(A) {
+    Sem::beforeFault(m, { Sem::when((<- Sem::regs).virt.inGuest(), Sem::maybe(Sem::reportBusLock)) })
+}
+
+/// The result, and whether a bus lock has been noted.
+fn Sem::withLock<A>(m: Sem(A)) → Sem(Pair<A, Bool>) { Pointed::ret(Pair(<- m, (<- Sem::regs).busLockDue)) }
+
+fn Sem::keepLocks<A, B>(both: Sem(Pair<Pair<A, Bool>, Pair<B, Bool>>)) → Sem(Pair<A, B>) {
+    let z <- both;
+    Sem::modifyRegs(λ r => r with { busLockDue = z.fst.snd || z.snd.snd });
+    Pointed::ret(Pair(z.fst.fst, z.snd.fst))
+}
+
+/// As `par`, but a bus lock that either notes is kept.
+fn Sem::parLocking<A, B>(x: Sem(A), y: Sem(B)) → Sem(Pair<A, B>) {
+    Sem::keepLocks(Sem::par(Sem::withLock(x), Sem::withLock(y)))
+}
+
+/// As `parLocking`, for `inTurn`.
+fn Sem::inTurnLocking<A, B>(d: Choice, x: Sem(A), y: Sem(B)) → Sem(Pair<A, B>) {
+    Sem::keepLocks(Sem::inTurn(d, Sem::withLock(x), Sem::withLock(y)))
+}
+
+/// As `parLocking`, for `parModify`.
+fn Sem::parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(True) {
+    Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }),
+        <- Sem::parAll(changes.map(Sem::withLock)))
+}
+
+def Sem::memoryControl: Bits(32) = Bits::ofNat(32, 0x33);
+
+def Sem::splitLockDisable: Nat = 29;
+
+/// The kernel can refuse locks on more than one cache line. SDM 3A 11.1.2.3.
+def Sem::checkSplitLock: Sem(True) =
+    {
+        Sem::when((<- Sem::quirk(SplitLockControl)) && !(<- Sem::cpu).lacksMsr(Sem::memoryControl),
+            {
+                let v <- Sem::askPlatform(PlatformReq_ReadMsr(Sem::memoryControl));
+                match v {
+                    Some(control) => Sem::when(control.bit(Sem::splitLockDisable), Sem::alignmentFault),
+                    None => Sem::maybe(Sem::alignmentFault),
+                }
+            })
+    };
