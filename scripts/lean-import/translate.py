@@ -219,9 +219,17 @@ GREEK = {'α': 'A', 'β': 'B', 'γ': 'C', 'δ': 'D', 'ε': 'E', 'ι': 'I', 'κ':
          'π': 'P', 'ρ': 'R', 'σ': 'S', 'τ': 'T', 'φ': 'F', 'ω': 'W'}
 
 
+# Names that cannot be locals of the declaration being printed, and what they are instead. A
+# local `j` that is applied, `j(b)`, is read as the J eliminator
+# (docs/language/let-and-blocks-design.md §5.3), so in a declaration that applies one it is `jx`.
+LOCAL_RENAMES = {}
+
+
 def local_name(n):
     """A binder's name in Heather: Greek type variables as Latin capitals,
     primes as a numbered suffix."""
+    if n in LOCAL_RENAMES:
+        return LOCAL_RENAMES[n]
     if n in GREEK:
         return GREEK[n]
     primes = len(n) - len(n.rstrip("'"))
@@ -241,18 +249,58 @@ def snake(s):
     return re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', s).lower()
 
 
+_TYPE_PATHS = None
+
+
+def type_paths():
+    """The full Lean names of the model's types (`model_types.py` writes them)."""
+    global _TYPE_PATHS
+    if _TYPE_PATHS is None:
+        try:
+            with open(os.path.join(HERE, 'model-type-paths.json')) as f:
+                _TYPE_PATHS = set(json.load(f))
+        except FileNotFoundError:
+            _TYPE_PATHS = set()
+    return _TYPE_PATHS
+
+
+# Namespaces of the source that are not written here. The instruction syntax and its meaning
+# are under `X86.Insn`, a third of the model's names, and none of them is also a name of
+# `X86` itself (model_types.py checks this), so the source could open it everywhere.
+OPEN_NAMESPACES = ('X86.Insn',)
+
+
+def root_len(parts):
+    """How many leading parts of a Lean name are namespace that Heather does not write."""
+    for ns in OPEN_NAMESPACES:
+        k = ns.count('.') + 1
+        if parts[:k] == ns.split('.') and len(parts) > k:
+            return k
+    return 1 if parts[0] == 'X86' else 0
+
+
 def heather_path(names, cname):
-    """A model constant's Heather path: `X86.Dr7.kind` -> `Dr7::kind`."""
+    """A model constant's Heather path: `X86.Dr7.kind` -> `Dr7::kind`.
+
+    A path in Heather has one owner, and the owner is a type. So the owner is the longest
+    prefix of the Lean name that is a type of the model, and what follows it is one name:
+    `X86.Vmcb.Save.start`, where `Vmcb` is a type and `Vmcb.Save` only a namespace, is
+    `Vmcb::Save_start`, and `X86.VectorOf.debug`, where `VectorOf` is only a namespace, is
+    `VectorOf_debug` (issues/path-owner-must-be-a-type.md)."""
     if cname in NAME_OVERRIDES:
         return NAME_OVERRIDES[cname]
     parts = cname.split('.')
     for k in range(len(parts), 1, -1):
         renamed = names.get('type:' + '.'.join(parts[:k]))
         if renamed:
-            return '::'.join([renamed] + [local_name(p) for p in parts[k:]])
-    if parts[0] == 'X86':
-        parts = parts[1:]
-    return '::'.join(local_name(p) for p in parts)
+            return '::'.join([renamed] + ['_'.join(local_name(p) for p in parts[k:])] * (k < len(parts)))
+    root = root_len(parts)
+    types = type_paths()
+    for k in range(len(parts) - 1, root, -1):
+        if '.'.join(parts[:k]) in types or (k == root + 1 and parts[root] in CORE_TYPES):
+            owner = heather_path(names, '.'.join(parts[:k])) if k > root + 1 else local_name(parts[root])
+            return owner + '::' + '_'.join(local_name(p) for p in parts[k:])
+    return '_'.join(local_name(p) for p in parts[root:])
 
 
 def module_path(lean_module):
@@ -271,8 +319,16 @@ CORE_CTORS = {
     'Bool.true': 'True', 'Bool.false': 'False', 'Option.some': 'Some', 'Option.none': 'None',
     'List.nil': 'Nil', 'List.cons': 'Cons', 'Prod.mk': 'Pair', 'Nat.zero': 'Zero', 'Nat.succ': 'Succ',
     'Except.ok': 'Ok', 'Except.error': 'Err', 'Sum.inl': 'Inl', 'Sum.inr': 'Inr',
-    'Unit.unit': 'trivial', 'PUnit.unit': 'trivial',
+    'Unit.unit': 'trivial', 'PUnit.unit': 'trivial', 'Int.ofNat': 'OfNat', 'Int.negSucc': 'NegSucc',
 }
+# The module a core constructor's type is in, where it is not one every module imports.
+# the constructors of core types, for a match that must know whether its arms cover them all
+CORE_CTOR_LISTS = {'Nat': ['Nat.zero', 'Nat.succ'], 'Bool': ['Bool.false', 'Bool.true'],
+                   'List': ['List.nil', 'List.cons'], 'Option': ['Option.none', 'Option.some'],
+                   'Prod': ['Prod.mk']}
+CORE_ARITY = {'Nat.zero': 0, 'Nat.succ': 1, 'Bool.false': 0, 'Bool.true': 0, 'List.nil': 0,
+              'List.cons': 2, 'Option.none': 0, 'Option.some': 1, 'Prod.mk': 2}
+CORE_CTOR_MODULES = {'Int.ofNat': 'int', 'Int.negSucc': 'int'}
 CORE_TYPES = {
     'List': ('List', 'list'), 'Option': ('Option', 'option'), 'Prod': ('Pair', 'pair'), 'Nat': ('Nat', None),
     'Int': ('Int', 'int'), 'Bool': ('Bool', 'bool'), 'String': ('String', None), 'BitVec': ('BitVec', 'bitvec'),
@@ -296,6 +352,9 @@ CORE = {
     'List.filterMap': ('dot', 'filterMap', 'x86::base::prelude'),
     'List.findSome?': ('dot', 'findSome', 'x86::base::prelude'),
     'List.eraseIdx': ('dot', 'eraseIdx', 'x86::base::prelude'),
+    'List.set': ('dot', 'set', 'x86::base::prelude'), 'Sum.getRight?': ('dot', 'getRight_opt', 'x86::base::prelude'),
+    'Int.natAbs': ('dot', 'natAbs', 'int'),
+    'Nat.sqrt': ('dot', 'sqrt', 'x86::base::prelude'),
     'List.reverse': ('dot', 'rev', 'list'), 'List.take': ('dot', 'take', 'list'), 'List.drop': ('dot', 'drop', 'list'),
     "List.range'": ('path', 'List::range_from', 'list'), 'List.find?': ('dot', 'find', 'list'),
     'List.head?': ('dot', 'head', 'list'), 'List.headD': ('dot', 'head_or', 'list'),
@@ -317,7 +376,9 @@ BITS_PATH = {'X86.Bits.slice', 'X86.Bits.udiv'}
 # `Bits` functions that are the standard library's.
 BITS_STD = {'X86.Bits.toNat': 'toNat', 'X86.Bits.toInt': 'toInt'}
 # Names the hand-written base gave where the rule below would give another.
-NAME_OVERRIDES = {'X86.Lts.Reachable': 'Reachable'}
+# `Steps` and `Trace` are inductive families there, functions here (lib/x86/README.md, D5).
+NAME_OVERRIDES = {'X86.Lts.Reachable': 'Reachable', 'X86.Lts.Steps': 'Lts::Steps', 'X86.Lts.Trace': 'Lts::Trace'}
+HAND_FUNCTIONS = {'X86.Lts.Steps', 'X86.Lts.Trace'}
 
 
 # ---------------------------------------------------------------- syntax tree
@@ -393,6 +454,8 @@ class Module:
         self.source = source
         self.declaring = None         # the constant the command at hand declares
         self.recursive = False        # whether it names itself
+        self.rec_arg = None           # the parameter its structural recursion descends on
+        self.rec_name = None
         self.bound = set()
         self.fresh = 0
         self.locals_in_decl = set()
@@ -466,13 +529,14 @@ class Module:
                 seen.add(tname.rsplit('.', 1)[-1])
                 owner = tname.rsplit('.', 1)[0]
                 oc = self.const(owner)
-                under_type = owner != 'X86' and '.' in tname
+                root = root_len(tname.split('.'))
+                under_type = len(tname.split('.')) > root + 1
                 owner_first = oc is not None and (oc['mod'] != '' or owner in declared)
                 if under_type and (kind(body) == 'Command.inductive' or not owner_first) \
                         and tname not in NAME_OVERRIDES:
                     # Heather declares no inductive under an owner's name, and a record only
                     # under an owner declared before it
-                    self.names['type:' + tname] = '_'.join(tname.split('.')[1:])
+                    self.names['type:' + tname] = '_'.join(tname.split('.')[root:])
                     self.renamed_types = getattr(self, 'renamed_types', set()) | {tname}
         for cmd in self.commands:
             if kind(cmd) != 'Command.declaration':
@@ -550,6 +614,7 @@ class Module:
 
     def ctor_name(self, cname):
         if cname in CORE_CTORS:
+            self.need(CORE_CTOR_MODULES.get(cname))
             return CORE_CTORS[cname]
         if cname in self.names:
             name = self.names[cname]
@@ -620,6 +685,8 @@ class Module:
         if c['kind'] == 'ctor' and cname not in CORE_CTORS:
             # a constructor's parameters are the type's, which Heather does not write
             shown = shown[sum(1 for b in binders[:c['nparams']] if b['bi'] == 'explicit'):]
+            if self.unwritten_fields(cname):
+                return self.emit_call(cname, None, [self.ty_expr(a) for a in args[c['nparams']:]], [], whole=True)
         return self.emit_call(cname, None, shown, [])
 
     def fresh_name(self):
@@ -651,9 +718,11 @@ class Module:
             fields = []
             for j in range(k, len(comps)):
                 fi = [i for i in self.infos.get(offs[j], [])]
-                fields.append((comps[j], fi[0]['head'] if fi else None))
+                fields.append((comps[j], self.own_field(comps[j], fi[0]['head'] if fi else None)))
             if base['head'] == '$fvar':
                 name = '.'.join(comps[:k])
+                if k == 1 and n.get('_rename'):
+                    name = n['_rename']
                 d = self.declaring
                 if d and name not in self.bound and (d == name or d.endswith('.' + name)):
                     # the declaration being made, named inside itself
@@ -662,12 +731,26 @@ class Module:
             return ('const', base['head'], base), fields
         return ('unknown', raw, None), []
 
+    def own_field(self, name, head):
+        """`x.f` inside the definition of `T.f`: Lean has the function being defined as a local
+        there."""
+        d = self.declaring
+        if head == '$fvar' and d and d.endswith('.' + name):
+            return d
+        return head
+
     def base_expr(self, base):
-        tag, name, _ = base
+        tag, name, info = base
         if tag == 'local':
             return E(local_name(name))
+        if tag == 'const' and name in ('Min.min', 'Max.max'):
+            # a class function in Lean; here the function of the type it is used at
+            if info is None or info['ty'] != 'Nat → Nat → Nat':
+                self.todo(f'{name} as a function at a type other than Nat')
+            self.need('nat')
+            return E('Nat::' + name.split('.')[1])
         if tag == 'const':
-            return self.emit_call(name, None, [], [])
+            return self.emit_call(name, None, [], [], ex=(info or {}).get('exX'))
         self.todo(f'unresolved identifier {name}')
 
     def field_step(self, recv, name, cname, args=None, named=None):
@@ -704,14 +787,42 @@ class Module:
             ri = 0
         return args[:ri] + [recv] + args[ri:], ri
 
-    def emit_call(self, cname, recv, args, named, dotted=False):
+    def unwritten_fields(self, cname):
+        """Which of a constructor's fields, by position, the source leaves for Lean to work out."""
+        c = self.const(cname)
+        if c is None or c['kind'] != 'ctor' or cname in CORE_CTORS:
+            return []
+        return [j for j, b in enumerate(c['binders'][c['nparams']:]) if b['bi'] != 'explicit']
+
+    def ctor_pat(self, cname, pats):
+        """A constructor pattern, with `_` for each field the source leaves unwritten."""
+        unwritten = self.unwritten_fields(cname)
+        if unwritten:
+            c = self.const(cname)
+            it = iter(pats)
+            pats = [cat('_') if j in unwritten else next(it, cat('_'))
+                    for j in range(len(c['binders']) - c['nparams'])]
+        name = self.ctor_name(cname)
+        return call(name, pats) if pats else cat(name)
+
+    def emit_call(self, cname, recv, args, named, dotted=False, ex=None, whole=False):
         c = self.const(cname)
         if c is None:
             self.todo(f'constant {cname} is not in the dump')
         named_docs = [cat(local_name(k) + ' := ', v.doc) for k, v in named]
         if c['kind'] == 'ctor':
             allargs = ([recv] if recv is not None else []) + list(args)
-            fields = self.explicit(c)
+            unwritten = self.unwritten_fields(cname)
+            if unwritten and not whole:
+                # Lean works these out; here they are fields like the others
+                own = c['binders'][c['nparams']:]
+                given = (ex or {}).get('a', [])[c['nparams']:] if (ex or {}).get('c') == cname else []
+                if len(given) < len(own) or len(allargs) != len(own) - len(unwritten):
+                    self.todo(f'constructor {cname}, which has implicit fields, not applied to all of them')
+                written = iter(allargs)
+                allargs = [self.ty_expr(given[j]) if j in unwritten else next(written) for j in range(len(own))]
+                self.workarounds.add('implicit-constructor-fields')
+            fields = self.explicit(c) if not unwritten else c['binders'][c['nparams']:]
             allargs = [a if i < len(fields) and fields[i]['tyHead'] == 'Bool' else as_bool(a)
                        for i, a in enumerate(allargs)]
             name = self.ctor_name(cname)
@@ -772,7 +883,7 @@ class Module:
         if spec is not None:
             e = self.core_call(spec, cname, c, ordered, named_docs)
         else:
-            e = self.model_call(cname, c, ordered, named_docs, recv is not None, missing > 0 and not etas)
+            e = self.model_call(cname, c, ordered, named_docs, recv is not None, missing > 0 and not etas, ex)
         if extra:
             e = E(call(par(e, P_POST).doc, [a.doc for a in extra]))
         if placed or etas:
@@ -825,11 +936,34 @@ class Module:
             return E(cat(par(recv, P_POST).doc, '.' + what))
         return E(call(cat(par(recv, P_POST).doc, '.' + what), [a.doc for a in rest] + named_docs))
 
-    def model_call(self, cname, c, ordered, named_docs, dotted, bare):
+    def unfixed_generics(self, c):
+        """The positions of a function's type parameters that none of its explicit parameters'
+        types names: only the type expected of a call fixes them."""
+        def names(x, v):
+            if isinstance(x, dict):
+                return x.get('v') == v or any(names(y, v) for y in x.values())
+            if isinstance(x, list):
+                return any(names(y, v) for y in x)
+            return False
+        bs = c['binders']
+        return [j for j, b in enumerate(bs) if b['bi'] == 'implicit' and b['tyHead'] == '$sort'
+                and not any(names(o.get('tyX'), b['n']) for o in bs if o['bi'] == 'explicit')]
+
+    def model_call(self, cname, c, ordered, named_docs, dotted, bare, ex=None):
         owner = cname.rsplit('.', 1)[0]
         oc = self.const(owner)
         short = local_name(cname.rsplit('.', 1)[1])
         path = self.hpath(cname)
+        given = (ex or {}).get('a', []) if (ex or {}).get('c') == cname else []
+        if (self.unfixed_generics(c) and len(given) == len(c['binders'])
+                and self.is_alias(self.const(c['retHead']))):
+            # Lean has the type parameters from the type the call is expected at, through the
+            # alias its result is written with; Heather is given them
+            # (issues/type-function-result-hides-type-argument.md)
+            self.workarounds.add('type-function-result-hides-type-argument')
+            generic = [j for j, b in enumerate(c['binders']) if b['bi'] == 'implicit' and b['tyHead'] == '$sort']
+            targs = [self.ty_expr(given[j]).doc for j in generic]
+            path = cat(path, '<', *sum(([', ', t] if k else [t] for k, t in enumerate(targs)), []), '>')
         docs = [a.doc for a in ordered] + named_docs
         expl = self.explicit(c)
         if bare or (not expl and not docs):
@@ -894,6 +1028,8 @@ class Module:
                     targs = []
                     break
                 targs.append(self.ty_expr(found))
+            if cname in HAND_FUNCTIONS:
+                targs = []     # a function there, whose type parameters its arguments give
             tests = [b for b in c['binders'] if b['bi'] == 'inst' and b['tyHead'] == 'DecidableEq']
             if tests:
                 self.need('x86::base::prelude')
@@ -991,7 +1127,8 @@ class Module:
             self.need('nat')
             return E(call(cat(par(args[0], P_POST).doc, '.' + cname.split('.')[1]), [args[1].doc]))
         if cname is not None:
-            return self.emit_call(cname, recv, args, named, dotted=recv is not None)
+            return self.emit_call(cname, recv, args, named, dotted=recv is not None,
+                                  ex=(self.info(n) or {}).get('exX'))
         return E(call(par(local, P_POST).doc, [a.doc for a in args] + [cat(local_name(k) + ' := ', v.doc)
                                                                          for k, v in named]))
 
@@ -999,7 +1136,7 @@ class Module:
         i = self.info(n)
         if i is None or i['head'].startswith('$'):
             self.todo('unresolved dot identifier', n)
-        return self.emit_call(i['head'], None, [], [])
+        return self.emit_call(i['head'], None, [], [], ex=i.get('exX'))
 
     def t_Term_proj(self, n):
         recv = self.term(kids(n)[0])
@@ -1020,9 +1157,10 @@ class Module:
         for comp in field['raw'].split('.'):
             end = pos + len(comp.encode())
             fi = self.infos.get((pos, end), [])
-            if not fi or fi[0]['head'].startswith('$'):
+            head = self.own_field(comp, fi[0]['head']) if fi else None
+            if head is None or head.startswith('$'):
                 self.todo('unresolved projection', n)
-            out.append((comp, fi[0]['head']))
+            out.append((comp, head))
             pos = end + 1
         return out
 
@@ -1097,7 +1235,13 @@ class Module:
         return E(kids(n)[0]['t'])
 
     def t_Term_hole(self, n):
-        self.todo('a hole in a term', n)
+        """`_` where Lean works a term out. Heather has no such term, so what Lean put there is
+        written."""
+        i = self.info(n)
+        if i is None or i.get('exX') is None:
+            self.todo('a hole in a term', n)
+        self.workarounds.add('term-hole-argument')
+        return self.ty_expr(i['exX'])
 
     def t_list_lit(self, n):
         """`[a, b, c]`."""
@@ -1180,7 +1324,14 @@ class Module:
                     self.locals_in_decl.add(names[-1])
                 elif kind(b) == 'Term.hole':
                     names.append('_')
-                elif kind(b) == 'Term.typeAscription' or kind(b) == 'Term.paren':
+                elif kind(b) == 'Term.typeAscription':
+                    _open, inner, _colon, ty, _close = kids(b)
+                    if kind(inner) is not None or 'i' not in inner or not kids(ty):
+                        self.todo('an annotated lambda binder that is not a name', n)
+                    self.locals_in_decl.add(local_name(inner['i']))
+                    names.append(render(cat('(' + local_name(inner['i']) + ': ', self.prop(kids(ty)[0]).doc, ')'),
+                                        10 ** 6))
+                elif kind(b) == 'Term.paren':
                     self.todo('an annotated lambda binder', n)
                 else:
                     v = self.fresh_name()
@@ -1189,7 +1340,9 @@ class Module:
             e = self.term(rhs)
             for v, patn in reversed(wraps):
                 e = E(self.match_doc(E(v), [(self.pat(patn), e)]), P_LOW)
-            return E(cat('λ ' + ' '.join(names) + ' => ', e.doc), P_LOW)
+            out = E(cat('λ ' + ' '.join(names) + ' => ', e.doc), P_LOW)
+            out.fun = True
+            return out
         if kind(body) == 'Term.matchAlts':
             rows = self.match_rows(body, self.term)
             names = [self.fresh_name() for _ in rows[0][0]]
@@ -1198,15 +1351,24 @@ class Module:
         self.todo('a pattern-matching lambda', n)
 
     def t_termIfThenElse(self, n):
-        return E(group(self.if_chain(n)), P_LOW)
+        branches = []
+        e = E(group(self.if_chain(n, branches)), P_LOW)
+        # Whose branches are comparisons is a proposition too unless a Bool is expected of it.
+        e.cmp = any(b.cmp for b in branches)
+        return e
 
-    def if_chain(self, n):
+    def if_chain(self, n, branches=None):
+        branches = [] if branches is None else branches
         _if, c, _then, a, _else, b = kids(n)
         cond = self.term(c)
-        d = cat('if ', cond.doc, ' ', blk(self.term(a).doc), ' else ')
+        then = self.term(a)
+        branches.append(then)
+        d = cat('if ', cond.doc, ' ', blk(then.doc), ' else ')
         if kind(b) == 'termIfThenElse':
-            return cat(d, self.if_chain(b))
-        return cat(d, blk(self.term(b).doc))
+            return cat(d, self.if_chain(b, branches))
+        last = self.term(b)
+        branches.append(last)
+        return cat(d, blk(last.doc))
 
     def t_Term_let(self, n):
         stmts, final = self.let_chain(n)
@@ -1223,6 +1385,10 @@ class Module:
         stmts = []
         while kind(n) == 'Term.let':
             decl = kids(kids(n)[2])[0]
+            if kind(decl) == 'Term.letPatDecl' and self.tuple_parts(kids(decl)[0]) is not None:
+                stmts += self.tuple_stmts(kids(decl)[0], self.term(kids(decl)[-1]).doc)
+                n = kids(n)[4]
+                continue
             if kind(decl) != 'Term.letIdDecl':
                 self.todo('a destructuring let', n)
             lid, binders, ty, _eq, val = kids(decl)
@@ -1230,12 +1396,90 @@ class Module:
                 self.todo('a local function', n)
             name = local_name(kids(lid)[0]['i'])
             self.locals_in_decl.add(name)
-            stmts.append(self.let_stmt(name, ty, self.term(val)))
+            stmts.append(self.let_stmt(name, ty, self.term(val), bound=kids(lid)[0]))
             n = kids(n)[4]
         return stmts, self.term(n)
 
-    def let_stmt(self, name, ty, value, arrow=' = '):
+    def tuple_parts(self, n, path=''):
+        """The names a pattern `(a, b, c)` binds, each with the way to it in the value, or None
+        if it is another kind of pattern. `(a, b, c)` is `(a, (b, c))`."""
+        if kind(n) == 'Term.hole':
+            return []
+        if kind(n) is None and 'i' in n and self.is_var(n):
+            return [(local_name(n['i']), path)]
+        if kind(n) not in ('Term.tuple', 'Term.anonymousCtor'):
+            return None
+        if kind(n) == 'Term.anonymousCtor':
+            i = self.info(n)
+            if i is None or i['tyHead'] != 'Prod':
+                return None
+            elems = [x for x in kids(kids(n)[1]) if 't' not in x]
+        else:
+            inner = kids(kids(n)[1])
+            if not inner:
+                return None
+            elems = [inner[0]] + [x for x in kids(inner[2]) if 't' not in x]
+        out = []
+        for j, x in enumerate(elems):
+            last = j == len(elems) - 1
+            sub = self.tuple_parts(x, path + '.snd' * j + ('' if last else '.fst'))
+            if sub is None:
+                return None
+            out += sub
+        return out
+
+    def tuple_elems(self, n):
+        """The parts of a tuple pattern, `(a, b, c)` as `[a, b, c]`."""
+        if kind(n) == 'Term.anonymousCtor':
+            return [x for x in kids(kids(n)[1]) if 't' not in x]
+        inner = kids(kids(n)[1])
+        return [inner[0]] + [x for x in kids(inner[2]) if 't' not in x]
+
+    def tuple_stmts(self, n, value, arrow=' = '):
+        """`let (a, b) = e;` for a tuple pattern. `(a, b, c)` is `(a, (b, c))`, and Heather's
+        pattern is flat, so the rest of a longer tuple, or a tuple inside one, is named and
+        taken apart by a `let` of its own."""
+        self.need('pair')
+        out = []
+        comps = self.tuple_elems(self.unparen(n))
+        later = []
+
+        def binder(x):
+            x = self.unparen(x)
+            if kind(x) == 'Term.hole':
+                return '_'
+            if kind(x) is None and 'i' in x:
+                nm = local_name(x['i'])
+                self.locals_in_decl.add(nm)
+                return nm
+            nm = self.fresh_name()
+            later.append((x, nm))
+            return nm
+        while True:
+            left = binder(comps[0])
+            if len(comps) == 2:
+                right = binder(comps[1])
+            else:
+                right = self.fresh_name()
+            out.append(cat('let (' + left + ', ' + right + ')' + arrow, value, ';'))
+            arrow = ' = '
+            if len(comps) == 2:
+                break
+            comps, value = comps[1:], cat(right)
+        if later or len(self.tuple_elems(self.unparen(n))) > 2:
+            self.workarounds.add('nested-let-pattern')
+        for x, nm in later:
+            out += self.tuple_stmts(x, cat(nm))
+        return out
+
+    def let_stmt(self, name, ty, value, arrow=' = ', bound=None):
         tydoc = cat(': ', self.term(kids(kids(ty)[0])[1]).doc) if kids(ty) else None
+        if tydoc is None and bound is not None and getattr(value, 'fun', False):
+            # Without its type a function's body is read with nothing expected of it, and a
+            # comparison there is then a proposition.
+            bi = [i for i in self.infos.get(span(bound), []) if i.get('binder')] or self.infos.get(span(bound), [])
+            if bi and bi[0].get('tyX') is not None:
+                tydoc = cat(': ', self.ty_expr(bi[0]['tyX']).doc)
         if tydoc is None and value.cmp and arrow == ' = ':
             tydoc = cat(': Bool')
         if getattr(value, 'nested', False):
@@ -1316,22 +1560,36 @@ class Module:
             else:
                 cols.append(j)
         if not cols:
-            if len(rows) != 1:
-                self.todo('a match none of whose rows looks at a value')
+            # Every row takes any value, so the first does. The source has one such row; more
+            # come from `matrix_match`, which repeats the rows that take any value in each arm.
             body = rows[0][1]
         elif len(cols) == 1:
             j = cols[0]
             arms = []
             if self.recursive and any(self.deep(ps[j]) for ps, _ in rows):
+                # a pattern inside a constructor's is matched in that constructor's arm
                 self.workarounds.add('deep-pattern-refused-in-recursive-match')
-                arms = self.flat_arms(simple[j], [(ps[j], rhs) for ps, rhs in rows])
-                rows = []
-            for ps, rhs in rows:
-                if self.is_var(ps[j]):
-                    arms.append((cat('_'), self.named(local_name(self.unparen(ps[j])['i']), simple[j], rhs)))
-                else:
+                body = self.matrix_match(simple, cols, rows)
+            else:
+                done = set()
+                for ps, rhs in rows:
+                    if (self.is_var(ps[j]) or self.is_hole(ps[j])) and self.covers(done):
+                        break     # the rows before took every constructor: this one is for other values
+                    if self.is_var(ps[j]):
+                        arms += self.rest_arms(simple[j], ps[j], rhs, done)
+                        break
+                    if self.is_hole(ps[j]):
+                        arms.append((cat('_'), rhs))
+                        break
+                    sp = self.ctor_split(ps[j])
+                    if sp is not None and not self.deep(ps[j]):
+                        done.add(sp[0])
                     arms.append((self.pat(ps[j]), rhs))
-            body = E(self.match_doc(simple[j], arms), P_LOW)
+                body = E(self.match_doc(simple[j], arms), P_LOW)
+        elif self.dependent(simple, cols) or self.recursive:
+            # A recursive function descends by a match on one of its own parameters, and a value
+            # whose type names another is matched where that other is known: one inside another.
+            body = self.matrix_match(simple, cols, rows)
         else:
             self.need('pair')
             self.workarounds.add('match-on-several-values')
@@ -1351,6 +1609,139 @@ class Module:
             return E(self.block(pre, body))
         return body
 
+    def dependent(self, simple, cols):
+        """Whether the type of one of the values matched names another of them: `v: Req::Ans(q)`
+        beside `q`. A pair of such values has no type whose constructors Heather can read the
+        second's patterns against, so they are matched one inside the other, and in the arm
+        of `q`'s constructor the type of `v` is known."""
+        names = {render(simple[j].doc, 10 ** 6) for j in cols}
+
+        def mentions(x):
+            if isinstance(x, dict):
+                if x.get('v') in names:
+                    return True
+                return any(mentions(v) for v in x.values())
+            if isinstance(x, list):
+                return any(mentions(v) for v in x)
+            return False
+        return any(mentions(getattr(simple[j], 'ty', None)) for j in cols)
+
+    def covers(self, done):
+        """Whether the constructors `done` are all of their type's."""
+        if not done:
+            return False
+        tname = next(iter(done)).rsplit('.', 1)[0]
+        tc = self.const(tname)
+        ctors = tc['ctors'] if tc is not None and tc.get('kind') == 'induct' else CORE_CTOR_LISTS.get(tname)
+        return ctors is not None and set(ctors) <= done
+
+    def descends(self, scrut):
+        """Whether `scrut` may be what the function's recursion descends on: the parameter Lean's
+        structural recursion takes, where the dump says which."""
+        return self.rec_name is None or render(scrut.doc, 10 ** 6) == self.rec_name
+
+    def matrix_match(self, simple, cols, rows):
+        """Several values matched one inside another: the first by its constructor, and in the
+        arm of each constructor the rows that take it, or any value, go on to match its fields
+        and the other values. An arm `_` takes the rows that take any first value, if the type
+        has constructors no row names. In a function that calls itself a row's name for the
+        value matched is that constructor of the arm's fields
+        (issues/fn-recursion-means-the-function.md)."""
+        j, others = cols[0], cols[1:]
+        hole = {'k': 'Lean.Parser.Term.hole', 'a': []}
+
+        def any_value(q):
+            return self.is_var(q) or self.is_hole(q)
+
+        order, splits = [], []
+        for ps, _ in rows:
+            q = ps[j]
+            sp = None if any_value(q) else self.ctor_split(q)
+            if sp is None and not any_value(q):
+                self.todo('a pattern that is not a constructor, in a match on several values', q)
+            splits.append(sp)
+            if sp is not None and sp[0] not in order:
+                order.append(sp[0])
+        tname = order[0].rsplit('.', 1)[0]
+        tc = self.const(tname)
+        ctors = tc['ctors'] if tc is not None else CORE_CTOR_LISTS.get(tname)
+
+        def reads(q, rhs):
+            return self.is_var(q) and re.search(r'\b' + re.escape(local_name(self.unparen(q)['i'])) + r'\b',
+                                                render(rhs.doc, 10 ** 6))
+
+        descends = self.recursive and self.descends(simple[j])
+
+        def rebuild(q, value, rhs):
+            """`rhs` of a row that names the value matched, in an arm where it is `value`."""
+            name = local_name(self.unparen(q)['i'])
+            if not descends:
+                return self.named(name, simple[j], rhs)
+            if not reads(q, rhs):
+                return rhs
+            self.workarounds.add('fn-recursion-means-the-function')
+            ti = self.info(self.unparen(q))
+            ty = cat(': ', self.ty_expr(ti['tyX']).doc) if ti and ti.get('tyX') is not None else cat()
+            return E(self.block([cat('let ' + name, ty, ' = ', value, ';')], rhs))
+
+        def field_names(cname, group, n):
+            rebuilt = descends and any(sp is None and reads(q, rhs) for sp, q, _, rhs in group)
+            names = []
+            for f in range(n):
+                given = {local_name(self.unparen(sp[1][f])['i']) for sp, _, _, _ in group
+                         if sp is not None and self.is_var(sp[1][f])}
+                if not given and not rebuilt and all(sp is None or self.is_hole(sp[1][f]) for sp, _, _, _ in group):
+                    names.append('_')
+                    continue
+                name = given.pop() if len(given) == 1 else self.fresh_name()
+                self.locals_in_decl.add(name)
+                names.append(name)
+            return names
+
+        def arm(cname, n, group):
+            names = field_names(cname, group, n)
+            value = call(self.ctor_name(cname), [cat(x) for x in names]) if n else cat(self.ctor_name(cname))
+            sub = []
+            for sp, q, rest, rhs in group:
+                if sp is not None:
+                    sub.append((sp[1] + rest, rhs))
+                else:
+                    sub.append(([hole] * n + rest, rebuild(q, value, rhs) if self.is_var(q) else rhs))
+            inner = self.match_build([E(x) for x in names] + [simple[c] for c in others], sub)
+            return value, inner
+
+        def arity(cname):
+            c = self.const(cname)
+            if c is None:
+                return CORE_ARITY.get(cname)
+            return len(c['binders']) - c['nparams']
+
+        arms = []
+        for cname in order:
+            group = []
+            n = None
+            for (ps, rhs), sp in zip(rows, splits):
+                if sp is not None and sp[0] != cname:
+                    continue
+                if sp is not None:
+                    n = len(sp[1])
+                group.append((sp, ps[j], [ps[c] for c in others], rhs))
+            arms.append(arm(cname, n, group))
+        left = [c for c in ctors if c not in order] if ctors is not None else None
+        defaults = [(sp, ps[j], [ps[c] for c in others], rhs) for (ps, rhs), sp in zip(rows, splits) if sp is None]
+        if defaults and left != []:
+            if left is not None and descends and any(reads(q, rhs) for _, q, _, rhs in defaults):
+                for cname in left:
+                    n = arity(cname)
+                    if n is None:
+                        self.todo(f'constructor {cname} is not in the dump')
+                    arms.append(arm(cname, n, defaults))
+            else:
+                sub = [(rest, self.named(local_name(self.unparen(q)['i']), simple[j], rhs) if self.is_var(q) else rhs)
+                       for _, q, rest, rhs in defaults]
+                arms.append((cat('_'), self.match_build([simple[c] for c in others], sub)))
+        return E(self.match_doc(simple[j], arms), P_LOW)
+
     def ctor_split(self, n):
         """A constructor pattern as its constructor and the patterns of its fields."""
         n = self.unparen(n)
@@ -1366,6 +1757,28 @@ class Module:
                 return i['head'], []
         elif k is None and n is not None and 'i' in n and not self.is_var(n):
             return self.ident_chain(n)[0][1], []
+        elif k == 'num' and kids(n)[0]['t'] == '0' and (self.info(n) or {}).get('tyHead', 'Nat') == 'Nat':
+            return 'Nat.zero', []
+        elif k == '«term_::_»':
+            tail = self.unparen(kids(n)[2])
+            ti = self.info(tail) if kind(tail) is None and 'i' in tail else None
+            tx = ti.get('tyX') if ti else None
+            if tx and tx.get('c') == 'List' and tx.get('a') and isinstance(kids(n)[0], dict):
+                kids(n)[0]['_ty'] = tx['a'][0]     # the element's type, for a pattern Lean gave none
+            return 'List.cons', [kids(n)[0], kids(n)[2]]
+        elif k == '«term[_]»' and not [x for x in kids(kids(n)[1]) if 't' not in x]:
+            return 'List.nil', []
+        elif k == 'Term.anonymousCtor':
+            i = self.info(n)
+            head = i['tyHead'] if i else (n.get('_ty') or {}).get('c')
+            elems = [x for x in kids(kids(n)[1]) if 't' not in x]
+            tc = self.const(head) if head else None
+            if head == 'Prod' and len(elems) == 2:
+                return 'Prod.mk', elems
+            if tc is not None and tc['kind'] == 'induct' and len(tc['ctors']) == 1:
+                c = self.const(tc['ctors'][0])
+                if c is not None and len(c['binders']) - c['nparams'] == len(elems):
+                    return tc['ctors'][0], elems
         return None
 
     def deep(self, n):
@@ -1373,47 +1786,40 @@ class Module:
         sp = self.ctor_split(n)
         return sp is not None and any(not (self.is_var(a) or self.is_hole(a)) for a in sp[1])
 
-    def flat_arms(self, scrut, rows):
-        """The arms of a match on `scrut` when each may look one constructor deep only, as in
-        the match a recursive function descends by: a pattern inside a constructor's is
-        matched in that constructor's arm. Rows are taken in order, as Lean takes them."""
-        hole = {'k': 'Lean.Parser.Term.hole', 'a': []}
-        arms, done = [], set()
-        for idx, (p, rhs) in enumerate(rows):
-            if self.is_var(p) or self.is_hole(p):
-                arms.append((cat('_'), self.named(local_name(self.unparen(p)['i']), scrut, rhs)
-                             if self.is_var(p) else rhs))
-                break
-            sp = self.ctor_split(p)
-            if sp is None:
-                self.todo('a pattern that is not a constructor, in a recursive function', p)
-            cname, args = sp
+    def rest_arms(self, scrut, p, rhs, done):
+        """The row `t => e`, which takes whatever the rows before it left. In a function that
+        calls itself Heather does not let `e` read the value matched, so there each constructor
+        left has an arm, in which `t` is that constructor of the arm's own fields
+        (issues/fn-recursion-means-the-function.md), at the type Lean gave `t`, since the fields
+        need not name the type's arguments. `done` has the constructors taken."""
+        name = local_name(self.unparen(p)['i'])
+        plain = [(cat('_'), self.named(name, scrut, rhs))]
+        if not self.recursive or not self.descends(scrut) or not done or \
+                not re.search(r'\b' + re.escape(name) + r'\b', render(rhs.doc, 10 ** 6)):
+            return plain
+        first = self.const(next(iter(done)))
+        tc = self.const(first['induct']) if first is not None else None
+        if tc is None:
+            return plain
+        self.workarounds.add('fn-recursion-means-the-function')
+        arms = []
+        for cname in tc['ctors']:
             if cname in done:
                 continue
-            done.add(cname)
-            group = []
-            for q, r in rows[idx:]:
-                sq = self.ctor_split(q)
-                if sq is not None and sq[0] == cname:
-                    group.append((sq[1], r))
-                elif self.is_var(q) or self.is_hole(q):
-                    group.append(([hole] * len(args), self.named(local_name(self.unparen(q)['i']), scrut, r)
-                                  if self.is_var(q) else r))
-                    break
-            if len(group) == 1 and not self.deep(p):
-                arms.append((self.pat(p), rhs))
-                continue
-            names = []
-            for j in range(len(args)):
-                if all(self.is_hole(ps[j]) for ps, _ in group):
-                    names.append('_')
-                    continue
-                given = {local_name(self.unparen(ps[j])['i']) for ps, _ in group if self.is_var(ps[j])}
-                name = given.pop() if len(given) == 1 else self.fresh_name()
-                self.locals_in_decl.add(name)
-                names.append(name)
-            inner = self.match_build([E(nm) for nm in names], group)
-            arms.append((call(self.ctor_name(cname), [cat(nm) for nm in names]), inner))
+            c = self.const(cname)
+            if c is None:
+                self.todo(f'constructor {cname} is not in the dump')
+            fields = []
+            for b in c['binders'][c['nparams']:]:
+                f = local_name(b['n'])
+                if f in self.locals_in_decl or not re.fullmatch(r'\w+', f):
+                    f = self.fresh_name()
+                fields.append(f)
+            cn = self.ctor_name(cname)
+            value = E(call(cn, [cat(f) for f in fields]) if fields else cn)
+            ti = self.info(self.unparen(p))
+            ty = cat(': ', self.ty_expr(ti['tyX']).doc) if ti and ti.get('tyX') is not None else cat()
+            arms.append((value.doc, E(self.block([cat('let ' + name, ty, ' = ', value.doc, ';')], rhs))))
         return arms
 
     def match_doc(self, scrut, alts):
@@ -1513,6 +1919,11 @@ class Module:
             if kids(kids(el)[1]):
                 self.todo('a `let mut`', el)
             decl = kids(kids(el)[3])[0]
+            if kind(decl) == 'Term.letPatDecl' and self.tuple_parts(kids(decl)[0]) is not None:
+                val = kids(decl)[-1]
+                pre = self.hoist(val)
+                stmts = self.tuple_stmts(kids(decl)[0], self.term(val).doc)
+                return pre + stmts[:-1], stmts[-1]
             if kind(decl) != 'Term.letIdDecl':
                 self.todo('a destructuring let', el)
             lid, binders, ty, _eq, val = kids(decl)
@@ -1521,26 +1932,42 @@ class Module:
             name = local_name(kids(lid)[0]['i'])
             self.locals_in_decl.add(name)
             pre = self.hoist(val)
-            return pre, self.let_stmt(name, ty, self.term(val))
+            return pre, self.let_stmt(name, ty, self.term(val), bound=kids(lid)[0])
         elif k == 'Term.doLetArrow':
             if last:
                 self.todo('a do block that ends in a `let`', el)
             if kids(kids(el)[1]):
                 self.todo('a `let mut`', el)
             decl = kids(el)[3]
+            parts_of = None
             if kind(decl) == 'Term.doIdDecl':
                 ident, ty, _arrow, rhs = kids(decl)
                 name = local_name(ident['i'])
             elif kind(decl) == 'Term.doPatDecl' and kind(kids(decl)[0]) == 'Term.hole' and not kids(kids(decl)[4]):
                 ty, rhs = kids(decl)[1], kids(decl)[3]
                 name = '_'
+            elif kind(decl) == 'Term.doPatDecl' and not kids(kids(decl)[4]) and not kids(kids(decl)[1]) and \
+                    self.tuple_parts(kids(decl)[0]) is not None:
+                ty, rhs = kids(decl)[1], kids(decl)[3]
+                name = None
+                parts_of = kids(decl)[0]
             else:
                 self.todo('a destructuring bind', el)
-            if kind(rhs) != 'Term.doExpr':
+            if name is not None:
+                self.locals_in_decl.add(name)
+            if kind(rhs) == 'Term.doExpr':
+                pre = self.hoist(kids(rhs)[0])
+                value = self.term(kids(rhs)[0])
+            elif kind(rhs) == 'Term.doIf':
+                pre, value = self.do_if(kids(rhs)[1:])
+            else:
                 self.todo(f'a bind of {kind(rhs)}', el)
-            self.locals_in_decl.add(name)
-            pre = self.hoist(kids(rhs)[0])
-            return pre, self.let_stmt(name, ty, self.term(kids(rhs)[0]), arrow=' <- ')
+            if parts_of is not None:
+                if getattr(value, 'nested', False):
+                    value = par(value, P_POST)
+                stmts = self.tuple_stmts(parts_of, value.doc, ' <- ')
+                return pre + stmts[:-1], stmts[-1]
+            return pre, self.let_stmt(name, ty, value, arrow=' <- ')
         elif k == 'Term.doIf':
             pre, e = self.do_if(kids(el)[1:])
         elif k == 'Term.doUnless':
@@ -1573,8 +2000,9 @@ class Module:
         pre = self.hoist(condn)
         d = cat('if ', self.term(condn).doc, ' ', self.do_block(seq), ' else ')
         if elifs:
+            # An `else if` is `[[else, if], condition, then, body]`.
             first = kids(elifs[0])
-            rest_parts = [first[2], first[3], first[4], {'k': 'null', 'a': elifs[1:]}, parts[4]]
+            rest_parts = [first[1], first[2], first[3], {'k': 'null', 'a': elifs[1:]}, parts[4]]
             inner_pre, inner = self.do_if(rest_parts)
             d = cat(d, self.block(inner_pre, inner) if inner_pre else inner.doc)
         elif els:
@@ -1683,6 +2111,27 @@ class Module:
                     ' → ', d)
         return E(d, P_LOW)
 
+    def t_exists(self, n):
+        """`∃ x y, P`, with the types Lean found for `x` and `y`."""
+        _ex, binders, _comma, body = kids(n)
+        group_ = kids(binders)[0]
+        if kind(group_) != 'Lean.unbracketedExplicitBinders' or kids(kids(group_)[1]):
+            self.todo('an ∃ whose variables are given types', n)
+        names = []
+        for b in kids(kids(group_)[0]):
+            ident = kids(b)[0]
+            if 'i' not in ident:
+                self.todo('an ∃ of an unnamed variable', n)
+            bi = [i for i in self.infos.get(span(ident), []) if i.get('binder')] or self.infos.get(span(ident), [])
+            if not bi:
+                self.todo('a bound variable whose type the dump does not have', n)
+            names.append((local_name(ident['i']), self.ty_expr(bi[0]['tyX'])))
+        d = self.prop(body).doc
+        for name, ty in reversed(names):
+            self.locals_in_decl.add(name)
+            d = cat('∃ ' + name + ': ', par(ty, P_OR).doc, ', ', d)
+        return E(d, P_LOW)
+
     def t_Term_typeAscription(self, n):
         parts = kids(n)
         inner = parts[1]
@@ -1703,32 +2152,35 @@ class Module:
 
     # ------------------------------------------------------------ patterns
 
-    def pat(self, n):
+    def pat(self, n, ty=None):
+        """A pattern. Lean records no type for a pattern that is not a name, so one written
+        without its constructor, `⟨a, b⟩`, is read at `ty`, the type its place has, where the
+        pattern around it gives that."""
         k = kind(n)
         if k is None and 'i' in n:
             base, fields = self.ident_chain(n)
             if base[0] == 'const' and not fields:
                 c = self.const(base[1])
                 if c and c['kind'] == 'ctor':
-                    return cat(self.ctor_name(base[1]))
+                    return self.ctor_pat(base[1], [])
             name = local_name(n['i'])
             self.locals_in_decl.add(name)
             return cat(name)
         if k == 'Term.hole':
             return cat('_')
         if k == 'Term.paren':
-            return self.pat(kids(n)[1])
+            return self.pat(kids(n)[1], ty)
         if k == 'Term.dotIdent':
             i = self.info(n)
             if i is None or i['head'].startswith('$'):
                 self.todo('unresolved constructor pattern', n)
-            return cat(self.ctor_name(i['head']))
+            return self.ctor_pat(i['head'], [])
         if k == 'Term.app':
             f, argnode = kids(n)
             cname, recv, _ = self.head_and_recv(f)
             if cname is None or recv is not None:
                 self.todo('a pattern that is not a constructor', n)
-            return call(self.ctor_name(cname), [self.pat(a) for a in kids(argnode)])
+            return self.ctor_pat(cname, [self.pat(a) for a in kids(argnode)])
         if k == 'Term.tuple':
             elems = kids(kids(n)[1])
             if not elems:
@@ -1754,11 +2206,19 @@ class Module:
             return d
         if k == '«term_::_»':
             self.need('list')
-            return call('Cons', [self.pat(kids(n)[0]), self.pat(kids(n)[2])])
+            elem = (ty or {}).get('a', [None])[0] if (ty or {}).get('c') == 'List' else None
+            tail = self.unparen(kids(n)[2])
+            if elem is None and kind(tail) is None and 'i' in tail:
+                # the rest of the list is named, and Lean has that name's type
+                ti = self.info(tail)
+                tx = ti.get('tyX') if ti else None
+                if tx and tx.get('c') == 'List' and tx.get('a'):
+                    elem = tx['a'][0]
+            return call('Cons', [self.pat(kids(n)[0], elem), self.pat(kids(n)[2], ty)])
         if k == 'Term.anonymousCtor':
             i = self.info(n)
             elems = [self.pat(x) for x in kids(kids(n)[1]) if 't' not in x]
-            head = i['tyHead'] if i else None
+            head = i['tyHead'] if i else (ty or n.get('_ty') or {}).get('c')
             if head == 'Prod':
                 self.need('pair')
                 d = elems[-1]
@@ -1783,6 +2243,12 @@ class Module:
         if op[0] == 'prefix':
             arg = self.prop(parts[1]) if op[1] == '¬' else self.term(parts[1])
             return E(cat(op[1], par(arg, P_PREFIX).doc), P_PREFIX)
+        if op[0] == 'neg':
+            i = self.info(n)
+            if i is None or i['tyW'] != 'Int':
+                self.todo(f'a negation at {i["tyW"] if i else "an unknown type"}', n)
+            self.need('int')
+            return E(cat(par(self.term(parts[1]), P_POST).doc, '.neg()'))
         l, r = self.term(parts[0]), self.term(parts[2])
         i = self.info(n)
         res = i['tyW'] if i else None
@@ -2085,8 +2551,8 @@ class Module:
                     self.todo('a constructor with a written type', ct)
                 fields = []
                 for bname, how, tynode in bs:
-                    if how != 'explicit':
-                        self.todo('an implicit constructor field', ct)
+                    if how == 'inst' or (how != 'explicit' and bname in (None, '_')):
+                        self.todo('an implicit constructor field without a name', ct)
                     fields.append(cat(local_name(bname) + ': ', self.term(tynode).doc))
                 ctors.append((docs, call(name, fields) if fields else cat(name)))
         if cname in self.clashing:
@@ -2135,6 +2601,57 @@ class Module:
         short = local_name(head.rsplit('.', 1)[-1])
         return short[0].lower() + short[1:]
 
+    def family(self, mods, cname, own, dom, ctor_nodes, tname):
+        """A type of data with one index, written as Heather writes a family: the head names
+        the index, and each constructor says which index it is at. A constructor's implicit
+        arguments are fields."""
+        allb = self.variable_binders(cname, own) + own
+        generics, params = self.unbound(*self.signature(cname, allb, owner_self=False))
+        taken = {local_name(n) for n, _, _ in allb if n}
+        rows = []
+        for ct in ctor_nodes:
+            cdoc, _bar, cmods, ident, csig = kids(ct)
+            bs = self.binders(kids(kids(csig)[0]))
+            tspec = kids(kids(csig)[1])
+            if not tspec:
+                self.todo('a constructor of an indexed family without its type', ct)
+            rt = kids(tspec[0])[1]
+            while kind(rt) == 'Term.depArrow':
+                bs += self.binders([kids(rt)[0]])
+                rt = kids(rt)[2]
+            for bname, how, _ in bs:
+                if how == 'inst' or bname in (None, '_'):
+                    self.todo('a constructor field without a name', ct)
+                taken.add(local_name(bname))
+            rows.append((ct, cmods, ident, bs, rt))
+        name, tynode = dom
+        if name not in (None, '_'):
+            idx = local_name(name)
+        else:
+            base = self.index_base(tynode)
+            idx, k = base, 1
+            while idx in taken:
+                k += 1
+                idx = base + str(k)
+        ctors = []
+        for ct, cmods, ident, bs, rt in rows:
+            docs = self.doc_comment(ct) or self.doc_comment(cmods)
+            fields = []
+            for bname, _, bty in bs:
+                self.locals_in_decl.add(local_name(bname))
+                fields.append(cat(local_name(bname) + ': ', self.prop(bty).doc))
+            cn = self.names[cname + '.' + ident['i']]
+            ctors.append((docs, cat(call(cn, fields) if fields else cn, ': ', self.prop(rt).doc)))
+        if cname in self.clashing:
+            self.workarounds.add(self.clashing[cname])
+        head = cat('inductive ' + tname)
+        if generics:
+            head = cat(head, '<' + ', '.join(generics) + '>')
+        if params:
+            head = cat(head, '(', nest(fill(params)), ')')
+        head = cat(head, ': (' + idx + ': ', self.prop(tynode).doc, ') → Type')
+        return [self.with_docs(self.doc_comment(mods), self.braced_list(head, ctors))]
+
     def relation(self, mods, body, cname, c, parts, tname):
         """An inductive relation with indices. A family here has one index, so the indices are
         parameters and each constructor ends with an equation per index (README, departure D8).
@@ -2155,9 +2672,12 @@ class Module:
                 for name, how, tynode in self.binders([kids(t)[0]]):
                     doms.append((name, tynode))
             t = kids(t)[2]
+        ctor_nodes = [ct for p in parts if kind(p) == 'null' for ct in kids(p) if kind(ct) == 'Command.ctor']
+        if kind(t) != 'Term.prop' and len(doms) == 1 and c['nindices'] == 1:
+            self.workarounds.discard('indexed-families')
+            return self.family(mods, cname, own, doms[0], ctor_nodes, tname)
         if kind(t) != 'Term.prop' or len(doms) != c['nindices']:
             self.todo('an indexed family of data', body)
-        ctor_nodes = [ct for p in parts if kind(p) == 'null' for ct in kids(p) if kind(ct) == 'Command.ctor']
         allb = self.variable_binders(cname, own) + own
         generics, params = self.unbound(*self.signature(cname, allb, owner_self=False))
         taken = {local_name(n) for n, _, _ in allb if n}
@@ -2374,8 +2894,23 @@ class Module:
             is_self = oc is not None and oc['kind'] == 'induct' and head == owner and \
                 not any('self ' in render(q, 10 ** 6) for q in params)
             params.append(cat(('self ' if is_self else '') + name + ': ', self.term(dom).doc))
+        if self.rec_arg is not None and self.rec_name is None and self.const(cname):
+            nb = len(self.const(cname)['binders'])
+            extra, u = 0, t
+            while kind(u) in ('Term.arrow', 'Term.depArrow'):
+                extra += 1 if kind(u) == 'Term.arrow' else len(self.binders([kids(u)[0]]))
+                u = kids(u)[2]
+            first = nb - extra - npats
+            if first <= self.rec_arg < first + npats:
+                self.rec_name = names[self.rec_arg - first]
         ret = self.prop(t)
-        body = self.match_build([E(x) for x in names], rows)
+        scruts = [E(x) for x in names]
+        for j, sc in enumerate(scruts):
+            # a type that names an earlier argument: enough for `dependent` to see
+            dom = doms[j][1] if j < len(doms) else None
+            roots = {a['i'].split('.')[0] for a in atoms(dom) if 'i' in a} if dom is not None else set()
+            sc.ty = {'a': [{'v': local_name(r)} for r in roots]}
+        body = self.match_build(scruts, rows)
         if lam:
             body = E(cat('λ ' + ' '.join(lam) + ' => ', body.doc), P_LOW)
         docs = self.doc_comment(mods)
@@ -2438,16 +2973,59 @@ class Module:
     # ------------------------------------------------------------ module
 
     def mentions_self(self, body):
-        """Whether the declaration at hand names itself."""
+        """Whether the declaration at hand names itself: Lean recorded a structural recursion
+        for it, or its body names it where Lean elaborated a local for it (`$fvar`, or `$mdata`
+        around a recursive call)."""
         d = self.declaring
         if not d:
             return False
+        dc = self.const(d)
+        if dc is not None and dc.get('recArg') is not None:
+            return True
         short = d.rsplit('.', 1)[-1]
+        # the name in the declaration's own header is not a use of it
+        header = {id(a) for c in kids(body) if kind(c) == 'Command.declId' for a in atoms(c)}
         for a in atoms(body):
+            if id(a) in header:
+                continue
             if 'i' in a and a['i'].rsplit('.', 1)[-1] == short and a['i'] not in self.bound:
-                if any(i['head'] == '$fvar' for i in self.infos.get((a['p'], a['e']), [])):
+                if any(i['head'] in ('$fvar', '$mdata') for i in self.infos.get((a['p'], a['e']), [])):
                     return True
         return False
+
+    def rename_shadowing(self, body):
+        """In a function that calls itself, a pattern variable that rebinds one of its
+        parameters' names (`| .next k, .succ left => … upTo left`) gets a name of its own in its
+        row: where the recursion is lowered at the top, a parameter's name bound again anywhere
+        in the body keeps that lowering away (issues/recursion-rebound-parameter-name.md)."""
+        dc = self.const(self.declaring) if self.declaring else None
+        if dc is None:
+            return
+        params = {b['n'] for b in dc['binders']}
+        taken = {a['i'] for a in atoms(body) if 'i' in a}
+
+        def walk(n):
+            if kind(n) == 'Term.matchAlt':
+                pats, rhs = kids(n)[1], kids(n)[3]
+                # a variable that is a whole column's pattern names that argument itself
+                whole = {id(self.unparen(p)) for alt in kids(pats) for p in kids(alt) if 't' not in p}
+                binders = [a for a in atoms(pats) if 'i' in a and a['i'] in params and id(a) not in whole and
+                           any(i['head'] == '$fvar' for i in self.infos.get((a.get('p'), a.get('e')), []))]
+                for a in binders:
+                    old = a['i']
+                    new, k = old + '2', 2
+                    while new in taken:
+                        k += 1
+                        new = old + str(k)
+                    taken.add(new)
+                    # the source's text stays, since the dump's spans are its offsets
+                    for b in [a] + [b for b in atoms(rhs) if b.get('i') == old or b.get('i', '').startswith(old + '.')]:
+                        b['i'] = new + b['i'][len(old):]
+                        b['_rename'] = new
+                    self.workarounds.add('recursion-rebound-parameter-name')
+            for c in kids(n):
+                walk(c)
+        walk(body)
 
     def pattern_bound(self, n):
         """Names a declaration's body binds: in patterns, `fun` and `let`."""
@@ -2488,6 +3066,10 @@ class Module:
         mods, body = kids(cmd)
         bk = kind(body)
         self.locals_in_decl = {a['i'] for a in atoms(body) if 'i' in a}
+        LOCAL_RENAMES.clear()
+        if self.applies_local(body, 'j'):
+            LOCAL_RENAMES['j'] = 'jx'
+            self.workarounds.add('special-forms-as-declarations')
         self.declaring = self.declared_name(body) if any(kind(x) == 'Command.declId' for x in kids(body)) else None
         # names the declaration binds: its own binders and those of the variables in scope
         self.bound = {a['i'] for x in kids(body) if kind(x) in ('Command.optDeclSig', 'Command.declSig')
@@ -2495,6 +3077,18 @@ class Module:
         self.bound |= {n for n, _, _ in self.variables if n}
         self.bound |= self.pattern_bound(body)
         self.recursive = self.mentions_self(body)
+        if self.recursive:
+            self.rename_shadowing(body)
+            self.bound |= self.pattern_bound(body)
+        # the parameter Lean's structural recursion descends on, by its name where it has one;
+        # `equations` names an argument the source only matches
+        dc = self.const(self.declaring) if self.declaring else None
+        self.rec_arg = dc.get('recArg') if dc else None
+        self.rec_name = None
+        if self.rec_arg is not None:
+            bn = dc['binders'][self.rec_arg]['n']
+            if '_@' not in bn and '✝' not in bn:
+                self.rec_name = local_name(bn)
         if bk == 'Command.theorem':
             self.theorems = getattr(self, 'theorems', 0) + 1
             raise Unsupported('THEOREM')
@@ -2504,6 +3098,18 @@ class Module:
         if h is None:
             self.todo(f'no rule for {bk}', cmd)
         return h(mods, body)
+
+    def applies_local(self, n, name):
+        """Whether a name the source binds is applied somewhere in `n`: `j b`."""
+        if not isinstance(n, dict):
+            return False
+        if kind(n) == 'Term.app':
+            f = kids(n)[0]
+            if kind(f) is None and f.get('raw') == name:
+                i = self.info(f)
+                if i is None or i['head'] == '$fvar':
+                    return True
+        return any(self.applies_local(c, name) for c in kids(n) if isinstance(c, dict))
 
     def module_doc(self):
         for cmd in self.commands:
@@ -2589,7 +3195,7 @@ def atoms_nodes(n, k):
 CLOSED_WIDTH = re.compile(r'(?:X86\.)?(?:Bits|BitVec) [\d\s()+*]+')
 
 # Syntax kinds whose names are not Python identifiers.
-SPECIAL = {'BitVec.«term__#__»': 't_bits_lit', '«term[_]»': 't_list_lit'}
+SPECIAL = {'BitVec.«term__#__»': 't_bits_lit', '«term[_]»': 't_list_lit', '«term∃_,_»': 't_exists'}
 
 # The name an unnamed argument takes, by its type.
 PARAM_NAMES = {'Nat': 'n', 'Int': 'i', 'Bool': 'b', 'X86.Bits': 'x', 'BitVec': 'x', 'List': 'xs', 'Option': 'o'}
@@ -2601,6 +3207,7 @@ OPS = {
     '«term_&&&_»': ('bits', '&', P_BAND), '«term_|||_»': ('bits', '|', P_BOR), '«term_^^^_»': ('bits', '⊕', P_XOR),
     '«term_<<<_»': ('bits', '<<', P_SHIFT), '«term_>>>_»': ('bits', '>>', P_SHIFT),
     '«term~~~_»': ('prefix', '~'), 'term!_': ('prefix', '!'), '«term¬_»': ('prefix', '¬'),
+    '«term-_»': ('neg',),
     '«term_++_»': ('append',), '«term_&&_»': ('bool', '&&', P_AND), '«term_||_»': ('bool', '||', P_OR),
     '«term_==_»': ('eq', '=='), '«term_!=_»': ('eq', '!='),
     '«term_<_»': ('cmp', '<', False), '«term_≤_»': ('cmp', '<=', False),

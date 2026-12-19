@@ -17,12 +17,20 @@ it, what it keeps between runs, and how to change it.
    command of the file it writes the syntax tree, and beside it what the
    elaborator found: for every term the constant it resolved to, its type
    and the type expected of it, and the signature of every constant named.
+   For a function defined by structural recursion it records the argument
+   Lean recurses on (`recArg`). Where the source leaves Lean to find a
+   term, it records the term Lean found (`exX`): a `_`, a constructor whose
+   fields are implicit, and a call whose type parameters only the expected
+   type fixes, through an alias its result is written with.
    The result is one JSON file for each module.
 2. **`model_types.py`** reads all the dumps and writes
    `model-types.json`, the names of the model's types. A constructor that
    would be spelled as one of them is renamed where its type is declared
    (`issues/type-and-constructor-of-one-name.md`), and that has to be known
-   before the first module is printed.
+   before the first module is printed. Beside it, `model-type-paths.json`
+   lists every type by its full Lean name, for the path rule: a
+   definition's owner is the longest part of its name that is a type
+   (`issues/path-owner-must-be-a-type.md`).
 3. **`translate.py`** prints one Heather module from one dump. It does not
    parse Lean and does not guess what a name means: which function a dotted
    name is, which arguments are implicit, what type a `fun` has, all come
@@ -89,7 +97,8 @@ constructor and `⟦d:X86.Feature.sse3⟧` for a definition, and
 **`vectors.py`** writes the spelling this importer gave it, from
 `names.json` and the same path rule `translate.py` uses. A constructor is
 written `Type::Ctor`, so the test module need not know which types share a
-name; a constructor with no name recorded is an error.
+name, unless its name already carries its type's (`FloatException_Invalid`);
+a constructor with no name recorded is an error.
 
 **`vectors.sh`** runs a generator, the name pass and `scripts/fmt`:
 
@@ -114,6 +123,7 @@ compared, or the README says which are not.
 |---|---|---|
 | `names.json` | The Heather name of every constructor printed so far; `type:` the name of a type that had to be renamed (`Sem.Env` is `Sem_Env`); `large:` the aliases that are one universe up because they mention `Prop`; `module:` the Lean module that declares each type | `translate.py`, a module at a time, in order |
 | `model-types.json` | The names of the model's types | `model_types.py` |
+| `model-type-paths.json` | Every type of the model by its full Lean name | `model_types.py` |
 | `overrides/<Lean module>.hthr` | Declarations written by hand for that module: `//@ replace <Lean name>` … `//@ end`, `//@ omit <Lean name>`, and `//@ header` … `//@ end` for lines of its header | by hand; none so far |
 
 `names.json` is why modules are printed in import order: a module's
@@ -139,7 +149,12 @@ the spelling can be turned back by script when the gap closes.
 | `inductive` with indices | indices as parameters, an equation for each in every constructor | `relation` |
 | `[DecidableEq π]` on a type | the equality test as the type's first value parameter | `unbound` |
 | `match` on several values, whole-value names, or-patterns | a pair; `_` and a `let`; a row for each alternative | `match_build`, `match_rows` |
-| a deep pattern in a recursive function | a match inside the constructor's arm | `flat_arms` |
+| a deep pattern in a recursive function, or across several values in a dependent or recursive `match` | one `match` a column at a time, constructors in the order the rows name them; a row that names the whole value rebuilds it with `let` only where the recursion descends through it | `matrix_match`, `ctor_split`, `rest_arms` |
+| a pattern variable that rebinds a parameter's name in a recursive function | the name with a number (`left2`) | `rename_shadowing` |
+| `_` as an argument | the term Lean found | `t_Term_hole` |
+| a call whose type parameters come from the expected type through an alias result | the type arguments written (`ex86Memory<P>(p)`) | `model_call`, `unfixed_generics` |
+| a name under `X86.Insn` | without `Insn`: the namespace is not written | `OPEN_NAMESPACES`, `root_len` |
+| `Lts.Steps`, `Lts.Trace` | the hand-written functions of `lib/x86/base/lts.hthr`, without type arguments | `NAME_OVERRIDES`, `HAND_FUNCTIONS` |
 | `do`, `←`, `return`, `if`/`match` in `do` | a block with `let x <- e;`, `(<- e)`, `Pointed::ret(…)` | `do_seq`, `do_element`, `hoist` |
 | a `do` block that is an argument | a block of its own, with `M := <carrier>` on its `Pointed::ret` | `t_Term_do`, `carrier_arg` |
 | `instance : Monad M` | `instance Bind<M>` and `instance Pointed<M>` | `d_instance` |

@@ -8,7 +8,8 @@ the Heather text names a constructor of the model and `⟦d:X86.Feature.sse3⟧`
 where it names a definition. This pass, on standard input to standard
 output, puts the name the importer gave it there: a constructor as
 `Type::Constructor` (names.json has the constructor's name; qualified, so
-that the test module need not know which types share one; a structure's
+that the test module need not know which types share one, unless the name
+already carries its type's, as `FloatException_Invalid`; a structure's
 `mk` as the type's name), a definition by the importer's path rule
 (`Feature::sse3`). A constructor the importer has
 not named yet is an error, not a guess.
@@ -39,7 +40,11 @@ def main():
                 return heather_path(names, cname[:-len('.mk')])
             missing.add(cname)
             return m.group(0)
-        return heather_path(names, cname.rsplit('.', 1)[0]) + '::' + names[cname]
+        owner = heather_path(names, cname.rsplit('.', 1)[0])
+        if names[cname].startswith(owner.rsplit('::', 1)[-1] + '_'):
+            # already spelled with its type's name (`FloatException_Invalid`)
+            return names[cname]
+        return owner + '::' + names[cname]
 
     text = re.sub(r'⟦([cd]):([^⟧]+)⟧', spell, sys.stdin.read())
     if missing:

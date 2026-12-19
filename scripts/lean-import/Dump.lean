@@ -112,11 +112,54 @@ partial def infoJson (ctx : ContextInfo) (t : InfoTree) (acc : IO.Ref (Array Jso
             | none => pure ("", "")
           let tyX ← try exprJson ty catch _ => pure Json.null
           used.modify fun s => ty.getUsedConstants.foldl (fun s n => s.insert n) s
-          pure <| Json.mkObj [("p", toJson p.byteIdx), ("e", toJson e.byteIdx),
+          -- The term itself where the source leaves part of it unwritten: a `_`, and a
+          -- constructor with implicit fields.
+          let unwritten ← if ti.stx.getKind == ``Lean.Parser.Term.hole then pure true else
+            match ex.getAppFn with
+            | .const n _ =>
+              match (← getEnv).find? n with
+              | some (.ctorInfo c) => forallTelescope c.type fun xs _ => do
+                  let mut any := false
+                  for x in xs[c.numParams:] do
+                    if (← x.fvarId!.getDecl).binderInfo != .default then any := true
+                  pure any
+              -- a function with a type parameter that none of its explicit parameters' types
+              -- names, called where the type expected of it is spelled otherwise than its own:
+              -- only unfolding one of them fixes the parameter
+              -- (or where nothing is expected of it, as the receiver of `(f x).g`, and its type
+              -- is a type-level function's)
+              | some (.defnInfo d) => do
+                let env ← getEnv
+                let alias := match ty.getAppFn with
+                  | .const m _ => match env.find? m with
+                    | some (.defnInfo _) => true
+                    | _ => false
+                  | _ => false
+                if (expHead == "" && !alias) || expHead == headOf ty then pure false else
+                forallTelescope d.type fun xs _ => do
+                  let mut any := false
+                  for x in xs do
+                    let decl ← x.fvarId!.getDecl
+                    if decl.binderInfo == .implicit && (← whnf decl.type).isSort then
+                      let mut named := false
+                      for y in xs do
+                        let dy ← y.fvarId!.getDecl
+                        if dy.binderInfo == .default && dy.type.containsFVar x.fvarId! then named := true
+                      if !named then any := true
+                  pure any
+              | _ => pure false
+            | _ => pure false
+          let exX ← if unwritten then
+              (do
+                used.modify fun s => ex.getUsedConstants.foldl (fun s n => s.insert n) s
+                let j ← try exprJson ex catch _ => pure Json.null
+                pure [("exX", j)])
+            else pure []
+          pure <| Json.mkObj ([("p", toJson p.byteIdx), ("e", toJson e.byteIdx),
             ("sk", toString ti.stx.getKind), ("head", headOf ex), ("n", toJson ex.getAppNumArgs),
             ("ty", tyS), ("tyHead", headOf ty), ("tyW", headOf tyW), ("tyX", tyX), ("exp", exp),
             ("expHead", expHead),
-            ("binder", toJson ti.isBinder), ("elab", toString ti.elaborator)]
+            ("binder", toJson ti.isBinder), ("elab", toString ti.elaborator)] ++ exX)
         acc.modify (·.push j)
       | _, _ => pure ()
     | _ => pure ())
@@ -168,7 +211,12 @@ def constJson (env : Environment) (n : Name) : MetaM Json := do
       let proj ← match ← getProjectionFnInfo? n with
         | some p => pure [("proj", toJson true), ("projCtor", Json.str (toString p.ctorName))]
         | none => pure []
-      pure ([("kind", Json.str "defn"), ("valHead", Json.str valHead)] ++ proj)
+      -- the parameter structural recursion descends on, which the copy may not name in the
+      -- arms of its own match (issues/fn-recursion-means-the-function.md)
+      let recArg := match Lean.Elab.Structural.eqnInfoExt.find? env n with
+        | some info => [("recArg", toJson info.recArgPos)]
+        | none => []
+      pure ([("kind", Json.str "defn"), ("valHead", Json.str valHead)] ++ proj ++ recArg)
     | .thmInfo _ => pure [("kind", Json.str "thm")]
     | .opaqueInfo _ => pure [("kind", Json.str "opaque")]
     | .axiomInfo _ => pure [("kind", Json.str "axiom")]
