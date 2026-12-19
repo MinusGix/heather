@@ -1084,3 +1084,20 @@ fn maximal_variable_is_unbound() {
         Err(Error::Unbound(u32::MAX))
     );
 }
+
+#[test]
+fn atom_conversion_at_fuel_and_depth_limits() {
+    let mut env = Env::default();
+    env.check_decl(&def(nat(), zero()), 4).unwrap();
+    assert_eq!(
+        env.check_decl(&def(nat(), zero()), 3).unwrap_err(),
+        Error::Fuel
+    );
+    add(&mut env, axiom(nat()));
+    let body = (0..159).fold(con(0), |x, _| succ(x));
+    env.check_decl(&def(nat(), body.clone()), GAS).unwrap();
+    assert_eq!(
+        env.check_decl(&def(nat(), succ(body)), GAS).unwrap_err(),
+        Error::Depth
+    );
+}

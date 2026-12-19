@@ -362,13 +362,25 @@ impl Checker<'_> {
         }
     }
     fn rigid_inner(&mut self, x: E, y: E) -> Result<bool> {
-        self.f.tick()?;
-        if self.same_atom(x, y) || self.db.converted.contains(&(x, y)) {
-            return Ok(true);
-        }
-        let l = self.whnf(x)?;
-        let r = self.whnf(y)?;
-        let (p, q) = (self.db.node(l), self.db.node(r));
+        // Meter computed successors individually without nesting Rust calls.
+        let (mut left, mut right) = (x, y);
+        let (l, r, p, q) = loop {
+            self.f.tick()?;
+            if self.same_atom(left, right) || self.db.converted.contains(&(left, right)) {
+                return Ok(true);
+            }
+            let l = self.whnf(left)?;
+            let r = self.whnf(right)?;
+            let (p, q) = (self.db.node(l), self.db.node(r));
+            let [a, b, ..] = p.operands;
+            let [u, v, ..] = q.operands;
+            (left, right) = match (p.tag, q.tag) {
+                (Succ, Succ) => (E(a), E(u)),
+                (Succ, NatLit) if wide(u, v) > 0 => (E(a), self.db.literal(wide(u, v) - 1)?),
+                (NatLit, Succ) if wide(a, b) > 0 => (E(u), self.db.literal(wide(a, b) - 1)?),
+                _ => break (l, r, p, q),
+            };
+        };
         let [a, b, c, d] = p.operands.map(E);
         let [u, v, w, z] = q.operands.map(E);
         let ok = match (p.tag, q.tag) {
@@ -395,7 +407,7 @@ impl Checker<'_> {
                 }
                 true
             }
-            (Fst, Fst) | (Snd, Snd) | (Succ, Succ) | (Squash, Squash) => self.rigid(a, u)?,
+            (Fst, Fst) | (Snd, Snd) | (Squash, Squash) => self.rigid(a, u)?,
             (Id, Id) | (SEq, SEq) => {
                 self.rigid(a, u)? && self.equal(b, v, a)? && self.equal(c, w, a)?
             }
@@ -407,18 +419,6 @@ impl Checker<'_> {
             (J, J) => self.same_family(a, u)? && self.term(c, w)? && self.term(b, v)?,
             (Zero, NatLit) => wide(u.0, v.0) == 0,
             (NatLit, Zero) => wide(a.0, b.0) == 0,
-            (Succ, NatLit) | (NatLit, Succ) => {
-                let (s, n) = if p.tag == Succ {
-                    (a, wide(u.0, v.0))
-                } else {
-                    (u, wide(a.0, b.0))
-                };
-                if n == 0 {
-                    return Ok(false);
-                }
-                let pred = self.db.literal(n - 1)?;
-                self.rigid(s, pred)?
-            }
             (ElimNat, ElimNat) => {
                 self.same_family(a, u)?
                     && self.term(b, v)?

@@ -249,15 +249,15 @@ impl Fuel {
         Ok(())
     }
     pub fn levels(&mut self, e: &Expr, args: &[L]) -> Result<Expr> {
+        if args.is_empty() {
+            return Ok(e.clone());
+        }
         self.enter()?;
         let result = self.levels_inner(e, args);
         self.leave();
         result
     }
     fn levels_inner(&mut self, e: &Expr, args: &[L]) -> Result<Expr> {
-        if args.is_empty() {
-            return Ok(e.clone());
-        }
         self.tick()?;
         Ok(e.map(
             self,

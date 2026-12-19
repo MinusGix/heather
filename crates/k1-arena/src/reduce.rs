@@ -1,6 +1,8 @@
 //! Universe instantiation and weak-head reduction on flat nodes.
 use super::*;
 
+const MAX_PENDING: usize = 4096;
+
 impl Arena {
     pub(super) fn make_nat_types(&mut self) -> Result<(E, E)> {
         let zero = self.intern_level(&L::zero())?;
@@ -108,91 +110,106 @@ impl Checker<'_> {
     }
     fn reduce_head(&mut self, mut e: E) -> Result<E> {
         let mut stack = vec![];
-        loop {
+        // Each suspended eliminator owns its unapplied arguments. Descent
+        // costs a head tick and each frame resumes at most once. Bound heap
+        // nesting separately from the 160 recursive Rust calls.
+        let mut pending = Vec::new();
+        'reduce: loop {
             self.f.tick()?;
             let n = self.db.node(e);
             let [a, b, c, d] = n.operands.map(E);
-            e = match n.tag {
+            let target = match n.tag {
                 App => {
                     stack.push(b);
-                    a
+                    e = a;
+                    continue;
                 }
-                Lam if !stack.is_empty() => self.sub(b, stack.pop().unwrap())?,
+                Lam if !stack.is_empty() => {
+                    e = self.sub(b, stack.pop().unwrap())?;
+                    continue;
+                }
                 Const => {
                     if let Some(body) = self.constant(n, true)? {
-                        body
-                    } else if !matches!(
-                        self.db.kinds.get(&n.operands[0]),
-                        Some(nominal::Kind::Rec { .. } | nominal::Kind::Proj { .. })
-                    ) {
-                        break;
-                    } else {
-                        // Prepay the reversals and drain, including retained arguments.
-                        self.f.charge(stack.len())?;
-                        stack.reverse();
-                        let Some((v, used)) = self.iota(n, &stack)? else {
-                            stack.reverse();
-                            break;
-                        };
-                        stack.drain(..used);
-                        stack.reverse();
-                        v
+                        e = body;
+                        continue;
                     }
-                }
-                Fst | Snd => {
-                    let p = self.whnf(a)?;
-                    let Ok([_, x, y, _]) = self.expect(p, Pair) else {
-                        break;
-                    };
-                    if n.tag == Fst { x } else { y }
-                }
-                J => {
-                    let p = self.whnf(c)?;
-                    if self.db.node(p).tag != Refl {
-                        break;
-                    }
-                    b
-                }
-                ElimSquash | UnsquashEmpty => {
-                    let p = self.whnf(if n.tag == ElimSquash { c } else { a })?;
-                    let Ok([_, x, ..]) = self.expect(p, MkSquash) else {
-                        break;
-                    };
-                    if n.tag == ElimSquash {
-                        self.db.make(App, &[b, x])?
-                    } else {
-                        x
-                    }
-                }
-                ElimNat => {
-                    let t = self.whnf(d)?;
-                    let s = self.db.node(t);
-                    let [lo, hi, ..] = s.operands;
-                    let pred = match s.tag {
-                        Zero => {
-                            e = b;
-                            continue;
+                    match self.db.kinds.get(&a.0) {
+                        Some(nominal::Kind::Rec {
+                            prefix, indices, ..
+                        }) => stack.iter().rev().nth(prefix + indices).copied(),
+                        Some(nominal::Kind::Proj { target, .. }) => {
+                            stack.iter().rev().nth(*target).copied()
                         }
-                        NatLit if wide(lo, hi) == 0 => {
-                            e = b;
-                            continue;
-                        }
-                        NatLit => self.db.literal(wide(lo, hi) - 1)?,
-                        Succ => E(lo),
-                        _ => break,
-                    };
-                    let ih = self.db.make(ElimNat, &[a, b, c, pred])?;
-                    stack.push(ih);
-                    stack.push(pred);
-                    c
+                        _ => None,
+                    }
                 }
-                _ => break,
+                Fst | Snd | UnsquashEmpty => Some(a),
+                J | ElimSquash => Some(c),
+                ElimNat => Some(d),
+                _ => None,
+            };
+            if let Some(t) = target {
+                if pending.len() >= MAX_PENDING {
+                    return Err(Error::Depth);
+                }
+                pending.push((e, stack));
+                e = t;
+                stack = vec![];
+                continue;
+            }
+            loop {
+                let scrut = stack
+                    .into_iter()
+                    .rev()
+                    .try_fold(e, |f, x| self.db.make(App, &[f, x]))?;
+                let Some(frame) = pending.pop() else {
+                    self.f.leave();
+                    return Ok(scrut);
+                };
+                (e, stack) = frame;
+                if let Some(next) = self.resume(self.db.node(e), &mut stack, scrut)? {
+                    e = next;
+                    continue 'reduce;
+                }
+                // Stuck: retain the original operand, as for neutral spines.
             }
         }
-        self.f.leave();
-        stack
-            .into_iter()
-            .rev()
-            .try_fold(e, |f, x| self.db.make(App, &[f, x]))
+    }
+
+    fn resume(&mut self, n: Node, stack: &mut Vec<E>, scrut: E) -> Result<Option<E>> {
+        let [a, b, c, _] = n.operands.map(E);
+        let s = self.db.node(scrut);
+        let [lo, hi, ..] = s.operands;
+        Ok(Some(match (n.tag, s.tag) {
+            (Const, _) => {
+                self.f.charge(stack.len())?;
+                stack.reverse();
+                let step = self.iota(n, stack, scrut)?;
+                stack.reverse();
+                let Some((value, used)) = step else {
+                    return Ok(None);
+                };
+                stack.truncate(stack.len() - used);
+                value
+            }
+            (Fst, Pair) | (UnsquashEmpty, MkSquash) => E(hi),
+            (Snd, Pair) => E(s.operands[2]),
+            (J, Refl) => b,
+            (ElimSquash, MkSquash) => self.db.make(App, &[b, E(hi)])?,
+            (ElimNat, Zero) => b,
+            (ElimNat, NatLit) if wide(lo, hi) == 0 => b,
+            (ElimNat, Succ | NatLit) => {
+                let pred = if s.tag == Succ {
+                    E(lo)
+                } else {
+                    self.db.literal(wide(lo, hi) - 1)?
+                };
+                let ih = self.db.make(ElimNat, &[a, b, c, pred])?;
+                stack.push(ih);
+                stack.push(pred);
+                c
+            }
+            _ => return Ok(None),
+        }))
     }
 }

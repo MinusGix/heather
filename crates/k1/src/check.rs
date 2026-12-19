@@ -1,5 +1,18 @@
 use super::*;
 
+// Avoid unfolding shared terms and freshly allocated monomorphic atoms.
+// Never use recursive Expr equality on untrusted terms.
+fn same_atom(a: &Expr, b: &Expr) -> bool {
+    std::ptr::eq(&**a, &**b)
+        || match (&**a, &**b) {
+            (Nat, Nat) | (Zero, Zero) => true,
+            (Var(i), Var(j)) => i == j,
+            (NatLit(i), NatLit(j)) => i == j,
+            (Const(i, l), Const(j, r)) => i == j && l.is_empty() && r.is_empty(),
+            _ => false,
+        }
+}
+
 fn nat() -> Expr {
     Nat.expr()
 }
@@ -205,7 +218,7 @@ impl Checker<'_> {
     }
     fn equal_inner(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
         self.f.tick()?;
-        if std::ptr::eq(&**a, &**b) {
+        if same_atom(a, b) {
             return Ok(true);
         }
         match &*self.whnf(ty)? {
@@ -235,7 +248,32 @@ impl Checker<'_> {
         let u = self.infer(b)?;
         Ok(self.types(&t, &u)? && self.equal(a, b, &t)?)
     }
+    // Hashes only reject. Confirm small argument trees exactly before
+    // re-inferring them on dependent neutral spines. Limit speculative
+    // work even for shared DAGs and fall back to ordinary conversion.
+    fn same_argument(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        let mut todo = vec![(a, b)];
+        for _ in 0..32 {
+            let Some((x, y)) = todo.pop() else {
+                return Ok(true);
+            };
+            self.f.tick()?;
+            if same_atom(x, y) {
+                continue;
+            }
+            match (&**x, &**y) {
+                (App(f, x), App(g, y)) | (Lam(f, x), Lam(g, y)) | (Pi(f, x), Pi(g, y)) => {
+                    todo.extend([(f, g), (x, y)])
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(todo.is_empty())
+    }
     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        if a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? {
+            return Ok(true);
+        }
         let t = self.infer(a)?;
         self.equal(a, b, &t)
     }
@@ -249,12 +287,24 @@ impl Checker<'_> {
         result
     }
     fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-        self.f.tick()?;
-        if std::ptr::eq(&**a, &**b) {
-            return Ok(true);
-        }
-        let x = self.whnf(a)?;
-        let y = self.whnf(b)?;
+        // Computed successors can greatly outnumber the input syntax.
+        // Charge each predecessor comparison without nesting Rust calls.
+        let (mut left, mut right) = (a.clone(), b.clone());
+        let (x, y) = loop {
+            self.f.tick()?;
+            if same_atom(&left, &right) {
+                return Ok(true);
+            }
+            let x = self.whnf(&left)?;
+            let y = self.whnf(&right)?;
+            (left, right) = match (&*x, &*y) {
+                (Succ(a), Succ(b)) => (a.clone(), b.clone()),
+                (Succ(a), NatLit(n)) | (NatLit(n), Succ(a)) if *n > 0 => {
+                    (a.clone(), NatLit(n - 1).expr())
+                }
+                _ => break (x, y),
+            };
+        };
         Ok(match (&*x, &*y) {
             (Var(i), Var(j)) => i == j,
             (Const(i, l), Const(j, r)) => i == j && l == r,
@@ -281,7 +331,7 @@ impl Checker<'_> {
                 }
                 true
             }
-            (Fst(a), Fst(b)) | (Snd(a), Snd(b)) | (Succ(a), Succ(b)) => self.rigid(a, b)?,
+            (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => self.rigid(a, b)?,
             (Squash(a), Squash(b)) => self.types(a, b)?,
             (Id(t, a, b), Id(u, c, d)) | (SEq(t, a, b), SEq(u, c, d)) => {
                 self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
@@ -296,9 +346,6 @@ impl Checker<'_> {
             }
             (Nat, Nat) | (Zero, Zero) | (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
             (NatLit(i), NatLit(j)) => i == j,
-            (Succ(a), NatLit(n)) | (NatLit(n), Succ(a)) if *n > 0 => {
-                self.rigid(a, &NatLit(n - 1).expr())?
-            }
             (ElimNat(m, b, s, t), ElimNat(n, c, r, u)) => {
                 self.same_family(m, n)?
                     && self.term(b, c)?

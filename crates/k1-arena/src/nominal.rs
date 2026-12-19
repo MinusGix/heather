@@ -590,7 +590,7 @@ impl Checker<'_> {
 impl Checker<'_> {
     // Only a saturated eliminator forces its target. Leave any extra
     // applications on the caller's stack.
-    pub(super) fn iota(&mut self, elim: Node, args: &[E]) -> Result<Option<(E, usize)>> {
+    pub(super) fn iota(&mut self, elim: Node, args: &[E], mut h: E) -> Result<Option<(E, usize)>> {
         let id = elim.operands[0];
         let pos = match self.db.kinds.get(&id) {
             Some(Kind::Rec {
@@ -599,10 +599,6 @@ impl Checker<'_> {
             Some(Kind::Proj { target, .. }) => *target,
             _ => return Ok(None),
         };
-        let Some(&t) = args.get(pos) else {
-            return Ok(None);
-        };
-        let mut h = self.whnf(t)?;
         let mut values = vec![];
         while let Ok([f, x, ..]) = self.expect(h, App) {
             self.f.tick()?;

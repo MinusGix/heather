@@ -1,5 +1,7 @@
 use super::*;
 
+const MAX_PENDING: usize = 4096;
+
 impl Checker<'_> {
     pub(super) fn whnf(&mut self, e: &Expr) -> Result<Expr> {
         self.f.enter()?;
@@ -10,79 +12,106 @@ impl Checker<'_> {
     fn whnf_inner(&mut self, e: &Expr) -> Result<Expr> {
         let mut cur = e.clone();
         let mut stack = vec![];
-        loop {
+        // Each suspended eliminator owns its unapplied arguments. Descent
+        // costs a head tick and each frame resumes at most once. Bound heap
+        // nesting separately from the 160 recursive Rust calls.
+        let mut pending = Vec::new();
+        'reduce: loop {
             self.f.tick()?;
-            cur = match &*cur {
+            let target = match &*cur {
                 App(f, a) => {
                     stack.push(a.clone());
-                    f.clone()
+                    cur = f.clone();
+                    continue;
                 }
-                Lam(_, body) if !stack.is_empty() => self.f.sub(body, &stack.pop().unwrap())?,
-                Const(i, ls) => {
-                    let kind = &self.env.lookup(&self.pending, *i)?.kind;
-                    if let Kind::Def(body) = kind {
-                        self.f.levels(body, ls)?
-                    } else if !matches!(kind, Kind::Rec { .. } | Kind::Proj { .. }) {
-                        break;
-                    } else {
-                        // Prepay the reversals and drain, including retained arguments.
-                        self.f.charge(stack.len())?;
-                        stack.reverse();
-                        let Some((v, used)) = self.iota(*i, ls, &stack)? else {
-                            return Ok(cur.apps(stack));
-                        };
-                        stack.drain(..used);
-                        stack.reverse();
-                        v
+                Lam(_, body) if !stack.is_empty() => {
+                    cur = self.f.sub(body, &stack.pop().unwrap())?;
+                    continue;
+                }
+                Const(i, ls) => match &self.env.lookup(&self.pending, *i)?.kind {
+                    Kind::Def(body) => {
+                        cur = self.f.levels(body, ls)?;
+                        continue;
                     }
+                    Kind::Rec {
+                        prefix, indices, ..
+                    } => stack.iter().rev().nth(prefix + indices),
+                    Kind::Proj { target, .. } => stack.iter().rev().nth(*target),
+                    _ => None,
+                },
+                Fst(t)
+                | Snd(t)
+                | UnsquashEmpty(t)
+                | J(_, _, t)
+                | ElimSquash(_, _, t)
+                | ElimNat(_, _, _, t) => Some(t),
+                _ => None,
+            };
+            if let Some(t) = target {
+                if pending.len() >= MAX_PENDING {
+                    return Err(Error::Depth);
                 }
-                Fst(p) | Snd(p) => {
-                    let pair = self.whnf(p)?;
-                    let Pair(_, a, b) = &*pair else { break };
-                    if matches!(&*cur, Fst(_)) {
-                        a.clone()
-                    } else {
-                        b.clone()
-                    }
+                let t = t.clone();
+                pending.push((cur, stack));
+                cur = t;
+                stack = vec![];
+                continue;
+            }
+            loop {
+                let scrut = cur.apps(stack.into_iter().rev());
+                let Some(frame) = pending.pop() else {
+                    return Ok(scrut);
+                };
+                (cur, stack) = frame;
+                if let Some(next) = self.resume(&cur, &mut stack, &scrut)? {
+                    cur = next;
+                    continue 'reduce;
                 }
-                J(_, b, t) => {
-                    if !matches!(&*self.whnf(t)?, Refl(..)) {
-                        break;
-                    }
-                    b.clone()
-                }
-                ElimSquash(_, b, t) => {
-                    let packed = self.whnf(t)?;
-                    let MkSquash(_, x) = &*packed else { break };
-                    b.app(x.clone())
-                }
-                UnsquashEmpty(t) => {
-                    let packed = self.whnf(t)?;
-                    let MkSquash(_, x) = &*packed else { break };
-                    x.clone()
-                }
-                ElimNat(m, b, s, t) => {
-                    let scrut = self.whnf(t)?;
-                    let pred = match &*scrut {
-                        Zero | NatLit(0) => {
-                            cur = b.clone();
-                            continue;
-                        }
-                        Succ(x) => x.clone(),
-                        NatLit(n) => NatLit(n - 1).expr(),
-                        _ => break,
-                    };
-                    s.app(pred.clone())
-                        .app(ElimNat(m.clone(), b.clone(), s.clone(), pred).expr())
-                }
-                _ => break,
+                // Stuck: retain the original operand, as for neutral spines.
             }
         }
-        Ok(cur.apps(stack.into_iter().rev()))
+    }
+
+    fn resume(&mut self, head: &Expr, stack: &mut Vec<Expr>, scrut: &Expr) -> Result<Option<Expr>> {
+        Ok(Some(match (&**head, &**scrut) {
+            (Const(id, ls), _) => {
+                self.f.charge(stack.len())?;
+                stack.reverse();
+                let step = self.iota(*id, ls, stack, scrut)?;
+                stack.reverse();
+                let Some((value, used)) = step else {
+                    return Ok(None);
+                };
+                stack.truncate(stack.len() - used);
+                value
+            }
+            (Fst(_), Pair(_, x, _))
+            | (Snd(_), Pair(_, _, x))
+            | (UnsquashEmpty(_), MkSquash(_, x)) => x.clone(),
+            (J(_, b, _), Refl(..)) => b.clone(),
+            (ElimSquash(_, b, _), MkSquash(_, x)) => b.app(x.clone()),
+            (ElimNat(_, b, _, _), Zero | NatLit(0)) => b.clone(),
+            (ElimNat(m, b, s, _), t) => {
+                let pred = match t {
+                    Succ(x) => x.clone(),
+                    NatLit(n) => NatLit(n - 1).expr(),
+                    _ => return Ok(None),
+                };
+                s.app(pred.clone())
+                    .app(ElimNat(m.clone(), b.clone(), s.clone(), pred).expr())
+            }
+            _ => return Ok(None),
+        }))
     }
 
     /// Only saturated eliminators can fire. No rule for a bare Corec.
-    fn iota(&mut self, id: u32, ls: &[L], args: &[Expr]) -> Result<Option<(Expr, usize)>> {
+    fn iota(
+        &mut self,
+        id: u32,
+        ls: &[L],
+        args: &[Expr],
+        scrut: &Expr,
+    ) -> Result<Option<(Expr, usize)>> {
         let (pos, projection) = match self.env.lookup(&self.pending, id)?.kind {
             Kind::Rec {
                 prefix, indices, ..
@@ -90,10 +119,6 @@ impl Checker<'_> {
             Kind::Proj { target, .. } => (target, true),
             _ => return Ok(None),
         };
-        let Some(t) = args.get(pos) else {
-            return Ok(None);
-        };
-        let scrut = self.whnf(t)?;
         let (h, values) = scrut.spine();
         let Const(i, levels) = &**h else {
             return Ok(None);
