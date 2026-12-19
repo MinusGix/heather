@@ -101,6 +101,8 @@ fn main() {
             size_of::<Expr>(),
             size_of::<Node>()
         );
+        bench::replay("linked-100000");
+        bench::replay("nominal-10000");
         for case in bench::CASES {
             bench::replay(case);
             for mode in ["k1", "arena"] {
@@ -125,6 +127,12 @@ fn main() {
             }
         }
     } else if let [_, mode, case] = args.as_slice() {
+        if mode == "sample" {
+            return bench::sample(case == "intern");
+        }
+        if mode == "replay" && matches!(case.as_str(), "linked-100000" | "nominal-10000") {
+            return bench::replay(case);
+        }
         if bench::CASES.contains(&case.as_str()) {
             if mode == "replay" {
                 return bench::replay(case);

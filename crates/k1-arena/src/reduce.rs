@@ -28,9 +28,9 @@ impl Checker<'_> {
         let i = self.db.intern_level(&l)?;
         self.db.at_level(Sort, i)
     }
-    pub(super) fn level(db: &Arena, params: u16, i: u32, fuel: &mut Fuel) -> Result<L> {
+    pub(super) fn level<'a>(db: &'a Arena, params: u16, i: u32, fuel: &mut Fuel) -> Result<&'a L> {
         fuel.tick()?;
-        let l = db.export_level(i, fuel)?;
+        let l = db.level_ref(i, fuel)?;
         if l.offsets().iter().any(|&(p, _)| p >= params) {
             return Err(Error::Level);
         }
@@ -49,7 +49,7 @@ impl Checker<'_> {
         }
         let args = ls
             .iter()
-            .map(|&i| Self::level(self.db, self.params, i, &mut self.f))
+            .map(|&i| Self::level(self.db, self.params, i, &mut self.f).cloned())
             .collect::<Result<Vec<_>>>()?;
         root.map(|e| self.instantiate(e, &args, &mut HashMap::new()))
             .transpose()
@@ -77,7 +77,7 @@ impl Checker<'_> {
         for i in &mut ls {
             let l = self
                 .db
-                .export_level(*i, &mut self.f)?
+                .level_ref(*i, &mut self.f)?
                 .subst_metered(args, &mut self.f)?;
             *i = self.db.intern_level(&l)?.0;
         }
@@ -91,15 +91,22 @@ impl Checker<'_> {
         self.f.leave();
         Ok(out)
     }
-    pub(super) fn whnf(&mut self, mut e: E) -> Result<E> {
+    #[inline]
+    pub(super) fn whnf(&mut self, e: E) -> Result<E> {
         self.f.enter()?;
-        // Already-normal leaves need no application stack. Keep the same
+        // Already-normal heads need no application stack. Keep the same
         // depth check and head step as the general reduction loop.
-        if self.db.node(e).tag.arity() == 0 && self.db.node(e).tag != Const {
+        if !matches!(
+            self.db.node(e).tag,
+            App | Const | Fst | Snd | J | ElimSquash | UnsquashEmpty | ElimNat
+        ) {
             self.f.tick()?;
             self.f.leave();
             return Ok(e);
         }
+        self.reduce_head(e)
+    }
+    fn reduce_head(&mut self, mut e: E) -> Result<E> {
         let mut stack = vec![];
         loop {
             self.f.tick()?;

@@ -265,3 +265,77 @@ fn flat_and_interned_replay_share_atom_depth_and_fuel() {
     assert_eq!(replay(&tiny, tight), replay_with_interning(&tiny, tight, true));
     assert_eq!(replay(&tiny, tight).unwrap(), (1, 0));
 }
+
+#[test]
+fn shared_rewrite_spills_without_charging_duplicates() {
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let mut dag = db.var(0).unwrap();
+        for _ in 0..24 {
+            dag = db.make(Tag::App, &[dag, dag]).unwrap();
+        }
+        assert_eq!(
+            db.shift_metered(dag, 1, 0, &mut Fuel::new(24)),
+            Err(k1::Error::Fuel)
+        );
+        let mut fuel = Fuel::new(25);
+        let shifted = db.shift_metered(dag, 1, 0, &mut fuel).unwrap();
+        assert_eq!(db.view(shifted).unwrap().loose_bvars, 2);
+        assert_eq!(fuel.tick(), Err(k1::Error::Fuel));
+    }
+}
+
+#[test]
+fn closed_inference_is_local_to_one_transaction() {
+    use check::Decl;
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let p = db.intern_level(&LevelExpr::param(0)).unwrap();
+        let unit = db.at_level(Tag::Unit, p).unwrap();
+        let pi = db.make(Tag::Pi, &[unit, unit]).unwrap();
+        let zero = db.literal(0).unwrap();
+        assert_eq!(
+            db.add(1, Decl::Def(pi, zero), 100),
+            Err(k1::Error::Mismatch)
+        );
+        assert_eq!(db.add(0, Decl::Axiom(pi), 100), Err(k1::Error::Level));
+        assert_eq!(db.add(1, Decl::Axiom(pi), 100), Ok(0));
+        assert_eq!(db.add(0, Decl::Axiom(pi), 100), Err(k1::Error::Level));
+    }
+}
+
+#[test]
+fn duplicate_constant_atoms_have_identical_fuel_boundaries() {
+    use k1::{
+        Decl,
+        wire::{Limits, encode},
+    };
+    let atom = || Const(0, vec![LevelExpr::zero()]).expr();
+    // Compare two separately encoded atomic types directly. A composite
+    // wrapper could itself be interned and bypass its entire comparison.
+    let bytes = encode(&[
+        Decl::Axiom {
+            univ_params: 1,
+            ty: Sort(LevelExpr::zero()).expr(),
+        },
+        Decl::Axiom {
+            univ_params: 0,
+            ty: atom(),
+        },
+        Decl::Def {
+            univ_params: 0,
+            ty: atom(),
+            body: Const(1, vec![]).expr(),
+            reducible: false,
+        },
+    ])
+    .unwrap();
+    for (fuel, expected) in [(12, Err(k1::Error::Fuel)), (13, Ok((3, 2)))] {
+        let limits = Limits {
+            fuel,
+            ..Limits::default()
+        };
+        assert_eq!(replay(&bytes, limits), expected);
+        assert_eq!(replay_with_interning(&bytes, limits, true), expected);
+    }
+}

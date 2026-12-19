@@ -89,31 +89,142 @@ pub fn run(mode: &str, case: &str) {
     }
 }
 
-pub fn replay(case: &str) {
-    let n = case.split_once('-').unwrap().1.parse().unwrap();
-    let bytes = wire::encode(&inputs(case, n)).unwrap();
-    let limits = wire::Limits {
-        fuel: GAS,
-        ..Default::default()
+// Each group publishes a recursive datatype and a stream over it, then
+// 49 functions and their laws. A neutral Nat eliminator stops unfolding
+// at the current step while its branches reference two earlier functions.
+fn linked(n: u32, steps: u32) -> Vec<Decl> {
+    use k1::{CoIndDecl, CtorDecl, FieldDecl, IndBlock, IndDecl, LevelExpr};
+    let mut ds = Vec::new();
+    let mut next = 0;
+    let mut prev = None;
+    let global = |i| Const(i, vec![]).expr();
+    let rec = FieldDecl::Rec {
+        member: 0,
+        tele: vec![],
+        indices: vec![],
     };
-    let run = |intern| k1_arena::replay_with_interning(black_box(&bytes), limits, intern).unwrap();
-    let expected = run(false);
-    assert_eq!(run(true), expected);
-    let mut samples = [Vec::with_capacity(11), Vec::with_capacity(11)];
-    for i in 0..11 {
-        for intern in [i % 2 == 0, i % 2 != 0] {
-            let start = Instant::now();
-            let result = run(intern);
-            samples[intern as usize].push(start.elapsed());
-            assert_eq!(result, expected);
+    for _ in 0..n / (2 + 2 * steps) {
+        ds.push(Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![],
+            members: vec![IndDecl {
+                indices: vec![],
+                sort: LevelExpr::zero(),
+                ctors: vec![CtorDecl {
+                    fields: vec![FieldDecl::Plain(Nat.expr()), rec.clone()],
+                    result_indices: vec![],
+                }],
+            }],
+        }));
+        ds.push(Decl::CoInd(CoIndDecl {
+            univ_params: 0,
+            params: vec![],
+            indices: vec![],
+            sort: LevelExpr::zero(),
+            fields: vec![FieldDecl::Plain(global(next)), rec.clone()],
+        }));
+        next += 7;
+        let first = next;
+        for j in 0..steps {
+            let x = Var(0).expr();
+            let lam = |body| Lam(Nat.expr(), body).expr();
+            let k = Var(1).expr();
+            let call = |i| global(i).app(k.clone());
+            let branch = match prev {
+                None => k.clone(),
+                Some(i) => global(if j == 0 { i } else { first + 2 * (j / 2) }).app(call(i)),
+            };
+            let body = ElimNat(lam(Nat.expr()), Zero.expr(), lam(lam(branch)), x.clone()).expr();
+            ds.push(Decl::Def {
+                univ_params: 0,
+                ty: Pi(Nat.expr(), Nat.expr()).expr(),
+                body: lam(body),
+                reducible: true,
+            });
+            let lhs = lam(Var(0).expr()).app(global(next).app(x.clone()));
+            let rhs = global(next).app(x.clone());
+            ds.push(Decl::Def {
+                univ_params: 0,
+                ty: Pi(Nat.expr(), Id(Nat.expr(), lhs, rhs.clone()).expr()).expr(),
+                body: lam(Refl(Nat.expr(), rhs).expr()),
+                reducible: false,
+            });
+            prev = Some(next);
+            next += 2;
         }
     }
-    let [flat, interned] = samples.map(|mut times| {
-        times.sort_unstable();
-        times[5]
-    });
+    ds
+}
+
+// Isolate allocator retention from input generation and from the other mode.
+pub fn sample(intern: bool) {
+    use std::io::Read;
+    let mut bytes = vec![];
+    std::io::stdin().read_to_end(&mut bytes).unwrap();
+    let limits = wire::Limits {
+        fuel: GAS,
+        nodes: 4_000_000,
+        elements: 8_000_000,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let result = k1_arena::replay_with_interning(black_box(&bytes), limits, intern).unwrap();
+    let ns = start.elapsed().as_nanos();
     println!(
-        "wire replay {case} ({} bytes, median of 11) flat {flat:?}, interned {interned:?}",
-        bytes.len()
+        "{ns} {} {} {}",
+        rss().unwrap_or_default(),
+        result.0,
+        result.1
     );
+    black_box(bytes);
+}
+
+pub fn replay(case: &str) {
+    use std::{io::Write, process::Stdio};
+    let n = case.split_once('-').unwrap().1.parse().unwrap();
+    let ds = match case {
+        "linked-100000" => linked(n as u32, 49),
+        "nominal-10000" => linked(n as u32, 0),
+        _ => inputs(case, n),
+    };
+    let count = ds.len();
+    let bytes = wire::encode(&ds).unwrap();
+    drop(ds);
+    let mut expected = match case {
+        "linked-100000" => Some((105_000, 0)),
+        "nominal-10000" => Some((35_000, 0)),
+        _ => None,
+    };
+    let mut samples = [vec![], vec![]];
+    for i in 0..9 {
+        for j in [i % 2, 1 - i % 2] {
+            let mut child = Command::new(env::current_exe().unwrap())
+                .args(["sample", ["flat", "intern"][j]])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&bytes).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let row = String::from_utf8(out.stdout).unwrap();
+            let mut fields = row.split_whitespace().map(|s| s.parse::<u64>().unwrap());
+            let ns = fields.next().unwrap();
+            let mem = fields.next().unwrap();
+            let result = (fields.next().unwrap(), fields.next().unwrap());
+            assert_eq!(*expected.get_or_insert(result), result);
+            samples[j].push((ns, mem));
+        }
+    }
+    for (mode, mut rows) in ["flat", "intern"].into_iter().zip(samples) {
+        rows.sort_unstable();
+        let ns = rows[4].0;
+        rows.sort_unstable_by_key(|r| r.1);
+        println!(
+            "wire replay {case} {mode} ({} bytes, median of 9) {ns} ns, {:.0} decls/s, retained RSS {} KiB",
+            bytes.len(),
+            count as f64 * 1e9 / ns as f64,
+            rows[4].1
+        );
+    }
 }
