@@ -757,9 +757,22 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
              fn user_base_value() → Nat {{ user::base }}\n\n\
              theorem user_base(): user_base_value() = {v} {{}}\n"
         );
-        // A generator after the edit must still run. The following
-        // theorems exercise span shifts and replay beyond that generator.
+        // A generator named register can itself emit a registration.
+        // It must still run after the edit, just like reads_base.
+        src.push_str(r#"
+record Row { code: Nat }
+fn make_row(n: Nat) → Row { Row(n) }
+fn register(name: String, n: Nat) → Tac<List<Decl>> {
+    let make <- lookup(name_of(make_row)).or_fail("missing constructor");
+    let value = App(Global(make), NatLit(n));
+    let ty <- infer(value).or_fail("missing type");
+    pure([Decl(AsRegistered("Row"), name, [], Hd(ty), value)])
+}
+"#);
+        // The following theorems exercise span shifts and replay beyond
+        // both generators.
         src.push_str("reads_base fn following(n: Nat) → Nat { n }\n");
+        src.push_str("register def entry = 7;\n");
         for n in 0..16 {
             src.push_str(&format!("theorem later_{n}(): user_base_value() = {v} {{ user_base() }}\n"));
         }
@@ -791,7 +804,7 @@ fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
     for body in ["refl", "sym(sym(refl))"] {
         let (out, fresh) = proof_check(body);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(fresh, ["user_base", "following"]);
+        assert_eq!(fresh, ["user_base", "following", "entry"]);
     }
     let (broken, fresh) = proof_check("missing_edit_proof");
     assert_eq!(broken.status.code(), Some(1));

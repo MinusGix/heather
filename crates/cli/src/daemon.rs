@@ -26,6 +26,9 @@ use heather_cli::{expect, loader};
 
 use crate::{Opts, color, parse_check_args_in, roots_for_path, search_for_path};
 
+mod timing;
+pub(crate) use timing::{import_phase, miss, phase, run_local};
+
 const MAGIC: &[u8; 5] = b"HTHD\x01";
 const REQ_CHECK: u8 = 1;
 const REQ_STATUS: u8 = 2;
@@ -135,8 +138,16 @@ fn current_vm_stats() -> Option<(u64, u64)> {
     None
 }
 
-fn current_rss_bytes() -> Option<u64> {
-    current_vm_stats().map(|(rss, _)| rss)
+fn address_space_limit(limits: &str) -> Option<u64> {
+    limits.lines().find_map(|line| {
+        line.strip_prefix("Max address space")?.split_whitespace().next()?.parse().ok()
+    })
+}
+
+// Leave room for the next two requests. Sparse allocator segments and
+// reserved stacks count against RLIMIT_AS even at low resident usage.
+fn address_space_pressure(vsz: u64, limit: Option<u64>) -> bool {
+    limit.is_some_and(|bytes| vsz >= bytes / 2)
 }
 
 fn binary_stamp() -> String {
@@ -560,6 +571,7 @@ pub struct ResidentState {
     /// native prefix (`SUPPORT` / `WRITE_ELF_IMPORTS`) across concurrent clients.
     native_base_lock: Mutex<()>,
     last_trim: Mutex<Option<Instant>>,
+    address_limit: Option<u64>,
     started_at: Instant,
     requests: AtomicU64,
     total_hot_hits: AtomicU64,
@@ -597,6 +609,8 @@ impl ResidentState {
             native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
             native_base_lock: Mutex::new(()),
             last_trim: Mutex::new(None),
+            address_limit: std::fs::read_to_string("/proc/self/limits")
+                .ok().and_then(|s| address_space_limit(&s)),
             started_at: Instant::now(),
             requests: AtomicU64::new(0),
             total_hot_hits: AtomicU64::new(0),
@@ -724,22 +738,29 @@ impl ResidentState {
         if soft_rss_bytes == 0 {
             return;
         }
-        let aggressive = {
+        let Some((rss, vsz)) = current_vm_stats() else { return };
+        let pressure = address_space_pressure(vsz, self.address_limit);
+        if !pressure && rss < soft_rss_bytes {
+            return;
+        }
+        {
             let mut last = self.last_trim.lock().unwrap();
-            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-                return;
-            }
-            let Some(rss) = current_rss_bytes() else {
-                return;
-            };
-            if rss < soft_rss_bytes {
+            if !pressure && last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
                 return;
             }
             *last = Some(Instant::now());
-            rss >= soft_rss_bytes.saturating_mul(3) / 2
-        };
+        }
         let saved = self.proof.lock().unwrap().take();
         drop(saved);
+        if pressure {
+            // Drop resident snapshots, including pinned bases. In-flight
+            // readers own their references and disk verdicts stay valid.
+            self.native_worlds.lock().unwrap().clear();
+            self.hot_by_scope.lock().unwrap().clear();
+            self.shared_deltas.trim_to(0);
+            return;
+        }
+        let aggressive = rss >= soft_rss_bytes.saturating_mul(3) / 2;
         self.native_worlds.lock().unwrap().trim_for_memory_pressure(aggressive);
         self.shared_deltas.trim_to(if aggressive { 0 } else { 8 });
         {
@@ -1173,7 +1194,7 @@ impl ResidentState {
                                 &plan, loan.as_mut(),
                             );
                             let failed_decl = match (&result, &loan, plan.ordered_targets.as_slice()) {
-                                (heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error },
+                                (heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. },
                                  Some(checkpoint), [ord]) if plan.ordered_indices[*ord] == *fail_pos =>
                                     error.span().and_then(|span| checkpoint.local_error_declaration(
                                         *ord, &cyclic.graph.modules[*fail_pos].src, span.start,
@@ -1231,6 +1252,7 @@ impl ResidentState {
                                     heather_cli::semantic::DemandCheckOutcome::Err {
                                         fail_pos,
                                         error,
+                                        ..
                                     } => {
                                         if target_indices.contains(&fail_pos) {
                                             let m = &cyclic.graph.modules[fail_pos];
@@ -1280,6 +1302,12 @@ impl ResidentState {
                             opts.kernel_workers
                                 .or_else(heather_elab::kernel_workers_from_env)
                                 .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                        );
+                        elab.set_theorem_workers(
+                            heather_elab::theorem_workers_from_env()
+                                .or(opts.kernel_workers)
+                                .or_else(heather_elab::kernel_workers_from_env)
+                                .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
                         );
                         if let Some(c) = &own {
                             c.begin_run();
@@ -1453,12 +1481,13 @@ impl ResidentState {
                                 all_warnings: opts.all_warnings,
                                 meaning_check: opts.meaning_check,
                                 expectations: opts.expectations,
+                                failed_target: None,
                                 max_module_workers: max_scc_workers,
                                 target_indices: &target_indices,
                             },
                             |ev| {
                                 let m = &cyclic.graph.modules[ev.mod_idx];
-                                let had_err = emit_cyclic(m, ev.errors, ev.warnings, &[], 0);
+                                let had_err = emit_cyclic(m, ev.errors, ev.warnings, &[], ev.expected_refusals);
                                 if had_err {
                                     root_ok = false;
                                     failed = true;
@@ -1856,7 +1885,7 @@ impl ResidentState {
                             }
                             (modules_replayed, replayed_items, deferred_tactic_modules)
                         }
-                        heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                        heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                             let m = &modules[fail_pos];
                             if target_indices.contains(&fail_pos) {
                                 emit_target(m, vec![error], Vec::new());
@@ -1970,7 +1999,7 @@ impl ResidentState {
                         }
                         replayed_items
                     }
-                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error, .. } => {
                         let m = &modules[fail_pos];
                         let is_target = target_indices.contains(&fail_pos);
                         let shown = display_path_in(&m.path, &root_path, path);
@@ -2402,6 +2431,7 @@ impl ResidentState {
                         {
                             semantic.trim_states(4, false);
                             let deps_snap = crate::native::NativeWorldSnapshot {
+                                cyclic: None,
                                 cache_scope: cache_scope.clone(),
                                 freshness: opts.images,
                                 modules: keys[..n - 1].to_vec(),
@@ -2780,6 +2810,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
         .unwrap_or(4096 * 1024 * 1024);
     let fast_workers = if caller_has_tight_rlimits() { 1 } else { 2 };
     struct DaemonJob {
+        trace: Option<Box<timing::Request>>,
         req: u8,
         cwd: String,
         args: Vec<String>,
@@ -2869,7 +2900,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .name(format!("daemon-fast-{worker_id}"))
             .stack_size(4 * 1024 * 1024)
             .spawn(move || loop {
-                let job = {
+                let mut job = {
                     let (lock, cvar) = &*fast_w;
                     let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
                     while st.queue.is_empty() && !st.closed {
@@ -2893,11 +2924,14 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     }
                 }
                 let _active_guard = FastActiveGuard(&fast_w);
-                let probe = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
-                }));
+                let probe = timing::measure(&mut job.trace, true, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        state_w.try_vouched_native(job.req, Path::new(&job.cwd), &job.args)
+                    }))
+                });
                 match probe {
                     Ok(Some((code, stdout, stderr))) => {
+                        if let Some(trace) = job.trace { trace.finish("fast", code == 0); }
                         let mut stream = job.stream;
                         *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                         let _ = write_response(&mut stream, code, &stdout, &stderr);
@@ -2910,6 +2944,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         cvar.notify_one();
                     }
                     Err(panic) => {
+                        if let Some(trace) = job.trace { trace.finish("fast", false); }
                         let mut stream = job.stream;
                         *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                         let (code, stdout, stderr) = panic_error_response(&*panic);
@@ -2989,8 +3024,12 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     active_key,
                     is_native,
                 };
-                let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, .. } = job;
-                let (code, stdout, stderr) = run_request_catching_panic(|| match req {
+                let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, mut trace, .. } = job;
+                let mut route = match req {
+                    REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_COMPILE_OWNED => "miss",
+                    _ => "direct",
+                };
+                let (code, stdout, stderr) = timing::measure(&mut trace, false, || run_request_catching_panic(|| match req {
                     REQ_CHECK => {
                         let (code, stdout, stderr, _) = state_w.run_check(
                             Path::new(&cwd),
@@ -3004,8 +3043,10 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         if retry_fast_lane
                             && let Some(resp) = state_w.try_vouched_native(req, Path::new(&cwd), &args)
                         {
+                            route = "retry-hit";
                             resp
                         } else {
+                            if retry_fast_lane { route = "retry-miss"; }
                             // Shed cached `HotCache` / older world states before starting a
                             // heavy native world load so transitions (e.g. library.rs ->
                             // native_owned.rs) never stack both working sets in RAM.
@@ -3013,7 +3054,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
                             state_w.run_native(req, Path::new(&cwd), &args)
                         }
                     }
-                });
+                }));
+                if let Some(trace) = trace { trace.finish(route, code == 0); }
                 *last_w.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                 let _ = write_response(&mut stream, code, &stdout, &stderr);
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3077,6 +3119,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 }
                 let dedupe_key = native_dedupe_key(req, &cwd_str, &req_args);
                 let job = DaemonJob {
+                    trace: timing::Request::daemon(req, &req_args),
                     req,
                     cwd: cwd_str,
                     args: req_args,
@@ -3298,27 +3341,17 @@ impl<T> HeavyQueue<T> {
     }
 }
 
-/// Dynamic cap on concurrent heavy native jobs inside the resident daemon:
-/// on small hosts (`soft_rss_bytes <= 5 GiB`), cap to at most 2 concurrent
-/// cold native certifications (never 3, which stacks ~9-10 GiB RSS and hits the
-/// 18 GiB address-space rail) and drop to 1 once RSS passes 75% of soft RSS;
-/// on larger hosts, run up to `max_workers` and drop to 1 once RSS >= soft RSS.
-/// Lightweight `REQ_CHECK` jobs and `fast_pool` vouched hits are unaffected.
+/// A cold native certificate can allocate several GiB after admission.
+/// On compact hosts two requests can both start below the RSS watermark
+/// and exhaust the suite daemon's address space before the next trim.
+/// Serialize those misses only. Checks and vouched hits use separate slots.
 fn native_concurrency_limit(max_workers: usize, soft_rss_bytes: u64, current_rss_bytes: Option<u64>) -> usize {
-    let small_host = soft_rss_bytes <= 5120 * 1024 * 1024;
-    let base_cap = if small_host { max_workers.min(2) } else { max_workers };
-    let Some(rss) = current_rss_bytes else {
-        return base_cap.max(1);
-    };
-    let throttle_at = if small_host {
-        soft_rss_bytes.saturating_mul(3) / 4
-    } else {
-        soft_rss_bytes
-    };
-    if rss >= throttle_at {
+    if soft_rss_bytes <= 5120 * 1024 * 1024
+        || current_rss_bytes.is_some_and(|rss| rss >= soft_rss_bytes)
+    {
         1
     } else {
-        base_cap.max(1)
+        max_workers.max(1)
     }
 }
 
@@ -3704,6 +3737,19 @@ Max address space         34359738368          34359738368          bytes
     }
 
     #[test]
+    fn address_space_pressure_follows_the_soft_limit_even_with_low_rss() {
+        let limit = super::address_space_limit("Max cpu time    unlimited unlimited seconds\n\
+            Max address space   19327352832  unlimited  bytes\n");
+        assert_eq!(limit, Some(18 << 30));
+        assert!(!super::address_space_pressure(8 << 30, limit));
+        assert!(super::address_space_pressure(9 << 30, limit));
+        assert!(super::address_space_pressure(18062 << 20, limit));
+        let unlimited = super::address_space_limit("Max address space  unlimited unlimited bytes");
+        assert!(!super::address_space_pressure(20 << 30, unlimited));
+        assert_eq!(super::address_space_limit(""), None);
+    }
+
+    #[test]
     fn heavy_queue_prioritizes_checks_without_starving_native() {
         let mut q = super::HeavyQueue::new();
         q.push_native("n1", Some("k1".into()));
@@ -3776,8 +3822,10 @@ Max address space         34359738368          34359738368          bytes
     #[test]
     fn native_concurrency_limit_throttles_under_rss_pressure() {
         let mib = 1024 * 1024;
-        // Small host (4608 MiB soft RSS, 3 workers): cap at 2 below 75% (3456 MiB), 1 above.
-        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(2000 * mib)), 2);
+        // On compact hosts a low or unavailable reading cannot promise
+        // room for a second cold certificate.
+        assert_eq!(super::native_concurrency_limit(2, 5120 * mib, None), 1);
+        assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(2000 * mib)), 1);
         assert_eq!(super::native_concurrency_limit(3, 4608 * mib, Some(3500 * mib)), 1);
         // Large host (8192 MiB soft RSS, 6 workers): allow all 6 below soft RSS, 1 above.
         assert_eq!(super::native_concurrency_limit(6, 8192 * mib, Some(6000 * mib)), 6);

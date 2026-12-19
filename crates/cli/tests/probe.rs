@@ -1,17 +1,17 @@
 //! Integration tests for `heather probe`: proof-only targeting, top-down
 //! descent, failure clustering, JSON output, and verified `--apply`.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, Output};
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-}
-
-fn heather(args: &[&str]) -> Output {
+fn heather(file: &Path, args: &[&str]) -> Output {
+    // Keep both probe and check in the fixture's own directory. Running
+    // from the checkout adds lib/std to the search path and implicitly
+    // imports the common prelude on every invocation.
     Command::new(env!("CARGO_BIN_EXE_heather"))
-        .current_dir(repo_root())
+        .current_dir(file.parent().unwrap())
         .args(args)
+        .arg(file.file_name().unwrap())
         .output()
         .expect("run heather")
 }
@@ -82,15 +82,14 @@ theorem add_zero(n: Nat): add(n, Zero) = n {
     std::fs::write(&file, src).unwrap();
 
     // 1. Dry-run probe with `--ladder refl --no-extra-tactics --json`.
-    let out = heather(&[
+    let out = heather(&file, &[
         "probe",
         "--limits", "dev",
         "--no-extra-tactics",
         "--ladder", "refl",
         "--min-lines", "4",
         "--max-depth", "1",
-        "--json", json.to_str().unwrap(),
-        file.to_str().unwrap(),
+        "--json", "report.json",
     ]);
     assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -108,14 +107,13 @@ theorem add_zero(n: Nat): add(n, Zero) = n {
     assert!(json_text.contains("\"arm Zero\""), "{json_text}");
 
     // 2. `--apply` rewrites fast wins and leaves a file that passes `heather check`.
-    let out_apply = heather(&[
+    let out_apply = heather(&file, &[
         "probe",
         "--limits", "dev",
         "--no-extra-tactics",
         "--ladder", "refl",
         "--min-lines", "4",
         "--apply",
-        file.to_str().unwrap(),
     ]);
     assert_eq!(out_apply.status.code(), Some(0), "{}", shown(&out_apply));
     let updated = std::fs::read_to_string(&file).unwrap();
@@ -123,7 +121,7 @@ theorem add_zero(n: Nat): add(n, Zero) = n {
     assert!(updated.contains("theorem whole_win(n: Nat): compute(n) = n { refl }"), "whole_win should be compressed:\n{updated}");
     assert!(updated.contains("Zero => refl,"), "Zero arm should be compressed:\n{updated}");
 
-    let check = heather(&["check", "--limits", "dev", file.to_str().unwrap()]);
+    let check = heather(&file, &["check", "--no-daemon", "--limits", "dev"]);
     assert_eq!(check.status.code(), Some(0), "{}", shown(&check));
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -137,11 +135,13 @@ fn probe_descends_to_depth_2_prunes_closed_and_probes_instance_theorems() {
     let file = dir.join("nested_and_instance.hthr");
 
     // Self-contained module (prelude only):
-    // 1. `nested_match`: outer `match a` fails `refl`; `Zero` arm closes whole at depth 1
+    // 1. `depth2_nested`: outer `match a` fails `refl`; `Zero` arm closes whole at depth 1
     //    (must NOT descend into its inner `match b` even under `--max-depth 2`!);
     //    `Succ(k)` arm fails `refl` at depth 1, so depth 2 descends into `match b`:
-    //    `arm Succ > arm Zero` closes by `refl`, while `arm Succ > arm Succ` fails.
-    // 2. `nested_in_let`: typed top-level `let h` contains a `match` whose `Zero` arm
+    //    both arms fail. `depth2_win_nested_match` has a win in `arm Zero > arm Zero`.
+    //    Its sibling reuses `depth2_nested` so recursion stays structural on the
+    //    first argument without needing the standard library's decrease solver.
+    // 2. `depth2_win_inside_let`: typed top-level `let h` contains a `match` whose `Zero` arm
     //    closes at depth 2 (`let h > arm Zero`).
     // 3. `instance DemoLaw<Nat>`: has a 5-line `fn op` (must never be probed) and a
     //    5-line `theorem law` referencing `op` by short name (must be probed and compressed).
@@ -200,7 +200,7 @@ theorem depth2_win_nested_match(a: Nat, b: Nat): add(b, Zero) = b {
                 refl
             },
             Succ(m) => {
-                let ih = depth2_win_nested_match(Zero, m);
+                let ih = depth2_nested(m, Zero);
                 let s: (Succ(add(m, Zero)) = Succ(m)) = j(ih, λ y _ => Succ(add(m, Zero)) = Succ(y), refl);
                 let x = s;
                 let y = x;
@@ -259,14 +259,13 @@ instance DemoLaw<Nat> {
     //    - `depth2_win_inside_let [let h > arm Zero]` closes at depth 2!
     //    - `Nat::DemoLaw::law` (inside `instance DemoLaw<Nat>`) closes whole!
     //    - `Nat::DemoLaw::op` (fn member) must never be probed.
-    let out = heather(&[
+    let out = heather(&file, &[
         "probe",
         "--limits", "dev",
         "--no-extra-tactics",
         "--ladder", "refl",
         "--min-lines", "4",
         "--max-depth", "2",
-        file.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -298,7 +297,7 @@ instance DemoLaw<Nat> {
     );
 
     // 2. `--apply` at `--max-depth 2` rewrites all depth-1, depth-2, and instance-theorem wins cleanly.
-    let out_apply = heather(&[
+    let out_apply = heather(&file, &[
         "probe",
         "--limits", "dev",
         "--no-extra-tactics",
@@ -306,7 +305,6 @@ instance DemoLaw<Nat> {
         "--min-lines", "4",
         "--max-depth", "2",
         "--apply",
-        file.to_str().unwrap(),
     ]);
     assert_eq!(out_apply.status.code(), Some(0), "{}", shown(&out_apply));
     let updated = std::fs::read_to_string(&file).unwrap();
@@ -319,7 +317,10 @@ instance DemoLaw<Nat> {
         "instance theorem must be compressed:\n{updated}"
     );
 
-    let check = heather(&["check", "--limits", "dev", file.to_str().unwrap()]);
+    // A failure cluster can also mention a target in the dry-run report.
+    // Check that all three expected arm rewrites actually landed.
+    assert_eq!(updated.matches("Zero => refl,").count(), 3, "{updated}");
+    let check = heather(&file, &["check", "--no-daemon", "--limits", "dev"]);
     assert_eq!(check.status.code(), Some(0), "{}", shown(&check));
 
     let _ = std::fs::remove_dir_all(&dir);

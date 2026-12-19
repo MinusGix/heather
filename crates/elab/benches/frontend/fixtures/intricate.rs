@@ -33,22 +33,6 @@ use heather_elab::IndexedRoute;
 
 use super::scale::{indexed_sweep, sweep};
 
-pub fn families() -> Vec<Family> {
-    vec![
-        isa_declaration(),
-        isa_constructor_use(),
-        isa_opcode_match(),
-        isa_roundtrip(),
-        wide_lemma(),
-        enum_equality(),
-        record_fields(),
-        mutual_declaration(),
-        mutual_recursion(),
-        typed_syntax(),
-        function_fields(),
-    ]
-}
-
 const REGS: [&str; 16] = [
     "Rax", "Rcx", "Rdx", "Rbx", "Rsp", "Rbp", "Rsi", "Rdi",
     "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15",
@@ -96,7 +80,7 @@ fn wildcards(i: usize) -> &'static str {
 
 /// The declaration alone. Lower bound: linear — `n` constructors, each with
 /// a constant-size payload.
-fn isa_declaration() -> Family {
+pub(super) fn isa_declaration() -> Family {
     Family {
         name: "inductive/isa-declaration",
         what: "an n-form instruction type with operand fields, declared",
@@ -118,7 +102,7 @@ fn isa_declaration() -> Family {
 /// for the k-th (`issues/wide-inductive-constructor-mention-cost.md`, which
 /// fixed both). What is left per `fn` is lowering `Instr` in its signature,
 /// linear, which a declaring module pays per mention of the name.
-fn isa_constructor_use() -> Family {
+pub(super) fn isa_constructor_use() -> Family {
     let src = |n: u64| {
         let last = (n as usize - 1) / 6 * 6;
         let picks = [0, last / 3 / 6 * 6, 2 * last / 3 / 6 * 6, last];
@@ -141,7 +125,7 @@ fn isa_constructor_use() -> Family {
 
 /// The opcode table: one `n`-arm `match` into `Nat`, payloads ignored.
 /// Lower bound: linear in the arms.
-fn isa_opcode_match() -> Family {
+pub(super) fn isa_opcode_match() -> Family {
     let src = |n: u64| {
         let arms: String = (0..n as usize)
             .map(|i| format!("        I{i}{} => {i},\n", wildcards(i)))
@@ -170,7 +154,7 @@ fn isa_opcode_match() -> Family {
 /// `isa-constructor-use`'s per-mention cost n times over until that was
 /// fixed; the `k`-th was then still `k` injections deep, until wide sums
 /// were balanced.
-fn isa_roundtrip() -> Family {
+pub(super) fn isa_roundtrip() -> Family {
     let src = |n: u64| {
         let n = n as usize;
         let rebuild: String = (0..n)
@@ -215,7 +199,7 @@ fn isa_roundtrip() -> Family {
 /// case tree at each arm (`issues/wide-inductive-unifier-case-descent.md`):
 /// about linear, slope ~1.1 on the cloud box; the lemma alone was about
 /// quadratic before.
-fn wide_lemma() -> Family {
+pub(super) fn wide_lemma() -> Family {
     let src = |n: u64| {
         let n = n as usize;
         let arity = |i: usize| i % 4;
@@ -287,7 +271,7 @@ fn wide_lemma() -> Family {
 /// tables write it — a `match` of `match`es with a default arm, n² arms after
 /// the default expands — and its reflexivity theorem. Lower bound:
 /// quadratic, the arm count.
-fn enum_equality() -> Family {
+pub(super) fn enum_equality() -> Family {
     let src = |n: u64| {
         let n = n as usize;
         let ctors: Vec<String> = (0..n).map(|i| format!("K{i}")).collect();
@@ -318,7 +302,7 @@ fn enum_equality() -> Family {
 /// projection of it by `refl`, a one-field update spelled as a full rebuild,
 /// and the frame theorem that the update keeps the last field. Lower bound:
 /// linear in the fields for each of the four.
-fn record_fields() -> Family {
+pub(super) fn record_fields() -> Family {
     let src = |k: u64| {
         let k = k as usize;
         let tys = ["Nat", "Bit", "Nat", "Reg"];
@@ -366,7 +350,7 @@ fn mutual_group(m: u64) -> String {
 
 /// The group alone. Lower bound: linear in the members (each has two
 /// constructors).
-fn mutual_declaration() -> Family {
+pub(super) fn mutual_declaration() -> Family {
     Family {
         name: "inductive/mutual-declaration",
         what: "a group of m mutual sorts, declared",
@@ -390,7 +374,7 @@ fn mutual_declaration() -> Family {
 /// one-step `refl` runs the kernel out of fuel at eight members
 /// (`issues/mutual-group-recursion-gate-cost.md`). Hence the sizes stopped
 /// at eight until the signature was named; they now run to 32.
-fn mutual_recursion() -> Family {
+pub(super) fn mutual_recursion() -> Family {
     let src = |m: u64| {
         let mut s = String::from(
             "fn add(a: Nat, b: Nat) -> Nat { match b { Zero => a, Succ(k) => Succ(add(a, k)) } }\n",
@@ -444,7 +428,7 @@ fn mutual_recursion() -> Family {
 /// step with its recursive calls, about linear; the constant left is mostly
 /// the family signature re-checked at every binder, its index terms copied
 /// by each shift (`issues/indexed-family-recursion-gate-cost.md`).
-fn typed_syntax() -> Family {
+pub(super) fn typed_syntax() -> Family {
     let src = |n: u64| {
         let mut ctors = vec![
             "    Var0(g: Cx, t: Ty) : Tm(J(Ext(g, t), t)),".to_string(),
@@ -508,7 +492,7 @@ fn typed_syntax() -> Family {
 /// memo and closure identity across spine lengths, below linear over this
 /// range, the fixed cost dominating
 /// (`issues/indexed-family-recursion-gate-cost.md`).
-fn function_fields() -> Family {
+pub(super) fn function_fields() -> Family {
     let src = |n: u64| {
         let mut ctors = vec!["    Lf : Tr(0),".to_string()];
         let mut arms = vec!["        Lf => 1,".to_string()];

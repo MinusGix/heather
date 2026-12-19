@@ -251,12 +251,22 @@ fn pair_fast() → StructuredRegion {
             nodes([Const(64, 13, 0)])))
 }
 
-fn pair_made() → Function {
+fn pair_made(fast: StructuredRegion := pair_fast()) → Function {
     Function([0, 1, 2], Compose(nodes([Const(64, 14, 16), UnsignedLessThan(64, 15, 1, 14)]),
-        Conditional(Ports([]), 15, Ports([]), Ports([Port(13, 64)]), pair_sum().body, pair_fast())), 13, lent := 1)
+        Conditional(Ports([]), 15, Ports([]), Ports([Port(13, 64)]), pair_sum().body, fast)), 13, lent := 1)
 }
 
 theorem pair_learned(): made(pair_sum().guarded(pair_guard()).find_learned_past()) = Some(pair_made()) { refl }
+
+// The bytes backend requires fresh outputs. Both load arms are still
+// selected by replay, but neither comparison has a second write to its bit.
+theorem pair_fresh_outputs(): made(pair_sum().guarded(pair_guard()).find_learned(write_bounds := False)) =
+    Some(pair_made(fast := Compose(nodes([Const(64, 3, 8), UnsignedLessThan(64, 4, 2, 3)]),
+        Conditional(Ports([]), 4, Ports([]), Ports([Port(13, 64)]),
+            Compose(nodes([UnsignedLessThan(64, 5, 2, 1)]),
+                Compose(nodes([BufferLoad(6, 0, 2)]), Compose(nodes([Add(64, 7, 2, 3), UnsignedLessThan(64, 8, 7, 1)]),
+                    Compose(nodes([BufferLoad(9, 0, 7)]), nodes([Add(64, 13, 6, 9)]))))),
+            nodes([Const(64, 13, 0)]))))) { refl }
 
 // The sweep after it keeps a comparison its written bit speaks of, though
 // nothing reads either.

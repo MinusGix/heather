@@ -10,14 +10,13 @@ import bytes_level_from_function_ir_mem;
 import bytes_level_from_function_ir_fits;
 import bytes_level_from_function_ir;
 import bytes_level_word_complete;
-import bytes_level_placed;
+import bytes_level_words_lower;
 import bytes_memory;
 import function_ir;
 import function_ir_eval;
 import function_ir_run;
 import function_ir_state;
 import function_ir_export;
-import function_ir_lower::{Place};
 import function_ir_lower_calls;
 import function_ir_writes;
 import function_ir_correct;
@@ -282,8 +281,8 @@ theorem indirect_run(rs: List<Routine>, f: Nat, ps: List<Typed>, ports: List<Nat
 
 // A single completed call discharges the ordinary System V structure
 // contract. The caller chooses the destination and its previous contents.
-theorem placed_indirect<M>(p: Program, placement: List<Place>, code: Prog, rooms: Nat → Nat,
-    placed: p.Placed(placement, code, rooms), machine: Machine<M>, f: Nat, present: f < p.routines.len(), counts: List<Nat>,
+theorem placed_indirect<M>(p: Program, code: Prog, rooms: Nat → Nat,
+    tracked: p.PlacedTracks<M>(code, rooms), machine: Machine<M>, f: Nat, present: f < p.routines.len(), counts: List<Nat>,
     ws, words: List<u64>, fuel: Nat,
     completed: (slot: List<u8>) → (io: Io) → slot.len() = 8 * words.len() → slot.len() <= Nat::pow(2, 64) →
         (run(p, indirect_blocks(), fuel, f, Cons(hidden(), word_args(ws)), Heap::of([slot]), io) = Done(indirect_answer(words, slot, io))) ∧
@@ -305,7 +304,7 @@ theorem placed_indirect<M>(p: Program, placement: List<Place>, code: Prog, rooms
         let loaded = in_memory_injected<M>(stack, lending, [slot], s.memory, pre.right.right);
         let low: (lower_values(spans, args) = Cons(address, ws)) = cong_fn(λ xs => Cons(address, xs), lower_word_args(spans, ws));
         let passed: stack.Passed(lower_values(spans, args), i, s) = rewrite(sym(low), in := pre.left.left);
-        let tracks = placed_done<M>(p, placement, site, rooms, placed, stack, top, spans, indirect_blocks());
+        let tracks = placed_done<M>(p, site, rooms, tracked, stack, top, spans, indirect_blocks());
         let tracked = tracks(loan, λ _ held => held, f, present, args, Heap::of([slot]), io, s, here, resident, i, rsp, inside,
             passed, pre.right.left, loaded, ret, saved, λ never => false_elim(never), pre.left.right, empty_answerable(), fuel, answer, ran.left);
         let goal = site.Reached(stack, spans, s, i, ret, Done(answer));
@@ -328,8 +327,8 @@ theorem placed_sret_at<M>(last: Function, earlier: List<Function>, rs: List<Rout
     translated: translate_last_first(Cons(last, earlier), program_counts(Cons(last, earlier))) = Some(rs),
     checked: program_fits(Cons(last, earlier), program_counts(Cons(last, earlier))) = True,
     quiet: program_quiet(Cons(last, earlier)).IsTrue(), plain: lent_count(program_counts(Cons(last, earlier)), earlier.len()) = 0,
-    placement: List<Place>, code: Prog, rooms: Nat → Nat,
-    placed: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).Placed(placement, code, rooms),
+    code: Prog, rooms: Nat → Nat,
+    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedTracks<M>(code, rooms),
     machine: Machine<M>, counts: List<Nat>, ws: List<u64>, first: u64, rest: List<u64>,
     fuel: Nat, completed: (slot: List<u8>) → (io: Io) →
         ResultsComplete(indirect_program(rs, indirect_export(earlier.len(), ps, ports)), indirect_blocks(), fuel, earlier.len(), ws, [slot], io),
@@ -342,7 +341,7 @@ theorem placed_sret_at<M>(last: Function, earlier: List<Function>, rs: List<Rout
     let p = indirect_program(rs, adapter);
     let present = rs.nth_snoc_here(adapter);
     let here = (rs ++ [adapter]).nth_some_below(rs.len(), adapter, present);
-    placed_indirect<M>(p, placement, code, rooms, placed, machine, rs.len(), here, counts, ws, Cons(first, rest), fuel + 1,
+    placed_indirect<M>(p, code, rooms, tracked, machine, rs.len(), here, counts, ws, Cons(first, rest), fuel + 1,
         λ slot io size limit => {
             let call = indirect_call(last, earlier, rs, adapter, translated, checked, quiet, plain, ws, first, rest, slot, io, fuel,
                 completed(slot, io), agrees(slot), extra(slot));
@@ -357,8 +356,8 @@ theorem placed_sret<M>(last: Function, earlier: List<Function>, rs: List<Routine
     dag: word_dag_on(indirect_program(rs, indirect_export(earlier.len(), ps, ports)), earlier_rows(rs.len())) = True,
     selected: earlier_rows(rs.len(), earlier.len()) = True,
     r: Routine, found: (rs ++ [indirect_export(earlier.len(), ps, ports)]).nth(earlier.len()) = Some(r),
-    placement: List<Place>, code: Prog, rooms: Nat → Nat,
-    placed: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).Placed(placement, code, rooms),
+    code: Prog, rooms: Nat → Nat,
+    tracked: indirect_program(rs, indirect_export(earlier.len(), ps, ports)).PlacedTracks<M>(code, rooms),
     machine: Machine<M>, counts: List<Nat>, ws: List<u64>, count: ws.len() = r.parameters.len(), first: u64, rest: List<u64>,
     ready: IndirectPorts(ps, ports, ws, Cons(first, rest)),
     agrees: (slot: List<u8>) → program_eval_over([slot], Cons(last, earlier), earlier.len(), ws) = first,
@@ -366,6 +365,6 @@ theorem placed_sret<M>(last: Function, earlier: List<Function>, rs: List<Routine
     code.ComputesSret(machine, rs.len(), rooms(rs.len()), counts, ws, Cons(first, rest)) {
     let f = earlier.len();
     let p = indirect_program(rs, indirect_export(f, ps, ports));
-    placed_sret_at<M>(last, earlier, rs, ps, ports, translated, checked, quiet, plain, placement, code, rooms, placed, machine, counts, ws, first, rest, f + 1,
+    placed_sret_at<M>(last, earlier, rs, ps, ports, translated, checked, quiet, plain, code, rooms, tracked, machine, counts, ws, first, rest, f + 1,
         λ slot io => dag_registers(p, earlier_rows(rs.len()), dag, indirect_blocks(), f, selected, r, found, ws, count, [slot], io), ready, agrees, extra)
 }

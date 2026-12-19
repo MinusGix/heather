@@ -1,0 +1,99 @@
+// A dense array's one-pass traversal agrees with its indexed reads.
+// Missing roots in an arbitrary sparse map can hide nonempty subtrees,
+// so the specification requires an exact domain, including past the end.
+import logic;
+import nat;
+import list;
+import option;
+import nat_map;
+
+fn array_alternate<A>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => [],
+        Cons(x, rest) => match rest { Nil => [x], Cons(_, more) => Cons(x, array_alternate(more)) },
+    }
+}
+
+theorem array_interleave<A>(xs: List<A>):
+    interleave(array_alternate(xs), array_alternate(xs.tail())) = xs {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => match rest {
+            Nil => refl,
+            Cons(y, more) => match more {
+                Nil => refl,
+                Cons(z, zs) => cong_fn(λ us => Cons(x, Cons(y, us)), array_interleave(Cons(z, zs))),
+            },
+        },
+    }
+}
+
+theorem array_alternate_nth<A>(xs: List<A>): (i: Nat) → array_alternate(xs).nth(i) = xs.nth(i + i) {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(_, rest) => match rest {
+            Nil => λ i => match i { Zero => refl, Succ(_) => refl },
+            Cons(_, more) => λ i => match i {
+                Zero => refl,
+                Succ(k) => {
+                    let twice: (Succ(k) + Succ(k) = k + k + 2) = Nat::cong_succ(k.add_succ_left(k));
+                    rewrite twice;
+                    array_alternate_nth(more, k)
+                },
+            },
+        },
+    }
+}
+
+theorem array_bits(i: Nat): (i + i).low_bit() = 0 ∧ (i + i + 1).low_bit() = 1 ∧ (i + i + 1).half() = i {
+    match i {
+        Zero => And(refl, And(refl, refl)),
+        Succ(k) => {
+            let twice: (Succ(k) + Succ(k) = k + k + 2) = Nat::cong_succ(k.add_succ_left(k));
+            rewrite twice;
+            let ⟨l, r, h⟩ = array_bits(k);
+            And(l, And(r, Nat::cong_succ(h)))
+        },
+    }
+}
+
+theorem array_nth_tail<A>(xs: List<A>, i: Nat): xs.nth(i + 1) = xs.tail().nth(i) {
+    match xs { Nil => refl, Cons(_, _) => refl }
+}
+
+theorem nat_map_dense_exact<A>(m: NatMap<A>, xs: List<A>):
+    ((i: Nat) → m.get(i) = xs.nth(i)) → nat_map_dense(m) = xs {
+    match m {
+        MEmpty => match xs { Nil => λ _ => refl, Cons(_, _) => λ h => absurd(h(0)) },
+        MNode(slot, l, r) => match slot {
+            None => match xs { Nil => λ _ => refl, Cons(_, _) => λ h => absurd(h(0)) },
+            Some(x) => match xs {
+                Nil => λ h => absurd(h(0)),
+                Cons(y, ys) => λ h => {
+                    let left = nat_map_dense_exact(l, array_alternate(ys), λ i => {
+                        let at = h(i + i + 1);
+                        let step: (NatMap::pick((i + i).low_bit(), l.get((i + i).half()),
+                            r.get((i + i).half())) = ys.nth(i + i)) = at;
+                        rewrite array_alternate_nth(ys, i);
+                        rewrite(array_bits(i).left, in := rewrite(i.half_double(), in := step))
+                    });
+                    let right = nat_map_dense_exact(r, array_alternate(ys.tail()), λ i => {
+                        let step: (NatMap::pick((i + i + 1).low_bit(), l.get((i + i + 1).half()),
+                            r.get((i + i + 1).half())) = ys.nth(i + i + 1)) = h(i + i + 2);
+                        let bits = array_bits(i).right;
+                        rewrite array_alternate_nth(ys.tail(), i);
+                        trans(rewrite(bits.left, in := rewrite(bits.right, in := step)), array_nth_tail(ys, i + i))
+                    });
+                    let head = Option::some_inj(x, y, h(0));
+                    let joined = trans(cong_fn(λ v => interleave(v, nat_map_dense(r)), left),
+                        trans(cong_fn(λ v => interleave(array_alternate(ys), v), right), array_interleave(ys)));
+                    trans(cong_fn(λ v => Cons(v, interleave(nat_map_dense(l), nat_map_dense(r))), head),
+                        cong_fn(λ v => Cons(y, v), joined))
+                },
+            },
+        },
+    }
+}
+
+theorem Array::to_list_exact<A>(self a: Array<A>, xs: List<A>, h: (i: Nat) → a.nth(i) = xs.nth(i)):
+    a.to_list() = xs { nat_map_dense_exact(a.slots, xs, h) }

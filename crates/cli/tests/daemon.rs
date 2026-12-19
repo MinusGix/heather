@@ -342,3 +342,137 @@ fn daemon_defers_tactic_only_modules_and_materializes_on_edit() {
     let s4 = String::from_utf8_lossy(&c4.stdout);
     assert!(s4.contains("(2 resident)") && s4.contains("(2 tactic-only skipped)"), "{s4}");
 }
+
+#[test]
+fn native_snapshots_share_a_cycle_and_invalidate_on_dependency_edits() {
+    let env = TestEnv::new("native-cycle");
+    let sock = env.sock_str();
+    // Eval imports these helpers but displays our own type directly.
+    for helper in ["bool", "nat", "list", "option", "char", "string"] {
+        std::fs::write(env.dir.join(format!("{helper}.hthr")), "").unwrap();
+    }
+    let base = env.dir.join("base.hthr");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { On }").unwrap();
+    std::fs::write(env.dir.join("peer.hthr"), "import base; fn other() -> Nat { 2 }").unwrap();
+    for name in ["leaf", "sibling"] {
+        std::fs::write(env.dir.join(format!("{name}.hthr")),
+            format!("import base; fn {name}() -> Flag {{ seed() }}")).unwrap();
+    }
+    let eval = |name: &str| env.run(&env.dir, &[
+        "eval", &format!("{name}.hthr"), &format!("{name}()"), "-L", ".",
+        "--daemon", "--socket", &sock, "--cache-dir", "cache",
+    ]);
+    let value = |name, expected| {
+        let out = eval(name);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    };
+    value("leaf", "On");
+    let status = env.run(&env.dir, &["daemon", "status", "--socket", &sock]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("native worlds 1+1"), "{status:?}");
+    value("leaf", "On");
+    value("sibling", "On");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { Off }").unwrap();
+    value("sibling", "Off");
+    value("leaf", "Off");
+    std::fs::write(&base, "import peer; inductive Flag { On, Off } fn seed() -> Flag { bogus }").unwrap();
+    let out = eval("leaf");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("bogus"), "{out:?}");
+}
+
+#[test]
+fn request_timings_follow_a_miss_to_the_worker_and_reset() {
+    let env = TestEnv::new("timing");
+    let sock = env.sock_str();
+    let path = env.dir.join("requests.tsv");
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_TIMINGS", &path)
+        .args(args).output().unwrap();
+    // The file is deliberately absent. A request without a cache goes to
+    // the heavy worker, then fails before any library needs elaborating.
+    let missing = run(&["native", "owned", "--daemon", "--socket", &sock, "--run", "--arg", "str:private",
+        "missing.hthr", "read"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    std::fs::write(env.dir.join("small.hthr"), "fn id(x: Nat) -> Nat { x }").unwrap();
+    let checked = run(&["check", "--daemon", "--socket", &sock, "small.hthr"]);
+    assert!(checked.status.success(), "{checked:?}");
+    let local = run(&["check", "--no-daemon", "small.hthr"]);
+    assert!(local.status.success(), "{local:?}");
+    let log = std::fs::read_to_string(&path).unwrap();
+    assert!(!log.contains("str:private"));
+    let rows: Vec<_> = log.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), 4, "{log}");
+    assert!(rows.iter().all(|row| row.len() == 12), "{log}");
+    assert_eq!(&rows[1][2..8], ["compile-owned", "missing.hthr", "read", "miss", "no-cache", "error"]);
+    assert!(rows[1][11].contains("sources="), "{log}");
+    assert_eq!(&rows[2][2..8], ["check", "small.hthr", "", "direct", "", "ok"]);
+    assert_eq!(&rows[3][2..8], ["check", "small.hthr", "", "local", "", "ok"]);
+    assert_eq!(&rows[3][8..10], ["0", "0"]);
+    assert_eq!(rows[1][1], rows[2][1], "the daemon recorded both requests");
+    assert_ne!(rows[2][1], rows[3][1], "the standalone invocation recorded itself");
+    for row in &rows[1..] {
+        assert!(row[8..11].iter().all(|us| us.parse::<u64>().is_ok()), "{log}");
+    }
+    let phases = std::fs::read_to_string(path.with_extension("phases.tsv")).unwrap();
+    assert!(!phases.contains("str:private"));
+    let events: Vec<_> = phases.lines().map(|line| line.split('\t').collect::<Vec<_>>()).collect();
+    assert_eq!(events.len(), 3, "{phases}");
+    assert_eq!(&events[0][5..], ["request_id", "phase_id", "phase", "event", "request_us", "phase_us", "module"]);
+    let (start, end) = (&events[1], &events[2]);
+    assert_eq!(&start[..5], &rows[1][..5]);
+    assert_eq!(&start[..8], &end[..8]);
+    assert_eq!(&start[7..9], ["sources", "start"]);
+    assert_eq!(start[10], "0");
+    assert_eq!(end[8], "finish");
+    assert!(start[9].parse::<u64>().unwrap() <= end[9].parse::<u64>().unwrap());
+    assert_eq!(rows[1][11], format!("sources={}", end[10]));
+}
+
+#[test]
+fn interrupted_native_build_keeps_phase_start_without_a_finished_request() {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    let env = TestEnv::new("interrupted");
+    let path = env.dir.join("requests.tsv");
+    let fifo = env.dir.join("blocked.hthr");
+    // The scanner visits support imports before the root. Empty files
+    // suffice since this build never reaches elaboration.
+    for module in heather_cli::linked::OWNED_IMPORTS {
+        std::fs::write(env.dir.join(format!("{module}.hthr")), "").unwrap();
+    }
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_TIMINGS", &path)
+        .args(["native", "owned", "--no-daemon", "--no-certify", "blocked.hthr", "read"])
+        .spawn().unwrap();
+    // Synchronize on the reader, independently of the trace. Keeping the
+    // writer open without sending bytes blocks the compiler inside sources.
+    let started = Instant::now();
+    let _writer = loop {
+        match std::fs::File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo) {
+            Ok(file) => break file,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) && started.elapsed() < Duration::from_secs(30) => {
+                assert_eq!(child.try_wait().unwrap(), None, "compiler exited before reading the source");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("opening the source FIFO: {e}");
+            }
+        }
+    };
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let phases = std::fs::read_to_string(path.with_extension("phases.tsv")).unwrap();
+    assert_eq!(phases.lines().count(), 2, "{phases}");
+    let row: Vec<_> = phases.lines().nth(1).unwrap().split('\t').collect();
+    assert_eq!(row[1], child.id().to_string());
+    assert_eq!(&row[2..5], ["compile-owned", "blocked.hthr", "read"]);
+    assert_eq!(&row[7..9], ["sources", "start"]);
+    assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 1);
+}

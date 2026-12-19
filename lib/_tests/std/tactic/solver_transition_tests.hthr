@@ -217,3 +217,29 @@ theorem missing_freshness(f, g: Nat → Nat, old: Injective(f), at, key: Nat,
     let decide_at = λ (i: Nat) => i.eq_dec(at);
     by frame_auto()
 }
+
+// Separate induction premises can share an unchanged quantified fact
+// and the two projections of a branch-local step.
+theorem carry_prefix(n, next, limit: Nat, P: Nat → Type, Q: Type,
+    seen: (i: Nat) → i < n → P(i), bound: n < limit,
+    ih: next <= limit → ((i: Nat) → i < n → P(i)) → P(n) → Q,
+    facts: next = n + 1 ∧ P(n)): Q {
+    by advance(ih)
+}
+
+// expect-error: advance: missing invariant premise
+theorem wrong_index(n: Nat, P: Nat → Type, Q: Type,
+    ih: P(n + 1) → Q, here: P(n)): Q {
+    by advance(ih)
+}
+
+// expect-error: advance: missing invariant premise
+theorem missing_bound(n, next, limit: Nat, Q: Type,
+    ih: next < limit → Q, step: next = n + 1, bound: n < limit): Q {
+    by advance(ih)
+}
+
+// expect-error: tactic request budget exceeded
+theorem advance_budget(P, Q: Type, ih: P → Q, fact: P): Q {
+    by advance(ih, budget := 1)
+}

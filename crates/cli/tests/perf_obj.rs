@@ -222,8 +222,8 @@ fn perf_fit_round_trips_into_perf_obj() {
 fn perf_obj_decodes_swiss_flat_insert_and_prefetcht0() {
     let dir = scratch("swiss-insert-prefetch");
 
-    // 1. `swiss_flat_insert.s` starts with `ff 74 24 08` (`push qword ptr [rsp + 8]`):
-    //    must achieve 100% decode coverage.
+    // 1. The generated entry loads the first stack argument into r10.
+    //    Keep full decoding coverage and exercise push separately below.
     let swiss_ins_o = dir.join("swiss_flat_insert.o");
     assemble(&root().join("crates/linked/generated/swiss_flat_insert.s"), &swiss_ins_o);
     let out = Command::new(heather())
@@ -243,8 +243,8 @@ fn perf_obj_decodes_swiss_flat_insert_and_prefetcht0() {
     assert!(hm_out.status.success(), "stderr: {}", String::from_utf8_lossy(&hm_out.stderr));
     let hm_stdout = String::from_utf8_lossy(&hm_out.stdout);
     assert!(
-        hm_stdout.contains("push qword ptr [rsp + 0x8]"),
-        "expected `push qword ptr [rsp + 0x8]` in heatmap:\n{hm_stdout}"
+        hm_stdout.contains("mov r10, [rsp + 0x8]"),
+        "expected the stack argument load in the heatmap:\n{hm_stdout}"
     );
 
     // 2. Synthetic fixture covering `ff /6` (`push qword ptr [rsp + disp8/disp32]`)

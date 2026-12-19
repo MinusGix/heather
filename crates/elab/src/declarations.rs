@@ -74,6 +74,126 @@ impl Declarations<'_> {
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
     }
 
+    /// These tactics choose the recursive call from the statement.
+    pub(crate) fn automatic_induction(e: &Expr) -> bool {
+        let ExprKind::App { head, args, .. } = &e.kind else { return false };
+        if !matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::BY_TACTIC) {
+            return false;
+        }
+        let Some(tac) = args.first() else { return false };
+        let mut auto = false;
+        crate::surface::walk_expr(tac, &mut |sub| {
+            if let ExprKind::Var(v) = &sub.kind {
+                auto |= matches!(base_name(v), "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with"
+                    | "induct_call" | "verify_loop");
+            }
+        });
+        auto
+    }
+
+    /// Potential function names, dot methods and their possible owners.
+    /// The file index needs these before lowering a measured function.
+    /// Structural principles use the same candidates when checking a proof.
+    pub(crate) fn induction_statement(decl: &Decl) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut stmt_vars: Vec<String> = Vec::new();
+        let mut dot_methods: Vec<String> = Vec::new();
+        let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+        fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
+            crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
+                ExprKind::Var(n) => {
+                    if !stmt_vars.contains(n) {
+                        stmt_vars.push(n.clone());
+                    }
+                }
+                ExprKind::Dot { name, .. } => {
+                    if !dot_methods.contains(name) {
+                        dot_methods.push(name.clone());
+                    }
+                }
+                ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
+                    let s = "List::append".to_string();
+                    if !stmt_vars.contains(&s) {
+                        stmt_vars.push(s);
+                    }
+                }
+                _ => {}
+            });
+        }
+        fn walk_stmt_ty(
+            t: &heather_syntax::ast::Ty,
+            stmt_vars: &mut Vec<String>,
+            dot_methods: &mut Vec<String>,
+            owners: &mut Vec<String>,
+        ) {
+            match &t.kind {
+                heather_syntax::ast::TyKind::OfExpr(e)
+                | heather_syntax::ast::TyKind::TypeOf(e)
+                | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
+                heather_syntax::ast::TyKind::Eq(a, b) => {
+                    walk_stmt_expr(a, stmt_vars, dot_methods);
+                    walk_stmt_expr(b, stmt_vars, dot_methods);
+                }
+                heather_syntax::ast::TyKind::Named { name, args } => {
+                    if !stmt_vars.contains(name) {
+                        stmt_vars.push(name.clone());
+                    }
+                    let owner = name.rsplit("::").next().unwrap_or(name).to_string();
+                    if !owners.contains(&owner) {
+                        owners.push(owner);
+                    }
+                    for a in args {
+                        walk_stmt_ty(a, stmt_vars, dot_methods, owners);
+                    }
+                }
+                heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
+                    walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
+                    walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
+                }
+                heather_syntax::ast::TyKind::Vec { elem, len } => {
+                    walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
+                    walk_stmt_expr(len, stmt_vars, dot_methods);
+                }
+                heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
+                heather_syntax::ast::TyKind::Tuple { fields, .. } => {
+                    for f in fields {
+                        walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for p in &decl.params {
+            walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
+        }
+        walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
+        (stmt_vars, dot_methods, owners)
+    }
+
+    /// An equation path can request the same companions as an explicit
+    /// induction. Keep the spelling test shared with demand_principles.
+    fn equation_head(e: &Expr) -> Option<&str> {
+        let ExprKind::Var(n) = &e.kind else { return None };
+        let (mut f, arm) = n.rsplit_once("::")?;
+        if !arm.starts_with(char::is_uppercase) { return None; }
+        // f::True, f::Cons, f::Seq::Some
+        while let Some((g, arm)) = f.rsplit_once("::")
+            && arm.starts_with(char::is_uppercase)
+            && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
+        {
+            f = g;
+        }
+        Some(f)
+    }
+
+    pub(crate) fn may_demand_principles(decl: &Decl) -> bool {
+        let mut found = false;
+        Self::walk_body(decl, |e| {
+            found = found || Self::explicit_induction(e).is_some()
+                || Self::automatic_induction(e) || Self::equation_head(e).is_some();
+        });
+        found
+    }
+
     /// The function named by `induct f(…)` or `f::induct`.
     pub(crate) fn explicit_induction(e: &Expr) -> Option<&str> {
         match &e.kind {
@@ -92,6 +212,18 @@ impl Declarations<'_> {
 }
 
 impl DeclarationsMut<'_> {
+    /// A lifted runner `f#run` and its measure companions also cite `f#State`.
+    /// Keep the outer family in scope through nested lowering, including when
+    /// the induction principle is built later on demand.
+    fn with_family_access<T>(&mut self, name: &str, body: impl FnOnce(&mut DeclarationsMut<'_>) -> T) -> T {
+        let root = name.split_once('#').filter(|(root, _)| !root.is_empty()).map_or(name, |(root, _)| root);
+        self.scoped(|s| &mut s.family_prefix, Some(format!("{root}#")), |me| body(&mut DeclarationsMut(me)))
+    }
+
+    fn record_unfold_refusal(&mut self, name: &str, why: String) {
+        self.pass.unfold_refusals.borrow_mut().insert(qkey(self.names.module(), name), why);
+    }
+
     /// A declaration an `instance` synthesizes: its qualified name is the
     /// instance's, not a member of a type or function, so its body names no
     /// siblings (docs/language/sections-design.md §6).
@@ -102,7 +234,7 @@ impl DeclarationsMut<'_> {
     pub(crate) fn elab_decl_as(&mut self, decl: &Decl, owner: Option<String>) -> R<()> {
         // The induction principles the declaration's `induct` steps and
         // `f::induct` references name, built first (`demand_principles`).
-        self.demand_principles(decl);
+        self.demand_principles(decl)?;
         self.scoped(|s| &mut s.member_owner, owner, |me| {
             DeclarationsMut(me).elab_decl_owned(decl)?;
             // A definition's own equations, one per branch of the test its
@@ -115,8 +247,9 @@ impl DeclarationsMut<'_> {
                 // proved about by induction, and the generators' are large.
                 // One lowered by a measure was recorded by that route.
                 if branch_equations::recursive(decl, &self_name) {
-                    if decl.kind == DeclKind::Fn && !me.pass.recursions.borrow().contains_key(&decl.name) {
-                        me.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Structural));
+                    if decl.kind == DeclKind::Fn {
+                        me.pass.recursions.borrow_mut().entry(qkey(me.names.module(), &decl.name))
+                            .or_insert_with(|| (Rc::new(decl.clone()), branch_equations::Recursion::Structural));
                     }
                 } else {
                     DeclarationsMut(me).elab_branch_equations(decl, branch_equations::Recursion::None, true);
@@ -157,7 +290,7 @@ impl DeclarationsMut<'_> {
             let module = missing.split("::").next().unwrap_or(missing);
             let why = format!("`{missing}` is not reached from this module: `import {module};`");
             for name in branch_equations::head_names(decl) {
-                self.pass.unfold_refusals.borrow_mut().entry(name).or_insert_with(|| why.clone());
+                self.pass.unfold_refusals.borrow_mut().entry(qkey(self.names.module(), &name)).or_insert_with(|| why.clone());
             }
             return None;
         }
@@ -252,7 +385,7 @@ impl DeclarationsMut<'_> {
                     }
                     if let Some((names, why)) = refused_results.take() {
                         for name in names.into_iter().filter(|n| !equations.iter().any(|eq| &eq.designed == n)) {
-                            self.pass.unfold_refusals.borrow_mut().insert(name, why.clone());
+                            self.record_unfold_refusal(&name, why.clone());
                         }
                     }
                     return Some(equations);
@@ -273,7 +406,7 @@ impl DeclarationsMut<'_> {
             }
         }
         for name in branch_equations::head_names(decl) {
-            self.pass.unfold_refusals.borrow_mut().insert(name, why.clone());
+            self.record_unfold_refusal(&name, why.clone());
         }
         None
     }
@@ -290,19 +423,13 @@ impl DeclarationsMut<'_> {
         }
     }
 
-    /// A recursive `fn`'s branch equations and its induction principle
-    /// `f::induct` (`function_induction`), both from the tests its body is.
-    /// Never an error: what the checker refuses is recorded under the
-    /// designed spelling for a reference to report.
-    /// `f::induct` and the equations it is proved from, for every `f` the
-    /// declaration does induction along (`induct f(…)`, or `f::induct`
-    /// named), built before it the first time one is asked for
-    /// (docs/tactics/functional-induction-design.md §6). Built in the
-    /// module that asks, where `f` is declared or imported; a later
-    /// declaration, or an importer, finds it by its designed name. A
-    /// function that has none gets the reason recorded once, for the step
-    /// to report.
-    pub(crate) fn demand_principles(&mut self, decl: &Decl) {
+    /// Build `f::induct` and its branch equations in the module that first
+    /// uses them, whether it defines or imports `f` (see
+    /// docs/tactics/functional-induction-design.md §6). Explicit steps name
+    /// `f` directly. Automatic tactics select a call from the statement.
+    /// Record a refusal under the designed name for a reference to report.
+    /// A pending dependency suspends the current item so it can retry.
+    pub(crate) fn demand_principles(&mut self, decl: &Decl) -> R<()> {
         let mut heads: Vec<String> = Vec::new();
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
@@ -318,128 +445,34 @@ impl DeclarationsMut<'_> {
                 }
                 return;
             }
-            let head = match &e.kind {
-                ExprKind::App { head, args, .. } => match &head.kind {
-                    ExprKind::Var(n) if n == heather_syntax::BY_TACTIC => {
-                        if let Some(tac) = args.first() {
-                            crate::surface::walk_expr(tac, &mut |sub: &Expr| {
-                                if let ExprKind::Var(v) = &sub.kind {
-                                    let base = v.rsplit("::").next().unwrap_or(v);
-                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with") {
-                                        uses_auto_induct = true;
-                                    }
-                                }
-                            });
-                        }
-                        None
-                    }
-                    _ => None,
-                },
-                // A branch equation `f::True`, `f::Cons`, `f::Seq::Some`.
-                ExprKind::Var(n) => n.rsplit_once("::")
-                    .filter(|(_, last)| last.starts_with(char::is_uppercase))
-                    .map(|(mut f, _)| {
-                        while let Some((g, arm)) = f.rsplit_once("::")
-                            && arm.starts_with(char::is_uppercase)
-                            && g.rsplit("::").next().is_some_and(|s| !s.starts_with(char::is_uppercase))
-                        {
-                            f = g;
-                        }
-                        f.to_string()
-                    }),
-                _ => None,
-            };
-            if let Some(h) = head && !heads.contains(&h) {
-                heads.push(h);
+            uses_auto_induct |= Declarations::automatic_induction(e);
+            if let Some(h) = Declarations::equation_head(e) && !heads.iter().any(|s| s == h) {
+                heads.push(h.to_string());
             }
         };
         Declarations::walk_body(decl, note);
         // When the declaration uses `by induct_grind()` / `by auto_induct()`,
+        // `induct_call` or `verify_loop`, the tactic chooses the call. First
         // demand functional induction principles for any structural recursive
         // functions appearing in its statement (goal or hypotheses), including
         // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.
         if uses_auto_induct {
-            let mut stmt_vars: Vec<String> = Vec::new();
-            let mut dot_methods: Vec<String> = Vec::new();
-            let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+            let (stmt_vars, dot_methods, owners) = Declarations::induction_statement(decl);
             let push_uniq = |v: &mut Vec<String>, s: String| {
                 if !v.contains(&s) {
                     v.push(s);
                 }
             };
-            fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
-                crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
-                    ExprKind::Var(n) => {
-                        if !stmt_vars.contains(n) {
-                            stmt_vars.push(n.clone());
-                        }
-                    }
-                    ExprKind::Dot { name, .. } => {
-                        if !dot_methods.contains(name) {
-                            dot_methods.push(name.clone());
-                        }
-                    }
-                    ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
-                        let s = "List::append".to_string();
-                        if !stmt_vars.contains(&s) {
-                            stmt_vars.push(s);
-                        }
-                    }
-                    _ => {}
-                });
-            }
-            fn walk_stmt_ty(
-                t: &heather_syntax::ast::Ty,
-                stmt_vars: &mut Vec<String>,
-                dot_methods: &mut Vec<String>,
-                owners: &mut Vec<String>,
-            ) {
-                match &t.kind {
-                    heather_syntax::ast::TyKind::OfExpr(e)
-                    | heather_syntax::ast::TyKind::TypeOf(e)
-                    | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
-                    heather_syntax::ast::TyKind::Eq(a, b) => {
-                        walk_stmt_expr(a, stmt_vars, dot_methods);
-                        walk_stmt_expr(b, stmt_vars, dot_methods);
-                    }
-                    heather_syntax::ast::TyKind::Named { name, args } => {
-                        if !stmt_vars.contains(name) {
-                            stmt_vars.push(name.clone());
-                        }
-                        let owner = name.rsplit("::").next().unwrap_or(name).to_string();
-                        if !owners.contains(&owner) {
-                            owners.push(owner);
-                        }
-                        for a in args {
-                            walk_stmt_ty(a, stmt_vars, dot_methods, owners);
-                        }
-                    }
-                    heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
-                        walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
-                        walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
-                    }
-                    heather_syntax::ast::TyKind::Vec { elem, len } => {
-                        walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
-                        walk_stmt_expr(len, stmt_vars, dot_methods);
-                    }
-                    heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
-                    heather_syntax::ast::TyKind::Tuple { fields, .. } => {
-                        for f in fields {
-                            walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for p in &decl.params {
-                walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
-            }
-            walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
             for v in stmt_vars {
                 push_uniq(&mut heads, v);
             }
             if !dot_methods.is_empty() {
-                let own_recs: Vec<String> = self.pass.recursions.borrow().keys().cloned().collect();
+                let mut own_recs: Vec<String> = self.pass.recursions.borrow().keys()
+                    .filter_map(|key| split_qual(key))
+                    .filter(|(module, _)| *module == self.names.module())
+                    .map(|(_, name)| name.to_string())
+                    .collect();
+                own_recs.sort();
                 for m in &dot_methods {
                     for rec in &own_recs {
                         if rec.rsplit("::").next() == Some(m.as_str()) {
@@ -458,7 +491,7 @@ impl DeclarationsMut<'_> {
         for head in heads {
             let designed = format!("{head}::induct");
             let lookup = NameLookup(self);
-            if lookup.key_of_kinds(&designed, crate::names::ANY_KIND).is_some() || self.pass.unfold_refusals.borrow().contains_key(&designed) {
+            if lookup.key_of_kinds(&designed, crate::names::ANY_KIND).is_some() || Declarations(self).unfold_refusal(&designed).is_some() {
                 continue;
             }
             let Some((module, base)) = lookup.key_of_kinds(&head, crate::names::ANY_KIND)
@@ -470,7 +503,7 @@ impl DeclarationsMut<'_> {
             // importer builds the principle from it, as the function's own
             // module would have.
             let recorded = if module == self.names.module() {
-                self.pass.recursions.borrow().get(&base).cloned().or_else(|| {
+                self.pass.recursions.borrow().get(&qkey(&module, &base)).cloned().or_else(|| {
                     uses_auto_induct.then(|| {
                         self.names.surface_decl_in(&module, &base).filter(|f| {
                             f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
@@ -492,25 +525,30 @@ impl DeclarationsMut<'_> {
                 continue;
             }
             let Some((function, recursion)) = recorded else {
-                self.pass.unfold_refusals.borrow_mut().insert(designed, format!("`{head}` is not a recursive function whose body is a tree of tests"));
+                self.record_unfold_refusal(&designed, format!("`{head}` is not a recursive function whose body is a tree of tests"));
                 continue;
             };
+            // On a partial import the Boolean helpers can still be pending
+            // when this proof first asks for a structural principle.
+            self.demand_equation_helpers(None, decl.span)?;
             let owner = function.name.rsplit_once("::").map(|(owner, _)| owner.to_string());
-            self.scoped(|s| &mut s.member_owner, owner, |me| DeclarationsMut(me).elab_recursion_equations(&function, recursion));
+            self.scoped(|s| &mut s.member_owner, owner, |me| {
+                DeclarationsMut(me).with_family_access(&function.name, |decls| {
+                    decls.elab_recursion_equations(&function, recursion)
+                })
+            });
             // Asked for under a designed name (a loop's `f::step`), the
             // principle is reached under that name too.
             let built = format!("{}::induct", function.name);
             if built != designed {
                 if let Some(target) = self.access_alias(&built).map(str::to_string) {
                     self.designate_access(&designed, &target);
-                } else {
-                    let why = self.pass.unfold_refusals.borrow().get(&built).cloned();
-                    if let Some(why) = why {
-                        self.pass.unfold_refusals.borrow_mut().insert(designed.clone(), why);
-                    }
+                } else if let Some(why) = Declarations(self).unfold_refusal(&built) {
+                    self.record_unfold_refusal(&designed, why);
                 }
             }
         }
+        Ok(())
     }
 
     /// A function that does not recur and whose body is a tree of tests:
@@ -539,7 +577,7 @@ impl DeclarationsMut<'_> {
                     &normalized
                 }
                 Err(e) => {
-                    self.pass.unfold_refusals.borrow_mut().insert(designed, e.to_string());
+                    self.record_unfold_refusal(&designed, e.to_string());
                     return;
                 }
             }
@@ -549,16 +587,16 @@ impl DeclarationsMut<'_> {
         let Some(equations) = self.elab_branch_equations(decl, recursion, false) else {
             let why = branch_equations::head_names(decl)
                 .first()
-                .and_then(|n| self.pass.unfold_refusals.borrow().get(n).cloned())
+                .and_then(|n| Declarations(self).unfold_refusal(n))
                 .unwrap_or_else(|| "the body has no branch equations".to_string());
-            self.pass.unfold_refusals.borrow_mut().insert(designed, format!("its branch equations were not built: {why}"));
+            self.record_unfold_refusal(&designed, format!("its branch equations were not built: {why}"));
             return;
         };
         let principle = match function_induction::induct(decl, &self_name, &equations, recursion) {
             Ok(p) => p,
             Err(why) => {
                 self.designate_equations(&equations);
-                self.pass.unfold_refusals.borrow_mut().insert(designed, why);
+                self.record_unfold_refusal(&designed, why);
                 return;
             }
         };
@@ -586,7 +624,7 @@ impl DeclarationsMut<'_> {
             Ok(()) if self.access_alias(&designed).is_none_or(|m| m == principle.name) => self.designate_access(&designed, &principle.name),
             Ok(()) => {}
             Err(e) => {
-                self.pass.unfold_refusals.borrow_mut().insert(designed, e.to_string());
+                self.record_unfold_refusal(&designed, e.to_string());
             }
         }
     }
@@ -896,7 +934,9 @@ impl DeclarationsMut<'_> {
             if let Some(nu) = &decl.depth {
                 return err("a `depth` bound on a declaration with loops is not built yet: its loops lift into steps of their own", nu.span);
             }
-            return self.session_transaction(|me| DeclarationsMut(me).elab_loop_decl(decl));
+            return self.session_transaction(|me| DeclarationsMut(me).with_family_access(&decl.name, |decls| {
+                decls.elab_loop_decl(decl)
+            }));
         }
         if decl.decreases.is_some() {
             return self.session_transaction(|me| DeclarationsMut(me).elab_measure_decl(decl));
@@ -966,6 +1006,12 @@ impl DeclarationsMut<'_> {
 }
 
 impl Declarations<'_> {
+    /// A failure to build a companion belongs to the module that asked
+    /// for it, including when it asked about an imported function.
+    pub(crate) fn unfold_refusal(&self, name: &str) -> Option<String> {
+        self.pass.unfold_refusals.borrow().get(&qkey(self.names.module(), name)).cloned()
+    }
+
     /// Can `decl` recurse at the top on parameter `dec` (an index into the
     /// type parameters then the value parameters)? Slice 1 is an explicit
     /// `Nat` parameter (docs/language/recursion/recursion-at-the-top-design.md §4).
@@ -1070,7 +1116,7 @@ impl DeclarationsMut<'_> {
             let unfold = measure::unfold_name(&decl.name);
             let r = self.session_transaction(|me| {
                 DeclarationsMut(me).elab_measure_decl(&by_measure)?;
-                match me.pass.unfold_refusals.borrow().get(&unfold) {
+                match Declarations(me).unfold_refusal(&unfold) {
                     Some(why) if needs_unfold => err(
                         format!(
                             "it gave `{}` no unfolding equation, which a recursion of this shape needs: {why}",
@@ -1149,10 +1195,7 @@ impl DeclarationsMut<'_> {
         let mut unfold = meaning::meaning_decl(decl, proof);
         unfold.name = measure::unfold_name(&decl.name);
         if let Err(e) = self.elab_decl_one(&unfold, None) {
-            self.pass.unfold_refusals.borrow_mut().insert(
-                unfold.name.clone(),
-                format!("the generated `{}` was refused ({e})", unfold.name),
-            );
+            self.record_unfold_refusal(&unfold.name, format!("the generated `{}` was refused ({e})", unfold.name));
         }
         true
     }
@@ -1478,7 +1521,7 @@ impl DeclarationsMut<'_> {
         if let Some(unfold) = &family.unfold
             && let Err(e) = self.elab_decl_one(unfold, None)
         {
-            self.pass.unfold_refusals.borrow_mut().insert(unfold.name.clone(), format!("the generated `{}` was refused ({e})", unfold.name));
+            self.record_unfold_refusal(&unfold.name, format!("the generated `{}` was refused ({e})", unfold.name));
         }
         // Designated last: the generated parts above are spelled with the
         // minted names, which a designation takes out of the surface.
@@ -1521,7 +1564,7 @@ impl DeclarationsMut<'_> {
             self.elab_decl(part)?;
         }
         if let Err(e) = self.elab_decl_one(&family.unfold, None) {
-            self.pass.unfold_refusals.borrow_mut().insert(family.unfold.name.clone(), format!("the generated `{}` was refused ({e})", family.unfold.name));
+            self.record_unfold_refusal(&family.unfold.name, format!("the generated `{}` was refused ({e})", family.unfold.name));
         }
         for (designed, minted) in &family.designations {
             self.designate_access(designed, minted);
@@ -1534,30 +1577,41 @@ impl DeclarationsMut<'_> {
     /// `f` — elaborated in order. Each member is an ordinary declaration
     /// checked the ordinary way, so nothing the generator writes is trusted.
     fn elab_measure_decl(&mut self, decl: &Decl) -> R<()> {
-        self.elab_measure_decl_as(decl, true)
+        self.with_family_access(&decl.name, |decls| decls.elab_measure_decl_as(decl, true))
     }
 
-    /// `companions: false` builds the recursion alone, with no unfolding
-    /// equations and nothing generated from them: a generated principle's
-    /// own recursion (`function_induction`) is cited, never unfolded.
-    fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
-        // A measured function builds its induction principle with its body.
-        // Branch generation suspends demand after commit, so request the
-        // reachable helpers here, while the enclosing item can still retry.
-        // Only prefetch for a named principle. Loading these for every
-        // measured function also generates equations for unrelated tactics.
-        if companions && decl.kind == DeclKind::Fn && self.demand_with(|d, active, _| {
-            let Some(&idx) = d.index.by_name.get(active) else { return false };
-            let heads = &d.index.modules[idx].induction_heads;
-            if active == "bool" || heads.is_empty() || !heads.contains(&decl.name.replace('#', "::")) {
+    /// Equation generation runs with demand paused. Request the reachable
+    /// helpers while the calling item can still retry. A measured function
+    /// builds its principle with its own body, before a proof asks for it,
+    /// so restrict that early request to heads indexed in this file.
+    fn demand_equation_helpers(&self, measured: Option<&str>, span: Span) -> R<()> {
+        if self.demand_with(|d, active, _| {
+            if active == "bool" {
                 return false;
+            }
+            if let Some(name) = measured {
+                let Some(&idx) = d.index.by_name.get(active) else { return false };
+                let heads = &d.index.modules[idx].induction_heads;
+                if heads.is_empty() || !heads.contains(&name.replace('#', "::")) {
+                    return false;
+                }
             }
             d.check_closure_items(active, "bool", &[
                 "Bool::convoy_true", "Bool::convoy_false", "Bool::picked_true", "Bool::picked_false",
                 "decide_bit_of", "decide_bit_of_not", "decide_true", "decide_false",
             ], false)
         }) {
-            return err("deferred measured function equations", decl.span);
+            return err("deferred function equations", span);
+        }
+        Ok(())
+    }
+
+    /// `companions: false` builds the recursion alone, with no unfolding
+    /// equations and nothing generated from them: a generated principle's
+    /// own recursion (`function_induction`) is cited, never unfolded.
+    fn elab_measure_decl_as(&mut self, decl: &Decl, companions: bool) -> R<()> {
+        if companions && decl.kind == DeclKind::Fn {
+            self.demand_equation_helpers(Some(&decl.name), decl.span)?;
         }
         // The lowering reads names by their last binding, so a `let m = m - 1`
         // would shadow the measure's `m` (issues/decreases-shadowed-let.md).
@@ -1696,8 +1750,8 @@ impl DeclarationsMut<'_> {
         let mut lifted = true;
         for part in &family.obligations {
             if let Err(why) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                self.pass.unfold_refusals.borrow_mut().insert(
-                    measure::unfold_name(&decl.name),
+                self.record_unfold_refusal(
+                    &measure::unfold_name(&decl.name),
                     format!("the lifted `{}` was refused ({why})", part.decl.name),
                 );
                 lifted = false;
@@ -1729,15 +1783,13 @@ impl DeclarationsMut<'_> {
             };
             match comp_res {
                 Err(why) => {
-                    self.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
+                    self.record_unfold_refusal(&unfold, why);
                 }
                 Ok(parts) => {
                     let mut built = true;
                     for part in parts {
                         if let Err(e) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
-                            self.pass.unfold_refusals
-                                .borrow_mut()
-                                .insert(unfold.clone(), format!("the generated `{}` was refused ({e})", part.decl.name));
+                            self.record_unfold_refusal(&unfold, format!("the generated `{}` was refused ({e})", part.decl.name));
                             built = false;
                             break;
                         }
@@ -1762,7 +1814,7 @@ impl DeclarationsMut<'_> {
                         // along it; a structural recursion's are built on
                         // demand (`demand_principles`).
                         if decl.kind == DeclKind::Fn {
-                            self.pass.recursions.borrow_mut().insert(decl.name.clone(), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
+                            self.pass.recursions.borrow_mut().insert(qkey(self.names.module(), &decl.name), (Rc::new(decl.clone()), branch_equations::Recursion::Measure));
                             self.elab_recursion_equations(decl, branch_equations::Recursion::Measure);
                         }
                     }
@@ -1774,12 +1826,12 @@ impl DeclarationsMut<'_> {
         // one reports why `f_unfold` was not built, not that `f` is not a
         // recursion (issues/decreases-on-block-let-no-unfold.md).
         if companions && decl.kind == DeclKind::Fn {
-            let refused = self.pass.unfold_refusals.borrow().get(&unfold).cloned();
+            let refused = Declarations(self).unfold_refusal(&unfold);
             if let Some(why) = refused {
                 let why = format!("its unfolding `{unfold}` was not built: {why}");
                 let mut refusals = self.pass.unfold_refusals.borrow_mut();
                 for name in branch_equations::head_names(decl).into_iter().chain([format!("{}::induct", decl.name)]) {
-                    refusals.entry(name).or_insert_with(|| why.clone());
+                    refusals.entry(qkey(self.names.module(), &name)).or_insert_with(|| why.clone());
                 }
             }
         }
@@ -1885,7 +1937,7 @@ impl DeclarationsMut<'_> {
         let designed = [format!("{}::step", decl.name), format!("{}::done", decl.name)];
         let refuse = |this: &mut Self, why: String| {
             for n in &designed {
-                this.pass.unfold_refusals.borrow_mut().insert(n.clone(), why.clone());
+                this.record_unfold_refusal(n, why.clone());
             }
         };
         if let Some(missing) = needs.iter().find(|n| !matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_))) {
@@ -2016,11 +2068,11 @@ impl DeclarationsMut<'_> {
         let record_refusal = |this: &mut Self, d: &Decl, why: String| {
             let unfold = measure::unfold_name(&d.name);
             let mut refusals = this.pass.unfold_refusals.borrow_mut();
-            refusals.insert(unfold.clone(), why.clone());
+            refusals.insert(qkey(this.names.module(), &unfold), why.clone());
             if d.kind == DeclKind::Fn {
                 let branch_why = format!("its unfolding `{unfold}` was not built: {why}");
                 for name in branch_equations::head_names(d) {
-                    refusals.entry(name).or_insert_with(|| branch_why.clone());
+                    refusals.entry(qkey(this.names.module(), &name)).or_insert_with(|| branch_why.clone());
                 }
             }
         };

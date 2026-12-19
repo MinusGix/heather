@@ -24,15 +24,15 @@
 //! kernel refuses.
 
 use std::collections::BTreeSet;
-use crate::native::routine::{Bd, NodeReader, Parts, St, body, children, define_body, definition, leaf_list, only_child,
+use crate::native::routine::{Bd, NodeReader, Parts, ReplayBodies, St, body, children, define_body, definition, leaf_list, only_child,
     parts_text, split_list, stage_states};
 pub(super) use crate::native::routine::{parts, PART};
 
 use crate::native::{emission, labels, lowered::{bv_literal, Reader}, verified};
 
-/// Items between the literal's cuts at most, so the label table's pass is
-/// a stretch at a time (as `compile-x86` cuts it).
-const STRETCH: usize = 32;
+/// A piece end is both a code prefix and a label-table checkpoint.
+/// Bound the depth of both proofs even for zero-byte instructions.
+const PIECE_ITEMS: usize = 16;
 
 /// Beyond this many instructions, stage placement separately from replay.
 /// Heather can also request sharing for a shorter word patch.
@@ -125,6 +125,14 @@ pub(super) struct Staging {
     pub actual: Vec<u64>,
 }
 
+/// The two roots named in replay proofs can refer to the same subtree
+/// or to definitions introduced by the input. Look up both in one table.
+struct ReplayDefs {
+    prep: Option<String>,
+    mid: Option<String>,
+    defs: String,
+}
+
 /// A program with a cycle: its guards and room table as literals, and the
 /// stop's two items after the routines.
 pub(super) struct Cyclic { pub guards: Vec<Vec<u64>>, pub rooms: Vec<u64>, pub stop: Vec<(u64, String)>, pub stop_lens: Vec<u64> }
@@ -150,17 +158,21 @@ fn sim_reach_round(callees: &[Vec<u64>], set: &[u64]) -> Vec<u64> {
     acc
 }
 
+// One row for each unguarded call in Body::callees order, including
+// duplicates. The summary theorem checks the order and the actual call
+// arities against the body, even if two callees would cost the same.
+fn room_calls<'a>(routines: &'a [RoutineLit], callees: &'a [u64], guards: &'a [u64]) -> impl Iterator<Item = (u64, u64)> + 'a {
+    callees.iter().copied().filter(|g| !guards.contains(g)).map(|g| {
+        let arity = routines.get(g as usize).map_or(0, |r| r.arity);
+        let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
+        (g, 24 + 8 * extra)
+    })
+}
+
 fn sim_rooms_round(routines: &[RoutineLit], frames: &[u64], callees: &[Vec<u64>], guards: &[Vec<u64>], prev: &[u64]) -> Vec<u64> {
     (0..frames.len()).map(|f| {
-        let stop = callees[f].iter()
-            .filter(|g| !guards[f].contains(g))
-            .map(|&g| {
-                // Match Body::stop_room and call_extra. Valid calls pass
-                // exactly the callee's parameter count, including repeats.
-                let arity = routines.get(g as usize).map_or(0, |r| r.arity);
-                let extra = arity.min(super::image::MAX_WORDS as u64).saturating_sub(8);
-                prev.get(g as usize).copied().unwrap_or(0).saturating_add(24 + 8 * extra)
-            })
+        let stop = room_calls(routines, &callees[f], &guards[f])
+            .map(|(g, outgoing)| prev.get(g as usize).copied().unwrap_or(0).saturating_add(outgoing))
             .max().unwrap_or(0);
         frames[f].saturating_add(stop)
     }).collect()
@@ -450,7 +462,7 @@ impl Staging {
         text: &mut String,
         p: &str,
         spec: bool,
-        meta: Option<(&[Option<(String, String)>], &[Option<(String, String)>])>,
+        meta: Option<&[ReplayDefs]>,
     ) -> Result<(), String> {
         let (prefix, tys) = if spec {
             (format!("{p}_spec"), format!("spec_tys({p}_ds())"))
@@ -475,12 +487,14 @@ impl Staging {
                         if self.preps[k].is_some() {
                             text.push_str(&format!("theorem {p}_replay_prep_{k}(): owned_plans::prep_words({p}_input_{k}(), {p}_merge(), patches := {patches}) = {p}_prep_{k}() {{ refl }}\n"));
                             if let Some(tree) = &self.replay_steps[k] {
-                                let Some((p_meta, m_meta)) = meta else { return Err(bad("replay steps")) };
-                                let (Some((p_root, p_defs)), Some((m_root, m_defs)), Some((_, p_bd, _))) = (&p_meta[k], &m_meta[k], &self.preps[k]) else {
+                                let Some(ReplayDefs { prep: Some(p_root), mid: Some(m_root), defs }) = meta.and_then(|m| m.get(k)) else {
+                                    return Err(bad("replay steps"));
+                                };
+                                let Some((_, p_bd, _)) = &self.preps[k] else {
                                     return Err(bad("replay steps"));
                                 };
                                 let hoisted_leaves = k < self.plans.len();
-                                emit_staged_replay_run(text, p, k, &plan, &rules, hoisted_leaves, p_root, p_defs, p_bd, m_root, m_defs, tree)?;
+                                emit_staged_replay_run(text, p, k, &plan, &rules, hoisted_leaves, p_root, p_bd, m_root, defs, tree)?;
                             } else {
                                 text.push_str(&format!("theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine({rules}, {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
                             }
@@ -605,10 +619,9 @@ fn emit_staged_replay_run(
     rules: &str,
     hoisted_leaves: bool,
     p_root: &str,
-    p_defs: &str,
     p_bd: &Bd,
     m_root: &str,
-    m_defs: &str,
+    defs: &str,
     tree: &ReplayTree,
 ) -> Result<(), String> {
     struct Ctx<'a> {
@@ -619,8 +632,7 @@ fn emit_staged_replay_run(
         rules: &'a str,
         hoisted_leaves: bool,
         live: String,
-        p_defs: &'a str,
-        m_defs: &'a str,
+        defs: &'a str,
         next: usize,
     }
     impl Ctx<'_> {
@@ -699,8 +711,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
                     let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let (pf, pr) = children(self.defs, p_node)?;
+                    let (mf, mr) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kn = format!("{}_rk_{}_{i}", self.p, self.k);
                     self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
@@ -719,8 +731,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 ReplayTree::BranchShaped { cond, yes_pos, yes_known, yes, no_pos, no_known, no } => {
                     if *no_pos != out_pos { return Err(bad("replay steps")); }
                     let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
+                    let (py, pn) = children(self.defs, p_node)?;
+                    let (my, mn) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let ky = format!("{}_rky_{}_{i}", self.p, self.k);
                     let kn = format!("{}_rkn_{}_{i}", self.p, self.k);
@@ -746,8 +758,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
+                    let pi = only_child(self.defs, p_node)?;
+                    let mi = only_child(self.defs, m_node)?;
                     let i = self.fresh();
                     let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (inner_end, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
@@ -779,13 +791,13 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
             }
         }
         fn emit_leaf_chunks(&mut self, p_node: &str, m_node: &str, l_in: &str, k_in: &str, data: &LeafChunksData, k_out: Option<&str>) -> Result<(String, String, String, Option<String>), String> {
-            let p_list = leaf_list(self.p_defs, p_node);
+            let p_list = leaf_list(self.defs, p_node);
             if p_list.is_empty() { return Err(bad("replay steps (leaf list)")); }
-            let m_list_name = leaf_list(self.m_defs, m_node);
+            let m_list_name = leaf_list(self.defs, m_node);
             let m_list_expr = if !m_list_name.is_empty() {
                 format!("{m_list_name}()")
             } else {
-                let def = definition(self.m_defs, m_node)?;
+                let def = definition(self.defs, m_node)?;
                 def.strip_prefix("bytes_level::Leaf(").and_then(|s| s.strip_suffix(')'))
                     .ok_or_else(|| bad("replay steps (mid leaf)"))?.to_string()
             };
@@ -793,7 +805,7 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
             let mut splits: Vec<(String, String, String)> = Vec::with_capacity(n);
             let mut cur_list = p_list.clone();
             for _ in 0..n {
-                let (h, t) = split_list(self.p_defs, &cur_list)?;
+                let (h, t) = split_list(self.defs, &cur_list)?;
                 splits.push((cur_list, h, t.clone()));
                 cur_list = t;
             }
@@ -908,8 +920,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Seq { first, mid_pos, mid_known, rest } => {
                     let Bd::Seq(bd_first, bd_rest) = p_bd else { return Err(bad("replay steps")) };
-                    let (pf, pr) = children(self.p_defs, p_node)?;
-                    let (mf, mr) = children(self.m_defs, m_node)?;
+                    let (pf, pr) = children(self.defs, p_node)?;
+                    let (mf, mr) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kn = format!("{}_rk_{}_{i}", self.p, self.k);
                     self.text.push_str(&format!("fn {kn}() → bytes_level_replay::Known {{ {mid_known} }}\n"));
@@ -927,8 +939,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                 }
                 ReplayTree::Branch { cond, yes, no } => {
                     let Bd::Branch(_, bd_y, bd_n) = p_bd else { return Err(bad("replay steps")) };
-                    let (py, pn) = children(self.p_defs, p_node)?;
-                    let (my, mn) = children(self.m_defs, m_node)?;
+                    let (py, pn) = children(self.defs, p_node)?;
+                    let (my, mn) = children(self.defs, m_node)?;
                     let i = self.fresh();
                     let kwy = format!("{}_rkw_{}_{i}y", self.p, self.k);
                     let kwn = format!("{}_rkw_{}_{i}n", self.p, self.k);
@@ -950,8 +962,8 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
                     let Bd::Loop { inputs, parameters, inner: bd_inner, outputs } = p_bd else {
                         return Err(bad("replay steps"));
                     };
-                    let pi = only_child(self.p_defs, p_node)?;
-                    let mi = only_child(self.m_defs, m_node)?;
+                    let pi = only_child(self.defs, p_node)?;
+                    let mi = only_child(self.defs, m_node)?;
                     let i = self.fresh();
                     let (hkn, hthm) = self.emit_loop_header(i, k_in, inputs, parameters, &pi, header);
                     let (end_pos, inner_thm) = self.emit(&pi, bd_inner, &mi, pos, &format!("{hkn}()"), inner)?;
@@ -969,7 +981,7 @@ theorem {hcthm}(): bytes_level_replay::conjecture_header({k_in}, {inputs}, {para
         }
     }
     let live = if hoisted_leaves { format!("{p}_live_{k}()") } else { format!("({plan}).live") };
-    let mut ctx = Ctx { text, p, k, plan, rules, hoisted_leaves, live, p_defs, m_defs, next: 0 };
+    let mut ctx = Ctx { text, p, k, plan, rules, hoisted_leaves, live, defs, next: 0 };
     let (end_pos, root_thm) = ctx.emit(p_root, p_bd, m_root, 0, "bytes_level_replay::Known::none()", tree)?;
     let end_leaves = ctx.leaves_at(end_pos);
     ctx.text.push_str(&format!(
@@ -1017,14 +1029,8 @@ pub(super) fn arena_state(
     t.push_str(&format!("fn {p}_q() → bytes_level::Program {{ bytes_level::Program({p}_rs_0()) }}\n"));
 
     let mp = format!("{p}_prog");
-    let pieces = verified::cut_pieces_capped(&s.lens, verified::PIECE, 16);
-    let mut cuts: BTreeSet<usize> = BTreeSet::new();
-    cuts.insert(count);
-    for k in (0..count).step_by(STRETCH) {
-        cuts.insert(k);
-    }
-    cuts.extend(labels::piece_cuts(&pieces, count));
-    cuts.remove(&0);
+    let pieces = verified::cut_pieces_capped(&s.lens, verified::PIECE, PIECE_ITEMS);
+    let cuts = labels::piece_cuts(&pieces, count).collect();
     t.push_str(&emission::code(&mp, &s.items, &cuts).replace("() → Prog {", "() → x86_64_asm::Prog {"));
     t.push_str(&labels::table(&mp, &s.items, &offsets));
     t.push_str(&labels::layout(&mp, &offsets, &cuts));
@@ -1105,57 +1111,31 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             defs_by_routine[k] = Some((whole, body));
         }
     }
-    let input_prefix = format!("{p}_input");
-    for (k, input) in s.inputs.iter().enumerate() {
-        if let Some((params, tree, results)) = input {
-            let (body, defs) = define_body(n, &input_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+    // Share exact body nodes across optimization passes, retaining the
+    // distinct routine declarations and each pass's checked equality.
+    let mut replay_defs = Vec::with_capacity(n);
+    for k in 0..n {
+        let mut bodies = ReplayBodies::default();
+        let mut routines = String::new();
+        let mut emit = |stage: &str, name: &str, (params, tree, results): &(String, Bd, String)| {
+            let body = bodies.define(n, &format!("{p}_{stage}"), k, tree);
+            routines.push_str(&format!("fn {p}_{name}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+            body
+        };
+        let mut stage = |name: &str, routine: &Option<(String, Bd, String)>| {
+            routine.as_ref().map(|r| emit(name, &format!("{name}_{k}"), r))
+        };
+        stage("input", &s.inputs[k]);
+        let prep = stage("prep", &s.preps[k]);
+        let mid = stage("mid", &s.mids[k]);
+        stage("post1", &s.post1s[k]);
+        stage("post2", &s.post2s[k]);
+        for (idx, routine) in s.post_chains[k].iter().enumerate() {
+            emit(&format!("post_{idx}"), &format!("post_{k}_{idx}"), routine);
         }
-    }
-    let prep_prefix = format!("{p}_prep");
-    let mut prep_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, prep) in s.preps.iter().enumerate() {
-        if let Some((params, tree, results)) = prep {
-            let (body, defs) = define_body(n, &prep_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_prep_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            prep_meta[k] = Some((body, defs));
-        }
-    }
-    let mid_prefix = format!("{p}_mid");
-    let mut mid_meta: Vec<Option<(String, String)>> = vec![None; n];
-    for (k, mid) in s.mids.iter().enumerate() {
-        if let Some((params, tree, results)) = mid {
-            let (body, defs) = define_body(n, &mid_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_mid_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-            mid_meta[k] = Some((body, defs));
-        }
-    }
-    let post1_prefix = format!("{p}_post1");
-    for (k, post1) in s.post1s.iter().enumerate() {
-        if let Some((params, tree, results)) = post1 {
-            let (body, defs) = define_body(n, &post1_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post1_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    let post2_prefix = format!("{p}_post2");
-    for (k, post2) in s.post2s.iter().enumerate() {
-        if let Some((params, tree, results)) = post2 {
-            let (body, defs) = define_body(n, &post2_prefix, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post2_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
-    }
-    for (k, chain) in s.post_chains.iter().enumerate() {
-        for (idx, (params, tree, results)) in chain.iter().enumerate() {
-            let pfx = format!("{p}_post_{idx}");
-            let (body, defs) = define_body(n, &pfx, k, tree, None);
-            t.push_str(&defs);
-            t.push_str(&format!("fn {p}_post_{k}_{idx}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
-        }
+        t.push_str(&bodies.defs);
+        t.push_str(&routines);
+        replay_defs.push(ReplayDefs { prep, mid, defs: bodies.defs });
     }
     for (k, RoutineLit { params, body: b, results, .. }) in s.routines.iter().enumerate() {
         let b = match &defs_by_routine[k] { Some((_, body)) => format!("{body}()"), None => b.clone() };
@@ -1191,12 +1171,15 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let count = items.len();
     let offsets = labels::offsets(&lens);
     if offsets[count] as usize != program_len || bytes.len() < program_len { return Err(bad("lengths")); }
-    let pieces = verified::cut_pieces_capped(&lens, verified::PIECE, 16);
+    let pieces = verified::cut_pieces_capped(&lens, verified::PIECE, PIECE_ITEMS);
     let mut cuts: BTreeSet<usize> = ends.iter().copied().collect();
     cuts.insert(emitted);
     cuts.insert(count);
-    for k in (0..count).step_by(STRETCH) { cuts.insert(k); }
-    cuts.extend(labels::piece_cuts(&pieces, count));
+    // Emission names more prefixes than byte assembly needs. Each piece
+    // spans at most 16 items, so checking the table between its endpoints
+    // already stays within the layout bound.
+    let layout_cuts: BTreeSet<_> = labels::piece_cuts(&pieces, count).collect();
+    cuts.extend(&layout_cuts);
     // A long routine's parts end where the literal is cut too.
     let starts: Vec<usize> = std::iter::once(0).chain(ends.iter().copied()).collect();
     for (k, sts) in states.iter().enumerate() { for st in sts { cuts.insert(starts[k] + st.items); } }
@@ -1219,7 +1202,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     } else {
         let opts_all = format!("passes := {p}_passes(), patches := {p}_patches(), table := {p}_rules()");
         t.push_str(&format!("\nfn {p}_cx() → PCx(owned::schema_tys()) {{ place_cx(owned::schema_tys(), owned::schema_strs({p}_ds()), λ _ => False, {p}_pf()) }}\n"));
-        s.placement_proofs_with(&mut t, p, false, Some((&prep_meta, &mid_meta)))?;
+        s.placement_proofs_with(&mut t, p, false, Some(&replay_defs))?;
         t.push_str(&format!("theorem {p}_place_all_{n}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({n}), {p}_plans().drop({n}), {p}_rs_{n}(), {opts_all}) {{\n    place_replay_tail_nil(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {n}, refl, refl, {opts_all})\n}}\n"));
         for k in (0..n).rev() {
             t.push_str(&format!("theorem {p}_place_all_{k}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({k}), {p}_plans().drop({k}), {p}_rs_{k}(), {opts_all}) {{\n    place_replay_tail_step(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {k}, {p}_r{k}(), {p}_rs_{}(), refl, refl, {p}_place_one_{k}(), {p}_place_all_{}(), {opts_all})\n}}\n", k + 1, k + 1));
@@ -1248,25 +1231,38 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
         t.push_str(&format!("theorem {p}_emits_{k}(): {emit} = Some({out}) {{ {proof} }}\n"));
     }
     let last = at(emitted);
-    let final_out = format!("Some(Emitted({last}, File::empty(), {}, {}))", rests[n], names_before(n));
+    let done = format!("Emitted({last}, File::empty(), {}, {})", rests[n], names_before(n));
+    let table = format!("{p}_entry_rooms");
+    let paid = format!("paid_emit_sound({table}, {n}, {p}_rs_0(), {done}, Start, 0, {p}_ps(), {n}, {p}_paid_0())");
+    if let Some(rooms) = public {
+        if rooms.len() != n || s.cyclic.is_some() { return Err(bad("placed room table")); }
+        t.push_str(&format!("fn {table}(k: Nat) → Nat {{ room_table([{}])(k) }}\n", join(rooms)));
+    }
+    // An unguarded public entry checks emission and the selected frames
+    // together. Each suffix is an equation, so determining the statement's
+    // type never asks the elaborator to execute the remaining emissions.
     for k in (0..=n).rev() {
-        let (call, lemma) = match &s.cyclic {
-            None => (format!("emit_routines({}, {p}_rs_{k}(), {k}, {n}, {}, {})", at(if k == 0 { 0 } else { ends[k - 1] }), rests[k], names_before(k)),
-                "emit_routines_cons_of".to_string()),
-            Some(_) => (format!("emit_routines_guarded({}, {p}_rs_{k}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {})",
-                at(if k == 0 { 0 } else { ends[k - 1] }), n + 1, rests[k], names_before(k)), "emit_routines_guarded_cons_of".to_string()),
+        let before = at(if k == 0 { 0 } else { ends[k - 1] });
+        let ps = &rests[k];
+        let names = names_before(k);
+        let next = k + 1;
+        let (name, call) = match (&s.cyclic, public) {
+            (_, Some(_)) => ("paid", format!("paid_emit({table}, {n}, {p}_rs_{k}(), {before}, {k}, {ps}, {names})")),
+            (None, _) => ("emitted", format!("emit_routines({before}, {p}_rs_{k}(), {k}, {n}, {ps}, {names})")),
+            (Some(_), _) => ("emitted", format!("emit_routines_guarded({before}, {p}_rs_{k}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {ps}, {names})", n + 1)),
         };
         let proof = if k == n { "refl".to_string() } else {
-            let before = at(if k == 0 { 0 } else { ends[k - 1] });
-            let mid = format!("Emitted({}, File::empty(), {}, {})", at(ends[k]), rests[k + 1], names_before(k + 1));
-            match &s.cyclic {
-                None => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
-                    k + 1, rests[k], names_before(k), k + 1),
-                Some(_) => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
-                    k + 1, n + 1, rests[k], names_before(k), k + 1),
+            let mid = format!("Emitted({}, File::empty(), {}, {})", at(ends[k]), rests[next], names_before(next));
+            match (&s.cyclic, public) {
+                (_, Some(_)) => format!("placed_step_emitted({table}, {n}, {p}_r{k}(), {p}_rs_{next}(), {before}, {k}, {ps}, {names}, {mid}, {done}, {p}_emits_{k}(), refl, {p}_paid_{next}())"),
+                (None, _) => format!("emit_routines_cons_of({before}, {p}_r{k}(), {p}_rs_{next}(), {k}, {n}, {ps}, {names}, {mid}, {p}_emits_{k}(), Some({done}), {p}_emitted_{next}())"),
+                (Some(_), _) => format!("emit_routines_guarded_cons_of({before}, {p}_r{k}(), {p}_rs_{next}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {ps}, {names}, {mid}, {p}_emits_{k}(), Some({done}), {p}_emitted_{next}())", n + 1),
             }
         };
-        t.push_str(&format!("theorem {p}_emitted_{k}(): {call} = {final_out} {{ {proof} }}\n"));
+        t.push_str(&format!("theorem {p}_{name}_{k}(): {call} = Some({done}) {{ {proof} }}\n"));
+    }
+    if public.is_some() {
+        t.push_str(&format!("theorem {p}_emitted_0(): emit_routines(Start, {p}_rs_0(), 0, {n}, {p}_ps(), {n}) = Some({done}) {{ {paid}.left }}\n"));
     }
 
     // Validity, a routine at a time.
@@ -1282,7 +1278,7 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     // The layout, by a table of the labels checked a stretch at a time.
     let length = offsets[count];
     t.push_str(&labels::table(p, &items, &offsets));
-    t.push_str(&labels::layout(p, &offsets, &cuts));
+    t.push_str(&labels::layout(p, &offsets, &layout_cuts));
     t.push_str(&format!("theorem {p}_holes(): {p}_code().no_holes().IsTrue() {{ trivial }}
 theorem {p}_reads(): {p}_code().blocks_read_own().IsTrue() {{ trivial }}
 theorem {p}_laid(): {p}_code().laid_out() = True {{
@@ -1383,9 +1379,21 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
             t.push_str(&format!("theorem {p}_noalloc_{k}(): routines_allocate({p}_rs_{k}()) = False {{ routines_allocate_cons_false({p}_r{k}(), {p}_rs_{}(), refl, {p}_noalloc_{}()) }}\n", k + 1, k + 1));
         }
 
-        // Stack room rounds, staged per round and per routine up to fixed point.
-        // Chain each round's list tails (`{p}_rm_{j}_{k}`) so `rooms_round_cons`
-        // theorems stay O(1) each instead of repeating O(N) suffix literals.
+        // Check frames and the unguarded call sites once, independently
+        // of the evolving budgets. Keep blocks small so the kernel never
+        // has to normalize the whole call graph in one conversion.
+        const ROOM_BLOCK: usize = 16;
+        let blocks = (0..n).step_by(ROOM_BLOCK).map(|k| (k, (k + ROOM_BLOCK).min(n)));
+        for (k, end) in blocks.clone() {
+            let rows = (k..end).map(|f| {
+                let calls = room_calls(&s.routines, &s.callees[f], &guards_vec[f])
+                    .map(|(g, outgoing)| format!("RoomCall({g}, {outgoing})")).collect::<Vec<_>>().join(", ");
+                format!("RoomRow({}, [{calls}])", s.frames[f])
+            }).collect::<Vec<_>>().join(", ");
+            t.push_str(&format!("fn {p}_rows_{k}() → List<RoomRow> {{ [{rows}] }}
+theorem {p}_rows_{k}_is(): room_rows({p}_rs_{k}(), {k}, {p}_guards()) = {p}_rows_{k}() ++ room_rows({p}_rs_{end}(), {end}, {p}_guards()) {{ refl }}
+"));
+        }
         let mut rounds: Vec<Vec<u64>> = vec![Vec::new()];
         for _ in 0..=n {
             let next = sim_rooms_round(&s.routines, &s.frames, &s.callees, &guards_vec, rounds.last().unwrap());
@@ -1396,25 +1404,29 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         t.push_str(&format!("fn {p}_rm_0() → List<Nat> {{ [] }}\n"));
         for (j, r) in rounds.iter().enumerate().skip(1) {
             t.push_str(&format!("fn {p}_rm_{j}_{n}() → List<Nat> {{ Nil }}\n"));
-            for k in (0..n).rev() {
-                t.push_str(&format!("fn {p}_rm_{j}_{k}() → List<Nat> {{ Cons({}, {p}_rm_{j}_{}()) }}\n", r[k], k + 1));
+            for (k, end) in blocks.clone().rev() {
+                let values = join(&r[k..end]);
+                t.push_str(&format!("fn {p}_rm_{j}_{k}() → List<Nat> {{ [{values}] ++ {p}_rm_{j}_{end}() }}\n"));
             }
             t.push_str(&format!("fn {p}_rm_{j}() → List<Nat> {{ {p}_rm_{j}_0() }}\n"));
         }
-        let emit_round = |t: &mut String, tag: &str, prev_fn: &str, next: &[u64], next_round: usize| {
+        let emit_round = |t: &mut String, tag: &str, prev_fn: &str, next_round: usize| {
             t.push_str(&format!("theorem {p}_rr_{tag}_{n}(): rooms_round({p}_rs_{n}(), {n}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{n}() {{ refl }}\n"));
-            for k in (0..n).rev() {
-                t.push_str(&format!("theorem {p}_rr_{tag}_{k}(): rooms_round({p}_rs_{k}(), {k}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{k}() {{\n    rooms_round_cons({p}_r{k}(), {p}_rs_{}(), {k}, {p}_guards(), room_table({prev_fn}), {}, {p}_rm_{next_round}_{}(), refl, {p}_rr_{tag}_{}())\n}}\n",
-                    k + 1, next[k], k + 1, k + 1));
+            for (k, end) in blocks.clone().rev() {
+                t.push_str(&format!("theorem {p}_rr_{tag}_{k}(): rooms_round({p}_rs_{k}(), {k}, {p}_guards(), room_table({prev_fn})) = {p}_rm_{next_round}_{k}() {{
+    rooms_round_block({p}_rs_{k}(), {p}_rs_{end}(), {k}, {end}, {p}_guards(), room_table({prev_fn}),
+        {p}_rows_{k}(), {p}_rm_{next_round}_{k}(), {p}_rm_{next_round}_{end}(), {p}_rows_{k}_is(), refl, {p}_rr_{tag}_{end}())
+}}
+"));
             }
         };
         t.push_str(&format!("theorem {p}_rms_0(): rooms_rounds({p}_rs_0(), {p}_guards(), 0) = {p}_rm_0() {{ refl }}\n"));
         for j in 0..m {
-            emit_round(&mut t, &j.to_string(), &format!("{p}_rm_{j}()"), &rounds[j + 1], j + 1);
+            emit_round(&mut t, &j.to_string(), &format!("{p}_rm_{j}()"), j + 1);
             t.push_str(&format!("theorem {p}_rms_{}(): rooms_rounds({p}_rs_0(), {p}_guards(), {}) = {p}_rm_{}() {{\n    rooms_rounds_step({p}_rs_0(), {p}_guards(), {j}, {p}_rm_{j}(), {p}_rm_{}(), {p}_rms_{j}(), {p}_rr_{j}_0())\n}}\n",
                 j + 1, j + 1, j + 1, j + 1));
         }
-        emit_round(&mut t, "fix", &format!("{p}_rm_{m}()"), &rounds[m], m);
+        emit_round(&mut t, "fix", &format!("{p}_rm_{m}()"), m);
         t.push_str(&format!("theorem {p}_rooms_is_g(): rooms_rounds({p}_q().routines, {p}_guards(), {p}_q().routines.len() + 1) = {p}_rm_{m}() {{\n    rooms_rounds_fixed({p}_q().routines, {p}_guards(), {p}_rm_{m}(), {m}, {p}_rms_{m}(), {p}_rr_fix_0(), {})\n}}\n", n + 1 - m));
         t.push_str(&format!("theorem {p}_settled(): rooms_settled({p}_q().routines, program_guards({p}_q().routines), routine_rooms({p}_q().routines)) = True {{\n    rooms_settled_of({p}_rs_0(), {p}_guards(), {p}_rm_{m}(), {p}_guards_is(), {p}_rooms_is_g(), {p}_noalloc_0(), {p}_rr_fix_0(), refl)\n}}\n"));
         staged_rooms_final = Some(format!("{p}_rm_{m}()"));
@@ -1445,35 +1457,11 @@ theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
         t.push_str(&format!("theorem {p}_entry_off(): asm_target({p}_code(), 0 + 1) = {eoff} {{ trans({p}_table().target_of({p}_code(), {length}, {p}_checked_{count}(), 0, trivial), refl) }}\n"));
         staged_code_len_off = Some((length, eoff));
     }
-    // Use the very same routine emissions as the main lowering proof.
-    // The tail is named so a large routine is never unfolded again.
-    if let Some(rooms) = public {
-        if rooms.len() != n || s.cyclic.is_some() { return Err(bad("placed room table")); }
-        t.push_str(&format!("fn {p}_entry_rooms(k: Nat) → Nat {{ room_table([{}])(k) }}\n", join(rooms)));
-        let mut more = "refl".to_string();
-        let table = format!("{p}_entry_rooms");
-        for k in (0..n).rev() {
-            let before = at(starts[k]);
-            let after = at(ends[k]);
-            let (ps, next_ps) = (&rests[k], &rests[k + 1]);
-            let (names, next_names) = (names_before(k), names_before(k + 1));
-            let next = k + 1;
-            let room = rooms[k];
-            t.push_str(&format!("
-theorem {p}_paid_{k}(): PlacedFor({table}, {p}_code(), {n}, {p}_rs_{k}(), {before}, {k}, {ps}, {names}) {{
-    placed_step_as({table}, {p}_code(), {n}, {p}_r{k}(), {p}_rs_{next}(), {before}, {k}, {ps}, {names},
-        {after}, {next_ps}, {next_names},
-        staged_emits({p}_q(), {k}, {p}_r{k}(), refl, {before}, {n}, {ps}, {names},
-            {after}, {next_ps}, {next_names}, {p}_emits_{k}()),
-        Nat::le_refl({room}), {more})
-}}
-"));
-            more = format!("{p}_paid_{k}()");
-        }
+    if public.is_some() {
         let no_alloc = if n <= 4 { "refl".to_string() } else { format!("{p}_noalloc_0()") };
         t.push_str(&format!("
 theorem {p}_checked_placement(): {p}_q().Placed({p}_ps(), {p}_code(), {table}) {{
-    ⟨{p}_valids_0(), ⟨{no_alloc}, ⟨{p}_laid(), {more}⟩⟩⟩
+    ⟨{p}_valids_0(), ⟨{no_alloc}, ⟨{p}_laid(), {paid}.right⟩⟩⟩
 }}
 "));
     }
@@ -1488,25 +1476,9 @@ theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({
     {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
 }}
 "));
-        let pieces_text = labels::byte_pieces(p, &pieces, &bytes[..program_len], count, &offsets)
-            .replace(&format!("theorem {p}_bytes():"), &format!("theorem {p}_code_bytes():"));
-        t.push_str(&pieces_text);
+        t.push_str(&labels::byte_prefixes(p, &pieces, bytes, count, &offsets));
         let m = pieces.len();
-        let start_lit = bytes[program_len..].iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-        t.push_str(&format!("fn {p}_n_0() → List<Nat> {{ [{start_lit}] }}\n"));
         t.push_str(&format!("theorem {p}_nstart(): start_code_at({plen}, {eoff}, {p}_budget()).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_0() {{ refl }}\n"));
-        let mut end = program_len;
-        for (c, piece) in pieces.iter().enumerate() {
-            let plit = bytes[piece.start..end].iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
-            end = piece.start;
-            t.push_str(&format!("fn {p}_np_{c}() → List<Nat> {{ [{plit}] }}\n"));
-            t.push_str(&format!("theorem {p}_np_{c}_is(): {p}_piece_{c}().map(λ (b: BitVec(8)) => b.toNat()) = {p}_np_{c}() {{ refl }}\n"));
-            t.push_str(&format!("fn {p}_n_{}() → List<Nat> {{ {p}_np_{c}() ++ {p}_n_{c}() }}\n", c + 1));
-        }
-        t.push_str(&format!("theorem {p}_nb_{m}(): {p}_upto_{m}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{m}() = {p}_n_{m}() {{ refl }}\n"));
-        for c in (0..m).rev() {
-            t.push_str(&format!("theorem {p}_nb_{c}(): {p}_upto_{c}().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_{c}() = {p}_n_{m}() {{\n    bytes_nat_acc_snoc({p}_upto_{}(), {p}_piece_{c}(), {p}_n_{c}(), {p}_np_{c}(), {p}_n_{m}(), {p}_np_{c}_is(), {p}_nb_{}())\n}}\n", c + 1, c + 1));
-        }
         if bytes.len() > 256 {
             t.push_str(&format!("theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = {p}_n_{m}() {{
     trans(cong_fn<List<BitVec(8)>, List<Nat>>(λ c => (c ++ {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()), {p}_upto_0_is()),
@@ -1560,6 +1532,7 @@ mod tests {
         let frames = [8, 16, 32];
         let calls = [vec![1, 2], vec![2], vec![0]];
         let guards = [vec![2], vec![], vec![]];
+        assert_eq!(room_calls(&rs, &[2, 0, 1, 0, 2], &[2]).collect::<Vec<_>>(), [(0, 24), (1, 32), (0, 24)]);
         assert_eq!(sim_rooms_round(&rs, &frames, &calls, &guards, &frames),
             [8 + 32 + 16, 16 + 136 + 32, 32 + 24 + 8]);
     }

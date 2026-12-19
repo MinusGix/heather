@@ -78,11 +78,14 @@ fn item_timings_cover_the_certificate(tsv: &std::path::Path, certificate: &std::
     }
     assert!(declarations > 1, "the certificate declares more than one item");
     let mut imports = std::collections::HashSet::new();
-    for line in source.lines() {
-        let Some(module) = line.strip_prefix("import ").and_then(|rest| rest.strip_suffix(';')) else { continue };
+    // Import rows name the module, even for selective imports such as
+    // `bytes_level::{Program, Routine}`.
+    for import in heather_syntax::leading_imports(&source) {
+        let module = import.module;
         assert!(rows.contains(&format!("import {module}")), "no timing row for `import {module}`");
         imports.insert(module);
     }
+    assert!(!imports.is_empty());
     assert!(rows.len() >= declarations + imports.len(), "{} rows for {declarations} declarations", rows.len());
     assert!(rows.iter().any(|name| name == "mix_native_bytes"));
 }
@@ -235,4 +238,32 @@ fn support_dir_flag_and_env_work_out_of_tree() {
     assert!(String::from_utf8_lossy(&by_env.stdout).contains("word_mix"));
 
     std::fs::remove_dir_all(&work).unwrap();
+}
+
+#[test]
+fn warm_through_includes_the_whole_cycle_and_stops_before_its_client() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root.join(format!("target/native-warm-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Keep the expensive support images shared, with a fresh cycle for each run.
+    std::fs::write(dir.join("warm_a.hthr"), format!("import warm_b; fn a_value() -> Nat {{ b_value_{nonce}() }}")).unwrap();
+    std::fs::write(dir.join("warm_b.hthr"), format!("import warm_a; fn b_value_{nonce}() -> Nat {{ 1 }}")).unwrap();
+    let client = dir.join("warm_c.hthr");
+    std::fs::write(&client, "import warm_a; fn c_value() -> Nat { a_value() }").unwrap();
+    let warm = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args(["native", "warm"]).arg(&client).arg("-L").arg(&dir)
+            .args(heather_cli::showcase::native_image_args()).args(flags)
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(warm(&["--unbuilt"]), "warm_a\nwarm_b\nwarm_c\n");
+    warm(&["--through", "warm_a"]);
+    assert_eq!(warm(&["--unbuilt"]), "warm_c\n");
+    warm(&[]);
+    assert_eq!(warm(&["--unbuilt"]), "");
+    std::fs::remove_dir_all(dir).unwrap();
 }

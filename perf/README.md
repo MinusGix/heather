@@ -161,6 +161,7 @@ scripts/timings --retries target/replay/induct-edit2.tsv --columns 'total ms,bod
 scripts/bench-modules --real all --check --json > target/library-edits.jsonl
 scripts/bench-modules --real induct --prime-resident --check --json
 scripts/bench-modules --real swiss --resident --check --json > target/resident-edits.jsonl
+scripts/bench-modules --real search --resident --check --phases
 scripts/perf ab --mode modules --only induct --base REV --samples 1
 ```
 
@@ -179,15 +180,20 @@ load the static demand index once (`proof_index_hits` in JSON) and replay
 every decoded record in place (`in_place` equals `decoded`). Module bytes
 include the optional `.demand` file and its positional binding hashes.
 With `--prime-resident`, the daemon also checks the original at prime, as when
-opening a file before editing. That first edit must also decode zero records.
+opening a file before editing. That first induction edit must also decode zero records.
 The benchmark verifies which process served the check.
 `replayed` includes records inherited from the prefix and retained suffix.
 Use `lookups` and `decoded` in JSON to see the work the daemon actually did.
 The second induction proof must check with zero lookups and decodes.
-SwissTable has a lookup budget for the new tactic. Both broken edits must
-reach the diagnostic with zero lookups. Timings cover the
-daemon's run row, including file-based instrumentation. They exclude
-client startup and transport.
+SwissTable may load the new tactic. Binary search already has all its
+dependencies. Both have a lookup budget for replaying later declarations.
+When the driver resumes the same prefix, an ordered record can reuse
+the identity map for dependencies already validated inside that prefix.
+The driver still checks the source key and the fingerprints for names
+and registrations. In all three cases an unbound proof name must reach
+the diagnostic with zero lookups. Timings cover the daemon's run row,
+including file-based instrumentation. They exclude client startup and
+transport.
 
 For a release comparison, give `scripts/perf ab` the exact case name
 with `--only`. Each binary seeds its own cache. A single pair also saves
@@ -199,6 +205,7 @@ runs only the small direct and cyclic graphs.
 | --- | --- | --- |
 | `induct` | `solver_induct` | `induct_hint_eq` |
 | `swiss` | `swiss_table` | `byte_full_add_empty_le` |
+| `search` | `sorted_vec` | `bsearch_fuel_spec` |
 | `staged` | `bytes_level_staged` | `routines_valid_cons_of` |
 
 `cold` builds the closure. `prime` checks the same file again. This first
@@ -206,16 +213,36 @@ repeat can still build a demand-specific snapshot. `edit` and `edit2`
 replace just the proof body, with a different proof each time. The
 benchmark requires a fresh row for the edited theorem. `exact` repeats
 the second edit. `broken` inserts an unbound proof name and requires the
-corresponding diagnostic. `repair` restores the second edit and `undo`
-returns to the first.
+corresponding diagnostic. Binary search also tests a well-formed but
+insufficient proof in `refused`. `repair` restores the second edit and
+`undo` returns to the first.
 
-`--check` guards work counts, independent of machine speed. For all three
-cases, exact repeats, repairs and undo must replay without retries,
+`--check` guards work counts, independent of machine speed. In every
+case, exact repeats, repairs and undo must replay without retries,
 fresh items or kernel checks. These stages and failed edits must leave
-declaration bundles untouched. Both induction and SwissTable edits have
-budgets for [suspended attempts](../issues/demand-replay-retries.md) and
-conversion queries. Induction also bounds final-item queries during
+declaration bundles untouched. Induction, SwissTable and binary search
+edits have budgets for [suspended attempts](../issues/demand-replay-retries.md)
+and conversion queries. Induction also bounds final-item queries during
 priming. The second staged edit opens additional solver dependencies.
+
+The binary search case repeats [`by verify_loop()`](../docs/tactics/algorithm-proofs.md#verifying-a-loop)
+with the loop rule and then the contract list supplied explicitly. On
+the first repeat, the partial import must still load the Boolean lemmas
+needed to generate the structural induction principle. The two edits
+select the same laws and produce the same proof. The theorem's record
+also contains its generated induction helpers, so the daemon uses
+ordered replay. Each edit rechecks one item and must write at most
+128 KiB. With a resident daemon, the second edit must decode no
+declarations and perform at most 64 dependency lookups.
+
+In `refused`, the edit supplies `by verify_loop(rules := [])`. Without
+the search laws, the tactic must report a missing invariant premise on
+the path that raises the lower endpoint. Rendering the message and
+its notes can demand 11 additional declarations. The host requests the
+readers it needs in pairs, so the proof itself can restart at most
+four times. JSON reports `proof_retries` separately from `retries`,
+which includes work on the readers. The test checks that a refused
+edit publishes nothing and the last valid proof still replays.
 
 The [SwissTable case](../issues/swiss-table-demand-fallback.md) exercises
 three dependencies that were easy to miss in demand order. An upstream
@@ -223,14 +250,37 @@ declaration uses `Pair` through the implicit `common` import, a bit-vector
 proof needs LRAT certificate helpers, and induction on a loop needs
 Boolean lemmas before the loop's branch equations are generated.
 The benchmark rejects a restart of the import graph on either edit.
-All three cases use the commit order of a verified snapshot. The
+All cases use the commit order of a verified snapshot. The
 benchmark counts its entire decode, including replaced records, and
-includes the source hint in module bytes. A smaller edit can therefore
-read more records while writing far fewer bytes. The first SwissTable
-edit must finish without retries. Switching to `push_inv` allows one
-retry with zero conversion queries. Broken proofs must reach the edited
-item with zero retries, kernel checks or declaration writes. Priming
-still builds the initial demand snapshot and is measured separately.
+includes the source hint in module bytes. An ordered edit may decode at
+most the number of items in the primed snapshot, with a separate size
+limit for each case. SwissTable loads 5,855 records including the loop
+tactic and the bit-vector solver. Its limit is 5,900. The first edit
+rechecks only the changed theorem, with zero retries and at most
+192 KiB written. Switching to `push_inv` allows one new dependency, one
+retry with zero conversion queries and at most 512 KiB written. Moving
+an anonymous binding only requires copying a consumer if exact replay
+would select a different position. This matters when two bindings have
+the same hash. In the daemon, that edit may perform at most 450 lookups.
+An unbound proof name must reach the edited item with zero retries,
+kernel checks or declaration writes.
+
+The same `--real swiss --resident --check --json` run on `505db5463` and
+`040a59efa` gives the following counts. Each revision used its own release
+CLI and library. These edits change `byte_full_add_empty_le`. Use the
+[loop proof benchmark](../docs/tactics/algorithm-proofs.md#cost-of-the-complete-proofs)
+for the cost of the probe theorems themselves.
+
+| Stage | Fresh items | Declaration lookups | Bytes published |
+|---|---:|---:|---:|
+| Prime | 5,739 → 5,855 | 10,864 → 11,089 | 201,810,138 → 211,034,833 |
+| First edit | 14 → 1 | 5,725 → 5,854 | 401,899 → 157,127 |
+| Switch to `push_inv` | 15 → 2 | 612 → 428 | 5,197,589 → 434,805 |
+
+The larger snapshot adds 116 records at prime and 129 lookups on the
+first edit. At `040a59efa` the daemon decoded no records on the second
+edit. A fresh process decoded all 5,855 records again and wrote the same
+434,805 bytes.
 
 The extra columns under `--phases` are alternative views of the same
 run. `items` sums final item rows outside the prelude, including the
@@ -251,6 +301,63 @@ through the CLI the suite runs, their recorded cloud rows
 (`perf/bench/results.tsv`), and the ranked list of targets they were chosen
 from (`perf/bench/targets.md`). A snapshot says what is slow in a file; a
 probe is what a round hillclimbs on.
+
+### Isolating a slow loop or linked export
+
+Use an existing dev CLI and the suite's import cache. Each command runs one
+sample in its own process with the daemon off. These opt-in probes stay out
+of the default baseline. The full suite still checks the original modules
+and all exports.
+
+```sh
+scripts/bench-probes --isolate loop/sum_two
+HEATHER_TACTIC_PROFILE=1 scripts/bench-probes --isolate loop/clear_sevens
+scripts/bench-probes --isolate loop/clear_stuck
+scripts/bench-probes --isolate loop/mark_first
+scripts/bench-probes --isolate loop/port_count_clear_word
+scripts/bench-probes --isolate linked/cutsat_solve
+```
+
+The loop probes take the current declaration verbatim from the test,
+import only `runtime_data`, and check the declaration once per sample.
+Each sample uses a fresh module name so a repeated check cannot replay
+the root. The `clear_stuck` control includes the original expected refusal.
+A compiler accepting that loop fails the probe. Inspect the source,
+`run.log`, and `timings.tsv` in `target/bench-probes/out/loop_clear_sevens/`
+(or the corresponding case directory). The log includes per-tactic machine
+steps when profiling is enabled. The reported time covers the declaration.
+Process CPU also includes replaying imports.
+
+After a Rust change, rebuild the dev CLI. Use `--fast` on a loop to permit
+other builds' import images during exploration. Omit it for exact checks.
+The linked probe always uses exact imports, an empty native answer and
+proof store, and checks the emitted assembly against the checked-in file.
+Its time covers the whole process. Loop samples default to 60 CPU seconds
+and the linked sample to 300. Use `HEATHER_BENCH_CPU_SECS=15` for a short
+diagnostic cutoff. At twice that budget in wall seconds, the harness kills
+the sample's entire process group, including blocked children. Ctrl-C does
+the same. A cutoff is an incomplete measurement.
+
+For an entire Rust integration test, use the package, target and exact test
+name. This builds the target, skips suite preflights and warmups, and runs
+under the usual process limits with the daemon off. Start with warm imports
+for costly native cases. A missing or ignored test fails this command.
+
+```sh
+scripts/test --isolate heather-cli native_owned owned_range_evidence
+```
+
+That test compiles seven examples. To investigate one with warm imports,
+run the compiler directly and inspect the replay and the answer (510).
+Drop `--accept-stale-images` to require matching import images.
+
+```sh
+out=$(mktemp -d)
+target/debug/heather native owned examples/owned-native/own_ranges.hthr high_byte_sum \
+  --arg 0xff00000000000000 --arg 0xff00000000000000 --asm "$out/high_byte_sum.s" \
+  --report --run --explain-optimizer --no-daemon --kernel-workers 1 \
+  --cache-dir target/cli-check-images --accept-stale-images --limits dev,cpu=30,memory=6G
+```
 
 ## Exploring one run: the dashboard's Explore section
 
@@ -281,6 +388,198 @@ declarations summed over the tests that elaborate them (a library module
 re-elaborated from source by a hundred tests is one row), and each test's time
 inside declarations against its time outside any (image replay, generators,
 the test's own work).
+
+### Which requests are slow?
+
+A test binary can spend most of its time waiting on the shared daemon.
+Set `HEATHER_DAEMON_TIMINGS` to an absolute TSV path before starting the
+daemon or the suite. The file also receives local runs of the same commands,
+so a single isolated case can be compared with a request under contention.
+Use a new path per experiment. Each process appends to the file.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/requests.tsv" scripts/test
+HEATHER_DAEMON_TIMINGS="$PWD/target/ranges.tsv" scripts/test --isolate heather-cli native_owned owned_range_evidence
+```
+
+Read one row per completed request, identified by start time, process,
+command, first source and native item. All durations are wall microseconds.
+Add `queue_us` (both queues), `probe_us` (initial fast worker) and
+`work_us` (heavy worker or local command) for server time. This excludes
+process startup and transport. Concurrent requests overlap.
+
+- `route` is `fast` for an answer from the initial probe, `miss` for a
+  handoff to a heavy worker, `direct` for commands without a probe, or
+  `local` for a standalone run. A duplicate waiting for another compilation
+  can report `retry-hit` or `retry-miss`. The retry counts toward `work_us`.
+- `miss` records the first known reason, e.g. `explain`, `no-answer` or
+  `certificate`. Check `status` too. A fast worker can reject a request.
+- `phases_us` lists named native phases as comma-separated `name=value`
+  pairs. Times include nested phases and accumulate across the initial
+  probe and subsequent work. For instance, `oc_bundle` is part of
+  `lowering`. Adding the phases would count that time twice.
+
+### Where did an interrupted native build stop?
+
+The first native phase also opens `<stem>.phases.tsv` beside the request
+file. For the first example above, run `tail -f target/requests.phases.tsv`
+to follow the build. Heather appends a `start` row before entering each
+phase and a `finish` row when it leaves, including error returns. A killed
+worker leaves completed rows and any unmatched starts on disk even when
+it never writes a request summary.
+
+Pair events by `started_unix_us`, `pid`, `request_id` and `phase_id`.
+The first five columns match the request summary. IDs distinguish repeated
+phases and concurrent requests, including a probe that changes workers.
+`request_us` measures time since the request arrived, including queueing.
+`phase_us` is zero at start and gives the inclusive duration at finish.
+If both `lowering` and `oc_bundle` remain open after a kill, the worker
+was inside `oc_bundle`. A finish alone says nothing about success. Check
+the request's `status` when available.
+
+For native import work the final column identifies the module. A
+`module` event covers an individual load. An `scc` event covers a
+dependency group, named by its first module. A nested `scc-elab`
+means whole-group replay did not answer and elaboration ran, possibly
+with declaration reuse. These events contribute no extra summary
+totals. To see the most expensive completed groups in a single run use
+`sort -k11,11nr target/requests.phases.tsv | head` and look for
+`scc` rows. Their durations include any nested work.
+
+An `scc` without `scc-elab` can still run the kernel. To isolate that
+cost, keep the module and declaration stores warm, use separate empty
+native-answer stores and vary only the kernel verdict store. Fix the
+binary, source, image policy and worker counts. Check that both runs
+decode the same number of records and inspect the import phase before
+comparing the certificate checks. For example, with `HEATHER_TIMINGS`
+pointing to the file below, inspect the totals with
+
+```sh
+scripts/timings target/cutsat-items.tsv --top 1 \
+  --columns 'records decoded,decl load ms,decl validate ms,decl relocate ms,decl restore ms'
+```
+
+Restore includes the kernel gate. A large fresh-versus-warm difference
+there can come from a single expensive binding in a successfully
+replayed group. A repeated `scc-elab` on unchanged source calls for a
+different check. Verify that the recorded extensions cover every new
+binding, including helpers synthesized during demand retries.
+
+For a successful small export that loads CutSat's imports without
+elaborating the solver, run from the repository root with a built CLI.
+The first invocation primes the store. The second gets the same images
+and verdicts but has to load the world again to produce an answer.
+
+```sh
+probe=$(mktemp -d "$PWD/target/imports.XXXXXX")
+grep '^import ' lib/native/solver/cutsat_native.hthr > "$probe/imports_probe.hthr"
+echo 'owned fn plain_word(x: u64) → u64 { x }' >> "$probe/imports_probe.hthr"
+for run in prime replay; do
+  cache="$probe/$run"
+  mkdir "$cache"
+  if [ "$run" = replay ]; then
+    for d in modules-v1 decl-records; do ln -s "$probe/prime/$d" "$cache/$d"; done
+    cp -R "$probe/prime"/entries-v1* "$cache/"
+  fi
+  HEATHER_KERNEL_WORKERS=1 HEATHER_MODULE_WORKERS=1 \
+  HEATHER_DAEMON_TIMINGS="$cache/requests.tsv" HEATHER_TIMINGS="$cache/items.tsv" \
+    target/debug/heather native owned "$probe/imports_probe.hthr" plain_word \
+      --asm "$cache/plain_word.s" --cache-dir "$cache" --no-daemon \
+      --limits dev,cpu=300,memory=6G || break
+done
+cmp "$probe/prime/plain_word.s" "$probe/replay/plain_word.s"
+```
+
+For fresh verdicts omit the `cp` line. Check the import phase and the
+`scc-elab` events before interpreting the results. This control covers
+the imported closure and a tiny certificate. Keep the real CutSat
+export as a separate acceptance check.
+
+For the cold native case, combine request timing with the evaluator profile
+and the per-declaration timings. The first file includes the time spent
+getting the imports ready. The second records elaboration and kernel work.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/cutsat-requests.tsv" \
+HEATHER_TIMINGS="$PWD/target/cutsat-items.tsv" \
+HEATHER_READ_TRACE=1 HEATHER_READ_PROFILE=1 \
+scripts/bench-probes --isolate linked/cutsat_solve
+```
+
+In the probe's `run.log`, `run samples` are observations of the untrusted
+evaluator's current instruction every 4,093 steps, grouped by the definition
+that owns the code. A delayed argument belongs to the code that created it.
+Synthetic instructions with no source are omitted. These counts estimate
+where evaluation steps go. Kernel reference counts use a separate scale.
+Use `HEATHER_READ_PROFILE=all` to include short reads.
+
+To iterate on certificate generation and checking, run the cold linked
+sample above once, then reuse only its untrusted lowering.
+
+```sh
+HEATHER_DAEMON_TIMINGS="$PWD/target/replay-requests.tsv" \
+HEATHER_TIMINGS="$PWD/target/replay-items.tsv" \
+scripts/bench-probes --isolate linked/cutsat_solve --replay-lowering
+```
+
+The replay starts with an empty proof store. It loads imports, regenerates
+the certificate and checks it, then compares the assembly with the linked
+file. If the lowering ran again, the sample is rejected. Refresh the
+lowering after changing the source or probe. The replay accepts
+`--accept-stale-images` for exploratory work across builds. The ordinary
+cold linked sample always requires exact imports and reruns the lowering.
+
+### Isolating the native optimizer's demand pass
+
+Each move in this fixture depends on the previous one. Only the last result
+is requested, so the demand travels back one move per pass. The reference
+walk and incremental search must return the same ordered list of views.
+
+```sh
+for expr in 'ordered_agreement(96)' 'reference_count(96)' 'search_count(96)'
+do
+  HEATHER_READ_TRACE=1 target/debug/heather eval --no-daemon \
+    --cache-dir target/cli-check-images perf/bench/fixtures/native_demands.hthr "$expr"
+done
+```
+
+Expect `True`, `97` and `97`. Compare the evaluator's `run` step counts
+for the two count queries. The agreement query runs both algorithms.
+Changing the chain length exposes scaling independently of placement,
+assembly emission and certificate generation.
+
+### Isolating the native planner's suffix reads
+
+Each call reads the same id, and the final exit reads it once more.
+This keeps the trie depth fixed and exposes repeated suffix walks.
+The probe forces the count and the call-crossing test for every row.
+
+```sh
+for n in 64 128 256 512
+do
+  HEATHER_READ_TRACE=1 target/debug/heather eval --no-daemon \
+    --cache-dir target/cli-check-images perf/bench/fixtures/native_plan_suffixes.hthr "suffix_count($n)"
+done
+```
+
+Expect `2209`, `8513`, `33409` and `132353`. The answer sums the live
+counts from 1 through `n + 1` and adds `n` crossings. Doubling the chain
+should roughly double the evaluator's `run` step count. Projecting both
+fields of an unshared recursive result can make the work quadratic.
+
+### Compiling several entries of one module
+
+Use `--asm-dir` with an existing directory to share import loading. The
+compiler checks each certificate in its own copy of the source environment.
+The command stops at the first error and leaves completed exports in place.
+The request timing covers the batch and names its first function.
+
+```sh
+out=$(mktemp -d)
+target/debug/heather native owned examples/owned-native/stack_arguments.hthr \
+  narrow_eight narrow_nine wide_nine wide_nineteen narrow_twenty_three \
+  --asm-dir "$out" --cache-dir target/cli-check-images
+```
 
 ## What the report shows besides totals
 

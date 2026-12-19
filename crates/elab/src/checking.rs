@@ -55,6 +55,22 @@ impl std::ops::Deref for Checking<'_> {
     }
 }
 
+/// A bounded syntactic hint for ordering decrease searches. Look through
+/// applications and projections only. Missing a match keeps the usual order.
+fn projects_match(term: &Term, budget: &mut u32) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    match term {
+        Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => projects_match(arg, budget) || projects_match(fun, budget),
+        Term::Fst { pair, .. } | Term::FstAt { pair } | Term::Snd { pair, .. } | Term::SndAt { pair } => {
+            matches!(&**pair, Term::Case { .. }) || projects_match(pair, budget)
+        }
+        _ => false,
+    }
+}
+
 impl Checking<'_> {
     /// The decision procedures a `decreases` obligation defaults to:
     /// `omega`, then `bv_omega` where the obligation is over the `toNat` of
@@ -1928,6 +1944,42 @@ impl Checking<'_> {
                     self.attempt.goal_arena.rollback(mark.1);
                 }
                 let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+                // After a conditional update the new index may be a field
+                // projected from a stuck match. CutSat cannot see the update
+                // through that projection and can exhaust its case search
+                // before the ordinary decrease splitter gets a turn.
+                let split = || {
+                    let goal = goal_combinators::simplify_goal(self, cx, &crate::inductive::decoded(expected));
+                    let leaf = tactic(crate::measure::CLOSER_LEAF);
+                    goal_combinators::split_stuck(self, cx, &goal, &leaf, e.span, true)?;
+                    self.pass.warnings.borrow_mut().truncate(mark.0);
+                    self.attempt.goal_arena.rollback(mark.1);
+                    let expr = Expr {
+                        kind: ExprKind::App {
+                            head: Box::new(tactic(goal_combinators::SPLIT_STUCK)),
+                            args: vec![leaf],
+                            named: vec![],
+                            explicit: false,
+                            goal_oriented: false,
+                        },
+                        span: e.span,
+                    };
+                    if let Ok(term) = self.elab_check(cx, &expr, expected, lvl) {
+                        return Some(term);
+                    }
+                    self.pass.warnings.borrow_mut().truncate(mark.0);
+                    self.attempt.goal_arena.rollback(mark.1);
+                    None
+                };
+                let split_first = name == crate::measure::CLOSER
+                    && matches!(expected, Type::El { tm, .. } if projects_match(tm, &mut 128))
+                    && omega_cert::mentions_word(self, expected);
+                if split_first {
+                    let _speculation = crate::counterexample::Speculation::enter();
+                    if let Some(term) = split() {
+                        return Ok(term);
+                    }
+                }
                 let stuck = match self.elab_measure_search(cx, expected, lvl, e.span) {
                     Ok(term) => return Ok(term),
                     Err(stuck) => stuck,
@@ -1941,35 +1993,11 @@ impl Checking<'_> {
                 if let Some(term) = self.closer_with_recovered(cx, name, expected, lvl, e.span) {
                     return Ok(term);
                 }
-                // A new measure that is an `if` (a `while` whose measure is
-                // assigned in each arm, a recursive call at `if c { a } else
-                // { b }`): the search sees the match as an atom. Split each
-                // stuck match, every arm with its test, and search again
-                // there, as Lean's `decreasing_tactic` splits
-                // (issues/while-decrease-through-branches.md). Only where a
-                // match is stuck, and the search's own refusal stays the
-                // diagnosis.
-                if name == crate::measure::CLOSER {
-                    let goal = goal_combinators::simplify_goal(self, cx, &crate::inductive::decoded(expected));
-                    let leaf = tactic(crate::measure::CLOSER_LEAF);
-                    if goal_combinators::split_stuck(self, cx, &goal, &leaf, e.span, true).is_some() {
-                        self.pass.warnings.borrow_mut().truncate(mark.0);
-                        self.attempt.goal_arena.rollback(mark.1);
-                        let split = Expr {
-                            kind: ExprKind::App {
-                                head: Box::new(tactic(goal_combinators::SPLIT_STUCK)),
-                                args: vec![leaf],
-                                named: vec![],
-                                explicit: false,
-                                goal_oriented: false,
-                            },
-                            span: e.span,
-                        };
-                        if let Ok(term) = self.elab_check(cx, &split, expected, lvl) {
-                            return Ok(term);
-                        }
-                        self.pass.warnings.borrow_mut().truncate(mark.0);
-                        self.attempt.goal_arena.rollback(mark.1);
+                // Other measures keep the usual arithmetic-first order.
+                // A refused split always leaves the original diagnostic.
+                if name == crate::measure::CLOSER && !split_first {
+                    if let Some(term) = split() {
+                        return Ok(term);
                     }
                 }
                 Err(stuck)

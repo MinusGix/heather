@@ -3,17 +3,38 @@
 //! the actual program, code prefix and unconsumed placement.
 
 use super::lowered::Reader;
+use std::collections::HashMap;
 
-/// Seq parts a routine's body is stated in, at most this many
-/// instructions each: past it, a part is its own statement.
+/// Probe granularity and the size of a replay leaf chunk. The certificate
+/// may subsequently combine small subtrees of the emission trace.
 pub(crate) const PART: usize = 16;
 
 fn bad(what: &str) -> String { format!("the routine probe's {what} did not read back") }
 fn join(numbers: &[u64]) -> String { numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") }
 
 pub(crate) fn define_body(n: usize, p: &str, k: usize, tree: &Bd, st: Option<&Stage>) -> (String, String) {
+    define_nodes(n, p, k, tree, st, None)
+}
+
+/// One routine's replay inputs and intermediate results. The children of
+/// each definition may have been emitted by any earlier pass.
+#[derive(Default)]
+pub(crate) struct ReplayBodies {
+    names: HashMap<String, String>,
+    pub defs: String,
+}
+
+impl ReplayBodies {
+    pub(crate) fn define(&mut self, n: usize, p: &str, k: usize, tree: &Bd) -> String {
+        let (name, defs) = define_nodes(n, p, k, tree, None, Some(&mut self.names));
+        self.defs.push_str(&defs);
+        name
+    }
+}
+
+fn define_nodes(n: usize, p: &str, k: usize, tree: &Bd, st: Option<&Stage>, intern: Option<&mut HashMap<String, String>>) -> (String, String) {
     let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
-        at: &|_| String::new(), pl: &|_| String::new(), defs: String::new(), thms: String::new(), next: 0 };
+        at: &|_| String::new(), pl: &|_| String::new(), defs: String::new(), thms: String::new(), next: 0, intern };
     (staging.node_staged(tree, st), staging.defs)
 }
 
@@ -51,6 +72,20 @@ pub(crate) enum Bd {
 }
 
 impl Bd {
+    /// Count the preorder lists in stage_fresh, charging for both body
+    /// nodes and instructions. Stop looking as soon as a cut is necessary.
+    fn small_trace(&self, budget: &mut usize) -> Option<usize> {
+        *budget = budget.checked_sub(1)?;
+        Some(match self {
+            Bd::Seq(a, b) | Bd::Branch(_, a, b) =>
+                1 + a.small_trace(budget)? + b.small_trace(budget)?,
+            // The loop also records its initial scope before the inner body.
+            Bd::Loop { inner, .. } => 2 + inner.small_trace(budget)?,
+            Bd::Leaf(is) => { *budget = budget.checked_sub(is.len())?; 1 }
+            Bd::Other(_) => 1,
+        })
+    }
+
     pub(crate) fn literal(&self) -> String {
         match self {
             Bd::Leaf(is) => format!("bytes_level::Leaf([{}])", is.join(", ")),
@@ -234,9 +269,29 @@ fn state_of(r: &mut Reader<'_>) -> Result<(St, String), String> {
     Ok((s, frame(r)?))
 }
 
+// The probe splits at PART instructions. Combine neighboring small checks
+// when both children already have a single exit. Count control nodes as
+// well, so even a sequence of empty leaves has a bounded conversion.
+const CHECK_BUDGET: usize = 64;
+
+fn compact_stage(node: &Bd, stage: Stage) -> Stage {
+    // A sequence or a pass-ending branch leaves the right child's
+    // result. An ordinary branch has its own joined file and frame.
+    // Keep the probe's cuts at loops and adaptive instruction chunks.
+    let small = |a: &Stage, b: &Stage| {
+        let mut budget = CHECK_BUDGET;
+        matches!((a, b), (Stage::Whole(..), Stage::Whole(..))) && node.small_trace(&mut budget).is_some()
+    };
+    match stage {
+        Stage::Seq(a, b) | Stage::PassBranch(a, b) if small(&a, &b) => *b,
+        Stage::Branch(a, b, state, frame) if small(&a, &b) => Stage::Whole(state, frame),
+        other => other,
+    }
+}
+
 fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
     let tag = r.next()?;
-    Ok(match (tag, node) {
+    let part = match (tag, node) {
         (0, _) => { let (s, f) = state_of(r)?; Stage::Whole(s, f) }
         (1, Bd::Seq(a, b)) => {
             let first = stage(r, a)?;
@@ -271,7 +326,8 @@ fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
         }
         (9, _) => return Err(bad("parts (a part's emission failed)")),
         _ => return Err(bad("parts")),
-    })
+    };
+    Ok(compact_stage(node, part))
 }
 
 /// Each routine's parts (`oc_parts`), `None` where it is short.
@@ -320,6 +376,9 @@ struct Gen<'a> {
     defs: String,
     thms: String,
     next: usize,
+    // Only replay may share identical nodes. Emission's stage cuts and
+    // stateful proofs depend on a node's occurrence in the tree.
+    intern: Option<&'a mut HashMap<String, String>>,
 }
 
 /// A state's inputs as a part's statement writes them.
@@ -361,6 +420,13 @@ impl Gen<'_> {
     fn node_staged(&mut self, b: &Bd, st: Option<&Stage>) -> String {
         let i = self.fresh();
         let name = format!("{}_k{}_n{i}", self.p, self.k);
+        // Check a long leaf before assigning fresh names to its chunks.
+        let long = self.intern.is_some() && matches!(b, Bd::Leaf(is) if is.len() > PART);
+        if long && let Some(names) = &mut self.intern {
+            let key = b.literal();
+            if let Some(old) = names.get(&key) { return old.clone(); }
+            names.insert(key, name.clone());
+        }
         let literal = match b {
             Bd::Seq(a, c) => {
                 let (sa, sc) = match st { Some(Stage::Seq(x, y)) => (Some(x.as_ref()), Some(y.as_ref())), _ => (None, None) };
@@ -384,6 +450,12 @@ impl Gen<'_> {
             },
             _ => b.literal(),
         };
+        // Children already have canonical names. Matching the exact node
+        // literal therefore shares unchanged subtrees in a single walk.
+        if !long && let Some(names) = &mut self.intern {
+            if let Some(old) = names.get(&literal) { return old.clone(); }
+            names.insert(literal.clone(), name.clone());
+        }
         self.defs.push_str(&format!("fn {name}() → bytes_level::Body {{ {literal} }}\n"));
         name
     }
@@ -642,7 +714,7 @@ pub(crate) fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str,
     pl: &dyn Fn(usize) -> String, rest: &str, names: u64, bound: usize, out: &str) -> Result<(String, String), String> {
     let short = format!("[{}]", join(&parts.short));
     let mut staging = Gen { p, k, g: g.to_string(), saves: parts.saves, slots: parts.slots, short, bound, spare: parts.spare, start, at, pl,
-        defs: String::new(), thms: String::new(), next: 0 };
+        defs: String::new(), thms: String::new(), next: 0, intern: None };
     // The body's definitions again (printed before the routine's literal):
     // the same names, as `Gen::node` numbers them in the same order.
     let again = staging.node_staged(&parts.whole, Some(&parts.stage));
@@ -713,12 +785,9 @@ pub(crate) fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str,
     Ok((format!("{made}{}", staging.thms), proof))
 }
 
-/// Routine `k`'s scope a node at a time (lib/native/bytes_level/bytes_level_scope_staged.hthr):
-/// each node of its body (`body`, its definition among `defs`, its tree
-/// `b`) a theorem `node().fresh(before()) = Some(after())` at the lists the
-/// probe read (`oc_scope`, pre-order), a leaf's by `refl` and the rest's
-/// by the lemma of its construct; then `r.scope() = Some(list())`. The
-/// definitions and theorems, the scope's list's name and that theorem's.
+/// Check small subtrees with one conversion. Larger trees still compose
+/// bounded checks with the scope lemmas. Every result list used as a cut
+/// is justified by a theorem `node().fresh(before()) = Some(after())`.
 fn scope_text(p: &str, k: usize, r: &str, defs: &str, body: &str, b: &Bd, numbers: &[u64]) -> Result<(String, String, String), String> {
     let mut sc = Scoper { p, k, defs, lists: std::collections::HashMap::new(), text: String::new(), thms: String::new(), numbers, at: 0, next: 0 };
     let start = sc.list()?;
@@ -744,13 +813,19 @@ struct Scoper<'a> {
 impl Scoper<'_> {
     fn fresh(&mut self) -> usize { self.next += 1; self.next - 1 }
 
+    fn read_list(&mut self) -> Result<&[u64], String> {
+        let count = *self.numbers.get(self.at).ok_or_else(|| bad("scope"))?;
+        let count = usize::try_from(count).map_err(|_| bad("scope"))?;
+        let ids = self.numbers[self.at + 1..].get(..count).ok_or_else(|| bad("scope"))?;
+        self.at += 1 + count;
+        Ok(ids)
+    }
+
     /// The next counted list the probe read, as a definition; its name.
     /// Shares the longest already-emitted suffix (`[prefix...] ++ prev()`)
     /// so monotonically growing scope lists stay O(N) instead of O(N^2).
     fn list(&mut self) -> Result<String, String> {
-        let count = *self.numbers.get(self.at).ok_or_else(|| bad("scope"))? as usize;
-        let ids = self.numbers.get(self.at + 1..self.at + 1 + count).ok_or_else(|| bad("scope"))?.to_vec();
-        self.at += 1 + count;
+        let ids = self.read_list()?.to_vec();
         if let Some(name) = self.lists.get(&ids) { return Ok(name.clone()); }
         let body = (1..ids.len())
             .find_map(|cut| self.lists.get(&ids[cut..]).map(|prev| format!("[{}] ++ {prev}()", join(&ids[..cut]))))
@@ -774,6 +849,13 @@ impl Scoper<'_> {
     fn node(&mut self, name: &str, b: &Bd, before: &str) -> Result<(String, String), String> {
         let after = self.list()?;
         let statement = format!("{name}().fresh({before}()) = Some({after}())");
+        let mut budget = CHECK_BUDGET;
+        if let Some(lists) = b.small_trace(&mut budget) {
+            // The root result above is checked against the entire subtree.
+            // Consume its intermediate trace without emitting definitions.
+            for _ in 1..lists { self.read_list()?; }
+            return Ok((self.theorem(statement, "refl".into()), after));
+        }
         let proof = match b {
             Bd::Seq(first, rest) => {
                 let (nf, nr) = children(self.defs, name)?;
@@ -803,6 +885,68 @@ impl Scoper<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_emission_preserves_the_exit_and_the_cut_bound() {
+        let state = |items| St { items, file: format!("f{items}"), rest: 10 - items, names: items as u64 };
+        let whole = |i| Box::new(Stage::Whole(state(i), format!("frame{i}")));
+        let leaf = |n| Box::new(Bd::Leaf(vec!["instr".into(); n]));
+        let check_exit = |stage: Stage, i| {
+            let Stage::Whole(s, frame) = stage else { panic!("expected one conversion") };
+            assert_eq!((s.items, s.file, s.rest, s.names, frame),
+                (i, format!("f{i}"), 10 - i, i as u64, format!("frame{i}")));
+        };
+        let branch = Bd::Branch(0, leaf(1), leaf(1));
+        check_exit(compact_stage(&branch, Stage::PassBranch(whole(1), whole(2))), 2);
+        check_exit(compact_stage(&branch, Stage::Branch(whole(1), whole(2), state(3), "frame3".into())), 3);
+
+        // Three nodes plus the instructions. One more instruction keeps the cut.
+        let seq = |n| Bd::Seq(leaf(1), leaf(n));
+        let parts = || Stage::Seq(whole(1), whole(2));
+        check_exit(compact_stage(&seq(CHECK_BUDGET - 4), parts()), 2);
+        assert!(matches!(compact_stage(&seq(CHECK_BUDGET - 3), parts()), Stage::Seq(..)));
+        let chunk = Stage::Chunk(1, state(2), "frame2".into(), whole(3));
+        assert!(matches!(compact_stage(&seq(2), Stage::Seq(whole(1), Box::new(chunk))), Stage::Seq(..)));
+    }
+
+    #[test]
+    fn small_scope_cuts_consume_exactly_the_nested_trace() {
+        let tree = Bd::Loop { inputs: "[]".into(), parameters: "[]".into(), outputs: "[]".into(),
+            inner: Box::new(Bd::Branch(0, Box::new(Bd::Leaf(vec![])), Box::new(Bd::Leaf(vec![])))) };
+        // Routine start, loop result and start, branch result, two leaves.
+        let trace = [0, 1, 42, 0, 1, 9, 0, 0];
+        let check = |ids: &[u64]| scope_text("p", 0, "r", "", "b", &tree, ids);
+        let (text, _, _) = check(&trace).unwrap();
+        assert_eq!(text.matches(".fresh(").count(), 1);
+        assert!(!text.contains("[9]"));
+        assert!(check(&trace[..7]).is_err());
+        assert!(check(&[0, u64::MAX]).is_err());
+        assert!(tree.small_trace(&mut 3).is_none());
+    }
+
+    #[test]
+    fn replay_bodies_share_only_equal_subtrees_and_keep_leaf_cuts() {
+        let tree = |x: u64| Bd::Seq(
+            Box::new(Bd::Leaf(vec!["bytes_level::Offset(1, 2, 3)".to_string(); PART + 1])),
+            Box::new(Bd::Other(format!("bytes_level::Leave([{x}])"))),
+        );
+        let mut bodies = ReplayBodies::default();
+        let input = bodies.define(1, "p_input", 0, &tree(1));
+        let len = bodies.defs.len();
+        assert_eq!(bodies.define(1, "p_prep", 0, &tree(1)), input);
+        assert_eq!(bodies.defs.len(), len);
+        let mid = bodies.define(1, "p_mid", 0, &tree(2));
+        assert_ne!(input, mid);
+        let (first, rest) = children(&bodies.defs, &input).unwrap();
+        let (same, changed) = children(&bodies.defs, &mid).unwrap();
+        assert_eq!(first, same);
+        assert_ne!(rest, changed);
+        let list = leaf_list(&bodies.defs, &same);
+        let (head, tail) = split_list(&bodies.defs, &list).unwrap();
+        assert_eq!(definition(&bodies.defs, &head).unwrap().matches("Offset(").count(), PART);
+        assert_eq!(definition(&bodies.defs, &tail).unwrap().matches("Offset(").count(), 1);
+        assert_eq!(bodies.defs.matches("Offset(").count(), PART + 1);
+    }
 
     #[test]
     fn scoper_list_shares_longest_suffix() {
@@ -884,6 +1028,7 @@ mod tests {
             defs: String::new(),
             thms: String::new(),
             next: 0,
+            intern: None,
         };
         let root = g.node_staged(&outer, Some(&stage));
         let x0 = In { prog: "p_k0_op()".into(), file: "p_k0_if()".into(), frame: "[]".into(), placement: "p_k0_pb()".into(), names: 1 };

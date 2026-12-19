@@ -1,0 +1,202 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import tactic;
+import tactic_same;
+import hgrind_core;
+import cc_dag;
+import dag_grind;
+import cc_clause;
+import cc_sat;
+import cdcl_grind;
+import cdcl_index_tactic;
+import cdcl_replay_build;
+import cdcl_dag_replay;
+import cdcl_replay_premises;
+import cdcl_replay_host;
+import cdcl_replay_resources;
+import cdcl_host_sound;
+import cdcl_tactic_reconstruct;
+
+fn replies(_q: Req, _a: Resp(_q)) → Type { True }
+fn snap() → SnapInfo { SnapInfo(0, [], [], []) }
+fn atom() → HGNode { HGNode(0, 0, 0, 0, 0, 0, None, NatLit(0), False, "", False, False, "", 0) }
+fn base() → CCGraph { CCGraph([atom()], [], [], [], [], [], []) }
+fn loc() → LocalInfo { LocalInfo(LocalRef(1), "x", Handle(2)) }
+
+// The one-node graph permits no checked application line. Even an
+// arbitrary speculative application probe gets a response.
+theorem probe(g: CCGraph, nodes: g.nodes = base().nodes, r: HGRefs, u: DagTable<Expr>, a, b: Nat):
+    ∃ o: Option<Expr>, dag_line(r, snap(), g, u, DagLine(a, b, DagApp)).Under(replies, o) {
+    match g {
+        CCGraph(ns, _, _, _, _, _, _) => {
+            let eq: (ns = base().nodes) = nodes;
+            rewrite eq;
+            match a {
+                Succ(_) => Exists(None, refl),
+                Zero => match b {
+                    Succ(_) => Exists(None, refl),
+                    Zero => Exists(Some(mk_hg_refl(r, atom().expr)), Exists(0, And(trivial,
+                        Exists(False, And(trivial, Exists(trivial, And(trivial, refl))))))),
+                },
+            }
+        },
+    }
+}
+
+theorem no_apps(g: CCGraph, nodes: g.nodes = base().nodes, i: Nat, x: HGNode, at: g.node_at(i) = Some(x)):
+    x.kind.same(1) = True → False {
+    let get: (g.nodes.nth(i) = Some(x)) = at;
+    let go: ((j: Nat) → base().nodes.nth(j) = Some(x) → x.kind.same(1) = True → False) =
+        λ j => match j {
+            Zero => λ h => {rewrite sym(Option::some_inj(atom(), x, h)); λ bad => absurd(bad)},
+            Succ(_) => λ bad => absurd(bad),
+        };
+    go(i, rewrite(nodes, in := get))
+}
+
+theorem backend(): CGReplayHost(replies, snap(), base().nodes) {
+    CGReplayHost(λ g ns _ _ i _ x _ at _ app _ _ _ => false_elim(no_apps(g, ns, i, x, at, app)), probe,
+        λ _ _ => Exists(loc(), trivial), λ _ _ _ => Exists(loc(), trivial), λ _ _ _ => Exists(loc(), trivial),
+        λ _ _ _ => Exists(Refused("skip"), trivial), λ _ _ => Exists(Handle(2), trivial))
+}
+
+fn target() → Option<CGRead> { Some(CGRead(CGLeaf(0), [HGEq(0, 0, Blank)])) }
+fn log() → List<CCLearned> { [CCRup([], [2, 1]), CCTheory(0, CCDag([]))] }
+
+theorem reconstructed(r: HGRefs): CGSuccess(replies, cg_run(cg_agenda, 8, r, snap(), base(), Handle(0), target())) {
+    let p = CCProblem(base().nodes, [HGEq(0, 0, Blank)], [[1]]);
+    let solved: (p.solve(8) = CCUnsat(log())) = refl;
+    cg_run_reconstruct(replies, 8, r, snap(), base(), Handle(0), target(), log(),
+        λ i => match i {Zero => λ _ => refl, Succ(_) => λ bad => false_elim(bad)},
+        λ _ bad => false_elim(bad), solved, Handle(1), Exists(Accepted(Handle(1)), And(trivial, refl)), backend(),
+        And(refl, refl), λ c hit => {
+            rewrite sym(Option::some_inj(CGRead(CGLeaf(0), [HGEq(0, 0, Blank)]), c, hit));
+            trivial
+        })
+}
+
+// The early False path has no proof-building, solver or host obligations.
+theorem early(r: HGRefs, pf: Expr): CGSuccess(replies, cg_local_goal(snap(), r, cg_built(snap()), cg_ids(snap()),
+    cg_goal(cg_agenda, 0), Pair(Some(pf), Pair([], [])))) {
+    cg_collected_reconstruct(replies, 0, r, snap(), Pair(Some(pf), Pair([], [])), trivial)
+}
+
+// Two different applications use the same child proof twice. Their
+// equality is itself reused in opposite orientations by two transitive
+// steps. The first given is already bound in reverse in the parent.
+fn node(i: Nat) → HGNode { atom() with {kind = 1, left = i, right = i, expr = App(NatLit(i), NatLit(i))} }
+fn example_graph() → CCGraph {
+    CCGraph([atom(), atom() with {expr = NatLit(1)}, node(0), node(1)], [],
+        [HGEq(0, 1, Local(LocalRef(0))), HGEq(1, 2, Local(LocalRef(1)))], [], [], [], [])
+}
+
+fn dag() → CCDag {
+    CCDag([DagLine(0, 1, DagGiven(0)), DagLine(2, 3, DagApp), DagLine(1, 2, DagGiven(1)),
+        DagLine(1, 3, DagTrans(2)), DagLine(0, 3, DagTrans(1)), DagLine(0, 2, DagTrans(3))])
+}
+
+fn parent() → DagTable<Expr> { DagTable::empty<Expr>().put(1, 0, Local(LocalRef(2))) }
+
+theorem sharing(): dag().uses(example_graph()).get(2, 3) = Some(True) ∧
+    cg_unshared(parent(), dag().lines).len() = 5 { And(refl, refl) }
+
+theorem app_index(i: Nat, x: HGNode): example_graph().node_at(i) = Some(x) → x.kind.same(1) = True →
+    (i = 2 ∧ x = node(0)) ∨ (i = 3 ∧ x = node(1)) {
+    match i {
+        Zero => λ at kind => absurd(rewrite(sym(Option::some_inj(atom(), x, at)), in := kind)),
+        Succ(k) => match k {
+            Zero => λ at kind => absurd(rewrite(sym(Option::some_inj(atom() with {expr = NatLit(1)}, x, at)), in := kind)),
+            Succ(j) => match j {
+                Zero => λ at _ => Inl(And(refl, sym(Option::some_inj(node(0), x, at)))),
+                Succ(l) => match l {
+                    Zero => λ at _ => Inr(And(refl, sym(Option::some_inj(node(1), x, at)))),
+                    Succ(_) => λ bad => absurd(bad),
+                },
+            },
+        },
+    }
+}
+
+// Exercise the actual binary congruence fallback after a negative
+// definitional equality test. No special reply about proof terms.
+spec fn congr_result(r: HGRefs, o: Option<Expr>) → Tac<Option<Expr>> {
+    pure(o).bind(λ l => match l {
+        None => pure(None), Some(p) => pure(o).bind(λ t => match t {
+            None => pure(None), Some(q) => pure(Some(mk_hg_congr(r, p, q)))
+        })
+    })
+}
+
+theorem crossed(r: HGRefs, u: DagTable<Expr>, i, j: Nat, read: CGReadProof(r, example_graph(), u, i, j)):
+    CGProduced(replies, mark().bind(λ m => defeq(node(i).expr, node(j).expr).bind(λ yes => restore(m).bind(λ _ =>
+        if yes {pure(Some(App(App(App(App(href(r.ba.hg_defeq_eq), Blank), node(i).expr), node(j).expr), mk_hg_refl(r, node(i).expr))))}
+        else {congr_result(r, dag_read(r, example_graph(), u, i, j))})))) {
+    let ⟨p, eq, _⟩ = read;
+    let ok: congr_result(r, dag_read(r, example_graph(), u, i, j)).Under(replies, Some(mk_hg_congr(r, p, p))) = {rewrite eq; refl};
+    Exists(mk_hg_congr(r, p, p), And(Exists(0, And(trivial, Exists(False, And(trivial, Exists(trivial, And(trivial, ok)))))), refl))
+}
+
+theorem example_apps(): CGApps(replies, snap(), example_graph()) {
+    λ r u a b x y l h k t child _ => match app_index(a, x, l, k) {
+        Inl(left) => match app_index(b, y, h, t) {
+            Inl(right) => {
+                rewrite left.left, right.left;
+                Exists(mk_hg_refl(r, node(0).expr), And(Exists(0, And(trivial,
+                    Exists(False, And(trivial, Exists(trivial, And(trivial, refl)))))), refl))
+            },
+            Inr(right) => {
+                rewrite left.left, right.left;
+                crossed(r, u, 0, 1, rewrite(left.right, right.right, in := child))
+            },
+        },
+        Inr(left) => match app_index(b, y, h, t) {
+            Inl(right) => {
+                rewrite left.left, right.left;
+                crossed(r, u, 1, 0, rewrite(left.right, right.right, in := child))
+            },
+            Inr(right) => {
+                rewrite left.left, right.left;
+                Exists(mk_hg_refl(r, node(1).expr), And(Exists(0, And(trivial,
+                    Exists(False, And(trivial, Exists(trivial, And(trivial, refl)))))), refl))
+            },
+        },
+    }
+}
+
+theorem example_valid(): CGGraph(example_graph()) {
+    let g = example_graph();
+    let p = CCProblem(g.nodes, g.eqs, []);
+    let yes: (p.start().is_some() = True) = refl;
+    match at: p.start() {
+        None => absurd(rewrite(at, in := yes)),
+        Some(state) => cg_start_graph(p, g, refl, refl, state, at),
+    }
+}
+
+fn ctx() → CGReplay { CGReplay(snap(), Handle(0), None, CGScan([]), Handle(1), parent()) }
+
+theorem shared_reconstruction(r: HGRefs): CGBuilt(replies, cg_prove(ctx(), r, example_graph(), dag(), HGEq(0, 2, Blank))) {
+    let g = example_graph();
+    let bind: CGDagBind(replies, g) = λ _ _ _ _ _ _ _ =>
+        Exists(LocalInfo(LocalRef(3), "_dag", Handle(2)), Exists(Accepted(LocalInfo(LocalRef(3), "_dag", Handle(2))), And(trivial, refl)));
+    let known: ((i: Nat) → Mem(i, dag().support()) → cg_known(g.eqs, i) = True) = λ i m => match m {
+        Inl(eq) => { rewrite eq; refl },
+        Inr(tail) => match tail { Inl(eq) => { rewrite eq; refl }, Inr(bad) => false_elim(bad) },
+    };
+    cg_prove_checked(replies, ctx(), r, g, dag(), HGEq(0, 2, Blank), example_valid(), example_apps(), bind,
+        cg_full_put(DagTable::empty(), λ _ _ _ bad => absurd(bad), 1, 0, Local(LocalRef(2)), refl), refl,
+        λ i m h at => trans(sym(cg_known_present(g.eqs, i, h, at)), known(i, m)))
+}
+
+// Checking only the endpoints cannot certify that a premise has
+// already been installed. A blank given must stay on the wait list.
+theorem missing(): ¬CGBacked(example_graph() with {eqs = [HGEq(0, 1, Blank)]},
+    CGLemma(0, CCDag([DagLine(0, 1, DagGiven(0))]), [], True)) {
+    λ ok => match ok.right(0, Inl(refl), HGEq(0, 1, Blank), refl) {
+        Inl(bad) => bad, Inr(bad) => absurd(bad)
+    }
+}

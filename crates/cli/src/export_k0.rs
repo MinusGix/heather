@@ -266,28 +266,50 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let only_emit_elf =
+        opts.emit_k0_5.is_some() && opts.output.is_none() && !opts.check && !opts.strict;
+    let images = if only_emit_elf { opts.cache_dir.clone() } else { opts.cache_dir.join("k0-export-images") };
+    let mut elab = match elaborate_closure(
+        &root_refs, &search, opts.cache.then_some(opts.cache_dir.as_path()), images, only_emit_elf,
+    ) {
+        Ok(elab) => elab,
+        Err(code) => return code,
+    };
+    emit(&opts, &mut elab)
+}
+
+/// Elaborate a proof-retaining export with the same import and cache semantics
+/// as the command line. In particular, the strict sweeps must see the same
+/// mutually importing modules and proof bodies as the wire exporter.
+pub fn elaborate_for_export(
+    roots: &[&Path], search: &[PathBuf], cache_dir: &Path, images: PathBuf,
+) -> Result<Elaborator, ExitCode> {
+    elaborate_closure(roots, search, Some(cache_dir), images, false)
+}
+
+fn elaborate_closure(
+    roots: &[&Path], search: &[PathBuf], cache_dir: Option<&Path>, image_dir: PathBuf, only_emit_elf: bool,
+) -> Result<Elaborator, ExitCode> {
     enum Loaded {
         Acyclic(loader::Graph),
         Cyclic(loader::CyclicGraph),
     }
-    let loaded = match loader::load_graph(&root_refs, &search) {
+    let loaded = match loader::load_graph(roots, search) {
         Ok(g) => Loaded::Acyclic(g),
-        Err(e) if e.code() == "load/import-cycle" => match loader::load_cyclic_graph(&root_refs, &search) {
+        Err(e) if e.code() == "load/import-cycle" => match loader::load_cyclic_graph(roots, search) {
             Ok(cg) => Loaded::Cyclic(cg),
             Err(e2) => {
                 eprintln!("error: {}", e2.msg);
-                return ExitCode::from(2);
+                return Err(ExitCode::from(2));
             }
         },
         Err(e) => {
             eprintln!("error: {}", e.msg);
-            return ExitCode::from(2);
+            return Err(ExitCode::from(2));
         }
     };
 
     // Elaborate the closure (retaining theorem proofs only when exporting `.k0`).
-    let only_emit_elf =
-        opts.emit_k0_5.is_some() && opts.output.is_none() && !opts.check && !opts.strict;
     let mut elab = match if only_emit_elf {
         Elaborator::with_prelude()
     } else {
@@ -296,15 +318,15 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(e) => e,
         Err(e) => {
             eprintln!("internal error: the prelude failed to check: {e}");
-            return ExitCode::from(2);
+            return Err(ExitCode::from(2));
         }
     };
     elab.set_kernel_workers(
         heather_elab::kernel_workers_from_env().unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
     );
 
-    let cache = opts.cache.then(|| {
-        let (c, rejected) = Cache::open(opts.cache_dir.clone());
+    let cache = cache_dir.map(|cache_dir| {
+        let (c, rejected) = Cache::open(cache_dir.to_path_buf());
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
             eprintln!("{msg}");
         }
@@ -314,18 +336,13 @@ pub fn run(args: &[String]) -> ExitCode {
         c
     });
 
-    let image_dir = if only_emit_elf {
-        opts.cache_dir.clone()
-    } else {
-        opts.cache_dir.join("k0-export-images")
-    };
     let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
 
     match loaded {
         Loaded::Acyclic(graph) => {
             let modules = graph.modules;
             let raw_imports = graph.raw_imports;
-            if opts.cache {
+            if cache.is_some() {
                 let mut session = SemanticSession::new(Some(image_dir));
                 let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
                 let imports: Vec<Vec<String>> = modules
@@ -362,7 +379,7 @@ pub fn run(args: &[String]) -> ExitCode {
                             eprint!("{}", err.render_snippet(&m.src, &shown));
                             eprintln!();
                         }
-                        return ExitCode::from(1);
+                        return Err(ExitCode::from(1));
                     }
                 }
             } else {
@@ -371,7 +388,7 @@ pub fn run(args: &[String]) -> ExitCode {
                         let shown = m.path.display().to_string();
                         eprint!("{}", err.render_snippet(&m.src, &shown));
                         eprintln!();
-                        return ExitCode::from(1);
+                        return Err(ExitCode::from(1));
                     }
                     let _ = elab.take_warnings();
                 }
@@ -401,7 +418,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
 
             let mut handled_acyclic = vec![false; n_mods];
-            if opts.cache && !acyclic_order.is_empty() {
+            if cache.is_some() && !acyclic_order.is_empty() {
                 let mut session = SemanticSession::new(Some(image_dir.clone()));
                 let common_pos = acyclic_order
                     .iter()
@@ -451,15 +468,13 @@ pub fn run(args: &[String]) -> ExitCode {
                             eprint!("{}", err.render_snippet(&m.src, &shown));
                             eprintln!();
                         }
-                        return ExitCode::from(1);
+                        return Err(ExitCode::from(1));
                     }
                     handled_acyclic[i] = true;
                 }
             }
 
-            let decl_cache = opts
-                .cache
-                .then(|| heather_cache::decl_cache::DeclRecordCache::new(&image_dir));
+            let decl_cache = cache.is_some().then(|| heather_cache::decl_cache::DeclRecordCache::new(&image_dir));
             let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
             let freshness = heather_cache::module_image::ImageFreshness::Exact;
 
@@ -506,7 +521,7 @@ pub fn run(args: &[String]) -> ExitCode {
                             let shown = m.path.display().to_string();
                             eprint!("{}", err.render_snippet(&m.src, &shown));
                             eprintln!();
-                            return ExitCode::from(1);
+                            return Err(ExitCode::from(1));
                         }
                     }
                 } else {
@@ -521,7 +536,7 @@ pub fn run(args: &[String]) -> ExitCode {
                             let shown = m.path.display().to_string();
                             eprint!("{}", err.render_snippet(&m.src, &shown));
                             eprintln!();
-                            return ExitCode::from(1);
+                            return Err(ExitCode::from(1));
                         }
                     }
                 }
@@ -529,16 +544,20 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     elab.set_gate(Arc::new(heather_elab::gate::NoGate));
-    if let Some(c) = &cache
+    if let (Some(c), Some(cache_dir)) = (&cache, cache_dir)
         && let Err(e) = c.save()
     {
-        eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
+        eprintln!("cache: could not write {}: {e}", cache_dir.display());
     }
 
+    Ok(elab)
+}
+
+fn emit(opts: &ExportOpts, elab: &mut Elaborator) -> ExitCode {
     // Optional fast in-process emission of the verified static Linux x86-64 ELF64
     // `./k0_5` executable from an elaborated `k0_5_elf` closure (zero Python).
     if let Some(elf_path) = &opts.emit_k0_5 {
-        match emit_k0_5_elf(&mut elab, elf_path) {
+        match emit_k0_5_elf(elab, elf_path) {
             Ok(n) => eprintln!("emit-k0-5: wrote {n} bytes to `{}`", elf_path.display()),
             Err(msg) => {
                 eprintln!("error: emit-k0-5: {msg}");
@@ -552,9 +571,9 @@ pub fn run(args: &[String]) -> ExitCode {
 
     // Translate elaborated Ψ into K0 declarations (cone-scoped when `--root` is given).
     let bridged = if opts.roots.is_empty() {
-        translate_psi(&elab)
+        translate_psi(elab)
     } else {
-        translate_psi_roots(&elab, &opts.roots)
+        translate_psi_roots(elab, &opts.roots)
     };
     let refused_count = bridged.refused.len();
 

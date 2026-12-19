@@ -27,25 +27,14 @@ import list_words;
 import bitvec;
 import sint;
 import owned;
+import owned_run_tests;
 import owned_spec;
 import spec_closed;
 import poly_containers_native;
-import bytes_memory;
 import bytes_level;
 import bytes_level_plan;
 import x86_64_memory_contract;
 import x86_64_call_contract;
-import linux_world;
-
-fn io0() → Io { Io::of(World::piped([])) }
-
-fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
-        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
-    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
-        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
-            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
-    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
-}
 
 fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
     (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
@@ -256,7 +245,11 @@ theorem ring_buf_fill_u64_runs():
     runs(ring_buf_fill_u64::schema, ring_buf_fill_u64::program, λ b => b.same(0), 32,
         [word(0), word(0), word(4), block(0), word(4), word(10), word(3)],
         [le64(0) ++ le64(0) ++ le64(0) ++ le64(0)])
-    = answers_words([3, 0, 3, 4], [le64(10) ++ le64(11) ++ le64(12) ++ le64(0)]) { refl }
+    = answers_words([3, 0, 3, 4], [le64(10) ++ le64(11) ++ le64(12) ++ le64(0)]) {
+    rewrite(runs_eq_views(ring_buf_fill_u64::schema, ring_buf_fill_u64::program, λ b => b.same(0), 32,
+        [word(0), word(0), word(4), block(0), word(4), word(10), word(3)],
+        [le64(0) ++ le64(0) ++ le64(0) ++ le64(0)]), refl)
+}
 
 // ---------------------------------------------------------------------------
 // 3. Packed-list reach (`#2` Item 3): `Tok` return, callee arg, loop state,

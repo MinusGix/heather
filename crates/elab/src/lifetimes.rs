@@ -131,8 +131,10 @@ pub(crate) struct ModulePass {
     /// `f_unfold` names the `decreases` walk declined to generate, and why
     /// (`docs/language/recursion/decreases-unfolding-design.md` §3): a reference to one reports
     /// the body shape that stopped the walk rather than an unknown name.
+    /// Keyed by the module attempting the companion and its spelling there:
+    /// sibling modules can independently ask for the same principle.
     pub(crate) unfold_refusals: RefCell<std::collections::HashMap<String, String>>,
-    /// The recursive `fn`s this module declared, as written and with the
+    /// Recursive `fn`s by module-qualified key, as written and with the
     /// route their equations take, for `f::induct` to be built from when a
     /// declaration first asks for it (crates/elab/src/function_induction.rs).
     pub(crate) recursions: RefCell<std::collections::HashMap<String, (Rc<heather_syntax::Decl>, crate::branch_equations::Recursion)>>,
@@ -390,6 +392,10 @@ pub(crate) struct DynamicScope {
     /// `List::append`), whose other members a bare name may name
     /// ([`NameLookup::owner_member`](crate::name_lookup::NameLookup::owner_member)).
     pub(crate) member_owner: Option<String>,
+    /// The minted prefix (`f#`) while generating a loop or recursion family.
+    /// Its parts cite one another before they receive surface spellings,
+    /// even if a sibling module already designated the same spellings.
+    pub(crate) family_prefix: Option<String>,
     /// While a declaration under a prefix generator is elaborated: the
     /// counted loops its body lifted as `mut self` methods
     /// (`crates/elab/src/loops.rs`), which the generator runs over too.
@@ -584,6 +590,7 @@ impl DynamicScope {
     pub(crate) fn cells(&self) -> ScopeCells {
         let DynamicScope {
             member_owner: _,
+            family_prefix: _,
             loop_methods: _,
             let_redexes: _,
             prefer_word_ranges: _,

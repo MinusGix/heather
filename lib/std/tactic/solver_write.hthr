@@ -13,7 +13,12 @@ import solver_laws;
 
 // `prepare` lists consumers whose nondependent inputs should be
 // scheduled together at a matching concrete write.
-record WriteRule { trigger: String, reads: List<String>, facts: List<String> := [], prepare: List<String> := [] }
+// With a result type, predict counter steps from `changes` and simplify
+// their contributions with `classify` before scheduling the write.
+record WriteRule {
+    trigger: String, reads: List<String>, facts: List<String> := [], prepare: List<String> := [],
+    changes: List<String> := [], classify: List<String> := [],
+}
 
 // A record opts its direct fields into local evidence discovery. Select
 // sources by global identity in the original goal snapshot. Keep the

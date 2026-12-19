@@ -149,6 +149,9 @@ registry! {
         ConclusionClashes = "conclusion_clashes",
         RecursionAtTop = "recursion_at_top",
         RecursionAtTopFallbacks = "recursion_at_top_fallbacks",
+        TacticRequests = "tactic_requests",
+        TacticSplits = "tactic_splits",
+        TacticRestores = "tactic_restores",
     }
 }
 

@@ -110,7 +110,7 @@ impl ResidentProof {
             reexport_aliases: outcome.reexport_aliases.clone(),
             records: outcome.records.clone(),
             dep_slots: compute_dep_slots(&outcome.records, elab, &bindings)?,
-            import_warnings: Vec::new(), proof_index: None,
+            import_warnings: Vec::new(), proof_index: None, environment: None,
         });
         *self = Self {
             prime: Some(Prime { prefix, warnings: outcome.warnings.clone(), identities: None }),
@@ -134,7 +134,7 @@ pub(super) struct Retained {
 
 impl Retained {
     pub(super) fn capture(
-        edit: &ProofEdit, outcome: &CyclicElabOutcome, slots: &[Vec<DepSlot>],
+        edit: &ProofEdit, outcome: &CyclicElabOutcome, slots: &[Vec<DepSlot>], index: &PsiHashIndex,
     ) -> Option<Self> {
         let full = &edit.bundle;
         let at = edit.changed;
@@ -151,7 +151,7 @@ impl Retained {
             let shift = if moves { edit.shift as i64 } else { 0 };
             if old.base_psi_len != rec.base_psi_len || old.module != rec.module
                 || (i == at && old.span_start != previous.span_start)
-                || (i != at && exact_edit::proof_reference(full, rec, &slots[i]) != Some((i, shift)))
+                || (i != at && exact_edit::proof_reference(full, rec, &slots[i], index) != Some((i, shift)))
             {
                 return None;
             }

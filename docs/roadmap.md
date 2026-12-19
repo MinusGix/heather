@@ -14,6 +14,10 @@ Because the areas are mostly disjoint in code, several of them can be worked
 at once by separate agents (see [Parallel lanes](#parallel-lanes)). Minus
 reviewed the first draft on 2026-10-20; changes since are in the log.
 
+For the current sequence and cross-chat handoffs, see the
+[Core queue](../work/README.md) or run `scripts/issue queue`. The queue
+can change without changing the long-term priorities here.
+
 ## How the tracker uses this file
 
 - Every open issue names its **area** in its frontmatter (`area: tactics`),

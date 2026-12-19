@@ -9,12 +9,10 @@
 //! bench uses in the other direction to reach `tests/common`) and runs the
 //! suite's own machinery under `scripts/test`.
 //!
-//! What it deliberately does **not** do is measure. Every timing here is a
-//! shape at best: the point is that the fixtures build, validate, run and
-//! report, at the smallest size of each family and with the heavy corpus
-//! cases (`lib/certgen/ir_v1.hthr`, ~a minute) excluded. `scripts/test`'s CPU rail is
-//! 300 seconds and `crates/elab/tests/ir_v1.rs` already spends a quarter of
-//! it.
+//! Use the smallest non-heavy case of each family. The harness's validation
+//! run checks each checksum and phase split without warming up or sampling.
+//! Untimed imports use the suite's checked images. Benchmark runs still build
+//! the same fixtures from source.
 
 // The bench binary uses more of the harness than a test does (rendering,
 // the RSS probe); unused-here is not unused.
@@ -26,6 +24,8 @@ mod harness;
 #[path = "../benches/frontend/fixtures/mod.rs"]
 mod fixtures;
 
+mod support;
+
 use harness::{Baseline, Case, Cfg, Point, Report};
 
 /// One round of every family, at its smallest non-heavy case. This is the
@@ -34,12 +34,12 @@ use harness::{Baseline, Case, Cfg, Point, Report};
 /// whoever next ran a four-minute benchmark.
 #[test]
 fn every_family_builds_validates_and_runs_one_round() {
-    harness::set_smoke(true);
+    harness::set_smoke(support::semantic_test_base);
     let cfg = Cfg { round_ns: 1, samples: 1, no_heavy: true, ..Cfg::default() };
-    let families = fixtures::all();
-    assert!(families.len() >= 8, "the suite lost families: {}", families.len());
 
-    for fam in families {
+    for &(name, _, build) in fixtures::FAMILIES {
+        let fam = build();
+        assert_eq!(fam.name, name, "constructor and --list disagree");
         let case = fam
             .cases
             .iter()
@@ -48,9 +48,7 @@ fn every_family_builds_validates_and_runs_one_round() {
         let (point, note) = harness::measure(case, &cfg);
         assert!(note.is_none(), "family `{}`: {}", fam.name, note.unwrap());
         assert!(point.min_ns > 0.0, "family `{}` measured nothing", fam.name);
-        // Every family that reports a split must report a plausible one: the
-        // phases come from a different (probe) run than the timing, so they
-        // are not compared to `min_ns`, but they must add up.
+        // Every family that reports a split must report a plausible one.
         if let Some(ph) = point.phases {
             assert!(
                 ph.total_ns >= ph.parse_ns + ph.kernel_ns,
@@ -61,20 +59,19 @@ fn every_family_builds_validates_and_runs_one_round() {
     }
 }
 
-/// The `--list` table in `main.rs` is written by hand so that `--list` costs
-/// nothing (building the fixtures validates every generated source). This is
-/// the check that keeps the hand-written copy honest — it is duplicated
-/// knowledge, and duplicated knowledge gets a test or gets deleted.
+/// The listing and the measurement loop use exactly the same registrations.
+/// Check the index on its own without validating the sources a second time.
 #[test]
 fn the_list_table_names_every_family() {
-    harness::set_smoke(true);
-    let listed = include_str!("../benches/frontend/main.rs");
-    for fam in fixtures::all() {
-        assert!(
-            listed.contains(&format!("(\"{}\"", fam.name)),
-            "family `{}` is missing from fixtures_index() in benches/frontend/main.rs",
-            fam.name
-        );
+    let mut names = std::collections::BTreeSet::new();
+    for &(name, what, _) in fixtures::FAMILIES {
+        assert!(!name.is_empty() && !what.is_empty(), "empty --list entry for `{name}`");
+        assert!(names.insert(name), "duplicate benchmark family `{name}`");
+    }
+    let baseline = Baseline::parse(include_str!("../benches/baseline.tsv"));
+    assert!(!baseline.cases.is_empty());
+    for (name, _, _) in baseline.cases {
+        assert!(names.contains(name.as_str()), "baseline family `{name}` missing from --list");
     }
 }
 

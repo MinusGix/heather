@@ -1,0 +1,88 @@
+// A property proved at plan_finish holds for the plan selected by
+// any policy. Replay may reject an attempt but never changes its row.
+import bytes_level;
+import bytes_level_incoming_entry;
+import bytes_level_lower;
+import bytes_level_plan;
+import bytes_level_routines;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_calls;
+import x86_64;
+import bool;
+import list;
+import logic;
+import option;
+import pair;
+
+priv theorem policy_keep(P: RoutinePlan → Type, row, rp: RoutinePlan, held: P(row), keep: Bool):
+    (match keep { True => Some(row), False => None }) = Some(rp) → P(rp) {
+    match keep {
+        True => λ h => j(Option::some_inj(row, rp, h), λ x _ => P(x), held),
+        False => λ h => absurd(h),
+    }
+}
+
+// Abstract over the walk. Wide arguments and spills affect how we
+// reach a Top, but every successful result passes through plan_finish.
+priv theorem policy_walk(r: Routine, bound, saves, spare: Nat, file: File, guarded: List<Nat>,
+    P: RoutinePlan → Type, finish: (p: Top) → r.plan_finish(saves, spare, p).All(P),
+    rp: RoutinePlan, {walk: Option<Top>},
+    selected: walk.and_then(λ p => r.plan_finish(saves, spare, p).and_then(λ row =>
+        match r.call_plan_fits(bound, spare, file, guarded, row) { True => Some(row), False => None })) = Some(rp)): P(rp) {
+    let ⟨p, _, found⟩ = Option::and_then_some<Top, RoutinePlan>(walk, λ p =>
+        r.plan_finish(saves, spare, p).and_then(λ row => match r.call_plan_fits(bound, spare, file, guarded, row) {
+            True => Some(row), False => None }), rp, selected);
+    let ⟨row, done, replay⟩ = Option::and_then_some<RoutinePlan, RoutinePlan>(r.plan_finish(saves, spare, p), λ row =>
+        match r.call_plan_fits(bound, spare, file, guarded, row) { True => Some(row), False => None }, rp, found);
+    let held = r.plan_finish(saves, spare, p).all_some(P, row, done, finish(p));
+    policy_keep(P, row, rp, held, r.call_plan_fits(bound, spare, file, guarded, row), replay)
+}
+
+priv theorem policy_attempt(r: Routine, bound, saves: Nat, fold, spill: Bool, policy: MCorePolicy, guarded: List<Nat>,
+    P: RoutinePlan → Type, finish: (saves: Nat) → (spare: Nat) → (p: Top) → r.plan_finish(saves, spare, p).All(P),
+    rp: RoutinePlan, selected: r.plan_with_policy(bound, saves, fold, spill, policy, guarded := guarded) = Some(rp)): P(rp) {
+    cases selected as scoped(used), files(file);
+    policy_walk(r, bound, saves, ids_past(used), file, guarded, P, finish(saves, ids_past(used)), rp, selected)
+}
+
+priv theorem ladder_all(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool, policy: MCorePolicy, guarded: List<Nat>,
+    P: RoutinePlan → Type, finish: (saves: Nat) → (spare: Nat) → (p: Top) → r.plan_finish(saves, spare, p).All(P)):
+    plan_guarded_ladder(r, bound, tries, spill, policy, guarded).All(P) {
+    match tries {
+        Nil => trivial,
+        Cons(t, rest) => match selected: r.plan_with_policy(bound, t.fst, t.snd, spill, policy, guarded := guarded) {
+            Some(row) => policy_attempt(r, bound, t.fst, t.snd, spill, policy, guarded, P, finish, row, selected),
+            None => ladder_all(r, bound, rest, spill, policy, guarded, P, finish),
+        },
+    }
+}
+
+priv theorem first_plan_all(P: RoutinePlan → Type, first, second: Option<RoutinePlan>):
+    first.All(P) → second.All(P) → (match first { Some(row) => Some(row), None => second }).All(P) {
+    match first {
+        Some(_) => λ h _ => h,
+        None => λ _ h => h,
+    }
+}
+
+// Calls reorder the register choices and loops try spilling first.
+// Every order returns the first successful attempt unchanged.
+theorem Routine::policy_all(self r: Routine, bound, most: Nat, policy: MCorePolicy, guarded: List<Nat>,
+    P: RoutinePlan → Type, finish: (saves: Nat) → (spare: Nat) → (p: Top) → r.plan_finish(saves, spare, p).All(P)):
+    r.plan_policy(bound, most, policy, guarded := guarded).All(P) {
+    let spill = plan_ladder_policy(r, bound, [Pair(most, True), Pair(most, False)], True, policy, guarded := guarded);
+    let spill_ok = ladder_all(r, bound, [Pair(most, True), Pair(most, False)], True, policy, guarded, P, finish);
+    let regs = λ (tries: List<Pair<Nat, Bool>>) =>
+        first_plan_all(P, plan_ladder_policy(r, bound, tries, False, policy, guarded := guarded), spill,
+            ladder_all(r, bound, tries, False, policy, guarded, P, finish), spill_ok);
+    let regular = r.plan_registers_policy(bound, most, policy, guarded := guarded);
+    let regular_ok: regular.All(P) = match r.body.calls() {
+        True => regs([Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)]),
+        False => regs([Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)]),
+    };
+    match r.body.loops() {
+        True => first_plan_all(P, spill, regular, spill_ok, regular_ok),
+        False => regular_ok,
+    }
+}

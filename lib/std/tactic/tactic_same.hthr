@@ -1,0 +1,98 @@
+// Structural equality of tactic programs, with the continuations
+// compared pointwise as in ITree::Same. No choice of host interpreter
+// or assumption of function extensionality is needed.
+import logic;
+import tactic;
+
+record SameAsk<A>(r: Req, u: Tac<A>, S: Resp(r) → Tac<A> → Type) {
+    next: Resp(r) → Tac<A>,
+    at: u = ask_then(r, next),
+    sub: (x: Resp(r)) → S(x, next(x)),
+}
+
+fn Tac::Same<A>(self t, u: Tac<A>) → Type {
+    match t {
+        Pure(a) => u = pure(a),
+        Ask(r, k) => SameAsk<A>(r, u, λ x v => k(x).Same(v)),
+    }
+}
+
+theorem Tac::same_refl<A>(self t: Tac<A>): t.Same(t) {
+    match t {
+        Pure(_) => refl,
+        Ask(_, k) => SameAsk(k, refl, λ x => k(x).same_refl()),
+    }
+}
+
+theorem Tac::same_bind<A, B>(self t, u: Tac<A>, f, g: A → Tac<B>,
+    h: t.Same(u), next: (a: A) → f(a).Same(g(a))): t.bind(f).Same(u.bind(g)) {
+    match t {
+        Pure(a) => { let eq: (u = pure(a)) = h; rewrite eq; next(a) },
+        Ask(r, k) => {
+            let p: SameAsk<A>(r, u, λ x v => k(x).Same(v)) = h;
+            SameAsk(λ x => p.next(x).bind(g), @cong<Tac<A>, Tac<B>>(λ y => y.bind(g), u, ask_then(r, p.next), p.at),
+                λ x => k(x).same_bind(p.next(x), f, g, p.sub(x), next))
+        },
+    }
+}
+
+fn Tac::Under<A>(self t: Tac<A>, allow: (r: Req) → Resp(r) → Type, a: A) → Type {
+    match t {
+        Pure(x) => a = x,
+        Ask(r, k) => ∃ response: Resp(r), allow(r, response) ∧ k(response).Under(allow, a),
+    }
+}
+
+fn Tac::Returns<A>(self t: Tac<A>, a: A) → Type { t.Under(λ _ _ => True, a) }
+
+theorem Tac::under_returns<A>(self t: Tac<A>, allow: (r: Req) → Resp(r) → Type, a: A):
+    t.Under(allow, a) → t.Returns(a) {
+    match t {
+        Pure(_) => λ h => h,
+        Ask(_, k) => λ h => {
+            let ⟨x, _, sub⟩ = h;
+            Exists(x, And(trivial, k(x).under_returns(allow, a, sub)))
+        },
+    }
+}
+
+theorem Tac::bind_under<A, B>(self t: Tac<A>, allow: (r: Req) → Resp(r) → Type, f: A → Tac<B>, b: B):
+    t.bind(f).Under(allow, b) → ∃ a: A, t.Under(allow, a) ∧ f(a).Under(allow, b) {
+    match t {
+        Pure(x) => λ done => Exists(x, And(refl, done)),
+        Ask(_, k) => λ done => {
+            let ⟨reply, ok, sub⟩ = done;
+            let ⟨a, first, second⟩ = k(reply).bind_under(allow, f, b, sub);
+            Exists(a, And(Exists(reply, And(ok, first)), second))
+        },
+    }
+}
+
+theorem Tac::bind_returns<A, B>(self t: Tac<A>, f: A → Tac<B>, b: B):
+    t.bind(f).Returns(b) → ∃ a: A, t.Returns(a) ∧ f(a).Returns(b) {
+    t.bind_under(λ _ _ => True, f, b)
+}
+
+// A failure request has no response, so cannot witness a return.
+// A successful path can be followed with the identical replies.
+theorem Tac::same_under<A>(self t, u: Tac<A>, h: t.Same(u), allow: (q: Req) → Resp(q) → Type, a: A):
+    t.Under(allow, a) ↔ u.Under(allow, a) {
+    match t {
+        Pure(x) => {
+            let eq: (u = pure(x)) = h;
+            rewrite eq;
+            Iff(λ p => p, λ p => p)
+        },
+        Ask(r, k) => {
+            let p: SameAsk<A>(r, u, λ x v => k(x).Same(v)) = h;
+            let ih = λ (x: Resp(r)) => k(x).same_under(p.next(x), p.sub(x), allow, a);
+            rewrite p.at;
+            Iff(λ done => Exists(done.witness, And(done.proof.left, ih(done.witness).mp(done.proof.right))),
+                λ done => Exists(done.witness, And(done.proof.left, ih(done.witness).mpr(done.proof.right))))
+        },
+    }
+}
+
+theorem Tac::same_returns<A>(self t, u: Tac<A>, h: t.Same(u), a: A): t.Returns(a) ↔ u.Returns(a) {
+    t.same_under(u, h, λ _ _ => True, a)
+}

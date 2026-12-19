@@ -1,8 +1,9 @@
 # Issues
 
 Repo-local issue tracker: one markdown file per issue, frontmatter for metadata.
-The issue files are the only tracked state; every overview (`list`, `index`,
-the web viewer) is generated from them on demand. Optimized for grep/Read
+Issue files own individual tasks and their logs. The [Core queue](../work/README.md)
+owns current priorities and short handoffs across chats. Overviews are
+generated on demand. Optimized for grep/Read
 access (Claude) and CLI browsing (human).
 
 ## File convention
@@ -100,7 +101,8 @@ scripts/issue export <dir>                                 # the same viewer as 
 ```
 
 `serve` (page: `scripts/issue-web.html`, stdlib server, localhost only) is for
-the human view of the whole tracker: facet filters over status, area and labels, an
+the human view of the whole tracker. It opens on the Core queue with review,
+activity and dependency paths. Press `1` for issues or `0` to return. Issues have facet filters over status, area and labels, an
 **Areas** overview (the roadmap's areas by priority with their
 direction and milestones, or one card per label), and a **Graph** of `[[links]]` and `blocked-by`
 edges with a focus-on-neighbourhood mode. The detail pane shows links in both

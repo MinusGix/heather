@@ -19,7 +19,7 @@
 //   callee-saved register across the call.
 // - Several of them as one program, and a recursion (a program that
 //   guards, which saves at most five).
-// - Short jumps (`Program::lower_planned_short`) run as the near ones do.
+// - Short jumps (`Program::lower_direct`) run as the near ones do.
 // - Frame slots (bytes_level_frame): sixteen values live at once, more
 //   than the registers, spill one to the frame; a call's answer read after
 //   a later call is stored before it; and `crowd`, twenty values live
@@ -41,11 +41,16 @@
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_lower;
-import bytes_level_scope;
 import bytes_level_routines;
 import bytes_level_plan;
+import bytes_level_plan_sound;
+import bytes_level_scan;
+import bytes_level_shorten;
+import bytes_level_direct;
+import bytes_level_placed_rows;
+import bytes_level_staged;
+import bytes_level_frame;
 import bytes_level_refusal;
-import bytes_level_routines_tests;
 import bytes_level_guard_tests;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -56,7 +61,7 @@ import function_ir_lower_calls;
 import function_ir_lower_reads;
 import x86_64;
 import x86_64_asm;
-import x86_64_asm_runs;
+import x86_64_shorten;
 import linux_world;
 import bitvec;
 import bool;
@@ -115,7 +120,7 @@ fn ran_spilled(p: Program, f: Nat, args: List<Nat>) → Option<Nat> {
     match spill_planned(p) { None => None, Some(ps) => ran(p.lower(ps), f, args) }
 }
 
-fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned_short(), f, args) }
+fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_direct(), f, args) }
 
 // The two agree, and the meaning has an answer.
 fn agrees(p: Program, f: Nat, args: List<Nat>) → Bool {
@@ -387,6 +392,33 @@ theorem sum_calls_short_runs(): ran_short(sum_calls_program(), 1, [3]) = Some(6)
 
 theorem rotate_short_runs(): ran_short(rotate_program(), 0, [5, 10]) = Some(44) { refl }
 
+// Two jumps to label 3 in the second routine. The forward Jcc's target
+// moves with its end when it shrinks, so its displacement is the first
+// gap. The backward Jmp ends two bytes past the second gap in short form.
+fn shared_jump_target(forward, backward: Nat) → Prog {
+    let branch = At(At(Start, 1, Ret), 2, Jcc(E, 3));
+    let target = At(At(branch, 0, Hole(0, forward)), 3, Hole(1, backward));
+    At(target, 0, Jmp(3))
+}
+
+// +127 and -128 both fit. Select the label once, with its zero-based
+// owner. One byte more on either edge rules it out for both jumps.
+theorem short_both_limits(): short_pairs(shared_jump_target(127, 126), 2, 2) = [Pair(3, 1)] { refl }
+theorem shared_target_eligible(): shared_jump_target(127, 126).near_layout(2).ShortTarget(2, 3, 1) {
+    short_pairs_iff(shared_jump_target(127, 126), 2, 2, 3, 1).mp(Inl(refl))
+}
+theorem short_rejects_plus_128(): short_pairs(shared_jump_target(128, 126), 2, 2) = [] { refl }
+theorem short_rejects_minus_129(): short_pairs(shared_jump_target(127, 127), 2, 2) = [] { refl }
+theorem short_respects_floor(): short_pairs(shared_jump_target(127, 126), 2, 3) = [] { refl }
+theorem short_missing_target(): short_pairs(At(Start, 1, Jmp(3)), 1, 1) = [] { refl }
+
+// Test the assembly rewrite itself at both signed displacement limits.
+// A single out-of-range incoming edge keeps both instructions near.
+theorem relax_shared_limits(): shared_jump_target(127, 126).relax(2, 2) =
+    At(At(At(At(At(Start, 1, Ret), 2, JccShort(E, 3)), 0, Hole(0, 127)), 3, Hole(1, 126)), 0, JmpShort(3)) { refl }
+theorem relax_shared_far_forward(): shared_jump_target(128, 126).relax(2, 2) = shared_jump_target(128, 126) { refl }
+theorem relax_shared_far_back(): shared_jump_target(127, 127).relax(2, 2) = shared_jump_target(127, 127) { refl }
+
 // ---------------------------------------------------------------------------
 // 8. The lowering's refusal report, at a placement written by hand: `keep`
 //    with `u` put in RAX, which the first call does not keep.
@@ -435,7 +467,7 @@ theorem twice_why(): twice().plan_refusal_at(2, 6, True) =
 
 theorem twice_spills(): slot_moves(twice().plan(2, 6)) = Some([2, 102]) { refl }
 
-theorem twice_header(): headers(twice_program()) = Some([[], [203]]) { refl }
+theorem twice_header(): headers(twice_program()) = Some([[], [100, 203]]) { refl }
 
 theorem twice_runs(): ran_planned(twice_program(), 1, [3, 4]) = Some(14) { refl }
 
@@ -562,7 +594,7 @@ theorem crossed_means(): meant(crossed_program(5), 1, [2, 5]) = Some(39) { refl 
 // Seven call saves (`a`, `b` and the five; 127 is their mask) in slots 0
 // to 6, the first answer stored to slot 7.
 theorem crossed_fills(): unsaved_places(5).map(λ (ps: List<Place>) => places_shown(ps)) = Some(
-    "rax, 8 call slots, folded, rcx, folded, rdx, folded, r8, folded, r9, folded, r10, spilling 127, store rax to frame slot 7, spilling 115, reload rsi from frame slot 7, rsi, rsi, rsi, rsi, rsi, rax") { refl }
+    "rax, saving 0, 8 call slots, folded, rcx, folded, rdx, folded, r8, folded, r9, folded, r10, spilling 127, store rax to frame slot 7, spilling 115, reload rsi from frame slot 7, rsi, rsi, rsi, rsi, rsi, rax") { refl }
 
 theorem crossed_full_runs(): match unsaved_places(5) { None => None, Some(ps) => ran(crossed_program(5).lower(ps), 1, [2, 5]) } = Some(39) { refl }
 
@@ -914,15 +946,26 @@ fn after_empty(row: RoutinePlan) → List<Place> {
     placed_parts(empty_plan().before([row]), [], 0)
 }
 theorem empty_before_saves(): after_empty(RoutinePlan([Saving(2), CallSlots(1)], [Into(Rax)])) =
-    [CallSlots(0), Saving(2), CallSlots(1), Into(Rax)] { refl }
+    [Saving(0), Saving(2), CallSlots(1), Into(Rax)] { refl }
 theorem empty_before_slots(): after_empty(RoutinePlan([CallSlots(0)], [Spilling(0)])) =
-    [CallSlots(0), CallSlots(0), Spilling(0)] { refl }
+    [Saving(0), CallSlots(0), CallSlots(0), Spilling(0)] { refl }
 theorem empty_before_register(): after_empty(RoutinePlan([], [Into(Rax)])) = [Into(Rax)] { refl }
 theorem empty_before_end(): placed_parts(empty_plan().before([empty_plan()]), [], 0) = [] { refl }
 theorem empty_before_shorts(): placed_parts([empty_plan(), RoutinePlan([], [Into(Rax)])], [Pair(4, 1)], 0) =
-    [CallSlots(0), Saving(0), Short(4), Into(Rax)] { refl }
+    [Saving(0), Saving(0), Short(4), Into(Rax)] { refl }
 theorem adjacent_shorts(): placed_parts([empty_plan(), RoutinePlan([], [Into(Rax)])], [Pair(4, 0), Pair(5, 1)], 0) =
     [Short(4), Saving(0), Short(5), Into(Rax)] { refl }
+
+// A subsequent caller requests slots even on the original near pass.
+// The preceding Exit must leave the caller's slot count alone.
+fn exit_before_call(first: Body) → Program {
+    Program([Routine([word_id(0)], first, [word_id(0)]),
+        Routine([word_id(0)], Call(2, [word_id(0)], [word_id(1)]), [word_id(1)]),
+        Routine([word_id(0)], Leaf([]), [word_id(0)])])
+}
+theorem empty_exit_before_call(): exit_before_call(Exit(0)).lower_planned().is_some() = True { refl }
+theorem placed_exit_before_call():
+    exit_before_call(Seq(Leaf([Compute(Const(64, 2, 7))]), Exit(0))).lower_planned().is_some() = True { refl }
 
 // The identity worker consumes no body places. The next worker's jumps
 // must be decoded at the branch, even when the first row is empty.
@@ -936,3 +979,109 @@ theorem first_row_no_labels(): empty_then_branch().plan_short().map(λ (ps: List
 theorem second_row_two_labels(): empty_then_branch().plan_short().map(λ (ps: List<Place>) => placement_short(placement_body(ps)).len()) = Some(2) { refl }
 theorem second_row_yes(): ran_short(empty_then_branch(), 1, [3, 9]) = Some(12) { refl }
 theorem second_row_no(): ran_short(empty_then_branch(), 1, [9, 3]) = Some(18) { refl }
+
+// Check the instructions themselves. Falling back to near jumps would
+// give the same answers for both inputs above.
+fn short_branches(prog: Prog) → Nat {
+    prog_in_order(prog, []).filter(λ (entry: Pair<Nat, Asm>) => match entry.snd {
+        JccShort(_, _) => True,
+        JmpShort(_) => True,
+        _ => False,
+    }).len()
+}
+theorem second_row_near(): empty_then_branch().lower_planned().map(short_branches) = Some(0) { refl }
+theorem second_row_short(): empty_then_branch().lower_planned_short().map(short_branches) = Some(2) { refl }
+
+// Exit and the identity routine both have empty placement rows. Exit
+// runs frame_moves, which would read an exposed CallSlots(0) delimiter
+// as a copy from the uninitialized RAX. Exercise the retry directly
+// so the near fallback cannot hide a refusal.
+fn exit_then_empty_then_branch() → Program {
+    Program(Cons(Routine([word_id(0)], Exit(0), [word_id(0)]), empty_then_branch().routines))
+}
+fn retry_code(p: Program) → Option<Prog> {
+    let parts <- p.plan_parts();
+    let near <- p.lower(placed_parts(parts, [], 0));
+    let pairs = short_pairs(near, p.routines.len(), p.floor());
+    p.lower(placed_parts(parts, pairs, 0))
+}
+theorem exit_before_empty_near(): exit_then_empty_then_branch().lower_planned().map(short_branches) = Some(0) { refl }
+theorem exit_before_empty_retry(): retry_code(exit_then_empty_then_branch()).map(short_branches) = Some(2) { refl }
+theorem exit_before_empty_short(): exit_then_empty_then_branch().lower_planned_short().map(short_branches) = Some(2) { refl }
+
+// Compare every emitted item against shortening the original program,
+// including the guarded call in rsum and the backward jump in sum_calls.
+fn shortened_near(p: Program) → Option<Prog> {
+    p.lower_planned().map(λ (near: Prog) => near.shorten(λ (t: Nat) => near.short_pick(p.routines.len(), p.floor(), t)))
+}
+theorem exit_before_empty_code(): retry_code(exit_then_empty_then_branch()) = shortened_near(exit_then_empty_then_branch()) { refl }
+theorem rsum_retry_code(): retry_code(rsum_program()) = shortened_near(rsum_program()) { refl }
+theorem sum_calls_retry_code(): retry_code(sum_calls_program()) = shortened_near(sum_calls_program()) { refl }
+
+// Compare the new path with an independent second lowering, including
+// a recursive program with a guard and a loop with a backward jump.
+theorem exit_direct(): exit_then_empty_then_branch().lower_direct() = retry_code(exit_then_empty_then_branch()) { refl }
+theorem rsum_direct(): rsum_program().lower_direct() = retry_code(rsum_program()) { refl }
+theorem sum_calls_direct(): sum_calls_program().lower_direct() = retry_code(sum_calls_program()) { refl }
+
+fn branch_near() → Prog { empty_then_branch().lower_planned().unwrap_or(Start) }
+fn branch_parts() → List<RoutinePlan> { empty_then_branch().plan_parts().unwrap_or([]) }
+
+theorem second_row_direct():
+    empty_then_branch().lower_direct() = Some(branch_near().shorten(λ t => branch_near().short_pick(2, 2, t))) {
+    empty_then_branch().lower_direct_of_near(branch_near(), refl).left
+}
+
+// Exercise the compiler's fragment path too. The first routine needs
+// an empty-row delimiter and a suffix that starts at the next delimiter.
+fn branch_output() → Option<DirectEmission> {
+    let rs = empty_then_branch().routines;
+    let a <- rs.nth(0);
+    let b <- rs.nth(1);
+    let x <- a.emit_staged(CallGuards::none(), 2, 0, placed_parts(branch_parts(), [], 0), 2, 16);
+    let y <- b.emit_staged(CallGuards::none(), 2, 1, x.emitted.placement, x.emitted.names, 16);
+    Some(direct_emission(branch_parts(), [x.emitted, y.emitted], 2, False))
+}
+theorem branch_code(): branch_output().map(λ out => short_branches(out.prog)) = Some(2) { refl }
+theorem branch_reference(): empty_then_branch().lower_direct() = retry_code(empty_then_branch()) { refl }
+theorem branch_rows(): branch_output().map(λ out => out.places) =
+    Some([Saving(0), Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) { refl }
+theorem branch_suffix(): branch_output().and_then(λ out => out.emitted.nth(0)).map(λ e => e.placement) =
+    Some([Saving(0), Short(4), Short(3), Folded, Into(Rax), Into(Rax)]) { refl }
+
+theorem branch_moves_stop(prog: Prog, file: File, frame: List<Option<Nat>>):
+    frame_moves(0, 0, prog, file, frame, placed_rows(branch_parts(), short_pairs(branch_near(), 2, 2), 0).places) =
+        Some(Moved(prog, file, frame, placed_rows(branch_parts(), short_pairs(branch_near(), 2, 2), 0).places)) {
+    empty_then_branch().placed_rows_stop(branch_parts(), refl, short_pairs(branch_near(), 2, 2), 0, 0, prog, file, frame)
+}
+
+// Updating an existing trie must descend into the chosen child, even
+// where the other child is populated. Count repeated reads exactly.
+theorem plan_read_paths(): plan_reads_from([0, 3, 8, 2, 1, 3]) = reads_from([0, 3, 8, 2, 1, 3]) { refl }
+
+// Each occurrence past the first call counts once. The second call
+// does not duplicate the exit's read.
+fn crossing_calls() → Body {
+    Seq(Call(0, [word_id(0)], []), Seq(Call(1, [word_id(1)], []), Exit(1)))
+}
+
+theorem plan_past_two_calls(): plan_past(crossing_calls(), False) = [1, 1] { refl }
+
+// A suffix inherits the outer crossing map until it contains a stop
+// of that kind. The call arguments precede the call, the write's
+// arguments follow it, and the final read follows both.
+fn crossing_suffixes() → Pair<SeqReads, List<SeqReads>> {
+    let b = Seq(Call(0, [word_id(1)], []), Seq(Sys(Write(2, 3, 4, 5)), Exit(6)));
+    seq_reads(b, SeqReads(reads_from([7]), reads_from([8]), reads_from([9])))
+}
+
+theorem plan_suffixes():
+    crossing_suffixes() =
+        Pair(SeqReads(reads_from([1, 2, 3, 4, 6, 7]), reads_from([2, 3, 4, 6, 7]), reads_from([6, 7])),
+            [SeqReads(reads_from([2, 3, 4, 6, 7]), reads_from([8]), reads_from([6, 7])),
+                SeqReads(reads_from([6, 7]), reads_from([8]), reads_from([9]))]) { refl }
+
+theorem plan_both_fit(): plan_immediates(2147483647) = True { refl }
+theorem plan_positive_overflow(): plan_immediates(2147483648) = False { refl }
+theorem plan_negation_overflow(): plan_immediates(18446744071562067968) = False { refl }
+theorem plan_negative_word(): plan_immediates(18446744073709551615) = True { refl }

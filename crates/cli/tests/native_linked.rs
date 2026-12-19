@@ -17,6 +17,7 @@ use std::process::Command;
 
 #[test]
 fn linked_exports_are_what_the_compiler_emits() {
+    const COLD_EXPORT: &str = "cutsat_solve";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let generated = root.join("crates/linked/generated");
     let manifest = std::fs::read_to_string(generated.join("EXPORTS.tsv")).unwrap();
@@ -38,6 +39,7 @@ fn linked_exports_are_what_the_compiler_emits() {
     // (`EndToEnd`, zero axioms) checked as it compiles.
     let owned_table = std::fs::read_to_string(generated.join("OWNED.tsv")).unwrap();
     let owned = heather_cli::linked::owned_exports(&owned_table, &manifest).unwrap_or_else(|why| panic!("{why}"));
+    assert!(owned.iter().any(|row| row.symbol == COLD_EXPORT), "missing cold compilation case {COLD_EXPORT}");
     for row in &owned {
         assert!(root.join(&row.module).is_file(), "OWNED.tsv names `{}`, which is not a file", row.module);
     }
@@ -50,7 +52,22 @@ fn linked_exports_are_what_the_compiler_emits() {
     }).collect();
     compiles.extend(owned.iter().map(|row| {
         let mut args: Vec<String> = ["compile-owned", &row.module, &row.function, "--symbol", &row.symbol].map(str::to_string).to_vec();
-        args.extend(heather_cli::showcase::native_image_args().into_iter().map(|arg| arg.into_string().expect("a UTF-8 argument")));
+        if row.symbol == COLD_EXPORT {
+            // A cached native answer skips oc_bundle, whose cold evaluation
+            // used to exhaust the child's address space. Share just the
+            // library images. Start with neither answers nor proof vouchers
+            // and keep the compiler under the suite child's own limits.
+            let cache = output.join("cold");
+            std::fs::create_dir(&cache).unwrap();
+            let shared = heather_cli::showcase::native_test_images();
+            for dir in ["modules-v1", "decl-records"] {
+                std::fs::create_dir_all(shared.join(dir)).unwrap();
+                std::os::unix::fs::symlink(shared.join(dir), cache.join(dir)).unwrap();
+            }
+            args.extend(["--no-daemon".into(), "--cache-dir".into(), cache.to_str().unwrap().to_owned()]);
+        } else {
+            args.extend(heather_cli::showcase::native_image_args().into_iter().map(|arg| arg.into_string().expect("a UTF-8 argument")));
+        }
         args.push("--asm".to_string());
         (row.symbol.clone(), args)
     }));
@@ -90,10 +107,12 @@ fn linked_exports_are_what_the_compiler_emits() {
                 let assembly = output.join(format!("{symbol}.s"));
                 let result = {
                     let _slot = heather_cli::showcase::bounded_compile_slot();
-                    Command::new(env!("CARGO_BIN_EXE_heather"))
-                        .current_dir(&root)
-                        .args(&args).arg(&assembly)
-                        .output().unwrap()
+                    let mut child = Command::new(env!("CARGO_BIN_EXE_heather"));
+                    if symbol == COLD_EXPORT {
+                        // Exercise the CLI default even on a tuned test runner.
+                        child.env_remove("MIMALLOC_ARENA_RESERVE");
+                    }
+                    child.current_dir(&root).args(&args).arg(&assembly).output().unwrap()
                 };
                 let command = args[..3].join(" ");
                 if !result.status.success() {
@@ -137,6 +156,8 @@ fn linked_exports_are_what_the_compiler_emits() {
                         "{symbol} lost scalar lowering");
                     assert_eq!(cert.matches("width_cons(").count(), rows, "{symbol} width certificate count");
                     let labels = 1 + args.iter().filter(|a| *a == "--entry").count();
+                    // One declaration, then one use at each exported entry.
+                    assert_eq!(cert.matches("_word_tracks<M>()").count(), labels + 1, "{symbol} scalar entry proofs");
                     assert_eq!(cert.matches("_sysv_entry<M>(").count(), labels, "{symbol} public entry count");
                     assert!(emitted.starts_with("# Heather certified program (bytes_level_routines)"),
                         "{symbol} lost shared lowering");

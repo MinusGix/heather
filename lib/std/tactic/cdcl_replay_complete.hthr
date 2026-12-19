@@ -1,0 +1,208 @@
+// Control-flow completeness of the production replay agenda. Certify
+// every possible continuation, including both joined and split cases,
+// independently of proof construction and the proof expressions supplied
+// by the host. Failure to construct a DAG proof is a separate obligation.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import cdcl_grind;
+import tactic;
+import cdcl_index_range;
+import cdcl_index_ready;
+import cdcl_index_scores;
+import cdcl_index_sync;
+import cdcl_replay_sound;
+import cdcl_replay_progress;
+import cdcl_replay_budget;
+import cdcl_replay_cases;
+import cdcl_log_progress;
+
+fn CGTake(next: CGAgenda → List<CGCase> → Type, a: CGAgenda, xs: List<CGCase>) → Type {
+    match xs {
+        Nil => False,
+        Cons(c, rest) => match c.tree {
+            CGLeaf(i) => next(a.supply(i), rest),
+            CGFork(_, l, r) => next(a.supply(c.tree.first()).exclude(c.tree), rest) ∧
+                ((x: Expr) → next(a.branch(l, r), Cons(CGCase(l, x), rest))) ∧
+                ((x: Expr) → next(a.branch(r, l), Cons(CGCase(r, x), rest))),
+        },
+    }
+}
+
+fn CGTurn(next: CGAgenda → List<CGCase> → Type, d, n: Nat, a: CGAgenda, xs: List<CGCase>, o: Option<CGLemma>) → Type {
+    match o {
+        Some(e) => e.head < n ∧ cg_empty(e) = True ∧ e.closes = (e.head + 1).leb(d) ∧
+            (e.closes = False → next(a.supply(e.head), xs)),
+        None => CGTake(next, a, a.schedule(xs)),
+    }
+}
+
+fn CGProgress(fuel, d, n: Nat, a: CGAgenda, xs: List<CGCase>) → Type {
+    match fuel {
+        Zero => False,
+        Succ(k) => CGTurn(λ b ys => CGProgress(k, d, n, b, ys), d, n, a, xs, a.ready()),
+    }
+}
+
+fn CGContinue(d, n, k: Nat, base: List<CGCase>) → Type {
+    (a: CGAgenda) → (rs: List<CGLemma>) → (xs: List<CGCase>) → (heads, leaves: List<Nat>) →
+    CGSync(base, a, rs) → CGHeads(d, n, heads, rs) → CGCases(d, n, leaves, xs) →
+    CGWin(d, rs, xs) → heads.len() + leaves.len() < k → CGProgress(k, d, n, a, xs)
+}
+
+theorem cg_spend_case(h, l, m, k: Nat, lt: m < l, enough: h + l < k + 1): h + m < k {
+    (h + m + 1).le_trans(h + l, k, h.add_le_mono_l(m + 1, l, lt), enough)
+}
+
+theorem cg_spend_head(h, l, m, k: Nat, lt: m < h, enough: h + l < k + 1): m + l < k {
+    (m + l + 1).le_trans(h + l, k, rewrite(m.add_succ_left(l), in := l.add_le_mono_r(m + 1, h, lt)), enough)
+}
+
+theorem cg_branch_win(d, n: Nat, heads: List<Nat>, rs: List<CGLemma>, tags: CGHeads(d, n, heads, rs),
+    l, r: CGTree, x: Expr, rest: List<CGCase>, away: CGAvoid(Cons(CGCase(l, x), rest), r),
+    win: CGWin(d, rs, Cons(CGCase(l, x), rest))):
+    CGWin(d, cg_branch(rs, l, r), Cons(CGCase(l, x), rest)) {
+    let exclude = cg_win_exclude(d, rs, Cons(CGCase(l, x), rest), r, away, win);
+    match l {
+        CGFork(_, _, _) => exclude,
+        CGLeaf(i) => match cg_leaf_branch(rs, i, r) {
+            Inl(eq) => { rewrite eq; exclude },
+            Inr(hit) => {
+                let ⟨e, m, close, last, eq⟩ = hit;
+                let tag = (tags(e, m)).right.right;
+                let neg = (e.head + 1).le_of_leb(d, trans(sym(tag), close));
+                rewrite eq;
+                cg_close_only(d, e, i, x, rest, neg, last)
+            },
+        },
+    }
+}
+
+section(d, n, k: Nat, base: List<CGCase>, ih: CGContinue(d, n, k, base), a: CGAgenda,
+    rs: List<CGLemma>, heads, leaves: List<Nat>, sync: CGSync(base, a, rs), tags: CGHeads(d, n, heads, rs),
+    enough: heads.len() + leaves.len() < k + 1) {
+
+theorem cg_child_progress(c: CGCase, rest: List<CGCase>, cases_ok: CGCases(d, n, leaves, Cons(c, rest)),
+    win: CGWin(d, rs, Cons(c, rest)), l, r: CGTree,
+    inside: (i: Nat) → l.contains(i) = True ∨ r.contains(i) = True → c.tree.contains(i) = True,
+    apart: CGApart(l, r), span: ∃ u: Nat, ∃ v: Nat, CGSpan(l, u, v), x: Expr):
+    CGProgress(k, d, n, a.branch(l, r), Cons(CGCase(l, x), rest)) {
+    let xs = Cons(CGCase(l, x), rest);
+    let ⟨next, away, lt⟩ = cg_child_cases(d, n, leaves, c, rest, cases_ok, l, r, inside, apart, span, x);
+    let child: CGWin(d, rs, xs) = λ v no closed choices => win(v, no, closed, λ y mem => match mem {
+        Inr(m) => choices(y, Inr(m)),
+        Inl(eq) => {
+            let ⟨i, hit, yes⟩ = choices(CGCase(l, x), Inl(refl));
+            rewrite eq;
+            Exists(i, And(inside(i, Inl(hit)), yes))
+        },
+    });
+    let left = cg_drop_id(leaves, r.first());
+    ih(a.branch(l, r), cg_branch(rs, l, r), xs, heads, left, cg_sync_branch(base, a, rs, l, r, sync),
+        cg_branch_has_heads(d, n, heads, rs, l, r, tags), next, cg_branch_win(d, n, heads, rs, tags, l, r, x, rest, away, child),
+        cg_spend_case(heads.len(), leaves.len(), left.len(), k, lt, enough))
+}
+
+theorem cg_consume(t: CGTree, pf: Expr, rest: List<CGCase>,
+    ok: CGCases(d, n, leaves, Cons(CGCase(t, pf), rest)), win: CGWin(d, rs, Cons(CGCase(t, pf), rest))):
+    CGProgress(k, d, n, a.supply(t.first()), rest) ∧ CGProgress(k, d, n, a.supply(t.first()).exclude(t), rest) {
+    let current = CGCase(t, pf);
+    let i = t.first();
+    let hit = cg_contains_first(t);
+    let hd = ok.room(current, Inl(refl));
+    let p = hd.right(i, hit);
+    let left = cg_drop_id(leaves, i);
+    let hs = cg_drop_id(heads, i);
+    let tail = cg_case_tail(d, n, leaves, current, rest, ok, i, hit);
+    let room = cg_spend_case(heads.len(), leaves.len(), left.len(), k,
+        cg_spend(leaves, i, p.right.right), enough);
+    let short = heads.len_filter(λ j => !j.same(i));
+    let budget: (hs.len() + left.len() < k) =
+        (hs.len() + left.len() + 1).le_trans(heads.len() + left.len() + 1, k,
+            left.len().add_le_mono_r(hs.len(), heads.len(), short), room);
+    let supplied = cg_supply(rs, i);
+    let active = cg_sync_supply(base, a, rs, i, sync);
+    let valid = cg_supply_heads(d, n, heads, rs, i, tags);
+    let next = cg_win_supply(d, rs, Cons(current, rest), rest, i, p.left, win, λ y m => match m {
+        Inl(eq) => { rewrite eq; Inl(hit) },
+        Inr(mem) => Inr(mem),
+    });
+    let away: CGAvoid(rest, t) = λ y m => cg_apart_sym(t, y.tree, ok.apart.left(y, m));
+    let joined = ih(a.supply(i).exclude(t), cg_exclude(supplied, λ j => t.contains(j)), rest, hs, left,
+        cg_sync_exclude(base, a.supply(i), supplied, t, active), cg_exclude_heads(d, n, hs, supplied, t, valid),
+        tail, cg_win_exclude(d, supplied, rest, t, away, next), budget);
+    And(ih(a.supply(i), supplied, rest, hs, left, active, valid, tail, next, budget), joined)
+}
+
+theorem cg_take_progress(xs: List<CGCase>, none: cg_ready(rs) = None):
+    CGCases(d, n, leaves, xs) → CGWin(d, rs, xs) →
+    CGTake(λ b ys => CGProgress(k, d, n, b, ys), a, xs) {
+    match xs {
+        Nil => λ _ win => cg_no_stall(d, rs, win, none),
+        Cons(c, rest) => match c {
+            CGCase(t, pf) => match t {
+                CGLeaf(i) => λ ok win => cg_consume(d, n, k, base, ih, a, rs, heads, leaves, sync, tags, enough,
+                    CGLeaf(i), pf, rest, ok, win).left,
+                CGFork(node, l, r) => λ ok win => {
+                    let tree = CGFork(node, l, r);
+                    let current = CGCase(tree, pf);
+                    let joined = cg_consume(d, n, k, base, ih, a, rs, heads, leaves, sync, tags, enough, tree, pf, rest, ok, win).right;
+                    let ⟨u, v, span⟩ = ok.room(current, Inl(refl)).left;
+                    let ⟨mid, hl, hr⟩ = span;
+                    let apart = cg_siblings(l, r, u, mid, v, hl, hr);
+                    let step = cg_child_progress(d, n, k, base, ih, a, rs, heads, leaves, sync, tags, enough,
+                        current, rest, ok, win);
+                    And(joined, And(step(l, r, λ j => l.contains(j).or_true_iff(r.contains(j)).mpr,
+                        apart, Exists(u, Exists(mid, hl))), step(r, l, λ j either =>
+                        l.contains(j).or_true_iff(r.contains(j)).mpr(match either {
+                            Inl(h) => Inr(h), Inr(h) => Inl(h),
+                        }), cg_apart_sym(l, r, apart), Exists(mid, Exists(v, hr)))))
+                },
+            },
+        },
+    }
+}
+}
+
+theorem cg_turn_progress(d, n, k: Nat, base: List<CGCase>, ih: CGContinue(d, n, k, base), a: CGAgenda,
+    rs: List<CGLemma>, xs: List<CGCase>, heads, leaves: List<Nat>, sync: CGSync(base, a, rs),
+    tags: CGHeads(d, n, heads, rs), ok: CGCases(d, n, leaves, xs), win: CGWin(d, rs, xs),
+    enough: heads.len() + leaves.len() < k + 1, o: Option<CGLemma>):
+    cg_ready(rs) = o → CGTurn(λ b ys => CGProgress(k, d, n, b, ys), d, n, a, xs, o) {
+    match o {
+        Some(e) => λ ready => {
+            let p = cg_ready_mem(rs, e, ready);
+            let ⟨m, bound, mark⟩ = tags(e, p.left);
+            And(bound, And(p.right, And(mark, λ open => {
+                let i = e.head;
+                let ge = Nat::lt_of_not_le(d, i + 1, (i + 1).not_le_of_leb(d, trans(sym(mark), open)));
+                let next = cg_win_supply(d, rs, xs, xs, i, ge, win, λ _ mem => Inr(mem));
+                let hs = cg_drop_id(heads, i);
+                ih(a.supply(i), cg_supply(rs, i), xs, hs, leaves, cg_sync_supply(base, a, rs, i, sync),
+                    cg_supply_heads(d, n, heads, rs, i, tags), ok, next,
+                    cg_spend_head(heads.len(), leaves.len(), hs.len(), k, cg_spend(heads, i, m), enough))
+            })))
+        },
+        None => λ none => {
+            let order: CGReorder(xs, a.schedule(xs)) = {
+                rewrite cg_schedule_by_score(a, xs);
+                cg_reorder(xs, λ t => cg_observed_score(t, a), ok.apart)
+            };
+            let live: CGCases(d, n, leaves, a.schedule(xs)) =
+                CGCases(order.left, λ c mem => ok.room(c, order.right.right(c, mem)));
+            cg_take_progress(d, n, k, base, ih, a, rs, heads, leaves, sync, tags, enough, a.schedule(xs), none,
+                live, cg_win_subset(d, rs, xs, a.schedule(xs), win, order.right.left))
+        },
+    }
+}
+
+theorem cg_bounded(fuel, d, n: Nat, base: List<CGCase>): CGContinue(d, n, fuel, base) {
+    match fuel {
+        Zero => λ _ _ _ _ _ _ _ _ _ bad => false_elim(bad),
+        Succ(k) => λ a rs xs heads leaves sync tags ok win enough =>
+            cg_turn_progress(d, n, k, base, cg_bounded(k, d, n, base), a, rs, xs, heads, leaves,
+                sync, tags, ok, win, enough, a.ready(), sym(cg_sync_ready(base, a, rs, sync))),
+    }
+}

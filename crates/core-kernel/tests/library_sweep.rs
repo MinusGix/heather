@@ -3,33 +3,13 @@
 //! through the shared `heather_cli::export_k0` Ψ→`K0` bridge and `.k0` wire
 //! format, verifying them strictly in `K0` (`allow_axioms = false`).
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use heather_cli::export_k0::{select_decls, translate_psi};
-use heather_cli::loader;
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
 use heather_core_kernel::wire::{decode, encode};
-use heather_elab::Elaborator;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn elab_for_export(modules: &[loader::Module]) -> Elaborator {
-    let root = repo_root();
-    let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
-    let (cache, _) = heather_cache::Cache::open(decl_cache);
-    let cache = Arc::new(cache);
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    for m in modules {
-        e.elab_module_source(&m.name, &m.src)
-            .unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
-    e.set_gate(Arc::new(heather_elab::gate::NoGate));
-    e
-}
+mod support;
 
 fn sweep_file(
     rel_path: &str,
@@ -38,14 +18,7 @@ fn sweep_file(
     prune_roots: Option<&[&str]>,
     require_all_verified: bool,
 ) {
-    let root = repo_root();
-    let modules = loader::load(
-        &root.join(rel_path),
-        &[root.join("lib/std"), root.join("lib")],
-    )
-    .map_err(|e| e.msg)
-    .expect("load modules");
-    let e = elab_for_export(&modules);
+    let e = support::elaborate(&[rel_path]);
     let bridged = translate_psi(&e);
     let root_strings: Vec<String> = prune_roots
         .unwrap_or(&[])

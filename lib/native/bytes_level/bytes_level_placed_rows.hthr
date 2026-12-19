@@ -1,0 +1,99 @@
+// Serialize once, retaining each routine's remaining placement as a shared
+// suffix. An empty body can expose the next routine's Short tags. Its
+// suffix must then include the extra Saving(0) inserted by joined_short.
+import bytes_level_plan;
+import function_ir_lower;
+import bool;
+import list;
+import nat;
+import nat_map;
+import option;
+import pair;
+
+record PlacedRows { places: List<Place>, tails: List<List<Place>> }
+
+// Index the pairs once instead of filtering every pair at every routine.
+// Cons from the right to preserve label order and duplicates.
+priv fn short_buckets(pairs: List<Pair<Nat, Nat>>) → NatMap<List<Nat>> {
+    match pairs {
+        Nil => NatMap::empty(),
+        Cons(q, rest) => shared(short_buckets(rest), λ m => m.set(q.snd, Cons(q.fst, m.get(q.snd).unwrap_or([])))),
+    }
+}
+
+priv theorem bucket_labels(pairs: List<Pair<Nat, Nat>>, k: Nat):
+    short_buckets(pairs).get(k).unwrap_or([]) = shorts_of(pairs, k) {
+    match pairs {
+        Nil => refl,
+        Cons(q, rest) => {
+            let m = short_buckets(rest);
+            let labels = Cons(q.fst, m.get(q.snd).unwrap_or([]));
+            let get = λ (v: Option<List<Nat>>) => v.unwrap_or([]);
+            let ih = bucket_labels(rest, k);
+            match eq: q.snd.same(k) {
+                True => {
+                    let owner = q.snd.same_sound(k, eq);
+                    let hit = trans(cong_fn(λ (i: Nat) => m.set(q.snd, labels).get(i), sym(owner)),
+                        nat_map_get_set_same(m, q.snd, labels));
+                    let same = trans(cong_fn(λ (i: Nat) => m.get(i).unwrap_or([]), owner), ih);
+                    trans(cong_fn(get, hit), List::cong_cons(q.fst, same))
+                },
+                False => trans(cong_fn(get, nat_map_get_set_other(m, q.snd, labels, k, q.snd.ne_of_same(k, eq))), ih),
+            }
+        },
+    }
+}
+
+fn placed_after(row: RoutinePlan, pairs: List<Pair<Nat, Nat>>, tail: List<Place>) → List<Place> {
+    match pairs {
+        Nil => tail,
+        Cons(_, _) => match row.body {
+            Cons(_, _) => tail,
+            Nil => match tail { Cons(Short(_), _) => Cons(Saving(0), tail), _ => tail },
+        },
+    }
+}
+
+priv fn prepend_row(row: RoutinePlan, labels: List<Nat>, pairs: List<Pair<Nat, Nat>>, later: PlacedRows) → PlacedRows {
+    let here = row.placed(labels);
+    let places = match pairs { Nil => here ++ later.places, Cons(_, _) => joined_short(row, here, later.places) };
+    PlacedRows(places, Cons(placed_after(row, pairs, later.places), later.tails))
+}
+
+priv fn placed_rows_go(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat, buckets: NatMap<List<Nat>>) → PlacedRows {
+    match parts {
+        Nil => PlacedRows([], []),
+        Cons(row, rest) => prepend_row(row, buckets.get(k).unwrap_or([]), pairs, placed_rows_go(rest, pairs, k + 1, buckets)),
+    }
+}
+
+fn placed_rows(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat) → PlacedRows {
+    placed_rows_go(parts, pairs, k, short_buckets(pairs))
+}
+
+theorem placed_rows_places(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat):
+    placed_rows(parts, pairs, k).places = placed_parts(parts, pairs, k) {
+    match parts {
+        Nil => refl,
+        Cons(row, rest) => {
+            let join = λ (labels: List<Nat>) (tail: List<Place>) => prepend_row(row, labels, pairs, PlacedRows(tail, [])).places;
+            trans(cong_fn(λ (labels: List<Nat>) => join(labels, placed_rows(rest, pairs, k + 1).places), bucket_labels(pairs, k)),
+                cong_fn(join(shorts_of(pairs, k)), placed_rows_places(rest, pairs, k + 1)))
+        },
+    }
+}
+
+theorem placed_rows_len(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat):
+    placed_rows(parts, pairs, k).tails.len() = parts.len() {
+    match parts {
+        Nil => refl,
+        Cons(_, rest) => cong(placed_rows_len(rest, pairs, k + 1)),
+    }
+}
+
+theorem placed_rows_tails(row: RoutinePlan, rest: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat):
+    placed_rows(Cons(row, rest), pairs, k).tails =
+    Cons(placed_after(row, pairs, placed_parts(rest, pairs, k + 1)), placed_rows(rest, pairs, k + 1).tails) {
+    cong_fn(λ (tail: List<Place>) => Cons(placed_after(row, pairs, tail), placed_rows(rest, pairs, k + 1).tails),
+        placed_rows_places(rest, pairs, k + 1))
+}

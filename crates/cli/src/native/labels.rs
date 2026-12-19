@@ -138,7 +138,7 @@ fn {p}_table() → LabelTable {{ LabelTable(λ n => {p}_index_of(n), λ n => {p}
 
 /// The pass at each cut of the literal, `{p}_checked_{c}`: the program's
 /// first `c` items, `c` deep, ending where they end. `cuts` are the
-/// literal's (`emission::code`).
+/// checkpoints needed by assembly, a subset of the literal's cuts.
 pub(crate) fn layout(p: &str, offsets: &[u64], cuts: &BTreeSet<usize>) -> String {
     let mut text = String::new();
     let mut earlier = 0;
@@ -177,14 +177,14 @@ pub(crate) fn byte_pieces(p: &str, pieces: &[Piece], bytes: &[u8], items: usize,
     let length = offsets[items];
     for (c, piece) in pieces.iter().enumerate() {
         let (count, start) = (piece.count, piece.start);
-        let literal: Vec<String> = bytes[start..end].iter().map(u8::to_string).collect();
+        let literal = format!("[{}]", bytes[start..end].iter().map(u8::to_string).collect::<Vec<_>>().join(", "));
         end = start;
         let top = items - piece.back;
-        text.push_str(&format!("fn {p}_piece_{c}() → List<BitVec(8)> {{ List::map<Nat, BitVec(8)>([{}], λ (b: Nat) => @bitvec::BitVec::ofNat(8, b)) }}
+        text.push_str(&format!("fn {p}_piece_{c}() → List<BitVec(8)> {{ List::map<Nat, BitVec(8)>({literal}, λ (b: Nat) => @bitvec::BitVec::ofNat(8, b)) }}
 theorem {p}_piece_{c}_is(): asm_code_after(no_fills(), asm_labels({p}_code()), {p}_at_{top}(), {count}) = {p}_piece_{c}() {{
     trans({p}_table().piece_by({p}_code(), {length}, {p}_checked_{items}(), {p}_at_{top}(), {top}, {}, {count}, {p}_checked_{top}(), trivial), refl)
 }}
-", literal.join(", "), offsets[top]));
+", offsets[top]));
     }
     // Each piece's code up to its start, over the literal's definition there,
     // so a step walks back over its own piece only.
@@ -213,9 +213,73 @@ theorem {p}_bytes(): assemble(no_fills(), {p}_code(), []) = {p}_upto_0() {{
     text
 }
 
+/// The owned program also publishes the bytes as naturals, followed by
+/// its start. At each cut, `BytePrefix` relates the assembled prefix to
+/// the literal prefix and the remaining naturals to the final list.
+/// The Nat suffixes grow from the end of the code. The assembly proof
+/// then walks forward, checking each literal and its spelling together.
+pub(crate) fn byte_prefixes(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64]) -> String {
+    let m = pieces.len();
+    let length = offsets[items];
+    let mut end = length as usize;
+    let numbers = |slice: &[u8]| slice.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+    let mut text = format!("fn {p}_n_0() → List<Nat> {{ [{}] }}\n", numbers(&bytes[end..]));
+    for (c, piece) in pieces.iter().enumerate() {
+        let literal = numbers(&bytes[piece.start..end]);
+        end = piece.start;
+        text.push_str(&format!("fn {p}_np_{c}() → List<Nat> {{ [{literal}] }}\n"));
+        text.push_str(&format!("fn {p}_n_{}() → List<Nat> {{ {p}_np_{c}() ++ {p}_n_{c}() }}\n", c + 1));
+    }
+    text.push_str(&format!("
+fn {p}_upto_{m}() → List<BitVec(8)> {{ [] }}
+theorem {p}_prefix_{m}(): BytePrefix({p}_code(), Start, {p}_upto_{m}(), {p}_n_{m}(), {p}_n_{m}()) {{ ⟨refl, refl⟩ }}
+"));
+    for (c, Piece { back, count, .. }) in pieces.iter().enumerate().rev() {
+        let (next, top) = (c + 1, items - back);
+        let end = offsets[top];
+        text.push_str(&format!("fn {p}_upto_{c}() → List<BitVec(8)> {{ {p}_upto_{next}() ++ pack_bytes({p}_np_{c}()) }}
+theorem {p}_prefix_{c}(): BytePrefix({p}_code(), {p}_at_{top}(), {p}_upto_{c}(), {p}_n_{c}(), {p}_n_{m}()) {{
+    byte_prefix_step({p}_table(), {p}_code(), {length}, {p}_checked_{items}(), {p}_at_{top}(), {top}, {end}, {count},
+        {p}_upto_{next}(), {p}_np_{c}(), {p}_n_{c}(), {p}_n_{m}(), {p}_checked_{top}(), trivial, refl, refl, {p}_prefix_{next}())
+}}
+"));
+    }
+    text.push_str(&format!("
+theorem {p}_upto_0_is(): asm_code(no_fills(), asm_labels({p}_code()), {p}_code()) = {p}_upto_0() {{ {p}_prefix_0().left }}
+theorem {p}_code_bytes(): assemble(no_fills(), {p}_code(), []) = {p}_upto_0() {{
+    trans(List::append_nil(asm_code(no_fills(), asm_labels({p}_code()), {p}_code())), {p}_upto_0_is())
+}}
+theorem {p}_nb_0(): {p}_upto_0().map(λ (b: BitVec(8)) => b.toNat()) ++ {p}_n_0() = {p}_n_{m}() {{ {p}_prefix_0().right }}
+"));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_piece_literals_follow_reversed_windows_with_empty_items() {
+        let lens = [2, 0, 1, 2, 0];
+        let pieces = super::super::verified::cut_pieces_capped(&lens, 256, 2);
+        let cuts = piece_cuts(&pieces, lens.len()).collect();
+        let offsets = offsets(&lens);
+        let layout = layout("p", &offsets, &cuts);
+        assert_eq!(layout.matches("theorem p_checked_").count(), 3);
+        assert!(layout.contains("checked_back(2, p_at_5(), 5, 5, trivial, p_checked_3())"));
+        let text = byte_prefixes("p", &pieces, &[7, 8, 9, 10, 11, 12], lens.len(), &offsets);
+        assert!(text.contains("fn p_n_0() → List<Nat> { [12] }"));
+        assert_eq!(text.matches("byte_prefix_step(").count(), pieces.len());
+        assert!(text.contains("p_at_3(), 3, 3, 2,"));
+        assert!(text.contains("p_at_1(), 1, 2, 1,"));
+        assert!(text.contains("p_prefix_0().left"));
+        assert!(text.contains("p_prefix_0().right"));
+        for (i, literal) in ["[10, 11]", "[9]", "[7, 8]"].iter().enumerate() {
+            assert_eq!(text.matches(literal).count(), 1);
+            assert!(text.contains(&format!("fn p_np_{i}() → List<Nat> {{ {literal} }}")));
+            assert!(text.contains(&format!("pack_bytes(p_np_{i}())")));
+        }
+    }
 
     #[test]
     fn table_coalesces_unnamed_runs_in_name_at() {

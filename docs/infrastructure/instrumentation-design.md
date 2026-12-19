@@ -188,6 +188,16 @@ columns carry the kernel's names plus the elaborator's own
 (`decls_gated`, `gendefs_pushed`, `resolve_goals`, `unify_calls`). The four
 `ValueMetrics` cache columns come next and are empty without the feature.
 
+The elaborator counts `tactic_requests` serviced by the proof host,
+including failed attempts and tactics run to infer a term's type.
+`tactic_splits` counts requests for `Cases` or `Branches`, and
+`tactic_restores` counts `Restore` requests, including deliberate rollbacks
+after probing candidates. These are subsets of the total. They exclude
+generators. Read the declaration's item row to isolate a proof in a check
+that also elaborated its imports. A replayed proof has no fresh item cost.
+For example, to see both proof search and kernel evaluation for binary
+search, run `scripts/timings --columns requests,splits,restores,steps check.tsv bsearch_fuel_spec`.
+
 `arena_peak_bytes` (2026-11-20) is a **peak**, not a sum: the most bytes
 one kernel query's value arena held while the scope was open, over the
 queries the scope ran (its own and its nested scopes', on whichever kernel

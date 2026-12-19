@@ -461,7 +461,7 @@ fn Seen::ends_at(self seen: Seen, l: Nat) → Bool {
 }
 
 fn Seen::bound_written(self seen: Seen, c, l: Nat) → List<Step> {
-    match flagged(seen.indexes, l) || seen.ends_at(l) { True => [Emit(Const(1, c, 1))], False => [] }
+    match seen.tables.write_bounds && (flagged(seen.indexes, l) || seen.ends_at(l)) { True => [Emit(Const(1, c, 1))], False => [] }
 }
 
 // An order from `base` with room for `value`: what says `base` and
@@ -1374,8 +1374,8 @@ fn Function::seen(self function: Function, tables: Tables) → Seen {
 // reads the nodes rules wrote others for and regroups where that frees a
 // word (`Seen::lends`): the walk after `find_helped`.
 fn Function::learn_plan(self function: Function, entries: List<RuleEntry> := registered(RuleEntry), learners: List<Learner> := registered(Learner),
-    spellings: Nat := 0, asking: Nat := 0) → Plan {
-    shared(function.body.learn(function.seen(Tables::of(entries, learners).searching(spellings).asking_for(asking))), λ learned => learned.plan)
+    spellings: Nat := 0, asking: Nat := 0, write_bounds: Bool := True) → Plan {
+    shared(function.body.learn(function.seen(Tables::of(entries, learners, write_bounds := write_bounds).searching(spellings).asking_for(asking))), λ learned => learned.plan)
 }
 
 // The conditionals a plan replaces by an arm.

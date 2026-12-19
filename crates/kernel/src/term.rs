@@ -2102,6 +2102,10 @@ pub enum GlobalBinding {
 }
 
 impl GlobalBinding {
+    fn is_prog_type(&self) -> bool {
+        matches!(self, Self::Ty { layer: Layer::Prog, .. })
+    }
+
     /// The declaration `u : Trm_i(Δ ⊢ T @ l)` — no body, hence opaque.
     pub fn opaque_tm(ctx: LocalCtx, layer: Layer, ty: Rc<Type>, level: Level) -> GlobalBinding {
         GlobalBinding::Tm { ctx, layer, ty, level, body: None }
@@ -2480,6 +2484,9 @@ impl GlobalMark {
 pub struct GlobalBindings {
     sealed: Rc<Vec<GlobalChunk>>,
     sealed_len: usize,
+    /// Absolute index of the first layer-p type variable. A prefix contains
+    /// one iff it contains this slot. Appending never moves earlier slots.
+    first_prog_type: Option<usize>,
     tail: Rc<Vec<GlobalBinding>>,
     tail_ids: Rc<Vec<u64>>,
     identity: Rc<()>,
@@ -2553,7 +2560,11 @@ impl GlobalBindings {
         let mut tail_ids = Vec::with_capacity(GLOBAL_CHUNK);
         let mut sealed_len = 0;
         let mut next_slot = next_global_ids(bindings.len());
-        for binding in bindings {
+        let mut first_prog_type = None;
+        for (at, binding) in bindings.into_iter().enumerate() {
+            if first_prog_type.is_none() && binding.is_prog_type() {
+                first_prog_type = Some(at);
+            }
             tail.push(binding);
             tail_ids.push(next_slot);
             next_slot += 1;
@@ -2569,6 +2580,7 @@ impl GlobalBindings {
         Self {
             sealed: Rc::new(sealed),
             sealed_len,
+            first_prog_type,
             tail: Rc::new(tail),
             tail_ids: Rc::new(tail_ids),
             identity: Rc::new(()),
@@ -2634,11 +2646,19 @@ impl GlobalBindings {
         Self {
             sealed: Rc::new(self.sealed[..full].to_vec()),
             sealed_len,
+            first_prog_type: self.first_prog_type.filter(|&at| at < n),
             tail: Rc::new((sealed_len..n).map(|i| self[i].clone()).collect()),
             tail_ids: Rc::new((sealed_len..n).map(|i| self.slot_id(i).expect("valid slot id")).collect()),
             identity: Rc::new(()),
             identity_id: next_global_id(),
         }
+    }
+
+    /// A layer-p type variable can make a domain well-formed at p but
+    /// illegal at c (the `U^δ` rule). The checking λ needs this fact for
+    /// each new Ψ, including prefixes, without scanning all prior globals.
+    pub(crate) fn binds_prog_type(&self) -> bool {
+        self.first_prog_type.is_some()
     }
 
     pub fn identity(&self) -> Rc<()> {
@@ -2703,6 +2723,9 @@ impl GlobalBindings {
     }
 
     fn push(&mut self, binding: GlobalBinding) {
+        if self.first_prog_type.is_none() && binding.is_prog_type() {
+            self.first_prog_type = Some(self.len());
+        }
         if self.tail.len() == GLOBAL_CHUNK {
             self.seal_tail();
         }
@@ -4140,6 +4163,26 @@ mod global_ctx_tests {
     use crate::rc::Rc;
 
     use super::*;
+
+    #[test]
+    fn prog_type_summary_follows_prefixes_and_independent_extensions() {
+        let ty = |layer| GlobalBinding::Ty { ctx: LocalCtx::nil(), layer, level: Level::Zero };
+        for at in [0, GLOBAL_CHUNK - 1, GLOBAL_CHUNK, GLOBAL_CHUNK + 1] {
+            let mut all = vec![ty(Layer::Code); at];
+            all.extend([ty(Layer::Prog), GlobalBinding::Ctx, ty(Layer::Prog)]);
+            let mut appended = GlobalCtx::default();
+            appended.extend(all.clone());
+            for psi in [GlobalCtx::new(all.clone()), appended.semantic_snapshot()] {
+                for n in 0..=all.len() {
+                    let prefix = psi.prefix(n);
+                    assert_eq!(prefix.bindings.binds_prog_type(), n > at);
+                    let branch = prefix.extended([ty(Layer::Code), ty(Layer::Prog)]);
+                    assert!(branch.bindings.binds_prog_type());
+                    assert_eq!(branch.prefix(n + 1).bindings.binds_prog_type(), n > at);
+                }
+            }
+        }
+    }
 
     #[test]
     fn semantic_snapshot_shares_chunks_and_bounds_suffix_detachment() {

@@ -63,6 +63,74 @@ const IMPORTS: &str = "import logic;\nimport nat;\nimport list;\nimport int;\nim
 const PLUS: &str =
     "fn plus(a: Nat, b: Nat) -> Nat { match b { Zero => a, Succ(k) => Succ(plus(a, k)) } }\n";
 
+// One check can build several modules' induction principles in the same
+// elaborator. Neither a refusal nor a checked body belongs to the next
+// module that happens to use that function name.
+#[test]
+fn sibling_recursions_have_their_own_principles() {
+    let mut e = base();
+    let plain = r#"
+        fn drain(n: Nat) -> Nat { n + 1 }
+        theorem nope(n: Nat): drain(n) = n + 1 { induct drain(n); all_goals { omega } }
+    "#;
+    let err = e.elab_module_source("plain", &format!("{IMPORTS}{plain}")).unwrap_err();
+    assert!(err.to_string().contains("needs the induction principle"), "{err}");
+    let one = r#"
+        fn drain(n: Nat) -> Nat { match n { Zero => Zero, Succ(k) => drain(k) } }
+        theorem drained(n: Nat): drain(n) = Zero { induct drain(n) { Zero => refl, Succ => ih } }
+    "#;
+    let two = r#"
+        fn drain(n, acc: Nat) -> Nat { match n { Zero => acc, Succ(k) => drain(k, acc) } }
+        theorem drained(n, acc: Nat): drain(n, acc) = acc { induct drain(n, acc) { Zero => refl, Succ => ih } }
+    "#;
+    for (module, src) in [("unary", one), ("binary", two)] {
+        e.elab_module_source(module, &format!("{IMPORTS}{src}")).unwrap_or_else(|err| panic!("{module}: {err}"));
+        assert!(e.qualified_global("drain::induct").is_some());
+        assert!(e.qualified_global("drain#Zero").is_none());
+    }
+}
+
+#[test]
+fn measured_companions_can_cite_their_own_decrease_obligations() {
+    let mut e = base();
+    let src = r#"
+        import bool;
+        fn up(i, n, acc: Nat) -> Nat decreases n - i {
+            if h: i < n { up(i + 1, n, acc + 1) } else { acc }
+        }
+        theorem bound(i, n, acc: Nat): acc <= up(i, n, acc) { induct up(i, n, acc); all_goals { omega } }
+    "#;
+    for module in ["first", "second"] {
+        e.elab_module_source(module, &format!("{IMPORTS}{src}")).unwrap_or_else(|err| panic!("{module}: {err}"));
+        assert!(e.qualified_global("up::obl_1").is_some());
+        assert!(e.qualified_global("up#obl_1").is_none());
+    }
+}
+
+#[test]
+fn sibling_loops_can_name_their_own_generated_state() {
+    let mut e = base();
+    e.elab_module_source("loop", include_str!("../../../lib/std/core/loop.hthr")).unwrap();
+    for (module, seed, result) in [("first", 0, 2), ("second", 5, 7)] {
+        let src = format!(r#"
+            {IMPORTS}
+            import bool;
+            import loop;
+            fn countdown(n: Nat) -> Nat {{
+                let mut i = n;
+                let mut acc: Nat = {seed};
+                while 1 <= i decreases i {{ i := i - 1; acc := acc + 1 }}
+                acc
+            }}
+            theorem value(): countdown(2) = {result} {{ refl }}
+            theorem stopped(a: Nat): countdown::step(countdown::State(0, a)) = Done(countdown::State(0, a)) {{ refl }}
+        "#);
+        e.elab_module_source(module, &src).unwrap_or_else(|err| panic!("{module}: {err}"));
+        assert!(e.qualified_global("countdown::step").is_some());
+        assert!(e.qualified_global("countdown#step").is_none());
+    }
+}
+
 /// Check with the measure route available; return how many
 /// `recursion-by-measure` notes the module raised.
 fn ok(src: &str) -> usize {

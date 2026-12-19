@@ -1,0 +1,325 @@
+// A pending rule retains a checked certificate. Every given omitted
+// from its wait list has a nonblank proof in the current branch.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import hgrind_core;
+import cc_clause;
+import cc_dag;
+import cdcl_grind;
+import cdcl_replay_sound;
+import cdcl_index_ready;
+import cdcl_index_sync;
+import cdcl_replay_progress;
+import cdcl_replay_build;
+import cdcl_dag_replay;
+
+spec fn cg_replace_at(i, j: Nat, pf: Expr, h: HGEq) → HGEq {
+    h with { proof = if i.same(j) { pf } else { h.proof } }
+}
+
+theorem cg_set_at(xs: List<HGEq>, i, j: Nat, pf: Expr):
+    cg_set(xs, i, pf).nth(j) = xs.nth(j).map(cg_replace_at(i, j, pf)) {
+    match xs {
+        Nil => refl,
+        Cons(_, rest) => match i {
+            Zero => match j {
+                Zero => refl,
+                Succ(k) => {
+                    let go: ((o: Option<HGEq>) → o = o.map(cg_replace_at(0, Succ(k), pf))) =
+                        λ o => match o {None => refl, Some(_) => refl};
+                    go(rest.nth(k))
+                },
+            },
+            Succ(l) => match j {Zero => refl, Succ(k) => cg_set_at(rest, l, k, pf)},
+        },
+    }
+}
+
+theorem cg_set_length(xs: List<HGEq>, i: Nat, pf: Expr): cg_set(xs, i, pf).len() = xs.len() {
+    match xs {
+        Nil => refl,
+        Cons(_, rest) => match i {Zero => refl, Succ(j) => cong(cg_set_length(rest, j, pf))},
+    }
+}
+
+// This only compares endpoints. Node and equality data outside the
+// certificate (including other facts in a Grind graph) may differ.
+fn CGTransfers(g, k: CCGraph) → Type {
+    g.nodes = k.nodes ∧ ((i: Nat) → (h: HGEq) → g.eqs.nth(i) = Some(h) →
+        ∃ q: HGEq, k.eqs.nth(i) = Some(q) ∧ h.lhs = q.lhs ∧ h.rhs = q.rhs)
+}
+
+theorem cg_install_transfers(g: CCGraph, i: Nat, pf: Expr): CGTransfers(g, cg_install(g, i, pf)) {
+    And(refl, λ j h at => {
+        let eq: (cg_set(g.eqs, i, pf).nth(j) = Some(cg_replace_at(i, j, pf, h))) = {
+            rewrite cg_set_at(g.eqs, i, j, pf), at;
+            refl
+        };
+        Exists(cg_replace_at(i, j, pf, h), And(eq, And(refl, refl)))
+    })
+}
+
+theorem cg_install_source(g: CCGraph, i: Nat, pf: Expr, j: Nat, h: HGEq, at: cg_set(g.eqs, i, pf).nth(j) = Some(h)):
+    ∃ q: HGEq, g.eqs.nth(j) = Some(q) ∧ h = cg_replace_at(i, j, pf, q) {
+    let mapped = trans(sym(cg_set_at(g.eqs, i, j, pf)), at);
+    match eq: g.eqs.nth(j) {
+        None => absurd(rewrite(eq, in := mapped)),
+        Some(q) => Exists(q, And(eq, Option::some_inj(h, cg_replace_at(i, j, pf, q), sym(rewrite(eq, in := mapped))))),
+    }
+}
+
+theorem cg_install_graph(g: CCGraph, i: Nat, pf: Expr, graph: CGGraph(g)): CGGraph(cg_install(g, i, pf)) {
+    And(λ j h at => {
+        let ⟨q, old, eq⟩ = cg_install_source(g, i, pf, j, h, at);
+        rewrite eq;
+        graph.left(j, q, old)
+    }, graph.right)
+}
+
+spec fn cg_match_given(a, b: Nat, o: Option<HGEq>) → Bool {
+    match o { None => False, Some(h) => a.same(h.lhs) && b.same(h.rhs) }
+}
+
+theorem cg_transfer_line(g, k: CCGraph, tr: CGTransfers(g, k), t: DagTable<Bool>, a, b: Nat, rule: DagRule):
+    DagLine(a, b, rule).valid(g, t) = True → DagLine(a, b, rule).valid(k, t) = True {
+    match rule {
+        DagTrans(_) => λ h => h,
+        DagApp => {
+            let graph = λ (ns: List<HGNode>) => CCGraph(ns, [], [], [], [], [], []);
+            let eq = cong_fn(λ ns => DagLine(a, b, DagApp).valid(graph(ns), t), tr.left);
+            λ h => trans(sym(eq), h)
+        },
+        DagGiven(i) => {
+            let go: (cg_match_given(a, b, g.eqs.nth(i)) = True → cg_match_given(a, b, k.eqs.nth(i)) = True) =
+                match at: g.eqs.nth(i) {
+                    None => λ bad => absurd(bad),
+                    Some(h) => λ hit => {
+                        let ⟨q, found, l, r⟩ = tr.right(i, h, at);
+                        let eq = cong_fn(λ x => a.same(x) && b.same(h.rhs), l);
+                        rewrite found;
+                        trans(sym(trans(eq, cong_fn(λ y => a.same(q.lhs) && b.same(y), r))), hit)
+                    },
+                };
+            go
+        },
+    }
+}
+
+theorem cg_transfer_check(ps: List<DagLine>, g, k: CCGraph, tr: CGTransfers(g, k), t: DagTable<Bool>, a, b: Nat):
+    dag_check(ps, g, t, a, b) = True → dag_check(ps, k, t, a, b) = True {
+    match ps {
+        Nil => λ h => h,
+        Cons(p, rest) => {
+            let more = t.put(p.a, p.b, True);
+            let run = λ (v: Bool) (w: Bool) (z: CCGraph) => if v {False} else {
+                if w {dag_check(rest, z, more, a, b)} else {False}
+            };
+            let go: (run(t.known(p.a, p.b), p.valid(g, t), g) = True →
+                run(t.known(p.a, p.b), p.valid(k, t), k) = True) = match t.known(p.a, p.b) {
+                True => λ bad => absurd(bad),
+                False => match valid: p.valid(g, t) {
+                    False => λ bad => absurd(bad),
+                    True => {
+                        let eq: (p.valid(k, t) = True) = cg_transfer_line(g, k, tr, t, p.a, p.b, p.rule, valid);
+                        rewrite eq;
+                        cg_transfer_check(rest, g, k, tr, more, a, b)
+                    },
+                },
+            };
+            go
+        },
+    }
+}
+
+theorem cg_transfer_dag(g, k: CCGraph, tr: CGTransfers(g, k), dag: CCDag, a, b: Nat, ok: dag.check(g, a, b) = True):
+    dag.check(k, a, b) = True {
+    let pair = Bool::and_true_split(ok);
+    let l = (a + 1).leb(k.nodes.len()) && (b + 1).leb(k.nodes.len());
+    l.and_true_iff(dag_check(dag.lines, k, DagTable::empty(), a, b)).mpr(
+        And(rewrite(tr.left, in := pair.left), cg_transfer_check(dag.lines, g, k, tr, DagTable::empty(), a, b, pair.right)))
+}
+
+fn CGBacked(g: CCGraph, e: CGLemma) → Type {
+    (∃ h: HGEq, g.eqs.nth(e.head) = Some(h) ∧ e.dag.check(g, h.lhs, h.rhs) = True) ∧
+    ((i: Nat) → Mem(i, e.dag.support()) → (q: HGEq) → g.eqs.nth(i) = Some(q) →
+        Mem(i, e.missing) ∨ CGPresent(q.proof) = True)
+}
+
+fn CGBackedRules(g: CCGraph, rs: List<CGLemma>) → Type { (e: CGLemma) → Mem(e, rs) → CGBacked(g, e) }
+
+theorem cg_known_present(eqs: List<HGEq>, i: Nat, q: HGEq, at: eqs.nth(i) = Some(q)):
+    cg_known(eqs, i) = CGPresent(q.proof) {
+    cong_fn(λ (o: Option<HGEq>) => match o {None => False, Some(h) => CGPresent(h.proof)}, at)
+}
+
+theorem cg_backed_rules(p: CCProblem, g: CCGraph, nodes: p.nodes = g.nodes, atoms: p.atoms = g.eqs,
+    log: List<CCLearned>, d: Nat):
+    p.check_log(log) = True → CGBackedRules(g, cg_rules(log, p.atoms, d)) {
+    match log {
+        Nil => λ _ _ bad => false_elim(bad),
+        Cons(e, rest) => match e {
+            CCRup(_, _) => λ ok => cg_backed_rules(p, g, nodes, atoms, rest, d, Bool::and_true_split(ok).left),
+            CCTheory(i, dag) => λ ok => {
+                let parts = Bool::and_true_split(ok);
+                let tail = cg_backed_rules(p, g, nodes, atoms, rest, d, parts.left);
+                let test = λ (o: Option<HGEq>) => match o {
+                    None => False, Some(h) => dag.check(p.graph(), h.lhs, h.rhs)
+                };
+                let yes: (test(p.atoms.nth(i)) = True) = parts.right;
+                let tr: CGTransfers(p.graph(), g) = And(nodes, λ j h at =>
+                    Exists(h, And({rewrite sym(atoms); at}, And(refl, refl))));
+                let head: (∃ h: HGEq, g.eqs.nth(i) = Some(h) ∧ dag.check(g, h.lhs, h.rhs) = True) =
+                    match at: p.atoms.nth(i) {
+                        None => absurd(trans(sym(cong_fn(test, at)), yes)),
+                        Some(h) => Exists(h, And({rewrite sym(atoms); at},
+                            cg_transfer_dag(p.graph(), g, tr, dag, h.lhs, h.rhs, trans(sym(cong_fn(test, at)), yes)))),
+                    };
+                match cg_known(p.atoms, i) {
+                    True => tail,
+                    False => λ x m => match m {
+                        Inr(mem) => tail(x, mem),
+                        Inl(eq) => {
+                            rewrite eq;
+                            And(head, λ j mem h at => match hit: cg_known(p.atoms, j) {
+                                True => Inr(trans(sym(cg_known_present(p.atoms, j, h, rewrite(sym(atoms), in := at))), hit)),
+                                False => Inl(dag.support().mem_filter_keep(j, λ k => !cg_known(p.atoms, k),
+                                    cg_known(p.atoms, j).not_true_iff().mpr(hit), mem)),
+                            })
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem cg_wait_other(xs: List<Nat>, i, j: Nat, ne: i.same(j) = False): Mem(j, xs) → Mem(j, dag_without(xs, i)) {
+    match xs {
+        Nil => λ bad => false_elim(bad),
+        Cons(x, rest) => match hit: x.same(i) {
+            True => λ m => match m {
+                Inl(e) => false_elim(i.ne_of_same(j, ne, sym(trans(e, x.same_sound(i, hit))))),
+                Inr(mem) => cg_wait_other(rest, i, j, ne, mem),
+            },
+            False => λ m => match m {
+                Inl(e) => Inl(e),
+                Inr(mem) => Inr(cg_wait_other(rest, i, j, ne, mem)),
+            },
+        },
+    }
+}
+
+theorem cg_backed_install(g: CCGraph, i: Nat, pf: Expr, has: CGPresent(pf) = True, e: CGLemma, ok: CGBacked(g, e)):
+    CGBacked(cg_install(g, i, pf), e with {missing = dag_without(e.missing, i)}) {
+    let ⟨h, at, checked⟩ = ok.left;
+    let tr = cg_install_transfers(g, i, pf);
+    let ⟨q, now, l, r⟩ = tr.right(e.head, h, at);
+    let valid = cg_transfer_dag(g, cg_install(g, i, pf), tr, e.dag, h.lhs, h.rhs, checked);
+    let check = λ (a: Nat) (b: Nat) => e.dag.check(cg_install(g, i, pf), a, b);
+    let same = trans(cong_fn(λ a => check(a, h.rhs), l), cong_fn(check(q.lhs), r));
+    And(Exists(q, And(now, trans(sym(same), valid))), λ j mem y found => {
+        let ⟨z, old, eq⟩ = cg_install_source(g, i, pf, j, y, found);
+        let go: ((v: Bool) → i.same(j) = v → Mem(j, dag_without(e.missing, i)) ∨
+            CGPresent(if v {pf} else {z.proof}) = True) = λ v => match v {
+                True => λ _ => Inr(has),
+                False => λ ne => match ok.right(j, mem, z, old) {
+                    Inr(hit) => Inr(hit),
+                    Inl(m) => Inl(cg_wait_other(e.missing, i, j, ne, m)),
+                },
+            };
+        rewrite eq;
+        go(i.same(j), refl)
+    })
+}
+
+theorem cg_backed_supply(g: CCGraph, i: Nat, pf: Expr, has: CGPresent(pf) = True, rs: List<CGLemma>):
+    CGBackedRules(g, rs) → CGBackedRules(cg_install(g, i, pf), cg_supply(rs, i)) {
+    match rs {
+        Nil => λ _ _ bad => false_elim(bad),
+        Cons(e, rest) => λ ok => {
+            let tail = cg_backed_supply(g, i, pf, has, rest, λ x m => ok(x, Inr(m)));
+            match e.head.same(i) {
+                True => tail,
+                False => λ x m => match m {
+                    Inr(mem) => tail(x, mem),
+                    Inl(eq) => { rewrite eq; cg_backed_install(g, i, pf, has, e, ok(e, Inl(refl))) },
+                },
+            }
+        },
+    }
+}
+
+theorem cg_backed_exclude(g: CCGraph, rs: List<CGLemma>, t: CGTree, ok: CGBackedRules(g, rs)):
+    CGBackedRules(g, cg_exclude(rs, λ i => t.contains(i))) {
+    let keep = λ (e: CGLemma) => e.missing.all_bit(λ i => !t.contains(i) || rs.any_bit(λ x => x.head.same(i)));
+    λ e m => ok(e, rs.mem_filter(e, keep, m))
+}
+
+theorem cg_backed_branch(g: CCGraph, rs: List<CGLemma>, t, u: CGTree, ok: CGBackedRules(g, rs)):
+    CGBackedRules(g, cg_branch(rs, t, u)) {
+    let prune = cg_backed_exclude(g, rs, u, ok);
+    match t {
+        CGFork(_, _, _) => prune,
+        CGLeaf(i) => match cg_leaf_branch(rs, i, u) {
+            Inl(eq) => { rewrite eq; prune },
+            Inr(hit) => {
+                let ⟨e, m, _, _, eq⟩ = hit;
+                rewrite eq;
+                λ x mem => match mem {
+                    Inl(same) => {rewrite same; ok(e, m)},
+                    Inr(bad) => false_elim(bad),
+                }
+            },
+        },
+    }
+}
+
+fn CGStock(g: CCGraph, a: CGAgenda) → Type {
+    ∃ base: List<CGCase>, ∃ rs: List<CGLemma>, CGSync(base, a, rs) ∧ CGBackedRules(g, rs)
+}
+
+theorem cg_stock_supply(g: CCGraph, a: CGAgenda, i: Nat, pf: Expr, has: CGPresent(pf) = True, ok: CGStock(g, a)):
+    CGStock(cg_install(g, i, pf), a.supply(i)) {
+    let ⟨base, rs, sync, backed⟩ = ok;
+    Exists(base, Exists(cg_supply(rs, i), And(cg_sync_supply(base, a, rs, i, sync), cg_backed_supply(g, i, pf, has, rs, backed))))
+}
+
+theorem cg_stock_exclude(g: CCGraph, a: CGAgenda, t: CGTree, ok: CGStock(g, a)): CGStock(g, a.exclude(t)) {
+    let ⟨base, rs, sync, backed⟩ = ok;
+    Exists(base, Exists(cg_exclude(rs, λ i => t.contains(i)), And(cg_sync_exclude(base, a, rs, t, sync),
+        cg_backed_exclude(g, rs, t, backed))))
+}
+
+theorem cg_stock_branch(g: CCGraph, a: CGAgenda, t, u: CGTree, ok: CGStock(g, a)): CGStock(g, a.branch(t, u)) {
+    let ⟨base, rs, sync, backed⟩ = ok;
+    Exists(base, Exists(cg_branch(rs, t, u), And(cg_sync_branch(base, a, rs, t, u, sync), cg_backed_branch(g, rs, t, u, backed))))
+}
+
+theorem cg_empty_no_mem(e: CGLemma, i: Nat): cg_empty(e) = True → Mem(i, e.missing) → False {
+    match e {
+        CGLemma(_, _, ids, _) => match ids {
+            Nil => λ _ bad => bad,
+            Cons(_, _) => λ bad _ => absurd(bad),
+        },
+    }
+}
+
+theorem cg_stock_fire(allow: (q: Req) → Resp(q) → Type, ctx: CGReplay, r: HGRefs, g: CCGraph,
+    graph: CGGraph(g), apps: CGApps(allow, ctx.snap, g), bind: CGDagBind(allow, g), full: CGFull(ctx.shared),
+    stock: CGStock(g, ctx.agenda), e: CGLemma, found: ctx.agenda.ready() = Some(e), h: HGEq,
+    at: g.eqs.nth(e.head) = Some(h)): CGBuilt(allow, cg_prove(ctx, r, g, e.dag, h)) {
+    let ⟨base, rs, sync, backed⟩ = stock;
+    let ready = cg_ready_mem(rs, e, trans(sym(cg_sync_ready(base, ctx.agenda, rs, sync)), found));
+    let ok = backed(e, ready.left);
+    let ⟨q, hit, check⟩ = ok.left;
+    let eq = Option::some_inj(q, h, trans(sym(hit), at));
+    cg_prove_checked(allow, ctx, r, g, e.dag, h, graph, apps, bind, full, rewrite(eq, in := check),
+        λ i m x hx => match ok.right(i, m, x, hx) {
+            Inl(bad) => false_elim(cg_empty_no_mem(e, i, ready.right, bad)),
+            Inr(has) => has,
+        })
+}

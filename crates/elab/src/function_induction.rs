@@ -881,7 +881,7 @@ impl FunctionInduction<'_> {
             .and_then(|key| crate::names::split_qual(&key).map(|(m, b)| (m.to_string(), b.to_string())))
             .and_then(|(m, b)| self.names.surface_decl_in(&m, &b).cloned());
         let Some(principle) = principle else {
-            let why = self.pass.unfold_refusals.borrow().get(&designed).cloned()
+            let why = crate::declarations::Declarations(self).unfold_refusal(&designed)
                 .unwrap_or_else(|| format!("`{head}` is not a recursive function with one"));
             return err(format!("`induct {head}(…)` needs the induction principle `{designed}`: {why}"), call.span);
         };

@@ -346,6 +346,20 @@ nightly sentinel runs the plain reference path and compares, so a divergence
 names the optimisation that lied. Heather-in-Heather later promotes an
 optimisation from "checked nightly" to "proven".
 
+- **`scripts/test --fast`** is the local edit loop. Unfiltered, the runner
+  selects native integration tests and K0/export sweeps by source path.
+  New `crates/cli/tests/native*.rs` and `crates/{core-kernel,export}/tests/*_sweep.rs`
+  tests enter the acceptance suite automatically. Fast keeps three checks of
+  native support discovery and refusal, two small K0 replays and a list
+  export. It also keeps library structure checks, benchmark inventory and
+  kernel differential tests. It omits the library acceptance and bundled
+  native library checks, native certificate builds and optimizer explanation,
+  and the benchmark fixture round. The runner reports how many binaries were
+  omitted or restricted. The workspace build still compiles those targets.
+  To run an acceptance target with cross-build imports, name it directly, e.g.
+  `scripts/test --fast -p heather-cli --test native_owned`. Both forms retain
+  the global skips for `the_full_ir_library_checks` and `slow_acceptance_*`.
+  Use the plain suite for exact imports and all acceptance checks.
 - **`scripts/test --pr`** is a round's final check: every test, with
   semantic images other builds wrote replayed (kernel-rechecked, or vouched
   for by the verdict store), so an elab edit no longer re-elaborates every
@@ -360,9 +374,27 @@ optimisation from "checked nightly" to "proven".
   the image stores to the orphan branch `claude/sentinel-images` and reports
   targets whose CPU grew past the last green run's, and how many library
   images the current compiler elaborated differently from the last green
-  run's (the stale lane's blind spot, made visible). Red, it bisects each
-  failing target alone over the first-parent merges since the last green
-  run, and the session files an issue naming the first failing merge.
+  run's (the stale lane's blind spot, made visible). After a complete red
+  suite it bisects each failing target over the first-parent merges since
+  the last green run. An incomplete suite skips the bisect. An incomplete
+  probe leaves its target's first failing merge unknown.
+- **Sentinel evidence.** A clean checkout at the remote master tip publishes
+  `latest.json` to `claude/sentinel-status` before starting the suite and
+  before the potentially long bisect or audit. The local copies live in
+  `target/sentinel/{latest.json,report.md}`. A `running` record with no
+  completion means the result is still unknown. Even a hard stop leaves the
+  commit, time and last phase. The previous failure stays visible while the
+  next run is pending. A failed audit or publication can leave a passed suite
+  and an incomplete sentinel run. Check both the suite line and the reason.
+  The November 16 run lost its report when the session expired during
+  bisection (`issues/master-red-2026-11-16.md`). Checkpoints preserve the
+  measured result even when that happens.
+- **Local diagnosis.** `scripts/sentinel run --local` runs the exact suite
+  with the checkout's existing caches and disables seed downloads. It leaves
+  `local.json` beside the report and preserves the last master record.
+  It never publishes or bisects.
+  Both modes exit 0 for success, 1 for a completed red run or 2 for an
+  incomplete run. `scripts/master-status` shows the recorded master results.
 - **Seeding**: on a fresh cloud box `scripts/test` first unpacks the
   sentinel's stores (`scripts/sentinel seed`). Images only: a seeded image
   is rechecked on replay, a seeded verdict would not be. (The CLI stores

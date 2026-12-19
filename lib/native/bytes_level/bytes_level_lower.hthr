@@ -4379,8 +4379,6 @@ fn SysCall::number(self call: SysCall) → Nat { match call { Read(_, _, _, _) =
 
 fn SysCall::words(self call: SysCall) → List<Nat> { match call { Read(fd, buf, len, _) => [fd, buf, len], Write(fd, buf, len, _) => [fd, buf, len] } }
 
-fn SysCall::result(self call: SysCall) → Nat { match call { Read(_, _, _, result) => result, Write(_, _, _, result) => result } }
-
 fn sys_registers() → List<Gpr> { [Rdi, Rsi, Rdx] }
 
 fn sys_number_code(call: SysCall) → List<Instruction> { [MovRI(Rax, BitVec::ofNat(call.number()))] }

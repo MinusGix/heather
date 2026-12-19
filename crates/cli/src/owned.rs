@@ -50,6 +50,8 @@ use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_mo
 use crate::perf_heatmap::{self, ExplainJsonMeta};
 use crate::perf_obj::{self, CoreProfile};
 
+#[path = "owned/program.rs"]
+mod program;
 #[path = "owned/entry.rs"]
 mod entry;
 #[path = "owned/staged.rs"]
@@ -63,6 +65,13 @@ mod staged;
 /// imports besides (`bytes_level_refusal`), read only when the planner or
 /// the lowering refuses.
 use heather_cli::linked::{OWNED_CERT_IMPORTS as CERT_IMPORTS, OWNED_IMPORTS as IMPORTS, OWNED_REFUSAL_IMPORTS as REFUSAL_IMPORTS, OWNED_SYSV_IMPORTS as SYSV_IMPORTS};
+// Read-back belongs to the compiler and its cache key. Keep it out of
+// the certificate's independent import list.
+fn certificate_imports<'a>() -> impl Iterator<Item = &'a &'a str> {
+    let modules: &'a [&'a str] = IMPORTS;
+    modules.iter().filter(|&&name| name != "owned_probe")
+}
+
 const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
@@ -71,7 +80,7 @@ const DEFAULT_BUDGET: u64 = 1 << 20;
 /// (issues/owned-io-fresh-buffers.md, Stage 5).
 const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all|json]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [<function>... --asm-dir <dir>] [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all|json]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnedExplain {
@@ -85,7 +94,10 @@ pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
-    match compile_in(&cwd, args, None, false, color::stdout_enabled(), &mut stdout, &mut stderr) {
+    let result = heather_elab::stats::with_env_timings("compile-owned", || {
+        compile_in(&cwd, args, None, false, color::stdout_enabled(), &mut stdout, &mut stderr)
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
             eprintln!("{error}");
@@ -148,6 +160,7 @@ pub(crate) fn try_vouched_in_daemon(
     owned_daemon_response(res, out, err)
 }
 
+#[derive(Clone)]
 struct Options {
     source: PathBuf,
     function: String,
@@ -168,7 +181,8 @@ struct Options {
     kernel_workers: Option<usize>,
 }
 
-fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
+fn options_in(cwd: &Path, args: &[String]) -> Result<Vec<Options>, String> {
+    let mut asm_dir = None;
     let mut positional = Vec::new();
     let mut o = Options {
         source: PathBuf::new(),
@@ -199,6 +213,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--socket" => { let _ = it.next(); }
             _ if arg.starts_with("--socket=") => {}
             "--elf" => o.elf = Some(resolve_in(cwd, Path::new(&value()?))),
+            "--asm-dir" => asm_dir = Some(resolve_in(cwd, Path::new(&value()?))),
             "--asm" | "-o" => o.asm = Some(resolve_in(cwd, Path::new(&value()?))),
             "--symbol" => o.symbol = Some(value()?),
             "--stack" => o.budget = value()?.parse().ok().filter(|&n: &u64| n >= 8).ok_or("--stack needs a number of bytes, at least 8")?,
@@ -221,16 +236,41 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             _ => positional.push(arg.clone()),
         }
     }
-    let [source, function] = &positional[..] else { return Err(USAGE.into()) };
-    o.source = resolve_in(cwd, Path::new(source));
-    o.function = function.clone();
-    if !function.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')) {
-        return Err(format!("`{function}` is not a function's name"));
+    let [source, functions @ ..] = &positional[..] else { return Err(USAGE.into()) };
+    if functions.is_empty() || (functions.len() > 1 && asm_dir.is_none()) {
+        return Err(USAGE.into());
     }
+    if let Some(dir) = &asm_dir {
+        if o.asm.is_some() || o.elf.is_some() || o.run || o.symbol.is_some() || !o.certify || o.explain != OwnedExplain::No {
+            return Err("--asm-dir writes certified assembly only. Omit --asm, --elf, --run, --symbol, --no-certify and --explain-optimizer".into());
+        }
+        if !dir.is_dir() { return Err(format!("--asm-dir expects an existing directory: {}", dir.display())); }
+    }
+    o.source = resolve_in(cwd, Path::new(source));
     if (!o.args.is_empty() || o.harness == Harness::Report) && o.elf.is_none() && !o.run {
         return Err("--arg and --report are for the ELF: name it with --elf (or --run it)".into());
     }
-    Ok(o)
+    // Reject collisions before the first export writes anything.
+    let mut symbols = std::collections::HashSet::new();
+    functions.iter().map(|function| {
+        if !function.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')) {
+            return Err(format!("`{function}` is not a function's name"));
+        }
+        let mut export = o.clone();
+        export.function = function.clone();
+        if let Some(dir) = &asm_dir {
+            let symbol = function.replace("::", "_");
+            if !valid_symbol(&symbol) { return Err(format!("`{symbol}` is not an assembly symbol")); }
+            if !symbols.insert(symbol.clone()) { return Err(format!("duplicate export `{symbol}`")); }
+            export.asm = Some(dir.join(format!("{symbol}.s")));
+        }
+        Ok(export)
+    }).collect()
+}
+
+fn valid_symbol(symbol: &str) -> bool {
+    symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 struct CachedOwned {
@@ -336,22 +376,35 @@ fn compile_in(
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
-    let o = options_in(cwd, args)?;
+    let exports = options_in(cwd, args)?;
+    let o = &exports[0];
+    // A fast-lane probe cannot write a partial batch before handing a
+    // later miss to a worker. Execute a multi-export request exactly once.
+    if vouched_only && exports.len() > 1 {
+        crate::daemon::miss("batch");
+        return Err(crate::native::FAST_LANE_MISS.into());
+    }
     // Rendering the explanation needs the client's registrations, even
     // when a cached certificate can be accepted without loading the world.
     let explaining = o.explain != OwnedExplain::No && o.optimize;
     let json_explain = o.explain == OwnedExplain::Json;
+    if !o.certify || o.cache.is_none() || explaining {
+        crate::daemon::miss(if explaining { "explain" } else if !o.certify { "no-certify" } else { "no-cache" });
+    }
     if vouched_only && (!o.certify || o.cache.is_none() || explaining || json_explain) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if o.certify && o.asm.is_some() { imports.extend_from_slice(SYSV_IMPORTS); }
     if explaining { imports.push("owned_explain"); }
+    let scan = crate::daemon::phase("sources");
     let (sources, source_hashes, base_len, cyclic_graph) =
         crate::native::load_with_support(daemon, &o.source, &o.search, &imports)?;
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
+    drop(scan);
+    let lookup = crate::daemon::phase("lookup");
     let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&o.cache, daemon) {
         (Some(dir), Some(d)) => {
             let (scope, store) = (d.open_cache)(dir, err);
@@ -371,21 +424,61 @@ fn compile_in(
         (None, Some(d)) => Arc::new(d.in_process_cache.fork()),
         (None, None) => Arc::new(heather_cache::Cache::in_process()),
     };
+    let keys: Vec<(String, [u8; 32])> = sources
+        .iter()
+        .zip(source_hashes.iter())
+        .map(|(m, &h)| (m.name.clone(), h))
+        .collect();
+
+    drop(lookup);
+    let inputs = ExportInputs { cwd, daemon, root, sources: &sources, keys: &keys, base_len, cyclic_graph: cyclic_graph.as_ref(),
+        cache_scope: &cache_scope, gate: &gate, verdicts: &verdicts, use_color, vouched_only };
+    let mut base = None;
+    for o in &exports {
+        if exports.len() > 1 { let _ = writeln!(out, "export {}", o.function); }
+        compile_export(&inputs, o, (exports.len() > 1).then_some(&mut base), out, err)?;
+    }
+    Ok(())
+}
+
+/// All functions in an assembly batch see the same immutable inputs.
+/// Cache lookups, generated certificates and kernel verdicts are per export.
+struct ExportInputs<'a> {
+    cwd: &'a Path,
+    daemon: Option<&'a NativeDaemonCtx<'a>>,
+    root: &'a loader::Module,
+    sources: &'a [loader::Module],
+    keys: &'a [(String, [u8; 32])],
+    base_len: usize,
+    cyclic_graph: Option<&'a loader::CyclicGraph>,
+    cache_scope: &'a Option<PathBuf>,
+    gate: &'a Arc<dyn heather_elab::gate::KernelGate>,
+    verdicts: &'a Option<Arc<heather_cache::Cache>>,
+    use_color: bool,
+    vouched_only: bool,
+}
+
+fn compile_export(
+    inputs: &ExportInputs<'_>,
+    o: &Options,
+    mut base: Option<&mut Option<Elaborator>>,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    let ExportInputs { cwd, daemon, root, sources, keys, base_len, cyclic_graph, cache_scope, gate,
+        verdicts, use_color, vouched_only } = *inputs;
+    let explaining = o.explain != OwnedExplain::No && o.optimize;
+    let json_explain = o.explain == OwnedExplain::Json;
+    let lookup = crate::daemon::phase("lookup");
     let save = |verdicts: &Option<Arc<heather_cache::Cache>>, err: &mut dyn std::io::Write| {
         if let Some(store) = verdicts {
-            if let (Some(d), Some(dir), Some(scope)) = (daemon, &o.cache, &cache_scope) {
+            if let (Some(d), Some(dir), Some(scope)) = (daemon, &o.cache, cache_scope) {
                 (d.save_cache)(dir, scope, store, err);
             } else if let Err(e) = store.save() {
                 let _ = writeln!(err, "cache: could not write verdicts: {e}");
             }
         }
     };
-
-    let keys: Vec<(String, [u8; 32])> = sources
-        .iter()
-        .zip(source_hashes.iter())
-        .map(|(m, &h)| (m.name.clone(), h))
-        .collect();
 
     let root_surface = heather_elab::surface_module_name(&root.name);
     let f_key = format!("{}::{}", root.name, o.function);
@@ -410,23 +503,45 @@ fn compile_in(
     // soundness guarantee (the voucher was minted only after full kernel
     // checking and `refuse_assumptions` over these exact bytes).
     let cached = cached_owned_reads(&answers, o.budget, &names);
-    let replay = if o.certify && cached.is_some() { ProofFlags::read(&answers) } else { None };
+    let mut replay = if o.certify && cached.is_some() { ProofFlags::read(&answers) } else { None };
+    drop(lookup);
+    if replay.is_none() {
+        crate::daemon::miss(if cached.is_none() { "no-answer" } else { "proof-flags" });
+    }
     if vouched_only && replay.is_none() {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
+    // When no numeric answers survive, an earlier checked export may
+    // have left the evaluator's inputs. A worker runs the lowering again.
+    // Neither a fast-lane probe nor a certificate check uses those terms.
+    let program = if cached.is_none() && !explaining {
+        program::Store::for_export(inputs, o)
+    } else { None };
+    let mut capture = None;
+    let rerun = program.as_ref().and_then(|store| store.run(gate.as_ref())).map(|(values, flags)| {
+        answers.record("has_pres", vec![u64::from(flags.closed)]);
+        answers.record("source_proof", vec![flags.source as u64]);
+        replay = Some(flags);
+        values
+    });
     let mut world: Option<heather_elab::Elaborator> = None;
-    let load_world = |world: &mut Option<heather_elab::Elaborator>,
+    let mut load_world = |world: &mut Option<heather_elab::Elaborator>,
                       err: &mut dyn std::io::Write|
      -> Result<(), String> {
+        let _imports = crate::daemon::phase("imports");
         if world.is_none() {
+            if let Some(Some(snapshot)) = base.as_deref() {
+                *world = Some(snapshot.fork());
+                return Ok(());
+            }
             let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-            let loaded_elab = if let Some(cg) = &cyclic_graph {
+            let loaded_elab = if let Some(cg) = cyclic_graph {
                 load_cyclic_modules(
                     daemon,
                     o.cache.as_deref(),
                     o.freshness,
                     o.kernel_workers,
-                    Arc::clone(&gate),
+                    Arc::clone(gate),
                     cg,
                     stdlib_dir.as_deref(),
                     err,
@@ -439,21 +554,26 @@ fn compile_in(
                 load_prefix_and_modules(
                     daemon,
                     o.cache.as_deref(),
-                    &cache_scope,
+                    cache_scope,
                     o.freshness,
                     o.kernel_workers,
-                    Arc::clone(&gate),
+                    Arc::clone(gate),
                     &to_load,
-                    &keys,
+                    keys,
                     base_len,
                     err,
                 )
                 .map(|(elab, _)| elab)
             };
             match loaded_elab {
-                Ok(elab) => *world = Some(elab),
+                Ok(elab) => {
+                    // Snapshot before introducing any probe or certificate
+                    // names. An export must never see a sibling's proof.
+                    if let Some(snapshot) = base.as_deref_mut() { *snapshot = Some(elab.fork()); }
+                    *world = Some(elab);
+                }
                 Err(e) => {
-                    save(&verdicts, err);
+                    save(verdicts, err);
                     return Err(e);
                 }
             }
@@ -484,43 +604,57 @@ fn compile_in(
                 (defs, lowered, params, results, stack, abi)
             }
             None => {
-                let elab = world.as_mut().unwrap();
-                // The function's published program: `<name>::program` where it has
-                // loops, else its one function. Short-circuit absent names in
-                // O(1) via `has_global` before forking the elaborator to type-check
-                // the expected signature.
-                let names_it = |ty: &str, suffix: &str| {
-                    if !elab.has_global(&format!("{f_key}{suffix}")) {
-                        return false;
+                let numbers = if let Some(numbers) = rerun {
+                    numbers
+                } else {
+                    let elab = world.as_mut().unwrap();
+                    let probe_setup = crate::daemon::phase("probe-setup");
+                    // The function's published program: `<name>::program` where it has
+                    // loops, else its one function. Short-circuit absent names in
+                    // O(1) via `has_global` before forking the elaborator to type-check
+                    // the expected signature.
+                    let names_it = |ty: &str, suffix: &str| {
+                        if !elab.has_global(&format!("{f_key}{suffix}")) {
+                            return false;
+                        }
+                        let _sig = crate::daemon::import_phase("probe-signature", suffix);
+                        let mut fork = elab.fork();
+                        fork.elab_module_source("heather_owned_exists", &format!("import {root_surface};\nimport owned;\nfn e() → {ty} {{ {f}{suffix} }}\n")).is_ok()
+                    };
+                    if !names_it("List<owned::TypeDesc>", "::schema") {
+                        return Err(format!("`{}` is not an `owned fn` of `{root_surface}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
+                            o.function));
                     }
-                    let mut fork = elab.fork();
-                    fork.elab_module_source("heather_owned_exists", &format!("import {root_surface};\nimport owned;\nfn e() → {ty} {{ {f}{suffix} }}\n")).is_ok()
+                    let has_program = names_it("List<body::Func>", "::program");
+                    // Its stack arrays (owned_stack.hthr), published only where it has some.
+                    let has_stack = names_it("List<Nat>", "::stack");
+                    // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
+                    let has_abi = names_it("List<Nat>", "::abi");
+                    // Its optional flattened IR parameter names (`rb_head`, `rb_len`, ...), published when any param was SoA-flattened.
+                    let has_pnames = names_it("List<Nat>", "::pnames");
+                    let defs = definitions(has_program);
+                    let generate = crate::daemon::phase("probe-generate");
+                    let probe = defs.probe();
+                    drop(generate);
+                    let fork = crate::daemon::phase("probe-fork");
+                    let mut probe_elab = elab.fork();
+                    drop(fork);
+                    let check = crate::daemon::phase("probe-elab");
+                    probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
+                    drop(check);
+                    drop(probe_setup);
+                    let (values, image) = program::evaluate(&probe_elab, &f_key, &f, has_program,
+                        [has_stack, has_abi, has_pnames], program.is_some())?;
+                    capture = image;
+                    values
                 };
-                if !names_it("List<owned::TypeDesc>", "::schema") {
-                    return Err(format!("`{}` is not an `owned fn` of `{root_surface}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
-                        o.function));
-                }
-                let has_program = names_it("List<body::Func>", "::program");
-                // Its stack arrays (owned_stack.hthr), published only where it has some.
-                let has_stack = names_it("List<Nat>", "::stack");
-                // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
-                let has_abi = names_it("List<Nat>", "::abi");
-                // Its optional flattened IR parameter names (`rb_head`, `rb_len`, ...), published when any param was SoA-flattened.
-                let has_pnames = names_it("List<Nat>", "::pnames");
+                let program::Numbers { has_program, stack, abi, pnames, bundle } = numbers;
                 let mut defs = definitions(has_program);
-                let probe = defs.probe();
-                let mut probe_elab = elab.fork();
-                probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
-                let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
-                let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
-                    let stack = if has_stack { reads.numbers(&format!("{f_key}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
-                    answers.record("oc_stack", stack.clone());
-                    let abi = if has_abi { reads.numbers(&format!("{f_key}::abi")).map_err(|e| format!("reading `{f}::abi`: {e}"))? } else { Vec::new() };
-                    answers.record("oc_abi", abi.clone());
-                    let pnames_raw = if has_pnames { reads.numbers(&format!("{f_key}::pnames")).map_err(|e| format!("reading `{f}::pnames`: {e}"))? } else { Vec::new() };
-                    answers.record("oc_pnames", pnames_raw.clone());
-                    let eff_names = decode_pnames(&pnames_raw).or_else(|| names.clone());
-                    let bundle = read(reads, "oc_bundle")?;
+                answers.record("oc_stack", stack.clone());
+                answers.record("oc_abi", abi.clone());
+                let eff_names = decode_pnames(&pnames).or_else(|| names.clone());
+                answers.record("oc_pnames", pnames);
+                let read_out = (|| -> Result<_, String> {
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
                     let mut pos = 1usize;
                     let take = |pos: &mut usize, what: &str| -> Result<Vec<u64>, String> {
@@ -619,7 +753,7 @@ fn compile_in(
                         answers.record("oc_rooms", rooms);
                     }
                     Ok(Ok((lowered, params, results, places, Some(staging), None, plans, stack, abi, false)))
-                })?;
+                })()?;
                 let (lowered, params, results, stack, abi) = match read_out {
                     Ok((lowered, params, results, places, staging, arena_staging, plans, stack, abi, allocates)) => {
                         defs.places = Some(places.join(", "));
@@ -658,10 +792,10 @@ fn compile_in(
                                     match load_prefix_and_modules(
                                         daemon,
                                         o.cache.as_deref(),
-                                        &cache_scope,
+                                        cache_scope,
                                         o.freshness,
                                         o.kernel_workers,
-                                        Arc::clone(&gate),
+                                        Arc::clone(gate),
                                         &to_load,
                                         &ref_keys,
                                         ref_base,
@@ -682,7 +816,7 @@ fn compile_in(
                                                 o.cache.as_deref(),
                                                 o.freshness,
                                                 o.kernel_workers,
-                                                Arc::clone(&gate),
+                                                Arc::clone(gate),
                                                 &cg,
                                                 stdlib_dir.as_deref(),
                                                 err,
@@ -698,7 +832,7 @@ fn compile_in(
                         } else {
                             String::new()
                         };
-                        save(&verdicts, err);
+                        save(verdicts, err);
                         return Err(said + &report);
                     }
                 };
@@ -709,6 +843,7 @@ fn compile_in(
     // A closed SpecTotal precondition and a proof about calls of the
     // source are independent. The certificate checks both claims again
     // unless the complete certificate already has a matching voucher.
+    let prepare = crate::daemon::phase("adapter");
     let proof = if !o.certify {
         SourceProof::Reflected
     } else if let Some(flags) = replay {
@@ -749,7 +884,7 @@ fn compile_in(
     let asm = match &o.asm {
         None => None,
         Some(path) => {
-            if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if !valid_symbol(&symbol) {
                 return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
             }
             let declaration = image::c_declaration(&symbol, visible(&params, &stack), &results)
@@ -767,13 +902,17 @@ fn compile_in(
             Some((path, &symbol, declaration, adapter))
         }
     };
+    drop(prepare);
+    let generate = crate::daemon::phase("certificate-gen");
     let certificate_text = if o.certify {
         let pin = (proof != SourceProof::Reflected).then_some((f.as_str(), proof == SourceProof::PinnedWithPres));
         let adapter = asm.as_ref().map(|(_, _, _, adapter)| adapter);
         defs.certificate(&prefix, &lowered, &signature, &recheck, adapter, pin)?
     } else { String::new() };
-    let vouchers = o.certify.then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
+    let vouchers = o.certify.then(|| crate::native::cert_voucher_keys(o.freshness, keys, &cert_module_name, &certificate_text));
     let cert_vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
+    drop(generate);
+    if !cert_vouched { crate::daemon::miss("certificate"); }
     if vouched_only && !cert_vouched {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
@@ -798,6 +937,7 @@ fn compile_in(
 
     if explaining {
         load_world(&mut world, err)?;
+        let _explanation = crate::daemon::phase("optimizer-report");
         let detail = matches!(o.explain, OwnedExplain::All | OwnedExplain::Json);
         let (report, stage_bytes) = optimizer_report_with_stages(&mut world.as_ref().unwrap().fork(), &defs, detail)?;
         let final_rep = perf_obj::analyze_bytes(&root_surface, &o.function, prog_bytes, &explain_profile, explain_misp_rate);
@@ -879,27 +1019,36 @@ fn compile_in(
                 path: unchecked.clone(),
                 src: certificate_text.clone(),
             };
+            let check = crate::daemon::phase("certificate-check");
             let accepted = crate::native::check_certificate_direct(
                 elab,
                 &cert_module,
                 LintProfile::Default,
             );
             if let Err(e) = accepted {
-                save(&verdicts, err);
+                save(verdicts, err);
                 return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{e}",
                     unchecked.display()));
             }
             if let Err(e) = crate::native::refuse_assumptions(elab, &cert_module_name, &unchecked) {
-                save(&verdicts, err);
+                save(verdicts, err);
                 return Err(e);
             }
+            drop(check);
             if let Some(path) = certificate_path.as_ref() { let _ = std::fs::remove_file(path.with_extension("unchecked")); }
             if let Some(voucher) = cert_voucher {
                 gate.replay_accepted(&voucher);
             }
-            save(&verdicts, err);
-            let _ = answers.save();
         }
+        if let (Some(store), Some(image), Some(flags)) = (&program, capture, ProofFlags::read(&answers)) {
+            store.publish(gate.as_ref(), image, flags);
+            save(verdicts, err);
+        } else if !cert_vouched {
+            save(verdicts, err);
+        }
+        // A voucher may already exist even when the answer file was
+        // evicted. Refill it after successful replay as well.
+        let _ = answers.save();
         let claims = if defs.allocates {
             "placed, replayed at its plan to a program that runs the same, lowered at its arena with its start, the bytes, `StartRunsDone`, `LowerArenaTracks` and `EndToEndArena` at them"
         } else if asm.as_ref().is_some_and(|(_, _, _, a)| a.placed_rooms().is_some()) {
@@ -919,7 +1068,7 @@ fn compile_in(
             let _ = writeln!(out, "{}", source_claim.as_deref().unwrap_or("source: reflected program only"));
         }
     } else {
-        save(&verdicts, err);
+        save(verdicts, err);
         if !json_explain {
             let _ = writeln!(out, "certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
         }
@@ -1001,6 +1150,7 @@ fn compile_in(
     };
 
     if o.run {
+        let _execution = crate::daemon::phase("execute");
         let (path, args) = built.unwrap();
         let output = std::process::Command::new(&path).output().map_err(|e| format!("running {}: {e}", path.display()))?;
         if o.elf.is_none() { let _ = std::fs::remove_file(&path); }
@@ -1266,7 +1416,7 @@ struct StageBytes {
 /// one forked untrusted-evaluator pass. Never included in any certificate.
 fn optimizer_report_with_stages(elab: &mut Elaborator, defs: &Defs<'_>, all: bool) -> Result<(String, StageBytes), String> {
     let mut text = format!("import {};\n", defs.root);
-    for module in IMPORTS.iter().chain(&["owned_explain", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) {
+    for module in certificate_imports().chain(&["owned_explain", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) {
         text.push_str(&format!("import {module};\n"));
     }
     let detail = if all { "True" } else { "False" };
@@ -1519,7 +1669,7 @@ impl Defs<'_> {
 
     fn head(&self, p: &str, extra: &[&str]) -> String {
         let mut text = format!("import {};\n", self.root);
-        for module in IMPORTS.iter().chain(extra) { text.push_str(&format!("import {module};\n")); }
+        for module in certificate_imports().chain(extra) { text.push_str(&format!("import {module};\n")); }
         let Defs { schema, program, budget, places, .. } = self;
         let places = match places { Some(literal) => format!("[{literal}]"), None => format!("{p}_q().plan().unwrap_or(Nil)") };
         let plans = self.plans_def(p);
@@ -1534,682 +1684,28 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
         text
     }
 
-    /// The reads: computed in one single linear-time `oc_bundle()` pass so
-    /// `place_program`, `owned_plans`, `plan_parts`, and `emit` each run once
-    /// and assembly/layout checks use a `NatMap` label table instead of the
-    /// quadratic `asm_target`/`asm_code` walks.
+    /// Only the source, options and client-side registrations vary. Keep
+    /// the checked read-back in lib/lang/ownership/owned_probe.hthr.
     fn probe(&self) -> String {
-        let mut text = format!("import {};\n", self.root);
-        for module in IMPORTS.iter().chain(&["function_ir_replay", "x86_64", "x86_64_block", "x86_64_layout", "linux_x86_64_io", "nat_map", "pair"]) { text.push_str(&format!("import {module};\n")); }
-        let Defs { schema, program, budget, arena: (head, end), .. } = self;
+        let Defs { root, schema, program, budget, arena: (head, end), .. } = self;
         let head_bv = u64_bv_expr(*head);
         let end_bv = u64_bv_expr(*end);
         let merge = if self.optimize { "True" } else { "False" };
         let need_cert = if self.certify { "True" } else { "False" };
-        let plans_from_r = match &self.plans {
-            Some(plans) => format!("[{}]", staged::format_plans(plans)),
-            None => format!("owned_plans::owned_plans(r_opt, {merge})"),
-        };
-        text.push_str(&format!("\n\
-fn oc_arena() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}\n\
-fn oc_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
-fn oc_fs() → List<body::Func> {{ {program} }}\n\
-fn oc_budget() → Nat {{ {budget} }}\n\
-fn oc_merge() → Bool {{ {merge} }}\n\
-fn oc_certify() → Bool {{ {need_cert} }}\n\
-fn oc_plans_of(r_opt: Option<bytes_level::Program>) → List<bytes_level_replay::RoutinePlan> {{ {plans_from_r} }}\n\
-fn oc_lower(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Prog> {{\n\
-    match q.allocates() {{ True => q.lower_arena(oc_arena(), ps), False => q.lower(ps) }}\n\
-}}\n\
-fn oc_lower_started(q: bytes_level::Program, ps: List<function_ir_lower::Place>) → Option<Started> {{\n\
-    match q.allocates() {{ True => q.lower_started_arena(oc_arena(), ps, 0, oc_budget()), False => q.lower_started(ps, 0, oc_budget()) }}\n\
-}}\n"));
-        text.push_str(r#"
-fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
-fn oc_pack(xs, rest: List<Nat>) → List<Nat> { Cons(xs.len(), xs ++ rest) }
+        let (part, replay_limit) = (staged::PART, staged::REPLAY_LIMIT);
+        format!(r#"import {root};
+import list;
+import nat;
+import bitvec;
+import bool;
+import bytes_level_lower;
+import owned_probe;
 
-fn oc_arities(rs: List<bytes_level::Routine>) → List<Nat> { rs.map(λ (r: bytes_level::Routine) => r.parameters.len()) }
-
-// Why placement refused: `place_why`'s fragment fault (counted), each
-// placed function's kind (counted: 0 the entry, 1 a loop, 2 a callee),
-// then `place_diag`'s frames, read off placement's own walk of the
-// program as `owned::place_program` places it (`owned::program_fns`).
-fn oc_kind_of(f: body::Func) → Nat { match placement::body_jumps(f.body) { True => 1, False => 2 } }
-fn oc_place_report(ds: List<owned::TypeDesc>, fs0: List<body::Func>) → List<Nat> {
-    let why = place_why(owned::schema_tys(), owned::schema_strs(ds), λ _ => False, fs0);
-    let fs = owned::program_fns(fs0);
-    let kinds = match fs { Nil => Nil, Cons(_, rest) => Cons(0, rest.map(oc_kind_of)) };
-    Cons(why.len(), why) ++ (Cons(kinds.len(), kinds) ++ place_diag(owned::schema_tys(), owned::schema_strs(ds), λ _ => False, fs))
-}
-
-fn oc_labels(p: Prog, k, n: Nat) → List<Nat> { match n { Zero => Nil, Succ(m) => Cons(asm_labels(p)(k + 1), oc_labels(p, k + 1, m)) } }
-
-fn oc_kind(t: bytes_level::Typed) → Nat { match t.kind { WordKind => 0, RefKind => 1 } }
-
-fn oc_kinds_of(q: bytes_level::Program) → List<Nat> {
-    match q.routines.nth(0) {
-        None => Nil,
-        Some(r) => Cons(r.parameters.len(), r.parameters.map(oc_kind)) ++ Cons(r.results.len(), r.results.map(oc_kind)),
-    }
-}
-
-fn oc_sizes(cs: List<Shape>) → List<Nat> { match cs { Nil => Nil, Cons(c, rest) => Cons(c.word_size().unwrap_or(0), oc_sizes(rest)) } }
-
-// A code: `[0, size]` a word, `[1, size]` a sequence of words, `[2, n,
-// sizes…]` a record, `[3]` none here, `[4, n, sizes…]` a sequence of records.
-fn oc_code(strs: Strs(owned::schema_tys()), c: Shape) → List<Nat> {
-    match c.word_size() {
-        Some(s) => [0, s],
-        None => match Shape::layout(owned::schema_tys(), strs, c) {
-            LSeq(el, s, _) => match el.word_size() {
-                Some(_) => [1, s],
-                None => match Shape::layout(owned::schema_tys(), strs, el) {
-                    LRecord(fs) => Cons(4, Cons(fs.len(), oc_sizes(fs))),
-                    _ => [1, s],
-                },
-            },
-            LRecord(fs) => Cons(2, Cons(fs.len(), oc_sizes(fs))),
-            LNone => [3],
-        },
-    }
-}
-
-fn oc_mode(m: body::PMode) → Nat { match m { ByTake => 0, ByRead => 1, ByWrite => 2 } }
-
-fn oc_param_codes(strs: Strs(owned::schema_tys()), ps: List<body::Param>) → List<Nat> {
-    match ps { Nil => Nil, Cons(p, rest) => Cons(oc_mode(p.mode), oc_code(strs, p.code)) ++ oc_param_codes(strs, rest) }
-}
-
-fn oc_result_codes(strs: Strs(owned::schema_tys()), rs: List<body::Result>) → List<Nat> {
-    match rs { Nil => Nil, Cons(r, rest) => oc_code(strs, r.code) ++ oc_result_codes(strs, rest) }
-}
-
-fn oc_params_of(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> {
-    let strs = owned::schema_strs(ds);
-    match fs.nth(0) {
-        None => Nil,
-        Some(f) => Cons(f.sig.params.len(), oc_param_codes(strs, f.sig.params)) ++ Cons(f.sig.results.len(), oc_result_codes(strs, f.sig.results)),
-    }
-}
-
-fn oc_body_leaves(b: bytes_level::Body) → Nat {
-    match b {
-        Leaf(_) => 1,
-        Seq(a, c) => oc_body_leaves(a) + oc_body_leaves(c),
-        Branch(_, y, n) => oc_body_leaves(y) + oc_body_leaves(n),
-        Loop(_, _, inner, _) => oc_body_leaves(inner),
-        _ => 0,
-    }
-}
-
-fn oc_body_has_big_leaf(b: bytes_level::Body) → Bool {
-    match b {
-        Leaf(xs) => !xs.len().leb(16),
-        Seq(a, c) => oc_body_has_big_leaf(a) || oc_body_has_big_leaf(c),
-        Branch(_, y, n) => oc_body_has_big_leaf(y) || oc_body_has_big_leaf(n),
-        Loop(_, _, inner, _) => oc_body_has_big_leaf(inner),
-        _ => False,
-    }
-}
-
-fn oc_has_big_loop(b: bytes_level::Body) → Bool {
-    match b {
-        Seq(a, c) => oc_has_big_loop(a) || oc_has_big_loop(c),
-        Branch(_, y, n) => oc_has_big_loop(y) || oc_has_big_loop(n),
-        Loop(_, _, inner, _) => !oc_body_leaves(inner).leb(12),
-        _ => False,
-    }
-}
-
-fn oc_has_loop(b: bytes_level::Body) → Bool {
-    match b {
-        Seq(a, c) => oc_has_loop(a) || oc_has_loop(c),
-        Branch(_, y, n) => oc_has_loop(y) || oc_has_loop(n),
-        Loop(_, _, _, _) => True,
-        _ => False,
-    }
-}
-
-fn oc_needs_stage_with(r: bytes_level::Routine, passes: List<bytes_level_agree::LoopPass>) → Bool {
-    let mb = match oc_merge() { True => r.merged_with(passes), False => r }.body;
-    !r.body.size().leb(REPLAY_LIMIT) || (oc_has_big_loop(mb) || oc_body_has_big_leaf(mb))
-}
-
-record OcReplayRes { tree: List<Nat>, out: bytes_level_replay::Shaped }
-
-record OcChunkRes { count: Nat, spelled: List<Nat>, out_ys: List<bytes_level::Instr>, out_known: bytes_level_replay::Known }
-
-record OcReplayPack {
-    inputs: List<Nat>,
-    preps: List<Nat>,
-    mids: List<Nat>,
-    post1s: List<Nat>,
-    post2s: List<Nat>,
-    post2_starts: List<Nat>,
-    post_as: List<Nat>,
-    steps: List<Nat>,
-}
-
-fn oc_spell_rel(r: bytes_level_replay::Rel) → List<Nat> {
-    match r {
-        ScaleLe(s, l, a, b) => [0, s, l, a, b],
-        AtMost(x, hi) => [1, x, hi],
-    }
-}
-
-fn oc_spell_header_fact(f: bytes_level_replay::HeaderFact) → List<Nat> {
-    match f {
-        HEqual(x, y) => [0, x, y],
-        HConst(x, c) => [1, x, c],
-        HShr(x, y, sh) => [2, x, y, sh],
-        HNonZero(x, b, z) => [3, x, b, z],
-        HBelow(x, y, lb, nb) => [4, x, y, lb, nb],
-        HRel(r) => Cons(5, oc_spell_rel(r)),
-    }
-}
-
-fn oc_spell_header_facts(fs: List<bytes_level_replay::HeaderFact>, tail: List<Nat>) → List<Nat> {
-    Cons(fs.len(), fs.foldr(λ (f: bytes_level_replay::HeaderFact) (acc: List<Nat>) => oc_spell_header_fact(f) ++ acc, tail))
-}
-
-fn oc_spell_rels(rs: List<bytes_level_replay::Rel>, tail: List<Nat>) → List<Nat> {
-    Cons(rs.len(), rs.foldr(λ (r: bytes_level_replay::Rel) (acc: List<Nat>) => oc_spell_rel(r) ++ acc, tail))
-}
-
-fn oc_spell_guard(g: bytes_level_replay::Guard, tail: List<Nat>) → List<Nat> {
-    Cons(g.id, Cons(g.excluded, oc_spell_rels(g.rels, tail)))
-}
-
-fn oc_spell_guards(gs: List<bytes_level_replay::Guard>, tail: List<Nat>) → List<Nat> {
-    Cons(gs.len(), gs.foldr(λ (g: bytes_level_replay::Guard) (acc: List<Nat>) => oc_spell_guard(g, acc), tail))
-}
-
-fn oc_spell_known(k: bytes_level_replay::Known) → List<Nat> {
-    let tail = oc_spell_guards(k.guards, oc_spell_rels(k.rels, Nil));
-    Cons(k.facts.len(), k.facts.foldr(λ (n: function_ir::Node) (acc: List<Nat>) => n.spelled_node() ++ acc,
-        match k.stored { None => Cons(0, tail), Some(s) => Cons(1, Cons(s.place, Cons(s.value, Cons(s.bytes, tail)))) }))
-}
-
-fn oc_replay_leaf_res(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
-    b: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
-    match bytes_level_replay::replay_body(table, live, known, b, leaves) {
-        None => None,
-        Some(s) => Some(OcReplayRes([0, s.leaves.len()], s)),
-    }
-}
-
-fn oc_leaf_chunks_go(fuel: Nat, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
-    xs: List<bytes_level::Instr>, edits: List<bytes_level_replay::Edit>) → Option<OcChunkRes> {
-    match fuel {
-        Zero => match bytes_level_replay::replay_instrs(table, live, known, xs, edits) {
-            None => None,
-            Some(ys) => Some(OcChunkRes(0, bytes_level::Leaf(ys).spelled(), ys, known.through(xs))),
-        },
-        Succ(more) => match !xs.len().leb(16) && (!edits.len().leb(16) && bytes_level_replay::edits_plain(edits.take(16))) {
-            False => match bytes_level_replay::replay_instrs(table, live, known, xs, edits) {
-                None => None,
-                Some(ys) => Some(OcChunkRes(0, bytes_level::Leaf(ys).spelled(), ys, known.through(xs))),
-            },
-            True => {
-                let xs1 = xs.take(16);
-                let e1 = edits.take(16);
-                match bytes_level_replay::replay_instrs(table, live, known, xs1, e1) {
-                    None => None,
-                    Some(y1) => {
-                        let k1 = known.through(xs1);
-                        match oc_leaf_chunks_go(more, table, live, k1, xs.drop(16), edits.drop(16)) {
-                            None => None,
-                            Some(p) => Some(OcChunkRes(Succ(p.count),
-                                bytes_level::Leaf(y1).spelled() ++ (oc_spell_known(k1) ++ p.spelled),
-                                y1 ++ p.out_ys, p.out_known)),
-                        }
-                    },
-                }
-            },
-        },
-    }
-}
-
-fn oc_replay_leaf_chunked_res(table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
-    xs: List<bytes_level::Instr>, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
-    let edits = bytes_level_replay::next_edits(leaves);
-    match !xs.len().leb(16) && (!edits.len().leb(16) && bytes_level_replay::edits_plain(edits.take(16))) {
-        False => oc_replay_leaf_res(table, live, known, bytes_level::Leaf(xs), leaves),
-        True => match oc_leaf_chunks_go(xs.len(), table, live, known, xs, edits) {
-            None => None,
-            Some(p) => {
-                let rest = bytes_level_replay::rest_edits(leaves);
-                Some(OcReplayRes(
-                    Cons(5, Cons(rest.len(), Cons(p.count, p.spelled))),
-                    bytes_level_replay::Shaped(bytes_level::Leaf(p.out_ys), rest, p.out_known)))
-            },
-        },
-    }
-}
-
-// Single-pass staged replay tree + final `Shaped` output: each leaf runs
-// `replay_body` once instead of O(depth) times. A loop (tag 3) records the
-// candidate lists, both intermediate rounds and the final header facts,
-// then the checked knowledge and subtree. See staged::HeaderRounds.
-fn oc_replay_tree_res(shaped: Bool, table: List<function_ir_replay::Rule>, live: bytes_level_agree::Live, known: bytes_level_replay::Known,
-    body: bytes_level::Body, leaves: List<List<bytes_level_replay::Edit>>) → Option<OcReplayRes> {
-    match body {
-        Seq(first, rest) => match (oc_body_leaves(first) + oc_body_leaves(rest)).leb(20) && (!oc_has_loop(Seq(first, rest)) && !oc_body_has_big_leaf(Seq(first, rest))) {
-            True => oc_replay_leaf_res(table, live, known, Seq(first, rest), leaves),
-            False => match oc_replay_tree_res(True, table, live, known, first, leaves) {
-                None => None,
-                Some(rf) => match oc_replay_tree_res(shaped, table, live, rf.out.known, rest, rf.out.leaves) {
-                    None => None,
-                    Some(rr) => Some(OcReplayRes(
-                        Cons(1, rf.tree ++ (Cons(rf.out.leaves.len(), oc_spell_known(rf.out.known)) ++ rr.tree)),
-                        bytes_level_replay::Shaped(bytes_level::Seq(rf.out.body, rr.out.body), rr.out.leaves, rr.out.known))),
-                },
-            },
-        },
-        Branch(cond, yes, no) => match ((oc_body_leaves(yes) + oc_body_leaves(no)).leb(20) && (!oc_has_loop(Branch(cond, yes, no)) && !oc_body_has_big_leaf(Branch(cond, yes, no)))) || (bytes_level_replay::is_prune(bytes_level_replay::next_edits(leaves)) || !live.has(1, cond)) {
-            True => oc_replay_leaf_res(table, live, known, Branch(cond, yes, no), leaves),
-            False => match oc_replay_tree_res(shaped, table, live, known.when(cond, True), yes, leaves) {
-                None => None,
-                Some(ry) => match oc_replay_tree_res(shaped, table, live, known.when(cond, False), no, ry.out.leaves) {
-                    None => None,
-                    Some(rn) => match shaped {
-                        False => Some(OcReplayRes(
-                            Cons(2, Cons(cond, ry.tree ++ rn.tree)),
-                            bytes_level_replay::Shaped(bytes_level::Branch(cond, ry.out.body, rn.out.body), rn.out.leaves, bytes_level_replay::Known::none()))),
-                        True => Some(OcReplayRes(
-                            Cons(4, Cons(cond, Cons(ry.out.leaves.len(), oc_spell_known(ry.out.known) ++ (ry.tree ++ (Cons(rn.out.leaves.len(), oc_spell_known(rn.out.known) ++ rn.tree)))))),
-                            bytes_level_replay::Shaped(bytes_level::Branch(cond, ry.out.body, rn.out.body), rn.out.leaves, ry.out.known.meet(rn.out.known)))),
-                    },
-                },
-            },
-        },
-        Loop(ins, ps, inner, outs) => match live.covers(bytes_level_agree::word_views(ins)) && live.covers(inner.turn_views()) {
-            False => None,
-            True => {
-                let cs = bytes_level_replay::header_candidates(known, ins, ps, inner);
-                let first = bytes_level_replay::header_filter(ps, inner, cs.base, cs.step);
-                let second = bytes_level_replay::header_second(ps, inner, cs, first);
-                let hfs = bytes_level_replay::header_finish(ps, inner, cs, first, second);
-                let hk = bytes_level_replay::header_use(known, ins, ps, inner, hfs);
-                match oc_replay_tree_res(False, table, live, hk, inner, leaves) {
-                    None => None,
-                    Some(ri) => Some(OcReplayRes(
-                        Cons(3, oc_spell_header_facts(cs.base, oc_spell_header_facts(cs.step,
-                            oc_spell_header_facts(first, oc_spell_header_facts(second,
-                            oc_spell_header_facts(hfs, oc_spell_known(hk) ++ ri.tree)))))),
-                        bytes_level_replay::Shaped(bytes_level::Loop(ins, ps, ri.out.body, outs), ri.out.leaves, known.returned(outs)))),
-                }
-            },
-        },
-        Leaf(xs) => oc_replay_leaf_chunked_res(table, live, known, xs, leaves),
-        Call(f, a, o) => oc_replay_leaf_res(table, live, known, Call(f, a, o), leaves),
-        Sys(c) => oc_replay_leaf_res(table, live, known, Sys(c), leaves),
-        Exit(s) => oc_replay_leaf_res(table, live, known, Exit(s), leaves),
-        Again(a) => oc_replay_leaf_res(table, live, known, Again(a), leaves),
-        Leave(l) => oc_replay_leaf_res(table, live, known, Leave(l), leaves),
-    }
-}
-
-fn oc_hoist_chain(k: Nat, r: bytes_level::Routine) → List<Nat> {
-    match k {
-        Zero => Nil,
-        Succ(rest) => match r.hoist_once_count() {
-            Zero => Nil,
-            Succ(_) => shared(r.hoist_once_with(None), λ r1 =>
-                shared(r1.spelled(), λ s1 => oc_pack(s1, oc_hoist_chain(rest, r1)))),
-        },
-    }
-}
-
-fn oc_pack_post(ins, prs, mds: List<Nat>, mid_r: bytes_level::Routine, sts_opt: Option<List<Nat>>, tail: OcReplayPack) → OcReplayPack {
-    shared(owned_plans::post_branchless(mid_r), λ p1 =>
-    shared(p1.spelled(), λ sp1 =>
-    shared(owned_plans::post_prune(p1), λ p2 =>
-    shared(p2.spelled(), λ sp2 =>
-    shared(owned_plans::post_hoist_start(p2), λ p2s =>
-    shared(oc_hoist_chain(4, p2), λ pas =>
-    OcReplayPack(
-        oc_pack(ins, tail.inputs),
-        oc_pack(prs, tail.preps),
-        oc_pack(mds, tail.mids),
-        oc_pack(sp1, tail.post1s),
-        oc_pack(sp2, tail.post2s),
-        Cons(p2s, tail.post2_starts),
-        oc_pack(pas, tail.post_as),
-        match sts_opt { None => Cons(0, tail.steps), Some(sts) => oc_pack(sts, tail.steps) })))))))
-}
-
-fn oc_pack_no_mid(ins, prs: List<Nat>, tail: OcReplayPack) → OcReplayPack {
-    OcReplayPack(oc_pack(ins, tail.inputs), oc_pack(prs, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps))
-}
-
-fn oc_replay_pack_of(passes: List<bytes_level_agree::LoopPass>, patches: bytes_level_staged::StagedWordPasses(), rules: bytes_level_staged::StagedRules(),
-    rs: List<bytes_level::Routine>, ps: List<bytes_level_replay::RoutinePlan>) → OcReplayPack {
-    match rs {
-        Nil => OcReplayPack(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil),
-        Cons(r, rrest) => match ps {
-            Nil => {
-                let tail = oc_replay_pack_of(passes, patches, rules, rrest, Nil);
-                match owned_plans::stage_input(r, oc_merge(), oc_needs_stage_with(r, passes), passes := passes, patches := patches) {
-                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
-                    Some(input) => shared(input.spelled(), λ ins => match oc_merge() {
-                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
-                        True => shared(owned_plans::prep_words(input, True, patches := patches).spelled(), λ prs =>
-                            oc_pack_no_mid(ins, prs, tail)),
-                    }),
-                }
-            },
-            Cons(plan, prest) => {
-                let tail = oc_replay_pack_of(passes, patches, rules, rrest, prest);
-                match owned_plans::stage_input(r, oc_merge(), oc_needs_stage_with(r, passes), passes := passes, patches := patches) {
-                    None => OcReplayPack(Cons(0, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
-                    Some(input) => shared(input.spelled(), λ ins => match oc_merge() {
-                        False => OcReplayPack(oc_pack(ins, tail.inputs), Cons(0, tail.preps), Cons(0, tail.mids), Cons(0, tail.post1s), Cons(0, tail.post2s), Cons(0, tail.post2_starts), Cons(0, tail.post_as), Cons(0, tail.steps)),
-                        True => shared(owned_plans::prep_words(input, True, patches := patches), λ prep =>
-                            shared(prep.spelled(), λ prs =>
-                            match oc_body_leaves(prep.body).leb(45) && (!oc_has_big_loop(prep.body) && !oc_body_has_big_leaf(prep.body)) {
-                                True => match bytes_level_replay::replay_routine(rules, prep, plan) {
-                                    None => oc_pack_no_mid(ins, prs, tail),
-                                    Some(mid) => shared(mid.spelled(), λ mds =>
-                                        oc_pack_post(ins, prs, mds, mid, None, tail)),
-                                },
-                                False => match plan.live.covers(bytes_level_agree::word_views(prep.results)) {
-                                    False => oc_pack_no_mid(ins, prs, tail),
-                                    True => match oc_replay_tree_res(False, rules, plan.live, bytes_level_replay::Known::none(), prep.body, plan.leaves) {
-                                        None => oc_pack_no_mid(ins, prs, tail),
-                                        Some(res) =>
-                                            shared(bytes_level::Routine(prep.parameters, res.out.body, prep.results), λ mid_r =>
-                                            shared(mid_r.spelled(), λ mds =>
-                                            match res.tree {
-                                                Nil => oc_pack_post(ins, prs, mds, mid_r, None, tail),
-                                                Cons(h, t) => oc_pack_post(ins, prs, mds, mid_r, Some(Cons(plan.leaves.len(), Cons(h, t))), tail),
-                                            })),
-                                    },
-                                },
-                            })),
-                    }),
-                }
-            },
-        },
-    }
-}
-
-fn oc_replay_pack(placed: Option<bytes_level::Program>, plans: List<bytes_level_replay::RoutinePlan>) → OcReplayPack {
-    match placed {
-        None => OcReplayPack(Nil, Nil, Nil, Nil, Nil, Nil, Nil, Nil),
-        Some(p) => oc_replay_pack_of(bytes_level_staged::staged_loop_passes(), bytes_level_staged::staged_word_passes(), owned_plans::owned_rules(), p.routines, plans),
-    }
-}
-
-fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
-    rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => { let s = r.spelled(); Cons(s.len(), s) ++ acc }, Nil)
-}
-fn oc_emit_one(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, r: bytes_level::Routine, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
-    match cyclic {
-        False => r.emit(Start, k, nr, placement, names),
-        True => r.emit_by(CallGuards(guards_at(guards, k), rooms, nr + 1, None), Start, k, nr, placement, names),
-    }
-}
-fn oc_emitted_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>, k: Nat,
-    placement: List<function_ir_lower::Place>, names: Nat) → List<function_ir_lower_structured::Emitted> {
-    match rs {
-        Nil => Nil,
-        Cons(r, rest) => match oc_emit_one(nr, cyclic, guards, rooms, r, k, placement, names) {
-            None => Nil,
-            Some(e) => Cons(e, oc_emitted_from(nr, cyclic, guards, rooms, rest, k + 1, e.placement, e.names)),
-        },
-    }
-}
-fn oc_emits_of(es: List<function_ir_lower_structured::Emitted>) → List<Nat> {
-    match es {
-        Nil => Nil,
-        Cons(e, rest) => {
-            let ls = asm_lens(e.prog);
-            let ns = e.prog.numbers();
-            [ls.len(), e.placement.len(), e.names, ns.len()] ++ (ls ++ (ns ++ oc_emits_of(rest)))
-        },
-    }
-}
-fn oc_guard(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, k: Nat) → CallGuards {
-    match cyclic {
-        False => CallGuards::none(),
-        True => CallGuards(guards_at(guards, k), rooms, nr + 1, None),
-    }
-}
-fn oc_parts_from(nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, rs: List<bytes_level::Routine>,
-    es: List<function_ir_lower_structured::Emitted>, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
-    match rs {
-        Nil => Nil,
-        Cons(r, rest) => match es {
-            Nil => Nil,
-            Cons(e, erest) => {
-                let p = r.staged_parts(oc_guard(nr, cyclic, guards, rooms, k), nr, k, placement, names, PART_LIMIT);
-                Cons(p.len(), p ++ oc_parts_from(nr, cyclic, guards, rooms, rest, erest, k + 1, e.placement, e.names))
-            },
-        },
-    }
-}
-
-fn oc_prog_items(p: Prog, acc: List<Pair<Nat, Asm>>) → List<Pair<Nat, Asm>> {
-    match p { Start => acc, At(before, name, item) => oc_prog_items(before, Cons(Pair(name, item), acc)) }
-}
-
-fn oc_join_items(base: Prog, xs: List<Pair<Nat, Asm>>) → Prog {
-    match xs { Nil => base, Cons(q, rest) => oc_join_items(At(base, q.fst, q.snd), rest) }
-}
-
-fn oc_join_emitted(es: List<function_ir_lower_structured::Emitted>, acc: Prog) → Prog {
-    match es { Nil => acc, Cons(e, rest) => oc_join_emitted(rest, oc_join_items(acc, oc_prog_items(e.prog, Nil))) }
-}
-
-record OcScan { labels: NatMap<Nat>, total: Nat, ok: Bool }
-
-fn oc_scan_items(xs: List<Pair<Nat, Asm>>, off: Nat, m: NatMap<Nat>, ok: Bool) → OcScan {
-    match xs {
-        Nil => OcScan(m, off, ok),
-        Cons(q, rest) => {
-            let name = q.fst;
-            let item = q.snd;
-            let no_hole: Bool = match item { Hole(_, _) => False, _ => True };
-            let uniq: Bool = match name { Zero => True, Succ(_) => (nat_map_get(m, name)).is_none() };
-            let m1: NatMap<Nat> = match name { Zero => m, Succ(_) => nat_map_set(m, name, off) };
-            oc_scan_items(rest, off + asm_len(item), m1, ok && no_hole && uniq)
-        },
-    }
-}
-
-fn oc_target_has(m: NatMap<Nat>, target: Nat) → Bool {
-    match target { Zero => False, Succ(_) => (nat_map_get(m, target)).is_some() }
-}
-
-fn oc_item_target_ok(m: NatMap<Nat>, item: Asm) → Bool {
-    match item {
-        Jcc(_, t) => oc_target_has(m, t),
-        Jmp(t) => oc_target_has(m, t),
-        JccShort(_, t) => oc_target_has(m, t),
-        JmpShort(t) => oc_target_has(m, t),
-        CallTo(t) => oc_target_has(m, t),
-        _ => True,
-    }
-}
-
-fn oc_check_items(xs: List<Pair<Nat, Asm>>, m: NatMap<Nat>, labels: Nat → Nat, here: Nat) → Bool {
-    match xs {
-        Nil => True,
-        Cons(q, rest) => {
-            let item = q.snd;
-            item_lands(labels, here, item) && oc_item_target_ok(m, item) && oc_check_items(rest, m, labels, here + asm_len(item))
-        },
-    }
-}
-
-fn oc_bytes_fast(xs: List<Pair<Nat, Asm>>, labels: Nat → Nat, here: Nat, tail: List<BitVec(8)>) → List<BitVec(8)> {
-    match xs {
-        Nil => tail,
-        Cons(q, rest) => {
-            let bs = asm_bytes(no_fills(), labels, here, q.snd);
-            bs ++ oc_bytes_fast(rest, labels, here + asm_len(q.snd), tail)
-        },
-    }
-}
-
-fn oc_labels_fast(labels: Nat → Nat, k, n: Nat) → List<Nat> {
-    match n { Zero => Nil, Succ(m) => Cons(labels(k + 1), oc_labels_fast(labels, k + 1, m)) }
-}
-
-fn oc_start_bytes_fast(total_len, entry_off, budget: Nat) → List<BitVec(8)> {
-    let head = start_head(budget);
-    let call_at = total_len + block_length(head);
-    canonical_block_bytes(head) ++ (CallNear(near_rel(call_at + 5, entry_off)).bytes() ++ (canonical_block_bytes(start_tail()) ++ syscall_bytes()))
-}
-
-fn oc_start_lands_fast(total_len, entry_off, budget: Nat) → Bool {
-    let call_at = total_len + block_length(start_head(budget));
-    asm_same(call_at + 5 + near_rel(call_at + 5, entry_off).sign_extend(32).toNat(), entry_off + Nat::pow(2, 64))
-}
-
-record OcFast {
-    ps: List<function_ir_lower::Place>,
-    emitted: List<function_ir_lower_structured::Emitted>,
-    prog: Prog,
-    items: List<Pair<Nat, Asm>>,
-    scan: OcScan,
-    ok: Bool,
-}
-
-fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat,
-    ps: List<function_ir_lower::Place>, init_names: Nat) → Option<OcFast> {
-    shared(oc_emitted_from(nr, cyclic, guards, rooms, q.routines, 0, ps, init_names), λ es =>
-    match es.len().same(nr) {
-        False => None,
-        True =>
-            shared(oc_join_emitted(es, Start), λ p0 =>
-            shared(match cyclic as λ _ => Prog { False => p0, True => p0.stopped_at(nr + 1) }, λ prog =>
-            shared(oc_prog_items(prog, Nil), λ items =>
-            shared(oc_scan_items(items, 0, NatMap::empty(), True), λ sc =>
-            shared(λ (name: Nat) => (nat_map_get(sc.labels, name)).unwrap_or(0), λ lbls =>
-            Some(OcFast(ps, es, prog, items, sc, sc.ok && oc_check_items(items, sc.labels, lbls, 0) && prog.blocks_read_own()))))))),
-    })
-}
-
-fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
-    nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, init_names: Nat, placement: List<bytes_level_plan::RoutinePlan>, fast: OcFast) → List<Nat> {
-    shared(λ (name: Nat) => (nat_map_get(fast.scan.labels, name)).unwrap_or(0), λ lbls =>
-    shared(lbls(1), λ entry_off =>
-    shared(fast.scan.total, λ total_len =>
-    shared(oc_start_lands_fast(total_len, entry_off, oc_budget()), λ lands =>
-    match (1).leb(nr) && (rooms(0) + 8).leb(oc_budget()) && lands {
-        False => [4, rooms(0) + 8, oc_bool(lands), 1],
-        True => {
-            let layout = [nr, total_len, oc_bool(cyclic), rooms(0)] ++ oc_labels_fast(lbls, 0, nr);
-            let kinds = oc_kinds_of(q);
-            let params = oc_params_of(ds, fs);
-            let start_bs = oc_start_bytes_fast(total_len, entry_off, oc_budget());
-            let bytes = oc_bytes_fast(fast.items, lbls, 0, start_bs).map(λ (b: BitVec(8)) => b.toNat());
-            let places = bytes_level_shared_plan::place_codes(fast.ps);
-            let plans_read = owned_plans::plans_numbers(plans);
-            let tail: List<Nat> = match oc_certify() {
-                False => Nil,
-                True => {
-                    let routines = oc_routines_of(q.routines);
-                    let emits = oc_emits_of(fast.emitted);
-                    let parts_out = oc_parts_from(nr, cyclic, guards, rooms, q.routines, fast.emitted, 0, fast.ps, init_names);
-                    let callees_out = q.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
-                        shared(r.body.callees(), λ cs => Cons(cs.len(), cs) ++ acc), Nil);
-                    let frames_out = q.routines.map(λ (r: bytes_level::Routine) => r.frame(r.slot_cap(), 6));
-                    let actual = bytes_level_shared_plan::placement_frames(q.routines, placement);
-                    let cyc_tail: List<Nat> = match cyclic {
-                        False => Nil,
-                        True => shared(Start.stopped_at(nr + 1), λ sp =>
-                            shared(asm_lens(sp), λ sls =>
-                            oc_pack(Cons(sls.len(), sls ++ sp.numbers()),
-                                oc_pack(guards.foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil),
-                                    oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
-                    };
-                    shared(oc_replay_pack(placed, plans), λ rp =>
-                    oc_pack(routines, oc_pack(rp.inputs, oc_pack(rp.preps, oc_pack(rp.mids, oc_pack(rp.post1s, oc_pack(rp.post2s, oc_pack(rp.post2_starts, oc_pack(rp.post_as, oc_pack(rp.steps, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, oc_pack(actual, cyc_tail)))))))))))))))
-                },
-            };
-            Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
-        },
-    }))))
-}
-
-fn oc_bundle() → List<Nat> {
-    shared(oc_ds(), λ ds =>
-    shared(oc_fs(), λ fs =>
-    shared(owned::place_program(ds, fs), λ r_opt =>
-    shared(oc_plans_of(r_opt), λ plans =>
-    match owned_plans::placed_replayed(r_opt, oc_merge(), plans) {
-        None => Cons(1, oc_place_report(ds, fs)),
-        Some(q) => match q.allocates() {
-            True => match q.plan() {
-                None => Cons(2, q.plan_fail() ++ oc_arities(q.routines)),
-                Some(ps) =>
-                    shared(program_guards(q.routines), λ guards =>
-                    shared(room_table(rooms_rounds(q.routines, guards, q.routines.len() + 1)), λ rooms =>
-                    shared(any_guard(guards), λ cyclic =>
-                    match oc_lower_started(q, ps) {
-                        None => match oc_lower(q, ps) {
-                            None => [3, oc_bool(rooms_settled(q.routines, guards, rooms)), 1],
-                            Some(prog) => match start_fits(q, prog, 0, oc_budget()) {
-                                False => [4, rooms(0) + 8, oc_bool(start_lands(prog, 0, oc_budget())), oc_bool(prog.no_holes())],
-                                True => [3, oc_bool(rooms_settled(q.routines, guards, rooms)), 1],
-                            },
-                        },
-                        Some(started) => {
-                            let nr = q.routines.len();
-                            let layout = [nr, prog_len(started.program), oc_bool(cyclic), rooms(0)] ++ oc_labels(started.program, 0, nr);
-                            let kinds = oc_kinds_of(q);
-                            let params = oc_params_of(ds, fs);
-                            let bytes = assemble(no_fills(), started.program, started.start).map(λ (b: BitVec(8)) => b.toNat());
-                            let places = bytes_level_shared_plan::place_codes(ps);
-                            let plans_read = owned_plans::plans_numbers(plans);
-                            let tail: List<Nat> = match oc_certify() {
-                                False => Nil,
-                                True => shared(asm_lens(started.program), λ sls =>
-                                    oc_pack(oc_routines_of(q.routines),
-                                        oc_pack(Cons(sls.len(), sls ++ started.program.numbers()), Nil))),
-                            };
-                            Cons(0, Cons(1, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
-                        },
-                    }))),
-            },
-            False => match q.plan_parts() {
-                None => Cons(2, q.plan_fail() ++ oc_arities(q.routines)),
-                Some(parts) =>
-                    shared(q.routines.len(), λ nr =>
-                    shared(program_guards(q.routines), λ guards =>
-                    shared(any_guard(guards), λ cyclic =>
-                    shared(room_table(rooms_rounds(q.routines, guards, nr + 1)), λ rooms =>
-                    shared(rooms_settled(q.routines, guards, rooms), λ settled =>
-                    match settled && q.valid() {
-                        False => [3, oc_bool(settled), 0],
-                        True =>
-                            shared(match cyclic as λ _ => Nat { False => nr, True => nr + 1 }, λ init_names =>
-                            match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, Nil, 0), init_names) {
-                                None => [3, oc_bool(settled), 0],
-                                Some(near) =>
-                                    shared(short_pairs(near.prog, nr, init_names), λ pairs =>
-                                    match pairs.is_empty() {
-                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                        False => match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, pairs, 0), init_names) {
-                                            Some(sh) => match sh.ok {
-                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, sh),
-                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                            },
-                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, parts, near), False => [3, oc_bool(settled), 0] },
-                                        },
-                                    }),
-                            }),
-                    }))))),
-            },
-        },
-    }))))
-}
-"#);
-        text.replace("PART_LIMIT", &staged::PART.to_string()).replace("REPLAY_LIMIT", &staged::REPLAY_LIMIT.to_string())
+fn oc_bundle() → List<Nat> {{
+    owned_probe::read_bundle({schema}, {program}, ArenaCode({head_bv}, {end_bv}),
+        {budget}, {merge}, {need_cert}, {part}, {replay_limit})
+}}
+"#)
     }
 
     /// The certificate: what the bytes are, and the lowering's theorems at
@@ -2262,7 +1758,7 @@ fn oc_bundle() → List<Nat> {
 // Recheck: heather check {recheck} <this file>\n");
         let staging = self.staging.as_ref().ok_or("the certificate is written after the probe's reads")?;
         text.push_str(&format!("import {};\n", self.root));
-        for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(if adapter.is_some() { SYSV_IMPORTS } else { &[] }) {
+        for module in certificate_imports().chain(CERT_IMPORTS).chain(if adapter.is_some() { SYSV_IMPORTS } else { &[] }) {
             text.push_str(&format!("import {module};\n"));
         }
         text.push_str(&format!("\nfn {p}_ds() → List<owned::TypeDesc> {{ {} }}\nfn {p}_fs() → List<body::Func> {{ {} }}\nfn {p}_pf() → List<body::Func> {{ owned::program_fns({p}_fs()) }}\n", self.schema, self.program));
@@ -2396,7 +1892,7 @@ impl Defs<'_> {
 //\n\
 // Recheck: heather check {recheck} <this file>\n");
         text.push_str(&format!("import {};\n", self.root));
-        for module in IMPORTS.iter().chain(CERT_IMPORTS).chain(&["bytes_level_alloc"]) { text.push_str(&format!("import {module};\n")); }
+        for module in certificate_imports().chain(CERT_IMPORTS).chain(&["bytes_level_alloc"]) { text.push_str(&format!("import {module};\n")); }
         let (schema, program) = (&self.schema, &self.program);
         let plans = self.plans_def(p);
         let head_bv = u64_bv_expr(*head);
@@ -2804,6 +2300,50 @@ fn source_params(src: &str, name: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_imports_the_client_and_passes_its_options_to_shared_readback() {
+        let mut defs = Defs {
+            root: "client", schema: "client::f::schema".into(), program: "[client::f::ir]".into(),
+            budget: 8192, places: None, staging: None, arena_staging: None, pres: None,
+            plans: None, optimize: true, arena: image::arena_code(DEFAULT_ARENA), allocates: false, certify: true,
+        };
+        let probe = defs.probe();
+        heather_syntax::parse_file(&probe).expect("generated probe must parse");
+        assert!(probe.contains("import client;"));
+        assert!(probe.contains("import owned_probe;"));
+        assert!(probe.contains("owned_probe::read_bundle(client::f::schema, [client::f::ir]"));
+        assert!(probe.contains("8192, True, True"));
+        assert!(!defs.head("ocr", REFUSAL_IMPORTS).contains("import owned_probe;"));
+        defs.program = "client::f::program".into();
+        defs.optimize = false;
+        defs.certify = false;
+        let plain = defs.probe();
+        heather_syntax::parse_file(&plain).expect("unoptimized program probe must parse");
+        assert!(plain.contains("client::f::schema, client::f::program"));
+        assert!(plain.contains("8192, False, False"));
+    }
+
+    #[test]
+    fn batch_validates_all_export_names_before_compiling() {
+        let cwd = std::env::current_dir().unwrap();
+        let parse = |args: &str| options_in(&cwd, &args.split_whitespace().map(String::from).collect::<Vec<_>>());
+        let exports = parse("file.hthr f T::g --asm-dir .").unwrap();
+        assert_eq!(exports.len(), 2);
+        assert!(exports[0].asm.as_ref().unwrap().ends_with("f.s"));
+        assert!(exports[1].asm.as_ref().unwrap().ends_with("T_g.s"));
+        for bad in [
+            "file.hthr f g --asm both.s",
+            "file.hthr f f --asm-dir .",
+            "file.hthr T::g T_g --asm-dir .",
+            "file.hthr f ../escape --asm-dir .",
+            "file.hthr f g --asm-dir . --symbol one",
+            "file.hthr f g --asm-dir . --no-certify",
+            "file.hthr f g --asm-dir . --run",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parameter_names_are_read_off_the_source() {

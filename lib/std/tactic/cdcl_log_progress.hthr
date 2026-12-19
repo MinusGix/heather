@@ -1,0 +1,217 @@
+// A checked refutation leaves no Boolean model of the input and
+// the extracted Horn rules. RUP steps can be forgotten entirely.
+// Truth values here need not respect congruence or application.
+import logic;
+import bool;
+import nat;
+import list;
+import cdcl_grind;
+import nat_map;
+import lrat;
+import bitblast;
+import hgrind_core;
+import cc_dag;
+import cc_clause;
+import cdcl_replay_progress;
+import cdcl_index_tactic;
+
+fn CGKnown(eqs: List<HGEq>, v: Nat → Bool) → Type {
+    (i: Nat) → cg_known(eqs, i) = True → v(i) = True
+}
+
+theorem cg_support_true(ids: List<Nat>, v: Nat → Bool):
+    clause_true(negated_inputs(ids), v) = False → (i: Nat) → Mem(i, ids) → v(i) = True {
+    match ids {
+        Nil => λ _ _ bad => false_elim(bad),
+        Cons(j, rest) => λ no i mem => {
+            let parts = lit_true(Neg(j).code(), v).or_false_parts(clause_true(negated_inputs(rest), v), no);
+            match mem {
+                Inl(eq) => { rewrite eq; v(j).not_false_iff().mp(trans(sym(Neg(j).code_true(v)), parts.left)) },
+                Inr(m) => cg_support_true(rest, v, parts.right, i, m),
+            }
+        },
+    }
+}
+
+theorem cg_rule_true(i: Nat, dag: CCDag, v: Nat → Bool, eqs: List<HGEq>,
+    rule: ((j: Nat) → Mem(j, dag.support().filter(λ k => !cg_known(eqs, k))) → v(j) = True) → v(i) = True):
+    clause_true(CCTheory(i, dag).lits(), v) = True {
+    let neg = negated_inputs(dag.support());
+    let yes = lit_true(Pos(i).code(), v).or_true_iff(clause_true(neg, v)).mpr;
+    match test: clause_true(neg, v) {
+        True => yes(Inr(test)),
+        False => {
+            let head = rule(λ j m => cg_support_true(dag.support(), v, test, j,
+                dag.support().mem_filter(j, λ k => !cg_known(eqs, k), m)));
+            yes(Inl(trans(Pos(i).code_true(v), head)))
+        },
+    }
+}
+
+theorem cg_rules_step(i: Nat, dag: CCDag, v: Nat → Bool, eqs: List<HGEq>, d: Nat,
+    rest: List<CGLemma>, known: CGKnown(eqs, v)):
+    CGHorn(if cg_known(eqs, i) { rest } else {
+        Cons(CGLemma(i, dag, dag.support().filter(λ k => !cg_known(eqs, k)), (i + 1).leb(d)), rest)
+    }, v) → clause_true(CCTheory(i, dag).lits(), v) = True ∧ CGHorn(rest, v) {
+    let e = CGLemma(i, dag, dag.support().filter(λ k => !cg_known(eqs, k)), (i + 1).leb(d));
+    match hit: cg_known(eqs, i) {
+        True => λ horn => And(cg_rule_true(i, dag, v, eqs, λ _ => known(i, hit)), horn),
+        False => λ horn => And(cg_rule_true(i, dag, v, eqs, horn(e, Inl(refl))), λ x m => horn(x, Inr(m))),
+    }
+}
+
+theorem cg_rup_true(db: List<List<Nat>>, c, hints: List<Nat>, v: Nat → Bool, prior: all_true(db, v) = True,
+    ok: rup(formula_of(db), falsify(c, MEmpty), hints) = True): clause_true(c, v) = True {
+    match ans: clause_true(c, v) {
+        True => ans,
+        False => false_elim(rup_sound(formula_of(db), v,
+            holds_formula_from(db, v, 1, MEmpty, holds_empty(v), prior), hints, falsify(c, MEmpty),
+            falsify_agrees(c, MEmpty, v, agrees_empty(v), ans), ok)),
+    }
+}
+
+theorem cg_database_true(p: CCProblem, log: List<CCLearned>, d: Nat, v: Nat → Bool,
+    known: CGKnown(p.atoms, v), input: all_true(p.cnf, v) = True):
+    p.check_log(log) = True → CGHorn(cg_rules(log, p.atoms, d), v) → all_true(p.database(log), v) = True {
+    match log {
+        Nil => λ _ _ => input,
+        Cons(e, rest) => match e {
+            CCTheory(i, dag) => λ checked horn => {
+                let step = cg_rules_step(i, dag, v, p.atoms, d, cg_rules(rest, p.atoms, d), known, horn);
+                let prior = cg_database_true(p, rest, d, v, known, input, Bool::and_true_split(checked).left, step.right);
+                clause_true(CCTheory(i, dag).lits(), v).and_true_of(all_true(p.database(rest), v), step.left, prior)
+            },
+            CCRup(c, hints) => λ checked horn => {
+                let parts = Bool::and_true_split(checked);
+                let prior = cg_database_true(p, rest, d, v, known, input, parts.left, horn);
+                clause_true(c, v).and_true_of(all_true(p.database(rest), v),
+                    cg_rup_true(p.database(rest), c, hints, v, prior, parts.right), prior)
+            },
+        },
+    }
+}
+
+theorem cg_log_refutes(p: CCProblem, log: List<CCLearned>, d: Nat, v: Nat → Bool,
+    known: CGKnown(p.atoms, v), input: all_true(p.cnf, v) = True):
+    p.refutes(log) = True → CGHorn(cg_rules(log, p.atoms, d), v) → False {
+    match log {
+        Cons(CCRup(Nil, hs), rest) => λ ok horn =>
+            absurd(cg_database_true(p, Cons(CCRup([], hs), rest), d, v, known, input, ok, horn)),
+        _ => λ bad _ => absurd(bad),
+    }
+}
+
+// Extend a putative model of just the relevant cases. Known facts and
+// omitted cases can be made true without enabling a single new rule.
+fn CGFresh(eqs: List<HGEq>, rs: List<CGLemma>) → Type {
+    (e: CGLemma) → Mem(e, rs) → (i: Nat) → Mem(i, e.missing) → cg_known(eqs, i) = False
+}
+
+theorem cg_rules_fresh(log: List<CCLearned>, eqs: List<HGEq>, d: Nat):
+    CGFresh(eqs, cg_rules(log, eqs, d)) {
+    match log {
+        Nil => λ _ bad => false_elim(bad),
+        Cons(e, rest) => {
+            let tail = cg_rules_fresh(rest, eqs, d);
+            match e {
+                CCRup(_, _) => tail,
+                CCTheory(h, dag) => match cg_known(eqs, h) {
+                    True => tail,
+                    False => λ x m => match m {
+                        Inr(mem) => tail(x, mem),
+                        Inl(eq) => {
+                            rewrite eq;
+                            λ i mem => cg_known(eqs, i).not_true_iff().mp(
+                                dag.support().mem_filter_holds(i, λ j => !cg_known(eqs, j), mem))
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn cg_used(rs: List<CGLemma>, i: Nat) → Bool {
+    rs.any_bit(λ e => e.missing.any_bit(λ j => j.same(i)))
+}
+
+theorem cg_used_iff(rs: List<CGLemma>, i: Nat):
+    cg_used(rs, i) = True ↔ (∃ e: CGLemma, Mem(e, rs) ∧ Mem(i, e.missing)) {
+    let uses = λ (e: CGLemma) => e.missing.any_bit(λ j => j.same(i));
+    let any = rs.any_bit_true_iff(uses);
+    Iff(λ yes => {
+        let ⟨e, m, hit⟩ = any.mp(yes);
+        let ⟨j, mem, eq⟩ = e.missing.any_bit_true_iff(λ k => k.same(i)).mp(hit);
+        Exists(e, And(m, rewrite(j.same_sound(i, eq), in := mem)))
+    }, λ h => {
+        let ⟨e, m, mem⟩ = h;
+        let hit = e.missing.any_bit_true_iff(λ k => k.same(i)).mpr(Exists(i, And(mem, i.same_self())));
+        any.mpr(Exists(e, And(m, hit)))
+    })
+}
+
+fn cg_extend_model(d: Nat, rs: List<CGLemma>, v: Nat → Bool, i: Nat) → Bool {
+    v(i) || (d.leb(i) && !cg_used(rs, i))
+}
+
+theorem cg_extend_horn(d: Nat, rs: List<CGLemma>, v: Nat → Bool, closed: CGHorn(rs, v)):
+    CGHorn(rs, cg_extend_model(d, rs, v)) {
+    λ e m premises => {
+        let yes = closed(e, m, λ i mem => {
+            let hit = cg_used_iff(rs, i).mpr(Exists(e, And(m, mem)));
+            match Bool::or_true_split(premises(i, mem)) {
+                Inl(h) => h,
+                Inr(h) => absurd(trans(sym(hit), Bool::not_true_split(Bool::and_true_split(h).right))),
+            }
+        });
+        v(e.head).or_true_iff(d.leb(e.head) && !cg_used(rs, e.head)).mpr(Inl(yes))
+    }
+}
+
+theorem cg_extend_known(d: Nat, rs: List<CGLemma>, v: Nat → Bool, eqs: List<HGEq>,
+    fresh: CGFresh(eqs, rs), pos: (i: Nat) → cg_known(eqs, i) = True → d <= i):
+    CGKnown(eqs, cg_extend_model(d, rs, v)) {
+    λ i known => {
+        let off: (cg_used(rs, i) = False) = match hit: cg_used(rs, i) {
+            False => refl,
+            True => {
+                let ⟨e, m, mem⟩ = cg_used_iff(rs, i).mp(hit);
+                absurd(trans(sym(known), fresh(e, m, i, mem)))
+            },
+        };
+        let added = d.leb(i).and_true_of(!cg_used(rs, i), d.leb_true(i, pos(i, known)), cg_used(rs, i).not_true_iff().mpr(off));
+        v(i).or_true_iff(d.leb(i) && !cg_used(rs, i)).mpr(Inr(added))
+    }
+}
+
+theorem cg_contains_first(t: CGTree): t.contains(t.first()) = True {
+    match t {
+        CGLeaf(i) => i.same_self(),
+        CGFork(_, l, r) => l.contains(l.first()).or_true_iff(r.contains(l.first())).mpr(Inl(cg_contains_first(l))),
+    }
+}
+
+theorem cg_extend_choices(d: Nat, rs: List<CGLemma>, v: Nat → Bool, xs: List<CGCase>,
+    pos: (c: CGCase) → Mem(c, xs) → d <= c.tree.first(),
+    choices: CGChoices(xs.filter(cg_relevant(rs)), v)):
+    CGChoices(xs, cg_extend_model(d, rs, v)) {
+    λ c m => {
+        let i = c.tree.first();
+        let take: (cg_relevant(rs, c) = True → CGHitCase(c.tree, cg_extend_model(d, rs, v))) = λ yes => {
+            let ⟨j, hit, on⟩ = choices(c, xs.mem_filter_keep(c, cg_relevant(rs), yes, m));
+            Exists(j, And(hit, v(j).or_true_iff(d.leb(j) && !cg_used(rs, j)).mpr(Inl(on))))
+        };
+        let first = cg_contains_first(c.tree);
+        match used: cg_used(rs, i) {
+            True => {
+                let ⟨e, mem, need⟩ = cg_used_iff(rs, i).mp(used);
+                let hit = e.missing.any_bit_true_iff(CGTree::contains(c.tree)).mpr(Exists(i, And(need, first)));
+                take(rs.any_bit_true_iff(λ x => x.missing.any_bit(CGTree::contains(c.tree))).mpr(Exists(e, And(mem, hit))))
+            },
+            False => {
+                let on = d.leb(i).and_true_of(!cg_used(rs, i), d.leb_true(i, pos(c, m)), cg_used(rs, i).not_true_iff().mpr(used));
+                Exists(i, And(first, v(i).or_true_iff(d.leb(i) && !cg_used(rs, i)).mpr(Inr(on))))
+            },
+        }
+    }
+}

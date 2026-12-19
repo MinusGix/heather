@@ -1,0 +1,42 @@
+// A landing check constrains the actual gap in the source layout. Both
+// directions use the end of the instruction as their reference point.
+import bitvec;
+import bitvec_signed;
+import bool;
+import logic;
+import nat;
+import x86_64_layout;
+
+theorem relative_check_bounds(k, limit, end, to: Nat, d: BitVec(k + 1),
+    half: Nat::pow(2, k) = limit + 1,
+    ok: ((!d.sign_bit() && asm_same(end + d.toNat(), to)) ||
+        (d.sign_bit() && asm_same(end, to + d.complement().toNat() + 1))) = True):
+    (to <= end + limit) ∧ (end <= to + (limit + 1)) {
+    match Bool::or_true_split(ok) {
+        Inl(ahead) => {
+            let both = Bool::and_true_parts(!d.sign_bit(), asm_same(end + d.toNat(), to), ahead);
+            let gap = asm_same_eq(end + d.toNat(), to, both.right);
+            let small = BitVec::toNat_lt_half_of_sign_false(k, d, Bool::not_true_split(both.left));
+            ⟨{ omega }, { omega }⟩
+        },
+        Inr(behind) => {
+            let both = Bool::and_true_parts(d.sign_bit(), asm_same(end, to + d.complement().toNat() + 1), behind);
+            let gap = asm_same_eq(end, to + d.complement().toNat() + 1, both.right);
+            let large = BitVec::half_le_toNat_of_sign_true(k, d, both.left);
+            let sum = trans(BitVec::complement_toNat_add(k + 1, d), Nat::pow_two_succ_add(k));
+            ⟨{ omega }, { omega }⟩
+        },
+    }
+}
+
+theorem near_check_bounds(here, size: Nat, d: BitVec(32), to: Nat,
+    ok: (near_check_forward(here, size, d, to) || near_check_back(here, size, d, to)) = True):
+    (to <= here + size + 2147483647) ∧ (here + size <= to + 2147483648) {
+    relative_check_bounds(31, 2147483647, here + size, to, d, refl, ok)
+}
+
+theorem short_check_bounds(here: Nat, d: BitVec(8), to: Nat,
+    ok: (short_check_forward(here, d, to) || short_check_back(here, d, to)) = True):
+    (to <= here + 2 + 127) ∧ (here + 2 <= to + 128) {
+    relative_check_bounds(7, 127, here + 2, to, d, refl, ok)
+}

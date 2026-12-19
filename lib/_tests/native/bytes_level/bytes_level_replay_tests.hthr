@@ -87,6 +87,17 @@ theorem plus_one_refused(): replay(table(), plus(1), plan_of(plus(0))) = None { 
 theorem plus_one_kept(): leaf_of(optimized([], plus(1))) = leaf_of(plus(1)) { refl }
 
 // ---------------------------------------------------------------------------
+// Demands travel against producer order across multiple passes. Both
+// arms produce id 2. Keep both operands and the original view order.
+fn demand_chain() → Routine {
+    Routine([word_id(0), word_id(1)], Seq(Branch(1, Leaf([Compute(Move(64, 2, 0))]), Leaf([Compute(Move(64, 2, 1))])),
+        Leaf([Compute(Move(64, 3, 2)), Compute(Move(64, 4, 3))])), [word_id(4)])
+}
+
+theorem incremental_demands_match(): search_views(demand_chain()) = routine_views(demand_chain()) { refl }
+
+theorem no_demands_match(): search_views(Routine([], Leaf([]), [])) = [] { refl }
+
 // A dead node dropped
 
 fn spare() → Program { one_x([Compute(Move(64, 3, 0)), Compute(Const(64, 1, 9)), Compute(Move(64, 2, 3))], 2) }

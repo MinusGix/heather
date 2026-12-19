@@ -1,0 +1,226 @@
+// At a routine boundary, frame_moves must stop even when the preceding
+// routine exits with no body places left. A bare CallSlots would be read
+// as a register copy and a bare Slot as a frame move.
+import bytes_level;
+import bytes_level_plan;
+import bytes_level_plan_finish;
+import bytes_level_plan_induct;
+import bytes_level_frame;
+import bytes_level_emission;
+import function_ir_lower;
+import x86_64_asm;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+fn StopsMoves(ps: List<Place>) → Type {
+    match ps { Cons(CallSlots(_), _) => False, Cons(Slot(_, _, _), _) => False, _ => True }
+}
+
+theorem stop_moves(ps: List<Place>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>):
+    StopsMoves(ps) → frame_moves(saves, slots, prog, file, frame, ps) = Some(Moved(prog, file, frame, ps)) {
+    match ps {
+        Nil => λ _ => refl,
+        Cons(p, _) => match p {
+            CallSlots(_) => λ h => false_elim(h),
+            Slot(_, _, _) => λ h => false_elim(h),
+            _ => λ _ => refl,
+        },
+    }
+}
+
+fn RoutinePlan::Boundary(self row: RoutinePlan) → Type {
+    StopsMoves(row.header) ∧ (row.header = [] → StopsMoves(row.body))
+}
+
+theorem body_stops_moves(ps: List<Place>):
+    body_needs_header(ps) = False → frame_need(ps) = 0 → StopsMoves(ps) {
+    match ps {
+        Nil => λ _ _ => trivial,
+        Cons(p, rest) => match p {
+            CallSlots(_) => λ bad _ => absurd(bad),
+            Slot(k, _, _) => λ _ eq => {
+                let le = (k + 1).le_max_l(frame_need(rest));
+                let no: (k + 1 <= 0) = j(eq, λ x _ => k + 1 <= x, le);
+                false_elim(no)
+            },
+            _ => λ _ _ => trivial,
+        },
+    }
+}
+
+theorem standard_boundary(r: Routine, body: List<Place>):
+    RoutinePlan(plan_header(r, body), body).Boundary() {
+    let count = places_spills_used(body).max(frame_need(body));
+    let needs = r.body.calls() || !frame_need(body).same(0);
+    let header = λ (u: Nat) (h: Bool) (s: Bool) => {
+        let a: List<Place> = match u {
+            Zero => match h || s { True => [Saving(0)], False => [] },
+            Succ(m) => [Saving(m + 1)],
+        };
+        let b: List<Place> = match s { True => [CallSlots(count)], False => match h { True => [CallSlots(0)], False => [] } };
+        a ++ b
+    };
+    let prove: (u: Nat) → (h: Bool) → (s: Bool) → (h = False → s = False → StopsMoves(body)) →
+        RoutinePlan(header(u, h, s), body).Boundary() =
+        λ u h s => match u {
+            Succ(_) => λ _ => ⟨trivial, λ no => absurd(no)⟩,
+            Zero => match h {
+                True => λ _ => ⟨trivial, λ no => absurd(no)⟩,
+                False => match s {
+                    True => λ _ => ⟨trivial, λ no => absurd(no)⟩,
+                    False => λ yes => ⟨trivial, λ _ => yes(refl, refl)⟩,
+                },
+            },
+        };
+    prove(places_saves_used(body), body_needs_header(body), needs, λ h s => {
+        let zero = Bool::or_false_parts(r.body.calls(), !frame_need(body).same(0), s).right;
+        let eq = Bool::not_false_split(zero);
+        body_stops_moves(body, h, frame_need(body).same_sound(0, eq))
+    })
+}
+
+theorem append_stops(xs, ys: List<Place>): StopsMoves(xs) → StopsMoves(ys) → StopsMoves(xs ++ ys) {
+    match xs {
+        Nil => λ _ s => s,
+        Cons(p, _) => match p {
+            Slot(_, _, _) => λ bad _ => bad,
+            CallSlots(_) => λ bad _ => bad,
+            _ => λ _ _ => trivial,
+        },
+    }
+}
+
+theorem separated_stops(xs, ys: List<Place>, ok: StopsMoves(xs)): StopsMoves(separated_header(xs, ys)) {
+    match ys {
+        Nil => ok,
+        Cons(p, _) => match p {
+            Saving(_) => match xs { Nil => trivial, Cons(_, _) => ok },
+            CallSlots(_) => match xs { Nil => trivial, Cons(_, _) => ok },
+            _ => ok,
+        },
+    }
+}
+
+theorem RoutinePlan::placed_stops(self rp: RoutinePlan, labels: List<Nat>):
+    rp.Boundary() → StopsMoves(rp.placed(labels)) {
+    match rp {
+        RoutinePlan(h, _) => match h {
+            Nil => λ ok => match labels { Nil => ok.right(refl), Cons(_, _) => trivial },
+            Cons(p, _) => match p {
+                Slot(_, _, _) => λ ok => ok.left,
+                CallSlots(_) => λ ok => ok.left,
+                _ => λ _ => trivial,
+            },
+        },
+    }
+}
+
+theorem joined_stops(row: RoutinePlan, here, tail: List<Place>, head: StopsMoves(here), rest: StopsMoves(tail)):
+    StopsMoves(joined_short(row, here, tail)) {
+    match row.body {
+        Cons(_, _) => append_stops(here, tail, head, rest),
+        Nil => {
+            let after: List<Place> = match tail { Cons(Short(_), _) => Cons(Saving(0), tail), _ => tail };
+            let ok: StopsMoves(after) = (match tail as λ ps => StopsMoves(ps) →
+                StopsMoves(match ps { Cons(Short(_), _) => Cons(Saving(0), ps), _ => ps }) {
+                Nil => λ _ => trivial,
+                Cons(p, _) => match p { Short(_) => λ _ => trivial, _ => λ h => h },
+            })(rest);
+            append_stops(separated_header(here, after), after, separated_stops(here, after, head), ok)
+        },
+    }
+}
+
+fn Boundaries(parts: List<RoutinePlan>) → Type {
+    match parts { Nil => True, Cons(row, rest) => row.Boundary() ∧ Boundaries(rest) }
+}
+
+theorem boundaries_before(row: RoutinePlan, more: List<RoutinePlan>):
+    row.Boundary() → Boundaries(more) → Boundaries(row.before(more)) {
+    match more {
+        Nil => λ h _ => ⟨h, trivial⟩,
+        Cons(next, _) => match row {
+            RoutinePlan(h, body) => match body {
+                Nil => λ a b => ⟨⟨separated_stops(h, next.header, a.left), λ _ => trivial⟩, b⟩,
+                Cons(_, _) => λ a b => ⟨a, b⟩,
+            },
+        },
+    }
+}
+
+// Applies at every suffix and for arbitrary label selections.
+theorem placed_stops(parts: List<RoutinePlan>, pairs: List<Pair<Nat, Nat>>, k: Nat):
+    Boundaries(parts) → StopsMoves(placed_parts(parts, pairs, k)) {
+    match parts {
+        Nil => λ _ => trivial,
+        Cons(row, rest) => λ h => {
+            let here = row.placed(shorts_of(pairs, k));
+            let tail = placed_parts(rest, pairs, k + 1);
+            let head = row.placed_stops(shorts_of(pairs, k), h.left);
+            let more = placed_stops(rest, pairs, k + 1, h.right);
+            match pairs {
+                Nil => append_stops(here, tail, head, more),
+                Cons(_, _) => joined_stops(row, here, tail, head, more),
+            }
+        },
+    }
+}
+
+theorem from_boundaries(rs: List<Routine>, bound, most: Nat, policy: MCorePolicy, guards: List<List<Nat>>,
+    good: (r: Routine) → (gs: List<Nat>) → r.plan_policy(bound, most, policy, guarded := gs).All(RoutinePlan::Boundary)):
+    (k: Nat) → plan_from(rs, bound, most, policy, guards, k).parts().All(Boundaries) {
+    match rs {
+        Nil => λ _ => trivial,
+        Cons(r, rest) => λ k => {
+            let gs = guards_at(guards, k);
+            let plan = r.plan_policy(bound, most, policy, guarded := gs);
+            match found: r.plan_policy(bound, most, policy, guarded := guards_at(guards, k)) {
+                None => trivial,
+                Some(row) => {
+                    let head = plan.all_some(RoutinePlan::Boundary, row, found, good(r, gs));
+                    let held = from_boundaries(rest, bound, most, policy, guards, good, k + 1);
+                    match tail: plan_from(rest, bound, most, policy, guards, k + 1) {
+                        PlanFailed(_) => trivial,
+                        PlansFound(parts) => boundaries_before(row, parts, head, held),
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem drop_boundaries(parts: List<RoutinePlan>): (k: Nat) → Boundaries(parts) → Boundaries(parts.drop(k)) {
+    match parts {
+        Nil => λ _ _ => trivial,
+        Cons(_, rest) => λ k => match k {
+            Zero => λ h => h,
+            Succ(i) => λ h => drop_boundaries(rest, i, h.right),
+        },
+    }
+}
+
+theorem Program::plan_boundaries(self p: Program, policy: MCorePolicy):
+    p.plan_parts_with(policy).All(Boundaries) {
+    let guards = program_guards(p.routines);
+    let most = match any_guard(guards) { True => 5, False => 6 };
+    let bound = p.routines.len();
+    from_boundaries(p.routines, bound, most, policy, guards, λ r gs =>
+        r.policy_all(bound, most, policy, gs, RoutinePlan::Boundary, λ saves spare top =>
+            r.finish_all(saves, spare, top, RoutinePlan::Boundary, λ body => standard_boundary(r, body),
+                λ s n body => ⟨trivial, λ bad => absurd(bad)⟩)), 0)
+}
+
+// Neither the near walk nor the retry can mistake the start of the
+// next planned row for a copy or spill belonging to the previous row.
+theorem Program::frame_moves_stop(self p: Program, parts: List<RoutinePlan>, planned: p.plan_parts() = Some(parts),
+    k: Nat, pairs: List<Pair<Nat, Nat>>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>):
+    frame_moves(saves, slots, prog, file, frame, placed_parts(parts.drop(k), pairs, k)) =
+        Some(Moved(prog, file, frame, placed_parts(parts.drop(k), pairs, k))) {
+    let all = p.plan_parts().all_some(Boundaries, parts, planned, p.plan_boundaries(MCorePolicy::zen3()));
+    stop_moves(placed_parts(parts.drop(k), pairs, k), saves, slots, prog, file, frame,
+        placed_stops(parts.drop(k), pairs, k, drop_boundaries(parts, k, all)))
+}

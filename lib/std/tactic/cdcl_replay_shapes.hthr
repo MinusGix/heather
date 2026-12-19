@@ -1,0 +1,274 @@
+// The reader records enough information to open both child contexts.
+// This survives scheduling and transport to a common conclusion.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import tactic;
+import reflect_kit;
+import hgrind_core;
+import cc_dag;
+import dag_grind;
+import cdcl_grind;
+import cdcl_index_reader;
+import cdcl_index_scores;
+import cdcl_replay_cases;
+import cdcl_dag_replay;
+
+fn CGArgs(s: SnapInfo, n: Nat) → Type {
+    ∃ i: Nat, ∃ j: Nat, two_args(s.args_of(n)) = Some(Pair(i, j))
+}
+
+fn CGShape(s: SnapInfo, t: CGTree) → Type {
+    match t {
+        CGLeaf(_) => True,
+        CGFork(n, l, r) => CGArgs(s, n) ∧ CGShape(s, l) ∧ CGShape(s, r),
+    }
+}
+
+fn CGBlanks(xs: List<HGEq>) → Type { (h: HGEq) → Mem(h, xs) → h.proof = Blank }
+
+theorem cg_blanks_append(xs, ys: List<HGEq>, l: CGBlanks(xs), r: CGBlanks(ys)): CGBlanks(xs ++ ys) {
+    λ h m => match xs.mem_append(ys, h, m) { Inl(a) => l(h, a), Inr(b) => r(h, b) }
+}
+
+fn CGParsed(s: SnapInfo, o: Option<CGRead>) → Type {
+    match o { None => True, Some(c) => CGShape(s, c.tree) ∧ CGBlanks(c.atoms) }
+}
+
+theorem cg_shape_pair(s: SnapInfo, node, first: Nat, args: CGArgs(s, node), l: Option<CGRead>, r: Nat → Option<CGRead>):
+    CGParsed(s, l) → ((i: Nat) → CGParsed(s, r(i))) → CGParsed(s, cg_read_both(node, first, l, r)) {
+    match l {
+        None => λ _ _ => trivial,
+        Some(x) => λ hl hr => {
+            let go: ((o: Option<CGRead>) → CGParsed(s, o) → CGParsed(s, match o {
+                None => None, Some(y) => Some(CGRead(CGFork(node, x.tree, y.tree), x.atoms ++ y.atoms))
+            })) = λ o => match o {None => λ _ => trivial, Some(y) => λ h => And(And(args, And(hl.left, h.left)), cg_blanks_append(x.atoms, y.atoms, hl.right, h.right))};
+            go(r(first + x.atoms.len()), hr(first + x.atoms.len()))
+        },
+    }
+}
+
+theorem cg_shape_head(s: SnapInfo, head: SHead, ty: Option<GlobalRef>, e: HGEq, first: Nat, o: Option<CGRead>,
+    blank: e.proof = Blank, ok: CGParsed(s, o)): CGParsed(s, match head {
+        SEq => Some(CGRead(CGLeaf(first), [e])),
+        _ => if head.is(ty) {o} else {None},
+    }) {
+    let go: ((v: Bool) → CGParsed(s, if v {o} else {None})) = λ v => match v {True => ok, False => trivial};
+    match head {
+        SEq => And(trivial, λ h m => match m {
+            Inl(eq) => {rewrite eq; blank}, Inr(bad) => false_elim(bad)
+        }),
+        SGlobal(g, name) => go(SGlobal(g, name).is(ty)), _ => trivial
+    }
+}
+
+theorem cg_read_shape(fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph, node, first: Nat):
+    CGParsed(s, cg_read(fuel, r, s, g, node, first)) {
+    match fuel {
+        Zero => trivial,
+        Succ(k) => {
+            let head = s.head_of(node);
+            let ty = r.lg.or_ty;
+            let go: ((args: Option<Pair<Nat, Nat>>) → two_args(s.args_of(node)) = args → CGParsed(s, match args {
+                None => None,
+                Some(Pair(a, b)) => match head {
+                    SEq => Some(CGRead(CGLeaf(first), [HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Blank)])),
+                    _ => if head.is(ty) {
+                        cg_read_both(node, first, cg_read(k, r, s, g, a, first), cg_read(k, r, s, g, b))
+                    } else {None},
+                },
+            })) = λ args => match args {
+                None => λ _ => trivial,
+                Some(Pair(a, b)) => λ eq => {
+                    let l = cg_read(k, r, s, g, a, first);
+                    let t = cg_read(k, r, s, g, b);
+                    let ok = cg_shape_pair(s, node, first, Exists(a, Exists(b, eq)), l, t, cg_read_shape(k, r, s, g, a, first),
+                        λ i => cg_read_shape(k, r, s, g, b, i));
+                    cg_shape_head(s, head, ty, HGEq(g.cc_of_snap(a), g.cc_of_snap(b), Blank), first, cg_read_both(node, first, l, t), refl, ok)
+                },
+            };
+            go(two_args(s.args_of(node)), refl)
+        },
+    }
+}
+
+fn CGShaped(s: SnapInfo, xs: List<CGCase>) → Type {
+    (c: CGCase) → Mem(c, xs) → CGShape(s, c.tree) ∧ CGPresent(c.proof) = True
+}
+
+theorem cg_shape_cons(s: SnapInfo, t: CGTree, x: LocalRef, xs: List<CGCase>, shape: CGShape(s, t), ok: CGShaped(s, xs)):
+    CGShaped(s, Cons(CGCase(t, Local(x)), xs)) {
+    λ c m => match m {
+        Inl(eq) => {rewrite eq; And(shape, refl)},
+        Inr(mem) => ok(c, mem),
+    }
+}
+
+theorem cg_extend_shape(s: SnapInfo, q: CGInput, l: SnapLocal, o: Option<CGRead>, ok: CGShaped(s, q.splits)):
+    CGParsed(s, o) → CGShaped(s, cg_extend(q, l, o).splits) {
+    match o {None => λ _ => ok, Some(c) => λ shape => cg_shape_cons(s, c.tree, l.local.ref, q.splits, shape.left, ok)}
+}
+
+theorem cg_inputs_shape(ls: List<SnapLocal>, r: HGRefs, s: SnapInfo, g: CCGraph, q: CGInput, ok: CGShaped(s, q.splits)):
+    CGShaped(s, cg_inputs(ls, r, s, g, q).splits) {
+    match ls {
+        Nil => ok,
+        Cons(l, rest) => {
+            let first = q.atoms.len();
+            let o = cg_read(s.nodes.len(), r, s, g, l.ty, first);
+            let guard: ((v: Bool) → CGParsed(s, if v {o} else {None})) = λ v => match v {
+                False => trivial, True => cg_read_shape(s.nodes.len(), r, s, g, l.ty, first)
+            };
+            let test = s.head_of(l.ty).is(r.lg.or_ty);
+            let read = if test {o} else {None};
+            cg_inputs_shape(rest, r, s, g, cg_extend(q, l, read), cg_extend_shape(s, q, l, read, ok, guard(test)))
+        },
+    }
+}
+
+theorem cg_shape_filter(s: SnapInfo, xs: List<CGCase>, keep: CGCase → Bool, ok: CGShaped(s, xs)):
+    CGShaped(s, xs.filter(keep)) { λ c m => ok(c, xs.mem_filter(c, keep, m)) }
+
+theorem cg_shape_front(s: SnapInfo, xs: List<CGCase>, c: CGCase, b: Pair<CGCase, CGScore>, ok: CGShaped(s, xs),
+    best: Mem(b.fst, xs)): CGShaped(s, cg_front(xs, c, b)) {
+    let id = b.fst.tree.first();
+    let keep = λ (x: CGCase) => !x.tree.first().same(id);
+    let go: ((v: Bool) → CGShaped(s, if v {xs} else {Cons(b.fst, xs.filter(keep))})) = λ v => match v {
+        True => ok,
+        False => λ x m => match m {
+            Inl(eq) => {rewrite eq; ok(b.fst, best)},
+            Inr(mem) => cg_shape_filter(s, xs, keep, ok, x, mem),
+        },
+    };
+    go(id.same(c.tree.first()))
+}
+
+theorem cg_shape_by(s: SnapInfo, xs: List<CGCase>, rank: CGTree → CGScore):
+    CGShaped(s, xs) → CGShaped(s, cg_schedule_by(xs, rank)) {
+    match xs {
+        Nil => λ h => h,
+        Cons(c, rest) => match rest {
+            Nil => λ h => h,
+            Cons(d, more) => λ h => {
+                let tail = Cons(d, more);
+                let all = Cons(c, tail);
+                let init = Pair(c, rank(c.tree));
+                let best = tail.foldl(cg_better_case(rank), init);
+                let go: ((t: CGTree) → CGShaped(s, match t {
+                    CGLeaf(_) => all, CGFork(_, _, _) => cg_front(all, c, best)
+                })) = λ t => match t {
+                    CGLeaf(_) => h,
+                    CGFork(_, _, _) => cg_shape_front(s, all, c, best, h, cg_best_mem(all, tail, rank, init, Inl(refl), λ _ m => Inr(m))),
+                };
+                go(c.tree)
+            },
+        },
+    }
+}
+
+theorem cg_shape_schedule(s: SnapInfo, a: CGAgenda, xs: List<CGCase>, ok: CGShaped(s, xs)):
+    CGShaped(s, a.schedule(xs)) {
+    match a {
+        CGScan(rs) => cg_shape_by(s, xs, λ t => t.score(rs), ok),
+        CGIndexed(q) => cg_shape_by(s, xs, λ t => q.score(t), ok),
+    }
+}
+
+fn CGJoinShape(s: SnapInfo, j: CGJoin) → Type {
+    match j {
+        CGCast(_) => True,
+        CGEither(n, l, r) => CGArgs(s, n) ∧ CGJoinShape(s, l) ∧ CGJoinShape(s, r),
+    }
+}
+
+fn CGPlan(s: SnapInfo, o: Option<CGJoin>) → Type {
+    match o {None => True, Some(j) => CGJoinShape(s, j)}
+}
+
+theorem cg_transport_shape(s: SnapInfo, r: HGRefs, g: CCGraph, u: DagTable<Expr>, h: HGEq, a, b: Nat, flip: Bool):
+    CGPlan(s, cg_transport(r, g, u, h, a, b, flip)) {
+    let l = if h.lhs.same(a) {None} else {dag_read(r, g, u, h.lhs, a)};
+    let t = if b.same(h.rhs) {None} else {dag_read(r, g, u, b, h.rhs)};
+    let go: ((x: Bool) → (y: Bool) → (f: Expr → Expr) →
+        CGPlan(s, if x {None} else {if y {None} else {Some(CGCast(f))}})) =
+        λ x y _ => match x {True => trivial, False => match y {True => trivial, False => trivial}};
+    go(!h.lhs.same(a) && !l.is_some(), !b.same(h.rhs) && !t.is_some(), λ pf => {
+        let mid = if flip {mk_hg_sym(r, pf)} else {pf};
+        let left = match l {None => mid, Some(q) => mk_hg_trans(r, q, mid)};
+        match t {None => left, Some(q) => mk_hg_trans(r, left, q)}
+    })
+}
+
+theorem cg_join_shape(s: SnapInfo, t: CGTree, r: HGRefs, g: CCGraph, u: DagTable<Expr>, h: HGEq):
+    CGShape(s, t) → CGPlan(s, cg_join(t, r, g, u, h)) {
+    match t {
+        CGLeaf(i) => λ _ => {
+            let go: ((o: Option<HGEq>) → CGPlan(s, match o {
+                None => None,
+                Some(x) => match cg_transport(r, g, u, h, x.lhs, x.rhs, False) {
+                    Some(c) => Some(c), None => cg_transport(r, g, u, h, x.rhs, x.lhs, True)
+                },
+            })) = λ o => match o {
+                None => trivial,
+                Some(x) => {
+                    let rev = cg_transport(r, g, u, h, x.rhs, x.lhs, True);
+                    let pick: ((p: Option<CGJoin>) → CGPlan(s, p) → CGPlan(s, match p {
+                        Some(c) => Some(c), None => rev
+                    })) = λ p => match p {
+                        None => λ _ => cg_transport_shape(s, r, g, u, h, x.rhs, x.lhs, True),
+                        Some(_) => λ ok => ok,
+                    };
+                    pick(cg_transport(r, g, u, h, x.lhs, x.rhs, False), cg_transport_shape(s, r, g, u, h, x.lhs, x.rhs, False))
+                },
+            };
+            go(g.eqs.nth(i))
+        },
+        CGFork(n, l, b) => λ shape => {
+            let go: ((x: Option<CGJoin>) → (y: Option<CGJoin>) → CGPlan(s, x) → CGPlan(s, y) →
+                CGPlan(s, match x { None => None, Some(i) => y.map(λ j => CGEither(n, i, j)) })) =
+                λ x y => match x {
+                    None => λ _ _ => trivial,
+                    Some(_) => match y {
+                        None => λ _ _ => trivial, Some(_) => λ left right => And(shape.left, And(left, right))
+                    },
+                };
+            go(cg_join(l, r, g, u, h), cg_join(b, r, g, u, h), cg_join_shape(s, l, r, g, u, h, shape.right.left),
+                cg_join_shape(s, b, r, g, u, h, shape.right.right))
+        },
+    }
+}
+
+fn CGCommonShape(s: SnapInfo, o: Option<Pair<CGJoin, Expr>>) → Type {
+    match o {
+        None => True,
+        Some(Pair(j, ty)) => CGJoinShape(s, j) ∧ (∃ x: HGNode, ∃ y: HGNode, ty = Equation(x.expr, y.expr)),
+    }
+}
+
+theorem cg_common_shape(s: SnapInfo, c: CGCase, r: HGRefs, g: CCGraph, u: DagTable<Expr>, shape: CGShape(s, c.tree)):
+    CGCommonShape(s, cg_common(c, r, g, u)) {
+    let plan = λ (j: Option<CGJoin>) (l: Option<HGNode>) (b: Option<HGNode>) => match j as λ _ => Option<Pair<CGJoin, Expr>> {
+        None => None,
+        Some(p) => match l { None => None, Some(x) => b.map(λ y => Pair(p, Equation(x.expr, y.expr))) },
+    };
+    let result: ((j: Option<CGJoin>) → (l: Option<HGNode>) → (b: Option<HGNode>) →
+        CGPlan(s, j) → CGCommonShape(s, plan(j, l, b))) = λ j l b => match j {
+            None => λ _ => trivial,
+            Some(_) => match l {
+                None => λ _ => trivial,
+                Some(x) => match b {
+                    None => λ _ => trivial, Some(y) => λ ok => And(ok, Exists(x, Exists(y, refl)))
+                },
+            },
+        };
+    let go: ((o: Option<HGEq>) → CGCommonShape(s, match o {
+        None => None, Some(h) => plan(cg_join(c.tree, r, g, u, h), g.node_at(h.lhs), g.node_at(h.rhs))
+    })) = λ o => match o {
+        None => trivial,
+        Some(h) => result(cg_join(c.tree, r, g, u, h), g.node_at(h.lhs), g.node_at(h.rhs), cg_join_shape(s, c.tree, r, g, u, h, shape)),
+    };
+    go(g.eqs.nth(c.tree.first()))
+}

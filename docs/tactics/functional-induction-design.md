@@ -272,8 +272,10 @@ So the two kinds are built at different times:
 - **A structural function** is built the first time a declaration asks
   for it: one that does `induct f(…)`, names `f::induct` or names one of
   its equations (`f::Cons`) (`DeclarationsMut::demand_principles`, run
-  before the declaration). In `f`'s own module it is built from `f` as
-  recorded (`ModulePass::recursions`); in a module that imports `f`, from
+  before the declaration). Tactics such as `induct_grind` and
+  [`verify_loop`](algorithm-proofs.md#verifying-a-loop) also request
+  principles for calls in the statement. In `f`'s own module the builder
+  reads the recorded function (`ModulePass::recursions`). An importer reads
   the declaration `f`'s module image keeps, which for a structural
   function is the one written (a `decreases` function's is its lowering,
   which is why those are built with the function). Later declarations, and
@@ -300,6 +302,16 @@ equations are different theorems; the step and the reference then say the
 designed path is ambiguous. Neither choice is trusted: a use is checked
 against the statement it names. `induct_import_tests` (with
 `induct_left_tests` and `induct_right_tests`) is the probe.
+
+Building those copies must also work when one elaborator checks the
+modules together. The recorded recursion is keyed by its declaring module,
+and a refusal by the module that attempted the principle. While generating
+`f`'s companions, the checker can cite an already checked local part such
+as `f#Zero` or `f#obl_1` even if another module already designated that
+spelling. A lifted loop keeps the same scope while lowering its runner
+`f#run` and building the runner's own companions. They can refer to
+the local inductive `f#State`. User code continues to use the designated
+names `f::Zero`, `f::obl_1`, `f::run` and `f::State`.
 
 ## 7. Where it lives
 

@@ -94,6 +94,7 @@ meaning.
 | `dispatch` | 4,815,843 | 4,839,703 | +0.50% | −2.92% |
 | `guarded_path` | 22,332,379 | 22,255,488 | −0.34% | −3.94% |
 
+The table records the initial index at `9a6b327d9`.
 The forced comparison changes only the scheduler. The last column
 compares the public tactic before and after the entire change. Both
 new paths share the input, initial rule list and branch computations.
@@ -115,6 +116,13 @@ theorem in place. For example, `guarded_path` had 3,615 queries and
 165.12 → 183.47 seconds for the entire fixture including imports and
 checking the tactic. Other validation ran during the second sample.
 This run establishes no wall-time improvement.
+
+The [scheduler proof](../../lib/std/tactic/cdcl_index_schedule.hthr)
+prompted a fix for repeated premises in a bucket. On rerunning
+`--schedule` with that fix, `guarded_path` used 22,332,379 steps
+scanning and 22,254,443 indexed (−0.35%). The forced index still
+cost 0.06% extra on `picked_slot` and 0.33% on `merged_row`.
+All twelve expression sizes stayed the same. The cutoff is unchanged.
 
 Run each comparison with a release CLI that reports machine steps.
 Each invocation checks both versions of every theorem in one module.

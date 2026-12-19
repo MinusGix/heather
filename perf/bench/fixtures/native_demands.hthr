@@ -1,0 +1,27 @@
+// Isolate demand propagation without placement, optimization or certification.
+// The last result is the sole root. Each pass discovers one earlier move.
+import bytes_level;
+import bytes_level_search;
+import function_ir;
+import list;
+import nat;
+import bool;
+
+fn demand_moves(start, count: Nat) → List<Instr> {
+    match count {
+        Zero => [],
+        Succ(k) => Cons(Compute(Move(64, start + 1, start)), demand_moves(start + 1, k)),
+    }
+}
+
+fn demand_routine(n: Nat) → Routine {
+    Routine([word_id(0)], Leaf(demand_moves(0, n)), [word_id(n)])
+}
+
+fn reference_count(n: Nat) → Nat { routine_views(demand_routine(n)).len() }
+
+fn search_count(n: Nat) → Nat { search_views(demand_routine(n)).len() }
+
+fn ordered_agreement(n: Nat) → Bool {
+    same_views(routine_views(demand_routine(n)), search_views(demand_routine(n)))
+}

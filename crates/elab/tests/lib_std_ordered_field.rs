@@ -177,6 +177,6 @@ fn nothing_in_the_interface_decides() {
     refused(
         "no_le_decider",
         "fn bad<A: OrderedField(≈, <, <=, +, *)>(x, y: A) → x <= y ∨ ¬(x <= y) { A.le_dec(x, y) }",
-        Refusal::Says("unbound name `le_dec`"),
+        Refusal::Says("no instance for `Cmp<A>`"),
     );
 }

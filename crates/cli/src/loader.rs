@@ -161,6 +161,7 @@ pub fn load_providing_cached(
         overlays: &none,
         provided,
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -179,6 +180,40 @@ pub fn load_providing_cached(
         w.out.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect()
     };
     Ok((w.out, hashes))
+}
+
+/// Resolve support roots in the client's context on every request. The
+/// same ordered roots can reuse the checker's validated graph, including
+/// the strict walk's decision to retry with cycles. A source comparison
+/// still runs for every file, even if its size and mtime are unchanged.
+pub fn load_resident_with_support(
+    root: &Path, search: &[PathBuf], extra: &[&str], resident: &mut ResidentScanCache,
+) -> Result<(Vec<Module>, Vec<[u8; 32]>, usize, Option<CyclicGraph>), LoadError> {
+    let from = root.canonicalize()
+        .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
+    let none = HashMap::new();
+    let mut resolver = walk_cached(&[], search, &none, None, false)?;
+    let mut paths = Vec::with_capacity(extra.len());
+    for module in extra {
+        let path = resolver.resolve(module, &from)
+            .map_err(|e| match e { Unresolved::Missing(e) | Unresolved::Refused(e) => e })?;
+        paths.push(path.canonicalize()
+            .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", path.display()), &path))?);
+    }
+    let roots: Vec<_> = paths.iter().map(PathBuf::as_path).chain([from.as_path()]).collect();
+    match load_check_graph_cached(&roots, search, resident)? {
+        CheckGraph::Acyclic(g) => {
+            // Each root follows all its dependencies, including when a
+            // later support root was already visited by an earlier one.
+            let base = g.graph.modules.iter().rposition(|m| paths.contains(&m.path))
+                .map_or(0, |i| i + 1);
+            Ok((g.graph.modules.clone(), g.src_hashes.clone(), base, None))
+        }
+        CheckGraph::Cyclic(g) => {
+            let hashes = g.graph.modules.iter().map(|m| resident.source_hash(m)).collect();
+            Ok((g.graph.modules.clone(), hashes, 0, Some((*g).clone())))
+        }
+    }
 }
 
 /// Load the modules named by `extra` (and their closures) FIRST, then `root`
@@ -203,6 +238,7 @@ pub fn load_extra_then_cached(
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -238,6 +274,17 @@ pub fn load_extra_then_cyclic(
     search: &[PathBuf],
     extra: &[&str],
 ) -> Result<(CyclicGraph, Vec<[u8; 32]>), LoadError> {
+    load_extra_then_cyclic_cached(root, search, extra, None)
+}
+
+/// The tolerant retry can reuse scans from the strict walk and previous
+/// requests. Walk still checks the actual contents of every file.
+pub fn load_extra_then_cyclic_cached(
+    root: &Path,
+    search: &[PathBuf],
+    extra: &[&str],
+    resident: Option<&mut ResidentScanCache>,
+) -> Result<(CyclicGraph, Vec<[u8; 32]>), LoadError> {
     let from = root
         .canonicalize()
         .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
@@ -249,8 +296,9 @@ pub fn load_extra_then_cyclic(
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
-        resident: None,
+        resident,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
@@ -267,11 +315,11 @@ pub fn load_extra_then_cyclic(
         }
     }
     w.visit(&from)?;
-    let hashes: Vec<[u8; 32]> = w
-        .out
-        .iter()
-        .map(|m| heather_cache::sha256::sha256(m.src.as_bytes()))
-        .collect();
+    let hashes = if w.resident.is_some() {
+        w.src_hashes
+    } else {
+        w.out.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect()
+    };
     let at: HashMap<&str, usize> =
         w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
     let imports: Vec<Vec<usize>> =
@@ -369,6 +417,16 @@ pub struct CyclicGraph {
 }
 
 impl CyclicGraph {
+    /// Consume the graph in dependency order, keeping mutually importing
+    /// modules together even when the DFS visited other dependencies between them.
+    pub fn into_components(self) -> Vec<Vec<Module>> {
+        let mut modules: Vec<_> = self.graph.modules.into_iter().map(Some).collect();
+        self.sccs.into_iter().map(|group| {
+            group.into_iter().map(|i| modules[i].take().expect("SCCs partition the graph")).collect()
+        }).collect()
+    }
+
+
     /// True if any strongly connected component has more than one module (or a
     /// module has a self-edge).
     pub fn has_cycles(&self) -> bool {
@@ -377,69 +435,7 @@ impl CyclicGraph {
     }
 }
 
-/// Compute strongly connected components of a directed dependency graph
-/// (`edges[u]` lists the dependencies of `u`) via Tarjan's algorithm,
-/// returning SCCs in topological order (dependencies first, dependents after).
-/// Each SCC's member indices are sorted canonically by `(names[i], i)`.
-pub fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>], names: &[&str]) -> Vec<Vec<usize>> {
-    struct State<'a> {
-        edges: &'a [Vec<usize>],
-        names: &'a [&'a str],
-        next_index: usize,
-        index: Vec<Option<usize>>,
-        lowlink: Vec<usize>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
-    }
-
-    fn strongconnect(v: usize, st: &mut State<'_>) {
-        st.index[v] = Some(st.next_index);
-        st.lowlink[v] = st.next_index;
-        st.next_index += 1;
-        st.stack.push(v);
-        st.on_stack[v] = true;
-
-        for &w in &st.edges[v] {
-            if st.index[w].is_none() {
-                strongconnect(w, st);
-                st.lowlink[v] = st.lowlink[v].min(st.lowlink[w]);
-            } else if st.on_stack[w] {
-                st.lowlink[v] = st.lowlink[v].min(st.index[w].expect("indexed"));
-            }
-        }
-
-        if st.lowlink[v] == st.index[v].expect("indexed") {
-            let mut scc = Vec::new();
-            while let Some(w) = st.stack.pop() {
-                st.on_stack[w] = false;
-                scc.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            scc.sort_by(|&a, &b| st.names[a].cmp(st.names[b]).then_with(|| a.cmp(&b)));
-            st.sccs.push(scc);
-        }
-    }
-
-    let mut st = State {
-        edges,
-        names,
-        next_index: 0,
-        index: vec![None; node_count],
-        lowlink: vec![0; node_count],
-        on_stack: vec![false; node_count],
-        stack: Vec::new(),
-        sccs: Vec::new(),
-    };
-    for v in 0..node_count {
-        if st.index[v].is_none() {
-            strongconnect(v, &mut st);
-        }
-    }
-    st.sccs
-}
+pub use heather_elab::import_graph::tarjan_sccs;
 
 /// Load `roots` and their transitive import closure, allowing file-level
 /// import cycles and returning the strongly connected components in
@@ -475,6 +471,15 @@ pub fn load_cyclic_graph_with_overlays(
 pub struct ResidentScanCache {
     files: HashMap<PathBuf, CachedSource>,
     graphs: HashMap<(Vec<PathBuf>, Vec<PathBuf>), ResidentGraph>,
+}
+
+impl ResidentScanCache {
+    /// A different request may have changed this path since discovery.
+    /// Match the actual bytes, including for files supplied by the caller.
+    pub fn source_hash(&self, m: &Module) -> [u8; 32] {
+        self.files.get(&m.path).filter(|f| f.src == m.src)
+            .map_or_else(|| heather_cache::sha256::sha256(m.src.as_bytes()), |f| f.src_hash)
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -696,6 +701,7 @@ fn walk_cached<'a>(
         overlays,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident,
         stack: Vec::new(),
@@ -732,6 +738,7 @@ struct Walk<'a> {
     /// Canonical path → cached [`ScannedSource`] so `reaches` never re-reads
     /// or re-scans a file already read.
     scan_cache: HashMap<PathBuf, ScannedSource>,
+    paths: WalkPaths,
     /// Optional cross-run resident source/scan cache.
     resident: Option<&'a mut ResidentScanCache>,
     /// The DFS path, for the cycle report.
@@ -758,10 +765,43 @@ struct Walk<'a> {
     allow_cycles: bool,
 }
 
+/// Many import edges reach the same handful of directories. Resolve each
+/// spelling once per walk, including during prelude discovery. Nothing here
+/// survives into another request or substitutes for reading source bytes.
+#[derive(Default)]
+struct WalkPaths {
+    canonical: HashMap<std::ffi::OsString, PathBuf>,
+    packages: HashMap<PathBuf, Option<(PathBuf, String)>>,
+    files: HashMap<std::ffi::OsString, bool>,
+}
+
+impl WalkPaths {
+    fn canonical(&mut self, path: &Path) -> std::io::Result<PathBuf> {
+        if let Some(p) = self.canonical.get(path.as_os_str()) { return Ok(p.clone()); }
+        let p = path.canonicalize()?;
+        self.canonical.insert(path.as_os_str().to_owned(), p.clone());
+        Ok(p)
+    }
+
+    fn package(&mut self, path: &Path) -> Option<(PathBuf, String)> {
+        let dir = path.parent()?;
+        if let Some(pkg) = self.packages.get(dir) { return pkg.clone(); }
+        let pkg = package_root_for(path);
+        self.packages.insert(dir.to_owned(), pkg.clone());
+        pkg
+    }
+
+    fn is_file(&mut self, path: &Path) -> bool {
+        if let Some(&v) = self.files.get(path.as_os_str()) { return v; }
+        let v = path.is_file();
+        self.files.insert(path.as_os_str().to_owned(), v);
+        v
+    }
+}
+
 impl Walk<'_> {
     fn visit(&mut self, path: &Path) -> Result<(), LoadError> {
-        let canon = path
-            .canonicalize()
+        let canon = self.paths.canonical(path)
             .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", path.display()), path))?;
         if self.done.contains_key(&canon) {
             return Ok(());
@@ -915,7 +955,7 @@ impl Walk<'_> {
         let dep_names: Vec<String> = imports
             .into_iter()
             .map(|(dep_name, dep)| {
-                let dep_canon = dep.canonicalize().expect("visited");
+                let dep_canon = self.paths.canonical(&dep).expect("visited");
                 self.done
                     .get(&dep_canon)
                     .cloned()
@@ -948,7 +988,7 @@ impl Walk<'_> {
         let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         let mut todo = vec![path.to_path_buf()];
         while let Some(next) = todo.pop() {
-            let Ok(canon) = next.canonicalize() else { continue };
+            let Ok(canon) = self.paths.canonical(&next) else { continue };
             if canon == from || self.stack.iter().any(|(p, _)| *p == canon) {
                 return true;
             }
@@ -1050,6 +1090,7 @@ impl Walk<'_> {
                         overlays: self.overlays,
                         provided: self.provided,
                         done: HashMap::new(),
+                        paths: std::mem::take(&mut self.paths),
                         scan_cache: std::mem::take(&mut self.scan_cache),
                         resident: self.resident.take(),
                         stack: Vec::new(),
@@ -1067,6 +1108,7 @@ impl Walk<'_> {
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
                     self.below_dirs = inner.below_dirs;
+                    self.paths = inner.paths;
                     self.scan_cache = inner.scan_cache;
                     self.resident = inner.resident;
                     res?;
@@ -1096,9 +1138,9 @@ impl Walk<'_> {
     fn resolve(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
         let canon_mod = heather_elab::canonical_module_name(module);
         if let Some((root, tail)) = canon_mod.split_once('/') {
-            let root_file = if from.is_file() && module_name(from).ok().as_deref() == Some(root) {
+            let root_file = if self.paths.is_file(from) && module_name(from).ok().as_deref() == Some(root) {
                 from.to_path_buf()
-            } else if let Some((pkg_file, pkg_name)) = package_root_for(from)
+            } else if let Some((pkg_file, pkg_name)) = self.paths.package(from)
                 && pkg_name == root
             {
                 pkg_file
@@ -1117,7 +1159,7 @@ impl Walk<'_> {
                 sub.push(seg);
             }
             sub.push(format!("{}.hthr", segments[segments.len() - 1]));
-            if sub.is_file() {
+            if self.paths.is_file(&sub) {
                 return Ok(sub);
             }
             return Err(Unresolved::Missing(LoadError::at(
@@ -1135,7 +1177,7 @@ impl Walk<'_> {
 
     fn resolve_single(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
         let file = format!("{module}.hthr");
-        let enclosing = if from.as_os_str().is_empty() { None } else { package_root_for(from) };
+        let enclosing = if from.as_os_str().is_empty() { None } else { self.paths.package(from) };
         if let Some((pkg_file, pkg_name)) = &enclosing
             && pkg_name == module
         {
@@ -1145,7 +1187,7 @@ impl Walk<'_> {
             && let Some(dir) = from.parent()
         {
             let p = dir.join(&file);
-            if p.is_file() {
+            if self.paths.is_file(&p) {
                 return Ok(p);
             }
         }
@@ -1153,7 +1195,7 @@ impl Walk<'_> {
             .search
             .iter()
             .map(|d| d.join(&file))
-            .filter(|p| p.is_file() && !in_package_tree(p))
+            .filter(|p| self.paths.is_file(p) && self.paths.package(p).is_none())
             .collect();
         if hits.is_empty() {
             if self.below_files.is_none() {
@@ -1232,6 +1274,7 @@ pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> 
         overlays: &none,
         provided: &[],
         done: HashMap::new(),
+        paths: WalkPaths::default(),
         scan_cache: HashMap::new(),
         resident: None,
         stack: Vec::new(),
@@ -1456,6 +1499,70 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resident_support_tracks_root_order_sibling_resolution_and_cycles() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-support-{}", std::process::id()));
+        let lib = dir.join("lib");
+        let src = dir.join("src");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let root = src.join("client.hthr");
+        let a = lib.join("a.hthr");
+        let b = lib.join("b.hthr");
+        std::fs::write(&root, "import a;\n").unwrap();
+        std::fs::write(&a, "import b;\n").unwrap();
+        std::fs::write(&b, "fn number() → Nat { 1 }\n").unwrap();
+        let mut cache = ResidentScanCache::default();
+        let mut load = |extra: &[&str]| {
+            let search = std::slice::from_ref(&lib);
+            let (modules, hashes, base, cyclic) = load_resident_with_support(&root, search, extra, &mut cache)
+                .map_err(|e| e.msg).unwrap();
+            let (expected, keys, prefix) = if let Some(graph) = &cyclic {
+                let (fresh, keys) = load_extra_then_cyclic(&root, search, extra).map_err(|e| e.msg).unwrap();
+                assert_eq!(graph.graph.imports, fresh.graph.imports);
+                assert_eq!(graph.sccs, fresh.sccs);
+                (fresh.graph.modules, keys, 0)
+            } else {
+                load_extra_then_cached(&root, search, extra, None).map_err(|e| e.msg).unwrap()
+            };
+            assert_eq!(hashes, keys);
+            assert_eq!(base, prefix);
+            let paths = |ms: Vec<Module>| ms.into_iter().map(|m| m.path).collect::<Vec<_>>();
+            assert_eq!(paths(modules), paths(expected));
+            cyclic.is_some()
+        };
+        assert!(!load(&["a", "b"]));
+        assert!(!load(&["b", "a"]));
+        std::fs::write(&b, "import a;\nfn number() → Nat { 1 }\n").unwrap();
+        assert!(load(&["a"]));
+        std::fs::write(&b, "import a;\nfn number() → Nat { 2 }\n").unwrap();
+        assert!(load(&["a"]));
+        std::fs::write(src.join("a.hthr"), "fn local() → Nat { 3 }\n").unwrap();
+        assert!(!load(&["a"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cyclic_support_reuses_scans_and_rehashes_an_edited_dependency() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cycle-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.join("client.hthr");
+        let dep = dir.join("dep.hthr");
+        std::fs::write(&root, "import dep;\n").unwrap();
+        std::fs::write(dir.join("other.hthr"), "import dep;\n").unwrap();
+        let mut cache = ResidentScanCache::default();
+        for n in [1, 1, 2] {
+            std::fs::write(&dep, format!("import other;\nfn helper() → Nat {{ {n} }}\n")).unwrap();
+            let (g, hashes) = load_extra_then_cyclic_cached(&root, std::slice::from_ref(&dir), &["other"], Some(&mut cache))
+                .map_err(|e| e.msg).unwrap();
+            assert_eq!(hashes.len(), 3);
+            for (m, h) in g.graph.modules.iter().zip(hashes) {
+                assert_eq!(h, heather_cache::sha256::sha256(&std::fs::read(&m.path).unwrap()));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

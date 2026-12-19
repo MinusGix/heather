@@ -455,14 +455,19 @@ replay. On a miss the normal demand driver can discover the current
 dependencies. It tries hints once between actual demands and bounds
 speculative recursion at 64 edges.
 
-**Measured functions.** A file's explicit `induct f(…)` and `f::induct`
-references are indexed before elaboration. A measured function named
-there, including a lifted loop such as `f::run`, can request the Boolean
-lemmas its equations need before it commits. Equation generation itself
-keeps demand paused. Loading those lemmas for every measured function
-would also build unused equations throughout the tactic libraries.
-The set of named principles enters the module fingerprint so adding the
-first use invalidates records captured without the principle.
+**Functional induction.** Generating branch equations pauses demand, so
+the enclosing item requests the Boolean lemmas the equations need while
+it can still suspend. For structural recursion this item is the first
+proof that needs the principle. A partial import can lack those lemmas
+even when a cold check has already loaded the whole Boolean library.
+
+A measured function builds its principle with its own body. Before
+elaboration the file index collects explicit `induct f(…)` and `f::induct`
+references. For tactics such as `verify_loop()` that select a call, the
+index also looks for local measured functions and lifted runners such
+as `f::run` in the statement. This keeps unrelated measured functions
+from loading the helpers. The set enters the module fingerprint so adding
+the first use invalidates records captured without the principle.
 
 A full target check can publish one cumulative `mod-*.patch.hscc`
 beside the full store. Both this patch and an exact edit describe the
@@ -544,7 +549,12 @@ type. Likewise a generator can read a sibling by name and emit a literal
 without leaving a reference in the term. The driver only reuses these
 items in an uninterrupted verified prefix before the changed proof.
 Required generators and directives after the edit run normally, then
-ordered replay resumes. The generator test in `crates/cli/tests/check.rs`
+ordered replay resumes. A built-in `register def` elaborates an ordinary
+value. Its demand record carries a dispatch tag in the source key so the
+driver can replay it in order. The driver resolves the prefix in the
+current scope on each attempt. A generator named `register` can emit
+the same registration event and still needs to run after the edit.
+The generator test in `crates/cli/tests/check.rs`
 covers both sides of the proof, a broken edit, undo, hint corruption and
 changes to a sibling read by the generator.
 
@@ -580,6 +590,9 @@ without changing a public interface, so the exact source matters. The
 index saves lookup and registry tables, qualified paths, imported item
 positions, inductive heads and the members committed by each record.
 The writer checks record source slices when mapping them to these items.
+For an imported `register def`, this comparison uses the original syntax
+without the dispatch tag. The ordered driver still resolves the prefix
+and checks the complete key on replay.
 
 For a contiguous original, the writer also runs the relocator once at
 the original positions to check coverage of all references. It compares
@@ -619,6 +632,15 @@ restarts with a fresh demand stack. The changed proof and its suffix
 run with serial theorem scheduling so a leaf retry cannot discard the
 prefix statuses. The kernel gate still checks or vouches for each
 replayed suffix binding, including equality checks on opened proofs.
+
+After a successful ordered replay, the checkpoint remembers the ordinal
+if every dependency mapped to its original position inside the saved
+world. On resuming that same checkpoint, the driver can use those
+positions directly. It still checks the source key, scope and registry
+fingerprint, and runs the usual relocation and kernel checks. Any
+dependency outside the prefix or at a different position requires a
+fresh lookup. Even a producer with fixed dependencies can move when the
+proof adds a demand, so replay records its new position for consumers.
 
 For ordinary opaque theorems the daemon can also retain the suffix.
 The original full check supplies the other records. A resumed check must

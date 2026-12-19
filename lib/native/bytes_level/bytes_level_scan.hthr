@@ -1,0 +1,132 @@
+// The near scan sees the same addresses as the assembler. Its input
+// visits instructions in forward order, whereas Prog grows at the end.
+import bytes_level_plan;
+import bytes_level_plan_sound;
+import function_ir_lower_calls;
+import x86_64_asm;
+import bool;
+import list;
+import logic;
+import nat;
+import nat_map;
+import option;
+import pair;
+
+// Expose the scan state after a prefix. The next item starts at exactly
+// prog_len(p), independently of how many items follow it.
+theorem Prog::scan_after(self p: Prog, routines: Nat):
+    Exists<Nat>(λ k => (tail: List<Pair<Nat, Asm>>) →
+        layout_of(prog_in_order(p, tail), 0, routines, 0, Layout(NatMap::empty(), NatMap::empty(), Nil)) =
+        layout_of(tail, prog_len(p), routines, k, p.near_layout(routines))) {
+    match p {
+        Start => Exists(0, λ _ => refl),
+        At(q, name, item) => {
+            let ⟨k, scan⟩ = q.scan_after(routines);
+            let now = match name { Zero => k, Succ(m) => match (m + 1).leb(routines) { True => m, False => k } };
+            let last = Pair(name, item);
+            let end = prog_len(q) + asm_len(item);
+            Exists(now, λ tail => trans(scan(Cons(last, tail)),
+                cong_fn(λ (l: Layout) => layout_of(tail, end, routines, now, l), sym(scan([last])))))
+        },
+    }
+}
+
+theorem Prog::scan_jumps(self p: Prog, routines, name: Nat, item: Asm):
+    At(p, name, item).near_layout(routines).jumps =
+    match bytes_level_plan::asm_jump(item, prog_len(p)) {
+        None => p.near_layout(routines).jumps,
+        Some(jump) => Cons(jump, p.near_layout(routines).jumps),
+    } {
+    let ⟨_, scan⟩ = p.scan_after(routines);
+    cong_fn(λ (l: Layout) => l.jumps, scan([Pair(name, item)]))
+}
+
+// Every incoming near jump is present, including jumps whose target
+// also occurs at a different distance from another site.
+theorem Prog::near_jump(self p: Prog, routines, k: Nat, before: Prog, name: Nat, item: Asm, jump: Jump,
+    at: asm_back(p, k) = At(before, name, item), edge: bytes_level_plan::asm_jump(item, prog_len(before)) = Some(jump)):
+    Mem(jump, p.near_layout(routines).jumps) {
+    match k {
+        Zero => {
+            let same = before.scan_jumps(routines, name, item);
+            j(sym(at), λ q _ => Mem(jump, q.near_layout(routines).jumps), rewrite(same, edge, Inl(refl)))
+        },
+        Succ(i) => match p {
+            Start => absurd(at),
+            At(q, n, it) => {
+                let earlier = q.near_jump(routines, i, before, name, item, jump, at, edge);
+                rewrite(q.scan_jumps(routines, n, it), match bytes_level_plan::asm_jump(it, prog_len(q)) {
+                    None => earlier,
+                    Some(_) => Inr(earlier),
+                })
+            },
+        },
+    }
+}
+
+// The map and asm_target both use the last definition of a nonzero
+// label. The scanner ignores zero, the assembler's anonymous marker.
+theorem Prog::scan_labels(self p: Prog, routines, name: Nat, item: Asm):
+    At(p, name, item).near_layout(routines).labels =
+    match name {
+        Zero => p.near_layout(routines).labels,
+        Succ(_) => p.near_layout(routines).labels.set(name, prog_len(p)),
+    } {
+    let ⟨_, scan⟩ = p.scan_after(routines);
+    cong_fn(λ (l: Layout) => l.labels, scan([Pair(name, item)]))
+}
+
+theorem Prog::near_target(self p: Prog, routines, t, to: Nat, pos: 0 < t, found: p.near_layout(routines).labels.get(t) = Some(to)):
+    asm_target(p, t) = to {
+    match p {
+        Start => absurd(found),
+        At(q, name, item) => {
+            let labels = q.near_layout(routines).labels;
+            let last = q.scan_labels(routines, name, item);
+            let lookup = trans(sym(cong_fn(λ (m: NatMap<Nat>) => m.get(t), last)), found);
+            match hit: name.leb(t) && t.leb(name) {
+                True => {
+                    let le = Bool::and_true_parts(name.leb(t), t.leb(name), hit);
+                    let eq = name.le_antisym(t, name.le_of_leb(t, le.left), t.le_of_leb(name, le.right));
+                    match name {
+                        Zero => false_elim(Nat::ne_of_lt(0, t, pos, eq)),
+                        Succ(n) => {
+                            let written = nat_map_get_set_same(labels, n + 1, prog_len(q));
+                            let hit_at = cong_fn(λ (k: Nat) => labels.set(n + 1, prog_len(q)).get(k), eq);
+                            Option::some_inj<Nat>(prog_len(q), to, trans(sym(written), trans(hit_at, lookup)))
+                        },
+                    }
+                },
+                False => {
+                    let ne: name ≠ t = λ eq => {
+                        let same = name.leb_refl();
+                        let yes = Bool::and_true_of(name.leb(name), name.leb(name), same, same);
+                        absurd(trans(sym(hit), j(eq, λ k _ => (name.leb(k) && k.leb(name)) = True, yes)))
+                    };
+                    match name {
+                        Zero => q.near_target(routines, t, to, pos, lookup),
+                        Succ(n) => q.near_target(routines, t, to, pos, trans(sym(nat_map_get_set_other(labels, n + 1, prog_len(q), t, ne)), lookup)),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// Read the planner's decision in the row that owns the target. Express
+// its range guarantee at each actual site using assembler offsets.
+fn Prog::short_pick(self p: Prog, routines, floor, t: Nat) → Bool {
+    shorts(shorts_of(short_pairs(p, routines, floor), p.near_layout(routines).owners.get(t).unwrap_or(0)), t)
+}
+
+theorem Prog::picked_fits(self p: Prog, routines, floor, k: Nat, before: Prog, name: Nat, item: Asm, jump: Jump,
+    at: asm_back(p, k) = At(before, name, item), edge: bytes_level_plan::asm_jump(item, prog_len(before)) = Some(jump),
+    picked: p.short_pick(routines, floor, jump.target) = True):
+    (asm_target(p, jump.target) <= jump.at + jump.len + 127) ∧ (jump.at + 2 <= asm_target(p, jump.target) + 128) {
+    let owner = p.near_layout(routines).owners.get(jump.target).unwrap_or(0);
+    let ⟨above, _, _, reach⟩ = short_flag_iff(p, routines, floor, jump.target, owner).mp(picked);
+    let member = p.near_jump(routines, k, before, name, item, jump, at, edge);
+    let ⟨to, found, bounds⟩ = reach(jump, member, refl);
+    let pos = Nat::le_trans(1, floor + 1, jump.target, trivial, above);
+    rewrite(p.near_target(routines, jump.target, to, pos, found), bounds)
+}

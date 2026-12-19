@@ -1,0 +1,186 @@
+// Reverse the input encoding for arbitrary Boolean valuations. This is
+// the direction required for progress, independent of the model theorem.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import cdcl_grind;
+import tactic;
+import reflect_kit;
+import hgrind_core;
+import lrat;
+import bitblast;
+import cc_clause;
+import cdcl_index_range;
+import cdcl_index_reader;
+import cdcl_index_tactic;
+import cdcl_replay_progress;
+import cdcl_log_progress;
+
+theorem cg_clause_hit(n, start, i: Nat, v: Nat → Bool, yes: v(i) = True):
+    start <= i → i < start + n →
+    clause_true(List::count_from(start, n).map(λ j => j + j), v) = True {
+    match n {
+        Zero => λ lo hi => false_elim(i.lt_irrefl(i.lt_of_lt_of_le(start, i, hi, lo))),
+        Succ(k) => λ lo hi => {
+            let tail = List::count_from(start + 1, k).map(λ j => j + j);
+            let hit = lit_true(start + start, v).or_true_iff(clause_true(tail, v)).mpr;
+            match start.lt_or_ge(i) {
+                Inl(lt) => hit(Inr(cg_clause_hit(k, start + 1, i, v, yes, lt, { rewrite start.add_succ_left(k); hi }))),
+                Inr(le) => {
+                    let pos: (lit_true(start + start, v) = v(start)) = { rewrite sym(start.mul_two()); Pos(start).code_true(v) };
+                    hit(Inl(trans(pos, trans(cong_fn(v, start.le_antisym(i, lo, le)), yes))))
+                },
+            }
+        },
+    }
+}
+
+theorem cg_unit_range(n, start: Nat, v: Nat → Bool, lit: Nat → Nat):
+    ((i: Nat) → start <= i → i < start + n → lit_true(lit(i), v) = True) →
+    all_true(List::count_from(start, n).map(λ i => [lit(i)]), v) = True {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k) => λ holds => {
+            let yes = holds(start, start.le_refl(), start.le_add_l(k));
+            let tail: List<List<Nat>> = List::count_from(start + 1, k).map(λ i => [lit(i)]);
+            clause_true([lit(start)], v).and_true_of(all_true(tail, v), trans(lit_true(lit(start), v).or_false_r(), yes),
+                cg_unit_range(k, start + 1, v, lit, λ i lo hi =>
+                    holds(i, start.le_of_lt(i, lo), rewrite(start.add_succ_left(k), in := hi))))
+        },
+    }
+}
+
+fn CGInputModel(q: CGInput, d: Nat) → Type {
+    (v: Nat → Bool) → CGDenies(d, v) → CGKnown(q.atoms, v) → CGChoices(q.splits, v) → all_true(q.clauses, v) = True
+}
+
+record CGPrepared(q: CGInput, d: Nat) {
+    bound: d <= q.atoms.len(),
+    denied: (i: Nat) → i < d → cg_known(q.atoms, i) = False,
+    positive: (c: CGCase) → Mem(c, q.splits) → d <= c.tree.first(),
+    model: CGInputModel(q, d),
+}
+
+theorem cg_known_left(xs, ys: List<HGEq>, i: Nat, lt: i < xs.len()):
+    cg_known(xs ++ ys, i) = cg_known(xs, i) {
+    let test = λ (o: Option<HGEq>) => match o {
+        None => False,
+        Some(e) => match e.proof { Blank => False, _ => True },
+    };
+    cong_fn(test, xs.nth_append_lt(ys, i, lt))
+}
+
+theorem cg_known_right(xs, ys: List<HGEq>, i: Nat):
+    cg_known(xs ++ ys, i + xs.len()) = cg_known(ys, i) {
+    let test = λ (o: Option<HGEq>) => match o {
+        None => False,
+        Some(e) => match e.proof { Blank => False, _ => True },
+    };
+    cong_fn(test, xs.nth_append_r(ys, i))
+}
+
+theorem cg_prepare(g: CCGraph, denied: List<HGEq>,
+    blank: (i: Nat) → i < denied.len() → cg_known(denied, i) = False,
+    given: (i: Nat) → i < g.eqs.len() → cg_known(g.eqs, i) = True):
+    CGPrepared(cg_initial(g, denied), denied.len()) {
+    let d = denied.len();
+    let bound: (d <= (denied ++ g.eqs).len()) = { rewrite denied.len_append(g.eqs); d.le_add_l(g.eqs.len()) };
+    CGPrepared(bound, λ i lt => trans(cg_known_left(denied, g.eqs, i, lt), blank(i, lt)), λ _ bad => false_elim(bad),
+        λ v no known _ => {
+            let neg: List<List<Nat>> = List::count_from(0, d).map(λ i => [i + i + 1]);
+            let pos: List<List<Nat>> = List::count_from(d, g.eqs.len()).map(λ i => [i + i]);
+            let ns = cg_unit_range(d, 0, v, λ i => i + i + 1, λ i _ hi => {
+                let off = no(i, rewrite(d.add_left_zero(), in := hi));
+                let eq: (lit_true(i + i + 1, v) = !v(i)) = { rewrite sym(i.mul_two()); Neg(i).code_true(v) };
+                trans(eq, v(i).not_true_iff().mpr(off))
+            });
+            let ps = cg_unit_range(g.eqs.len(), d, v, λ i => i + i, λ i lo hi => {
+                let ⟨j, at⟩ = d.le_iff_exists_add(i).mp(lo);
+                let lt: (j < g.eqs.len()) = d.le_of_add_le_add_l(j + 1, g.eqs.len(), rewrite(sym(at), in := hi));
+                let get = trans(cg_known_right(denied, g.eqs, j), given(j, lt));
+                let eq: (lit_true(i + i, v) = v(i)) = { rewrite sym(i.mul_two()); Pos(i).code_true(v) };
+                trans(eq, known(i, rewrite(trans(j.add_comm(d), at), in := get)))
+            });
+            trans(all_true_append(neg, pos, v), all_true(neg, v).and_true_of(all_true(pos, v), ns, ps))
+        })
+}
+
+theorem cg_extend_prepared(q: CGInput, d: Nat, h: CGPrepared(q, d), l: SnapLocal, o: Option<CGRead>):
+    CGReadOK(o, q.atoms.len(), True) → CGPrepared(cg_extend(q, l, o), d) {
+    match o {
+        None => λ _ => h,
+        Some(c) => λ read => {
+            let start = q.atoms.len();
+            let n = c.atoms.len();
+            let first = cg_bounds(c.tree, start, start + n, read.left).left;
+            let bound: (d <= (q.atoms ++ c.atoms).len()) = {
+                rewrite q.atoms.len_append(c.atoms);
+                d.le_trans(start, start + n, h.bound, start.le_add_l(n))
+            };
+            CGPrepared(bound, λ i lt => trans(cg_known_left(q.atoms, c.atoms, i, i.lt_of_lt_of_le(d, start, lt, h.bound)),
+                h.denied(i, lt)), λ x mem => match mem {
+                    Inl(eq) => { rewrite eq; rewrite first; h.bound },
+                    Inr(m) => h.positive(x, m),
+                }, λ v no known choices => {
+                    let old: CGKnown(q.atoms, v) = λ i yes => {
+                        match i.lt_or_ge(start) {
+                            Inl(lt) => known(i, trans(cg_known_left(q.atoms, c.atoms, i, lt), yes)),
+                            Inr(ge) => {
+                                let test = λ (a: Option<HGEq>) => match a {
+                                    None => False, Some(e) => match e.proof { Blank => False, _ => True },
+                                };
+                                absurd(trans(sym(cong_fn(test, q.atoms.nth_past_end(i, ge))), yes))
+                            },
+                        }
+                    };
+                    let tail = h.model(v, no, old, λ x m => choices(x, Inr(m)));
+                    let ⟨i, hit, yes⟩ = choices(CGCase(c.tree, Local(l.local.ref)), Inl(refl));
+                    let p = cg_member(c.tree, start, start + n, i, read.left).mp(hit);
+                    let clause = List::count_from(start, n).map(λ j => j + j);
+                    clause_true(clause, v).and_true_of(all_true(q.clauses, v),
+                        cg_clause_hit(n, start, i, v, yes, p.left, p.right), tail)
+                })
+        },
+    }
+}
+
+theorem cg_inputs_prepared(ls: List<SnapLocal>, r: HGRefs, s: SnapInfo, g: CCGraph, q: CGInput, d: Nat,
+    h: CGPrepared(q, d)): CGPrepared(cg_inputs(ls, r, s, g, q), d) {
+    match ls {
+        Nil => h,
+        Cons(l, rest) => {
+            let first = q.atoms.len();
+            let o = cg_read(s.nodes.len(), r, s, g, l.ty, first);
+            let test = s.head_of(l.ty).is(r.lg.or_ty);
+            let guard: ((b: Bool) → CGReadOK(o, first, b) → CGReadOK(if b { o } else { None }, first, True)) =
+                λ b => match b { False => λ _ => trivial, True => λ p => p };
+            let read = if test { o } else { None };
+            cg_inputs_prepared(rest, r, s, g, cg_extend(q, l, read), d,
+                cg_extend_prepared(q, d, h, l, read, guard(test, cg_read_span(s.nodes.len(), r, s, g, l.ty, first))))
+        },
+    }
+}
+
+theorem cg_refuted_win(g: CCGraph, q: CGInput, d: Nat, log: List<CCLearned>, prepared: CGPrepared(q, d),
+    ok: CCProblem(g.nodes, q.atoms, q.clauses).refutes(log) = True):
+    CGWin(d, cg_rules(log, q.atoms, d), q.splits.filter(cg_relevant(cg_rules(log, q.atoms, d)))) {
+    let p = CCProblem(g.nodes, q.atoms, q.clauses);
+    let rs = cg_rules(log, q.atoms, d);
+    let pos: ((i: Nat) → cg_known(q.atoms, i) = True → d <= i) = λ i yes => match i.lt_or_ge(d) {
+        Inl(lt) => absurd(trans(sym(yes), prepared.denied(i, lt))),
+        Inr(ge) => ge,
+    };
+    λ v no closed choices => {
+        let w = cg_extend_model(d, rs, v);
+        let known = cg_extend_known(d, rs, v, q.atoms, cg_rules_fresh(log, q.atoms, d), pos);
+        let deny: CGDenies(d, w) = λ i lt => {
+            let off = d.leb_false(i, lt);
+            let bit: (v(i) || (d.leb(i) && !cg_used(rs, i)) = False) = { rewrite off; rewrite no(i, lt); refl };
+            bit
+        };
+        let all = cg_extend_choices(d, rs, v, q.splits, prepared.positive, choices);
+        cg_log_refutes(p, log, d, w, known, prepared.model(w, deny, known, all), ok, cg_extend_horn(d, rs, v, closed))
+    }
+}

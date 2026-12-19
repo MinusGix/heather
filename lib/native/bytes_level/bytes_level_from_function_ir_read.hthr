@@ -7,11 +7,10 @@ import bytes_level_from_function_ir_complete;
 import bytes_level_from_function_ir_sound;
 import bytes_level_from_function_ir;
 import bytes_level_from_function_ir_fits;
-import bytes_level_placed;
+import bytes_level_words_lower;
 import bytes_level;
 import bytes_memory;
 import function_ir;
-import function_ir_lower;
 import function_ir_eval;
 import function_ir_run;
 import function_ir_state;
@@ -117,7 +116,7 @@ fn SpanRun(p: Program, lending: Lending, entry: Nat, ws: List<u64>, io: Io, resu
             ((b: Nat) → buffer_bytes(after, b).len() = buffer_bytes(lending.buffers, b).len()))))
 }
 
-theorem placed_span_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.PlacedAfter(base, names, ps, code, rooms),
+theorem placed_span_after<M>(p: Program, code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms),
     machine: Machine<M>, top: Nat, lending: Lending,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, lending.spans()),
     entry: Nat, present: entry + 1 <= p.routines.len(), ws: List<u64>, result: u64, after: Buffers(), rest: List<u64>,
@@ -146,7 +145,7 @@ theorem placed_span_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>
         let sizes = done.proof.proof.right.right;
         let injected = in_memory_injected<M>(stack, lending, now, s.memory, pre.right.right.right);
         let passed: stack.Passed(lower_values(spans, args), i, s) = rewrite(sym(agree.left), in := pre.left.left);
-        let tracks = placed_done_after<M>(p, base, names, ps, site, rooms, placed, stack, top, spans, blocks);
+        let tracks = placed_done<M>(p, site, rooms, tracked, stack, top, spans, blocks);
         let answer = Answer(Cons(x86_64_call_contract::Word(result), word_args(rest)), Heap::of(actual), io);
         let tracked = tracks(loan, λ _ held => held, entry, present, args, Heap::of(now), io, s, here, resident,
             i, rsp, inside, passed, pre.right.right.left, injected, ret, saved, λ never => false_elim(never), pre.left.right,
@@ -167,14 +166,14 @@ theorem placed_span_after<M>(p: Program, base: Prog, names: Nat, ps: List<Place>
     }
 }
 
-theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms),
+theorem placed_span_computes<M>(p: Program, code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms),
     machine: Machine<M>, top: Nat, lending: Lending,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, lending.spans()),
     entry: Nat, present: entry + 1 <= p.routines.len(), ws: List<u64>, result: u64, after: Buffers(),
     completed: (io: Io) → SpanRun(p, lending, entry, ws, io, result, after)):
     code.ComputesOver(machine, top, lending, entry, rooms(entry), ws, lending.buffers, Ending(result, after))
 {
-    placed_span_after<M>(p, Start, p.routines.len(), ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, after, [], completed)
+    placed_span_after<M>(p, code, rooms, tracked, machine, top, lending, loan, entry, present, ws, result, after, [], completed)
 }
 
 // The caller lends buffers at arbitrary addresses. A completion proof may
@@ -182,7 +181,7 @@ theorem placed_span_computes<M>(p: Program, ps: List<Place>, code: Prog, rooms: 
 // and of the machine that supplied them.
 theorem placed_read_computes<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
     checked: program_fits(functions, program_counts(functions)) = True, quiet: program_quiet(functions).IsTrue(),
-    ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms), machine: Machine<M>,
+    code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms), machine: Machine<M>,
     top: Nat, addresses: List<u64>, now: Buffers(),
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::reading(program_counts(functions), addresses, now).spans()),
     entry: Nat, below: entry < functions.len(), present: entry + 1 <= p.routines.len(),
@@ -193,7 +192,7 @@ theorem placed_read_computes<M>(functions: List<Function>, p: Program, translate
 {
     let lending = Lending::reading(program_counts(functions), addresses, now);
     let args = borrowed_values(lent_count(program_counts(functions), entry), 0, ws);
-    placed_span_computes<M>(p, ps, code, rooms, placed, machine, top, lending, loan, entry, present, ws, result, now, λ io agree => {
+    placed_span_computes<M>(p, code, rooms, tracked, machine, top, lending, loan, entry, present, ws, result, now, λ io agree => {
         let done = completed(io, λ b _ => { let same: (lending.spans().size(b) = Heap::of(now).bytes(b).len()) = refl; omega(loan.canonical(b), same) }, agree);
         let ran = translated_read_answer(functions, p, translated, checked, quiet, done.witness, entry, below, now, ws, args, io,
             agree, done.proof, result, evaluates);
@@ -205,7 +204,7 @@ theorem placed_read_computes<M>(functions: List<Function>, p: Program, translate
 // answer. The equality is supplied by the per-row translation proof.
 theorem placed_read_counts<M>(functions: List<Function>, p: Program, translated: translate_program(functions) = Some(p),
     checked: program_fits(functions, program_counts(functions)) = True, quiet: program_quiet(functions).IsTrue(),
-    ps: List<Place>, code: Prog, rooms: Nat → Nat, placed: p.Placed(ps, code, rooms), machine: Machine<M>,
+    code: Prog, rooms: Nat → Nat, tracked: p.PlacedTracks<M>(code, rooms), machine: Machine<M>,
     top: Nat, addresses: List<u64>, now: Buffers(),
     counts: List<Nat>, same: program_counts(functions) = counts,
     loan: Loan<M>(machine.fetch, machine.data, machine.stack, top, Lending::reading(counts, addresses, now).spans()),
@@ -223,7 +222,7 @@ theorem placed_read_counts<M>(functions: List<Function>, p: Program, translated:
             code.ComputesOver(machine, top, loaned, entry, rooms(entry), ws, now, end)
     };
     let begin: goal(program_counts(functions)) = λ held done =>
-        placed_read_computes<M>(functions, p, translated, checked, quiet, ps, code, rooms, placed, machine, top, addresses, now,
+        placed_read_computes<M>(functions, p, translated, checked, quiet, code, rooms, tracked, machine, top, addresses, now,
             held, entry, below, present, ws, result, evaluates, done);
     let ret = rewrite(same, in := begin);
     ret(loan, λ io => rewrite(arity, completed(io)))

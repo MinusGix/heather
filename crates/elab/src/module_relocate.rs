@@ -200,6 +200,24 @@ impl Mover<'_> {
         }
     }
 
+    fn move_proof(&mut self, p: usize, proof: &Rc<SealedProof>, dependency: bool)
+        -> Result<Rc<SealedProof>, RelocationRefusal>
+    {
+        if let Some(moved) = crate::module_image::ImageProof::relocate_constants(proof, |a| self.abs(a)) {
+            return moved.map_err(|_| NO_COUNTERPART);
+        }
+        let term = if dependency {
+            self.dependency_tm_rc(p, proof.term())?
+        } else {
+            self.tm_rc(p, proof.term())?
+        };
+        Ok(if Rc::ptr_eq(&term, proof.term()) {
+            Rc::clone(proof)
+        } else {
+            Rc::new(SealedProof::new(term))
+        })
+    }
+
     fn binding(&mut self, p: usize, b: &GlobalBinding) -> Result<GlobalBinding, RelocationRefusal> {
         let p2 = self.scope(p)?;
         let (old_base, new_base, map) = (self.old_base, self.new_base, &mut self.map);
@@ -364,15 +382,7 @@ impl ModuleDelta {
             } else {
                 proofs
                     .iter()
-                    .map(|(i, proof)| {
-                        let moved_tm = m.tm_rc(old_base + i, proof.term())?;
-                        let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                            Rc::clone(proof)
-                        } else {
-                            Rc::new(SealedProof::new(moved_tm))
-                        };
-                        Ok((*i, moved_proof))
-                    })
+                    .map(|(i, proof)| Ok((*i, m.move_proof(old_base + i, proof, false)?)))
                     .collect()
             }
         };
@@ -386,13 +396,7 @@ impl ModuleDelta {
             .iter()
             .map(|(a, proof)| {
                 let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
-                let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
-                let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                    Rc::clone(proof)
-                } else {
-                    Rc::new(SealedProof::new(moved_tm))
-                };
-                Ok((target_a, moved_proof))
+                Ok((target_a, m.move_proof(*a, proof, true)?))
             })
             .collect::<Result<Vec<_>, RelocationRefusal>>()?;
         let items = self
@@ -655,30 +659,58 @@ impl NameWorld {
     /// none of this for the names a module wrote or looked up did not change
     /// how that module's names resolve.
     pub fn observations(&self, wanted: &dyn Fn(&str) -> bool) -> NameObservations {
+        let observed = self.0.observe(&|name| wanted(name.rsplit("::").next().unwrap_or(name)));
+        self.observe_names(&observed, false)
+    }
+
+    /// Compare exactly the spellings a generator queried, including
+    /// qualified lookups through a facade and previously absent names.
+    pub(crate) fn generator_observations(&self, queries: &[String]) -> NameObservations {
+        let mut wanted = std::collections::BTreeSet::new();
+        for name in queries {
+            let mut suffix = name.as_str();
+            wanted.insert(suffix);
+            while let Some((_, tail)) = suffix.split_once("::") {
+                wanted.insert(tail);
+                suffix = tail;
+            }
+        }
+        let observed = wanted.into_iter().map(|name| {
+            (name.to_owned(), self.0.observe_spelling(name))
+        }).collect();
+        self.observe_names(&observed, true)
+    }
+
+    fn observe_names(&self, observed: &BTreeMap<String, Vec<(String, String, u8)>>, generator: bool) -> NameObservations {
         let names = &self.0;
-        let observed: BTreeMap<String, Vec<(String, String, u8)>> = names.observe(&|name| {
-            wanted(name.rsplit("::").next().unwrap_or(name))
-        });
+        let mut reached = BTreeMap::new();
         let mut bytes = Vec::new();
         let mut globals = Vec::new();
         let put = |bytes: &mut Vec<u8>, s: &str| {
             bytes.extend_from_slice(&(s.len() as u64).to_le_bytes());
             bytes.extend_from_slice(s.as_bytes());
         };
-        for (name, entries) in &observed {
+        for (name, entries) in observed {
             put(&mut bytes, name);
             bytes.extend_from_slice(&(entries.len() as u64).to_le_bytes());
             for (module, origin, kind) in entries {
                 put(&mut bytes, module);
                 put(&mut bytes, origin);
                 bytes.push(*kind);
+                if generator {
+                    // A qualified lookup can lose its route through an
+                    // import while the definition stays in the world.
+                    let visible = reached.entry(module).or_insert_with(|| names.reaches(module));
+                    bytes.push(u8::from(*visible));
+                }
                 if let Some(info) = names.global(&crate::names::qkey(origin, name)) {
                     bytes.push(1);
                     globals.push(info.abs as usize);
-                    let signature = crate::module_image::encode_interface_signature(
-                        &info.params,
-                        names.surface_lazy(name),
-                    );
+                    let signature = if generator {
+                        crate::module_image::generator_signature(names.surface_lazy_in(origin, name))
+                    } else {
+                        crate::module_image::encode_interface_signature(&info.params, names.surface_lazy(name))
+                    };
                     bytes.extend_from_slice(&(signature.len() as u64).to_le_bytes());
                     bytes.extend_from_slice(&signature);
                 } else {
@@ -782,12 +814,20 @@ pub(crate) fn collect_decl_dep_positions(
     for (i, b) in extension.iter().enumerate() {
         let _ = col.collect_binding(base_psi_len + i, b);
     }
-    for (i, proof) in sealed.iter().chain(export_proofs) {
-        let _ = col.collect_tm_rc(base_psi_len + *i, proof.term());
-    }
-    for (a, proof) in opened_deps {
+    // Recapture after an incremental hit needs only positions. Reuse
+    // the validator's constant offsets. Scoped indices still require
+    // the full traversal.
+    for (a, _) in opened_deps {
         col.insert_position(*a);
-        let _ = col.collect_tm_rc(*a, proof.term());
+    }
+    let own = sealed.iter().chain(export_proofs).map(|(i, proof)| (base_psi_len + *i, proof));
+    for (scope, proof) in own.chain(opened_deps.iter().map(|(a, proof)| (*a, proof))) {
+        if !matches!(crate::module_image::ImageProof::relocate_constants(proof, |p| {
+            col.insert_position(p);
+            Some(p)
+        }), Some(Ok(_))) {
+            let _ = col.collect_tm_rc(scope, proof.term());
+        }
     }
     for e in events {
         let _ = collect_event_positions(&mut col, base_psi_len, e);
@@ -816,46 +856,15 @@ pub(crate) fn relocate_decl_record_parts(
         .enumerate()
         .map(|(i, b)| m.binding(old_base + i, b))
         .collect::<Result<Vec<_>, _>>()?;
-    let sealed = record
-        .sealed
-        .iter()
-        .map(|(i, proof)| {
-            let moved = m.tm_rc(old_base + *i, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved))
-            };
-            Ok((*i, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
-    let export_proofs = record
-        .export_proofs
-        .iter()
-        .map(|(i, proof)| {
-            let moved = m.tm_rc(old_base + *i, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved))
-            };
-            Ok((*i, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
-    let opened_deps = record
-        .opened_deps
-        .iter()
-        .map(|(a, proof)| {
-            let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
-            let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
-            let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
-                Rc::clone(proof)
-            } else {
-                Rc::new(SealedProof::new(moved_tm))
-            };
-            Ok((target_a, moved_proof))
-        })
-        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let mut own = |(i, proof): &(usize, Rc<SealedProof>)| {
+        Ok((*i, m.move_proof(old_base + *i, proof, false)?))
+    };
+    let sealed = record.sealed.iter().map(&mut own).collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let export_proofs = record.export_proofs.iter().map(own).collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let opened_deps = record.opened_deps.iter().map(|(a, proof)| {
+        let target = m.abs(*a).ok_or(NO_COUNTERPART)?;
+        Ok((target, m.move_proof(*a, proof, true)?))
+    }).collect::<Result<Vec<_>, RelocationRefusal>>()?;
     let events = record
         .events
         .iter()

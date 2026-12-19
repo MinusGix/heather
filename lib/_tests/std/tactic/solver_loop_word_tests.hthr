@@ -1,0 +1,74 @@
+import logic;
+import nat;
+import bitvec;
+import bitvec_bounds;
+import bitvec_omega;
+import bitvec_shift_nat;
+import bitvec_nat;
+import omega;
+import solver_loop for tactics;
+
+// A word-indexed search over an arbitrary read. The program tests the
+// value directly. There is no read equation or registered order law.
+fn locate(read: u8 → u8, key, l, r: u8) → u8 decreases (r - l).toNat() {
+    if h: l < r {
+        let p = l + ((r - l) >> 1);
+        if hit: read(p) < key {
+            locate(read, key, p + 1, r)
+        } else {
+            locate(read, key, l, p)
+        }
+    } else {
+        l
+    }
+}
+
+fn Nondecreasing(f: u8 → u8) → Type { (i, j: u8) → i <= j → f(i) <= f(j) }
+fn Before(f: u8 → u8, k, i: u8) → Type { (j: u8) → j < i → f(j) < k }
+fn After(f: u8 → u8, k, i: u8) → Type { (j: u8) → i <= j → ¬(f(j) < k) }
+
+// When r shrinks, the return value is bounded by the midpoint. Only that
+// conjunct has to change to prove the bound at the original endpoint.
+theorem found(f: u8 → u8, k, l, r: u8, monotone: Nondecreasing(f),
+    bounds: l <= r, low: Before(f, k, l), high: After(f, k, r)):
+    And<locate(f, k, l, r) <= r, And<Before(f, k, locate(f, k, l, r)), After(f, k, locate(f, k, l, r))>> {
+    by verify_loop(budget := 1200)
+}
+
+// expect-error: verify_loop: missing monotonicity proof
+theorem without_order(f: u8 → u8, k, l, r: u8,
+    bounds: l <= r, low: Before(f, k, l), high: After(f, k, r)):
+    And<locate(f, k, l, r) <= r, And<Before(f, k, locate(f, k, l, r)), After(f, k, locate(f, k, l, r))>> {
+    by verify_loop()
+}
+
+// expect-error: verify_loop: missing monotonicity proof
+theorem other_order(f, g: u8 → u8, k, l, r: u8, monotone: Nondecreasing(g),
+    bounds: l <= r, low: Before(f, k, l), high: After(f, k, r)):
+    And<locate(f, k, l, r) <= r, And<Before(f, k, locate(f, k, l, r)), After(f, k, locate(f, k, l, r))>> {
+    by verify_loop()
+}
+
+// Moving the lower endpoint in the other branch strengthens no upper bound.
+// expect-error: verify_loop: recursive result is too weak
+theorem bad_bound(f: u8 → u8, k, l, r: u8, monotone: Nondecreasing(f),
+    bounds: l <= r, low: Before(f, k, l), high: After(f, k, r)):
+    And<locate(f, k, l, r) <= l, And<Before(f, k, locate(f, k, l, r)), After(f, k, locate(f, k, l, r))>> {
+    by verify_loop()
+}
+
+// Only the path that raises l supplies the positive comparison.
+// expect-error: verify_loop: missing branch comparison
+theorem wrong_branch(f: u8 → u8, k, l, r: u8, monotone: Nondecreasing(f),
+    bounds: l <= r, low: Before(f, k, l), high: (j: u8) → r <= j → f(j) < k):
+    locate(f, k, l, r) <= r {
+    by verify_loop()
+}
+
+// Reorder the quantified assumptions. Spell the suffix negation as an implication.
+theorem plain(f: u8 → u8, k, l, r: u8,
+    high: (j: u8) → r <= j → f(j) < k → False, bounds: l <= r,
+    low: (j: u8) → j < l → f(j) < k, up: (i, j: u8) → i <= j → f(i) <= f(j)):
+    locate(f, k, l, r) <= r {
+    by verify_loop()
+}

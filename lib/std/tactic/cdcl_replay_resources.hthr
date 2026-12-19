@@ -1,0 +1,216 @@
+// Concrete proof environment for the executable replay. The agenda
+// certifies which slots have been filled. Only the shape of each case
+// and the outer constructor of its proof matter to this invariant.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import tactic;
+import tactic_same;
+import hgrind_core;
+import cc_dag;
+import lrat;
+import incremental_cc;
+import incremental_cc_index;
+import incremental_grind_complete;
+import backtrack_union_find;
+import cc_clause;
+import cc_sat;
+import cc_sat_sound;
+import cdcl_grind;
+import cdcl_index_tactic;
+import cdcl_index_sync;
+import cdcl_replay_build;
+import cdcl_dag_replay;
+import cdcl_replay_premises;
+import cdcl_replay_shapes;
+import cdcl_replay_host;
+import cdcl_solver_progress;
+
+record CGEnv(allow: (q: Req) → Resp(q) → Type, d, n: Nat, ctx: CGReplay, g: CCGraph) {
+    size: g.eqs.len() = n,
+    layout: CGTarget(d, g, ctx.target),
+    ctors: (c: CGRead) → ctx.target = Some(c) → CGConstructors(allow, ctx.snap, c.tree),
+    host: CGReplayHost(allow, ctx.snap, g.nodes),
+    graph: CGGraph(g),
+    full: CGFull(ctx.shared),
+    stock: CGStock(g, ctx.agenda),
+}
+
+fn CGState(allow: (q: Req) → Resp(q) → Type, d, n: Nat, ctx: CGReplay, _r: HGRefs, g: CCGraph, xs: List<CGCase>) → Type {
+    CGEnv(allow, d, n, ctx, g) ∧ CGShaped(ctx.snap, xs)
+}
+
+section(allow: (q: Req) → Resp(q) → Type, d, n: Nat) {
+
+theorem cg_env_install(ctx: CGReplay, g: CCGraph, h: CGEnv(allow, d, n, ctx, g), i: Nat, pf: Expr, has: CGPresent(pf) = True):
+    CGEnv(allow, d, n, ctx with {agenda = ctx.agenda.supply(i)}, cg_install(g, i, pf)) {
+    CGEnv(trans(cg_set_length(g.eqs, i, pf), h.size), h.layout, h.ctors, h.host, cg_install_graph(g, i, pf, h.graph),
+        h.full, cg_stock_supply(g, ctx.agenda, i, pf, has, h.stock))
+}
+
+theorem cg_env_exclude(ctx: CGReplay, g: CCGraph, h: CGEnv(allow, d, n, ctx, g), t: CGTree):
+    CGEnv(allow, d, n, ctx with {agenda = ctx.agenda.exclude(t)}, g) {
+    CGEnv(h.size, h.layout, h.ctors, h.host, h.graph, h.full, cg_stock_exclude(g, ctx.agenda, t, h.stock))
+}
+
+theorem cg_env_open(ctx: CGReplay, r: HGRefs, g: CCGraph, h: CGEnv(allow, d, n, ctx, g), rest: List<CGCase>,
+    ok: CGShaped(ctx.snap, rest), i: Nat, l, t: CGTree, shape: CGShape(ctx.snap, l), u: DagTable<Expr>, full: CGFull(u)):
+    CGOpened(allow, CGState(allow, d, n), ctx with {shared = u}, r, g, rest, i, ctx.agenda.branch(l, t), l) {
+    let ⟨x, opened⟩ = cg_host_local(allow, ctx, g.nodes, h.host, r, i);
+    Exists(x, And(opened, And(CGEnv(h.size, h.layout, h.ctors, h.host, h.graph, full, cg_stock_branch(g, ctx.agenda, l, t, h.stock)),
+        cg_shape_cons(ctx.snap, l, x.ref, rest, shape, ok))))
+}
+
+theorem cg_env_fork(ctx: CGReplay, r: HGRefs, g: CCGraph, h: CGEnv(allow, d, n, ctx, g), rest: List<CGCase>,
+    ok: CGShaped(ctx.snap, rest), c: CGCase, node: Nat, l, t: CGTree, shape: CGShape(ctx.snap, CGFork(node, l, t)),
+    common: Option<Pair<CGJoin, Expr>>): CGCommonShape(ctx.snap, common) →
+    CGForkResources(allow, CGState(allow, d, n), ctx, r, g, rest, c, node, l, t, common) {
+    match common {
+        None => λ _ resume next => {
+            let ⟨i, j, args⟩ = shape.left;
+            let left = ctx.agenda.branch(l, t);
+            let right = ctx.agenda.branch(t, l);
+            cg_hoist_built(cg_both(left, right), allow, ctx, r, g, h.host, cg_available(g, ctx.shared), resume, h.full,
+                λ u refs full => next(ctx with {shared = u}, refs, Exists(i, Exists(j, And(args, And(
+                    cg_env_open(allow, d, n, ctx, refs, g, h, rest, ok, i, l, t, shape.right.left, u, full),
+                    cg_env_open(allow, d, n, ctx, refs, g, h, rest, ok, j, t, l, shape.right.right, u, full)))))))
+        },
+        Some(Pair(join, _)) => λ plan => {
+            let ⟨a, b, eq⟩ = plan.right;
+            let ⟨result, typed⟩ = h.host.type_of(a, b);
+            let ⟨x, bound⟩ = h.host.joined(r, a, b);
+            let ⟨pf, emitted⟩ = cg_emit_join(allow, ctx, g.nodes, h.host, join, Hd(result), plan.left, r, c.proof);
+            let i = c.tree.first();
+            let local = Local(x.ref);
+            let supplied = cg_env_install(allow, d, n, ctx, g, h, i, local, refl);
+            let env = cg_env_exclude(allow, d, n, ctx with {agenda = ctx.agenda.supply(i)}, cg_install(g, i, local), supplied, c.tree);
+            rewrite eq;
+            Exists(result, Exists(pf, Exists(x, And(Exists(Accepted(result), And(typed, refl)), And(emitted,
+                And(Exists(Accepted(x), And(bound, refl)), And(env, ok)))))))
+        },
+    }
+}
+
+theorem cg_env_take(ctx: CGReplay, r: HGRefs, g: CCGraph, h: CGEnv(allow, d, n, ctx, g), xs: List<CGCase>):
+    CGShaped(ctx.snap, xs) → CGCaseResources(allow, CGState(allow, d, n), ctx, r, g, xs) {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(c, rest) => match c {
+            CGCase(tree, pf) => match tree {
+                CGLeaf(i) => λ ok => And(cg_env_install(allow, d, n, ctx, g, h, i, pf, ok(CGCase(CGLeaf(i), pf), Inl(refl)).right),
+                    λ x m => ok(x, Inr(m))),
+                CGFork(node, l, t) => λ ok => {
+                    let x = CGCase(CGFork(node, l, t), pf);
+                    let shape = ok(x, Inl(refl)).left;
+                    let u = cg_available(g, ctx.shared);
+                    cg_env_fork(allow, d, n, ctx, r, g, h, rest, λ y m => ok(y, Inr(m)), x, node, l, t, shape, cg_common(x, r, g, u),
+                        cg_common_shape(ctx.snap, x, r, g, u, shape))
+                },
+            },
+        },
+    }
+}
+
+theorem cg_resources(): CGResources(allow, CGState(allow, d, n), d, n) {
+    CGResources(λ _ _ _ _ h => And(h.left.size, h.left.layout),
+        λ ctx r g _ h e found _ q at => {
+            let env = h.left;
+            let ⟨pf, got, has⟩ = cg_stock_fire(allow, ctx, r, g, env.graph, env.host.apps(g, refl),
+                cg_host_dag(allow, ctx.snap, g, env.host), env.full, env.stock, e, found, q, at);
+            Exists(pf, And(got, And(λ _ => And(cg_env_install(allow, d, n, ctx, g, env, e.head, pf, has), h.right), env.ctors)))
+        },
+        λ ctx r g xs h _ => cg_env_take(allow, d, n, ctx, r, g, h.left, ctx.agenda.schedule(xs),
+            cg_shape_schedule(ctx.snap, ctx.agenda, xs, h.right)))
+}
+
+}
+
+// A successful start already validated the endpoints of all atoms.
+// The incremental index also witnesses both children of each application.
+theorem cg_seed_graph(p: CCProblem, g: CCGraph, nodes: p.nodes = g.nodes, atoms: p.atoms = g.eqs,
+    bounded: p.atoms.all_bit(λ h => (h.lhs + 1).leb(p.nodes.len()) && (h.rhs + 1).leb(p.nodes.len())) = True,
+    u: IncrementalCC<ProofEdge>, seed: dag_seed(p.graph()) = Some(u)): CGGraph(g) {
+    let test = λ (h: HGEq) => (h.lhs + 1).leb(p.nodes.len()) && (h.rhs + 1).leb(p.nodes.len());
+    let start = IncrementalCC::new<ProofEdge>(0);
+    let index = inc_nodes_spec(p.nodes, start, IncrementalCC::new_valid<ProofEdge>(0), u, seed);
+    let size: (u.forest.len() = p.nodes.len()) = trans(index.size, p.nodes.len().add_left_zero());
+    let present: ((i: Nat) → i < p.nodes.len() → CGAt(g, i)) = λ i lt =>
+        g.nodes.nth_present(i, rewrite(nodes, in := lt));
+    And(λ i h at => {
+        let m = p.atoms.nth_mem(i, h, rewrite(sym(atoms), in := at));
+        let ends = Bool::and_true_split(p.atoms.all_bit_true_iff(test).mp(bounded, h, m));
+        And(present(h.lhs, (h.lhs + 1).le_of_leb(p.nodes.len(), ends.left)),
+            present(h.rhs, (h.rhs + 1).le_of_leb(p.nodes.len(), ends.right)))
+    }, λ i x at app => {
+        let h: (g.nodes.nth(i) = Some(x)) = at;
+        let found = index.added(i, x, rewrite(sym(nodes), in := h), app);
+        let entry = index.valid.live.core.node(start.forest.len() + i, CCApp(x.left, x.right), found);
+        let l: (x.left < u.forest.len()) = entry.left;
+        let r: (x.right < u.forest.len()) = entry.right;
+        And(present(x.left, rewrite(size, in := l)), present(x.right, rewrite(size, in := r)))
+    })
+}
+
+theorem cg_start_graph(p: CCProblem, g: CCGraph, nodes: p.nodes = g.nodes, atoms: p.atoms = g.eqs, state: CCSat):
+    p.start() = Some(state) → CGGraph(g) {
+    let n = p.nodes.len();
+    match ok: p.atoms.all_bit(λ h => (h.lhs + 1).leb(n) && (h.rhs + 1).leb(n)) &&
+        p.cnf.all_bit(λ c => c.all_bit(λ l => (lit_var(l) + 1).leb(p.atoms.len()))) {
+        False => λ bad => absurd(bad),
+        True => match seed: dag_seed(p.graph()) {
+            None => λ bad => absurd(bad),
+            Some(u) => λ _ => cg_seed_graph(p, g, nodes, atoms, Bool::and_true_split(ok).left, u, seed),
+        },
+    }
+}
+
+theorem cg_solved_graph(p: CCProblem, g: CCGraph, nodes: p.nodes = g.nodes, atoms: p.atoms = g.eqs,
+    fuel: Nat, log: List<CCLearned>): p.solve(fuel) = CCUnsat(log) → CGGraph(g) {
+    match h: p.start() {
+        None => λ bad => absurd(bad),
+        Some(state) => λ _ => cg_start_graph(p, g, nodes, atoms, state, h),
+    }
+}
+
+theorem cg_start_env(allow: (q: Req) → Resp(q) → Type, r: HGRefs, s: SnapInfo, g: CCGraph, goal: Handle,
+    target: Option<CGRead>, elim: Handle, q: CGInput, log: List<CCLearned>, fuel: Nat,
+    solved: cg_problem(g, q).solve(fuel) = CCUnsat(log), host: CGReplayHost(allow, s, g.nodes),
+    layout: CGTarget(cg_denied(g, target).len(), g, target),
+    ctors: (c: CGRead) → target = Some(c) → CGConstructors(allow, s, c.tree), shapes: CGShaped(s, q.splits)):
+    CGStart(CGState(allow, cg_denied(g, target).len(), q.atoms.len()), r, s, g, goal, target, elim, q, log) {
+    let p = cg_problem(g, q);
+    let d = cg_denied(g, target).len();
+    let live = g with {eqs = q.atoms};
+    let rs = cg_rules(log, q.atoms, d);
+    let xs = q.splits.filter(cg_relevant(rs));
+    let sound: CCResult::Sound(CCUnsat(log), p) = rewrite(solved, in := p.solve_sound(fuel));
+    let checked = cg_log_checked(p, log, sound.left);
+    let stock: CGStock(live, cg_agenda(rs, xs)) = Exists(xs, Exists(rs, And(cg_sync_start(rs, xs),
+        cg_backed_rules(p, live, refl, refl, log, d, checked))));
+    let graph = cg_solved_graph(p, live, refl, refl, fuel, log, solved);
+    And(CGEnv(refl, layout, ctors, host, graph, λ _ _ _ bad => absurd(bad), stock),
+        cg_shape_filter(s, q.splits, cg_relevant(rs), shapes))
+}
+
+// No replay invariant, per-rule proof, branch continuation or graph
+// well-formedness proof is required from the caller.
+theorem cg_run_reconstruct(allow: (q: Req) → Resp(q) → Type, fuel: Nat, r: HGRefs, s: SnapInfo, g: CCGraph,
+    goal: Handle, target: Option<CGRead>, log: List<CCLearned>,
+    blank: (i: Nat) → i < cg_denied(g, target).len() → cg_known(cg_denied(g, target), i) = False,
+    given: (i: Nat) → i < g.eqs.len() → cg_known(g.eqs, i) = True,
+    solved: cg_problem(g, cg_problem_input(r, s, g, cg_denied(g, target))).solve(fuel) = CCUnsat(log),
+    elim: Handle, resolved: resolve("logic::or_elim").or_fail("cdcl_cc: ").Under(allow, elim),
+    host: CGReplayHost(allow, s, g.nodes), layout: CGTarget(cg_denied(g, target).len(), g, target),
+    ctors: (c: CGRead) → target = Some(c) → CGConstructors(allow, s, c.tree)):
+    CGSuccess(allow, cg_run(cg_agenda, fuel, r, s, g, goal, target)) {
+    let denied = cg_denied(g, target);
+    let q = cg_problem_input(r, s, g, denied);
+    let d = denied.len();
+    let n = q.atoms.len();
+    let shapes = cg_inputs_shape(s.locals, r, s, g, cg_initial(g, denied), λ _ bad => false_elim(bad));
+    cg_run_complete(allow, CGState(allow, d, n), fuel, r, s, g, goal, target, log, blank, given, solved, elim, resolved,
+        cg_resources(allow, d, n), cg_start_env(allow, r, s, g, goal, target, elim, q, log, fuel, solved, host, layout, ctors, shapes))
+}

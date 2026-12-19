@@ -307,17 +307,22 @@ fn CGIndex::reduce(self q: CGIndex, i: Nat, e: CGLemma) → CGIndex {
     }
 }
 
+// A repeated premise puts the same row in a bucket more than once.
+// Only the first visit changes support. Further visits must not promote
+// its last premise or subtract the old hit again.
+fn cg_wake_at(q: CGIndex, i, id: Nat, e: CGLemma, ids: List<Nat>) → CGIndex {
+    let reduced = e with { missing = ids };
+    let next = q with { rows = q.rows.update(id, λ _ => Some(reduced)) };
+    match ids {
+        Nil => (next with { ready_ids = Cons(id, q.ready_ids) }).charge(e, False),
+        _ => next with { scores = if e.missing.member(i, Nat::same) { next.reduce(i, reduced).scores } else { q.scores } },
+    }
+}
+
 fn CGIndex::wake(self q: CGIndex, i, id: Nat) → CGIndex {
     match q.row(id) {
         None => q,
-        Some(e) => {
-            let reduced = e with { missing = dag_without(e.missing, i) };
-            let next = q with { rows = q.rows.update(id, λ _ => Some(reduced)) };
-            match reduced.missing {
-                Nil => (next with { ready_ids = Cons(id, q.ready_ids) }).charge(e, False),
-                _ => next.reduce(i, reduced),
-            }
-        },
+        Some(e) => cg_wake_at(q, i, id, e, dag_without(e.missing, i)),
     }
 }
 
@@ -648,15 +653,17 @@ fn cg_replay(fuel: Nat, ctx: CGReplay, r: HGRefs, g: CCGraph, todo: List<CGCase>
     }
 }
 
+// Each firing retires a distinct head. Each case step drops a leaf
+// or discards a nonempty sibling on this path. See cg_log_progress.
+fn cg_replay_budget(n: Nat) → Nat { n + n + 1 }
+
 // Keep these arguments shared. Inlining the input and the initial
 // support calculation into every case comparison dominates small runs.
 fn cg_begin(build: List<CGLemma> → List<CGCase> → CGAgenda, s: SnapInfo, goal: Handle,
     target: Option<CGRead>, elim: Handle, r: HGRefs, g: CCGraph, rules: List<CGLemma>,
     relevant: List<CGCase>) → Tac<Expr> {
     let ctx = CGReplay(s, goal, target, build(rules, relevant), elim, DagTable::empty());
-    // Per path, at most one firing per atom and fewer than
-    // two tree visits per disjunct (forks plus leaves).
-    cg_replay(3 * g.eqs.len() + 1, ctx, r, g, relevant)
+    cg_replay(cg_replay_budget(g.eqs.len()), ctx, r, g, relevant)
 }
 
 fn cg_run(build: List<CGLemma> → List<CGCase> → CGAgenda, fuel: Nat, r: HGRefs, s: SnapInfo,

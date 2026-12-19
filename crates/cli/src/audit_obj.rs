@@ -121,11 +121,119 @@ struct Object {
 
 struct Declared {
     file: PathBuf,
+    source: String,
     symbol: String,
     name: String,
     contract: String,
     paths: Vec<String>,
     claim: String,
+}
+
+/// A directory used for generated audit modules.  Every child is opened
+/// relative to this directory, and files are created exclusively: a stale
+/// path or a symlink is an error, never an overwrite target.
+struct OutputDir {
+    path: PathBuf,
+    #[cfg(unix)]
+    dir: std::fs::File,
+}
+
+fn output_component(name: &str) -> std::io::Result<()> {
+    let mut components = Path::new(name).components();
+    let one_normal = matches!(components.next(), Some(std::path::Component::Normal(part)) if part == std::ffi::OsStr::new(name));
+    if one_normal && components.next().is_none() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "generated output name is not one path component"))
+    }
+}
+
+#[cfg(unix)]
+impl OutputDir {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        std::fs::create_dir_all(path)?;
+        let dir = std::fs::OpenOptions::new().read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+        Ok(Self { path: path.to_path_buf(), dir })
+    }
+
+    #[allow(unsafe_code)]
+    fn create_dir(&self, name: &str) -> std::io::Result<Self> {
+        use std::os::fd::{AsRawFd as _, FromRawFd as _};
+
+        output_component(name)?;
+        let name = std::ffi::CString::new(name)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "generated output name contains NUL"))?;
+        // SAFETY: `name` is a live NUL-terminated component and `self.dir`
+        // owns a live directory descriptor for both descriptor-relative calls.
+        if unsafe { libc::mkdirat(self.dir.as_raw_fd(), name.as_ptr(), 0o700 as libc::mode_t) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = unsafe {
+            libc::openat(self.dir.as_raw_fd(), name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `openat` returned a new owned descriptor on success.
+        let dir = unsafe { std::fs::File::from_raw_fd(fd) };
+        Ok(Self { path: self.path.join(name.to_string_lossy().as_ref()), dir })
+    }
+
+    #[allow(unsafe_code)]
+    fn write(&self, name: &str, contents: &[u8]) -> std::io::Result<PathBuf> {
+        use std::os::fd::{AsRawFd as _, FromRawFd as _};
+
+        output_component(name)?;
+        let name = std::ffi::CString::new(name)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "generated output name contains NUL"))?;
+        // O_EXCL refuses existing regular files and symlinks; openat keeps the
+        // lookup beneath the already-open directory rather than re-walking it.
+        // SAFETY: `name` is a live NUL-terminated component and `self.dir`
+        // owns a live directory descriptor for the duration of the call.
+        let fd = unsafe {
+            libc::openat(self.dir.as_raw_fd(), name.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::mode_t)
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `openat` returned a new owned descriptor on success.
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        std::io::Write::write_all(&mut file, contents)?;
+        Ok(self.path.join(name.to_string_lossy().as_ref()))
+    }
+}
+
+#[cfg(not(unix))]
+impl OutputDir {
+    fn open(path: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(path)?;
+        let kind = std::fs::symlink_metadata(path)?.file_type();
+        if kind.is_symlink() || !kind.is_dir() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "work path is not a directory"));
+        }
+        Ok(Self { path: path.to_path_buf() })
+    }
+
+    fn create_dir(&self, name: &str) -> std::io::Result<Self> {
+        output_component(name)?;
+        let path = self.path.join(name);
+        std::fs::create_dir(&path)?;
+        Self::open(&path)
+    }
+
+    fn write(&self, name: &str, contents: &[u8]) -> std::io::Result<PathBuf> {
+        output_component(name)?;
+        let path = self.path.join(name);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        std::io::Write::write_all(&mut file, contents)?;
+        Ok(path)
+    }
 }
 
 #[derive(PartialEq)]
@@ -189,9 +297,10 @@ pub fn run(args: &[String]) -> ExitCode {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         std::env::temp_dir().join(format!("heather-audit-obj-{}-{nonce}", std::process::id()))
     });
-    if let Err(e) = std::fs::create_dir_all(&work) {
-        return fail(format!("{}: {e}", work.display()));
-    }
+    let output = match OutputDir::open(&work) {
+        Ok(output) => output,
+        Err(e) => return fail(format!("{}: {e}", work.display())),
+    };
 
     // Read and lift every function.
     let mut objects = Vec::new();
@@ -209,7 +318,7 @@ pub fn run(args: &[String]) -> ExitCode {
         let base = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
         let digest = heather_cache::sha256::hex(&heather_cache::sha256::sha256(&bytes));
         objects.push(Object { path: file.display().to_string(), digest: digest.clone() });
-        for symbol in names {
+        for (symbol_index, symbol) in names.into_iter().enumerate() {
             let mut entry = Entry { object, symbol: symbol.clone(), size: 0, status: Status::Gray, effect_contract: false, features: Vec::new(),
                 blockers: Vec::new(), proof: None, note: String::new(), module: None };
             let found = match lift_obj::read_symbol(&bytes, &symbol) {
@@ -228,34 +337,45 @@ pub fn run(args: &[String]) -> ExitCode {
                 // is a lift of the placeholder, never of the linked code.
                 Ok(_) if !found.relocations.is_empty() => {}
                 Ok(lifted) => {
-                    let prefix = format!("obj{}_{}", object, lift_obj::sanitize(&symbol));
+                    let prefix = format!("obj{object}_fn{symbol_index}");
                     let text = lift_obj::module_text(&prefix, &symbol, &base, &digest, &found, &lifted);
-                    let module = work.join(format!("{prefix}.hthr"));
-                    if let Err(e) = std::fs::write(&module, text) {
-                        return fail(format!("{}: {e}", module.display()));
-                    }
+                    let module_name = format!("{prefix}.hthr");
+                    let module = match output.write(&module_name, text.as_bytes()) {
+                        Ok(module) => module,
+                        Err(e) => return fail(format!("{}: {e}", work.join(module_name).display())),
+                    };
                     entry.status = if check { Status::Lifted } else { Status::Decoded };
                     entry.effect_contract = lifted.has_effect_contract();
                     entry.features = lifted.features();
                     entry.note = format!("{} items", lifted.len());
                     entry.module = Some(module);
                     // Declared proofs, checked against the module for these bytes.
-                    for d in declared.iter().filter(|d| d.symbol == symbol) {
-                        let dir = work.join(format!("proof{}_{}_{}", object, prefix, entries.len()));
-                        let outcome = std::fs::create_dir_all(&dir)
-                            .and_then(|_| std::fs::write(dir.join(format!("{}.hthr", d.name)), lift_obj::module_text(&d.name, &symbol, &base, &digest, &found, &lifted)))
-                            .and_then(|_| std::fs::copy(&d.file, dir.join(d.file.file_name().unwrap_or_default())).map(|_| ()));
-                        if let Err(e) = outcome {
-                            return fail(format!("{}: {e}", dir.display()));
+                    for (proof_index, d) in declared.iter().filter(|d| d.symbol == symbol).enumerate() {
+                        let dir_name = format!("proof_{object}_{symbol_index}_{proof_index}");
+                        let dir = match output.create_dir(&dir_name) {
+                            Ok(dir) => dir,
+                            Err(e) => return fail(format!("{}: {e}", work.join(dir_name).display())),
+                        };
+                        let module_name = format!("{}.hthr", d.name);
+                        let text = lift_obj::module_text(&d.name, &symbol, &base, &digest, &found, &lifted);
+                        if let Err(e) = dir.write(&module_name, text.as_bytes()) {
+                            return fail(format!("{}: {e}", dir.path.join(module_name).display()));
                         }
+                        let proof_name = match d.file.file_name().and_then(|name| name.to_str()) {
+                            Some(name) => name,
+                            None => return fail(format!("{}: proof file name is not UTF-8", d.file.display())),
+                        };
+                        let copied = match dir.write(proof_name, d.source.as_bytes()) {
+                            Ok(copied) => copied,
+                            Err(e) => return fail(format!("{}: {e}", dir.path.join(proof_name).display())),
+                        };
                         entry.proof = Some(Proof { file: d.file.clone(), contract: d.contract.clone(), claim: d.claim.clone() });
                         if !check {
                             entry.note = format!("proof `{}` declared, not checked (--no-check)", d.contract);
                             continue;
                         }
-                        let mut paths: Vec<PathBuf> = vec![dir.clone()];
+                        let mut paths: Vec<PathBuf> = vec![dir.path.clone()];
                         paths.extend(d.paths.iter().map(PathBuf::from));
-                        let copied = dir.join(d.file.file_name().unwrap_or_default());
                         let out = kernel_check(&cache, &paths, &[copied]);
                         match out {
                             Ok(()) => {
@@ -346,6 +466,10 @@ fn collect_proofs(dir: &Path, out: &mut Vec<Declared>) -> std::io::Result<()> {
         }
         for f in heads {
             let (Some(symbol), Some(name), Some(contract)) = (f.get("symbol"), f.get("name"), f.get("contract")) else { continue };
+            if !proof_module_name(name) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,
+                    format!("{}: proof `name` must be one ASCII Heather identifier other than `self` or `super`, got `{name}`", child.display())));
+            }
             // The contract must be a theorem of this file, not a name it imports.
             if !text.contains(&format!("theorem {contract}<")) && !text.contains(&format!("theorem {contract}(")) {
                 continue;
@@ -354,12 +478,19 @@ fn collect_proofs(dir: &Path, out: &mut Vec<Declared>) -> std::io::Result<()> {
             if !text.contains(&format!("import {name};")) || !text.contains(&format!("{name}_prog()")) {
                 continue;
             }
-            out.push(Declared { file: child.clone(), symbol: symbol.clone(), name: name.clone(), contract: contract.clone(),
+            out.push(Declared { file: child.clone(), source: text.clone(), symbol: symbol.clone(), name: name.clone(), contract: contract.clone(),
                 paths: f.get("paths").map(|p| p.split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default(),
                 claim: claim.clone() });
         }
     }
     Ok(())
+}
+
+fn proof_module_name(name: &str) -> bool {
+    !matches!(name, "self" | "super")
+        && !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `heather check --deny-axioms` in a child process: the kernel's verdict.
@@ -631,6 +762,46 @@ fn tsv(objects: &[Object], entries: &[Entry]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proof_names_are_single_heather_identifiers() {
+        for valid in ["c_sum", "A0", "_"] {
+            assert!(proof_module_name(valid), "{valid}");
+        }
+        for invalid in ["", "../victim", "/tmp/victim", "a/b", r"a\b", "0name", "two::parts", "self", "super", "δ"] {
+            assert!(!proof_module_name(invalid), "{invalid}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_dir_refuses_traversal_and_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("heather-audit-output-{}-{nonce}", std::process::id()));
+        let victim = root.with_extension("victim");
+        let outside = root.with_extension("outside");
+        std::fs::write(&victim, "unchanged").unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let output = OutputDir::open(&root).unwrap();
+
+        symlink(&victim, root.join("linked.hthr")).unwrap();
+        assert!(output.write("linked.hthr", b"changed").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "unchanged");
+
+        symlink(&outside, root.join("proof_0")).unwrap();
+        assert!(output.create_dir("proof_0").is_err());
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        assert!(output.write("../escaped.hthr", b"changed").is_err());
+
+        let module = output.write("valid_name.hthr", b"ordinary module").unwrap();
+        assert_eq!(std::fs::read(module).unwrap(), b"ordinary module");
+        drop(output);
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(victim).unwrap();
+        std::fs::remove_dir(outside).unwrap();
+    }
 
     #[test]
     fn unmodelled_forms_are_grouped_by_kind() {

@@ -1,0 +1,90 @@
+// The owned compiler emits each routine at Start. Its labels are already
+// global, so joining the fragments changes no label or jump target.
+import bytes_level_lower;
+import bytes_level_plan::{prog_in_order};
+import function_ir_lower;
+import function_ir_lower_structured;
+import x86_64_asm;
+import x86_64_shorten;
+import bool;
+import list;
+import nat;
+import pair;
+
+priv fn append_items(acc: Prog, items: List<Pair<Nat, Asm>>) → Prog {
+    match items {
+        Nil => acc,
+        Cons(q, rest) => append_items(At(acc, q.fst, q.snd), rest),
+    }
+}
+
+fn join_fragments(es: List<Emitted>, acc: Prog) → Prog {
+    match es {
+        Nil => acc,
+        Cons(e, rest) => join_fragments(rest, append_items(acc, prog_in_order(e.prog, []))),
+    }
+}
+
+// Each routine gets the placement suffix following its row in the new
+// plan. A short list of suffixes yields fewer fragments, so the caller's
+// routine count check also detects missing rows.
+fn shorten_fragments(es: List<Emitted>, tails: List<List<Place>>, pick: Nat → Bool) → List<Emitted> {
+    match es {
+        Nil => [],
+        Cons(e, rest) => match tails {
+            Nil => [],
+            Cons(tail, more) => Cons(Emitted(e.prog.shorten(pick), e.file, tail, e.names), shorten_fragments(rest, more, pick)),
+        },
+    }
+}
+
+// Carry the already visited suffix as two continuations related by
+// shortening. This follows prog_in_order from the last item to the first.
+priv theorem append_shortened(acc, p: Prog, pick: Nat → Bool, xs, ys: List<Pair<Nat, Asm>>,
+    suffix: (q: Prog) → append_items(q.shorten(pick), ys) = append_items(q, xs).shorten(pick)):
+    append_items(acc.shorten(pick), prog_in_order(p.shorten(pick), ys)) =
+        append_items(acc, prog_in_order(p, xs)).shorten(pick) {
+    match p {
+        Start => suffix(acc),
+        At(before, name, item) => append_shortened(acc, before, pick,
+            Cons(Pair(name, item), xs), Cons(Pair(name, item.shorten(pick)), ys), λ q => suffix(At(q, name, item))),
+    }
+}
+
+priv theorem join_shortened_from(es: List<Emitted>, tails: List<List<Place>>, pick: Nat → Bool, acc: Prog):
+    es.len() = tails.len() →
+    join_fragments(shorten_fragments(es, tails, pick), acc.shorten(pick)) = join_fragments(es, acc).shorten(pick) {
+    match es {
+        Nil => λ _ => refl,
+        Cons(e, rest) => match tails {
+            Nil => λ bad => absurd(bad),
+            Cons(_, more) => λ same => trans(
+                cong_fn(λ (q: Prog) => join_fragments(shorten_fragments(rest, more, pick), q),
+                    append_shortened(acc, e.prog, pick, [], [], λ _ => refl)),
+                join_shortened_from(rest, more, pick, append_items(acc, prog_in_order(e.prog, [])),
+                    Nat::succ_inj(rest.len(), more.len(), same))),
+        },
+    }
+}
+
+theorem join_shortened(es: List<Emitted>, tails: List<List<Place>>, pick: Nat → Bool, same: es.len() = tails.len()):
+    join_fragments(shorten_fragments(es, tails, pick), Start) = join_fragments(es, Start).shorten(pick) {
+    join_shortened_from(es, tails, pick, Start, same)
+}
+
+theorem join_shortened_stopped(es: List<Emitted>, tails: List<List<Place>>, pick: Nat → Bool, stop: Nat, same: es.len() = tails.len()):
+    join_fragments(shorten_fragments(es, tails, pick), Start).stopped_at(stop) = join_fragments(es, Start).stopped_at(stop).shorten(pick) {
+    cong_fn(λ (p: Prog) => p.stopped_at(stop), join_shortened(es, tails, pick, same))
+}
+
+theorem shorten_fragments_length(es: List<Emitted>, tails: List<List<Place>>, pick: Nat → Bool):
+    es.len() = tails.len() → shorten_fragments(es, tails, pick).len() = es.len() {
+    match es {
+        Nil => λ _ => refl,
+        Cons(_, rest) => match tails {
+            Nil => λ bad => absurd(bad),
+            Cons(_, more) => λ same => cong(
+                shorten_fragments_length(rest, more, pick, Nat::succ_inj(rest.len(), more.len(), same))),
+        },
+    }
+}

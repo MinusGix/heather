@@ -9,6 +9,7 @@ CLAUDE.md says when each one applies.
 
 - `../PRINCIPLES.md`: Heather's core architectural commitments (one language to machine bytes, proof-carrying optimization, minimal kernel, honest binary auditing, independent trust roots).
 - `how-heather-earns-trust.md`: user-facing account of Heather's trust model (untrusted search vs. checked proofs, `K0` + Lean 4 + `K0.5`, ISA grounding, and candid open TCB gaps).
+- [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
 - `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.
@@ -20,6 +21,7 @@ CLAUDE.md says when each one applies.
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).
 - `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`, `language/modules.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching/termination, and the module system.
 - `compilation-vision.md`: the settled principles of native compilation.
+- [Proving that the compiler will work](native/proving-the-compiler-design.md) proposes success guarantees for supported inputs and a first experiment in branch layout.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.

@@ -1,0 +1,11 @@
+// The library gate checks files directly under _tests/std in their own
+// process. This power alone needs about 5.5 GiB, leaving too little of the
+// 6 GiB limit for the rest of tactic/interval_tactic_tests.hthr's folder.
+import nat;
+import int;
+import rat;
+import interval;
+import tactic;
+import interval_tactic;
+
+theorem compound_1000(): Rat::npow(1 + Rat(1, 1000), 1000) < Rat(2719, 1000) { by intervals() }

@@ -4,7 +4,7 @@ status: open
 labels: [kernel,delam,design,sprop,research]
 area: kernel
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-17
 ---
 
 Heather cannot run a search whose termination evidence is squashed. The
@@ -124,3 +124,4 @@ The propositional β is where the design meets Heather's equality.
   PDFs added to `docs/`). Records the gap, the literature's design and where
   it meets Heather's relevant `Id`. No round scheduled.
 - 2026-11-05: gardener: cites a file it shares with [[implicit-logical-assumptions]] (`docs/papers/LIPIcs.LICS.2026.41.pdf`); [[lean-translation-fragment]] (`docs/kernel/axiom-provenance-design.md`).
+- 2026-12-17: Prior art with a formalised rule: Rocq4All (MetaRocq/rocq4all) has an accessibility predicate in SProp whose fixpoints unfold only when the structural argument is relevant (`conv_fix` in pcuic/theories/PCUICCumulativitySpec.v), after Felicissimo et al.; docs/surveys/rocq4all-survey.md §3.5.

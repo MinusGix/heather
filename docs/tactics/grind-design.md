@@ -1538,9 +1538,49 @@ can join even if the outer case must keep both branches.
 When the alternatives differ, replay discards lemmas that require
 an unselected occurrence unless another lemma can derive it. Both
 schedulers test for producers in the parent state, so pruning a producer
-does not cause further pruning during the same split. If a leaf
-immediately closes its branch, only the closing certificate is needed.
-Replay looks for derived equalities present in the remaining DAGs
+does not cause further pruning during the same split. The
+[indexed replay proof](../../lib/std/tactic/cdcl_index_exclude.hthr)
+shows that any sequence of supplies and exclusions yields the same
+live lemmas in the same order as the scan. Horn derivations survive
+when supplies come from the available facts and exclusions avoid them.
+The [choice proof](../../lib/std/tactic/cdcl_index_schedule.hthr)
+also covers ready-rule priority, the closing-leaf shortcut and stable
+case ordering. The [reader](../../lib/std/tactic/cdcl_index_reader.hthr)
+and [queue proofs](../../lib/std/tactic/cdcl_index_queue.hthr) establish
+the occurrence-path condition throughout replay. Repeated missing
+premises are allowed. Only the first wake can promote a newly sole premise.
+
+[Full tactic equivalence](../../lib/std/tactic/cdcl_index_tactic.hthr)
+holds at every fuel, both for the automatic cutoff and for forced
+indexing. Relative to scanning, the tactic issues identical requests,
+continues equivalently for each possible host reply and returns the
+same expression or reports the same failure.
+
+Separately, [`cg_goal_sound`](../../lib/std/tactic/cdcl_tactic_sound.hthr)
+proves that a return from the reflected solver entails the goal in every
+natural-number interpretation of the application graph satisfying the
+reflected premises. It covers equality, nested disjunction and disequality.
+[`cdcl_cc_sound`](../../lib/std/tactic/cdcl_host_sound.hthr) carries
+this result through graph construction under an explicit contract on
+snapshot lookup, reference resolution and the truth of collected facts.
+The kernel checks the generated expression against the original goal.
+[Replay progress](../../lib/std/tactic/cdcl_solver_progress.hthr)
+starts from a checked refutation with blank denied atoms and proved
+input equalities. A path can fire at most once per head. Every case
+step consumes a leaf or discards a nonempty sibling. For `n` atoms the
+tactic therefore uses `2n + 1` replay fuel, independently of the search
+budget. [The replay invariant](../../lib/std/tactic/cdcl_replay_resources.hthr)
+links readiness to a checked DAG with nonblank premises and preserves
+this property through joins, shared proof bindings and branch updates.
+[`cdcl_cc_reconstruct`](../../lib/std/tactic/cdcl_tactic_reconstruct.hthr)
+gives a successful path through the public tactic under explicit
+snapshot, input proof, search and [host](../../lib/std/tactic/cdcl_replay_host.hthr)
+assumptions. [The remaining work](../library/annotated-union-find-design.md#remaining-proof-obligations)
+includes proving the host can satisfy the reachable requests, checking
+scope and typing of reconstructed terms, and proving search completeness.
+
+If a leaf immediately closes its branch, replay needs only the closing
+certificate. Replay looks for derived equalities present in the remaining DAGs
 on **both** sides. It tries to reconstruct each one from the
 proofs already available **before** the split. Both branches can use
 the resulting local proof in either direction. A proof that needs a

@@ -113,7 +113,7 @@ fn run(args: Args) -> i32 {
     if args.list {
         // Listing must not build fixtures: constructing them validates every
         // generated source, which is seconds of work to print two columns.
-        for (name, what) in fixtures_index() {
+        for &(name, what, _) in fixtures::FAMILIES {
             println!("{name:<32} {what}");
         }
         return 0;
@@ -133,9 +133,9 @@ fn run(args: Args) -> i32 {
 
     // Setup — source generation, prelude construction and one validating run
     // per case — happens here, so the timing loop below times nothing else.
-    let families: Vec<_> = fixtures::all()
-        .into_iter()
-        .filter(|f| args.filter.as_ref().is_none_or(|s| f.name.contains(s)))
+    let families: Vec<_> = fixtures::FAMILIES.iter()
+        .filter(|(name, _, _)| args.filter.as_ref().is_none_or(|s| name.contains(s)))
+        .map(|(_, _, build)| build())
         .collect();
     if families.is_empty() {
         eprintln!("no families match the filter");
@@ -267,54 +267,6 @@ fn check(args: &Args, env: &[(String, String)], reports: &[Report]) -> i32 {
         );
         1
     }
-}
-
-/// `--list` without paying for setup. Kept beside `fixtures::all` by hand,
-/// which is a duplication a test guards (`tests/frontend_bench_smoke.rs`).
-fn fixtures_index() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("corpus/prelude", "the per-file fixed cost the CLI pays"),
-        ("corpus/module-replay", "one real stdlib closure from source versus safe replay"),
-        ("corpus/parse", "the parser alone over lib/*.hthr"),
-        ("corpus/check-file", "lib/*.hthr end to end, with the phase split"),
-        ("scale/declarations", "n independent fn+theorem pairs"),
-        ("scale/image-first-ordinary", "first suffix declaration over an n-declaration image"),
-        ("scale/image-first-inductive", "first inductive over an n-type image"),
-        ("scale/wide-inductive", "an inductive with n constructors and its n-arm match"),
-        ("scale/certified-dispatch", "an n-row certified lookup and its proofs"),
-        ("forded/computed-arms", "route 2b with n constructors — §14.2's μ multiplier"),
-        ("forded/occurrences", "n uses of one forded family — the per-use cost"),
-        ("forded/declared-index-tags", "form A swept along the index type — §14.9"),
-        // One line, and it has to stay one line: `the_list_table_names_every_family`
-        // matches `("<name>"` as a substring of this file.
-        ("forded/declared-index-branching", "the same at a branching index — §14.9's cliff"),
-        ("indexed/arms", "route 1 with n constructors — §10.3's per-occurrence family"),
-        ("inductive/isa-declaration", "an n-form instruction type with operand fields, declared"),
-        ("inductive/isa-constructor-use", "four constructor values of an n-form instruction type"),
-        ("inductive/isa-opcode-match", "an n-arm match from an instruction type into Nat"),
-        ("inductive/isa-roundtrip", "an n-arm rebuild and its identity theorem"),
-        ("inductive/wide-lemma", "an n-former syntax and a lemma by cases with one recursive arm per former"),
-        ("inductive/enum-equality", "n²-arm decidable equality on an n-constructor enum"),
-        ("inductive/record-fields", "a k-field record: literal, projection, rebuild, frame"),
-        ("inductive/mutual-declaration", "a group of m mutual sorts, declared"),
-        ("inductive/mutual-recursion", "structural recursion over an m-member mutual group"),
-        ("inductive/typed-syntax", "intrinsically typed terms with n constructors"),
-        ("inductive/function-fields", "an IWf-on-W family with n function-field constructors"),
-        ("meta/nested-inference", "d nested implicit instantiations"),
-        ("rewrite/fa", "g(f^n(a)) = g(a) by n rewrites — mengine rewrite_fa"),
-        ("rewrite/repeat-mod", "(…(b mod p)…) mod p by n−1 rewrites — mengine repeat_mod"),
-        ("rewrite/let-addr0", "every + 0 out of a k-let chain — mengine addr0_let_in"),
-        ("rewrite/let-nary", "3 lets of arity n rewritten away — mengine rewrite_nm"),
-        ("rewrite/setoid-let-addr0", "a k-let chain along a relation, rewritten once at its bottom"),
-        ("let/fan", "k lets each using the last twice"),
-        ("let/dep", "fan with an unused refl proof let per link"),
-        ("let/under", "fan with a λ between every link"),
-        ("let/stmt", "a k-let chain equal to itself by refl"),
-        ("match/arm-checks", "k fallback checks inside a plain match's arm (control: match/plain-checks)"),
-        ("match/plain-checks", "the same k fallback checks outside any match (the control)"),
-        ("match/arm-type-size", "32 fallback checks in a plain match's arm, over types of size s"),
-        ("loops/word-body", "k word-field assignments in a `for` over words"),
-    ]
 }
 
 // ---------------------------------------------------------------------------

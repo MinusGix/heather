@@ -4,7 +4,7 @@ status: open
 labels: [perf,caching,elaboration]
 area: infrastructure
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 Run `scripts/bench-modules --real induct --check --timings-dir target/replay`,
@@ -202,3 +202,13 @@ substantial elaboration before the first demand snapshot exists.
   daemon and 11.3 ms with the instrumented client. Eight of nine daemon
   edits were under 10 ms. Next investigate the gate's Merkle work and
   full-bundle decode on a fresh daemon.
+- 2026-12-17: Native cyclic loads now key exact replay on the component's ordered
+  transitive sources and imports. Adding one unused definition to
+  `bytes_level_staged` in a scratch library and removing it again caused
+  zero `cutsat_native` item elaborations in both directions. The original
+  optimizer edit had rerun 42 owned functions and five generators, taking
+  107.9 s. These are import-only probes with a warm declaration store and
+  one kernel worker. Duplicate anonymous positions in opened proofs need
+  relocation hints from nearby named dependencies as well as from the
+  component itself. The remaining 46 warm retries in this probe come from
+  [[ordered-field-replay-gap]].

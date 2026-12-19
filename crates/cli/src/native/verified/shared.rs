@@ -130,7 +130,7 @@ fn completion(p: &str, f: usize, words: &str, counted: bool, dag: &str) -> (Stri
 
 fn word_proof(p: &str, f: usize, words: &str, call: &str, agrees: &str, fuel: &str, complete: &str) -> String {
     format!("    placed_word_computes<M>({p}_program(), {p}_translated(), {p}_translation(), {p}_fits(), trivial,
-        {p}_placement(), {p}_code(), {p}_rooms(), {p}_placed(), machine, {fuel}, {f}, trivial, trivial, refl,
+        {p}_code(), {p}_rooms(), {p}_word_tracks<M>(), machine, {fuel}, {f}, trivial, trivial, refl,
         {words}, {call}, {agrees}, λ io => {complete})")
 }
 

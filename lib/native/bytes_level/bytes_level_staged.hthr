@@ -48,11 +48,13 @@ import function_ir_lower_calls;
 import x86_64;
 import x86_64_asm;
 import x86_64_asm_runs;
+import x86_64_asm_table;
 import bool;
 import bitvec;
 import list;
 import logic;
 import nat;
+import nat_map;
 import option;
 import solver_push_inv;
 
@@ -477,11 +479,10 @@ theorem Program::lower_arena_of_emitted(self p: Program, code: ArenaCode, placem
 // instructions whole (0), a sequence by its two parts (1), a long leaf by
 // its first `limit` instructions and the rest (2), a long branch by its
 // arms and the state after (3), a long loop by its pass and the state after
-// (4). Inside a pass (`Body::emit_in` at the pass's ends) a sequence splits
-// as outside, a branch by its arms with no join (5), and a leaf, a call or a
-// loop is refused, so stated whole. Each part's state after it is spelled with it, its frame map too, so
-// the tool writes it as a literal (after a 1; a 0 where the emission
-// fails), and a part the walk cannot take is spelled 9.
+// (4). Inside a pass a branch has no join (5). A leaf cut before the
+// limit to keep a fused group intact records its count (6). Each
+// successful state includes the file and frame after it. A failed
+// walk returns tag 9.
 
 fn Prog::items(self prog: Prog) → Nat { match prog { Start => 0, At(before, _, _) => 1 + before.items() } }
 
@@ -542,114 +543,159 @@ fn staged_leaf_cut(cap: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog,
     }
 }
 
-// A long leaf up to `limit` instructions at a time (`rounds` bounds the cuts).
-// Emits tag `2` when cutting at `limit`, or tag `6` followed by `k` when
-// stepping back to avoid cutting inside a multi-instruction fused group.
-fn staged_leaf(rounds: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>,
-    names, limit: Nat) → List<Nat> {
-    let whole = Cons(0, fspelled(emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)));
+// A cut stores an item count, not a byte offset. Shortening leaves the
+// count, file, frame and label counter intact. The unread placement at
+// each cut consists of part of this routine followed by the suffix after
+// the routine. Replace only that suffix when writing the proposal.
+record StagedBody {
+    done: FEmitted,
+    write: Nat → Nat → List<Nat> → List<Nat>,
+}
+
+fn write_cut(out: FEmitted, before, after: Nat, tail: List<Nat>) → List<Nat> {
+    let e = out.emitted;
+    let rest = (e.placement.len() - before) + after;
+    Cons(1, Cons(e.prog.items(), e.file.spelled() ++ ([rest, e.names, out.frame.len()] ++ (frame_spelled(out.frame) ++ tail))))
+}
+
+// The proposal at a cut is exactly the spelling of the new state.
+// The rest of this row includes any pending result reloads.
+theorem write_cut_rebased(p, q: Prog, count: p.items() = q.items(), file: File, row, old, fresh: List<Place>,
+    names: Nat, frame: List<Option<Nat>>, tail: List<Nat>):
+    write_cut(FEmitted(Emitted(p, file, row ++ old, names), frame), old.len(), fresh.len(), tail) =
+        fspelled(Some(FEmitted(Emitted(q, file, row ++ fresh, names), frame))) ++ tail {
+    have length: (((row ++ old).len() - old.len()) + fresh.len() = (row ++ fresh).len()) =
+        rewrite(row.len_append(old), row.len().add_sub_cancel(old.len()), sym(row.len_append(fresh)));
+    let fields: List<Nat> = [(row ++ fresh).len(), names];
+    let slots = Cons(frame.len(), frame_spelled(frame));
+    have data: (((file.spelled() ++ fields) ++ slots) ++ tail = file.spelled() ++ (fields ++ (slots ++ tail))) =
+        trans((file.spelled() ++ fields).append_assoc(slots, tail), file.spelled().append_assoc(fields, slots ++ tail));
+    let cut = λ (n: Nat) (rest: Nat) => Cons(1, Cons(n, file.spelled() ++ ([rest, names] ++ (slots ++ tail))));
+    trans(cong_fn(λ n => cut(n, (row ++ old).len() - old.len() + fresh.len()), count),
+        trans(cong_fn(λ rest => cut(q.items(), rest), length), List::cong_cons(1, List::cong_cons(q.items(), sym(data)))))
+}
+
+fn stage_whole(out: FEmitted) → StagedBody {
+    StagedBody(out, λ before after tail => Cons(0, write_cut(out, before, after, tail)))
+}
+
+// Cut only where the prefix emits successfully, so a fused instruction
+// never straddles two chunks. Tag 6 records a cut shorter than the limit.
+fn stage_chunks(rounds: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>,
+    placement: List<Place>, names, limit: Nat) → Option<StagedBody> {
+    let finish = λ (_: Nat) => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names).map(stage_whole);
     match rounds {
-        Zero => whole,
+        Zero => finish(0),
         Succ(r) => match instrs.len().leb(limit) {
-            True => whole,
+            True => finish(0),
             False => match staged_leaf_cut(limit, instrs, saves, slots, prog, file, frame, placement, names) {
-                None => whole,
+                None => finish(0),
                 Some(cut) => {
-                    let k = cut.count;
                     let mid = cut.mid;
-                    let tail = staged_leaf(r, instrs.drop(k), saves, slots, mid.emitted.prog, mid.emitted.file, mid.frame,
+                    let rest <- stage_chunks(r, instrs.drop(cut.count), saves, slots, mid.emitted.prog, mid.emitted.file, mid.frame,
                         mid.emitted.placement, mid.emitted.names, limit);
-                    match k.same(limit) {
-                        True => Cons(2, Cons(1, mid.spelled()) ++ tail),
-                        False => Cons(6, Cons(k, Cons(1, mid.spelled()) ++ tail)),
-                    }
+                    Some(StagedBody(rest.done, λ before after tail => {
+                        let more = write_cut(mid, before, after, rest.write(before, after, tail));
+                        match cut.count.same(limit) { True => Cons(2, more), False => Cons(6, Cons(cut.count, more)) }
+                    }))
                 },
             },
         },
     }
 }
 
-fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>, limit: Nat) → List<Nat> {
-    let whole = Cons(0, fspelled(body.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends)));
+fn stage_arms(names: Nat, known: List<Known>, left, right: StagedBody, ends: Option<PassEnds>) → StagedBody {
+    match ends {
+        Some(_) => StagedBody(right.done, λ before after tail => Cons(5, left.write(before, after, right.write(before, after, tail)))),
+        None => {
+            let a = left.done;
+            let b = right.done;
+            let out = FEmitted(Emitted(b.emitted.prog.join_label(names + 2), a.emitted.file.meet(b.emitted.file, known),
+                b.emitted.placement, b.emitted.names), frame_meet(a.frame, b.frame));
+            StagedBody(out, λ before after tail => Cons(3, left.write(before, after, right.write(before, after, write_cut(out, before, after, tail)))))
+        },
+    }
+}
+
+// Return the state used to start the next piece along with the cuts.
+// In particular, neither the left arm nor a loop pass is emitted again
+// to get the state after the join.
+fn Body::stage_run(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>, limit: Nat) → Option<StagedBody> {
+    let whole = λ (_: Nat) => body.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends).map(stage_whole);
     match body.size().leb(limit) {
-        True => whole,
+        True => whole(0),
         False => match body {
-            Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
-                None => [9],
-                Some(mid) => Cons(1, first.staged_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None, limit)
-                    ++ rest.staged_in(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame, mid.emitted.placement,
-                        mid.emitted.names, ends, limit)),
+            Seq(first, rest) => {
+                let left <- first.stage_run(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None, limit);
+                let mid = left.done;
+                let right <- rest.stage_run(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame,
+                    mid.emitted.placement, mid.emitted.names, ends, limit);
+                Some(StagedBody(right.done, λ before after tail => Cons(1, left.write(before, after, right.write(before, after, tail)))))
             },
             Leaf(instrs) => match ends {
-                None => match selected_update(instrs, file, placement).is_some()
-                    || (selected_prefetch(saves, instrs, file, placement).is_some()
-                        || selected_prefetch_only(saves, instrs, file, placement).is_some()) {
-                    True => whole,
-                    False => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                Some(_) => None,
+                None => match leaf_alloc(instrs).is_some() || (selected_update(instrs, file, placement).is_some()
+                    || (selected_prefetch(saves, instrs, file, placement).is_some() || selected_prefetch_only(saves, instrs, file, placement).is_some())) {
+                    True => whole(0),
+                    False => stage_chunks(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
                 },
-                Some(_) => whole,
             },
-            Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
-                None => [9],
-                Some(moved) => match moved.file.branch_test(condition) {
-                    None => [9],
-                    Some(tested) => match ends {
-                        None => match cmov_branch_gated(saves, moved.file, condition, yes, no, moved.placement) {
-                            Some(_) => whole,
-                            None => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
-                                None => [9],
-                                Some(left) => Cons(3, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                                    shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, None, limit)
-                                    ++ (no.staged_in(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2,
-                                        shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names,
-                                        None, limit)
-                                    ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
-                            },
-                        },
-                        // At a pass's ends: no join, so the second arm's
-                        // state is the branch's.
-                        Some(e) => match yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                            shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())) {
-                            None => [9],
-                            Some(left) => Cons(5, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside()), limit)
-                                ++ no.staged_in(g, saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])),
-                                    moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, Some(e), limit)),
-                        },
+            Branch(condition, yes, no) => {
+                let moved <- frame_moves(saves, slots, prog, file, frame, placement);
+                let pick = match ends { Some(_) => None, None => cmov_branch_gated(saves, moved.file, condition, yes, no, moved.placement) };
+                match pick {
+                    Some(m) => framed_as(m.emit_by(moved.prog, names, short), moved.frame).map(stage_whole),
+                    None => {
+                        let tested <- moved.file.branch_test(condition);
+                        let start = moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
+                        let next = match ends { None => names + 2, Some(_) => names + 1 };
+                        let left <- yes.stage_run(g, saves, slots, short, bound, spare, start, moved.file.know(Truth(condition)),
+                            moved.frame, moved.placement, next, ends.map(λ e => e.inside()), limit);
+                        let mid = left.done.emitted;
+                        let other = match ends {
+                            None => mid.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
+                            Some(_) => At(mid.prog, names + 1, Block([])),
+                        };
+                        let right <- no.stage_run(g, saves, slots, short, bound, spare, other, moved.file.know(Falsity(condition)),
+                            moved.frame, mid.placement, mid.names, ends, limit);
+                        Some(stage_arms(names, moved.file.known, left, right, ends))
                     },
-                },
+                }
             },
-            // A loop: its pass at its ends, then the state after it.
             Loop(inputs, parameters, inner, outputs) => match ends {
-                Some(_) => whole,
-                None => match frame_moves(saves, slots, prog, file, frame, placement) {
-                    None => [9],
-                    Some(moved) => {
-                        let ls = loop_saves(saves, moved.placement);
-                        match rotated_loop(ls.pass_saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner,
-                            outputs, ls.rest, names, short) {
-                            Some(_) => whole,
-                            None => match state_registers(ls.rest, typed_ids(parameters).len()) {
-                                None => [9],
-                                Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
-                                    None => [9],
-                                    Some(outs) => match moved.file.plain_entry(ls.pass_saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                                        None => [9],
-                                        Some(entry) => Cons(4, inner.staged_in(g, ls.pass_saves, frame_room(moved.frame, slots), short, bound, spare,
-                                            plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
-                                            Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
-                                            ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
-                                    },
-                                },
-                            },
-                        }
-                    },
+                Some(_) => None,
+                None => {
+                    let moved <- frame_moves(saves, slots, prog, file, frame, placement);
+                    let ls = loop_saves(saves, moved.placement);
+                    let room = frame_room(moved.frame, slots);
+                    match rotated_loop(ls.pass_saves, room, moved.prog, moved.file, inputs, parameters, inner, outputs, ls.rest, names, short) {
+                        Some(r) => Some(stage_whole(FEmitted(r.emitted(), moved.frame))),
+                        None => {
+                            let taken <- state_registers(ls.rest, typed_ids(parameters).len());
+                            let outs <- state_registers(taken.rest, typed_ids(outputs).len());
+                            let entry <- moved.file.plain_entry(ls.pass_saves, typed_ids(inputs), typed_ids(parameters), taken.registers);
+                            let pass <- inner.stage_run(g, ls.pass_saves, room, short, bound, spare, plain_head(moved.prog, entry.code, names),
+                                entry.head, [], outs.rest, names + 4, Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit);
+                            let result <- input_file(word_ports(typed_ids(outputs)), outs.registers);
+                            let mid = pass.done.emitted;
+                            let out = FEmitted(Emitted(At(mid.prog, names + 3, Block([])), loop_keep_file(moved.file, result,
+                                kept_order().drop(ls.pass_saves)), mid.placement, mid.names), moved.frame);
+                            Some(StagedBody(out, λ before after tail => Cons(4, pass.write(before, after, write_cut(out, before, after, tail)))))
+                        },
+                    }
                 },
             },
-            _ => whole,
+            _ => whole(0),
         },
+    }
+}
+
+fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>, limit: Nat) → List<Nat> {
+    match body.stage_run(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends, limit) {
+        None => [9],
+        Some(run) => run.write(0, 0, []),
     }
 }
 
@@ -803,42 +849,63 @@ fn staged_loop_passes(passes: List<LoopPass> := registered(LoopPass)) → List<L
 
 record ScopeTrace { after: List<Nat>, out: List<Nat> }
 
-// Single-pass bottom-up scope trace: O(N) instead of re-walking `b.fresh` at every node.
-fn stage_fresh(b: Body, used: List<Nat>) → Option<ScopeTrace> {
+// Each node prefixes its own counted list and hands the remaining
+// output to its children. Concatenating completed subtree traces here
+// recopies large left branches once per ancestor.
+record ScopeBuilder { after: List<Nat>, write: List<Nat> → List<Nat> }
+
+fn write_scope(ids, tail: List<Nat>) → List<Nat> { Cons(ids.len(), ids ++ tail) }
+
+fn scope_terminal(b: Body, used: List<Nat>) → Option<ScopeBuilder> {
+    match b.fresh(used) {
+        None => None,
+        Some(after) => Some(ScopeBuilder(after, λ tail => write_scope(after, tail))),
+    }
+}
+
+fn build_scope(b: Body, used: List<Nat>) → Option<ScopeBuilder> {
     match b {
-        Seq(first, rest) => match stage_fresh(first, used) {
+        Seq(first, rest) => match build_scope(first, used) {
             None => None,
-            Some(f1) => match stage_fresh(rest, f1.after) {
+            Some(f1) => match build_scope(rest, f1.after) {
                 None => None,
-                Some(f2) => Some(ScopeTrace(f2.after, Cons(f2.after.len(), f2.after) ++ (f1.out ++ f2.out))),
+                Some(f2) => Some(ScopeBuilder(f2.after, λ tail => write_scope(f2.after, f1.write(f2.write(tail))))),
             },
         },
-        Branch(_, yes, no) => match stage_fresh(yes, used) {
+        Branch(_, yes, no) => match build_scope(yes, used) {
             None => None,
-            Some(fy) => match stage_fresh(no, used) {
+            Some(fy) => match build_scope(no, used) {
                 None => None,
-                Some(fn0) => {
-                    let after = join_ids(fy.after, fn0.after, used);
-                    Some(ScopeTrace(after, Cons(after.len(), after) ++ (fy.out ++ fn0.out)))
-                },
+                Some(fn0) => shared(join_ids(fy.after, fn0.after, used), λ after =>
+                    Some(ScopeBuilder(after, λ tail => write_scope(after, fy.write(fn0.write(tail)))))),
             },
         },
         Loop(_, ps, inner, outputs) => match fresh_ids([], typed_ids(ps)) {
             None => None,
-            Some(start) => match stage_fresh(inner, start) {
+            Some(start) => match build_scope(inner, start) {
                 None => None,
                 Some(fi) => match fresh_ids(fi.after ++ used, typed_ids(outputs)) {
                     None => None,
-                    Some(after) => Some(ScopeTrace(after, Cons(after.len(), after) ++ (Cons(start.len(), start) ++ fi.out))),
+                    Some(after) => Some(ScopeBuilder(after, λ tail => write_scope(after, write_scope(start, fi.write(tail))))),
                 },
             },
         },
-        _ => match b.fresh(used) {
-            None => None,
-            Some(after) => Some(ScopeTrace(after, Cons(after.len(), after))),
-        },
+        Leaf(xs) => scope_terminal(Leaf(xs), used),
+        Call(f, args, results) => scope_terminal(Call(f, args, results), used),
+        Sys(call) => scope_terminal(Sys(call), used),
+        Exit(status) => scope_terminal(Exit(status), used),
+        Again(next) => scope_terminal(Again(next), used),
+        Leave(done) => scope_terminal(Leave(done), used),
     }
 }
+
+fn stage_fresh(b: Body, used: List<Nat>) → Option<ScopeTrace> {
+    match build_scope(b, used) {
+        None => None,
+        Some(trace) => Some(ScopeTrace(trace.after, trace.write([]))),
+    }
+}
+
 fn stage_scope(r: Routine) → Option<ScopeTrace> {
     match fresh_ids([], typed_ids(r.parameters)) {
         None => None,
@@ -873,4 +940,62 @@ fn Routine::staged_parts(self r: Routine, g: CallGuards, nr, k: Nat, placement: 
             },
         },
     }
+}
+
+// The owned probe emits a routine once at Start. Its certificate can
+// describe the shortened assembly by supplying the chosen
+// short labels and the length of the placement after this routine.
+// As with staged_parts, the kernel checks every proposed cut.
+record StagedRoutine { emitted: Emitted, parts: List<Nat> → Nat → List<Nat> }
+
+fn Routine::emit_staged(self r: Routine, g: CallGuards, nr, k: Nat, placement: List<Place>, names, limit: Nat) → Option<StagedRoutine> {
+    let saves = placement_saves(placement);
+    // The non-guarded driver uses CallGuards::none(). A guarded
+    // program reserves RBP even in routines without a guarded edge.
+    match g.stop.same(0) || saves.leb(5) {
+        False => None,
+        True => {
+            let sc <- stage_scope(r);
+            let file <- input_file(word_ports(entry_ids(typed_ids(r.parameters))), parameter_registers());
+            let asked = r.asked(placement);
+            let slots = r.slots(asked);
+            let spare = ids_past(sc.after);
+            let whole = r.whole(spare);
+            let start = function_opened(Start, k, r.loads(), slots, saves);
+            let run <- whole.stage_run(g, saves, slots, placement_short(placement), nr, spare,
+                seeded_prog(start, slots, saves, r.seeds()), file, seeded_frame(slots, r.seeds()), placement_body(placement), names, None, limit);
+            let body <- seed_lower(whole, spare, file, start, slots, saves, r.seeds(), Some(run.done));
+            let out <- r.closing(asked, saves, spare, body);
+            Some(StagedRoutine(out, λ short rest => match whole.size().leb(limit) {
+                True => [0],
+                False => [1, saves, slots, spare, short.len()] ++ (short ++ (whole.spelled() ++ run.write(out.placement.len(), rest, sc.out))),
+            }))
+        },
+    }
+}
+
+// The assembled prefix and the remaining literal bytes meet at a label
+// checkpoint. Keeping both facts together lets each window check the
+// machine bytes and their natural-number spelling in a single step.
+fn pack_bytes(ns: List<Nat>) → List<BitVec(8)> { ns.map(λ (b: Nat) => @bitvec::BitVec::ofNat(8, b)) }
+
+fn BytePrefix(whole, top: Prog, bs: List<BitVec(8)>, acc, result: List<Nat>) → Type {
+    (asm_code(no_fills(), asm_labels(whole), top) = bs) ∧ (bs.map(λ (b: BitVec(8)) => b.toNat()) ++ acc = result)
+}
+
+theorem byte_prefix_step(t: LabelTable, whole: Prog, length: Nat, checked: t.checked(whole, t.depth, length).IsTrue(),
+    top: Prog, depth, end, k: Nat, prev: List<BitVec(8)>, np, acc, result: List<Nat>,
+    ok: t.checked(top, depth, end).IsTrue(), window: t.window_ok(top, k).IsTrue(),
+    bytes: asm_code_ending_onto(no_fills(), t.labels(), top, k, end, []) = pack_bytes(np),
+    nats: pack_bytes(np).map(λ (b: BitVec(8)) => b.toNat()) = np,
+    rest: BytePrefix(whole, asm_back(top, k), prev, np ++ acc, result)):
+    BytePrefix(whole, top, prev ++ pack_bytes(np), acc, result) {
+    have piece: (asm_code_after(no_fills(), asm_labels(whole), top, k) = pack_bytes(np)) =
+        trans(t.piece_by(whole, length, checked, top, depth, end, k, ok, window),
+            trans(sym(asm_code_ending(no_fills(), t.labels(), top, k, end).append_nil()),
+                trans(sym(asm_code_ending_onto_is(no_fills(), t.labels(), k, top, end, [])), bytes)));
+    ⟨trans(asm_code_back(no_fills(), asm_labels(whole), k, top),
+        trans(cong_fn(λ (x: List<BitVec(8)>) => x ++ asm_code_after(no_fills(), asm_labels(whole), top, k), rest.left),
+            cong(piece))),
+        bytes_nat_acc_snoc(prev, pack_bytes(np), acc, np, result, nats, rest.right)⟩
 }

@@ -3,7 +3,7 @@ title: Structural recursion compiles the match, not the function, so a fn can co
 status: closed
 labels: [elaboration,correctness,recursion]
 created: 2026-09-25
-updated: 2026-09-25
+updated: 2026-12-17
 ---
 
 A structurally recursive `fn` that names its scrutinized parameter inside the
@@ -91,3 +91,4 @@ independent of `let` and `have`.
   - **Library:** `parser_diagnostics::insert_expected` now returns `Cons(head, tail)`, pinned by `insert_expected_present_deeper` (`[1, 2, 3]` stays `[1, 2, 3]`). The full suite found no other library or test source the refusal rejects. My scanner's other two hits were a false positive and a theorem.
   - **Residue:** making the refused spellings legal (substitution for `Nat`, then the function-level lowering) and the type-valued `fn` gap go to [[fn-recursion-means-the-function]].
 - 2026-09-25: Superseded 2026-09-25: the threaded refusal described in the landing entry was replaced by a surface plan that compiles parameter reads by measure and refuses only off-result matches ([[fn-recursion-means-the-function]], docs/language/recursion/termination-measures-design.md §7).
+- 2026-12-17: A nested match on a second parameter can still capture the outer scrutinee when the recursive type is written through an alias. See [[recursion-aliased-scrutinee-nested-match]] for the list and trie reproducers.

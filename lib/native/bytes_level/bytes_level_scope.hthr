@@ -17,7 +17,7 @@
 //   at every node (`Locals::Shows`, `agrees_of`).
 // - The bridge: a checked region's run, at that valuation, is its facts
 //   (`Body::holds_of`), the ones `Body::emit_emits` takes; a call's facts
-//   are the callee's answer at the fuel the run gave it (`run_answers`).
+//   include its callee's answer and depth bound (`peak_answers`).
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
@@ -980,41 +980,6 @@ theorem loop_run_rel(step: Nat → Config → Ran<Config>, parameters: List<Type
         loop_later_rel(step, parameters, ends, R, rrefl, rtrans, passes, fuel))
 }
 
-// A loop's run stopped: a pass stopped, or one went on from a world the
-// stop is reached from.
-theorem loop_pass_stops_rel(x: Stop, step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
-    Q: Io → Type, back: (a, b: Io) → R(a, b) → Q(b) → Q(a), passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io),
-    goes: (n: Nat) → (c: Config) → step(n, c).stopped() = Some(x) → Q(c.io), fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
-    each: (state: List<Value>) → (m: Heap) → (io: Io) → later(state, m, io).stopped() = Some(x) → Q(io)):
-    (state: List<Value>) → (m: Heap) → (io: Io) → loop_pass(step, parameters, ends, fuel, later, state, m, io).stopped() = Some(x) → Q(io) {
-    λ state m io ran => match Ran::then_stopped<Locals, Ended>(Ran::of(pass_locals(parameters, state), io), λ (l: Locals) =>
-            step(fuel, Config(l, m, io)).then(λ (after: Config) => pass_after(ends, later, after)), x, ran) {
-        Inl(bad) => false_elim(Ran::of_stopped<Locals>(pass_locals(parameters, state), io, x, bad)),
-        Inr(one) => {
-            let l = one.witness;
-            match Ran::then_stopped<Config, Ended>(step(fuel, Config(l, m, io)), λ (after: Config) => pass_after(ends, later, after), x, one.proof.right) {
-                Inl(going) => goes(fuel, Config(l, m, io), going),
-                Inr(two) => {
-                    let after = two.witness;
-                    let st = pass_after_stopped(ends, later, after, x, two.proof.right);
-                    back(io, after.io, passes(fuel, Config(l, m, io), after, two.proof.left), each(st.witness, after.memory, after.io, st.proof))
-                },
-            }
-        },
-    }
-}
-
-theorem loop_later_stops_rel(x: Stop, step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>, R: Io → Io → Type,
-    Q: Io → Type, back: (a, b: Io) → R(a, b) → Q(b) → Q(a), passes: (n: Nat) → (c, after: Config) → step(n, c) = Done(after) → R(c.io, after.io),
-    goes: (n: Nat) → (c: Config) → step(n, c).stopped() = Some(x) → Q(c.io), zero: (io: Io) → Some(StopGoing(io)) = Some(x) → Q(io), fuel: Nat):
-    (state: List<Value>) → (m: Heap) → (io: Io) → loop_later(step, parameters, ends, fuel, state, m, io).stopped() = Some(x) → Q(io) {
-    match fuel {
-        Zero => λ state m io e => zero(io, e),
-        Succ(rest) => loop_pass_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, rest, loop_later(step, parameters, ends, rest),
-            loop_later_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, zero, rest)),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // System calls: what a run done through one says (§17.7)
 
@@ -1697,90 +1662,11 @@ theorem going_extends(io: Io, x: Stop, e: Some(StopGoing(io)) = Some(x)): Extend
     j(Option::some_inj(StopGoing(io), x, e), λ y _ => Extends(y.world().past, io.past), extends_refl(io.past))
 }
 
-theorem Body::stop_extends(self body: Body, blocks: Blocks, calls: Calls(), extends: HistoryExtends(calls), stops: StopsExtend(calls), fuel: Nat):
-    (used, used2: List<Nat>) → (c: Config) → (x: Stop) → body.fresh(used) = Some(used2) → body.run(blocks, calls, fuel, c).stopped() = Some(x) →
-    Extends(x.world().past, c.io.past) {
-    match body {
-        Leaf(instrs) => λ used used2 c x fresh ran => false_elim(Ran::of_stopped<Config>(run_instrs(blocks, instrs, c), c.io, x, ran)),
-        Seq(first, rest) => λ used used2 c x fresh ran => {
-            let fr = Option::and_then_some(first.fresh(used), λ (u: List<Nat>) => rest.fresh(u), used2, fresh);
-            match Ran::then_stopped<Config, Config>(first.run(blocks, calls, fuel, c), λ (mid: Config) => rest.run(blocks, calls, fuel, mid), x, ran) {
-                Inl(going) => first.stop_extends(blocks, calls, extends, stops, fuel, used, fr.witness, c, x, fr.proof.left, going),
-                Inr(one) => extends_trans(x.world().past, one.witness.io.past, c.io.past,
-                    rest.stop_extends(blocks, calls, extends, stops, fuel, fr.witness, used2, one.witness, x, fr.proof.right, one.proof.right),
-                    first.run_extends(blocks, calls, extends, fuel, used, fr.witness, c, one.witness, fr.proof.left, one.proof.left)),
-            }
-        },
-        Branch(condition, yes, no) => λ used used2 c x fresh ran => {
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
-                used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
-            (match c.locals.words(1, condition).head_bit() as λ bit =>
-                (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }).stopped() = Some(x) →
-                Extends(x.world().past, c.io.past) {
-                True => λ r => yes.stop_extends(blocks, calls, extends, stops, fuel, used, fresh_yes.witness, c, x, fresh_yes.proof.left, r),
-                False => λ r => no.stop_extends(blocks, calls, extends, stops, fuel, used, fresh_no.witness, c, x, fresh_no.proof.left, r),
-            })(ran)
-        },
-        Call(callee, arguments, results) => λ used used2 c x fresh ran => {
-            let rest_k = λ (args: List<Value>) => calls(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
-                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io))));
-            match Ran::then_stopped<List<Value>, Config>(Ran::of(read_values(arguments, c.locals), c.io), rest_k, x, ran) {
-                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(arguments, c.locals), c.io, x, bad)),
-                Inr(one) => match Ran::then_stopped<Answer, Config>(calls(callee, one.witness, c.memory, c.io), λ (answer: Answer) =>
-                    Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io))), x,
-                    one.proof.right) {
-                    Inl(going) => stops(callee, one.witness, c.memory, c.io, x, going),
-                    Inr(two) => false_elim(Ran::done_not_stopped<Locals, Config>(bind_values(results, two.witness.words, c.locals), two.witness.io,
-                        λ (l: Locals) => Config(l, two.witness.heap, two.witness.io), x, two.proof.right)),
-                },
-            }
-        },
-        Loop(inputs, parameters, inner, outputs) => λ used used2 c x fresh ran => {
-            let fr = loop_fresh(used, used2, inputs, parameters, inner, outputs, fresh);
-            let step = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
-            let ends = λ (w: Valuation()) => inner.turn(w);
-            let rest_k = λ (state: List<Value>) => loop_run(step, parameters, ends, fuel, state, c.memory, c.io)
-                .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))));
-            match Ran::then_stopped<List<Value>, Config>(Ran::of(read_values(inputs, c.locals), c.io), rest_k, x, ran) {
-                Inl(bad) => false_elim(Ran::of_stopped<List<Value>>(read_values(inputs, c.locals), c.io, x, bad)),
-                Inr(one) => match Ran::then_stopped<Ended, Config>(loop_run(step, parameters, ends, fuel, one.witness, c.memory, c.io),
-                    λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))), x,
-                    one.proof.right) {
-                    Inl(going) => {
-                        let R = λ (a: Io) (b: Io) => Extends(b.past, a.past);
-                        let Q = λ (a: Io) => Extends(x.world().past, a.past);
-                        let back = λ (a: Io) (b: Io) (ab: Extends(b.past, a.past)) (qb: Extends(x.world().past, b.past)) => extends_trans(x.world().past, b.past, a.past, qb, ab);
-                        let passes = λ (n: Nat) (p: Config) (aft: Config) (rn: inner.run(blocks, calls, n, p) = Done(aft)) =>
-                            inner.run_extends(blocks, calls, extends, n, fr.start, fr.inside, p, aft, fr.body, rn);
-                        let goes = λ (n: Nat) (p: Config) (rn: inner.run(blocks, calls, n, p).stopped() = Some(x)) =>
-                            inner.stop_extends(blocks, calls, extends, stops, n, fr.start, fr.inside, p, x, fr.body, rn);
-                        loop_pass_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, fuel, loop_later(step, parameters, ends, fuel),
-                            loop_later_stops_rel(x, step, parameters, ends, R, Q, back, passes, goes, λ io e => going_extends(io, x, e), fuel),
-                            one.witness, c.memory, c.io, going)
-                    },
-                    Inr(two) => false_elim(Ran::done_not_stopped<Locals, Config>(bind_values(outputs, two.witness.state, c.locals), two.witness.io,
-                        λ (l: Locals) => Config(l, two.witness.memory, two.witness.io), x, two.proof.right)),
-                },
-            }
-        },
-        Again(_) => λ used used2 c x fresh never => absurd(never),
-        Leave(_) => λ used used2 c x fresh never => absurd(never),
-        Sys(call) => λ used used2 c x fresh ran => false_elim(absurd(trans(sym(ran), call.stopped_none(blocks, c)))),
-        Exit(status) => λ used used2 c x fresh ran => j(Option::some_inj(StopExited(c.locals.word(status), c.io), x, ran), λ y _ => Extends(y.world().past, c.io.past),
-            extends_refl(c.io.past)),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The bridge: a run is its facts at the valuation
 
-// What a call's callee answers at the fuel the run gave it, in some world.
-fn run_answers(calls: Calls()) → RoutineAnswers() { λ f args heap io a => calls(f, args, heap, io) = Done(a) }
-
-// And those whose chain of calls, with the call into them, is within `cap`.
-// With an arena, the prophecy at the heap answered: the call's run is part
-// of its caller's, whose last heap the answer's grows into.
+// The depth includes entry to the callee. For arena runs the callee's
+// final heap must also agree with the spans chosen for the whole run.
 fn peak_answers(spans: Spans, alloc: Bool, calls: Calls(), peaks: Peaks(), cap: Nat) → RoutineAnswers() {
     λ f args heap io a => (calls(f, args, heap, io) = Done(a)) ∧ ((peaks(f, args, heap, io) + 1 <= cap) ∧ (alloc = True → ArenaConsistent(spans, spans.arena, a.heap)))
 }
@@ -2415,22 +2301,6 @@ theorem Body::holds_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
 // the locals the node was reached with, lowered; a sequence's is its rest's
 // where its first part was done, at which that part's facts hold by
 // `holds_of`; a loop's passes each have their own, as done passes do.
-
-theorem Ran::of_going<T>(o: Option<T>, io, w: Io): Ran::of(o, io) = Going(w) → False {
-    match o { None => λ h => absurd(h), Some(_) => λ h => absurd(h) }
-}
-
-theorem Ran::then_going<T, U>(r: Ran<T>, k: T → Ran<U>, w: Io): r.then(k) = Going(w) → (r = Going(w)) ∨ Exists<T>(λ a => (r = Done(a)) ∧ (k(a) = Going(w))) {
-    match r {
-        Done(a) => λ h => Inr(Exists(a, ⟨refl, h⟩)),
-        Exited(_, _) => λ h => absurd(h),
-        Going(o2) => λ h => {
-            let eo = cong_fn<Ran<U>, Io>(λ x => match x { Done(_) => o2, Exited(_, _) => o2, Going(v) => v, Stuck(_) => o2 }, h);
-            Inl(j(eo, λ v _ => Going<T>(o2) = Going<T>(v), refl))
-        },
-        Stuck(_) => λ h => absurd(h),
-    }
-}
 
 // The routines that are still going, where the chain of calls with the
 // call into them is within `cap`.

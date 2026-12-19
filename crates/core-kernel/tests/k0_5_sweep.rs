@@ -7,59 +7,21 @@
 //! once, translates Ψ→`K0`, and verifies each root cone strictly
 //! (`allow_axioms = false`) after a `.k0` wire encode/decode round-trip.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use heather_cli::export_k0::{select_decls, translate_psi_roots};
-use heather_cli::loader;
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
 use heather_core_kernel::wire::{decode, encode};
-use heather_elab::Elaborator;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod support;
 
 #[test]
 fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
-    let root = repo_root();
-    let search_dirs = [root.join("lib/std"), root.join("lib")];
-    let modules = loader::load(&root.join("lib/c0/k0_5_elf.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load k0_5_elf closure");
-    let parse_sound_modules = loader::load(&root.join("lib/c0/k0_5_parse_sound.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load k0_5_parse_sound closure");
-
-    let level_modules = loader::load(&root.join("lib/c0/k0_primitive_levels.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load primitive level regressions");
-    let batch_modules = loader::load(&root.join("lib/c0/k0_batch.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load k0_batch closure");
-
-    let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
-    let (cache, _) = heather_cache::Cache::open(decl_cache);
-    let cache = Arc::new(cache);
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
-    let mut loaded = std::collections::HashSet::new();
-    for m in modules
-        .iter()
-        .chain(parse_sound_modules.iter())
-        .chain(level_modules.iter())
-        .chain(batch_modules.iter())
-    {
-        if loaded.insert(m.name.clone()) {
-            e.elab_module_source(&m.name, &m.src)
-                .unwrap_or_else(|err| panic!("{}: {err}", m.name));
-        }
-    }
-    let whnf_src = std::fs::read_to_string(root.join("lib/c0/k0_5_whnf.hthr"))
-        .expect("read lib/c0/k0_5_whnf.hthr");
-    e.elab_module_source("k0_5_whnf", &whnf_src)
-        .unwrap_or_else(|err| panic!("k0_5_whnf: {err}"));
-    e.set_gate(Arc::new(heather_elab::gate::NoGate));
+    let e = support::elaborate(&[
+        "lib/c0/k0_5_elf.hthr",
+        "lib/c0/k0_5_parse_sound.hthr",
+        "lib/c0/k0_primitive_levels.hthr",
+        "lib/c0/k0_batch.hthr",
+        "lib/c0/k0_5_whnf.hthr",
+    ]);
 
     let all_roots: &[&str] = &[
         // lib/c0/c0_func.hthr
@@ -134,7 +96,6 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();
     let bridged = translate_psi_roots(&e, &root_strings);
     drop(e);
-    drop(cache);
     let pruned = select_decls(bridged, &root_strings, false)
         .unwrap_or_else(|err| panic!("k0_5_sweep: select_decls failed: {err}"));
     let pruned_len = pruned.len();

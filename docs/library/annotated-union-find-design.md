@@ -739,14 +739,257 @@ favor scanning small problems. Both paths share the input and the
 initial support calculation. That accounts for most of the improvement
 on the current examples.
 
-## Next milestones
+## Milestone 16 · Ordered rule preservation through indexed updates
 
-### 16 · Prove replay index updates agree with the list model
+[The representation proof](../../lib/std/tactic/cdcl_index_sound.hthr)
+relates an index to a list of certificate slots. It distinguishes an
+out-of-bounds id from a retired rule. For each live rule the producer
+bucket identifies its head and the waiting buckets identify exactly its
+missing premises. Retired rules may leave stale ids. The [array
+traversal theorem](../../lib/std/data/array_dense.hthr) connects pointwise
+reads to the list that replay actually passes to DAG sharing.
 
-Relate the live rows in certificate order to the remaining list.
-Show that supply and sibling exclusion preserve the relation, then
-prove the incremental scores and tie breaks select the same cases.
-This would carry the Horn preservation theorems through indexed replay.
+Supplying a premise preserves this relation, even if a bucket visits
+one row repeatedly. [Sibling exclusion](../../lib/std/tactic/cdcl_index_exclude.hthr)
+queries the original snapshot for producers throughout a split. If a
+rule deriving 3 requires 4, excluding 4 and 3 together can remove that
+producer while retaining a rule waiting on 3. Excluding 3 again in the
+new snapshot can then remove the waiter.
+
+`cg_index_agrees` gives equality of the ordered live rule lists after
+any sequence of supplies and exclusions, including repeated operations.
+`cg_agenda_preserves` carries a height-bounded Horn derivation through
+the production scheduler's updates when every supplied id is a seed
+and each excluded tree avoids those seeds. The list equality itself
+needs no assumptions about availability.
+
+## Milestone 17 · Scheduler choices and tie-breaking
+
+After any sequence of supplies and exclusions, the [choice
+theorems](../../lib/std/tactic/cdcl_index_schedule.hthr) compare
+forced indexing (`cg_index_choices`) and the production cutoff
+(`cg_agenda_choices`) with the reference scan. They cover three
+observations of the actual agenda.
+
+* [Ready rules](../../lib/std/tactic/cdcl_index_choice.hthr) prefer
+  closing certificates and then the smallest original id. The
+  [activation invariant](../../lib/std/tactic/cdcl_index_ready.hthr)
+  allows repeated ids, stale entries and out-of-order wakes.
+* The [closing-leaf shortcut](../../lib/std/tactic/cdcl_index_finish.hthr)
+  walks a bucket in descending id order. Its last eligible hit is the
+  scan's first eligible rule. The resulting branch has the same ordered
+  list of live certificates for any chosen tree and sibling.
+* [Cached scores](../../lib/std/tactic/cdcl_index_scores.hthr) equal
+  the sums over live slots. Removing a row subtracts its contribution
+  from a total that contains it. [Waking a row](../../lib/std/tactic/cdcl_index_delta.hthr)
+  accounts separately for lost hits and promotion of a last premise.
+  The entire reordered queue agrees, including the order of tied cases.
+
+The score theorem requires [ancestor paths](../../lib/std/tactic/cdcl_index_paths.hthr)
+to contain the fork's boundary exactly once for its descendants and
+never for other leaves. `cg_numbered_covered` derives this from a finite
+check on the original trees and a subtree witness. The [nested example](../../lib/_tests/std/tactic/cdcl_index_tests.hthr)
+uses two forks with the same snapshot node and proves agreement for
+arbitrary rule lists and update sequences. An empty queue, a singleton
+and a leading leaf require no score premise.
+
+The proof exposed a repeated-premise bug. Supplying 2 to a rule waiting
+on `[2, 2, 4]` promotes 4 once. Its second bucket visit used to promote
+4 again. Replay now checks that the premise still belongs to the row
+before updating the scores of a nonempty remainder.
+
+## Milestone 18 · Full replay equivalence
+
+[`cdcl_cc_same` and `cdcl_cc_index_same`](../../lib/std/tactic/cdcl_index_tactic.hthr)
+compare the public tactic and the forced-index variant with the scan
+for **every search budget**. Neither theorem requires an input invariant.
+[`Tac::Same`](../../lib/std/tactic/tactic_same.hthr) compares the actual
+request trees. A return has the identical expression, and each request
+has the same payload and matching continuations for every possible
+reply. This includes failures and their messages. The result concerns
+observable requests and proofs. Internal compute time can still differ.
+
+* The [reader](../../lib/std/tactic/cdcl_index_reader.hthr) allocates
+  a half-open interval of exactly the atom count on every successful
+  read. The [boundary proof](../../lib/std/tactic/cdcl_index_range.hthr)
+  places the first id of a right child strictly inside the parent
+  interval and outside the interior of either child. Snapshot node
+  sharing does not affect this argument.
+* The [queue invariant](../../lib/std/tactic/cdcl_index_queue.hthr)
+  survives arbitrary filtering, rescheduling, removing a case and
+  exposing either child. A leaf can occur only at the front. Every
+  comparison therefore satisfies the path premise of milestone 17.
+* The [agenda relation](../../lib/std/tactic/cdcl_index_sync.hthr)
+  carries rule order, activation, waiting bucket order and scores
+  through supplies, exclusions and closing shortcuts. The [intersection
+  proof](../../lib/std/tactic/cdcl_index_sharing.hthr) covers the
+  asymmetric shortcut when a singleton rule uses only givens. Even
+  reflexive pairs known to an empty table contribute no shared lines.
+* [Induction on replay fuel](../../lib/std/tactic/cdcl_index_replay.hthr)
+  compares `cg_replay` itself. It includes theory firings, joined cases,
+  [hoisting and both scoped continuations](../../lib/std/tactic/cdcl_replay_same.hthr).
+  The specification helpers unfold to the production continuations.
+  A change to those continuations must still pass the kernel comparison.
+
+## Milestone 19 · Semantic soundness of reflected goals
+
+[`cg_goal_sound`](../../lib/std/tactic/cdcl_tactic_sound.hthr) gives a
+second guarantee independent of the scheduler. If `cg_goal` returns
+any expression, the reflected conclusion holds under every assignment of
+natural numbers to graph nodes and every binary application operation
+respecting application nodes, input equalities, disequalities and the
+supported local disjunctions.
+
+The [snapshot evaluator](../../lib/std/tactic/cdcl_snapshot_sound.hthr)
+reads equality and disjunction directly, without occurrence ids.
+`cg_read_meaning` proves agreement with the atom list for every starting
+offset. The [encoding proof](../../lib/std/tactic/cdcl_input_sound.hthr)
+turns a putative countermodel into a valuation satisfying the generated
+clauses. Extending the atom table preserves all earlier clauses.
+[`CCProblem::solve_sound`](../../lib/std/tactic/cc_sat_sound.hthr)
+rules out this valuation on a checked refutation. The other outcomes
+issue a failure request, which has no possible reply. A disequality
+goal opens its equality and derives a contradiction. An unreadable
+goal can succeed only from inconsistent reflected premises.
+
+[`cdcl_cc_sound`](../../lib/std/tactic/cdcl_host_sound.hthr) lifts this
+result through `forest_snapshot` to the public tactic. `Tac::Under`
+restricts replies by a predicate on each request and response. For each
+model, `CGHost` requires that successful snapshot and reference lookups
+identify the specified inputs, and that collected facts hold with no
+local proof of false. The proof uses the actual graph builder. Its
+interpretation must respect application nodes and the supported local
+disjunctions. There is no requirement that the host accept a request.
+
+The [tests](../../lib/_tests/std/tactic/cdcl_index_tests.hthr) instantiate
+the model theorem to exclude a return on two distinct atoms at any fuel.
+They also transfer public soundness to forced indexing through
+`Tac::same_under`, compare the sets of returned proof terms and exercise
+repeated nodes and truncated disjunctions.
+
+## Milestone 20 · From a checked refutation to replay progress
+
+[`cg_solve_progress`](../../lib/std/tactic/cdcl_solver_progress.hthr)
+starts from the actual `CCUnsat(log)` result. It requires the initial
+denied atoms to have blank proofs and the input equalities to have
+proofs. It covers the production agenda and any builder satisfying
+`CGBuilder`, including forced indexing.
+
+The key invariant [`CGWin`](../../lib/std/tactic/cdcl_replay_progress.hthr)
+says that no Boolean assignment can deny all conclusions, satisfy the
+live Horn rules and choose a true leaf in every pending disjunction.
+These assignments need no interpretation of the application graph.
+
+1. The [log proof](../../lib/std/tactic/cdcl_log_progress.hthr) shows
+   that an assignment satisfying the input and extracted Horn rules
+   would satisfy every RUP addition, including the final empty clause.
+   Known facts and a leaf of every omitted case can be set true
+   without enabling another rule. The [input proof](../../lib/std/tactic/cdcl_input_progress.hthr)
+   turns choices on the actual occurrence intervals back into true
+   clauses, including both kinds of unit.
+2. Supplying a positive atom pulls a hypothetical model back by setting
+   that atom true. Exclusion clears only sibling atoms with no producer.
+   [Disjointness](../../lib/std/tactic/cdcl_replay_cases.hthr) protects
+   every surviving case. Moving the best case to the front preserves
+   the rest, and a closing singleton needs only its chosen leaf.
+3. With no cases and no ready rule, the all-false assignment would
+   satisfy the invariant's forbidden conditions. A producer cycle
+   without a starting fact is insufficient to refute this assignment.
+4. [Two finite budgets](../../lib/std/tactic/cdcl_replay_budget.hthr)
+   bound a path. Firing a rule retires every producer of its head.
+   Installing a leaf or joining a case loses at least one occurrence.
+   Descending into a fork loses at least the first leaf of the sibling.
+   The [induction](../../lib/std/tactic/cdcl_replay_complete.hthr)
+   covers both continuations and the join at each fork. For `n` atoms,
+   `cg_begin` now uses `2n + 1` replay fuel, down from `3n + 1`.
+   This bounds each path. The number of branches can still be exponential.
+
+[`cg_run_complete`](../../lib/std/tactic/cdcl_solver_progress.hthr)
+connects progress to an actual return of `cg_run` under allowed host
+replies. This is a **conditional existence** theorem. In addition to the
+solver result and initial atom conditions, it needs resolution of
+`or_elim` and an initially valid proof environment satisfying
+[`CGResources`](../../lib/std/tactic/cdcl_replay_build.hthr).
+These local obligations cover the atom table length and target layout,
+DAG proof construction, installing proofs, joining and opening both
+scopes after hoisting. They mention no recursive replay calls or fuel.
+For disjunctive goals, `cg_inject_success` constructs the injection
+given successful constructor queries with two handles at each fork.
+The theorem gives a successful path through the requests. Host refusal
+can still prevent a particular execution from succeeding.
+
+The [progress tests](../../lib/_tests/std/tactic/cdcl_progress_tests.hthr)
+exercise a checked two-leaf refutation, a path requiring exactly three
+steps, an unseeded producer cycle, injection into a nested disjunction
+and a concrete reflexivity run with the proof-environment obligations
+discharged.
+
+## Milestone 21 · Constructing the replay environment
+
+[`cg_resources`](../../lib/std/tactic/cdcl_replay_resources.hthr)
+instantiates the local obligations of milestone 20. The new
+`cg_run_reconstruct` theorem derives its initial invariant directly
+from a successful solve. Solver startup checks the endpoints of every
+atom. The incremental congruence index supplies both children of each
+application. These bounds matter because the certificate checker treats
+reflexivity as implicit while the emitter needs a term at that id.
+
+1. [Proof tables](../../lib/std/tactic/cdcl_dag_replay.hthr).
+   Each explicit pair in the Boolean checker table has live endpoints
+   and a proof available in one orientation. Filtering consults the
+   original shared table. Extending the live table preserves coverage,
+   even when an entry is replaced. `cg_prove_checked` constructs a
+   nonblank result through givens, transitivity, application and
+   lambda-bound reuse, subject to the application and binder contracts.
+2. [Pending premises](../../lib/std/tactic/cdcl_replay_premises.hthr).
+   Every rule retains a checked DAG for its head. Each given it reads
+   is either still pending or has a nonblank proof. Installing a proof
+   preserves the endpoints checked by the DAG. Supply, exclusion and
+   branch shortcuts preserve the invariant for both agendas.
+   `cg_stock_fire` discharges the premise condition for a ready rule.
+3. [Case trees](../../lib/std/tactic/cdcl_replay_shapes.hthr).
+   Parsing identifies both child nodes of every fork and starts the
+   new atoms blank. Scheduling preserves case proofs. A successful
+   common join has the child nodes needed to emit its eliminators.
+   [Hoisting](../../lib/std/tactic/cdcl_replay_host.hthr) can skip
+   an unavailable proof or a refused binder. An accepted binder
+   contributes a local reference to the shared table before the split.
+
+[`cdcl_cc_reconstruct`](../../lib/std/tactic/cdcl_tactic_reconstruct.hthr)
+lifts this to the public tactic. It handles a local proof of false
+directly. Otherwise it derives the denied markers and target layout,
+including the extra equality opened for a disequality goal. The
+[regressions](../../lib/_tests/std/tactic/cdcl_reconstruct_tests.hthr)
+include a concrete solver run, a missing premise, and a shared DAG
+that exercises the binary congruence fallback and reverse reuse.
+
+This is an existence theorem for a sequence of allowed replies. It
+requires a successful snapshot, reference and fact collection. The
+search path still requires proved input markers, a refutation,
+`or_elim`, any required opening and constructor replies, and
+`CGReplayHost`. That contract covers application emission, speculative
+probes, binder creation and equation type handles. It quantifies over
+arbitrary references and node pairs, a stronger condition than success
+on just the requests of one run. A nonblank expression can still
+contain holes, refer to an out-of-scope local or have the wrong type.
+
+## Remaining proof obligations
+
+1. **Reflection fidelity.** Relate `forest_snapshot`'s interning and
+   local-fact collection to a well-typed host context, including its
+   early exit on a proof of false. Discharge `CGHost` for the actual
+   host and prove that the snapshot map faithfully represents the
+   source terms, including the conditions that prevent a default id
+   from conflating missing nodes. The kernel still checks the actual
+   proof term against the source goal.
+2. **Typed proof construction.** Derive the nonblank input markers from
+   fact collection. Prove the application emitter contract for the
+   ordinary binary fragment. Restrict the host assumptions to reachable,
+   well-typed requests and track the types and scopes of local proofs
+   through binders. Establish that the emitted terms type-check.
+3. **Search completeness.** Establish a sufficient budget or a fair
+   unbounded search theorem for the supported finite fragment. Soundness
+   of a checked answer alone gives no guarantee of finding one.
 
 ## Specialization and cost
 

@@ -1285,6 +1285,8 @@ pub(crate) fn render_goal_symbols(written: &Ty, params: &[crate::ParamMeta]) -> 
 #[derive(Default, Clone)]
 pub(crate) struct Ren {
     names: HashMap<String, String>,
+    // A term named True can coexist with the built-in unit type.
+    preserve_unit_type: bool,
     exprs: HashMap<String, Expr>,
     tys: HashMap<String, Ty>,
     bound: RefCell<Vec<String>>,
@@ -1454,6 +1456,9 @@ pub(crate) fn rename_ty(m: &Ren, t: &Ty) -> Ty {
         if let Some(image) = m.exprs.get(name) {
             m.reached(name, || free_names_of_expr(image));
             return Ty { kind: TyKind::OfExpr(Box::new(image.clone())), span: t.span };
+        }
+        if m.preserve_unit_type && name == "True" {
+            return t.clone();
         }
     }
     let kind = match &t.kind {
@@ -2431,6 +2436,13 @@ impl Elaborator {
 }
 
 impl Classes<'_> {
+    /// Conservatively recognize declarations that can publish a merged
+    /// dictionary before checking their own body. Demand rollback and
+    /// parallel leaf scheduling must agree about this side effect.
+    pub(crate) fn may_merge_constraints(decl: &Decl) -> bool {
+        decl.params.iter().filter(|p| p.solver.is_some() && p.name.starts_with("#constraint")).nth(1).is_some()
+    }
+
     /// The registry head key of a solver parameter's carrier at a call
     /// site, read off the parameter's **written** type — `Decide<P>` with
     /// `P` a type parameter the call has already solved, or `Decide<Le(n, m)>`
@@ -2816,6 +2828,11 @@ impl Classes<'_> {
             if let Some(k) = self.key_of(&n)
                 && k != n
             {
+                // Match lowering's type lookup. Qualify the constructor in
+                // value positions only when True is the built-in type here.
+                if n == "True" && self.lookup_inductive(&n).is_none() {
+                    m.preserve_unit_type = true;
+                }
                 m.insert(n, k);
             }
         }

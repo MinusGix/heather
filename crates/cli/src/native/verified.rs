@@ -1105,15 +1105,26 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {prefix}_opt_placed({function}, {earli
         // With no test: what the function's own tests and ranges decide,
         // of the function tidied; or that function.
         if made.is_empty() {
-            let mut learned = tidied.clone();
-            learned.extend(run(&mut fork, &mut modules, "l", &named(&tidied), tidied.last().map(|last| last.function.clone()),
-                &[replay("find_learned(spellings := 8)")])?);
-            if learned.len() > tidied.len() {
+            // A decided bound can add a second equation for a comparison's
+            // bit. If the bytes backend refuses that plan, retry the local
+            // simplification without those writes. It must still pass every
+            // lowering check. Do not duplicate access guards across inlined
+            // bodies or under an entry test just to make a plan fit.
+            for (learn, tidy, item, search) in [
+                ("l", "m", "learned_", "find_learned(spellings := 8)"),
+                ("u", "v", "fresh_", "find_learned(spellings := 8, write_bounds := False)"),
+            ] {
+                let mut learned = tidied.clone();
+                learned.extend(run(&mut fork, &mut modules, learn, &named(&tidied), tidied.last().map(|last| last.function.clone()),
+                    &[replay(search)])?);
+                if learned.len() == tidied.len() { break; }
                 let last = learned.last().map(|last| last.function.clone());
-                learned.extend(run(&mut fork, &mut modules, "m", &named(&learned), last, &[replay("find_copied()"), replay("find_swept()")])?);
-                if lowers(&mut fork, &modules, &learned, "learned_")? {
+                learned.extend(run(&mut fork, &mut modules, tidy, &named(&learned), last, &[replay("find_copied()"), replay("find_swept()")])?);
+                if lowers(&mut fork, &modules, &learned, item)? {
                     made = learned;
+                    break;
                 }
+                if tidied.iter().any(|s| s.stage == Stage::Inline) { break; }
             }
             if made.is_empty() && !tidied.is_empty() && lowers(&mut fork, &modules, &tidied, "")? {
                 made = tidied;
@@ -1951,13 +1962,13 @@ theorem {prefix}_returns<M>(machine: Machine<M>, {slices}: Slice{comma_words}{ty
         let arguments = parameters.join(", ");
         let proof = if counted {
             format!("    placed_registers_at<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
-        {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(), machine, {f}, trivial, trivial, refl,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, {f}, trivial, trivial, refl,
         {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}), guard_fuel({rows}),
         λ io => guarded_registers(counted_policy(), counted_policy_sound(), {prefix}_translated(), {f}, 2,
             {prefix}_blocks(), [], {list}, io, {prefix}_guarded_{rows}(), refl))", rows = f + 1)
         } else {
             format!("    placed_registers<M>({prefix}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), trivial,
-        {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(), machine, {f}, trivial, trivial, refl,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, {f}, trivial, trivial, refl,
         {list}, {call}, {rest}, {prefix}_agrees({arguments}), {prefix}_agrees_also({arguments}),
         {prefix}_translated().routines.at_below({f}, trivial), refl, refl, refl)")
         };
@@ -2032,14 +2043,14 @@ theorem {prefix}_implements<M>(machine: Machine<M>): {prefix}_code().Implements(
             if labels == spans::Labels::Guarded {
                 format!("    let agrees = {agrees};
     placed_word_computes<M>({stem}_program(), {prefix}_translated(), {prefix}_translation(), {prefix}_fits(), {stem}_quiet(),
-        {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(), machine, guard_fuel({rows}), {g}, trivial, trivial,
+        {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(), machine, guard_fuel({rows}), {g}, trivial, trivial,
         rewrite({prefix}_counts_ok(), refl), {list}, {call}({arguments}), agrees,
         λ io => guarded_word(counted_policy(), counted_policy_sound(), {prefix}_translated(), {g}, {list}, io, {prefix}_guarded_{rows}(), refl))",
                     rows = g + 1)
             } else {
                 format!("    let agrees = {agrees};
     placed_unlent_value<M>({stem}_program(), {prefix}_translated(), {prefix}_translation(),
-        {prefix}_fits(), {stem}_quiet(), {prefix}_placement(), {prefix}_code(), {prefix}_rooms(), {prefix}_placed(),
+        {prefix}_fits(), {stem}_quiet(), {prefix}_code(), {prefix}_rooms(), {prefix}_word_tracks<M>(),
         machine, {g}, trivial, trivial, {list}, {call}({arguments}), agrees,
         unlent_dag_counts({stem}_program(), {prefix}_translated(), {prefix}_counts(), {prefix}_counts_ok(), {prefix}_rows_checked_0().dag),
         unlent_entry_counts({stem}_program(), {prefix}_translated(), {prefix}_counts(), {g}, {arity}, {prefix}_counts_ok(), refl))",
