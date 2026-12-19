@@ -26,6 +26,7 @@ structure Needs where
   option : Bool := false
   pair : Bool := false
 
+mutual
 /-- `e` as Heather, if it reduces to data: numbers, Booleans, words, integers, constructors of
 the model, options, lists and pairs of them. -/
 partial def showValue (e : Expr) : StateT Needs MetaM (Option String) := do
@@ -89,13 +90,35 @@ partial def showValue (e : Expr) : StateT Needs MetaM (Option String) := do
   | _, _ =>
     let some (.ctorInfo cv) := (← getEnv).find? c | return none
     unless cv.name.getRoot == `X86 do return none
-    let mut parts := #[]
-    for a in args[cv.numParams:] do
-      if ← isProof a then return none
-      let some x ← showValue a | return none
-      parts := parts.push x
+    let some parts ← showFields cv args | return none
     let name := s!"⟦c:{c}⟧"
     return some (if parts.isEmpty then name else name ++ "(" ++ ", ".intercalate parts.toList ++ ")")
+
+/-- A constructor's fields as Heather writes them. A structure's parent (`toPhysFrame` in
+`Page`) is one field in Lean and its fields in Heather, whose `extends` flattens them, in
+the same order; so a parent's fields are printed in its place. -/
+partial def showFields (cv : ConstructorVal) (args : Array Expr) :
+    StateT Needs MetaM (Option (Array String)) := do
+  let env ← getEnv
+  let fields := if isStructure env cv.induct then getStructureFields env cv.induct else #[]
+  let mut parts := #[]
+  for i in [cv.numParams:args.size] do
+    let a := args[i]!
+    if ← isProof a then return none
+    if let some f := fields[i - cv.numParams]? then
+      if (isSubobjectField? env cv.induct f).isSome then
+        let a ← match Kernel.whnf env {} a with
+          | .ok v => pure v
+          | .error _ => whnf a
+        let .const pc _ := a.getAppFn | return none
+        let some (.ctorInfo pcv) := env.find? pc | return none
+        let some inner ← showFields pcv a.getAppArgs | return none
+        parts := parts ++ inner
+        continue
+    let some x ← showValue a | return none
+    parts := parts.push x
+  return some parts
+end
 
 /-! ## Arguments -/
 

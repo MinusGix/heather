@@ -157,10 +157,14 @@ the spelling can be turned back by script when the gap closes.
 | Lean | Rule | Where |
 |---|---|---|
 | a constructor | its name with a capital; `Type_Ctor` for every constructor of a type one of whose names a type of the model, a standard type, or an earlier constructor of the module has; `Type::Ctor` at a use where two types in scope share the name | `assign_ctor_names`, `sharers`, `ctor_name` |
+| a type under another that has functions of its own (`Sem.Breakpoint`) | `Owner_Name`, at the top level: a type under an owner can have no members | `assign_ctor_names` |
 | a core function (`List.map`, `BitVec.toNat`) | the table `CORE`: a member called with a dot, a path, or a template | `core_call` |
 | a model function `X86.A.f x` | `x.f()` where Heather can call it with a dot, else `A::f(x)` | `model_call` |
 | named arguments | put in their parameters' places | `place_named` |
 | `structure`, `{ s with … }` | `record`, `s with { … }` (a nested field as a nested update) | `with_update` |
+| several fields under one field in one update (`{ s with debug.dr6 := a, debug.dr7 := b }`) | one nested update of that field | `with_update` |
+| a structure's parent part written whole (`toPhysFrame := frame`) | the parent's fields, each read from the value, bound first unless it is a name | `parent_parts` |
+| a method of a parent structure called with a dot (`t.present` with `present` on `SystemSegment`) | the call on the part read back, `t.SystemSegment().present()` | `emit_call`, `parent_path` |
 | `inductive` with indices | indices as parameters, an equation for each in every constructor | `relation` |
 | `[DecidableEq π]` on a type | the equality test as the type's first value parameter | `unbound` |
 | `match` on several values, whole-value names, or-patterns | a pair; `_` and a `let`; a row for each alternative | `match_build`, `match_rows` |
@@ -175,6 +179,12 @@ the spelling can be turned back by script when the gap closes.
 | `instance : Monad M` | `instance Bind<M>` and `instance Pointed<M>` | `d_instance` |
 | `variable`, `section`, `namespace` | binders added to the declarations that use them | `variable_binders` |
 | `def f : A → B \| p => e` | a function of the arguments matched | `equations` |
+| a `match` on an indexed family's value where another argument's type names the index (`writeReg (r : Reg sz) (v : Bits sz.bits)`) | the convoy: those arguments are λs of the match's value, `let go: … = match …; go(v)` | `equations` |
+| a name Lean made hygienic (`x._@…`) | its own name; `_` in a pattern that never reads it; in a `_` arm whose one such name is the whole value, the scrutinee's name | `hygienic_holes`, `hole_pat`, `ctor_pat` |
+| a local named `split`, `match`, `fun`, `if` or `Type` | `splits`, `matched`, `func`, `iff`, `ty` | `KEYWORD_LOCALS` |
+| `f <\| x`, `x \|> f` | the call `f(x)` | `t_pipe_left`, `t_pipe_right` |
+| `fun x => e` where the call leaves `x`'s type open (an implicit only the result names) | `λ (x: T) => e`, the type Lean found | `unpinned_domains`, `t_Term_fun` |
+| `let x ← if …` or an `if` argument whose branches are all `pure` or list literals | the binder's type written, `let x: T <- if …`; an argument ascribed, `(if …: T)` | `unanchored`, `let_stmt`, `ascribed` |
 | `deriving DecidableEq` | `generate decidable_eq(T);` | `deriving` |
 | an alias of a type that mentions `Prop` | `→ Type<1>` | `large` |
 
