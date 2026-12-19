@@ -12,6 +12,7 @@ impl Arena {
         let node = match n.tag {
             T::Var => Var(i),
             T::Const if l == 0 => Global(i),
+            T::Const if l == 1 => Rec(i),
             // Module seeds these two levels before any checker transaction.
             T::Sort if i < 2 => Sort(i),
             T::Sort => {

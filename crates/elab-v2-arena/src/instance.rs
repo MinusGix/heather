@@ -69,12 +69,14 @@ impl Trie {
     }
 }
 impl Arena {
-    pub fn key(&self, t: E) -> Result<Key> {
+    pub fn key(&mut self, module: &Module, t: E) -> Result<Key> {
+        let t = self.whnf(module, t, 0)?;
         let (Global(class), args) = self.head_args(t) else {
             return Err("expected instance class");
         };
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
+            let arg = self.whnf(module, arg, 0)?;
             key.push(match self.head_args(arg).0 {
                 Global(i) => Head::Global(i),
                 Nat => Head::Nat,
@@ -118,7 +120,7 @@ impl Elab<'_, '_> {
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {
             let value = goal.search(self.module, self.a, goal.ty, &mut vec![])?;
-            self.a.unify(goal.hole, value)?;
+            self.a.attempt(self.module, goal.hole, value, false)?;
         }
         Ok(())
     }
@@ -133,11 +135,11 @@ impl Goal {
     ) -> Result<E> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
-        let key = a.key(ty)?;
+        let key = a.key(module, ty)?;
         for &i in self.locals.iter().rev() {
             let lift = (self.ctx.len() - i) as u32;
             let t = a.shift(self.ctx[i].1, lift)?;
-            if a.unify(t, ty).is_ok() {
+            if a.attempt(module, t, ty, false).is_ok() {
                 return a.put(Var(lift - 1));
             }
         }
@@ -170,10 +172,10 @@ impl Goal {
                     x = a.put(App(x, arg))?;
                     t = a.sub(cod, arg)?;
                 }
-                a.unify(t, ty)?;
+                a.attempt(module, t, ty, false)?;
                 for (hole, dom) in subgoals {
                     let value = self.search(module, a, dom, path)?;
-                    a.unify(hole, value)?;
+                    a.attempt(module, hole, value, false)?;
                 }
                 ensure(a.solved_since(&mark), "incomplete candidate")?;
                 Ok(x)
