@@ -1,6 +1,6 @@
 ---
 title: An arm of a deep match ran another arm's body when both were shared
-status: open
+status: closed
 labels: [elaborator,soundness-of-meaning,patterns]
 area: language
 created: 2026-12-19
@@ -77,3 +77,7 @@ the function computed, so the kernel's verdicts stand. What could be wrong
 is a definition meaning something other than its text. The full library
 check after the fix is the test of that: a proof that relied on the wrong
 arm fails there.
+
+## Log
+
+- 2026-12-19: Library recheck with the fix (dd39214's build): the full run of `crates/cli/tests/library.rs` lost 11 folders to memory pressure, and those were rerun one at a time with its flags, cap and one kernel worker. Every folder passes but two, and neither failure is the fix's. `lib/_tests/native/bytes_level/bytes_level_levels_tests.hthr:41` (`proposed`, `refl` refused as not convertible) fails the same with fc19428's own compiler and library, so it is on master (`docs/infrastructure/master-failures.json`). `lib/_tests/std/tactic` failed once, at two theorems of `u64_nat_bridge_tests.hthr:63-64` (`cs_grind` not proved), and passed on two reruns, one with a fresh cache and with the same warm cache and binary; the file alone passes with the fix and without it. No proof in the library relied on the wrong arm.

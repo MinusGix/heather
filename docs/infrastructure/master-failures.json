@@ -4,5 +4,11 @@
     "date": "2026-12-17T18:50:38Z",
     "failed": 34,
     "summary": "32 tests reproduced by name, 1 matching CutSat allocation failure and 1 warm-cache record projection failure in calc_parser"
+  },
+  {
+    "commit": "fc19428d33606e6cd23b9c0001c92b87f855ddbc",
+    "date": "2026-12-19T13:04:51Z",
+    "failed": 1,
+    "summary": "lib/_tests/native/bytes_level/bytes_level_levels_tests.hthr:41 `proposed` (`proposed_places() = ps()` by refl) rejected by the kernel as not convertible; reproduced with that commit's crates and lib, release build, fresh cache"
   }
 ]
