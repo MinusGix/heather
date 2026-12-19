@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All eleven modules
-use only Lean and Std. The audit lists all 208 explicitly named public theorems.
+use only Lean and Std. The audit lists all 233 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 208 public theorems are checked without admitted proofs or project axioms.
+All 233 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 98 | 35 | 13 |
+| `propext`, `Quot.sound` | 123 | 60 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 93 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. Of the 33 new results in `K1.GpdBase` and `K1.GpdInterp`,
+The 118 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 25 additions since the 208-theorem audit use
+exactly `propext` and `Quot.sound`. Of the preceding 33 results in `K1.GpdBase` and `K1.GpdInterp`,
 7 use no axioms, 3 use only `Quot.sound`, 3 use only `propext` and 20 use both.
 
 In the original `K1.Gpd` module, the five comprehension
@@ -76,6 +77,11 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Univ | `embed_id`, `embed_comp`, `cumulative`, `rank_max`, `rank_succ`, `sort_succ`, `rank_subst`, `lower_closure`, `small_decode`, `large_decode`, `upper_closure` |
 | K1.Gpd.Interp | `lookup`, `typed`, `decode_sort`, `quote_subst`, `code_beta`, `var_beta`, `flat_subst`, `flat_beta` |
 | K1.Gpd.Interp.Test | `loop_type`, `loop_context`, `k_type`, `no_k_section`, `twice_context`, `uip_type`, `no_uip_section` |
+| K1.Gpd.Interp | `weaken`, `denotes_subst`, `diag_realizes`, `beta`, `pair_beta`, `fresh_app`, `eta`, `pi_eta`, `sigma_eta` |
+| K1.Gpd.Interp | `j_specialize`, `j_sound`, `j_beta`, `j_motive_subst`, `j_subst` |
+| K1.Gpd.Interp.Core | `formation`, `sound`, `hasType` |
+| K1.Gpd.Interp.Test | `no_k_deriv`, `no_uip_deriv` |
+| K1.Gpd.Interp | `nat_step_type`, `nat_sound`, `nat_zero`, `nat_succ`, `nat_lit_succ`, `empty_sound` |
 
 ## Groupoid fragment
 
@@ -378,7 +384,7 @@ one section per numeral. Discreteness of Nat lets `recNat` assemble them
 into a section of M. Pullback along any Nat term gives `elimNat`.
 Both computation rules and the substitution law compare entire sections.
 
-### Initial interpretation of syntax
+### Interpretation of syntax
 
 `Interp.Context` interprets newest-first telescopes by context extension.
 `Slot` interprets variables by projection and weakening, including a
@@ -391,7 +397,7 @@ variable be interpreted correctly by a simultaneous substitution.
 `flat_subst` then covers variables, the base cases, successor, Id and Refl.
 `flat_beta` gives the same meaning for an application of a lambda and its
 contractum when the body is in this fragment and the diagonal realizes the
-substitution.
+substitution. The general results below remove both restrictions on beta.
 
 The two open goals use a type A in Sort 0, a point x in A, and loops
 p (and q) at x. `k_type` interprets Id (Id A x x) p (Refl A x).
@@ -399,7 +405,7 @@ p (and q) at x. `k_type` interprets Id (Id A x x) p (Refl A x).
 Evaluating at BZ2 with p the nontrivial loop and q reflexivity would give
 an equality between distinct arrows.
 
-### Exact statements of the 33 new public theorems
+### Exact statements of the 33 initial base and interpretation theorems
 
 <details>
 <summary>Show the Lean declarations with proofs omitted</summary>
@@ -547,18 +553,261 @@ end K1.Gpd.Interp
 
 </details>
 
+### Substitution and computation
+
+`Scope.history` records which family was used at each term extension so
+that slot inversion can recover the projection. For simultaneous replacement
+the proof first treats weakening as replacement with no arguments and a
+positive shift. It uses weakening to lift realized arguments under binders.
+`denotes_subst` covers **every constructor of Denotes**. Id and Refl
+substitute componentwise. Π, Σ and lambda increase the cutoff in the body.
+Application, pairing and second projection use commutation with single
+substitution. `diag_realizes` supplies the required slot proofs for beta.
+
+`beta` and `pair_beta` identify the sections for redexes and contracta.
+The second projection retains the type indexed by the first projection.
+`fresh_app` interprets application to a fresh variable by uncurrying and
+`eta` reabstracts with the original section. The two extensionality lemmas
+assume equality of the semantic observations (heterogeneous equality for
+second projections). They do not infer this equality from an arbitrary Conv.
+
+### Explicit eliminator rules
+
+For J the motive is λ y : T. λ p : Id T x y. M, with the outer variables
+shifted under y. Even on loops, the motive is checked with **both** fresh
+variables. `j_specialize` substitutes the endpoint under the path binder,
+then the path. `j_sound` builds the actual Direct.j rule, including the
+change of type for the reflexive branch. It converts the specialized motive
+to the raw double application and supplies the section `runJ` obtained by
+pulling back `depJ` at (y,p). `j_beta` checks Step.j and identifies that
+section with the branch. `j_motive_subst` lifts a realized substitution
+twice. `j_subst` checks the raw expression and reindexing of the resulting
+section along any functor.
+
+Empty and Nat use explicit lambda motives. The Nat step is a double
+lambda over the predecessor and the induction hypothesis. Its body has
+the beta-reduced successor type `stepResult M`. A typed conversion under
+both products relates this to K1's `natStep`. The zero and successor
+theorems cover constructors and literals. For an expression representing
+the recursive section, `nat_succ` also interprets the twice-substituted
+step body. K1 has no separate Unit eliminator expression.
+
+### Syntactic independence for Core.Deriv
+
+`Core.Deriv X R e a` is an inductive judgment on syntax. X gives the raw
+atomic types and R the available open terms. Its rules include lookup
+through arbitrary local binders, nondependent Π and Σ with introduction
+and elimination, Unit with Triv, Empty formation, and Nat with zero,
+literals and successor. Atomic types may depend on the ambient context.
+`Core.Model` interprets the atomic types and the given terms. Under that
+hypothesis `Core.sound` constructs a section with a Denotes proof by
+induction on Deriv, and `Core.hasType` embeds the derivation into K1.
+
+For the two instances, the atoms are the carrier, its loop type and every
+identity type between named loops. The givens are the point, the loops
+(including reflexivity), and reflexivity at each loop. The K instance names
+p and refl. The UIP instance names p, q and refl. The targets erase to
+`kGoal` and `uipGoal` respectively. The proofs construct the models and
+apply `no_k_section` and `no_uip_section`. Both conclusions quantify over
+all expressions and have **no semantic premises**. A positive example
+derives a diagonal identity via weakening, abstraction and application.
+
+### Exact statements of the 25 additional theorems
+
+<details>
+<summary>Show the Lean declarations with proofs omitted</summary>
+
+```lean
+namespace K1.Gpd.Interp
+open GpdFam
+variable {Γ Δ : Scope} {D : Signature} {A : Small Γ} {T : Expr}
+
+theorem weaken {e S m} (h : Denotes D Γ e S m) :
+    Denotes D (extend Γ T A) (e.shift 1 0) (S.shift 1 0) (m.pull A.proj)
+
+theorem denotes_subst {e m} (h : Denotes D Γ e T m)
+    {args} {F : Δ.ctx ⥤ Γ.ctx} (ρ : Realizes D Γ Δ F args) :
+    Denotes D Δ (e.subst args) (T.subst args) (m.pull F)
+
+theorem diag_realizes {x} {a : A.Section} (arg : Denotes D Γ x T (.tm A a)) :
+    Realizes D (extend Γ T A) Γ (A.diag a) [x]
+
+theorem beta {u e x S} {B : GpdFam.{1,0} A.ext} {b : B.Section} {a : A.Section}
+    (t : Denotes D Γ T (.Sort u) (.ty A))
+    (body : Denotes D (extend Γ T A) e S (.tm B b))
+    (arg : Denotes D Γ x T (.tm A a)) :
+    let m := Meaning.tm (Γ := Γ) _ (A.app B (A.lam B b) a)
+    Denotes D Γ (.App (.Lam T e) x) (S.subst [x]) m ∧
+    Denotes D Γ (e.subst [x]) (S.subst [x]) m
+
+theorem pair_beta {u S x y} {B : GpdFam.{1,0} A.ext}
+    {a : A.Section} {b : (B.reindex (A.diag a)).Section}
+    (t : Denotes D Γ (.Sigma T S) (.Sort u) (.ty (A.SigmaTy B)))
+    (hx : Denotes D Γ x T (.tm A a)) (hy : Denotes D Γ y (S.subst [x]) (.tm _ b)) :
+    let p := Expr.Pair (.Sigma T S) x y
+    Denotes D Γ (.Fst p) T (.tm A a) ∧
+    Denotes D Γ (.Snd p) (S.subst [.Fst p]) (.tm _ b)
+
+theorem fresh_app {S f} {B : GpdFam.{1,0} A.ext} {g : (A.PiTy B).Section}
+    (hf : Denotes D Γ f (.Pi T S) (.tm _ g)) :
+    Denotes D (extend Γ T A) (fresh f) S (.tm B (A.unlam B g))
+
+theorem eta {u S f} {B : GpdFam.{1,0} A.ext} {g : (A.PiTy B).Section}
+    (ht : Denotes D Γ T (.Sort u) (.ty A))
+    (hf : Denotes D Γ f (.Pi T S) (.tm _ g)) :
+    Denotes D Γ (.Lam T (fresh f)) (.Pi T S) (.tm _ g)
+
+theorem pi_eta {S f g} {B : GpdFam.{1,0} A.ext} {s t : (A.PiTy B).Section}
+    (hf : Denotes D Γ f (.Pi T S) (.tm _ s)) (hg : Denotes D Γ g (.Pi T S) (.tm _ t))
+    (e : A.unlam B s = A.unlam B t) :
+    Denotes D Γ f (.Pi T S) (.tm _ t) ∧ Denotes D Γ g (.Pi T S) (.tm _ s)
+
+theorem sigma_eta {S p q} {B : GpdFam.{1,0} A.ext} {s t : (A.SigmaTy B).Section}
+    (hp : Denotes D Γ p (.Sigma T S) (.tm _ s)) (hq : Denotes D Γ q (.Sigma T S) (.tm _ t))
+    (e : A.fst B s = A.fst B t) (d : HEq (A.snd B s) (A.snd B t)) :
+    Denotes D Γ p (.Sigma T S) (.tm _ t) ∧ Denotes D Γ q (.Sigma T S) (.tm _ s)
+section
+variable {x y p M : Expr} {u v : Level} {a b : A.Section}
+  {r : (pathTy A a b).Section} {C : GpdFam.{1,0} (A.Id a).ext}
+
+theorem j_specialize (hm : Denotes D (telescope Γ T x A a) M (.Sort v) (.ty C))
+    (hy : Denotes D Γ y T (.tm A b)) (hp : Denotes D Γ p (.Id T x y) (.tm _ r)) :
+    Denotes D Γ (specialize M y p) (.Sort v) (.ty (C.reindex (point A a b r)))
+variable {z : Expr} {c : (C.reindex (A.introId a)).Section}
+
+theorem j_sound (ht : Denotes D Γ T (.Sort u) (.ty A))
+    (hx : Denotes D Γ x T (.tm A a)) (hm : Denotes D (telescope Γ T x A a) M (.Sort v) (.ty C))
+    (hz : Denotes D Γ z (specialize M x (.Refl T x)) (.tm _ c))
+    (hy : Denotes D Γ y T (.tm A b)) (hp : Denotes D Γ p (.Id T x y) (.tm _ r)) :
+    let m := motive T x M
+    let R := Expr.App (.App m y) p
+    HasType D Γ.raw (.J m z p) R ∧ Conv D Γ.raw (.Sort v) (specialize M y p) R ∧
+    Denotes D Γ (specialize M y p) (.Sort v) (.ty (C.reindex (point A a b r))) ∧
+    Nonempty (C.reindex (point A a b r)).Section
+
+theorem j_beta (ht : Denotes D Γ T (.Sort u) (.ty A))
+    (hx : Denotes D Γ x T (.tm A a)) (hm : Denotes D (telescope Γ T x A a) M (.Sort v) (.ty C))
+    (hz : Denotes D Γ z (specialize M x (.Refl T x)) (.tm _ c)) :
+    HasType D Γ.raw (.J (motive T x M) z (.Refl T x))
+      (.App (.App (motive T x M) x) (.Refl T x)) ∧
+    Step D (.J (motive T x M) z (.Refl T x)) z ∧
+    Denotes D Γ z (specialize M x (.Refl T x)) (.tm _ (runJ C c a (A.refl a)))
+
+theorem j_motive_subst (hm : Denotes D (telescope Γ T x A a) M (.Sort v) (.ty C))
+    {args F} (ρ : Realizes D Γ Δ F args) :
+    Denotes D (telescope Δ (T.subst args) (x.subst args) (A.reindex F) (a.reindex F))
+      (M.subst args 2) (.Sort v) (.ty (C.reindex (A.liftId a F)))
+
+theorem j_subst {args : List Expr} (F : Δ.ctx ⥤ Γ.ctx) :
+    (Expr.J (motive T x M) z p).subst args =
+      .J (motive (T.subst args) (x.subst args) (M.subst args 2)) (z.subst args) (p.subst args) ∧
+    (runJ C c b r).reindex F =
+      runJ (Γ := Δ) (A := A.reindex F) (a := a.reindex F)
+        (C.reindex (A.liftId a F)) (c.reindex F) (b.reindex F) (r.reindex F)
+end
+namespace Core
+variable {ι : Type}
+variable {X : ι → Expr} {R : Expr → Ty ι → Prop} {V : ι → Small Γ}
+
+theorem formation (h : Model D Γ X R V) (a : Ty ι) :
+    Denotes D Γ (a.raw X) (.Sort a.level) (.ty (a.den V))
+
+theorem sound {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
+    ∃ s : (Ty.den V a).Section, Denotes D Γ e (a.raw X) (.tm _ s)
+
+theorem hasType {e a} (d : Deriv X R e a) (h : Model D Γ X R V) :
+    HasType D Γ.raw e (a.raw X)
+end Core
+namespace Test
+open Core
+variable {ι : Type}
+
+theorem no_k_deriv (e : Expr) :
+    ¬ Deriv kNames.raw (Given kNames) e (.atom (.eq false true))
+
+theorem no_uip_deriv (e : Expr) :
+    ¬ Deriv uipNames.raw (Given uipNames) e (.atom (.eq .left .right))
+end Test
+section
+variable {M z s n : Expr} {v : Level}
+  {C : GpdFam.{1,0} (natTy Γ.ctx).ext}
+
+theorem nat_step_type (hm : Denotes D (natScope Γ) M (.Sort v) (.ty C)) :
+    Denotes D (stepScope Γ M C) (stepResult M) (.Sort v) (.ty (StepTy C))
+variable {b : (atNat C (lit Γ.ctx 0)).Section} {t : (StepTy C).Section}
+  {k : (natTy Γ.ctx).Section}
+
+theorem nat_sound (hm : Denotes D (natScope Γ) M (.Sort v) (.ty C))
+    (hz : Denotes D Γ z (M.subst [.Zero]) (.tm _ b))
+    (hs : Denotes D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hn : Denotes D Γ n .Nat (.tm _ k)) :
+    let m := Expr.Lam .Nat M
+    HasType D Γ.raw (.ElimNat m z (stepTerm M s) n) (.App m n) ∧
+    Conv D Γ.raw (.Sort v) (.App m n) (M.subst [n]) ∧
+    Denotes D Γ (M.subst [n]) (.Sort v) (.ty (atNat C k)) ∧ Nonempty (atNat C k).Section
+
+theorem nat_zero (hm : Denotes D (natScope Γ) M (.Sort v) (.ty C))
+    (hs : Denotes D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hz : Denotes D Γ z (M.subst [.Zero]) (.tm _ b)) :
+    let m := Expr.Lam .Nat M
+    HasType D Γ.raw (.ElimNat m z (stepTerm M s) .Zero) (.App m .Zero) ∧
+    HasType D Γ.raw (.ElimNat m z (stepTerm M s) (.NatLit 0)) (.App m (.NatLit 0)) ∧
+    Step D (.ElimNat m z (stepTerm M s) .Zero) z ∧
+    Step D (.ElimNat m z (stepTerm M s) (.NatLit 0)) z ∧
+    Denotes D Γ z (M.subst [.Zero]) (.tm _ (elimNat C b t (lit Γ.ctx 0)))
+
+theorem nat_succ (hm : Denotes D (natScope Γ) M (.Sort v) (.ty C))
+    (hn : Denotes D Γ n .Nat (.tm _ k))
+    (hs : Denotes D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hz : Denotes D Γ z (M.subst [.Zero]) (.tm _ b)) :
+    let recursor := Expr.ElimNat (.Lam .Nat M) z (stepTerm M s)
+    HasType D Γ.raw (recursor (.Succ n)) (.App (.Lam .Nat M) (.Succ n)) ∧
+    Step D (recursor (.Succ n)) (.App (.App (stepTerm M s) n) (recursor n)) ∧
+    elimNat C b t (succ k) = stepAt C t k (elimNat C b t k) ∧
+    ∀ i, Denotes D Γ i (M.subst [n]) (.tm _ (elimNat C b t k)) →
+      Denotes D Γ (specialize s n i) (specialize (stepResult M) n i)
+        (.tm _ (elimNat C b t (succ k)))
+
+theorem nat_lit_succ (j : Nat) (hm : Denotes D (natScope Γ) M (.Sort v) (.ty C))
+    (hs : Denotes D (stepScope Γ M C) s (stepResult M) (.tm _ t))
+    (hz : Denotes D Γ z (M.subst [.Zero]) (.tm _ b)) :
+    let recursor := Expr.ElimNat (.Lam .Nat M) z (stepTerm M s)
+    HasType D Γ.raw (recursor (.NatLit (j+1))) (.App (.Lam .Nat M) (.NatLit (j+1))) ∧
+    Step D (recursor (.NatLit (j+1))) (.App (.App (stepTerm M s) (.NatLit j)) (recursor (.NatLit j))) ∧
+    elimNat C b t (lit Γ.ctx (j+1)) = stepAt C t (lit Γ.ctx j) (elimNat C b t (lit Γ.ctx j))
+end
+
+theorem empty_sound {M e v} {C : GpdFam.{1,0} (emptyTy Γ.ctx).ext}
+    {a : (emptyTy Γ.ctx).Section} (hu : Valid D .zero)
+    (hm : Denotes D (extend Γ (.Empty .zero) (emptyTy Γ.ctx)) M (.Sort v) (.ty C))
+    (he : Denotes D Γ e (.Empty .zero) (.tm _ a)) :
+    let m := Expr.Lam (.Empty .zero) M
+    HasType D Γ.raw (.ElimEmpty m e) (.App m e) ∧
+    Conv D Γ.raw (.Sort v) (.App m e) (M.subst [e]) ∧
+    Denotes D Γ (M.subst [e]) (.Sort v) (.ty (C.reindex ((emptyTy Γ.ctx).diag a))) ∧
+    Nonempty (C.reindex ((emptyTy Γ.ctx).diag a)).Section
+end K1.Gpd.Interp
+```
+
+</details>
+
 ### Remaining work on independence
 
-These results do **not** establish syntactic independence. The missing
-direction is from arbitrary K1 typing derivations in a sound signature to
-sections of the designated families. In particular, `typed` goes in the
-opposite direction. Prove coherence of interpretation across derivations,
-conversion and change of type. Extend substitution through binders and
-prove the slot hypotheses for general substitutions. Connect syntactic J
-and its telescope to `depJ`, and the syntactic eliminators to the base
-rules. Handle arbitrary levels, large types, strict equality, squash,
-globals and the remaining computation and conversion rules. Finally,
-specialize any proposed general K or UIP term to the open contexts above.
+The negative theorems exclude Core.Deriv derivations only. There is no
+proof that every K1 inhabitant of either target admits such a derivation.
+The signature of named loops is fixed. Core.Deriv lacks general dependent
+codomains, arbitrary Id formation and Refl, universe rules, eliminators
+and conversion. The separate eliminator lemmas require interpreted premises
+and explicit motives. They establish typing, result type conversion and
+sections for individual rules. They do not extend the inductive Denotes
+graph with nested eliminators or prove a fundamental theorem for HasType.
+
+Still needed are coherent interpretations across derivations and changes
+of type, soundness of all Conv paths and forcing positions, realization
+of general typed substitutions, and soundness for arbitrary contexts,
+levels, large types, globals in a sound signature, strict equality and
+squash. Finally one must specialize general K or UIP terms to the open
+contexts above.
 See the [groupoid argument](../../docs/kernel/no-uip-model.md).
 
 ## Reading the judgments
