@@ -75,7 +75,7 @@ impl Arena {
                 if value.floor() > 1 && db.nodes().len() > before {
                     module
                         .levels
-                        .push((db.nodes()[before].operands[0], value.floor(), before));
+                        .push((db.nodes()[before].operands[0], value.floor()));
                 }
                 result
             }
@@ -100,62 +100,23 @@ impl Arena {
     }
 }
 
-pub(super) enum Entry {
-    Term(Decl),
-    Block(Box<IndBlock>),
-    Coind(Box<CoIndDecl>),
-}
-impl Module {
-    pub(super) fn record(&mut self, end: u32, entry: Entry, count: u32) {
-        self.journal.push((end, entry));
-        self.committed = self.db.nodes().len();
-        self.count = count as usize;
-    }
-    // K1 checkpoints after input construction. On failure replay only the
-    // committed inputs in allocation order. Each check regenerates its own
-    // signatures and shared Nat nodes before the next batch of inputs.
-    #[cold]
-    pub(super) fn restore(&mut self) {
-        let mut db = Self::default().db;
-        self.levels.retain(|x| x.2 < self.committed);
-        let mut levels = self.levels.iter();
-        for (end, entry) in &self.journal {
-            for n in &self.db.nodes()[db.nodes().len()..*end as usize] {
-                let [i, j, l, _] = n.operands;
-                match n.tag {
-                    T::Var => db.var(i),
-                    T::NatLit => db.literal(i as u64 | ((j as u64) << 32)),
-                    T::Const if l == 0 => db.constant(i, &[]),
-                    T::Const => {
-                        let z = db.intern_level(&k::LevelExpr::zero()).unwrap();
-                        db.constant(i, &[z])
-                    }
-                    T::Sort => {
-                        let value = if i < 2 {
-                            i as u64
-                        } else {
-                            levels.next().unwrap().1
-                        };
-                        let level = db.intern_level(&k::LevelExpr::constant(value)).unwrap();
-                        db.at_level(T::Sort, level)
-                    }
-                    tag => db.make(tag, &n.children().collect::<Vec<_>>()),
-                }
-                .expect("committed input");
-            }
-            match entry {
-                Entry::Term(d) => {
-                    db.add(0, *d, GAS).unwrap();
-                }
-                Entry::Block(b) => {
-                    db.add_ind(b, GAS).unwrap();
-                }
-                Entry::Coind(b) => {
-                    db.add_coind(b, GAS).unwrap();
-                }
-            }
-        }
-        assert_eq!(db.nodes(), &self.db.nodes()[..self.committed]);
-        self.db = db;
+#[test]
+fn repeated_rejections_keep_inputs_flat_and_slots_dense() {
+    use heather_syntax_v2::parse_file;
+    let mut m = Module::default();
+    m.extend_with(&parse_file("axiom seed: Nat;"), drop).unwrap();
+    let nodes = m.arena().nodes().to_vec();
+    let nat = m.arena().decl_type(0).unwrap();
+    for i in 1..=500 {
+        let bad = format!("theorem v{i}(A: Sort({})): 0 == {i} = Refl();", i + 2);
+        let result = m.extend_with(&parse_file(&bad), |_| panic!());
+        assert_eq!(result, Err("K1 rejected declaration"));
+        assert!(m.levels.is_empty());
+        assert!(m.arena().decl_type(i).is_err());
+        let good = format!("axiom v{i}: Nat;");
+        m.extend_with(&parse_file(&good), drop).unwrap();
+        assert_eq!(m.len(), i as usize + 1);
+        assert_eq!(m.arena().decl_type(i).unwrap(), nat);
+        assert_eq!(m.arena().nodes(), nodes);
     }
 }

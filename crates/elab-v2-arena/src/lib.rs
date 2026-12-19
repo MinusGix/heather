@@ -31,11 +31,9 @@ pub struct Module {
     db: k1_arena::Arena,
     names: HashMap<Box<str>, u32>,
     modes: HashMap<u32, Vec<Mode>>,
-    // Higher constant Sort inputs in allocation order (level ID, value, node).
+    // Higher constant Sort inputs in allocation order (level ID, value).
     // Generated recursor levels may leave gaps in the kernel ID space.
-    levels: Vec<(u32, u64, usize)>,
-    journal: Vec<(u32, bridge::Entry)>,
-    committed: usize,
+    levels: Vec<(u32, u64)>,
     count: usize,
     families: HashMap<u32, Family>,
     instances: Trie,
@@ -51,8 +49,6 @@ impl Default for Module {
             names: HashMap::new(),
             modes: HashMap::new(),
             levels: vec![],
-            journal: vec![],
-            committed: 0,
             count: 0,
             families: HashMap::new(),
             instances: Trie::default(),
@@ -91,17 +87,9 @@ impl Module {
             self.modes.insert(id, modes);
         }
     }
-    pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> Result<()> {
-        let result = self.extend_inner(ast, accept);
-        if result.is_err() && self.db.nodes().len() != self.committed {
-            self.restore();
-        }
-        result
-    }
-    fn extend_inner(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
         self.names.reserve(ast.roots.len());
-        self.journal.reserve(ast.roots.len());
         let mut arena = Arena::default();
         let mut ctx = vec![];
         let mut memo = vec![];
@@ -115,7 +103,13 @@ impl Module {
                 Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
             ) {
                 ensure(!ast[root].kind.instance, "instance block")?;
-                accept(self.block(ast, item, &mut arena, &mut ctx)?);
+                let levels = self.levels.len();
+                let cp = self.db.checkpoint();
+                let block = self.block(ast, item, &mut arena, &mut ctx).inspect_err(|_| {
+                    self.db.rewind(cp).expect("unpublished block");
+                    self.levels.truncate(levels);
+                })?;
+                accept(block);
                 continue;
             }
             let (h, t, b) = match item {
@@ -158,24 +152,29 @@ impl Module {
             }
             arena.finish()?;
             let ty = arena.zonk(ty)?;
-            let ty = arena.export(self, ty, &mut memo, 0)?;
-            let decl = if let Some(body) = body {
-                let body = arena.zonk(body)?;
-                let body = arena.export(self, body, &mut memo, 0)?;
-                if matches!(item, Item::Fn(..)) {
-                    Decl::Def(ty, body)
-                } else {
-                    Decl::Theorem(ty, body)
+            let body = body.map(|x| arena.zonk(x)).transpose()?;
+            let levels = self.levels.len();
+            let cp = self.db.checkpoint();
+            let mut export = |x| arena.export(self, x, &mut memo, 0);
+            let inputs = export(ty).and_then(|t| Ok((t, body.map(export).transpose()?)));
+            let (ty, body) = match inputs {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.db.rewind(cp).expect("unpublished inputs");
+                    self.levels.truncate(levels);
+                    return Err(e);
                 }
-            } else {
-                Decl::Axiom(ty)
             };
-            let end = self.db.nodes().len() as u32;
-            let id = self
-                .db
-                .add(0, decl, GAS)
-                .map_err(|_| "K1 rejected declaration")?;
-            self.record(end, bridge::Entry::Term(decl), id + 1);
+            let decl = match body {
+                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+                Some(b) => Decl::Theorem(ty, b),
+                None => Decl::Axiom(ty),
+            };
+            let id = self.db.add_checked(cp, 0, decl, GAS).map_err(|_| {
+                self.levels.truncate(levels);
+                "K1 rejected declaration"
+            })?;
+            self.count = id as usize + 1;
             let modes: Vec<_> =
                 if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                     h.params.iter().map(|p| p.kind.mode).collect()

@@ -174,7 +174,6 @@ impl Module {
                 result_indices: result.into_iter().map(&mut export).collect::<Result<_>>()?,
             });
         }
-        let end = self.db.nodes().len() as u32;
         if co {
             let block = Box::new(CoIndDecl {
                 univ_params: 0,
@@ -187,7 +186,7 @@ impl Module {
                 .db
                 .add_coind(&block, GAS)
                 .map_err(|_| "K1 rejected coinductive")?;
-            self.record(end, bridge::Entry::Coind(block.clone()), range.end);
+            self.count = range.end as usize;
             self.register(
                 name,
                 range.start,
@@ -218,11 +217,7 @@ impl Module {
             .db
             .add_ind(&block, GAS)
             .map_err(|_| "K1 rejected block")?;
-        self.record(
-            end,
-            bridge::Entry::Block(Box::new(block.clone())),
-            range.end,
-        );
+        self.count = range.end as usize;
         self.register(
             name,
             range.start,
