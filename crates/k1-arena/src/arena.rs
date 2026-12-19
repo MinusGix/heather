@@ -1,5 +1,6 @@
 use k1::{Error, Fuel, Result};
 use std::{
+    sync::Arc,
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
@@ -105,6 +106,10 @@ enum Probe {
     Expr(u64),
 }
 
+#[path = "rewind.rs"]
+mod rewind;
+pub use rewind::Checkpoint;
+
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
@@ -115,7 +120,10 @@ pub struct Arena {
     converted: HashSet<(ExprId, ExprId)>,
     nat_types: Option<(ExprId, ExprId)>,
     kinds: HashMap<u32, check::Kind>,
-    // Exact probe keys inserted during a checker transaction.
+    // A fresh allocation identifies the sole outstanding checkpoint even
+    // across arena moves, replacement and regrowth to identical lengths.
+    checkpoint: Option<Arc<()>>,
+    // Exact probe keys for the active input or checker transaction.
     undo: Option<Vec<Probe>>,
     // Private flat replay never exposes structural_hash or uses equal.
     skip_hashes: bool,

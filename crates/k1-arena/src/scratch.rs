@@ -28,6 +28,25 @@ impl Arena {
         fuel: &mut Fuel,
         run: impl FnOnce(&mut Checker<'_>) -> Result<T>,
     ) -> Result<T> {
+        // Scratch and promotion use private logs. Only publication can
+        // retain new roots (including kinds and shared Nat types).
+        let inputs = self.undo.take();
+        let base = self.prefix.len();
+        let result = self.check_transaction(params, fuel, run);
+        if self.prefix.len() == base {
+            self.undo = inputs;
+        } else {
+            self.checkpoint = None;
+        }
+        result
+    }
+
+    fn check_transaction<T>(
+        &mut self,
+        params: u16,
+        fuel: &mut Fuel,
+        run: impl FnOnce(&mut Checker<'_>) -> Result<T>,
+    ) -> Result<T> {
         let base = self.prefix.len();
         let start = self.nodes.len();
         let levels = self.levels.len();
@@ -152,16 +171,7 @@ impl Arena {
         args: usize,
         undo: Vec<Probe>,
     ) {
-        for probe in undo {
-            match probe {
-                Probe::Level(key) => {
-                    self.level_ids.remove(&key);
-                }
-                Probe::Expr(key) => {
-                    self.intern.as_mut().unwrap().remove(&key);
-                }
-            }
-        }
+        self.remove_probes(undo);
         reset(&mut self.nodes, start);
         reset(&mut self.hashes, start);
         reset(&mut self.levels, levels);
