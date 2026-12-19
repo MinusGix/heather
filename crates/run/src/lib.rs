@@ -2068,11 +2068,32 @@ impl Machine {
 
     /// `fun` applied to `arg`, computed when read.
     pub fn apply(&self, fun: &Thunk, arg: &Thunk) -> Thunk {
-        let f = self.unwrap_handle(*fun);
-        let a = self.unwrap_handle(*arg);
-        let env = self.push_env2(Env::EMPTY, f, a);
-        let id = self.alloc_thunk(State::Lazy(APPLY_CODE_ID, env));
-        self.wrap_handle(id)
+        self.wrap_handle(self.apply_node(self.unwrap_handle(*fun), *arg))
+    }
+
+    fn apply_node(&self, fun: NodeId, arg: Thunk) -> NodeId {
+        let env = self.push_env2(Env::EMPTY, fun, self.unwrap_handle(arg));
+        self.alloc_thunk(State::Lazy(APPLY_CODE_ID, env))
+    }
+
+    // As global followed by repeated apply, without rooting each
+    // intermediate application for the rest of the host step.
+    fn global_call_node(&self, at: usize, args: &[Thunk]) -> NodeId {
+        let mut fun = self.closed(self.resolve_csimp(at));
+        for &arg in args {
+            fun = self.apply_node(fun, arg);
+        }
+        fun
+    }
+
+    /// A global applied to the given arguments, computed when read.
+    pub fn call_global(&self, at: usize, args: &[Thunk]) -> Thunk {
+        self.wrap_handle(self.global_call_node(at, args))
+    }
+
+    /// Read a numeric field without retaining a handle for the projection.
+    pub fn call_global_nat(&self, at: usize, args: &[Thunk]) -> Res<u64> {
+        self.nat_node(self.global_call_node(at, args))
     }
 
     /// A number as a value.
@@ -2087,7 +2108,11 @@ impl Machine {
 
     /// A number, where it fits a word.
     pub fn nat(&self, thunk: &Thunk) -> Res<u64> {
-        let v = self.force_node(self.unwrap_handle(*thunk))?;
+        self.nat_node(self.unwrap_handle(*thunk))
+    }
+
+    fn nat_node(&self, node: NodeId) -> Res<u64> {
+        let v = self.force_node(node)?;
         match self.val_nat(v) {
             Some(n) => u64::try_from(n).or_else(|_| stuck("a numeral past 64 bits")),
             None => stuck("a Nat that is not a numeral"),
@@ -2324,6 +2349,16 @@ mod tests {
             let b = m.wrap_handle(b);
             assert_eq!(m.nat(&a), Ok(42));
             assert_eq!(m.nat(&b), Ok(43));
+
+            // Numeric projections need no external root, even when the
+            // machine collects while evaluating the application.
+            let roots = m.handles.borrow().len();
+            m.next_compact_thunks.set(0);
+            assert_eq!(m.call_global_nat(1, &[g0]), Ok(43));
+            assert_eq!(m.handles.borrow().len(), roots);
+            let projected = m.call_global(1, &[g0]);
+            assert_eq!(m.handles.borrow().len(), roots + 1);
+            assert_eq!(m.nat(&projected), Ok(43));
 
             // Calling `g1` again after compaction still works through cleared links.
             let again = m.apply(&g1, &m.number(100));

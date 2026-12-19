@@ -954,7 +954,7 @@ trait Values {
     fn call(&self, name: &'static str, args: Vec<Self::V>) -> Result<Self::V, String>;
     fn lit(&self, n: u64) -> Self::V;
     fn lit_numeral(&self, n: &Numeral) -> Result<Self::V, String>;
-    fn nat(&self, v: Self::V) -> Result<u64, String>;
+    fn nat_of(&self, name: &'static str, args: Vec<Self::V>) -> Result<u64, String>;
     fn nat_numeral(&self, v: Self::V) -> Result<Numeral, String>;
     /// The tree after a resumption, as the evaluator wants to keep it.
     fn pin(&self, tree: Self::V) -> Result<Self::V, String> {
@@ -1046,8 +1046,8 @@ impl<'v> Values for KernelValues<'_, '_, 'v> {
         Ok(self.reader.root(tm))
     }
 
-    fn nat(&self, v: &'v TmClo<'v>) -> Result<u64, String> {
-        self.reader.nat(v).map_err(|e| {
+    fn nat_of(&self, name: &'static str, args: Vec<Self::V>) -> Result<u64, String> {
+        self.reader.nat(self.apply(name, args)?).map_err(|e| {
             if e.contains("fuel") {
                 "evaluating the tactic ran out of fuel or nesting depth".to_string()
             } else {
@@ -1110,7 +1110,7 @@ impl<B: Values> Interpreted<B> {
     }
 
     fn nat_of(&self, name: &'static str, args: Vec<B::V>) -> Result<u64, String> {
-        self.values.nat(self.call(name, args)?)
+        self.values.nat_of(name, args)
     }
 
     fn nat_numeral_of(&self, name: &'static str, args: Vec<B::V>) -> Result<Numeral, String> {
@@ -1838,28 +1838,15 @@ enum ToMachine {
     Resolved(Option<usize>),
 }
 
-/// The untrusted evaluator (`crates/run`), on its own thread. A value is
-/// held by its position in `held` for the run, as the kernel's arena holds
-/// what a run forces.
+/// The untrusted evaluator (`crates/run`), on its own thread.
 struct MachineValues<'m> {
     machine: &'m heather_run::Machine,
-    held: RefCell<Vec<heather_run::Thunk>>,
     globals: RefCell<std::collections::HashMap<&'static str, usize>>,
     to_host: std::sync::mpsc::Sender<ToHost>,
     from_host: std::sync::mpsc::Receiver<ToMachine>,
 }
 
 impl MachineValues<'_> {
-    fn hold(&self, thunk: heather_run::Thunk) -> usize {
-        let mut held = self.held.borrow_mut();
-        held.push(thunk);
-        held.len() - 1
-    }
-
-    fn held(&self, v: usize) -> heather_run::Thunk {
-        self.held.borrow()[v].clone()
-    }
-
     fn global(&self, name: &'static str) -> Result<usize, String> {
         if let Some(&at) = self.globals.borrow().get(name) {
             return Ok(at);
@@ -1875,34 +1862,30 @@ impl MachineValues<'_> {
 }
 
 impl Values for MachineValues<'_> {
-    type V = usize;
+    type V = heather_run::Thunk;
 
-    fn call(&self, name: &'static str, args: Vec<usize>) -> Result<usize, String> {
-        let mut out = self.machine.global(self.global(name)?);
-        for arg in args {
-            out = self.machine.apply(&out, &self.held(arg));
-        }
-        Ok(self.hold(out))
+    fn call(&self, name: &'static str, args: Vec<Self::V>) -> Result<Self::V, String> {
+        Ok(self.machine.call_global(self.global(name)?, &args))
     }
 
-    fn lit(&self, n: u64) -> usize {
-        self.hold(self.machine.number(n))
+    fn lit(&self, n: u64) -> Self::V {
+        self.machine.number(n)
     }
 
-    fn lit_numeral(&self, n: &Numeral) -> Result<usize, String> {
+    fn lit_numeral(&self, n: &Numeral) -> Result<Self::V, String> {
         let Some(v) = n.as_u128() else {
             return Err("a numeral past 128 bits".into());
         };
-        Ok(self.hold(self.machine.number_u128(v)))
+        Ok(self.machine.number_u128(v))
     }
 
-    fn nat(&self, v: usize) -> Result<u64, String> {
-        self.machine.nat(&self.held(v)).map_err(|heather_run::Stuck(why)| why)
+    fn nat_of(&self, name: &'static str, args: Vec<Self::V>) -> Result<u64, String> {
+        self.machine.call_global_nat(self.global(name)?, &args).map_err(|heather_run::Stuck(why)| why)
     }
 
-    fn nat_numeral(&self, v: usize) -> Result<Numeral, String> {
+    fn nat_numeral(&self, v: Self::V) -> Result<Numeral, String> {
         self.machine
-            .nat_u128(&self.held(v))
+            .nat_u128(&v)
             .map(Numeral::from_u128)
             .map_err(|heather_run::Stuck(why)| why)
     }
@@ -1911,8 +1894,8 @@ impl Values for MachineValues<'_> {
 /// The machine's thread: read the tree's steps and resume it with the
 /// host's answers until the host hangs up or a step fails.
 fn machine_run(machine: &heather_run::Machine, tree: Term, to_host: std::sync::mpsc::Sender<ToHost>, from_host: std::sync::mpsc::Receiver<ToMachine>) {
-    let values = MachineValues { machine, held: RefCell::default(), globals: RefCell::default(), to_host, from_host };
-    let tree = values.hold(machine.term(tree));
+    let values = MachineValues { machine, globals: RefCell::default(), to_host, from_host };
+    let tree = machine.term(tree);
     let mut speaker = Interpreted { values, tree };
     machine.allow(MACHINE_STEP_FUEL);
     let mut step = speaker.start();
@@ -1925,14 +1908,7 @@ fn machine_run(machine: &heather_run::Machine, tree: Term, to_host: std::sync::m
             Ok(ToMachine::Answer(a)) => {
                 // Only `speaker.tree` survives across host steps; drop dead
                 // intermediate handles and compact the arena when it grows.
-                {
-                    let mut held = speaker.values.held.borrow_mut();
-                    let root = held[speaker.tree];
-                    held.clear();
-                    held.push(root);
-                    speaker.tree = 0;
-                    machine.maybe_compact_roots(&mut held);
-                }
+                machine.maybe_compact_roots(std::slice::from_mut(&mut speaker.tree));
                 machine.allow(MACHINE_STEP_FUEL);
                 speaker.resume(a)
             }
