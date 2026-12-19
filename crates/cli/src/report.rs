@@ -1049,6 +1049,7 @@ mod tests {
             cache,
             stale_images: false,
             decls: Vec::new(),
+            axioms: Vec::new(),
         }
     }
 
@@ -1084,6 +1085,10 @@ mod tests {
     #[test]
     fn the_ok_lines_keep_their_words() {
         assert_eq!(verdict(None).human_line(false), "f.hthr: ok");
+        let mut v = verdict(None);
+        v.axioms.push("example::assumption".into());
+        assert_eq!(v.human_line(false), "f.hthr: ok — uses axiom: example::assumption");
+        assert!(v.json(1, 0, 0, "process").contains(r#""axioms":["example::assumption"]"#));
         let mut v = verdict(None);
         v.expected_refusals = 2;
         assert_eq!(v.human_line(false), "f.hthr: ok — 2 expected refusals matched");
