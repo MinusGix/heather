@@ -44,21 +44,38 @@ by hand: a correction is a change to a rule, and the file is printed again.
 | `base/lts.hthr` | `X86/Base/Lts.lean` | nothing computes; read against the source. See D5 |
 | `config/`: `feature`, `chip_result`, `choice`, `profile`, `vmx`, `config`, `quirk` | `X86/Config/*.lean` | printed by rule; 3,252 results the Lean computed (§5) |
 | `state/`: `cet`, `debug`, `fred`, `control`, `guest_space`, `paging`, `mxcsr`, `x87`, `tiles`, `uintr`, `segment`, `svm_exit`, `svm_state`, `vmx_exit`, `vmx_state`, `virt`, `regs`, `translation`, `interrupt`, `apic` | `X86/State/*.lean` | printed by rule; 3,391 results the Lean computed, for the registers, exceptions, segments and tiles (§5) |
+| `state/`: `mode`, `descriptor`, `vmcb`, `vmcs` | `X86/State/*.lean` | printed by rule; nothing compared yet |
 | `machine/guest/guest_notice.hthr`, `machine/memory.hthr`, `machine/request.hthr`, `machine/prog.hthr` | the same under `X86/Machine/` | printed by rule; see D8, D9 |
+| `machine/`: `page_entry`, `apic_rules`, `guest/arrival`, `guest/tlb_flush` | the same under `X86/Machine/` | printed by rule; nothing compared yet |
 | `sem/interleave.hthr`, `sem/sem.hthr` | `X86/Sem/Interleave.lean`, `X86/Sem/Sem.lean` | printed by rule |
+| `sem/order.hthr`, `sem/physical.hthr` | `X86/Sem/Order.lean`, `X86/Sem/Physical.lean` | printed by rule; nothing compared yet |
+| `syntax/operand`, `arith/lanes`, `arith/ieee`, `chip/chip`, `chip/covered`, `decode/parser`, `delivery/event_kind`, `msr/xsave_offsets`, `theory/ex86` | the same under `X86/` | printed by rule; nothing compared yet |
 
-That is 39 of the 351: the words and tables, the configuration of a
-processor, its registers and other state, the memory system, the requests
-an instruction makes of the rest of the machine, the tree of requests an
-instruction's meaning is (`Prog`), and the monad instructions are written
-in (`Sem`). These 33 printed files have no theorems in their source; all
-of their declarations are printed, none left as a comment.
+That is 58 of the 351. The first 39: the words and tables, the
+configuration of a processor, its registers and other state, the memory
+system, the requests an instruction makes of the rest of the machine, the
+tree of requests an instruction's meaning is (`Prog`), and the monad
+instructions are written in (`Sem`). The next 19: the syntax of operands,
+the processor's mode and its descriptors, the layouts of the VMCB and the
+VMCS, the order of one instruction's accesses and the way from a linear
+address to memory requests (`Sem/Physical`), lanes and binary floating
+point (`Arith/Ieee`: the exact rational result, rounded once), the chips
+the model covers, the byte-at-a-time parser instructions are decoded with,
+the kinds of event, page-table entries, the interrupt controller's rules,
+the events that arrive between instructions, a hypervisor's flushes, the
+XSAVE layout, and the reference memory model, x86-TSO as Ex86 states it
+(`Theory/Ex86`). None of these 52 printed files has a theorem in
+its source; all of their declarations are printed, none left as a comment.
 
-Not copied: `X86/Base/Trie.lean` (D2).
+Not copied: `X86/Base/Trie.lean` (D2). Held back: `X86/Virt/Vmx/Refused.lean`,
+whose `readsFirst` recurses through a request's continuation after a
+`match` on the request, which Heather refuses
+(`issues/recursion-through-refined-function-field.md`); it prints, and is
+copied when that is fixed. Only `X86/Virt/Vmx/GuestInsn.lean` imports it.
 
-Next, in order: `Syntax/` (operands and instructions), the rest of `Sem/`
-(memory and register access, flags, faults), then `Arith/`, `Insn/` and
-`Exec/`.
+Next, in order: the rest of `Syntax/` (instructions), the rest of `Sem/`
+(memory and register access, flags, faults), then the rest of `Arith/`,
+`Insn/` and `Exec/`.
 
 ## 2. How Lean is written in Heather
 
@@ -68,19 +85,36 @@ Next, in order: `Syntax/` (operands and instructions), the rest of `Sem/`
 | `inductive T \| a \| b` | `inductive T { A, B }`: a constructor has the source's name with a capital, because a lower-case name in a pattern would bind a variable |
 | a constructor that would be spelled as a type of the model or of the standard library (`Req.choice` beside `Choice`), or as an earlier constructor of its file | every constructor of that type is `Type_Ctor` (`Req_Choice`, `Size16Up_B16`), under a `// workaround:` marker (`issues/type-and-constructor-of-one-name.md`, `issues/constructor-names-shared-within-module.md`) |
 | a constructor name that two types in scope share | `Type::Ctor` where it is used |
+| a name in `X86.Insn`, the namespace of instruction syntax and meaning (`Insn.Reg`, `Insn.Address`) | the name without it (`Reg`, `Address`), as the source writes it in the 196 files that open the namespace or are in it. No name of `X86.Insn` is also a name of `X86`; `model_types.py` refuses the tables if one becomes so |
 | a type under another, `Sem.Env`, `Memory.Internal` | `Owner_Name` (`Sem_Env`) for an inductive, and for a record whose owner is declared after it; `Owner::Name` otherwise |
+| a definition under a namespace that is not a type, `Vmcb.Save.start` (`Vmcb` a type, `Vmcb.Save` not), `VectorOf.debug` | the longest part of the name that is a type is the owner, and the rest one name joined by `_`: `Vmcb::Save_start`, `VectorOf_debug` (`issues/path-owner-must-be-a-type.md`) |
 | a name ending in `?` (`linear?`) | `linear_opt` |
 | `def`, `abbrev` | `fn`, or `def` for a constant or a name for a type. Lean's distinction (how eagerly a name unfolds) has no counterpart |
-| `Prop`, `∀ x, P`, `∃ x, P`, `∧` | `Type`, `(x: A) → P`, `∃ x: A, P`, `∧` |
+| `Prop`, `∀ x, P`, `∃ x y, P`, `∧` | `Type`, `(x: A) → P`, `∃ x: A, ∃ y: B, P`, `∧`, with the types Lean found |
 | a relation `σ → L → σ → Prop` | the same into `Type`; a type of relations is in `Type<1>` |
 | `α × β`, `(a, b)`, `p.1`, `p.2` | `Pair<A, B>`, `Pair(a, b)`, `p.fst`, `p.snd` |
 | `deriving DecidableEq` | `generate decidable_eq(T);` |
 | `[DecidableEq κ]` on a function, and `j == k` at that `κ` | `K: DecEq`, and `K.eq_bit(j, k)` |
 | `[DecidableEq π]` on a type | the type's first value parameter, `deq: DecEq<P>`, and `DecEq::of()` where the type is used (D9) |
 | an inductive relation with indices | the indices as parameters, and in each constructor an equation for each (D8) |
+| a type of data with one index, `inductive Reg : Size → Type \| low {sz} (r : Gpr) : Reg sz \| high (r : HighByte) : Reg .b8` | a family: `inductive Reg: (size: Size) → Type { Low(sz: Size, r: Gpr): Reg(sz), High(r: HighByte): Reg(B8) }` |
+| a constructor's implicit argument (`{sz : Size}` above) | a field like the others: where the source leaves it out, the value Lean found is written (`Low(B32, Rax)`), and in a pattern `_` (`issues/implicit-constructor-fields.md`) |
+| `_` in a term, for a value Lean works out | the value Lean found (`old.zext(8 * loc.len())`) (`issues/term-hole-argument.md`) |
 | `match a, b with`; a row that names the whole value; `p \| q` | a match on `Pair(a, b)`; `_` with a `let` in the arm; a row for each alternative |
-| a pattern inside a constructor's, in a recursive function | a match of its own in that constructor's arm, rows in the source's order |
+| `match q, v with` where the type of `v` names `q` (`v : q.Ans`) | a match on `q`, and in each of its arms a match on `v`, whose type is known there; a row that takes any `q` is in each arm after the rows before it |
+| a pattern inside a constructor's, in a recursive function | a match of its own in that constructor's arm, rows in the source's order: one `match` a column at a time, constructors in the order the rows name them |
+| `x :: xs`, `[]`, `⟨a, b⟩` in a pattern | `Cons(x, xs)`, `Nil`, the structure's constructor (`Pair(a, b)`), the type from Lean |
+| a pattern variable that rebinds a parameter's name, in a recursive function (`\| .succ left => … upTo left`) | the name with a number, `Succ(left2)`: a recursion is read differently when an arm rebinds a parameter's name (`issues/recursion-rebound-parameter-name.md`) |
+| `\| t => e` in a recursive function, where `e` reads `t` | an arm for each constructor the rows before it left, in which `t` is that constructor of the arm's fields: Heather's recursive `match` does not let an arm read the value matched (`issues/fn-recursion-means-the-function.md`) |
+| `let (a, b) := e`, `let (a, b) ← e` | the same: `let (a, b) = e;`, `let (a, b) <- e;` |
+| `let (a, b, c) ← e`, `let ((a, b), c) ← e` | the rest, or the inner tuple, named and taken apart by a `let` of its own: `let (a, v) <- e; let (b, c) = v;` (`issues/nested-let-pattern.md`) |
+| `let x ← if c then a else b` | `let x <- if c { a } else { b };` |
+| `let f := fun k => e` | `let f: A → B = λ k => e;`, the type from Lean: a function without one has its body read with nothing expected of it |
+| `fun (x : A) => e` | `λ (x: A) => e` |
+| a local `j` that is applied, `j b` | `jx`, in that declaration: `j(…)` is the J eliminator (`docs/language/let-and-blocks-design.md` §5.3, `issues/special-forms-as-declarations.md`) |
 | `f (x := a) b` | `f(b, a)`: each argument in its parameter's place |
+| a call whose type parameters only the expected type fixes, where the result is written with an alias (`ex86Memory p : MemorySystem π …`) | the type arguments Lean found, written: `ex86Memory<P>(p)` (`issues/type-function-result-hides-type-argument.md`) |
+| `Lts.Steps`, `Lts.Trace` | the functions `Lts::Steps`, `Lts::Trace` of `base/lts.hthr`, whose type parameters are in another order (D5) |
 | `Unit`, `()`, `Sum α β`, `.inl`, `.inr` | `True`, `trivial`, `Or<A, B>`, `Inl`, `Inr` |
 | `do`, `let x ← e`, `(← e)`, `pure e`, `return e` | a block, `let x <- e;`, `(<- e)`, `Pointed::ret(e)` |
 | a `do` block that is an argument, `attempt (do …)` | a block of its own, whose `Pointed::ret` names what it is a computation in: `Pointed::ret(e, M := Sem)` |
@@ -131,7 +165,11 @@ vectors that hold the two together (§5).
 | `Option.any`, `all`, `filter`, `or`, `toList` | the same names, in `base/prelude.hthr` | `option_*` |
 | `Bool.toNat` | `toNat` (`base/prelude.hthr`) | `bool_*` |
 | `Nat.log2` | `log2` (`base/prelude.hthr`), by doubling: division would not evaluate at machine sizes | `log2_*`, up to `2^200 + 5` |
-| `min a b`, `max a b` at `Nat` | `a.min(b)`, `a.max(b)` | `nat_*` |
+| `min a b`, `max a b` at `Nat`; `max` as a function | `a.min(b)`, `a.max(b)`; `Nat::max` | `nat_*` |
+| `List.set xs i a` | `xs.set(i, a)` (`base/prelude.hthr`) | `set_*` |
+| `Sum.getRight? s` | `s.getRight_opt()` (`base/prelude.hthr`) | `getRight_*` |
+| `Nat.sqrt n` | `n.sqrt()` (`base/prelude.hthr`), by squaring from the highest bit down: Lean's Newton steps divide | `sqrt_*` |
+| `Int.ofNat n`, `-i`, `Int.natAbs i` | `OfNat(n)`, `i.neg()`, `i.natAbs()` (`int`) | |
 
 ## 4. Departures
 
@@ -303,7 +341,7 @@ marker, so that the spelling can be turned back when the gap closes.
 | Gap | Issue | In the copy |
 |---|---|---|
 | Two types of one module cannot share a constructor name (71 of the model's 356 inductives do) | `constructor-names-shared-within-module` | `Type_Ctor` |
-| A constructor spelled like a type takes the type away from modules downstream (the model names a constructor after what it carries: `Req.choice (d : Choice)`) | `type-and-constructor-of-one-name` | `Type_Ctor`, for 26 of the 80 types with constructors printed so far; 36 with the row above and three that would hide a standard constructor |
+| A constructor spelled like a type takes the type away from modules downstream (the model names a constructor after what it carries: `Req.choice (d : Choice)`) | `type-and-constructor-of-one-name` | `Type_Ctor`: with the row above and the constructors that would hide a standard one, 72 of the 139 types with constructors printed so far |
 | A name declared in two modules is resolved differently with and without the cache | `same-name-resolved-differently-under-cache` | `Type::Ctor` at a shared name; every batch checked both ways |
 | A member of a name for a type cannot be called with a dot (the model has 33 such names) | `alias-members-not-dot-callable` | `Loc::place(loc, v)` |
 | A member declared in two modules cannot be chosen in an import | `member-clash-not-settled-by-import` | `Bits::slice(x, lo, len)` |
@@ -322,6 +360,13 @@ marker, so that the spelling can be turned back when the gap closes.
 | A comparison under a generic parameter is read as a proposition | `comparison-of-comparisons-not-read-as-bool` | `(a != b: Bool)` |
 | `Pointed::ret` in a block argument cannot find what it is a computation in | `carrier-not-read-from-open-expected-type` | `Pointed::ret(e, M := Sem)` |
 | `generate decidable_eq` needs the user's module to import `bool` | `generated-decidable-eq-needs-bool-imported` | the import |
+| `_` cannot stand for an argument the elaborator could infer | `term-hole-argument` | the term Lean found |
+| A constructor cannot take a field implicitly | `implicit-constructor-fields` | the field written; `_` in a pattern |
+| A `let` cannot take a nested tuple pattern apart | `nested-let-pattern` | a `let` for the inner tuple |
+| A declaration path's owner must be a type | `path-owner-must-be-a-type` | `Vmcb::Save_start`, `VectorOf_debug` |
+| A recursion is read differently when an arm rebinds a parameter's name | `recursion-rebound-parameter-name` | `Succ(left2)` in `Decode_Parser::upTo` |
+| A self-call through a function field after a `match` on the field's index is refused | `recursion-through-refined-function-field` | `Virt/Vmx/Refused` held back (§1) |
+| A type argument is not inferred through a result type written with an alias | `type-function-result-hides-type-argument` | `ex86Memory<P>(p)` |
 | A `match` with overlapping arms ran another arm's body, silently | `shared-arm-body-shadowed-by-inner-level` | fixed; found by the vectors (§5) |
 | A comparison inside a call's arguments was refused on the right of `=` | `comparison-refused-in-arguments-after-equals` | fixed |
 | An instance made by `generate` was not found on first use under the cache | `instance-demand-misses-generated-instance` | fixed |

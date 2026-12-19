@@ -1,0 +1,115 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Descriptor.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[match-on-several-values]]
+
+//! The fields of an 8-byte descriptor. SDM 3A 3.4.5, APM 2 4.7 and 4.8.
+
+import bool;
+import list;
+import pair;
+export import x86::state::regs;
+import x86::base::bits;
+
+record Descriptor { bits: Bits(64) }
+
+fn Descriptor::accessed(self d: Descriptor) → Bool { d.bits.bit(40) }
+
+fn Descriptor::setAccessed(self d: Descriptor) → Descriptor { Descriptor(d.bits.setBit(40, True)) }
+
+fn Descriptor::isSystem(self d: Descriptor) → Bool { !d.bits.bit(44) }
+
+fn Descriptor::present(self d: Descriptor) → Bool { d.bits.bit(47) }
+
+fn Descriptor::dpl(self d: Descriptor) → Bits(2) { Bits::slice(d.bits, 45, 2) }
+
+/// The type field with the bit above it, so tables and gates are below 16.
+fn Descriptor::type(self d: Descriptor) → Bits(5) { Bits::slice(d.bits, 40, 5) }
+
+def Descriptor::localTable: Bits(5) = Bits::ofNat(5, 2);
+
+def Descriptor::taskGate: Bits(5) = Bits::ofNat(5, 5);
+
+def Descriptor::availableTask: Bits(5) = Bits::ofNat(5, 9);
+
+def Descriptor::busyTask: Bits(5) = Bits::ofNat(5, 11);
+
+def Descriptor::callGate: Bits(5) = Bits::ofNat(5, 12);
+
+def Descriptor::interruptGate: Bits(5) = Bits::ofNat(5, 14);
+
+def Descriptor::trapGate: Bits(5) = Bits::ofNat(5, 15);
+
+/// `wanted` is a 32-bit type. Outside long mode its 16-bit form, which is 8 lower, also matches.
+fn Descriptor::hasType(self d: Descriptor, r: Regs, wanted: Bits(5)) → Bool {
+    d.type() == wanted || !r.efer.lma && d.type() | Bits::ofNat(5, 8) == wanted
+}
+
+fn Descriptor::systemSize(self d: Descriptor) → Size16To32 {
+    if d.bits.bit(43) { Size16To32_B32 } else { Size16To32_B16 }
+}
+
+fn Descriptor::isTable(self d: Descriptor, r: Regs) → Bool {
+    [Descriptor::localTable, Descriptor::availableTask, Descriptor::busyTask].any_bit(λ v => d.hasType(r, v))
+}
+
+fn Descriptor::isTaskGate(self d: Descriptor, r: Regs) → Bool { !r.efer.lma && d.type() == Descriptor::taskGate }
+
+/// The segment a gate leads to.
+fn Descriptor::gateSelector(self d: Descriptor) → Selector { Selector::ofBits(Bits::slice(d.bits, 16, 16)) }
+
+fn Descriptor::gateSize(self d: Descriptor, r: Regs) → Size { if r.efer.lma { B64 } else { d.systemSize().size() } }
+
+/// The offset a gate leads to. A gate has an `upper` 8 bytes only in long mode.
+fn Descriptor::gateTarget(self d: Descriptor, r: Regs, upper: Descriptor) → Bits(64) {
+    let offset = Bits::slice(upper.bits, 0, 32) ++ Bits::slice(d.bits, 48, 16) ++ Bits::slice(d.bits, 0, 16);
+    offset.zext(d.gateSize(r).bits()).zext(64)
+}
+
+fn Descriptor::codeSize(self d: Descriptor) → CodeSize {
+    {
+        let v = d.bits.bit(53);
+        let w = d.bits.bit(54);
+        match Pair(v, w) {
+            Pair(False, False) => Code16,
+            Pair(False, True) => Code32,
+            Pair(True, False) => Code64,
+            Pair(True, True) => Reserved,
+        }
+    }
+}
+
+fn Descriptor::kind(self d: Descriptor) → SegmentKind {
+    if d.bits.bit(43) {
+        CodeSegment(d.codeSize(), d.bits.bit(41), d.bits.bit(42))
+    } else {
+        DataSegment(d.bits.bit(54), d.bits.bit(41), d.bits.bit(42))
+    }
+}
+
+fn Descriptor::limit(self d: Descriptor) → Bits(32) {
+    let units = Bits::slice(d.bits, 48, 4) ++ Bits::slice(d.bits, 0, 16);
+    if d.bits.bit(55) { units ++ Bits::allOnes(12) } else { units.zext(32) }
+}
+
+/// A, AVL and G, and L for data. For code, L is part of `kind`.
+fn Descriptor::spareBits(self d: Descriptor) → Bits(16) {
+    let always = Segment::accessedBit | Segment::availableBit | Segment::granularBit;
+    Bits::slice(d.bits, 40, 16) & (if d.bits.bit(43) { always } else { always | Segment::longBit })
+}
+
+fn Descriptor::segment(self d: Descriptor, s: Selector) → Segment {
+    Segment(selector := s, base := (Bits::slice(d.bits, 56, 8) ++ Bits::slice(d.bits, 16, 24)).zext(64),
+        limit := d.limit(), kind := d.kind(), dpl := d.dpl(), spareBits := d.spareBits() | Segment::accessedBit)
+}
+
+fn Descriptor::systemSegment(self d: Descriptor, s: Selector) → SystemSegment {
+    SystemSegment(s, SystemTable(d.segment(s).base, d.limit()), Bits::slice(d.bits, 40, 16))
+}
+
+fn Selector::table(self s: Selector, r: Regs) → SystemTable { if s.isLocal { r.ldtr.table } else { r.gdtr.table() } }

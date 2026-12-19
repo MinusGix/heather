@@ -1,0 +1,47 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Machine/Guest/TlbFlush.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! The flushes that a hypervisor asks for. SDM 3C 31.4.3.1, APM 2 15.16. INVEPT is
+//! `TlbOp.invept`.
+
+import bool;
+import list;
+export import x86::state::translation;
+import x86::base::bits;
+
+fn TlbFlush::whole(asids: Asids, globals: Bool, nested: NestedReach) → TlbFlush {
+    TlbFlush(pages := None, tables := None, pcid := None, globals := globals, widePages := True, asids := asids,
+        nested := nested)
+}
+
+/// Chips may keep a 4 MiB page, against the manual.
+fn TlbFlush::invvpidAddress(vpid: Bits(32), la: Bits(64)) → TlbFlush {
+    TlbFlush(pages := Some([la]), tables := Some([la]), pcid := None, globals := True, widePages := False,
+        asids := Only(vpid), nested := GuestTables)
+}
+
+fn TlbFlush::invvpidContext(vpid: Bits(32)) → TlbFlush { TlbFlush::whole(Only(vpid), True, GuestTables) }
+
+def TlbFlush::invvpidAll: TlbFlush = TlbFlush::whole(AllButZero, True, GuestTables);
+
+fn TlbFlush::invvpidKeepGlobals(vpid: Bits(32)) → TlbFlush { TlbFlush::whole(Only(vpid), False, GuestTables) }
+
+/// Entry and exit without VPIDs.
+def TlbFlush::withoutVpids: TlbFlush = TlbFlush::invvpidContext(Bits::ofNat(32, 0));
+
+def TlbFlush::allAsids: TlbFlush = TlbFlush::whole(All, True, BothTables);
+
+fn TlbFlush::oneAsid(asid: Bits(32)) → TlbFlush { TlbFlush::whole(Only(asid), True, BothTables) }
+
+fn TlbFlush::asidKeepGlobals(asid: Bits(32)) → TlbFlush { TlbFlush::whole(Only(asid), False, GuestTables) }
+
+fn TlbFlush::invlpga(asid: Bits(32), la: Bits(64), nested: NestedReach) → TlbFlush {
+    TlbFlush(pages := Some([la]), tables := Some([la]), pcid := None, globals := True, widePages := True,
+        asids := Only(asid), nested := nested)
+}

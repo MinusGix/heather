@@ -46,7 +46,7 @@ generate decidable_eq(StoreKind);
 
 /// A locked instruction, or the processor updating a structure that it keeps: a descriptor, a
 /// `Lease` or the interrupt requests of a guest.
-inductive RmwKind { Lock, Implicit }
+inductive RmwKind { RmwKind_Lock, RmwKind_Implicit }
 
 generate decidable_eq(RmwKind);
 
@@ -100,7 +100,7 @@ fn DeviceAccess::event(self deviceAccess: DeviceAccess) → MemEvent {
     match deviceAccess {
         DeviceAccess_Load(bytes) => MemEvent_Load(bytes),
         DeviceAccess_Store(kind, bytes) => MemEvent_Store(kind, bytes),
-        DeviceAccess_Rmw(changes) => MemEvent_Rmw(Lock, changes),
+        DeviceAccess_Rmw(changes) => MemEvent_Rmw(RmwKind_Lock, changes),
         DeviceAccess_Fence(f) => MemEvent_Fence(f),
     }
 }
@@ -224,8 +224,8 @@ fn Memory::canLoad<P>(p: Profile, self m: Memory<P>, i: Agent<P>, loc: Loc) → 
 
 fn Memory::canRmw<P>(p: Profile, self m: Memory<P>, i: Agent<P>, loc: Loc, rmwKind: RmwKind) → Bool {
     match rmwKind {
-        Lock => m.drained(i),
-        Implicit => m.drained(i) || Profile::allows(p, PostingKeepsBuffer) && m.avoids(i, loc),
+        RmwKind_Lock => m.drained(i),
+        RmwKind_Implicit => m.drained(i) || Profile::allows(p, PostingKeepsBuffer) && m.avoids(i, loc),
     }
 }
 
@@ -251,8 +251,8 @@ fn Prefetched::miss(self x: Prefetched, loc: Loc) → Prefetched { x with { miss
 /// The bytes whose prefetched copies notice an update. Fetching may miss a descriptor's flags.
 fn RmwKind::noticed(changes: List<ByteUpdate>, self rmwKind: RmwKind) → Loc {
     match rmwKind {
-        Lock => changes.map(λ v => v.addr),
-        Implicit => Nil,
+        RmwKind_Lock => changes.map(λ v => v.addr),
+        RmwKind_Implicit => Nil,
     }
 }
 
@@ -330,8 +330,8 @@ inductive Memory_Serve<P>(deq: DecEq<P>, p: Profile, m: Memory<P>, i: Agent<P>, 
     Serve_Rmw(who: RmwKind, changes: List<ByteUpdate>, ready: m.canRmw(p, i, changes.map(λ v => v.addr), who) = True,
         current: Contents::holds(m.contents, oldBytes(changes)) = True,
         memEvent_is: memEvent = MemEvent_Rmw(who, changes),
-        memory_is: memory = m.land(i.isProcessor() && who == Lock, newBytes(changes)).noteWrites(i, StoreKind_Plain,
-        who.noticed(changes))),
+        memory_is: memory = m.land(i.isProcessor() && who == RmwKind_Lock, newBytes(changes)).noteWrites(i,
+        StoreKind_Plain, who.noticed(changes))),
     Serve_Buffered(k: BufferedFence, memEvent_is: memEvent = MemEvent_Fence(Buffered(k)),
         memory_is: memory = m.enqueue(i, BufferEntry_Fence(k))),
     Serve_Lfence(ready: m.fenced(i) = False, memEvent_is: memEvent = MemEvent_Fence(Lfence), memory_is: memory = m),

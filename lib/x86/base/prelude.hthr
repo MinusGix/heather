@@ -191,3 +191,39 @@ fn Nat::log2Up(fuel, k, pow, n: Nat) → Nat {
 /// `fuel` starts at `n` and does not run out.
 // workaround: [[nat-divmod-literal-unary]]
 fn Nat::log2(self n: Nat) → Nat { Nat::log2Up(n, 0, 1, n) }
+
+/// Lean's `List.set`: the list with its element at position `i` replaced by `a`, and
+/// unchanged if it has no such element.
+fn List::set<A>(self xs: List<A>, i: Nat, a: A) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match i {
+            Zero => Cons(a, rest),
+            Succ(j) => Cons(x, rest.set(j, a)),
+        },
+    }
+}
+
+/// Lean's `Sum.getRight?`: the right value, if it is one.
+fn Or::getRight_opt<A, B>(self s: Or<A, B>) → Option<B> {
+    match s {
+        Inl(_) => None,
+        Inr(b) => Some(b),
+    }
+}
+
+/// The powers of two whose squares are at most `n`, from `p` up, largest first, on `acc`.
+fn Nat::sqrtPowers(fuel, p, n: Nat, acc: List<Nat>) → List<Nat> {
+    match fuel {
+        Zero => acc,
+        Succ(f) => if n < p * p { acc } else { Nat::sqrtPowers(f, p + p, n, Cons(p, acc)) },
+    }
+}
+
+/// Lean's `Nat.sqrt`: the largest `r` with `r * r <= n`. Lean finds it by Newton's method,
+/// which divides; here each bit of `r` is decided from the highest down, by squaring
+/// (`Nat::log2` says why).
+// workaround: [[nat-divmod-literal-unary]]
+fn Nat::sqrt(self n: Nat) → Nat {
+    Nat::sqrtPowers(n, 1, n, Nil).foldl(λ r q => if n < (r + q) * (r + q) { r } else { r + q }, 0)
+}

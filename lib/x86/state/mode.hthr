@@ -1,0 +1,196 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Mode.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! The mode of a processor, and other facts read from its registers.
+
+import bool;
+import derive;
+export import x86::state::regs;
+import x86::base::bits;
+
+/// `compat16` and `compat32` are in long mode. `wideV86` is 32-bit code in virtual-8086 mode.
+inductive Mode { Real16, Real32, V86, WideV86, Protected16, Protected32, Compat16, Compat32, Long64 }
+
+generate decidable_eq(Mode);
+
+fn Mode::is64Bit(self m: Mode) → Bool { m == Long64 }
+
+fn Mode::codeSize(self mode: Mode) → Size16Up {
+    match mode {
+        Long64 => Size16Up_B64,
+        Real32 => Size16Up_B32,
+        WideV86 => Size16Up_B32,
+        Protected32 => Size16Up_B32,
+        Compat32 => Size16Up_B32,
+        Real16 => Size16Up_B16,
+        V86 => Size16Up_B16,
+        Protected16 => Size16Up_B16,
+        Compat16 => Size16Up_B16,
+    }
+}
+
+/// How many of the first 16 vector registers the mode can name.
+fn Mode::lowVectors(self m: Mode) → Nat { if m.is64Bit() { 16 } else { 8 } }
+
+fn Mode::hasVex(self mode: Mode) → Bool {
+    match mode {
+        Real16 => False,
+        Real32 => False,
+        V86 => False,
+        WideV86 => False,
+        _ => True,
+    }
+}
+
+/// Outside long mode the 64-bit flag is ignored, so the 32-bit flag alone gives the size.
+fn CodeSize::mode(longModeActive: Bool, self codeSize: CodeSize) → Mode {
+    match codeSize {
+        Code16 => if longModeActive { Compat16 } else { Protected16 },
+        Code32 => if longModeActive { Compat32 } else { Protected32 },
+        Code64 => if longModeActive { Long64 } else { Protected16 },
+        Reserved => if longModeActive { Long64 } else { Protected32 },
+    }
+}
+
+/// Real mode ignores the 64-bit flag.
+fn CodeSize::realMode(self codeSize: CodeSize) → Mode {
+    match codeSize {
+        Code16 => Real16,
+        Code64 => Real16,
+        Code32 => Real32,
+        Reserved => Real32,
+    }
+}
+
+/// Only VMRUN starts 32-bit code in virtual-8086 mode. APM 2 15.5.1.
+fn CodeSize::v86Mode(self codeSize: CodeSize) → Mode {
+    match codeSize {
+        Code16 => V86,
+        Code64 => V86,
+        Code32 => WideV86,
+        Reserved => WideV86,
+    }
+}
+
+fn Regs::mode(self r: Regs) → Mode {
+    if !r.cr0.pe {
+        r.cs.codeSize().realMode()
+    } else if r.systemFlags.vm && !r.efer.lma {
+        r.cs.codeSize().v86Mode()
+    } else {
+        r.cs.codeSize().mode(r.efer.lma)
+    }
+}
+
+/// The bits that select the mode agree, as they do when a processor starts an instruction. An
+/// SVM guest may page in real mode (APM 2 15.19).
+fn Regs::consistent(self r: Regs) → Bool {
+    r.efer.lma == (r.efer.lme && r.cr0.pg) && (if r.efer.lma { r.cr4.pae } else { !r.cr4.pcide }) && (r.cr0.pe ||
+        (!r.cr0.pg || r.virt.inSvmGuest()) && r.cpl == ring0) && (!r.systemFlags.vm || !r.efer.lma && r.cpl == ring3)
+}
+
+fn Regs::in64BitMode(self r: Regs) → Bool { r.mode().is64Bit() }
+
+fn Regs::inRealMode(self r: Regs) → Bool { !r.cr0.pe }
+
+fn Regs::inV86Mode(self r: Regs) → Bool { r.mode() == V86 || r.mode() == WideV86 }
+
+/// The two modes in which selectors are addresses.
+fn Regs::in8086Mode(self r: Regs) → Bool { r.inRealMode() || r.inV86Mode() }
+
+fn Regs::inUserMode(self r: Regs) → Bool { r.cpl == ring3 }
+
+fn Regs::ioPrivileged(self r: Regs) → Bool { r.cpl.ule(r.systemFlags.iopl) }
+
+/// Whether the program is kept from the real interrupt flag.
+fn Regs::ioplSensitive(self r: Regs) → Bool { r.inV86Mode() && !r.ioPrivileged() }
+
+/// Whether VIF can stand in for IF. SDM 3B 23.3.2 and 23.4, APM 2 8.10.
+fn Regs::virtualInterrupts(self r: Regs) → Bool { if r.inV86Mode() { r.cr4.vme } else { r.cr4.pvi && r.inUserMode() } }
+
+/// The flags as PUSHF shows them.
+fn Regs::pushfImage(self r: Regs) → Bits(64) {
+    let f = r.systemFlags with { vm = False, rf = False };
+    r.flags.toBits() | (if r.ioplSensitive() { f with { ie = f.vif, iopl = ring3 } } else { f }).toBits()
+}
+
+/// A code segment of a size that can run: not `reserved` in long mode, and 64-bit for the kernel
+/// with FRED. SDM 3A 8.5.2.
+fn Segment::runnable(self d: Segment, r: Regs) → Bool {
+    d.isCode() && !(r.efer.lma && d.codeSize() == Reserved) && (!r.cr4.fred || r.inUserMode() || d.codeSize() == Code64)
+}
+
+/// The width of linear addresses and of the registers that hold them.
+fn Regs::addressWidth(self r: Regs) → Size32Up { if r.in64BitMode() { Size32Up_B64 } else { Size32Up_B32 } }
+
+/// The width of the addresses of system tables.
+fn Regs::systemWidth(self r: Regs) → Size32Up { if r.efer.lma { Size32Up_B64 } else { Size32Up_B32 } }
+
+fn Regs::paging(self r: Regs) → Paging {
+    Paging(cr0 := r.cr0, cr3 := r.cr3, cr4 := r.cr4, efer := r.efer, pat := r.pat, pkru := r.pkru, pkrs := r.pkrs,
+        inGuest := r.virt.inGuest(), guest := r.virt.space)
+}
+
+/// The lowest bit of the tag in a data address. A tag ends at bit 62, so 63 means there is none.
+/// SDM 3A 4.4.
+fn Regs::tagStart(self r: Regs, la: Bits(64)) → Nat {
+    if la.msb() {
+        if r.cr4.lamSup { r.cr4.linearBits() } else { 63 }
+    } else if r.cr3.lamU57 {
+        57
+    } else if r.cr3.lamU48 {
+        48
+    } else {
+        63
+    }
+}
+
+fn Regs::ignoresTags(self r: Regs) → Bool { r.cr4.lamSup || r.cr3.lamU57 || r.cr3.lamU48 || r.efer.uaie }
+
+fn Regs::cetControl(self r: Regs) → CetControl { if r.inUserMode() { r.cet.user } else { r.cet.kernel } }
+
+fn Regs::shadowEnabled(self r: Regs) → Bool { r.cr4.cet && r.cetControl().shStkEn }
+
+fn Regs::shadowActive(self r: Regs) → Bool { r.shadowEnabled() && !r.in8086Mode() }
+
+/// Outside 64-bit mode the shadow stack must lie below 4 GB.
+fn Regs::sspTooHigh(self r: Regs) → Bool { r.shadowActive() && r.addressWidth().wrap(r.ssp) != r.ssp }
+
+fn Regs::tracking(self r: Regs) → Bool { r.cr4.cet && r.cetControl().endbrEn && !r.in8086Mode() }
+
+fn Regs::awaitsEndbranch(self r: Regs) → Bool { r.tracking() && r.cetControl().tracker == Waiting }
+
+fn Regs::withTracker(self r: Regs, t: Tracker) → Regs {
+    let e = r.cetControl() with { tracker = t };
+    r with { cet = if r.inUserMode() { r.cet with { user = e } } else { r.cet with { kernel = e } } }
+}
+
+/// Virtual-8086 mode cannot be entered while this holds.
+fn Regs::userCetEnabled(self r: Regs) → Bool { r.cr4.cet && (r.cet.user.shStkEn || r.cet.user.endbrEn) }
+
+/// TF asks for a trap after every instruction, not only after branches.
+fn Regs::stepsInstructions(self r: Regs) → Bool { r.systemFlags.tf && !r.debug.debugCtl.btf }
+
+/// A debug trap is due, or perhaps due.
+fn Regs::trapPending(self r: Regs) → Bool { r.breakpointDue != No || r.busLockDue }
+
+/// A debug trap is surely due, so interrupts wait.
+fn Regs::trapDue(self r: Regs) → Bool {
+    r.breakpointDue.hits() & r.debug.dr7.enabled() != Bits::ofNat(4, 0) || r.breakpointDue == Unnamed || r.busLockDue
+}
+
+/// Breakpoints are enabled, but GIF turns them off. APM 2 15.17.
+fn Regs::mutesBreakpoints(self r: Regs) → Bool { !r.virt.gif && r.debug.dr7.enables != Bits::ofNat(8, 0) }
+
+/// Not a guest, nor kernel code that has turned on virtual machines, and breakpoints act as
+/// usual.
+fn Regs::runsPlainly(self r: Regs) → Bool {
+    let off = r.virt.isBare() && r.virt.gif && !r.cr4.vmxe && !r.efer.svme;
+    (off || !r.virt.inGuest() && r.cpl != ring0) && !r.mutesBreakpoints()
+}

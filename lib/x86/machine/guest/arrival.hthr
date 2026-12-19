@@ -1,0 +1,55 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Machine/Guest/Arrival.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Events that arrive between instructions, and where they can go.
+
+import bool;
+import derive;
+import list;
+export import x86::state::apic;
+export import x86::state::regs;
+
+inductive Arrival {
+    Arrival_Init,
+    Arrival_Sipi,
+    Arrival_Nmi,
+    Arrival_Interrupt,
+    Arrival_User,
+    /// A virtual NMI, or the exit for its window. It wakes a processor as an NMI does.
+    Arrival_VirtualNmi,
+    /// Anything else that guest mode owes before the next instruction, such as a virtual interrupt,
+    /// an exit or a trap. It wakes a processor as an interrupt does.
+    Arrival_Owed,
+    /// Intel's preemption timer has run out.
+    Arrival_Preemption,
+    /// A virtual interrupt was posted: AMD's doorbell, or Intel's notification vector.
+    Arrival_Doorbell,
+}
+
+generate decidable_eq(Arrival);
+
+def Arrival::all: List<Arrival> =
+    [Arrival_Init, Arrival_Sipi, Arrival_Nmi, Arrival_Interrupt, Arrival_User, Arrival_VirtualNmi, Arrival_Owed,
+    Arrival_Preemption, Arrival_Doorbell];
+
+inductive Route {
+    /// Treat it as a processor without virtual machines does.
+    Deliver,
+    /// Leave it pending.
+    Block,
+    /// Hand it to guest mode, which may exit.
+    Divert,
+}
+
+generate decidable_eq(Route);
+
+fn Route::divertIf(b: Bool) → Route { if b { Divert } else { Deliver } }
+
+fn Route::unless(self x: Route, b: Bool) → Route { if b { Block } else { x } }

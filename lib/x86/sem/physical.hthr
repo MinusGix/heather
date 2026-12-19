@@ -1,0 +1,415 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Sem/Physical.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[carrier-not-read-from-open-expected-type]]
+// workaround: [[deep-pattern-refused-in-recursive-match]]
+// workaround: [[same-name-resolved-differently-under-cache]]
+// workaround: [[term-hole-argument]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! From a linear address to memory requests. An access is translated to the physical address of
+//! each byte, split into the pieces that are atomic, and issued piece by piece. Nothing here reads
+//! or writes registers, so these computations may be interleaved.
+
+import bitvec;
+import bool;
+import derive;
+import list;
+import nat;
+import option;
+import pair;
+export import x86::config::config;
+export import x86::machine::prog;
+export import x86::sem::interleave;
+import x86::base::bits;
+import x86::base::prelude;
+
+/// Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
+inductive Atomicity {
+    /// Atomic inside an aligned 8 bytes. Intel also promises up to 8 bytes inside a cache line, and
+    /// AMD, with AVX, 16 aligned bytes.
+    Atomicity_Ordinary,
+    /// As `ordinary`, for a vector move of 16 bytes or more that need not be aligned.
+    Atomicity_Move,
+    /// Atomic if 16 aligned bytes, on a processor with AVX.
+    Atomicity_AlignedMove,
+    /// Atomic inside an aligned 8 bytes.
+    Atomicity_NonTemporal,
+    /// Atomic if aligned to its size, else two parts. SDM 2 and APM 3 MOVDIRI.
+    Atomicity_Direct,
+    /// A lane of a masked vector, for which nothing is promised.
+    Atomicity_Lane,
+    /// Only single bytes are atomic.
+    Atomicity_Bytewise,
+}
+
+/// A vector move or non-temporal store.
+fn Atomicity::isMove(self atomicity: Atomicity) → Bool {
+    match atomicity {
+        Atomicity_Move => True,
+        Atomicity_AlignedMove => True,
+        Atomicity_NonTemporal => True,
+        Atomicity_Ordinary => False,
+        Atomicity_Direct => False,
+        Atomicity_Lane => False,
+        Atomicity_Bytewise => False,
+    }
+}
+
+/// All but `bytewise`, which may be cut between any bytes and land in any order.
+fn Atomicity::isSingle(self atomicity: Atomicity) → Bool {
+    match atomicity {
+        Atomicity_Bytewise => False,
+        _ => True,
+    }
+}
+
+/// The bytes at `loc` are those of an operand from byte `offset` on.
+record Piece { offset: Nat, loc: Loc }
+
+inductive MoveSource(n: Nat) { MoveSource_Value(v: Bits(n)), MoveSource_Memory(loc: Loc) }
+
+/// One element of an instruction that stores several values.
+record DataMove(n: Nat) { src: MoveSource(n), dst: Loc }
+
+/// Which accesses of a move may go ahead of older moves.
+inductive MoveOrder {
+    /// None.
+    InOrder,
+    /// Its loads.
+    LoadsFree,
+    /// Its loads and stores.
+    Free,
+}
+
+generate decidable_eq(MoveOrder);
+
+/// One atomic access of the move numbered `move`.
+record MovePart { move: Nat, isStore: Bool, piece: Piece }
+
+fn Physical_translate(address: Bits(64), acc: Access) → Prog<PAddr> {
+    let la = acc.width.wrap(address);
+    let v <- Prog::request(Req_Translate(la, acc));
+    match v {
+        Translation_Ok(a) => Pointed::ret(a),
+        Translation_PageFault(cause) => Prog_Exit(Exit_Raise(Exception_PageFault(la, acc, cause))),
+        Translation_Unmodelled => Prog_Exit(Exit_Stuck(Unmodelled_Memory)),
+    }
+}
+
+fn Physical_translatePhysical(a: PAddr, kind: AccessKind) → Prog<PAddr> {
+    let v <- Prog::request(Req_TranslatePhysical(a, kind));
+    match v {
+        Translation_Ok(b) => Pointed::ret(b),
+        Translation_PageFault(cause) => Prog_Exit(Exit_Raise(Exception_PageFault(Bits::ofNat(64, 0),
+            Access(kind, Implicit, Size32Up_B64), cause))),
+        Translation_Unmodelled => Prog_Exit(Exit_Stuck(Unmodelled_Memory)),
+    }
+}
+
+fn Physical_locateInPage(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
+    Pointed::ret(List::range_from(<- Physical_translate(la, acc), size))
+}
+
+/// An access in one page. The bytes after its first cache line may be translated on their own.
+fn Physical_locateLines(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
+    let first = lineBytes - la.toNat() % lineBytes;
+    if size <= first {
+        Physical_locateInPage(la, size, acc)
+    } else if <- Prog::shows(LinesTranslatedApart) {
+        let head <- Physical_locateInPage(la, first, acc);
+        Pointed::ret(head ++ (<- Physical_locateInPage(la + Bits::ofNat(64, first), size - first, acc)))
+    } else {
+        Physical_locateInPage(la, size, acc)
+    }
+}
+
+/// An access may translate its pages twice and use the second result. The first may have set
+/// flags.
+fn Physical_retried(pages: Prog<List<Loc>>) → Prog<List<Loc>> {
+    let first <- pages;
+    if <- Prog::shows(PagesTranslatedTwice) { pages } else { Pointed::ret(first) }
+}
+
+/// Translate each page of an access, lowest first, except under `laterFaultFirst`, or under
+/// `accessesReorder` for implicit and shadow-stack accesses.
+fn Physical_locate(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
+    let first = size.min(pageBytes - la.toNat() % pageBytes);
+    if first == size {
+        Physical_locateLines(la, size, acc)
+    } else {
+        let starts = List::range((size - first - 1) / pageBytes + 1).map(λ v => first + pageBytes * v);
+        let later: Nat → Prog<Loc> = λ k => Physical_locateInPage(la + Bits::ofNat(64, k), pageBytes.min(size - k),
+            acc);
+        let system = acc.privilege == Implicit || acc.isShadow();
+        let d = if system { AccessesReorder } else { LaterFaultFirst };
+        Pointed::ret((<- Physical_retried(Prog::parAll(d,
+            Cons(Physical_locateInPage(la, first, acc), starts.map(later))))).flatten())
+    }
+}
+
+fn Physical_within(block: Nat, start: Nat, size: Nat) → Bool { start % block + size <= block }
+
+/// Whether `start` is a multiple of `size`, which divides 64.
+fn Physical_aligned(start: Nat, size: Nat) → Bool { start % 64 % size == 0 }
+
+/// The choice under which an access tears, if any.
+fn Physical_tearing(cpu: CpuModel, atomicity: Atomicity, start: Nat, size: Nat) → Option<Choice> {
+    let aligned16 = size == 16 && Physical_within(16, start, size) && cpu.has(Feature::avx);
+    match atomicity {
+        Atomicity_Ordinary => if Physical_within(8, start, size) {
+            None
+        } else if size <= 8 && Physical_within(lineBytes, start, size) {
+            Some(TearInLine)
+        } else if aligned16 {
+            Some(TearAligned16)
+        } else {
+            Some(TearUnpromised)
+        },
+        Atomicity_Move => if aligned16 { Some(TearAligned16) } else { Some(TearUnpromised) },
+        Atomicity_AlignedMove => if aligned16 { None } else { Some(TearUnpromised) },
+        Atomicity_NonTemporal => if Physical_within(8, start, size) { None } else { Some(TearUnpromised) },
+        Atomicity_Direct => if Physical_aligned(start, size) { None } else { Some(TearUnpromised) },
+        Atomicity_Lane => if size <= 1 { None } else { Some(TearUnpromised) },
+        Atomicity_Bytewise => if size <= 1 { None } else { Some(TearUnpromised) },
+    }
+}
+
+fn Physical_tears(cpu: CpuModel, atomicity: Atomicity, start: Nat, size: Nat) → Prog<Bool> {
+    {
+        let v = Physical_tearing(cpu, atomicity, start, size);
+        match v {
+            None => Pointed::ret(False),
+            Some(d) => Prog::shows(d),
+        }
+    }
+}
+
+fn Physical_lineOffset(start: Nat) → Nat { start % lineBytes }
+
+/// Cut at addresses that are multiples of 8, or under `d` everywhere.
+fn Physical_words(d: Choice, skew: Nat) → Prog<Nat → Bool> {
+    let bytes <- Prog::shows(d);
+    Pointed::ret(λ k => bytes || (skew + k) % 8 == 0)
+}
+
+/// The finest cuts of an access that begins `skew` bytes into a line. An operand may be accessed
+/// in halves.
+fn Physical_fineGrain(atomicity: Atomicity, skew: Nat, size: Nat) → Prog<Nat → Bool> {
+    match atomicity {
+        Atomicity_Bytewise => Pointed::ret(λ _ => True),
+        Atomicity_Direct => {
+            let last <- Prog::anyUpTo(size - 2);
+            Pointed::ret(λ k => k == last + 1)
+        },
+        Atomicity_Lane => Physical_words(TearIntoBytes, skew),
+        _ => {
+            let wordMove = atomicity.isMove() && skew % 8 == 0;
+            let starts <- Physical_words(if wordMove { TearInsideWord } else { TearIntoBytes }, skew);
+            Pointed::ret(λ k => starts(k) || 2 * k == size)
+        },
+    }
+}
+
+/// The bytes that start a piece of a torn access.
+fn Physical_grain(atomicity: Atomicity, isStore: Bool, skew: Nat, size: Nat) → Prog<Nat → Bool> {
+    let fine <- if atomicity.isSingle() { Prog::shows(TearInsideLine) } else { Pointed::ret(True) };
+    if fine {
+        Physical_fineGrain(atomicity, skew, size)
+    } else {
+        let middle <- Prog::showsIf(StoreTearsMidLine, isStore);
+        Pointed::ret(λ k => (skew + k) % (if middle { lineBytes / 2 } else { lineBytes }) == 0)
+    }
+}
+
+/// The order of the pieces of a torn access.
+fn Physical_arrange<A>(atomicity: Atomicity, isStore: Bool, ps: List<A>) → Prog<List<A>> {
+    if atomicity.isSingle() {
+        Prog::shuffle(if isStore { StoresReorder } else { LoadsReorder }, ps)
+    } else {
+        Prog::permute(ps)
+    }
+}
+
+/// Put `x`, numbered `k`, in a group of its own or in the first of the groups after it.
+fn Physical_join<A>(alone: Bool, k: Nat, x: A, xs: List<Pair<Nat, List<A>>>) → List<Pair<Nat, List<A>>> {
+    match xs {
+        Nil => [Pair(k, [x])],
+        Cons(next, rest) => if alone {
+            Cons(Pair(k, [x]), Cons(next, rest))
+        } else {
+            Cons(Pair(k, Cons(x, next.snd)), rest)
+        },
+    }
+}
+
+/// Elements numbered from `k`, in groups that end before each number that `starts` one. Each
+/// group comes with the number of its first element.
+fn Physical_groups<A>(starts: Nat → Bool, k: Nat, xs: List<A>) → List<Pair<Nat, List<A>>> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Physical_join(starts(k + 1), k, x, Physical_groups(starts, k + 1, rest)),
+    }
+}
+
+fn Physical_cut(starts: Nat → Bool, p: Piece) → List<Piece> {
+    Physical_groups(λ k => starts(k - p.offset), p.offset, p.loc).map(λ g => Piece(g.fst, g.snd))
+}
+
+fn Physical_split(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, p: Piece) → Prog<List<Piece>> {
+    let start = p.loc.head_or(0);
+    if <- Physical_tears(cpu, atomicity, start, p.loc.len()) {
+        Physical_arrange(atomicity, isStore,
+            Physical_cut(<- Physical_grain(atomicity, isStore, Physical_lineOffset(start), p.loc.len()), p))
+    } else {
+        Pointed::ret([p])
+    }
+}
+
+/// The pieces of several accesses, mixed under `d`.
+fn Physical_unordered(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice,
+    ps: List<Piece>) → Prog<List<Piece>> {
+        Prog::shuffle(d, (<- Prog::mapM(λ v => Physical_split(cpu, atomicity, isStore, v), ps)).flatten())
+    }
+
+fn Physical_loadPiece(n: Nat, p: Piece) → Prog<Bits(n)> {
+    Pointed::ret((<- Prog::request(Req_Load(p.loc))).zext(n) << 8 * p.offset)
+}
+
+fn Physical_loadPieces(n: Nat, ps: List<Piece>) → Prog<Bits(n)> {
+    Pointed::ret((<- Prog::mapM(λ u => Physical_loadPiece(n, u), ps)).foldl(λ v w => v | w, Bits::ofNat(n, 0)))
+}
+
+fn Physical_storePiece({n: Nat}, kind: StoreKind, v: Bits(n), p: Piece) → Prog<True> {
+    Prog::request(Req_Store(kind, Loc::place(p.loc, v >> 8 * p.offset)))
+}
+
+/// The pieces of a store, once or twice. `n` is the width of the value given, even if fewer bytes
+/// are written.
+fn Physical_mayRepeat<A>(n: Nat, ps: List<A>) → Prog<List<A>> {
+    let twice <- Prog::showsIf(WideStoresRepeat, 64 < n && 1 < ps.len());
+    Pointed::ret(if twice { ps ++ ps } else { ps })
+}
+
+fn Physical_storePieces({n: Nat}, kind: StoreKind, v: Bits(n), ps: List<Piece>) → Prog<True> {
+    Prog::forM(λ w => Physical_storePiece(kind, v, w), <- Physical_mayRepeat(n, ps))
+}
+
+fn Physical_load(cpu: CpuModel, atomicity: Atomicity, n: Nat, loc: Loc) → Prog<Bits(n)> {
+    Physical_loadPieces(n, <- Physical_split(cpu, atomicity, False, Piece(0, loc)))
+}
+
+fn Physical_store({n: Nat}, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Prog<True> {
+    Physical_storePieces(kind, v, <- Physical_split(cpu, atomicity, True, Piece(0, loc)))
+}
+
+/// Never torn. Returns the old value.
+fn Physical_rmw({n: Nat}, who: RmwKind, loc: Loc, f: Bits(n) → Bits(n)) → Prog<Bits(n)> {
+    Pointed::ret((<- Prog::request(Req_Rmw(who, loc, λ old => f(old.zext(n)).zext(8 * loc.len())))).zext(n))
+}
+
+fn Physical_locateGroup(acc: Access, la: Bits(64), g: Pair<Nat, List<Nat>>) → Prog<Piece> {
+    Pointed::ret(Piece(g.fst, <- Physical_locate(la + Bits::ofNat(64, g.fst), g.snd.len(), acc)))
+}
+
+/// The pieces of an access. All bytes are translated before any is accessed. Under `d` a torn
+/// access wider than 8 bytes may translate each just before its piece, again or, under
+/// `laterFaultFirst`, for the first time.
+fn Physical_linearPieces(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, d: Choice, acc: Access, la: Bits(64),
+    size: Nat) → Prog<List<Prog<Piece>>> {
+        let whole: Prog<Piece> = {
+            Pointed::ret(Piece(0, <- Physical_locate(la, size, acc)), M := Prog)
+        };
+        if <- Physical_tears(cpu, atomicity, la.toNat(), size) {
+            let late <- Prog::showsIf(d, 8 < size);
+            let each <- Physical_grain(atomicity, isStore, Physical_lineOffset(la.toNat()), size);
+            if late {
+                let _ <- if <- Prog::shows(LaterFaultFirst) {
+                    Pointed::ret(Nil)
+                } else {
+                    Physical_locate(la, size, acc)
+                };
+                Physical_arrange(atomicity, isStore,
+                    Physical_groups(each, 0, List::range(size)).map(λ v => Physical_locateGroup(acc, la, v)))
+            } else {
+                Physical_arrange(atomicity, isStore, Physical_cut(each, <- whole).map(Prog_Ret))
+            }
+        } else {
+            Pointed::ret([whole])
+        }
+    }
+
+fn Physical_loadLinear(cpu: CpuModel, atomicity: Atomicity, acc: Access, la: Bits(64), n: Nat) → Prog<Bits(n)> {
+    let ps <- Physical_linearPieces(cpu, atomicity, False, TornLoadTranslatesLate, acc, la, n / 8);
+    Pointed::ret((<- Prog::mapM(λ p => { Physical_loadPiece(n, <- p) }, ps)).foldl(λ v w => v | w, Bits::ofNat(n, 0)))
+}
+
+fn Physical_storeLinear({n: Nat}, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, acc: Access, la: Bits(64),
+    v: Bits(n)) → Prog<True> {
+        let late = if atomicity.isMove() { TornMoveTranslatesLate } else { PartialStoreOnFault };
+        let ps <- Physical_linearPieces(cpu, atomicity, True, late, acc, la, n / 8);
+        Prog::forM(λ p => { Physical_storePiece(kind, v, <- p) }, <- Physical_mayRepeat(n, ps))
+    }
+
+fn Physical_sourcePieces({n: Nat}, cpu: CpuModel, atomicity: Atomicity, moveSource: MoveSource(n)) → Prog<List<Piece>> {
+    match moveSource {
+        MoveSource_Value(_) => Pointed::ret(Nil),
+        MoveSource_Memory(loc) => Physical_split(cpu, atomicity, False, Piece(0, loc)),
+    }
+}
+
+fn Physical_known({n: Nat}, moveSource: MoveSource(n)) → Bits(n) {
+    match moveSource {
+        MoveSource_Value(v) => v,
+        MoveSource_Memory(_) => Bits::ofNat(n, 0),
+    }
+}
+
+fn Physical_parts({n: Nat}, cpu: CpuModel, atomicity: Atomicity, m: DataMove(n), number: Nat) → Prog<List<MovePart>> {
+    let loads <- Physical_sourcePieces(cpu, atomicity, m.src);
+    let stores <- Physical_split(cpu, atomicity, True, Piece(0, m.dst));
+    Pointed::ret(loads.map(λ v => MovePart(number, False, v)) ++ stores.map(λ w => MovePart(number, True, w)))
+}
+
+fn Physical_passes(order: MoveOrder, later: MovePart, earlier: MovePart) → Bool {
+    let conflict = (later.isStore || earlier.isStore) && overlap(later.piece.loc, earlier.piece.loc);
+    let free: Bool = if later.isStore { order == MoveOrder::Free } else { order != InOrder };
+    later.move != earlier.move && free && !conflict
+}
+
+/// The accesses of the moves in some order. Conflicting accesses keep their order.
+fn Physical_schedule({n: Nat}, cpu: CpuModel, atomicity: Atomicity, order: MoveOrder,
+    ms: List<DataMove(n)>) → Prog<List<MovePart>> {
+        Prog::reorder(λ v w => Physical_passes(order, v, w),
+            (<- Prog::mapM(λ x => Physical_parts(cpu, atomicity, x.fst, x.snd), ms.zipIdx())).flatten())
+    }
+
+/// `values` holds what each move has loaded so far.
+fn Physical_perform({n: Nat}, kind: StoreKind, values: List<Bits(n)>, xs: List<MovePart>) → Prog<True> {
+    match xs {
+        Nil => Pointed::ret(trivial),
+        Cons(w, rest) => match w {
+            MovePart(move, u, piece) => match u {
+                True => {
+                    Physical_storePiece(kind, values.getD(move, Bits::ofNat(n, 0)), piece);
+                    Physical_perform(kind, values, rest)
+                },
+                False => {
+                    let v <- Physical_loadPiece(n, piece);
+                    Physical_perform(kind, values.set(move, values.getD(move, Bits::ofNat(n, 0)) | v), rest)
+                },
+            },
+        },
+    }
+}
+
+fn Physical_transfer({n: Nat}, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, order: MoveOrder,
+    ms: List<DataMove(n)>) → Prog<True> {
+        Physical_perform(kind, ms.map(λ v => Physical_known(v.src)), <- Physical_schedule(cpu, atomicity, order, ms))
+    }

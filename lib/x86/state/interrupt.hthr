@@ -6,7 +6,6 @@
 // github.com/anthropics/rattle at commit
 // 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
 // and why, is in lib/x86/README.md.
-// workaround: [[deep-pattern-refused-in-recursive-match]]
 // workaround: [[match-on-several-values]]
 // workaround: [[type-and-constructor-of-one-name]]
 
@@ -171,10 +170,7 @@ fn Exception::protectionIndex(self exception: Exception) → Option<ErrorIndex> 
 
 fn Exception::isNestedPageFault(self exception: Exception) → Bool {
     match exception {
-        Exception_PageFault(_, _, v) => match v {
-            PageFaultCause_Nested(_) => True,
-            _ => False,
-        },
+        Exception_PageFault(_, _, PageFaultCause_Nested(_)) => True,
         _ => False,
     }
 }

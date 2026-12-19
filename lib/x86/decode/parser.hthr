@@ -1,0 +1,177 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Decode/Parser.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[fn-recursion-means-the-function]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+// workaround: [[recursion-rebound-parameter-name]]
+// workaround: [[special-forms-as-declarations]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! A parser that asks for one byte at a time, so the machine decides how bytes are fetched.
+
+import bool;
+import list;
+import option;
+export import x86::base::bits;
+export import x86::config::choice;
+
+inductive Decode_Parser<A> {
+    Parser_Ret(a: A),
+    /// Not an instruction: the processor raises #UD.
+    Parser_Invalid,
+    /// Too many bytes: the processor raises #GP.
+    Parser_TooLong,
+    Parser_Unmodelled,
+    /// Only processors that show `d` go on; others raise #UD.
+    Parser_MayReject(d: Choice, rest: Decode_Parser<A>),
+    /// Under a manual's reading the processor raises #UD here, fetching no more.
+    Parser_Reserved(d: Choice, rest: Decode_Parser<A>),
+    Parser_Next(k: Byte → Decode_Parser<A>),
+}
+
+fn Decode_Parser::bind<A, B>(self parser: Decode_Parser<A>, f: A → Decode_Parser<B>) → Decode_Parser<B> {
+    match parser {
+        Parser_Ret(a) => f(a),
+        Parser_Invalid => Parser_Invalid,
+        Parser_TooLong => Parser_TooLong,
+        Parser_Unmodelled => Parser_Unmodelled,
+        Parser_MayReject(d, rest) => Parser_MayReject(d, rest.bind(f)),
+        Parser_Reserved(d, rest) => Parser_Reserved(d, rest.bind(f)),
+        Parser_Next(k) => Parser_Next(λ b => k(b).bind(f)),
+    }
+}
+
+instance Bind<Decode_Parser> { bind := Decode_Parser::bind }
+
+instance Pointed<Decode_Parser> { pure := λ {A} a => Parser_Ret(a) }
+
+def Decode_Parser::byte: Decode_Parser<Byte> = Parser_Next(Parser_Ret);
+
+fn Decode_Parser::bytes(n2: Nat) → Decode_Parser<List<Byte>> {
+    match n2 {
+        Zero => Pointed::ret(Nil),
+        Succ(n) => {
+            let b <- Decode_Parser::byte;
+            Pointed::ret(Cons(b, <- Decode_Parser::bytes(n)))
+        },
+    }
+}
+
+fn Decode_Parser::unsigned(bits: Nat) → Decode_Parser<Bits(64)> {
+    Pointed::ret(Bits::ofBytes(64, <- Decode_Parser::bytes(bits / 8)))
+}
+
+fn Decode_Parser::signed(bits: Nat) → Decode_Parser<Bits(64)> {
+    Pointed::ret(Bits::ofBytes(bits, <- Decode_Parser::bytes(bits / 8)).sext(64))
+}
+
+fn Decode_Parser::require(ok: Bool) → Decode_Parser<True> { if ok { Pointed::ret(trivial) } else { Parser_Invalid } }
+
+/// Stop the parser when it asks for more than `left` bytes.
+fn Decode_Parser::upTo<A>(self p: Decode_Parser<A>, left: Nat) → Decode_Parser<A> {
+    match p {
+        Parser_Next(k) => match left {
+            Zero => Parser_TooLong,
+            Succ(left2) => Parser_Next(λ b => k(b).upTo(left2)),
+        },
+        Parser_MayReject(d, rest) => Parser_MayReject(d, rest.upTo(left)),
+        Parser_Reserved(d, rest) => Parser_Reserved(d, rest.upTo(left)),
+        Parser_Ret(v) => {
+            let p: Decode_Parser<A> = Parser_Ret(v);
+            p
+        },
+        Parser_Invalid => {
+            let p: Decode_Parser<A> = Parser_Invalid;
+            p
+        },
+        Parser_TooLong => {
+            let p: Decode_Parser<A> = Parser_TooLong;
+            p
+        },
+        Parser_Unmodelled => {
+            let p: Decode_Parser<A> = Parser_Unmodelled;
+            p
+        },
+    }
+}
+
+fn Decode_Parser::accepting<A>(self p: Decode_Parser<A>) → Decode_Parser<A> {
+    match p {
+        Parser_MayReject(_, rest) => rest.accepting(),
+        Parser_Reserved(_, rest) => rest.accepting(),
+        Parser_Ret(a) => {
+            let p: Decode_Parser<A> = Parser_Ret(a);
+            p
+        },
+        Parser_Invalid => {
+            let p: Decode_Parser<A> = Parser_Invalid;
+            p
+        },
+        Parser_TooLong => {
+            let p: Decode_Parser<A> = Parser_TooLong;
+            p
+        },
+        Parser_Unmodelled => {
+            let p: Decode_Parser<A> = Parser_Unmodelled;
+            p
+        },
+        Parser_Next(k) => {
+            let p: Decode_Parser<A> = Parser_Next(k);
+            p
+        },
+    }
+}
+
+/// Feed both parsers the same bytes. If the first rejects them, the second is used under `d`. The
+/// case that the second ends first is not modelled. While both run, the choices in the second are
+/// dropped, which is exact only if the first has the same choices.
+fn Decode_Parser::orLenient<A>(d: Choice, self strict: Decode_Parser<A>, lenient: Decode_Parser<A>) → Decode_Parser<A> {
+    match strict {
+        Parser_Invalid => match lenient {
+            Parser_Invalid => Parser_Invalid,
+            _ => Parser_MayReject(d, lenient),
+        },
+        Parser_MayReject(other, rest) => Parser_MayReject(other, rest.orLenient(d, lenient)),
+        Parser_Reserved(other, rest) => Parser_Reserved(other, rest.orLenient(d, lenient)),
+        Parser_Next(k) => {
+            let v = lenient.accepting();
+            match v {
+                Parser_Next(jx) => Parser_Next(λ b => k(b).orLenient(d, jx(b))),
+                Parser_Invalid => Parser_Next(k),
+                _ => Parser_Unmodelled,
+            }
+        },
+        Parser_Ret(w) => {
+            let strict: Decode_Parser<A> = Parser_Ret(w);
+            strict
+        },
+        Parser_TooLong => {
+            let strict: Decode_Parser<A> = Parser_TooLong;
+            strict
+        },
+        Parser_Unmodelled => {
+            let strict: Decode_Parser<A> = Parser_Unmodelled;
+            strict
+        },
+    }
+}
+
+/// The result of a parser that takes exactly these bytes and meets no choice, or `none`.
+fn Decode_Parser::run<A>(self parser: Decode_Parser<A>, xs: List<Byte>) → Option<A> {
+    match parser {
+        Parser_Ret(a) => match xs {
+            Nil => Some(a),
+            _ => None,
+        },
+        Parser_Next(k) => match xs {
+            Cons(b, rest) => k(b).run(rest),
+            _ => None,
+        },
+        _ => None,
+    }
+}

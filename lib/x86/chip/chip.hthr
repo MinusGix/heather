@@ -1,0 +1,78 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Chip/Chip.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Families of server processors, each named by the CPUID signature of one part. Other products
+//! that report the same model are not members.
+
+import bool;
+import derive;
+import list;
+export import x86::config::config;
+import x86::base::bits;
+import x86::base::prelude;
+
+inductive Chip {
+    /// Xeon: Skylake-SP, Cascade Lake-SP, Ice Lake-SP, Sapphire and Emerald Rapids, and Granite
+    /// Rapids-SP or -AP.
+    Skylake,
+    CascadeLake,
+    IceLake,
+    SapphireRapids,
+    EmeraldRapids,
+    GraniteRapids,
+    /// EPYC 7001, 7002, 7003, 9004 and 9005, without the parts with dense cores.
+    Zen1,
+    Zen2,
+    Zen3,
+    Zen4,
+    Zen5,
+}
+
+generate decidable_eq(Chip);
+
+fn Vendor::chips(self vendor: Vendor) → List<Chip> {
+    match vendor {
+        Intel => [Skylake, CascadeLake, IceLake, SapphireRapids, EmeraldRapids, GraniteRapids],
+        Amd => [Zen1, Zen2, Zen3, Zen4, Zen5],
+    }
+}
+
+fn Chip::isIntel(self c: Chip) → Bool { Intel.chips().contains(c) }
+
+/// Some features that change results even if CPUID hides them. `measured` fixes only these.
+fn Vendor::chipFeatures(self vendor: Vendor) → List<Feature> {
+    match vendor {
+        Intel => [Feature::bmi1, Feature::x87DataOnException, Feature::x87NoSelectors],
+        Amd => [Feature::bmi1, Feature::x87PointersZeroed, Feature::misalignedSse],
+    }
+}
+
+/// The family, model and stepping of that part, as CPUID reports them.
+fn Chip::signature(self chip: Chip) → Bits(32) {
+    match chip {
+        Skylake => Bits::ofNat(32, 0x50654),
+        CascadeLake => Bits::ofNat(32, 0x50657),
+        IceLake => Bits::ofNat(32, 0x606A6),
+        SapphireRapids => Bits::ofNat(32, 0x806F8),
+        EmeraldRapids => Bits::ofNat(32, 0xC06F2),
+        GraniteRapids => Bits::ofNat(32, 0xA06D1),
+        Zen1 => Bits::ofNat(32, 0x800F12),
+        Zen2 => Bits::ofNat(32, 0x830F10),
+        Zen3 => Bits::ofNat(32, 0xA00F11),
+        Zen4 => Bits::ofNat(32, 0xA10F11),
+        Zen5 => Bits::ofNat(32, 0xB00F21),
+    }
+}
+
+/// The signature fits the family, as do those of other products with the same model. Steppings
+/// matter only for Skylake (up to 4) and Cascade Lake (5 to 7).
+fn Chip::includes(self c: Chip, reported: Bits(32)) → Bool {
+    reported >> 4 == c.signature() >> 4 && (c != Skylake || reported.field(0, 4) <= 4) && (c != CascadeLake || [5, 6,
+        7].contains(reported.field(0, 4)))
+}

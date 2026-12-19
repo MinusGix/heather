@@ -1,0 +1,113 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Delivery/EventKind.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[same-name-resolved-differently-under-cache]]
+
+//! Kinds of events and named vectors. FRED frames, the VMCS and the VMCB use the same numbers for
+//! the kinds. SDM 3A 8.3.2 and 3C Table 27-18, APM 2 15.20.
+
+import bool;
+import derive;
+import list;
+export import x86::state::interrupt;
+import x86::base::bits;
+import x86::base::prelude;
+
+inductive EventKind {
+    External,
+    Reserved,
+    Nmi,
+    HardwareException,
+    SoftwareInterrupt,
+    PrivilegedException,
+    SoftwareException,
+    Other,
+}
+
+generate decidable_eq(EventKind);
+
+/// In the order of their numbers.
+def EventKind::all: List<EventKind> =
+    [External, EventKind::Reserved, Nmi, HardwareException, SoftwareInterrupt, PrivilegedException, SoftwareException,
+    Other];
+
+fn EventKind::number(self eventKind: EventKind) → Nat {
+    match eventKind {
+        External => 0,
+        EventKind::Reserved => 1,
+        Nmi => 2,
+        HardwareException => 3,
+        SoftwareInterrupt => 4,
+        PrivilegedException => 5,
+        SoftwareException => 6,
+        Other => 7,
+    }
+}
+
+fn InjectedKind::eventKind(self injectedKind: InjectedKind) → EventKind {
+    match injectedKind {
+        InjectedKind_Exception => HardwareException,
+        InjectedKind_Int1 => PrivilegedException,
+        InjectedKind_Nmi => Nmi,
+        InjectedKind_Software => SoftwareInterrupt,
+    }
+}
+
+def VectorOf_debug: Bits(8) = Bits::ofNat(8, 1);
+
+def VectorOf_nmi: Bits(8) = Bits::ofNat(8, 2);
+
+def VectorOf_breakpoint: Bits(8) = Bits::ofNat(8, 3);
+
+def VectorOf_overflow: Bits(8) = Bits::ofNat(8, 4);
+
+def VectorOf_invalidTss: Bits(8) = Bits::ofNat(8, 10);
+
+def VectorOf_pageFault: Bits(8) = Bits::ofNat(8, 14);
+
+def VectorOf_x87Error: Bits(8) = Bits::ofNat(8, 16);
+
+def VectorOf_machineCheck: Bits(8) = Bits::ofNat(8, 18);
+
+def VectorOf_vmmCommunication: Bits(8) = Bits::ofNat(8, 29);
+
+def Interrupt::int1: Interrupt = Interrupt_Exception(Exception_Debug(DebugCause_Int1));
+
+def Interrupt::int3: Interrupt = Interrupt_Software(SoftwareKind_Trap, VectorOf_breakpoint);
+
+def Interrupt::into: Interrupt = Interrupt_Software(SoftwareKind_Trap, VectorOf_overflow);
+
+def Interrupt::syscall: Interrupt = Interrupt_Software(SoftwareKind_SystemCall, Bits::ofNat(8, 1));
+
+def Interrupt::sysenter: Interrupt = Interrupt_Software(SoftwareKind_SystemCall, Bits::ofNat(8, 2));
+
+fn Interrupt::kind(self interrupt2: Interrupt) → EventKind {
+    match interrupt2 {
+        Interrupt_External(_) => External,
+        Interrupt_Nmi(_) => Nmi,
+        Interrupt_Exception(Exception_Debug(DebugCause_Int1)) => PrivilegedException,
+        Interrupt_Exception(_) => HardwareException,
+        Interrupt_Injected(x) => x.kind.eventKind(),
+        Interrupt_Software(SoftwareKind_Interrupt, _) => SoftwareInterrupt,
+        Interrupt_Software(SoftwareKind_Trap, _) => SoftwareException,
+        Interrupt_Software(SoftwareKind_SystemCall, _) => Other,
+    }
+}
+
+/// An instruction asked for `e`. Unlike `isSoftware`, this includes INT1.
+fn Interrupt::byInstruction(self e: Interrupt) → Bool {
+    [SoftwareInterrupt, PrivilegedException, SoftwareException, Other].contains(e.kind())
+}
+
+fn Interrupt::isDoubleFault(self e: Interrupt) → Bool { e.exceptionClass() == DoubleFault }
+
+/// Whether a fault during the delivery of `e` sets the external bit of its error code.
+fn Interrupt::setsExt(self e: Interrupt) → Bool { !e.isSoftware() }
+
+/// The code of a fault during the delivery.
+fn Interrupt::faultCode(self e: Interrupt, index: ErrorIndex) → ErrorCode { ErrorCode(index, e.setsExt()) }

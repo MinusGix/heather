@@ -7,6 +7,7 @@
 // 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
 // and why, is in lib/x86/README.md.
 // workaround: [[alias-members-not-dot-callable]]
+// workaround: [[type-and-constructor-of-one-name]]
 
 //! MXCSR controls vector floating point. An exception sets a sticky flag; it also faults unless
 //! it is masked. SDM 1 10.2.3, APM 1 4.2.2.
@@ -20,13 +21,22 @@ export import x86::base::bits;
 export import x86::base::table;
 import x86::base::prelude;
 
-inductive FloatException { Invalid, Denormal, ZeroDivide, Overflow, Underflow, Inexact }
+inductive FloatException {
+    FloatException_Invalid,
+    FloatException_Denormal,
+    FloatException_ZeroDivide,
+    FloatException_Overflow,
+    FloatException_Underflow,
+    FloatException_Inexact,
+}
 
 generate decidable_eq(FloatException);
 
 def FloatExceptions: Type = Table<FloatException, Bool>;
 
-def FloatException::all: List<FloatException> = [Invalid, Denormal, ZeroDivide, Overflow, Underflow, Inexact];
+def FloatException::all: List<FloatException> =
+    [FloatException_Invalid, FloatException_Denormal, FloatException_ZeroDivide, FloatException_Overflow,
+    FloatException_Underflow, FloatException_Inexact];
 
 /// Each exception with its bit position.
 def FloatException::positions: List<Pair<FloatException, Nat>> = FloatException::all.zipIdx();
@@ -96,4 +106,6 @@ def Mxcsr::initial: Mxcsr =
 def Mxcsr::flushing: Mxcsr = Mxcsr::initial with { denormalsAreZero = True, flushToZero = True };
 
 /// Raised by the operands, before anything is rounded.
-fn FloatException::isEarly(self e: FloatException) → Bool { [Invalid, Denormal, ZeroDivide].contains(e) }
+fn FloatException::isEarly(self e: FloatException) → Bool {
+    [FloatException_Invalid, FloatException_Denormal, FloatException_ZeroDivide].contains(e)
+}

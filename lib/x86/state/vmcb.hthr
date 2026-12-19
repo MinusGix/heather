@@ -1,0 +1,244 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Vmcb.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! The layout of AMD's control block, as byte offsets from the start of its page.
+//! APM 2 Appendix B.
+
+import bitvec;
+import bool;
+import list;
+import pair;
+export import x86::state::svm_state;
+import x86::base::bits;
+
+fn Vmcb::word(v: Vmcb, offset: Nat) → Bits(64) { Bits::slice(v, 8 * offset, 64) }
+
+fn Vmcb::frame(v: Vmcb, offset: Nat) → Nat { Vmcb::word(v, offset).toNat() / pageBytes }
+
+fn Vmcb::setWords(v: Vmcb, xs: List<Pair<Nat, Bits(64)>>) → Vmcb { xs.foldl(λ w x => w.splice(8 * x.fst, x.snd), v) }
+
+/// The block starts with one bit for each exit code below A7H.
+fn Vmcb::intercepts(v: Vmcb, code: Nat) → Bool { v.bit(code) }
+
+def Vmcb::exceptionIntercepts: Nat = 0x8;
+
+def Vmcb::svmIntercepts: Nat = 0x10;
+
+def Vmcb::pauseFilter: Nat = 0x38;
+
+def Vmcb::iopmBase: Nat = 0x40;
+
+def Vmcb::msrpmBase: Nat = 0x48;
+
+def Vmcb::tscOffset: Nat = 0x50;
+
+def Vmcb::asid: Nat = 0x58;
+
+def Vmcb::tlbControl: Nat = 0x5C;
+
+def Vmcb::intControl: Nat = 0x60;
+
+def Vmcb::interruptShadow: Nat = 0x68;
+
+def Vmcb::exitCode: Nat = 0x70;
+
+def Vmcb::exitInfo1: Nat = 0x78;
+
+def Vmcb::exitInfo2: Nat = 0x80;
+
+def Vmcb::exitIntInfo: Nat = 0x88;
+
+def Vmcb::nestedControl: Nat = 0x90;
+
+def Vmcb::apicBar: Nat = 0x98;
+
+def Vmcb::eventInj: Nat = 0xA8;
+
+def Vmcb::nestedCr3: Nat = 0xB0;
+
+def Vmcb::virtEnables: Nat = 0xB8;
+
+def Vmcb::cleanBits: Nat = 0xC0;
+
+def Vmcb::nextRip: Nat = 0xC8;
+
+def Vmcb::instructionBytes: Nat = 0xD0;
+
+def Vmcb::backingPage: Nat = 0xE0;
+
+def Vmcb::logicalTable: Nat = 0xF0;
+
+def Vmcb::physicalTable: Nat = 0xF8;
+
+def Vmcb::vmsaPointer: Nat = 0x108;
+
+def Vmcb::vmgexitRax: Nat = 0x110;
+
+def Vmcb::vmgexitCpl: Nat = 0x118;
+
+def Vmcb::busLocks: Nat = 0x120;
+
+def Vmcb::updateIrr: Nat = 0x134;
+
+def Vmcb::allowedSevFeatures: Nat = 0x138;
+
+def Vmcb::guestSevFeatures: Nat = 0x140;
+
+def Vmcb::pmlBase: Nat = 0x1C8;
+
+def Vmcb::pmlIndex: Nat = 0x1D0;
+
+def Vmcb::hostArea: Nat = 0x3E0;
+
+/// Table B-2 counts from this offset.
+def Vmcb::Save_start: Nat = 0x400;
+
+def Vmcb::Save_es: Nat = 0x400;
+
+def Vmcb::Save_cs: Nat = 0x410;
+
+def Vmcb::Save_ss: Nat = 0x420;
+
+def Vmcb::Save_ds: Nat = 0x430;
+
+def Vmcb::Save_fs: Nat = 0x440;
+
+def Vmcb::Save_gs: Nat = 0x450;
+
+def Vmcb::Save_gdtr: Nat = 0x460;
+
+def Vmcb::Save_ldtr: Nat = 0x470;
+
+def Vmcb::Save_idtr: Nat = 0x480;
+
+def Vmcb::Save_tr: Nat = 0x490;
+
+def Vmcb::Save_cpl: Nat = 0x4CB;
+
+def Vmcb::Save_efer: Nat = 0x4D0;
+
+def Vmcb::Save_cr4: Nat = 0x548;
+
+def Vmcb::Save_cr3: Nat = 0x550;
+
+def Vmcb::Save_cr0: Nat = 0x558;
+
+def Vmcb::Save_dr7: Nat = 0x560;
+
+def Vmcb::Save_dr6: Nat = 0x568;
+
+def Vmcb::Save_rflags: Nat = 0x570;
+
+def Vmcb::Save_rip: Nat = 0x578;
+
+def Vmcb::Save_rsp: Nat = 0x5D8;
+
+def Vmcb::Save_sCet: Nat = 0x5E0;
+
+def Vmcb::Save_ssp: Nat = 0x5E8;
+
+def Vmcb::Save_isstAddr: Nat = 0x5F0;
+
+def Vmcb::Save_rax: Nat = 0x5F8;
+
+def Vmcb::Save_star: Nat = 0x600;
+
+def Vmcb::Save_cr2: Nat = 0x640;
+
+def Vmcb::Save_pat: Nat = 0x668;
+
+def Vmcb::Save_debugCtl: Nat = 0x670;
+
+def Vmcb::Save_brFrom: Nat = 0x678;
+
+def Vmcb::Save_debugExtnCtl: Nat = 0x698;
+
+def Vmcb::Save_specCtrl: Nat = 0x6E0;
+
+def Vmcb::Save_branchStack: Nat = 0xA70;
+
+/// The parts of a segment, after its selector.
+fn Vmcb::attrib(segment: Nat) → Nat { segment + 2 }
+
+fn Vmcb::limit(segment: Nat) → Nat { segment + 4 }
+
+fn Vmcb::base(segment: Nat) → Nat { segment + 8 }
+
+/// Bits of the word at `intControl`.
+def Vmcb::vIrq: Nat = 8;
+
+def Vmcb::vGif: Nat = 9;
+
+def Vmcb::vNmi: Nat = 11;
+
+def Vmcb::vNmiMask: Nat = 12;
+
+def Vmcb::vIgnTpr: Nat = 20;
+
+def Vmcb::vIntrMasking: Nat = 24;
+
+def Vmcb::vGifEnable: Nat = 25;
+
+def Vmcb::vNmiEnable: Nat = 26;
+
+def Vmcb::x2AvicEnable: Nat = 30;
+
+def Vmcb::avicEnable: Nat = 31;
+
+fn Vmcb::flag(v: Vmcb, bit: Nat) → Bool { v.bit(8 * Vmcb::intControl + bit) }
+
+fn Vmcb::setFlag(v: Vmcb, bit: Nat, b: Bool) → Vmcb { v.setBit(8 * Vmcb::intControl + bit, b) }
+
+/// Bits of the word at `nestedControl`.
+def Vmcb::npEnable: Nat = 0;
+
+def Vmcb::gmetEnable: Nat = 3;
+
+def Vmcb::sssEnable: Nat = 4;
+
+def Vmcb::rogptEnable: Nat = 6;
+
+def Vmcb::tlbiEnable: Nat = 7;
+
+def Vmcb::pmlEnable: Nat = 11;
+
+fn Vmcb::control(v: Vmcb, bit: Nat) → Bool { v.bit(8 * Vmcb::nestedControl + bit) }
+
+fn Vmcb::vTpr(v: Vmcb) → Nat { Vmcb::word(v, Vmcb::intControl).field(0, 4) }
+
+fn Vmcb::setVTpr(v: Vmcb, x: Bits(4)) → Vmcb { v.splice(8 * Vmcb::intControl, x) }
+
+fn Vmcb::vIntrPrio(v: Vmcb) → Nat { Vmcb::word(v, Vmcb::intControl).field(16, 4) }
+
+fn Vmcb::vIntrVector(v: Vmcb) → Bits(8) { Bits::slice(Vmcb::word(v, Vmcb::intControl), 32, 8) }
+
+fn Vmcb::guestAsid(v: Vmcb) → Bits(32) { Bits::slice(v, 8 * Vmcb::asid, 32) }
+
+fn Vmcb::tlbCommand(v: Vmcb) → Nat { v.field(8 * Vmcb::tlbControl, 8) }
+
+fn Vmcb::xAvic(v: Vmcb) → Bool { Vmcb::flag(v, Vmcb::avicEnable) && !Vmcb::flag(v, Vmcb::x2AvicEnable) }
+
+fn Vmcb::lastApic(v: Vmcb) → Nat { v.field(8 * Vmcb::physicalTable, 12) }
+
+fn Vmcb::nests(v: Vmcb) → Bool { Vmcb::control(v, Vmcb::npEnable) }
+
+fn Vmcb::allowsInvlpgb(v: Vmcb) → Bool { Vmcb::control(v, Vmcb::tlbiEnable) }
+
+fn Vmcb::logs(v: Vmcb) → Bool { Vmcb::nests(v) && Vmcb::control(v, Vmcb::pmlEnable) }
+
+fn Vmcb::logIndex(v: Vmcb) → Bits(64) { Vmcb::word(v, Vmcb::pmlIndex) & Bits::ofNat(64, 0xFFFF) }
+
+fn Vmcb::swapsBranches(v: Vmcb) → Bool { v.bit(8 * Vmcb::virtEnables) }
+
+fn Vmcb::virtualVmsave(v: Vmcb) → Bool { v.bit(8 * Vmcb::virtEnables + 1) }
+
+fn Vmcb::pauseCount(v: Vmcb) → Nat { Vmcb::word(v, Vmcb::pauseFilter).field(48, 16) }
+
+fn Vmcb::pauseThreshold(v: Vmcb) → Nat { Vmcb::word(v, Vmcb::pauseFilter).field(32, 16) }

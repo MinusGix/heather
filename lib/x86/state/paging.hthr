@@ -6,7 +6,6 @@
 // github.com/anthropics/rattle at commit
 // 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
 // and why, is in lib/x86/README.md.
-// workaround: [[deep-pattern-refused-in-recursive-match]]
 
 //! The registers that address translation reads. SDM 3A 5.1, APM 2 5.1.
 
@@ -46,10 +45,7 @@ fn Paging::usesNpt(self r: Paging) → Bool {
     {
         let v = r.nested();
         match v {
-            Some(w) => match w {
-                Npt(_, _) => True,
-                _ => False,
-            },
+            Some(Npt(_, _)) => True,
             _ => False,
         }
     }

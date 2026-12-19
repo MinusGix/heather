@@ -6,7 +6,6 @@
 // github.com/anthropics/rattle at commit
 // 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
 // and why, is in lib/x86/README.md.
-// workaround: [[deep-pattern-refused-in-recursive-match]]
 
 //! A segment is a window on memory with a type and a privilege level. A program names one by a
 //! selector, an index into a table of descriptors; loading a segment register copies the descriptor.
@@ -192,10 +191,7 @@ fn Segment::contains(self s: Segment, first: Nat, last: Nat) → Bool {
     {
         let v = s.kind;
         match v {
-            DataSegment(big, _, w) => match w {
-                True => s.limit.toNat() < first && last < (if big { 2 ^ 32 } else { 2 ^ 16 }),
-                _ => last <= s.limit.toNat(),
-            },
+            DataSegment(big, _, True) => s.limit.toNat() < first && last < (if big { 2 ^ 32 } else { 2 ^ 16 }),
             _ => last <= s.limit.toNat(),
         }
     }

@@ -1,0 +1,362 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/State/Vmcs.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+// workaround: [[inductive-not-declarable-under-owner-path]]
+
+//! The numbers of VMCS fields, and the layout of some. SDM 3D Appendix B.
+
+import bool;
+import derive;
+import list;
+import option;
+import pair;
+export import x86::state::vmx_state;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn Vmcs::get(self v: Vmcs, field: Nat) → Bits(64) { v.fields.lookup(field).unwrap_or(Bits::ofNat(64, 0)) }
+
+fn Vmcs::set(self v: Vmcs, field: Nat, x: Bits(64)) → Vmcs {
+    v with { fields = Cons(Pair(field, x), v.fields.filter(λ w => w.fst != field)) }
+}
+
+fn Vmcs::setAll(self v: Vmcs, xs: VmcsFields) → Vmcs { xs.foldl(λ w x => w.set(x.fst, x.snd), v) }
+
+/// The bits that a number may set.
+def Vmcs::numberBits: Bits(64) = Bits::ofNat(64, 0x6FFF);
+
+fn Vmcs::widthCode(field: Nat) → Nat { field / 2 ^ 13 % 4 }
+
+fn Vmcs::typeCode(field: Nat) → Nat { field / 2 ^ 10 % 4 }
+
+fn Vmcs::width(field: Nat) → Nat { [16, 64, 32, 64].getD(Vmcs::widthCode(field), 0) }
+
+fn Vmcs::hasUpperHalf(field: Nat) → Bool { Vmcs::widthCode(field) == 1 }
+
+fn Vmcs::reportsExit(field: Nat) → Bool { Vmcs::typeCode(field) == 1 }
+
+fn Vmcs::holdsGuest(field: Nat) → Bool { Vmcs::typeCode(field) == 2 }
+
+def Vmcs::vpid: Nat = 0x0;
+
+def Vmcs::notificationVector: Nat = 0x2;
+
+def Vmcs::eptpIndex: Nat = 0x4;
+
+def Vmcs::hlatPrefixSize: Nat = 0x6;
+
+def Vmcs::lastPidPointer: Nat = 0x8;
+
+def Vmcs::timerVector: Nat = 0xA;
+
+def Vmcs::guestInterruptStatus: Nat = 0x810;
+
+def Vmcs::pmlIndex: Nat = 0x812;
+
+def Vmcs::guestUinv: Nat = 0x814;
+
+def Vmcs::ioBitmapA: Nat = 0x2000;
+
+def Vmcs::ioBitmapB: Nat = 0x2002;
+
+def Vmcs::msrBitmaps: Nat = 0x2004;
+
+def Vmcs::exitMsrStore: Nat = 0x2006;
+
+def Vmcs::exitMsrLoad: Nat = 0x2008;
+
+def Vmcs::entryMsrLoad: Nat = 0x200A;
+
+def Vmcs::executiveVmcs: Nat = 0x200C;
+
+def Vmcs::pmlAddress: Nat = 0x200E;
+
+def Vmcs::tscOffset: Nat = 0x2010;
+
+def Vmcs::virtualApic: Nat = 0x2012;
+
+def Vmcs::apicAccess: Nat = 0x2014;
+
+def Vmcs::postedDescriptor: Nat = 0x2016;
+
+def Vmcs::functionControls: Nat = 0x2018;
+
+def Vmcs::eptPointer: Nat = 0x201A;
+
+def Vmcs::eoiExitBitmaps: Nat = 0x201C;
+
+def Vmcs::eptpList: Nat = 0x2024;
+
+def Vmcs::vmreadBitmap: Nat = 0x2026;
+
+def Vmcs::vmwriteBitmap: Nat = 0x2028;
+
+def Vmcs::veInformation: Nat = 0x202A;
+
+def Vmcs::xssExiting: Nat = 0x202C;
+
+def Vmcs::enclsExiting: Nat = 0x202E;
+
+def Vmcs::subPageTable: Nat = 0x2030;
+
+def Vmcs::tscMultiplier: Nat = 0x2032;
+
+def Vmcs::tertiaryControls: Nat = 0x2034;
+
+def Vmcs::lowPasidDirectory: Nat = 0x2038;
+
+def Vmcs::highPasidDirectory: Nat = 0x203A;
+
+def Vmcs::sharedEptPointer: Nat = 0x203C;
+
+def Vmcs::pconfigExiting: Nat = 0x203E;
+
+def Vmcs::hlatPointer: Nat = 0x2040;
+
+def Vmcs::pidPointerTable: Nat = 0x2042;
+
+def Vmcs::secondaryExitControls: Nat = 0x2044;
+
+def Vmcs::specCtrlMask: Nat = 0x204A;
+
+def Vmcs::specCtrlShadow: Nat = 0x204C;
+
+def Vmcs::deadlineShadow: Nat = 0x204E;
+
+def Vmcs::injectedData: Nat = 0x2052;
+
+def Vmcs::guestPhysical: Nat = 0x2400;
+
+def Vmcs::msrData: Nat = 0x2402;
+
+def Vmcs::originalData: Nat = 0x2404;
+
+def Vmcs::extendedInfo: Nat = 0x2406;
+
+def Vmcs::linkPointer: Nat = 0x2800;
+
+def Vmcs::guestDebugCtl: Nat = 0x2802;
+
+def Vmcs::guestPat: Nat = 0x2804;
+
+def Vmcs::guestEfer: Nat = 0x2806;
+
+def Vmcs::guestPerfControl: Nat = 0x2808;
+
+def Vmcs::guestPdpte0: Nat = 0x280A;
+
+def Vmcs::guestBndcfgs: Nat = 0x2812;
+
+def Vmcs::guestRtitCtl: Nat = 0x2814;
+
+def Vmcs::guestLbrCtl: Nat = 0x2816;
+
+def Vmcs::guestPkrs: Nat = 0x2818;
+
+def Vmcs::guestSpecCtrl: Nat = 0x282E;
+
+def Vmcs::guestDeadline: Nat = 0x2830;
+
+def Vmcs::hostPat: Nat = 0x2C00;
+
+def Vmcs::hostEfer: Nat = 0x2C02;
+
+def Vmcs::hostPerfControl: Nat = 0x2C04;
+
+def Vmcs::hostPkrs: Nat = 0x2C06;
+
+def Vmcs::hostSpecCtrl: Nat = 0x2C1A;
+
+def Vmcs::pinControls: Nat = 0x4000;
+
+def Vmcs::primaryControls: Nat = 0x4002;
+
+def Vmcs::exceptionBitmap: Nat = 0x4004;
+
+def Vmcs::pageFaultMask: Nat = 0x4006;
+
+def Vmcs::pageFaultMatch: Nat = 0x4008;
+
+def Vmcs::cr3TargetCount: Nat = 0x400A;
+
+def Vmcs::exitControls: Nat = 0x400C;
+
+def Vmcs::exitMsrStoreCount: Nat = 0x400E;
+
+def Vmcs::exitMsrLoadCount: Nat = 0x4010;
+
+def Vmcs::entryControls: Nat = 0x4012;
+
+def Vmcs::entryMsrLoadCount: Nat = 0x4014;
+
+def Vmcs::injectedEvent: Nat = 0x4016;
+
+def Vmcs::injectedErrorCode: Nat = 0x4018;
+
+def Vmcs::injectedLength: Nat = 0x401A;
+
+def Vmcs::tprThreshold: Nat = 0x401C;
+
+def Vmcs::secondaryControls: Nat = 0x401E;
+
+def Vmcs::pauseGap: Nat = 0x4020;
+
+def Vmcs::pauseWindow: Nat = 0x4022;
+
+def Vmcs::timeoutControl: Nat = 0x4024;
+
+def Vmcs::seamKeyId: Nat = 0x4026;
+
+def Vmcs::instructionError: Nat = 0x4400;
+
+def Vmcs::exitReason: Nat = 0x4402;
+
+def Vmcs::exitingEvent: Nat = 0x4404;
+
+def Vmcs::originalEvent: Nat = 0x4408;
+
+def Vmcs::instructionLength: Nat = 0x440C;
+
+def Vmcs::instructionInfo: Nat = 0x440E;
+
+def Vmcs::guestGdtrLimit: Nat = 0x4810;
+
+def Vmcs::guestIdtrLimit: Nat = 0x4812;
+
+def Vmcs::interruptibility: Nat = 0x4824;
+
+def Vmcs::activityState: Nat = 0x4826;
+
+def Vmcs::guestSmbase: Nat = 0x4828;
+
+def Vmcs::guestSysenterCs: Nat = 0x482A;
+
+def Vmcs::preemptionTimer: Nat = 0x482E;
+
+def Vmcs::hostSysenterCs: Nat = 0x4C00;
+
+def Vmcs::cr0Mask: Nat = 0x6000;
+
+def Vmcs::cr4Mask: Nat = 0x6002;
+
+def Vmcs::cr0Shadow: Nat = 0x6004;
+
+def Vmcs::cr4Shadow: Nat = 0x6006;
+
+def Vmcs::cr3Targets: Nat = 0x6008;
+
+def Vmcs::exitQualification: Nat = 0x6400;
+
+def Vmcs::ioRcx: Nat = 0x6402;
+
+def Vmcs::ioRsi: Nat = 0x6404;
+
+def Vmcs::ioRdi: Nat = 0x6406;
+
+def Vmcs::ioRip: Nat = 0x6408;
+
+def Vmcs::guestLinear: Nat = 0x640A;
+
+def Vmcs::guestCr0: Nat = 0x6800;
+
+def Vmcs::guestCr3: Nat = 0x6802;
+
+def Vmcs::guestCr4: Nat = 0x6804;
+
+def Vmcs::guestGdtrBase: Nat = 0x6816;
+
+def Vmcs::guestIdtrBase: Nat = 0x6818;
+
+def Vmcs::guestDr7: Nat = 0x681A;
+
+def Vmcs::guestRsp: Nat = 0x681C;
+
+def Vmcs::guestRip: Nat = 0x681E;
+
+def Vmcs::guestRflags: Nat = 0x6820;
+
+def Vmcs::pendingDebug: Nat = 0x6822;
+
+def Vmcs::guestSysenterEsp: Nat = 0x6824;
+
+def Vmcs::guestSysenterEip: Nat = 0x6826;
+
+def Vmcs::guestCet: Nat = 0x6828;
+
+def Vmcs::guestSsp: Nat = 0x682A;
+
+def Vmcs::hostCr0: Nat = 0x6C00;
+
+def Vmcs::hostCr3: Nat = 0x6C02;
+
+def Vmcs::hostCr4: Nat = 0x6C04;
+
+def Vmcs::hostFsBase: Nat = 0x6C06;
+
+def Vmcs::hostGsBase: Nat = 0x6C08;
+
+def Vmcs::hostTrBase: Nat = 0x6C0A;
+
+def Vmcs::hostGdtrBase: Nat = 0x6C0C;
+
+def Vmcs::hostIdtrBase: Nat = 0x6C0E;
+
+def Vmcs::hostSysenterEsp: Nat = 0x6C10;
+
+def Vmcs::hostSysenterEip: Nat = 0x6C12;
+
+def Vmcs::hostRsp: Nat = 0x6C14;
+
+def Vmcs::hostRip: Nat = 0x6C16;
+
+def Vmcs::hostCet: Nat = 0x6C18;
+
+def Vmcs::hostSsp: Nat = 0x6C1A;
+
+/// The segment registers, in the order of their fields.
+inductive Vmcs_Slot { Es, Cs, Ss, Ds, Fs, Gs, Ldtr, Tr }
+
+generate decidable_eq(Vmcs_Slot);
+
+def Vmcs_Slot::all: List<Vmcs_Slot> = [Es, Cs, Ss, Ds, Fs, Gs, Ldtr, Tr];
+
+fn Vmcs_Slot::number(self k: Vmcs_Slot) → Nat { Vmcs_Slot::all.idxOf(k) }
+
+fn Vmcs::guestSelector(k: Vmcs_Slot) → Nat { 0x800 + 2 * k.number() }
+
+fn Vmcs::guestLimit(k: Vmcs_Slot) → Nat { 0x4800 + 2 * k.number() }
+
+fn Vmcs::guestRights(k: Vmcs_Slot) → Nat { 0x4814 + 2 * k.number() }
+
+fn Vmcs::guestBase(k: Vmcs_Slot) → Nat { 0x6806 + 2 * k.number() }
+
+def Vmcs::hostEsSelector: Nat = 0xC00;
+
+def Vmcs::hostTrSelector: Nat = 0xC0C;
+
+def Vmcs::guestPdptes: List<Nat> = List::range(4).map(λ v => Vmcs::guestPdpte0 + 2 * v);
+
+/// The bits of `guestRights` that are not reserved.
+def Vmcs::definedRights: Bits(64) = Bits::ofNat(64, 0x1F0FF);
+
+/// FRED's MSRs are numbered CONFIG, RSP1 to RSP3, STKLVLS, SSP1 to SSP3.
+fn Vmcs::guestFred(k: Nat) → Nat { 0x281A + 2 * k }
+
+fn Vmcs::hostFred(k: Nat) → Nat { 0x2C08 + 2 * k }
+
+/// The root of EPT, with controls in its low bits. SDM 3C 27.6.11.
+def EptPointer: Type = Bits(64);
+
+fn EptPointer::memoryType(p: EptPointer) → Nat { p.field(0, 3) }
+
+fn EptPointer::levels(p: EptPointer) → Nat { p.field(3, 3) + 1 }
+
+fn EptPointer::setsFlags(p: EptPointer) → Bool { p.bit(6) }
+
+fn EptPointer::checksShadowStacks(p: EptPointer) → Bool { p.bit(7) }

@@ -1,0 +1,171 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Machine/ApicRules.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[alias-members-not-dot-callable]]
+
+//! How the interrupt controller takes in, offers and ends interrupts.
+
+import bitvec;
+import bool;
+import option;
+export import x86::state::apic;
+import x86::base::bits;
+import x86::base::prelude;
+
+fn Countdown::hasDeadline(self countdown: Countdown) → Bool {
+    match countdown {
+        Counting(_, _, _) => False,
+        Deadline(time) => time != Bits::ofNat(64, 0),
+    }
+}
+
+fn Countdown::expires(now: Nat, self countdown: Countdown) → Bool {
+    match countdown {
+        Counting(_, _, current) => current == Bits::ofNat(32, 1),
+        Deadline(time) => time != Bits::ofNat(64, 0) && time.toNat() <= now,
+    }
+}
+
+/// One step of the timer's own clock, whose rate is not specified.
+fn Countdown::step(self c: Countdown, now: Nat) → Countdown {
+    match c {
+        Counting(periodic, initial, current) => if current == Bits::ofNat(32, 0) {
+            c
+        } else {
+            Counting(periodic, initial, if periodic && c.expires(now) { initial } else { current - Bits::ofNat(32, 1) })
+        },
+        Deadline(_) => if c.expires(now) { Deadline(Bits::ofNat(64, 0)) } else { c },
+    }
+}
+
+/// The timer will not interrupt.
+fn Timer::silent(self t: Timer) → Bool {
+    {
+        let v = t.countdown;
+        match v {
+            Counting(_, _, current) => t.masked || current == Bits::ofNat(32, 0),
+            Deadline(time) => t.masked || time == Bits::ofNat(64, 0),
+        }
+    }
+}
+
+/// The highest requested vector, if its class beats the one in service.
+fn Apic::deliverable(self a: Apic) → Option<Bits(8)> {
+    VectorSet::highest(a.irr).filter(λ vector => VectorSet::highest(a.isr).all(λ busy => priorityClass(busy).ult(priorityClass(vector))))
+}
+
+fn Apic::request(self a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
+    a with { irr = a.irr.setBit(vector.toNat(), True), tmr = a.tmr.setBit(vector.toNat(), trigger == Level),
+        offered = a.deliverable().map(λ v => a.offered.setBit(v.toNat(), True)).unwrap_or(a.offered) }
+}
+
+/// Vectors below 16 name a source; any other counts as source 0.
+fn Apic::requestNmi(self a: Apic, vector: Bits(8)) → Apic {
+    let source = if legalVector(vector) { 0 } else { vector.toNat() };
+    a with { nmiPending = True, nmiSources = a.nmiSources.setBit(source, True) }
+}
+
+fn Apic::note(self a: Apic, e: ApicError) → Apic { a with { newErrors = a.newErrors.setBit(e.bit(), True) } }
+
+/// The first error since the error register was written raises an interrupt. An interrupt for a
+/// later error is left to `Machine.Step.deviceInterrupt`.
+fn Apic::fail(self a: Apic, e: ApicError) → Apic {
+    let entry = a.lvt.get(Error);
+    let noted = a.note(e);
+    if entry.masked || a.newErrors != Bits::ofNat(8, 0) {
+        noted
+    } else if entry.mode == DeliveryMode_Nmi {
+        noted.requestNmi(entry.vector)
+    } else if legalVector(entry.vector) {
+        noted.request(entry.vector, Edge)
+    } else {
+        noted.note(ReceivedIllegal)
+    }
+}
+
+fn Apic::admit(self a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
+    if legalVector(vector) { a.request(vector, trigger) } else { a.fail(ReceivedIllegal) }
+}
+
+fn Apic::admitTimer(self a: Apic) → Apic {
+    {
+        let v = a.timerPending;
+        match v {
+            Some(vector) => Apic::admit(a with { timerPending = None }, vector, Edge),
+            None => a,
+        }
+    }
+}
+
+/// A disabled controller drops `fixed` interrupts. SDM 3B 25.27.1, APM 2 16.3.1.
+fn Apic::receive(self a: Apic, apicSignal: ApicSignal) → Apic {
+    match apicSignal {
+        ApicSignal_Fixed(vector, trigger) => if a.enabled { a.admit(vector, trigger) } else { a },
+        ApicSignal_ExtInt(vector) => a with { extIntPending = Some(vector) },
+        ApicSignal_Nmi(vector) => a.requestNmi(vector),
+        ApicSignal_Init => a with { initPending = True, sipiVector = None },
+        ApicSignal_Sipi(page) => a with { sipiVector = Some(page) },
+        ApicSignal_Timer => a.admitTimer(),
+        ApicSignal_Doorbell => a with { doorbell = True },
+    }
+}
+
+/// After `priorityRaced` a spurious interrupt may come, unless the highest request waits for one in
+/// service.
+fn Apic::raced(self a: Apic) → Bool { a.priorityRaced && (a.deliverable().is_some() || a.irr == Bits::ofNat(256, 0)) }
+
+/// A pending NMI or startup signal stays. SDM 3A 13.4.7.3 and 13.12.5.
+fn Apic::afterInit(self a: Apic) → Apic {
+    Apic::idle with { enabled = False, nmiPending = a.nmiPending, sipiVector = a.sipiVector, nmiSources = a.nmiSources,
+        bsp = a.bsp, x2Mode = a.x2Mode, priorityReset = True,
+        priorityRaced = a.priorityRaced || a.deliverable().is_some() }
+}
+
+fn Apic::dispatch(self a: Apic, vector: Bits(8)) → Apic {
+    let rest = a.irr.setBit(vector.toNat(), False);
+    a with { irr = rest, isr = a.isr.setBit(vector.toNat(), True), offered = Bits::ofNat(256, 0),
+        priorityRaced = a.priorityRaced && rest != Bits::ofNat(256, 0) }
+}
+
+fn Apic::afterNmi(self a: Apic) → Apic { a with { nmiPending = False, nmiSources = Bits::ofNat(16, 0) } }
+
+fn Apic::eoi(self a: Apic) → Apic {
+    {
+        let v = VectorSet::highest(a.isr);
+        match v {
+            Some(vector) => a with { isr = a.isr.setBit(vector.toNat(), False) },
+            None => a,
+        }
+    }
+}
+
+/// What the timer signals at its next step. The error interrupt for an illegal vector is left to
+/// `Machine.Step.deviceInterrupt`.
+fn Apic::timerSignal(self a: Apic, now: Nat) → Option<ApicSignal> {
+    if a.timer.countdown.expires(now) && !a.timer.masked && legalVector(a.timer.vector) {
+        Some(ApicSignal_Timer)
+    } else {
+        None
+    }
+}
+
+/// At most one timer interrupt is on its way: it has arrived once the next sets out. SDM 3A 13.5.1,
+/// APM 2 16.4.
+fn Apic::timerStep(self a: Apic, now: Nat) → Apic {
+    let b = a with { timer = a.timer with { countdown = a.timer.countdown.step(now) } };
+    if a.timerSignal(now).is_some() { b.admitTimer() with { timerPending = Some(a.timer.vector) } } else { b }
+}
+
+fn PreemptionTimer::step(now: Nat, self p: PreemptionTimer) → PreemptionTimer {
+    match p {
+        Due(time) => if time <= now { Expired } else { Due(time) },
+        _ => p,
+    }
+}
+
+fn Apic::preemptionStep(self a: Apic, time: Nat) → Apic { a with { preemptionTimer = a.preemptionTimer.step(time) } }

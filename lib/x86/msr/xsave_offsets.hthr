@@ -1,0 +1,106 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Msr/XsaveOffsets.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Where each state component lies in a save area. Components are numbered, and a 64-bit word
+//! is a set of them. Components 0 and 1 share the first 512 bytes, a 64-byte header follows, and
+//! CPUID describes the rest. SDM 1 13.2 and 13.4, APM 2 11.5.3.
+
+import bitvec;
+import bool;
+import list;
+import nat;
+import pair;
+export import x86::config::config;
+import x86::base::bits;
+
+def saveLeaf: Nat = 0xD;
+
+def mxcsrStart: Nat = 24;
+
+def headerStart: Nat = 512;
+
+def headerEnd: Nat = 576;
+
+fn CpuModel::componentSize(self c: CpuModel, i: Nat) → Nat { c.cpuid(saveLeaf, i).eax.toNat() }
+
+/// The bits of XCR0 that may be set.
+fn CpuModel::reportedComponents(self c: CpuModel) → Bits(64) { c.cpuid(saveLeaf, 0).edx ++ c.cpuid(saveLeaf, 0).eax }
+
+/// Leaves out any that a hypervisor lists but gives no size.
+fn CpuModel::userComponents(self c: CpuModel) → Bits(64) {
+    c.reportedComponents() & Bits::ofFlags(64, List::range(63).map(λ i => Pair(i, i < 2 || c.componentSize(i) != 0)))
+}
+
+fn CpuModel::supervisorComponents(self c: CpuModel) → Bits(64) { c.cpuid(saveLeaf, 1).edx ++ c.cpuid(saveLeaf, 1).ecx }
+
+/// Those that XFD can disable.
+fn CpuModel::disableable(self c: CpuModel) → Bits(64) {
+    Bits::ofFlags(64, List::range_from(2, 61).map(λ i => Pair(i, c.cpuid(saveLeaf, i).ecx.bit(2))))
+}
+
+/// The set with component 18 alone.
+def tileDataOnly: Bits(64) = Bits::ofNat(64, 1) << 18;
+
+/// Where component `i` starts if packed at or after `free`.
+fn CpuModel::packAt(self c: CpuModel, i: Nat, free: Nat) → Nat {
+    if c.cpuid(saveLeaf, i).ecx.bit(1) { (free + 63) / 64 * 64 } else { free }
+}
+
+inductive XsaveFormat {
+    Standard,
+    /// Only the `present` components take room.
+    Compacted(present: Bits(64)),
+}
+
+fn XsaveFormat::isCompacted(self xsaveFormat: XsaveFormat) → Bool {
+    match xsaveFormat {
+        Standard => False,
+        Compacted(_) => True,
+    }
+}
+
+/// The second word of the header.
+fn XsaveFormat::toBits(self xsaveFormat: XsaveFormat) → Bits(64) {
+    match xsaveFormat {
+        Standard => Bits::ofNat(64, 0),
+        Compacted(present) => present.setBit(63, True),
+    }
+}
+
+fn XsaveFormat::ofBits(x: Bits(64)) → XsaveFormat { if x.msb() { Compacted(x.setBit(63, False)) } else { Standard } }
+
+/// The members of `set` below `bound` that lie after the header.
+fn XsaveFormat::extended(set: Bits(64), bound: Nat) → List<Nat> {
+    List::range_from(2, bound - 2).filter(λ v => set.bit(v))
+}
+
+fn XsaveFormat::extendedOffset(c: CpuModel, i: Nat, self xsaveFormat: XsaveFormat) → Nat {
+    match xsaveFormat {
+        Standard => c.cpuid(saveLeaf, i).ebx.toNat(),
+        Compacted(present) => c.packAt(i,
+            XsaveFormat::extended(present, i).foldl(λ free j => c.packAt(j, free) + c.componentSize(j), headerEnd)),
+    }
+}
+
+fn XsaveFormat::offset(self l: XsaveFormat, c: CpuModel, i: Nat) → Nat {
+    if i < 2 { 0 } else { l.extendedOffset(c, i) }
+}
+
+fn XsaveFormat::holds(i: Nat, self xsaveFormat: XsaveFormat) → Bool {
+    match xsaveFormat {
+        Standard => True,
+        Compacted(present) => present.bit(i),
+    }
+}
+
+/// The length of the area up to the last of `set` that it holds.
+fn XsaveFormat::extent(self l: XsaveFormat, c: CpuModel, set: Bits(64)) → Nat {
+    let held = XsaveFormat::extended(set, 63).filter(λ i => l.holds(i));
+    held.map(λ i => l.offset(c, i) + c.componentSize(i)).foldl(Nat::max, headerEnd)
+}

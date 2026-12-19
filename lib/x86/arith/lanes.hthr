@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Lanes.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+
+//! Pure functions on lanes and bits.
+
+import bitvec;
+import int;
+import list;
+import nat;
+import pair;
+export import x86::base::bits;
+import x86::base::prelude;
+
+fn setLanes({n: Nat}, {w: Nat}, x: Bits(n), lanes: List<Pair<Nat, Bits(w)>>) → Bits(n) {
+    lanes.foldl(λ y l => y.splice(w * l.fst, l.snd), x)
+}
+
+/// An index counts lanes modulo their number.
+fn laneAt({n: Nat}, w: Nat, i: Nat, x: Bits(n)) → Bits(w) { Bits::slice(x, w * i % n, w) }
+
+fn setLaneAt({n: Nat}, {w: Nat}, i: Nat, x: Bits(n), y: Bits(w)) → Bits(n) { x.splice(w * i % n, y) }
+
+fn mapLanes({n: Nat}, w: Nat, f: Bits(w) → Bits(w), x: Bits(n)) → Bits(n) {
+    Bits::ofLanes(n, w, λ i => f(x.lane(w, i)))
+}
+
+fn zipLanes({n: Nat}, w: Nat, f: Bits(w) → Bits(w) → Bits(w), x: Bits(n), y: Bits(n)) → Bits(n) {
+    Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i)))
+}
+
+fn zipLanes3({n: Nat}, w: Nat, f: Bits(w) → Bits(w) → Bits(w) → Bits(w), x: Bits(n), y: Bits(n), z: Bits(n)) → Bits(n) {
+    Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i), z.lane(w, i)))
+}
+
+fn reverseLanes({n: Nat}, w: Nat, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => x.lane(w, n / w - 1 - i)) }
+
+/// The width of the blocks that most shuffles stay inside.
+fn blockBits(n: Nat) → Nat { n.min(128) }
+
+fn clamp(low: Int, high: Int, v: Int) → Int { if v < low { low } else if high < v { high } else { v } }
+
+fn saturateSigned(w: Nat, v: Int) → Bits(w) {
+    Bits::ofInt(w, clamp(OfNat(2 ^ (w - 1)).neg(), OfNat(2 ^ (w - 1) - 1), v))
+}
+
+fn saturateUnsigned(w: Nat, v: Int) → Bits(w) { Bits::ofInt(w, clamp(OfNat(0), OfNat(2 ^ w - 1), v)) }
+
+fn trailingZeros({n: Nat}, x: Bits(n)) → Nat { x.onePositions().head_or(n) }
+
+fn leadingZeros({n: Nat}, x: Bits(n)) → Nat { if x == Bits::ofNat(n, 0) { n } else { n - 1 - x.toNat().log2() } }

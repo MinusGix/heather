@@ -28,36 +28,36 @@ fn Port::Value(self port: Port) → Type { Bits(port.width.size().bits()) }
 /// Requests that the platform answers.
 inductive PlatformReq {
     /// Ask every processor to drop translations.
-    Invlpgb(f: TlbFlush),
+    PlatformReq_Invlpgb(f: TlbFlush),
     /// Whether a shootdown that this processor asked for is still pending.
-    Tlbsync,
-    ReadMsr(index: Bits(32)),
-    WriteMsr(index: Bits(32), v: Bits(64)),
+    PlatformReq_Tlbsync,
+    PlatformReq_ReadMsr(index: Bits(32)),
+    PlatformReq_WriteMsr(index: Bits(32), v: Bits(64)),
     /// Interrupt other processors.
-    Ipi(m: ApicMessage),
+    PlatformReq_Ipi(m: ApicMessage),
     /// Tell devices that a level-triggered interrupt has ended.
-    Eoi(vector: Bits(8)),
-    PortIn(port: Port),
-    PortOut(port: Port, v: Port::Value(port)),
+    PlatformReq_Eoi(vector: Bits(8)),
+    PlatformReq_PortIn(port: Port),
+    PlatformReq_PortOut(port: Port, v: Port::Value(port)),
     /// Draw from the random number generator.
-    Random,
-    Clock,
+    PlatformReq_Random,
+    PlatformReq_Clock,
 }
 
 /// `readMsr` answers `none` when the platform holds no value; `random` answers `none` when no
 /// number is ready.
 fn PlatformReq::Ans(self platformReq: PlatformReq) → Type {
     match platformReq {
-        Invlpgb(_) => True,
-        WriteMsr(_, _) => True,
-        Ipi(_) => True,
-        Eoi(_) => True,
-        PortOut(_, _) => True,
-        Tlbsync => Bool,
-        ReadMsr(_) => Option<Bits(64)>,
-        Random => Option<Bits(64)>,
-        PortIn(port) => Port::Value(port),
-        Clock => Nat,
+        PlatformReq_Invlpgb(_) => True,
+        PlatformReq_WriteMsr(_, _) => True,
+        PlatformReq_Ipi(_) => True,
+        PlatformReq_Eoi(_) => True,
+        PlatformReq_PortOut(_, _) => True,
+        PlatformReq_Tlbsync => Bool,
+        PlatformReq_ReadMsr(_) => Option<Bits(64)>,
+        PlatformReq_Random => Option<Bits(64)>,
+        PlatformReq_PortIn(port) => Port::Value(port),
+        PlatformReq_Clock => Nat,
     }
 }
 

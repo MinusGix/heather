@@ -1,0 +1,411 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+//
+// Translated from Lean to Heather for the Heather project by
+// scripts/lean-import. Source: x86-model/x86/lean/X86/Arith/Ieee.lean of
+// github.com/anthropics/rattle at commit
+// 3237c1496bb7566637d2bacf51c67d8c984d4e56. What differs from the source,
+// and why, is in lib/x86/README.md.
+// workaround: [[match-on-several-values]]
+// workaround: [[type-and-constructor-of-one-name]]
+
+//! Binary floating point. An operation unpacks its operands, computes the exact rational result,
+//! and rounds it once. SDM 1 4.8 and 4.9.
+
+import bool;
+import derive;
+import int;
+import list;
+import pair;
+export import x86::state::mxcsr;
+import x86::base::bits;
+import x86::base::prelude;
+
+/// Widths of the exponent and fraction fields.
+record FloatFormat { exponent: Nat, fraction: Nat }
+
+fn FloatFormat::width(self t: FloatFormat) → Nat { 1 + t.exponent + t.fraction }
+
+/// A result with the exceptions that computing it raised.
+record FloatResult(n: Nat) { value: Bits(n), raised: List<FloatException> }
+
+/// A finite magnitude is a number of units; the unit is the smallest subnormal.
+inductive FloatValue { Finite(negative: Bool, units: Nat), Infinity(negative: Bool), Nan(signaling: Bool) }
+
+generate decidable_eq(FloatValue);
+
+/// The exact result of an operation on operands that are not NaN. A ratio counts units.
+inductive ExactResult {
+    ExactResult_Ratio(negative: Bool, numerator: Nat, denominator: Nat),
+    ExactResult_Infinite(negative: Bool),
+    ExactResult_DividedByZero(negative: Bool),
+    ExactResult_Invalid,
+}
+
+inductive FloatOrder { Less, Equal, Greater, Unordered }
+
+generate decidable_eq(FloatOrder);
+
+def Ieee_half: FloatFormat = FloatFormat(5, 10);
+
+def Ieee_bfloat16: FloatFormat = FloatFormat(8, 7);
+
+def Ieee_single: FloatFormat = FloatFormat(8, 23);
+
+def Ieee_double: FloatFormat = FloatFormat(11, 52);
+
+fn Ieee_raisedIf(b: Bool, e: FloatException) → List<FloatException> { if b { [e] } else { Nil } }
+
+/// The number one, in units.
+fn Ieee_one(t: FloatFormat) → Nat { 2 ^ (2 ^ (t.exponent - 1) - 2 + t.fraction) }
+
+fn Ieee_smallestNormal(t: FloatFormat) → Nat { 2 ^ t.fraction }
+
+/// The encoding of infinity without its sign.
+fn Ieee_infinityCode(t: FloatFormat) → Nat { (2 ^ t.exponent - 1) * 2 ^ t.fraction }
+
+fn Ieee_pack(t: FloatFormat, negative: Bool, code: Nat) → Bits(t.width()) {
+    Bits::ofNat(t.width(), code).setBit(t.width() - 1, negative)
+}
+
+fn Ieee_isInfinity(t: FloatFormat, x: Bits(t.width())) → Bool { x.field(0, t.width() - 1) == Ieee_infinityCode(t) }
+
+fn Ieee_quiet(t: FloatFormat, x: Bits(t.width())) → Bits(t.width()) { x.setBit(t.fraction - 1, True) }
+
+/// The result of a masked invalid operation.
+fn Ieee_defaultNan(t: FloatFormat) → Bits(t.width()) { Ieee_quiet(t, Ieee_pack(t, True, Ieee_infinityCode(t))) }
+
+fn Ieee_unpack(t: FloatFormat, c: Mxcsr, x: Bits(t.width())) → FloatValue {
+    let e = x.field(t.fraction, t.exponent);
+    let m = x.field(0, t.fraction);
+    if e == 0 {
+        Finite(x.msb(), if c.denormalsAreZero { 0 } else { m })
+    } else if e + 1 != 2 ^ t.exponent {
+        Finite(x.msb(), (Ieee_smallestNormal(t) + m) * 2 ^ (e - 1))
+    } else if m == 0 {
+        Infinity(x.msb())
+    } else {
+        Nan(!x.bit(t.fraction - 1))
+    }
+}
+
+fn Ieee_subnormal(t: FloatFormat, floatValue: FloatValue) → Bool {
+    match floatValue {
+        Finite(_, units) => units != 0 && units < Ieee_smallestNormal(t),
+        _ => False,
+    }
+}
+
+/// `x`, or zero if it is a denormal that is read as zero.
+fn Ieee_asRead(t: FloatFormat, c: Mxcsr, x: Bits(t.width())) → Bits(t.width()) {
+    if c.denormalsAreZero && x.field(t.fraction, t.exponent) == 0 { Ieee_pack(t, x.msb(), 0) } else { x }
+}
+
+fn Ieee_isNan(floatValue: FloatValue) → Bool {
+    match floatValue {
+        Nan(_) => True,
+        _ => False,
+    }
+}
+
+fn Ieee_isSignaling(floatValue: FloatValue) → Bool {
+    match floatValue {
+        Nan(signaling) => signaling,
+        _ => False,
+    }
+}
+
+/// The mode rounds every inexact magnitude of this sign up.
+fn Ieee_away(negative: Bool, roundMode: RoundMode) → Bool {
+    match roundMode {
+        Down => negative,
+        Up => !negative,
+        _ => False,
+    }
+}
+
+/// `a / b` rounded to a whole number.
+fn Ieee_roundDiv(mode: RoundMode, negative: Bool, a: Nat, b: Nat) → Nat {
+    let twice = 2 * (a % b);
+    let up = match mode {
+        Nearest => b < twice || b == twice && a / b % 2 == 1,
+        _ => Ieee_away(negative, mode) && twice != 0,
+    };
+    if up { a / b + 1 } else { a / b }
+}
+
+/// How many low bits of `a / b` do not fit in the significand.
+fn Ieee_excess(t: FloatFormat, a: Nat, b: Nat) → Nat { (a / b).log2() - t.fraction }
+
+/// `a / b` would be exact if the exponent were unbounded.
+fn Ieee_fitsSignificand(t: FloatFormat, a: Nat, b: Nat) → Bool {
+    let scaled = a * 2 ^ (b.log2() + t.fraction + 1);
+    scaled % (b * 2 ^ Ieee_excess(t, scaled, b)) == 0
+}
+
+fn Ieee_overflowCode(t: FloatFormat, negative: Bool, mode: RoundMode) → Nat {
+    match mode {
+        Nearest => Ieee_infinityCode(t),
+        _ => if Ieee_away(negative, mode) { Ieee_infinityCode(t) } else { Ieee_infinityCode(t) - 1 },
+    }
+}
+
+/// Round `a / b` units. Tininess is detected after rounding.
+fn Ieee_round(t: FloatFormat, c: Mxcsr, negative: Bool, a: Nat, b: Nat) → FloatResult(t.width()) {
+    let shift = Ieee_excess(t, a, b);
+    let code = shift * Ieee_smallestNormal(t) + Ieee_roundDiv(c.mode, negative, a, b * 2 ^ shift);
+    let lost: Bool = a % (b * 2 ^ shift) != 0;
+    let tiny = a != 0 && Ieee_roundDiv(c.mode, negative, 2 * a, b) < 2 * Ieee_smallestNormal(t);
+    if Ieee_infinityCode(t) <= code {
+        FloatResult(Ieee_pack(t, negative, Ieee_overflowCode(t, negative, c.mode)),
+            Cons(FloatException_Overflow,
+            Ieee_raisedIf(lost || c.masked.get(FloatException_Overflow), FloatException_Inexact)))
+    } else if tiny && !c.masked.get(FloatException_Underflow) {
+        FloatResult(Ieee_pack(t, negative, code),
+            Cons(FloatException_Underflow, Ieee_raisedIf(!Ieee_fitsSignificand(t, a, b), FloatException_Inexact)))
+    } else if tiny && c.flushToZero {
+        FloatResult(Ieee_pack(t, negative, 0), [FloatException_Underflow, FloatException_Inexact])
+    } else {
+        FloatResult(Ieee_pack(t, negative, code),
+            Ieee_raisedIf(tiny && lost, FloatException_Underflow) ++ Ieee_raisedIf(lost, FloatException_Inexact))
+    }
+}
+
+fn Ieee_negate(floatValue: FloatValue) → FloatValue {
+    match floatValue {
+        Finite(s, u) => Finite(!s, u),
+        Infinity(s) => Infinity(!s),
+        Nan(q) => Nan(q),
+    }
+}
+
+/// The mode decides only the sign of a zero sum.
+fn Ieee_add(mode: RoundMode, floatValue: FloatValue, floatValue2: FloatValue) → ExactResult {
+    match Pair(floatValue, floatValue2) {
+        Pair(Finite(s, u), Finite(s_1, v)) => if s == s_1 {
+            ExactResult_Ratio(s, u + v, 1)
+        } else if u == v {
+            ExactResult_Ratio(Ieee_away(True, mode), 0, 1)
+        } else if v < u {
+            ExactResult_Ratio(s, u - v, 1)
+        } else {
+            ExactResult_Ratio(s_1, v - u, 1)
+        },
+        Pair(Infinity(s), Infinity(s_1)) => if s == s_1 { ExactResult_Infinite(s) } else { ExactResult_Invalid },
+        Pair(Infinity(s), Finite(_, _)) => ExactResult_Infinite(s),
+        Pair(Finite(_, _), Infinity(s)) => ExactResult_Infinite(s),
+        Pair(_, _) => ExactResult_Invalid,
+    }
+}
+
+fn Ieee_sub(mode: RoundMode, a: FloatValue, b: FloatValue) → ExactResult { Ieee_add(mode, a, Ieee_negate(b)) }
+
+fn Ieee_mul(t: FloatFormat, floatValue: FloatValue, floatValue2: FloatValue) → ExactResult {
+    match Pair(floatValue, floatValue2) {
+        Pair(Finite(s, u), Finite(s_1, v)) => ExactResult_Ratio(s != s_1, u * v, Ieee_one(t)),
+        Pair(Infinity(s), Infinity(s_1)) => ExactResult_Infinite(s != s_1),
+        Pair(Infinity(s), Finite(s_1, u)) => if u == 0 { ExactResult_Invalid } else { ExactResult_Infinite(s != s_1) },
+        Pair(Finite(s_1, u), Infinity(s)) => if u == 0 { ExactResult_Invalid } else { ExactResult_Infinite(s != s_1) },
+        Pair(_, _) => ExactResult_Invalid,
+    }
+}
+
+fn Ieee_div(t: FloatFormat, floatValue: FloatValue, floatValue2: FloatValue) → ExactResult {
+    match Pair(floatValue, floatValue2) {
+        Pair(Finite(s, u), Finite(s_1, v)) => if v != 0 {
+            ExactResult_Ratio(s != s_1, u * Ieee_one(t), v)
+        } else if u != 0 {
+            ExactResult_DividedByZero(s != s_1)
+        } else {
+            ExactResult_Invalid
+        },
+        Pair(Infinity(s), Finite(s_1, _)) => ExactResult_Infinite(s != s_1),
+        Pair(Finite(s, _), Infinity(s_1)) => ExactResult_Ratio(s != s_1, 0, 1),
+        Pair(_, _) => ExactResult_Invalid,
+    }
+}
+
+/// Multiply by `a / b`.
+fn Ieee_scale(a: Nat, b: Nat, e: ExactResult) → ExactResult {
+    match e {
+        ExactResult_Ratio(s, u, v) => ExactResult_Ratio(s, u * a, v * b),
+        _ => e,
+    }
+}
+
+/// The same number in the units of another format.
+fn Ieee_inUnitsOf(source: FloatFormat, target: FloatFormat) → ExactResult → ExactResult {
+    λ v => Ieee_scale(Ieee_one(target), Ieee_one(source), v)
+}
+
+fn Ieee_exactly(floatValue: FloatValue) → ExactResult {
+    match floatValue {
+        Finite(s, u) => ExactResult_Ratio(s, u, 1),
+        Infinity(s) => ExactResult_Infinite(s),
+        Nan(_) => ExactResult_Invalid,
+    }
+}
+
+/// `a * b + c`.
+fn Ieee_mulAdd(t: FloatFormat, mode: RoundMode, a: FloatValue, b: FloatValue, c: FloatValue) → ExactResult {
+    {
+        let z = Ieee_mul(t, a, b);
+        match Pair(z, c) {
+            Pair(ExactResult_Ratio(s, u, v), Finite(s_1, w)) => Ieee_scale(1, v,
+                Ieee_add(mode, Finite(s, u), Finite(s_1, w * v))),
+            Pair(ExactResult_Ratio(_, _, _), _) => Ieee_exactly(c),
+            Pair(ExactResult_Infinite(s), _) => Ieee_add(mode, Infinity(s), c),
+            Pair(e, _) => e,
+        }
+    }
+}
+
+/// An irrational root is replaced by a ratio that no rounding can tell from it.
+fn Ieee_sqrt(t: FloatFormat, floatValue: FloatValue) → ExactResult {
+    match floatValue {
+        Finite(s, u) => {
+            let root = (4 * u * Ieee_one(t)).sqrt();
+            if s && u != 0 {
+                ExactResult_Invalid
+            } else {
+                ExactResult_Ratio(s, if root * root == 4 * u * Ieee_one(t) { 2 * root } else { 2 * root + 1 }, 4)
+            }
+        },
+        Infinity(False) => ExactResult_Infinite(False),
+        _ => ExactResult_Invalid,
+    }
+}
+
+/// The exponent of `u` units, as a number.
+fn Ieee_logB(t: FloatFormat, u: Nat) → ExactResult {
+    Ieee_sub(Nearest, Finite(False, u.log2() * Ieee_one(t)), Finite(False, Ieee_one(t).log2() * Ieee_one(t)))
+}
+
+/// The multiple of `step` units that the mode rounds to.
+fn Ieee_roundToMultiple(mode: RoundMode, step: Nat, v: FloatValue) → FloatValue {
+    match v {
+        Finite(s, u) => Finite(s, Ieee_roundDiv(mode, s, u, step) * step),
+        _ => v,
+    }
+}
+
+/// By the sign of `a - b`, which is invalid for equal infinities.
+fn Ieee_compare(a: FloatValue, b: FloatValue) → FloatOrder {
+    if Ieee_isNan(a) || Ieee_isNan(b) {
+        Unordered
+    } else {
+        {
+            let v = Ieee_sub(Nearest, a, b);
+            match v {
+                ExactResult_Ratio(s, u, _) => if u == 0 { Equal } else if s { Less } else { Greater },
+                ExactResult_Infinite(s) => if s { Less } else { Greater },
+                _ => Equal,
+            }
+        }
+    }
+}
+
+/// Encode a result. Invalid and zero-divide hide the exceptions of operands. SDM 1 4.9.2.
+fn Ieee_finish(t: FloatFormat, c: Mxcsr, operands: List<FloatException>,
+    exactResult: ExactResult) → FloatResult(t.width()) {
+        match exactResult {
+            ExactResult_Ratio(s, a, b) => {
+                let r = Ieee_round(t, c, s, a, b);
+                FloatResult(r.value, operands ++ r.raised)
+            },
+            ExactResult_Infinite(s) => FloatResult(Ieee_pack(t, s, Ieee_infinityCode(t)), operands),
+            ExactResult_DividedByZero(s) => FloatResult(Ieee_pack(t, s, Ieee_infinityCode(t)),
+                [FloatException_ZeroDivide]),
+            ExactResult_Invalid => FloatResult(Ieee_defaultNan(t), [FloatException_Invalid]),
+        }
+    }
+
+/// An SSE or AVX operation: the first NaN operand wins, and otherwise `result` is rounded.
+fn Ieee_operate(t: FloatFormat, c: Mxcsr, operands: List<Bits(t.width())>,
+    result: ExactResult) → FloatResult(t.width()) {
+        let values = operands.map(λ v => Ieee_unpack(t, c, v));
+        {
+            let u = operands.find(λ x => Ieee_isNan(Ieee_unpack(t, c, x)));
+            match u {
+                Some(x) => FloatResult(Ieee_quiet(t, x),
+                    Ieee_raisedIf(values.any_bit(Ieee_isSignaling), FloatException_Invalid)),
+                None => Ieee_finish(t, c,
+                    Ieee_raisedIf(values.any_bit(λ w => Ieee_subnormal(t, w)), FloatException_Denormal), result),
+            }
+        }
+    }
+
+fn Ieee_unary(t: FloatFormat, c: Mxcsr, op: FloatValue → ExactResult, x: Bits(t.width())) → FloatResult(t.width()) {
+    Ieee_operate(t, c, [x], op(Ieee_unpack(t, c, x)))
+}
+
+fn Ieee_binary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → ExactResult, x: Bits(t.width()),
+    y: Bits(t.width())) → FloatResult(t.width()) {
+        Ieee_operate(t, c, [x, y], op(Ieee_unpack(t, c, x), Ieee_unpack(t, c, y)))
+    }
+
+fn Ieee_ternary(t: FloatFormat, c: Mxcsr, op: FloatValue → FloatValue → FloatValue → ExactResult, x: Bits(t.width()),
+    y: Bits(t.width()), z: Bits(t.width())) → FloatResult(t.width()) {
+        Ieee_operate(t, c, [x, y, z], op(Ieee_unpack(t, c, x), Ieee_unpack(t, c, y), Ieee_unpack(t, c, z)))
+    }
+
+/// `x * y + z` in single precision, to nearest, with denormal inputs and results taken as zero.
+fn Ieee_flushedMulAdd(x: Bits(32), y: Bits(32), z: Bits(32)) → Bits(32) {
+    Ieee_ternary(Ieee_single, Mxcsr::flushing, λ v w u => Ieee_mulAdd(Ieee_single, Nearest, v, w, u), x, y, z).value
+}
+
+/// A NaN keeps its sign and the high bits of its fraction.
+fn Ieee_convert(source: FloatFormat, target: FloatFormat, c: Mxcsr,
+    x: Bits(source.width())) → FloatResult(target.width()) {
+        let v = Ieee_unpack(source, c, x);
+        let payload = x.field(0, source.fraction) * Ieee_smallestNormal(target) / Ieee_smallestNormal(source);
+        if Ieee_isNan(v) {
+            FloatResult(Ieee_quiet(target, Ieee_pack(target, x.msb(), Ieee_infinityCode(target) + payload)),
+                Ieee_raisedIf(Ieee_isSignaling(v), FloatException_Invalid))
+        } else {
+            Ieee_finish(target, c, Ieee_raisedIf(Ieee_subnormal(source, v), FloatException_Denormal),
+                Ieee_inUnitsOf(source, target, Ieee_exactly(v)))
+        }
+    }
+
+fn Ieee_ofInt(t: FloatFormat, c: Mxcsr, v: Int) → FloatResult(t.width()) {
+    Ieee_round(t, c, v < OfNat(0), v.natAbs() * Ieee_one(t), 1)
+}
+
+/// Round to a whole number from `-below` to `above`; anything else gives `indefinite`.
+fn Ieee_toInteger({n: Nat}, t: FloatFormat, mode: RoundMode, below: Nat, above: Nat, indefinite: Bits(n),
+    floatValue: FloatValue) → FloatResult(n) {
+        match floatValue {
+            Finite(s, u) => {
+                let whole = Ieee_roundDiv(mode, s, u, Ieee_one(t));
+                if (if s { below } else { above }) < whole {
+                    FloatResult(indefinite, [FloatException_Invalid])
+                } else {
+                    FloatResult(if s { Bits::ofNat(n, 0) - Bits::ofNat(n, whole) } else { Bits::ofNat(n, whole) },
+                        Ieee_raisedIf(u % Ieee_one(t) != 0, FloatException_Inexact))
+                }
+            },
+            _ => FloatResult(indefinite, [FloatException_Invalid]),
+        }
+    }
+
+fn Ieee_toSigned(t: FloatFormat, c: Mxcsr, n: Nat, x: Bits(t.width())) → FloatResult(n) {
+    Ieee_toInteger(t, c.mode, 2 ^ (n - 1), 2 ^ (n - 1) - 1, Bits::ofNat(n, 2 ^ (n - 1)), Ieee_unpack(t, c, x))
+}
+
+fn Ieee_toUnsigned(t: FloatFormat, c: Mxcsr, n: Nat, x: Bits(t.width())) → FloatResult(n) {
+    Ieee_toInteger(t, c.mode, 0, 2 ^ n - 1, Bits::allOnes(n), Ieee_unpack(t, c, x))
+}
+
+/// The result `second`, but with the operand exceptions of `first`.
+fn FloatResult::after({w: Nat}, self second: FloatResult(w), first: FloatResult(w)) → FloatResult(w) {
+    FloatResult(second.value, first.raised.filter(λ v => v.isEarly()) ++ second.raised.filter(λ u => !u.isEarly()))
+}
+
+fn FloatResult::resize({n: Nat}, m: Nat, self r: FloatResult(n)) → FloatResult(m) {
+    FloatResult(r.value.zext(m), r.raised)
+}
+
+fn FloatResult::without({n: Nat}, self r: FloatResult(n), ignored: List<FloatException>) → FloatResult(n) {
+    r with { raised = r.raised.filter(λ e => !ignored.contains(e)) }
+}
