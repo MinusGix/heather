@@ -648,8 +648,61 @@ fn higher_order_assignment_unfolds_endo() {
 }
 
 #[test]
+fn unsupported_defaults_publish_nothing() {
+    let mut m = Module::default();
+    let before = m.arena().nodes().len();
+    for src in ["fn bad(x: Nat := Nat) -> Nat { x }",
+                "axiom first: Nat; fn ok(x: Nat := 0) -> Nat { x }"] {
+        let ast = parse_file(src);
+        assert_eq!(m.extend_with(&ast, |_| panic!("published {src}")),
+                   Err("parameter defaults are unsupported"));
+        assert!(m.is_empty());
+        assert_eq!(m.arena().nodes().len(), before);
+    }
+    m.extend_with(&parse_file("axiom first: Nat; axiom bad: Nat;"), drop).unwrap();
+}
+
+#[test]
+fn nat_binders_ignore_unrelated_constructors() {
+    run("inductive Flag { Off, On }
+         inductive B { T, F }
+         fn predecessor(n: Nat) -> Nat { match n { Zero => 0, Succ(Off) => Off } }
+         fn reverse(n: Nat) -> Nat { match n { Succ(T) => T, Zero => 0 } }
+         theorem a: predecessor(7) == 6 = Refl();
+         theorem b: reverse(5) == 4 = Refl();").unwrap();
+}
+
+#[test]
+fn nested_patterns_use_normalized_field_carrier() {
+    run("inductive Flag { Off, On }
+         fn Alias -> Sort { Flag }
+         inductive Box { Wrap(f: Alias) }
+         inductive Other { T }
+         fn unwrap(b: Box) -> Flag { match b { Wrap(T) => T } }
+         theorem unwrapped: unwrap(Wrap(On)) == On = Refl();
+         fn read(b: Box) -> Nat { match b { Wrap(Off) => 0, Wrap(On) => 1 } }
+         theorem a: read(Wrap(On)) == 1 = Refl();
+         fn small(n: Nat) -> Nat {
+             match n { Zero => 1, Succ(Zero) => 0, Succ(Succ(Off)) => Off }
+         }
+         theorem b: small(1) == 0 = Refl();
+         theorem c: small(5) == 3 = Refl();").unwrap();
+    assert_eq!(run("fn bad(n: Nat) -> Nat { match n { Zero => 0, Succ(Zero) => 0 } }"),
+               Err("missing arm"));
+}
+
+#[test]
+fn ih_names_always_bind() {
+    run("inductive Flag { Off, On }
+         fn f(n: Nat) -> Nat { match n { Zero => 1, Succ(_,Zero) => Zero } }
+         fn g(n: Nat) -> Nat { match n { Zero => 2, Succ(_) with (Off) => Off } }
+         theorem a: f(3) == 1 = Refl();
+         theorem b: g(3) == 2 = Refl();").unwrap();
+}
+
+#[test]
 fn nat_predecessor_cannot_bind_constructor() {
-    for pat in ["T", "Succ", "Succ(a,b,c)", "Zero(a)"] {
+    for pat in ["Succ", "Succ(a,b,c)", "Zero(a)"] {
         let src = format!("inductive B {{ T, F }}
             fn bad(n: Nat) -> Nat {{ match n {{ Zero => 0, Succ({pat}) => 1 }} }}");
         assert!(run(&src).is_err(), "{src}");

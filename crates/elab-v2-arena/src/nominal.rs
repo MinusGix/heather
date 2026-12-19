@@ -32,6 +32,7 @@ struct Matrix<'a> {
     arms: &'a [s::Node<s::Arm>],
     used: Vec<bool>,
     inferred: Option<E>,
+    nat_motive: Option<E>,
 }
 
 #[derive(Clone, Copy)]
@@ -163,7 +164,6 @@ impl Module {
             self.register(name, id, modes);
             let first_ctor = ctor;
             for shape in &ctors {
-                self.constructors.insert(shape.name.clone());
                 self.register(&shape.name, ctor, vec![Mode::Implicit; block.params.len()]);
                 ctor += 1;
             }
@@ -466,12 +466,24 @@ impl Elab<'_, '_> {
             .map(|a| self.infer(a.kind.value, 0).map(|x| x.0))
             .collect::<Result<_>>()
     }
-    fn pattern_binder(&self, pat: s::PatId) -> Option<SymId> {
-        let Pattern::Path(path, None) = &self.ast[pat].kind else { return None };
-        let [p] = path.as_slice() else { return None };
-        let name = self.ast[p.kind];
-        (!matches!(name, "Zero" | "Succ") && !self.module.constructors.contains(name))
-            .then_some(p.kind)
+
+    // Only the field's own constructors compete with bare binders. The
+    // fast path already knows the carrier. IHs bypass this test entirely.
+    fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
+        let builtin = matches!(name, "Zero" | "Succ");
+        if self.a.get(ty) == Nat { return Ok(builtin) }
+        let ctor = self.module.names.get(name).copied();
+        if !builtin && ctor.is_none() { return Ok(false) }
+        ty = self.a.whnf(self.module, ty, d)?;
+        if self.a.get(ty) == Nat { return Ok(builtin) }
+        while let App(f, _) = self.a.get(ty) {
+            self.a.tick(d)?;
+            ty = f;
+        }
+        let Global(id) = self.a.get(ty) else { return Ok(false) };
+        let Some(family) = self.module.families.get(&id) else { return Ok(false) };
+        Ok(ctor.is_some_and(|ctor|
+            ctor >= family.first_ctor && ctor - family.first_ctor < family.ctors.len() as u32))
     }
 
     pub(super) fn cases(
@@ -493,13 +505,15 @@ impl Elab<'_, '_> {
             && zp.len() == 1 && self.ast[zp[0].kind] == "Zero"
             && let Pattern::Path(sp, Some(ps)) = &self.ast[s.kind.pat].kind
             && sp.len() == 1 && self.ast[sp[0].kind] == "Succ" && ps.len() == 1
-            && let Some(pred) = self.pattern_binder(ps[0])
+            && let Pattern::Path(path, None) = &self.ast[ps[0]].kind
+            && let [pred] = path.as_slice()
+            && !self.field_constructor(ty, self.ast[pred.kind], d)?
         {
             let base = self.check(z.kind.body, goal, d)?;
             let motive = self.a.put(Lam(ty, goal))?;
             let k = self.a.put(Var(0))?;
             let ih = self.a.put(App(motive, k))?;
-            self.ctx.push((Some(pred), ty));
+            self.ctx.push((Some(pred.kind), ty));
             self.ctx.push((None, ih));
             let step = self.check(s.kind.body, goal, d)?;
             self.ctx.truncate(self.ctx.len() - 2);
@@ -521,7 +535,8 @@ impl Elab<'_, '_> {
             rows.push(Row { arm: i, test, columns: vec![], bindings: vec![] });
         }
         let mut matrix = Matrix {
-            arms, used: vec![false; arms.len()], inferred: expected.is_none().then_some(goal),
+            arms, nat_motive: None, used: vec![false; arms.len()],
+            inferred: expected.is_none().then_some(goal),
         };
         let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
@@ -534,7 +549,16 @@ impl Elab<'_, '_> {
     ) -> Result<E> {
         self.a.tick(d)?;
         if self.a.get(ty) == Nat {
-            let motive = if let Some(i) = annotation {
+            // Every specialization of a constant Nat motive is Nat, even
+            // under the step binders. Share the closed lambda across splits.
+            let constant = annotation.is_none() && self.a.get(goal) == Nat;
+            let motive = if constant {
+                if let Some(m) = matrix.nat_motive { m } else {
+                    let m = self.a.put(Lam(ty, goal))?;
+                    matrix.nat_motive = Some(m);
+                    m
+                }
+            } else if let Some(i) = annotation {
                 let level = self.carrier_level(goal, d)?;
                 let sort = self.a.put(Sort(level))?;
                 let pi = self.a.put(Pi(ty, sort))?;
@@ -547,20 +571,24 @@ impl Elab<'_, '_> {
                 };
                 self.a.put(Lam(ty, body))?
             };
-            let result = self.a.put(App(motive, x))?;
-            self.a.attempt(self.module, result, goal, true)?;
-            let zero = self.a.put(Zero)?;
-            let expected = self.a.put(App(motive, zero))?;
-            let base = self.branch(&rows, ("Zero", 0, 0), expected, matrix, d + 1)?;
-            let k = self.a.put(Var(0))?;
-            let lifted = self.a.shift(motive, 1)?;
-            let ih = self.a.put(App(lifted, k))?;
+            let (base_ty, ih, expected) = if constant {
+                (goal, goal, goal)
+            } else {
+                let result = self.a.put(App(motive, x))?;
+                self.a.attempt(self.module, result, goal, true)?;
+                let zero = self.a.put(Zero)?;
+                let base = self.a.put(App(motive, zero))?;
+                let k = self.a.put(Var(0))?;
+                let lifted = self.a.shift(motive, 1)?;
+                let ih = self.a.put(App(lifted, k))?;
+                let k = self.a.put(Var(1))?;
+                let succ = self.a.put(Succ(k))?;
+                let lifted = self.a.shift(motive, 2)?;
+                (base, ih, self.a.put(App(lifted, succ))?)
+            };
+            let base = self.branch(&rows, ("Zero", 0, 0), base_ty, matrix, d + 1)?;
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
-            let k = self.a.put(Var(1))?;
-            let succ = self.a.put(Succ(k))?;
-            let lifted = self.a.shift(motive, 2)?;
-            let expected = self.a.put(App(lifted, succ))?;
             let step = self.branch(&rows, ("Succ", 1, 1), expected, matrix, d + 1)?;
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
@@ -781,8 +809,11 @@ impl Elab<'_, '_> {
                 self.a.tick(d)?;
                 match &self.ast[p].kind {
                     Pattern::Wild => continue,
-                    Pattern::Path(path, _) if path.len() == 1 => {
-                        if let Some(sym) = self.pattern_binder(p) {
+                    Pattern::Path(path, args) if path.len() == 1 => {
+                        let sym = path[0].kind;
+                        if args.is_none() && (i >= fields ||
+                            !self.field_constructor(self.ctx[start + i].1, self.ast[sym], d)?)
+                        {
                             row.bindings.push((start + i, sym));
                         } else {
                             ensure(i < fields, "expected IH binder")?;
@@ -812,7 +843,7 @@ impl Elab<'_, '_> {
         matrix.used[first.arm] = true;
         let mut names = std::collections::HashSet::new();
         for &(pos, name) in &first.bindings {
-            ensure(names.insert(name), "duplicate binder")?;
+            ensure(first.bindings.len() == 1 || names.insert(name), "duplicate binder")?;
             self.ctx[pos].0 = Some(name);
         }
         let value = self.check(matrix.arms[first.arm].kind.body, goal, d)?;
