@@ -1,0 +1,98 @@
+# Heather syntax v2
+
+`parse_file(&str) -> Ast` retains complete roots and reports diagnostics in
+source order. `parse_decl(&str) -> Result<Ast, Error>` accepts exactly one
+import or declaration. Its offsets start at zero, so add the slice's base
+offset for file diagnostics. Each parse owns independent IDs and borrows
+spellings from the source. Use `roots` for source order since `decls` also
+contains mutual members.
+
+```rust
+use heather_syntax_v2::{parse_decl, Item, Expr};
+let src = "axiom id.[u](implicit T: Sort(u)): T -> T;";
+let ast = parse_decl(src).unwrap();
+let Item::Axiom(header, ty) = &ast[ast.roots[0]].kind.item else { panic!() };
+assert_eq!(ast[header.name.kind], "id");
+assert!(matches!(ast[*ty].kind, Expr::Binary(..)));
+assert_eq!(&src[ast[*ty].span], "T -> T");
+```
+
+## Grammar
+
+`list(X)` is a possibly empty comma list. `some(X)` requires at least one
+entry. Both allow a trailing comma. Names begin with a Unicode alphabetic
+character or underscore and continue with alphanumerics, underscores or
+apostrophes. A lone underscore is a hole. Keywords include the literal
+words below plus reserved `struct` and `where`. Numbers are unsigned decimal
+digits. Strings retain their quotes and escapes, with backslash quoting
+the next character. Raw line breaks end a malformed string. Whitespace
+and `//` line comments separate tokens. Newlines otherwise have no role.
+
+```text
+file      = ("import" path ";")* ("pub"? item)*
+path      = name ("::" name)*
+item      = "fn" header "->" expr block
+          | "theorem" header ":" expr ("=" expr ";" | block)
+          | "axiom" header ":" expr ";"
+          | inductive
+          | "coinductive" header annotation? "{" (name ":" expr sep?)* "}"
+          | "mutual" "{" inductive+ "}"
+inductive = "inductive" header annotation? "{" (ctor sep?)* "}"
+ctor      = name params? annotation?
+header    = name ("." "[" some(name) "]")? params
+params    = "(" list(param) ")"
+param     = ("implicit" | "inst" | "mut")? name ":" expr
+annotation = ":" expr
+sep       = "," | ";"
+
+atom      = path | "@" path | number | string | "_" | "?" name
+          | "Sort" ("(" expr ")")? | "(" list(expr) ")"
+          | "|" some(param) "|" expr
+          | "if" expr capture? block "else" block
+          | "match" expr "{" list(arm) "}"
+          | "corec" path expr "{" (name "=>" expr sep?)* "}"
+          | block | "by" block
+capture   = "|" name "|"
+arm       = pattern "=>" expr
+pattern   = "_" | number | path ("(" list(pattern) ")")? | "(" list(pattern) ")"
+postfix   = "(" list(arg) ")" | "." (name | number | "[" some(expr) "]") | "?"
+arg       = (name "=")? expr
+
+block     = "{" stmt* expr? "}"
+stmt      = ("let" | "const" | "var") name annotation? "=" expr ";"
+          | "return" expr? ";" | expr ("=" expr)? ";"
+          | "while" expr block | "for" expr capture block
+```
+
+Expression precedence increases down the table. Binary operators associate
+left except for arrows. A lambda body consumes a full expression. Use
+`(x,)` for a singleton tuple and `(x)` for grouping.
+
+```text
+-> →                 right associative
+↔
+|| ∨
+&& ∧
+== != ≠ < <= ≤ > >= ≥
++ -
+* / %
+- !                  prefix
+postfix              left to right on an atom
+```
+
+## Elaboration boundary
+
+- `@f.[u](T, x)` applies universes to the explicit path, then calls it.
+  Universe arguments and sort levels are ordinary expression IDs.
+- `by { exact(p); }` holds an ordinary block. Captures, patterns, assignments,
+  loops, propagation and corecursion retain their source structure.
+- The parser leaves binding, level validation, assignment targets, pattern
+  names and type checking to the caller. An identifier in a pattern can
+  denote a constructor or a binder.
+- Spans are half-open UTF-8 byte ranges. Sources must fit in a u32.
+  Calls, operators, levels and parentheses use an explicit stack. Other
+  recursive forms share a limit of 64 active expression, block and pattern
+  entries. Crossing the limit produces a recoverable diagnostic.
+- A bad declaration loses its nodes. Its tokens and any interned spellings
+  remain. Parsing resumes at a declaration keyword even after unmatched
+  delimiters.

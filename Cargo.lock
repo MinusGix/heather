@@ -235,6 +235,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-syntax-v2"
+version = "0.0.1"
+
+[[package]]
 name = "heather-web"
 version = "0.0.1"
 dependencies = [
