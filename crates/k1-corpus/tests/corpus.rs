@@ -51,10 +51,10 @@ macro_rules! corpus {
     };
 }
 corpus!(nat_arith, 23);
-corpus!(list_option, 19);
-corpus!(vec_indexed, 22);
+corpus!(list_option, 23);
+corpus!(vec_indexed, 20);
 corpus!(c0_mini, 16);
-corpus!(codata_itree, 17);
+corpus!(codata_itree, 16);
 corpus!(instances, 31);
 
 #[test]
@@ -66,4 +66,19 @@ fn rejects_out_of_bounds() {
     let err = module.extend(&bad).unwrap_err();
     assert!(err.message.contains("mismatch"), "{err:?}");
     assert!(module.lookup("past_end").is_none());
+}
+
+#[test]
+fn rejects_missing_reachable_arm() {
+    let mut module =
+        heather_elab_v2::elaborate(include_str!("../corpus/vec_indexed.hthr")).unwrap();
+    for index in ["n", "0"] {
+        let source = format!(
+            "fn partial(n: Nat, xs: Vec(Nat, {index})) -> Nat {{ match xs {{ Cons(_, x, _) => x }} }}"
+        );
+        let bad = parse_file(&source);
+        assert!(bad.errors.is_empty());
+        let err = module.extend(&bad).unwrap_err();
+        assert!(err.message.contains("missing arm Nil"), "{err:?}");
+    }
 }

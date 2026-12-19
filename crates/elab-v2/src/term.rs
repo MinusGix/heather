@@ -65,7 +65,12 @@ impl<'a> Elab<'a> {
                 return checked(self.corec(target,*init,fields,t,span)?)
             }
             X::Tuple(xs) if xs.len()==2 => {
-                let t = expected.ok_or_else(||err("pair needs a Sigma annotation"))?;
+                let Some(t) = expected else {
+                    let (x,a) = self.infer(xs[0])?;
+                    let (y,b) = self.infer(xs[1])?;
+                    let t = Sigma(a,self.up(&b,1)?).expr();
+                    return Ok((Pair(t.clone(),x,y).expr(),t))
+                };
                 let Sigma(a,b) = &*self.whnf(t)? else { return Err(err("expected Sigma")) };
                 let x = self.check(xs[0],a)?;
                 let y = self.check(xs[1],&self.sub(b,&x)?)?;
@@ -163,7 +168,14 @@ impl<'a> Elab<'a> {
             let name = self.ast[sym];
             if p.len() == 1 && let Some(i) = self.ctx.local(sym) {
                 if ls.is_some() { return Err(err("local cannot take universes")) }
-                self.local(i)?
+                let (mut v,mut t) = self.local(i)?;
+                // A named IH still denotes the result at the current arguments.
+                if let Some(child) = self.recursion.iter().find(|c| c.ih==i) {
+                    for j in 0..self.varied.len() {
+                        self.apply_known(&mut v,&mut t,self.local(child.initial+j)?.0)?;
+                    }
+                }
+                (v,t)
             } else if let Some(g) = self.module.names.get(name)
                 .or_else(||self.pending.names.get(&sym)) {
                 let id = g.id;
@@ -235,32 +247,35 @@ impl<'a> Elab<'a> {
     fn recursive_call(&mut self, args: &[Node<Arg>]) -> Result<(E,E)> {
         let params = &self.function.unwrap().params;
         let all = args.len() == params.len();
-        for &(scrut, child, ih) in self.recursion.iter().rev() {
-            let mut actual = args.iter();
-            let mut used_child = false;
-            let matches = params.iter().enumerate().all(|(i, p)| {
-                if !all && p.kind.mode != Mode::Explicit { return true }
-                let Some(arg) = actual.next() else { return false };
-                let X::Path(path) = &self.ast[arg.kind.value].kind else { return false };
-                let wanted = if i == scrut { used_child = true; child } else { i };
-                arg.kind.name.is_none() && path.len() == 1
-                    && self.ctx.local(path[0].kind) == Some(wanted)
-            });
-            if matches && used_child && actual.next().is_none() {
-                // Check every argument, including omitted implicits, in the
-                // telescope instantiated with the child in place of the parent.
-                let mut values = Vec::new();
-                for (i,p) in params.iter().enumerate() {
-                    let (v,ty) = self.local(if i == scrut { child } else { i })?;
-                    let want = self.work.borrow_mut().replace(&self.ctx.types[i],&values,0,0)?;
-                    self.unify(&ty,&want,p.span)?;
-                    values.push(v);
-                }
-                self.recursive = true;
-                return self.local(ih)
+        let invalid = || err("recursive call must use a direct child and preserve fixed parameters");
+        let parent = self.recursion.first().ok_or_else(invalid)?.parent;
+        let mut actual = args.iter();
+        let mut values = Vec::new();
+        for (i,p) in params.iter().enumerate() {
+            let want = self.work.borrow_mut().replace(&self.ctx.types[i],&values,0,0)?;
+            let arg = if all || p.kind.mode==Mode::Explicit {
+                let a = actual.next().ok_or_else(invalid)?;
+                if a.kind.name.is_some() { return Err(invalid()) }
+                self.check(a.kind.value,&want)?
+            } else {
+                let (a,t) = self.local(i)?;
+                self.unify(&t,&want,p.span)?;
+                a
+            };
+            if i!=parent && self.varied.binary_search(&i).is_err()
+                && !matches!(*arg,Var(j) if j as usize==self.ctx.len()-1-i) {
+                return Err(invalid())
             }
+            values.push(arg);
         }
-        Err(err("recursive call must use a direct child and unchanged parameters"))
+        if actual.next().is_some() { return Err(invalid()) }
+        let Var(j) = *values[parent] else { return Err(invalid()) };
+        let child = self.recursion.iter().find(|c| c.field==self.ctx.len()-1-j as usize)
+            .ok_or_else(invalid)?;
+        let (mut v,mut ty) = self.local(child.ih)?;
+        for &i in &self.varied { self.apply_known(&mut v,&mut ty,values[i].clone())? }
+        self.recursive = true;
+        Ok((v,ty))
     }
     fn primitive(&mut self, name: &str, ls: Option<Vec<L>>, args: &[Node<Arg>],
                  span: Span, expected: Option<&E>) -> Result<(E,E)> {

@@ -5,24 +5,31 @@ fragment of `lib/c0/c0_high.hthr` with total locals and unbounded naturals.
 It proves constant folding correct for every environment and expression.
 The stream laws concern finite observations only.
 
-## Friction, highest cost first
+## Resolved in the corpus
 
-1. **Impossible indexed arms still need a result.** Matching just `Cons`
-   in `head` gave “missing arm Nil” even at `Succ(n)`. `Front` and `Rest`
-   compute dummy Unit results at zero. Both matches need explicit motives.
-   For `nth`, folding Fin into an accessor keeps the shrinking vector in
-   the result type. A surface form for index refinement would help here.
-2. **Recursive calls freeze other arguments.** An accumulator reverse
-   calling itself on `t, Cons(x, ys)` failed the direct-child and unchanged
-   parameters check. The simple reverse here repeatedly appends a singleton
-   and takes quadratic time. A function-valued fold can thread changing
-   state, as in the vector accessor.
-3. **Rewriting is verbose.** Congruence, symmetry and transitivity require
-   hand-written J motives. See the nested transports in `swap` and
-   `optimize_sound`. Without imports, the independent files repeat helpers.
-4. **Pair seeds need a type.** Inline `corec Stream (xs, ys)` gave “pair
-   needs a Sigma annotation”. The typed `start` helper supplies it.
-   The tail step can use a bare pair because its result type is known.
+- **Impossible arms.** `head` and `tail` match only `Cons`. For a single Nat
+  index, the inferred motive splits zero from successor, returning Unit on
+  the impossible side. An omitted constructor must reduce to the opposite
+  index constructor. An unknown index still requires coverage.
+- **Linear reverse.** `rev_acc` builds one cons cell per step. The inferred
+  motive quantifies over the accumulator. The proof `length_rev_acc` changes
+  the accumulator too, and `length_rev` specializes it to Nil.
+- **Pair seeds.** `zipWith` starts from `corec Stream (xs, ys)`. When both
+  component types can be inferred the seed gets a nondependent Sigma.
+  Checking a pair against a supplied Sigma still supports dependency.
+
+## Remaining friction
+
+- **Rewriting.** Congruence, symmetry and transitivity require hand-written
+  J motives. See the nested transports in `swap` and `optimize_sound`.
+  Without imports, the independent files repeat helpers.
+- **Index refinement.** Multiple indices, deeper clashes and indices other
+  than Nat still need explicit motives or total branches. For `nth`, folding
+  Fin into an accessor keeps the shrinking vector in the result type.
+- **Recursive arguments.** Automatic generalization covers independent
+  explicit parameters in Nat and first-order, unindexed, nonmutual folds.
+  Dependent parameter telescopes and more general recursion still need
+  explicit function-valued motives.
 
 Formatting is checked for idempotence and byte-identical elaborated wire
 output. The tests replay both versions, including the proofs, and compare

@@ -22,22 +22,11 @@ fn append(implicit A: Sort, implicit n: Nat, implicit m: Nat, xs: Vec(A, n), ys:
     }
 }
 
-// Total motives for both constructors. Only the successor result escapes.
-fn Front(A: Sort, n: Nat) -> Sort {
-    match n { Zero => Unit, Succ(_) => A }
-}
-fn Rest(A: Sort, n: Nat) -> Sort {
-    match n { Zero => Unit, Succ(k) => Vec(A, k) }
-}
 fn head(implicit A: Sort, implicit n: Nat, xs: Vec(A, Succ(n))) -> A {
-    match xs : |k: Nat, v: Vec(A, k)| Front(A, k) {
-        Nil => (), Cons(_, x, _) => x
-    }
+    match xs { Cons(_, x, _) => x }
 }
 fn tail(implicit A: Sort, implicit n: Nat, xs: Vec(A, Succ(n))) -> Vec(A, n) {
-    match xs : |k: Nat, v: Vec(A, k)| Rest(A, k) {
-        Nil => (), Cons(_, _, t) => t
-    }
+    match xs { Cons(_, _, t) => t }
 }
 
 // Fold the bound witness into an accessor so the vector shrinks with it.

@@ -180,6 +180,13 @@ impl Context {
     fn local(&self, sym: SymId) -> Option<usize> { self.index.get(&sym)?.last().copied() }
 }
 
+struct Child {
+    parent: usize,
+    field: usize,
+    ih: usize,
+    initial: usize,
+}
+
 struct Elab<'a> {
     ast: &'a s::Ast<'a>,
     module: &'a Module,
@@ -188,7 +195,8 @@ struct Elab<'a> {
     univs: HashMap<SymId, u16>,
     metas: solve::MetaStore,
     function: Option<&'a s::Header>,
-    recursion: Vec<(usize, usize, usize)>, // scrutinee, child and IH levels
+    recursion: Vec<Child>,
+    varied: Vec<usize>, // independent parameter levels, in telescope order
     defining: Option<Idx>,
     recursive: bool,
     searching: HashMap<Option<u32>, E>,
@@ -200,7 +208,7 @@ impl<'a> Elab<'a> {
         Self { module, ast, pending: Pending::default(), ctx: Context::default(),
             univs: HashMap::new(), metas: solve::MetaStore::default(),
             work: std::cell::RefCell::new(Fuel::new(WORK)), depth: Default::default(),
-            defining: None, recursive: false, function: None, recursion: vec![], searching: HashMap::new() }
+            defining: None, recursive: false, varied: vec![], function: None, recursion: vec![], searching: HashMap::new() }
     }
     fn sub(&self, body: &E, arg: &E) -> Result<E> {
         Ok(self.work.borrow_mut().sub(body,arg)?)
