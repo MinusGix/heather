@@ -1,0 +1,107 @@
+//! Little-endian snapshot of one whole arena, including unreachable nodes.
+//! K1A1, root, four counts, then offsets, levels, arguments, nodes.
+//! Explicit word copies avoid unsafe casts and alignment requirements.
+use super::*;
+
+fn row<const N: usize>(bytes: &mut &[u8]) -> [u32; N] {
+    std::array::from_fn(|_| {
+        let (x, tail) = bytes.split_at(4);
+        *bytes = tail;
+        u32::from_le_bytes(x.try_into().unwrap())
+    })
+}
+
+impl Arena {
+    pub fn encode(&self, root: ExprId) -> Vec<u8> {
+        let mut out = b"K1A1".to_vec();
+        out.reserve(
+            20 + 16 * (self.offsets.len() + self.levels.len())
+                + 4 * self.args.len()
+                + 24 * self.nodes.len(),
+        );
+        let mut write = |x: u32| out.extend(x.to_le_bytes());
+        for x in [
+            root.0,
+            word(self.offsets.len()),
+            word(self.levels.len()),
+            word(self.args.len()),
+            word(self.nodes.len()),
+        ] {
+            write(x);
+        }
+        for r in self.offsets.iter().chain(&self.levels) {
+            r.iter().copied().for_each(&mut write);
+        }
+        self.args.iter().copied().for_each(&mut write);
+        for n in &self.nodes {
+            write(n.tag as u32);
+            write(n.loose_bvars);
+            n.operands.into_iter().for_each(&mut write);
+        }
+        out
+    }
+    /// Preserve IDs, including duplicates. Recompute hashes and verify
+    /// loose bounds before returning a non-interning arena.
+    pub fn decode(mut bytes: &[u8]) -> Option<(Self, ExprId)> {
+        if bytes.len() < 24 || &bytes[..4] != b"K1A1" {
+            return None;
+        }
+        bytes = &bytes[4..];
+        let [root, o, l, a, n] = row(&mut bytes);
+        let size = 16 * (o as u64 + l as u64) + 4 * a as u64 + 24 * n as u64;
+        if root >= n || bytes.len() as u64 != size {
+            return None;
+        }
+        let mut db = Self::default();
+        let offsets: Vec<Row> = (0..o).map(|_| row(&mut bytes)).collect();
+        for i in 0..l {
+            let [lo, hi, start, len] = row(&mut bytes);
+            let floor = wide(lo, hi);
+            let rows = offsets.get(start as usize..start.checked_add(len)? as usize)?;
+            if start != word(db.offsets.len())
+                || rows
+                    .iter()
+                    .any(|&[p, pad, x, y]| p > 65535 || pad != 0 || wide(x, y) > floor)
+                || rows.windows(2).any(|w| w[0][0] >= w[1][0])
+                || db.level(floor, rows).0 != i
+            {
+                return None;
+            }
+        }
+        if word(db.offsets.len()) != o {
+            return None;
+        }
+        let args: Vec<_> = (0..a).map(|_| row::<1>(&mut bytes)[0]).collect();
+        if args.iter().any(|&x| x >= l) {
+            return None;
+        }
+        db.nodes.reserve_exact(n as usize);
+        db.hashes.reserve_exact(n as usize);
+        for i in 0..n {
+            let [t, loose] = row(&mut bytes);
+            let tag = *Tag::ALL.get(t as usize)?;
+            let data = row(&mut bytes);
+            let [x, y, z, _] = data;
+            let mut ls = &[][..];
+            let used = match tag {
+                Var if x < u32::MAX => 1,
+                Const if y == word(db.args.len()) => {
+                    ls = args.get(y as usize..y.checked_add(z)? as usize)?;
+                    3
+                }
+                Sort | Unit | Triv | Empty | SEmpty if x < l => 1,
+                NatLit => 2,
+                Var | Const | Sort | Unit | Triv | Empty | SEmpty => return None,
+                _ => tag.arity(),
+            };
+            if data[used..].iter().any(|&v| v != 0) || data[..tag.arity()].iter().any(|&v| v >= i) {
+                return None;
+            }
+            let id = db.push(tag, data, ls);
+            if db.view(id).loose_bvars != loose {
+                return None;
+            }
+        }
+        (word(db.args.len()) == a).then_some((db, ExprId(root)))
+    }
+}
