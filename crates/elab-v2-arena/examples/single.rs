@@ -27,28 +27,36 @@ fn source(n: usize) -> String {
 }
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mode = args.next().expect("old | new | verify | rollback | shared | diamond");
+    let mode = args.next().expect("old | new | verify | rollback | old-rollback | shared | diamond");
     let n: usize = args.next().unwrap().parse().unwrap();
     if matches!(mode.as_str(), "shared" | "diamond") {
         return queries(n, mode == "diamond");
     }
     let src = source(n);
     let ast = heather_syntax_v2::parse_file(&src);
+    macro_rules! rollback {
+        ($module:ty, $len:expr, $check:expr) => {{
+            let mut module = <$module>::default();
+            module.extend_with(&ast, drop).unwrap();
+            let bad = heather_syntax_v2::parse_file("theorem bad: 123 == 456 = Refl();");
+            let mut samples = [0; 11];
+            for ns in &mut samples {
+                let start = Instant::now();
+                let result = module.extend_with(&bad, |_| panic!("published bad"));
+                *ns = start.elapsed().as_nanos();
+                ($check)(result.unwrap_err());
+                assert_eq!(($len)(&module), n);
+            }
+            samples.sort_unstable();
+            println!("{mode} {n} median {} ns", samples[5]);
+            return;
+        }};
+    }
     if mode == "rollback" {
-        let mut module = New::default();
-        module.extend_with(&ast, drop).unwrap();
-        let bad = heather_syntax_v2::parse_file("theorem bad: 123 == 456 = Refl();");
-        let mut samples = [0; 11];
-        for ns in &mut samples {
-            let start = Instant::now();
-            let result = module.extend_with(&bad, |_| panic!("published bad"));
-            *ns = start.elapsed().as_nanos();
-            assert_eq!(result, Err("K1 rejected declaration"));
-            assert_eq!(module.len(), n);
-        }
-        samples.sort_unstable();
-        println!("rollback {n} median {} ns", samples[5]);
-        return;
+        rollback!(New, New::len, |e| assert_eq!(e, "K1 rejected declaration"));
+    }
+    if mode == "old-rollback" {
+        rollback!(Old, |m: &Old| m.env().len(), drop);
     }
     if mode == "verify" {
         let mut decls = Vec::with_capacity(n);

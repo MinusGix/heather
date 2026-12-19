@@ -199,6 +199,10 @@ impl Arena {
                     + xs.iter()
                         .position(|&j| j == i - cut)
                         .ok_or("scope escape")? as u32),
+                Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
+                    Some(j) => cut + j as u32,
+                    None => i.checked_add(vars.len() as u32).ok_or("index overflow")?,
+                }),
                 Op::Zonk => Var(i),
             },
             Pi(a, b) => Pi(go(a, cut)?, go(b, cut + 1)?),
@@ -266,6 +270,15 @@ impl Arena {
         }
         Ok(y)
     }
+    // Abstract indices and the scrutinee simultaneously, respecting inner binders.
+    pub fn abstract_vars(&mut self, body: ExprId, targets: &[ExprId]) -> Result<ExprId> {
+        let vars: Vec<_> = targets.iter().map(|&t| match self.get(t) {
+            Var(i) => Some(i),
+            _ => None,
+        }).collect();
+        self.walk(body, 0, 0, Op::Abstract(&vars))
+    }
+
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
         if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Zero | Global(_)) {
             return Ok(x);
@@ -504,6 +517,7 @@ enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
     Invert(&'a [u32]),
+    Abstract(&'a [Option<u32>]),
     Zonk,
 }
 

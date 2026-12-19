@@ -11,6 +11,42 @@ impl Arena {
         }
     }
 
+    // Only a saturated projection can take a corecursor step. Recursive
+    // observations return another suspended corecursor at the field's indices.
+    fn observe(
+        &mut self, module: &Module, proj: u32, (id, recursive): (u32, bool),
+        stack: &mut Vec<E>, d: usize,
+    ) -> Result<Option<E>> {
+        let params = module.modes.get(&id).map_or(0, Vec::len);
+        let arity = module.families[&id].indices;
+        let Some(extra) = stack.len().checked_sub(params + arity + 1) else { return Ok(None) };
+        let target = self.whnf(module, stack[extra], d + 1)?;
+        let (Rec(rec), args) = self.head_args(target) else { return Ok(None) };
+        let prefix = params + 1 + module.families[&id].projections.len();
+        if rec != module.families[&id].rec || args.len() != prefix + arity + 1 {
+            return Ok(None);
+        }
+        let step = args[params + (proj - id) as usize];
+        let value = self.apply(step, &args[prefix..])?;
+        stack.truncate(extra);
+        if !recursive {
+            return Ok(Some(value));
+        }
+        let mut next = self.put(Rec(rec))?;
+        next = self.apply(next, &args[..prefix])?;
+        if arity != 0 {
+            let mut input = args[..params].to_vec();
+            input.extend_from_slice(&args[prefix..prefix + arity]);
+            let ty = self.fields(module, proj, &input)?;
+            let Pi(_, cod) = self.get(ty) else { return Err("observation arity") };
+            let ty = self.sub(cod, target)?;
+            let (head, spine) = self.head_args(ty);
+            ensure(head == Global(id) && spine.len() == params + arity, "recursive field")?;
+            next = self.apply(next, &spine[params..])?;
+        }
+        Ok(Some(self.put(App(next, value))?))
+    }
+
     fn reduce_head(&mut self, module: &Module, original: E, d: usize) -> Result<E> {
         let mut head = original;
         let mut args = Vec::new();
@@ -24,8 +60,16 @@ impl Arena {
                     continue;
                 }
                 Global(id) => {
-                    let Some(&Some(body)) = module.definitions.get(id as usize) else { break };
-                    head = self.import(module, body, d)?;
+                    if let Some(&Some(body)) = module.definitions.get(id as usize) {
+                        head = self.import(module, body, d)?;
+                    } else if let Some(&observation) = module.observations.get(&id) {
+                        let Some(value) = self.observe(module, id, observation, &mut args, d)? else {
+                            break;
+                        };
+                        head = value;
+                    } else {
+                        break;
+                    }
                 }
                 Lam(_, body) if !args.is_empty() => {
                     head = self.sub(body, args.pop().unwrap())?;
@@ -76,4 +120,29 @@ fn conversion_spends_declaration_fuel() {
     a.levels.fuel = 10;
     assert_eq!(a.whnf(&m, redex, 0), Ok(n));
     assert_eq!(a.get(redex), App(f, n));
+}
+
+#[test]
+fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
+    let mut module = Module::default();
+    let ast = s::parse_file("coinductive S { head: Nat, tail: S }
+        fn stream -> S { corec S 0 { head => |s: Nat| s, tail => |s: Nat| Succ(s) } }");
+    module.extend_with(&ast, drop)?;
+    let id = module.names.get("S").copied().unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    let stream = a.put(Global(module.names.get("stream").copied().unwrap()))?;
+    let corec = a.whnf(&module, stream, 0)?;
+    assert_eq!(a.head_args(corec).0, Rec(module.families[&id].rec));
+    assert_eq!(a.whnf(&module, corec, 0)?, corec);
+    let head = a.put(Global(id + 1))?;
+    let x = a.put(Var(0))?;
+    let neutral = a.put(App(head, x))?;
+    assert_eq!(a.whnf(&module, neutral, 0)?, neutral);
+    let tail = a.put(Global(id + 2))?;
+    let next = a.put(App(tail, corec))?;
+    let suspended = a.whnf(&module, next, 0)?;
+    assert_eq!(a.head_args(suspended).0, Rec(module.families[&id].rec));
+    assert_eq!(a.whnf(&module, suspended, 0)?, suspended);
+    Ok(())
 }

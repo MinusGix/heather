@@ -70,6 +70,7 @@ pub struct Module {
     definitions: Vec<Option<k1_arena::ExprId>>,
     families: HashMap<u32, Family>,
     recursors: HashMap<u32, u32>,
+    observations: HashMap<u32, (u32, bool)>,
     constructors: std::collections::HashSet<String>,
     instances: Trie,
 }
@@ -88,6 +89,7 @@ impl Default for Module {
             definitions: vec![],
             families: HashMap::new(),
             recursors: HashMap::new(),
+            observations: HashMap::new(),
             constructors: Default::default(),
             instances: Trie::default(),
         }
@@ -291,7 +293,9 @@ impl Elab<'_, '_> {
                 init,
                 fields,
             } => return self.corec(target, *init, fields, t, d + 1),
-            X::Match(x, n, None, arms) if n.is_empty() => return self.nat_case(*x, arms, t, d + 1),
+            X::Match(x, n, motive, arms) if n.is_empty() => {
+                return self.cases(*x, arms, *motive, Some(t), d + 1).map(|r| r.0);
+            }
             _ => (),
         }
         let (x, u) = self.infer(i, d + 1)?;
@@ -349,52 +353,6 @@ impl Elab<'_, '_> {
             x = self.a.put(App(f, v))?;
         }
         Ok((x, t))
-    }
-    fn nat_case(&mut self, x: Index, arms: &[s::Node<s::Arm>], t: E, d: usize) -> Result<E> {
-        let (x, ty) = self.infer(x, d)?;
-        let nat = self.a.whnf(self.module, ty, d)?;
-        if self.a.get(nat) != Nat {
-            return self.cases(x, nat, arms, t, d);
-        }
-        let [z, s] = arms else {
-            return self.cases(x, nat, arms, t, d);
-        };
-        let Pattern::Path(zp, None) = &self.ast[z.kind.pat].kind else {
-            return Err("expected Zero");
-        };
-        let Pattern::Path(sp, Some(ps)) = &self.ast[s.kind.pat].kind else {
-            return Err("expected Succ");
-        };
-        ensure(
-            zp.len() == 1
-                && self.ast[zp[0].kind] == "Zero"
-                && sp.len() == 1
-                && self.ast[sp[0].kind] == "Succ"
-                && ps.len() == 1
-                && z.kind.ih.is_none()
-                && s.kind.ih.is_none(),
-            "bad Nat arms",
-        )?;
-        let Pattern::Path(p, None) = &self.ast[ps[0]].kind else {
-            return self.cases(x, nat, arms, t, d);
-        };
-        ensure(p.len() == 1, "expected binder")?;
-        if self.ast[p[0].kind] == "Zero" {
-            return self.cases(x, nat, arms, t, d);
-        }
-        let base = self.check(z.kind.body, t, d)?;
-        let lifted = self.a.shift(t, 1)?;
-        let motive = self.a.put(Lam(nat, lifted))?;
-        let k = self.a.put(Var(0))?;
-        let ih = self.a.put(App(motive, k))?;
-        self.ctx.push((Some(p[0].kind), nat));
-        self.ctx.push((None, ih));
-        let goal = self.a.shift(t, 2)?;
-        let step = self.check(s.kind.body, goal, d)?;
-        self.ctx.truncate(self.ctx.len() - 2);
-        let step = self.a.put(Lam(ih, step))?;
-        let step = self.a.put(Lam(nat, step))?;
-        self.a.put(Elim(motive, base, step, x))
     }
     // Recover the universe of an already elaborated carrier. A neutral
     // carrier gets its sort from the head signature instantiated at its spine.
@@ -461,6 +419,9 @@ impl Elab<'_, '_> {
         let (x, t) = match &self.ast[i].kind {
             X::Group(x) => return self.infer(*x, d),
             X::Block(ss, Some(x)) => return self.local_block(ss, *x, None, d),
+            X::Match(x, n, motive, arms) if n.is_empty() => {
+                return self.cases(*x, arms, *motive, None, d);
+            }
             X::Project(x, f) => return self.project(*x, self.ast[f.kind], d),
             X::Sort(None) => (Sort(0), Sort(1)),
             X::Sort(Some(i)) => {
