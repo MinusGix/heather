@@ -113,3 +113,18 @@ The next useful measurement is allocation and rechecking cost on large
 dependent telescopes. Ground conversion closes both sides under
 lambdas. The small fixtures do not establish million-declaration performance.
 Like K1-ref, use external process and stack limits for adversarial inputs.
+
+## Equality proofs
+
+In a position with an expected equality, write `by { simp(rule1, rule2) }`.
+Each argument is a proof term. Use a theorem name for a first-order
+pattern, an application for a specialization, or a local equality for an
+exact rewrite. For example, `by { simp(@length_rev.[u]) }` gives the
+universe explicitly and leaves all term parameters for pattern matching.
+The left side must have a global constant head and bind every remaining
+parameter. Rules run left to right on both endpoints, outermost first,
+with a shared limit of 64 rewrites. Unrestricted commutativity can loop.
+
+The elaborator resolves the goal, rules and relevant local types before
+passing core expressions to `heather_k1_tactics::Simp`. It checks the
+returned proof as part of the enclosing declaration like any other body.

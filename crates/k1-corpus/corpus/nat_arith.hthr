@@ -59,8 +59,7 @@ theorem saturates: sub(2, 5) == 0 = Refl();
 theorem boundary: lt(mul(2, 3), 6) == False = Refl();
 
 theorem swap(a: Nat, b: Nat, c: Nat): add(a, add(b, c)) == add(b, add(a, c)) =
-    trans(sym(add_assoc(a, b, c)),
-        trans(cong(|x: Nat| add(x, c), add_comm(a, b)), add_assoc(b, a, c)));
+    by { simp(sym(add_assoc(a, b, c)), sym(add_assoc(b, a, c)), add_comm(a, b)) };
 theorem mul_succ_right(a: Nat, b: Nat): mul(a, Succ(b)) == add(a, mul(a, b)) {
     match a {
         Zero => Refl(),
@@ -74,3 +73,7 @@ theorem mul_comm(a: Nat, b: Nat): mul(a, b) == mul(b, a) {
         Succ(k, ih) => trans(cong(|x: Nat| add(b, x), ih), sym(mul_succ_right(b, k)))
     }
 }
+
+theorem distrib_right(a: Nat, b: Nat, c: Nat):
+    mul(a, add(b, c)) == add(mul(a, b), mul(a, c)) =
+    by { simp(mul_comm(a, add(b, c)), distrib, mul_comm(b, a), mul_comm(c, a)) };

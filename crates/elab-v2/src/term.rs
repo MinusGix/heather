@@ -50,6 +50,19 @@ impl<'a> Elab<'a> {
         let span = self.ast[i].span;
         let checked = |t:E| Ok((t,expected.unwrap().clone()));
         let pair = match &self.ast[i].kind {
+            X::By(block) => {
+                let goal = expected.ok_or_else(||err("tactic needs an expected type"))?;
+                let X::Block(stmts,Some(call)) = &self.ast[*block].kind else {
+                    return Err(err("expected by { simp(...) }"))
+                };
+                let X::Call(h,args) = &self.ast[*call].kind else {
+                    return Err(err("expected simp(...)"))
+                };
+                if !stmts.is_empty() || self.ident(*h)!=Some("simp") {
+                    return Err(err("expected by { simp(...) }"))
+                }
+                return checked(self.simp(goal,args)?)
+            }
             X::Group(t) => return self.elaborate(*t,expected),
             X::Block(stmts,body) => return self.block(stmts,*body,expected),
             X::Hole(name) => {
@@ -128,6 +141,30 @@ impl<'a> Elab<'a> {
         if let Some(t) = expected { self.unify(&pair.1,t,span)? }
         Ok(pair)
     }
+    fn simp(&mut self, expected: &E, args: &[Node<Arg>]) -> Result<E> {
+        let mut proofs = Vec::new();
+        for arg in args {
+            if arg.kind.name.is_some() { return Err(err("expected positional rule").at(arg.span)) }
+            proofs.push(self.infer(arg.kind.value)?.0);
+        }
+        let goal = self.zonk(expected)?;
+        for p in &mut proofs { *p = self.zonk(p)? }
+        let ctx = self.tactic_ctx(&goal,&proofs)?;
+        let mut simp = heather_k1_tactics::Simp::in_context(self.module.env(),self.univs.len() as u16,&ctx);
+        for (proof,arg) in proofs.into_iter().zip(args) {
+            simp.insert_proof(proof).map_err(|e|Error::from(e).at(arg.span))?;
+        }
+        simp.simp_eq(&goal,64).map_err(|e| {
+            let mut error = Error::from(e);
+            error.message = match error.kernel {
+                Some(k::Error::Mismatch) => "simp could not prove the equality".into(),
+                Some(k::Error::Fuel) => "simp exhausted its rewrite or kernel budget".into(),
+                _ => format!("simp failed: {}",error.message),
+            };
+            error
+        })
+    }
+
     fn block(&mut self, stmts: &[s::StmtId], body: Option<Idx>, expected: Option<&E>) -> Result<(E,E)> {
         let mut bindings = vec![];
         for stmt in stmts {

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 heather-k1 = { path = "../k1" }
+heather-k1-tactics = { path = "../k1-tactics" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 
 [lints]

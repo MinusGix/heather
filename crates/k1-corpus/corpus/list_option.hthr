@@ -81,3 +81,7 @@ theorem high_rev: length(reverse(types)) == 2 = Refl();
 theorem split_rev: uncons(reverse(Cons(1, Cons(2, Nil)))) == Some(Both(2, Cons(1, Nil))) = Refl();
 theorem rev_order: rev_acc(Cons(1, Cons(2, Cons(3, Nil))), Cons(4, Nil)) ==
     Cons(3, Cons(2, Cons(1, Cons(4, Nil)))) = Refl();
+
+theorem length_reverse_twice.[u](implicit A: Sort(u), xs: List(A)):
+    length(reverse(reverse(xs))) == length(xs) =
+    by { simp(@length_rev.[u]) };

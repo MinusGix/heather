@@ -17,12 +17,12 @@ The stream laws concern finite observations only.
 - **Pair seeds.** `zipWith` starts from `corec Stream (xs, ys)`. When both
   component types can be inferred the seed gets a nondependent Sigma.
   Checking a pair against a supplied Sigma still supports dependency.
+- **Rewriting.** `swap` and `distrib_right` use specialized equalities to
+  orient commutativity without looping. `length_reverse_twice` reuses
+  one universe-polymorphic rule at two different arguments.
 
 ## Remaining friction
 
-- **Rewriting.** Congruence, symmetry and transitivity require hand-written
-  J motives. See the nested transports in `swap` and `optimize_sound`.
-  Without imports, the independent files repeat helpers.
 - **Index refinement.** Multiple indices, deeper clashes and indices other
   than Nat still need explicit motives or total branches. For `nth`, folding
   Fin into an accessor keeps the shrinking vector in the result type.

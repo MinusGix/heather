@@ -2,7 +2,7 @@
 //! Untrusted proof builders over core syntax. Builders support open terms.
 //! Check standalone builders against the intended type with [Env::add] or
 //! [Env::check_decl]. J infers its final endpoint from the supplied proof.
-//! [Simp] checks closed, monomorphic goals against its borrowed kernel prefix.
+//! [Simp] checks goals under a local telescope against its borrowed kernel prefix.
 
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
@@ -60,7 +60,7 @@ pub fn rewrite_eq(
 }
 
 /// First-order pattern over applications, Succ, closed atoms and de Bruijn
-/// variables. The closed proof takes params in telescope (outermost first) order.
+/// variables. The proof takes params in telescope (outermost first) order.
 pub struct Rule {
     pub head_const: u32,
     pub params: Vec<Expr>,
@@ -78,6 +78,10 @@ fn head(e: &Expr) -> Option<u32> {
 }
 
 fn matches_term(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
+    // With no pattern parameters all local variables are rigid.
+    if slots.is_empty() {
+        return p == e;
+    }
     match (&**p, &**e) {
         (Var(i), _) => slots
             .get_mut(*i as usize)
@@ -88,21 +92,16 @@ fn matches_term(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
     }
 }
 
-fn check(env: &Env, ty: Expr, body: Expr) -> Result<()> {
-    env.check_decl(
-        &Decl::Def {
-            univ_params: 0,
-            ty,
-            body,
-            reducible: false,
-        },
-        FUEL,
-    )?;
-    Ok(())
+fn bind(ctx: &[Expr], ctor: fn(Expr, Expr) -> k1::Node, body: Expr) -> Expr {
+    ctx.iter()
+        .rev()
+        .fold(body, |b, t| ctor(t.clone(), b).expr())
 }
 
 pub struct Simp<'a> {
     env: &'a Env,
+    universes: u16,
+    ctx: &'a [Expr],
     rules: HashMap<u32, Vec<Rule>>,
     attempts: usize,
 }
@@ -111,8 +110,15 @@ type Step = (Expr, Expr); // new endpoint and path to it
 
 impl<'a> Simp<'a> {
     pub fn new(env: &'a Env) -> Self {
+        Self::in_context(env, 0, &[])
+    }
+
+    /// Local domains are outermost first, each scoped over its predecessors.
+    pub fn in_context(env: &'a Env, universes: u16, ctx: &'a [Expr]) -> Self {
         Self {
             env,
+            universes,
+            ctx,
             rules: HashMap::new(),
             attempts: 0,
         }
@@ -120,20 +126,7 @@ impl<'a> Simp<'a> {
 
     pub fn insert(&mut self, rule: Rule) -> Result<()> {
         // Infer the carrier under the telescope without extending the environment.
-        let bind = |ctor: fn(Expr, Expr) -> k1::Node, body| {
-            rule.params
-                .iter()
-                .rev()
-                .fold(body, |b, t| ctor(t.clone(), b).expr())
-        };
-        let inferred = self.env.infer(0, &bind(Lam, rule.lhs.clone()), FUEL)?;
-        let mut slots = vec![None; rule.params.len()];
-        if head(&rule.lhs) != Some(rule.head_const)
-            || !matches_term(&rule.lhs, &rule.lhs, &mut slots)
-            || slots.contains(&None)
-        {
-            return Err(Error::Expected("constant pattern binding every parameter"));
-        }
+        let inferred = self.infer(&bind(&rule.params, Lam, rule.lhs.clone()))?;
         let mut ty = &inferred;
         for _ in &rule.params {
             let Pi(_, rest) = &**ty else {
@@ -142,7 +135,40 @@ impl<'a> Simp<'a> {
             ty = rest;
         }
         let law = Id(ty.clone(), rule.lhs.clone(), rule.rhs.clone()).expr();
-        check(self.env, bind(Pi, law), rule.proof.clone())?;
+        self.check(bind(&rule.params, Pi, law), rule.proof.clone())?;
+        self.register(rule)
+    }
+
+    /// Infer a rule from a core proof. An applied theorem or local equality
+    /// with no remaining parameters matches its exact left endpoint.
+    pub fn insert_proof(&mut self, proof: Expr) -> Result<()> {
+        let inferred = self.infer(&proof)?;
+        let mut ty = &inferred;
+        let mut params = vec![];
+        while let Pi(domain, rest) = &**ty {
+            params.push(domain.clone());
+            ty = rest;
+        }
+        let Id(_, lhs, rhs) = &**ty else {
+            return Err(Error::Expected("equality rewrite rule"));
+        };
+        self.register(Rule {
+            head_const: head(lhs).ok_or(Error::Expected("constant-headed left side"))?,
+            params,
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+            proof,
+        })
+    }
+
+    fn register(&mut self, rule: Rule) -> Result<()> {
+        let mut slots = vec![None; rule.params.len()];
+        if head(&rule.lhs) != Some(rule.head_const)
+            || !matches_term(&rule.lhs, &rule.lhs, &mut slots)
+            || slots.contains(&None)
+        {
+            return Err(Error::Expected("constant pattern binding every parameter"));
+        }
         self.rules.entry(rule.head_const).or_default().push(rule);
         Ok(())
     }
@@ -153,17 +179,49 @@ impl<'a> Simp<'a> {
     }
 
     fn infer(&self, e: &Expr) -> Result<Expr> {
-        self.env.infer(0, e, FUEL)
+        let inferred = self
+            .env
+            .infer(self.universes, &bind(self.ctx, Lam, e.clone()), FUEL)?;
+        let mut ty = &inferred;
+        for _ in self.ctx {
+            let Pi(_, rest) = &**ty else {
+                return Err(Error::Expected("Pi"));
+            };
+            ty = rest;
+        }
+        Ok(ty.clone())
     }
 
-    fn step(&mut self, e: &Expr) -> Result<Option<Step>> {
+    fn check(&self, ty: Expr, proof: Expr) -> Result<()> {
+        self.env.check_decl(
+            &Decl::Def {
+                univ_params: self.universes,
+                ty: bind(self.ctx, Pi, ty),
+                body: bind(self.ctx, Lam, proof),
+                reducible: false,
+            },
+            FUEL,
+        )?;
+        Ok(())
+    }
+
+    fn step(&mut self, e: &Expr, work: &mut Fuel) -> Result<Option<Step>> {
+        work.tick()?;
+        work.enter()?;
+        let result = self.step_inner(e, work);
+        work.leave();
+        result
+    }
+
+    fn step_inner(&mut self, e: &Expr, work: &mut Fuel) -> Result<Option<Step>> {
         if let Some(bucket) = head(e).and_then(|i| self.rules.get(&i)) {
             for rule in bucket {
+                work.tick()?;
                 self.attempts += 1;
                 let mut slots = vec![None; rule.params.len()];
                 if matches_term(&rule.lhs, e, &mut slots) {
                     let args: Vec<_> = slots.into_iter().rev().flatten().collect();
-                    let rhs = Fuel::new(FUEL).replace(&rule.rhs, &args, 0, 0)?;
+                    let rhs = work.replace(&rule.rhs, &args, 0, 0)?;
                     return Ok(Some((rhs, rule.proof.apps(args))));
                 }
             }
@@ -171,17 +229,17 @@ impl<'a> Simp<'a> {
         // Lift one step through a nondependent context, including partial applications.
         let (x, y, path, context, next) = match &**e {
             App(f, a) => {
-                if let Some((g, p)) = self.step(f)? {
-                    let apply = Lam(self.infer(f)?, Var(0).expr().app(a.clone())).expr();
+                if let Some((g, p)) = self.step(f, work)? {
+                    let apply = Lam(self.infer(f)?, Var(0).expr().app(lift(a, 1)?)).expr();
                     (f, g.clone(), p, apply, g.app(a.clone()))
-                } else if let Some((b, p)) = self.step(a)? {
+                } else if let Some((b, p)) = self.step(a, work)? {
                     (a, b.clone(), p, f.clone(), f.app(b))
                 } else {
                     return Ok(None);
                 }
             }
             Succ(a) => {
-                let Some((b, p)) = self.step(a)? else {
+                let Some((b, p)) = self.step(a, work)? else {
                     return Ok(None);
                 };
                 (
@@ -198,10 +256,16 @@ impl<'a> Simp<'a> {
         Ok(Some((next, proof)))
     }
 
-    fn normalize(&mut self, ty: &Expr, start: &Expr, budget: &mut usize) -> Result<Step> {
+    fn normalize(
+        &mut self,
+        ty: &Expr,
+        start: &Expr,
+        budget: &mut usize,
+        work: &mut Fuel,
+    ) -> Result<Step> {
         let mut x = start.clone();
         let mut path = refl(ty.clone(), x.clone());
-        while let Some((y, p)) = self.step(&x)? {
+        while let Some((y, p)) = self.step(&x, work)? {
             *budget = budget.checked_sub(1).ok_or(Error::Fuel)?;
             path = trans(ty.clone(), start.clone(), x, y.clone(), path, p)?;
             x = y;
@@ -218,14 +282,20 @@ impl<'a> Simp<'a> {
         };
         self.attempts = 0;
         self.infer(goal)?;
-        let (a, p) = self.normalize(t, l, &mut budget)?;
-        let (b, q) = self.normalize(t, r, &mut budget)?;
-        if !self.env.def_eq(0, &a, &b, FUEL)? {
+        let mut work = Fuel::new(FUEL);
+        let (a, p) = self.normalize(t, l, &mut budget, &mut work)?;
+        let (b, q) = self.normalize(t, r, &mut budget, &mut work)?;
+        if !self.env.def_eq(
+            self.universes,
+            &bind(self.ctx, Lam, a.clone()),
+            &bind(self.ctx, Lam, b.clone()),
+            FUEL,
+        )? {
             return Err(Error::Mismatch);
         }
         let back = sym(t.clone(), r.clone(), b, q)?;
         let proof = trans(t.clone(), l.clone(), a, r.clone(), p, back)?;
-        check(self.env, goal.clone(), proof.clone())?;
+        self.check(goal.clone(), proof.clone())?;
         Ok(proof)
     }
 }

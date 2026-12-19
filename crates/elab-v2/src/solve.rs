@@ -494,6 +494,15 @@ impl Elab<'_> {
         })?;
         Ok(())
     }
+    pub(super) fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<Vec<E>> {
+        let mut terms: Vec<_> = std::iter::once(goal).chain(proofs).collect();
+        let ctx = self.kernel_ctx(&terms)?;
+        terms.extend(&ctx);
+        if !self.dependencies(&terms)?.is_empty() {
+            return Err(err("tactic needs a fully resolved goal and rules"))
+        }
+        Ok(ctx)
+    }
     // Keep indices stable by replacing unused assumptions with Nat. Mark
     // dependencies backwards so a used domain retains all its own locals.
     fn kernel_ctx(&self, terms: &[&E]) -> Result<Vec<E>> {
