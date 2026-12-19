@@ -1,0 +1,259 @@
+// Ordered, unranked trees. Forest is the spine of a node's children.
+// Package the two entry points once so clients can share the same algebra.
+mutual {
+    inductive Tree() { Node(label: Nat, children: Forest) }
+    inductive Forest() { Empty, Link(first: Tree, rest: Forest) }
+}
+fn induction(T: Tree -> Sort, F: Forest -> Sort,
+    node: Pi(|n: Nat, xs: Forest| F(xs) -> T(Node(n, xs))),
+    empty: F(Empty),
+    link: Pi(|t: Tree, xs: Forest| T(t) -> F(xs) -> F(Link(t, xs)))) ->
+    Sigma(|trees: Pi(|t: Tree| T(t))| Pi(|xs: Forest| F(xs))) {
+    (|t: Tree| match t : (|u: Tree| T(u), |ys: Forest| F(ys)) {
+        Node(n, xs, ih) => node(n, xs, ih),
+        Empty => empty,
+        Link(u, ys, a, b) => link(u, ys, a, b)
+    },
+    |xs: Forest| match xs : (|u: Tree| T(u), |ys: Forest| F(ys)) {
+        Node(n, ys, ih) => node(n, ys, ih),
+        Empty => empty,
+        Link(u, ys, a, b) => link(u, ys, a, b)
+    })
+}
+fn fold(A: Sort, B: Sort, node: Nat -> B -> A, nil: B, link: A -> B -> B) ->
+    Sigma(|trees: Tree -> A| Forest -> B) {
+    induction(|t: Tree| A, |xs: Forest| B,
+        |n: Nat, xs: Forest| node(n), nil, |t: Tree, xs: Forest| link)
+}
+fn append(xs: Forest, ys: Forest) -> Forest {
+    match xs {
+        Node(_, _) => Empty,
+        Empty => ys,
+        Link(t, _, _, ih) => Link(t, ih)
+    }
+}
+fn single(t: Tree) -> Forest { Link(t, Empty) }
+fn snoc(t: Tree, xs: Forest) -> Forest { append(xs, single(t)) }
+fn mirror(t: Tree) -> Tree { fold(Tree, Forest, Node, Empty, snoc).0(t) }
+fn reflect(xs: Forest) -> Forest { fold(Tree, Forest, Node, Empty, snoc).1(xs) }
+
+theorem cong(A: Sort, B: Sort, f: A -> B, implicit x: A, implicit y: A, p: x == y):
+    f(x) == f(y) =
+    J(|z: A, e: x == z| f(x) == f(z), Refl(), p);
+theorem chain(A: Sort, implicit x: A, implicit y: A, implicit z: A,
+    p: x == y, q: y == z): x == z =
+    J(|w: A, e: y == w| x == w, p, q);
+
+theorem rightUnit(xs: Forest): append(xs, Empty) == xs {
+    match xs : (|t: Tree| Unit, |ys: Forest| append(ys, Empty) == ys) {
+        Node(_, _) => (),
+        Empty => Refl(),
+        Link(t, _, _, ih) => cong(Forest, Forest, Link(t), ih)
+    }
+}
+theorem assoc(xs: Forest, ys: Forest, zs: Forest):
+    append(append(xs, ys), zs) == append(xs, append(ys, zs)) {
+    match xs : (|t: Tree| Unit, |ws: Forest|
+        append(append(ws, ys), zs) == append(ws, append(ys, zs))) {
+        Node(_, _) => (),
+        Empty => Refl(),
+        Link(t, _, _, ih) => cong(Forest, Forest, Link(t), ih)
+    }
+}
+
+theorem sym(A: Sort, implicit x: A, implicit y: A, p: x == y): y == x =
+    J(|z: A, e: x == z| z == x, Refl(), p);
+theorem reverseAppend(xs: Forest, ys: Forest):
+    reflect(append(xs, ys)) == append(reflect(ys), reflect(xs)) {
+    match xs : (|t: Tree| Unit, |ws: Forest|
+        reflect(append(ws, ys)) == append(reflect(ys), reflect(ws))) {
+        Node(_, _) => (),
+        Empty => sym(Forest, rightUnit(reflect(ys))),
+        Link(t, r, _, ih) => chain(Forest,
+            cong(Forest, Forest, snoc(mirror(t)), ih),
+            assoc(reflect(ys), reflect(r), single(mirror(t))))
+    }
+}
+theorem reverseSnoc(t: Tree, xs: Forest):
+    reflect(snoc(t, xs)) == Link(mirror(t), reflect(xs)) =
+    reverseAppend(xs, single(t));
+theorem linkEq(implicit t: Tree, implicit u: Tree, implicit xs: Forest, implicit ys: Forest,
+    a: t == u, b: xs == ys): Link(t, xs) == Link(u, ys) =
+    chain(Forest, cong(Tree, Forest, |v: Tree| Link(v, xs), a),
+        cong(Forest, Forest, Link(u), b));
+
+fn TreeInv(t: Tree) -> Sort { mirror(mirror(t)) == t }
+fn ForestInv(xs: Forest) -> Sort { reflect(reflect(xs)) == xs }
+theorem involution:
+    Sigma(|trees: Pi(|t: Tree| TreeInv(t))| Pi(|xs: Forest| ForestInv(xs))) =
+    induction(TreeInv, ForestInv,
+        |n: Nat, xs: Forest, ih: ForestInv(xs)| cong(Forest, Tree, Node(n), ih),
+        Refl(),
+        |t: Tree, xs: Forest, a: TreeInv(t), b: ForestInv(xs)|
+            chain(Forest, reverseSnoc(mirror(t), reflect(xs)), linkEq(a, b)));
+theorem mirrorTwice(t: Tree): mirror(mirror(t)) == t = involution.0(t);
+theorem reflectTwice(xs: Forest): reflect(reflect(xs)) == xs = involution.1(xs);
+
+// Replace repeated appends at the end of sibling lists with a tail argument.
+// The two carriers of the fold now differ.
+fn push(t: Tree, k: Forest -> Forest, acc: Forest) -> Forest {
+    k(Link(t, acc))
+}
+fn build(n: Nat, k: Forest -> Forest) -> Tree { Node(n, k(Empty)) }
+fn identity(xs: Forest) -> Forest { xs }
+fn fast(t: Tree) -> Tree {
+    fold(Tree, Forest -> Forest, build, identity, push).0(t)
+}
+fn onto(xs: Forest) -> Forest -> Forest {
+    fold(Tree, Forest -> Forest, build, identity, push).1(xs)
+}
+fn FastTree(t: Tree) -> Sort { fast(t) == mirror(t) }
+fn FastForest(xs: Forest) -> Sort {
+    Pi(|acc: Forest| onto(xs, acc) == append(reflect(xs), acc))
+}
+theorem pushSound(t: Tree, xs: Forest, a: FastTree(t), b: FastForest(xs), acc: Forest):
+    onto(Link(t, xs), acc) == append(reflect(Link(t, xs)), acc) =
+    chain(Forest, b(Link(fast(t), acc)),
+        chain(Forest,
+            cong(Forest, Forest, append(reflect(xs)),
+                cong(Tree, Forest, |u: Tree| Link(u, acc), a)),
+            sym(Forest, assoc(reflect(xs), single(mirror(t)), acc))));
+theorem fastSound:
+    Sigma(|trees: Pi(|t: Tree| FastTree(t))| Pi(|xs: Forest| FastForest(xs))) =
+    induction(FastTree, FastForest,
+        |n: Nat, xs: Forest, ih: FastForest(xs)|
+            cong(Forest, Tree, Node(n), chain(Forest, ih(Empty), rightUnit(reflect(xs)))),
+        |acc: Forest| Refl(), pushSound);
+theorem fastTwice(t: Tree): fast(fast(t)) == t =
+    chain(Tree, fastSound.0(fast(t)),
+        chain(Tree, cong(Tree, Tree, mirror, fastSound.0(t)), mirrorTwice(t)));
+
+// A zipper frame holds the siblings to the left in reverse order.
+// Moving either way is constant work. Closing a frame pays for its left side.
+inductive Path {
+    Top,
+    Frame(n: Nat, left: Forest, right: Forest, up: Path)
+}
+fn restore(left: Forest, right: Forest) -> Forest {
+    match left : (|t: Tree| Unit, |xs: Forest| Forest -> Forest) {
+        Node(_, _) => (),
+        Empty => identity,
+        Link(t, _, _, k) => |acc: Forest| k(Link(t, acc))
+    }(right)
+}
+fn plug(p: Path) -> Tree -> Tree {
+    match p {
+        Top => |t: Tree| t,
+        Frame(n, l, r, _, k) => |t: Tree| k(Node(n, restore(l, Link(t, r))))
+    }
+}
+theorem focusRight(p: Path, n: Nat, l: Forest, t: Tree, u: Tree, r: Forest):
+    plug(Frame(n, l, Link(u, r), p), t) == plug(Frame(n, Link(t, l), r, p), u) =
+    Refl();
+theorem descend(p: Path, n: Nat, t: Tree, r: Forest):
+    plug(Frame(n, Empty, r, p), t) == plug(p, Node(n, Link(t, r))) =
+    Refl();
+fn compose(p: Path, q: Path) -> Path {
+    match p {
+        Top => q,
+        Frame(n, l, r, _, ih) => Frame(n, l, r, ih)
+    }
+}
+theorem composeSound(p: Path, q: Path):
+    Pi(|t: Tree| plug(compose(p, q), t) == plug(q, plug(p, t))) {
+    match p {
+        Top => |t: Tree| Refl(),
+        Frame(n, l, r, _, ih) => |t: Tree| ih(Node(n, restore(l, Link(t, r))))
+    }
+}
+
+// Reflecting a focus swaps the sibling stacks and mirrors each entry.
+// The stacks themselves must keep their order (nearest sibling first).
+fn siblings(xs: Forest) -> Forest {
+    match xs {
+        Node(_, _) => Empty,
+        Empty => Empty,
+        Link(t, _, _, ih) => Link(mirror(t), ih)
+    }
+}
+fn flipPath(p: Path) -> Path {
+    match p {
+        Top => Top,
+        Frame(n, l, r, _, ih) => Frame(n, siblings(r), siblings(l), ih)
+    }
+}
+theorem siblingsTwice(xs: Forest): siblings(siblings(xs)) == xs {
+    match xs : (|t: Tree| Unit, |ys: Forest| siblings(siblings(ys)) == ys) {
+        Node(_, _) => (),
+        Empty => Refl(),
+        Link(t, _, _, ih) => linkEq(mirrorTwice(t), ih)
+    }
+}
+theorem flipFrame(n: Nat, l: Forest, r: Forest, p: Path, q: Path, h: p == q):
+    Frame(n, siblings(siblings(l)), siblings(siblings(r)), p) == Frame(n, l, r, q) =
+    by { rewrite_exact(siblingsTwice(l), siblingsTwice(r), h) };
+theorem flipTwice(p: Path): flipPath(flipPath(p)) == p {
+    match p {
+        Top => Refl(),
+        Frame(n, l, r, q, ih) => flipFrame(n, l, r, flipPath(flipPath(q)), q, ih)
+    }
+}
+theorem restoreAppend(xs: Forest):
+    Pi(|ys: Forest, zs: Forest|
+        restore(xs, append(ys, zs)) == append(restore(xs, ys), zs)) {
+    match xs : (|t: Tree| Unit, |ws: Forest|
+        Pi(|ys: Forest, zs: Forest|
+            restore(ws, append(ys, zs)) == append(restore(ws, ys), zs))) {
+        Node(_, _) => (),
+        Empty => |ys: Forest, zs: Forest| Refl(),
+        Link(t, _, _, ih) => |ys: Forest, zs: Forest| ih(Link(t, ys), zs)
+    }
+}
+theorem restoreMirror(xs: Forest):
+    Pi(|acc: Forest| restore(siblings(xs), acc) == append(reflect(xs), acc)) {
+    match xs : (|t: Tree| Unit, |ws: Forest|
+        Pi(|acc: Forest| restore(siblings(ws), acc) == append(reflect(ws), acc))) {
+        Node(_, _) => (),
+        Empty => |acc: Forest| Refl(),
+        Link(t, r, _, ih) => |acc: Forest|
+            chain(Forest, ih(Link(mirror(t), acc)),
+                sym(Forest, assoc(reflect(r), single(mirror(t)), acc)))
+    }
+}
+
+theorem reflectRestore(l: Forest):
+    Pi(|r: Forest| reflect(restore(l, r)) == append(reflect(r), siblings(l))) {
+    match l : (|t: Tree| Unit, |xs: Forest|
+        Pi(|r: Forest| reflect(restore(xs, r)) == append(reflect(r), siblings(xs)))) {
+        Node(_, _) => (),
+        Empty => |r: Forest| sym(Forest, rightUnit(reflect(r))),
+        Link(t, xs, _, ih) => |r: Forest|
+            chain(Forest, ih(Link(t, r)), assoc(reflect(r), single(mirror(t)), siblings(xs)))
+    }
+}
+theorem flipLevel(l: Forest, t: Tree, r: Forest):
+    restore(siblings(r), Link(mirror(t), siblings(l))) == reflect(restore(l, Link(t, r))) =
+    chain(Forest, restoreMirror(r, Link(mirror(t), siblings(l))),
+        sym(Forest, chain(Forest, reflectRestore(l, Link(t, r)),
+            assoc(reflect(r), single(mirror(t)), siblings(l)))));
+theorem plugMirror(p: Path):
+    Pi(|t: Tree| plug(flipPath(p), mirror(t)) == mirror(plug(p, t))) {
+    match p {
+        Top => |t: Tree| Refl(),
+        Frame(n, l, r, q, ih) => |t: Tree|
+            chain(Tree,
+                cong(Tree, Tree, plug(flipPath(q)),
+                    cong(Forest, Tree, Node(n), flipLevel(l, t, r))),
+                ih(Node(n, restore(l, Link(t, r)))))
+    }
+}
+
+fn leaf(n: Nat) -> Tree { Node(n, Empty) }
+fn middle -> Path {
+    Frame(2, single(leaf(3)), single(leaf(5)),
+        Frame(0, single(leaf(1)), Empty, Top))
+}
+theorem editMirrored:
+    plug(flipPath(middle), leaf(9)) ==
+    Node(0, Link(Node(2, Link(leaf(5), Link(leaf(9), single(leaf(3))))), single(leaf(1)))) =
+    Refl();
