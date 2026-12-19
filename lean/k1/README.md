@@ -1,22 +1,23 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All seven modules
-use only Lean and Std. The audit lists all 94 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All eight modules
+use only Lean and Std. The audit lists all 97 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
+  echo 'import K1.CheckSound'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 94 public theorems are checked without admitted proofs or project axioms.
+All 97 public theorems are checked without admitted proofs or project axioms.
 The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 
 | Namespace | Checked public theorems |
@@ -34,6 +35,7 @@ The audit may report Lean's `propext`, `Quot.sound` and `Classical.choice`.
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
 | K1.Nominal | `independent`, `list_positive`, `vec_positive`, `only_proj` |
+| K1.CheckSound | `infer_sound`, `convert_sound`, `check_sound` |
 
 ## Reading the judgments
 
@@ -59,7 +61,38 @@ lambda. Sigma eta observes both projections. There is no coinductive eta.
 comparison traces with an abstract synthesis graph. Neutral prefixes stay
 rigid. Forcing can reduce a stuck eliminator's operand where Rust retains
 the original. Linking these traces to typed conversion and proving executable
-checker refinement remain open.
+Rust checker refinement remain open.
+
+## Executable checker
+
+`K1.CheckSound` covers every constructor of `K1.Expr`, including strict
+equality, both empty eliminators, `UnsquashEmpty` and globals. For any
+signature D, depth n and context G, the three guarantees are
+
+* `infer D n G e = some A` implies `HasType D G e A`.
+* `check D n G e A = true` implies `HasType D G e A`.
+* `convert D n G A B = some u` implies `Conv D G (.Sort u) A B`.
+
+Synthesis returns a direct derivation internally. Checking accepts an
+exact type match or uses typed conversion. Comparison follows weak-head
+steps on either side, checking every vertex at a common sort. It also
+descends through Pi and Squash. The compiler erases the proofs. The
+`#guard` examples in the module run during the build.
+
+`fuel` suggests depth 64. Each synthesis or comparison layer calls the
+preceding layer, with zero returning `none` (checking reports `false`).
+Depth does not bound total work, structural traversals or signature calls.
+Failure is inconclusive. Formation and elimination require syntactically
+visible heads, including a literal Sigma annotation for pairs. Search
+does not try the special `freshApp` rule, eta, irrelevance, literal
+expansion or other congruences. Conversion compares types only.
+
+The implications require no extra hypotheses. As with the judgments,
+callers supply a valid signature and well-formed context for the intended
+interpretation. Lookup checks arity and level validity and trusts the
+instantiated types and bodies. Checking does not separately validate an
+exactly matching expected type. Completeness, correspondence to the
+abstract traces or Rust, and soundness in the bounded model remain open.
 
 ## Scope
 
