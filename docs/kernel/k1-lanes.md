@@ -56,6 +56,10 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 | **J — `syntax-v2-polish`** | `k1/syntax-v2-polish` (merged) | `crates/syntax-v2`: AST formatter + round-trip tests, 10k deterministic fuzz suite, flat-1k 41→51 MB/s | +487/−54 | `6b2699b9-985c-83e9-bfe8-35a5be4f70cf` | **merged** (`3ee263a19`, 14+1 pass, clippy clean) | — |
 | **K — `scale-design`** | `k1/scale-design` (merged) | `docs/kernel/k1-mathlib-100x.md`: mmap decl store, lazy cutoff, flat `ExprId` arena, Heather-in-Heather roadmap | 454 doc | `6b2699c9-7900-83e9-b344-ee889e29f0d0` | **merged** (`e72253b09`) | — |
 | **L — `runtime-gen-ipc`** | `perf/runtime-generator-ipc` (merged) | Legacy Heather: cut generator reply handles −74.3% / peak −79.0% (`host.rs` + `run/src/lib.rs`) | +60/−49 | `6b2699d9-9724-83e9-aa34-ed6b4f9240f0` | **merged** (`bccab5c37`, `HEATHER_READS=check` green) | — |
+| **M — `k1-cli`** | `k1/cli` | New `crates/k1-cli`: `check`/`fmt`/`wire`/`replay`/`parse` with caret spans | ~250–450 | `6b26a122-e0a0-83ea-923d-10003b99b0f4` | running (launched from `190d58ac4`) | — |
+| **N — `real-slice`** | `k1/real-slice` | New `crates/k1-corpus`: nontrivial `std`/`c0`/`codata`/instance corpus + `NOTES.md` | corpus | `6b26a16c-8258-83ea-9366-7965965000cf` | running (launched from `190d58ac4`) | — |
+| **Review — `elab-v2-fixes`** | read-only | Fresh audit of `a32e1be53` (`elab-v2` recursion guard, fuel, `Squash`, levels, pruning, indexing) | read-only | `6b26a17a-2af4-83ea-95ae-1f25aae860c4` | running (launched from `190d58ac4`) | — |
+| **O — `k1-modules`** | `k1/modules` | New `crates/k1-modules`: segments, interface cutoff, lazy bodies, parallel DAG cache | ~500–800 | `6b26a18a-2668-83ea-9990-e711bd57d0fc` | running (launched from `190d58ac4`) | — |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
 
