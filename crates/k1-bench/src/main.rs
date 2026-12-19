@@ -4,6 +4,7 @@
 mod frontend;
 mod kernel;
 mod mathlib;
+mod unified;
 
 #[rustfmt::skip]
 #[allow(dead_code)]
@@ -148,13 +149,22 @@ fn main() {
     let mut json = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
-            "--quick" | "--full" | "--million" | "--mathlib" if mode.is_none() => mode = Some(arg),
+            "--quick" | "--full" | "--million" | "--mathlib" | "--unified" if mode.is_none() => {
+                mode = Some(arg)
+            }
             "--json" => json = true,
             _ => {
-                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json]");
+                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json] or --unified");
                 std::process::exit(if arg == "--help" { 0 } else { 2 });
             }
         }
+    }
+    if mode.as_deref() == Some("--unified") {
+        if json {
+            eprintln!("--unified produces Markdown only");
+            std::process::exit(2);
+        }
+        return unified::run();
     }
     let million = mode.as_deref() == Some("--million");
     let samples = if matches!(mode.as_deref(), None | Some("--quick")) {

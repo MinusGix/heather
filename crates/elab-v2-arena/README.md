@@ -2,12 +2,12 @@
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
-After solving, only reachable roots are copied to an interning
+After solving, only reachable roots are copied to a non-interning
 `k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. The
 module checkpoints before exporting inputs. On rejection, `add_checked`
 rewinds terms automatically. Export and block errors rewind explicitly.
 The module also truncates its level table. Recovery is constant in the
-committed prefix and removes only newly interned inputs. Failed declarations
+committed prefix and removes only new inputs. Failed declarations
 publish no names, instances, signatures or callbacks.
 
 `Module::extend_with` passes `Checked::Term`, `Checked::Block` or `Checked::Coind` to the
@@ -19,7 +19,9 @@ construct a reference environment or Arc expressions.
 ## Supported fragment
 
 - Monomorphic positional calls, typed lambdas, implicit pattern assignment,
-  Nat elimination and equality. Local lets share their values under
+  Nat elimination and equality. Nat literals accept decimal, hexadecimal
+  (`0x`), binary (`0b`) and octal (`0o`) digits with optional underscore
+  separators and checked `u64` bounds. Local lets share their values under
   binders. A lambda application keeps even unused annotations and proofs
   subject to kernel checking.
 - Universe holes in `Sort(_)` and `Sort(?u)`, natural offsets and binary

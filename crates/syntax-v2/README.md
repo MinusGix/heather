@@ -124,9 +124,10 @@ The formatter canonicalizes equality to `==`, bindings to `:=` and typed
 
 Option C recognizes an adjacent `<` after a path (including `@f`), universe application or
 projection. It scans up to 128 tokens including the opener for a matching
-`>`, balancing nested angles, parentheses and brackets. A following name,
-literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec` or `by` favors
-comparison. Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
+`>`, balancing nested generics, parentheses, brackets and `⟨…⟩` constructors.
+Arguments can include `≈` and `++`. A following name, literal, `Sort`, `_`, `@`,
+`-`, `!`, `¬`, `⟨`, `match`, `if`, `corec` or `by` favors comparison.
+Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
 so `List<Option<Nat>>` nests two applications.
 
 A following `(` starts a call, as in `a<b>(c)` and `f(a<b, c>(d))` (matching
