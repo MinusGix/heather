@@ -52,7 +52,8 @@ fn define(env: &mut Env, body: Expr) -> Expr {
 }
 
 // Observe only after WHNF at each demanded node. Fixtures use Nat fields,
-// direct recursive children and one explicit path field.
+// direct recursive children and evidence. Infer closed field arguments
+// independently of the lowering pass, including instantiated parameters.
 fn kernel(env: &Env, e: &Expr) -> String {
     let w = env.whnf(0, e, FUEL).unwrap();
     match &*w {
@@ -73,7 +74,13 @@ fn kernel(env: &Env, e: &Expr) -> String {
             let xs = fields
                 .iter()
                 .zip(&args[args.len() - fields.len()..])
-                .filter(|(f, _)| !matches!(f,Plain(t) if matches!(**t,Id(..))))
+                .filter(|(_, x)| {
+                    let ty = env.infer(0, x, FUEL).unwrap();
+                    !matches!(
+                        *env.whnf(0, &ty, FUEL).unwrap(),
+                        Id(..) | SEq(..) | Squash(_)
+                    )
+                })
                 .map(|(_, x)| kernel(env, x))
                 .collect::<Vec<_>>();
             format!("{minor}[{}]", xs.join(","))
@@ -177,19 +184,25 @@ fn compiled(src: String, capacity: usize, expected: &str) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("nm unavailable"),
         Err(e) => panic!("{e}"),
     }
+    let mut hosted = Command::new(cc);
+    hosted
+        .current_dir(&dir)
+        .args(["-std=c99", "-Wall", "-Wextra", "-Werror", "test.c"]);
+    let sanitize = std::env::var_os("K1_SANITIZE").is_some();
+    if sanitize {
+        // Instrument both translation units. Keep the freestanding object check above.
+        hosted.args([
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=all",
+            "-no-pie",
+            "program.c",
+        ]);
+    } else {
+        hosted.arg("program.o");
+    }
     assert!(
-        Command::new(cc)
-            .current_dir(&dir)
-            .args([
-                "-std=c99",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "test.c",
-                "program.o",
-                "-o",
-                "test"
-            ])
+        hosted
+            .args(["-o", "test"])
             .arg(format!("-DCAPACITY={capacity}"))
             .status()
             .unwrap()
@@ -197,7 +210,18 @@ fn compiled(src: String, capacity: usize, expected: &str) {
     );
     let out = Command::new(dir.join("test")).output().unwrap();
     fs::remove_dir_all(dir).unwrap();
-    assert!(out.status.success());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if sanitize {
+        assert!(
+            out.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
@@ -232,6 +256,11 @@ fn arithmetic() {
 
 fn block(params: Vec<Expr>, ctors: Vec<Vec<heather_k1::FieldDecl>>) -> Env {
     let mut env = Env::default();
+    add_block(&mut env, params, ctors);
+    env
+}
+
+fn add_block(env: &mut Env, params: Vec<Expr>, ctors: Vec<Vec<heather_k1::FieldDecl>>) {
     let ctors = ctors
         .into_iter()
         .map(|fields| CtorDecl {
@@ -252,7 +281,6 @@ fn block(params: Vec<Expr>, ctors: Vec<Vec<heather_k1::FieldDecl>>) -> Env {
         FUEL,
     )
     .unwrap();
-    env
 }
 fn generic() -> Vec<Expr> {
     vec![Sort(L::zero()).expr()]
@@ -309,6 +337,66 @@ fn fold(t: Expr, base: Expr, step: Expr, xs: Expr) -> Expr {
         fun(lam(list(), lam(t, step))),
         xs,
     ])
+}
+
+// Build deep values with a shallow term so the guard is exercised at run time.
+fn chain(ty: Expr, base: Expr, next: Expr, count: u64) -> Expr {
+    ElimNat(fun(ty.clone()), base, fun(lam(ty, next)), n(count)).expr()
+}
+
+fn depth_fault(env: &Env, e: Expr) {
+    let p = erase(env, &e).unwrap();
+    assert!(matches!(p.run(FUEL), Err(Error::DepthLimit)));
+    compiled(p.c99(), 8192, "fault 4");
+}
+
+#[test]
+fn closure_depth() {
+    let env = Env::default();
+    let run = |count| {
+        chain(
+            Pi(Nat.expr(), Nat.expr()).expr(),
+            fun(v(0)),
+            fun(succ(v(1).app(v(0)))),
+            count,
+        )
+        .app(n(0))
+    };
+    oracle(&env, run(16), "16");
+    depth_fault(&env, run(512));
+    // Destroying the captured environments after a fault must also be bounded.
+    assert!(matches!(
+        erase(&env, &run(50_000)).unwrap().run(FUEL),
+        Err(Error::DepthLimit)
+    ));
+}
+
+#[test]
+fn fold_depth() {
+    let env = block(
+        generic(),
+        vec![
+            vec![],
+            vec![
+                Plain(v(0)),
+                Rec {
+                    member: 0,
+                    tele: vec![],
+                    indices: vec![],
+                },
+            ],
+        ],
+    );
+    let length = |count| {
+        fold(
+            Nat.expr(),
+            n(0),
+            succ(v(0)),
+            chain(list(), nil(), cons(v(1), v(0)), count),
+        )
+    };
+    oracle(&env, length(16), "16");
+    depth_fault(&env, length(512));
 }
 
 #[test]
@@ -372,6 +460,61 @@ fn evidence_and_pairs() {
     oracle(&env, Triv(L::zero()).expr(), "()");
     let id = lam(Sort(L::zero()).expr(), lam(v(0), v(0)));
     oracle(&env, id.apps([Nat.expr(), n(11)]), "11");
+}
+
+#[test]
+fn interleaved_evidence() {
+    let env = &mut Env::default();
+    let id = define(env, Id(Nat.expr(), n(0), n(0)).expr());
+    let eq = define(env, SEq(Nat.expr(), n(1), n(1)).expr());
+    let sq = define(env, Squash(Nat.expr()).expr());
+    let refl = Refl(Nat.expr(), n(0)).expr();
+    let strict = SRefl(Nat.expr(), n(1)).expr();
+    let witness = MkSquash(Nat.expr(), n(9)).expr();
+    add_block(
+        env,
+        vec![],
+        vec![
+            vec![],
+            vec![
+                Plain(Nat.expr()),
+                Plain(id.clone()),
+                Plain(Nat.expr()),
+                Plain(eq.clone()),
+                Plain(sq.clone()),
+                Rec {
+                    member: 0,
+                    tele: vec![],
+                    indices: vec![],
+                },
+            ],
+        ],
+    );
+    let node = |x, y, t| c(5).apps([n(x), refl.clone(), n(y), strict.clone(), witness.clone(), t]);
+    let tree = node(2, 3, node(5, 7, c(4)));
+    oracle(env, tree.clone(), "2[2,3,2[5,7,1[]]]");
+    let add = define(env, fun(fun(iter(v(1), succ(v(0)), v(0)))));
+    // x, id, y, eq, squash, tail, ih. The recursive child moves from slot 5 to 2.
+    let sum = add.apps([v(6), add.apps([v(4), v(0)])]);
+    let step = fun(lam(
+        id.clone(),
+        fun(lam(eq.clone(), lam(sq.clone(), lam(c(3), fun(sum))))),
+    ));
+    oracle(
+        env,
+        rec(6).apps([lam(c(3), Nat.expr()), n(0), step, tree]),
+        "17",
+    );
+
+    // Return two closures across erased binders and distinguish all three live locals.
+    let pair = |a, b| Pair(Sigma(Nat.expr(), Nat.expr()).expr(), a, b).expr();
+    let body = pair(v(5), add.apps([v(3), v(0)]));
+    let capture = fun(lam(id, fun(lam(eq, lam(sq, fun(body))))));
+    oracle(
+        env,
+        capture.apps([n(11), refl, n(20), strict, witness, n(3)]),
+        "(11,23)",
+    );
 }
 
 #[test]
@@ -619,6 +762,31 @@ fn streams() {
         nth.apps([n(8), map.apps([fun(succ(succ(v(0)))), xs])]),
         "15",
     );
+    let mapped = |count| {
+        head.app(chain(
+            stream.clone(),
+            nats.app(n(5)),
+            map.apps([fun(succ(v(0))), v(0)]),
+            count,
+        ))
+    };
+    oracle(env, mapped(8), "13");
+    depth_fault(env, mapped(512));
+
+    // Fibonacci stream with state (a,b) and transition (b,a+b).
+    let state = Sigma(Nat.expr(), Nat.expr()).expr();
+    let pair = |a, b| Pair(state.clone(), a, b).expr();
+    let a = Fst(v(0)).expr();
+    let b = Snd(v(0)).expr();
+    let next = pair(b.clone(), iter(a.clone(), succ(v(0)), b));
+    let fib = build.apps([
+        state.clone(),
+        lam(state.clone(), a),
+        lam(state.clone(), next),
+        pair(n(0), n(1)),
+    ]);
+    oracle(env, nth.apps([n(12), fib]), "144");
+
     // Evaluating the expression that produces the unused tail step would overflow.
     let bad = fun(fun(v(0))).app(succ(n(u64::MAX)));
     let lazy = build.apps([Nat.expr(), fun(v(0)), bad, n(7)]);
