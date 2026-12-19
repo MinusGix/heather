@@ -263,7 +263,19 @@ impl Elab<'_> {
         Ok(bind(dom,body,true))
     }
     pub(super) fn match_term(&mut self, scrut: Idx, annotation: Option<Idx>,
-                            arms: &[Node<Arm>], expected: &E, span: Span) -> Result<E> {
+                            arms: &[Node<Arm>], expected: Option<&E>, span: Span) -> Result<(E,E)> {
+        // In synthesis mode infer one common result from the branches.
+        // Abstracting the scrutinee in a fresh meta's context would turn
+        // its pattern spine into constructor applications.
+        let infer = expected.is_none();
+        let result = if let Some(t) = expected { t.clone() } else {
+            let level = self.fresh_level(span)?;
+            self.fresh(span,Sort(level).expr())?
+        };
+        let expected = &result;
+        let finish = |el: &Self, value| {
+            Ok((value,if infer { el.zonk(&result)? } else { result.clone() }))
+        };
         let (x,ty) = self.infer(scrut)?;
         let ty = self.whnf(&ty)?;
         let defining = (self.defining == Some(scrut)).then_some(&x);
@@ -288,6 +300,8 @@ impl Elab<'_> {
             let m = if let Some(i) = annotation {
                 let sort = Sort(self.sort_of(expected)?).expr();
                 self.check(i,&Pi(Nat.expr(),sort).expr())?
+            } else if infer {
+                Lam(Nat.expr(),self.up(expected,1)?).expr()
             } else { motive(self.work.get_mut(),&[Nat.expr()],std::slice::from_ref(&x),expected)? };
             let (ps,z) = take(&mut cases,"Zero")?;
             if !ps.is_empty() { return Err(err("Zero takes no arguments")) }
@@ -299,7 +313,7 @@ impl Elab<'_> {
             let step = self.minor(defining, ps, s, step_ty, 1, &[Some(0)])?;
             if defining.is_some() { self.check_fold(&x,&[base.clone(),step.clone()])? }
             self.unify(&m.app(x.clone()),expected,span)?;
-            return Ok(ElimNat(m,base,step,x).expr().apps(args))
+            return finish(self,ElimNat(m,base,step,x).expr().apps(args))
         }
         let (h,args) = ty.spine();
         let Const(id,us) = &**h else { return Err(err("expected inductive scrutinee")) };
@@ -340,7 +354,7 @@ impl Elab<'_> {
                 let (dom,_) = strip_pi(goal);
                 if let Some(case) = &split {
                     self.split_motive(case,&dom,expected,&level)?
-                } else if j==*id { motive(self.work.get_mut(),&dom,&targets,expected)? }
+                } else if j==*id && !infer { motive(self.work.get_mut(),&dom,&targets,expected)? }
                 else { bind(&dom,self.up(expected,dom.len())?,true) }
             };
             self.apply_known(&mut term,&mut ty,m)?;
@@ -379,7 +393,7 @@ impl Elab<'_> {
         if defining.is_some() { self.check_fold(&x,&branches)? }
         for t in targets { self.apply_known(&mut term,&mut ty,t)? }
         self.unify(&ty,expected,span)?;
-        Ok(term.apps(initial))
+        finish(self,term.apps(initial))
     }
     // An IH computes the fold with the original environment. Once a self
     // call uses one, no branch may close over the original scrutinee.

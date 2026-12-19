@@ -46,7 +46,10 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   explicit result. Mutual headers share the parameter telescope. Only
   uniform occurrences at the end of a field telescope become recursive
   fields. K1 enforces positivity and independence of recursive children.
-- A match needs an expected type. Use one flat arm per constructor, across
+- Local lets retain their equations during conversion. A directly returned
+  let can check its value against the block's expected type.
+- A match can infer a common result type from its arms. Supply an expected
+  type for dependent motive inference. Use one flat arm per constructor, across
   the entire block. A pattern binds constructor fields, then optionally all
   induction hypotheses in recursive field order. This exposes mutual folds
   without recursive global definitions. Variable indices and the target are
@@ -55,7 +58,9 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   discriminate zero from successor. Arms provably on the other side
   may be omitted, as in `match xs { Cons(_, x, _) => x }` at length Succ(n).
   Implicit recursive calls require an unannotated match as the whole
-  function body. Pass a direct child. Nat folds and first-order, unindexed
+  function body. Pass a direct child. Arguments after the recursive header
+  apply to its result, so `f(k, x)` can abbreviate `f(k)(x)` for a one-argument
+  fold returning a function. Nat folds and first-order, unindexed
   nonmutual folds generalize explicit parameters whose types do not mention
   the parent and which occur in no later parameter type. Named induction
   hypotheses use the current arguments. Other parameters must stay fixed
@@ -77,11 +82,11 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   may change indices. The seed type stays constant across indices.
 - `inst fn`, `inst theorem` and `inst axiom` register a candidate by the
   head constant of its conclusion. Local instance binders take precedence,
-  then newer candidates in that bucket. For a rigid first argument, search
-  merges matching heads with generic candidates in declaration order,
-  newest first. If the first argument is headed by an unsolved hole,
+  then newer candidates in that bucket. A trie indexes each argument by
+  rigid head. Flexible positions on either side match all heads. Search
+  merges matching leaves in declaration order, newest first. If the first argument is headed by an unsolved hole,
   search waits for its assignment and retries with the original local
-  instances. Other unindexed goals scan the whole bucket. After matching the conclusion,
+  instances. After matching the conclusion,
   only `inst` premises trigger recursive search. Revisiting a class requires
   a structurally smaller goal. This conservative rule can reject same-size
   conversions. Unresolved candidate arguments cause backtracking.

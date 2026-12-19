@@ -1,51 +1,82 @@
 use super::*;
+use std::collections::BinaryHeap;
 
 #[derive(Debug, Eq, PartialEq, Hash)]
 pub(super) enum Head { Literal(u64), Nat, Nominal(u32) }
 
-// Discriminate on the first class argument only when both heads are
-// rigid. Reducible aliases, projections, variables and holes may match anything.
-pub(super) fn key(env: &k::Env, goal: &E) -> Option<Head> {
+// A missing head is a wildcard on either side. In particular, transparent
+// aliases and projections can compute to any of the rigid heads.
+pub(super) fn key(env: &k::Env, goal: &E) -> Vec<Option<Head>> {
     let (class,args) = goal.spine();
-    let Const(id,_) = **class else { return None };
-    if !matches!(env.decl(id).ok()?.kind,Kind::Axiom | Kind::Opaque | Kind::Ind | Kind::CoInd) {
-        return None
+    if !matches!(**class, Const(id,_) if env.decl(id).is_ok_and(|d|
+        matches!(d.kind,Kind::Axiom | Kind::Opaque | Kind::Ind | Kind::CoInd))) {
+        return vec![]
     }
-    match &**args.first()?.spine().0 {
+    args.iter().map(|arg| match &**arg.spine().0 {
         Zero => Some(Head::Literal(0)),
         NatLit(n) => Some(Head::Literal(*n)),
         Nat => Some(Head::Nat),
         Const(i,_) if matches!(env.decl(*i).ok()?.kind,Kind::Ind | Kind::CoInd | Kind::Ctor { .. })
             => Some(Head::Nominal(*i)),
         _ => None,
-    }
+    }).collect()
+}
+
+// One trie per class. Store links as indices so long telescopes need no
+// recursive traversal or recursive drop.
+#[derive(Default,Debug)]
+struct Branch {
+    children: HashMap<Option<Head>,usize>,
+    entries: Vec<usize>,
 }
 
 #[derive(Default,Debug)]
 pub(super) struct Bucket {
     names: Vec<String>,
-    rigid: HashMap<Head,Vec<usize>>,
-    fallback: Vec<usize>,
+    nodes: Vec<Branch>,
 }
 impl Bucket {
-    pub(super) fn insert(&mut self, name: String, key: Option<Head>) {
-        let ids = match key {
-            Some(k) => self.rigid.entry(k).or_default(),
-            None => &mut self.fallback,
-        };
-        ids.push(self.names.len());
+    pub(super) fn insert(&mut self, name: String, key: Vec<Option<Head>>) {
+        if self.nodes.is_empty() { self.nodes.push(Branch::default()); }
+        let mut node = 0;
+        for head in key {
+            let next = self.nodes.len();
+            node = *self.nodes[node].children.entry(head).or_insert(next);
+            if node == next { self.nodes.push(Branch::default()); }
+        }
+        self.nodes[node].entries.push(self.names.len());
         self.names.push(name);
     }
-    fn candidates(&self, key: Option<Head>) -> impl Iterator<Item=&String> {
-        let mut all = (0..self.names.len()).rev();
-        let mut exact = key.as_ref().and_then(|k| self.rigid.get(k))
-            .into_iter().flatten().rev().peekable();
-        let mut other = self.fallback.iter().rev().peekable();
+    fn candidates(&self, key: Vec<Option<Head>>) -> impl Iterator<Item=&String> {
+        let mut frontier = vec![0];
+        let mut next = vec![];
+        for head in key {
+            for i in frontier.drain(..) {
+                let children = &self.nodes[i].children;
+                if head.is_some() {
+                    next.extend(children.get(&head).copied());
+                    next.extend(children.get(&None).copied());
+                } else {
+                    next.extend(children.values().copied());
+                }
+            }
+            std::mem::swap(&mut frontier,&mut next);
+        }
+        // Merge the matching leaves lazily by global insertion order. A
+        // successful newest candidate need not scan older entries.
+        let mut newest = BinaryHeap::new();
+        for node in frontier {
+            let entries = &self.nodes[node].entries;
+            if let Some(&id) = entries.last() {
+                newest.push((id,node,entries.len()-1));
+            }
+        }
         std::iter::from_fn(move || {
-            let i = if key.is_none() { all.next()? }
-                else if exact.peek() > other.peek() { *exact.next()? }
-                else { *other.next()? };
-            Some(&self.names[i])
+            let (id,node,index) = newest.pop()?;
+            if index > 0 {
+                newest.push((self.nodes[node].entries[index-1],node,index-1));
+            }
+            Some(&self.names[id])
         })
     }
 }
