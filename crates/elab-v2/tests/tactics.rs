@@ -310,3 +310,46 @@ fn tactics_preserve_flexible_header_universes() {
         }
     }
 }
+
+#[test]
+fn omega_match_equality_branches() {
+    elaborate("
+        theorem branches(x: Nat): x == x =
+            match x { Zero => by omega, Succ(k) => by omega };
+    ").unwrap();
+}
+
+#[test]
+fn omega_match_arithmetic_branches() {
+    elaborate("
+        theorem strict(x: Nat): Lt(x, Add(x, 1)) =
+            match x { Zero => by omega, Succ(k) => by omega };
+        theorem bound(x: Nat): Le(Mul(2, x), x + x) =
+            match x { Zero => by omega, Succ(k) => by omega };
+        theorem twice(x: Nat): 2 * x = Add(x, x) :=
+            match x { Zero => by omega, Succ(k) => by omega };
+    ").unwrap();
+}
+
+#[test]
+fn omega_let_have_reducible_aliases() {
+    elaborate("
+        fn Number() -> Sort { Nat }
+        theorem same(x: Number()): x == x = by omega;
+        fn Alias(P: Sort) -> Sort { P }
+        fn step(x, y: Number(), h: Alias(Le(x, y))) -> Lt(x, Succ(y)) {
+            let p: Alias(Le(x, y)) := by omega;
+            have q: Lt(x, Succ(y)) := by omega;
+            q
+        }
+    ").unwrap();
+}
+
+#[test]
+fn unfold_eq_reports_residual_at_tactic() {
+    let src = "fn inc(x: Nat) -> Nat { Succ(x) }
+        theorem bad(x: Nat): inc(x) == x = by unfold_eq(inc);";
+    let e = Module::default().extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span], "by unfold_eq(inc)");
+    assert_eq!(e.message, "unfold_eq endpoint mismatch, expected Succ(x), got x");
+}

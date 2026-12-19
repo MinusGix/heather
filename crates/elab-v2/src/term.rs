@@ -211,8 +211,8 @@ impl<'a> Elab<'a> {
             args.iter().map(|a|self.infer(a.kind.value).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
         if !self.generic_levels.is_empty() { self.drain()? }
+        if name=="omega" { return self.omega(expected) }
         let goal = self.zonk(expected)?;
-        if name=="omega" { return self.omega(&goal) }
         // Match branches can leave the motive applied to a constructor.
         let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
@@ -307,9 +307,10 @@ impl<'a> Elab<'a> {
             }
             "unfold_eq" => {
                 let Id(_,left,right) = &*goal else { return Err(err("unfold_eq needs an equality")) };
-                simp.unfold_eq(left,&folds,folds.len()).and_then(|(end,p)| {
-                    if simp.convertible(&end,right)? { Ok(p) } else { Err(k::Error::Mismatch) }
-                }).map_err(ProofError::from)
+                simp.unfold_eq(left,&folds,folds.len()).map_err(ProofError::from).and_then(|(end,p)| {
+                    if simp.convertible(&end,right)? { Ok(p) }
+                    else { Err(ProofError::Endpoint { step:steps.len(),expected:end,actual:right.clone() }) }
+                })
             }
             "rewrite_exact" => simp.rewrite_exact(&goal,&proofs),
             _ => {

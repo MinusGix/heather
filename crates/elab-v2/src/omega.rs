@@ -51,20 +51,39 @@ fn omega_kernel_error(k: k::Error) -> Error {
 impl Elab<'_> {
     pub(super) fn omega(&mut self, goal: &E) -> Result<E> {
         let laws = self.module.omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
+        // Expose applied match motives and aliases without unfolding the
+        // arithmetic constants that the producer recognizes syntactically.
+        let unfold = |id| ![laws.le,laws.lt,laws.add,laws.mul].contains(&id);
+        let reduce = |t:&E,level| -> Result<E> {
+            let t = self.reduce(t,level,unfold)?;
+            // Equality also requires a syntactic Nat carrier.
+            if let Id(a,x,y) = &*t && !matches!(**a,Nat)
+                && matches!(*self.reduce(a,level,unfold)?,Nat) {
+                return Ok(Id(Nat.expr(),x.clone(),y.clone()).expr())
+            }
+            Ok(t)
+        };
+        let goal = &reduce(goal,self.ctx.len())?;
         // Include arithmetic assumptions even when their proofs are absent
         // from the goal. tactic_ctx retains their dependencies at stable indices.
         let mut hyps = Vec::new();
-        for (i,t) in self.ctx.types.iter().rev().enumerate() {
-            let t = self.zonk(t)?;
+        let mut domains = Vec::new();
+        for (level,t) in self.ctx.types.iter().enumerate() {
+            let t = reduce(t,level)?;
             let arithmetic = match &*t {
                 Id(a,..) => matches!(**a,Nat),
                 Pi(d,b) => matches!(&**d,Id(a,..) if matches!(**a,Nat)) && **b==Empty(L::zero()),
                 App(..) => constant(&t).is_some_and(|id|id==laws.lt || id==laws.le),
                 _ => false,
             };
-            if arithmetic { hyps.push(var(i)) }
+            if arithmetic { hyps.push(var(self.ctx.len()-1-level)) }
+            domains.push(t);
         }
-        let (ctx,_) = self.tactic_ctx(goal,&hyps)?;
+        let (mut ctx,_) = self.tactic_ctx(goal,&hyps)?;
+        for (ty,reduced) in ctx.iter_mut().zip(domains) {
+            // Keep Nat placeholders for unused slots.
+            if !matches!(**ty,Nat) { *ty = reduced }
+        }
         let decl = laws.prove(&ctx,goal,WORK).map_err(|e| match e {
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),

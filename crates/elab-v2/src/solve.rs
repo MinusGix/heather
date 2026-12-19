@@ -446,9 +446,10 @@ impl Elab<'_> {
         self.unfold(head)?.map(|body| self.reapply(&body,stack)).transpose()
     }
     pub(super) fn beta(&self, e: &E) -> Result<E> {
-        self.reduce(e,false)
+        self.reduce(e,self.ctx.len(),|_|false)
     }
-    fn reduce(&self, e: &E, unfold: bool) -> Result<E> {
+    // Telescope domains are scoped over the preceding locals only.
+    pub(super) fn reduce(&self, e: &E, locals: usize, unfold: impl Fn(u32) -> bool) -> Result<E> {
         let mut t = self.zonk(e)?;
         let mut stack = vec![];
         // As in K1, suspend eliminators on the heap. A scrutinee always
@@ -463,7 +464,7 @@ impl Elab<'_> {
                     work.tick()?;
                     work.sub(b,&stack.pop().unwrap())?
                 }
-                Var(i) if let Some(level) = self.ctx.len().checked_sub(*i as usize + 1)
+                Var(i) if let Some(level) = locals.checked_sub(*i as usize + 1)
                     && let Some(def) = self.ctx.definitions.get(&level) => {
                     def.used.set(true);
                     self.work.borrow_mut().tick()?;
@@ -474,7 +475,7 @@ impl Elab<'_> {
                     }
                     self.zonk(&cache.as_ref().unwrap().1)?
                 }
-                Const(..) if (unfold || !pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
+                Const(id,_) if (unfold(*id) || !pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
                 _ => {
                     if let Some(target) = self.scrutinee(h,&stack) {
                         self.work.borrow_mut().tick()?;
@@ -564,7 +565,7 @@ impl Elab<'_> {
         Ok(ctx)
     }
     pub(super) fn whnf(&self, e: &E) -> Result<E> {
-        self.reduce(e,true)
+        self.reduce(e,self.ctx.len(),|_|true)
     }
     pub(super) fn pi(&self, t: &E) -> Result<(E,E)> {
         if let Pi(a,b) = &**t { return Ok((a.clone(), b.clone())) }
