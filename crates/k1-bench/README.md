@@ -62,9 +62,19 @@ per-case allocation count. Missing procfs values are null.
   must reach the last rule. Both table cases exclude registration.
 - `math.single` parses, elaborates, checks and collects a single file with
   implicit arguments, Nat matches, chain and tree edges and equality proofs.
-  `math.replay` decodes and checks the same declarations from wire bytes.
-  Encoding is untimed. Replay allows four million nodes and eight million
-  vector elements for this generated input.
+  It sums `math.parse`, `math.elab` (Module::extend_with including K1 checks
+  and collection), and AST destruction. RSS sampling is outside the timers.
+  `math.encode` writes one wire file. `math.replay` and `math.arena` decode
+  and check those identical bytes with four million nodes and eight million
+  vector elements allowed. Arena teardown happens inside its replay API.
+- `store.open` validates the K1DB directory in memory. Packing is untimed
+  and the segment stays resident across both replays. Each type and body
+  uses its own one-axiom wire envelope to allow independent decoding.
+  `store.lookup` checks both slices for 1,000 seeded random IDs with
+  replacement. `store.decode1k` repeats those accesses and deserializes
+  the expressions. `store.decodeAll` does the same for every row in order.
+  Each starts with the open directory. None performs kernel checking or
+  disk I/O. Declaration rates for these rows count records processed.
 - `math.cold` builds ten equal source units in a fresh segment cache under
   this crate. Eight siblings import a common root and the final unit uses
   all eight. `math.warm` reloads the unchanged snapshot. `math.opaque`
@@ -74,5 +84,26 @@ per-case allocation count. Missing procfs values are null.
 
 Declarations/s counts newly checked local declarations, excluding repeated
 imports. The warm cache and simp queries add none. As with other rows,
-unused rates are zero. The module and tactic sources are compiled by path
-to keep the workspace lockfile unchanged.
+unused rates are zero.
+
+### Release sample
+
+AMD EPYC 9V74, rustc 1.100.1, one process per mode on base `a320f2f34`
+with this harness. Cells give elapsed µs / live RSS KiB. Quick runs the
+other suites first. Compare within a column.
+
+| Case | Quick 10k | Mathlib 10k | Mathlib 100k |
+|---|---:|---:|---:|
+| `math.parse` | 22780.953 / 30412 | 21654.181 / 23844 | 539285.045 / 247512 |
+| `math.elab` | 170895.272 / 44280 | 178746.989 / 43400 | 1842892.787 / 437352 |
+| `math.single` | 198659.672 / 35532 | 203830.648 / 28908 | 2422799.703 / 292428 |
+| `math.encode` | 35937.155 / 37772 | 41420.678 / 33484 | 583837.612 / 307948 |
+| `math.replay` | 51987.563 / 37988 | 62277.995 / 32388 | 564637.362 / 333260 |
+| `math.arena` | 47067.727 / 38736 | 51930.931 / 34192 | 472761.281 / 333260 |
+| `store.open` | 353.782 / 38736 | 354.183 / 34192 | 3779.626 / 333260 |
+| `store.lookup` | 460.863 / 38736 | 651.711 / 34192 | 578.861 / 333260 |
+| `store.decode1k` | 2151.546 / 38736 | 2101.561 / 34192 | 2217.986 / 333260 |
+| `store.decodeAll` | 20401.516 / 39608 | 20900.938 / 34820 | 212998.609 / 349052 |
+| `math.cold` | 147596.910 / 61048 | 148760.625 / 56716 | 1450098.060 / 522024 |
+| `math.warm` | 35413.185 / 61072 | 71420.996 / 56844 | 383070.027 / 456380 |
+| `math.opaque` | 50868.538 / 61072 | 47399.456 / 57032 | 485083.781 / 459392 |

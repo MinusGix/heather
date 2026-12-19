@@ -198,6 +198,8 @@ dependencies = [
  "heather-elab-v2",
  "heather-k1",
  "heather-k1-arena",
+ "heather-k1-store",
+ "heather-k1-tactics",
  "heather-syntax-v2",
 ]
 
@@ -236,6 +238,10 @@ dependencies = [
  "heather-k1-arena",
  "heather-syntax-v2",
 ]
+
+[[package]]
+name = "heather-k1-store"
+version = "0.0.1"
 
 [[package]]
 name = "heather-k1-tactics"
