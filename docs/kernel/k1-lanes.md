@@ -1,0 +1,99 @@
+# `K1` Redesign — Codex Cloud Lanes & Handoff Ledger
+
+Status: **ready to launch (2026-12-19)**.
+Companion to [minimal-core-redesign.md](minimal-core-redesign.md), [k1-spec.md](k1-spec.md), [syntax-v2-spec.md](syntax-v2-spec.md), and [elab-v2-spec.md](elab-v2-spec.md).
+
+> **Why this file exists:** Any coordinator (or Minus directly if an agent hits usage limits) can see every active branch, Codex session ID, review status, and exact CLI command to resume/queue/review work without losing context.
+
+---
+
+## 1. Verified Codex CLI Commands (`codex-cli 0.179.0`)
+
+Path on host: `/home/minus/.local/state/nix/profile/bin/codex`
+Default config in `~/.codex/config.toml`: `model = "gpt-6.3-astra"`, `model_reasoning_effort = "high"`.
+
+- **Launch a cloud worker** (non-interactive, JSONL log + final summary file):
+  ```bash
+  codex exec --cloud -m gpt-6.3-astra -c model_reasoning_effort=high \
+    --json -o target/k1-logs/<lane>.last.md "$(cat <brief-file>)" \
+    > target/k1-logs/<lane>.jsonl
+  ```
+  *(Use `-c model_reasoning_effort=medium` for smaller/focused fixes or Lane D cleanups. Add `--env <ENV_ID>` if targeting a specific saved Cloud environment.)*
+- **Take over / resume / send follow-ups:**
+  - `codex agents` — browse all sessions interactively.
+  - `codex exec resume <SESSION_ID> "<follow-up>"` — continue a session.
+  - `codex queue --thread <SESSION_ID> --message "<note>" --resume` — queue a message to a running/existing thread.
+  - `codex exec fork <SESSION_ID> "<prompt>"` — branch an exploration without disturbing the main thread.
+- **Launch a *fresh* reviewer** (never let the author grade its own branch):
+  ```bash
+  codex exec --cloud -m gpt-6.3-astra -c model_reasoning_effort=high \
+    --json -o target/k1-logs/review-<lane>.last.md "$(cat <review-brief>)"
+  ```
+
+---
+
+## 2. Lane Ledger
+
+| Lane | Branch | Scope | Target LOC | Session ID | Status | Fresh Review |
+|---|---|---|---|---|---|---|
+| **A — `K1-ref`** | `k1/ref` | `crates/k1` (zero deps, zero accel, `LevelExpr`, `IndBlock`, `CoIndDecl`, wire format, negative controls) | ≤ 4–5k | — | ready (push base branch first) | pending |
+| **B — `syntax-v2`** | `k1/syntax-v2` | `crates/syntax-v2` (LL(1) + Pratt parser, flat arena AST, interner, zero `\0` sentinels, error recovery) | ≤ 2.5k | — | ready (push base branch first) | pending |
+| **C — `elab-v2`** | `k1/elab-v2` | `crates/elab-v2` (decl-scoped metas, undo trail, lazy-δ unifier, head-indexed instances, thin slice benchmark) | ≤ 5–7k | — | waiting on A + B initial ASTs | pending |
+| **D — current repo wins** | `perf/elab-quick-wins` | Surgical speed/clarity fixes on today's Heather (`ring.rs::local_edge_law` reparsing, `host.rs` persistent worker, throwaway double-elabs in `known_guards.rs`/`checking.rs`) | tiny diff | — | optional parallel lane | pending |
+
+*(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
+
+---
+
+## 3. Ready-to-Use Worker Briefs
+
+Keep briefs collaborative and clear — share the big picture and trust workers to make smart adjacent tweaks, while flagging the few real invariants that matter (equal-or-lower formal strength, non-master branch, clean diffs, fresh review).
+
+### Lane A Brief — `K1-ref` (`k1/ref`)
+```text
+Work on a new non-master branch `k1/ref` and push it to origin when ready (never push to master).
+Goal: Implement `K1-ref`, a minimalist, fast, layer-free Russell MLTT kernel in a new sibling crate `crates/k1`, following `docs/kernel/k1-spec.md` and `docs/kernel/minimal-core-redesign.md` (and borrowing clean patterns from `crates/core-kernel`, while leaving `crates/core-kernel` and `crates/kernel` untouched).
+
+Why we're doing this: We want Heather's core to stay minimalist in formal strength (predicative, no K/UIP, no IR/II, no impredicative Prop, no coinductive eta, no guardedness checker) while eliminating anonymous Sum/Wf/IWf/W lowering bloat and scaling cleanly toward mathlib x 100 (millions of decls via O(1) absolute `Const(u32)` lookup, parallel-friendly immutable `&Env`, and arena/flat-ID-friendly representations ready for an eventual Heather-in-Heather rewrite).
+
+Key pieces:
+- `#![forbid(unsafe_code)]`, zero runtime deps, zero accelerators (`K1-ref` is the simple reference checker).
+- Tiny canonical max-of-offsets `LevelExpr` (test the exact floor/subsumption edge cases!).
+- `IndBlock` (single unified form for ordinary and mutual indexed strictly-positive inductives, no K, no nested inductives in v1) and `CoIndDecl` (negative multi-field coinductive records, `Corec` + `Proj`, beta only under `Proj`, no eta).
+- Prefer registering `Ind`/`Ctor`/`Rec`/`CoInd`/`Proj`/`Corec` through uniform `Const` heads so conversion/subst/indexing stay simple.
+- Include unit tests and mandatory negative soundness controls (K/UIP rejected, non-positive Ind/CoInd rejected, universe violation rejected, open `corec` terminates, `SEq` has no `transp`, fuel exhaustion never admits a decl).
+- Wire `crates/k1` cleanly into the workspace (don't disturb existing crates' builds/tests). Run `scripts/test -p heather-k1` (or `cargo test -p heather-k1` under `ulimit` per `CLAUDE.md`).
+
+Keep it small and readable (aim around <=4–5k LOC including tests). You have room to simplify any rule in `k1-spec.md` that feels awkward — just document any deviation and why in your final summary!
+In your final message report: branch name + commit SHA, file-by-file LOC breakdown, tests run and results, any spec tweaks/ambiguities you resolved, and the next useful step for Lane C (`elab-v2`).
+```
+
+### Lane B Brief — `syntax-v2` (`k1/syntax-v2`)
+```text
+Work on a new non-master branch `k1/syntax-v2` and push it to origin when ready (never push to master).
+Goal: Implement `crates/syntax-v2`, a clean, Zig-like, line/decl-independent LL(1) + Pratt parser and flat arena-based typed AST following `docs/kernel/syntax-v2-spec.md` and `docs/kernel/minimal-core-redesign.md`. Leave `crates/syntax` and `crates/elab` untouched.
+
+Why we're doing this: Today's `crates/syntax` is 20.8k LOC with packrat backtracking, whitespace-sensitive `<`/`>>`, forward scans (`on_names_ahead`), 41 `\0` sentinel strings, and embedded lowering. We want a dead-simple, linear-time frontend that parses declarations independently (great for mathlib x 100 parallel parsing and error recovery) and exposes a clean `parse_file` / `parse_decl` boundary so a future Heather-in-Heather rewrite can plug in verified fancy parsing techniques without changing the elaborator.
+
+Key pieces:
+- Explicit disambiguated generic/universe syntax (zero `<`/`>` backtracking, zero packrat memo, zero `tight()` whitespace rules, lexer treats `>>` as two `>` tokens).
+- Unified `Expr` grammar for both types and terms with one small Pratt precedence table.
+- Real typed AST nodes in flat `Vec`s indexed by `u32` IDs (`SymId`, `ExprId`, `DeclId`) with byte spans and string interning. Zero `\0` sentinel strings, zero embedded imperative/CPS/loop-measure lowering.
+- Clean decl-level error recovery (sync to next top-level keyword so one bad decl doesn't poison the rest).
+- Tests covering deeply nested expressions/types (linear-time sanity), error recovery, valid spans, and a small parse-throughput smoke test.
+
+Keep it compact and joyful to read (aim around <=2.5k LOC including tests). If a surface syntax detail in `syntax-v2-spec.md` feels awkward or ambiguous, pick the cleanest unambiguous option and note it in your summary.
+In your final message report: branch name + commit SHA, file-by-file LOC breakdown, exact grammar summary, tests run and results, and any syntax tweaks for Lane C (`elab-v2`).
+```
+
+### Fresh Reviewer Brief (Template)
+```text
+You are a fresh, independent reviewer auditing branch `<branch>` against `docs/kernel/minimal-core-redesign.md` and `<spec-doc>`. Do not modify code unless asked; review critically and honestly (no cheerleading).
+
+Check specifically:
+1. Formal strength & soundness (any K/UIP leak, positivity bug, universe/floor bug, `Corec` unfolding without `Proj`, `SEq` `transp`, fuel-skip soundness).
+2. Simplicity & accidental complexity (are we sneaking back toward old Heather's encodings, backtracking, cloning, `\0` sentinels, or unnecessary abstraction layers?).
+3. Mathlib x 100 scaling (any O(n^2) loops, shifting globals, linear scans over decls/instances, deep cloning, or unbounded allocations?).
+4. Heather-in-Heather readiness (are the core data structures clean, flat, and swappable?).
+5. Missing tests, concrete bugs (with file:line), and the top 3 simplifications worth making before merging.
+```
