@@ -93,11 +93,21 @@ for the theorem body or `:=` for the binding to disambiguate the equality.
 The formatter canonicalizes equality to `==`, bindings to `:=` and typed
 `have` to `let`. Named call arguments still take precedence inside calls.
 
-Generic applications require an adjacent opener, as in `f<Option<Nat>>(x)`.
-A scan checks at most 64 tokens for a balanced close and rejects a following
-operand such as the final name in `a<b>c`. Write `a < b > (c)` for comparisons
-and `f::<A>(x)` for an explicit application without the lookahead limit.
-The lexer emits two closing tokens for `>>`.
+Option C recognizes an adjacent `<` after a path, universe application or
+projection. It scans up to 64 tokens including the opener for a matching
+`>`, balancing nested angles, parentheses and brackets. A following name,
+literal, `Sort`, `_`, `@`, `-`, `!`, `match`, `if`, `corec`, `by` or `|` favors
+comparison. Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
+so `List<Option<Nat>>` nests two applications.
+
+A following `(` normally starts a call, as in `a<b>(c)`. Inside parentheses
+or a universe argument list, a comma at the outer level of the candidate
+angles followed by a close and call makes the surrounding list take priority.
+Thus `f(a<b, c>(d))` has two comparisons as arguments. Outside such a list
+`a<b, c>(d)` is a generic call. Commas inside nested angles, parentheses or
+brackets do not count. Use `f(a::<b, c>(d))` to pass one generic call.
+Explicit `::<` bypasses the scan and its limit. Space before `<` forces
+comparison, as in `a < b > (c)`.
 
 Run `cargo test --release -p heather-syntax-v2 --lib angle_cost -- --ignored --nocapture`
 to compare parenthesized types and `::<` (B) against adjacent angles (C).
@@ -124,5 +134,6 @@ excluded. Throughput uses decimal MB and each input's actual byte length.
   recursive forms share a limit of 64 active expression, block and pattern
   entries. Crossing the limit produces a recoverable diagnostic.
 - A bad declaration loses its nodes. Its tokens and any interned spellings
-  remain. Parsing resumes at a declaration keyword even after unmatched
-  delimiters.
+  remain. File-level recovery resumes at the next declaration keyword.
+  Namespace recovery skips braces belonging to a failed item. If no closing
+  brace remains, the next declaration stays inside the open namespace.

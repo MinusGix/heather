@@ -21,8 +21,8 @@ pub fn parse_decl(source: &str) -> Parsed<Ast<'_>> {
     Ok(p.ast)
 }
 
-/// Keep complete declarations on either side of a syntax error. Even a
-/// missing closing brace cannot hide the next declaration keyword.
+/// Keep complete declarations on either side of a syntax error. Inside a
+/// namespace, skip balanced bodies belonging to the failed declaration.
 pub fn parse_file(source: &str) -> Ast<'_> {
     parse_with::<true>(source)
 }
@@ -42,6 +42,7 @@ struct Parser<'s, const ANGLES: bool> {
     depth: usize,
     no_gt_end: usize,
     namespaces: usize,
+    last_close: Option<usize>,
 }
 
 impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
@@ -57,7 +58,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, intern: HashMap::with_capacity(items),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0 }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -81,16 +82,48 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     if self.pos == start {
                         self.bump();
                     }
-                    while !(namespace && self.kind() == RBrace) && !matches!(self.kind(), Import | Pub | Inst | Fn | Theorem | Axiom |
-                        Inductive | Coinductive | Struct | Mutual | Namespace | Eof)
-                    {
-                        self.bump();
-                    }
+                    self.synchronize(start, namespace);
                 }
             }
             debug_assert!(self.pos.0 > start.0);
         }
         ids
+    }
+
+    fn synchronize(&mut self, start: TokId, namespace: bool) {
+        // A failed item may already have consumed its opening brace.
+        // Only a close at the item's original depth belongs to the namespace.
+        let mut braces = 0usize;
+        if namespace {
+            for token in &self.ast.tokens[start.0 as usize..self.pos.0 as usize] {
+                match token.kind {
+                    LBrace => braces += 1,
+                    RBrace => braces = braces.saturating_sub(1),
+                    _ => {}
+                }
+            }
+        }
+        loop {
+            match self.kind() {
+                Eof => break,
+                LBrace if namespace => braces += 1,
+                RBrace if namespace && braces == 0 => break,
+                RBrace if namespace => braces -= 1,
+                Import | Pub | Inst | Fn | Theorem | Axiom | Inductive |
+                Coinductive | Struct | Mutual | Namespace => {
+                    if braces == 0 { break; }
+                    // Truncated input may never close this item. Keep the
+                    // next declaration in the namespace in that case. Cache
+                    // the last close so repeated errors stay linear.
+                    let last = self.last_close.get_or_insert_with(|| {
+                        self.ast.tokens.iter().rposition(|t| t.kind == RBrace).unwrap_or(0)
+                    });
+                    if self.pos.0 as usize > *last { break; }
+                }
+                _ => {}
+            }
+            self.bump();
+        }
     }
 
     fn kind(&self) -> Kind { self.ast[self.pos].kind }
@@ -387,7 +420,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     // Only the first ambiguous '=' needs a scan. Never cross a statement,
-    // block or declaration boundary, including during error recovery.
+    // proof body or declaration boundary.
     fn equality(&self, context: Context) -> bool {
         match context {
             Context::Value => return false,
@@ -395,33 +428,48 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             _ => {}
         }
         let rest = &self.ast.tokens[self.pos.0 as usize + 1..];
-        if matches!(rest[0].kind, By | Match | If | LBrace | Corec) { return false; }
+        let goal = context == Context::Goal;
+        if !goal && rest[0].kind == LBrace { return false; }
         let mut depth = 0usize;
+        // A compound RHS can itself be a legacy proof (ending in ';').
+        // Skip its bodies before looking for a separate proof delimiter.
+        let mut pending = usize::from(rest[0].kind == LBrace);
+        let mut braces = 0usize;
         for t in rest {
             match t.kind {
+                Eof | Namespace | Fn | Theorem | Axiom | Inductive |
+                Coinductive | Struct | Mutual | Import => return false,
+                LBrace if braces > 0 => braces += 1,
+                RBrace if braces > 0 => braces -= 1,
+                _ if braces > 0 => {}
                 LParen | LBracket => depth += 1,
                 RParen | RBracket => depth = depth.saturating_sub(1),
+                If if goal => pending += 2,
+                Match | Corec if goal => pending += 1,
+                LBrace if pending > 0 => {
+                    pending -= 1;
+                    braces = 1;
+                }
                 By | If | Match | Corec => return false,
-                Assign if depth == 0 && context == Context::Goal => return true,
+                Assign if depth == 0 && goal => return true,
                 Define => return true,
-                LBrace => return depth == 0 && context == Context::Goal,
-                Semi | RBrace | Eof | Namespace | Fn | Theorem | Axiom | Inductive |
-                Coinductive | Struct | Mutual | Import | Let | Var | Const => return false,
+                LBrace => return depth == 0 && goal,
+                Semi | RBrace | Let | Var | Const => return false,
                 _ => {}
             }
         }
         false
     }
 
-    fn generic_start(&mut self, lhs: ExprId) -> bool {
+    fn generic_start(&mut self, lhs: ExprId, in_list: bool) -> bool {
         if self.kind() == Scope { return self.ast[TokId(self.pos.0+1)].kind == Lt; }
         ANGLES && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Universes(..) | Expr::Project(..))
-            && self.angles()
+            && self.angles(in_list)
     }
 
     // Adjacent '<' only. Reject a following operand (a<b>c), and stop
     // after a fixed token budget even for a chain of unmatched openers.
-    fn angles(&mut self) -> bool {
+    fn angles(&mut self, in_list: bool) -> bool {
         let i = self.pos.0 as usize;
         let ts = &self.ast.tokens;
         if ts[i-1].span.end != ts[i].span.start { return false; }
@@ -434,6 +482,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         }
         let mut depth = 0;
         let mut parens = 0;
+        let mut brackets = 0;
+        let mut comma = false;
         let mut saw_close = false;
         for (j,t) in ts.iter().enumerate().take(end).skip(i) {
             match t.kind {
@@ -442,13 +492,22 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     saw_close = true;
                     depth -= 1;
                     if depth == 0 {
-                        return parens == 0 && !matches!(ts[j+1].kind, Ident | Nat | Str | Sort | Hole | At);
+                        if parens != 0 || brackets != 0 { return false; }
+                        return match ts[j+1].kind {
+                            Ident | Nat | Str | Sort | Hole | At | Minus | Bang |
+                            Match | If | Corec | By | Pipe => false,
+                            // In f(a<b, c>(d)), preserve the two arguments.
+                            LParen => !(in_list && comma),
+                            _ => true,
+                        };
                     }
                 }
                 LParen => parens += 1,
                 RParen if parens > 0 => parens -= 1,
-                Ident | Nat | Sort | Hole | Scope | Dot | Comma |
-                LBracket | RBracket | Arrow | Question | Plus => {}
+                LBracket => brackets += 1,
+                RBracket if brackets > 0 => brackets -= 1,
+                Comma => comma |= depth == 1 && parens == 0 && brackets == 0,
+                Ident | Nat | Sort | Hole | Scope | Dot | Arrow | Question | Plus => {}
                 _ => return false,
             }
         }
@@ -504,7 +563,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             loop {
                 let start = self.ast[lhs].span.start;
                 match self.kind() {
-                    Scope | Lt if self.generic_start(lhs) => {
+                    Scope | Lt if self.generic_start(lhs, delimiters > 0) => {
                         let scoped = self.eat(Scope);
                         self.bump();
                         angles += 1;
