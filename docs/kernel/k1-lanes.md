@@ -68,7 +68,7 @@ Full reference: [codex-cloud.md](../infrastructure/codex-cloud.md).
 | **U — `elab-v2-ergo2`** | `k1/elab-v2-ergo2` (merged) | `elab-v2` + `k1-corpus`: impossible indexed `match` (`head`/`tail`), generalized recursive motives (linear `rev_acc`), pair `corec` seed | +282/−92 | `6b26af0a-c15c-83ea-a619-c709bcc670d1` | **merged** (`4e0398244`, 137/137 + clippy clean) | — |
 | **V — `lean-typing-conv`** | `k1/lean-typing-conv` (merged) | `lean/k1/`: `K1.Typing` + `K1.Conv`, **50 public theorems, 0 sorry, 0 warnings** | +504/−12 | `6b26af1d-c694-83ea-bee1-fedd25f690dc` | **merged** (`ca89d3229`, `lake clean && lake build` green) | — |
 | **W — `arena-check`** | `k1/arena-check` (merged) | `crates/k1-arena`: arena-native checker (**100k Def @ 10.36 ms / 7.2 MiB, 2,955× DAG eq!**) + diff tests | +980/−3 | `6b26af2e-dbc8-83ea-8671-718dea40e0c3` | **merged** (`2e7259acc`, 13/13 + clippy clean) | — |
-| **X — `elab-v2-round4`** | `k1/elab-v2-round4` | `crates/elab-v2`: fix round3 H1/H2/M1/M2/L1 (explicit arg stack, `synth` depth, `App` prefix memo, 64 B `brief`) | tiny | `6b26b158-5874-83e8-bad9-916735cb70c9` | running (launched from `cda87aafe`) | — |
+| **X — `elab-v2-round4`** | `k1/elab-v2-round4` (merged) | `crates/elab-v2`: fix round3 H1/H2/M1/L1 (explicit arg stack, `synth` depth, `App` prefix memo, 64 B `brief`) | +167/−37 | `6b26b158-5874-83e8-bad9-916735cb70c9` | **merged** (`bec4200b6`, 158/158 stack green!) | — |
 
 *(Do **not** launch `K1-fast` until Lanes A + B + C check the thin-slice corpus in `elab-v2-spec.md` §5 and give us real profiling numbers.)*
 
