@@ -121,3 +121,42 @@ fn stuck_path_and_squash() {
         }
     "#);
 }
+
+#[test]
+fn nested_indexed_wildcard_is_unreachable() {
+    let src = r#"
+        inductive V: Nat -> Sort { Nil: V(0), One: V(Succ(0)) }
+        inductive Box { Wrap(v: V(0)) }
+        fn f(b: Box) -> Nat { match b { Wrap(Nil) => 0, Wrap(_) => 1 } }
+    "#;
+    let e = elaborate(src).unwrap_err();
+    assert!(e.message.contains("unreachable"), "{e:?}");
+    assert!(src[e.span.start as usize..].starts_with("Wrap(_)"));
+    bad(&src.replace("Wrap(_)","Wrap(One)"),"unreachable");
+    good(&src.replace(", Wrap(_) => 1",""));
+    good(r#"
+        inductive D: Nat -> Sort { Mk(i: Nat): D(i) }
+        fn get(x: D(0)) -> Nat { match x { Mk(i) => i } }
+    "#);
+}
+
+#[test]
+fn recursive_retry_preserves_argument_error() {
+    let src = "fn f(implicit k: Nat, n: Nat) -> Nat { match n { Zero => 0, Succ(i) => f(k, ()) } }";
+    let e = elaborate(src).unwrap_err();
+    assert!(e.message.contains("type mismatch"), "{e:?}");
+    assert_eq!(&src[e.span.start as usize..e.span.end as usize], "()");
+}
+
+#[test]
+fn binary_refl() {
+    let binary = include_str!("../../k1-corpus/corpus/binary.hthr");
+    good(&format!("{binary}
+        theorem sixDigits: encode(63) == One(One(One(One(One(One(End)))))) = Refl();
+        theorem decode63: value(encode(63)) == 63 = Refl();
+        theorem countSix: count(63) == One(One(One(One(One(One(End)))))) = Refl();
+        theorem decode127: value(encode(127)) == 127 = Refl();
+        theorem agree63: encode(63) == count(63) = Refl();
+        theorem agree127: encode(127) == count(127) = Refl();
+        theorem agree255: encode(255) == count(255) = Refl();"));
+}

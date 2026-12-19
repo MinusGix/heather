@@ -451,7 +451,11 @@ impl Elab<'_> {
     fn reduce(&self, e: &E, unfold: bool) -> Result<E> {
         let mut t = self.zonk(e)?;
         let mut stack = vec![];
-        loop {
+        // As in K1, suspend eliminators on the heap. A scrutinee always
+        // unfolds definitions, even when the outer call only requests beta.
+        const MAX_PENDING: usize = 4096;
+        let mut pending = vec![];
+        'reduce: loop {
             let h = self.collect_args(&t,&mut stack)?;
             t = match &**h {
                 Lam(_,b) if !stack.is_empty() => {
@@ -470,14 +474,29 @@ impl Elab<'_> {
                     }
                     self.zonk(&cache.as_ref().unwrap().1)?
                 }
-                Const(..) if unfold && let Some(body) = self.unfold(h)? => body,
-                _ => match self.iota(h,&stack)? {
-                    Some((value,used)) => {
+                Const(..) if (unfold || !pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
+                _ => {
+                    if let Some(target) = self.scrutinee(h,&stack) {
                         self.work.borrow_mut().tick()?;
-                        stack.truncate(stack.len()-used);
-                        value
+                        if pending.len() >= MAX_PENDING { return Err(k::Error::Depth.into()) }
+                        let next = self.zonk(target)?;
+                        pending.push((h.clone(),std::mem::take(&mut stack)));
+                        next
+                    } else {
+                        let mut head = h.clone();
+                        loop {
+                            let scrut = self.reapply(&head,stack)?;
+                            let Some(frame) = pending.pop() else { return Ok(scrut) };
+                            (head,stack) = frame;
+                            if let Some((value,used)) = self.iota(&head,&stack,&scrut)? {
+                                self.work.borrow_mut().tick()?;
+                                stack.truncate(stack.len()-used);
+                                t = value;
+                                continue 'reduce
+                            }
+                            // Stuck eliminators retain their original operand.
+                        }
                     }
-                    None => return self.reapply(h,stack),
                 }
             }
         }
@@ -932,8 +951,20 @@ impl Elab<'_> {
                     self.metas.retry(mark,attempt)?;
                 }
             }
-            (Succ(x),NatLit(n)) | (NatLit(n),Succ(x)) if *n>0 =>
-                return self.unify(x,&NatLit(n-1).expr(),span),
+            (Succ(x),NatLit(n)) | (NatLit(n),Succ(x)) if *n>0 => {
+                // Peel computed successors without nesting a comparison per
+                // digit of the unary result. A stuck tail may still be a meta.
+                let mut tail = x.clone();
+                let mut remaining = n-1;
+                while remaining > 0 {
+                    self.work.borrow_mut().tick()?;
+                    let t = self.whnf(&tail)?;
+                    let Succ(pred) = &*t else { break };
+                    tail = pred.clone();
+                    remaining -= 1;
+                }
+                return self.unify(&tail,&NatLit(remaining).expr(),span)
+            }
             (Zero,NatLit(0)) | (NatLit(0),Zero) => return Ok(()),
             (MkSquash(t,_),MkSquash(u,_)) => return self.unify(t,u,span),
             (ElimNat(..) | J(..) | ElimSquash(..), _) => {}
@@ -1053,6 +1084,21 @@ mod tests {
         assert_eq!(args.len(),10_000);
         assert_eq!((args.first(),args.last()),(Some(&NatLit(0).expr()),Some(&NatLit(9999).expr())));
         Ok(())
+    }
+
+    #[test]
+    fn deeply_nested_scrutinees_are_bounded() {
+        // Each step must inspect its IH before the outer match can resume.
+        let src = r#"
+            fn force(n: Nat) -> Nat {
+                match n {
+                    Zero => 0,
+                    Succ(_, ih) => match ih { Zero => 0, Succ(k) => k }
+                }
+            }
+            theorem deep: force(50000) == 0 = Refl();
+        "#;
+        assert_eq!(elaborate(src).unwrap_err().kernel,Some(k::Error::Depth));
     }
 
     #[test]

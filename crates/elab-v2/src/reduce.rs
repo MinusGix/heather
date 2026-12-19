@@ -5,41 +5,31 @@ use super::*;
 use k::FieldDecl;
 
 impl Elab<'_> {
-    fn scrutinee(&self, t: &E) -> Result<E> {
-        self.enter()?;
-        let result = self.whnf(t);
-        self.depth.set(self.depth.get() - 1);
-        result
+    pub(super) fn scrutinee<'a>(&self, head: &'a E, args: &'a [E]) -> Option<&'a E> {
+        match &**head {
+            Fst(t) | Snd(t) | J(_, _, t) | ElimSquash(_, _, t)
+            | UnsquashEmpty(t) | ElimNat(_, _, _, t) => Some(t),
+            Const(id, _) => {
+                let pos = match self.module.env.decl(*id).ok()?.kind {
+                    Kind::Rec { prefix, indices, .. } => prefix + indices,
+                    Kind::Proj { target, .. } => target,
+                    _ => return None,
+                };
+                args.iter().rev().nth(pos)
+            }
+            _ => None,
+        }
     }
 
     // Arguments are in stack order, with the first argument at the end.
-    pub(super) fn iota(&self, head: &E, args: &[E]) -> Result<Option<(E, usize)>> {
-        let v = match &**head {
-            Fst(t) | Snd(t) => {
-                let pair = self.scrutinee(t)?;
-                let Pair(_, a, b) = &*pair else {
-                    return Ok(None);
-                };
-                if matches!(**head, Fst(_)) {
-                    a.clone()
-                } else {
-                    b.clone()
-                }
-            }
-            J(_, b, t) if matches!(*self.scrutinee(t)?, Refl(..)) => b.clone(),
-            ElimSquash(_, _, t) | UnsquashEmpty(t) => {
-                let packed = self.scrutinee(t)?;
-                let MkSquash(_, x) = &*packed else {
-                    return Ok(None);
-                };
-                if let ElimSquash(_, b, _) = &**head {
-                    b.app(x.clone())
-                } else {
-                    x.clone()
-                }
-            }
-            ElimNat(m, b, s, t) => {
-                let pred = match &*self.scrutinee(t)? {
+    pub(super) fn iota(&self, head: &E, args: &[E], scrut: &E) -> Result<Option<(E, usize)>> {
+        let v = match (&**head, &**scrut) {
+            (Fst(_), Pair(_, x, _)) | (Snd(_), Pair(_, _, x))
+            | (UnsquashEmpty(_), MkSquash(_, x)) => x.clone(),
+            (J(_, b, _), Refl(..)) => b.clone(),
+            (ElimSquash(_, b, _), MkSquash(_, x)) => b.app(x.clone()),
+            (ElimNat(m, b, s, _), t) => {
+                let pred = match t {
                     Zero | NatLit(0) => return Ok(Some((b.clone(), 0))),
                     Succ(x) => x.clone(),
                     NatLit(n) => NatLit(n - 1).expr(),
@@ -48,13 +38,13 @@ impl Elab<'_> {
                 s.app(pred.clone())
                     .app(ElimNat(m.clone(), b.clone(), s.clone(), pred).expr())
             }
-            Const(id, ls) => return self.nominal_iota(*id, ls, args),
+            (Const(id, ls), _) => return self.nominal_iota(*id, ls, args, scrut),
             _ => return Ok(None),
         };
         Ok(Some((v, 0)))
     }
 
-    fn nominal_iota(&self, id: u32, ls: &[L], args: &[E]) -> Result<Option<(E, usize)>> {
+    fn nominal_iota(&self, id: u32, ls: &[L], args: &[E], scrut: &E) -> Result<Option<(E, usize)>> {
         let Ok(entry) = self.module.env.decl(id) else {
             return Ok(None);
         };
@@ -65,10 +55,6 @@ impl Elab<'_> {
             Kind::Proj { target, .. } => (target, true),
             _ => return Ok(None),
         };
-        let Some(t) = args.iter().rev().nth(pos) else {
-            return Ok(None);
-        };
-        let scrut = self.scrutinee(t)?;
         let (h, values) = scrut.spine();
         let Const(i, levels) = &**h else {
             return Ok(None);

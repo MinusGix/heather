@@ -545,17 +545,23 @@ impl<'a> Elab<'a> {
             let ctx = self.ctx.clone();
             // Commit the full spelling only after checking the suffix and
             // result. Never roll back work or retry a resource failure.
-            let attempt = self.recursive_application(args,true,span).and_then(|pair| {
-                if let Some(t) = expected { self.unify(&pair.1,t,span)? }
+            let attempt = |el: &mut Self, all| -> Result<_> {
+                let pair = el.recursive_application(args,all,span)?;
+                if let Some(t) = expected { el.unify(&pair.1,t,span)? }
                 Ok(pair)
-            });
-            match attempt {
+            };
+            match attempt(self,true) {
                 Err(e) if !e.is_resource_error() => {
                     self.metas.rollback(mark);
                     self.recursive = recursive;
                     self.recursion.truncate(children);
                     self.ctx = ctx;
-                    return self.recursive_application(args,false,span)
+                    return attempt(self,false).map_err(|retry| {
+                        if retry.is_resource_error() { return retry }
+                        let mut original = e;
+                        original.message.push_str(&format!(" (omitting implicit arguments: {})",retry.message));
+                        original
+                    })
                 }
                 result => return result,
             }
