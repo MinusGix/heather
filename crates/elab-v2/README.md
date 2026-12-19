@@ -49,8 +49,10 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   abstracted from the expected type. Other members get constant motives.
   Implicit recursive calls require an unannotated match as the whole
   function body. Pass a direct child and keep all other arguments unchanged.
-  Their types must still agree after substitution. Use explicit induction
-  hypotheses for nested folds and custom motives.
+  Their types must still agree after substitution. When a call uses an
+  induction hypothesis, no arm may capture the original matched parameter,
+  including base cases and arms for other mutual members. Use explicit
+  induction hypotheses for nested folds and custom motives.
 - Supply a motive after `:` to control abstraction, for example
   `match v : |k: Nat, w: Vec(Nat,k)| Vec(Nat,k) { ... }`. Bind the
   indices in order, then the scrutinee. For a mutual block give one motive
@@ -71,6 +73,7 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   only `inst` premises trigger recursive search. Revisiting a class requires
   a structurally smaller goal. This conservative rule can reject same-size
   conversions. Unresolved candidate arguments cause backtracking.
+  Fuel, depth and overflow errors stop search after rollback.
 
 ## Implementation notes
 
