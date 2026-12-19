@@ -29,6 +29,11 @@ enum Goal {
     Instance { hole: E, ty: E, context: Box<Context> },
 }
 struct Constraint { keys: Vec<Key>, goal: Goal, span: Span }
+struct Zonked {
+    _input: E,
+    result: E,
+    ordinary_app: bool,
+}
 #[derive(Default)]
 pub(super) struct MetaStore {
     terms: Vec<Meta>,
@@ -38,7 +43,7 @@ pub(super) struct MetaStore {
     cursor: usize,
     // Values are valid only for the current assignment generation.
     // Retain the input so its address cannot be recycled between walks.
-    cache: RefCell<HashMap<*const k::Node,(E,E)>>,
+    cache: RefCell<HashMap<*const k::Node,Zonked>>,
     rigid: usize,
     subst: RefCell<Substitution>,
 }
@@ -70,7 +75,9 @@ pub(super) fn brief(module: &Module, t: &E) -> String {
     }
     match &**t {
         Const(id,_) => if let Some((name,_)) = module.names.iter().find(|(_,g)| g.id==*id) {
-            return name.clone()
+            if name.len() <= 64 { return name.clone() }
+            let end = name.floor_char_boundary(64 - '…'.len_utf8());
+            return format!("{}…",&name[..end])
         },
         Unit(l) if *l==L::zero() => return "Unit".into(),
         Sort(l) if *l==L::zero() => return "Sort".into(),
@@ -196,29 +203,56 @@ impl MetaStore {
     }
     fn walk(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
         if matches!(**e, Var(_) | Nat | NatLit(_) | Zero) { return Ok(e.clone()) }
-        if let Some((_,t)) = self.cache.borrow().get(&std::ptr::from_ref(&**e)) { return Ok(t.clone()) }
+        if let Some(t) = self.cache.borrow().get(&std::ptr::from_ref(&**e)) { return Ok(t.result.clone()) }
         fuel.enter()?;
         let result = self.walk_inner(e,fuel);
         fuel.leave();
         result
     }
+    fn remember(&self, e: &E, result: &E, ordinary_app: bool) {
+        self.cache.borrow_mut().insert(std::ptr::from_ref(&**e), Zonked {
+            _input: e.clone(), result: result.clone(), ordinary_app,
+        });
+    }
     fn walk_inner(&self, e: &E, fuel: &mut Fuel) -> k::Result<E> {
         fuel.tick()?;
-        // Visit a spine once. Substituting the whole creation telescope also
-        // avoids repeatedly shifting the arguments of a wide contextual hole.
-        let (head, mut args) = e.spine();
+        // A solved hole can consume extra arguments with its leading lambdas.
+        // Only ordinary applications can be reused as opaque prefixes.
+        let mut head = e;
+        let mut spine = vec![];
+        while let App(f,x) = &**head {
+            if self.cache.borrow().get(&std::ptr::from_ref(&**head)).is_some_and(|v| v.ordinary_app) {
+                break
+            }
+            fuel.tick()?;
+            spine.push((head,f,x));
+            head = f;
+        }
         let result = if let Const(id, _) = **head && let Some(i) = self.meta(id)
             && let Some(sol) = &self.terms[i].slot.solution {
             let mut body = sol;
             let mut used = self.terms[i].domains.len();
-            // Contextual holes are always created fully applied.
-            if used > args.len() { return Err(k::Error::Mismatch) }
-            while used < args.len() && let Lam(_, b) = &**body {
+            // Substitute the creation telescope in one pass, never partially.
+            if used > spine.len() { return Err(k::Error::Mismatch) }
+            while used < spine.len() && let Lam(_, b) = &**body {
                 used += 1;
                 body = b;
             }
+            fuel.charge(spine.len())?;
+            let args: Vec<_> = spine.into_iter().rev().map(|(_,_,x)| x.clone()).collect();
             let r = fuel.replace(body, &args[..used], 0, 0)?;
             self.walk(&r.apps(args.into_iter().skip(used)), fuel)?
+        } else if !spine.is_empty() {
+            let mut result = self.walk(head,fuel)?;
+            for (app,f,x) in spine.into_iter().rev() {
+                fuel.tick()?;
+                let v = self.walk(x,fuel)?;
+                result = if std::ptr::eq(&*result,&**f) && std::ptr::eq(&*v,&**x) {
+                    app.clone()
+                } else { result.app(v) };
+                self.remember(app,&result,true);
+            }
+            return Ok(result)
         } else {
             let mut changed = false;
             let node = head.map(&mut (&mut *fuel,&mut changed), |(f,c),x,_| {
@@ -230,14 +264,9 @@ impl MetaStore {
                 **c |= r != *l;
                 Ok(r)
             })?;
-            for x in &mut args {
-                let v = self.walk(x, fuel)?;
-                changed |= !std::ptr::eq(&*v,&**x);
-                *x = v;
-            }
-            if changed { node.expr().apps(args) } else { e.clone() }
+            if changed { node.expr() } else { head.clone() }
         };
-        self.cache.borrow_mut().insert(std::ptr::from_ref(&**e), (e.clone(),result.clone()));
+        self.remember(e,&result,false);
         Ok(result)
     }
 }
@@ -286,33 +315,57 @@ impl Elab<'_> {
         }
         Ok(self.work.borrow_mut().levels(&self.module.env.decl(id)?.ty, ls)?)
     }
-    fn delta(&self, t: &E) -> Result<Option<E>> {
-        let (head, args) = t.spine();
+    fn unfold(&self, head: &E) -> Result<Option<E>> {
         if let Const(id, ls) = &**head && let Ok(entry) = self.module.env.decl(*id)
             && let Kind::Def(body) = &entry.kind {
             let mut work = self.work.borrow_mut();
             work.tick()?;
-            return Ok(Some(work.levels(body, ls)?.apps(args)))
+            return Ok(Some(work.levels(body, ls)?))
         }
         Ok(None)
     }
+    fn collect_args<'a>(&self, mut t: &'a E, stack: &mut Vec<E>) -> Result<&'a E> {
+        while let App(f,x) = &**t {
+            self.work.borrow_mut().tick()?;
+            stack.push(x.clone());
+            t = f;
+        }
+        Ok(t)
+    }
+    fn reapply(&self, head: &E, stack: Vec<E>) -> Result<E> {
+        self.work.borrow_mut().charge(stack.len())?;
+        Ok(head.apps(stack.into_iter().rev()))
+    }
+    fn delta(&self, t: &E) -> Result<Option<E>> {
+        let mut stack = vec![];
+        let head = self.collect_args(t,&mut stack)?;
+        self.unfold(head)?.map(|body| self.reapply(&body,stack)).transpose()
+    }
     pub(super) fn beta(&self, e: &E) -> Result<E> {
+        self.reduce(e,false)
+    }
+    fn reduce(&self, e: &E, unfold: bool) -> Result<E> {
         let mut t = self.zonk(e)?;
+        let mut stack = vec![];
         loop {
-            let (h,args) = t.spine();
-            match &**h {
-                Lam(_,b) if !args.is_empty() => {
+            let h = self.collect_args(&t,&mut stack)?;
+            t = match &**h {
+                Lam(_,b) if !stack.is_empty() => {
                     let mut work = self.work.borrow_mut();
                     work.tick()?;
-                    t = work.sub(b,&args[0])?.apps(args.into_iter().skip(1));
+                    work.sub(b,&stack.pop().unwrap())?
                 }
-                _ => match self.iota(h,&args)? {
-                    Some((value,used)) => t = value.apps(args.into_iter().skip(used)),
-                    None => break,
+                Const(..) if unfold && let Some(body) = self.unfold(h)? => body,
+                _ => match self.iota(h,&stack)? {
+                    Some((value,used)) => {
+                        self.work.borrow_mut().tick()?;
+                        stack.truncate(stack.len()-used);
+                        value
+                    }
+                    None => return self.reapply(h,stack),
                 }
             }
         }
-        Ok(t)
     }
     // K1 takes a fuel allowance by value. Reserve each attempt up front
     // and retry only exhaustion, so small calls leave room for later ones.
@@ -352,9 +405,7 @@ impl Elab<'_> {
         Ok(ctx)
     }
     pub(super) fn whnf(&self, e: &E) -> Result<E> {
-        let mut t = self.beta(e)?;
-        while let Some(next) = self.delta(&t)? { t = self.beta(&next)? }
-        Ok(t)
+        self.reduce(e,true)
     }
     pub(super) fn pi(&self, t: &E) -> Result<(E,E)> {
         if let Pi(a,b) = &**t { return Ok((a.clone(), b.clone())) }
@@ -367,11 +418,18 @@ impl Elab<'_> {
         let mut cache = Synthesis { base: self.ctx.len(), ..Default::default() };
         self.synth(t,&mut cache)
     }
+    fn synth(&mut self, t: &E, cache: &mut Synthesis) -> Result<E> {
+        self.enter()?;
+        let result = self.synth_inner(t,cache);
+        self.depth.set(self.depth.get()-1);
+        result
+    }
     // At a fixed depth the original telescope is immutable. A subtree that
     // reads a binder introduced during synthesis may distinguish sibling
     // environments at that depth, so never cache such a result.
-    fn synth(&mut self, t: &E, cache: &mut Synthesis) -> Result<E> {
-        self.work.get_mut().tick()?;
+    // Binder-dependent DAGs can repeat work until fuel runs out. Reusing
+    // those results would require identifying the relevant binder types.
+    fn synth_inner(&mut self, t: &E, cache: &mut Synthesis) -> Result<E> {
         let shared = matches!(&**t,Pi(..) | Sigma(..));
         let depth = if t.loose_bvars()==0 { 0 } else { self.ctx.len() };
         let key = (std::ptr::from_ref(&**t),depth);
@@ -835,6 +893,75 @@ mod tests {
     }
 
     #[test]
+    fn trailing_arguments_share_reduction_fuel() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let f = nat_fn();
+        let step = Lam(Nat.expr(),Lam(f.clone(),var(0)).expr()).expr();
+        let rec = ElimNat(Lam(Nat.expr(),f).expr(),var(0),step,NatLit(100).expr()).expr();
+        let wide = rec.apps((0..10_000).map(|i| NatLit(i).expr()));
+        *el.work.get_mut() = Fuel::new(15_000);
+        assert_eq!(el.whnf(&wide).unwrap_err().kernel,Some(k::Error::Fuel));
+        *el.work.get_mut() = Fuel::new(25_000);
+        let result = el.whnf(&wide)?;
+        let (head,args) = result.spine();
+        assert_eq!(*head,var(0));
+        assert_eq!(args.len(),10_000);
+        assert_eq!((args.first(),args.last()),(Some(&NatLit(0).expr()),Some(&NatLit(9999).expr())));
+        Ok(())
+    }
+
+    #[test]
+    fn flat_pi_synthesis_restores_depth() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let params = (0..50_000).map(|i| format!("x{i}: Nat")).collect::<Vec<_>>().join(", ");
+        let src = format!("axiom Deep(): Id(Pi(|{params}| Nat), _, _);");
+        assert_eq!(elaborate(&src).err().unwrap().kernel,Some(k::Error::Depth));
+
+        let deep = bind(&vec![Nat.expr();50_000],Nat.expr(),false);
+        el.depth.set(1);
+        assert_eq!(el.type_of(&deep).unwrap_err().kernel,Some(k::Error::Depth));
+        assert_eq!(el.depth.get(),1);
+        assert_eq!(el.ctx.len(),0);
+        assert_eq!(el.type_of(&Nat.expr())?,Sort(L::zero()).expr());
+        assert_eq!(el.depth.get(),1);
+        Ok(())
+    }
+
+    #[test]
+    fn zonk_reuses_shared_application_prefixes() -> Result<()> {
+        let module = Module::default();
+        let ast = s::Ast::default();
+        let mut el = Elab::new(&module,&ast);
+        let u = el.fresh_level(AT)?;
+        el.unify_level(&u,&L::zero(),AT)?;
+        *el.work.get_mut() = Fuel::new(50_000);
+        let mut prefix = var(0);
+        let arg = Unit(u).expr();
+        let mut prefixes = vec![];
+        for _ in 0..10_000 {
+            prefix = prefix.app(arg.clone());
+            prefixes.push(prefix.clone());
+        }
+        for p in prefixes.iter().rev() {
+            let z = el.zonk(p)?;
+            assert!(matches!(&*z,App(_,x) if **x==Unit(L::zero())));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn brief_clamps_constant_names() {
+        let mut module = Module::default();
+        let name = format!("{}éabc","a".repeat(60));
+        module.names.insert(name,Global { id: 0, params: Arc::from([]) });
+        assert_eq!(brief(&module,&Const(0,vec![]).expr()),format!("{}…","a".repeat(60)));
+    }
+
+    #[test]
     fn independent_shared_dags_compare_and_zonk() -> Result<()> {
         let module = Module::default();
         let ast = s::Ast::default();
@@ -1080,7 +1207,9 @@ mod tests {
         el.ctx.push(None, Nat.expr());
         el.ctx.push(None, Nat.expr());
         el.unify(&m.app(var(0)).app(var(1)), &var(1), AT)?;
-        assert_eq!(el.zonk(&m.app(Zero.expr()).app(NatLit(4).expr()))?, NatLit(4).expr());
+        let prefix = m.app(Zero.expr());
+        el.zonk(&prefix)?;
+        assert_eq!(el.zonk(&prefix.app(NatLit(4).expr()))?, NatLit(4).expr());
         Ok(())
     }
 
@@ -1148,7 +1277,7 @@ mod tests {
         let module = elaborate("fn id(n: Nat) -> Nat { n }")?;
         let ast = s::Ast::default();
         let mut el = Elab::new(&module,&ast);
-        *el.work.get_mut() = Fuel::new(3); // delta, beta, substitution
+        *el.work.get_mut() = Fuel::new(4); // argument, delta, beta, substitution
         let call = Const(module.lookup("id").unwrap(),vec![]).expr().app(Zero.expr());
         let mark = el.metas.mark();
         assert_eq!(el.whnf(&call)?,Zero.expr());

@@ -12,6 +12,7 @@ impl Elab<'_> {
         result
     }
 
+    // Arguments are in stack order, with the first argument at the end.
     pub(super) fn iota(&self, head: &E, args: &[E]) -> Result<Option<(E, usize)>> {
         let v = match &**head {
             Fst(t) | Snd(t) => {
@@ -64,7 +65,7 @@ impl Elab<'_> {
             Kind::Proj { target, .. } => (target, true),
             _ => return Ok(None),
         };
-        let Some(t) = args.get(pos) else {
+        let Some(t) = args.iter().rev().nth(pos) else {
             return Ok(None);
         };
         let scrut = self.scrutinee(t)?;
@@ -124,7 +125,7 @@ impl Elab<'_> {
             if rec != id || values.len() != params + fields.len() {
                 return Ok(None);
             }
-            let mut result = args[minor].apps(values[params..].iter().cloned());
+            let mut result = args[args.len() - 1 - minor].apps(values[params..].iter().cloned());
             for (j, field) in fields.iter().enumerate() {
                 if let FieldDecl::Rec {
                     member,
@@ -135,7 +136,7 @@ impl Elab<'_> {
                     fuel.charge(prefix + ls.len())?;
                     let rec = Const(first + u32::from(*member), ls.to_vec())
                         .expr()
-                        .apps(args[..prefix].iter().cloned());
+                        .apps(args.iter().rev().take(prefix).cloned());
                     let before = params + j;
                     let ih = recursive(
                         &mut fuel,
