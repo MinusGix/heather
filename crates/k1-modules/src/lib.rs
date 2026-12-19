@@ -99,32 +99,23 @@ impl<'a> Unit<'a> {
     }
 }
 
-// A private Fn view retains the proof that K1 drops on publication. Only
-// the original theorem enters the real environment. No later declaration
-// ever observes the transparent view.
-fn view(ast: &mut s::Ast<'_>, index: usize, capture: bool) {
+// Imports need frontend parameter metadata, but never proof bodies.
+fn import_signature(ast: &mut s::Ast<'_>, index: usize) {
     let item = &mut ast.decls[ast.roots[index].0 as usize].kind.item;
-    if let Item::Theorem(h, t, b) = item {
+    if let Item::Theorem(h, t, _) = item {
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
             params: std::mem::take(&mut h.params) };
-        *item = if capture { Item::Fn(header, *t, *b) } else { Item::Axiom(header, *t) };
+        *item = Item::Axiom(header, *t);
     }
 }
 
 fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<Decl>> {
-    // Module::extend is the only public import API. Replay transparent
-    // sources and assumption signatures, never imported proof terms.
-    let imports: Vec<_> = deps.iter().map(|(dep, _)| {
+    let mut m = Module::default();
+    for (dep, _) in deps {
         let mut ast = dep.ast();
-        for i in 0..ast.roots.len() { view(&mut ast, i, false) }
-        ast
-    }).collect();
-    let prefix = || -> Result<Module> {
-        let mut m = Module::default();
-        for ast in &imports { m.extend(ast).map_err(invalid)? }
-        Ok(m)
-    };
-    let mut m = prefix()?;
+        for i in 0..ast.roots.len() { import_signature(&mut ast, i) }
+        m.extend(&ast).map_err(invalid)?;
+    }
     // A sibling can change instance resolution in a flat namespace.
     // Never accept a replay whose meaning differs from its pinned segment.
     let entries = deps.iter().flat_map(|(_, seg)| seg.declarations().iter().map(move |s| (*seg, s)));
@@ -138,30 +129,8 @@ fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) ->
             }
         { return Err(invalid(("import changed during replay", &slots[id]))) }
     }
-    let base = m.env().len();
-    m.extend(&unit.ast()).map_err(invalid)?;
-    let mut out = Vec::new();
-    for (i, (_, tag, _)) in unit.rows.iter().enumerate() {
-        let id = (base + i) as u32;
-        let entry = m.env().decl(id).map_err(invalid)?;
-        let (ty, univ_params) = (entry.ty.clone(), entry.univ_params);
-        if *tag == 0 {
-            out.push(Decl::Axiom { ty, univ_params });
-            continue
-        }
-        let mut scratch;
-        let value = if *tag == 2 {
-            scratch = prefix()?;
-            let mut ast = unit.ast();
-            ast.roots.truncate(i + 1);
-            for j in 0..=i { view(&mut ast, j, j == i) }
-            scratch.extend(&ast).map_err(invalid)?;
-            scratch.env().decl(id).map_err(invalid)?
-        } else { entry };
-        let k::Kind::Def(body) = &value.kind else { return Err(invalid("missing body")) };
-        if value.ty != ty { return Err(invalid("proof signature mismatch")) }
-        out.push(Decl::Def { ty, univ_params, body: body.clone(), reducible: *tag == 1 });
-    }
+    let mut out = Vec::with_capacity(unit.rows.len());
+    m.extend_with(&unit.ast(), |decl| out.push(decl)).map_err(invalid)?;
     Ok(out)
 }
 
@@ -212,7 +181,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    let mut context = b"K1S1".to_vec();
+    // Invalidate cached elaborations that used eager instance selection.
+    let mut context = b"K1S1/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {

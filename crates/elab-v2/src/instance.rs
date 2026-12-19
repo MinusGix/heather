@@ -53,6 +53,7 @@ impl Bucket {
 impl Elab<'_> {
     pub(super) fn solve_instance(&mut self, hole: &E, ty: &E, span: Span) -> Result<()> {
         let goal = self.beta(ty)?;
+        if self.defer_instance(hole,&goal,span)? { return Ok(()) }
         // Repeated class heads must decrease. Exact-goal cycle detection alone
         // misses rules that grow C(A) into C(Box(A)) indefinitely.
         let head = constant(&goal);

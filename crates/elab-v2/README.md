@@ -5,6 +5,9 @@
 It rejects parse errors before starting and commits one root at a time.
 On a type error the earlier prefix is still usable. Use `lookup` and
 `env` for the absolute K1 IDs and their checked signatures.
+`Module::extend_with(&ast, |decl| decls.push(decl))` also exports the
+accepted K1 declarations in source order for wire replay. Opaque bodies
+are available to the callback and stay opaque in the environment.
 
 ```rust
 use heather_elab_v2::elaborate;
@@ -69,7 +72,9 @@ and [the integration tests](tests/slices.rs) for the remaining thin slices.
   head constant of its conclusion. Local instance binders take precedence,
   then newer candidates in that bucket. For a rigid first argument, search
   merges matching heads with generic candidates in declaration order,
-  newest first. Flexible goals scan the whole bucket. After matching the conclusion,
+  newest first. If the first argument is headed by an unsolved hole,
+  search waits for its assignment and retries with the original local
+  instances. Other unindexed goals scan the whole bucket. After matching the conclusion,
   only `inst` premises trigger recursive search. Revisiting a class requires
   a structurally smaller goal. This conservative rule can reject same-size
   conversions. Unresolved candidate arguments cause backtracking.
