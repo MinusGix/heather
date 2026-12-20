@@ -1,4 +1,4 @@
-//! Checked fn/theorem/axiom modules in elab-v2's flat namespace. Imports
+//! Checked flat and nominal modules in elab-v2's flat namespace. Imports
 //! expose the transitive closure in postorder. Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_elab_v2::Module;
@@ -6,6 +6,7 @@ use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
 pub mod files;
+mod nominal;
 mod sha;
 mod storage;
 use sha::{Sha256, digest};
@@ -93,7 +94,19 @@ impl<'a> Unit<'a> {
                 Item::Axiom(h, _) => (h, 0),
                 Item::Fn(h, ..) => (h, 1),
                 Item::Theorem(h, ..) => (h, 2),
-                _ => return Err(invalid("expected fn, theorem or axiom")),
+                Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => {
+                    // The entire nominal declaration is public, including constructor
+                    // argument modes, names, defaults and ordered universe binders.
+                    let start = ast.tokens.partition_point(|t| t.span.start < decl.span.start);
+                    let end = ast.tokens.partition_point(|t| t.span.start < decl.span.end);
+                    let facts = digest(&token_bytes(source, &ast.tokens[start..end]));
+                    let (tag, names) = nominal::names(&ast, id)?;
+                    for (i, name) in names.into_iter().enumerate() {
+                        rows.push((name, if i == 0 { tag } else { nominal::GENERATED }, facts));
+                    }
+                    continue
+                }
+                _ => return Err(invalid("unsupported module item")),
             };
             let mut facts = vec![tag, decl.kind.public as u8, decl.kind.instance as u8];
             // Defaults refer to universes by name, callers supply them by position.
@@ -138,12 +151,23 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize) {
     }
 }
 
-fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<Decl>> {
+fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>> {
     let mut m = Module::default();
-    for (dep, _) in deps {
+    for (dep, seg) in deps {
         let mut ast = dep.ast();
         for i in 0..ast.roots.len() { import_signature(&mut ast, i) }
-        m.extend(&ast).map_err(invalid)?;
+        let mut blocks = Vec::new();
+        m.extend_with(&ast, |d| {
+            if matches!(d, Decl::IndBlock(_) | Decl::CoInd(_)) { blocks.push(d) }
+        }).map_err(invalid)?;
+        let mut pinned = seg.blocks.values();
+        for d in blocks {
+            let block = pinned.next().ok_or_else(|| invalid("unexpected block"))?;
+            if d != nominal::map(block, |e| relocate(seg, slots, e))? {
+                return Err(invalid("nominal import changed during replay"))
+            }
+        }
+        if pinned.next().is_some() { return Err(invalid("missing block")) }
     }
     // A sibling can change instance resolution in a flat namespace.
     // Never accept a replay whose meaning differs from its pinned segment.
@@ -154,12 +178,26 @@ fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) ->
             || match &e.kind {
                 k::Kind::Def(body) => Some(term_hash(body, slots, e.univ_params)?) != sig.unfolding,
                 k::Kind::Axiom => sig.reducible(),
-                _ => true,
+                _ => sig.reducible() || sig.is_theorem(),
             }
         { return Err(invalid(("import changed during replay", &slots[id]))) }
     }
+    let mut decls = Vec::new();
+    let base = m.env().len();
+    if base + unit.rows.len() != slots.len() { return Err(invalid("import width")) }
+    m.extend_with(&unit.ast(), |d| decls.push(d)).map_err(invalid)?;
     let mut out = Vec::with_capacity(unit.rows.len());
-    m.extend_with(&unit.ast(), |decl| out.push(decl)).map_err(invalid)?;
+    for d in decls {
+        if let Some((_, width)) = nominal::layout(&d) {
+            let mut block = Some(d);
+            for _ in 0..width {
+                let e = m.env().decl((base + out.len()) as u32).map_err(invalid)?;
+                out.push((Decl::Axiom { univ_params: e.univ_params, ty: e.ty.clone() }, block.take()));
+            }
+        } else {
+            out.push((d, None));
+        }
+    }
     Ok(out)
 }
 
@@ -187,13 +225,23 @@ fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {
 // Canonicalize sharing and number references by first use. Bind those
 // numbers to persistent names, so unrelated local slot shifts are invisible.
 fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<Hash> {
+    canonical_hash(slots, |slot| Ok(Decl::Axiom { univ_params: arity, ty: remap(term, slot)? }))
+}
+
+fn block_hash(block: &Decl, slots: &[Symbol]) -> Result<Hash> {
+    canonical_hash(slots, |slot| nominal::map(block, |e| remap(e, &mut *slot)))
+}
+
+fn canonical_hash(slots: &[Symbol],
+    link: impl FnOnce(&mut dyn FnMut(u32) -> k::Result<u32>) -> Result<Decl>) -> Result<Hash>
+{
     let mut refs = Vec::new();
     let mut indices = HashMap::new();
-    let ty = remap(term, |id| Ok(*indices.entry(id).or_insert_with(|| {
+    let decl = link(&mut |id| Ok(*indices.entry(id).or_insert_with(|| {
         refs.push(id);
         (refs.len() - 1) as u32
     })))?;
-    let mut bytes = wire::encode(&[Decl::Axiom { univ_params: arity, ty }]).map_err(invalid)?;
+    let mut bytes = wire::encode(&[decl]).map_err(invalid)?;
     for id in refs {
         let s = slots.get(id as usize).ok_or_else(|| invalid(id))?;
         field(&mut bytes, s.module.as_bytes());
@@ -210,8 +258,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Version 3 tracks generic adjacency and ordered universe binders.
-    let mut context = b"K1DB/modules3/elab2".to_vec();
+    // Version 4 adds nominal blocks and their generated constant slots.
+    let mut context = b"K1DB/modules4/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
@@ -243,7 +291,7 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
     build_project(cache, &project)
 }
 
-/// Build the reachable fn/theorem/axiom subset with persistent K1DB segments.
+/// Build the reachable flat and nominal declarations with persistent K1DB segments.
 /// Keep the number of import roots intact even when aliases coalesce.
 pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Build> {
     let files = files::discover(entry, root, fs::read_to_string(entry)?)

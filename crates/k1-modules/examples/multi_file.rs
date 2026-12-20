@@ -7,16 +7,26 @@ use std::{env, fs, io, path::Path, process, time::Instant};
 const BASE: &str = "fn step(x: Nat) -> Nat { x }
     theorem witness: 1 == 1 = Refl(1);";
 
+fn nominal() -> bool {
+    env::var_os("K1_NOMINAL").is_some()
+}
+
 fn generate(root: &Path, files: usize) -> io::Result<()> {
     fs::create_dir(root)?;
     fs::write(root.join("base.hthr"), BASE)?;
     let mut app = String::new();
     for i in 0..files - 2 {
         app.push_str(&format!("import arm{i};\n"));
+        let types = if nominal() {
+            format!("inductive List{i}(A: Sort) {{ Nil{i}, Cons{i}(x: A, xs: List{i}(A)) }}
+                coinductive Stream{i}(A: Sort) {{ head: A, tail: Stream{i}(A) }}")
+        } else {
+            String::new()
+        };
         fs::write(
             root.join(format!("arm{i}.hthr")),
             format!(
-                "import base;
+                "import base; {types}
              fn pass{i}(x: Nat) -> Nat {{ step(x) }}
              theorem use{i}: pass{i}(1) == 1 = witness;"
             ),
@@ -34,10 +44,14 @@ fn measure(root: &Path, phase: &str, files: usize) -> io::Result<()> {
     let start = Instant::now();
     let build = build_file(&root.join("cache"), &root.join("app.hthr"), Some(root))?;
     let built = start.elapsed();
-    build.verify_project_k1(10_000_000)?;
+    if nominal() {
+        build.verify_project_arena(10_000_000)?;
+    } else {
+        build.verify_project_k1(10_000_000)?;
+    }
     let total = start.elapsed().as_secs_f64();
     let count: usize = build.modules.values().map(|s| s.declarations().len()).sum();
-    assert_eq!(count, 2 * files);
+    assert_eq!(count, 2 * files + if nominal() { 8 * (files - 2) } else { 0 });
     assert_eq!(
         build.checked.len(),
         match phase {
