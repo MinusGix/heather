@@ -399,6 +399,7 @@ struct MonoidLaws<A>(rel: A -> A -> Sort,op: A -> A -> A,unit: A) {
     rightUnit: (x: A) -> rel(op(x,unit),x),
 }
 struct RingLaws<A>(r: RingOps<A>,rel: A -> A -> Sort) {
+    distrib: (x: A) -> (y: A) -> (z: A) -> rel(r.mul(r.add(x,y),z),r.add(r.mul(x,z),r.mul(y,z))),
     eqv: Equiv<A>(rel),
     sum: MonoidLaws<A>(rel,r.add,r.zero),
     product: MonoidLaws<A>(rel,r.mul,r.one),
@@ -486,6 +487,112 @@ theorem pow_add_rel<A>(r: RingOps<A>,rel: A -> A -> Sort,l: RingLaws<A>(r,rel),x
             let z = r.mul(r.mul(x,u),y);
             l.eqv.join(r.mul(x,v),w,z,l.product.respect(x,x,v,r.mul(u,y),l.eqv.selfRel(x),ih),
                 l.eqv.swap(z,w,l.product.assoc(x,u,y)))
+        },
+    }
+}
+
+// Cancel the inverse of y by adding y to both sides.
+theorem rel_of_sub_unit<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),x,y: A,
+    h:rel(r.add(x,r.inv(y)),r.zero)): rel(x,y) {
+    let a = r.add(x,r.zero);
+    let b = r.add(x,r.add(y,r.inv(y)));
+    let c = r.add(y,r.add(x,r.inv(y)));
+    let d = r.add(y,r.zero);
+    let e = l.eqv;
+    e.join(x,a,y,e.swap(a,x,l.sum.rightUnit(x)),
+        e.join(a,b,y,l.sum.respect(x,x,r.zero,r.add(y,r.inv(y)),e.selfRel(x),
+            e.swap(r.add(y,r.inv(y)),r.zero,l.invRight(y))),
+        e.join(b,c,y,add_left_comm_rel(r,rel,l,x,y,r.inv(y)),
+        e.join(c,d,y,l.sum.respect(y,y,r.add(x,r.inv(y)),r.zero,e.selfRel(y),h),l.sum.rightUnit(y)))))
+}
+theorem inverseUnique<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),x,y: A,
+    h:rel(r.add(x,y),r.zero)): rel(y,r.inv(x)) {
+    let a = r.add(y,r.zero);
+    let b = r.add(y,r.add(x,r.inv(x)));
+    let c = r.add(r.add(y,x),r.inv(x));
+    let d = r.add(r.zero,r.inv(x));
+    let e = l.eqv;
+    let v = e.join(r.add(y,x),r.add(x,y),r.zero,l.sum.comm(y,x),h);
+    e.join(y,a,r.inv(x),e.swap(a,y,l.sum.rightUnit(y)),
+        e.join(a,b,r.inv(x),l.sum.respect(y,y,r.zero,r.add(x,r.inv(x)),e.selfRel(y),
+            e.swap(r.add(x,r.inv(x)),r.zero,l.invRight(x))),
+        e.join(b,c,r.inv(x),e.swap(c,b,l.sum.assoc(y,x,r.inv(x))),
+        e.join(c,d,r.inv(x),l.sum.respect(r.add(y,x),r.zero,r.inv(x),r.inv(x),v,e.selfRel(r.inv(x))),
+            l.sum.leftUnit(r.inv(x))))))
+}
+theorem of_int_neg<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),c: Int):
+    rel(r.ofInt(ineg(c)),r.inv(r.ofInt(c))) {
+    let x = r.ofInt(c);
+    let y = r.ofInt(ineg(c));
+    let z = r.ofInt(iadd(c,ineg(c)));
+    let h = J(|u: Int,p:iadd(c,ineg(c)) == u| rel(z,r.ofInt(u)),l.eqv.selfRel(z),sub_self(c));
+    inverseUnique(r,rel,l,x,y,l.eqv.join(r.add(x,y),z,r.zero,
+        l.eqv.swap(z,r.add(x,y),l.castAdd(c,ineg(c))),l.eqv.join(z,r.ofInt(OfNat(0)),r.zero,h,l.castZero)))
+}
+theorem interchange<A>(rel: A → A → Sort,op: A → A → A,u: A,e: Equiv<A>(rel),m: MonoidLaws<A>(rel,op,u),a,b,c,d: A):
+    rel(op(op(a,b),op(c,d)),op(op(a,c),op(b,d))) {
+    let x = op(a,op(b,op(c,d)));
+    let y = op(a,op(c,op(b,d)));
+    let z = op(op(a,c),op(b,d));
+    e.join(op(op(a,b),op(c,d)),x,z,m.assoc(a,b,op(c,d)),
+        e.join(x,y,z,m.respect(a,a,op(b,op(c,d)),op(c,op(b,d)),e.selfRel(a),
+            swapLeft(rel,op,u,e,m,b,c,d)),e.swap(z,y,m.assoc(a,c,op(b,d)))))
+}
+theorem inv_add_rel<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),a,b: A):
+    rel(r.add(r.inv(a),r.inv(b)),r.inv(r.add(a,b))) {
+    let x = r.add(a,b);
+    let y = r.add(r.inv(a),r.inv(b));
+    let u = r.add(a,r.inv(a));
+    let v = r.add(b,r.inv(b));
+    inverseUnique(r,rel,l,x,y,l.eqv.join(r.add(x,y),r.add(u,v),r.zero,
+        interchange(rel,r.add,r.zero,l.eqv,l.sum,a,b,r.inv(a),r.inv(b)),
+        l.eqv.join(r.add(u,v),r.add(r.zero,r.zero),r.zero,
+            l.sum.respect(u,r.zero,v,r.zero,l.invRight(a),l.invRight(b)),l.sum.leftUnit(r.zero))))
+}
+theorem neg_mul_rel<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),x,y: A):
+    rel(r.mul(r.inv(x),y),r.inv(r.mul(x,y))) {
+    let a = r.mul(x,y);
+    let b = r.mul(r.inv(x),y);
+    let c = r.mul(r.add(x,r.inv(x)),y);
+    inverseUnique(r,rel,l,a,b,l.eqv.join(r.add(a,b),c,r.zero,
+        l.eqv.swap(c,r.add(a,b),l.distrib(x,r.inv(x),y)),
+        l.eqv.join(c,r.mul(r.zero,y),r.zero,
+            l.product.respect(r.add(x,r.inv(x)),r.zero,y,y,l.invRight(x),l.eqv.selfRel(y)),l.zeroLeft(y))))
+}
+theorem term_eval_rel<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),c: Int,m: List<Nat>,p: RingPoly,xs: List<A>):
+    rel(poly_eval_rel(r,term(c,m,p),xs),r.add(r.mul(r.ofInt(c),mono_rel(r,m,xs)),poly_eval_rel(r,p,xs))) {
+    let x = mono_rel(r,m,xs);
+    let y = poly_eval_rel(r,p,xs);
+    match c {
+        NegSucc(i) => l.eqv.selfRel(r.add(r.mul(r.ofInt(NegSucc(i)),x),y)),
+        OfNat(n) => match n {
+            Succ(i) => l.eqv.selfRel(r.add(r.mul(r.ofInt(OfNat(Succ(i))),x),y)),
+            Zero => {
+                let z = r.mul(r.ofInt(OfNat(0)),x);
+                let h = l.eqv.join(z,r.mul(r.zero,x),r.zero,
+                    l.product.respect(r.ofInt(OfNat(0)),r.zero,x,x,l.castZero,l.eqv.selfRel(x)),l.zeroLeft(x));
+                l.eqv.swap(r.add(z,y),y,l.eqv.join(r.add(z,y),r.add(r.zero,y),y,
+                    l.sum.respect(z,r.zero,y,y,h,l.eqv.selfRel(y)),l.sum.leftUnit(y)))
+            },
+        },
+    }
+}
+theorem neg_eval_rel<A>(r: RingOps<A>,rel: A → A → Sort,l: RingLaws<A>(r,rel),xs: List<A>,p: RingPoly):
+    rel(poly_eval_rel(r,poly_neg(p),xs),r.inv(poly_eval_rel(r,p,xs))) {
+    match p {
+        PZero => inverseUnique(r,rel,l,r.zero,r.zero,l.sum.leftUnit(r.zero)),
+        PTerm(c,m,t) with (ih) => {
+            let x = r.ofInt(c);
+            let y = mono_rel(r,m,xs);
+            let z = poly_eval_rel(r,t,xs);
+            let w = poly_eval_rel(r,poly_neg(t),xs);
+            let a = r.mul(r.ofInt(ineg(c)),y);
+            let b = r.mul(r.inv(x),y);
+            let h = l.eqv.join(a,b,r.inv(r.mul(x,y)),
+                l.product.respect(r.ofInt(ineg(c)),r.inv(x),y,y,of_int_neg(r,rel,l,c),l.eqv.selfRel(y)),
+                neg_mul_rel(r,rel,l,x,y));
+            l.eqv.join(r.add(a,w),r.add(r.inv(r.mul(x,y)),r.inv(z)),r.inv(r.add(r.mul(x,y),z)),
+                l.sum.respect(a,r.inv(r.mul(x,y)),w,r.inv(z),h,ih),inv_add_rel(r,rel,l,r.mul(x,y),z))
         },
     }
 }

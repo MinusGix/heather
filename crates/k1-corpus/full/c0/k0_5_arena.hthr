@@ -387,7 +387,7 @@ theorem arenaReturn: compile_hexpr(HVar(4),0) == FReload(S0,4) { Refl() }
 inductive AsmOp {
     Plain(cmd: Cmd), Spill(s: Slot,k: Nat), Reload(s: Slot,k: Nat),
     CallLabel(target: Nat), BranchZero(test: Slot,target: Nat), JumpLabel(target: Nat),
-    Mark, AllocFrame(bytes: Nat), FreeFrame(bytes: Nat),
+    Reserve(bytes: Nat), Mark, AllocFrame(bytes: Nat), FreeFrame(bytes: Nat),
     SysVEnter(locals: Nat), SysVLeave(locals: Nat,result: Slot), Ret,
 }
 inductive Prog { Start, Emit(prev: Prog,label: Option<Nat>,op: AsmOp) }
@@ -454,3 +454,73 @@ fn k0_5_arena_prog → Prog { compile_k0_5_arena_elf(Start,0,1).prog }
 
 theorem nestedLabels:
     lowerFrame(FIfNz(S0,FWhileNz(S1,FCall(4)),FReload(S2,0)),Start,36).next_lbl == 40 { Refl() }
+
+// Canonical x86-64 instruction widths from c0_func.
+fn loadWidth(a: Atom) → Nat { match a { Imm(_) => 10, Var(_) => 3 } }
+fn stmt_len(s: Stmt) → Nat {
+    match s {
+        Nop => 0,
+        Assign(d,a) => loadWidth(a),
+        Bin(d,op,a,b) => loadWidth(a)+loadWidth(b)+match op { OpMul => 7, _ => 6 },
+        SelectEq(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
+        SelectLt(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
+        Seq(a,b) with (x,y) => x+y,
+    }
+}
+
+// Bases R12 and R13 require a SIB and a displacement respectively.
+fn baseExtra(b: Slot) → Nat { match b { S4 => 1, S5 => 1, _ => 0 } }
+fn cmd_len(c: Cmd) → Nat {
+    match c {
+        CNop => 0,
+        CStmt(s) => stmt_len(s),
+        CShiftImm(d,o,a,i) => loadWidth(a)+7,
+        CShift(d,o,a,b) => loadWidth(a)+loadWidth(b)+6,
+        CLoad(d,b) => 3+baseExtra(b),
+        CLoadByte(d,b) => 4+baseExtra(b),
+        CIndexedLoad(d,b,i) => 4,
+        CStore(b,x) => 3,
+        CStoreByte(b,x) => 3,
+        CSeq(a,b) with (x,y) => x+y,
+        CIfNz(s,a,b) with (x,y) => 14+x+y,
+        CWhileNz(s,a) with (x) => 14+x,
+    }
+}
+fn slotWidth(k: Nat) → Nat { match k0_nat_ltb(k,16) { True => 5, False => 8 } }
+fn fcmd_len(c: FCmd) → Nat {
+    match c {
+        FBase(b) => cmd_len(b),
+        FSpill(s,k) => slotWidth(k),
+        FReload(s,k) => slotWidth(k),
+        FCall(t) => 5,
+        FSeq(a,b) with (x,y) => x+y,
+        FIfNz(s,a,b) with (x,y) => 14+x+y,
+        FWhileNz(s,a) with (x) => 14+x,
+    }
+}
+theorem len_k0_5_arena_fcmd_le: (fcmd_len(k0_5_arena_fcmd)) + 2062 == 6000 { Refl() }
+
+// Frame instructions use the same spill encodings as explicit frame slots.
+fn savedWidth(n: Nat) → Nat {
+    slotWidth(n)+slotWidth(n+1)+slotWidth(n+2)+slotWidth(n+3)
+}
+fn asmWidth(op: AsmOp) → Nat {
+    match op {
+        Plain(c) => cmd_len(c),
+        Spill(s,k) => slotWidth(k),
+        Reload(s,k) => slotWidth(k),
+        CallLabel(l) => 5,
+        BranchZero(s,l) => 9,
+        JumpLabel(l) => 5,
+        Reserve(n) => n,
+        Mark => 0,
+        AllocFrame(n) => 13,
+        FreeFrame(n) => 13,
+        SysVEnter(n) => 25+savedWidth(n),
+        SysVLeave(n,s) => 16+savedWidth(n),
+        Ret => 1,
+    }
+}
+fn prog_len(p: Prog) → Nat {
+    match p { Start => 0, Emit(q,l,o) with (n) => asmWidth(o)+n }
+}

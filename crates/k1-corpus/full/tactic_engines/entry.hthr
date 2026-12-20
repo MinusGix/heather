@@ -190,3 +190,62 @@ fn merge_literals() -> Bool {
     let out = merge_snap_go(nodes,start);
     both(same(out.s_len,2),nat_list_eq(out.rm_rev,[1,0,0]))
 }
+
+// Search must return a proof accepted against the original hypotheses.
+fn fallbackProof(fuel: Nat) → Bool {
+    let x = CLe(to_poly(IAtom(0)));
+    let y = CLe(to_poly(ISub(IConst(OfNat(1)), IAtom(0))));
+    match cutsat_solve(fuel, 0, [MkRow(0,x), MkRow(1,y)], 2) {
+        Unsat(prf) => check_proof(db_of_list([x,y],0,vacant()),prf),
+        _ => False,
+    }
+}
+fn fallbackClash() → Bool { fallbackProof(3) }
+fn exhaustedSearch() → Bool { fallbackProof(0) }
+
+fn sharedApplications() → Bool {
+    let host = MkHGHost(|x: Nat| HandleRef(x), |e: HGExpr| None);
+    let ns = [MkSNode(10,SLocal(2),[],[]), MkSNode(11,SGlobal(7,[]),[0],[]), MkSNode(12,SGlobal(7,[]),[0],[])];
+    let b = build_cc_nodes_go(host,ns,ns,0,empty_build());
+    both(same(b.count,3),nat_list_eq(b.snap_to_cc_rev,[2,2,0]))
+}
+
+fn proofArg(x: HGExpr,k: Nat) → Bool {
+    match x { HandleRef(i) => same(i,k), _ => False }
+}
+fn checkGiven(x: Option<HGExpr>) → Bool {
+    match x {
+        None => False,
+        Some(e) => match e {
+            App(l,q) => match l {
+                App(_,a) => match q { App(_,b) => both(proofArg(a,7),proofArg(b,8)), _ => False },
+                _ => False,
+            },
+            _ => False,
+        },
+    }
+}
+
+// No host elaboration is needed for a path consisting of given equalities.
+fn givenPath(depth: Nat) → Bool {
+    let r = hg_refs(|i: Nat| Some(i));
+    let h = MkReplayHost(|i: Nat| HandleRef(i), |x,y: HGExpr| False,
+        |x: HGExpr| None, |rs: HGRefs,t: Nat| None, |i: Nat| None,
+        |i: Nat,x: HGExpr| Blank, |i: Nat| None, |i: Nat| None,
+        |p: HGExpr,i: Nat| None,None,|i: Nat| None,|i: Nat| None,
+        |i,j: Nat| None,|ws: List<Nat>| None);
+    let edges = [MkProofEdge(0,1,1,0,0,0),MkProofEdge(2,1,1,1,0,0)];
+    let g = MkCCGraph([],[],[MkHGEq(0,1,Some(7)),MkHGEq(2,1,Some(8))],[],[],[],[]);
+    checkGiven(replay_eq(h,r,[],g,edges,0,2,depth))
+}
+fn reversedEdge() → Bool { givenPath(1) }
+fn noReplayDepth() → Bool { givenPath(0) }
+
+fn scanSpines() → Bool {
+    let h = MkOpHost(|i: Nat| Some(MkSpineView(7,[i,2])),
+        |i: Nat| Some([MkPair([65],11)]),plus,same,|xs: List<Nat>,a,b: Nat| None);
+    let x = MkSNode(4,SOpaque,[],[]);
+    let y = MkSNode(5,SOpaque,[],[]);
+    let b = scan_opaque_apps_go(h,[x,x,y],0,MkScanOps([],[],[],[],[]));
+    both(nat_list_eq(b.args,[4,2,5,2]),both(nat_list_eq(b.unresolved,[2]),same(len(b.heads),1)))
+}

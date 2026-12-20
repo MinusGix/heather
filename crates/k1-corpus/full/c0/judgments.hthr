@@ -734,6 +734,7 @@ inductive DefEqCongFormStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Jud
         h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Nat))),
 }
 
+fn sndEquality(bT,p2,p1: K0Expr) → K0Judge { JDefEqTy(k0_subst(bT, K0Fst(p2)), k0_subst(bT, K0Fst(p1))) }
 inductive DefEqCongProjStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort,
     ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
     DECongApp(d: K0CongAppData,
@@ -746,7 +747,7 @@ inductive DefEqCongProjStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Jud
     DECongSnd(p1: K0Expr, p2: K0Expr, aT: K0Expr, bT: K0Expr,
         eq_ty: ty == k0_subst(bT, K0Fst(p1)), eq_a: a == K0Snd(p1), eq_b: b == K0Snd(p2),
         h1: R(ctx, JDefEq(K0Sigma(aT, bT), p1, p2)),
-        h2: R(ctx, JDefEqTy(k0_subst(bT, K0Fst(p2)), k0_subst(bT, K0Fst(p1))))),
+        h2: R(ctx, sndEquality(bT,p2,p1))),
     DECongSucc(x: K0Expr, y: K0Expr, eq_ty: ty == K0Nat, eq_a: a == K0Succ(x), eq_b: b == K0Succ(y),
         h1: R(ctx, JDefEq(K0Nat, x, y))),
     DECongInl(d: K0CongCtor3Data,

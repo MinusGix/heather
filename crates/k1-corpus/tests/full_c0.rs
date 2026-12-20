@@ -282,8 +282,14 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_arena_fcmd",
             "compile_k0_5_arena_elf",
             "k0_5_arena_prog",
+            "len_k0_5_arena_fcmd_le",
         ],
         "k0_5_dag" => &[
+            "DagNode",
+            "dag_nodes_at",
+            "node_ok0",
+            "node_ok1",
+            "dag_nodes_acyclic",
             "k05_init_stmt",
             "k05_ptr_step_stmt",
             "k05_check_node_body",
@@ -301,6 +307,9 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k05_prog_ret_val",
             "k05_prog_skip_callee",
             "k05_dag_acyclic_prog",
+            "k05_dag_acyclic_bytes",
+            "k05_exit_lands",
+            "k05_back_lands",
             "k05_add_10",
             "k05_add_195",
             "k05_callee_body_len",
@@ -308,8 +317,12 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k05_lbl4_eq",
             "k05_call_d_eq",
             "k05_skip_d_eq",
+            "k05_call_lands",
+            "k05_skip_lands",
             "k05_check_node_hex",
+            "k05_check_node_bytes_eq",
             "k05_dag_acyclic_hex",
+            "k05_dag_acyclic_bytes_eq",
         ],
         "k0_5_whnf" => &[
             "load_ctx",
@@ -369,8 +382,26 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_whnf_init",
             "k0_5_whnf_body_of",
             "k0_5_whnf_body",
+            "len_rebuild_loose_calc",
+            "len_rebuild_top_frame",
+            "len_subst_stage0_var",
+            "len_subst_stage0_internal",
+            "len_subst_stage0",
+            "len_subst_stage1",
+            "len_subst_stage2",
+            "len_subst_stage3",
+            "len_subst_lift_step",
+            "len_run_pending_subst",
+            "len_whnf_elim_nat_succ",
+            "len_whnf_elim_nat_lit",
+            "len_whnf_unwind_elim_nat",
+            "len_rebuild_stuck_frame_dyn",
+            "len_whnf_unwind_step",
+            "len_whnf_outer_step",
+            "len_k0_5_whnf_body",
             "k0_5_whnf_prog",
         ],
+
         "k0_5_check" => &[
             "k0_5_ep_cap",
             "hc_infer_sort",
@@ -414,6 +445,14 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "check_env_hbody",
             "check_env_fcmd",
             "compile_k0_5_check",
+            "k0_5_check_size",
+            "len_chk_0_le",
+            "len_chk_1_le",
+            "len_chk_2_le",
+            "len_chk_3_le",
+            "len_chk_4_le",
+            "len_chk_5_le",
+            "k0_5_check_size_le",
         ],
         "k0_5_conv_sound" => &["d_sub_ge_conv"],
         "k0_5_check_sound" => &["check_r0", "check_r1", "check_r2", "check_r3", "check_r4"],
@@ -446,6 +485,13 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "store_imm64_at",
             "copy_qword_at",
             "k0_5_init_ctx",
+            "k0_5_start_prog",
+            "k0_5_start_prog_len_le",
+            "k0_5_arena_len_le",
+            "k0_5_pow2_14_eq",
+            "k0_5_nat_le_pow2_14",
+            "k0_5_pow2_add_le",
+            "k0_5_nat_le_pow2_17_81920",
         ],
         _ => return None,
     })
@@ -468,12 +514,12 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         ("k0_inversion", 17, 17),
         ("k0_fund_main", 25, 1),
         ("k0_uniqueness", 42, 7),
-        ("k0_5_arena", 29, 20),
-        ("k0_5_dag", 42, 26),
-        ("k0_5_whnf", 77, 58),
-        ("k0_5_check", 52, 42),
+        ("k0_5_arena", 29, 21),
+        ("k0_5_dag", 42, 38),
+        ("k0_5_whnf", 77, 75),
+        ("k0_5_check", 52, 50),
         ("k0_5_conv_sound", 22, 1),
-        ("k0_5_elf", 42, 28),
+        ("k0_5_elf", 42, 35),
         ("k0_5_check_sound", 21, 5),
     ] {
         let legacy = fs::read_to_string(
@@ -513,7 +559,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         eprintln!("{file} {found}/{count}");
         mapped += found;
     }
-    assert_eq!(mapped, 532);
+    assert_eq!(mapped, 577);
     eprintln!(
         "mapped {mapped}, {} helpers and client declarations excluded",
         actual.len()
@@ -572,7 +618,7 @@ fn project(bench: bool) {
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1838);
+    assert_eq!(env.len(), 1957);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);

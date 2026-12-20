@@ -75,7 +75,7 @@ theorem k0_5_elf_entry_bytes(a,b,c: Nat,code: List<Nat>):
     elfDrop(232,k0_5_elf_bytes(a,b,c,code)) == code { Refl() }
 
 fn elfPow(n: Nat) → Nat {
-    match n { Zero => 1, Succ(k) with (ih) => 2 * ih }
+    match n { Zero => 1, Succ(k) with (ih) => ih+ih }
 }
 fn elf_p12 → Nat { elfPow(12) }
 fn elf_p20 → Nat { elfPow(20) }
@@ -98,8 +98,13 @@ fn elf_work_cap → Nat { 1400 * 1000 }
 fn elf_fuel → Nat { (200 * 1000) * 1000 }
 
 // Symbolic instructions retain register and operand order before encoding.
-inductive ElfReg { E8, E9, E14 }
+inductive ElfReg { E8, E9, E10, E12, E13, E14, E15, AX, CX, DX, DI, SI }
+inductive ElfCond { EqualFlag, NotEqualFlag }
 inductive ElfOp {
+    MoveReg(dst: ElfReg,src: ElfReg), TestReg(a: ElfReg,b: ElfReg),
+    RegBin(op: BinOp,dst: ElfReg,src: ElfReg), ShrImm(r: ElfReg,n: Nat),
+    Branch(c: ElfCond,label: Nat), Goto(label: Nat), InvokeFn(label: Nat),
+    ElfLabel(label: Nat), Syscall,
     MovImm(r: ElfReg,n: Nat), Read64(dst: ElfReg,base: ElfReg),
     Write64(base: ElfReg,src: ElfReg), ShlImm(r: ElfReg,n: Nat),
 }
@@ -163,3 +168,211 @@ fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
     let c = splitByte(b.high);
     k0_5_elf_header(a.low,b.low,c.low)
 }
+
+fn elfRead → ElfProg {
+    let p0 = ElfThen(ElfThen(ElfStart, MovImm(E12, elf_stdin)), MovImm(E13, elf_stdin_cap));
+    let p1 = ElfThen(ElfThen(p0, ElfLabel(1)), TestReg(E13, E13));
+    let p2 = ElfThen(p1, Branch(EqualFlag, 2));
+    let p3 = ElfThen(ElfThen(ElfThen(ElfThen(p2, MovImm(AX, 0)), MovImm(DI, 0)), MoveReg(SI, E12)), MoveReg(DX, E13));
+    let p4 = ElfThen(p3, Syscall);
+    let p5 = ElfThen(p4, TestReg(AX, AX));
+    let p6 = ElfThen(p5, Branch(EqualFlag, 2));
+    let p7 = ElfThen(ElfThen(ElfThen(p6, MoveReg(CX, AX)), ShrImm(CX, 63)), TestReg(CX, CX));
+    let p8 = ElfThen(p7, Branch(NotEqualFlag, 5));
+    let p9 = ElfThen(ElfThen(p8, RegBin(OpAdd, E12, AX)), RegBin(OpSub, E13, AX));
+    let p10 = ElfThen(p9, Goto(1));
+    p10
+}
+
+fn elfDetect → ElfProg {
+    let p10 = elfRead;
+    let t0 = ElfThen(ElfThen(ElfThen(ElfThen(p10, ElfLabel(2)), MovImm(E12, elf_stdin_cap)), RegBin(OpSub, E12, E13)), MovImm(E14, elf_stdin));
+    let t1 = ElfThen(t0, Read64(AX, E14));
+    let t2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t1, MovImm(CX, 4294967295)), RegBin(OpAnd, AX, CX)), MovImm(CX, 824193131)), RegBin(OpSub, AX, CX)), TestReg(AX, AX));
+    let t3 = ElfThen(t2, Branch(EqualFlag, 90));
+    t3
+}
+
+fn elfCopy → ElfProg {
+    let t3 = elfDetect;
+    let b0 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t3, MoveReg(CX, E12)), MovImm(DX, 7)), RegBin(OpAdd, CX, DX)), ShrImm(CX, 3)), MovImm(SI, elf_stdin)), MovImm(DI, elf_hdr));
+    let b1 = ElfThen(ElfThen(b0, ElfLabel(92)), TestReg(CX, CX));
+    let b2 = ElfThen(b1, Branch(EqualFlag, 91));
+    let b3 = ElfThen(b2, Read64(E9, SI));
+    let b4 = ElfThen(b3, Write64(DI, E9));
+    let b5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(b4, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let b6 = ElfThen(b5, Goto(92));
+    b6
+}
+
+fn elfParse → ElfProg {
+    let b6 = elfCopy;
+    let k0 = ElfThen(b6, ElfLabel(90));
+    let k1 = store_imm64_at(k0, elf_meta, elf_arena_cap);
+    let k2 = store_imm64_at(k1, elf_meta + 8 * 1, elf_decls_in);
+    let k3 = store_imm64_at(k2, elf_meta + 8 * 2, elf_decl_cap);
+    let k4 = store_imm64_at(k3, elf_meta + 8 * 3, 0);
+    let k5 = store_imm64_at(k4, elf_meta + 8 * 4, 0);
+    let k6 = store_imm64_at(k5, elf_meta + 8 * 5, 0);
+    let k7 = ElfThen(ElfThen(ElfThen(ElfThen(k6, MovImm(DI, elf_stdin)), MoveReg(SI, E12)), MovImm(DX, elf_arena)), MovImm(CX, elf_meta));
+    let k8 = ElfThen(k7, InvokeFn(101));
+    let k9 = ElfThen(k8, TestReg(AX, AX));
+    let k10 = ElfThen(k9, Branch(EqualFlag, 93));
+    let k11 = ElfThen(ElfThen(k10, MovImm(CX, 30)), RegBin(OpAdd, AX, CX));
+    let k12 = ElfThen(k11, Goto(3));
+    k12
+}
+
+fn elfMetadata → ElfProg {
+    let k12 = elfParse;
+    let k13 = ElfThen(k12, ElfLabel(93));
+    let k14 = copy_qword_at(k13, elf_meta + 8 * 3, elf_hdr);
+    let k15 = store_imm64_at(k14, elf_hdr + 8 * 1, 4096);
+    let k16 = copy_qword_at(k15, elf_meta + 8 * 4, elf_hdr + 8 * 2);
+    let k17 = store_imm64_at(k16, elf_hdr + 8 * 3, elf_fuel);
+    let k18 = store_imm64_at(k17, elf_hdr + 8 * 4, 4);
+    k18
+}
+
+fn elfValidate → ElfProg {
+    let k18 = elfMetadata;
+    let p11 = ElfThen(ElfThen(k18, ElfLabel(91)), MovImm(E14, elf_hdr));
+    let p12 = ElfThen(p11, Read64(SI, E14));
+    let p13 = ElfThen(p12, MovImm(E15, elf_hdr + 8 * 1));
+    let p14 = ElfThen(p13, Read64(DX, E15));
+    let p15 = ElfThen(p14, MovImm(DI, elf_arena));
+    let p16 = ElfThen(p15, InvokeFn(100));
+    let p17 = ElfThen(p16, TestReg(AX, AX));
+    let p18 = ElfThen(p17, Branch(NotEqualFlag, 3));
+    p18
+}
+
+fn elfMode → ElfProg {
+    let p18 = elfValidate;
+    let m0 = ElfThen(p18, MovImm(E14, elf_hdr + 8 * 4));
+    let m1 = ElfThen(m0, Read64(AX, E14));
+    let m2 = ElfThen(ElfThen(ElfThen(m1, MovImm(CX, 1)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m3 = ElfThen(m2, Branch(EqualFlag, 4));
+    let m4 = ElfThen(ElfThen(ElfThen(m3, MovImm(CX, 2)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5a = ElfThen(m4, Branch(EqualFlag, 6));
+    let m5b = ElfThen(ElfThen(ElfThen(m5a, MovImm(CX, 4)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5 = ElfThen(m5b, Branch(EqualFlag, 9));
+    m5
+}
+
+fn elfDecls → ElfProg {
+    let m5 = elfMode;
+    let d0 = ElfThen(m5, MovImm(E14, elf_hdr));
+    let d1 = ElfThen(d0, Read64(SI, E14));
+    let d2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d1, ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(DI, elf_decls_in)), MovImm(E14, elf_hdr + 8 * 2));
+    let d3 = ElfThen(d2, Read64(CX, E14));
+    let d4 = ElfThen(ElfThen(ElfThen(d3, MoveReg(DX, CX)), ShlImm(DX, 1)), RegBin(OpAdd, CX, DX));
+    let d5 = ElfThen(ElfThen(d4, ElfLabel(8)), TestReg(CX, CX));
+    let d6 = ElfThen(d5, Branch(EqualFlag, 9));
+    let d7 = ElfThen(d6, Read64(E9, SI));
+    let d8 = ElfThen(d7, Write64(DI, E9));
+    let d9 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d8, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let d10 = ElfThen(d9, Goto(8));
+    d10
+}
+
+fn elfCheck → ElfProg {
+    let d10 = elfDecls;
+    let e0 = k0_5_init_ctx(ElfThen(d10, ElfLabel(9)));
+    let e1 = ElfThen(e0, MovImm(E14, elf_hdr + 8 * 3));
+    let e2 = ElfThen(e1, Read64(E9, E14));
+    let e3 = ElfThen(e2, MovImm(E14, elf_hdr + 8 * 4));
+    let e4 = ElfThen(e3, Read64(E10, E14));
+    let e5 = ElfThen(ElfThen(ElfThen(e4, MovImm(CX, 1)), RegBin(OpAnd, E10, CX)), MovImm(E8, elf_ctx));
+    let e6 = ElfThen(e5, InvokeFn(35));
+    let e7 = ElfThen(ElfThen(ElfThen(ElfThen(e6, MovImm(AX, 1)), MovImm(DI, 1)), MovImm(SI, elf_summary)), MovImm(DX, 40));
+    let e8 = ElfThen(e7, Syscall);
+    e8
+}
+
+fn elfStatus → ElfProg {
+    let e8 = elfCheck;
+    let e9 = ElfThen(e8, MovImm(E14, elf_summary + 8 * 4));
+    let e10 = ElfThen(e9, Read64(CX, E14));
+    let e11 = ElfThen(ElfThen(e10, TestReg(CX, CX)), MovImm(AX, 20));
+    let e12 = ElfThen(e11, Branch(NotEqualFlag, 3));
+    let e13 = ElfThen(e12, MovImm(E14, elf_summary + 8 * 2));
+    let e14 = ElfThen(e13, Read64(CX, E14));
+    let e15 = ElfThen(e14, MovImm(E14, elf_summary + 8 * 3));
+    let e16 = ElfThen(e15, Read64(DX, E14));
+    let e17 = ElfThen(ElfThen(ElfThen(e16, RegBin(BitOr, CX, DX)), TestReg(CX, CX)), MovImm(AX, 21));
+    let e18 = ElfThen(e17, Branch(NotEqualFlag, 3));
+    let e19 = ElfThen(e18, MovImm(AX, 0));
+    let e20 = ElfThen(e19, Goto(3));
+    e20
+}
+
+fn elfWhnf → ElfProg {
+    let e20 = elfStatus;
+    let w0 = k0_5_init_ctx(ElfThen(e20, ElfLabel(6)));
+    let w1 = ElfThen(w0, MovImm(E14, elf_hdr + 8 * 2));
+    let w2 = ElfThen(w1, Read64(E9, E14));
+    let w3 = ElfThen(ElfThen(w2, MovImm(E8, elf_ctx)), MovImm(E10, 1));
+    let w4 = ElfThen(w3, InvokeFn(18));
+    let w5 = ElfThen(ElfThen(w4, MoveReg(E12, E8)), MovImm(E14, elf_ctx + 8 * 7));
+    let w6 = ElfThen(w5, Read64(AX, E14));
+    let w7 = ElfThen(w6, TestReg(AX, AX));
+    let w8 = ElfThen(w7, Branch(EqualFlag, 7));
+    let w9 = ElfThen(ElfThen(w8, MovImm(CX, 10)), RegBin(OpAdd, AX, CX));
+    let w10 = ElfThen(w9, Goto(3));
+    w10
+}
+
+fn elfPrint → ElfProg {
+    let w10 = elfWhnf;
+    let w11 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(w10, ElfLabel(7)), MoveReg(SI, E12)), ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 64));
+    let w12 = ElfThen(w11, Syscall);
+    let w13 = ElfThen(w12, MovImm(AX, 0));
+    let w14 = ElfThen(w13, Goto(3));
+    w14
+}
+
+fn elfOutput → ElfProg {
+    let w14 = elfPrint;
+    let v1 = ElfThen(ElfThen(w14, ElfLabel(4)), MovImm(E14, elf_hdr));
+    let v2 = ElfThen(v1, Read64(SI, E14));
+    let v3 = ElfThen(v2, TestReg(SI, SI));
+    let v4 = ElfThen(v3, Branch(EqualFlag, 99));
+    let v5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(v4, MovImm(CX, 1)), RegBin(OpSub, SI, CX)), ShlImm(SI, 6)), MovImm(CX, elf_arena + 48)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 16));
+    let v6 = ElfThen(v5, Syscall);
+    let v7 = ElfThen(ElfThen(v6, ElfLabel(99)), MovImm(AX, 0));
+    let v8 = ElfThen(v7, Goto(3));
+    v8
+}
+
+fn k0_5_start_prog → ElfProg {
+    let v8 = elfOutput;
+    let er1 = ElfThen(ElfThen(v8, ElfLabel(5)), MovImm(AX, 10));
+    let er2 = ElfThen(ElfThen(ElfThen(er1, ElfLabel(3)), MoveReg(DI,AX)), MovImm(AX,60));
+    ElfThen(er2, Syscall)
+}
+
+fn elfWidth(op: ElfOp) → Nat {
+    match op {
+        MovImm(r,n) => 10, ShlImm(r,n) => 4, ShrImm(r,n) => 4,
+        Branch(c,l) => 6, Goto(l) => 5, InvokeFn(l) => 5,
+        ElfLabel(l) => 0, Syscall => 2,
+        Read64(d,b) => match b { E12 => 4, E13 => 4, _ => 3 },
+        _ => 3,
+    }
+}
+fn elfLength(p: ElfProg) → Nat {
+    match p { ElfStart => 0, ElfThen(q,i) with (n) => elfWidth(i)+n }
+}
+theorem k0_5_start_prog_len_le: elfLength(k0_5_start_prog)+1873 == 4096 { Refl() }
+theorem k0_5_pow2_14_eq: elfPow(14) == 16384 { Refl() }
+theorem k0_5_nat_le_pow2_14(n,gap: Nat,h:n+gap == 16384): n+gap == elfPow(14) {
+    trans<Nat>(h,sym<Nat>(k0_5_pow2_14_eq))
+}
+theorem elfDouble(a,b,x: Nat,h:a <= x,g:b <= x): a+b <= x+x = omega();
+theorem k0_5_pow2_add_le(a,b,k: Nat,h:a <= elfPow(k),g:b <= elfPow(k)): a+b <= elfPow(Succ(k)) {
+    elfDouble(a,b,elfPow(k),h,g)
+}
+// The closed ELF budget limit is 2^17 bytes.
+theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 = omega();
+theorem k0_5_arena_len_le: 82+fcmd_len(k0_5_arena_fcmd)+2124 == 6144 { Refl() }
