@@ -1,3 +1,4 @@
+import termination;
 import fin;
 import fintype;
 import list_words;

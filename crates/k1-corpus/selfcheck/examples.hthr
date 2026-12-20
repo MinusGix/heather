@@ -60,5 +60,15 @@ theorem empty_ok():
         Ok<Expr, CheckErr>(ESort(Max(Lit(0), Atom(0, digits(0))))) { Refl() }
 theorem bad_argument():
     check(0, App(Lam(ENat, Var(0)), ENat), ENat, Closed) = Err<Expr, CheckErr>(Mismatch) { Refl() }
+// Test computation directly: equality at a squashed carrier alone
+// would accept the endpoints even without reducing the eliminator.
+theorem squash_value():
+    whnf(Vacant, 5, EElimSquash(Lam(ESquash(ENat), ENat),
+        Lam(ENat, EMkSquash(ENat, ESucc(Var(0)))), EMkSquash(ENat, EZero))) =
+        EMkSquash(ENat, one()) { Refl() }
+theorem empty_value():
+    whnf(Vacant, 3, EUnsquashEmpty(EMkSquash(EEmpty(Lit(0)), Var(0)))) =
+        Var(0) { Refl() }
+
 theorem bad_universe():
     check(0, small(), small(), Closed) = Err<Expr, CheckErr>(Mismatch) { Refl() }

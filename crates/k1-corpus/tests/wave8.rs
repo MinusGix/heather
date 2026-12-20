@@ -90,7 +90,7 @@ fn project(entry: &str) -> Vec<u8> {
     ports.sort_unstable();
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");
     if entry == "entry.hthr" {
-        let mut expected = vec![("support", 4), ("entry", 5)];
+        let mut expected = vec![("support", 4), ("entry", 5), ("termination", 4)];
         for (path, count) in PORTS {
             let name = path.rsplit_once('/').unwrap().1;
             let original = root.join(format!("../../../lib/std/{path}.hthr"));
@@ -105,9 +105,13 @@ fn project(entry: &str) -> Vec<u8> {
         }
         expected.sort_unstable();
         assert_eq!(ports, expected);
-        assert_eq!(decls.len(), 198);
+        assert_eq!(decls.len(), 211);
+        assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
+            "decreases n",
+            "while n > 0 decreasing n",
+            "= measured_eq(",
             "= omega()",
             "= simp()",
             ":= calc {",

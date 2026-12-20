@@ -1,0 +1,24 @@
+import support;
+class Len(A: Sort) {
+    size: A -> Nat,
+}
+inst fn list_len -> Len(List<Nat>) {
+    MkLen(|xs: List<Nat>| len(xs))
+}
+fn seq_get(xs: List<Nat>, n: Nat) -> Option<Nat> {
+    match xs generalizing (n) {
+        Nil => None,
+        Cons(x, t) with (ih) => match n {
+            Zero => Some(x),
+            Succ(k) => ih(k),
+        },
+    }
+}
+theorem seq_head(x: Nat, xs: List<Nat>): seq_get(Cons(x, xs), 0) == Some(x) = Refl();
+theorem seq_tail(x, n: Nat, xs: List<Nat>): seq_get(Cons(x, xs), Succ(n)) == seq_get(xs, n) = Refl();
+theorem seq_end(xs: List<Nat>): seq_get(xs, len(xs)) == None {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => ih,
+    }
+}

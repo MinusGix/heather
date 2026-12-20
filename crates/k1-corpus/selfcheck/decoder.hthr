@@ -163,10 +163,15 @@ fn compound_tail(tag: Nat, a, b: Expr, ab: Nat, tab: Dag, xs: Cursor) → NodeRe
             True => ReadNode(Pair(a, b, c), Succ(larger(ab, dc)), tail),
             False => match byte_eq(tag, 14) {
                 True => ReadNode(EId(a, b, c), Succ(larger(ab, dc)), tail),
-                False => match byte_eq(tag, 29) {
-                    False => BadNode,
-                    True => match child(tab, tail) {
-                        BadNode => BadNode, ReadNode(d, dd, rest) => ReadNode(ElimNat(a, b, c, d), Succ(larger(larger(ab, dc), dd)), rest),
+                False => match either(byte_eq(tag, 16), byte_eq(tag, 23)) {
+                    True => ReadNode(match byte_eq(tag, 16) {
+                        True => EJ(a, b, c), False => EElimSquash(a, b, c),
+                    }, Succ(larger(ab, dc)), tail),
+                    False => match byte_eq(tag, 29) {
+                        False => BadNode,
+                        True => match child(tab, tail) {
+                            BadNode => BadNode, ReadNode(d, dd, rest) => ReadNode(ElimNat(a, b, c, d), Succ(larger(larger(ab, dc), dd)), rest),
+                        },
                     },
                 },
             },
@@ -186,7 +191,10 @@ fn binary(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
                         True => ReadNode(Sigma(a, b), Succ(larger(da, db)), rest),
                         False => match byte_eq(tag, 15) {
                             True => ReadNode(ERefl(a, b), Succ(larger(da, db)), rest),
-                            False => compound_tail(tag, a, b, larger(da, db), tab, rest),
+                            False => match byte_eq(tag, 22) {
+                                True => ReadNode(EMkSquash(a, b), Succ(larger(da, db)), rest),
+                                False => compound_tail(tag, a, b, larger(da, db), tab, rest),
+                            },
                         },
                     },
                 },
@@ -202,7 +210,14 @@ fn compound(tag: Nat, tab: Dag, xs: Cursor) → NodeRead {
             False => match byte_eq(tag, 8) {
                 True => ReadNode(Fst(a), Succ(da), tail),
                 False => match byte_eq(tag, 9) {
-                    True => ReadNode(Snd(a), Succ(da), tail), False => binary(tag, a, da, tab, tail),
+                    True => ReadNode(Snd(a), Succ(da), tail),
+                    False => match byte_eq(tag, 21) {
+                        True => ReadNode(ESquash(a), Succ(da), tail),
+                        False => match byte_eq(tag, 24) {
+                            True => ReadNode(EUnsquashEmpty(a), Succ(da), tail),
+                            False => binary(tag, a, da, tab, tail),
+                        },
+                    },
                 },
             },
         },
@@ -411,6 +426,32 @@ fn block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
         },
     }
 }
+fn co_fields(tab: Dag, g: Table, params, ix: Ctx, base, u: Nat, l: LevelExpr, xs: Cursor) → Extension {
+    match width(xs) {
+        Invalid => Reject,
+        Read(n, rest) => match fields(n, tab, NoFields, rest) {
+            Invalid => Reject,
+            Read(fs, end) => match co_signatures(g, params, ix, fs, l, base, u,
+                variables(Const(base, params_ls(u, 0)), plus(size(params), size(ix)), 0),
+                Bind(variables(Var(size(ix)), size(ix), 0), rebase(ix, 1, 0, 0, True))) {
+                Failed => Reject,
+                Built(out, _) => Extend(plus(base, plus(n, 2)), out, end),
+            },
+        },
+    }
+}
+fn co_block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
+    match telescope(tab, xs) {
+        Invalid => Reject,
+        Read(params, tail) => match telescope(tab, tail) {
+            Invalid => Reject,
+            Read(ix, rest) => match read_level(rest) {
+                Invalid => Reject,
+                Read(l, body) => co_fields(tab, g, params, ix, base, u, l, body),
+            },
+        },
+    }
+}
 fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
     match uncons(xs) {
         End => Reject,
@@ -418,10 +459,13 @@ fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
             Invalid => Reject,
             Read(u, tail) => match byte_eq(tag, 1) {
                 True => definition(tab, g, i, as_nat(u), tail),
-                False => match byte_eq(tag, 2) {
+                False => match compare_digits(u, Digit(255, Digit(255, Done)), False) {
                     False => Reject,
-                    True => match compare_digits(u, Digit(255, Digit(255, Done)), False) {
-                        False => Reject, True => block(tab, g, i, as_nat(u), tail),
+                    True => match byte_eq(tag, 2) {
+                        True => block(tab, g, i, as_nat(u), tail),
+                        False => match byte_eq(tag, 3) {
+                            True => co_block(tab, g, i, as_nat(u), tail), False => Reject,
+                        },
                     },
                 },
             },

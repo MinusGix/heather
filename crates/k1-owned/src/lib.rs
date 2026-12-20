@@ -49,6 +49,8 @@ pub enum Expr {
     Read(usize, Index, Option<Witness>),
     Add(Box<Self>, Box<Self>),
     Mul(Box<Self>, Box<Self>),
+    Select(Box<Self>, Box<Self>, Box<Self>),
+    Lt(Box<Self>, Box<Self>),
     Eq(Box<Self>, Box<Self>),
 }
 #[derive(Clone, Debug)]
@@ -164,10 +166,12 @@ impl State<'_> {
             Len(p) => format!("n{}", self.slice(*p)?),
             Index => self.index()?,
             Read(p, i, w) => self.access(*p, *i, *w, false)?,
-            Add(a, b) | Mul(a, b) | Eq(a, b) => {
+            Select(c, a, b) => format!("({} ? {} : {})", self.expr(c)?, self.expr(a)?, self.expr(b)?),
+            Lt(a, b) | Add(a, b) | Mul(a, b) | Eq(a, b) => {
                 let op = match e {
                     Add(..) => "+",
                     Mul(..) => "*",
+                    Lt(..) => "<",
                     _ => "==",
                 };
                 // C comparisons produce int. Keep nested arithmetic unsigned.

@@ -1,0 +1,14 @@
+import support;
+fn clone_each<A>(xs: List<A>, copy: A -> A) -> List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, t) with (ih) => Cons(copy(x), ih),
+    }
+}
+theorem clone_parts<A>(x, y: A, xs, ys: List<A>, h: x == y, p: xs == ys): Cons(x, xs) == Cons(y, ys) = by rw(h, p);
+theorem clone_each_eq<A>(xs: List<A>, copy: A -> A, exact: Pi(|x: A| copy(x) == x)): clone_each(xs, copy) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => clone_parts(copy(x), x, clone_each(t, copy), t, exact(x), ih),
+    }
+}

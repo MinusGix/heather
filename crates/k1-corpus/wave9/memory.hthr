@@ -1,0 +1,10 @@
+import support;
+fn put(cells: Nat -> Nat, a, c, x: Nat) -> Nat {
+    match same(a, x) {
+        True => c,
+        False => cells(x),
+    }
+}
+theorem get_put(cells: Nat -> Nat, a, c: Nat): put(cells, a, c, a) == c = by rw(same_self(a));
+theorem get_apart(cells: Nat -> Nat, a, c, x: Nat, h: same(a, x) == False): put(cells, a, c, x) == cells(x) = by rw(h);
+theorem overwrite(cells: Nat -> Nat, a, c, d: Nat): put(|x: Nat| put(cells, a, c, x), a, d, a) == d = get_put(|x: Nat| put(cells, a, c, x), a, d);

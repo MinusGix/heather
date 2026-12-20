@@ -1,0 +1,14 @@
+import decimal;
+fn lead2_byte(p: Nat) -> Nat {
+    p + 192
+}
+fn cont_byte(p: Nat) -> Nat {
+    p + 128
+}
+theorem lead2_bound(p: Nat, h: p < 32): p + 192 < 224 = omega();
+theorem cont_bound(p: Nat, h: p < 64): p + 128 < 192 = omega();
+theorem cont_injective(p, q: Nat, h: p + 128 == q + 128): p == q = omega();
+theorem digit_ascii(d: Nat, h: d <= 9): 48 + d < 128 = omega();
+theorem lead_min(q: Nat): 192 <= q + 192 = omega();
+theorem separate_nat(p, q: Nat, h: p < 64): p + 128 < q + 192 = omega();
+theorem separate(p, q: Nat, h: p < 64): cont_byte(p) < lead2_byte(q) = separate_nat(p, q, h);

@@ -14,8 +14,8 @@ cargo clippy --no-deps --all-targets -p heather-k1-owned -- -D warnings
 cargo run --release -p heather-k1-owned --example bench
 ```
 
-Native tests skip when GCC is unavailable. The benchmark requires GCC,
-`/dev/stdout`, `/proc/cpuinfo` and `size`. To save a standalone export, use
+Native verification requires GCC, GNU nm, sha256sum, /proc and /dev/stdout.
+The benchmark also uses GNU size and objcopy. To save a standalone export, use
 
 ```rust
 use heather_k1_owned::Kernel;
@@ -48,7 +48,7 @@ std::fs::write("sum.o", cert.object).unwrap();
   `Bound` means index < length. Its truth is a caller obligation. Passing
   an invalid index to such an unchecked C export can cause undefined behavior.
   The two-array copy fixture exercises both premises and checks the frame.
-* The three scalar exports pair fixed IR with axiom-free K1 definitions.
+* The original three scalar exports pair fixed IR with axiom-free K1 definitions.
   `owned_sum(xs,n,seed)` adds the seed and every element. The erased
   precondition requires a total fitting u64. `owned_count_zero(xs,n)` counts
   zeros. `owned_find_zero(xs,n)` returns the first zero index or n on a miss.
@@ -65,7 +65,10 @@ std::fs::write("sum.o", cert.object).unwrap();
   squashed total bound. Consequently every mathematical addition fits and
   the carry trap is unreachable under the premise.
 * `CompileCert` records the symbol, inferred ABI, root, complete wire prefix,
-  FNV-1a fingerprint, erased premises, sum proof IDs and exact ELF bytes.
+  erased premises, sum proof IDs, exact C implementation and exact ELF bytes.
+  It records SHA-256 of the wire, C and entire object, including cold code
+  and metadata. Compilation requires empty `nm -u` output. Use
+  `verify_cert(&cert, &c_bytes, &object_bytes)` for files read back from disk.
   `verify` rebuilds and replays the fixed definitions, recompiles with the
   local GCC and compares the entire record. Compiler changes may invalidate
   the record. Tests reject changed object bytes, wire data and premises.
@@ -75,7 +78,7 @@ std::fs::write("sum.o", cert.object).unwrap();
 
 ## Mutable exports
 
-Each function takes an exclusive destination pointer and element count first,
+Each function in this table takes an exclusive destination pointer and element count first,
 updates its contents and returns the count. The inferred K1 result is a
 List Nat. The certificate records this source ABI separately from the native
 u64 result, plus all parameter modes. Verification replays the definitions
@@ -101,6 +104,29 @@ has a fuel cap. Strict and boxed timing inputs stay in range. Tests compare
 whole destinations, original sources and guard words, check the length trap,
 and inspect undefined symbols with `nm -u`. The native kernels use no allocator,
 libc calls, boxes or GC. K1 reference evaluation runs separately on the host.
+
+## Multi-argument exports
+
+| Native symbol | Arguments in ABI order | Result |
+|---|---|---|
+| `owned_dot_product` | a, n, b, m | Sum of pairwise products modulo 2^64 |
+| `owned_axpy_inplace` | a, x, n, y, m | Store a*x+y modulo 2^64 in y and return m |
+| `owned_memcmp_u64` | a, n, b, m | Return immediately at the first unequal index, otherwise n |
+| `owned_clamp_inplace` | x, n, lo, hi | Store min(max(x,lo),hi) using selects and return n |
+
+The first three require n = m. Their replayed declaration 5 computes
+length and declaration 6 binds a squashed equality of the lengths before
+calling executable declaration 4. The native entry checks the lengths
+before the loop. Its second slice access needs a matching SameLength
+witness. AXPY requires distinct allocations for x and y. Clamp returns
+hi in every lane if lo exceeds hi.
+
+Use `reduce_pair(a,b)` for dot and memcmp, `transform_words(y,a,x)` for
+AXPY and `transform_words(x,lo,&[hi])` for clamp. Pure K1 uses natural
+arithmetic with low-word projection at the boundary. The tests exercise
+MAX + 1 in dot and MAX + 2 in AXPY through K1. They check multiplication
+overflow directly in C because repeated unary addition of MAX exceeds
+the practical reduction budget.
 
 ## Why count_zero slowed down
 
@@ -148,64 +174,87 @@ without the historical executable.
 ## Measured run
 
 Intel Xeon Platinum 8573C, rustc 1.100.1 (20ddd0171 2026-11-25), GCC
-(Debian 14.2.0-19) 14.2.0. Run the release command above prefixed with
-`taskset -c 2` for the same affinity. The workspace release profile builds
-the Rust harness. GCC compiles all three C objects separately with
+(Debian 14.2.0-19) 14.2.0. The release command above ran without CPU
+pinning on a shared host. GCC compiled each C object separately with
 `-std=c99 -O2 -falign-functions=64 -ffreestanding -fno-builtin -Wall -Wextra -Werror`.
-Driver and link use `-std=c99 -O2` without LTO.
+Driver and link used `-std=c99 -O2` without LTO.
 
-Medians of five batches, one strict warmup per size and one C warmup
-per batch, rotating the three C paths. Batches process 65536 logical
-elements for strict, 262144 for boxed and 33554432 for each native path.
-Inputs are n−1 ones then zero, sum seed 0, fill/add scalar 1 and a zeroed
-copy destination. Native batches reuse their destination after warmup,
-so add accumulates and reverse alternates. Boxed calls read the original
-input and write a separate output using a reset arena. Every C call checks
-the result and fault flag. Each batch checks every output and source word
-outside timing. Strict includes list construction and result traversal.
-Replay, erasure, compilation and linking are outside timing.
+Cells give **ns/call / effective GB/s**, counting 8n logical bytes per call
+for every kernel. This excludes additional streams and boxing traffic.
+Values are medians of five batches. C rotates modes and warms up once per
+batch. Each native batch processes 33,554,432 elements. Boxed batches use
+262,144 elements, reduced to 4,096 for the three paired-list folds.
+Strict K1 warms up once per size and uses 65,536 elements per batch,
+or max(1,8192/n) calls for clamp. Strict includes building and checking
+lists. Replay, erasure, compilation and linking are outside timing.
 
-100% agreement across completed paths. Strict reverse exceeds the
-interpreter's 128-frame limit applying the accumulated closures at the two
-larger sizes. Those timings are unavailable. Boxed reverse completed both.
-Cells give **ns/call / effective GB/s** using 8n logical bytes per call,
-excluding additional read/write and boxing traffic. Shared host load varies.
+Inputs contain n−1 ones then zero. Both streams match for dot, AXPY and
+memcmp, so memcmp reads the full input. Sum starts at 0, fill/add/AXPY
+use 1, clamp uses [1,2] and copy starts with a zero destination. Native
+calls reuse their destination after warmup. Boxed calls reset the arena
+and read original inputs. C checks returns and faults every call, then
+checks all output and source words after each batch.
+
+The strict interpreter reaches its 128-frame depth limit for reverse at
+the two larger sizes and for all three paired folds at 64. Paired folds
+project the second list's head and tail with eliminators at each step,
+giving quadratic work under eager evaluation. We skip their strict and
+boxed runs above 64. All native sizes run against independent hand C.
+
+All 33 native cases agreed with hand C and all completed reference paths
+agreed. The .text bytes matched for 10 of 11 kernels, including all four
+new kernels. For reverse, objdump showed different address setup before
+the byte-identical swap loop at offset 0x40. Both objects have 95 code bytes.
 
 | Kernel | Elements | Strict K1 | Boxed K1 C99 | Owned | Hand C |
 |---|---:|---:|---:|---:|---:|
-| reverse_inplace | 64 | 94775.47 / 0.00540 | 5213.68 / 0.09820 | 29.28 / 17.48682 | 30.04 / 17.04330 |
-| reverse_inplace | 1024 | DepthLimit | 101682.39 / 0.08056 | 463.57 / 17.67167 | 497.99 / 16.45025 |
-| reverse_inplace | 16384 | DepthLimit | 1667955.00 / 0.07858 | 9515.01 / 13.77528 | 6346.90 / 20.65135 |
-| copy_slice | 64 | 43241.18 / 0.01184 | 794.42 / 0.64449 | 30.17 / 16.97120 | 35.67 / 14.35437 |
-| copy_slice | 1024 | 574995.38 / 0.01425 | 25245.19 / 0.32450 | 490.02 / 16.71764 | 465.10 / 17.61357 |
-| copy_slice | 16384 | 10050369.00 / 0.01304 | 418926.56 / 0.31288 | 6666.78 / 19.66048 | 7030.08 / 18.64446 |
-| add_inplace | 64 | 135879.92 / 0.00377 | 5023.38 / 0.10192 | 17.90 / 28.59686 | 20.01 / 25.58932 |
-| add_inplace | 1024 | 2012299.66 / 0.00407 | 94270.06 / 0.08690 | 223.04 / 36.72887 | 264.68 / 30.95070 |
-| add_inplace | 16384 | 34291668.00 / 0.00382 | 1811360.25 / 0.07236 | 6128.47 / 21.38738 | 5327.56 / 24.60264 |
-| fill_u64 | 64 | 82972.14 / 0.00617 | 3898.37 / 0.13134 | 14.76 / 34.69082 | 14.47 / 35.39404 |
-| fill_u64 | 1024 | 1319076.95 / 0.00621 | 77215.51 / 0.10609 | 225.88 / 36.26703 | 194.47 / 42.12407 |
-| fill_u64 | 16384 | 22304691.50 / 0.00588 | 1437159.12 / 0.09120 | 4211.76 / 31.12048 | 4995.73 / 26.23681 |
-| find_zero | 64 | 98606.76 / 0.00519 | 6553.72 / 0.07812 | 32.14 / 15.93079 | 29.21 / 17.52967 |
-| find_zero | 1024 | 1883355.61 / 0.00435 | 114337.59 / 0.07165 | 439.54 / 18.63754 | 446.79 / 18.33513 |
-| find_zero | 16384 | 29224466.00 / 0.00449 | 1747646.75 / 0.07500 | 6679.46 / 19.62314 | 7105.94 / 18.44542 |
-| count_zero | 64 | 112820.49 / 0.00454 | 6729.99 / 0.07608 | 28.53 / 17.94694 | 30.48 / 16.79741 |
-| count_zero | 1024 | 1614779.86 / 0.00507 | 113136.89 / 0.07241 | 442.98 / 18.49284 | 431.39 / 18.98979 |
-| count_zero | 16384 | 28655894.75 / 0.00457 | 2042103.56 / 0.06418 | 7274.18 / 18.01880 | 6966.76 / 18.81392 |
-| sum | 64 | 124408.91 / 0.00412 | 4900.22 / 0.10449 | 60.74 / 8.42900 | 58.88 / 8.69564 |
-| sum | 1024 | 2041425.69 / 0.00401 | 92293.21 / 0.08876 | 908.91 / 9.01300 | 932.14 / 8.78834 |
-| sum | 16384 | 33197099.75 / 0.00395 | 1604984.88 / 0.08167 | 13554.64 / 9.66990 | 14423.99 / 9.08708 |
+| memcmp_u64 | 64 | DepthLimit | 237148.83 / 0.00216 | 35.65 / 14.36275 | 30.33 / 16.88131 |
+| memcmp_u64 | 1024 | skipped | skipped | 463.52 / 17.67348 | 585.55 / 13.99018 |
+| memcmp_u64 | 16384 | skipped | skipped | 20791.71 / 6.30405 | 17080.58 / 7.67374 |
+| dot_product | 64 | DepthLimit | 561811.75 / 0.00091 | 72.52 / 7.06032 | 64.30 / 7.96282 |
+| dot_product | 1024 | skipped | skipped | 1342.96 / 6.09997 | 1298.80 / 6.30734 |
+| dot_product | 16384 | skipped | skipped | 18070.45 / 7.25339 | 20707.46 / 6.32970 |
+| clamp_inplace | 64 | 1257041.88 / 0.00041 | 51056.25 / 0.01003 | 79.57 / 6.43465 | 85.02 / 6.02201 |
+| clamp_inplace | 1024 | 19485940.88 / 0.00042 | 754009.89 / 0.01086 | 851.30 / 9.62292 | 935.50 / 8.75685 |
+| clamp_inplace | 16384 | 295498790.00 / 0.00044 | 12694582.94 / 0.01033 | 13500.13 / 9.70894 | 16764.34 / 7.81850 |
+| axpy_inplace | 64 | DepthLimit | 294439.77 / 0.00174 | 59.82 / 8.55942 | 60.59 / 8.45039 |
+| axpy_inplace | 1024 | skipped | skipped | 549.01 / 14.92137 | 653.68 / 12.53210 |
+| axpy_inplace | 16384 | skipped | skipped | 9802.05 / 13.37190 | 9744.74 / 13.45054 |
+| reverse_inplace | 64 | 121634.11 / 0.00421 | 7598.78 / 0.06738 | 53.39 / 9.58898 | 46.87 / 10.92279 |
+| reverse_inplace | 1024 | DepthLimit | 178769.61 / 0.04582 | 956.61 / 8.56357 | 988.31 / 8.28892 |
+| reverse_inplace | 16384 | DepthLimit | 3071295.44 / 0.04268 | 14819.23 / 8.84472 | 17330.83 / 7.56294 |
+| copy_slice | 64 | 32242.23 / 0.01588 | 2221.12 / 0.23051 | 79.68 / 6.42565 | 79.63 / 6.42970 |
+| copy_slice | 1024 | 720094.34 / 0.01138 | 39743.74 / 0.20612 | 869.46 / 9.42199 | 979.68 / 8.36195 |
+| copy_slice | 16384 | 11477395.00 / 0.01142 | 588765.62 / 0.22262 | 8310.60 / 15.77166 | 10201.11 / 12.84880 |
+| add_inplace | 64 | 153860.12 / 0.00333 | 8761.39 / 0.05844 | 24.95 / 20.51947 | 24.95 / 20.51764 |
+| add_inplace | 1024 | 2445881.31 / 0.00335 | 103081.43 / 0.07947 | 314.33 / 26.06176 | 398.66 / 20.54866 |
+| add_inplace | 16384 | 35788192.50 / 0.00366 | 2025949.75 / 0.06470 | 6767.41 / 19.36812 | 5954.89 / 22.01083 |
+| fill_u64 | 64 | 85553.04 / 0.00598 | 6215.62 / 0.08237 | 28.05 / 18.25086 | 23.84 / 21.47904 |
+| fill_u64 | 1024 | 1836362.45 / 0.00446 | 83243.84 / 0.09841 | 283.97 / 28.84827 | 297.93 / 27.49645 |
+| fill_u64 | 16384 | 25467958.75 / 0.00515 | 1667430.75 / 0.07861 | 5356.62 / 24.46916 | 5198.45 / 25.21366 |
+| find_zero | 64 | 144031.21 / 0.00355 | 7122.71 / 0.07188 | 39.25 / 13.04615 | 42.35 / 12.08942 |
+| find_zero | 1024 | 2241211.88 / 0.00366 | 119445.67 / 0.06858 | 463.52 / 17.67363 | 539.87 / 15.17407 |
+| find_zero | 16384 | 28200481.00 / 0.00465 | 2854292.19 / 0.04592 | 11523.12 / 11.37470 | 9721.64 / 13.48250 |
+| count_zero | 64 | 147903.20 / 0.00346 | 9616.49 / 0.05324 | 40.56 / 12.62259 | 33.92 / 15.09310 |
+| count_zero | 1024 | 1824558.09 / 0.00449 | 158117.04 / 0.05181 | 636.40 / 12.87240 | 659.00 / 12.43089 |
+| count_zero | 16384 | 30615962.50 / 0.00428 | 3075710.06 / 0.04262 | 10745.44 / 12.19792 | 9491.10 / 13.80999 |
+| sum | 64 | 140963.26 / 0.00363 | 5434.00 / 0.09422 | 68.06 / 7.52264 | 59.51 / 8.60390 |
+| sum | 1024 | 2185027.03 / 0.00375 | 123378.26 / 0.06640 | 1109.97 / 7.38036 | 1092.51 / 7.49831 |
+| sum | 16384 | 34815251.50 / 0.00376 | 1720632.56 / 0.07618 | 15863.91 / 8.26228 | 14695.07 / 8.91945 |
 
-Each entry below gives **.text* bytes / GNU size dec bytes**. The first
-sums all code sections including cold traps via `size -A`. The second sums
-GNU size's text, data and bss columns including read-only metadata.
-Strict K1 has no separate per-kernel object.
+Code sizes in bytes sum all .text* sections including cold traps via
+`size -A`. The separate byte comparison uses `objcopy -j .text`.
 
 | Kernel | Boxed | Owned | Hand C |
 |---|---:|---:|---:|
-| reverse_inplace | 4105 / 4649 | 95 / 159 | 95 / 159 |
-| copy_slice | 1788 / 1980 | 163 / 227 | 163 / 227 |
-| add_inplace | 4236 / 4844 | 100 / 164 | 100 / 164 |
-| fill_u64 | 3532 / 3996 | 100 / 164 | 100 / 164 |
-| find_zero | 3635 / 4147 | 91 / 155 | 91 / 155 |
-| count_zero | 3763 / 4307 | 84 / 148 | 84 / 148 |
-| sum | 3830 / 4398 | 70 / 134 | 70 / 134 |
+| memcmp_u64 | 10179 | 162 | 162 |
+| dot_product | 8195 | 173 | 173 |
+| clamp_inplace | 14068 | 97 | 97 |
+| axpy_inplace | 9004 | 168 | 168 |
+| reverse_inplace | 4105 | 95 | 95 |
+| copy_slice | 1788 | 163 | 163 |
+| add_inplace | 4236 | 100 | 100 |
+| fill_u64 | 3532 | 100 | 100 |
+| find_zero | 3635 | 91 | 91 |
+| count_zero | 3763 | 84 | 84 |
+| sum | 3830 | 70 | 70 |

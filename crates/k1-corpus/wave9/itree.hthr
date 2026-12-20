@@ -1,0 +1,22 @@
+import support;
+inductive ITree {
+    Ret(r: Nat),
+    Tau(t: ITree),
+    Cut,
+}
+fn bind(t: ITree, h: Nat -> ITree) -> ITree {
+    match t {
+        Ret(r) => h(r),
+        Tau(u) with (ih) => Tau(ih),
+        Cut => Cut,
+    }
+}
+theorem bind_ret(x: Nat, h: Nat -> ITree): bind(Ret(x), h) == h(x) = Refl();
+theorem bind_tau(t: ITree, h: Nat -> ITree): bind(Tau(t), h) == Tau(bind(t, h)) = Refl();
+theorem bind_identity(t: ITree): bind(t, |r: Nat| Ret(r)) == t {
+    match t {
+        Ret(r) => Refl(),
+        Tau(u) with (ih) => transport(|v: ITree| Tau(v), bind(u, |r: Nat| Ret(r)), u, ih),
+        Cut => Refl(),
+    }
+}

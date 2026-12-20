@@ -26,14 +26,29 @@ struct Emitter {
     globals: std::collections::HashSet<u32>,
 }
 
+// The first application uses the ordinary global symbol. Subsequent
+// curried stages are private, including the saturated recursion target.
+fn stage(id: u32, applied: usize) -> String {
+    if applied == 1 { format!("fn_global_{id}") } else { format!("fn_global_{id}_{applied}") }
+}
+
 impl Emitter {
     fn program(&mut self, name: Option<&str>, program: &Program) {
         // Checked definitions refer only to earlier declarations. Emit in
         // ID order and share file-local functions across module exports.
         for (id, body) in &program.globals {
             if self.globals.insert(*id) {
-                if super::decreases::has_tail_recur(*id, body) {
-                    self.nat_loop(*id, body);
+                let mut inner = &**body;
+                let mut arity = 1;
+                while let Ir::Lam(next) = inner {
+                    inner = next;
+                    arity += 1;
+                }
+                // Only the checked first-order lowering emits NatCase.
+                let mut case = inner;
+                while let Ir::Succ(next) = case { case = next; }
+                if matches!(case, Ir::NatCase { .. }) {
+                    self.nat_loop(*id, arity, inner);
                 } else {
                     self.function(Some(&format!("fn_global_{id}")), body, true);
                 }
@@ -42,20 +57,36 @@ impl Emitter {
         self.function(name, program.ir(), false);
     }
 
-    // Decreases bodies contain only Nat values. Copy the argument before
+    // Decreases bodies contain only Nat values. Copy the arguments before
     // rebinding env so neither the caller nor any predecessor slot is mutated.
-    fn nat_loop(&mut self, id: u32, e: &Ir) {
+    fn nat_loop(&mut self, id: u32, arity: usize, e: &Ir) {
         let mut body = String::new();
         self.nat_return(id, e, &mut body);
+        let mut next = stage(id, arity);
         writeln!(self.out, "
-static Value fn_global_{id}(Arena *a, Slot *env, unsigned depth) {{
+static Value {next}(Arena *a, Slot *env, unsigned depth) {{
     if (!enter(a, &depth)) return (Value){{0}};
-    Slot arg = *env;
+    Slot args[{arity}];
+    for (size_t i = {arity}; i > 0; --i) {{
+        args[i-1] = (Slot){{env->value, i > 1 ? &args[i-2] : NULL, 0}};
+        env = env->outer;
+    }}
     uint64_t pending = 0;
     for (;;) {{
-        env = &arg;
+        env = &args[{arity}-1];
 {body}    }}
 }}").unwrap();
+        // Partial applications keep their original arena captures. Only
+        // the saturated entry uses private, mutable stack slots.
+        for i in (1..arity).rev() {
+            let name = stage(id, i);
+            writeln!(self.out, "
+static Value {name}(Arena *a, Slot *env, unsigned depth) {{
+    if (!enter(a, &depth)) return (Value){{0}};
+    return (Value){{.kind=CLOSURE, .items=env, .code={next}}};
+}}").unwrap();
+            next = name;
+        }
     }
 
     fn nat_return(&mut self, id: u32, e: &Ir, b: &mut String) {
@@ -74,8 +105,12 @@ static Value fn_global_{id}(Arena *a, Slot *env, unsigned depth) {{
                 self.nat_return(id, x, b);
             }
             Ir::Recur(target, x) if *target == id => {
-                let x = self.expr(x, b);
-                writeln!(b, "    arg.value = {x};\n    continue;").unwrap();
+                // Finish every RHS (including faults) before writing any slot.
+                let values: Vec<_> = x.iter().map(|arg| self.expr(arg, b)).collect();
+                for (i, value) in values.iter().enumerate() {
+                    writeln!(b, "    args[{i}].value = {value};").unwrap();
+                }
+                b.push_str("    continue;\n");
             }
             _ => {
                 let v = self.expr(e, b);
@@ -226,10 +261,16 @@ static Value {name}(Arena *a, Slot *env, unsigned depth) {{
                 };
                 format!("k1_fold(a, {t}, {first}, {args}, {n}, env, depth, {resume})")
             }
-            Recur(id,x) => {
-                let x = self.expr(x,b);
-                writeln!(b,"    Slot arg_{v} = {{{x}, NULL, 0}};").unwrap();
-                format!("fn_global_{id}(a, &arg_{v}, depth)")
+            Recur(id, xs) => {
+                // Outside result position we need the caller's continuation.
+                // Re-enter the saturated function with the remaining depth.
+                let mut outer = String::from("NULL");
+                for x in xs {
+                    let value = self.expr(x, b);
+                    writeln!(b, "    Slot arg_{value} = {{{value}, {outer}, 0}};").unwrap();
+                    outer = format!("&arg_{value}");
+                }
+                format!("{}(a, {outer}, depth)", stage(*id, xs.len()))
             }
             NatCase { test,zero,succ } => {
                 let n = self.expr(test,b);

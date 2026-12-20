@@ -9,7 +9,7 @@ fn replay(path: &Path) {
     let start = Instant::now();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     let elapsed = start.elapsed();
-    assert_eq!(env.len(), 229);
+    assert_eq!(env.len(), 244);
     let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
     let peak = status
         .lines()
@@ -23,7 +23,7 @@ fn measure(dir: &Path) -> (Build, u128) {
     let start = Instant::now();
     let build = build_file(&dir.join("cache"), &dir.join("entry.hthr"), Some(dir)).unwrap();
     let ns = start.elapsed().as_nanos();
-    assert_eq!(build.modules.len(), 22);
+    assert_eq!(build.modules.len(), 23);
     build.verify_project_k1(100_000_000).unwrap();
     build.verify_project_arena(100_000_000).unwrap();
     for seg in build.modules.values() {
@@ -57,7 +57,7 @@ fn sample(root: &Path, dir: &Path) -> ([u128; 6], [u64; 2]) {
         }
     }
     let (cold, c) = measure(dir);
-    assert_eq!(cold.checked.len(), 22);
+    assert_eq!(cold.checked.len(), 23);
     let mut bytes = [0; 2];
     for file in fs::read_dir(dir.join("cache/segments")).unwrap() {
         let file = file.unwrap();
@@ -130,12 +130,38 @@ fn main() {
             col.push(n);
         }
     }
+    // Probe the merged module itself after all timed samples.
+    let dir = work.join("5");
+    let (before, _) = measure(&dir);
+    assert!(before.checked.is_empty());
+    let path = dir.join("termination.hthr");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replacen("= Refl();", "= order_refl(pos);", 1)).unwrap();
+    let (after, _) = measure(&dir);
+    assert_eq!(after.checked, ["termination".to_owned()].into());
+    let digest = |b: &Build| {
+        b.modules["termination"]
+            .declarations()
+            .iter()
+            .find(|d| d.name == "empty_loop")
+            .unwrap()
+            .proof
+            .unwrap()
+    };
+    assert_ne!(digest(&before), digest(&after));
+    assert_eq!(
+        before.modules["termination"].interface(),
+        after.modules["termination"].interface()
+    );
+    let (reload, _) = measure(&dir);
+    assert!(reload.checked.is_empty());
+    assert_eq!(digest(&after), digest(&reload));
     let [cold, warm, proof, register, replay, peak] = samples.map(|mut col| {
         col.sort_unstable();
         col[2]
     });
     let ms = |ns: u128| ns as f64 / 1e6;
-    let rate = 198e9 / cold as f64;
+    let rate = 211e9 / cold as f64;
     let rss = if peak == 0 {
         "n/a".to_owned()
     } else {
@@ -144,7 +170,7 @@ fn main() {
     println!("| Phase | Wall ms | Rebuilt | Decls/s | .k1s bytes | .k1r bytes | Peak KiB |");
     println!("|---|---:|---:|---:|---:|---:|---:|");
     println!(
-        "| Cold | {:.3} | 22 | {rate:.1} | {segments} | {sidecars} | — |",
+        "| Cold | {:.3} | 23 | {rate:.1} | {segments} | {sidecars} | — |",
         ms(cold)
     );
     println!("| Warm | {:.3} | 0 | — | — | — | — |", ms(warm));

@@ -1,0 +1,14 @@
+import itree;
+inductive StateCmd {
+    Get,
+    Put(s: Nat),
+}
+fn state_vis(c: StateCmd, s: Nat, k: Nat -> Nat -> ITree) -> ITree {
+    match c {
+        Get => k(s, s),
+        Put(v) => k(0, v),
+    }
+}
+theorem read_state(s: Nat, k: Nat -> Nat -> ITree): state_vis(Get, s, k) == k(s, s) = Refl();
+theorem write_state(s, v: Nat, k: Nat -> Nat -> ITree): state_vis(Put(v), s, k) == k(0, v) = Refl();
+theorem read_written(s, v: Nat): state_vis(Put(v), s, |u: Nat, t: Nat| state_vis(Get, t, |x: Nat, y: Nat| Ret(x))) == Ret(v) = Refl();

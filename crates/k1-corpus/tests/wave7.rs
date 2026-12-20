@@ -77,10 +77,14 @@ fn project(entry: &str) -> Vec<u8> {
     ports.sort_unstable();
     if entry == "entry.hthr" {
         assert_eq!(ports, PORTS);
-        assert_eq!(sources.len(), 20);
-        assert_eq!(decls.len(), 197);
+        assert_eq!(sources.len(), 21);
+        assert_eq!(decls.len(), 213);
+        assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
+            "decreases n",
+            "while n > 0 decreasing n",
+            "= measured_eq(",
             "= omega()",
             "= simp()",
             ":= calc {",

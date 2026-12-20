@@ -7,15 +7,15 @@ theorem count. Support, entry and termination contribute no new sources.
 
 | Scope | Files | LOC | Source declarations | Theorems |
 |---|---:|---:|---:|---:|
-| Cached entry including support | 22 | 453 | 127 | 84 |
+| Before merge including support | 22 | 453 | 127 | 84 |
 | Additional termination file | 1 | 27 | 6 | 4 |
-| Unique Wave 8 total | 23 | 480 | 133 | 88 |
+| Merged entry including new import | 23 | 481 | 133 | 88 |
 
 Counts include only Heather files. Declarations exclude imports, generation
 and registry directives. Theorems are a subset. The test elaborates in
 discovery order with elab-v2-arena and independently replays each complete
-wire stream. Entry has 198 declaration roots, 229 globals and 124907 bytes.
-Termination shares support, contracts and repetition with entry. Its stream
+wire stream. Entry has 211 declaration roots, 244 globals and 145071 bytes.
+Termination shares support, contracts and repetition with entry. Its standalone stream
 has 104 roots, 118 globals and 57372 bytes. Both passed with zero axioms,
 zero `sorry` and zero `defer()`.
 
@@ -63,20 +63,13 @@ cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test wave8 wave8_bench -- --ignored --nocapture
 ```
 
-Linux x86-64, Intel Xeon Platinum 8573C, four CPU equivalents by quota,
-rustc 1.100.1 (20ddd0171 2026-11-25). Medians per column over five rounds
-after one discarded warmup. Every round starts from a new source copy
-and empty module cache. OS file caches remain warm.
+The [Wave 9 release comparison](../wave9/README.md#release-measurements)
+reports the before and after measurements at `44b9d678a` including disk
+sizes and peak replay RSS. The merged build reloads warm with zero
+rebuilds. After the timed rounds the driver edits the zero-iteration
+proof in termination itself and checks proof hash, interface stability,
+one rebuild and a subsequent clean reload.
 
-| Phase | Wall ms | Rebuilt | Roots/s | .k1s bytes | .k1r bytes | Peak KiB |
-|---|---:|---:|---:|---:|---:|---:|
-| Cold | 674.443 | 22 | 293.6 | 231621 | 467 | — |
-| Warm | 12.893 | 0 | — | — | — | — |
-| Opaque proof edit | 54.113 | 1 | — | — | — | — |
-| Unrelated register edit | 59.471 | 1 | — | — | — | — |
-| Independent replay | 69.642 | — | — | — | — | 2936 |
-
-Cold segment and registry files total **232088 bytes** by file length.
 The standalone Rust driver links the release workspace libraries. Build
 times cover `build_file`. Compilation, copying, mutations, registry checks
 and both project verifiers run outside the timer. The driver checks that
@@ -87,16 +80,13 @@ preserving the edited proof hash. Each edit rebuilds only repetition.
 
 A fresh child reads the unedited entry wire and times only
 `k1::wire::replay`. Linux VmHWM includes the process and input buffer.
-The table gives the median peak. The highest measured peak was 2944 KiB.
+The comparison reports the median peak.
 
 ## Friction for Wave 9
 
-- A separate `build_file` probe on termination failed with `unexpected helper`.
-  The segment layout in k1-modules accepts extra definition rows, while
-  measured lowering also introduces accessibility machinery. Keep this
-  input separate until the cache supports those rows. The generated
-  `measured_eq` drives agreement with structural repetition for every
-  count. The loop checks zero and three iterations for arbitrary offsets.
+- Resolved at `1b21106d6`. The earlier `unexpected helper` failure no
+  longer prevents caching the measured equation and decreasing loop.
+  Both are now in the entry closure and also replayed in isolation.
 - syntax-v2 represents generation with an axiom placeholder and a
   `Surface::Generate` marker. The AST check exempts only marked directives.
   Exported declarations and replayed globals have no exemption. The

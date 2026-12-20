@@ -1,0 +1,13 @@
+import layout;
+fn byte_put(b: Nat) -> List<Nat> {
+    Cons(b, Nil)
+}
+fn byte_get(xs: List<Nat>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(b, t) => b,
+    }
+}
+theorem byte_roundtrip(b: Nat): byte_get(byte_put(b)) == b = Refl();
+theorem len_put(b: Nat): len(byte_put(b)) == bytes(1).size = Refl();
+theorem byte_default: byte_get(Nil) == 0 = Refl();

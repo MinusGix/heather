@@ -211,3 +211,60 @@ fn decreases_compiles_to_nat_loops() {
     let root = Const(m.lookup("overflow").unwrap(), vec![]).expr().app(NatLit(1).expr());
     support::compiled(erase_decls(&decls, &root).unwrap().c99(), 1, "fault 2");
 }
+
+#[test]
+fn decreases_simultaneous_updates() {
+    use heather_k1::Node::NatLit;
+    use heather_k1_codegen::{Value, erase_decls};
+    let mut m = heather_elab_v2_arena::Module::default();
+    let mut batch = vec![];
+    m.extend_with(&parse_file("
+        fn swap(a: Nat, n: Nat, b: Nat) -> Nat decreases n {
+            match n { Zero => b, Succ(k) => swap(b, k, a) }
+        }
+        fn residual(n: Nat, acc: Nat) -> Nat decreases n {
+            match n { Zero => acc, Succ(k) => Succ(Succ(residual(k, Succ(acc)))) }
+        }
+    "), |d| batch.push(d)).unwrap();
+    let decls = m.reference_batch(0, &batch).unwrap();
+    for (name, args, expected) in [
+        ("swap", vec![7, 3, 42], "7"),
+        ("swap", vec![7, 100_000, 42], "42"),
+        ("swap", vec![7, 100_001, 42], "7"),
+        ("residual", vec![5, 7], "22"),
+        ("residual", vec![100_000, 7], "300007"),
+        ("residual", vec![1, u64::MAX], "fault 2"),
+        ("residual", vec![1, u64::MAX - 2], "fault 2"),
+    ] {
+        let id = m.lookup(name).unwrap();
+        let root = Const(id, vec![]).expr().apps(args.iter().map(|&x| NatLit(x).expr()));
+        let p = erase_decls(&decls, &root).unwrap();
+        if args.iter().all(|&x| x < 100) {
+            assert!(matches!(p.run(10000).unwrap(), Value::Nat(x) if x.to_string() == expected));
+        }
+        support::compiled(p.c99(), args.len(), expected);
+    }
+}
+
+#[test]
+fn decreases_scrutinee_keeps_depth_guard() {
+    use heather_k1::Node::NatLit;
+    use heather_k1_codegen::erase_decls;
+    let mut m = heather_elab_v2_arena::Module::default();
+    let mut batch = vec![];
+    m.extend_with(&parse_file("
+        fn inspect(n: Nat, acc: Nat) -> Nat decreases n {
+            match n {
+                Zero => acc,
+                Succ(k) => match inspect(k, acc) { Zero => 1, Succ(j) => 0 }
+            }
+        }
+    "), |d| batch.push(d)).unwrap();
+    let decls = m.reference_batch(0, &batch).unwrap();
+    let id = m.lookup("inspect").unwrap();
+    for (n, expected) in [(3, "1"), (500, "fault 4")] {
+        let root = Const(id, vec![]).expr().apps([NatLit(n).expr(), NatLit(0).expr()]);
+        let p = erase_decls(&decls, &root).unwrap();
+        support::compiled(p.c99(), 2, expected);
+    }
+}

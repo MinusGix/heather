@@ -72,7 +72,7 @@ fn gcc() -> bool {
 }
 #[test]
 fn replay_without_compiler() {
-    for k in SCALAR {
+    for k in [Kernel::Sum, Kernel::CountZero, Kernel::FindZero] {
         let p = k.literal(&[2, 0, 0, 3], 0).unwrap();
         let expected = match k {
             Kernel::Sum => 5,
@@ -110,7 +110,7 @@ fn native() {
     let mut main = String::from("#include \"api.h\"\nint main(int argc,char **argv){(void)argv;\n");
     let mut header = String::new();
     let mut objects = vec![];
-    for k in SCALAR {
+    for k in [Kernel::Sum, Kernel::CountZero, Kernel::FindZero] {
         let (module, cert) = k.compile().unwrap();
         header.push_str(&module.header);
         let file = format!("{}.o", k.name());
@@ -279,7 +279,7 @@ fn mutable_native() {
     let mut main = String::from("int main(int argc,char **argv){(void)argv;\n\
         if(argc>1){uint64_t x=0; owned_copy_slice(&x,1,NULL,0); return 3;}\n");
     let mut objects = vec![];
-    for k in MUTABLE {
+    for k in [Kernel::FillU64, Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace] {
         if native {
             let (m, mut cert) = k.compile().unwrap();
             cert.verify().unwrap();

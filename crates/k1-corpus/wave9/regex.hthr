@@ -1,0 +1,23 @@
+import semiring;
+inductive Regex {
+    NoMatch,
+    Eps,
+    Range(lo: Nat, hi: Nat),
+    Seq(a: Regex, b: Regex),
+    Alt(a: Regex, b: Regex),
+    Star(r: Regex),
+}
+fn nullable(r: Regex) -> Bool {
+    match r {
+        NoMatch => False,
+        Eps => True,
+        Range(lo, hi) => False,
+        Seq(a, b) with (i, j) => product(i, j),
+        Alt(a, b) with (i, j) => sum_bit(i, j),
+        Star(a) => True,
+    }
+}
+theorem seq_eps(r: Regex): nullable(Seq(Eps, r)) == nullable(r) = Refl();
+theorem seq_zero(r: Regex): nullable(Seq(r, NoMatch)) == False = mul_zero(nullable(r));
+theorem alt_empty(r: Regex): nullable(Alt(NoMatch, r)) == nullable(r) = Refl();
+theorem star_nullable(r: Regex): nullable(Star(r)) == True = Refl();

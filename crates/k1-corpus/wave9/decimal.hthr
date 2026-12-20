@@ -1,0 +1,11 @@
+import support;
+fn digit(d: Nat) -> Nat {
+    48 + d
+}
+fn decimal_line_one(n: Nat) -> List<Nat> {
+    Cons(digit(n), Cons(10, Nil))
+}
+theorem digit_bound(d: Nat, h: d <= 9): 48 + d <= 57 = omega();
+theorem digit_injective(a, b: Nat, h: 48 + a == 48 + b): a == b = omega();
+theorem line_len(n: Nat): len(decimal_line_one(n)) == 2 = Refl();
+theorem line_zero: decimal_line_one(0) == Cons(48, Cons(10, Nil)) = Refl();

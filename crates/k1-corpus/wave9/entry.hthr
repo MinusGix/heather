@@ -1,0 +1,29 @@
+import loop;
+import difference;
+import pcm_share;
+import morphism;
+import clone;
+import when;
+import collection_api;
+import transition;
+import sorting;
+import memory;
+import list_path;
+import word_repr;
+import diagnostics;
+import itree_trace;
+import regex;
+import utf8;
+import path;
+import algebra_rel;
+fn accepts_both(a, b: Regex) -> Bool {
+    nullable(a) * nullable(b)
+}
+theorem nullable_seq(a, b: Regex): nullable(Seq(a, b)) == accepts_both(a, b) = Refl();
+theorem one_step(x: Nat): iterate(1, step_two, x) == step_two(x) = simp();
+theorem three_steps(x: Nat): run_loop(3, x) == iterate(3, step_two, x) := calc {
+    run_loop(3, x)
+    = countdown(3, x) := run_three(x),
+    = iterate(3, step_two, x) := run_iterate(3, x),
+};
+theorem sort_end(xs: List<Nat>): seq_get(insertion_sort(xs), len(xs)) == None = by rw(reverse_eq(len(insertion_sort(xs)), len(xs), sort_len(xs)), seq_end(insertion_sort(xs)));

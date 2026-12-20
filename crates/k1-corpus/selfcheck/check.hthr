@@ -8,6 +8,7 @@ inductive Ctx { Closed, Bind(t: Expr, rest: Ctx) }
 // Recursors fire only at the application ending in the major premise.
 inductive Rule {
     Rigid, Delta(body: Expr), Recursor(prefix: Nat, indices: Nat),
+    Projection(builder: Nat, target: Nat, rhs: Expr),
     Constructor(rec: Nat, fields: Nat, rhs: Expr),
 }
 inductive Table { Vacant, Entry(index: Nat, value: Expr, universes: Nat, rule: Rule, older: Table) }
@@ -71,10 +72,29 @@ fn fire(g: Table, rec: Nat, ls: Levels, args: Ctx, indices: Nat, major: Spine) �
         },
     }
 }
+// The projection RHS is open over all Corec arguments, including
+// indices and seed. Only a matching builder exposes an observation.
+fn observe(builder: Nat, rhs: Expr, major: Spine) → Result<Expr, CheckErr> {
+    match major {
+        SpineOf(h, args) => match h {
+            Const(i, ls) => match same(i, builder) {
+                False => Err(Unknown),
+                True => Ok(walk(rhs, |l: LevelExpr| specialize(l, ls),
+                    |d: Nat, j: Nat| match le(d, j) {
+                        False => Var(j), True => shift(slot(args, subtract(j, d)), d, 0),
+                    }, 0)),
+            },
+            _ => Err(Unknown),
+        },
+    }
+}
 fn iota(g: Table, f: Spine, x: Expr, reduce: Expr → Expr) → Result<Expr, CheckErr> {
     match f {
         SpineOf(h, args) => match h {
             Const(i, ls) => match rule_of(g, i) {
+                Projection(builder, n, rhs) => match same(size(args), n) {
+                    True => observe(builder, rhs, spine(reduce(x))), False => Err(Unknown),
+                },
                 Recursor(p, n) => match same(size(args), plus(p, n)) {
                     True => fire(g, i, ls, args, n, spine(reduce(x))), False => Err(Unknown),
                 },
@@ -106,6 +126,9 @@ fn whnf(env: Table, fuel: Nat, e: Expr) → Expr {
             },
             Fst(p) => match go(p) { Pair(_, x, _) => go(x), _ => e },
             Snd(p) => match go(p) { Pair(_, _, y) => go(y), _ => e },
+            EJ(_, b, p) => match go(p) { ERefl(_, _) => go(b), _ => e },
+            EElimSquash(_, b, p) => match go(p) { EMkSquash(_, x) => go(App(b, x)), _ => e },
+            EUnsquashEmpty(p) => match go(p) { EMkSquash(_, x) => go(x), _ => e },
             ElimNat(m, b, s, n) => match go(n) {
                 EZero => go(b),
                 ENatLit(w) => match w {
@@ -133,6 +156,11 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
             Pair(t, x, y) => Pair(go(t), go(x), go(y)),
             Fst(p) => Fst(go(p)),
             Snd(p) => Snd(go(p)),
+            EJ(m, b, p) => EJ(go(m), go(b), go(p)),
+            ESquash(t) => ESquash(go(t)),
+            EMkSquash(t, x) => EMkSquash(go(t), go(x)),
+            EElimSquash(m, b, p) => EElimSquash(go(m), go(b), go(p)),
+            EUnsquashEmpty(p) => EUnsquashEmpty(go(p)),
             EId(t, x, y) => EId(go(t), go(x), go(y)),
             ERefl(t, x) => ERefl(go(t), go(x)),
             ENatLit(w) => ENatLit(w),
@@ -151,6 +179,7 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
 // (including exhausted fuel and free variables) never compare equal.
 inductive Value {
     Stuck, EmptyV, PushV(x: Value, rest: Value), Closure(body: Expr, locals: Value),
+    Packed(x: Value), Reflexive,
     Global(i: Nat, ls: Levels, args: Value, count: Nat), Number(w: Digits), Natural,
 }
 fn fetch(v: Value, i: Nat) → Value {
@@ -175,6 +204,15 @@ fn apply_value(g: Table, f, x: Value, go: Expr → Value → Value) → Value {
     match f {
         Closure(b, locals) => go(b, PushV(x, locals)),
         Global(i, ls, args, count) => match rule_of(g, i) {
+            Projection(builder, n, rhs) => match same(count, n) {
+                False => Global(i, ls, PushV(x, args), Succ(count)),
+                True => match x {
+                    Global(j, us, values, _) => match same(builder, j) {
+                        True => go(instantiate(rhs, us), values), False => Stuck,
+                    },
+                    _ => Stuck,
+                },
+            },
             Recursor(p, n) => match same(count, plus(p, n)) {
                 False => Global(i, ls, PushV(x, args), Succ(count)),
                 True => match x {
@@ -204,6 +242,13 @@ fn evaluate(g: Table, fuel: Nat, e: Expr, locals: Value) → Value {
                 Delta(body) => go(instantiate(body, ls), EmptyV),
                 _ => Global(i, ls, EmptyV, 0),
             },
+            ERefl(_, _) => Reflexive,
+            EJ(_, b, p) => match go(p, locals) { Reflexive => go(b, locals), _ => Stuck },
+            EMkSquash(_, x) => Packed(go(x, locals)),
+            EElimSquash(_, b, p) => match go(p, locals) {
+                Packed(x) => apply_value(g, go(b, locals), x, go), _ => Stuck,
+            },
+            EUnsquashEmpty(p) => match go(p, locals) { Packed(x) => x, _ => Stuck },
             ENat => Natural, EZero => Number(Done), ENatLit(w) => Number(w),
             ESucc(t) => match go(t, locals) { Number(w) => Number(increment(w)), _ => Stuck },
             ElimNat(m, b, s, n) => match go(n, locals) {
@@ -248,7 +293,7 @@ fn closed_id(g: Table, x, y: Expr) → Bool {
     }
 }
 
-// De Bruijn indices account for alpha. No eta or proof irrelevance.
+// De Bruijn indices account for alpha. Endpoint comparison uses the Id carrier.
 fn conv(env: Table, fuel: Nat, x, y: Expr) → Bool {
     match expr_eq(x, y) {
         True => True,
@@ -310,18 +355,58 @@ fn project(env: Table, p: Expr, r: Result<Expr, CheckErr>, first: Bool) → Resu
     }
 }
 
-// A motive must have domain Nat and return a sort under the fresh binder.
-fn family(env: Table, r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+// A motive must have the expected domain and return a sort under the fresh binder.
+fn family(env: Table, dom: Expr, r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
     match head(env, r) {
         Err(e) => Err(e),
         Ok(t) => match t {
-            Pi(a, b) => expect(env, Ok(a), ENat, sorted(env, Ok(b), out)),
+            Pi(a, b) => expect(env, Ok(a), dom, sorted(env, Ok(b), out)),
             _ => Err(ExpectedPi),
         },
     }
 }
 fn step_type(m: Expr) → Expr {
     Pi(ENat, Pi(App(shift(m, 1, 0), Var(0)), App(shift(m, 2, 0), ESucc(Var(1)))))
+}
+
+fn infer_j(env: Table, m, p: Expr, motive, branch, proof: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(env, proof) {
+        Err(r) => Err(r),
+        Ok(path) => match path {
+            EId(t, x, y) => match head(env, motive) {
+                Err(r) => Err(r),
+                Ok(mt) => match mt {
+                    Pi(a, cod) => expect(env, Ok(a), t,
+                        family(env, EId(shift(t, 1, 0), shift(x, 1, 0), Var(0)), Ok(cod),
+                            expect(env, branch, App(App(m, x), ERefl(t, x)), Ok(App(App(m, y), p))))),
+                    _ => Err(ExpectedPi),
+                },
+            },
+            _ => Err(Mismatch),
+        },
+    }
+}
+fn infer_squash(env: Table, m, p: Expr, motive, branch, proof: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(env, proof) {
+        Err(r) => Err(r),
+        Ok(pack) => match pack {
+            ESquash(t) => family(env, pack, motive,
+                expect(env, branch, Pi(t, ESquash(App(shift(m, 1, 0),
+                    EMkSquash(shift(t, 1, 0), Var(0))))), Ok(ESquash(App(m, p))))),
+            _ => Err(Mismatch),
+        },
+    }
+}
+fn infer_empty(env: Table, proof: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(env, proof) {
+        Err(r) => Err(r),
+        Ok(pack) => match pack {
+            ESquash(t) => match whnf(env, 12, t) {
+                EEmpty(l) => Ok(EEmpty(l)), _ => Err(Mismatch),
+            },
+            _ => Err(Mismatch),
+        },
+    }
 }
 
 fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
@@ -353,11 +438,17 @@ fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
         Snd(p) with (f) => project(env, p, f(c), False),
         EId(t, x, y) with (f, g, h) => sorted(env, f(c), expect(env, g(c), t, expect(env, h(c), t, head(env, f(c))))),
         ERefl(t, x) with (f, g) => sorted(env, f(c), expect(env, g(c), t, Ok(EId(t, x, x)))),
+        // The second motive domain lives under a fresh endpoint y.
+        EJ(m, _, p) with (f, g, h) => infer_j(env, m, p, f(c), g(c), h(c)),
+        ESquash(_) with (f) => sorted(env, f(c), head(env, f(c))),
+        EMkSquash(t, _) with (f, g) => sorted(env, f(c), expect(env, g(c), t, Ok(ESquash(t)))),
+        EElimSquash(m, _, p) with (f, g, h) => infer_squash(env, m, p, f(c), g(c), h(c)),
+        EUnsquashEmpty(_) with (f) => infer_empty(env, f(c)),
         ENat => Ok(ESort(Lit(0))),
         EZero => Ok(ENat), ENatLit(_) => Ok(ENat),
         ESucc(n) with (f) => expect(env, f(c), ENat, Ok(ENat)),
         ElimNat(m, b, s, n) with (f, g, h, j) =>
-            family(env, f(c), expect(env, g(c), App(m, EZero),
+            family(env, ENat, f(c), expect(env, g(c), App(m, EZero),
                 expect(env, h(c), step_type(m), expect(env, j(c), ENat, Ok(App(m, n)))))),
     }
 }
@@ -556,6 +647,11 @@ fn within_depth(e: Expr, remaining: Nat) → Bool {
         ERefl(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
         Fst(_) with (a) => a(pred(remaining)),
         Snd(_) with (a) => a(pred(remaining)),
+        EJ(_, _, _) with (f, g, h) => both(f(pred(remaining)), both(g(pred(remaining)), h(pred(remaining)))),
+        ESquash(_) with (f) => f(pred(remaining)),
+        EMkSquash(_, _) with (f, g) => both(f(pred(remaining)), g(pred(remaining))),
+        EElimSquash(_, _, _) with (f, g, h) => both(f(pred(remaining)), both(g(pred(remaining)), h(pred(remaining)))),
+        EUnsquashEmpty(_) with (f) => f(pred(remaining)),
         ESucc(_) with (a) => a(pred(remaining)),
         ElimNat(_, _, _, _) with (a, b, c, d) =>
             both(both(a(pred(remaining)), b(pred(remaining))), both(c(pred(remaining)), d(pred(remaining)))),
@@ -664,5 +760,76 @@ fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: Nat) → Bu
         False => Failed,
         True => all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0),
             params, base, u, m, count, 0, 0),
+    }
+}
+
+// Coinductive fields share the parameter/index context. No previous
+// observation binds a variable. The step type adds S before the indices
+// and a seed after them, then shifts past the preceding steps.
+fn observation(state: Build, ctx, inputs: Ctx, target, ty, cod, rhs: Expr,
+    l: LevelExpr, u, base, count, j: Nat) → Build {
+    match state {
+        Failed => Failed,
+        Built(g, prefix) => match small_type(g, u, ctx, ty, l, True) {
+            False => Failed,
+            True => Built(Entry(Succ(plus(base, j)), close_pi(ctx, Pi(target, shift(ty, 1, 0))), u,
+                Projection(Succ(plus(base, count)), size(ctx), rhs), g),
+                Bind(shift(close_pi(inputs, cod), j, 0), prefix)),
+        },
+    }
+}
+fn run_step(count, j, r: Nat) → Expr {
+    variables(Var(plus(r, subtract(count, j))), Succ(r), 0)
+}
+// Rebuild only the observed child. The prefix of Corec is shared,
+// while the recursive indices and next seed live under tele.
+fn child_rhs(tele, ix: Ctx, base, u, p, r, count, j: Nat) → Expr {
+    close_child(rebase(tele, Succ(count), r, 1, True),
+        App(apply_terms(variables(Const(Succ(plus(base, count)), params_ls(Succ(u), 0)),
+            Succ(plus(p, count)), Succ(plus(r, size(tele)))),
+            rec_indices(ix, Succ(count), r, 1, size(tele))),
+            variables(shift(run_step(count, j, r), size(tele), 0), size(tele), 0)), True)
+}
+fn observations(fs: Fields, initial: Build, ctx, inputs: Ctx, target: Expr,
+    l: LevelExpr, u, base, p, r, count: Nat) → Build {
+    match fs {
+        NoFields => initial,
+        Plain(t, prev) with (state) => match raw(Bind(t, Closed), NoFields, base, u, 0, False) {
+            False => Failed,
+            True => observation(state, ctx, inputs, target, t, shift(shift(t, 1, r), 1, 0),
+                run_step(count, field_count(prev), r), l, u, base, count, field_count(prev)),
+        },
+        Recursive(i, tele, ix, prev) with (state) =>
+            match both(both(same(i, 0), same(size(ix), r)),
+                both(raw(tele, NoFields, base, u, 0, True), raw(ix, NoFields, base, u, size(tele), False))) {
+                False => Failed,
+                True => observation(state, ctx, inputs, target,
+                    close_pi(tele, apply_terms(variables(Const(base, params_ls(u, 0)), p, plus(r, size(tele))), ix)),
+                    close_pi(rebase(tele, 1, r, 1, True), apply_terms(Var(Succ(plus(r, size(tele)))),
+                        rec_indices(ix, 1, r, 1, size(tele)))),
+                    child_rhs(tele, ix, base, u, p, r, count, field_count(prev)),
+                    l, u, base, count, field_count(prev)),
+            },
+    }
+}
+fn co_signatures(g: Table, params, ix: Ctx, fs: Fields, l: LevelExpr,
+    base, u: Nat, target: Expr, inputs: Ctx) → Build {
+    match both(valid(next_level(l), u), both(domains(g, u, Closed, params, l, False),
+        domains(g, u, params, ix, l, True))) {
+        False => Failed,
+        True => match observations(fs, signature(base, close_pi(params, close_pi(ix, ESort(l))),
+            // Polymorphic Corec traverses the family type at the
+            // target, under all Pis, target applications and Const.
+            match u {
+                Zero => 160,
+                Succ(_) => subtract(160, plus(plus(3, field_count(fs)),
+                    plus(plus(size(params), size(ix)), plus(size(params), size(ix))))),
+            }, u, Rigid, g, Bind(close_pi(ix, ESort(Atom(u, Done))), params)),
+            append_ctx(params, ix), inputs, target, l, u, base, size(params), size(ix), field_count(fs)) {
+            Failed => Failed,
+            Built(out, prefix) => signature(Succ(plus(base, field_count(fs))),
+                close_pi(prefix, shift(close_pi(inputs, shift(shift(target, 1, size(ix)), 1, 0)),
+                    field_count(fs), 0)), 160, Succ(u), Rigid, out, Closed),
+        },
     }
 }

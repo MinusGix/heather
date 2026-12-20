@@ -1,0 +1,24 @@
+import stored;
+fn prepend(x: Nat, tail: Option<List<Nat>>) -> Option<List<Nat>> {
+    match tail {
+        None => None,
+        Some(t) => Some(Cons(x, t)),
+    }
+}
+fn prefix(n: Nat, xs: List<Nat>) -> Option<List<Nat>> {
+    match n generalizing (xs) {
+        Zero => Some(Nil),
+        Succ(k) with (ih) => match xs {
+            Nil => None,
+            Cons(x, t) => prepend(x, ih(t)),
+        },
+    }
+}
+theorem prefix_short(n: Nat): prefix(Succ(n), Nil) == None = Refl();
+theorem prefix_byte(x: Nat, xs: List<Nat>): prefix(1, Cons(x, xs)) == Some(byte_put(x)) = Refl();
+theorem prefix_self(xs: List<Nat>): prefix(len(xs), xs) == Some(xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => transport(|r: Option<List<Nat>>| prepend(x, r), prefix(len(t), t), Some(t), ih),
+    }
+}

@@ -1,0 +1,12 @@
+import fixpoint;
+fn star_n(f: Nat -> Nat, n, x, y: Nat) -> Sort {
+    iterate(n, f, x) == y
+}
+theorem star_zero(f: Nat -> Nat, x: Nat): star_n(f, 0, x, x) = Refl();
+theorem star_one(f: Nat -> Nat, x: Nat): star_n(f, 1, x, f(x)) = iterate_once(f, x);
+theorem star_snoc(f: Nat -> Nat, n, x, y: Nat, h: star_n(f, n, x, y)): star_n(f, Succ(n), x, f(y)) = transport(f, iterate(n, f, x), y, h);
+theorem deterministic(f: Nat -> Nat, n, x, y, z: Nat, h: iterate(n, f, x) == y, p: iterate(n, f, x) == z): y == z = by calc {
+    y
+    = iterate(n, f, x) := reverse_eq(iterate(n, f, x), y, h),
+    = z := p,
+};

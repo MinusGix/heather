@@ -1,0 +1,18 @@
+import itree_state;
+inductive Trace {
+    TEnd,
+    TRet(r: Nat),
+    TCall(c: StateCmd),
+    TAns(c: StateCmd, a: Nat, rest: Trace),
+}
+fn trace_len(tr: Trace) -> Nat {
+    match tr {
+        TEnd => 0,
+        TRet(r) => 0,
+        TCall(c) => 0,
+        TAns(c, a, rest) with (ih) => Succ(ih),
+    }
+}
+theorem pending(c: StateCmd): trace_len(TCall(c)) == 0 = Refl();
+theorem answered(c: StateCmd, a: Nat, tr: Trace): trace_len(TAns(c, a, tr)) == Succ(trace_len(tr)) = Refl();
+theorem put_get_len(v: Nat): trace_len(TAns(Put(v), 0, TAns(Get, v, TRet(v)))) == 2 = Refl();

@@ -1,0 +1,16 @@
+import support;
+struct Layout {
+    size: Nat,
+    align_log: Nat,
+}
+generate ext(Layout);
+fn bytes(n: Nat) -> Layout {
+    MkLayout(n, 0)
+}
+fn extend_bytes(a, b: Layout) -> Layout {
+    bytes(b.size + a.size)
+}
+theorem layout_eq(a, b: Layout, p: a.size == b.size, q: a.align_log == b.align_log): a == b = Layout::ext(a, b, p, q);
+theorem bytes_size(n: Nat): bytes(n).size == n = Refl();
+theorem extend_size(n, m: Nat): extend_bytes(bytes(n), bytes(m)).size == m + n = Refl();
+theorem extend_fits(n, m: Nat): n <= m + n = omega();

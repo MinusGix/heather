@@ -1,0 +1,15 @@
+import semiring;
+fn positive(n: Nat) -> Bool {
+    match n {
+        Zero => False,
+        Succ(k) => True,
+    }
+}
+theorem zero_law: positive(0) == False = Refl();
+theorem one_law: positive(1) == True = Refl();
+theorem add_law(a, b: Nat): positive(a + b) == sum_bit(positive(a), positive(b)) {
+    match a {
+        Zero => Refl(),
+        Succ(k) => Refl(),
+    }
+}

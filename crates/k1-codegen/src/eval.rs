@@ -179,8 +179,13 @@ impl<'a> Machine<'a> {
             }
             Recur(id,x) => {
                 let code = self.program.globals.get(id).ok_or(Error::InvalidIr)?;
-                let value = self.eval(x,env)?;
-                self.eval(code,&[value])?
+                let values = self.many(x, env)?;
+                let mut body = &**code;
+                for _ in 1..values.len() {
+                    let Lam(inner) = body else { return Err(Error::InvalidIr) };
+                    body = inner;
+                }
+                self.eval(body, &values)?
             }
             NatCase { test,zero,succ } => {
                 let Value::Nat(n) = self.eval(test,env)? else { return Err(Error::InvalidIr) };
