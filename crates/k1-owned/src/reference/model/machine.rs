@@ -174,10 +174,21 @@ fn result() -> Expr {
 // only separate leaves. The dependent check below validates every bit,
 // including all the bits skipped by the decision tree.
 fn trie(book: &mut Book, forms: &[&str]) -> Check<Expr> {
+    decision(book, forms, &result(), &|book, ins| {
+        let prefix = digits(ins).into_iter().rev().fold(v(0), |xs, x| cons(x, xs));
+        Ok(Pair(result(), prefix, book.define(None, fused(ins)?)?).expr())
+    })
+}
+
+fn decision(
+    book: &mut Book,
+    forms: &[&str],
+    ty: &Expr,
+    leaf: &impl Fn(&mut Book, &str) -> Check<Expr>,
+) -> Check<Expr> {
     let first = digits(forms[0]);
     if forms.len() == 1 {
-        let prefix = first.into_iter().rev().fold(v(0), |xs, x| cons(x, xs));
-        return Ok(Pair(result(), prefix, book.define(None, fused(forms[0])?)?).expr());
+        return leaf(book, forms[0]);
     }
     let i = (0..first.len())
         .find(|&i| forms.iter().any(|x| digits(x)[i] != first[i]))
@@ -188,9 +199,9 @@ fn trie(book: &mut Book, forms: &[&str]) -> Check<Expr> {
         .partition(|x| digits(x)[i] == first[i]);
     let test = compare(field(v(1), i), lit(first[i]), true);
     Ok(ElimNat(
-        fun(result()),
-        trie(book, &no)?,
-        fun(lam(result(), up(&trie(book, &yes)?, 2))),
+        fun(ty.clone()),
+        decision(book, &no, ty, leaf)?,
+        fun(lam(ty.clone(), up(&decision(book, &yes, ty, leaf)?, 2))),
         test,
     )
     .expr())
@@ -294,7 +305,7 @@ pub(super) fn decode(
         tail,
         if search { 3 } else { 0 },
     )?;
-    let (setup, _, _) = parse_block(book, &text[..start], entry, tail, 0)?;
+    let (setup, _, image) = parse_block(book, &text[..start], entry, tail, 0)?;
     abi::prove(book, k, setup.clone(), returns)?;
     // Search enters at the data comparison. The advance and JE form a
     // separate block, executed only on a successful comparison.
@@ -335,6 +346,7 @@ pub(super) fn decode(
     let run = fast;
     let step = project(book, k, run.clone())?;
     let (read, write) = bytes::memory(book)?;
+    let trace = rip::prove(book, k, image, [entry, code, exit], read.clone(), write.clone())?;
     let mut theorem = bytes::refine(
         book,
         k,
@@ -373,6 +385,7 @@ pub(super) fn decode(
         let full = swap::prove(book, run, setup, read, write, step.clone())?;
         theorem = book.both(theorem, full)?;
     }
+    let theorem = book.both(trace, theorem)?;
     Ok((step, book.both(conversion, theorem)?))
 }
 
@@ -440,6 +453,7 @@ fn project(book: &mut Book, k: Kernel, run: Expr) -> Check<Expr> {
 }
 
 mod bytes;
+mod rip;
 
 mod abi;
 

@@ -64,7 +64,10 @@ pub(super) fn instruction(ins: &str, r: &mut File) -> Check<()> {
         "4801f2" => r[DX] = add(si, dx),
         "4801f8" => r[AX] = add(di, ax),
         "4801f9" => r[CX] = add(di, cx),
-        "4801fa" => r[DX] = add(di, dx),
+        "4801fa" => {
+            r[DX] = add(di, dx);
+            r[NC] = lit(1); // representable end, live across SETB/MOVZX for JNC
+        }
         "4801fe" => r[SI] = add(di, si),
         "4901f8" => r[R8] = add(di, r8),
         "4901f9" => r[R9] = add(di, r9),

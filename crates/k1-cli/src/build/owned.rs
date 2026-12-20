@@ -21,6 +21,7 @@ struct Options<'a> {
     c: Option<&'a str>,
     cert: Option<&'a str>,
     json: bool,
+    oracle: bool,
 }
 
 fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, String> {
@@ -31,6 +32,11 @@ fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, Strin
             "--header" if !verifying => &mut opts.header,
             "--emit-c" => &mut opts.c,
             "--cert" => &mut opts.cert,
+            "--oracle" if verifying && !opts.oracle => {
+                opts.oracle = true;
+                args = rest;
+                continue;
+            }
             "--json" if verifying && !opts.json => {
                 opts.json = true;
                 args = rest;
@@ -86,7 +92,7 @@ pub fn build(args: &[&str]) -> Result<(), String> {
     let k = kernel(name)?;
     let opts = parse(flags, false)?;
     let Some(obj) = opts.obj else { return Err(HELP.into()) };
-    // Kernel::compile replays the declaration with wire::replay before lowering.
+    // Kernel::compile checks the generated wire with the reference replay.
     let (module, cert) = k.compile()?;
     let record = manifest(&cert);
     let proof = opts.cert.map(|path| format!("{path}.k1w"));
@@ -120,9 +126,9 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
         .ok_or_else(|| format!("{path}: invalid certificate"))?;
     // Recompute SHA-256 and nm -u on a fresh build, then require byte identity
     // with both external artifacts. Never pass user-supplied paths to binutils.
-    let (_, cert) = kernel(name)?.compile()?;
-    check_artifacts(&cert, &record, path, obj, c)?;
-    let coverage = "decoded-loop-block";
+    let (_, cert) = kernel(name)?.rebuild()?;
+    check_artifacts(&cert, &record, path, obj, c, opts.oracle)?;
+    let coverage = if cert.kernel == Kernel::Sum { "rip-driven" } else { "decoded-loop-block" };
     let theorem = cert.theorem.map_or_else(|| "null".to_owned(), |id| id.to_string());
     if opts.json {
         println!(
@@ -136,7 +142,7 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-fn check_artifacts(cert: &CompileCert, record: &str, path: &str, obj: &str, c: &str) -> Result<(), String> {
+fn check_artifacts(cert: &CompileCert, record: &str, path: &str, obj: &str, c: &str, oracle: bool) -> Result<(), String> {
     if record != manifest(cert) {
         return Err(format!("{path}: certificate mismatch"));
     }
@@ -146,7 +152,21 @@ fn check_artifacts(cert: &CompileCert, record: &str, path: &str, obj: &str, c: &
     if read(obj)? != cert.object {
         return Err(format!("{obj}: object mismatch"));
     }
-    cert.replay_wire(&read(&format!("{path}.k1w"))?)
+    let bytes = read(&format!("{path}.k1w"))?;
+    if oracle {
+        return cert.replay_wire(&bytes);
+    }
+    cert.check_wire_identity(&bytes)?;
+    arena_replay(&bytes)
+}
+
+fn arena_replay(bytes: &[u8]) -> Result<(), String> {
+    let (_, axioms) = k1_arena::replay_with_interning(bytes, heather_k1::wire::Limits::default(), true)
+        .map_err(|e| format!("arena replay: {e:?}"))?;
+    if axioms != 0 {
+        return Err("axiom in certificate".into());
+    }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
@@ -167,7 +187,13 @@ mod tests {
             fs::write(&obj, &cert.object).unwrap();
             fs::write(&proof, &cert.declaration_wire).unwrap();
             fs::write(&path, manifest(&cert)).unwrap();
-            let check = || check_artifacts(&cert, &fs::read_to_string(&path).unwrap(), &path, &obj, &c);
+            let check = || {
+                let record = fs::read_to_string(&path).unwrap();
+                let run = |oracle| check_artifacts(&cert, &record, &path, &obj, &c, oracle);
+                let result = run(false);
+                assert_eq!(result, run(true), "{k:?}");
+                result
+            };
             check().unwrap();
             let start = cert.object.windows(cert.text.len()).position(|w| w == cert.text).unwrap();
             // Flip the low bit in turn at every .text offset, including
@@ -188,7 +214,10 @@ mod tests {
             let Some(Decl::Def { body, .. }) = decls.last_mut() else { panic!() };
             *body = Node::Zero.expr();
             let invalid = wire::encode(&decls).unwrap();
-            assert!(wire::replay(&invalid, wire::Limits::default()).is_err());
+            for bytes in [&invalid, &corrupt] {
+                assert!(arena_replay(bytes).is_err());
+                assert!(wire::replay(bytes, wire::Limits::default()).is_err());
+            }
             for bytes in [&other.declaration_wire, &corrupt, &invalid] {
                 fs::write(&proof, bytes).unwrap();
                 assert!(check().unwrap_err().contains("proof mismatch"));

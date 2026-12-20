@@ -33,7 +33,9 @@ std::fs::write("sum.o", cert.object).unwrap();
 cargo build -p heather-k1-cli
 target/debug/heather-k1 build --owned sum --obj sum.o --emit-c sum.c --cert sum.cert
 target/debug/heather-k1 verify-cert --cert sum.cert --obj sum.o --emit-c sum.c --json
+target/debug/heather-k1 verify-cert --cert sum.cert --obj sum.o --emit-c sum.c --oracle
 target/debug/heather-k1 replay sum.cert.k1w
+target/debug/heather-k1 replay sum.cert.k1w --arena
 ```
 
 The CLI also accepts `sum_u64` and `copy_u64` as aliases. Their canonical
@@ -42,22 +44,68 @@ the adjacent `<cert>.k1w`. Rebuild old v1 files in a fresh location.
 Verification regenerates the canonical record, including SHA-256 of
 the wire, C, hot text and whole ELF. It requires exact equality of the
 manifest, C, **every object byte** and proof, then checks the supplied wire
-with `heather_k1::wire::replay`. Only the freshly compiled object goes to
+with the CLI's existing `k1-arena` dependency, with expression interning
+enabled. `--oracle` selects `heather_k1::wire::replay`. Both require zero
+axioms. The standalone owned library's `compile`, `verify` and `replay_wire`
+continue to use the reference checker. The CLI calls `Kernel::rebuild`
+to avoid an additional full wire replay during regeneration. This still
+runs the reference kernel to infer and check declarations as it builds
+the proof. Only the freshly compiled object goes to
 GNU objcopy and nm. Equality of whole objects binds the on-disk text,
 relocations, cold trap and symbol table too. Replaying a wire alone checks
 its declarations. It cannot authenticate an object or choose the intended
 theorem. The certificate carries no signature or assertion of provenance.
 
-## IB proof boundary
+## IH proof boundary
 
-All 16 exports have axiom-free K1 proofs for **decoded blocks under a
-fixed loop schedule**. The CLI reports `coverage=decoded-loop-block`.
-HY checked 15 list loops and replayed only the source for reverse. IB adds
-a decoder, register transitions, byte-memory semantics and inductions over
-executions. A full instruction-pointer-driven System V refinement remains
-open for every export. Rebuild older certificates in a fresh location.
+All 16 exports have an axiom-free K1 proof of fetch at every instruction
+boundary and of the empty-input call from RIP 0 to RET. **Only `sum` has
+an end-to-end RIP proof for arbitrary lengths.** The CLI reports
+`coverage=rip-driven` there and `coverage=decoded-loop-block` on the other
+15. Rebuild older certificates in a fresh location.
 
-### What the wire checks
+### RIP execution
+
+In `src/reference/model/machine/rip.rs`, the CPU consists of a byte offset,
+a register file and a byte memory function. Fetch removes two nibbles per
+byte of RIP from the same pinned raw stream as the block decoder. A single
+decision tree for the image selects a handler. Execution takes no schedule
+argument. A store updates the current memory immediately. The next load
+reads that memory. A separate K1 equality at each proposed boundary checks
+the fetched handler against a specialization with literal successor PCs,
+for arbitrary registers and memory. The producer checks that direct branch
+targets land on instruction boundaries. The tree only discriminates the
+closed grammar. Full operand validation comes from the prefix checks below.
+Fetching from the interior of an instruction is outside this theorem.
+
+Fallthrough adds the encoding length. JE and JNE use ZF and JNC uses the
+complement of CF. Hot displacements are relative to the end of the
+instruction. Rust interprets the signed fields and K1 checks the resulting
+addition or repeated predecessor against the proposed target. All actual
+back edges here are conditional rel8. Synthetic tests also check backward
+JMP rel8 and rel32 successor arithmetic. The only E9 in these templates
+has a cold relocation. The text length marks RET and the following value
+marks a cold exit. Both are absorbing. The model defines iteration by Nat
+fuel and proves one-step absorption at RET.
+
+The reachability proof quantifies over predicates on the step count and
+CPU. Any predicate that holds initially and is preserved by `step` holds
+at the specified count and final CPU. The proof transports each step
+through the fetch equality. A wrong proposed path fails type checking.
+With length zero, all kernels preserve the input memory and return zero
+or the seed for sum. This takes four steps for single-buffer kernels,
+six for copy and memcmp, nine for AXPY and ten for dot product.
+
+For nonempty sum, `machine/rip/sum.rs` starts with RDI pointing to the
+input, RSI equal to n and RDX holding the seed. It proves the 12 entry
+instructions reach offset 48. Induction on n minus one generalizes over
+the processed suffix, live flags and elapsed steps. Each iteration
+decrements RSI, adds the corresponding little-endian word, passes the
+assumed no-carry guard, tests RSI and takes JNE back to 48 or falls
+through to RET at 67. The final state after 13 + 5n steps has unchanged
+byte memory and RAX equal to root 4 applied to the collected list and seed.
+
+### Decoded blocks and scheduled inductions retained from IB
 
 1. **Bytes and decoding.** The producer embeds the hot section as a
    length-prefixed sequence of packed words for exact template equality,
@@ -132,24 +180,25 @@ open for every export. Rebuild older certificates in a fresh location.
   in both representations. The CLI's fresh build and whole-file checks,
   the tools used for extraction, K1 replay and the source specification
   are part of the trust boundary.
-* This is a straight-line successful-path model with a structural loop
-  driver. It has no general RIP fetch, branch-target or relocation
-  semantics. Guard branches to cold code and trap stubs are excluded.
-  Shift-by-60 extent checks and SETB/MOVZX sequences use the successful
-  size and no-carry assumptions. The length-zero test is observed, but
-  alternate exits, the skip for a singleton reverse, search entry and
-  exhausted exits, and the back edge reaching the intended instruction
-  for exactly the chosen fuel require external reasoning. RET observes
-  the return register. The stack, return address, callee saves, dead
-  flags, other registers, faults and asynchronous events are outside
-  the model. Unspecified initial registers are initialized to zero in
-  the ABI specialization.
+* The target is Linux x86-64 System V with the specified argument
+  registers. Unspecified initial registers are set to zero. RET terminates
+  the model. The stack, saved return address, callee saves, dead flags,
+  faults and asynchronous events are outside it. The cold UD2 trap path
+  is outside hot `.text`. Relocated conditional guards assume successful
+  fallthrough. SHR by 60, SETB/MOVZX and carry after address addition
+  use successful extent and no-wrap assumptions.
+* For nonempty inputs other than sum, the block inductions still use a
+  structural driver. Local RIP equalities do not yet prove iteration
+  counts, search exit behavior, the singleton reverse path or agreement
+  between the RIP execution and those inductions. A full System V hardware
+  or relocation theorem is outside even the sum result.
 * The caller supplies valid 64-bit scalar values, bytes in 0 through
   255, equal paired lengths and aligned accessible spans. A nonempty
   span needs a non-null base, `len <= PTRDIFF_MAX / 8`, and a
   representable exclusive end. Mutable spans are exclusive and do not
   overlap other inputs. Shared inputs may overlap. Null is allowed for
-  zero length. Reads use an immutable snapshot while writes accumulate.
+  zero length. The scheduled proofs read an immutable snapshot
+  while writes accumulate.
   The equivalence to reading the updated heap requires that each write
   leaves later loads unchanged. Address arithmetic uses naturals with
   saturating subtraction. Valid cursor bounds, absence of wrap and
@@ -163,10 +212,68 @@ open for every export. Rebuild older certificates in a fresh location.
   as the ISA's little-endian words. Sum requires seed plus total to fit
   u64. The suffix-bound proof justifies the mathematical bound while
   the model assumes the corresponding carry trap is untaken.
-* Next, prove the chosen fuel matches an explicit RIP trace, then prove
-  the snapshot property for disjoint accesses on a single evolving heap.
+* Next, connect nonempty search and map loop invariants to the step-count
+  predicate and prove the snapshot property for disjoint accesses on
+  the evolving heap.
 
-## IB measurements
+## IH measurements
+
+AMD EPYC 9V74, Debian GCC 14.2.0-19 and rustc 1.100.1 on a shared
+host with tests and native benchmarks running concurrently. These are
+medians of five fresh release CLI `replay` invocations per engine,
+alternating which engine runs first. The reported time includes file
+reading and wire checking. The arena uses interning. The ratio of the
+sums of medians is **3.69×** (25,280.64 ms / 6,850.05 ms), below the 10×
+target. These are replay timings. End-to-end `verify-cert` additionally
+regenerates the proof and rebuilds the object. The new proofs are larger
+and several take longer on the arena than the IB wire did on the oracle.
+
+To repeat the independent audit, run the following from the workspace
+root. The test driver uses the Python standard library and GNU binutils.
+
+```sh
+cargo build --release -p heather-k1-cli
+python3 crates/k1-cli/tests/owned_release.py
+```
+
+RIP coverage in the table means an entry-to-RET proof. All rows also
+have per-instruction fetch checks and scheduled refinement. GCC equality
+uses the independent C in `examples/bench.rs` and the same flags as IB.
+Every object has empty `nm -u`.
+
+| Kernel | RIP calls | Wire nodes | Oracle ms | Arena ms | Speedup | Hot bytes | GCC identical | Rejected |
+|---|---|---:|---:|---:|---:|---:|---|---:|
+| add_inplace | empty only | 2308 | 581.02 | 166.88 | 3.48× | 61 | yes | 65/65 |
+| axpy_inplace | empty only | 3936 | 2,746.88 | 771.88 | 3.56× | 166 | yes | 170/170 |
+| cap_inplace | empty only | 2686 | 853.69 | 281.25 | 3.04× | 88 | yes | 92/92 |
+| clamp_inplace | empty only | 2857 | 1,267.12 | 369.95 | 3.43× | 95 | yes | 99/99 |
+| copy_slice | empty only | 3703 | 3,124.84 | 724.72 | 4.31× | 161 | yes | 165/165 |
+| count_zero | empty only | 2647 | 775.02 | 217.63 | 3.56× | 82 | yes | 86/86 |
+| dot_product | empty only | 4128 | 3,935.93 | 840.52 | 4.68× | 171 | yes | 175/175 |
+| fill_u64 | empty only | 2305 | 587.91 | 201.07 | 2.92× | 61 | yes | 65/65 |
+| find_zero | empty only | 2695 | 958.33 | 302.72 | 3.17× | 89 | yes | 93/93 |
+| floor_inplace | empty only | 2686 | 1,250.58 | 354.59 | 3.53× | 88 | yes | 92/92 |
+| memcmp_u64 | empty only | 3775 | 2,558.27 | 748.83 | 3.42× | 160 | yes | 164/164 |
+| reverse_inplace | empty only | 3258 | 2,090.37 | 619.28 | 3.38× | 93 | yes | 97/97 |
+| scale_inplace | empty only | 2600 | 1,002.53 | 291.53 | 3.44× | 85 | yes | 89/89 |
+| square_inplace | empty only | 2575 | 1,188.54 | 324.69 | 3.66× | 85 | yes | 89/89 |
+| sum | all lengths | 3168 | 1,596.43 | 353.89 | 4.51× | 68 | yes | 72/72 |
+| zero_u64 | empty only | 2365 | 763.18 | 280.62 | 2.72× | 65 | yes | 69/69 |
+
+Rejections count one low-bit flip per hot byte (1,618) and four other
+changes per export (64). Both verifier modes reject a changed object,
+swapped wire, corrupted wire or ill-typed final theorem. A valid swapped
+wire can replay independently. The canonical identity check binds it to
+the requested kernel. Both raw checkers also reject the malformed wire
+and ill-typed theorem directly. The three synthetic K1 negative tests
+change a branch displacement, JNE to JE and RET to NOP. They bypass
+the ELF and packed-image comparisons.
+
+The separate release CLI audit runs five negative invocations per export
+(80 total), changing the first or last hot byte, substituting another
+object or proof, or flipping the final proof byte.
+
+## IB measurements (historical)
 
 AMD EPYC 9V74, GCC Debian 14.2.0-19 and rustc 1.100.1 on a shared host.
 Tests ran concurrently with this measurement. The release benchmark

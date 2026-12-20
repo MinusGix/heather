@@ -544,6 +544,14 @@ impl Kernel {
     /// Rebuild from the fixed export table. No user-provided IR can be
     /// substituted for the reference implementation under the same ID.
     pub fn compile(self) -> Result<(C99Module, CompileCert), String> {
+        let result = self.rebuild()?;
+        replay(&result.1.declaration_wire)?;
+        Ok(result)
+    }
+
+    /// Regenerate the canonical record for a verifier that will replay the
+    /// supplied wire separately. Book checks declarations during construction.
+    pub fn rebuild(self) -> Result<(C99Module, CompileCert), String> {
         let (env, f, bytes) = source(self);
         let (params, result) = cg::infer_c_abi(&env, &f).map_err(|e| format!("{e:?}"))?;
         let ir = self.ir();
@@ -599,7 +607,6 @@ impl Kernel {
         }
         let text = hot.stdout;
         let (bytes, theorem) = model::prove(self, &bytes, &text)?;
-        replay(&bytes)?;
         let mut object = vec![];
         std::io::Read::read_to_end(&mut &file, &mut object).map_err(|e| e.to_string())?;
         let implementation = module.implementation.clone();
@@ -669,10 +676,17 @@ impl CompileCert {
     /// Compare to this record and replay. Use a freshly compiled record
     /// as the authority, or call verify first on an untrusted record.
     pub fn replay_wire(&self, bytes: &[u8]) -> Result<(), String> {
+        self.check_wire_identity(bytes)?;
+        replay(bytes)
+    }
+
+    /// Pin the theorem and entire prefix before selecting a replay backend.
+    /// This comparison alone does not check the proof.
+    pub fn check_wire_identity(&self, bytes: &[u8]) -> Result<(), String> {
         if bytes != self.declaration_wire {
             return Err("proof mismatch".into());
         }
-        replay(bytes)
+        Ok(())
     }
 
     /// Declared DAG size in the v2 wire header. Only meaningful after replay.
