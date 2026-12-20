@@ -5,7 +5,7 @@ use heather_syntax_v2::*;
 pub fn snapshot(ast: &Ast<'_>) -> Vec<String> {
     let mut out = Vec::new();
     ast.roots.visit(ast, &mut out);
-    ast.defaults.visit(ast, &mut out);
+    out.push(ast.defaults.len().to_string());
     ast.selections.visit(ast, &mut out);
     ast.syntax.visit(ast, &mut out);
     out
@@ -70,11 +70,28 @@ macro_rules! fields {
         visit!($ty, |self, ast, out| { $(self.$field.visit(ast, out);)+ });
     };
 }
+// Emit an optional default at each slot in traversal order. Equal types
+// in different slots have distinct IDs, which need not survive printing.
+fn visit_default(key: ExprId, ast: &Ast<'_>, out: &mut Vec<String>) {
+    ast.defaults.iter().find(|(id, _)| *id == key).map(|&(_, value)| value).visit(ast, out);
+}
+
 fields!(Decl, public, instance, item);
 fields!(Header, name, universes, params);
-fields!(Param, generic, braced, mode, name, ty);
+visit!(Param, |self, ast, out| {
+    self.generic.visit(ast, out);
+    self.braced.visit(ast, out);
+    self.mode.visit(ast, out);
+    self.name.visit(ast, out);
+    self.ty.visit(ast, out);
+    visit_default(self.ty, ast, out);
+});
 fields!(Ctor, name, params, result);
-fields!(Field, name, value);
+visit!(Field, |self, ast, out| {
+    self.name.visit(ast, out);
+    self.value.visit(ast, out);
+    visit_default(self.value, ast, out);
+});
 fields!(Arg, name, value);
 fields!(Arm, pat, ih, body);
 
