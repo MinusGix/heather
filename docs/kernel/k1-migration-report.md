@@ -1,6 +1,6 @@
 # Legacy Heather to K1 migration yield
 
-On `a5b00558b` with the Wave 5 converter, **881 of 1,816 files (48.5%)** have no detected surface blocker. All 74 C0 files parse and format. See [Wave 5](#wave-5-rewrite-continuations) for checked slices and whole-file results.
+With the EC A2 guard on `43f4bfe5c`, **798 of 1,816 files (43.9%)** have no detected surface blocker. See [Wave 5](#wave-5-rewrite-continuations) for parse, format and check results from before this guard.
 
 ## Reproduce
 
@@ -594,20 +594,37 @@ Shared declarations in support do not supply standalone modules named
 `logic`, `list` or `nat`. Providing these modules is the next step for
 whole-file checking.
 
+## EC A2 bare omega guard
+
+The converter tracks balanced delimiters in masked source. It accepts a
+standalone `omega;` after the proof separator in a theorem, lemma or
+`have`, or a final `omega` directly after the opening brace or a semicolon
+in their proof blocks or a `by` block. Nested value blocks do not inherit
+proof status. A declaration named `omega` in the file or a possible local
+binding earlier in the declaration suppresses conversion. This syntactic
+check cannot resolve imported names or infer expected types.
+
+Compared with the converter at `43f4bfe5c`, 267 of 1,816 migrated outputs
+changed. All 1,816 were byte-identical on a second pass. Unclassified uses
+such as `let k = omega;` and `f({ omega })` remain scanner findings, even
+when a human could identify a proof. Clean counts fell from 74 to 62 in
+C0, 157 to 144 in std and 881 to 798 overall. The Changed column below
+compares each conversion with its input.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
 
 | Scope | Files | Lines | Changed | Clean | Yield | Leading blockers (files) |
 |---|---:|---:|---:|---:|---:|---|
-| _tests | 766 | 116621 | 712 | 371 | 48.4% | mut (99), def (84), omega (73) |
-| c0 | 74 | 174428 | 74 | 74 | 100.0% |  |
+| _tests | 766 | 116621 | 712 | 350 | 45.7% | omega (111), mut (99), def (84) |
+| c0 | 74 | 174428 | 74 | 62 | 83.8% | omega (12) |
 | kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), generate (1), partial (1) |
 | kernel_model.hthr | 1 | 4 | 0 | 0 | 0.0% | export (1) |
-| lang | 182 | 125214 | 178 | 108 | 59.3% | omega (44), def (10), by auto_path (6) |
-| native | 367 | 251894 | 357 | 170 | 46.3% | omega (99), mut (33), complex record (25) |
-| std | 423 | 260125 | 403 | 157 | 37.1% | omega (101), instance (86), monadic bind (55) |
-| Total | 1816 | 930219 | 1727 | 881 | 48.5% | omega (317), def (168), mut (145) |
+| lang | 182 | 125214 | 178 | 89 | 48.9% | omega (68), def (10), by auto_path (6) |
+| native | 367 | 251894 | 357 | 152 | 41.4% | omega (121), mut (33), complex record (25) |
+| std | 423 | 260125 | 403 | 144 | 34.0% | omega (133), instance (86), monadic bind (55) |
+| Total | 1816 | 930219 | 1727 | 798 | 43.9% | omega (445), def (168), mut (145) |
 
 ## Twenty most widespread blockers
 
@@ -615,7 +632,7 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 
 | Construct | Files | Lines |
 |---|---:|---:|
-| `omega` | 317 | 4087 |
+| `omega` | 445 | 7528 |
 | `def` | 168 | 941 |
 | `mut` | 145 | 1630 |
 | `instance` | 113 | 708 |
@@ -651,7 +668,7 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 
 ## Wave 1 — 50 standard-library candidates
 
-These 14,007 lines have zero scanner findings. 49 files change automatically. Start with rows 1–4, then proceed in order as prerequisites become available. Prioritize non-tactic directories. Among modules whose clean non-tactic imports are scheduled, pick fewer direct imports first, then shorter files, then path. Import matching uses the last module name before a selective import, including for `super::` paths. This approximates explicit dependencies and does not resolve re-exports or implicit names.
+These 14,007 lines had zero scanner findings at Wave 1 selection. 49 files change automatically. Start with rows 1–4, then proceed in order as prerequisites become available. Prioritize non-tactic directories. Among modules whose clean non-tactic imports are scheduled, pick fewer direct imports first, then shorter files, then path. Import matching uses the last module name before a selective import, including for `super::` paths. This approximates explicit dependencies and does not resolve re-exports or implicit names.
 
 The last column lists direct imports outside the wave. Provide or port these before the corresponding row. The most shared are `nat` (31), `list` (28), `bool` (20), `option` (19), `bitvec` (12), `itree` (9). Counts in parentheses are direct consumers. The 50 are candidates for minimal local edits. A standalone build of all 50 requires those dependencies.
 
