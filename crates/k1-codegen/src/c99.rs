@@ -32,10 +32,61 @@ impl Emitter {
         // ID order and share file-local functions across module exports.
         for (id, body) in &program.globals {
             if self.globals.insert(*id) {
-                self.function(Some(&format!("fn_global_{id}")), body, true);
+                if super::decreases::has_tail_recur(*id, body) {
+                    self.nat_loop(*id, body);
+                } else {
+                    self.function(Some(&format!("fn_global_{id}")), body, true);
+                }
             }
         }
         self.function(name, program.ir(), false);
+    }
+
+    // Decreases bodies contain only Nat values. Copy the argument before
+    // rebinding env so neither the caller nor any predecessor slot is mutated.
+    fn nat_loop(&mut self, id: u32, e: &Ir) {
+        let mut body = String::new();
+        self.nat_return(id, e, &mut body);
+        writeln!(self.out, "
+static Value fn_global_{id}(Arena *a, Slot *env, unsigned depth) {{
+    if (!enter(a, &depth)) return (Value){{0}};
+    Slot arg = *env;
+    uint64_t pending = 0;
+    for (;;) {{
+        env = &arg;
+{body}    }}
+}}").unwrap();
+    }
+
+    fn nat_return(&mut self, id: u32, e: &Ir, b: &mut String) {
+        match e {
+            Ir::NatCase { test, zero, succ } => {
+                let n = self.expr(test, b);
+                writeln!(b, "    if (!{n}.number) {{").unwrap();
+                self.nat_return(id, zero, b);
+                writeln!(b, "    }}
+    Slot pred_{n} = {{{{.kind=NAT, .number={n}.number - 1}}, env, 0}};
+    env = &pred_{n};").unwrap();
+                self.nat_return(id, succ, b);
+            }
+            Ir::Succ(x) => {
+                b.push_str("    if (pending == UINT64_MAX) { a->fault = OVERFLOW; return (Value){0}; }\n    ++pending;\n");
+                self.nat_return(id, x, b);
+            }
+            Ir::Recur(target, x) if *target == id => {
+                let x = self.expr(x, b);
+                writeln!(b, "    arg.value = {x};\n    continue;").unwrap();
+            }
+            _ => {
+                let v = self.expr(e, b);
+                writeln!(b, "    if (pending > UINT64_MAX - {v}.number) {{
+        a->fault = OVERFLOW;
+        return (Value){{0}};
+    }}
+    {v}.number += pending;
+    return {v};").unwrap();
+            }
+        }
     }
 
     fn function(&mut self, name: Option<&str>, e: &Ir, closure: bool) {

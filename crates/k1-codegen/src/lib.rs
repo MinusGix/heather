@@ -82,6 +82,8 @@ pub enum Ir {
     /// First-order Nat case. Only succ binds the predecessor.
     NatCase { test: Term, zero: Term, succ: Term },
     /// Direct unary Nat recursion, with no escaping stack bindings.
+    /// C99 loops across result branches and pending successors. Other
+    /// uses retain the frame limit, as does the strict interpreter.
     Recur(u32, Term),
     Iter {
         base: Term,
