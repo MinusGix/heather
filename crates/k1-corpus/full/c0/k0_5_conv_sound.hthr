@@ -1,0 +1,18 @@
+import k0_5_check;
+
+// Stack budget after reserving the return address and the local frame.
+theorem subBottom(b,d: Nat,h:b+0 <= d): b <= d = omega();
+theorem reserveStep(b,k,d: Nat,h:b+Succ(k) <= d): Succ(b)+k <= d = omega();
+theorem lowerPred(b,d: Nat,h:Succ(b) <= d): b <= pred(d) = omega();
+theorem reserveBytes(d,n,b: Nat): b+n <= d → b <= subN(d,n) {
+    match n generalizing (b) {
+        Zero => |h:b+0 <= d| subBottom(b,d,h),
+        Succ(k) with (ih) => |h:b+Succ(k) <= d|
+            lowerPred(b,subN(d,k),ih(Succ(b),reserveStep(b,k,d,h))),
+    }
+}
+theorem d_sub_ge_conv(d,locs,base,rem: Nat,h:(base+(8*locs+8))+384*rem <= d):
+    And::<8*locs <= subN(d,8),base+384*rem <= subN(subN(d,8),8*locs)> {
+    MkAnd(reserveBytes(d,8,8*locs,omega()),
+        reserveBytes(subN(d,8),8*locs,base+384*rem,reserveBytes(d,8,(base+384*rem)+8*locs,omega())))
+}

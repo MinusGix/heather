@@ -1,0 +1,81 @@
+import k0_weaken;
+
+fn k0_drop_binder(v: K0Expr, cut: Nat) → K0Ctx → K0Ctx {
+    match cut {
+        Zero => |ctx: K0Ctx| match ctx { Nil => Nil, Cons(_, rest) => rest },
+        Succ(c) with (ih) => |ctx: K0Ctx| match ctx {
+            Nil => Nil,
+            Cons(a, rest) => k0_ctx_push(ih(rest), k0_subst_at(a, v, c)),
+        },
+    }
+}
+
+fn K0CanSubst(env: K0Env, v: K0Expr, extra, cut: Nat) → K0Ctx → Sort {
+    match cut {
+        Zero => |ctx: K0Ctx| match ctx {
+            Nil => Empty,
+            Cons(a, rest) => K0Valid(extra, env, rest, JHasType(v, a)),
+        },
+        Succ(c) with (ih) => |ctx: K0Ctx| match ctx {
+            Nil => Empty,
+            Cons(_, rest) => ih(rest),
+        },
+    }
+}
+
+fn k0_subst_judge(q: K0Judge, v: K0Expr, c: Nat) → K0Judge {
+    match q {
+        JCtxWF => JCtxWF,
+        JHasType(e, t) => JHasType(k0_subst_at(e, v, c), k0_subst_at(t, v, c)),
+        JDefEqTy(a, b) => JDefEqTy(k0_subst_at(a, v, c), k0_subst_at(b, v, c)),
+        JDefEq(t, a, b) => JDefEq(k0_subst_at(t, v, c), k0_subst_at(a, v, c), k0_subst_at(b, v, c)),
+    }
+}
+
+// Rebuilding a context takes one step. Weakening a lookup through that
+// context can additionally cost the full depth of the old lookup proof.
+fn k0_sub_bound(extra, n: Nat) → Nat {
+    match n {
+        Zero => extra,
+        Succ(k) with (ih) => {
+            let m = ih;
+            m + 1 + (m + 1)
+        },
+    }
+}
+
+
+theorem leNext(n: Nat): n <= Succ(n) = omega();
+theorem subGrowth(n,m: Nat,h:n <= m): Succ(n) <= m+1+(m+1) = omega();
+theorem k0_sub_bound_ge(extra,n: Nat): n <= k0_sub_bound(extra,n) {
+    match n {
+        Zero => nn(extra),
+        Succ(k) with (ih) => subGrowth(k,k0_sub_bound(extra,k),ih),
+    }
+}
+theorem k0_sub_bound_extra(extra,n: Nat): extra <= k0_sub_bound(extra,n) {
+    match n {
+        Zero => sameLe(extra),
+        Succ(k) with (ih) => below(extra,Succ(extra),k0_sub_bound(extra,k)+1+(k0_sub_bound(extra,k)+1),
+            leNext(extra),subGrowth(extra,k0_sub_bound(extra,k),ih)),
+    }
+}
+
+fn K0SubLookup(env: K0Env,v: K0Expr,c,m: Nat,ctx: K0Ctx) → Sort {
+    (i: Nat) → (ty: K0Expr) → k0_ctx_lookup(ctx,i) == Some(ty) →
+        K0Valid(m,env,k0_drop_binder(v,c,ctx),JHasType(k0_subst_at(K0Var(i),v,c),k0_subst_at(ty,v,c)))
+}
+fn lookupObligation(env: K0Env,v: K0Expr,c,m: Nat,ctx: K0Ctx,q: K0Judge) → Sort {
+    match q { JCtxWF => K0SubLookup(env,v,c,m,ctx), _ => 0 == 0 }
+}
+fn K0SubResult(env: K0Env,v: K0Expr,c,m: Nat,ctx: K0Ctx,q: K0Judge) → Sort {
+    And::<K0Valid(m,env,k0_drop_binder(v,c,ctx),k0_subst_judge(q,v,c)),lookupObligation(env,v,c,m,ctx,q)>
+}
+fn K0SubPremise(env: K0Env,v: K0Expr,extra,n: Nat,ctx: K0Ctx,q: K0Judge) → Sort {
+    And::<K0Valid(n,env,ctx,q),(cut: Nat) → K0CanSubst(env,v,extra,cut,ctx) →
+        K0SubResult(env,v,cut,k0_sub_bound(extra,n),ctx,q)>
+}
+theorem k0_sa_eq_of_eq(v: K0Expr,cut: Nat,a,b: K0Expr,eq: a == b):
+    k0_subst_at(a,v,cut) == k0_subst_at(b,v,cut) {
+    under(|z: K0Expr| k0_subst_at(z,v,cut),eq)
+}

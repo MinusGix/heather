@@ -1,0 +1,48 @@
+import k0_subst_cong;
+
+
+fn K0ConvOpt(env: K0Env, ctx: K0Ctx, raw, ty: K0Expr) → Sort {
+    Or::<raw == ty,K0DefEqTy(env,ctx,raw,ty)>
+}
+theorem k0_conv_opt_to_def_eq_ty(env: K0Env, ctx: K0Ctx, raw, ty: K0Expr,
+    hIs: K0IsType(env, ctx, raw), hc: K0ConvOpt(env, ctx, raw, ty)):
+    K0DefEqTy(env, ctx, raw, ty) {
+    match hc {
+        Inl(eq) => J(|t: K0Expr,p:raw == t| K0DefEqTy(env,ctx,raw,t),hIs,eq),
+        Inr(h) => h,
+    }
+}
+
+theorem k0_conv_opt_trans_right(env: K0Env, ctx: K0Ctx, raw, mid, ty: K0Expr,
+    hc: K0ConvOpt(env, ctx, raw, mid), h: K0DefEqTy(env, ctx, mid, ty)):
+    K0ConvOpt(env, ctx, raw, ty) {
+    match hc {
+        Inl(eq) => Inr(J(|t: K0Expr,p:mid == t| K0DefEqTy(env,ctx,t,ty),h,flip(eq))),
+        Inr(h1) => Inr(k0_def_eq_ty_trans(env, ctx, raw, mid, ty, h1, h)),
+    }
+}
+
+theorem k0_conv_opt_def_eq(env: K0Env, ctx: K0Ctx, raw, ty, a, b: K0Expr,
+    h: K0DefEq(env, ctx, raw, a, b), hc: K0ConvOpt(env, ctx, raw, ty)):
+    K0DefEq(env, ctx, ty, a, b) {
+    match hc {
+        Inl(eq) => J(|t: K0Expr,p:raw == t| K0DefEq(env,ctx,t,a,b),h,eq),
+        Inr(hEq) => k0_def_eq_conv(env, ctx, raw, ty, a, b, h, hEq),
+    }
+}
+
+theorem k0_has_type_s_eq(env: K0Env, ctx: K0Ctx, aT, lx, rx: K0Expr, l: Nat,
+    h1: K0HasType(env, ctx, aT, K0Sort(l)), h2: K0HasType(env, ctx, lx, aT), h3: K0HasType(env, ctx, rx, aT)):
+    Derivation(env,ctx,JHasType(K0SEq(aT,lx,rx),K0Sort(l))) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    MkDerivation(Succ(n), HTIrr(HTSEq(aT, lx, rx, l, Refl(), Refl(),
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JHasType(aT, K0Sort(l)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(lx, aT), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(rx, aT), h3.proof))))
+}
+
+theorem k0_has_type_squash(env: K0Env, ctx: K0Ctx, aT: K0Expr, l: Nat,
+    h1: K0HasType(env, ctx, aT, K0Sort(l))):
+    Derivation(env,ctx,JHasType(K0Squash(aT),K0Sort(l))) {
+    MkDerivation(Succ(h1.witness), HTIrr(HTSquash(aT, l, Refl(), Refl(), h1.proof)))
+}

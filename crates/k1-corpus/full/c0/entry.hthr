@@ -1,5 +1,14 @@
 import k0_primitive_levels;
 import spines;
+import k0_5_check;
+import k0_5_whnf;
+import k0_5_check_sound;
+import k0_5_dag;
+import k0_5_conv_sound;
+import k0_substitution;
+import k0_inversion;
+import k0_fund_main;
+import k0_uniqueness;
 
 // A small executable client of the port. These helpers earn no coverage.
 namespace Arena {
@@ -125,3 +134,35 @@ theorem arenaBound(i,n: Nat,p:i <= n): 8*i <= 8*n = linarith((8,p));
 theorem decodedIdentity: k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) {
     k0_spec_arena_decode_id_nat
 }
+
+fn benchWeaken → Bool {
+    let ctx = Cons(K0Var(0),Cons(K0Nat,Nil));
+    let dst = k0_insert(K0Unit(0),1,ctx);
+    if let Some(t) = k0_ctx_lookup(dst,k0_shift_index(1,0)) {
+        if let K0Var(i) = t { k0_nat_eqb(i,2) } else { False }
+    } else { False }
+}
+fn benchInversion → Bool {
+    let t = k0_subst(K0Var(0),K0Pi(K0Nat,K0Nat));
+    needsSortTag(t)
+}
+fn benchWhnf → Bool { loopFlag(1,1,0) }
+fn benchWhnfError → Bool { loopFlag(0,1,2) }
+fn benchAcyclic → Bool {
+    dag_nodes_acyclic(0,True,Cons(MkDagNode(0,7,7),Cons(MkDagNode(1,0,7),Cons(MkDagNode(2,1,0),Nil))))
+}
+fn benchBackEdge → Bool {
+    dag_nodes_acyclic(0,True,Cons(MkDagNode(0,0,0),Cons(MkDagNode(2,0,1),Nil)))
+}
+fn inferNode(i: Nat) → Option<Nat> {
+    let e <- k0_decode_arena_node(3,idNodes,i);
+    let t <- Check::infer(K0App(e,K0Zero),Nil);
+    if let K0Nat = t { Some(6) } else { None }
+}
+fn checkNode(expected: Nat) → Bool {
+    if let Some(s) = checkResult(MkCheckCalls(inferNode,k0_nat_eqb),2,expected) {
+        match k0_nat_eqb(s.error,0) { False => False, True => k0_nat_eqb(s.local(3),1) }
+    } else { False }
+}
+fn benchCheckBody → Bool { checkNode(6) }
+fn benchMismatch → Bool { checkNode(7) }
