@@ -245,19 +245,32 @@ impl<'a> Unit<'a> {
 // Preserve tactic dispatch when replaying arithmetic imports. Erasing a
 // triggering proof would lose the lazy installation and can even change
 // which arithmetic constants the elaborator chooses for its signature.
-fn import_signature(ast: &mut s::Ast<'_>, index: usize, arithmetic: bool) {
+fn import_signature(ast: &mut s::Ast<'_>, index: usize, arithmetic: bool, sig: &Signature) {
     let span = ast[ast.roots[index]].span;
-    if arithmetic {
-        let start = ast.tokens.partition_point(|t| t.span.start < span.start);
-        if ast.tokens[start..].iter().take_while(|t| t.span.start < span.end)
-            .any(|t| t.kind == s::Kind::By) { return }
-    }
+    if arithmetic && Module::uses_tactics(ast, span) { return }
     let (_, id) = leaf(ast, ast.roots[index]);
-    // A proof can specialize inferred binder universes before generalization.
-    // Erasing it would replay a more polymorphic axiom than the checked theorem.
-    if let Item::Theorem(h, ..) = &ast[id].kind.item
-        && h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort))
-    { return }
+    // Restore proof-specialized small universes from the checked Pi
+    // telescope. Each remaining inferred sort can generalize at most one
+    // parameter. Keep the proof for more complex constraints (e.g. two
+    // binders unified by its body). Replay still compares the entire type.
+    if let Item::Theorem(h, ..) = &ast[id].kind.item {
+        let mut ty = &sig.ty;
+        let mut arity = h.universes.len();
+        let mut small = Vec::new();
+        for p in &h.params {
+            let Node::Pi(domain, rest) = &**ty else { return };
+            ty = rest;
+            if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
+                if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
+                    small.push(p.kind.ty);
+                } else {
+                    arity += 1;
+                }
+            }
+        }
+        if usize::from(sig.univ_params) != arity { return }
+        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
+    }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) = item {
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
@@ -344,7 +357,15 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Com
         let seg = dep.segment;
         let mut ast = dep.unit.ast();
         ast.roots = ast.roots[dep.roots.clone()].to_vec();
-        for i in 0..ast.roots.len() { import_signature(&mut ast, i, dep.phase != 0) }
+        // Generated arithmetic helpers precede the source declaration.
+        let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i])
+            .filter(|sig| !sig.name.starts_with('#'));
+        for (i, &width) in dep.unit.widths[dep.roots.clone()].iter().enumerate() {
+            if width != 0 {
+                let sig = rows.nth(width - 1).ok_or_else(|| invalid("import width"))?;
+                import_signature(&mut ast, i, dep.phase != 0, sig);
+            }
+        }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
         let rows = elaborate(&mut m, &ast)?;

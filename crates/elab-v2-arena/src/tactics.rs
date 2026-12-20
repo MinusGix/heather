@@ -19,7 +19,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
@@ -486,7 +486,7 @@ impl Elab<'_, '_> {
         if !surface_calc && let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
-        if matches!(name,"calc"|"linarith_chain") {
+        if matches!(name,"calc"|"linarith_chain"|"linarith") {
             return self.calculation(name,expected,args,d)
         }
         // Fold names denote declarations, without implicit argument insertion.
@@ -509,9 +509,9 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
-            "ext_pi"|"omega" if !args.is_empty() =>
+            "ext_pi"|"omega"|"ring" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
-            "ext_pi"|"ext_sigma"|"omega"|"rw"|"rw_then"|"rewrite"|
+            "ext_pi"|"ext_sigma"|"omega"|"ring"|"rw"|"rw_then"|"rewrite"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
@@ -550,6 +550,12 @@ impl Elab<'_, '_> {
                 types.push(ty);
             }
             proofs
+        } else if name=="ring" {
+            let order = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?;
+            if let Some(laws) = order.ring.get() { laws.clone() } else {
+                let laws = ring_laws(order.ops)?;
+                order.ring.get_or_init(|| laws).clone()
+            }
         } else if name=="nat_ring" {
             self.ring_arguments(args,d)?
         } else {
@@ -617,7 +623,7 @@ impl Elab<'_, '_> {
                 steps = &args[1..];
                 simp.congr_args(&goal,paths)
             }
-            "nat_ring" => {
+            "nat_ring"|"ring" => {
                 let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
                     mul_zero,mul_succ,mul_assoc,mul_comm,left_distrib] = proofs.as_slice() else {
                     unreachable!()
@@ -677,7 +683,7 @@ impl Elab<'_, '_> {
         };
         result.map_err(|e| {
             let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
-            if matches!(name,"simp"|"expose"|"nat_ring") && let Id(_,x,y) = &*goal {
+            if matches!(name,"simp"|"expose"|"nat_ring"|"ring") && let Id(_,x,y) = &*goal {
                 let (a,b) = simp.residual().map_or((x,y),|(a,b)|(a,b));
                 error.message.push_str(&format!(" ({} == {})",self.tactic_term(a),self.tactic_term(b)));
             }
@@ -719,7 +725,43 @@ impl Elab<'_, '_> {
             terms.push(self.rule(first.kind.value,d)?.0);
             rest
         } else { args };
-        if surface_calc {
+        let mut calculation = None;
+        if name=="linarith" && args.is_empty() {
+            let ops = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.ops;
+            let goal = self.kernel_term(expected)?;
+            let (_, endpoints) = goal.spine();
+            let mut path = vec![];
+            let mut current = endpoints.first().cloned();
+            let mut fuel = k::Fuel::new(GAS);
+            // Try a calculation when the local bounds join, otherwise
+            // combine them with unit weights in declaration order.
+            for (i, ty) in self.domains()?.iter().enumerate() {
+                let rel = match constant(ty) {
+                    Some(id) if id==ops[2] => CalcRel::Le,
+                    Some(id) if id==ops[3] => CalcRel::Lt,
+                    _ if matches!(&**ty, Id(t,..) if matches!(**t,Nat)) => CalcRel::Eq,
+                    _ => continue,
+                };
+                let index = self.ctx.len()-1-i;
+                weights.push(1);
+                terms.push(var(index));
+                let ty = fuel.shift(ty,index+1,0)?;
+                if let [lhs,rhs] = ty.spine().1.as_slice() && current.as_ref()==Some(lhs) {
+                    path.push(CalcStep { rel, rhs:rhs.clone(), proof:var(index) });
+                    current = Some(rhs.clone());
+                }
+            }
+            if let [x,y] = endpoints.as_slice() {
+                let strict = path.iter().any(|s| s.rel==CalcRel::Lt);
+                if x==y && constant(&goal)==Some(ops[2]) {
+                    weights = vec![1];
+                    terms = vec![Refl(Nat.expr(),x.clone()).expr()];
+                } else if !path.is_empty() && current.as_ref()==Some(y)
+                    && constant(&goal)==Some(ops[2+usize::from(strict)]) {
+                    calculation = Some((x.clone(),path));
+                }
+            }
+        } else if surface_calc {
             for [rhs, proof] in steps.as_chunks::<2>().0 {
                 let op = rhs.kind.name.unwrap();
                 relations.push(match self.ast[op.kind] {
@@ -751,6 +793,10 @@ impl Elab<'_, '_> {
                     *p
                 }
                 ("calc",_) => return Err(err("expected (relation, next, proof)").at(step.span)),
+                ("linarith",[]) if !matches!(self.ast[step.kind.value].kind, X::Tuple(_)) => {
+                    weights.push(1);
+                    step.kind.value
+                }
                 (_,[weight,p]) => {
                     let w = &self.ast[*weight];
                     let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
@@ -773,6 +819,8 @@ impl Elab<'_, '_> {
             let path: Vec<_> = relations.into_iter().zip(terms[1..].as_chunks::<2>().0)
                 .map(|(rel,[rhs,proof])|CalcStep { rel,rhs:rhs.clone(),proof:proof.clone() }).collect();
             simp.calc(order,&terms[0],&path)
+        } else if let Some((start,path)) = calculation {
+            simp.calc(order,&start,&path)
         } else {
             let bounds: Vec<_> = weights.into_iter().zip(terms.iter().cloned()).collect();
             simp.linarith_chain(order,&bounds)
@@ -963,6 +1011,7 @@ impl Elab<'_, '_> {
         let reduce = |t:&E,level| -> Result<E> {
             let domains = &domains_in[..level];
             let t = self.beta(t,true,domains)?;
+            let t = super::omega::predecessors(&t, &self.state().env, &mut k::Fuel::new(GAS))?;
             // A computed successor can leave a suspended predecessor
             // recursor in a specialized equality.
             if let Id(a,x,y) = &*t && (matches!(**x,ElimNat(..)) || matches!(**y,ElimNat(..))) {
@@ -1120,4 +1169,29 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
         }
     }
     Ok(ctx)
+}
+
+// Elaborate the induction proofs in isolation. Inline only closed bodies,
+// substituting this prefix's computational operations for the two definitions.
+// No helper names or axioms enter the caller's module.
+fn ring_laws([add, mul, ..]: [u32; 4]) -> Result<Vec<E>> {
+    fn inline(t: &E, defs: &[E]) -> k::Result<E> {
+        if let Const(i, _) = **t {
+            return defs.get(i as usize).cloned().ok_or(k::Error::Mismatch)
+        }
+        Ok(t.map(&mut (), |_, x, _| inline(x, defs), |_, l| Ok(l.clone()))?.expr())
+    }
+    let mut module = super::Module::default();
+    let mut batch = vec![];
+    module.extend_with(&s::parse_file(include_str!("ring.hthr")), |d| batch.push(d))?;
+    let mut defs = vec![];
+    for (i, decl) in module.reference_batch(0, &batch)?.into_iter().enumerate() {
+        let k::Decl::Def { body, .. } = decl else { return Err(err("expected ring definition")) };
+        defs.push(if Some(i as u32) == module.lookup("add") { Const(add, vec![]).expr() }
+            else if Some(i as u32) == module.lookup("mul") { Const(mul, vec![]).expr() }
+            else { inline(&body, &defs)? });
+    }
+    ["add","mul","az","za","next","aa","ac","mz","ms","ma","mc","dist"].iter()
+        .map(|name| module.lookup(name).map(|i| defs[i as usize].clone()).ok_or_else(||err("missing ring law")))
+        .collect()
 }

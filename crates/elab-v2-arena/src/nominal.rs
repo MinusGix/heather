@@ -392,7 +392,11 @@ impl Module {
                     }
                     domains.push(Field::Recursive(member, tele, xs));
                 } else {
-                    let t = el.ty(i, 0)?.0;
+                    let (t, level) = el.ty(i, 0)?;
+                    // A family-valued field can live above every parameter.
+                    if matches!(item, Item::Struct(_, None, _)) {
+                        sort = el.a.levels.max(sort, level)?;
+                    }
                     if !co {
                         el.ctx.push((Some(sym), t))
                     }
