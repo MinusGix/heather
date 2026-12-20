@@ -1,0 +1,511 @@
+import K1.GpdFull
+
+namespace K1.Gpd.Interp.Test
+
+/-! Inspect just the forcing spine. In particular neither the arguments nor
+the motives need to belong to the small groupoid interpretation. -/
+namespace Spine
+
+inductive Simple : Expr → Prop where
+  | sort : Simple (.Sort u)
+  | point : Simple (.Var i)
+  | loop : Simple (.Id (.Var i) x y)
+
+def Tower (G : Ctx) := ∀ (i : Nat) A, G[i]? = some A → Simple A
+
+inductive Kind where
+  | fn | pair | packed | number | path | void | higher
+
+/-- Arbitrary syntactic inequality would include convertible endpoints. -/
+inductive Apart : Expr → Expr → Prop where
+  | vars : i ≠ j → Apart (.Var i) (.Var j)
+  | refl : Apart (.Var i) (.Refl A x)
+
+private theorem irreflexive {x} (h : Apart x x) : False := by
+  cases h with | vars n => exact n rfl
+
+/-- The last test asks for a path between separated neutral/canonical paths. -/
+inductive Demand : Expr → Kind → Prop where
+  | fn : Demand (.Pi A B) .fn
+  | pair : Demand (.Sigma A B) .pair
+  | packed : Demand (.Squash A) .packed
+  | number : Demand .Nat .number
+  | path : Demand (.Id A x y) .path
+  | empty : Demand (.Empty u) .void
+  | strict : Demand (.SEmpty u) .void
+  | higher : Apart p q → Demand (.Id (.Id A x y) p q) .higher
+
+inductive Supply where
+  | fn | pair | packed | number | path | other
+
+/-- Principal types that can arise at the head of a normal introduction
+or a slot. For identity types retain the diagonal or the variable base. -/
+inductive Principal : Expr → Supply → Prop where
+  | fn : Principal (.Pi A B) .fn
+  | pair : Principal (.Sigma A B) .pair
+  | packed : Principal (.Squash A) .packed
+  | number : Principal .Nat .number
+  | diag : Principal (.Id A x x) .path
+  | loop : Principal (.Id (.Var i) x y) .path
+  | sort : Principal (.Sort u) .other
+  | point : Principal (.Var i) .other
+  | unit : Principal (.Unit u) .other
+  | strict : Principal (.SEq A x y) .other
+
+inductive Fits : Supply → Kind → Prop where
+  | fn : Fits .fn .fn
+  | pair : Fits .pair .pair
+  | packed : Fits .packed .packed
+  | number : Fits .number .number
+  | path : Fits .path .path
+
+private theorem same {S s k} (a : Principal S s) (b : Demand S k) : Fits s k := by
+  cases a <;> cases b <;> first | constructor | rename_i n; exact False.elim (irreflexive n)
+
+/-- The pair rule can compare an arbitrary annotation to a sum at a
+different universe from that of the final change. Keep both comparisons. -/
+inductive Clash (D : Signature) (G : Ctx) : Prop where
+  | single : Principal S s → Demand T k → ¬ Fits s k →
+      Conv D G (.Sort u) S T → Clash D G
+  | span : Demand T k → ¬ Fits .pair k →
+      Conv D G (.Sort u) R (.Sigma A B) → Conv D G (.Sort v) R T → Clash D G
+
+/-- An elimination spine whose innermost frame is J on a variable. -/
+inductive Blocked : Expr → Prop where
+  | root : Blocked (.J m b (.Var i))
+  | app : Blocked f → Blocked (.App f x)
+  | fst : Blocked p → Blocked (.Fst p)
+  | snd : Blocked p → Blocked (.Snd p)
+  | j : Blocked p → Blocked (.J m b p)
+  | squash : Blocked p → Blocked (.ElimSquash m b p)
+  | unpack : Blocked p → Blocked (.UnsquashEmpty p)
+  | nat : Blocked n → Blocked (.ElimNat m b r n)
+  | empty : Blocked t → Blocked (.ElimEmpty m t)
+  | strict : Blocked t → Blocked (.ElimSEmpty m t)
+
+variable {D : Signature} {G : Ctx} {e T S : Expr} {k : Kind} {s : Supply}
+
+private theorem shifted (b : Blocked e) : Blocked (e.shift 1 0) := by
+  induction b <;> simp only [Expr.shift, Expr.mapVars, Nat.not_lt_zero, ↓reduceIte] at * <;>
+    constructor <;> assumption
+
+/-- Empty eliminators have no forcing rule in Step. Record the precise
+position where reduction of their scrutinee would be necessary. -/
+inductive Advance (D : Signature) : Expr → Prop where
+  | empty : Advance D t → Advance D (.ElimEmpty m t)
+  | strict : Advance D t → Advance D (.ElimSEmpty m t)
+  | app : Advance D f → Advance D (.App f x)
+  | fst : Advance D p → Advance D (.Fst p)
+  | snd : Advance D p → Advance D (.Snd p)
+  | j : Advance D p → Advance D (.J m b p)
+  | squash : Advance D p → Advance D (.ElimSquash m b p)
+  | unpack : Advance D p → Advance D (.UnsquashEmpty p)
+  | nat : Advance D n → Advance D (.ElimNat m b r n)
+  | step : Step D x y → Advance D x
+
+private theorem stepShift {y} (a : Step D e y) : ∃ z, Step D (e.shift 1 0) z := by
+  induction a <;> simp only [Expr.shift, Expr.mapVars] at *
+  · rename_i i h; exact ⟨_, .delta i h⟩
+  · exact ⟨_, .beta⟩
+  · exact ⟨_, .fst⟩
+  · exact ⟨_, .snd⟩
+  · exact ⟨_, .j⟩
+  · exact ⟨_, .squash⟩
+  · exact ⟨_, .unpack⟩
+  · exact ⟨_, .zero⟩
+  · exact ⟨_, .litZero⟩
+  · exact ⟨_, .succ⟩
+  · exact ⟨_, .litSucc⟩
+  all_goals
+    rename_i ih
+    obtain ⟨_,h⟩ := ih
+    first | exact ⟨_, .appFn h⟩ | exact ⟨_, .fstArg h⟩ | exact ⟨_, .sndArg h⟩
+          | exact ⟨_, .path h⟩ | exact ⟨_, .packed h⟩ | exact ⟨_, .inner h⟩ | exact ⟨_, .target h⟩
+
+private theorem advanceShift (b : Advance D e) : Advance D (e.shift 1 0) := by
+  induction b with
+  | step a => obtain ⟨_,h⟩ := stepShift a; exact .step h
+  | _ => simp only [Expr.shift, Expr.mapVars] at *; constructor <;> assumption
+
+inductive Value : Kind → Expr → Prop where
+  | fn : Value .fn (.Lam A b)
+  | pair : Value .pair (.Pair R a b)
+  | packed : Value .packed (.MkSquash A x)
+  | zero : Value .number .Zero
+  | lit : Value .number (.NatLit n)
+  | succ : Value .number (.Succ n)
+  | var : Value .path (.Var i)
+  | refl : Value .path (.Refl A x)
+
+/-- A constant with no delta step, or a concrete conversion obstruction
+in the current context or a tail visited by freshApp. -/
+def Obstacle (D : Signature) (G : Ctx) :=
+  (∃ i ls, InstanceOf D i ls ∧ D.bodyAt i ls = none) ∨ ∃ H, H <:+ G ∧ Clash D H
+
+def Result (D : Signature) (G : Ctx) (e : Expr) (k : Kind) :=
+  Obstacle D G ∨ Advance D e ∨ Blocked e ∨ Value k e
+
+private def Check (D : Signature) (G : Ctx) (e T : Expr) :=
+  Tower G → ∀ {k}, Demand T k → Result D G e k
+
+private def Before (D : Signature) (G : Ctx) (e S : Expr) :=
+  ∀ {T}, TypeMatch D G S T → Check D G e T
+
+private theorem fitsOr (s : Supply) (k : Kind) : Fits s k ∨ ¬ Fits s k := by
+  cases s <;> cases k <;> first | exact .inl (by constructor) | exact .inr (by intro h; cases h)
+
+private theorem introHead (a : Principal S s) (v : ∀ {k}, Fits s k → Value k e) :
+    Before D G e S := by
+  intro T c _ k b
+  rcases fitsOr s k with f | n
+  · exact .inr (.inr (.inr (v f)))
+  rcases c with rfl | ⟨_,h⟩
+  · exact False.elim (n (same a b))
+  exact .inl (.inr ⟨_, List.suffix_refl _, .single a b n h⟩)
+
+private theorem frame {x : Expr} (h : Check D G e T) (d : Demand T k)
+    (a : Advance D e → Advance D x) (b : Blocked e → Blocked x)
+    (v : Value k e → Advance D x ∨ Blocked x) :
+    Before D G x S := by
+  intro _ _ tower _ _
+  rcases h tower d with o | r | r | r
+  · exact .inl o
+  · exact .inr (.inl (a r))
+  · exact .inr (.inr (.inl (b r)))
+  exact .inr ((v r).imp_right Or.inl)
+
+private theorem tailTower {A} (h : Tower (A :: G)) : Tower G :=
+  fun i B t => h (i+1) B t
+
+set_option maxHeartbeats 1200000 in
+private theorem inspect (h : HasType D G e T) : Check D G e T := by
+  apply HasType.rec
+    (motive_1 := fun g x t _ => Check D g x t)
+    (motive_2 := fun g x t _ => Before D g x t)
+    (motive_3 := fun _ _ _ _ _ => True)
+    (motive_4 := fun _ _ _ _ _ => True) (t := h)
+  all_goals intros
+  all_goals try exact True.intro
+  · rename_i d ih
+    exact ih (.inl rfl)
+  · rename_i d c ih _
+    exact ih (.inr ⟨_,c⟩)
+  · rename_i g i A lookup
+    intro U c tower l d
+    have a := tower i A lookup
+    cases a with
+    | sort => exact introHead .sort (by intro _ f; cases f) c tower d
+    | point => exact introHead .point (by intro _ f; cases f) c tower d
+    | loop => exact introHead .loop (by intro _ f; cases f; exact .var) c tower d
+  · rename_i i ls g inst
+    intro _ _ _ _ _
+    cases eq : D.bodyAt i ls with
+    | none => exact .inl (.inl ⟨_,_,inst,eq⟩)
+    | some x => exact .inr (.inl (.step (.delta inst eq)))
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .fn (by intro _ f; cases f; exact .fn)
+  · rename_i ih
+    intro _ _ tower _ _
+    rcases ih (tailTower tower) .fn with (o | ⟨H,t,c⟩) | a | b | v
+    · exact .inl (.inl o)
+    · exact .inl (.inr ⟨H,t.trans (List.suffix_cons _ _),c⟩)
+    · exact .inr (.inl (.app (advanceShift a)))
+    · exact .inr (.inr (.inl (.app (shifted b))))
+    · cases v; exact .inr (.inl (.step .beta))
+  · rename_i ih _
+    exact frame ih .fn .app .app (by intro v; cases v; exact .inl (.step .beta))
+  · rename_i _ conv _ _ _ _ _ _
+    intro U c _ l d
+    rcases fitsOr .pair l with f | n
+    · cases f; exact .inr (.inr (.inr .pair))
+    refine .inl (.inr ⟨_,List.suffix_refl _,?_⟩)
+    rcases c with rfl | ⟨_,h⟩
+    · exact .single .pair d n conv.symm
+    · exact .span d n conv h
+  · rename_i ih
+    exact frame ih .pair .fst .fst (by intro v; cases v; exact .inl (.step .fst))
+  · rename_i ih
+    exact frame ih .pair .snd .snd (by intro v; cases v; exact .inl (.step .snd))
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .unit (by intro _ f; cases f)
+  · exact introHead .sort (by intro _ f; cases f)
+  · rename_i ih _
+    exact frame ih .empty .empty .empty (by intro v; cases v)
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .diag (by intro _ f; cases f; exact .refl)
+  · rename_i ih _ _
+    apply frame ih .path .j .j
+    intro v
+    cases v with
+    | var => exact .inr .root
+    | refl => exact .inl (.step .j)
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .strict (by intro _ f; cases f)
+  · exact introHead .sort (by intro _ f; cases f)
+  · rename_i ih _
+    exact frame ih .strict .strict .strict (by intro v; cases v)
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .packed (by intro _ f; cases f; exact .packed)
+  · rename_i ih _ _
+    exact frame ih .packed .squash .squash (by intro v; cases v; exact .inl (.step .squash))
+  · rename_i ih
+    exact frame ih .packed .unpack .unpack (by intro v; cases v; exact .inl (.step .unpack))
+  · exact introHead .sort (by intro _ f; cases f)
+  · exact introHead .number (by intro _ f; cases f; exact .zero)
+  · exact introHead .number (by intro _ f; cases f; exact .succ)
+  · exact introHead .number (by intro _ f; cases f; exact .lit)
+  · rename_i ih
+    apply frame ih .number .nat .nat
+    intro v
+    cases v with
+    | zero => exact .inl (.step .zero)
+    | succ => exact .inl (.step .succ)
+    | @lit n =>
+      cases n with
+      | zero => exact .inl (.step .litZero)
+      | succ => exact .inl (.step .litSucc)
+
+/-- Unrestricted typing, including the binder application rule. -/
+theorem classify (tower : Tower G) (h : HasType D G e T) (d : Demand T k) :
+    Result D G e k :=
+  inspect h tower d
+
+theorem higher_spine {A x y p q} (tower : Tower G) (a : Apart p q)
+    (h : HasType D G e (.Id (.Id A x y) p q)) :
+    Obstacle D G ∨ Advance D e ∨ Blocked e := by
+  rcases classify tower h (.higher a) with o | r | b | v
+  · exact .inl o
+  · exact .inr (.inl r)
+  · exact .inr (.inr b)
+  · cases v
+
+private theorem pushTower {A} (t : Tower G) (a : Simple A) : Tower (A :: G) := by
+  intro i B h
+  cases i with
+  | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at h; exact h ▸ a
+  | succ i => exact t i B h
+
+private theorem loopsTower : Tower loops.raw :=
+  pushTower (pushTower (pushTower (by intro i A h; simp [nil] at h) .sort) .point) .loop
+
+theorem k_spine (h : HasType D loops.raw e kGoal) :
+    Obstacle D loops.raw ∨ Advance D e ∨ Blocked e :=
+  higher_spine loopsTower .refl h
+
+theorem uip_spine (h : HasType D twice.raw e uipGoal) :
+    Obstacle D twice.raw ∨ Advance D e ∨ Blocked e :=
+  higher_spine (pushTower loopsTower .loop) (.vars (by decide)) h
+
+/-- A variable-headed J is a genuine boundary of the current Ready
+grammar, even under the frames that Ready itself supports. -/
+theorem blocked_not_ready {Γ : Scope} (b : Blocked e) : ¬ Core.Ready D Γ e := by
+  induction b <;> intro r <;> cases r <;> apply_assumption <;> assumption
+
+/-- Positive control in the actual loop context. Even with no globals
+the generic loop supports a stuck, fully interpreted Nat computation. -/
+theorem typed_blocked (D : Signature) :
+    ∃ t, HasType D loops.raw t .Nat ∧ Blocked t ∧ ¬ Advance D t ∧ ¬ Core.Ready D loops t := by
+  have a : Core.Full D loops (.Var 2) (.Sort .zero)
+      (.ty ((X.reindex X.proj).reindex L.proj)) := .var (.there (.there .code))
+  have x : Core.Full D loops (.Var 1) (.Var 2)
+      (.tm _ (X.var.reindex L.proj)) := .var (.there .here)
+  have p : Core.Full D loops (.Var 0) nextDomain (.tm _ L.var) := .var .here
+  have j := Core.Full.pathRec (M := .Nat) a x .nat .zero x p
+  refine ⟨_,j.hasType,.root,?_,blocked_not_ready .root⟩
+  intro adv
+  cases adv with
+  | j h => cases h with | step s => cases s
+  | step s => cases s with | path t => cases t
+
+/-- No family-alignment assumption is needed to extract a concrete
+obstruction from a normal Ready representative. -/
+theorem ready_obstacle {Γ : Scope} {A x y p q} (tower : Tower Γ.raw)
+    (a : Apart p q) (h : HasType D Γ.raw e (.Id (.Id A x y) p q))
+    (normal : ¬ Advance D e) (r : Core.Ready D Γ e) : Obstacle D Γ.raw := by
+  rcases higher_spine tower a h with o | step | b
+  · exact o
+  · exact False.elim (normal step)
+  · exact False.elim (blocked_not_ready b r)
+
+/-! Conversion only needs to transport seven tests. At a higher identity
+we inspect the base and the two endpoints independently. -/
+
+theorem step_unique {x y} (a : Step D e x) (b : Step D e y) : x = y := by
+  induction a generalizing y <;> cases b <;> try rfl
+  all_goals first
+    | congr 1; apply_assumption; assumption
+    | rename_i h; cases h
+    | solve | rename_i h _; cases h
+    | rename_i _ h _ t; exact Option.some.inj (h.symm.trans t)
+
+theorem whnf_unique {x y} (a : Whnf D e x) (b : Whnf D e y) : x = y := by
+  induction a with
+  | done n =>
+    cases b with
+    | done => rfl
+    | more s _ => exact False.elim (n _ s)
+  | more s _ ih =>
+    cases b with
+    | done n => exact False.elim (n _ s)
+    | more t w => cases step_unique s t; exact ih w
+
+inductive Deep (D : Signature) : Expr → Kind → Prop where
+  | id : Whnf D A (.Id B x y) → Whnf D p l → Whnf D q r → Apart l r →
+      Deep D (.Id A p q) .higher
+
+def Sees (D : Signature) (T : Expr) (k : Kind) :=
+  ∃ U, Whnf D T U ∧ (Demand U k ∨ Deep D U k)
+
+private theorem rigid {U} (n : ∀ y, ¬ Step D T y) (w : Whnf D T U) : T = U :=
+  whnf_unique (.done n) w
+
+private theorem seesDemand (d : Demand T k) : Sees D T k :=
+  ⟨_, .done (by cases d <;> intro _ h <;> cases h), .inl d⟩
+
+private theorem compatible (p : Principal S s) (v : Sees D S k) : Fits s k := by
+  obtain ⟨_,w,r⟩ := v
+  cases rigid (by cases p <;> intro _ h <;> cases h) w
+  rcases r with d | d
+  · exact same p d
+  cases d with
+  | id a l r n =>
+    cases p with
+    | diag => cases whnf_unique l r; exact False.elim (irreflexive n)
+    | loop => cases rigid (by intro _ h; cases h) a
+
+private theorem seeStep (h : Step D S T) : Sees D S k ↔ Sees D T k := by
+  constructor
+  · rintro ⟨U,w,v⟩
+    cases w with
+    | done n => exact False.elim (n _ h)
+    | more t b => cases step_unique h t; exact ⟨_,b,v⟩
+  · rintro ⟨_,w,v⟩
+    exact ⟨_,.more h w,v⟩
+
+/-- The remaining sort-edge cases. For identity congruence only the
+higher test needs information about endpoints. -/
+inductive Pending (D : Signature) (G : Ctx) : Expr → Expr → Kind → Prop where
+  | change : Conv D G (.Sort u) A (.Sort v) → Conv D G A x y → Pending D G x y l
+  | app : Conv D G (.Pi A B) f g → Conv D G A x y →
+      B.subst [x] = .Sort v → Pending D G (.App f x) (.App g y) l
+  | fst : Conv D G (.Sigma (.Sort v) B) p q → Pending D G (.Fst p) (.Fst q) l
+  | snd : Conv D G (.Sigma A B) p q → B.subst [.Fst p] = .Sort v →
+      Pending D G (.Snd p) (.Snd q) l
+  | id : Conv D G (.Sort u) A C → Conv D G A x z → Conv D G A y w →
+      Pending D G (.Id A x y) (.Id C z w) .higher
+
+def Local (D : Signature) (G : Ctx) :=
+  ∀ {u x y l}, HasType D G x (.Sort u) → HasType D G y (.Sort u) →
+    Edge D G (.Sort u) x y → Pending D G x y l → (Sees D x l ↔ Sees D y l)
+
+private theorem seeRigid (n : ∀ y, ¬ Step D T y) :
+    Sees D T k ↔ Demand T k ∨ Deep D T k := by
+  constructor
+  · rintro ⟨_,w,v⟩
+    cases rigid n w
+    exact v
+  · exact fun v => ⟨_,.done n,v⟩
+
+private theorem edgeTests {u} (ok : Local D G) (a : HasType D G S (.Sort u))
+    (b : HasType D G T (.Sort u)) (h : Edge D G (.Sort u) S T) :
+    Sees D S k ↔ Sees D T k := by
+  generalize eq : Expr.Sort u = U at h
+  cases h <;> try contradiction
+  case compute c => exact seeStep c
+  case change c d => cases eq; exact ok a b (.change c d) (.change c d)
+  case app c d =>
+    refine ok a b ?_ (.app c d eq.symm)
+    rw [eq]
+    exact .app c d
+  case fst c => subst_vars; exact ok a b (.fst c) (.fst c)
+  case snd c =>
+    refine ok a b ?_ (.snd c eq.symm)
+    rw [eq]
+    exact .snd c
+  case id c d f =>
+    cases eq
+    cases k
+    case higher => exact ok a b (.id c d f) (.id c d f)
+    all_goals
+      rw [seeRigid (by intro _ h; cases h), seeRigid (by intro _ h; cases h)]
+      constructor <;> rintro (d | d) <;> cases d <;> exact .inl .path
+  all_goals
+    rw [seeRigid (by intro _ h; cases h), seeRigid (by intro _ h; cases h)]
+    constructor <;> rintro (d | d) <;> cases d <;> left <;> constructor
+
+/-- Transport along zigzags with no restriction on intermediate types. -/
+private theorem transport {R} (h : Conv D G R S T) (k : Kind) :
+    ∀ v, Local D G → R = .Sort v → (Sees D S k ↔ Sees D T k) := by
+  apply Conv.rec (motive_1 := fun _ _ _ _ => True) (motive_2 := fun _ _ _ _ => True)
+    (motive_3 := fun H R x y _ => ∀ v, Local D H → R = .Sort v → (Sees D x k ↔ Sees D y k))
+    (motive_4 := fun _ _ _ _ _ => True) (t := h)
+  all_goals intros
+  all_goals try exact True.intro
+  all_goals intro v loc e
+  · exact Iff.rfl
+  · rename_i a b c _ _ ih
+    subst_vars
+    exact (edgeTests loc c.left a b).symm.trans (ih _ loc rfl)
+  · rename_i a b c _ _ ih
+    subst_vars
+    exact (edgeTests loc a c.left b).trans (ih _ loc rfl)
+
+theorem conv_tests {u} (ok : Local D G) (h : Conv D G (.Sort u) S T) :
+    Sees D S k ↔ Sees D T k :=
+  transport h k u ok rfl
+
+theorem no_clash (ok : Local D G) : ¬ Clash D G := by
+  intro c
+  cases c with
+  | single p d n h => exact n (compatible p ((conv_tests ok h).mpr (seesDemand d)))
+  | span d n a b =>
+    exact n (compatible .pair ((conv_tests ok a).mp ((conv_tests ok b).mpr (seesDemand d))))
+
+def Transparent (D : Signature) := ∀ i ls, InstanceOf D i ls → D.bodyAt i ls ≠ none
+
+def StableTails (D : Signature) (G : Ctx) := ∀ H, H <:+ G → Local D H
+
+theorem no_obstacle (ng : Transparent D) (ok : StableTails D G) : ¬ Obstacle D G := by
+  rintro (⟨_,_,i,h⟩ | ⟨_,t,c⟩)
+  · exact ng _ _ i h
+  · exact no_clash (ok _ t) c
+
+theorem normal_higher {A x y p q} (ng : Transparent D) (ok : StableTails D G)
+    (tower : Tower G) (a : Apart p q) (h : HasType D G e (.Id (.Id A x y) p q))
+    (normal : ¬ Advance D e) : Blocked e := by
+  rcases higher_spine tower a h with o | r | b
+  · exact False.elim (no_obstacle ng ok o)
+  · exact False.elim (normal r)
+  · exact b
+
+/-- Only existence of a typed representative with no redex on its
+forcing spine is needed. No normalization of arguments or motives. -/
+def HasNormalRepresentative (D : Signature) (G : Ctx) (e T : Expr) :=
+  HasType D G e T → ∃ t, HasType D G t T ∧ ¬ Advance D t
+
+end Spine
+
+open Spine
+
+theorem exclude_k_spine (ng : Transparent D) (ok : StableTails D loops.raw)
+    (norm : HasNormalRepresentative D loops.raw (fresh (fresh (fresh f))) kGoal)
+    (stuck : ∀ t, HasType D loops.raw t kGoal → Blocked t → Covers D loops t kGoal KFam) :
+    ¬ HasType D [] f kSchema := by
+  apply exclude_k
+  intro h
+  obtain ⟨t,d,n⟩ := norm h
+  exact ⟨t,.inr (stuck t d (normal_higher ng ok loopsTower .refl d n))⟩
+
+theorem exclude_uip_spine (ng : Transparent D) (ok : StableTails D twice.raw)
+    (norm : HasNormalRepresentative D twice.raw (fresh (atLoops f)) uipGoal)
+    (stuck : ∀ t, HasType D twice.raw t uipGoal → Blocked t → Covers D twice t uipGoal UIPFam) :
+    ¬ HasType D [] f uipSchema := by
+  apply exclude_uip
+  intro h
+  obtain ⟨t,d,n⟩ := norm h
+  exact ⟨t,.inr (stuck t d (normal_higher ng ok (pushTower loopsTower .loop)
+    (.vars (by decide)) d n))⟩
+
+end K1.Gpd.Interp.Test

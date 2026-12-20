@@ -3,4 +3,4 @@ defaultTargets = ["K1"]
 
 [[lean_lib]]
 name = "K1"
-roots = ["K1.Level", "K1.Syntax", "K1.Typing", "K1.Conv", "K1.Sets", "K1.Model", "K1.Nominal", "K1.CheckSound", "K1.Gpd", "K1.GpdBase", "K1.GpdInterp", "K1.GpdFull"]
+roots = ["K1.Level", "K1.Syntax", "K1.Typing", "K1.Conv", "K1.Sets", "K1.Model", "K1.Nominal", "K1.CheckSound", "K1.Gpd", "K1.GpdBase", "K1.GpdInterp", "K1.GpdFull", "K1.GpdSpine"]
