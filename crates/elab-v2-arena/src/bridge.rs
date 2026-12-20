@@ -196,8 +196,8 @@ impl Module {
             },
         })).collect::<k::Result<Vec<_>>>();
         Ok(match decl {
-            Checked::Term(Decl::Axiom(t)) => k::Decl::Axiom { univ_params, ty: export(*t)? },
-            Checked::Term(d @ (Decl::Def(t,b) | Decl::Theorem(t,b))) => k::Decl::Def {
+            Checked::Term(CheckedTerm { decl: Decl::Axiom(t), .. }) => k::Decl::Axiom { univ_params, ty: export(*t)? },
+            Checked::Term(CheckedTerm { decl: d @ (Decl::Def(t,b) | Decl::Theorem(t,b)), .. }) => k::Decl::Def {
                 univ_params, ty: export(*t)?, body: export(*b)?, reducible: matches!(d, Decl::Def(..)),
             },
             Checked::Coind(b) => k::Decl::CoInd(k::CoIndDecl {

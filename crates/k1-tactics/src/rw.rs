@@ -39,12 +39,16 @@ struct Search<'a> {
     expansions: usize,
 }
 
+fn same_literal(a: &Expr, b: &Expr) -> bool {
+    a == b || matches!((&**a, &**b), (Zero, NatLit(0)) | (NatLit(0), Zero))
+}
+
 // Only telescope variables are flexible. Variables from the caller's
 // context are rigid even when they head an application.
 fn matches(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
     match (&**p, &**e) {
         (Var(i), _) if (*i as usize) < slots.len() => {
-            slots[*i as usize].get_or_insert_with(|| e.clone()) == e
+            same_literal(slots[*i as usize].get_or_insert_with(|| e.clone()), e)
         }
         (Var(i), Var(j)) => *i as usize - slots.len() == *j as usize,
         (App(f, a), App(g, b)) => matches(f, g, slots) && matches(a, b, slots),
@@ -52,8 +56,7 @@ fn matches(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
         (Pair(t, a, b), Pair(u, x, y)) => {
             matches(t, u, slots) && matches(a, x, slots) && matches(b, y, slots)
         }
-        (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
-        _ => p == e,
+        _ => same_literal(p, e),
     }
 }
 
@@ -312,4 +315,15 @@ impl Simp<'_> {
         self.check(goal.clone(), proof.clone())?;
         Ok(proof)
     }
+}
+
+#[test]
+fn repeated_variable_accepts_both_zero_spellings() {
+    let fst = |a, b| Fst(Pair(Sigma(Nat.expr(), Nat.expr()).expr(), a, b).expr()).expr();
+    let eq = |a, b| Id(Nat.expr(), a, b).expr();
+    let x = Var(0).expr();
+    let rule = Pi(Nat.expr(), eq(fst(x.clone(), x.clone()), x)).expr();
+    let goal = eq(fst(Zero.expr(), NatLit(0).expr()), Zero.expr());
+    let step = RwStep { proof: Var(0).expr(), reverse: false, occ: None };
+    Simp::in_context(&Env::default(), 0, &[rule]).rw(&goal, &[step]).unwrap();
 }

@@ -808,3 +808,72 @@ fn literal_tests_are_nat_only_and_ordered() {
 fn oversized_literal_pattern_exhausts_depth_safely() {
     assert!(run("fn bad(n: Nat) -> Nat { match n { 100000 => 1, _ => 0 } }").is_err());
 }
+
+fn check_nat_probes(src: &str, probes: &[(&str, u64)]) {
+    use heather_k1::{Node, wire};
+    let mut module = Module::default();
+    let mut batch = vec![];
+    module.extend_with(&parse_file(src), |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&module.reference_batch(0, &batch).unwrap()).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    for &(name, expected) in probes {
+        let probe = Node::Const(module.lookup(name).unwrap(), vec![]).expr();
+        let value = env.whnf(0, &probe, 100_000).unwrap();
+        assert!(env.def_eq(0, &value, &Node::NatLit(expected).expr(), 100_000).unwrap(),
+            "{name} evaluated to {value:?}, expected {expected}");
+    }
+}
+
+#[test]
+fn recursive_calls_use_the_current_parent() {
+    check_nat_probes("
+        fn f(n: Nat, x: Nat) -> Nat { match n { Zero => n, Succ(k) => f(k, x) } }
+        fn g(n: Nat, x: Nat) -> Nat {
+            match n generalizing (x) { Zero => x, Succ(k) => g(k, n) }
+        }
+        fn h(n: Nat, x: Nat) -> Nat { match n { Zero => x, Succ(k) => h(k, n) } }
+        fn fast -> Nat { f(2, 7) }
+        fn explicit -> Nat { g(2, 7) }
+        fn automatic -> Nat { h(2, 7) }
+    ", &[("fast", 0), ("explicit", 1), ("automatic", 1)]);
+}
+
+#[test]
+fn nominal_recursion_rejects_captured_parent() {
+    for general in ["", " generalizing (x)"] {
+        let src = format!("inductive L {{ Nil, Cons(n: Nat, tail: L) }}
+            fn bad(xs: L, x: L) -> L {{
+                match xs{general} {{ Nil => xs, Cons(_, tail) => bad(tail, x) }}
+            }}");
+        assert_eq!(run(&src).unwrap_err(), "recursive fold captures parent parameter");
+    }
+}
+
+#[test]
+fn nested_patterns_specialize_before_dependent_siblings() {
+    check_nat_probes("
+        inductive B { F, T }
+        fn pick(n: Nat) -> Sort {
+            match n { Zero => Nat, Succ(k) => match k { Zero => B, Succ(_) => Nat } }
+        }
+        inductive W { Wrap(n: Nat, x: pick(n)) }
+        fn test(w: W) -> Nat { match w { Wrap(Succ(Zero), F) => 0, _ => 1 } }
+        fn hit -> Nat { test(Wrap(Succ(Zero), F)) }
+        fn miss -> Nat { test(Wrap(Succ(Zero), T)) }
+    ", &[("hit", 0), ("miss", 1)]);
+}
+
+#[test]
+fn interned_axioms_keep_their_own_universe_arity() {
+    use heather_elab_v2_arena::Checked;
+    use heather_k1::Decl;
+    let mut module = Module::with_interning(true);
+    let mut batch = vec![];
+    module.extend_with(&parse_file("axiom a: Nat; axiom b.[u]: Nat;"), |d| batch.push(d)).unwrap();
+    let arities: Vec<_> = batch.into_iter().map(|d| {
+        let Checked::Term(t) = d else { panic!() };
+        let Decl::Axiom { univ_params, .. } = module.reference(t) else { panic!() };
+        univ_params
+    }).collect();
+    assert_eq!(arities, [0, 1]);
+}

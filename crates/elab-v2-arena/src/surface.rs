@@ -231,6 +231,7 @@ impl Elab<'_, '_> {
 
         let ih = self.children.iter().find(|c| Some(c.field) == child)
             .ok_or("expected recursive child")?.ih;
+        self.recursive_parent = Some((header.params.len() - 1 - self.children[0].parameter) as u32);
         let offset = (self.ctx.len() - ih) as u32;
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;

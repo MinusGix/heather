@@ -13,12 +13,14 @@ publish no names, instances, signatures or callbacks.
 `Module::extend_with` passes `Checked::Term`, `Checked::Block` or `Checked::Coind` to the
 sink. Keep IDs with their owning module. `Module::len` counts kernel slots,
 including generated recursors. The optional `Module::reference` converts
-ordinary declarations for differential tests. The bridge reads nontrivial
+the `CheckedTerm` payload for differential tests. It carries the declaration
+and its universe arity together because interned type roots can be shared. The bridge reads nontrivial
 universe arguments through the kernel's public export of individual leaves.
 A module starts without a reference environment. The first tactic builds
 a K1 view of the checked prefix. Later tactics synchronize just the missing
 slots. Ordinary declarations never update that view. The default arena
-enables interning if the initial file contains an omega proof. Use
+enables interning when the initial file successfully installs omega.
+`Module::with_interning(false)` disables this automatic choice. Use
 `Module::with_interning(true)` to select sharing up front for large
 computations in a multi-file project.
 
@@ -164,6 +166,8 @@ General max constraints remain open. Checked matches support explicit
 generalization of multiple parameters and structural recursion on a
 non-final argument. Direct positional recursive calls generalize changing
 explicit accumulators and can apply the result to further arguments.
+In a direct recursive Nat match the parent denotes Zero or Succ of the
+current predecessor. Other inductive folds reject captures of the parent.
 Use an explicit IH for a recursive field under Pi. Index discrimination
 is limited to the outer Nat constructor. Non-variable scrutinees need explicit motives for dependency.
 The iterative spine guarantee covers zonking. Other traversals, including

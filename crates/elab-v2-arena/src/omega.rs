@@ -131,14 +131,14 @@ impl Module {
         }
         let range = match decl {
             Checked::Term(d) => {
-                let id = self.db.add(params, *d, GAS)?;
+                let id = self.db.add(params, d.decl, GAS)?;
                 id..id+1
             }
             Checked::Block(b) => self.db.add_ind(b,GAS)?,
             Checked::Coind(b) => self.db.add_coind(b,GAS)?,
         };
         self.tactics.as_mut().unwrap().pending.clear();
-        inputs.into_iter().for_each(|d| accept(Checked::Term(d)));
+        inputs.into_iter().for_each(|d| accept(Checked::Term(CheckedTerm { decl: d, univ_params: 0 })));
         Ok(range)
     }
 }
