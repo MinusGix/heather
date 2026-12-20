@@ -1,0 +1,178 @@
+import requests;
+
+struct StatementView { binders: List<Opened>, result: Nat, head: Head }
+fn is_pi(h: Head) -> Bool {
+    match h { HPi => True, HGlobal(_, _) => False, HOther => False }
+}
+fn view_result(ty: Nat, h: Head) -> Tac<StatementView> {
+    Pure(MkStatementView(Nil, ty, h))
+}
+fn statement_view(limit, ty: Nat) -> Tac<StatementView> {
+    match limit generalizing (ty) {
+        Zero => Ask<StatementView>(View(ty), |h: Head|
+            choose(is_pi(h), fail<StatementView>(BinderLimit), view_result(ty, h))),
+        Succ(d) with (ih) => Ask<StatementView>(View(ty), |h: Head|
+            match is_pi(h) {
+                False => view_result(ty, h),
+                True => Ask<StatementView>(OpenBinder(ty), |reply: Option<Opened>|
+                    match reply {
+                        None => fail<StatementView>(CannotOpen),
+                        Some(o) => bind(ih(o.body), |rest: StatementView|
+                            Pure(MkStatementView(Cons(o, rest.binders), rest.result, rest.head))),
+                    }),
+            }),
+    }
+}
+// Keep the binders in declaration order so that the pattern is scoped.
+fn call_pattern(bs: List<Opened>, h: Nat) -> Expr {
+    match bs {
+        Nil => Equation(Hd(h), Hd(h)),
+        Cons(b, t) with (ih) => PiExpr(b.local.id, ih),
+    }
+}
+
+struct TypedProof { proof: Expr, ty: Nat }
+fn prepare_proofs(es: List<Expr>) -> Tac<List<TypedProof>> {
+    match es {
+        Nil => Pure(Nil<TypedProof>),
+        Cons(e, t) with (ih) => Ask<List<TypedProof>>(Infer(e), |o: Option<Nat>|
+            match o {
+                None => fail<List<TypedProof>>(InvalidProof),
+                Some(ty) => bind(ih, |more: List<TypedProof>| Pure(Cons(MkTypedProof(e, ty), more))),
+            }),
+    }
+}
+
+// The supplied attempt runs slot completion under a checkpoint. Its None
+// response promises that the next candidate sees the original hole state.
+fn apply_matching(rules: List<TypedProof>, g: GoalInfo, premise: GoalInfo -> Tac<Expr>,
+    attempt: TypedSlots -> TypedProof -> GoalInfo -> (GoalInfo -> Tac<Expr>) -> Tac<Option<Expr>>)
+    -> Tac<Option<Expr>> {
+    match rules {
+        Nil => Pure(None<Expr>),
+        Cons(r, t) with (ih) => Ask<Option<Expr>>(MatchConclusion(r.ty, g.target),
+            |reply: Option<TypedSlots>| match reply {
+                None => ih,
+                Some(slots) => bind(attempt(slots, r, g, premise), |o: Option<Expr>|
+                    match o { None => ih, Some(p) => Pure(Some(p)) }),
+            }),
+    }
+}
+
+// Charge the actual request path. No budget is consumed by Pure.
+fn within_requests<A>(n: Nat, t: Tac<A>) -> Tac<A> {
+    match t generalizing (n) {
+        Pure(p) => Pure(p),
+        Ask(r, k) with (ih) => match n {
+            Zero => fail<A>(RequestLimit),
+            Succ(m) => Ask<A>(r, |x: Resp(r)| ih(x, m)),
+        },
+    }
+}
+fn collect_facts<A, B>(xs: List<A>, inspect: A -> Tac<List<B>>) -> Tac<List<B>> {
+    match xs {
+        Nil => Pure(Nil<B>),
+        Cons(x, t) with (ih) => bind(inspect(x), |here: List<B>|
+            bind(ih, |more: List<B>| Pure(append(here, more)))),
+    }
+}
+fn any_matches<A>(xs: List<A>, test: A -> Tac<Bool>) -> Tac<Bool> {
+    match xs {
+        Nil => Pure(False),
+        Cons(x, t) with (ih) => bind(test(x), |b: Bool| choose(b, Pure(True), ih)),
+    }
+}
+
+// The focused goal keeps outer locals. The separate input list exposes
+// only the premises introduced by this traversal, newest first.
+fn under_inputs(limit: Nat, g: GoalInfo, inputs: List<LocalInfo>,
+    leaf: GoalInfo -> List<LocalInfo> -> Tac<Expr>) -> Tac<Expr> {
+    match limit generalizing (g, inputs) {
+        Zero => Ask<Expr>(View(g.target), |h: Head|
+            choose(is_pi(h), fail<Expr>(BinderLimit), leaf(g, inputs))),
+        Succ(d) with (ih) => Ask<Expr>(View(g.target), |h: Head|
+            match is_pi(h) {
+                False => leaf(g, inputs),
+                True => Ask<Expr>(OpenBinder(g.target), |reply: Option<Opened>|
+                    match reply {
+                        None => fail<Expr>(CannotOpen),
+                        Some(o) => {
+                            let focus := MkGoalInfo(o.body, Cons(o.local, g.locals));
+                            bind(ih(focus, Cons(o.local, inputs)), |p: Expr| Pure(LamExpr(o.local.id, p)))
+                        },
+                    }),
+            }),
+    }
+}
+
+struct RecordCtor { term: Expr, fields: List<FieldInfo> }
+fn record_ctor(w: Nat) -> Tac<RecordCtor> {
+    Ask<RecordCtor>(Constructors(w), |cs: List<Constructor>|
+        match cs {
+            Nil => fail<RecordCtor>(NotRecord),
+            Cons(ci, t) => match t {
+                Cons(_, _) => fail<RecordCtor>(NotRecord),
+                Nil => match ci.ctor {
+                    None => fail<RecordCtor>(MissingConstructor),
+                    Some(c) => Pure(MkRecordCtor(Hd(c), ci.fields)),
+                },
+            },
+        })
+}
+fn supply_fields(fs: List<FieldInfo>, ctor: Expr, locals: List<LocalInfo>,
+    field: GoalInfo -> Tac<Expr>) -> Tac<Expr> {
+    match fs generalizing (ctor) {
+        Nil => Pure(ctor),
+        Cons(f, t) with (ih) => match f.ty {
+            None => fail<Expr>(DependentField),
+            Some(ty) => bind(field(MkGoalInfo(ty, locals)), |p: Expr| ih(App(ctor, p))),
+        },
+    }
+}
+
+fn existential_predicate(h: Head, exists_name: Nat) -> Option<Nat> {
+    match h {
+        HPi => None,
+        HOther => None,
+        HGlobal(name, args) => match same(name, exists_name) {
+            False => None,
+            True => match two_args(args) {
+                None => None,
+                Some(ab) => Some(ab.snd),
+            },
+        },
+    }
+}
+// Open the predicate at the actual witness before considering the next
+// witness. This preserves dependencies between successive existentials.
+fn introduce_witness(w: Nat, x: Expr, g: GoalInfo, exists_name: Nat,
+    more: GoalInfo -> Tac<Expr>) -> Tac<Expr> {
+    Ask<Expr>(View(w), |h: Head| match existential_predicate(h, exists_name) {
+        None => fail<Expr>(ExpectedExists),
+        Some(pred) => bind(record_ctor(w), |c: RecordCtor|
+            Ask<Expr>(AsType(App(Hd(pred), x)), |o: Option<Nat>|
+                match o {
+                    None => fail<Expr>(InvalidType),
+                    Some(t) => bind(more(MkGoalInfo(t, g.locals)), |p: Expr|
+                        Pure(App(App(c.term, x), p))),
+                })),
+    })
+}
+fn with_witnesses(xs: List<Expr>, g: GoalInfo, exists_name: Nat, leaf: GoalInfo -> Tac<Expr>) ->
+    Tac<Expr> {
+    match xs generalizing (g) {
+        Nil => leaf(g),
+        Cons(x, t) with (ih) => Ask<Expr>(Whnf(g.target), |o: Option<Nat>|
+            match o {
+                None => fail<Expr>(InvalidType),
+                Some(w) => introduce_witness(w, x, g, exists_name, ih),
+            }),
+    }
+}
+
+theorem pure_free<A>(n: Nat, x: A): within_requests(n, Pure(x)) == Pure(x) = Refl();
+theorem exhausted_request<A>(r: Req, k: Resp(r) -> Tac<A>):
+    within_requests(0, Ask<A>(r, k)) == fail<A>(RequestLimit) = Refl();
+theorem no_binders(h: Nat): call_pattern(Nil, h) == Equation(Hd(h), Hd(h)) = Refl();
+theorem empty_fields(ctor: Expr, locals: List<LocalInfo>, field: GoalInfo -> Tac<Expr>):
+    supply_fields(Nil, ctor, locals, field) == Pure(ctor) = Refl();
