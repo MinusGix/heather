@@ -298,7 +298,7 @@ impl Elab<'_, '_> {
     }
     // A local argument can expand to an entire omega derivation. Rewrite
     // under fresh hypotheses so the producer need not repeatedly infer
-    // those proofs. Substitute every actual argument before K1 checks the
+    // those proofs. Keep every actual argument for K1 to check in the
     // result. If matching needs a concrete term, retry the ordinary path
     // (which also reports errors in the original context).
     fn rewrite_with_locals(&mut self, goal: &E, options: &[(bool, Option<usize>)],
@@ -314,6 +314,14 @@ impl Elab<'_, '_> {
         }).collect::<Vec<_>>();
         let proof = Simp::in_context(&self.state().env, levels, &ctx)
             .rw_then(&goal, &steps, &var(0)).map_err(|_| err("abstract rewrite failed"))?;
+        // A conversion under a binder can erase a rule. In that case keep
+        // the application explicit so K1 checks even the unused arguments.
+        let mut used = vec![false; ctx.len()];
+        mark(&proof, 0, &mut used, &mut fuel)?;
+        let base = ctx.len() - proofs.len();
+        if used[base..].contains(&false) {
+            return Ok(bind(&ctx[base..], proof, true).apps(proofs.iter().cloned()));
+        }
         Ok(fuel.replace(&proof, proofs, 0, 0)?)
     }
 
@@ -613,28 +621,40 @@ impl Elab<'_, '_> {
                 else { err(format!("omega: counterexample to {goal} [{values}]")) }
             }
         })?;
-        // Keep the solver's fragment, diagnostics and resource limits. For
-        // elementary goals a single installed law can replace a much larger
-        // refutation certificate. A failed probe leaves the proof intact.
-        if let Some(short) = short_arithmetic(laws, &ctx, goal) {
-            let candidate = k::Decl::Def {
-                univ_params: 0, ty: bind(&ctx, goal.clone(), false),
-                body: bind(&ctx, short.clone(), true), reducible: false,
-            };
-            if self.state().env.check_decl(&candidate, 10_000).is_ok() {
-                return Ok(short);
-            }
-        }
-        // The producer is untrusted. Open its result like the other tactics
-        // and let K1 check the actual proof against the original goal in
-        // context. Even unused local proofs survive close_block.
-        let k::Decl::Def { mut body,.. } = decl else { return Err(err("omega expected a proof")) };
-        for _ in ctx {
-            let Lam(_,p) = &*body else { return Err(err("omega expected a lambda")) };
-            body = p.clone();
-        }
-        Ok(body)
+        checked_omega(&self.state().env, &ctx, goal, short_arithmetic(laws, &ctx, goal), decl)
     }
+}
+
+fn checked_omega(env: &k::Env, ctx: &[E], goal: &E, short: Option<E>, decl: k::Decl) -> Result<E> {
+    // Keep the solver's fragment, diagnostics and resource limits. For
+    // elementary goals a single installed law can replace a much larger
+    // refutation certificate. A failed probe leaves the proof intact.
+    if let Some(short) = short {
+        let candidate = k::Decl::Def {
+            univ_params: 0, ty: bind(ctx, goal.clone(), false),
+            body: bind(ctx, short.clone(), true), reducible: false,
+        };
+        if env.check_decl(&candidate, 10_000).is_ok() {
+            return Ok(short);
+        }
+    }
+    env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
+    let k::Decl::Def { mut body,.. } = decl else { return Err(err("omega expected a proof")) };
+    for _ in ctx {
+        let Lam(_,p) = &*body else { return Err(err("omega expected a lambda")) };
+        body = p.clone();
+    }
+    Ok(body)
+}
+
+#[test]
+fn omega_reports_rejected_certificate_after_failed_short_proof() {
+    let goal = Id(Nat.expr(), Zero.expr(), Zero.expr()).expr();
+    let decl = k::Decl::Def {
+        univ_params: 0, ty: goal.clone(), body: Zero.expr(), reducible: false,
+    };
+    let error = checked_omega(&k::Env::default(), &[], &goal, Some(Zero.expr()), decl).unwrap_err();
+    assert_eq!(error.message, "omega proof failed: tactic kernel: Mismatch");
 }
 
 // Addition computes on its first argument. The second argument needs
@@ -681,20 +701,21 @@ fn brief(t: &E) -> String {
     }
 }
 
+fn mark(t: &E, depth: u32, used: &mut [bool], fuel: &mut k::Fuel) -> k::Result<()> {
+    if t.loose_bvars() <= u64::from(depth) { return Ok(()) }
+    fuel.enter()?;
+    if let Var(i) = **t {
+        let index = used.len().checked_sub((i-depth) as usize+1).ok_or(k::Error::Unbound(i))?;
+        used[index] = true;
+    } else {
+        t.map(fuel, |f,x,n| { mark(x,depth+n,used,f)?; Ok(x.clone()) }, |_,l| Ok(l.clone()))?;
+    }
+    fuel.leave();
+    Ok(())
+}
+
 // Retain transitive dependencies without renumbering local references.
 fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
-    fn mark(t: &E, depth: u32, used: &mut [bool], fuel: &mut k::Fuel) -> k::Result<()> {
-        if t.loose_bvars() <= u64::from(depth) { return Ok(()) }
-        fuel.enter()?;
-        if let Var(i) = **t {
-            let index = used.len().checked_sub((i-depth) as usize+1).ok_or(k::Error::Unbound(i))?;
-            used[index] = true;
-        } else {
-            t.map(fuel, |f,x,n| { mark(x,depth+n,used,f)?; Ok(x.clone()) }, |_,l| Ok(l.clone()))?;
-        }
-        fuel.leave();
-        Ok(())
-    }
     let mut fuel = k::Fuel::new(GAS);
     let mut used = vec![false; domains.len()];
     for t in std::iter::once(goal).chain(proofs) { mark(t,0,&mut used,&mut fuel)? }

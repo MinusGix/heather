@@ -683,3 +683,27 @@ fn omega_replays_short_laws_and_falls_back_on_endpoint_mismatch() {
     let bytes = wire::encode(&m.reference_batch(0, &batch).unwrap()).unwrap();
     assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
 }
+
+#[test]
+fn rewrite_checks_inline_rule_dropped_by_conversion() {
+    let mut m = elaborate("
+        fn ident(x: Nat) -> Nat { x }
+        axiom good: Pi(|x: Nat| ident(x) == x);
+        axiom law: Pi(|n: Nat| n == Succ(n) -> Pi(|x: Nat| ident(x) == x));
+        theorem same(x: Nat): x == x = Refl();
+    ").unwrap();
+    let before = m.len();
+    let src = "
+        theorem retry(n: Nat): Pi(|x: Nat| ident(x) == x) {
+            let z: Nat := n;
+            by rewrite(law(z, Refl()), same)
+        }
+    ";
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let error = m.extend_with(&ast, |_| panic!("published invalid rule")).unwrap_err();
+    assert_eq!(error.message, "K1 rejected declaration");
+    assert_eq!(m.len(), before);
+    assert_eq!(m.lookup("retry"), None);
+    m.extend(&parse_file(&src.replace("law(z, Refl())", "good"))).unwrap();
+}
