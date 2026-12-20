@@ -117,7 +117,8 @@ fn main() {
         }
         let owned = fs::read("owned.bin").unwrap();
         assert_eq!(owned, cert.text);
-        println!("identical .text: {}", owned == fs::read("hand.bin").unwrap());
+        assert_eq!(owned, fs::read("hand.bin").unwrap(), "{}", k.name());
+        println!("identical .text: true");
         fs::write(
             "main.c",
             include_str!("driver.c")

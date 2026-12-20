@@ -1,5 +1,5 @@
-//! Checked flat-loop semantics. A cursor is the remaining list of cells.
-//! A store consumes its head and records one cell in the output trace.
+//! Compose the decoded machine proofs with the pure list inductions.
+//! See machine.rs for the instruction grammar and the fixed-trip boundary.
 use super::templates::encoding;
 use super::*;
 
@@ -11,6 +11,12 @@ struct Book {
 }
 
 impl Book {
+    fn both(&mut self, a: Expr, b: Expr) -> Check<Expr> {
+        let infer = |x| self.env.infer(0, x, 10_000_000).map_err(|e| format!("{e:?}"));
+        let ty = Sigma(infer(&a)?, infer(&b)?).expr();
+        self.define(Some(ty.clone()), Pair(ty, a, b).expr())
+    }
+
     fn define(&mut self, ty: Option<Expr>, body: Expr) -> Check<Expr> {
         let ty = match ty {
             Some(t) => t,
@@ -27,7 +33,7 @@ impl Book {
         };
         let id = self
             .env
-            .add(&d, 10_000_000)
+            .add(&d, 90_000_000)
             .map_err(|e| format!("check {}: {e:?}", self.env.len()))?
             .start;
         self.decls.push(d);
@@ -57,47 +63,8 @@ fn extend(x: Expr, s: Expr) -> Expr {
     output(Succ(Fst(s.clone()).expr()).expr(), cell(x, Snd(s).expr()))
 }
 
-// Execute data opcodes inside K1. The exact encoding rule below restricts
-// the domain, so the discriminating nibbles suffice. The arguments are
-// opcode high, opcode low, old destination, source. Normalize CMOV ties
-// to the equal operand. IMUL and ADD use mathematical representatives.
-fn alu() -> Expr {
-    let is = |x, n| compare(x, NatLit(n).expr(), true);
-    let max = choose(compare(v(0), v(1), false), v(1), v(0));
-    let min = choose(compare(v(0), v(1), false), v(0), v(1));
-    let cmov = choose(is(v(2), 7), min, max); // 47 A, 42 B or 43 AE
-    let op = choose(
-        is(v(3), 0),
-        add(v(1), v(0)), // 01, 03
-        choose(
-            is(v(3), 4),
-            cmov,
-            choose(
-                is(v(3), 8),
-                v(0), // 89, 8b
-                choose(is(v(3), 10), product(v(1), v(0)), Zero.expr()),
-            ),
-        ),
-    ); // af, c7
-    fun(fun(fun(fun(op))))
-}
-
-// Split out data opcode bytes in execution order. The remaining bytes
-// (including ModRM, branch displacements and guards) stay in the key.
-// This fixed-layout projection never searches for a matching subsequence.
-fn image(text: &[u8], offsets: &[usize]) -> Check<Expr> {
-    let mut rest = text.to_vec();
-    let mut fields = vec![];
-    for &offset in offsets {
-        let byte = rest.get_mut(offset).ok_or("short .text")?;
-        fields.extend([*byte >> 4, *byte & 15]);
-        *byte = 0;
-    }
-    Ok(fields
-        .into_iter()
-        .rev()
-        .fold(packed(&rest), |xs, n| cons(n.into(), xs)))
-}
+mod machine;
+mod reverse;
 
 fn field(mut xs: Expr, index: usize) -> Expr {
     for _ in 0..index {
@@ -114,90 +81,6 @@ fn field(mut xs: Expr, index: usize) -> Expr {
         fun(lam(list(), fun(v(2)))),
         xs,
     ])
-}
-
-// Specialize register routing to the exact ModRM/SIB forms. RDI += 8
-// (or RAX += 1) and CMP/JNE become one structural cursor step. The
-// selected opcodes themselves remain inputs to the K1 interpreter.
-fn datapath(alu: Expr, entry: &str, code: &str) -> Check<(Expr, Vec<usize>)> {
-    let mut pc = entry.replace(' ', "").len() / 2;
-    // Search loops enter at CMP. A taken back edge consumes a cell and
-    // increments the relative index. The fallthrough returns offset zero.
-    if matches!(
-        code,
-        "4883c201 4839d0 740f 48833cd700 75f0" | "4883c001 4839c6 740a 488b0cc2 48390cc7 74ed"
-    ) {
-        let jcc = pc + code.replace(' ', "").len() / 2 - 2;
-        // x y tail-result. JE compares words, JNE tests against zero.
-        let je = choose(compare(v(2), v(1), true), Succ(v(0)).expr(), Zero.expr());
-        let jne = ElimNat(
-            fun(Nat.expr()),
-            Zero.expr(),
-            fun(fun(Succ(v(2)).expr())),
-            v(2),
-        )
-        .expr();
-        let branch = choose(compare(field(v(4), 1), NatLit(4).expr(), true), je, jne);
-        return Ok((fun(fun(fun(branch))), vec![jcc]));
-    }
-    if code == "48833f01 4883d000 4883c708 4839fa 75ef" {
-        // CMP [rdi],1 sets CF exactly at zero. ADC rax,0 consumes CF.
-        let adc = ElimNat(fun(Nat.expr()), Succ(v(0)).expr(), fun(fun(v(2))), v(1)).expr();
-        return Ok((fun(fun(choose(field(v(3), 1), adc, v(0)))), vec![pc + 3]));
-    }
-    let mut offsets = vec![];
-    let mut reg = None;
-    let mut store = None;
-    for ins in code.split_whitespace() {
-        // image path x scalar hi
-        let mut apply = |a, b| {
-            let i = 2 * offsets.len();
-            offsets.push(
-                pc + if ins.starts_with("480f")
-                    || ins.starts_with("490f")
-                    || ins.starts_with("4c0f")
-                {
-                    2
-                } else {
-                    1
-                },
-            );
-            alu.apps([field(v(4), i), field(v(4), i + 1), a, b])
-        };
-        match ins {
-            "488b0f" | "488b17" | "4c8b07" | "488b0cc2" => reg = Some(apply(Zero.expr(), v(2))),
-            "488917" => store = Some(apply(v(2), v(1))),
-            "48c70700000000" => store = Some(apply(v(2), Zero.expr())),
-            "480117" | "480304f7" => store = Some(apply(v(2), v(1))),
-            "480fafca" | "480f42ca" | "4c0f43c2" | "480f47ca" => {
-                reg = Some(apply(reg.take().unwrap(), v(1)))
-            }
-            "4c0f47c1" => reg = Some(apply(reg.take().unwrap(), v(0))),
-            "480fafd2" => {
-                let x = reg.take().unwrap();
-                reg = Some(apply(x.clone(), x));
-            }
-            "48890cc7" | "48894ff8" | "488957f8" | "4c8947f8" => {
-                store = Some(apply(Zero.expr(), reg.take().unwrap()))
-            }
-            // AXPY: a, x, y. Normalize the product to scalar first.
-            "498b34d1" => reg = Some(apply(Zero.expr(), v(1))),
-            "490faff2" => reg = Some(apply(v(2), reg.take().unwrap())),
-            "480134d1" => store = Some(apply(v(0), reg.take().unwrap())),
-            "4883c201" => (),
-            // Dot: RSI accumulator, x, y. RDX is the temporary.
-            "498b14c0" => reg = Some(apply(Zero.expr(), v(1))),
-            "490faf14c1" => reg = Some(apply(reg.take().unwrap(), v(0))),
-            "4801d6" => store = Some(apply(v(2), reg.take().unwrap())),
-            "4839d1" | "4c39c2" | "4939c8" | "4883c708" | "4883c001" | "4839cf" | "4839c6"
-            | "4839d7" | "4c39cf" | "4c39c7" | "4883ee01" | "0f8200000000" | "4885f6"
-            | "4839c7" => (),
-            x if x.starts_with("75") => (),
-            _ => return Err(format!("unsupported instruction {ins}")),
-        }
-        pc += ins.len() / 2;
-    }
-    Ok((fun(fun(fun(store.ok_or("missing result")?))), offsets))
 }
 
 fn maps(book: &mut Book, k: Kernel, step: Expr) -> Check<()> {
@@ -341,9 +224,7 @@ fn packed(bytes: &[u8]) -> Expr {
 }
 
 pub(super) fn prove(k: Kernel, source: &[u8], text: &[u8]) -> Check<(Vec<u8>, Option<usize>)> {
-    let Some((entry, code, exit)) = encoding(k) else {
-        return Ok((source.to_vec(), None));
-    };
+    let (entry, code, exit) = encoding(k);
     let hex = [entry, code, exit].concat().replace(' ', "");
     let bytes = (0..hex.len())
         .step_by(2)
@@ -353,24 +234,24 @@ pub(super) fn prove(k: Kernel, source: &[u8], text: &[u8]) -> Check<(Vec<u8>, Op
         env: wire::replay(source, wire::Limits::default()).map_err(|e| format!("{e:?}"))?,
         decls: wire::decode(source).map_err(|e| format!("{e:?}"))?,
     };
-    let alu = book.define(None, alu())?;
-    let (op, offsets) = datapath(alu, entry, code)?;
-    let expected = image(&bytes, &offsets)?;
-    let decode = book.define(None, lam(list(), lam(eq(list(), v(0), expected), op)))?;
-    let actual = book.define(None, image(text, &offsets)?)?;
-    let step = book
-        .define(
-            None,
-            decode.apps([actual.clone(), Refl(list(), actual).expr()]),
-        )
-        .map_err(|e| format!("{}: unsupported .text encoding ({e})", k.name()))?;
+    let key = book.define(None, packed(text))?;
+    book.define(
+        Some(eq(list(), key.clone(), packed(&bytes))),
+        Refl(list(), key).expr(),
+    )
+    .map_err(|e| format!("{}: unsupported .text encoding ({e})", k.name()))?;
     control(&mut book, text, entry, code)?;
-    match k {
-        Kernel::Sum => reverse_sum(&mut book, step)?,
-        Kernel::DotProduct => dot(&mut book, step)?,
-        Kernel::AxpyInplace | Kernel::MemcmpU64 | Kernel::FindZero => scan(&mut book, k, step)?,
-        Kernel::CountZero => count(&mut book, step)?,
-        _ => maps(&mut book, k, step)?,
+    let (step, block) = machine::decode(&mut book, k, text, entry, code, exit)?;
+    // Dot and count already use the list induction inside the scalar proof.
+    if !matches!(k, Kernel::CountZero | Kernel::DotProduct) {
+        match k {
+            Kernel::ReverseInplace => reverse::prove(&mut book, step)?,
+            Kernel::Sum => reverse_sum(&mut book, step)?,
+            Kernel::AxpyInplace | Kernel::MemcmpU64 | Kernel::FindZero => scan(&mut book, k, step)?,
+            _ => maps(&mut book, k, step)?,
+        }
+        let loop_proof = c((book.env.len() - 1) as u32);
+        book.both(block, loop_proof)?;
     }
     let wire = wire::encode(&book.decls).map_err(|e| format!("{e:?}"))?;
     Ok((wire, Some(book.env.len() - 1)))
@@ -408,7 +289,7 @@ fn left_unit(book: &mut Book) -> Check<Expr> {
     )
 }
 
-fn dot(book: &mut Book, step: Expr) -> Check<()> {
+fn dot(book: &mut Book, step: Expr) -> Check<(Expr, Expr)> {
     // Associativity by induction on z, the recursive operand of add.
     let assoc_goal = |i| {
         equal(
@@ -513,7 +394,7 @@ fn dot(book: &mut Book, step: Expr) -> Check<()> {
         Some(pi(list(), pi(list(), equal(lhs, rhs)))),
         lam(list(), lam(list(), path)),
     )?;
-    Ok(())
+    Ok((run, c((book.env.len() - 1) as u32)))
 }
 
 // The second cursor has a cell whenever the driving list is a cons.
@@ -648,7 +529,7 @@ fn scan(book: &mut Book, k: Kernel, step: Expr) -> Check<()> {
     Ok(())
 }
 
-fn count(book: &mut Book, step: Expr) -> Check<()> {
+fn count(book: &mut Book, step: Expr) -> Check<(Expr, Expr)> {
     // add (succ a) n = succ (add a n)
     let commute = |a: Expr, n: Expr| {
         equal(
@@ -724,7 +605,7 @@ fn count(book: &mut Book, step: Expr) -> Check<()> {
         left.app(rhs.clone()),
     );
     book.define(Some(pi(list(), equal(lhs, rhs))), lam(list(), path))?;
-    Ok(())
+    Ok((run, c((book.env.len() - 1) as u32)))
 }
 
 #[cfg(test)]
