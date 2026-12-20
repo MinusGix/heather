@@ -105,14 +105,23 @@ impl Elab<'_, '_> {
                 self.global(id, levels)?
             }
             X::Path(p) => {
-                let sym = p[0].kind;
-                let name = if p.len() == 1 {
+                // The formatter preserves Bind::seq for a binding arrow.
+                let sequence = matches!(p.as_slice(), [a, b]
+                    if self.ast[a.kind] == "Bind" && self.ast[b.kind] == "seq");
+                let lexical = sequence.then(|| self.ctx.iter().filter_map(|l| l.0)
+                    .chain(self.lets.iter().filter_map(|l| l.0))
+                    .find(|&s| self.ast[s] == "bind")).flatten();
+                let sym = lexical.unwrap_or(p[0].kind);
+                let simple = p.len() == 1 || lexical.is_some();
+                let name = if simple {
                     Cow::Borrowed(self.ast[sym])
+                } else if sequence && self.module.lookup("bind").is_some() {
+                    Cow::Borrowed("bind")
                 } else {
                     Cow::Owned(p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))
                 };
-                let local = if p.len() == 1 { self.local(sym) } else { None };
-                if p.len() == 1
+                let local = if simple { self.local(sym) } else { None };
+                if simple
                     && let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == Some(sym))
                     && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
                 {
@@ -143,7 +152,16 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     self.global(id, levels)?
-                } else if call && p.len() == 1 && tactics::is_tactic(&name) {
+                } else if sequence {
+                    if let Some(class) = self.module.lookup("Bind")
+                        && let Some(family) = self.module.families.get(&class)
+                        && let Some(method) = family.projections.iter().find(|s| matches!(s.as_str(), "seq" | "bind"))
+                        && let [value, cont] = args && !named && types.is_empty() && !decorated
+                    {
+                        return self.linked_call(class, method, [value.kind.value, cont.kind.value], d);
+                    }
+                    return Err(Box::<Error>::from("missing bind or Bind::seq").at(head_span));
+                } else if call && p.len() == 1 && (tactics::is_tactic(&name) || self.module.producers.contains_key(name.as_ref())) {
                     return Err(Box::new(Error {
                         message: format!("tactic `{name}` requires an expected type (e.g. `let h: P = {name}();`)"),
                         .."tactic requires expected type".into()

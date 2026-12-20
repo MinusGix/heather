@@ -127,6 +127,7 @@ pub enum Surface {
     Definition(DeclId),
     Designation(DeclId, Option<Name>),
     Decreases(DeclId, ExprId),
+    /// The outer call in Bind::seq(value, |fresh| match fresh { ... }).
     BindingMatch(ExprId),
     EquationMatch(ExprId, Name),
     Calculation(ExprId),

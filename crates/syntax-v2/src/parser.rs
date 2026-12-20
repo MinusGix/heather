@@ -1889,7 +1889,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.bump();
                 let pat = if self.eat(Let) {
                     let pat = self.pattern()?;
-                    self.need(Define, ":= after pattern")?;
+                    if !self.eat(Define) { self.need(Assign, ":= or = after pattern")?; }
                     Some(pat)
                 } else { None };
                 let prefix = if pat.is_none() && self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
@@ -1950,7 +1950,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let arms = self.list(RBrace, Self::arm)?;
                 let id = ExprId(self.ast.exprs.len() as u32);
                 if code { self.ast.syntax.push(Surface::CodeMatch(id)); }
-                if binding { self.ast.syntax.push(Surface::BindingMatch(id)); }
+                if binding {
+                    return Ok(self.binding_match(start, scrutinee, generalizing, motive.or(annotation), arms, equation));
+                }
                 if let Some(name) = equation { self.ast.syntax.push(Surface::EquationMatch(id, name)); }
                 Expr::Match(scrutinee, generalizing, motive.or(annotation), arms)
             }
@@ -2161,9 +2163,31 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         self.need(Semi, ";")?;
         let body = self.nested(|p| p.statements(p.start()))?;
         let arm = self.node(at, Arm { pat, ih: None, body });
-        let id = self.push(start, Expr::Match(value, Vec::new(), None, vec![arm]));
-        if binding { self.ast.syntax.push(Surface::BindingMatch(id)); }
-        Ok(id)
+        if binding { return Ok(self.binding_match(start, value, vec![], None, vec![arm], None)); }
+        Ok(self.push(start, Expr::Match(value, vec![], None, vec![arm])))
+    }
+
+    fn binding_match(&mut self, start: u32, value: ExprId, names: Vec<Name>,
+        motive: Option<ExprId>, arms: Vec<Node<Arm>>, equation: Option<Name>) -> ExprId
+    {
+        // This symbol cannot occur in source, so the continuation is hygienic.
+        let span = self.node(start, ()).span;
+        let name = self.intern_name(span, "#match");
+        let mut params = vec![];
+        self.inferred_param(&mut params, name);
+        let x = self.push_node(Node { span, kind: Expr::Path(vec![name]) });
+        let body = self.push(start, Expr::Match(x, names, motive, arms));
+        if let Some(n) = equation { self.ast.syntax.push(Surface::EquationMatch(body, n)); }
+        let cont = self.push(start, Expr::Lambda(params, body));
+        let f = self.bind_head(span);
+        let id = self.call(start, f, &[value, cont]);
+        self.ast.syntax.push(Surface::BindingMatch(id));
+        id
+    }
+
+    fn bind_head(&mut self, span: Span) -> ExprId {
+        let path = vec![self.intern_name(span, "Bind"), self.intern_name(span, "seq")];
+        self.push_node(Node { span, kind: Expr::Path(path) })
     }
 
     fn sequence(&mut self, start: u32, name: Name, ty: Option<ExprId>) -> Parsed<ExprId> {
@@ -2175,8 +2199,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let arrow = self.bump();
         if arrow.kind == Lt { self.bump(); }
         let span = self.node(arrow.span.start, ()).span;
-        let path = vec![self.intern_name(span, "Bind"), self.intern_name(span, "seq")];
-        let f = self.push_node(Node { span, kind: Expr::Path(path) });
+        let f = self.bind_head(span);
         let value = self.type_expr()?;
         self.need(Semi, ";")?;
         let mut params = Vec::new();

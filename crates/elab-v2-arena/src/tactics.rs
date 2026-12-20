@@ -6,7 +6,7 @@ use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::OmegaError;
 
-fn err(message: impl Into<String>) -> Box<Error> {
+pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
 }
 fn var(i: usize) -> E { Var(i as u32).expr() }
@@ -18,38 +18,18 @@ pub(super) fn constant(e: &E) -> Option<u32> {
     if let Const(i, _) = **e.spine().0 { Some(i) } else { None }
 }
 
-pub(super) fn tactic_name(name: &str) -> Option<&'static str> {
-    match name {
-        "calc" => Some("calc"),
-        "linarith_chain" => Some("linarith_chain"),
-        "expose" => Some("expose"),
-        "unfold_eq" => Some("unfold_eq"),
-        "ext_pi" => Some("ext_pi"),
-        "ext_sigma" => Some("ext_sigma"),
-        "omega" => Some("omega"),
-        "rw" => Some("rw"),
-        "rw_then" => Some("rw_then"),
-        "rewrite" => Some("rewrite"),
-        "simp" => Some("simp"),
-        "finite_cases" => Some("finite_cases"),
-        "rewrite_exact" => Some("rewrite_exact"),
-        "frame" => Some("frame"),
-        "chain_eq" => Some("chain_eq"),
-        "congr_args" => Some("congr_args"),
-        "nat_ring" => Some("nat_ring"),
-        "defer" => Some("defer"),
-        "apply" => Some("apply"),
-        _ => None,
-    }
-}
-
 pub(super) fn is_tactic(name: &str) -> bool {
-    tactic_name(name).is_some()
+    matches!(name, "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+        | "omega" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
+        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
 
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        if let Some(producer) = self.module.producers.get(name) {
+            return self.produce(producer.as_ref(), args, goal, d);
+        }
         match name {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
@@ -77,6 +57,9 @@ impl Elab<'_, '_> {
         let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
         let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
         let name = self.ast[n.kind];
+        if self.module.producers.contains_key(name) && !self.unbound(h, name) {
+            return Err(err("tactic producer is shadowed"));
+        }
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
@@ -430,7 +413,7 @@ impl Elab<'_, '_> {
 
     fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }
 
-    fn kernel_term(&mut self, t: Local) -> Result<E> {
+    pub(super) fn kernel_term(&mut self, t: Local) -> Result<E> {
         let x = self.a.zonk(t)?;
         self.a.kernel_expr(x, &mut Default::default(), 0)
     }
@@ -451,7 +434,7 @@ impl Elab<'_, '_> {
         Ok((term, ty))
     }
 
-    fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
+    pub(super) fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
         let (x,t) = self.infer(i,d).map_err(|mut e| {
             if e.message == "unknown primitive or wrong arity" { e.message = "unknown name or wrong arity".into(); }
             e
@@ -459,7 +442,7 @@ impl Elab<'_, '_> {
         self.checked_argument(i, x, t)
     }
 
-    fn domains(&mut self) -> Result<Vec<E>> {
+    pub(super) fn domains(&mut self) -> Result<Vec<E>> {
         (0..self.ctx.len()).map(|i| self.kernel_term(self.ctx[i].1)).collect()
     }
 

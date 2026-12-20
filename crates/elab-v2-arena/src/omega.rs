@@ -85,7 +85,7 @@ impl Module {
         let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
             if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
         let (by,omega) = (by || loops,omega || loops);
-        if !by { return Err(original) }
+        if !by && original.message != hooks::SYNC { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
         let new_acc = loops && state.decreases.is_none();
