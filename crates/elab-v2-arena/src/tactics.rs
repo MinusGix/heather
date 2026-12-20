@@ -50,13 +50,28 @@ impl Elab<'_, '_> {
         self.a.kernel_expr(x, &mut Default::default(), 0)
     }
 
+    // Producers may discard any input. Check deferred conversions (notably
+    // Refl endpoints) before dispatch, under the locals used by term or type.
+    fn checked_argument(&mut self, i: Index, x: Local, ty: Local) -> Result<(E,E)> {
+        self.resolve()?;
+        let term = self.kernel_term(x)?;
+        let ty = self.kernel_term(ty)?;
+        let (ctx, levels) = self.tactic_ctx(&ty, std::slice::from_ref(&term))?;
+        let candidate = k::Decl::Def {
+            univ_params: levels, ty: bind(&ctx, ty.clone(), false),
+            body: bind(&ctx, term.clone(), true), reducible: false,
+        };
+        self.state().env.check_decl(&candidate, GAS)
+            .map_err(|e| Box::<Error>::from(e).at(self.ast[i].span))?;
+        Ok((term, ty))
+    }
+
     fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
         let (x,t) = self.infer(i,d).map_err(|mut e| {
             if e.message == "unknown primitive or wrong arity" { e.message = "unknown name or wrong arity".into(); }
             e
         })?;
-        self.resolve()?;
-        Ok((self.kernel_term(x)?,self.kernel_term(t)?))
+        self.checked_argument(i, x, t)
     }
 
     fn domains(&mut self) -> Result<Vec<E>> {
@@ -298,8 +313,7 @@ impl Elab<'_, '_> {
     }
     // A local argument can expand to an entire omega derivation. Rewrite
     // under fresh hypotheses so the producer need not repeatedly infer
-    // those proofs. Keep every actual argument for K1 to check in the
-    // result. If matching needs a concrete term, retry the ordinary path
+    // those proofs. If matching needs a concrete term, retry the ordinary path
     // (which also reports errors in the original context).
     fn rewrite_with_locals(&mut self, goal: &E, options: &[(bool, Option<usize>)],
         types: &[E], proofs: &[E]) -> Result<E> {
@@ -314,14 +328,6 @@ impl Elab<'_, '_> {
         }).collect::<Vec<_>>();
         let proof = Simp::in_context(&self.state().env, levels, &ctx)
             .rw_then(&goal, &steps, &var(0)).map_err(|_| err("abstract rewrite failed"))?;
-        // A conversion under a binder can erase a rule. In that case keep
-        // the application explicit so K1 checks even the unused arguments.
-        let mut used = vec![false; ctx.len()];
-        mark(&proof, 0, &mut used, &mut fuel)?;
-        let base = ctx.len() - proofs.len();
-        if used[base..].contains(&false) {
-            return Ok(bind(&ctx[base..], proof, true).apps(proofs.iter().cloned()));
-        }
         Ok(fuel.replace(&proof, proofs, 0, 0)?)
     }
 
@@ -431,7 +437,7 @@ impl Elab<'_, '_> {
                 e.message = format!("nat_ring law {} failed: {}",terms.len()-1,e.message);
                 e
             })?;
-            terms.push(self.kernel_term(proof)?);
+            terms.push(self.checked_argument(arg.kind.value, proof, want)?.0);
         }
         Ok(terms)
     }

@@ -160,11 +160,24 @@ fn failed_rewrites_show_residual_endpoints() {
     }
 }
 
+fn rejected_argument(m: &mut Module, src: &str, argument: &str) {
+    let before = m.len();
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let e = m.extend_with(&ast, |_| panic!("published invalid proof")).unwrap_err();
+    assert_eq!(&src[e.span], argument, "{e:?}");
+    assert_eq!(e.message, "tactic kernel: Mismatch");
+    assert!(!e.is_resource_error());
+    assert_eq!(m.len(), before);
+    assert_eq!(m.lookup("rejected"), None);
+}
+
 #[test]
 fn polynomial_goals_and_operations() {
     let mut m = elaborate("
         axiom add: Nat -> Nat -> Nat;
         axiom mul: Nat -> Nat -> Nat;
+        axiom fake(p: 0 == 1): Pi(|x: Nat| add(x, 0) == x);
         axiom az(x: Nat): add(x, 0) == x;
         axiom za(x: Nat): add(0, x) == x;
         axiom next(x: Nat, y: Nat): add(x, Succ(y)) == Succ(add(x, y));
@@ -177,6 +190,9 @@ fn polynomial_goals_and_operations() {
         axiom dist(x: Nat, y: Nat, z: Nat): mul(x, add(y, z)) == add(mul(x, y), mul(x, z));
     ").unwrap();
     let block = "by { nat_ring(add, mul, az, za, next, aa, ac, mz, ms, ma, mc, dist) }";
+    let invalid = block.replace("az,", "fake(Refl()),");
+    rejected_argument(&mut m, &format!("theorem rejected(x: Nat): x == x = {invalid};"), "fake(Refl())");
+    m.extend(&parse_file(&format!("theorem rejected(x: Nat): x == x = {block};"))).unwrap();
     let src = format!("theorem twice(x: Nat): mul(2, x) == add(x, x) = {block};");
     m.extend(&parse_file(&src)).unwrap();
     for (call, blame, reason) in [
@@ -615,7 +631,7 @@ fn wire_batch_preserves_nominals_and_shared_universe_roots() {
 
 #[test]
 fn local_rules_preservation_and_enumerations() {
-    elaborate("
+    let mut m = elaborate("
         inductive Bool { False, True }
         fn flip(b: Bool) -> Bool { match b { False => True, True => False } }
         theorem involution(b: Bool): flip(flip(b)) == b = by finite_cases(b);
@@ -628,9 +644,16 @@ fn local_rules_preservation_and_enumerations() {
         fn Below(d: Nat, r: Nat -> Nat, s: Nat -> Nat) -> Sort {
             Pi(|j: Nat| lower(d, j) -> s(j) == r(j))
         }
+        axiom bad(p: 0 == 1): Pi(|d: Nat| lower(Succ(d), d));
+    ").unwrap();
+    rejected_argument(&mut m, "
+        theorem rejected(d: Nat, r,s,t: Nat -> Nat, p: Below(d,r,s), q: Below(Succ(d),s,t)):
+            Below(d,r,t) = by frame(bad(Refl()), weaken, p, q);
+    ", "bad(Refl())");
+    m.extend(&parse_file("
         theorem composed(d: Nat, r,s,t: Nat -> Nat, p: Below(d,r,s), q: Below(Succ(d),s,t)):
             Below(d,r,t) = by frame(previous, weaken, p, q);
-    ").unwrap();
+    ")).unwrap();
 }
 
 #[test]
@@ -702,7 +725,8 @@ fn rewrite_checks_inline_rule_dropped_by_conversion() {
     let ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     let error = m.extend_with(&ast, |_| panic!("published invalid rule")).unwrap_err();
-    assert_eq!(error.message, "K1 rejected declaration");
+    assert_eq!(error.message, "tactic kernel: Mismatch");
+    assert_eq!(&src[error.span], "law(z, Refl())");
     assert_eq!(m.len(), before);
     assert_eq!(m.lookup("retry"), None);
     m.extend(&parse_file(&src.replace("law(z, Refl())", "good"))).unwrap();

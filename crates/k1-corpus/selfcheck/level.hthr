@@ -76,12 +76,12 @@ fn as_nat(x: Digits) → Nat {
 // A tree presents a sparse max. Evaluation at zero includes every offset
 // in the floor, even when there is no explicit constant leaf.
 inductive LevelExpr {
-    Lit(n: Nat), Wide(value: Digits), Atom(p: Nat, offset: Nat), Max(a: LevelExpr, b: LevelExpr),
+    Lit(n: Nat), Wide(value: Digits), Atom(p: Nat, offset: Digits), Max(a: LevelExpr, b: LevelExpr),
 }
 fn level_eval(l: LevelExpr, v: Nat → Nat) → Nat {
     match l {
         Lit(n) => n, Wide(x) => as_nat(x),
-        Atom(p, k) => plus(v(p), k),
+        Atom(p, k) => plus(v(p), as_nat(k)),
         Max(a, b) => larger(level_eval(a, v), level_eval(b, v)),
     }
 }
@@ -89,21 +89,21 @@ fn floor(l: LevelExpr) → Nat { level_eval(l, |i: Nat| 0) }
 fn next_level(l: LevelExpr) → LevelExpr {
     match l {
         Lit(n) => Lit(Succ(n)), Wide(x) => Wide(increment(x)),
-        Atom(p, k) => Atom(p, Succ(k)),
+        Atom(p, k) => Atom(p, increment(k)),
         Max(a, b) => Max(next_level(a), next_level(b)),
     }
 }
 fn valid(l: LevelExpr, universes: Nat) → Bool {
     match l {
         Lit(_) => True, Wide(x) => fits_width(x, 8),
-        Atom(p, _) => le(Succ(p), universes),
+        Atom(p, k) => both(at_most(Succ(p), universes), fits_width(k, 8)),
         Max(a, b) => both(valid(a, universes), valid(b, universes)),
     }
 }
-fn covers(l: LevelExpr, p, k: Nat) → Bool {
+fn covers(l: LevelExpr, p: Nat, k: Digits) → Bool {
     match l {
         Lit(_) => False, Wide(_) => False,
-        Atom(q, j) => both(same(p, q), le(k, j)),
+        Atom(q, j) => both(byte_eq(p, q), compare_digits(k, j, True)),
         Max(a, b) => either(covers(a, p, k), covers(b, p, k)),
     }
 }
@@ -111,7 +111,7 @@ fn wide_le(x: Digits, r: LevelExpr) → Bool {
     match r {
         Lit(n) => compare_digits(x, digits(n), True),
         Wide(y) => compare_digits(x, y, True),
-        Atom(_, k) => compare_digits(x, digits(k), True),
+        Atom(_, k) => compare_digits(x, k, True),
         Max(a, b) => either(wide_le(x, a), wide_le(x, b)),
     }
 }
@@ -119,7 +119,7 @@ fn literal_le(n: Nat, r: LevelExpr) → Bool {
     match r {
         Lit(m) => le(n, m),
         Wide(y) => compare_digits(digits(n), y, True),
-        Atom(_, k) => le(n, k),
+        Atom(_, k) => compare_digits(digits(n), k, True),
         Max(a, b) => either(literal_le(n, a), literal_le(n, b)),
     }
 }
@@ -137,9 +137,63 @@ theorem level_eval_max(a, b: LevelExpr, v: Nat → Nat):
 theorem level_le_max(a, b, c: LevelExpr):
     level_le(Max(a, b), c) = both(level_le(a, c), level_le(b, c)) { Refl() }
 theorem subsumed_floor():
-    level_eq(Max(Lit(2), Max(Atom(0, 1), Atom(0, 2))), Atom(0, 2)) = True { Refl() }
+    level_eq(Max(Lit(2), Max(Atom(0, digits(1)), Atom(0, digits(2)))), Atom(0, digits(2))) = True { Refl() }
 
 theorem literal_le_refl(n: Nat): level_le(Lit(n), Lit(n)) = True {
     match n { Zero => Refl(), Succ(i) with (ih) => ih }
 }
-theorem distinct_atoms(): level_le(Atom(0, 0), Atom(1, 2)) = False { Refl() }
+theorem distinct_atoms(): level_le(Atom(0, digits(0)), Atom(1, digits(2))) = False { Refl() }
+
+// Addition stays bytewise even for offsets near u64::MAX. A ninth
+// digit survives until valid checks the instantiated signature.
+fn add_digits(x, y: Digits, carry: Nat) → Digits {
+    match x generalizing (y, carry) {
+        Done => match carry { Zero => y, Succ(_) => increment(y) },
+        Digit(a, h) with (go) => match y {
+            Done => match carry { Zero => Digit(a, h), Succ(_) => increment(Digit(a, h)) },
+            Digit(b, k) => match fits(plus(plus(a, b), carry)) {
+                True => Digit(plus(plus(a, b), carry), go(k, 0)),
+                False => Digit(subtract(plus(plus(a, b), carry), 256), go(k, 1)),
+            },
+        },
+    }
+}
+fn offset(l: LevelExpr, k: Digits) → LevelExpr {
+    match l {
+        Lit(n) => Wide(add_digits(digits(n), k, 0)),
+        Wide(x) => Wide(add_digits(x, k, 0)),
+        Atom(p, x) => Atom(p, add_digits(x, k, 0)),
+        Max(a, b) with (f, g) => Max(f, g),
+    }
+}
+inductive Levels { NoneL, MoreL(l: LevelExpr, tail: Levels) }
+fn argument(ls: Levels, i: Nat) → LevelExpr {
+    match ls generalizing (i) {
+        NoneL => Lit(0),
+        MoreL(l, _) with (go) => match i { Zero => l, Succ(j) => go(j) },
+    }
+}
+fn specialize(l: LevelExpr, ls: Levels) → LevelExpr {
+    match l {
+        Lit(n) => Lit(n), Wide(x) => Wide(x),
+        Atom(p, k) => offset(argument(ls, p), k),
+        Max(a, b) with (f, g) => Max(f, g),
+    }
+}
+fn map_levels(ls: Levels, f: LevelExpr → LevelExpr) → Levels {
+    match ls { NoneL => NoneL, MoreL(l, _) with (rest) => MoreL(f(l), rest) }
+}
+fn levels_ok(ls: Levels, u: Nat) → Bool {
+    match ls { NoneL => True, MoreL(l, _) with (rest) => both(valid(l, u), rest) }
+}
+fn arity(ls: Levels) → Nat {
+    match ls { NoneL => 0, MoreL(_, _) with (rest) => Succ(rest) }
+}
+fn levels_eq(ls, rs: Levels) → Bool {
+    match ls generalizing (rs) {
+        NoneL => match rs { NoneL => True, _ => False },
+        MoreL(l, _) with (go) => match rs {
+            NoneL => False, MoreL(r, tail) => both(level_eq(l, r), go(tail)),
+        },
+    }
+}

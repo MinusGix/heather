@@ -892,6 +892,38 @@ fn recursive_domains_use_the_child() {
 }
 
 #[test]
+fn recursive_shadowed_accumulator() {
+    check_nat_probes("
+        fn f(n: Nat, x: Nat) -> Nat { match n { Zero => x, Succ(x) => f(n := x, x := x) } }
+        fn g(n: Nat, x: Nat) -> Nat { match n { Zero => x, Succ(k) => g(n := k, x := k) } }
+        fn h(n: Nat, x: Nat) -> Nat {
+            match n { Zero => x, Succ(k) => { let x := Succ(k); h(k, x := x) } }
+        }
+        fn shadowed -> Nat { f(3, 7) }
+        fn renamed -> Nat { g(3, 7) }
+        fn base -> Nat { f(0, 7) }
+        fn local -> Nat { h(3, 7) }
+    ", &[("shadowed", 0), ("renamed", 0), ("base", 7), ("local", 1)]);
+    let duplicate = "fn f(n: Nat, x: Nat) -> Nat {
+        match n { Zero => x, Succ(x, x) => f(n := x, x := x) }
+    }";
+    assert_eq!(run(duplicate).unwrap_err(), "duplicate binder");
+}
+
+#[test]
+fn recursive_argument_order() {
+    for (args, error) in [
+        ("7, n := k", "duplicate argument"),
+        ("n := k, 7", "positional argument after named argument"),
+    ] {
+        let src = format!("fn f(n: Nat, x: Nat) -> Nat {{
+            match n {{ Zero => x, Succ(k) => f({args}) }}
+        }}");
+        assert_eq!(run(&src).unwrap_err(), error);
+    }
+}
+
+#[test]
 fn recursive_names_and_defaults() {
     check_nat_probes("
         fn f(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(f(n := k)) } }

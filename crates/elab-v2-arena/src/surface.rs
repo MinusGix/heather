@@ -203,20 +203,27 @@ impl Elab<'_, '_> {
         &self, header: &s::Header, args: &[s::Node<s::Arg>],
     ) -> Result<(Vec<Option<Index>>, Vec<Index>)> {
         let mut inputs = vec![None; header.params.len()];
+        let mut positions = header.params.iter().enumerate()
+            .filter(|(_, p)| matches!(p.kind.mode, Mode::Explicit | Mode::Mut));
+        let mut named_explicit = false;
+        let mut trailing = Vec::new();
         for arg in args {
-            if let Some(name) = arg.kind.name {
+            let i = if let Some(name) = arg.kind.name {
                 let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
                     .ok_or("unexpected named argument")?;
-                ensure(inputs[i].replace(arg.kind.value).is_none(), "duplicate argument")?;
-            }
+                named_explicit |= matches!(header.params[i].kind.mode, Mode::Explicit | Mode::Mut);
+                i
+            } else {
+                ensure(!named_explicit, "positional argument after named argument")?;
+                let Some((i, _)) = positions.next() else {
+                    trailing.push(arg.kind.value);
+                    continue;
+                };
+                i
+            };
+            ensure(inputs[i].replace(arg.kind.value).is_none(), "duplicate argument")?;
         }
-        let mut positional = args.iter().filter(|a| a.kind.name.is_none()).map(|a| a.kind.value);
-        for (slot, p) in inputs.iter_mut().zip(&header.params) {
-            if slot.is_none() && matches!(p.kind.mode, Mode::Explicit | Mode::Mut) {
-                *slot = positional.next();
-            }
-        }
-        Ok((inputs, positional.collect()))
+        Ok((inputs, trailing))
     }
 
     fn recursive_call(

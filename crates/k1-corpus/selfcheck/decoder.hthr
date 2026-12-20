@@ -53,16 +53,47 @@ fn monomorphic(xs: List<Nat>) → Parsed<Nat> {
         },
     }
 }
+
+fn short_word(xs: List<Nat>) → Parsed<Nat> {
+    match word(2, xs) { Invalid => Invalid, Read(w, rest) => Read(as_nat(w), rest) }
+}
+// The native wire format is already a sparse normal form. Reject
+// noncanonical records even in unreachable nodes.
+fn offsets(n: Nat, floor_value, lo: Digits, acc: LevelExpr, xs: List<Nat>) → Parsed<LevelExpr> {
+    match n generalizing (lo, acc, xs) {
+        Zero => Read(acc, xs),
+        Succ(_) with (go) => match word(2, xs) {
+            Invalid => Invalid,
+            Read(p, tail) => match word(8, tail) {
+                Invalid => Invalid,
+                Read(k, rest) => match both(compare_digits(k, floor_value, True),
+                    both(compare_digits(lo, p, True), compare_digits(p, Digit(255, Digit(255, Done)), False))) {
+                    False => Invalid, True => go(increment(p), Max(acc, Atom(as_nat(p), k)), rest),
+                },
+            },
+        },
+    }
+}
+fn literal(w: Digits) → LevelExpr {
+    match w {
+        Done => Lit(0), Digit(b, h) => match h { Done => Lit(b), Digit(_, _) => Wide(w) },
+    }
+}
 fn read_level(xs: List<Nat>) → Parsed<LevelExpr> {
     match word(8, xs) {
         Invalid => Invalid,
-        Read(w, tail) => match padding(4, tail) {
+        Read(w, tail) => match bounded(Digit(255, Digit(255, Done)), tail) {
+            Invalid => Invalid, Read(n, rest) => offsets(n, w, Done, literal(w), rest),
+        },
+    }
+}
+fn levels(n: Nat, xs: List<Nat>) → Parsed<Levels> {
+    match n generalizing (xs) {
+        Zero => Read(NoneL, xs),
+        Succ(_) with (go) => match read_level(xs) {
             Invalid => Invalid,
-            Read(_, rest) => match w {
-                Done => Read(Lit(0), rest),
-                Digit(b, h) => match h {
-                    Done => Read(Lit(b), rest), Digit(_, _) => Read(Wide(w), rest),
-                },
+            Read(l, tail) => match go(tail) {
+                Invalid => Invalid, Read(ls, rest) => Read(MoreL(l, ls), rest),
             },
         },
     }
@@ -94,7 +125,7 @@ fn child(tab: Dag, xs: List<Nat>) → NodeRead {
 fn expressions(tab: Dag) → Table {
     match tab {
         NoNodes => Vacant,
-        Stored(i, e, _, _) with (older) => Entry(i, e, older),
+        Stored(i, e, _, _) with (older) => Entry(i, e, 0, Rigid, older),
     }
 }
 
@@ -154,19 +185,21 @@ fn compound(tag: Nat, tab: Dag, xs: List<Nat>) → NodeRead {
 // recursor), so even a full signature fits in three bytes. A local
 // index is bounded by the native depth limit. Unused nodes may still
 // contain any u32, and only fail if reached during checking.
-fn index_expr(tag: Nat, w: Digits) → Expr {
+fn index_expr(tag: Nat, w: Digits, ls: Levels) → Expr {
     match fits_width(w, 3) {
         False => Unresolved(tag, w),
-        True => match tag { Zero => Var(as_nat(w)), Succ(_) => Const(as_nat(w)) },
+        True => match tag { Zero => Var(as_nat(w)), Succ(_) => Const(as_nat(w), ls) },
     }
 }
 fn indexed(tag: Nat, xs: List<Nat>) → NodeRead {
     match word(4, xs) {
         Invalid => BadNode,
         Read(w, rest) => match tag {
-            Zero => ReadNode(index_expr(tag, w), 1, rest),
-            Succ(_) => match padding(4, rest) {
-                Invalid => BadNode, Read(_, tail) => ReadNode(index_expr(tag, w), 1, tail),
+            Zero => ReadNode(index_expr(tag, w, NoneL), 1, rest),
+            Succ(_) => match bounded(node_limit(), rest) {
+                Invalid => BadNode, Read(n, tail) => match levels(n, tail) {
+                    Invalid => BadNode, Read(ls, end) => ReadNode(index_expr(tag, w, ls), 1, end),
+                },
             },
         },
     }
@@ -223,7 +256,7 @@ fn nodes(n, i: Nat, tab: Dag, xs: List<Nat>) → Parsed<Table> {
 }
 
 inductive Extension { Reject, Extend(next: Nat, globals: Table, rest: List<Nat>) }
-inductive Definition { Define(ty: Expr, body: Expr) }
+inductive Definition { Define(ty: Expr, body: Expr, flag: Nat) }
 fn read_def(tab: Table, xs: List<Nat>) → Parsed<Definition> {
     match reference(tab, xs) {
         Invalid => Invalid,
@@ -232,58 +265,95 @@ fn read_def(tab: Table, xs: List<Nat>) → Parsed<Definition> {
             Read(body, flags) => match uncons(flags) {
                 End => Invalid,
                 More(flag, rest) => match at_most(flag, 1) {
-                    False => Invalid, True => Read(Define(t, body), rest),
+                    False => Invalid, True => Read(Define(t, body, flag), rest),
                 },
             },
         },
     }
 }
-fn definition(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
+fn definition(tab, g: Table, i, u: Nat, xs: List<Nat>) → Extension {
     match read_def(tab, xs) {
         Invalid => Reject,
         Read(d, rest) => match d {
-            Define(t, body) => match admit(g, i, t, body) {
+            Define(t, body, flag) => match admit(g, i, u, t, body, flag) {
                 Err(_) => Reject, Ok(h) => Extend(Succ(i), h, rest),
             },
         },
     }
 }
 
-// One non-indexed family, arbitrary uniform parameters and constructors.
-// Plain fields may depend on parameters and earlier fields. Check every
-// user-supplied domain against the signature from before the block.
-fn parameters(n: Nat, tab, g: Table, c: Ctx, xs: List<Nat>) → Parsed<Ctx> {
+fn width(xs: List<Nat>) → Parsed<Nat> { bounded(Digit(160, Done), xs) }
+fn terms(n: Nat, tab: Table, c: Ctx, xs: List<Nat>) → Parsed<Ctx> {
     match n generalizing (c, xs) {
         Zero => Read(c, xs),
-        Succ(k) with (go) => match reference(tab, xs) {
+        Succ(_) with (go) => match reference(tab, xs) {
+            Invalid => Invalid, Read(t, tail) => go(Bind(t, c), tail),
+        },
+    }
+}
+fn telescope(tab: Table, xs: List<Nat>) → Parsed<Ctx> {
+    match width(xs) { Invalid => Invalid, Read(n, tail) => terms(n, tab, Closed, tail) }
+}
+fn recursive_field(tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
+    match short_word(xs) {
+        Invalid => Invalid,
+        Read(i, tail) => match telescope(tab, tail) {
             Invalid => Invalid,
-            Read(t, tail) => match domain_ok(g, c, t, False, Lit(0)) {
-                False => Invalid, True => go(Bind(t, c), tail),
+            Read(tele, rest) => match telescope(tab, rest) {
+                Invalid => Invalid, Read(ix, end) => Read(Recursive(i, tele, ix, fs), end),
             },
         },
     }
 }
-
-// Direct recursive children form a suffix. No subsequent user domain
-// can depend on a child. Each Rec names member 0 with empty tele and
-// indices, so its type is the same family at the uniform parameters.
-fn fields(n: Nat, tab, g: Table, c: Ctx, target: Expr, l: LevelExpr, recursive: Bool, xs: List<Nat>) → Parsed<Expr> {
-    match n generalizing (c, target, recursive, xs) {
-        Zero => Read(close_pi(c, target), xs),
-        Succ(k) with (go) => match uncons(xs) {
+fn fields(n: Nat, tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
+    match n generalizing (fs, xs) {
+        Zero => Read(fs, xs),
+        Succ(_) with (go) => match uncons(xs) {
             End => Invalid,
-            More(tag, tail) => match byte_eq(tag, 1) {
-                True => match padding(10, tail) {
-                    Invalid => Invalid,
-                    Read(_, rest) => go(Bind(target, c), shift(target, 1, 0), True, rest),
+            More(tag, tail) => match tag {
+                Zero => match reference(tab, tail) {
+                    Invalid => Invalid, Read(t, rest) => go(Plain(t, fs), rest),
                 },
-                False => match either(recursive, at_most(1, tag)) {
-                    True => Invalid,
-                    False => match reference(tab, tail) {
+                Succ(j) => match j {
+                    Succ(_) => Invalid,
+                    Zero => match recursive_field(tab, fs, tail) {
+                        Invalid => Invalid, Read(next, rest) => go(next, rest),
+                    },
+                },
+            },
+        },
+    }
+}
+fn constructors(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Ctors> {
+    match n generalizing (xs) {
+        Zero => Read(NoCtors, xs),
+        Succ(_) with (go) => match width(xs) {
+            Invalid => Invalid,
+            Read(k, tail) => match fields(k, tab, NoFields, tail) {
+                Invalid => Invalid,
+                Read(fs, rest) => match telescope(tab, rest) {
+                    Invalid => Invalid,
+                    Read(ix, more) => match go(more) {
+                        Invalid => Invalid, Read(cs, end) => Read(Ctor(fs, ix, cs), end),
+                    },
+                },
+            },
+        },
+    }
+}
+fn members(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Members> {
+    match n generalizing (xs) {
+        Zero => Read(NoMembers, xs),
+        Succ(_) with (go) => match telescope(tab, xs) {
+            Invalid => Invalid,
+            Read(ix, tail) => match read_level(tail) {
+                Invalid => Invalid,
+                Read(l, rest) => match width(rest) {
+                    Invalid => Invalid,
+                    Read(k, body) => match constructors(k, tab, body) {
                         Invalid => Invalid,
-                        Read(t, rest) => match domain_ok(g, c, t, True, l) {
-                            False => Invalid,
-                            True => go(Bind(t, c), shift(target, 1, 0), False, rest),
+                        Read(cs, more) => match go(more) {
+                            Invalid => Invalid, Read(ms, end) => Read(Member(ix, l, cs, ms), end),
                         },
                     },
                 },
@@ -291,62 +361,36 @@ fn fields(n: Nat, tab, g: Table, c: Ctx, target: Expr, l: LevelExpr, recursive: 
         },
     }
 }
-fn constructor(tab, g: Table, params: Ctx, i: Nat, l: LevelExpr, xs: List<Nat>) → Parsed<Expr> {
-    match bounded(Digit(160, Done), xs) {
-        Invalid => Invalid,
-        Read(n, tail) => match fields(n, tab, g, params, applied(params, i, 0), l, False, tail) {
-            Invalid => Invalid,
-            Read(t, results) => match padding(4, results) {
-                Invalid => Invalid, Read(_, rest) => Read(t, rest),
-            },
-        },
-    }
-}
-fn constructors(n: Nat, tab, g, out: Table, params: Ctx, i, j: Nat, l: LevelExpr, xs: List<Nat>) → Extension {
-    match n generalizing (out, j, xs) {
-        // Reserve the polymorphic recursor ID without exposing it as a monomorphic constant.
-        Zero => Extend(Succ(j), out, xs),
-        Succ(k) with (go) => match constructor(tab, g, params, i, l, xs) {
-            Invalid => Reject, Read(t, tail) => go(Entry(j, t, out), Succ(j), tail),
-        },
-    }
-}
-fn member(tab, g: Table, params: Ctx, i, p: Nat, xs: List<Nat>) → Extension {
-    match read_level(xs) {
+fn block(tab, g: Table, base, u: Nat, xs: List<Nat>) → Extension {
+    match telescope(tab, xs) {
         Invalid => Reject,
-        Read(l, tail) => match bounded(Digit(160, Done), tail) {
+        Read(params, tail) => match width(tail) {
             Invalid => Reject,
-            Read(n, rest) => match both(valid(next_level(l), 0), at_most(Succ(plus(p, n)), 160)) {
-                False => Reject,
-                True => constructors(n, tab, g, Entry(i, close_pi(params, ESort(l)), g),
-                    params, i, Succ(i), l, rest),
-            },
-        },
-    }
-}
-fn block(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
-    match bounded(Digit(160, Done), xs) {
-        Invalid => Reject,
-        Read(p, tail) => match parameters(p, tab, g, Closed, tail) {
-            Invalid => Reject,
-            Read(params, members) => match bounded(Digit(1, Done), members) {
+            Read(m, rest) => match members(m, tab, rest) {
                 Invalid => Reject,
-                Read(m, indices) => match padding(4, indices) {
-                    Invalid => Reject,
-                    Read(_, rest) => match byte_eq(m, 1) {
-                        False => Reject, True => member(tab, g, params, i, p, rest),
-                    },
+                Read(ms, end) => match signatures(ms, g, params, base, u, m, total(ms)) {
+                    Failed => Reject,
+                    Built(out, prefix) => Extend(plus(plus(base, plus(m, total(ms))), m),
+                        recursors(ms, out, prefix, base, u, size(params), plus(m, total(ms)), 0), end),
                 },
             },
         },
     }
 }
 fn declaration(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
-    match monomorphic(xs) {
-        Invalid => Reject,
-        Read(tag, tail) => match byte_eq(tag, 1) {
-            True => definition(tab, g, i, tail),
-            False => match byte_eq(tag, 2) { True => block(tab, g, i, tail), False => Reject },
+    match uncons(xs) {
+        End => Reject,
+        More(tag, body) => match word(2, body) {
+            Invalid => Reject,
+            Read(u, tail) => match byte_eq(tag, 1) {
+                True => definition(tab, g, i, as_nat(u), tail),
+                False => match byte_eq(tag, 2) {
+                    False => Reject,
+                    True => match compare_digits(u, Digit(255, Digit(255, Done)), False) {
+                        False => Reject, True => block(tab, g, i, as_nat(u), tail),
+                    },
+                },
+            },
         },
     }
 }
@@ -406,7 +450,7 @@ fn nat_body(tab: Table, xs: List<Nat>) → Nat {
         Read(d, rest) => match uncons(rest) {
             More(_, _) => 0,
             End => match d {
-                Define(t, body) => match t { ENat => numeral(body), _ => 0 },
+                Define(t, body, _) => match t { ENat => numeral(body), _ => 0 },
             },
         },
     }

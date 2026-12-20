@@ -678,6 +678,56 @@ impl Elab<'_, '_> {
         }
     }
 
+    // Record the scope of each field and IH, excluding the arm's constructor
+    // head. A bare nested pattern may be a nullary constructor, so until
+    // specialization establishes its carrier, conservatively allow shadowing.
+    fn arm_scopes(&self, arms: &[s::Node<s::Arm>], scopes: &mut HashMap<SymId, Vec<Span>>) {
+        let mut pending = Vec::new();
+        for arm in arms {
+            if let Pattern::Path(_, Some(fields)) = &self.ast[arm.kind.pat].kind {
+                pending.extend_from_slice(fields);
+            }
+            pending.extend_from_slice(arm.kind.ih.as_deref().unwrap_or_default());
+            while let Some(pat) = pending.pop() {
+                match &self.ast[pat].kind {
+                    Pattern::Path(_, Some(fields)) | Pattern::Tuple(fields) =>
+                        pending.extend_from_slice(fields),
+                    Pattern::Path(path, None) if path.len() == 1 =>
+                        scopes.entry(path[0].kind).or_default().push(self.ast[arm.kind.body].span),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // A path denotes a header binding only outside all inner scopes of
+    // that symbol. Let bindings start after their own initializer.
+    fn recursive_scopes(
+        &self, arms: &[s::Node<s::Arm>], nodes: &[s::Node<X>],
+    ) -> HashMap<SymId, Vec<Span>> {
+        let mut scopes = HashMap::new();
+        self.arm_scopes(arms, &mut scopes);
+        for node in nodes {
+            match &node.kind {
+                X::Match(_, _, _, nested) => self.arm_scopes(nested, &mut scopes),
+                X::Lambda(params, body) => for p in params {
+                    scopes.entry(p.kind.name.kind).or_default().push(self.ast[*body].span);
+                },
+                X::Block(stmts, _) => for &stmt in stmts {
+                    match self.ast[stmt].kind {
+                        s::Stmt::Bind { name, value, .. } => scopes.entry(name.kind).or_default()
+                            .push(Span { start: self.ast[value].span.end, end: node.span.end }),
+                        s::Stmt::For { capture, body, .. } => scopes.entry(capture.kind).or_default()
+                            .push(self.ast[body].span),
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        scopes
+    }
+
     pub(super) fn cases(
         &mut self, (scrutinee, names): (Index, &[s::Name]), arms: &[s::Node<s::Arm>], annotation: Option<Index>,
         expected: Option<E>, d: usize,
@@ -711,14 +761,20 @@ impl Elab<'_, '_> {
         {
             let parent = h.params.len() - 1 - parent as usize;
             let mut changed = 0u64;
-            for node in &self.ast.exprs[scrutinee.0 as usize..=last.kind.body.0 as usize] {
-                if let X::Call(f, args) = &node.kind
-                    && self.name(*f) == Some(self.ast[h.name.kind])
-                {
+            let nodes = &self.ast.exprs[scrutinee.0 as usize + 1..=last.kind.body.0 as usize];
+            let scopes = self.recursive_scopes(arms, nodes);
+            let refers_to = |id: Index, sym| {
+                let expr = &self.ast[id];
+                matches!(&expr.kind, X::Path(path) if path.len() == 1 && path[0].kind == sym)
+                    && !scopes.get(&sym).is_some_and(|ranges| ranges.iter().any(|r|
+                        r.start <= expr.span.start && expr.span.end <= r.end))
+            };
+            for node in nodes {
+                if let X::Call(f, args) = &node.kind && refers_to(*f, h.name.kind) {
                     let (inputs, _) = self.recursive_inputs(h, args)?;
                     for (i, (p, input)) in h.params.iter().zip(inputs).enumerate() {
                         if i != parent && matches!(p.kind.mode, Mode::Explicit | Mode::Mut)
-                            && input.and_then(|x| self.name(x)) != Some(self.ast[p.kind.name.kind])
+                            && !input.is_some_and(|x| refers_to(x, p.kind.name.kind))
                         {
                             changed |= 1 << i;
                         }
@@ -1265,8 +1321,10 @@ impl Elab<'_, '_> {
         for &name in &matrix.general {
             let head = self.a.whnf(self.module,target,d)?;
             let Pi(dom, cod) = self.a.get(head) else { return Err("expected generalized motive".into()) };
-            ensure(!first.bindings.iter().any(|&(_, n)| n == name), "duplicate binder")?;
-            self.ctx.push((Some(name), dom));
+            // The generalized parameter is still an outer binding, even
+            // though its lambda follows the pattern fields in the minor.
+            let shadowed = first.bindings.iter().any(|&(_, n)| n == name);
+            self.ctx.push(((!shadowed).then_some(name), dom));
             target = cod;
         }
         let mut value = self.check(body, target, d)?;
