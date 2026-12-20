@@ -404,22 +404,144 @@ inductive JBranches : Expr → Expr → Prop where
   | refl : path p → JBranches (.J m b p) b
   | trans : JBranches p q → JBranches q r → JBranches p r
 
-private theorem JBranches.descend {p q} (j : JBranches p q) :
-    ∀ {T}, HasType bare loops.raw p T → DomainTest T →
+theorem JBranches.descend {p q probe} (j : JBranches p q) :
+    ∀ {T}, HasType bare loops.raw p T → FocusTest probe T →
       natDepth q ≤ natDepth p ∧ sizeOf q < sizeOf p ∧
-      ∃ S, HasType bare loops.raw q S ∧ DomainTest S := by
+      ∃ S, HasType bare loops.raw q S ∧ FocusTest probe S := by
   induction j with
   | slot =>
     intro T h d
-    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, slotDomain h d⟩
+    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, slotFocus h d⟩
   | refl w =>
     intro T h d
-    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, pathDomain h d w⟩
+    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, pathFocus h d w⟩
   | trans _ _ ih ih' =>
     intro T h d
     obtain ⟨a,b,_,u,t⟩ := ih h d
     obtain ⟨c,e,r⟩ := ih' u t
     exact ⟨Nat.le_trans c a,Nat.lt_trans e b,r⟩
+
+theorem JBranches.endpoint {p q T right} (j : JBranches p q)
+    (h : HasType bare loops.raw p T) (d : EndpointTest right T) :
+    ∃ S, HasType bare loops.raw q S ∧ EndpointTest right S := by
+  induction j generalizing T with
+  | slot => exact slotEndpoint h d
+  | refl w => exact pathEndpoint h d w
+  | trans _ _ ih ih' =>
+    obtain ⟨_,u,t⟩ := ih h d
+    exact ih' u t
+
+private theorem Smaller.trans {a b c} (h : Smaller a b) (k : Smaller b c) : Smaller a c := by
+  rcases h with h|⟨u,v⟩ <;> rcases k with k|⟨x,y⟩
+  · exact .inl (Nat.lt_trans h k)
+  · exact .inl (Nat.lt_of_lt_of_le h x)
+  · exact .inl (Nat.lt_of_le_of_lt u k)
+  · exact .inr ⟨Nat.le_trans u x,Nat.lt_trans v y⟩
+
+/-- A smaller typed witness at a specified observation. Keeping the
+original bound allows successive descents to change the direct type. -/
+def FocusedBelow (probe : Probe) (bound q : Expr) :=
+  Smaller q bound ∧ ∃ S, Direct bare loops.raw q S ∧ FocusTest probe S
+
+namespace FocusedBelow
+
+variable {p : Probe} {f q r T : Expr}
+
+private theorem make (s : Smaller q f) (h : HasType bare loops.raw q T)
+    (t : FocusTest p T) : FocusedBelow p f q := ⟨s,directFocus h t⟩
+
+theorem branch (h : FocusedBelow p f q) (j : JBranches q r) :
+    FocusedBelow p f r := by
+  obtain ⟨s,_,v,d⟩ := h
+  obtain ⟨a,b,_,u,t⟩ := j.descend (.direct v) d
+  exact make (Smaller.trans (.inr ⟨a,b⟩) s) u t
+
+theorem fst (h : FocusedBelow p f (.Fst q)) : FocusedBelow (.domain p) f q := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | fst u => exact make (Smaller.trans (by right; simp [natDepth]) s) u (fstFocus u d)
+
+theorem snd (h : FocusedBelow p f (.Snd q)) (n : LoopNeutral q) :
+    FocusedBelow (.fiber p) f q := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | snd u => exact make (Smaller.trans (by right; simp [natDepth]) s) u (sndFocus u n d)
+
+theorem app {a} (h : FocusedBelow p f (.App q a)) (n : LoopNeutral a) (nv : LoopNonVar a) :
+    FocusedBelow (.fiber p) f q := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | freshApp => exact (nv 0 (.done Head.var.stop)).elim
+  | app u =>
+    exact make (Smaller.trans (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega) s)
+      u (appFocus u n nv d)
+
+theorem first {P a b} (h : FocusedBelow (.domain p) f (.Pair P a b)) :
+    FocusedBelow p f a := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | pair _ c u =>
+    exact make (Smaller.trans (by right; simp only [natDepth,Expr.Pair.sizeOf_spec]; constructor <;> omega) s)
+      u (d.sigmaDomain (.inr ⟨_,c⟩))
+
+theorem second {P a b} (h : FocusedBelow (.fiber p) f (.Pair P a b)) :
+    FocusedBelow p f b := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | pair _ c u w =>
+    exact make (Smaller.trans (by right; simp only [natDepth,Expr.Pair.sizeOf_spec]; constructor <;> omega) s)
+      w (d.sigmaFiber (.inr ⟨_,c⟩) u)
+
+theorem sndRedex {P a b} (h : FocusedBelow p f (.Snd (.Pair P a b))) :
+    FocusedBelow p f b := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | snd u =>
+    obtain ⟨_,w,t⟩ := (pairFocus u).2 d
+    refine make (Smaller.trans ?_ s) w t
+    right
+    simp only [natDepth,Expr.Snd.sizeOf_spec,Expr.Pair.sizeOf_spec]
+    constructor <;> omega
+
+theorem identity {C a} (h : FocusedBelow p f (.App (.Lam C (.Var 0)) a))
+    (ordinary : a ≠ .Var 0) : FocusedBelow p f a := by
+  obtain ⟨s,_,v,d⟩ := h
+  generalize eq : Expr.Lam C (.Var 0) = g at v
+  cases v with
+  | freshApp => exact (ordinary rfl).elim
+  | app u w =>
+    subst g
+    obtain ⟨_,_,_,t⟩ := betaBodyFocus u w d
+    refine make (Smaller.trans ?_ s) w (t rfl)
+    right
+    simp only [natDepth,Expr.App.sizeOf_spec]
+    constructor <;> omega
+
+theorem pathCases {m b} (h : FocusedBelow p f (.J m b q)) :
+    FocusedBelow p f b ∨ ∃ A x y, HasType bare loops.raw q (.Id A x y) ∧
+      LoopNeutral q ∧ (LoopNonVar q → LoopRelated A x y → FocusedBelow p f b) := by
+  obtain ⟨s,_,v,d⟩ := h
+  cases v with
+  | j u j mt bt =>
+    have next := make (p := p) (Smaller.trans (b := .J m b q)
+      (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) s) bt
+    rcases testedJ u j mt (.inl rfl) d with t|⟨n,k⟩
+    · exact .inl (next t)
+    -- Keep this constructive: a related nonvariable path gives descent.
+    exact .inr ⟨_,_,_,u,n,fun nv r => next (k nv r)⟩
+
+theorem nat {m b s} (h : FocusedBelow p f (.ElimNat m b s q)) :
+    ∃ n, FocusedBelow p f (iterateNat s b n) := by
+  obtain ⟨lt,_,v,d⟩ := h
+  rcases testedNatFocus (.direct v) d with u|⟨bt,t⟩
+  · obtain ⟨n,ht,t⟩ := unrollFocus (.direct v) d u
+    refine ⟨n+1,make (Smaller.trans (.inl ?_) lt) ht t⟩
+    have le := iterateDepth s b (n+1)
+    rw [natDepth]
+    omega
+  · exact ⟨0,make (Smaller.trans (by right; simp only [iterateNat,natDepth,Expr.ElimNat.sizeOf_spec]; constructor <;> omega) lt) bt t⟩
+
+end FocusedBelow
 
 def BlockedDomains (p : Expr) :=
   ∀ q, JBranches p q → ∃ S, Direct bare loops.raw q S ∧ DomainTest S ∧
@@ -450,11 +572,16 @@ private theorem freshSmaller (A b : Expr) : Smaller b (fresh (.Lam A b)) := by
     unfold Expr.shift at le
     omega
 
+/-- For a demanded Sigma domain either projection of the parameter
+would retype on the argument, strictly decreasing size. -/
+def BetaLimit (f A : Expr) :=
+  ∀ C U V, A = .Sigma U V → f ≠ .Lam C (.Fst (.Var 0)) ∧ f ≠ .Lam C (.Snd (.Var 0))
+
 inductive Critical : Expr → Prop where
   | app : HasType bare loops.raw f (.Pi A B) → HasType bare loops.raw a A →
       LoopTest (B.subst [a]) → LeastInput f (.Pi A B) (fun _ => True) →
       (LoopNeutral a → LoopNonVar a → LeastTyped a A) →
-      (∀ C i, f ≠ .Lam C (.Var i)) → Critical (.App f a)
+      (∀ C i, f ≠ .Lam C (.Var i)) → BetaLimit f A → Critical (.App f a)
   | fresh : loops.raw = A :: G → HasType bare G f (.Pi A B) → LoopTest B →
       (∀ b, f ≠ .Lam A b) → (∀ C i, f ≠ .Lam C (.Var i)) → Critical (fresh f)
   | fst : HasType bare loops.raw p (.Sigma A B) → LoopTest A →
@@ -487,7 +614,16 @@ private theorem criticalApp {f a T} (h : HasType bare loops.raw (.App f a) T)
     have test := directTest c d
     refine .app ft at' test (fun q depth lt qt _ =>
       small (.App q a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
-        (.direct (.app qt at')) test) ?_ ?_
+        (.direct (.app qt at')) test) ?_ ?_ ?_
+    case refine_3 =>
+      rintro C U V rfl
+      constructor <;> rintro rfl
+      · exact small (.Fst a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec,
+          Expr.Lam.sizeOf_spec,Expr.Fst.sizeOf_spec]; constructor <;> omega)
+          (.direct (.fst at')) ((betaProjection ft at' test).1 rfl)
+      · exact small (.Snd a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec,
+          Expr.Lam.sizeOf_spec,Expr.Snd.sizeOf_spec]; constructor <;> omega)
+          (.direct (.snd at')) ((betaProjection ft at' test).2 rfl)
     case refine_2 =>
       rintro C i rfl
       obtain ⟨_,u,t,v⟩ := betaBodyTest ft at' test
@@ -633,6 +769,89 @@ private theorem retype {f S T} (t : Direct bare loops.raw f S)
   · exact .direct t
   · exact .change t v
 
+theorem Obstruction.noRoot {f T q} (o : Obstruction f T) (h : FocusedBelow .root f q) : False := by
+  obtain ⟨s,_,u,t⟩ := h
+  exact o.2.2.2.1 _ _ s (.direct u) t
+
+theorem Obstruction.fstBelow {p q T} (o : Obstruction (.Fst p) T) (j : JBranches p q) :
+    FocusedBelow (.domain .root) p q := by
+  cases o.critical with
+  | fst u t =>
+    obtain ⟨a,b,_,v,d⟩ := j.descend u (sigmaDomain u t)
+    exact FocusedBelow.make (.inr ⟨a,b⟩) v d
+
+theorem Obstruction.sndBelow {p q T} (o : Obstruction (.Snd p) T)
+    (n : LoopNeutral p) (j : JBranches p q) : FocusedBelow (.fiber .root) p q := by
+  cases o.critical with
+  | snd u t =>
+    obtain ⟨a,b,_,v,d⟩ := j.descend u (sndFocus u n t)
+    exact FocusedBelow.make (.inr ⟨a,b⟩) v d
+
+theorem Obstruction.noFstMatch {p q T S A B} (o : Obstruction (.Fst p) T)
+    (s : Smaller q p) (v : Direct bare loops.raw q S) (t : DomainTest S)
+    (c : TypeMatch bare loops.raw S (.Sigma A B)) : False := by
+  apply o.2.2.2.1 (.Fst q) _ _ (.direct (.fst (retype v c))) (t.sigma c)
+  rcases s with h|⟨le,lt⟩
+  · exact .inl h
+  · exact .inr ⟨le,by simp only [Expr.Fst.sizeOf_spec]; omega⟩
+
+theorem Obstruction.noSndMatch {p q T S A B} (o : Obstruction (.Snd p) T)
+    (s : Smaller q p) (v : Direct bare loops.raw q S) (t : FocusTest (.fiber .root) S)
+    (c : TypeMatch bare loops.raw S (.Sigma A B)) : False := by
+  have u := retype v c
+  apply o.2.2.2.1 (.Snd q) _ _ (.direct (.snd u)) (t.sigmaFiber c (.direct (.fst u)))
+  rcases s with h|⟨le,lt⟩
+  · exact .inl h
+  · exact .inr ⟨le,by simp only [Expr.Snd.sizeOf_spec]; omega⟩
+
+theorem Obstruction.noSndPair {p P a b T} (o : Obstruction (.Snd p) T)
+    (n : LoopNeutral p) (j : JBranches p (.Pair P a b)) : False := by
+  obtain ⟨s,_,v,t⟩ := (o.sndBelow n j).second
+  exact o.2.2.2.1 _ _ (s.trans (by right; simp [natDepth])) (.direct v) t
+
+theorem Obstruction.noAppMatch {f a q r T S A B} (o : Obstruction (.App f a) T)
+    (s : Smaller (.App q r) (.App f a)) (v : Direct bare loops.raw q S)
+    (t : FocusTest (.fiber .root) S) (c : TypeMatch bare loops.raw S (.Pi A B))
+    (u : HasType bare loops.raw r A) : False :=
+  o.2.2.2.1 _ _ s (.direct (.app (retype v c) u)) (t.piFiber c u)
+/-- Descending from a neutral second projection excludes every Sigma
+match, even if the original domain and fiber have both changed. -/
+theorem Obstruction.sndBranch {p q T} (o : Obstruction (.Snd p) T)
+    (n : LoopNeutral p) (j : JBranches p q) :
+    ∃ S, Direct bare loops.raw q S ∧ FocusTest (.fiber .root) S ∧
+      ∀ A B, ¬ TypeMatch bare loops.raw S (.Sigma A B) := by
+  obtain ⟨s,_,u,d⟩ := o.sndBelow n j
+  exact ⟨_,u,d,fun _ _ => o.noSndMatch s u d⟩
+
+/-- The new Pi domain may differ, provided it still types the argument. -/
+theorem Obstruction.appBranch {f a q T} (o : Obstruction (.App f a) T)
+    (n : LoopNeutral a) (nv : LoopNonVar a) (j : JBranches f q) :
+    ∃ S, Direct bare loops.raw q S ∧ FocusTest (.fiber .root) S ∧
+      ∀ A B, HasType bare loops.raw a A → ¬ TypeMatch bare loops.raw S (.Pi A B) := by
+  cases o.critical with
+  | fresh => exact (nv 0 (.done Head.var.stop)).elim
+  | app ft _ t =>
+    obtain ⟨le,lt,_,u,d⟩ := j.descend ft (appFocus ft n nv t)
+    obtain ⟨_,v,e⟩ := directFocus u d
+    refine ⟨_,v,e,?_⟩
+    intro A B at' c
+    exact o.noAppMatch (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
+      v e c at'
+
+theorem Obstruction.noFstNatPair {p T m b s q} (o : Obstruction (.Fst p) T)
+    (j : JBranches p (.ElimNat m b s q)) (base : ∃ P a c, b = .Pair P a c)
+    (target : ¬ LoopSuccessor q) : False := by
+  obtain ⟨lt,_,v,d⟩ := o.fstBelow j
+  rcases testedNatFocus (.direct v) d with u|⟨bt,t⟩
+  · exact target u
+  obtain ⟨_,_,_,rfl⟩ := base
+  have h := FocusedBelow.make (Smaller.trans (by
+    right
+    simp only [natDepth,Expr.ElimNat.sizeOf_spec]
+    constructor <;> omega) lt) bt t
+  obtain ⟨s,_,w,e⟩ := h.first
+  exact o.2.2.2.1 _ _ (s.trans (by right; simp [natDepth])) (.direct w) e
+
 private theorem releaseBoundary {f g} (r : Release f g) (k : Head f) :
     ∀ {T}, HasType bare loops.raw f T → (¬ HasType bare loops.raw g T) →
       ReleaseBoundary f g T := by
@@ -697,6 +916,20 @@ inductive FrozenFailure : Expr → Expr → Prop where
   | path : InputFailure p q (.Id A x y) → (¬ LoopRelated A x y) →
       (¬ LoopTest (.Id A x y)) → FrozenFailure (.J m b p) (.J m b q)
 
+theorem InputFailure.appBranch {f g a q A B} (h : InputFailure f g (.Pi A B))
+    (t : LoopTest (B.subst [a])) (n : LoopNeutral a) (nv : LoopNonVar a)
+    (j : JBranches f q) : FocusedBelow (.fiber .root) f q := by
+  obtain ⟨u,v,_,w,d⟩ := j.descend h.typed (appFocus h.typed n nv t)
+  exact FocusedBelow.make (.inr ⟨u,v⟩) w d
+
+theorem InputFailure.pathBranch {p g q A x y} {right : Bool}
+    (h : InputFailure p g (.Id A x y)) (inner : ∃ B a b, Whnf bare A (.Id B a b))
+    (w : path (if right then y else x)) (j : JBranches p q) :
+    ∃ S, HasType bare loops.raw q S ∧ ∃ C l r B a b,
+      Whnf bare S (.Id C l r) ∧ Whnf bare C (.Id B a b) ∧ path (if right then r else l) := by
+  obtain ⟨_,u,t⟩ := j.endpoint h.typed (identityEndpoint (right := right) h.typed inner w)
+  exact ⟨_,u,t.head⟩
+
 private theorem inputFailure {p q S} (r : Release p q) (k : Head p)
     (pt : HasType bare loops.raw p S) (least : LeastTyped p S) : InputFailure p q S := by
   have no : ¬ HasType bare loops.raw q S := fun qt => least q r.depth r.smaller qt trivial
@@ -717,7 +950,7 @@ theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g
     cases k with | app k =>
       cases cr with
       | fresh => exact (noShiftRelease r _ rfl).elim
-      | app ft a t least _ _ => exact .app (inputFailure r k ft least) a t
+      | app ft a t least _ _ _ => exact .app (inputFailure r k ft least) a t
   | fst r =>
     cases k with | fst k =>
       cases cr with | fst pt t least _ _ => exact .fst (inputFailure r k pt least) t
