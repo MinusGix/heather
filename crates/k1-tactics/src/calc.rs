@@ -283,7 +283,7 @@ impl Simp<'_> {
         for (step, (w, p)) in terms.as_ref().iter().enumerate() {
             let actual = self.infer(p)?;
             let Some((rel, ty, x, y)) = self.relation(o, &actual)? else {
-                return Err(Error::Expected("Nat equality or order").into());
+                return Err(ProofError::NotEquality(step));
             };
             if !self.convertible(&ty, &Nat.expr())? {
                 return Err(ProofError::Endpoint {

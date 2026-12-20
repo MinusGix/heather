@@ -211,14 +211,21 @@ impl<'a> Elab<'a> {
             }
             "ext_pi"|"omega" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
-            "ext_pi"|"ext_sigma"|"omega"|"rw"|
+            "ext_pi"|"ext_sigma"|"omega"|"rw"|"rw_then"|"rewrite"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
         let mut options = Vec::new();
-        let mut proofs = if name=="rw" {
+        let continuation = matches!(name,"rw_then"|"rewrite");
+        let mut proofs = if name=="rw" || continuation {
+            let (rules,body) = if continuation {
+                let Some((body,rules)) = args.split_last().filter(|(_,rules)|!rules.is_empty()) else {
+                    return Err(err(format!("expected {name}(rule, ..., body)")))
+                };
+                (rules,Some(body))
+            } else { (args,None) };
             let mut proofs = Vec::new();
-            for a in args {
+            for a in rules {
                 let (mut rule,occ) = match &self.ast[a.kind.value].kind {
                     X::Tuple(xs) if xs.len()==2 => {
                         let n = &self.ast[xs[1]];
@@ -234,6 +241,7 @@ impl<'a> Elab<'a> {
                 options.push((reverse,occ));
                 proofs.push(self.infer(rule)?.0);
             }
+            if let Some(body) = body { proofs.push(self.infer(body.kind.value)?.0) }
             proofs
         } else if name=="nat_ring" {
             self.ring_arguments(args)?
@@ -244,7 +252,9 @@ impl<'a> Elab<'a> {
         if name=="omega" { return self.omega(expected) }
         let goal = self.zonk(expected)?;
         // Match branches can leave the motive applied to a constructor.
-        let goal = if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
+        // Keep predicate applications intact for occurrence selection.
+        let goal = if continuation { self.beta(&goal)? }
+            else if name!="frame" && !matches!(*goal,Id(..)) { self.whnf(&goal)? } else { goal };
         for p in &mut proofs { *p = self.zonk(p)? }
         let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
         let mut simp = Simp::in_context(self.module.env(),levels,&ctx);
@@ -323,10 +333,11 @@ impl<'a> Elab<'a> {
                 steps = &args[2..];
                 simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
             }
-            "rw" => {
+            "rw"|"rw_then"|"rewrite" => {
                 let rules = proofs.iter().zip(options).map(|(proof,(reverse,occ))|
                     RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
-                simp.rw(&goal,&rules)
+                if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
+                else { simp.rw(&goal,&rules) }
             }
             "ext_pi" => simp.ext_pi(&goal).map_err(ProofError::from),
             "ext_sigma" => {
@@ -375,7 +386,7 @@ impl<'a> Elab<'a> {
                 X::Tuple(xs) => xs.as_slice(),
                 _ => &[],
             };
-            match (name,parts) {
+            let proof = match (name,parts) {
                 ("calc",[rel,rhs,p]) => {
                     relations.push(match self.ident(*rel) {
                         Some("Eq") => CalcRel::Eq,
@@ -384,20 +395,24 @@ impl<'a> Elab<'a> {
                         _ => return Err(err("expected Eq, Le or Lt").at(self.ast[*rel].span)),
                     });
                     terms.push(self.infer(*rhs)?.0);
-                    terms.push(self.infer(*p)?.0);
+                    *p
                 }
                 ("calc",_) => return Err(err("expected (relation, next, proof)").at(step.span)),
                 (_,[weight,p]) => {
                     let w = &self.ast[*weight];
                     let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
                     weights.push(natural(self.ast[i]).map_err(|e|e.at(w.span))?);
-                    terms.push(self.infer(*p)?.0);
+                    *p
                 }
                 _ => return Err(err("expected (weight, proof)").at(step.span)),
-            }
+            };
+            let (term,ty) = self.infer(proof)?;
+            self.check_calc_order(&ty).map_err(|e|e.at(step.span))?;
+            terms.push(term);
         }
         if !self.generic_levels.is_empty() { self.drain()? }
         let goal = self.zonk(expected)?;
+        self.check_calc_order(&goal)?;
         for t in &mut terms { *t = self.zonk(t)? }
         let (ctx,levels) = self.tactic_ctx(&goal,&terms)?;
         let simp = Simp::in_context(self.module.env(),levels,&ctx);
@@ -516,6 +531,8 @@ impl<'a> Elab<'a> {
             e
         };
         match e {
+            ProofError::NotEquality(step) if name=="linarith_chain" =>
+                at(step,"expected Nat equality or order".into()),
             ProofError::NotEquality(step) => at(step,"expected equality proof".into()),
             ProofError::Kernel(k) => {
                 let mut e = Error::from(k);
@@ -627,7 +644,7 @@ impl<'a> Elab<'a> {
                     && let [(ctor,_)] = f.ctors.as_slice()
                     && args.iter().any(|a|a.kind.name.is_some_and(|n|
                         f.fields.iter().any(|s|s==self.ast[n.kind])
-                        && !g.params.iter().any(|p|p.name.as_ref()==self.ast[n.kind]))) {
+                        && !g.params.iter().skip(angle_count).any(|p|p.name.as_ref()==self.ast[n.kind]))) {
                     self.exact(&format!("{}::{ctor}",f.owner)).ok_or_else(||err("missing record constructor"))?
                 } else { g };
                 let id = g.id;
