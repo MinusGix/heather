@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 33 modules
-use only Lean and Std. The audit lists all 631 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 36 modules
+use only Lean and Std. The audit lists all 651 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -20,16 +20,22 @@ lake clean && lake build
   echo 'import K1.GpdRawUnivConv'
   echo 'import K1.GpdRawTransport'
   echo 'import K1.GpdRawData'
+  echo 'import K1.GpdRawInterp'
+  echo 'import K1.GpdRawCoherence'
+  echo 'import K1.GpdRawMain'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain}.lean
 } | lake env lean --stdin
 ```
 
 The following additional check collects dependencies of every declaration
 in each imported K1 module, including private helpers and definitions.
-It rejects `sorryAx` anywhere and choice in Gpd*, Raw* and Nominal.
+It rejects `sorryAx` everywhere and choice in Gpd*, Raw* and Nominal.
+A second pass checks the axiom list for kernel-safe declarations.
+This omits unsafe compiler output such as lifted lambdas from the roots
+of the second pass only.
 
 ```sh
 lake env lean --stdin <<'EOF'
@@ -41,6 +47,9 @@ import K1.GpdRawUnivSound
 import K1.GpdRawUnivConv
 import K1.GpdRawTransport
 import K1.GpdRawData
+import K1.GpdRawInterp
+import K1.GpdRawCoherence
+import K1.GpdRawMain
 import K1.CheckSound
 open Lean
 set_option maxHeartbeats 0
@@ -51,6 +60,11 @@ run_cmd do
     if n.startsWith "K1." then
       let (_, s) := ((data.constNames.forM CollectAxioms.collect).run env).run {}
       logInfo m!"{name} {data.constNames.size} choice={s.axioms.contains `Classical.choice} sorry={s.axioms.contains `sorryAx}"
+      let safe := data.constNames.filter fun c => !(env.find? c).any (·.isUnsafe)
+      let (_, deps) := ((safe.forM CollectAxioms.collect).run env).run {}
+      for ax in deps.axioms do
+        unless [`propext, `Quot.sound, `Classical.choice].contains ax do
+          throwError "unexpected axiom {ax} in {n}"
       let restricted := n.startsWith "K1.Gpd" || n.startsWith "K1.Raw" || n == "K1.Nominal"
       if (restricted && s.axioms.contains `Classical.choice) || s.axioms.contains `sorryAx then
         throwError "unexpected dependency in {n}"
@@ -70,10 +84,12 @@ would yield a
 The reduction needs no normalization assumption.
 The [groupoid interpretation of raw realizers](#groupoids-of-raw-realizers)
 reduces both closed refutations to preservation of parallel arrows over free types.
+[Open weak-head normalization](#open-weak-head-normalization) further gives
+a necessary and sufficient test in the single three-slot loop context.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 631 public theorems are checked without admitted proofs or project axioms.
+All 651 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
@@ -81,9 +97,14 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 4 |
 | `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 521 | 234 | 13 | 134 | 67 | 19 |
+| `propext`, `Quot.sound` | 541 | 235 | 13 | 134 | 86 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 631 | 295 | 26 | 135 | 67 | 23 |
+| Total | 651 | 296 | 26 | 135 | 86 | 23 |
+
+The 651-theorem audit adds 18 new theorems and exposes `zeroLevels` and
+`assignedOne`. All 20 use exactly `propext` and `Quot.sound`.
+The all-declaration audit covers 8,934 declarations in 36 modules, including
+5,640 in Gpd*, Raw* and Nominal. None of these 5,640 depends on choice.
 
 The 631-theorem audit adds four groupoid theorems, seven GpdRaw theorems
 and `Conv.invariant`. The 619-theorem audit adds 13 GpdRaw theorems and one Raw theorem.
@@ -155,6 +176,10 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw.Frame | `bind_subst`, `bind_beta`, `bind_tree`, `apply_abstract`, `fresh_ext` |
 | K1.GpdRaw | `probe_refl`, `transport_iff_probe`, `exclude_both_of_transportSound` |
 | K1.GpdRaw | `exclude_both_of_probeSound` |
+| K1.GpdRaw | `assignedOne`, `Assigned.collapse`, `Collapse.normalize`, `Frozen.stuck`, `Collapse.reflect_path`, `Collapse.open_path` |
+| K1.GpdRaw | `Value.unique`, `Domain.unique`, `Domain.weaken`, `Assigned.lookup`, `arrowSound_iff_typed`, `direct_leaf` |
+| K1.GpdRaw | `Collapse.induct_path`, `probe_iff_boundary`, `exclude_both_of_boundarySound`, `loop_collapse`, `loop_normal`, `no_loopBreak_iff`, `no_loopBreak_iff_exclusion` |
+| K1.Gpd.Interp.Test.Spine | `zeroLevels` |
 | K1.GpdRaw.Comparison | `extend_trans`, `extend_depJ`, `elimJ` |
 | K1.GpdRaw.Frame | `transport_obstruction`, `convertJ_trans`, `changeJ_raw` |
 | K1.Gpd.GpdFam | `comparison_refl`, `comparison_unique`, `comparison_inverse`, `depJ_natural` |
@@ -2122,6 +2147,58 @@ particular, the frame operations still take semantic families and sections
 as inputs. Raw conversion identifies trees, but does not supply equality
 of independently constructed families or their transports. Raising the
 raw bound also leaves the Lean universe of the carrier unchanged.
+
+### Open weak-head normalization
+
+`K1.GpdRawInterp` constructs a second substitution for every well-formed
+assigned telescope. It sends free types to Unit, their points to Triv,
+and identity slots to reflexivity. At higher identities, raw soundness of
+both endpoints gives membership in the same path relation. This proves
+`Fits` without choosing representatives or deciding equality of arrows.
+
+`K1.GpdRawCoherence` reflects the resulting finite raw path computation
+back to the open term. No slot can expose a lambda, pair, package or
+numeral. The only new contraction enabled by substitution is J at a
+variable. `Frozen` records that occurrence and every intervening forcing
+position. `Collapse.open_path` gives a weak-head reduction of the original
+term to reflexivity, a path slot, or such a frozen J. It covers arbitrary
+`HasType` derivations at identity types in these telescopes. It makes no
+claim that the reduct has the same type.
+
+`K1.GpdRawMain` proves `ProbeSound ↔ BoundarySound`. The fresh application
+of a lambda tests even a final change of type in a nonempty telescope.
+Uniqueness and weakening of rigid interpretations handle directly typed
+variables and reflexivity. During computation the local obligation allows
+either typing the next reduct or proving agreement of the assigned arrows.
+At a frozen J or a converted leaf it asks for agreement. Finite induction
+suffices, with no decision procedure for typing.
+
+For the closed schemas only, the actual BZ₂ assignment `oneLoop` is a
+collapse. The raw witness at `kGoal` reduces to reflexivity on an argument
+that itself reduces to reflexivity. No slot has this shape. Consequently
+`loop_normal` rules out an open variable head even after untyped reductions.
+The remaining proposition `LoopBreak` has three constructors, all at
+`bare`, `loops.raw` and `kGoal`.
+
+* A typed term takes a step whose reduct cannot be typed at the goal.
+* A typed term forces J on the loop variable, possibly under other eliminations.
+* A directly typed reflexivity term changes from a diagonal identity type
+  to the goal by sort conversion. Its argument has a finite open path computation.
+
+The following equivalence is checked. Excluding these cases remains open.
+
+```lean
+theorem no_loopBreak_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
+    ¬ LoopBreak ↔
+      (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
+```
+
+In the forward direction, induction on the finite trace turns any typed
+successor into a contradiction. This gives the negative premise of the
+first constructor constructively. In reverse, every constructor already
+supplies a term that can be abstracted over the three slots to inhabit K.
+The equivalence does not identify the closed refutations with the stronger
+claim about arbitrary assignments in `ProbeSound`.
 
 ### Remaining work on independence
 

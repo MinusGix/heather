@@ -169,10 +169,10 @@ theorem realize_elim (law : ArrowSound) (wf : K1.Context bare G) (ctx : Assigned
   exact (lift_iff l r (d.covers ctx x) (fundamental (.direct t)) h).mpr (law wf ctx d l r t e)
 
 private def pointCells : List Cell := [.term Space.circle Space.pt, .code 0 (Space.circleCode 0)]
-private def oneLoop := Cell.term Space.loops Space.twist :: pointCells
+def oneLoop := Cell.term Space.loops Space.twist :: pointCells
 private def twoLoops := Cell.term Space.loops Space.stay :: oneLoop
 
-private theorem assignedOne : Assigned loops.raw oneLoop :=
+theorem assignedOne : Assigned loops.raw oneLoop :=
   .term (A := Space.loops) (T := .Id (.Var 1) (.Var 0) (.Var 0))
     (.term (A := Space.circle) (T := .Var 0) (.code (u := .zero) (Space.circleCode 0) (fun _ => rfl) .nil)
       (.var (c := Space.circleCode 0) rfl) Space.pt)
