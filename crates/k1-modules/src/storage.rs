@@ -18,6 +18,7 @@ pub struct Segment {
     imports: Vec<String>,
     slots: Vec<Symbol>,
     rows: Vec<Signature>,
+    pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
     signatures: Vec<u8>,
@@ -41,8 +42,10 @@ impl Segment {
         self.bodies.iter().filter(|b| b.decoded.get().is_some()).count()
     }
     /// Local Const ID. Imported declarations belong to their defining segment.
+    /// Nominal blocks are interface data, returned at their first family ID.
     pub fn body(&self, id: u32) -> Result<Option<&Decl>> {
         let i = (id as usize).wrapping_sub(self.slots.len() - self.rows.len());
+        if let Some(d) = self.blocks.get(&i) { return Ok(Some(d)) }
         let b = self.bodies.get(i).ok_or_else(|| invalid(("not local", id)))?;
         if b.location.is_none() { return Ok(None) }
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
@@ -83,15 +86,16 @@ fn hash(input: &mut &[u8]) -> Result<Hash> {
 
 // K1DB row zero binds the source tokens and dependency context to this file.
 // Local declaration i occupies row i+1. Its interface is frontend facts,
-// canonical type hash, optional value hash, then a one-axiom wire signature.
+// canonical type hash, optional value hash, then a wire signature.
+// A block head appends its nominal declaration to the signature envelope.
 // Bound temporary memory per worker while validating a complete segment.
 const MAX_BYTES: u64 = 512 << 20;
 const MODULE: u16 = u16::MAX;
 
-fn encode(key: &Hash, decls: Vec<Decl>, slots: &[Symbol], unit: &Unit<'_>) -> Result<Vec<u8>> {
+fn encode(key: &Hash, decls: Vec<(Decl, Option<Decl>)>, slots: &[Symbol], unit: &Unit<'_>) -> Result<Vec<u8>> {
     if decls.len() != unit.rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for (d, (_, tag, facts)) in decls.into_iter().zip(&unit.rows) {
+    for ((d, block), (_, tag, facts)) in decls.into_iter().zip(&unit.rows) {
         let (ty, arity, value) = match &d {
             Decl::Def { ty, univ_params, body, .. } => (ty, *univ_params, Some(body)),
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
@@ -107,7 +111,9 @@ fn encode(key: &Hash, decls: Vec<Decl>, slots: &[Symbol], unit: &Unit<'_>) -> Re
             Vec::new()
         };
         let sig = Decl::Axiom { ty: ty.clone(), univ_params: arity };
-        interface.extend(wire::encode(&[sig]).map_err(invalid)?);
+        let mut envelope = vec![sig];
+        envelope.extend(block);
+        interface.extend(wire::encode(&envelope).map_err(invalid)?);
         parts.push((u16::from(*tag), interface, body));
     }
     let mut entries = Vec::with_capacity(parts.len() + 1);
@@ -144,7 +150,7 @@ fn read_segment(file: &mut File) -> Result<Vec<u8>> {
 }
 
 pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
-    slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<Vec<Decl>>)
+    slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>>)
     -> Result<(Segment, bool)>
 {
     context.extend((slots.len() as u64).to_le_bytes());
@@ -172,6 +178,8 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         exported.update(&context);
         let mut rows = Vec::with_capacity(unit.rows.len());
         let mut signatures = Vec::new();
+        let mut blocks = BTreeMap::new();
+        let mut block_end = 0;
         let mut bodies = Vec::with_capacity(unit.rows.len());
         for (i, (name, tag, facts)) in unit.rows.iter().enumerate() {
             let entry = db.get(i + 1).unwrap();
@@ -181,26 +189,47 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
             }
             // Detect corrupt proofs on warm hits without decoding them.
             let location = entry.body_ref().map_err(invalid)?;
-            if location.is_none() != (*tag == 0) { return Err(invalid("body presence")) }
+            let has_body = matches!(tag, 1 | 2);
+            if location.is_some() != has_body { return Err(invalid("body presence")) }
             let ty_hash = hash(&mut data)?;
-            let value = if *tag == 0 { [0; 32] } else { hash(&mut data)? };
-            let Decl::Axiom { ty, univ_params } = decode_one(data)?
+            let value = if has_body { hash(&mut data)? } else { [0; 32] };
+            if (i < block_end) != (*tag == nominal::GENERATED) {
+                return Err(invalid("block width"))
+            }
+            let mut envelope = wire::decode(data).map_err(invalid)?;
+            if matches!(*tag, nominal::IND | nominal::COIND) {
+                let block = envelope.pop().ok_or_else(|| invalid("missing block"))?;
+                let (kind, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
+                if kind != *tag || width == 0 || width > unit.rows.len() - i {
+                    return Err(invalid("block layout"))
+                }
+                block_end = i + width;
+                blocks.insert(i, block);
+            }
+            if envelope.len() != 1 { return Err(invalid("signature count")) }
+            let Decl::Axiom { ty, univ_params } = envelope.pop().unwrap()
                 else { return Err(invalid("signature")) };
             if ty_hash != term_hash(&ty, &slots, univ_params)? { return Err(invalid("type hash")) }
-            let interface = digest(&[facts.as_slice(), &ty_hash].concat());
+            let mut fingerprint = Sha256::new();
+            fingerprint.update(facts);
+            fingerprint.update(&ty_hash);
+            if let Some(block) = blocks.get(&i) {
+                fingerprint.update(&block_hash(block, &slots)?);
+            }
+            let interface = fingerprint.finish();
             exported.update(&interface);
             if *tag == 1 { exported.update(&value) }
             rows.push(Signature { name: name.clone(), univ_params, ty, interface,
                 unfolding: (*tag == 1).then_some(value), proof: (*tag == 2).then_some(value) });
             let start = signatures.len();
-            signatures.extend_from_slice(data);
+            if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, decoded: OnceLock::new() });
         }
-        Ok((file, rows, signatures, bodies, exported.finish()))
+        Ok((file, rows, blocks, signatures, bodies, exported.finish()))
     };
     let mut checked = false;
-    let (file, rows, signatures, bodies, interface) = match open() {
+    let (file, rows, blocks, signatures, bodies, interface) = match open() {
         Ok(hit) => hit,
         Err(_) => {
             checked = true;
@@ -211,10 +240,11 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         }
     };
     Ok((Segment { path, file: Mutex::new(file), dependencies, imports: unit.imports.clone(),
-        slots, rows, interface, signatures, bodies }, checked))
+        slots, rows, blocks, interface, signatures, bodies }, checked))
 }
 
 struct ReplayRow<'a> {
+    block: Option<&'a Decl>,
     sig: &'a Signature,
     signature: &'a [u8],
     body: Option<&'a [u8]>,
@@ -225,7 +255,8 @@ struct ReplayRow<'a> {
 impl Build {
     /// Verify every declaration once, including opaque proofs, with fresh fuel
     /// per declaration. Replay reads pinned K1DB bytes directly into a flat
-    /// arena. It neither constructs k1 expressions nor populates body caches.
+    /// arena for flat rows. Nominal blocks reuse pinned interface terms.
+    /// Neither path populates the body cache.
     /// Source elaboration and loading the Build's public signatures are separate.
     pub fn verify_project_arena(&self, fuel: u64) -> Result<()> {
         self.verify_arena(None, fuel)
@@ -242,6 +273,7 @@ impl Build {
 
         let mut db = Arena::new(false);
         self.replay(target, |row| {
+            if let Some(block) = row.block { return nominal::add(&mut db, block, fuel) }
             let ReplayRow { sig, signature, body, slots, .. } = row;
             let (params, Local::Axiom(ty)) = db.decode_local(signature, slots).map_err(invalid)?
                 else { return Err(invalid("signature")) };
@@ -259,16 +291,26 @@ impl Build {
             } else {
                 Local::Axiom(ty)
             };
-            db.add(params, decl, fuel).map_err(invalid)
+            db.add(params, decl, fuel).map(|i| i..i + 1).map_err(invalid)
         })
     }
 
     /// Reference replay of the same pinned declarations using the k1 kernel.
     /// Fuel costs differ between kernels.
     pub fn verify_project_k1(&self, fuel: u64) -> Result<()> {
+        self.verify_k1(None, fuel)
+    }
+
+    /// Reference counterpart of verify_segment_arena, with the same proof cutoff.
+    pub fn verify_segment(&self, name: &str, fuel: u64) -> Result<()> {
+        self.verify_k1(Some(name), fuel)
+    }
+
+    fn verify_k1(&self, target: Option<&str>, fuel: u64) -> Result<()> {
         let mut env = k::Env::default();
-        self.replay(None, |row| {
-            let ReplayRow { sig, signature, body, slots, identity } = row;
+        self.replay(target, |row| {
+            if let Some(block) = row.block { return env.add(block, fuel).map_err(invalid) }
+            let ReplayRow { sig, signature, body, slots, identity, .. } = row;
             let Decl::Axiom { univ_params, ty } = decode_one(signature)?
                 else { return Err(invalid("signature")) };
             let link = |e: Expr| {
@@ -287,12 +329,12 @@ impl Build {
             } else {
                 Decl::Axiom { univ_params, ty: link(ty)? }
             };
-            Ok(env.add(&decl, fuel).map_err(invalid)?.start)
+            env.add(&decl, fuel).map_err(invalid)
         })
     }
 
     fn replay(&self, target: Option<&str>,
-        mut add: impl FnMut(ReplayRow<'_>) -> Result<u32>) -> Result<()>
+        mut add: impl FnMut(ReplayRow<'_>) -> Result<std::ops::Range<u32>>) -> Result<()>
     {
         let segment = |name: &str| self.modules.get(name).ok_or_else(|| invalid(("missing", name)));
         let order: Vec<_> = if let Some(name) = target {
@@ -332,17 +374,30 @@ impl Build {
             // segment while still checking each originally pinned BodyRef.
             // Imported segments keep sparse reads to skip opaque proofs.
             let mut snapshot = local.then(|| read_segment(&mut file).map(Cursor::new)).transpose()?;
-            for (sig, body) in owner.rows.iter().zip(&owner.bodies) {
+            let mut i = 0;
+            while i < owner.rows.len() {
+                let sig = &owner.rows[i];
+                let body = &owner.bodies[i];
+                let linked;
+                let mut block = owner.blocks.get(&i);
+                if !identity && let Some(d) = block {
+                    linked = nominal::map(d, |e| remap(e, |id| {
+                        slots.get(id as usize).copied().ok_or(k::Error::Unknown(id))
+                    }))?;
+                    block = Some(&linked);
+                }
+                let width = block.and_then(nominal::layout).map_or(1, |(_, n)| n);
                 let bytes = match &mut snapshot {
                     Some(data) if body.location.is_some() => Some(body.read(data)?),
                     None if sig.reducible() => Some(body.read(&mut *file)?),
                     _ => None,
                 };
                 let signature = &owner.signatures[body.signature.clone()];
-                let id = add(ReplayRow { sig, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let id = add(ReplayRow { block, sig, signature, body: bytes.as_deref(), slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
-                if id != next { return Err(invalid("declaration order")) }
-                next += 1;
+                if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
+                next = id.end;
+                i += width;
             }
         }
         if target.is_none() && ranges.len() != self.modules.len() {

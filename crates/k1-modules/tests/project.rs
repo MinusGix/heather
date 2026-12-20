@@ -358,3 +358,188 @@ fn generic_spacing_rejects_stale_cache_like_cold_build() {
         assert_eq!(warm.to_string(), cold.to_string());
     }
 }
+
+const NOMINAL: &str = "
+    inductive Color.[u,v]() { Red, Blue }
+    coinductive Stream(A: Sort) { head: A, tail: Stream(A) }
+    theorem witness: 1 == 1 = Refl(1);
+";
+
+fn verify_nominals(b: &Build) {
+    b.verify_project_k1(FUEL).unwrap();
+    b.verify_project_arena(FUEL).unwrap();
+    for name in b.modules.keys() {
+        b.verify_segment(name, FUEL).unwrap();
+        b.verify_segment_arena(name, FUEL).unwrap();
+    }
+    assert!(b.modules.values().all(|s| s.decoded_bodies() == 0));
+}
+
+#[test]
+fn nominal_file_diamond_cutoff_and_interface_edits() {
+    use heather_k1_modules::build_file;
+    let c = Cache::new();
+    let write = |name: &str, src: &str| fs::write(c.0.join(format!("{name}.hthr")), src).unwrap();
+    write("left", "import base;
+        fn from(n: Nat) -> Stream(Nat) {
+            corec Stream n { tail => |k: Nat| Succ(k), head => |k: Nat| k }
+        }");
+    // Right follows left in project replay but has no left slots of its own.
+    write("right", "import base;
+        inductive Shade { Dark }
+        inductive Paint { Coat(s: Shade) }
+        coinductive Layer { color: Shade }
+        fn paint -> Paint { Coat(Dark) }");
+    write("app", "import right; import left;
+        fn sample -> Nat { from(0).tail.head }
+        fn copy -> Paint { paint }
+        theorem ok: sample == 1 = witness;");
+    let load = |base: &str| {
+        write("base", base);
+        let b = build_file(&c.0.join("cache"), &c.0.join("app.hthr"), None).unwrap();
+        verify_nominals(&b);
+        b
+    };
+    let all = &["base", "left", "right", "app"];
+    let cold = load(NOMINAL);
+    checked(&cold, all);
+    let base = &cold.modules["base"];
+    assert_eq!(base.id("base", "Color::rec"), Some(3));
+    assert_eq!(base.id("base", "Stream::head"), Some(5));
+    assert_eq!(base.id("base", "Stream::corec"), Some(7));
+    assert!(matches!(base.body(0).unwrap(), Some(Decl::IndBlock(_))));
+    assert!(matches!(base.body(4).unwrap(), Some(Decl::CoInd(_))));
+    checked(&load(NOMINAL), &[]);
+    let mut damaged = fs::read(base.path()).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(base.path(), damaged).unwrap();
+    cold.verify_segment("app", FUEL).unwrap();
+    cold.verify_segment_arena("app", FUEL).unwrap();
+    assert!(cold.verify_segment("base", FUEL).is_err());
+    assert!(cold.verify_segment_arena("base", FUEL).is_err());
+    checked(&load(NOMINAL), &["base"]);
+    checked(&load(&NOMINAL.replace("Red,", "Red, // trivia
+")), &[]);
+    let edit = load(&NOMINAL.replace("Refl(1)", "Refl()"));
+    checked(&edit, &["base"]);
+    assert_eq!(base.interface(), edit.modules["base"].interface());
+    for (before, after) in [
+        ("Blue", "Green"), ("Blue", "Blue, Green"), ("Red, Blue", "Blue, Red"),
+        ("head: A, tail: Stream(A)", "tail: Stream(A), head: A"),
+        ("u,v", "v,u"),
+    ] {
+        let edited = load(&NOMINAL.replace(before, after));
+        checked(&edited, all);
+        assert_ne!(base.interface(), edited.modules["base"].interface());
+    }
+}
+
+#[test]
+fn cached_mutual_and_indexed_eliminators() {
+    let c = Cache::new();
+    let sources = [
+        ("types", "mutual {
+            inductive Expr() { Lit, Seq(s: Stmt) }
+            inductive Stmt() { Print(e: Expr) }
+        }
+        inductive Vec(A: Sort): Nat -> Sort {
+            VNil: Vec(A, 0), VCons(n: Nat, x: A, tail: Vec(A, n)): Vec(A, Succ(n))
+        }
+        coinductive Tick(A: Sort): Nat -> Sort { value: A, next: Tick(A, 1) }"),
+        ("use", "import types;
+        fn depth(e: Expr) -> Nat {
+            match e { Lit => 0, Seq(_, ih) => Succ(ih), Print(_, ih) => Succ(ih) }
+        }
+        fn size(n: Nat, v: Vec(Nat,n)) -> Nat {
+            match v { VNil => 0, VCons(_, _, _, ih) => Succ(ih) }
+        }
+        fn ticks(A: Sort, x: A) -> Tick(A, 0) {
+            corec Tick x { value => |i: Nat, s: A| s, next => |i: Nat, s: A| s }
+        }
+        theorem observe: ticks(Nat, 7).next.value == 7 = Refl();"),
+    ];
+    verify_nominals(&build(&c.0, &sources).unwrap());
+    let warm = build(&c.0, &sources).unwrap();
+    checked(&warm, &[]);
+    verify_nominals(&warm);
+    assert_eq!(warm.modules["types"].id("types", "Stmt::rec"), Some(6));
+    assert!(warm.verify_segment("types", 0).is_err());
+    assert!(warm.verify_segment_arena("types", 0).is_err());
+}
+
+#[test]
+fn nominal_cache_rejects_stale_keys_wrong_kinds_and_ill_typed_blocks() {
+    use heather_k1_store as store;
+    let c = Cache::new();
+    let load = || build(&c.0, &[("types", NOMINAL), ("user", "import types;")]).unwrap();
+    let valid = load();
+    let path = valid.modules["types"].path();
+    let bytes = fs::read(path).unwrap();
+    let db = store::Segment::open(&bytes).unwrap();
+    for case in 0..4 {
+        let mut rows: Vec<_> = (0..db.len()).map(|i| {
+            let r = db.get(i).unwrap();
+            store::Decl { kind: r.kind, flags: r.flags,
+                interface: r.interface().unwrap(), body: r.body().unwrap() }
+        }).collect();
+        let mut interface;
+        match case {
+            0 => rows[0].interface = &[0; 32],
+            1 => rows[1].kind = rows[5].kind,
+            _ => {
+                // Keep valid store checksums, wire shape and slot counts. A
+                // non-type in a telescope must fail in both kernels.
+                let row = &mut rows[if case == 2 { 1 } else { 5 }];
+                interface = row.interface[..64].to_vec();
+                let mut ds = heather_k1::wire::decode(&row.interface[64..]).unwrap();
+                let bad = heather_k1::Node::NatLit(0).expr();
+                match &mut ds[1] {
+                    Decl::IndBlock(b) => b.params.push(bad),
+                    Decl::CoInd(b) => b.params[0] = bad,
+                    _ => unreachable!(),
+                }
+                interface.extend(heather_k1::wire::encode(&ds).unwrap());
+                row.interface = &interface;
+            }
+        }
+        fs::write(path, store::encode(&rows).unwrap()).unwrap();
+        if case >= 2 {
+            let corrupt = build(&c.0, &[("types", NOMINAL)]).unwrap();
+            checked(&corrupt, &[]);
+            assert!(corrupt.verify_segment("types", FUEL).is_err());
+            assert!(corrupt.verify_segment_arena("types", FUEL).is_err());
+            assert!(corrupt.verify_project_k1(FUEL).is_err());
+            assert!(corrupt.verify_project_arena(FUEL).is_err());
+            fs::write(path, &bytes).unwrap();
+            continue
+        }
+        checked(&load(), &["types"]);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        checked(&load(), &[]);
+    }
+}
+
+#[test]
+fn telescope_changes_invalidate_consumers_with_unchanged_slot_names() {
+    let c = Cache::new();
+    let load = |src: &str| {
+        let b = build(&c.0, &[("base", src), ("consumer", "import base;")]).unwrap();
+        verify_nominals(&b);
+        b
+    };
+    let src = "inductive I(p: Nat): Nat -> Sort { At(i: Nat): I(p, i) }
+        coinductive C(p: Nat): Nat -> Sort { value: Nat }";
+    let original = load(src);
+    for changed in [
+        src.replace("I(p: Nat)", "I(p: Unit)"),
+        src.replace("I(p, i)", "I(p, Succ(i))"),
+        src.replace("C(p: Nat)", "C(p: Unit)"),
+        src.replace("Nat -> Sort { value", "Unit -> Sort { value"),
+        src.replace("value: Nat", "value: Unit"),
+    ] {
+        let b = load(&changed);
+        checked(&b, &["base", "consumer"]);
+        assert_ne!(b.modules["base"].interface(), original.modules["base"].interface());
+        checked(&load(&changed), &[]);
+    }
+}

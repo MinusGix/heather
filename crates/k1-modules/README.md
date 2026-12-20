@@ -18,12 +18,19 @@ declarations are visible, including those of earlier siblings. Declare
 
 ## Incremental builds
 
-For the existing flat fn, theorem and axiom subset, call
+For flat functions, theorems, axioms, inductives (including mutual blocks),
+structs and coinductive records, call
 `heather_k1_modules::build_file(cache, entry, root)`. It uses the same
 discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. The builder replays dependency
 signatures and transparent definitions into each missing module's context.
 Opaque proof changes with unchanged interfaces leave consumer segments valid.
+The modules4 cache key covers the linked slot order. Nominal interfaces include
+the declaration tokens without trivia, the canonical K1 block and generated
+signatures. Each constant has a slot. Families precede constructors and
+`Family::rec` slots. Coinductive families precede `Family::field` slots and
+`Family::corec`. The first family owns the block returned by `Segment::body`.
+Both segment verifiers check whole blocks and skip imported opaque proofs.
 Use a trusted local cache. The CLI checks from source on each invocation
 and supports the full elab-v2 declaration set.
 
@@ -33,3 +40,7 @@ declarations per file. Each fresh process measures discovery and segment
 build followed by full K1 replay. Throughput uses all replayed declarations
 and total time. Peak RSS comes from VmHWM. Cold starts with an empty segment
 cache, warm retains it, and edit changes only the base theorem proof.
+
+Set `K1_NOMINAL=1` on the same release command to add a parameterized list
+and stream to every arm and use full arena replay. In this mode throughput
+counts published constant slots, including generated ones.
