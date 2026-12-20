@@ -99,21 +99,59 @@ struct Unit<'a> {
     derives: Vec<derive_wire::Request>,
 }
 
+// Keep a root per publication boundary, including inside namespaces.
+// Rewrap each leaf so arena lookup and helper installation retain its scope.
+fn scoped_ast(source: &str) -> s::Ast<'_> {
+    fn visit(ast: &mut s::Ast<'_>, id: s::DeclId, path: &mut Vec<s::Name>) {
+        if let Item::Namespace(name, children) = &ast[id].kind.item {
+            path.push(*name);
+            for child in children.clone() { visit(ast, child, path) }
+            path.pop();
+        } else {
+            let span = ast[id].span;
+            let mut root = id;
+            for &name in path.iter().rev() {
+                let item = Item::Namespace(name, vec![root]);
+                root = s::DeclId(ast.decls.len() as u32);
+                ast.decls.push(s::Node { span, kind: s::Decl { public: false, instance: false, item } });
+            }
+            ast.roots.push(root);
+        }
+    }
+    let mut ast = s::parse_file(source);
+    for root in std::mem::take(&mut ast.roots) { visit(&mut ast, root, &mut Vec::new()) }
+    ast
+}
+
+fn leaf(ast: &s::Ast<'_>, mut id: s::DeclId) -> (String, s::DeclId) {
+    let mut scope = String::new();
+    while let Item::Namespace(name, children) = &ast[id].kind.item {
+        scope.push_str(ast[name.kind]);
+        scope.push_str("::");
+        id = children[0];
+    }
+    (scope, id)
+}
+
 impl<'a> Unit<'a> {
-    fn parse(source: &'a str) -> Result<Self> {
-        let ast = s::parse_file(source);
+    fn parse(source: &'a str) -> Result<Self> { Self::parse_in(source, &[]) }
+
+    fn parse_in(source: &'a str, slots: &[Symbol]) -> Result<Self> {
+        let ast = scoped_ast(source);
         if let Some(err) = ast.errors.first() { return Err(invalid(err)) }
         let mut imports = Vec::new();
-        let mut rows = Vec::new();
+        let mut rows: Vec<Row> = Vec::new();
         let mut widths = Vec::new();
         let mut derives = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
         for &id in &ast.roots {
+            let (scope, id) = leaf(&ast, id);
             let decl = &ast[id];
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
+                    if !scope.is_empty() || !widths.is_empty() { return Err(invalid("expected leading import")) }
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
                 }
@@ -121,7 +159,18 @@ impl<'a> Unit<'a> {
                     widths.push(0);
                     continue
                 }
-                Item::Axiom(..) if let Some(req) = derive_wire::request(&ast, id).map_err(invalid)? => {
+                Item::Axiom(..) if let Some(mut req) = derive_wire::request(&ast, id).map_err(invalid)? => {
+                    // Generators publish under the resolved family, even
+                    // when the request is nested inside a different scope.
+                    let mut prefix = scope.as_str();
+                    while let Some(parent) = prefix.strip_suffix("::") {
+                        let target = format!("{prefix}{}", req.target);
+                        if rows.iter().any(|row| row.0 == target) || slots.iter().any(|s| s.name == target) {
+                            req.target = target;
+                            break
+                        }
+                        prefix = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+                    }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
                     widths.push(1);
@@ -140,7 +189,7 @@ impl<'a> Unit<'a> {
                     let (tag, names) = nominal::names(&ast, id)?;
                     widths.push(names.len());
                     for (i, name) in names.into_iter().enumerate() {
-                        rows.push((name, if i == 0 { tag } else { nominal::GENERATED }, facts));
+                        rows.push((format!("{scope}{name}"), if i == 0 { tag } else { nominal::GENERATED }, facts));
                     }
                     continue
                 }
@@ -170,7 +219,7 @@ impl<'a> Unit<'a> {
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 format!("$instance{}", rows.len())
-            } else { ast[h.name.kind].to_owned() };
+            } else { format!("{scope}{}", ast[h.name.kind]) };
             let facts = digest(&facts);
             if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
                 // These three slots belong to this function, unlike the shared Acc prelude.
@@ -187,7 +236,7 @@ impl<'a> Unit<'a> {
     }
 
     fn ast(&self) -> s::Ast<'a> {
-        let mut ast = s::parse_file(self.source);
+        let mut ast = scoped_ast(self.source);
         ast.roots.drain(..self.imports.len());
         ast
     }
@@ -203,7 +252,13 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, arithmetic: bool) {
         if ast.tokens[start..].iter().take_while(|t| t.span.start < span.end)
             .any(|t| t.kind == s::Kind::By) { return }
     }
-    let item = &mut ast.decls[ast.roots[index].0 as usize].kind.item;
+    let (_, id) = leaf(ast, ast.roots[index]);
+    // A proof can specialize inferred binder universes before generalization.
+    // Erasing it would replay a more polymorphic axiom than the checked theorem.
+    if let Item::Theorem(h, ..) = &ast[id].kind.item
+        && h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort))
+    { return }
+    let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) = item {
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
             params: std::mem::take(&mut h.params) };
@@ -432,6 +487,13 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
         slots.extend(part.rows.iter().map(|&i| seg.local_symbol(i).clone()));
     }
     u32::try_from(slots.len()).map_err(invalid)?;
+    // Imported names are available only after planning the dependency slots.
+    let mut resolved;
+    let unit = if !unit.derives.is_empty() && !slots.is_empty() {
+        resolved = Unit::parse_in(unit.source, &slots)?;
+        resolved.imports.clone_from(&unit.imports);
+        &resolved
+    } else { unit };
     let registry = registry_cache::Imports::collect(&order, done, &slots, unit, &mut context)?;
     // Resolve imported blocks in the generator's numbering. An instance
     // insertion may move a global inside a field without changing its name.
@@ -534,4 +596,13 @@ fn generic_adjacency_changes_source_and_default_fingerprints() {
     let spaced = Unit::parse("fn pick(x: Nat := id <Nat>(0)) -> Nat { x }").unwrap();
     assert_ne!(tight.tokens, spaced.tokens);
     assert_ne!(tight.rows[0].2, spaced.rows[0].2);
+}
+
+#[test]
+fn namespace_schema() {
+    let u = Unit::parse("namespace A { namespace B { inductive T { C } } fn f -> Nat { 0 } }").unwrap();
+    assert_eq!(u.widths, [3, 1]);
+    assert_eq!(u.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+        ["A::B::T", "A::B::C", "A::B::T::rec", "A::f"]);
+    assert!(Unit::parse("namespace A { import b; }").is_err());
 }
