@@ -1,0 +1,258 @@
+//! Invocation-local drivers for the K1 tactic corpus. All globals are
+//! resolved against the current prefix. No arena IDs survive a call.
+use crate::{NatLemmas, Simp, refl};
+use k1::{Env, Expr, LevelExpr, Node::*};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The host owns all mutable state and checks quotations in the original scope.
+pub trait Host {
+    type Mark;
+    fn global(&self, name: &str) -> Option<u32>;
+    fn context(&self) -> (&Env, u16, &[Expr]);
+    fn reduce(&mut self, term: &Expr, fuel: u64) -> k1::Result<Expr>;
+    fn mark(&self) -> Self::Mark;
+    fn restore(&mut self, mark: Self::Mark);
+    fn assign(&mut self, slot: u32, term: Expr) -> bool;
+    fn get(&self, slot: u32) -> Option<&Expr>;
+    fn quote(&mut self, term: Expr) -> k1::Result<Expr>;
+}
+
+#[derive(Clone, Copy)]
+pub enum Procedure {
+    /// Reify the endpoints using the supplied atoms in order.
+    BoolTaut,
+    /// Given clauses, steps and valuation, apply the imported refutation theorem.
+    Lrat,
+    /// Use the checked add/mul laws from ring.hthr.
+    Ring,
+    /// Run a closed Tac<Bool> program. MatchConclusion(i, 0) tests the
+    /// i-th argument against the live goal, replying with empty slots for
+    /// an exact proof and None for a mismatch. Pure(True) submits the last
+    /// successful candidate. Other request types fail closed.
+    Search(&'static str),
+    /// Apply a named lemma to the checked arguments.
+    Apply(&'static str),
+}
+
+/// Steps meter reification, continuations and reductions. Each reduction
+/// has a separate kernel fuel ceiling. Host requests have an independent cap.
+pub struct TacRunner {
+    pub name: &'static str,
+    pub procedure: Procedure,
+    pub steps: usize,
+    pub fuel: u64,
+}
+
+struct Run<'a, H> {
+    host: &'a mut H,
+    left: usize,
+    fuel: u64,
+}
+
+fn kernel(e: k1::Error) -> String {
+    format!("live tactic: {e:?}")
+}
+
+impl TacRunner {
+    pub fn run(&self, host: &mut impl Host, goal: &Expr, args: &[Expr]) -> Result<Expr> {
+        let mut r = Run {
+            host,
+            left: self.steps,
+            fuel: self.fuel,
+        };
+        r.step()?;
+        let proof = match self.procedure {
+            Procedure::BoolTaut => r.boolean(goal, args)?,
+            Procedure::Lrat => {
+                let [cs, steps, v] = args else {
+                    return Err("expected clauses, steps, valuation".into());
+                };
+                let db = r.sym("formula_of")?.app(cs.clone());
+                let ok = r.decide(r.sym("check")?.apps([db, steps.clone()]))?;
+                r.sym("refuted")?
+                    .apps([cs.clone(), steps.clone(), ok, v.clone()])
+            }
+            Procedure::Ring if args.is_empty() => r.ring(goal)?,
+            Procedure::Ring => return Err("ring takes no arguments".into()),
+            Procedure::Search(program) => r.search(program, args)?,
+            Procedure::Apply(name) => r.sym(name)?.apps(args.iter().cloned()),
+        };
+        r.host.quote(proof).map_err(kernel)
+    }
+}
+
+impl<H: Host> Run<'_, H> {
+    fn step(&mut self) -> Result<()> {
+        self.left = self.left.checked_sub(1).ok_or("tactic steps exhausted")?;
+        Ok(())
+    }
+
+    fn whnf(&mut self, e: &Expr) -> Result<Expr> {
+        self.step()?;
+        self.host.reduce(e, self.fuel).map_err(kernel)
+    }
+
+    fn id(&self, name: &str) -> Result<u32> {
+        self.host
+            .global(name)
+            .ok_or_else(|| format!("missing tactic global {name}"))
+    }
+
+    fn sym(&self, name: &str) -> Result<Expr> {
+        let id = self.id(name)?;
+        let n = self.host.context().0.decl(id).map_err(kernel)?.univ_params;
+        Ok(Const(id, vec![LevelExpr::zero(); n.into()]).expr())
+    }
+
+    fn decide(&mut self, check: Expr) -> Result<Expr> {
+        let yes = self.sym("True")?;
+        if self.whnf(&check)? != yes {
+            return Err("decision procedure returned false".into());
+        }
+        // K1 must independently convert the actual check to True.
+        Ok(refl(self.sym("Bool")?, yes))
+    }
+
+    fn reify(&mut self, e: &Expr, atoms: &[Expr], depth: usize) -> Result<Expr> {
+        self.step()?;
+        let depth = depth.checked_sub(1).ok_or("formula too deep")?;
+        if let Some(i) = atoms.iter().position(|a| a == e) {
+            return Ok(self.sym("BAtom")?.app(NatLit(i as u64).expr()));
+        }
+        let (head, args) = e.spine();
+        if let Const(id, _) = **head {
+            for (op, ctor, n) in [
+                ("both", "BAnd", 2),
+                ("either", "BOr", 2),
+                ("xor", "BXor", 2),
+                ("neg", "BNot", 1),
+                ("equal", "BSame", 2),
+            ] {
+                if args.len() == n && self.host.global(op) == Some(id) {
+                    let mut t = self.sym(ctor)?;
+                    for arg in &args {
+                        t = t.app(self.reify(arg, atoms, depth)?);
+                    }
+                    return Ok(t);
+                }
+            }
+            if *e == self.sym("True")? || *e == self.sym("False")? {
+                return Ok(self.sym("BLit")?.app(e.clone()));
+            }
+        }
+        Err("unlisted boolean atom".into())
+    }
+
+    fn boolean(&mut self, goal: &Expr, atoms: &[Expr]) -> Result<Expr> {
+        let Id(_, x, y) = &**goal else {
+            return Err("expected equality".into());
+        };
+        let rows = 1usize
+            .checked_shl(atoms.len() as u32)
+            .ok_or("too many atoms")?;
+        self.left = self
+            .left
+            .checked_sub(rows)
+            .ok_or("tactic steps exhausted")?;
+        let l = self.reify(x, atoms, 64)?;
+        let r = self.reify(y, atoms, 64)?;
+        let ty = self.sym("Bool")?;
+        let mut xs = self.sym("Nil")?.app(ty.clone());
+        for a in atoms.iter().rev() {
+            xs = self.sym("Cons")?.apps([ty.clone(), a.clone(), xs]);
+        }
+        let n = NatLit(atoms.len() as u64).expr();
+        let env = self.sym("bool_env")?.app(xs.clone());
+        let ok =
+            self.decide(
+                self.sym("bool_check")?
+                    .apps([n.clone(), env, l.clone(), r.clone()]),
+            )?;
+        Ok(self.sym("sound")?.apps([xs, n, l, r, ok]))
+    }
+
+    fn ring(&mut self, goal: &Expr) -> Result<Expr> {
+        let goal = self.whnf(goal)?;
+        let laws = NatLemmas {
+            add: self.id("add")?,
+            mul: self.id("mul")?,
+            add_zero: self.sym("az")?,
+            zero_add: self.sym("za")?,
+            add_succ: self.sym("next")?,
+            add_assoc: self.sym("aa")?,
+            add_comm: self.sym("ac")?,
+            mul_zero: self.sym("mz")?,
+            mul_succ: self.sym("ms")?,
+            mul_assoc: self.sym("ma")?,
+            mul_comm: self.sym("mc")?,
+            left_distrib: self.sym("dist")?,
+        };
+        let (env, levels, ctx) = self.host.context();
+        Simp::in_context(env, levels, ctx)
+            .nat_ring(&goal, &laws)
+            .map_err(kernel)
+    }
+
+    fn search(&mut self, program: &str, args: &[Expr]) -> Result<Expr> {
+        let mut t = self.sym(program)?;
+        let mut found = None;
+        loop {
+            let action = self.whnf(&t)?;
+            let (head, fields) = action.spine();
+            match fields.as_slice() {
+                [_, value] if *head == self.sym("Pure")? => {
+                    if self.whnf(value)? == self.sym("True")? {
+                        return found.ok_or_else(|| "no checked candidate".into());
+                    }
+                    return Err("candidate search failed".into());
+                }
+                [_, req, k] if *head == self.sym("Ask")? => {
+                    let request = self.whnf(req)?;
+                    let (op, fields) = request.spine();
+                    let [index, target] = fields.as_slice() else {
+                        return Err("unsupported request".into());
+                    };
+                    if *op != self.sym("MatchConclusion")?
+                        || !matches!(*self.whnf(target)?, Zero | NatLit(0))
+                    {
+                        return Err("expected MatchConclusion for goal 0".into());
+                    }
+                    let i = match *self.whnf(index)? {
+                        Zero => 0,
+                        NatLit(i) => usize::try_from(i).map_err(|_| "candidate overflow")?,
+                        _ => return Err("expected candidate index".into()),
+                    };
+                    let p = args.get(i).ok_or("unknown candidate")?.clone();
+                    let mark = self.host.mark();
+                    let checked = if self.host.assign(0, p) {
+                        self.host
+                            .get(0)
+                            .cloned()
+                            .ok_or(k1::Error::Expected("candidate hole"))
+                            .and_then(|term| self.host.quote(term))
+                    } else {
+                        self.host.restore(mark);
+                        return Err("candidate hole occupied".into());
+                    };
+                    self.host.restore(mark);
+                    let slots = self.sym("TypedSlots")?;
+                    let reply = match checked {
+                        Ok(p) => {
+                            found = Some(p);
+                            let empty = self
+                                .sym("Nil")?
+                                .app(self.sym("Option")?.app(self.sym("Expr")?));
+                            self.sym("Some")?
+                                .apps([slots, self.sym("MkTypedSlots")?.app(empty)])
+                        }
+                        Err(k1::Error::Mismatch) => self.sym("None")?.app(slots),
+                        Err(e) => return Err(kernel(e)),
+                    };
+                    t = k.app(reply);
+                }
+                _ => return Err("expected Tac action".into()),
+            }
+        }
+    }
+}
