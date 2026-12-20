@@ -14,14 +14,73 @@ fn plus(n, m: Nat) → Nat { match m { Zero => n, Succ(i) => Succ(plus(n, i)) } 
 fn same(n, m: Nat) → Bool { both(le(n, m), le(m, n)) }
 fn larger(n, m: Nat) → Nat { match le(n, m) { True => m, False => n } }
 
+// The inner lambda captures n, keeping the fold accumulator a Nat.
+// Generalizing n instead builds a chain of calls beyond the IR stack limit.
+fn subtract(n, m: Nat) → Nat {
+    (|x: Nat| match x { Zero => n, Succ(k, ih) => pred(ih) })(m)
+}
+fn at_most(n, m: Nat) → Bool {
+    match subtract(n, m) { Zero => True, Succ(_) => False }
+}
+fn byte_eq(n, m: Nat) → Bool { both(at_most(n, m), at_most(m, n)) }
+fn fits(n: Nat) → Bool { at_most(n, 255) }
+
+// Canonical little-endian digits. Keeping the high part compact makes
+// comparison and checked successor independent of the numeric magnitude.
+inductive Digits { Done, Digit(low: Nat, high: Digits) }
+fn digit(b: Nat, h: Digits) → Digits {
+    match h {
+        Done => match b { Zero => Done, Succ(_) => Digit(b, Done) },
+        Digit(_, _) => Digit(b, h),
+    }
+}
+fn increment(x: Digits) → Digits {
+    match x {
+        Done => Digit(1, Done),
+        Digit(b, h) with (carry) => match at_most(255, b) {
+            True => Digit(0, carry), False => Digit(Succ(b), h),
+        },
+    }
+}
+fn digits(n: Nat) → Digits {
+    match n { Zero => Done, Succ(i) with (ih) => increment(ih) }
+}
+fn compare_digits(x, y: Digits, tie: Bool) → Bool {
+    match x generalizing (y, tie) {
+        Done => match y { Done => tie, Digit(_, _) => True },
+        Digit(a, h) with (go) => match y {
+            Done => False,
+            Digit(b, k) => go(k, match tie { True => at_most(a, b), False => at_most(Succ(a), b) }),
+        },
+    }
+}
+fn fits_width(x: Digits, n: Nat) → Bool {
+    match x generalizing (n) {
+        Done => True,
+        Digit(_, _) with (go) => match n { Zero => False, Succ(j) => go(j) },
+    }
+}
+fn times256(n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(k) with (ih) => match k { Zero => 256, Succ(_) => plus(ih, 256) },
+    }
+}
+fn as_nat(x: Digits) → Nat {
+    match x {
+        Done => 0,
+        Digit(b, h) with (v) => match h { Done => b, Digit(_, _) => plus(times256(v), b) },
+    }
+}
+
 // A tree presents a sparse max. Evaluation at zero includes every offset
 // in the floor, even when there is no explicit constant leaf.
 inductive LevelExpr {
-    Lit(n: Nat), Atom(p: Nat, offset: Nat), Max(a: LevelExpr, b: LevelExpr),
+    Lit(n: Nat), Wide(value: Digits), Atom(p: Nat, offset: Nat), Max(a: LevelExpr, b: LevelExpr),
 }
 fn level_eval(l: LevelExpr, v: Nat → Nat) → Nat {
     match l {
-        Lit(n) => n,
+        Lit(n) => n, Wide(x) => as_nat(x),
         Atom(p, k) => plus(v(p), k),
         Max(a, b) => larger(level_eval(a, v), level_eval(b, v)),
     }
@@ -29,28 +88,44 @@ fn level_eval(l: LevelExpr, v: Nat → Nat) → Nat {
 fn floor(l: LevelExpr) → Nat { level_eval(l, |i: Nat| 0) }
 fn next_level(l: LevelExpr) → LevelExpr {
     match l {
-        Lit(n) => Lit(Succ(n)),
+        Lit(n) => Lit(Succ(n)), Wide(x) => Wide(increment(x)),
         Atom(p, k) => Atom(p, Succ(k)),
         Max(a, b) => Max(next_level(a), next_level(b)),
     }
 }
 fn valid(l: LevelExpr, universes: Nat) → Bool {
     match l {
-        Lit(_) => True,
+        Lit(_) => True, Wide(x) => fits_width(x, 8),
         Atom(p, _) => le(Succ(p), universes),
         Max(a, b) => both(valid(a, universes), valid(b, universes)),
     }
 }
 fn covers(l: LevelExpr, p, k: Nat) → Bool {
     match l {
-        Lit(_) => False,
+        Lit(_) => False, Wide(_) => False,
         Atom(q, j) => both(same(p, q), le(k, j)),
         Max(a, b) => either(covers(a, p, k), covers(b, p, k)),
     }
 }
+fn wide_le(x: Digits, r: LevelExpr) → Bool {
+    match r {
+        Lit(n) => compare_digits(x, digits(n), True),
+        Wide(y) => compare_digits(x, y, True),
+        Atom(_, k) => compare_digits(x, digits(k), True),
+        Max(a, b) => either(wide_le(x, a), wide_le(x, b)),
+    }
+}
+fn literal_le(n: Nat, r: LevelExpr) → Bool {
+    match r {
+        Lit(m) => le(n, m),
+        Wide(y) => compare_digits(digits(n), y, True),
+        Atom(_, k) => le(n, k),
+        Max(a, b) => either(literal_le(n, a), literal_le(n, b)),
+    }
+}
 fn level_le(l, r: LevelExpr) → Bool {
     match l {
-        Lit(n) => le(n, floor(r)),
+        Lit(n) => literal_le(n, r), Wide(x) => wide_le(x, r),
         Atom(p, k) => covers(r, p, k),
         Max(a, b) => both(level_le(a, r), level_le(b, r)),
     }

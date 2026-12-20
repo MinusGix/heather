@@ -38,6 +38,7 @@ fn normalize(fuel: Nat, e: Expr) → Expr {
             ERefl(t, x) => ERefl(go(t), go(x)),
             ESucc(n) => ESucc(go(n)),
             ElimNat(m, b, s, n) => ElimNat(go(m), go(b), go(s), go(n)),
+            Unresolved(t, w) => Unresolved(t, w),
             Var(i) => Var(i), Const(i) => Const(i), ESort(l) => ESort(l),
             ENat => ENat, EZero => EZero,
             EEmpty(l) => EEmpty(l), EUnit(l) => EUnit(l), ETriv(l) => ETriv(l),
@@ -124,7 +125,7 @@ inductive Table { Vacant, Entry(index: Nat, value: Expr, older: Table) }
 fn find(tab: Table, i: Nat) → Result<Expr, CheckErr> {
     match tab {
         Vacant => Err(Unknown),
-        Entry(j, v, rest) with (previous) => match same(i, j) {
+        Entry(j, v, rest) with (previous) => match byte_eq(i, j) {
             True => Ok(v), False => previous,
         },
     }
@@ -132,9 +133,10 @@ fn find(tab: Table, i: Nat) → Result<Expr, CheckErr> {
 
 fn infer(globals: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
     match e generalizing (c) {
+        Unresolved(_, _) => Err(Unknown),
         Var(i) => lookup(c, i),
         Const(i) => find(globals, i),
-        ESort(l) => guard(valid(l, u), ESort(next_level(l))),
+        ESort(l) => guard(valid(next_level(l), u), ESort(next_level(l))),
         EEmpty(l) => guard(valid(l, u), ESort(l)),
         EUnit(l) => guard(valid(l, u), ESort(l)),
         ETriv(l) => guard(valid(l, u), EUnit(l)),
@@ -181,8 +183,25 @@ fn admit(g: Table, i: Nat, t, body: Expr) → Result<Table, CheckErr> {
     }
 }
 
-// One non-indexed family in Sort 0 with two nullary constructors.
-// The polymorphic recursor occupies i+3 but cannot be used monomorphically.
-fn enum_signature(g: Table, i: Nat) → Table {
-    Entry(plus(i, 2), Const(i), Entry(Succ(i), Const(i), Entry(i, ESort(Lit(0)), g)))
+// Contexts store the innermost domain first. Close the full telescope
+// around a result, and apply the family to parameters in source order.
+fn close_pi(c: Ctx, body: Expr) → Expr {
+    match c generalizing (body) {
+        Closed => body, Bind(t, _) with (go) => go(Pi(t, body)),
+    }
+}
+fn applied(c: Ctx, i, depth: Nat) → Expr {
+    match c generalizing (depth) {
+        Closed => Const(i),
+        Bind(_, _) with (go) => App(go(Succ(depth)), Var(depth)),
+    }
+}
+fn domain_ok(g: Table, c: Ctx, t: Expr, field: Bool, l: LevelExpr) → Bool {
+    match head(infer(g, 0, t, c)) {
+        Err(_) => False,
+        Ok(a) => match a {
+            ESort(j) => match field { True => level_le(j, l), False => True },
+            _ => False,
+        },
+    }
 }

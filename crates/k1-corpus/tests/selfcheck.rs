@@ -15,10 +15,10 @@ fn selfcheck() {
     let mut module = Module::default();
     let mut decls = Vec::new();
     let counts = [
-        ("level", 21, 5),
+        ("level", 35, 5),
         ("expr", 5, 0),
-        ("check", 21, 0),
-        ("decoder", 32, 2),
+        ("check", 23, 0),
+        ("decoder", 41, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -59,12 +59,12 @@ fn selfcheck() {
         assert_eq!((decls.len() - before, proofs), (count, nproofs), "{name}");
     }
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
-    let env = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
+    let mut env = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
 
-    let reader = Reader {
-        env: &env,
+    let mut reader = Reader {
+        env: &mut env,
         module: &module,
     };
     for name in [
@@ -107,7 +107,7 @@ fn selfcheck() {
 // This keeps the native comparison independent of the prototype's rules
 // without maintaining a second copy of each example.
 struct Reader<'a> {
-    env: &'a Env,
+    env: &'a mut Env,
     module: &'a Module,
 }
 
@@ -265,20 +265,35 @@ fn spine(mut e: &Expr) -> (u32, Vec<&Expr>) {
 }
 
 impl Reader<'_> {
-    fn file(&self, label: &str, bytes: &[u8], expected: bool) {
+    fn file(&mut self, label: &str, bytes: &[u8], expected: bool) {
         let native = wire::replay(bytes, wire::Limits::default()).is_ok();
         assert_eq!(native, expected, "{label}");
+        // Keep the quoted input below K1's syntax depth limit by naming
+        // long suffixes. Reduction still consumes the exact same byte list.
         let ctor = |name| Const(self.id(name), vec![L::zero()]).expr().app(Nat.expr());
-        let xs = bytes.iter().rev().fold(ctor("Nil"), |tail, &b| {
-            ctor("Cons").app(NatLit(b.into()).expr()).app(tail)
-        });
+        let (mut xs, cons, list) = (ctor("Nil"), ctor("Cons"), ctor("List"));
+        for chunk in bytes.rchunks(100) {
+            xs = chunk.iter().rev().fold(xs, |tail, &b| {
+                cons.app(NatLit(b.into()).expr()).app(tail)
+            });
+            if chunk.len() == 100 {
+                let suffix = Decl::Def {
+                    univ_params: 0, ty: list.clone(), body: xs, reducible: true,
+                };
+                xs = Const(self.env.add(&suffix, FUEL).unwrap().start, vec![]).expr();
+            }
+        }
         let call = Const(self.id("decode_and_check"), vec![]).expr().app(xs);
 
-        assert_eq!(self.natural(&call), u64::from(native), "{label}");
+        let verdict = self.env.whnf(0, &call, 100_000_000)
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_eq!(self.natural(&verdict), u64::from(native), "{label}");
     }
 
-    fn files(&self) {
-        use heather_k1::{IndBlock, IndDecl, CtorDecl};
+    fn files(&mut self) {
+        use heather_k1::{
+            CtorDecl, FieldDecl::{Plain, Rec}, IndBlock, IndDecl,
+        };
         let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
         let c = |i| Const(i, vec![]).expr();
         let n = Nat.expr();
@@ -303,7 +318,99 @@ impl Reader<'_> {
             }],
         });
         let quoted = |name| self.term(&Const(self.id(name), vec![]).expr());
+        let sort = |i| Sort(L::constant(i)).expr();
+        let unit = |i| Unit(L::constant(i)).expr();
+        let triv = |i| Triv(L::constant(i)).expr();
+        let package = quoted("package");
+        let choice = |fields: Vec<Expr>| Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![s.clone()],
+            members: vec![IndDecl {
+                indices: vec![],
+                sort: L::zero(),
+                ctors: vec![
+                    CtorDecl { fields: vec![], result_indices: vec![] },
+                    CtorDecl { fields: vec![Plain(Var(0).expr())], result_indices: vec![] },
+                    CtorDecl {
+                        fields: fields.into_iter().map(Plain).collect(),
+                        result_indices: vec![],
+                    },
+                ],
+            }],
+        });
+        let list = |member| Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![s.clone()],
+            members: vec![IndDecl {
+                indices: vec![],
+                sort: L::zero(),
+                ctors: vec![
+                    CtorDecl { fields: vec![], result_indices: vec![] },
+                    CtorDecl {
+                        fields: vec![
+                            Plain(Var(0).expr()),
+                            Rec { member, tele: vec![], indices: vec![] },
+                        ],
+                        result_indices: vec![],
+                    },
+                ],
+            }],
+        });
+        let dependent = Decl::IndBlock(IndBlock {
+            univ_params: 0,
+            params: vec![s.clone(), Var(0).expr()],
+            members: vec![IndDecl {
+                indices: vec![],
+                sort: L::constant(256),
+                ctors: vec![CtorDecl {
+                    fields: vec![Plain(unit(256))], result_indices: vec![],
+                }],
+            }],
+        });
+        let either = choice(vec![Var(0).expr(), Var(1).expr()]);
+        let target = c(0).app(n.clone());
+        let value = c(3).app(n.clone()).app(z.clone()).app(z.clone());
         for (label, ds, ok) in [
+            ("dependent parameters", vec![dependent, def(c(0).app(n.clone()).app(z.clone()),
+                c(1).app(n.clone()).app(z.clone()).app(triv(256)))], true),
+            ("max unit", vec![def(unit(u64::MAX), triv(u64::MAX))], true),
+            ("max global", vec![def(n.clone(), c(u32::MAX))], false),
+            ("wide variable", vec![def(n.clone(), Var(256).expr())], false),
+            ("Sort 256", vec![def(sort(257), sort(256))], true),
+            ("carry", vec![def(sort(256), sort(255))], true),
+            ("high floor", vec![def(sort(1 << 56), sort((1 << 56) - 1))], true),
+            ("high mismatch", vec![def(sort(257), sort(0))], false),
+            ("overflow", vec![def(sort(0), sort(u64::MAX))], false),
+            ("unit", vec![def(unit(256), triv(256)), def(unit(256), c(0))], true),
+            ("wrong unit", vec![def(unit(256), triv(0))], false),
+            ("empty", vec![def(sort(256), Empty(L::constant(256)).expr())], true),
+            ("wrong empty", vec![def(sort(0), Empty(L::constant(256)).expr())], false),
+            ("projections", vec![
+                def(s.clone(), Fst(package.clone()).expr()),
+                def(n.clone(), Snd(package).expr()),
+            ], true),
+            ("bad pair", vec![def(Sigma(n.clone(), n.clone()).expr(),
+                Pair(Sigma(n.clone(), n.clone()).expr(), z.clone(), n.clone()).expr())], false),
+            ("bad sigma", vec![def(s.clone(), Sigma(n.clone(), z.clone()).expr())], false),
+            ("bad first", vec![def(n.clone(), Fst(z.clone()).expr())], false),
+            ("bad second", vec![def(n.clone(), Snd(z.clone()).expr())], false),
+            ("nat induction", vec![def(quoted("add_type"), quoted("add"))], true),
+            ("bad step", vec![def(n.clone(), ElimNat(
+                Lam(n.clone(), n.clone()).expr(), z.clone(), z.clone(), z.clone(),
+            ).expr())], false),
+            ("list", vec![list(0), def(target.clone(),
+                c(2).app(n.clone()).app(z.clone()).app(c(1).app(n.clone())))], true),
+            ("bad recursive member", vec![list(1)], false),
+            ("bad tail", vec![list(0), def(target.clone(),
+                c(2).app(n.clone()).app(z.clone()).app(z.clone()))], false),
+            ("choice", vec![either.clone(), def(target.clone(), value),
+                def(target.clone(), c(5))], true),
+            ("wrong field", vec![either.clone(),
+                def(target.clone(), c(2).app(n.clone()).app(n.clone()))], false),
+            ("recursor slot", vec![either, def(target, c(4))], false),
+            ("large field", vec![choice(vec![s.clone()])], false),
+            ("recursive plain field", vec![choice(vec![c(0).app(n.clone())])], false),
+            ("unbound field", vec![choice(vec![Var(1).expr()])], false),
             ("zero", vec![def(n.clone(), z.clone())], true),
             ("succ", vec![def(n.clone(), Succ(z.clone()).expr())], true),
             ("type", vec![def(s.clone(), n.clone())], true),
@@ -324,6 +431,28 @@ impl Reader<'_> {
             self.file(label, &wire::encode(&ds).unwrap(), ok);
         }
 
+        // A valid backward reference with a nonzero second byte, using
+        // unreferenced Nat nodes to keep expression depth constant.
+        let mut wide = wire::encode(&[def(n.clone(), z.clone())]).unwrap();
+        wide.splice(8..8, [25; 256]);
+        wide[4..8].copy_from_slice(&258u32.to_le_bytes());
+        let end = wide.len();
+        wide[end - 9..end - 5].copy_from_slice(&256u32.to_le_bytes());
+        wide[end - 5..end - 1].copy_from_slice(&257u32.to_le_bytes());
+        self.file("wide table", &wide, true);
+
+        // A syntactically valid DAG can contain unresolved Var and Const
+        // indices when no checked declaration reaches those nodes.
+        let mut unused = wire::encode(&[]).unwrap();
+        unused[4..8].copy_from_slice(&2u32.to_le_bytes());
+        unused.splice(8..8, [0, 255, 255, 255, 255, 1, 255, 255, 255, 255, 0, 0, 0, 0]);
+        self.file("unused u32 indices", &unused, true);
+
+        let mut many = vec![def(n.clone(), z.clone()); 256];
+        many.push(def(unit(0), triv(0)));
+        many.push(def(unit(0), c(256)));
+        self.file("wide globals", &wire::encode(&many).unwrap(), true);
+
         // Mutate a real file with three nodes (Nat, Zero, Succ(1)).
         let bytes = wire::encode(&[def(n, Succ(z).expr())]).unwrap();
         assert_eq!(&bytes[8..15], &[25, 26, 27, 1, 0, 0, 0]);
@@ -331,6 +460,9 @@ impl Reader<'_> {
         for (label, offset, value) in [
             ("magic", 0, 0),
             ("version", 3, 2),
+            ("oversized node count", 7, 1),
+            ("oversized declaration count", 18, 1),
+            ("oversized reference", 14, 1),
             ("node tag", 10, 255),
             ("cycle", 11, 2),
             ("forward reference", 11, 3),
