@@ -1,5 +1,8 @@
 use heather_syntax_v2::{Ast, Binary, Expr, Item, Surface, format_ast, parse_decl, parse_file};
 
+#[path = "std400/shape.rs"]
+mod shape;
+
 fn round_trip(src: &str) -> Ast<'_> {
     let ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{src} {:?}", ast.errors);
@@ -7,6 +10,7 @@ fn round_trip(src: &str) -> Ast<'_> {
     let second = parse_file(&printed);
     assert!(second.errors.is_empty(), "{printed} {:?}", second.errors);
     assert_eq!(printed, format_ast(&second));
+    assert_eq!(shape::snapshot(&ast), shape::snapshot(&second), "{printed}");
     ast
 }
 
@@ -118,4 +122,34 @@ fn contextual_requirement_names_parse_as_instance_parameters() {
 fn generalizing_precedes_the_equation_scrutinee() {
     let src = "fn f -> T { match h generalizing (x): y as P { _ => p } }";
     assert!(format_ast(&round_trip(src)).contains("match h generalizing (x): y as P"));
+}
+
+#[test]
+fn if_let_rejects_capture_at_opening_pipe() {
+    let src = "fn f -> T { if let Some(x) := o |h| { h } else { d } }";
+    let err = parse_decl(src).unwrap_err();
+    assert_eq!(&src[err.span], "|");
+    assert_eq!(err.span.start as usize, src.find('|').unwrap());
+    assert!(err.expected.contains("if let"));
+    let ast = round_trip("fn f -> T { if p |h| { h } else { d } }");
+    assert!(format_ast(&ast).contains("if p |h|"));
+    let uncaptured = round_trip("fn f -> T { if p { h } else { d } }");
+    assert_ne!(shape::snapshot(&ast), shape::snapshot(&uncaptured));
+}
+
+#[test]
+fn typed_ascriptions_before_operators() {
+    for suffix in [
+        " & mask", "[i]", " << n", " >> n", " | y", " ^ y", " ⊕ y",
+        " ∙ y", " ⊓ y", " ⊔ y", "⁻¹", "::<A>", " ++ y", " ≈ y",
+    ] {
+        let src = format!("fn f -> T {{ (x: T){suffix} }}");
+        let ast = round_trip(&src);
+        let expected = match suffix {
+            " ++ y" => "Concat((x: T), y)".to_owned(),
+            " ≈ y" => "Same((x: T), y)".to_owned(),
+            _ => format!("(x: T){suffix}"),
+        };
+        assert!(format_ast(&ast).contains(&expected), "{src}");
+    }
 }

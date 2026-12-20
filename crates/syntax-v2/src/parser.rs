@@ -337,6 +337,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         if self.kind() == Ident { &self.source[self.ast[self.pos].span] } else { "" }
     }
 
+    // Operators without a dedicated token kind. Keep binder lookahead
+    // and Pratt parsing in sync without accepting arbitrary invalid tokens.
+    fn symbol_infix(&self, min: u8) -> Option<(&'static str, u8)> {
+        match &self.source[self.ast[self.pos].span] {
+            "∙" if min <= 11 => Some(("∙", 12)),
+            "⊓" if min <= 11 => Some(("⊓", 12)),
+            "⊔" if min <= 11 => Some(("⊔", 12)),
+            "&" if min <= 8 => Some(("&", 9)),
+            "⊕" if min <= 7 => Some(("⊕", 8)),
+            "^" => Some(("^", 12)),
+            _ => None,
+        }
+    }
+
     fn inverse(&self) -> bool {
         self.kind() == Invalid && &self.source[self.ast[self.pos].span] == "⁻"
             && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start
@@ -1080,7 +1094,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         if let [param] = params.as_slice()
                             && (infix(self.kind()).is_some() && self.kind() != Arrow
                                 || self.kind() == LParen && !self.typed_binder_group()
-                                || matches!(self.kind(), Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                                || self.kind() == Invalid && (self.inverse() || self.symbol_infix(0).is_some())
+                                || matches!(self.kind(), Pipe | Concat | Approx | LBracket | Scope
+                                    | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
                         {
                             let name = param.kind.name;
                             let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
@@ -1342,15 +1358,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         Some((if k == Lt { "<<" } else { ">>" }, 10))
                     }
                     Approx if min <= 5 => Some(("Same", 6)),
-                    Invalid if min <= 12 => match &self.source[self.ast[self.pos].span] {
-                        "∙" if min <= 11 => Some(("∙", 12)),
-                        "⊓" if min <= 11 => Some(("⊓", 12)),
-                        "⊔" if min <= 11 => Some(("⊔", 12)),
-                        "&" if min <= 8 => Some(("&", 9)),
-                        "⊕" if min <= 7 => Some(("⊕", 8)),
-                        "^" => Some(("^", 12)),
-                        _ => None,
-                    },
+                    Invalid if min <= 12 => self.symbol_infix(min),
                     _ => None,
                 } {
                     let mut span = self.bump().span;
@@ -1564,6 +1572,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Some(name)
                 } else { None };
                 let cond = self.nested(|p| p.pratt(Context::Capture))?;
+                // The two-arm match used for if let has no capture binder.
+                if pat.is_some() && self.kind() == Pipe {
+                    return self.error("{ after if let scrutinee (captures are unsupported)");
+                }
                 let capture = if prefix.is_none() && self.kind() == Pipe { Some(self.capture()?) } else { prefix };
                 let yes = self.block()?;
                 let no = if statement && self.kind() != Else && pat.is_none() {
