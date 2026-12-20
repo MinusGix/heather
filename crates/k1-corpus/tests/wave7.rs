@@ -78,7 +78,7 @@ fn project(entry: &str) -> Vec<u8> {
     if entry == "entry.hthr" {
         assert_eq!(ports, PORTS);
         assert_eq!(sources.len(), 21);
-        assert_eq!(decls.len(), 213);
+        assert_eq!(decls.len(), 215);
         assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
