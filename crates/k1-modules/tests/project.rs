@@ -779,6 +779,20 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
     let warm = project("");
     checked(&warm, &[]);
     assert!(!top.registry_path().exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(cache.0.join("missing"), top.registry_path()).unwrap();
+        assert!(top.load_registry().is_err());
+        checked(&project(""), &[]);
+        assert!(fs::symlink_metadata(top.registry_path()).is_err());
+        let target = cache.0.join("saved");
+        fs::rename(base.registry_path(), &target).unwrap();
+        symlink(&target, base.registry_path()).unwrap();
+        assert!(base.load_registry().is_err());
+        checked(&project(""), &["core"]);
+        assert!(fs::symlink_metadata(base.registry_path()).unwrap().is_file());
+    }
     let rows = warm.modules["top"].registry_view.table("simp");
     assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
     assert_eq!(Some(rows[1].decl_id), top.id("left", "z"));
@@ -818,10 +832,28 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     let warm = project(extra);
     checked(&warm, &["base"]);
     let pure = &warm.modules["pure"];
+    let prior = &cold.modules["pure"];
+    assert_eq!(prior.path(), pure.path());
+    assert_ne!(prior.registry_path(), pure.registry_path());
+    assert_eq!(prior.load_registry().unwrap(), prior.registry_delta);
+    assert_eq!(pure.load_registry().unwrap(), pure.registry_delta);
     assert_eq!(pure.id("pure", "two"), Some(pure.registry_delta.entries[0].decl_id));
     assert_eq!(pure.id("pure", "two").unwrap(), cold.modules["pure"].id("pure", "two").unwrap() + 1);
     warm.verify_project_arena(10_000_000).unwrap();
     warm.verify_project_k1(10_000_000).unwrap();
+    std::thread::scope(|scope| {
+        for layout in ["", extra] {
+            scope.spawn(move || {
+                for _ in 0..4 {
+                    let b = project(layout);
+                    let seg = &b.modules["pure"];
+                    let delta = seg.load_registry().unwrap();
+                    assert_eq!(Some(delta.entries[0].decl_id), seg.id("pure", "two"));
+                    b.verify_project_k1(10_000_000).unwrap();
+                }
+            });
+        }
+    });
     checked(&project(extra), &[]);
     checked(&project(""), &[]);
     let changed = project("instance Pick(Nat) { pick := |x: Nat, y: Nat| y }");
@@ -867,10 +899,42 @@ fn derivation_sidecars() {
     assert_eq!(delta, warm.modules["proof"].registry_delta);
     let mut bad = delta.clone();
     bad.entries[0].payload_hash[0] ^= 1;
-    proof.write_registry(&bad).unwrap();
+    assert!(proof.write_registry(&bad).is_err());
+    fs::write(proof.registry_path(), bad.encode().unwrap()).unwrap();
     checked(&compile(src), &["proof"]);
     let changed = compile("struct P { x: Nat, y: Unit }");
     let new = &changed.modules["proof"].registry_delta;
     assert_ne!(new.entries[0].payload_hash, delta.entries[0].payload_hash);
     assert_eq!(new.entries[1].payload_hash, delta.entries[1].payload_hash);
+}
+
+#[test]
+fn termination_helpers_across_siblings() {
+    let cache = Cache::new();
+    let project = |proof: &str| build(&cache.0, &[
+        ("app", "import loops; import measured;
+            theorem use_step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));"),
+        ("loops", "fn drain(mut n: Nat) -> Nat {
+            while n > 0 decreasing n { n = n - 1; } n
+        }"),
+        ("measured", &format!("fn f(n: Nat) -> Nat decreases n {{
+            match n {{ Zero => 0, Succ(k) => f(k) }}
+        }}
+        theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));
+        fn run(mut n: Nat) -> Nat {{
+            while n > 0 decreasing n {{ n = n - 1; }} f(n)
+        }}
+        theorem result(): 0 == 0 = {proof};")),
+    ]).unwrap();
+    for (proof, misses) in [
+        ("Refl()", &["app", "loops", "measured"][..]),
+        ("Refl()", &[][..]),
+        ("Refl(0)", &["measured"][..]),
+    ] {
+        let b = project(proof);
+        checked(&b, misses);
+        b.verify_project_k1(100_000_000).unwrap();
+        b.verify_project_arena(100_000_000).unwrap();
+        b.verify_segment_arena("app", 100_000_000).unwrap();
+    }
 }

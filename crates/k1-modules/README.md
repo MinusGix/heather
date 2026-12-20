@@ -36,13 +36,19 @@ Both segment verifiers check whole blocks and skip imported opaque proofs.
 Row zero records where tactics installed helper blocks and the kind of each
 helper. Each declaration's flags record which local blocks have been installed
 so far. This lets warm loads detect a missing block even if its layout was
-also removed, without decoding opaque proofs. The current format expects 57 omega slots and 12 NatOrder slots.
-Each helper has its own signature and body. The reserved module `#tactics`
+also removed, without decoding opaque proofs. The current format expects 57 omega
+slots, seven Acc support slots and 12 NatOrder slots. The Acc family,
+constructor and recursor share a nominal block. Each measured function owns
+its step, definition and opaque equation. The reserved module `#tactics`
 gives siblings stable names such as `#omega/0` and `#order/0` for linking.
 On a miss, the builder replays imported arithmetic tactics to restore the
 elaborator state. It stages sibling prefixes so structural addition, NatOrder
 and omega retain their original meanings. Both verifiers share one copy of
 each block and check duplicate rows against it.
+
+Nonempty registry deltas live in digest-named `.k1r` files published before
+the segment. Old deltas remain available to readers of previous slot layouts.
+Clear the cache when no builds or readers are active to reclaim them.
 
 Use a trusted local cache. The CLI checks from source on each invocation
 and supports the full elab-v2-arena declaration set.

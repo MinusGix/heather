@@ -166,12 +166,21 @@ impl<'a> Unit<'a> {
                     facts.push(0);
                 }
             }
-            widths.push(1);
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 format!("$instance{}", rows.len())
             } else { ast[h.name.kind].to_owned() };
-            rows.push((name, tag, digest(&facts)));
+            let facts = digest(&facts);
+            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+                // These three slots belong to this function, unlike the shared Acc prelude.
+                widths.push(3);
+                rows.push((format!("{name}#step"), 1, facts));
+                rows.push((name.clone(), tag, facts));
+                rows.push((format!("{name}_eq"), 2, facts));
+            } else {
+                widths.push(1);
+                rows.push((name, tag, facts));
+            }
         }
         Ok(Self { source, imports, rows, widths, tokens, derives })
     }
@@ -324,6 +333,8 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Com
                 layout.push(match row {
                     (Decl::Def { reducible: true, .. }, None) => 1,
                     (Decl::Def { reducible: false, .. }, None) => 2,
+                    (Decl::Axiom { .. }, Some(Decl::IndBlock(_))) => nominal::IND,
+                    (Decl::Axiom { .. }, None) => nominal::GENERATED,
                     _ => return Err(invalid("unexpected helper")),
                 });
             }

@@ -13,6 +13,7 @@ struct Body {
 #[derive(Debug)]
 pub struct Segment {
     path: PathBuf,
+    registry_hash: Hash,
     /// Only declarations and directives published by this unit.
     pub registry_delta: RegistryDelta,
     pub registry_reads: RegistryReads,
@@ -41,14 +42,18 @@ impl Segment {
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     pub fn path(&self) -> &Path { &self.path }
     /// Path to the optional registry delta sidecar alongside this segment.
-    pub fn registry_path(&self) -> PathBuf { self.path.with_extension("k1r") }
+    pub fn registry_path(&self) -> PathBuf { delta_path(&self.path, self.registry_hash) }
     /// Persist a registry delta sidecar atomically beside this segment.
     pub fn write_registry(&self, delta: &RegistryDelta) -> Result<()> {
-        write_delta(&self.registry_path(), delta)
+        let (hash, bytes) = encode_delta(delta)?;
+        if self.registry_hash != [0; 32] && hash != self.registry_hash {
+            return Err(invalid("immutable registry"))
+        }
+        write_delta(&self.registry_path(), &bytes)
     }
-    /// Load the optional registry delta sidecar, returning an empty delta when absent.
+    /// Require a matching delta when the segment header references one.
     pub fn load_registry(&self) -> Result<RegistryDelta> {
-        load_delta(&self.registry_path())
+        load_delta(&self.registry_path(), self.registry_hash)
     }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
@@ -121,12 +126,13 @@ const MAX_BYTES: u64 = 512 << 20;
 const MODULE: u16 = u16::MAX;
 
 // Each installation is (local offset, width, declaration kinds). The
-// producers publish omega before order when a root requests both. Pin
+// producers publish omega, Acc, then order when a root requests both. Pin
 // their widths to this cache version and reject partial or repeated blocks.
 fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     -> Result<(Vec<Row>, Vec<Symbol>)>
 {
     const OMEGA: usize = 57;
+    const ACC: usize = 7;
     const ORDER: usize = 12;
     let mut rows = unit.rows.clone();
     let mut slots = imports.to_vec();
@@ -140,15 +146,20 @@ fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
         }
         let mut kinds = take(&mut layout, width)?;
         let mut generated = Vec::with_capacity(width);
-        let both = width == OMEGA + ORDER;
-        for (producer, n) in [("omega", OMEGA), ("order", ORDER)] {
-            if width != n && !both { continue }
+        // Acc precedes order, so leave a lone order block intact.
+        for (producer, n) in [("omega", OMEGA), ("acc", ACC), ("order", ORDER)] {
+            if kinds.len() < n || (producer == "acc" && kinds.len() == ORDER) { continue }
             let first = format!("#{producer}/0");
             if !installed.insert(producer) || imports.iter().any(|s| s.name == first) {
                 return Err(invalid("duplicate helpers"))
             }
             for (i, &tag) in take(&mut kinds, n)?.iter().enumerate() {
-                if !matches!(tag, 1 | 2) { return Err(invalid("helper kind")) }
+                let valid = match (producer, i) {
+                    ("acc", 0) => tag == nominal::IND,
+                    ("acc", 1 | 2) => tag == nominal::GENERATED,
+                    _ => matches!(tag, 1 | 2),
+                };
+                if !valid { return Err(invalid("helper kind")) }
                 let id = format!("#{producer}/{i}");
                 let facts = digest(id.as_bytes());
                 generated.push((id, tag, facts));
@@ -171,6 +182,7 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
         *flags |= match name.as_str() {
             "#omega/0" => 1,
             "#order/0" => 2,
+            "#acc/0" => 4,
             _ => 0,
         };
         Some(*flags)
@@ -209,15 +221,18 @@ fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Resul
     store::encode(&entries).map_err(invalid)
 }
 
-fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     if bytes.len() as u64 > MAX_BYTES { return Err(invalid("segment size")) }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let mut f = File::create_new(&tmp)?;
+    let mut f = File::options().read(true).write(true).create_new(true).open(&tmp)?;
     let result = (|| {
         f.write_all(bytes)?;
         f.sync_all()?;
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        File::open(path.parent().unwrap())?.sync_all()?;
+        Ok(f)
     })();
     if result.is_err() { let _ = fs::remove_file(tmp); }
     result
@@ -234,20 +249,41 @@ fn read_segment(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn write_delta(path: &Path, delta: &RegistryDelta) -> Result<()> {
-    if !delta.is_empty() { return publish(path, &delta.encode()?) }
+fn encode_delta(delta: &RegistryDelta) -> Result<(Hash, Vec<u8>)> {
+    if delta.is_empty() { return Ok(([0; 32], Vec::new())) }
+    let bytes = delta.encode()?;
+    Ok((digest(&bytes), bytes))
+}
+
+// The unsuffixed path is reserved for optional standalone deltas. Never
+// unlink a digest path: a previous segment may still be open in a reader.
+fn delta_path(path: &Path, expected: Hash) -> PathBuf {
+    if expected == [0; 32] { return path.with_extension("k1r") }
+    let hex: String = expected.iter().map(|b| format!("{b:02x}")).collect();
+    path.with_extension(format!("{hex}.k1r"))
+}
+
+fn write_delta(path: &Path, bytes: &[u8]) -> Result<()> {
+    if !bytes.is_empty() { return publish(path, bytes).map(drop) }
     match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
 }
 
-fn load_delta(path: &Path) -> Result<RegistryDelta> {
-    match File::open(path) {
-        Ok(mut file) => RegistryDelta::decode(&read_segment(&mut file)?),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(RegistryDelta::default()),
-        Err(e) => Err(e),
+fn load_delta(path: &Path, expected: Hash) -> Result<RegistryDelta> {
+    // Cache directories are trusted. Reject links (including dangling ones)
+    // before opening, and never read devices or pipes as registry data.
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => return Err(invalid("non-regular registry")),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound && expected == [0; 32] =>
+            return Ok(RegistryDelta::default()),
+        Err(e) => return Err(e),
     }
+    let bytes = read_segment(&mut File::open(path)?)?;
+    if expected != [0; 32] && digest(&bytes) != expected { return Err(invalid("stale registry")) }
+    RegistryDelta::decode(&bytes)
 }
 
 fn number(data: &mut &[u8]) -> Result<u32> {
@@ -263,11 +299,11 @@ fn string(data: &mut &[u8]) -> Result<String> {
 const REGISTRY: [u8; 4] = u32::MAX.to_le_bytes();
 
 fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, slots: &[Symbol],
-    delta: &RegistryDelta, reads: &RegistryReads) -> Result<()>
+    registry_hash: Hash, reads: &RegistryReads)
 {
-    if delta.is_empty() && reads.is_empty() && imports.instances.is_empty() { return Ok(()) }
+    if registry_hash == [0; 32] && reads.is_empty() && imports.instances.is_empty() { return }
     header.extend(REGISTRY);
-    header.extend(if delta.is_empty() { [0; 32] } else { digest(&delta.encode()?) });
+    header.extend(registry_hash);
     header.extend(imports.stamp(reads));
     header.extend((imports.instances.len() as u32).to_le_bytes());
     for &id in imports.instances.keys() {
@@ -276,11 +312,10 @@ fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, slot
         field(header, sym.module.as_bytes());
         field(header, sym.name.as_bytes());
     }
-    Ok(())
 }
 
 fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports, slots: &[Symbol])
-    -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>)>
+    -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>, Hash)>
 {
     let mut reads = RegistryReads::default();
     let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
@@ -306,14 +341,12 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
         }
     }
     let delta = if expected == [0; 32] {
-        if path.try_exists()? { write_delta(path, &RegistryDelta::default())? }
+        write_delta(&delta_path(path, expected), &[])?;
         RegistryDelta::default()
     } else {
-        let delta = load_delta(path)?;
-        if digest(&delta.encode()?) != expected { return Err(invalid("stale registry")) }
-        delta
+        load_delta(&delta_path(path, expected), expected)?
     };
-    Ok((delta, reads, original))
+    Ok((delta, reads, original, expected))
 }
 
 // Adding an unqueried instance can still move Const IDs. Translate a validated
@@ -363,9 +396,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     let key = input.finish();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     let path = dir.join(format!("{hex}.k1s"));
-    let sidecar = path.with_extension("k1r");
-    let open = || -> Result<_> {
-        let mut file = File::open(&path)?;
+    let open = |mut file: File| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
         let header = db.get(0).ok_or_else(|| invalid("module header"))?;
@@ -373,7 +404,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         if header.kind != MODULE || header.flags != 0 || hash(&mut data)? != key
             || !header.body().map_err(invalid)?.is_empty()
         { return Err(invalid("module header")) }
-        let (delta, registry_reads, original) = read_registry(&mut data, &sidecar, &imports, &slots)?;
+        let (delta, registry_reads, original, registry_hash) = read_registry(&mut data, &path, &imports, &slots)?;
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
@@ -452,11 +483,11 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
-        Ok((Segment { path: path.clone(), file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
             imports: unit.imports.clone(), slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
-    let translated = match open() {
+    let translated = match File::open(&path).and_then(open) {
         Ok((mut seg, layout)) => {
             if seg.slots[..seg.import_count()] == slots {
                 seg.registry_view = imports.view;
@@ -474,13 +505,16 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     };
     let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
     let mut header = key.to_vec();
-    registry_header(&mut header, &imports, &slots, &compiled.delta, &compiled.reads)?;
+    let (registry_hash, delta) = encode_delta(&compiled.delta)?;
+    registry_header(&mut header, &imports, &slots, registry_hash, &compiled.reads);
     header.extend(compiled.layout);
     let bytes = encode(&header, compiled.output, &all, &schema)?;
-    write_delta(&sidecar, &compiled.delta)?;
-    publish(&path, &bytes)?;
+    // Publish the dependency first. Validate our own inode even if another
+    // builder immediately replaces this key with a different slot layout.
+    write_delta(&delta_path(&path, registry_hash), &delta)?;
+    let file = publish(&path, &bytes)?;
     drop(bytes);
-    let mut segment = open()?.0;
+    let mut segment = open(file)?.0;
     segment.registry_view = imports.view;
     Ok((segment, checked))
 }
