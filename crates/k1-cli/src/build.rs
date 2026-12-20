@@ -1,28 +1,36 @@
 pub mod owned;
 
-use super::{HELP, check_output, diagnostic, files};
+use super::{Args, HELP, check_output, diagnostic, files};
 use heather_elab_v2_arena::Module;
 use heather_k1::{Env, Node, wire};
 use heather_k1_codegen::{ExportSpec, emit_c99_module, infer_c_abi};
-use std::{collections::HashSet, fs, io, path::{Path, PathBuf}, process::Command};
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-pub fn run(path: &str, mut flags: &[&str]) -> Result<(), String> {
-    let (mut export, mut obj, mut header, mut c, mut root) = (None, None, None, None, None);
-    while let [flag, value, rest @ ..] = flags {
-        let target = match *flag {
-            "--export" => &mut export,
-            "--obj" => &mut obj,
-            "--header" => &mut header,
-            "--emit-c" => &mut c,
-            "--root" => &mut root,
-            _ => return Err(format!("unknown build option {flag}\n{HELP}")),
-        };
-        if value.is_empty() || value.starts_with("--") || target.replace(*value).is_some() {
-            return Err(format!("missing value or duplicate option {flag}\n{HELP}"));
-        }
-        flags = rest;
+pub fn run(flags: &[&str]) -> Result<(), String> {
+    let args = Args::parse(
+        flags,
+        &[],
+        &[
+            "--export", "--obj", "--header", "--emit-c", "--root", "--opt", "--target",
+        ],
+    )?;
+    let path = args.one()?;
+    let obj = args.get("--obj").ok_or("missing --obj")?;
+    let header = args.get("--header");
+    let c = args.get("--emit-c");
+    let root = args.get("--root");
+    let opt = args.get("--opt").unwrap_or("2");
+    if !matches!(opt, "0" | "1" | "2" | "3" | "s") {
+        return Err(format!("invalid --opt {opt} (expected 0, 1, 2, 3 or s)"));
     }
-    let (Some(name), Some(obj), []) = (export, obj, flags) else { return Err(HELP.into()) };
+    if args.exports.is_empty() {
+        return Err("missing --export".into());
+    }
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let files = files::discover(path.as_ref(), root.map(Path::new), source)?;
     let mut targets = HashSet::new();
@@ -36,27 +44,48 @@ pub fn run(path: &str, mut flags: &[&str]) -> Result<(), String> {
     for file in &files {
         let mut ast = heather_syntax_v2::parse_file(&file.text);
         ast.roots.drain(..file.imports.len());
-        module.extend_with(&ast, |d| batch.push(d))
-            .map_err(|e| diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message))?;
+        module.extend_with(&ast, |d| batch.push(d)).map_err(|e| {
+            diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)
+        })?;
     }
-    let id = module.lookup(name).ok_or_else(|| format!("{path}: unknown export {name}"))?;
     let mut env = Env::default();
-    for decl in module.reference_batch(0, &batch).map_err(|e| format!("conversion failed: {e:?}"))? {
-        env.add(&decl, wire::Limits::default().fuel).map_err(|e| format!("replay failed: {e:?}"))?;
+    for decl in module
+        .reference_batch(0, &batch)
+        .map_err(|e| format!("conversion failed: {e:?}"))?
+    {
+        env.add(&decl, wire::Limits::default().fuel)
+            .map_err(|e| format!("replay failed: {e:?}"))?;
     }
-    let entry = Node::Const(id, vec![]).expr();
-    let error = |e| format!("{path}: cannot export {name}: {e:?}");
-    let (params, result) = infer_c_abi(&env, &entry).map_err(error)?;
-    let generated = emit_c99_module(&env, &[ExportSpec {
-        name, root: &entry, params: &params, result, arena: false,
-    }]).map_err(error)?;
+    let mut entries = Vec::new();
+    for &name in &args.exports {
+        let id = module
+            .lookup(name)
+            .ok_or_else(|| format!("{path}: unknown export {name}"))?;
+        let entry = Node::Const(id, vec![]).expr();
+        let (params, result) = infer_c_abi(&env, &entry)
+            .map_err(|e| format!("{path}: cannot export {name}: {e:?}"))?;
+        entries.push((name, entry, params, result));
+    }
+    let specs: Vec<_> = entries
+        .iter()
+        .map(|(name, root, params, result)| ExportSpec {
+            name,
+            root,
+            params,
+            result: *result,
+            arena: false,
+        })
+        .collect();
+    let names = args.exports.join(", ");
+    let generated = emit_c99_module(&env, &specs)
+        .map_err(|e| format!("{path}: cannot export {names}: {e:?}"))?;
 
     // Stage all outputs before publishing any. Each rename stays on the
     // destination filesystem and replaces only the directory entry.
     let object = Stage::new(obj)?;
     let input = object.dir.join("module.c");
     fs::write(&input, &generated.implementation).map_err(|e| format!("{obj}: {e}"))?;
-    compile(&input, &object.file())?;
+    compile(&input, &object.file(), opt, args.get("--target"))?;
     let mut staged = Vec::new();
     for (path, text) in [(header, generated.header), (c, generated.implementation)] {
         if let Some(out) = path {
@@ -65,7 +94,7 @@ pub fn run(path: &str, mut flags: &[&str]) -> Result<(), String> {
     }
     staged.push(object);
     publish(staged)?;
-    println!("wrote {obj} (export {name})");
+    println!("wrote {obj} (export {names})");
     Ok(())
 }
 
@@ -78,9 +107,13 @@ fn publish(staged: Vec<Stage<'_>>) -> Result<(), String> {
 
 fn check_target(out: &str, targets: &mut HashSet<PathBuf>) -> Result<(), String> {
     let p = Path::new(out);
-    let parent = p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = p
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let dir = parent.canonicalize().map_err(|e| format!("{out}: {e}"))?;
-    if (p.exists() && !p.is_file()) || out.ends_with(std::path::MAIN_SEPARATOR)
+    if (p.exists() && !p.is_file())
+        || out.ends_with(std::path::MAIN_SEPARATOR)
         || !targets.insert(dir.join(p.file_name().ok_or("expected output file")?))
     {
         return Err(format!("{out}: expected distinct output files"));
@@ -88,13 +121,13 @@ fn check_target(out: &str, targets: &mut HashSet<PathBuf>) -> Result<(), String>
     Ok(())
 }
 
-struct Stage<'a> {
+pub(super) struct Stage<'a> {
     out: &'a str,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
 }
 
 impl<'a> Stage<'a> {
-    fn new(out: &'a str) -> Result<Self, String> {
+    pub(super) fn new(out: &'a str) -> Result<Self, String> {
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -115,7 +148,9 @@ impl<'a> Stage<'a> {
         Ok(stage)
     }
 
-    fn file(&self) -> PathBuf { self.dir.join("artifact") }
+    fn file(&self) -> PathBuf {
+        self.dir.join("artifact")
+    }
 }
 
 impl Drop for Stage<'_> {
@@ -124,18 +159,42 @@ impl Drop for Stage<'_> {
     }
 }
 
-fn compile(input: &Path, object: &Path) -> Result<(), String> {
+fn compile(input: &Path, object: &Path, opt: &str, target: Option<&str>) -> Result<(), String> {
     for cc in ["cc", "gcc"] {
-        let output = Command::new(cc)
-            .args(["-std=c99", "-O2", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
-                "-fno-builtin", "-fno-stack-protector", "-c"])
+        let mut cmd = Command::new(cc);
+        if let Some(triple) = target {
+            cmd.arg(format!("--target={triple}"));
+        }
+        let output = cmd
+            .arg(format!("-O{opt}"))
+            .args([
+                "-std=c99",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-ffreestanding",
+                "-fno-builtin",
+                "-fno-stack-protector",
+                "-c",
+            ])
             .arg(input.canonicalize().map_err(|e| e.to_string())?)
-            .arg("-o").arg(object).output();
+            .arg("-o")
+            .arg(object)
+            .output();
         match output {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("cannot run {cc}: {e}")),
             Ok(o) if o.status.success() && object.is_file() => return Ok(()),
-            Ok(o) => return Err(format!("{cc} failed ({}): {}", o.status, String::from_utf8_lossy(&o.stderr))),
+            Ok(o) => {
+                let context = target
+                    .map(|t| format!(" with --target={t} (check compiler support)"))
+                    .unwrap_or_default();
+                return Err(format!(
+                    "{cc} failed{context} ({}): {}",
+                    o.status,
+                    String::from_utf8_lossy(&o.stderr)
+                ));
+            }
         }
     }
     Err("no C compiler found: install cc or gcc and add it to PATH".into())
