@@ -1,4 +1,4 @@
-//! Experimental, pure, closed K1 programs. This is a strict tree IR, not
+//! Experimental, pure, closed K1 programs. This is a strict IR, not
 //! the spec's verified object format. Both engines check every Nat successor.
 //! An error (including one in a strict, unused argument) is inconclusive.
 //! Direct type applications specialize before erasure. Proof domains disappear
@@ -16,7 +16,7 @@ pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module};
 mod eval;
 pub use eval::Value;
 use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -50,6 +50,8 @@ pub enum Ir {
     Local(usize),
     Let(Term, Term),
     Lam(Term),
+    /// Closed lambda body shared by declaration ID within this environment.
+    Global(u32),
     /// Suspend a live function without allocating a proof slot.
     Thunk(Term),
     Force(Term),
@@ -79,11 +81,14 @@ pub enum Ir {
 }
 
 #[derive(Debug)]
-pub struct Program(Term);
+pub struct Program {
+    root: Term,
+    globals: BTreeMap<u32, Term>,
+}
 
 impl Program {
     pub fn ir(&self) -> &Ir {
-        &self.0
+        &self.root
     }
 }
 
@@ -142,14 +147,32 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
             |_, l| Ok(l.clone()),
         )?;
     }
-    Lower {
+    let mut lower = Lower {
         env,
         ctx: vec![],
         live: vec![],
         fuel: Fuel::new(BUDGET),
+        pending: Vec::new(),
+    };
+    let root = lower.term(root)?;
+    // Each closed definition starts with an empty telescope and depth,
+    // sharing the same fuel budget. Enqueue only live references so that
+    // erased dependencies are audited above but need no runtime layout.
+    let mut globals = BTreeMap::new();
+    while let Some((id, body)) = lower.pending.pop() {
+        if let std::collections::btree_map::Entry::Vacant(slot) = globals.entry(id) {
+            let Ir::Lam(code) = *lower.term(&body)? else {
+                return Err(Error::InvalidIr);
+            };
+            slot.insert(code);
+        }
     }
-    .term(root)
-    .map(Program)
+    // Keep a bare entry lambda in the same form as its direct expansion.
+    let root = match *root {
+        Ir::Global(id) => Box::new(Ir::Lam(globals.remove(&id).ok_or(Error::InvalidIr)?)),
+        _ => root,
+    };
+    Ok(Program { root, globals })
 }
 
 struct Lower<'a> {
@@ -157,6 +180,7 @@ struct Lower<'a> {
     ctx: Vec<Expr>,
     live: Vec<bool>,
     fuel: Fuel,
+    pending: Vec<(u32, Expr)>,
 }
 
 // Direct applications can specialize predicates such as CertifiedEntry's
@@ -446,12 +470,26 @@ impl Lower<'_> {
         Ok(body)
     }
 
+    fn shareable(&self, domain: &Expr) -> Result<bool> {
+        let dom = self.head(domain)?;
+        Ok(!type_family(&dom) && self.live(&dom)?)
+    }
+
     fn spine(&mut self, e: &Expr, ty: &Expr) -> Result<Ir> {
         let (h, args) = e.spine();
         if let Const(id, levels) = &**h {
             match &self.env.decl(*id)?.kind {
                 Kind::Opaque => return Err(Error::Opaque(*id)),
                 Kind::Def(body) => {
+                    // Only share ordinary closed lambdas. Type-family
+                    // arguments must still specialize before erasure.
+                    if levels.is_empty()
+                        && let Lam(domain, _) = &**body
+                        && self.shareable(domain)?
+                    {
+                        self.pending.push((*id, body.clone()));
+                        return self.apply(Ir::Global(*id), h, &args, 0);
+                    }
                     let body = self.fuel.levels(body, levels)?;
                     return Ok(*self.term(&body.apps(args))?);
                 }

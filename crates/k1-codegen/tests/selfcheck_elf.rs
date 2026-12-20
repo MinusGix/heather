@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use heather_elab_v2::Module;
-use heather_k1::{Decl, LevelExpr, Node::*, wire};
+use heather_k1::{CtorDecl, Decl, IndBlock, IndDecl, LevelExpr, Node::*, wire};
 use heather_k1_codegen::{AbiType::*, ExportSpec, emit_c99_module};
 use heather_syntax_v2::parse_file;
 use std::{fs, path::Path, process::Command};
@@ -33,11 +33,11 @@ fn selfcheck_elf() {
 }
 fn exercise() {
     let m = load();
-    let root = Const(m.lookup("check_numeral").unwrap(), vec![]).expr();
+    let root = Const(m.lookup("decode_and_check").unwrap(), vec![]).expr();
     let module = emit_c99_module(
         m.env(),
         &[ExportSpec {
-            name: "check_numeral",
+            name: "decode_and_check",
             root: &root,
             params: &[Value],
             result: U64,
@@ -51,21 +51,67 @@ fn exercise() {
     fs::write(dir.join("checker.h"), module.header).unwrap();
     fs::write(dir.join("caller.c"), CALLER).unwrap();
     build(&dir);
+    let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
+    let c = |i| Const(i, vec![]).expr();
     let n = Nat.expr();
+    let z = Zero.expr();
+    let sort = Sort(LevelExpr::zero()).expr();
+    let inc = def(
+        Pi(n.clone(), n.clone()).expr(),
+        Lam(n.clone(), Succ(Var(0).expr()).expr()).expr(),
+    );
+    let one = def(n.clone(), c(0).app(z.clone()));
+    let proof = def(
+        Id(n.clone(), c(1), c(1)).expr(),
+        Refl(n.clone(), c(1)).expr(),
+    );
+    // Conversion must contract the application to accept Refl at this type.
+    let redex = Lam(n.clone(), Var(0).expr()).expr().app(z.clone());
+    let beta = def(
+        Id(n.clone(), redex, z.clone()).expr(),
+        Refl(n.clone(), z.clone()).expr(),
+    );
+    let color = Decl::IndBlock(IndBlock {
+        univ_params: 0,
+        params: vec![],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: LevelExpr::zero(),
+            ctors: vec![CtorDecl { fields: vec![], result_indices: vec![] }; 2],
+        }],
+    });
+    // A constant reflexivity proof cannot identify an arbitrary loop with refl.
+    let loops = Id(n.clone(), z.clone(), z.clone()).expr();
+    let refl = Refl(n.clone(), z.clone()).expr();
+    let conclusion = Id(loops.clone(), Var(0).expr(), refl).expr();
+    let k = Pi(loops.clone(), conclusion).expr();
+    let fake = Lam(loops.clone(), Refl(loops, Var(0).expr()).expr()).expr();
     let mut kernel_time = std::time::Duration::ZERO;
-    for (name, body, ok) in [
-        ("zero", Zero.expr(), true),
-        ("nat", n.clone(), false),
-        ("one", Succ(Zero.expr()).expr(), true),
-        ("bad-succ", Succ(n.clone()).expr(), false),
-    ] {
-        let bytes = wire::encode(&[Decl::Def {
-            univ_params: 0,
-            ty: n.clone(),
-            body,
-            reducible: true,
-        }])
-        .unwrap();
+    let mut compiled_us = 0.0;
+    let cases = [
+        ("zero", vec![def(n.clone(), z.clone())], true),
+        ("one", vec![def(n.clone(), Succ(z).expr())], true),
+        ("bad-body", vec![def(n.clone(), n.clone())], false),
+        ("bad-succ", vec![def(n.clone(), Succ(n.clone()).expr())], false),
+        ("beta", vec![beta], true),
+        ("increment", vec![inc.clone(), one, proof], true),
+        ("enum", vec![color.clone(), def(c(0), c(2)), def(c(0), c(4))], true),
+        ("bad-ctor", vec![color, def(c(0), c(3))], false),
+        ("sort-in-sort", vec![def(sort.clone(), sort)], false),
+        ("bad-argument", vec![inc, def(n.clone(), c(0).app(n.clone()))], false),
+        ("unknown", vec![def(n.clone(), c(1))], false),
+        ("fake-k", vec![def(k, fake)], false),
+    ];
+    let mut files: Vec<_> = cases.into_iter()
+        .map(|(name, decls, ok)| (name, wire::encode(&decls).unwrap(), ok))
+        .collect();
+    // Change the Succ child from the preceding Zero to a self-reference.
+    let mut cycle = wire::encode(&[def(n.clone(), Succ(Zero.expr()).expr())]).unwrap();
+    assert_eq!(&cycle[8..15], &[25, 26, 27, 1, 0, 0, 0]);
+    cycle[11] = 2;
+    files.push(("cycle", cycle, false));
+    for (name, bytes, ok) in files {
+        eprint!("{name} ({} bytes) ", bytes.len());
         let expected = u64::from(wire::replay(&bytes, wire::Limits::default()).is_ok());
         assert_eq!(expected, u64::from(ok), "{name}");
         let ctor = |name| {
@@ -106,10 +152,15 @@ fn exercise() {
                 "{}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            eprint!("{}", String::from_utf8_lossy(&out.stdout));
+            if exe == "caller" {
+                let us: f64 = std::str::from_utf8(&out.stdout).unwrap().trim().parse().unwrap();
+                compiled_us += us;
+                eprintln!("verdict {expected}, C {us} us");
+            }
         }
     }
-    eprintln!("debug K1 WHNF total for four files: {kernel_time:?}");
+    eprintln!("debug K1 WHNF {kernel_time:?}, C {compiled_us} us, {:.1}x",
+        kernel_time.as_secs_f64() * 1e6 / compiled_us);
     if std::env::var_os("K1_KEEP_ELF").is_some() {
         eprintln!("checker artifacts in {}", dir.display());
     } else {
@@ -134,9 +185,10 @@ fn build(dir: &Path) {
     let flags = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-O1"];
     let gcc = |args: &[&str]| run("gcc", &[&flags[..], args].concat());
     gcc(&["-ffreestanding", "-fno-builtin", "-c", "checker.c"]);
+    assert!(run("nm", &["-u", "checker.o"]).is_empty());
     let symbols = run("nm", &["-g", "checker.o"]);
     let fields: Vec<_> = symbols.split_whitespace().collect();
-    assert_eq!(&fields[1..], &["T", "check_numeral"], "{symbols}");
+    assert_eq!(&fields[1..], &["T", "decode_and_check"], "{symbols}");
     gcc(&[
         "-DSTANDALONE",
         "-ffreestanding",
@@ -149,11 +201,11 @@ fn build(dir: &Path) {
         "standalone",
     ]);
     assert!(run("nm", &["-u", "standalone"]).is_empty());
-    assert!(
-        fs::read(dir.join("standalone"))
-            .unwrap()
-            .starts_with(b"\x7fELF")
-    );
+    let elf = fs::read(dir.join("standalone")).unwrap();
+    assert!(elf.starts_with(b"\x7fELF\x02\x01")); // ELF64, little endian
+    assert_eq!(&elf[16..20], &[2, 0, 62, 0]); // ET_EXEC, EM_X86_64
+    let headers = run("readelf", &["-l", "standalone"]);
+    assert!(!headers.contains("INTERP") && !headers.contains("DYNAMIC"));
 
     // Run separately without a virtual memory cap for ASan's shadow mapping.
     if std::env::var_os("K1_SANITIZE").is_some() {
@@ -175,12 +227,14 @@ fn build(dir: &Path) {
 // The adapter only marshals bytes into List<Nat>. The exported K1 function
 // consumes the entire stream. Exit 0 accepts, 1 rejects, 2 reports a fault.
 const CALLER: &str = r#"
+#define _POSIX_C_SOURCE 200809L
 #include "checker.h"
-static unsigned char bytes[65];
-static Slot cells[64][2], storage[262144];
+enum { CAPACITY = 256 };
+static unsigned char bytes[CAPACITY + 1];
+static Slot cells[CAPACITY][2], storage[1048576];
 
 static int check(size_t n) {
-    if (n > 64) return 2;
+    if (n > CAPACITY) return 2;
     Value xs = {.kind=DATA, .number=2}; /* Nil, after parameter and motive */
     while (n) {
         Slot *pair = cells[--n];
@@ -189,7 +243,7 @@ static int check(size_t n) {
         xs = (Value){.kind=DATA, .number=3, .items=pair, .length=2};
     }
     Arena arena = {storage, sizeof storage / sizeof *storage, OK};
-    uint64_t verdict = check_numeral(&arena, xs);
+    uint64_t verdict = decode_and_check(&arena, xs);
     if (arena.fault || verdict > 1) return 2;
     return verdict ? 0 : 1;
 }
@@ -217,9 +271,12 @@ int main(void) {
     size_t n = fread(bytes, 1, sizeof bytes, stdin);
     if (ferror(stdin)) return 2;
     int result = check(n);
-    clock_t start = clock();
+    struct timespec start, end;
+    if (clock_gettime(CLOCK_MONOTONIC, &start)) return 2;
     for (int i=0; i<100; ++i) if (check(n) != result) return 2;
-    printf("C CPU us/file: %.2f\n", (clock() - start) * 10000.0 / CLOCKS_PER_SEC);
+    if (clock_gettime(CLOCK_MONOTONIC, &end)) return 2;
+    double us = (end.tv_sec - start.tv_sec) * 1e6 + (end.tv_nsec - start.tv_nsec) / 1e3;
+    printf("%.2f\n", us / 100);
     return result;
 }
 #endif

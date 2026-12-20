@@ -48,6 +48,20 @@ fn define(env: &mut Env, body: Expr) -> Expr {
 }
 
 #[test]
+fn shared_definitions() {
+    // Even the first path exceeds kernel traversal depth if inlined.
+    // Expanding both references at every level would be exponential.
+    let mut env = Env::default();
+    let mut f = define(&mut env, fun(succ(v(0))));
+    for _ in 0..180 {
+        f = define(&mut env, fun(f.app(f.app(v(0)))));
+    }
+    let program = erase(&env, &f.app(n(0))).unwrap();
+    let c = program.c99();
+    assert_eq!(c.matches("static Value fn_global_").count(), 181);
+}
+
+#[test]
 fn arithmetic() {
     let env = &mut Env::default();
     let add = define(env, fun(fun(iter(v(1), succ(v(0)), v(0)))));
@@ -233,7 +247,27 @@ fn fold_depth() {
         )
     };
     oracle(&env, length(16), "16");
-    depth_fault(&env, length(512));
+    // Final recursive fields use a work stack, even beyond native depth.
+    let long = erase(&env, &length(512)).unwrap();
+    assert!(matches!(long.run(FUEL), Ok(heather_k1_codegen::Value::Nat(512))));
+    compiled(long.c99(), 8192, "512");
+
+    // An arm ignoring the IH must still observe a fault at the leaf.
+    let strict = fold(Nat.expr(), succ(n(u64::MAX)), n(0), cons(n(1), nil()));
+    let p = erase(&env, &strict).unwrap();
+    assert!(matches!(p.run(FUEL), Err(Error::Overflow)));
+    compiled(p.c99(), 8192, "fault 2");
+
+    // Non-final children still require a guarded recursive frame.
+    let child = Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(vec![], vec![vec![], vec![child.clone(), child]]);
+    let deep = chain(c(0), c(1), c(2).apps([v(0), c(1)]), 512);
+    let size = rec(3).apps([
+        lam(c(0), Nat.expr()), n(0),
+        lam(c(0), lam(c(0), fun(fun(succ(v(1)))))),
+        deep,
+    ]);
+    depth_fault(&tree, size);
 }
 
 #[test]

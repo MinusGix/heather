@@ -112,7 +112,15 @@ fn separate_c_caller() {
         Snd(Var(0).expr()).expr(),
     )
     .expr();
+    let successor = Lam(Nat.expr(), heather_k1::Node::Succ(Var(0).expr()).expr()).expr();
     let specs = [
+        ExportSpec {
+            name: "successor",
+            root: &successor,
+            params: &[U64],
+            result: U64,
+            arena: true,
+        },
         ExportSpec {
             name: "second",
             root: &second,
@@ -182,6 +190,9 @@ int main(void) {
     assert(certified_lookup(77, 8, false) == 8);
     Slot slots[128];
     Arena a = {slots, 128, OK};
+    assert(successor(&a, UINT64_MAX - 1) == UINT64_MAX && a.fault == OK);
+    assert(successor(&a, UINT64_MAX) == 0 && a.fault == OVERFLOW);
+    a = (Arena){slots, 128, OK};
     Value xs = two(&a, 17, 18);
     assert(!a.fault && xs.kind == DATA && xs.items[0].value.number == 17);
     assert(list_len(&a, xs) == 2 && !a.fault);
@@ -229,6 +240,7 @@ int main(void) {
             "flip",
             "list_len",
             "second",
+            "successor",
             "two"
         ]
     );

@@ -6,13 +6,15 @@ const RUNTIME: &str = concat!(include_str!("runtime.h"), include_str!("runtime.c
 
 impl Program {
     /// Freestanding C99 translation unit. Call k1_run with a fresh Arena.
-    /// Every call reserves one slot and each record reserves its field count.
+    /// Every call and pending fold arm reserves one slot. Each record
+    /// reserves its field count.
     pub fn c99(&self) -> String {
         let mut gen_c = Emitter {
             out: RUNTIME.into(),
             next: 0,
+            globals: Default::default(),
         };
-        gen_c.function(None, self.ir(), false);
+        gen_c.program(None, self);
         gen_c.out
     }
 }
@@ -20,9 +22,21 @@ impl Program {
 struct Emitter {
     out: String,
     next: usize,
+    globals: std::collections::HashSet<u32>,
 }
 
 impl Emitter {
+    fn program(&mut self, name: Option<&str>, program: &Program) {
+        // Checked definitions refer only to earlier declarations. Emit in
+        // ID order and share file-local functions across module exports.
+        for (id, body) in &program.globals {
+            if self.globals.insert(*id) {
+                self.function(Some(&format!("fn_global_{id}")), body, true);
+            }
+        }
+        self.function(name, program.ir(), false);
+    }
+
     fn function(&mut self, name: Option<&str>, e: &Ir, closure: bool) {
         let mut body = String::new();
         let sig = if let Some(name) = name {
@@ -70,6 +84,7 @@ impl Emitter {
                 writeln!(b,"    if ({x}.number == UINT64_MAX) {{ a->fault = OVERFLOW; return (Value){{0}}; }}").unwrap();
                 format!("(Value){{.kind=NAT, .number={x}.number + 1}}")
             }
+            Global(id) => format!("(Value){{.kind=CLOSURE, .code=fn_global_{id}}}"),
             Lam(body) | Thunk(body) | Let(_, body) => {
                 let name = format!("fn_{v}");
                 self.function(Some(&name), body, matches!(e, Lam(_)));

@@ -124,6 +124,7 @@ pub fn emit_c99_module(env: &Env, specs: &[ExportSpec<'_>]) -> Result<C99Module>
     let mut emitter = Emitter {
         out: format!("#include <stdbool.h>\n{runtime}"),
         next: 0,
+        globals: Default::default(),
     };
     let mut names = HashSet::new();
     for (index, spec) in specs.iter().enumerate() {
@@ -159,7 +160,7 @@ pub fn emit_c99_module(env: &Env, specs: &[ExportSpec<'_>]) -> Result<C99Module>
         }
         writeln!(header, "{signature};").unwrap();
         let entry = format!("k1_entry_{index}");
-        emitter.function(Some(&entry), erase(env, spec.root)?.ir(), false);
+        emitter.program(Some(&entry), &erase(env, spec.root)?);
         let out = &mut emitter.out;
         writeln!(out, "\n{signature} {{").unwrap();
         if !spec.arena {
