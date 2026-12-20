@@ -9,8 +9,8 @@ runtime. The owned functions use scalar locals and caller memory.
 From the workspace root with stable Rust, GCC and GNU binutils on PATH, run
 
 ```sh
-cargo test -p heather-k1-owned -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-owned -- -D warnings
+cargo test -p heather-k1-owned -p heather-k1-cli -- --test-threads=4
+cargo clippy --no-deps --all-targets -p heather-k1-owned -p heather-k1-cli -- -D warnings
 cargo run --release -p heather-k1-owned --example bench
 ```
 
@@ -48,59 +48,174 @@ relocations, cold trap and symbol table too. Replaying a wire alone checks
 its declarations. It cannot authenticate an object or choose the intended
 theorem. The certificate carries no signature or assertion of provenance.
 
-**15 exports have K1 flat-loop equivalence theorems. None has a full ISA
-or C abstract-machine correctness proof.** Reverse has a replayed source
-definition and artifact checks only. There is no separate IR-only tier.
-The following rules describe what `coverage=flat-loop` means.
+## IB proof boundary
 
-* The source and model share the List declaration and pure root 4.
-  `src/reference/templates.rs` enumerates the exact hot encodings accepted
-  from GCC 14.2. Unknown encodings for modeled kernels fail closed. Each
-  entry separates guards, loop and exits. Rust fixes the instruction
-  boundaries, addressing modes and register routing. `model.rs` splits
-  selected opcode or immediate bytes into nibbles and packs all remaining
-  bytes and the exact length. A K1 identity proof against the fixed
-  encoding is required to instantiate the step. The wire contains both
-  the image and the rule. No digest is used as an equality axiom.
-* K1 interprets selected data opcodes for MOV, ADD, IMUL and unsigned
-  CMOV within that domain. Search uses the back-edge condition. Count
-  uses the CMP immediate and the carry rule for ADC. Separate K1
-  equalities check that the short backward displacement plus block size
-  is 256 and that the scaled cursor increment or decrement is eight
-  bytes. These equalities do not derive the control-flow graph.
-* A cursor is a remaining list of accessible words. Each iteration
-  consumes a cons cell. Nil takes the empty exit. Stores construct a
-  complete output list in order. The reverse sum visits the tail first.
-  The two-stream lemma proves that if the other cursor has length
-  succ n, its tail has length n. Paired loads use totalized head/tail
-  functions outside the same-length domain. Copy traverses src, so its
-  count is len(src), equal to len(dst) under the ABI contract.
-* The final declaration is an identity theorem quantified over arbitrary
-  lists and words. Map induction transports the recursive equality
-  through increment and store, proving both the count and output.
-  Dot and count prove a generalized forward-accumulator invariant by
-  induction and specialize it to zero. Dot proves associativity of
-  addition. Sum, search, comparison and AXPY reduce to the source by
-  conversion. Search models the relative index as successful advances.
-  AXPY pairs the unchanged destination length with the store trace.
-  Sum additionally has the suffix-bound induction described below.
-  All files reject explicit axioms and contain no proof placeholders.
-* Words are represented by naturals. For wrapping arithmetic the theorem
-  equates mathematical representatives. The low-64-bit interpretation,
-  including that truncation commutes with addition and multiplication,
-  is external. For sum the total must fit. No proof here connects
-  bit-vector flags, pointer arithmetic or actual byte-addressed memory
-  to the list cursor. The model assumes the System V argument mapping,
-  correct guard, exit, trap and relocation behavior, the routing and
-  instruction meanings above, valid aligned spans, no address wrap,
-  equal paired lengths and exclusive mutable storage. Under these
-  assumptions each modeled access has a cell. K1 does not prove C
-  provenance, absence of C undefined behavior, linking, or a hardware
-  frame property. The Rust ownership checker, object extraction,
-  template interpretation and mapping to the actual ISA remain review
-  boundaries. Reverse's two-ended swaps fall outside this cursor model.
+All 16 exports have axiom-free K1 proofs for **decoded blocks under a
+fixed loop schedule**. The CLI reports `coverage=decoded-loop-block`.
+HY checked 15 list loops and replayed only the source for reverse. IB adds
+a decoder, register transitions, byte-memory semantics and inductions over
+executions. A full instruction-pointer-driven System V refinement remains
+open for every export. Rebuild older certificates in a fresh location.
 
-## HY measurements
+### What the wire checks
+
+1. **Bytes and decoding.** The producer embeds the hot section as a
+   length-prefixed sequence of packed words for exact template equality,
+   and as high then low nibbles in address order for decoding.
+   `src/reference/model/machine.rs` generates a K1 decision tree over those
+   nibbles for each block. Its leaves pair an exact instruction encoding
+   with a state transformer. There is no opcode or operand tag input.
+   Given raw stream `s` and a continuation with bytes `t`, the K1 prepend
+   function requires an identity proof that `s` equals the selected
+   encoding followed by `t`. This checks even the bytes skipped by tree
+   discrimination. Rust proposes boundaries. A wrong length or operand
+   fails conversion. K1 composes the transitions in stream order. Short
+   stretches are checked against direct serialization with shared tails
+   to stay within conversion depth. K1 also checks the backward short
+   branch displacement plus block length is 256 and a scaled advance
+   is eight bytes.
+2. **Register and flag transitions.** The state has RAX, RCX, RDX, RSI,
+   RDI, R8, R9, R10, live unsigned comparison conditions, a taken indicator
+   and two address/value slots for stores. Registers are 64-bit word
+   representatives in Nat. The flags include ZF, complement of CF, unsigned
+   below-or-equal, and a zero/nonzero witness. CMOV may select the other
+   operand on equality because both words coincide. CMP/ADC consumes
+   carry for count. Search follows the data comparison and separately
+   checks the index increment and length test. K1 proves the decoded
+   data block equal to a faster fused transformer for **all** input
+   register files and word readers. This equality is part of the final
+   theorem. The Rust-generated fused expression cannot override decoding.
+3. **Bytes and stores.** In `machine/bytes.rs`, memory is a total function
+   from byte address to byte value. A load sums eight successive bytes
+   with increasing powers of 256. Stores extract eight low bytes by
+   iterated quotient and remainder and update a function at those
+   addresses. Each block theorem compares cursor, branch and result or
+   store log with the projected list step. For stores it also compares
+   the committed byte at an arbitrary address. The two reverse writes
+   occur in instruction order. The representative addresses used to
+   define the list step are discharged by these symbolic address proofs.
+4. **From System V arguments to root 4.** `machine/abi.rs` checks live
+   register setup along the successful path and the first return path's
+   RAX projection. The fixed-trip inductions start from the decoded
+   setup with the designated argument registers populated. The final
+   declaration bundles identity proofs using dependent pairs.
+   * For ten forward maps, including copy and AXPY, `machine/maps.rs`
+     proves equality of the return count and output memory function to
+     the result of reading the input lists, applying root 4, and writing
+     those words back. The induction generalizes over registers and
+     output memory.
+   * `machine/scalars.rs` threads the live sum accumulator, pointer and
+     decreasing index with a generalized suffix invariant. Count and
+     dot compose machine induction with their accumulator lemmas. Search
+     returns the number of successful advances before a mismatch, zero
+     word or exhaustion, with the input length as fuel.
+   * `machine/swap.rs` proves the returned length and output memory
+     equal the ordered commits for endpoint pairs gathered from the
+     original bytes, starting at the base and end minus eight. The fuel
+     is the modeled right shift of the length by one. Separately,
+     `model/reverse.rs` proves by induction on arbitrary outside-in pairs
+     that applying the same two store projections and preserving an
+     optional center gives root 4. The even and odd theorems generalize
+     over a suffix and an accumulator. Relating this pair representation
+     to a contiguous span of exactly the supplied length remains external.
+
+### What still needs trust
+
+* The closed grammar in `src/reference/templates.rs` covers the exact GCC
+  encodings here. The meaning assigned to each complete encoding,
+  including REX, ModR/M, SIB, scale, signed displacement and immediates,
+  requires review against the Intel SDM. K1 checks application of the
+  rules, with no independent proof of their fidelity to hardware.
+  Additional GCC variants fail closed. Rust selects the rules, block
+  splits, ABI inputs, observations and theorem statements. The wire
+  checks neither ELF extraction nor that Rust serialized the same object
+  in both representations. The CLI's fresh build and whole-file checks,
+  the tools used for extraction, K1 replay and the source specification
+  are part of the trust boundary.
+* This is a straight-line successful-path model with a structural loop
+  driver. It has no general RIP fetch, branch-target or relocation
+  semantics. Guard branches to cold code and trap stubs are excluded.
+  Shift-by-60 extent checks and SETB/MOVZX sequences use the successful
+  size and no-carry assumptions. The length-zero test is observed, but
+  alternate exits, the skip for a singleton reverse, search entry and
+  exhausted exits, and the back edge reaching the intended instruction
+  for exactly the chosen fuel require external reasoning. RET observes
+  the return register. The stack, return address, callee saves, dead
+  flags, other registers, faults and asynchronous events are outside
+  the model. Unspecified initial registers are initialized to zero in
+  the ABI specialization.
+* The caller supplies valid 64-bit scalar values, bytes in 0 through
+  255, equal paired lengths and aligned accessible spans. A nonempty
+  span needs a non-null base, `len <= PTRDIFF_MAX / 8`, and a
+  representable exclusive end. Mutable spans are exclusive and do not
+  overlap other inputs. Shared inputs may overlap. Null is allowed for
+  zero length. Reads use an immutable snapshot while writes accumulate.
+  The equivalence to reading the updated heap requires that each write
+  leaves later loads unchanged. Address arithmetic uses naturals with
+  saturating subtraction. Valid cursor bounds, absence of wrap and
+  termination of the actual instruction stream are caller/model
+  obligations. No hardware frame, C provenance, aliasing, absence of C
+  undefined behavior, linker or loader theorem is claimed.
+* ADD and IMUL operate on mathematical representatives. The store
+  function explicitly emits the low eight bytes. The relationship of
+  intermediate truncation and register returns to modular arithmetic
+  remains external, as does the interpretation of the byte operations
+  as the ISA's little-endian words. Sum requires seed plus total to fit
+  u64. The suffix-bound proof justifies the mathematical bound while
+  the model assumes the corresponding carry trap is untaken.
+* Next, prove the chosen fuel matches an explicit RIP trace, then prove
+  the snapshot property for disjoint accesses on a single evolving heap.
+
+## IB measurements
+
+AMD EPYC 9V74, GCC Debian 14.2.0-19 and rustc 1.100.1 on a shared host.
+Tests ran concurrently with this measurement. The release benchmark
+takes the median of 11 calls to `replay_wire` including canonical byte
+comparison, wire decoding, axiom scan and replay. Times below convert
+integer nanoseconds to milliseconds. Nodes count the complete wire DAG.
+The benchmark requires empty `nm -u`, exact hot-section equality with
+the independent C implementation built with the same GCC flags as HY,
+and successful linked caller checks. Hot bytes exclude the cold UD2.
+
+The CLI test runs its on-disk artifact check with a regenerated record
+per kernel. Each row counts one low-bit flip per hot byte, plus four
+rejections for a swapped object, swapped valid wire, corrupted wire and
+a well-formed wire with the final proof body replaced by zero. The last
+also fails direct K1 replay. A separate decoder test bypasses both ELF
+and packed-image checks for every byte of the fill loop.
+
+Across the 16 objects the artifact checks rejected 1,618 byte flips and
+64 other changes. A separate release CLI run built, verified and replayed
+each export. Each invocation of `verify-cert` regenerated the canonical
+certificate. It rejected all 80 negative cases in that run, five per
+export (two hot-byte changes, another export's object, another export's
+valid proof and a final-byte proof change).
+
+| Kernel | Decoded proof | Theorem | Nodes | Replay ms | Hot bytes | GCC identical | Rejected / tried |
+|---|---|---:|---:|---:|---:|---|---:|
+| memcmp_u64 | bounded search | 160 | 2317 | 138.939136 | 160 | yes | 164/164 |
+| dot_product | fixed trips | 172 | 2537 | 600.931349 | 171 | yes | 175/175 |
+| floor_inplace | fixed trips | 101 | 1742 | 411.035598 | 88 | yes | 92/92 |
+| cap_inplace | fixed trips | 101 | 1742 | 365.617110 | 88 | yes | 92/92 |
+| zero_u64 | fixed trips | 90 | 1512 | 153.076665 | 65 | yes | 69/69 |
+| square_inplace | fixed trips | 98 | 1661 | 369.044621 | 85 | yes | 89/89 |
+| scale_inplace | fixed trips | 98 | 1687 | 280.293094 | 85 | yes | 89/89 |
+| clamp_inplace | fixed trips | 107 | 1855 | 558.368704 | 95 | yes | 99/99 |
+| axpy_inplace | fixed trips | 160 | 2411 | 1064.657298 | 166 | yes | 170/170 |
+| reverse_inplace | paired swaps | 123 | 2134 | 918.576857 | 93 | yes | 97/97 |
+| copy_slice | fixed trips | 153 | 2335 | 792.849022 | 161 | yes | 165/165 |
+| add_inplace | fixed trips | 87 | 1486 | 257.135879 | 61 | yes | 65/65 |
+| fill_u64 | fixed trips | 87 | 1484 | 199.505362 | 61 | yes | 65/65 |
+| find_zero | bounded search | 110 | 1639 | 47.531163 | 89 | yes | 93/93 |
+| count_zero | fixed trips | 103 | 1673 | 113.922929 | 82 | yes | 86/86 |
+| sum | fixed trips | 100 | 1595 | 33.683926 | 68 | yes | 72/72 |
+
+Replay costs rose substantially from HY. AXPY took about 1.06 seconds
+at the median on this host. The additional work includes conversion of
+the decoded and fused transitions and the byte-memory inductions. The
+benchmark measures verification time separately from native execution.
+
+## HY measurements (historical)
 
 AMD EPYC 9V74, GCC Debian 14.2.0-19, rustc 1.100.1, shared host.
 The benchmark builds separate owned and hand objects, checks empty

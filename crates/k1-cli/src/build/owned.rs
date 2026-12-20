@@ -121,17 +121,8 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
     // Recompute SHA-256 and nm -u on a fresh build, then require byte identity
     // with both external artifacts. Never pass user-supplied paths to binutils.
     let (_, cert) = kernel(name)?.compile()?;
-    if record != manifest(&cert) {
-        return Err(format!("{path}: certificate mismatch"));
-    }
-    if read(c)? != cert.implementation.as_bytes() {
-        return Err(format!("{c}: C source mismatch"));
-    }
-    if read(obj)? != cert.object {
-        return Err(format!("{obj}: object mismatch"));
-    }
-    cert.replay_wire(&read(&format!("{path}.k1w"))?)?;
-    let coverage = if cert.theorem.is_some() { "flat-loop" } else { "source-only" };
+    check_artifacts(&cert, &record, path, obj, c)?;
+    let coverage = "decoded-loop-block";
     let theorem = cert.theorem.map_or_else(|| "null".to_owned(), |id| id.to_string());
     if opts.json {
         println!(
@@ -143,4 +134,67 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
             cert.kernel.name(), cert.symbol);
     }
     Ok(())
+}
+
+fn check_artifacts(cert: &CompileCert, record: &str, path: &str, obj: &str, c: &str) -> Result<(), String> {
+    if record != manifest(cert) {
+        return Err(format!("{path}: certificate mismatch"));
+    }
+    if read(c)? != cert.implementation.as_bytes() {
+        return Err(format!("{c}: C source mismatch"));
+    }
+    if read(obj)? != cert.object {
+        return Err(format!("{obj}: object mismatch"));
+    }
+    cert.replay_wire(&read(&format!("{path}.k1w"))?)
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+    use heather_k1::{Decl, Node, wire};
+
+    #[test]
+    fn reject_tampering_on_disk_for_every_export() {
+        let dir = std::env::temp_dir().join(format!("owned-artifacts-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let file = |name| dir.join(name).to_str().unwrap().to_owned();
+        let (obj, c, path, proof) = (file("k.o"), file("k.c"), file("k.cert"), file("k.cert.k1w"));
+        let mut other = ALL.last().unwrap().compile().unwrap().1;
+        for k in ALL {
+            let cert = k.compile().unwrap().1;
+            fs::write(&c, &cert.implementation).unwrap();
+            fs::write(&obj, &cert.object).unwrap();
+            fs::write(&proof, &cert.declaration_wire).unwrap();
+            fs::write(&path, manifest(&cert)).unwrap();
+            let check = || check_artifacts(&cert, &fs::read_to_string(&path).unwrap(), &path, &obj, &c);
+            check().unwrap();
+            let start = cert.object.windows(cert.text.len()).position(|w| w == cert.text).unwrap();
+            // Flip the low bit in turn at every .text offset, including
+            // prefixes, ModR/M, SIB, displacements, immediates and padding.
+            let mut bad = cert.object.clone();
+            for i in start..start + cert.text.len() {
+                bad[i] ^= 1;
+                fs::write(&obj, &bad).unwrap();
+                assert!(check().unwrap_err().contains("object mismatch"), "{k:?} {i}");
+                bad[i] ^= 1;
+            }
+            fs::write(&obj, &other.object).unwrap();
+            assert!(check().unwrap_err().contains("object mismatch"));
+            fs::write(&obj, &cert.object).unwrap();
+            let mut corrupt = cert.declaration_wire.clone();
+            corrupt[0] ^= 1;
+            let mut decls = wire::decode(&cert.declaration_wire).unwrap();
+            let Some(Decl::Def { body, .. }) = decls.last_mut() else { panic!() };
+            *body = Node::Zero.expr();
+            let invalid = wire::encode(&decls).unwrap();
+            assert!(wire::replay(&invalid, wire::Limits::default()).is_err());
+            for bytes in [&other.declaration_wire, &corrupt, &invalid] {
+                fs::write(&proof, bytes).unwrap();
+                assert!(check().unwrap_err().contains("proof mismatch"));
+            }
+            other = cert;
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

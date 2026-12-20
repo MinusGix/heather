@@ -8,7 +8,7 @@ fn checked_statements_and_negative_replay() {
     for k in ALL {
         let (_, cert) = k.compile().unwrap();
         assert!(cert.undefined_symbols.is_empty());
-        assert_eq!(cert.theorem.is_some(), k != ReverseInplace);
+        assert!(cert.theorem.is_some());
         let mut decls = wire::decode(&cert.declaration_wire).unwrap();
         assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
         let env = wire::replay(&cert.declaration_wire, wire::Limits::default()).unwrap();
