@@ -136,7 +136,7 @@ fn exercise() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [95, 65]); // rejected, accepted
+    assert_eq!(reader.verdicts, [98, 68]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -435,7 +435,7 @@ impl Reader<'_> {
     }
 
     fn signature_depth(&mut self) {
-        use heather_k1::{IndBlock, IndDecl};
+        use heather_k1::{CtorDecl, FieldDecl, IndBlock, IndDecl};
         // A closed parameter domain gains one level in the family and
         // recursor signatures. All inputs fit the wire depth limit.
         // With a universe argument, native levels also needs room for
@@ -459,6 +459,30 @@ impl Reader<'_> {
                 assert!(matches!(wire::replay(&bytes, wire::Limits::default()), Err(Error::Depth)));
             }
             self.corpus(&format!("u={univ_params} indices={indices} domain depth {depth}"), &bytes, 1, ok);
+        }
+        // Empty substitutions skip the traversal. Otherwise, in the minor, the field Pi, motive app, two ctor apps and
+        // ctor constant leave 155 levels for the signature (domain + 1).
+        for (univ_params, depth, ok) in [
+            (0, 159, true),
+            (1, 154, true), (1, 155, false), (1, 156, false),
+            (2, 154, true), (2, 155, false),
+        ] {
+            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let block = Decl::IndBlock(IndBlock {
+                univ_params, params: vec![domain],
+                members: vec![IndDecl {
+                    indices: vec![], sort: L::zero(),
+                    ctors: vec![CtorDecl {
+                        fields: vec![FieldDecl::Plain(Nat.expr())], result_indices: vec![],
+                    }],
+                }],
+            });
+            let label = format!("u={univ_params} ctor domain depth {depth}");
+            let native = Env::default().check_decl(&block, FUEL).map(|_| ());
+            assert_eq!(native, if ok { Ok(()) } else { Err(Error::Depth) }, "{label}");
+            let bytes = wire::encode(&[block]).unwrap();
+            assert!(wire::decode(&bytes).is_ok());
+            self.corpus(&label, &bytes, 1, native.is_ok());
         }
         // The recursor reaches native Depth before the family itself
         // exceeds 160 (160 binders followed by Sort).

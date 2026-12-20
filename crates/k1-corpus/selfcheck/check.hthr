@@ -600,7 +600,14 @@ fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: Level
         False => Failed,
         True => signature(plus(plus(base, m), j),
             close_pi(params, close_pi(fields, apply_terms(variables(
-                Const(plus(base, i), params_ls(u, 0)), p, k), results))), 160, u,
+                Const(plus(base, i), params_ls(u, 0)), p, k), results))),
+            // For nonempty level substitutions the minor holds one Pi per
+            // field and IH, the final motive App, p+k ctor Apps and the Const.
+            // Rebasing the fields for the minor preserves their count.
+            match u {
+                Zero => 160,
+                Succ(_) => subtract(160, plus(plus(size(hypotheses(fs, fields, m)), 2), plus(p, k))),
+            }, u,
             Constructor(plus(first, i), k, computation(fs,
                 variables(Var(plus(k, subtract(pred(count), j))), k, 0),
                 first, u, plus(plus(p, m), count), p, k)), g,
