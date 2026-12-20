@@ -3,7 +3,7 @@
 //! expose the transitive closure in postorder within each arithmetic phase.
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
-use heather_elab_v2_arena::Module;
+use heather_elab_v2_arena::{Module, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
@@ -95,6 +95,7 @@ struct Unit<'a> {
     rows: Vec<Row>,
     widths: Vec<usize>,
     tokens: Hash,
+    derives: Vec<derive_wire::Request>,
 }
 
 impl<'a> Unit<'a> {
@@ -104,6 +105,7 @@ impl<'a> Unit<'a> {
         let mut imports = Vec::new();
         let mut rows = Vec::new();
         let mut widths = Vec::new();
+        let mut derives = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
@@ -116,6 +118,13 @@ impl<'a> Unit<'a> {
                 }
                 Item::Register(..) | Item::LinkedDesignation(..) => {
                     widths.push(0);
+                    continue
+                }
+                Item::Axiom(..) if let Some(req) = derive_wire::request(&ast, id).map_err(invalid)? => {
+                    let tag = if req.kind == "ext" { 2 } else { 1 };
+                    rows.push((req.name(), tag, digest(req.kind.as_bytes())));
+                    widths.push(1);
+                    derives.push(req);
                     continue
                 }
                 Item::Axiom(h, _) => (h, 0),
@@ -164,7 +173,7 @@ impl<'a> Unit<'a> {
             } else { ast[h.name.kind].to_owned() };
             rows.push((name, tag, digest(&facts)));
         }
-        Ok(Self { source, imports, rows, widths, tokens })
+        Ok(Self { source, imports, rows, widths, tokens, derives })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -412,7 +421,24 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     }
     u32::try_from(slots.len()).map_err(invalid)?;
     let registry = registry_cache::Imports::collect(&order, done, &slots, unit, &mut context)?;
-    storage::materialize(dir, name, unit, context, slots, (order, registry),
+    // Resolve imported blocks in the generator's numbering. An instance
+    // insertion may move a global inside a field without changing its name.
+    let mut targets = BTreeMap::new();
+    if !unit.derives.is_empty() { field(&mut context, b"k1-derive/v1"); }
+    for req in &unit.derives {
+        if let Some(sym) = slots.iter().find(|s| s.name == req.target) {
+            let seg = &done[&sym.module];
+            let local = seg.declarations().iter().position(|s| s.name == sym.name)
+                .ok_or_else(|| invalid("missing derivation target"))?;
+            let block = seg.blocks.get(&local).ok_or_else(|| invalid("expected inductive target"))?;
+            let Decl::IndBlock(b) = nominal::map(block, |e| relocate(seg, &slots, e))?
+                else { return Err(invalid("expected inductive target")) };
+            let hash = derive_wire::payload(&b).map_err(invalid)?;
+            context.extend(hash);
+            targets.insert(req.target.clone(), hash);
+        }
+    }
+    storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
         |slots| compile(unit, &deps, slots))
 }
 

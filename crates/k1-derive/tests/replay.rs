@@ -291,3 +291,21 @@ fn hash_ignores_sharing_and_detects_shape() {
         target_type_hash(&generic(vec![vec![Plain(Var(0).expr())]])).unwrap()
     );
 }
+
+#[test]
+fn record_with_alias_and_three_fields() {
+    let mut ds = vec![
+        Decl::Def {
+            univ_params: 0, ty: Sort(L::zero()).expr(),
+            body: Nat.expr(), reducible: true,
+        },
+        Decl::IndBlock(block(vec![vec![Plain(c(0)), Plain(Nat.expr()), Plain(c(0))]])),
+    ];
+    let env = checked(&ds);
+    ds.push(derive_decidable_eq(&env, 1).unwrap());
+    ds.push(derive_ext(&env, 1).unwrap());
+    let env = replay(&ds);
+    let row = |n| c(2).apps([Zero.expr(), Zero.expr(), NatLit(n).expr()]);
+    decide(&env, &c(4), c(1), row(2), row(2), true);
+    decide(&env, &c(4), c(1), row(1), row(2), false);
+}

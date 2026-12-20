@@ -345,7 +345,7 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
-    slots: Vec<Symbol>, (dependencies, imports): (Vec<String>, registry_cache::Imports),
+    slots: Vec<Symbol>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol]) -> Result<Compiled>)
     -> Result<(Segment, bool)>
 {
@@ -435,6 +435,23 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, decoded: OnceLock::new() });
         }
+        // Check the sidecar against the actual target, even on a warm hit.
+        // The module key also pins the complete source and import interfaces.
+        for req in &unit.derives {
+            let expected = if let Some(hash) = targets.get(&req.target) { *hash } else {
+                let index = rows.iter().position(|r| r.name == req.target)
+                    .ok_or_else(|| invalid("missing derivation target"))?;
+                let Some(Decl::IndBlock(block)) = blocks.get(&index)
+                    else { return Err(invalid("expected inductive target")) };
+                derive_wire::payload(block).map_err(invalid)?
+            };
+            let generated = req.name();
+            let table = format!("derive::{}", req.kind);
+            if !delta.entries.iter().any(|r| r.table == table && r.head == req.target
+                && r.payload_hash == expected && slots.get(r.decl_id as usize)
+                    .is_some_and(|sym| sym.name == generated && sym.module == name))
+            { return Err(invalid("stale derivation")) }
+        }
         Ok((Segment { path: path.clone(), file: Mutex::new(file), dependencies: dependencies.clone(),
             imports: unit.imports.clone(), slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
@@ -445,7 +462,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                 seg.registry_view = imports.view;
                 return Ok((seg, false))
             }
-            rebase(&seg, &slots, layout).ok()
+            // Recompile on relocation so local block hashes never retain old IDs.
+            if unit.derives.is_empty() { rebase(&seg, &slots, layout).ok() } else { None }
         }
         Err(_) => None,
     };

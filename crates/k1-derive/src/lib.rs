@@ -124,9 +124,9 @@ impl Target {
             return Err(Error::Parameters);
         }
         // The two case splits are quadratic, with one discriminator per row.
-        *budget = budget
-            .checked_sub(count * count + 1)
+        let cost = count.checked_mul(count).and_then(|n| n.checked_add(1))
             .ok_or(Error::TooLarge)?;
+        *budget = budget.checked_sub(cost).ok_or(Error::TooLarge)?;
         let universes = entry.univ_params;
         let levels: Vec<_> = (0..universes).map(L::param).collect();
         let mut args = Tele::default();
@@ -209,7 +209,11 @@ impl Target {
                             }
                         }
                         _ => {
-                            let inner = match &**e {
+                            // Closed aliases may unfold to a supported carrier. Keep
+                            // the declared type for projections and path motives.
+                            let head = env.whnf(universes, e, 100_000)?;
+                            let inner = match &*head {
+                                Node::Pi(..) => return Err(Error::FunctionField),
                                 Node::Nat => Shape::nat(),
                                 Node::Const(k, ls)
                                     if ls.is_empty() && matches!(env.decl(*k)?.kind, Kind::Ind) =>

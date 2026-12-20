@@ -2,6 +2,7 @@
 //! Declaration-local, elaboration experiment.
 mod block;
 mod bridge;
+pub mod derive_wire;
 mod decreases;
 mod tactics;
 mod omega;
@@ -175,6 +176,7 @@ impl Parameter {
 }
 
 pub struct Module {
+    derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
     intern: bool,
     auto_intern: bool,
@@ -237,6 +239,7 @@ impl Module {
             recursors: HashMap::new(),
             observations: HashMap::new(),
             instances: Trie::default(),
+            derivations: Default::default(),
             delta: RegistryDelta::default(),
             reads: Default::default(),
             head_names: Default::default(),
@@ -309,16 +312,24 @@ impl Module {
 
     fn items(
         &mut self, ast: &s::Ast<'_>, roots: &[s::DeclId],
-        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+        accept: &mut dyn FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
         if roots.len() > 1 {
             self.names.short.reserve(roots.len());
         }
+        let mut published = Vec::new();
         for &root in roots {
-            let result = self.item(ast, root, accept, scratch);
+            // Child items of a namespace record their own publications.
+            let nested = matches!(ast[root].kind.item, Item::Namespace(..));
+            let mut emit = |d: Checked| {
+                if !nested { published.push(d.clone()) }
+                accept(d)
+            };
+            let result = self.item(ast, root, &mut emit, scratch);
             if let Err(e) = result {
-                self.retry_tactics(ast, root, accept, scratch, e).map_err(|e| e.at(ast[root].span))?;
+                self.retry_tactics(ast, root, &mut emit, scratch, e).map_err(|e| e.at(ast[root].span))?;
             }
+            self.derivations.pending.append(&mut published);
         }
         Ok(())
     }
@@ -329,6 +340,9 @@ impl Module {
     ) -> Result<()> {
         let item = &ast[root].kind.item;
         match item {
+            Item::Axiom(..) if let Some(request) = derive_wire::request(ast, root)? => {
+                return self.generate(request, accept)
+            }
             Item::Register(table, path) => return self.register_entry(ast, *table, path),
             Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
             _ => {}

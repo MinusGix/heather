@@ -176,7 +176,7 @@ impl Module {
     }
 }
 
-fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
+pub(super) fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
     Ok(match d {
         k::Decl::Axiom { ty,.. } => Decl::Axiom(db.import(ty)?),
         k::Decl::Def { ty,body,reducible,.. } => {

@@ -846,3 +846,31 @@ fn instance_body_invalidates_search_and_explicit_references_only() {
     assert_eq!(old.modules["dict"].registry_delta, new.modules["dict"].registry_delta);
     checked(&project(2), &[]);
 }
+
+#[test]
+fn derivation_sidecars() {
+    let cache = Cache::new();
+    let compile = |target| build(&cache.0, &[
+        ("base", target),
+        ("proof", "import base; generate ext(P); inductive C { A, B } generate decidable_eq(C);"),
+        ("app", "import proof; theorem useExt(a: P): a == a = P::ext(a, a, Refl(), Refl());"),
+    ]).unwrap();
+    let src = "struct P { x: Nat, y: Nat }";
+    let cold = compile(src);
+    let proof = &cold.modules["proof"];
+    let delta = proof.load_registry().unwrap();
+    assert_eq!(delta.entries.len(), 2);
+    assert_eq!(proof.id("proof", "P::ext"), Some(delta.entries[0].decl_id));
+    let warm = compile(src);
+    checked(&warm, &[]);
+    warm.verify_segment_arena("app", 100_000_000).unwrap();
+    assert_eq!(delta, warm.modules["proof"].registry_delta);
+    let mut bad = delta.clone();
+    bad.entries[0].payload_hash[0] ^= 1;
+    proof.write_registry(&bad).unwrap();
+    checked(&compile(src), &["proof"]);
+    let changed = compile("struct P { x: Nat, y: Unit }");
+    let new = &changed.modules["proof"].registry_delta;
+    assert_ne!(new.entries[0].payload_hash, delta.entries[0].payload_hash);
+    assert_eq!(new.entries[1].payload_hash, delta.entries[1].payload_hash);
+}
