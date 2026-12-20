@@ -196,8 +196,10 @@ impl Elab<'_, '_> {
         let zero = |i: Index| matches!(self.ast[i].kind, X::Nat(s) if self.ast[s] == "0")
             || self.unbound(i,"Zero");
         let guard = match self.ast[strip_wrappers(self.ast,cond)].kind {
-            X::Binary(Binary::Gt | Binary::Ne,x,y) if zero(y) => Some(x),
-            X::Binary(Binary::Lt | Binary::Ne,y,x) if zero(y) => Some(x),
+            X::Binary(op @ (Binary::Gt | Binary::Ne),x,y)
+                if zero(y) && self.module.designated(&op).is_none() => Some(x),
+            X::Binary(op @ (Binary::Lt | Binary::Ne),y,x)
+                if zero(y) && self.module.designated(&op).is_none() => Some(x),
             _ => None,
         };
         if let Some(x) = guard {

@@ -10,9 +10,9 @@ pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Expr)> {
     if **n != Nat {
         return None;
     }
-    let (head, args) = wrapper.spine();
+    let (head, w_args) = wrapper.spine();
     let Const(rec, _) = **head else { return None };
-    if args.len() != 8
+    if w_args.len() != 8
         || !matches!(env.decl(rec).ok()?.kind, Kind::Rec { params: 2, indices: 1, prefix: 4, .. })
     {
         return None;
@@ -36,9 +36,18 @@ pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Expr)> {
     if !ls.is_empty() || **x != Var(0) || **y != Nat || *call != f.app(Var(1).expr()) {
         return None;
     }
-    let Kind::Def(step) = &env.decl(*step).ok()?.kind else { return None };
-    let Lam(_, inner) = &**step else { return None };
+    let Kind::Def(step_body) = &env.decl(*step).ok()?.kind else { return None };
+    let Lam(_, inner) = &**step_body else { return None };
     let Lam(_, body) = &**inner else { return None };
+    // Verify the wrapper's Acc::rec minor premise actually delegates to `step`
+    // rather than trusting an unrelated adjacent reflexive equation.
+    let minor = &w_args[3];
+    let mut minor_body = minor;
+    while let Lam(_, b) = &**minor_body { minor_body = b; }
+    let (m_head, _) = minor_body.spine();
+    if !matches!(**m_head, Const(c, _) if c == *step) {
+        return None;
+    }
     Some((eq, body.clone()))
 }
 
@@ -62,6 +71,7 @@ fn lower(
     e: &Expr,
     ctx: &[Binding],
     depth: usize,
+    smaller: &std::collections::HashSet<usize>,
     args: &[Binding],
     fuel: &mut Fuel,
 ) -> Result<Term> {
@@ -86,11 +96,16 @@ fn lower(
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::Unsupported("decreases match arguments"))?;
         passed.extend(rest);
-        let test = lower(id, x, ctx, depth, &[], fuel)?;
-        let zero = lower(id, base, ctx, depth, &passed, fuel)?;
+        let test_is_root_or_smaller = matches!(binding(ctx, x), Some(Data(i)) if i == 0 || smaller.contains(&i));
+        let test = lower(id, x, ctx, depth, smaller, &[], fuel)?;
+        let zero = lower(id, base, ctx, depth, smaller, &passed, fuel)?;
         let mut next = vec![Data(depth), Unused];
         next.extend(passed);
-        let succ = lower(id, step, ctx, depth + 1, &next, fuel)?;
+        let mut next_smaller = smaller.clone();
+        if test_is_root_or_smaller {
+            next_smaller.insert(depth);
+        }
+        let succ = lower(id, step, ctx, depth + 1, &next_smaller, &next, fuel)?;
         return Ok(Box::new(Ir::NatCase { test, zero, succ }));
     }
     if !rest.is_empty() {
@@ -99,15 +114,21 @@ fn lower(
     Ok(Box::new(match &**term {
         Zero => Ir::Nat(0),
         NatLit(n) => Ir::Nat(*n),
-        Succ(x) => Ir::Succ(lower(id, x, ctx, depth, &[], fuel)?),
+        Succ(x) => Ir::Succ(lower(id, x, ctx, depth, smaller, &[], fuel)?),
         Var(_) if let Some(Data(i)) = binding(ctx, term) => Ir::Local(depth - 1 - i),
         App(..) if matches!(binding(ctx, head), Some(Callback)) && inputs.len() == 2 => {
-            Ir::Recur(id, lower(id, &inputs[0], ctx, depth, &[], fuel)?)
+            // Only specialize recursive calls whose argument is provably a strict
+            // structural subterm of the original `Data(0)` parameter.
+            let Some(Data(i)) = binding(ctx, &inputs[0]) else { return Err(unsupported) };
+            if !smaller.contains(&i) {
+                return Err(unsupported);
+            }
+            Ir::Recur(id, lower(id, &inputs[0], ctx, depth, smaller, &[], fuel)?)
         }
         _ => return Err(unsupported),
     }))
 }
 
 pub(super) fn compile(id: u32, body: &Expr, fuel: &mut Fuel) -> Result<Term> {
-    lower(id, body, &[Binding::Data(0), Binding::Callback], 1, &[], fuel)
+    lower(id, body, &[Binding::Data(0), Binding::Callback], 1, &Default::default(), &[], fuel)
 }

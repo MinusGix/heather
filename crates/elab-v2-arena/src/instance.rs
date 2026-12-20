@@ -130,7 +130,7 @@ impl Elab<'_, '_> {
     }
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {
-            let mut failed = HashSet::new();
+            let mut failed: HashSet<Vec<u64>> = HashSet::new();
             let mut hit_cycle = false;
             let value = goal.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
             self.a.attempt(self.module, goal.hole, value, false)?;
@@ -153,17 +153,14 @@ impl Goal {
         a: &mut Arena,
         ty: E,
         path: &mut Vec<(Head, usize)>,
-        failed: &mut HashSet<Key>,
+        failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
     ) -> Result<E> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let key = a.key(module, ty)?;
         module.reads.borrow_mut().record_class(module.head_name(key[0]));
-        let memoizable = !key.contains(&Head::Any) && a.is_ground(ty);
-        if memoizable && failed.contains(&key) {
-            return Err("no instance".into());
-        }
+        // Check local dictionary hypotheses before consulting negative memoization.
         for &i in self.locals.iter().rev() {
             let lift = (self.ctx.len() - i) as u32;
             let t = a.shift(self.ctx[i].1, lift)?;
@@ -172,6 +169,10 @@ impl Goal {
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => (),
             }
+        }
+        let memo_key = a.ground_term_key(ty);
+        if let Some(ref mk) = memo_key && failed.contains(mk) {
+            return Err("no instance".into());
         }
         let weight = a.weight(ty)?;
         if !(path.len() < 24 && path.iter().all(|&(h, w)| h != key[0] || weight < w)) {
@@ -222,8 +223,8 @@ impl Goal {
         }
         if local_cycle {
             *hit_cycle = true;
-        } else if memoizable {
-            failed.insert(key);
+        } else if let Some(mk) = memo_key {
+            failed.insert(mk);
         }
         Err("no instance".into())
     }
