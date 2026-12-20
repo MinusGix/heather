@@ -1,0 +1,16 @@
+import bitvec_concat;
+import support;
+fn modulus(n: Nat) -> Nat {
+    doubled(1, n)
+}
+fn fits(x, w: Nat) -> Sort {
+    x < modulus(w)
+}
+theorem modulus_step(k: Nat): modulus(Succ(k)) == modulus(k) + modulus(k) = doubled_succ(1, k);
+theorem byte_modulus: modulus(8) == 256 = Refl();
+theorem fits_under(x, m: Nat, p: x <= m, q: m < 256): x < 256 = by calc {
+    x
+    <= m := p,
+    < 256 := q,
+};
+theorem modulus_one: modulus(1) == 2 = doubled_once(1);

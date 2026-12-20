@@ -1,0 +1,32 @@
+import support;
+inductive Vec(A: Sort): Nat -> Sort {
+    VNil: Vec(A, 0),
+    VCons(n: Nat, x: A, xs: Vec(A, n)): Vec(A, Succ(n)),
+}
+fn vsnoc<A>({n: Nat}, xs: Vec(A, n), v: A) -> Vec(A, Succ(n)) {
+    match xs {
+        VNil => VCons(0, v, VNil),
+        VCons(k, x, t) with (ih) => VCons(Succ(k), x, ih),
+    }
+}
+fn reverse<A>({n: Nat}, xs: Vec(A, n)) -> Vec(A, n) {
+    match xs {
+        VNil => VNil,
+        VCons(k, x, t) with (ih) => vsnoc(ih, x),
+    }
+}
+fn vector_entries<A>({n: Nat}, xs: Vec(A, n)) -> List<A> {
+    match xs {
+        VNil => Nil,
+        VCons(k, x, t) with (ih) => Cons(x, ih),
+    }
+}
+theorem reverse_pair(x, y: Nat): reverse(VCons(1, x, VCons(0, y, VNil))) == VCons(1, y, VCons(0, x, VNil)) = Refl();
+theorem entries_pair(x, y: Nat): vector_entries(VCons(1, x, VCons(0, y, VNil))) == Cons(x, Cons(y, Nil)) = Refl();
+theorem vector_len_step(a, b: Nat, p: a == b): Succ(a) == Succ(b) = by rw(p);
+theorem vector_entries_len<A>({n: Nat}, xs: Vec(A, n)): len(vector_entries(xs)) == n {
+    match xs {
+        VNil => Refl(),
+        VCons(k, x, t) with (ih) => vector_len_step(len(vector_entries(t)), k, ih),
+    }
+}

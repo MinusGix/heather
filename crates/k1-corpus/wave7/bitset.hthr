@@ -1,0 +1,32 @@
+import bitvec_bits;
+fn orb(a, b: Bool) -> Bool {
+    match a {
+        True => True,
+        False => b,
+    }
+}
+fn word_or(xs, ys: List<Bool>) -> List<Bool> {
+    match xs generalizing (ys) {
+        Nil => Nil,
+        Cons(b, t) with (ih) => match ys {
+            Nil => Cons(b, t),
+            Cons(c, u) => Cons(orb(b, c), ih(u)),
+        },
+    }
+}
+theorem bor_head(b, c: Bool, t, u: List<Bool>): bit_at(word_or(Cons(b, t), Cons(c, u)), 0) == orb(b, c) = Refl();
+theorem bor_tail(b, c: Bool, t, u: List<Bool>, k: Nat): bit_at(word_or(Cons(b, t), Cons(c, u)), Succ(k)) == bit_at(word_or(t, u), k) = Refl();
+theorem insert_other: word_or(single_bit(2, 1), single_bit(2, 0)) == Cons(True, Cons(True, Nil)) = Refl();
+class Difference(A: Sort) {
+    minus: A -> A -> A,
+}
+fn clear(a, b: Bool) -> Bool {
+    match b {
+        True => False,
+        False => a,
+    }
+}
+inst fn mask_difference -> Difference(Bool) {
+    MkDifference(clear)
+}
+designation - := Difference::minus;

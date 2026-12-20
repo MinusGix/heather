@@ -1,0 +1,35 @@
+import support;
+fn count_ones(xs: List<Bool>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(b, t) with (ih) => match b {
+            False => ih,
+            True => Succ(ih),
+        },
+    }
+}
+fn trailing_zeros(xs: List<Bool>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(b, t) with (ih) => match b {
+            True => 0,
+            False => Succ(ih),
+        },
+    }
+}
+theorem trailing_zeros_set(t: List<Bool>): trailing_zeros(Cons(True, t)) == 0 = Refl();
+theorem trailing_zeros_clear(t: List<Bool>): trailing_zeros(Cons(False, t)) == Succ(trailing_zeros(t)) = Refl();
+theorem count_set(t: List<Bool>): count_ones(Cons(True, t)) == Succ(count_ones(t)) = Refl();
+theorem popcount: count_ones(Cons(True, Cons(False, Cons(True, Nil)))) == 2 = Refl();
+theorem clear_le(x, n: Nat, h: x <= n): x <= Succ(n) = by omega;
+theorem set_le(x, n: Nat, h: x <= n): Succ(x) <= Succ(n) = by omega;
+theorem empty_bound: 0 <= 0 = by omega;
+theorem count_ones_le(xs: List<Bool>): count_ones(xs) <= len(xs) {
+    match xs {
+        Nil => empty_bound,
+        Cons(b, t) with (ih) => match b {
+            False => clear_le(count_ones(t), len(t), ih),
+            True => set_le(count_ones(t), len(t), ih),
+        },
+    }
+}

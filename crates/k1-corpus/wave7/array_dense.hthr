@@ -1,0 +1,45 @@
+import support;
+fn alternate<A>(xs: List<A>, keep: Bool) -> List<A> {
+    match xs generalizing (keep) {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match keep {
+            True => Cons(x, ih(False)),
+            False => ih(True),
+        },
+    }
+}
+fn array_alternate<A>(xs: List<A>) -> List<A> {
+    alternate(xs, True)
+}
+theorem alternate_pair<A>(a, b: A, t: List<A>): array_alternate(Cons(a, Cons(b, t))) == Cons(a, array_alternate(t)) = Refl();
+theorem alternate_odd: array_alternate(Cons(1, Cons(2, Cons(3, Nil)))) == Cons(1, Cons(3, Nil)) = Refl();
+fn nth_or<A>(xs: List<A>, i: Nat, fallback: A) -> A {
+    match xs generalizing (i) {
+        Nil => fallback,
+        Cons(x, t) with (ih) => match i {
+            Zero => x,
+            Succ(j) => ih(j),
+        },
+    }
+}
+fn even_index(i: Nat) -> Nat {
+    match i {
+        Zero => 0,
+        Succ(k) with (ih) => Succ(Succ(ih)),
+    }
+}
+theorem alternate_nth<A>(i: Nat, xs: List<A>, d: A): nth_or(array_alternate(xs), i, d) == nth_or(xs, even_index(i), d) {
+    match i generalizing (xs) {
+        Zero => match xs {
+            Nil => Refl(),
+            Cons(x, t) => Refl(),
+        },
+        Succ(k) with (ih) => match xs {
+            Nil => Refl(),
+            Cons(x, t) => match t {
+                Nil => Refl(),
+                Cons(y, u) => ih(u),
+            },
+        },
+    }
+}

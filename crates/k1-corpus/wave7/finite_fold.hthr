@@ -1,0 +1,13 @@
+import list_pointwise;
+fn total(xs: List<Nat>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, t) with (ih) => x + ih,
+    }
+}
+fn over<A>(elems: List<A>, f: A -> Nat) -> Nat {
+    total(map(elems, f))
+}
+theorem total_cong(xs, ys: List<Nat>, p: xs == ys): total(xs) == total(ys) = by rw(p);
+theorem over_cong<A>(xs: List<A>, f, g: A -> Nat, h: Pi(|a: A| f(a) == g(a))): over(xs, f) == over(xs, g) = total_cong(map(xs, f), map(xs, g), map_ext(xs, f, g, h));
+theorem bit_sum: over(Cons(True, Cons(False, Nil)), of_bit) == 1 = Refl();
