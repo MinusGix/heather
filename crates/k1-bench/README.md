@@ -172,3 +172,33 @@ other suites first. Compare within a column.
 | `math.cold` | 147596.910 / 61048 | 148760.625 / 56716 | 1450098.060 / 522024 |
 | `math.warm` | 35413.185 / 61072 | 71420.996 / 56844 | 383070.027 / 456380 |
 | `math.opaque` | 50868.538 / 61072 | 47399.456 / 57032 | 485083.781 / 459392 |
+
+## Adversarial four-point suite
+
+Run on Linux with procfs and a writable crate directory. The benchmark uses
+private temporary project and wire directories there and removes them on exit.
+
+```sh
+cargo run --release -p heather-k1-bench -- --scale-suite
+cargo run --release -p heather-k1-bench -- --scale-suite --json
+cargo run --release -p heather-k1-bench -- --scale-full
+```
+
+Full doubles the project, competing instance and warm live prefix grids and
+raises synthetic replay to 32,768 declarations. The depth and checker-limit
+probes and pinned full corpora stay fixed. See [the measured report](SCALE_REPORT.md)
+for inputs, phase boundaries, flags, and projection caveats.
+
+Each point uses a fresh process and a 64 MiB worker stack. Input construction
+and the discarded warmup are outside the timer. The median covers five samples
+(three if warmup took at least 50 ms). Peak RSS includes setup and all samples.
+Replay fuel is measured separately after the serial wall measurements.
+
+JSON contains one object per curve. Each point gives the actual size `n`,
+median `ns`, `peak_kib`, declaration count, wire or segment `bytes`, registry
+sidecar bytes, fuel, checked module count, snapshot node count and a limit code.
+Unused counters are zero. Project sizes count active files only. Per-declaration
+rates are emitted when declarations are counted. Limit 1 means the telescope
+cap and 2 means depth or rewrite budget exhaustion. These curves have null
+time exponents. Expected negative queries are timed through rejection.
+Unexpected errors stop the suite.

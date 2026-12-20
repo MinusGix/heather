@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Run with cargo run --release -p heather-k1-bench -- --full [--json].
 //! Quick adds a 10k project. Mathlib runs both project sizes in isolation.
 //! Use a quiet machine and compare like profiles. RSS is process-wide.
@@ -5,6 +6,7 @@ mod eval;
 mod frontend;
 mod kernel;
 mod mathlib;
+mod scale;
 mod unified;
 
 #[rustfmt::skip]
@@ -146,6 +148,9 @@ fn report(rows: &[Row], json: bool) {
 }
 
 fn main() {
+    if scale::dispatch() {
+        return;
+    }
     if std::env::args().skip(1).eq(["--eval"]) {
         return eval::run();
     }
@@ -165,7 +170,7 @@ fn main() {
             }
             "--json" => json = true,
             _ => {
-                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json] or --unified or --scale-audit");
+                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json] or --unified or --scale-audit or --scale-suite [--scale-full] [--json]");
                 std::process::exit(if arg == "--help" { 0 } else { 2 });
             }
         }
