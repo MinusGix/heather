@@ -75,12 +75,20 @@ impl Module {
     #[cold]
     pub(super) fn retry_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
-        if matches!(ast[root].kind.item, Item::Namespace(..)) { return Err(original) }
+        // A decreases declaration already synchronized and staged its own
+        // arithmetic. Never start a second transaction on its failure.
+        if matches!(ast[root].kind.item, Item::Namespace(..))
+            || decreases::measure_for(ast,root).is_some() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
+        let span = ast[root].span;
+        let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
+            if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
+        let (by,omega) = (by || loops,omega || loops);
         if !by { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
+        let new_acc = loops && state.decreases.is_none();
         let new_order = order && state.order.is_none();
         state.use_order = order;
         state.dispatching = true;
@@ -90,6 +98,10 @@ impl Module {
                 let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
                 state.pending.extend(block);
                 state.omega = Some(laws);
+            }
+            if new_acc {
+                let laws = state.omega.clone().unwrap();
+                state.decreases = Some(decreases::install_support(&mut state,&laws)?);
             }
             if new_order {
                 let start = state.env.len() as u32;
@@ -108,11 +120,12 @@ impl Module {
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
-        if result.is_err() && (new_omega || new_order) {
+        if result.is_err() && (new_omega || new_order || new_acc) {
             state.env = k::Env::default();
             state.pending.clear();
             if new_omega { state.omega = None }
             if new_order { state.order = None }
+            if new_acc { state.decreases = None }
         }
         result
     }
@@ -130,10 +143,19 @@ impl Module {
         let mut inputs = vec![];
         for d in &self.tactics.as_ref().unwrap().pending {
             replay(&mut db, d)?;
-            inputs.push(term(&mut self.db, d)?);
+            inputs.push(if let k::Decl::IndBlock(b) = d {
+                Checked::Block(decreases::import_ind_block(&mut self.db,b).map_err(|_| k::Error::InvalidBlock)?)
+            } else {
+                Checked::Term(CheckedTerm { decl: term(&mut self.db,d)?, univ_params: 0 })
+            });
         }
         replay(&mut db, &self.reference_input(decl,params)?)?;
-        for &d in &inputs {
+        for input in &inputs {
+            let d = match input {
+                Checked::Block(b) => { self.db.add_ind(b,GAS)?; continue }
+                Checked::Term(t) => t.decl,
+                _ => unreachable!(),
+            };
             let id = self.db.add(0, d, GAS)?;
             if let Decl::Def(_, body) = d {
                 self.definitions.resize(id as usize, None);
@@ -149,7 +171,7 @@ impl Module {
             Checked::Coind(b) => self.db.add_coind(b,GAS)?,
         };
         self.tactics.as_mut().unwrap().pending.clear();
-        inputs.into_iter().for_each(|d| accept(Checked::Term(CheckedTerm { decl: d, univ_params: 0 })));
+        inputs.into_iter().for_each(accept);
         Ok(range)
     }
 }

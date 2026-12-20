@@ -175,6 +175,23 @@ static Value {name}(Arena *a, Slot *env, unsigned depth) {{
                 };
                 format!("k1_fold(a, {t}, {first}, {args}, {n}, env, depth, {resume})")
             }
+            Recur(id,x) => {
+                let x = self.expr(x,b);
+                writeln!(b,"    Slot arg_{v} = {{{x}, NULL, 0}};").unwrap();
+                format!("fn_global_{id}(a, &arg_{v}, depth)")
+            }
+            NatCase { test,zero,succ } => {
+                let n = self.expr(test,b);
+                writeln!(b,"    Value {v};\n    if (!{n}.number) {{").unwrap();
+                let z = self.expr(zero,b);
+                writeln!(b,"    {v} = {z};
+    }} else {{
+    Slot pred_{v} = {{{{.kind=NAT, .number={n}.number - 1}}, env, 0}};
+    env = &pred_{v};").unwrap();
+                let s = self.expr(succ,b);
+                writeln!(b,"    {v} = {s};\n    env = pred_{v}.outer;\n    }}").unwrap();
+                return v;
+            }
             Iter { base, step, count } if super::predecessor(base, step) => {
                 let n = self.expr(count, b);
                 format!("(Value){{.kind=NAT, .number={n}.number ? {n}.number - 1 : 0}}")
@@ -191,7 +208,7 @@ static Value {name}(Arena *a, Slot *env, unsigned depth) {{
             }
         };
         writeln!(b, "    Value {v} = {rhs};").unwrap();
-        if matches!(e, Let(..) | Field(..) | Force(..) | Proj(..) | Call(..) | Fold { .. } | Iter { .. }) {
+        if matches!(e, Recur(..) | Let(..) | Field(..) | Force(..) | Proj(..) | Call(..) | Fold { .. } | Iter { .. }) {
             b.push_str("    if (a->fault) return (Value){0};\n");
         }
         v

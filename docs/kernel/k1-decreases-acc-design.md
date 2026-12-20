@@ -4,6 +4,48 @@
 **Companion docs:** [k1-language-cut-list.md](k1-language-cut-list.md), [k1-expr-tactics-design.md](k1-expr-tactics-design.md).  
 **Kernel impact:** **Zero new kernel rules.** Keeps `k1`, `k1-arena`, `lean/k1/`, and `no-uip-model.md` completely untouched (predicative, no `sAcc` singleton-elim, no UIP/K).
 
+## Implemented subset
+
+The arena elaborator accepts a single function with a Nat measure. It
+registers an opaque `f_eq` alongside the transparent `f#step` and `f`.
+The registry and automatic simplifier integration below remain proposals.
+For example, the generated equation works on an open argument.
+
+```hthr
+fn countdown(n: Nat) -> Nat decreases n {
+    match n { Zero => 0, Succ(k) => countdown(k) }
+}
+theorem step(k: Nat): countdown(Succ(k)) == countdown(k) = countdown_eq(Succ(k));
+
+fn count(mut x: Nat) -> Nat {
+    var total := 0;
+    while x > 0 decreasing x {
+        x = x - 1;
+        total = Succ(total);
+    }
+    total
+}
+```
+
+* [Equation generation](../../crates/elab-v2-arena/src/decreases/equation.rs)
+  proves pointwise congruence through generalized Nat matches and transports
+  direct calls with `J`. Induction on one accessibility witness and cases on
+  the other prove equality of the computed results. Cases on `nat_lt_wf`
+  then expose one recursor step. If a call depends on a binder that would
+  require function extensionality, the entire declaration fails atomically.
+* [Block lowering](../../crates/elab-v2-arena/src/block.rs) closes the local
+  helper over its environment and passes each visible mutable slot separately.
+  Nat guards test positivity. Comparisons with literal zero support `x > 0`,
+  `0 < x` and disequality. A Bool guard must compute to False at measure zero.
+  The successor branch retains an equality for `omega()`. Both `decreasing`
+  and `decreases` introduce the measure.
+* [Strict code generation](../../crates/k1-codegen/src/decreases.rs) uses
+  `erase_decls` with the checked declaration stream so it can audit opaque
+  proofs. For unary Nat functions such as `halve` and `countdown`, it matches
+  the unfolding equation and emits Nat branches and direct recursive calls.
+  The ordinary runtime depth limit applies. General step expressions and
+  compilation of local loop helpers are outside this specialization.
+
 ## Goal
 
 Give K1 **clean, `fuel`-free general recursion** (`decreases measure`) and **total `while` loops** (`while cond decreasing measure`) across the **129 `lib/` files** using `decreases` and **60 files** using `while`, while keeping the elaborated kernel term small, predicative, and easy to reason about.

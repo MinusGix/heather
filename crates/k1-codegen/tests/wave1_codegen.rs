@@ -170,3 +170,30 @@ fn logic() {
         Error::Opaque(m.lookup("false_elim").unwrap())
     );
 }
+
+#[test]
+fn decreases_compiles_to_direct_nat_recursion() {
+    use heather_k1::Node::NatLit;
+    use heather_k1_codegen::{Value,erase_decls};
+    let mut m = heather_elab_v2_arena::Module::default();
+    let mut batch = vec![];
+    m.extend_with(&parse_file("
+        fn halve(n: Nat) -> Nat decreases n {
+            match n { 0 => 0, 1 => 0, Succ(Succ(k)) => Succ(halve(k)) }
+        }
+        fn countdown(n: Nat) -> Nat decreases n {
+            match n { Zero => 0, Succ(k) => countdown(k) }
+        }
+    "),|d| batch.push(d)).unwrap();
+    let decls = m.reference_batch(0,&batch).unwrap();
+    for (name,n,expected) in [("halve",19,9),("countdown",24,0)] {
+        let id = m.lookup(name).unwrap();
+        let root = Const(id,vec![]).expr().app(NatLit(n).expr());
+        let p = erase_decls(&decls,&root).unwrap();
+        assert!(matches!(p.run(10000).unwrap(),Value::Nat(x) if x == expected));
+        let c = p.c99();
+        assert!(c.contains(&format!("fn_global_{id}(a, &arg_")));
+        // The entry call is the only arena allocation.
+        support::compiled(c,1,&expected.to_string());
+    }
+}

@@ -266,3 +266,116 @@ fn decreases_rollback_preserves_prior_omega_and_module_state() {
     let bytes = wire::encode(&decls).unwrap();
     assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
 }
+
+#[test]
+fn while_decreasing_replays_live_slots() {
+    let ast = parse_file("
+        fn count(mut x: Nat) -> Nat {
+            var total := 0;
+            while x > 0 decreasing x {
+                x = x - 1;
+                total = Succ(total);
+            }
+            total
+        }
+        theorem empty: count(0) == 0 = Refl();
+        theorem three: count(3) == 3 = Refl();
+    ");
+    assert!(ast.errors.is_empty(), "{:?}",ast.errors);
+    let mut m = Module::default();
+    let mut batch = vec![];
+    m.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let decls = m.reference_batch(0,&batch).unwrap();
+    let bytes = wire::encode(&decls).unwrap();
+    assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.len());
+}
+
+#[test]
+fn unfolding_is_usable_on_open_arguments_without_axioms() {
+    let ast = parse_file("
+        inductive Bool { False, True }
+        inductive Chain { End, Link(rest: Chain) }
+        fn build(n: Nat, b: Bool) -> Chain decreases n {
+            match n {
+                Zero => End,
+                Succ(k) => if b { Link(build(k,b)) } else { End }
+            }
+        }
+        theorem open_step(k: Nat): build(Succ(k),True) == Link(build(k,True)) =
+            build_eq(Succ(k),True);
+    ");
+    assert!(ast.errors.is_empty(), "{:?}",ast.errors);
+    let mut m = Module::default();
+    let mut batch = vec![];
+    m.extend_with(&ast, |d| batch.push(d)).unwrap();
+    assert_eq!(m.lookup("build_eq"),m.lookup("build").map(|i| i+1));
+    let decls = m.reference_batch(0,&batch).unwrap();
+    assert!(!decls.iter().any(|d| matches!(d,heather_k1::Decl::Axiom { .. })));
+    let bytes = wire::encode(&decls).unwrap();
+    assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.len());
+}
+
+#[test]
+fn failed_while_and_equation_collision_are_atomic() {
+    let mut m = Module::default();
+    m.extend(&parse_file("fn keep_eq -> Nat { 0 }")).unwrap();
+    let before = m.len();
+    let bad = parse_file("fn bad(mut n: Nat) -> Nat {
+        while n != 0 decreasing n { n = Succ(n); } n
+    }");
+    let mut batch = vec![];
+    let err = m.extend_with(&bad,|d| batch.push(d)).unwrap_err();
+    assert!(err.message.contains("while decrease proof failed"),"{err:?}");
+    let dup = parse_file("fn keep(n: Nat) -> Nat decreases n { n }");
+    let err = m.extend_with(&dup,|d| batch.push(d)).unwrap_err();
+    assert!(err.message.contains("duplicate decreases equation"));
+    assert!(batch.is_empty());
+    assert_eq!(m.len(),before);
+    assert!(m.lookup("keep#step").is_none());
+    m.extend(&parse_file("fn bad(mut n: Nat) -> Nat {
+        while 0 < n decreases n { n = n - 1; } n
+    } theorem ok: bad(2) == 0 = Refl();")).unwrap();
+}
+
+#[test]
+fn boolean_guard_stops_before_measure_zero() {
+    let src = "
+        inductive Bool { True, False }
+        fn more(n: Nat) -> Bool {
+            match n { Zero => False, Succ(k) => match k { Zero => False, Succ(j) => True } }
+        }
+        fn shrink(n: Nat) -> Nat {
+            var x := n;
+            while more(x) decreasing x {
+                x = match x { Zero => 0, Succ(k) => k };
+            }
+            x
+        }
+        theorem stops: shrink(3) == 1 = Refl();
+    ";
+    let mut m = Module::default();
+    m.extend(&parse_file(src)).unwrap();
+}
+
+#[test]
+fn equation_failure_does_not_publish_the_step_or_prelude() {
+    // The two results are functions. The recursive argument depends on
+    // the lambda binder, so pointwise congruence cannot lift through it.
+    let ast = parse_file("
+        fn higher(n: Nat, a: Nat) -> Nat -> Nat decreases n {
+            match n {
+                Zero => |x: Nat| a,
+                Succ(k) => |x: Nat| higher(k,x)(a)
+            }
+        }
+    ");
+    assert!(ast.errors.is_empty(), "{:?}",ast.errors);
+    let mut m = Module::default();
+    let mut batch = vec![];
+    let err = m.extend_with(&ast, |d| batch.push(d)).unwrap_err();
+    assert!(err.message.contains("cannot prove higher_eq"),"{err:?}");
+    assert!(batch.is_empty() && m.is_empty());
+    assert!(m.lookup("higher#step").is_none());
+    m.extend(&parse_file("fn higher(n: Nat) -> Nat decreases n { n }")).unwrap();
+    assert!(m.lookup("higher_eq").is_some());
+}

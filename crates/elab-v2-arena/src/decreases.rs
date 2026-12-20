@@ -5,6 +5,7 @@ use super::{
     Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Label, Mode, Module, Names,
     Parameter, Pattern, Result, Scratch, Span, SymId, X, ensure, k, omega, s,
 };
+mod equation;
 use heather_k1_omega::NatArithLemmas;
 use k::{Expr as KE, LevelExpr as KL, Node::*};
 
@@ -16,7 +17,7 @@ pub(super) struct Support {
 }
 
 pub(super) fn has_decreases(ast: &s::Ast<'_>) -> bool {
-    ast.syntax.iter().any(|x| matches!(x, s::Surface::Decreases(..)))
+    ast.syntax.iter().any(|x| matches!(x, s::Surface::Decreases(..) | s::Surface::LoopMeasure(..)))
 }
 
 pub(super) fn measure_for(ast: &s::Ast<'_>, root: s::DeclId) -> Option<Index> {
@@ -24,6 +25,88 @@ pub(super) fn measure_for(ast: &s::Ast<'_>, root: s::DeclId) -> Option<Index> {
         s::Surface::Decreases(id, expr) if id == root => Some(expr),
         _ => None,
     })
+}
+
+pub(super) fn loop_measure(ast: &s::Ast<'_>, id: s::StmtId) -> Option<Index> {
+    ast.syntax.iter().find_map(|item| match *item {
+        s::Surface::LoopMeasure(st,m) if id == st => Some(m),
+        _ => None,
+    })
+}
+
+pub(super) fn wrapper(sup: Support, lt: u32, ret_level_k: KL, doms_k: &[KE],
+    ret_k: &KE, measure_k: &KE, step: KE) -> Result<(KE,KE)> {
+    let k = doms_k.len();
+    // Construct public f using Acc::rec + nat_lt_wf(m(x)):
+    //   P(z, _) = (x_0: A_0, ..., x_{k-1}: A_{k-1}) -> Id(Nat, m(x), z) -> B(x)
+    let eq_mz = Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr();
+    let p_body = kbind(doms_k, Pi(eq_mz, kshift(ret_k, 1)?).expr(), false);
+    let acc_z = kacc(sup.acc, lt, kv(0));
+    let motive = Lam(Nat.expr(), Lam(acc_z, p_body).expr()).expr();
+
+    // Inside minor body: [z, inv, ih, x_0..x_{k-1}, h_eq] (len = k + 4)
+    // Inside rec_arg:    [z, inv, ih, x_0..x_{k-1}, h_eq, y_0..y_{k-1}, h_lt] (len = 2k + 5)
+    let m_x_in_rec_arg_dom = kshift(measure_k, k + 1)?;
+    let h_lt_dom = kapp2(lt, measure_k.clone(), m_x_in_rec_arg_dom);
+    let m_y_in_rec_body = kshift(measure_k, 1)?;
+    let m_x_in_rec_body = kshift(measure_k, k + 2)?;
+    let j_motive = Lam(
+        Nat.expr(),
+        Lam(
+            Id(Nat.expr(), kshift(&m_x_in_rec_body, 1)?, kv(0)).expr(),
+            kapp2(lt, kshift(&m_y_in_rec_body, 2)?, kv(1)),
+        )
+        .expr(),
+    )
+    .expr();
+    let h_lt_z = J(j_motive, kv(0), kv(k + 1)).expr();
+    let mut ih_args = Vec::with_capacity(k + 3);
+    ih_args.push(m_y_in_rec_body.clone());
+    ih_args.push(h_lt_z);
+    for i in 0..k {
+        ih_args.push(kv(k - i));
+    }
+    ih_args.push(Refl(Nat.expr(), m_y_in_rec_body).expr());
+    let rec_body = kv(2 * k + 2).apps(ih_args);
+    let rec_arg = kbind(doms_k, Lam(h_lt_dom, rec_body).expr(), true);
+
+    let mut step_args = Vec::with_capacity(k + 1);
+    for i in 0..k {
+        step_args.push(kv(k - i));
+    }
+    step_args.push(rec_arg);
+    let minor_body = step.apps(step_args);
+    let eq_mx_z = Id(Nat.expr(), measure_k.clone(), kv(k + 2)).expr();
+    let minor_inner = kbind(doms_k, Lam(eq_mx_z, minor_body).expr(), true);
+
+    let inv_ty = Pi(Nat.expr(), Pi(kapp2(lt, kv(0), kv(1)), kacc(sup.acc, lt, kv(1))).expr()).expr();
+    let ih_inner_p = kbind(
+        doms_k,
+        Pi(Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr(), kshift(ret_k, 1)?).expr(),
+        false,
+    );
+    let ih_ty = Pi(Nat.expr(), Pi(kapp2(lt, kv(0), kv(2)), ih_inner_p).expr()).expr();
+    let minor = Lam(Nat.expr(), Lam(inv_ty, Lam(ih_ty, minor_inner).expr()).expr()).expr();
+
+    // Public f body under [x_0..x_{k-1}]:
+    let rec_const = Const(sup.rec, vec![ret_level_k]).expr();
+    let run = rec_const.apps([Nat.expr(), kc(lt), motive, minor]);
+    let mut rec_args = vec![
+        measure_k.clone(),
+        kc(sup.nat_lt_wf).app(measure_k.clone()),
+    ];
+    for i in 0..k {
+        rec_args.push(kv(k - 1 - i));
+    }
+    rec_args.push(Refl(Nat.expr(), measure_k.clone()).expr());
+    let fn_body_k = run.apps(rec_args);
+
+    Ok((fn_body_k,run))
+}
+
+pub(super) fn callback_ty(doms: &[KE], ret: &KE, m: &KE, lt: u32) -> Result<KE> {
+    let decrease = kapp2(lt,m.clone(),kshift(m,doms.len())?);
+    Ok(kbind(doms,Pi(decrease,kshift(ret,1)?).expr(),false))
 }
 
 fn kv(i: usize) -> KE {
@@ -78,7 +161,7 @@ pub(super) fn acc_decl() -> k::Decl {
     })
 }
 
-fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -> Result<Support> {
+pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -> Result<Support> {
     let acc_d = acc_decl();
     let acc_range = state.env.add(&acc_d, GAS)?;
     if acc_range.len() != 3 {
@@ -232,7 +315,10 @@ fn rewrite_ast<'s>(
         exprs: src.exprs.iter().map(|n| s::Node { span: n.span, kind: clone_expr(&n.kind) }).collect(),
         defaults: src.defaults.clone(),
         selections: vec![],
-        syntax: vec![],
+        syntax: src.syntax.iter().filter_map(|item| match *item {
+            s::Surface::LoopMeasure(id,m) => Some(s::Surface::LoopMeasure(id,m)),
+            _ => None,
+        }).collect(),
         stmts: src.stmts.iter().map(|n| s::Node { span: n.span, kind: clone_stmt(&n.kind) }).collect(),
         patterns: src.patterns.iter().map(|n| s::Node { span: n.span, kind: clone_pat(&n.kind) }).collect(),
     };
@@ -504,6 +590,9 @@ fn rewrite_expr(
                 };
                 let nid = s::StmtId(ast.stmts.len() as u32);
                 ast.stmts.push(s::Node { span: st_span, kind: new_st });
+                if let Some(m) = loop_measure(ast,st_id) {
+                    ast.syntax.push(s::Surface::LoopMeasure(nid,m));
+                }
                 new_ss.push(nid);
             }
             let new_tail = tail
@@ -593,6 +682,9 @@ impl Module {
         let name = self.qualified(ast[h.name.kind]).into_owned();
         ensure(self.names.get(&name).is_none(), "duplicate global")
             .map_err(|e| e.at(h.name.span))?;
+        let eq_name = format!("{name}_eq");
+        ensure(self.names.get(&eq_name).is_none(), "duplicate decreases equation")
+            .map_err(|e| e.at(h.name.span))?;
         let step_name = format!("{name}#step");
         ensure(self.names.get(&step_name).is_none(), "duplicate global")
             .map_err(|e| e.at(h.name.span))?;
@@ -623,15 +715,30 @@ impl Module {
         self.tactics = Some(state);
 
         let result = prepared.and_then(|(laws, sup)| {
-            self.elaborate_decreases(
+            let batch = self.elaborate_decreases(
                 &rewritten_ast, h, ret_expr, new_body, measure_expr, rec_sym, fn_str,
                 &laws, sup, scratch,
-            )
+            )?;
+            // Arena rejection must take the same rollback path as K1
+            // rejection, before any declaration reaches the callback.
+            let mut db = k1_arena::Arena::new(self.intern);
+            let mut id = 0;
+            while id < self.count as u32 {
+                id = omega::replay(&mut db, &self.entry(id)?)?;
+            }
+            for decl in &self.tactics.as_ref().unwrap().pending {
+                omega::replay(&mut db, decl)?;
+            }
+            omega::replay(&mut db, &batch.0)?;
+            omega::replay(&mut db, &batch.1)?;
+            omega::replay(&mut db, &batch.2).map_err(|e|
+                err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
+            Ok(batch)
         });
 
         let state = self.tactics.as_mut().unwrap();
         state.dispatching = false;
-        let (step_decl, fn_decl, step_id, fn_id, modes) = match result {
+        let (step_decl, fn_decl, eq_decl, step_id, fn_id, modes) = match result {
             Ok(ok) => ok,
             Err(e) => {
                 // Full atomic rollback so failed decreases decls never leak
@@ -644,19 +751,7 @@ impl Module {
             }
         };
 
-        // Preflight the entire pending batch + step + fn in a disposable k1_arena.
-        let mut db_tmp = k1_arena::Arena::new(self.intern);
-        let mut tid = 0u32;
-        while tid < self.count as u32 {
-            tid = omega::replay(&mut db_tmp, &self.entry(tid)?)?;
-        }
         let pending = std::mem::take(&mut self.tactics.as_mut().unwrap().pending);
-        for d in &pending {
-            omega::replay(&mut db_tmp, d)?;
-        }
-        omega::replay(&mut db_tmp, &step_decl)?;
-        omega::replay(&mut db_tmp, &fn_decl)?;
-
         // Commit pending prelude (including Acc IndBlock) into self.db.
         for d in &pending {
             match d {
@@ -691,22 +786,23 @@ impl Module {
             }
         }
 
-        // Commit f#step and f.
-        for (decl, expected_id) in [(&step_decl, step_id), (&fn_decl, fn_id)] {
+        // Commit f#step, f and the opaque unfolding theorem.
+        for (decl, expected_id) in [(&step_decl, step_id), (&fn_decl, fn_id), (&eq_decl, fn_id + 1)] {
             let k::Decl::Def { ty, body, .. } = decl else { unreachable!() };
             let t = self.db.import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let b = self.db.import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let d = Decl::Def(t, b);
+            let d = if expected_id == fn_id + 1 { Decl::Theorem(t,b) } else { Decl::Def(t,b) };
             let id = self.db.add(0, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);
             self.count = id as usize + 1;
             self.definitions.resize(id as usize, None);
-            self.definitions.push(Some(b));
+            self.definitions.push((id == fn_id || id == step_id).then_some(b));
             accept(Checked::Term(CheckedTerm { decl: d, univ_params: 0 }));
         }
 
         self.register(&step_name, step_id, vec![]);
+        self.register(&eq_name, fn_id + 1, modes.clone());
         self.register(&name, fn_id, modes);
         Ok(())
     }
@@ -724,7 +820,7 @@ impl Module {
         laws: &NatArithLemmas,
         sup: Support,
         scratch: &mut Scratch,
-    ) -> Result<(k::Decl, k::Decl, u32, u32, Vec<Parameter>)> {
+    ) -> Result<(k::Decl, k::Decl, k::Decl, u32, u32, Vec<Parameter>)> {
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
@@ -771,12 +867,7 @@ impl Module {
         let measure_k = el.a.kernel_expr(measure_z, &mut Default::default(), 0)?;
         let ret_level_k = el.a.levels.tactic_level(ret_level)?;
 
-        // Build rec_ty in context [x_0..x_{k-1}]:
-        //   (y_0: A_0, ..., y_{k-1}: A_{k-1}) -> Lt(m(y), m(x)) -> B(y)
-        let m_x_in_rec = kshift(&measure_k, k)?;
-        let lt_in_rec = kapp2(laws.lt, measure_k.clone(), m_x_in_rec);
-        let ret_in_rec = kshift(&ret_k, 1)?;
-        let rec_ty_k = kbind(&doms_k, Pi(lt_in_rec, ret_in_rec).expr(), false);
+        let rec_ty_k = callback_ty(&doms_k,&ret_k,&measure_k,laws.lt)?;
 
         // Import rec_ty into arena and push onto Elab context before checking body.
         let rec_ty_e = el.a.proof(self, &rec_ty_k, &mut Default::default(), 0)?;
@@ -794,88 +885,22 @@ impl Module {
 
         // Build f#step declaration and check it in state.env.
         let mut step_doms = doms_k.clone();
-        step_doms.push(rec_ty_k);
+        step_doms.push(rec_ty_k.clone());
         let step_ret_k = kshift(&ret_k, 1)?;
         let step_decl = k::Decl::Def {
             univ_params: 0,
             ty: kbind(&step_doms, step_ret_k, false),
-            body: kbind(&step_doms, step_body_k, true),
+            body: kbind(&step_doms, step_body_k.clone(), true),
             reducible: true,
         };
         let step_id = self.tactics.as_mut().unwrap().env.add(&step_decl, GAS)
             .map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(ast[body_expr].span))?
             .start;
 
-        // Construct public f using Acc::rec + nat_lt_wf(m(x)):
-        //   P(z, _) = (x_0: A_0, ..., x_{k-1}: A_{k-1}) -> Id(Nat, m(x), z) -> B(x)
-        let eq_mz = Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr();
-        let p_body = kbind(&doms_k, Pi(eq_mz, kshift(&ret_k, 1)?).expr(), false);
-        let acc_z = kacc(sup.acc, laws.lt, kv(0));
-        let motive = Lam(Nat.expr(), Lam(acc_z, p_body).expr()).expr();
-
-        // Inside minor body: [z, inv, ih, x_0..x_{k-1}, h_eq] (len = k + 4)
-        // Inside rec_arg:    [z, inv, ih, x_0..x_{k-1}, h_eq, y_0..y_{k-1}, h_lt] (len = 2k + 5)
-        let m_x_in_rec_arg_dom = kshift(&measure_k, k + 1)?;
-        let h_lt_dom = kapp2(laws.lt, measure_k.clone(), m_x_in_rec_arg_dom);
-        let m_y_in_rec_body = kshift(&measure_k, 1)?;
-        let m_x_in_rec_body = kshift(&measure_k, k + 2)?;
-        let j_motive = Lam(
-            Nat.expr(),
-            Lam(
-                Id(Nat.expr(), kshift(&m_x_in_rec_body, 1)?, kv(0)).expr(),
-                kapp2(laws.lt, kshift(&m_y_in_rec_body, 2)?, kv(1)),
-            )
-            .expr(),
-        )
-        .expr();
-        let h_lt_z = J(j_motive, kv(0), kv(k + 1)).expr();
-        let mut ih_args = Vec::with_capacity(k + 3);
-        ih_args.push(m_y_in_rec_body.clone());
-        ih_args.push(h_lt_z);
-        for i in 0..k {
-            ih_args.push(kv(k - i));
-        }
-        ih_args.push(Refl(Nat.expr(), m_y_in_rec_body).expr());
-        let rec_body = kv(2 * k + 2).apps(ih_args);
-        let rec_arg = kbind(&doms_k, Lam(h_lt_dom, rec_body).expr(), true);
-
-        let mut step_args = Vec::with_capacity(k + 1);
-        for i in 0..k {
-            step_args.push(kv(k - i));
-        }
-        step_args.push(rec_arg);
-        let minor_body = kc(step_id).apps(step_args);
-        let eq_mx_z = Id(Nat.expr(), measure_k.clone(), kv(k + 2)).expr();
-        let minor_inner = kbind(&doms_k, Lam(eq_mx_z, minor_body).expr(), true);
-
-        let inv_ty = Pi(Nat.expr(), Pi(kapp2(laws.lt, kv(0), kv(1)), kacc(sup.acc, laws.lt, kv(1))).expr()).expr();
-        let ih_inner_p = kbind(
-            &doms_k,
-            Pi(Id(Nat.expr(), measure_k.clone(), kv(k + 1)).expr(), kshift(&ret_k, 1)?).expr(),
-            false,
-        );
-        let ih_ty = Pi(Nat.expr(), Pi(kapp2(laws.lt, kv(0), kv(2)), ih_inner_p).expr()).expr();
-        let minor = Lam(Nat.expr(), Lam(inv_ty, Lam(ih_ty, minor_inner).expr()).expr()).expr();
-
-        // Public f body under [x_0..x_{k-1}]:
-        let rec_const = Const(sup.rec, vec![ret_level_k]).expr();
-        let mut rec_args = vec![
-            Nat.expr(),
-            kc(laws.lt),
-            motive,
-            minor,
-            measure_k.clone(),
-            kc(sup.nat_lt_wf).app(measure_k.clone()),
-        ];
-        for i in 0..k {
-            rec_args.push(kv(k - 1 - i));
-        }
-        rec_args.push(Refl(Nat.expr(), measure_k).expr());
-        let fn_body_k = rec_const.apps(rec_args);
-
+        let (fn_body_k,run) = wrapper(sup,laws.lt,ret_level_k.clone(),&doms_k,&ret_k,&measure_k,kc(step_id))?;
         let fn_decl = k::Decl::Def {
             univ_params: 0,
-            ty: kbind(&doms_k, ret_k, false),
+            ty: kbind(&doms_k, ret_k.clone(), false),
             body: kbind(&doms_k, fn_body_k, true),
             reducible: true,
         };
@@ -886,6 +911,17 @@ impl Module {
                 resource: matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow),
             }))?
             .start;
+
+        let eq_decl = (|| -> Result<_> {
+            let eq = equation::Equation { sup, lt: laws.lt, level: ret_level_k, doms: &doms_k,
+                ret: &ret_k, measure: &measure_k, rec: &rec_ty_k, body: &step_body_k,
+                run, step: step_id, function: fn_id }.build()?;
+            self.tactics.as_mut().unwrap().env.add(&eq, GAS)?;
+            Ok(eq)
+        })().map_err(|mut e| {
+            e.message = format!("cannot prove {fn_str}_eq: {}", e.message);
+            e.at(ast[body_expr].span)
+        })?;
 
         let modes: Vec<_> = if h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
             h.params
@@ -903,11 +939,11 @@ impl Module {
             vec![]
         };
 
-        Ok((step_decl, fn_decl, step_id, fn_id, modes))
+        Ok((step_decl, fn_decl, eq_decl, step_id, fn_id, modes))
     }
 }
 
-fn import_ind_block(db: &mut k1_arena::Arena, b: &k::IndBlock) -> Result<IndBlock> {
+pub(super) fn import_ind_block(db: &mut k1_arena::Arena, b: &k::IndBlock) -> Result<IndBlock> {
     use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
     let list = |db: &mut k1_arena::Arena, xs: &[KE]| -> Result<Vec<k1_arena::ExprId>> {
         xs.iter().map(|x| db.import(x).map_err(|e| Error::kernel(e, "Acc import"))).collect()
