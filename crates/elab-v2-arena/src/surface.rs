@@ -21,9 +21,16 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    fn global(&mut self, id: u32) -> Result<(E, E)> {
+    fn global(&mut self, id: u32, levels: Option<Vec<u32>>) -> Result<(E, E)> {
+        let n = self.module.arity(id);
+        let ls = if let Some(ls) = levels {
+            ensure(ls.len() == n as usize, "universe arity mismatch")?;
+            self.a.levels.list(ls)?
+        } else {
+            self.a.levels.fresh_args(n)?
+        };
         let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
-        Ok((self.a.put(Global(id))?, self.a.import(self.module, ty, 0)?))
+        Ok((self.a.put(Global(id, ls))?, self.a.import(self.module, ty, ls, 0)?))
     }
 
     pub(super) fn call(
@@ -37,6 +44,16 @@ impl Elab<'_, '_> {
             X::Generic(f, types, _) => (*f, types.as_slice()),
             _ => (h, &[][..]),
         };
+        let head_span = self.ast[h].span;
+        let (h, levels) = match &self.ast[h].kind {
+            X::Universes(f, us) => (*f, Some(us.iter().map(|&u| self.level(u, d)).collect::<Result<Vec<_>>>()?)),
+            _ => (h, None),
+        };
+        let (h, explicit) = match self.ast[h].kind {
+            X::Unary(s::Unary::Explicit, f) => (f, true),
+            _ => (h, false),
+        };
+        let decorated = explicit || levels.is_some();
         let mut receiver = None;
         let mut global = None;
         let named = args.iter().any(|a| a.kind.name.is_some());
@@ -45,10 +62,21 @@ impl Elab<'_, '_> {
                 let (v, ty) = self.infer(*obj, d)?;
                 let ty = self.a.whnf(self.module, ty, d)?;
                 let field = self.ast[f.kind];
+                if let Sigma(a, b) = self.a.get(ty) {
+                    ensure(!decorated, "expected global")?;
+                    let fst = self.a.put(Fst(v))?;
+                    let pair = match field {
+                        "fst" => (fst, a),
+                        "snd" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
+                        _ => return Err("unknown projection".into()),
+                    };
+                    return self.positional(pair.0, pair.1, args, types, d);
+                }
                 let owner = match self.a.head_args(ty).0 {
-                    Global(id) => {
+                    Global(id, _) => {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
+                            ensure(!decorated, "expected global")?;
                             let (x, t) = self.project(v, ty, field)?;
                             return self.positional(x, t, args, types, d);
                         }
@@ -56,13 +84,13 @@ impl Elab<'_, '_> {
                     }
                     Nat => "Nat",
                     Squash(_) => "Squash",
-                    _ => return Err("unknown observation or method"),
+                    _ => return Err("unknown observation or method".into()),
                 };
                 let key = format!("{owner}::{field}");
                 let id = self.module.names.get(&key).copied().ok_or("unknown observation or method")?;
                 receiver = Some((v, ty));
                 global = Some(id);
-                self.global(id)?
+                self.global(id, levels)?
             }
             X::Path(p) => {
                 let sym = p[0].kind;
@@ -85,6 +113,7 @@ impl Elab<'_, '_> {
                     && header.name.kind == sym
                     && !self.children.is_empty()
                 {
+                    ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(header, args, types, named, d);
                 } else if let Some(mut id) = self.module.lookup(&name) {
                     if named
@@ -97,15 +126,21 @@ impl Elab<'_, '_> {
                         id = f.constructor()?;
                     }
                     global = Some(id);
-                    self.global(id)?
+                    self.global(id, levels)?
                 } else {
                     ensure(!named && types.is_empty(), "unexpected primitive arguments")?;
-                    return self.primitive(&name, args, d);
+                    return self.primitive(&name, args, levels, d)
+                        .map_err(|e| e.at(head_span));
                 }
             }
             _ => self.infer(h, d)?,
         };
-        let Some(id) = global else { return self.positional(x, t, args, types, d) };
+        if explicit || global.is_none() {
+            ensure(global.is_some() || !decorated, "expected global")?;
+            ensure(receiver.is_none(), "explicit method")?;
+            return self.positional(x, t, args, types, d);
+        }
+        let id = global.unwrap();
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let defaults =
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
@@ -118,24 +153,32 @@ impl Elab<'_, '_> {
                 && let Some(first) = args.first()
                 && matches!(self.ast[first.kind.value].kind, X::Path(_) | X::Nat(_) | X::Call(..))
                 && let Pi(sort, body) = self.a.get(t)
-                && self.a.get(sort) == Sort(0)
+                && let Sort(level) = self.a.get(sort)
                 && let Pi(dom, _) = self.a.get(body)
                 && self.a.get(dom) == Var(0)
                 && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.name(*h) == Some("Refl"))
             {
                 let (v, ty) = self.infer(first.kind.value, d)?;
+                if level != 0 {
+                    let actual = self.carrier_level(ty, d)?;
+                    self.a.levels.unify(actual, level)?;
+                }
                 x = self.a.apply(x, &[ty, v])?;
                 let tail = self.a.sub(body, ty)?;
-                let Pi(_, cod) = self.a.get(tail) else { return Err("expected function") };
+                let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
                 t = self.a.sub(cod, v)?;
                 inputs.next();
                 modes = &modes[2..];
             }
             for &mode in modes {
                 let head = self.a.whnf(self.module, t, d)?;
-                let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+                let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
                 let arg = match mode {
-                    Mode::Implicit => self.a.fresh(self.ctx, a)?,
+                    Mode::Implicit => {
+                        let x = self.implicit(a)?;
+                        self.a.locate_last_meta(self.ast[h].span);
+                        x
+                    }
                     Mode::Inst => self.defer(a)?,
                     _ => {
                         let Some(arg) = inputs.next() else { return Ok((x, t)) };
@@ -167,7 +210,7 @@ impl Elab<'_, '_> {
             }
             let input = inputs.next().ok_or("missing recursive argument")?;
             let (term, _) = self.infer(input.kind.value, d)?;
-            let Var(index) = self.a.get(term) else { return Err("expected structural argument") };
+            let Var(index) = self.a.get(term) else { return Err("expected structural argument".into()) };
             let pos = self.ctx.len() - 1 - index as usize;
             if i + 1 == header.params.len() {
                 child = Some(pos)
@@ -193,6 +236,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let named = args.iter().any(|a| a.kind.name.is_some());
+        let Global(_, ls) = self.a.get(x) else { unreachable!() };
         let mut supplied = Vec::new();
         if named {
             let ranges = &self.module.constructors;
@@ -244,20 +288,20 @@ impl Elab<'_, '_> {
                 break;
             }
             let head = self.a.whnf(self.module, t, d)?;
-            let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+            let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
             let arg = if let Some(input) = input {
                 self.check(input, a, d)?
             } else if mode == Mode::Inst {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
-                self.a.fresh(self.ctx, a)?
+                self.implicit(a)?
             } else if let Some((v, ty)) = receiver.take() {
                 self.a.attempt(self.module, ty, a, true)?;
                 v
             } else if let Some(arg) = args.next() {
                 self.check(arg.kind.value, a, d)?
             } else {
-                let default = self.a.import(self.module, value.ok_or("missing argument")?, d)?;
+                let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
             };
             if defaults.is_some() {
@@ -281,7 +325,7 @@ impl Elab<'_, '_> {
         for arg in types.iter().chain(args) {
             ensure(arg.kind.name.is_none(), "unexpected named argument")?;
             let head = self.a.whnf(self.module, t, d)?;
-            let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+            let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
             let v = self.check(arg.kind.value, a, d)?;
             x = self.a.put(App(x, v))?;
             t = self.a.sub(b, v)?;

@@ -53,7 +53,7 @@ fn main() {
         }};
     }
     if mode == "rollback" {
-        rollback!(New, New::len, |e| assert_eq!(e, "K1 rejected declaration"));
+        rollback!(New, New::len, |e: heather_elab_v2_arena::Error| assert_eq!(e.message, "K1 rejected declaration"));
     }
     if mode == "old-rollback" {
         rollback!(Old, |m: &Old| m.env().len(), drop);

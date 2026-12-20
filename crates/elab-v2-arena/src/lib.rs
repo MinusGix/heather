@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Declaration-local, monomorphic elaboration experiment.
+//! Declaration-local, elaboration experiment.
 mod bridge;
 mod defaults;
 mod surface;
@@ -19,9 +19,46 @@ use nominal::Family;
 use solve::{Arena, ExprId as E, Node::*};
 use std::collections::HashMap;
 
-type Result<T> = std::result::Result<T, &'static str>;
+pub use s::Span;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Error {
+    pub span: Span,
+    pub message: String,
+    resource: bool,
+}
+impl Error {
+    pub fn is_resource_error(&self) -> bool { self.resource }
+
+    fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
+        let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
+        Box::new(Self { resource, ..message.into() })
+    }
+
+    fn at(mut self: Box<Self>, span: Span) -> Box<Self> {
+        if self.span.end == 0 { self.span = span; }
+        self
+    }
+}
+impl From<&'static str> for Error {
+    fn from(message: &'static str) -> Self {
+        Self {
+            span: Span { start: 0, end: 0 },
+            resource: matches!(message, "fuel" | "depth" | "arena overflow" | "meta overflow"
+                | "level overflow" | "expression overflow" | "index overflow"),
+            message: message.into(),
+        }
+    }
+}
+// Keep successful solver calls small. Only the public boundary moves
+// diagnostics out of their boxes.
+impl From<&'static str> for Box<Error> {
+    #[cold]
+    fn from(message: &'static str) -> Self { Box::new(Error::from(message)) }
+}
+type Result<T> = std::result::Result<T, Box<Error>>;
 fn ensure(ok: bool, error: &'static str) -> Result<()> {
-    if ok { Ok(()) } else { Err(error) }
+    if ok { Ok(()) } else { Err(error.into()) }
 }
 
 fn natural(text: &str) -> Result<u64> {
@@ -31,21 +68,16 @@ fn natural(text: &str) -> Result<u64> {
         [b'0', b'o' | b'O', ..] => (8, &text[2..]),
         _ => (10, text),
     };
-    let mut value = 0u64;
-    let mut digit = false;
-    for c in digits.chars() {
-        if c == '_' && digit {
-            digit = false;
-            continue;
-        }
-        let n = c.to_digit(base).ok_or("bad natural")?;
-        value = value.checked_mul(base.into())
-            .and_then(|v| v.checked_add(n.into()))
-            .ok_or("Nat literal overflow")?;
-        digit = true;
-    }
-    ensure(digit, "bad natural")?;
-    Ok(value)
+    let clean;
+    let digits = if digits.contains('_') {
+        ensure(!digits.split('_').any(str::is_empty), "bad natural")?;
+        clean = digits.replace('_', "");
+        clean.as_str()
+    } else { digits };
+    u64::from_str_radix(digits, base).map_err(|e| match e.kind() {
+        std::num::IntErrorKind::PosOverflow => "Nat literal overflow".into(),
+        _ => "bad natural".into(),
+    })
 }
 
 const GAS: u64 = 10_000_000;
@@ -97,16 +129,14 @@ pub struct Module {
     scratch: Option<Box<Scratch>>,
     db: k1_arena::Arena,
     nat: k1_arena::ExprId,
-    rec_levels: Vec<(u32, u64)>,
+    arities: HashMap<u32, u16>,
+    term_params: HashMap<k1_arena::ExprId, u16>,
     names: Names,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     // Sorted (first constructor, family) ranges for named calls.
     constructors: Vec<(u32, u32)>,
     modes: HashMap<u32, Vec<Mode>>,
-    // Higher constant Sort inputs in allocation order (level ID, value).
-    // Generated recursor levels may leave gaps in the kernel ID space.
-    levels: Vec<(u32, u64)>,
     count: usize,
     definitions: Vec<Option<k1_arena::ExprId>>,
     families: HashMap<u32, Family>,
@@ -126,14 +156,14 @@ impl Default for Module {
             scratch: None,
             // Share the common Nat leaf across declarations and checkpoints.
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
-            rec_levels: vec![],
+            arities: HashMap::new(),
+            term_params: HashMap::new(),
             db,
             names: Names::default(),
             scope: String::new(),
             defaults: HashMap::new(),
             constructors: vec![],
             modes: HashMap::new(),
-            levels: vec![],
             count: 0,
             definitions: vec![],
             families: HashMap::new(),
@@ -158,20 +188,22 @@ impl Module {
         let export = |x| self.db.export(x).expect("checked root");
         match decl {
             Decl::Def(t, b) | Decl::Theorem(t, b) => k::Decl::Def {
-                univ_params: 0,
+                univ_params: self.term_params.get(&t).copied().unwrap_or(0),
                 ty: export(t),
                 body: export(b),
                 reducible: matches!(decl, Decl::Def(..)),
             },
             Decl::Axiom(t) => k::Decl::Axiom {
-                univ_params: 0,
+                univ_params: self.term_params.get(&t).copied().unwrap_or(0),
                 ty: export(t),
             },
         }
     }
-    fn restore_levels(&mut self, (sorts, recs): (usize, usize)) {
-        self.levels.truncate(sorts);
-        self.rec_levels.truncate(recs);
+    fn arity(&self, id: u32) -> u16 {
+        self.arities.get(&id).copied().unwrap_or(0)
+    }
+    fn record_params(&mut self, ids: std::ops::Range<u32>, n: u16) {
+        if n != 0 { self.arities.extend(ids.map(|i| (i, n))); }
     }
     fn register(&mut self, name: &str, id: u32, modes: Vec<Mode>) {
         self.names.insert(name, id);
@@ -179,8 +211,10 @@ impl Module {
             self.modes.insert(id, modes);
         }
     }
-    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
-        ensure(ast.errors.is_empty(), "parse error")?;
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+        if let Some(e) = ast.errors.first() {
+            return Err(Error { span: e.span, .."parse error".into() });
+        }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         let mut scratch = self.scratch.take().unwrap_or_default();
@@ -188,7 +222,7 @@ impl Module {
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 {
             self.scratch = Some(scratch);
         }
-        result
+        result.map_err(|e| *e)
     }
 
     fn items(
@@ -199,132 +233,153 @@ impl Module {
             self.names.short.reserve(roots.len());
         }
         for &root in roots {
-            let item = &ast[root].kind.item;
-            if let Item::Namespace(n, children) = item {
-                let start = self.scope.len();
-                self.scope.push_str(ast[n.kind]);
-                self.scope.push_str("::");
-                let result = self.items(ast, children, accept, scratch);
-                self.scope.truncate(start);
-                result?;
-                continue;
-            }
-            let Scratch { arena, ctx, memo } = scratch;
-            arena.reset();
-            ctx.clear();
-            memo.clear();
-            if matches!(
-                item,
-                Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
-            ) {
-                ensure(!ast[root].kind.instance, "instance block")?;
-                let levels = (self.levels.len(), self.rec_levels.len());
-                let cp = self.db.checkpoint();
-                let block = self.block(ast, item, arena, ctx).inspect_err(|_| {
-                    self.db.rewind(cp).expect("unpublished block");
-                    self.restore_levels(levels);
-                })?;
-                accept(block);
-                continue;
-            }
-            let (h, t, b) = match item {
-                Item::Fn(h, t, b) | Item::Theorem(h, t, b) => (h, *t, Some(*b)),
-                Item::Axiom(h, t) => (h, *t, None),
-                _ => return Err("unsupported declaration"),
-            };
-            let name = self.qualified(ast[h.name.kind]);
-            ensure(self.names.get(&name).is_none(), "duplicate global")?;
-            ensure(h.universes.is_empty(), "unsupported header")?;
-            let mut el = Elab {
-                ast,
-                module: self,
-                function: None,
-                children: vec![],
-                a: arena,
-                ctx,
-                lets: vec![],
-                pending: vec![],
-                locals: vec![],
-            };
-            let defaults = el.header(h)?;
-            let (mut ty, _) = el.ty(t, 0)?;
-            let instance = ast[root].kind.instance;
-            // Only a direct match body can use its minors as the
-            // function's recursive results. Nested computations cannot.
-            if let Some(body) = b {
-                let tail = match &ast[body].kind {
-                    X::Block(ss, Some(x)) if ss.is_empty() => *x,
-                    _ => body,
-                };
-                if let X::Match(scrutinee, ..) = ast[tail].kind {
-                    el.function = Some((h, scrutinee));
-                }
-            }
-            let mut body = b.map(|i| el.check(i, ty, 0)).transpose()?;
-            el.resolve()?;
-            let key = if instance {
-                ensure(
-                    h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
-                    "explicit instance argument",
-                )?;
-                let t = el.a.zonk(ty)?;
-                Some(el.a.key(self, t)?)
-            } else {
-                None
-            };
-            for &(_, dom) in ctx.iter().rev() {
-                ty = arena.put(Pi(dom, ty))?;
-                if let Some(x) = body {
-                    body = Some(arena.put(Lam(dom, x))?)
-                }
-            }
-            arena.finish()?;
-            let ty = arena.zonk(ty)?;
-            let body = body.map(|x| arena.zonk(x)).transpose()?;
-            let levels = (self.levels.len(), self.rec_levels.len());
-            let cp = self.db.checkpoint();
-            let inputs = (|| {
-                let defaults = self.export_defaults(ast, h, arena, defaults, memo)?;
-                let mut export = |x| arena.export(self, x, memo, 0);
-                Ok((export(ty)?, body.map(export).transpose()?, defaults))
-            })();
-            let (ty, body, defaults) = match inputs {
-                Ok(pair) => pair,
-                Err(e) => {
-                    self.db.rewind(cp).expect("unpublished inputs");
-                    self.restore_levels(levels);
-                    return Err(e);
-                }
-            };
-            let decl = match body {
-                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-                Some(b) => Decl::Theorem(ty, b),
-                None => Decl::Axiom(ty),
-            };
-            let id = self.db.add_checked(cp, 0, decl, GAS).map_err(|_| {
-                self.restore_levels(levels);
-                "K1 rejected declaration"
-            })?;
-            self.count = id as usize + 1;
-            if let Decl::Def(_, body) = decl {
-                self.definitions.resize(id as usize, None);
-                self.definitions.push(Some(body));
-            }
-            let modes: Vec<_> =
-                if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                    h.params.iter().map(|p| p.kind.mode).collect()
-                } else {
-                    vec![]
-                };
-            if let Some(key) = key {
-                self.instances.insert(key, id, modes.clone())
-            }
-            self.register(&name, id, modes);
-            if !defaults.is_empty() { self.defaults.insert(id, defaults); }
-            accept(Checked::Term(decl));
+            self.item(ast, root, accept, scratch).map_err(|e| e.at(ast[root].span))?;
         }
         Ok(())
     }
+
+    fn item(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        let item = &ast[root].kind.item;
+        if let Item::Namespace(n, children) = item {
+            let start = self.scope.len();
+            self.scope.push_str(ast[n.kind]);
+            self.scope.push_str("::");
+            let result = self.items(ast, children, accept, scratch);
+            self.scope.truncate(start);
+            result?;
+            return Ok(());
+        }
+        let Scratch { arena, ctx, memo } = scratch;
+        arena.reset();
+        ctx.clear();
+        memo.clear();
+        if matches!(
+            item,
+            Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
+        ) {
+            ensure(!ast[root].kind.instance, "instance block")?;
+            let cp = self.db.checkpoint();
+            let block = self.block(ast, item, arena, ctx).inspect_err(|_| {
+                self.db.rewind(cp).expect("unpublished block");
+            })?;
+            accept(block);
+            return Ok(());
+        }
+        let (h, t, b) = match item {
+            Item::Fn(h, t, b) | Item::Theorem(h, t, b) => (h, *t, Some(*b)),
+            Item::Axiom(h, t) => (h, *t, None),
+            _ => return Err("unsupported declaration".into()),
+        };
+        let name = self.qualified(ast[h.name.kind]);
+        ensure(self.names.get(&name).is_none(), "duplicate global").map_err(|e| e.at(h.name.span))?;
+        arena.levels.bind(ast, h)?;
+        let mut el = Elab {
+            ast,
+            module: self,
+            function: None,
+            children: vec![],
+            a: arena,
+            ctx,
+            lets: vec![],
+            pending: vec![],
+            inferred: vec![],
+            locals: vec![],
+        };
+        let defaults = el.header(h)?;
+        let (mut ty, _) = el.ty(t, 0)?;
+        let instance = ast[root].kind.instance;
+        // Only a direct match body can use its minors as the
+        // function's recursive results. Nested computations cannot.
+        if let Some(body) = b {
+            let tail = match &ast[body].kind {
+                X::Block(ss, Some(x)) if ss.is_empty() => *x,
+                _ => body,
+            };
+            if let X::Match(scrutinee, ..) = ast[tail].kind {
+                el.function = Some((h, scrutinee));
+            }
+        }
+        let mut body = b.map(|i| el.check(i, ty, 0)).transpose()?;
+        el.resolve()?;
+        let key = if instance {
+            ensure(
+                h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
+                "explicit instance argument",
+            )?;
+            let t = el.a.zonk(ty)?;
+            Some(el.a.key(self, t)?)
+        } else {
+            None
+        };
+        for &(_, dom) in ctx.iter().rev() {
+            ty = arena.put(Pi(dom, ty))?;
+            if let Some(x) = body {
+                body = Some(arena.put(Lam(dom, x))?)
+            }
+        }
+        let univ_params = arena.levels.generalize()?;
+        arena.finish()?;
+        let ty = arena.zonk(ty)?;
+        let body = body.map(|x| arena.zonk(x)).transpose()?;
+        let cp = self.db.checkpoint();
+        let inputs = (|| {
+            let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
+            let mut export = |x| arena.export(self, x, memo, 0);
+            let ty = export(ty)?;
+            let body = body.map(export).transpose()?;
+            // Nat is the only shared type root. Give polymorphic declarations
+            // distinct keys for reference conversion.
+            let ty = if univ_params != 0 && ty == self.nat {
+                self.db.make(k1_arena::Tag::Nat, &[]).map_err(|_| "arena overflow")?
+            } else { ty };
+            Ok((ty, body, defaults))
+        })();
+        let (ty, body, defaults) = match inputs {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.db.rewind(cp).expect("unpublished inputs");
+                return Err(e);
+            }
+        };
+        let decl = match body {
+            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+            Some(b) => Decl::Theorem(ty, b),
+            None => Decl::Axiom(ty),
+        };
+        let id = self.db.add_checked(cp, univ_params, decl, GAS)
+            .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
+        if univ_params != 0 {
+            self.arities.insert(id, univ_params);
+            self.term_params.insert(ty, univ_params);
+        }
+        self.count = id as usize + 1;
+        if let Decl::Def(_, body) = decl {
+            self.definitions.resize(id as usize, None);
+            self.definitions.push(Some(body));
+        }
+        let modes: Vec<_> =
+            if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
+                h.params.iter().map(|p| p.kind.mode).collect()
+            } else {
+                vec![]
+            };
+        if let Some(key) = key {
+            self.instances.insert(key, id, modes.clone())
+        }
+        self.register(&name, id, modes);
+        if !defaults.is_empty() { self.defaults.insert(id, defaults); }
+        accept(Checked::Term(decl));
+        Ok(())
+    }
+}
+
+struct InferredType {
+    term: E,
+    level: u32,
+    ctx: Vec<(Option<SymId>, E)>,
 }
 
 struct Elab<'a, 'b> {
@@ -335,6 +390,7 @@ struct Elab<'a, 'b> {
     a: &'b mut Arena,
     lets: Vec<(SymId, usize, E, E)>,
     pending: Vec<instance::Goal>,
+    inferred: Vec<InferredType>,
     locals: Vec<usize>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
@@ -350,7 +406,10 @@ impl Elab<'_, '_> {
                     && !self.ctx[start..].iter().any(|x| x.0 == name),
                 "bad parameter",
             )?;
-            let (a, l) = self.ty(p.kind.ty, d + 1)?;
+            let (a, l) = if matches!(self.ast[p.kind.ty].kind, X::InferredSort) {
+                let u = self.a.levels.generic(p.kind.name.kind)?;
+                (self.a.put(Sort(u))?, self.a.levels.add(u, 1)?)
+            } else { self.ty(p.kind.ty, d + 1)? };
             if p.kind.mode == Mode::Inst {
                 self.locals.push(self.ctx.len())
             }
@@ -360,22 +419,45 @@ impl Elab<'_, '_> {
         Ok(level)
     }
     fn ty(&mut self, i: Index, d: usize) -> Result<(E, u32)> {
+        self.ty_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+    }
+    fn ty_inner(&mut self, i: Index, d: usize) -> Result<(E, u32)> {
         let (x, t) = self.infer(i, d + 1)?;
         let t = self.a.whnf(self.module, t, d)?;
         let Sort(l) = self.a.get(t) else {
-            return Err("expected type");
+            return Err("expected type".into());
         };
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {
+        self.check_inner(i, t, d).map_err(|e| e.at(self.ast[i].span))
+    }
+    fn check_inner(&mut self, i: Index, t: E, d: usize) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
             X::Group(x) => return self.check(*x, t, d + 1),
             X::Block(ss, Some(x)) => return Ok(self.local_block(ss, *x, Some(t), d + 1)?.0),
+            X::Tuple(xs) if xs.is_empty() => {
+                let goal = self.a.whnf(self.module, t, d)?;
+                if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
+            }
+            X::Tuple(xs) if xs.len() == 2 => {
+                let goal = self.a.whnf(self.module, t, d)?;
+                let Sigma(a, b) = self.a.get(goal) else { return Err("expected Sigma".into()) };
+                let x = self.check(xs[0], a, d + 1)?;
+                let b = self.a.sub(b, x)?;
+                let y = self.check(xs[1], b, d + 1)?;
+                return self.a.put(Pair(t, x, y));
+            }
+            X::Call(h, args) if args.is_empty() && self.name(*h) == Some("SRefl") => {
+                let goal = self.a.whnf(self.module, t, d)?;
+                let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
+                return self.a.put(SRefl(a, x));
+            }
             X::Call(h, args) if args.is_empty() && self.name(*h) == Some("Refl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let Id(a, x, _) = self.a.get(goal) else {
-                    return Err("expected equality");
+                    return Err("expected equality".into());
                 };
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
@@ -385,7 +467,7 @@ impl Elab<'_, '_> {
                 let mut goal = t;
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
-                    let Pi(dom, cod) = self.a.get(head) else { return Err("expected function") };
+                    let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };
                     ensure(!self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
                     if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
                         ensure(self.ctx.len() < 63 && p.kind.mode == Mode::Explicit, "bad parameter")?;
@@ -419,7 +501,7 @@ impl Elab<'_, '_> {
         let comparison = self.a.attempt(self.module, u, t, true);
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
-            && let Err("type mismatch") = comparison
+            && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
         {
             self.a.attempt(self.module, carrier, expected, true)?;
         } else {
@@ -444,7 +526,7 @@ impl Elab<'_, '_> {
                 value,
             } = self.ast[stmt].kind
             else {
-                return Err("expected let");
+                return Err("expected let".into());
             };
             let (v, t) = if let Some(ty) = ty {
                 let t = self.ty(ty, d)?.0;
@@ -474,11 +556,12 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         let t = self.a.whnf(self.module, t, d)?;
         match self.a.get(t) {
-            Nat | Empty | Unit => Ok(0),
+            Nat => Ok(0),
+            Empty(l) | SEmpty(l) | Unit(l) => Ok(l),
             Squash(a) => self.carrier_level(a, d + 1),
             Sort(l) => self.a.levels.add(l, 1),
-            Id(a, ..) => self.carrier_level(a, d + 1),
-            Pi(a, b) => {
+            Id(a, ..) | SEq(a, ..) => self.carrier_level(a, d + 1),
+            Pi(a, b) | Sigma(a, b) => {
                 let l = self.carrier_level(a, d + 1)?;
                 self.ctx.push((None, a));
                 let r = self.carrier_level(b, d + 1);
@@ -490,7 +573,7 @@ impl Elab<'_, '_> {
                 let ty = self.a.whnf(self.module, ty, d)?;
                 match self.a.get(ty) {
                     Sort(l) => Ok(l),
-                    _ => Err("expected type"),
+                    _ => Err("expected type".into()),
                 }
             }
         }
@@ -502,19 +585,19 @@ impl Elab<'_, '_> {
                 let (_, ty) = self.ctx.iter().rev().nth(i as usize).ok_or("scope")?;
                 self.a.shift(*ty, i + 1)
             }
-            Global(id) => {
+            Global(id, ls) | Rec(id, ls) => {
                 let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
-                self.a.import(self.module, ty, d)
+                self.a.import(self.module, ty, ls, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),
-            Elim(motive, _, _, x) => self.a.put(App(motive, x)),
+            ElimNat(motive, _, _, x) => self.a.put(App(motive, x)),
             App(f, x) => {
                 let ty = self.neutral_type(f, d + 1)?;
                 let ty = self.a.whnf(self.module, ty, d)?;
-                let Pi(_, b) = self.a.get(ty) else { return Err("expected function") };
+                let Pi(_, b) = self.a.get(ty) else { return Err("expected function".into()) };
                 self.a.sub(b, x)
             }
-            _ => Err("expected type"),
+            _ => Err("expected type".into()),
         }
     }
     fn identity(&mut self, carrier: Option<Index>, x: Index, y: Index, d: usize) -> Result<(E, E)> {
@@ -529,19 +612,31 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(l))?))
     }
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+    }
+    fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
         let d = d + 1;
         let (x, t) = match &self.ast[i].kind {
+            X::Hole(_) => return Err("unsolved hole".into()),
             X::Group(x) => return self.infer(*x, d),
             X::Block(ss, Some(x)) => return self.local_block(ss, *x, None, d),
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases(*x, arms, *motive, None, d);
             }
-            X::Project(..) | X::Generic(..) => return self.call(i, &[], false, d),
-            X::InferredSort | X::Sort(None) => (Sort(0), Sort(1)),
+            X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
+            X::Sort(None) => (Sort(0), Sort(1)),
             X::Sort(Some(i)) => {
                 let l = self.level(*i, d)?;
                 (Sort(l), Sort(self.a.levels.add(l, 1)?))
+            }
+            X::Tuple(xs) if xs.is_empty() => (Triv(0), Unit(0)),
+            X::Tuple(xs) if xs.len() == 2 => {
+                let (x, a) = self.infer(xs[0], d)?;
+                let (y, b) = self.infer(xs[1], d)?;
+                let b = self.a.shift(b, 1)?;
+                let t = self.a.put(Sigma(a, b))?;
+                return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
             X::Binary(Binary::Arrow, a, b) => {
@@ -564,7 +659,7 @@ impl Elab<'_, '_> {
             }
             X::Path(_) => return self.call(i, &[], false, d),
             X::Call(h, args) => return self.call(*h, args, true, d),
-            _ => return Err("unsupported expression"),
+            _ => return Err("unsupported expression".into()),
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }

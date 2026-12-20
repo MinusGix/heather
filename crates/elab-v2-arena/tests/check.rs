@@ -49,7 +49,7 @@ fn failed_declaration_never_published() {
         let result = m.extend_with(&ast, |_| panic!("published {src}"));
         assert!(result.is_err(), "{src}");
         if src.starts_with("theorem") {
-            assert_eq!(result, Err("K1 rejected declaration"));
+            assert_eq!(result.unwrap_err().message, "K1 rejected declaration");
         }
         assert_eq!(m.len(), 1);
     }
@@ -62,7 +62,7 @@ fn failed_declaration_never_published() {
 fn unresolved_implicits_fail() {
     let mut m = Module::default();
     let ast = parse_file("axiom forget(implicit A: Sort): Nat; fn useIt() -> Nat { forget() }");
-    assert_eq!(m.extend_with(&ast, drop), Err("unsolved implicit"));
+    assert_eq!(m.extend_with(&ast, drop).unwrap_err().message, "unsolved implicit");
     assert_eq!(m.len(), 1);
 }
 
@@ -74,14 +74,14 @@ fn kernel_checks_inferred_implicit_domains() {
                           fn bad() -> Sort { ident(Nat) }",
     );
     let mut m = Module::default();
-    assert_eq!(m.extend_with(&ast, drop), Err("K1 rejected declaration"));
+    assert_eq!(m.extend_with(&ast, drop).unwrap_err().message, "K1 rejected declaration");
     assert_eq!(m.len(), 1);
 }
 
-fn run(src: &str) -> Result<(), &'static str> {
+fn run(src: &str) -> Result<(), String> {
     let ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
-    Module::default().extend_with(&ast, drop)
+    Module::default().extend_with(&ast, drop).map_err(|e| e.message)
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn block_failure_preserves_checked_prefix() {
             seen += 1;
         },
     );
-    assert_eq!(result, Err("K1 rejected block"));
+    assert_eq!(result.unwrap_err().message, "K1 rejected block");
     assert_eq!((seen, m.len()), (1, 3));
     assert!(m.arena().decl_type(3).is_err());
     m.extend_with(
@@ -253,10 +253,10 @@ fn level_inference() {
          fn again -> Sort(3) { large }
          fn shared(A: Sort(?u)) -> Sort(1) { A }")
     .unwrap();
-    assert_eq!(run("axiom missing: Sort(_);"), Err("unsolved universe"));
+    assert_eq!(run("axiom missing: Sort(_);"), Err("unsolved universe".into()));
     assert_eq!(
         run("fn cycle(A: Sort(?u)) -> Sort(?u + 1) { A }"),
-        Err("universe cycle")
+        Err("universe cycle".into())
     );
 }
 
@@ -341,7 +341,7 @@ fn late_rejection_matches_uninterrupted_module() {
     let batch = prefix + "theorem retry: v1023 == 4096 = Refl();";
     let mut seen = 0;
     let result = m.extend_with(&parse_file(&batch), |_| seen += 1);
-    assert_eq!(result, Err("K1 rejected declaration"));
+    assert_eq!(result.unwrap_err().message, "K1 rejected declaration");
     assert_eq!((seen, m.len()), (1024, 1024));
     assert!(m.arena().decl_type(1024).is_err());
     assert_eq!(m.arena().nodes(), clean.arena().nodes());
@@ -374,7 +374,7 @@ fn beta_dependent_carrier_and_signature() {
 fn shifted_zero_max() {
     run("fn forced(A: Sort(max(?u + 1, ?v + 1))) -> Sort(1) { A }").unwrap();
     assert_eq!(run("fn bad(A: Sort(max(?u + 2, ?v + 1))) -> Sort(1) { A }"),
-               Err("universe mismatch"));
+               Err("universe mismatch".into()));
 }
 
 #[test]
@@ -472,7 +472,7 @@ fn indexed_iota_and_instance_conversion() {
 fn conversion_keeps_theorems_opaque() {
     assert_eq!(run("theorem hidden: Nat = 0;
                     axiom P(n: Nat): Sort;
-                    fn cast(x: P(hidden)) -> P(0) { x }"), Err("type mismatch"));
+                    fn cast(x: P(hidden)) -> P(0) { x }"), Err("type mismatch".into()));
 }
 
 const VEC: &str = "inductive Vec(A: Sort): Nat -> Sort {
@@ -578,7 +578,7 @@ fn indexed_wildcards_track_use_across_all_splits() {
         inductive Box { Wrap(v: V(0)) }
         fn f(b: Box) -> Nat { match b { Wrap(Nil) => 0, Wrap(_) => 1 } }";
     for pat in ["Wrap(_)", "Wrap(One)", "_"] {
-        assert_eq!(run(&src.replace("Wrap(_)", pat)), Err("duplicate arm or unreachable pattern"));
+        assert_eq!(run(&src.replace("Wrap(_)", pat)), Err("duplicate arm or unreachable pattern".into()));
     }
     run(&src.replace(", Wrap(_) => 1", "")).unwrap();
     run(&src.replace("One: V(Succ(0))", "One: V(0)")).unwrap();
@@ -590,8 +590,8 @@ fn indexed_wildcards_track_use_across_all_splits() {
         theorem zero: get(Mk(0)) == 2 = Refl();
         theorem one: next(Mk(1)) == 1 = Refl();";
     run(mixed).unwrap();
-    assert_eq!(run(&mixed.replace(", _ => 2", "")), Err("missing arm"));
-    assert_eq!(run(&mixed.replace("_ => 2", "_ => Nat")), Err("type mismatch"));
+    assert_eq!(run(&mixed.replace(", _ => 2", "")), Err("missing arm".into()));
+    assert_eq!(run(&mixed.replace("_ => 2", "_ => Nat")), Err("type mismatch".into()));
     assert!(run("inductive D: Nat -> Sort { Mk(i: Nat): D(i) }
          fn get(x: D(0)) -> Nat { match x {} }").is_err());
 }
@@ -628,14 +628,14 @@ fn conversion_observes_only_the_requested_field() {
          axiom Q(s: Stream(Nat)): Sort;
          fn bad(s: Stream(Nat), x: Q(eta(s))) -> Q(s) { x }",
     ] {
-        assert_eq!(run(&format!("{src} {bad}")), Err("type mismatch"), "{bad}");
+        assert_eq!(run(&format!("{src} {bad}")), Err("type mismatch".into()), "{bad}");
     }
 }
 
 #[test]
 fn mutual_fields_shadow_family_names() {
     assert_eq!(run("mutual { inductive T { C(F: Nat, x: F) } inductive F { D } }"),
-               Err("expected type"));
+               Err("expected type".into()));
     run("mutual { inductive T(F: Sort) { C(x: F) } inductive F(A: Sort) { D } }
          fn wrap -> T(Nat) { C(0) }").unwrap();
 }
@@ -689,7 +689,7 @@ fn nested_patterns_use_normalized_field_carrier() {
          theorem b: small(1) == 0 = Refl();
          theorem c: small(5) == 3 = Refl();").unwrap();
     assert_eq!(run("fn bad(n: Nat) -> Nat { match n { Zero => 0, Succ(Zero) => 0 } }"),
-               Err("missing arm"));
+               Err("missing arm".into()));
 }
 
 #[test]
@@ -700,7 +700,7 @@ fn unresolved_field_rejects_constructor_names() {
             axiom mystery(implicit A: Sort): Box(A);
             fn bad -> Nat {{ match mystery() {{ Wrap({name}) => {name} }} }}");
         assert_eq!(run(&src),
-                   Err("ambiguous constructor pattern: specify the field type or rename the binder"),
+                   Err("ambiguous constructor pattern: specify the field type or rename the binder".into()),
                    "{name}");
     }
 }
@@ -726,7 +726,7 @@ fn boxed_nat_binds_unrelated_constructor() {
 fn boxed_nat_zero_requires_succ() {
     assert_eq!(run("inductive Box(A: Sort) { Wrap(x: A) }
          fn bad(b: Box(Nat)) -> Nat { match b { Wrap(Zero) => 0 } }"),
-               Err("missing arm"));
+               Err("missing arm".into()));
 }
 
 #[test]
@@ -761,6 +761,6 @@ fn nat_literal_radices_and_overflow() {
          theorem oct: 0o7_77 == 511 = Refl();
          theorem maxNat: 0XFFFF_FFFF_FFFF_FFFF == 18_446_744_073_709_551_615 = Refl();").unwrap();
     for n in ["0x1_0000_0000_0000_0000", "18_446_744_073_709_551_616"] {
-        assert_eq!(run(&format!("fn bad -> Nat {{ {n} }}")), Err("Nat literal overflow"));
+        assert_eq!(run(&format!("fn bad -> Nat {{ {n} }}")), Err("Nat literal overflow".into()));
     }
 }

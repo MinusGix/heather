@@ -2,10 +2,10 @@
 use heather_elab_v2_arena::Module;
 use heather_syntax_v2::parse_file;
 
-fn extend(module: &mut Module, src: &str) -> Result<(), &'static str> {
+fn extend(module: &mut Module, src: &str) -> Result<(), String> {
     let ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
-    module.extend_with(&ast, drop)
+    module.extend_with(&ast, drop).map_err(|e| e.message)
 }
 
 #[test]
