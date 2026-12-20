@@ -1,0 +1,135 @@
+use super::{HELP, Stage, check_target, publish};
+use heather_k1_owned::{ALL, CompileCert, Kernel};
+use std::{collections::HashSet, fs, io};
+
+fn kernel(name: &str) -> Result<Kernel, String> {
+    ALL.into_iter().find(|k| k.name() == name).ok_or_else(|| {
+        let names = ALL.map(Kernel::name).join(", ");
+        format!("unknown kernel '{name}'. Supported kernels: {names}")
+    })
+}
+
+#[derive(Default)]
+struct Options<'a> {
+    obj: Option<&'a str>,
+    header: Option<&'a str>,
+    c: Option<&'a str>,
+    cert: Option<&'a str>,
+    json: bool,
+}
+
+fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, String> {
+    let mut opts = Options::default();
+    while let [flag, rest @ ..] = args {
+        let slot = match *flag {
+            "--obj" => &mut opts.obj,
+            "--header" if !verifying => &mut opts.header,
+            "--emit-c" => &mut opts.c,
+            "--cert" => &mut opts.cert,
+            "--json" if verifying && !opts.json => {
+                opts.json = true;
+                args = rest;
+                continue;
+            }
+            _ => return Err(format!("unexpected option {flag}\n{HELP}")),
+        };
+        let [value, tail @ ..] = rest else { return Err(HELP.into()) };
+        if value.is_empty() || value.starts_with("--") || slot.replace(*value).is_some() {
+            return Err(format!("missing value or duplicate option {flag}\n{HELP}"));
+        }
+        args = tail;
+    }
+    Ok(opts)
+}
+
+// Compact CompileCert representation. The kernel fixes the ABI, loans and proof
+// indices. Bind the three large byte arrays by digest and regenerate on replay.
+fn manifest(cert: &CompileCert) -> String {
+    format!(
+        "heather-k1-owned-v1\nkernel={}\nsymbol={}\nroot={}\ndeclaration_sha256={}\nc_sha256={}\nobject_sha256={}\nundefined_symbols=0\n",
+        cert.kernel.name(), cert.symbol, cert.root, cert.declaration_hash,
+        cert.c_sha256, cert.object_sha256,
+    )
+}
+
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+fn check_existing(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("{path}: {e}")),
+    };
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) > 1 {
+        return Err(format!("{path}: refusing to overwrite a hardlink"));
+    }
+    // There is no input path for a built-in kernel. Preserve arbitrary source
+    // files even when they have an output suffix such as .c or .h.
+    if !meta.is_file() || (meta.len() != 0 &&
+        (meta.len() != bytes.len() as u64 || read(path)? != bytes)) {
+        return Err(format!("{path}: refusing to overwrite an existing file"));
+    }
+    Ok(())
+}
+
+pub fn build(args: &[&str]) -> Result<(), String> {
+    let [name, flags @ ..] = args else { return Err(HELP.into()) };
+    let k = kernel(name)?;
+    let opts = parse(flags, false)?;
+    let Some(obj) = opts.obj else { return Err(HELP.into()) };
+    // Kernel::compile replays the declaration with wire::replay before lowering.
+    let (module, cert) = k.compile()?;
+    let record = manifest(&cert);
+    let mut targets = HashSet::new();
+    let mut staged = Vec::new();
+    for (path, bytes) in [
+        (opts.header, module.header.as_bytes()),
+        (opts.c, module.implementation.as_bytes()),
+        (opts.cert, record.as_bytes()),
+        (Some(obj), cert.object.as_slice()),
+    ] {
+        if let Some(out) = path {
+            check_target(out, &mut targets)?;
+            check_existing(out, bytes)?;
+            staged.push(Stage::write(out, bytes)?);
+        }
+    }
+    publish(staged)?;
+    println!("wrote {obj} (export {})", cert.symbol);
+    Ok(())
+}
+
+pub fn verify(args: &[&str]) -> Result<(), String> {
+    let opts = parse(args, true)?;
+    let (Some(path), Some(obj), Some(c)) = (opts.cert, opts.obj, opts.c) else {
+        return Err(HELP.into());
+    };
+    let record = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let name = record.lines().nth(1).and_then(|line| line.strip_prefix("kernel="))
+        .ok_or_else(|| format!("{path}: invalid certificate"))?;
+    // Recompute SHA-256 and nm -u on a fresh build, then require byte identity
+    // with both external artifacts. Never pass user-supplied paths to binutils.
+    let (_, cert) = kernel(name)?.compile()?;
+    if record != manifest(&cert) {
+        return Err(format!("{path}: certificate mismatch"));
+    }
+    if read(c)? != cert.implementation.as_bytes() {
+        return Err(format!("{c}: C source mismatch"));
+    }
+    if read(obj)? != cert.object {
+        return Err(format!("{obj}: object mismatch"));
+    }
+    if opts.json {
+        println!(
+            r#"{{"verified":true,"kernel":"{}","symbol":"{}","c_sha256":"{}","object_sha256":"{}","undefined_symbols":[]}}"#,
+            cert.kernel.name(), cert.symbol, cert.c_sha256, cert.object_sha256,
+        );
+    } else {
+        println!("verified {} ({}), C and object SHA-256 match, no undefined symbols",
+            cert.kernel.name(), cert.symbol);
+    }
+    Ok(())
+}

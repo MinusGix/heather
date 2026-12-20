@@ -40,3 +40,27 @@ and sum folds run directly. Other programs use a private 4096-slot arena,
 including two slots per input list element plus call and fold storage.
 For recoverable faults and custom storage, use the Rust codegen API with
 `ExportSpec::arena` set to true.
+
+## Built-in owned kernels
+
+On Linux x86-64, use GCC, `nm` and `sha256sum` to build a freestanding System V
+object. Only `--obj` is required for the build.
+
+```sh
+heather-k1 build --owned sum --obj sum.o --header sum.h --emit-c sum.c --cert sum.cert
+heather-k1 verify-cert --cert sum.cert --obj sum.o --emit-c sum.c --json
+gcc caller.c sum.o -o caller
+```
+
+In `caller.c`, include `"sum.h"` and call `owned_sum(xs, count, seed)`.
+See the [owned kernel contracts](../k1-owned/README.md) for span, aliasing
+and arithmetic requirements. Use distinct output paths. The CLI accepts new,
+empty or byte-identical regular files and refuses symlinks and hardlinks.
+All outputs are staged before each file is atomically replaced.
+
+The versioned text certificate records the kernel, symbol, declaration root,
+SHA-256 digests of the replayed declaration, C and object, and zero undefined
+symbols. Verification rebuilds the named kernel, checks `nm -u`, and requires
+an exact match for the certificate and both files. Use the same compiler
+toolchain because different GCC versions may produce different bytes.
+This checks reproducibility and does not authenticate the publisher.
