@@ -1,5 +1,4 @@
-//! Small, indexed inductives. Struct projections are
-//! applications of the same checked recursor used for constructor matches.
+//! Small indexed inductives and nominal records with primitive projections.
 use super::*;
 use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
 
@@ -40,6 +39,7 @@ impl Family {
 pub(super) struct Family {
     pub(super) owner: String,
     pub(super) params: Vec<String>,
+    pub(super) eta: bool,
     pub(super) rec: u32,
     pub(super) indices: usize,
     co: bool,
@@ -157,7 +157,7 @@ impl Module {
         }
         let first = headers[0].h;
         a.levels.bind(ast, first)?;
-        let mut block = IndBlock { univ_params: first.universes.len() as u16, params: vec![], members: vec![] };
+        let mut block = IndBlock { eta: matches!(item, Item::Struct(..)), univ_params: first.universes.len() as u16, params: vec![], members: vec![] };
         let mut metadata = vec![];
         let co = matches!(item, Item::Coinductive(..));
         for header in headers {
@@ -196,7 +196,7 @@ impl Module {
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(checked);
@@ -218,13 +218,15 @@ impl Module {
             self.publish(block.univ_params, &checked, accept)
         } else { self.db.add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         self.count = range.end as usize;
-        self.record_params(range.start..range.end - block.members.len() as u32, block.univ_params);
-        // K1 allocates families, then all constructors, then recursors.
+        // Only recursors have an extra universe. Primitive projections
+        // have the same universe parameters as the record.
         let members = block.members.len() as u32;
+        let end = if block.eta { range.end } else { range.end - members };
+        self.record_params(range.start..end, block.univ_params);
         let mut ctor = range.start + members;
         for (i, (name, labels, defaults, modes, ctors, projections)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
-            let rec = range.end - members + i as u32;
+            let rec = if block.eta { id } else { end + i as u32 };
             self.register(&name, id, modes);
             if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             let first_ctor = ctor;
@@ -233,9 +235,15 @@ impl Module {
                 self.register(&self.qualified(&shape.name), ctor, vec![Parameter::unnamed(Mode::Implicit); block.params.len()]);
                 ctor += 1;
             }
-            self.recursors.insert(rec, id);
+            if block.eta {
+                for proj in id + 2..range.end {
+                    self.observations.insert(proj, (id, false));
+                }
+            } else {
+                self.recursors.insert(rec, id);
+            }
             self.families.insert(id, Family {
-                owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
+                eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
         }
@@ -953,9 +961,13 @@ impl Elab<'_, '_> {
         ensure(!family.co && args.len() >= family.indices, "expected inductive")?;
         let (params, indices) = args.split_at(args.len() - family.indices);
         let level = self.carrier_level(goal, d)?;
-        let rec = self.a.levels.rec(family.rec, ls, level)?;
-        let rec = self.a.put(rec)?;
-        let mut r = self.a.apply(rec, params)?;
+        let mut r = if family.eta {
+            None
+        } else {
+            let rec = self.a.levels.rec(family.rec, ls, level)?;
+            let rec = self.a.put(rec)?;
+            Some(self.a.apply(rec, params)?)
+        };
         let members = family.first..family.first + family.members;
         let annotations = match &annotation {
             Some(i) => match &self.ast[*i].kind {
@@ -1015,7 +1027,7 @@ impl Elab<'_, '_> {
                 self.a.attempt(self.module, result, goal, true)?;
             }
             motives.push(motive);
-            r = self.a.put(App(r, motive))?;
+            if let Some(head) = r { r = Some(self.a.put(App(head, motive))?); }
         }
         for (j, member) in members.enumerate() {
             let f = &self.module.families[&member];
@@ -1090,10 +1102,21 @@ impl Elab<'_, '_> {
                 self.children.truncate(saved);
                 let minor = self.a.bind(&self.ctx[start..], minor)?;
                 self.ctx.truncate(start);
-                r = self.a.put(App(r, minor))?;
+                let Some(head) = r else {
+                    // The motive at the rebuilt constructor converts by eta.
+                    let mut result = minor;
+                    for field in 0..n {
+                        let proj = self.a.put(Global(id + 2 + field as u32, ls))?;
+                        let proj = self.a.apply(proj, params)?;
+                        let value = self.a.put(App(proj, x))?;
+                        result = self.a.put(App(result, value))?;
+                    }
+                    return Ok(result);
+                };
+                r = Some(self.a.put(App(head, minor))?);
             }
         }
-        let r = self.a.apply(r, indices)?;
+        let r = self.a.apply(r.ok_or("missing constructor")?, indices)?;
         self.a.put(App(r, x))
     }
 
@@ -1408,46 +1431,12 @@ impl Elab<'_, '_> {
             .iter()
             .position(|f| f == name)
             .ok_or("unknown field")?;
-        if family.co {
-            let proj = id + 1 + pos as u32;
-            let t = self.a.fields(self.module, proj, ls, &args)?;
-            let Pi(_, cod) = self.a.get(t) else {
-                return Err("observation arity".into());
-            };
-            let p = self.a.put(Global(proj, ls))?;
-            let p = self.a.apply(p, &args)?;
-            return Ok((self.a.put(App(p, x))?, self.a.sub(cod, x)?));
-        }
-        let mut t = self.a.fields(self.module, id + 1, ls, &args)?;
-        let mut domains = vec![];
-        let mut tail = self.a.shift(t, 1)?;
-        while let Pi(a, b) = self.a.get(t) {
-            domains.push((None, a));
-            t = b
-        }
-        // Under a fresh target binder, instantiate each later domain
-        // with the preceding projections of that same target.
-        let target = self.a.put(Var(0))?;
-        for j in 0..=pos {
-            let Pi(body, rest) = self.a.get(tail) else {
-                return Err("missing field".into());
-            };
-            self.ctx.push((None, ty));
-            let level = self.carrier_level(body, 0);
-            self.ctx.pop();
-            let rec = self.a.levels.rec(family.rec, ls, level?)?;
-            let r = self.a.recursor(rec, &args, ty, body)?;
-            let v = self.a.put(Var((domains.len() - 1 - j) as u32))?;
-            let minor = self.a.bind(&domains, v)?;
-            let f = self.a.put(App(r, minor))?;
-            if j == pos {
-                return Ok((self.a.put(App(f, x))?, self.a.sub(body, x)?));
-            }
-            let f = self.a.shift(f, 1)?;
-            let value = self.a.put(App(f, target))?;
-            tail = self.a.sub(rest, value)?;
-        }
-        unreachable!()
+        let proj = id + if family.co { 1 } else { 2 } + pos as u32;
+        let t = self.a.fields(self.module, proj, ls, &args)?;
+        let Pi(_, cod) = self.a.get(t) else { return Err("projection arity".into()) };
+        let p = self.a.put(Global(proj, ls))?;
+        let p = self.a.apply(p, &args)?;
+        Ok((self.a.put(App(p, x))?, self.a.sub(cod, x)?))
     }
 }
 
@@ -1541,6 +1530,6 @@ impl Module {
             }
             members.push(k::IndDecl { indices, sort, ctors });
         }
-        Ok(k::Decl::IndBlock(k::IndBlock { univ_params, params, members }))
+        Ok(k::Decl::IndBlock(k::IndBlock { eta: f.eta, univ_params, params, members }))
     }
 }

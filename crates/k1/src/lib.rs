@@ -84,8 +84,11 @@ pub enum Kind {
     Opaque,
     Def(Expr),
     Ind,
+    Struct { params: usize, fields: usize },
+    StructProj { ctor: u32, params: usize, field: usize },
     CoInd,
     Ctor {
+        /// Eliminator owner. For eta records this is the Struct head itself.
         rec: u32,
         minor: usize,
         fields: Vec<FieldDecl>,

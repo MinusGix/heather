@@ -221,7 +221,8 @@ impl Checker<'_> {
         if same_atom(a, b) {
             return Ok(true);
         }
-        match &*self.whnf(ty)? {
+        let ty = self.whnf(ty)?;
+        match &*ty {
             Unit(_) | Empty(_) | SEq(..) | SEmpty(_) | Squash(_) => Ok(true),
             Pi(dom, cod) => {
                 let x = var(0);
@@ -236,6 +237,34 @@ impl Checker<'_> {
                 }
                 let snd_ty = self.f.sub(cod, &fst)?;
                 self.equal(&Snd(a.clone()).expr(), &Snd(b.clone()).expr(), &snd_ty)
+            }
+            Const(..) | App(..) => {
+                let (h, mut args) = ty.spine();
+                if let Const(id, ls) = &**h
+                    && let Kind::Struct { params, fields } = self.env.lookup(&self.pending, *id)?.kind
+                {
+                    if fields == 0 { return Ok(true); }
+                    let ctor = self.env.lookup(&self.pending, id + 1)?;
+                    let mut tail = self.f.levels(&ctor.ty, ls)?;
+                    debug_assert_eq!(args.len(), params);
+                    for _ in 0..params {
+                        let Pi(_, rest) = &*tail else { return Err(Error::InvalidBlock) };
+                        tail = rest.clone();
+                    }
+                    for j in 0..fields {
+                        let Pi(dom, rest) = &*tail else { return Err(Error::InvalidBlock) };
+                        self.f.charge(params + ls.len())?;
+                        let dom = self.f.replace(dom, &args, 0, 0)?;
+                        let proj = Const(id + 2 + j as u32, ls.clone()).expr()
+                            .apps(args[..params].iter().cloned());
+                        let left = proj.app(a.clone());
+                        if !self.equal(&left, &proj.app(b.clone()), &dom)? { return Ok(false); }
+                        args.push(left);
+                        tail = rest.clone();
+                    }
+                    return Ok(true);
+                }
+                self.rigid_inner(a, b)
             }
             _ => self.rigid_inner(a, b),
         }
@@ -324,8 +353,17 @@ impl Checker<'_> {
                 if xs.len() != ys.len() || !self.rigid(f, g)? {
                     return Ok(false);
                 }
-                for (arg, other) in xs.iter().zip(&ys) {
-                    if !self.term(arg, other)? {
+                // A stuck projection target is neutral. Expanding it by eta
+                // here would compare the very same projection again.
+                let target = match &**f {
+                    Const(id, _) => match self.env.lookup(&self.pending, *id)?.kind {
+                        Kind::StructProj { params, .. } => Some(params),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                for (i, (arg, other)) in xs.iter().zip(&ys).enumerate() {
+                    if !(if target == Some(i) { self.rigid(arg, other)? } else { self.term(arg, other)? }) {
                         return Ok(false);
                     }
                 }
@@ -337,8 +375,8 @@ impl Checker<'_> {
                 self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
             }
             (Refl(t, a), Refl(u, b)) => self.types(t, u)? && self.equal(a, b, t)?,
-            (ElimEmpty(m, t), ElimEmpty(n, u)) | (ElimSEmpty(m, t), ElimSEmpty(n, u)) => {
-                self.same_family(m, n)? && self.term(t, u)?
+            (ElimEmpty(m, _), ElimEmpty(n, _)) | (ElimSEmpty(m, _), ElimSEmpty(n, _)) => {
+                self.same_family(m, n)?
             }
             (UnsquashEmpty(_), UnsquashEmpty(_)) => true,
             (J(m, b, p), J(n, c, q)) => {

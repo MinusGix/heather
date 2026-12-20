@@ -15,7 +15,7 @@ fn uncons(xs: Cursor) → View {
     }
 }
 
-// Fixed-width fields in K1 v1. Recurse on the remaining width,
+// Fixed-width fields in K1 v2. Recurse on the remaining width,
 // then prepend the least significant byte, dropping leading zeroes.
 fn word(width: Nat, xs: Cursor) → Parsed<Digits> {
     match width generalizing (xs) {
@@ -409,18 +409,59 @@ fn members(n: Nat, tab: Dag, xs: Cursor) → Parsed<Members> {
         },
     }
 }
-fn block(tab: Dag, g: Table, base, u: Nat, xs: Cursor) → Extension {
+// A struct projection is an observation with the constructor as builder.
+// Keep prior projections in the target context, innermost first.
+fn struct_fields(fs: Fields, initial: Build, params: Ctx, base, u, count: Nat) → Build {
+    match fs {
+        NoFields => initial,
+        Recursive(_, _, _, _) => Failed,
+        Plain(t, prev) with (prior) => match prior {
+            Failed => Failed,
+            Built(g, values) => signature(plus(Succ(Succ(base)), size(values)),
+                close_pi(params, Pi(variables(Const(base, params_ls(u, 0)), size(params), 0),
+                    walk(t, |l: LevelExpr| l, |d: Nat, j: Nat| match le(d, j) {
+                        False => Var(j),
+                        True => match le(size(values), subtract(j, d)) {
+                            True => Var(Succ(subtract(j, size(values)))),
+                            False => shift(slot(values, subtract(j, d)), d, 0),
+                        },
+                    }, 0))), 160, u,
+                Projection(Succ(base), size(params), Var(subtract(pred(count), size(values)))), g,
+                Bind(variables(Const(plus(Succ(Succ(base)), size(values)), params_ls(u, 0)),
+                    Succ(size(params)), 0), values)),
+        },
+    }
+}
+fn struct_block(ms: Members, state: Build, params: Ctx, base, u: Nat, end: Cursor) → Extension {
+    match ms {
+        Member(Closed, l, Ctor(fs, Closed, NoCtors), NoMembers) => match state {
+            Failed => Reject,
+            Built(Entry(i, ty, _, _, Entry(_, _, _, _, old)), _) => match struct_fields(fs,
+                Built(Entry(i, ty, u, Rigid, Entry(base, close_pi(params, ESort(l)), u,
+                    Eta(field_count(fs)), old)), Closed), params, base, u, field_count(fs)) {
+                Failed => Reject,
+                Built(out, _) => Extend(plus(Succ(Succ(base)), field_count(fs)), out, end),
+            },
+            _ => Reject,
+        },
+        _ => Reject,
+    }
+}
+fn block(tab: Dag, g: Table, base, u, eta: Nat, xs: Cursor) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
         Read(params, tail) => match width(tail) {
             Invalid => Reject,
             Read(m, rest) => match members(m, tab, rest) {
                 Invalid => Reject,
-                Read(ms, end) => match recursors(ms,
-                    signatures(ms, g, params, base, u, m, total(ms)),
-                    base, u, size(params), plus(m, total(ms)), 0) {
-                    Failed => Reject,
-                    Built(out, _) => Extend(plus(plus(base, plus(m, total(ms))), m), out, end),
+                Read(ms, end) => match eta {
+                    Zero => match recursors(ms, signatures(ms, g, params, base, u, m, total(ms)),
+                        base, u, size(params), plus(m, total(ms)), 0) {
+                        Failed => Reject,
+                        Built(out, _) => Extend(plus(plus(base, plus(m, total(ms))), m), out, end),
+                    },
+                    Succ(_) => struct_block(ms, signatures(ms, g, params, base, u, m, total(ms)),
+                        params, base, u, end),
                 },
             },
         },
@@ -462,7 +503,12 @@ fn declaration(tab: Dag, g: Table, i: Nat, xs: Cursor) → Extension {
                 False => match compare_digits(u, Digit(255, Digit(255, Done)), False) {
                     False => Reject,
                     True => match byte_eq(tag, 2) {
-                        True => block(tab, g, i, as_nat(u), tail),
+                        True => match uncons(tail) {
+                            End => Reject,
+                            More(flag, rest) => match le(flag, 1) {
+                                False => Reject, True => block(tab, g, i, as_nat(u), flag, rest),
+                            },
+                        },
                         False => match byte_eq(tag, 3) {
                             True => co_block(tab, g, i, as_nat(u), tail), False => Reject,
                         },
@@ -489,7 +535,7 @@ fn header(xs: Cursor) → Parsed<Nat> {
                 End => Invalid,
                 More(c, v) => match uncons(v) {
                     End => Invalid,
-                    More(d, rest) => match both(both(byte_eq(a, 75), byte_eq(b, 49)), both(byte_eq(c, 0), byte_eq(d, 1))) {
+                    More(d, rest) => match both(both(byte_eq(a, 75), byte_eq(b, 49)), both(byte_eq(c, 0), byte_eq(d, 2))) {
                         True => bounded(node_limit(), rest), False => Invalid,
                     },
                 },

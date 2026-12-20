@@ -26,6 +26,7 @@ pub fn binary(digits: u32) -> Vec<u8> {
         indices: vec![],
     };
     let bits = Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members: vec![IndDecl {

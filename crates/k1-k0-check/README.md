@@ -2,7 +2,7 @@
 
 Run `cargo test -p heather-k1-k0-check`. Each fixture has an expected
 outcome. K0 checks translated declarations. K1 and the arena independently
-replay the same K1 v1 bytes. Wire, translation and depth errors fail the test.
+replay the same K1 v2 bytes. Wire, translation and depth errors fail the test.
 The 43 tests cover 46 matching outcomes (27 accepts, 18 type rejections,
 one fuel exhaustion) and one explicit conversion difference.
 

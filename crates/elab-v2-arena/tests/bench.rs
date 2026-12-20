@@ -70,6 +70,7 @@ fn direct(n: usize) -> Vec<Decl> {
             result_indices: vec![],
         };
         let d = Decl::IndBlock(IndBlock {
+            eta: record,
             univ_params: 0, params: vec![],
             members: vec![IndDecl {
                 indices: vec![], sort: LevelExpr::zero(),
@@ -86,6 +87,7 @@ fn direct(n: usize) -> Vec<Decl> {
             result_indices: vec![],
         }).collect();
         let input = check::IndBlock {
+            eta: record,
             univ_params: block.univ_params, params: vec![],
             members: vec![check::IndDecl {
                 indices: vec![], sort: member.sort.clone(), ctors,

@@ -1,4 +1,4 @@
-//! K1 v1 declaration wire (distinct from the K1A1 arena snapshot).
+//! K1 v2 declaration wire (distinct from the K1A1 arena snapshot).
 //! The node table is topological. Keep wire indices separate from arena
 //! IDs so decoding also works after imports and with interning enabled.
 use super::*;
@@ -68,7 +68,7 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, slots: Option<&[u32]>) -> Result<Self> {
         let mut r = Self {
-            data: bytes.strip_prefix(b"K1\0\x01").ok_or(Error::Wire)?,
+            data: bytes.strip_prefix(b"K1\0\x02").ok_or(Error::Wire)?,
             limits,
             nodes: Vec::new(),
         };
@@ -77,7 +77,7 @@ impl<'a> Reader<'a> {
             return Err(Error::Wire);
         }
         for _ in 0..count {
-            // Tag::ALL follows the K1 v1 discriminants.
+            // Tag::ALL follows the K1 v2 discriminants.
             let tag = *Tag::ALL.get(r.byte()? as usize).ok_or(Error::Wire)?;
             let mut depth = 1;
             let id = match tag {
@@ -208,6 +208,7 @@ impl<'a> Reader<'a> {
                 )
             }
             2 => Item::Ind(IndBlock {
+                eta: match self.byte()? { 0 => false, 1 => true, _ => return Err(Error::Wire) },
                 univ_params,
                 params: self.list(Self::expr)?,
                 members: self.list(|r| {

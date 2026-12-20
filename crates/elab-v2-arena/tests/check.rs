@@ -1012,3 +1012,36 @@ fn registry_directives_require_checked_targets() {
     assert_eq!(delta.entries[0].head, "rule1");
     assert!(m.registry_delta().is_empty());
 }
+
+#[test]
+fn nominal_eta_matches_and_projects_without_recursors() {
+    use heather_k1::{Kind, wire};
+    let ast = parse_file("
+        struct D(A: Sort) { x: A, p: x == x }
+        theorem eta(s: D(Nat)): s == MkD(s.x, s.p) = Refl();
+        theorem eta_fn(f: Nat -> D(Nat)): f == (|n: Nat| MkD(f(n).x, f(n).p)) = Refl();
+        fn proof(s: D(Nat)) -> s.x == s.x { match s { MkD(x, p) => p } }
+        theorem compute: proof(MkD(2, Refl())) == Refl(2) = Refl();
+        struct Nothing {}
+        theorem empty(a: Nothing, b: Nothing): a == b = Refl();
+        struct Proofs { a: Unit, b: Squash(Nat), c: SEq(Nat, 0, 0), d: Nothing }
+        theorem irr(a: Proofs, b: Proofs): a == b = Refl();
+    ");
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let mut m = Module::default();
+    let mut batch = vec![];
+    m.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&m.reference_batch(0, &batch).unwrap()).unwrap();
+    let env = wire::replay(&bytes, Default::default()).unwrap();
+    assert_eq!(env.len(), m.len());
+    assert!(matches!(env.decl(3).unwrap().kind, Kind::StructProj { field: 1, .. }));
+    assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Rec { .. })));
+    assert_eq!(k1_arena::replay(&bytes, Default::default()).unwrap().0, env.len());
+    for src in [
+        "struct P { x: Nat } theorem bad(a: P, b: P): a == b = Refl();",
+        "inductive P { MkP(x: Nat) } theorem bad(a: P): a == MkP(0) = Refl();",
+        "struct Loop { next: Loop }",
+    ] {
+        assert!(Module::default().extend(&parse_file(src)).is_err());
+    }
+}

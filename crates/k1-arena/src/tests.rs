@@ -164,6 +164,9 @@ fn replay_limits_and_framing() {
         ty: Sort(LevelExpr::param(0)).expr(),
     };
     let bytes = encode(std::slice::from_ref(&axiom)).unwrap();
+    let mut old = bytes.clone();
+    old[3] = 1;
+    assert_eq!(replay(&old, Limits::default()), Err(Error::Wire));
     let limits = Limits::default();
     assert_eq!(replay(&bytes, limits).unwrap(), (1, 1));
     for end in 0..bytes.len() {
@@ -338,4 +341,21 @@ fn duplicate_constant_atoms_have_identical_fuel_boundaries() {
         assert_eq!(replay(&bytes, limits), expected);
         assert_eq!(replay_with_interning(&bytes, limits, true), expected);
     }
+}
+
+#[test]
+fn elim_nat_ignores_expanding_step_at_zero() {
+    let mut db = Arena::default();
+    let lam = |t| Lam(Nat.expr(), t).expr();
+    let ty = Pi(Nat.expr(), Pi(Nat.expr(), Nat.expr()).expr()).expr();
+    let base = lam(lam(Var(0).expr()));
+    let step = ElimNat(lam(ty.clone()), base.clone(), lam(Lam(ty, Var(0).expr()).expr()),
+        NatLit(100_000).expr()).expr();
+    let x = db.import(&step).unwrap();
+    let b = db.import(&base).unwrap();
+    assert_eq!(db.def_eq(0, x, b, 2000), Err(k1::Error::Fuel));
+    let y = db.literal(7).unwrap();
+    let e = ElimNat(lam(Nat.expr()), NatLit(7).expr(), step, NatLit(0).expr()).expr();
+    let z = db.import(&e).unwrap();
+    assert_eq!(db.def_eq(0, z, y, 2000), Ok(true));
 }

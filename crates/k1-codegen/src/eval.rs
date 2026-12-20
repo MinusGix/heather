@@ -226,7 +226,7 @@ impl<'a> Machine<'a> {
                 step
             }
             Field(p, i) => {
-                let (Value::Pair(xs) | Value::Corec(xs)) = &self.eval(p, env)? else {
+                let (Value::Pair(xs) | Value::Corec(xs) | Value::Data(_, xs, _)) = &self.eval(p, env)? else {
                     return Err(Error::InvalidIr);
                 };
                 xs.get(*i).ok_or(Error::InvalidIr)?.clone()

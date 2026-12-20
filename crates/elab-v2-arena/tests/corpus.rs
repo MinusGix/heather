@@ -199,8 +199,8 @@ fn selfcheck_full() {
     project("selfcheck", "examples.hthr", &[
         ("level", 44),
         ("expr", 10),
-        ("check", 81),
-        ("decoder", 54),
+        ("check", 83),
+        ("decoder", 56),
         ("examples", 33),
     ]);
 }

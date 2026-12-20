@@ -8,6 +8,8 @@ use super::*;
 /// by the induction hypotheses in recursive field order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndBlock {
+    /// One nonrecursive, unindexed constructor. Projections replace recursors.
+    pub eta: bool,
     pub univ_params: u16,
     pub params: Vec<E>,
     pub members: Vec<IndDecl>,
@@ -54,8 +56,11 @@ pub struct CoIndDecl {
 
 pub(in crate::arena) enum Kind {
     Ind,
+    Struct { params: usize, fields: usize },
+    StructProj { ctor: u32, params: usize, field: usize },
     CoInd,
     Ctor {
+        /// Eliminator owner. For eta records this is the Struct head itself.
         rec: u32,
         minor: usize,
         fields: Vec<FieldDecl>,
@@ -338,6 +343,15 @@ impl Checker<'_> {
         let base = self.next()?;
         let p = b.params.len();
         let m = b.members.len();
+        let eta_fields = if b.eta {
+            let [member] = b.members.as_slice() else { return Err(Error::InvalidBlock) };
+            let [ctor] = member.ctors.as_slice() else { return Err(Error::InvalidBlock) };
+            width(ctor.fields.len())?;
+            if !member.indices.is_empty() || ctor.fields.iter().any(|f| !matches!(f, FieldDecl::Plain(_))) {
+                return Err(Error::InvalidBlock);
+            }
+            Some(ctor.fields.len())
+        } else { None };
         if m == 0 || m > 65536 {
             return Err(Error::InvalidBlock);
         }
@@ -365,7 +379,7 @@ impl Checker<'_> {
             self.f.charge(d.sort.offsets().len())?;
             let sort = self.universe(d.sort.clone())?;
             let ty = self.signature_ty(&b.params, &d.indices, sort)?;
-            self.signature(ty, Kind::Ind)?;
+            self.signature(ty, eta_fields.map_or(Kind::Ind, |fields| Kind::Struct { params: p, fields }))?;
         }
         let first = id(self.next()?, count)?;
         self.ctx = params;
@@ -400,7 +414,7 @@ impl Checker<'_> {
                 self.push(
                     ty,
                     Kind::Ctor {
-                        rec: id(first, i)?,
+                        rec: if b.eta { base } else { id(first, i)? },
                         minor: p + m + constructors.len(),
                         fields: ctor.fields.clone(),
                     },
@@ -409,6 +423,25 @@ impl Checker<'_> {
             }
         }
         self.ctx.clear();
+
+        if b.eta {
+            // Replace the preceding fields simultaneously. Parameters now
+            // sit under one extra binder for the projection target.
+            let ctor = id(base, 1)?;
+            let family = self.global(base, b.univ_params)?;
+            let target = self.apply_vars(family, p, 0, p)?;
+            let mut actual = (1..=p).rev().map(|i| self.variable(i)).collect::<Result<Vec<_>>>()?;
+            let x = self.variable(0)?;
+            for (field, &domain) in constructors[0].2.iter().enumerate() {
+                let dom = self.db.rewrite(domain, 0, None, &actual, &mut self.f)?;
+                let ty = self.signature_ty(&b.params, &[target], dom)?;
+                self.signature(ty, Kind::StructProj { ctor, params: p, field })?;
+                let proj = self.global(id(first, field)?, b.univ_params)?;
+                let proj = self.apply(proj, &actual[..p])?;
+                actual.push(self.app(proj, x)?);
+            }
+            return Ok(());
+        }
 
         // Build each motive in the parameter context, then insert the
         // intervening motives when placing it in the shared telescope.
@@ -596,7 +629,7 @@ impl Checker<'_> {
             Some(Kind::Rec {
                 prefix, indices, ..
             }) => prefix + indices,
-            Some(Kind::Proj { target, .. }) => *target,
+            Some(Kind::StructProj { params: target, .. }) | Some(Kind::Proj { target, .. }) => *target,
             _ => return Ok(None),
         };
         let mut values = vec![];
@@ -612,6 +645,7 @@ impl Checker<'_> {
         }
         let i = head.operands[0];
         let value = match (self.db.kinds.get(&id), self.db.kinds.get(&i)) {
+            (Some(&Kind::StructProj { ctor, params, field }), _) if ctor == i => values[params + field],
             (
                 Some(&Kind::Proj {
                     corec,

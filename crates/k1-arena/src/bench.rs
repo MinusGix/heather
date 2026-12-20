@@ -105,6 +105,7 @@ fn linked(n: u32, steps: u32) -> Vec<Decl> {
     };
     for _ in 0..n / (2 + 2 * steps) {
         ds.push(Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![],
             members: vec![IndDecl {

@@ -43,7 +43,7 @@ static inline Value k1_force(Arena *a, Value f, unsigned depth) {
 }
 
 static inline Value k1_field(Arena *a, Value x, size_t field) {
-    if ((x.kind != PAIR && x.kind != COREC) || !x.items || field >= x.length) {
+    if ((x.kind != PAIR && x.kind != COREC && x.kind != DATA) || !x.items || field >= x.length) {
         a->fault = BAD_VALUE;
         return (Value){0};
     }

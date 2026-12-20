@@ -8,6 +8,8 @@ use super::*;
 /// by the induction hypotheses in recursive field order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndBlock {
+    /// One nonrecursive, unindexed constructor. Projections replace recursors.
+    pub eta: bool,
     pub univ_params: u16,
     pub params: Vec<Expr>,
     pub members: Vec<IndDecl>,
@@ -201,6 +203,15 @@ impl Checker<'_> {
         let base = self.next()?;
         let p = b.params.len();
         let m = b.members.len();
+        let eta_fields = if b.eta {
+            let [member] = b.members.as_slice() else { return Err(Error::InvalidBlock) };
+            let [ctor] = member.ctors.as_slice() else { return Err(Error::InvalidBlock) };
+            width(ctor.fields.len())?;
+            if !member.indices.is_empty() || ctor.fields.iter().any(|f| !matches!(f, FieldDecl::Plain(_))) {
+                return Err(Error::InvalidBlock);
+            }
+            Some(ctor.fields.len())
+        } else { None };
         if m == 0 || m > 65536 {
             return Err(Error::InvalidBlock);
         }
@@ -227,7 +238,7 @@ impl Checker<'_> {
         for d in &b.members {
             self.signature(
                 pi(&b.params, pi(&d.indices, Sort(d.sort.clone()).expr())),
-                Kind::Ind,
+                eta_fields.map_or(Kind::Ind, |fields| Kind::Struct { params: p, fields }),
             )?;
         }
         let first = id(self.next()?, count)?;
@@ -262,7 +273,7 @@ impl Checker<'_> {
                 self.push(
                     pi(&b.params, pi(&fields, ty)),
                     Kind::Ctor {
-                        rec: id(first, i)?,
+                        rec: if b.eta { base } else { id(first, i)? },
                         minor: p + m + constructors.len(),
                         fields: ctor.fields.clone(),
                     },
@@ -271,6 +282,21 @@ impl Checker<'_> {
             }
         }
         self.ctx.clear();
+
+        if b.eta {
+            // Replace the preceding fields simultaneously. Parameters now
+            // sit under one extra binder for the projection target.
+            let ctor = id(base, 1)?;
+            let target = head(base, b.univ_params).apps(vars(p, 0, p));
+            let mut projections = vec![];
+            for (field, domain) in constructors[0].2.iter().enumerate() {
+                let dom = self.f.replace(domain, &projections, 1, 0)?;
+                let ty = pi(&b.params, Pi(target.clone(), dom).expr());
+                self.signature(ty, Kind::StructProj { ctor, params: p, field })?;
+                projections.push(head(id(first, field)?, b.univ_params).apps(vars(p + 1, 0, p + 1)));
+            }
+            return Ok(());
+        }
 
         // Build each motive in the parameter context, then insert the
         // intervening motives when placing it in the shared telescope.

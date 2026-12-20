@@ -227,6 +227,7 @@ fn lists() -> Env {
     declare(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![],
             members: vec![list],
@@ -285,6 +286,7 @@ fn three_bit_truth_table() {
     declare(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![],
             members: vec![IndDecl {

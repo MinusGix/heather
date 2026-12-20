@@ -7,7 +7,7 @@ inductive Ctx { Closed, Bind(t: Expr, rest: Ctx) }
 // Constructor rules are open over the shared prefix and the fields.
 // Recursors fire only at the application ending in the major premise.
 inductive Rule {
-    Rigid, Delta(body: Expr), Recursor(prefix: Nat, indices: Nat),
+    Rigid, Eta(fields: Nat), Delta(body: Expr), Recursor(prefix: Nat, indices: Nat),
     Projection(builder: Nat, target: Nat, rhs: Expr),
     Constructor(rec: Nat, fields: Nat, rhs: Expr),
 }
@@ -143,6 +143,28 @@ fn whnf(env: Table, fuel: Nat, e: Expr) → Expr {
     }
 }
 
+fn apply_terms(f: Expr, xs: Ctx) → Expr {
+    match xs { Closed => f, Bind(x, _) with (a) => App(a, x) }
+}
+// Compare open Id endpoints at a record carrier by rebuilding both
+// from their projections. Use the normalizer's remaining fuel per field.
+fn rebuild(n, base: Nat, ls: Levels, args: Ctx, x: Expr, reduce: Expr → Expr) → Expr {
+    match n {
+        Zero => apply_terms(Const(Succ(base), ls), args),
+        Succ(j) with (prev) => App(prev, reduce(App(apply_terms(
+            Const(plus(Succ(Succ(base)), j), ls), args), x))),
+    }
+}
+fn eta_id(env: Table, t, x, y: Expr, reduce: Expr → Expr) → Expr {
+    match spine(t) {
+        SpineOf(Const(i, ls), args) => match rule_of(env, i) {
+            Eta(n) => EId(t, rebuild(n, i, ls, args, x, reduce), rebuild(n, i, ls, args, y, reduce)),
+            _ => EId(t, reduce(x), reduce(y)),
+        },
+        _ => EId(t, reduce(x), reduce(y)),
+    }
+}
+
 // Reduce at each head before descending, including both Id endpoints.
 // The depth bound makes this a conservative test even on open terms.
 fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
@@ -161,7 +183,7 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
             EMkSquash(t, x) => EMkSquash(go(t), go(x)),
             EElimSquash(m, b, p) => EElimSquash(go(m), go(b), go(p)),
             EUnsquashEmpty(p) => EUnsquashEmpty(go(p)),
-            EId(t, x, y) => EId(go(t), go(x), go(y)),
+            EId(t, x, y) => eta_id(env, go(t), x, y, go),
             ERefl(t, x) => ERefl(go(t), go(x)),
             ENatLit(w) => ENatLit(w),
             ESucc(n) => ESucc(go(n)),
@@ -488,9 +510,6 @@ fn params_ls(u, start: Nat) → Levels {
     match u generalizing (start) {
         Zero => NoneL, Succ(_) with (go) => MoreL(Atom(start, Done), go(Succ(start))),
     }
-}
-fn apply_terms(f: Expr, xs: Ctx) → Expr {
-    match xs { Closed => f, Bind(x, _) with (a) => App(a, x) }
 }
 fn close_child(c: Ctx, body: Expr, call: Bool) → Expr {
     match c generalizing (body) {

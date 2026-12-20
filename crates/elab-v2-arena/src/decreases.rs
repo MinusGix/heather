@@ -151,6 +151,7 @@ pub(super) fn acc_decl() -> k::Decl {
         result_indices: vec![kv(1)],
     };
     k::Decl::IndBlock(k::IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![Sort(s0.clone()).expr(), rel_ty],
         members: vec![k::IndDecl {
@@ -985,5 +986,5 @@ pub(super) fn import_ind_block(db: &mut k1_arena::Arena, b: &k::IndBlock) -> Res
         }
         members.push(IndDecl { indices, sort: m.sort.clone(), ctors });
     }
-    Ok(IndBlock { univ_params: b.univ_params, params, members })
+    Ok(IndBlock { eta: b.eta, univ_params: b.univ_params, params, members })
 }

@@ -291,7 +291,7 @@ impl Lower<'_> {
 
     fn nominal(&self, ty: &Expr) -> Result<bool> {
         Ok(matches!(&**ty.spine().0, Const(id, _)
-            if matches!(self.env.decl(*id)?.kind, Kind::Ind | Kind::CoInd)))
+            if matches!(self.env.decl(*id)?.kind, Kind::Ind | Kind::Struct { .. } | Kind::CoInd)))
     }
 
     // BitVec.head and binary.Lt match an index and may then take
@@ -544,6 +544,18 @@ impl Lower<'_> {
                     slots.push(*self.term(state)?);
                     return Ok(Ir::Corec(slots));
                 }
+                Kind::StructProj { ctor, params, field } => {
+                    let x = args.get(*params).ok_or(Error::Unsupported("partial projection"))?;
+                    // Erased fields occupy no slot in the runtime tuple.
+                    let mut slot = 0;
+                    for j in 0..*field {
+                        let prior = Const(ctor + 1 + j as u32, levels.clone()).expr()
+                            .apps(args[..=*params].iter().cloned());
+                        slot += usize::from(self.live(&self.ty(&prior)?)?);
+                    }
+                    let result = Ir::Field(self.term(x)?, slot);
+                    return self.apply(result, h, &args, params + 1);
+                }
                 Kind::Proj {
                     target,
                     field,
@@ -565,8 +577,9 @@ impl Lower<'_> {
                     return self.apply(result, h, &args, target + 1);
                 }
                 Kind::Ctor { rec, minor, fields } => {
-                    let Kind::Rec { params, .. } = self.env.decl(*rec)?.kind else {
-                        return Err(Error::InvalidIr);
+                    let params = match self.env.decl(*rec)?.kind {
+                        Kind::Rec { params, .. } | Kind::Struct { params, .. } => params,
+                        _ => return Err(Error::InvalidIr),
                     };
                     if args.len() != params + fields.len() {
                         return Err(Error::Unsupported("partial constructor"));
