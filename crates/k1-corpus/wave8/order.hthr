@@ -1,0 +1,7 @@
+import relation_props;
+struct ProductLe(a, b, c, d: Nat) {
+    first: a <= c,
+    second: b <= d,
+}
+theorem product_refl(a, b: Nat): ProductLe(a, b, a, b) = MkProductLe(le_self(a), le_self(b));
+theorem product_trans(a, b, c, d, e, f: Nat, p: ProductLe(a, b, c, d), q: ProductLe(c, d, e, f)): ProductLe(a, b, e, f) = MkProductLe(le_chain(a, c, e, p.first, q.first), le_chain(b, d, f, p.second, q.second));

@@ -2,7 +2,28 @@
 //! de Bruijn indices only while emitting the arena DAG.
 use heather_k1::{Error, Expr, LevelExpr, Result};
 use k1_arena::{Arena, ExprId, Tag};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
+
+// The elaborator can disable global interning. Share within each emitted
+// root regardless, using resolved indices (a local can occur at many depths).
+#[derive(Default)]
+struct Sharing {
+    vars: Vec<ExprId>,
+    atoms: HashMap<Expr, ExprId>,
+    nodes: HashMap<(Tag, [ExprId; 4]), ExprId>,
+}
+impl Sharing {
+    fn make(&mut self, a: &mut Arena, tag: Tag, kids: &[ExprId]) -> Result<ExprId> {
+        // All compound tags have a fixed, nonzero arity of at most four.
+        let mut key = [kids[0]; 4];
+        key[..kids.len()].copy_from_slice(kids);
+        let slot = self.nodes.entry((tag, key));
+        Ok(match slot {
+            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+            std::collections::hash_map::Entry::Vacant(e) => *e.insert(a.make(tag, kids)?),
+        })
+    }
+}
 
 #[derive(Clone)]
 pub struct T(Rc<Term>);
@@ -32,32 +53,44 @@ impl T {
         args.iter().fold(self.clone(), |f, x| f.app(x))
     }
     pub fn emit(&self, a: &mut Arena) -> Result<Expr> {
-        let id = self.lower(a, &mut vec![], &mut 500_000)?;
+        let id = self.emit_id(a)?;
         a.export(id)
     }
-    fn lower(&self, a: &mut Arena, ctx: &mut Vec<T>, budget: &mut usize) -> Result<ExprId> {
+    pub fn emit_id(&self, a: &mut Arena) -> Result<ExprId> {
+        self.lower(a, &mut vec![], &mut 500_000, &mut Sharing::default())
+    }
+    fn lower(&self, a: &mut Arena, ctx: &mut Vec<T>, budget: &mut usize,
+        sharing: &mut Sharing) -> Result<ExprId> {
         *budget = budget.checked_sub(1).ok_or(Error::Fuel)?;
         match &*self.0 {
-            Term::Local => a.var(
-                ctx.iter()
-                    .rev()
-                    .position(|x| Rc::ptr_eq(&x.0, &self.0))
-                    .ok_or(Error::InvalidBlock)? as u32,
-            ),
-            Term::Closed(e) => a.import(e),
+            Term::Local => {
+                let i = ctx.iter().rev().position(|x| Rc::ptr_eq(&x.0, &self.0))
+                    .ok_or(Error::InvalidBlock)?;
+                while sharing.vars.len() <= i {
+                    sharing.vars.push(a.var(sharing.vars.len() as u32)?);
+                }
+                Ok(sharing.vars[i])
+            }
+            Term::Closed(e) => {
+                if let Some(&id) = sharing.atoms.get(e) { return Ok(id) }
+                let id = a.import(e)?;
+                sharing.atoms.insert(e.clone(), id);
+                Ok(id)
+            }
             Term::Bind(tag, x, ty, b) => {
-                let dom = ty.lower(a, ctx, budget)?;
+                let dom = ty.lower(a, ctx, budget, sharing)?;
                 ctx.push(x.clone());
-                let body = b.lower(a, ctx, budget)?;
+                let body = b.lower(a, ctx, budget, sharing)?;
                 ctx.pop();
-                a.make(*tag, &[dom, body])
+                sharing.make(a, *tag, &[dom, body])
             }
             Term::Make(tag, args) => {
-                let ids = args
-                    .iter()
-                    .map(|t| t.lower(a, ctx, budget))
-                    .collect::<Result<Vec<_>>>()?;
-                a.make(*tag, &ids)
+                let first = args[0].lower(a, ctx, budget, sharing)?;
+                let mut ids = [first; 4];
+                for (i, arg) in args.iter().enumerate().skip(1) {
+                    ids[i] = arg.lower(a, ctx, budget, sharing)?;
+                }
+                sharing.make(a, *tag, &ids[..args.len()])
             }
         }
     }

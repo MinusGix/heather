@@ -72,12 +72,13 @@ fn gcc() -> bool {
 }
 #[test]
 fn replay_without_compiler() {
-    for k in ALL {
+    for k in SCALAR {
         let p = k.literal(&[2, 0, 0, 3], 0).unwrap();
         let expected = match k {
             Kernel::Sum => 5,
             Kernel::CountZero => 2,
             Kernel::FindZero => 1,
+            _ => unreachable!(),
         };
         assert!(matches!(p.run(100000),Ok(Value::Nat(n)) if n==expected));
     }
@@ -109,7 +110,7 @@ fn native() {
     let mut main = String::from("#include \"api.h\"\nint main(int argc,char **argv){(void)argv;\n");
     let mut header = String::new();
     let mut objects = vec![];
-    for k in ALL {
+    for k in SCALAR {
         let (module, cert) = k.compile().unwrap();
         header.push_str(&module.header);
         let file = format!("{}.o", k.name());
@@ -245,4 +246,91 @@ fn native() {
         );
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mutable_contracts() {
+    let a = (7, Exclusive);
+    let copy = Kernel::CopySlice.ir();
+    for formals in [&copy.params[..], &[Exclusive, Exclusive]] {
+        assert!(check_call(formals, &[a, a]).unwrap_err().contains("conflicting"));
+    }
+    check_call(&copy.params, &[a, (8, Shared)]).unwrap();
+    let mut ir = copy;
+    ir.proofs.clear();
+    assert!(ir.emit().unwrap_err().contains("bounds witness"));
+    ir.proofs.push(Premise::SameLength(1, 0));
+    assert!(ir.emit().unwrap_err().contains("bounds witness"));
+    let mut ir = Kernel::ReverseInplace.ir();
+    ir.body.insert(0, Move(0, 1));
+    assert!(ir.emit().unwrap_err().contains("use after move"));
+    ir.body = vec![FirstHalf(0, vec![Write(0, Index::Mirror, None, Acc)])];
+    assert!(ir.emit().unwrap_err().contains("bounds witness"));
+}
+
+#[test]
+fn mutable_native() {
+    let dir = std::env::temp_dir().join(format!("owned-mut-{}", std::process::id()));
+    let native = gcc();
+    if native {
+        fs::create_dir(&dir).unwrap();
+    }
+    let mut headers = String::new();
+    let mut main = String::from("int main(int argc,char **argv){(void)argv;\n\
+        if(argc>1){uint64_t x=0; owned_copy_slice(&x,1,NULL,0); return 3;}\n");
+    let mut objects = vec![];
+    for k in MUTABLE {
+        if native {
+            let (m, mut cert) = k.compile().unwrap();
+            cert.verify().unwrap();
+            assert_eq!(cert.loans[0], Exclusive);
+            cert.loans[0] = Shared;
+            assert!(cert.verify().is_err());
+            headers.push_str(&m.header);
+            let path = dir.join(format!("{}.o", k.name()));
+            fs::write(&path, cert.object).unwrap();
+            let nm = Command::new("nm").arg("-u").arg(&path).output().unwrap();
+            assert!(nm.status.success() && nm.stdout.is_empty());
+            objects.push(path);
+        }
+        for xs in [&[][..], &[u64::MAX], &[0, 8], &[1, 0, u64::MAX], &[3, 4, 5, 6]] {
+            let src: Vec<_> = xs.iter().map(|x| !x).collect();
+            let expected = k.transform_words(xs, 2, &src).unwrap();
+            assert_eq!(expected, match k {
+                Kernel::FillU64 => vec![2; xs.len()],
+                Kernel::AddInplace => xs.iter().map(|x| x.wrapping_add(2)).collect(),
+                Kernel::CopySlice => src.clone(),
+                Kernel::ReverseInplace => xs.iter().rev().copied().collect(),
+                _ => unreachable!(),
+            });
+            let n = xs.len();
+            let words = |v: &[u64]| v.iter().map(|x| format!("UINT64_C({x}),")).collect::<String>();
+            let extra = match k {
+                Kernel::CopySlice => format!(",b+1,{n}"),
+                Kernel::ReverseInplace => String::new(),
+                _ => ",2".into(),
+            };
+            writeln!(main, "{{uint64_t a[]={{41,{}42}}, b[]={{31,{}32}};
+                if(owned_{}(a+1,{n}{extra})!={n} || a[0]!=41 || a[{}]!=42 ||
+                   b[0]!=31 || b[{}]!=32) return 1;", words(xs), words(&src), k.name(), n+1,n+1).unwrap();
+            for (i, (x, y)) in expected.iter().zip(&src).enumerate() {
+                writeln!(main, "if(a[{i}+1]!=UINT64_C({x}) || b[{i}+1]!=UINT64_C({y})) return 2;").unwrap();
+            }
+            main.push_str("}\n");
+        }
+    }
+    if native {
+        fs::write(dir.join("test.c"), format!("{headers}{main}return 0;}}")).unwrap();
+        assert!(Command::new("gcc").current_dir(&dir).args(FLAGS).arg("test.c")
+            .args(objects).status().unwrap().success());
+        assert!(Command::new(dir.join("a.out")).status().unwrap().success());
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            let status = Command::new(dir.join("a.out")).current_dir(&dir)
+                .arg("length-mismatch").status().unwrap();
+            assert_eq!(status.signal(), Some(4));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

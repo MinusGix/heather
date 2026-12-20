@@ -1,0 +1,38 @@
+import support;
+fn meet(a, b: Bool) -> Bool {
+    match a {
+        False => False,
+        True => b,
+    }
+}
+theorem meet_idem(a: Bool): meet(a, a) == a {
+    match a {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem meet_comm(a, b: Bool): meet(a, b) == meet(b, a) {
+    match a {
+        False => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+        True => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+    }
+}
+theorem meet_assoc(a, b, c: Bool): meet(meet(a, b), c) == meet(a, meet(b, c)) {
+    match a {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+class Meet(A: Sort) {
+    combine: A -> A -> A,
+}
+inst fn bool_meet -> Meet(Bool) {
+    MkMeet(meet)
+}
+designation * := Meet::combine;

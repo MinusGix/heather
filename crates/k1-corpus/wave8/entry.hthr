@@ -1,0 +1,30 @@
+import fin;
+import fintype;
+import list_words;
+import store_copy;
+import store_path;
+import view;
+import wbtree;
+import byte_trie;
+import eytzinger;
+import sparse_set;
+import perm;
+import labelled_transition;
+import order;
+import bounded;
+import sub_repr;
+import recursion;
+import repetition;
+import lattice;
+fn both(a, b: Bool) -> Bool {
+    a * b
+}
+theorem both_same(a: Bool): both(a, a) == a = meet_idem(a);
+theorem first_token(begin: Nat): repeat_at(begin, 1) == Succ(begin) = simp();
+theorem consume_two(begin, end: Nat, p: begin + 2 <= end): begin < end = omega();
+theorem parse_end(begin, n, end: Nat, p: n + begin == end): repeat_at(begin, n) == end := calc {
+    repeat_at(begin, n)
+    = n + begin := repeat_end(begin, n),
+    = end := p,
+};
+theorem repeat_progress(begin, n: Nat): begin + n <= repeat_at(begin, n) = bound_on_success(begin, n, repeat_at(begin, n), repeat_bound(begin, n));

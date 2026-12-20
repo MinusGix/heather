@@ -172,7 +172,7 @@ fn logic() {
 }
 
 #[test]
-fn decreases_compiles_to_direct_nat_recursion() {
+fn decreases_compiles_to_nat_loops() {
     use heather_k1::Node::NatLit;
     use heather_k1_codegen::{Value,erase_decls};
     let mut m = heather_elab_v2_arena::Module::default();
@@ -181,19 +181,33 @@ fn decreases_compiles_to_direct_nat_recursion() {
         fn halve(n: Nat) -> Nat decreases n {
             match n { 0 => 0, 1 => 0, Succ(Succ(k)) => Succ(halve(k)) }
         }
+        fn twice(n: Nat) -> Nat decreases n {
+            match n { Zero => 3, Succ(k) => Succ(Succ(twice(k))) }
+        }
+        fn overflow(n: Nat) -> Nat decreases n {
+            match n { Zero => 18446744073709551615, Succ(k) => Succ(overflow(k)) }
+        }
         fn countdown(n: Nat) -> Nat decreases n {
             match n { Zero => 0, Succ(k) => countdown(k) }
         }
     "),|d| batch.push(d)).unwrap();
     let decls = m.reference_batch(0,&batch).unwrap();
-    for (name,n,expected) in [("halve",19,9),("countdown",24,0)] {
+    for (name,n,expected) in [
+        ("halve",19,9), ("countdown",24,0),
+        ("twice",1_000,2_003), ("halve",100_000,50_000), ("countdown",100_000,0),
+    ] {
         let id = m.lookup(name).unwrap();
         let root = Const(id,vec![]).expr().app(NatLit(n).expr());
         let p = erase_decls(&decls,&root).unwrap();
-        assert!(matches!(p.run(10000).unwrap(),Value::Nat(x) if x == expected));
+        if n < 100 {
+            assert!(matches!(p.run(10000).unwrap(),Value::Nat(x) if x == expected));
+        }
         let c = p.c99();
-        assert!(c.contains(&format!("fn_global_{id}(a, &arg_")));
+        assert!(!c.contains(&format!("fn_global_{id}(a, &arg_")));
+        assert!(c.contains("for (;;)"));
         // The entry call is the only arena allocation.
         support::compiled(c,1,&expected.to_string());
     }
+    let root = Const(m.lookup("overflow").unwrap(), vec![]).expr().app(NatLit(1).expr());
+    support::compiled(erase_decls(&decls, &root).unwrap().c99(), 1, "fault 2");
 }

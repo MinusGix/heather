@@ -132,3 +132,14 @@ fn lower(
 pub(super) fn compile(id: u32, body: &Expr, fuel: &mut Fuel) -> Result<Term> {
     lower(id, body, &[Binding::Data(0), Binding::Callback], 1, &Default::default(), &[], fuel)
 }
+
+// Only result positions can jump back to the entry. A call in a case
+// scrutinee still needs its caller's environment and branch selection.
+pub(super) fn has_tail_recur(id: u32, e: &Ir) -> bool {
+    match e {
+        Ir::Recur(target, _) => *target == id,
+        Ir::Succ(x) => has_tail_recur(id, x),
+        Ir::NatCase { zero, succ, .. } => has_tail_recur(id, zero) || has_tail_recur(id, succ),
+        _ => false,
+    }
+}

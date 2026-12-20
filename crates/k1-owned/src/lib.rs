@@ -24,11 +24,13 @@ impl Param {
 /// Erased caller obligations. IDs refer to original parameter positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Premise {
+    SameLength(usize, usize),
     Bound { slice: usize, index: usize },
     SumFits { slice: usize, seed: usize },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Index {
+    Mirror,
     Loop,
     Argument(usize),
 }
@@ -55,6 +57,7 @@ pub enum Stmt {
     CheckedAdd(Expr),
     Write(usize, Index, Option<Witness>, Expr),
     For(usize, Vec<Self>),
+    FirstHalf(usize, Vec<Self>),
     Reverse(usize, Vec<Self>),
     ReturnIf(Expr, Expr),
     /// Transfer a slice to a fresh place. The old place is dead.
@@ -130,6 +133,15 @@ impl State<'_> {
             (Index::Loop, Some(Witness::LoopBound)) if self.loops.last() == Some(&p) => {
                 self.index()?
             }
+            (Index::Mirror, Some(Witness::LoopBound)) if self.loops.last() == Some(&p) => {
+                format!("n{p} - 1 - {}", self.index()?)
+            }
+            (Index::Loop, Some(Witness::Proof(k)))
+                if self.loops.last().is_some_and(|&q|
+                    self.ir.proofs.get(k) == Some(&Premise::SameLength(q, p))) =>
+            {
+                self.index()?
+            }
             (Index::Argument(index), Some(Witness::Proof(k)))
                 if self.ir.proofs.get(k) == Some(&Premise::Bound { slice: p, index }) =>
             {
@@ -188,7 +200,7 @@ impl State<'_> {
                     self.places.insert(*b, Some(p));
                     continue;
                 }
-                Stmt::For(id, inner) | Stmt::Reverse(id, inner) => {
+                Stmt::FirstHalf(id, inner) | Stmt::For(id, inner) | Stmt::Reverse(id, inner) => {
                     let p = self.slice(*id)?;
                     self.loops.push(p);
                     let i = self.index()?;
@@ -197,8 +209,9 @@ impl State<'_> {
                             "{pad}for (size_t {i} = n{p}; {i} != 0;) {{\n{pad}    --{i};\n"
                         ));
                     } else {
+                        let divisor = if matches!(s, Stmt::FirstHalf(..)) { " / 2" } else { "" };
                         out.push_str(&format!(
-                            "{pad}for (size_t {i} = 0; {i} < n{p}; ++{i}) {{\n"
+                            "{pad}for (size_t {i} = 0; {i} < n{p}{divisor}; ++{i}) {{\n"
                         ));
                     }
                     self.block(inner, out)?;
@@ -246,6 +259,12 @@ impl OwnedIr {
         }
         for proof in &self.proofs {
             let (p, i) = match *proof {
+                Premise::SameLength(a, b) => {
+                    state.slice(a)?;
+                    state.slice(b)?;
+                    code.push_str(&format!("    if (n{a} != n{b}) __builtin_trap();\n"));
+                    continue;
+                }
                 Premise::Bound { slice, index } => (slice, index),
                 Premise::SumFits { slice, seed } => (slice, seed),
             };

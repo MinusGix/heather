@@ -1,0 +1,18 @@
+import contracts;
+fn repeat_at(begin, n: Nat) -> Nat {
+    match n {
+        Zero => begin,
+        Succ(k) with (ih) => Succ(ih),
+    }
+}
+theorem repeat_step(begin, k: Nat): repeat_at(begin, Succ(k)) == Succ(repeat_at(begin, k)) = Refl();
+theorem repeat_once(begin: Nat): repeat_at(begin, 1) == Succ(begin) = apply(repeat_step, begin, 0);
+register simp repeat_step;
+theorem repeat_end(begin, n: Nat): repeat_at(begin, n) == n + begin {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => lift_succ(repeat_at(begin, k), k + begin, ih),
+    }
+}
+theorem repeat_consumes(begin, n, end: Nat, h: end == n + begin): begin + n <= end = omega();
+theorem repeat_bound(begin, n: Nat): bound(begin, n, Success(repeat_at(begin, n))) = repeat_consumes(begin, n, repeat_at(begin, n), repeat_end(begin, n));

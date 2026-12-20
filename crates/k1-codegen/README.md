@@ -40,3 +40,34 @@ The earlier 11,750-node version came from `3a00353db`. The regression
 test regenerates the current wire from source and also reads the frozen
 196-declaration `ff.k1w`. It replaces only the final proof in the negative
 case and checks all three verdicts against native wire replay.
+
+## Strict C99 decreases benchmark
+
+Run `cargo run --release -p heather-k1-codegen --example decreases_bench`
+on Linux with GCC, GNU size and prlimit. The strict backend loops over
+self calls in result position, counting pending successors and checking
+the final sum. Calls in match tests still consume depth. The strict Rust
+interpreter retains its frame limit.
+
+Intel Xeon Platinum 8573C, rustc 1.100.1 (20ddd0171), GCC 14.2.0
+`-std=c99 -O2`. The driver links separately without LTO. Each stock call
+runs the unmodified closed application with a fresh one-slot arena and
+the default 128 frames. GCC simplifies both hand-written loops to
+constant-time code. Stock timings include arena setup and result checks.
+
+One warmup batch, then median of five process CPU times in ns/call.
+Stock halve uses max(2000, 100000000/n) calls per batch, all others use
+2 million. B is function object `.text` excluding the driver. KiB is
+process peak RSS (Linux VmHWM). All calls matched floor(n/2) or zero
+under a 64 KiB stack limit.
+
+| Function | n | Stock ns | B | KiB | Hand ns | B | KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| halve | 100 | 45.83 | 391 | 648 | 2.01 | 27 | 644 |
+| halve | 1000 | 259.17 | 391 | 648 | 1.65 | 27 | 644 |
+| halve | 10000 | 2365.68 | 391 | 644 | 1.40 | 27 | 644 |
+| halve | 100000 | 27086.28 | 391 | 648 | 1.44 | 27 | 644 |
+| countdown | 100 | 14.90 | 275 | 648 | 1.88 | 3 | 648 |
+| countdown | 1000 | 24.12 | 275 | 648 | 1.34 | 3 | 644 |
+| countdown | 10000 | 15.42 | 275 | 644 | 1.29 | 3 | 648 |
+| countdown | 100000 | 14.26 | 275 | 644 | 1.35 | 3 | 644 |

@@ -58,9 +58,10 @@ fn sources(n: usize) -> (String, String) {
 }
 
 fn direct(n: usize) -> Vec<Decl> {
-    use heather_k1::{CtorDecl, Env, FieldDecl, IndBlock, IndDecl, LevelExpr, Node};
-    use heather_k1_derive::{derive_decidable_eq, derive_ext};
-    let mut env = Env::default();
+    use heather_k1::{CtorDecl, FieldDecl, IndBlock, IndDecl, LevelExpr, Node};
+    use heather_k1_derive::{ArenaTarget, derive_decidable_eq_arena, derive_ext_arena};
+    use k1_arena::{Arena, check};
+    let mut db = Arena::new(false);
     let mut ds = Vec::with_capacity(2 * n);
     for i in 0..n {
         let record = i % 2 == 0;
@@ -75,11 +76,34 @@ fn direct(n: usize) -> Vec<Decl> {
                 ctors: vec![ctor; if record { 1 } else { 2 }],
             }],
         });
-        let id = env.add(&d, 100_000_000).unwrap().start;
+        let Decl::IndBlock(block) = &d else { unreachable!() };
+        let member = &block.members[0];
+        let ctors = member.ctors.iter().map(|c| check::CtorDecl {
+            fields: c.fields.iter().map(|f| {
+                let FieldDecl::Plain(e) = f else { unreachable!() };
+                check::FieldDecl::Plain(db.import(e).unwrap())
+            }).collect(),
+            result_indices: vec![],
+        }).collect();
+        let input = check::IndBlock {
+            univ_params: block.univ_params, params: vec![],
+            members: vec![check::IndDecl {
+                indices: vec![], sort: member.sort.clone(), ctors,
+            }],
+        };
+        let id = db.add_ind(&input, 100_000_000).unwrap().start;
+        let target = ArenaTarget { id, block, prefix: None };
+        let derive = if record { derive_ext_arena } else { derive_decidable_eq_arena };
+        let (_, decl) = derive(&mut db, target, 100_000_000).unwrap();
+        let (ty, body, reducible) = match decl {
+            check::Decl::Def(t, b) => (t, b, true),
+            check::Decl::Theorem(t, b) => (t, b, false),
+            check::Decl::Axiom(_) => panic!("unexpected axiom"),
+        };
         ds.push(d);
-        let derived = if record { derive_ext(&env, id) } else { derive_decidable_eq(&env, id) }.unwrap();
-        env.add(&derived, 100_000_000).unwrap();
-        ds.push(derived);
+        ds.push(Decl::Def {
+            univ_params: 0, ty: db.export(ty).unwrap(), body: db.export(body).unwrap(), reducible,
+        });
     }
     ds
 }

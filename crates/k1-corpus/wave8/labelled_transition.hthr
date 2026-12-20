@@ -1,0 +1,24 @@
+import support;
+fn trace<E>(label: Option<E>) -> List<E> {
+    match label {
+        None => Nil,
+        Some(e) => Cons(e, Nil),
+    }
+}
+fn events<E>(steps: List<Option<E>>) -> List<E> {
+    match steps {
+        Nil => Nil,
+        Cons(l, t) with (ih) => match l {
+            None => ih,
+            Some(e) => Cons(e, ih),
+        },
+    }
+}
+theorem trace_single<E>(l: Option<E>): events(Cons(l, Nil)) == trace(l) {
+    match l {
+        None => Refl(),
+        Some(e) => Refl(),
+    }
+}
+theorem silent<E>(t: List<Option<E>>): events(Cons(None, t)) == events(t) = Refl();
+theorem emit<E>(e: E, t: List<Option<E>>): events(Cons(Some(e), t)) == Cons(e, events(t)) = Refl();

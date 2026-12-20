@@ -1,0 +1,21 @@
+import support;
+inductive Fin: Nat -> Sort {
+    FZ(n: Nat): Fin(Succ(n)),
+    FS(n: Nat, i: Fin(n)): Fin(Succ(n)),
+}
+fn fin_val({n: Nat}, i: Fin(n)) -> Nat {
+    match i {
+        FZ(k) => 0,
+        FS(k, j) with (ih) => Succ(ih),
+    }
+}
+theorem fin_zero(n: Nat): fin_val(FZ(n)) == 0 = Refl();
+theorem fin_succ(n: Nat, i: Fin(n)): fin_val(FS(n, i)) == Succ(fin_val(i)) = Refl();
+theorem zero_bound(k: Nat): 0 < Succ(k) = omega();
+theorem succ_bound(i, k: Nat, h: i < k): Succ(i) < Succ(k) = omega();
+theorem fin_bound({n: Nat}, i: Fin(n)): fin_val(i) < n {
+    match i {
+        FZ(k) => zero_bound(k),
+        FS(k, j) with (ih) => succ_bound(fin_val(j), k, ih),
+    }
+}

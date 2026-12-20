@@ -57,3 +57,20 @@ fn atomic_rejection() {
     assert_eq!(m.len(), start + 1);
     assert_eq!(m.registry_delta().entries.len(), 1);
 }
+
+#[test]
+fn lazy_prefix_across_requests() {
+    let mut m = Module::default();
+    let mut batch = vec![];
+    for src in [
+        "inductive C { A, B } generate decidable_eq(C);",
+        "fn N -> Sort { Nat } struct P { x: N } generate ext(P);",
+        "struct Q { y: C } generate decidable_eq(Q); generate decidable_eq(P);",
+    ] {
+        m.extend_with(&parse_file(src), |d| batch.push(d)).unwrap();
+    }
+    let ds = m.reference_batch(0, &batch).unwrap();
+    let bytes = wire::encode(&ds).unwrap();
+    assert_eq!(wire::replay(&bytes, Default::default()).unwrap().len(), m.len());
+    assert_eq!(m.registry_delta().entries.len(), 4);
+}

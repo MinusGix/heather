@@ -1,0 +1,16 @@
+import support;
+fn model_put<V>(m: Nat -> Option<V>, k: Nat, v: V, i: Nat) -> Option<V> {
+    match same(i, k) {
+        True => Some(v),
+        False => m(i),
+    }
+}
+fn model_del<V>(m: Nat -> Option<V>, k, i: Nat) -> Option<V> {
+    match same(i, k) {
+        True => None,
+        False => m(i),
+    }
+}
+theorem put_hit<V>(m: Nat -> Option<V>, k: Nat, v: V): model_put(m, k, v, k) == Some(v) = by rw(same_self(k));
+theorem del_hit<V>(m: Nat -> Option<V>, k: Nat): model_del(m, k, k) == None = by rw(same_self(k));
+theorem put_miss<V>(m: Nat -> Option<V>, k, i: Nat, v: V, h: same(i, k) == False): model_put(m, k, v, i) == m(i) = by rw(h);

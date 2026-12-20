@@ -48,30 +48,43 @@ fn error(e: builder::Error) -> Box<Error> {
     err
 }
 
-// Keep arena roots until a generator needs the reference kernel. Replay each
-// accepted declaration once, including implicit helpers and earlier derives.
+// Index the original accepted blocks without materializing generated terms.
+// A reference prefix is needed only for field types requiring normalization.
 #[derive(Default)]
 pub(super) struct Prefix {
     pub(super) pending: Vec<Checked>,
+    indexed: usize,
+    slots: u32,
+    blocks: HashMap<u32, usize>,
+    replayed: usize,
     env: k::Env,
-    blocks: HashMap<u32, k::IndBlock>,
+}
+
+impl Prefix {
+    fn index(&mut self) {
+        for (i, d) in self.pending.iter().enumerate().skip(self.indexed) {
+            self.slots += match d {
+                Checked::Term(_) => 1,
+                Checked::Coind(b) => 2 + b.fields.len() as u32,
+                Checked::Block(b) => {
+                    self.blocks.insert(self.slots, i);
+                    b.members.iter().map(|m| 2 + m.ctors.len() as u32).sum()
+                }
+            };
+        }
+        self.indexed = self.pending.len();
+    }
 }
 
 impl Module {
-    fn sync_prefix(&mut self) -> Result<()> {
-        let start = self.derivations.env.len();
-        let ds = self.reference_batch(start, &self.derivations.pending)
-            .map_err(|e| error(e.into()))?;
-        for (i, d) in ds.into_iter().enumerate() {
-            let ids = self.derivations.env.add(&d, 100_000_000).map_err(|e| {
-                self.derivations.pending.drain(..i);
-                error(e.into())
-            })?;
-            if let k::Decl::IndBlock(block) = d {
-                self.derivations.blocks.insert(ids.start, block);
-            }
+    fn sync_prefix(&mut self, end: usize) -> Result<()> {
+        while self.derivations.replayed < end {
+            let d = &self.derivations.pending[self.derivations.replayed];
+            let decl = self.reference_input(d, self.arity(self.derivations.env.len() as u32))
+                .map_err(|e| error(e.into()))?;
+            self.derivations.env.add(&decl, 100_000_000).map_err(|e| error(e.into()))?;
+            self.derivations.replayed += 1;
         }
-        self.derivations.pending.clear();
         Ok(())
     }
 
@@ -80,25 +93,30 @@ impl Module {
         req.target = self.families.get(&target).ok_or("expected inductive target")?.owner.clone();
         let name = req.name();
         ensure(self.names.get(&name).is_none(), "duplicate generated name")?;
-        self.sync_prefix()?;
-        let prefix = &self.derivations;
-        let block = prefix.blocks.get(&target).ok_or("expected single inductive family")?;
-        let payload_hash = payload(block)?;
-        let d = if req.kind == "ext" {
-            builder::derive_ext(&prefix.env, target)
+        self.derivations.index();
+        let &index = self.derivations.blocks.get(&target).ok_or("expected single inductive family")?;
+        let d = &self.derivations.pending[index];
+        let k::Decl::IndBlock(block) = self.reference_input(d, self.arity(target))
+            .map_err(|e| error(e.into()))? else { return Err("expected inductive target".into()) };
+        let payload_hash = payload(&block)?;
+        let univ_params = block.univ_params;
+        let derive = if req.kind == "ext" {
+            builder::derive_ext_arena
         } else {
-            builder::derive_decidable_eq(&prefix.env, target)
-        }.map_err(error)?;
-        let k::Decl::Def { univ_params, .. } = d else { return Err("expected derived definition".into()) };
-        let cp = self.db.checkpoint();
-        let decl = match omega::term(&mut self.db, &d) {
-            Ok(term) => term,
-            Err(e) => {
-                self.db.rewind(cp).map_err(|e| error(e.into()))?;
-                return Err(error(e.into()))
-            }
+            builder::derive_decidable_eq_arena
         };
-        let id = self.db.add_checked(cp, univ_params, decl, GAS).map_err(|e| error(e.into()))?;
+        let input = builder::ArenaTarget { id: target, block: &block, prefix: None };
+        let (id, decl) = match derive(&mut self.db, input, GAS) {
+            Err(builder::Error::UnsupportedField) => {
+                // Fields can only reference globals preceding their block.
+                self.sync_prefix(index)?;
+                let input = builder::ArenaTarget {
+                    id: target, block: &block, prefix: Some(&self.derivations.env),
+                };
+                derive(&mut self.db, input, GAS)
+            }
+            result => result,
+        }.map_err(error)?;
         self.record_params(id..id + 1, univ_params);
         self.count = id as usize + 1;
         if let Decl::Def(_, body) = decl {

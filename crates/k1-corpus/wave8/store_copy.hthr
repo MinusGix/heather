@@ -1,0 +1,26 @@
+import support;
+struct Key {
+    index: Nat,
+    generation: Nat,
+}
+generate ext(Key);
+inductive Slot {
+    Free(g: Nat),
+    Live(g: Nat, v: Nat),
+}
+fn frees(n: Nat) -> List<Slot> {
+    match n {
+        Zero => Nil,
+        Succ(k) with (ih) => Cons(Free(0), ih),
+    }
+}
+theorem key_equal(a, b: Key, p: a.index == b.index, q: a.generation == b.generation): a == b = Key::ext(a, b, p, q);
+theorem frees_len(n: Nat): len(frees(n)) == n {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => lift_succ(len(frees(k)), k, ih),
+    }
+}
+theorem frees_cong(a, b: List<Slot>, h: a == b): len(a) == len(b) = by rw(h);
+theorem equal_lengths(x, y, a, b: Nat, p: a == x, q: b == y, r: a == b): x == y = omega();
+theorem frees_inj(x, y: Nat, h: frees(x) == frees(y)): x == y = equal_lengths(x, y, len(frees(x)), len(frees(y)), frees_len(x), frees_len(y), frees_cong(frees(x), frees(y), h));

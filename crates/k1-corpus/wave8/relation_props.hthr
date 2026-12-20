@@ -1,0 +1,14 @@
+import support;
+fn Reflexive<A>(r: A -> A -> Sort) -> Sort {
+    Pi(|x: A| r(x, x))
+}
+fn Transitive<A>(r: A -> A -> Sort) -> Sort {
+    Pi(|x: A| Pi(|y: A| Pi(|z: A| r(x, y) -> r(y, z) -> r(x, z))))
+}
+fn le_nat(a, b: Nat) -> Sort {
+    a <= b
+}
+theorem le_self(n: Nat): n <= n = omega();
+theorem le_chain(a, b, c: Nat, p: a <= b, q: b <= c): a <= c = omega();
+theorem nat_reflexive: Reflexive(le_nat) = le_self;
+theorem nat_transitive: Transitive(le_nat) = le_chain;

@@ -1,11 +1,27 @@
 # Typed K1 derivations
 
-Both builders take `(&heather_k1::Env, ind_id: u32)` and return
+The reference builders take `(&heather_k1::Env, ind_id: u32)` and return
 `Result<heather_k1::Decl, Error>`. Pass the **family** ID from a checked block.
 They build binders and applications in a fresh `k1_arena::Arena`, export the
 type and body, and call `Env::check_decl` without modifying the prefix.
 Publish the result with `Env::add` and retain it with its source prefix for replay.
 No parser, name lookup or extra globals are required.
+
+For a checked arena prefix, call `derive_decidable_eq_arena` or
+`derive_ext_arena` with a mutable arena, an `ArenaTarget` and a fuel limit.
+Pass the family ID and the corresponding original K1 block from that prefix.
+The arena exposes the signature but keeps constructor metadata private.
+Use `prefix: None` for primitive Nat, bare parameters and direct recursion.
+For closed fields requiring reduction or inference, supply `Some(&env)`
+covering the globals before the block. Without it those fields return
+`UnsupportedField`.
+
+The arena builders **publish** the declaration and return its slot and
+arena roots. They lower directly into the destination, share nodes within
+each root even when global interning is off, and check once with
+`Arena::add_checked`. Emission or check failure rewinds the unpublished
+inputs. The builder takes its own checkpoint, superseding any caller mark.
+Export roots only when a reference declaration is needed for wire encoding.
 
 ## Signatures
 
@@ -63,11 +79,12 @@ theorem same(a: Point, b: Point, p: a.x == b.x, q: a.y == b.y): a == b =
     Point::ext(a, b, p, q);
 ```
 
-The elaborator recognizes the parser's generator markers, resolves the family,
-and passes its checked prefix to the typed builder. It keeps accepted arena
-roots until the next request and extends a reference environment incrementally.
-The arena checks the imported term before publishing its name and registry row.
-Closed field aliases reducing to Nat or a supported nominal family also work.
+The elaborator indexes accepted blocks by their first slot and exports the
+requested block for its payload hash and constructor metadata. It publishes
+the name and registry row after the arena check succeeds. It retains accepted
+roots so that closed field aliases and earlier nominal fields can request
+a reference prefix lazily. That fallback replays through the declaration
+before the target, reusing any prefix already replayed.
 Unknown generators, malformed requests, unsupported targets and duplicate names
 return errors without publishing a declaration.
 
@@ -94,10 +111,14 @@ decidable equality. Each target gets one derived declaration. The benchmark
 checks that all paths produce equal target blocks, result types and transparency
 flags. It replays every encoded batch in a fresh reference kernel.
 
-* **Direct** builds blocks and declarations through the typed API, including
-  builder checks and publication with `Env::add`.
+* **Direct** originally checked the derived declaration with both
+  `Env::check_decl` and `Env::add`. The arena run imports the block fields,
+  checks the block with `add_ind`, publishes the derivation in the same
+  arena and exports its roots.
 * **Generate** parses targets and directives with syntax-v2 and runs the full
-  elab-v2-arena integration, including prefix replay and arena checking.
+  elab-v2-arena integration. The original path replayed the prefix, checked
+  the proof in the reference kernel and imported it for arena checking.
+  The benchmark targets now use the arena directly.
 * **Source** parses the same targets with explicit case splits and J proofs,
   then elaborates and checks them through elab-v2-arena.
 
@@ -105,6 +126,49 @@ Input strings are prepared before timing. Build includes checking, export
 where needed and wire encoding. Replay times `heather_k1::wire::replay`.
 Throughput counts derived declarations per total second. Each row shows
 the sample with median total time, with columns rounded independently.
+
+### Same-machine comparison
+
+Linux x86-64, Intel Xeon Platinum 8573C, four-CPU cgroup quota,
+rustc 1.100.1 (20ddd0171 2026-11-25), release profile, one benchmark thread.
+Each run used one warmup and five measured samples per path and size,
+rotating execution order. Peak RSS is Linux VmHWM for the entire test
+process across both sizes and all three paths. Compilation is outside the
+timings. These are fresh builds without K1DB cache hits.
+
+#### Before at `0128158e9`
+
+Peak RSS was 83,588 KiB.
+
+| Targets | Path | Build ms | Replay ms | Total ms | Decls/s | Wire bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 100 | Direct | 42.995 | 12.431 | 55.426 | 1804.2 | 115062 |
+| 100 | Generate | 61.818 | 13.042 | 74.860 | 1335.8 | 115112 |
+| 100 | Source | 25.587 | 10.487 | 36.074 | 2772.1 | 142719 |
+| 1000 | Direct | 394.914 | 154.773 | 549.687 | 1819.2 | 1150512 |
+| 1000 | Generate | 666.457 | 156.330 | 822.787 | 1215.4 | 1151012 |
+| 1000 | Source | 291.034 | 145.377 | 436.411 | 2291.4 | 1426904 |
+
+#### After arena checking
+
+Peak RSS was 79,584 KiB.
+
+| Targets | Path | Build ms | Replay ms | Total ms | Decls/s | Wire bytes |
+|---:|---|---:|---:|---:|---:|---:|
+| 100 | Direct | 22.789 | 15.633 | 38.422 | 2602.7 | 115062 |
+| 100 | Generate | 19.313 | 14.411 | 33.724 | 2965.3 | 115112 |
+| 100 | Source | 25.043 | 17.565 | 42.608 | 2347.0 | 142719 |
+| 1000 | Direct | 225.710 | 165.445 | 391.156 | 2556.5 | 1150512 |
+| 1000 | Generate | 231.657 | 146.780 | 378.437 | 2642.5 | 1151012 |
+| 1000 | Source | 324.982 | 146.724 | 471.706 | 2120.0 | 1426904 |
+
+At 1,000 targets total time fell 28.8% for direct and 54.0% for generate.
+In the after run they took 17.1% and 19.8% less time than explicit source,
+respectively. Direct wire output stayed 19.37% smaller than source.
+The unchanged source timings also varied between runs, so small differences
+between direct and generate should be interpreted cautiously.
+
+### Historical GO baseline at `2efda3049`
 
 Linux x86-64, AMD EPYC 9V74 80-Core Processor, four-CPU cgroup quota,
 rustc 1.100.1 (20ddd0171 2026-11-25), release profile, one benchmark thread.
@@ -119,6 +183,3 @@ order. Whole-process peak RSS was 68,200 KiB across all runs.
 | 1000 | Direct | 285.955 | 94.228 | 380.183 | 2630.3 | 1150512 |
 | 1000 | Generate | 448.773 | 103.208 | 551.981 | 1811.7 | 1151012 |
 | 1000 | Source | 232.695 | 87.141 | 319.835 | 3126.6 | 1426904 |
-
-Explicit source was fastest at both sizes. Typed output was about 19% smaller
-on the wire. These results measure fresh builds and exclude K1DB cache hits.
