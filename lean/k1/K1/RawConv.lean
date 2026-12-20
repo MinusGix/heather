@@ -53,44 +53,57 @@ theorem Link.ofType (e : ∀ {k ρ}, Fits k G ρ ρ →
   ofSame fun h => ⟨rank u + 1,_,.sort (u := u) (Nat.lt_succ_self _),
     .sort (u := u) (Nat.lt_succ_self _),e h⟩
 
-theorem Link.binders (a : Related G (.Sort u) A C) (b : Related (A :: G) (.Sort v) B E) :
-    Link G (.Sort (u.max v)) (.Pi A B) (.Pi C E) ∧
-    Link G (.Sort (u.max v)) (.Sigma A B) (.Sigma C E) := by
-  constructor <;> apply ofType <;> intro k ρ h
-  all_goals
-    rw [show rank (u.max v) = max (rank u) (rank v) from Level.eval_max _ _ _]
-    obtain ⟨D,l,r⟩ := universe_iff.mp (a.agree h)
-    have d := liftCode l (Nat.le_max_left _ (rank v))
-    have c := liftCode r (Nat.le_max_left _ (rank v))
-    obtain ⟨F,i,j,t⟩ := family (B := inst ρ B 1) (C := inst ρ E 1) d (by
-      intro x y z
-      rw [inst_body, inst_body]
-      have g := h.lift (Nat.le_max_left k (rank u))
-      have w := At.lift (n := rank u) ⟨D,l,l,z⟩ (Nat.le_max_right k _)
-      obtain ⟨T,o,s⟩ := universe_iff.mp (b.agree (.cons g w))
-      exact universe_iff.mpr ⟨T,liftCode o (Nat.le_max_right _ _),liftCode s (Nat.le_max_right _ _)⟩)
+theorem Related.binders (a : Related G (.Sort u) A C) (b : Related (A :: G) (.Sort v) B E) :
+    ∀ {k ρ}, Fits k G ρ ρ →
+      universeRel (rank (u.max v)) (inst ρ (.Pi A B)) (inst ρ (.Pi C E)) ∧
+      universeRel (rank (u.max v)) (inst ρ (.Sigma A B)) (inst ρ (.Sigma C E)) := by
+  intro k ρ h
+  rw [show rank (u.max v) = max (rank u) (rank v) from Level.eval_max _ _ _]
+  obtain ⟨D,l,r⟩ := universe_iff.mp (a.agree h)
+  have d := liftCode l (Nat.le_max_left _ (rank v))
+  have c := liftCode r (Nat.le_max_left _ (rank v))
+  obtain ⟨F,i,j,t⟩ := family (B := inst ρ B 1) (C := inst ρ E 1) d (by
+    intro x y z
+    rw [inst_body, inst_body]
+    have g := h.lift (Nat.le_max_left k (rank u))
+    have w := At.lift (n := rank u) ⟨D,l,l,z⟩ (Nat.le_max_right k _)
+    obtain ⟨T,o,s⟩ := universe_iff.mp (b.agree (.cons g w))
+    exact universe_iff.mpr ⟨T,liftCode o (Nat.le_max_right _ _),liftCode s (Nat.le_max_right _ _)⟩)
+  constructor
   · exact universe_iff.mpr ⟨fnTree D F,.pi d i t,.pi c j t⟩
   · exact universe_iff.mpr ⟨pairTree D F,.sigma d i t,.sigma c j t⟩
 
-theorem Link.identities (a : Related G (.Sort u) A C) (s : Related G A x z)
-    (t : Related G A y w) : Link G (.Sort u) (.Id A x y) (.Id C z w) ∧
-      Link G (.Sort u) (.SEq A x y) (.SEq C z w) := by
-  constructor <;> apply ofType <;> intro k ρ h
-  all_goals
-    obtain ⟨D,l,r⟩ := universe_iff.mp (a.agree h)
-    have i := (s.2 h).get l
-    have j := (t.2 h).get l
-    have d := stable l
-    have e : D [] (inst ρ x) (inst ρ y) = D [] (inst ρ z) (inst ρ w) :=
-      propext ⟨fun b => d.trans (d.symm i) (d.trans b j),
-        fun b => d.trans i (d.trans b (d.symm j))⟩
-    unfold inst at e
+theorem Link.binders (a : Related G (.Sort u) A C) (b : Related (A :: G) (.Sort v) B E) :
+    Link G (.Sort (u.max v)) (.Pi A B) (.Pi C E) ∧
+    Link G (.Sort (u.max v)) (.Sigma A B) (.Sigma C E) :=
+  ⟨ofType fun h => (Related.binders a b h).1, ofType fun h => (Related.binders a b h).2⟩
+
+theorem Related.identities (a : Related G (.Sort u) A C) (s : Related G A x z)
+    (t : Related G A y w) :
+    ∀ {k ρ}, Fits k G ρ ρ →
+      universeRel (rank u) (inst ρ (.Id A x y)) (inst ρ (.Id C z w)) ∧
+      universeRel (rank u) (inst ρ (.SEq A x y)) (inst ρ (.SEq C z w)) := by
+  intro k ρ h
+  obtain ⟨D,l,r⟩ := universe_iff.mp (a.agree h)
+  have i := (s.2 h).get l
+  have j := (t.2 h).get l
+  have d := stable l
+  have e : D [] (inst ρ x) (inst ρ y) = D [] (inst ρ z) (inst ρ w) :=
+    propext ⟨fun b => d.trans (d.symm i) (d.trans b j),
+      fun b => d.trans i (d.trans b (d.symm j))⟩
+  unfold inst at e
+  constructor
   · refine universe_iff.mpr ⟨_,.id l,?_⟩
     have o := d.based i
     unfold inst at o
     rw [e,o]; exact .id r
   · refine universe_iff.mpr ⟨_,.seq l,?_⟩
     rw [e]; exact .seq r
+
+theorem Link.identities (a : Related G (.Sort u) A C) (s : Related G A x z)
+    (t : Related G A y w) : Link G (.Sort u) (.Id A x y) (.Id C z w) ∧
+      Link G (.Sort u) (.SEq A x y) (.SEq C z w) :=
+  ⟨ofType fun h => (Related.identities a s t h).1, ofType fun h => (Related.identities a s t h).2⟩
 
 theorem Link.piEta (s : Related (A :: G) B (fresh f) (fresh g)) :
     Link G (.Pi A B) f g := by

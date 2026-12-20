@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 24 modules
-use only Lean and Std. The audit lists all 515 explicitly named public theorems.
+use only Lean and Std. The audit lists all 528 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -23,11 +23,14 @@ lake clean && lake build
 
 **Raw consistency is proved. Full raw ¬K and ¬UIP remain open.** For signatures without globals,
 [excluding three remaining transitions to closed Nat](#using-raw-soundness-at-the-transition) would prove
-both ¬K and ¬UIP. The reduction needs no normalization assumption.
+both ¬K and ¬UIP. Each transition alone is equivalent to the full
+obligation. A [test for lambda realizers](#where-a-closed-trace-can-lose-a-lambda-realizer)
+moves the problem back to the two projections and positive induction.
+The reduction needs no normalization assumption.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 515 public theorems are checked without admitted proofs or project axioms.
+All 528 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
@@ -35,12 +38,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 | 0 |
 | `Quot.sound` | 22 | 21 | 5 | 1 |
 | `propext` | 6 | 3 | 2 | 0 |
-| `propext`, `Quot.sound` | 406 | 230 | 13 | 101 |
+| `propext`, `Quot.sound` | 419 | 230 | 13 | 114 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
-| Total | 515 | 290 | 25 | 102 |
+| Total | 528 | 290 | 25 | 115 |
 
-The 102 theorems in the seven Raw modules use no choice. All ten additions
-since the 505-theorem audit use exactly `propext` and `Quot.sound`.
+The 115 theorems in the seven Raw modules use no choice. All thirteen additions
+since the 515-theorem audit use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1677,6 +1680,71 @@ source trace and typing premises for a pair, a squash introduction, or
 Nat induction at a positive index. `exclude_both_of_no_crossing` gives
 both syntax conclusions conditional on that exclusion. The pair of zeros
 above shows why dropping the trace premise would make exclusion false.
+
+### Why the three cases stand or fall together
+
+The following equivalences are constructive. Each keeps the source trace.
+
+```lean
+theorem crossing_iff_pair_trace : Crossing ↔ Trace bare [] (.Sigma .Nat .Nat)
+theorem crossing_iff_pack_trace : Crossing ↔ Trace bare [] (.Squash .Nat)
+theorem crossing_iff_positive : Crossing ↔ PositiveCrossing
+```
+
+From any crossing, follow the target computation to Nat. The pair of
+zeros gives the first equivalence. Pair zero with a packed zero to reach
+Squash Nat by `fst` and `pair`. For the third equivalence, `PositiveCrossing`
+is exactly the existential closure of the premises of `Crossing.succ`.
+The witness uses a type family defined by Nat elimination with value Nat
+at zero and constant successor value Squash Nat. Its step returns packed
+zero. Expand Squash Nat backwards to the family applied to one. This
+gives the required positive index, and determinism rules out a second
+computation to Nat. These extensions may revisit Nat. Excluding **any**
+of the unrestricted cases would prove the entire result.
+
+### Where a closed trace can lose a lambda realizer
+
+`AdmitsLambda T` says that whenever a decoding of T has an inhabited
+root, a raw lambda realizes it. This implication also holds for empty
+roots. `LambdaRealizer T` requires an actual witness. Its `shape` theorem
+gives a weak-head computation to Pi or a root relating every two raw
+expressions. Neither predicate asserts syntactic typing of the lambda.
+
+* Closing a Pi establishes the implication by eta expansion. Nat fails
+  it because zero realizes Nat and no lambda represents a number.
+* A stuck projection of a lambda realizes only types with total root
+  relation, by induction on decoding. If a lambda realizes a Sigma,
+  its first projection makes the domain total. Its second projection
+  makes the selected fiber total. Stability under related arguments
+  transfers this to the fiber at the actual first component. Thus
+  `Trace.pair` preserves the implication, including for dependent sums.
+* A typed pack supplies a realizer of the squash, which a lambda cannot
+  realize. Thus `Trace.pack` cannot cause the first loss either.
+* Universe comparison, both directions of residual comparison, J and
+  induction at numerical zero preserve the test through a shared tree.
+  Empty elimination and unpacking an empty squash contradict consistency.
+
+The sufficient open goal is **`¬ K1.Raw.LambdaExit`**. The two projection
+rules `Trace.fst` and `Trace.snd` move from a component to a Sigma with
+a typed inhabitant. The other possible exit moves from a positive motive
+instance to the instance at zero. In all three rules the source has
+a trace and an actual lambda realizer, and the target fails
+`AdmitsLambda`. For positive induction, `realizeNatMotive` propagates
+a raw realizer from zero along the typed step without requiring a
+typing derivation for that realizer.
+
+The induction proves double negation of the implication at closed
+destinations under exclusion of these exits. This suffices at Nat.
+It does not extract a first exit from an arbitrary trace or prove the
+converse. The new syntax conclusion remains conditional.
+
+```lean
+theorem no_crossing_of_no_lambda_exit (h : ¬ LambdaExit) : ¬ Crossing
+
+theorem exclude_both_of_no_lambda_exit {D : Signature} (h : ¬ LambdaExit)
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
+```
 
 ### Remaining work on independence
 
