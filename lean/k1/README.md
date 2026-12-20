@@ -1,24 +1,24 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All twelve modules
-use only Lean and Std. The audit lists all 291 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All thirteen modules
+use only Lean and Std. The audit lists all 306 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.GpdFull'
+  echo 'import K1.GpdSpine'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 291 public theorems are checked without admitted proofs or project axioms.
+All 306 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,11 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 181 | 117 | 13 |
+| `propext`, `Quot.sound` | 196 | 132 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 175 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 31 additions since the 260-theorem audit use exactly
+The 190 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 46 additions since the 260-theorem audit use exactly
 `propext` and `Quot.sound`. The 16 additions between the 244- and 260-theorem audits use exactly
 `propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
 The 36 additions between the 208- and 244-theorem audits use the same pair.
@@ -97,6 +97,9 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp.Core.Dependent.EqualType | `convert`, `symm`, `trans`, `beta`, `pi`, `sigma`, `piDomain`, `sigmaDomain`, `id` |
 | K1.Gpd.Interp.Core.Dependent.EqualTerm | `same`, `symm`, `trans`, `succ`, `beta`, `app`, `piEta`, `fst`, `appArg`, `snd`, `sigmaEta` |
 | K1.Gpd.Interp.Test | `exclude_k_ready`, `exclude_uip_ready` |
+| K1.Gpd.Interp.Test.Spine | `classify`, `higher_spine`, `k_spine`, `uip_spine`, `blocked_not_ready`, `typed_blocked`, `ready_obstacle` |
+| K1.Gpd.Interp.Test.Spine | `step_unique`, `whnf_unique`, `conv_tests`, `no_clash`, `no_obstacle`, `normal_higher` |
+| K1.Gpd.Interp.Test | `exclude_k_spine`, `exclude_uip_spine` |
 
 ## Groupoid fragment
 
@@ -1184,6 +1187,61 @@ theorem exclude_uip_ready
     ¬ HasType D [] f uipSchema
 ```
 
+### Raw typing and the forcing spine
+
+`K1.GpdSpine` works directly with the mutual recursor for `HasType`.
+In `Test.Spine`, a tower has only sort, variable and variable-based
+identity domains. Both test contexts and their tails are towers.
+`classify` follows the operand inspected by each eliminator. It uses no
+induction hypothesis for an uninspected argument, motive or branch.
+For `freshApp` it inspects the function in the tail and lifts the result
+through the shift. No general weakening lemma is assumed.
+
+```lean
+theorem k_spine (h : HasType D loops.raw e kGoal) :
+    Obstacle D loops.raw ∨ Advance D e ∨ Blocked e
+
+theorem uip_spine (h : HasType D twice.raw e uipGoal) :
+    Obstacle D twice.raw ∨ Advance D e ∨ Blocked e
+```
+
+These are unconditional. An `Obstacle` supplies an opaque global instance
+or a `Clash` in a context tail (possibly the whole context). A clash
+records a conversion between incompatible types or two conversions from
+one pair annotation, potentially at different universes. `Advance` records
+a `Step` anywhere along the forcing spine, including below either empty
+eliminator where ordinary `Step` stops. `Blocked` starts at J on a variable
+and allows arbitrary outer elimination frames.
+
+`typed_blocked` uses `Full.pathRec` with the generic loop, constant Nat
+motive and zero branch. This gives a typed normal term outside `Ready`
+even for an empty signature. Indeed `blocked_not_ready` rules out every
+blocked spine. Thus a normal `Ready` witness of either goal already yields
+an obstruction by `ready_obstacle`, without any `InFamily` assumption.
+
+`conv_tests` transports seven weak-head observations across arbitrary
+sort conversion zigzags given `Local`. The higher identity test inspects
+the base and endpoints for the two configurations used here, distinct
+variables or a variable versus reflexivity. Mere syntactic inequality
+would admit convertible endpoints. Determinism of `Step` and `Whnf`
+handles computation in both directions and prevents a diagonal from
+passing this test. `no_clash` also handles the two-universe pair case.
+
+For an empty signature, `Transparent` is immediate. The exact remaining
+inputs to `exclude_k_spine` and `exclude_uip_spine` are then
+
+1. Prove `StableTails` for the test context. On each tail, preserve
+   `Sees` across typed sort edges in `Pending` (change, application,
+   either projection, and identity congruence for the higher test).
+2. From the specialized judgment obtain a term at the same goal with
+   no `Advance` (`HasNormalRepresentative`). No reduction trace is required.
+3. For each `Blocked t` typed at that goal, produce `Covers` at `KFam`
+   or `UIPFam`. This is where a general interpretation of neutral J and
+   its surrounding eliminators is still needed.
+
+`normal_higher` proves that only this last class of normal terms needs
+coverage. Transparency alone gives no termination guarantee for definitions.
+
 ### Remaining work on independence
 
 The unconditional syntax-only refutations cover `Core.Deriv`. The
@@ -1192,9 +1250,9 @@ The unconditional syntax-only refutations cover `Core.Deriv`. The
 inhabitants of the schemas.
 
 For an empty or suitably sound signature, one still needs to produce a
-covered representative from each specialized raw judgment. In particular,
-`Ready` and `InFamily` do not follow here from raw typing. A general proof
-must align independently reconstructed meanings, handle noncanonical
+covered representative from each specialized raw judgment. The earlier
+`Ready` route needs a change of representative or a larger grammar.
+A general reconstruction proof must align independently reconstructed meanings, handle noncanonical
 annotations and fresh application, and interpret the last `TypeMatch`.
 The edge premise of `StableConv.ofConv` remains open for unrestricted
 `Edge`, including forcing positions. General contexts, levels, large
