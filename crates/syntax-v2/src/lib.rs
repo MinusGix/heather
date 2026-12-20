@@ -45,7 +45,7 @@ pub struct Ast<'s> {
     pub tokens: Vec<Token>,
     pub decls: Vec<Node<Decl>>,
     pub exprs: Vec<Node<Expr>>,
-    /// Declaration parameter defaults as (parameter type, value) pairs.
+    /// Declaration parameter and field defaults as (parameter type, value) pairs.
     /// Each ungrouped parameter has its own type expression ID.
     pub defaults: Vec<(ExprId, ExprId)>,
     /// Selective imports retain the module path in Item::Import.
@@ -61,6 +61,29 @@ pub struct Ast<'s> {
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Surface {
+    Character(ExprId),
+    DotHole(ExprId),
+    BorrowMut(ExprId),
+    ImplicitUnit(DeclId),
+    Record(DeclId),
+    Induction(ExprId),
+    PrefixCapture(ExprId),
+    DataRepr(DeclId),
+    WithinFor(ExprId, Name, ExprId),
+    Require(StmtId, Name),
+    Invert(StmtId, Vec<Name>),
+    RecordBind(StmtId, Vec<(Name, Name)>),
+    Decreasing(ExprId, Name),
+    /// Block tail obligations. True indicates a named decreasing clause.
+    Obligations(ExprId, Vec<(bool, Name, ExprId)>),
+    Codata(DeclId),
+    Generate(DeclId),
+    Varies(DeclId, Name),
+    /// True for a braced splice.
+    Splice(ExprId, bool),
+    Index(ExprId),
+    Range(ExprId, Name),
+    LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
     Tactics(DeclId),
     Class(DeclId, Vec<(ExprId, Option<Name>)>),

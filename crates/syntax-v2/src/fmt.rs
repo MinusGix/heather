@@ -3,6 +3,10 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Annotations<'a> {
+    extra: HashMap<ExprId, &'a Surface>,
+    statements: HashMap<StmtId, &'a Surface>,
+    loops: HashMap<StmtId, ExprId>,
+    varies: HashMap<DeclId, Name>,
     forms: HashMap<DeclId, &'a Surface>,
     modifiers: HashMap<DeclId, Name>,
     decreases: HashMap<DeclId, ExprId>,
@@ -32,6 +36,13 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Alias(n, op) => { a.aliases.insert(n.span.start, op); }
                 Output(n) => { a.outputs.insert(n.span.start); }
                 SpecField(n) => { a.specs.insert(n.span.start); }
+                Require(id, _) | Invert(id, _) | RecordBind(id, _) => { a.statements.insert(id, entry); }
+                Character(_) => {} // Literal symbols include their quotes.
+                DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) | Obligations(id, _) | Decreasing(id, _) | Induction(id) |
+                Index(id) | Splice(id, _) | Range(id, _) => { a.extra.insert(id, entry); }
+                Varies(id, n) => { a.varies.insert(id, n); }
+                LoopMeasure(id, e) => { a.loops.insert(id, e); }
+                ImplicitUnit(id) | DataRepr(id) | Record(id) | Codata(id) | Generate(id) |
                 Tactics(id) | Class(id, _) | Instance(id) | Section(id, _) |
                 Definition(id) | Designation(id, _) => { a.forms.insert(id, entry); }
             }
@@ -170,6 +181,14 @@ impl Printer<'_> {
                 if matches!(form, Some(Surface::Tactics(_))) { self.text(" for tactics"); }
                 self.text(";");
             }
+            Fn(h, ty, body) if matches!(form, Some(Surface::DataRepr(_))) => {
+                self.header("datarepr ", h); self.text(" for "); self.expr(*ty);
+                let Expr::Call(_, args) = &self.ast[*body].kind else { unreachable!() };
+                self.text(" { R := "); self.expr(args[0].kind.value);
+                self.text(", abs := "); self.expr(args[1].kind.value);
+                self.text(", mk "); self.name(args[2].kind.name.unwrap());
+                self.text(" := "); self.expr(args[2].kind.value); self.text(" }");
+            }
             Fn(h, ty, body) if matches!(form, Some(Surface::Instance(_))) => {
                 self.text("instance"); self.parameters(&h.params);
                 self.text(" "); self.expr(*ty); self.text(" ");
@@ -190,7 +209,9 @@ impl Printer<'_> {
                 self.text(" = "); self.expr(*body); self.text(";");
             }
             Fn(h, ty, body) => {
-                self.header("fn ", h); self.text(" -> "); self.expr(*ty); self.measure(id);
+                self.header("fn ", h);
+                if !matches!(form, Some(Surface::ImplicitUnit(_))) { self.text(" -> "); self.expr(*ty); }
+                self.measure(id);
                 self.text(" "); self.expr(*body);
             }
             Theorem(h, ty, proof) => {
@@ -201,9 +222,14 @@ impl Printer<'_> {
                     self.text(" "); self.expr(*proof);
                 } else { self.text(" = "); self.expr(*proof); self.text(";"); }
             }
+            Axiom(h, ty) if matches!(form, Some(Surface::Generate(_))) => {
+                self.header("generate ", h); self.text("("); self.expr(*ty); self.text(");");
+            }
             Axiom(h, ty) => { self.header("axiom ", h); self.annotation(Some(*ty)); self.text(";"); }
             Inductive(h, ty, ctors) => {
-                self.header("inductive ", h); self.annotation(*ty); self.text(" ");
+                self.header(if matches!(form, Some(Surface::Codata(_))) { "codata " } else { "inductive " }, h);
+                if let Some(&n) = self.notes.varies.get(&id) { self.text(" varies "); self.name(n); }
+                self.annotation(*ty); self.text(" ");
                 self.braces(|p| for c in ctors {
                     p.line(); p.name(c.kind.name); p.params(&c.kind.params, false);
                     p.annotation(c.kind.result); p.text(",");
@@ -218,7 +244,7 @@ impl Printer<'_> {
                             if let Some(n) = tag { p.text(" as "); p.name(n); }
                         });
                     }
-                } else { self.header("struct ", h); }
+                } else { self.header(if matches!(form, Some(Surface::Record(_))) { "record " } else { "struct " }, h); }
                 self.annotation(*ty); self.fields(fs, ": ");
             }
             Coinductive(h, ty, fs) => {
@@ -249,7 +275,9 @@ impl Printer<'_> {
         self.braces(|p| for f in fs {
             p.line();
             if p.notes.specs.contains(&f.kind.name.span.start) { p.text("spec "); }
-            p.name(f.kind.name); p.text(sep); p.expr(f.kind.value); p.text(",");
+            p.name(f.kind.name); p.text(sep); p.expr(f.kind.value);
+            if let Some(&e) = p.defaults.get(&f.kind.value) { p.text(" := "); p.expr(e); }
+            p.text(",");
         });
     }
 
@@ -278,13 +306,31 @@ impl Printer<'_> {
                 self.name(name); self.annotation(ty); self.text(" := "); self.expr(value);
             }
             Assign(x, y) => { self.expr(x); self.text(" = "); self.expr(y); }
-            Eval(x) => self.expr(x),
+            Eval(x) => match self.notes.statements.get(&id) {
+                Some(Surface::Require(_, n)) => {
+                    self.text("require "); self.name(*n); self.text(": "); self.expr(x);
+                }
+                Some(Surface::Invert(_, names)) => {
+                    self.text("invert "); self.expr(x);
+                    if !names.is_empty() {
+                        self.text(" as "); self.list(names, ", ", |p, &n| p.name(n));
+                    }
+                }
+                Some(Surface::RecordBind(_, fields)) => {
+                    self.text("let { ");
+                    self.list(fields, ", ", |p, &(f, n)| { p.name(f); p.text(" := "); p.name(n); });
+                    self.text(" } := "); self.expr(x);
+                }
+                _ => self.expr(x),
+            },
             Return(x) => {
                 self.text("return");
                 if let Some(x) = x { self.text(" "); self.expr(x); }
             }
             While(x, body) => {
-                self.text("while "); self.expr(x); self.text(" "); self.expr(body); return;
+                self.text("while "); self.expr(x);
+                if let Some(&e) = self.notes.loops.get(&id) { self.text(" decreases "); self.expr(e); }
+                self.text(" "); self.expr(body); return;
             }
             For { iter, capture, body } => {
                 self.text("for "); self.expr(iter); self.capture(capture);
@@ -315,11 +361,15 @@ impl Printer<'_> {
             match &self.ast[id].kind {
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
+                Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
+                Group(x) if let Some(Surface::Decreasing(_, name)) = self.notes.extra.get(&id) => {
+                    todo.extend([E(*x), S(" decreasing "), S(self.ast[name.kind])]);
+                }
                 Group(x) => todo.extend([S("("), E(*x), S(")")]),
                 Tuple(xs) | Universes(_, xs) => {
                     if let Universes(f, _) = self.ast[id].kind {
@@ -356,12 +406,31 @@ impl Printer<'_> {
                     self.text("∃ "); self.name(param.kind.name); self.text(": ");
                     todo.extend([E(param.kind.ty), S(", "), E(*body)]);
                 }
+                Call(_, args) if let Some(form) = self.notes.extra.get(&id) => {
+                    let first = E(args[0].kind.value);
+                    match form {
+                        Surface::BorrowMut(_) => todo.extend([S("&mut "), first]),
+                        Surface::WithinFor(_, name, ty) => {
+                            todo.extend([S("within "), first, S(" for "), S(self.ast[name.kind]),
+                                S(": "), E(*ty), S(" "), E(args[1].kind.value)]);
+                        }
+                        Surface::Splice(_, true) => todo.extend([S("${"), first, S("}")]),
+                        Surface::Splice(_, false) => todo.extend([S("$"), first]),
+                        Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
+                        Surface::Range(_, op) => {
+                            let Lambda(params, body) = &self.ast[args[2].kind.value].kind else { unreachable!() };
+                            self.name(*op); self.text(" "); self.name(params[0].kind.name);
+                            todo.extend([S(" < "), E(args[1].kind.value), S(", "), E(*body)]);
+                        }
+                        _ => unreachable!(),
+                    }
+                }
                 Call(_, args) if self.notes.worlds.contains(&id) => {
                     todo.extend([S("within "), E(args[0].kind.value), S(" "), E(args[1].kind.value)]);
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
-                    && matches!(self.ast[op.kind], "∙" | "⊓" | "⊔" | "⁻¹" | "<-") =>
+                    && matches!(self.ast[op.kind], "∙" | "⊓" | "⊔" | "⁻¹" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^") =>
                 {
                     let op = self.ast[op.kind];
                     let x = E(args[0].kind.value);
@@ -398,8 +467,13 @@ impl Printer<'_> {
                 Lambda(ps, x) => { self.params(ps, true); todo.push(E(*x)); }
                 By(x) => { self.text("by "); self.expr(*x); }
                 If { cond, capture, yes, no } => {
-                    self.text("if "); self.expr(*cond);
-                    if let Some(n) = capture { self.capture(*n); }
+                    self.text("if ");
+                    if let Some(n) = capture && matches!(self.notes.extra.get(&id), Some(Surface::PrefixCapture(_))) {
+                        self.name(*n); self.text(": "); self.expr(*cond);
+                    } else {
+                        self.expr(*cond);
+                        if let Some(n) = capture { self.capture(*n); }
+                    }
                     self.text(" "); self.expr(*yes); self.text(" else "); self.expr(*no);
                 }
                 Corec { target, init, fields } => {
@@ -407,7 +481,9 @@ impl Printer<'_> {
                     self.fields(fields, " => ");
                 }
                 Match(x, names, motive, arms) => {
-                    self.text("match ");
+                    self.text(if matches!(self.notes.extra.get(&id), Some(Surface::Induction(_))) {
+                        "induct "
+                    } else { "match " });
                     if self.notes.bindings.contains(&id) { self.text("<- "); }
                     let equation = self.notes.equations.get(&id).copied();
                     if let Some(n) = equation { self.name(n); self.text(": "); }
@@ -434,6 +510,12 @@ impl Printer<'_> {
                 Block(stmts, tail) => self.braces(|p| {
                     for &s in stmts { p.line(); p.stmt(s); }
                     if let Some(x) = tail { p.line(); p.expr(*x); }
+                    if let Some(Surface::Obligations(_, entries)) = p.notes.extra.get(&id) {
+                        for &(decreasing, name, value) in entries {
+                            p.line(); p.text(if decreasing { "on decreasing " } else { "on ?" });
+                            p.name(name); p.text(" := "); p.expr(value); p.text(";");
+                        }
+                    }
                 }),
             }
             todo[mark..].reverse();
