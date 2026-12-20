@@ -69,3 +69,22 @@ theorem k0_ctx_wf_of_def_eq_ty(env: K0Env,reg: K0DefEqRegular(env),ctx: K0Ctx,n:
         },
     }
 }
+
+// Project the domain and tail together by transporting the sorted witness.
+fn domainEvidence(env: K0Env,xs: K0Ctx) → Sort {
+    match xs { Nil => Empty, Cons(a,ctx) => SortedType(env,ctx,a) }
+}
+theorem k0_ctx_domain_at(env: K0Env,ctx: K0Ctx,d: K0Expr,n: Nat):
+    K0Valid(n,env,k0_ctx_push(ctx,d),JCtxWF) → SortedType(env,ctx,d) {
+    match n {
+        Zero => |h: Empty| ElimEmpty(|z: Empty| SortedType(env,ctx,d),h),
+        Succ(k) => |h: K0Valid(Succ(k),env,k0_ctx_push(ctx,d),JCtxWF)| match h {
+            CWNil(eq) => ElimEmpty(|z: Empty| SortedType(env,ctx,d),
+                J(|t: K0Ctx,p: k0_ctx_push(ctx,d) == t| match t { Nil => Empty, Cons(_,_) => Unit },Triv,eq)),
+            CWCons(base,a,l,eq,wf,ht) => {
+                let s: SortedType(env,base,a) = MkSortedType(l,MkDerivation(k,ht));
+                J(|t: K0Ctx,p: k0_ctx_push(base,a) == t| domainEvidence(env,t),s,sym<K0Ctx>(eq))
+            },
+        },
+    }
+}

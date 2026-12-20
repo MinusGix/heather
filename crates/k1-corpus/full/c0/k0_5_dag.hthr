@@ -39,3 +39,158 @@ fn k05_check_node_body → Stmt {
 }
 theorem k05_add_10(x: Nat): (x+5)+10 == (((x+5)+2)+3)+5 = ring();
 theorem k05_add_195(x,n: Nat,h:n == 194): (x+5)+195 == (((x+5)+n)+1)+0 = omega();
+
+
+// Program syntax up to register selection. Keep statement blocks intact so
+// code layout and lowering can traverse the same program.
+inductive DagInsn {
+    Statements(body: Stmt), TestSelf(slot: Slot), ExitZero(label: Nat),
+    ReadWord(dst: Slot,base: Slot), Invoke(label: Nat), Back(label: Nat),
+    Result(slot: Slot), SkipTo(label: Nat), ReturnDag, EndDag,
+}
+inductive DagProg {
+    StartDag,
+    EmitDag(prev: DagProg, label: Option<Nat>, ins: DagInsn),
+}
+fn emitDag(p: DagProg,i: DagInsn) → DagProg { EmitDag(p,None,i) }
+
+fn k05_prog_init → DagProg { emitDag(StartDag, Statements(k05_init_stmt)) }
+fn k05_prog_tested → DagProg { EmitDag(k05_prog_init, Some(1), TestSelf(S1)) }
+fn k05_prog_branched → DagProg { emitDag(k05_prog_tested, ExitZero(2)) }
+fn k05_prog_l0 → DagProg { emitDag(k05_prog_branched, ReadWord(S4, S0)) }
+fn k05_prog_a0 → DagProg { emitDag(k05_prog_l0, Statements(k05_ptr_step_stmt)) }
+fn k05_prog_l1 → DagProg { emitDag(k05_prog_a0, ReadWord(S5, S0)) }
+fn k05_prog_a1 → DagProg { emitDag(k05_prog_l1, Statements(k05_ptr_step_stmt)) }
+fn k05_prog_l2 → DagProg { emitDag(k05_prog_a1, ReadWord(S6, S0)) }
+fn k05_prog_a2 → DagProg { emitDag(k05_prog_l2, Statements(k05_ptr_step_stmt)) }
+fn k05_prog_called → DagProg { emitDag(k05_prog_a2, Invoke(3)) }
+fn k05_prog_looped → DagProg { emitDag(k05_prog_called, Back(1)) }
+fn k05_prog_ret_val → DagProg { EmitDag(k05_prog_looped, Some(2), Result(S3)) }
+fn k05_prog_skip_callee → DagProg { emitDag(k05_prog_ret_val, SkipTo(4)) }
+
+fn k05_dag_acyclic_prog → DagProg {
+    let callee_body = EmitDag(k05_prog_skip_callee, Some(3), Statements(k05_check_node_body));
+    let callee_ret = emitDag(callee_body, ReturnDag);
+    EmitDag(callee_ret, Some(4), EndDag)
+}
+
+fn loadWidth(a: Atom) → Nat { match a { Imm(_) => 10, Var(_) => 3 } }
+fn dagStmtWidth(s: Stmt) → Nat {
+    match s {
+        Nop => 0,
+        Assign(d,a) => loadWidth(a),
+        Bin(d,op,a,b) => loadWidth(a)+loadWidth(b)+6,
+        SelectEq(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
+        SelectLt(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
+        Seq(a,b) with (x,y) => x+y,
+    }
+}
+fn dagWidth(i: DagInsn) → Nat {
+    match i {
+        Statements(s) => dagStmtWidth(s),
+        TestSelf(s) => 3, ExitZero(l) => 2, ReadWord(d,b) => 3,
+        Invoke(l) => 5, Back(l) => 2, Result(s) => 3, SkipTo(l) => 5,
+        ReturnDag => 1, EndDag => 0,
+    }
+}
+fn dagSize(p: DagProg) → Nat {
+    match p { StartDag => 0, EmitDag(q,l,i) with (n) => n+dagWidth(i) }
+}
+fn dagLabel(p: DagProg,key: Nat) → Nat {
+    match p {
+        StartDag => 0,
+        EmitDag(q,l,i) with (prev) => match l {
+            None => prev,
+            Some(k) => match k0_nat_eqb(k,key) { True => dagSize(q), False => prev },
+        },
+    }
+}
+theorem k05_callee_body_len: dagStmtWidth(k05_check_node_body) == 194 { Refl() }
+theorem k05_lbl3_eq: dagLabel(k05_dag_acyclic_prog,3) == dagSize(k05_prog_skip_callee) { Refl() }
+theorem k05_lbl4_eq: dagLabel(k05_dag_acyclic_prog,4) == dagSize(k05_dag_acyclic_prog) { Refl() }
+theorem k05_call_d_eq: dagSize(k05_prog_a2)+5+10 == dagSize(k05_prog_skip_callee) { Refl() }
+theorem k05_skip_d_eq: dagSize(k05_prog_ret_val)+5+195 == dagSize(k05_dag_acyclic_prog) { Refl() }
+
+fn k05_check_node_hexPart192 → List<Nat> {
+    Cons(137,Cons(193,Nil))
+}
+fn k05_check_node_hexPart176 → List<Nat> {
+    Cons(137,Cons(200,Cons(72,Cons(185,Cons(1,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(72,Cons(41,Cons(200,Cons(73,k05_check_node_hexPart192))))))))))))))))
+}
+fn k05_check_node_hexPart160 → List<Nat> {
+    Cons(185,Cons(1,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(72,Cons(1,Cons(200,Cons(73,Cons(137,Cons(194,Cons(76,k05_check_node_hexPart176))))))))))))))))
+}
+fn k05_check_node_hexPart144 → List<Nat> {
+    Cons(76,Cons(137,Cons(216,Cons(76,Cons(137,Cons(249,Cons(72,Cons(33,
+        Cons(200,Cons(73,Cons(137,Cons(195,Cons(76,Cons(137,Cons(208,Cons(72,k05_check_node_hexPart160))))))))))))))))
+}
+fn k05_check_node_hexPart128 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(77,Cons(137,
+        Cons(255,Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(66,Cons(250,k05_check_node_hexPart144))))))))))))))))
+}
+fn k05_check_node_hexPart112 → List<Nat> {
+    Cons(137,Cons(224,Cons(72,Cons(185,Cons(2,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(72,Cons(186,Cons(1,Cons(0,k05_check_node_hexPart128))))))))))))))))
+}
+fn k05_check_node_hexPart96 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(66,Cons(250,Cons(76,k05_check_node_hexPart112))))))))))))))))
+}
+fn k05_check_node_hexPart80 → List<Nat> {
+    Cons(240,Cons(76,Cons(137,Cons(209,Cons(72,Cons(186,Cons(1,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(73,Cons(191,k05_check_node_hexPart96))))))))))))))))
+}
+fn k05_check_node_hexPart64 → List<Nat> {
+    Cons(68,Cons(250,Cons(76,Cons(137,Cons(216,Cons(76,Cons(137,Cons(249,
+        Cons(72,Cons(33,Cons(200,Cons(73,Cons(137,Cons(195,Cons(76,Cons(137,k05_check_node_hexPart80))))))))))))))))
+}
+fn k05_check_node_hexPart48 → List<Nat> {
+    Cons(1,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(77,Cons(137,Cons(255,Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,k05_check_node_hexPart64))))))))))))))))
+}
+fn k05_check_node_hexPart32 → List<Nat> {
+    Cons(250,Cons(76,Cons(137,Cons(224,Cons(72,Cons(185,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(72,Cons(186,k05_check_node_hexPart48))))))))))))))))
+}
+fn k05_check_node_hexPart16 → List<Nat> {
+    Cons(73,Cons(191,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(66,k05_check_node_hexPart32))))))))))))))))
+}
+fn k05_check_node_hex → List<Nat> {
+    Cons(76,Cons(137,Cons(232,Cons(76,Cons(137,Cons(209,Cons(72,Cons(186,
+        Cons(1,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k05_check_node_hexPart16))))))))))))))))
+}
+
+fn k05_dag_acyclic_hexPart96 → List<Nat> {
+    Cons(235,Cons(178,Cons(76,Cons(137,Cons(216,Cons(233,Cons(195,Cons(0,
+        Cons(0,Cons(0,append<Nat>(k05_check_node_hex,Cons(195,Nil))))))))))))
+}
+fn k05_dag_acyclic_hexPart80 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(72,Cons(1,Cons(200,
+        Cons(73,Cons(137,Cons(192,Cons(232,Cons(10,Cons(0,Cons(0,Cons(0,k05_dag_acyclic_hexPart96))))))))))))))))
+}
+fn k05_dag_acyclic_hexPart64 → List<Nat> {
+    Cons(1,Cons(200,Cons(73,Cons(137,Cons(192,Cons(77,Cons(139,Cons(48,
+        Cons(76,Cons(137,Cons(192,Cons(72,Cons(185,Cons(8,Cons(0,Cons(0,k05_dag_acyclic_hexPart80))))))))))))))))
+}
+fn k05_dag_acyclic_hexPart48 → List<Nat> {
+    Cons(139,Cons(40,Cons(76,Cons(137,Cons(192,Cons(72,Cons(185,Cons(8,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(72,k05_dag_acyclic_hexPart64))))))))))))))))
+}
+fn k05_dag_acyclic_hexPart32 → List<Nat> {
+    Cons(185,Cons(8,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(72,Cons(1,Cons(200,Cons(73,Cons(137,Cons(192,Cons(77,k05_dag_acyclic_hexPart48))))))))))))))))
+}
+fn k05_dag_acyclic_hexPart16 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(77,Cons(133,Cons(201,Cons(116,
+        Cons(73,Cons(77,Cons(139,Cons(32,Cons(76,Cons(137,Cons(192,Cons(72,k05_dag_acyclic_hexPart32))))))))))))))))
+}
+fn k05_dag_acyclic_hex → List<Nat> {
+    Cons(73,Cons(186,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(73,Cons(187,Cons(1,Cons(0,Cons(0,Cons(0,k05_dag_acyclic_hexPart16))))))))))))))))
+}
+
+theorem calleeVectorSize: len(k05_check_node_hex) == dagStmtWidth(k05_check_node_body) { Refl() }
+theorem dagVectorSize: len(k05_dag_acyclic_hex) == dagSize(k05_dag_acyclic_prog) { Refl() }

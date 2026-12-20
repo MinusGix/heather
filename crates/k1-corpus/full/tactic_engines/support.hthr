@@ -150,3 +150,5 @@ theorem put_ok<A>(p: Nat -> A -> Sort, m: NatMap<A>, k: Nat, x: A,
     old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) {
     |i: Nat| put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
 }
+
+inductive Choice<P,Q> { Left(p: P), Right(q: Q) }

@@ -896,3 +896,5 @@ fn loopFlag(done,pending,err: Nat) → Bool {
         None => False, Some(r) => k0_nat_eqb(r(7),1),
     }
 }
+
+fn k0_5_whnf_prog → Prog { compile_sysv_fn(Start,0,1,12,k0_5_whnf_body,S0).prog }

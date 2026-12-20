@@ -881,3 +881,13 @@ fn infer_hi_fcmd → FCmd { compile_hfn_body(3, infer_hi_hbody, HVar(3)) }
 fn check_deps_fcmd → FCmd { compile_hfn_body(3, check_deps_hbody, HVar(6)) }
 fn check_env_fcmd → FCmd { compile_hfn_body(3, check_env_hbody, HVar(11)) }
 theorem checkReturn: compile_hexpr(HVar(3),0) == FReload(S0,3) { Refl() }
+
+fn LBL_CHECK_ENV → Nat { 35 }
+fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
+    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, infer_sort_fcmd);
+    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, check_fcmd);
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, infer_fcmd);
+    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, infer_hi_fcmd);
+    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, check_deps_fcmd);
+    compile_c0_fn(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, check_env_fcmd)
+}

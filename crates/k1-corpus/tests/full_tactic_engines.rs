@@ -15,6 +15,17 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/tactic_engines");
 // Registrations with a definition contribute one function each.
 fn port_name(name: &str) -> &str {
     match name {
+        "HGRefs::with_under" => "with_under",
+        "RingNat::hyp" => "nat_hyp",
+        "RingExpr::add_left_comm_rel" => "add_left_comm_rel",
+        "RingExpr::mul_left_comm_rel" => "mul_left_comm_rel",
+        "RingExpr::of_nat_add" => "of_nat_add",
+        "RingExpr::of_nat_mul" => "of_nat_mul",
+        "RingExpr::of_nat_succ" => "of_nat_succ",
+        "RingExpr::hyp_add_rel" => "hyp_add_rel",
+        "RingExpr::hyp_rel" => "hyp_rel",
+        "RingPoly::mono_basis_rel" => "mono_basis_rel",
+        "RingPoly::pow_add_rel" => "pow_add_rel",
         "RingExpr::eval" => "expr_eval",
         "RingExpr::eval_rel" => "expr_eval_rel",
         "RingPoly::eval_rel" => "poly_eval_rel",
@@ -135,10 +146,10 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
             "simp_laws" => (8, 8, 0),
             "simp" => (19, 25, 0),
             "cutsat_diag" => (31, 31, 0),
-            "ring" => (50, 92, 11),
-            "cutsat_cert" => (87, 230, 6),
-            "cutsat_solver" => (53, 140, 0),
-            "hgrind_core" => (69, 191, 23),
+            "ring" => (60, 92, 21),
+            "cutsat_cert" => (106, 230, 25),
+            "cutsat_solver" => (114, 140, 0),
+            "hgrind_core" => (106, 191, 28),
             _ => panic!("unaccounted module {}", file.name),
         }
     );
@@ -181,11 +192,12 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 317);
+    assert_eq!(mapped, 444);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
+    assert_eq!(env.len(), 1072);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
@@ -232,6 +244,11 @@ const PROBLEMS: &[(&str, bool)] = &[
     ("split_valid", true),
     ("split_invalid", false),
     ("solver_clash", true),
+    ("eliminate_clash", true),
+    ("unit_priority", true),
+    ("residue_found", true),
+    ("residue_excluded", false),
+    ("merge_literals", true),
     ("fits", true),
     ("overflows", false),
     ("relaxed", true),

@@ -146,3 +146,47 @@ fn resolution_error() -> Bool {
         Refused(_, _) => False, Accepted(_) => False
     }
 }
+
+// The two inequalities have no constant conflict before elimination.
+// Feed the produced combination back into the independent certificate checker.
+fn eliminate_clash() -> Bool {
+    let x = to_poly(IAtom(0));
+    let y = to_poly(ISub(IConst(OfNat(1)),IAtom(0)));
+    let rows = [MkRow(0,CLe(x)),MkRow(1,CLe(y))];
+    let part = partition_var(0,rows,MkVarPart(Nil,Nil,Nil,Nil));
+    let out = fm_eliminate(0,part.los,part.his,part.others,Nil,2,1);
+    let normed = normalize_rows(out.rows,Nil,out.steps_rev,out.next_id);
+    match normed.clash {
+        None => False,
+        Some(p) => check_proof(db_of_list([CLe(x),CLe(y)],0,vacant()),wrap_steps_rev(normed.steps_rev,p)),
+    }
+}
+
+// Prefer the variable in the divisibility constraint.
+fn unit_priority() -> Bool {
+    let a = CEq(to_poly(IAtom(0)));
+    let b = CEq(to_poly(IAtom(1)));
+    let d = CDvd(3,to_poly(IAtom(1)));
+    match find_unit_eq([MkRow(0,a),MkRow(1,b),MkRow(2,d)]) {
+        Some(u) => same(u.var,1),
+        None => False,
+    }
+}
+fn residue_in_range(hi: Nat) -> Bool {
+    let p = to_poly(ISub(IAtom(0),IConst(OfNat(2))));
+    let ds = [MkPair(MkRow(0,CDvd(3,p)),MkPair(3,p))];
+    match find_valid_val_in(1,0,OfNat(3),OfNat(hi),ds,Nil) {
+        Some(x) => izero(iadd(x,NegSucc(4))),
+        None => False,
+    }
+}
+fn residue_found() -> Bool { residue_in_range(5) }
+fn residue_excluded() -> Bool { residue_in_range(4) }
+
+// Distinct handles with equal literal heads should share a node.
+fn merge_literals() -> Bool {
+    let start = MkMergeAcc(Nil,0,empty_build(),Nil,0);
+    let nodes = [MkSNode(4,SLit(7),Nil,Nil),MkSNode(5,SLit(7),Nil,Nil),MkSNode(6,SLit(8),Nil,Nil)];
+    let out = merge_snap_go(nodes,start);
+    both(same(out.s_len,2),nat_list_eq(out.rm_rev,[1,0,0]))
+}

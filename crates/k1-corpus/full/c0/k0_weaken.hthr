@@ -193,3 +193,25 @@ theorem k0_weak_has_type_base(env: K0Env, closed: K0EnvClosed(env), local: K0Exp
                 h1.right(cut, ok), h2.right(cut, ok)),
     }
 }
+
+theorem insertBudget(n,m: Nat): m <= Succ(n+m) = omega();
+theorem k0_weak_context(env: K0Env,x: K0Expr,extra,n: Nat,ctx: K0Ctx,
+    step: CtxWFStep(env,K0WeakPremise(env,x,extra,n),ctx),cut: Nat):
+    K0InsertOk(env,x,extra,cut,ctx) →
+    K0Valid(Succ(n+extra),env,k0_insert(x,cut,ctx),JCtxWF) {
+    match cut {
+        Zero => |ok: K0InsertOk(env,x,extra,0,ctx)|
+            k0_valid_mono(env,extra,Succ(n+extra),insertBudget(n,extra),k0_ctx_push(ctx,x),JCtxWF,ok),
+        Succ(c) => |ok: K0InsertOk(env,x,extra,Succ(c),ctx)| match step {
+            CWNil(eq) => ElimEmpty(|z: Empty| K0Valid(Succ(n+extra),env,k0_insert(x,Succ(c),ctx),JCtxWF),
+                J(|t: K0Ctx,p: ctx == t| K0InsertOk(env,x,extra,Succ(c),t),ok,eq)),
+            CWCons(base,a,l,eq,wf,ht) => {
+                let sub = J(|t: K0Ctx,p: ctx == t| K0InsertOk(env,x,extra,Succ(c),t),ok,eq);
+                let dst = k0_ctx_push(base,a);
+                let h: K0Valid(Succ(n+extra),env,k0_insert(x,Succ(c),dst),JCtxWF) =
+                    CWCons(k0_insert(x,c,base),k0_lift(a,1,c),l,Refl(),wf.right(c,sub),ht.right(c,sub));
+                J(|t: K0Ctx,p: dst == t| K0Valid(Succ(n+extra),env,k0_insert(x,Succ(c),t),JCtxWF),h,sym<K0Ctx>(eq))
+            },
+        },
+    }
+}

@@ -644,3 +644,903 @@ fn cs_try_native_diag(run: Native, n: Nat, rows: List<Row>, next: Nat) -> Native
 fn cs_try_native(run: Native, n: Nat, rows: List<Row>, next: Nat) -> Option<CProof> {
     native_proof(cs_try_native_diag(run, n, rows, next))
 }
+
+// Stage-zero normalization and variable selection.
+struct NormOut {
+    rows: List<Row>,
+    steps_rev: List<CStep>,
+    next_id: Nat,
+    clash: Option<CProof>,
+}
+
+fn has_tighter_unit_le(rows: List<Row>, v: Nat, coeff, c: Int) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(q) => match q.terms {
+                Cons(t, Nil) => match both(same(t.var,v),both(izero(iadd(t.coeff,ineg(coeff))),ile(c,q.const))) {
+                    True => True,
+                    False => ih,
+                },
+                _ => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn keep_le_row(r: Row, p: CPoly, acc: List<Row>) → List<Row> {
+    match p.terms {
+        Cons(t, Nil) => match has_tighter_unit_le(acc, t.var, t.coeff, p.const) {
+            True => acc,
+            False => Cons(r, acc),
+        },
+        _ => Cons(r, acc),
+    }
+}
+
+fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat) → NormOut {
+    match rows generalizing (acc, steps_rev, nid) {
+        Nil => MkNormOut(reverse<Row>(acc), steps_rev, nid, None),
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(p) => match p.terms {
+                Nil => match ile(OfNat(1),p.const) {
+                    True => MkNormOut(Nil, steps_rev, nid, Some(PFalseLe(r.id))),
+                    False => ih(acc, steps_rev, nid), // tautology `c <= 0` with `c <= 0`
+                },
+                Cons(_, _) => {
+                    let g = terms_gcd(p.terms, 0);
+                    match g {
+                        Succ(Succ(gm)) => {
+                            let dm = Succ(gm);
+                            match fast_terms_div_pos(dm, p.terms) {
+                                Some(qs) => {
+                                    let p2 = MkCPoly(qs, fast_ceil_div_pos(p.const, dm));
+                                    let st = STightenLe(nid, g, r.id);
+                                    ih(keep_le_row(MkRow(nid, CLe(p2)), p2, acc), Cons(st, steps_rev), nid + 1)
+                                },
+                                None => ih(Cons(r, acc), steps_rev, nid),
+                            }
+                        },
+                        _ => ih(Cons(r, acc), steps_rev, nid),
+                    }
+                },
+            },
+            CEq(p) => match p.terms {
+                Nil => match izero(p.const) {
+                    False => MkNormOut(Nil, steps_rev, nid, Some(PFalseEq(r.id))),
+                    True => ih(acc, steps_rev, nid), // tautology `0 = 0`
+                },
+                Cons(_, _) => {
+                    let g = terms_gcd(p.terms, 0);
+                    match g {
+                        Succ(Succ(gm)) => {
+                            let dm = Succ(gm);
+                            match izero(fast_int_mod_pos(p.const, g)) {
+                                False => match fast_terms_div_pos(dm, p.terms) {
+                                    Some(qs) => {
+                                        // Parity contradiction: `g ∣ (g * qs + const)` and `g ∣ (g * qs)` => `g ∣ const`!
+                                        let id1 = nid;
+                                        let id2 = nid + 1;
+                                        let id3 = nid + 2;
+                                        let s1 = SDvdFromEq(id1, g, r.id);
+                                        let s2 = SDvdTriv(id2, g, MkCPoly(qs, OfNat(0)));
+                                        let s3 = SCombDvd(id3, g, OfNat(1), id1, NegSucc(0), id2);
+                                        MkNormOut(Nil, Cons(s3, Cons(s2, Cons(s1, steps_rev))), nid + 3, Some(PFalseDvd(id3)))
+                                    },
+                                    None => ih(Cons(r, acc), steps_rev, nid),
+                                },
+                                True => match fast_terms_div_pos(dm, p.terms) {
+                                    Some(qs) => {
+                                        let p2 = MkCPoly(qs, fast_int_div_pos(p.const, g));
+                                        let st = SDivEq(nid, g, r.id);
+                                        ih(Cons(MkRow(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
+                                    },
+                                    None => ih(Cons(r, acc), steps_rev, nid),
+                                },
+                            }
+                        },
+                        _ => ih(Cons(r, acc), steps_rev, nid),
+                    }
+                },
+            },
+            CDvd(d, p) => match d {
+                Zero => ih(acc, steps_rev, nid),
+                Succ(_) => match p.terms {
+                    Nil => match izero(fast_int_mod_pos(p.const, d)) {
+                        False => MkNormOut(Nil, steps_rev, nid, Some(PFalseDvd(r.id))),
+                        True => ih(acc, steps_rev, nid),
+                    },
+                    Cons(_, _) => {
+                        let qt = dvd_quot_terms(d, p.terms);
+                        let qc = int_trunc_div_pos(p.const, d);
+                        let need_red: Bool = match qt {
+                            Cons(_, _) => True,
+                            Nil => neg(izero(qc)),
+                        };
+                        match need_red {
+                            False => ih(Cons(r, acc), steps_rev, nid),
+                            True => {
+                                let qp = MkCPoly(qt, qc);
+                                let id1 = nid;
+                                let id2 = nid + 1;
+                                let s1 = SDvdTriv(id1, d, qp);
+                                let p2 = comb(OfNat(1), p, NegSucc(0), linear_scale(qp, OfNat(d)));
+                                let s2 = SCombDvd(id2, d, OfNat(1), r.id, NegSucc(0), id1);
+                                let srev2 = Cons(s2, Cons(s1, steps_rev));
+                                match p2.terms {
+                                    Nil => match izero(fast_int_mod_pos(p2.const, d)) {
+                                        False => MkNormOut(Nil, srev2, nid + 2, Some(PFalseDvd(id2))),
+                                        True => ih(acc, srev2, nid + 2),
+                                    },
+                                    Cons(_, _) => ih(Cons(MkRow(id2, CDvd(d, p2)), acc), srev2, nid + 2),
+                                }
+                            },
+                        }
+                    },
+                },
+            },
+            CNe(_) => ih(Cons(r, acc), steps_rev, nid),
+            COrLe(_, _) => ih(Cons(r, acc), steps_rev, nid),
+        },
+    }
+}
+
+// Helpers for `CDvd` Gaussian elimination and sub-sum upper-bound derivation.
+struct DvdCutOut { rows: List<Row>, steps_rev: List<CStep>, next_id: Nat, changed: Bool }
+
+fn find_unit_term(ts: List<CTerm>) → Option<Pair<Nat, Int>> {
+    match ts {
+        Nil => None,
+        Cons(t, rest) with (ih) => match same(int_abs_nat(t.coeff),1) {
+            True => Some(MkPair(t.var, t.coeff)),
+            False => ih,
+        },
+    }
+}
+
+fn has_tighter_le(rows: List<Row>, target: CPoly) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(q) => match linear_add(q,linear_neg(target)).terms {
+                Nil => match ile(target.const,q.const) {
+                    True => True,
+                    False => ih,
+                },
+                Cons(_, _) => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn has_dvd_poly(rows: List<Row>, d: Nat, p: CPoly) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CDvd(d2, q) => match both(same(d2,d), either(is_zero(linear_add(p,linear_neg(q))), is_zero(linear_add(p,q)))) {
+                True => True,
+                False => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn count_dvds(rows: List<Row>, acc: Nat) → Nat {
+    match rows generalizing (acc) {
+        Nil => acc,
+        Cons(r, rest) with (ih) => match r.atom {
+            CDvd(_, _) => ih(acc + 1),
+            _ => ih(acc),
+        },
+    }
+}
+
+fn poly_mod_pos(d: Nat, p: CPoly) → CPoly {
+    MkCPoly(
+        terms_add(p.terms, terms_scale(ineg(OfNat(d)), dvd_quot_terms(d, p.terms))),
+        iadd(p.const,ineg(imul(OfNat(d),int_trunc_div_pos(p.const,d)))),
+    )
+}
+
+fn has_dvd_poly_mod(rows: List<Row>, d: Nat, p: CPoly) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CDvd(d2, q) => match both(same(d2,d), either(is_zero(poly_mod_pos(d, linear_add(p,linear_neg(q)))), is_zero(poly_mod_pos(d, linear_add(p,q))))) {
+                True => True,
+                False => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+
+struct SubsumCand { row_id: Nat, poly: CPoly, scale: Nat, covered: Nat }
+
+struct DeriveLeOut { id: Nat, poly: CPoly, steps_rev: List<CStep>, next_id: Nat }
+
+fn find_antisym_pair(r1: Row, p1: CPoly, scan: List<Row>) → Option<Nat> {
+    match scan {
+        Nil => None,
+        Cons(r2, rest) with (ih) => match r2.atom {
+            CLe(p2) => match terms_same_shape(p1.terms, p2.terms) {
+                False => ih,
+                True => match is_zero(linear_add(p1,p2)) {
+                    True => Some(r2.id),
+                    False => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_antisym(rows: List<Row>) → Option<Pair<Row, Nat>> {
+    match rows {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(p) => match find_antisym_pair(r, p, rest) {
+                Some(id2) => Some(MkPair(r, id2)),
+                None => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+// Find a `CEq(p)` with a unit variable (`|coeff| == 1`) for clean substitution.
+// Prefer a unit variable that appears in a `CDvd` row so modular congruences
+// (e.g. `8 ∣ slot - band` + `slot = 8*g + lane`) reduce directly instead of
+// substituting away a tightly bounded remainder like `lane`.
+struct UnitEq { row: Row, poly: CPoly, var: Nat, coeff: Int }
+
+fn var_in_any_dvd(v: Nat, rows: List<Row>) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CDvd(_, p) => match izero(poly_var_coeff(p.terms, v)) {
+                True => ih,
+                False => True,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_unit_term_in_dvd(ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, Int>> {
+    match ts {
+        Nil => None,
+        Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff),1), var_in_any_dvd(t.var, all)) {
+            True => Some(MkPair(t.var, t.coeff)),
+            False => ih,
+        },
+    }
+}
+
+fn var_in_any_or(v: Nat, rows: List<Row>) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            COrLe(p1, p2) => match both(izero(poly_var_coeff(p1.terms, v)), izero(poly_var_coeff(p2.terms, v))) {
+                True => ih,
+                False => True,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn poly_in_any_or(ts: List<CTerm>, all: List<Row>) → Bool {
+    match ts {
+        Nil => False,
+        Cons(t, rest) with (ih) => match var_in_any_or(t.var, all) {
+            True => True,
+            False => ih,
+        },
+    }
+}
+
+fn find_unit_eq_dvd(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
+    match scan {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match poly_in_any_or(p.terms, all) {
+                True => ih,
+                False => match find_unit_term_in_dvd(p.terms, all) {
+                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    None => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_unit_eq_any(rows: List<Row>, all: List<Row>) → Option<UnitEq> {
+    match rows {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match poly_in_any_or(p.terms, all) {
+                True => ih,
+                False => match find_unit_term(p.terms) {
+                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    None => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn var_in_any_ne(v: Nat, rows: List<Row>) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CNe(p) => match izero(poly_var_coeff(p.terms, v)) {
+                True => ih,
+                False => True,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, Int>> {
+    match ts {
+        Nil => None,
+        Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff),1), both(var_in_any_dvd(t.var, all), neg(var_in_any_ne(t.var, all)))) {
+            True => Some(MkPair(t.var, t.coeff)),
+            False => ih,
+        },
+    }
+}
+
+fn find_unit_term_no_ne(ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, Int>> {
+    match ts {
+        Nil => None,
+        Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff),1), neg(var_in_any_ne(t.var, all))) {
+            True => Some(MkPair(t.var, t.coeff)),
+            False => ih,
+        },
+    }
+}
+
+fn find_unit_eq_dvd_no_ne(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
+    match scan {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match poly_in_any_or(p.terms, all) {
+                True => ih,
+                False => match find_unit_term_in_dvd_no_ne(p.terms, all) {
+                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    None => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_unit_eq_no_ne(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
+    match scan {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match poly_in_any_or(p.terms, all) {
+                True => ih,
+                False => match find_unit_term_no_ne(p.terms, all) {
+                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    None => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn var_in_other_eq(skip_id: Nat, v: Nat, rows: List<Row>) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match same(r.id,skip_id) {
+            True => ih,
+            False => match r.atom {
+                CEq(p) => match izero(poly_var_coeff(p.terms, v)) {
+                    True => ih,
+                    False => True,
+                },
+                _ => ih,
+            },
+        },
+    }
+}
+
+fn find_unit_term_in_other_eq(skip_id: Nat, ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, Int>> {
+    match ts {
+        Nil => None,
+        Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff),1), both(var_in_other_eq(skip_id, t.var, all), neg(var_in_any_ne(t.var, all)))) {
+            True => Some(MkPair(t.var, t.coeff)),
+            False => ih,
+        },
+    }
+}
+
+fn find_unit_eq_shared(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
+    match scan {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match poly_in_any_or(p.terms, all) {
+                True => ih,
+                False => match find_unit_term_in_other_eq(r.id, p.terms, all) {
+                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    None => ih,
+                },
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_unit_eq(rows: List<Row>) → Option<UnitEq> {
+    match find_unit_eq_dvd_no_ne(rows, rows) {
+        Some(ue) => Some(ue),
+        None => match find_unit_eq_dvd(rows, rows) {
+            Some(ue) => Some(ue),
+            None => match find_unit_eq_shared(rows, rows) {
+                Some(ue) => Some(ue),
+                None => match find_unit_eq_no_ne(rows, rows) {
+                    Some(ue) => Some(ue),
+                    None => find_unit_eq_any(rows, rows),
+                },
+            },
+        },
+    }
+}
+
+// Substitute `ue` (`c*v + rest = 0`, `|c| = 1`) into all other `CLe`/`CEq`/`CDvd` rows.
+// `CNe` rows that mention `v` are kept as-is (handled by `PSplitNe` later, or wait:
+// if we keep `ue` in DB, `PSplitNe` turns `CNe` into `CLe` which immediately gets eliminated!).
+struct SubstOut { rows: List<Row>, steps_rev: List<CStep>, next_id: Nat }
+
+fn nat_in(xs: List<Nat>, x: Nat) → Bool {
+    match xs {
+        Nil => False,
+        Cons(y, rest) with (ih) => match same(y,x) { True => True, False => ih },
+    }
+}
+
+fn collect_vars_terms(ts: List<CTerm>, acc: List<Nat>) → List<Nat> {
+    match ts generalizing (acc) {
+        Nil => acc,
+        Cons(t, rest) with (ih) => match nat_in(acc, t.var) {
+            True => ih(acc),
+            False => ih(Cons(t.var, acc)),
+        },
+    }
+}
+
+fn collect_le_vars(rows: List<Row>, acc: List<Nat>) → List<Nat> {
+    match rows generalizing (acc) {
+        Nil => acc,
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(p) => ih(collect_vars_terms(p.terms, acc)),
+            _ => ih(acc),
+        },
+    }
+}
+
+fn count_pos_neg(v: Nat, rows: List<Row>, pos: Nat, neg: Nat) → Pair<Nat, Nat> {
+    match rows generalizing (pos, neg) {
+        Nil => MkPair(pos, neg),
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(p) => {
+                let c = poly_var_coeff(p.terms, v);
+                match c {
+                    OfNat(Succ(_)) => ih(pos + 1, neg),
+                    NegSucc(_) => ih(pos, neg + 1),
+                    OfNat(Zero) => ih(pos, neg),
+                }
+            },
+            _ => ih(pos, neg),
+        },
+    }
+}
+
+fn pick_best_var(vars: List<Nat>, rows: List<Row>, best_v: Nat, best_cost: Nat) → Nat {
+    match vars generalizing (best_v, best_cost) {
+        Nil => best_v,
+        Cons(v, rest) with (ih) => {
+            let pn = count_pos_neg(v, rows, 0, 0);
+            let cost = times(pn.fst,pn.snd);
+            match leb(cost,best_cost) {
+                True => ih(v, cost),
+                False => ih(best_v, best_cost),
+            }
+        },
+    }
+}
+
+// Partition `rows` wrt variable `v`: lower bounds (`c < 0`), upper bounds (`c > 0`), and other rows.
+struct VarPart {
+    los: List<Pair<Row, CPoly>>,
+    his: List<Pair<Row, CPoly>>,
+    others: List<Row>,
+    dvds_v: List<Pair<Row, Pair<Nat, CPoly>>>,
+}
+
+fn partition_var(v: Nat, rows: List<Row>, p: VarPart) → VarPart {
+    match rows generalizing (p) {
+        Nil => p,
+        Cons(r, rest) with (ih) => match r.atom {
+            CLe(poly) => {
+                let c = poly_var_coeff(poly.terms, v);
+                match c {
+                    OfNat(Succ(_)) => ih(MkVarPart(p.los, Cons(MkPair(r, poly), p.his), p.others, p.dvds_v)),
+                    NegSucc(_) => ih(MkVarPart(Cons(MkPair(r, poly), p.los), p.his, p.others, p.dvds_v)),
+                    OfNat(Zero) => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
+                }
+            },
+            CDvd(d, poly) => {
+                let c = poly_var_coeff(poly.terms, v);
+                match izero(c) {
+                    True => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
+                    False => ih(MkVarPart(p.los, p.his, p.others, Cons(MkPair(r, MkPair(d, poly)), p.dvds_v))),
+                }
+            },
+            _ => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
+        },
+    }
+}
+
+// Fourier–Motzkin cross-product of `los` and `his` on variable `v`.
+struct FMOut { rows: List<Row>, steps_rev: List<CStep>, next_id: Nat }
+
+struct Bounds { lo: Option<Int>, hi: Option<Int> }
+
+fn find_violated_ne(rows: List<Row>, m: List<Pair<Nat, Int>>) → Option<Row> {
+    match rows {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            CNe(p) => match izero(eval_poly_model(p, m)) {
+                True => Some(r),
+                False => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn find_violated_or(rows: List<Row>, m: List<Pair<Nat, Int>>) → Option<Row> {
+    match rows {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            COrLe(p1, p2) => match both(int_is_pos(eval_poly_model(p1, m)), int_is_pos(eval_poly_model(p2, m))) {
+                True => Some(r),
+                False => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+
+fn eq_mentions_var(v: Nat, rows: List<Row>) → Bool {
+    match rows {
+        Nil => False,
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match izero(poly_var_coeff(p.terms, v)) {
+                True => ih,
+                False => True,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn eq_mentions_any_var(ts: List<CTerm>, all: List<Row>) → Bool {
+    match ts {
+        Nil => False,
+        Cons(t, rest) with (ih) => match eq_mentions_var(t.var, all) {
+            True => True,
+            False => ih,
+        },
+    }
+}
+
+fn find_or_blocking_eq(scan: List<Row>, all: List<Row>) → Option<Row> {
+    match scan {
+        Nil => None,
+        Cons(r, rest) with (ih) => match r.atom {
+            COrLe(p1, p2) => match either(eq_mentions_any_var(p1.terms, all), eq_mentions_any_var(p2.terms, all)) {
+                True => Some(r),
+                False => ih,
+            },
+            _ => ih,
+        },
+    }
+}
+
+fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat) → SubstOut {
+    match rows generalizing (acc, steps_rev, nid) {
+        Nil => MkSubstOut(reverse<Row>(acc), steps_rev, nid),
+        Cons(r, rest) with (ih) => match same(r.id,ue.row.id) {
+            True => ih(acc, steps_rev, nid),
+            False => match r.atom {
+                CLe(p) => {
+                    let a = poly_var_coeff(p.terms, ue.var);
+                    match izero(a) {
+                        True => ih(Cons(r, acc), steps_rev, nid),
+                        False => {
+                            let k = match ue.coeff { OfNat(_) => ineg(a), NegSucc(_) => a };
+                            let p2 = linear_add(p,linear_scale(ue.poly,k));
+                            let st = SSubstLe(nid, r.id, k, ue.row.id);
+                            ih(Cons(MkRow(nid, CLe(p2)), acc), Cons(st, steps_rev), nid + 1)
+                        },
+                    }
+                },
+                CEq(p) => {
+                    let a = poly_var_coeff(p.terms, ue.var);
+                    match izero(a) {
+                        True => ih(Cons(r, acc), steps_rev, nid),
+                        False => {
+                            let k = match ue.coeff { OfNat(_) => ineg(a), NegSucc(_) => a };
+                            let p2 = comb(OfNat(1), p, k, ue.poly);
+                            let st = SCombEq(nid, OfNat(1), r.id, k, ue.row.id);
+                            ih(Cons(MkRow(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
+                        },
+                    }
+                },
+                CDvd(d, p) => {
+                    let a = poly_var_coeff(p.terms, ue.var);
+                    match izero(a) {
+                        True => ih(Cons(r, acc), steps_rev, nid),
+                        False => match d {
+                            Zero => ih(Cons(r, acc), steps_rev, nid),
+                            Succ(_) => {
+                                let k = match ue.coeff { OfNat(_) => ineg(a), NegSucc(_) => a };
+                                let p2 = linear_add(p,linear_scale(ue.poly,k));
+                                let st = SSubstDvd(nid, r.id, k, ue.row.id);
+                                ih(Cons(MkRow(nid, CDvd(d, p2)), acc),
+                                    Cons(st, steps_rev), nid + 1)
+                            },
+                        },
+                    }
+                },
+                CNe(_) => ih(Cons(r, acc), steps_rev, nid),
+                COrLe(_, _) => ih(Cons(r, acc), steps_rev, nid),
+            },
+        },
+    }
+}
+
+// Convert any non-unit `CEq(p)` into two `CLe`s (`p <= 0` and `-p <= 0`) when no unit eq exists.
+fn expand_non_unit_eqs(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, changed: Bool) → DvdCutOut {
+    match rows generalizing (acc, steps_rev, nid, changed) {
+        Nil => MkDvdCutOut(reverse<Row>(acc), steps_rev, nid, changed),
+        Cons(r, rest) with (ih) => match r.atom {
+            CEq(p) => match find_unit_term(p.terms) {
+                Some(_) => ih( Cons(r, acc), steps_rev, nid, changed),
+                None => {
+                    let s1 = SEqToLe(nid, r.id, False);
+                    let s2 = SEqToLe(nid + 1, r.id, True);
+                    ih(
+                        Cons(MkRow(nid + 1, CLe(linear_neg(p))), Cons(MkRow(nid, CLe(p)), acc)),
+                        Cons(s2, Cons(s1, steps_rev)), nid + 2, True)
+                },
+            },
+            _ => ih( Cons(r, acc), steps_rev, nid, changed),
+        },
+    }
+}
+
+fn fm_pair_one(v: Nat, lo: Pair<Row, CPoly>, his: List<Pair<Row, CPoly>>,
+    acc: List<Row>, steps_rev: List<CStep>, nid: Nat, cap: Nat) → FMOut {
+    match his generalizing (acc, steps_rev, nid, cap) {
+        Nil => MkFMOut(acc, steps_rev, nid),
+        Cons(hi, rest) with (ih) => match cap {
+            Zero => MkFMOut(acc, steps_rev, nid),
+            Succ(cp) => {
+                let a = int_abs_nat(poly_var_coeff(lo.snd.terms, v)); // > 0
+                let b = int_abs_nat(poly_var_coeff(hi.snd.terms, v)); // > 0
+                let g = nat_gcd(a, b);
+                let a_red = match g { Zero => a, Succ(_) => divmod(a,g).fst };
+                let b_red = match g { Zero => b, Succ(_) => divmod(b,g).fst };
+                let p_new = comb(OfNat(b_red), lo.snd, OfNat(a_red), hi.snd);
+                let skip_taut: Bool = match p_new.terms {
+                    Nil => neg(int_is_pos(p_new.const)),
+                    Cons(_, _) => has_tighter_le(acc, p_new),
+                };
+                match skip_taut {
+                    True => ih(acc, steps_rev, nid, cap),
+                    False => {
+                        let st = SCombLe(nid, b_red, lo.fst.id, a_red, hi.fst.id);
+                        ih(Cons(MkRow(nid, CLe(p_new)), acc), Cons(st, steps_rev), nid + 1, cp)
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn fm_eliminate(v: Nat, los: List<Pair<Row, CPoly>>, his: List<Pair<Row, CPoly>>,
+    acc: List<Row>, steps_rev: List<CStep>, nid: Nat, cap: Nat) → FMOut {
+    match los generalizing (acc, steps_rev, nid) {
+        Nil => MkFMOut(acc, steps_rev, nid),
+        Cons(lo, rest) with (ih) => {
+            let r1 = fm_pair_one(v, lo, his, acc, steps_rev, nid, cap);
+            ih(r1.rows, r1.steps_rev, r1.next_id)
+        },
+    }
+}
+fn poly_without_v_eval(v: Nat, p: CPoly, m: List<Pair<Nat, Int>>) → Int {
+    let c = poly_var_coeff(p.terms, v);
+    let p_no_v = linear_add(p,MkCPoly([MkCTerm(ineg(c),v)],OfNat(0)));
+    eval_poly_model(p_no_v, m)
+}
+
+fn tight_lo(v: Nat, los: List<Pair<Row, CPoly>>, m: List<Pair<Nat, Int>>, cur: Option<Int>) → Option<Int> {
+    match los generalizing (cur) {
+        Nil => cur,
+        Cons(entry, rest) with (ih) => {
+            let p = entry.snd;
+            let a = int_abs_nat(poly_var_coeff(p.terms, v));
+            match a {
+                Zero => ih(cur),
+                Succ(am) => {
+                    let r = poly_without_v_eval(v, p, m);
+                    let lb = fast_ceil_div_pos(r, am);
+                    let cur2 = match cur {
+                        None => Some(lb),
+                        Some(old) => match ile(old,lb) { True => Some(lb), False => Some(old) },
+                    };
+                    ih(cur2)
+                },
+            }
+        },
+    }
+}
+
+fn tight_hi(v: Nat, his: List<Pair<Row, CPoly>>, m: List<Pair<Nat, Int>>, cur: Option<Int>) → Option<Int> {
+    match his generalizing (cur) {
+        Nil => cur,
+        Cons(entry, rest) with (ih) => {
+            let p = entry.snd;
+            let b = int_abs_nat(poly_var_coeff(p.terms, v));
+            match b {
+                Zero => ih(cur),
+                Succ(bm) => {
+                    let s = poly_without_v_eval(v, p, m);
+                    let ub = floor_div_pos(ineg(s), bm);
+                    let cur2 = match cur {
+                        None => Some(ub),
+                        Some(old) => match ile(ub,old) { True => Some(ub), False => Some(old) },
+                    };
+                    ih(cur2)
+                },
+            }
+        },
+    }
+}
+
+fn check_dvds_at(v: Nat, val: Int, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Bool {
+    let m2 = Cons(MkPair(v, val), m);
+    match dvds {
+        Nil => True,
+        Cons(entry, rest) with (ih) => {
+            let dp = entry.snd;
+            let d = dp.fst;
+            let p = dp.snd;
+            match d {
+                Zero => ih,
+                Succ(_) => match izero(fast_int_mod_pos(eval_poly_model(p,m2),d)) {
+                    False => False,
+                    True => ih,
+                },
+            }
+        },
+    }
+}
+
+// If `dvds` contains a unit-coefficient congruence `d ∣ (c * v + rest)` with
+// `|c| = 1` and `d > 0`, return `Some(MkPair(d, rem))` with `rem ∈ [0, d)` such
+// that every valid `v` satisfies `v ≡ rem (mod d)`.
+fn find_unit_dvd_residue(v: Nat, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Pair<Nat, Int>> {
+    match dvds {
+        Nil => None,
+        Cons(entry, rest) with (ih) => {
+            let d = entry.snd.fst;
+            let p = entry.snd.snd;
+            let c = poly_var_coeff(p.terms, v);
+            match d {
+                Zero => ih,
+                Succ(_) => match izero(iadd(c,NegSucc(0))) {
+                    True => Some(MkPair(d, fast_int_mod_pos(ineg(poly_without_v_eval(v,p,m)), d))),
+                    False => match izero(iadd(c,OfNat(1))) {
+                        True => Some(MkPair(d, fast_int_mod_pos(poly_without_v_eval(v, p, m), d))),
+                        False => ih,
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn find_valid_val_step_in(fuel: Nat, v: Nat, cur: Int, hi: Int, step: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match fuel generalizing (cur) {
+        Zero => None,
+        Succ(f) with (ih) => match ile(cur,hi) {
+            False => None,
+            True => match check_dvds_at(v, cur, dvds, m) {
+                True => Some(cur),
+                False => ih(iadd(cur,step)),
+            },
+        },
+    }
+}
+
+fn find_valid_val_step_up(fuel: Nat, v: Nat, cur: Int, step: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match fuel generalizing (cur) {
+        Zero => None,
+        Succ(f) with (ih) => match check_dvds_at(v, cur, dvds, m) {
+            True => Some(cur),
+            False => ih(iadd(cur,step)),
+        },
+    }
+}
+
+fn find_valid_val_step_down(fuel: Nat, v: Nat, cur: Int, step: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match fuel generalizing (cur) {
+        Zero => None,
+        Succ(f) with (ih) => match check_dvds_at(v, cur, dvds, m) {
+            True => Some(cur),
+            False => ih(iadd(cur,ineg(step))),
+        },
+    }
+}
+
+// Search for a valid integer `val` in `[lo, hi]` satisfying `dvds_v`, jumping
+// directly to the residue class in O(1) when a unit congruence (e.g. `2^w ∣ ...`)
+// is present.
+fn find_valid_val_in(fuel: Nat, v: Nat, cur: Int, hi: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match find_unit_dvd_residue(v, dvds, m) {
+        Some(hit) => {
+            let d = hit.fst;
+            let rem = hit.snd;
+            let start = iadd(cur,fast_int_mod_pos(iadd(rem,ineg(cur)),d));
+            find_valid_val_step_in(fuel, v, start, hi, OfNat(d), dvds, m)
+        },
+        None => find_valid_val_step_in(fuel, v, cur, hi, OfNat(1), dvds, m),
+    }
+}
+
+fn find_valid_val_up(fuel: Nat, v: Nat, cur: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match find_unit_dvd_residue(v, dvds, m) {
+        Some(hit) => {
+            let d = hit.fst;
+            let rem = hit.snd;
+            let start = iadd(cur,fast_int_mod_pos(iadd(rem,ineg(cur)),d));
+            find_valid_val_step_up(fuel, v, start, OfNat(d), dvds, m)
+        },
+        None => find_valid_val_step_up(fuel, v, cur, OfNat(1), dvds, m),
+    }
+}
+
+fn find_valid_val_down(fuel: Nat, v: Nat, cur: Int,
+    dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Int> {
+    match find_unit_dvd_residue(v, dvds, m) {
+        Some(hit) => {
+            let d = hit.fst;
+            let rem = hit.snd;
+            let start = iadd(cur,ineg(fast_int_mod_pos(iadd(cur,ineg(rem)),d)));
+            find_valid_val_step_down(fuel, v, start, OfNat(d), dvds, m)
+        },
+        None => find_valid_val_step_down(fuel, v, cur, OfNat(1), dvds, m),
+    }
+}

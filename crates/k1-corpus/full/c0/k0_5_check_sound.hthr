@@ -84,3 +84,9 @@ fn checkResult(calls: CheckCalls,root,expected: Nat) → Option<CheckState> {
 theorem putSame(xs: Nat → Nat,k,v: Nat): putNat(xs,k,v,k) == v {
     by rw(k0_batch_eqb_refl(k))
 }
+
+fn check_r0(start: Prog, lo_chk: Nat) → Compiled { compile_c0_fn(start, LBL_INFER_SORT, lo_chk, 4, infer_sort_fcmd) }
+fn check_r1(start: Prog, lo_chk: Nat) → Compiled { let r = check_r0(start, lo_chk); compile_c0_fn(r.prog, LBL_CHECK, r.next_lbl, 5, check_fcmd) }
+fn check_r2(start: Prog, lo_chk: Nat) → Compiled { let r = check_r1(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER, r.next_lbl, 12, infer_fcmd) }
+fn check_r3(start: Prog, lo_chk: Nat) → Compiled { let r = check_r2(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER_HI, r.next_lbl, 15, infer_hi_fcmd) }
+fn check_r4(start: Prog, lo_chk: Nat) → Compiled { let r = check_r3(start, lo_chk); compile_c0_fn(r.prog, LBL_CHECK_DEPS, r.next_lbl, 9, check_deps_fcmd) }

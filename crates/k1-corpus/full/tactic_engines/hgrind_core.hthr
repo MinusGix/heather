@@ -424,3 +424,337 @@ fn hg_list_sum<A>(xs: List<A>, f: A -> Nat) -> Nat {
         Cons(x, rest) with (ih) => plus(f(x), ih),
     }
 }
+
+theorem hg_bool_match_congr<A>(a,b: Bool,t,u,e,f: A,h: a == b,p: t == u,q: e == f):
+    choose(a,t,e) == choose(b,u,f) = by rw(h,p,q);
+theorem hg_bool_match_true<A>(c: Bool,t,e,r: A,h: c == True,p: t == r):
+    choose(c,t,e) == r = by rw(h,p);
+theorem hg_bool_match_false<A>(c: Bool,t,e,r: A,h: c == False,p: e == r):
+    choose(c,t,e) == r = by rw(h,p);
+theorem hg_bool_dec(b: Bool): Choice<b == True,b == False> {
+    match b { True => Left<True == True,True == False>(Refl()), False => Right<False == True,False == False>(Refl()) }
+}
+theorem hg_nat_eq_dec(a,b: Nat): Choice<a == b,a == b -> Empty> {
+    match hg_bool_dec(same(a,b)) {
+        Left(h) => Left(same_sound(a,b,h)),
+        Right(h) => Right(|p: a == b| impossible(trans(False,same(a,b),True,
+            sym(same(a,b),False,h),hg_same_true(a,b,p)))),
+    }
+}
+
+// Unelaborated terms. Global and local references use interned IDs.
+inductive HGExpr { HGGlobal(id: Nat), Blank, App(f: HGExpr,arg: HGExpr), HandleRef(id: Nat) }
+struct HGLogicRefs {
+    true_ty: Option<Nat>,
+    and_ty: Option<Nat>,
+    iff_ty: Option<Nat>,
+    or_ty: Option<Nat>,
+    exists_ty: Option<Nat>,
+    iff_mpr: Option<Nat>,
+    eq_subst_l: Option<Nat>,
+    eq_subst_r: Option<Nat>,
+    squash_bind: Option<Nat>,
+    squash_map: Option<Nat>,
+    world_squash_exit: Option<Nat>,
+    pointed_ret: Option<Nat>,
+    hg_unsquash_false: Option<Nat>,
+    hg_squash_intro: Option<Nat>,
+    hg_squash_probe: Option<Nat>,
+    squash_loaded: Bool,
+}
+
+struct HGBoolNatRefs {
+    bool_not: Option<Nat>,
+    bool_and: Option<Nat>,
+    bool_or: Option<Nat>,
+    nat_same: Option<Nat>,
+    nat_leb: Option<Nat>,
+    nat_le_dec: Option<Nat>,
+    nat_same_sound: Option<Nat>,
+    nat_ne_of_same: Option<Nat>,
+    nat_leb_true: Option<Nat>,
+    nat_leb_false: Option<Nat>,
+    nat_le_of_leb: Option<Nat>,
+    nat_not_le_of_leb: Option<Nat>,
+    loaded: Bool,
+}
+
+struct HGBoolAuxRefs {
+    nat_lt_of_not_le: Option<Nat>,
+    nat_le_of_not_lt: Option<Nat>,
+    nat_lt_irrefl: Option<Nat>,
+    nat_le_trans: Option<Nat>,
+    nat_same_self: Option<Nat>,
+    nat_ty: Option<Nat>,
+    bool_and_true_parts: Option<Nat>,
+    bool_or_false_parts: Option<Nat>,
+    bool_is_true: Option<Nat>,
+    bool_eq_true_of_is_true: Option<Nat>,
+    bool_eq_false_of_not_is_true: Option<Nat>,
+    hg_not_true: Option<Nat>,
+    hg_not_false: Option<Nat>,
+    hg_bool_dec: Option<Nat>,
+    hg_nat_eq_dec: Option<Nat>,
+    hg_false_ty: Option<Nat>,
+    nat_sub_add_cancel: Option<Nat>,
+    hg_defeq_eq: Option<Nat>,
+    eq_succ_fn: Option<Nat>,
+}
+
+struct HGRefs {
+    hg_refl: Option<Nat>,
+    hg_sym: Option<Nat>,
+    hg_trans: Option<Nat>,
+    hg_congr: Option<Nat>,
+    hg_congr_arg: Option<Nat>,
+    hg_congr_fun: Option<Nat>,
+    hg_congr_irrel: Option<Nat>,
+    hg_false_elim: Option<Nat>,
+    not_fn: Option<Nat>,
+    false_ty: Option<Nat>,
+    lg: HGLogicRefs,
+    bn: HGBoolNatRefs,
+    ba: HGBoolAuxRefs,
+    under: Option<Nat>,
+}
+
+fn with_under(r: HGRefs, u: Option<Nat>) → HGRefs {
+    MkHGRefs(
+        r.hg_refl, r.hg_sym, r.hg_trans, r.hg_congr, r.hg_congr_arg, r.hg_congr_fun,
+        r.hg_congr_irrel, r.hg_false_elim, r.not_fn, r.false_ty,
+        r.lg, r.bn, r.ba, u,
+    )
+}
+
+fn branch_under(fallback: Option<Nat>, ls: List<Nat>) → Option<Nat> {
+    match ls { Cons(l, _) => Some(l), Nil => fallback }
+}
+
+fn href(g: Option<Nat>) → HGExpr {
+    match g { Some(r) => HGGlobal(r), None => Blank }
+}
+
+fn mk_hg_refl(r: HGRefs, x: HGExpr) → HGExpr {
+    App(App(href(r.hg_refl), Blank), x)
+}
+
+fn mk_hg_sym(r: HGRefs, h: HGExpr) → HGExpr {
+    App(App(App(App(href(r.hg_sym), Blank), Blank), Blank), h)
+}
+
+fn mk_hg_trans(r: HGRefs, h1, h2: HGExpr) → HGExpr {
+    App(App(App(App(App(App(href(r.hg_trans), Blank), Blank), Blank), Blank), h1), h2)
+}
+
+fn mk_hg_congr(r: HGRefs, hf, ha: HGExpr) → HGExpr {
+    App(App(App(App(App(App(App(App(href(r.hg_congr), Blank), Blank), Blank), Blank), Blank), Blank), hf), ha)
+}
+
+fn mk_hg_congr_arg(r: HGRefs, f, ha: HGExpr) → HGExpr {
+    App(App(App(App(App(App(href(r.hg_congr_arg), Blank), Blank), f), Blank), Blank), ha)
+}
+
+fn mk_hg_congr_fun(r: HGRefs, a_e, hf: HGExpr) → HGExpr {
+    App(App(App(App(App(App(href(r.hg_congr_fun), Blank), Blank), Blank), Blank), a_e), hf)
+}
+
+fn mk_hg_congr_irrel(r: HGRefs, q_lam, irrel_lam, f, a_e, b_e, pa, pb, ha: HGExpr) → HGExpr {
+    App(App(App(App(App(App(App(App(App(App(href(r.hg_congr_irrel), Blank), Blank), q_lam), irrel_lam), f), a_e), b_e), pa), pb), ha)
+}
+
+fn mk_hg_false_elim(r: HGRefs, goal_e, h: HGExpr) → HGExpr {
+    App(App(href(r.hg_false_elim), goal_e), h)
+}
+
+fn mk_hg_squash_intro_expr(r: HGRefs, inner_ty, pf: HGExpr) → HGExpr {
+
+    match r.lg.world_squash_exit {
+        Some(_) => match r.lg.pointed_ret {
+            Some(pr) => App(App(App(App(HGGlobal(pr), Blank), Blank), pf), Blank),
+            None => App(App(href(r.lg.hg_squash_intro), Blank), pf),
+        },
+        None => App(App(href(r.lg.hg_squash_intro), Blank), pf),
+    }
+}
+
+fn mk_hg_unsquash_false_expr(r: HGRefs, a_ty, q_e, k_lam: HGExpr) → HGExpr {
+    match r.lg.world_squash_exit {
+        Some(we) => App(App(App(HGGlobal(we), Blank),
+            App(App(App(App(href(r.lg.squash_map), a_ty), Blank), q_e), k_lam)), Blank),
+        None => App(App(App(href(r.lg.hg_unsquash_false), a_ty), q_e), k_lam),
+    }
+}
+inductive SHead {
+    SGlobal(g: Nat, name: List<Nat>),
+    SLocal(x: Nat),
+    // A field read, by the field's name; the struct is `args`' first.
+    SField(name: List<Nat>),
+    SCtor(ty: Nat, ctor: Nat, name: List<Nat>),
+    SLit(n: Nat),
+    SEq,
+    SPi,
+    SLam,
+    SMatch,
+    SHole,
+    // A form `View` does not present (`HOther`).
+    SOpaque,
+    // Not read: past the snapshot's depth or node budget.
+    SCut,
+}
+
+struct SNode { handle: Nat, head: SHead, args: List<Nat>, hidden: List<Nat> }
+fn snap_has_opaque(nodes: List<SNode>) → Bool {
+    match nodes {
+        Nil => False,
+        Cons(sn, rest) with (ih) => match sn.head {
+            SOpaque => True,
+            _ => ih,
+        },
+    }
+}
+
+fn norm_hidden_elem(hd: SHead) → Nat {
+    match hd {
+        SLit(n) => Succ(plus(n,n)),
+        SLocal(x) => Succ(Succ(plus(x,x))),
+        _ => 0,
+    }
+}
+
+fn norm_hidden_snap(s: Nat -> SHead, has_args: Bool, hid: List<Nat>) → List<Nat> {
+    match has_args {
+        False => hid,
+        True => match hid {
+            Nil => [],
+            Cons(_, _) => map<Nat,Nat>(hid,|h: Nat| norm_hidden_elem(s(h))),
+        },
+    }
+}
+
+fn norm_hidden_rev_elem(nodes_rev: List<SNode>, total_len, idx: Nat) → Nat {
+    match nth(nodes_rev,minus(minus(total_len,1),idx)) {
+        Some(sn) => norm_hidden_elem(sn.head),
+        None => 0,
+    }
+}
+
+fn norm_hidden_rev(nodes_rev: List<SNode>, total_len: Nat, has_args: Bool, hid: List<Nat>) → List<Nat> {
+    match has_args {
+        False => hid,
+        True => match hid {
+            Nil => [],
+            Cons(_, _) => map<Nat,Nat>(hid,|h: Nat| norm_hidden_rev_elem(nodes_rev, total_len, h)),
+        },
+    }
+}
+
+fn find_snap_by_hid(nodes: List<SNode>, hid, idx: Nat) → Option<Nat> {
+    match nodes generalizing (idx) {
+        Nil => None,
+        Cons(sn, rest) with (ih) => match same(sn.handle,hid) {
+            True => Some(idx),
+            False => ih(Succ(idx)),
+        },
+    }
+}
+
+fn lookup_remap(rm_rev: List<Nat>, len_rm, idx: Nat) → Nat {
+    match nth(rm_rev,minus(minus(len_rm,1),idx)) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+fn remap_nat_list(xs: List<Nat>, rm_rev: List<Nat>, len_rm: Nat) → List<Nat> {
+    match xs {
+        Nil => [],
+        Cons(x, rest) with (ih) => Cons(lookup_remap(rm_rev, len_rm, x), ih),
+    }
+}
+
+struct MergeAcc {
+    s_nodes_rev: List<SNode>,
+    s_len: Nat,
+    b: CCBuild,
+    rm_rev: List<Nat>,
+    rm_len: Nat,
+}
+
+fn find_snap_by_hid_rev(nodes_rev: List<SNode>, hid, rev_idx: Nat) → Option<Nat> {
+    match nodes_rev generalizing (rev_idx) {
+        Nil => None,
+        Cons(sn, rest) with (ih) => match same(sn.handle,hid) {
+            True => Some(rev_idx),
+            False => ih(minus(rev_idx,1)),
+        },
+    }
+}
+
+fn shead_struct_eq(h1, h2: SHead) → Bool {
+    match h1 {
+        SGlobal(g1, _) => match h2 { SGlobal(g2, _) => same(g1,g2), _ => False },
+        SLocal(l1) => match h2 { SLocal(l2) => same(l1,l2), _ => False },
+        SCtor(t1, tag1, _) => match h2 { SCtor(t2, tag2, _) => both(same(t1,t2),same(tag1,tag2)), _ => False },
+        SField(f1) => match h2 { SField(f2) => str_eq(f1, f2), _ => False },
+        SLit(n1) => match h2 { SLit(n2) => same(n1,n2), _ => False },
+        SEq => match h2 { SEq => True, _ => False },
+        _ => False,
+    }
+}
+
+fn find_snap_structural_scan(
+    all_rev: List<SNode>,
+    total_len: Nat,
+    scan: List<SNode>,
+    hd: SHead,
+    args, hid, norm_hid: List<Nat>,
+    has_args: Bool,
+    rev_idx: Nat,
+) → Option<Nat> {
+    match scan generalizing (rev_idx) {
+        Nil => None,
+        Cons(sn, rest) with (ih) => match both(shead_struct_eq(sn.head, hd),nat_list_eq(sn.args, args)) {
+            False => ih(minus(rev_idx,1)),
+            True => match nat_list_eq(sn.hidden, hid) {
+                True => Some(rev_idx),
+                False => match both(has_args,nat_list_eq(norm_hidden_rev(all_rev, total_len, True, sn.hidden), norm_hid)) {
+                    True => Some(rev_idx),
+                    False => ih(minus(rev_idx,1)),
+                },
+            },
+        },
+    }
+}
+
+fn find_snap_structural_rev(nodes_rev: List<SNode>, total_len: Nat, hd: SHead, args, hid: List<Nat>, rev_idx: Nat) → Option<Nat> {
+    let has_args = match args { Nil => False, Cons(_, _) => True };
+    hg_shared(norm_hidden_rev(nodes_rev, total_len, has_args, hid), |nhid: List<Nat>|
+        find_snap_structural_scan(nodes_rev, total_len, nodes_rev, hd, args, hid, nhid, has_args, rev_idx))
+}
+
+
+fn merge_snap_go(new_nodes: List<SNode>,acc: MergeAcc) -> MergeAcc {
+    match new_nodes generalizing (acc) {
+        Nil => acc,
+        Cons(sn,rest) with (ih) => {
+            let args = remap_nat_list(sn.args,acc.rm_rev,acc.rm_len);
+            let hidden = remap_nat_list(sn.hidden,acc.rm_rev,acc.rm_len);
+            let old = match acc.s_len {
+                Zero => None,
+                Succ(lastIdx) => match find_snap_by_hid_rev(acc.s_nodes_rev,sn.handle,lastIdx) {
+                    Some(j) => Some(j),
+                    None => find_snap_structural_rev(acc.s_nodes_rev,acc.s_len,sn.head,args,hidden,lastIdx),
+                },
+            };
+            match old {
+                Some(i) => ih(MkMergeAcc(acc.s_nodes_rev,acc.s_len,acc.b,Cons(i,acc.rm_rev),Succ(acc.rm_len))),
+                None => {
+                    let node = MkSNode(sn.handle,sn.head,args,hidden);
+                    let nodes = match acc.s_len { Zero => Cons(node,Nil), Succ(_) => Cons(node,acc.s_nodes_rev) };
+                    ih(MkMergeAcc(nodes,Succ(acc.s_len),acc.b,Cons(acc.s_len,acc.rm_rev),Succ(acc.rm_len)))
+                },
+            }
+        },
+    }
+}
+fn drop_snode_prefix(n: Nat,xs: List<SNode>) -> List<SNode> { drop(xs,n) }

@@ -217,6 +217,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_lookup_insert",
             "k0_shift_judge",
             "K0WeakPremise",
+            "k0_weak_context",
             "k0_lift_eq",
             "k0_lift_closed",
             "k0_weak_has_type_base",
@@ -233,6 +234,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "K0SubResult",
             "K0SubPremise",
             "k0_lookup_tail",
+            "k0_sub_lookup_zero",
             "k0_sa_eq_of_eq",
         ],
         "k0_subst_cong" => &[
@@ -241,6 +243,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_le3_2",
             "k0_le3_3",
             "k0_app_cong",
+            "k0_ctx_domain_at",
             "k0_eta_cancel_at",
             "K0MoveTyping",
             "K0SubPair",
@@ -256,6 +259,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_conv_opt_def_eq",
             "k0_has_type_s_eq",
             "k0_has_type_squash",
+            "k0_id_up_subst",
         ],
         "k0_5_arena" => &[
             "imm64",
@@ -276,13 +280,36 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "arena_loop_cond",
             "k0_5_arena_hbody",
             "k0_5_arena_fcmd",
+            "compile_k0_5_arena_elf",
+            "k0_5_arena_prog",
         ],
         "k0_5_dag" => &[
             "k05_init_stmt",
             "k05_ptr_step_stmt",
             "k05_check_node_body",
+            "k05_prog_init",
+            "k05_prog_tested",
+            "k05_prog_branched",
+            "k05_prog_l0",
+            "k05_prog_a0",
+            "k05_prog_l1",
+            "k05_prog_a1",
+            "k05_prog_l2",
+            "k05_prog_a2",
+            "k05_prog_called",
+            "k05_prog_looped",
+            "k05_prog_ret_val",
+            "k05_prog_skip_callee",
+            "k05_dag_acyclic_prog",
             "k05_add_10",
             "k05_add_195",
+            "k05_callee_body_len",
+            "k05_lbl3_eq",
+            "k05_lbl4_eq",
+            "k05_call_d_eq",
+            "k05_skip_d_eq",
+            "k05_check_node_hex",
+            "k05_dag_acyclic_hex",
         ],
         "k0_5_whnf" => &[
             "load_ctx",
@@ -342,6 +369,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_whnf_init",
             "k0_5_whnf_body_of",
             "k0_5_whnf_body",
+            "k0_5_whnf_prog",
         ],
         "k0_5_check" => &[
             "k0_5_ep_cap",
@@ -385,9 +413,40 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "check_env_hbody_of",
             "check_env_hbody",
             "check_env_fcmd",
+            "compile_k0_5_check",
         ],
         "k0_5_conv_sound" => &["d_sub_ge_conv"],
-        "k0_5_check_sound" => &[],
+        "k0_5_check_sound" => &["check_r0", "check_r1", "check_r2", "check_r3", "check_r4"],
+        "k0_5_elf" => &[
+            "k0_5_bss_phdr",
+            "k0_5_elf_header",
+            "k0_5_elf_header_len",
+            "k0_5_elf_bytes",
+            "k0_5_elf_entry_bytes",
+            "k0_5_elf_header_nats",
+            "elf_p12",
+            "elf_p20",
+            "elf_hdr",
+            "elf_arena",
+            "elf_stdin",
+            "elf_stdin_cap",
+            "elf_ctx",
+            "elf_summary",
+            "elf_meta",
+            "elf_lctx",
+            "elf_decl_bodies",
+            "elf_decl_tys",
+            "elf_decls_in",
+            "elf_visited",
+            "elf_work",
+            "elf_arena_cap",
+            "elf_decl_cap",
+            "elf_work_cap",
+            "elf_fuel",
+            "store_imm64_at",
+            "copy_qword_at",
+            "k0_5_init_ctx",
+        ],
         _ => return None,
     })
 }
@@ -403,18 +462,19 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         ("k0_scope", 15, 15),
         ("k0_primitive_levels", 9, 9),
         ("k0_transport", 6, 1),
-        ("k0_weaken", 33, 13),
-        ("k0_substitution", 39, 11),
-        ("k0_subst_cong", 26, 11),
+        ("k0_weaken", 33, 14),
+        ("k0_substitution", 39, 12),
+        ("k0_subst_cong", 26, 12),
         ("k0_inversion", 17, 17),
         ("k0_fund_main", 25, 1),
-        ("k0_uniqueness", 42, 6),
-        ("k0_5_arena", 29, 18),
-        ("k0_5_dag", 42, 5),
-        ("k0_5_whnf", 77, 57),
-        ("k0_5_check", 52, 41),
+        ("k0_uniqueness", 42, 7),
+        ("k0_5_arena", 29, 20),
+        ("k0_5_dag", 42, 26),
+        ("k0_5_whnf", 77, 58),
+        ("k0_5_check", 52, 42),
         ("k0_5_conv_sound", 22, 1),
-        ("k0_5_check_sound", 21, 0),
+        ("k0_5_elf", 42, 28),
+        ("k0_5_check_sound", 21, 5),
     ] {
         let legacy = fs::read_to_string(
             Path::new(ROOT)
@@ -453,7 +513,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         eprintln!("{file} {found}/{count}");
         mapped += found;
     }
-    assert_eq!(mapped, 470);
+    assert_eq!(mapped, 532);
     eprintln!(
         "mapped {mapped}, {} helpers and client declarations excluded",
         actual.len()
@@ -467,7 +527,7 @@ fn project(bench: bool) {
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
     let mut actual = BTreeMap::new();
-    assert_eq!(sources.len(), 24);
+    assert_eq!(sources.len(), 25);
 
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -512,7 +572,7 @@ fn project(bench: bool) {
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1657);
+    assert_eq!(env.len(), 1836);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);

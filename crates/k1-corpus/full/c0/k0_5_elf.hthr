@@ -1,0 +1,165 @@
+import k0_5_arena;
+
+// Bytes represented by their natural values. The two 24-bit sizes share
+// the same little-endian triple. Inline the fixed ELF64 header slices.
+fn k0_5_bss_phdrPart48 → List<Nat> {
+    Cons(0,Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Nil))))))))
+}
+fn k0_5_bss_phdrPart32 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(128,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart48))))))))))))))))
+}
+fn k0_5_bss_phdrPart16 → List<Nat> {
+    Cons(0,Cons(0,Cons(80,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(80,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart32))))))))))))))))
+}
+fn k0_5_bss_phdr → List<Nat> {
+    Cons(1,Cons(0,Cons(0,Cons(0,Cons(6,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart16))))))))))))))))
+}
+fn k0_5_elf_headerPart160(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdr))))))))))))))))
+}
+fn k0_5_elf_headerPart144(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart160(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart128(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart144(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart112(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(81,Cons(229,Cons(116,Cons(100,Cons(6,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart128(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart96(b0,b1,b2: Nat) → List<Nat> {
+    Cons(b0,Cons(b1,Cons(b2,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(b0,Cons(b1,Cons(b2,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart112(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart80(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart96(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart64(b0,b1,b2: Nat) → List<Nat> {
+    Cons(1,Cons(0,Cons(0,Cons(0,Cons(5,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart80(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart48(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(64,Cons(0,Cons(56,Cons(0,
+        Cons(3,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart64(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart32(b0,b1,b2: Nat) → List<Nat> {
+    Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart48(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart16(b0,b1,b2: Nat) → List<Nat> {
+    Cons(2,Cons(0,Cons(62,Cons(0,Cons(1,Cons(0,Cons(0,Cons(0,
+        Cons(232,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart32(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_header(b0,b1,b2: Nat) → List<Nat> {
+    Cons(127,Cons(69,Cons(76,Cons(70,Cons(2,Cons(1,Cons(1,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart16(b0,b1,b2)))))))))))))))))
+}
+theorem k0_5_elf_header_len(a,b,c: Nat): len(k0_5_elf_header(a,b,c)) == 232 { Refl() }
+fn k0_5_elf_bytes(a,b,c: Nat,code: List<Nat>) → List<Nat> {
+    append<Nat>(k0_5_elf_header(a,b,c),code)
+}
+fn elfDrop(n: Nat,xs: List<Nat>) → List<Nat> {
+    match n generalizing (xs) {
+        Zero => xs,
+        Succ(k) with (ih) => match xs { Nil => Nil, Cons(x,rest) => ih(rest) },
+    }
+}
+theorem k0_5_elf_entry_bytes(a,b,c: Nat,code: List<Nat>):
+    elfDrop(232,k0_5_elf_bytes(a,b,c,code)) == code { Refl() }
+
+fn elfPow(n: Nat) → Nat {
+    match n { Zero => 1, Succ(k) with (ih) => 2 * ih }
+}
+fn elf_p12 → Nat { elfPow(12) }
+fn elf_p20 → Nat { elfPow(20) }
+fn elf_hdr → Nat { 5 * elf_p20 }
+fn elf_arena → Nat { 5 * elf_p20 + 40 }
+fn elf_stdin → Nat { 1280 * elf_p20 }
+fn elf_stdin_cap → Nat { 128 * elf_p20 }
+fn elf_ctx → Nat { 1408 * elf_p20 }
+fn elf_summary → Nat { 1408 * elf_p20 + 256 }
+fn elf_meta → Nat { 1408 * elf_p20 + 384 }
+fn elf_lctx → Nat { 1408 * elf_p20 + elf_p12 }
+fn elf_decl_bodies → Nat { 1408 * elf_p20 + 32 * elf_p12 }
+fn elf_decl_tys → Nat { 1408 * elf_p20 + 160 * elf_p12 }
+fn elf_decls_in → Nat { 1408 * elf_p20 + 288 * elf_p12 }
+fn elf_visited → Nat { 1411 * elf_p20 }
+fn elf_work → Nat { 1572 * elf_p20 }
+fn elf_arena_cap → Nat { (200 * 100) * 1000 }
+fn elf_decl_cap → Nat { 16 * elf_p12 }
+fn elf_work_cap → Nat { 1400 * 1000 }
+fn elf_fuel → Nat { (200 * 1000) * 1000 }
+
+// Symbolic instructions retain register and operand order before encoding.
+inductive ElfReg { E8, E9, E14 }
+inductive ElfOp {
+    MovImm(r: ElfReg,n: Nat), Read64(dst: ElfReg,base: ElfReg),
+    Write64(base: ElfReg,src: ElfReg), ShlImm(r: ElfReg,n: Nat),
+}
+inductive ElfProg { ElfStart, ElfThen(p: ElfProg,i: ElfOp) }
+fn store_imm64_at(p: ElfProg,addr,val: Nat) → ElfProg {
+    ElfThen(ElfThen(ElfThen(p,MovImm(E8,addr)),MovImm(E9,val)),Write64(E8,E9))
+}
+fn copy_qword_at(p: ElfProg,src,dst: Nat) → ElfProg {
+    let q = ElfThen(ElfThen(p,MovImm(E14,src)),Read64(E9,E14));
+    ElfThen(ElfThen(q,MovImm(E8,dst)),Write64(E8,E9))
+}
+fn initPrefix(p: ElfProg) → ElfProg {
+    // Initializes 20-word `ctx` at elf_ctx from 40-byte header at 0x500000.
+    let c0  = store_imm64_at(p,  elf_ctx,          elf_arena);
+    let c1  = copy_qword_at(c0,  elf_hdr,          elf_ctx + 8 * 1);
+    let c2  = store_imm64_at(c1, elf_ctx + 8 * 2,  elf_arena_cap);
+    let c3  = store_imm64_at(c2, elf_ctx + 8 * 3,  elf_decl_bodies);
+    let c4  = store_imm64_at(c3, elf_ctx + 8 * 4,  0);
+    let c5  = store_imm64_at(c4, elf_ctx + 8 * 5,  elf_work);
+    let c6  = store_imm64_at(c5, elf_ctx + 8 * 6,  elf_work_cap);
+    let c7  = store_imm64_at(c6, elf_ctx + 8 * 7,  0);
+    let c8  = copy_qword_at(c7,  elf_hdr + 8 * 3,  elf_ctx + 8 * 8);
+    c8
+}
+fn initTables(p: ElfProg) → ElfProg {
+    let c8 = initPrefix(p);
+    let c9  = store_imm64_at(c8, elf_ctx + 8 * 9,  0);
+    let c10 = store_imm64_at(c9, elf_ctx + 8 * 10, 1024);
+    let c11 = store_imm64_at(c10, elf_ctx + 8 * 11, elf_decl_tys);
+    let c12 = store_imm64_at(c11, elf_ctx + 8 * 12, elf_lctx);
+    let c13 = store_imm64_at(c12, elf_ctx + 8 * 13, 0);
+    let c14 = store_imm64_at(c13, elf_ctx + 8 * 14, elf_decls_in);
+    let c15 = copy_qword_at(c14,  elf_hdr + 8 * 2,  elf_ctx + 8 * 15);
+    let c16 = store_imm64_at(c15, elf_ctx + 8 * 16, elf_visited);
+    let c17 = store_imm64_at(c16, elf_ctx + 8 * 17, elf_summary);
+
+    c17
+}
+fn k0_5_init_ctx(p: ElfProg) → ElfProg {
+    let c17 = initTables(p);
+    let a = ElfThen(c17,MovImm(E14,elf_hdr + 8 * 3));
+    let b = ElfThen(a,Read64(E9,E14));
+    let c = ElfThen(ElfThen(b,ShlImm(E9,6)),MovImm(E8,elf_ctx + 8 * 18));
+    store_imm64_at(ElfThen(c,Write64(E8,E9)),elf_ctx + 8 * 19,0)
+}
+
+// Count complete 256-byte blocks and the residual byte in one traversal.
+struct ByteSplit { high: Nat, low: Nat }
+fn splitByte(n: Nat) → ByteSplit {
+    match n {
+        Zero => MkByteSplit(0,0),
+        Succ(k) with (ih) => match k0_nat_eqb(ih.low,255) {
+            True => MkByteSplit(Succ(ih.high),0),
+            False => MkByteSplit(ih.high,Succ(ih.low)),
+        },
+    }
+}
+fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
+    let a = splitByte(232+code_len);
+    let b = splitByte(a.high);
+    let c = splitByte(b.high);
+    k0_5_elf_header(a.low,b.low,c.low)
+}

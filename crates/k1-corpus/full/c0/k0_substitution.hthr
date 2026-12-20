@@ -79,3 +79,35 @@ theorem k0_sa_eq_of_eq(v: K0Expr,cut: Nat,a,b: K0Expr,eq: a == b):
     k0_subst_at(a,v,cut) == k0_subst_at(b,v,cut) {
     under(|z: K0Expr| k0_subst_at(z,v,cut),eq)
 }
+
+theorem lookupCast(env: K0Env,ctx: K0Ctx,n: Nat,e,t,f,u: K0Expr,
+    he: e == f,ht: t == u,h: K0Valid(n,env,ctx,JHasType(f,u))):
+    K0Valid(n,env,ctx,JHasType(e,t)) {
+    J(|z: K0Expr,p: f == z| K0Valid(n,env,ctx,JHasType(z,t)),
+        J(|z: K0Expr,p: u == z| K0Valid(n,env,ctx,JHasType(f,z)),h,flip(ht)),flip(he))
+}
+theorem moreLookup(m: Nat): Succ(m) <= m+1+(m+1) = omega();
+theorem k0_sub_lookup_zero(env: K0Env,v,a: K0Expr,ctx: K0Ctx,m: Nat,
+    wf: K0Valid(m,env,ctx,JCtxWF),hv: K0Valid(m,env,ctx,JHasType(v,a))):
+    (i: Nat) → (ty: K0Expr) → k0_ctx_lookup(k0_ctx_push(ctx,a),i) == Some(ty) →
+    K0Valid(m+1+(m+1),env,ctx,JHasType(k0_subst(K0Var(i),v),k0_subst(ty,v))) {
+    let n = m+1+(m+1);
+    |i: Nat| match i {
+        Zero => |ty: K0Expr,lk: Some(k0_lift(a,1,0)) == Some(ty)| {
+            let eq = k0_option_some_inj(k0_lift(a,1,0),ty,lk);
+            lookupCast(env,ctx,n,k0_lift(v,0,0),k0_subst(ty,v),v,a,k0_lift_zero(v,0),
+                chain(flip(k0_sa_eq_of_eq(v,0,k0_lift(a,1,0),ty,eq)),k0_subst_lift_cancel(a,v)),
+                k0_valid_mono(env,m,n,below(m,Succ(m),n,leNext(m),moreLookup(m)),ctx,JHasType(v,a),hv))
+        },
+        Succ(j) => |ty: K0Expr,lk: k0_ctx_lookup(k0_ctx_push(ctx,a),Succ(j)) == Some(ty)| {
+            let p = k0_lookup_tail(ctx,a,j,ty,lk);
+            let t = p.t;
+            let h: K0Valid(Succ(m),env,ctx,JHasType(K0Var(j),t)) = HTBase(HTVar(j,Refl(),wf,p.found));
+            lookupCast(env,ctx,n,k0_subst(K0Var(Succ(j)),v),k0_subst(ty,v),K0Var(j),t,
+                chain(k0_sa_eq_of_eq(v,0,K0Var(Succ(j)),k0_lift(K0Var(j),1,0),flip(k0_lift_index(0,j))),
+                    k0_subst_lift_cancel(K0Var(j),v)),
+                chain(flip(k0_sa_eq_of_eq(v,0,k0_lift(t,1,0),ty,p.lifted)),k0_subst_lift_cancel(t,v)),
+                k0_valid_mono(env,Succ(m),n,moreLookup(m),ctx,JHasType(K0Var(j),t),h))
+        },
+    }
+}

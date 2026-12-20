@@ -46,3 +46,9 @@ theorem k0_has_type_squash(env: K0Env, ctx: K0Ctx, aT: K0Expr, l: Nat,
     Derivation(env,ctx,JHasType(K0Squash(aT),K0Sort(l))) {
     MkDerivation(Succ(h1.witness), HTIrr(HTSquash(aT, l, Refl(), Refl(), h1.proof)))
 }
+
+theorem k0_id_up_subst(aT, lhs, rhs: K0Expr):
+    k0_subst(K0Id(k0_lift(aT, 1, 0), k0_lift(lhs, 1, 0), K0Var(0)), rhs) == K0Id(aT, lhs, rhs) {
+    k0_cong3(K0Id, k0_subst(k0_lift(aT, 1, 0), rhs), aT, k0_subst(k0_lift(lhs, 1, 0), rhs), lhs, k0_lift(rhs,0,0), rhs,
+        k0_subst_lift_cancel(aT, rhs), k0_subst_lift_cancel(lhs, rhs), k0_lift_zero(rhs,0))
+}

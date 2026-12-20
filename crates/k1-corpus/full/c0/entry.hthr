@@ -1,3 +1,7 @@
+import k0_inversion;
+import k0_substitution;
+import k0_fund_main;
+import k0_uniqueness;
 import k0_primitive_levels;
 import spines;
 import k0_5_check;
@@ -5,10 +9,7 @@ import k0_5_whnf;
 import k0_5_check_sound;
 import k0_5_dag;
 import k0_5_conv_sound;
-import k0_substitution;
-import k0_inversion;
-import k0_fund_main;
-import k0_uniqueness;
+import k0_5_elf;
 
 // A small executable client of the port. These helpers earn no coverage.
 namespace Arena {

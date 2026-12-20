@@ -1,43 +1,47 @@
 # K0 and checked arenas on K1
 
-Wave 2 uses the 74 legacy files at `63434460a`. Eight complete files
-contribute 305 declarations and eleven partial files contribute 165.
-The project maps **470 declarations** including 197 theorems, with
-**1,657 globals** in 24 K1 modules. This adds 181 mapped declarations
-and 565 globals over HX. The additional checker soundness module has zero
-legacy credit. The test compares legacy headers with parsed K1 items by
-owner, name and kind. It pins the exact ordered list for each partial file
+Wave 3 maps **532 of 761 declarations** in the 21 files below at
+`32d2b1270`, including **208 theorems**. Eight complete files contribute
+305 declarations and thirteen partial files contribute 227. The project
+exports **1,836 globals** in 25 K1 modules. IF had 470 declarations and
+1,657 globals. This wave adds 62 declarations and 179 globals. The other
+legacy files in `lib/c0` are outside this denominator.
+
+The test compares legacy headers with parsed K1 items by owner, name and kind. It pins the exact ordered list for each partial file
 and consumes each target once. Records become structs and the existential
 `K0Reduces` becomes a dependent struct. Constructors, projections, benchmark
-clients and 394 unmatched source items add no coverage.
+clients and 463 unmatched source items add no coverage.
 
-The theorem column counts mapped theorems only. A command builder counts at the
-level of the pure instruction syntax. The 119 mapped builders cover
-18 arena, three DAG, 57 WHNF and 41 checker declarations. Its presence implies no result about
-machine execution. The table includes every Wave 2 target, including stretches.
+The theorem column counts mapped theorems only. Assembly builders count
+at the level of symbolic instructions. They establish no machine execution
+result. Every new mapping uses the legacy spelling and module. The existing
+cross-module owner map still applies.
 
-| Legacy file in lib/c0 | Mapped | Theorems | Legacy lines |
-|---|---:|---:|---:|
-| k0_spec.hthr | 158/158 | 47 | 2356 |
-| k0_exec.hthr | 40/40 | 30 | 823 |
-| k0_batch.hthr | 34/34 | 27 | 803 |
-| k0_lift.hthr | 19/19 | 19 | 253 |
-| k0_scope.hthr | 15/15 | 12 | 250 |
-| k0_subst.hthr | 13/13 | 13 | 239 |
-| k0_primitive_levels.hthr | 9/9 | 8 | 139 |
-| k0_transport.hthr | 1/6 | 1 | 79 |
-| k0_weaken.hthr | 13/33 | 8 | 997 |
-| k0_substitution.hthr | 11/39 | 4 | 1116 |
-| k0_subst_cong.hthr | 11/26 | 6 | 379 |
-| k0_inversion.hthr | 17/17 | 13 | 402 |
-| k0_fund_main.hthr | 1/25 | 1 | 442 |
-| k0_uniqueness.hthr | 6/42 | 5 | 1234 |
-| k0_5_arena.hthr | 18/29 | 0 | 307 |
-| k0_5_dag.hthr | 5/42 | 2 | 679 |
-| k0_5_whnf.hthr | 57/77 | 0 | 1022 |
-| k0_5_check.hthr | 41/52 | 0 | 1248 |
-| k0_5_conv_sound.hthr | 1/22 | 1 | 671 |
-| k0_5_check_sound.hthr | 0/21 | 0 | 576 |
+| Legacy file in lib/c0 | IF | Wave 3 | Theorems | Legacy lines |
+|---|---:|---:|---:|---:|
+| k0_spec.hthr | 158/158 | 158/158 | 47 | 2356 |
+| k0_exec.hthr | 40/40 | 40/40 | 30 | 823 |
+| k0_batch.hthr | 34/34 | 34/34 | 27 | 803 |
+| k0_lift.hthr | 19/19 | 19/19 | 19 | 253 |
+| k0_scope.hthr | 15/15 | 15/15 | 12 | 250 |
+| k0_subst.hthr | 13/13 | 13/13 | 13 | 239 |
+| k0_primitive_levels.hthr | 9/9 | 9/9 | 8 | 139 |
+| k0_transport.hthr | 1/6 | 1/6 | 1 | 79 |
+| k0_weaken.hthr | 13/33 | 14/33 | 9 | 997 |
+| k0_substitution.hthr | 11/39 | 12/39 | 5 | 1116 |
+| k0_subst_cong.hthr | 11/26 | 12/26 | 7 | 379 |
+| k0_inversion.hthr | 17/17 | 17/17 | 13 | 402 |
+| k0_fund_main.hthr | 1/25 | 1/25 | 1 | 442 |
+| k0_uniqueness.hthr | 6/42 | 7/42 | 6 | 1234 |
+| k0_5_arena.hthr | 18/29 | 20/29 | 0 | 307 |
+| k0_5_dag.hthr | 5/42 | 26/42 | 7 | 679 |
+| k0_5_whnf.hthr | 57/77 | 58/77 | 0 | 1022 |
+| k0_5_check.hthr | 41/52 | 42/52 | 0 | 1248 |
+| k0_5_conv_sound.hthr | 1/22 | 1/22 | 1 | 671 |
+| k0_5_check_sound.hthr | 0/21 | 5/21 | 0 | 576 |
+| k0_5_elf.hthr | 0/42 | 28/42 | 2 | 658 |
+
+The IF column includes ELF at zero for a consistent denominator.
 
 ## Reading the port
 
@@ -79,7 +83,7 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   an open term, exhausted fuel on a cycle and an ill-typed argument. Neither
   client earns credit for the machine-code DAG or checker files.
 
-### Wave 2 kernel
+### Kernel
 
 * `k0_inversion` flattens nested existential witnesses into dependent
   records. Large eliminator views carry the rule data, equations for the
@@ -89,11 +93,16 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   an explicit argument where the legacy proof requires it.
   All 17 inversion declarations are included.
 * `k0_weaken` proves lookup through arbitrary insertion using lift
-  commutation, then transports base typing and type equality steps.
+  commutation, then transports context formation, base typing and type equality steps.
   Step budgets use `n + extra` so the recursive index reduces first.
   `k0_lookup_tail` belongs to the substitution map and lives here.
   `k0_substitution` defines binder removal, lifted obligations and their
-  depth budget, with both lower bounds.
+  depth budget, with both lower bounds. Lookup at cutoff zero splits the
+  substituted variable from older entries and cancels the lifted type.
+  `k0_ctx_domain_at` recovers a sorted domain by transporting the dependent
+  witness along a context equality. `k0_id_up_subst` uses propositional
+  zero lift for the fresh variable. The entry imports the kernel first to
+  keep the inversion and weakening proofs within elaboration depth.
 * `k0_subst_cong` packages the six expression arguments of application
   congruence as `K0CongAppData`. The existing general cancellation proof
   in `spines` now bears its legacy name `k0_eta_cancel_at`. Its cutoff
@@ -102,7 +111,7 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   The uniqueness fragment covers optional conversions, strict equality
   and squash formation.
 
-### Wave 2 executable boundary
+### Executable boundary
 
 * `k0_5_arena` models Slot, Atom, Stmt, Cmd, FCmd, HExpr and HCmd. It
   lowers high-level expressions, control flow, calls and argument spills
@@ -117,8 +126,26 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   `c0_high`, `k0_5_core` and `k0_5_conv` receive no coverage.
 * The DAG client uses natural indices and Boolean accumulation. It skips
   unused children and rejects a self-edge. This specialization earns no
-  credit for the four word-level declarations. The three statement
-  builders and two offset proofs do count.
+  credit for the five word-level declarations at L47–94. Symbolic DAG
+  assembly now includes the call, loop, skip and callee. Widths for the
+  statement subset used here give a 194-byte callee body and 301-byte
+  program. The two legacy hex vectors use natural byte values. Their lengths
+  agree with the computed layout. A separate source check compared both
+  byte lists with the legacy hex literals. Proving that an assembler emits
+  these exact bytes remains open.
+* The arena, WHNF and six checker functions lower conditionals and loops
+  to fresh labels. Straight-line commands and SysV entry and exit sequences
+  remain symbolic. `check_r0` through `check_r4` expose the five intermediate
+  checker prefixes. There is no callee correctness claim.
+* The ELF port encodes the 232-byte header and BSS descriptor using naturals
+  for bytes. Direct byte arguments are intended to be in 0–255.
+  Header length and recovery of arbitrary appended code are proved.
+  The serializer splits the total size into three low bytes by structural
+  recursion. It is intended for small inputs. The 20-word context initializer
+  emits symbolic moves, loads, stores and the substitution-fuel shift.
+  A separate source check compared header fields with packed ELF64 headers
+  at file sizes 232, 255, 256, 65535, 65536 and 1048575, supplying the size
+  bytes directly. The Linux syscall driver and executable image are missing.
 * `benchWeaken` looks up a shifted type after insertion below one binder.
   `benchInversion` substitutes a Pi into a variable and runs the head
   discriminator used by `K0NeedsSort`. It does not evaluate opaque proofs.
@@ -162,41 +189,65 @@ timing. The test removes temporary artifacts on completion.
 
 ### Cloud release run
 
-Wave 2 medians for 1,657 globals. The regular test and exploratory cache
-runs overlapped the release warm-up. Closed calls ran before the cache
-samples. Times include contention on this Cloud instance.
+The IF figures are the historical medians from the previous README.
+Wave 3 ran on an AMD EPYC 9V74 with rustc 1.100.1, overlapping the
+regular tests. These runs have different loads and code revisions.
 
-| Phase | Modules rebuilt | ns | VmHWM KiB | Segment bytes | Registry bytes | Wire bytes |
-|---|---:|---:|---:|---:|---:|---:|
-| Cold | 24 | 60168195071 | 308916 | 1795485 | 122 | — |
-| Warm | 0 | 81327649 | 14408 | 1795485 | 122 | — |
-| Opaque edit | 1 | 1355663774 | 45804 | 1799603 | 122 | — |
-| Independent replay | — | 1229918810 | 9340 | — | — | 699012 |
+| Run | Phase | Modules rebuilt | ns | VmHWM KiB | Segment bytes | Registry bytes | Wire bytes |
+|---|---|---:|---:|---:|---:|---:|---:|
+| IF | Cold | 24 | 60168195071 | 308916 | 1795485 | 122 | — |
+| IF | Warm | 0 | 81327649 | 14408 | 1795485 | 122 | — |
+| IF | Opaque edit | 1 | 1355663774 | 45804 | 1799603 | 122 | — |
+| IF | Independent replay | — | 1229918810 | 9340 | — | — | 699012 |
+| Wave 3 | Cold | 25 | 35740110634 | 181180 | 1888798 | 122 | — |
+| Wave 3 | Warm | 0 | 75520478 | 15184 | 1888798 | 122 | — |
+| Wave 3 | Opaque edit | 1 | 777997696 | 32156 | 1892916 | 122 | — |
+| Wave 3 | Independent replay | — | 1205637917 | 9840 | — | — | 734020 |
 
-The regular test passed in 436.11 s with the benchmark ignored. Clippy
-passed with warnings denied. The release test passed in 769.86 s with
-the regular test filtered out. Both cache runs checked all 24 opaque
-edits individually during warm-up. Each rebuilt exactly one owner.
+The regular test passed in 219.50 s and the release benchmark passed
+in 415.77 s. Both exercised all 25 opaque edits with exactly one owner
+rebuilt per edit. Clippy passed with warnings denied.
 
-| Closed call | Answer | Median ns |
-|---|---|---:|
-| benchSubst | True | 294102 |
-| benchScope | True | 110492 |
-| benchOpen | False | 39358 |
-| benchDag | True | 11479712 |
-| benchDecode | True | 287293 |
-| benchCycle | False | 246443 |
-| benchBatch | True | 299261 |
-| benchCheck | True | 207856 |
-| benchReject | False | 111534 |
-| benchWeaken | True | 111054 |
-| benchInversion | False | 45297 |
-| benchWhnf | True | 10723259 |
-| benchWhnfError | False | 3382166 |
-| benchAcyclic | True | 103777 |
-| benchBackEdge | False | 71518 |
-| benchCheckBody | True | 8865593 |
-| benchMismatch | False | 22694583 |
+| Closed call | Answer | IF ns | Wave 3 ns |
+|---|---|---:|---:|
+| benchSubst | True | 294102 | 352944 |
+| benchScope | True | 110492 | 127312 |
+| benchOpen | False | 39358 | 46100 |
+| benchDag | True | 11479712 | 12996530 |
+| benchDecode | True | 287293 | 338641 |
+| benchCycle | False | 246443 | 290219 |
+| benchBatch | True | 299261 | 363119 |
+| benchCheck | True | 207856 | 248345 |
+| benchReject | False | 111534 | 128845 |
+| benchWeaken | True | 111054 | 131829 |
+| benchInversion | False | 45297 | 58047 |
+| benchWhnf | True | 10723259 | 11120274 |
+| benchWhnfError | False | 3382166 | 3835116 |
+| benchAcyclic | True | 103777 | 133041 |
+| benchBackEdge | False | 71518 | 87112 |
+| benchCheckBody | True | 8865593 | 8684424 |
+| benchMismatch | False | 22694583 | 10660099 |
+
+## Missing declaration lines
+
+Each number is the first line of one unmapped legacy declaration at
+`32d2b1270`. The table covers the partial files in the coverage table.
+
+| File | Lines |
+|---|---|
+| `k0_transport` | 13, 19, 25, 35, 66 |
+| `k0_weaken` | 166, 203, 239, 287, 329, 414, 447, 515, 645, 675, 721, 768, 817, 910, 925, 947, 960, 982, 991 |
+| `k0_substitution` | 126, 155, 198, 235, 272, 308, 356, 398, 461, 483, 516, 584, 714, 744, 790, 837, 886, 979, 994, 1014, 1021, 1042, 1064, 1072, 1083, 1093, 1105 |
+| `k0_subst_cong` | 53, 88, 105, 127, 149, 164, 202, 208, 221, 229, 263, 277, 339, 354 |
+| `k0_fund_main` | 42, 59, 68, 77, 101, 117, 133, 191, 208, 215, 245, 251, 266, 271, 283, 294, 311, 329, 347, 363, 385, 398, 416, 435 |
+| `k0_uniqueness` | 91, 254, 259, 283, 315, 335, 364, 396, 425, 447, 456, 460, 495, 530, 593, 658, 677, 686, 691, 753, 822, 919, 1027, 1047, 1056, 1062, 1150, 1155, 1161, 1170, 1182, 1194, 1204, 1214, 1226 |
+| `k0_5_arena` | 242, 246, 251, 256, 263, 265, 269, 275, 291 |
+| `k0_5_dag` | 47, 54, 73, 83, 94, 107, 199, 206, 215, 253, 263, 279, 348, 504, 569, 618 |
+| `k0_5_whnf` | 910, 911, 920, 921, 922, 932, 933, 934, 935, 946, 952, 953, 954, 963, 964, 979, 984, 999, 1008 |
+| `k0_5_check` | 1190, 1196, 1211, 1232, 1233, 1234, 1235, 1236, 1237, 1239 |
+| `k0_5_conv_sound` | 45, 88, 132, 140, 141, 142, 143, 144, 145, 146, 148, 159, 235, 281, 326, 380, 429, 479, 523, 569, 617 |
+| `k0_5_elf` | 198, 439, 450, 462, 480, 481, 486, 492, 499, 503, 509, 517, 598, 654 |
+| `k0_5_check_sound` | 46, 60, 69, 120, 167, 210, 259, 313, 323, 346, 370, 397, 432, 464, 495, 537 |
 
 ## Remaining source files
 
@@ -221,14 +272,14 @@ variable conversion, weakening and substitution at L72–76.
 | `c0_high_state` | 43 | `bv64_toNat_ofNat` from `c0_high_hoare` (L48) |
 | `c0_ir` | 145 | `near_rel_forward` from `c0_call` (L46) |
 | `c0_mem` | 42 | `site_runs_c0_stmt` from `c0_asm` (L48) |
-| `k0_5_arena` | 234–307 | Program and byte generation, length and layout obligations and the SysV return contract at L291. |
+| `k0_5_arena` | 242–307 | Byte generation, length and layout obligations and the SysV return contract at L291. |
 | `k0_5_arena_sound` | 42, 202 | Word equality and the HStep proof for the binder computation need bit vectors and the machine state. |
-| `k0_5_check` | 1181–1248 | Program assembly, compiled size and layout bounds require the native backend. |
+| `k0_5_check` | 1190–1248 | Compiled size and layout bounds require instruction widths. |
 | `k0_5_check_env_sound` | 6087 | `ProgAfterCheck` from `k0_5_check_sound` (L46) |
 | `k0_5_check_helpers_sound` | 398–408 | The error postcondition requires HRunCtx and HStepWrap. |
 | `k0_5_check_hi_a_sound` | 292 | `InferPost` from `k0_5_check_helpers_sound` (L379) |
 | `k0_5_check_hi_sound` | 104 | `conv_out_of_lctx_push_pop` from `k0_5_check_hi_a_sound` (L929) |
-| `k0_5_check_sound` | 46–576 | Compiled locations, HStep callee contracts at L120–312 and dispatch proofs at L313–576. |
+| `k0_5_check_sound` | 46, 60–576 | Program locations, HStep contracts and dispatch proofs. |
 | `k0_5_conv` | 241, 595 | The full same-leaf and type equality bodies are needed beyond the imported call builders. |
 | `k0_5_conv_eq_tm_sound` | 389 | `cc_alloc_node_seq` from `k0_5_conv_helpers_sound` (L4512) |
 | `k0_5_conv_helpers_sound` | 131 | `k0_elim_scrut_word` from `k0_5_conv_spec` (L253) |
@@ -238,8 +289,8 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_5_conv_spec` | 43, 2875 | HStep weakening and the machine error path require site and stack semantics. |
 | `k0_5_core` | 1434 | `hcmd_len_if_le` from `c0_high_state` (L1117) |
 | `k0_5_core_sound` | 1617 | The label dispatch requires CoreSpecLoadArena and the other machine contracts. |
-| `k0_5_dag` | 47–157, 178–223, 235–679 | Word table and memory relation, branch layout, code lengths, execution at L504 and byte vectors. |
-| `k0_5_elf` | 234 | `pack8` from `k0_5_parse` (L66) |
+| `k0_5_dag` | 47–157, 199–223, 253–557, 569, 618 | Word semantics, assembly and jump correctness, execution and equality with the two byte vectors. |
+| `k0_5_elf` | 198–658 | The syscall driver needs pack8 at L234, followed by linking, size bounds and the exit contract. |
 | `k0_5_elf_sound` | 639 | `SpanDisjoint` from `c0_high_hoare` (L1303) |
 | `k0_5_parse` | 74 | `HExpr` from `c0_high` (L483) |
 | `k0_5_parse_helpers_sound` | 405 | `k0_add10` from `k0_5_sound` (L41) |
@@ -248,7 +299,7 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_5_start_elf_stages` | 796 | `FlatHeap` from `c0_high_hoare` (L1329) |
 | `k0_5_start_helpers` | 831 | `WordBufAddr` from `c0_high_state` (L857) |
 | `k0_5_start_sound` | 515 | `bv64_ofNat_ne0_of_pos` from `c0_high_state` (L39) |
-| `k0_5_whnf` | 910–1022 | Exact code lengths through L994, program compilation and SysV return at L1008. |
+| `k0_5_whnf` | 910–994, 999–1022 | Exact code lengths, compiled bound and SysV return. |
 | `k0_alg` | 3673 | `k0_soundness_meta_of_env_wf` from `k0_red_sound` (L1199) |
 | `k0_domain_eval` | 59 | `de_triple_of_eq_l` from `k0_domain_eval_de` (L105) |
 | `k0_domain_eval_base` | 290 | `pD` from `k0_domain_proj` (L132) |
@@ -272,9 +323,9 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_red_sound` | 224 | `k0_validity_of_env_wf` from `k0_uniqueness` (L677) |
 | `k0_regularity` | 1324 | `K0EmptyBound` from `k0_sort_valid` (L1080) |
 | `k0_sort_valid` | 1061–1078 | The level bound for both typing endpoints must supply the sort validity proof. |
-| `k0_subst_cong` | 38–74, 88–192, 202–216, 221–258, 263–321, 339–379 | Domain extraction, substitution of equal values, suffix movement, pair extension and final congruence. |
-| `k0_substitution` | 105–192, 198–1116 | Lookup substitution at zero and under a binder, context and rule transport, induction at L1042 and context conversion. |
+| `k0_subst_cong` | 53–74, 88–192, 202–216, 221–258, 263–321, 339–379 | Substituting equal values hit elaboration depth at the application congruence premise. Suffix movement, pair extension and final congruence remain. |
+| `k0_substitution` | 126–192, 198–1116 | Lookup under a binder, context and rule transport, induction at L1042 and context conversion. |
 | `k0_transport` | 49 | `k0_subst_def_eq_ty` from `k0_substitution` (L1072) |
-| `k0_uniqueness` | 85–1234 | Identity cancellation, raw inversion at L91, validity and uniqueness require regularity and injectivity. |
+| `k0_uniqueness` | 91–1234 | Raw inversion, validity and uniqueness require regularity and injectivity. |
 | `k0_w_step` | 431–432 | Two successive uses of `k0_weaken_has_type` from `k0_weaken` L982. |
-| `k0_weaken` | 107–123, 166–391, 414–997 | Context, remaining typing and term equality rules, their assembly and induction at L960. |
+| `k0_weaken` | 166–391, 414–997 | Remaining typing and term equality rules, their assembly and induction at L960. |
