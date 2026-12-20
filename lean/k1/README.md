@@ -1,36 +1,39 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All thirteen modules
-use only Lean and Std. The audit lists all 324 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All fourteen modules
+use only Lean and Std. The audit lists all 343 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.GpdSpine'
+  echo 'import K1.GpdReject'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 324 public theorems are checked without admitted proofs or project axioms.
+All 343 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
 | --- | ---: | ---: | ---: |
-| None | 38 | 35 | 5 |
+| None | 39 | 36 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 214 | 150 | 13 |
+| `propext`, `Quot.sound` | 232 | 168 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 208 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 64 additions since the 260-theorem audit use exactly
+The 227 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. Of the 19 additions since the 324-theorem audit,
+`reject_zero` uses no axioms. The other 18, including the newly public
+`k_shift`, use only `propext` and `Quot.sound`. The 64 additions between
+the 260- and 324-theorem audits use exactly
 `propext` and `Quot.sound`. The 16 additions between the 244- and 260-theorem audits use exactly
 `propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
 The 36 additions between the 208- and 244-theorem audits use the same pair.
@@ -1326,12 +1329,71 @@ theorem root_iff_no_hit : RootCoverage D ↔ ¬ Hit D
 With no declared globals, `no_goal_seed` proves `¬ Seed D loops.raw kGoal`.
 This closes the initial case with no change of type. **Open** is separation
 of all reachable demands from seeds up to the final type match, including
-under binders. A possible next step is an invariant of `Need` expressing
-emptiness at a valuation, starting with the nonidentity BZ2 loop. Its
-J step would need to transport emptiness back to the reflexivity fibre
-and its conversion step would have to preserve emptiness. The search is
+under binders. The search is
 finite for a supplied typing derivation. There is no bound on derivations
 to search. `exclude_k_no_hit` and `exclude_uip_no_hit` both require `¬ Hit D`.
+
+### Finite rejection tests and the remaining invariant
+
+`K1.GpdReject` adds two results in `K1.Gpd.Interp.Test.Spine`.
+The first concerns a fragment of search and needs no model hypothesis.
+The second covers all search rules conditionally.
+
+**Computation and descent.** `CompEq` permits finite zigzags of raw
+`Step` and comparison under a common Pi domain. It supplements the
+original `TypeMatch` checks in `ComputeNeed`. The allowed frames are
+`freshFn`, `body`, and J or Nat descent when the two motive applications
+are also related by `CompEq`. `compute_need` embeds this search in `Need`.
+`loop_branch` exhibits a real descent on the generic loop with a constant
+motive. The two applications beta-reduce to K, and the typed comparison
+back to the branch type permits the same step again.
+
+For signatures without globals, `compute_boundary` shows that any seed
+computationally related to such a demand must be a dependent second
+projection or an empty elimination (ordinary or strict). Moreover the
+seed **type** must take a step, possibly after opening Pi binders.
+Thus `no_normal_seed` excludes every seed with no such computation.
+This says nothing about normalization of the witness term. A projection
+inside an argument can disappear in a beta step, so absence of `Fst`
+from the final goal alone does not settle the remaining cases.
+
+**General search.** `Reject D R G T` has finite evidence. The starting
+failure at K comes from `no_k_section` at the nonidentity BZ₂ loop.
+Other atomic failures are supplied by a relation `R : Ctx → Expr → Prop`.
+A Pi test opens its binder. `reject_schema` opens all three binders of K.
+This is a test result. Soundness for raw typing needs a separate proof.
+
+* `reject_step` uses determinism to transport failure in both directions,
+  including beta and all forcing positions. `reject_whnf` and
+  `reject_compEq` iterate this without a normalization assumption.
+* `reject_conv` handles finite typed zigzags and recurses on the
+  codomain in Pi congruence. `Stable` still requires transport across a
+  domain change and the eight `Residual` cases (change, application,
+  both projections, Sigma, Id, SEq and squash).
+* `reject_branch` pulls failure back along J using `depJ` and reindexing.
+  `reject_zero` uses dependent Nat recursion. The diagrams require
+  agreement of the raw tests with absence of sections for the two
+  instances of a shared semantic motive. Constructing those diagrams
+  for arbitrary raw motives remains open.
+* `reject_need` propagates failure down a demand with a typed hole under
+  the local hypotheses in `Frames`. `rejected_seed` and `hit_boundary`
+  reduce terminal cases to slots, dependent projections and the two
+  empty eliminators. `reject_sound` descends into their actual operands
+  by mutual induction on typing, with the slot and empty rules of
+  `Invariant`. This gives `no_hit_of_invariant`.
+
+**Single next lemma (open).** In the same namespace, construct
+
+```lean
+theorem invariant_exists {D : Signature} (ng : ∀ i, D.arity i = none) :
+    ∃ R : TestRel, Invariant D R
+```
+
+This is a sufficient condition. It includes the raw substitution,
+conversion, slot, eliminator and motive alignment obligations above.
+No existence or necessity claim is proved here. Given `⟨R, ok⟩`,
+`no_hit_of_invariant ng ok` supplies the premise of both
+`exclude_k_no_hit` and `exclude_uip_no_hit`.
 
 ### Remaining work on independence
 
