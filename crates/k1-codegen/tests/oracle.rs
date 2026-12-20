@@ -4,6 +4,9 @@ use heather_k1::{
 };
 use heather_k1_codegen::{Error, erase};
 mod support;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use support::{FUEL, compiled, kernel, oracle};
 
 fn n(i: u64) -> Expr {
@@ -725,7 +728,6 @@ mod corpus;
 
 #[test]
 fn ds_dependent_refutation() {
-    use heather_elab_v2::Module;
     use heather_syntax_v2::parse_file;
     let mut m = Module::default();
     let mut decls = vec![];

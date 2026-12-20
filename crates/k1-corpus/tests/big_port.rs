@@ -1,4 +1,6 @@
-use heather_elab_v2::Module;
+#[path = "support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{Decl, wire};
 use heather_syntax_v2::{format_ast, parse_file};
 

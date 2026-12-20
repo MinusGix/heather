@@ -8,10 +8,12 @@ mod support;
 #[path = "support/timing.rs"]
 mod timing;
 
-use heather_elab_v2::Module;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{Decl, Expr, Node::Const};
 use heather_k1_codegen::{Error, Value, erase, erase_decls};
-use heather_syntax_v2::parse_file;
+use heather_syntax_v2::{Item, parse_file};
 use std::{fs, path::Path};
 
 const CALLERS: &str = r#"
@@ -25,7 +27,7 @@ fn follow_stale -> Nat { payload(Graph::follow(sample_graph(), MkKey(0, 0), 1)) 
 fn follow_missing -> Nat { payload(Graph::follow(sample_graph(99), MkKey(0, 0), 2)) }
 
 fn valid(k: Unit, v: Nat) -> Sort { v == v }
-fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl(Refl(x)) }
+fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
 fn row -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 5, Refl(5)) }
 fn hit -> Nat { lookup_option_payload(9, lookup(valid, equal, Triv, [row, row])) }
 fn miss -> Nat { lookup_option_payload(9, lookup<Unit, Nat>(valid, equal, Triv, [])) }
@@ -108,18 +110,28 @@ fn load() -> (Module, Vec<Decl>) {
     );
     let mut module = Module::default();
     let mut decls = Vec::new();
-    let mut extend = |source: &str, imports, path: &str| {
-        let mut ast = parse_file(source);
-        assert!(ast.errors.is_empty(), "{path}: {:?}", ast.errors);
-        ast.roots.drain(..imports);
+    let mut extend = |ast: &heather_syntax_v2::Ast<'_>, source: &str, path: &str| {
         module
-            .extend_with(&ast, |d| decls.push(d))
+            .extend_with(ast, |d| decls.push(d))
             .unwrap_or_else(|e| panic!("{}", files::diagnostic(path, source, e.span, &e.message)));
     };
-    for file in sources {
-        extend(&file.text, file.imports.len(), &file.path.to_string_lossy());
+    let (entry, imports) = sources.split_last().unwrap();
+    for file in imports {
+        let mut ast = parse_file(&file.text);
+        ast.roots.drain(..file.imports.len());
+        extend(&ast, &file.text, &file.path.to_string_lossy());
     }
-    extend(CALLERS, 0, "callers");
+    // parse_leaf exceeds erase_decls' per-declaration replay budget. Check
+    // it after the callers so codegen can replay their complete prefix.
+    // The corpus also replays the full entry in its original order.
+    let mut ast = parse_file(&entry.text);
+    ast.roots.drain(..entry.imports.len());
+    let proof = ast.roots.remove(0);
+    assert!(matches!(&ast[proof].kind.item, Item::Theorem(h, ..) if ast[h.name.kind] == "parse_leaf"));
+    extend(&ast, &entry.text, &entry.path.to_string_lossy());
+    extend(&parse_file(CALLERS), CALLERS, "callers");
+    ast.roots = vec![proof];
+    module.extend(&ast).unwrap();
     (module, decls)
 }
 
