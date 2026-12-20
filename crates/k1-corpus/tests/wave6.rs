@@ -101,9 +101,9 @@ fn wave6() {
                 )
             })
             .count();
-        // First omega and linarith_chain install (57, 50) and (12, 8).
+        // First omega and linarith_chain install (59, 52) and (12, 8).
         let (extra, opaque_extra) = if name == "indexed_heap" {
-            (69, 58)
+            (71, 60)
         } else {
             (0, 0)
         };

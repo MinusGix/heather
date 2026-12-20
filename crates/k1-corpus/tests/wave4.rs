@@ -73,7 +73,7 @@ fn wave4() {
                     files::diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)
                 )
             });
-        // The first omega call in support installs 57 declarations, 50 opaque.
+        // The first omega call in support installs 59 declarations, 52 opaque.
         let added = &decls[before..];
         let opaque = added
             .iter()
@@ -87,7 +87,7 @@ fn wave4() {
                 )
             })
             .count();
-        let (extra, opaque_extra) = if name == "support" { (57, 50) } else { (0, 0) };
+        let (extra, opaque_extra) = if name == "support" { (59, 52) } else { (0, 0) };
         assert_eq!(
             (added.len(), opaque),
             (count + extra, proofs + opaque_extra),

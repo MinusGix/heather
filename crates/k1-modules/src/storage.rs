@@ -131,7 +131,7 @@ const MODULE: u16 = u16::MAX;
 fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     -> Result<(Vec<Row>, Vec<Symbol>)>
 {
-    const OMEGA: usize = 57;
+    const OMEGA: usize = 59;
     const ACC: usize = 7;
     const ORDER: usize = 12;
     let mut rows = unit.rows.clone();

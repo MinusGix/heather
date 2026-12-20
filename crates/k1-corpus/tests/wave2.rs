@@ -21,9 +21,9 @@ fn wave2() {
     let mut decls = Vec::new();
     for (name, src, count, proofs) in [
         fixture!(bool, 15, 9),
-        // The first omega proof also installs 57 arithmetic declarations
-        // (50 opaque). Replay and axiom checks cover the entire prefix.
-        fixture!(nat, 78, 67),
+        // The first omega proof also installs 59 arithmetic declarations
+        // (52 opaque). Replay and axiom checks cover the entire prefix.
+        fixture!(nat, 80, 69),
         fixture!(option, 14, 5),
         fixture!(list, 16, 9),
         fixture!(result, 8, 2),
