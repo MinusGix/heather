@@ -51,7 +51,9 @@ int main(int argc, char **argv) {
             uint64_t want = input[i];
 #if IS_axpy_inplace
             want += calls * src[i];
-#elif IS_fill_u64 || IS_clamp_inplace
+#elif IS_zero_u64
+            want = 0;
+#elif IS_floor_inplace || IS_fill_u64 || IS_clamp_inplace
             want = 1;
 #elif IS_add_inplace
             want += calls;

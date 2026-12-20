@@ -15,7 +15,9 @@ fn check_list(mut value: &Value<'_>, k: Kernel, n: usize) {
             Kernel::FillU64 | Kernel::ClampInplace => 1,
             Kernel::AxpyInplace => 2 * u64::from(i + 1 < n),
             Kernel::AddInplace => 1 + u64::from(i + 1 < n),
-            Kernel::CopySlice => u64::from(i + 1 < n),
+            Kernel::ZeroU64 => 0,
+            Kernel::FloorInplace => 1,
+            Kernel::SquareInplace | Kernel::ScaleInplace | Kernel::CapInplace | Kernel::CopySlice => u64::from(i + 1 < n),
             Kernel::ReverseInplace => u64::from(i != 0),
             _ => unreachable!(),
         };
@@ -45,6 +47,15 @@ fn main() {
     for k in ALL.into_iter().rev() {
         let (m, cert) = k.compile().unwrap();
         cert.verify().unwrap();
+        let mut times = [0; 11];
+        for t in &mut times {
+            let start = Instant::now();
+            cert.replay_wire(&cert.declaration_wire).unwrap();
+            *t = start.elapsed().as_nanos();
+        }
+        times.sort();
+        println!("{} hot={} nodes={} replay_ns={} theorem={:?} axioms=0",
+            k.name(), cert.text.len(), cert.nodes(), times[5], cert.theorem);
         let boxed = k.boxed();
         fs::write("owned.o", cert.object).unwrap();
         fs::write("owned.h", m.header).unwrap();
@@ -52,6 +63,11 @@ fn main() {
         fs::write("boxed.c", boxed.implementation).unwrap();
         let paired = matches!(k, Kernel::AxpyInplace | Kernel::DotProduct | Kernel::MemcmpU64);
         let hand = match k {
+            Kernel::FloorInplace => "uint64_t hand(uint64_t *restrict x,size_t n,uint64_t v){for(size_t i=0;i<n;i++)x[i]=x[i]<v?v:x[i];return n;}",
+            Kernel::CapInplace => "uint64_t hand(uint64_t *restrict x,size_t n,uint64_t v){for(size_t i=0;i<n;i++)x[i]=x[i]<v?x[i]:v;return n;}",
+            Kernel::ZeroU64 => "uint64_t hand(uint64_t *restrict x,size_t n){for(size_t i=0;i<n;i++)x[i]=0;return n;}",
+            Kernel::SquareInplace => "uint64_t hand(uint64_t *restrict x,size_t n){for(size_t i=0;i<n;i++)x[i]*=x[i];return n;}",
+            Kernel::ScaleInplace => "uint64_t hand(uint64_t *restrict x,size_t n,uint64_t v){for(size_t i=0;i<n;i++)x[i]*=v;return n;}",
             Kernel::DotProduct => "uint64_t hand(const uint64_t *x,size_t n,const uint64_t *s,size_t m){CHECK_SECOND uint64_t r=0;for(size_t i=0;i<n;i++)r+=x[i]*s[i];return r;}",
             Kernel::MemcmpU64 => "uint64_t hand(const uint64_t *x,size_t n,const uint64_t *s,size_t m){CHECK_SECOND for(size_t i=0;i<n;i++)if(x[i]!=s[i])return i;return n;}",
             Kernel::AxpyInplace => "uint64_t hand(uint64_t a,const uint64_t *x,size_t n,uint64_t *restrict s,size_t m){CHECK_SECOND for(size_t i=0;i<n;i++)s[i]+=a*x[i];return m;}",
@@ -100,7 +116,7 @@ fn main() {
                 &format!("{stem}.o"), &format!("{stem}.bin")]);
         }
         let owned = fs::read("owned.bin").unwrap();
-        assert!(!owned.is_empty());
+        assert_eq!(owned, cert.text);
         println!("identical .text: {}", owned == fs::read("hand.bin").unwrap());
         fs::write(
             "main.c",
@@ -110,6 +126,7 @@ fn main() {
                 .replace("EXTRA", match k {
                     Kernel::ClampInplace => ",1,2",
                     Kernel::Sum => ",0",
+                    Kernel::ScaleInplace | Kernel::CapInplace | Kernel::FloorInplace |
                     Kernel::FillU64 | Kernel::AddInplace => ",1",
                     Kernel::DotProduct | Kernel::MemcmpU64 | Kernel::CopySlice => ",src,n",
                     _ => "",

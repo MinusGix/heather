@@ -3,6 +3,11 @@ use heather_k1_owned::{ALL, CompileCert, Kernel};
 use std::{collections::HashSet, fs, io};
 
 fn kernel(name: &str) -> Result<Kernel, String> {
+    let name = match name {
+        "sum_u64" => "sum",
+        "copy_u64" => "copy_slice",
+        other => other,
+    };
     ALL.into_iter().find(|k| k.name() == name).ok_or_else(|| {
         let names = ALL.map(Kernel::name).join(", ");
         format!("unknown kernel '{name}'. Supported kernels: {names}")
@@ -46,9 +51,10 @@ fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, Strin
 // indices. Bind the three large byte arrays by digest and regenerate on replay.
 fn manifest(cert: &CompileCert) -> String {
     format!(
-        "heather-k1-owned-v1\nkernel={}\nsymbol={}\nroot={}\ndeclaration_sha256={}\nc_sha256={}\nobject_sha256={}\nundefined_symbols=0\n",
+        "heather-k1-owned-v2\nkernel={}\nsymbol={}\nroot={}\ndeclaration_sha256={}\nc_sha256={}\nobject_sha256={}\ntext_sha256={}\ntext_bytes={}\nproof_nodes={}\ntheorem={}\naxioms=0\nundefined_symbols=0\n",
         cert.kernel.name(), cert.symbol, cert.root, cert.declaration_hash,
-        cert.c_sha256, cert.object_sha256,
+        cert.c_sha256, cert.object_sha256, cert.text_sha256, cert.text.len(), cert.nodes(),
+        cert.theorem.map_or_else(|| "none".to_owned(), |id| id.to_string()),
     )
 }
 
@@ -83,12 +89,14 @@ pub fn build(args: &[&str]) -> Result<(), String> {
     // Kernel::compile replays the declaration with wire::replay before lowering.
     let (module, cert) = k.compile()?;
     let record = manifest(&cert);
+    let proof = opts.cert.map(|path| format!("{path}.k1w"));
     let mut targets = HashSet::new();
     let mut staged = Vec::new();
     for (path, bytes) in [
         (opts.header, module.header.as_bytes()),
         (opts.c, module.implementation.as_bytes()),
         (opts.cert, record.as_bytes()),
+        (proof.as_deref(), cert.declaration_wire.as_slice()),
         (Some(obj), cert.object.as_slice()),
     ] {
         if let Some(out) = path {
@@ -122,13 +130,16 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
     if read(obj)? != cert.object {
         return Err(format!("{obj}: object mismatch"));
     }
+    cert.replay_wire(&read(&format!("{path}.k1w"))?)?;
+    let coverage = if cert.theorem.is_some() { "flat-loop" } else { "source-only" };
+    let theorem = cert.theorem.map_or_else(|| "null".to_owned(), |id| id.to_string());
     if opts.json {
         println!(
-            r#"{{"verified":true,"kernel":"{}","symbol":"{}","c_sha256":"{}","object_sha256":"{}","undefined_symbols":[]}}"#,
-            cert.kernel.name(), cert.symbol, cert.c_sha256, cert.object_sha256,
+            r#"{{"verified":true,"kernel":"{}","symbol":"{}","c_sha256":"{}","object_sha256":"{}","text_sha256":"{}","nodes":{},"axioms":0,"theorem":{},"coverage":"{coverage}","undefined_symbols":[]}}"#,
+            cert.kernel.name(), cert.symbol, cert.c_sha256, cert.object_sha256, cert.text_sha256, cert.nodes(), theorem,
         );
     } else {
-        println!("verified {} ({}), C and object SHA-256 match, no undefined symbols",
+        println!("verified {} ({}), K1 replayed ({coverage}, theorem {theorem}), C, .text and object SHA-256 match, no undefined symbols",
             cert.kernel.name(), cert.symbol);
     }
     Ok(())

@@ -136,7 +136,7 @@ impl State<'_> {
                 self.index()?
             }
             (Index::Mirror, Some(Witness::LoopBound)) if self.loops.last() == Some(&p) => {
-                format!("n{p} - 1 - {}", self.index()?)
+                format!("n{p} - {} - 1", self.index()?)
             }
             (Index::Loop, Some(Witness::Proof(k)))
                 if self.loops.last().is_some_and(|&q|

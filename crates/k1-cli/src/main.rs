@@ -20,6 +20,7 @@ const HELP: &str = "Usage:
   heather-k1 replay <file.k1w> [--arena] [--fuel <N>]
   heather-k1 parse <file.hthr>
 
+Owned --cert writes a companion <cert>.k1w required by verify-cert.
 Imports resolve from --root (default: the entry directory). Use self:: or
 super:: for relative paths. Namespaces are explicit in the source.
 Formatting discards comments. Replay fuel defaults to 100000000.";
