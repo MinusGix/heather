@@ -127,6 +127,7 @@ fn theorem_update_braces_belong_to_the_rhs() {
     assert_eq!(canonical(src), "theorem t: P = RecordUpdate(r, x = v);\n");
     assert!(canonical("theorem t: a = r.with { p }").contains("a == r.with"));
     assert!(canonical("theorem t: a = r.with { x = v; p }").contains("a == r.with"));
+    assert!(canonical("theorem t: a = M::with { x = v; p }").contains("a == M::with"));
     let out = canonical("theorem t: a = r with { x = s with { y = v } } { p }");
     assert!(out.contains("a == RecordUpdate(r, x = RecordUpdate(s, y = v))"));
 }

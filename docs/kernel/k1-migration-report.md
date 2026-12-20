@@ -1,6 +1,6 @@
 # Legacy Heather to K1 migration yield
 
-With the EC A2 guard on `43f4bfe5c`, **798 of 1,816 files (43.9%)** have no detected surface blocker. See [Wave 5](#wave-5-rewrite-continuations) for parse, format and check results from before this guard.
+With the EQ omega guard on `39217443b`, **782 of 1,816 files (43.1%)** have no detected surface blocker. See [Wave 5](#wave-5-rewrite-continuations) for parse, format and check results from before this guard.
 
 ## Reproduce
 
@@ -611,28 +611,41 @@ when a human could identify a proof. Clean counts fell from 74 to 62 in
 C0, 157 to 144 in std and 881 to 798 overall. The Changed column below
 compares each conversion with its input.
 
+## EQ omega calls and shadowing
+
+The converter now checks proof position and shadowing before replacing a
+final call such as `omega(h1, h2)` with `by omega`. A selective import of
+`omega` or a possible constructor named `omega` suppresses both bare and
+call rewrites throughout the file. The scan is syntactic and cannot
+resolve wildcard imports.
+
+Compared with `39217443b`, 116 converted files differ. All 1,816 outputs
+were byte-identical on a second pass. Clean files fell from 798 to 782.
+The scanner reports `omega` in 464 files on 9,297 lines, up from 445 files
+on 7,528 lines.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
 
 | Scope | Files | Lines | Changed | Clean | Yield | Leading blockers (files) |
 |---|---:|---:|---:|---:|---:|---|
-| _tests | 766 | 116621 | 712 | 350 | 45.7% | omega (111), mut (99), def (84) |
+| _tests | 766 | 116621 | 712 | 339 | 44.3% | omega (122), mut (99), def (84) |
 | c0 | 74 | 174428 | 74 | 62 | 83.8% | omega (12) |
 | kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), generate (1), partial (1) |
 | kernel_model.hthr | 1 | 4 | 0 | 0 | 0.0% | export (1) |
-| lang | 182 | 125214 | 178 | 89 | 48.9% | omega (68), def (10), by auto_path (6) |
+| lang | 182 | 125214 | 178 | 85 | 46.7% | omega (75), def (10), by auto_path (6) |
 | native | 367 | 251894 | 357 | 152 | 41.4% | omega (121), mut (33), complex record (25) |
-| std | 423 | 260125 | 403 | 144 | 34.0% | omega (133), instance (86), monadic bind (55) |
-| Total | 1816 | 930219 | 1727 | 798 | 43.9% | omega (445), def (168), mut (145) |
+| std | 423 | 260125 | 403 | 143 | 33.8% | omega (134), instance (86), monadic bind (55) |
+| Total | 1816 | 930219 | 1727 | 782 | 43.1% | omega (464), def (168), mut (145) |
 
 ## Twenty most widespread blockers
 
-Ranked by distinct files, then by distinct (file, line) pairs. A construct counts once per line even when repeated. A line can contain several constructs. The scanner masks comments, quoted strings and character literals before matching. Multiline constructs count at their leading token, nested recursion at the field occurrence. Direct `omega` and `linarith` references exclude imports, declarations and `by` calls. Bare omega proofs lowered by the converter are also excluded. The monadic bind row covers `<-` and `←`.
+Ranked by distinct files, then by distinct (file, line) pairs. A construct counts once per line even when repeated. A line can contain several constructs. The scanner masks comments, quoted strings and character literals before matching. Multiline constructs count at their leading token, nested recursion at the field occurrence. Direct `omega` and `linarith` references exclude imports, declarations and `by` calls. Omega proofs lowered by the converter are also excluded. The monadic bind row covers `<-` and `←`.
 
 | Construct | Files | Lines |
 |---|---:|---:|
-| `omega` | 445 | 7528 |
+| `omega` | 464 | 9297 |
 | `def` | 168 | 941 |
 | `mut` | 145 | 1630 |
 | `instance` | 113 | 708 |

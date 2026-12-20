@@ -18,7 +18,7 @@ fn selfcheck() {
         ("level", 35, 5),
         ("expr", 5, 0),
         ("check", 23, 0),
-        ("decoder", 41, 2),
+        ("decoder", 46, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -236,8 +236,9 @@ impl Reader<'_> {
             list = fields[2];
         }
         let (tag, fields) = spine(rhs);
-        assert_eq!(tag, self.id("Read"));
-        let ty = self.term(fields[1]);
+        assert_eq!(tag, self.id("ReadNode"));
+        assert_eq!(self.natural(fields[1]), 1);
+        let ty = self.term(fields[0]);
         assert_eq!(ty, Sort(L::constant(1)).expr());
         let bytes = wire::encode(&[Decl::Def {
             univ_params: 0,
@@ -440,6 +441,21 @@ impl Reader<'_> {
         wide[end - 9..end - 5].copy_from_slice(&256u32.to_le_bytes());
         wide[end - 5..end - 1].copy_from_slice(&257u32.to_le_bytes());
         self.file("wide table", &wide, true);
+
+        // No declaration reaches this chain. Even unused nodes count toward MAX_DEPTH.
+        for (depth, ok) in [(160u32, true), (161, false)] {
+            let mut chain = wire::encode(&[]).unwrap();
+            chain.truncate(4);
+            chain.extend(depth.to_le_bytes());
+            chain.push(26); // Zero
+            for child in 0..depth - 1 {
+                chain.push(27); // Succ
+                chain.extend(child.to_le_bytes());
+            }
+            chain.extend(0u32.to_le_bytes());
+            assert_eq!(wire::decode(&chain).is_ok(), ok);
+            self.file(&format!("unused chain depth {depth}"), &chain, ok);
+        }
 
         // A syntactically valid DAG can contain unresolved Var and Const
         // indices when no checked declaration reaches those nodes.

@@ -136,7 +136,7 @@ def nested(code, header):
             stack.pop()
 
 
-def surface_edits(source, code, bare):
+def surface_edits(source, code, proofs):
     """Use masked offsets, removing only tokens and literal horizontal spaces."""
     for m in re.finditer(r"(?<![\w.:'?])refl\b(?!['(])", code):
         if re.search(r"\b(?:fn|theorem|let|have|def)\s+$", code[max(0, m.start()-80):m.start()]):
@@ -189,7 +189,7 @@ def surface_edits(source, code, bare):
               r"\w+(?:\([^;{}]*\))?\s*(;)")
     for m in re.finditer(simple, code):
         rhs = NAME.match(code, m.end(2))
-        if rhs and rhs[1] == "omega" and rhs.start(1) not in bare:
+        if rhs and rhs[1] == "omega" and rhs.start(1) not in proofs:
             continue
         if m[1] == "==":
             yield m.start(1), m.end(1), "="
@@ -197,16 +197,19 @@ def surface_edits(source, code, bare):
         yield m.start(3), m.end(3), " }"
 
 
-# A bare name has no call syntax. Recognize only complete proof terms,
+# Recognize only complete omega proof terms,
 # tracking delimiter depth so a parameter, named argument or nested value
 # block cannot inherit the enclosing theorem's proof position.
 PROOF_TOKEN = re.compile(r"::|" + PUNCT.pattern + r"|\w+|\S")
-OMEGA_DECL = re.compile(r"\b(?:const|axiom|def|fn|theorem|lemma)\s+omega\b")
+OMEGA_DECL = re.compile(
+    r"\b(?:const|axiom|def|fn|theorem|lemma|inductive|struct)\s+omega\b"
+    r"|\bimport\s+[^;{}]*::\s*\{[^{}]*\bomega\b"
+    r"|\b(?:inductive|struct)\s+\w+[^;{}]*\{[^{}]*\bomega\b")
 OMEGA_BINDER = re.compile(
     r"\b(?:let|have)\s+omega\b|\bomega\s*(?:,|:(?!:))|[(<,]\s*omega\s*[>)]")
 
 
-def bare_omega(code):
+def omega_proofs(source, code):
     if "omega" not in code or OMEGA_DECL.search(code):
         return  # A file-level declaration may shadow the tactic.
     stack = []
@@ -245,9 +248,11 @@ def bare_omega(code):
             block = proof and previous in ("{", ";")
             term = (context == "goal" and previous == "=" or
                     context == "rhs" and previous == ":=")
-            if ((block or term) and re.match(r"\s*}" if block else r"\s*;", code[token.end():])
-                    and not OMEGA_BINDER.search(code, declaration, token.start())):
-                yield token.start()
+            if (block or term) and not OMEGA_BINDER.search(code, declaration, token.start()):
+                if block and (call := OMEGA_LOCALS.match(source, token.start())):
+                    yield token.start(), call.end()
+                elif re.match(r"\s*}" if block else r"\s*;", code[token.end():]):
+                    yield token.start(), token.end()
         previous = t
 
 
@@ -366,8 +371,8 @@ def rewrite_edits(source, code, start, end):
 
 def convert(source):
     code = TRIVIA.sub(mask, source)
-    bare = set(bare_omega(code))
-    edits = list(surface_edits(source, code, bare))
+    proofs = dict(omega_proofs(source, code))
+    edits = list(surface_edits(source, code, proofs))
     constructors = set()
     hits = defaultdict(set)
     tactic_pos = -1
@@ -389,12 +394,8 @@ def convert(source):
             if rewrite:
                 edits.extend(rewrite)
                 continue
-        if word == "omega" and (call := OMEGA_LOCALS.match(source, i)):
-            if code[:i].rstrip().endswith(("{", ";")):
-                edits.append((i, call.end(), "by omega"))
-                continue
-        if i in bare:
-            edits.append((i, i, "by "))
+        if i in proofs:
+            edits.append((i, proofs[i], "by omega"))
             continue
         if word in ("omega", "linarith"):
             if re.search(r"\b(?:import|fn|theorem|def)\s+$", code[max(0, i-80):i]):
@@ -540,14 +541,14 @@ def self_test():
         ("{ rewrite p; }", "{ by rw(p) }"),
         ("{ rewrite p; refl }", "{ by rw(p) }"),
         ("{ rewrite f({ rewrite h; k }); z }", "{ by rewrite(f({ by rewrite(h, { k }) }), { z }) }"),
-        ("{ rewrite p; omega(h) }", "{ by rewrite(p, { by omega }) }"),
+        ("lemma t: T { rewrite p; omega(h) }", "lemma t: T { by rewrite(p, { by omega }) }"),
         ("{ rewrite(p, q, h) }", "{ by rewrite(p, q, h) }"),
         ("{ rewrite p; let x = f(); x }", "{ by rewrite(p, { let x := f(); x }) }"),
         ("{ rewrite p; rewrite q; h }", "{ by rewrite(p, { by rewrite(q, { h }) }) }"),
         ("{ rewrite(sym(h), sym(x.eq), sym(k)) }", "{ by rewrite(-(h), -(x.eq), sym(k)) }"),
         ("{ rewrite sym(h); proof }", "{ by rewrite(-(h), { proof }) }"),
         ("{ rewrite(p, /* keep */ in := k) }", "{ by rewrite(-(p), /* keep */ k) }"),
-        ("{ omega(h1, h2) }", "{ by omega }"),
+        ("by { omega(h1, h2) }", "by { by omega }"),
         ("fn merge(self a, b: T) → T { a }", "fn merge(a, b: T) → T { a }"),
         ("fn Box::id<A>(self x: Box<A>) → Box<A> { x }",
          "namespace Box { fn id<A>(x: Box<A>) → Box<A> { x } }"),
@@ -579,6 +580,16 @@ def self_test():
         assert convert(source)[0] == expected, source
         assert convert(expected)[0] == expected, expected
     for source in (
+        "fn omega(h: Nat) -> Nat { h }; fn f(h: Nat) -> Nat { omega(h) }",
+        "fn f(h: Nat) -> Nat { omega(h) }",
+        "fn omega(h: Nat) -> Nat { h } theorem t: T { omega(h) }",
+        "import foo::{omega}; theorem t: T { omega }",
+        "import foo::{a, omega, b}; theorem t: T { omega(h) }",
+        "inductive T { omega } theorem t: T { omega }",
+        "inductive T { a, omega(h: Nat) } theorem t: T { omega(h) }",
+        "struct omega { x: Nat } theorem t: T { omega(h) }",
+        "theorem t(omega: T): T { omega(h) }",
+        "theorem t: T { f({ omega(h) }) }",
         "fn f(omega: Nat) -> Nat { omega }",
         "axiom t: x = omega;",
         "const omega: T; theorem t: T { omega }",
@@ -606,7 +617,7 @@ def self_test():
     expected.update({"by " + t: {8} for t in tactics if t != "omega"})
     assert convert(sample)[1] == expected
     assert convert("theorem t: T = omega;")[:2] == ("theorem t: T { by omega }", {})
-    assert convert("{ omega(h) }")[:2] == ("{ by omega }", {})
+    assert convert("theorem t: T { omega(h) }")[:2] == ("theorem t: T { by omega }", {})
     assert convert("{ omega(f(h)) }")[1] == {"omega": {1}}
     assert convert("record R(s: S(a) { x: T }")[1] == {"complex record": {1}}
     assert convert("{ rewrite(p, refl) }")[1] == {}
