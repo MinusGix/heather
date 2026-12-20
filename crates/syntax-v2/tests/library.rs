@@ -1,0 +1,142 @@
+use heather_syntax_v2::{Kind, Surface, format_ast, lex, parse_decl, parse_file};
+
+fn canonical(src: &str) -> String {
+    let a = parse_file(src);
+    assert!(a.errors.is_empty(), "{src} {:?}", a.errors.first());
+    let printed = format_ast(&a);
+    let b = parse_file(&printed);
+    assert!(b.errors.is_empty(), "{printed} {:?}", b.errors.first());
+    assert_eq!(printed, format_ast(&b));
+    printed
+}
+
+#[test]
+fn generators_and_modifiers_retain_arguments() {
+    let out = canonical(r#"
+        import records as r;
+        laid(endian := BigEndian, codecs := [byte()]) struct H { input: [u8; 4] }
+        runtime(levels := 16) fn H::sum(h: H) -> u64 decreases h.n depth 3 { 0u64 }
+        generate plan(read(), "name", 4096, signed := True);
+        generate snapshot();
+        scale(3) def nine = 3;
+        register def row = Row("a");
+    "#);
+    for spelling in ["import records as r;", "laid(endian = BigEndian", "runtime(levels = 16)",
+                     "decreases h.n depth 3", r#"plan(read(), "name", 4096, signed = True)"#,
+                     "generate snapshot();", "scale(3) def nine = 3;"] {
+        assert!(out.contains(spelling), "{out}");
+    }
+    let a = parse_decl("generate decidable(M::ok);").unwrap();
+    assert!(a.syntax.contains(&Surface::Generate(a.roots[0])));
+}
+
+#[test]
+fn ownership_and_loop_forms() {
+    let out = canonical(r#"
+        owned fn split(move xs: List<u8>, n: Nat) -> (lo: Nat, rest: &{xs[lo..][..n]} List<u8>) {
+            let mut k := 0;
+            for _ in 0..n { k += 1; }
+            while k < n invariant k <= n decreases n - k { k += 1; }
+            (k, take(move xs))
+        }
+        fn update(x: &mut T) { store(&mut x, ~0xffu8); }
+    "#);
+    for spelling in ["move xs", "for _ in 0 .. n", "&{xs[lo..][..n]}", "k += 1;",
+                     "invariant k <= n decreases n - k", "~0xffu8"] {
+        assert!(out.contains(spelling), "{out}");
+    }
+}
+
+#[test]
+fn literals_and_projection_boundaries() {
+    canonical("fn id(b': Nat) -> Nat { b' }");
+    let src = r#"0..n 0x80u8.toNat() 0b101u3 1e-3 0x1.8p3 b'"' b'\x7f' b"ok""#;
+    let tokens = lex(src);
+    let literals: Vec<_> = tokens.iter().filter(|t| matches!(t.kind, Kind::Nat | Kind::Str))
+        .map(|t| &src[t.span]).collect();
+    assert_eq!(literals, ["0", "0x80u8", "0b101u3", "1e-3", "0x1.8p3", "b'\"'", r"b'\x7f'", "b\"ok\""]);
+    assert_eq!(tokens[1].kind, Kind::Dot);
+    assert_eq!(tokens[2].kind, Kind::Dot);
+    for bad in ["0x_g", "0b102u8", "1_u8", r"b'\xg1'"] {
+        assert!(parse_decl(&format!("def x = {bad};")).is_err());
+    }
+}
+
+#[test]
+fn patterns_and_rest_updates() {
+    let out = canonical("
+        record Child extends Base, Limit(n) as bound { k: Nat }
+        fn head(x: T) -> T {
+            let { fst, snd := (a, b), .. } <- pair;
+            match x {
+                [Child { x, y := Some(v), .. }, ..tail] => v with { x = a, .. := by solve() },
+                C(.., y := v) => v,
+                [] => [a, b, ..tail]
+            }
+        }
+    ");
+    for spelling in ["extends Base, Limit(n) as bound", "snd := (a, b), .. } <-",
+                     "Child { x, y := Some(v), .. }", "C(.., y := v)", ".. := by solve()"] {
+        assert!(out.contains(spelling), "{out}");
+    }
+}
+
+#[test]
+fn proof_statements_and_equations() {
+    let out = canonical("
+        theorem t(by: Nat): f(by) = g(λ n => n + by, squash({ p })) {
+            cases checked as left(x), right;
+            suffices h: x = x by omega;
+            induct up(i, n);
+            all_goals { ? }
+        }
+        theorem u: P { ?goal on _: a = b := proof; }
+        theorem v: P { ⟨| ⟨found |⟩⟩ }
+        theorem w: f(x) = g(x) unfolding F::f { p }
+    ");
+    for spelling in ["cases checked as left(x), right;", "suffices h: x == x by omega;",
+                     "induct up(i, n);", "all_goals {", "on _: a == b := proof;",
+                     "⟨| ⟨found |⟩⟩", "unfolding F::f"] {
+        assert!(out.contains(spelling), "{out}");
+    }
+}
+
+#[test]
+fn methods_and_meta_code() {
+    let out = canonical("
+        class C<A> { spec fn size(a: A) -> Nat }
+        instance C<T> { spec fn size(a: T) -> Nat { a.n } }
+        meta fn make(g: Ctx) for vec.map -> Code(g |- Nat) { code { 0 } }
+        meta fn count(x: T) -> Nat { let code y := x; match code y as Nat { _ => 0 } }
+    ");
+    for spelling in ["spec fn size(a: T) -> Nat", "for vec.map -> Code(g |- Nat)",
+                     "code {", "let code y := x;", "match code y as Nat"] {
+        assert!(out.contains(spelling), "{out}");
+    }
+}
+
+#[test]
+fn deep_control_and_bind_continuations_are_bounded() {
+    canonical(&format!("fn f -> T {{ {}x{} }}", "match n { _ => ".repeat(64), " }".repeat(64)));
+    canonical(&format!("fn f -> M {{ {}done }}", "let x <- step; ".repeat(98)));
+    let s = format!("fn deep -> T {{ {}x{} }} axiom next: T;", "{".repeat(512), "}".repeat(512));
+    let a = parse_file(&s);
+    assert_eq!(a.errors[0].expected, "shallower nesting");
+    assert_eq!(format_ast(&a), "axiom next: T;\n");
+}
+
+#[test]
+fn malformed_extensions_roll_back() {
+    for bad in ["generate plan(x, signed := );", "laid(endian := ) struct T {}",
+                "runtime(levels := 2) struct T {}", "fn f -> T { x += ; }",
+                "fn f -> T { v with { .. := } }", "fn f -> T { cases x as ; }",
+                "fn f -> T { match x { [a, ..] => a } }"] {
+        let src = format!("{bad}\naxiom next: T;");
+        let a = parse_file(&src);
+        assert!(!a.errors.is_empty(), "{bad}");
+        assert!(a.syntax.is_empty(), "{bad}");
+        // Recovery may also keep the struct following a broken prefix.
+        assert!(format_ast(&a).ends_with("axiom next: T;\n"), "{bad}");
+        assert!(parse_decl(bad).is_err(), "{bad}");
+    }
+}

@@ -55,12 +55,13 @@ struct Parser<'s, const ANGLES: bool> {
 impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     fn new(source: &'s str) -> Self {
         let tokens = lex(source);
-        // Flat files average about two expressions per five tokens.
+        // Flat declarations with generic types approach one expression per
+        // two tokens. Avoid doubling the arena near the end of such files.
         // Bound the hint for huge runs of junk or deeply nested input.
         let n = tokens.len().min(1 << 21);
         let items = n / 24;
         let ast = Ast {
-            exprs: Vec::with_capacity(n / 5 * 2),
+            exprs: Vec::with_capacity(n / 2),
             decls: Vec::with_capacity(items),
             tokens, ..Ast::default()
         };
@@ -228,7 +229,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn is_contextual_name(kind: Kind) -> bool {
-        matches!(kind, Ident | Inst | Inductive | Const | By | Var)
+        matches!(kind, Ident | Inst | Inductive | Const | By | Var | Where)
     }
 
     fn path(&mut self) -> Parsed<Path> {
@@ -254,6 +255,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         while !self.eat(close) {
             let start = self.start();
             let braced = self.eat(LBrace);
+            let moved = header && self.word() == "move" && self.ast[TokId(self.pos.0+1)].kind == Ident && self.eat(Ident);
             let mode = if braced || close == RBrace || self.eat(Implicit) { Mode::Implicit }
                 else if self.kind() == Inst && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Inst | Var | Const | Hole) {
                     self.bump();
@@ -262,9 +264,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 else if self.eat(Mut) { Mode::Mut }
                 else { Mode::Explicit };
             let binder = |p: &mut Self| {
-                if matches!(p.kind(), Hole | By) { Ok(p.symbol()) } else { p.name() }
+                if matches!(p.kind(), Hole | By) || matches!(p.kind(), Fn | Theorem | Pub)
+                    && matches!(p.ast[TokId(p.pos.0+1)].kind, Colon | Comma) { Ok(p.symbol()) } else { p.name() }
             };
             let first = binder(self)?;
+            if moved { self.ast.syntax.push(Surface::Move(first)); }
             if header && self.keyword("as") {
                 let op = self.operator_name()?;
                 self.ast.syntax.push(Surface::Alias(first, op));
@@ -323,6 +327,18 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if self.eat(Gt) { break; }
                 self.need(Comma, "comma or `>` after generic parameter")?;
                 if self.eat(Gt) { break; }
+            }
+        }
+        if header && self.keyword("requires") {
+            loop {
+                let at = self.start();
+                let name = self.name()?;
+                self.need(Colon, ":")?;
+                let ty = self.nested(|p| p.pratt(Context::Requirement))?;
+                params.push(self.node(at, Param {
+                    generic: false, braced: false, mode: Mode::Inst, name, ty,
+                }));
+                if !self.eat(Comma) { break; }
             }
         }
         if self.eat(LParen) { self.param_list(RParen, header, &mut params)?; }
@@ -398,7 +414,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             path.push(self.contextual_name()?);
         }
         if !explicit && selection.is_none() { return self.error("export selection"); }
-        if self.eat(For) {
+        if self.keyword("as") {
+            let alias = self.name()?;
+            self.ast.syntax.push(Surface::ImportAlias(id, alias));
+        } else if self.eat(For) {
             if !self.keyword("tactics") { return self.error("tactics"); }
             self.ast.syntax.push(Surface::Tactics(id));
         }
@@ -455,24 +474,55 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
 
     fn is_modifier(&self) -> bool {
         matches!(self.word(), "priv" | "spec" | "evidence" | "register" |
-            "owned" | "csimp" | "pkg" | "interface")
+            "owned" | "csimp" | "pkg" | "interface" | "runtime" | "partial" | "meta" |
+            "rule" | "regex" | "native_regex" | "native_matcher")
+    }
+
+    // User-defined prefix generators are resolved by the module loader.
+    // Built-in modifiers with options still constrain the following item.
+    fn generator_prefix(&mut self) -> Parsed<Option<ExprId>> {
+        let next = self.ast[TokId(self.pos.0+1)];
+        let word = self.word();
+        let expected = match word {
+            "laid" => Some(Struct),
+            "runtime" | "partial" if next.kind == LParen => Some(Fn),
+            "class" | "record" | "codata" | "def" | "instance" | "section" |
+            "datarepr" | "generate" | "designation" => return Ok(None),
+            _ if self.is_modifier() => return Ok(None),
+            _ if matches!(next.kind, LParen | Fn | Struct) || &self.source[next.span] == "def" => None,
+            _ => return Ok(None),
+        };
+        let expr = self.expr()?;
+        let head = match self.ast[expr].kind {
+            Expr::Call(f, _) => f,
+            _ => expr,
+        };
+        if !matches!(&self.ast[head].kind, Expr::Path(path) if path.len() == 1)
+            || !matches!(self.kind(), Fn | Struct) && self.word() != "def"
+            || expected.is_some_and(|k| self.kind() != k) {
+            return self.error("declaration after generator");
+        }
+        Ok(Some(expr))
     }
 
     fn declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         let start = self.start();
         let export = self.keyword("export");
         let public = export || self.eat(Pub);
+        let prefix = if !export && self.kind() == Ident { self.generator_prefix()? } else { None };
         let modifier = (!export && self.is_modifier()).then(|| self.symbol());
         let mut instance = !export && self.eat(Inst);
         if instance && !matches!(self.kind(), Fn | Theorem | Axiom) {
             return self.error("instance function, theorem or axiom");
         }
         let id = DeclId(self.ast.decls.len() as u32);
+        if let Some(expr) = prefix { self.ast.syntax.push(Surface::GeneratorPrefix(id, expr)); }
         if let Some(m) = modifier {
             let valid = match self.ast[m.kind] {
-                "spec" | "owned" | "interface" => self.kind() == Fn,
-                "evidence" | "csimp" => self.kind() == Theorem,
-                "register" => self.word() == "def",
+                "spec" => self.kind() == Fn || self.word() == "def",
+                "owned" | "interface" | "runtime" | "partial" | "meta" => self.kind() == Fn,
+                "evidence" | "csimp" | "rule" => self.kind() == Theorem,
+                "register" | "regex" | "native_regex" | "native_matcher" => self.word() == "def",
                 _ => matches!(self.kind(), Fn | Struct | Inductive | Theorem) || self.word() == "record",
             };
             if !valid { return self.error("declaration after modifier"); }
@@ -521,7 +571,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 let record = self.word() == "record";
                 let codata = self.word() == "codata";
                 let head = self.bump().kind;
-                let name = if modifier.is_some() || head == Ident { self.qualified_name()? }
+                let name = if modifier.is_some() || prefix.is_some() || head == Ident { self.qualified_name()? }
                     else if head == Fn { self.contextual_name()? } else { self.name()? };
                 if self.kind() == Scope {
                     return self.error("a plain declaration name (qualify references and modules with `::`)");
@@ -533,7 +583,17 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 } else { Vec::new() };
                 let params = self.params(true)?;
                 let header = Header { name, universes, params };
-                if class {
+                if modifier.is_some_and(|m| self.ast[m.kind] == "meta") && self.eat(For) {
+                    let at = self.start();
+                    let path = self.path()?;
+                    let mut target = self.push(at, Expr::Path(path));
+                    while self.eat(Dot) {
+                        let field = self.name()?;
+                        target = self.push(at, Expr::Project(target, field));
+                    }
+                    self.ast.syntax.push(Surface::MetaTarget(id, target));
+                }
+                if class || record && self.word() == "extends" {
                     let mut parents = Vec::new();
                     if self.keyword("extends") {
                         loop {
@@ -543,7 +603,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                             if !self.eat(Comma) { break; }
                         }
                     }
-                    self.ast.syntax.push(Surface::Class(id, parents));
+                    self.ast.syntax.push(if class { Surface::Class(id, parents) }
+                        else { Surface::Extends(id, parents) });
                     self.item(Struct, header)?
                 } else if record {
                     self.ast.syntax.push(Surface::Record(id));
@@ -552,15 +613,19 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     self.ast.syntax.push(Surface::Codata(id));
                     self.item(Inductive, header)?
                 } else if head == Ident {
-                    self.need(Colon, ":")?;
-                    let ty = self.nested(|p| p.pratt(Context::Binding))?;
+                    let ty = if self.eat(Colon) {
+                        self.ast.syntax.push(Surface::Definition(id));
+                        self.nested(|p| p.pratt(Context::Binding))?
+                    } else {
+                        self.ast.syntax.push(Surface::InferredDef(id));
+                        self.push_node(Node { span: name.span, kind: Expr::Hole(None) })
+                    };
                     if !self.eat(Assign) { self.need(Define, "= or :=")?; }
                     let value = self.expr()?;
                     self.need(Semi, ";")?;
-                    self.ast.syntax.push(Surface::Definition(id));
                     Item::Fn(header, ty, value)
                 } else if head == Fn && self.kind() == LBrace
-                    && modifier.is_some_and(|m| self.ast[m.kind] == "owned") {
+                    && (modifier.is_none() || modifier.is_some_and(|m| self.ast[m.kind] == "owned")) {
                     self.ast.syntax.push(Surface::ImplicitUnit(id));
                     let ty = self.head(header.name.span, "Unit");
                     Item::Fn(header, ty, self.block()?)
@@ -588,14 +653,22 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 Item::Fn(Header { name, universes: vec![], params: vec![] }, target, body)
             }
             Ident if self.keyword("generate") => {
-                let name = self.name()?;
-                self.need(LParen, "(")?;
-                let at = self.start();
-                let target = self.path()?;
-                let ty = self.push(at, Expr::Path(target));
-                self.need(RParen, ")")?;
+                if self.kind() != Ident || self.ast[TokId(self.pos.0+1)].kind != LParen {
+                    return self.error("generator call");
+                }
+                let call = self.expr()?;
+                let Expr::Call(f, args) = &self.ast[call].kind else { return self.error("generator call"); };
+                let Expr::Path(path) = &self.ast[*f].kind else { return self.error("generator name"); };
+                let name = path[0];
+                let ty = if let [arg] = args.as_slice() && arg.kind.name.is_none() {
+                    let target = arg.kind.value;
+                    self.ast.syntax.push(Surface::Generate(id));
+                    target
+                } else {
+                    self.ast.syntax.push(Surface::GeneratorCall(id));
+                    call
+                };
                 self.need(Semi, ";")?;
-                self.ast.syntax.push(Surface::Generate(id));
                 Item::Axiom(Header { name, universes: vec![], params: vec![] }, ty)
             }
             _ => return self.error("declaration"),
@@ -619,6 +692,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 self.need(Arrow, "->")?;
                 let ty = self.nested(|p| p.pratt(Context::Signature))?;
                 self.decreases()?;
+                if self.keyword("depth") {
+                    let depth = self.expr()?;
+                    self.ast.syntax.push(Surface::Depth(DeclId(self.ast.decls.len() as u32), depth));
+                }
                 Item::Fn(header, ty, self.block()?)
             }
             Axiom | Theorem => {
@@ -630,6 +707,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     Item::Axiom(header, ty)
                 } else {
                     self.decreases()?;
+                    if self.keyword("unfolding") {
+                        let path = self.path()?;
+                        self.ast.syntax.push(Surface::Unfolding(DeclId(self.ast.decls.len() as u32), path));
+                    }
                     let body = if self.eat(Assign) || self.eat(Define) {
                         let proof = self.expr()?;
                         self.need(Semi, ";")?;
@@ -649,7 +730,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 while !self.eat(RBrace) {
                     let start = self.start();
                     let name = self.name()?;
-                    let params = self.params(false)?;
+                    let params = if self.kind() == LParen && !self.binder_start(1)
+                        && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Sort) {
+                        self.bump();
+                        self.list(RParen, |p| {
+                            let at = p.start();
+                            let ty = p.type_expr()?;
+                            let name = p.intern_name(p.ast[ty].span, "_");
+                            Ok(p.node(at, Param { generic: false, braced: false, mode: Mode::Explicit, name, ty }))
+                        })?
+                    } else { self.params(false)? };
                     let result = self.annotation()?;
                     ctors.push(self.node(start, Ctor { name, params, result }));
                     self.separator();
@@ -677,8 +767,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let mut fields = Vec::new();
         while !self.eat(RBrace) {
             let start = self.start();
-            let spec = sep == Colon && self.kind() == Ident
-                && self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("spec");
+            let spec = sep != FatArrow && self.word() == "spec"
+                && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Fn) && self.eat(Ident);
+            if sep != FatArrow && self.eat(Fn) {
+                let name = self.name()?;
+                let params = self.params(true)?;
+                self.need(Arrow, "-> after method parameters")?;
+                let ty = self.nested(|p| p.pratt(Context::Signature))?;
+                let value = if sep == Define { self.block()? } else { ty };
+                if spec { self.ast.syntax.push(Surface::SpecField(name)); }
+                self.ast.syntax.push(Surface::Method(name, params, ty));
+                fields.push(self.node(start, Field { name, value }));
+                self.separator();
+                continue;
+            }
             let name = if matches!(self.kind(), Var | Const | Implicit | By) { self.symbol() } else { self.name()? };
             if spec { self.ast.syntax.push(Surface::SpecField(name)); }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
@@ -715,10 +817,14 @@ fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
 
 // The pending Pratt calls live here so List(List(...)), parentheses,
 // long arrows and prefixes all use constant native stack space.
+enum Operand { More, Block, Atom, Ready(ExprId) }
+
 enum Frame {
     Range(ExprId, Name, Name, ExprId),
     Prefix(u32, Unary),
     Pull(ExprId),
+    Slice(ExprId),
+    Mode(ExprId),
     Borrow(ExprId),
     Not(ExprId),
     Binder(u32, Vec<Node<Param>>, Option<ExprId>),
@@ -726,6 +832,7 @@ enum Frame {
     Operator(ExprId, ExprId, u8),
     Parens(u32, Vec<ExprId>),
     Constructor(ExprId, Vec<ExprId>),
+    RightInjection(ExprId),
     Call(ExprId, Vec<Node<Arg>>, Option<Name>),
     Angles(ExprId, Vec<Node<Arg>>, bool),
     Levels(ExprId, Vec<ExprId>),
@@ -733,12 +840,15 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
+enum Context { Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
-    // Guard residual recursion through control forms, blocks and patterns.
+    const NESTING_LIMIT: usize = 112;
+
+    // Bound the combined namespace, expression, block and pattern stack.
+    // Prefixes that recurse through the operand parser cost one extra level.
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
-        if self.depth >= 64 { return self.error("shallower nesting"); }
+        if self.depth + self.namespaces >= Self::NESTING_LIMIT { return self.error("shallower nesting"); }
         self.depth += 1;
         let result = parse(self);
         self.depth -= 1;
@@ -818,7 +928,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Match | Corec if goal => pending += 1,
                 // A goal cannot end at a comma. In ∃ x: T, { ... } the
                 // block belongs to the existential, even after a proof '='.
-                LBrace if goal && i > 0 && rest[i-1].kind == Comma => braces = 1,
+                LBrace if goal && (depth > 0 && pending == 0 || i > 0 && rest[i-1].kind == Comma) => braces = 1,
                 // Require an update field: 'with' can itself be a name before a proof.
                 LBrace if goal && i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
                     && &self.source[rest[i-1].span] == "with"
@@ -829,7 +939,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     pending -= 1;
                     braces = 1;
                 }
-                By if i > 0 && rest[i-1].kind == Dot => {}
+                By if i > 0 && matches!(rest[i-1].kind, Dot | Plus | Comma | LParen) => {}
+                By if matches!(rest[i+1].kind, RParen | Comma | RAngle) => {}
+                Var | Const if i > 0 && rest[i-1].kind == Dot => {}
                 By | If | Match | Corec => return false,
                 Assign if depth == 0 && goal => return true,
                 Define if depth == 0 => return true,
@@ -903,11 +1015,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if t.kind == RBracket { brackets -= 1; }
                     level -= 1;
                 }
-                FatArrow if level > 0 => {}
+                FatArrow | Define if level > 0 => {}
                 // A lambda or existential can bind at the top of a type argument.
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
-                Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash |
+                Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
                 Not | Squash | Assign | Eq | Approx | Concat | Ge | Le | Ne | And | Or | Iff => {}
                 _ => return None,
             }
@@ -919,7 +1031,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Inspect only a flat name prefix, never the type or the arrow body.
     fn binder_start(&self, offset: usize) -> bool {
         let mut ts = self.ast.tokens[self.pos.0 as usize + offset..].iter().take(64);
-        while let Some(Token { kind: Ident | Hole, .. }) = ts.next() {
+        while let Some(Token { kind: Ident | By | Hole, .. }) = ts.next() {
             match ts.next().map(|t| t.kind) {
                 Some(Colon) => return true,
                 Some(Comma) => {}
@@ -950,8 +1062,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Keep λ usable as an ordinary identifier, including calls like λ(x).
     fn lambda_start(&self) -> bool {
         let next = self.ast[TokId(self.pos.0+1)].kind;
-        matches!(next, Ident | Hole | LParen | LBrace)
-            && &self.source[self.ast[self.pos].span] == "λ"
+        matches!(next, Ident | By | Pub | Hole | LParen | LBrace)
+            && matches!(&self.source[self.ast[self.pos].span], "λ" | "fun")
             && (!matches!(next, LParen | LBrace) || self.binder_start(2)
                 || next == LBrace && matches!(&self.ast.tokens[self.pos.0 as usize+2..],
                     [Token { kind: Ident, .. }, Token { kind: RBrace, .. },
@@ -959,7 +1071,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn lambda_binders(&mut self, params: &mut Vec<Node<Param>>) -> Parsed<()> {
-        while matches!(self.kind(), LParen | LBrace | Ident | Hole) {
+        while matches!(self.kind(), LParen | LBrace | Ident | By | Pub | Hole) {
             if self.eat(LBrace) {
                 if self.kind() == RBrace { return self.error("lambda parameter"); }
                 if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == RBrace {
@@ -981,6 +1093,489 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(())
     }
 
+    fn within(&mut self, start: u32) -> Parsed<ExprId> {
+        let head = self.head(self.ast[TokId(self.pos.0-1)].span, "within");
+        let at = self.start();
+        let path = self.path()?;
+        let world = self.push(at, Expr::Path(path));
+        let binder = if self.eat(For) {
+            let name = self.name()?;
+            Some((name, self.annotation()?))
+        } else { None };
+        let body = self.block()?;
+        let id = self.call(start, head, &[world, body]);
+        self.ast.syntax.push(match binder {
+            Some((name, Some(ty))) => Surface::WithinFor(id, name, ty),
+            Some((name, None)) => Surface::WithinUntyped(id, name),
+            None => Surface::Within(id),
+        });
+        Ok(id)
+    }
+
+    fn apply(&mut self, start: u32) -> Parsed<ExprId> {
+        let at = self.start();
+        let path = self.path()?;
+        let f = self.push(at, Expr::Path(path));
+        self.need(Semi, "; after apply target")?;
+        let mut args = Vec::new();
+        while self.keyword("give") {
+            args.push(self.expr()?);
+            self.need(Semi, "; after give argument")?;
+        }
+        args.push(self.type_expr()?);
+        Ok(self.call(start, f, &args))
+    }
+
+    fn view_type(&mut self, start: u32, span: Span, origin: ExprId) -> Parsed<ExprId> {
+        self.need(RBrace, "} after view")?;
+        let ty = self.type_expr()?;
+        let f = self.head(span, "View");
+        let id = self.call(start, f, &[origin, ty]);
+        self.ast.syntax.push(Surface::View(id));
+        Ok(id)
+    }
+
+    fn record_update(&mut self, start: u32, lhs: ExprId) -> Parsed<ExprId> {
+        let span = self.ast[TokId(self.pos.0-1)].span;
+        let f = self.head(span, "RecordUpdate");
+        self.bump();
+        if self.kind() == RBrace { return self.error("updated field"); }
+        let mut args = vec![Node {
+            span: self.ast[lhs].span, kind: Arg { name: None, value: lhs },
+        }];
+        let mut rest = false;
+        while !self.eat(RBrace) {
+            let at = self.start();
+            let (name, value) = if self.eat(Dot) {
+                self.need(Dot, "..")?;
+                self.need(Define, ":= after ..")?;
+                rest = true;
+                (None, self.type_expr()?)
+            } else {
+                let name = self.name()?;
+                let value = if self.eat(Assign) { self.type_expr()? }
+                    else { self.push(at, Expr::Path(vec![name])) };
+                (Some(name), value)
+            };
+            args.push(self.node(at, Arg { name, value }));
+            if self.eat(RBrace) { break; }
+            self.need(Comma, ", or }")?;
+            if rest && self.kind() != RBrace { return self.error("} after rest"); }
+        }
+        let id = self.push(start, Expr::Call(f, args));
+        if rest { self.ast.syntax.push(Surface::RestUpdate(id)); }
+        Ok(id)
+    }
+
+    // Finish this call before descending into a block or control form.
+    // In debug builds the prefix and reduction arms otherwise keep large
+    // temporaries alive on the native stack at every nesting level.
+    fn operand(&mut self, context: Context, stack: &mut Vec<Frame>, delimiters: &mut usize) -> Parsed<Operand> {
+        let start = self.start();
+        let lhs = match self.kind() {
+            Dot if context == Context::Index && stack.is_empty()
+                && self.ast[TokId(self.pos.0+1)].kind == Dot => {
+                let span = self.bump().span;
+                self.bump();
+                let f = self.head(span, "..");
+                stack.push(Frame::Slice(f));
+                return Ok(Operand::More);
+            }
+            LBrace if self.binder_start(1) && matches!(context, Context::Type | Context::Signature | Context::Fields) => {
+                let span = self.bump().span;
+                let mut params = Vec::new();
+                self.param_list(RBrace, false, &mut params)?;
+                self.need(Arrow, "-> after implicit binder")?;
+                let pi = self.head(span, "Pi");
+                stack.push(Frame::Binder(start, params, Some(pi)));
+                return Ok(Operand::More);
+            }
+            LAngle => {
+                let span = self.bump().span;
+                let f = self.head(span, "AnonCtor");
+                if self.eat(Pipe) {
+                    *delimiters += 1;
+                    stack.push(Frame::RightInjection(f));
+                    return Ok(Operand::More);
+                }
+                if !self.eat(RAngle) {
+                    *delimiters += 1;
+                    stack.push(Frame::Constructor(f, Vec::new()));
+                    return Ok(Operand::More);
+                }
+                self.call(start, f, &[])
+            }
+            Invalid if matches!(&self.source[self.ast[self.pos].span], "∑" | "∏") => {
+                let op = self.symbol();
+                let name = self.name()?;
+                self.need(Lt, "< after range index")?;
+                let bound = self.expr()?;
+                self.need(Comma, ", after bound")?;
+                let path = vec![self.intern_name(op.span, "MonoidRel"), self.intern_name(op.span, "range")];
+                let f = self.push_node(Node { span: op.span, kind: Expr::Path(path) });
+                stack.push(Frame::Range(f, op, name, bound));
+                return Ok(Operand::More);
+            }
+            Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
+                let span = self.bump().span;
+                let name = self.name()?;
+                self.need(Colon, ": after universal binder")?;
+                let ty = self.type_expr()?;
+                let param = self.node(name.span.start, Param {
+                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
+                });
+                self.need(Comma, ", after universal domain")?;
+                stack.push(Frame::Binder(start, vec![param], Some(self.head(span, "Pi"))));
+                return Ok(Operand::More);
+            }
+            Exists => {
+                let span = self.bump().span;
+                let name = self.name()?;
+                self.need(Colon, ": after existential binder")?;
+                let ty = self.type_expr()?;
+                let param = self.node(name.span.start, Param {
+                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
+                });
+                let head = self.head(span, "Exists");
+                let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                let f = self.push(start, Expr::Generic(head, vec![arg], false));
+                self.need(Comma, ", after existential domain")?;
+                stack.push(Frame::Binder(start, vec![param], Some(f)));
+                return Ok(Operand::More);
+            }
+            Lt | LeftArrow if self.bind_arrow()
+                && (matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..))) || context == Context::Statement && stack.is_empty()) => {
+                if self.bump().kind == Lt { self.bump(); }
+                let span = self.node(start, ()).span;
+                stack.push(Frame::Pull(self.head(span, "<-")));
+                return Ok(Operand::More);
+            }
+            // A bare operator in an argument slot denotes the operation.
+            Plus | Minus | Star | Slash | Percent | Approx | Lt | Le | Ge | Concat | Invalid | Or | And
+                if &self.source[self.ast[self.pos].span] != "·" && matches!(self.ast[TokId(self.pos.0+1)].kind, Comma | RParen)
+                    && (matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..))) ||
+                        self.pos.0 > 0 && self.ast[TokId(self.pos.0-1)].kind == Define) => {
+                let op = self.operator_name()?;
+                self.push(start, Expr::Path(vec![op]))
+            }
+            // Reuse the explicit binder stack for block continuations.
+            // A formatted Bind::seq must cost one nesting level per bind.
+            Pipe => {
+                self.bump();
+                if self.kind() == Pipe { return self.error("lambda parameter"); }
+                let mut params = Vec::new();
+                self.param_list(Pipe, false, &mut params)?;
+                if matches!(stack.last(), Some(Frame::Angles(..))) || self.kind() == LBrace && matches!(stack.last(), Some(Frame::Call(..))) {
+                    stack.push(Frame::Binder(start, params, None));
+                    return Ok(Operand::More);
+                }
+                let body = self.type_expr()?;
+                self.push(start, Expr::Lambda(params, body))
+            }
+            Invalid if &self.source[self.ast[self.pos].span] == "&"
+                && self.ast[TokId(self.pos.0+1)].kind == Mut => {
+                self.bump();
+                self.bump();
+                let f = self.head(self.node(start, ()).span, "RefMut");
+                stack.push(Frame::Borrow(f));
+                return Ok(Operand::More);
+            }
+            Invalid if matches!(&self.source[self.ast[self.pos].span], "~" | "↑") => {
+                let op = self.symbol();
+                stack.push(Frame::Pull(self.push(start, Expr::Path(vec![op]))));
+                return Ok(Operand::More);
+            }
+            Invalid if &self.source[self.ast[self.pos].span] == "&" && self.ast[TokId(self.pos.0+1)].kind == LBrace => {
+                let span = self.bump().span;
+                self.bump();
+                let origin = self.expr()?;
+                self.view_type(start, span, origin)?
+            }
+            Invalid if &self.source[self.ast[self.pos].span] == "&" => {
+                let span = self.bump().span;
+                stack.push(Frame::Pull(self.head(span, "&")));
+                return Ok(Operand::More);
+            }
+            Ident if matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | LBracket) && matches!(self.word(), "move" | "copy") => {
+                let name = self.symbol();
+                stack.push(Frame::Mode(self.push(start, Expr::Path(vec![name]))));
+                return Ok(Operand::More);
+            }
+            Minus | Bang => {
+                let op = if self.bump().kind == Minus { Unary::Neg } else { Unary::Not };
+                stack.push(Frame::Prefix(start, op));
+                return Ok(Operand::More);
+            }
+            Not => {
+                let span = self.bump().span;
+                stack.push(Frame::Not(self.head(span, "Not")));
+                return Ok(Operand::More);
+            }
+            LParen => {
+                let span = self.bump().span;
+                if self.binder_start(0) {
+                    // A single x : T is also an ascription before a
+                    // call, projection, infix operator or closing delimiter.
+                    let colon = self.ast[TokId(self.pos.0+1)].span;
+                    let mut params = Vec::new();
+                    self.param_list(RParen, false, &mut params)?;
+                    if context == Context::Signature && params.len() > 1 && (self.kind() == LBrace || self.word() == "decreases") {
+                        let id = self.push(start, Expr::Tuple(params.iter().map(|p| p.kind.ty).collect()));
+                        self.ast.syntax.push(Surface::NamedResult(id, params));
+                        id
+                    } else if let [param] = params.as_slice()
+                        && (infix(self.kind()).is_some() && self.kind() != Arrow
+                            || self.kind() == LParen && !self.typed_binder_group()
+                            || self.kind() == Invalid && (self.inverse() || self.symbol_infix(0).is_some())
+                            || matches!(self.kind(), Pipe | Concat | Approx | LBracket | Scope
+                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                    {
+                        let name = param.kind.name;
+                        let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
+                            else { Expr::Path(vec![name]) };
+                        let value = self.push_node(Node { span: name.span, kind });
+                        self.ascription(start, colon, value, param.kind.ty)
+                    } else {
+                        // Only a single group can introduce a Pi domain.
+                        let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
+                            self.lambda_binders(&mut params)?;
+                            self.need(Turnstile, "⊢ after proof binders")?;
+                            None
+                        } else {
+                            self.need(Arrow, "-> after dependent binder")?;
+                            Some(self.head(span, "Pi"))
+                        };
+                        stack.push(Frame::Binder(start, params, pi));
+                        return Ok(Operand::More);
+                    }
+                } else if !self.eat(RParen) {
+                    *delimiters += 1;
+                    stack.push(Frame::Parens(start, Vec::new()));
+                    return Ok(Operand::More);
+                } else { self.push(start, Expr::Tuple(Vec::new())) }
+            }
+            Sort => {
+                self.bump();
+                if self.eat(LParen) {
+                    *delimiters += 1;
+                    stack.push(Frame::Sort(start));
+                    return Ok(Operand::More);
+                }
+                self.push(start, Expr::Sort(None))
+            }
+            // Only adjacent words start this form. Keep apply(x) and
+            // the bare name apply available as ordinary expressions.
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident
+                && matches!(self.ast[TokId(self.pos.0+2)].kind, Scope | Semi)
+                && self.keyword("apply") =>
+            {
+                self.apply(start)?
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
+                && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
+                && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
+                    FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
+                => self.calculation()?,
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("within") => {
+                self.within(start)?
+            }
+            Ident | Hole if self.proof_binders() => {
+                let mut params = Vec::new();
+                self.lambda_binders(&mut params)?;
+                self.need(Turnstile, "⊢ after proof binders")?;
+                stack.push(Frame::Binder(start, params, None));
+                return Ok(Operand::More);
+            }
+            Ident if self.lambda_start() => {
+                self.bump();
+                let mut params = Vec::new();
+                self.lambda_binders(&mut params)?;
+                self.need(FatArrow, "=> after lambda parameters")?;
+                if matches!(stack.last(), Some(Frame::Angles(..))) {
+                    stack.push(Frame::Binder(start, params, None));
+                    return Ok(Operand::More);
+                }
+                let body = self.type_expr()?;
+                self.push(start, Expr::Lambda(params, body))
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("induct") => {
+                let span = self.ast[TokId(self.pos.0-1)].span;
+                let target = self.expr()?;
+                if self.kind() == Semi && context == Context::Statement {
+                    let f = self.head(span, "induct");
+                    let id = self.call(start, f, &[target]);
+                    self.ast.syntax.push(Surface::Induction(id));
+                    id
+                } else {
+                    self.need(LBrace, "{ after induction target")?;
+                    let arms = self.list(RBrace, Self::arm)?;
+                    let id = self.push(start, Expr::Match(target, vec![], None, arms));
+                    self.ast.syntax.push(Surface::Induction(id));
+                    id
+                }
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace
+                && (self.word() == "all_goals" || self.word() == "code" && context == Context::Statement)
+                && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..]) => {
+                let name = self.symbol();
+                let f = self.push(start, Expr::Path(vec![name]));
+                let body = self.block()?;
+                let id = self.call(start, f, &[body]);
+                self.ast.syntax.push(if self.ast[name.kind] == "code" { Surface::CodeBlock(id) }
+                    else { Surface::AllGoals(id) });
+                id
+            }
+            Fn | By | Pub | Theorem | Inductive | Where if matches!(self.ast[TokId(self.pos.0+1)].kind,
+                LParen | Dot | RParen | Comma | Semi | RBrace | RAngle | RBracket | Plus | Ne | Eq | Assign | FatArrow)
+                || self.kind() == Fn && self.ast[TokId(self.pos.0+1)].kind == LBrace
+                || self.kind() == By && (infix(self.ast[TokId(self.pos.0+1)].kind).is_some()
+                    || context == Context::Goal && self.ast[TokId(self.pos.0+1)].kind == LBrace) => {
+                let name = self.symbol();
+                self.push(start, Expr::Path(vec![name]))
+            }
+            Ident | Inst | Var | Const => {
+                let path = self.path()?;
+                // Named arguments take priority inside calls.
+                if let (Some(Frame::Call(_, _, slot @ None)), [name]) =
+                    (stack.last_mut(), path.as_slice())
+                    && (self.eat(Assign) || self.eat(Define))
+                {
+                    *slot = Some(*name);
+                    return Ok(Operand::More);
+                }
+                self.push(start, Expr::Path(path))
+            }
+            // Keep nested blocks off the control-expression stack.
+            LBrace => return Ok(Operand::Block),
+            _ => return Ok(Operand::Atom),
+        };
+        Ok(Operand::Ready(lhs))
+    }
+
+    // A comma leaves the partial frame pending and requests another operand.
+    #[inline]
+    fn reduce(&mut self, frame: Frame, lhs: ExprId, stack: &mut Vec<Frame>,
+              delimiters: &mut usize, angle_depths: &mut Vec<usize>) -> Parsed<Option<ExprId>> {
+        let start = self.ast[lhs].span.start;
+        let value = match frame {
+            Frame::Mode(f) => {
+                let id = self.call(self.ast[f].span.start, f, &[lhs]);
+                self.ast.syntax.push(Surface::ArgumentMode(id));
+                id
+            }
+            Frame::Slice(f) => {
+                let id = self.call(self.ast[f].span.start, f, &[lhs]);
+                self.ast.syntax.push(Surface::OpenRange(id, true));
+                id
+            }
+            Frame::Borrow(f) => {
+                let id = self.call(self.ast[f].span.start, f, &[lhs]);
+                self.ast.syntax.push(Surface::BorrowMut(id));
+                id
+            }
+            Frame::Not(f) | Frame::Pull(f) => self.call(self.ast[f].span.start, f, &[lhs]),
+            Frame::Range(f, op, name, bound) => {
+                let ty = self.head(name.span, "Nat");
+                let param = Node { span: name.span, kind: Param {
+                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
+                }};
+                let body = self.push(name.span.start, Expr::Lambda(vec![param], lhs));
+                let symbol = self.head(op.span, if self.ast[op.kind] == "∑" { "+" } else { "*" });
+                let id = self.call(op.span.start, f, &[symbol, bound, body]);
+                self.ast.syntax.push(Surface::Range(id, op));
+                id
+            }
+            Frame::Binder(at, params, pi) => {
+                let family = self.push(at, Expr::Lambda(params, lhs));
+                if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
+            }
+            Frame::Prefix(at, op) => self.push(at, Expr::Unary(op, lhs)),
+            Frame::Operator(x, f, _) => self.call(self.ast[x].span.start, f, &[x, lhs]),
+            Frame::Infix(x, op, _) =>
+                self.push(self.ast[x].span.start, Expr::Binary(op, x, lhs)),
+            Frame::Sort(at) => {
+                *delimiters -= 1;
+                self.need(RParen, ")")?;
+                self.push(at, Expr::Sort(Some(lhs)))
+            }
+            Frame::RightInjection(f) => {
+                *delimiters -= 1;
+                self.need(RAngle, "⟩")?;
+                let id = self.call(self.ast[f].span.start, f, &[lhs]);
+                self.ast.syntax.push(Surface::Injection(id, true));
+                id
+            }
+            Frame::Constructor(f, xs) if xs.is_empty() && self.eat(Pipe) => {
+                *delimiters -= 1;
+                self.need(RAngle, "⟩")?;
+                let id = self.call(self.ast[f].span.start, f, &[lhs]);
+                self.ast.syntax.push(Surface::Injection(id, false));
+                id
+            }
+            Frame::Constructor(f, mut xs) => {
+                xs.push(lhs);
+                if self.eat(Comma) && self.kind() != RAngle {
+                    stack.push(Frame::Constructor(f, xs));
+                    return Ok(None);
+                }
+                *delimiters -= 1;
+                self.need(RAngle, "⟩")?;
+                self.call(self.ast[f].span.start, f, &xs)
+            }
+            Frame::Parens(at, xs) if xs.is_empty() && self.kind() == Colon => {
+                let colon = self.bump().span;
+                let ty = self.type_expr()?;
+                self.need(RParen, ")")?;
+                *delimiters -= 1;
+                self.ascription(at, colon, lhs, ty)
+            }
+            Frame::Parens(at, mut xs) => {
+                let comma = self.eat(Comma);
+                xs.push(lhs);
+                if comma && self.kind() != RParen {
+                    stack.push(Frame::Parens(at, xs));
+                    return Ok(None);
+                }
+                *delimiters -= 1;
+                self.need(RParen, ")")?;
+                let group = xs.len() == 1 && !comma;
+                self.push(at, if group { Expr::Group(lhs) } else { Expr::Tuple(xs) })
+            }
+            Frame::Call(f, mut args, name) => {
+                let at = name.map_or(start, |n| n.span.start);
+                args.push(self.node(at, Arg { name, value: lhs }));
+                if self.eat(Comma) && self.kind() != RParen {
+                    stack.push(Frame::Call(f, args, None));
+                    return Ok(None);
+                }
+                *delimiters -= 1;
+                self.need(RParen, ")")?;
+                self.push(self.ast[f].span.start, Expr::Call(f, args))
+            }
+            Frame::Angles(f, mut args, scoped) => {
+                args.push(self.node(start, Arg { name:None, value:lhs }));
+                if self.eat(Comma) && self.kind() != Gt {
+                    stack.push(Frame::Angles(f,args,scoped));
+                    return Ok(None);
+                }
+                self.need(Gt, ">")?;
+                angle_depths.pop();
+                self.push(self.ast[f].span.start, Expr::Generic(f,args,scoped))
+            }
+            Frame::Levels(f, mut levels) => {
+                levels.push(lhs);
+                if self.eat(Comma) && self.kind() != RBracket {
+                    stack.push(Frame::Levels(f, levels));
+                    return Ok(None);
+                }
+                *delimiters -= 1;
+                self.need(RBracket, "]")?;
+                self.push(self.ast[f].span.start, Expr::Universes(f, levels))
+            }
+        };
+        Ok(Some(value))
+    }
+
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
         // Consuming an equation changes only the next top-level separator.
         // Nested operands still inherit the goal or binding's type context.
@@ -989,235 +1584,24 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let mut delimiters = 0usize;
         let mut stack = std::mem::take(&mut self.frames);
         'operand: loop {
-            let start = self.start();
-            let mut lhs = match self.kind() {
-                LBrace if self.binder_start(1) && matches!(context, Context::Type | Context::Signature | Context::Fields) => {
-                    let span = self.bump().span;
-                    let mut params = Vec::new();
-                    self.param_list(RBrace, false, &mut params)?;
-                    self.need(Arrow, "-> after implicit binder")?;
-                    let pi = self.head(span, "Pi");
-                    stack.push(Frame::Binder(start, params, Some(pi)));
-                    continue;
+            // Recursive prefix operands keep the binder and parameter parser
+            // active as well. Count that frame only while reading the prefix.
+            let mut lhs = if self.kind() == Ident && !matches!(self.ast[TokId(self.pos.0+1)].kind,
+                Ident | Hole | By | Pub | Turnstile | LParen | LBrace | LBracket | Assign | Define) {
+                // An ordinary name with no contextual prefix or argument label.
+                let at = self.start();
+                let path = self.path()?;
+                self.push(at, Expr::Path(path))
+            } else {
+                self.depth += 1;
+                let operand = self.operand(context, &mut stack, &mut delimiters);
+                self.depth -= 1;
+                match operand? {
+                    Operand::More => continue,
+                    Operand::Block => self.block_body()?,
+                    Operand::Atom => self.atom(context == Context::Statement && stack.is_empty())?,
+                    Operand::Ready(id) => id,
                 }
-                LAngle => {
-                    let span = self.bump().span;
-                    let f = self.head(span, "AnonCtor");
-                    if !self.eat(RAngle) {
-                        delimiters += 1;
-                        stack.push(Frame::Constructor(f, Vec::new()));
-                        continue;
-                    }
-                    self.call(start, f, &[])
-                }
-                Invalid if matches!(&self.source[self.ast[self.pos].span], "∑" | "∏") => {
-                    let op = self.symbol();
-                    let name = self.name()?;
-                    self.need(Lt, "< after range index")?;
-                    let bound = self.expr()?;
-                    self.need(Comma, ", after bound")?;
-                    let path = vec![self.intern_name(op.span, "MonoidRel"), self.intern_name(op.span, "range")];
-                    let f = self.push_node(Node { span: op.span, kind: Expr::Path(path) });
-                    stack.push(Frame::Range(f, op, name, bound));
-                    continue;
-                }
-                Exists => {
-                    let span = self.bump().span;
-                    let name = self.name()?;
-                    self.need(Colon, ": after existential binder")?;
-                    let ty = self.type_expr()?;
-                    let param = self.node(name.span.start, Param {
-                        generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                    });
-                    let head = self.head(span, "Exists");
-                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                    let f = self.push(start, Expr::Generic(head, vec![arg], false));
-                    self.need(Comma, ", after existential domain")?;
-                    stack.push(Frame::Binder(start, vec![param], Some(f)));
-                    continue;
-                }
-                Lt | LeftArrow if self.bind_arrow()
-                    && matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..))) => {
-                    if self.bump().kind == Lt { self.bump(); }
-                    let span = self.node(start, ()).span;
-                    stack.push(Frame::Pull(self.head(span, "<-")));
-                    continue;
-                }
-                // A bare operator in an argument slot denotes the operation.
-                Plus | Minus | Star | Slash | Percent | Approx | Lt | Le | Ge | Concat | Invalid | Or | And
-                    if &self.source[self.ast[self.pos].span] != "·" && matches!(self.ast[TokId(self.pos.0+1)].kind, Comma | RParen)
-                        && (matches!(stack.last(), Some(Frame::Call(..))) ||
-                            self.ast[TokId(self.pos.0-1)].kind == Define) => {
-                    let op = self.operator_name()?;
-                    self.push(start, Expr::Path(vec![op]))
-                }
-                // Reuse the explicit binder stack for block continuations.
-                // A formatted Bind::seq must cost one nesting level per bind.
-                Pipe => {
-                    self.bump();
-                    if self.kind() == Pipe { return self.error("lambda parameter"); }
-                    let mut params = Vec::new();
-                    self.param_list(Pipe, false, &mut params)?;
-                    if matches!(stack.last(), Some(Frame::Angles(..))) || self.kind() == LBrace && matches!(stack.last(), Some(Frame::Call(..))) {
-                        stack.push(Frame::Binder(start, params, None));
-                        continue;
-                    }
-                    let body = self.type_expr()?;
-                    self.push(start, Expr::Lambda(params, body))
-                }
-                Invalid if &self.source[self.ast[self.pos].span] == "&"
-                    && self.ast[TokId(self.pos.0+1)].kind == Mut => {
-                    self.bump();
-                    self.bump();
-                    let f = self.head(self.node(start, ()).span, "RefMut");
-                    stack.push(Frame::Borrow(f));
-                    continue;
-                }
-                Minus | Bang => {
-                    let op = if self.bump().kind == Minus { Unary::Neg } else { Unary::Not };
-                    stack.push(Frame::Prefix(start, op));
-                    continue;
-                }
-                Not => {
-                    let span = self.bump().span;
-                    stack.push(Frame::Not(self.head(span, "Not")));
-                    continue;
-                }
-                LParen => {
-                    let span = self.bump().span;
-                    if self.binder_start(0) {
-                        // A single x : T is also an ascription before a
-                        // call, projection, infix operator or closing delimiter.
-                        let colon = self.ast[TokId(self.pos.0+1)].span;
-                        let mut params = Vec::new();
-                        self.param_list(RParen, false, &mut params)?;
-                        if let [param] = params.as_slice()
-                            && (infix(self.kind()).is_some() && self.kind() != Arrow
-                                || self.kind() == LParen && !self.typed_binder_group()
-                                || self.kind() == Invalid && (self.inverse() || self.symbol_infix(0).is_some())
-                                || matches!(self.kind(), Pipe | Concat | Approx | LBracket | Scope
-                                    | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
-                        {
-                            let name = param.kind.name;
-                            let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
-                                else { Expr::Path(vec![name]) };
-                            let value = self.push_node(Node { span: name.span, kind });
-                            self.ascription(start, colon, value, param.kind.ty)
-                        } else {
-                            // Only a single group can introduce a Pi domain.
-                            let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
-                                self.lambda_binders(&mut params)?;
-                                self.need(Turnstile, "⊢ after proof binders")?;
-                                None
-                            } else {
-                                self.need(Arrow, "-> after dependent binder")?;
-                                Some(self.head(span, "Pi"))
-                            };
-                            stack.push(Frame::Binder(start, params, pi));
-                            continue;
-                        }
-                    } else if !self.eat(RParen) {
-                        delimiters += 1;
-                        stack.push(Frame::Parens(start, Vec::new()));
-                        continue;
-                    } else { self.push(start, Expr::Tuple(Vec::new())) }
-                }
-                Sort => {
-                    self.bump();
-                    if self.eat(LParen) {
-                        delimiters += 1;
-                        stack.push(Frame::Sort(start));
-                        continue;
-                    }
-                    self.push(start, Expr::Sort(None))
-                }
-                // Only adjacent words start this form. Keep apply(x) and
-                // the bare name apply available as ordinary expressions.
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident
-                    && matches!(self.ast[TokId(self.pos.0+2)].kind, Scope | Semi)
-                    && self.keyword("apply") =>
-                {
-                    let at = self.start();
-                    let path = self.path()?;
-                    let f = self.push(at, Expr::Path(path));
-                    self.need(Semi, "; after apply target")?;
-                    let mut args = Vec::new();
-                    while self.keyword("give") {
-                        args.push(self.expr()?);
-                        self.need(Semi, "; after give argument")?;
-                    }
-                    args.push(self.type_expr()?);
-                    self.call(start, f, &args)
-                }
-                Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
-                    && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
-                    && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
-                        FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
-                    => self.calculation()?,
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("within") => {
-                    let head = self.head(self.ast[TokId(self.pos.0-1)].span, "within");
-                    let at = self.start();
-                    let path = self.path()?;
-                    let world = self.push(at, Expr::Path(path));
-                    let binder = if self.eat(For) {
-                        let name = self.name()?;
-                        self.need(Colon, ":")?;
-                        Some((name, self.type_expr()?))
-                    } else { None };
-                    let body = self.block()?;
-                    let id = self.call(start, head, &[world, body]);
-                    self.ast.syntax.push(if let Some((name, ty)) = binder {
-                        Surface::WithinFor(id, name, ty)
-                    } else { Surface::Within(id) });
-                    id
-                }
-                Ident | Hole if self.proof_binders() => {
-                    let mut params = Vec::new();
-                    self.lambda_binders(&mut params)?;
-                    self.need(Turnstile, "⊢ after proof binders")?;
-                    stack.push(Frame::Binder(start, params, None));
-                    continue;
-                }
-                Ident if self.lambda_start() => {
-                    self.bump();
-                    let mut params = Vec::new();
-                    self.lambda_binders(&mut params)?;
-                    self.need(FatArrow, "=> after lambda parameters")?;
-                    if matches!(stack.last(), Some(Frame::Angles(..))) {
-                        stack.push(Frame::Binder(start, params, None));
-                        continue;
-                    }
-                    let body = self.type_expr()?;
-                    self.push(start, Expr::Lambda(params, body))
-                }
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("induct") => {
-                    let target = self.expr()?;
-                    self.need(LBrace, "{ after induction target")?;
-                    let arms = self.list(RBrace, Self::arm)?;
-                    let id = self.push(start, Expr::Match(target, vec![], None, arms));
-                    self.ast.syntax.push(Surface::Induction(id));
-                    id
-                }
-                Fn | By if matches!(self.ast[TokId(self.pos.0+1)].kind, LParen | Dot | RParen | Comma | Semi | RBrace)
-                    || self.kind() == Fn && self.ast[TokId(self.pos.0+1)].kind == LBrace => {
-                    let name = self.symbol();
-                    self.push(start, Expr::Path(vec![name]))
-                }
-                Ident | Inst | Var | Const => {
-                    let path = self.path()?;
-                    // Named arguments take priority inside calls.
-                    if let (Some(Frame::Call(_, _, slot @ None)), [name]) =
-                        (stack.last_mut(), path.as_slice())
-                        && (self.eat(Assign) || self.eat(Define))
-                    {
-                        *slot = Some(*name);
-                        continue;
-                    }
-                    self.push(start, Expr::Path(path))
-                }
-                // Keep nested blocks off the control-expression stack.
-                LBrace => self.block_body()?,
-                _ => self.atom(context == Context::Statement && stack.is_empty())?,
             };
 
             loop {
@@ -1230,30 +1614,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         self.bump();
                         let args = self.list(RBrace, |p| {
                             let at = p.start();
-                            let name = Some(p.name()?);
-                            p.need(Colon, ": after field name")?;
-                            let value = p.type_expr()?;
+                            let field = p.name()?;
+                            let name = Some(field);
+                            let value = if p.eat(Colon) { p.type_expr()? }
+                                else { p.push(at, Expr::Path(vec![field])) };
                             Ok(p.node(at, Arg { name, value }))
                         })?;
                         lhs = self.push(start, Expr::Call(lhs, args));
                         continue;
                     }
                     Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.keyword("with") => {
-                        let span = self.ast[TokId(self.pos.0-1)].span;
-                        let f = self.head(span, "RecordUpdate");
-                        self.bump();
-                        if self.kind() == RBrace { return self.error("updated field"); }
-                        let mut args = vec![Node {
-                            span: self.ast[lhs].span, kind: Arg { name: None, value: lhs },
-                        }];
-                        args.extend(self.list(RBrace, |p| {
-                            let at = p.start();
-                            let name = Some(p.name()?);
-                            p.need(Assign, "= after updated field")?;
-                            let value = p.type_expr()?;
-                            Ok(p.node(at, Arg { name, value }))
-                        })?);
-                        lhs = self.push(start, Expr::Call(f, args));
+                        lhs = self.record_update(start, lhs)?;
                         continue;
                     }
                     Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("decreasing") => {
@@ -1263,9 +1634,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = id;
                         continue;
                     }
+                    LParen if context == Context::Requirement && delimiters == 0 && self.binder_start(1) => {}
                     LBracket => {
                         let span = self.bump().span;
-                        let index = self.expr()?;
+                        let index = self.nested(|p| p.pratt(Context::Index))?;
                         self.need(RBracket, "] after index")?;
                         let f = self.head(span, "Index");
                         lhs = self.call(start, f, &[lhs, index]);
@@ -1290,14 +1662,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = self.push(start, Expr::Call(lhs, Vec::new()));
                         continue;
                     }
-                    Dot => {
+                    Dot if self.ast[TokId(self.pos.0+1)].kind != Dot => {
                         self.bump();
                         if self.eat(LBracket) {
                             delimiters += 1;
                             stack.push(Frame::Levels(lhs, Vec::new()));
                             continue 'operand;
                         }
-                        if !matches!(self.kind(), Ident | Nat | By | Inst | Var | Const | Implicit) { return self.error("field"); }
+                        if !matches!(self.kind(), Ident | Nat | By | Inst | Var | Const | Implicit | Where) { return self.error("field"); }
                         let field = self.symbol();
                         lhs = self.push(start, Expr::Project(lhs, field));
                         continue;
@@ -1317,24 +1689,25 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
 
                 let min = match stack.last() {
-                    Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Borrow(_)) => 13,
+                    Some(Frame::Prefix(..) | Frame::Pull(_) | Frame::Mode(_) | Frame::Borrow(_)) => 13,
                     Some(Frame::Range(..)) => 6,
                     Some(Frame::Not(_)) => 5,
                     Some(Frame::Infix(_, _, power) | Frame::Operator(_, _, power)) => *power,
                     _ => 0,
                 };
                 let k = match self.kind() {
+                    Plus | Minus | Star | Slash if context == Context::Statement && delimiters == 0
+                        && self.ast[TokId(self.pos.0+1)].kind == Assign => Eof,
                     Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff if context == Context::Calculation
                         && delimiters == 0 && angle_depths.is_empty() => Eof,
                     Lt if context == Context::Binding && delimiters == 0 && self.bind_arrow() => Eof,
                     Gt if angle_depths.last() == Some(&delimiters) || (context == Context::Bound && delimiters == 0) => Eof,
                     Assign if min > 5 => Assign,
-                    Assign if delimiters > 0 && (matches!(stack.last(), Some(Frame::Binder(..)))
+                    Assign if delimiters > 0 && (matches!(stack.last(), Some(Frame::Binder(..) | Frame::Parens(..)))
+                        || matches!(self.ast[lhs].kind, Expr::Call(..))
                         || matches!(self.ast[lhs].kind, Expr::Group(_))) => Eq,
                     Assign if !angle_depths.is_empty() => Eq,
-                    Assign if delimiters > 0 && context == Context::Statement => {
-                        if matches!(stack.last(), Some(Frame::Parens(..))) { Eq } else { Assign }
-                    }
+                    Assign if delimiters > 0 && context == Context::Statement => Assign,
                     Assign if delimiters > 0 && context != Context::Value => Eq,
                     Assign if !equation && self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
@@ -1348,8 +1721,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // The asymmetric powers of ++ admit it on the RHS of + but not of *.
                 // Keep shifts split in the lexer so a generic closer always wins.
                 if let Some((name, right)) = match k {
+                    Dot if min <= 4 && self.ast[TokId(self.pos.0+1)].kind == Dot
+                        && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start => Some(("..", 5)),
                     Concat if min <= 11 => Some(("Concat", 10)),
-                    Pipe if min <= 6 && (delimiters > 0 || context != Context::LambdaType
+                    Pipe if min <= 1 && self.ast[TokId(self.pos.0+1)].kind == Minus
+                        && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start => Some(("|-", 1)),
+                    Pipe if min <= 6 && self.ast[TokId(self.pos.0+1)].kind != RAngle && (delimiters > 0 || context != Context::LambdaType
                         && !(context == Context::Capture && matches!(&self.ast.tokens[self.pos.0 as usize+1..],
                             [Token { kind: Ident, .. }, Token { kind: Pipe, .. }, Token { kind: LBrace, .. }, ..])))
                         => Some(("|", 7)),
@@ -1362,7 +1739,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     _ => None,
                 } {
                     let mut span = self.bump().span;
-                    if matches!(k, Lt | Gt) { span.end = self.bump().span.end; }
+                    if matches!(k, Lt | Gt | Dot) || name == "|-" { span.end = self.bump().span.end; }
+                    if k == Dot && context == Context::Index && self.kind() == RBracket {
+                        let f = self.head(span, name);
+                        lhs = self.call(start, f, &[lhs]);
+                        self.ast.syntax.push(Surface::OpenRange(lhs, false));
+                        continue;
+                    }
                     stack.push(Frame::Operator(lhs, self.head(span, name), right));
                     continue 'operand;
                 }
@@ -1376,103 +1759,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     continue 'operand;
                 }
 
-                lhs = match stack.pop() {
-                    None => {
-                        self.frames = stack;
-                        self.angles = angle_depths;
-                        return Ok(lhs);
-                    }
-                    Some(Frame::Borrow(f)) => {
-                        let id = self.call(self.ast[f].span.start, f, &[lhs]);
-                        self.ast.syntax.push(Surface::BorrowMut(id));
-                        id
-                    }
-                    Some(Frame::Not(f) | Frame::Pull(f)) => self.call(self.ast[f].span.start, f, &[lhs]),
-                    Some(Frame::Range(f, op, name, bound)) => {
-                        let ty = self.head(name.span, "Nat");
-                        let param = Node { span: name.span, kind: Param {
-                            generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                        }};
-                        let body = self.push(name.span.start, Expr::Lambda(vec![param], lhs));
-                        let symbol = self.head(op.span, if self.ast[op.kind] == "∑" { "+" } else { "*" });
-                        let id = self.call(op.span.start, f, &[symbol, bound, body]);
-                        self.ast.syntax.push(Surface::Range(id, op));
-                        id
-                    }
-                    Some(Frame::Binder(at, params, pi)) => {
-                        let family = self.push(at, Expr::Lambda(params, lhs));
-                        if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
-                    }
-                    Some(Frame::Prefix(at, op)) => self.push(at, Expr::Unary(op, lhs)),
-                    Some(Frame::Operator(x, f, _)) => self.call(self.ast[x].span.start, f, &[x, lhs]),
-                    Some(Frame::Infix(x, op, _)) =>
-                        self.push(self.ast[x].span.start, Expr::Binary(op, x, lhs)),
-                    Some(Frame::Sort(at)) => {
-                        delimiters -= 1;
-                        self.need(RParen, ")")?;
-                        self.push(at, Expr::Sort(Some(lhs)))
-                    }
-                    Some(Frame::Constructor(f, mut xs)) => {
-                        xs.push(lhs);
-                        if self.eat(Comma) && self.kind() != RAngle {
-                            stack.push(Frame::Constructor(f, xs));
-                            continue 'operand;
-                        }
-                        delimiters -= 1;
-                        self.need(RAngle, "⟩")?;
-                        self.call(self.ast[f].span.start, f, &xs)
-                    }
-                    Some(Frame::Parens(at, xs)) if xs.is_empty() && self.kind() == Colon => {
-                        let colon = self.bump().span;
-                        let ty = self.type_expr()?;
-                        self.need(RParen, ")")?;
-                        delimiters -= 1;
-                        self.ascription(at, colon, lhs, ty)
-                    }
-                    Some(Frame::Parens(at, mut xs)) => {
-                        let comma = self.eat(Comma);
-                        xs.push(lhs);
-                        if comma && self.kind() != RParen {
-                            stack.push(Frame::Parens(at, xs));
-                            continue 'operand;
-                        }
-                        delimiters -= 1;
-                        self.need(RParen, ")")?;
-                        let group = xs.len() == 1 && !comma;
-                        self.push(at, if group { Expr::Group(lhs) } else { Expr::Tuple(xs) })
-                    }
-                    Some(Frame::Call(f, mut args, name)) => {
-                        let at = name.map_or(start, |n| n.span.start);
-                        args.push(self.node(at, Arg { name, value: lhs }));
-                        if self.eat(Comma) && self.kind() != RParen {
-                            stack.push(Frame::Call(f, args, None));
-                            continue 'operand;
-                        }
-                        delimiters -= 1;
-                        self.need(RParen, ")")?;
-                        self.push(self.ast[f].span.start, Expr::Call(f, args))
-                    }
-                    Some(Frame::Angles(f, mut args, scoped)) => {
-                        args.push(self.node(start, Arg { name:None, value:lhs }));
-                        if self.eat(Comma) && self.kind() != Gt {
-                            stack.push(Frame::Angles(f,args,scoped));
-                            continue 'operand;
-                        }
-                        self.need(Gt, ">")?;
-                        angle_depths.pop();
-                        self.push(self.ast[f].span.start, Expr::Generic(f,args,scoped))
-                    }
-                    Some(Frame::Levels(f, mut levels)) => {
-                        levels.push(lhs);
-                        if self.eat(Comma) && self.kind() != RBracket {
-                            stack.push(Frame::Levels(f, levels));
-                            continue 'operand;
-                        }
-                        delimiters -= 1;
-                        self.need(RBracket, "]")?;
-                        self.push(self.ast[f].span.start, Expr::Universes(f, levels))
-                    }
+                let Some(frame) = stack.pop() else {
+                    self.frames = stack;
+                    self.angles = angle_depths;
+                    return Ok(lhs);
                 };
+                let Some(id) = self.reduce(frame, lhs, &mut stack, &mut delimiters, &mut angle_depths)? else {
+                    continue 'operand;
+                };
+                lhs = id;
             }
         }
     }
@@ -1489,6 +1784,37 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         self.push(start, Expr::Block(vec![id], Some(result)))
     }
 
+    fn collection(&mut self, start: u32) -> Parsed<ExprId> {
+        let open = self.bump().span;
+        if self.eat(RBracket) { return Ok(self.head(self.node(start, ()).span, "Nil")); }
+        let first = self.type_expr()?;
+        if self.eat(Semi) {
+            let len = self.expr()?;
+            self.need(RBracket, "] after vector length")?;
+            let f = self.head(open, "Vec");
+            return Ok(self.call(start, f, &[first, len]));
+        }
+        let mut items = vec![first];
+        let mut rest = None;
+        while self.eat(Comma) && self.kind() != RBracket {
+            if self.eat(Dot) {
+                self.need(Dot, ".. before list tail")?;
+                rest = Some(self.expr()?);
+                break;
+            }
+            items.push(self.type_expr()?);
+        }
+        self.need(RBracket, "]")?;
+        let close = self.ast[TokId(self.pos.0 - 1)].span;
+        let mut tail = rest.unwrap_or_else(|| self.head(close, "Nil"));
+        for (i, item) in items.into_iter().enumerate().rev() {
+            let span = if i == 0 { open } else { self.ast[item].span };
+            let f = self.head(span, "Cons");
+            tail = self.call(span.start, f, &[item, tail]);
+        }
+        Ok(tail)
+    }
+
     fn atom(&mut self, statement: bool) -> Parsed<ExprId> {
         let start = self.start();
         let kind = match self.kind() {
@@ -1499,28 +1825,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.need(Squash, "closing ∥")?;
                 return Ok(self.call(start, f, &[ty]));
             }
-            LBracket => {
-                let open = self.bump().span;
-                if self.eat(RBracket) { return Ok(self.head(self.node(start, ()).span, "Nil")); }
-                let first = self.expr()?;
-                if self.eat(Semi) {
-                    let len = self.expr()?;
-                    self.need(RBracket, "] after vector length")?;
-                    let f = self.head(open, "Vec");
-                    return Ok(self.call(start, f, &[first, len]));
-                }
-                let mut items = vec![first];
-                while self.eat(Comma) && self.kind() != RBracket { items.push(self.expr()?); }
-                self.need(RBracket, "]")?;
-                let close = self.ast[TokId(self.pos.0 - 1)].span;
-                let mut tail = self.head(close, "Nil");
-                for (i, item) in items.into_iter().enumerate().rev() {
-                    let span = if i == 0 { open } else { self.ast[item].span };
-                    let f = self.head(span, "Cons");
-                    tail = self.call(span.start, f, &[item, tail]);
-                }
-                return Ok(tail);
-            }
+            LBracket => return self.collection(start),
             Invalid if &self.source[self.ast[self.pos].span] == "$" => {
                 let span = self.bump().span;
                 let braced = self.eat(LBrace);
@@ -1551,7 +1856,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Expr::Str(literal.kind)
             }
             Hole => { self.bump(); Expr::Hole(None) }
-            Question => { self.bump(); Expr::Hole(Some(self.name()?)) }
+            Question => {
+                self.bump();
+                if self.kind() == RBrace {
+                    self.ast.syntax.push(Surface::QuestionHole(ExprId(self.ast.exprs.len() as u32)));
+                    Expr::Hole(None)
+                } else { Expr::Hole(Some(self.name()?)) }
+            }
             At => {
                 self.bump();
                 let at = self.start();
@@ -1600,7 +1911,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.bump();
                 let binding = self.bind_arrow();
                 if binding && self.bump().kind == Lt { self.bump(); }
-                let scrutinee = self.expr()?;
+                let code = !binding && self.word() == "code" && self.ast[TokId(self.pos.0+1)].kind == Ident
+                    && &self.source[self.ast[TokId(self.pos.0+1)].span] != "as" && self.eat(Ident);
+                let scrutinee = if self.kind() == By && self.ast[TokId(self.pos.0+1)].kind == LBrace {
+                    let name = self.symbol();
+                    self.push(name.span.start, Expr::Path(vec![name]))
+                } else if binding { self.type_expr()? } else { self.expr()? };
                 let generalizing = if self.keyword("generalizing") {
                     self.need(LParen, "(")?;
                     if self.kind() == RParen { return self.error("local name"); }
@@ -1618,6 +1934,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.need(LBrace, "{")?;
                 let arms = self.list(RBrace, Self::arm)?;
                 let id = ExprId(self.ast.exprs.len() as u32);
+                if code { self.ast.syntax.push(Surface::CodeMatch(id)); }
                 if binding { self.ast.syntax.push(Surface::BindingMatch(id)); }
                 if let Some(name) = equation { self.ast.syntax.push(Surface::EquationMatch(id, name)); }
                 Expr::Match(scrutinee, generalizing, motive.or(annotation), arms)
@@ -1712,16 +2029,58 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(self.node(start, Arm { pat, ih, body }))
     }
 
+    fn pattern_field(&mut self) -> Parsed<PatId> {
+        if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Define {
+            let name = self.symbol();
+            self.bump();
+            let pat = self.pattern()?;
+            self.ast.syntax.push(Surface::NamedPattern(pat, name));
+            Ok(pat)
+        } else if self.kind() == Dot {
+            let at = self.bump().span.start;
+            self.need(Dot, "..")?;
+            let id = PatId(self.ast.patterns.len() as u32);
+            self.ast.patterns.push(self.node(at, Pattern::Wild));
+            self.ast.syntax.push(Surface::RestPattern(id));
+            Ok(id)
+        } else { self.pattern() }
+    }
+
     fn pattern(&mut self) -> Parsed<PatId> {
         self.nested(|p| {
             let start = p.start();
             let kind = match p.kind() {
                 Hole => { p.bump(); Pattern::Wild }
                 Nat => Pattern::Nat(p.symbol().kind),
-                Ident | Inst => {
+                By => Pattern::Path(vec![p.symbol()], None),
+                Ident | Inst | Var | Const => {
                     let path = p.path()?;
-                    let args = if p.eat(LParen) { Some(p.list(RParen, Self::pattern)?) } else { None };
+                    let args = if p.eat(LParen) {
+                        Some(p.list(RParen, Self::pattern_field)?)
+                    } else if p.eat(LBrace) {
+                        let fields = p.list(RBrace, Self::pattern_field)?;
+                        p.ast.syntax.push(Surface::BracedPattern(PatId(p.ast.patterns.len() as u32)));
+                        Some(fields)
+                    } else { None };
                     Pattern::Path(path, args)
+                }
+                LBracket => {
+                    p.bump();
+                    let mut items = Vec::new();
+                    let mut tail = None;
+                    while !p.eat(RBracket) {
+                        if p.eat(Dot) {
+                            p.need(Dot, ".. before list tail")?;
+                            tail = Some(p.pattern()?);
+                            p.need(RBracket, "] after list tail")?;
+                            break;
+                        }
+                        items.push(p.pattern()?);
+                        if p.eat(RBracket) { break; }
+                        p.need(Comma, ", or ]")?;
+                    }
+                    p.ast.syntax.push(Surface::ListPattern(PatId(p.ast.patterns.len() as u32), tail));
+                    Pattern::Tuple(items)
                 }
                 LAngle => { p.bump(); Pattern::Tuple(p.list(RAngle, Self::pattern)?) }
                 LParen => { p.bump(); Pattern::Tuple(p.list(RParen, Self::pattern)?) }
@@ -1758,8 +2117,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let kind = match self.kind() {
             LParen | LAngle => {
                 let close = if self.bump().kind == LParen { RParen } else { RAngle };
-                let fields = self.nested(|p| p.list(close, Self::binding_pattern))?;
-                if fields.len() < 2 { return self.error("at least two destructured fields"); }
+                let fields = self.nested(|p| if close == RAngle {
+                    p.list(close, Self::pattern)
+                } else { p.list(close, Self::binding_pattern) })?;
+                if close == RParen && fields.len() < 2 { return self.error("at least two destructured fields"); }
                 Pattern::Tuple(fields)
             }
             Hole => { self.bump(); Pattern::Wild }
@@ -1786,12 +2147,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn sequence(&mut self, start: u32, name: Name, ty: Option<ExprId>) -> Parsed<ExprId> {
+        // Reprinting the continuation adds a typed lambda parameter.
+        // Reserve room for its type when parsing the compact spelling.
+        if self.depth + self.namespaces + 2 >= Self::NESTING_LIMIT {
+            return self.error("shallower nesting");
+        }
         let arrow = self.bump();
         if arrow.kind == Lt { self.bump(); }
         let span = self.node(arrow.span.start, ()).span;
         let path = vec![self.intern_name(span, "Bind"), self.intern_name(span, "seq")];
         let f = self.push_node(Node { span, kind: Expr::Path(path) });
-        let value = self.expr()?;
+        let value = self.type_expr()?;
         self.need(Semi, ";")?;
         let mut params = Vec::new();
         if let Some(ty) = ty {
@@ -1807,6 +2173,101 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(self.call(start, f, &[value, cont]))
     }
 
+    fn surface_statement(&mut self) -> Parsed<Option<Stmt>> {
+        let stmt = match self.kind() {
+            Ident if matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Nat) && self.keyword("suffices") => {
+                let name = if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
+                    let n = self.symbol();
+                    self.bump();
+                    Some(n)
+                } else { None };
+                let ty = self.type_expr()?;
+                self.need(By, "by after suffices")?;
+                let proof = self.expr()?;
+                self.need(Semi, "; after suffices")?;
+                self.ast.syntax.push(Surface::Suffices(StmtId(self.ast.stmts.len() as u32), name, ty));
+                Stmt::Eval(proof)
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("cases") => {
+                let value = self.expr()?;
+                let mut names = Vec::new();
+                if self.keyword("as") {
+                    loop {
+                        names.push(self.pattern()?);
+                        if !self.eat(Comma) { break; }
+                    }
+                }
+                self.need(Semi, ";")?;
+                self.ast.syntax.push(Surface::Cases(StmtId(self.ast.stmts.len() as u32), names));
+                Stmt::Eval(value)
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("require") => {
+                let name = self.name()?;
+                self.need(Colon, ":")?;
+                let ty = self.type_expr()?;
+                self.need(Semi, ";")?;
+                self.ast.syntax.push(Surface::Require(StmtId(self.ast.stmts.len() as u32), name));
+                Stmt::Eval(ty)
+            }
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("invert") => {
+                let value = self.expr()?;
+                let mut names = vec![];
+                if self.keyword("as") {
+                    loop {
+                        names.push(self.name()?);
+                        if !self.eat(Comma) { break; }
+                    }
+                }
+                self.need(Semi, ";")?;
+                self.ast.syntax.push(Surface::Invert(StmtId(self.ast.stmts.len() as u32), names));
+                Stmt::Eval(value)
+            }
+            Let if matches!(&self.ast.tokens[self.pos.0 as usize+1..],
+                [Token { kind: Ident, span }, Token { kind: Ident, .. }, ..] if &self.source[*span] == "code") => {
+                self.bump();
+                self.bump();
+                let name = self.name()?;
+                self.need(Define, ":=")?;
+                let value = self.expr()?;
+                self.need(Semi, ";")?;
+                self.ast.syntax.push(Surface::CodeBind(StmtId(self.ast.stmts.len() as u32)));
+                Stmt::Bind { binding: Binding::Let, name, ty: None, value }
+            }
+            Let if self.ast[TokId(self.pos.0+1)].kind == LBrace => {
+                self.bump();
+                self.bump();
+                if self.kind() == RBrace { return self.error("record field"); }
+                let fields = self.list(RBrace, |p| {
+                    if p.kind() == Dot {
+                        let at = p.bump().span.start;
+                        p.need(Dot, "..")?;
+                        return Ok((p.intern_name(p.node(at, ()).span, ".."), None));
+                    }
+                    let field = p.name()?;
+                    let pat = if p.eat(Define) { Some(p.pattern()?) } else { None };
+                    Ok((field, pat))
+                })?;
+                let bind = self.bind_arrow();
+                if bind {
+                    if self.bump().kind == Lt { self.bump(); }
+                } else { self.need(Define, ":=")?; }
+                let value = self.expr()?;
+                self.need(Semi, ";")?;
+                let id = StmtId(self.ast.stmts.len() as u32);
+                let simple = fields.iter().map(|&(n, pat)| match &self.ast[pat?].kind {
+                    Pattern::Path(path, None) if path.len() == 1 => Some((n, path[0])),
+                    _ => None,
+                }).collect::<Option<Vec<_>>>();
+                self.ast.syntax.push(if !bind && let Some(names) = simple {
+                    Surface::RecordBind(id, names)
+                } else { Surface::RecordPattern(id, fields, bind) });
+                Stmt::Eval(value)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(stmt))
+    }
+
     // A destructuring let or a monadic bind scopes over the remaining
     // statements. Parse that suffix once, under the normal nesting guard.
     fn statements(&mut self, open: u32) -> Parsed<ExprId> {
@@ -1816,42 +2277,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         while !self.eat(RBrace) {
             let start = self.start();
             let kind = match self.kind() {
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("require") => {
-                    let name = self.name()?;
-                    self.need(Colon, ":")?;
-                    let ty = self.type_expr()?;
-                    self.need(Semi, ";")?;
-                    self.ast.syntax.push(Surface::Require(StmtId(self.ast.stmts.len() as u32), name));
-                    Stmt::Eval(ty)
-                }
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("invert") => {
-                    let value = self.expr()?;
-                    let mut names = vec![];
-                    if self.keyword("as") {
-                        loop {
-                            names.push(self.name()?);
-                            if !self.eat(Comma) { break; }
-                        }
-                    }
-                    self.need(Semi, ";")?;
-                    self.ast.syntax.push(Surface::Invert(StmtId(self.ast.stmts.len() as u32), names));
-                    Stmt::Eval(value)
-                }
-                Let if self.ast[TokId(self.pos.0+1)].kind == LBrace => {
-                    self.bump();
-                    self.bump();
-                    if self.kind() == RBrace { return self.error("record field"); }
-                    let fields = self.list(RBrace, |p| {
-                        let field = p.name()?;
-                        p.need(Define, ":=")?;
-                        Ok((field, p.name()?))
-                    })?;
-                    self.need(Define, ":=")?;
-                    let value = self.expr()?;
-                    self.need(Semi, ";")?;
-                    self.ast.syntax.push(Surface::RecordBind(StmtId(self.ast.stmts.len() as u32), fields));
-                    Stmt::Eval(value)
-                }
+                _ if let Some(stmt) = self.surface_statement()? => stmt,
                 // A statement rewrite scopes over the remaining proof.
                 // Parenthesized rewrite(p, ..., body) is already a call.
                 Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("rewrite") => {
@@ -1875,7 +2301,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         tail = Some(self.destructure(start)?);
                         break;
                     }
-                    let name = if k == Let && matches!(self.kind(), Hole | Fn | By) { self.symbol() } else { self.name()? };
+                    let name = if k == Let && matches!(self.kind(), Hole | Fn | By | Inductive | Where | Theorem) { self.symbol() } else { self.name()? };
                     let ty = if self.eat(Colon) {
                         Some(self.nested(|p| p.pratt(Context::Binding))?)
                     } else if k == Ident { return self.error("typed `have` requires `: T`"); }
@@ -1885,21 +2311,25 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         break;
                     }
                     if !self.eat(Define) { self.need(Assign, "`:=` or `=`")?; }
-                    let value = self.expr()?;
+                    let value = self.type_expr()?;
                     self.need(Semi, ";")?;
                     Stmt::Bind { binding, name, ty, value }
                 }
                 Return => {
                     self.bump();
-                    let value = if self.kind() == Semi { None } else { Some(self.expr()?) };
-                    self.need(Semi, ";")?;
+                    let value = if matches!(self.kind(), Semi | RBrace) { None } else { Some(self.expr()?) };
+                    if self.kind() != RBrace { self.need(Semi, ";")?; }
                     Stmt::Return(value)
                 }
                 While => {
                     self.bump();
-                    let cond = self.expr()?;
+                    let cond = self.type_expr()?;
+                    let invariant = if self.keyword("invariant") { Some(self.expr()?) } else { None };
                     let measure = if self.keyword("decreases") { Some(self.expr()?) } else { None };
                     let body = self.block()?;
+                    if let Some(e) = invariant {
+                        self.ast.syntax.push(Surface::LoopInvariant(StmtId(self.ast.stmts.len() as u32), e));
+                    }
                     if let Some(e) = measure {
                         self.ast.syntax.push(Surface::LoopMeasure(StmtId(self.ast.stmts.len() as u32), e));
                     }
@@ -1907,7 +2337,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 For => {
                     self.bump();
-                    let (iter, capture) = if self.kind() == Ident &&
+                    let (iter, capture) = if matches!(self.kind(), Ident | Hole) &&
                         &self.source[self.ast[TokId(self.pos.0+1)].span] == "in" {
                         let name = self.symbol();
                         self.bump();
@@ -1925,8 +2355,16 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         tail = Some(e);
                         while self.keyword("on") {
                             let decreasing = self.keyword("decreasing");
-                            if !decreasing { self.need(Question, "? or decreasing")?; }
-                            let name = self.name()?;
+                            let name = if !decreasing && self.kind() == Hole {
+                                let name = self.symbol();
+                                self.need(Colon, ": after anonymous obligation")?;
+                                let ty = self.type_expr()?;
+                                self.ast.syntax.push(Surface::ObligationType(name, ty));
+                                name
+                            } else {
+                                if !decreasing { self.need(Question, "? or decreasing")?; }
+                                self.name()?
+                            };
                             self.need(Define, ":=")?;
                             obligations.push((decreasing, name, self.expr()?));
                             self.need(Semi, "; after obligation")?;
@@ -1934,8 +2372,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         self.need(RBrace, "}")?;
                         break;
                     }
-                    let stmt = if self.eat(Assign) || self.eat(Define) { Stmt::Assign(e, self.expr()?) } else { Stmt::Eval(e) };
-                    if !self.eat(Semi) && !(matches!(stmt, Stmt::Eval(_)) && matches!(self.ast[e].kind, Expr::If { .. }))
+                    let op = matches!(self.kind(), Plus | Minus | Star | Slash).then(|| self.symbol());
+                    let stmt = if let Some(op) = op {
+                        self.need(Assign, "= after compound operator")?;
+                        let value = self.expr()?;
+                        self.ast.syntax.push(Surface::CompoundAssign(StmtId(self.ast.stmts.len() as u32), op));
+                        Stmt::Assign(e, value)
+                    } else if self.eat(Assign) || self.eat(Define) { Stmt::Assign(e, self.expr()?) } else { Stmt::Eval(e) };
+                    if !self.eat(Semi) && !(matches!(stmt, Stmt::Eval(_)) && matches!(self.ast[e].kind, Expr::If { .. } | Expr::Match(..)))
                         && !(matches!(stmt, Stmt::Assign(..)) && self.kind() == RBrace) {
                         return self.error("; or }");
                     }
