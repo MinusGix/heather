@@ -13,7 +13,7 @@ use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Insta
 const HELP: &str = "Usage:
   heather-k1 build <file.hthr> --export <fn> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
   heather-k1 build --owned <kernel> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--cert <out.cert>]
-  heather-k1 verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json]
+  heather-k1 verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]
   heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
   heather-k1 wire <file.hthr> -o <out.k1>

@@ -1,0 +1,41 @@
+import k0_5_arena;
+
+// Natural indices and Boolean accumulator for tables below word overflow.
+struct DagNode { arity: Nat,c0: Nat,c1: Nat }
+fn node_ok0(nd: DagNode,idx: Nat) → Bool {
+    match nd.arity { Zero => True, Succ(_) => k0_nat_ltb(nd.c0,idx) }
+}
+fn node_ok1(nd: DagNode,idx: Nat) → Bool {
+    match k0_nat_ltb(nd.arity,2) { True => True, False => k0_nat_ltb(nd.c1,idx) }
+}
+fn dag_nodes_acyclic(idx: Nat,acc: Bool,nodes: List<DagNode>) → Bool {
+    match nodes generalizing (idx,acc) {
+        Nil => acc,
+        Cons(nd,rest) with (ih) => ih(Succ(idx),match acc {
+            False => False,
+            True => match node_ok0(nd,idx) { False => False, True => node_ok1(nd,idx) },
+        }),
+    }
+}
+
+fn k05_init_stmt → Stmt {
+    Seq(Assign(S2, Imm(0)),
+        Assign(S3, Imm(1)))
+}
+
+fn k05_ptr_step_stmt → Stmt {
+    Bin(S0, OpAdd, Var(S0), Imm(8))
+}
+
+fn k05_check_node_body → Stmt {
+    Seq(SelectLt(S7, Var(S5), Var(S2), Imm(1), Imm(0)),
+    Seq(SelectEq(S7, Var(S4), Imm(0), Imm(1), Var(S7)),
+    Seq(Bin(S3, OpAnd, Var(S3), Var(S7)),
+    Seq(SelectLt(S7, Var(S6), Var(S2), Imm(1), Imm(0)),
+    Seq(SelectLt(S7, Var(S4), Imm(2), Imm(1), Var(S7)),
+    Seq(Bin(S3, OpAnd, Var(S3), Var(S7)),
+    Seq(Bin(S2, OpAdd, Var(S2), Imm(1)),
+        Bin(S1, OpSub, Var(S1), Imm(1)))))))))
+}
+theorem k05_add_10(x: Nat): (x+5)+10 == (((x+5)+2)+3)+5 = ring();
+theorem k05_add_195(x,n: Nat,h:n == 194): (x+5)+195 == (((x+5)+n)+1)+0 = omega();

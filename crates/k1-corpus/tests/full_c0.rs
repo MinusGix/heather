@@ -13,8 +13,7 @@ use std::{fs, path::Path};
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/c0");
 
 // All legacy names are retained. These are the exact owners of the moved
-// declarations. Unlisted names stay in their original module. The two
-// partial and helper cases are handled separately below.
+// declarations. Unlisted names stay in their original module.
 fn owner<'a>(file: &'a str, name: &str) -> &'a str {
     match (file, name) {
         (
@@ -198,8 +197,199 @@ fn owner<'a>(file: &'a str, name: &str) -> &'a str {
             | "k0_reduces_beta_many",
         ) => "spines",
         ("k0_transport", "k0_eta_cancel_under") => "spines",
+        ("k0_subst_cong", "k0_eta_cancel_at") => "spines",
+        ("k0_substitution", "k0_lookup_tail") => "k0_weaken",
         _ => file,
     }
+}
+
+// Only these declarations are claimed for partial modules. Keep source order.
+fn partial(file: &str) -> Option<&'static [&'static str]> {
+    Some(match file {
+        "k0_transport" => &["k0_eta_cancel_under"],
+        "k0_weaken" => &[
+            "k0_insert",
+            "K0InsertOk",
+            "k0_shift_index",
+            "k0_lift_index",
+            "k0_shift_succ",
+            "k0_lookup_succ",
+            "k0_lookup_insert",
+            "k0_shift_judge",
+            "K0WeakPremise",
+            "k0_lift_eq",
+            "k0_lift_closed",
+            "k0_weak_has_type_base",
+            "k0_weak_def_eq_ty",
+        ],
+        "k0_substitution" => &[
+            "k0_drop_binder",
+            "K0CanSubst",
+            "k0_subst_judge",
+            "k0_sub_bound",
+            "k0_sub_bound_ge",
+            "k0_sub_bound_extra",
+            "K0SubLookup",
+            "K0SubResult",
+            "K0SubPremise",
+            "k0_lookup_tail",
+            "k0_sa_eq_of_eq",
+        ],
+        "k0_subst_cong" => &[
+            "k0_v_max3",
+            "k0_le3_1",
+            "k0_le3_2",
+            "k0_le3_3",
+            "k0_app_cong",
+            "k0_eta_cancel_at",
+            "K0MoveTyping",
+            "K0SubPair",
+            "K0SortValidity",
+            "K0VariedType",
+            "k0_ctx_wf_of_def_eq_ty",
+        ],
+        "k0_fund_main" => &["k0_def_eq_delta_intro"],
+        "k0_uniqueness" => &[
+            "K0ConvOpt",
+            "k0_conv_opt_to_def_eq_ty",
+            "k0_conv_opt_trans_right",
+            "k0_conv_opt_def_eq",
+            "k0_has_type_s_eq",
+            "k0_has_type_squash",
+        ],
+        "k0_5_arena" => &[
+            "imm64",
+            "compute_b0",
+            "compute_b1",
+            "compute_b2",
+            "arena_eq",
+            "arena_lt",
+            "check_child_h",
+            "set_b0_h",
+            "set_b1_h",
+            "set_b2_h",
+            "guard_child_h",
+            "process_internal_node_h",
+            "process_leaf_node_h",
+            "store_node_meta_h",
+            "validate_one_node_h",
+            "arena_loop_cond",
+            "k0_5_arena_hbody",
+            "k0_5_arena_fcmd",
+        ],
+        "k0_5_dag" => &[
+            "k05_init_stmt",
+            "k05_ptr_step_stmt",
+            "k05_check_node_body",
+            "k05_add_10",
+            "k05_add_195",
+        ],
+        "k0_5_whnf" => &[
+            "load_ctx",
+            "store_ctx",
+            "store_ctx_imm",
+            "load_arena",
+            "store_arena",
+            "load_work",
+            "store_work",
+            "alloc_reserve",
+            "push_sub_frame",
+            "pop_sub_frame",
+            "accum_loose",
+            "alloc_leaf_into_L1",
+            "rebuild_loose_calc",
+            "rebuild_cmp_prefix",
+            "rebuild_alloc_prefix",
+            "rebuild_top_frame_of",
+            "rebuild_top_frame",
+            "subst_stage0_var",
+            "subst_stage0_internal",
+            "subst_s0_hdr",
+            "subst_s0_tag_chk",
+            "subst_stage0_of",
+            "subst_stage0",
+            "subst_stage1",
+            "subst_stage2",
+            "subst_stage3",
+            "subst_lift_hdr",
+            "subst_lift_step_of",
+            "subst_lift_step",
+            "sub_loop_cond",
+            "rps_push_prefix",
+            "rps_post_suffix",
+            "run_pending_subst_of",
+            "run_pending_subst",
+            "whnf_push_and_descend",
+            "alloc_elim_nat",
+            "rebuild_stuck_frame_dyn",
+            "whnf_elim_nat_succ",
+            "whnf_elim_nat_lit",
+            "whnf_unwind_elim_nat_of",
+            "whnf_unwind_elim_nat",
+            "whnf_unwind_hdr",
+            "whnf_unwind_pop",
+            "whnf_unwind_app_br",
+            "whnf_unwind_fst_br",
+            "whnf_unwind_snd_br",
+            "whnf_unwind_j_br",
+            "whnf_unwind_case_br",
+            "whnf_unwind_step_of",
+            "whnf_unwind_step",
+            "whnf_loop_cond",
+            "whnf_outer_dispatch",
+            "whnf_outer_step_of",
+            "whnf_outer_step",
+            "k0_5_whnf_init",
+            "k0_5_whnf_body_of",
+            "k0_5_whnf_body",
+        ],
+        "k0_5_check" => &[
+            "k0_5_ep_cap",
+            "hc_infer_sort",
+            "hc_check",
+            "hc_type_err",
+            "hc_subst2",
+            "hc_mk_vec",
+            "hc_mk_fin",
+            "infer_sort_hbody",
+            "infer_sort_fcmd",
+            "check_hbody",
+            "check_fcmd",
+            "hc_lctx_word",
+            "hc_lctx_store",
+            "infer_leaves_0_9_h",
+            "infer_10_19_h",
+            "infer_20_24_h",
+            "infer_cache_sync_h",
+            "infer_hbody_of",
+            "infer_hbody",
+            "infer_fcmd",
+            "infer_25_30_h",
+            "infer_31_32_h",
+            "infer_33_elimw_h",
+            "infer_34_elimwf_h",
+            "infer_33_34_w_wf_h_of",
+            "infer_35_37_intro_h",
+            "infer_38_case_h",
+            "infer_39_elimnat_h",
+            "infer_hi_hbody_of",
+            "infer_hi_hbody",
+            "infer_hi_fcmd",
+            "hc_deps_push_child",
+            "check_deps_step_h",
+            "check_deps_hbody",
+            "check_deps_fcmd",
+            "hc_inc_summary",
+            "hc_store_decl_slot",
+            "check_env_one_decl_h",
+            "check_env_hbody_of",
+            "check_env_hbody",
+            "check_env_fcmd",
+        ],
+        "k0_5_conv_sound" => &["d_sub_ge_conv"],
+        "k0_5_check_sound" => &[],
+        _ => return None,
+    })
 }
 
 fn coverage(mut actual: BTreeMap<(String, String), &str>) {
@@ -213,6 +403,18 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         ("k0_scope", 15, 15),
         ("k0_primitive_levels", 9, 9),
         ("k0_transport", 6, 1),
+        ("k0_weaken", 33, 13),
+        ("k0_substitution", 39, 11),
+        ("k0_subst_cong", 26, 11),
+        ("k0_inversion", 17, 17),
+        ("k0_fund_main", 25, 1),
+        ("k0_uniqueness", 42, 6),
+        ("k0_5_arena", 29, 18),
+        ("k0_5_dag", 42, 5),
+        ("k0_5_whnf", 77, 57),
+        ("k0_5_check", 52, 41),
+        ("k0_5_conv_sound", 22, 1),
+        ("k0_5_check_sound", 21, 0),
     ] {
         let legacy = fs::read_to_string(
             Path::new(ROOT)
@@ -235,7 +437,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
             };
             let name = tail.split(['(', '<', ' ', ':']).next().unwrap();
             count += 1;
-            if file == "k0_transport" && name != "k0_eta_cancel_under" {
+            if partial(file).is_some_and(|names| names.get(found) != Some(&name)) {
                 continue;
             }
             // The existential reduction witness is a dependent pair.
@@ -251,7 +453,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         eprintln!("{file} {found}/{count}");
         mapped += found;
     }
-    assert_eq!(mapped, 289);
+    assert_eq!(mapped, 470);
     eprintln!(
         "mapped {mapped}, {} helpers and client declarations excluded",
         actual.len()
@@ -265,7 +467,7 @@ fn project(bench: bool) {
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
     let mut actual = BTreeMap::new();
-    assert_eq!(sources.len(), 12);
+    assert_eq!(sources.len(), 24);
 
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -310,6 +512,7 @@ fn project(bench: bool) {
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
+    assert_eq!(env.len(), 1657);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
@@ -359,6 +562,14 @@ const PROBLEMS: &[(&str, bool)] = &[
     ("benchBatch", true),
     ("benchCheck", true),
     ("benchReject", false),
+    ("benchWeaken", true),
+    ("benchInversion", false),
+    ("benchWhnf", true),
+    ("benchWhnfError", false),
+    ("benchAcyclic", true),
+    ("benchBackEdge", false),
+    ("benchCheckBody", true),
+    ("benchMismatch", false),
 ];
 
 fn decisions(module: &arena::Module, env: &heather_k1::Env, bench: bool) {

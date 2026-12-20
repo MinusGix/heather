@@ -109,7 +109,7 @@ theorem k0_eta_cancel_var(d,i: Nat):
         Inr(h) => by rw(through(sa_var(K0Var(0),0),d,k0_lift_var_ge(1,1,d,i,h),k0_sa_gt(K0Var(0),0,d,1+i,omega()))),
     }
 }
-theorem etaAt(e: K0Expr,d: Nat):
+theorem k0_eta_cancel_at(e: K0Expr,d: Nat):
     k0_subst_at(k0_lift(e,1,d+1),K0Var(0),d+0) == e {
     let id = |d,i: Nat| K0Var(i);
     by rw(k0_subst_at_eq_traverse(k0_lift(e,1,d+1),K0Var(0),0,d),
@@ -117,8 +117,8 @@ theorem etaAt(e: K0Expr,d: Nat):
         k0_traverse_comp(sa_var(K0Var(0),0),lift_var(1,1),id,k0_eta_cancel_var,e,d),
         k0_traverse_id(id,|j,i: Nat| Refl(),e,d))
 }
-theorem k0_eta_cancel(e: K0Expr): k0_subst(k0_lift(e,1,1),K0Var(0)) == e { etaAt(e,0) }
-theorem k0_eta_cancel_under(e: K0Expr): k0_subst_at(k0_lift(e,1,2),K0Var(0),1) == e { etaAt(e,1) }
+theorem k0_eta_cancel(e: K0Expr): k0_subst(k0_lift(e,1,1),K0Var(0)) == e { k0_eta_cancel_at(e,0) }
+theorem k0_eta_cancel_under(e: K0Expr): k0_subst_at(k0_lift(e,1,2),K0Var(0),1) == e { k0_eta_cancel_at(e,1) }
 
 fn k0_apps(head: K0Expr,args: List<K0Expr>) → K0Expr {
     match args { Nil => head, Cons(a,rest) with (ih) => K0App(ih,a) }

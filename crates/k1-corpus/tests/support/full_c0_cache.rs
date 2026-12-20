@@ -115,6 +115,62 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
     let mut edit = None;
     let mut tested = 0;
     for (name, before, after) in [
+        (
+            "k0_5_arena",
+            "FReload(S0,4) { Refl() }",
+            "FReload(S0,4) { sym<FCmd>(Refl()) }",
+        ),
+        (
+            "k0_5_check",
+            "FReload(S0,3) { Refl() }",
+            "FReload(S0,3) { sym<FCmd>(Refl()) }",
+        ),
+        (
+            "k0_5_whnf",
+            "S1)))) { Refl() }",
+            "S1)))) { sym<FCmd>(Refl()) }",
+        ),
+        (
+            "k0_5_dag",
+            ")+5 = ring();",
+            ")+5 { let h: (x+5)+10 == (((x+5)+2)+3)+5 = ring(); sym<Nat>(sym<Nat>(h)) }",
+        ),
+        (
+            "k0_5_conv_sound",
+            "subBottom(b,d,h)",
+            "below(b,d,d,subBottom(b,d,h),sameLe(d))",
+        ),
+        (
+            "k0_5_check_sound",
+            "by rw(k0_batch_eqb_refl(k))",
+            "by rw(sym<Bool>(sym<Bool>(k0_batch_eqb_refl(k))))",
+        ),
+        (
+            "k0_weaken",
+            "under(|z: K0Expr| k0_lift(z,1,cut),eq)",
+            "under(|z: K0Expr| k0_lift(z,1,cut),flip(flip(eq)))",
+        ),
+        (
+            "k0_substitution",
+            "Zero => sameLe(extra)",
+            "Zero => below(extra,extra,extra,sameLe(extra),sameLe(extra))",
+        ),
+        (
+            "k0_subst_cong",
+            "boundR(maxN(a,b), c) }",
+            "below(c,k0_v_max3(a,b,c),k0_v_max3(a,b,c),boundR(maxN(a,b),c),sameLe(k0_v_max3(a,b,c))) }",
+        ),
+        (
+            "k0_inversion",
+            "h.witness, e, ty, h.proof)",
+            "h.witness, e, ty, k0_valid_mono(env,h.witness,h.witness,sameLe(h.witness),ctx,JHasType(e,ty),h.proof))",
+        ),
+        (
+            "k0_fund_main",
+            "boundL(hwf.witness, hok.witness)",
+            "below(hwf.witness,n,n,boundL(hwf.witness,hok.witness),sameLe(n))",
+        ),
+        ("k0_uniqueness", "hIs,eq)", "hIs,flip(flip(eq)))"),
         ("entry", "    k0_spec_arena_decode_id_nat", "    Refl()"),
         (
             "k0_scope",

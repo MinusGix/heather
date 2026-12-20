@@ -404,7 +404,11 @@ fn owned_sum_round_trip() {
     json.push("--json");
     let report = run(&json, true);
     assert!(report.contains(r#""verified":true"#));
-    assert!(report.contains(r#""coverage":"decoded-loop-block""#));
+    assert!(report.contains(r#""coverage":"rip-driven""#));
+    json.push("--oracle");
+    assert_eq!(run(&json, true), report);
+    json.push("--oracle");
+    run(&json, false);
     assert!(report.contains(r#""axioms":0"#));
     let nm = Command::new("nm").args(["-u", &obj.0]).output().unwrap();
     assert!(nm.status.success() && nm.stdout.is_empty() && nm.stderr.is_empty());

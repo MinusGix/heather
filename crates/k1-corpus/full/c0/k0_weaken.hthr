@@ -1,0 +1,195 @@
+import spines;
+
+fn k0_insert(x: K0Expr, cut: Nat) → K0Ctx → K0Ctx {
+    match cut {
+        Zero => |ctx: K0Ctx| k0_ctx_push(ctx, x),
+        Succ(c) with (ih) => |ctx: K0Ctx| match ctx {
+            Nil => Nil,
+            Cons(a, rest) => k0_ctx_push(ih(rest), k0_lift(a, 1, c)),
+        },
+    }
+}
+
+// Out-of-range insertions are impossible. Under a binder, the premise
+// reduces to the same one on the tail, with the cutoff decremented.
+fn K0InsertOk(env: K0Env, x: K0Expr, extra, cut: Nat) → K0Ctx → Sort {
+    match cut {
+        Zero => |ctx: K0Ctx| K0Valid(extra, env, k0_ctx_push(ctx, x), JCtxWF),
+        Succ(c) with (ih) => |ctx: K0Ctx| match ctx {
+            Nil => Empty,
+            Cons(_, rest) => ih(rest),
+        },
+    }
+}
+
+
+fn k0_shift_index(cut,i: Nat) → Nat {
+    match cut generalizing (i) {
+        Zero => Succ(i),
+        Succ(c) with (ih) => match i { Zero => 0, Succ(j) => Succ(ih(j)) },
+    }
+}
+theorem k0_shift_succ(c,i: Nat):
+    k0_shift_index(Succ(c),Succ(i)) == Succ(k0_shift_index(c,i)) { Refl() }
+
+theorem shiftLow(c,i: Nat): i < c → k0_shift_index(c,i) == i {
+    match c generalizing (i) {
+        Zero => |h: i < 0| impossible(i,0,h,nn(i)),
+        Succ(k) with (ih) => match i {
+            Zero => |h: 0 < Succ(k)| Refl(),
+            Succ(j) => |h: Succ(j) < Succ(k)| cong_fn<Nat,Nat>(|x: Nat| Succ(x),ih(j,omega())),
+        },
+    }
+}
+theorem shiftHigh(c,i: Nat): c <= i → k0_shift_index(c,i) == Succ(i) {
+    match c generalizing (i) {
+        Zero => |h: 0 <= i| Refl(),
+        Succ(k) with (ih) => match i {
+            Zero => |h: Succ(k) <= 0| impossible(0,Succ(k),up(0,k,nn(k)),h),
+            Succ(j) => |h: Succ(k) <= Succ(j)| cong_fn<Nat,Nat>(|x: Nat| Succ(x),ih(j,omega())),
+        },
+    }
+}
+theorem k0_lift_index(c,i: Nat): k0_lift(K0Var(i),1,c) == K0Var(k0_shift_index(c,i)) {
+    match lt_or_ge(i,c) {
+        Inl(h) => chain(k0_lift_var_lt(1,c,0,i,h),flip(cong_fn<Nat,K0Expr>(|x: Nat| K0Var(x),shiftLow(c,i,h)))),
+        Inr(h) => chain(k0_lift_var_ge(1,c,0,i,h),flip(cong_fn<Nat,K0Expr>(|x: Nat| K0Var(x),shiftHigh(c,i,h)))),
+    }
+}
+
+fn raiseLookup(o: Option<K0Expr>) → Option<K0Expr> {
+    let t <- o;
+    Some(k0_lift(t,1,0))
+}
+theorem k0_lookup_succ(ctx: K0Ctx,a: K0Expr,i: Nat,ty: K0Expr,
+    get: k0_ctx_lookup(ctx,i) == Some(ty)):
+    k0_ctx_lookup(k0_ctx_push(ctx,a),Succ(i)) == Some(k0_lift(ty,1,0)) {
+    cong_fn<Option<K0Expr>,Option<K0Expr>>(raiseLookup,get)
+}
+
+fn k0_shift_judge(q: K0Judge, cut: Nat) → K0Judge {
+    match q {
+        JCtxWF => JCtxWF,
+        JHasType(e, ty) => JHasType(k0_lift(e, 1, cut), k0_lift(ty, 1, cut)),
+        JDefEqTy(a, b) => JDefEqTy(k0_lift(a, 1, cut), k0_lift(b, 1, cut)),
+        JDefEq(ty, a, b) => JDefEq(k0_lift(ty, 1, cut), k0_lift(a, 1, cut), k0_lift(b, 1, cut)),
+    }
+
+}
+
+fn K0WeakPremise(env: K0Env,x: K0Expr,extra,n: Nat,ctx: K0Ctx,q: K0Judge) → Sort {
+    And::<K0Valid(n,env,ctx,q),(cut: Nat) → K0InsertOk(env,x,extra,cut,ctx) →
+        K0Valid(n+extra,env,k0_insert(x,cut,ctx),k0_shift_judge(q,cut))>
+}
+theorem k0_lift_eq(cut: Nat,a,b: K0Expr,eq: a == b):
+    k0_lift(a,1,cut) == k0_lift(b,1,cut) {
+    under(|z: K0Expr| k0_lift(z,1,cut),eq)
+}
+theorem k0_lift_closed(e: K0Expr,cut: Nat,h: k0_loose_bvars(e) == 0): k0_lift(e,1,cut) == e {
+    k0_lift_noop_of_loose_le(e,1,cut,J(|m: Nat,p:0 == m| m <= cut,nn(cut),sym<Nat>(h)))
+}
+
+// Recover the lookup before crossing a binder. Shared by substitution.
+struct LookupTail(ctx: K0Ctx,i: Nat,ty: K0Expr) {
+    t: K0Expr,
+    found: k0_ctx_lookup(ctx,i) == Some(t),
+    lifted: k0_lift(t,1,0) == ty,
+}
+theorem exposeLookup(ctx: K0Ctx,i: Nat,ty: K0Expr,o: Option<K0Expr>):
+    k0_ctx_lookup(ctx,i) == o → raiseLookup(o) == Some(ty) → LookupTail(ctx,i,ty) {
+    match o {
+        None => |p:k0_ctx_lookup(ctx,i) == None,q:None<K0Expr> == Some(ty)|
+            ElimEmpty(|z: Empty| LookupTail(ctx,i,ty),clash(ty,q)),
+        Some(t) => |p:k0_ctx_lookup(ctx,i) == Some(t),q:Some(k0_lift(t,1,0)) == Some(ty)|
+            MkLookupTail(t,p,k0_option_some_inj(k0_lift(t,1,0),ty,q)),
+    }
+}
+theorem k0_lookup_tail(ctx: K0Ctx,a: K0Expr,i: Nat,ty: K0Expr,
+    get:k0_ctx_lookup(k0_ctx_push(ctx,a),Succ(i)) == Some(ty)): LookupTail(ctx,i,ty) {
+    exposeLookup(ctx,i,ty,k0_ctx_lookup(ctx,i),Refl(),get)
+}
+theorem commuteLookup(t,ty: K0Expr,c: Nat,p:k0_lift(t,1,0) == ty):
+    Some(k0_lift(k0_lift(t,1,c),1,0)) == Some(k0_lift(ty,1,Succ(c))) {
+    cong_fn<K0Expr,Option<K0Expr>>(|x: K0Expr| Some(x),
+        chain(flip(k0_lift_comm(t,1,0,c,nn(c))),k0_lift_eq(Succ(c),k0_lift(t,1,0),ty,p)))
+}
+theorem k0_lookup_insert(env: K0Env,x: K0Expr,extra,cut: Nat,ctx: K0Ctx,i: Nat,ty: K0Expr):
+    K0InsertOk(env,x,extra,cut,ctx) → k0_ctx_lookup(ctx,i) == Some(ty) →
+    k0_ctx_lookup(k0_insert(x,cut,ctx),k0_shift_index(cut,i)) == Some(k0_lift(ty,1,cut)) {
+    match cut generalizing (ctx,i,ty) {
+        Zero => |ok: K0InsertOk(env,x,extra,0,ctx),get:k0_ctx_lookup(ctx,i) == Some(ty)|
+            k0_lookup_succ(ctx,x,i,ty,get),
+        Succ(c) with (ih) => match ctx {
+            Nil => |bad: Empty,get:None<K0Expr> == Some(ty)|
+                ElimEmpty(|z: Empty| None<K0Expr> == Some(k0_lift(ty,1,Succ(c))),bad),
+            Cons(a,rest) => match i {
+                Zero => |ok: K0InsertOk(env,x,extra,c,rest),get:Some(k0_lift(a,1,0)) == Some(ty)|
+                    commuteLookup(a,ty,c,k0_option_some_inj(k0_lift(a,1,0),ty,get)),
+                Succ(j) => |ok: K0InsertOk(env,x,extra,c,rest),get:raiseLookup(k0_ctx_lookup(rest,j)) == Some(ty)| {
+                    let p = k0_lookup_tail(rest,a,j,ty,get);
+                    let sub = ih(rest,j,p.t,ok,p.found);
+                    trans<Option<K0Expr>>(k0_lookup_succ(k0_insert(x,c,rest),k0_lift(a,1,c),
+                        k0_shift_index(c,j),k0_lift(p.t,1,c),sub),commuteLookup(p.t,ty,c,p.lifted))
+                },
+            },
+        },
+    }
+}
+
+theorem k0_weak_def_eq_ty(env: K0Env, local: K0Expr, extra, n: Nat,
+    ctx: K0Ctx, a, b: K0Expr, cut: Nat, ok: K0InsertOk(env, local, extra, cut, ctx),
+    step: DefEqTyStep(env, K0WeakPremise(env, local, extra, n), ctx, a, b)):
+    DefEqTyStep(env, K0Valid(n + extra, env), k0_insert(local, cut, ctx),
+        k0_lift(a, 1, cut), k0_lift(b, 1, cut)) {
+    match step {
+        DETyOfSort(l, h1) =>
+            DETyOfSort(l, h1.right(cut, ok)),
+        DETyTopSort(eq_a, eq_b, wf) =>
+            DETyTopSort(k0_lift_eq(cut, a, K0Sort(k0_max_level), eq_a), k0_lift_eq(cut, b, K0Sort(k0_max_level), eq_b),
+                wf.right(cut, ok)),
+        DETyTopPi(l1, d1, d2, c1, c2, eq_a, eq_b, h1, h2, h3) =>
+            DETyTopPi(l1, k0_lift(d1, 1, cut), k0_lift(d2, 1, cut), k0_lift(c1, 1, 1 + cut), k0_lift(c2, 1, 1 + cut),
+                k0_lift_eq(cut, a, K0Pi(d1, c1), eq_a), k0_lift_eq(cut, b, K0Pi(d2, c2), eq_b), h1.right(cut, ok),
+                h2.right(1 + cut, ok), h3.right(1 + cut, ok)),
+        DETySymm(h1) =>
+            DETySymm(h1.right(cut, ok)),
+        DETyTrans(mid, h1, h2) =>
+            DETyTrans(k0_lift(mid, 1, cut), h1.right(cut, ok), h2.right(cut, ok)),
+    }
+}
+
+theorem liftAppType(cut: Nat,ty,cod,arg: K0Expr,h:ty == k0_subst(cod,arg)):
+    k0_lift(ty,1,cut) == k0_subst(k0_lift(cod,1,1+cut),k0_lift(arg,1,cut)) {
+    chain(k0_lift_eq(cut,ty,k0_subst(cod,arg),h),k0_lift_subst(cod,arg,cut))
+}
+
+theorem k0_weak_has_type_base(env: K0Env, closed: K0EnvClosed(env), local: K0Expr, extra, n: Nat,
+    ctx: K0Ctx, e, ty: K0Expr, cut: Nat, ok: K0InsertOk(env, local, extra, cut, ctx),
+    step: HasTypeBaseStep(env, K0WeakPremise(env, local, extra, n), ctx, e, ty)):
+    HasTypeBaseStep(env, K0Valid(n + extra, env), k0_insert(local, cut, ctx),
+        k0_lift(e, 1, cut), k0_lift(ty, 1, cut)) {
+    match step {
+        HTVar(i, eq_e, wf, lk) =>
+            HTVar(k0_shift_index(cut, i), chain(k0_lift_eq(cut, e, K0Var(i), eq_e), k0_lift_index(cut, i)),
+                wf.right(cut, ok), k0_lookup_insert(env, local, extra, cut, ctx, i, ty, ok, lk)),
+        HTConst(id, d, eq_e, eq_ty, wf, get) =>
+            HTConst(id, d, k0_lift_eq(cut, e, K0Const(id), eq_e),
+                chain(k0_lift_eq(cut, ty, d.ty, eq_ty), k0_lift_closed(d.ty, cut, closed(id, d, get).left)),
+                wf.right(cut, ok), get),
+        HTSort(l, eq_e, eq_ty, wf, lt_max) =>
+            HTSort(l, k0_lift_eq(cut, e, K0Sort(l), eq_e), k0_lift_eq(cut, ty, K0Sort(l + 1), eq_ty), wf.right(cut, ok),
+                lt_max),
+        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) =>
+            HTPi(k0_lift(dom, 1, cut), k0_lift(cod, 1, 1 + cut), l1, l2, k0_lift_eq(cut, e, K0Pi(dom, cod), eq_e),
+                k0_lift_eq(cut, ty, K0Sort(maxN(l1,l2)), eq_ty), h1.right(cut, ok), h2.right(1 + cut, ok)),
+        HTLam(dom, body, cod, l1, eq_e, eq_ty, h1, h2) =>
+            HTLam(k0_lift(dom, 1, cut), k0_lift(body, 1, 1 + cut), k0_lift(cod, 1, 1 + cut), l1,
+                k0_lift_eq(cut, e, K0Lam(dom, body), eq_e), k0_lift_eq(cut, ty, K0Pi(dom, cod), eq_ty),
+                h1.right(cut, ok), h2.right(1 + cut, ok)),
+        HTApp(fun_, arg, dom, cod, eq_e, eq_ty, h1, h2) =>
+            HTApp(k0_lift(fun_, 1, cut), k0_lift(arg, 1, cut), k0_lift(dom, 1, cut), k0_lift(cod, 1, 1 + cut),
+                k0_lift_eq(cut, e, K0App(fun_, arg), eq_e),
+                liftAppType(cut,ty,cod,arg,eq_ty),
+                h1.right(cut, ok), h2.right(cut, ok)),
+    }
+}
