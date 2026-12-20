@@ -1059,3 +1059,78 @@ fn rw_steps_see_the_previous_result() {
     let path = simp.rw(&goal, &[forward, backward]).unwrap();
     close_proof(&mut env, &ctx, goal, path);
 }
+
+#[test]
+fn rw_hidden_discriminant_in_constructor() {
+    let mut env = arithmetic();
+    // A transparent wrapper hides two calls beneath pair construction.
+    let pair = Sigma(n(), n()).expr();
+    let mk = |x, y| Pair(pair.clone(), x, y).expr();
+    let lookup = |x| add(z(), x);
+    let body = lam(n(), mk(lookup(v(0)), lookup(v(0))));
+    let ty = pi(n(), pair.clone());
+    let wrapper = c(def(&mut env, ty.clone(), body.clone()));
+    let opaque = c(declare(&mut env, Decl::Def {
+        univ_params: 0, ty, body, reducible: false,
+    }));
+    let ctx = [n(), n(), eq(lookup(v(1)), v(0))];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let rhs = mk(v(1), v(1));
+    let goal = Id(pair.clone(), wrapper.app(v(2)), rhs.clone()).expr();
+    let second = RwStep { occ: Some(1), ..rw_step(v(0)) };
+    let middle = mk(lookup(v(2)), v(1));
+    assert!(matches!(simp.rw(&goal, std::slice::from_ref(&second)),
+        Err(ProofError::Endpoint { actual, .. }) if actual == middle));
+    let steps = [second.clone(), rw_step(v(0))];
+    let p = simp.rw(&goal, &steps).unwrap();
+    let q = simp.rw_then(&goal, &steps, &refl(pair.clone(), rhs.clone())).unwrap();
+    assert!(matches!(simp.rw(&goal, &[RwStep { occ: Some(2), ..second }]),
+        Err(ProofError::Rewrite { occurrence: 2, .. })));
+    let hidden = Id(pair, opaque.app(v(2)), rhs).expr();
+    assert!(matches!(simp.rw(&hidden, &steps), Err(ProofError::Rewrite { .. })));
+    close_proof(&mut env, &ctx, goal.clone(), p);
+    close_proof(&mut env, &ctx, goal, q);
+}
+
+#[test]
+fn rw_pair_pattern_and_literal_zero() {
+    let mut env = arithmetic();
+    let pair = Sigma(n(), n()).expr();
+    let fst = |x| Fst(Pair(pair.clone(), x, z()).expr()).expr();
+    let rule = c(def(&mut env, pi(n(), eq(fst(v(0)), v(0))),
+        lam(n(), refl(n(), v(0)))));
+    let ctx = [n()];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let goal = eq(s(fst(v(0))), s(v(0)));
+    let p = simp.rw(&goal, &[rw_step(rule)]).unwrap();
+    let zero = eq(add(v(0), NatLit(0).expr()), v(0));
+    let q = simp.rw(&zero, &[rw_step(c(1))]).unwrap();
+    assert!(matches!(simp.rw(&eq(add(v(0), NatLit(1).expr()), v(0)), &[rw_step(c(1))]),
+        Err(ProofError::Rewrite { .. })));
+    close_proof(&mut env, &ctx, goal, p);
+    close_proof(&mut env, &ctx, zero, q);
+}
+
+#[test]
+fn rw_expansion_limit_and_id_carrier() {
+    let mut env = Env::default();
+    let mut head = s(z());
+    for _ in 0..32 {
+        head = c(def(&mut env, n(), head));
+    }
+    let too_deep = c(def(&mut env, n(), head.clone()));
+    let ctx = [n(), eq(s(z()), v(0))];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let goal = eq(head.clone(), v(1));
+    let p = simp.rw(&goal, &[rw_step(v(0))]).unwrap();
+    assert!(matches!(simp.rw(&eq(too_deep, v(1)), &[rw_step(v(0))]),
+        Err(ProofError::Rewrite { .. })));
+    let carrier = eq(head.clone(), head.clone());
+    let witness = refl(carrier.clone(), v(0));
+    let hidden = Id(carrier, v(0), v(0)).expr();
+    let extended = [ctx[0].clone(), ctx[1].clone(), eq(s(z()), s(z()))];
+    let local = Simp::in_context(&env, 0, &extended);
+    assert!(matches!(local.rw_then(&hidden, &[rw_step(v(1))], &witness),
+        Err(ProofError::Rewrite { .. })));
+    close_proof(&mut env, &ctx, goal, p);
+}

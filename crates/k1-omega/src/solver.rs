@@ -104,10 +104,13 @@ impl Work<'_> {
                 weights: Map::from([(rows.len() as u32, 1)]),
             });
         }
-        // Additional binders introduced while splitting are proofs, not Nats.
+        // Only explicitly introduced difference witnesses are local Nats.
         for &i in &vars {
-            let index = i.checked_sub(depth).ok_or(Unsupported)?;
-            if !matches!(
+            if i < depth && !self.local_nats.contains(&(depth - i)) {
+                return Err(Unsupported);
+            }
+            let index = i.saturating_sub(depth);
+            if i >= depth && !matches!(
                 self.ctx.iter().rev().nth(index as usize).map(|e| &**e),
                 Some(Nat)
             ) {
@@ -241,7 +244,7 @@ impl Work<'_> {
             model.insert(i, lower);
         }
         Err(Unproved(Some(
-            model.into_iter().map(|(i, x)| (i - depth, x)).collect(),
+            model.into_iter().filter(|(i, _)| *i >= depth).map(|(i, x)| (i - depth, x)).collect(),
         )))
     }
 

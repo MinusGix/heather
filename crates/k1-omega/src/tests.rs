@@ -446,3 +446,60 @@ fn cut_budget() {
     let hs = vec![eq(t.m(lit(2), v(0)), lit(1)); 17];
     assert_eq!(t.run(1, &hs, bot()), Err(Fuel));
 }
+
+check!(sub_bound, t, 2, [], t.le(nat_sub(v(1), v(0)), v(1)));
+check!(sub_cancel, t, 2, [t.le(v(0), v(1))],
+    eq(t.add(v(0), nat_sub(v(1), v(0))), v(1)));
+check!(sub_truncated, t, 2, [t.lt(v(1), v(0))], eq(nat_sub(v(1), v(0)), z()));
+check!(sub_contradiction, t, 2, [t.lt(v(1), nat_sub(v(1), v(0)))], bot());
+
+reject!(sub_no_order, t, 2, [], eq(t.add(v(0), nat_sub(v(1), v(0))), v(1)),
+    Unproved(Some(_)));
+reject!(sub_consistent, t, 2, [t.lt(z(), nat_sub(v(1), v(0)))], bot(), Unproved(Some(_)));
+reject!(sub_multiple, t, 2, [], eq(nat_sub(v(0), v(1)), nat_sub(v(1), v(0))), Unsupported);
+
+#[test]
+fn sub_budget_and_model() {
+    let mut t = Fixture::new();
+    let d = nat_sub(v(1), v(0));
+    let goal = t.le(d.clone(), v(1));
+    assert_eq!(t.l.prove_with_limit(&[n(), n()], &goal, FUEL, 2), Err(Fuel));
+    t.l.prove_and_add(&mut t.env, &[n(), n()], &goal, FUEL).unwrap();
+    let Err(Unproved(Some(model))) = t.run(2, &[], t.lt(d, v(1))) else { panic!() };
+    assert!(model.keys().all(|&i| i < 2));
+    assert!(model[&1].saturating_sub(model[&0]).max(0) >= model[&1]);
+}
+
+fn projected(a: Expr, b: Expr) -> Expr {
+    Pair(Sigma(n(), n()).expr(), a, b).expr()
+}
+
+fn predecessor(x: Expr) -> Expr {
+    laws::rec(n(), z(), v(1), x)
+}
+
+#[test]
+fn projected_match_in_hypothesis_and_conclusion() {
+    let mut t = Fixture::new();
+    let p = projected(s(v(1)), v(0));
+    let x = predecessor(Fst(p.clone()).expr());
+    let y = Snd(p).expr();
+    let h = t.le(x.clone(), y.clone());
+    let goal = t.lt(t.add(x, lit(1)), t.add(y, lit(2)));
+    t.run(2, &[h], goal).unwrap();
+    t.run(0, &[], eq(predecessor(lit(0)), z())).unwrap();
+}
+
+reject!(wrong_projection, t, 2, [], eq(Fst(projected(v(1), v(0))).expr(), v(0)),
+    Unproved(Some(_)));
+reject!(wrong_match, t, 1, [], eq(predecessor(s(v(0))), s(v(0))), Unproved(Some(_)));
+reject!(neutral_match, t, 1, [], eq(predecessor(v(0)), z()), Unsupported);
+
+#[test]
+fn match_selects_arithmetic_goal() {
+    let mut t = Fixture::new();
+    // A match returning a proposition, with an impossible zero branch.
+    let branch = eq(t.add(v(1), lit(1)), s(v(1)));
+    let goal = laws::rec(Sort(LevelExpr::zero()).expr(), bot(), branch, s(v(0)));
+    t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL).unwrap();
+}

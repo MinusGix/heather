@@ -103,7 +103,7 @@ fn universe() -> Expr {
 fn triv() -> Expr {
     Triv(LevelExpr::zero()).expr()
 }
-fn rec(m: Expr, b: Expr, step: Expr, x: Expr) -> Expr {
+pub(super) fn rec(m: Expr, b: Expr, step: Expr, x: Expr) -> Expr {
     ElimNat(lam(n(), m.clone()), b, lam(n(), lam(m, step)), x).expr()
 }
 // J with a non-path-dependent motive, in the context of the endpoint.

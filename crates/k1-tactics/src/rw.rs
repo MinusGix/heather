@@ -8,7 +8,9 @@ pub struct RwStep {
     pub reverse: bool,
     /// Zero-based preorder across left then right endpoints of Id,
     /// or across the whole goal for other types.
-    /// None selects the first.
+    /// None selects the first. Only when neither endpoint (or the whole
+    /// non-Id goal) has any visible matches, retry in preorder with up to
+    /// 32 transparent head expansions. A matched call stays folded.
     pub occ: Option<usize>,
 }
 
@@ -34,6 +36,7 @@ struct Search<'a> {
     carrier: Expr,
     skip: usize,
     found: Option<Hit>,
+    expansions: usize,
 }
 
 // Only telescope variables are flexible. Variables from the caller's
@@ -46,6 +49,10 @@ fn matches(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
         (Var(i), Var(j)) => *i as usize - slots.len() == *j as usize,
         (App(f, a), App(g, b)) => matches(f, g, slots) && matches(a, b, slots),
         (Succ(a), Succ(b)) | (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => matches(a, b, slots),
+        (Pair(t, a, b), Pair(u, x, y)) => {
+            matches(t, u, slots) && matches(a, x, slots) && matches(b, y, slots)
+        }
+        (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
         _ => p == e,
     }
 }
@@ -81,7 +88,7 @@ impl Search<'_> {
         };
         let Id(_, x, y) = &*law else { return Ok(None) };
         let (lhs, rhs) = if self.step.reverse { (y, x) } else { (x, y) };
-        if lhs != e {
+        if lhs != e && !local.convertible(lhs, e)? {
             return Ok(None);
         }
         Ok(Some(Exact {
@@ -128,6 +135,24 @@ impl Search<'_> {
                 return Ok(Var(depth.try_into().map_err(|_| Error::Overflow)?).expr());
             }
             self.skip -= 1;
+        } else if self.expansions > 0 && matches!(**e, App(..) | Const(..)) {
+            // Unfold one head at a time. Full whnf can erase the very
+            // discriminant the rule names (e.g. slot_key -> key(get_slot …)).
+            let (head, args) = e.spine();
+            fuel.charge(args.len())?;
+            if let Const(id, levels) = &**head
+                && let k1::Kind::Def(body) = &root.env.decl(*id)?.kind
+            {
+                self.expansions -= 1;
+                let expanded = expose::beta(fuel.levels(body, levels)?.apps(args), fuel)?;
+                fuel.enter()?;
+                let result = self.visit(root, ctx, &expanded, fuel);
+                fuel.leave();
+                return if self.found.is_some() { result } else {
+                    result?;
+                    fuel.shift(e, 1, depth)
+                };
+            }
         }
         if matches!(**e, Var(_)) {
             return fuel.shift(e, 1, depth);
@@ -210,16 +235,24 @@ impl Simp<'_> {
                 pattern: if s.reverse { y.clone() } else { x.clone() },
                 skip: s.occ.unwrap_or(0),
                 found: None,
+                expansions: 0,
             };
             ctx.truncate(self.ctx.len());
             // Preserve rw's endpoint numbering, even if the carrier matches.
-            let context = if let Id(ty, lhs, rhs) = &*residual {
-                let l = search.visit(self, &mut ctx, lhs, &mut fuel)?;
-                let r = search.visit(self, &mut ctx, rhs, &mut fuel)?;
-                Id(fuel.shift(ty, 1, 0)?, l, r).expr()
-            } else {
-                search.visit(self, &mut ctx, &residual, &mut fuel)?
+            let mut visit = |search: &mut Search<'_>| -> Result<Expr> {
+                if let Id(ty, lhs, rhs) = &*residual {
+                    let l = search.visit(self, &mut ctx, lhs, &mut fuel)?;
+                    let r = search.visit(self, &mut ctx, rhs, &mut fuel)?;
+                    Ok(Id(fuel.shift(ty, 1, 0)?, l, r).expr())
+                } else {
+                    search.visit(self, &mut ctx, &residual, &mut fuel)
+                }
             };
+            let mut context = visit(&mut search)?;
+            if search.found.is_none() && search.skip == s.occ.unwrap_or(0) {
+                search.expansions = 32;
+                context = visit(&mut search)?;
+            }
             let Some(hit) = search.found else {
                 return Err(ProofError::Rewrite {
                     step,

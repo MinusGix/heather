@@ -3,7 +3,9 @@
 //!
 //! A problem is a k1 telescope and a goal in its scope. Terms use Zero,
 //! NatLit, Succ, Nat variables, addition and multiplication by a closed
-//! constant. Relations are Id Nat, Le, Lt and Pi (Id Nat a b) (Empty 0).
+//! constant. [nat_sub] supports one distinct truncated difference per
+//! problem. Pair projections, beta redexes and Nat matches on known
+//! constructors reduce before extraction. Relations are Id Nat, Le, Lt and Pi (Id Nat a b) (Empty 0).
 //! Use Empty 0 as the goal for contradiction.
 //!
 //! Strict bounds use successors. If rational elimination leaves a
@@ -29,6 +31,8 @@
 //! ```
 use k1::{Decl, Env, Expr, LevelExpr, Node::*};
 mod laws;
+mod lower;
+pub use lower::nat_sub;
 mod replay;
 mod solver;
 
@@ -104,6 +108,8 @@ const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
     l: &'a NatArithLemmas,
     ctx: &'a [Expr],
+    diff: Option<(Expr, Expr, Expr)>,
+    local_nats: Vec<u32>,
     f: k1::Fuel,
     remaining: usize,
 }
@@ -133,7 +139,9 @@ enum Relation {
 use Relation::*;
 
 impl Work<'_> {
-    fn relation(&self, t: &Expr) -> Result<Relation> {
+    fn relation(&mut self, t: &Expr) -> Result<Relation> {
+        let reduced = self.lower(t, 0)?;
+        let t = &reduced;
         match &**t {
             Id(k, a, b) if matches!(**k, Nat) => Ok(Eq(a.clone(), b.clone())),
             Pi(d, e)
@@ -214,6 +222,13 @@ impl Work<'_> {
             return Err(Fuel);
         }
         self.remaining = self.remaining.checked_sub(1).ok_or(Fuel)?;
+        if let Some((d, a, b)) = self.diff.take() {
+            let mut shift = |t: &Expr| self.f.shift(t, depth as usize, 0);
+            let (term, x, y) = (shift(&d)?, shift(&a)?, shift(&b)?);
+            let result = self.cases(bs, ne, depth, &term, &x, &y);
+            self.diff = Some((d, a, b));
+            return result;
+        }
         // Try the linear solver, including its integer retries, before
         // committing to either strict alternative. Only a concrete model
         // establishes satisfiability. Preserve an unresolved integer gap.
@@ -262,6 +277,8 @@ impl NatArithLemmas {
             l: self,
             remaining,
             ctx,
+            diff: None,
+            local_nats: vec![],
             f: k1::Fuel::new(fuel.min(10_000_000)),
         };
         if ctx.len() > 128 {

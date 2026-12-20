@@ -3,7 +3,7 @@ use k1::{FieldDecl, Kind};
 
 // Contract only head lambdas. In particular, do not whnf the selected
 // minor: its head may be the next fold, or a named function simp needs.
-fn beta(mut e: Expr, fuel: &mut Fuel) -> Result<Expr> {
+pub(super) fn beta(mut e: Expr, fuel: &mut Fuel) -> Result<Expr> {
     loop {
         fuel.tick()?;
         let (h, args) = e.spine();
