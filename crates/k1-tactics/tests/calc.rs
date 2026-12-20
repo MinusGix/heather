@@ -298,3 +298,142 @@ fn closed_replay_without_hypotheses() {
         .unwrap();
     check(&env, 0, &[], o.le(lit(6), lit(6)), q);
 }
+
+#[test]
+fn order_declarations_replay_with_opaque_bodies_after_a_prefix() {
+    let mut env = Env::default();
+    let prefix = Decl::Def {
+        univ_params: 0,
+        ty: n(),
+        body: lit(42),
+        reducible: true,
+    };
+    env.add(&prefix, 1_000_000).unwrap();
+    let (o, decls) = NatOrder::install_with_decls(&mut env).unwrap();
+    assert_eq!(decls.len() + 1, env.len());
+    assert!(decls.iter().any(|d| matches!(d, Decl::Def { reducible: false, .. })));
+
+    let mut all = vec![prefix];
+    all.extend(decls);
+    let bytes = k1::wire::encode(&all).unwrap();
+    assert_eq!(k1::wire::decode(&bytes).unwrap(), all);
+    let replay = k1::wire::replay(&bytes, Default::default()).unwrap();
+    assert_eq!(replay.len(), env.len());
+    let ctx = [n(), n(), n(), o.le(v(2), v(1)), o.lt(v(2), v(1))];
+    let chain = [step(Le, v(3), v(1)), step(Lt, v(2), v(0))];
+    let prove = |e| {
+        let proof = Simp::in_context(e, 0, &ctx).calc(&o, &v(4), &chain).unwrap();
+        check(e, 0, &ctx, o.lt(v(4), v(2)), proof.clone());
+        proof
+    };
+    assert_eq!(prove(&env), prove(&replay));
+
+    // A different absolute placement must not pass provenance checks.
+    let (other, _) = fixture();
+    assert!(Simp::new(&other).calc(&o, &lit(0), &[]).is_err());
+}
+
+fn rw(proof: Expr) -> RwStep {
+    RwStep { proof, reverse: false, occ: None }
+}
+
+#[test]
+fn continuation_transports_both_endpoints_and_reports_residuals() {
+    let env = Env::default();
+    let eq = |x, y| Id(n(), x, y).expr();
+    // a b c d, a = b, d = c, b = d
+    let ctx = [
+        n(), n(), n(), n(),
+        eq(v(3), v(2)), eq(v(1), v(2)), eq(v(4), v(2)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let goal = eq(v(6), v(4));
+    let steps = [rw(v(2)), RwStep { reverse: true, ..rw(v(1)) }];
+    let p = simp.rw_then(&goal, &steps, &v(0)).unwrap();
+    check(&env, 0, &ctx, goal.clone(), p);
+    assert_eq!(
+        simp.rw_then(&goal, &steps, &v(2)),
+        Err(ProofError::Endpoint {
+            step: 2,
+            expected: eq(v(5), v(3)),
+            actual: eq(v(6), v(5)),
+        })
+    );
+    assert_eq!(
+        simp.rw_then(&goal, &[rw(v(2)), rw(v(2))], &v(0)),
+        Err(ProofError::Rewrite {
+            step: 1,
+            residual: eq(v(5), v(4)),
+            occurrence: 0,
+        })
+    );
+    assert_eq!(
+        simp.rw_then(&goal, &[rw(v(2)), rw(v(6))], &v(0)),
+        Err(ProofError::NotEquality(1))
+    );
+}
+
+#[test]
+fn continuation_selects_one_order_argument() {
+    let (env, o) = fixture();
+    for rel in [Le, Lt] {
+        // x y, x = y, x R y
+        let ctx = [
+            n(), n(), Id(n(), v(1), v(0)).expr(), goal(&o, rel, v(2), v(1)),
+        ];
+        let simp = Simp::in_context(&env, 0, &ctx);
+        let target = goal(&o, rel, v(3), v(3));
+        let second = RwStep { occ: Some(1), ..rw(v(1)) };
+        let p = simp.rw_then(&target, &[second], &v(0)).unwrap();
+        check(&env, 0, &ctx, target.clone(), p);
+        let missing = RwStep { occ: Some(2), ..rw(v(1)) };
+        assert_eq!(
+            simp.rw_then(&target, &[missing], &v(0)),
+            Err(ProofError::Rewrite { step: 0, residual: target, occurrence: 2 })
+        );
+    }
+}
+
+#[test]
+fn continuation_under_a_predicate_and_binder_uses_conversion() {
+    let env = Env::default();
+    // P : Nat -> Type, x y, x = y, P y
+    let ctx = [
+        Pi(n(), Sort(LevelExpr::zero()).expr()).expr(),
+        n(), n(), Id(n(), v(1), v(0)).expr(), v(3).app(v(1)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let target = v(4).app(v(3));
+    let p = simp.rw_then(&target, &[rw(v(1))], &v(0)).unwrap();
+    check(&env, 0, &ctx, target, p);
+
+    // The codomain computes to P x before rewriting, P y afterwards.
+    let app = Lam(n(), v(5).app(v(0))).expr().app(v(3));
+    let target = Pi(n(), k1::Fuel::new(1000).shift(&app, 1, 0).unwrap()).expr();
+    let body = Lam(n(), v(1)).expr();
+    let p = simp.rw_then(&target, &[rw(v(1))], &body).unwrap();
+    check(&env, 0, &ctx, target, p);
+    let same = v(4).app(v(2));
+    let p = simp.rw_then(&same, &[], &v(0)).unwrap();
+    check(&env, 0, &ctx, same, p);
+}
+
+#[test]
+fn continuation_rewrites_the_previous_predicate_argument() {
+    let env = Env::default();
+    // P x becomes P y then P z using x = y and z = y.
+    let ctx = [
+        Pi(n(), Sort(LevelExpr::zero()).expr()).expr(),
+        n(),
+        n(),
+        n(),
+        Id(n(), v(2), v(1)).expr(),
+        Id(n(), v(1), v(2)).expr(),
+        v(5).app(v(2)),
+    ];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let target = v(6).app(v(5));
+    let steps = [rw(v(2)), RwStep { reverse: true, ..rw(v(1)) }];
+    let p = simp.rw_then(&target, &steps, &v(0)).unwrap();
+    check(&env, 0, &ctx, target, p);
+}

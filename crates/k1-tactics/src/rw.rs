@@ -6,7 +6,8 @@ pub struct RwStep {
     pub proof: Expr,
     /// Match the right side of the rule and replace it with the left.
     pub reverse: bool,
-    /// Zero-based preorder occurrence across the left then right endpoint.
+    /// Zero-based preorder across left then right endpoints of Id,
+    /// or across the whole goal for other types.
     /// None selects the first.
     pub occ: Option<usize>,
 }
@@ -161,12 +162,34 @@ impl Simp<'_> {
     /// Supply universe levels on constants and pre-apply any
     /// parameters not determined by the oriented pattern or its carrier.
     pub fn rw(&self, goal: &Expr, steps: &[RwStep]) -> std::result::Result<Expr, ProofError> {
+        self.rewrite(goal, steps, None)
+    }
+
+    /// Rewrite as in [Self::rw], then transport a proof of the residual
+    /// goal back through the steps. For non-Id goals search the whole type,
+    /// including predicate arguments. Each intermediate goal must typecheck.
+    /// A continuation type mismatch reports [ProofError::Endpoint] at
+    /// `steps.len()` with the residual goal and inferred body type.
+    pub fn rw_then(
+        &self,
+        goal: &Expr,
+        steps: &[RwStep],
+        body: &Expr,
+    ) -> std::result::Result<Expr, ProofError> {
+        self.rewrite(goal, steps, Some(body))
+    }
+
+    fn rewrite(
+        &self,
+        goal: &Expr,
+        steps: &[RwStep],
+        body: Option<&Expr>,
+    ) -> std::result::Result<Expr, ProofError> {
         self.infer(goal)?;
-        let Id(ty, left, right) = &**goal else {
+        if body.is_none() && !matches!(&**goal, Id(..)) {
             return Err(Error::Expected("Id").into());
-        };
-        let mut lhs = left.clone();
-        let mut rhs = right.clone();
+        }
+        let mut residual = goal.clone();
         let mut back = Vec::new();
         let mut fuel = Fuel::new(FUEL);
         let mut ctx = self.ctx.to_vec();
@@ -189,18 +212,24 @@ impl Simp<'_> {
                 found: None,
             };
             ctx.truncate(self.ctx.len());
-            let l = search.visit(self, &mut ctx, &lhs, &mut fuel)?;
-            let r = search.visit(self, &mut ctx, &rhs, &mut fuel)?;
+            // Preserve rw's endpoint numbering, even if the carrier matches.
+            let context = if let Id(ty, lhs, rhs) = &*residual {
+                let l = search.visit(self, &mut ctx, lhs, &mut fuel)?;
+                let r = search.visit(self, &mut ctx, rhs, &mut fuel)?;
+                Id(fuel.shift(ty, 1, 0)?, l, r).expr()
+            } else {
+                search.visit(self, &mut ctx, &residual, &mut fuel)?
+            };
             let Some(hit) = search.found else {
                 return Err(ProofError::Rewrite {
                     step,
-                    residual: Id(ty.clone(), lhs, rhs).expr(),
+                    residual,
                     occurrence: s.occ.unwrap_or(0),
                 });
             };
             let value = if let Hit::Path(hit) = hit {
                 let dom = self.infer(&hit.lhs)?;
-                let motive = Lam(dom.clone(), Id(lift(ty, 1)?, l.clone(), r.clone()).expr()).expr();
+                let motive = Lam(dom.clone(), context.clone()).expr();
                 // Transport goes against the requested rewrite direction.
                 let path = if s.reverse {
                     hit.proof
@@ -218,18 +247,32 @@ impl Simp<'_> {
             } else {
                 Zero.expr()
             };
-            lhs = fuel.sub(&l, &value)?;
-            rhs = fuel.sub(&r, &value)?;
-            self.infer(&Id(ty.clone(), lhs.clone(), rhs.clone()).expr())?;
+            residual = fuel.sub(&context, &value)?;
+            self.infer(&residual)?;
         }
-        if !self.convertible(&lhs, &rhs)? {
-            return Err(ProofError::Endpoint {
-                step: steps.len(),
-                expected: rhs,
-                actual: lhs,
-            });
-        }
-        let mut proof = refl(ty.clone(), lhs);
+        let mut proof = if let Some(body) = body {
+            let actual = self.infer(body)?;
+            if !self.convertible(&residual, &actual)? {
+                return Err(ProofError::Endpoint {
+                    step: steps.len(),
+                    expected: residual,
+                    actual,
+                });
+            }
+            body.clone()
+        } else {
+            let Id(ty, lhs, rhs) = &*residual else {
+                return Err(Error::Expected("Id").into());
+            };
+            if !self.convertible(lhs, rhs)? {
+                return Err(ProofError::Endpoint {
+                    step: steps.len(),
+                    expected: rhs.clone(),
+                    actual: lhs.clone(),
+                });
+            }
+            refl(ty.clone(), lhs.clone())
+        };
         for b in back.into_iter().rev() {
             proof = rewrite_eq(b.ty, b.from, b.to, b.path, b.motive, proof)?;
         }

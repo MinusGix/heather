@@ -10,7 +10,8 @@
 //! combines weighted Nat bounds using [NatOrder].
 //! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
 //! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
-//! [Simp::rw] selects occurrences across both endpoints. [Simp::unfold_eq]
+//! [Simp::rw] selects occurrences across both endpoints. [Simp::rw_then]
+//! transports a continuation through rewrites of a goal. [Simp::unfold_eq]
 //! expands named heads. [Simp::ext_sigma] and [Simp::ext_pi] prove pair
 //! and function equality respectively.
 

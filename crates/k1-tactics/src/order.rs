@@ -125,6 +125,15 @@ impl NatOrder {
         Ok(())
     }
 
+    /// Install as in [Self::install] and return the exact declarations in
+    /// insertion order, including proof bodies erased by the kernel. Replay
+    /// after the same prefix, since constant references are absolute.
+    pub fn install_with_decls(env: &mut Env) -> Result<(Self, Vec<Decl>)> {
+        let order = Self::install(env)?;
+        let decls = order.block.clone();
+        Ok((order, decls))
+    }
+
     /// Append only kernel-checked definitions. Le computes by cancelling
     /// successors, with 0 <= b reducing to Unit and S a <= 0 to Empty.
     pub fn install(env: &mut Env) -> Result<Self> {
@@ -283,7 +292,7 @@ impl NatOrder {
                 v(0),
             )?,
         )?)?);
-        Ok(Self {
+        let order = Self {
             add,
             mul,
             le,
@@ -296,6 +305,8 @@ impl NatOrder {
             add_succ,
             absurd,
             block,
-        })
+        };
+        order.verify(env)?;
+        Ok(order)
     }
 }
