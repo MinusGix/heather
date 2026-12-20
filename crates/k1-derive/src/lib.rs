@@ -2,7 +2,7 @@
 #![doc = include_str!("../README.md")]
 mod term;
 use heather_k1::{Decl, Env, Expr, FieldDecl, IndBlock, Kind, LevelExpr as L, Node, wire};
-use k1_arena::{Arena, Tag};
+use k1_arena::{Arena, Tag, check};
 use term::*;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -88,6 +88,13 @@ struct Target {
     args: Tele,
     universes: u16,
 }
+struct Family<'a> {
+    id: u32,
+    universes: u16,
+    domains: &'a [Expr],
+    level: &'a L,
+}
+
 impl Target {
     fn read(env: &Env, i: u32, ext: bool, depth: usize, budget: &mut usize) -> Result<Self> {
         if depth > 4 {
@@ -117,26 +124,47 @@ impl Target {
         if indices != 0 {
             return Err(Error::Indexed);
         }
+        if params > 8 { return Err(Error::Parameters) }
+        let mut domains = Vec::with_capacity(params);
+        let mut result = &entry.ty;
+        for _ in 0..params {
+            let Node::Pi(dom, cod) = &**result else { return Err(Error::Parameters) };
+            domains.push(dom.clone());
+            result = cod;
+        }
+        let Node::Sort(level) = &**result else { return Err(Error::Indexed) };
+        let rows = (i + 1..rec).map(|c| {
+            let Kind::Ctor { fields, .. } = &env.decl(c)?.kind else { return Err(Error::Mutual) };
+            Ok(fields.as_slice())
+        });
+        let family = Family { id: i, universes: entry.univ_params, domains: &domains, level };
+        Self::build(family, rows, Some(env), ext, depth, budget)
+    }
+
+    fn build<'a>(
+        family: Family<'_>,
+        rows: impl ExactSizeIterator<Item = Result<&'a [FieldDecl]>>,
+        env: Option<&Env>, ext: bool, depth: usize, budget: &mut usize,
+    ) -> Result<Self> {
+        let Family { id: i, universes, domains, level } = family;
+        let count = rows.len();
+        let rec = i.checked_add(1).and_then(|n| n.checked_add(count.try_into().ok()?))
+            .ok_or(Error::TooLarge)?;
         if ext && count != 1 {
             return Err(Error::NotStruct);
         }
-        if params > 8 {
+        if domains.len() > 8 {
             return Err(Error::Parameters);
         }
         // The two case splits are quadratic, with one discriminator per row.
         let cost = count.checked_mul(count).and_then(|n| n.checked_add(1))
             .ok_or(Error::TooLarge)?;
         *budget = budget.checked_sub(cost).ok_or(Error::TooLarge)?;
-        let universes = entry.univ_params;
         let levels: Vec<_> = (0..universes).map(L::param).collect();
         let mut args = Tele::default();
         let mut actual = vec![];
         let mut parameters = vec![];
-        let mut result = &entry.ty;
-        for _ in 0..params {
-            let Node::Pi(dom, cod) = &**result else {
-                return Err(Error::Parameters);
-            };
+        for dom in domains {
             let Node::Sort(u) = &**dom else {
                 return Err(Error::Parameters);
             };
@@ -144,18 +172,12 @@ impl Target {
             actual.push(a.clone());
             let cmp = (!ext).then(|| args.push(&dec_eq(&a)));
             parameters.push((a, u.clone(), cmp));
-            result = cod;
         }
-        let Node::Sort(level) = &**result else {
-            return Err(Error::Indexed);
-        };
         let high = level.max(&L::constant(1));
         let ty = global(i, levels.clone()).apps(&actual);
         let mut fields = vec![];
-        for c in i + 1..rec {
-            let Kind::Ctor { fields: fs, .. } = &env.decl(c)?.kind else {
-                return Err(Error::Mutual);
-            };
+        for row in rows {
+            let fs = row?;
             if fs.len() > 16 {
                 return Err(Error::TooLarge);
             }
@@ -192,7 +214,14 @@ impl Target {
                             }
                         }
                         _ if e.loose_bvars() != 0 => return Err(Error::DependentField),
+                        Node::Nat => Field {
+                            ty: atom(e.clone()),
+                            level: L::zero(),
+                            comparison: if ext { Comparison::Unused }
+                                else { Comparison::Known(Shape::nat().compare()) },
+                        },
                         _ if ext => {
+                            let env = env.ok_or(Error::UnsupportedField)?;
                             let head = env.whnf(universes, e, 100_000)?;
                             if matches!(&*head, Node::Pi(..)) {
                                 return Err(Error::FunctionField);
@@ -209,6 +238,7 @@ impl Target {
                             }
                         }
                         _ => {
+                            let env = env.ok_or(Error::UnsupportedField)?;
                             // Closed aliases may unfold to a supported carrier. Keep
                             // the declared type for projections and path motives.
                             let head = env.whnf(universes, e, 100_000)?;
@@ -252,13 +282,23 @@ impl Target {
             universes,
         })
     }
-    fn checked(&self, env: &Env, ty: T, body: T, reducible: bool) -> Result<Decl> {
+    fn terms(&self, ext: bool) -> (T, T) {
+        let (ty, body) = if ext {
+            ext_terms(self)
+        } else {
+            (dec_eq(&self.shape.ty), self.shape.compare())
+        };
+        (self.args.pi(ty), self.args.lam(body))
+    }
+
+    fn checked(&self, env: &Env, ext: bool) -> Result<Decl> {
         let mut arena = Arena::new(true);
+        let (ty, body) = self.terms(ext);
         let decl = Decl::Def {
             univ_params: self.universes,
-            ty: self.args.pi(ty).emit(&mut arena)?,
-            body: self.args.lam(body).emit(&mut arena)?,
-            reducible,
+            ty: ty.emit(&mut arena)?,
+            body: body.emit(&mut arena)?,
+            reducible: !ext,
         };
         env.check_decl(&decl, 100_000_000)?;
         Ok(decl)
@@ -267,12 +307,63 @@ impl Target {
 
 /// Return one transparent decision procedure, leaving the prefix unchanged.
 pub fn derive_decidable_eq(env: &Env, ind_id: u32) -> Result<Decl> {
-    let t = Target::read(env, ind_id, false, 0, &mut 4096)?;
-    t.checked(env, dec_eq(&t.shape.ty), t.shape.compare(), true)
+    Target::read(env, ind_id, false, 0, &mut 4096)?.checked(env, false)
 }
 /// Return one opaque theorem with projections inlined into its type.
 pub fn derive_ext(env: &Env, ind_id: u32) -> Result<Decl> {
-    let t = Target::read(env, ind_id, true, 0, &mut 4096)?;
+    Target::read(env, ind_id, true, 0, &mut 4096)?.checked(env, true)
+}
+
+/// A checked family in the destination arena. Supply the corresponding reference
+/// prefix only for closed fields requiring reduction or type inference.
+pub struct ArenaTarget<'a> {
+    pub id: u32,
+    pub block: &'a IndBlock,
+    pub prefix: Option<&'a Env>,
+}
+
+/// Publish a transparent decision procedure and return its slot and roots.
+pub fn derive_decidable_eq_arena(db: &mut Arena, target: ArenaTarget<'_>, fuel: u64)
+    -> Result<(u32, check::Decl)>
+{
+    publish(db, target, false, fuel)
+}
+
+/// Publish an opaque extensionality theorem and return its slot and roots.
+pub fn derive_ext_arena(db: &mut Arena, target: ArenaTarget<'_>, fuel: u64)
+    -> Result<(u32, check::Decl)>
+{
+    publish(db, target, true, fuel)
+}
+
+fn publish(db: &mut Arena, target: ArenaTarget<'_>, ext: bool, fuel: u64)
+    -> Result<(u32, check::Decl)>
+{
+    let ArenaTarget { id, block, prefix } = target;
+    db.decl_type(id)?;
+    let [member] = block.members.as_slice() else { return Err(Error::Mutual) };
+    if !member.indices.is_empty() { return Err(Error::Indexed) }
+    let rows = member.ctors.iter().map(|c| Ok(c.fields.as_slice()));
+    let family = Family {
+        id, universes: block.univ_params, domains: &block.params, level: &member.sort,
+    };
+    let t = Target::build(family, rows, prefix, ext, 0, &mut 4096)?;
+    let (ty, body) = t.terms(ext);
+    let cp = db.checkpoint();
+    let roots = ty.emit_id(db).and_then(|ty| Ok((ty, body.emit_id(db)?)));
+    let (ty, body) = match roots {
+        Ok(pair) => pair,
+        Err(e) => {
+            db.rewind(cp)?;
+            return Err(e.into());
+        }
+    };
+    let decl = if ext { check::Decl::Theorem(ty, body) } else { check::Decl::Def(ty, body) };
+    let slot = db.add_checked(cp, t.universes, decl, fuel)?;
+    Ok((slot, decl))
+}
+
+fn ext_terms(t: &Target) -> (T, T) {
     let s = &t.shape;
     let ty = pi(&s.ty, |x| s.ext_goal(x));
     let body = lam(&s.ty, |x| {
@@ -300,7 +391,7 @@ pub fn derive_ext(env: &Env, ind_id: u32) -> Result<Decl> {
             },
         )
     });
-    t.checked(env, ty, body, false)
+    (ty, body)
 }
 
 fn sort(u: &L) -> T {

@@ -309,3 +309,49 @@ fn record_with_alias_and_three_fields() {
     decide(&env, &c(4), c(1), row(2), row(2), true);
     decide(&env, &c(4), c(1), row(1), row(2), false);
 }
+
+#[test]
+fn arena_rewinds_and_matches_reference_wire() {
+    use heather_k1_derive::{ArenaTarget, derive_decidable_eq_arena, derive_ext_arena};
+    use k1_arena::{Arena, Tag, check};
+
+    let b = block(vec![vec![Plain(Nat.expr()); 2]]);
+    let target = || ArenaTarget { id: 0, block: &b, prefix: None };
+    let ds = [Decl::IndBlock(b.clone())];
+    let env = checked(&ds);
+    let expected = [ds[0].clone(), derive_ext(&env, 0).unwrap(), derive_decidable_eq(&env, 0).unwrap()];
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let nat = db.make(Tag::Nat, &[]).unwrap();
+        db.add_ind(&check::IndBlock {
+            univ_params: 0, params: vec![],
+            members: vec![check::IndDecl {
+                indices: vec![], sort: L::zero(),
+                ctors: vec![check::CtorDecl {
+                    fields: vec![check::FieldDecl::Plain(nat); 2], result_indices: vec![],
+                }],
+            }],
+        }, GAS).unwrap();
+        let before = db.nodes().len();
+        assert!(matches!(derive_ext_arena(&mut db, target(), 0),
+            Err(Error::Kernel(heather_k1::Error::Fuel))));
+        assert_eq!(db.nodes().len(), before);
+        assert!(db.decl_type(3).is_err());
+        let mut actual = ds.to_vec();
+        for slot in [3, 4] {
+            let derive = if slot == 3 { derive_ext_arena } else { derive_decidable_eq_arena };
+            let (id, d) = derive(&mut db, target(), GAS).unwrap();
+            assert_eq!(id, slot);
+            let (ty, body, reducible) = match d {
+                check::Decl::Def(t, b) => (t, b, true),
+                check::Decl::Theorem(t, b) => (t, b, false),
+                check::Decl::Axiom(_) => panic!("unexpected axiom"),
+            };
+            actual.push(Decl::Def {
+                univ_params: 0, ty: db.export(ty).unwrap(), body: db.export(body).unwrap(), reducible,
+            });
+        }
+        assert_eq!(wire::encode(&actual).unwrap(), wire::encode(&expected).unwrap());
+        replay(&actual);
+    }
+}
