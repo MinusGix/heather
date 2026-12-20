@@ -1,0 +1,28 @@
+import bitset;
+fn in_range(b, lo, hi: Nat) -> Bool {
+    match less(b, lo) {
+        True => False,
+        False => match less(hi, b) {
+            True => False,
+            False => True,
+        },
+    }
+}
+fn is_digit(b: Nat) -> Bool {
+    in_range(b, 48, 57)
+}
+fn is_upper(b: Nat) -> Bool {
+    in_range(b, 65, 90)
+}
+fn is_lower(b: Nat) -> Bool {
+    in_range(b, 97, 122)
+}
+fn is_alpha(b: Nat) -> Bool {
+    orb(is_upper(b), is_lower(b))
+}
+fn is_alnum(b: Nat) -> Bool {
+    orb(is_digit(b), is_alpha(b))
+}
+theorem nine_digit: is_digit(57) == True = Refl();
+theorem colon_punct: is_alnum(58) == False = Refl();
+theorem capital_a: is_alnum(65) == True = Refl();

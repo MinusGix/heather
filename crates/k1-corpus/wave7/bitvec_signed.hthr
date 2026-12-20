@@ -1,0 +1,47 @@
+import bitvec_bounds;
+fn invert(b: Bool) -> Bool {
+    match b {
+        False => True,
+        True => False,
+    }
+}
+fn complement(xs: List<Bool>) -> List<Bool> {
+    map(xs, invert)
+}
+theorem clear_bound: 0 <= 1 = by omega;
+theorem set_bound: 1 <= 1 = by omega;
+theorem of_bit_le_one(b: Bool): of_bit(b) <= 1 {
+    match b {
+        False => clear_bound,
+        True => set_bound,
+    }
+}
+theorem complement_digit(b: Bool): of_bit(invert(b)) + of_bit(b) == 1 {
+    match b {
+        True => Refl(),
+        False => Refl(),
+    }
+}
+theorem complement_pair(a, b: Bool): value(complement(Cons(a, Cons(b, Nil)))) + (value(Cons(a, Cons(b, Nil))) + 1) == modulus(2) {
+    match a {
+        False => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+        True => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+    }
+}
+theorem fill_clear(c, t, p: Nat, h: c + (t + 1) == p): Succ(c + c) + (t + t + 1) == p + p = by omega;
+theorem fill_set(c, t, p: Nat, h: c + (t + 1) == p): c + c + (Succ(t + t) + 1) == p + p = by omega;
+theorem complement_sum(xs: List<Bool>): value(complement(xs)) + (value(xs) + 1) == modulus(len(xs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(b, t) with (ih) => match b {
+            False => fill_clear(value(complement(t)), value(t), modulus(len(t)), ih),
+            True => fill_set(value(complement(t)), value(t), modulus(len(t)), ih),
+        },
+    }
+}

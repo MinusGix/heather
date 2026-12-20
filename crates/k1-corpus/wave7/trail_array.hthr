@@ -1,0 +1,32 @@
+import support;
+fn snoc<A>(xs: List<A>, v: A) -> List<A> {
+    match xs {
+        Nil => Cons(v, Nil),
+        Cons(x, t) with (ih) => Cons(x, ih),
+    }
+}
+fn list_drop_last<A>(xs: List<A>) -> List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match t {
+            Nil => Nil,
+            Cons(y, u) => Cons(x, ih),
+        },
+    }
+}
+theorem undo_empty<A>(v: A): list_drop_last(Cons(v, Nil)) == Nil = Refl();
+theorem undo_two<A>(x, y, v: A): list_drop_last(snoc(Cons(x, Cons(y, Nil)), v)) == Cons(x, Cons(y, Nil)) = Refl();
+theorem restore_cons<A>(x: A, xs, ys: List<A>, h: xs == ys): Cons(x, xs) == Cons(x, ys) = by rw(h);
+theorem pop_step<A>(x: A, t: List<A>, v: A): list_drop_last(snoc(Cons(x, t), v)) == Cons(x, list_drop_last(snoc(t, v))) {
+    match t {
+        Nil => Refl(),
+        Cons(y, u) => Refl(),
+    }
+}
+theorem pop_trans<A>(a, b, c: List<A>, p: a == b, q: b == c): a == c = by rewrite(p, q);
+theorem undo_push<A>(xs: List<A>, v: A): list_drop_last(snoc(xs, v)) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => pop_trans(list_drop_last(snoc(Cons(x, t), v)), Cons(x, list_drop_last(snoc(t, v))), Cons(x, t), pop_step(x, t, v), restore_cons(x, list_drop_last(snoc(t, v)), t, ih)),
+    }
+}

@@ -1,0 +1,9 @@
+fn doubled(x, n: Nat) -> Nat {
+    match n {
+        Zero => x,
+        Succ(k) with (ih) => ih + ih,
+    }
+}
+theorem doubled_succ(x, k: Nat): doubled(x, Succ(k)) == doubled(x, k) + doubled(x, k) = Refl();
+theorem doubled_once(x: Nat): doubled(x, 1) == x + x = apply(doubled_succ, x, 0);
+register simp doubled_succ;

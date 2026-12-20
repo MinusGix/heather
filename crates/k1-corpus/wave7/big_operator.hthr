@@ -1,0 +1,16 @@
+import support;
+theorem add_eq(a, b, c, d: Nat, p: a == b, q: c == d): a + c == b + d = by rw(p, q);
+fn range_sum(n: Nat, f: Nat -> Nat) -> Nat {
+    match n {
+        Zero => 0,
+        Succ(k) with (ih) => ih + f(k),
+    }
+}
+theorem range_ext(n: Nat, f, g: Nat -> Nat, h: Pi(|x: Nat| f(x) == g(x))): range_sum(n, f) == range_sum(n, g) {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => add_eq(range_sum(k, f), range_sum(k, g), f(k), g(k), ih, h(k)),
+    }
+}
+theorem range_one(f: Nat -> Nat): range_sum(1, f) == f(0) = Refl();
+theorem triangle: range_sum(4, |i: Nat| i) == 6 = Refl();

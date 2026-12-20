@@ -1,0 +1,17 @@
+import bitvec_bits;
+fn shr_one(xs: List<Bool>) -> List<Bool> {
+    match xs {
+        Nil => Nil,
+        Cons(b, t) => t,
+    }
+}
+fn shr(mut xs: List<Bool>, k: Nat) -> List<Bool> {
+    for k |i| {
+        xs = shr_one(xs);
+    }
+    xs
+}
+theorem shift_clear(t: List<Bool>): value(Cons(False, t)) == value(shr_one(Cons(False, t))) + value(t) = Refl();
+theorem shift_set(t: List<Bool>): value(Cons(True, t)) == Succ(value(t) + value(t)) = Refl();
+theorem shift_next(b: Bool, t: List<Bool>, k: Nat): bit_at(shr_one(Cons(b, t)), k) == bit_at(Cons(b, t), Succ(k)) = Refl();
+theorem shift_twice: value(shr(Cons(True, Cons(False, Cons(True, Nil))), 2)) == 1 = Refl();

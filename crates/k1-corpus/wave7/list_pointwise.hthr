@@ -1,0 +1,14 @@
+import support;
+theorem cons_eq<A>(x, y: A, t, u: List<A>, p: x == y, q: t == u): Cons(x, t) == Cons(y, u) = by rw(p, q);
+theorem map_ext<A, B>(xs: List<A>, f, g: A -> B, h: Pi(|x: A| f(x) == g(x))): map(xs, f) == map(xs, g) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => cons_eq(f(x), g(x), map(t, f), map(t, g), h(x), ih),
+    }
+}
+theorem map_id<A>(xs: List<A>): map(xs, |x: A| x) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => cons_eq(x, x, map(t, |y: A| y), t, Refl(), ih),
+    }
+}

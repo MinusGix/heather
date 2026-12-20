@@ -1,0 +1,7 @@
+import support;
+fn slot_idx(g, l: Nat) -> Nat {
+    8 * g + l
+}
+theorem group_inj(g, l, u, v: Nat, p: l < 8, q: v < 8, h: 8 * g + l == 8 * u + v): g == u = omega();
+theorem lane_inj(g, l, u, v: Nat, p: l < 8, q: v < 8, h: 8 * g + l == 8 * u + v): l == v = omega();
+theorem slot_next(g, l: Nat): 8 * g + l < 8 * g + l + 1 = apply(next_larger);

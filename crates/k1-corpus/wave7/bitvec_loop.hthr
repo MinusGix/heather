@@ -1,0 +1,9 @@
+import support;
+fn run_up<S>(g: S -> Nat -> S, s: S, i, k: Nat) -> S {
+    match k generalizing (s, i) {
+        Zero => s,
+        Succ(m) with (ih) => ih(g(s, i), Succ(i)),
+    }
+}
+theorem run_step<S>(g: S -> Nat -> S, s: S, i, k: Nat): run_up(g, s, i, Succ(k)) == run_up(g, g(s, i), Succ(i), k) = Refl();
+theorem run_three: run_up(|s: Nat, i: Nat| s + i, 0, 1, 3) == 6 = Refl();

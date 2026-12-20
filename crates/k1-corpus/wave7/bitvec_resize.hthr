@@ -1,0 +1,16 @@
+import bitvec_shift_nat;
+fn resize(w: Nat, xs: List<Bool>) -> List<Bool> {
+    match w generalizing (xs) {
+        Zero => Nil,
+        Succ(k) with (ih) => Cons(bit_at(xs, 0), ih(shr_one(xs))),
+    }
+}
+theorem succ_cong(a, b: Nat, h: a == b): Succ(a) == Succ(b) = by rw(h);
+theorem resize_len(w: Nat, xs: List<Bool>): len(resize(w, xs)) == w {
+    match w generalizing (xs) {
+        Zero => Refl(),
+        Succ(k) with (ih) => succ_cong(len(resize(k, shr_one(xs))), k, ih(shr_one(xs))),
+    }
+}
+theorem truncate_high(b, c: Bool): resize(1, Cons(b, Cons(c, Nil))) == Cons(b, Nil) = Refl();
+theorem extend_low(b: Bool): resize(2, Cons(b, Nil)) == Cons(b, Cons(False, Nil)) = Refl();

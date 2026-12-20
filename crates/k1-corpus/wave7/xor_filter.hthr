@@ -1,0 +1,52 @@
+import bitvec_signed;
+fn bxor(a, b: Bool) -> Bool {
+    match a {
+        False => b,
+        True => invert(b),
+    }
+}
+theorem bxor_self(a: Bool): bxor(a, a) == False {
+    match a {
+        True => Refl(),
+        False => Refl(),
+    }
+}
+theorem bxor_comm(a, b: Bool): bxor(a, b) == bxor(b, a) {
+    match a {
+        False => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+        True => match b {
+            False => Refl(),
+            True => Refl(),
+        },
+    }
+}
+fn backsub(fp, b, c: Bool) -> Bool {
+    bxor(bxor(fp, b), c)
+}
+theorem bxor_solve_0(fp, b, c: Bool): bxor(bxor(backsub(fp, b, c), b), c) == fp {
+    match fp {
+        False => match b {
+            False => match c {
+                False => Refl(),
+                True => Refl(),
+            },
+            True => match c {
+                False => Refl(),
+                True => Refl(),
+            },
+        },
+        True => match b {
+            False => match c {
+                False => Refl(),
+                True => Refl(),
+            },
+            True => match c {
+                False => Refl(),
+                True => Refl(),
+            },
+        },
+    }
+}
