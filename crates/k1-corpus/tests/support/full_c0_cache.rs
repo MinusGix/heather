@@ -1,0 +1,239 @@
+#![forbid(unsafe_code)]
+
+use heather_k1::wire;
+use heather_k1_modules::build_file;
+use std::{env, fs, path::Path, process::Command, time::Instant};
+
+fn peak_kib() -> u128 {
+    fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|s| s.strip_prefix("VmHWM:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+// A separate process for every phase makes VmHWM attributable to the phase.
+// Check the resulting project with both kernels after stopping the timer.
+fn build(dir: &Path, phase: &str) {
+    let start = Instant::now();
+    let b = build_file(&dir.join("cache"), &dir.join("entry.hthr"), Some(dir)).unwrap();
+    let ns = start.elapsed().as_nanos();
+    let rss = peak_kib();
+    b.verify_project_k1(100_000_000).unwrap();
+    b.verify_project_arena(100_000_000).unwrap();
+    match phase {
+        "cold" => assert_eq!(b.checked, b.modules.keys().cloned().collect()),
+        "warm" => assert!(b.checked.is_empty()),
+        name => assert_eq!(b.checked, [name.to_owned()].into()),
+    }
+    let mut slots = 0;
+    let mut segments = 0;
+    let mut registry = 0;
+    for (name, m) in &b.modules {
+        slots += m.declarations().len();
+        segments += fs::metadata(m.path()).unwrap().len();
+        assert_eq!(m.load_registry().unwrap(), m.registry_delta);
+        if m.registry_path().exists() {
+            registry += fs::metadata(m.registry_path()).unwrap().len();
+        }
+        let state = dir.join(format!("{name}.snapshot"));
+        let mut snapshot = format!("{:?}\n", m.interface());
+        for d in m.declarations() {
+            if let Some(hash) = d.proof {
+                snapshot.push_str(&format!("{} {hash:?}\n", d.name));
+            }
+        }
+        if phase != "cold" {
+            let old = fs::read_to_string(&state).unwrap();
+            assert_eq!(old.lines().next(), snapshot.lines().next());
+            assert_eq!(old.lines().count(), snapshot.lines().count());
+            let changed = old
+                .lines()
+                .zip(snapshot.lines())
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(changed, usize::from(phase == name), "{name} changed proofs");
+        }
+        fs::write(state, snapshot).unwrap();
+    }
+    assert!(segments > 0 && registry > 0);
+    println!(
+        "{ns} {rss} {segments} {registry} {slots} {}",
+        b.modules.len()
+    );
+}
+
+fn replay(path: &Path) {
+    let bytes = fs::read(path).unwrap();
+    let start = Instant::now();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    println!(
+        "{} {} {} {}",
+        start.elapsed().as_nanos(),
+        peak_kib(),
+        bytes.len(),
+        env.len()
+    );
+}
+fn phase(dir: &Path, name: &str) -> Vec<u128> {
+    let out = Command::new(env::current_exe().unwrap())
+        .arg("--phase")
+        .arg(dir)
+        .arg(name)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{name}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect()
+}
+fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
+    fs::create_dir(dir).unwrap();
+    let mut count = 0;
+    for item in fs::read_dir(root).unwrap() {
+        let path = item.unwrap().path();
+        if path.extension().is_some_and(|s| s == "hthr") {
+            fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+            count += 1;
+        }
+    }
+    let cold = phase(dir, "cold");
+    assert_eq!(cold[5], count);
+    let warm = phase(dir, "warm");
+    assert_eq!(cold[2..], warm[2..]);
+    let mut edit = None;
+    let mut tested = 0;
+    for (name, before, after) in [
+        ("entry", "    k0_spec_arena_decode_id_nat", "    Refl()"),
+        (
+            "k0_scope",
+            "onlyZero(k0_loose_bvars(e),k0_has_type_loose_bvars(env,Nil,e,t,h))",
+            "onlyZero(k0_loose_bvars(e),below(k0_loose_bvars(e),0,0,k0_has_type_loose_bvars(env,Nil,e,t,h),sameLe(0)))",
+        ),
+        (
+            "rules",
+            "k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) { Refl() }",
+            "k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) { let p: K0Nat == K0Nat = Refl(); cong_fn<K0Expr,Option<K0Expr>>(|x: K0Expr| Some(K0Lam(x,K0Var(0))),p) }",
+        ),
+        (
+            "environment",
+            "sameLe(len(env))",
+            "below(len(env),len(env),len(env),sameLe(len(env)),sameLe(len(env)))",
+        ),
+        (
+            "spines",
+            "k0_sa_cancel(e,v,0)",
+            "flip(flip(k0_sa_cancel(e,v,0)))",
+        ),
+        (
+            "k0_lift",
+            "k0_lift_subst_at(e, v, c, 0)",
+            "flip(flip(k0_lift_subst_at(e, v, c, 0)))",
+        ),
+        (
+            "k0_subst",
+            "k0_sa_comp(e, a, v, c, 0)",
+            "flip(flip(k0_sa_comp(e, a, v, c, 0)))",
+        ),
+        (
+            "k0_spec",
+            "below(a,maxN(a,b),d,boundL(a,b),h)",
+            "below(a,d,d,below(a,maxN(a,b),d,boundL(a,b),h),sameLe(d))",
+        ),
+        (
+            "k0_batch",
+            "cong_fn<K0Expr, K0Expr>(k, h)",
+            "sym<K0Expr>(sym<K0Expr>(cong_fn<K0Expr, K0Expr>(k,h)))",
+        ),
+        (
+            "k0_exec",
+            "MkK0Reduces(1, RedRefl(Refl()))",
+            "let h:e == e = Refl(); MkK0Reduces(1, RedRefl(flip(h)))",
+        ),
+        ("judgments", "MkDerivation(1,cw)", "MkDerivation(1+0,cw)"),
+        (
+            "k0_primitive_levels",
+            "let bound = sameLe(l);",
+            "let bound = below(l,l,l,sameLe(l),sameLe(l));",
+        ),
+    ] {
+        if !all && name != "k0_lift" {
+            continue;
+        }
+        let path = dir.join(format!("{name}.hthr"));
+        let src = fs::read_to_string(&path).unwrap();
+        assert_eq!(src.matches(before).count(), 1);
+        fs::write(path, src.replace(before, after)).unwrap();
+
+        let row = phase(dir, name);
+        assert_eq!(row[4..], cold[4..]);
+        if name == "k0_lift" {
+            edit = Some(row);
+        }
+        tested += 1;
+        if all {
+            eprintln!("verified opaque edit in {name}");
+        }
+    }
+    assert_eq!(tested, if all { count } else { 1 });
+    let replay = phase(&dir.parent().unwrap().join("entry.k1w"), "replay");
+    assert_eq!(cold[4], replay[3]);
+    let edit = edit.unwrap();
+    let mut row = [0; 15];
+    for (i, stats) in [&cold, &warm, &edit].into_iter().enumerate() {
+        row[4 * i..4 * i + 4].copy_from_slice(&stats[..4]);
+    }
+    row[12..].copy_from_slice(&replay[..3]);
+    eprintln!("{} slots, {count} modules, {row:?}", cold[4]);
+    row
+}
+fn run() {
+    let args: Vec<_> = env::args_os().collect();
+    if args[1] == "--phase" {
+        let dir = Path::new(&args[2]);
+        let name = args[3].to_str().unwrap();
+        if name == "replay" {
+            return replay(dir);
+        }
+        return build(dir, name);
+    }
+    let root = Path::new(&args[1]);
+    let work = Path::new(&args[2]);
+    sample(root, &work.join("warmup"), true);
+    if args[3] == "bench" {
+        let mut columns: [Vec<u128>; 15] = std::array::from_fn(|_| vec![]);
+        for i in 1..=5 {
+            let row = sample(root, &work.join(i.to_string()), false);
+
+            for (col, x) in columns.iter_mut().zip(row) {
+                col.push(x)
+            }
+        }
+        let medians = columns.map(|mut v| {
+            v.sort_unstable();
+            v[2]
+        });
+        eprintln!(
+            "median cold/warm/edit [ns, VmHWM KiB, k1s B, k1r B], replay [ns, VmHWM KiB, k1w B] {medians:?}"
+        );
+    }
+}
+fn main() {
+    std::thread::Builder::new()
+        .stack_size(128 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
