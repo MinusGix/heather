@@ -499,6 +499,10 @@ impl Elab<'_> {
                     }
                     self.zonk(&cache.as_ref().unwrap().1)?
                 }
+                // Preserve computational order for diagnostics, even behind aliases.
+                Const(id,_) if matches!(mode,Reduction::Omega(_)) && pending.is_empty()
+                    && self.module.order.as_ref().is_some_and(|o|o.ops[2..].contains(id)) =>
+                    return self.reapply(h,stack),
                 Const(id,_) if mode.unfolds(*id,!pending.is_empty()) && let Some(body) = self.unfold(h)? => body,
                 _ => {
                     // Add recurses on its first argument. Only probe it for a

@@ -7,7 +7,6 @@ mod solve;
 mod reduce;
 mod term;
 mod omega;
-mod order;
 mod nominal;
 mod instance;
 
@@ -104,7 +103,7 @@ struct Global { id: u32, params: Arc<[Parameter]> }
 #[derive(Debug, Default)]
 pub struct Module {
     env: k::Env,
-    order: Option<order::Order>,
+    order: Option<omega::Order>,
     omega: Option<heather_k1_omega::NatArithLemmas>,
     names: HashMap<String, Global>,
     families: HashMap<u32, nominal::Family>,
@@ -143,7 +142,7 @@ impl Module {
                 let span = ast[root].span;
                 let result = self.commit(ast,root,scope,None);
                 let decl = if result.is_err() && (self.omega.is_none() || self.order.is_none()) {
-                    let (omega,order) = omega::requested(ast,span);
+                    let (omega,order) = omega::requested(ast,span,self.omega.is_none() && self.order.is_none());
                     if (omega && self.omega.is_none()) || (order && self.order.is_none()) {
                         self.commit_arithmetic(ast,root,scope,accept,omega,order)
                     } else { result }
@@ -160,7 +159,7 @@ impl Module {
         // Omega seals multiplication and order. Calc needs the computational
         // definitions from its own installation, including in the header.
         el.use_order = self.order.is_some() &&
-            (self.omega.is_none() || omega::requested(ast,ast[root].span).1);
+            (self.omega.is_none() || omega::requested(ast,ast[root].span,false).1);
         let decl = el.declaration(root).map_err(|e| el.metas.diagnostic(e, self, el.work.get_mut()))?;
         let Pending { names, families, .. } = el.pending;
         let instance = if ast[root].kind.instance {

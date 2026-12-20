@@ -177,6 +177,12 @@ Other single-call proofs accept both `by tactic(...)` and `by { tactic(...) }`.
   Use `-p` for reverse, `(p, n)` or `(-p, n)` for a zero-based occurrence
   in preorder across the left then right endpoint. The default is zero.
   A quantified rule can infer parameters from the selected occurrence.
+- `by { rw_then(p, -q, (r, 1), body) }` uses the same steps and transports
+  an inferable proof of the rewritten goal back to the original goal.
+  For goals other than equality, occurrences count across the whole type,
+  including predicate arguments. Use `by { rewrite(p, q, body) }` or
+  `by { rewrite p, q; body }` for the same operation. Rewriting uses the
+  available Nat order and installs computational order if needed on first use.
 - `by { unfold_eq(f) }` unfolds the left head once and checks conversion
   to the right. `unfold_eq((f, g))` takes two head steps with either name.
 - `by { ext_pi }` checks function equality by conversion, including eta.

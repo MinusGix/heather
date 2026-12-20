@@ -430,6 +430,8 @@ fn calculation_errors_are_atomic_and_step_indexed() {
         ("calc(x, (Eq,y,p), (Eq,x,q))","(Eq,x,q)","calc step 2 endpoint mismatch, expected x, got z"),
         ("calc(x, (Le,y,p))","(Le,y,p)","calc step 1 endpoint mismatch, expected x <= y, got x == y"),
         ("calc(x, (Eq,y,p))","(Eq,y,p)","calc step 1 endpoint mismatch, expected x == z, got x == y"),
+        ("linarith_chain((1,p), (0, 7))","(0, 7)","linarith_chain step 2 expected Nat equality or order"),
+        ("linarith_chain((1,p), (2, 7))","(2, 7)","linarith_chain step 2 expected Nat equality or order"),
         ("linarith_chain((1,p), (0,h))","(0,h)","linarith_chain step 2 endpoint mismatch, expected Nat, got A"),
     ] {
         let src = format!("theorem bad(A: Sort, x,y,z: Nat, p: x == y, q: y == z, a: A, h: a == a):
@@ -442,4 +444,95 @@ fn calculation_errors_are_atomic_and_step_indexed() {
         assert!(m.lookup("bad").is_none());
     }
     m.extend(&parse_file("theorem bad(x: Nat): x == x = by { calc(x) };")).unwrap();
+}
+
+#[test]
+fn calculation_publishes_exact_order_block_after_prefix() {
+    let mut m = elaborate("axiom keep: Nat;").unwrap();
+    let mut expected = heather_k1::Env::default();
+    expected.add(&heather_k1::Decl::Axiom { univ_params:0, ty:heather_k1::Node::Nat.expr() },10_000).unwrap();
+    let mut published = vec![];
+    m.extend_with(&parse_file("theorem same: keep == keep = by calc(keep);"),
+        |d|published.push(d)).unwrap();
+    let (_,block) = heather_k1_tactics::NatOrder::install_with_decls(&mut expected).unwrap();
+    assert_eq!(published.len(),block.len()+1);
+    assert_eq!(wire::encode(&published[..block.len()]).unwrap(),wire::encode(&block).unwrap());
+}
+
+#[test]
+fn rewrite_continuations_replay() {
+    let src = r#"
+        theorem weak(x,y: Nat, p: x == y, h: x <= y): x <= x = by { rw_then((p, 1), h) };
+        theorem strict(x,y: Nat, p: x == y, h: x < y): y < y = by rewrite(-p, h);
+        theorem path(x,y,z,w: Nat, p: x == y, q: z == y, h: z == w):
+            x == w = by { rw_then(p, -q, h) };
+        theorem pred(P: Nat -> Sort, x,y,z: Nat, p: x == y, q: z == y, h: P(z)):
+            P(x) = by { rewrite(p, -q, h) };
+        theorem stmt(P: Nat -> Sort, x,y: Nat, p: x == y, h: P(y)):
+            P(x) = by { rewrite p; h };
+    "#;
+    for prefix in ["","theorem warm: 0 <= 1 = by omega;"] {
+        let mut m = Module::default();
+        let mut decls = vec![];
+        m.extend_with(&parse_file(prefix),|d|decls.push(d)).unwrap();
+        m.extend_with(&parse_file(src),|d|decls.push(d))
+            .unwrap_or_else(|e|panic!("{e:?} at {}",&src[e.span]));
+        let bytes = wire::encode(&decls).unwrap();
+        assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.env().len());
+    }
+}
+
+#[test]
+fn rewrite_errors_locate_steps_and_body_without_publication() {
+    let mut m = Module::default();
+    for (call,span,msg) in [
+        ("rw_then(p, (-p, 3), h)","(-p, 3)","rewrite step 2"),
+        ("rewrite(p, 7, h)","7","expected equality"),
+        ("rw_then(p, p)","p","endpoint mismatch"),
+        ("rewrite(p, missing)","missing","unknown name"),
+    ] {
+        let src = format!("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y = by {{ {call} }};");
+        let e = m.extend_with(&parse_file(&src),|_|panic!("published failed rewrite")).unwrap_err();
+        assert_eq!(&src.as_str()[e.span],span,"{e:?}");
+        assert_eq!(e.span.start as usize,src.rfind(span).unwrap());
+        assert!(e.message.contains(msg),"{e:?}");
+        assert_eq!(m.env().len(),0);
+        assert!(m.lookup("bad").is_none());
+    }
+    m.extend(&parse_file("theorem bad(x,y: Nat, p: x == y, h: y < y): x < y = by rw_then(p,h);")).unwrap();
+}
+
+#[test]
+fn incompatible_order_heads_are_diagnosed() {
+    let mut m = Module::default();
+    for prefix in ["","theorem sealed(x: Nat): x < Succ(x) = by omega;",
+                   "theorem comp(x: Nat): x == x = by calc(x);"] {
+        m.extend(&parse_file(prefix)).unwrap();
+        let before = m.env().len();
+        for rel in ["<","<="] {
+            let src = format!("theorem bad(x: Nat): x {rel} Succ(x) {{
+                have same: x == x := by calc(x);
+                by omega
+            }}");
+            let e = m.extend_with(&parse_file(&src),|_|panic!("published mixed proof")).unwrap_err();
+            assert_eq!(&src.as_str()[e.span],"by omega","{e:?}");
+            assert!(e.message.contains("computational") && e.message.contains("sealed"),"{e:?}");
+            assert_eq!(m.env().len(),before);
+        }
+    }
+    m.extend(&parse_file("theorem independent(x,y: Nat, h: x < y): x == x {
+        have same: x == x := by calc(x);
+        by omega
+    }")).unwrap();
+    let src = "theorem bad(x,y: Nat, h: x <= y, k: y <= x): x == y {
+        have same: x == x := by calc(x);
+        by omega
+    }";
+    let e = m.extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span],"by omega","{e:?}");
+    assert!(e.message.contains("incompatible Nat order"),"{e:?}");
+    let src = "theorem bad(x: Nat): x < Succ(x) = by calc(x, (Lt, Succ(x), sealed(x)));";
+    let e = m.extend(&parse_file(src)).unwrap_err();
+    assert_eq!(&src[e.span],"(Lt, Succ(x), sealed(x))","{e:?}");
+    assert!(e.message.contains("incompatible Nat order"),"{e:?}");
 }

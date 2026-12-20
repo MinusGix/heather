@@ -182,3 +182,16 @@ fn field_shadows_uniform_parameter() {
         fn inferred() -> R<Nat> { MkR(A := 2) }
         theorem value: make().A == 1 = Refl();").unwrap();
 }
+
+#[test]
+fn occupied_parameter_disambiguates_record_field() {
+    heather_elab_v2::elaborate("struct R<A> { A: Nat }
+        fn f -> R<Nat> { R<Nat> { A: 1 } }
+        theorem value: f.A == 1 = Refl();
+        fn alias -> Sort { R { A: Nat } }
+        fn plain -> alias { f }").unwrap();
+    for literal in ["R<Nat> { A: Nat }","R<Nat> { A: 1, A: 2 }","R { A: Nat }"] {
+        let src = format!("struct R<A> {{ A: Nat }} fn f -> R<Nat> {{ {literal} }}");
+        assert!(heather_elab_v2::elaborate(&src).is_err(),"{src}");
+    }
+}

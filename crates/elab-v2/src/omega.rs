@@ -1,5 +1,18 @@
 use super::*;
 use heather_k1_omega::OmegaError;
+use heather_k1_tactics::NatOrder;
+
+pub(super) struct Order {
+    pub start: u32,
+    pub laws: NatOrder,
+    pub ops: [u32; 4],
+}
+
+impl std::fmt::Debug for Order {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("NatOrder").field(&self.start).finish()
+    }
+}
 
 impl Module {
     // Env has no clone or rollback. Construct a disposable checking context
@@ -10,7 +23,7 @@ impl Module {
         while staged.len() < self.env.len() {
             let id = staged.len() as u32;
             if self.order.as_ref().is_some_and(|o|o.start==id) {
-                heather_k1_tactics::NatOrder::install(&mut staged)?;
+                NatOrder::install(&mut staged)?;
                 continue
             }
             let entry = self.env.decl(id)?;
@@ -39,9 +52,15 @@ impl Module {
             Some(laws)
         } else { None };
         if new_order {
-            let (laws,block) = order::install(&mut staged)?;
+            let start = staged.len() as u32;
+            let (laws,block) = NatOrder::install_with_decls(&mut staged)?;
+            // Read the public operation heads without assuming a block layout.
+            let z = Zero.expr();
+            let [add,mul,le,lt] = [laws.add(z.clone(),z.clone()), laws.mul(z.clone(),z.clone()),
+                       laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
+                .map(|t|constant(&t).ok_or(k::Error::Mismatch));
             decls.extend(block);
-            self.order = Some(laws);
+            self.order = Some(Order { start,laws,ops:[add?,mul?,le?,lt?] });
         }
         if new_omega { self.omega = arithmetic }
         let mut old = std::mem::replace(&mut self.env, staged);
@@ -63,7 +82,19 @@ fn omega_kernel_error(k: k::Error) -> Error {
     e
 }
 
+fn incompatible_order() -> Error {
+    err("incompatible Nat order: calc/linarith_chain use computational <= and <, omega expects sealed order relations. Use one tactic family for the bounds and their proofs or split the declaration")
+}
+
 impl Elab<'_> {
+    pub(super) fn check_calc_order(&self, ty: &E) -> Result<()> {
+        if let Some(laws) = &self.module.omega
+            && constant(&self.reduce(ty,self.ctx.len(),solve::Reduction::Omega(laws))?).is_some_and(|id|id==laws.le || id==laws.lt) {
+            return Err(incompatible_order())
+        }
+        Ok(())
+    }
+
     pub(super) fn omega(&mut self, goal: &E) -> Result<E> {
         let laws = self.module.omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
@@ -79,12 +110,18 @@ impl Elab<'_> {
             Ok(t)
         };
         let goal = &reduce(goal,self.ctx.len())?;
+        let computational = |t:&E| self.module.order.as_ref().is_some_and(|order|
+            constant(t).is_some_and(|id|order.ops[2..].contains(&id)));
+        if computational(goal) { return Err(incompatible_order()) }
         // Include arithmetic assumptions even when their proofs are absent
         // from the goal. Close over the same reduced domains the producer sees.
+        let mut skipped_order = false;
         let mut hyps = Vec::new();
         let mut domains = Vec::new();
         for (level,t) in self.ctx.types.iter().enumerate() {
             let t = reduce(t,level)?;
+            // An unrelated computational hypothesis need not prevent a proof.
+            skipped_order |= computational(&t);
             let arithmetic = match &*t {
                 Id(a,..) => matches!(**a,Nat),
                 Pi(d,b) => matches!(&**d,Id(a,..) if matches!(**a,Nat)) && **b==Empty(L::zero()),
@@ -96,6 +133,7 @@ impl Elab<'_> {
         }
         let (ctx,_) = self.tactic_ctx_in(goal,&hyps,&domains)?;
         let decl = laws.prove(&ctx,goal,WORK).map_err(|e| match e {
+            OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
             OmegaError::Overflow => Error { kernel: Some(k::Error::Overflow), ..err("omega: arithmetic overflow") },
@@ -124,7 +162,8 @@ impl Elab<'_> {
 
 // Parser nodes are emitted in closing-token order. Inspect only this
 // declaration, including nested proofs, before elaborating its signature.
-pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool) {
+pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool) {
+    let mut rewrite = false;
     let mut requested = (false,false);
     let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
     ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
@@ -134,11 +173,15 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool) {
         if let X::Path(p) = &ast[i].kind && p.len()==1 {
             match ast[p[0].kind] {
                 "omega" => requested.0 = true,
+                "rw_then" | "rewrite" => rewrite = true,
                 "calc" | "linarith_chain" => requested.1 = true,
                 _ => {}
             }
         }
     });
+    // Rewriting accepts either representation. Only bootstrap arithmetic
+    // on a failed first pass when neither producer has supplied it.
+    if cold && rewrite && !requested.0 { requested.1 = true }
     requested
 }
 
