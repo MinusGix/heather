@@ -14,7 +14,14 @@ cargo clippy --no-deps --all-targets -p heather-k1-owned -p heather-k1-cli -- -D
 cargo run --release -p heather-k1-owned --example bench
 ```
 
-Native verification requires GCC, GNU nm, objcopy, sha256sum, /proc and /dev/stdout.
+Native verification requires **GCC 14.2.0** (the pinned instruction templates
+in `src/reference/templates.rs`), GNU nm, objcopy, sha256sum, /proc and
+/dev/stdout. Newer GCC releases fail closed with `unsupported .text encoding`
+when codegen differs — e.g. locally on **GCC 15.3.0**, only `sum` and
+`find_zero` match byte-for-byte; the other 14 differ in alignment NOP ordering
+(`count_zero`, `memcmp_u64`, `copy_slice`, `dot_product`), prologue/epilogue
+register placement (`+3 B` on 9 kernels), or `reverse_inplace` (`93 → 127 B`).
+A compiler-version-independent K1 x86 decoder is left for later.
 The benchmark also uses GNU size and objcopy. To save a standalone export, use
 
 ```rust
