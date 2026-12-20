@@ -89,8 +89,8 @@ theorem forced_levels (h : LevelSubst D E σ) (r : forced D G T) :
     forced E (G.map (Expr.substLevel σ)) (T.substLevel σ) :=
   r _ ((forced_closed E).levels h)
 
-private theorem zeroLevels (ng : ∀ i, D.arity i = none) :
-    LevelSubst D D (fun _ => .zero) where
+private theorem zeroLevels {F : Signature} (ng : ∀ i, D.arity i = none) :
+    LevelSubst D F (fun _ => .zero) where
   valid _ := ⟨⟨.nil, by simp [Level.zero, Level.constant]⟩,
     by simp [Level.zero, Level.constant]⟩
   inst i := by have e := i.1; rw [ng] at e; contradiction
@@ -102,7 +102,7 @@ for every parameter makes even that level valid, preserving the demand. -/
 theorem SlotFree.no_sort (s : SlotFree D) (ng : ∀ i, D.arity i = none)
     {x u} (a : HasType D G x (.Sort u)) : ¬ forced D G (.Sort u) := by
   intro r
-  have h := zeroLevels ng
+  have h := zeroLevels (F := D) ng
   exact s.no_nat _ (forced_nat_of_inhabited (.direct (.sort (h.ok u)))
     (a.substLevel h) (forced_levels h r))
 
@@ -171,6 +171,7 @@ inductive Trace (D : Signature) : Ctx → Expr → Prop where
   | sempty : HasType D G t (.SEmpty u) → HasType D (.SEmpty u :: G) (fresh m) (.Sort v) →
       Trace D G (.App m t) → Trace D G (.SEmpty u)
 
+section
 variable {D : Signature} {G : Ctx} {T : Expr}
 
 theorem Trace.forces (r : Trace D G T) : forced D G T := by
@@ -248,5 +249,226 @@ theorem exclude_both_of_no_point_trace (n : ¬ Trace D loops.raw (.Var 2)) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   ⟨fun _ h => n (point_trace_of_k (specialize_k h)),
    fun _ h => n (point_trace_of_k (specialize_uip_k h))⟩
+
+end
+
+/-- Follow head contractions and open exposed Pi binders. We can stop
+at any finite depth, even when the expression has no normal form. -/
+inductive Descent (D : Signature) : Ctx → Expr → Ctx → Expr → Prop where
+  | stop : Descent D G T G T
+  | step : Step D S T → Descent D G T H U → Descent D G S H U
+  | body : Descent D (A :: G) B H U → Descent D G (.Pi A B) H U
+
+def Meet (D : Signature) (G : Ctx) (S : Expr) (H : Ctx) (T : Expr) :=
+  ∃ I U, Descent D G S I U ∧ Descent D H T I U
+
+section
+variable {D : Signature} {G H I : Ctx} {S T U : Expr}
+private theorem Descent.append (a : Descent D G S H T) (b : Descent D H T I U) :
+    Descent D G S I U := by
+  induction a with
+  | stop => exact b
+  | step e _ ih => exact .step e (ih b)
+  | body _ ih => exact .body (ih b)
+
+private theorem fork (a : Descent D G S H T) (b : Descent D G S I U) :
+    Meet D H T I U := by
+  induction a generalizing I U with
+  | stop => exact ⟨_,_,b,.stop⟩
+  | step e d ih =>
+    cases b with
+    | stop => exact ⟨_,_,.stop,.step e d⟩
+    | step f r => cases step_unique e f; exact ih r
+    | body => cases e
+  | body d ih =>
+    cases b with
+    | stop => exact ⟨_,_,.stop,.body d⟩
+    | step e => cases e
+    | body r => exact ih r
+
+theorem Meet.trans (a : Meet D G S H T) (b : Meet D H T I U) : Meet D G S I U := by
+  obtain ⟨_,_,p,q⟩ := a
+  obtain ⟨_,_,r,s⟩ := b
+  obtain ⟨_,_,x,y⟩ := fork q r
+  exact ⟨_,_,p.append x,s.append y⟩
+
+private theorem Descent.trace (d : Descent D G S H T) : Trace D G S ↔ Trace D H T := by
+  induction d with
+  | stop => exact Iff.rfl
+  | step e _ ih => exact Iff.trans ⟨Trace.step e, Trace.back e⟩ ih
+  | body _ ih => exact Iff.trans ⟨Trace.body, Trace.pi⟩ ih
+
+theorem Meet.trace (m : Meet D G S H T) : Trace D G S ↔ Trace D H T := by
+  obtain ⟨_,_,a,b⟩ := m
+  exact a.trace.trans b.trace.symm
+
+theorem no_point_meet : ¬ Meet D loops.raw kGoal loops.raw (.Var 2) := by
+  rintro ⟨_,_,a,b⟩
+  cases a with
+  | step e => cases e
+  | stop => cases b with | step e => cases e
+
+end
+/-- Only the typed transitions between runs of head computation and Pi
+opening. In particular there is no constructor for arbitrary conversion. -/
+inductive Jump (D : Signature) : Ctx → Expr → Ctx → Expr → Prop where
+  | residual : HasType D G S (.Sort u) → HasType D G T (.Sort u) →
+      Residual D G S T → Jump D G S G T
+  | reverse : HasType D G S (.Sort u) → HasType D G T (.Sort u) →
+      Residual D G S T → Jump D G T G S
+  | binder : Conv D G (.Sort u) A C → HasType D (A :: G) E (.Sort v) →
+      Jump D (A :: G) E (C :: G) E
+  | restore : Conv D G (.Sort u) A C → HasType D (A :: G) E (.Sort v) →
+      Jump D (C :: G) E (A :: G) E
+  | path : HasType D G p (.Id A x y) → JScope G A x H →
+      HasType D H (fresh (fresh m)) (.Sort v) →
+      Jump D G (.App (.App m y) p) G (.App (.App m x) (.Refl A x))
+  | nat : HasType D (.Nat :: G) (fresh m) (.Sort v) → HasType D G s (natStep m) →
+      HasType D G n .Nat → Jump D G (.App m n) G (.App m .Zero)
+
+inductive Route (D : Signature) : Ctx → Expr → Prop where
+  | start : Meet D loops.raw kGoal G S → Route D G S
+  | next : Route D G S → Jump D G S H T → Meet D H T I U → Route D I U
+
+variable {D : Signature} {G H I : Ctx} {S T U : Expr}
+theorem Route.trace (r : Route D G S) : Trace D G S := by
+  induction r with
+  | start m => exact m.trace.mp .loop
+  | next _ j meet ih =>
+    apply meet.trace.mp
+    cases j with
+    | residual a b e => exact .residual a b e ih
+    | reverse a b e => exact .reverse a b e ih
+    | binder c a => exact .binder c a ih
+    | restore c a => exact .restore c a ih
+    | path p j m => exact .path p j m ih
+    | nat m s n => exact .nat m s n ih
+
+private theorem Route.move (r : Route D G S) (m : Meet D G S H T) : Route D H T := by
+  cases r with
+  | start a => exact .start (a.trans m)
+  | next q j a => exact .next q j (a.trans m)
+
+private theorem Route.jump (r : Route D G S) (j : Jump D G S H T) : Route D H T :=
+  .next r j ⟨_,_,.stop,.stop⟩
+
+private theorem routePi {A B} : Route D G (.Pi A B) ↔ Route D (A :: G) B :=
+  ⟨fun r => r.move ⟨_,_,.body .stop,.stop⟩, fun r => r.move ⟨_,_,.stop,.body .stop⟩⟩
+
+private theorem routeStep (e : Step D S T) : Route D G S ↔ Route D G T :=
+  ⟨fun r => r.move ⟨_,_,.step e .stop,.stop⟩, fun r => r.move ⟨_,_,.stop,.step e .stop⟩⟩
+
+theorem route_conv {u} (e : Conv D G (.Sort u) S T) : Route D G S ↔ Route D G T :=
+  conv_of_residual routeStep routePi
+    (fun a b c => ⟨fun r => r.jump (.residual a b c), fun r => r.jump (.reverse a b c)⟩)
+    (fun c a => ⟨fun r => r.jump (.binder c a), fun r => r.jump (.restore c a)⟩) e
+
+def RouteHit (D : Signature) := ∃ G T x, Route D G T ∧ Direct D G x T
+
+private theorem stopAt {x} (h : HasType D G x T) (r : Route D G T) : RouteHit D := by
+  cases h with
+  | direct d => exact ⟨_,_,_,r,d⟩
+  | change d c => exact ⟨_,_,_,(route_conv c).mpr r,d⟩
+
+/-- Before using any of the nine omitted rules, its typing premises
+already give an inhabitant at the input. Stop there and undo any final
+conversion on that inhabitant. -/
+theorem Trace.cut (t : Trace D G T) : Route D G T ∨ RouteHit D := by
+  induction t with
+  | loop => exact .inl (.start ⟨_,_,.stop,.stop⟩)
+  | step e _ ih => exact ih.imp_left (routeStep e).mp
+  | back e _ ih => exact ih.imp_left (routeStep e).mpr
+  | body _ ih => exact ih.imp_left routePi.mp
+  | pi _ ih => exact ih.imp_left routePi.mpr
+  | conv e _ ih => exact ih.imp_left (route_conv e).mp
+  | residual a b c _ ih => exact ih.imp_left fun r => r.jump (.residual a b c)
+  | reverse a b c _ ih => exact ih.imp_left fun r => r.jump (.reverse a b c)
+  | binder c a _ ih => exact ih.imp_left fun r => r.jump (.binder c a)
+  | restore c a _ ih => exact ih.imp_left fun r => r.jump (.restore c a)
+  | path p j m _ ih => exact ih.imp_left fun r => r.jump (.path p j m)
+  | nat m s n _ ih => exact ih.imp_left fun r => r.jump (.nat m s n)
+  | app f a _ ih => exact .inr (ih.elim (stopAt (.direct (.app f a))) id)
+  | fst p _ ih => exact .inr (ih.elim (stopAt (.direct (.fst p))) id)
+  | snd p _ ih => exact .inr (ih.elim (stopAt (.direct (.snd p))) id)
+  | pair a b s _ ih => exact .inr (ih.elim (stopAt (.direct (.pair s (.nil s) a b))) id)
+  | pack a x _ ih => exact .inr (ih.elim (stopAt (.direct (.mkSquash a x))) id)
+  | unpack p _ ih => exact .inr (ih.elim (stopAt (.direct (.unsquashEmpty p))) id)
+  | squashCase p m b _ ih => exact .inr (ih.elim (stopAt (.direct (.elimSquash p m b))) id)
+  | empty t m _ ih => exact .inr (ih.elim (stopAt (.direct (.elimEmpty t m))) id)
+  | sempty t m _ ih => exact .inr (ih.elim (stopAt (.direct (.elimSEmpty t m))) id)
+
+theorem routeHit_of_point_trace (t : Trace D loops.raw (.Var 2)) : RouteHit D :=
+  t.cut.elim (stopAt (.direct (.var (i := 1) (A := .Var 0) rfl))) id
+
+theorem slotFree_iff_no_routeHit (ng : ∀ i, D.arity i = none) : SlotFree D ↔ ¬ RouteHit D := by
+  constructor
+  · rintro s ⟨_,_,_,r,d⟩
+    exact (no_clash_iff_slotFree ng).mpr s (forced_terminal ng (.direct d) r.trace.forces)
+  intro n
+  apply slotFree_iff_no_trace.mpr
+  intro G i A l t
+  exact n (t.cut.elim (stopAt (.direct (.var l))) id)
+
+/-- Abstract a well-formed telescope, then project from the pair of
+the resulting closed function and zero. -/
+theorem Trace.closed_nat {x u} (c : K1.Context D G) (a : HasType D G T (.Sort u))
+    (b : HasType D G x T) (t : Trace D G T) : Trace D [] .Nat := by
+  induction c generalizing x T u with
+  | empty =>
+    have z : HasType D [] .Zero (Expr.Nat.subst [x]) := .direct .zero
+    have s := HasType.direct (Direct.sigma a (.direct .nat))
+    have p := HasType.direct (Direct.pair s (.nil s) b z)
+    exact .pair b z s (.fst p t)
+  | extend _ h ih =>
+    exact ih (.direct (.pi h a)) (.direct (.lam h b)) (.pi t)
+
+/-- The closed function returning the generic point can be formed under
+the Nat binder without invoking weakening for arbitrary judgments. -/
+theorem point_trace_iff_closed_nat : Trace D loops.raw (.Var 2) ↔ Trace D [] .Nat := by
+  have v : Valid D .zero := by simp [Valid, Level.Canonical, Level.zero, Level.constant]
+  have a : HasType D types.raw (.Var 0) (.Sort .zero) := .direct (.var (A := .Sort .zero) rfl)
+  have l : HasType D points.raw loopDomain (.Sort .zero) := typed loop_type
+  have x : HasType D loops.raw (.Var 1) (.Var 2) := .direct (.var (i := 1) (A := .Var 0) rfl)
+  constructor
+  · exact fun t => t.closed_nat (.extend (.extend (.extend .empty (.direct (.sort v))) a) l)
+      (.direct (.var (A := .Sort .zero) rfl)) x
+  intro t
+  let B := Expr.Pi (.Sort .zero) (.Pi (.Var 0) (.Pi loopDomain (.Var 2)))
+  have f : HasType D [] (.Lam (.Sort .zero) (.Lam (.Var 0) (.Lam loopDomain (.Var 1))))
+      (B.subst [.Zero]) := .direct (.lam (.direct (.sort v)) (.direct (.lam a (.direct (.lam l x)))))
+  have a' : HasType D [.Sort .zero,.Nat] (.Var 0) (.Sort .zero) :=
+    .direct (.var (A := .Sort .zero) rfl)
+  have l' : HasType D [.Var 0,.Sort .zero,.Nat] loopDomain (.Sort .zero) :=
+    .direct (.id (.direct (.var (A := .Sort .zero) rfl))
+      (.direct (.var (A := .Var 0) rfl)) (.direct (.var (A := .Var 0) rfl)))
+  have b := HasType.direct (Direct.pi (.direct (.sort v)) (.direct (.pi a' (.direct
+    (.pi l' (.direct (.var (i := 2) (A := .Sort .zero) rfl)))))))
+  have s := HasType.direct (Direct.sigma (.direct .nat) b)
+  have z : HasType D [] .Zero .Nat := .direct .zero
+  have p := HasType.direct (Direct.pair s (.nil s) z f)
+  have r : Trace D [] B := .pair z f s (.fst p t)
+  exact .body (.body (.body r))
+
+theorem point_trace_iff_inhabited :
+    Trace D loops.raw (.Var 2) ↔
+      ∃ G T x u, K1.Context D G ∧ HasType D G T (.Sort u) ∧ HasType D G x T ∧ Trace D G T := by
+  constructor
+  · exact fun t => ⟨[],.Nat,.Zero,.zero,.empty,.direct .nat,.direct .zero,
+      point_trace_iff_closed_nat.mp t⟩
+  rintro ⟨_,_,_,_,c,a,b,t⟩
+  exact point_trace_iff_closed_nat.mpr (t.closed_nat c a b)
+
+/-- The remaining exclusion can be tested at one signature with no
+universe parameters. Level substitution preserves the closed Nat demand. -/
+def bare : Signature := ⟨0, fun _ => none, fun _ _ => .Nat, fun _ _ => none⟩
+
+theorem no_point_trace_iff_bare :
+    (∀ {E : Signature}, (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
+      ¬ Trace bare [] .Nat := by
+  constructor
+  · exact fun h t => h (E := bare) (fun _ => rfl) (point_trace_iff_closed_nat.mpr t)
+  intro n E ng t
+  exact not_forced_iff.mpr n
+    (forced_levels (zeroLevels (F := bare) ng) (point_trace_iff_closed_nat.mp t).forces)
 
 end K1.Gpd.Interp.Test.Spine
