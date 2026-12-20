@@ -11,7 +11,7 @@ pub enum Kind {
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Dot, Comma, Semi, Colon, Scope, Question, At, Pipe,
     Assign, Define, FatArrow, Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge,
-    Concat, Approx, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash,
+    Concat, Approx, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash, Exists, LeftArrow,
     Invalid, Eof,
 }
 
@@ -107,7 +107,7 @@ pub fn lex(source: &str) -> Vec<Token> {
             '&' if take(&mut chars, '&') => And,
             '+' if take(&mut chars, '+') => Concat,
             '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
-            '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
+            '←' => LeftArrow, '∃' => Exists, '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
             '→' => Arrow, '↔' => Iff, '∨' => Or, '∧' => And,
             '≠' => Ne, '≤' => Le, '≥' => Ge,
             '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,
