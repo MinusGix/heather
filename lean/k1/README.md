@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 805 explicitly named public theorems.
+use only Lean and Std. The audit lists all 849 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,7 +104,7 @@ immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 805 public theorems are checked without admitted proofs or project axioms.
+All 849 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -112,11 +112,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 694 | 235 | 13 | 134 | 89 | 150 | 19 |
+| `propext`, `Quot.sound` | 738 | 235 | 13 | 134 | 89 | 194 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 805 | 296 | 26 | 135 | 90 | 150 | 23 |
+| Total | 849 | 296 | 26 | 135 | 90 | 194 | 23 |
 
-The 805-theorem audit adds ten public GpdRaw theorems on domain
+The 849-theorem audit adds 44 public GpdRaw theorems on nested
+observations, J branches and beta projections. All 44 use exactly
+`propext` and `Quot.sound`.
+The clean Lean 4.19.0 build emitted zero warnings. All 9,917 declarations
+in 43 modules passed the check for admitted proofs. The kernel-safe audit
+found zero project axioms. None of the 6,623 declarations in Gpd*, Raw*
+and Nominal depends on `Classical.choice`.
+
+The 805-theorem audit added ten public GpdRaw theorems on domain
 transfer through J and lambda body tests. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
 All 9,805 declarations in 43 modules passed the check for admitted proofs.
@@ -2472,10 +2480,10 @@ frame, even when a sibling determines the maximum depth.
 
 | Outer form | What remains possible |
 | --- | --- |
-| `App` | A lambda body cannot be a variable. No smaller function has the demanded Pi type. For a nonvariable neutral argument, no smaller argument has its domain type either. |
+| `App` | A lambda body cannot be a variable or, for a demanded Sigma domain, a projection of variable zero. No smaller function has the demanded Pi type. For a nonvariable neutral argument, no smaller argument has its domain type either. |
 | `freshApp` | A lambda must have a different annotation from the newest domain and a nonvariable body. |
 | `Fst` | The input cannot be a pair or reach a pair by `JBranches`. No smaller term has the demanded Sigma type. |
-| `Snd` | The input cannot be a pair. For a neutral input, no smaller term has the demanded Sigma type. Otherwise a smaller typed replacement must fail the new fiber test. |
+| `Snd` | The input cannot be a pair. For a neutral input, no smaller term has the demanded Sigma type and no J branch can be a pair. Otherwise a smaller typed replacement must fail the new fiber test. |
 | `J` | The path is neutral and its identity type fails the test. For a nonvariable head the endpoints are unrelated and no smaller path has the demanded identity type. |
 
 **Nat elimination.** `noMinimalNat` excludes every outer `ElimNat`.
@@ -2566,6 +2574,71 @@ would give `LoopTest A'`. In particular a pair supplies that conversion
 in its own typing rule, so `Obstruction.noFstPair` excludes it. This
 restriction is part of `Critical.fst` for ordinary and frozen inputs.
 
+**Nested observations.** A `Probe` follows any finite sequence of
+domain and fiber edges before checking the two identity heads.
+`FocusTest .root` is `LoopTest` and `FocusTest (.domain .root)` is
+`DomainTest`. Every binder on the route must accept a fixed closed
+nonvariable neutral at its domain. This check rules out an identity
+node, whose domain edges instead inspect endpoints. A leaf would
+stay constant along the route and cannot pass the final test.
+
+For a fiber, the same neutral serves as an index in every decoded
+domain. Its being closed lets the proof specialize the body at that
+index before splitting the path slots. Thus `slotFocus` transfers
+the whole observation, even when the domain changes. `pathFocus`
+uses agreement of decodings. `JBranches.descend` combines both cases.
+
+`FocusedBelow probe p q` records a direct typing of `q` passing the
+observation and a strict decrease from `p` in the lexicographic
+order on Nat depth and size. Starting with `Obstruction.fstBelow`,
+the following descents work without converting the selected type to
+a Sigma. Each keeps the original bound.
+
+| Form of `q` | Descent in `FocusedBelow` |
+| --- | --- |
+| `Fst r` | `fst` adds a domain edge and selects `r`. |
+| `Snd r` | `snd` adds a fiber edge for neutral `r`. `sndRedex` selects the second component of an explicit pair. |
+| `App g a` | `app` adds a fiber edge for a nonvariable neutral argument. `identity` selects the argument of an identity lambda when the argument differs from slot zero. |
+| `J m b r` | `branch` follows mixed J chains. `pathCases` also gives descent to `b` for a nonvariable neutral path with related endpoints. |
+| `ElimNat m b s r` | `nat` selects a typed iterate, including the base at zero iterations. A positive iterate decreases Nat depth even if larger in size. |
+| `Pair P a b` | `first` or `second` consumes the corresponding edge and selects that component. |
+
+For example, `Obstruction.noFstNatPair` excludes a J chain under
+`Fst` ending in a Nat elimination whose target is not a semantic
+successor and whose base is a pair. The tested domain descends to the
+base and then gives a tested first component smaller than the obstruction.
+
+**Dependent inputs through J.** At a neutral second projection input,
+its first projection is a nonvariable neutral. The same argument works
+for an application with a nonvariable neutral argument. Such indices
+are related to the fixed sample. After following J branches,
+`FocusTest.sigmaFiber` and `FocusTest.piFiber` use the fresh stuck J
+argument of `replaceIndex` to move from the sample to any typed index
+at the new domain.
+
+Consequently `Obstruction.sndBranch` excludes every Sigma match of the
+selected direct type. In particular `Obstruction.noSndPair` excludes
+a pair at the end of the chain. `Obstruction.appBranch` excludes any
+Pi match whose domain still types the original argument.
+`Obstruction.noAppMatch` also permits a different argument if the
+rebuilt application is smaller.
+
+For identities between paths, `EndpointTest` records a computation to
+reflexivity at either chosen endpoint. `InputFailure.pathBranch` finds
+a branch type with both identity heads and the same endpoint observation.
+The proof reflects the heads and computation before separating the slots.
+It leaves the other endpoint free to change.
+
+**Projection bodies in ordinary beta.** When the demanded domain is
+`Sigma U V`, `betaProjection` transfers the observation from a body
+`Fst (Var 0)` to `U`, or from `Snd (Var 0)` to `V.subst [Fst a]`.
+The lookup of slot zero inside the lambda can use a converted Sigma.
+The extended environment identifies its decoding with that of the
+demanded domain. For the second projection the two fibers agree at
+the actual first projection. Applying the projection directly to the
+argument now gives a smaller typed term. `Critical.app` records both
+exclusions in `BetaLimit`.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2575,14 +2648,18 @@ restriction is part of `Critical.fst` for ordinary and frozen inputs.
 ```
 
 `exclude_of_no_input_failure` separates this into ordinary steps and
-frozen frames with `FrozenFailure`. Ordinary beta substitution can increase
-size and `loop_step` supplies no typing derivation for the reduct.
-Even a tested substituted body type leaves the typing of the substituted
-term open. For `Fst`, a decoded domain does not supply a syntactic
-Sigma conversion. A next step is to descend from `Direct q S` and
-`DomainTest S` when `q` is itself an elimination and `S` has no such
-match. The other frozen frames need observations of a fiber or identity
-endpoints. The domain argument alone does not transfer those observations.
+frozen frames with `FrozenFailure`. For ordinary beta, a useful next
+case is a spine of projections from the parameter. It needs successive
+Sigma matches to type the rebuilt projections. General substitution
+can duplicate the argument, and `loop_step` alone supplies no typing
+derivation for the reduct.
+
+For a remaining branch under `Fst` or `Snd`, a decoded binder need
+not have a syntactic Sigma match. Continue descending the observation
+or show that the branch supplies a usable match. For `App`, the fixed
+sample argument still needs a nonvariable neutral index and reapplication
+needs a typed argument at the new domain. For `J`, retaining one endpoint
+computation leaves the relation between the two endpoints open.
 Neither `no_last_release` nor unconditional full-K1 exclusion follows yet.
 
 ### Remaining work on independence
