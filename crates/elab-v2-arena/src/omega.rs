@@ -1,0 +1,230 @@
+//! Lazy reference prefix and transactional arithmetic installation.
+use super::*;
+use heather_k1_omega::NatArithLemmas;
+use heather_k1_tactics::NatOrder;
+
+pub(super) const MISSING_ARITHMETIC: &str = "Nat operation requires omega or calc arithmetic";
+
+#[derive(Default)]
+pub(super) struct State {
+    pub env: k::Env,
+    pub omega: Option<NatArithLemmas>,
+    pub order: Option<Order>,
+    pub pending: Vec<k::Decl>,
+    use_order: bool,
+    pub dispatching: bool,
+}
+pub(super) struct Order {
+    start: u32,
+    pub laws: NatOrder,
+    pub ops: [u32; 4],
+}
+
+impl From<k::Error> for Box<Error> {
+    fn from(e: k::Error) -> Self {
+        let message = format!("tactic kernel: {e:?}");
+        let mut error = Error::kernel(e, "tactic kernel");
+        error.message = message;
+        error
+    }
+}
+
+impl Module {
+    pub(super) fn operations(&self) -> Option<[u32; 4]> {
+        let state = self.tactics.as_ref()?;
+        if !state.use_order && let Some(l) = &state.omega {
+            return Some([l.add, l.mul, l.le, l.lt]);
+        }
+        state.order.as_ref().map(|o| o.ops)
+    }
+
+    fn entry(&self, id: u32) -> k::Result<k::Decl> {
+        if self.families.contains_key(&id) { return self.nominal_block(id) }
+        let ty = self.db.export(self.db.decl_type(id)?)?;
+        let univ_params = self.arity(id);
+        Ok(if let Some(&Some(b)) = self.definitions.get(id as usize) {
+            k::Decl::Def { univ_params, ty, body: self.db.export(b)?, reducible: true }
+        } else {
+            // Opaque theorem bodies are never needed for conversion.
+            k::Decl::Axiom { univ_params, ty }
+        })
+    }
+
+    #[cold]
+    pub(super) fn retry_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
+        if matches!(ast[root].kind.item, Item::Namespace(..)) { return Err(original) }
+        let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
+        let (by, omega, order) = requested(ast, ast[root].span, cold);
+        if !by { return Err(original) }
+        let mut state = self.tactics.take().unwrap_or_default();
+        let new_omega = omega && state.omega.is_none();
+        let new_order = order && state.order.is_none();
+        state.use_order = order;
+        state.dispatching = true;
+        let prepared = (|| -> Result<()> {
+            while state.env.len() < self.count {
+                let id = state.env.len() as u32;
+                // Producers distinguish their sealed theorems from axioms
+                // when rebuilding a discarded view after rollback.
+                if state.order.as_ref().is_some_and(|o| o.start == id) {
+                    NatOrder::install(&mut state.env)?;
+                } else if state.omega.as_ref().is_some_and(|o| o.add == id) {
+                    NatArithLemmas::install(&mut state.env)?;
+                } else {
+                    state.env.add(&self.entry(id)?, GAS)?;
+                }
+            }
+            if new_omega {
+                let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
+                state.pending.extend(block);
+                state.omega = Some(laws);
+            }
+            if new_order {
+                let start = state.env.len() as u32;
+                let (laws, block) = NatOrder::install_with_decls(&mut state.env)?;
+                let z = k::Node::Zero.expr();
+                let [add, mul, le, lt] = [laws.add(z.clone(),z.clone()), laws.mul(z.clone(),z.clone()),
+                    laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
+                    .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
+                state.pending.extend(block);
+                state.order = Some(Order { start, laws, ops: [add?,mul?,le?,lt?] });
+            }
+            Ok(())
+        })();
+        self.tactics = Some(state);
+        let result = prepared.and_then(|_| self.item(ast, root, accept, scratch));
+        let state = self.tactics.as_mut().unwrap();
+        state.use_order = false;
+        state.dispatching = false;
+        if result.is_err() && (new_omega || new_order) {
+            state.env = k::Env::default();
+            state.pending.clear();
+            if new_omega { state.omega = None }
+            if new_order { state.order = None }
+        }
+        result
+    }
+
+    #[cold]
+    pub(super) fn publish(&mut self, params: u16, decl: &Checked,
+        accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
+        // A published arena prefix cannot be rewound. Preflight the entire
+        // batch in a disposable arena before touching the checked prefix.
+        let mut db = k1_arena::Arena::new(self.intern);
+        let mut id = 0;
+        while id < self.count as u32 {
+            id = replay(&mut db, &self.entry(id)?)?;
+        }
+        let mut inputs = vec![];
+        for d in &self.tactics.as_ref().unwrap().pending {
+            replay(&mut db, d)?;
+            inputs.push(term(&mut self.db, d)?);
+        }
+        replay(&mut db, &self.reference_input(decl,params)?)?;
+        for &d in &inputs {
+            let id = self.db.add(0, d, GAS)?;
+            if let Decl::Def(_, body) = d {
+                self.definitions.resize(id as usize, None);
+                self.definitions.push(Some(body));
+            }
+        }
+        let range = match decl {
+            Checked::Term(d) => {
+                let id = self.db.add(params, *d, GAS)?;
+                id..id+1
+            }
+            Checked::Block(b) => self.db.add_ind(b,GAS)?,
+            Checked::Coind(b) => self.db.add_coind(b,GAS)?,
+        };
+        self.tactics.as_mut().unwrap().pending.clear();
+        inputs.into_iter().for_each(|d| accept(Checked::Term(d)));
+        Ok(range)
+    }
+}
+
+fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
+    Ok(match d {
+        k::Decl::Axiom { ty,.. } => Decl::Axiom(db.import(ty)?),
+        k::Decl::Def { ty,body,reducible,.. } => {
+            let (t,b) = (db.import(ty)?,db.import(body)?);
+            if *reducible { Decl::Def(t,b) } else { Decl::Theorem(t,b) }
+        }
+        _ => return Err(k::Error::InvalidBlock),
+    })
+}
+
+fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+    use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
+    fn list(db: &mut k1_arena::Arena, xs: &[k::Expr]) -> k::Result<Vec<k1_arena::ExprId>> {
+        xs.iter().map(|x| db.import(x)).collect()
+    }
+    fn fields(db: &mut k1_arena::Arena, fs: &[k::FieldDecl]) -> k::Result<Vec<FieldDecl>> {
+        fs.iter().map(|f| Ok(match f {
+            k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import(t)?),
+            k::FieldDecl::Rec { member,tele,indices } => FieldDecl::Rec {
+                member: *member, tele: list(db,tele)?, indices: list(db,indices)?,
+            },
+        })).collect()
+    }
+    Ok(match d {
+        k::Decl::Axiom { univ_params,.. } | k::Decl::Def { univ_params,.. } => {
+            let t = term(db,d)?;
+            db.add(*univ_params,t,GAS)? + 1
+        }
+        k::Decl::CoInd(b) => {
+            let block = CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params)?,
+                indices: list(db,&b.indices)?, sort: b.sort.clone(), fields: fields(db,&b.fields)? };
+            db.add_coind(&block,GAS)?.end
+        }
+        k::Decl::IndBlock(b) => {
+            let mut block = IndBlock { univ_params: b.univ_params, params: list(db,&b.params)?, members: vec![] };
+            for m in &b.members {
+                let mut ctors = vec![];
+                for c in &m.ctors {
+                    ctors.push(CtorDecl { fields: fields(db,&c.fields)?, result_indices: list(db,&c.result_indices)? });
+                }
+                block.members.push(IndDecl { indices: list(db,&m.indices)?, sort: m.sort.clone(), ctors });
+            }
+            db.add_ind(&block,GAS)?.end
+        }
+    })
+}
+
+impl Elab<'_, '_> {
+    pub(super) fn nat_operation(&mut self, i: usize, a: Index, b: Index, d: usize) -> Result<(E,E)> {
+        let ops = self.module.operations().ok_or(MISSING_ARITHMETIC)?;
+        let x = self.check(a, E::NAT, d)?;
+        let y = self.check(b, E::NAT, d)?;
+        let op = self.a.put(Global(ops[i],0))?;
+        let f = self.a.put(App(op,x))?;
+        let ty = if i < 2 { E::NAT } else { self.a.put(Sort(0))? };
+        Ok((self.a.put(App(f,y))?,ty))
+    }
+}
+// Parser nodes are emitted in closing-token order. Inspect only this
+// declaration, including nested proofs, before elaborating its signature.
+pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,bool) {
+    let mut by = false;
+    let mut rewrite = false;
+    let mut requested = (false,false);
+    let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
+    ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
+        let X::By(mut i) = n.kind else { return };
+        by = true;
+        if let X::Block(_,Some(b)) = ast[i].kind { i = b }
+        if let X::Call(f,_) = ast[i].kind { i = f }
+        if let X::Path(p) = &ast[i].kind && p.len()==1 {
+            match ast[p[0].kind] {
+                "omega" => requested.0 = true,
+                "rw_then" | "rewrite" => rewrite = true,
+                "calc" | "linarith_chain" => requested.1 = true,
+                _ => {}
+            }
+        }
+    });
+    // Rewriting accepts either representation. Only bootstrap arithmetic
+    // on a failed first pass when neither producer has supplied it.
+    if cold && rewrite && !requested.0 { requested.1 = true }
+    (by, requested.0, requested.1)
+}

@@ -2,7 +2,7 @@
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
-After solving, only reachable roots are copied to a non-interning
+After solving, only reachable roots are copied to a
 `k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. The
 module checkpoints before exporting inputs. On rejection, `add_checked`
 rewinds terms automatically. Export and block errors rewind explicitly.
@@ -15,7 +15,12 @@ sink. Keep IDs with their owning module. `Module::len` counts kernel slots,
 including generated recursors. The optional `Module::reference` converts
 ordinary declarations for differential tests. The bridge reads nontrivial
 universe arguments through the kernel's public export of individual leaves.
-It never builds a second environment.
+A module starts without a reference environment. The first tactic builds
+a K1 view of the checked prefix. Later tactics synchronize just the missing
+slots. Ordinary declarations never update that view. The default arena
+enables interning if the initial file contains an omega proof. Use
+`Module::with_interning(true)` to select sharing up front for large
+computations in a multi-file project.
 
 The solver uses K1 tag discriminants. One exhaustive table in `solve.rs`
 specifies the children and binder depths used for traversal, comparison
@@ -69,14 +74,24 @@ recursor computes a state transformer so the head runs before the tail.
 K1 checks discarded assignments and unused local proofs. A `while`
 diagnostic covers the complete statement.
 
-`tests/corpus.rs` checks five Wave 2 files (60 declarations) and nine
-Wave 3 files (66 declarations). Together with Wave 1 this covers 21 files
-and 225 declarations. Wave 3 loads the real definitions of `Nat::same`,
-`Option`, `Option::and_then`, `List` and `List::nth` from the mixed
-dependencies. These five definitions are excluded from the totals.
-The two ignored tests retain the complete corpus order for Phase 3.
-The remaining files use tactics or depend on their proofs and arithmetic
-operators, including the parser chain and Wave 3 entry point.
+The corpus tests check all 74 files and 812 source declarations in
+Waves 1–5 plus five selfcheck files with 110 declarations. They also
+replay the exported streams through K1. Save `Module::len()` before an
+extension and call `Module::reference_batch(start, &batch)` on the
+collected callbacks for wire export. This preserves the universe arity
+of each slot even if interning shares the same type between declarations.
+
+## Tactics
+
+The bridge handles `omega`, `rw`, `rewrite`, `rw_then`, `rewrite_exact`,
+`calc`, `linarith_chain`, `simp`, `nat_ring`, `finite_cases`, `frame`, `expose`,
+`unfold_eq`, `ext_sigma`, `ext_pi`, `chain_eq` and `congr_args`. Surface
+arguments are elaborated locally. The producer receives solved terms
+with rigid universe parameters. Proofs come back through arena checking.
+The first arithmetic installation stages the producer's declarations
+and preflights them together with the client in a disposable arena.
+A successful installation emits the helpers before the client. Failed
+proofs leave the checked prefix and callback stream untouched.
 
 ## Supported fragment
 
@@ -142,14 +157,11 @@ operators, including the parser chain and Wave 3 entry point.
 
 ## Current limits
 
-General max constraints and tactics remain open. A checked match can
-generalize one independent Nat counter with an inferred motive.
-Nat addition lowers directly to induction on the right argument.
-A direct Nat match can recurse on its predecessor with other inputs fixed.
-Nominal structural recursive calls are supported for a direct match
-on the last parameter of a single non-indexed family, with fixed earlier
-arguments and a direct recursive field as the last argument. Other
-recursion still requires explicit induction hypotheses. Index discrimination is limited to the outer Nat
+General max constraints remain open. Checked matches support explicit
+generalization of multiple parameters and structural recursion on a
+non-final argument. Automatic generalization of changing accumulators,
+extra applications of recursive calls, higher-order recursive fields
+and numeric Nat patterns still have gaps. Index discrimination is limited to the outer Nat
 constructor. Non-variable scrutinees need explicit motives for dependency.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.

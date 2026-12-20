@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use heather_elab_v2_arena::Module;
+use heather_k1::{Decl, wire};
 use heather_syntax_v2::{Item, parse_file};
 
 macro_rules! source {
@@ -10,15 +11,26 @@ macro_rules! source {
 
 // As in the corpus loader, process imports before passing a file to the
 // elaborator. Count callbacks for every full file, including namespaces.
-fn check(module: &mut Module, src: &str, count: usize) {
+fn check(module: &mut Module, src: &str, count: usize) -> Vec<Decl> {
     let mut ast = parse_file(src);
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     let imports = ast.roots.iter().take_while(|&&id| matches!(ast[id].kind.item, Item::Import(_))).count();
     ast.roots.drain(..imports);
-    let mut n = 0;
-    module.extend_with(&ast, |_| n += 1)
-        .unwrap_or_else(|e| panic!("after {n} at {} {:?}: {}", src[..e.span.start as usize].lines().count(), &src[e.span], e.message));
-    assert_eq!(n, count);
+    let start = module.len();
+    let mut batch = vec![];
+    module.extend_with(&ast, |d| batch.push(d)).unwrap_or_else(|e| {
+        panic!("after {} at {} {:?}: {}", batch.len(), src[..e.span.start as usize].lines().count(),
+               &src[e.span], e.message)
+    });
+    assert_eq!(batch.len(), count);
+    module.reference_batch(start, &batch).unwrap()
+}
+
+fn replay(module: &Module, decls: &[Decl]) {
+    assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
+    let bytes = wire::encode(decls).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(env.len(), module.len());
 }
 
 #[test]
@@ -69,45 +81,146 @@ fn wave3_without_tactic_proofs() {
     check(&mut m, source!("wave3", pair), 3);
 }
 
-// The complete waves exercise the proof dependencies too. Keep these
-// executable in corpus order for Phase 3, including the parser clients.
+// Each full wave includes the 57 declarations installed by the first
+// omega proof. Replay the complete callback stream in import order.
 #[test]
-#[ignore = "Phase 3: omega and rw install arithmetic and supply List/Option proofs"]
 fn wave2_full() {
     let mut m = Module::default();
-    check(&mut m, source!("wave2", bool), 15);
-    check(&mut m, source!("wave2", nat), 21);
-    check(&mut m, source!("wave2", option), 14);
-    check(&mut m, source!("wave2", list), 16);
-    check(&mut m, source!("wave2", result), 8);
-    check(&mut m, source!("wave2", set_ops), 5);
-    check(&mut m, source!("wave2", tree), 13);
-    check(&mut m, source!("wave2", galois), 15);
-    check(&mut m, source!("wave2", nucleus), 9);
-    check(&mut m, source!("wave2", parser_core), 19);
-    check(&mut m, source!("wave2", parser_combinators), 16);
-    check(&mut m, source!("wave2", parser_primitives), 8);
-    check(&mut m, source!("wave2", bit_tree), 5);
+    let mut decls = vec![];
+    decls.extend(check(&mut m, source!("wave2", bool), 15));
+    decls.extend(check(&mut m, source!("wave2", nat), 21 + 57));
+    decls.extend(check(&mut m, source!("wave2", option), 14));
+    decls.extend(check(&mut m, source!("wave2", list), 16));
+    decls.extend(check(&mut m, source!("wave2", result), 8));
+    decls.extend(check(&mut m, source!("wave2", set_ops), 5));
+    decls.extend(check(&mut m, source!("wave2", tree), 13));
+    decls.extend(check(&mut m, source!("wave2", galois), 15));
+    decls.extend(check(&mut m, source!("wave2", nucleus), 9));
+    decls.extend(check(&mut m, source!("wave2", parser_core), 19));
+    decls.extend(check(&mut m, source!("wave2", parser_combinators), 16));
+    decls.extend(check(&mut m, source!("wave2", parser_primitives), 8));
+    decls.extend(check(&mut m, source!("wave2", bit_tree), 5));
+    replay(&m, &decls);
 }
 
 #[test]
-#[ignore = "Phase 3: transitive imports require omega and rw"]
 fn wave3_full() {
     let mut m = Module::default();
-    check(&mut m, source!("wave3", bool), 15);
-    check(&mut m, source!("wave3", logic), 2);
-    check(&mut m, source!("wave3", nat), 21);
-    check(&mut m, source!("wave3", option), 13);
-    check(&mut m, source!("wave3", list), 17);
-    check(&mut m, source!("wave3", store), 8);
-    check(&mut m, source!("wave3", store_graph), 4);
-    check(&mut m, source!("wave3", certified_lookup), 9);
-    check(&mut m, source!("wave3", result), 8);
-    check(&mut m, source!("wave3", option_result), 3);
-    check(&mut m, source!("wave3", tree), 14);
-    check(&mut m, source!("wave3", pair), 3);
-    check(&mut m, source!("wave3", parser_core), 18);
-    check(&mut m, source!("wave3", parser_combinators), 16);
-    check(&mut m, source!("wave3", parser_primitives), 8);
-    check(&mut m, source!("wave3", entry), 5);
+    let mut decls = vec![];
+    decls.extend(check(&mut m, source!("wave3", bool), 15));
+    decls.extend(check(&mut m, source!("wave3", logic), 2));
+    decls.extend(check(&mut m, source!("wave3", nat), 21 + 57));
+    decls.extend(check(&mut m, source!("wave3", option), 13));
+    decls.extend(check(&mut m, source!("wave3", list), 17));
+    decls.extend(check(&mut m, source!("wave3", store), 8));
+    decls.extend(check(&mut m, source!("wave3", store_graph), 4));
+    decls.extend(check(&mut m, source!("wave3", certified_lookup), 9));
+    decls.extend(check(&mut m, source!("wave3", result), 8));
+    decls.extend(check(&mut m, source!("wave3", option_result), 3));
+    decls.extend(check(&mut m, source!("wave3", tree), 14));
+    decls.extend(check(&mut m, source!("wave3", pair), 3));
+    decls.extend(check(&mut m, source!("wave3", parser_core), 18));
+    decls.extend(check(&mut m, source!("wave3", parser_combinators), 16));
+    decls.extend(check(&mut m, source!("wave3", parser_primitives), 8));
+    decls.extend(check(&mut m, source!("wave3", entry), 5));
+    replay(&m, &decls);
+}
+
+#[allow(dead_code)]
+#[path = "../../k1-modules/src/files.rs"]
+mod files;
+
+fn project(wave: &str, entry: &str, expected: &[(&str,usize)]) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus").join(wave);
+    let entry = root.join(entry);
+    let sources = files::discover(&entry, Some(&root), std::fs::read_to_string(&entry).unwrap()).unwrap();
+    assert_eq!(sources.len(), expected.len());
+    let mut module = Module::default();
+    let mut decls = vec![];
+    for (file, &(name, count)) in sources.iter().zip(expected) {
+        assert_eq!(file.name, name);
+        decls.extend(check(&mut module, &file.text, count));
+    }
+    replay(&module, &decls);
+}
+
+#[test]
+fn wave4_full() {
+    project("wave4", "entry.hthr", &[
+        ("support", 15 + 57),
+        ("bitvec", 14),
+        ("nat_map", 10),
+        ("incremental_cc", 9),
+        ("tree_finite_set", 3),
+        ("tree_list_set_transfer", 4),
+        ("bitvec_rotate", 4),
+        ("elf64", 14),
+        ("k0_5_elf", 5),
+        ("x86_64", 15),
+        ("c0", 10),
+        ("k0_5_dag", 3),
+        ("x86_64_data_read", 9),
+        ("c0_ir", 7),
+        ("c0_func", 3),
+        ("c0_high", 19),
+        ("k0_5_arena", 17),
+        ("k0_5_whnf", 17),
+        ("k0_5_core", 48),
+        ("k0_5_conv", 17),
+        ("k0_5_check", 12),
+        ("k0_5_parse", 7),
+        ("entry", 13),
+    ]);
+}
+
+#[test]
+fn wave5_full() {
+    project("wave5", "entry.hthr", &[
+        ("support", 10 + 57),
+        ("bitblast", 4),
+        ("bitvec_omega", 8),
+        ("cdcl_replay_complete", 2),
+        ("hgrind_core", 5),
+        ("k0_domain_tok", 5),
+        ("longest", 17),
+        ("omega", 6),
+        ("regalloc", 10),
+        ("relation", 6),
+        ("robin_hood", 8),
+        ("solver_auto_path", 6),
+        ("char", 9),
+        ("string", 13),
+        ("entry", 1),
+    ]);
+}
+
+#[test]
+fn selfcheck_full() {
+    project("selfcheck", "examples.hthr", &[
+        ("level", 21),
+        ("expr", 5),
+        ("check", 21),
+        ("decoder", 32),
+        ("examples", 31),
+    ]);
+}
+
+// Additional clients exercise constant-headed rules inferred through
+// symmetry, nested expose, finite cases and the complete nat_ring interface.
+#[test]
+fn standalone_tactic_clients() {
+    for (name, src) in [
+        ("nat_arith", source!("corpus", nat_arith)),
+        ("deque", source!("corpus", deque)),
+        ("isort", source!("corpus", isort)),
+        ("ripple", source!("corpus", ripple)),
+        ("rose", source!("corpus", rose)),
+    ] {
+        let ast = parse_file(src);
+        let mut module = Module::default();
+        let mut batch = vec![];
+        module.extend_with(&ast, |d| batch.push(d))
+            .unwrap_or_else(|e| panic!("{name} at {:?}: {}", &src[e.span], e.message));
+        replay(&module, &module.reference_batch(0, &batch).unwrap());
+    }
 }

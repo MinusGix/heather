@@ -80,6 +80,30 @@ impl Elab<'_, '_> {
             ("AnonCtor", _) => return Err("define AnonCtor in scope to use ⟨…⟩".into()),
             ("Same", _) => return Err("define Same in scope to use ≈".into()),
             ("Vec", _) => return Err("define Vec in scope to use [T; n]".into()),
+            ("Add" | "Mul" | "Le" | "Lt", [x, y]) => {
+                let i = match name { "Add" => 0, "Mul" => 1, "Le" => 2, _ => 3 };
+                if i >= 2 { return self.nat_operation(i, x.kind.value, y.kind.value, d) }
+                // Nested applications of this unshadowed primitive have
+                // identical lexical resolution. Traverse them iteratively.
+                let ops = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?;
+                let op = self.a.put(Global(ops[i],0))?;
+                let mut stack = vec![None,Some(y.kind.value),Some(x.kind.value)];
+                let mut values = vec![];
+                while let Some(next) = stack.pop() {
+                    self.a.tick(d)?;
+                    if let Some(j) = next {
+                        if let X::Call(f,args) = &self.ast[j].kind && self.name(*f) == Some(name)
+                            && let [a,b] = args.as_slice() && a.kind.name.is_none() && b.kind.name.is_none() {
+                            stack.extend([None,Some(b.kind.value),Some(a.kind.value)]);
+                        } else { values.push(self.check(j,E::NAT,d)?); }
+                    } else {
+                        let b = values.pop().unwrap();
+                        let a = values.pop().unwrap();
+                        values.push(self.a.apply(op,&[a,b])?);
+                    }
+                }
+                return Ok((values.pop().unwrap(), E::NAT));
+            }
             ("Nat", []) => (Nat, Sort(0)),
             ("Zero", []) => (Zero, Nat),
             ("Succ", [a]) => {

@@ -162,3 +162,61 @@ fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
     }
     Ok(())
 }
+
+impl Module {
+    /// Convert a contiguous run of callbacks for K1 wire encoding. Pass
+    /// the module length before the first callback, since one nominal
+    /// declaration can occupy several slots. The slot also disambiguates
+    /// shared type roots with different unused universe parameters.
+    pub fn reference_batch(&self, start: usize, batch: &[Checked]) -> k::Result<Vec<k::Decl>> {
+        let mut id = u32::try_from(start).map_err(|_| k::Error::Overflow)?;
+        let mut out = Vec::with_capacity(batch.len());
+        for decl in batch {
+            let exported = self.reference_input(decl, self.arity(id))?;
+            let slots = match decl {
+                Checked::Term(_) => 1,
+                Checked::Coind(b) => 2 + b.fields.len(),
+                Checked::Block(b) => b.members.iter().map(|m| 2 + m.ctors.len()).sum(),
+            };
+            id = id.checked_add(u32::try_from(slots).map_err(|_| k::Error::Overflow)?)
+                .filter(|&n| n as usize <= self.len()).ok_or(k::Error::InvalidBlock)?;
+            out.push(exported);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn reference_input(&self, decl: &Checked, univ_params: u16) -> k::Result<k::Decl> {
+        use k1_arena::check::FieldDecl;
+        let export = |x| self.db.export(x);
+        let list = |xs: &[K]| xs.iter().copied().map(export).collect::<k::Result<Vec<_>>>();
+        let fields = |fs: &[FieldDecl]| fs.iter().map(|f| Ok(match f {
+            FieldDecl::Plain(t) => k::FieldDecl::Plain(export(*t)?),
+            FieldDecl::Rec { member, tele, indices } => k::FieldDecl::Rec {
+                member: *member, tele: list(tele)?, indices: list(indices)?,
+            },
+        })).collect::<k::Result<Vec<_>>>();
+        Ok(match decl {
+            Checked::Term(Decl::Axiom(t)) => k::Decl::Axiom { univ_params, ty: export(*t)? },
+            Checked::Term(d @ (Decl::Def(t,b) | Decl::Theorem(t,b))) => k::Decl::Def {
+                univ_params, ty: export(*t)?, body: export(*b)?, reducible: matches!(d, Decl::Def(..)),
+            },
+            Checked::Coind(b) => k::Decl::CoInd(k::CoIndDecl {
+                univ_params: b.univ_params, params: list(&b.params)?, indices: list(&b.indices)?,
+                sort: b.sort.clone(), fields: fields(&b.fields)?,
+            }),
+            Checked::Block(b) => {
+                let mut members = vec![];
+                for m in &b.members {
+                    let mut ctors = vec![];
+                    for c in &m.ctors {
+                        ctors.push(k::CtorDecl {
+                            fields: fields(&c.fields)?, result_indices: list(&c.result_indices)?,
+                        });
+                    }
+                    members.push(k::IndDecl { indices: list(&m.indices)?, sort: m.sort.clone(), ctors });
+                }
+                k::Decl::IndBlock(k::IndBlock { univ_params: b.univ_params, params: list(&b.params)?, members })
+            }
+        })
+    }
+}

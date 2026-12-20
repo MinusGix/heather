@@ -8,7 +8,7 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
-    pub(super) fn lookup(&self, name: &str) -> Option<u32> {
+    pub fn lookup(&self, name: &str) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(parent) = scope.strip_suffix("::") {
             if let Some(id) = self.names.get(&format!("{scope}{name}")) {
@@ -66,8 +66,8 @@ impl Elab<'_, '_> {
                     ensure(!decorated, "expected global")?;
                     let fst = self.a.put(Fst(v))?;
                     let pair = match field {
-                        "fst" => (fst, a),
-                        "snd" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
+                        "fst" | "0" => (fst, a),
+                        "snd" | "1" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
                         _ => return Err("unknown projection".into()),
                     };
                     return self.positional(pair.0, pair.1, args, types, d);
@@ -149,7 +149,7 @@ impl Elab<'_, '_> {
             let mut modes = modes;
             // For (implicit A : Sort, x : A), a synthesizing argument
             // supplies A directly. K1 still checks the universe of A.
-            if modes.starts_with(&[Mode::Implicit, Mode::Explicit])
+            if modes.len() >= 2 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Explicit
                 && let Some(first) = args.first()
                 && matches!(self.ast[first.kind.value].kind, X::Path(_) | X::Nat(_) | X::Call(..))
                 && let Pi(sort, body) = self.a.get(t)
@@ -170,7 +170,8 @@ impl Elab<'_, '_> {
                 inputs.next();
                 modes = &modes[2..];
             }
-            for &mode in modes {
+            for param in modes {
+                let mode = param.mode;
                 let head = self.a.whnf(self.module, t, d)?;
                 let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
                 let arg = match mode {
@@ -204,11 +205,16 @@ impl Elab<'_, '_> {
         ensure(!named && types.is_empty(), "expected positional recursive call")?;
         let mut inputs = args.iter();
         let mut child = None;
+        let mut varied = vec![];
         for (i, param) in header.params.iter().enumerate() {
             if !matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
                 continue;
             }
             let input = inputs.next().ok_or("missing recursive argument")?;
+            if self.children[0].varied & (1 << i) != 0 {
+                varied.push(input.kind.value);
+                continue;
+            }
             let (term, _) = self.infer(input.kind.value, d)?;
             let Var(index) = self.a.get(term) else { return Err("expected structural argument".into()) };
             let pos = self.ctx.len() - 1 - index as usize;
@@ -222,7 +228,16 @@ impl Elab<'_, '_> {
         let ih = self.children.iter().find(|c| Some(c.field) == child)
             .ok_or("expected recursive child")?.ih;
         let offset = (self.ctx.len() - ih) as u32;
-        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[ih].1, offset)?))
+        let mut term = self.a.put(Var(offset - 1))?;
+        let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
+        for arg in varied {
+            let head = self.a.whnf(self.module,ty,d)?;
+            let Pi(dom,cod) = self.a.get(head) else { return Err("expected generalized IH".into()) };
+            let x = self.check(arg,dom,d)?;
+            term = self.a.put(App(term,x))?;
+            ty = self.a.sub(cod,x)?;
+        }
+        Ok((term,ty))
     }
 
     fn arrange(
@@ -243,30 +258,31 @@ impl Elab<'_, '_> {
             let end = ranges.partition_point(|&(first, _)| first <= id);
             let owner = ranges[..end].last().map(|&(_, family)| &self.module.families[&family]);
             let family = self.module.families.get(&id);
-            let mut seen = false;
+            let mut named_explicit = false;
             for arg in args {
                 let Some(name) = arg.kind.name else {
-                    ensure(!seen, "positional argument after named argument")?;
+                    ensure(!named_explicit, "positional argument after named argument")?;
                     continue;
                 };
-                seen = true;
                 let name = self.ast[name.kind];
                 let pos = if let Some(f) = family {
                     f.params.iter().position(|s| s == name)
                 } else {
                     defaults
                         .and_then(|ps| ps.iter().position(|p| p.name == name))
+                        .or_else(|| modes.iter().position(|p| p.matches(name)))
                         .or_else(|| owner.and_then(|f| f.argument(id, name)))
                 }
                 .ok_or("unknown named argument")?;
                 ensure(pos >= types.len() && !supplied.iter().any(|&(i, _)| i == pos), "duplicate argument")?;
+                named_explicit |= modes.get(pos).is_none_or(|p| p.mode == Mode::Explicit);
                 supplied.push((pos, arg.kind.value));
             }
         }
         let mut prefix = vec![];
-        let mut args = args.iter().take_while(|a| a.kind.name.is_none()).peekable();
+        let mut args = args.iter().filter(|a| a.kind.name.is_none()).peekable();
         for i in 0.. {
-            let mode = modes.get(i).copied().unwrap_or(Mode::Explicit);
+            let mode = modes.get(i).map_or(Mode::Explicit, |p| p.mode);
             let value = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.value);
             let input = if let Some(a) = types.get(i) {
                 Some(a.kind.value)
