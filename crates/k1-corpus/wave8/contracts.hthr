@@ -1,0 +1,15 @@
+import support;
+inductive Reply {
+    Failure,
+    Success(end: Nat),
+}
+fn bound(begin, amount: Nat, r: Reply) -> Sort {
+    match r {
+        Failure => 0 == 0,
+        Success(end) => begin + amount <= end,
+    }
+}
+theorem failure_bound(begin, amount: Nat): bound(begin, amount, Failure) = Refl();
+theorem bound_on_success(begin, amount, end: Nat, h: bound(begin, amount, Success(end))): begin + amount <= end = h;
+theorem weaken(begin, m, n, end: Nat, p: m <= n, q: begin + n <= end): begin + m <= end = omega();
+theorem weaker_bound(begin, m, n, end: Nat, p: m <= n, q: begin + n <= end): bound(begin, m, Success(end)) = weaken(begin, m, n, end, p, q);

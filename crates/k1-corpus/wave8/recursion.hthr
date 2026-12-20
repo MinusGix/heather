@@ -1,0 +1,4 @@
+import contracts;
+theorem moved(begin, middle, end: Nat, p: begin <= middle, q: middle < end): begin < end = omega();
+theorem smaller(begin, end, before, after, size: Nat, h: begin < end, p: begin + before == size, q: end + after == size): after < before = omega();
+theorem progress_after(begin, middle, end, before, after, size: Nat, p: begin <= middle, q: middle < end, u: begin + before == size, v: end + after == size): after < before = smaller(begin, end, before, after, size, moved(begin, middle, end, p, q), u, v);

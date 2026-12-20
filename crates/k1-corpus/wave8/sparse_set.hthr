@@ -1,0 +1,10 @@
+import support;
+fn sparse_has(dense, sparse: Nat -> Nat, n, x: Nat) -> Bool {
+    match less(sparse(x), n) {
+        True => same(dense(sparse(x)), x),
+        False => False,
+    }
+}
+theorem sparse_hit(d, s: Nat -> Nat, n, x: Nat, p: less(s(x), n) == True, q: d(s(x)) == x): sparse_has(d, s, n, x) == True = by rw(p, q, same_self(x));
+theorem stale_index(d, s: Nat -> Nat, n, x: Nat, p: less(s(x), n) == False): sparse_has(d, s, n, x) == False = by rw(p);
+theorem stale_value: sparse_has(|i: Nat| 3, |i: Nat| 0, 1, 4) == False = Refl();

@@ -1,0 +1,17 @@
+import support;
+theorem children_order(k: Nat): 2 * k < 2 * k + 1 = apply(next_larger);
+theorem next_level(k: Nat, h: 0 < k): k < 2 * k = omega();
+theorem child_gap(i, j: Nat, h: i < j): 2 * i + 1 < 2 * j = omega();
+theorem traversal_fits(k, limit: Nat, h: k <= limit): 2 * k + 1 <= 2 * limit + 1 = omega();
+fn strip_ones(path: List<Bool>) -> List<Bool> {
+    match path {
+        Nil => Nil,
+        Cons(b, t) with (ih) => match b {
+            False => t,
+            True => ih,
+        },
+    }
+}
+theorem strip_even(t: List<Bool>): strip_ones(Cons(False, t)) == t = Refl();
+theorem strip_odd(t: List<Bool>): strip_ones(Cons(True, t)) == strip_ones(t) = Refl();
+theorem recover_left(t: List<Bool>): strip_ones(Cons(True, Cons(True, Cons(False, t)))) == t = Refl();

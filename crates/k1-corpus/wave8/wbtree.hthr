@@ -1,0 +1,18 @@
+import support;
+inductive WBTree<K, V> {
+    WBEmpty,
+    WBNode(sz: Nat, key: K, val: V, l: WBTree<K, V>, r: WBTree<K, V>),
+}
+fn wb_size<K, V>(t: WBTree<K, V>) -> Nat {
+    match t {
+        WBEmpty => 0,
+        WBNode(sz, k, v, l, r) => sz,
+    }
+}
+fn wb_node<K, V>(k: K, v: V, l, r: WBTree<K, V>) -> WBTree<K, V> {
+    WBNode(wb_size(l) + wb_size(r) + 1, k, v, l, r)
+}
+theorem node_size<K, V>(k: K, v: V, l, r: WBTree<K, V>): wb_size(wb_node(k, v, l, r)) == wb_size(l) + wb_size(r) + 1 = Refl();
+theorem size_growth(a, b: Nat): a < a + b + 1 = omega();
+theorem node_larger<K, V>(k: K, v: V, l, r: WBTree<K, V>): wb_size(l) < wb_size(wb_node(k, v, l, r)) = size_growth(wb_size(l), wb_size(r));
+theorem singleton_size(k, v: Nat): wb_size(wb_node(k, v, WBEmpty, WBEmpty)) == 1 = Refl();

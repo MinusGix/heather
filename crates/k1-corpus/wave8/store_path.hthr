@@ -1,0 +1,28 @@
+import store_copy;
+fn select(c: Bool, v, w: Nat) -> Nat {
+    match c {
+        True => v,
+        False => w,
+    }
+}
+fn written(s: Slot, g, v: Nat) -> Slot {
+    match s {
+        Free(k) => Free(k),
+        Live(k, w) => Live(k, select(same(k, g), v, w)),
+    }
+}
+theorem written_twice_by(c: Bool, x, v, w: Nat): select(c, w, select(c, v, x)) == select(c, w, x) {
+    match c {
+        True => Refl(),
+        False => Refl(),
+    }
+}
+theorem live_cong(k, a, b: Nat, h: a == b): Live(k, a) == Live(k, b) = by rw(h);
+theorem written_twice(s: Slot, g, v, w: Nat): written(written(s, g, v), g, w) == written(s, g, w) {
+    match s {
+        Free(k) => Refl(),
+        Live(k, x) => live_cong(k, select(same(k, g), w, select(same(k, g), v, x)), select(same(k, g), w, x), written_twice_by(same(k, g), x, v, w)),
+    }
+}
+theorem select_hit(g, x, v: Nat): select(same(g, g), v, x) == v = by rw(same_self(g));
+theorem written_hit(g, x, v: Nat): written(Live(g, x), g, v) == Live(g, v) = live_cong(g, select(same(g, g), v, x), v, select_hit(g, x, v));

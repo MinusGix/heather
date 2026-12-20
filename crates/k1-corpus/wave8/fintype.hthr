@@ -1,0 +1,24 @@
+import support;
+fn card<A>(xs: List<A>) -> Nat {
+    len(xs)
+}
+fn any_bit<A>(xs: List<A>, p: A -> Bool) -> Bool {
+    match xs {
+        Nil => False,
+        Cons(x, t) with (ih) => match p(x) {
+            True => True,
+            False => ih,
+        },
+    }
+}
+fn bools -> List<Bool> {
+    Cons(False, Cons(True, Nil))
+}
+theorem bool_card: card(bools()) == 2 = Refl();
+theorem any_true: any_bit(bools(), |b: Bool| b) == True = Refl();
+theorem any_false<A>(xs: List<A>): any_bit(xs, |x: A| False) == False {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => ih,
+    }
+}

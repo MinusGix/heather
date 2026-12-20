@@ -1,0 +1,23 @@
+import support;
+fn bump(b: Bool, n: Nat) -> Nat {
+    match b {
+        True => Succ(n),
+        False => n,
+    }
+}
+fn occurrences(x: Nat, xs: List<Nat>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(y, t) with (ih) => bump(same(x, y), ih),
+    }
+}
+theorem count_swap(a, b: Bool, n: Nat): bump(a, bump(b, n)) == bump(b, bump(a, n)) {
+    match a {
+        True => match b {
+            True => Refl(),
+            False => Refl(),
+        },
+        False => Refl(),
+    }
+}
+theorem swap_occ(x, a, b: Nat, t: List<Nat>): occurrences(x, Cons(a, Cons(b, t))) == occurrences(x, Cons(b, Cons(a, t))) = count_swap(same(x, a), same(x, b), occurrences(x, t));
