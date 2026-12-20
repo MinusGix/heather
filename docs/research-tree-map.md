@@ -369,7 +369,7 @@ Work advancing **multiple** trees simultaneously right now:
 
 ## 6. K1 Minimal-Core Redesign & Next-Gen Stack (2026-12-19–20)
 
-A sibling **13-crate, `#![forbid(unsafe_code)]`, zero-external-runtime-dep** toolchain ([lane ledger](kernel/k1-lanes.md), [redesign doc](kernel/minimal-core-redesign.md), [cut-list](kernel/k1-language-cut-list.md)) replacing anonymous `Sum`/`Wf`/`IWf`/`W` encodings with nominal `IndBlock` + negative `CoIndDecl` (same or strictly lower formal strength: predicative, no K/UIP, no IR/II, no impredicative `Prop`, no coinductive η, no guardedness checker).
+A sibling **13-crate, `#![forbid(unsafe_code)]`, zero-external-runtime-dep** toolchain ([lane ledger](kernel/k1-lanes.md), [redesign doc](kernel/minimal-core-redesign.md), [cut-list](kernel/k1-language-cut-list.md), [registries](kernel/k1-registry-snapshot-design.md), [expr tactics](kernel/k1-expr-tactics-design.md), [`decreases`/`Acc`](kernel/k1-decreases-acc-design.md)) replacing anonymous `Sum`/`Wf`/`IWf`/`W` encodings with nominal `IndBlock` + negative `CoIndDecl` (same or strictly lower formal strength: predicative, no K/UIP, no IR/II, no impredicative `Prop`, no coinductive η, no guardedness checker).
 
 | Layer | Solid Today | Active Frontier / Next |
 |---|---|---|
