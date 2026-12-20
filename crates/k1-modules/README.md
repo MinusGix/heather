@@ -25,13 +25,23 @@ discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. The builder replays dependency
 signatures and transparent definitions into each missing module's context.
 Opaque proof changes with unchanged interfaces leave consumer segments valid.
-The modules6 cache key covers the linked slot order and spacing that affects
+The `K1DB/modules7/elab2` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
 `Family::rec` slots. Coinductive families precede `Family::field` slots and
 `Family::corec`. The first family owns the block returned by `Segment::body`.
 Both segment verifiers check whole blocks and skip imported opaque proofs.
+
+Row zero records where tactics installed helper blocks and the kind of each
+helper. The current format expects 57 omega slots and 12 NatOrder slots.
+Each helper has its own signature and body. The reserved module `#tactics`
+gives siblings stable names such as `#omega/0` and `#order/0` for linking.
+On a miss, the builder replays imported arithmetic tactics to restore the
+elaborator state. It stages sibling prefixes so structural addition, NatOrder
+and omega retain their original meanings. Both verifiers share one copy of
+each block and check duplicate rows against it.
+
 Use a trusted local cache. The CLI checks from source on each invocation
 and supports the full elab-v2-arena declaration set.
 

@@ -1,5 +1,6 @@
 //! Checked flat and nominal modules in elab-v2-arena's flat namespace. Imports
-//! expose the transitive closure in postorder. Ambiguous names are errors.
+//! expose the transitive closure in postorder within each arithmetic phase.
+//! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_elab_v2_arena::Module;
 use heather_k1::{self as k, Decl, Expr, Node, wire};
@@ -23,7 +24,7 @@ pub struct Build {
     pub batches: Vec<Vec<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Symbol {
     pub module: String,
     pub name: String,
@@ -70,11 +71,22 @@ fn token_bytes(source: &str, tokens: &[s::Token]) -> Vec<u8> {
     bytes
 }
 
+type Row = (String, u8, Hash);
+type Output = Vec<(Decl, Option<Decl>)>;
+
+// Closed tactic blocks have no source names. Use one reserved namespace
+// across independently compiled siblings, regardless of installation offset.
+fn symbol(module: &str, name: &str) -> Symbol {
+    let module = if name.starts_with('#') { "#tactics" } else { module };
+    Symbol { module: module.to_owned(), name: name.to_owned() }
+}
+
 struct Unit<'a> {
     source: &'a str,
     imports: Vec<String>,
     // Name, kind and frontend facts (including named/implicit parameters).
-    rows: Vec<(String, u8, Hash)>,
+    rows: Vec<Row>,
+    widths: Vec<usize>,
     tokens: Hash,
 }
 
@@ -84,6 +96,7 @@ impl<'a> Unit<'a> {
         if let Some(err) = ast.errors.first() { return Err(invalid(err)) }
         let mut imports = Vec::new();
         let mut rows = Vec::new();
+        let mut widths = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
@@ -104,6 +117,7 @@ impl<'a> Unit<'a> {
                     let end = ast.tokens.partition_point(|t| t.span.start < decl.span.end);
                     let facts = digest(&token_bytes(source, &ast.tokens[start..end]));
                     let (tag, names) = nominal::names(&ast, id)?;
+                    widths.push(names.len());
                     for (i, name) in names.into_iter().enumerate() {
                         rows.push((name, if i == 0 { tag } else { nominal::GENERATED }, facts));
                     }
@@ -132,9 +146,10 @@ impl<'a> Unit<'a> {
                     facts.push(0);
                 }
             }
+            widths.push(1);
             rows.push((ast[h.name.kind].to_owned(), tag, digest(&facts)));
         }
-        Ok(Self { source, imports, rows, tokens })
+        Ok(Self { source, imports, rows, widths, tokens })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -144,8 +159,16 @@ impl<'a> Unit<'a> {
     }
 }
 
-// Imports need frontend parameter metadata, but never proof bodies.
-fn import_signature(ast: &mut s::Ast<'_>, index: usize) {
+// Preserve tactic dispatch when replaying arithmetic imports. Erasing a
+// triggering proof would lose the lazy installation and can even change
+// which arithmetic constants the elaborator chooses for its signature.
+fn import_signature(ast: &mut s::Ast<'_>, index: usize, arithmetic: bool) {
+    let span = ast[ast.roots[index]].span;
+    if arithmetic {
+        let start = ast.tokens.partition_point(|t| t.span.start < span.start);
+        if ast.tokens[start..].iter().take_while(|t| t.span.start < span.end)
+            .any(|t| t.kind == s::Kind::By) { return }
+    }
     let item = &mut ast.decls[ast.roots[index].0 as usize].kind.item;
     if let Item::Theorem(h, t, _) = item {
         let header = s::Header { name: h.name, universes: std::mem::take(&mut h.universes),
@@ -156,7 +179,7 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize) {
 
 // One callback can publish many slots. Export from the pre-extension
 // offset so even unused universe parameters are recovered by slot.
-fn elaborate(m: &mut Module, ast: &s::Ast<'_>) -> Result<Vec<(Decl, Option<Decl>)>> {
+fn elaborate(m: &mut Module, ast: &s::Ast<'_>) -> Result<Output> {
     let start = m.len();
     let mut batch = Vec::new();
     m.extend_with(ast, |d| batch.push(d)).map_err(invalid)?;
@@ -179,17 +202,60 @@ fn elaborate(m: &mut Module, ast: &s::Ast<'_>) -> Result<Vec<(Decl, Option<Decl>
     Ok(out)
 }
 
-fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>> {
+struct Import<'a> {
+    unit: &'a Unit<'a>,
+    segment: &'a Segment,
+    roots: std::ops::Range<usize>,
+    rows: Vec<usize>,
+    phase: u8,
+}
+
+// Before either installation, + elaborates to structural recursion. Order
+// supplies arithmetic until omega takes precedence. Replay sibling prefixes
+// in that same environment, preserving dependency order within each phase.
+fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
+    let mut phase = segment.arithmetic_phase();
+    let mut row = 0;
+    let mut first = 0;
+    let mut start = 0;
+    for (root, width) in unit.widths.iter().enumerate() {
+        let mut new = phase;
+        let before = row;
+        while segment.declarations()[row].name.starts_with('#') {
+            new = new.max(phase_of(&segment.declarations()[row].name));
+            row += 1;
+        }
+        if new != phase {
+            if first != root {
+                plan.push(Import { unit, segment, roots: first..root, rows: (start..before).collect(), phase });
+            }
+            first = root;
+            start = before;
+            phase = new;
+        }
+        row += width;
+    }
+    plan.push(Import { unit, segment, roots: first..unit.widths.len(), rows: (start..row).collect(), phase });
+}
+
+fn phase_of(name: &str) -> u8 {
+    if name.starts_with("#omega/") { 2 } else if name.starts_with("#order/") { 1 } else { 0 }
+}
+
+fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<(Output, Vec<u8>)> {
     let mut m = Module::default();
-    for (dep, seg) in deps {
-        let mut ast = dep.ast();
-        for i in 0..ast.roots.len() { import_signature(&mut ast, i) }
+    for dep in deps {
+        let seg = dep.segment;
+        let mut ast = dep.unit.ast();
+        ast.roots = ast.roots[dep.roots.clone()].to_vec();
+        for i in 0..ast.roots.len() { import_signature(&mut ast, i, dep.phase != 0) }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
-        let base = m.len();
         let rows = elaborate(&mut m, &ast)?;
-        if rows.len() != seg.declarations().len() { return Err(invalid("import width")) }
-        for (i, ((d, block), sig)) in rows.into_iter().zip(seg.declarations()).enumerate() {
+        if rows.len() != dep.rows.len() { return Err(invalid("import width")) }
+        for ((d, block), &i) in rows.into_iter().zip(&dep.rows) {
+            let sig = &seg.declarations()[i];
+            let sym = seg.local_symbol(i);
             let pinned = seg.blocks.get(&i);
             if block != pinned.map(|b| nominal::map(b, |e| relocate(seg, slots, e))).transpose()? {
                 return Err(invalid("nominal import changed during replay"))
@@ -198,15 +264,41 @@ fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) ->
                 Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
                 Decl::Def { univ_params, ty, body, reducible: true } =>
                     (univ_params, ty, Some(term_hash(&body, slots, univ_params)?)),
+                Decl::Def { univ_params, ty, reducible: false, .. } if sig.is_theorem() =>
+                    (univ_params, ty, None),
                 _ => return Err(invalid("unexpected import")),
             };
             if univ_params != sig.univ_params || ty != relocate(seg, slots, &sig.ty)?
-                || unfolding != sig.unfolding || (sig.is_theorem() && dep.rows[i].1 >= nominal::IND)
-            { return Err(invalid(("import changed during replay", &slots[base + i]))) }
+                || unfolding != sig.unfolding
+            { return Err(invalid(("import changed during replay", sym))) }
         }
     }
-    if m.len() + unit.rows.len() != slots.len() { return Err(invalid("import width")) }
-    elaborate(&mut m, &unit.ast())
+    if m.len() != slots.len() { return Err(invalid("import width")) }
+
+    // Helpers are emitted immediately before the root that requested them.
+    // Record their source boundary and kinds, including roots after blocks.
+    let mut ast = unit.ast();
+    let mut output = Vec::new();
+    let mut layout = Vec::new();
+    for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
+        ast.roots.push(root);
+        let rows = elaborate(&mut m, &ast)?;
+        ast.roots.clear();
+        let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
+        if extra != 0 {
+            layout.extend(u32::try_from(output.len()).map_err(invalid)?.to_le_bytes());
+            layout.push(u8::try_from(extra).map_err(invalid)?);
+            for row in &rows[..extra] {
+                layout.push(match row {
+                    (Decl::Def { reducible: true, .. }, None) => 1,
+                    (Decl::Def { reducible: false, .. }, None) => 2,
+                    _ => return Err(invalid("unexpected helper")),
+                });
+            }
+        }
+        output.extend(rows);
+    }
+    Ok((output, layout))
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -266,8 +358,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Arena export changes expression sharing in the serialized K1 terms.
-    let mut context = b"K1DB/modules6/elab2".to_vec();
+    // Row zero now includes the layout of lazy tactic installations.
+    let mut context = b"K1DB/modules7/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
@@ -279,14 +371,23 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
         }
     }
     let mut slots = Vec::new();
-    for module in order.iter().map(String::as_str).chain([name]) {
-        for (sym, _, _) in &project[module].rows {
-            slots.push(Symbol { module: module.to_owned(), name: sym.clone() });
-        }
+    let mut deps = Vec::new();
+    for module in &order {
+        imports(&project[module], &done[module], &mut deps);
+    }
+    deps.sort_by_key(|part| part.phase);
+    let mut helpers = BTreeSet::new();
+    // Use the same deduplicated row sequence for compilation and cache hits.
+    for part in &mut deps {
+        let seg = part.segment;
+        part.rows.retain(|&i| {
+            let name = &seg.declarations()[i].name;
+            !name.starts_with('#') || helpers.insert(name)
+        });
+        slots.extend(part.rows.iter().map(|&i| seg.local_symbol(i).clone()));
     }
     u32::try_from(slots.len()).map_err(invalid)?;
-    let deps: Vec<_> = order.iter().map(|n| (&project[n], &done[n])).collect();
-    storage::materialize(dir, unit, context, slots, order, |slots| compile(unit, &deps, slots))
+    storage::materialize(dir, name, unit, context, slots, order, |slots| compile(unit, &deps, slots))
 }
 
 /// Build a complete source snapshot. Publish only after joining a batch.

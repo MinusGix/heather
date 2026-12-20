@@ -591,3 +591,107 @@ fn telescope_changes_invalidate_consumers_with_unchanged_slot_names() {
         checked(&load(&changed), &[]);
     }
 }
+
+#[test]
+fn wave6_entry() {
+    let c = Cache::new();
+    let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus/wave6/entry.hthr");
+    for misses in [20, 0] {
+        let b = heather_k1_modules::build_file(&c.0, &entry, None).unwrap();
+        assert_eq!(b.modules.len(), 20);
+        assert_eq!(b.checked.len(), misses);
+        b.verify_project_arena(FUEL).unwrap();
+        b.verify_project_k1(FUEL).unwrap();
+        b.verify_segment_arena("entry", FUEL).unwrap();
+        b.verify_segment("entry", FUEL).unwrap();
+    }
+}
+
+const TACTIC_A: &str = "
+    fn keep(x: Nat) -> Nat { x }
+    theorem start(x: Nat): x == x = by omega;
+    theorem chain(x: Nat): x == x = by calc(x);
+    theorem witness(): 1 == 1 = Refl(1);
+";
+const TACTIC_B: &str = "
+    import a;
+    theorem again(x: Nat): x + 0 == x = by omega;
+    theorem order(x: Nat): x == x = by calc(x);
+    theorem use_a(): 1 == 1 = witness;
+";
+
+#[test]
+fn shared_tactics_and_opaque_edits() {
+    let c = Cache::new();
+    let load = |a: &str, b: &str, misses: &[&str]| {
+        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b;")]).unwrap();
+        checked(&build, misses);
+        build.verify_project_arena(FUEL).unwrap();
+        build.verify_project_k1(FUEL).unwrap();
+        build.verify_segment_arena("b", FUEL).unwrap();
+        build.verify_segment("b", FUEL).unwrap();
+        assert!(build.modules.values().all(|m| m.decoded_bodies() == 0));
+        assert_eq!(build.modules["app"].id("b", "use_a"), Some(69 + 6));
+        build
+    };
+    let cold = load(TACTIC_A, TACTIC_B, &["a", "b", "app"]);
+    let warm = load(TACTIC_A, TACTIC_B, &[]);
+    for build in [&cold, &warm] {
+        let a = &build.modules["a"];
+        assert_eq!(a.id("a", "start"), Some(58));
+        assert_eq!(a.id("a", "chain"), Some(71));
+        assert_eq!(a.declarations().len(), 69 + 4);
+        assert_eq!(build.modules["b"].declarations().len(), 3);
+    }
+    let a = TACTIC_A.replace("Refl(1)", "Refl(keep(1))");
+    let b = TACTIC_B.replace("= witness;", "= Refl(1);");
+    let edit_a = load(&a, TACTIC_B, &["a"]);
+    let edit_b = load(&a, &b, &["b"]);
+    for (name, edit) in [("a", edit_a), ("b", edit_b)] {
+        let old = &cold.modules[name];
+        let new = &edit.modules[name];
+        assert_eq!(old.interface(), new.interface());
+        assert_ne!(old.declarations().last().unwrap().proof, new.declarations().last().unwrap().proof);
+    }
+    load(&a, &b, &[]);
+
+    // Removing both producers from A transfers installation to B.
+    let plain = a.replace("by omega", "Refl(x)").replace("by calc(x)", "Refl(x)");
+    let moved = load(&plain, &b, &["a", "b", "app"]);
+    assert_eq!(moved.modules["a"].declarations().len(), 4);
+    assert_eq!(moved.modules["b"].declarations().len(), 69 + 3);
+    load(&plain, &b, &[]);
+}
+
+#[test]
+fn tactic_cache_rejects_corrupt_counts() {
+    use heather_k1_store as store;
+    let c = Cache::new();
+    let load = || build(&c.0, &[("a", TACTIC_A), ("b", TACTIC_B)]).unwrap();
+    let valid = load();
+    let path = valid.modules["a"].path();
+    let bytes = fs::read(path).unwrap();
+    let db = store::Segment::open(&bytes).unwrap();
+    for case in 0..3 {
+        let mut rows: Vec<_> = (0..db.len()).map(|i| {
+            let r = db.get(i).unwrap();
+            store::Decl { kind: r.kind, flags: r.flags,
+                interface: r.interface().unwrap(), body: r.body().unwrap() }
+        }).collect();
+        let mut header = rows[0].interface.to_vec();
+        match case {
+            0 => {
+                // After the key and first offset comes the producer width.
+                assert_eq!(header[36], 57);
+                header[36] -= 1;
+                rows[0].interface = &header;
+            }
+            1 => { rows.remove(2); }
+            _ => { rows.insert(2, store::Decl { ..rows[2] }); }
+        }
+        fs::write(path, store::encode(&rows).unwrap()).unwrap();
+        checked(&load(), &["a"]);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        checked(&load(), &[]);
+    }
+}
