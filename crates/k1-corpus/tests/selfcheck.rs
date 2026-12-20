@@ -19,7 +19,7 @@ fn selfcheck() {
         .unwrap();
 }
 
-fn exercise() {
+fn checker() -> (Module, Vec<Decl>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("selfcheck");
     let entry = root.join("examples.hthr");
     let sources =
@@ -71,6 +71,11 @@ fn exercise() {
         assert_eq!((decls.len() - before, proofs), (count, nproofs), "{name}");
     }
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
+    (module, decls)
+}
+
+fn exercise() {
+    let (module, mut decls) = checker();
     let current = wire::encode(&decls).unwrap();
     let mut env = wire::replay(&current, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
@@ -131,7 +136,7 @@ fn exercise() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [92, 63]); // rejected, accepted
+    assert_eq!(reader.verdicts, [95, 65]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -432,18 +437,28 @@ impl Reader<'_> {
     fn signature_depth(&mut self) {
         use heather_k1::{IndBlock, IndDecl};
         // A closed parameter domain gains one level in the family and
-        // recursor signatures. Both inputs fit the wire depth limit.
-        for (depth, ok) in [(159, true), (160, false)] {
+        // recursor signatures. All inputs fit the wire depth limit.
+        // With a universe argument, native levels also needs room for
+        // the motive Pi, the application and the family constant.
+        for (univ_params, indices, depth, ok) in [
+            (0, 0, 159, true), (0, 0, 160, false),
+            (1, 0, 156, true), (1, 0, 157, false), (1, 0, 159, false),
+            // Each index adds another Pi and application.
+            (1, 1, 154, true), (1, 1, 155, false),
+        ] {
             let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
             let block = Decl::IndBlock(IndBlock {
-                univ_params: 0, params: vec![domain],
+                univ_params, params: vec![domain],
                 members: vec![IndDecl {
-                    indices: vec![], sort: L::zero(), ctors: vec![],
+                    indices: vec![Nat.expr(); indices], sort: L::zero(), ctors: vec![],
                 }],
             });
             let bytes = wire::encode(&[block]).unwrap();
             assert!(wire::decode(&bytes).is_ok());
-            self.corpus(&format!("closed signature depth {}", depth + 1), &bytes, 1, ok);
+            if !ok {
+                assert!(matches!(wire::replay(&bytes, wire::Limits::default()), Err(Error::Depth)));
+            }
+            self.corpus(&format!("u={univ_params} indices={indices} domain depth {depth}"), &bytes, 1, ok);
         }
         // The recursor reaches native Depth before the family itself
         // exceeds 160 (160 binders followed by Sort).
@@ -1072,17 +1087,47 @@ mod lazy {
         with_limits(reader, bytes, None)
     }
 
-    pub(super) fn with_limits(reader: &Reader<'_>, bytes: &[u8], limits: Option<wire::Limits>) -> (bool, usize) {
+    fn machine<'a>(reader: &'a Reader<'_>) -> Machine<'a> {
         let mut arithmetic = vec![None; reader.env.len()];
         for op in ["plus", "subtract", "larger", "same", "byte_eq", "le", "at_most"] {
             arithmetic[reader.id(op) as usize] = Some(op);
         }
-        let machine = Machine {
+        Machine {
             env: reader.env, arithmetic,
             bools: [reader.id("False"), reader.id("True")],
             rule: reader.id("rule_of"), cache: Default::default(),
             declaration: reader.id("declaration"), progress: Default::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn accelerated_arithmetic() {
+        let (module, decls) = checker();
+        let mut env = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
+        let reader = Reader { env: &mut env, module: &module, verdicts: [0, 0] };
+        let machine = machine(&reader);
+        let mut tested = 0;
+        for (id, op) in machine.arithmetic.iter().enumerate() {
+            let Some(op) = op else { continue };
+            tested += 1;
+            for (a, b) in [
+                (0, 0), (0, 1), (1, 0), (2, 3), (3, 2), (7, 7),
+                (15, 16), (16, 15), (255, 1), (256, 1),
+            ] {
+                let call = Const(id as u32, vec![]).expr().app(NatLit(a).expr()).app(NatLit(b).expr());
+                let fast = match machine.run(Code(call.clone(), Rc::default())) {
+                    Number(n) => NatLit(n).expr(),
+                    Data(i, args) if args.is_empty() => Const(i, vec![]).expr(),
+                    _ => panic!("unexpected result for {op}({a}, {b})"),
+                };
+                assert!(reader.env.def_eq(0, &call, &fast, FUEL).unwrap(), "{op}({a}, {b})");
+            }
+        }
+        assert_eq!(tested, 7);
+    }
+
+    pub(super) fn with_limits(reader: &Reader<'_>, bytes: &[u8], limits: Option<wire::Limits>) -> (bool, usize) {
+        let machine = machine(reader);
         let nat = Code(Nat.expr(), Rc::default()).value();
         let cons = reader.id("Cons");
         let nil = Data(reader.id("Nil"), vec![nat.clone()]).value();
