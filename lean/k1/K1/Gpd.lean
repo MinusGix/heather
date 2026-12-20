@@ -1625,7 +1625,7 @@ private theorem cancel (f : Iso A B) (g : Iso B C) :
 def comp (f : Iso A B) (g : Iso B C) : Iso A C :=
   ⟨f.hom.comp g.hom, g.inv.comp f.inv, cancel f g, cancel g.symm f.symm⟩
 
-private theorem ext {f g : Iso A B} (e : f.hom = g.hom) : f = g := by
+theorem ext {f g : Iso A B} (e : f.hom = g.hom) : f = g := by
   have h : f.inv = g.inv := calc
     _ = f.inv.comp (Functor.id A) := rfl
     _ = f.inv.comp (g.hom.comp g.inv) := by rw [g.left]

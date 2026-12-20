@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 29 modules
-use only Lean and Std. The audit lists all 591 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 33 modules
+use only Lean and Std. The audit lists all 605 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -16,10 +16,14 @@ lake clean && lake build
   echo 'import K1.GpdRawTest'
   echo 'import K1.GpdRawSound'
   echo 'import K1.GpdRawUniv'
+  echo 'import K1.GpdRawUnivSound'
+  echo 'import K1.GpdRawUnivConv'
+  echo 'import K1.GpdRawTransport'
+  echo 'import K1.GpdRawData'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData}.lean
 } | lake env lean --stdin
 ```
 
@@ -33,6 +37,10 @@ import Lean
 import K1.GpdRawTest
 import K1.GpdRawSound
 import K1.GpdRawUniv
+import K1.GpdRawUnivSound
+import K1.GpdRawUnivConv
+import K1.GpdRawTransport
+import K1.GpdRawData
 import K1.CheckSound
 open Lean
 set_option maxHeartbeats 0
@@ -65,28 +73,28 @@ reduces both closed refutations to preservation of parallel arrows over free typ
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 591 public theorems are checked without admitted proofs or project axioms.
+All 605 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 40 | 36 | 5 | 0 | 0 | 4 |
+| None | 41 | 37 | 6 | 0 | 0 | 4 |
 | `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 482 | 230 | 13 | 132 | 35 | 19 |
+| `propext`, `Quot.sound` | 495 | 230 | 13 | 133 | 47 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 591 | 290 | 25 | 133 | 35 | 23 |
+| Total | 605 | 291 | 26 | 134 | 47 | 23 |
 
-Since the 546-theorem audit, the four GpdRaw modules add 35 theorems
+Since the 546-theorem audit, the eight GpdRaw modules add 47 theorems
 and Nominal adds ten. The direct membership proof of `forbidden_index`
 removes the last use of choice in Nominal. The remaining choice
 dependencies occur in Sets and Model.
 
-The 133 theorems in the eight Raw modules use no choice. All eleven Raw additions
+The 134 theorems in the eight Raw modules use no choice. All eleven Raw additions
 between the 535- and 546-theorem audits use exactly `propext` and `Quot.sound`.
 
-The 290 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
+The 291 groupoid theorems include the 26 universe results. None uses
+`Classical.choice`. The fourteen additions between the 399- and 413-theorem audits use exactly
 `propext` and `Quot.sound`. The 13 additions between the 386- and 399-theorem audits concern
 conversion and finite traces. The 21 additions between the 365- and
 386-theorem audits include seven newly public level substitution lemmas
@@ -138,6 +146,12 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw | `Value.raw`, `raw_path`, `lift_iff`, `Covers.ident`, `Domain.covers`, `Assigned.fits`, `realize_elim`, `exclude_both_of_arrowSound` |
 | K1.GpdRaw | `arrow_var`, `arrow_higher`, `arrowSound_iff_parallel`, `exclude_both_of_parallelSound` |
 | K1.GpdRaw.Space.Display | `display_classify` |
+| K1.Gpd.Univ.Iso | `ext` |
+| K1.Raw | `decode_eq` |
+| K1.GpdRaw | `code_rel`, `parallel_iff_transport` |
+| K1.GpdRaw.Frame | `agree`, `decodes`, `decode_code`, `code_subst`, `convert`, `related` |
+| K1.GpdRaw.Space.Display | `j_rel`, `j_beta` |
+| K1.GpdRaw.Space | `pathCode_transport`, `pathCode_faithful` |
 | K1.GpdRaw.Space | `display_subst`, `display_realize`, `discrete_obstruction`, `loop_transport` |
 | K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 | K1.Gpd | `J_refl`, `seq_irrel` |
@@ -1991,9 +2005,42 @@ Decoding commutes with substitution and with adding raw representatives
 (`display_subst`, `display_realize`). In `loop_transport` the raw code
 stays Unit while transport sends reflexivity to the nontrivial loop.
 
-The classifier takes a family and its tree assignment as inputs.
-Constructing these coherently from unrestricted typing and conversion
-derivations, including changes of universe and J motives, remains open.
+### Realizing families and testing transport
+
+`K1.GpdRawUnivConv` builds the tree assignment from typing. A
+`Frame Γ G` assigns a raw environment to each object of G and a
+`Fits` proof with some bound to each arrow. For a well-typed type T,
+`Frame.code` classifies any supplied family over G using the raw tree
+of T at each environment. `code_subst` proves equality of the functors,
+including the inverse transports. `convert` identifies the displays for
+convertible types when the underlying family is the same. `related`
+combines conversion with a change of environment. `Frame.term` uses
+this to realize a supplied section.
+
+`K1.GpdRawUnivSound` equips sections with raw representatives related
+along every context arrow. It constructs dependent products and sums
+with their introduction and elimination operations. For small fibres,
+`paths` and `elimJ` use the path family and dependent J of `GpdFam`.
+The ray preserves the result PER (`j_rel`), and restriction to the
+reflexivity branch recovers the original section (`j_beta`).
+`K1.GpdRawData` handles constant displays, empty elimination,
+numerals, successor, strict equality and squash. Squash elimination
+uses a pointwise branch returning a packed representative.
+
+`K1.GpdRawTransport` classifies the paths out of an arbitrary point x
+of an assigned free type. Its raw code at y is the actual identity
+expression. Transport of reflexivity recovers the input arrow
+(`pathCode_transport`), so this code detects all parallel arrows
+(`pathCode_faithful`). Thus `ParallelSound` is equivalent to
+`TransportSound`, which asks that every realized code family at the
+assigned rank act equally on the two arrows of the test.
+
+The semantic inputs remain a gap. In particular, `Frame.convert`
+cannot identify two independently synthesized families from raw
+conversion alone. An unrestricted interpretation still needs coherent
+families and sections for typing and conversion, including dependent
+Nat elimination and changes of universe. Neither transport agreement
+nor the closed refutations follow from the classifier alone.
 
 ### Remaining work on independence
 
