@@ -60,6 +60,16 @@ impl From<&'static str> for Box<Error> {
     fn from(message: &'static str) -> Self { Box::new(Error::from(message)) }
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
+fn strip_wrappers(ast: &s::Ast<'_>, mut id: Index) -> Index {
+    loop {
+        id = match &ast[id].kind {
+            X::Group(x) => *x,
+            X::Block(ss, Some(x)) if ss.is_empty() => *x,
+            _ => return id,
+        };
+    }
+}
+
 fn ensure(ok: bool, error: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(error.into()) }
 }
@@ -357,14 +367,7 @@ impl Module {
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
-            let mut tail = body;
-            loop {
-                tail = match &ast[tail].kind {
-                    X::Group(x) => *x,
-                    X::Block(ss, Some(x)) if ss.is_empty() => *x,
-                    _ => break,
-                };
-            }
+            let tail = strip_wrappers(ast, body);
             if let X::Match(scrutinee, ..) = ast[tail].kind {
                 el.function = Some((h, scrutinee));
                 el.recursive_defaults = &defaults;

@@ -774,7 +774,7 @@ impl Elab<'_, '_> {
                     let (inputs, _) = self.recursive_inputs(h, args)?;
                     for (i, (p, input)) in h.params.iter().zip(inputs).enumerate() {
                         if i != parent && matches!(p.kind.mode, Mode::Explicit | Mode::Mut)
-                            && !input.is_some_and(|x| refers_to(x, p.kind.name.kind))
+                            && !input.is_some_and(|x| refers_to(strip_wrappers(self.ast, x), p.kind.name.kind))
                         {
                             changed |= 1 << i;
                         }
